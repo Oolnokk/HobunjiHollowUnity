@@ -34,11 +34,43 @@ class Color {
   getHex() { return this.hex; }
 }
 
+class Group {
+  constructor() {
+    this.children = [];
+    this.userData = {};
+    this.position = { x: 0, z: 0 };
+    this.rotation = {};
+    this.scale = { x: 1, setScalar(value) { this.x = value; } };
+  }
+  add(child) { child.parent = this; this.children.push(child); }
+  remove(child) { this.children.splice(this.children.indexOf(child), 1); child.parent = null; }
+}
+
+class BufferGeometry {
+  setAttribute(name, attribute) { this[name] = attribute; }
+  setIndex(indices) { this.indices = indices; }
+  computeVertexNormals() {}
+  dispose() { this.disposed = true; }
+}
+
+class Float32BufferAttribute {
+  constructor(values, itemSize) { this.array = Float32Array.from(values); this.itemSize = itemSize; }
+}
+
+class MeshBasicMaterial {
+  constructor(options) { Object.assign(this, options); }
+  dispose() { this.disposed = true; }
+}
+
+class Mesh extends Group {
+  constructor(geometry, material) { super(); this.geometry = geometry; this.material = material; }
+}
+
 let testNowMs = 0; // Used to exercise time-gated affliction recovery without real-time sleeps.
 const context = {
   console,
   performance: { now: () => testNowMs },
-  THREE: { Color },
+  THREE: { Color, Group, BufferGeometry, Float32BufferAttribute, MeshBasicMaterial, Mesh },
   CustomEvent: class CustomEvent { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
   dispatchEvent() {},
 };
@@ -75,6 +107,155 @@ assert.equal(ResourceRings.isResourceHomeostatic(fullEntity, 'stamina'), false);
 fullEntity.afflictions.woundedStamina = 0;
 fullEntity.exhaustion.active = true;
 assert.equal(ResourceRings.isResourceHomeostatic(fullEntity, 'stamina'), false);
+
+const ringScene = new Group(); // Executes the same ring update path as a rendered enemy.
+const ringActor = { ...fullEntity, health: 80, stamina: 0,
+  exhaustion: { active: true, blackStamina: 60 }, afflictions: { ...fullEntity.afflictions, woundedStamina: 15 } };
+const projected = new Set(); // Tracks every mesh that receives the snow/slush ground projection hook.
+context.EnvironmentSurfaceMicroPlateau = { bindGroundProjection: mesh => projected.add(mesh) };
+const ringHud = ResourceRings.updateRingHud(ringActor, ringScene, 0.6, { isTarget: true });
+const [fighterRings, targetHalo] = ringHud.children; // Only the fighter's resource groups can pulse.
+const [healthRing, staminaRing] = fighterRings.children;
+assert.equal(healthRing.userData.resourceKey, 'health');
+assert.equal(staminaRing.userData.resourceKey, 'stamina');
+assert.equal(targetHalo.children.length, 2, 'target-lock halo stays independent');
+
+for (const [ring, color, opacity] of [[staminaRing, 0xffffff, 0.34], [healthRing, 0xff9b2f, 0.96]]) {
+  const dash = ring.children.filter(mesh => mesh.material?.color === color && mesh.material?.opacity === opacity);
+  assert.equal(dash.length, 1, 'nine dashes share one draw in each resource ring');
+  const mesh = dash[0];
+  assert(projected.has(mesh), 'the batch receives the usual ground projection hook');
+  const { position, indices } = mesh.geometry;
+  const verticesPerDash = 12; // Five segments with two vertices per segment boundary.
+  assert.equal(position.array.length, 9 * verticesPerDash * 3);
+  assert.equal(indices.length, 9 * 5 * 6);
+  for (let i = 0; i < 9; i++) {
+    const start = i * verticesPerDash;
+    assert(indices.slice(i * 30, (i + 1) * 30).every(index => index >= start && index < start + verticesPerDash),
+      'neighboring dashes are never connected by triangles');
+    assert(Math.abs(position.array[start * 3 + 1] - position.array[1] - i * 0.0008) < 1e-7,
+      'the batch preserves the authored height offset of every dash');
+  }
+}
+assert.equal(ResourceRings.debugSnapshot().dashMeshesAvoided, 16);
+testNowMs = 60;
+ResourceRings.updateRingHud(ringActor, ringScene, 0.6, { isTarget: true });
+assert.notEqual(staminaRing.position.x, 0, 'affliction feedback animates on the reused arc without a geometry rebuild');
+assert.equal(targetHalo.position.x, 0, 'affliction feedback cannot move the target halo');
+testNowMs = 5000;
+ResourceRings.updateRingHud(ringActor, ringScene, 0.6, { isTarget: true });
+assert.equal(staminaRing.position.x, 0, 'the arc resets its position when the pulse ends');
+assert.equal(staminaRing.scale.x, 1, 'the arc resets its scale when the pulse ends');
+assert.equal(ResourceRings.debugSnapshot().dashedArcsBuilt, 2, 'unchanged ring geometry survives pulse updates');
+const oldDashGeometry = staminaRing.children.find(mesh => mesh.material?.opacity === 0.34).geometry;
+const initialHealth = fighterRings.children.find(child => child.userData.resourceKey === 'health'); // Must survive an unrelated Stamina-only rebuild.
+const initialHalo = ringHud.children[1]; // Must survive resource regeneration without a new target overlay.
+ringActor.exhaustion.blackStamina = 61;
+testNowMs = 5100;
+ResourceRings.updateRingHud(ringActor, ringScene, 0.6, { isTarget: true });
+assert.equal(fighterRings.children.find(child => child.userData.resourceKey === 'health'), initialHealth, 'Stamina regeneration reuses Health meshes');
+assert.notEqual(fighterRings.children.find(child => child.userData.resourceKey === 'stamina'), staminaRing, 'Stamina regeneration updates its own arc');
+assert.equal(oldDashGeometry.disposed, true, 'superseded Stamina geometry is disposed without touching Health');
+assert.equal(ringHud.children[1], initialHalo, 'unchanged target halo is reused during regeneration');
+const staminaAfterRegen = fighterRings.children.find(child => child.userData.resourceKey === 'stamina'); // Checks the Stamina group survives later unrelated Health changes.
+ringActor.health = 79;
+ResourceRings.updateRingHud(ringActor, ringScene, 0.6, { isTarget: true });
+assert.notEqual(fighterRings.children.find(child => child.userData.resourceKey === 'health'), initialHealth, 'Health change rebuilds only the Health arc');
+assert.equal(fighterRings.children.find(child => child.userData.resourceKey === 'stamina'), staminaAfterRegen, 'Health change reuses Stamina meshes');
+const healthBeforeRisk = fighterRings.children.find(child => child.userData.resourceKey === 'health'); // Checks cross-resource orange risk dashes stay fresh.
+ringActor.afflictions.woundedStamina = 16;
+ResourceRings.updateRingHud(ringActor, ringScene, 0.6, { isTarget: true });
+assert.notEqual(fighterRings.children.find(child => child.userData.resourceKey === 'health'), healthBeforeRisk, 'Wounded Stamina invalidates Health-risk dashes');
+const healthBeforeTarget = fighterRings.children.find(child => child.userData.resourceKey === 'health'); // Checks target-only updates never rebuild resource arcs.
+const staminaBeforeTarget = fighterRings.children.find(child => child.userData.resourceKey === 'stamina'); // Used for target-only arc identity assertions.
+ResourceRings.updateRingHud(ringActor, ringScene, 0.6, { isTarget: false });
+assert.equal(ringHud.children.length, 1, 'clearing a target removes only its indicator');
+assert.equal(ringHud.children[0], fighterRings, 'resource wrapper remains parented');
+assert.equal(fighterRings.children.find(child => child.userData.resourceKey === 'health'), healthBeforeTarget, 'target removal preserves Health geometry');
+assert.equal(fighterRings.children.find(child => child.userData.resourceKey === 'stamina'), staminaBeforeTarget, 'target removal preserves Stamina geometry');
+ResourceRings.updateRingHud(ringActor, ringScene, 0.6, { isTarget: true });
+assert.equal(ringHud.children.length, 2, 'retargeting restores an independent target halo');
+assert.equal(fighterRings.children.find(child => child.userData.resourceKey === 'health'), healthBeforeTarget, 'retargeting preserves Health geometry');
+assert(ResourceRings.debugSnapshot().resourceArcReuses > 0, 'incremental arc reuse is observable in the existing debug snapshot');
+ResourceRings.updateRingHud(ringActor, ringScene, 0.7, { isTarget: true });
+assert.notEqual(fighterRings.children.find(child => child.userData.resourceKey === 'health'), healthBeforeTarget, 'changing radius correctly invalidates the arc');
+assert.equal(ringHud.children[1].userData.hobunjiTargetRadius, 0.7, 'changing radius rebuilds target indicator to match');
+const staminaAfterRadius = fighterRings.children.find(child => child.userData.resourceKey === 'stamina'); // Check rounded Black-Stamina updates preserve geometry between whole points.
+ringActor.exhaustion.blackStamina = 61.2;
+ResourceRings.updateRingHud(ringActor, ringScene, 0.7, { isTarget: true });
+assert.equal(fighterRings.children.find(child => child.userData.resourceKey === 'stamina'), staminaAfterRadius, 'sub-point Black Stamina recovery reuses its arc');
+ringActor.exhaustion.blackStamina = 62;
+ResourceRings.updateRingHud(ringActor, ringScene, 0.7, { isTarget: true });
+assert.notEqual(fighterRings.children.find(child => child.userData.resourceKey === 'stamina'), staminaAfterRadius, 'whole-point Black Stamina recovery refreshes its arc');
+const healthBeforeEquipment = fighterRings.children.find(child => child.userData.resourceKey === 'health'); // Tracks a resource arc before stat-modifier changes.
+const healthMeshCountBeforeEquipment = healthBeforeEquipment.children.length; // Store before the old arc's children are disposed.
+let externalHealthMultiplier = 1; // Simulates changing the existing equipment/perk stat modifiers mid-combat.
+const unregisterHealthModifier = ResourceSystem.registerStatModifierProvider((actor, key) => actor === ringActor && key === 'maxHealth' ? externalHealthMultiplier : 1);
+externalHealthMultiplier = 0.65;
+ringActor.exhaustion.blackStamina = 63;
+ResourceRings.updateRingHud(ringActor, ringScene, 0.7, { isTarget: true });
+const healthWithEquipment = fighterRings.children.find(child => child.userData.resourceKey === 'health'); // Should gain a capacity cap marker from its reduced effective maximum.
+assert.notEqual(healthWithEquipment, healthBeforeEquipment, 'equipment-derived Health maximum invalidates the cached Health arc when Stamina changes');
+assert.equal(healthWithEquipment.children.length, healthMeshCountBeforeEquipment + 1, 'reduced maximum adds the formerly missing Health cap marker');
+unregisterHealthModifier();
+ringActor.exhaustion.blackStamina = 64;
+ResourceRings.updateRingHud(ringActor, ringScene, 0.7, { isTarget: true });
+assert.notEqual(fighterRings.children.find(child => child.userData.resourceKey === 'health'), healthWithEquipment, 'un-equipping restores the normal capacity display');
+const priorRoot = ringActor._ringHud; // Checks the established scene-transfer behavior remains intact.
+const alternateScene = new Group(); // New scene for a real creature changing zones.
+ResourceRings.updateRingHud(ringActor, alternateScene, 0.7, { isTarget: true });
+assert.equal(ringActor._ringHud, priorRoot, 'scene transfer reuses the existing HUD root');
+assert.equal(ringScene.children.length, 0, 'scene transfer removes the old parent');
+assert.equal(alternateScene.children[0], priorRoot, 'scene transfer attaches to the destination');
+ResourceRings.updateRingHud(ringActor, ringScene, 0.7, { isTarget: true });
+testNowMs += 500;
+ResourceRings.updateRingHud(ringActor, ringScene, 0.7, { isTarget: true }); // Establishes the next capacity poll's baseline after the previous equipment test.
+const healthBeforeStandaloneEquip = fighterRings.children.find(child => child.userData.resourceKey === 'health'); // Reference to the pre-equipment Health mesh.
+const staminaBeforeStandaloneEquip = fighterRings.children.find(child => child.userData.resourceKey === 'stamina'); // Must remain unchanged across Health-only modifier updates.
+let standaloneHealthMultiplier = 1; // Simulates a stat provider whose mutable equipment value changes without a resource event.
+const stopStandaloneHealthModifier = ResourceSystem.registerStatModifierProvider((actor, key) => actor === ringActor && key === 'maxHealth' ? standaloneHealthMultiplier : 1);
+const checksBeforeQuietFrame = ResourceRings.debugSnapshot().capacityChecks; // Used to prove a quiet frame performs no new provider lookups.
+ResourceRings.updateRingHud(ringActor, ringScene, 0.7, { isTarget: true });
+assert.equal(ResourceRings.debugSnapshot().capacityChecks, checksBeforeQuietFrame, 'quiet-frame resource updates do not poll the equipment providers');
+standaloneHealthMultiplier = 0.7;
+testNowMs += 499;
+ResourceRings.updateRingHud(ringActor, ringScene, 0.7, { isTarget: true });
+assert.equal(fighterRings.children.find(child => child.userData.resourceKey === 'health'), healthBeforeStandaloneEquip, 'stand-alone stat changes are throttled for 500 ms');
+testNowMs += 1;
+ResourceRings.updateRingHud(ringActor, ringScene, 0.7, { isTarget: true });
+const healthAfterStandaloneEquip = fighterRings.children.find(child => child.userData.resourceKey === 'health'); // Confirms the reduced capacity redraws when the interval elapses.
+assert.notEqual(healthAfterStandaloneEquip, healthBeforeStandaloneEquip, 'equipment-only capacity change refreshes Health arc with no Stamina/Health update');
+assert.equal(fighterRings.children.find(child => child.userData.resourceKey === 'stamina'), staminaBeforeStandaloneEquip, 'unchanged Stamina geometry is reused across a Health-only equipment change');
+assert.ok(ResourceRings.debugSnapshot().capacityInvalidations > 0, 'equipment changes are observable in the Pixel Probe counters');
+standaloneHealthMultiplier = 1;
+testNowMs += 500;
+ResourceRings.updateRingHud(ringActor, ringScene, 0.7, { isTarget: true });
+assert.notEqual(fighterRings.children.find(child => child.userData.resourceKey === 'health'), healthAfterStandaloneEquip, 'removing a modifier with no resource event restores the uncapped Health arc');
+assert.equal(fighterRings.children.find(child => child.userData.resourceKey === 'stamina'), staminaBeforeStandaloneEquip, 'removing a Health modifier does not invalidate Stamina geometry');
+stopStandaloneHealthModifier();
+ResourceRings.disposeRingHud(ringActor);
+assert.equal(oldDashGeometry.disposed, true, 'despawn releases the batched geometry');
+assert.equal(ringScene.children.length, 0);
+delete context.EnvironmentSurfaceMicroPlateau;
+testNowMs = 0;
+const staggerScene = new Group(); // Groups simultaneous spawns to catch time-synchronized capacity polls.
+const staggerActors = Array.from({ length: 10 }, () => ({
+  ...fullEntity, health: 75,
+  afflictions: { ...fullEntity.afflictions },
+  exhaustion: { active: false, blackStamina: 100 },
+})); // Each unique actor has its own capacity-poll deadline.
+for (const actor of staggerActors) ResourceRings.updateRingHud(actor, staggerScene, 0.6);
+const pollsAfterSpawn = ResourceRings.debugSnapshot().capacityChecks; // Initial readings happen immediately at first render.
+testNowMs += 250;
+for (const actor of staggerActors) ResourceRings.updateRingHud(actor, staggerScene, 0.6);
+const staggeredMidwayPolls = ResourceRings.debugSnapshot().capacityChecks - pollsAfterSpawn; // Checks that work is split across multiple future frames.
+assert.ok(staggeredMidwayPolls > 0 && staggeredMidwayPolls < staggerActors.length, 'simultaneously spawned fighters stagger their periodic provider checks');
+testNowMs += 250;
+for (const actor of staggerActors) ResourceRings.updateRingHud(actor, staggerScene, 0.6);
+assert.ok(ResourceRings.debugSnapshot().capacityChecks >= pollsAfterSpawn + staggerActors.length, 'each staggered fighter is checked within 500 ms');
+for (const actor of staggerActors) ResourceRings.disposeRingHud(actor);
+assert.equal(staggerScene.children.length, 0, 'staggered HUDs still dispose cleanly');
+testNowMs = 0;
 
 const recoveringEntity = { ...fullEntity, stamina: 73, exhaustion: { active: true, blackStamina: 40 }, afflictions: { ...fullEntity.afflictions } }; // Exercises the Exhausted/black-Stamina invariant through both recovery and cap enforcement.
 ResourceSystem.tick(recoveringEntity, 0.25, { staminaRegenPerSec: 999 });
@@ -136,6 +317,8 @@ assert.equal(congealedCapEntity.health, 1, 'cap enforcement cannot turn a full C
 assert.equal(ResourceSystem.applyDamage(congealedCapEntity, 1, { reason: 'direct-hit-regression' }), 1, 'ordinary direct damage remains lethal at the affliction floor');
 assert.equal(congealedCapEntity.health, 0, 'the 1 HP floor belongs to afflictions, not to direct damage');
 
+const punishmentVoices = []; // Capture consequence-only audio independently of ordinary Health events.
+context.CombatVocalizations = { playAfflictionPunishment: (entity, amount, cause) => punishmentVoices.push({ entity, amount, cause }) };
 const woundedStaminaTriggerEntity = {
   health: 5, maxHealth: 100, stamina: 100, maxStamina: 100,
   footing: 100, maxFooting: 100, exhaustion: { active: false, blackStamina: 100 },
@@ -152,9 +335,12 @@ assert.equal(ResourceSystem.getAffliction(woundedStaminaTriggerEntity, 'woundedS
   assert.equal(fullWoundedStaminaBox.widthPoints, 100, 'full Wounded Stamina visibly spans the entire Stamina ring');
   assert.equal(fullWoundedStaminaBox.max, 100, 'full Wounded Stamina uses the complete Stamina-ring capacity');
 }
+assert.equal(punishmentVoices.length, 0, 'applying Wounded Stamina is silent');
 ResourceSystem.spendStamina(woundedStaminaTriggerEntity, 100, 'full wounded stamina trigger regression');
 assert.equal(woundedStaminaTriggerEntity.health, 0, 'spending already-applied Wounded Stamina may deal lethal Health damage');
 
+assert.equal(punishmentVoices.length, 1, 'Wounded expenditure cues one pain utterance even when lethal');
+assert.equal(punishmentVoices[0].entity, woundedStaminaTriggerEntity);
 const infectedStaminaTriggerEntity = {
   health: 5, maxHealth: 100, stamina: 100, maxStamina: 100,
   footing: 100, maxFooting: 100, exhaustion: { active: false, blackStamina: 100 },
@@ -166,6 +352,7 @@ assert.equal(infectedStaminaTriggerEntity.health, 5, 'Infected Stamina applicati
 ResourceSystem.spendStamina(infectedStaminaTriggerEntity, 100, 'full infected stamina trigger regression');
 assert.equal(infectedStaminaTriggerEntity.health, 0, 'spending already-applied Infected Stamina may deal lethal Health damage');
 
+assert.equal(punishmentVoices.length, 2, 'Infected expenditure cues one pain utterance');
 const shatteredStaminaTriggerEntity = {
   health: 100, maxHealth: 100, stamina: 100, maxStamina: 100,
   footing: 100, maxFooting: 100, exhaustion: { active: false, blackStamina: 100 },
@@ -177,6 +364,49 @@ assert.equal(shatteredStaminaTriggerEntity.health, 100, 'Shattered Stamina appli
 ResourceSystem.spendStamina(shatteredStaminaTriggerEntity, 100, 'full shattered stamina trigger regression');
 assert.equal(shatteredStaminaTriggerEntity.health, 100, 'spending Shattered Stamina converts its consequence into Bleeding without immediate Health damage');
 assert.equal(ResourceSystem.getAffliction(shatteredStaminaTriggerEntity, 'bleedingHealth'), 100, 'Shattered Stamina may convert the resulting Bleeding up to the full Health bar');
+
+assert.equal(punishmentVoices.length, 3, 'Shattered expenditure cues pain despite no immediate Health loss');
+const frostVoiceEntity = { health: 100, maxHealth: 100, stamina: 100, maxStamina: 100, footing: 100, maxFooting: 100 };
+ResourceSystem.initEntity(frostVoiceEntity);
+ResourceSystem.addAffliction(frostVoiceEntity, 'frostbittenStamina', 50);
+ResourceSystem.spendStamina(frostVoiceEntity, 10, 'safe expenditure');
+assert.equal(punishmentVoices.length, 3, 'spending outside the afflicted band is silent');
+ResourceSystem.spendStamina(frostVoiceEntity, 90, 'frost expenditure');
+assert.equal(punishmentVoices.length, 4, 'Frostbitten Footing damage cues pain');
+assert.equal(punishmentVoices[3].entity, frostVoiceEntity);
+const makePunishmentTarget = () => ResourceSystem.initEntity({ health: 100, maxHealth: 100, stamina: 100, maxStamina: 100, footing: 100, maxFooting: 100 }); // Fresh independent resource fixture.
+const shieldedVoiceEntity = makePunishmentTarget();
+ResourceSystem.addAffliction(shieldedVoiceEntity, 'woundedStamina', 10);
+ResourceSystem.addAffliction(shieldedVoiceEntity, 'guardianHealth', 10);
+ResourceSystem.spendStamina(shieldedVoiceEntity, 100, 'shielded wound expenditure');
+assert.equal(shieldedVoiceEntity.health, 100, 'Guardian Health fully absorbs Wounded expenditure');
+assert.equal(punishmentVoices.length, 4, 'fully absorbed damage does not cause a pain cry');
+const proneVoiceEntity = makePunishmentTarget();
+proneVoiceEntity.prone = true;
+ResourceSystem.addAffliction(proneVoiceEntity, 'frostbittenStamina', 10);
+ResourceSystem.spendStamina(proneVoiceEntity, 100, 'prone frost expenditure');
+assert.equal(proneVoiceEntity.footing, 100);
+assert.equal(punishmentVoices.length, 4, 'no cry when the prone actor cannot take additional Footing damage');
+const stackedVoiceEntity = makePunishmentTarget();
+ResourceSystem.addAffliction(stackedVoiceEntity, 'woundedStamina', 10);
+ResourceSystem.addAffliction(stackedVoiceEntity, 'shatteredStamina', 10);
+ResourceSystem.addAffliction(stackedVoiceEntity, 'frostbittenStamina', 10);
+ResourceSystem.spendStamina(stackedVoiceEntity, 100, 'stacked affliction expenditure');
+assert.equal(punishmentVoices.length, 5, 'multiple actual penalties within one debit yield one cry');
+assert.equal(punishmentVoices[4].amount, 36, 'the aggregated cue reflects actual Health loss, new Bleeding and Footing loss');
+const windVoiceEntity = makePunishmentTarget();
+ResourceSystem.addAffliction(windVoiceEntity, 'windblownStamina', 50);
+const windMotion = { wind: true, footingCost: 5, windX: 1, windY: 0 }; // Simulates a committed, aligned movement transaction.
+ResourceSystem.commitMovement(windVoiceEntity, windMotion, 0);
+assert.equal(punishmentVoices.length, 5, 'uncommitted movement is silent');
+ResourceSystem.commitMovement(windVoiceEntity, windMotion, 1);
+assert.equal(punishmentVoices.length, 6, 'committed Windblown Footing damage cues pain');
+assert.equal(punishmentVoices[5].cause, 'windblownStamina');
+assert.equal(punishmentVoices[5].amount, 5);
+ResourceSystem.addAffliction(windVoiceEntity, 'resoluteFooting', 10);
+ResourceSystem.commitMovement(windVoiceEntity, windMotion, 1);
+assert.equal(punishmentVoices.length, 6, 'Windblown movement fully absorbed by enhanced Footing is silent');
+delete context.CombatVocalizations;
 
 const afflictedEntity = {
   health: 100, maxHealth: 100, stamina: 47, maxStamina: 100,
@@ -324,4 +554,35 @@ assert.equal(ResourceSystem.getAffliction(heavyHitTarget, 'poisonedHealth'), 9, 
 assert.equal(ResourceSystem.attackPowerForAttack({ attackPower: -12 }), 0, 'attack power clamps invalid negative mod data');
 assert.equal(ResourceSystem.attackPowerForAttack({ attackPower: Number.POSITIVE_INFINITY }), 12, 'nonfinite attack power falls back safely');
 
+// A shoulder attachment is not a fighter, even when an old caller supplies stale Burning.
+const perchedActor = { stableRole: 'shoulderPet', health: 20, maxHealth: 20 };
+ResourceSystem.initEntity(perchedActor);
+assert.equal(perchedActor.afflictions, undefined, 'perched actors never allocate resource state');
+assert.equal(perchedActor.exhaustion, undefined, 'perched actors never allocate exhaustion state');
+assert.equal(ResourceSystem.addAffliction(perchedActor, 'burningHealth', 5), 0);
+assert.equal(ResourceSystem.applyDamage(perchedActor, 5, { fixedAfflictionBuildup: { burningHealth: 5 } }), 0);
+assert.equal(ResourceSystem.spendFooting(perchedActor, 10), 0);
+assert.equal(ResourceSystem.applyTimedDebuff(perchedActor, 'knockdown', 1), null);
+assert.equal(ResourceSystem.tick(perchedActor, 1).puked, false);
+assert.equal(perchedActor.health, 20);
+assert.equal(perchedActor.afflictions, undefined);
+assert.equal(ResourceRings.updateRingHud(perchedActor, ringScene, .6, { isTarget: true }), null);
+assert.equal(perchedActor._ringHud, undefined);
+assert.equal(ringScene.children.length, 0);
+const localBurningPlayer = makeAttackPowerTarget(); // Prove the local player is rejected even with a non-homeostatic resource.
+ResourceSystem.initEntity(localBurningPlayer);
+ResourceSystem.addAffliction(localBurningPlayer, 'burningHealth', 5);
+assert.ok(ResourceRings.updateRingHud(localBurningPlayer, ringScene)); // Fixture first creates a stale NPC-style HUD.
+context.Combat = { deps: { player: localBurningPlayer } };
+assert.equal(ResourceRings.updateRingHud(localBurningPlayer, ringScene, .6, { isTarget: true }), null);
+assert.equal(localBurningPlayer._ringHud, null);
+assert.equal(ringScene.children.length, 0);
+assert.equal(ResourceSystem.getAffliction(localBurningPlayer, 'burningHealth'), 5, 'the player still burns normally');
+const gameSource = fs.readFileSync('docs/game.js', 'utf8'); // Verify actual registry and frame wiring in addition to the public APIs.
+assert.match(gameSource, /const shoulderPetObjects = new Set\(\)/);
+assert.match(gameSource, /const roleObjects = role === 'shoulderPet' \? shoulderPetObjects : companionObjects/);
+assert.match(gameSource, /roleObjects\.add\(companion\)/);
+assert.match(gameSource, /if \(!isPerched && c !== player && window\.ResourceRings\)/);
+assert.match(gameSource, /if \(!isPerched\) window\.BurningAfflictionVfx\?\.syncEntity/);
+assert.match(gameSource, /if \(creature\.stableRole !== 'shoulderPet'\) window\.ResourceSystem\?\.initEntity/);
 console.log('resource ring visibility and affliction color checks passed');

@@ -155,7 +155,8 @@ assert.equal(debug.afterimages.supported, false, 'Blink afterimages degrade safe
 assert.equal(debug.afterimages.active, 0, 'unsupported afterimage rendering never leaves phantom live records');
 assert.equal(debug.tuning.afterimageHopSamples, 3, 'Blink diagnostics expose the bounded hop-burst sample count');
 assert.equal(debug.tuning.afterimageMaxActive, 24, 'shared player/enemy trails expose the hard cap that prevents unbounded transient portrait meshes');
-assert.match(source, /source\.boneTransform\(i, vertex\)/, 'skinned portrait afterimages bake the live deformed vertices instead of sharing the moving player skeleton');
+assert.equal(debug.tuning.afterimageMaxPerRoot, 3, 'one actor never keeps more than three live ghosts, so a lunge trail stays a few meshes');
+assert.match(source, /skinVertex\(source, i, vertex\)/, 'skinned portrait afterimages bake the live deformed vertices instead of sharing the moving player skeleton');
 assert.match(source, /material\.depthWrite = false/, 'afterimages do not punch new depth holes through the live portrait/world stack');
 assert.match(source, /geometry\.deleteAttribute\?\.\('skinIndex'\)/, 'baked afterimages strip skinning attributes after freezing the pose');
 assert(source.includes('texture.image = canvas'), 'afterimage textures own copied canvas pixels rather than sharing the live portrait texture');
@@ -164,6 +165,9 @@ assert.match(source, /entry\.frozenTextures[\s\S]{0,160}texture\?\.dispose/, 'af
 registeredAbility.onHoldEnd();
 assert.equal(movementSpeedFn, null, 'ending Blink Dodge removes its movement-speed modifier');
 
+assert.equal(windowStub.HobunjiDodgeFeedback.getDebug().blink.afterimages.enabled, false, 'motion effects default off, even while Blink works');
+windowStub.HobunjiDodgeFeedback.setAfterimagesEnabled(true); // Exercise the preserved visual sampler as an explicit opt-in.
+assert.equal(windowStub.HobunjiDodgeFeedback.getDebug().blink.afterimages.enabled, true);
 // The portrait effect is global presentation, not gated by the Blink hold itself:
 // ordinary dodge and melee-lunge state must drive the same sampler even in the
 // no-THREE unit harness (where rendering safely no-ops).

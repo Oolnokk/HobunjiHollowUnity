@@ -150,7 +150,23 @@
 
   const cutscenePreviewAngleToward = (from, to) => (((-Math.atan2(to.r - from.r, to.c - from.c) * 180 / Math.PI + 90) % 360) + 360) % 360;
 
-  function cutscenePreviewApplyState(entity, area, st, dt = 1 / 60, seatOverride) {
+  // The director can defer this until after facing and gaze have updated the
+  // portrait, while standalone previews solve immediately from their own pose.
+  function refreshProneCardClearance(entity,area,st) {
+    const proneBlend = st?.proneBlend ?? (st?.pose === 'prone' ? 1 : 0); // No work for standing/seated actors.
+    const impact=window.ImpactRagdollPlayback;
+    if(entity?.kind!=='npc'||!(proneBlend>0)||st?.pose==='sit'||!impact?.correctCardClearance)return;
+    const avatar=entity.walker?.avatarGroup;
+    const root=entity.root;
+    if(!avatar||!root?.position)return;
+    const faces=window.PNGPlaneAvatar?.portraitFaceMeshes?.(avatar)||[];
+    const npcSurfY=deps.npcSurfaceY(area,Math.round(st.c),Math.round(st.r));
+    const surface=impact.cardSurfaceSampler(root.position.x,root.position.z,npcSurfY,
+      (x,z)=>deps.cardTerrainYAt?deps.cardTerrainYAt(area,x,z):deps.npcSurfaceY(area,Math.floor(x),Math.floor(z)));
+    impact.correctCardClearance(root,faces.length?faces:[avatar],surface,proneBlend);
+  }
+
+  function cutscenePreviewApplyState(entity, area, st, dt = 1 / 60, seatOverride, deferCardClearance = false) {
     const surfY = deps.npcSurfaceY(area, Math.round(st.c), Math.round(st.r));
     if (entity.kind === 'creature') {
       const c = entity.creature;
@@ -179,6 +195,7 @@
       entity.root.scale.setScalar(1);
       if (st.pose === 'prone' || st.proneBlend > 0) window.ImpactRagdollPlayback?.holdHumanoidProne?.(entity.walker, 'front', st.proneBlend ?? 1); // Reuses the exact combat knockdown tail, including torso and both recorded leg poses.
       else window.ImpactRagdollPlayback?.clearHumanoidProne?.(entity.walker);
+      if(!deferCardClearance && !seatTransform) refreshProneCardClearance(entity,area,st);
       if (seatTransform && entity.walker.legs) {
         const seatedPose = { // Feeds the normal procedural-leg seated solver so cutscene chairs do not leave standing legs through the furniture.
           seatY: seatTransform.y,
@@ -199,6 +216,6 @@
     init,
     cutscenePreviewBanner, cutscenePreviewFadeEl, cutscenePreviewWaitForArea,
     findZonePlacementFootprint, cutscenePreviewMakePlaceholder,
-    cutscenePreviewAngleToward, cutscenePreviewApplyState,
+    cutscenePreviewAngleToward, cutscenePreviewApplyState, refreshProneCardClearance,
   };
 })();

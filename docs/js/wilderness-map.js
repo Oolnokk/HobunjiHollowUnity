@@ -11,7 +11,21 @@
   // in through deps, along with WMAP_ZONE_LABELS, which the Tasks panel
   // and BountyBoard also read.
   let deps = null;
-  function init(injectedDeps) { deps = injectedDeps; }
+  let _unsubscribeFogTile = null;
+  function markFogDirty() { _fogDirty = true; } // Tile events only invalidate; reveal remains in the map tick.
+  function init(injectedDeps) {
+    deps = injectedDeps;
+    window.WildernessLandmarkScenery?.init?.(injectedDeps); // Year-round scene scenery and mobile diagnostics share this map lifecycle.
+    window.FestivalBlossomHunt?.init?.(injectedDeps); // Share real zone layouts and tile transitions with the independent seasonal hunt.
+    _unsubscribeFogTile?.();
+    _unsubscribeFogTile = window.PlayerTileEvents?.subscribe?.(markFogDirty) || null; // Tile/area change is the only time fog reveal and locale discovery can gain anything.
+    _fogDirty = true;
+    _lastFogRevealTile = null; // A new runtime binding cannot inherit the previous reveal frontier.
+    _fogCheckedAt = -Infinity; // Reinitialization must revalidate the active scene and fog immediately.
+    _discoveredLocalesCache.revision = undefined; _discoveredLocalesCache.metaRevision = undefined; // New save binding forces a fresh metadata read.
+    window.DevCompanion?.registerStateProvider?.('wildernessFogEncoding', () => ({ ..._fogEncodingWork })); // Copyable diagnostics without save reads.
+    window.DevCompanion?.registerStateProvider?.('wildernessFogWork', () => ({ ..._fogWork })); // Cheap copyable mobile counters, without map/waypoint storage reads.
+  }
 
   // ── Fixed locale landmarks (docs/tools/locale-editor/, docs/config/locales/) ──
   // Leaf & Pahu's House ("Little Swamp House" in TOTHAL_PRESERVED_TRANSITIONS,
@@ -29,20 +43,47 @@
     { localeId: 'locale_leaf_pahu_house', name: "Leaf & Pahu's House", category: 'dwelling', zoneId: 'map_eastern_mire', col: 34, row: 29 },
   ];
 
-  // Bit-packed per-tile fog-of-war, one Uint8Array per zone (year+dims
-  // scoped -- discarded and rebuilt fresh whenever a Tothal Shift changes
-  // either). Discovered locales are separate and persist forever (see
-  // below): finding a place is remembered even after a shift moves it or
-  // regenerates the terrain fog around it.
+  // Bit-packed per-tile fog-of-war, one Uint8Array per zone (world+year+dims
+  // scoped -- discarded and rebuilt fresh whenever the world, Tothal Shift,
+  // or layout size changes). Discovered locales are separate and persist forever (see
+  // below): fixed places retain discovery, while Shift-generated mysteries
+  // require rediscovery after the terrain and its hidden sites are replaced.
   const FOG_REVEAL_RADIUS = 7; // tiles, Chebyshev-ish (circular) around the player
-  const _fogCache = new Map(); // zoneId -> { year, cols, rows, bits: Uint8Array }
+  const FOG_ROW_HALF_WIDTHS = Array.from({ length: FOG_REVEAL_RADIUS * 2 + 1 }, (_, i) =>
+    Math.floor(Math.sqrt(FOG_REVEAL_RADIUS ** 2 - (i - FOG_REVEAL_RADIUS) ** 2))); // Exact horizontal spans of the original integer disk.
+  const _fogWork = { passes: 0, full: 0, frontier: 0, tileChecks: 0, localeChecks: 0, localeMetadataReads: 0 }; // Cumulative mobile diagnostics for tile-triggered work.
+  const _fogCache = new Map(); // zoneId -> { worldId, year, cols, rows, bits: Uint8Array }; guards against sharing fog across worlds.
 
   function _fogStorageKey(worldId, zoneId) { return `hobunji_zone_fog_v1_${worldId}_${zoneId}`; }
 
+  const FOG_ENCODING_BLOCK = 192; // Multiple of three: concatenated base64 blocks match a single encoding exactly.
+  const _fogEncodingWork = { saves: 0, blocksEncoded: 0, blocksReused: 0, bytesEncoded: 0 }; // Mobile operation counts, not wall time.
   function _bitsToBase64(bytes) {
-    let bin = '';
-    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-    return btoa(bin);
+    if (typeof bytes.toBase64 === 'function') return bytes.toBase64();
+    return btoa(String.fromCharCode.apply(null, bytes)); // Bounded to one small block; no per-byte string concatenation.
+  }
+  function _encodedFogBits(entry) {
+    const bytes = entry.bits;
+    let cache = entry.fogEncoding; // Belongs to this world/year/dimension-scoped bitset only.
+    if (!cache || cache.bytes !== bytes) {
+      const count = Math.ceil(bytes.length / FOG_ENCODING_BLOCK);
+      cache = entry.fogEncoding = { bytes, blocks: new Array(count), dirty: new Uint8Array(count).fill(1) };
+    }
+    let encoded = 0, encodedBytes = 0; // Batch diagnostic totals instead of updating shared counters per block.
+    for (let i = 0; i < cache.blocks.length; i++) {
+      if (!cache.dirty[i]) continue;
+      const start = i * FOG_ENCODING_BLOCK;
+      const block = bytes.subarray(start, start + FOG_ENCODING_BLOCK);
+      cache.blocks[i] = _bitsToBase64(block);
+      cache.dirty[i] = 0;
+      encoded++;
+      encodedBytes += block.length;
+    }
+    _fogEncodingWork.saves++;
+    _fogEncodingWork.blocksEncoded += encoded;
+    _fogEncodingWork.blocksReused += cache.blocks.length - encoded;
+    _fogEncodingWork.bytesEncoded += encodedBytes;
+    return cache.blocks.join('');
   }
   function _base64ToBits(b64, minBytes) {
     const bin = atob(b64);
@@ -55,20 +96,20 @@
     const layout = deps._zoneLayouts.get(zoneId);
     if (!layout) return null;
     const year = deps.currentTothalYear();
+    const worldId = deps.tothalWorldId() || 'default'; // World must be part of the in-memory cache key as well as the storage key.
     const cached = _fogCache.get(zoneId);
-    if (cached && cached.year === year && cached.cols === layout.cols && cached.rows === layout.rows) return cached;
-    const worldId = deps.tothalWorldId() || 'default';
+    if (cached && cached.worldId === worldId && cached.year === year && cached.cols === layout.cols && cached.rows === layout.rows) return cached;
     let entry = null;
     try {
       const raw = localStorage.getItem(_fogStorageKey(worldId, zoneId));
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed.year === year && parsed.cols === layout.cols && parsed.rows === layout.rows) {
-          entry = { year, cols: parsed.cols, rows: parsed.rows, bits: _base64ToBits(parsed.bits, Math.ceil(parsed.cols * parsed.rows / 8)) };
+          entry = { worldId, year, cols: parsed.cols, rows: parsed.rows, bits: _base64ToBits(parsed.bits, Math.ceil(parsed.cols * parsed.rows / 8)) };
         }
       }
     } catch {}
-    if (!entry) entry = { year, cols: layout.cols, rows: layout.rows, bits: new Uint8Array(Math.ceil(layout.cols * layout.rows / 8)) };
+    if (!entry) entry = { worldId, year, cols: layout.cols, rows: layout.rows, bits: new Uint8Array(Math.ceil(layout.cols * layout.rows / 8)) };
     _fogCache.set(zoneId, entry);
     return entry;
   }
@@ -77,8 +118,9 @@
     const entry = _fogCache.get(zoneId);
     if (!entry) return;
     const worldId = deps.tothalWorldId() || 'default';
+    if (entry.worldId !== worldId) return; // A stale cache entry must never be written under another world's storage key.
     try {
-      localStorage.setItem(_fogStorageKey(worldId, zoneId), JSON.stringify({ year: entry.year, cols: entry.cols, rows: entry.rows, bits: _bitsToBase64(entry.bits) }));
+      localStorage.setItem(_fogStorageKey(worldId, zoneId), JSON.stringify({ year: entry.year, cols: entry.cols, rows: entry.rows, bits: _encodedFogBits(entry) }));
     } catch {}
   }
 
@@ -93,86 +135,221 @@
     const byte = idx >> 3, bit = 1 << (idx & 7);
     if (entry.bits[byte] & bit) return false;
     entry.bits[byte] |= bit;
+    if (entry.fogEncoding) entry.fogEncoding.dirty[Math.floor(byte / FOG_ENCODING_BLOCK)] = 1; // Only actual changes invalidate encoded blocks.
     return true;
   }
 
   // ── Discovered locales (world-scoped, persists across Tothal Shifts) ──
-  function _loadDiscoveredLocales() {
-    const worldId = deps.tothalWorldId();
+  let _localeCompassReads = 0, _localeCompassHits = 0; // Pixel Probe counters for compass discovery lookups.
+  let _discoveredLocalesCache = { worldId: null, raw: null, locales: null, revision: undefined, metaRevision: undefined }; // Shares parsed discoveries between map, discovery writes and compass.
+
+  function _loadDiscoveredLocales(forCompass = false, allowRevision = forCompass) {
+    const worldId = deps.tothalWorldId(); // Scope every read to the active save world.
     if (!worldId) return {};
+    const revision = window.HobunjiStorageQuota?.getSaveMetaLocaleRevision?.(); // Bypasses synchronous storage only when guarded writes can invalidate the cache.
+    let metaRevision = forCompass ? undefined : window.HobunjiStorageQuota?.getSaveMetaRevision?.(); // Discovery writers must notice world-list changes; avoid the extra guard call on a compass cache hit.
+    const cacheMatches = forCompass ? revision !== undefined && _discoveredLocalesCache.revision === revision
+      : metaRevision !== undefined && _discoveredLocalesCache.metaRevision === metaRevision; // No guarded full revision means use a live read for discovery.
+    if (allowRevision && cacheMatches && _discoveredLocalesCache.worldId === worldId && _discoveredLocalesCache.locales) {
+      if (forCompass) _localeCompassHits++;
+      return _discoveredLocalesCache.locales;
+    }
+    if (forCompass) { _localeCompassReads++; metaRevision = window.HobunjiStorageQuota?.getSaveMetaRevision?.(); } // A cache miss seeds both revision paths.
     try {
-      const meta = JSON.parse(localStorage.getItem('hobunjiSaveMeta') || 'null');
-      return (meta?.worlds || []).find(w => w.id === worldId)?.discoveredLocales ?? {};
-    } catch { return {}; }
+      const raw = localStorage.getItem('hobunjiSaveMeta') || 'null'; // Explicit map and unguarded discovery reads remain live.
+      if (_discoveredLocalesCache.worldId !== worldId || _discoveredLocalesCache.raw !== raw) {
+        const meta = JSON.parse(raw);
+        _discoveredLocalesCache = {
+          worldId, raw, locales: (meta?.worlds || []).find(w => w.id === worldId)?.discoveredLocales ?? {}, revision, metaRevision,
+        };
+      } else { _discoveredLocalesCache.revision = revision; _discoveredLocalesCache.metaRevision = metaRevision; }
+      return _discoveredLocalesCache.locales;
+    } catch {
+      _discoveredLocalesCache = { worldId: null, raw: null, locales: null, revision: undefined, metaRevision: undefined }; // Corrupt or unreadable storage cannot reveal stale discoveries.
+      return {};
+    }
   }
-  function _saveDiscoveredLocales(discovered) {
+  function _saveDiscoveredLocales(additions) {
     const worldId = deps.tothalWorldId();
-    if (!worldId) return;
+    if (!worldId) return null;
     try {
       const meta = JSON.parse(localStorage.getItem('hobunjiSaveMeta') || 'null');
       const world = (meta?.worlds || []).find(w => w.id === worldId);
-      if (!world) return;
-      world.discoveredLocales = discovered;
-      localStorage.setItem('hobunjiSaveMeta', JSON.stringify(meta));
-    } catch {}
+      if (!world) return null;
+      const discovered = { ...world.discoveredLocales }; // Merge ONLY new discoveries into the fresh canonical world, never a cached snapshot.
+      const saved = []; // Only newly persisted or upgraded records should produce discovery toasts.
+      for (const [key, record] of Object.entries(additions)) {
+        const current = discovered[key];
+        if (current && (!record.entered || current.entered === true)) continue;
+        discovered[key] = current ? { ...record, ...current, entered: true } : record; // Preserve an existing first-discovery year and metadata when upgrading an entry-only landmark.
+        saved.push(key);
+      }
+      if (saved.length) {
+        world.discoveredLocales = discovered;
+        localStorage.setItem('hobunjiSaveMeta', JSON.stringify(meta));
+      }
+      // Do not seed a revision from a write which might have raced another tab; the next read validates canonical storage.
+      _discoveredLocalesCache.revision = undefined;
+      _discoveredLocalesCache.metaRevision = undefined;
+      return saved;
+    } catch { return null; } // Failed writes must not modify the cached object or claim a discovery succeeded.
   }
 
   // All currently-placed locale instances this session, fixed + randomly
-  // stamped: [{ localeId, name, category, zoneId, col, row, fixed, alwaysVisible }].
-  function _allLocaleInstances() {
-    const out = FIXED_LOCALE_LANDMARKS.map(f => ({ localeId: f.localeId, name: f.name, category: f.category, zoneId: f.zoneId, col: f.col, row: f.row, fixed: true, alwaysVisible: false }));
+  // stamped: [{ localeId, name, category, zoneId, col, row, fixed, alwaysVisible, shiftSecret }].
+  function _allLocaleInstances(zoneFilter) {
+    const out = FIXED_LOCALE_LANDMARKS.filter(f => zoneFilter === undefined || f.zoneId === zoneFilter).map(f => ({ localeId: f.localeId, name: f.name, category: f.category, zoneId: f.zoneId, col: f.col, row: f.row, fixed: true, alwaysVisible: false }));
     for (const zoneId of (typeof WildernessMapGenerator !== 'undefined' ? WildernessMapGenerator.zoneMapIds() : [])) {
+      if (zoneFilter !== undefined && zoneId !== zoneFilter) continue; // Discovery never needs to expand other regions' locales.
       const layout = deps._zoneLayouts.get(zoneId);
       for (const inst of (layout?.localeInstances || [])) {
-        out.push({ localeId: inst.localeId, name: inst.name, category: inst.category, zoneId, col: inst.x, row: inst.y, fixed: false, alwaysVisible: !!inst.alwaysVisible });
+        out.push({ localeId: inst.localeId, name: inst.name, category: inst.category, zoneId, col: inst.x, row: inst.y, fixed: false,
+          shiftSecret: !inst.alwaysVisible && (inst.shiftGeneratedSecret === true
+            || (inst.shiftGeneratedSecret == null && (inst.category === 'ruin_entrance'
+              || (inst.category === 'great_fey_shrine' && inst.localeId !== 'locale_banubu_shrine')))), // Older caches need category fallback; explicit authored opt-outs and always-visible locations stay persistent.
+          alwaysVisible: !ENTER_ONLY_LOCALE_IDS.has(inst.localeId) && !!inst.alwaysVisible });
       }
     }
     return out;
   }
 
+  const isBlossomHuntLocale = id => String(id || '').startsWith('locale_five_blossoms_'); // Seasonal puzzle trees are never map markers or selectable compass waypoints.
+  const ENTER_ONLY_LOCALE_IDS = new Set(['locale_banubu_shrine']); // Only a successful interior visit may reveal these locales on the map.
+
+  function localeDiscoveryKey(instance) {
+    return instance?.shiftSecret
+      ? `${instance.localeId}:tothal:${deps.currentTothalYear()}`
+      : instance.localeId; // Shift-generated mysteries must be discovered again; fixed story landmarks retain history.
+  }
+
+  function localeIsDiscovered(instance, discovered) {
+    const current = discovered[localeDiscoveryKey(instance)]; // New secret discoveries belong to a single Tothal cycle.
+    const legacy = instance?.shiftSecret ? discovered[instance.localeId] : null; // Older saves used a non-year-qualified shrine id.
+    const record = current || (legacy && Number(legacy.firstDiscoveredYear) === Number(deps.currentTothalYear()) ? legacy : null); // Keep a discovery from this very cycle after upgrading, but never reveal it in later Shifts.
+    return ENTER_ONLY_LOCALE_IDS.has(instance.localeId) ? record?.entered === true : !!record;
+  }
+
+  function discoverEnteredLocale(localeId) {
+    if (!ENTER_ONLY_LOCALE_IDS.has(localeId) || deps?.getCurrentArea?.() !== 'map_i_den_banubu') return false;
+    const known = _loadDiscoveredLocales(false, true); // Guarded revision permits reuse; unguarded storage retains the live read.
+    if (known[localeId]?.entered) return false;
+    const instance = _allLocaleInstances().find(item => item.localeId === localeId);
+    const additions = { [localeId]: { // Send only the proposed upgrade, not cached records.
+      name: instance?.name || "Banubu's Cave",
+      category: instance?.category || 'great_fey_shrine',
+      firstDiscoveredYear: deps.currentTothalYear(), // Fresh canonical merge preserves an existing earlier discovery year.
+      entered: true,
+    } };
+    const saved = _saveDiscoveredLocales(additions);
+    if (!saved?.length) return false;
+    deps.showToast?.("Discovered: Banubu's Cave", true);
+    return true;
+  }
+
   // Called whenever fog newly reveals ground in `zoneId` -- checks every
   // locale instance currently placed there against the just-revealed
-  // radius and flags it discovered forever. Discovery only ever records
+  // radius and records its discovery for this Shift (permanently for fixed
+  // landmarks). Discovery records only
   // *that* a locale was found, never *where* -- the map always draws
-  // discovered locales from _allLocaleInstances()'s live current placement,
-  // so "current location... if you've discovered them before" holds even
-  // after a later Tothal Shift moves it, with no need to physically
-  // revisit it again first.
+  // discovered locales from _allLocaleInstances()'s live current placement.
+  // Shift secrets require rediscovery in each new cycle; permanent authored
+  // locales retain their previous discoveries and current coordinates.
   function _checkLocaleDiscovery(zoneId, pc, pr) {
-    const discovered = _loadDiscoveredLocales();
-    let changed = false;
-    for (const inst of _allLocaleInstances()) {
-      if (inst.zoneId !== zoneId || discovered[inst.localeId]) continue;
+    let known = null; // Read once only if a local landmark could be discovered.
+    let additions = null; // Only tentative new records; canonical metadata is re-read before merging.
+    for (const inst of _allLocaleInstances(zoneId)) {
+      _fogWork.localeChecks++;
+      if (ENTER_ONLY_LOCALE_IDS.has(inst.localeId)) continue;
       const dist = Math.hypot(inst.col - pc, inst.row - pr);
       if (dist > FOG_REVEAL_RADIUS) continue;
-      discovered[inst.localeId] = { name: inst.name, category: inst.category, firstDiscoveredYear: deps.currentTothalYear() };
-      changed = true;
-      deps.showToast(`Discovered: ${inst.name}`, true);
+      if (!known) {
+        _fogWork.localeMetadataReads++;
+        known = _loadDiscoveredLocales(false, true);
+      }
+      const discoveryKey = localeDiscoveryKey(inst); // Rerolled shrine map pins expire naturally with the previous Tothal year.
+      if (localeIsDiscovered(inst, known) || additions?.[discoveryKey]) continue;
+      if (!additions) additions = Object.create(null);
+      additions[discoveryKey] = { name: inst.name, category: inst.category, firstDiscoveredYear: deps.currentTothalYear() };
     }
-    if (changed) _saveDiscoveredLocales(discovered);
+    if (!additions) return;
+    const saved = _saveDiscoveredLocales(additions);
+    for (const key of saved || []) deps.showToast?.(`Discovered: ${additions[key].name}`, true);
+  }
+
+  // Reveal only the new disk minus the previous disk. Each previous span is
+  // already marked in this exact bitset, even when clipped at a map boundary.
+  function _revealFogFrontier(entry, pc, pr, previous) {
+    const R = FOG_REVEAL_RADIUS;
+    const overlap = previous?.entry === entry && Math.abs(pc - previous.c) <= 2 * R && Math.abs(pr - previous.r) <= 2 * R;
+    let changed = false;
+    let checks = 0; // Count actual bitset visits (not already-proven overlap).
+    _fogWork.passes++;
+    if (overlap) _fogWork.frontier++; else _fogWork.full++;
+    for (let dr = -R; dr <= R; dr++) {
+      const row = pr + dr;
+      if (row < 0 || row >= entry.rows) continue;
+      const half = FOG_ROW_HALF_WIDTHS[dr + R];
+      const lo = Math.max(0, pc - half), hi = Math.min(entry.cols - 1, pc + half);
+      if (lo > hi) continue;
+      const oldOffset = overlap ? row - previous.r : R + 1;
+      if (Math.abs(oldOffset) > R) {
+        for (let c = lo; c <= hi; c++) { checks++; if (_fogReveal(entry, c, row)) changed = true; }
+        continue;
+      }
+      const oldHalf = FOG_ROW_HALF_WIDTHS[oldOffset + R];
+      const leftEnd = Math.min(hi, previous.c - oldHalf - 1);
+      const rightStart = Math.max(lo, previous.c + oldHalf + 1);
+      for (let c = lo; c <= leftEnd; c++) { checks++; if (_fogReveal(entry, c, row)) changed = true; }
+      for (let c = rightStart; c <= hi; c++) { checks++; if (_fogReveal(entry, c, row)) changed = true; }
+    }
+    _fogWork.tileChecks += checks;
+    return changed;
   }
 
   let _lastFogRevealTile = null;
+  let _fogDirty = true; // Set by PlayerTileEvents; world/year changes are caught by the idle re-check below.
+  let _fogCheckedAt = -Infinity;
+  const FOG_IDLE_RECHECK_MS = 1000; // Covers a Tothal Shift / world switch while standing still, and a missing event source.
   function updateZoneFogAroundPlayer() {
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const fogDue = _fogDirty || nowMs < _fogCheckedAt || nowMs - _fogCheckedAt >= FOG_IDLE_RECHECK_MS || !window.PlayerTileEvents; // Existing tile/idle reveal cadence.
+    if (!fogDue) return; // Stationary frames still do no lookups or string work.
     const currentArea = deps.getCurrentArea();
+    // The scenery owner already rejects unchanged scene/layout/world/year identities. Do not throttle its collision registration on same-area replacements.
+    const sceneryTiming = window.PerfProfiler?.begin?.('tile work: landmark scenery identity');
+    try { window.WildernessLandmarkScenery?.update?.(); }
+    finally { window.PerfProfiler?.end?.(sceneryTiming); }
+    _fogDirty = false;
+    _fogCheckedAt = nowMs;
+    if (currentArea === 'map_i_den_banubu') discoverEnteredLocale('locale_banubu_shrine'); // The existing fog tick also handles interior entry without introducing a polling system.
     if (!deps._isZoneArea(currentArea)) return;
     const zoneId = currentArea;
-    const entry = _loadZoneFog(zoneId);
+    const scopeTiming = window.PerfProfiler?.begin?.('tile work: fog scope');
+    let entry; // World/year/layout-scoped fog entry used for the current reveal.
+    try { entry = _loadZoneFog(zoneId); }
+    finally { window.PerfProfiler?.end?.(scopeTiming); }
     if (!entry) return;
     const player = deps.player;
+    if (!Number.isFinite(player?.x) || !Number.isFinite(player?.y) || !Number.isFinite(deps.TILE) || deps.TILE <= 0) return;
     const pc = Math.floor(player.x / deps.TILE), pr = Math.floor(player.y / deps.TILE);
-    if (_lastFogRevealTile && _lastFogRevealTile.zoneId === zoneId && _lastFogRevealTile.c === pc && _lastFogRevealTile.r === pr) return;
-    _lastFogRevealTile = { zoneId, c: pc, r: pr };
-    let changed = false;
-    const R = FOG_REVEAL_RADIUS, R2 = R * R;
-    for (let dr = -R; dr <= R; dr++) {
-      for (let dc = -R; dc <= R; dc++) {
-        if (dc * dc + dr * dr > R2) continue;
-        if (_fogReveal(entry, pc + dc, pr + dr)) changed = true;
+    if (!Number.isSafeInteger(pc) || !Number.isSafeInteger(pr)) return; // Invalid transition positions cannot establish a valid frontier.
+    const previous = _lastFogRevealTile; // Cache entry identity includes world, Tothal year and map dimensions.
+    const sameTile = previous?.entry === entry && previous.c === pc && previous.r === pr; // Fog bits are unchanged, but a replacement layout or failed discovery can require another locale check.
+    if (!sameTile) {
+      const frontierTiming = window.PerfProfiler?.begin?.('tile work: fog frontier');
+      let changed; // Persist only genuinely new fog bits, exactly as before.
+      try { changed = _revealFogFrontier(entry, pc, pr, previous); }
+      finally { window.PerfProfiler?.end?.(frontierTiming); }
+      _lastFogRevealTile = { entry, c: pc, r: pr };
+      if (changed) {
+        const saveTiming = window.PerfProfiler?.begin?.('tile work: fog persistence');
+        try { _saveZoneFog(zoneId); }
+        finally { window.PerfProfiler?.end?.(saveTiming); }
       }
     }
-    if (changed) { _saveZoneFog(zoneId); }
-    _checkLocaleDiscovery(zoneId, pc, pr);
+    const localeTiming = window.PerfProfiler?.begin?.('tile work: locale discovery');
+    try { _checkLocaleDiscovery(zoneId, pc, pr); }
+    finally { window.PerfProfiler?.end?.(localeTiming); }
   }
 
   // ── Wilderness map rendering (shared by the minimap widget and the
@@ -182,7 +359,7 @@
     rock: '#6b6f76', river: '#2f6fb8', stream: '#4f9bd9', waterfall: '#bfe9f7',
     tilled: '#5a4327', raised: '#7a6248', trench: '#2a1f16', paddy: '#33628a', ramp: '#8f8460',
   };
-  const WMAP_LOCALE_COLORS = { dwelling: '#7fe89a', great_fey_shrine: '#c084fc', story_poi: '#6ec6f0', ruin_entrance: '#e0b04a', ruin_hole: '#ff7a3d', misc: '#f0f0f0' }; // ruin_*: js/ruin-sites.js cliff entrances and burrow holes.
+  const WMAP_LOCALE_COLORS = { dwelling: '#7fe89a', great_fey_shrine: '#c084fc', story_poi: '#6ec6f0', ruin_entrance: '#e0b04a', ruin_hole: '#ff7a3d', life_totem: '#6edb9b', misc: '#f0f0f0' }; // ruin_*: js/ruin-sites.js cliff entrances and burrow holes.
   let _waypointCacheWorldId = null; // Used to avoid parsing the full save-meta JSON on every 30 Hz compass update.
   let _waypointCache; // `undefined` means this world's waypoint has not been loaded yet; null means it has no waypoint.
   let _threatDiscoveryCacheWorldId = null; // Used with the year below so den/camp discoveries survive reloads without leaking across worlds or Shifts.
@@ -310,7 +487,7 @@
     const discovered = _loadDiscoveredLocales();
     const landmarks = [];
     for (const inst of _allLocaleInstances()) {
-      if (inst.zoneId !== zoneId || (!inst.alwaysVisible && !discovered[inst.localeId])) continue;
+      if (isBlossomHuntLocale(inst.localeId) || inst.zoneId !== zoneId || (!inst.alwaysVisible && !localeIsDiscovered(inst, discovered))) continue;
       landmarks.push({
         id: `locale:${inst.localeId}`, source: 'locale', localeId: inst.localeId,
         label: inst.name, category: inst.category || 'misc', zoneId,
@@ -334,24 +511,32 @@
     return landmarks;
   }
 
-  function _resolvedWaypoint() {
+  function _resolvedWaypoint(forCompass = false) {
     const saved = _loadWaypoint();
     if (!saved) return null;
     if (saved.source === 'locale') {
+      if (isBlossomHuntLocale(saved.localeId)) return null; // Old saved waypoints cannot reveal a hidden blossom's location.
+      if (ENTER_ONLY_LOCALE_IDS.has(saved.localeId) && !localeIsDiscovered({ localeId: saved.localeId }, _loadDiscoveredLocales(forCompass))) return null; // Hide stale previously-selected Banubu waypoints until the cave is actually entered.
       const live = _allLocaleInstances().find(inst => inst.localeId === saved.localeId);
+      if (!live && (saved.category === 'life_totem' || saved.category === 'ruin_entrance'
+          || (saved.category === 'great_fey_shrine' && saved.localeId !== 'locale_banubu_shrine'))) return null; // A site that vanished in the Shift cannot keep its old waypoint.
+      if (live?.shiftSecret && !localeIsDiscovered(live, _loadDiscoveredLocales(forCompass))) return null; // A waypoint cannot reveal a new year's undiscovered secret.
       return live ? { ...saved, zoneId: live.zoneId, col: live.col + 0.5, row: live.row + 0.5, label: live.name } : saved;
     }
-    const liveThreat = [...(window.BanditCamps?.perceivedThreats || [])]
-      .find(([runtimeKey, info]) => (info.discoveryKey || runtimeKey) === saved.threatKey)?.[1];
-    const rememberedThreat = _loadDiscoveredThreats()[saved.threatKey];
-    const resolvedThreat = liveThreat || rememberedThreat;
+    let resolvedThreat; // Prefer the first matching live marker before consulting remembered discoveries.
+    for (const [runtimeKey, info] of window.BanditCamps?.perceivedThreats || []) {
+      if ((info.discoveryKey || runtimeKey) !== saved.threatKey) continue;
+      resolvedThreat = info;
+      break;
+    }
+    resolvedThreat ||= _loadDiscoveredThreats()[saved.threatKey];
     return resolvedThreat ? { ...saved, zoneId: resolvedThreat.zoneId, col: resolvedThreat.col, row: resolvedThreat.row, label: resolvedThreat.label || saved.label } : saved;
   }
 
   function _sameWaypoint(a, b) { return !!a && !!b && a.id === b.id; }
 
   function setWaypoint(landmark) {
-    if (!landmark || !Number.isFinite(landmark.col) || !Number.isFinite(landmark.row)) return;
+    if (!landmark || isBlossomHuntLocale(landmark.localeId) || !Number.isFinite(landmark.col) || !Number.isFinite(landmark.row)) return;
     const saved = {
       id: landmark.id, source: landmark.source, label: landmark.label,
       zoneId: landmark.zoneId, col: landmark.col, row: landmark.row,
@@ -379,7 +564,7 @@
 
   function getCompassWaypoint() {
     if (!deps) return null; // NavigationCompass starts polling before game.js injects WildernessMap deps; no world means no valid waypoint yet.
-    const waypoint = _resolvedWaypoint();
+    const waypoint = _resolvedWaypoint(true);
     return waypoint ? { ...waypoint } : null;
   }
 
@@ -447,8 +632,8 @@
     const selectedWaypoint = _resolvedWaypoint();
     const interactiveLandmarks = new Map(_visibleLandmarks(zoneId).map(landmark => [landmark.id, landmark]));
     for (const inst of _allLocaleInstances()) {
-      if (inst.zoneId !== zoneId) continue;
-      if (!inst.alwaysVisible && !discovered[inst.localeId]) continue;
+      if (inst.zoneId !== zoneId || isBlossomHuntLocale(inst.localeId)) continue;
+      if (!inst.alwaysVisible && !localeIsDiscovered(inst, discovered)) continue;
       const mx = (inst.col + 0.5) * scaleX, my = (inst.row + 0.5) * scaleY;
       ctx.beginPath();
       ctx.arc(mx, my, markerR, 0, Math.PI * 2);
@@ -629,6 +814,7 @@
   window.WildernessMap = {
     init,
     updateFogAroundPlayer: updateZoneFogAroundPlayer,
+    discoverEnteredLocale, // Explicit entry hook also used by BanubuSnore's already-registered lightweight scheduler.
     renderMapPanel: renderWildernessMapPanel,
     setWaypoint,
     clearWaypoint,
@@ -639,6 +825,6 @@
     getDiscoveredThreats: () => ({ ..._loadDiscoveredThreats() }),
     getCompassWaypoint,
     _test: Object.freeze({ visibleLandmarks:_visibleLandmarks }),
-    getDebug: () => ({ activeZone: _wmapActiveZone, waypoint: _resolvedWaypoint(), visibleLandmarks: _wmapActiveZone ? _visibleLandmarks(_wmapActiveZone).length : 0, rememberedThreats: Object.keys(_loadDiscoveredThreats()).length }),
+    getDebug: () => ({ activeZone: _wmapActiveZone, waypoint: _resolvedWaypoint(), visibleLandmarks: _wmapActiveZone ? _visibleLandmarks(_wmapActiveZone).length : 0, rememberedThreats: Object.keys(_loadDiscoveredThreats()).length, localeCompassReads: _localeCompassReads, localeCompassHits: _localeCompassHits, fogWork: { ..._fogWork } }),
   };
 })();

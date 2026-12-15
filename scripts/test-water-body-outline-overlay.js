@@ -218,7 +218,7 @@ assert.equal(sandboxWindow.WaterBodyOutlineOverlay.isTownPermanentRiverOptions({
 }), false);
 
 const townProbeLine = sandboxWindow.WaterBodyOutlineOverlay.formatPixelProbeLine(
-  'Pixel Probe report\n0. "town_merged_river_water" dist=5.273 visible=true'
+  [{ object: { name: 'town_merged_river_water' } }]
 );
 assert.match(townProbeLine, /sourceEdge=45%/,
   'water-specific diagnostics should expose the real protected-band setting');

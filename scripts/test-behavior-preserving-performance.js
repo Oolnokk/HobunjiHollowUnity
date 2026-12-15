@@ -47,7 +47,7 @@ function replayReticle(source, kind) {
       deps: {
         player: { x: 0, y: 0 }, TILE: 64, hostileObjects: [target, target],
         getCurrentArea: () => 'town', currentWeaponKey: () => 'hatchet',
-        weaponAbility: () => ({ rangePx: 64 }), getActiveTool: () => 'weapon', getHeldMode: () => drawn ? 'tool' : 'none',
+        weaponAbility: () => ({ rangePx: 64 }), getActiveTool: () => kind === 'ranged' ? 'ranged' : 'weapon', getHeldMode: () => drawn ? 'tool' : 'none',
       },
       loadout: { get: () => loadout }, comboData: { combo: [{ rangeMul: 1 }] },
       quickAttackData: { TECHNIQUES: { quick: { rangeMul: 1 } } },
@@ -81,19 +81,25 @@ function replayReticle(source, kind) {
   target.health = 0; tick();
   target.health = 100; target.areaId = 'elsewhere'; tick();
   target.areaId = 'town'; tick();
-  // Include root replacement in parity checks; do not bundle unrelated visual fixes.
+  // Include root replacement: a ranged sight must restore its retained hit color.
+  const filterBeforeReplacement = nodes.get(kind + 'HudReticle').style.filter;
   nodes.get(kind + 'HudReticle').remove(); tick();
+  const replacementFilter = nodes.get(kind + 'HudReticle').style.filter;
   api.dispose();
   assert.equal(frames.size, 0, 'dispose unregisters the scheduler callback');
-  return { outputs, steadyWrites };
+  return { outputs, steadyWrites, filterBeforeReplacement, replacementFilter };
 }
 
 for (const kind of ['melee', 'ranged']) {
   const path = `docs/js/combat/${kind}-hud-reticle.js`; // Selects the actual HUD runtime.
   const current = replayReticle(read(path), kind); // Replays the current implementation.
   assert.equal(current.steadyWrites, 0, `${kind}: unchanged frames perform no DOM writes`);
+  if (kind === 'ranged') assert.equal(current.replacementFilter, current.filterBeforeReplacement, 'ranged: recreated image retains live hit color');
   if (process.env.PERF_BASE_REF) {
     const baseline = replayReticle(cp.execFileSync('git', ['show', `${process.env.PERF_BASE_REF}:${path}`], { encoding: 'utf8' }), kind); // Optional exact before/after replay.
+    // The sole intentional visual change in this parity fixture is the
+    // recreated ranged image's stale-white filter. All other outputs still match.
+    if (kind === 'ranged') baseline.outputs.at(-1).appearance.style.filter = current.replacementFilter;
     assert.deepEqual(current.outputs, baseline.outputs, `${kind}: gameplay outputs and hit-query cadence match baseline`);
     console.log(`${kind}: 60 unchanged frames, DOM assignments ${baseline.steadyWrites} -> ${current.steadyWrites}`);
   }
@@ -148,7 +154,7 @@ function replayHandSync(source, diagnostic) {
   let useSecondary = true; // Switches to free-left-hand fallback in the same replay.
   const record = { rig: { placeHandWorld: (...args) => calls.push(args) }, fallback: { owners: {} } }; // Managed rig receiving frame and render synchronization.
   const context = {
-    syncing: false, global: { HobunjiHandGripModes: { currentModeKey: () => 'test' } },
+    syncing: false, gameDeps: null, inAttackEditor: () => false, global: { HobunjiHandGripModes: { currentModeKey: () => 'test' } },
     JSON: { stringify: value => { copies++; return JSON.stringify(value); }, parse: JSON.parse },
     playerKurrayaActive: () => false, freeRightHandFor: () => null,
     currentToolKey: () => 'axe', currentGripContext: () => 'melee',
@@ -164,7 +170,8 @@ function replayHandSync(source, diagnostic) {
     applyFallbackBoth: () => calls.push(['fallback', 'both']),
   }; // Isolates synchronization control flow while recording all pose-solver outputs.
   vm.createContext(context);
-  vm.runInContext(source.slice(source.indexOf('  function syncRigToTool('), source.indexOf('  const originalInstallGameRuntime')), context);
+  const prepareStart=source.indexOf('  function prepareGroundPoseForSockets('); // Include the real dependency in this isolated replay; older baseline refs lack it.
+  vm.runInContext(source.slice(prepareStart>=0?prepareStart:source.indexOf('  function syncRigToTool('), source.indexOf('  const originalInstallGameRuntime')), context);
   const holder = { parent: {}, visible: true }; // Visible equipped tool, then hidden below.
   const snapshots = []; // Explicit syncNow must retain its original diagnostic payload.
   for (let i = 0; i < 60; i++) snapshots.push(context.syncRigToTool(record, holder, diagnostic));

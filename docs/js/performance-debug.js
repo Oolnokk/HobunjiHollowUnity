@@ -40,8 +40,6 @@
     frameMs: 0,
     renderCpuMs: 0,
     renderSamples: 0,
-    renderer: null,
-    scene: null,
     calls: 0,
     triangles: 0,
     points: 0,
@@ -56,6 +54,7 @@
     longTaskMs: 0,
     longTaskMaxMs: 0,
     longTaskObserver: null,
+    longFrameObserver: null, // Opt-in Long Animation Frames observer attributes forced style/layout cost to browser-reported scripts.
     lastHeapBytes: 0,
     heapDeltaMbPerSec: 0,
     domNodeCount: 0,
@@ -68,6 +67,8 @@
     return String(Math.round(n));
   }
 
+  let saveBlobLengthCache = { revision: null, length: 0 }; // Profiler overlay's save-size line, keyed by HobunjiStorageQuota's save revision.
+
   function ensureProfilerOverlay() {
     let el = document.getElementById('perfProfilerOverlay');
     if (el) return el;
@@ -78,7 +79,11 @@
       padding: '8px 10px', borderRadius: '8px', pointerEvents: 'none',
       background: 'rgba(3,8,16,.82)', color: '#dbeafe', border: '1px solid rgba(125,211,252,.3)',
       font: '11px/1.35 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace',
-      whiteSpace: 'pre', textShadow: '0 1px 2px #000', minWidth: '230px'
+      whiteSpace: 'pre-wrap', textShadow: '0 1px 2px #000', minWidth: '230px',
+      // Bounded so it never covers the game: lists are capped in the overlay
+      // text (overlayList), long lines wrap, and anything past the box is clipped.
+      // Copy current (HobunjiCacheAudit) still reports everything.
+      maxWidth: 'min(560px, 48vw)', maxHeight: '58vh', overflow: 'hidden', fontSize: '10px'
     });
     document.body.appendChild(el);
     return el;
@@ -123,62 +128,39 @@
     perfState.scanMs = performance.now() - start;
   }
 
-  // Patching THREE.WebGLRenderer.prototype.render doesn't reach the game's
-  // actual renderer: r128 defines render() as an own instance property set
-  // inside the constructor closure, not on the shared prototype, and this
-  // codebase also constructs several OTHER independent WebGLRenderer
-  // instances (character-creation preview, farm-panel-core's 3D preview, …)
-  // whose own construction-order relative to the r128 compatibility bridge
-  // (js/social-action-r128-render-bridge.js) isn't guaranteed — so a
-  // prototype patch here could silently attach to the wrong instance, or
-  // none at all, while never erroring. game.js instead hands this module
-  // its one real gameplay renderer directly via attachRenderer() right
-  // after constructing it, and this patches that exact instance.
-  let rendererProfilerRetries = 0;
+  // Register only while profiling: ordinary renders pay no extra callback or timer.
+  let removeRendererProfiler = null; // Unregisters the diagnostic render hook on disable.
   function installRendererProfiler() {
-    const renderer = root.__hobunjiGameRenderer;
-    if (!renderer) {
-      // game.js may not have reached renderer creation yet if this module's
-      // own (async-loaded) script happens to run unusually early — retry
-      // for a few seconds rather than permanently giving up.
-      if (rendererProfilerRetries++ < 40) setTimeout(installRendererProfiler, 250);
-      return false;
-    }
-    if (renderer.__hobunjiPerfWrapped) return true;
-    const original = renderer.render;
-    if (typeof original !== 'function') return false;
-    renderer.__hobunjiPerfWrapped = true;
-    renderer.render = function hobunjiProfiledRender(scene, camera) {
-      // Captured unconditionally (cheap: two reference assignments) so
-      // getLiveGpuInfo() below can report real-time renderer.info numbers
-      // — and the low-FPS auto-snapshot watcher can trigger a cache audit
-      // — without requiring the user to have opted into the (heavier)
-      // Performance Profiler overlay first.
-      perfState.renderer = this;
-      perfState.scene = scene;
-      if (!profilerEnabled) return original.call(this, scene, camera);
-      const start = performance.now();
-      const result = original.call(this, scene, camera);
-      const elapsed = performance.now() - start;
-      perfState.renderCpuMs += elapsed;
-      perfState.renderSamples += 1;
-      const info = this.info;
-      if (info) {
-        perfState.calls = Number(info.render?.calls) || 0;
-        perfState.triangles = Number(info.render?.triangles) || 0;
-        perfState.points = Number(info.render?.points) || 0;
-        perfState.lines = Number(info.render?.lines) || 0;
-        perfState.geometries = Number(info.memory?.geometries) || 0;
-        perfState.textures = Number(info.memory?.textures) || 0;
-      }
-      return result;
-    };
-    // held-object-render-order.js's internal depth-replay passes look for the
-    // TRUE, undecorated render() by walking a chain of __hobunji*Original
-    // markers (see its unwrapRendererRender) — without this marker those
-    // replay passes stop unwrapping here instead of reaching the real render.
-    renderer.render.__hobunjiPerfDebugOriginal = original;
+    if (removeRendererProfiler) return true;
+    if (!root.RenderHooks?.register) return false;
+    removeRendererProfiler = root.RenderHooks.register({
+      id: 'performance-debug-native-pass',
+      owner: 'performance-debug.js',
+      scope: 'render',
+      order: 1e9,
+      appliesTo: ctx => ctx.renderer === root.__hobunjiGameRenderer,
+      before: () => performance.now(),
+      afterRender(ctx, startedAt) {
+        if (!Number.isFinite(startedAt)) return;
+        perfState.renderCpuMs += performance.now() - startedAt;
+        perfState.renderSamples += 1;
+        const info = ctx.renderer.info; // Current native submission counters, not preview renderer counters.
+        if (info) {
+          perfState.calls = Number(info.render?.drawCalls ?? info.render?.calls) || 0; // Running total within the world frame (see world-render-pipeline.js renderFrame).
+          perfState.triangles = Number(info.render?.triangles) || 0;
+          perfState.points = Number(info.render?.points) || 0;
+          perfState.lines = Number(info.render?.lines) || 0;
+          perfState.geometries = Number(info.memory?.geometries) || 0;
+          perfState.textures = Number(info.memory?.textures) || 0;
+        }
+      },
+    });
     return true;
+  }
+
+  function uninstallRendererProfiler() {
+    removeRendererProfiler?.();
+    removeRendererProfiler = null;
   }
 
   function ensureLongTaskObserver() {
@@ -212,16 +194,98 @@
     perfState.longTaskObserver = null;
   }
 
-  // js/outline-render-performance.js already wraps the renderer one layer
-  // closer to the true native render than held-object-render-order.js does
-  // (it loads earlier, via house-pieces.js's script chain, so everything
-  // else installed after it -- terrain-render-chunks.js,
-  // natural-surface-stretch-post-jigsaw.js, held-object-render-order.js --
-  // wraps AROUND it, not the reverse). Its own lifetime per-pass CPU-ms
-  // average therefore isolates "this layer plus everything below it" from
-  // the outer layers' overhead, without needing a second timing system —
-  // reuses its existing snapshot() instead of re-instrumenting the same
-  // render() calls a third time.
+  const LONG_FRAME_SOURCE_LIMIT = 24; // Bounds retained script attribution records during long performance sessions.
+  let longFrameSupported = null; // Null until an opt-in observation attempt; false means unsupported by this browser.
+  let longFrameStats = null; // Reset when profiling begins; read by the mobile overlay and copied performance snapshots.
+
+  function makeLongFrameStats() {
+    return {
+      frames: 0, totalMs: 0, maxMs: 0, styleLayoutPhaseMs: 0, styleLayoutFrames: 0, forcedStyleMs: 0,
+      menuOpen: { frames: 0, totalMs: 0, styleLayoutPhaseMs: 0, forcedStyleMs: 0 },
+      menuClosed: { frames: 0, totalMs: 0, styleLayoutPhaseMs: 0, forcedStyleMs: 0 },
+      sources: new Map(),
+    };
+  }
+
+  function longFrameSnapshot() {
+    const stats = longFrameStats;
+    return {
+      supported: longFrameSupported,
+      recording: !!perfState.longFrameObserver && profilerEnabled,
+      frames: stats?.frames || 0,
+      totalMs: Number((stats?.totalMs || 0).toFixed(2)),
+      maxMs: Number((stats?.maxMs || 0).toFixed(2)),
+      // This interval also includes rendering after the layout phase begins,
+      // so it is NOT the pure Recalculate Style time from DevTools.
+      styleLayoutPhaseMs: Number((stats?.styleLayoutPhaseMs || 0).toFixed(2)),
+      styleLayoutFrames: stats?.styleLayoutFrames || 0,
+      // This only counts synchronous style/layout forced within attributed scripts,
+      // NOT the browser's entire Recalculate Style time shown in DevTools.
+      forcedStyleMs: Number((stats?.forcedStyleMs || 0).toFixed(2)),
+      menuOpen: { ...(stats?.menuOpen || { frames: 0, totalMs: 0, styleLayoutPhaseMs: 0, forcedStyleMs: 0 }) },
+      menuClosed: { ...(stats?.menuClosed || { frames: 0, totalMs: 0, styleLayoutPhaseMs: 0, forcedStyleMs: 0 }) },
+      scripts: [...(stats?.sources || [])].sort((a, b) => b[1].forcedStyleMs - a[1].forcedStyleMs)
+        .slice(0, 8).map(([source, value]) => ({ source, ...value })),
+    };
+  }
+
+  function ensureLongFrameObserver() {
+    if (!profilerEnabled || perfState.longFrameObserver || !root.PerformanceObserver) return;
+    longFrameStats = makeLongFrameStats();
+    try {
+      const observer = new root.PerformanceObserver(list => {
+        for (const entry of list.getEntries()) {
+          if (!profilerEnabled || !Number.isFinite(entry.duration)) continue;
+          const stats = longFrameStats;
+          if (!stats) continue;
+          const duration = Math.max(0, entry.duration);
+          const open = document.getElementById('menuPanel')?.classList?.contains('open') === true;
+          const bucket = open ? stats.menuOpen : stats.menuClosed;
+          stats.frames++;
+          stats.totalMs += duration;
+          stats.maxMs = Math.max(stats.maxMs, duration);
+          bucket.frames++;
+          bucket.totalMs += duration;
+          const styleStart = Number(entry.styleAndLayoutStart); // Browser phase boundary, not a JS execution timer.
+          const frameEnd = Number(entry.startTime) + duration;
+          if (Number.isFinite(styleStart) && styleStart > 0 && Number.isFinite(frameEnd) && frameEnd >= styleStart) {
+            const phaseMs = frameEnd - styleStart; // Upper bound: style/layout plus later rendering/presentation.
+            stats.styleLayoutPhaseMs += phaseMs;
+            stats.styleLayoutFrames++;
+            bucket.styleLayoutPhaseMs += phaseMs;
+          }
+          for (const script of entry.scripts || []) {
+            const forced = Math.max(0, Number(script?.forcedStyleAndLayoutDuration) || 0);
+            if (!forced) continue;
+            stats.forcedStyleMs += forced;
+            bucket.forcedStyleMs += forced;
+            const sourceURL = String(script.sourceURL || 'unattributed').split('?')[0];
+            let source = sourceURL.includes('/docs/') ? sourceURL.slice(sourceURL.lastIndexOf('/docs/') + 6) : sourceURL.split('/').pop();
+            source = (source || 'unattributed').slice(0, 100);
+            if (!stats.sources.has(source) && stats.sources.size >= LONG_FRAME_SOURCE_LIMIT) source = 'other sources';
+            const value = stats.sources.get(source) || { forcedStyleMs: 0, calls: 0 };
+            value.forcedStyleMs += forced;
+            value.calls++;
+            stats.sources.set(source, value);
+          }
+        }
+      });
+      observer.observe({ type: 'long-animation-frame', buffered: false });
+      perfState.longFrameObserver = observer;
+      longFrameSupported = true;
+    } catch (_) {
+      longFrameSupported = false; // Old/non-Chromium browser: profiling works without the optional Long Animation Frames API.
+    }
+  }
+
+  function stopLongFrameObserver() {
+    try { perfState.longFrameObserver?.disconnect?.(); } catch (_) {}
+    perfState.longFrameObserver = null;
+  }
+
+  // The outline transaction sits inside the held-object transaction. Its
+  // lifetime timing includes the native draw and registered presentation
+  // hooks. The world pipeline separately times the complete render passes.
   function outlineRenderPerfLine() {
     const snap = root.OutlineRenderPerformance?.snapshot?.();
     const lifetime = snap?.lifetime;
@@ -282,6 +346,13 @@
     };
   }
 
+  const OVERLAY_TIMED_ROWS = 12; // On-screen rows per list; the lists accumulate every name ever seen.
+  const OVERLAY_CALLER_ROWS = 4;
+  function overlayList(rows, limit) {
+    if (rows.length <= limit) return rows;
+    return [...rows.slice(0, limit), `  … +${rows.length - limit} more (Copy current has all)`];
+  }
+
   function profilerText() {
     const avgRender = perfState.renderSamples ? perfState.renderCpuMs / perfState.renderSamples : 0;
     const geom = Object.entries(perfState.geometryCategories).sort((a,b) => b[1] - a[1]);
@@ -305,7 +376,12 @@
       .filter(([name]) => name.startsWith('currentLivestock miss caller: '))
       .sort((a, b) => b[1].samples - a[1].samples);
     const wildlifeLod = root.WildernessSimulationLOD?.snapshot?.(); // Adds active/sleeping creature counts to the same mobile-visible overlay.
+    const groundDetour = perfState.subsystem.get('creature ground detour search'); // Peak search cost stays visible even if most attempts are cheap.
+    const cliffDetour = perfState.subsystem.get('creature cliff entry search'); // Separates searches for a handhold from normal ground detours.
+    const frozenPortraits = root.PNGPlaneAvatar?.meshBudget?.frozenSnapshot?.(); // Expose pose reuse in the mobile performance overlay.
     const outlinePerfLine = outlineRenderPerfLine();
+    const npcVisual = root.NpcViewFrustumCull?.snapshot?.() || null; // Counters for the last world-render view, independent of NPC simulation.
+    const actorOcclusion = root.ActorRenderOcclusion?.snapshot?.() || null; // Mobile-query culling counts without devtools.
     const schedulerProfile = schedulerProfileSnapshot();
     const schedulerOutsideMs = schedulerProfile?.outsideGameLoopMs || 0;
     const unattributedFrameMs = gameLoopTotal ? perfState.frameMs - gameLoopTotal.avg - schedulerOutsideMs : null;
@@ -330,7 +406,15 @@
         ? `Scheduler top (avg ≥${SCHEDULER_SUBSCRIBER_DISPLAY_FLOOR_MS}ms):\n${schedulerTop.map(entry => `  ${entry.id} [${entry.phase}] ${entry.averageDurationMs.toFixed(2)} ms  last ${entry.lastDurationMs.toFixed(2)} ms  ×${entry.callCount}`).join('\n')}`
         : (schedulerProfile?.profilingEnabled ? 'Scheduler top: none above display floor yet' : 'Scheduler timings: profiler disabled'),
       ...(outlinePerfLine ? [outlinePerfLine] : []),
-      `Render CPU ${avgRender.toFixed(2)} ms`,
+      ...(frozenPortraits?.enabled ? [`Frozen portraits: ${frozenPortraits.flat} flat · ${frozenPortraits.posed} baked · ${frozenPortraits.trianglesSaved} fewer triangles per eligible draw`] : []),
+      npcVisual ? `NPC view cull: ${npcVisual.hidden}/${npcVisual.eligible} camera-hidden · ${npcVisual.replayHidden}/${npcVisual.replayChecks} depth-replay skips · ${npcVisual.close} near · ${npcVisual.inside} onscreen${npcVisual.diagnostic ? ' · TEST: all NPC visuals hidden' : ''}` : 'NPC view culling: unavailable',
+      actorOcclusion ? `Actor occlusion: ${actorOcclusion.frustumHidden} frustum · ${actorOcclusion.occludedHidden} covered · ${actorOcclusion.visible} drawn · ${actorOcclusion.corpseFrustumHidden + actorOcclusion.corpseOccludedHidden}/${actorOcclusion.corpseCandidates} corpse rigs culled · ${actorOcclusion.probes} GPU probes · ${actorOcclusion.queriesPending} pending · ${actorOcclusion.gpuAvailable ? 'WebGL2 active' : actorOcclusion.gpuError ? 'fail-open' : 'GPU unavailable'}` : 'Actor occlusion: unavailable',
+      (() => { // AutoLOD effect on this frame's draws.
+        const lod = root.GeometryAutoLOD?.snapshot?.();
+        return `Render reuse: ${lod?.enabled ? `${lod.renderGeometryChecks} AutoLOD source checks · ${lod.renderSwaps} draw swaps` : 'AutoLOD off'}`;
+      })(),
+      `Native render CPU/pass ${avgRender.toFixed(2)} ms`,
+      `Creature path searches: ground ${groundDetour?.samples || 0} (max ${(groundDetour?.max || 0).toFixed(2)} ms) · cliff ${cliffDetour?.samples || 0} (max ${(cliffDetour?.max || 0).toFixed(2)} ms)`,
       `Draw calls ${formatCount(perfState.calls)}   tris ${formatCount(perfState.triangles)}`,
       `GPU refs  geom ${formatCount(perfState.geometries)}   tex ${formatCount(perfState.textures)}`,
       `Top visible geometry: ${topLine}`,
@@ -339,13 +423,13 @@
       // the same 2ms average firing hundreds of times is a real per-second
       // budget problem the plain average alone can't distinguish.
       subsystems.length
-        ? `Timed (≥${SUBSYSTEM_DISPLAY_FLOOR_MS}ms):\n${subsystems.map(([name, value]) => `  ${name} ${value.avg.toFixed(2)} ms  ×${value.samples}`).join('\n')}`
+        ? `Timed (≥${SUBSYSTEM_DISPLAY_FLOOR_MS}ms):\n${overlayList(subsystems.map(([name, value]) => `  ${name} ${value.avg.toFixed(2)} ms  ×${value.samples}`), OVERLAY_TIMED_ROWS).join('\n')}`
         : 'Timed subsystems: none above the display floor',
       ...(livestockCallers.length
-        ? [`_loadWorldLivestock cache-miss callers:\n${livestockCallers.map(([name, value]) => `  ${name.slice('_loadWorldLivestock miss caller: '.length)}  ×${value.samples}`).join('\n')}`]
+        ? [`_loadWorldLivestock cache-miss callers:\n${overlayList(livestockCallers.map(([name, value]) => `  ${name.slice('_loadWorldLivestock miss caller: '.length)}  ×${value.samples}`), OVERLAY_CALLER_ROWS).join('\n')}`]
         : []),
       ...(currentLivestockCallers.length
-        ? [`currentLivestock() (livestock-nursery.js) callers:\n${currentLivestockCallers.map(([name, value]) => `  ${name.slice('currentLivestock miss caller: '.length)}  ×${value.samples}`).join('\n')}`]
+        ? [`currentLivestock() (livestock-nursery.js) callers:\n${overlayList(currentLivestockCallers.map(([name, value]) => `  ${name.slice('currentLivestock miss caller: '.length)}  ×${value.samples}`), OVERLAY_CALLER_ROWS).join('\n')}`]
         : []),
       wildlifeLod ? `LOD bandits ${wildlifeLod.activeBandits}/${wildlifeLod.totalBandits} active · wildlife ${wildlifeLod.visuallyActiveWildlife}/${wildlifeLod.totalWildlife} visible` : 'LOD counts unavailable',
       // longTaskMs is the browser's OWN measured total main-thread-blocking
@@ -355,6 +439,12 @@
       // the browser bundles into these tasks (e.g. style/layout work done
       // just before a rAF callback runs) isn't captured by any JS timer.
       `Long tasks: ${perfState.longTasks}  Σ${perfState.longTaskMs.toFixed(1)}ms  max ${perfState.longTaskMaxMs.toFixed(1)}ms   profiler scan ${perfState.scanMs.toFixed(2)} ms`,
+      (() => {
+        const sample = longFrameSnapshot(); // LoAF measures long frames and attributed forced layouts, not the total browser style recalculation.
+        if (!sample.supported) return 'Long frames / forced layout: browser API unavailable';
+        const forcedTop = sample.scripts.slice(0, 3).map(script => `${script.source} ${script.forcedStyleMs.toFixed(1)}ms ×${script.calls}`).join('; ');
+        return `Long frames (≥50ms): ${sample.frames}, total ${sample.totalMs.toFixed(0)}ms, max ${sample.maxMs.toFixed(0)}ms; browser style/layout-to-end ${sample.styleLayoutPhaseMs.toFixed(1)}ms (${sample.styleLayoutFrames} frames); forced style/layout ${sample.forcedStyleMs.toFixed(1)}ms (open ${sample.menuOpen.frames} frames / closed ${sample.menuClosed.frames})${forcedTop ? ' | Forced layout sources: ' + forcedTop : ''}`;
+      })(),
       // Chrome-only. A large sustained value here (tens of MB/sec) points at
       // GC pauses as a real candidate for time that isn't inside gameLoop
       // and wasn't caught by the rAF/MutationObserver instrumentation --
@@ -380,28 +470,44 @@
       // reads its live size directly to confirm or rule that out.
       (() => {
         try {
-          const raw = root.localStorage?.getItem('hobunjiSaveMeta');
-          return raw ? `Save blob (hobunjiSaveMeta): ${(raw.length / 1e6).toFixed(2)} MB (${formatCount(raw.length)} chars)` : 'Save blob (hobunjiSaveMeta): not present';
+          // Re-read only when the storage guard reports a new save revision: a
+          // multi-MB getItem twice a second was itself a visible overlay cost.
+          const revision = root.HobunjiStorageQuota?.getSaveMetaRevision?.();
+          if (revision === undefined || revision !== saveBlobLengthCache.revision) {
+            const raw = root.localStorage?.getItem('hobunjiSaveMeta');
+            saveBlobLengthCache = { revision, length: raw ? raw.length : 0 };
+          }
+          const length = saveBlobLengthCache.length;
+          return length ? `Save blob (hobunjiSaveMeta): ${(length / 1e6).toFixed(2)} MB (${formatCount(length)} chars)` : 'Save blob (hobunjiSaveMeta): not present';
         } catch (_) { return 'Save blob (hobunjiSaveMeta): unavailable'; }
       })(),
     ].join('\n');
+  }
+
+  // Periodic text updates change the existing text node in place. Replacing it
+  // (textContent =) is a child-list change, which makes Chrome re-check :has()
+  // rules on its ancestors; a character-data change does not.
+  function setTextInPlace(element, text) {
+    const node = element.firstChild;
+    if (node && node.nodeType === 3 && !node.nextSibling) { if (node.data !== text) node.data = text; }
+    else if (element.textContent !== text) element.textContent = text;
   }
 
   function updatePerformanceUI(now) {
     const fpsEl = document.getElementById('fpsCounter');
     if (fpsEl) {
       fpsEl.style.display = fpsEnabled ? 'block' : 'none';
-      if (fpsEnabled) fpsEl.textContent = `FPS: ${perfState.fps ? perfState.fps.toFixed(0) : '--'}`;
+      if (fpsEnabled) setTextInPlace(fpsEl, `FPS: ${perfState.fps ? perfState.fps.toFixed(0) : '--'}`);
     }
     const overlay = document.getElementById('perfProfilerOverlay');
     if (profilerEnabled) {
       if (now - perfState.lastScanTs >= 1000) {
         perfState.lastScanTs = now;
-        scanVisibleGeometry(perfState.scene);
+        scanVisibleGeometry(getDevActiveScene());
       }
       const target = overlay || ensureProfilerOverlay();
       target.style.display = 'block';
-      target.textContent = profilerText();
+      setTextInPlace(target, profilerText());
       perfState.renderCpuMs = 0;
       perfState.renderSamples = 0;
       perfState.longTasks = 0;
@@ -490,9 +596,12 @@
     if (profilerEnabled) {
       installRendererProfiler();
       ensureLongTaskObserver();
+      ensureLongFrameObserver(); // Browser-provided attribution for >50ms frames, opt-in alongside existing profiling.
       ensureProfilerOverlay();
     } else {
+      uninstallRendererProfiler();
       stopLongTaskObserver();
+      stopLongFrameObserver();
       const overlay = document.getElementById('perfProfilerOverlay');
       if (overlay) overlay.style.display = 'none';
     }
@@ -597,6 +706,15 @@
   const gpuSyncPixelBuffer = new Uint8Array(4);
   function gpuSyncDiagnostic(renderer) {
     if (!gpuSyncDiagnosticEnabled || !profilerEnabled) return;
+    if (renderer?.isWebGPURenderer) {
+      // WebGPU cannot stall the CPU on the GPU: time how long the queue takes to
+      // finish this frame's submitted work instead (resolves on a later task).
+      const done = window.HobunjiRenderer?.gpuDone?.(renderer);
+      if (!done) return;
+      const start = performance.now();
+      done.then(() => recordSubsystem('GPU sync (queue work done)', performance.now() - start), () => {});
+      return;
+    }
     const gl = renderer?.getContext?.();
     if (!gl) return;
     const start = performance.now();
@@ -658,7 +776,7 @@
     for (const line of lines) {
       if (line.includes('js/performance-debug.js')) continue; // Skip this module's own frames.
       // Script URLs here carry a cache-busting query string (e.g.
-      // ".../item-arch-category-colors.js?v=20261024h1ebee67:453:23"), so the
+      // ".../example-module.js?v=example:453:23"), so the
       // line:column numbers sit after "?...", not immediately after ".js".
       const match = line.match(/([\w-]+\.js)(?:\?[^:()\s]*)?:(\d+):(\d+)/);
       if (match) return `${match[1]}:${match[2]}`;
@@ -666,6 +784,76 @@
       if (trimmed) return trimmed.slice(0, 60);
     }
     return 'unknown call site';
+  }
+
+  // Lunge-only attribution reuses the existing wrappers, not the live profiler.
+  const CALLBACK_MIN_MS=2, CALLBACK_LIMIT=256, CALLBACK_STACKS_PER_SECOND=12;
+  const callbackRecent=[],callbackLabels=new WeakMap(); // Bounded spans; weak callback identity labels.
+  let callbackEvictedThrough=-Infinity,callbackEpoch=0,callbackStackWindow=-Infinity,callbackStacks=0;
+  let callbackTimeoutRestore=null; // One-shot timer hook is installed only while armed.
+  function callbackRecording(){return hitchEnabled&&hitchMode==='lunge'&&hitch.area!==null&&!hitchSuspended();}
+  function callbackLabel(callback){
+    const cached=callbackLabels.get(callback);
+    if(cached!==undefined)return cached;
+    const now=performance.now();
+    if(now-callbackStackWindow>=1000){callbackStackWindow=now;callbackStacks=0;}
+    if(callbackStacks>=CALLBACK_STACKS_PER_SECOND)return callback.name?'function '+callback.name:'unattributed closure (stack budget)';
+    callbackStacks++;
+    const label=callSiteLabel();
+    const end=performance.now();
+    if(end-now>=CALLBACK_MIN_MS)recordCallbackSpan('recorder: callback label',now,end);
+    callbackLabels.set(callback,label);
+    return label;
+  }
+  function resetCallbackEvidence(){
+    callbackRecent.length=0;callbackEvictedThrough=-Infinity;callbackEpoch++;
+    callbackStackWindow=-Infinity;callbackStacks=0;
+  }
+  function attachCallbackSpan(report,span){
+    const evidence=gapEvidenceByReport.get(report);
+    if(!evidence||report.captureBuild?.callbackAttribution!==true)return;
+    const end=report.timeline.recoveryEnded==='pending'?Math.max(evidence.end,span.endMs):evidence.end;
+    if(span.startMs>=end||span.endMs<=evidence.start)return;
+    if(evidence.callbacks.length>=CALLBACK_LIMIT){evidence.callbackTruncated=true;return;}
+    evidence.callbacks.push(span);
+  }
+  function recordCallbackSpan(label,start,end){
+    if(!callbackRecording()||end-start<CALLBACK_MIN_MS)return;
+    const span={label:String(label).slice(0,160),startMs:start,endMs:end}; // No retained closures, arguments or DOM nodes.
+    callbackRecent.push(span);
+    if(callbackRecent.length>CALLBACK_LIMIT){
+      const removed=callbackRecent.shift();
+      callbackEvictedThrough=Math.max(callbackEvictedThrough,removed.endMs);
+    }
+    for(const report of hitchHistory)if(report.area===hitch.area)attachCallbackSpan(report,span);
+  }
+  function runProfiledCallback(kind,label,callback,self,args){
+    const profile=profilerEnabled,record=callbackRecording();
+    if(!profile&&!record)return callback.apply(self,args);
+    const epoch=callbackEpoch,previous=hitchTimingPrevious,start=performance.now();
+    try{return callback.apply(self,args);}
+    finally{
+      const end=performance.now();
+      try{
+        if(profile)recordSubsystem(kind+': '+label,end-start);
+        // Main scheduler RAF is already measured by its exclusive observer.
+        if(record&&epoch===callbackEpoch&&!(kind==='rAF'&&previous!==hitchTimingPrevious))
+          recordCallbackSpan(kind+': '+label,start,end);
+      }catch(_){} // Never replace a callback's exception with a diagnostic error.
+    }
+  }
+  function installCallbackTimeout(){
+    if(callbackTimeoutRestore||typeof root.setTimeout!=='function')return;
+    const native=root.setTimeout;
+    function profiledTimeout(callback,delay,...args){
+      if(typeof callback!=='function'||!callbackRecording())return native.call(root,callback,delay,...args);
+      const label=callbackLabel(callback);
+      return native.call(root,function hobunjiTimedTimeout(...cbArgs){
+        return runProfiledCallback('setTimeout',label,callback,this,cbArgs);
+      },delay,...args);
+    }
+    root.setTimeout=profiledTimeout;
+    callbackTimeoutRestore=()=>{if(root.setTimeout===profiledTimeout)root.setTimeout=native;callbackTimeoutRestore=null;};
   }
 
   function installRafProfiler() {
@@ -692,17 +880,14 @@
     const rafLabelCache = new WeakMap();
     function profiledRequestAnimationFrame(callback) {
       if (typeof callback !== 'function') return boundNativeRaf(callback);
-      if (!profilerEnabled) return boundNativeRaf(callback);
+      if (!profilerEnabled && !callbackRecording()) return boundNativeRaf(callback);
       let label = rafLabelCache.get(callback);
       if (label === undefined) {
-        label = callSiteLabel(); // Captured HERE (scheduling time), not inside the callback below (run time) -- the stack only shows the real caller before requestAnimationFrame returns.
-        rafLabelCache.set(callback, label);
+        label = profilerEnabled ? callSiteLabel() : callbackLabel(callback); // Lunge-only closures share a capped stack budget.
+        if(profilerEnabled||callbackLabels.has(callback))rafLabelCache.set(callback,label);
       }
       return boundNativeRaf(function hobunjiTimedRafCallback(...args) {
-        const start = performance.now();
-        const result = callback.apply(this, args);
-        recordSubsystem('rAF: ' + label, performance.now() - start);
-        return result;
+        return runProfiledCallback('rAF',label,callback,this,args);
       });
     }
     profiledRequestAnimationFrame.__hobunjiRafProfiled = true;
@@ -731,11 +916,7 @@
       if (typeof callback !== 'function') return new NativeMutationObserver(callback);
       const label = callSiteLabel(); // Captured at construction time -- stable for this observer's entire lifetime, unlike the per-call rAF label.
       return new NativeMutationObserver(function hobunjiTimedMutationCallback(...args) {
-        if (!profilerEnabled) return callback.apply(this, args);
-        const start = performance.now();
-        const result = callback.apply(this, args);
-        recordSubsystem('MutationObserver: ' + label, performance.now() - start);
-        return result;
+        return runProfiledCallback('MutationObserver',label,callback,this,args);
       });
     }
     ProfiledMutationObserver.prototype = NativeMutationObserver.prototype;
@@ -765,11 +946,7 @@
       if (typeof callback !== 'function') return boundNativeSetInterval(callback, delay, ...args);
       const label = callSiteLabel();
       return boundNativeSetInterval(function hobunjiTimedIntervalCallback(...cbArgs) {
-        if (!profilerEnabled) return callback.apply(this, cbArgs);
-        const start = performance.now();
-        const result = callback.apply(this, cbArgs);
-        recordSubsystem('setInterval: ' + label, performance.now() - start);
-        return result;
+        return runProfiledCallback('setInterval',label,callback,this,cbArgs);
       }, delay, ...args);
     }
     profiledSetInterval.__hobunjiIntervalProfiled = true;
@@ -818,7 +995,7 @@
     try {
       if (typeof getActiveScene === 'function') return getActiveScene();
     } catch (_) {}
-    return perfState.scene || null;
+    return root.WorldRenderPipeline?.getActiveScene?.() || null;
   }
 
   function getCloudForestMistLayers(scene = getDevActiveScene()) {
@@ -1047,9 +1224,87 @@
     box.appendChild(title);
 
     const perf = makeCheckboxRow('settingPerfProfiler', 'Performance Profiler', profilerEnabled,
-      'Renderer CPU time, draw calls, triangles, resource counts, long tasks, and a once-per-second visible-geometry breakdown. Profiling has overhead, so this is off by default.');
+      'Native render CPU time per pass, draw calls, triangles, resource counts, long tasks, and a once-per-second visible-geometry breakdown. Profiling has overhead, so this is off by default.');
     perf.input.addEventListener('change', () => setProfilerEnabled(perf.input.checked));
     box.appendChild(perf.row);
+    const frameHint = document.createElement('div'); // Mobile instructions for the new forced-layout attribution in the existing copyable report.
+    frameHint.textContent = 'Profiler records long frames, the browser style/layout-to-frame-end phase (also includes later rendering), and scripts forcing synchronous style/layout. Close the menu and stand still before Copy current. These are not DevTools Recalculate Style totals.';
+    frameHint.style.cssText = 'font-size:10px;line-height:1.35;opacity:.7;margin:2px 0 8px';
+    box.appendChild(frameHint);
+
+    const npcCull = makeCheckboxRow('settingNpcViewCull', 'Cull completely off-camera NPC visuals', root.NpcViewFrustumCull?.enabled !== false,
+      'Camera-frustum culling for complete NPC visual rigs, including the normally uncullable skinned portrait, hands, feet and pants. Schedules, movement and social AI remain active. Default on; switch off to A/B the visual cost without changing NPC behavior.');
+    npcCull.input.addEventListener('change', () => root.NpcViewFrustumCull?.setEnabled?.(npcCull.input.checked));
+    box.appendChild(npcCull.row);
+    const actorRender = makeCheckboxRow('settingActorRenderCull', 'Cull invisible NPC and enemy rigs', root.ActorRenderOcclusion?.snapshot?.()?.enabled !== false,
+      'Skips whole character rigs only during drawing, preserving all AI, combat, schedules, interaction, outlines and 3x3-tile weapon x-ray. Camera frustum is always safe; WebGL2 can additionally skip fully covered characters after multiple asynchronous tests. Disable to A/B at the same camera angle.');
+    actorRender.input.addEventListener('change', () => root.ActorRenderOcclusion?.setEnabled?.(actorRender.input.checked));
+    box.appendChild(actorRender.row);
+    const gpuOcclusion = makeCheckboxRow('settingGpuActorOcclusion', 'Use GPU cover checks for hidden actors', root.ActorRenderOcclusion?.snapshot?.()?.gpuEnabled !== false,
+      'WebGL2 only: asynchronously checks a conservatively oversized NPC/enemy bounding volume against existing scene depth, without readPixels or a GPU stall. Covers actors obscured by buildings and other opaque objects. Turn off to compare GPU query overhead while preserving simple frustum culling.');
+    gpuOcclusion.input.addEventListener('change', () => root.ActorRenderOcclusion?.setGpuEnabled?.(gpuOcclusion.input.checked));
+    box.appendChild(gpuOcclusion.row);
+    const npcHidden = makeCheckboxRow('settingNpcHideVisuals', 'Hide ALL NPC visuals (diagnostic ONLY)', root.NpcViewFrustumCull?.diagnosticHideAll === true,
+      'Temporarily hides only scheduled NPC render rigs, not their AI, movement or collision. Close this menu and compare FPS at the SAME camera angle, then turn it off. NPCs remain interactive but invisible while this diagnostic is enabled.');
+    npcHidden.input.addEventListener('change', () => root.NpcViewFrustumCull?.setDiagnosticHideAll?.(npcHidden.input.checked));
+    box.appendChild(npcHidden.row);
+
+    // Developer-only live A/B control: player, NPC, painted animal head skins and flying-perch meshes share the per-axis percentage; pants stay independent.
+    const portraitBudget = root.PNGPlaneAvatar?.meshBudget;
+    if (portraitBudget?.setPortraitDensityPercent) {
+      const densityRow = document.createElement('div');
+      densityRow.setAttribute('data-dev-only', '');
+      densityRow.style.cssText = 'padding:8px 0;border-top:1px solid rgba(255,255,255,.08)';
+      const densityLabel = document.createElement('label');
+      densityLabel.htmlFor = 'settingPortraitMeshDensity';
+      densityLabel.style.cssText = 'display:block;font-size:12px;font-weight:600';
+      const densitySlider = document.createElement('input');
+      densitySlider.id = 'settingPortraitMeshDensity';
+      densitySlider.type = 'range';
+      densitySlider.min = '20';
+      densitySlider.max = '100';
+      densitySlider.step = '5';
+      densitySlider.value = String(portraitBudget.portraitDensityPercent());
+      densitySlider.style.cssText = 'display:block;width:100%;margin:7px 0;touch-action:pan-x';
+      densitySlider.setAttribute('aria-label', 'Player NPC and animal deformation mesh subdivisions, percent per axis');
+      const densityStatus = document.createElement('div');
+      densityStatus.style.cssText = 'font-size:10px;line-height:1.4;opacity:.75';
+      const densityHelp = document.createElement('div');
+      densityHelp.textContent = `Retessellates existing player, NPC and enemy portraits, painted animal head rigs, and flying-animal perches without replacing poses or textures. Plain animal cards already use two triangles; pants remain independent. Resets to ${portraitBudget.defaultPortraitDensityPercent}% on leaving Dev Mode.`;
+      densityHelp.style.cssText = 'font-size:10px;line-height:1.4;opacity:.7;margin-top:4px';
+      let pendingDensityUpdate = 0; // Debounces potentially expensive live GPU geometry swaps during touch dragging.
+      function updateDensityLabel() {
+        const snapshot = portraitBudget.portraitDensityDebug();
+        densityLabel.textContent = `Portrait + animal density: ${densitySlider.value}% per axis`;
+        densityStatus.textContent = `Player ${snapshot.player.segmentsX}×${snapshot.player.segmentsY} (${snapshot.player.segmentsX * snapshot.player.segmentsY * 4} triangles) · NPC ${snapshot.npc.segmentsX}×${snapshot.npc.segmentsY} (${snapshot.npc.segmentsX * snapshot.npc.segmentsY * 4} triangles) · ${snapshot.animalFaces} animal head faces · ${snapshot.tracked} live skins tracked · ${snapshot.croppedMeshes ?? 0} cropped · ${snapshot.savedTriangles ?? 0} triangles saved · ${snapshot.coverageExpansions ?? 0} coverage expansions · upload checks ${((snapshot.coverageCheckMs || 0) / Math.max(1, snapshot.coverageChecks || 0)).toFixed(2)} ms avg`;
+      }
+      function applyDensity() {
+        if (pendingDensityUpdate) { clearTimeout(pendingDensityUpdate); pendingDensityUpdate = 0; }
+        portraitBudget.setPortraitDensityPercent(Number(densitySlider.value));
+        updateDensityLabel();
+      }
+      densitySlider.addEventListener('input', () => {
+        densityLabel.textContent = `Portrait + animal density: ${densitySlider.value}% per axis (applying…)`;
+        if (pendingDensityUpdate) clearTimeout(pendingDensityUpdate);
+        pendingDensityUpdate = setTimeout(applyDensity, 100);
+      });
+      densitySlider.addEventListener('change', applyDensity); // Guaranteed final value even if a drag finishes before the timer.
+      root.addEventListener('hobunji:portrait-density-changed', () => {
+        densitySlider.value = String(portraitBudget.portraitDensityPercent());
+        updateDensityLabel();
+      }); // Also reflects the automatic reset when developer mode is disabled.
+      root.addEventListener('hobunji:player-mesh-budget-changed', updateDensityLabel); // Player may opt into NPC mesh density without changing the developer slider.
+      densityRow.append(densityLabel, densitySlider, densityStatus, densityHelp);
+      box.appendChild(densityRow);
+      const wireframe = makeCheckboxRow('settingPortraitMeshWireframe', 'Show skinned portrait wireframe', portraitBudget.wireframeEnabled(),
+        'Developer-only full-plane cyan wireframe replaces textured player, NPC, enemy and painted animal-head skins; split pet layers are hidden temporarily. Flying-animal rigid cards keep their normal materials. Turn off to restore all original materials.');
+      wireframe.input.addEventListener('change', () => portraitBudget.setPortraitWireframeEnabled(wireframe.input.checked));
+      root.addEventListener('hobunji:portrait-wireframe-changed', () => {
+        wireframe.input.checked = portraitBudget.wireframeEnabled();
+      });
+      box.appendChild(wireframe.row);
+      updateDensityLabel();
+    }
 
     const livestockTrace = makeCheckboxRow('settingTraceLivestockCallers', 'Trace livestock callers (expensive)', traceLivestockCallers,
       'Captures a stack for livestock reads while Performance Profiler is enabled. Off on every reload; leave off for normal performance measurements.'); // Mobile-accessible opt-in for the nursery caller investigation.
@@ -1089,7 +1344,7 @@
     const cacheBtnLabel = document.createElement('span');
     cacheBtnLabel.textContent = 'Performance snapshot';
     cacheBtnLabel.style.fontSize = '12px';
-    cacheBtnLabel.title = 'Copies one JSON snapshot containing area/time/day-night phase, Harlyao state and render complexity, live GPU counts, profiler timings (when enabled), render adapters, wilderness LOD, caches, and storage. Auto-captures also trigger at sustained FPS at or below 15.';
+    cacheBtnLabel.title = 'Copies one JSON snapshot containing area/time/day-night phase, Harlyao state and render complexity, live GPU counts, profiler timings (when enabled), render adapters, wilderness LOD, caches, and storage. Manual only; automatic cache scans are disabled.';
     const cacheBtn = document.createElement('button');
     cacheBtn.type = 'button';
     cacheBtn.textContent = 'Copy current';
@@ -1148,28 +1403,55 @@
     clearTimedBtnRow.append(clearTimedBtnLabel, clearTimedBtn);
     box.appendChild(clearTimedBtnRow);
 
+    const hitchToggle = makeCheckboxRow('settingGameplayHitchRecorder', 'Record exceptional FPS drops', hitchEnabled&&hitchMode==='hitch',
+      'Opt-in, session-only deep recorder. Captures up to 16 preceding scheduler frames and six recovery frames, movement, camera, render counters, terrain/save events and browser attribution. Profiling adds overhead only while enabled; no cache or storage scans.');
+    hitchToggle.input.addEventListener('change', () => setRecorderMode(hitchToggle.input.checked?'hitch':'off'));
+    box.appendChild(hitchToggle.row);
+    const lungeToggle=makeCheckboxRow('settingLungeRecorder','Record every player lunge',hitchEnabled&&hitchMode==='lunge',
+      'Uses the hitch recorder timing lease; captures physical input, accepted lunge, preceding frames and recovery, regardless of FPS.');
+    lungeToggle.input.addEventListener('change',()=>setRecorderMode(lungeToggle.input.checked?'lunge':'off'));
+    box.appendChild(lungeToggle.row);
     const lagBtnRow = document.createElement('div');
     lagBtnRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 0';
     const lagBtnLabel = document.createElement('span');
-    lagBtnLabel.textContent = 'Copy last auto-snapshot';
+    lagBtnLabel.textContent = 'Copy hitch / lunge history';
     lagBtnLabel.style.fontSize = '12px';
-    lagBtnLabel.title = 'Copies the most recent automatic low-FPS cache snapshot to the clipboard as JSON, ready to paste elsewhere.';
+    lagBtnLabel.title = 'Summary: a few KB of plain text (where the time went, slowest frames, per-lunge lines) that fits in a chat message. Full JSON: every frame row and raw browser evidence; can be megabytes.';
+    const btnCss = 'font-size:11px;padding:3px 10px;border-radius:6px;cursor:pointer;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.2);color:#d1d5db';
     const lagBtn = document.createElement('button');
     lagBtn.type = 'button';
-    lagBtn.textContent = 'Copy';
-    lagBtn.style.cssText = 'font-size:11px;padding:3px 10px;border-radius:6px;cursor:pointer;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.2);color:#d1d5db';
-    lagBtn.addEventListener('click', async () => {
-      const last = root.__hobunjiLagSnapshots[root.__hobunjiLagSnapshots.length - 1];
-      if (!last) { flashButtonLabel(lagBtn, 'None yet'); return; }
+    lagBtn.textContent = 'Summary';
+    lagBtn.style.cssText = btnCss;
+    const lagJsonBtn = document.createElement('button');
+    lagJsonBtn.type = 'button';
+    lagJsonBtn.textContent = 'Full JSON';
+    lagJsonBtn.style.cssText = btnCss+';opacity:.75';
+    const hitchText = document.createElement('textarea'); // Local fallback directly beneath hitch controls.
+    hitchText.readOnly = true;
+    hitchText.setAttribute('aria-label', 'Gameplay hitch report');
+    hitchText.style.cssText = reportText.style.cssText;
+    const copyHitch = async (button, makeText) => {
+      if (!hitchHistory.length) { flashButtonLabel(button, 'None yet'); return; }
+      const text = makeText();
       try {
-        await navigator.clipboard.writeText(JSON.stringify(last, null, 2));
-        flashButtonLabel(lagBtn, 'Copied!');
+        if (typeof root.navigator?.clipboard?.writeText !== 'function') throw new Error('clipboard unavailable');
+        await root.navigator.clipboard.writeText(text);
+        flashButtonLabel(button, 'Copied!');
       } catch (_) {
-        flashButtonLabel(lagBtn, 'Copy failed');
+        hitchText.value = text;
+        hitchText.style.display = 'block';
+        hitchText.focus(); hitchText.select();
+        flashButtonLabel(button, 'Report shown');
       }
-    });
-    lagBtnRow.append(lagBtnLabel, lagBtn);
+    };
+    lagBtn.addEventListener('click', () => copyHitch(lagBtn, () => summarizeHitchHistory()));
+    lagJsonBtn.addEventListener('click', () => copyHitch(lagJsonBtn, () => JSON.stringify(exportHitchHistory()))); // Minified: pretty-printing roughly doubled an already huge export.
+    const lagBtns = document.createElement('span');
+    lagBtns.style.cssText = 'display:flex;gap:6px';
+    lagBtns.append(lagBtn, lagJsonBtn);
+    lagBtnRow.append(lagBtnLabel, lagBtns);
     box.appendChild(lagBtnRow);
+    box.appendChild(hitchText);
 
     const lagStatus = document.createElement('div');
     lagStatus.id = 'lagSnapshotStatus';
@@ -1219,6 +1501,14 @@
     }
 
     anchor.insertAdjacentElement('afterend', box);
+    // Player-facing (not dev-only): lets the player's own rig use the same lower vertex cap as NPCs, enemies and animals.
+    const budgetApi = root.PNGPlaneAvatar?.meshBudget;
+    if (budgetApi && !document.getElementById('settingPlayerMeshCap')) {
+      const playerCap = makeCheckboxRow('settingPlayerMeshCap', 'Player uses the NPC mesh cap', budgetApi.playerMode() === 'npc',
+        'Off (default): your character keeps full mesh detail. On: your character uses the same lower vertex cap as NPCs, enemies and animals, which costs less to draw. Your character is rebuilt when you change this.');
+      playerCap.input.addEventListener('change', () => budgetApi.setPlayerMode(playerCap.input.checked ? 'npc' : 'full'));
+      anchor.insertAdjacentElement('afterend', playerCap.row);
+    }
     syncDebugSettingsUI();
   }
 
@@ -1239,35 +1529,65 @@
     }).catch(error => log(`[TreeAssets] Baked tree preload failed: ${error?.message || error}; procedural fallback remains active.`, 'warn', 'assets'));
   }
 
-  // Live renderer.info numbers, independent of whether the (heavier,
-  // opt-in) Performance Profiler overlay is turned on — installRendererProfiler
-  // above always captures perfState.renderer, so this works from boot.
+  // Read the gameplay renderer directly, even when the diagnostic hook is off.
   function getLiveGpuInfo() {
-    const info = perfState.renderer?.info;
+    const info = root.__hobunjiGameRenderer?.info;
     if (!info) return null;
+    const frame = root.WorldRenderPipeline?.frameDraws?.();
     return {
       geometries: Number(info.memory?.geometries) || 0,
       textures: Number(info.memory?.textures) || 0,
-      calls: Number(info.render?.calls) || 0,
-      triangles: Number(info.render?.triangles) || 0,
+      // Whole world-frame totals from js/world-render-pipeline.js. info.render alone is the last
+      // render() call on WebGL and, on WebGPU, a count that never resets outside three's own loop.
+      calls: frame ? frame.draws : Number(info.render?.drawCalls ?? info.render?.calls) || 0,
+      triangles: frame ? frame.triangles : Number(info.render?.triangles) || 0,
+      renderCalls: frame ? frame.renderCalls : null,
     };
+  }
+
+  // Reuse existing timing sites during a short, headless Pixel Probe window.
+  // The ordinary profiler flag remains independent: no live overlay, stack
+  // unwinding, geometry scan, persisted preference or forced GPU sync is
+  // enabled by arming a probe.
+  function beginTiming(name) {
+    const capture = root.ProbePerformanceCapture;
+    const hitchFrame = hitchTimingFrame; // Active only inside a leased scheduler frame.
+    if (!profilerEnabled && !capture?.active && !hitchFrame) return null;
+    const key = String(name || 'unnamed');
+    const probeFrame = capture?.beginTiming?.(key) || null;
+    if (!profilerEnabled && !probeFrame && !hitchFrame) return null;
+    return { name: key, t: performance.now(), probeFrame, profiler: profilerEnabled, hitchFrame, hitchFrameId: hitchFrame?.id };
+  }
+
+  function endTiming(token) {
+    if (!token) return 0;
+    const ms = performance.now() - token.t;
+    if (token.probeFrame) root.ProbePerformanceCapture?.recordTiming?.(token.probeFrame, token.name, ms);
+    if (token.profiler) recordSubsystem(token.name, ms);
+    if (token.hitchFrame && token.hitchFrame === hitchTimingFrame && token.hitchFrameId === hitchTimingFrame.id) addHitchTiming(hitchTimingFrame.subsystems, token.name, ms, hitchTimingFrame);
+    return ms;
   }
 
   root.PerfProfiler = Object.freeze({
     get traceLivestockCallers() { return profilerEnabled && traceLivestockCallers; },
     isEnabled: () => profilerEnabled,
+    isTimingActive: () => profilerEnabled || !!root.ProbePerformanceCapture?.active || !!hitchTimingFrame,
     setEnabled: setProfilerEnabled,
     setFpsEnabled,
     getLiveGpuInfo,
-    begin(name) { return profilerEnabled ? { name: String(name || 'unnamed'), t: performance.now() } : null; },
-    end(token) { return token ? recordSubsystem(token.name, performance.now() - token.t) : 0; },
+    begin: beginTiming,
+    end: endTiming,
     measure(name, fn) {
-      if (!profilerEnabled) return fn();
-      const start = performance.now();
+      const token = beginTiming(name);
+      if (!token) return fn();
       try { return fn(); }
-      finally { recordSubsystem(name, performance.now() - start); }
+      finally { endTiming(token); }
     },
-    record: recordSubsystem,
+    record(name, elapsed) {
+      root.ProbePerformanceCapture?.recordDirect?.(String(name || 'unnamed'), elapsed);
+      if (hitchTimingFrame) addHitchTiming(hitchTimingFrame.subsystems, String(name || 'unnamed'), elapsed, hitchTimingFrame);
+      return recordSubsystem(name, elapsed);
+    },
     snapshot() {
       return {
         fps: perfState.fps,
@@ -1278,82 +1598,991 @@
         geometries: perfState.geometries,
         textures: perfState.textures,
         geometryCategories: { ...perfState.geometryCategories },
+        npcViewCull: root.NpcViewFrustumCull?.snapshot?.() || null, // Mobile-copyable proof of actual cull counts and diagnostic state.
+        actorOcclusion: root.ActorRenderOcclusion?.snapshot?.() || null, // Mobile-copyable actor GPU query and frustum statistics.
         scanMs: perfState.scanMs,
         scheduler: schedulerProfileSnapshot(),
+        longFrames: longFrameSnapshot(), // Copyable on mobile even when DevTools cannot show a call tree.
         subsystems: Object.fromEntries([...perfState.subsystem.entries()].map(([key,value]) => [key,{...value}]))
       };
     }
   });
 
-  // ── Low-FPS auto cache-snapshot ──────────────────────────────────────
-  // Runs unconditionally from boot (not gated behind the FPS counter or
-  // Performance Profiler opt-ins above) so a near-freeze gets captured
-  // automatically instead of only when a developer happened to have
-  // diagnostics already turned on. Deliberately its own tiny scheduler
-  // registration rather than reusing frameLoop, which only runs while
-  // fpsEnabled or profilerEnabled is true.
-  const LAG_SNAPSHOT_FPS_THRESHOLD = 15; // 8-15 FPS is already severe gameplay lag; capture it before a near-freeze reaches the old 3 FPS threshold.
-  const LAG_SNAPSHOT_COOLDOWN_MS = 20000; // Keeps a sustained lag spell from spamming a snapshot every sample window.
-  const LAG_SNAPSHOT_SAMPLE_MS = 500;
-  const lagWatch = { registered: false, sampleStart: 0, sampleFrames: 0, lastSnapshotAt: -Infinity };
-  root.__hobunjiLagSnapshots = root.__hobunjiLagSnapshots || []; // Ring buffer of recent auto-captures, newest last.
-  const LAG_SNAPSHOT_HISTORY_LIMIT = 10;
+  // ── Opt-in relative gameplay hitch recorder ───────────────────────
+  const HITCH_ID = 'performance-debug-lag-watch'; // Existing scheduler ownership, disabled until requested.
+  const HITCH_LIMIT = 10; // Bounded copied reports.
+  const HITCH_EVENT_LIMIT = 64; // Bounded attack journal, even during crowded combat.
+  const HITCH_ACTOR_LIMIT = 48; // Maximum detailed rows per actor category.
+  const HITCH_WARMUP_MS = 10000; // Establish a local frame-time baseline before detecting outliers.
+  const HITCH_COOLDOWN_MS = 5000; // Never capture a burst of consecutive slow frames.
+  const HITCH_BROWSER_LIMIT = 64; // Recent primitive browser entries, shared across both APIs.
+  const HITCH_BROWSER_REPORT_LIMIT = 8; // Largest overlapping entries per type per report.
+  const HITCH_BROWSER_TYPES = ['longtask', 'long-animation-frame']; // Optional independent browser APIs.
+  const hitchBrowserObservers = new Map(), hitchBrowserRecent = []; // Bounded native entries for the unfinished interval only; decode only when a hitch matches.
+  const HITCH_GAP_EVIDENCE_LIMIT=256; // Bounded browser evidence across the pre-input and recovery windows.
+  const gapBrowserRecent=[], gapEvidenceByReport=new WeakMap(); // Bounded native history, decoded to shared primitives only for matching captures.
+  let gapBrowserEvictedThrough=-Infinity; // Explicitly flag incomplete coverage rather than guessing causes.
+  let hitchBrowserFloor = Infinity, hitchBrowserEvictedThrough = -Infinity; // Reset on scene/menu/visibility transitions.
+  let hitchBrowserSupported = {}, hitchBrowserStarted = false; // Availability and lifecycle for the current active gameplay window.
+  const HITCH_POST_ID = HITCH_ID + '-post'; // Lightweight end-of-game timing checkpoint.
+  let hitchPreAt = null, hitchPreviousStart = null, hitchPreviousMs = null; // Allocation-free previous frame checkpoint.
+  const HITCH_TIMING_LIMIT = 192; // Bound distinct names per frame.
+  let hitchTimingOff = null, hitchTimingFrame = null, hitchTimingPrevious = null; // Exclusive observer lease and bounded reusable ring.
+  const HITCH_PRE_FRAMES = 16, HITCH_POST_FRAMES = 6, HITCH_ACTIVITY_LIMIT = 128; // Fixed history and recovery budgets.
+  const hitchTimingSlots = Array.from({length:HITCH_PRE_FRAMES+1}, () => ({id:null,startMs:0,endMs:0,driverMs:null,completed:false,subsystems:new Map(),subscribers:new Map(),omitted:0}));
+  let hitchTimingSlot = 0, hitchRecovery = null; // Ring index and the report awaiting recovery frames.
+  const hitchActivities = []; // Primitive, bounded producer events; no retained save payloads.
+  let hitchObserverMs = 0; // Browser callback processing cost in the current interval.
+  let hitchEnabled = false; // Session-only; benchmarks and normal gameplay incur no capture work by default.
+  let hitchMode='hitch'; // One shared timing observer; lunge and relative modes are mutually exclusive.
+  const LUNGE_LIMIT=24, LUNGE_MAX_FRAMES=90; // Bounded reports and long-duration captures.
+  const lungePending=[], lungeRecoveries=[], lungeHeld=new Map(); // Primitive input and accepted-movement records only.
+  let lungeInput=null, lungeSequence=0, lungeDropped=0; // Current physical callback and capture sequence.
+  let hitchRegistered = false;
+  let hitchMenu = null; // Cached menu element; its open state throttles world rendering.
+  const hitchHistory = [], hitchEvents = []; // Primitive-only records; no actor or scene references retained.
+  const hitch = { area: null, last: null, mean: 0, warm: 0, samples: 0, lastCapture: -Infinity, skip: 0, armed: true, x: null, y: null }; // Baseline and prior observed position, no actor reference.
+
+  function addHitchTiming(map, key, ms, frame) {
+    if (!Number.isFinite(ms) || ms < 0) return;
+    if (!map.has(key) && map.size >= HITCH_TIMING_LIMIT) { frame.omitted++; return; }
+    map.set(key,(map.get(key) || 0)+ms);
+  }
+
+  function stopHitchTimings() {
+    hitchTimingOff?.(); hitchTimingOff = null;
+    clearHitchTimeline('timing observer released');
+  }
+
+  function clearHitchTimeline(reason) {
+    if (hitchRecovery) hitchRecovery.timeline.recoveryEnded = reason;
+    hitchRecovery = null;
+    for(const report of lungeRecoveries)report.timeline.recoveryEnded=reason;
+    lungeRecoveries.length=0;lungePending.length=0;lungeHeld.clear();lungeInput=null;
+    hitchTimingFrame = hitchTimingPrevious = null;
+    for (const frame of hitchTimingSlots) { frame.id=null; frame.subsystems.clear(); frame.subscribers.clear(); frame.before=frame.after=frame.camera=frame.draws=frame.counters=frame.nativeDiagnostics=null; }
+  }
+
+  function compactPlayer() {
+    const player=root.Combat?.deps?.player;
+    if (!player) return null;
+    const jump=player._freeJump;
+    return { x:numeric(player.x), y:numeric(player.y), vx:numeric(player.vx), vy:numeric(player.vy),
+      height:numeric(player.heightAboveGround), airborne:scalar(jump?.phase), airborneVx:numeric(jump?.vx),
+      airborneVy:numeric(jump?.vy), airborneVz:numeric(jump?.vz), dodging:!!player.dodging,
+      attack:scalar(root.Combat?.currentPlayerMeleeThreat?.()?.source) || attackName(player._banditAction?.data),
+      actionPhase:scalar(player._banditAction?.phase), lunging:!!player.lunging, lungeRemainingS:numeric(player.lungeT), lungeDistancePx:numeric(player.lungeDistancePx), lungePitch:numeric(player.lungeAimPitch) };
+  }
+
+  function noteHitchRender(camera, area, draws, completed, nativeDiagnostics = null, memory = null) {
+    if (!hitchTimingFrame || !hitchEnabled) return;
+    const p=camera?.position, q=camera?.quaternion;
+    hitchTimingFrame.camera={area:scalar(area),x:numeric(p?.x),y:numeric(p?.y),z:numeric(p?.z),
+      qx:numeric(q?.x),qy:numeric(q?.y),qz:numeric(q?.z),qw:numeric(q?.w),completed:!!completed};
+    hitchTimingFrame.draws=draws ? {calls:numeric(draws.draws),triangles:numeric(draws.triangles),renderCalls:numeric(draws.renderCalls),geometries:numeric(memory?.geometries),textures:numeric(memory?.textures)} : null;
+    hitchTimingFrame.nativeDiagnostics=nativeDiagnostics; // Bounded primitive pass rows owned by the completed render frame.
+  }
+
+  function appendHitchActivity(label, area, start, end, count, col, row) {
+    if (!hitchEnabled || hitchSuspended() || !Number.isFinite(start) || !Number.isFinite(end)) return;
+    const event={label:scalar(label),area:scalar(area || root.Combat?.deps?.getCurrentArea?.()),startMs:start,endMs:end,
+      durationMs:Math.max(0,end-start),count:numeric(count),col:numeric(col),row:numeric(row)};
+    if (event.area !== hitch.area) return;
+    hitchActivities.push(event);
+    if (hitchActivities.length>HITCH_ACTIVITY_LIMIT) hitchActivities.shift();
+    for(const report of lungeRecoveries)if(event.area===report.area&&event.endMs>=report.lunge.committedAtMs){
+      const rows=report.timeline.recoveryActivities;
+      if(rows.length<HITCH_ACTIVITY_LIMIT)rows.push(event);else report.timeline.omittedRecoveryActivities++;
+    }
+    if (hitchRecovery && event.area===hitchRecovery.area && event.endMs>=hitchRecovery.intervalEndMs) {
+      const events=hitchRecovery.timeline.recoveryActivities;
+      if (events.length<HITCH_ACTIVITY_LIMIT) events.push(event);
+      else hitchRecovery.timeline.omittedRecoveryActivities++;
+    }
+  }
+
+  function beginHitchActivity(label,eventTimestamp) {
+    if (!hitchEnabled || hitchSuspended()) return null;
+    const token={label,start:performance.now(),area:root.Combat?.deps?.getCurrentArea?.()};
+    if(hitchMode==='lunge'){
+      const edge=/^input: (.+) (press|release|cancel) -> (.+)$/.exec(label);
+      if(edge){
+        const [,source,phase,action]=edge;
+        const eventAt=Number(eventTimestamp); // DOM timestamp shares performance.now() origin in modern browsers.
+        const at=Number.isFinite(eventAt)&&eventAt>0&&eventAt<=token.start&&token.start-eventAt<60000?eventAt:token.start;
+        const input={source,phase,action,atMs:at,dispatchAtMs:token.start,area:token.area,frameId:hitchTimingFrame?.id??null,before:compactPlayer(),preFrames:[]};
+        // Snapshot the ring only on actual physical edges, not on held-input ticks.
+        input.preFrames=completedLungeFrames(input.area,input.atMs);
+        token.input=input;token.previousInput=lungeInput;lungeInput=input;
+        if(phase==='press'&&/^(?:action[123]|attack|tap[12]|hold[12])$/i.test(action)){
+          if(lungeHeld.size>=16)lungeHeld.delete(lungeHeld.keys().next().value);
+          lungeHeld.set(source,input);
+        }else if(phase!=='press'){
+          input.press=lungeHeld.get(source)||null;
+          lungeHeld.delete(source);
+        }
+      }
+    }
+    return token;
+  }
+
+  function endHitchActivity(token,count=null) {
+    if (!token)return;
+    const end=performance.now();
+    if(token.input){token.input.endMs=end;lungeInput=token.previousInput||null;}
+    appendHitchActivity(token.label,token.area,token.start,end,count);
+  }
+
+  function noteHitchActivity(label,area,count=null,col=null,row=null) {
+    if (!hitchEnabled || hitchSuspended()) return;
+    const now=performance.now();
+    appendHitchActivity(label,area,now,now,count,col,row);
+  }
+
+  // Major garbage collections are invisible to Long Task / LoAF attribution and
+  // to performance.memory (frozen without a browser flag). A promoted canary
+  // tells us one completed: an object is held strongly for GC_CANARY_PROMOTE_MS
+  // (long enough to survive scavenges into the old generation), then only through
+  // a WeakRef; when that WeakRef reads empty at a frame start, a full (major) GC
+  // ran since the previous frame. Cost: one tiny object every few seconds.
+  const GC_CANARY_PROMOTE_MS = 2000;
+  let gcCanaryStrong = null, gcCanaryStrongAt = 0, gcCanaryWeak = null, gcMajorCount = 0;
+  function sampleMajorGc(nowMs) {
+    if (typeof WeakRef !== 'function') return null;
+    let collected = false;
+    if (gcCanaryWeak && gcCanaryWeak.deref() === undefined) { collected = true; gcCanaryWeak = null; gcMajorCount++; }
+    if (gcCanaryStrong && nowMs - gcCanaryStrongAt >= GC_CANARY_PROMOTE_MS && !gcCanaryWeak) {
+      gcCanaryWeak = new WeakRef(gcCanaryStrong); gcCanaryStrong = null;
+    }
+    if (!gcCanaryStrong && !gcCanaryWeak) { gcCanaryStrong = { canary: true }; gcCanaryStrongAt = nowMs; }
+    return collected;
+  }
+
+  function startHitchTimings() {
+    if (hitchTimingOff) return;
+    const observer = {
+      beginFrame(timestamp,id) {
+        if (hitchTimingOff !== release || !hitchEnabled) return;
+        const frame = hitchTimingSlots[hitchTimingSlot=(hitchTimingSlot+1)%hitchTimingSlots.length];
+        frame.id=id; frame.startMs=performance.now(); frame.endMs=0; frame.driverMs=null; frame.completed=false; frame.omitted=0;
+        frame.subsystems.clear(); frame.subscribers.clear();
+        frame.before=frame.after=frame.camera=frame.draws=frame.counters=frame.nativeDiagnostics=null; frame.area=null; frame.preAt=null; frame.rafTimestamp=timestamp; frame.recorderEndSampleMs=null;
+        const prior=hitchTimingPrevious; // Carry the full preceding recorder-tail cost into the next serialized row.
+        frame.previousRecorderTailMs=prior?.id===id-1&&Number.isFinite(prior.recorderEndAtMs)?Math.max(0,prior.recorderEndAtMs-prior.endMs):null;
+        frame.recorderEndAtMs=null;
+        frame.majorGcBefore=sampleMajorGc(frame.startMs); // True: a full GC finished between the previous frame and this one.
+        hitchTimingFrame=frame;
+      },
+      subscriber(id,phase,ms) {
+        if (hitchTimingFrame && hitchTimingOff === release) addHitchTiming(hitchTimingFrame.subscribers,phase+'/'+id,ms,hitchTimingFrame);
+      },
+      driver(ms,completed) {
+        if (hitchTimingFrame && hitchTimingOff === release) { hitchTimingFrame.driverMs=ms; hitchTimingFrame.completed=completed; }
+      },
+      endFrame() {
+        if (hitchTimingOff !== release || !hitchTimingFrame) return;
+        const f=hitchTimingFrame;
+        f.endMs=performance.now(); // Exclude recorder's own end-of-frame sampling from scheduler cost.
+        // An optional producer must not strand the ring or abort the remaining samples.
+        try { f.after=compactPlayer(); } catch (_) {}
+        f.counters={farmBatches:null,surface:null,autosave:null};
+        try { f.counters.farmBatches=root.FarmTileRenderBatches?.hitchContext?.() || null; } catch (_) {}
+        try { f.counters.surface=root.EnvironmentSurfaceMicroPlateau?.hitchContext?.() || null; } catch (_) {}
+        try { f.counters.autosave=root.HobunjiAutosaveScheduler?.getStatus?.() || null; } catch (_) {}
+        f.recorderEndSampleMs=performance.now()-f.endMs;
+        hitchTimingPrevious=f; hitchTimingFrame=null;
+        if(lungeRecoveries.length){
+          const matching=lungeRecoveries.filter(r=>r.area===f.area&&f.id>=r.timeline.triggerFrameId);
+          if(matching.length){
+            const row=serializeHitchFrame(f);
+            for(const report of matching){
+              const rows=report.timeline.recoveryFrames;
+              rows.push(row);report.intervalEndMs=Math.max(report.intervalEndMs,f.endMs);
+              extendGapEvidence(report,f.endMs);
+              if(!f.after?.lunging)report.timeline.framesAfterLunge=(report.timeline.framesAfterLunge||0)+1;
+              else report.timeline.framesAfterLunge=0;
+              if(report.timeline.framesAfterLunge>=HITCH_POST_FRAMES||rows.length>=LUNGE_MAX_FRAMES){
+                report.timeline.recoveryEnded=rows.length>=LUNGE_MAX_FRAMES?'frame limit':'complete';
+                lungeRecoveries.splice(lungeRecoveries.indexOf(report),1);
+              }
+            }
+          }
+        }
+        if (hitchRecovery && f.area===hitchRecovery.area && f.id>=hitchRecovery.timeline.triggerFrameId) {
+          const rows=hitchRecovery.timeline.recoveryFrames;
+          if (rows.length<HITCH_POST_FRAMES) { rows.push(serializeHitchFrame(f)); extendGapEvidence(hitchRecovery,f.endMs); }
+          if (rows.length===HITCH_POST_FRAMES) { hitchRecovery.timeline.recoveryEnded='complete'; hitchRecovery=null; }
+        }
+        f.recorderEndAtMs=performance.now(); // Includes recovery-row serialization, not just state sampling.
+      }
+    };
+    const release = root.RuntimeFrameScheduler?.registerTimingObserver?.(observer);
+    if (typeof release === 'function') hitchTimingOff=release;
+  }
+
+  function previousHitchTiming(frameId) {
+    const f=hitchTimingPrevious;
+    if (!f || !Number.isInteger(frameId) || f.id!==frameId-1) return null;
+    return serializeHitchFrame(f);
+  }
+
+  function serializeHitchFrame(f) {
+    const sorted = map => Array.from(map,([name,ms])=>({name,ms:Math.round(ms*1000)/1000})).sort((a,b)=>b.ms-a.ms);
+    return { frameId:f.id, schedulerStartMs:f.startMs, schedulerEndMs:f.endMs,
+      schedulerMs:f.endMs-f.startMs, driverMs:f.driverMs, driverCompleted:f.completed, omittedLabels:f.omitted,
+      preGameAtMs:f.preAt, rafTimestamp:f.rafTimestamp, area:f.area, before:f.before, after:f.after, camera:f.camera, draws:f.draws, nativeRender:f.nativeDiagnostics, counters:f.counters,
+      recorderEndSampleMs:numeric(f.recorderEndSampleMs), previousRecorderTailMs:numeric(f.previousRecorderTailMs), subsystems:sorted(f.subsystems), subscribers:sorted(f.subscribers),
+      majorGcBefore:f.majorGcBefore ?? null, majorGcTotal:gcMajorCount, // Canary: a full GC finished during the previous frame or the gap before this one (WeakRefs clear only between tasks). Null where WeakRef is unavailable. A slow previous frame or gap next to true is likely GC, not GPU or script.
+
+      note:'Previous full scheduler frame, not exact pre-to-pre interval. Inclusive CPU wall times overlap: pre-render subscribers and nested subsystem timings are part of driver time. Never sum these rows; GPU execution and browser gaps are not measured here.' };
+  }
+
+  function resetHitchBaseline() {
+    hitch.area = null; hitch.last = null; hitch.mean = 0; hitch.warm = 0;
+    hitch.lastCapture = -Infinity; hitch.skip = 0; hitch.samples = 0; hitch.armed = true;
+    hitch.x = null; hitch.y = null; hitchEvents.length = 0;
+    hitchPreAt = null; hitchPreviousStart = null; hitchPreviousMs = null; hitchObserverMs = 0;
+    clearHitchTimeline('baseline reset'); hitchActivities.length=0;
+    hitchBrowserRecent.length = 0; hitchBrowserFloor = Infinity; hitchBrowserEvictedThrough = -Infinity;
+    gapBrowserRecent.length=0;gapBrowserEvictedThrough=-Infinity;
+    resetCallbackEvidence();
+  }
 
   function updateLagSnapshotStatusUI() {
     const el = document.getElementById('lagSnapshotStatus');
     if (!el) return;
-    const last = root.__hobunjiLagSnapshots[root.__hobunjiLagSnapshots.length - 1];
-    const context = last?.context; // Compact phase/march label lets the player identify the captured condition without opening DevTools.
-    const condition = context
-      ? `${context.phase || 'unknown'} · ${context.area || 'unknown area'} · Harlyao ${context.harlyaoVisible ? 'visible' : (context.harlyaoScheduled ? 'scheduled' : 'inactive')}`
-      : null;
-    el.textContent = last
-      ? `Last auto-snapshot: ${new Date(last.takenAt).toLocaleTimeString()} at ${last.triggerFps.toFixed(1)} FPS${condition ? ` · ${condition}` : ''}.`
-      : `No automatic snapshot yet — captured whenever FPS stays at or below ${LAG_SNAPSHOT_FPS_THRESHOLD}.`;
+    const last = hitchHistory[hitchHistory.length - 1];
+    el.textContent = !hitchEnabled ? 'Recorder off · manual cache snapshots still available.'
+      : hitchMode==='lunge' ? 'Lunge recorder armed · '+hitchHistory.filter(r=>r.kind==='player-lunge').length+' retained · '+lungeRecoveries.length+' recording · '+lungeDropped+' dropped pending.'
+      : last ? 'Last hitch: ' + last.triggerFps.toFixed(1) + ' FPS (baseline ' + last.baselineFps.toFixed(1) + ') · ' + last.area + ' · ' + hitchHistory.length + ' retained · browser attribution: ' + HITCH_BROWSER_TYPES.filter(type => hitchBrowserSupported[type]).length + '/2 APIs.'
+      : hitch.warm >= HITCH_WARMUP_MS && hitch.samples >= 20 ? 'Armed · waiting for an exceptional drop.' : 'Learning local frame-time baseline; waiting for an exceptional drop.';
   }
 
-  function captureLagSnapshot(fps) {
-    // print() logs a console.table (devtools only) — deliberately NOT routed
-    // through __farmLog/log() here, so a lag spell doesn't spam the regular
-    // in-game diagnostic log; the "Copy last auto-snapshot" button below
-    // reads root.__hobunjiLagSnapshots directly instead.
-    const snap = root.HobunjiCacheAudit?.snapshot?.(); // Never add console.table/formatting work to a frame that is already below the lag threshold.
-    if (!snap) return;
-    snap.triggerFps = fps;
-    root.__hobunjiLagSnapshots.push(snap);
-    if (root.__hobunjiLagSnapshots.length > LAG_SNAPSHOT_HISTORY_LIMIT) root.__hobunjiLagSnapshots.shift();
-    updateLagSnapshotStatusUI();
+  function numeric(value) { return typeof value === 'number' && Number.isFinite(value) ? value : null; }
+  function scalar(value) { return typeof value === 'string' ? value.slice(0, 120) : numeric(value); }
+  function hitchSource(value) {
+    const clean = String(value || '').split(/[?#]/)[0];
+    return (clean.includes('/docs/') ? clean.slice(clean.lastIndexOf('/docs/') + 6) : clean.split('/').pop() || 'unattributed').slice(0, 160);
   }
 
-  function lagWatchLoop(frameContext) {
-    const ts = Number(frameContext?.timestamp) || performance.now();
-    if (!lagWatch.sampleStart) lagWatch.sampleStart = ts;
-    lagWatch.sampleFrames += 1;
-    const elapsed = ts - lagWatch.sampleStart;
-    if (elapsed < LAG_SNAPSHOT_SAMPLE_MS) return;
-    const fps = lagWatch.sampleFrames * 1000 / Math.max(1, elapsed);
-    lagWatch.sampleFrames = 0;
-    lagWatch.sampleStart = ts;
-    if (fps <= LAG_SNAPSHOT_FPS_THRESHOLD && (ts - lagWatch.lastSnapshotAt) >= LAG_SNAPSHOT_COOLDOWN_MS) {
-      lagWatch.lastSnapshotAt = ts;
-      captureLagSnapshot(fps);
+  function hitchBrowserDetail(type, entry, start, duration) {
+    const detail = { type, startMs: start, durationMs: duration };
+    if (type === 'longtask') {
+      detail.name = scalar(entry.name);
+      detail.attribution = Array.from(entry.attribution || []).slice(0, 3)
+        .map(a => ({ name: scalar(a.name), containerType: scalar(a.containerType) }));
+    } else {
+      const end = start + duration, render = numeric(entry.renderStart), layout = numeric(entry.styleAndLayoutStart);
+      detail.blockingMs = numeric(entry.blockingDuration);
+      detail.preRenderMs = render > 0 && render >= start && render <= end ? render - start : null;
+      detail.renderPhaseMs = detail.preRenderMs === null ? null : duration - detail.preRenderMs;
+      detail.styleToEndMs = layout > 0 && layout >= start && layout <= end ? end - layout : null;
+      let scriptMs = 0;
+      const top = [], gapScripts=[]; // Preserve trigger's top five and up to 48 script spans for gap attribution.
+      let omittedGapScripts=0;
+      for (const script of entry.scripts || []) {
+        const ms = Math.max(0, numeric(script.duration) || 0);
+        scriptMs += ms;
+        const row={ source: hitchSource(script.sourceURL), functionName: scalar(script.sourceFunctionName),
+          invokerType: scalar(script.invokerType), durationMs: ms, forcedLayoutMs: numeric(script.forcedStyleAndLayoutDuration),
+          startMs: numeric(script.startTime), sourceCharPosition: numeric(script.sourceCharPosition) };
+        if(gapScripts.length<48)gapScripts.push(row);else omittedGapScripts++;
+        if (top.length >= 5 && ms <= top[top.length - 1].durationMs) continue;
+        top.push(row);
+        top.sort((a, b) => b.durationMs - a.durationMs);
+        if (top.length > 5) top.pop();
+      }
+      detail.scriptMs = scriptMs;
+      detail.unattributedMs = Math.max(0, duration - scriptMs);
+      detail.scripts = top;
+      detail.gapScripts=gapScripts;detail.omittedGapScripts=omittedGapScripts;
+    }
+    return detail;
+  }
+
+  function hitchBrowserOverlap(report, start, duration) {
+    return Math.max(0, Math.min(report.intervalEndMs, start + duration) - Math.max(report.intervalStartMs, start));
+  }
+
+  function attachHitchBrowser(report, detail) {
+    const overlapMs = hitchBrowserOverlap(report, detail.startMs, detail.durationMs);
+    if (!overlapMs || !report.browser) return;
+    const bucket = report.browser[detail.type]; // Long tasks and LoAFs can overlap; do not add their totals together.
+    bucket.count++;
+    if (bucket.entries.length >= HITCH_BROWSER_REPORT_LIMIT &&
+        overlapMs <= bucket.entries[bucket.entries.length - 1].overlapMs) return;
+    const {gapScripts,omittedGapScripts,...summary}=detail; // Keep legacy trigger export compact; full evidence is exported once below.
+    bucket.entries.push({ ...summary, overlapMs });
+    bucket.entries.sort((a,b) => b.overlapMs - a.overlapMs);
+    if (bucket.entries.length > HITCH_BROWSER_REPORT_LIMIT) bucket.entries.pop();
+  }
+
+  function timelineFrames(report) {
+    const frames=new Map(); // Deduplicate overlapping input/pre/recovery snapshots by scheduler frame ID.
+    for(const row of [...(report.timeline?.inputPreFrames||[]),...(report.timeline?.preFrames||[]),...(report.timeline?.recoveryFrames||[])])
+      if(Number.isInteger(row.frameId)&&Number.isFinite(row.schedulerStartMs)&&Number.isFinite(row.schedulerEndMs))frames.set(row.frameId,row);
+    return [...frames.values()].sort((a,b)=>a.frameId-b.frameId);
+  }
+  function attachGapEvidence(report,detail,now) {
+    const evidence=gapEvidenceByReport.get(report);
+    if(!evidence||!report.browser?.[detail.type]?.supported)return;
+    const end=report.timeline.recoveryEnded==='pending'?Math.max(evidence.end,now):evidence.end;
+    if(detail.startMs>=end||detail.startMs+detail.durationMs<=evidence.start)return;
+    if(evidence.entries.length>=HITCH_GAP_EVIDENCE_LIMIT){evidence.truncated=true;return;}
+    evidence.entries.push(detail); // Same compact object may serve overlapping lunge reports.
+  }
+  function beginGapEvidence(report,now) {
+    const frames=timelineFrames(report),start=frames[0]?.schedulerStartMs??report.intervalStartMs;
+    const evidence={start,end:Math.max(now,frames.at(-1)?.schedulerEndMs??now),entries:[],truncated:gapBrowserEvictedThrough>start,callbacks:[],callbackTruncated:callbackEvictedThrough>start};
+    gapEvidenceByReport.set(report,evidence);
+    for(const span of callbackRecent)attachCallbackSpan(report,span);
+    for(const item of gapBrowserRecent){
+      if(item.startMs>=evidence.end||item.startMs+item.durationMs<=start||!report.browser?.[item.type]?.supported)continue;
+      item.detail ||= hitchBrowserDetail(item.type,item.entry,item.startMs,item.durationMs);
+      attachGapEvidence(report,item.detail,now);
+    }
+  }
+  function extendGapEvidence(report,end) {
+    const evidence=gapEvidenceByReport.get(report);if(evidence)evidence.end=Math.max(evidence.end,end);
+  }
+  function clippedInterval(start,end,lo,hi) {
+    if(!Number.isFinite(start)||!Number.isFinite(end))return null;
+    const a=Math.max(start,lo),b=Math.min(end,hi);
+    return b>a?[a,b]:null;
+  }
+  function unionIntervalMs(intervals) {
+    const ordered=intervals.filter(Boolean).sort((a,b)=>a[0]-b[0]); // Export only; no per-frame sorting.
+    let total=0,start=null,end=null;
+    for(const [a,b] of ordered){
+      if(start===null){start=a;end=b;}
+      else if(a<=end)end=Math.max(end,b);
+      else{total+=end-start;start=a;end=b;}
+    }
+    return start===null?0:total+end-start;
+  }
+  function summarizeFrameGaps(report) {
+    const evidence=gapEvidenceByReport.get(report),frames=timelineFrames(report),gaps=[];
+    const entries=evidence?.entries||[],callbacks=evidence?.callbacks||[],activities=[...(report.timeline?.activities||[]),...(report.timeline?.recoveryActivities||[])];
+    for(let i=1;i<frames.length;i++){
+      const previous=frames[i-1],next=frames[i];
+      if(next.frameId!==previous.frameId+1||previous.area!==next.area||!previous.driverCompleted||!next.driverCompleted)continue;
+      const lo=previous.schedulerEndMs,hi=next.schedulerStartMs;
+      if(hi<lo)continue;
+      const tasks=[],loafs=[],scripts=[],namedScripts=[],layout=[],render=[],producers=[],callbackSpans=[],namedCallbacks=[],bySource=new Map(),byProducer=new Map(),byCallback=new Map();
+      const clip=(a,b)=>clippedInterval(a,b,lo,hi);
+      for(const entry of entries){
+        const end=entry.startMs+entry.durationMs,span=clip(entry.startMs,end);
+        if(!span)continue;
+        if(entry.type==='longtask'){tasks.push(span);continue;}
+        loafs.push(span);
+        if(Number.isFinite(entry.styleToEndMs))layout.push(clip(end-entry.styleToEndMs,end));
+        if(Number.isFinite(entry.renderPhaseMs))render.push(clip(end-entry.renderPhaseMs,end));
+        for(const script of entry.gapScripts||entry.scripts||[]){
+          if(!Number.isFinite(script.startMs))continue;
+          const part=clip(script.startMs,script.startMs+script.durationMs);
+          if(!part)continue;
+          scripts.push(part);
+          if(script.source&&script.source!=='unattributed')namedScripts.push(part); // An unknown URL is measured work, not identified source attribution.
+          const label=[script.source,script.functionName].filter(Boolean).join(' / ');
+          if(!bySource.has(label))bySource.set(label,[]);
+          bySource.get(label).push(part);
+        }
+      }
+      for(const event of activities){
+        const part=clip(event.startMs,event.endMs);if(part){producers.push(part);if(!byProducer.has(event.label))byProducer.set(event.label,[]);byProducer.get(event.label).push(part);}
+      }
+      for(const event of callbacks){
+        const part=clip(event.startMs,event.endMs);if(!part)continue;
+        callbackSpans.push(part);
+        if(!event.label.includes('unattributed closure')&&!event.label.includes('unknown call site')&&!event.label.includes(': function '))namedCallbacks.push(part);
+        if(!byCallback.has(event.label))byCallback.set(event.label,[]);byCallback.get(event.label).push(part);
+      }
+      const recorder=Number.isFinite(next.previousRecorderTailMs)?clip(lo,lo+next.previousRecorderTailMs):null;
+      const browserEnvelopeMs=unionIntervalMs([...tasks,...loafs]);
+      const measuredEnvelopeMs=unionIntervalMs([...tasks,...loafs,...producers,...callbackSpans,recorder]);
+      const taskOrScriptMs=unionIntervalMs([...tasks,...scripts,...producers,recorder]); // LoAF coverage alone does not identify work.
+      const identifiedMs=unionIntervalMs([...namedScripts,...producers,...namedCallbacks,recorder]); // Unknown long-task envelopes alone are not named work.
+      const allMeasuredMs=unionIntervalMs([...tasks,...scripts,...producers,...callbackSpans,recorder]);
+      gaps.push({previousFrameId:previous.frameId,nextFrameId:next.frameId,startMs:lo,endMs:hi,gapMs:hi-lo,
+        recorderTailMs:recorder?recorder[1]-recorder[0]:Number.isFinite(next.previousRecorderTailMs)?0:null,
+        longTaskOverlapMs:report.browser?.longtask?.supported?unionIntervalMs(tasks):null,
+        longAnimationFrameOverlapMs:report.browser?.['long-animation-frame']?.supported?unionIntervalMs(loafs):null,
+        scriptOverlapMs:report.browser?.['long-animation-frame']?.supported?unionIntervalMs(scripts):null,
+        namedScriptOverlapMs:report.browser?.['long-animation-frame']?.supported?unionIntervalMs(namedScripts):null,
+        renderPhaseOverlapMs:report.browser?.['long-animation-frame']?.supported?unionIntervalMs(render):null,
+        styleToEndOverlapMs:report.browser?.['long-animation-frame']?.supported?unionIntervalMs(layout):null,
+        producerActivityOverlapMs:unionIntervalMs(producers),
+        callbackOverlapMs:unionIntervalMs(callbackSpans),namedCallbackOverlapMs:unionIntervalMs(namedCallbacks),
+        identifiedWorkOverlapMs:identifiedMs,notCoveredByIdentifiedWorkMs:Math.max(0,hi-lo-identifiedMs),
+        notCoveredByMeasuredTaskScriptProducerOrCallbackMs:Math.max(0,hi-lo-allMeasuredMs),
+        callbackSources:[...byCallback].map(([source,spans])=>({source,overlapMs:unionIntervalMs(spans)})).sort((a,b)=>b.overlapMs-a.overlapMs).slice(0,8),
+        browserEnvelopeMs,uncoveredByReportedIntervalsMs:Math.max(0,hi-lo-measuredEnvelopeMs),
+        taskScriptOrProducerOverlapMs:taskOrScriptMs,notCoveredByTaskScriptOrProducerMs:Math.max(0,hi-lo-taskOrScriptMs),
+        nextRafCallbackDelayMs:Number.isFinite(next.rafTimestamp)?hi-next.rafTimestamp:null,
+        rafTimestampDeltaMs:Number.isFinite(next.rafTimestamp)&&Number.isFinite(previous.rafTimestamp)?next.rafTimestamp-previous.rafTimestamp:null,
+        producerSources:[...byProducer].map(([source,spans])=>({source,overlapMs:unionIntervalMs(spans)})).sort((a,b)=>b.overlapMs-a.overlapMs).slice(0,8),
+        scriptSources:[...bySource].map(([source,spans])=>({source,overlapMs:unionIntervalMs(spans)})).sort((a,b)=>b.overlapMs-a.overlapMs).slice(0,5)});
+    }
+    return {gaps,evidenceEntries:entries.length,evidenceMayBeTruncated:!!evidence?.truncated,
+      omittedBrowserScripts:entries.reduce((sum,e)=>sum+(e.omittedGapScripts||0),0),
+      callbackAttribution:{enabled:report.captureBuild?.callbackAttribution===true,minimumMs:CALLBACK_MIN_MS,stackBudgetPerSecond:CALLBACK_STACKS_PER_SECOND,entries:callbacks,mayBeTruncated:!!evidence?.callbackTruncated},
+       evidence:entries, // Raw bounded spans permit independent reanalysis of gaps and cross-report deduplication.
+      note:'Adjacent completed same-area frames only. Overlapping columns are not additive. LoAF envelopes/render phases are not identified work or GPU time. Compare notCoveredByIdentifiedWorkMs for source attribution; anonymous browser scripts and task envelopes can be measured without identifying their producer. RAF timestamp differences describe browser callback timing, not GPU latency. Callback spans are inclusive synchronous wall time, not additive. Timers scheduled before arming, early registered callbacks, promises, events and sub-2ms callbacks are incompletely observed. Short tasks, GC, pacing, GPU/OS and missing entries remain possible.'};
+  }
+  function exportHitchHistory() {
+    drainHitchBrowser();
+    return JSON.parse(JSON.stringify(hitchHistory.map(report=>({...report,timeline:{...report.timeline,frameGaps:summarizeFrameGaps(report)}}))));
+  }
+
+  // Short plain-text digest of an exported history (default: the live one).
+  // The full export is often megabytes (every report carries up to 90 frame
+  // rows plus raw browser evidence); this answers "where did the time go" in
+  // a few KB that fit in a chat message or bug report. Pure: it reads only the
+  // exported JSON shape, so an old saved export can be summarized from the
+  // console with GameplayHitchRecorder.summary(JSON.parse(text)).
+  function summarizeHitchHistory(history) {
+    const reports=Array.isArray(history)?history:exportHitchHistory();
+    if(!reports.length)return 'No hitch or lunge reports recorded yet.';
+    const ms=v=>Number.isFinite(v)?(Math.abs(v)>=10?Math.round(v):Math.round(v*10)/10)+'ms':'?';
+    const pct=(a,b)=>b>0?Math.round(100*a/b)+'%':'?';
+    const quant=(values,q)=>{const s=values.filter(Number.isFinite).sort((a,b)=>a-b);return s.length?s[Math.min(s.length-1,Math.floor(q*(s.length-1)+0.5))]:NaN;};
+    const frames=new Map(),gaps=new Map(); // Overlapping reports share frames; count each once.
+    for(const report of reports){
+      for(const f of timelineFrames(report))frames.set(f.area+':'+f.frameId,f);
+      for(const g of report.timeline?.frameGaps?.gaps||[])gaps.set(report.area+':'+g.nextFrameId,{...g,area:report.area});
+    }
+    const frameList=[...frames.values()],gapList=[...gaps.values()];
+    const lunges=reports.filter(r=>r.kind==='player-lunge');
+    const build=reports.at(-1).captureBuild||{};
+    const areas=[...new Set(reports.map(r=>r.area).filter(Boolean))];
+    const lines=[];
+    lines.push('== Hobunji hitch/lunge summary ==');
+    lines.push(reports.length+' reports ('+lunges.length+' lunges, '+(reports.length-lunges.length)+' relative hitches) · area '+(areas.join(', ')||'?')+
+      ' · commit '+(build.commit?build.commit.slice(0,10):'not in URL')+' · '+(build.renderer||'?')+(build.backend?'/'+build.backend:'')+
+      ' · pixelRatio '+(build.pixelRatio??'?')+' · fullResidency '+build.fullResidency+' · profiler '+(build.profilerEnabled?'ON (adds cost)':'off'));
+    const sched=frameList.map(f=>f.schedulerMs),gapMs=gapList.map(g=>g.gapMs);
+    const baseline=quant(reports.map(r=>r.baselineFrameMs),0.5);
+    const gcFrames=frameList.filter(f=>f.majorGcBefore===true);
+    lines.push('');
+    lines.push('Frames: '+frameList.length+' unique · game work (scheduler) median '+ms(quant(sched,0.5))+', p95 '+ms(quant(sched,0.95))+', max '+ms(Math.max(...sched.filter(Number.isFinite)))+
+      ' · baseline frame '+ms(baseline)+(Number.isFinite(baseline)?' (~'+Math.round(1000/baseline)+' fps)':''));
+    const gapTotal=gapMs.reduce((a,b)=>a+(b||0),0);
+    const schedAdj=gapList.reduce((a,g)=>a+(frames.get(g.area+':'+g.nextFrameId)?.schedulerMs||0),0); // Game work of the frame each gap leads into.
+    if(gapList.length){
+      const identified=gapList.reduce((a,g)=>a+(g.identifiedWorkOverlapMs||0),0);
+      lines.push('Between frames (browser render/GPU/GC/other tasks): '+gapList.length+' gaps, median '+ms(quant(gapMs,0.5))+', max '+ms(Math.max(...gapMs))+
+        ' · '+pct(gapTotal,gapTotal+schedAdj)+' of measured wall time is BETWEEN frames, '+pct(schedAdj,gapTotal+schedAdj)+' inside game scripts'+
+        ' · only '+pct(identified,gapTotal)+' of gap time is attributed to a named source');
+    }
+    lines.push('Major GCs detected: '+gcFrames.length+' of '+frameList.length+' frames had a full GC just before them'+(gcFrames.length?' (frames '+gcFrames.slice(0,8).map(f=>f.frameId).join(', ')+')':''));
+
+    const tally=(rows,key)=>{const m=new Map();for(const f of frameList)for(const row of f[key]||[]){const e=m.get(row.name)||{total:0,max:0,n:0};e.total+=row.ms;e.max=Math.max(e.max,row.ms);e.n++;m.set(row.name,e);}
+      return [...m].sort((a,b)=>b[1].total-a[1].total);};
+    const fmtTally=(rows,n)=>rows.slice(0,n).map(([name,e])=>'  '+name+': avg '+ms(e.total/frameList.length)+'/frame, worst '+ms(e.max)).join('\n');
+    const subs=tally(frameList,'subsystems'),subscribers=tally(frameList,'subscribers');
+    if(subs.length){lines.push('');lines.push('Top game subsystems (inclusive — nested rows overlap, do not add up):');lines.push(fmtTally(subs,8));}
+    if(subscribers.length){lines.push('Top frame subscribers:');lines.push(fmtTally(subscribers,6));}
+
+    const gapSources=new Map();
+    for(const g of gapList)for(const [kind,list] of [['producer',g.producerSources],['callback',g.callbackSources],['script',g.scriptSources]])
+      for(const s of list||[]){const k=kind+': '+s.source,e=gapSources.get(k)||{total:0,max:0};e.total+=s.overlapMs||0;e.max=Math.max(e.max,s.overlapMs||0);gapSources.set(k,e);}
+    const gapTop=[...gapSources].filter(([,e])=>e.total>=1).sort((a,b)=>b[1].total-a[1].total).slice(0,6);
+    if(gapTop.length){lines.push('');lines.push('Named work found between frames:');lines.push(gapTop.map(([k,e])=>'  '+k+': total '+ms(e.total)+', worst '+ms(e.max)).join('\n'));}
+
+    const gapBefore=f=>gaps.get(f.area+':'+f.frameId)?.gapMs??0;
+    const slow=frameList.map(f=>({f,total:(f.schedulerMs||0)+gapBefore(f)})).sort((a,b)=>b.total-a.total).slice(0,6);
+    lines.push('');
+    lines.push('Slowest frames (gap before + game work):');
+    for(const {f,total} of slow){
+      const top=(f.subsystems||[]).slice(0,3).map(s=>s.name+' '+ms(s.ms)).join(', ');
+      lines.push('  #'+f.frameId+' '+ms(total)+' = gap '+ms(gapBefore(f))+' + game '+ms(f.schedulerMs)+(f.majorGcBefore?' · MAJOR GC':'')+(f.after?.lunging?' · lunging':'')+
+        (f.draws?' · '+(f.draws.calls??'?')+' draws':'')+(top?' · '+top:''));
+    }
+
+    if(lunges.length){
+      lines.push('');
+      lines.push('Per lunge:');
+      for(const r of lunges.slice(-12)){
+        const own=timelineFrames(r),worst=own.reduce((w,f)=>(f.schedulerMs||0)+gapBefore(f)>((w?.schedulerMs||0)+(w?gapBefore(w):0))?f:w,null);
+        lines.push('  lunge '+(r.lunge?.sequence??'?')+': input→commit '+ms(r.lunge?.inputToCommitMs)+' · '+own.length+' frames · worst '+(worst?'#'+worst.frameId+' '+ms((worst.schedulerMs||0)+gapBefore(worst)):'?')+
+          ' · GC frames '+own.filter(f=>f.majorGcBefore===true).length+' · '+(r.timeline?.recoveryEnded||'?'));
+      }
+      if(lunges.length>12)lines.push('  ('+(lunges.length-12)+' older lunges omitted)');
+    }
+
+    lines.push('');
+    const verdict=[];
+    if(gapList.length&&gapTotal>schedAdj)verdict.push('Most frame time is spent OUTSIDE game scripts (between frames). Look at rendering/GPU cost, garbage collection and browser work before optimizing gameplay code.');
+    else if(subs.length)verdict.push('Most frame time is inside game scripts; biggest inclusive subsystem: '+subs[0][0]+'.');
+    const slowGc=slow.filter(s=>s.f.majorGcBefore).length;
+    if(slowGc)verdict.push(slowGc+' of the '+slow.length+' slowest frames follow a major GC — allocation pressure, not a single slow system.');
+    if(build.profilerEnabled)verdict.push('The live profiler was on during capture; it inflates timings. Record again with it off for cleaner numbers.');
+    lines.push('Reading: '+(verdict.join(' ')||'not enough data.'));
+    return lines.join('\n');
+  }
+
+  function ingestHitchBrowser(type, entries) {
+    if (!hitchEnabled) return;
+    for (const entry of entries || []) {
+      try {
+        const start = numeric(entry.startTime), duration = numeric(entry.duration);
+        if (start === null || duration === null || duration <= 0 || start + duration > performance.now()) continue;
+        // Browser delivery can occur after the next pre-game callback. Match timestamps,
+        // not callback arrival or current actor state. Existing reports remain enrichable.
+        // No array allocation, URL parsing or script walking for ordinary slow frames.
+        let detail = null; // Decode once only if an existing report overlaps.
+        for (const report of hitchHistory) {
+          if (!report.browser?.[type]?.supported || !hitchBrowserOverlap(report, start, duration)) continue;
+          detail ||= hitchBrowserDetail(type, entry, start, duration);
+          attachHitchBrowser(report, detail);
+        }
+        // SW-02 retains a separate bounded timeline window so recovery and pre-input gaps can be matched at export.
+        const now=performance.now();
+        for(const report of hitchHistory){
+          const evidence=gapEvidenceByReport.get(report);
+          const end=report.timeline?.recoveryEnded==='pending'?now:evidence?.end;
+          if(!evidence||!report.browser?.[type]?.supported||start>=end||start+duration<=evidence.start)continue;
+          detail ||= hitchBrowserDetail(type,entry,start,duration);
+          attachGapEvidence(report,detail,now);
+        }
+        const item={type,entry,startMs:start,durationMs:duration,detail}; // Shared lazy decoding across trigger and timeline buffers.
+        if(start+duration>hitchBrowserFloor&&!hitchSuspended()){
+          gapBrowserRecent.push(item);
+          if(gapBrowserRecent.length>HITCH_GAP_EVIDENCE_LIMIT){const removed=gapBrowserRecent.shift();gapBrowserEvictedThrough=Math.max(gapBrowserEvictedThrough,removed.startMs+removed.durationMs);}
+        }
+        // Older, late entries can only enrich existing reports, never a future interval.
+        if (start + duration > Math.max(hitchBrowserFloor, hitch.last ?? Infinity) && !hitchSuspended()) {
+          hitchBrowserRecent.push(item);
+          if (hitchBrowserRecent.length > HITCH_BROWSER_LIMIT) {
+            const removed = hitchBrowserRecent.shift();
+            hitchBrowserEvictedThrough = Math.max(hitchBrowserEvictedThrough, removed.startMs + removed.durationMs);
+          }
+        }
+      } catch (_) { /* Optional attribution must not interfere with gameplay. */ }
     }
   }
 
-  function startLagWatch() {
-    if (lagWatch.registered) return;
-    lagWatch.registered = true;
-    root.RuntimeFrameScheduler.register('performance-debug-lag-watch', lagWatchLoop, {
-      owner: 'PerformanceDebug',
-      description: 'Samples a rolling FPS figure and auto-captures a cache-audit snapshot on sustained lag.',
-    });
+  function startHitchBrowser() {
+    if (hitchBrowserStarted) return;
+    hitchBrowserStarted = true;
+    hitchBrowserSupported = {};
+    const Observer = root.PerformanceObserver;
+    for (const type of HITCH_BROWSER_TYPES) {
+      hitchBrowserSupported[type] = false;
+      if (typeof Observer !== 'function' ||
+          (Array.isArray(Observer.supportedEntryTypes) && !Observer.supportedEntryTypes.includes(type))) continue;
+      let observer;
+      try {
+        observer = new Observer(list => {
+          if (hitchBrowserObservers.get(type) !== observer) return;
+          const began = performance.now(); // Measure observer overhead separately from game work.
+          try { ingestHitchBrowser(type, list.getEntries()); }
+          finally {
+            const ended=performance.now(); // Preserve observer self-cost rather than attributing it to game code.
+            hitchObserverMs+=Math.max(0,ended-began);
+            if(ended-began>=2)appendHitchActivity('recorder: browser observer',null,began,ended,null,null,null);
+          }
+        });
+        observer.observe({ type, buffered: false });
+        hitchBrowserObservers.set(type, observer);
+        hitchBrowserSupported[type] = true;
+      } catch (_) { try { observer?.disconnect(); } catch (_) {} }
+    }
   }
+
+  function drainHitchBrowser() {
+    for (const [type, observer] of hitchBrowserObservers) {
+      try { ingestHitchBrowser(type, observer.takeRecords?.()); } catch (_) {}
+    }
+  }
+
+  function stopHitchBrowser() {
+    for (const observer of hitchBrowserObservers.values()) {
+      try { observer.disconnect(); } catch (_) {}
+    }
+    hitchBrowserObservers.clear();
+    hitchBrowserStarted = false;
+  }
+
+  function hitchBrowserReport(start) {
+    const result = {
+      recentBufferMayHaveEvictedMatches: hitchBrowserEvictedThrough > start,
+      note: 'Browser entries are matched by interval overlap, not proven causes. Counts are observed matches; only the eight largest overlaps per API are retained. Entries can arrive after capture; export drains available records. No entry does not rule out shorter tasks, GC, browser work or GPU waiting.',
+    };
+    for (const type of HITCH_BROWSER_TYPES) result[type] = { supported: !!hitchBrowserSupported[type], count: 0, entries: [] };
+    return result;
+  }
+
+  function finishHitchWork() {
+    if (!hitchEnabled || hitchPreAt === null || hitchSuspended()) return;
+    hitchPreviousStart = hitchPreAt;
+    hitchPreviousMs = Math.max(0, performance.now() - hitchPreAt);
+    hitchPreAt = null;
+  }
+
+  function hitchActivityContext(area, intervalStart, intervalEnd) {
+    // Only on a captured outlier. Read existing diagnostics, never cache/storage audits.
+    const context = { ranged: null, autosave: null, chunks: null, seasonalSurface: null, precipitation: null, pixelWork:null,distanceCull:null,banditCamps:null,pngOccluders:null };
+    try {
+      context.ranged = root.RangedWeapons?.hitchContext?.(area) || null; // Read-only bounded flight summary; never normalize ammo loadouts.
+    } catch (_) {}
+    try {
+      const save = root.HobunjiAutosaveScheduler?.getStatus?.();
+      if (save) context.autosave = Object.fromEntries(Object.entries(save).filter(([,v]) => Number.isFinite(v)));
+    } catch (_) {}
+    try {
+      const chunk = root.WildernessChunks?.hitchContext?.(area) || root.WildernessChunks?.snapshot?.()?.zones?.find(z => z.mapId === area);
+      if (chunk) context.chunks = { loaded: numeric(chunk.loaded), queued: numeric(chunk.queued),
+        builds: numeric(chunk.builds), rebuilds: numeric(chunk.rebuilds), lastBuildMs: numeric(chunk.lastBuildMs),
+        pendingRetirements:numeric(chunk.pendingRetirements),maxStageMs:numeric(chunk.maxStageMs),lastStage:chunk.lastStage||null,lastRetire:chunk.lastRetire||null,lastIntegration:chunk.lastIntegration||null,
+        staged: chunk.stagedBuild ? { key: scalar(chunk.stagedBuild.key), steps: numeric(chunk.stagedBuild.steps),
+          workMs: numeric(chunk.stagedBuild.workMs) } : null };
+    } catch (_) {}
+    try {
+      const surface = root.EnvironmentSurfaceMicroPlateau?.hitchContext?.();
+      if (surface) {
+        // Last-known operation intervals, not additive browser CPU attribution.
+        const overlap = (kind) => surface[kind+'Area'] === area &&
+          Number.isFinite(surface[kind+'StartMs']) && Number.isFinite(surface[kind+'EndMs'])
+          ? Math.max(0,Math.min(intervalEnd,surface[kind+'EndMs'])-Math.max(intervalStart,surface[kind+'StartMs'])) : 0;
+        context.seasonalSurface = { ...surface, depthOverlapMs: overlap('depth'),
+          buildOverlapMs: overlap('build'), grassOverlapMs: overlap('grass') };
+      }
+    } catch (_) {}
+    try {
+      context.precipitation = root.RainPlanes?.hitchContext?.() || null;
+    } catch (_) {}
+    try { context.distanceCull=root.WildernessDistanceCull?.snapshot?.()||null; } catch (_) {}
+    try { context.pngOccluders=root.PngPlaneOutlineOccluder?.snapshot?.()||null; } catch (_) {}
+    try { context.banditCamps=nearestHitchCamps(area,root.Combat?.deps?.player); } catch (_) {}
+    try { context.pixelWork=root.PixelWorkYield?.hitchContext?.() || null; } catch (_) {} // Snapshot only on captured outliers; no per-frame pixel census.
+    try {
+      const march = root.HarlyaoNightMarch; // Capture-only census, never a per-frame scene traversal.
+      if(march) {
+        const suppressed = march.suppressesExterior?.(area) === true;
+        context.harlyaoMarch = {suppressed, ...(suppressed ? march.visualComplexitySnapshot?.() : null)};
+      }
+    } catch (_) {}
+    try { context.animalAppearance=root.CreatureGeneticsRender?.memorySnapshot?.() || null; } catch (_) {} // Queue/service latency of first-pet art is included in mobile hitch exports.
+    return context;
+  }
+
+  // Only capture on an outlier: use the live bandit camp registry and retain the eight nearest centers.
+  function nearestHitchCamps(area, player) {
+    const camps = root.BanditCamps?.campInstances?.get?.(area);
+    if (!camps || !Number.isFinite(player?.x) || !Number.isFinite(player?.y)) return null;
+    const rows = []; // Sorted bounded nearest list; no geometry or actor traversal.
+    let count = 0;
+    for (const camp of camps) {
+      if (!Number.isFinite(camp?.homeX) || !Number.isFinite(camp?.homeY)) continue;
+      count++;
+      const distancePx = Math.hypot(camp.homeX-player.x,camp.homeY-player.y);
+      if (rows.length === 8 && distancePx >= rows[7].distancePx) continue;
+      rows.push({id:scalar(camp.instance?.id),distancePx,x:camp.homeX,y:camp.homeY,tier:numeric(camp.tier),gangCount:numeric(camp.gangIds?.size),propCount:numeric(camp.props?.length),reinforcementPending:!!camp.reinforcementPending,reinforcementSpawnInFlight:!!camp.reinforcementSpawnInFlight,initialGuardSpawnInFlight:!!camp.initialGuardSpawnInFlight,captainSpawnInFlight:!!camp.captainSpawnInFlight});
+      rows.sort((a,b)=>a.distancePx-b.distancePx);
+      if(rows.length>8)rows.pop();
+    }
+    return {count,nearest:rows,note:'Camp-center distances at capture time; correlation only.'};
+  }
+
+  function attackName(data) { // Prefer authored name; fall back only to verified primitive identifiers.
+    return scalar(data?.meleeThreat?.source || data?.abilityId || data?.comboId || data?.wyrmWitch || data?.lichCast);
+  }
+  function actorContext(c, player) {
+    const action = c._banditAction, animal = c._animalAttack; // Read live action owners, not ability loadouts.
+    return {
+      id: scalar(c.id), name: scalar(c.name), species: scalar(c.creatureKey || c.rosterRecord?.appearance?.speciesId),
+      state: scalar(c.state), telegraph: scalar(c.telegraphState), health: numeric(c.health),
+      banditCampId:scalar(c.banditCampInstanceId), banditCampRank:scalar(c.banditCampRank), tribeHunter:!!(c.isTribeHunter || c.isPorakanekiHunter),
+      x: numeric(c.x), y: numeric(c.y), vx: numeric(c.vx), vy: numeric(c.vy),
+      speed: Number.isFinite(c.vx) && Number.isFinite(c.vy) ? Math.hypot(c.vx, c.vy) : null,
+      distancePx: Number.isFinite(c.x) && Number.isFinite(c.y) ? Math.hypot(c.x - player.x, c.y - player.y) : null,
+      attack: scalar(animal?.id) || attackName(action?.data) || (c._telegraph ? 'basic telegraph' : null),
+      actionPhase: scalar(animal?.approach ? 'approach' : animal?.state?.phase || c.telegraphState || action?.phase),
+      heightAboveGround: numeric(c.heightAboveGround), airbornePhase: scalar(c._freeJump?.phase),
+      airborneVelocity: c._freeJump ? { x: numeric(c._freeJump.vx), y: numeric(c._freeJump.vy), z: numeric(c._freeJump.vz) } : null,
+      dodging: !!c.dodging, visible: typeof c.avatarRef?.group?.visible === 'boolean' ? c.avatarRef.group.visible : null,
+    };
+  }
+
+  function hitchSuspended() { // Keep opt-in diagnostic work out of other benchmark captures and paused menus.
+    return document.hidden || (hitchMode==='lunge'&&root.LoadingScreenRuntime?.coversWorld?.()) || hitchMenu?.classList?.contains('open') || root.ProbePerformanceCapture?.active ||
+      root.RenderABBenchmark?.isRunning?.() || root.BaseCostAB?.isRunning?.();
+  }
+
+  function noteHitchAttack(action, actor, phase, explicitName) {
+    if (!hitchEnabled || !actor) return;
+    try { // Diagnostics must never interrupt an attack.
+      if (hitchSuspended()) return;
+      const data = action?.data, deps = root.Combat?.deps;
+      const area = actor.areaId || deps?.getCurrentArea?.();
+      hitchEvents.push({ at: performance.now(), area: scalar(area), phase: scalar(phase),
+        actor: scalar(actor.id || actor.name) || (actor === deps?.player ? 'player' : null),
+        species: scalar(actor.creatureKey || actor.rosterRecord?.appearance?.speciesId),
+        attack: scalar(explicitName) || attackName(data), comboStep: numeric(data?.comboStep), actionId: numeric(action?.id) });
+      if (hitchEvents.length > HITCH_EVENT_LIMIT) hitchEvents.shift();
+    } catch (_) { /* Never let a debug event affect combat. */ }
+  }
+
+  // Partition the exact pre-game interval using adjacent scheduler timestamps.
+  // The gap includes browser/OS work, pacing, GPU backpressure and recorder end sampling;
+  // it is not a measurement of any one of those causes.
+  function hitchIntervalBreakdown(start, end, area, frameId) {
+    const prev=hitchTimingPrevious, next=hitchTimingFrame; // Adjacent frames only.
+    if (!prev || !next || !Number.isInteger(frameId) || prev.id!==frameId-1 ||
+        next.id!==frameId || prev.area!==area || next.area!==area ||
+        !Number.isFinite(prev.preAt) || Math.abs(prev.preAt-start)>0.01 ||
+        !Number.isFinite(end) || !Number.isFinite(prev.endMs) ||
+        !Number.isFinite(next.startMs) || prev.endMs<start ||
+        next.startMs<prev.endMs || next.startMs>end) return null;
+    return { previousSchedulerTailMs:prev.endMs-start,
+      betweenSchedulersMs:next.startMs-prev.endMs,
+      currentSchedulerHeadMs:end-next.startMs,
+      previousRecorderEndSampleMs:numeric(prev.recorderEndSampleMs),
+      note:'Disjoint wall-time portions of the trigger interval; betweenSchedulersMs is not GPU time.' };
+  }
+
+  function activityOverlapsHitch(event, start, end) {
+    // Instantaneous producer markers use the same half-open interval as duration events.
+    return event.startMs===event.endMs ? event.startMs>=start && event.startMs<end :
+      event.startMs<end && event.endMs>start;
+  }
+
+  function completedLungeFrames(area,at){
+    return hitchTimingSlots.filter(f=>f.id!==null&&f.area===area&&f.endMs>0&&f.endMs<=at).sort((a,b)=>a.id-b.id).slice(-HITCH_PRE_FRAMES).map(serializeHitchFrame);
+  }
+  function notePlayerLunge(player){
+    if(!hitchEnabled||hitchMode!=='lunge'||hitchSuspended()||player!==root.Combat?.deps?.player)return;
+    try{
+      const observedAt=performance.now(),nativeAt=Number(player.lungeOriginMs);
+      const at=Number.isFinite(nativeAt)&&nativeAt>0&&nativeAt<=observedAt?nativeAt:observedAt,area=root.Combat.deps.getCurrentArea?.();
+      const held=Array.from(lungeHeld.values()).filter(x=>x.area===area);
+      const input=lungeInput?.area===area?lungeInput:held.length===1?held[0]:null;
+      if(lungePending.length>=LUNGE_LIMIT){lungePending.shift();lungeDropped++;}
+      lungePending.push({sequence:++lungeSequence,committedAtMs:at,area,frameId:hitchTimingFrame?.id??null,
+        input,inputMatch:lungeInput===input&&input?'same physical callback':input?'single held combat input (correlated)':'no attributable physical edge',
+        committed:compactPlayer(),serial:numeric(player._lungeSerial),observedAtMs:observedAt});
+    }catch(_){} // Never let optional diagnostics change combat.
+  }
+
+  function captureGameplayHitch(ts, dt, baseline, deps, area, observedSpeed, rafInterval, frameId, lunge=null) {
+    const start = performance.now(); // Self-cost is included in the report and excluded from the following sample.
+    const player = deps.player;
+    function collect(collection) {
+      let count = 0, activeCount = 0, nearbyCount = 0;
+      const activeRows = [], nearbyRows = []; // Prioritize attacks over idle actors, independently of Set insertion order.
+      const radius = 40 * (deps.TILE || 1), radiusSq = radius * radius;
+      for (const c of collection || []) {
+        if (!c || !(c.health > 0) || (c.areaId && c.areaId !== area)) continue;
+        count++;
+        const active = !!(c._animalAttack || c._banditAction || c._telegraph || c.telegraphState === 'windup' || c.telegraphState === 'strike');
+        const dx = c.x - player.x, dy = c.y - player.y;
+        const close = Number.isFinite(dx) && Number.isFinite(dy) && dx*dx + dy*dy <= radiusSq;
+        if (active) { activeCount++; if (activeRows.length < HITCH_ACTOR_LIMIT) activeRows.push(actorContext(c, player)); }
+        else if (close && nearbyRows.length < HITCH_ACTOR_LIMIT) nearbyRows.push(actorContext(c, player));
+        if (close) nearbyCount++;
+      }
+      const rows = activeRows.concat(nearbyRows.slice(0, HITCH_ACTOR_LIMIT - activeRows.length));
+      return { count, activeCount, nearbyCount, rows, omittedActive: Math.max(0, activeCount - activeRows.length) };
+    }
+    const enemies = collect(deps.hostileObjects), companions = collect(deps.companionObjects);
+    const draws = root.WorldRenderPipeline?.frameDraws?.(); // Last completed world frame, independent of the profiler toggle.
+    // Drain before advancing hitch.last so records for this interval remain eligible.
+    drainHitchBrowser();
+    const intervalStart=ts-dt; // Exact trigger bounds, not the five-second context window.
+    const preFrames=hitchTimingSlots.filter(f=>f.id!==null && f.area===area && f.id<frameId && f.endMs>0).sort((a,b)=>a.id-b.id).slice(-HITCH_PRE_FRAMES).map(serializeHitchFrame);
+    const previous=preFrames.at(-1)?.frameId===frameId-1 ? preFrames.at(-1) : previousHitchTiming(frameId);
+    const activities=hitchActivities.filter(e=>e.area===area && e.endMs>=intervalStart-5000 && e.startMs<=ts);
+    const renderer=root.__hobunjiGameRenderer; // Capture actual renderer/settings and commit URL without arbitrary query values.
+    const report = {
+      captureBuild:{commit:typeof location!=='undefined'?(location.pathname||'').match(/(?:^|\/)([a-f0-9]{40})(?:\/|$)/i)?.[1]||null:null,
+        renderer:renderer?.isWebGPURenderer?'webgpu-renderer':renderer?.isWebGLRenderer?'webgl-renderer':null,
+        backend:scalar(renderer?.backend?.constructor?.name),pixelRatio:numeric(renderer?.getPixelRatio?.()),
+        fullResidency:root.WildernessChunks?.isFullMode?.()??null,profilerEnabled,gpuSyncDiagnosticEnabled,callbackAttribution:hitchMode==='lunge'},
+      intervalStartMs: intervalStart, intervalEndMs: ts,
+      intervalBreakdown:hitchIntervalBreakdown(intervalStart,ts,area,frameId),
+      browser: hitchBrowserReport(ts - dt),
+      previousPreToPostMs: hitchPreviousStart !== null && Math.abs(hitchPreviousStart - (ts - dt)) < 0.01 ? hitchPreviousMs : null, // Not GPU time; excludes work outside the two scheduler checkpoints.
+      observerCallbackMs: hitchObserverMs, // CPU wall time spent ingesting browser entries since the previous pre-game sample.
+      activity: hitchActivityContext(area, ts - dt, ts),
+      previousSchedulerFrame: previous,
+      timeline: { triggerFrameId:numeric(frameId), preFrames,
+        recoveryFrames:[], recoveryEnded:'pending', activities,
+        activityInInterval:activities.filter(e=>activityOverlapsHitch(e,intervalStart,ts)),
+        recoveryActivities:[], omittedRecoveryActivities:0,
+        note:'Bounded completed scheduler frames preceding the trigger and six beginning with the trigger frame; frame state and render counters are sampled, not causal proof. CPU labels are inclusive; no GPU timestamps. Producer events record only primitive metadata.' },
+      takenAt: new Date().toISOString(), area, frameMs: dt, rafFrameMs: rafInterval, baselineFrameMs: baseline,
+      triggerFps: 1000 / dt, baselineFps: 1000 / baseline,
+      hour: numeric(root.CalendarSystem?.getHour?.()), player: actorContext(player, player),
+      playerMeleeThreat: scalar(root.Combat?.currentPlayerMeleeThreat?.()?.source),
+      observedPlayerDisplacementPxPerSecond: observedSpeed, // Wall-clock displacement between sampled positions; may include teleports.
+      enemiesInArea: enemies.count, companionsInArea: companions.count,
+      enemyCounts: { active: enemies.activeCount, nearby: enemies.nearbyCount, omittedActive: enemies.omittedActive },
+      companionCounts: { active: companions.activeCount, nearby: companions.nearbyCount, omittedActive: companions.omittedActive },
+      enemies: enemies.rows, companions: companions.rows,
+      recentAttacks: hitchEvents.filter(e => e.area === area && e.at <= ts && ts - e.at <= 2500),
+      render: draws ? { calls: numeric(draws.draws), triangles: numeric(draws.triangles), renderCalls: numeric(draws.renderCalls), profilerEnabled } : null,
+      note: 'Measured between pre-game callback entries; actor state is sampled after input but before the next game driver update. Recent attacks may include current-frame input and are correlations, not proof of cause. Displacement may include teleports; a very long interval may include browser or OS suspension.',
+      captureCpuMs: 0,
+    };
+    for (const item of hitchBrowserRecent) {
+      if (hitchBrowserOverlap(report, item.startMs, item.durationMs)) {
+        item.detail ||= hitchBrowserDetail(item.type, item.entry, item.startMs, item.durationMs);
+        attachHitchBrowser(report, item.detail);
+      }
+    }
+    if(lunge){
+      const input=lunge.input;
+      report.kind='player-lunge';
+      report.lunge={sequence:lunge.sequence,serial:lunge.serial,committedAtMs:lunge.committedAtMs,observedAtMs:lunge.observedAtMs,inputMatch:lunge.inputMatch,
+        input:input?{source:input.source,phase:input.phase,action:input.action,atMs:input.atMs,dispatchAtMs:input.dispatchAtMs,dispatchDelayMs:input.dispatchAtMs-input.atMs,endMs:input.endMs??null,frameId:input.frameId,before:input.before,pressAtMs:input.press?.atMs??null}:null,
+        inputToCommitMs:input?lunge.committedAtMs-input.atMs:null,dispatchToCommitMs:input?lunge.committedAtMs-input.dispatchAtMs:null,committed:lunge.committed,droppedPending:lungeDropped};
+      report.timeline.inputPreFrames=input?.preFrames||completedLungeFrames(area,lunge.committedAtMs);
+      report.timeline.inputFrameId=input?.frameId??null;
+      report.timeline.triggerFrameId=lunge.frameId??frameId;
+      report.timeline.note='Physical-edge snapshot and completed pre-input frames; recovery includes the committed movement frame through six non-lunging frames (bounded). CPU timings are inclusive, not GPU time.';
+      // A lunge committed in the previous driver must not lose its actual movement frame.
+      report.timeline.recoveryFrames=preFrames.filter(f=>f.frameId>=report.timeline.triggerFrameId);
+      report.timeline.framesAfterLunge=0;
+      report.intervalStartMs=Math.min(report.intervalStartMs,input?.atMs??lunge.committedAtMs);
+      report.timeline.activities=hitchActivities.filter(e=>e.area===area&&e.endMs>=report.intervalStartMs-5000&&e.startMs<=ts);
+      if(Number.isInteger(frameId)&&hitchTimingFrame)lungeRecoveries.push(report);
+      else report.timeline.recoveryEnded='scheduler observer unavailable';
+    }else report.kind='relative-hitch';
+    beginGapEvidence(report,ts); // Backfill pre-input browser evidence before future recovery/late delivery.
+    hitchHistory.push(report);
+    const limit=hitchMode==='lunge'?LUNGE_LIMIT:HITCH_LIMIT;
+    if(hitchHistory.length>limit){
+      const removed=hitchHistory.shift(),index=lungeRecoveries.indexOf(removed);
+      if(index>=0)lungeRecoveries.splice(index,1);
+    }
+    if (!lunge && Number.isInteger(frameId) && hitchTimingFrame) { if(hitchRecovery) hitchRecovery.timeline.recoveryEnded='superseded'; hitchRecovery=report; }
+    else if(!lunge)report.timeline.recoveryEnded='scheduler observer unavailable';
+    updateLagSnapshotStatusUI();
+    report.captureCpuMs = performance.now() - start;
+  }
+
+  function advanceHitchInterval(ts) {
+    hitch.last = ts;
+    // Every delivered entry is complete by this checkpoint. Future intervals cannot overlap it.
+    hitchBrowserRecent.length = 0;
+    hitchBrowserEvictedThrough = -Infinity;
+    hitchObserverMs = 0;
+  }
+
+  function lagWatchLoop(frameContext) {
+    if (!hitchEnabled) return;
+    if (hitchSuspended()) {
+      stopHitchTimings();
+      if (hitchBrowserStarted) { drainHitchBrowser(); stopHitchBrowser(); }
+      if (hitch.last !== null) resetHitchBaseline();
+      return;
+    }
+    const ts = performance.now(); // Actual callback entry, not a possibly delayed RAF timestamp; matches the Pixel Probe timing convention.
+    const deps = root.Combat?.deps, area = deps?.getCurrentArea?.();
+    if (!deps?.player || !area || !Number.isFinite(ts)) {
+      stopHitchTimings();
+      if (hitchBrowserStarted) { drainHitchBrowser(); stopHitchBrowser(); }
+      if (hitch.last !== null) resetHitchBaseline();
+      return;
+    }
+    startHitchBrowser();
+    startHitchTimings(); // Reacquire after a higher-priority diagnostic releases its observer.
+    if (hitch.area !== area || hitch.last === null || ts < hitch.last) {
+      const pending=hitchMode==='lunge'?lungePending.filter(p=>p.area===area):[]; // Preserve a first input before the first baseline sample.
+      resetHitchBaseline(); lungePending.push(...pending); hitch.area = area; hitch.last = ts;
+      hitchBrowserFloor = ts; hitchPreAt = ts;
+      hitch.x = numeric(deps.player.x); hitch.y = numeric(deps.player.y); return;
+    }
+    const dt = ts - hitch.last;
+    if (dt <= 0) return;
+    if (hitchTimingFrame) { hitchTimingFrame.area=area; hitchTimingFrame.preAt=ts; try { hitchTimingFrame.before=compactPlayer(); } catch (_) {} }
+    hitchPreAt = ts;
+    const x = numeric(deps.player.x), y = numeric(deps.player.y);
+    const previousX = hitch.x, previousY = hitch.y;
+    hitch.x = x; hitch.y = y;
+    if (hitch.skip && hitchMode==='hitch') { hitch.skip--; advanceHitchInterval(ts); return; } // Ignore the interval containing capture/UI overhead itself.
+    if (!hitch.mean) hitch.mean = dt;
+    const baseline = hitch.mean;
+    const ready = hitch.warm >= HITCH_WARMUP_MS && hitch.samples >= 20;
+    if (hitchMode==='hitch' && !ready && dt > 5000) { resetHitchBaseline(); hitch.area = area; hitch.last = ts; hitchBrowserFloor = ts; hitchPreAt = ts; hitch.x = x; hitch.y = y; return; }
+    if (dt <= baseline * 1.4) hitch.armed = true; // Require recovery before reporting another sustained slowdown.
+    if(hitchMode==='lunge'){
+      const pending=lungePending.splice(0);
+      for(const lunge of pending)if(lunge.area===area){
+        const speed=x!==null&&y!==null&&previousX!==null&&previousY!==null?Math.hypot(x-previousX,y-previousY)*1000/dt:null;
+        try{captureGameplayHitch(ts,dt,baseline,deps,area,speed,numeric(frameContext?.deltaMs),frameContext?.frameId,lunge);}catch(_){}
+      }
+    }else if (ready && hitch.armed && dt >= baseline * 1.8 && dt - baseline >= 20 && ts - hitch.lastCapture >= HITCH_COOLDOWN_MS) {
+      hitch.lastCapture = ts; hitch.armed = false;
+      hitch.skip = 1;
+      const observedSpeed = x !== null && y !== null && previousX !== null && previousY !== null
+        ? Math.hypot(x - previousX, y - previousY) * 1000 / dt : null;
+      try { captureGameplayHitch(ts, dt, baseline, deps, area, observedSpeed, numeric(frameContext?.deltaMs), frameContext?.frameId); }
+      catch (_) { /* Optional diagnostics must not abort a game frame. */ }
+    }
+    // Warmup uses a bounded running mean; a slow first frame cannot anchor it for ten seconds.
+    // After warmup, a clipped time-weighted EMA adapts to a changed normal without swallowing isolated spikes.
+    if (!ready) hitch.mean += (dt - baseline) / (hitch.samples + 1);
+    else hitch.mean += (Math.min(dt, baseline * 1.5) - baseline) * Math.min(1, dt / HITCH_WARMUP_MS);
+    advanceHitchInterval(ts);
+    hitch.samples++; hitch.warm += dt;
+    if (!ready && hitch.warm >= HITCH_WARMUP_MS && hitch.samples >= 20) updateLagSnapshotStatusUI();
+  }
+
+  function setHitchEnabled(enabled) {
+    enabled = !!enabled;
+    if (enabled === hitchEnabled) return;
+    if (!enabled) { drainHitchBrowser(); stopHitchBrowser(); stopHitchTimings(); }
+    hitchEnabled = enabled;
+    if(enabled&&hitchMode==='lunge')installCallbackTimeout();else callbackTimeoutRestore?.();
+    hitchMenu = enabled ? document.getElementById('menuPanel') : null;
+    resetHitchBaseline();
+    if (hitchEnabled && !hitchRegistered) {
+      root.RuntimeFrameScheduler.register(HITCH_ID, lagWatchLoop, {
+        phase: 'pre-game', owner: 'PerformanceDebug',
+        description: 'Opt-in relative frame hitch recorder, captures before the next gameplay update.',
+      });
+      root.RuntimeFrameScheduler.register(HITCH_POST_ID, finishHitchWork, {
+        phase: 'post-game', owner: 'PerformanceDebug', description: 'Opt-in pre-to-post gameplay wall-time checkpoint.',
+      });
+      hitchRegistered = true;
+    }
+    if (hitchRegistered) {
+      root.RuntimeFrameScheduler.setEnabled(HITCH_ID, hitchEnabled);
+      root.RuntimeFrameScheduler.setEnabled(HITCH_POST_ID, hitchEnabled);
+    }
+    const input = document.getElementById('settingGameplayHitchRecorder');
+    if (input) input.checked = hitchEnabled&&hitchMode==='hitch';
+    const lungeToggle=document.getElementById('settingLungeRecorder');if(lungeToggle)lungeToggle.checked=hitchEnabled&&hitchMode==='lunge';
+    updateLagSnapshotStatusUI();
+  }
+
+  function setRecorderMode(mode){
+    if(mode==='off'){setHitchEnabled(false);return;}
+    if(!['hitch','lunge'].includes(mode))return;
+    if(hitchEnabled&&hitchMode!==mode)setHitchEnabled(false);
+    hitchMode=mode;setHitchEnabled(true);
+  }
+
+  root.GameplayHitchRecorder = Object.freeze({
+    isEnabled: () => hitchEnabled, isCapturingFrame: () => !!hitchTimingFrame && hitchEnabled, setEnabled: setHitchEnabled, noteAttack: noteHitchAttack,
+    setMode:setRecorderMode, notePlayerLunge, noteRender:noteHitchRender, noteActivity:noteHitchActivity, beginActivity:beginHitchActivity, endActivity:endHitchActivity,
+    noteMeasuredSpan(label,start,end){if(hitchEnabled&&end-start>=2)appendHitchActivity(label,null,start,end,null,null,null);}, // Synchronous producer spans; never mark async waits as CPU.
+    yieldTimingObserver() { stopHitchTimings(); }, // Explicit benchmarks take priority without changing the preference.
+    history: exportHitchHistory,
+    summary: summarizeHitchHistory, // Compact text; pass a saved export (parsed JSON array) to summarize an old capture.
+    majorGcCount: () => gcMajorCount, // Canary-detected full GCs while the recorder was timing frames.
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!hitchEnabled) return;
+    drainHitchBrowser(); stopHitchBrowser(); stopHitchTimings(); resetHitchBaseline();
+  });
 
   function install() {
     installRafProfiler(); // Before anything else below schedules its own requestAnimationFrame loop, so those get timed consistently too.
     installMutationObserverProfiler(); // Same reasoning, for the ~24 files that instead react to DOM mutations rather than polling every frame.
     installSetIntervalProfiler(); // Same reasoning again, for the ~63 files that poll on a plain setInterval timer instead of rAF or MutationObserver.
-    installRendererProfiler();
     installSettingsUI();
     installCloudForestTuningUI();
     installCloudForestFogHook();
@@ -1362,8 +2591,8 @@
     setBackdropBlurDisabled(backdropBlurDisabled);
     setForceHiddenPanelsEnabled(forceHiddenPanelsEnabled);
     setGpuSyncDiagnosticEnabled(gpuSyncDiagnosticEnabled);
-    startLagWatch();
     setTimeout(checkBakedTreeHealth, 4000);
+    try{if(new URLSearchParams(location.search).get('recordLunges')==='1')setRecorderMode('lunge');}catch(_){} // Test-link opt-in.
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', install, { once: true });

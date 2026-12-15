@@ -8,7 +8,10 @@
   const MOUNT_SPEED_PER_RANK = 0.04;
   const MOUNT_ACCEL_PER_RANK = 0.10;
   const MOUNT_MANEUVER_PER_RANK = 0.08;
-  const MOUNT_CLIMB_PER_RANK = 0.10;
+  const MOUNT_VAULT_FORWARD_PER_RANK = 0.10; // Scales the extra 3D camera-directed impulse at manual vault launch; saved perk ID stays unchanged.
+  const MOUNT_MELEE_DAMAGE_PER_RANK = 0.06; // Battle Saddle enhances damage after real mounted speed is measured.
+  const MOUNT_MELEE_STAMINA_PER_RANK = 0.05; // Weapon Discipline discounts mounted melee stamina cost only.
+  const MOUNT_BURST_DURATION_PER_RANK = 0.08; // Sustained Gallop keeps its saved rank and now builds mounted windup speed sooner.
   const AMBIENT_REACTION_AFTER_GREETING_MS = 0; // Used so the selected animal reaction begins immediately after the player's greeting fully ends.
   const AMBIENT_REACTION_GREETING_GRACE_MS = 700; // Used only while waiting for a same-encounter player greeting to begin; an observed greeting reschedules the reaction to its exact end.
   const AMBIENT_DEFAULT_GREETING_MS = 4200; // Mirrors AmbientDialogue's ordinary greeting duration for private greetings observed through its persisted greeting ledger.
@@ -35,17 +38,20 @@
   // its allow-list, so old Field/Road/Perch Lessons ranks are deleted and their
   // spent training points are automatically refunded on the next normalization.
   replaceTree('companion', [
-    { id: 'rapportBond', name: 'Trusted Company', maxRank: 5, desc: '+6% positive NPC rapport per rank while this companion is out with you.' },
+    { id: 'rapportBond', name: 'Trusted Company', maxRank: 5, desc: '+6% positive NPC bonding per rank while this companion is out with you.' },
     { id: 'keenSenses', name: 'Keen Senses', maxRank: 5, desc: '+10% camp/den discovery range per rank. Companion-only.' },
   ]);
   replaceTree('mount', [
     { id: 'mountSpeed', name: 'Fleet Stride', maxRank: 5, desc: '+4% base riding speed per rank.' },
     { id: 'mountAcceleration', name: 'Quick Start', maxRank: 5, desc: '+10% riding acceleration per rank.' },
     { id: 'mountManeuverability', name: 'Sure Turning', maxRank: 5, desc: '+8% mounted turning rate per rank.' },
-    { id: 'mountCliffClimb', name: 'Cliff Runner', maxRank: 5, desc: '+10% mounted cliff-climb speed per rank.' },
+    { id: 'mountCliffClimb', name: 'Cliff Runner', maxRank: 5, desc: '+10% camera-directed vault impulse per rank, including vertical aim.' },
+    { id: 'mountMeleeDamage', name: 'Battle Saddle', maxRank: 5, desc: '+6% mounted melee damage per rank, including momentum-scaled hits.' },
+    { id: 'mountMeleeStamina', name: 'Weapon Discipline', maxRank: 5, desc: '-5% stamina spent on mounted melee abilities per rank.' },
+    { id: 'mountCombatBurst', name: 'Sustained Gallop', maxRank: 5, desc: '+8% quicker mounted Quick Attack and Mounted Charge speed buildup during windup per rank.' },
   ]);
   replaceTree('shoulderPet', [
-    { id: 'rapportBond', name: 'Social Perch', maxRank: 5, desc: '+4% positive NPC rapport per rank while this pet is perched.' },
+    { id: 'rapportBond', name: 'Social Perch', maxRank: 5, desc: '+4% positive NPC bonding per rank while this pet is perched.' },
     { id: 'heavyWindupAlert', name: 'Heavy Warning', maxRank: 1, desc: 'Warns when a nearby enemy is winding up a heavy attack. Red aura.' },
     { id: 'quickOpportunityAlert', name: 'Opening Call', maxRank: 1, desc: 'Warns when a nearby melee enemy fulfills your equipped Quick Attack bonus. Green aura.' },
     { id: 'rangedFocusAlert', name: 'Marksman Warning', maxRank: 1, desc: 'Warns when a nearby enemy is focusing you with a ranged weapon. Blue aura.' },
@@ -60,7 +66,10 @@
       baseSpeed: 1 + progression.perkRank(entry, 'mountSpeed') * MOUNT_SPEED_PER_RANK,
       acceleration: 1 + progression.perkRank(entry, 'mountAcceleration') * MOUNT_ACCEL_PER_RANK,
       maneuverability: 1 + progression.perkRank(entry, 'mountManeuverability') * MOUNT_MANEUVER_PER_RANK,
-      cliffClimbSpeed: 1 + progression.perkRank(entry, 'mountCliffClimb') * MOUNT_CLIMB_PER_RANK,
+      vaultForwardSpeed: 1 + progression.perkRank(entry, 'mountCliffClimb') * MOUNT_VAULT_FORWARD_PER_RANK,
+      meleeDamage: 1 + progression.perkRank(entry, 'mountMeleeDamage') * MOUNT_MELEE_DAMAGE_PER_RANK,
+      meleeStamina: 1 - progression.perkRank(entry, 'mountMeleeStamina') * MOUNT_MELEE_STAMINA_PER_RANK,
+      combatBurstDuration: 1 + progression.perkRank(entry, 'mountCombatBurst') * MOUNT_BURST_DURATION_PER_RANK,
     };
   }
 
@@ -86,12 +95,7 @@
         const modifiers = mountRidingModifiers(entry);
         const oldAccel = mountDeps.ACCEL;
         const oldClamp = mountDeps.clamp;
-        const oldDef = ride.def;
-        const baseSpeed = Number(oldDef?.mountSpeed);
-        if (Number.isFinite(baseSpeed) && baseSpeed > 0) {
-          // Temporary per-rider definition avoids mutating the shared CREATURE_DB species definition.
-          ride.def = { ...oldDef, mountSpeed: baseSpeed * modifiers.baseSpeed };
-        }
+        // Mounts reads modifiers.baseSpeed itself after the player-running baseline; never modify the species definition.
         if (Number.isFinite(Number(oldAccel))) mountDeps.ACCEL = Number(oldAccel) * modifiers.acceleration;
         if (typeof oldClamp === 'function' && modifiers.maneuverability !== 1) {
           mountDeps.clamp = function stableAnimalManeuverClamp(value, min, max) {
@@ -108,19 +112,7 @@
         finally {
           mountDeps.ACCEL = oldAccel;
           mountDeps.clamp = oldClamp;
-          ride.def = oldDef;
         }
-      };
-    }
-
-    if (typeof api.updateMountRide === 'function') {
-      const originalRideUpdate = api.updateMountRide.bind(api);
-      api.updateMountRide = function stableAnimalCliffSpeedUpdate(dt, ...rest) {
-        const modifiers = mountRidingModifiers();
-        const scaledDt = api.rideState === 'climbLeap'
-          ? Number(dt) * modifiers.cliffClimbSpeed
-          : dt;
-        return originalRideUpdate(scaledDt, ...rest);
       };
     }
 
@@ -145,7 +137,7 @@
     const player = combat?.player;
     const area = combat?.getCurrentArea?.();
     if (!player) return null;
-    for (const actor of combat.companionObjects || []) {
+    for (const actor of (role === 'shoulderPet' ? combat.shoulderPetObjects || combat.companionObjects : combat.companionObjects) || []) {
       if (!actor || actor.health <= 0 || actor.stableRole !== role) continue;
       if ((actor.master || player) !== player) continue;
       if (area && actor.areaId && actor.areaId !== area) continue;

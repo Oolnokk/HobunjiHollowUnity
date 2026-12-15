@@ -6,7 +6,7 @@
 
   const VERSION = 1;
   const DEFAULTS = Object.freeze({
-    chanceByRank: Object.freeze({ grunt: 0.34, flasker: 0.44, lieutenant: 0.52, captain: 0.70 }),
+    chanceByRank: Object.freeze({ grunt: 0.17, flasker: 0.22, lieutenant: 0.26, captain: 0.35 }),
     reactionDelayS: 0.055,
     cooldownS: 1.15,
     staminaCost: 18,
@@ -68,7 +68,9 @@
     return entity.outfitArmorStats;
   }
 
+  const UNARMORED_DODGE = Object.freeze({ weightUnits: 0, dodgeEfficacy: 1, combatMoveMul: 1, damageTakenMul: 1, footingTakenMul: 1 }); // Animals never enter humanoid outfit profiling.
   function armorStats(entity) {
+    if (!entity?.isBandit && !entity?.isTribeHunter) return UNARMORED_DODGE;
     return window.ClothingWeavingSystem?.armorStatsForEntity?.(entity)
       || entity?.outfitArmorStats
       || profileOutfit(entity);
@@ -105,11 +107,14 @@
     const candidates = [preferredSign, -preferredSign].map(sign => ({ x: -dy / length * sign, y: dx / length * sign, sign }));
     candidates.push({ x: dx / length, y: dy / length, sign: 0 }); // Backward escape is the fallback when both lateral lanes are obstructed.
     let best = null; // Furthest collision-safe candidate wins, favoring a full lateral dodge when available.
-    for (const candidate of candidates) {
+    for (const rawCandidate of candidates) {
+      const intent = window.ResourceSystem?.movementIntent?.(entity, rawCandidate.x, rawCandidate.y) || rawCandidate; // AI dodge intent is world-space and has not yet inherited Demented yaw.
+      const candidate = { ...rawCandidate, x: intent.x, y: intent.y }; // The exact tested bearing is committed once, just like a player dodge.
+      const motion = window.ResourceSystem?.composeMovement?.(entity, candidate.x * travelPx, candidate.y * travelPx, { mode: 'dodge', scalarApplied: true, rotationApplied: true, reference: travelPx }); // Pure preview: no Footing or coordinate writes.
       const swept = deps.sweptMove(
         entity.x, entity.y,
-        entity.x + candidate.x * travelPx,
-        entity.y + candidate.y * travelPx,
+        entity.x + (motion?.x ?? candidate.x * travelPx),
+        entity.y + (motion?.y ?? candidate.y * travelPx),
         (x, y) => deps.canOccupyAt(x, y, deps.TILE * 0.32),
       );
       const clearDistance = Math.hypot(swept.x - entity.x, swept.y - entity.y); // Measures real terrain clearance for this direction.
@@ -118,7 +123,13 @@
     return best && best.clearDistance >= Math.min(deps.TILE * 0.18, travelPx * 0.35) ? best : null;
   }
 
+  function blockedDodge(entity) {
+    return !entity || entity.health <= 0 || entity.prone || window.Combat?.isStaggered?.(entity) === true || entity.knockbackT > 0 || entity._downed || entity.tzatzulCapturedBy || entity._knockbackLedgeAir || entity._knockbackLedgeFall || entity.onBranch || entity._cliffClimb || entity._attachment || window.ResourceSystem?.hasTimedDebuff?.(entity, "knockdown");
+  }
+
   function beginDodge(entity, threat) {
+    entity._enemyDodgePending = null; // A rejected pending reaction cannot retry every frame.
+    if (blockedDodge(entity)) return false;
     const direction = chooseDodgeDirection(entity, threat); // Chosen immediately before movement so current obstructions are authoritative.
     if (!direction) {
       lastEvent = { at: Date.now(), enemy: entity.id, threat: threat.source, result: 'blocked' };
@@ -130,11 +141,21 @@
     window.KnockbackCollisionImpact?.coolBurningOnDodge?.(entity);
     entity.dodging = true;
     entity.dodgeT = durationS;
+    entity._dodgeRotationBaseline = window.ResourceSystem?.movementRotationRad?.(entity) ?? 0; // Preview already applied yaw.
     entity.dodgeDirX = direction.x;
     entity.dodgeDirY = direction.y;
     entity.invulnUntil = performance.now() + tuning.iframeMs * efficacy;
     entity._enemyDodgeCooldownT = tuning.cooldownS;
-    entity._enemyDodge = { threatId: threat.id, durationS, remainingS: durationS, spinSign: direction.sign || 1, source: threat.source };
+    const animal = !entity.isBandit && !entity.isTribeHunter; // Animal side-plane rolls pitch headward instead of using humanoid bank.
+    const heading = Math.atan2(direction.y, direction.x); // Actual committed movement bearing.
+    const rotation = entity.avatarRef?.group?.rotation; // Preserve the renderer's original Euler order after the animal's local pitch roll.
+    const rotationOrder = animal ? rotation?.order : null;
+    if (animal) {
+      entity.facing = heading;
+      if (rotationOrder) rotation.order = 'YXZ';
+    }
+    entity._enemyDodge = { threatId: threat.id, durationS, remainingS: durationS, spinSign: direction.sign || 1, source: threat.source, animal, heading, rotationOrder };
+    window.FeyIllusions?.onDodgeStarted?.(entity); // Apply the complete panic distance multiplier before the first real NPC dodge sweep.
     entity._enemyDodgePending = null;
     window.CombatVocalizations?.playDodge?.(entity);
     dodgeCount += 1;
@@ -146,16 +167,21 @@
   }
 
   function finishDodge(entity) {
+    window.FeyIllusions?.endDodge?.(entity); // Native completion and cancellation both release the contact ledger.
     entity.dodging = false;
     entity.dodgeT = 0;
     entity.vx = 0;
     entity.vy = 0;
+    const state = entity._enemyDodge; // Reset only the axis and Euler order owned by this roll.
+    const rotation = entity.avatarRef?.group?.rotation;
     entity._enemyDodge = null;
-    if (entity.avatarRef?.group?.rotation) entity.avatarRef.group.rotation.z = 0;
+    if (rotation) {
+      rotation[state?.animal ? 'x' : 'z'] = 0;
+      if (state?.rotationOrder) rotation.order = state.rotationOrder;
+    }
   }
 
-  // Drops an in-flight or pending dodge when the bandit leaves chase or dies,
-  // since updateActiveDodge only runs from inside the chase AI.
+  // Drops an in-flight or pending dodge when another movement owner takes over.
   function cancel(entity) {
     if (!entity) return;
     entity._enemyDodgePending = null;
@@ -165,52 +191,108 @@
   function updateActiveDodge(entity, dt, targetPlayer) {
     const state = entity._enemyDodge;
     if (!state) return null;
-    state.remainingS = Math.max(0, state.remainingS - dt);
+    if (blockedDodge(entity)) { finishDodge(entity); return null; }
+    const travelDt = Math.min(Math.max(0, dt), state.remainingS); // Never travel or incur wind costs after the committed dodge duration expires.
+    state.remainingS = Math.max(0, state.remainingS - travelDt);
     entity.dodgeT = state.remainingS;
     const heavyDistanceMul = window.ResourceSystem?.timedDebuffModifier?.(entity, 'dodgeLungeDistance') ?? 1; // Same Heavy distance percentage used when this dodge direction was chosen.
     const dodgeSpeedPxS = tuning.speedPxS * heavyDistanceMul; // Reduced speed over the unchanged dodge duration produces the intended shorter total dodge.
-    const desiredX = entity.x + entity.dodgeDirX * dodgeSpeedPxS * dt; // Per-frame dodge endpoint resolved through the normal creature terrain sweep.
-    const desiredY = entity.y + entity.dodgeDirY * dodgeSpeedPxS * dt; // Per-frame dodge endpoint resolved through the normal creature terrain sweep.
+    const motion = window.ResourceSystem?.composeMovement?.(entity, entity.dodgeDirX * dodgeSpeedPxS * travelDt, entity.dodgeDirY * dodgeSpeedPxS * travelDt, { mode: 'dodge', scalarApplied: true, rotationApplied: true, rotationBaseline: entity._dodgeRotationBaseline, rotationIntervalS: travelDt, reference: dodgeSpeedPxS * travelDt, dt: travelDt });
+    const dx = motion?.x ?? entity.dodgeDirX * dodgeSpeedPxS * travelDt, dy = motion?.y ?? entity.dodgeDirY * dodgeSpeedPxS * travelDt;
+    const desiredX = entity.x + dx, desiredY = entity.y + dy;
     const swept = deps.sweptMove(entity.x, entity.y, desiredX, desiredY, (x, y) => deps.canOccupyAt(x, y, deps.TILE * 0.32));
-    const stepPx = Math.hypot(swept.x - entity.x, swept.y - entity.y); // Actual traveled distance drives the existing creature footstep cadence.
+    const actualX = swept.x - entity.x, actualY = swept.y - entity.y; // Collision-accepted movement is the actual velocity, not the blocked requested vector.
+    const stepPx = Math.hypot(actualX, actualY); // Actual traveled distance drives the existing creature footstep cadence.
+    if(entity.ruinSkeletonTheme==='kanthic')window.MinionCombat?.trailMovement?.(entity,entity.x,entity.y,swept.x,swept.y,'dodge',deps.TILE);
     entity.x = swept.x;
     entity.y = swept.y;
-    entity.vx = entity.dodgeDirX * dodgeSpeedPxS;
-    entity.vy = entity.dodgeDirY * dodgeSpeedPxS;
+    if (window.FeyIllusions?.isPanickedRolling?.(entity)) window.FeyIllusions.onDodgeStep(entity,swept.x-actualX,swept.y-actualY,swept.x,swept.y);
+    entity.vx = travelDt > 0 ? actualX / travelDt : 0;
+    entity.vy = travelDt > 0 ? actualY / travelDt : 0;
+    if (motion?.wind) window.ResourceSystem?.commitMovement?.(entity, motion, Math.min(1, stepPx / Math.max(.00001, Math.hypot(dx, dy))), window.Combat?.deps?.movementFootingDepleted);
+    if (entity.prone) { finishDodge(entity); return { handled: true, moving: false, aimAngle: entity.facing || 0 }; }
     deps.tickCreatureFootsteps?.(entity, stepPx);
     const progress = state.durationS > 0 ? 1 - state.remainingS / state.durationS : 1; // Full-body roll progress for the readable dodge animation.
-    if (entity.avatarRef?.group?.rotation) entity.avatarRef.group.rotation.z = progress * Math.PI * 2 * state.spinSign;
-    if (state.remainingS <= 0 || stepPx < 0.01) finishDodge(entity);
-    return { handled: true, moving: !!entity._enemyDodge, aimAngle: Math.atan2(targetPlayer.y - entity.y, targetPlayer.x - entity.x) };
+    if (entity.avatarRef?.group?.rotation) entity.avatarRef.group.rotation[state.animal ? 'x' : 'z'] = progress * Math.PI * 2 * (state.animal ? 1 : state.spinSign);
+    if ((swept.blockedX || swept.blockedY) && window.FeyIllusions?.isPanickedRolling?.(entity)) {
+      const collision = window.Combat?.deps?.describeFeyDodgeCollision?.(entity, swept, deps.TILE * 0.32, entity.dodgeDirX, entity.dodgeDirY) || {};
+      window.FeyIllusions?.onDodgeBlocked?.(entity, {
+        ...collision, remainingPx: Math.max(0, state.remainingS) * dodgeSpeedPxS,
+      }); // Only actual blocked swept movement triggers the same material-specific KnockbackCollisionImpact as player rolls.
+    }
+    if (state.remainingS <= 0 || (travelDt > 0 && stepPx < 0.01)) finishDodge(entity);
+    return { handled: true, moving: !!entity._enemyDodge, aimAngle: state.animal ? state.heading : targetPlayer ? Math.atan2(targetPlayer.y - entity.y, targetPlayer.x - entity.x) : entity.facing || 0 };
   }
 
-  function maybeReact(entity, dt, targetPlayer) {
-    entity._enemyDodgeCooldownT = Math.max(0, (Number(entity._enemyDodgeCooldownT) || 0) - dt);
+  function maybeReact(entity, dt, targetPlayer, allowThreat = true) {
+    if (!deps || !entity) return null;
+    const hasDodge = !!(entity._enemyDodge || entity._enemyDodgePending); // Idle distant wildlife needs no threat or status queries.
+    if (!hasDodge && !allowThreat && !(entity._enemyDodgeCooldownT > 0)) return null;
+    if (blockedDodge(entity)) { if (hasDodge) cancel(entity); return null; }
+    if (entity._enemyDodgeCooldownT > 0) entity._enemyDodgeCooldownT = Math.max(0, entity._enemyDodgeCooldownT - dt);
     const active = updateActiveDodge(entity, dt, targetPlayer);
     if (active) return active;
 
     const pending = entity._enemyDodgePending; // A short committed delay makes the response readable instead of instantaneous.
     if (pending) {
+      const attacker = pending.threat.attacker; // A delayed reaction cannot outlive the attacker or its actual windup.
+      const live = pending.threat.source === 'npc-duel' ? pending.threat : window.Combat?.currentPlayerMeleeThreat?.();
+      if (!allowThreat || !attacker || attacker.health <= 0 || (attacker.areaId && entity.areaId && attacker.areaId !== entity.areaId) || !live || live.id !== pending.threat.id) {
+        entity._enemyDodgePending = null;
+        return null;
+      }
       pending.remainingS = Math.max(0, pending.remainingS - dt);
-      if (pending.remainingS <= 0) beginDodge(entity, pending.threat);
+      if (pending.remainingS <= 0 && !beginDodge(entity, live)) return null;
       return { handled: true, moving: !!entity._enemyDodge, aimAngle: entity.facing || 0 };
     }
 
-    if (entity._enemyDodgeCooldownT > 0 || entity.prone || entity._banditAction || entity._banditLunging || entity._rangedAction || entity.retreatT > 0) return null;
+    if (!allowThreat || entity._enemyDodgeCooldownT > 0 || entity._banditAction || entity._banditPreparedCharge || entity._banditLunging || entity._rangedAction || entity.retreatT > 0 || window.Combat?.animalAttacks?.isBusy?.(entity) || window.Combat?.telegraph?.isBusy?.(entity)) return null;
     const threat = window.Combat?.currentPlayerMeleeThreat?.(); // Shared player windup metadata; absent outside a real authored melee attack.
-    if (!threat || threat.id === entity._enemyDodgeLastThreatId) return null;
+    if (!threat || !threat.attacker || (threat.attacker.areaId && entity.areaId && threat.attacker.areaId !== entity.areaId) || threat.id === entity._enemyDodgeLastThreatId) return null;
     const status = threatStatus(entity, threat); // Range+cone gate prevents off-axis or distant enemies reacting psychically.
     if (!status.exposed) return null;
     entity._enemyDodgeLastThreatId = threat.id;
-    const chance = clamp01(tuning.chanceByRank[entity.banditRank] ?? tuning.chanceByRank.grunt); // Rank controls decision quality; outfit weight controls efficacy.
+    const chance = dodgeChance(entity, threat.attacker); // Rank and the defender’s facing determine reaction probability; armor still controls efficacy.
     if ((deps.rnd?.() ?? Math.random()) >= chance) {
       lastEvent = { at: Date.now(), enemy: entity.id, rank: entity.banditRank, threat: threat.source, result: 'declined', chance };
       return null;
     }
     const delayS = Math.min(tuning.reactionDelayS, Math.max(0, threat.timeToImpactS) * 0.45); // Never spends most of a short windup merely waiting to react.
     entity._enemyDodgePending = { threat, remainingS: delayS };
-    if (delayS <= 0) beginDodge(entity, threat);
+    if (delayS <= 0 && !beginDodge(entity, threat)) return null;
     return { handled: true, moving: !!entity._enemyDodge, aimAngle: entity.facing || 0 };
+  }
+
+  // NPC-vs-NPC staged duels (js/combat/npc-duel-staging.js) have no player
+  // threat to react to; this queues the same readable roll against another
+  // actor's swing, through the same pending -> beginDodge path.
+  let stagedThreatSerial = 0;
+  function facingChanceMultiplier(entity, attacker) {
+    // A frontal threat is fully visible; perpendicular attacks get 25% of
+    // the rank's chance, and a directly rearward attack cannot be anticipated.
+    const facing = entity?.facing; // Actual defender body yaw, not attacker aim or the attack cone.
+    const dx = Number(attacker?.x) - Number(entity?.x), dy = Number(attacker?.y) - Number(entity?.y);
+    if (!Number.isFinite(facing) || !Number.isFinite(dx) || !Number.isFinite(dy) || (dx === 0 && dy === 0)) return 1;
+    const alignment = clamp01((1 + Math.cos(signedAngleDelta(Math.atan2(dy, dx), facing))) * 0.5);
+    return alignment * alignment;
+  }
+  function dodgeChance(entity, attacker) {
+    const veteran = window.VeteranWildlife?.valid?.(entity?.veteran); // Rank-specific wandering-boss defense, halved like every other baseline.
+    const baseChance = veteran
+      ? Math.max(clamp01(tuning.chanceByRank.grunt), Math.min(.425, .275 + (veteran.rank - 1) * .05))
+      : clamp01(tuning.chanceByRank[entity?.banditRank] ?? tuning.chanceByRank.grunt);
+    return baseChance * facingChanceMultiplier(entity, attacker);
+  }
+  function stageDodge(entity, attacker, timeToImpactS) {
+    if (!attacker || !deps || blockedDodge(entity)) return false; // Staged NPC duels cannot queue a fresh airborne escape roll.
+    if (entity.state !== 'chase') return false; // A pending reaction only advances inside the chase AI; outside it, it would fire late.
+    if (entity._enemyDodge || entity._enemyDodgePending || (Number(entity._enemyDodgeCooldownT) || 0) > 0) return false;
+    if (entity._banditAction || entity._banditPreparedCharge || entity._banditLunging || entity._rangedAction || entity.retreatT > 0 || window.Combat?.animalAttacks?.isBusy?.(entity) || window.Combat?.telegraph?.isBusy?.(entity)) return false;
+    // Negative ids never collide with player threat ids and still vary the dodge side.
+    const threat = { id: -(++stagedThreatSerial), attacker, source: 'npc-duel', timeToImpactS: Math.max(0, Number(timeToImpactS) || 0) };
+    const delayS = Math.min(tuning.reactionDelayS, threat.timeToImpactS * 0.45);
+    entity._enemyDodgePending = { threat, remainingS: delayS };
+    return true;
   }
 
   window.BanditCombat.init = function enemyDodgeBanditInit(injectedDeps, ...rest) {
@@ -225,24 +307,29 @@
   };
 
   window.BanditCombat.updateCombatAI = function enemyDodgeBanditCombatAI(entity, dt, targetPlayer, ...rest) {
+    if (entity?.tzatzulCapturedBy) return { aimAngle: entity.facing || 0, moving: false }; // Skip reaction rolls and active dodge movement while carried.
     if (!entity?.outfitArmorStats) profileOutfit(entity);
     const dodgeResult = maybeReact(entity, dt, targetPlayer);
     if (dodgeResult?.handled) return dodgeResult;
     const moveMultiplier = combatMoveMultiplier(entity); // Shared weight penalty applied to every melee and ranged movement path inside the wrapped AI.
     const originalMoveSpeed = entity.def.moveSpeed; // Restored after this frame so authored base stats never drift through repeated multiplication.
     const originalChaseSpeed = entity.def.chaseSpeed; // Restored after this frame so return/patrol code outside combat keeps its original speed.
+    const previousPursuitArmorMul = entity._enemyPursuitArmorMul; // Existing combat-speed penalty forwarded to the shared pursuit floor for this AI call only.
     entity.def.moveSpeed = originalMoveSpeed * moveMultiplier;
     entity.def.chaseSpeed = originalChaseSpeed * moveMultiplier;
+    entity._enemyPursuitArmorMul = moveMultiplier; // Prevents the new enemy chase-speed floor from undoing armor encumbrance.
     try {
       return originalUpdateCombatAI(entity, dt, targetPlayer, ...rest);
     } finally {
       entity.def.moveSpeed = originalMoveSpeed;
       entity.def.chaseSpeed = originalChaseSpeed;
+      if (previousPursuitArmorMul === undefined) delete entity._enemyPursuitArmorMul;
+      else entity._enemyPursuitArmorMul = previousPursuitArmorMul;
     }
   };
 
   function debugSnapshot() {
-    const enemies = deps?.hostileObjects ? [...deps.hostileObjects].filter(entity => entity?.isBandit).map(entity => ({
+    const enemies = deps?.hostileObjects ? [...deps.hostileObjects].filter(entity => entity?.isBandit || entity?._enemyDodge || entity?._enemyDodgeLastThreatId).map(entity => ({
       id: entity.id,
       rank: entity.banditRank,
       weightUnits: armorStats(entity).weightUnits,
@@ -254,6 +341,6 @@
     return { version: VERSION, ready: !!deps, tuning: { ...tuning, chanceByRank: { ...tuning.chanceByRank } }, dodgeCount, lastEvent, enemies };
   }
 
-  window.EnemyDodge = Object.freeze({ version: VERSION, applyConfig, profileOutfit, armorStats, combatMoveMultiplier, threatStatus, cancel, debugSnapshot });
+  window.EnemyDodge = Object.freeze({ version: VERSION, applyConfig, profileOutfit, armorStats, combatMoveMultiplier, threatStatus, cancel, debugSnapshot, dodgeChance, facingChanceMultiplier, stageDodge, update: maybeReact });
   window.__enemyDodgeDebug = debugSnapshot;
 })();

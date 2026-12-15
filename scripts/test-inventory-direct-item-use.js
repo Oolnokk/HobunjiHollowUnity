@@ -16,9 +16,11 @@ const inventory = {
   techniqueScrollTier1: 1,
   masteryTablet: 1,
   masteryScroll: 1,
+  battleTacticFlaskHolster: 2,
   mysteryDyeRed: 1,
   venomFlask: 1,
   breedingGigantism: 1,
+  perfumeBottle: 1, // Ensures a gift-only Alchemy output cannot be eaten through the Inventory panel.
   redberrySeeds: 3,
 }; // Used to exercise every direct-use family plus target-dependent exclusions.
 const ITEM_DEFS = {
@@ -30,10 +32,12 @@ const ITEM_DEFS = {
   combatManualBlinkDodge: { icon: '📕', label: 'Blink Dodge Combat Manual', combatManualAbilityId: 'blinkDodge' },
   techniqueScrollTier1: { icon: '📜', label: 'Tier 1 Technique Scroll', techniqueScrollTier: 1 },
   masteryTablet: { icon: '🪨', label: 'Test Mastery Tablet', masteryUnlock: { type: 'sharp', rank: 1, effectId: 'test' } },
+  battleTacticFlaskHolster: { icon:'🧪',label:'Flask Holster',cat:'scroll',battleTacticUnlock:'flaskHolster' },
   masteryScroll: { icon: '📜', label: 'Test Mastery Scroll', masteryUnlock: { type: 'sharp', rank: 1, effectId: 'test' } },
   mysteryDyeRed: { icon: '🔴', label: 'Red Mystery Dye', mysteryDyePoolId: 'red' },
   venomFlask: { icon: '☠️', label: 'Venom Flask', useMode: 'throw' },
   breedingGigantism: { icon: '🐘', label: 'Breeding Potion of Gigantism', useMode: 'livestock' },
+  perfumeBottle: { icon: '🌸', label: 'Blossom Perfume', cat: 'processed', useMode: 'gift', tags: ['Alchemy', 'Perfume'] },
   redberrySeeds: { icon: '🌱', label: 'Redberry Seeds', cat: 'seed', seedFor: 'redberries' },
 };
 const inventoryItems = Object.entries(ITEM_DEFS).map(([key, def]) => ({ key, label: def.label, icon: def.icon })); // Used by the detail-label resolver fallback.
@@ -46,6 +50,7 @@ let drinks = 0; // Used to prove only real drinks enter the drink path.
 let reagentEats = 0; // Used to prove raw reagents retain their authored alchemy behavior.
 let cookedEats = 0; // Used to prove cooked meals delegate to CookingSystem.
 let manualReads = 0; // Used to prove combat manuals delegate to TechniqueScrolls.
+let learnedHolster=false; // Direct tactic lesson ownership fixture.
 let scrollReads = 0; // Used to prove technique scrolls delegate to TechniqueScrolls.
 let detailClears = 0; // Used to prove the direct-use panel clears only when its last copy is consumed.
 let dyeUses = 0; // Used to prove mystery dyes delegate to DyeSystem's one mutation path.
@@ -77,11 +82,15 @@ const windowStub = {
   HudUpdate: { init() {}, refreshItemScroll() {} },
   CookingSystem: {
     init() {},
-    eat(key) {
-      cookedEats++;
+    foodUseKind(def) { return def?.isCookedFood && !def.requiresPreparation && def.edible !== false ? 'food' : null; },
+    consumeFood(key) {
       if (!(inventory[key] > 0)) return { ok: false, message: 'Nothing edible is selected.' };
+      const def = ITEM_DEFS[key]; // Fixture for the shared food owner, not a duplicate inventory implementation.
+      if (def.isCookedFood) cookedEats++;
       inventory[key]--;
-      return { ok: true, message: `Ate ${ITEM_DEFS[key].label}.` };
+      if (def.healthRestore) player.health = Math.min(player.maxHealth, player.health + def.healthRestore);
+      if (def.staminaRestore) player.stamina = Math.min(player.maxStamina, player.stamina + def.staminaRestore);
+      return { ok: true, message: `Ate ${def.label}.` };
     },
   },
   FarmCrates: { init() {} },
@@ -90,12 +99,14 @@ const windowStub = {
       healingPotion: { id: 'healingPotion', useMode: 'drink' },
       venomFlask: { id: 'venomFlask', useMode: 'throw' },
       breedingGigantism: { id: 'breedingGigantism', useMode: 'livestock' },
+      perfumeOfBlossoms: { id: 'perfumeOfBlossoms', useMode: 'gift' },
     },
     REAGENT_DEFS: { frostcapMoss: {} },
     POTION_ITEMS: {
       healingPotionBottle: { recipeId: 'healingPotion', potencyTier: 0 },
       venomFlask: { recipeId: 'venomFlask', potencyTier: 0 },
       breedingGigantism: { recipeId: 'breedingGigantism', potencyTier: 0 },
+      perfumeBottle: { recipeId: 'perfumeOfBlossoms', potencyTier: 0 },
     },
     parseBrewedItemKey() { return null; },
     readRecipeItem(key) { recipeReads++; inventory[key]--; return { ok: true, message: 'Learned Healing Potion.' }; },
@@ -104,10 +115,13 @@ const windowStub = {
   },
   HobunjiDrunkGameplayBridge: {
     isPotionOrDrink(key, def) { return def?.useMode === 'drink'; },
-    isFood(def) { return def?.cat === 'food'; },
+    isFood(def) { return ['food', 'processed'].includes(def?.cat); }, // Deliberately aggressive legacy food classifier: explicit gift mode must win.
   },
   CombatProgression: { hasEffectUnlock: () => false, readMasteryItem(key) { if (!(inventory[key] > 0)) return false; inventory[key]--; return true; } },
+  BattleTactics:{UNLOCK_ITEMS:{flaskHolster:{verb:'Use'}}},
   TechniqueScrolls: {
+    isBattleTacticUnlocked:()=>learnedHolster,
+    consumeBattleTacticItem(key){if(key!=='battleTacticFlaskHolster'||learnedHolster||inventory[key]<=0)return false;inventory[key]--;learnedHolster=true;return true;},
     SCROLLS: { 1: { key: 'techniqueScrollTier1' } },
     isUnlocked() { return false; },
     consumeManual() {
@@ -164,6 +178,25 @@ windowStub.CookingSystem.init(itemDeps);
 windowStub.FarmCrates.init(itemDeps);
 
 const api = windowStub.InventoryHeldOverride;
+// Exercise the read-only knowledge query used for the green alpha glow.
+let knownRecipe = false, knownManual = false, knownMastery = false, knownPlan = false, tierHasLesson = true; // Mutable ownership fixtures verify the glow clears without consuming a stack.
+windowStub.AlchemySystem.isRecipeKnown = () => knownRecipe;
+windowStub.TechniqueScrolls.hasUnlearnedTechniqueForTier = () => tierHasLesson;
+const oldManualCheck = windowStub.TechniqueScrolls.isUnlocked;
+const oldMasteryCheck = windowStub.CombatProgression.hasEffectUnlock;
+windowStub.TechniqueScrolls.isUnlocked = () => knownManual;
+windowStub.CombatProgression.hasEffectUnlock = () => knownMastery;
+ITEM_DEFS.testPlan = { label: 'Test Plan' };
+windowStub.CraftingPanel = { blueprintForItem: key => key === 'testPlan' ? { key } : null, ownsBlueprint: () => knownPlan };
+const lessonKeys = ['alchemy_recipe_healingPotion', 'combatManualBlinkDodge', 'masteryTablet', 'masteryScroll', 'techniqueScrollTier1', 'testPlan']; // One representative of every lesson family.
+for (const key of lessonKeys) assert.equal(api.hasUnlearnedLesson(key), true, key);
+knownRecipe = knownManual = knownMastery = knownPlan = true; tierHasLesson = false;
+for (const key of lessonKeys) assert.equal(api.hasUnlearnedLesson(key), false, key + ' learned');
+for (const key of ['apple', 'redberrySeeds', 'mysteryDyeRed', 'missing']) assert.equal(api.hasUnlearnedLesson(key), false, key + ' is not a lesson');
+windowStub.TechniqueScrolls.isUnlocked = oldManualCheck;
+windowStub.CombatProgression.hasEffectUnlock = oldMasteryCheck;
+delete windowStub.CraftingPanel;
+delete ITEM_DEFS.testPlan;
 assert.equal(api.getInventoryUseAction('alchemy_recipe_healingPotion')?.verb, 'Read', 'stale physical recipe keys are directly readable from Inventory');
 assert.equal(api.getInventoryUseAction('frostcapMoss')?.kind, 'rawReagent', 'raw reagents expose direct Eat');
 assert.equal(api.getInventoryUseAction('healingPotionBottle')?.kind, 'drink', 'drinkable potions expose direct Drink');
@@ -173,9 +206,14 @@ assert.equal(api.getInventoryUseAction('combatManualBlinkDodge')?.kind, 'combatM
 assert.equal(api.getInventoryUseAction('techniqueScrollTier1')?.kind, 'techniqueScroll', 'technique scrolls expose direct Read');
 assert.equal(api.getInventoryUseAction('masteryTablet')?.kind, 'masteryUnlock', 'mastery tablets expose direct Read');
 assert.equal(api.getInventoryUseAction('masteryScroll')?.kind, 'masteryUnlock', 'mastery scrolls expose direct Read');
+assert.equal(api.getInventoryUseAction('battleTacticFlaskHolster')?.verb,'Use');
+assert.equal(api.hasUnlearnedLesson('battleTacticFlaskHolster'),true);
 assert.equal(api.getInventoryUseAction('mysteryDyeRed')?.kind, 'mysteryDye', 'mystery dyes expose direct Use');
 assert.equal(api.getInventoryUseAction('venomFlask'), null, 'throwing flasks remain Hold/aim only');
 assert.equal(api.getInventoryUseAction('breedingGigantism'), null, 'livestock potions remain Hold/target only');
+assert.equal(api.getInventoryUseAction('perfumeBottle'), null, 'gift-only perfume must not expose Eat or Drink despite processed-food fallback');
+assert.equal(api.useInventoryItem('perfumeBottle'), false, 'attempted direct-use cannot consume the perfume');
+assert.equal(inventory.perfumeBottle, 1);
 assert.equal(api.getInventoryUseAction('redberrySeeds'), null, 'seeds remain Hold/world-target only');
 
 // Inventory detail rendering: direct-use items receive one semantic button; target-dependent items do not.
@@ -270,6 +308,12 @@ assert.deepEqual(manualHeldItem, { kind: 'bagItem', key: 'redberrySeeds' }, 'dir
 assert.equal(api.useInventoryItem('techniqueScrollTier1'), true);
 assert.equal(scrollReads, 1);
 assert.deepEqual(manualHeldItem, { kind: 'bagItem', key: 'redberrySeeds' }, 'direct scroll reading also preserves the previous Hold state');
+assert.equal(api.useInventoryItem('battleTacticFlaskHolster'),true);
+assert.equal(api.hasUnlearnedLesson('battleTacticFlaskHolster'),false);
+assert.equal(api.getInventoryUseAction('battleTacticFlaskHolster')?.allowed,false);
+assert.equal(api.useInventoryItem('battleTacticFlaskHolster'),false);
+assert.equal(inventory.battleTacticFlaskHolster,1,'known duplicate stays in inventory');
+assert.deepEqual(manualHeldItem,{kind:'bagItem',key:'redberrySeeds'},'direct tactic use does not change held item');
 const priorDetailClears = detailClears; // Used to verify the final mastery tablet does not leave a stale selected item.
 assert.equal(api.useInventoryItem('masteryTablet'), true);
 assert.equal(inventory.masteryTablet, 0, 'direct mastery reading consumes its last copy');

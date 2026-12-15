@@ -23,6 +23,9 @@
   const SECONDARY_KEY_B = [0xC0, 0x9C, 0x09]; // Used by throwing_flask.png's shaded Afflict-color region.
   const KEY_HUE_TOLERANCE = 35;
   const DUAL_KEY_MODE_PREFIX = 'dual-keyed:'; // Used to carry a second tint through existing spriteMode call sites.
+  const MUSHROOM_CAP_KEY = [0x6B, 0x86, 0x6B]; // Actual uploaded mushroom.png cap pigment; #99BF99 highlight shares its green hue.
+  const MUSHROOM_CAP_HUE_TOLERANCE = 20; // Narrow green-only key; the pale ivory stalk and dark ink must never be recolored.
+  const MUSHROOM_RUNTIME_MAX_EDGE = 128; // Shared mushroom world cards and small Pack icons need at most 128 source pixels, not the 378px uploaded master.
 
   function colorFillApi() {
     const api = window.ColorFill;
@@ -79,6 +82,18 @@
       recolorDualKeyedPixels(data, targetHex, secondaryTargetHex, opts);
       return;
     }
+    if (mode === 'mushroom') {
+      const capHue = rgbToHsv(...MUSHROOM_CAP_KEY).h; // Stable authored cap hue; shared by world plants and inventory icons.
+      const target = rgbToHsv(tr, tg, tb); // Species-specific cap dye with original pixel brightness retained.
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3] === 0) continue;
+        const source = rgbToHsv(data[i], data[i + 1], data[i + 2]);
+        if (source.s < 0.14 || hueDistance(source.h, capHue) > MUSHROOM_CAP_HUE_TOLERANCE) continue; // The actual light cap highlight has only ~0.199 saturation; preserve low-saturation ivory and ink.
+        const [r, g, b] = hsvToRgb(target.h, target.s, source.v);
+        data[i] = r; data[i + 1] = g; data[i + 2] = b;
+      }
+      return;
+    }
     if (mode === 'keyed') {
       const keyColor = opts?.keyColors?.[0] || DEFAULT_KEY_A;
       const keyHue = Number.isFinite(Number(opts?.keyHue)) ? Number(opts.keyHue) : rgbToHsv(...keyColor).h;
@@ -97,6 +112,42 @@
     directShadeFillPixels(data, [tr, tg, tb], null);
   }
 
+  const PIXEL_CHUNK_BYTES = 4096*4; // Bound the cooperative fallback's inner loops.
+  const canvasJob = fn => window.PixelWorkYield?.runCanvasJob ? window.PixelWorkYield.runCanvasJob(fn) : fn();
+
+  async function recolorAsync(data,targetHex,mode,opts,priority=0) {
+    // Tools without the runtime budget keep their original synchronous math.
+    const budget=window.PixelWorkYield;
+    if(!budget?.processPixels){recolorImageData(data,targetHex,mode,opts);return;}
+    const config=shadeFillConfig(); // Snapshot the actual caller config for worker and fallback.
+    await budget.processPixels('sprite',data,{targetHex,mode,opts,config},async()=>{
+      const direct=mode!=='keyed'&&mode!=='mushroom'&&!String(mode||'').startsWith('dual-keyed');
+      let reference=null;
+      if(direct){
+        // ColorFill's global peak must be computed before modifying any pixels.
+        // A neutral fallback of 1 is a sentinel: eligible non-white RGB cannot
+        // have perceptual luminance 1. Thus black-only chunks cannot raise the
+        // reference of a different chunk, even for near-black authored art.
+        const sampleConfig={...config,neutralLuminance:1};
+        let peak=0,count=0;
+        for(let i=0;i<data.length;i+=PIXEL_CHUNK_BYTES){
+          const ref=colorFillApi().createShadeReference(data.subarray(i,i+PIXEL_CHUNK_BYTES),null,{config:sampleConfig});
+          count+=ref.count;if(ref.baseValue!==1)peak=Math.max(peak,ref.baseValue);
+          await budget.maybeYield(priority);
+        }
+        const value=peak>0?peak:Math.max(1/255,Number(config.neutralLuminance)||.55);
+        reference={baseValue:value,peakLuminance:value,count,config};
+      }
+      const rgb=[(targetHex>>16)&255,(targetHex>>8)&255,targetHex&255];
+      for(let i=0;i<data.length;i+=PIXEL_CHUNK_BYTES){
+        const chunk=data.subarray(i,i+PIXEL_CHUNK_BYTES);
+        if(direct)colorFillApi().shadeFillPixels(chunk,rgb,{shadeReference:reference});
+        else recolorImageData(chunk,targetHex,mode,opts);
+        await budget.maybeYield(priority);
+      }
+    },{priority});
+  }
+
   const _imgCache = new Map();
   const _canvasCache = new Map();
 
@@ -104,7 +155,8 @@
     let img = _imgCache.get(spritePath);
     if (img) return img.__loadPromise || Promise.resolve(img);
     img = new Image();
-    const p=new Promise((resolve,reject)=>{ img.onload=()=>resolve(img); img.onerror=()=>reject(new Error('Failed to load recolorable sprite '+spritePath)); });
+    // decode() before resolving: the job's first drawImage would otherwise decode the whole PNG on the main thread (35-80 ms tasks).
+    const p=new Promise((resolve,reject)=>{ img.onload=()=>resolve(img.decode ? img.decode().then(()=>img,()=>img) : img); img.onerror=()=>{ if (_imgCache.get(spritePath) === img) _imgCache.delete(spritePath); reject(new Error('Failed to load recolorable sprite '+spritePath)); }; });
     img.crossOrigin='anonymous';
     img.__loadPromise=p;
     img.src=spritePath;
@@ -114,15 +166,16 @@
 
   // Paint separate layers instead of hue-keying the combined sprite; paper and binding
   // share coordinates but receive independent colors before they are composited.
-  function tintLayer(image, tint) {
+  async function tintLayer(image, tint, priority=0) {
     const canvas = document.createElement('canvas'); // Shared-size tint buffer for layered authored icons.
     canvas.width = image.naturalWidth || image.width;
     canvas.height = image.naturalHeight || image.height;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true }); // CPU-backed: read back at once, no GPU readback stall.
     if (!ctx || !canvas.width || !canvas.height) throw new Error('Sprite layer has no usable image pixels');
     ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
     const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    recolorImageData(pixels.data, tint, 'direct');
+    await recolorAsync(pixels.data, tint, 'direct',undefined,priority);
+    await window.PixelWorkYield?.maybeYield?.(priority);
     ctx.putImageData(pixels, 0, 0);
     return canvas;
   }
@@ -134,12 +187,12 @@
     const key = 'shared-color-fill-v2|' + spritePath + '|' + mode + '|' + targetHex;
     if (_canvasCache.has(key)) return Promise.resolve(_canvasCache.get(key));
     const overlayPath = binding ? 'assets/objectsprites/scroll_binding.png' : 'assets/objectsprites/iridescent_sheen.png';
-    const pending = Promise.all([loadImage(spritePath), loadImage(overlayPath)]).then(([baseImage, overlayImage]) => {
-      const painted = tintLayer(baseImage, targetHex); // Scroll paper or solid powder body: color never leaks onto the second layer.
+    const pending = Promise.all([loadImage(spritePath), loadImage(overlayPath)]).then(([baseImage, overlayImage]) => canvasJob(async(priority=0)=>{
+      const painted = await tintLayer(baseImage, targetHex,priority); // Scroll paper or solid powder body: color never leaks onto the second layer.
       const ctx = painted.getContext('2d');
       if (binding) {
         const color = parseInt(binding[1], 16); // Exact canonical melee action-slot tint.
-        const ribbon = tintLayer(overlayImage, color);
+        const ribbon = await tintLayer(overlayImage, color,priority);
         ctx.drawImage(ribbon, 0, 0, painted.width, painted.height);
       } else {
         ctx.save();
@@ -151,7 +204,7 @@
       window.__farmLog?.('[sprite-recolor] layered ' + spritePath + ' mode=' + mode, 'items');
       _canvasCache.set(key, painted);
       return painted;
-    }).catch(error => {
+    })).catch(error => {
       if (_canvasCache.get(key) === pending) _canvasCache.delete(key); // A temporary missing asset must be retryable on mobile.
       throw error;
     });
@@ -159,22 +212,45 @@
     return pending;
   }
 
+  function recolorOptionsKey(opts) {
+    if (!opts) return ''; // Common Pack/HUD calls use authored defaults and need no option serialization.
+    const fields = ['keyColors', 'secondaryKeyColors', 'keyHue', 'hueTolerance', 'secondaryTargetHex']; // Every current pixel-changing recolorImageData override.
+    const values = fields.map(name => Object.prototype.hasOwnProperty.call(opts, name) ? opts[name] : '__default__'); // Absent overrides must differ from explicit null (which Number() treats as zero).
+    return '|opts:' + JSON.stringify(values);
+  }
+
   function getRecoloredCanvas(spritePath, targetHex, mode, opts) {
     const composite = getCompositeCanvas(spritePath, targetHex, mode); // Separate scroll paper/binding and iridescent powder modes.
     if (composite) return composite;
     if (typeof mode === 'string' && mode.startsWith('fish:') && window.FishCatalog?.getRecoloredCanvas) return window.FishCatalog.getRecoloredCanvas(spritePath, mode.slice(5));
-    const cacheKey='shared-color-fill-v2|'+spritePath+'|'+mode+'|'+targetHex;
+    const cacheKey='shared-color-fill-v2|'+spritePath+'|'+mode+'|'+targetHex+recolorOptionsKey(opts); // Different keyed hues/secondary masks cannot reuse another request's pixels.
     const cached=_canvasCache.get(cacheKey);
     if(cached)return Promise.resolve(cached);
-    return loadImage(spritePath).then(img=>{
-      const canvas=document.createElement('canvas'); canvas.width=img.naturalWidth; canvas.height=img.naturalHeight;
-      const ctx=canvas.getContext('2d'); ctx.drawImage(img,0,0);
+    const pending = loadImage(spritePath).then(img=>canvasJob(async(priority=0)=>{
+      const canvas=document.createElement('canvas');
+      const sourceWidth=img.naturalWidth, sourceHeight=img.naturalHeight; // User PNG dimensions remain unchanged on disk.
+      const mushroomScale = mode === 'mushroom' ? Math.min(1, MUSHROOM_RUNTIME_MAX_EDGE / Math.max(sourceWidth, sourceHeight)) : 1; // Restricts only small mushroom renders, never other sprite families.
+      canvas.width=Math.max(1,Math.round(sourceWidth*mushroomScale));
+      canvas.height=Math.max(1,Math.round(sourceHeight*mushroomScale));
+      const ctx=canvas.getContext('2d',{willReadFrequently:true}); // CPU-backed: read back at once, no GPU readback stall.
+      if (mushroomScale < 1) {
+        ctx.imageSmoothingEnabled=true;
+        ctx.imageSmoothingQuality='high'; // Retain the user's antialiased outline when sampling down to an on-screen sprite.
+        ctx.drawImage(img,0,0,canvas.width,canvas.height);
+      } else ctx.drawImage(img,0,0);
       const imageData=ctx.getImageData(0,0,canvas.width,canvas.height);
-      recolorImageData(imageData.data,targetHex,mode,opts); ctx.putImageData(imageData,0,0);
-      const fillLabel = String(mode || '').startsWith('dual-keyed') ? 'dual hue-key/value-fill' : mode === 'keyed' ? 'hue-key/value-fill' : 'animal shade-fill'; // Used by mobile/debug logs to identify the active recolor path.
+      await recolorAsync(imageData.data,targetHex,mode,opts,priority);
+      await window.PixelWorkYield?.maybeYield?.(priority);
+      ctx.putImageData(imageData,0,0);
+      const fillLabel = mode === 'mushroom' ? 'mushroom-cap hue-key/value-fill' : String(mode || '').startsWith('dual-keyed') ? 'dual hue-key/value-fill' : mode === 'keyed' ? 'hue-key/value-fill' : 'animal shade-fill'; // Used by mobile/debug logs to identify the active recolor path.
       window.__farmLog?.(`[sprite-recolor] ${fillLabel} ${spritePath} -> #${targetHex.toString(16).padStart(6,'0')}`,'items');
       _canvasCache.set(cacheKey,canvas); return canvas;
+    })).catch(error=>{
+      if (_canvasCache.get(cacheKey) === pending) _canvasCache.delete(cacheKey); // Retry a failed render on the next Pack/HUD request.
+      throw error;
     });
+    _canvasCache.set(cacheKey,pending); // Share one in-flight pixel pass across Pack, HUD, arch and held sprite requests.
+    return pending;
   }
 
   function parserOrderedScript(filename,datasetKey,version,alreadyLoaded){
@@ -190,20 +266,20 @@
 
   function loadFishCatalogForGame(){
     if(typeof document==='undefined'||!document.getElementById('fishingOverlay'))return;
-    parserOrderedScript('fish-catalog.js','fish-catalog','20261018h1c2396a',()=>!!window.FishCatalog);
+    parserOrderedScript('fish-catalog.js','fish-catalog','20261210sw01d1',()=>!!window.FishCatalog);
   }
   function loadFishingEventsForGame(){
     if(typeof document==='undefined'||!document.getElementById('fishingOverlay'))return;
-    parserOrderedScript('fishing-events.js','fishing-events','20261018h19942c7');
+    parserOrderedScript('fishing-events.js','fishing-events','20261213hookSweep1');
   }
   function loadAmphibiousFishingForGame(){
     if(typeof document==='undefined'||!document.getElementById('fishingOverlay'))return;
-    parserOrderedScript('amphibious-fishing.js','amphibious-fishing','20261104scent1439',()=>!!window.AmphibiousFishing);
+    parserOrderedScript('amphibious-fishing.js','amphibious-fishing','20261214constitutionAudit2',()=>!!window.AmphibiousFishing);
     parserOrderedScript('amphibious-fish-corpse-cleanup.js','amphibious-corpse-cleanup','20260826a');
-    parserOrderedScript('fishing-presentation-debug.js','fishing-presentation-debug','20260826a',()=>!!window.FishingPresentationDebug);
+    parserOrderedScript('fishing-presentation-debug.js','fishing-presentation-debug','20261115fishStyleCounters1',()=>!!window.FishingPresentationDebug);
   }
 
-  window.SpriteRecolor={getRecoloredCanvas,recolorImageData,directShadeFillPixels,relativeLuminance,shadeFillConfig,DEFAULT_KEY_A,DEFAULT_KEY_B,SECONDARY_KEY_A,SECONDARY_KEY_B,KEY_HUE_TOLERANCE,DUAL_KEY_MODE_PREFIX};
+  window.SpriteRecolor={getRecoloredCanvas,recolorImageData,recolorAsync,directShadeFillPixels,relativeLuminance,shadeFillConfig,DEFAULT_KEY_A,DEFAULT_KEY_B,SECONDARY_KEY_A,SECONDARY_KEY_B,KEY_HUE_TOLERANCE,DUAL_KEY_MODE_PREFIX,MUSHROOM_CAP_KEY};
   loadFishCatalogForGame();
   loadFishingEventsForGame();
   loadAmphibiousFishingForGame();

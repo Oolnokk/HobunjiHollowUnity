@@ -134,7 +134,10 @@
   }
 
   function frameForKind(kind) {
-    const authored = normalizeFrame(profileForKind(kind)?.chatheadFrame);
+    const normalized = normalizeKind(kind);
+    const variantFrameSource = (normalized === 'skeeri-small' || normalized === 'skeeri-large') ? 'skeeri-medium' : null; // Both variants use the Medium Skeeri sprite but retain independent non-chathead rig settings.
+    const authored = normalizeFrame(profileForKind(normalized)?.chatheadFrame
+      || (variantFrameSource ? profileForKind(variantFrameSource)?.chatheadFrame : null));
     return authored
       ? resolvedFrameResult(authored, 'attachment-rig-profile')
       : resolvedFrameResult(automaticFrameForKind(kind), 'animal-head-rig-fallback');
@@ -328,8 +331,8 @@
   const DISPLAY_LABELS = Object.freeze({ puktuk: 'Puktuk', 'voorg-ass': 'Vorg-Ass', moot: 'Moot' }); // Used only when the picker needs an option appended before its ordinary population pass.
   const EXTENSION_SCRIPTS = Object.freeze([ // Loaded in dependency order so gameplay genetics can delegate Voorg-Ass registration to its canonical owner.
     Object.freeze({ name: 'voorg-ass-registration', path: '../../js/voorg-ass-registration.js?v=20261027h7e25ded' }),
-    Object.freeze({ name: 'moot-registration', path: '../../js/moot-registration.js?v=20261107mootreview1' }), // Register Moot's authored base/run/eye layers in the same picker as all other animals.
-    Object.freeze({ name: 'creature-genetics', path: '../../js/creature-genetics.js?v=20261107flyers2' }),
+    Object.freeze({ name: 'moot-registration', path: '../../js/moot-registration.js?v=20261214wildlifePhase1' }), // Register Moot's authored base/run/eye layers in the same picker as all other animals.
+    Object.freeze({ name: 'creature-genetics', path: '../../js/creature-genetics.js?v=20261213coatInversion3' }),
   ]);
   const STATUS_KEY = 'animationAuthorCreatureRegistrySync'; // Used by the mobile-safe debug object exposed below.
   const statusRoot = global.HOBUNJI_ATTACHMENT_RIG_PROFILE_STATUS ||= {}; // Stores picker diagnostics beside the existing Rig Coordinates diagnostics.

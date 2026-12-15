@@ -10,7 +10,7 @@ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../docs/js/area-footprin
 const areaFootprints=footprintContext.window.AreaFootprintBlockers; // The same blocksBox(area,x,z,half,worldY) API used by game.js.
 
 class Object3D {
-  constructor(){this.children=[];this.parent=null;this.userData={};this.visible=true;this.position={x:0,y:0,z:0,
+  constructor(){this.children=[];this.parent=null;this.userData={};this.isObject3D=true;this.visible=true;this.position={x:0,y:0,z:0,
     set(x,y,z){this.x=x;this.y=y;this.z=z;}};}
   add(child){if(child.parent)child.parent.remove(child);this.children.push(child);child.parent=this;}
   remove(child){this.children=this.children.filter(item=>item!==child);if(child.parent===this)child.parent=null;}
@@ -45,6 +45,17 @@ const dynamicSurfaces={registerBlocker:record=>{assert(!blockers.has(record.id),
 
 let lit=0,completed=0;
 const hot=new Set(); // Fire patches with the same area-scoped positions that PersistentGroundFire.intersects receives.
+const registeredFireTargets=new Map(); // Mirrors DungeonFire's registration lifecycle; its actual melee/projectile sweeps are exercised in test-dungeon-fire.js.
+globalThis.DungeonFire={
+  registerTarget(record){
+    assert(record.object.isObject3D,'the shared fire target must use the real stone sconce mesh');
+    assert(!registeredFireTargets.has(record.id),'cave target ids must be unique');
+    registeredFireTargets.set(record.id,record);
+    return record.id;
+  },
+  unregisterTarget:id=>registeredFireTargets.delete(id),
+  hasTarget:id=>registeredFireTargets.has(id),
+};
 const torchEmitters=[]; // Stand-in for the shared authored campfire renderer; asserts both sconces reuse it and dispose it.
 const puzzleFireVisuals={attachCampfireFlame(anchor,options){
   assert(anchor instanceof Group,'sconce flames use emitter anchors rather than triangle/cone geometry');
@@ -61,6 +72,10 @@ const fire=compose({THREE,parent,room,id:'fire-test',kind:'fireSconces',y:0,area
 assert.equal(fire.sconces.length,2);
 assert.equal(torchEmitters.length,2,'two authored campfire emitters replace the old conical fire visuals');
 assert(torchEmitters.every(record=>record.anchor.visible===false),'unlit torches do not emit fire');
+assert(fire.sconces.every(s=>s.flame.userData.torchIgnitionBounds?.length===6&&!s.flame.visible),
+  'fixed outgoing ignition sources must be hidden with unlit flames');
+assert.deepEqual(fire.sconces[0].flame.userData.torchIgnitionBounds,[-.32,-.28,-.32,.32,.52,.32],
+  'sconce contact is a fixed local volume rather than an invisible mesh');
 assert.equal(blockers.size,2,'fire cave has one opening slab and one permanent carved stone wall, both physically registered');
 const fireCollider=[...blockers.values()].find(record=>!record.id.endsWith(':permanent-rock'));
 const stoneCollider=[...blockers.values()].find(record=>record.id.endsWith(':permanent-rock'));
@@ -77,6 +92,7 @@ activeArea='other_map';
 assert(!fireCollider.enabled(),'cached cave collision never leaks into another map');
 activeArea=area;
 fire.tick(.016);
+assert.equal(registeredFireTargets.size,2,'the live cave registers both stone sconces with shared DungeonFire');
 assert.equal(completed,0,'unlit sconces cannot raise the stone gate');
 hot.add(fire.sconces[0].x+','+fire.sconces[0].z);
 fire.tick(.016);
@@ -85,6 +101,8 @@ assert.equal(completed,0,'one live flame is insufficient');
 hot.clear();
 fire.tick(.016);
 assert(fire.sconces[0].lit,'the first torch remains lit when its splash expires');
+assert(fire.sconces[0].flame.visible,'Shattercask-lit sconce becomes a reusable torch ignition source');
+assert(!fire.sconces[1].flame.visible,'the other sconce cannot give fire until lit');
 hot.add(fire.sconces[1].x+','+fire.sconces[1].z);
 fire.tick(.016);
 assert.equal(completed,1,'second torch unlocks the gate exactly once');
@@ -100,10 +118,44 @@ assert(!areaFootprints.blocksBox(area,gateX,gateZ+1.3,.18),'the reward alcove is
 fire.tick(.016);
 assert.equal(completed,1,'a solved fire cave cannot award its treasure again');
 fire.dispose();
+assert.equal(registeredFireTargets.size,0,'cave teardown unregisters both DungeonFire targets');
 assert(torchEmitters.every(record=>record.disposed),'cave teardown disposes both authored flame emitters');
 assert.equal(blockers.size,0,'retiring the scene unregisters its physical collision');
 assert.equal(areaFootprints.providerIds().length,0,'retiring the cave removes its authoritative player and NPC footprint blocker');
 assert.equal(parent.children.length,0,'cave teardown removes mechanism meshes');
+
+// Both torch contact paths use DungeonFire.onBurn, while fire flasks continue to use PersistentGroundFire.
+let torchLit=0,torchSolved=0; // Distinguish this new cave's melee and thrown ignition from the ground-fire test above.
+const torchCave=compose({THREE,parent,room,id:'torch-fire-test',kind:'fireSconces',y:0,area,authoredCliffDoor:true,
+  isActive:()=>activeArea===area,onSolved:()=>torchSolved++,onSconceLit:()=>torchLit++,
+  DynamicSurfaces:dynamicSurfaces,AreaFootprintBlockers:areaFootprints,
+  groundFire:{intersects:()=>false},puzzleFireVisuals,
+  getPlayerPosition:()=>({x:0,z:0}),getPlayerY:()=>0,
+});
+torchCave.tick(.016);
+assert.equal(registeredFireTargets.size,2,'a fresh cave registers two contact targets without duplicating retired cave targets');
+registeredFireTargets.clear(); // Simulates DungeonFire.clear() after exiting a Harlyao ruin with this cave scene still cached.
+torchCave.tick(.016);
+assert.equal(registeredFireTargets.size,2,'returning to a cached cave restores both torch contacts after the global fire registry was cleared');
+const [swingTarget,throwTarget]=[...registeredFireTargets.values()];
+assert.equal(swingTarget.object,torchCave.sconces[0].bracket,'melee tests the authored stone sconce, not its invisible particle emitter');
+assert.equal(throwTarget.object,torchCave.sconces[1].bracket,'projectile sweep tests that same physical contact mesh');
+activeArea='another_map';
+assert.equal(swingTarget.isActive(),false,'torch contact never leaks into another area');
+activeArea=area;
+assert.equal(swingTarget.isActive(),true);
+assert.equal(swingTarget.onBurn({projectile:{team:'player',dungeonFire:true}}),true,'a swung lit torch lights the first sconce through DungeonFire');
+assert.equal(torchLit,1);
+assert.equal(swingTarget.isActive(),false,'an already-lit stone cup is not targetable again');
+assert.equal(swingTarget.onBurn({projectile:{team:'player',dungeonFire:true}}),false,'repeated contact cannot replay ignition rewards');
+assert.equal(torchSolved,0,'one lit torch is insufficient to unlock the door');
+assert.equal(throwTarget.onBurn({projectile:{team:'player',dungeonFire:true}}),true,'a thrown torch lights the second sconce through the same receiver');
+assert.equal(torchLit,2);
+assert.equal(torchSolved,1,'mixed swung and thrown contact completes the cave exactly once');
+assert.equal(throwTarget.isActive(),false,'solved caves stop accepting projectile impacts');
+torchCave.dispose();
+assert.equal(registeredFireTargets.size,0,'tearing down a solved cave also unregisters the contact targets');
+assert.equal(blockers.size,0,'the separate torch cave leaves no movement blockers');
 
 const events=eventBus(); // The existing music bridge emits these exact instrument-input events.
 const timedPickBeats=[]; // Actual composed timed cave plates emit the shared mine-pick metronome events.
@@ -111,11 +163,20 @@ globalThis.RuinInteractionAudio={metronomeTick:beat=>timedPickBeats.push(beat)};
 let playing=0,closed=0,awarded=0;
 const music={beginPlayerSession(){playing++;return true;},close(){closed++;}};
 let player={x:room.x+room.w/2,z:room.z+room.d/2-1.6};
+let floorSamples=0; // A carved floor is sampled when the cave is built.
 const timed=compose({THREE,parent,room,id:'music-test',kind:'timedMelody',y:0,area,authoredCliffDoor:true,
+  sampleCaveFloorY:(x,z)=>{
+    floorSamples++;
+    assert.deepEqual({x,z},player,'sample the floor directly below the melody plate');
+    return .28;
+  },
   isActive:()=>activeArea===area,onSolved:()=>awarded++,getPlayerPosition:()=>player,getPlayerY:()=>0,
   music,events,puzzleCaveMelody:Song,songOptions:{difficulty:5},DynamicSurfaces:dynamicSurfaces,AreaFootprintBlockers:areaFootprints,
 });
-assert.equal(timed.song.measures,2);
+assert.equal(floorSamples,1);
+assert.equal(timed.plate.position.y,.28+.08,'melody slab sits on its carved floor tile');
+assert.equal(timed.melodyPlate.y,.28,'camera framing uses the raised plate datum');
+assert.equal(timed.song.measures,4,'highest-tier cave melodies occupy four full measures');
 const chamber=parent.children.find(child=>child.name==='ruin-layer-challenge-music-test');
 const musicPosts=chamber.children.filter(child=>/^puzzle-cave-melody-pillar-\d+$/.test(child.name));
 assert.equal(musicPosts.length,2,'a cave melody has two symmetrical freestanding carved pillars');
@@ -187,8 +248,61 @@ assert(!areaFootprints.blocksBox(area,gateX,gateZ,.18),'the fully raised music s
 assert(areaFootprints.blocksBox(area,room.x+.65,gateZ,.18),"the music gate\'s unbreakable rock flanks persist after unlocking");
 assert.equal(closed,0,'finishing the song must not close a manually equipped instrument');
 timed.dispose();
+for(const [tier,difficulty] of [['cave',3],['hole',4],['lich',5]]){
+  const ruin=compose({THREE,parent,room,id:'ruin-music-difficulty-test',kind:'timedMelody',y:0,
+    isActive:()=>false,onSolved:()=>{},puzzleCaveMelody:Song,ruinTier:tier}); // Same chamber ID, different parent ruin rarity.
+  assert.equal(ruin.song.difficulty,difficulty,'layered ruin song difficulty follows the supplied ruin tier');
+  assert(ruin.song.measures>=2,'layered ruin melodies preserve the cave composer\'s multi-bar rhythm');
+  ruin.dispose();
+}
 assert.equal(blockers.size,0,'music cave disposes the registered collider');
 assert.equal(areaFootprints.providerIds().length,0,'music cave also unregisters the movement collider');
 assert.equal(events.count('hobunji-kurraya-puzzle-note'),0,'cave teardown unregisters live music events');
 assert.equal(parent.children.length,0,'cave teardown has no permanent authored scene nodes');
+{
+  let highCompleted=0; // Count only the new high-tier puzzle solve.
+  const high=compose({THREE,parent,room,id:'world-level-fire',kind:'fireSconces',y:0,area,authoredCliffDoor:true,sconceCount:4,
+    isActive:()=>true,onSolved:()=>{highCompleted++;},DynamicSurfaces:dynamicSurfaces,AreaFootprintBlockers:areaFootprints,
+    groundFire:{intersects:(scope,x,z)=>scope===area&&hot.has(x+','+z)},
+    getPlayerPosition:()=>({x:0,z:0}),getPlayerY:()=>0,
+  });
+  assert.equal(high.sconces.length,4,'late world fire puzzles contain four targets');
+  for(const s of high.sconces.slice(2)){
+    assert.equal(s.bracket.position.y,.16,'without a floor sampler a freestanding cup rests on the room floor');
+    assert(Math.abs(s.flame.position.y-.38)<1e-9,'freestanding flame moves with its cup');
+  }
+  assert(high.sconces.every(s=>Math.abs(s.x-(room.x+room.w/2))>=2.5),'extra targets never occupy the central passage');
+  for(const sconce of high.sconces.slice(0,3)){hot.add(sconce.x+','+sconce.z);high.tick(.016);hot.clear();}
+  assert.equal(highCompleted,0,'three targets cannot open a four-target gate');
+  const last=high.sconces[3];
+  hot.add(last.x+','+last.z);high.tick(.016);hot.clear();
+  assert.equal(highCompleted,1,'the fourth target opens the gate exactly once');
+  high.dispose();
+}
+// Exercise distinct floor heights at each side-aisle brazier, with both higher-difficulty counts.
+for(const count of [3,4]){
+  const samples=[]; // The existing floor sampler records world coordinates, not the door's elevation.
+  const sampleCaveFloorY=(x,z)=>{samples.push([x,z]);return x<room.x+room.w/2 ? .24 : -.11;};
+  const cave=compose({THREE,parent,room,id:'grounded-fire-'+count,kind:'fireSconces',y:0,area,
+    authoredCliffDoor:true,sconceCount:count,sampleCaveFloorY,isActive:()=>true,onSolved:()=>{},
+    DynamicSurfaces:dynamicSurfaces,AreaFootprintBlockers:areaFootprints,
+    groundFire:{intersects:()=>false},getPlayerPosition:()=>({x:0,z:0}),getPlayerY:()=>0});
+  for(const s of cave.sconces){
+    const floor=s.x<room.x+room.w/2 ? .24 : -.11; // Deliberately different support under left and right cups, including negative terrain.
+    const expected=s.index<2?1.20:floor+.16;
+    assert(Math.abs(s.bracket.position.y-expected)<1e-9,'only freestanding cups follow their local floor');
+    assert(Math.abs(s.flame.position.y-expected-.22)<1e-9,'flame and outgoing ignition bounds follow cup');
+    if(s.index>=2){
+      assert(samples.some(([x,z])=>x===s.x&&z===s.z),'support sampled at the actual cup position');
+      assert.equal(s.x,room.x+room.w/2+(s.index===2?-3:3),'ground cup stays on the generator-reserved side-aisle tile');
+      assert(Math.abs(s.z-(room.z+room.d/2))<1e-9,'ground cup stays centered along the reserved row');
+      for(const coordinate of [s.x,s.z])assert(Math.floor(coordinate-.32)===Math.floor(coordinate+.32),'the entire cup base sits on a single tile');
+    }
+  }
+  cave.tick(.016);
+  assert.equal(registeredFireTargets.size,count,'all grounded and wall-mounted cups remain ignition targets');
+  for(const s of cave.sconces)assert([...registeredFireTargets.values()].some(target=>target.object===s.bracket),'incoming ignition uses the relocated mesh');
+  cave.dispose();
+  assert.equal(registeredFireTargets.size,0,'grounded cups release ignition targets');
+}
 console.log('Puzzle Cave chambers: manual instrument notes, plate-only score reveal, dual fire sconces, gate rising, one-shot solve and disposal PASS.');

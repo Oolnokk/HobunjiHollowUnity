@@ -32,13 +32,13 @@ const processingContext = {
     GameRandom: { random: () => 0.99 },
     ItemProcessing: { ensureProcessedItemDef() {} },
     InventoryStacks: { MAX_TOTAL: 999 },
-    CookingSystem: { recordItemQuality: (item, stars, count) => recorded.push({ item, stars, count }) },
+    CookingSystem: { addQualityStock(item, stars, count) { const amount = Math.min(count, 999 - (inventory[item] || 0)); inventory[item] = (inventory[item] || 0) + amount; if (amount) recorded.push({ item, stars, count: amount }); return amount; } },
   },
 };
-const addProcessedOutputs = vm.runInNewContext('(' +
-  extractFunction('      function addProcessedOutputs(', '\n      function makeProcessingFurniture(') + ')', processingContext);
+const addProcessedOutputs = vm.runInNewContext(
+  extractFunction('      function resolveProcessedBatch(', '\n      function makeProcessingFurniture(') + '\naddProcessedOutputs;', processingContext);
 
-assert.match(game, /addProcessedOutputs\(finished\.outputs, finished\.inputStars, def\.method, finished\.yieldMultiplier, finished\.source === 'family'\)/,
+assert.match(game, /addProcessedOutputs\(finished\.outputs, finished\.inputStars, def\.method, finished\.yieldMultiplier, finished\.source === 'family' \|\| finished\.source === 'family-chore', finished\.collectionPlan\)/,
   'timed vat completions pass their saved family source through to the quality resolver');
 assert.equal(addProcessedOutputs([{ key: 'milk' }], 1, 'squeezing', 2, true), 1,
   'family toddler output remains 1★ despite a 5★ player-processing roll');
@@ -48,6 +48,111 @@ assert.equal(processingRerolls, 0, 'family output never invokes player processin
 assert.equal(addProcessedOutputs([{ key: 'milk' }], 2, 'squeezing', 1, false), 5,
   'ordinary processing retains the existing player quality reroll');
 assert.equal(processingRerolls, 1, 'ordinary processing still calls player mastery once');
+
+// Exercise the actual small-processor factory: manual player input, family
+// input, aging and timed jobs all use this persisted state machine.
+let gameHour = 10, allowLayout = true, vatWorker = null;
+const processorInventory = {}, processorQuality = [];
+const processorWindow = {
+  ...processingContext.window,
+  ItemProcessing: {
+    ensureProcessedItemDef() {},
+    gameHour: () => gameHour,
+    getProcessingOutputs: (_method, key) => key === 'fruit' ? [{ key:'juice', label:'Juice' }] : null,
+    formatProcessHours: hours => hours + 'h'
+  },
+  FarmEditor: { saveFarmLayout: () => allowLayout },
+  RomanceFamily: { rollWorkQuality: () => 2, isFamilyWorkUnavailable: id => id === 'carried' },
+  DewVats: { assignedWorkerForVat: () => vatWorker },
+  CookingSystem: { addQualityStock(item, stars, count) { const amount = Math.min(count, 999 - (processorInventory[item] || 0)); processorInventory[item] = (processorInventory[item] || 0) + amount; if (amount) processorQuality.push([item, stars, amount]); return amount; } },
+  PerkSystem: { rank: () => 5 },
+  LootRolling: { starRatingText: n => n+'★' },
+  HudUpdate: { refreshItemScroll() {} }
+};
+const factory = vm.runInNewContext(
+  extractFunction('      function resolveProcessedBatch(', '\n      function placeProcessingFurniture(') + '\nmakeProcessingFurniture;', {
+    window: processorWindow, inventory: processorInventory,
+    PROCESSING_METHOD_CLASSES: {mashing:'quick',barrelAging:'aging',squeezing:'quick'},
+    PROCESSING_FURNITURE_DEFS: {
+      pestle: {method:'mashing',name:'Pestle',icon:'P'},
+      barrel: {method:'barrelAging',name:'Barrel',icon:'B'},
+      vat: {method:'squeezing',name:'Vat',icon:'V'},
+      tea: {method:'teaGrinding',name:'Tea',icon:'T',specialMode:'teaGrinder'}
+    },
+    PROCESSING_SFX_KEY: {}, AGING_METHODS: new Set(['barrelAging']),
+    AUTHORED_FURNITURE_KEYS: new Set(), PROCESS_BURST_S: 1.2,
+    ITEM_DEFS: {fruit:{label:'Fruit'}}, scene: {add(){}},
+    buildFurnitureVisual: () => ({position:{set(){}},rotation:{}}),
+    farmSurfaceYAtWorld:()=>0, _markOutline(){}, _markFurnitureEdgeId(){},
+    baseProcessingHours:()=>1, hasFarmPermission:()=>true, saveMemberWorldData(){},
+    showToast(){}, buildInventoryGrid(){}, refreshActionBar(){},
+  });
+const pestle = factory(1,1,'pestle');
+allowLayout=false;
+assert.equal(pestle.startFamilyJob('fruit','worker').ok,false);
+assert.equal(pestle.getJob(),null,'failed timed job save leaves no batch');
+allowLayout=true;
+assert.equal(pestle.startFamilyJob('fruit','worker').ok,true);
+assert.equal(pestle.getJob().inputStars,2);
+assert.equal(pestle.startFamilyJob('fruit','worker').ok,false,'busy station cannot accept second batch');
+gameHour=12; pestle.update(1);
+assert.equal(processorInventory.juice,undefined,'ready family batch is not auto-collected');
+assert.equal(pestle.familyReady(),true);
+processorInventory.juice=999;
+assert.equal(pestle.collectFamilyJob().ok,false);
+assert.ok(pestle.getJob(),'full bag retains timed batch');
+processorInventory.juice=0;allowLayout=false;
+assert.equal(pestle.collectFamilyJob().ok,false);
+assert.ok(pestle.getJob(),'failed collection write retains timed batch');
+assert.equal(processorInventory.juice,0);
+allowLayout=true;assert.equal(pestle.collectFamilyJob().ok,true);
+assert.equal(processorInventory.juice,1);assert.equal(pestle.getJob(),null);
+assert.equal(processorQuality.at(-1)[1],2,'family processing uses family usefulness, not player perks');
+const barrel = factory(2,2,'barrel');allowLayout=false;
+assert.equal(barrel.startFamilyJob('fruit','worker').ok,false);
+assert.equal(barrel.getJob(),null,'failed aging job save leaves no batch');
+allowLayout=true;assert.equal(barrel.startFamilyJob('fruit','worker').ok,true);
+gameHour=14;allowLayout=false;assert.equal(barrel.collectFamilyJob().ok,false);
+assert.ok(barrel.getJob(),'failed aging collection retains saved batch');
+allowLayout=true;assert.equal(barrel.collectFamilyJob().ok,true);
+assert.equal(processorInventory.juice,2);
+const vat=factory(3,3,'vat');
+assert.equal(vat.startFamilyJob('fruit','worker').ok,false,'vat requires a dedicated stomper');
+vatWorker={id:'carried',familyWorker:true};assert.equal(vat.startFamilyJob('fruit','worker').ok,false);
+vatWorker={id:'available',familyWorker:true};assert.equal(vat.startFamilyJob('fruit','worker').ok,true);
+assert.equal(factory(4,4,'tea').familyEligible,false,'three-input tea recipes remain manual');
+
+// Manual and livestock batches must also retain their exact completed yield until it fits.
+let manualRolls = 0; // Blocked collection and reload must not reroll the product.
+processorWindow.SkillSystem = { rollProcessingQuality: () => { manualRolls++; return 4; } };
+processorWindow.GameRandom = { random: () => 0 }; // Guaranteed extra output at rank five.
+const fullManual = factory(5,5,'pestle');
+processorInventory.juice = 998; // One free slot, but this batch actually produced two.
+assert(fullManual.startTimedJob({ outputs: [{key:'juice',label:'Juice'}], inputStars: 3, inputLabel:'Fruit', source:'manual' }).ok);
+gameHour += 2; fullManual.update(1);
+assert.equal(processorInventory.juice,998);
+assert.equal(fullManual.getJob().collectionPlan.units,2);
+assert.equal(fullManual.getJob().collectionPlan.stars,4);
+assert.equal(fullManual.getJob().awaitingCollection,true);
+assert.equal(manualRolls,1);
+for (let i=0;i<20;i++) fullManual.update(1);
+assert.equal(manualRolls,1,'blocked batch never retries the roll in the frame loop');
+const readySnapshot = JSON.parse(JSON.stringify(fullManual.getJob())); // Simulates saving a completed batch while the Pack is full.
+const reloadedManual = factory(5,5,'pestle',readySnapshot);
+assert.equal(reloadedManual.onAction('obj_process_pestle').ok,false);
+processorInventory.juice=997;
+assert.equal(reloadedManual.onAction('obj_process_pestle').ok,true);
+assert.equal(processorInventory.juice,999);
+assert.equal(reloadedManual.getJob(),null);
+assert.equal(manualRolls,1);
+assert.deepEqual(processorQuality.at(-1),['juice',4,2]);
+const readyAging = factory(6,6,'barrel',{kind:'aging',outputs:[{key:'juice',label:'Juice'}],inputStars:3,inputLabel:'Fruit',readyAtGameHour:gameHour-1});
+assert.equal(readyAging.onAction('obj_process_barrel').ok,false);
+assert.ok(readyAging.getJob());
+processorInventory.juice=997;
+assert.equal(readyAging.onAction('obj_process_barrel').ok,true);
+assert.equal(processorInventory.juice,999);
+assert.equal(manualRolls,2,'aging collection rolls once as well');
 
 // Run the real family-grid callback instead of a stub in test-npc-farm-plots.
 const tile = { type: 'tilled', crop: 'needlegrain', cropAge: 4, cropReady: true, fertilized: true };

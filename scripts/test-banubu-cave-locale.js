@@ -11,7 +11,9 @@ const terrainPlacement = require('../docs/js/locale-terrain-placement.js');
 
 assert.strictEqual(locale.name, "Banubu's Cave", 'Banubu landmark must use the cave name in-game');
 assert.deepStrictEqual(locale.placement?.allowedZones, ['map_northern_cliffs'], 'Banubu Cave must be Northern Cliffs only');
-assert.strictEqual(locale.placement?.alwaysVisibleOnMap, true, 'Banubu Cave must always expose its map waypoint once the zone is generated');
+assert.strictEqual(locale.placement?.alwaysVisibleOnMap, false, 'Banubu Cave must not reveal its map waypoint before entering');
+assert.strictEqual(locale.placement?.placeLast, true, 'Banubu terrain-aware locale must rank after other authored cliff locales');
+assert.strictEqual(locale.placement?.preferIsolation, true, 'Banubu must prefer the farthest sparsely populated valid cliff site');
 assert.deepStrictEqual(locale.placement?.terrainFallback, {
   mode: 'subset',
   terrainAnchors: ['4,0', '4,2', '4,3'],
@@ -149,9 +151,10 @@ assert(placementSource.includes('lowSideRelative'), 'density scaling must distin
 assert(zoneRenderer.includes('visual.scaleX') && zoneRenderer.includes('visual.scaleY') && zoneRenderer.includes('visual.scaleZ'), 'game cave renderer must support independent facade width/height/depth scaling');
 assert(fs.readFileSync(path.join(__dirname, '..', 'docs/js/tothal-zone-cache.js'), 'utf8').includes('localeTransitions: (workspace.maps || []).find(map => map && !map.isSubmap)?.transitions?.filter(t => t?.generatedLocaleId) || []'), 'zone cache must preserve stamped locale entrances across reloads');
 assert(gameSource.includes('const generatedLocaleTransitions = (workspaceRoot?.transitions || workspace.localeTransitions || [])') && gameSource.includes('...generatedLocaleTransitions,'), 'Tothal Shift must restore terrain-aware locale cave transitions into the live zone interaction pool');
-const generatorScriptIndex = gameIndex.indexOf('js/wilderness-map-generator.js?v=');
-const terrainPlacementScriptIndex = gameIndex.indexOf('js/locale-terrain-placement.js?v=');
-assert(generatorScriptIndex >= 0 && terrainPlacementScriptIndex > generatorScriptIndex,
+const generatorManifest = fs.readFileSync(path.join(repoRoot, 'docs/js/bootstrap/classic-groups/wilderness-generation.js'), 'utf8'); // The shipped classic-script manifest preserves blocking evaluation order.
+const generatorScriptIndex = generatorManifest.indexOf('js/wilderness-map-generator.js?v=');
+const terrainPlacementScriptIndex = generatorManifest.indexOf('js/locale-terrain-placement.js?v=');
+assert(gameIndex.includes('data-classic-group="wilderness-generation"') && generatorScriptIndex >= 0 && terrainPlacementScriptIndex > generatorScriptIndex,
   'the actual game page must load terrain-aware locale placement after the wilderness generator');
 
 console.log('Banubu cliff-base authoring + terrain/runtime + editor rule-sync regression checks passed');

@@ -55,10 +55,13 @@ for (const [name, room] of [['vaultHall', C.rooms.hall()], ['chasmHall', C.rooms
   // the statue is genuinely threatened, but never faster than a player can respond
   const speed = S.ENEMY.speed;
   const arrivals = demolitionists.map(e => e.t + 0.9 + dist(enc.spawners[e.spawner % enc.spawners.length], plinth) / speed);
-  assert(Math.min(...arrivals) < 36 + 5, 'a demolitionist reaches the statue during the press');
+  const deadline = plinth.params.pressSeconds; // The solver and plinth share the same objective length.
+  assert.equal(deadline,60);
+  assert.equal(demolitionists[0].t,3,'first bomb carrier joins the opening wave');
+  assert(arrivals.every((arrival,i) => arrival + 1 <= demolitionists[i].t + 14 && demolitionists[i].t + 14 < deadline), 'approach fits inside the live fuse and detonation precedes completion');
   for (const s of enc.spawners) assert(dist(s, plinth) / speed >= 4 - 1e-9, 'every spawner gives the player 4s of lead');
-  assert(enc.schedule.every(e => e.t <= 36), 'nothing is scheduled after the press ends');
-  assert(demolitionists.every(e => e.plantFuseSeconds >= 2.5 && e.plantFuseSeconds <= 5), 'planted fuses give a window to throw the bomb away');
+  assert(enc.schedule.every(e => e.t < deadline), 'nothing is scheduled after the press ends');
+  assert(demolitionists.every(e => e.plantFuseSeconds === undefined), 'planting never specifies a replacement fuse');
   const dispenser = by(r, 'statueDispenser')[0]; assert(dist(dispenser, plinth) < 3, 'the statue is dispensed next to the plinth');
 }
 
@@ -66,7 +69,7 @@ for (const [name, room] of [['vaultHall', C.rooms.hall()], ['chasmHall', C.rooms
 {
   const r = results.chasmHall, room = C.rooms.chasm();
   const pillar = by(r, 'crackedPillar')[0], mount = by(r, 'ropeMount')[0], stand = by(r, 'strikeStand')[0], dispenser = by(r, 'bombDispenser')[0];
-  assert.deepEqual(pillar.params.input, { event: 'blast', withinTiles: 2.5, once: true });
+  assert.deepEqual(pillar.params.input, { event: 'blast', withinTiles: S.BOMB.blastRadius, once: true });
   assert(pillar.x > 9.5 + 3.4 - .5, 'the pillar is at the far edge of the gap'); assert.equal(pillar.authored, true, 'the bridge uses the authored pillar');
   near(pillar.rotY, -Math.PI / 2, 1e-3, 'the upper shaft faces straight across the gap, not diagonally');
   const authored = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'docs/config/furniture-authored/ruinPillarBridge.json'),'utf8'));
@@ -85,7 +88,7 @@ for (const [name, room] of [['vaultHall', C.rooms.hall()], ['chasmHall', C.rooms
   const dir = mount.params.strikeDir, opts = { anchor: { x: mount.x, y: 3.5 - 0.035, z: mount.z }, length: mount.params.length, dirX: dir.x, dirZ: dir.z, groundAt: room.groundAt, restHeight: S.BOMB.restHeight };
   const sweep = RL.sweep(opts, { steps: 24 });
   const [lo, hi] = stand.params.lungeRange;
-  const hits = sweep.filter(p => p.landing && dist(p.landing, pillar) <= 2.5);
+  const hits = sweep.filter(p => p.landing && dist(p.landing, pillar) <= S.BOMB.blastRadius);
   const safe = hits.filter(p => p.fraction >= lo - 1e-9 && p.fraction <= hi + 1e-9);
   assert(safe.length >= 3, 'a real skill window of lunge strengths land the bomb at the pillar and away from the striker: ' + safe.length);
   for (const p of safe) assert(dist(stand, p.landing) > S.BOMB.blastRadius, 'the striker is outside the blast for every strength in the recorded window');

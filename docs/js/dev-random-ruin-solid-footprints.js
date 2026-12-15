@@ -55,14 +55,15 @@
   }
 
   const corner = new THREE.Vector3();
-  function orientedFootprint(mesh) {
+  function orientedFootprint(mesh, overrideMatrix = null) {
     const geometry = mesh.geometry;
     if (!geometry) return null;
     if (!geometry.boundingBox) geometry.computeBoundingBox();
     const lb = geometry.boundingBox;
     if (!lb || lb.isEmpty()) return null;
     mesh.updateWorldMatrix(true, false);
-    const e = mesh.matrixWorld.elements;
+    const matrix = overrideMatrix || mesh.matrixWorld; // Instanced V50 stones use their actual per-instance world transform.
+    const e = matrix.elements;
     // Yaw from whichever local horizontal axis still lies mostly in XZ.
     let ux = e[0], uz = e[2];
     if (Math.hypot(ux, uz) < 1e-4) { ux = e[8]; uz = e[10]; }
@@ -71,7 +72,7 @@
     const vx = -uz, vz = ux;
     let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity, minY = Infinity, maxY = -Infinity;
     for (let i = 0; i < 8; i++) {
-      corner.set(i & 1 ? lb.max.x : lb.min.x, i & 2 ? lb.max.y : lb.min.y, i & 4 ? lb.max.z : lb.min.z).applyMatrix4(mesh.matrixWorld);
+      corner.set(i & 1 ? lb.max.x : lb.min.x, i & 2 ? lb.max.y : lb.min.y, i & 4 ? lb.max.z : lb.min.z).applyMatrix4(matrix);
       const u = corner.x * ux + corner.z * uz, v = corner.x * vx + corner.z * vz;
       if (u < minU) minU = u; if (u > maxU) maxU = u;
       if (v < minV) minV = v; if (v > maxV) maxV = v;
@@ -178,33 +179,44 @@
       root.updateMatrixWorld?.(true);
       let added = 0;
       root.traverse(mesh => {
-        if (!mesh.isMesh || mesh.isInstancedMesh) return;
-        if (options.force ? hiddenOrGhost(mesh, root.parent) : excluded(mesh, root.parent)) return;
-        const fp = orientedFootprint(mesh);
-        if (!fp || Math.max(fp.halfU, fp.halfV) < MIN_HALF || Math.max(fp.halfU, fp.halfV) > MAX_HALF) return;
-        const ground = Number(floorY(fp.cx, fp.cz)) || 0;
-        if (fp.maxY < ground + BODY_MIN || fp.minY > ground + BODY_MAX) return;
-        fp.tag = tag;
-        fp.source = sourceLabel(mesh, root.parent);
-        fp.meshId = mesh.id;
-        fp.mesh = mesh; // Runtime liveness check prevents a hidden/removed/replaced scanned mesh from leaving an accurate-but-ghost footprint.
-        fp.scanRoot = root; // Used to prove the mesh still belongs to the root that originally authored this footprint.
-        fp.scanRootHadParent = !!root.parent; // Whole scanned roots detached from the ruin become inactive immediately even if their child hierarchy remains intact.
-        if (options.enabled) fp.enabled = options.enabled;
-        add(fp);
-        added++;
+        if (!mesh.isMesh || (mesh.isInstancedMesh && !options.allowInstances) || (options.onlyRoot && mesh !== root)) return;
+        if (options.force ? (!options.deferVisibility && hiddenOrGhost(mesh, root.parent)) : excluded(mesh, root.parent)) return; // Structural V50 walls are registered before their render-visibility pass; liveness still gates each query.
+        const count=mesh.isInstancedMesh?Math.min(10000,Math.max(0,Number(mesh.count)||0)):1; // Bounded at author-time; never sampled per frame.
+        const instanceMatrix=mesh.isInstancedMesh?new THREE.Matrix4():null;
+        const worldMatrix=mesh.isInstancedMesh?new THREE.Matrix4():null;
+        for(let index=0;index<count;index++){
+          if(instanceMatrix){mesh.getMatrixAt(index,instanceMatrix);worldMatrix.multiplyMatrices(mesh.matrixWorld,instanceMatrix);}
+          const fp = orientedFootprint(mesh,worldMatrix);
+          if (!fp) continue;
+          const longest = Math.max(fp.halfU, fp.halfV), thinnest = Math.min(fp.halfU, fp.halfV); // Long narrow V50 walls need collision; broad slabs must not become blockers.
+          if (longest < MIN_HALF || (longest > MAX_HALF && !(options.allowLongWalls && thinnest <= .6))) continue;
+          const ground = Number(floorY(fp.cx, fp.cz)) || 0;
+          if (fp.maxY < ground + BODY_MIN || fp.minY > ground + BODY_MAX) continue;
+          fp.tag = tag;
+          fp.source = sourceLabel(mesh, root.parent)+(instanceMatrix?' #'+index:'');
+          fp.meshId = mesh.id;
+          fp.mesh = mesh; // Runtime liveness check prevents a hidden/removed/replaced scanned mesh from leaving ghost collision.
+          fp.scanRoot = root;
+          fp.scanRootHadParent = !!root.parent;
+          if (options.enabled) fp.enabled = options.enabled;
+          add(fp);
+          added++;
+        }
       });
       return added;
     }
 
     function addBox(id, box, enabled = null, tag = 'dynamic') {
-      // box: { cx, cz, halfX, halfZ, yaw? } in world units.
+      // box: { cx, cz, halfX, halfZ, yaw?, minY?, maxY? } in world units; the top limit may be a callback for a moving prop.
       const yaw = Number(box.yaw) || 0;
       const fp = {
         cx:Number(box.cx), cz:Number(box.cz),
         ux:Math.cos(yaw), uz:-Math.sin(yaw), vx:Math.sin(yaw), vz:Math.cos(yaw),
         halfU:Math.max(MIN_HALF, Number(box.halfX) || 0), halfV:Math.max(MIN_HALF, Number(box.halfZ) || 0),
-        minY:-Infinity, maxY:Infinity, tag, source:String(id), enabled,
+        minY:Number.isFinite(box.minY)?box.minY:-Infinity,
+        maxY:Number.isFinite(box.maxY)?box.maxY:Infinity,
+        liveMaxY:typeof box.maxY==='function'?box.maxY:null, // Only moving authored boxes need a live top height during explicit-Y queries.
+        tag, source:String(id), enabled,
       };
       return add(fp);
     }
@@ -224,8 +236,8 @@
         if (!bucket) continue;
         for (const fp of bucket) {
           if (!active(fp)) continue;
-          if (worldY != null && (worldY > fp.maxY + half || worldY < fp.minY - half)) continue; // Projectile passing over/under this prop.
           if (x + half < fp.minX || x - half > fp.maxX || z + half < fp.minZ || z - half > fp.maxZ) continue;
+          if (worldY != null && (worldY > (fp.liveMaxY ? fp.liveMaxY() : fp.maxY) + half || worldY < fp.minY - half)) continue; // Explicit height queries clear the current stone top.
           if (boxOverlaps(fp, x, z, half)) return fp;
         }
       }

@@ -201,6 +201,7 @@
   const ATTACK_LABELS = Object.freeze({ // Names shared with the Stable loadout and mobile diagnostics.
     guardCharge: 'Guard Charge', pounce: 'Pounce', swarm: 'Swarm', rearKick: 'Rear Kick',
     grehlrBurrow: 'Burrow Ambush', grehlrStink: 'Stink Spray', causticPellet: 'Caustic Pellet',
+    pingdortBoulderBomb: 'Boulder Drop', flyingCompanionDive: 'Dive Attack',
   });
   const FREQUENCIES = ['Off', 'Rare', 'Regular', 'Often', 'Priority']; // Relative weights 0–4, shown as an exact share beside each move.
 
@@ -208,13 +209,17 @@
     const species = canonicalSpecies(entry?.kind); // Resolves species-specific aliases before exposing existing moves.
     const def = actor?._stableTrainingBaseDef || actor?.def || currentDeps()?.CREATURE_DB?.[entry?.kind] || window.CREATURE_DB?.[entry?.kind] || {};
     const ids = new Set(['guardCharge']); // Every fighting companion already has the guard-charge fallback.
-    for (let id of def.attacks || []) {
+    const flying=def.isFlyingSpecies===true;
+    const canBomb=window.PingdortFlocks?.canBomb?.(entry.kind,entry.genotype,def)
+      ?? (flying&&(window.CreatureGenetics?.creatureSizeClass?.(entry.kind,entry.genotype)||entry.genotype?.sizeClass||def.defaultSizeClass)==='large'); // Stable UI and live dispatch use the same Size rule.
+    const attacks=flying?[canBomb?'pingdortBoulderBomb':'flyingCompanionDive']:(def.attacks||[]);
+    for (let id of attacks) {
       if (id === 'pounce' && species === 'grehlr') id = 'grehlrBurrow';
       if (id === 'pounce' && species === 'drenkirra') id = 'causticPellet';
       ids.add(id);
     }
     if (species === 'grehlr' && (!window.CreatureGenetics?.creatureSizeClass || window.CreatureGenetics.creatureSizeClass(entry.kind, entry.genotype) === 'medium')) ids.add('grehlrStink');
-    return [...ids].map(id => ({ id, label: ATTACK_LABELS[id] || id, defaultFrequency: id === 'guardCharge' ? (def.realAttackEvery === 1 ? 1 : 3) : id === 'rearKick' ? 4 : 1 }));
+    return [...ids].map(id => ({ id, label: ATTACK_LABELS[id] || id, defaultFrequency: id === 'guardCharge' ? (flying || def.realAttackEvery === 1 ? 1 : 3) : (flying || id === 'rearKick') ? 4 : 1 }));
   }
 
   function effectIds(attackId) {
@@ -241,7 +246,7 @@
     const raw = entry.companionTactics || {}; // Saved settings are read defensively and normalized without per-frame save writes.
     const abilities = {}; // Species allow-list prevents stale/edited saves from granting another creature's move.
     for (const def of abilityDefs(entry, actor)) {
-      const saved = raw.abilities?.[def.id]; // Reads only this animal's supported moves.
+      const saved = raw.abilities?.[def.id] ?? (def.id === 'flyingCompanionDive' ? raw.abilities?.pingdortBoulderBomb : undefined); // Migrate old Pingdort tactics to the replacement dive without a save write.
       const frequency = Number(saved?.frequency); // Nonfinite settings fall back to the species default.
       abilities[def.id] = {
         frequency: Math.max(def.id === 'guardCharge' ? 1 : 0, Number.isFinite(frequency) ? capInt(frequency, 0, 4) : def.defaultFrequency), // Guard Charge is the always-available fallback (e.g. while Rear Kick cools down), so it can be rare but never Off.
@@ -311,6 +316,15 @@
 
   function hitModifiers(actor) {
     return entryForActor(actor) ? actor._companionTacticEffect || EFFECTS.balanced : EFFECTS.balanced;
+  }
+
+  function appendAttackMasteries(panel, entry) {
+    if (!entry || progression.roleForEntry?.(entry) !== 'companion') return false;
+    const mastery = window.AnimalAttackMastery; // Shared editor and combat authority for the Stable and Loadout menus.
+    if (!mastery?.appendUI) return false;
+    const def = currentDeps()?.CREATURE_DB?.[entry.kind] || window.CREATURE_DB?.[entry.kind] || {}; // Same species data as tactical attack selection.
+    mastery.appendUI(panel, entry, abilityDefs(entry), progression, def);
+    return true;
   }
 
   function appendTacticalLoadout(panel, entry) {
@@ -402,13 +416,18 @@
     panel.addEventListener('click', event => event.stopPropagation());
 
     const points = progression.availablePoints?.(entry) || 0;
-    const nextXp = entry.level >= maxLevelForEntry(entry) ? 0 : progression.xpToNext?.(entry.level) || 0;
+    const nextXp = entry.level >= maxLevelForEntry(entry) ? 0 : progression.xpToNext?.(entry.level, entry) || 0;
     const xpText = entry.level >= maxLevelForEntry(entry) ? 'MAX LEVEL' : `${entry.stableXp || 0}/${nextXp} XP`;
     panel.appendChild(makeText('div', `Level ${entry.level}/${maxLevelForEntry(entry)} · ${xpText} · ${points} training point${points === 1 ? '' : 's'} available`, 'font-size:11px;font-weight:700;'));
 
+    const budget = progression.trainingBudget?.(entry); // Same point diagnostics in the fallback Stable tree.
+    if (budget) panel.appendChild(makeText('div', `${budget.spent}/${budget.earned} points spent · ${budget.maxPoints} at max level${budget.overBudget ? ` · ${budget.overBudget} legacy ranks over budget` : ''}`, 'font-size:11px;opacity:.78;'));
     const role = progression.roleForEntry?.(entry) || 'companion';
     const genericDefs = (progression.trees?.[role] || []).filter(def => !String(def.id).startsWith('species_'));
-    if (role === 'companion') appendTacticalLoadout(panel, entry);
+    if (role === 'companion') {
+      appendTacticalLoadout(panel, entry);
+      appendAttackMasteries(panel, entry);
+    }
     appendPerkSection(panel, role === 'mount' ? 'Mount Training' : role === 'shoulderPet' ? 'Shoulder Pet Training' : 'General Companion Training', entry, genericDefs);
     if (role === 'companion') appendPerkSection(panel, `${speciesLabel(entry)} Combat`, entry, speciesCombatPerksForEntry(entry));
 
@@ -479,6 +498,7 @@
       liveTactics: actor?.stableId === entry?.id ? { lastMove: actor?._companionTacticLastMove || null, focus: actor?._companionTacticEffect?.label || 'Balanced' } : null,
       xp: entry?.stableXp || 0,
       availablePoints: progression.availablePoints?.(entry) || 0,
+      trainingBudget: progression.trainingBudget?.(entry) || null,
       perks: { ...(entry?.animalPerks || {}) },
       speciesCombatPerks: role === 'companion' ? speciesCombatPerksForEntry(entry).map(def => ({ id: def.id, rank: progression.perkRank?.(entry, def.id) || 0, maxRank: def.maxRank })) : [],
       combatModifiers: role === 'companion' ? companionCombatModifiers(entry) : null,
@@ -583,6 +603,7 @@
     combatTempo,
     hitModifiers,
     appendTacticalLoadout,
+    appendAttackMasteries,
     speciesCombatPerks: SPECIES_COMBAT_PERKS,
     speciesCombatPerksForEntry,
     companionCombatModifiers,

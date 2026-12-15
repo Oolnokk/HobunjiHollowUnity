@@ -10,9 +10,9 @@
   // and before game.js initializes either system. Capture the same injected
   // bounty deps and extend the public board API with two persistent offer slots
   // without changing the captain-name forge or the camp-pinning contract.
-  const BOUNTY_REWARD_GOLD_BY_TIER = [80, 160, 280, 450];
-  const EASY_BOUNTY_TIERS = Object.freeze([0, 1]);
-  const HARD_BOUNTY_TIERS = Object.freeze([2, 3]);
+  const BOUNTY_REWARD_GOLD_BY_TIER = [80, 110, 150, 195, 250, 310, 380, 450]; // Eight smooth danger rewards, same starting and finishing offers.
+  const EASY_BOUNTY_TIERS = Object.freeze([0, 1, 2, 3]);
+  const HARD_BOUNTY_TIERS = Object.freeze([4, 5, 6, 7]);
   let bountyDeps = null;
   let bountyGangConfigPromise = null;
   let bountyOfferRefreshPromise = null;
@@ -20,7 +20,7 @@
 
   function _bountySlotForTier(tier) {
     const n = Math.max(0, Math.floor(Number(tier) || 0));
-    return n <= 1 ? 'easy' : 'hard';
+    return n <= 3 ? 'easy' : 'hard';
   }
 
   function _postedBounties() {
@@ -62,7 +62,7 @@
 
   function _makeBountyForSlot(slot, tiers, cfg) {
     if (!bountyDeps) return null;
-    const alreadyPosted = _postedBounties().some(posting => _bountySlotForTier(posting.tier) === slot);
+    const alreadyPosted = _postedBounties().some(posting => (posting.offerSlot || _bountySlotForTier(posting.tier)) === slot);
     if (alreadyPosted) return null;
 
     // Prefer a real, currently spawned captain whose actual camp tier belongs
@@ -73,7 +73,7 @@
       if (_zoneHasAnyBounty(zoneId)) continue;
       for (const rec of recs || []) {
         const tier = Math.max(0, Math.floor(Number(rec.tier) || 0));
-        if (!tiers.includes(tier) || !rec.captainName || window.BanditCamps.isCampCleared(rec)) continue;
+        if (!tiers.includes(tier) || !rec.captainName || rec.captainDefeated || window.BanditCamps.isCampCleared(rec)) continue;
         liveCandidates.push({
           zoneId,
           tier,
@@ -92,9 +92,9 @@
         bountyDeps.debugLog?.(`[bounties] Cannot fill ${slot} offer: captain name forge or gang config unavailable.`, 'warn');
         return null;
       }
-      const zoneIds = Object.keys(bountyDeps.WMAP_ZONE_LABELS || {}).filter(zoneId => !_zoneHasAnyBounty(zoneId));
+      const zoneIds = Object.keys(bountyDeps.WMAP_ZONE_LABELS || {}).filter(zoneId => !_zoneHasAnyBounty(zoneId) && window.BanditCamps?.canSeedBounty?.(zoneId) !== false);
       if (!zoneIds.length) {
-        bountyDeps.debugLog?.(`[bounties] Cannot fill ${slot} offer: every wilderness zone already has a posted/accepted bounty.`, 'warn');
+        bountyDeps.debugLog?.(`[bounties] Cannot fill ${slot} offer: no eligible zone has room for another bounty captain.`, 'warn');
         return null;
       }
       const speciesId = _weightedSpeciesPick(cfg.speciesWeights) || 'mao-ao';
@@ -155,7 +155,7 @@
     };
     board.getCurrentPostings = function() {
       return _postedBounties().sort((a, b) => {
-        const slotDiff = (_bountySlotForTier(a.tier) === 'easy' ? 0 : 1) - (_bountySlotForTier(b.tier) === 'easy' ? 0 : 1);
+        const slotDiff = ((a.offerSlot || _bountySlotForTier(a.tier)) === 'easy' ? 0 : 1) - ((b.offerSlot || _bountySlotForTier(b.tier)) === 'easy' ? 0 : 1);
         if (slotDiff) return slotDiff;
         return (a.tier - b.tier) || ((b.postedDay || 0) - (a.postedDay || 0));
       });
@@ -170,6 +170,8 @@
   function init(injectedDeps) {
     deps = injectedDeps;
     window.DelversGuild?.bindQuestDeps?.(injectedDeps); // Shares the live quest store with the Guild's three-key-stones story task.
+    window.FeyArmamentQuest?.bindQuestDeps?.(injectedDeps); // The knotwork investigation uses the same saved member Quest Log.
+    window.FestivalBlossomHunt?.bindQuestDeps?.(injectedDeps); // The timed blossom riddles use the canonical member quest save.
     _installBanditCampDangerSubtitle();
   }
 
@@ -182,12 +184,10 @@
     return { object: 'them', possessive: 'their' };
   }
 
-  // Bandit difficulty tiers are stored zero-based (0..3 today), while the
-  // player-facing danger marks are one-based: X, XX, XXX, XXXX. Keeping this
-  // in one helper ensures wanted posters, accepted bounties and camp-entry
-  // title cards all speak the exact same visual language.
+  // Eight zero-based difficulty tiers display as one to eight X danger marks.
+  // A shared helper keeps wanted posters, bounties and live camp banners consistent.
   function banditDifficulty(tier) {
-    const numericTier = Math.max(0, Math.floor(Number(tier) || 0));
+    const numericTier = window.EnemyTierProgression?.clampTier(tier) ?? Math.max(0, Math.min(7, Math.floor(Number(tier) || 0)));
     const label = window.BountyBoard?.RANK_LABELS?.[numericTier] || `Tier ${numericTier + 1}`;
     return { label, marks: 'X'.repeat(numericTier + 1) };
   }
@@ -217,7 +217,8 @@
       for (const recs of camps.campInstances?.values?.() || []) {
         for (const rec of recs) {
           if (camps.isCampCleared?.(rec)) continue;
-          const campTitle = rec.captainName ? `${rec.captainName}'s Bandit Camp` : 'Bandit Camp';
+          const label = rec.hideoutMapId ? 'Bandit Hideout' : 'Bandit Camp'; // Match the encounter banner.
+          const campTitle = rec.captainName ? `${rec.captainName}'s ${label}` : label;
           if (campTitle === shownTitle) {
             matchedCamp = rec;
             break;
@@ -338,11 +339,13 @@
             <div class="sh-info">
               <div class="sh-name">Bounty: ${deps.esc(task.captainName)}</div>
               <div class="sh-desc" style="margin-top:1px;color:var(--accent);">${dangerRatingMarkup(task.tier)}</div>
-              <div class="sh-desc">${deps.esc(zoneLabel)}. ${marked ? 'Camp located — marked on the map.' : `Still tracking ${pronouns.object} down...`} Reward: ${task.rewardGold}g on ${pronouns.possessive} camp's destruction.</div>
+              <div class="sh-desc">${deps.esc(zoneLabel)}. ${marked ? 'Camp or hideout located — marked on the map.' : `Still tracking ${pronouns.object} down...`} Reward: ${task.rewardGold}g for defeating ${pronouns.object}.</div>
             </div>
           `;
         } else if (task.kind === 'story') {
-          const live = task.provider === 'banubu' ? window.BanubuQuestline?.menuStatus?.() : null; // Optional live readiness comes from the same matcher that routes Banubu to his ready-to-turn-in dialogue.
+          const live = task.provider === 'banubu' ? window.BanubuQuestline?.menuStatus?.()
+            : task.provider === 'feyArmament' ? window.FeyArmamentQuest?.menuStatus?.()
+            : task.provider === 'blossomHunt' ? window.FestivalBlossomHunt?.menuStatus?.() : null; // Story quest owners supply live readiness without changing saved stage data.
           const ready = live?.active ? !!live.ready : !!task.ready;
           const giver = task.npcName || 'Quest giver';
           row.innerHTML = `
@@ -350,8 +353,8 @@
             <div class="sh-info">
               <div class="sh-name">${deps.esc(task.title || 'Quest')}</div>
               <div class="sh-desc">${deps.esc(live?.objective || task.objective || 'Continue the quest.')}</div>
-              ${task.detail ? `<div class="sh-desc" style="margin-top:2px;">${deps.esc(task.detail)}</div>` : ''}
-              <div class="sh-desc" style="margin-top:2px;color:${ready ? 'var(--accent)' : 'inherit'};">${ready ? `Ready — return to ${deps.esc(giver)}.` : `In progress — return to ${deps.esc(giver)} when the objective is complete.`}</div>
+              ${task.detail ? `<div class="sh-desc" style="margin-top:2px;${task.provider === 'blossomHunt' ? 'white-space:pre-line;' : ''}">${deps.esc(live?.detail || task.detail)}</div>` : ''}
+              <div class="sh-desc" style="margin-top:2px;color:${ready ? 'var(--accent)' : 'inherit'};">${live?.statusText ? deps.esc(live.statusText) : task.provider === 'blossomHunt' ? 'Follow the verse to the next tree.' : ready ? `Ready — return to ${deps.esc(giver)}.` : `In progress — return to ${deps.esc(giver)} when the objective is complete.`}</div>
             </div>
           `;
         } else if (task.commission) {
@@ -440,7 +443,7 @@
           <div class="sh-info">
             <div class="sh-name">Wanted: ${deps.esc(posting.captainName)}</div>
             <div class="sh-desc" style="margin-top:1px;color:var(--accent);">${dangerRatingMarkup(posting.tier)}</div>
-            <div class="sh-desc">Last seen in the ${deps.esc(zoneLabel)}. Destroy ${pronouns.possessive} camp for ${posting.rewardGold}g.</div>
+            <div class="sh-desc">Last seen in the ${deps.esc(zoneLabel)}. Defeat ${pronouns.object} for ${posting.rewardGold}g.</div>
           </div>
           <button class="shop-buy-btn" data-take-bounty="${posting.id}">Take Bounty</button>
         `;

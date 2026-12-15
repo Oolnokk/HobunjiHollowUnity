@@ -5,9 +5,11 @@
   if (window.MootRegistration) return;
 
   const KIND = 'moot'; // Shared ID used by wild spawns, livestock, and genetic rendering.
+  const HERD_MOTHER_KIND = 'moot-herd-mother'; // Uses Moot art and genes but carries recoverable young in open-air herds.
   const ZONE_ID = 'map_northern_cliffs'; // Only the Northern Cliffs get the natural Moot population.
   const BABY_ITEM_KEY = 'mootBaby'; // The Ranch starting baby and future livestock offspring use this existing save key.
-  const SPRITE_ASPECT = 1000 / 1617; // Authored 1617x1000 PNG dimensions, used by the world-space animal card.
+  const SPRITE_ASPECT = 920 / 1295; // Authored 1295x920 PNG dimensions, used by the world-space animal card.
+  const SPRITE_MODEL_WIDTH = 1.7 * (1295 / 1617); // World-space width of the cropped plane at the original pixel scale.
   const COAT_SOURCE_COLOR = '#9CBD9E'; // The existing mint-green coat art is the keyed shade-fill reference; protects teeth, hooves, and heavy black linework.
   const SPRITES = Object.freeze({
     idle: 'assets/creaturesprites/moot_idle.png',
@@ -24,16 +26,19 @@
     const itemKinds = livestock.itemKinds || (livestock.itemKinds = {}); // Converts the Ranch's mootBaby inventory item to a living animal.
     itemKinds[BABY_ITEM_KEY] = KIND;
     const widths = livestock.animalWidths || (livestock.animalWidths = {}); // Full-grown plane width for farm and nursery previews.
-    widths[KIND] = Number(widths[KIND]) > 0 ? Number(widths[KIND]) : 1.7;
+    widths[KIND] = Number(widths[KIND]) > 0 ? Number(widths[KIND]) : SPRITE_MODEL_WIDTH;
     const diet = livestock.diet || (livestock.diet = {}); // Reuses the existing plant-fodder barn feeding behavior.
     diet[KIND] = 'prey';
+    const resources = livestock.resources || (livestock.resources = {}); // Moot milking uses the existing barn resource cooldown and harvest action.
+    resources[KIND] = { itemKey: 'mootMilk', cooldownDays: 1, verb: 'Milk', interactive: true };
     const mothers = game.wildlife?.denMothers; // Moots are surface animals, not den species.
-    if (mothers) delete mothers[KIND];
+    if (mothers) { delete mothers[KIND]; delete mothers[HERD_MOTHER_KIND]; }
     return true;
   }
 
-  function ensureCreatureDefs(creatureDb) {
+  function ensureCreatureDefs(creatureDb, tilePx) {
     if (!creatureDb) return false;
+    const tile = Number(tilePx) > 0 ? Number(tilePx) : 55; // World tile size scales the wild Moot's defensive charge and disengage distances.
     const baseline = creatureDb['uumkaoii-wild'] || creatureDb.uumkaoii || creatureDb.drenkirra || {}; // Existing non-hostile herbivore behavior.
     const existing = creatureDb[KIND] || {}; // Keep any future authored tuning instead of overwriting it.
     creatureDb[KIND] = {
@@ -41,11 +46,35 @@
       ...existing,
       label: 'Moot',
       hostile: false,
+      diet: 'herbivore',
+      moveSpeed: Math.max(Number(existing.moveSpeed) || 0, tile * 3.3),
+      chaseSpeed: Math.max(Number(existing.chaseSpeed) || 0, tile * 8.8), // Wild Moot charges quickly rather than stalking at ordinary grazing speed.
+      aggroRangePx: tile * 8, leashRangePx: tile * 8.5,
+      attackDamage: 18, guardChargeDamage: 18, attackTag: 'blunt',
+      attackRangePx: tile * 1.4, attackHalfConeRad: Math.PI / 3,
+      chargeEngageRangePx: tile * 6.4, // Used by the AI selector; only the shorter attack cone actually hits.
+      acceleratingCharge: true, // Enables the Moot-specific running version of native Guard Charge.
+      attackStaminaCost: 11, attackCooldownS: 2.0,
+      attacks: ['guardCharge'], realAttackEvery: 1, // Reuse the native cone charge; it now deals blunt Health damage for this species.
       defaultSizeClass: existing.defaultSizeClass || 'large',
-      modelWidth: Number(existing.modelWidth) > 0 ? Number(existing.modelWidth) : 1.7,
+      modelWidth: Number(existing.modelWidth) > 0 ? Number(existing.modelWidth) : SPRITE_MODEL_WIDTH,
       spriteAspect: SPRITE_ASPECT,
       lootPool: 'creature_moot',
       sprites: { idle: SPRITES.idle, run: [SPRITES.run1, SPRITES.run2] },
+    };
+    const baseMoot = creatureDb[KIND]; // Inherit the ordinary Moot's movement, rendering, and corpse products.
+    const existingMother = creatureDb[HERD_MOTHER_KIND] || {}; // Preserve any authored variant tuning on repeat registration.
+    creatureDb[HERD_MOTHER_KIND] = {
+      ...baseMoot,
+      ...existingMother,
+      label: 'Herd-Mother',
+      hostile: false,
+      acceleratingCharge: baseMoot.acceleratingCharge,
+      chargeEngageRangePx: baseMoot.chargeEngageRangePx,
+      defaultSizeClass: 'large',
+      spriteAspect: baseMoot.spriteAspect,
+      lootPool: baseMoot.lootPool,
+      sprites: baseMoot.sprites,
     };
     return true;
   }
@@ -61,7 +90,10 @@
       baseRecolorMinSaturationRatio: 0.45,
       fullBaseRecolor: false, // A full-sprite fill would recolor the Moot's teeth, claws, hooves and black outlines.
       base: { idle: SPRITES.idle, run1: SPRITES.run1, run2: SPRITES.run2 },
-      patterns: [], // No unauthored coat overlays or imaginary pattern sprites.
+      patterns: ['overcoat', 'mitts'], // Authored full-body overcoat (replacing coloredneck) lies beneath the separately inherited paw mitts.
+      primaryColorPatterns: ['overcoat'], // Like Drenkirra bodystripes, overcoat uses body color A; mitts still use B.
+      patternRecolorKeys: { overcoat: { hex: COAT_SOURCE_COLOR, hueTolerance: 20, minSaturationRatio: 0.45 } }, // Only mint coat pixels are dyed; overcoat artwork also includes neutral teeth, hoof detail and black outlines.
+      clipPatternsToBase: ['overcoat'], // Overcoat PNGs retain opaque black pixels outside the animal's silhouette; never draw those over the world.
       eyes: { open: SPRITES.eyes, blink: SPRITES.blink },
     };
     return true;
@@ -69,16 +101,22 @@
 
   function ensureNorthernCliffsPopulation(injectedDeps) {
     const zone = injectedDeps?.EXTERIOR_ZONES?.[ZONE_ID]; // Live zone record shared by WildlifeSpawn's roaming groups.
-    if (!zone) return { ready: false, foragers: [], zone: null };
-    const foragers = Array.isArray(zone.roamingForagerSpecies) ? zone.roamingForagerSpecies : (zone.roamingForagerSpecies = []); // Existing small surface-group slots.
-    if (!foragers.includes(KIND)) foragers.push(KIND);
-    zone.roamingForagerCount = Math.max(foragers.length, Math.floor(Number(zone.roamingForagerCount) || 0)); // One stable slot per named species; don't displace Nazgraku.
+    if (!zone) return { ready: false, herds: [], foragers: [], zone: null };
+    const herds = Array.isArray(zone.roamingHerdSpecies) ? zone.roamingHerdSpecies : (zone.roamingHerdSpecies = []); // Moots share the rotating grassland herd slots with Voorg-Asses.
+    if (!herds.includes(KIND)) herds.push(KIND);
+    zone.roamingHerdCount = Math.max(2, Math.floor(Number(zone.roamingHerdCount) || 2)); // Keep both independent Northern Cliffs herd slots.
+    const foragers = Array.isArray(zone.roamingForagerSpecies) ? zone.roamingForagerSpecies : (zone.roamingForagerSpecies = []); // Nazgraku retain their separate small foraging groups.
+    const previousForagerLength = foragers.length; // Used to detect and migrate older Moot-only forager slots without overwriting custom counts.
+    for (let i = foragers.length - 1; i >= 0; i--) if (foragers[i] === KIND) foragers.splice(i, 1);
+    const previousForagerCount = Math.floor(Number(zone.roamingForagerCount) || 0); // Retains any intentional excess slots while removing Moot's old reserved slot.
+    zone.roamingForagerCount = previousForagerLength !== foragers.length && previousForagerCount === previousForagerLength
+      ? foragers.length : Math.max(foragers.length, previousForagerCount);
     for (const key of ['herbivoreSpecies', 'denSpecies']) {
       const species = zone[key]; // Avoid accidentally assigning Moots to the zone's cave and den populations.
       if (Array.isArray(species)) for (let i = species.length - 1; i >= 0; i--) if (species[i] === KIND) species.splice(i, 1);
     }
-    if (injectedDeps?.DEN_MOTHER_DEFS) delete injectedDeps.DEN_MOTHER_DEFS[KIND];
-    return { ready: foragers.includes(KIND) && zone.roamingForagerCount >= foragers.length, foragers, zone };
+    if (injectedDeps?.DEN_MOTHER_DEFS) { delete injectedDeps.DEN_MOTHER_DEFS[KIND]; delete injectedDeps.DEN_MOTHER_DEFS[HERD_MOTHER_KIND]; }
+    return { ready: herds.includes(KIND) && !foragers.includes(KIND) && zone.roamingHerdCount >= 2, herds, foragers, zone };
   }
 
   function registerBabyItem(itemDefs) {
@@ -114,19 +152,20 @@
 
   function register(injectedDeps) {
     const livestockReady = configureLivestock(); // Keep the item-kind mapping present when farms are initialized.
-    const creatureReady = ensureCreatureDefs(injectedDeps?.CREATURE_DB);
+    const creatureReady = ensureCreatureDefs(injectedDeps?.CREATURE_DB, injectedDeps?.TILE);
     const rendererReady = ensureRendererSpecies();
     const population = ensureNorthernCliffsPopulation(injectedDeps);
     const babyReady = registerBabyItem(injectedDeps?.ITEM_DEFS);
     const lootReady = registerLootItems(injectedDeps);
-    const ready = livestockReady && creatureReady && rendererReady && population.ready && babyReady && lootReady;
-    window.__farmLog?.(`[moot] northernCliffs=${population.ready ? 'ok' : 'missing'} foragers=[${population.foragers.join(',')}] slots=${population.zone?.roamingForagerCount || 0} creature=${creatureReady ? 'ok' : 'missing'} renderer=${rendererReady ? 'ok' : 'missing'} baby=${babyReady ? 'ok' : 'missing'} loot=${lootReady ? 'ok' : 'missing'}`, ready ? 'wildlife' : 'warn');
+    const motherReady = !!injectedDeps?.CREATURE_DB?.[HERD_MOTHER_KIND]; // Exposes missing live mother registration in mobile startup diagnostics.
+    const ready = livestockReady && creatureReady && motherReady && rendererReady && population.ready && babyReady && lootReady;
+    window.__farmLog?.(`[moot] northernCliffs=${population.ready ? 'ok' : 'missing'} herds=[${population.herds.join(',')}] herdSlots=${population.zone?.roamingHerdCount || 0} foragers=[${population.foragers.join(',')}] creature=${creatureReady ? 'ok' : 'missing'} mother=${motherReady ? 'ok' : 'missing'} renderer=${rendererReady ? 'ok' : 'missing'} baby=${babyReady ? 'ok' : 'missing'} loot=${lootReady ? 'ok' : 'missing'}`, ready ? 'wildlife' : 'warn');
     return ready;
   }
 
   configureLivestock(); // Early config registration survives the main game's initial snapshot of LIVESTOCK_ITEM_KINDS.
   window.MootRegistration = Object.freeze({
-    KIND, ZONE_ID, BABY_ITEM_KEY, SPRITES,
+    KIND, HERD_MOTHER_KIND, ZONE_ID, BABY_ITEM_KEY, SPRITES,
     configureLivestock, ensureCreatureDefs, ensureRendererSpecies,
     ensureNorthernCliffsPopulation, registerBabyItem, registerLootItems, register,
   });

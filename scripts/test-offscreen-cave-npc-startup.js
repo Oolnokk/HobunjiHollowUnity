@@ -63,10 +63,10 @@ const game = read('docs/game.js'); // Validates and executes the real, productio
 const initialGuard = game.split('\n').find(line => line.includes('shouldDeferCavernLoad?.(spawnArea)') && line.includes('loadBuildingScene(spawnArea)'));
 const transferGuard = game.split('\n').find(line => line.includes('shouldDeferCavernLoad?.(area)') && line.includes('loadBuildingScene(area)'));
 assert.ok(initialGuard && transferGuard, 'both NPC spawn and transfer must defer offscreen caverns');
-const executeGuard = (line, param, area) => {
+const executeGuard = (line, param, area, defer = false) => {
   const body = line.split('//')[0].trim(); // Stops at the production line's explanatory comment.
-  const fn = new Function(param, '_buildingScenes', 'window', 'loadBuildingScene', body);
-  fn(area, scenes, win, loadBuildingScene);
+  const fn = new Function(param, '_buildingScenes', 'window', 'loadBuildingScene', 'parkWithoutScene', 'deferLoad', body);
+  fn(area, scenes, win, loadBuildingScene, defer, defer);
 };
 executeGuard(initialGuard, 'spawnArea', caveId);
 executeGuard(transferGuard, 'area', caveId);
@@ -75,14 +75,41 @@ assert.match(game, /root\._pendingBuildingAdd = spawnArea/, 'an unloaded cave re
 assert.match(game, /w\.root\._pendingBuildingAdd === mapId/, 'the finished cave attaches its waiting residents');
 assert.match(game, /if \(!_buildingScenes\.has\(mapId\)\) loadBuildingScene\(mapId\);/, 'explicit player entry still loads its destination cave');
 
+executeGuard(initialGuard, 'spawnArea', 'map_i_dormant_room', true);
+executeGuard(transferGuard, 'area', 'map_i_dormant_room', true);
+assert.equal(loads.length,0,'ordinary parked NPCs do not build an unseen room on spawn or transfer');
 executeGuard(initialGuard, 'spawnArea', 'map_i_researchers_tent');
-assert.deepEqual(loads, ['map_i_researchers_tent'], 'ordinary NPC homes still load on ambient startup');
+assert.deepEqual(loads, ['map_i_researchers_tent'], 'explicit legacy/special-owner spawn can still load its destination');
 const ordinaryAgenda = win.NpcActivities.resolveDestination({
   activity: 'goToStation', destinationArea: 'map_i_ordinary_room', destinationStationId: 'ordinary_station',
 }, { npcId: 'test', rec: { id: 'test' } });
 assert.equal(ordinaryAgenda.status, 'WAITING_FOR_WORLD');
 assert.deepEqual(loads, ['map_i_researchers_tent', 'map_i_ordinary_room'], 'ordinary missing agenda stations still warm their rooms');
 
+// Data-only interior lookup: the exact authored station and tile-form chair alias
+// are available without a rendered room, but the live registry wins on entry.
+const room='map_i_dormant_room';
+win.NpcScheduling.replaceLogicalMapStations([{area:room,stations:[
+  {id:'work',c:6,r:7,roles:['work']},
+  {id:'furniture_chair_'+room+'_instance',c:4,r:5,pose:'sit',roles:['sit'],furnitureId:'instance'},
+]}]);
+const opts={deferUnoccupied:true};
+assert.equal(win.NpcScheduling.resolveNpcStationTarget('work'),null,'normal station API keeps its native registry');
+assert.equal(win.NpcScheduling.resolveNpcStationTarget('work',opts).area,room);
+assert.equal(win.NpcScheduling.resolveNpcStationTarget('furniture_chair_'+room+'_4_5',opts).furnitureId,'instance');
+assert.equal(win.NpcScheduling.findStationsByRole('sit',{area:room,...opts}).length,1);
+const beforeLogical=loads.length;
+const worker=win.NpcScheduling.resolveLegacyNpcScheduleTarget({id:'worker',scheduleHooks:{rules:[
+  {from:'08:00',to:'18:00',mapId:room,stationId:'work'}
+]}},opts);
+assert.equal(worker.c,6);
+assert.equal(win.NpcActivities.resolveDestination({activity:'goToStation',destinationArea:room,destinationStationId:'work'},{npcId:'worker',...opts}).status,'READY');
+assert.equal(win.NpcActivities.resolveDestination({activity:'goToStation',destinationArea:room,destinationStationId:'not-authored'},{npcId:'worker',...opts}).status,'WAITING_FOR_WORLD');
+assert.equal(loads.length,beforeLogical,'metadata and unresolved logical lookups do not construct the room');
+currentArea=room;scenes.set(room,{});
+win.NpcScheduling.registerNpcStations([{id:'work',c:9,r:8}],room);
+assert.equal(win.NpcScheduling.resolveNpcStationTarget('work',opts).c,9,'actual loaded tile is authoritative');
+assert.equal(win.NpcScheduling.resolveNpcStationTarget('furniture_chair_'+room+'_4_5',opts),null,'removed/unregistered seat does not resurrect from cold metadata');
 currentArea = caveId; // The player has now entered; normal scene loading is legitimate.
 assert.equal(win.NpcScheduling.shouldDeferCavernLoad(caveId), false);
 win.NpcScheduling.resolveLegacyNpcScheduleTarget(banubu);

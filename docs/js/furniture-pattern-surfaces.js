@@ -4,6 +4,7 @@
   'use strict';
   const TILE_PX = 256; // Raster density for one pattern tile, independent of furniture dimensions.
   const MAX_ATLAS_PX = 1024; // Default longest atlas edge; ruin decorations may lower it through RuinPatternSurfaceRules.
+  const CARVING_TRACK_MAX_MS = 90000; // A ruin torn down mid-carve must not leave a loading task (and every later loader) waiting forever.
   const ATLAS_QUANTUM_PX = 64; // Atlas edges round up to this step so similarly sized surfaces share one composited GPU tile.
   const textureCache = new WeakMap(); // Identical tiles share one GPU texture while any furniture material still uses it.
   const tileCache = new Map(); // Bounded composite promises shared by identical pattern/palette definitions.
@@ -78,17 +79,18 @@
     return [...(window.PatternLibrary?.getCatalog?.() || []), ...(window.PatternLibrary?.listAvailable?.() || []), ...(window.RepoPatternLibrary?.listCached?.() || [])];
   }
 
-  function placementControls(host, baseInput, dyeInput, overpassInput = null) {
+  function placementControls(host, baseInput, dyeInput, overpassInput = null, getPrimaryId = null) {
     const controls = document.createElement('div'); // The same controls author defaults and per-instance furniture/window overrides.
     controls.innerHTML = '<label>Game base dye <select data-dye-base></select></label><label>Game pattern dye <select data-dye-ink></select></label><label>Game overpass dye <select data-dye-overpass></select></label>' +
-      '<p>Offsets use surface tile units: X right, Y down. A non-tiling layer stamps its motif once.</p>' +
-      [0,1].map(index => `<fieldset><legend>${index ? 'Overpass' : 'Primary pattern'}</legend>${index ? '<label>Overpass pattern <select data-overpass></select></label>' : ''}
+      '<div class="furniture-pattern-simple"><button type="button" data-random-frame-0>Randomize framing — primary pattern</button><output data-random-status-0 aria-live="polite"></output><label>Overpass pattern <select data-overpass></select></label><button type="button" data-random-frame-1>Randomize framing — overpass</button><output data-random-status-1 aria-live="polite"></output></div>' +
+      '<details class="furniture-pattern-advanced"><summary>Advanced pattern placement</summary><p>Offsets use surface tile units: X right, Y down. A non-tiling layer stamps its motif once.</p>' +
+      [0,1].map(index => `<fieldset><legend>${index ? 'Overpass' : 'Primary pattern'}</legend>
         <label><input data-repeat-${index} type="checkbox" checked>Repeat / tile</label>
         <label>Scale multiplier <input data-zoom-${index} type="range" min="0.1" max="20" step="0.1" value="1" aria-label="${index ? "Overpass" : "Primary"} pattern scale"></label><output data-zoom-value-${index}>1.0×</output>
         <label>Motif scale <input data-motif-${index} type="range" min="0.1" max="3" step="0.05" value="1" aria-label="${index ? "Overpass" : "Primary"} motif scale"></label><output data-motif-value-${index}>1.00×</output>
         <label>Rotation (degrees) <input data-rotation-${index} type="range" min="-180" max="180" step="1" value="0" aria-label="${index ? "Overpass" : "Primary"} pattern rotation"></label><output data-rotation-value-${index}>0°</output>
         <label>X offset <input data-x-${index} type="range" min="-10" max="10" step="0.05" value="0" aria-label="${index ? "Overpass" : "Primary"} pattern X offset"></label><output data-x-value-${index}>0.00</output>
-        <label>Y offset <input data-y-${index} type="range" min="-10" max="10" step="0.05" value="0" aria-label="${index ? "Overpass" : "Primary"} pattern Y offset"></label><output data-y-value-${index}>0.00</output></fieldset>`).join('');
+        <label>Y offset <input data-y-${index} type="range" min="-10" max="10" step="0.05" value="0" aria-label="${index ? "Overpass" : "Primary"} pattern Y offset"></label><output data-y-value-${index}>0.00</output></fieldset>`).join('') + '</details>';
     host.appendChild(controls);
     // Keep arrows in both game furniture/rug menus and standalone furniture authoring tools.
     const addArrows = window.PatternQuickControls?.addArrowButtons || (node => {
@@ -117,7 +119,43 @@
     addArrows(controls);
     const field = name => controls.querySelector(`[data-${name}]`); // Scoped fields allow multiple authoring panels without ID collisions.
     for(let index=0;index<2;index++) for(const name of ['zoom','motif','rotation','x','y']) field(`${name}-${index}`)?.addEventListener?.('input',()=>{const output=field(`${name}-value-${index}`),value=Number(field(`${name}-${index}`).value);if(output)output.textContent=name==='zoom'?`${value.toFixed(1)}×`:name==='motif'?`${value.toFixed(2)}×`:name==='rotation'?`${value}°`:value.toFixed(2);});
-    const dyes = () => window.DyeSystem?.getCatalog?.() || window.ScratchbonesAccount?.getDyeCatalog?.() || window.SCRATCHBONES_CONFIG?.game?.dyes?.catalog || [];
+    let currentRecord = {}; // Menu-local snapshot, reset whenever the selected furniture surface changes.
+    let frameDrafts = [null, null]; // Each draft belongs to its selected motif, never the library.
+    let rerollers = [null, null]; // Repeated rolls use the original frame scale for each layer.
+    const selectedId = index => index ? field('overpass').value : (getPrimaryId?.() ?? currentRecord.patternId ?? '');
+    function selectedPattern(index, id) {
+      if (index === 0) return id === (currentRecord.patternId || '') ? currentRecord.patterns?.[0] || resolvePattern(currentRecord) : resolvePattern({patternId:id});
+      if (!id) return null;
+      return id === (currentRecord.overpassPatternId || '__custom') ? currentRecord.patterns?.[1] || resolvePattern({patternId:id}) : resolvePattern({patternId:id});
+    }
+    function refreshFrameButton(index) {
+      const id = selectedId(index); // Keep controls inert until the selected motif exists.
+      const pattern = selectedPattern(index, id);
+      const button = field(`random-frame-${index}`), output = field(`random-status-${index}`);
+      if (button) {
+        button.disabled = !pattern || !window.PatternQuickControls?.createFrameReroller;
+        button.hidden = button.disabled;
+      }
+      if (output) output.textContent = frameDrafts[index]?.id === id ? 'Frame randomized — apply settings to save' : '';
+    }
+    for (let index = 0; index < 2; index++) {
+      const button = field(`random-frame-${index}`);
+      if (!button) continue;
+      button.onclick = () => {
+        const id = selectedId(index);
+        const pattern = selectedPattern(index, id);
+        if (!pattern || !window.PatternQuickControls?.createFrameReroller) return;
+        if (frameDrafts[index]?.id !== id) {
+          rerollers[index] = window.PatternQuickControls.createFrameReroller();
+          frameDrafts[index] = null;
+        }
+        const draft = rerollers[index](frameDrafts[index]?.pattern || pattern);
+        frameDrafts[index] = { id, pattern:draft };
+        refreshFrameButton(index);
+      };
+    }
+    field('overpass')?.addEventListener?.('change', () => { frameDrafts[1] = null; rerollers[1] = null; refreshFrameButton(1); });
+    const dyes = () => (window.DyeSystem?.getCatalog?.() || window.ScratchbonesAccount?.getDyeCatalog?.() || window.SCRATCHBONES_CONFIG?.game?.dyes?.catalog || []).filter(dye => (dye.group || 'cloth') === 'cloth');
     const populate = (select, entries, first, selected) => {
       select.replaceChildren(); select.add(new Option(first,''));
       const seen = new Set();
@@ -131,6 +169,9 @@
     return {
       addArrows, // The surrounding furniture/rug modal also has a separate tile-size slider.
       refresh(record = {}) {
+        currentRecord = record;
+        frameDrafts = [null, null];
+        rerollers = [null, null];
         for (const [name,input] of [['base',baseInput],['ink',dyeInput], ...(overpassInput ? [['overpass',overpassInput]] : [])]) populate(field(`dye-${name}`),dyes(),'Custom color',dyes().find(entry=>entry.hex?.toLowerCase()===input.value.toLowerCase())?.id);
         if (!overpassInput) field('dye-overpass').disabled = true;
         const entries=patternCatalog();
@@ -141,15 +182,25 @@
           field(`repeat-${index}`).checked=transform.tiling ?? pattern?.tiling !== false;
           for(const [name,key,fallback] of [['zoom','scale',1],['motif','motifScale',1],['rotation','rotationDeg',0],['x','offsetX',0],['y','offsetY',0]]) { const value=finite(transform[key],fallback),input=field(`${name}-${index}`); if(name==='rotation'){input.min=Math.min(-180,value);input.max=Math.max(180,value);} else if(name==='x'||name==='y'){input.min=Math.min(-10,value);input.max=Math.max(10,value);} input.value=value; const output=field(`${name}-value-${index}`); if(output)output.textContent=name==='zoom'?`${value.toFixed(1)}×`:name==='motif'?`${value.toFixed(2)}×`:name==='rotation'?`${value}°`:value.toFixed(2); }
         }
+        refreshFrameButton(0); refreshFrameButton(1);
+      },
+      primaryChanged() {
+        frameDrafts[0] = null; rerollers[0] = null; refreshFrameButton(0);
       },
       read(record) {
+        const primaryId = getPrimaryId?.() ?? record.patternId ?? '';
+        const changedPrimary = primaryId !== (record.patternId || '');
         const patterns=[...(record.patterns?.length ? record.patterns : [resolvePattern(record)])].slice(0,2), id=field('overpass').value;
+        if (changedPrimary) patterns[0] = resolvePattern({patternId:primaryId});
         if(!id)patterns.length=1;
         else if(id!==(record.overpassPatternId || '__custom') || !patterns[1])patterns[1]=resolvePattern({patternId:id});
+        if (frameDrafts[0]?.id === primaryId) patterns[0] = frameDrafts[0].pattern;
+        if (id && frameDrafts[1]?.id === id) patterns[1] = frameDrafts[1].pattern;
+        const primary = changedPrimary || frameDrafts[0]?.id === primaryId ? patterns[0] || null : record.pattern;
         const layerTransforms=[0,1].map(index=>({tiling:field(`repeat-${index}`).checked,
           scale:Math.max(.1,Math.min(20,finite(field(`zoom-${index}`).value,1))),motifScale:Math.max(.1,Math.min(3,finite(field(`motif-${index}`).value,1))),rotationDeg:finite(field(`rotation-${index}`).value,0),
           offsetX:finite(field(`x-${index}`).value,0),offsetY:finite(field(`y-${index}`).value,0)}));
-        return {...record,patterns,overpassPatternId:id || null,layerTransforms}; // Snapshot + transforms serialize with the existing part/instance record.
+        return {...record,patternId:primaryId || null,pattern:primary,patterns,overpassPatternId:id || null,layerTransforms}; // Snapshot + transforms serialize with the existing part/instance record.
       }
     };
   }
@@ -205,6 +256,7 @@
     if (record.selector === 'top') return ny > .7;
     if (record.selector === 'bottom') return ny < -.7;
     if (record.selector === 'sides') return Math.abs(ny) < .7;
+    if (record.selector === 'pillar-wrap') return true; // The ruin pillar's original side UVs plus planar end faces in a single overlay/draw call.
     if (record.selector === 'front') return nz > .7;
     if (record.selector === 'back') return nz < -.7;
     return true;
@@ -234,14 +286,17 @@
       b.fromBufferAttribute(position, indices ? indices.getX(first + 1) : first + 1);
       c.fromBufferAttribute(position, indices ? indices.getX(first + 2) : first + 2);
       edge.subVectors(b, a); normal.subVectors(c, a).cross(edge).negate().normalize();
-      if (!matches(record, normal.x, normal.y, normal.z)) continue;
+      // Ruin ceiling region keys were measured in world space; a rotated XY roof has a local +Z normal.
+      // The explicit whitelist is authoritative for that underside, while authored furniture selectors remain local.
+      if (!(allowRegions&&record.selector==='bottom')&&!matches(record, normal.x, normal.y, normal.z)) continue;
       if (allowRegions && !allowRegions.has(regionKey(normal.x, normal.y, normal.z, normal.dot(a)))) continue;
       if (record.localCentroid && record.dimensions) {
         const center = record.localCentroid.map((value, axis) => value * finite(part.transform?.[['sx','sy','sz'][axis]], record.dimensions[axis]) / Math.max(.001, record.dimensions[axis])); // Keep the authored face plane attached during piece resizing.
         if (Math.abs(normal.dot(a) - normal.x * center[0] - normal.y * center[1] - normal.z * center[2]) > .02) continue;
       }
       const direction = record.normal || [normal.x,normal.y,normal.z]; // Selected planar faces share one projection even when individual triangles are slightly tilted.
-      const axis = record.selector === 'sides' ? 'z' : Math.abs(direction[1]) >= Math.max(Math.abs(direction[0]), Math.abs(direction[2])) ? 'y' : Math.abs(direction[0]) >= Math.abs(direction[2]) ? 'x' : 'z'; // Stable box projection uses actual local dimensions, not normalized bounds.
+      const perimeterUnwrap = record.selector === 'sides' || (record.selector === 'pillar-wrap' && Math.abs(normal.y) < .7); // Broken pillars retain precisely the intact pillar's four-face side UVs; only end faces use planar UVs.
+      const axis = perimeterUnwrap ? 'z' : Math.abs(direction[1]) >= Math.max(Math.abs(direction[0]), Math.abs(direction[2])) ? 'y' : Math.abs(direction[0]) >= Math.abs(direction[2]) ? 'x' : 'z'; // Stable box projection uses actual local dimensions, not normalized bounds.
       const angles = [a,b,c].map(point => (Math.atan2(point.z / (bounds.z || 1), point.x / (bounds.x || 1)) + Math.PI*2) % (Math.PI*2)); // Shared edge vertices keep identical coordinates; only the back closing seam is unwrapped.
       if (Math.max(...angles)-Math.min(...angles)>Math.PI) for(let i=0;i<3;i++) if(angles[i]<Math.PI) angles[i]+=Math.PI*2;
       let vertex = 0; // Associates triangle vertices with their seam-corrected angle.
@@ -260,10 +315,10 @@
           u=angles[vertex]*equatorialRadius;
           v=(latitude+Math.PI/2)*verticalRadius;
           uAxis=3;vAxis=4; // Longitude scales with equatorial X/Z; latitude scales with vertical Y.
-        } else if (record.selector === 'sides' && curved) {
+        } else if (perimeterUnwrap && curved) {
           u = angles[vertex] * Math.sqrt((bounds.x*bounds.x+bounds.z*bounds.z)/2);
           uAxis=3;
-        } else if (record.selector === 'sides') {
+        } else if (perimeterUnwrap) {
           ux=normal.z > .7 ? point.x : normal.x > .7 ? bounds.x : normal.z < -.7 ? 2*bounds.x-point.x : 3*bounds.x;
           uz=normal.z > .7 ? 0 : normal.x > .7 ? bounds.z-point.z : normal.z < -.7 ? 2*bounds.z : 3*bounds.z+point.z;
           u=ux+uz;
@@ -307,6 +362,8 @@
     geometry.dispose();return result;
   }
 
+  const backingMaskUniforms=new WeakMap(); // Overlay material -> its backing uniforms, read per draw by the node port.
+  const bannerWindUniforms=new WeakMap(); // Banner material -> its wind uniforms, read per draw by the node port.
   function installBlackTextureMask(overlay, source, materialIndex) {
     const THREE=window.THREE, uniforms={map:{value:null},enabled:{value:0},transform:{value:new THREE.Matrix3()},size:{value:new THREE.Vector2(1,1)}}; // Shared with this overlay's shader; original texture transforms stay authoritative.
     const compile=overlay.material.onBeforeCompile,key=overlay.material.customProgramCacheKey?.bind(overlay.material); // Preserve banner wind and the canonical PNG material pipeline.
@@ -325,6 +382,20 @@
         }`); // Nearest source texel at base mip: pure black fully masks every pattern mode; transparent black never masks.
     };
     overlay.material.customProgramCacheKey=()=>`${key?.() || ''}:black-backing-mask-v1`;
+    // WebGPURenderer: the same backing discard after the alpha test (js/node-material-ports.js). Read per draw.
+    backingMaskUniforms.set(overlay.material,uniforms);
+    const ports=window.HobunjiNodePorts;
+    ports?.extend(overlay.material,'setupDiffuseColor','black-backing-mask-v1',function blackBackingNode(builder,base){
+      const result=base(),{If,Discard,attribute,vec3,max,floor,varying}=THREE.TSL,U=({material})=>ports.lookup(backingMaskUniforms,material);
+      const backingMap=ports.textureFromDrawn(frame=>U(frame)?.map.value),enabled=ports.fromDrawn(0,frame=>U(frame)?.enabled.value);
+      const transform=ports.fromDrawn(new THREE.Matrix3(),frame=>U(frame)?.transform.value),size=ports.fromDrawn(new THREE.Vector2(1,1),frame=>U(frame)?.size.value);
+      If(enabled.greaterThan(0.5),()=>{
+        const backingUv=transform.mul(vec3(varying(attribute('patternBaseSurfaceUv','vec2'),'patternBackingUv'),1)).xy;
+        const backing=backingMap.sample(floor(backingUv.mul(size)).add(0.5).div(size)).level(0);
+        If(backing.a.greaterThan(0).and(max(backing.r,max(backing.g,backing.b)).lessThan(0.000001)),()=>{Discard();});
+      });
+      return result;
+    });
     const before=overlay.onBeforeRender; // Update late-loaded/replaced base maps without rebuilding geometry or sampling CPU pixels per frame.
     overlay.onBeforeRender=function(renderer,scene,camera,geometry,overlayMaterial,group){
       before?.call(this,renderer,scene,camera,geometry,overlayMaterial,group);
@@ -364,7 +435,7 @@
     if (!THREE?.MeshBasicMaterial || !THREE?.Mesh) return null;
     const material = new THREE.MeshBasicMaterial({
       map:texture, color:record.glowColor, transparent:true, opacity:0,
-      depthWrite:false, depthTest:true, side:THREE.DoubleSide,
+      depthWrite:false, depthTest:true, side:sourceMesh.userData?.ruinCeilingPattern?THREE.FrontSide:THREE.DoubleSide,
       blending:THREE.AdditiveBlending, polygonOffset:true,
       polygonOffsetFactor:-2, polygonOffsetUnits:-2,
     }); // Uses the already-carved engraving alpha; the opaque stone never enters this pass.
@@ -375,6 +446,7 @@
         #endif
       `); // The carved core is nearly black. Sample its coverage without multiplying the emitted color by its dark ink.
     };
+    window.HobunjiNodePorts?.mapAlphaOnly(material); // WebGPURenderer twin of the patch above.
     const glow = new THREE.Mesh(overlay.geometry, material);
     glow.name = 'engraving-glyph-glow';
     glow.raycast = () => {};
@@ -428,6 +500,7 @@
         #endif
       `);
     }; // Glowing white glyph ink, tinted only by instanceColor; the stone beneath remains unmodified.
+    window.HobunjiNodePorts?.mapAlphaOnly(material); // WebGPURenderer twin of the patch above.
     const batch = new THREE.InstancedMesh(geometry,material,count);
     batch.count=0;
     batch.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(count*3),3); // Initialized before setColorAt when count is zero (Three r128).
@@ -468,6 +541,7 @@
         #endif
       `); // The PNG's dark ink cannot multiply away its emitted glyph color.
     };
+    window.HobunjiNodePorts?.mapAlphaOnly(material); // WebGPURenderer twin of the patch above.
     const glyph = new THREE.Mesh(new THREE.PlaneGeometry(width,height),material);
     glyph.name = 'ruin-stone-interaction-glyph';
     glyph.raycast = () => {};
@@ -529,8 +603,9 @@
       const complete = surfaceGeometry(mesh, record, part);
       if (!complete) continue;
       for(const {geometry,index:materialIndex} of splitSurfaceMaterials(complete)) {
-      const material = png?.makeMaterial?.(THREE, null, 'furniture-pattern', { side: THREE.DoubleSide, transparent: record.mode === 'engraving' || record.opacity < 1, depthWrite: record.mode !== 'engraving' && record.opacity >= 1, opacity: record.mode === 'engraving' ? 1 : record.opacity, alphaTest: record.mode === 'engraving' ? .001 : png?.alphaTest?.() })
-        || new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, transparent: record.mode === 'engraving' || record.opacity < 1, depthWrite: record.mode !== 'engraving' && record.opacity >= 1, opacity: record.mode === 'engraving' ? 1 : record.opacity, alphaTest: record.mode === 'engraving' ? .001 : png?.alphaTest?.() });
+      const side=mesh.userData?.ruinCeilingPattern?THREE.FrontSide:THREE.DoubleSide; // Preserve the roof's overhead-camera backface culling.
+      const material = png?.makeMaterial?.(THREE, null, 'furniture-pattern', { side, transparent: record.mode === 'engraving' || record.opacity < 1, depthWrite: record.mode !== 'engraving' && record.opacity >= 1, opacity: record.mode === 'engraving' ? 1 : record.opacity, alphaTest: record.mode === 'engraving' ? .001 : png?.alphaTest?.() })
+        || new THREE.MeshBasicMaterial({ side, transparent: record.mode === 'engraving' || record.opacity < 1, depthWrite: record.mode !== 'engraving' && record.opacity >= 1, opacity: record.mode === 'engraving' ? 1 : record.opacity, alphaTest: record.mode === 'engraving' ? .001 : png?.alphaTest?.() });
       const overlay = new THREE.Mesh(geometry, material); // Surface child inherits furniture transforms and existing disposal lifecycle.
       overlay.name = `pattern:${record.slot}`;
       overlay.visible = false; // Keep the furniture's authored base visible until its composed tile is ready.
@@ -544,7 +619,10 @@
       mesh.add(overlay);
       let ownedTexture = null; // Material disposal releases exactly one reference to a shared GPU tile.
       let disposed = false; // Prevents asynchronous tile completion from reviving disposed preview/world objects.
+      let settle = null; // Resolves once this surface stops loading (ready, failed, skipped or disposed); a rescale never reopens it.
+      overlay.userData.patternSettled = new Promise(resolve => { settle = resolve; }); // Area loaders hold on this (decorateRuin tracks it).
       material.addEventListener?.('dispose', () => {
+        settle();
         if (disposed) return;
         disposed = true;
         const glow=overlay.userData.engravingGlowMesh;
@@ -560,16 +638,16 @@
           const previousTexture = ownedTexture; // Both decal passes borrow this retained texture.
           ownedTexture = retainTexture(canvas);
           material.map = ownedTexture.texture; material.needsUpdate = true;
-          overlay.visible = true; overlay.userData.furniturePattern.status = 'ready';
+          overlay.visible = true; overlay.userData.furniturePattern.status = 'ready'; settle();
           const glow = overlay.userData.engravingGlowMesh; // A resized atlas must update both passes before the old texture is released.
           if (glow) glow.material.map = ownedTexture.texture;
           else installEngravingGlow(overlay, ownedTexture.texture, mesh, record); // A separate additive pass makes only the cut-out glyph pixels emit light.
           releaseTexture(previousTexture);
           if (record.mode === 'glass') syncGlass(mesh);
-        }).catch(error => { if (!disposed && request === generation) { overlay.visible = false; overlay.userData.furniturePattern.status = error.message; } });
+        }).catch(error => { if (!disposed && request === generation) { overlay.visible = false; overlay.userData.furniturePattern.status = error.message; settle(); } });
       };
       overlay.onBeforeRender(); // Build the first atlas while invisible; later render hooks react only to resizing.
-      if (overlay.userData.furniturePattern.status === 'skipped') { mesh.remove(overlay); material.dispose(); geometry.dispose(); } // Slivers too small to show a motif cost a draw call and an atlas for nothing.
+      if (overlay.userData.furniturePattern.status === 'skipped') { settle(); mesh.remove(overlay); material.dispose(); geometry.dispose(); } // Slivers too small to show a motif cost a draw call and an atlas for nothing.
       }
     }
     return mesh;
@@ -627,6 +705,17 @@
       shader.vertexShader = `uniform float bannerTime; uniform float bannerStrength;\n${shader.vertexShader}`.replace('#include <begin_vertex>', `#include <begin_vertex>\nfloat hanging = clamp(0.5 - position.y / ${height.toFixed(6)}, 0.0, 1.0);\ntransformed.z += sin(bannerTime * 2.0 + position.x * 4.0 + hanging * 3.0) * bannerStrength * hanging;`);
     };
     mesh.material.customProgramCacheKey = () => `furniture-banner:${height}`;
+    // WebGPURenderer: the same hanging sway in positionNode (js/node-material-ports.js).
+    bannerWindUniforms.set(mesh.material, uniforms);
+    delete mesh.material.setupDiffuseColor; delete mesh.material.setupPosition; // Like the GLSL hook above, replace (not chain) earlier patches.
+    const ports = window.HobunjiNodePorts;
+    ports?.extend(mesh.material, 'setupPosition', `furniture-banner:${height}`, function bannerWindNode(builder, base) {
+      const { positionGeometry, clamp, sin, vec3 } = window.THREE.TSL, U = ({ material }) => ports.lookup(bannerWindUniforms, material);
+      const time = ports.fromDrawn(0, frame => U(frame)?.time.value), strength = ports.fromDrawn(0, frame => U(frame)?.strength.value);
+      const hanging = clamp(positionGeometry.y.div(height).negate().add(0.5), 0, 1);
+      this.positionNode = positionGeometry.add(vec3(0, 0, sin(time.mul(2).add(positionGeometry.x.mul(4)).add(hanging.mul(3))).mul(strength).mul(hanging)));
+      return base();
+    });
     mesh.onBeforeRender = () => { uniforms.time.value = performance.now() / 1000; }; // Render-order owner: no extra RAF or scene traversal.
     mesh.frustumCulled = false; // Shader displacement can extend beyond the undeformed plane's bounds.
   }
@@ -673,17 +762,18 @@
     const types = new Map(), overlays = []; // Per repeated piece type, for the Dev Companion's live surface list.
     root.userData.ruinPatternSeed = seed; // Rule edits re-run decoration with the same deterministic choices.
     root.updateMatrixWorld?.(true); // Rules measure faces in world space (a sideways pillar's faces are short, not tall).
-    root.traverse(node => { if (node.isMesh && !node.userData?.furniturePattern && !node.userData?.ruinStoneSignalGlyph && node.name !== 'engraving-glyph-glow') meshes.push(node); });
+    root.traverse(node => { if (node.isMesh && !node.userData?.furniturePattern && !node.userData?.ruinNoPattern && !node.userData?.ruinStoneSignalGlyph && node.name !== 'engraving-glyph-glow') meshes.push(node); }); // Wall-coffin lids and darkness never receive pattern atlases.
     for (let index = 0; index < meshes.length; index++) {
       const mesh = meshes[index];
       let node = mesh, role = ''; // Walk ancestors only once at generation to find renderer-owned structural semantics.
       while (node && node !== root) { role += ` ${node.name || ''} ${node.userData?.interiorRuinRole || ''} ${node.userData?.ruinFurnitureKey || ''}`; if (node.userData?.ruinInteriorWall) role += ' wall'; node = node.parent; }
-      const structural = /wall|pillar|pedestal|platform/i.test(role) && !/seal|glyph|decal|fire|ceiling/i.test(mesh.name || '');
+      const ceiling=mesh.userData?.ruinCeilingPattern===true; // The explicit structural flag works even when decorating a single mesh root.
+      const structural = ceiling || /wall|pillar|pedestal|platform/i.test(role) && !/seal|glyph|decal|fire|ceiling/i.test(mesh.name || '');
       const namedWall = !!special?.specialBoss && /wall/i.test(role) && !/seal|glyph|decal|fire|ceiling/i.test(mesh.name || ''); // Only the named tomb's walls glow with the guardian's own glyph. // Built-in eligibility when no rules module is loaded.
       const traditionWall = !namedWall && !!special?.tradition && !!special.patternId && /wall/i.test(role) && !/seal|glyph|decal|fire|ceiling/i.test(mesh.name || ''); // Ordinary ruins: the tradition's own glyph and lich colour on their walls, never a random catalog glyph.
       const thematicSurface = /wall|pillar|column|pedestal|plinth|platform|dais|balcony|furniture|obelisk|statue|door|plate|puzzle|table|chair|shelf|cabinet|chest|altar|brazier/i.test(role)
         && !/seal|glyph|decal|fire|ceiling|flame|light|rope|ladder/i.test(mesh.name || ''); // Use the ruin's tradition on actual decorative/puzzle stone, not functional signal decals.
-      const ownGlyph = (namedWall || traditionWall || thematicSurface) && !!special?.patternId; // The same Harlyao motif now covers eligible walls, pillars, furniture and puzzle masonry.
+      const ownGlyph = (ceiling || namedWall || traditionWall || thematicSurface) && !!special?.patternId; // The same Harlyao motif now covers eligible walls, pillars, furniture and puzzle masonry.
       if ((!rules && !structural) || !catalog.length) continue;
       for (const child of [...mesh.children]) if (child.userData?.furniturePattern?.mode === 'engraving') { mesh.remove(child); child.geometry?.dispose(); child.material?.map?.dispose(); child.material?.dispose(); } // Re-decoration (rule edits) starts clean, including types now switched off.
       const rule = rules?.resolve?.(mesh, root, structural) || null; // { key, label, context, enabled, scale, partScale, defaultScale, maxAtlasPx, minSurfaceTiles, tilePx }; every ruin mesh gets a type so the Dev Companion can list it.
@@ -693,12 +783,13 @@
       const authoredSlots = mesh.userData?.authoredPart?.patternSurfaces?.filter(record => record.mode === 'engraving'); // Explicit author slots replace the generic structural defaults.
       let templates;
       if (authoredSlots?.length) templates = authoredSlots;
-      else if (rule?.sideRegions || rule?.topRegions) { // Rules pick exact face regions: broad sides by default, tops/narrow faces only when enabled.
+      else if (rule?.sideRegions || rule?.topRegions || rule?.bottomRegions) { // Rules pick exact face regions: broad sides by default, tops/narrow faces only when enabled.
         templates = [];
         if (rule.sideRegions?.length) templates.push({slot:'sides',selector:'sides',mode:'engraving',random:true,allowRegions:rule.sideRegions});
         if (rule.topRegions?.length) templates.push({slot:'top',selector:'top',mode:'engraving',random:true,allowRegions:rule.topRegions});
+        if (rule.bottomRegions?.length) templates.push({slot:'bottom',selector:'bottom',mode:'engraving',random:true,allowRegions:rule.bottomRegions});
       } else {
-        const slots = /pedestal|platform/i.test(role) ? ['sides', 'top'] : ['sides']; // Bases and tops roll separately, alongside walls and pillars.
+        const slots = ceiling ? ['bottom'] : /pedestal|platform/i.test(role) ? ['sides', 'top'] : ['sides']; // Bases and tops roll separately, alongside walls and pillars.
         templates = slots.map(slot => ({slot,selector:slot,mode:'engraving',random:true})); // No mutation of shared part recipes.
       }
       if (!templates.length) continue;
@@ -730,6 +821,8 @@
     const awardRoot=ruinAwardTargets.get(root); // Some shaft/wing glyph groups are separate visuals but grant to their owning playable ruin.
     if(awardRoot?.userData && awardRoot!==root)
       awardRoot.userData.ruinPatternIds=[...new Set([...(awardRoot.userData.ruinPatternIds||[]),...ids])];
+    const carving = overlays.filter(item => item.userData?.furniturePattern?.status === 'loading').map(item => item.userData.patternSettled).filter(Boolean);
+    if (carving.length) window.HobunjiLiveLoadingStatus?.track?.(Promise.race([Promise.all(carving), new Promise(resolve => setTimeout(resolve, CARVING_TRACK_MAX_MS))]), 'ruin engravings'); // The arrival loader stays up until the walls are carved (js/loading-screen-runtime.js settle gate).
     root.userData.ruinPatternGlow = {engraved:overlays.length, glowing:overlays.filter(item => !!item.userData?.engravingGlowMesh).length,
       pending:overlays.filter(item => item.userData?.furniturePattern?.status === 'loading').length}; // Inspect readiness via mobile diagnostics.
     return [...ids];
@@ -768,7 +861,7 @@
     panel.setAttribute('data-ctrl-panel', ''); // Lets controller navigation reach the surface dropdown and buttons.
     panel.style.cssText = 'position:fixed;inset:5% 3%;z-index:9400;background:#172126;color:white;padding:18px;overflow:auto;border:2px solid #b7a185;border-radius:12px;box-shadow:0 12px 40px #000b;display:flex;flex-direction:column;gap:12px;max-height:90dvh';
     panel.innerHTML = '<h2 style="margin:0">Furniture pattern</h2><p style="margin:0;color:#c6d0d2">Choose a surface, motif and dyes. Sliders are directly focusable with a controller.</p><section style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px"><label>Surface <select data-part data-ctrl-default></select></label><label>Pattern <select data-pattern></select></label><label>Pattern tile size <input data-scale-range type="range" min="0.05" max="20" step="0.05" aria-label="Pattern tile size"></label><output data-scale-value aria-live="polite"></output><label>Base dye <input data-base type="color"></label><label>Pattern dye <input data-dye type="color"></label><label>Overpass dye <input data-overpass-ink type="color"></label><label><input data-solid type="checkbox">Solid color (no motif)</label></section><h3 style="margin:4px 0 0">Pattern placement</h3><p style="margin:0;color:#c6d0d2">Adjust each layer independently. Repeat controls whether the motif tiles or appears once.</p><button data-edit>Choose / draw pattern</button><button data-apply>Apply settings</button><button data-close data-ctrl-cancel>Close</button><details><summary>Pattern diagnostics</summary><pre data-debug style="white-space:pre-wrap;max-height:180px;overflow:auto"></pre></details>';
-    const placement = placementControls(panel,panel.querySelector('[data-base]'),panel.querySelector('[data-dye]'),panel.querySelector('[data-overpass-ink]'));
+    const placement = placementControls(panel,panel.querySelector('[data-base]'),panel.querySelector('[data-dye]'),panel.querySelector('[data-overpass-ink]'), () => panel.querySelector('[data-pattern]').value);
     placement.addArrows(panel); // Wrap tile-size too, while respecting already-stepped pattern sliders.
     const find = name => panel.querySelector(`[data-${name}]`); // Dialog-scoped lookup avoids collisions with the furniture editor.
     candidates.forEach(({part}, index) => { const option = document.createElement('option'); option.value = index; option.textContent = part.name || part.id; find('part').appendChild(option); });
@@ -778,13 +871,12 @@
       return normalize(object.patternOverrides?.[part.id]?.[0] || part.patternSurfaces?.[0] || {slot:'stained-glass',mode:'glass',selector:'all',normal:[0,0,1],patternId:'diamond-ring',solid:true});
     };
     const refresh = () => { const record = current(); find('scale-range').value = record.scale; find('scale-value').textContent = `Tile size: ${record.scale.toFixed(2)}×`; find('base').value = record.palette[0]; find('dye').value = record.palette[1]; find('overpass-ink').value = record.palette[2] || record.palette[1]; find('solid').checked=!!record.solid;
-      const catalog=[...(window.PatternLibrary?.getCatalog?.()||[]),...(window.RepoPatternLibrary?.listCached?.()||[])]; // Every authored/saved motif is selectable without redrawing it.
+      const catalog=patternCatalog(); // Every authored/saved motif is selectable without redrawing it.
       find('pattern').replaceChildren();const ids=new Set();for(const entry of [{id:record.patternId,name:record.patternId},...catalog])if(entry.id&&!ids.has(entry.id)){ids.add(entry.id);find('pattern').add(new Option(entry.name||entry.label||entry.id,entry.id));}
       find('pattern').value=record.patternId||'';placement.refresh(record);find('debug').textContent = JSON.stringify(debug(object.mesh), null, 2); };
     const settings = () => {
-      const record=placement.read(current()),patternId=find('pattern').value;
-      if(patternId!==record.patternId){record.pattern=null;record.patterns[0]=resolvePattern({patternId});}
-      return normalize({...record,patternId,solid:find('solid').checked,scale:find('scale-range').value,palette:[find('base').value,find('dye').value,find('overpass-ink').value]});
+      const record=placement.read(current());
+      return normalize({...record,solid:find('solid').checked,scale:find('scale-range').value,palette:[find('base').value,find('dye').value,find('overpass-ink').value]});
     };
     const save = record => {
       const overrides = {...object.patternOverrides, [selected().part.id]: [record]}; // Per-instance only; does not edit shared furniture definitions.
@@ -792,7 +884,7 @@
       applyOverrides(object.mesh, overrides); persist?.(overrides); refresh();
     };
     panel.querySelector('[data-overpass]').onchange = () => { if(panel.querySelector('[data-overpass]').value)find('solid').checked=false; }; // Adding an overpass enables patterned glass.
-    find('pattern').onchange = () => { find('solid').checked=false; }; // Choosing a motif switches plain glass back to patterned glass.
+    find('pattern').onchange = () => { find('solid').checked=false; placement.primaryChanged(); }; // Choosing a motif switches plain glass back to patterned glass.
     find('part').onchange = refresh; find('scale-range').addEventListener('input', () => { find('scale-value').textContent = `Tile size: ${Number(find('scale-range').value).toFixed(2)}×`; }); find('close').onclick = () => panel.remove();
     find('apply').onclick = () => save(settings());
     find('edit').onclick = async () => {

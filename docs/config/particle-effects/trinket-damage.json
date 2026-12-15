@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "id": "trinket-damage",
+  "name": "trinket damage",
+  "seed": 71,
+  "layers": [
+    {
+      "name": "veil-shard",
+      "type": "magic",
+      "magicId": "veil-shard",
+      "burst": 9,
+      "life": 0.4,
+      "size": 0.19,
+      "speed": 0.85,
+      "gravity": 0,
+      "distribution": "sphere",
+      "radius": 0.22,
+      "offset": [
+        0,
+        0.38,
+        0
+      ],
+      "colorA": "#f78388",
+      "colorB": "#f78388",
+      "blend": "normal",
+      "glow": 0.2,
+      "motion": "authored",
+      "opacityCurve": [
+        0.2,
+        1,
+        1,
+        0.6,
+        0
+      ]
+    }
+  ]
+}

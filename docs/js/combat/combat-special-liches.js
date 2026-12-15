@@ -138,21 +138,22 @@
     return roster;
   }
   function decoratePortraitProfile(profile,roster) {
-    if (!profile || !roster?.specialLichId) return profile;
-    const type=Object.keys(DATA).find(key=>DATA[key].id===roster.specialLichId);
+    if (!profile || (!roster?.specialLichId && roster?.ruinSkeletonTheme!=='kanthic')) return profile;
+    const type=roster.specialLichId ? Object.keys(DATA).find(key=>DATA[key].id===roster.specialLichId) : 'kanthic';
     if (!type)return profile;
-    profile.bodyColors={...(profile.bodyColors || {}),C:{hex:roster.appearance?.bodyColors?.C?.hex || bodyColor3For(type)}}; // Override the ordinary skeleton's fixed bone-C guard only for named guardians.
-    if (type==='kanthic') {
+    const eyeSlot=roster.specialLichId?'C':'KANTHIC_EYE'; // Minion eyes use the tradition color without recoloring their ordinary bone or clothing channels.
+    profile.bodyColors={...(profile.bodyColors || {}),[eyeSlot]:{hex:roster.specialLichId?(roster.appearance?.bodyColors?.C?.hex||bodyColor3For(type)):bodyColor3For(type)}}; // Override the ordinary skeleton's fixed bone-C guard only for named guardians.
+    if (type==='kanthic' && roster.specialLichId) {
       const empty={id:'none',layers:[],tintSlot:null}; // Imlao has no hood, hat, face covering, or facial ornament, including randomly forced headwear.
       profile.hood=empty;profile.mask=empty;profile.upperFace=empty;
       if(!/tangedcirclet/.test(profile.hat?.id || ''))profile.hat=empty; // Only the tanged circlet every guardian wears (over its hidden flame headband) is allowed.
       profile.facialHair=empty;profile.eyes=empty;
-      return profile;
+      return profile; // Imlao is deliberately headless; do not invent eyes on the absent skull.
     }
-    const url='cosmetics/appearance/harlyao_skeleton/hskel_eyeglow_'+(type==='tothal'?'f':'m')+'.png'; // Uses the user-uploaded skeleton appearance PNG for each named guardian.
-    const pixelDye={sourceHex:'#7F00FF',paletteColorKey:'C',defaultHex:bodyColor3For(type),glow:{blur:3,radius:.65,intensity:3.5}}; // Same exact purple-marker family, two-layer dye and emissive eye lighting as the Hachutu binding mask.
+    const url='cosmetics/appearance/harlyao_skeleton/hskel_eyeglow_'+((roster.appearance?.gender==='female'||type==='tothal')?'f':'m')+'.png'; // Uses the user-uploaded skeleton appearance PNG for each named guardian.
+    const pixelDye={sourceHex:'#7F00FF',paletteColorKey:eyeSlot,defaultHex:bodyColor3For(type),glow:{blur:3,radius:.65,intensity:3.5}}; // Same exact purple-marker family, two-layer dye and emissive eye lighting as the Hachutu binding mask.
     const base={url,ax:0,ay:0,sx:1,sy:1,pos:'front',xformPreset:'B',pixelDye};
-    profile.eyes={id:'special_hskel_eyeglow_'+type,slot:'eyes',tintSlot:null,layers:[base,{...base,pixelDyeOnly:true,paletteColorKey:'C'}]};
+    profile.eyes={id:'special_hskel_eyeglow_'+type,slot:'eyes',tintSlot:null,layers:[base,{...base,pixelDyeOnly:true,paletteColorKey:eyeSlot}]};
     return profile;
   }
 
@@ -326,7 +327,10 @@
     if(move) {
       move.elapsed=Math.min(move.duration,move.elapsed+Math.max(0,dt));
       const travel=(deps?.TILE||TILE_FALLBACK)*5.2*dt;
-      const x=actor.x+move.dx*travel,y=actor.y+move.dy*travel;
+      const tangent=window.FlyingCombatOrbit?.tangent?.(actor,move.foe,{
+        direction:move.orbitSign,radius:move.orbitRadius}); // Recompute the tangent about the live foe: no perch means a curved evasion, not a straight sidestep.
+      const dx=tangent?.x??move.dx,dy=tangent?.y??move.dy;
+      const x=actor.x+dx*travel,y=actor.y+dy*travel;
       const swept=deps?.sweptMove?.(actor.x,actor.y,x,y,(px,py)=>deps.canOccupyAt(px,py,(deps.TILE||TILE_FALLBACK)*.32));
       if(swept){actor.x=swept.x;actor.y=swept.y;}
       actor.dodgeT=Math.max(0,move.duration-move.elapsed);
@@ -353,7 +357,8 @@
     const probe=deps?.sweptMove?.(actor.x,actor.y,actor.x+dx*tile*1.45,actor.y+dy*tile*1.45,(px,py)=>deps.canOccupyAt(px,py,tile*.32));
     if(!probe || Math.hypot(probe.x-actor.x,probe.y-actor.y)<tile*.2)return null; // No dodge through blocked ruin walls.
     actor._specialDodgeCount=(actor._specialDodgeCount||0)+1;
-    actor._specialDodge={dx,dy,duration:AZGARLU_DODGE_SECONDS,elapsed:0};
+    actor._specialDodge={dx,dy,duration:AZGARLU_DODGE_SECONDS,elapsed:0,
+      foe:threat.attacker,orbitSign:sign,orbitRadius:distance}; // Retain the opponent and radius for the full aerial evasive arc.
     actor._specialDodgeCooldownS=AZGARLU_DODGE_COOLDOWN;
     actor.dodging=true;actor.dodgeT=AZGARLU_DODGE_SECONDS;
     actor.invulnUntil=performance.now()+AZGARLU_DODGE_SECONDS*1000;
@@ -387,7 +392,9 @@
     if(dist>=tile*4.7||actor._specialMeleeCooldown>0||!window.Combat?.beginStagedAction)return {aimAngle:angle,moving,handled:true};
     const combo=window.Combat?.comboData,steps=combo?.swingCombo||[];
     const index=(actor._specialComboStep||0)%Math.max(1,steps.length||3);
-    const step=steps[index]||{windupS:.345,strikeS:.07,holdS:.43,returnS:.18,rangeMul:1,lungeMul:2,halfConeDeg:30,anim:'sweep'};
+    const authoredStep=steps[index]||{windupS:.345,strikeS:.07,holdS:.43,returnS:.18,rangeMul:1,lungeMul:2,halfConeDeg:30,anim:'sweep'};
+    const burstScale=deps?.combatBurstSpeedScale??window.Combat?.deps?.combatBurstSpeedScale??1; // Keep Azgarlu's three-dimensional flight and hammer strike synchronized.
+    const step={...authoredStep,windupS:(Number(authoredStep.windupS)||.345)/burstScale,strikeS:(Number(authoredStep.strikeS)||.07)/burstScale};
     const rangePx=tile*2.35*(Number(step.rangeMul)||1); // Azgarlu's oversized warhammer retains its current reach across the shared combo steps.
     const halfConeRad=Math.max(.75,(Number(step.halfConeDeg)||30)*Math.PI/180); // Large hammer arc remains readable while using real pitched 3D hitboxes.
     const pose=window.Combat?.comboStepPose?.('swingCombo',step)||step.pose||null;
@@ -420,7 +427,7 @@
         const impact={tag:'blunt',attacker:actor,footingDamageMultiplier:2};
         if(target===deps?.player)deps?.damagePlayer?.(damage,sourceX,actor.y,tile*6,impact);
         else deps?.damageCreature?.(target,damage,sourceX,actor.y,tile*6,impact);
-        window.AudioSystem?.playWeaponHitSfx?.('blunt',actor.x,actor.y,actor.areaId);
+        window.AudioSystem?.playWeaponHitSfx?.('blunt',target.x,target.y,target.areaId || actor.areaId,undefined,'medium',false,target);
         lastEvent='azgarlu:warhammer-'+(index+1);
       },
       onComplete:()=>finishStaged(actor,true,index>=steps.length-1&&steps.length>0),
@@ -440,7 +447,7 @@
       if(victim===deps?.player)deps?.damagePlayer?.(damage,sx,actor.y,tile*12,{footingDamageMultiplier:2,attacker:actor});
       else deps?.damageCreature?.(victim,damage,sx,actor.y,tile*12,{footingDamageMultiplier:2,attacker:actor});
     }
-    window.AudioSystem?.playObjectSfxKey?.('shattercaskExplosion');
+    window.AudioSystem?.playObjectSfxKey?.('shattercaskBlast',1,1,actor); // Imlao's concussive stop uses the actually configured blast and originates at the caster.
     lastEvent='imlao:concussive-stop';
   }
   function rememberPlasm(handle,clock=12) {
@@ -472,7 +479,9 @@
       }
       return {aimAngle:direction,moving:!!moved,handled:true};
     }
-    shockwave(actor,deps);stage.remaining--;
+    const rs=window.ResourceSystem; // Each distinct concussive stop is a committed attack; the trail itself is a persistent hazard.
+    if(rs?.resolveTrackedStrike)rs.resolveTrackedStrike(actor,()=>shockwave(actor,deps));else shockwave(actor,deps);
+    stage.remaining--;
     if(stage.remaining<=0){actor._specialStage=null;applyPlasmSkin(actor,false);actor._specialCooldown=setting(actor,'specialCooldownSeconds',CHARGE_INTERVAL);}
     else {stage.travel=0;stage.targetX=target.x;stage.targetY=target.y;actor._specialPlasmLastTile=null;}
     return {aimAngle:angle,moving:false,handled:true};
@@ -627,6 +636,67 @@
     const overlayCanvas=await renderToCanvas(isolate(profile.hat),options); // Circlet only: drawn over the flames.
     return {sources,overlayCanvas,type};
   }
+  // Kanthic face emission is baked only for liches, using their fitted art.
+  // Imlao keeps his absent skull: only the authored luminous eye pixels return.
+  async function prepareKanthicFace(profile,roster,renderToCanvas) {
+    if(roster?.lichType!=='kanthic' || !profile)return null;
+    const eyes=roster.specialLichId==='imlao';
+    if(!eyes&&!profile.hood?.layers?.length)return null;
+    const hex=eyes?(roster.appearance?.bodyColors?.C?.hex||bodyColor3For('kanthic'))
+      :(window.DevRandomRuin?.getRuntimeContext?.()?.lichColor||'#b47bff'); // Match the ruin's magic hue, never the hood dye.
+    const color=/^#[0-9a-f]{6}$/i.test(hex)?hex:'#b47bff';
+    const rgb=[1,3,5].map(i=>parseInt(color.slice(i,i+2),16));
+    let sourceProfile=profile;
+    if(eyes){
+      const slot='KANTHIC_FACE_EYES'; // Isolated dye channel; does not put a skull/eye sprite back in the base portrait.
+      const url='cosmetics/appearance/harlyao_skeleton/hskel_eyeglow_'+(roster.appearance?.gender==='female'?'f':'m')+'.png';
+      sourceProfile={...profile,bodyColors:{...profile.bodyColors,[slot]:{hex:color}},eyes:{id:'imlao_emission_only',slot:'eyes',tintSlot:null,layers:[{url,ax:0,ay:0,sx:1,sy:1,pos:'front',xformPreset:'B',pixelDyeOnly:true,paletteColorKey:slot,pixelDye:{sourceHex:'#7F00FF',paletteColorKey:slot,defaultHex:color}}]}};
+    }
+    const canvas=await renderToCanvas(sourceProfile,{forceEyesOpen:true,kanthicFaceMask:eyes?'eyes':'hood'});
+    if(!canvas?.width||!canvas.height)return null;
+    const ctx=canvas.getContext('2d'),w=canvas.width,h=canvas.height;
+    const img=ctx.getImageData(0,0,w,h);
+    const mask=eyes?null:window.PortraitBeardHoodCutout?.hoodOpeningPixels?.(img.data);
+    if(!eyes&&(!mask||mask.length!==w*h))return null;
+    let count=0,sx=0,sy=0; // Bake one centroid for the small shared lighting pool.
+    for(let i=0;i<w*h;i++){
+      const a=eyes?img.data[i*4+3]:mask[i]?255-img.data[i*4+3]:0;
+      img.data[i*4]=rgb[0];img.data[i*4+1]=rgb[1];img.data[i*4+2]=rgb[2];img.data[i*4+3]=a;
+      if(a>0){count+=a;sx+=(i%w+.5)*a;sy+=(Math.floor(i/w)+.5)*a;}
+    }
+    if(!count)return null;
+    ctx.putImageData(img,0,0);
+    return {canvas,rgb,x:sx/count/w,y:sy/count/h,kind:eyes?'eyes':'hood'};
+  }
+  function attachKanthicFace(root,data) {
+    const T=window.THREE,rig=root?.userData?.neckRig,joint=rig?.headScaleJoint,neck=rig?.neckLocal;
+    if(!T||!data||!joint||!neck)return null;
+    const w=root.userData.portraitModelWidth,h=root.userData.portraitModelHeight;
+    if(!(w>0&&h>0))return null;
+    const texture=new T.CanvasTexture(data.canvas); // One fitted mask per lich, disposed with the avatar.
+    window.PNGPlaneAvatar?.trackPortraitTexture?.(T,texture,'front');
+    const material=new T.MeshBasicMaterial({map:texture,transparent:true,depthTest:true,depthWrite:false,alphaTest:.01,side:T.FrontSide,blending:T.AdditiveBlending,fog:false,opacity:0});
+    const mesh=new T.Mesh(new T.PlaneGeometry(w,h),material);
+    mesh.name='kanthic_lich_face_emission';mesh.visible=false;mesh.frustumCulled=false;
+    mesh.renderOrder=(rig.skinnedPlane?.renderOrder||0)+.0008;
+    const anchor=new T.Group();anchor.name='kanthic_lich_face_light';joint.add(anchor);anchor.add(mesh);
+    const source={flameAnchor:anchor,faceGlow:true,faceKind:data.kind,active:true,radius:.85,strength:.72,color:data.rgb,mesh};
+    const position=()=>{ // Follow live portrait mirroring with no rebake.
+      const flipped=window.PNGPlaneAvatar?.getPortraitsFlipped?.()===true;
+      const x=((flipped?1-data.x:data.x)-.5)*w-neck.x,y=(.5-data.y)*h-neck.y;
+      anchor.position.set(x,y,.008);mesh.position.set(-neck.x-x,-neck.y-y,0);
+    };
+    position();source.sync=position;
+    root.userData.kanthicFaceLight=source;
+    return source;
+  }
+  function disposeKanthicFace(root) {
+    const source=root?.userData?.kanthicFaceLight;
+    if(!source)return;
+    source.active=false;source.flameAnchor.parent?.remove(source.flameAnchor);
+    source.mesh.geometry.dispose();source.mesh.material.map.dispose();source.mesh.material.dispose();
+    delete root.userData.kanthicFaceLight;
+  }
   function fireSpriteTexture() {
     if(fireTexture)return fireTexture;
     const canvas=document.createElement('canvas');canvas.width=canvas.height=32;
@@ -744,7 +814,7 @@
     droplets.clear();
   }
   window.SpecialHarlyaoLiches=Object.freeze({
-    DATA,BOSS_DEFAULTS,patternFor,inverseRobeColor,kindFor,defFor,settingsFor,rigScaleFor,bodyColor3For,applyBodyColor3ToRoster,decoratePortraitProfile,prepareHeadFire,ordinaryLichPatterns,colorInFamily,specialRoster,init,handleAI,tick,updateEffects,applyPlasmSkin,clear, // Workshop consumes the same readable defaults and battle stage constructors.
+    DATA,BOSS_DEFAULTS,patternFor,inverseRobeColor,kindFor,defFor,settingsFor,rigScaleFor,bodyColor3For,applyBodyColor3ToRoster,decoratePortraitProfile,prepareHeadFire,prepareKanthicFace,attachKanthicFace,disposeKanthicFace,ordinaryLichPatterns,colorInFamily,specialRoster,init,handleAI,tick,updateEffects,applyPlasmSkin,clear, // Workshop consumes the same readable defaults and battle stage constructors.
     releaseWarhammer, // Original weapon material is restored before scene teardown, without disposing shared art assets.
     onDefeat: actor => { // Named guardian defeat keeps key-stone rewards while cancelling Nanahi's ceiling emitter.
       if (!actor?.isSpecialLich) return false;

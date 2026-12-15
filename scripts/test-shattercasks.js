@@ -16,13 +16,22 @@ const audioSystem = fs.readFileSync(path.join(root,'docs/js/audio-system.js'),'u
 const flaskRuntime = fs.readFileSync(path.join(root,'docs/js/alchemy-flasks.js'),'utf8');
 const asset = JSON.parse(fs.readFileSync(path.join(root,'docs/config/furniture-authored/shattercaskBlasting.json'),'utf8'));
 assert.equal(asset.parts.length,3,'two-necked furniture retains all three authored pieces');
+assert(asset.parts.every(part => part.materialLighting === 'unlit' && part.materialTexture), 'Authored Shattercask textures must remain visible without Three scene lighting');
 assert(asset.recognizedSurfaces.length>0,'all original surface definitions survive import');
 assert(html.includes('src="js/shattercasks.js?v='),'shattercask runtime is loaded');
 assert(ranged.includes('Shattercasks?.projectileHit'),'ranged projectile segment detects shattercasks');
 assert(code.includes('const burdenHitFirst=!!otherHit&&(!volumeHit||otherHit.t<=volumeHit.t);') &&
   code.includes('if(burdenHitFirst)hitProjectile(otherHit);'),
   'a falling Burden only invokes another Burden impact when that target is the earliest collision, never through a nearer solid blocker');
-assert(flaskRuntime.includes("emitSfx('impact'"),'flask flight emits its semantic impact cue at landing');
+const flaskImpactBody=flaskRuntime.slice(flaskRuntime.indexOf('  function impact(projectile,'),flaskRuntime.indexOf('  function disposeProjectile(projectile)')); // Actual common ground/cover landing handler.
+const flaskCueIndex=flaskImpactBody.indexOf("emitSfx('impact'");
+assert(flaskCueIndex>=0 && flaskCueIndex<flaskImpactBody.indexOf('const tile') && flaskCueIndex<flaskImpactBody.indexOf('updateLandingShadow(projectile, 1)') &&
+  (flaskImpactBody.match(/emitSfx\('impact'/g)||[]).length===1,
+  'flask impact dispatches one shatter cue before any splash, terrain, or presentation work');
+const flaskBlastBody=code.slice(code.indexOf('  function blastFromFlask('),code.indexOf('  function triggerBurdenBlastAt(')); // Shared terrain blast adapter.
+assert(flaskBlastBody.indexOf("playObjectSfxKeyAt('shattercaskBlast'")>=0 &&
+  flaskBlastBody.indexOf("playObjectSfxKeyAt('shattercaskBlast'")<flaskBlastBody.indexOf('loadPersistence()'),
+  'blasting flask requests its second audio layer before terrain work');
 assert(audioSystem.includes("document.addEventListener('hobunji-flask-sfx'") &&
   audioSystem.includes('cueMap[detail.cue]') &&
   audioConfig.includes('"impact": "flaskImpact"') &&
@@ -42,7 +51,7 @@ assert(detonateBody.includes('if(!cask||cask.exploded)return false;') &&
   code.includes("if(typeof handler==='function')return handler(burden,'projectile')!==false;") &&
   code.includes("return detonate(burden,'projectile',source);"),
   'one guarded detonation boundary plays the blast cue for thrown/melee hits, while projectile hits preserve generic Burden handlers and the guarded Shattercask fallback');
-assert(code.includes("triggerBurdenBlastAt(cask.mapId,x,z,RADIUS*flaskmasterRadius,cask.id,attribution)") &&
+assert(code.includes("triggerBurdenBlastAt(cask.mapId,x,z,RADIUS*flaskmasterRadius,cask.id,attribution||killCreditAttacker,y)") &&
   code.includes("lastBlastAttribution={id:cask.id") &&
   code.includes("const flaskmasterFactor = key =>"),
   'player-provenance snapshots and Shattercask-only inheritance are exposed for mobile diagnostics');
@@ -146,7 +155,7 @@ assert(code.includes('updateShatterThrow(dt)') &&
   code.includes('pointThrowFromDrag('),
   'Shattercask throw and drop use only existing Action 1/2 slots');
 assert(gameCode.includes('window.Shattercasks?.actionButtons?.()') &&
-  gameCode.includes('if(carriedShattercaskActions)return carriedShattercaskActions;') &&
+  gameCode.includes("if(!worldOnly && carriedShattercaskActions)return carriedShattercaskActions.map((button,index)=>({...button,controlState:'burden',inputAction:'action'+(index+1),worldInput:null,worldInteraction:false,fixedInput:true}));") &&
   !code.includes('refreshCarriedArch'),
   'normal action-bar computation renders the carry controls without extra mobile buttons');
 const flaskThrowCode=fs.readFileSync(path.join(root,'docs/js/alchemy-flasks.js'),'utf8');
@@ -173,7 +182,8 @@ assert(code.includes('rearHeadwearXray') &&
   'rear headwear/head-xray has a distinct reversible render layer above the held vessel');
 assert(author.includes('id="carryShowAvatar"') && author.includes('id="carryFrameHoldingPose"'),
   'Carryable mode provides visible avatar toggle and framing controls');
-assert(author.includes("renderSeatPortrait('mao-ao','male')") &&
+assert(author.includes('renderSeatPortrait(species,gender)') &&
+  author.includes('species=previewSpecies, gender=previewGender') &&
   author.includes('buildSinglePlaneAvatarModel') &&
   author.includes('ProceduralHandAttachments?.attach?.'),
   'Carryable preview uses game avatar portrait and real procedural hand attachment models');
@@ -181,9 +191,9 @@ assert(author.includes('placeHandWorld?.(side,world') && author.includes('state.
   author.includes('previewActor.scale.setScalar'),
   'preview positions real hand rigs using authored hand targets and avatar-relative anchor scale');
 assert(author.includes('syncHoldingPreview();') &&
-  author.includes("activeEditorMode==='carry'&&previewEnabled") &&
+  author.includes("activeEditorMode==='carry'?previewEnabled:keepCarrierVisible&&!editingBaby") &&
   !author.includes('state.avatar.visible=true'),
-  'avatar preview updates live only in Carryable mode without modifying exported avatar settings');
+  'avatar preview is automatic in Carryable mode and optionally retained elsewhere without modifying exported avatar settings');
 assert(asset.carryable.billboardAnchor.coordinateSpace==='posterior-relative' &&
   Object.values(asset.carryable.billboardAnchor.posteriorOffset).every(Number.isFinite),
   'Shattercask declares posterior-relative XYZ offset independently of mesh-space mounting point');
@@ -191,9 +201,10 @@ assert(['left','right'].every(side=>['x','y','z'].every(axis=>
   Number.isFinite(asset.carryable.handTargets[side].rotation[axis]))),
   'both grip frames export their own authored XYZ Euler rotations');
 assert(code.includes('PlayerBodyTransformComposer?.getPosteriorY?.()') &&
-  code.includes('posteriorLocal.set(') &&
-  code.includes('vase.group.position.copy(posteriorLocal).add(posteriorOffset).sub(heldAnchorOffset)') &&
-  code.includes('multiplyScalar(vase.group.scale.x).applyQuaternion(vase.group.quaternion)') &&
+  code.includes('return out.set(finite(origin.x),y,finite(origin.z))') && // carrierPosteriorLocal (shared with NPC carriers)
+  code.includes('solveCarryMount(vase.group,carryable,isBack,posteriorLocal)') && // The player delegates to THE shared carry pose.
+  code.includes('group.position.copy(posterior).add(posteriorOffset).sub(heldAnchorOffset)') &&
+  code.includes('multiplyScalar(group.scale.x).applyQuaternion(group.quaternion)') &&
   !code.includes('vase.group.position.copy(holder.position)'),
   'runtime mounts relative to actual avatar posterior and applies XYZ plus item scale, never world drop position');
 const composer=fs.readFileSync(path.join(root,'docs/js/player-body-transform-composer.js'),'utf8');
@@ -204,10 +215,11 @@ assert(author.includes('posteriorAnchorForModel(model') &&
   author.includes('carry_reference_posterior') &&
   author.includes('carry_reference_attachment') &&
   author.includes('carryPosteriorZ') &&
-  author.includes('tempOffset.copy(mountPoint).add(attachmentOffset)') &&
-  author.includes('const mountPoint=previewPosterior') &&
+  author.includes('babyMountWorld.copy(mountPoint).add(attachmentOffset)') &&
+  author.includes('let mountPoint=previewPosterior') &&
+  author.includes("const portraitRelative=!editingBaby&&isBack&&a.coordinateSpace==='portrait-relative'") &&
   author.includes('carryPortraitAnchorRow') &&
-  author.includes("el('carryPosterior'+axis).disabled=false"),
+  author.includes("el('carryPosterior'+axis).disabled=id==='baby'"),
   'editor preserves independent held/back offsets in the same species-adjusted posterior frame');
 assert(author.includes('state.carryable.handTargets[id].rotation') &&
   author.includes("handLocalEuler.setFromQuaternion(handAbsolute,'XYZ')") &&
@@ -216,7 +228,7 @@ assert(author.includes('state.carryable.handTargets[id].rotation') &&
   'each grip has a local rotation gizmo rather than an unrotatable proxy sphere');
 const handAttachments=fs.readFileSync(path.join(root,'docs/js/procedural-hand-attachments.js'),'utf8');
 assert(handAttachments.includes('modelCalibrationForSpecies,') &&
-  author.includes("modelCalibrationForSpecies?.('mao-ao','male',modelH)") &&
+  author.includes('modelCalibrationForSpecies?.(previewSpecies,previewGender,modelH)') &&
   handDriver.includes("if (target.mode === 'authored-world') {") &&
   handDriver.includes('scratch.authoredQuaternion.setFromEuler(scratch.authoredEuler)'),
   'editor and gameplay use shared GLB hand calibration and zero-allocation authored rotations');
@@ -300,7 +312,7 @@ class Node {
   }
 }
 class Mesh extends Node {constructor(geometry,material){super();this.geometry=geometry;this.material=material;this.isMesh=true;}}
-class InstancedMesh extends Mesh {constructor(geometry,material){super(geometry,material);this.instanceMatrix={};}setMatrixAt(){}}
+class InstancedMesh extends Mesh {constructor(geometry,material){super(geometry,material);this.instanceMatrix={};this.matrixWrites=0;}setMatrixAt(){this.matrixWrites++;}}
 class Object3D extends Node {updateMatrix(){this.matrix={};}}
 class Geometry {dispose(){}}
 class RingGeometry extends Geometry {
@@ -346,7 +358,8 @@ class Raycaster {
   }
 }
 function authoredGroup() {
-  const group=new Node(),mesh=new Mesh({attributes:{position:{count:3}},authoredMock:true},new Material({visible:true}));
+  const group=new Node(),mesh=new Mesh({attributes:{position:{count:3}},authoredMock:true},new Material({visible:true,depthTest:true,depthWrite:true,transparent:true,map:{},alphaTest:0,opacity:1}));
+  mesh.userData.authoredPart=asset.parts[0]; // Actual Shattercask authoring marks its fully opaque model texture transparent.
   mesh.renderOrder=0; // Match THREE.Mesh's default order so post-carry restoration is asserted precisely.
   group.add(mesh);
   const decal=new Mesh({attributes:{position:{count:3}}},new Material({visible:true,transparent:true,depthTest:true,depthWrite:false})); // Real furniture decals are nested noncolliding Meshes.
@@ -359,45 +372,102 @@ const THREE = {Group:Node,Mesh,SkinnedMesh,InstancedMesh,Object3D,Vector3,Euler,
   TetrahedronGeometry:Geometry,SphereGeometry:Geometry,CylinderGeometry:Geometry,DodecahedronGeometry:Geometry,
   MeshBasicMaterial:Material,MeshLambertMaterial:Material,DoubleSide:2,AdditiveBlending:3,
   TextureLoader:class{load(){return{dispose(){}};}}};
+const stoneArt={geometry:new Geometry(),material:new Material({})}; // Verify rock piles request the shared textured stone asset.
 const storage = new Map();
 const localStorage = {getItem:key=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value)};
-const area='map_i_den_shattercask_test';
-async function scenario(reloading=false) {
-  const tiles=Array.from({length:12},()=>Array.from({length:12},()=>({type:'grass'})));
+async function scenario(reloading=false,coop=false,mineGround=null,flameOnly=false) {
+  const area=flameOnly?'map_i_den_flame_bubbles_test':mineGround===null?'map_i_den_shattercask_test':'map_i_town_mine_f_01'; // Exercise real procedural mine placement separately from the persisted cave-wall fixture.
+  const tiles=Array.from({length:12},()=>Array.from({length:12},()=>({type:'grass',surfaceY:mineGround??0})));
   tiles[3][5]={type:'rock',rockKind:'diggableRockOre',caveSeparator:true};
   tiles[3][6]={type:'tree',treeKind:'pine'};
   const scene=new Node();
   const player={x:3.5*64,y:3.5*64,angle:0,health:100};
   const inventory={},damage=[],playedSfx=[]; // Records actual audio requests from the production detonation path.
+  const deferredSaves=[],pagehideCallbacks=[]; // Browser-idle and exit hooks used to verify rubble pickup persistence.
   const deps={
     TILE:64,player,inventory,TileType:{GRASS:'grass'},
-    getCurrentArea:()=>area,getActiveScene:()=>scene,worldSurfaceY:()=>0,
+    getCurrentArea:()=>area,getActiveScene:()=>scene,worldSurfaceY:(x,z)=>tiles[Math.floor(z/64)]?.[Math.floor(x/64)]?.surfaceY??0,
     hostileObjects:new Set(),getPlayerMeleeAimPitch:()=>0,
     clearVegetationInAttackCone:()=>0,
     damagePlayer:(...args)=>damage.push(args),showToast(){},
   };
   const game={
-    console,THREE,localStorage,__hobunjiPlayerProfile:{worldId:'regression'},
+    OreRockTextures:{smallStoneArt:()=>stoneArt},
+    console,THREE,localStorage,__hobunjiPlayerProfile:{worldId:coop?'regression-coop':'regression'},
     Combat:{deps,init(){},update(){},beginStagedAction(options){return options;},
       spawnMeleeTrail(){},meleeColliderVolume(){return null;}},
     GridTileAccessors:{getActiveScene:()=>scene,getActiveGrid:()=>tiles},
-    CaveSiteSystem:{__test:{plansByMapId:new Map([[area,{shattercasks:[{id:'wall-charge',col:4,row:3}]}]])}},
+    CaveSiteSystem:{__test:{plansByMapId:new Map(mineGround===null?[[area,{shattercasks:[{id:'wall-charge',col:4,row:3,kind:flameOnly?'flameShattercask':'shattercask'}]}]]:[])}},
     AuthoredFurniture:{load:async()=>asset,buildGroup:authoredGroup},
     DevSpawner:{init(){}},ResourceSystem:{spendFooting(){}},
+    requestIdleCallback:cb=>deferredSaves.push(cb), // Browser path defers a pile-only storage write instead of blocking pickup.
+    addEventListener:(name,cb)=>{if(name==='pagehide')pagehideCallbacks.push(cb);}, // Simulate exiting after collecting rubble.
     AudioSystem:{playWeaponHitSfx(){},playObjectSfxKey(key){playedSfx.push(key);}},__farmLog(){},
   };
   game.window=game;
   vm.createContext(game);
   vm.runInContext(claimsCode,game,{filename:'world-action-input-claims.js'});
+  // Co-op: the real registry + authority, wired as game.js wires them (the local damagePlayer is both the dep and the local route).
+  const remoteHits=[],guestNear={x:4*64,y:4*64,health:100,areaId:area},guestFar={x:11*64,y:11*64,health:100,areaId:area},guestElsewhere={x:3.8*64,y:3.5*64,health:100,areaId:'map_elsewhere'};
+  if(coop) {
+    for(const file of ['actor-registry','damage-authority'])vm.runInContext(fs.readFileSync(path.join(root,'docs/js/'+file+'.js'),'utf8'),game,{filename:file+'.js'});
+    game.ActorRegistry.registerPlayer(player,{playerId:'local',local:true,getArea:()=>area});
+    for(const [id,guest] of [['near',guestNear],['far',guestFar],['elsewhere',guestElsewhere]])game.ActorRegistry.registerPlayer(guest,{playerId:id});
+    game.DamageAuthority.init({damageLocalPlayer:deps.damagePlayer,damageCreature:()=>{},getLocalPlayer:()=>player});
+    game.DamageAuthority.setRemotePlayerHandler((target,amount)=>{remoteHits.push({target,amount});return{applied:true};});
+  }
   vm.runInContext(code,game,{filename:'shattercasks.js'});
   game.Combat.update(.18);
   // Furniture loading and the async spawn's continuation run on separate
   // microtask turns in Node's vm context; yield a full event-loop turn.
   await new Promise(resolve=>setImmediate(resolve));
   const casks=game.Shattercasks.debugSnapshot();
+  if(flameOnly){
+    assert.equal(casks.vases.length,1,'procedural fire-sconce charge spawns through the normal cave plan');
+    const flame=game.Shattercasks.getBurden(casks.vases[0].id,area);
+    assert.equal(flame.kind,'flameShattercask');
+    assert(!flame.group.children.some(node=>node.name==='flame_shattercask_indicator'));
+    vm.runInContext(fs.readFileSync(path.join(root,'docs/js/alchemy-system.js'),'utf8'),game,{filename:'alchemy-system.js'});
+    const itemDefs={}; // Real provenance-free loot item definition, independent of player-brewed stacks.
+    game.AlchemySystem.init({ITEM_DEFS:itemDefs,inventory:{}});
+    const key=game.AlchemySystem.ensureRecipeItemDef('fireFlask',0);
+    const expected=[itemDefs[key].spriteColor,itemDefs[key].spriteSecondaryColor].map(color=>'#'+color.toString(16).padStart(6,'0'));
+    const effects=[]; // Count creation, ticking, culling and disposal of both mouth streams.
+    game.AuthoredFurniture.createEmitterVisual=(group,record,cap)=>{
+      const fx={record,cap,points:{visible:false},ticks:0,disposals:0,update(){this.ticks++;this.points.visible=true;},dispose(){this.disposals++;}};
+      effects.push(fx);return fx;
+    };
+    game.Combat.update(.1);game.Combat.update(.1);
+    assert.equal(effects.length,2);
+    assert.deepEqual(effects.map(fx=>fx.record.colorA),expected);
+    assert.deepEqual(effects.map(fx=>fx.record.colorB),expected);
+    assert(effects.every(fx=>fx.cap===24&&fx.ticks>0));
+    assert.deepEqual(Array.from(game.Shattercasks.debugSnapshot().vases[0].flameBubbleColors),expected);
+    const previousX=player.x; // Move outside the existing 18-tile particle budget.
+    player.x=40*64;
+    game.Combat.update(.1);game.Combat.update(.1);
+    assert(effects.every(fx=>!fx.points.visible),'offscreen mouth streams are hidden');
+    const ticks=effects.map(fx=>fx.ticks);
+    game.Combat.update(.1);game.Combat.update(.1);
+    assert.deepEqual(effects.map(fx=>fx.ticks),ticks,'culled streams do not simulate');
+    player.x=previousX;
+    game.Combat.update(.1);game.Combat.update(.1);
+    assert.equal(effects.length,2,'returning to view reuses both existing effects');
+    assert(effects.every((fx,i)=>fx.points.visible&&fx.ticks>ticks[i]));
+    assert(game.Shattercasks.discardBurden(flame));
+    assert(effects.every(fx=>fx.disposals===1),'discard disposes both streams once');
+    assert.equal(game.Shattercasks.debugSnapshot().vases.length,0);
+    return;
+  }
+  if(mineGround!==null){
+    assert.equal(casks.vases.length,1,'one real procedural mine charge');
+    assert.equal(scene.children.find(node=>node.name==='shattercask_mine_charge')?.position.y,mineGround,'mine charge root follows the authoritative tile surface');
+    return;
+  }
   if(reloading) {
     assert.equal(casks.vases.length,0,'exploded charge must not respawn after reload');
     assert.equal(casks.rubble.length,1,'unlooted tree-stick pile persists');
+    assert.strictEqual(scene.children.find(node=>node.name==='shattercask_tree_piles_instanced')?.frustumCulled,false,'restored rubble retains camera-independent visibility');
     assert.equal(tiles[3][5].type,'grass','mineable cave wall stays broken');
     assert.equal(tiles[3][6].type,'grass','felled tree stays cleared');
     return;
@@ -421,12 +491,29 @@ async function scenario(reloading=false) {
   // A shot from either team uses this same swept-segment intersection.
   const hit=game.Shattercasks.projectileHit({x:3,y:.42,z:3.5},{x:5.6,y:.42,z:3.5},.08,1,area);
   assert(hit&&hit.t>0&&hit.t<1,'swept projectile crosses the vase');
+  const savesBeforeBlast=game.Shattercasks.debugSnapshot().performance.blastPersistenceWrites;
   assert(game.Shattercasks.hitProjectile(hit),'projectile triggers a single detonation');
+  assert.equal(game.Shattercasks.debugSnapshot().performance.blastPersistenceWrites,savesBeforeBlast+1,
+    'consuming the charge and clearing several tiles persist as one completed explosion snapshot');
+  assert.equal(game.Shattercasks.debugSnapshot().performance.blastRubbleRebuilds,1,
+    'one blast rebuilds rubble instances only after all destroyed tiles are registered');
   assert.deepEqual(playedSfx,['shattercaskBlast'],'weapon-triggered detonation plays the dedicated Shattercask cue once');
   assert.equal(damage.length,1,'player is hurt by own nearby charge');
+  if(coop) {
+    assert.equal(remoteHits.length,1,'exactly one guest is in the blast: the one standing in the radius');
+    assert.equal(remoteHits[0].target,guestNear,'the guest in the radius is hurt through the remote-player route');
+    assert(remoteHits[0].amount>=8,'with the same minimum blast damage as the host');
+    assert.equal(damage.length,1,"the local player's damagePlayer is charged once, for their own hit only");
+  }
   assert.equal(tiles[3][5].type,'grass','blast opens the mineable wall');
   assert.equal(tiles[3][6].type,'grass','blast cuts down the tree');
   assert.equal(game.Shattercasks.debugSnapshot().rubble.length,2,'rock and tree each create one loot pile');
+  const rockBatch=scene.children.find(node=>node.name==='shattercask_rock_piles_instanced'); // Real blast path must build the textured instance batch.
+  assert.equal(rockBatch.geometry,stoneArt.geometry);
+  assert.equal(rockBatch.material,stoneArt.material);
+  assert.strictEqual(rockBatch.frustumCulled,false,'world-positioned rock instances must not be culled by source-rock bounds');
+  const treeBatch=scene.children.find(node=>node.name==='shattercask_tree_piles_instanced'); // The same source-geometry bounds issue affects other debris types.
+  assert.strictEqual(treeBatch.frustumCulled,false,'world-positioned tree debris must also bypass invalid bounds');
   const drawBudget=game.Shattercasks.debugSnapshot().performance;
   assert.equal(drawBudget.activePileDrawCalls,2,'all debris uses only two instanced draw calls');
   assert.equal(drawBudget.activeDebrisInstances,8,'two piles each contain four GPU instances');
@@ -443,6 +530,18 @@ async function scenario(reloading=false) {
   assert.equal(game.Shattercasks.debugSnapshot().rubble.length,1,'looting does not remove the other pile');
   assert.equal(game.Shattercasks.debugSnapshot().performance.activeDebrisInstances,4,
     'looting changes only instance count, not per-tile mesh ownership');
+  assert.equal(game.Shattercasks.debugSnapshot().performance.pileSaveQueued,true,
+    'collecting rubble queues a save without serializing its history on the pickup frame');
+  assert.equal(deferredSaves.length,1,'rubble collection uses one browser idle callback');
+  const savedPileKey='hobunji.shattercasks.piles.v1:'+(coop?'regression-coop':'regression')+'|1'; // Compare persisted history before and after pagehide.
+  const savedBefore=JSON.parse(storage.get(savedPileKey));
+  assert.equal(Object.keys(savedBefore[area]).length,2,'storage still has both rubble drops until the deferred save flushes');
+  pagehideCallbacks.forEach(cb=>cb()); // Simulated browser exit must save the newly collected rubble.
+  const savedAfter=JSON.parse(storage.get(savedPileKey));
+  assert.equal(Object.keys(savedAfter[area]).length,1,'pagehide flushes collected rubble before reload');
+  assert.equal(game.Shattercasks.debugSnapshot().performance.pileSaveQueued,false);
+  deferredSaves.shift()(); // A previously scheduled idle callback must be idempotent after the exit flush.
+  assert.equal(Object.keys(JSON.parse(storage.get(savedPileKey))[area]).length,1);
   // A second blast must reuse the first blast's geometry/textures.
   const phantom=new Node();phantom.position.set(4.5,0,3.5);
   const phantomCask={id:'performance-repeat',kind:'shattercask',mapId:area,col:4,row:3,
@@ -454,10 +553,68 @@ async function scenario(reloading=false) {
   assert.equal(playedSfx.length,2,'the one-shot guard prevents duplicate explosion audio');
   assert.equal(game.Shattercasks.debugSnapshot().performance.textureBatchesCreated,1,
     'repeated explosions reuse pooled GPU source assets');
+  const shardGroup=scene.children.find(node=>node.children?.filter(child=>child instanceof InstancedMesh).length===2);
+  assert(shardGroup,'the live pottery effect owns two shard batches');
+  const reusableMeshes=shardGroup.children.filter(child=>child instanceof InstancedMesh);
+  for(let frame=0;frame<15;frame++)game.Combat.update(.1); // Fade both effects until eligible for reuse.
+  assert(game.Shattercasks.debugSnapshot().performance.pooledPotteryBursts>=2,
+    'retired simultaneous sprays retain separate GPU instance buffers');
+  const thirdGroup=new Node();thirdGroup.position.set(4.5,0,3.5);
+  const writesBeforeReuse=reusableMeshes.map(mesh=>mesh.matrixWrites);
+  assert(game.Shattercasks.detonate({id:'performance-reused',kind:'shattercask',mapId:area,col:4,row:3,
+    group:thirdGroup,exploded:false,carried:false},'regression'));
+  assert(reusableMeshes.some((mesh,index)=>mesh.matrixWrites>writesBeforeReuse[index]),
+    'retired pottery particle instances reset before the reused effect is rendered');
+  assert(game.Shattercasks.debugSnapshot().performance.burstPoolHits>=1,
+    'another blast reuses a retired instanced mesh');
+  if(coop) {
+    // Use the actual shared destruction system, away from the earlier rubble fixture.
+    tiles[9][9]={type:'rock',rockKind:'diggableRockOre',oreKey:'tinOre'};
+    tiles[9][10]={type:'tree',treeKind:'pine'};
+    tiles[10][9]={type:'rock'}; // Immutable shell.
+    tiles[9][6]={type:'rock',rockKind:'diggableRockOre'}; // Outside the two-tile radius.
+    tiles[8][9]={type:'rock',rockKind:'diggableRockOre',surfaceY:10}; // Same horizontal range, different elevation.
+    const before=game.Shattercasks.debugSnapshot(); // Verify one save and one rubble rebuild for multiple cuts.
+    const pet={id:'flask-pet',isCompanion:true,health:100,x:9.5*64,y:9.5*64,areaId:area}; // The ordinary flask query includes companions outside hostileObjects.
+    const hidden={id:'hidden',isCompanion:true,_denHidden:true,health:100,x:9.5*64,y:9.5*64,areaId:area};
+    const petHits=[]; deps.damageCreature=(...args)=>petHits.push(args);
+    const flaskPopups=[]; // Capture the accepted extra Footing loss, not requested blast strength.
+    game.ResourceSystem.spendFooting=actor=>actor===pet?3.5:0;
+    game.WorldPopupText={isLocalCombatSource:actor=>actor===player,showCombatEffect:(...args)=>flaskPopups.push(args)};
+    const opts={y:0,radius:2,terrainRadius:2,damage:18,minimumDamage:4,responsibleActor:player,extraTargets:[pet,pet,hidden]};
+    assert.equal(game.Shattercasks.blastFromFlask('map_elsewhere',9.5,9.5,opts),0);
+    assert.equal(tiles[9][9].type,'rock','off-area flasks cannot cut the active grid');
+    game.Shattercasks.blastFromFlask(area,9.5,9.5,opts);
+    assert.equal(petHits.length,1,'nearby companion is hit exactly once; hidden companions are ignored');
+    assert.equal(petHits[0][0],pet);
+    assert.equal(petHits[0][5].attacker,player,'blast keeps actual attacker, including NPCs');
+    assert.equal(petHits[0][5].ranged,true,'spherical flask damage is not subject to player melee reach checks');
+    assert.deepEqual(flaskPopups,[[pet,'footing',3.5,true,'flask']],'blasting flask reports actual extra Footing once per eligible target');
+    assert.equal(tiles[9][9].type,'grass','blasting flask breaks mineable ore');
+    assert.equal(tiles[9][10].type,'grass','blasting flask fells harvestable trees');
+    assert.equal(tiles[10][9].type,'rock','immutable rock is preserved');
+    assert.equal(tiles[9][6].type,'rock','terrain outside flask radius is preserved');
+    assert.equal(tiles[8][9].type,'rock','terrain above the blast sphere is preserved');
+    const after=game.Shattercasks.debugSnapshot();
+    assert.equal(after.rubble.length,before.rubble.length+2);
+    assert.equal(after.performance.blastPersistenceWrites,before.performance.blastPersistenceWrites+1);
+    assert.equal(after.performance.blastRubbleRebuilds,before.performance.blastRubbleRebuilds+1);
+    assert.equal(JSON.parse(storage.get(savedPileKey))[area].rock_9_9.oreKey,'tinOre','flask rubble retains persisted ore identity');
+  }
+  // Both physical landing paths must use the same initial shatter sound as flasks.
+  for(const cause of ['throw-impact','throw-cover-impact']){
+    const group=new Node();group.position.set(4.5,0,3.5);
+    const charge={id:'audio-'+cause,kind:'shattercask',mapId:area,col:4,row:3,group,exploded:false,carried:false,flying:true};
+    const start=playedSfx.length; // Observe only this impact, independently of earlier weapon blasts.
+    assert(game.Shattercasks.detonate(charge,cause));
+    assert.deepEqual(playedSfx.slice(start),['flaskImpact','shattercaskBlast'],'thrown impact plays shared shatter before the distinct blast');
+    assert.equal(game.Shattercasks.detonate(charge,cause),false);
+    assert.equal(playedSfx.length,start+2,'repeated contact cannot replay either sound');
+  }
 }
 async function arenaScenario() {
   let currentArea='map_dev_arena',modelBuilds=0;
-  let groundProjectionBinds=0; // Counts raised-surface binding of the reusable throw preview.
+  let groundProjectionBinds=0; // Spherical previews must not bind terrain projection.
   const tiles=Array.from({length:9},()=>Array.from({length:9},()=>({type:'grass',water:0})));
   tiles[2][3]={type:'rock',rockKind:'diggableRockOre'};
   tiles[3][2]={type:'water',water:1};
@@ -468,7 +625,8 @@ async function arenaScenario() {
   const deps={TILE:64,player,getCurrentArea:()=>currentArea,getActiveScene:()=>activeScene,
     worldSurfaceY:()=>0,hostileObjects:new Set(),showToast(){}};
   const blasts=[]; // Captures the canonical WorldEvents blast origin to check carrier-centered detonation.
-  const game={console,THREE,localStorage,__hobunjiPlayerProfile:{worldId:'arena-regression'},
+  const game={console,THREE,localStorage,performance:{now:()=>1000},__hobunjiPlayerProfile:{worldId:'arena-regression'},
+    OreRockTextures:{smallStoneArt:()=>stoneArt},
     WorldEvents:{emit:(type,detail)=>{if(type==='blast')blasts.push(detail);}},
     EnvironmentSurfaceMicroPlateau:{bindGroundProjection(mesh){groundProjectionBinds++;mesh.userData.environmentGroundProjection=true;}},
     Combat:{deps,init(){},update(){},beginStagedAction(){},spawnMeleeTrail(){}},
@@ -479,6 +637,7 @@ async function arenaScenario() {
   game.window=game;
   vm.createContext(game);
   vm.runInContext(claimsCode,game,{filename:'world-action-input-claims.js'});
+  vm.runInContext(fs.readFileSync(path.join(root,'docs/js/throw-cover-trajectory.js'),'utf8'),game,{filename:'throw-cover-trajectory.js'});
   vm.runInContext(code,game,{filename:'shattercasks.js'});
   for(let i=0;i<4;i++){
     const p=await game.Shattercasks.spawnRandomInDevArena();
@@ -491,6 +650,14 @@ async function arenaScenario() {
     assert.equal(activeScene.children.length,i+1,'real authored meshes appear in scene');
   }
   assert.equal(modelBuilds,4,'each explicit spawn creates one authored Shattercask');
+  for(const vase of game.Shattercasks.activeBurdenRecords()){
+    const model=vase.group.userData.meshById.values().next().value; // Grounded geometry must occlude sprites before pickup too.
+    assert.equal(model.material.transparent,false);
+    assert.equal(model.material.alphaTest,.1,'alpha holes survive opaque-queue drawing');
+    assert.equal(model.material.depthWrite,true);
+    assert.equal(model.material.depthTest,true);
+    assert.equal(vase.group.userData.authoredDecalMeshes[0].material.transparent,true,'decals retain blended rendering');
+  }
   // Tool Select is a pickup input even with equipment out; holding the
   // physical object replaces standard Action 1/2 with charged Throw/Drop.
   const first=game.Shattercasks.debugSnapshot().vases[0];
@@ -525,19 +692,18 @@ async function arenaScenario() {
   assert.equal(game.WorldActionInputClaims.claimFor('interact'),null,
     'carrying never requires the extra Interact input');
   let rearState=game.Shattercasks.debugSnapshot().rearPortraitXray;
-  assert.equal(rearState.skinnedBackOnlyPasses,1,'one skinned rear-only x-ray is generated while carrying');
-  assert.equal(rearState.rearHeadwearOverlays,1,'the separately skinned back of the head is also included');
-  assert.equal(rearHeadwear.renderOrder,2.6,'rear head surfaces render after the carried Shattercask');
-  assert.equal(rearHeadwear.material.depthTest,true,'rear head retains normal world occlusion');
-  assert.equal(portrait.material[0].visible,true,'front portrait stays unchanged');
-  assert.equal(portrait.material[1].visible,false,'original rear pass is suppressed, preventing double blending');
-  const rearOverlay=body.children.find(node=>node.userData?.shattercaskRearOverlay);
-  assert(rearOverlay && rearOverlay.material[0].visible===false && rearOverlay.material[1].visible===true,
-    'x-ray overlay draws the back PNG only, not the opposite face');
-  assert.equal(rearOverlay.material[1].depthTest,true,'rear x-ray cannot pass through world terrain');
-  assert.equal(rearOverlay.material[1].depthWrite,true,'rear x-ray still occludes objects behind the carrier');
-  assert.equal(rearOverlay.skeleton,portrait.skeleton,'rear overlay reuses existing bones rather than a second rig');
-  assert.equal(rearState.heldPartsWithoutDepthWrite,1,'only held cask mesh stops writing depth');
+  const heldMesh=game.Shattercasks.getBurden(first.id,currentArea).group.userData.meshById.values().next().value; // Solid model must establish depth before portrait overlays.
+  assert.equal(rearState.skinnedBackOnlyPasses,0,'a held Shattercask does not create a rear portrait x-ray');
+  assert.equal(rearState.rearHeadwearOverlays,0);
+  assert.equal(rearState.solidShattercaskHands,true);
+  assert.equal(rearState.heldPartsWithoutDepthWrite,0);
+  assert.equal(heldMesh.material.depthWrite,true);
+  assert.equal(heldMesh.material.depthTest,true);
+  assert.equal(heldMesh.renderOrder,0);
+  assert.equal(rearHeadwear.renderOrder,2);
+  assert.equal(rearHeadwear.material.depthWrite,false);
+  assert.equal(portrait.material[0].visible,true);
+  assert.equal(portrait.material[1].visible,true);
   // Execute the production classifier: render order 1.5 silently opts a mesh
   // into a separate post-world weapon draw, overriding portrait ordering.
   const heldRenderer=fs.readFileSync(path.join(root,'docs/js/held-object-render-order.js'),'utf8');
@@ -546,8 +712,7 @@ async function arenaScenario() {
   assert(isLegacyHeldPlane({isMesh:true,renderOrder:1.5,userData:{}}),'fixture exercises the reserved weapon replay order');
   for(const mesh of game.Shattercasks.getBurden(first.id,currentArea).group.userData.meshById.values())
     assert.equal(isLegacyHeldPlane(mesh),false,'carried physical cask stays in the world colour pass below rear portrait');
-  // A late portrait rebuild must replace the overlay and restore the old
-  // material before attaching the new skinned back on the next poll.
+  // A late portrait rebuild must not reintroduce a rear x-ray for a solid cask.
   const rebuilt=new SkinnedMesh(portrait.geometry,[
     new Material({name:'npc_avatar_skinned_front_material',visible:true,depthWrite:true}),
     new Material({name:'npc_avatar_skinned_back_material',visible:true,depthTest:true,depthWrite:true})
@@ -558,9 +723,9 @@ async function arenaScenario() {
   body.remove(portrait);body.add(rebuilt);
   game.Combat.update(.18);
   rearState=game.Shattercasks.debugSnapshot().rearPortraitXray;
-  assert.equal(rearState.skinnedBackOnlyPasses,1,'avatar rebuild replaces, not duplicates, the rear x-ray');
-  assert.equal(portrait.material[1].visible,true,'replaced avatar rear material is restored');
-  assert.equal(rebuilt.material[1].visible,false,'new rear group owns the overlay');
+  assert.equal(rearState.skinnedBackOnlyPasses,0,'avatar rebuild cannot reintroduce the x-ray');
+  assert.equal(portrait.material[1].visible,true);
+  assert.equal(rebuilt.material[1].visible,true);
   assert.equal(game.Shattercasks.toolArchAction(),'pickup','held Burden claims Tool Select for the back slot');
   assert(game.Shattercasks.toolArchTap(),'tool selection stows the original Burden on the back');
   assert.equal(game.Shattercasks.debugSnapshot().held,null,'back stow frees both hands');
@@ -568,23 +733,21 @@ async function arenaScenario() {
   const stowed=game.Shattercasks.getBurden(first.id,currentArea); // Confirms the original burden is attached to the current rendered portrait, not a copy.
   assert.equal(stowed.group.parent,rebuilt,'stowed charge is parented directly to the rebuilt portrait plane');
   assert.equal(game.Shattercasks.debugSnapshot().backCarryMount.portraitAttached,true);
-  const stowedMesh=stowed.group.userData.meshById.values().next().value; // Real authored furniture part must draw between back and front PNGs.
+  const stowedMesh=stowed.group.userData.meshById.values().next().value; // Solid modeled part remains in the opaque world pass.
   const stowedDecal=stowed.group.userData.authoredDecalMeshes[0]; // The noncolliding visual child must use the same face ordering as the modeled part.
   assert(!stowed.meshColliders.includes(stowedDecal),'decals are not borrowed into the hit-detection colliders');
-  const stowedRear=body.children.find(node=>node.userData?.shattercaskRearOverlay);
-  assert.equal(stowedRear?.renderOrder,2.05,'stowed rear skinned pass precedes furniture');
-  assert.equal(stowedRear?.material[1].depthWrite,false,'rear skinned depth cannot mask the back-carried furniture');
-  assert.equal(stowedMesh.renderOrder,2.15,'back-stowed geometry follows rear PNG order');
-  assert.equal(stowedDecal.renderOrder,2.15,'back-stowed noncolliding decals remain visible through the rear PNG');
-  assert.equal(stowedDecal.material.depthWrite,false,'decal keeps its original no-depth-write rule');
-  assert.equal(stowedMesh.material.transparent,true,'opaque furniture switches into the PNG transparent queue while stowed');
-  assert.equal(stowedMesh.material.depthTest,true,'back furniture remains hidden by closer walls and terrain');
-  assert.equal(stowedMesh.material.depthWrite,false,'back furniture cannot cover the front PNG through depth writes');
-  assert.equal(rearHeadwear.renderOrder,2.08,'back headwear is also behind the stowed Burden');
-  assert.equal(rearHeadwear.material.depthWrite,false,'back headwear cannot mask the stowed Burden');
-  assert.equal(rebuilt.renderOrder,2.25,'skinned front PNG is drawn after the back Burden');
-  assert.equal(rebuilt.material[0].visible,true,'front-facing skin stays visible while back-stowing');
-  assert.equal(game.Shattercasks.debugSnapshot().rearPortraitXray.stowedParts,2,'mobile debug counts both the burden body and its noncolliding authored decal');
+  assert.equal(stowedMesh.renderOrder,0,'back-stowed cask uses authored depth order');
+  assert.equal(stowedDecal.renderOrder,0,'decals keep their native order');
+  assert.equal(stowedDecal.material.depthWrite,false,'decals keep their original depth rule');
+  assert.equal(stowedMesh.material.transparent,false);
+  assert.equal(stowedMesh.material.depthTest,true);
+  assert.equal(stowedMesh.material.depthWrite,true,'back-stowed cask retains solid depth');
+  assert.equal(rearHeadwear.renderOrder,2);
+  assert.equal(rebuilt.renderOrder,2);
+  assert.equal(rebuilt.material[0].visible,true);
+  assert.equal(rebuilt.material[1].visible,true);
+  assert.equal(game.Shattercasks.debugSnapshot().rearPortraitXray.solidShattercaskBack,true);
+  assert.equal(game.Shattercasks.isStowedSortMesh(stowedMesh),false,'solid cask does not enter portrait sandwich');
   assert.equal(game.Shattercasks.hitProjectile({vase:stowed}),false,'stowed charge cannot receive an independent projectile hit');
   const beforePortraitYaw=stowed.group.getWorldPosition(new Vector3()); // A visual-only deadzone turn must reach its child.
   const authoredStowLocal=stowed.group.position.clone();
@@ -598,32 +761,29 @@ async function arenaScenario() {
   assert(game.Shattercasks.takeFromBack(),'the tool arch takes the back Burden into the hands');
   assert.equal(game.Shattercasks.debugSnapshot().held,first.id,'retrieval does not replace the burden with an inventory copy');
   assert.equal(game.Shattercasks.debugSnapshot().backCarried,null,'retrieval clears the back slot');
-  assert.equal(rebuilt.renderOrder,2,'taking the Burden back into the hands restores native front PNG order');
-  assert.equal(stowedRear.material[1].depthWrite,true,'held Burdens retain the original rear-pass depth rules');
-  assert.equal(rearHeadwear.renderOrder,2.6,'retrieval restores the held-only rear headwear layer');
-  assert.equal(rearHeadwear.material.depthWrite,true,'retrieval restores held-only rear headwear depth');
-  assert.equal(stowedMesh.renderOrder,1.4,'retrieved furniture returns to the standard held layer');
-  assert.equal(stowedDecal.renderOrder,0,'a hand-held decal returns to its pre-stowed draw order');
-  assert.equal(stowedMesh.material.transparent,undefined,'retrieval restores the authored material transparency');
+  assert.equal(rebuilt.renderOrder,2);
+  assert.equal(rearHeadwear.renderOrder,2);
+  assert.equal(rearHeadwear.material.depthWrite,false);
+  assert.equal(stowedMesh.renderOrder,0);
+  assert.equal(stowedDecal.renderOrder,0);
+  assert.equal(stowedMesh.material.transparent,false);
+  assert.equal(stowedMesh.material.depthWrite,true);
+  assert.equal(game.Shattercasks.debugSnapshot().rearPortraitXray.solidShattercaskHands,true);
   deps.getPlayerInteractionRay=()=>({origin:{x:player.x/64-2,y:1,z:player.y/64},direction:{x:1,y:-.5,z:0}});
   assert(game.WorldActionInputClaims.dispatch('action1','press',{source:'desktop-mouse'}),
     'Action 1 press starts aiming through the shared cross-device input claim');
   const aimSnapshot=game.Shattercasks.debugSnapshot().throwAim;
   assert(aimSnapshot.target.x>player.x/64+1,
     'low camera angle can hit ground behind the player, but the Shattercask reticle stays forward');
-  const ring=activeScene.children.find(node=>node.name==='shattercask_ground_projected_throw_reticle'); // Actual reusable aim mesh.
-  assert(ring?.visible,'holding throw displays a ground preview');
-  assert.equal(ring.geometry.innerRadius,0,'filled footprint includes the landing point');
-  assert.equal(ring.geometry.radialSegments,6,'interior rings allow uneven ground projection');
+  const ring=activeScene.children.find(node=>node.name==='throw_reticle_spherical_preview');
+  assert(ring?.visible,'holding throw displays a spherical preview');
   assert.equal(ring.scale.x,game.Shattercasks.RADIUS,'preview matches actual blast radius');
-  assert.equal(ring.renderOrder,40,'preview draws above raised terrain covers like flasks');
-  assert.equal(groundProjectionBinds,1,'raised-surface projection is bound once');
+  assert.equal(ring.scale.y,ring.scale.x,'vertical radius matches horizontal radius');
+  assert.equal(ring.renderOrder,40);
   deps.getGroundYAtWorld=(x,z)=>.2*x-.1*z;
   game.Combat.update(.1);
-  assert(Math.abs(ring.geometry.heights[1]-.2)<1e-6,'preview outer edge follows rising terrain');
-  assert(Math.abs(ring.geometry.heights[2]-.1)<1e-6,'ground rotation uses the correct Z sign');
-  assert(ring.geometry.boundsUpdated,'terrain changes refresh culling bounds');
-  assert.equal(game.Shattercasks.debugSnapshot().throwPreview.terrainProjected,true,'mobile diagnostics report projection');
+  assert.equal(ring.position.y,game.Shattercasks.debugSnapshot().throwAim.target.y,'preview center follows the actual target height');
+  assert.equal(game.Shattercasks.debugSnapshot().throwPreview.spherical,true,'mobile diagnostics report sphere');
   deps.getPlayerInteractionRay=()=>({origin:{x:player.x/64,y:1,z:player.y/64},direction:{x:1,y:-.1,z:0}});
   assert(game.WorldActionInputClaims.dispatch('action1','release',{source:'controller'}),
     'Action 1 release completes the original claimed aim');
@@ -647,13 +807,92 @@ async function arenaScenario() {
   assert.equal(rebuilt.renderOrder,2,'drop restores the original front PNG render order');
   assert.equal(stowedMesh.renderOrder,0,'drop restores the furniture normal render order');
   assert.equal(stowedDecal.renderOrder,0,'drop restores the furniture decal native draw order');
-  assert.equal(stowedMesh.material.depthWrite,undefined,'drop restores the furniture original depth-write configuration');
+  assert.equal(stowedMesh.material.depthWrite,true,'drop retains the furniture original depth-write configuration');
   assert.equal(rearHeadwear.renderOrder,2,'drop restores the native rear head render order');
   assert.equal(rearHeadwear.material.depthWrite,false,'drop restores the native headwear depth semantics');
   assert.equal(body.children.filter(node=>node.userData?.shattercaskRearOverlay).length,0,
     'drop disposes the back-only overlay and detaches its render pass');
   assert.equal(game.Shattercasks.debugSnapshot().rearPortraitXray.skinnedBackOnlyPasses,0,
     'post-drop diagnostics confirm there is no leftover overlay');
+  // Non-cask Burdens still use their legacy carrier-specific ordering.
+  const legacy=game.Shattercasks.registerHangingBurden({id:'legacy-carry-depth',mapId:currentArea,scene:activeScene,group:authoredGroup(),data:asset,kind:'looseCrate',hanging:false});
+  assert(game.Shattercasks.pickUp(legacy));
+  let crateSurfaceQueries=0; // A non-explosive crate must not aim at a high wall and become suspended there.
+  game.HobunjiRangedCameraFocus={firstSurfacePoint(){crateSurfaceQueries++;return {x:3,y:10,z:3};}};
+  assert(game.Shattercasks.startShatterAim());
+  assert.equal(crateSurfaceQueries,0,'non-explosive crates retain ground targeting');
+  assert.equal(game.Shattercasks.debugSnapshot().throwAim.target.surfaceHit,false);
+  game.Shattercasks.cancelShatterAim();delete game.HobunjiRangedCameraFocus;
+  const legacyMesh=legacy.group.userData.meshById.values().next().value; // Same authored model, different carry policy.
+  assert.equal(legacyMesh.material.depthWrite,false);
+  assert.equal(game.Shattercasks.debugSnapshot().rearPortraitXray.skinnedBackOnlyPasses,1);
+  assert.equal(rebuilt.material[1].visible,false);
+  const legacyRear=body.children.find(node=>node.userData?.shattercaskRearOverlay); // Non-cask legacy back-only pass still shares the source rig.
+  assert.equal(legacyRear.skeleton,rebuilt.skeleton);
+  assert.equal(legacyRear.material[0].visible,false);
+  assert.equal(legacyRear.material[1].depthTest,true);
+  assert.equal(legacyRear.material[1].depthWrite,true);
+  assert(game.Shattercasks.stowOnBack());
+  assert.equal(legacyRear.material[1].depthWrite,false);
+  assert.equal(legacyMesh.renderOrder,2.15);
+  assert.equal(rebuilt.renderOrder,2.25);
+  assert(game.Shattercasks.pickUp(stowed),'solid hand cask can coexist with legacy back carry');
+  assert.equal(stowedMesh.material.depthWrite,true);
+  assert.equal(stowedMesh.renderOrder,0);
+  assert.equal(legacyMesh.material.depthWrite,false);
+  assert(game.Shattercasks.drop());
+  assert(game.Shattercasks.discardBurden(legacy));
+  assert.equal(rebuilt.material[1].visible,true);
+  assert.equal(rebuilt.renderOrder,2);
+  assert.equal(game.Shattercasks.debugSnapshot().rearPortraitXray.skinnedBackOnlyPasses,0);
+  // The flame variant takes the identical construction and carry path, including mixed slots.
+  const flame=game.Shattercasks.registerHangingBurden({id:'flame-depth-check',mapId:currentArea,scene:activeScene,group:authoredGroup(),data:asset,kind:'flameShattercask',hanging:false});
+  const flameMesh=flame.group.userData.meshById.values().next().value; // Registered ceiling/ground variant also writes solid depth.
+  assert.equal(flameMesh.material.transparent,false);
+  assert.equal(flameMesh.material.alphaTest,.1);
+  // Exercise the real lazy emitter path with the actual found-flask recipe.
+  const originalEmitters=JSON.stringify(asset.particleEmitters); // Shared furniture data must never be recolored in place.
+  const createdEmitters=[]; // Capture the exact authored records passed to the shared particle renderer.
+  game.AuthoredFurniture.createEmitterVisual=(group,record,cap)=>{
+    const fx={points:{visible:true},update(){},dispose(){}};
+    createdEmitters.push({group,record,cap,fx});
+    return fx;
+  };
+  const regular=game.Shattercasks.activeBurdenRecords().find(v=>v.kind==='shattercask');
+  game.Combat.update(.1);
+  game.Combat.update(.1);
+  assert.equal(flame.emitters,null,'flame bubbles wait for the standard alchemy palette rather than caching the wrong colors');
+  assert.equal(regular.emitters.length,2,'normal bubbles are unaffected by alchemy availability');
+  vm.runInContext(fs.readFileSync(path.join(root,'docs/js/alchemy-system.js'),'utf8'),game,{filename:'alchemy-system.js'});
+  game.Combat.update(.1);
+  const flameStreams=createdEmitters.filter(entry=>entry.group===flame.group); // Each mouth retains its own emitter.
+  const foundPalette=game.AlchemySystem.throwingFlaskColors(game.AlchemySystem.standardRecipeFor('fireFlask'));
+  const expectedColors=[foundPalette.primaryColor,foundPalette.afflictColor].map(color=>'#'+color.toString(16).padStart(6,'0'));
+  assert.equal(flameStreams.length,2);
+  assert.notEqual(expectedColors[0],expectedColors[1]);
+  for(let i=0;i<2;i++){
+    assert.equal(flameStreams[i].cap,24);
+    assert.equal(flameStreams[i].record.colorA,expectedColors[i]);
+    assert.equal(flameStreams[i].record.colorB,expectedColors[i]);
+    assert.equal(JSON.stringify(flameStreams[i].record),JSON.stringify({...asset.particleEmitters[i],colorA:expectedColors[i],colorB:expectedColors[i]}),'only the opening colors change');
+  }
+  assert.deepEqual(Array.from(flame.flameBubbleColors),expectedColors);
+  assert.equal(JSON.stringify(asset.particleEmitters),originalEmitters);
+  const regularStreams=createdEmitters.filter(entry=>entry.group===regular.group);
+  assert.equal(regularStreams.length,2);
+  assert(regularStreams.every((entry,i)=>entry.record===asset.particleEmitters[i]),'normal charges retain original authored emitters');
+  game.Combat.update(.1);
+  assert.equal(createdEmitters.filter(entry=>entry.group===flame.group).length,2,'existing visible bubbles are not rebuilt each frame');
+  assert(!code.includes('flame_shattercask_indicator'),'no floating cone mesh in the procedural spawn path');
+  assert(game.Shattercasks.pickUp(flame));
+  assert(game.Shattercasks.stowOnBack());
+  const reverseLegacy=game.Shattercasks.registerHangingBurden({id:'legacy-reverse-depth',mapId:currentArea,scene:activeScene,group:authoredGroup(),data:asset,kind:'looseCrate',hanging:false});
+  assert(game.Shattercasks.pickUp(reverseLegacy));
+  assert.equal(flameMesh.material.depthWrite,true);
+  assert.equal(flameMesh.renderOrder,0);
+  assert(game.Shattercasks.discardBurden(reverseLegacy));
+  assert.equal(game.Shattercasks.debugSnapshot().rearPortraitXray.skinnedBackOnlyPasses,0);
+  assert(game.Shattercasks.discardBurden(flame));
   const before=game.Shattercasks.debugSnapshot().vases.length;
   currentArea='town';
   await assert.rejects(game.Shattercasks.spawnRandomInDevArena(),/Testing Arena/);
@@ -665,7 +904,8 @@ async function arenaScenario() {
   game.RangedWeapons={triggerPlayerVisual(){},cancelPlayerHold(){cancelledThrows++;}};
   assert(game.Shattercasks.toolArchTap(),'dropped charge can be picked up again');
   assert(game.Shattercasks.startShatterAim(),'aim can restart with the same preview');
-  assert.equal(groundProjectionBinds,1,'repeated aiming reuses the same projected mesh');
+  assert.equal(groundProjectionBinds,0,'spherical preview never binds ground projection');
+  assert.equal(activeScene.children.find(node=>node.name==='throw_reticle_spherical_preview'),ring,'repeated aim reuses the same sphere');
   const carried=game.Shattercasks.activeBurdenRecords().find(vase=>vase.carried); // Actual physical burden; its original tile is not its position while held.
   const rayAt=(sx,sy,sz,ex,ey,ez)=>game.Shattercasks.projectileHit({x:sx,y:sy,z:sz},{x:ex,y:ey,z:ez},0,1,currentArea);
   const world=carried.group.getWorldPosition(new Vector3()); // Weapon/portrait transforms move the carried geometry in world space.
@@ -695,13 +935,63 @@ async function arenaScenario() {
   assert.equal(game.Shattercasks.getBurden(spare.id,currentArea),null,'the real charge is consumed exactly once');
   assert.equal(blasts[backBlastIndex]?.x,carrierX,'back explosion uses the carrier exact world X');
   assert.equal(blasts[backBlastIndex]?.z,carrierZ,'back explosion uses the carrier exact world Z');
+  // Real held Burden input and flight, with a deterministic raised-floor profile for each Witch-bomb tradition.
+  delete game.HeldActionAnimations;delete game.RangedWeapons;
+  game.performance={now:()=>1000}; // VM has no browser clock; registration captures an unchanged fuse origin.
+  const bombKinds=['hronalWitchBomb','tothalWitchBomb','kanthicWitchBomb']; // Same production kind keys used by the fuse module.
+  game.HronalWitchBombs={isWitchBombKind:kind=>bombKinds.includes(kind),LANDING_CENTER_HEIGHT:.45,BLAST_RADIUS:2.4};
+  vm.runInContext(fs.readFileSync(path.join(root,'docs/js/throw-cover-trajectory.js'),'utf8'),game,{filename:'throw-cover-trajectory.js'});
+  player.x=1.5*64;player.y=1.5*64;body.position.set(1.5,4,1.5);
+  deps.getGroundYAtWorld=()=>0;
+  deps.getPlayerInteractionRay=()=>({origin:{x:1.5,y:5.5,z:1.5},direction:{x:1,y:-.5,z:0}});
+  for(const kind of bombKinds){
+    const group=authoredGroup(),impacts=[]; // Record actual shared throw resolution, not a synthetic call to the impact handler.
+    group.position.set(1.5,4.45,1.5);
+    const bomb=game.Shattercasks.registerHangingBurden({id:'throw-'+kind,mapId:currentArea,scene:activeScene,group,data:asset,kind,hanging:false,fuseSeconds:10,fallGroundY:()=>4.45,onImpact:(record,cause)=>{impacts.push({cause,y:record.group.position.y});return false;}});
+    const fuseStart=bomb.spawnedAtMs;
+    assert(game.Shattercasks.pickUp(bomb));
+    assert(game.Shattercasks.startShatterAim());
+    assert.equal(game.Shattercasks.debugSnapshot().throwPreview.radius,2.4,'preview uses the actual Witch-bomb blast radius');
+    assert.equal(game.Shattercasks.debugSnapshot().throwAim.target.y,4.45,'preview aims at the sphere center above the raised floor');
+    assert(game.Shattercasks.releaseShatterAim());
+    let flew=false;for(let i=0;i<20;i++){game.Shattercasks.tick(.1);flew ||= !!game.Shattercasks.debugSnapshot().throwFlight;}
+    assert(flew,'all three traditions use the native ballistic throw');
+    assert.deepEqual(impacts,[{cause:'throw-ground-impact',y:4.45}],'landing resolves once at the actual story elevation');
+    assert.equal(bomb.flying,false);assert.equal(bomb.exploded,false);assert.equal(bomb.spawnedAtMs,fuseStart);
+    assert.equal(bomb.col,Math.floor(bomb.group.position.x),'landed bomb is interactable on its new column');
+    assert.equal(bomb.row,Math.floor(bomb.group.position.z),'landed bomb is interactable on its new row');
+    assert.notEqual(bomb.col,1,'test flight actually left its original tile');
+    game.Shattercasks.discardBurden(bomb);
+  }
+  // A door/wall appearing after release must stop the arc at contact and let the intact bomb fall, not teleport.
+  for(const burden of game.Shattercasks.activeBurdenRecords())game.Shattercasks.discardBurden(burden); // Isolate this physical collision from earlier arena targets.
+  const coverGroup=authoredGroup(),coverImpacts=[]; // Record only the real shared falling-burden contact.
+  coverGroup.position.set(1.5,4.45,1.5);
+  const coverBomb=game.Shattercasks.registerHangingBurden({id:'throw-live-cover',mapId:currentArea,scene:activeScene,group:coverGroup,data:asset,kind:'hronalWitchBomb',hanging:false,fuseSeconds:10,fallGroundY:()=>4.45,onImpact:(record,cause)=>{coverImpacts.push({cause,y:record.group.position.y});return false;}});
+  assert(game.Shattercasks.pickUp(coverBomb));assert(game.Shattercasks.startShatterAim());assert(game.Shattercasks.releaseShatterAim());
+  for(let i=0;i<10&&!game.Shattercasks.debugSnapshot().throwFlight;i++)game.Shattercasks.tick(.1);
+  const launched=game.Shattercasks.debugSnapshot().throwFlight;
+  assert(launched,'test wall closes only after launch');
+  const coverX=launched.origin.x+(launched.target.x-launched.origin.x)*.75;
+  deps.canOccupyAt=x=>x/64<coverX;
+  for(let i=0;i<30;i++)game.Shattercasks.tick(.1);
+  delete deps.canOccupyAt;
+  assert.equal(coverBomb.flying,false);assert.equal(coverBomb.exploded,false);
+  assert(coverBomb.group.position.x<coverX,'live cover keeps the bomb on the near side');
+  assert.deepEqual(coverImpacts,[{cause:'throw-cover-ground-impact',y:4.45}],'cover hit falls to the proper story and lands once');
+  assert.equal(coverBomb.col,Math.floor(coverBomb.group.position.x));
+  game.Shattercasks.discardBurden(coverBomb);
   for(let r=1;r<8;r++)for(let c=1;c<8;c++)tiles[r][c]={type:'rock'};
   await assert.rejects(game.Shattercasks.spawnRandomInDevArena(),/No unoccupied walkable tile/);
   assert.equal(modelBuilds,5,'no art created for rejected requests');
 }
 (async()=>{
   await arenaScenario();
+  await scenario(false,false,null,true); // Real procedural Flame Shattercask and loot palette lifecycle.
+  await scenario(false,false,.32);
+  await scenario(false,false,-.12);
   await scenario(false);
   await scenario(true);
+  await scenario(false,true); // Co-op: guests in, out of, and on another map from the radius.
   console.log('PASS shattercasks: model silhouette raycast + 5-tile area effect + loot + reload');
 })().catch(error=>{console.error(error);process.exitCode=1;});

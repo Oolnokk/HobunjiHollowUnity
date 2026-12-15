@@ -35,7 +35,7 @@ class Mesh {
   traverse(fn){fn(this);for(const c of [...this.children])c.traverse?.(fn);}
   getWorldPosition(v){const e=this.matrixWorld.elements;return v.set(e[12],e[13],e[14]);}
 }
-const THREE={Matrix3,Vector2,Vector3,BufferGeometry:Geometry,Float32BufferAttribute:Attribute,Mesh,MeshBasicMaterial:Material,DoubleSide:2};
+const THREE={Matrix3,Vector2,Vector3,BufferGeometry:Geometry,Float32BufferAttribute:Attribute,Mesh,MeshBasicMaterial:Material,DoubleSide:2,FrontSide:0};
 
 // Quad facing +z (or -z) of the given width (x) and height (y) at depth z.
 function quad(width,height,z=0,facing=1){const w=width/2,h=height/2;return facing<0?[-w,-h,z, w,h,z, w,-h,z, -w,-h,z, -w,h,z, w,h,z]:[-w,-h,z, w,-h,z, w,h,z, -w,-h,z, w,h,z, -w,h,z];}
@@ -86,7 +86,21 @@ const engravings=mesh=>mesh.children.filter(c=>c.userData.furniturePattern);
   assert.equal(R.analyze(shaft,root)[0].cls,'broad');
   assert.deepEqual(R.analyze(westWall,root).map(r=>r.cls).sort(),['broad','inner'],'false pillar walls: outer face broad, inside face inner');
 
+  // A slab with two horizontal faces, rendered by the actual decorator rather than only rule metadata.
+  const roof=meshOf('ruin-room-ceiling-test',[-4,2,-3, 4,2,-3, 4,2,3, -4,2,-3, 4,2,3, -4,2,3, -4,2.3,-3, 4,2.3,3, 4,2.3,-3, -4,2.3,-3, -4,2.3,3, 4,2.3,3]);
+  roof.userData.ruinCeilingPattern=true;root.add(roof);
+  const plainRoof=meshOf('ruin-room-ceiling-ordinary',Array.from(roof.geometry.getAttribute('position').array));root.add(plainRoof);
   S.decorateRuin(root,7);
+  assert.equal(engravings(roof).length,1,'Kanthic ceiling has a real engraving');
+  assert.equal(engravings(roof)[0].geometry.getAttribute('position').count,6,'only the underside triangles are engraved');
+  assert.equal(engravings(roof)[0].material.side,THREE.FrontSide,'no ceiling artwork is visible through the back');
+  assert.equal(engravings(roof)[0].userData.furniturePattern.scale,6,'ceiling tile is 1.5 times the wall tile');
+  assert.equal(engravings(plainRoof).length,0,'non-Kanthic roofs remain plain');
+  const ROT_X_90=[1,0,0,0, 0,0,1,0, 0,-1,0,0, 0,3,0,1]; // V50 plane faces +Z locally, -Y after rotation.
+  const rotatedRoof=meshOf('ruin-room-ceiling-rotated',quad(8,6),ROT_X_90);rotatedRoof.userData.ruinCeilingPattern=true;root.add(rotatedRoof);
+  S.decorateRuin(rotatedRoof,7);
+  assert.equal(engravings(rotatedRoof).length,1,'rotated XY roof uses its world-space underside region');
+  assert.equal(engravings(rotatedRoof)[0].geometry.getAttribute('position').count,6);
   const types=root.userData.ruinPatternTypes;
   assert.equal(engravings(wall).length,1,'flat wall face is patterned');
   assert.equal(engravings(wall)[0].userData.furniturePattern.scale,4,'default tile 4');
@@ -103,6 +117,23 @@ const engravings=mesh=>mesh.children.filter(c=>c.userData.furniturePattern);
   assert.equal(S.surfaceCategory('ruin_wall',''),'wall');
   assert.equal(S.surfaceCategory('false pillar (part)',''),'pillar');
   assert.equal(S.surfaceCategory('pillar_square › Square Tapered Shaft',' wall'),'pillar','the mesh\'s own type beats an ancestor wall role');
+  { // V50 masonry: wall panels sit in per-story groups named "...-floor-N". That name must not read as a floor surface.
+    const masonry=group('ruin-v50-engraved-masonry');
+    const story=group('ruin-v50-masonry-floor-1',{ruinStoryGroup:true});
+    const panel=meshOf('v50 ruin wall panel',quad(.89,1.64));panel.userData.interiorRuinRole='wall';
+    story.add(panel);masonry.add(story);
+    assert.equal(R.resolve(panel,masonry).nameExcluded,false,'a story group name is not a floor');
+    const tracked=[];window.HobunjiLiveLoadingStatus={track:(promise,label)=>{tracked.push({promise,label});return promise;}};
+    S.decorateRuin(masonry,7);
+    delete window.HobunjiLiveLoadingStatus;
+    assert.equal(engravings(panel).length,1,'V50 wall panels inside a story group are engraved');
+    assert.equal(tracked.length,1,'the ruin entry loader is told about the carving work');
+    assert.equal(tracked[0].label,'ruin engravings');
+    await tracked[0].promise;
+    assert.notEqual(engravings(panel)[0].userData.furniturePattern.status,'loading','the tracked promise settles only once the atlas is finished (ready or failed)');
+    const realFloor=group('ruin-v50-masonry-floor-2');const floorPanel=meshOf('v50 ruin wall panel',quad(.89,1.64));realFloor.add(floorPanel);masonry.add(realFloor);
+    assert.equal(R.resolve(floorPanel,masonry).nameExcluded,true,'an unflagged "floor" ancestor still excludes');
+  }
   assert.equal(engravings(nicheSideSegment).length,1,'the false pillar\'s split niche-side wall segments are patterned like the real shaft face');
   assert.equal(engravings(housingPlinth).length,0,'the false pillar\'s plinth stays plain like a real one');
   assert.equal(engravings(sealPlane).length,0,'seal planes are name-excluded');
@@ -130,6 +161,7 @@ const engravings=mesh=>mesh.children.filter(c=>c.userData.furniturePattern);
   // Tile for all.
   panel.onAction('scale-all',{scale:2});
   assert.equal(engravings(westWall)[0].userData.furniturePattern.scale,2);
+  assert.equal(engravings(roof)[0].userData.furniturePattern.scale,3,'ceiling follows a changed wall tile size');
   assert.equal(engravings(shaft)[0].userData.furniturePattern.scale,3,'piece scale still wins over the all-types default');
   panel.onAction('scale-all',{scale:4});
   // Pick: a fake raycaster hit identifies the wall's face.

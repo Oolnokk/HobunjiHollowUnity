@@ -455,7 +455,22 @@
     p2.y = Math.max(p1.y, p2.y - rise * concavity * .60); // Accelerate upward near the object: concave, rather than convex, vertical profile.
     const curve = new THREE.CatmullRomCurve3([a, p1, p2, b], false, 'centripetal');
     const segments = Math.min(80, Math.max(16, Math.ceil(dist * 12))); // Static, bounded tube resolution; only draw ranges change per frame.
-    const geometry = new THREE.TubeGeometry(curve, segments, recipe.branchRadius, 6, false);
+    const geometry = taperedBranchGeometry(THREE, curve, segments, recipe.branchRadius);
+    const position = geometry.getAttribute('position');
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.name = 'Growth branch ' + (index + 1);
+    mesh.userData.rootGrowthBranch = true;
+    mesh.userData.noOutline = false; // Same outline eligibility as FoliageGenerator surface roots.
+    mesh.layers?.enable?.(1); // Runtime shell pass already selects layer 1; editor preview uses the same layer.
+    mesh.userData.fullDrawCount = geometry.index ? geometry.index.count : position.count;
+    prepareStrandReveal(mesh,[{vertexStart:0,indexStart:0,radial:6,ringCount:segments+1}]);
+    mesh.geometry.setDrawRange(0, 0);
+    return mesh;
+  }
+
+  // Both animated roots and completed woven nests use this exact tapered tube builder.
+  function taperedBranchGeometry(THREE, curve, segments, radius) {
+    const geometry = new THREE.TubeGeometry(curve, segments, radius, 6, false);
     const position = geometry.getAttribute('position');
     for (let ring = 0; ring <= segments; ring++) {
       const center = curve.getPointAt(ring / segments), taper = 1 - .63 * smooth(ring / segments);
@@ -468,15 +483,116 @@
       }
     }
     position.needsUpdate = true; geometry.computeVertexNormals();
+    return geometry;
+  }
+
+  const wovenNestTemplates = new WeakMap(); // Per-Three runtime, bounded reusable CPU geometry templates; live nests own their clones.
+
+  // Fully grown, furniture-local branch geometry. No substrate, growth
+  // controller, scene raycasts or per-frame work are needed for a deadwood nest.
+  function buildWovenNest(THREE, part, seed = 'nest') {
+    const t = part?.transform || {}; // Original authored cup dimensions and local origin.
+    const sx = Number(t.sx), sy = Number(t.sy), sz = Number(t.sz);
+    if (![sx, sy, sz].every(v => Number.isFinite(v) && v > 0)) return null;
+    const cacheKey = JSON.stringify([String(seed), sx, sy, sz]); // Only dimensions and seed affect local branch geometry.
+    let templates = wovenNestTemplates.get(THREE);
+    if (!templates) { templates = new Map(); wovenNestTemplates.set(THREE, templates); }
+    let template = templates.get(cacheKey);
+    if (!template) {
+      template = buildWovenNestGeometry(THREE, sx, sy, sz, seed);
+      if (templates.size >= 8) {
+        const oldest = templates.keys().next().value;
+        templates.get(oldest).geometry.dispose();
+        templates.delete(oldest);
+      }
+      templates.set(cacheKey, template);
+    }
+    const geometry = template.geometry.clone(); // No shared disposable instance buffers; cache avoids recalculating spines/normals.
+    const color = '#775337'; // Natural dry wood instead of the former golden woven fill.
+    const texture = root.FoliageGenerator?.surfaceGrowthDefaults?.('roots')?.texture || TEMPLE_ROOT_FINISH.texture;
+    const sprite = root.HobunjiSpritePngSurface || root.HobunjiPngPlaneUnlit;
+    const material = sprite?.makeMaterial
+      ? sprite.makeMaterial(THREE, null, 'nest_root_solid', {color: parseInt(color.slice(1), 16)})
+      : new THREE.MeshBasicMaterial({color});
     const mesh = new THREE.Mesh(geometry, material);
-    mesh.name = 'Growth branch ' + (index + 1);
+    const surfaces = root.NaturalSurfaceMaterials?.forThree?.(THREE) || root.NaturalSurfaceMaterials;
+    if (surfaces?.naturalizeMesh) {
+      surfaces.naturalizeMesh(mesh, 'trunks', 'strand-stretch', {texture, tint: color, tintTreatment: 'body-sprite-tint'});
+      if (mesh.material !== material) {
+        mesh.material = mesh.material.clone(); // Instance owns material; bark texture remains shared.
+        material.dispose();
+      }
+    }
+    mesh.name = 'Woven root branches';
+    mesh.layers?.enable?.(1);
     mesh.userData.rootGrowthBranch = true;
-    mesh.userData.noOutline = false; // Same outline eligibility as FoliageGenerator surface roots.
-    mesh.layers?.enable?.(1); // Runtime shell pass already selects layer 1; editor preview uses the same layer.
-    mesh.userData.fullDrawCount = geometry.index ? geometry.index.count : position.count;
-    prepareStrandReveal(mesh,[{vertexStart:0,indexStart:0,radial:6,ringCount:segments+1}]);
-    mesh.geometry.setDrawRange(0, 0);
+    mesh.userData.wovenNest = true;
+    mesh.userData.wovenNestBranchCount = template.branchCount;
+    mesh.userData.wovenNestTriangles = geometry.index.count / 3;
     return mesh;
+  }
+
+  function buildWovenNestGeometry(THREE, sx, sy, sz, seed) {
+    const random = randomFromSeed(String(seed)); // Stable nest shape, independent of gameplay RNG.
+    const radius = Math.min(sy * .14, Math.min(sx, sz) * .035); // Branch thickness leaves the old basin open.
+    const bottom = -sy * .5;
+    const geometries = []; // Temporary individual tubes, merged into a single draw call below.
+    function addBranch(points, thickness, segments) {
+      const curve = new THREE.CatmullRomCurve3(points, false, 'centripetal');
+      geometries.push(taperedBranchGeometry(THREE, curve, segments, thickness));
+    }
+    // Overlapping arcs weave around the outside of the bowl; stagger their
+    // start angles, elevations and curvature rather than using perfect rings.
+    for (let i = 0; i < 18; i++) {
+      const layer = i % 3, angle = i * Math.PI * 2 / 18 + (random() - .5) * .22;
+      const span = 2.15 + random() * 1.15, points = [];
+      const height = bottom + sy * (.25 + layer * .29);
+      for (let j = 0; j <= 7; j++) {
+        const f = j / 7, a = angle + span * f;
+        const radial = .40 + layer * .039 + Math.sin(f * Math.PI * 3 + i) * .018;
+        const y = height + Math.sin(a * 3 + i) * sy * .085 + (random() - .5) * sy * .09;
+        points.push(new THREE.Vector3(Math.cos(a) * sx * radial, y, Math.sin(a) * sz * radial));
+      }
+      addBranch(points, radius * (.8 + random() * .35), 12);
+    }
+    // Crosswoven floor twigs are beneath the clutch; they curve up only at
+    // their ends and leave the center at the existing basin-floor height.
+    for (let axis = 0; axis < 2; axis++) for (let i = 0; i < 7; i++) {
+      const offset = (i - 3) * .108, extent = Math.sqrt(.40 * .40 - offset * offset);
+      const points = [];
+      for (let j = 0; j <= 4; j++) {
+        const f = j / 4, along = (f * 2 - 1) * extent;
+        const cross = offset + (random() - .5) * .025;
+        const y = bottom + sy * (.15 + axis * .065 + .30 * Math.pow(Math.abs(f * 2 - 1), 3));
+        points.push(new THREE.Vector3((axis ? along : cross) * sx, y, (axis ? cross : along) * sz));
+      }
+      addBranch(points, radius * (.63 + random() * .27), 8);
+    }
+    // Bounded, indexed merge: retain each branch's UV seam and bark mapping.
+    const vertices = geometries.reduce((n, g) => n + g.attributes.position.count, 0);
+    const indexCount = geometries.reduce((n, g) => n + g.index.count, 0);
+    const positions = new Float32Array(vertices * 3), uvs = new Float32Array(vertices * 2);
+    const indices = new Uint16Array(indexCount); // 32 bounded tubes are well below 65,536 vertices.
+    let vertexOffset = 0, indexOffset = 0;
+    for (const g of geometries) {
+      positions.set(g.attributes.position.array, vertexOffset * 3);
+      const sourceUv = g.attributes.uv; // Three TubeGeometry uses U along the spine; shared bark growth expects V along the spine.
+      for (let i = 0; i < sourceUv.count; i++) {
+        uvs[(vertexOffset + i) * 2] = sourceUv.getY(i);
+        uvs[(vertexOffset + i) * 2 + 1] = sourceUv.getX(i);
+      }
+      for (let i = 0; i < g.index.count; i++) indices[indexOffset++] = g.index.getX(i) + vertexOffset;
+      vertexOffset += g.attributes.position.count;
+      g.dispose();
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+    geometry.computeVertexNormals();
+    geometry.computeBoundingBox();
+    geometry.computeBoundingSphere();
+    return {geometry, branchCount: geometries.length};
   }
 
   function* createSteps(options = {}) {
@@ -809,5 +925,5 @@
     }finally{if(!complete)disposeGenerated([targetGrowth]);}
   }
 
-  root.LiveRootGrowth = {version:2, DEFAULTS, TEMPLE_ROOT_FINISH, normalizeRecipe, create, createAsync, createCoverAsync};
+  root.LiveRootGrowth = {version:2, DEFAULTS, TEMPLE_ROOT_FINISH, normalizeRecipe, create, createAsync, createCoverAsync, buildWovenNest};
 })(typeof window !== 'undefined' ? window : globalThis);

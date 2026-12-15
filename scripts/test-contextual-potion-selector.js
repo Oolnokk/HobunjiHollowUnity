@@ -51,13 +51,14 @@ function renderEntries(nextMode, entries, rawMode = false) {
 }
 
 const defs = {
-  control:{ id:'control', label:'Control Remedy', icon:'🪨' },
-  heal:{ id:'heal', label:'Healing Potion', icon:'💚' },
-  stamina:{ id:'stamina', label:'Stamina Potion', icon:'💨' },
-  clarity:{ id:'clarity', label:'Potion of Clarity', icon:'👁️' },
-  strength:{ id:'strength', label:'Potion of Strength', icon:'💪' },
-  speed:{ id:'speed', label:'Potion of Speed', icon:'🏃' },
-  venom:{ id:'venom', label:'Venom Flask', icon:'☠️' },
+  control:{ id:'control', useMode:'drink', label:'Control Remedy', icon:'🪨' },
+  heal:{ id:'heal', useMode:'drink', label:'Healing Potion', icon:'💚' },
+  stamina:{ id:'stamina', useMode:'drink', label:'Stamina Potion', icon:'💨' },
+  clarity:{ id:'clarity', useMode:'drink', label:'Potion of Clarity', icon:'👁️' },
+  strength:{ id:'strength', useMode:'drink', label:'Potion of Strength', icon:'💪' },
+  speed:{ id:'speed', useMode:'drink', label:'Potion of Speed', icon:'🏃' },
+  venom:{ id:'venom', useMode:'throw', label:'Venom Flask', icon:'☠️' },
+  fire:{ id:'fire', useMode:'throw', label:'Fire Flask', icon:'🔥' },
 };
 const control = { itemKey:'alchemy_control_p0', payload:{recipeId:'control',potencyTier:0}, recipe:defs.control, count:1 };
 const healing = { itemKey:'alchemy_heal_p0', payload:{recipeId:'heal',potencyTier:0}, recipe:defs.heal, count:2, score:100 };
@@ -66,7 +67,10 @@ const clarity = { itemKey:'alchemy_clarity_p0', payload:{recipeId:'clarity',pote
 const strength = { itemKey:'alchemy_strength_p0', payload:{recipeId:'strength',potencyTier:0}, recipe:defs.strength, count:1 };
 const speed = { itemKey:'alchemy_speed_p0', payload:{recipeId:'speed',potencyTier:0}, recipe:defs.speed, count:1 };
 const venom = { itemKey:'alchemy_venom_p0', payload:{recipeId:'venom',potencyTier:0}, recipe:defs.venom, count:3 };
-const allItems = [control, healing, strength, speed, clarity, stamina, venom];
+const venomStrong = { itemKey:'alchemy_venom_p3', payload:{recipeId:'venom',potencyTier:3}, recipe:defs.venom, count:2 }; // Highest owned Venom potency must win despite appearing after weaker stacks.
+const venomWeak = { itemKey:'alchemy_venom_p1', payload:{recipeId:'venom',potencyTier:1}, recipe:defs.venom, count:8 }; // A larger quantity must not take precedence over stronger potency.
+const fireFlask = { itemKey:'alchemy_fire_p1', payload:{recipeId:'fire',potencyTier:1}, recipe:defs.fire, count:1 }; // Distinct flask recipes must remain independently selectable.
+const allItems = [control, healing, strength, speed, clarity, stamina, venom, venomStrong, venomWeak, fireFlask];
 
 function itemLabel(entry) {
   const tier = Math.max(0, Math.min(4, Number(entry.payload?.potencyTier) || 0));
@@ -131,7 +135,13 @@ const arc = {
     syncActive();
     return true;
   },
-  movePointer() { return true; },
+  movePointer(x) {
+    // The harness maps x to a slot region, emulating a root gateway whose
+    // position maps to a different item after the category unfolds.
+    activeIndex = Math.max(0, Math.min(slots.length - 1, Math.round(x / 20)));
+    syncActive();
+    return true;
+  },
   releaseSelection() { return this.commit(); },
   commit() {
     if (mode === 'item') {
@@ -194,13 +204,44 @@ global.window = {
     debugSnapshot() { return { lastError:null }; },
   },
 };
+let quickPending = null; // Simulated native animation callbacks.
+const drinks = []; // Exact keys consumed at the simulated strike.
+window.HobunjiDrunkGameplayBridge = {
+  isQuickPotionActive: () => !!quickPending,
+  queueQuickPotion(itemKey, onFinish) {
+    if (quickPending) return false;
+    quickPending = { itemKey, onFinish };
+    return true;
+  },
+};
+let quickFlaskPending = null; // Models the native exact-slot flask handoff, not synthetic DOM clicks.
+window.AlchemyFlasks = {
+  isQuickFlaskActive: () => !!quickFlaskPending,
+  quickSelectionSnapshot: () => quickFlaskPending,
+  selectQuickFlask(itemKey, onFinish) {
+    const entry = allItems.find(item => item.itemKey === itemKey && item.count > 0);
+    if (!entry || quickFlaskPending || heldMode !== 'tool') return false;
+    quickFlaskPending = { itemKey, priorSlot: activeCombatSlot, onFinish };
+    equipExact(entry);
+    return true;
+  },
+};
+function finishQuickFlask(reason = 'flask-release') {
+  const pending = quickFlaskPending;
+  assert.ok(pending, 'A flask must have been readied first');
+  quickFlaskPending = null;
+  heldMode = 'tool';
+  heldItemKey = null;
+  activeCombatSlot = pending.priorSlot;
+  pending.onFinish({ reason, ok: reason === 'flask-release', restored: true, priorSlot: pending.priorSlot });
+}
 window.AlchemySystem = {
   RECIPE_DEFS:defs,
   POTION_ITEMS:Object.fromEntries(allItems.map(entry => [entry.itemKey, entry.payload])),
   parseBrewedItemKey:key => window.AlchemySystem.POTION_ITEMS[key] || null,
   contextualRestoratives:() => contextual,
   potionCategoryState:() => categoryState(),
-  drinkPotion:itemKey => ({ ok:true, itemKey }),
+  drinkPotion:itemKey => { drinks.push(itemKey); return { ok:true, itemKey }; },
 };
 
 require(path.join(__dirname, '..', 'docs/js/mobile-potion-category-drag.js'));
@@ -224,6 +265,22 @@ assert.strictEqual(activeCombatSlot, combatSlotBeforeBandage, 'bandaging must pr
 assert.strictEqual(debug().lastTapBandage.started, true, 'tap-to-bandage routing must be visible in diagnostics');
 assert.strictEqual(tapBandageWindowOpen(), false, 'closing the selector clears the quick-bandage grace window');
 
+function finishQuickPotion(itemKey) {
+  assert.strictEqual(quickPending?.itemKey, itemKey);
+  assert.strictEqual(heldMode, 'tool', 'selection must not change held mode');
+  assert.strictEqual(heldItemKey, null, 'selection must not equip an inventory item');
+  assert.strictEqual(debug().lastSelection.commitPath, 'animated-quick-drink');
+  assert.strictEqual(drinks.includes(itemKey), false, 'selection must not consume before strike');
+  window.AlchemySystem.drinkPotion(itemKey);
+  const pending = quickPending;
+  quickPending = null;
+  pending.onFinish({ reason:'finished', ok:true });
+  assert.strictEqual(drinks.filter(key => key === itemKey).length, 1);
+  assert.strictEqual(weaponSwitchClicks, 0, 'no weapon switch is necessary');
+  assert.strictEqual(activeCombatSlot, 'ranged');
+  assert.strictEqual(debug().lastRestore.ok, true);
+}
+
 // Reproduce the reported bug: HUD text claims Strength while the underlying
 // ordinary item index is Control Remedy. Exact-key routing must ignore it.
 contextual = [];
@@ -237,8 +294,10 @@ selector.scrollEntries(-1); // Enter Buffs.
 selector.scrollEntries(-1); // Strength is nearest Cancel after display reversal.
 assert.strictEqual(debug().active, 'Potion of Strength ×1', 'Strength must be the highlighted buff');
 selector.releaseSelection();
-assert.strictEqual(heldItemKey, strength.itemKey, 'Strength selection must equip Strength, never stale Control Remedy');
-assert.strictEqual(debug().lastSelection.commitPath, 'legacy-exact', 'buffs must use game.js exact-key potion callback');
+assert.strictEqual(selector.openPotions(), false, 'Repeated selection cannot replace an active drink');
+selector.releaseSelection();
+assert.strictEqual(bandageStarts, 1, 'Repeated quick tap cannot bandage during the active drink');
+finishQuickPotion(strength.itemKey);
 assert.strictEqual(debug().lastSelection.itemKey, strength.itemKey, 'diagnostics must report the exact selected Strength key');
 
 // Speed is the next buff farther counterclockwise and must resolve independently.
@@ -248,11 +307,9 @@ selector.scrollEntries(-1);
 selector.scrollEntries(-1);
 assert.strictEqual(debug().active, 'Potion of Speed ×1', 'Speed must be independently highlightable');
 selector.releaseSelection();
-assert.strictEqual(heldItemKey, speed.itemKey, 'Speed selection must equip the exact Speed key');
-assert.strictEqual(debug().lastSelection.commitPath, 'legacy-exact', 'Speed must use exact-key routing');
+finishQuickPotion(speed.itemKey);
 
-// Clarity is a contextual Cure, not a buff. It uses the legacy Cures list's
-// private _selectHeldInventoryKey callback and must not fall onto Control Remedy.
+// Clarity is a contextual Cure and must not fall onto Control Remedy.
 contextual = [clarity];
 buffs = [];
 flasks = [];
@@ -263,12 +320,9 @@ selector.openPotions();
 selector.scrollEntries(-1);
 assert.strictEqual(debug().active, 'Potion of Clarity ×1', 'Clarity must be highlighted from contextual medicine');
 selector.releaseSelection();
-assert.strictEqual(heldItemKey, clarity.itemKey, 'Clarity selection must equip Clarity, never Control Remedy');
-assert.strictEqual(debug().lastSelection.commitPath, 'legacy-exact', 'Cures must use exact-key routing');
+finishQuickPotion(clarity.itemKey);
 
-// Stamina is contextual Restore but not represented in the old Healing/Cures
-// hierarchy. Its fallback must inspect the actual active item-arc slot rather
-// than stale #itemName; start underlying selection on Control Remedy again.
+// Stamina must queue its exact potency directly, regardless of the stale HUD label.
 contextual = [stamina];
 cures = [];
 inventoryIndex = 0;
@@ -276,26 +330,25 @@ itemName.textContent = 'Stamina Potion · Potency 2';
 selector.openPotions();
 selector.scrollEntries(-1);
 selector.releaseSelection();
-assert.strictEqual(heldItemKey, stamina.itemKey, 'Stamina fallback must cycle to the real Stamina stack despite stale HUD text');
-assert.strictEqual(debug().lastSelection.commitPath, 'item-arc', 'non-legacy resource restoratives must use the active item-arc fallback');
+finishQuickPotion(stamina.itemKey);
 
-// Temporary item handoff still restores the exact prior combat slot after use.
-window.AlchemySystem.drinkPotion(stamina.itemKey);
-assert.strictEqual(heldMode, 'tool', 'successful drinking must leave temporary item mode');
-assert.strictEqual(activeCombatSlot, 'ranged', 'successful drinking must restore the exact prior ranged slot');
-assert.strictEqual(debug().lastRestore.ok, true, 'restoration must remain visible in diagnostics');
-
-// Flask exact-key routing and post-release restoration remain intact.
+// Flask stacks remain owned but no longer appear in the quick-potion hierarchy.
 contextual = [];
-flasks = [venom];
+buffs = [];
+flasks = [venom, fireFlask, venomStrong, venomWeak];
 selector.openPotions();
+assert.deepStrictEqual(debug().rootOrder, ['Cancel'], 'flasks no longer expose a quick-potion gateway');
 selector.scrollEntries(1);
-selector.scrollEntries(1);
+assert.strictEqual(debug().active, 'Cancel', 'the retired flask direction cannot select a throwable');
 selector.releaseSelection();
-assert.strictEqual(heldItemKey, venom.itemKey, 'Flask selection must equip the exact Flask key');
-assert.strictEqual(debug().lastSelection.commitPath, 'legacy-exact', 'Flasks must use exact-key routing');
-document.dispatchEvent(new CustomEvent('hobunji-alchemy-change', { detail:{ type:'flask-release', itemKey:venom.itemKey } }));
-assert.strictEqual(activeCombatSlot, 'ranged', 'flask release must restore prior ranged slot');
+assert.strictEqual(quickFlaskPending, null, 'quick potion selection never equips a flask');
+assert.strictEqual(heldMode, 'tool', 'retiring the flask gateway preserves the drawn weapon');
+assert.strictEqual(flasks.length, 4, 'retiring the gateway does not remove any inventory stacks');
+contextual = [healing];
+selector.openPotions();
+selector.scrollEntries(-1);
+selector.releaseSelection();
+finishQuickPotion(healing.itemKey);
 
 // No-useful-medicine layouts retain centered/default Cancel and omit stale hierarchy labels.
 contextual = [];
@@ -311,6 +364,6 @@ assert.strictEqual(debug().active, 'Cancel', 'empty clockwise side must bounce t
 assert.ok(!debug().rootOrder.some(label => /medicine|utility/i.test(label)), 'legacy Medicine/Utility labels must not leak into contextual root diagnostics');
 selector.releaseSelection();
 
-assert.ok(weaponSwitchClicks >= 2, 'restoration must use the existing weapon quick-switch path');
+assert.strictEqual(weaponSwitchClicks, 0, 'Restoration never uses synthetic weapon-switch button clicks');
 assert.strictEqual(debug().mode, 'hold-scroll-contextual', 'diagnostics must identify contextual selector mode');
 console.log('Contextual potion selector exact-key tests passed.');

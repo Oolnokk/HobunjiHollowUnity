@@ -11,7 +11,10 @@ const held = fs.readFileSync('docs/js/held-object-render-order.js', 'utf8'); // 
 const game = fs.readFileSync('docs/game.js', 'utf8'); // The real weapon factory supplies plating/mastery metal options.
 const hub = fs.readFileSync('docs/tools/multi-sprite-weapon-editor/app.js','utf8'); // Only used in the standalone authoring iframe.
 new Function(src);new Function(registry);new Function(hub);
-assert.match(game,/metalOptions: \(\) => metalToolRecolorOptions\(itemKey\)/);
+// The weapon factory moved to js/character-held-tools.js: the player's tools get the player's plating/mastery
+// metal options, every other holder its own (executed in scripts/test-character-visuals.js).
+assert.match(game,/playerMetalOptions: metalToolRecolorOptions/);
+assert.match(fs.readFileSync('docs/js/character-held-tools.js', 'utf8'),/metalOptions: key => deps\.playerMetalOptions\(key\)/);
 assert.match(game,/hachutuTorchFlail: \{[^\n]*metalKey: 'tinBronze'/);
 assert.match(vfx,/assembly\.enchantmentTargets\(heldVisual\)/);
 assert.match(vfx,/snapshot\.maskByPlane\?\.get\(emitter\.plane\)/);
@@ -28,19 +31,19 @@ const back = pixels(2,2,[[0,0,metal],[1,0,metal],[0,1,metal]]);
 const handle = pixels(2,2,[[1,1,metal]]);
 const fuel = pixels(2,2,[[0,1,rag]]);
 const front = pixels(2,2,[[1,0,metal]]);
-let current = null; // Fake canvas source image, swapped by context.drawImage.
 const document = {createElement(type) {
   assert.equal(type,'canvas');
-  return {
-    width:0,height:0,
-    getContext() { return {
-      drawImage(img) {current=img;},
-      getImageData() {return {width:current.width,height:current.height,data:current.pixels};},
-      createImageData(w,h) {return {width:w,height:h,data:new Uint8ClampedArray(w*h*4)};},
-      putImageData(result) {this.output=result;},
-      createRadialGradient() {return {addColorStop(){}};},fillRect() {},
-    };},
+  const canvas = { width:0,height:0,pixels:null }; // Keeps the painted bytes for wick-brightness assertions.
+  const context = {
+    source:null,
+    drawImage(img) {this.source=img;},
+    getImageData() {return {width:this.source.width,height:this.source.height,data:this.source.pixels};},
+    createImageData(w,h) {return {width:w,height:h,data:new Uint8ClampedArray(w*h*4)};},
+    putImageData(result) {this.output=result;canvas.pixels=result.data.slice();},
+    createRadialGradient() {return {addColorStop(){}};},fillRect() {},
   };
+  canvas.getContext=()=>context;
+  return canvas;
 }};
 const window = {};
 vm.runInNewContext(src,{window,document,console,performance:{now:()=>1500}});
@@ -78,10 +81,18 @@ class Vector3 {
   set(x,y,z){this.x=x;this.y=y;this.z=z;return this;}
   copy(other){return this.set(other.x,other.y,other.z);}
   clone(){return new Vector3(this.x,this.y,this.z);}
+  applyMatrix4(matrix){return matrix.inverted ? matrix.node.worldToLocal(this) : matrix.node.localToWorld(this);}
+  setFromMatrixScale(matrix){return matrix.node.getWorldScale(this);}
+}
+class Matrix4 {
+  constructor(node){this.node=node;this.inverted=false;}
+  copy(matrix){this.node=matrix.node;this.inverted=matrix.inverted;return this;}
+  invert(){this.inverted=!this.inverted;return this;}
 }
 class Object3D {
   constructor(){
     this.children=[]; this.layers={mask:1}; this.userData={}; this.parent=null;
+    this.matrixWorld=new Matrix4(this); // The planar fixture resolves matrices on demand from the current rig.
     this.position=new Vector3(); this.scale=new Vector3(1,1,1); this.rotation={z:0}; // Planar test transform simulates a swung flail/staff including translation and scaled child pivots.
     this.scale.setScalar=v=>{this.scale.set(v,v,v);};
   }
@@ -107,11 +118,11 @@ class Object3D {
 }
 class Group extends Object3D {}
 const THREE={
-  Group, Vector3,
+  Group, Vector3, Matrix4,
   CanvasTexture: class{constructor(canvas){this.image=canvas;}},
   SpriteMaterial:class{constructor(options){Object.assign(this,options);this.color={set(v){this.value=v;}};}dispose(){}},
   Sprite:class extends Object3D{
-    constructor(material){super();this.material=material;this.layers={mask:1,set(index){this.mask=1<<index;}};}
+    constructor(material){super();this.material=material;this.layers={mask:1,set(index){this.mask=1<<index;},enable(index){this.mask|=1<<index;}};}
   },
   AdditiveBlending:2, NormalBlending:1
 };
@@ -210,7 +221,57 @@ assert(staffFx.particles.every(p => Math.abs(p.y) < .001), 'recorded local ignit
 api.dispose(staffState);
 assert.equal(staffFx.group.parent, null);
 assert.match(game, /hachutuTorchStaff: \{[^\n]*shapeKey: 'hachutuTorchStaff'/);
-assert.match(game, /masteryLevel: \(\) => toolMasteryLevel\(itemKey\)/);
+assert.match(game, /playerMasteryLevel: toolMasteryLevel/); // The player's own tools; other holders use their own mastery (js/character-held-tools.js).
 assert.match(hub, /baseFireMode/, 'tool editor exposes single-PNG effects');
+
+// Handheld torch: verify the real litOnly state, missing-marker fallback and both render passes.
+const handheld = window.WEAPON_SPRITE_ASSEMBLY_CONFIG.weapons.torch; // Production Torch-Staff-derived fire, not a duplicate test recipe.
+const bareTip = pixels(4, 10, [[1, 8, [222, 212, 193, 255]], [2, 8, [222, 212, 193, 255]], [1, 9, [160, 140, 120, 255]]]);
+const litPlane = new Group(); litPlane.renderOrder = 1.5;
+litPlane.material = { map: { image: bareTip, needsUpdate:false } }; // Real torch clones its base map before per-instance cloth tint.
+const actualOverlayLayer = Number(held.match(/const HELD_OVERLAY_LAYER = (?:globalThis\.HobunjiRenderLayers\?\.HELD_OVERLAY \?\? )?(\d+);/)?.[1]); // Read the actual held-overlay layer from gameplay.
+assert(Number.isInteger(actualOverlayLayer), 'the test can locate the actual held overlay layer');
+litPlane.layers.mask = (1 << 0) | (1 << actualOverlayLayer); // Torch plane participates in ordinary and real held overlay draws.
+window.HeldObjectRenderOrder = { HELD_OVERLAY_LAYER: actualOverlayLayer };
+let lit = false; // Simulated player's actual lit/stowed torch state.
+window.AdventuringTools = { isLit: () => lit };
+const litState = { THREE, plane: litPlane, itemKey: 'torch', masteryLevel: () => 0 };
+api.activateStatic(litState, handheld.base, [], [], bareTip, .002);
+assert.equal(litState.fireEmitters.length, 1, 'a fully off-white torch still creates an emitter at its opaque business end');
+const tipFx = litState.fireEmitters[0];
+assert(tipFx.renderOrder > litPlane.renderOrder, 'torch flame is rendered above its whole sprite');
+assert(tipFx.cloth, 'lit torch owns a pixel-mask cloth transition');
+assert.notEqual(litPlane.material.map.image, bareTip, 'never mutate the original torch art');
+assert.equal(tipFx.sourceFallback, true, 'diagnostics identify the missing-marker fallback');
+assert(tipFx.sources.every(index => Math.floor(index / bareTip.width) >= 8), 'torch flames originate at the authored -Y tip');
+assert.equal(tipFx.visualScale, 4, 'the held torch retains the Torch-Staff mastery-5 fire scale');
+api.stepFire(litState, .15);
+assert.equal(tipFx.particles.length, 0, 'unlit torch does not produce fire');
+lit = true;
+api.stepFire(litState, .09);
+const halfBright = litPlane.material.map.image.pixels[(8*4+1)*4]; // Authored wick fuel pixel halfway through the one-shot lerp.
+assert(halfBright < 222 && halfBright > 100, 'the lit wick gradually darkens');
+api.stepFire(litState, .09);
+assert.equal(tipFx.cloth.progress, 1, 'the short ignition lerp reaches a stable brightness');
+const charredBright = litPlane.material.map.image.pixels[(8*4+1)*4];
+assert(charredBright < halfBright, 'the cloth reaches a darker steady state');
+api.stepFire(litState, .2);
+assert.equal(litPlane.material.map.image.pixels[(8*4+1)*4], charredBright, 'steady flame has no repeated cloth brightening');
+assert.equal(bareTip.pixels[(8*4+1)*4], 222, 'the shared artwork stays unchanged');
+assert(tipFx.particles.length > 0, 'lighting the held torch produces flames without recreating its weapon mesh');
+assert(tipFx.particles.every(p => (p.sprite.layers.mask & 1) && (p.sprite.layers.mask & (1 << actualOverlayLayer))),
+  'flames render in both the normal world and the held-object overlay passes');
+lit = false;
+api.stepFire(litState, .02);
+assert.equal(tipFx.particles.length, 0, 'stowing immediately extinguishes existing flames');
+assert.equal(litPlane.material.map.image.pixels[(8*4+1)*4], 222, 'stowing restores the authored cloth brightness');
+api.dispose(litState);
+const markedTip = pixels(4, 10, [[1, 9, rag], [2, 9, rag]]);
+const markedPlane = new Group(); markedPlane.renderOrder = 1.5;
+const markedState = { THREE, plane: markedPlane, itemKey: 'torch' };
+api.activateStatic(markedState, handheld.base, [], [], markedTip, .002);
+assert.equal(markedState.fireEmitters[0].sourceFallback, false, 'authored marker pixels remain authoritative when present');
+assert.deepEqual(Array.from(markedState.fireEmitters[0].sources), [37, 38], 'marker-based emission remains unchanged');
+api.dispose(markedState);
 
 console.log('weapon layer effects: PASS (metal recolor, visible composite mask, fuel marker, interleaved fire, head-only enchantments, no chain)');

@@ -36,6 +36,7 @@
   let _dlgSeqStack  = [];    // [{seqNodeId, depthRemaining}]
   let _dialogueLines     = [];
   let _dialogueLineIdx   = 0;
+  let _poolDialoguePages = []; // Remaining pages of the already-selected ordinary pool entry; never rerolls on Continue.
   let _npcDialogueTypeTimers = [];
   let _dialogueVisualTimer = null; // Owns one authored no-UI visual beat; resetDialogueState cancels it so closing dialogue cannot auto-advance afterward.
   let _npcDialogueSequenceId = 0;
@@ -93,21 +94,43 @@
   function _paginateNpcDialogueText(text) {
     const cfg = npcDialogueTextConfig();
     const emptyLine = cfg.emptyLine || '...';
-    const source = String(text || '').trim();
-    if (!source) return [emptyLine];
+    const runs = window.DialogueRichText.parse(String(text || '')); // Resolve markup before measuring the visible page length.
+    const source = window.DialogueRichText.plain(runs);
+    if (!source.trim()) return [emptyLine];
     const maxChars = Math.max(1, Number(cfg.maxCharsPerPage) || source.length);
-    const pages = [];
-    let current = '';
-    for (const word of source.split(/\s+/)) {
-      const next = current ? `${current} ${word}` : word;
-      if (next.length > maxChars && current) {
-        pages.push(current);
-        current = word;
-      } else {
-        current = next;
+    const pages = []; // Renderable text pages, each with balanced independent color spans.
+    function pushPage(start, end) {
+      let offset = 0; // Plain-text offset of the current color run.
+      let page = '';
+      for (const run of runs) {
+        const next = offset + run.text.length;
+        const part = run.text.slice(Math.max(0, start - offset), Math.max(0, end - offset));
+        if (part) page += run.color ? '[color=' + run.color + ']' + part + '[/color]' : part;
+        offset = next;
+        if (offset >= end) break;
       }
+      if (page) pages.push(page);
     }
-    if (current) pages.push(current);
+    // An authored blank line begins a new page; long paragraphs wrap at words.
+    let paragraphOffset = 0; // Advances over each paragraph and its exact separator.
+    for (const paragraph of source.split(/(\n\s*\n)/)) {
+      const offset = paragraphOffset;
+      paragraphOffset += paragraph.length;
+      if (!paragraph.trim()) continue;
+      let pageStart = -1;
+      let pageEnd = -1;
+      for (const word of paragraph.matchAll(/\S+/g)) {
+        const start = offset + word.index;
+        const end = start + word[0].length;
+        if (pageStart >= 0 && end - pageStart > maxChars) {
+          pushPage(pageStart, pageEnd);
+          pageStart = -1;
+        }
+        if (pageStart < 0) pageStart = start;
+        pageEnd = end;
+      }
+      if (pageStart >= 0) pushPage(pageStart, pageEnd);
+    }
     return pages.length ? pages : [emptyLine];
   }
 
@@ -478,6 +501,8 @@
             ['Encounter', (st.heardTrees || []).length ? 'returning' : 'first'],
             ['Trees heard', `${heardTrees} of ${trees.length}`],
             ['Pool lines heard', String((st.heardPoolEntries || []).length)],
+            ['Shared voice family', rec.dialoguePersonalityFamily || 'none'], // Mobile diagnostics expose the same family used by ambient reactions.
+            ['Scoped shared lines', String((rec.sharedDialogueTrees || []).length)], // Distinguishes a missing config from a heard/conditioned line.
           ],
           actions: [
             { id: 'favor', label: '−1 heart', args: { hearts: -1 }, group: 'Relationship' },
@@ -512,6 +537,19 @@
     queuedConversationTrees.set(npcId, tree);
     return true;
   }
+  function _hasUnheardAuthoredFallbackLine(rec, tree, world, heardPoolEntries) {
+    const start = (tree?.nodes || []).find(node => node.id === tree.entryNode); // Only the spoken fallback node links to the NPC's ordinary phrase pool.
+    const poolId = /\{\{pool:([^}]+)\}\}/.exec(String(start?.text || ''))?.[1]; // Existing dialogue-token syntax remains the authority for identifying the pool.
+    if (!poolId) return false;
+    const pool = (rec?.phrasePools || []).find(item => item.id === poolId || item.name === poolId); // Reuses this NPC's genuine authored phrases, never a second greeting catalog.
+    const heard = heardPoolEntries || []; // The existing per-NPC pool history determines when family chatter becomes a supplement.
+    return (Array.isArray(pool?.entries) ? pool.entries : []).some(entry => { // Malformed imported pool data is treated as empty, not as a reason to abort all dialogue.
+      const line = String(entry?.text || '').trim(); // Author-facing <placeholder> hint copy does not indefinitely prevent family speech.
+      return entry?.id && line && !/^<[^<>]+>$/.test(line)
+        && !heard.includes(entry.id) && _dlgEntryEligible(entry, world);
+    });
+  }
+
   function _pickDialogueTree(rec, options = {}) {
     const chatOnly = options.chatOnly === true; // Used by Shop/Chat's Chat action to bypass generated shop menus for this conversation.
     if (queuedConversationTrees.has(rec?.id)) {
@@ -522,7 +560,7 @@
     const provider = _dialogueTreeProviders.get(String(rec?.id || '')); // Used to let a stateful feature choose one ordinary authored tree for this interaction.
     if (provider) {
       try {
-        const provided = provider(rec); // Used as the already-routed tree; the provider owns its quest/state eligibility.
+        const provided = provider(rec, options); // Used as the already-routed tree; the provider owns its quest/state eligibility.
         if (provided) {
           if (_traceActive()) _dlgTraceSelection = { mode: 'provider', source: `tree provider registered for "${rec?.id}" (feature module), tree ${provided.id}`, reason: 'A feature-owned tree provider routed this interaction (quest/state logic), bypassing condition matching', world: _dlgWorldState(rec), candidates: [] };
           return provided;
@@ -540,21 +578,39 @@
     const world = _dlgWorldState(rec);
     const heard = getNpcDlgState(rec?.id).heardTrees || [];
     let picked = _pickBestEntry(all, world, heard);
-    // Keep eligible shops accessible even after their tree was heard and general chat was not:
-    // the shared unheard-first selector must not hide the merchant's Shop option.
+    // Shop access and event-owned dialogue are chosen against the original
+    // authored tree. A shared line must never disguise the fallback from
+    // spouse, family, festival, or other context providers.
     if (!chatOnly && picked?.id === `tree_${rec?.id}_fallback`) {
-      const shops = all.filter(t => t.generatedFromShopAccess && _dlgEntryEligible(t, world)); // Used only when a fallback would displace a merchant's Shop menu.
+      const shops = all.filter(t => t.generatedFromShopAccess && _dlgEntryEligible(t, world)); // Existing merchant fast access must remain available even once heard.
       if (shops.length) picked = _pickBestEntry(shops, world, heard);
     }
     for (const [id, context] of _contextProviders) {
       try {
-        const provided = context.treeFor?.(rec, { world, defaultTree: picked });
+        const provided = context.treeFor?.(rec, { world, defaultTree: picked, options }); // Authored choice, before optional personality supplementation.
         if (!provided) continue;
         if (_traceActive()) _dlgTraceSelection = { mode: 'context', source: id, reason: 'Contextual content replaced the normal fallback', world, candidates: [] };
         return provided;
       } catch (error) { console.warn('[npc-dialogue] context tree failed', id, rec?.id, error); }
     }
-    if (_traceActive()) _dlgTraceSelection = { mode: 'conditions', source: _npcDatabaseSource(), heard: heard.slice(), ..._explainSelection(all, world, heard, picked) };
+
+    const sharedEligible = (rec?.sharedDialogueTrees || []).filter(t => deps.canAccessContent(t.visibility) && _dlgEntryEligible(t, world)); // Only ordinary Talk uses inherited family or named lines.
+    const characterSpeech = sharedEligible.filter(t => t.sharedDialogueScope === 'character'); // Character-specific copy has first opportunity.
+    const familySpeech = sharedEligible.filter(t => t.sharedDialogueScope === 'personality'); // The existing reaction family is the secondary voice.
+    const scopedSpeech = characterSpeech.some(t => !heard.includes(t.id)) ? characterSpeech
+      : familySpeech.some(t => !heard.includes(t.id)) ? familySpeech
+      : [...characterSpeech, ...familySpeech]; // Unheard named → unheard family → repeat either, per speaker.
+    const isFallback = picked?.id === `tree_${rec?.id}_fallback`; // All other authored trees retain their priority, even when already heard.
+    const stillHasNamedLines = isFallback && _hasUnheardAuthoredFallbackLine(rec, picked, world, getNpcDlgState(rec?.id).heardPoolEntries); // Do not replace unplayed, eligible personal greetings.
+    const firstAuthoredFallback = isFallback && !heard.includes(picked.id); // Literal single-line fallback is still heard once.
+    const sharedExhausted = scopedSpeech.length > 0 && scopedSpeech.every(t => heard.includes(t.id)); // Original character copy remains in the rotation on later repeats.
+    const hasStandaloneLines = !picked && Array.isArray(rec?.dialogueLines) && rec.dialogueLines.some(line => typeof line === 'string' && line.trim() && !/^<[^<>]+>$/.test(line.trim())); // An NPC's explicit standalone dialogue is authored speech, not empty space for a personality replacement.
+    const maySupplement = scopedSpeech.length > 0 && !hasStandaloneLines && (!picked || (isFallback && !stillHasNamedLines && !firstAuthoredFallback)); // No broad override of authored non-fallback or standalone character content.
+    const keepAuthoredThisTime = maySupplement && isFallback && sharedExhausted && Math.random() < 0.5; // Randomize only when a family-versus-personal choice is actually needed.
+    if (maySupplement && !keepAuthoredThisTime) {
+      picked = _pickBestEntry(scopedSpeech, world, heard) || picked; // Standard unheard-first selector; shared history stays per NPC.
+    }
+    if (_traceActive()) _dlgTraceSelection = { mode: 'conditions', source: picked?.sharedDialogueScope ? `config/dialogue/shared-dialogue.json (${picked.sharedDialogueScope}:${picked.sharedDialogueOwner})` : _npcDatabaseSource(), heard: heard.slice(), ..._explainSelection([...all, ...scopedSpeech], world, heard, picked) };
     return picked;
   }
 
@@ -571,12 +627,17 @@
   // cycles through its unheard entries before repeating.
   function _pickPoolEntry(poolId, rec) {
     const pool = (rec?.phrasePools || []).find(p => p.id === poolId || p.name === poolId);
-    if (!pool || !pool.entries?.length) return null;
+    if (!Array.isArray(pool?.entries) || !pool.entries.length) return null;
+    const playable = pool.entries.filter(item => {
+      const line = String(item?.text || '').trim(); // Writer-facing <placeholder> hints are not player dialogue until actually authored.
+      return line && !/^<[^<>]+>$/.test(line);
+    }); // Shares the same playable-line rule used when determining if personal speech remains before personality supplements.
+    if (!playable.length) return null;
     const world = _dlgWorldState(rec);
     const st    = getNpcDlgState(rec?.id);
-    const entry = _pickBestEntry(pool.entries, world, st.heardPoolEntries || []);
+    const entry = _pickBestEntry(playable, world, st.heardPoolEntries || []);
     if (_traceActive()) {
-      _dlgTracePools.push({ poolId, poolName: pool.name || pool.id, npcId: rec?.id || null, pickedId: entry?.id || null, pickedText: entry?.text || '', ..._explainSelection(pool.entries, world, st.heardPoolEntries || [], entry) });
+      _dlgTracePools.push({ poolId, poolName: pool.name || pool.id, npcId: rec?.id || null, pickedId: entry?.id || null, pickedText: entry?.text || '', ..._explainSelection(playable, world, st.heardPoolEntries || [], entry) });
       if (_dlgTracePools.length > 20) _dlgTracePools.splice(0, _dlgTracePools.length - 20);
     }
     if (entry && !st.heardPoolEntries.includes(entry.id)) st.heardPoolEntries.push(entry.id);
@@ -606,7 +667,7 @@
     optEls.forEach(el => {
       if (!el) return;
       const label = el.querySelector('.dlg-opt-label');
-      if (label) { label.textContent = ''; label.style.fontSize = ''; }
+      if (label) { label.textContent = ''; label.style.fontSize = ''; label.style.fontStyle = ''; }
       el.classList.remove('dlg-opt-visible');
       el.onclick = null;
       el.disabled = false;
@@ -615,7 +676,10 @@
       const el = optEls[i];
       if (!el) return;
       const label = el.querySelector('.dlg-opt-label');
-      if (label) label.textContent = _resolveTokens(c.label || '', _dlgNpcRec);
+      if (label) {
+        label.textContent = _resolveTokens(c.label || '', _dlgNpcRec);
+        label.style.fontStyle = c.italic === true ? 'italic' : ''; // Action descriptions can be italic without inserting literal asterisks.
+      }
       el.classList.add('dlg-opt-visible');
       el.disabled = !!c.disabled;
       el.onclick = () => {
@@ -656,7 +720,7 @@
             deps.closeNpcDialogue(); deps.openMenu('metalCraftShop');
             skipNav = true;
           } else if (act.type === 'startChat') {
-            _beginNpcConversation(_dlgNpcRec, { chatOnly: true });
+            _beginNpcConversation(_dlgNpcRec, { chatOnly: true, skipOptionalQuest: act.skipOptionalQuest });
             skipNav = true;
           } else if (act.type === 'acceptFavor') {
             deps.setQuestStatus(act.taskId, 'available', {});
@@ -712,7 +776,7 @@
       const el = document.getElementById(`dlgOpt${i}`);
       if (!el) return;
       const label = el.querySelector('.dlg-opt-label');
-      if (label) { label.textContent = ''; label.style.fontSize = ''; }
+      if (label) { label.textContent = ''; label.style.fontSize = ''; label.style.fontStyle = ''; }
       el.classList.remove('dlg-opt-visible'); el.onclick = null;
     });
     const continueBtn = document.getElementById('npcDialogueContinue');
@@ -730,6 +794,10 @@
   }
   function dialogueSeatId(walker = deps.getDialogueWalker()) {
     return walker?.rec?.id || walker?.rec?.name || 'npcDialogue';
+  }
+
+  function ownsWorldPortrait(walker) {
+    return !!walker && !!deps?.getDialogueOpen?.() && deps.getDialogueWalker?.() === walker; // Dialogue paints this same NPC's world-space canvas; suspend passive updates while it owns the face.
   }
 
   function _npcRestingExpression(rec = deps.getDialogueWalker()?.rec || _dlgNpcRec) {
@@ -807,8 +875,10 @@
     handle.stopTimer = setTimeout(() => _finishNpcSpeechHandle(handle), Math.ceil(fade * 1000) + 2);
   }
 
-  function _playNpcDialogueLetterSfx(char, rec = _dlgNpcRec || deps.getDialogueWalker()?.rec) {
+  function _playNpcDialogueLetterSfx(char, rec = _dlgNpcRec || deps.getDialogueWalker()?.rec, speakerId = null) {
     const cfg = npcDialogueLetterSfxConfig(rec);
+    const agePitchSemitones = Number(window.CombatVocalizations?.getAgePitchOffset?.(rec, speakerId)) || 0; // Same age offsets as combat/yawns; ambient ticks supply the real speaker ID.
+    const agePitchRatio = Math.pow(2, agePitchSemitones / 12); // One constant frequency ratio per syllable, with no new decoding or per-frame work.
     if (cfg.enabled === false || !char || /\s/.test(char)) return;
     const audioCfg = window.AudioSystem?.gameAudioConfig();
     if (audioCfg.enabled === false) return;
@@ -826,7 +896,13 @@
 
     if (cfg.url) {
       const snd = new Audio(cfg.url);
-      snd.playbackRate = Math.max(0.25, Number(cfg.playbackRate) || 1);
+      const authoredRate = Math.max(0.25, Number(cfg.playbackRate) || 1); // Adults retain their original authored rate even if it exceeds the young-voice compatibility range.
+      snd.playbackRate = agePitchSemitones === 0 ? authoredRate : Math.max(0.25, Math.min(4, authoredRate * agePitchRatio)); // Clamp only age-transposed native short ticks.
+      if (agePitchSemitones !== 0) {
+        try { snd.preservesPitch = false; } catch (_) {}
+        try { snd.mozPreservesPitch = false; } catch (_) {}
+        try { snd.webkitPreservesPitch = false; } catch (_) {}
+      } // Short recorded ticks use native resampling; unsupported browser-specific pitch toggles must never break dialogue.
       if (!ctx?.createMediaElementSource) {
         snd.volume = volume;
         const handle = { ownerKey, voiceClaim, audio: snd, ctx: null, gain: null, volume, startTimer: 0, stopTimer: 0, nativeFadeTimer: null, finished: false, stopping: false };
@@ -868,7 +944,7 @@
     const durationS = Math.max(0.005, (Math.max(5, Number(cfg.durationMs) || 24) / 1000));
     const startAt = ctx.currentTime + replaceDelayMs / 1000;
     osc.type = cfg.waveform || 'square';
-    osc.frequency.value = base + (Math.random() * 2 - 1) * variance;
+    osc.frequency.value = (base + (Math.random() * 2 - 1) * variance) * agePitchRatio;
     gain.gain.setValueAtTime(0.0001, startAt);
     gain.gain.linearRampToValueAtTime(volume, startAt + Math.min(NPC_SPEECH_FADE_IN_S, durationS * 0.35));
     gain.gain.exponentialRampToValueAtTime(0.001, startAt + durationS);
@@ -890,7 +966,10 @@
     _npcDialogueSequenceId++;
     for (const timer of _npcDialogueTypeTimers) clearTimeout(timer);
     _npcDialogueTypeTimers = [];
-    if (showFullText && _npcDialogueTypeText) window.DialogueRichText.render(_npcDialogueTextEl, _npcDialogueColorRuns);
+    if (showFullText && _npcDialogueTypeText) {
+      window.DialogueRichText.render(_npcDialogueTextEl, _npcDialogueColorRuns);
+      window.CompendiumDiscovery?.dialogue?.(_npcDialogueTypeText); // Skipping the typewriter displays the whole line.
+    }
     _npcDialogueTypeText = '';
     _npcDialogueTypeIndex = 0;
     _npcDialogueTypeUnits = [];
@@ -908,6 +987,10 @@
     return source.replace(/[Ss]/g, '$&h') + ' ...hic!';
   }
 
+  function discoverNpcLore(text) {
+    window.CompendiumDiscovery?.dialogue?.(text);
+  }
+
   function _setNpcDialogueText(text, node = null) {
     stopNpcDialogueTypewriter(false);
     _npcDialogueColorRuns = window.DialogueRichText.parse(_wowDrunkifyNpcSpeech(text));
@@ -917,6 +1000,7 @@
     const cfg = npcDialogueTypewriterConfig();
     if (!cfg.enabled) {
       window.DialogueRichText.render(_npcDialogueTextEl, _npcDialogueColorRuns);
+      window.CompendiumDiscovery?.dialogue?.(resolvedText);
       window.portraitBreathingComposer?.scheduleYapSequence(
         dialogueSeatId(), resolvedText, npcDialoguePortraitConfig().yap || {}
       );
@@ -933,7 +1017,7 @@
         if (sequenceId !== _npcDialogueSequenceId || !deps.getDialogueOpen()) return;
         _npcDialogueVisibleCharacters += unit.text.length;
         window.DialogueRichText.render(_npcDialogueTextEl, _npcDialogueColorRuns, _npcDialogueVisibleCharacters);
-        _npcDialogueTypeIndex++;
+        if (++_npcDialogueTypeIndex === _npcDialogueTypeUnits.length) discoverNpcLore(resolvedText);
       }, unit.revealAtMs));
       for (let index = 0; index < unit.vowels.length; index++) {
         const pulseAtMs = unit.revealAtMs + (unit.pulseOffsetsMs[index] || 0);
@@ -979,20 +1063,51 @@
     }
   }
 
+  const dialoguePortraitCanvasPools = new WeakMap(); // Per-walker reusable private canvases; overlapping renders cannot repaint the live wardrobe texture.
+  const dialoguePortraitVersions = new WeakMap(); // Per-walker request epochs prevent late speech frames from replacing newer expressions.
+  function borrowDialoguePortraitCanvas(walker, live) {
+    let pool = dialoguePortraitCanvasPools.get(walker);
+    if (!pool) { pool = []; dialoguePortraitCanvasPools.set(walker, pool); }
+    let slot = pool.find(candidate => !candidate.busy);
+    if (!slot) { slot = { canvas: document.createElement('canvas'), busy: false }; pool.push(slot); }
+    slot.busy = true;
+    if (slot.canvas.width !== live.width) slot.canvas.width = live.width;
+    if (slot.canvas.height !== live.height) slot.canvas.height = live.height;
+    return slot;
+  }
+
   async function _renderNpcDialoguePortrait() {
     const walker = deps.getDialogueWalker();
     if (!deps.getDialogueOpen() || !walker?.profile || !window.NpcAvatarPreview) return false;
     if (walker.avatarGroup?.userData?.namedAnimalNpc) return false; // Named animals already animate their live creature plane; do not keep repainting an unused hidden portrait canvas.
     if (!walker.avatarFrontCanvas || !window.PNGPlaneAvatar?.refreshSinglePlaneAvatarModel) return false;
-    const renderOptions = {
-      breathingComposer: window.portraitBreathingComposer || null,
-      seatId: dialogueSeatId(),
-    };
-    // Dialogue expressions/yap now update the NPC's existing world-space avatar only.
-    // The obsolete fixed viewport portrait canvas was intentionally removed.
-    await window.NpcAvatarPreview.renderProfileToCanvas(walker.avatarFrontCanvas, walker.profile, renderOptions);
-    window.PNGPlaneAvatar.refreshSinglePlaneAvatarModel(walker.avatarGroup, walker.avatarFrontCanvas);
-    return true;
+    const live = walker.avatarFrontCanvas, group = walker.avatarGroup, profile = walker.profile; // Wardrobe refreshes replace profile identity only after their private render commits.
+    const request = (dialoguePortraitVersions.get(walker) || 0) + 1;
+    dialoguePortraitVersions.set(walker, request);
+    const slot = borrowDialoguePortraitCanvas(walker, live);
+    try {
+      const renderOptions = {
+        breathingComposer: window.portraitBreathingComposer || null,
+        seatId: dialogueSeatId(),
+      };
+      // Expressions/yap still update the real world avatar, but only by promoting
+      // completed private art: an older dialogue job must not draw onto a newly
+      // clothed NPC's live front canvas after the wardrobe has committed.
+      if (await window.NpcAvatarPreview.renderProfileToCanvas(slot.canvas, profile, renderOptions) === false) return false;
+      if (!deps.getDialogueOpen() || deps.getDialogueWalker() !== walker || walker.profile !== profile
+          || walker.avatarGroup !== group || walker.avatarFrontCanvas !== live
+          || dialoguePortraitVersions.get(walker) !== request) return false;
+      if (live.width !== slot.canvas.width) live.width = slot.canvas.width;
+      if (live.height !== slot.canvas.height) live.height = slot.canvas.height;
+      const ctx = live.getContext('2d');
+      if (!ctx) return false;
+      ctx.clearRect(0, 0, live.width, live.height);
+      ctx.drawImage(slot.canvas, 0, 0);
+      window.PNGPlaneAvatar.refreshSinglePlaneAvatarModel(group, live);
+      return true;
+    } finally {
+      slot.busy = false; // Reuse this canvas for the next 12fps expression frame instead of allocating every tick.
+    }
   }
 
   let _npcDialoguePortraitRenderPending = false;
@@ -1025,6 +1140,7 @@
 
   function renderDlgNode(node) {
     _clearDialogueVisualTimer();
+    _poolDialoguePages = [];
     if (!node) { deps.closeNpcDialogue(); return; }
     const appliedDialogueCamera = window.CinematicCameraRuntime?.applyDialogueNodeCamera?.(node); // Optional node.cameraId swaps authored world shots without reintroducing a portrait overlay.
     if (node.cameraId && appliedDialogueCamera) deps?.refreshDialogueStaging?.(); // Mid-conversation authored camera swaps can introduce or remove player staging; re-evaluate blocking immediately.
@@ -1054,7 +1170,13 @@
     _setDialogueShellVisible(true);
     const text = _resolveTokens(node.text || '', _dlgNpcRec);
     _traceDialogue('node', { resolvedText: text });
-    _setNpcDialogueText(text, node);
+    // Only ordinary pool-only speech is automatically paged; authored choices, cutscenes and node chains keep their own flow.
+    if ((node.type === 'text' || node.type === 'line') && /^\{\{pool:[^}]+\}\}$/.test(String(node.text || '').trim())) {
+      _poolDialoguePages = _paginateNpcDialogueText(text);
+      _setNpcDialogueText(_poolDialoguePages.shift(), node);
+    } else {
+      _setNpcDialogueText(text, node);
+    }
     updateNpcDialoguePortrait(0);
 
     if (node.type === 'choice') {
@@ -1148,7 +1270,10 @@
     // Cutscene Preview drives its own talk/choice stage sequence instead
     // of an authored dialogueTree — see game.js's "Cutscene Preview Mode".
     if (deps.getCutscenePreviewActive()) { deps.getCutscenePreviewAdvance()?.(); return; }
-    if (_dlgTree) { _advanceDlgNode(); return; }
+    if (_dlgTree) {
+      if (_poolDialoguePages.length) { _setNpcDialogueText(_poolDialoguePages.shift(), _dlgNode); return; }
+      _advanceDlgNode(); return;
+    }
     _dialogueLineIdx++;
     if (_dialogueLineIdx >= _dialogueLines.length) { deps.closeNpcDialogue(); return; }
     _setNpcDialogueText(_dialogueLines[_dialogueLineIdx]);
@@ -1177,6 +1302,7 @@
     _notifyDialogueNodeEnter(null, true); // Gives feature-owned presentation a deterministic cleanup point when dialogue closes early or normally.
     _dialogueLines = [];
     _dialogueLineIdx = 0;
+    _poolDialoguePages = [];
     if (_dlgNpcRec || _dlgTree) _traceDialogue('closed', { node: null });
     _dlgTree = null; _dlgNodeMap = null; _dlgNode = null; _dlgNpcRec = null; _dlgSeqStack = [];
     _dlgTraceSelection = null;
@@ -1209,6 +1335,7 @@
     stopNpcDialogueTypewriter,
     hideChoiceButtons,
     dialogueSeatId,
+    ownsWorldPortrait,
     npcRestingExpression: _npcRestingExpression,
     getNpcDlgState,
     resetDialogueState,

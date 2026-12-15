@@ -29,6 +29,8 @@ class Geo {
   }
   computeBoundingBox(){}
   rotateX(){return this;}
+  rotateY(){return this;}
+  translate(){return this;}
   rotateZ(){return this;}
   setAttribute(k,v){this.attributes[k]=v;}
   computeVertexNormals(){}
@@ -45,7 +47,7 @@ class Box3 {
 }
 const THREE={
   Group:Obj,Object3D:Obj,Vector3:V,Mesh,InstancedMesh,Box3,
-  BoxGeometry:Geo,PlaneGeometry:Geo,TetrahedronGeometry:Geo,ConeGeometry:Geo,BufferGeometry:Geo,
+  BoxGeometry:Geo,CylinderGeometry:Geo,PlaneGeometry:Geo,TetrahedronGeometry:Geo,ConeGeometry:Geo,BufferGeometry:Geo,
   Float32BufferAttribute:class{constructor(values,size){this.values=values;this.itemSize=size;}},
   MeshBasicMaterial:Mat,DoubleSide:2,MathUtils:{lerp:(a,b,t)=>a+(b-a)*t}
 };
@@ -74,6 +76,7 @@ function makeFixture(hasTarget=true,supportCount=4){
   };
   const Audio=class{play(){sounds++;return Promise.resolve();}};
   const document={getElementById:()=>null};
+  vm.runInNewContext(require('fs').readFileSync('docs/js/planar-surfaces.js','utf8'),{window}); // Shared ice/icicle builders.
   vm.runInNewContext(code,{window,Audio,document,console});
   const floorSet=new Set();for(let x=2;x<13;x++)for(let z=2;z<13;z++)floorSet.add(x+','+z);
   const context={root,seed:444,theme:'hronal',floorSet,ceilingY:3.5,meta:{floorSurfaceY:0,wallHeight:3.5,rooms:[{id:'A',col:0,row:0,w:11,h:11}]}};
@@ -133,7 +136,7 @@ function makeFixture(hasTarget=true,supportCount=4){
 {
   const f=makeFixture(true,0);
   assert.equal(f.window.DevRandomRuinLichThemes.snapshot().totalPillars,0,
-    'Rooms containing only true pillar-niche targets must not receive rectangular fallback traps');
+    'Rooms containing only true pillar-niche targets must not receive extra decoy traps');
   assert.equal(f.target.visible,true);
   f.composer.clear();
 }

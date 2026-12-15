@@ -59,13 +59,13 @@
     "vigor": "Vigor",
     "speed": "Speed",
     "perception": "Perception",
-    "clarity": "Clarity",
     "combat": "Combat",
     "farming": "Farming",
     "fishing": "Fishing",
     "foraging": "Foraging",
     "cooking": "Cooking",
-    "mining": "Mining"
+    "mining": "Mining",
+    "feySight": "Fey-sight"
   },
   "effectPrefixVariants": {
     "strength": [
@@ -97,12 +97,6 @@
       "Watchful",
       "Sharp-Sensed",
       "Alert"
-    ],
-    "clarity": [
-      "Clear",
-      "Focused",
-      "Lucid",
-      "Bright-Minded"
     ],
     "combat": [
       "Fighter's",
@@ -279,7 +273,7 @@
       "quality": 3,
       "baseBoost": 1,
       "processingTier": "raw",
-      "primaryEffect": "clarity",
+      "primaryEffect": "perception",
       "tags": [
         "Mire",
         "Pale Mushrooms",
@@ -517,7 +511,7 @@
       "quality": 3,
       "baseBoost": 1,
       "processingTier": "quick",
-      "primaryEffect": "clarity",
+      "primaryEffect": "perception",
       "tags": [
         "Uumkao’ii",
         "Dew",
@@ -536,7 +530,7 @@
       "quality": 3,
       "baseBoost": 1,
       "processingTier": "quick",
-      "primaryEffect": "clarity",
+      "primaryEffect": "perception",
       "tags": [
         "Uumkao’ii",
         "Dew",
@@ -578,6 +572,17 @@
         "Crop"
       ]
     },
+    "feyHeftroot": {
+      "id": "feyHeftroot",
+      "name": "Fey Heftroot",
+      "categories": ["starchVegetable", "vegetable", "crop"],
+      "quality": 2,
+      "baseBoost": 1,
+      "processingTier": "raw",
+      "primaryEffect": "feySight",
+      "tags": ["Root", "Crop", "Fey"],
+      "description": "A heftroot left by a Big Rootledoot. Its Fey-sight lasts until a fey reward is received."
+    },
     "garlink": {
       "id": "garlink",
       "name": "Garlink",
@@ -607,7 +612,7 @@
       "quality": 1,
       "baseBoost": 1,
       "processingTier": "raw",
-      "primaryEffect": "clarity",
+      "primaryEffect": "perception",
       "tags": [
         "Aromatic",
         "Crop"
@@ -675,7 +680,7 @@
       "quality": 2,
       "baseBoost": 1,
       "processingTier": "raw",
-      "primaryEffect": "clarity",
+      "primaryEffect": "perception",
       "tags": [
         "Berry",
         "White"
@@ -823,7 +828,7 @@
       "quality": 1,
       "baseBoost": 1,
       "processingTier": "raw",
-      "primaryEffect": "clarity",
+      "primaryEffect": "perception",
       "tags": [
         "Seed",
         "Berry",
@@ -1050,7 +1055,7 @@
       "quality": 2,
       "baseBoost": 1,
       "processingTier": "medium",
-      "primaryEffect": "clarity",
+      "primaryEffect": "perception",
       "tags": [
         "Fruit",
         "Mild",
@@ -1084,12 +1089,52 @@
       "quality": 3,
       "baseBoost": 1,
       "processingTier": "medium",
-      "primaryEffect": "clarity",
+      "primaryEffect": "perception",
       "tags": [
         "Fruit",
         "Preserve",
         "Implied"
       ]
+    },
+    "mootMilk": {
+      "id": "mootMilk",
+      "name": "Moot Milk",
+      "categories": ["whiteMilk", "dairy"],
+      "quality": 2,
+      "baseBoost": 1,
+      "processingTier": "raw",
+      "primaryEffect": "fortitude",
+      "tags": ["Milk", "Moot", "Live-Birth Animal"]
+    },
+    "nazgrakuMilk": {
+      "id": "nazgrakuMilk",
+      "name": "Nazgraku Milk",
+      "categories": ["whiteMilk", "dairy"],
+      "quality": 2,
+      "baseBoost": 1,
+      "processingTier": "raw",
+      "primaryEffect": "speed",
+      "tags": ["Milk", "Nazgraku", "Live-Birth Animal"]
+    },
+    "pingdortMeat": {
+      "id": "pingdortMeat",
+      "name": "Pingdort Meat",
+      "categories": ["poultry", "meat"],
+      "quality": 2,
+      "baseBoost": 1,
+      "processingTier": "raw",
+      "primaryEffect": "speed",
+      "tags": ["Poultry", "Meat", "Pingdort"]
+    },
+    "tzatzulMeat": {
+      "id": "tzatzulMeat",
+      "name": "Tzatzul Meat",
+      "categories": ["poultry", "meat"],
+      "quality": 3,
+      "baseBoost": 1,
+      "processingTier": "raw",
+      "primaryEffect": "strength",
+      "tags": ["Poultry", "Meat", "Tzatzul"]
     },
     "puktukMilk": {
       "id": "puktukMilk",
@@ -1417,6 +1462,16 @@
         "Processed",
         "Pungent Paste"
       ]
+    },
+    "skeeriMeat": { // All ruin Skeeri sizes contribute meat to normal cooking recipes.
+      "id": "skeeriMeat",
+      "name": "Skeeri Meat",
+      "categories": ["meat"],
+      "quality": 2,
+      "baseBoost": 1,
+      "processingTier": "raw",
+      "primaryEffect": "speed",
+      "tags": ["Meat", "Skeeri"]
     },
     "mootMeat": { // Northern Cliffs Moot: ordinary meat, using the existing food-processing paths.
       "id": "mootMeat",
@@ -1797,7 +1852,7 @@
       "quality": 3,
       "baseBoost": 1,
       "processingTier": "raw",
-      "primaryEffect": "clarity",
+      "primaryEffect": "perception",
       "tags": [
         "Imported",
         "Rare",
@@ -1843,7 +1898,7 @@
     {
       "id": "sweetGoopyMustardSauce",
       "name": "Sweet Goopy Mushtard Sauce",
-      "description": "A sticky local sauce. Sweet paste + mayonnaise + pungent paste.",
+      "description": "A sticky local sauce. Sweet paste, mayonnaise or cooking oil, and pungent paste.",
       "baseOutputName": "Sweet Goopy Mushtard Sauce",
       "slots": [
         {
@@ -1856,9 +1911,10 @@
         },
         {
           "id": "mayo",
-          "label": "Mayonnaise",
+          "label": "Mayonnaise / Cooking Oil",
           "accepts": [
-            "mayonnaise"
+            "mayonnaise",
+            "oil"
           ],
           "required": true
         },
@@ -1980,12 +2036,12 @@
     {
       "id": "spicyNoodles",
       "name": "Spicy Noodles",
-      "description": "Noodles with heat. Quality leans on spice and noodle base.",
+      "description": "Basic noodles cooked with vegetables and spice.",
       "baseOutputName": "Spicy Noodles",
       "slots": [
         {
           "id": "noodles",
-          "label": "Noodles",
+          "label": "Basic Noodles",
           "accepts": [
             "noodleBase"
           ],
@@ -2016,12 +2072,12 @@
     {
       "id": "cheesyNoodles",
       "name": "Cheesy Noodles",
-      "description": "Comfort food made from noodles and cheese.",
+      "description": "Comfort food made from basic noodles and cheese.",
       "baseOutputName": "Cheesy Noodles",
       "slots": [
         {
           "id": "noodles",
-          "label": "Noodles",
+          "label": "Basic Noodles",
           "accepts": [
             "noodleBase"
           ],
@@ -2286,12 +2342,12 @@
     {
       "id": "fishNoodles",
       "name": "Fish Noodles",
-      "description": "1 noodles, 1 fish/mollusk, 1 broth base. A seafood noodle soup template.",
+      "description": "Basic noodles, fish or mollusk, and broth make a seafood noodle soup.",
       "baseOutputName": "Fish Noodles",
       "slots": [
         {
           "id": "noodles",
-          "label": "Noodles",
+          "label": "Basic Noodles",
           "accepts": [
             "noodleBase"
           ],
@@ -2324,12 +2380,12 @@
     {
       "id": "meatNoodles",
       "name": "Meat Noodles",
-      "description": "1 noodles, 1 meat, 1 spice/pungent paste. Named as <spice> <meat> and <noodles>.",
+      "description": "Basic noodles cooked with meat and spice or pungent paste.",
       "baseOutputName": "Meat Noodles",
       "slots": [
         {
           "id": "noodles",
-          "label": "Noodles",
+          "label": "Basic Noodles",
           "accepts": [
             "noodleBase"
           ],

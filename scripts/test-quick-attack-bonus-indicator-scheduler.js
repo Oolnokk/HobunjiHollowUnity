@@ -16,8 +16,7 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync('docs/js/combat/quick-attack-bonus-indicator.js', 'utf8');
 assert(!source.includes('requestAnimationFrame('), 'Quick Attack must no longer own a direct requestAnimationFrame( call site');
-assert(source.includes("window.RuntimeFrameScheduler.register(SCHEDULER_ID, scheduledFrame"), 'Quick Attack must register its combined readiness/reticle update with the shared scheduler');
-assert(source.includes("phase: 'pre-game'"), 'Quick Attack must be on the pre-game phase to keep running before gameLoop');
+// Registration ID, phase, owner and the complete cue update are exercised below.
 
 const offscreenX = new Set(); // Anchor x positions the stub frustum reports as outside the camera view.
 let proceduralStrokes = 0; // Counts fallback canvas stroke/upload requests across all readiness frames.
@@ -134,6 +133,56 @@ assert.equal(snap.visualProbes, 2, 'only bonus-ready nearby targets have their a
 assert.equal(snap.halfMoonCandidates, 2, 'remote and rear targets are excluded in the cheap broadphase');
 assert.equal(context.Combat.quickAttackData.lastConditionCheck.targetId, 'near', 'nearest hostile retains diagnostic focus despite nearest-first condition checks');
 assert.equal(meleeHitCalls, 0, 'the opportunity cue uses simple spatial culling instead of melee collider tests');
+const oldEvaluator = context.Combat.getQuickAttackConditions; // Restore existing scheduler fixture after the dual-condition check.
+context.CombatProgression = { getSecondaryCondition: () => 'exhausted' };
+const quickCombat = { abilities: { register() {} } }; // Use the production attack's condition rule, not a duplicate of the implementation.
+vm.runInNewContext(fs.readFileSync('docs/js/combat/combat-quickattacks.js', 'utf8'), { window: { Combat: quickCombat }, performance: context.performance });
+context.Combat.quickAttackData.conditionalEffectScale = quickCombat.quickAttackData.conditionalEffectScale;
+context.Combat.getQuickAttackConditions = (d, target) => ({ ...oldEvaluator(d, target), exhausted: target === near });
+// The shared humanoid anchor must replace the legacy popup center only for registered humanoids.
+context.PNGPlaneAvatar = { actorCombatAimPoint: target => target === near ? { x: 0.25, y: 0.4, z: -0.1 } : null };
+const dualState = context.QuickAttackBonusIndicator.getReadyState(1016);
+const humanoidCue = dualState.readyTargets.find(entry => entry.target === near);
+assert.equal(humanoidCue.paintedBodyAnchor, true);
+assert.deepEqual(humanoidCue.anchor, { x: 0.25, y: 0.4, z: -0.1 });
+assert.equal(dualState.readyTargets.find(entry => entry.target === forward).paintedBodyAnchor, false);
+delete context.PNGPlaneAvatar;
+assert.equal(dualState.readyTargets.find(entry => entry.target === near).conditionScale, 5/8);
+assert.equal(dualState.readyTargets.find(entry => entry.target === forward).conditionScale, 5/16);
+assert.equal(dualState.readyTargets.find(entry => entry.target === near).secondaryMatched, true);
+assert.equal(dualState.readyTargets.find(entry => entry.target === forward).secondaryMatched, false);
+scheduledFrame({ timestamp: 1016.1 });
+const mainSprites = [...scene.children].filter(sprite => sprite.name === 'quick_attack_bonus_reticle');
+assert.equal(mainSprites.length, 2);
+const initialRotations = mainSprites.map(sprite => sprite.material.rotation);
+scheduledFrame({ timestamp: 1016.8 });
+const rotationDelta = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))); // Handles wrapping through one full turn.
+const deltas = mainSprites.map((sprite, i) => rotationDelta(sprite.material.rotation, initialRotations[i])).sort((a, b) => a - b);
+assert(deltas[0] < 0.0005, 'primary-only reticle retains its small wobble');
+assert(Math.abs(deltas[1] - 0.0007 * Math.PI * 1.5) < 1e-8, 'only the dual-ready reticle spins at 270 degrees per second');
+const originalReach = context.Combat.quickAttackData.getReachProfile; // Temporarily exercise the production two-component reach contract.
+const originalWeaponKey = deps.currentWeaponKey;
+deps.currentWeaponKey = () => 'gray-range-test'; // Invalidate the short reach cache without changing frame time.
+context.Combat.quickAttackData.getReachProfile = () => ({ reachPx: 160, horizontalLungePx: 32, horizontalRangePx: 128 });
+forward.x = 97; // Just beyond the 96px white-face threshold, but still inside full reach.
+let rangeState = context.QuickAttackBonusIndicator.getReadyState(1016.85);
+assert.equal(rangeState.closeReachPx, 96);
+assert.equal(rangeState.readyTargets.find(entry => entry.target === near).beyondCloseReach, false);
+assert.equal(rangeState.readyTargets.find(entry => entry.target === forward).beyondCloseReach, true);
+scheduledFrame({ timestamp: 1016.85 });
+assert.equal(mainSprites.filter(sprite => sprite.material.color.hex === 0x888888).length, 1, 'primary-only target beyond the half-cone threshold turns gray');
+context.Combat.getQuickAttackConditions = (d, target) => ({ ...oldEvaluator(d, target), exhausted: target === forward });
+scheduledFrame({ timestamp: 1016.9 });
+assert.equal(mainSprites.filter(sprite => sprite.material.color.hex === 0x888888).length, 1, 'dual-condition spin also keeps the distance warning');
+forward.x = 96;
+scheduledFrame({ timestamp: 1016.95 });
+assert.equal(mainSprites.filter(sprite => sprite.material.color.hex === 0x888888).length, 0, 'exact threshold is white, not gray');
+context.Combat.quickAttackData.getReachProfile = originalReach;
+deps.currentWeaponKey = originalWeaponKey;
+delete context.CombatProgression;
+delete context.Combat.quickAttackData.conditionalEffectScale;
+context.Combat.getQuickAttackConditions = oldEvaluator;
+
 
 // The half-moon rotates with the player's current facing and never locks onto
 // a rear enemy just because its bonus condition is satisfied.
@@ -252,23 +301,86 @@ delete context.CombatProgression;
 deps.currentWeaponKey = () => null;
 deps.hostileObjects = [near];
 
+// Secondary-only readiness uses paid payload from the cached reach snapshot.
+context.CombatProgression = { getSecondaryCondition: () => 'exhausted' };
+context.Combat.getQuickAttackConditions = () => ({ behind: false, exhausted: true });
+deps.currentWeaponKey = () => 'secondary-only-audit';
+context.Combat.quickAttackData.getReachProfile = () => ({ reachPx: 256, effects: { secondaryEffects: { quickBonusAfflictions: { venom: 1 } } } });
+const secondaryCue = context.QuickAttackBonusIndicator.getReadyState(1140);
+assert.equal(secondaryCue.ready, true);
+assert.equal(secondaryCue.readyTargets[0].bothMatched, false);
+assert.equal(secondaryCue.readyTargets[0].primaryMatched, false);
+assert.equal(secondaryCue.readyTargets[0].secondaryMatched, true);
+context.Combat.quickAttackData.getReachProfile = () => ({ reachPx: 256, effects: {} });
+deps.currentWeaponKey = () => 'secondary-only-empty';
+assert.equal(context.QuickAttackBonusIndicator.getReadyState(1141).ready, false, 'unpaid secondary cannot activate a cue');
+delete context.CombatProgression;
+context.Combat.getQuickAttackConditions = oldEvaluator;
+
 const neighbour = hostile('neighbour', 64);
 deps.hostileObjects = [near, neighbour];
-context.Combat.quickAttackData.bonusEffectCooldownRemaining = target => (target === near ? 2 : 0);
+// Use the real cooldown clock with an authored duration rather than a guessed denominator.
+const Q = quickCombat.quickAttackData;
+context.Combat.quickAttackData.bonusEffectCooldownRemaining = Q.bonusEffectCooldownRemaining;
+context.Combat.quickAttackData.bonusEffectCooldownProgress = Q.bonusEffectCooldownProgress;
+deps.currentWeaponKey = () => 'cooldown-range-test';
+context.Combat.quickAttackData.getReachProfile = () => ({ reachPx: 128, horizontalLungePx: 32, horizontalRangePx: 96 });
+Q.beginBonusEffectCooldown(near, { bonusEffectCooldownS: 5 }, 1090);
 scheduledFrame({ timestamp: 1090 });
-assert.deepEqual([...context.QuickAttackBonusIndicator.snapshot().visibleTargetIds], ['neighbour'], 'an enemy cooling down hides only its own reticle');
+assert.deepEqual([...context.QuickAttackBonusIndicator.snapshot().visibleTargetIds].sort(), ['near', 'neighbour'], 'cooling and ready cues coexist');
+assert.equal(context.QuickAttackBonusIndicator.getReadyState(1090).readyTargets.length, 1, 'cooling cue is not bonus-ready');
+assert.equal(scene.children.size, 6, 'cooling enemy uses one face while the ready enemy has all five layers');
 deps.hostileObjects = [near];
-context.Combat.quickAttackData.bonusEffectCooldownRemaining = () => 2;
-assert.equal(context.QuickAttackBonusIndicator.getReadyState().conditionReady, true, 'condition remains visible in diagnostics during cooldown');
 scheduledFrame({ timestamp: 1096 });
-assert.equal(context.QuickAttackBonusIndicator.snapshot().visible, false, 'cooldown suppresses the visible bonus notification');
-assert.equal(context.QuickAttackBonusIndicator.snapshot().visualProbes, 0, 'cooling targets never trigger costly avatar-centroid probes');
+const timerFace = [...scene.children].find(sprite => sprite.name === 'quick_attack_bonus_reticle');
+const startingSize = timerFace.scale.x; // Fixed cooling size used to verify there is no recovery interpolation.
+assert.ok(Math.abs(startingSize - 1.38 * 0.15) < 1e-9, 'cooldown starts at exactly 15% of full size');
+assert.equal(timerFace.material.color.hex, 0x888888);
+assert.equal(scene.children.size, 1, 'cooldown hides and detaches all glow layers');
+assert.equal(context.QuickAttackBonusIndicator.snapshot().coolingTargets[0].progress, 0.0012);
+assert.equal(context.QuickAttackBonusIndicator.getReadyState(1096).ready, false);
+context.CombatProgression = { getSecondaryCondition: () => 'exhausted' };
+context.Combat.quickAttackData.conditionalEffectScale = Q.conditionalEffectScale;
+context.Combat.getQuickAttackConditions = () => ({ behind: false, exhausted: true });
+near.x = 81; // Beyond white threshold of 80px, within full reach.
+scheduledFrame({ timestamp: 3590 });
+assert.equal(timerFace.material.color.hex, 0x444444, 'cooldown and distance warnings combine');
+assert.equal(timerFace.scale.x, startingSize, 'halfway through cooldown the face remains at its initial small size');
+assert.equal(scene.children.size, 1, 'timer remains without glow even when its condition changes');
+near.x = 32;
+scheduledFrame({ timestamp: 4590 });
+assert.equal(timerFace.material.color.hex, 0x888888, 'returning to close range removes only the distance penalty');
+near.x = 81;
+context.Combat.getQuickAttackConditions = () => ({ behind: true, exhausted: true });
+scheduledFrame({ timestamp: 6089 });
+assert.equal(timerFace.scale.x, startingSize, 'the face remains small even one millisecond before expiry');
+assert.equal(timerFace.material.color.hex, 0x444444, 'both darkness penalties persist until expiry');
+assert.equal(scene.children.size, 1, 'glow stays detached until expiry');
+scheduledFrame({ timestamp: 6090 });
+assert.ok(Math.abs(timerFace.scale.x / 1.38 - 1) <= 0.05 + 1e-9, 'expiry snaps immediately to full size, including the ordinary ready-state pulse');
+assert.equal(timerFace.material.color.hex, 0x888888, 'expiry removes only cooldown darkness while still far');
+assert.equal(scene.children.size, 5, 'all glow layers return on expiry');
+assert.equal(context.QuickAttackBonusIndicator.snapshot().coolingTargets.length, 0);
+near.x = 32;
+scheduledFrame({ timestamp: 6100 });
+assert.equal(timerFace.material.color.hex, 0xffffff, 'ready and close returns to white');
+Q.beginBonusEffectCooldown(near, { bonusEffectCooldownS: 1 }, 6110);
+context.Combat.getQuickAttackConditions = () => ({ behind: false });
+scheduledFrame({ timestamp: 6110 });
+assert.equal(scene.children.size, 1);
+scheduledFrame({ timestamp: 7110 });
+assert.equal(scene.children.size, 0, 'on expiry an unmatched condition hides the cue');
+delete context.CombatProgression;
+delete context.Combat.quickAttackData.conditionalEffectScale;
+context.Combat.quickAttackData.getReachProfile = originalReach;
+deps.currentWeaponKey = originalWeaponKey;
 context.Combat.quickAttackData.bonusEffectCooldownRemaining = () => 0;
-scheduledFrame({ timestamp: 1112 });
-assert.equal(context.QuickAttackBonusIndicator.snapshot().visible, true, 'cue returns when cooldown expires');
+context.Combat.getQuickAttackConditions = () => ({ behind: true });
+scheduledFrame({ timestamp: 7112 });
+assert.equal(context.QuickAttackBonusIndicator.snapshot().visible, true, 'ready cue returns when the condition becomes true');
 context.Combat.getQuickAttackConditions = () => ({ behind: false });
 const probesBeforeMiss = avatarProbes; // Used to verify an in-range target without a bonus does not update its matrix.
-scheduledFrame({ timestamp: 1128 });
+scheduledFrame({ timestamp: 7128 });
 assert.equal(context.QuickAttackBonusIndicator.snapshot().visible, false, 'condition ending immediately hides every reticle layer');
 assert.equal(context.QuickAttackBonusIndicator.snapshot().visualProbes, 0, 'non-qualifying targets skip world-matrix/frustum work');
 assert.equal(avatarProbes, probesBeforeMiss, 'non-qualifying targets never call avatarCentroidWorld');
@@ -281,14 +393,14 @@ deps.getActiveTool = () => 'weapon';
 deps.isDialogueOpen = () => true;
 assert.equal(context.QuickAttackBonusIndicator.getReadyState().ready, false, 'dialogue suppresses combat opportunities');
 deps.isDialogueOpen = () => false;
-scheduledFrame({ timestamp: 1144 });
+scheduledFrame({ timestamp: 7144 });
 assert.equal(context.QuickAttackBonusIndicator.snapshot().visible, true, 'cue recovers after suppression ends');
 
 // Use the real event bus: only an authoritative bonus proc can pop a cue.
 context.ResourceRings = { AFFLICTION_COLORS: { bleeding: 0xe02030, venom: 0x40cc20 } }; // Matches the runtime's packed-hex palette.
 context.CombatProgression = { getEffects: () => ({ quickBonusAfflictions: { bleeding: 1, venom: 1 } }) };
 deps.currentWeaponKey = () => 'test-weapon';
-clock.now = 2000;
+clock.now = 8000;
 scheduledFrame({ timestamp: clock.now });
 const glowLayers = [...scene.children].filter(sprite => sprite.name.includes('_glow_')); // Inspect actual material colors and animation rather than source text.
 assert.equal(glowLayers[0].material.color.hex, 0xe02030, 'first readiness glow uses the canonical affliction color');
@@ -299,8 +411,8 @@ context.CombatAttackEvents.hit(event);
 assert.equal(context.QuickAttackBonusIndicator.snapshot().poppingTargetIds.length, 0, 'condition without a proc never bursts');
 context.CombatAttackEvents.hit({ ...event, attackCategory: 'combo', quickBonusEffectProc: true });
 assert.equal(context.QuickAttackBonusIndicator.snapshot().poppingTargetIds.length, 0, 'other attack categories never burst');
-context.CombatAttackEvents.hit({ ...event, quickBonusEffectProc: true });
-assert.deepEqual([...context.QuickAttackBonusIndicator.snapshot().poppingTargetIds], ['near'], 'confirmed quick bonus starts its impact');
+context.CombatAttackEvents.hit({ ...event, quickConditionalBonus: false, quickMasteryEffectProc: true });
+assert.deepEqual([...context.QuickAttackBonusIndicator.snapshot().poppingTargetIds], ['near'], 'secondary-only mastery proc survives the real event bus and starts its impact');
 assert.equal(glowLayers[0].material.color.hex, 0x40cc20, 'impact layers use the actual hit afflictions');
 assert.equal(glowLayers[0].material.opacity, 1, 'impact flashes brightly on the hit frame');
 const initialPopSize = glowLayers[0].scale.x; // Later frames must expand beyond the initial inward snap.
@@ -329,16 +441,17 @@ scheduledFrame({ timestamp: ++clock.now });
 assert.equal(context.QuickAttackBonusIndicator.snapshot().visible, false, 'dialogue immediately suppresses an active impact');
 deps.isDialogueOpen = () => false;
 
-// A full cooldown suppresses all expensive avatar probes, and only retains
-// one nearest-hostile condition lookup for the optional diagnostic fallback.
+// Cooling cues are visually bounded, but only the nearest cooling candidate
+// needs condition inspection when debugging is off.
 const neighbourCooling = hostile('neighbour-cooling', 64); // Additional cooling target in the half-moon.
 deps.hostileObjects = [near, neighbourCooling, forward];
 context.Combat.quickAttackData.bonusEffectCooldownRemaining = () => 2;
-scheduledFrame({ timestamp: 3000 });
+scheduledFrame({ timestamp: 9000 });
 snap = context.QuickAttackBonusIndicator.snapshot();
 assert.equal(snap.checkedConditions, 1, 'cooldown short-circuits condition evaluation for all but the nearest diagnostic target');
-assert.equal(snap.visualProbes, 0, 'cooling enemies do not pay for avatar transforms');
-assert.equal(snap.visibleCount, 0, 'cooldown continues to suppress every cue');
+assert.equal(snap.visualProbes, 3, 'visible cooling enemies need their avatar anchors');
+assert.equal(snap.visibleCount, 3, 'all nearby cooling enemies show a timer');
+assert.equal(scene.children.size, 3, 'no cooling timer attaches its four additive glow layers');
 context.Combat.quickAttackData.bonusEffectCooldownRemaining = () => 0;
 
 // The range cache reduces mastery/loadout work without limiting the cadence
@@ -354,28 +467,28 @@ context.Combat.quickAttackData.getReachProfile = () => {
   return { reachPx: deps.TILE * 6, effects: { quickBonusAfflictions: { bleeding: 1 } } };
 };
 deps.hostileObjects = [near];
-scheduledFrame({ timestamp: 4000 });
+scheduledFrame({ timestamp: 10000 });
 const strokesAfterRefresh = proceduralStrokes; // Base count after a scheduled procedural canvas draw.
-scheduledFrame({ timestamp: 4016 });
+scheduledFrame({ timestamp: 10016 });
 assert.equal(reachCalculations, 1, 'same equipped weapon and attack reuse the reach snapshot within 50ms');
 assert.equal(proceduralStrokes, strokesAfterRefresh, 'fallback canvas redraws are throttled without hiding the live cue');
 activeWeapon = 'swapped-weapon';
-scheduledFrame({ timestamp: 4020 });
+scheduledFrame({ timestamp: 10020 });
 assert.equal(reachCalculations, 2, 'weapon swap invalidates cached reach immediately');
 activeQuick = 'otherQuick';
-scheduledFrame({ timestamp: 4024 });
+scheduledFrame({ timestamp: 10024 });
 assert.equal(reachCalculations, 3, 'Quick Attack swap invalidates cached reach immediately');
-scheduledFrame({ timestamp: 4075 });
+scheduledFrame({ timestamp: 10075 });
 assert.equal(reachCalculations, 4, 'reach snapshot refreshes automatically after 50ms');
 assert.ok(proceduralStrokes > strokesAfterRefresh, 'fallback canvas still updates at its capped rate');
-clock.now = 4080;
+clock.now = 10080;
 context.QuickAttackBonusIndicator.refresh();
 assert.equal(reachCalculations, 5, 'explicit refresh bypasses the range cache');
 
 // A throwing readiness/render pass must still detach the reticle and record
 // its own error snapshot, exactly like the old try/catch inside frame().
 context.Combat.getQuickAttackConditions = () => { throw new Error('boom'); };
-scheduledFrame({ timestamp: 1032 });
+scheduledFrame({ timestamp: 14132 });
 assert.equal(context.QuickAttackBonusIndicator.snapshot().lastFrameError, 'boom', 'a thrown readiness error is captured for the mobile debug snapshot');
 assert.equal(context.QuickAttackBonusIndicator.snapshot().visible, false, 'the reticle is detached rather than left frozen after an error');
 

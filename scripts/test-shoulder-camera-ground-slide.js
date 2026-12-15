@@ -17,11 +17,13 @@ const context = vm.createContext({
   performance: { now: () => 1000 },
   THREE: { MathUtils: { degToRad: degrees => degrees * Math.PI / 180 } },
   clampCameraPitchOffsetDeg: (value, baseAngleDeg = 9) => Math.max(-90 - baseAngleDeg, Math.min(90 - baseAngleDeg, Number(value) || 0)), // Mirrors the production absolute-vertical clamp for the extracted camera update.
+  applyElevatedAutoTargetLook: () => false, // Isolated collision fixtures model manual camera ownership; lock-on is exercised separately.
   window: { FormatUtils: { clamp: (n, lo, hi) => Math.max(lo, Math.min(hi, n)) } },
   _cameraOcclusionOriginVec: { set() { return this; } },
   _cameraOcclusionDirVec: { set() { return this; } },
   _cameraOcclusionRaycaster: { set() {}, intersectObjects: () => [] },
 }); // Supplies only existing game dependencies, with controllable terrain and walls.
+vm.runInContext(fs.readFileSync('docs/js/world-collision.js', 'utf8'), context); // Shared analytical geometry dependency.
 vm.runInContext(fs.readFileSync('docs/js/camera-tile-collision.js', 'utf8'), context); // Grid boom collision lives in its own module (window.CameraTileCollision).
 vm.runInContext(game.slice(start, end) + '\nthis.solve = occlusionSafeCameraPosition; this.debug = () => _cameraBoomDebug;', context);
 

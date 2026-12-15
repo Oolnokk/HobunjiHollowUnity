@@ -727,8 +727,9 @@
       // neighbouring facets fold by more than the mapper's split angle.
       const r = hash01(i, j, seed + 2);
       const rise = ((i + j) % 2 ? .55 + .45 * r : .03 + .27 * r) * (.55 + .45 * inward);
+      const minRise = vault.minFacetRiseAt?.(x, z) || 0; // Only designated high-clearance chambers suppress the lowest roof facet corners.
       const start = vault.startAt(x, z);
-      pts.push({ x, z, y: start + (vault.topAt(x, z) - start) * rise });
+      pts.push({ x, z, y: start + (vault.topAt(x, z) - start) * (minRise + (1 - minRise) * rise) });
     }
     const planes = [];
     const planeOf = (a, b, c) => {
@@ -1127,23 +1128,27 @@
     if (!(height > 1)) return null;
     const frac = clampNum(Number(opts.vaultFrac) || .5, .05, .9);
     const points = Array.isArray(opts.vaultTallPoints) ? opts.vaultTallPoints.filter(p => Number.isFinite(p?.x) && Number.isFinite(p?.z)) : [];
-    const minFrac = points.length ? clampNum(Number(opts.vaultMinHeightFrac) || .6, .2, 1) : 1;
+    const minFrac = points.length || opts.vaultDeferredPoints ? clampNum(Number(opts.vaultMinHeightFrac) || .6, .2, 1) : 1; // Deferred: points are added after carving (e.g. over a reserved chamber).
     const [r0, r1] = Array.isArray(opts.vaultTallRadius) ? opts.vaultTallRadius.map(Number) : [3, 8];
-    const heightFracAt = (x, z) => {
-      if (!points.length) return 1;
+    const tallWeightAt = (x, z) => { // Shared proximity fade used by both the tall roof and its high-clearance floor.
+      if (!points.length) return 0;
       let near = Infinity;
       for (const p of points) near = Math.min(near, Math.hypot(x - p.x, z - p.z));
       const t = clampNum((r1 - near) / Math.max(1e-6, r1 - r0), 0, 1);
-      return minFrac + (1 - minFrac) * t * t * (3 - 2 * t);
+      return t * t * (3 - 2 * t);
     };
+    const heightFracAt = (x, z) => minFrac + (1 - minFrac) * tallWeightAt(x, z);
+    const minFacetRise = clampNum(Number(opts.vaultTallMinFacetRise) || 0, 0, 1); // Puzzle-chamber-only lower bound on the carved roof's faceted low corners.
+    const minFacetRiseAt = minFacetRise && points.length ? (x, z) => minFacetRise * tallWeightAt(x, z) : null;
     const topAt = (x, z) => floorY + height * heightFracAt(x, z);
     const startAt = (x, z) => topAt(x, z) - (topAt(x, z) - floorY) * frac;
     return {
-      topY, startY: floorY + height * minFrac * (1 - frac), topAt, startAt,
+      topY, startY: floorY + height * minFrac * (1 - frac), topAt, startAt, minFacetRiseAt,
       // Facets shrink with a shallower roof band so their tilt (and the folds
       // the stretch mapper splits on) stays steep enough.
       facetSize: Number(opts.vaultFacetSize) || clampNum(height * minFrac * frac * 1.05, 1.4, 1.8),
       seed: (Number(opts.vaultSeed) || 0) | 0, roof: null,
+      points, // Live list: a point pushed before carveVaultCeiling raises the roof there too.
     };
   }
 
@@ -1155,7 +1160,14 @@
     const ts = opts.tileSize || 1;
     const fractions = [.2, .5, .8];
     const required = Math.max(1, Math.ceil(9 * (opts.wallGridClaim ?? .35)));
-    const sampleY = opts.floorY + Math.max(.06, Math.min(.16, opts.probeRadius * .28));
+    // The field is read at the nearest lattice sample, so a taller volume
+    // (coarser vertical spacing) could round a just-above-floor probe down
+    // into the protected floor slab and claim nothing. Lift the probe to the
+    // first lattice level that lies above the floor.
+    const dy = 2 * st.domainHalf.y / st.N;
+    const probeY = opts.floorY + Math.max(.06, Math.min(.16, opts.probeRadius * .28));
+    const nearestY = -st.domainHalf.y + Math.round((probeY + st.domainHalf.y) / dy) * dy; // Lattice level the nearest-sample read actually uses.
+    const sampleY = nearestY > opts.floorY ? probeY : -st.domainHalf.y + Math.ceil((opts.floorY + .02 + st.domainHalf.y) / dy) * dy; // Unchanged whenever the original probe already lands above the floor.
     const claimed = new Set();
     for (let r = boundsRect.minR; r <= boundsRect.maxR; r++) {
       for (let c = boundsRect.minC; c <= boundsRect.maxC; c++) {
@@ -1804,6 +1816,55 @@
   //     fixed dead-end mouth, which is also why carveMazeCavern forces a
   //     3-wide entrance and a shallow vestibule beyond it below — the
   //     tool has no "entrance" concept to begin with).
+  // Reserved chamber (opts.chamberFootprint): an authored room layout given
+  // as usable [forward, lateral] tiles relative to an anchor tile, where
+  // forward points away from the cave into rock. It is claimed into the maze
+  // before rim reservation, healing and meshing, so the chamber is real
+  // carved volume rather than furniture set against an arbitrary wall. A
+  // one-tile ring is claimed around the usable tiles because the rim pass
+  // turns the outermost claimed layer back into rock. Anchors are tried from
+  // the farthest walk distance inward; a placement must stay inside the
+  // carve bounds, away from the entrance, and every usable tile must still
+  // reach the entrance once the rim is removed. Returns null if none fits.
+  const CHAMBER_DIRECTIONS = [[0, -1], [1, 0], [-1, 0]]; // North first (the default camera looks north), then east/west; never south, where the door would face away.
+  function chamberRimReachable(claimed, entranceTiles, usableKeys) {
+    const probe = new Set(claimed);
+    const rim = reserveOuterRim(probe, entranceTiles); // Same rule the real carve applies; operates on a copy.
+    for (const key of usableKeys) if (rim.has(key) || !probe.has(key)) return false;
+    return true;
+  }
+  function reserveChamber(claimed, dist, footprint, { boundX, boundZ, ts, entranceRow, entranceTiles }) {
+    const usable = footprint.filter(t => Array.isArray(t) && Number.isInteger(t[0]) && Number.isInteger(t[1]));
+    if (!usable.length) return null;
+    const anchors = [...dist.entries()]; // Every reachable tunnel tile; the farthest ones often hug the carve's edge where no chamber fits.
+    const inBounds = (c, r) => Math.abs((c + .5) * ts) <= boundX && Math.abs((r + .5) * ts) <= boundZ;
+    const candidates = [];
+    for (const [anchorKey, d] of anchors) {
+      const [ac, ar] = anchorKey.split(',').map(Number);
+      CHAMBER_DIRECTIONS.forEach(([fx, fz], dirIndex) => {
+        const lx = -fz, lz = fx; // Lateral axis, a quarter turn from forward.
+        const tiles = usable.map(([f, l]) => [ac + fx * f + lx * l, ar + fz * f + lz * l]);
+        const keys = new Set(tiles.map(t => t.join(',')));
+        const ring = new Set();
+        for (const [c, r] of tiles) for (let dc = -1; dc <= 1; dc++) for (let dr = -1; dr <= 1; dr++) {
+          const key = `${c + dc},${r + dr}`;
+          if (!keys.has(key)) ring.add(key);
+        }
+        const all = [...keys, ...ring].map(key => key.split(',').map(Number));
+        if (!all.every(([c, r]) => inBounds(c, r) && r < entranceRow - 2)) return;
+        const overlap = all.filter(([c, r]) => claimed.has(`${c},${r}`)).length;
+        candidates.push({ anchor: [ac, ar], forward: [fx, fz], lateral: [lx, lz], tiles, keys, ring, score: d - overlap * .35 - dirIndex * 2 });
+      });
+    }
+    candidates.sort((a, b) => b.score - a.score);
+    for (const candidate of candidates.slice(0, 24)) {
+      const trial = new Set([...claimed, ...candidate.keys, ...candidate.ring]);
+      if (!chamberRimReachable(trial, entranceTiles, candidate.keys)) continue;
+      return candidate;
+    }
+    return null;
+  }
+
   function reserveOuterRim(claimed, entranceTiles) {
     const doorway = new Set(entranceTiles.map(tile => tile.join(','))); // Only the exterior doorway breaks the otherwise solid perimeter.
     const directions = [[1, 0], [-1, 0], [0, 1], [0, -1]]; // Cardinal neighbors define the one-tile rock rim.
@@ -1999,6 +2060,20 @@
     const paths = buildMazePaths(rootPts, opts, rng);
     const clampPt = p => ({ x: clampNum(p.x, -boundX, boundX), y: p.y, z: clampNum(p.z, -boundZ, boundZ) });
     const denseLocal = paths.map(path => sampleSpline(path, opts.splineSamples ?? 10).map(clampPt));
+    // opts.mazeVaultCount: local high-roof vaults centred on random points of
+    // the maze's own tunnel splines (so they always sit over carved floor).
+    // The caller sizes sizeY for the vault peak and sets vaultMinHeightFrac so
+    // the rest of the cave keeps its baseline roof (see vaultFor).
+    if (!Array.isArray(opts.vaultTallPoints) && opts.vaultCeiling && (opts.mazeVaultCount | 0) > 0) {
+      const pool = denseLocal.flat().filter(p => p.z < entranceZ - 2); // Never vault the entrance mouth.
+      const picks = [];
+      const spacing = Math.max(3, (opts.vaultTallRadius?.[1] || 4) * 1.5);
+      for (let tries = 0; tries < 60 && picks.length < (opts.mazeVaultCount | 0) && pool.length; tries++) {
+        const p = pool[Math.floor(rng() * pool.length)];
+        if (picks.every(q => Math.hypot(q.x - p.x, q.z - p.z) >= spacing)) picks.push({ x: p.x, z: p.z });
+      }
+      opts.vaultTallPoints = picks;
+    }
 
     // No ceilingY at all — see this function's docblock for why that's
     // deliberate, not an oversight. Earlier versions reached this by
@@ -2114,6 +2189,16 @@
     const entranceTiles = Array.from({ length: entranceTileCount }, (_, i) => [entranceColLo + i, entranceRow]);
     for (const [c, r] of entranceTiles) { claimed.add(`${c},${r}`); carveTileColumn(st, c, r, carveOpts); }
 
+    // Organic side branches can claim the future exterior vestibule before
+    // its explicit carve. Reserve it before choosing objectives or the rim.
+    const VESTIBULE_DEPTH = Math.max(2, Math.round(2 / ts));
+    const vestibuleTiles = new Set(); // Visual-only cells are never playable floor.
+    for (const [c,r] of entranceTiles) for (let dr=1; dr<=VESTIBULE_DEPTH; dr++) {
+      const key = `${c},${r+dr}`;
+      vestibuleTiles.add(key);
+      claimed.delete(key);
+    }
+
     // Reserve a nest chamber (2x2 physical units at ts=1, scaled the same
     // way as the entrance) at the tile farthest (by walk distance) from the
     // entrance, and carve it in so it's real volume, not just a floor-tile
@@ -2140,7 +2225,30 @@
     const nestSpan = Math.max(2, Math.round(2 / ts));
     const nestTiles = [];
     for (let dr = 0; dr < nestSpan; dr++) for (let dc = 0; dc < nestSpan; dc++) nestTiles.push([nfx + dc, nfy + dr]);
-    for (const [c, r] of nestTiles) { claimed.add(`${c},${r}`); carveTileColumn(st, c, r, carveOpts); }
+    for (const [c, r] of nestTiles) { if (vestibuleTiles.has(`${c},${r}`)) continue; claimed.add(`${c},${r}`); carveTileColumn(st, c, r, carveOpts); }
+
+    // Optional authored chamber (see reserveChamber), claimed before the rim,
+    // healing and meshing passes below so its walls are carved like any room.
+    let chamber = null;
+    if (Array.isArray(opts.chamberFootprint) && opts.chamberFootprint.length) {
+      chamber = reserveChamber(claimed, dist, opts.chamberFootprint, { boundX, boundZ, ts, entranceRow, entranceTiles });
+      if (chamber) {
+        for (const key of [...chamber.keys, ...chamber.ring]) {
+          if (claimed.has(key)) continue;
+          claimed.add(key);
+          const [c, r] = key.split(',').map(Number);
+          carveTileColumn(st, c, r, carveOpts);
+        }
+        // opts.chamberVaultSlot: [forward, lateral] of a footprint tile whose
+        // roof rises to the vault peak (tall pieces such as a great door).
+        const slot = Array.isArray(opts.chamberVaultSlot) ? opts.chamberVaultSlot : null;
+        if (slot && vault?.points) {
+          const [ac, ar] = chamber.anchor, [fx, fz] = chamber.forward, [lx, lz] = chamber.lateral;
+          const c = ac + fx * slot[0] + lx * slot[1], r = ar + fz * slot[0] + lz * slot[1];
+          vault.points.push({ x: (c + .5) * ts, z: (r + .5) * ts });
+        }
+      }
+    }
 
     // Carving the entrance tiles themselves (above) only opens their own
     // column — nothing south of the entrance row was ever carved by the
@@ -2151,17 +2259,18 @@
     // rendered) purely to push that real surface out past the clipped
     // region, so the doorway reads as a genuine opening. 2 physical units
     // deep at ts=1, scaled like the entrance/nest above.
-    const VESTIBULE_DEPTH = Math.max(2, Math.round(2 / ts));
-    const vestibuleTiles = new Set();
-    for (const [c, r] of entranceTiles) {
-      for (let dr = 1; dr <= VESTIBULE_DEPTH; dr++) { carveTileColumn(st, c, r + dr, carveOpts); vestibuleTiles.add(`${c},${r + dr}`); }
+    const exteriorVestibule = opts.exteriorMouth === false ? new Set() : vestibuleTiles; // Closed arrivals keep the reserved space solid, with no visual-only exterior recess.
+    for (const key of exteriorVestibule) {
+      const [c,r] = key.split(',').map(Number);
+      claimed.delete(key); // Defensive: neither objectives nor future claim passes can take the exit locale.
+      carveTileColumn(st, c, r, carveOpts);
     }
 
     // The entrance tiles border unclaimed (exterior/vestibule) tiles on
     // their south side (+r, growth heads toward -z which maps to -r)
     // exactly like any other cavern boundary would — without this
     // exclusion, stitchBoundaryCaps walls that edge shut too.
-    const skipCapEdges = new Set(entranceTiles.map(([c, r]) => `${c},${r},S`));
+    const skipCapEdges = new Set(opts.exteriorMouth === false ? [] : entranceTiles.map(([c, r]) => `${c},${r},S`));
 
     // Heal any wall the organic carve thinned or erased where it bled past
     // a claimed tile's edge into an unclaimed neighbor (see this
@@ -2172,8 +2281,8 @@
     // vestibule tile from every direction a claimed tile might approach
     // it from, not just the entrance tile's own straight-ahead edge.
     const solidRim = opts.solidOuterRim ? reserveOuterRim(claimed, entranceTiles) : new Set(); // Remove the untouchable rim before healing so its collision agrees with the visible wall.
-    if (vault) carveVaultCeiling(st, new Set([...claimed, ...vestibuleTiles]), ts, vault, floorY, opts.minCell);
-    solidifyBoundaryWalls(st, claimed, Math.max(opts.brushRadius, opts.probeRadius) + opts.wallGridMargin, vestibuleTiles, ts, carveOpts);
+    if (vault) carveVaultCeiling(st, new Set([...claimed, ...exteriorVestibule]), ts, vault, floorY, opts.minCell);
+    solidifyBoundaryWalls(st, claimed, Math.max(opts.brushRadius, opts.probeRadius) + opts.wallGridMargin, exteriorVestibule, ts, carveOpts);
 
     // Drop any boundary claimed tile whose own footprint reads as mostly
     // non-floor clutter (see classifyDeformedBoundaryTiles) instead of
@@ -2186,6 +2295,7 @@
     let deformedTilesDropped = 0;
     if (minFloorCoverage > 0) {
       const protectedTiles = new Set([...entranceTiles, ...nestTiles].map(([c, r]) => `${c},${r}`));
+      if (chamber) for (const key of chamber.keys) protectedTiles.add(key); // The reserved chamber is authored floor, never optional clutter.
       const rawMesh = extractMesh(st, null);
       const deformedCandidates = classifyDeformedBoundaryTiles(rawMesh, claimed, floorY, probeYRadius, ts, minFloorCoverage);
       for (const key of deformedCandidates) {
@@ -2203,7 +2313,7 @@
     const touched = computeTouchedTiles(st, ts, opts.cullTouchTolerance);
     for (const key of claimed) touched.add(key); // claimed tiles are always touched by construction; union defensively
     const mesh = extractMesh(st, touched, skipCapEdges, ts, claimed, floorY, opts.enforceWalkableClearance, vault ? vault.startY - 2 * st.domainHalf.y / st.N : Infinity);
-    const wallVertices = vault ? facetWalls(mesh, new Set([...claimed, ...vestibuleTiles]), ts, floorY, vault.topY, vault.startY, vault.seed, vault.roof?.heightAt) : null;
+    const wallVertices = vault ? facetWalls(mesh, new Set([...claimed, ...exteriorVestibule]), ts, floorY, vault.topY, vault.startY, vault.seed, vault.roof?.heightAt) : null;
     const wallVerticesFaceted = wallVertices ? wallVertices.size : 0;
     const roofVerticesSnapped = snapRoofToFacets(mesh, vault, Math.max(2 * st.domainHalf.x / st.N, 2 * st.domainHalf.z / st.N), wallVertices);
 
@@ -2234,6 +2344,9 @@
     // tell whether the sweep actually reaches genuinely open air.
     return {
       claimed, entranceTiles, nestTile: [nfx, nfy], mesh, solidRim,
+      vaultTallPoints: (vault?.points || []).map(p => [p.x / ts, p.z / ts]), // Tile-space vault centres (before the caller's grid shift).
+      chamber: chamber ? { anchor: chamber.anchor, forward: chamber.forward, lateral: chamber.lateral, tiles: chamber.tiles } : null, // Local tile frame, like entranceTiles; tiles follow opts.chamberFootprint order.
+      vestibuleTiles: [...exteriorVestibule].map(key => key.split(',').map(Number)), // Visual-only exterior recess cells in the same local tile frame as entranceTiles.
       levels: levels.map(l => l - floorY), probeYRadius, dims,
       domainTopY: dims.y * .5 * 1.08 - floorY,
       vaultCeiling: vault ? { startY: vault.startY - floorY, topY: vault.topY - floorY, facetSize: vault.facetSize, roofVerticesSnapped, wallVerticesFaceted } : null,
@@ -2360,28 +2473,30 @@
     const localEntrance = [actualEntrance[0] - offsetC, actualEntrance[1] - offsetR];
     const entranceTiles = [actualEntrance.slice()];
     const vestibuleTiles = new Set();
-    const vestibuleDepth = Math.max(2, Math.round(2 / ts));
+    const closedRecess=opts.closedEntranceRecess===true; // A stone exit needs only a visual alcove, not a wilderness entrance tunnel.
+    const vestibuleDepth = closedRecess ? 2 : Math.max(2, Math.round(2 / ts));
     for (let step = 1; step <= vestibuleDepth; step++) {
       const vc = localEntrance[0] + entranceSide.dc * step;
       const vr = localEntrance[1] + entranceSide.dr * step;
       carveTileColumn(st, vc, vr, carveOpts);
       vestibuleTiles.add(vc + ',' + vr);
     }
-    const skipCapEdges = new Set([localEntrance[0] + ',' + localEntrance[1] + ',' + entranceSide.cap]);
+    const skipCapEdges = new Set(closedRecess?[]:[localEntrance[0] + ',' + localEntrance[1] + ',' + entranceSide.cap]);
+    const visualFloor=closedRecess?new Set([...localClaimed,...vestibuleTiles]):localClaimed; // Heal the back and sides of the closed alcove just like ordinary cave walls.
 
     if (vault) carveVaultCeiling(st, new Set([...localClaimed, ...vestibuleTiles]), ts, vault, floorY, Number(opts.minCell) || DEFAULT_OPTS.minCell);
     solidifyBoundaryWalls(
       st,
-      localClaimed,
+      visualFloor,
       Math.max(brushRadius, probeRadius) + (opts.wallGridMargin ?? DEFAULT_OPTS.wallGridMargin),
-      vestibuleTiles,
+      closedRecess?new Set():vestibuleTiles,
       ts,
       carveOpts
     );
 
     const touched = computeTouchedTiles(st, ts, opts.cullTouchTolerance ?? DEFAULT_OPTS.cullTouchTolerance);
-    for (const key of localClaimed) touched.add(key);
-    const mesh = extractMesh(st, touched, skipCapEdges, ts, localClaimed, floorY, opts.enforceWalkableClearance, vault ? vault.startY - 2 * st.domainHalf.y / st.N : Infinity);
+    for (const key of visualFloor) touched.add(key);
+    const mesh = extractMesh(st, touched, skipCapEdges, ts, visualFloor, floorY, opts.enforceWalkableClearance, vault ? vault.startY - 2 * st.domainHalf.y / st.N : Infinity);
     const wallVertices = vault ? facetWalls(mesh, new Set([...localClaimed, ...vestibuleTiles]), ts, floorY, vault.topY, vault.startY, vault.seed, vault.roof?.heightAt) : null;
     const wallVerticesFaceted = wallVertices ? wallVertices.size : 0;
     const roofVerticesSnapped = snapRoofToFacets(mesh, vault, Math.max(2 * st.domainHalf.x / st.N, 2 * st.domainHalf.z / st.N), wallVertices);
@@ -2416,6 +2531,7 @@
     return {
       claimed: new Set(authored.map(tile => tile.join(','))),
       entranceTiles,
+      vestibuleTiles: [...vestibuleTiles].map(key => { const [c,r] = key.split(',').map(Number); return [c + offsetC, r + offsetR]; }), // Recess cells in the authored world tile frame.
       nestTile: farthest,
       mesh,
       levels: levels.map(level => level - floorY),

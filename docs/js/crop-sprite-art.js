@@ -14,6 +14,14 @@
     garlink: Object.freeze({ spriteIcon: 'garlink_bunch.png', worldMode: 'billboard', ingredientColor: 0xD1D1CB }),
     ongyums: Object.freeze({ spriteIcon: 'ongyum.png', worldMode: 'billboard', ingredientColor: 0x627F20 }),
   });
+  const CROP_WORLD_ART = Object.freeze({ // Garlink/ongyums keep PNG clusters; berry crop world art is now owned by VegetationCropRendering's real shrub meshes.
+    ...CROP_ART,
+    redberries: Object.freeze({ spriteIcon: 'berries.png', worldMode: 'procedural', worldTint: 0xff4f62 }),
+    blueberries: Object.freeze({ spriteIcon: 'berries.png', worldMode: 'procedural', worldTint: 0x5f80ff }),
+    yellowberries: Object.freeze({ spriteIcon: 'berries.png', worldMode: 'procedural', worldTint: 0xffe86a }),
+    whiteberries: Object.freeze({ spriteIcon: 'berries.png', worldMode: 'procedural', worldTint: 0xffffff }),
+    blackberries: Object.freeze({ spriteIcon: 'berries.png', worldMode: 'procedural', worldTint: 0x17121f }),
+  });
   const WORLD_COLOR_TO_CROP = new Map([ // Used to identify generic crop cubes and tag every crop root for soil anchoring; only garlink/ongyums are converted to PNGs.
     [0xd8d0b0, 'garlink'], [0xf2ead0, 'garlink'], [0x8bbf6a, 'garlink'],
     [0xc07a3d, 'ongyums'], [0xe09a4b, 'ongyums'], [0x86b95a, 'ongyums'],
@@ -33,8 +41,14 @@
   const CLUSTER_PLANT_SCALE = 0.25; // Used to make each garlink/ongyums plant half the size of the former 0.5-scale single billboard.
   const textureRecords = new Map(); // Used to load each authored crop PNG once and share it across every planted tile.
   const pendingMeshes = new Map(); // Used to retain placeholder meshes while their shared crop texture is loading.
+  const pendingTextureByMesh = new WeakMap(); // Reverse lookup used to cancel a detached crop's pending texture conversion in constant time.
   const activeBillboards = new Set(); // Used to re-face converted crop cluster anchors toward the current camera every render.
   const CROP_DISCOVERY_SCAN_INTERVAL_MS = 250; // Used to discover newly planted placeholders promptly without tying full-scene traversal frequency to frame rate or extra render passes.
+  const registeredPlaceholders = new Set(); // Newly created modern crop anchors, consumed before the next world draw.
+  let legacyDiscoveryForced = false; // Compatibility/debug escape hatch for older custom crop builders.
+  let registeredCropCount = 0; // Mobile diagnostics count explicit crop registrations.
+  const hasRegisteredSources = () => window.VegetationCropRendering?.registersCropSpritePlaceholders === true
+    && window.NpcFarmPlots?.registersCropSpritePlaceholders === true; // Both producers must be current before stopping periodic legacy scans.
   const sceneScanDeadlines = new WeakMap(); // Used to throttle each rendered scene independently when UI/depth replay passes render more than one scene.
   let discoveryScanCount = 0; // Used by the mobile-readable crop diagnostics to confirm crop-free scenes are no longer traversed every render.
   let lastDiscoveryObjectCount = 0; // Used to expose the most recent scan's scene size when investigating an unexpectedly expensive wilderness area.
@@ -130,8 +144,10 @@
     if (!mesh?.isMesh || mesh.userData?.hobunjiCropSpriteKey || !mesh.material?.isMeshLambertMaterial || !params) return false;
     if (geometry.type !== 'BoxGeometry') return false;
     if (Math.abs(Number(params.width) - 1) > 0.0001 || Math.abs(Number(params.height) - 1) > 0.0001 || Math.abs(Number(params.depth) - 1) > 0.0001) return false;
-    const color = mesh.material.color?.getHex?.(); // Used to distinguish crop placeholders from unrelated unit cubes by the authored crop palette.
-    if (!WORLD_COLOR_TO_CROP.has(color) && !CROP_ART[mesh.userData?.hobunjiCropBaseKey]) return false; // A cultivar's blended tint is not in the legacy fixed-color lookup.
+    const color = mesh.material.color?.getHex?.(); // Used only as a legacy fallback for the two formerly supported untagged PNG crops.
+    const baseKey = mesh.userData?.hobunjiCropBaseKey; // Modern farm and NPC crop builders tag their genuine species, including every regional genotype.
+    const legacyKey = WORLD_COLOR_TO_CROP.get(color); // Old garlink/ongyums cube meshes may predate the species tag.
+    if (baseKey ? !CROP_WORLD_ART[baseKey] : legacyKey !== 'garlink' && legacyKey !== 'ongyums') return false; // Never turn unrelated white/berry-colored scenery into crops.
     const sx = Number(mesh.scale?.x); // Used with sy/sz to reject ordinary world cubes that happen to share a crop color.
     const sy = Number(mesh.scale?.y); // Used to verify game.js's crop placeholder keeps a uniform growth scale.
     const sz = Number(mesh.scale?.z); // Used to verify game.js's crop placeholder keeps a uniform growth scale.
@@ -141,13 +157,13 @@
     return xFrac < 0.01 && zFrac < 0.01;
   }
 
-  function makeClusterPlant(cropKey, aspect, texture, index, pigment = null) {
+  function makeClusterPlant(cropKey, aspect, texture, index, pigment = null, painted = false) {
     const geometry = new window.THREE.PlaneGeometry(aspect, 1); // Used to preserve the authored PNG aspect for this cluster member.
     const material = new window.THREE.MeshBasicMaterial({
       map: texture,
-      color: pigment ?? 0xffffff, // Only imported/crossbred cultivars tint the authored crop PNG; natives remain unchanged.
-      transparent: true,
-      alphaTest: 0.04,
+      color: painted ? 0xffffff : (pigment ?? 0xffffff), // A shade-filled texture already carries the entire inherited color; never tint it twice.
+      transparent: false,
+      alphaTest: window.HobunjiSpritePngSurface?.alphaTest?.() ?? 0.04,
       side: window.THREE.DoubleSide,
       depthWrite: true,
     });
@@ -157,13 +173,14 @@
     plant.scale.setScalar(CLUSTER_PLANT_SCALE);
     plant.castShadow = false;
     plant.receiveShadow = false;
+    plant.userData.noOutline = true; // Inverted hull outlines would fill the transparent area of the authored berry/vegetable sprite.
     plant.userData.hobunjiCropSpriteKey = cropKey;
     plant.userData.hobunjiCropClusterMember = true;
     plant.userData.hobunjiCropClusterIndex = index;
     return plant;
   }
 
-  function convertMeshToBillboard(mesh, cropKey, texture) {
+  function convertMeshToBillboard(mesh, cropKey, texture, pigment = null, painted = false) {
     if (!mesh?.parent || mesh.userData?.hobunjiCropSpriteKey || !texture?.image) return;
     const imageWidth = Math.max(1, Number(texture.image.naturalWidth || texture.image.width) || 1); // Used to preserve the authored PNG's horizontal aspect ratio in world space.
     const imageHeight = Math.max(1, Number(texture.image.naturalHeight || texture.image.height) || 1); // Used with imageWidth to keep the billboard from stretching square.
@@ -178,41 +195,85 @@
     mesh.userData.hobunjiCropSpriteKey = cropKey;
     mesh.userData.hobunjiCropRootKey = cropKey;
     mesh.userData.hobunjiCropSpriteAspect = aspect;
+    mesh.userData.hobunjiCropSpritePigment = pigment;
+    mesh.userData.hobunjiCropSpritePainted = painted;
     mesh.userData.hobunjiCropClusterCount = CLUSTER_OFFSETS.length;
 
     for (let index = 0; index < CLUSTER_OFFSETS.length; index++) {
-      mesh.add(makeClusterPlant(cropKey, aspect, texture, index, mesh.userData.hobunjiCropVarietyColor));
+      mesh.add(makeClusterPlant(cropKey, aspect, texture, index, pigment, painted));
     }
+    watchPlaceholderAttachment(mesh); // Also adopt legacy anchors so reattachment restores their facing updates.
     activeBillboards.add(mesh);
   }
 
-  function flushPending(cropKey, texture) {
-    const meshes = pendingMeshes.get(cropKey); // Used to upgrade every crop tile that waited on this one shared PNG load.
-    if (!meshes) return;
-    for (const mesh of meshes) convertMeshToBillboard(mesh, cropKey, texture);
-    pendingMeshes.delete(cropKey);
+  function textureKeyFor(cropKey, pigment) {
+    return cropKey + ':' + (pigment == null ? 'native' : pigment.toString(16).padStart(6, '0'));
   }
 
-  function ensureTexture(cropKey) {
-    const art = CROP_ART[cropKey]; // Used to resolve the authored filename for a billboard-eligible crop.
+  function cancelPendingMesh(mesh) {
+    const key = pendingTextureByMesh.get(mesh);
+    if (key === undefined) return;
+    pendingTextureByMesh.delete(mesh);
+    const meshes = pendingMeshes.get(key);
+    meshes?.delete(mesh);
+    if (!meshes?.size) pendingMeshes.delete(key);
+  }
+
+  function takePendingTexture(textureKey) {
+    const meshes = pendingMeshes.get(textureKey);
+    pendingMeshes.delete(textureKey);
+    for (const mesh of meshes || []) pendingTextureByMesh.delete(mesh);
+    return meshes;
+  }
+
+  function flushPending(textureKey, cropKey, pigment, texture, painted) {
+    const meshes = takePendingTexture(textureKey); // Only still-registered crops receive this shared texture.
+    if (!meshes) return;
+    for (const mesh of meshes) convertMeshToBillboard(mesh, cropKey, texture, pigment, painted);
+  }
+
+  function ensureTexture(cropKey, pigment) {
+    const art = CROP_WORLD_ART[cropKey]; // All berry species share authored berries.png while each inherited color has its own cached fill.
     if (!art || art.worldMode !== 'billboard' || !window.THREE?.TextureLoader) return null;
-    const existing = textureRecords.get(cropKey); // Used to reuse a loaded or in-flight texture request for all matching crop meshes.
+    const textureKey = textureKeyFor(cropKey, pigment); // Keeps existing native art separate from every hue-coded cultivar.
+    const existing = textureRecords.get(textureKey);
     if (existing) return existing;
-    const record = { texture: null, loaded: false, failed: false }; // Used to track this crop texture's async state without issuing duplicate requests.
-    textureRecords.set(cropKey, record);
-    const loader = new window.THREE.TextureLoader(); // Used for the same browser/Three.js asset path semantics as other game object sprites.
+    const record = { textureKey, texture: null, loaded: false, failed: false, painted: false, pigment }; // Shared loading state for one crop/source/color combination.
+    textureRecords.set(textureKey, record);
+    const sourcePath = `assets/objectsprites/${art.spriteIcon}`; // Reuses the same authored PNG as pack art, with no duplicate species asset.
+
+    if (pigment != null && window.SpriteRecolor?.getRecoloredCanvas && window.HobunjiSpritePngSurface?.makeCanvasTexture) {
+      // The inventory's existing shade-fill routine retains painted highlights and silhouette alpha.
+      // A Three.js material multiplier would turn red or white berries nearly black on the green source sprite.
+      window.SpriteRecolor.getRecoloredCanvas(sourcePath, pigment, 'direct')
+        .then(canvas => {
+          const texture = window.HobunjiSpritePngSurface.makeCanvasTexture(window.THREE, canvas, 'crop-' + textureKey);
+          record.texture = texture;
+          record.loaded = true;
+          record.painted = true;
+          flushPending(textureKey, cropKey, pigment, texture, true);
+        })
+        .catch(error => {
+          record.failed = true; // No silent green base art that misrepresents a cultivar's inherited pigment.
+          takePendingTexture(textureKey);
+          window.__farmLog?.(`[crop-art] recolor failed ${textureKey}: ${error?.message || error}`, 'warn');
+        });
+      return record;
+    }
+
+    const loader = new window.THREE.TextureLoader(); // Native garlink/ongyums use original PNGs; test harnesses without a recolorer preserve the legacy tint fallback.
     record.texture = loader.load(
-      `assets/objectsprites/${art.spriteIcon}`,
+      sourcePath,
       texture => {
         if (window.THREE.sRGBEncoding !== undefined) texture.encoding = window.THREE.sRGBEncoding;
         texture.needsUpdate = true;
         record.loaded = true;
-        flushPending(cropKey, texture);
+        flushPending(textureKey, cropKey, pigment, texture, false);
       },
       undefined,
       error => {
         record.failed = true;
-        pendingMeshes.delete(cropKey);
+        takePendingTexture(textureKey);
         window.__farmLog?.(`[crop-art] failed to load ${art.spriteIcon}: ${error?.message || error || 'unknown error'}`, 'warn');
       },
     );
@@ -220,18 +281,68 @@
   }
 
   function queueBillboard(mesh, cropKey) {
-    const record = ensureTexture(cropKey); // Used to either convert immediately or park this mesh until its shared texture finishes loading.
+    const art = CROP_WORLD_ART[cropKey]; // Base species selects the actual PNG; genotype only changes its color.
+    const rawColor = mesh.userData?.hobunjiCropVarietyColor ?? art?.worldTint ?? null; // Native berries need their own fruit color too.
+    const pigment = rawColor != null && Number.isFinite(Number(rawColor)) ? (Number(rawColor) & 0xffffff) : null;
+    watchPlaceholderAttachment(mesh); // Pending conversions must also observe removal, not just converted anchors.
+    const key = textureKeyFor(cropKey, pigment);
+    if (pendingTextureByMesh.get(mesh) === key) return;
+    cancelPendingMesh(mesh); // A reattached or edited anchor must not receive an earlier cultivar texture.
+    const record = ensureTexture(cropKey, pigment);
     if (!record || record.failed) return;
     if (record.loaded && record.texture?.image) {
-      convertMeshToBillboard(mesh, cropKey, record.texture);
+      convertMeshToBillboard(mesh, cropKey, record.texture, pigment, record.painted);
       return;
     }
-    let meshes = pendingMeshes.get(cropKey); // Used to collect all currently visible placeholder tiles for the same pending crop PNG.
+    let meshes = pendingMeshes.get(record.textureKey); // One async shade-fill result services every plant with the same genotype pigment.
     if (!meshes) {
       meshes = new Set();
-      pendingMeshes.set(cropKey, meshes);
+      pendingMeshes.set(record.textureKey, meshes);
     }
     meshes.add(mesh);
+    pendingTextureByMesh.set(mesh, record.textureKey);
+  }
+
+  // Attached standalone crops and temporarily detached farm anchors may
+  // return after the scene's one adoption scan. Keep their own lifecycle
+  // callbacks on the anchor, not a global strong-reference registry.
+  function onPlaceholderAdded() {
+    if (this.userData?.hobunjiCropSpriteKey) activeBillboards.add(this);
+    else registerPlaceholder(this);
+  }
+
+  function onPlaceholderRemoved() {
+    registeredPlaceholders.delete(this);
+    activeBillboards.delete(this);
+    cancelPendingMesh(this);
+  }
+
+  function watchPlaceholderAttachment(mesh) {
+    mesh.addEventListener?.('added', onPlaceholderAdded);
+    mesh.addEventListener?.('removed', onPlaceholderRemoved);
+  }
+
+  function registerPlaceholder(mesh) {
+    const cropKey = mesh?.userData?.hobunjiCropBaseKey || mesh?.userData?.hobunjiCropRootKey; // Modern species identity or previously adopted legacy anchor.
+    if (!mesh?.isMesh || mesh.userData.hobunjiCropSpriteKey || CROP_WORLD_ART[cropKey]?.worldMode !== 'billboard') return false;
+    watchPlaceholderAttachment(mesh);
+    if (!mesh.parent && mesh.addEventListener) return true;
+    if (!registeredPlaceholders.has(mesh)) registeredCropCount++;
+    registeredPlaceholders.add(mesh);
+    return true;
+  }
+
+  function processRegisteredPlaceholders() {
+    for (const mesh of registeredPlaceholders) {
+      registeredPlaceholders.delete(mesh);
+      // The producer queues on creation/attachment, and finishes its transform
+      // before this frame hook. A harvested or replaced crop must not convert.
+      if (!mesh.parent || mesh.userData.hobunjiCropSpriteKey) continue;
+      const cropKey = mesh.userData.hobunjiCropBaseKey || mesh.userData.hobunjiCropRootKey;
+      // Explicit registration is not permission to replace arbitrary tagged
+      // geometry. The producer has set its position and scale by this point.
+      if (isUnitCropCube(mesh) && CROP_WORLD_ART[cropKey]?.worldMode === 'billboard') queueBillboard(mesh, cropKey);
+    }
   }
 
   function discoverPlaceholderCrops(scene) {
@@ -243,7 +354,7 @@
       const cropKey = object.userData?.hobunjiCropBaseKey || WORLD_COLOR_TO_CROP.get(color); // Regional garlink/ongyums keep their three-plant PNGs.
       if (!cropKey) return;
       object.userData.hobunjiCropRootKey = cropKey; // Used by crop-billboard-presentation to remove water-surface lift from every generic farm crop, even ones that stay cubes.
-      if (CROP_ART[cropKey]?.worldMode === 'billboard') queueBillboard(object, cropKey);
+      if (CROP_WORLD_ART[cropKey]?.worldMode === 'billboard') queueBillboard(object, cropKey);
     });
     discoveryScanCount++;
     lastDiscoveryObjectCount = inspected;
@@ -253,7 +364,12 @@
   function updateBillboards(scene, camera) {
     const now = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now(); // Used to make discovery cadence independent of FPS and renderer pass count.
     const nextScanAt = scene && sceneScanDeadlines.get(scene);
-    if (scene && (!Number.isFinite(nextScanAt) || now >= nextScanAt)) {
+    // Initial scan adopts any pre-existing anchors (including legacy saves or
+    // module load-order races). Current producers then register new anchors;
+    // older/standalone integrations retain their original 250ms discovery.
+    const periodicDiscovery = legacyDiscoveryForced || !hasRegisteredSources();
+    processRegisteredPlaceholders();
+    if (scene && (!Number.isFinite(nextScanAt) || (periodicDiscovery && now >= nextScanAt))) {
       sceneScanDeadlines.set(scene, now + CROP_DISCOVERY_SCAN_INTERVAL_MS);
       discoverPlaceholderCrops(scene);
     }
@@ -268,14 +384,26 @@
       anchor.material?.color?.setHex?.(0xffffff);
       anchor.quaternion?.identity?.();
       for (const plant of anchor.children || []) {
-        plant.material?.color?.setHex?.(anchor.userData.hobunjiCropVarietyColor ?? 0xffffff); // Never erase a cultivar's inherited tint during render.
+        plant.material?.color?.setHex?.(anchor.userData.hobunjiCropSpritePainted ? 0xffffff : (anchor.userData.hobunjiCropSpritePigment ?? 0xffffff)); // Keep shade-filled textures untinted on every render pass.
         if (camera?.quaternion && plant.userData?.hobunjiCropClusterMember) plant.quaternion.copy(camera.quaternion);
       }
     }
   }
 
   function installRenderHook() {
-    const prototype = window.THREE?.WebGLRenderer?.prototype; // Used as the shared render boundary after combat-config-loader makes r128 render hookable.
+    // Billboard facing is idempotent for one camera, so it runs once per world
+    // frame (js/render-hooks.js) instead of on every outline/replay pass.
+    if (window.RenderHooks?.register) {
+      window.RenderHooks.register({
+        id: 'crop-sprite-art',
+        owner: 'crop-sprite-art.js',
+        order: window.RenderHooks.ORDER.CROP_SPRITE_ART,
+        scope: 'frame',
+        before: ctx => updateBillboards(ctx.scene, ctx.camera),
+      });
+      return;
+    }
+    const prototype = window.THREE?.WebGLRenderer?.prototype; // Fallback for pages without render-hooks.js: wrap render() directly.
     if (!prototype || prototype.__hobunjiCropSpriteArtHooked || typeof prototype.render !== 'function') return;
     const previousRender = prototype.render; // Used to preserve the full existing render hook chain while crop billboards update first.
     prototype.render = function cropSpriteArtRender(scene, camera, ...rest) {
@@ -297,17 +425,28 @@
   window.HobunjiCropSpriteArt = {
     getArt: cropKey => CROP_ART[cropKey] ? { ...CROP_ART[cropKey] } : null,
     applyItemArt,
+    registerPlaceholder,
+    forEachBillboardPlane(fn) { // Live cluster planes, for js/crop-billboard-batches.js (after updateBillboards has faced them).
+      for (const anchor of activeBillboards) for (const plant of anchor?.children || []) if (plant.userData?.hobunjiCropClusterMember) fn(plant);
+    },
+    setLegacyDiscoveryEnabled(value) { legacyDiscoveryForced = value === true; return legacyDiscoveryForced; },
     getDebug: () => ({
       ...lastItemSync,
       activeBillboards: activeBillboards.size,
       loadedTextures: [...textureRecords.values()].filter(record => record.loaded).length,
+      paintedTextures: [...textureRecords.values()].filter(record => record.painted).length, // Mobile diagnostics distinguish real shade-fill from the legacy multiplier fallback.
+      pendingTextures: [...textureRecords.values()].filter(record => !record.loaded && !record.failed).length,
+      failedTextures: [...textureRecords.values()].filter(record => record.failed).length,
       clusterCount: CLUSTER_OFFSETS.length,
       clusterPlantScale: CLUSTER_PLANT_SCALE,
       discoveryScanIntervalMs: CROP_DISCOVERY_SCAN_INTERVAL_MS,
       discoveryScanCount,
+      registeredCropCount,
+      pendingRegisteredCrops: registeredPlaceholders.size,
+      periodicDiscovery: legacyDiscoveryForced || !hasRegisteredSources(),
       lastDiscoveryObjectCount,
       lastDiscoveryScanAt: Math.round(lastDiscoveryScanAt),
-      lastChange: 'Crop placeholder discovery is time-throttled per scene, including when no crop billboards exist.',
+      lastChange: 'Modern farm and NPC crop builders register new anchors; legacy discovery stays time-throttled per scene.',
     }),
   };
 })();

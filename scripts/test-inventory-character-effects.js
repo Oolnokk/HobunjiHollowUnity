@@ -18,7 +18,7 @@ vm.runInContext(source, context, { filename: 'inventory-character-effects.js' })
 
 const api = windowStub.InventoryCharacterEffects;
 assert(api, 'InventoryCharacterEffects exports its runtime API');
-assert.equal(api.version, 1, 'character effects module version is available to the bootstrap loader');
+assert.equal(api.version, 2, 'character effects module includes the active HUD buff list');
 assert.match(loaderSource, /inventory-character-effects\.js\?v=[A-Za-z0-9_.-]+/, 'combat bootstrap loads the character-effects module');
 assert.match(loaderSource, /inventory-gear-compact-effects\.js\?v=[A-Za-z0-9_-]+/, 'combat bootstrap loads the three-panel Gear layout module revision');
 assert.match(loaderSource, /hud-x-control-polish\.js\?v=[A-Za-z0-9_.-]+/, 'combat bootstrap loads shared X-control presentation after generic HUD icons');
@@ -28,8 +28,8 @@ assert.match(gearLayoutSource, /const VERSION = 2;/, 'Gear layout module exposes
 // the owned gear collection is the wide middle panel, and the existing right info panel narrows to 12/17 of its old width.
 assert.match(
   gearLayoutSource,
-  /slotPair\.append\(toolSlots, clothingSlots\);[\s\S]*?summary\.replaceChildren\(slotPair, toolStats, outfitStats\);/,
-  'tool and clothing slots share one side-by-side container above the stacked effect sections',
+  /slotPair\.append\(toolSlots, clothingSlots\);[\s\S]*?summary\.querySelector\('\.gear-flask-loadout'\);[\s\S]*?summary\.replaceChildren\(slotPair,\s*\.\.\.\(flaskLoadout\s*\?\s*\[flaskLoadout\]\s*:\s*\[\]\),\s*toolStats,\s*outfitStats\);/,
+  'tool and clothing slots share one side-by-side container above optional Flask Loadout and stacked effect sections',
 );
 assert.match(
   gearLayoutSource,
@@ -157,5 +157,97 @@ assert.equal(snapshot.final.dodgeDurationMs, 187, 'outfit efficacy converts the 
 assert.match(dodgeSource, /380 ms invulnerability window/, 'UI iframe baseline remains tied to the ordinary player dodge contract');
 assert.match(dodgeSource, /BASE_DODGE_SOMERSAULT_DUR_S = 0\.22/, 'UI dodge-duration baseline remains tied to the ordinary player dodge presentation contract');
 assert.deepEqual({ ...api.__test.BASE_DODGE_PROFILE }, { durationS: 0.22, iframeMs: 380 }, 'module exposes its dodge timing baseline for regression tests');
+
+
+assert.ok(source.includes('panel.replaceChildren(buffsCard, trinketCard, outfitCard, finalCard)'), 'active buffs lead the Character Effects stack');
+assert.ok(source.includes('gear-active-buff-icon'), 'active effects show the original icon beside the explanation');
+assert.ok(source.includes('entry.description || entry.desc'), 'active effects show descriptions in the menu, not just hover titles');
+assert.equal(api.__test.formatBuffDuration({ sourceId: 'temple-prayer-rest', remainingS: 86400 }), '1d game');
+assert.equal(api.__test.formatBuffDuration({ sourceId: 'alchemy', remainingS: 90 }), '1m 30s real');
+assert.equal(api.__test.formatBuffDuration({ sourceId: 'rangedImpact', timeBasis: 'real', remainingS: 2.2 }), '3s real', 'ranged impacts use real milliseconds and cannot be labeled as game time');
+assert.equal(api.__test.formatBuffDuration({ sourceId: 'festivals', timeBasis: 'day', remainingS: 336 }), '336d game', 'ancestor offerings carry days, not seconds');
+assert.equal(api.__test.formatBuffDuration({ timeBasis: 'conditional', remainingLabel: 'While nearby', remainingS: 1 }), 'While nearby');
+assert.equal(api.__test.formatBuffDuration({ sourceId: 'harlyao-terror', remainingS: 1 }), 'While nearby');
+assert.equal(api.__test.formatBuffDuration({ sourceId: 'festivals', key: 'ancestor-blessing', remainingS: 7 }), '7d game');
+
+const makeBuffElement = tagName => ({
+  tagName, children: [], className: '', textContent: '', parent: null,
+  append(...items) { items.forEach(item => this.appendChild(item)); },
+  appendChild(item) { this.children.push(item); item.parent = this; },
+  remove() { const siblings = this.parent?.children; if (siblings) siblings.splice(siblings.indexOf(this), 1); },
+  get lastElementChild() { return this.children.at(-1) || null; },
+}); // Minimal DOM harness exercises the actual menu renderer without a browser or console.
+context.document = { createElement: makeBuffElement };
+const buffList = makeBuffElement('div');
+const buffEntries = [
+  { sourceId: 'temple-prayer-rest', domId: 'temple:rested', label: 'Rested', icon: '💤', kind: 'boon',
+    sourceLabel: 'Sleep or seated Wait', remainingS: 10800, description: 'Prevents fatigue yawns.' },
+  { sourceId: 'temple-prayer-rest', domId: 'temple:well-rested', label: 'Well Rested', icon: '🛏️', kind: 'boon',
+    sourceLabel: 'Sleep', remainingS: 86400, description: '+8% movement speed and +30% Stamina recovery.' },
+]; // Two distinct rest tiers must be identifiable without a hover or HUD lookup.
+api.__test.renderActiveBuffs(buffList, buffEntries);
+assert.equal(buffList.children.length, 2);
+assert.equal(buffList.children[0].children[0].textContent, '💤');
+assert.equal(buffList.children[0].children[1].children[0].children[0].textContent, 'Rested');
+assert.equal(buffList.children[1].children[0].textContent, '🛏️');
+assert.equal(buffList.children[1].children[1].children[1].textContent, '+8% movement speed and +30% Stamina recovery.');
+assert.equal(buffList.children[1].children[1].children[0].children[1].textContent, '1d game');
+const firstBuffNode = buffList.children[0]; // Verifies the one-second countdown refresh reuses visible rows without rebuilding the Gear layout.
+api.__test.renderActiveBuffs(buffList, [{ ...buffEntries[0], remainingS: 3600 }]);
+assert.equal(buffList.children.length, 1, 'expired/removed effects disappear from the menu');
+assert.strictEqual(buffList.children[0], firstBuffNode, 'unchanged buff rows reuse the same DOM');
+assert.equal(buffList.children[0].children[1].children[0].children[1].textContent, '1h game');
+api.__test.renderActiveBuffs(buffList, []);
+assert.equal(buffList.children[0].children[1].children[0].children[0].textContent, 'No active buffs or debuffs');
+
+assert.match(source, /renderRows\(ui\.trinketCard/, 'trinket summary rows refresh when the Gear panel refreshes');
+assert.match(source, /trinketHeading\.textContent !== headingText/, 'stable Attunement heading must not trigger redundant mutation/layout work');
+assert.match(source, /row\.classList\.contains\(tone\) !== active/, 'the 1 Hz effect refresh must not rewrite unchanged bonus/drawback classes');
+const noTrinkets = api.__test.composeTrinketEffects({ equippedEntries: () => [], capacity: () => 8 }); // Empty Gear must show a readable state without affecting the other cards.
+assert.equal(noTrinkets.equipped, 0);
+assert.equal(noTrinkets.rows[0].label, 'No trinkets equipped');
+
+const equippedTrinkets = [
+  { id: 'naoung1', def: { displayName: 'Nao', attunementCost: 3, effects: { stats: { maxHealth: 1.25, healthRegenInCombat: 2.5 } } } },
+  { id: 'naoung2', def: { displayName: 'Nao', attunementCost: 3, effects: { stats: { maxHealth: 1.25 } } } },
+  { id: 'bloodrush', def: { displayName: 'Bloodrush', attunementCost: 2, effects: { stats: { attackSpeed: 1.35, attackStaminaCost: 1.35 }, perkRanks: { increaseAoe: 2 }, companion: { damage: 1.3, affliction: 1.4 } } } },
+]; // Duplicate stats and perk ranks add, and companion channels stay independent.
+const equippedSummary = api.__test.composeTrinketEffects(
+  { equippedEntries: () => equippedTrinkets, capacity: () => 8 },
+  { TREES: { combat: [{ id: 'increaseAoe', name: 'Increase AoE' }] } },
+);
+const effectsByLabel = Object.fromEntries(equippedSummary.rows.map(row => [row.label, row])); // Compare exact UI strings rather than merely testing internal multipliers.
+assert.equal(equippedSummary.used, 8, 'Trinket heading reflects combined Attunement');
+assert.equal(effectsByLabel['Max Health'].value, '+50%', 'two +25% trinkets add');
+assert.equal(effectsByLabel['Health regen (combat)'].value, '+150%', 'combat-only regeneration is not mislabeled as universal recovery');
+assert.equal(effectsByLabel['Weapon attack speed'].value, '+35%', 'conditional Bloodrush modifier is included');
+assert.equal(effectsByLabel['Attack Stamina cost'].value, '+35%', 'drawbacks appear alongside benefits');
+assert.equal(effectsByLabel['Attack Stamina cost'].tone, 'penalty', 'increased attack costs are marked as penalties');
+assert.equal(effectsByLabel['Perk: Increase AoE'].value, '+2 ranks', 'combat perk bonuses are summarized independently');
+assert.equal(effectsByLabel['Companion Health damage'].value, '+30%', 'companions are summarized independently');
+assert.equal(effectsByLabel['Companion affliction buildup'].value, '+40%');
+assert.equal(effectsByLabel['Companion Footing damage'], undefined, 'missing channels are not invented');
+const companionStack = api.__test.composeTrinketEffects({equippedEntries:()=>[equippedTrinkets[2],equippedTrinkets[2]]});
+assert.equal(companionStack.rows.find(row=>row.label==='Companion Health damage').value,'+60%','duplicate companion trinkets add');
+assert.equal(companionStack.rows.find(row=>row.label==='Companion affliction buildup').value,'+80%');
+
+const stackedTradeoffs = api.__test.composeTrinketEffects({
+  equippedEntries: () => [
+    { def: { attunementCost: 1, effects: { stats: { knockbackDistance: 0.7, maxHealth: 1.25, killStaminaRestore: 1.4 } } } },
+    { def: { attunementCost: 1, effects: { stats: { knockbackDistance: 0.4, maxHealth: 0.8, incomingHealthDamage: 1.3 } } } },
+    { def: { attunementCost: 1, effects: { perkRanks: { increaseAoe: 2 }, stats: { attackSpeed: 1.35 } } } },
+    { def: { attunementCost: 1, effects: { perkRanks: { increaseAoe: 3 }, stats: { attackSpeed: 1.35 } } } },
+  ],
+  capacity: () => 8,
+});
+const tradeoffs = Object.fromEntries(stackedTradeoffs.rows.map(row => [row.label, row])); // Ensures user-facing stacking remains legible under two simultaneous tradeoff trinkets.
+assert.equal(tradeoffs['Knockback received'].value, '-90%');
+assert.equal(tradeoffs['Knockback received'].tone, 'bonus', 'less knockback is beneficial');
+assert.equal(tradeoffs['Max Health'].value, '+5%', 'positive and negative equipment deltas offset additively');
+assert.equal(tradeoffs['Max Health'].tone, 'bonus');
+assert.equal(tradeoffs['Health damage taken'].tone, 'penalty', 'more incoming Health damage is a drawback');
+assert.equal(tradeoffs['Stamina restored on kill'].value, '+40% max / kill', 'kill refund is never mislabeled as passive regen');
+assert.equal(tradeoffs['Weapon attack speed'].value, '+70%', 'two Bloodrush-style buffs add');
+assert.equal(tradeoffs['Perk: increase Aoe'].value, '+5 ranks', 'perk ranks stack even without a named perk tree');
 
 console.log('Inventory character effects tests passed');

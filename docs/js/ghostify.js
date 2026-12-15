@@ -1,8 +1,8 @@
 (() => {
   'use strict';
 
-  // Reusable spectral-character treatment. The material pass turns every opaque
-  // texel into one authored ghost color while retaining the source alpha, then
+  // Reusable spectral-character treatment. The material pass tints source
+  // luminance with an authored ghost color while retaining the source alpha, then
   // the WeatherFX bridge adds one or more cheap lantern-style 2D glow sources.
   // Keeping the darkness punch-through on WeatherFX's existing overlay avoids
   // adding real per-character Three.js lights to a twenty-member formation.
@@ -35,17 +35,62 @@
     try { return new THREE.Color(value || DEFAULT_COLOR); } catch (_) { return new THREE.Color(DEFAULT_COLOR); }
   }
 
+  // Keep dark details visible without turning them into opaque black holes.
+  function spectralShade(r, g, b) {
+    return 0.18 + 0.82 * clamp(0.2126 * r + 0.7152 * g + 0.0722 * b, 0, 1);
+  }
+
   function imageDimensions(image) {
     const width = Number(image?.naturalWidth || image?.videoWidth || image?.width || 0);
     const height = Number(image?.naturalHeight || image?.videoHeight || image?.height || 0);
     return width > 0 && height > 0 ? { width: Math.round(width), height: Math.round(height) } : null;
   }
 
+  // Repaint only at initial conversion or an explicit source-art mutation.
+  // Canvas bytes are sRGB; use the authored hex channels rather than treating
+  // Three.Color's possibly linear components as canvas byte values.
+  function paintSpectralCanvas(canvas, image, dims, color) {
+    if (canvas.width !== dims.width) canvas.width = dims.width;
+    if (canvas.height !== dims.height) canvas.height = dims.height;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return false;
+    ctx.clearRect?.(0, 0, dims.width, dims.height);
+    ctx.drawImage(image, 0, 0, dims.width, dims.height);
+    const pixels = ctx.getImageData(0, 0, dims.width, dims.height);
+    const rgb = parseInt(color.getHexString(), 16); // Exact authored tint in canvas color space.
+    const r = (rgb >> 16) & 255, g = (rgb >> 8) & 255, b = rgb & 255;
+    for (let i = 0; i < pixels.data.length; i += 4) {
+      if (pixels.data[i + 3] <= 0) continue;
+      const shade = spectralShade(pixels.data[i] / 255, pixels.data[i + 1] / 255, pixels.data[i + 2] / 255);
+      pixels.data[i] = Math.round(r * shade);
+      pixels.data[i + 1] = Math.round(g * shade);
+      pixels.data[i + 2] = Math.round(b * shade);
+    }
+    ctx.putImageData(pixels, 0, 0);
+    return true;
+  }
+
+  function refreshSourceTexture(sourceTexture) {
+    const image = sourceTexture?.image;
+    const byColor = image && textureCacheBySource.get(image);
+    if (!byColor?.size) return false; // Ordinary NPC expression updates are a single weak-map lookup.
+    const dims = imageDimensions(image);
+    if (!dims) return false;
+    let refreshed = false;
+    for (const [key, texture] of byColor) {
+      try {
+        if (!paintSpectralCanvas(texture.image, image, dims, normalizedColor('#' + key))) continue;
+        texture.needsUpdate = true;
+        refreshed = true;
+      } catch (error) { window.__farmLog?.(`[ghostify] source refresh: ${error.message}`, 'warn', 'visual'); }
+    }
+    return refreshed;
+  }
+
   function recoloredTexture(sourceTexture, colorValue) {
     const image = sourceTexture?.image;
     const dims = imageDimensions(image);
     if (!image || !dims || !THREE || typeof document === 'undefined') return null;
-
     let byColor = textureCacheBySource.get(image);
     if (!byColor) {
       byColor = new Map();
@@ -54,25 +99,9 @@
     const color = normalizedColor(colorValue);
     const cacheKey = color.getHexString();
     if (byColor.has(cacheKey)) return byColor.get(cacheKey);
-
     try {
       const canvas = document.createElement('canvas');
-      canvas.width = dims.width;
-      canvas.height = dims.height;
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
-      if (!ctx) return null;
-      ctx.drawImage(image, 0, 0, dims.width, dims.height);
-      const pixels = ctx.getImageData(0, 0, dims.width, dims.height);
-      const r = Math.round(color.r * 255);
-      const g = Math.round(color.g * 255);
-      const b = Math.round(color.b * 255);
-      for (let i = 0; i < pixels.data.length; i += 4) {
-        if (pixels.data[i + 3] <= 0) continue;
-        pixels.data[i] = r;
-        pixels.data[i + 1] = g;
-        pixels.data[i + 2] = b;
-      }
-      ctx.putImageData(pixels, 0, 0);
+      if (!paintSpectralCanvas(canvas, image, dims, color)) return null;
       const texture = new THREE.CanvasTexture(canvas);
       texture.flipY = sourceTexture.flipY;
       texture.wrapS = sourceTexture.wrapS;
@@ -80,6 +109,8 @@
       texture.magFilter = sourceTexture.magFilter;
       texture.minFilter = sourceTexture.minFilter;
       texture.generateMipmaps = sourceTexture.generateMipmaps;
+      if ('encoding' in sourceTexture) texture.encoding = sourceTexture.encoding;
+      if ('colorSpace' in sourceTexture) texture.colorSpace = sourceTexture.colorSpace;
       texture.needsUpdate = true;
       texture.userData = { ...(sourceTexture.userData || {}), hobunjiGhostifyOwned: true };
       byColor.set(cacheKey, texture);
@@ -96,22 +127,34 @@
     const material = source.clone();
     material.onBeforeCompile = source.onBeforeCompile; // Preserve garment overlay masks and depth-bias uniforms when the army turns spectral.
     material.customProgramCacheKey = source.customProgramCacheKey;
+    window.HobunjiNodePorts?.copy(source, material); // WebGPURenderer: carry the TSL twins of those patches too.
     const color = normalizedColor(options.color);
     const ghostTexture = source.map ? recoloredTexture(source.map, options.color) : null;
+    const sourceColor = source.color; // Procedural hands, feet, metal and garment tints can carry detail outside the image.
+    const shade = sourceColor && Number.isFinite(sourceColor.r) && Number.isFinite(sourceColor.g) && Number.isFinite(sourceColor.b)
+      ? spectralShade(sourceColor.r, sourceColor.g, sourceColor.b) : 1;
     if (ghostTexture) {
       material.map = ghostTexture;
       textureUsers.set(ghostTexture, (textureUsers.get(ghostTexture) || 0) + 1);
-      material.color?.set?.(0xffffff);
+      material.color?.setRGB?.(shade, shade, shade);
     } else {
-      material.color?.copy?.(color);
+      material.color?.setRGB?.(color.r * shade, color.g * shade, color.b * shade);
     }
     material.transparent = true;
-    material.opacity = clamp(Number(options.opacity), 0.05, 1);
+    const sourceOpacity = Number.isFinite(source.opacity) ? clamp(source.opacity, 0, 1) : 1; // Existing transparent overlay weights still apply.
+    material.opacity = sourceOpacity * clamp(Number(options.opacity), 0.05, 1);
     material.depthWrite = false;
-    if ('alphaTest' in material) material.alphaTest = Math.min(Number(material.alphaTest) || 0, 0.01);
+    if ('alphaTest' in material) material.alphaTest = (Number(source.alphaTest) || 0) * clamp(Number(options.opacity), 0.05, 1); // Preserve the authored cutout threshold after applying spectral opacity.
     if (material.emissive?.copy) {
-      material.emissive.copy(color);
-      if ('emissiveIntensity' in material) material.emissiveIntensity = Math.max(0, Number(options.emissiveIntensity) || DEFAULT_EMISSIVE_INTENSITY);
+      // A uniform emission would fill the very shadows preserved by the color map.
+      // Reuse the same map for emission; it is owned/ref-counted once per material.
+      if ('emissiveMap' in material) material.emissiveMap = ghostTexture || source.map || null;
+      if (ghostTexture && 'emissiveMap' in material) {
+        material.emissive.setRGB(shade, shade, shade);
+      } else {
+        material.emissive.setRGB(color.r * shade, color.g * shade, color.b * shade);
+      }
+      if ('emissiveIntensity' in material) material.emissiveIntensity = Math.max(0, Number(options.emissiveIntensity));
     }
     material.userData = { ...(material.userData || {}), hobunjiGhostified: true, hobunjiGhostifyOwned: true };
     material.needsUpdate = true;
@@ -192,7 +235,7 @@
     if (typeof provider !== 'function') return () => {};
     const token = `ghostGlow:${++providerSequence}`;
     glowProviders.set(token, provider);
-    ensureWeatherBridge();
+    installWeatherBridge();
     return () => glowProviders.delete(token);
   }
 
@@ -245,10 +288,16 @@
       const visibility = light.keepVisibleAtDistance === true ? 1
         : (window.CloudForestFog?.outdoorLightVisibilityAt?.(light.x, light.y, light.z, Number(light.radiusTiles)) ?? 1); // Ordinary ghost halos fade like other outdoor lights; explicitly authored directional beacons are exempt.
       if (visibility <= 0) continue;
-      const center = lightingDeps.worldToOverlay(light.x, light.y, light.z);
-      const radius = lightScreenRadius(light, Number(light.radiusTiles));
-      if (!lightMaskIntersectsViewport(center, radius, light)) continue;
-      projected.push({ light, center, radius, visibility }); // Retain one distance factor for the darkness and glow passes.
+      let mask; // Reuse the main compositor's stable near-camera projection in gameplay.
+      if (window.CloudForestFog?.projectLightMask) {
+        mask = window.CloudForestFog.projectLightMask(light.x, light.y, light.z, Number(light.radiusTiles), ctx);
+      } else {
+        const center = lightingDeps.worldToOverlay(light.x, light.y, light.z);
+        const radius = lightScreenRadius(light, Number(light.radiusTiles));
+        if (lightMaskIntersectsViewport(center, radius, light)) mask = { center, radius, coverage: 1 };
+      }
+      if (!mask) continue;
+      projected.push({ light, center: mask.center, radius: mask.radius, visibility: visibility * mask.coverage }); // Retain one distance factor for the darkness and glow passes.
     }
 
     ctx.save();
@@ -337,14 +386,11 @@
     });
   }
 
-  function ensureWeatherBridge() {
-    installWeatherBridge(window.WeatherFX);
-  }
-
   window.Ghostify = Object.freeze({
     apply,
     restore,
     registerGlowSource,
+    refreshSourceTexture,
     installWeatherBridge,
     constants: Object.freeze({ DEFAULT_COLOR, DEFAULT_OPACITY, DEFAULT_EMISSIVE_INTENSITY }),
     debugSnapshot: () => ({
@@ -355,8 +401,4 @@
   });
 
   watchWeatherGlobal();
-  // CloudForestFog intentionally becomes the base full-day lighting authority
-  // later in parser order. Repair the composable Harlyao wrappers around that
-  // final authority without doing any visual/entity work here.
-  if (typeof window.setInterval === 'function') window.setInterval(ensureWeatherBridge, 1000);
 })();

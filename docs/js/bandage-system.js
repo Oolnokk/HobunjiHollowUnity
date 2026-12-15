@@ -6,6 +6,7 @@
   if (global.BandageSystem?.installed) return;
 
   const PLAYER_ID = 'player';
+  const POSE_OWNER = 'bandaging'; // Shared hand-overlay owner, released on every action exit.
   const DURATION_MS = 8000; // Used by the accelerating heal curve and completion check.
   const REFERENCE_START_FRACTION = 0.01; // Used to author the requested 1% -> 20% midpoint timing.
   const REFERENCE_MID_FRACTION = 0.20; // Used to solve the curve exponent at exactly four seconds.
@@ -26,15 +27,11 @@
     startHealth: 0,
     startMaxHealth: 0,
     lastAttackReceivedAt: -Infinity,
-    actionLock: null,
     handRig: null,
     sentinel: null,
     sentinelParent: null,
-    poseFrameId: -1,
-    handBase: {
-      left: { px:0, py:0, pz:0, qx:0, qy:0, qz:0, qw:1 },
-      right: { px:0, py:0, pz:0, qx:0, qy:0, qz:0, qw:1 },
-    }, // Reused by the render sentinel so repeated camera passes never accumulate hand transforms.
+    handClaims: new Map(), // Socket visibility metadata; transform baselines live exclusively in the compositor.
+    poseConflicts: 0, // Mobile diagnostics for competing hand owners.
     lastEnd: null,
     lastError: null,
     healEvents: 0,
@@ -90,10 +87,17 @@
     return start + (max - start) * curveProgress(elapsedMs);
   }
 
+  function isCleansableAffliction(resourceSystem, player, id) {
+    // The shared table also stores beneficial resource reserves; never spend cleanse credit on them.
+    return !BANDAGE_AFFLICTION_EXCLUSIONS.has(id) &&
+      !resourceSystem?.AFFLICTIONS?.[id]?.enhanced &&
+      (Number(resourceSystem?.getAffliction?.(player, id)) || 0) > 0;
+  }
+
   function hasCleansableAfflictions(player) {
     const resourceSystem = global.ResourceSystem;
     return Object.keys(resourceSystem?.AFFLICTIONS || {}).some(id =>
-      !BANDAGE_AFFLICTION_EXCLUSIONS.has(id) && (Number(resourceSystem?.getAffliction?.(player, id)) || 0) > 0
+      isCleansableAffliction(resourceSystem, player, id)
     );
   }
 
@@ -108,7 +112,7 @@
     const resourceSystem = global.ResourceSystem;
     const definitions = resourceSystem?.AFFLICTIONS || {};
     const ids = Object.keys(definitions)
-      .filter(id => !BANDAGE_AFFLICTION_EXCLUSIONS.has(id) && (Number(resourceSystem?.getAffliction?.(player, id)) || 0) > 0)
+      .filter(id => isCleansableAffliction(resourceSystem, player, id))
       .sort((a, b) => (Number(definitions[b]?.priority) || 0) - (Number(definitions[a]?.priority) || 0));
     let remaining = spendable;
     let removed = 0;
@@ -138,12 +142,13 @@
 
   function discoverHandRig() {
     const playerMesh = currentPlayerMesh();
-    if (!playerMesh) return null;
+    if (!playerMesh) { releaseArmRoll(); state.handRig = null; return null; }
     if (state.handRig && (isUnder(state.handRig.group, playerMesh) || isUnder(state.handRig.parent, playerMesh))) return state.handRig;
     let found = playerMesh.userData?.proceduralHandRig || null;
     playerMesh.traverse?.(node => {
       if (!found && node?.userData?.proceduralHandRig) found = node.userData.proceduralHandRig;
     });
+    if (state.handRig !== found) releaseArmRoll();
     state.handRig = found;
     return found;
   }
@@ -160,57 +165,61 @@
     return { width:Math.max(0.05, width), height:Math.max(0.05, height) };
   }
 
-  function captureHandBase(rig) {
-    const left = rig?.group?.getObjectByName?.('left_hand_socket');
-    const right = rig?.group?.getObjectByName?.('right_hand_socket');
-    if (!left || !right) return null;
-    for (const [side, socket] of [['left', left], ['right', right]]) {
-      const base = state.handBase[side];
-      base.px = socket.position.x; base.py = socket.position.y; base.pz = socket.position.z;
-      base.qx = socket.quaternion.x; base.qy = socket.quaternion.y; base.qz = socket.quaternion.z; base.qw = socket.quaternion.w;
-    }
-    return { left, right };
+  function releaseHand(side) {
+    const record = state.handClaims.get(side); // Only release this action's claim and visibility.
+    if (!record) return;
+    global.ActorRigCompositor?.releasePoseOverlay(record.socket, POSE_OWNER);
+    if (record.socket.parent === record.parent && record.socket.visible === true) record.socket.visible = record.visible;
+    record.socket.updateMatrixWorld?.(true);
+    state.handClaims.delete(side);
   }
 
-  function applyArmRoll(t = now()) {
+  function releaseArmRoll() {
+    releaseHand('left');
+    releaseHand('right');
+  }
+
+  function applyArmRoll() {
     if (!state.active) return false;
     const rig = discoverHandRig();
-    if (!rig) return false;
-    const frameId = global.RuntimeFrameScheduler?.frameId?.() ?? Math.floor(t); // Reuses one baseline across repeated render passes in the same browser frame.
-    let sockets;
-    if (state.poseFrameId !== frameId) {
-      sockets = captureHandBase(rig);
-      if (!sockets) return false;
-      state.poseFrameId = frameId;
-    } else {
-      sockets = {
-        left: rig.group?.getObjectByName?.('left_hand_socket'),
-        right: rig.group?.getObjectByName?.('right_hand_socket'),
-      };
-      if (!sockets.left || !sockets.right) return false;
+    const compositor = global.ActorRigCompositor; // Authoritative compositor, not a per-frame pose cache.
+    const owner = rig?.getDebug?.()?.poseOwner;
+    if (!rig || !compositor?.applyPoseOverlay || (owner && owner !== POSE_OWNER)) {
+      releaseArmRoll();
+      return false;
     }
-
     const dimensions = playerDimensions();
     const phase = state.elapsedMs * 0.001 * Math.PI * 2 * ARM_ROLL_HZ;
+    let applied = false; // Count only actual compositor writes in diagnostics.
     for (const side of ['left', 'right']) {
-      const socket = sockets[side];
-      const base = state.handBase[side];
+      const socket = rig.group?.getObjectByName?.(side + '_hand_socket');
+      let record = state.handClaims.get(side);
+      if (record && (record.socket !== socket || record.parent !== socket?.parent)) {
+        releaseHand(side);
+        record = null;
+      }
+      if (!socket) continue;
+      const wasVisible = record && socket.visible === true ? record.visible : socket.visible;
       const sign = side === 'left' ? -1 : 1;
       const sidePhase = phase + (side === 'right' ? Math.PI : 0);
-      socket.position.set(base.px, base.py, base.pz);
-      socket.quaternion.set(base.qx, base.qy, base.qz, base.qw);
-      socket.position.x *= 0.44;
-      socket.position.y += dimensions.height * (0.105 + 0.057 * Math.sin(sidePhase));
-      socket.position.z += dimensions.height * (0.055 + 0.045 * Math.cos(sidePhase));
-      socket.rotateX(-0.42 + 0.16 * Math.cos(sidePhase));
-      socket.rotateY(sign * 0.16 * Math.sin(sidePhase));
-      socket.rotateZ(sign * (0.58 + 0.22 * Math.cos(sidePhase)));
+      const posed = compositor.applyPoseOverlay(socket, POSE_OWNER, node => {
+        node.position.x *= 0.44;
+        node.position.y += dimensions.height * (0.105 + 0.057 * Math.sin(sidePhase));
+        node.position.z += dimensions.height * (0.055 + 0.045 * Math.cos(sidePhase));
+        node.rotateX(-0.42 + 0.16 * Math.cos(sidePhase));
+        node.rotateY(sign * 0.16 * Math.sin(sidePhase));
+        node.rotateZ(sign * (0.58 + 0.22 * Math.cos(sidePhase)));
+      });
+      if (!posed) { releaseHand(side); state.poseConflicts++; continue; }
+      if (!record) state.handClaims.set(side, { socket, parent: socket.parent, visible: wasVisible });
+      else record.visible = wasVisible;
       socket.visible = true;
       socket.updateMatrix?.();
       socket.updateMatrixWorld?.(true);
+      applied = true;
     }
-    state.poseApplications++;
-    return true;
+    if (applied) state.poseApplications++;
+    return applied;
   }
 
   function disposeSentinel() {
@@ -235,6 +244,7 @@
     material.colorWrite = false;
     const sentinel = new THREE.Mesh(geometry, material);
     sentinel.name = 'player_bandage_arm_roll_sync';
+    (sentinel.userData ||= {}).hobunjiDrawHookOnly = true; // Hook only: the renderer runs onBeforeRender and skips the draw (js/renderer-backend.js).
     sentinel.frustumCulled = false;
     sentinel.renderOrder = SENTINEL_RENDER_ORDER;
     sentinel.onBeforeRender = () => { if (state.active) applyArmRoll(); };
@@ -325,17 +335,11 @@
     return true;
   }
 
-  function releaseOwnership() {
-    state.actionLock?.release?.();
-    state.actionLock = null;
-  }
-
   function finish(reason, extra = {}) {
     if (!state.active) return false;
     state.active = false;
     stopBandageAudio();
-    releaseOwnership();
-    state.poseFrameId = -1;
+    releaseArmRoll();
     state.lastEnd = { reason, at:Date.now(), elapsedMs:state.elapsedMs, ...extra };
     emit(reason === 'complete' ? 'complete' : 'cancel', { reason, ...extra });
     global.ProceduralHandFrameDriver?.syncNow?.();
@@ -344,6 +348,40 @@
 
   function cancel(reason = 'cancelled', extra = {}) {
     return finish(reason, extra);
+  }
+
+  function suspendHeldVisuals(tool, item) {
+    if (!state.active) return null;
+    const toolVisible = tool?.visible; // Restored after the world draw; never changes gameplay eligibility.
+    const itemVisible = item?.visible;
+    if (tool) tool.visible = false;
+    if (item) item.visible = false;
+    return () => {
+      if (tool) tool.visible = toolVisible;
+      if (item) item.visible = itemVisible;
+    };
+  }
+
+  function blockReason(player, starting = false) {
+    const nativeReason = global.Combat?.deps?.getBandageBlockReason?.(); // Reuses native action/pose state without taking ownership.
+    if (nativeReason) return nativeReason;
+    if (player.prone || player.dodging || player.climbing || player.lunging || player._freeJump
+        || global.Combat?.isStaggered?.(player)) return 'incompatible-state';
+    const ride = global.Mounts?.rideState; // Mount transitions own the pose, not ordinary mounted locomotion.
+    if (ride === 'mountingUp' || ride === 'mountingDown' || ride === 'climbLeap') return 'mount-transition';
+    if (global.AdventuringJug?.isGestureActive?.() || global.AdventuringTools?.isThrowSequenceActive?.()) return 'action-in-progress';
+    if (!starting) return null; // New locks and attack commits interrupt synchronously at their existing entry points.
+    const locks = global.CharacterActionLocks;
+    if (locks?.isLocked?.(PLAYER_ID, 'actions') || locks?.isLocked?.(PLAYER_ID, 'tools')
+        || locks?.isLocked?.(PLAYER_ID, 'movement') || locks?.isLocked?.(PLAYER_ID, 'pose')) return 'player-action-lock';
+    if (global.Combat?.hasPlayerStagedAction?.() || global.RangedWeapons?.playerActionState?.()
+        || global.HobunjiRangedWeaponArchetypes?.ownsThrownInput?.() || global.AlchemyFlasks?.aiming
+        || global.HeldItemActionInput?.isActive?.()) return 'action-in-progress';
+    for (const slot of [1, 2]) {
+      const input = global.Combat?.input?.getState?.(slot); // Only sampled at start; normal attack presses already cancel bandages.
+      if (input?.down || input?.holding || input?.alignmentPending || input?.releaseQueued || input?.attackQueued) return 'action-in-progress';
+    }
+    return null;
   }
 
   function start(options = {}) {
@@ -365,26 +403,9 @@
       state.lastEnd = { reason:'full-health', at:Date.now(), elapsedMs:0 };
       return false;
     }
-    const actionLock = global.CharacterActionLocks?.acquire?.({
-      owner: 'bandaging',
-      reason: 'Bandaging occupies both hands',
-      participants: [{ id:PLAYER_ID, channels:['tools', 'actions'] }],
-    });
-    if (!actionLock) {
-      state.lastError = 'action-lock-unavailable';
-      return false;
-    }
-
-    try {
-      global.Combat?.input?.abortAllPresses?.();
-      global.Combat?.cancelStagedForAttacker?.(player);
-      global.Combat?.deps?.cancelPlayerToolAnimation?.();
-      global.RangedWeapons?.cancelPlayerHold?.();
-      global.RangedWeapons?.cancelPlayerAction?.();
-      global.AlchemyFlasks?.cancelAim?.();
-    } catch (error) {
-      actionLock.release?.();
-      state.lastError = `attack-cancel-failed: ${error?.message || error}`;
+    const blocked = blockReason(player, true);
+    if (blocked) {
+      state.lastError = blocked;
       return false;
     }
     state.active = true;
@@ -398,8 +419,7 @@
     state.afflictionCleansed = 0;
     state.cleanseOnly = cleanseOnly;
     state.lastAttackReceivedAt = Number(player.lastAttackReceivedAt) || -Infinity;
-    state.actionLock = actionLock;
-    state.poseFrameId = -1;
+    releaseArmRoll();
     state.lastError = null;
     state.lastEnd = null;
     ensureSentinel();
@@ -425,6 +445,9 @@
     if (!(Number(player.health) > 0)) return cancel('player-down');
     const receivedAt = Number(player.lastAttackReceivedAt) || -Infinity;
     if (receivedAt > state.lastAttackReceivedAt) return cancel('hit', { damageReason:'attack-timestamp' });
+
+    const blocked = blockReason(player);
+    if (blocked) return cancel(blocked);
 
     ensureSentinel();
     const maxHealth = effectiveMaxHealth(player);
@@ -482,6 +505,7 @@
     cancel,
     update,
     sampleCurve,
+    suspendHeldVisuals, // World render scope: hide held props without suppressing gameplay.
     get active() { return state.active; },
     debugSnapshot() {
       const elapsedMs = state.active ? state.elapsedMs : state.lastEnd?.elapsedMs || 0;
@@ -490,7 +514,7 @@
         active: state.active,
         paused: state.active && state.paused,
         clock: 'gameplay-delta',
-        latestChange: 'Starting a melee or ranged attack cancels bandaging immediately, then the attack proceeds normally.',
+        latestChange: 'Bandaging yields to other actions; held props are hidden only during rendering.',
         cost: 'time-and-interruption-only',
         durationMs: DURATION_MS,
         midpointMs: DURATION_MS / 2,
@@ -502,15 +526,18 @@
         startMaxHealth: state.startMaxHealth,
         currentHealth: state.player ? Number(state.player.health) || 0 : null,
         currentMaxHealth: maxHealth || null,
-        actionLocked: !!state.actionLock,
+        actionLocked: false, // Bandaging never owns blocking gameplay channels.
         playerHandCaptured: !!state.handRig,
         hasPreRenderSentinel: !!state.sentinel,
         poseApplications: state.poseApplications,
+        activeHandClaims: state.handClaims.size,
+        poseConflicts: state.poseConflicts,
         healEvents: state.healEvents,
         afflictionCleanse: {
           ratio: AFFLICTION_CLEANSE_RATIO,
           cleanseOnly: state.cleanseOnly,
           excluded: Array.from(BANDAGE_AFFLICTION_EXCLUSIONS),
+          excludesEnhanced: true,
           events: state.afflictionCleanseEvents,
           totalRemoved: state.afflictionCleansed,
           remainder: state.cleanseRemainder,

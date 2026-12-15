@@ -10,12 +10,16 @@
   const COLORS = ['#f3d99b', '#9ee7df', '#f1b2a5', '#aebff0']; // Ring-specific markers, notches, and touch-button hints.
   const SPEED_FACTORS = [1, -0.79, 0.66, -1.13]; // Opposing speeds prevent all rings from aligning at once.
   const PRESETS = Object.freeze({
-    1: { rings: 2, speed: 105, window: 18, slipMs: 4200, stages: 2 },
-    2: { rings: 3, speed: 135, window: 15, slipMs: 6800, stages: 3 },
-    3: { rings: 3, speed: 170, window: 12, slipMs: 6300, stages: 3 },
-    4: { rings: 4, speed: 190, window: 11, slipMs: 10000, stages: 3 },
+    1: { rings: 2, speed: 90, window: 26, slipMs: 6500, stages: 2 },
+    2: { rings: 3, speed: 115, window: 23, slipMs: 9000, stages: 3 },
+    3: { rings: 3, speed: 145, window: 20, slipMs: 10000, stages: 3 },
+    4: { rings: 4, speed: 165, window: 18, slipMs: 14000, stages: 3 },
   }); // Chest tier maps to difficulty, including the four-ring top tier.
   const DEBUG_INTERVAL_MS = 250; // Throttles diagnostics so mobile browsers never rebuild a debug panel each frame.
+  const STUTTER_THRESHOLD_MS = 125; // A blocked browser frame never advances a ring or expires its catch timer.
+  const STUTTER_GRACE_MS = 135; // Small post-stall tolerance covers delayed gamepad dispatch after a visible hitch.
+  const PROGRESS_FIELD = 'chestLockProgress'; // Character/world-scoped save field read on entry and staged on meaningful progress and merged by normal saves.
+  const PROGRESS_VERSION = 2; // Ring-level streak weighting is incompatible with the earlier prototype's set-level scores.
 
   let session = null; // Only one chest may own a minigame, callback and cleanup at any time.
   let root = null; // Reusable modal root, created lazily after document.body is available.
@@ -35,6 +39,8 @@
   let lastError = ''; // Debuggable failure without requiring a mobile devtools console.
   let lastOutcome = null; // Last completed/cancelled chest, visible in the debug snapshot.
   let mounted = false; // Prevents duplicate event handlers when a chest is reopened.
+  let lastSaveStatus = 'not attempted'; // Shown in mobile diagnostics when storage or a character profile is unavailable.
+  const deferredProgress = new Map(); // Emergency session-only continuity if the shared save helper is unavailable.
 
   const clamp = (value, lo, hi) => Math.max(lo, Math.min(hi, value)); // Constrains tier and frame-delta inputs.
   const wrap = angle => ((angle % 360) + 360) % 360; // Keeps arbitrary ring rotations in degree space.
@@ -42,6 +48,93 @@
   const rand = (lo, hi) => lo + Math.random() * (hi - lo); // Varies each ring's phase and target at the start of a round.
   const ringLabel = (i, total) => total === 2 ? ['Outer', 'Inner'][i] : total === 3 ? ['Outer', 'Middle', 'Inner'][i] : NAMES[i]; // Match visual ring order.
   const radiusFor = (i, total) => 127 - i * (total === 2 ? 44 : total === 3 ? 33 : 26); // Keep 2–4 nested rings legible at mobile widths.
+  const safeInt = (value, maximum) => clamp(Number.isFinite(Number(value)) ? Math.floor(Number(value)) : 0, 0, maximum); // Sanitizes old/edited save counters.
+  const ringWeight = (state, ring) => state.tier * (1 + state.stage * 0.15) * Math.abs(ring.speed / state.cfg.speed); // Faster individual rings, harder tiers and later sets earn more clean-streak score.
+  const bonusDrops = state => clamp(Math.round((state.bestScore || 0) / 13) + (state.bestStreak >= state.cfg.rings * 2 ? 1 : 0), 0, 4); // At most four earned extra drops; reward individual catch difficulty and sustained accuracy.
+
+  function profileScope() {
+    const profile = window.__hobunjiPlayerProfile; // Shared game identity; progress never leaks between characters or worlds.
+    return profile?.characterId && profile?.worldId ? { characterId:String(profile.characterId), worldId:String(profile.worldId) } : null;
+  }
+
+  function progressKey(scope, id) { return JSON.stringify([scope.characterId, scope.worldId, id]); } // Shared identity for browser-fallback records and reopening the same lock.
+  function readProgress(id, tier, stages) {
+    const scope = profileScope();
+    if (!scope) return null;
+    const fallback = deferredProgress.get(progressKey(scope,id)); // Session-only progress survives even when browser reads throw.
+    let meta = null; // Normal browser baseline, or a minimal character for reading pending mutations when storage is inaccessible.
+    try {
+      if (typeof localStorage !== 'undefined') meta = JSON.parse(localStorage.getItem(window.CharacterMetaSave?.META_KEY || 'hobunjiSaveMeta') || 'null');
+    } catch (error) { describeError(error); }
+    try {
+      if (!meta?.characters?.some(character => character.id === scope.characterId)) {
+        meta = {characters:[{id:scope.characterId}]};
+      }
+      window.CharacterMetaSave?.capturePending?.(meta); // Includes unflushed mutations without rewriting browser storage.
+      const saved = fallback || meta.characters.find(character => character.id === scope.characterId)?.[PROGRESS_FIELD]?.[scope.worldId]?.[id];
+      if (!saved || saved.version !== PROGRESS_VERSION || saved.tier !== tier) return null;
+      return {
+        stage:safeInt(saved.stage, stages), misses:safeInt(saved.misses, 9999),
+        streak:safeInt(saved.streak, stages * PRESETS[tier].rings), streakScore:clamp(Number(saved.streakScore)||0,0,100),
+        bestStreak:safeInt(saved.bestStreak, stages * PRESETS[tier].rings), bestScore:clamp(Number(saved.bestScore)||0,0,100),
+        persistedSignature:fallback ? null : JSON.stringify(saved),
+        failedStage:Number.isInteger(saved.failedStage) && saved.failedStage === safeInt(saved.stage, stages),
+      };
+    } catch (error) { describeError(error); return null; }
+  }
+
+  function progressRecord(state) {
+    return {
+      version:PROGRESS_VERSION, tier:state.tier, stage:state.stage, misses:state.misses,
+      streak:state.streak, streakScore:state.streakScore,
+      bestStreak:state.bestStreak, bestScore:state.bestScore,
+      failedStage:state.failedStage ? state.stage : null,
+      folderUnsynced:false, // Legacy blocking marker is retired; normal saves own durability.
+    }; // Stored per lock; secured sets and scoring survive cancellation.
+  }
+
+  function scopeMatches(scope) {
+    const current = profileScope(); // A character switch must never write another character's lock progress.
+    return scope?.characterId === current?.characterId && scope?.worldId === current?.worldId;
+  }
+
+  function validSession(state) {
+    if (!scopeMatches(state.scope)) return false;
+    try { return typeof state.valid !== 'function' || state.valid() !== false; }
+    catch (error) { describeError(error); return false; }
+  }
+
+  function saveProgress(state, reason) {
+    const scope = state.scope; // Original character/world, captured when the lock opens.
+    if (!scope || !scopeMatches(scope)) return;
+    const record = progressRecord(state); // Immutable snapshot for the keyed normal-save mutation.
+    const fingerprint = JSON.stringify(record); // Avoid staging unchanged records.
+    if (state.persistedSignature === fingerprint) return;
+    const key = progressKey(scope, state.id); // Character/world/lock identity for the emergency cache.
+    const staged = window.CharacterMetaSave?.stageMutation?.('lock:' + JSON.stringify([scope.worldId, state.id]), character => {
+      character[PROGRESS_FIELD] ||= {};
+      character[PROGRESS_FIELD][scope.worldId] ||= {};
+      character[PROGRESS_FIELD][scope.worldId][state.id] = record;
+    }); // Repeated misses replace a single pending mutation; regular capture/flush merges it.
+    if (staged) {
+      deferredProgress.delete(key);
+      state.persistedSignature = fingerprint;
+      lastSaveStatus = 'Queued for normal save: ' + reason;
+    } else {
+      deferredProgress.set(key, record);
+      lastSaveStatus = 'Session only (save queue unavailable): ' + reason;
+      window.__farmLog?.('[chest-lockpicking] Progress queue unavailable: ' + reason, 'warn');
+    }
+  }
+
+  function recordFailure(state, cause) {
+    state.misses++;
+    state.streak = 0;
+    state.streakScore = 0;
+    state.failedStage = true;
+    saveProgress(state, 'miss at set ' + (state.stage + 1));
+    window.__farmLog?.('[chest-lockpicking] ' + cause + '; stage=' + (state.stage+1) + '; best=' + state.bestStreak, 'world');
+  }
 
   function describeError(error) {
     lastError = String(error?.stack || error?.message || error); // Debug uses a stable string, never an Error object that JSON.stringify drops.
@@ -133,11 +226,12 @@
 
   function setProgress() {
     if (!session || !progress) return;
-    progress.textContent = `Set ${session.stage + 1} of ${session.cfg.stages} · ${session.misses} misses`;
+    progress.textContent = `Set ${Math.min(session.stage + 1, session.cfg.stages)} of ${session.cfg.stages} · ${session.misses} misses · Best clean streak ${session.bestStreak} · +${bonusDrops(session)} bonus drops`;
   }
 
   function makeRings() {
     if (!session) return;
+    session.roundScore = { streak:session.streak, streakScore:session.streakScore, bestStreak:session.bestStreak, bestScore:session.bestScore }; // Roll back only uncompleted ring catches on an involuntary interruption.
     const { rings:count } = session.cfg;
     session.rings = Array.from({length:count}, (_,i) => ({
       angle:rand(0,360), target:rand(35,325), speed:session.cfg.speed*SPEED_FACTORS[i],
@@ -167,37 +261,58 @@
 
   function miss(message) {
     if (!session) return;
-    session.misses++;
+    recordFailure(session, message); // Misses reset the clean streak, never a previously secured set.
     sound(180,.2,.06,'sawtooth'); rumble(60);
-    if (session.misses%3 === 0 && session.stage>0) session.stage--; // Three misses lose one secured set, as in the standalone prototype.
-    announce(message + (session.misses%3===0 ? ' A completed set slipped.' : ''));
-    session.phase='playing'; makeRings();
+    announce(message + ' Completed sets remain secured.');
+    session.phase = 'playing';
+    makeRings();
+  }
+
+  function advanceSecuredStage(active) {
+    sound(795,.17,.055);
+    if (active.stage >= active.cfg.stages) {
+      active.phase = 'won';
+      announce('Lock opened!');
+      close('success');
+      return;
+    }
+    active.phase = 'transition';
+    active.transitionMs = 650;
+    announce(`Set secured! ${active.stage} / ${active.cfg.stages}`);
+    setProgress();
+    render();
   }
 
   function catchRing(i, source='unknown') {
     const active = session;
     if (!active || active.phase!=='playing') return false;
+    if (!validSession(active)) { close('invalid'); return false; }
     const ring = active.rings[i];
     if (!ring || ring.frozen) return false;
     active.lastInput = `${source}: ${ring.name}`;
-    if (distance(ring.angle, ring.target)>active.cfg.window) { miss(`${ring.name} missed its notch.`); return false; }
+    const gap = typeof performance !== 'undefined' && lastFrame ? performance.now() - lastFrame : 0; // Detect an input dispatched before the delayed RAF can mark the stall.
+    if (gap > STUTTER_THRESHOLD_MS) { active.stutters++; active.graceUntil = (typeof performance !== 'undefined' ? performance.now() : 0) + STUTTER_GRACE_MS; }
+    const inputNow = typeof performance !== 'undefined' ? performance.now() : 0;
+    const grace = inputNow <= active.graceUntil ? Math.min(9, Math.abs(ring.speed) * 0.06) : 0; // Briefly forgive dispatch jitter, never an entire turn.
+    if (distance(ring.angle, ring.target)>active.cfg.window + grace) { miss(`${ring.name} missed its notch.`); return false; }
     ring.frozen = true;
+    active.streak++;
+    active.streakScore += ringWeight(active, ring);
+    if (active.streakScore > active.bestScore) {
+      active.bestStreak = active.streak;
+      active.bestScore = active.streakScore;
+    }
     sound(465+i*93,.09,.05); rumble();
     if (active.firstCatch<0) active.firstCatch=active.elapsed;
     const caught = active.rings.filter(item=>item.frozen).length;
     if (caught!==active.rings.length) announce(`${ring.name} seated · ${caught} / ${active.rings.length}`);
     else {
       active.stage++;
-      sound(795,.17,.055);
-      if (active.stage>=active.cfg.stages) {
-        active.phase='won';
-        announce('Lock opened!');
-        close('success');
-        return true;
-      }
-      active.phase='transition';
-      active.transitionMs=650;
-      announce(`Set secured! ${active.stage} / ${active.cfg.stages}`);
+      active.failedStage = false;
+      // Final progress is queued only after close validates the reward target.
+      if (active.stage < active.cfg.stages) saveProgress(active, 'secured set ' + active.stage);
+      advanceSecuredStage(active);
+      return true;
     }
     setProgress(); render();
     return true;
@@ -221,11 +336,8 @@
   function tick(dt) {
     const active=session;
     if(!active) return;
-    if(typeof active.valid==='function') {
-      let okay=false;
-      try {okay=active.valid()!==false;} catch(error){describeError(error);}
-      if(!okay){close('invalid');return;}
-    }
+    if(!validSession(active)){close('invalid');return;}
+    if(active.phase==='reward-ready'){advanceSecuredStage(active);return;} // Resume a saved final set without another scoring opportunity.
     if(active.phase==='transition'){
       active.transitionMs-=dt;
       if(active.transitionMs<=0){active.phase='playing';makeRings();announce('Catch every moving notch before the rings slip.');}
@@ -241,7 +353,14 @@
   function frame(now) {
     frameId=0;
     if(!session)return;
-    const dt=lastFrame?clamp(now-lastFrame,0,50):16;
+    const gap = lastFrame ? Math.max(0, now-lastFrame) : 16;
+    const stalled = gap > STUTTER_THRESHOLD_MS;
+    const dt = stalled ? 0 : clamp(gap,0,50); // A long unrendered interval never rotates unseen targets or burns a slip deadline.
+    if (stalled) {
+      session.stutters++;
+      session.graceUntil = now + STUTTER_GRACE_MS;
+      session.lastStallMs = Math.round(gap);
+    }
     lastFrame=now;
     tick(dt);
     if(session && root.querySelector('#chestLockDiagnostics')?.open && now-lastDebug>=DEBUG_INTERVAL_MS){
@@ -268,7 +387,8 @@
   }
 
   function onPadFrame(padFrame){
-    if(!session || !padFrame?.focused)return;
+    if(!session)return;
+    if(!padFrame?.focused)return;
     if(padFrame.pressed?.has('Button1')){close('cancelled');return;}
     for(let i=0;i<session.cfg.rings;i++){
       if(padFrame.pressed?.has(BUTTONS[i])){catchRing(i,'controller');break;}
@@ -281,6 +401,11 @@
       chest:session?.id||null, tier:session?.tier||null, phase:session?.phase||null,
       rings:session?.rings?.map((ring,i)=>({index:i,name:ring.name,angle:+ring.angle.toFixed(2),target:+ring.target.toFixed(2),frozen:ring.frozen}))||[],
       stage:session?.stage||0, stages:session?.cfg?.stages||0, misses:session?.misses||0,
+      streak:session?.streak||0, bestStreak:session?.bestStreak||0, bestScore:session?.bestScore||0,
+      bonusDrops:session?bonusDrops(session):0, failedStage:session?.failedStage||false,
+      stutters:session?.stutters||0, lastStallMs:session?.lastStallMs||0, lastSaveStatus,
+      savePolicy:'normal-save-queue', catchWindowDegrees:session?.cfg?.window||null,
+      slipMs:session?.cfg?.slipMs||null,
       remainingMs:!session||session.firstCatch<0?null:Math.max(0,Math.round(session.cfg.slipMs-(session.elapsed-session.firstCatch))),
       lastInput:session?.lastInput||null,
       controllerOwner:window.ControllerInput?.owner||null,
@@ -291,13 +416,20 @@
   function close(outcome='cancelled') {
     const finished=session;
     if(!finished)return false;
-    if (outcome === 'success' && typeof finished.valid === 'function') {
-      try {
-        if (finished.valid() === false) outcome = 'invalid'; // The chest must still exist at the reward boundary, not just on the last animation frame.
-      } catch (error) { describeError(error); outcome = 'invalid'; }
+    if (!scopeMatches(finished.scope)) outcome = 'invalid';
+    if (outcome === 'success' && (finished.stage < finished.cfg.stages || !validSession(finished))) outcome = 'invalid'; // Never pay an incomplete or stale lock.
+    if (outcome === 'hit' && finished.phase === 'playing' && finished.roundScore) Object.assign(finished, finished.roundScore); // The interrupted set restarts without a miss or a free partial score.
+    if (outcome === 'cancelled' && finished.phase === 'playing' && finished.rings.some(ring => ring.frozen)) {
+      recordFailure(finished, 'Abandoned an in-progress set'); // Cancelling a nearly slipped set cannot preserve a flawless streak.
     }
+    if (outcome === 'success') saveProgress(finished, 'lock opened');
+    else if ((outcome === 'cancelled' || outcome === 'hit') && deferredProgress.has(finished.scope ? progressKey(finished.scope, finished.id) : '')) {
+      saveProgress(finished, 'retry queued progress'); // Recover a previously unavailable queue without another scored attempt.
+    }
+    // The reward consumer owns the normal loot save; never wait for disk inside the minigame.
     session=null; // Prevents reentrancy and grants loot once even if callback opens another chest.
-    lastOutcome={id:finished.id,outcome,tier:finished.tier,misses:finished.misses};
+    const award = {tier:finished.tier,misses:finished.misses,bestStreak:finished.bestStreak,bestScore:finished.bestScore,bonusDrops:bonusDrops(finished)};
+    lastOutcome={id:finished.id,outcome,...award};
     if(frameId)cancelAnimationFrame(frameId);
     frameId=0;lastFrame=0;
     root?.setAttribute('aria-hidden','true');
@@ -307,13 +439,14 @@
     actionLock?.release?.();actionLock=null;
     if (window.ControllerInput?.owner === OWNER) {
       const restoreOwner = priorOwner || 'gameplay'; // Keep the final shoulder/trigger input owned until the current controller frame finishes.
-      queueMicrotask(() => {
+      if(outcome === 'hit') window.ControllerInput.setOwner(restoreOwner); // Return control immediately on an actual hit.
+      else queueMicrotask(() => {
         if (!session && window.ControllerInput?.owner === OWNER) window.ControllerInput.setOwner(restoreOwner);
       }); // Synchronous restoration could forward the same winning press to a later gameplay subscriber.
     }
     if(document.activeElement?.closest?.('#chestLockOverlay'))document.activeElement.blur?.();
     try {
-      if(outcome==='success') finished.onSuccess?.();
+      if(outcome==='success') finished.onSuccess?.(award);
       else finished.onCancel?.(outcome);
     }catch(error){describeError(error);}
     return true;
@@ -328,11 +461,19 @@
     if(!root)return false;
     const tier=clamp(Math.round(Number(options.tier)||1),1,4); // Shared tier selection used by ruin, buried, and cave-cache chests.
     const cfg=PRESETS[tier];
-    session={id:String(options.id||'chest'),tier,cfg,valid:options.valid,onSuccess:options.onSuccess,onCancel:options.onCancel,
-      phase:'playing',stage:0,misses:0,elapsed:0,rings:[],firstCatch:-1,transitionMs:0,lastInput:''};
+    const id = String(options.id || 'chest');
+    const scope = profileScope(); // Scope all progress and validate character switches.
+    const saved = readProgress(id, tier, cfg.stages); // Re-entry uses canonical character/world lock state instead of a fresh run.
+    session={id,tier,cfg,scope,valid:options.valid,onSuccess:options.onSuccess,onCancel:options.onCancel,
+      phase:saved?.stage===cfg.stages?'reward-ready':'playing',stage:saved?.stage||0,misses:saved?.misses||0,elapsed:0,rings:[],firstCatch:-1,transitionMs:0,lastInput:'',
+      streak:saved?.streak||0,streakScore:saved?.streakScore||0,bestStreak:saved?.bestStreak||0,bestScore:saved?.bestScore||0,
+      failedStage:saved?.failedStage||false,persistedSignature:saved?.persistedSignature||null,
+      stutters:0,graceUntil:0,lastStallMs:0};
+    if (scope && deferredProgress.has(progressKey(scope,id))) saveProgress(session, 'retry queued progress');
     root.querySelector('#chestLockTitle').textContent=String(options.title||'Chest Lock');
     root.setAttribute('aria-hidden','false');
-    makeRings();announce('Catch every rotating notch before the first ring slips.');
+    makeRings();announce(session.phase==='reward-ready' ? 'Lock already picked. Opening…' : saved?.stage ? 'Previously secured sets remain complete. Catch the next set.' : 'Catch every rotating notch before the first ring slips.');
+    window.ControllerSelectionUI?.cancel?.(); // Cancel any pending tap or held wheel before capturing the owner to restore.
     priorOwner=window.ControllerInput?.owner||'gameplay';
     window.ControllerInput?.setOwner?.(OWNER);
     actionLock=window.CharacterActionLocks?.acquire?.({owner:OWNER,participants:[{id:'player',channels:['movement','actions','tools']}],reason:'Picking a chest lock'})||null;
@@ -345,5 +486,5 @@
     return true;
   }
 
-  window.ChestLockpicking=Object.freeze({open,close,isActive:()=>!!session,snapshot,catchRing,PRESETS});
+  window.ChestLockpicking=Object.freeze({open,close,interruptHit:()=>close('hit'),isActive:()=>!!session,snapshot,catchRing,PRESETS});
 })();

@@ -19,26 +19,110 @@
   ]); // Drives the shared renderer without maintaining three separate HUD algorithms.
   const hudNodes = Object.create(null); // Caches row, fill, segment nodes and cap overlays for lightweight updates.
   let hudRoot = null; // The bottom-center #vitalsBar; resolved after the body exists.
+  const targetHudNodes = Object.create(null); // Independent DOM cache for the currently locked enemy.
+  let targetHudRoot = null; // The compact top-center HUD under the compass.
+  let targetHudName = null; // Cached name element in the locked enemy HUD.
+  let targetHudDebuffs = null; // Cached strip beside the name.
+  let displayedTarget = null; // Identity of the enemy currently painted, never a second targeting authority.
+  let targetHudUpdatedAt = -Infinity; // Throttles steady-target painting to 30 Hz, not target acquisition or loss.
+  const TARGET_HUD_INTERVAL_MS = 1000 / 30;
+  function setClass(node, name, enabled) {
+    if (node.classList.contains(name) !== enabled) node.classList.toggle(name, enabled);
+  }
 
   const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+
+  // Two player preferences for how afflictions read on the vitals bar (Settings > Visual Effects).
+  // Animated effects (falling droplets, flame flutter, ember breathing, entrancement waves, mirror sweep, SVG
+  // drip/balloon morphs) cost a lot where the page is software-composited (see
+  // docs/architecture/performance-investigation-log.md, 15 Nov 2026 follow-up), so they are OFF by default and the
+  // bar shows each affliction's name instead (ON by default). Both are plain classes on #vitalsBar that style.css
+  // keys off, so toggling never rebuilds a segment.
+  const ANIMATIONS_KEY = 'hobunjiVitalsAnimations';
+  const NAMES_KEY = 'hobunjiVitalsNames';
+  function readPref(key, fallbackOn) {
+    try {
+      const stored = localStorage.getItem(key);
+      return stored === null ? fallbackOn : stored !== '0';
+    } catch (_) { return fallbackOn; }
+  }
+  function animationsEnabled() { return readPref(ANIMATIONS_KEY, false); }
+  function namesEnabled() { return readPref(NAMES_KEY, true); }
+  let appliedAnimations = null; // Last values pushed to the DOM, so a refresh with unchanged prefs writes nothing.
+  let appliedNames = null;
+  function applySvgAnimationState(root, animated) {
+    for (const svg of root.querySelectorAll?.('svg') || []) {
+      try { if (animated) svg.unpauseAnimations(); else svg.pauseAnimations(); } catch (_) {}
+    }
+  }
+  function applyVitalsPrefs() {
+    if (!hudRoot) return;
+    const animated = animationsEnabled();
+    const names = namesEnabled();
+    if (animated !== appliedAnimations) {
+      appliedAnimations = animated;
+      hudRoot.classList.toggle('vb-fx-animated', animated);
+      for (const spec of HUD_RESOURCES) { // SMIL drip/balloon morphs ignore CSS `animation: none`, so pause/resume the tracked shapes directly.
+        const nodes = hudNodes[spec.key];
+        if (!nodes) continue;
+        for (const segment of nodes.segmentsByKey.values()) { applySvgAnimationState(segment, animated); segment._vbSmilFor = animated; }
+        if (nodes.cap) applySvgAnimationState(nodes.cap, animated);
+      }
+    }
+    if (names !== appliedNames) {
+      appliedNames = names;
+      hudRoot.classList.toggle('vb-fx-names', names);
+      if (targetHudRoot) setClass(targetHudRoot, 'vb-fx-names', names);
+    }
+  }
+  function setAnimationsEnabled(on) {
+    try { localStorage.setItem(ANIMATIONS_KEY, on ? '1' : '0'); } catch (_) {}
+    applyVitalsPrefs();
+  }
+  function setNamesEnabled(on) {
+    try { localStorage.setItem(NAMES_KEY, on ? '1' : '0'); } catch (_) {}
+    applyVitalsPrefs();
+  }
+  function bindSettingsToggles() {
+    if (typeof document === 'undefined') return;
+    const bind = (id, read, write) => {
+      const box = document.getElementById(id);
+      if (!box || box.dataset.vitalsBound) return;
+      box.dataset.vitalsBound = '1';
+      box.checked = read();
+      box.addEventListener('change', () => write(box.checked));
+    };
+    bind('settingVitalsAnimations', animationsEnabled, setAnimationsEnabled);
+    bind('settingVitalsNames', namesEnabled, setNamesEnabled);
+  }
+  if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') document.addEventListener?.('DOMContentLoaded', bindSettingsToggles, { once: true });
+    else bindSettingsToggles();
+  }
 
   function resolveHudNodes() {
     if (hudRoot) return true;
     hudRoot = document.getElementById('vitalsBar');
     if (!hudRoot) return false; // The script loads before <body>; retry on the next tick.
+    applyVitalsPrefs();
+    resolveResourceRows(hudNodes, 'vb');
+    return true;
+  }
+
+  function resolveResourceRows(rows, prefix) {
     for (const spec of HUD_RESOURCES) {
-      hudNodes[spec.key] = {
-        row: document.getElementById('vb' + spec.label + 'Row'),
-        fill: document.getElementById('vb' + spec.label + 'Fill'),
-        segments: document.getElementById('vb' + spec.label + 'Segments'),
-        normalSegments: document.getElementById('vb' + spec.label + 'Normal'),
-        cap: document.getElementById('vb' + spec.label + 'Cap'),
+      rows[spec.key] = {
+        row: document.getElementById(prefix + spec.label + 'Row'),
+        fill: document.getElementById(prefix + spec.label + 'Fill'),
+        segments: document.getElementById(prefix + spec.label + 'Segments'),
+        normalSegments: document.getElementById(prefix + spec.label + 'Normal'),
+        cap: document.getElementById(prefix + spec.label + 'Cap'),
         segmentsByKey: new Map(), // Preserve CSS animations between ordinary resource ticks.
         normalByKey: new Map(), // Stable straight-edged ordinary resource bands.
+        capPieces: new Map(), // One lost-capacity piece per active capacity reducer, keyed by affliction id.
         fillColor: '', // Tracks the CSS color assigned to the ordinary/exhausted bar across frames.
       };
     }
-    return true;
   }
 
   // The screen HUD can expand past an entity's authored maximum for capacity buffs.
@@ -67,11 +151,28 @@
 
   // Clip lower-priority afflictions against higher-priority occupied portions,
   // as ResourceRings does. Normal-colored fill is drawn beneath the segments.
+  // Every affliction hangs off exactly ONE of three anchors on its bar, and is drawn only there:
+  //   'start'   - the bar's zero (extend 'zero': stamina debts such as Wounded/Infected/Frostbitten/Shattered Stamina)
+  //   'current' - the end of the current resource (extend 'currentBack' and the Drunken Health buffer, which sits at the
+  //               end of current: Bleeding, Bruised, Poisoned, Burning, ... and the enhanced Resolute/Mirrored bands)
+  //   'end'     - the end of the bar: afflictions that lock away part of the MAXIMUM (Winded Stamina, Congealed/Rent/
+  //               Wounded Health, Shambling/Drunken Footing). They are drawn as the lost-capacity cap and nowhere else,
+  //               not also as a band at their authored anchor (the same affliction at both ends of the bar).
+  // Late-registered reducers sometimes lack the canonical reducesEffectiveMax metadata, hence the two explicit ids.
+  function isCapacityReducer(id, def) {
+    return def?.reducesEffectiveMax === true || id === 'drunkenFooting' || id === 'woundedHealth';
+  }
+  function afflictionAnchor(id, def) {
+    if (isCapacityReducer(id, def) || def?.extend === 'maxBack') return 'end';
+    if (def?.extend === 'currentBack' || def?.extend === 'drunkBand') return 'current';
+    return 'start';
+  }
+
   function visibleAfflictionSegments(entity, resourceKey, entries, denominator, rs) {
     const claimed = []; // Keeps already-painted intervals from overlapping lower-priority afflictions.
     const visible = []; // Supplies exact [start,end] intervals to the DOM renderer.
     const palette = window.HOBUNJI_CONFIG?.resourceRings?.afflictionColors || {};
-    for (const [id, def] of entries.sort((a, b) => (b[1].priority || 0) - (a[1].priority || 0))) {
+    for (const [id, def] of entries.filter(([entryId, entryDef]) => !isCapacityReducer(entryId, entryDef)).sort((a, b) => (b[1].priority || 0) - (a[1].priority || 0))) {
       const box = getHudAfflictionBox(entity, resourceKey, id, denominator, rs);
       if (!box) continue;
       const start = clamp(Number(box.leftPoints) || 0, 0, denominator);
@@ -98,11 +199,11 @@
   // Player HUD only: symbolic visuals deliberately do not touch enemy rings.
   const DRIP_EFFECTS = Object.freeze({
     bleedingHealth: 'drip',
-    poisonedHealth: 'drip poison',
     woundedHealth: 'drip wound',
   });
   const BRITTLE_EFFECTS = new Set([
     'bruisedHealth', 'corrodedHealth', 'woundedStamina', 'infectedStamina',
+    'poisonedHealth', 'poisonedStamina', 'poisonedFooting',
     'frostbittenStamina', 'shatteredStamina',
     'scentMarkedHealth', 'drunkenHealth',
   ]);
@@ -113,9 +214,6 @@
   function visualTreatment(id, def, rs) {
     if (DRIP_EFFECTS[id]) return DRIP_EFFECTS[id];
     if (BRITTLE_EFFECTS.has(id)) return 'brittle';
-    // A zero-anchored capacity reducer must deform its afflicted band itself,
-    // not only the unavailable-cap overlay at the far end of the track.
-    if (def?.reducesEffectiveMax) return 'starved';
     const enhanced = rs.ENHANCED_RESOURCE_DEFS?.[id];
     if (Number(enhanced?.tempoMultiplier) > 1) return 'balloon';
     if (Number(enhanced?.conversionRate) > 1) return 'crenellated';
@@ -135,8 +233,16 @@
   // every tick; the short jagged shapes are seeded, stable and memoized.
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const SVG_HEIGHT = 40;
-  // Severely pinched throat: 13.34 of 40 units, or ~1/3 normal height.
-  const STARVED_PATH = 'M 0 0 C 7 10.5 16 13.33 34 13.33 L 66 13.33 C 84 13.33 93 10.5 100 0 L 100 40 C 93 29.5 84 26.67 66 26.67 L 34 26.67 C 16 26.67 7 29.5 0 40 Z';
+  // Pinched throat of a capacity-reduced ("starved") band: each side closes in by STARVED_PINCH of the 40 viewBox units,
+  // leaving 40 - 2 * STARVED_PINCH open in the middle. It was 13.33 (a throat of ~1/3 of the bar), which left almost no
+  // room between the two outline strokes for the affliction name; 3.33 (a throat of ~5/6) is a subtle pinch that still
+  // reads as a pinch and leaves room for the label. The curve control points keep the original 0.7875 ratio of the inset.
+  const STARVED_PINCH = 3.33;
+  const starvedY = value => Number(value.toFixed(2));
+  const STARVED_PATH = 'M 0 0 C 7 ' + starvedY(STARVED_PINCH * 0.7875) + ' 16 ' + starvedY(STARVED_PINCH) + ' 34 ' + starvedY(STARVED_PINCH)
+    + ' L 66 ' + starvedY(STARVED_PINCH) + ' C 84 ' + starvedY(STARVED_PINCH) + ' 93 ' + starvedY(STARVED_PINCH * 0.7875) + ' 100 0'
+    + ' L 100 40 C 93 ' + starvedY(40 - STARVED_PINCH * 0.7875) + ' 84 ' + starvedY(40 - STARVED_PINCH) + ' 66 ' + starvedY(40 - STARVED_PINCH)
+    + ' L 34 ' + starvedY(40 - STARVED_PINCH) + ' C 16 ' + starvedY(40 - STARVED_PINCH) + ' 7 ' + starvedY(40 - STARVED_PINCH * 0.7875) + ' 0 40 Z';
   const jaggedPaths = new Map();
 
   function stableSeed(text) {
@@ -249,6 +355,46 @@
     return { svg, path };
   }
 
+  // The bar a segment sits on already says which resource it is ("Bleeding Health" on the Health bar), so the printed
+  // label drops that trailing word. The hover title keeps the full name.
+  function shortAfflictionName(name, resource) {
+    const short = String(name || '').replace(new RegExp('\\s+' + String(resource || '') + '$', 'i'), '').trim();
+    return short || String(name || '');
+  }
+
+  // Draws the segment's black outline ABOVE its name label so the outline occludes the text. The shaped segments'
+  // outline is the black stroke of an SVG path that sits under the label; this overlay repeats just that stroke
+  // (fill none) in a second SVG layered over the label, with the drip/balloon animate children copied and created in the
+  // same tick as the shape so their SMIL timelines start together. The black backing rect around the shape is left under
+  // the label on purpose: it is background, and the name stays legible over pinched shapes such as Winded Stamina.
+  // Plain bordered segments need nothing: their label sits inside the padding box, clipped by the border.
+  const ANIMATE_ATTRIBUTES = ['attributeName', 'dur', 'keyTimes', 'values', 'repeatCount', 'calcMode', 'begin'];
+  function copyShapePath(source, attributes) {
+    const path = svgElement('path');
+    const d = source.getAttribute('d');
+    if (d != null) path.setAttribute('d', d);
+    for (const [name, value] of Object.entries(attributes)) path.setAttribute(name, value);
+    for (const child of source.children || []) {
+      if (child.id !== 'animate' && child.tagName !== 'animate') continue;
+      const copy = svgElement('animate');
+      for (const name of ANIMATE_ATTRIBUTES) {
+        const value = child.getAttribute(name);
+        if (value != null) copy.setAttribute(name, value);
+      }
+      path.appendChild(copy);
+    }
+    return path;
+  }
+  function buildOutlineOverlay(shape) {
+    const svg = svgElement('svg');
+    svg.setAttribute('viewBox', '0 0 100 ' + SVG_HEIGHT);
+    svg.setAttribute('preserveAspectRatio', 'none');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.classList.add('vb-shape-svg', 'vb-outline-svg');
+    svg.appendChild(copyShapePath(shape.path, { fill: 'none', stroke: '#000', 'stroke-width': '4', 'vector-effect': 'non-scaling-stroke' }));
+    return svg;
+  }
+
   function ensureBrittleShape(segment, key, fraction, color) {
     if (!segment._vbShape) {
       segment._vbShape = shapeSvg('brittle');
@@ -332,7 +478,51 @@
     if (shape.getAttribute('fill') !== color) shape.setAttribute('fill', color);
   }
 
-  function drawAfflictionSegments(nodes, pieces, denominator, rs) {
+  // The end-of-bar anchor: the lost-capacity region is split into one piece per active capacity reducer, each with its own
+  // width (that reducer's share of the lost maximum, by amount), colour, pinched shape, outline-over-text overlay and name.
+  // Strongest reducer at the far right, weaker ones stacking leftwards from it. Pieces persist by affliction id so a
+  // changing amount only resizes them.
+  function drawCapPieces(nodes, reducers, resourceKey, rs, entity) {
+    const palette = window.HOBUNJI_CONFIG?.resourceRings?.afflictionColors || {};
+    const ordered = reducers.slice().reverse(); // Weakest first = leftmost.
+    const weights = ordered.map(([id]) => Math.max(0, Number(rs.getAffliction(entity, id)) || 0));
+    const total = weights.reduce((sum, weight) => sum + weight, 0);
+    const shares = ordered.map((_, index) => (total > 0 ? weights[index] / total : 1 / ordered.length));
+    const next = new Map();
+    const order = [];
+    let used = 0;
+    ordered.forEach(([id, def], index) => {
+      let piece = nodes.capPieces.get(id);
+      if (!piece) {
+        piece = document.createElement('span');
+        piece.className = 'vb-cap-piece';
+        piece.title = def?.name || id;
+        piece.setAttribute('data-anchor', 'end');
+        const color = palette[id] || '#666';
+        ensureStarvedCap(piece, color === '#000000' ? '#555' : color); // Own shape + fill colour.
+        const label = document.createElement('span');
+        label.className = 'vb-name';
+        label.textContent = shortAfflictionName(def?.name || id, resourceKey);
+        piece.appendChild(label);
+        piece._vbName = label;
+        piece._vbOutline = buildOutlineOverlay(piece._vbShape); // After the label, above it.
+        piece.appendChild(piece._vbOutline);
+      }
+      const last = index === ordered.length - 1;
+      const left = (used * 100).toFixed(1) + '%';
+      const width = (last ? 100 - used * 100 : shares[index] * 100).toFixed(1) + '%'; // The last piece closes any rounding gap.
+      used += shares[index];
+      if (piece.style.left !== left) piece.style.left = left;
+      if (piece.style.width !== width) piece.style.width = width;
+      next.set(id, piece);
+      order.push(piece);
+    });
+    const rendered = nodes.cap.children;
+    if (rendered.length !== order.length || order.some((item, index) => rendered[index] !== item)) nodes.cap.replaceChildren(...order);
+    nodes.capPieces = next;
+  }
+
+  function drawAfflictionSegments(nodes, pieces, denominator, rs, animated = appliedAnimations) {
     const previous = nodes.segmentsByKey;
     const next = new Map();
     const order = [];
@@ -347,6 +537,7 @@
         segment._vbTreatment = visualTreatment(piece.id, rs.AFFLICTIONS[piece.id], rs);
         segment.className = 'vb-affliction-segment' + effectClasses(segment._vbTreatment);
         segment.title = piece.name;
+        segment.setAttribute('data-anchor', afflictionAnchor(piece.id, rs.AFFLICTIONS[piece.id]));
       }
       const left = (piece.start / denominator * 100).toFixed(1) + '%';
       const width = ((piece.end - piece.start) / denominator * 100).toFixed(1) + '%';
@@ -355,17 +546,28 @@
       const treatment = segment._vbTreatment;
       const brittle = treatment === 'brittle';
       const dripping = treatment.includes('drip');
-      const shaped = brittle || dripping || treatment === 'starved'
+      const shaped = brittle || dripping
         || treatment === 'balloon' || treatment === 'crenellated';
       const base = shaped ? 'transparent' : piece.color;
       if (segment.style.backgroundColor !== base) segment.style.backgroundColor = base;
       if (segment.style.color !== piece.color) segment.style.color = piece.color;
       if (brittle) ensureBrittleShape(segment, key, (piece.end - piece.start) / denominator, piece.color);
       if (dripping) ensureDripShape(segment, piece.color);
-      if (treatment === 'starved') ensureStarvedCap(segment, piece.color);
       if (treatment === 'balloon' || treatment === 'crenellated') {
         ensureEnhancedShape(segment, treatment, (piece.end - piece.start) / denominator, piece.color);
       }
+      if (!segment._vbName) { // Added after any SVG shape above, so the shape stays the segment's first child.
+        const label = document.createElement('span'); // Clipped by its own overflow:hidden box, so the segment's droplets/shapes are unaffected.
+        label.className = 'vb-name';
+        label.textContent = shortAfflictionName(piece.name, rs.AFFLICTIONS[piece.id]?.resource);
+        segment.appendChild(label);
+        segment._vbName = label;
+      }
+      if (segment._vbShape && !segment._vbOutline) { // After the label in DOM order and z-index, so the black outline paints over the text.
+        segment._vbOutline = buildOutlineOverlay(segment._vbShape);
+        segment.appendChild(segment._vbOutline);
+      }
+      if (segment._vbSmilFor !== animated && segment.querySelector?.('svg')) { applySvgAnimationState(segment, animated === true); segment._vbSmilFor = animated; } // A shape added after the last preference change picks up the current play/pause state once.
       next.set(key, segment);
       order.push(segment);
     }
@@ -418,21 +620,30 @@
     if (!deps?.player || !resolveHudNodes()) return;
     const rs = window.ResourceSystem; // Supplies authoritative affliction, capacity and exhausted state.
     if (!rs?.AFFLICTIONS || !rs.getEffectiveMax || !rs.getAffliction) return;
-    const player = deps.player; // The stable local player entity injected at initialization.
+    renderResourceHud(hudRoot, hudNodes, deps.player, rs);
+  }
+
+  // The same authoritative bands, caps, and ordinary resources for either actor.
+  function renderResourceHud(root, rows, player, rs, alwaysVisible = false) {
     const colors = window.HOBUNJI_CONFIG?.resourceRings?.colors || {};
     let visibleCount = 0; // Controls container visibility when no resource needs attention.
+    const activeByResource = Object.create(null); // Group the shared definitions once for this HUD paint.
+    for (const id in rs.AFFLICTIONS) {
+      if (!Object.hasOwn(rs.AFFLICTIONS, id)) continue;
+      const def = rs.AFFLICTIONS[id];
+      if (rs.getAffliction(player, id) > 0) (activeByResource[def.resource] ??= []).push([id, def]);
+    }
 
     for (const spec of HUD_RESOURCES) {
-      const nodes = hudNodes[spec.key]; // DOM elements for this resource row.
+      const nodes = rows[spec.key]; // DOM elements for this resource row.
       if (!nodes?.row || !nodes.fill || !nodes.segments || !nodes.normalSegments || !nodes.cap) continue;
       const authoredMax = Math.max(0, Number(player[spec.max]) || 0); // Original resource capacity used for band positions.
       const effectiveMax = Math.max(0, Number(rs.getEffectiveMax(player, spec.key)) || 0); // Buffs, reservations and capacity damage.
       const current = Math.max(0, Number(player[spec.value]) || 0); // Live ordinary Health/Stamina/Footing level.
       const exhausted = spec.key === 'stamina' && player.exhaustion?.active === true;
-      const activeAfflictions = Object.entries(rs.AFFLICTIONS)
-        .filter(([id, def]) => def.resource === spec.key && rs.getAffliction(player, id) > 0); // Same resource-specific active set the rings use.
-      const active = exhausted || activeAfflictions.length > 0 || (effectiveMax > 0 && current < effectiveMax - 0.05);
-      nodes.row.classList.toggle('is-active', active);
+      const activeAfflictions = activeByResource[spec.key] || []; // Same resource-specific active set the rings use.
+      const active = alwaysVisible || exhausted || activeAfflictions.length > 0 || (effectiveMax > 0 && current < effectiveMax - 0.05);
+      setClass(nodes.row, 'is-active', active);
       if (!active) continue;
       visibleCount++;
 
@@ -445,23 +656,23 @@
       if (nodes.fill.style.width !== desiredWidth) nodes.fill.style.width = desiredWidth;
       const fillColor = exhausted ? (colors.exhausted || '#050608') : (colors[spec.key] || '#ffffff');
       if (nodes.fillColor !== fillColor) { nodes.fillColor = fillColor; nodes.fill.style.backgroundColor = fillColor; }
-      nodes.row.classList.toggle('is-exhausted', exhausted);
+      setClass(nodes.row, 'is-exhausted', exhausted);
 
       const missingCapacity = Math.max(0, authoredMax - effectiveMax); // Hatches capacity removed by afflictions (rather than treating it as spent).
       const capHidden = exhausted || missingCapacity <= 0.05;
       if (nodes.cap.hidden !== capHidden) nodes.cap.hidden = capHidden;
       // Late-registered reducer definitions sometimes lack the canonical
       // reducesEffectiveMax metadata; honor the observed drop in capacity.
-      const capAfflicted = activeAfflictions.some(([id, def]) =>
-        def.reducesEffectiveMax === true || id === 'drunkenFooting' || id === 'woundedHealth');
-      const withered = !nodes.cap.hidden && capAfflicted;
-      nodes.cap.classList.toggle('is-withered', withered);
+      const capReducers = capHidden ? null : activeAfflictions.filter(([id, def]) => isCapacityReducer(id, def))
+        .sort((a, b) => (b[1].priority || 0) - (a[1].priority || 0)); // Strongest first: it colours the cap.
+      const withered = !!capReducers?.length;
+      setClass(nodes.cap, 'is-withered', withered);
       if (withered) {
-        const reducer = activeAfflictions
-          .filter(([id, def]) => def.reducesEffectiveMax === true || id === 'drunkenFooting' || id === 'woundedHealth')
-          .sort((a, b) => (b[1].priority || 0) - (a[1].priority || 0))[0];
-        const reducerColor = window.HOBUNJI_CONFIG?.resourceRings?.afflictionColors?.[reducer?.[0]] || '#666';
-        ensureStarvedCap(nodes.cap, reducerColor === '#000000' ? '#555' : reducerColor);
+        if (nodes.cap.getAttribute('data-anchor') !== 'end') nodes.cap.setAttribute('data-anchor', 'end');
+        drawCapPieces(nodes, capReducers, spec.key, rs, player);
+      } else if (nodes.capPieces.size) { // Reducers cleared (or the cap hid): drop their shapes rather than keep them mounted.
+        nodes.capPieces.clear();
+        nodes.cap.replaceChildren();
       }
       if (!nodes.cap.hidden) {
         const capLeft = (effectiveMax / denominator * 100).toFixed(1) + '%';
@@ -470,7 +681,7 @@
         if (nodes.cap.style.width !== capWidth) nodes.cap.style.width = capWidth;
       }
       const pieces = exhausted ? [] : visibleAfflictionSegments(player, spec.key, activeAfflictions, denominator, rs);
-      drawAfflictionSegments(nodes, pieces, denominator, rs);
+      drawAfflictionSegments(nodes, pieces, denominator, rs, alwaysVisible ? false : appliedAnimations);
       drawNormalSegments(nodes, pieces, fillFraction * denominator, denominator, fillColor);
       const amountLabel = exhausted
         ? 'Exhausted ' + percent.toFixed(0) + '%'
@@ -484,7 +695,54 @@
           (def.name || id) + ' ' + Math.round(rs.getAffliction(player, id))).join(', ') : '');
       if (nodes.row.title !== title) nodes.row.title = title;
     }
-    hudRoot.classList.toggle('is-active', visibleCount > 0);
+    setClass(root, 'is-active', visibleCount > 0);
+  }
+
+  // Presentation consumes the camera owner's actual lock or manual HUD focus, never a targeting query.
+  function refreshTargetVitalsHud(candidate) {
+    if (!deps?.player) return;
+    const rs = window.ResourceSystem;
+    if (!rs?.AFFLICTIONS || !rs.getEffectiveMax || !rs.getAffliction) return;
+    if (!targetHudRoot) {
+      targetHudRoot = document.getElementById('targetVitalsBar');
+      if (!targetHudRoot) return;
+      targetHudName = document.getElementById('tvbTargetName');
+      targetHudDebuffs = document.getElementById('tvbTargetDebuffs');
+      resolveResourceRows(targetHudNodes, 'tvb');
+      setClass(targetHudRoot, 'vb-fx-names', appliedNames === true);
+    }
+    const target = candidate && candidate !== deps.player && candidate.health > 0 && !candidate.isCompanion ? candidate : null;
+    if (target !== displayedTarget) {
+      displayedTarget = target;
+      targetHudUpdatedAt = -Infinity;
+      for (const spec of HUD_RESOURCES) {
+        const nodes = targetHudNodes[spec.key];
+        // Do not carry a previous enemy's SVG shape or animation state into a new lock.
+        nodes.segmentsByKey.clear();
+        nodes.normalByKey.clear();
+        nodes.capPieces.clear();
+        nodes.segments?.replaceChildren();
+        nodes.normalSegments?.replaceChildren();
+        nodes.cap?.replaceChildren();
+      }
+    }
+    if (!target) {
+      if (targetHudName && targetHudName.textContent !== '') targetHudName.textContent = '';
+      window.EffectBuffBar?.refreshTarget?.(targetHudDebuffs, null);
+      setClass(targetHudRoot, 'is-active', false);
+      return;
+    }
+    const now = performance.now(); // Presentation time only; never advances enemy resources.
+    if (now - targetHudUpdatedAt < TARGET_HUD_INTERVAL_MS) return;
+    targetHudUpdatedAt = now;
+    // Prefer the live actor's authored name (including named humanoids and veterans).
+    const actorName = typeof target.name === 'string' ? target.name.trim() : ''; // Used before the species-label fallback.
+    const speciesLabel = typeof target.def?.label === 'string' ? target.def.label.trim() : ''; // Used for older or unnamed actors.
+    const name = (actorName && actorName.toLowerCase() !== 'undefined' ? actorName : '') ||
+      (speciesLabel && speciesLabel.toLowerCase() !== 'undefined' ? speciesLabel : '') || 'Enemy'; // Never display internal spawn IDs.
+    if (targetHudName && targetHudName.textContent !== name) targetHudName.textContent = name;
+    window.EffectBuffBar?.refreshTarget?.(targetHudDebuffs, target);
+    renderResourceHud(targetHudRoot, targetHudNodes, target, rs, true);
   }
 
   function updatePlayerVitals(dt) {
@@ -519,6 +777,8 @@
     init,
     updatePlayerVitals,
     refreshVitalsHud,
+    refreshTargetVitalsHud,
+    animationsEnabled, setAnimationsEnabled, namesEnabled, setNamesEnabled, bindSettingsToggles, afflictionAnchor,
     getDebug: () => ({
       health: Number(deps?.player?.health) || 0,
       maxHealth: Number(deps?.player?.maxHealth) || 0,
@@ -533,6 +793,13 @@
           },
         ])),
       }, // Visible in PlayerVitals.getDebug() for mobile-compatible in-game diagnostics.
+      targetHud: {
+        visible: !!targetHudRoot?.classList.contains('is-active'),
+        target: displayedTarget?.id ?? displayedTarget?.def?.label ?? displayedTarget?.creatureKey ?? null,
+        name: displayedTarget ? targetHudName?.textContent || '' : '',
+        debuffs: displayedTarget ? window.EffectBuffBar?.getTargetDebug?.() || [] : [],
+        rows: Object.fromEntries(HUD_RESOURCES.map(spec => [spec.key, displayedTarget ? targetHudNodes[spec.key]?.row?.title || '' : ''])),
+      },
     }),
   };
 })();

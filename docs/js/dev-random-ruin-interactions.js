@@ -7,7 +7,7 @@
   const MAP_ID = 'map_i_dev_random_ruin';
   const LADDER_RANGE = 1.7;
   const SEMANTIC_RESCAN_MS = 250;
-  const SLOT_ACTIONS = ['action1', 'action2', 'action3', 'itemAction1', 'itemAction2'];
+  const SLOT_ACTIONS = window.ActionPromptUI?.archActions || ['action1', 'action2', 'action3', 'itemAction1', 'itemAction2']; // Reuse canonical five-slot order; fallback supports isolated dev probes.
   const TOUCH_BUTTON_IDS = ['btnAction1', 'btnAction2', 'btnAction3', 'btnItemAction1', 'btnItemAction2'];
   const INPUT_CLAIM_OWNER = 'dev-random-ruin'; // Shared input-ownership registry key; explicit Action 1 interactions can suppress combat without hardcoding ruin logic into the weapon system.
   const GridTileAccessors = window.GridTileAccessors;
@@ -168,20 +168,19 @@
     return best;
   }
 
-  function nearestLadder() {
+  function nearbyLadders() {
     prepareSemanticObjects();
     const player = playerWorldPosition();
-    if (!player) return null;
-    let best = null;
-    let bestDist = LADDER_RANGE * LADDER_RANGE;
+    const nearby = []; // All reachable ladders compete in the shared reticle selector.
+    if (!player) return nearby;
     for (const ladder of ladders) {
       const pos = worldPosition(ladder);
       if (!pos) continue;
       const reach=window.DevRandomRuinHitPuzzles?.distanceToWorldObject?.(ladder);
-      const dist=Number.isFinite(reach)?reach**2:(pos.x-player.x)**2+(pos.z-player.z)**2;
-      if (dist <= bestDist) { bestDist = dist; best = { ladder, distance:Math.sqrt(dist) }; } // Never select a ladder on a different story because its X/Z matches.
+      const dist=Number.isFinite(reach)?reach:Math.hypot(pos.x-player.x,pos.y-player.y,pos.z-player.z);
+      if (dist <= LADDER_RANGE) nearby.push({ ladder, distance:dist }); // Never select a ladder on a different story because its X/Z matches.
     }
-    return best;
+    return nearby;
   }
 
   function supportCandidatesForLadder(ladder) {
@@ -302,16 +301,31 @@
     return fallbackPoint && player ? Math.hypot(fallbackPoint.x - player.x, fallbackPoint.z - player.z) : Infinity;
   }
 
+  const DOOR_INTERACTION_REACH = 1.5; // Maximum player-to-door surface reach for manual ruin doors, in tiles.
+  function isManualDoor(kind) {
+    return kind.includes('door') || kind === 'sanctumreturn' || kind === 'hachutuenter' || kind === 'hachutureturn';
+  }
+
   function providerRows(now = performance.now()) {
     const player = playerWorldPosition();
     if (!player) return [];
     const providers = [
       ['interior', window.DevRandomRuin],
+      ['motion', window.DevRandomRuinMotionRuntime], // Elevator push blocks use the normal action bar instead of directly reading controller Interact/Jump.
       ['prototype', window.DevRandomRuinPrototypeHooks],
       ['simple', window.DevRandomRuinSimplePuzzles],
     ];
     const rows = [];
     const seen = new Set();
+    let supportY; // Resolve supported feet once per provider pass, only when a floor-local control needs it.
+    const onFloor = floorY => {
+      if (supportY === undefined) {
+        const physicalY=window.DevRandomRuin?.getPlayerGroundSupportY?.();
+        const presentedY=window.DevRandomRuin?.getPlayerSupportY?.();
+        supportY=Number.isFinite(physicalY)?physicalY:Number.isFinite(presentedY)?presentedY:NaN;
+      }
+      return Number.isFinite(supportY)&&Math.abs(supportY-floorY)<=.9;
+    };
     for (const [source, provider] of providers) {
       const controls = provider?.getInteractionControls?.() || [];
       for (let index = 0; index < controls.length; index++) {
@@ -322,25 +336,33 @@
         // an upper deck or trigger a different story's brazier from below.
         // Older V50 controls have no floorY and retain their legacy range.
         if(Number.isFinite(Number(control.floorY))&&control.floorY!==null&&control.floorY!==undefined){
-          const physicalY=window.DevRandomRuin?.getPlayerGroundSupportY?.(); // Floor checks use real supported feet, not the landing/sinking animation's presentation Y.
-          const presentedY=window.DevRandomRuin?.getPlayerSupportY?.();
-          const supportY=typeof physicalY==='number'&&Number.isFinite(physicalY)?physicalY:presentedY;
-          if(!Number.isFinite(supportY)||Math.abs(supportY-Number(control.floorY))>.9)continue;
+          if(!onFloor(Number(control.floorY)))continue;
         }
         const kind = String(control.kind || 'interactive').toLowerCase();
         // Glyphs and ignition props are intentionally hit-driven. Never leak
         // the generator's DEV toggle into the ordinary interaction list.
         if (kind.includes('glyph') || kind === 'brazier' || kind === 'torch') continue;
-        const owner = control.promptRoot || control.object || (control.point ? ruinRoot() : nearestOwnerForKind(kind)); // Towers can explicitly anchor prompts to the cube/top segment players are looking at.
+        const owner = control.promptRoot || control.object || (control.point ? null : nearestOwnerForKind(kind)); // Towers can explicitly anchor prompts to the cube/top segment players are looking at.
         const point = controlWorldPoint(control, owner);
-        const distance = control.point
-          ? (point ? Math.hypot(point.x - player.x, point.z - player.z) : Infinity)
-          : horizontalDistanceToOwner(owner, player, point);
-        const range = Math.max(.1, Number(control.range) || LADDER_RANGE);
+        const manualDoor = isManualDoor(kind);
+        const navigationAction = manualDoor || kind === 'exit'; // Point-only ruin exits use Enter / Travel without inheriting a door slab's geometry checks.
+        if(navigationAction && typeof deps !== 'undefined' && deps?.canUseAreaNavigation?.() === false)continue;
+        const focusTarget = control.focusTarget || owner; // Doorway aperture can be independent of animated leaf/decorative owner.
+        const range = Math.min(manualDoor ? DOOR_INTERACTION_REACH : Infinity, Math.max(.1, Number(control.range) || LADDER_RANGE));
+        const focusBox = manualDoor ? (control.focusBox || ownerBox(focusTarget, true)) : null; // One tight, shared doorway box for reach and ray; no second hierarchy scan.
+        const distance = kind==='skeerinestreset'
+          ? (typeof control.resetDistance==='function'?control.resetDistance():Infinity) // Recovery is local to the nest or displaced stones, not dependent on an occluded pedestal ray.
+          : manualDoor
+          ? (focusBox ? Math.hypot(Math.max(focusBox.min.x-player.x,0,player.x-focusBox.max.x),Math.max(focusBox.min.z-player.z,0,player.z-focusBox.max.z)) : Infinity)
+          : control.point
+            ? (point ? Math.hypot(point.x - player.x, point.z - player.z) : Infinity)
+            : horizontalDistanceToOwner(owner, player, point);
         if (distance > range) continue;
+        if (manualDoor && control.floorY==null && !onFloor(focusBox.min.y)) continue; // Legacy markers without an explicit floor cannot claim a stacked story.
+        if (!owner && point && control.floorY==null && Math.abs(player.y-point.y)>.9) continue; // Legacy point controls use visual height only when no authoritative floor is supplied.
         const labelValue = typeof control.label === 'function' ? control.label() : control.label;
         const label = String(labelValue || 'Interact');
-        const identity = `${kind}|${owner?.id || owner?.name || ''}|${label}`;
+        const identity = `${kind}|${owner?.id || owner?.name || (point ? `${point.x},${point.y},${point.z}` : '')}|${label}`;
         if (seen.has(identity)) continue;
         seen.add(identity);
         rows.push({
@@ -349,10 +371,13 @@
           label,
           touchIcon:control.touchIcon || '✋',
           owner,
+          point, // Local aim volume for controls that specify a position rather than a mesh.
+          focusTarget, focusBox, manualDoor, navigationAction, range, // Used by live ray selection to recheck the actual hit against player reach.
           distance,
           priority:Number(control.priority)||0,
-          inputAction:control.claimAction1===true?'action1':(control.inputAction || null), // claimAction1 is an opt-in contextual override: the shared registry suppresses weapon Action 1 while this visible interaction owns it.
-          nativeInput:control.nativeInput === true,
+          chestInteraction: kind === 'dungeonchest', // Marks dynamic action IDs for combat gating.
+          inputAction:navigationAction?'action3':control.claimAction1===true?'action1':(control.inputAction || null), // claimAction1 is an opt-in contextual override: the shared registry suppresses weapon Action 1 while this visible interaction owns it.
+          nativeInput:!navigationAction && control.nativeInput === true,
           onPress:control.onPress,
           onHoldStart:control.onHoldStart,
           onHoldEnd:control.onHoldEnd,
@@ -364,10 +389,8 @@
     return rows;
   }
 
-  // Rows that are not aim targets: a swinging rope is caught by proximity,
-  // riding controls follow the player, and the exit is a spot, not an object.
-  const AMBIENT_KINDS = new Set(['ropegrab', 'roperelease', 'ropebrake', 'exit','ruinshafttravel','ruincheckpointtravel']); // Waystone actions work by proximity without fighting the combat aim reticle.
-  const PROXIMITY_DOOR_KINDS = new Set(['transitdoor', 'v50nativetransitdoor']); // Both ordinary and upper-story hallway doors must offer an action from either side, even without reticle focus.
+  // Attached ropes and the bounded, non-reward nest escape action are the only camera-independent controls.
+  const AMBIENT_KINDS = new Set(['roperelease', 'ropebrake', 'skeerinestreset']);
   const promptAnchor = new THREE.Object3D(); // One plain anchor (no scale/rotation) so the list sits at camera height beside what is aimed at, never at an object's pivot (door pivots sit at the top of the frame).
   promptAnchor.name = 'dev_ruin_interaction_prompt_anchor';
   let focusDebug = null;
@@ -380,11 +403,11 @@
   const LEDGE_REACH = 1.35; // How far ahead of the player the ledge edge may be.
   const cfg = (path, fallback) => window.DevRandomRuinConfig?.get?.(path, fallback) ?? fallback; // docs/config/random-ruin/ruin-config.json (climb.*).
 
-  function openAt(x, z, half = .2) {
+  function openAt(x, z, half = .2, worldY = undefined) {
     const grid = GridTileAccessors.getActiveGrid?.();
     const tile = grid?.[Math.floor(z)]?.[Math.floor(x)];
     if (!tile || tile.type === 'rock') return false;
-    return !window.AreaFootprintBlockers?.blocksBox?.(GridTileAccessors.getCurrentArea?.(), x, z, half);
+    return !window.AreaFootprintBlockers?.blocksBox?.(GridTileAccessors.getCurrentArea?.(), x, z, half, worldY);
   }
 
   // facingOnly: the forward-dodge climb only takes a ledge the player faces
@@ -408,11 +431,11 @@
         const rise = Number(support?.y) - floorY;
         if (!(rise > .2)) { if (!openAt(x, z, .05) && t > .3) break; continue; } // Solid wall before any ledge: nothing to climb here.
         if (rise <= minClimbRise || rise > maxRise) break; // Easy jumps stay jumps; taller reachable ledges still use the mantle.
-        if (window.DevRandomRuinSimplePuzzles?.isNoClimbSurface?.(support.id)) break; // Rope platforms/balconies/vaults: reached only by rope.
+        if (support.record?.noClimb || window.DevRandomRuinSimplePuzzles?.isNoClimbSurface?.(support.id)) break; // Rope platforms/balconies/vaults: reached only by rope.
         if (/^devruin-mech-/.test(String(support.id || ''))) break; // Puzzle machinery (a raised dais the glyphs bring down, bridges, stairs) moves only through its puzzle.
         const land = { x:x + dx * .45, z:z + dz * .45 };
         const landSupport = DS.sampleSupport?.(land.x, land.z, { minY:floorY - 8, maxY:floorY + maxRise + .05, pad:.02 });
-        if (!landSupport || Math.abs(Number(landSupport.y) - Number(support.y)) > .2 || !openAt(land.x, land.z)) break;
+        if (!landSupport || landSupport.record?.noClimb || window.DevRandomRuinSimplePuzzles?.isNoClimbSurface?.(landSupport.id) || Math.abs(Number(landSupport.y) - Number(support.y)) > .2 || !openAt(land.x, land.z,.2,Number(landSupport.y))) break; // Landing clearance belongs to the destination elevation, not the feet below the ledge.
         if (!best || t < best.t) best = { t, x, z, land, topY:Number(support.y), floorY, dx, dz, angle };
         break;
       }
@@ -444,23 +467,25 @@
   // most every OWNER_BOX_MAX_AGE_MS for animated children (doors, cubes).
   const OWNER_BOX_MAX_AGE_MS = 400;
   const ownerBoxes = new WeakMap(); // owner -> { box, at, matrix:Float64Array(16) }
-  function ownerBox(owner) {
+  function ownerBox(owner, tight = false) {
     if (!owner) return null;
+    owner.updateWorldMatrix?.(true, false); // Refresh the owner's transform before comparing cached bounds; do not walk children on a cache hit.
     const now = performance.now(), cached = ownerBoxes.get(owner), m = owner.matrixWorld?.elements;
     if (cached && now - cached.at < OWNER_BOX_MAX_AGE_MS && m) {
       let same = true;
       for (let i = 0; i < 16; i++) if (cached.matrix[i] !== m[i]) { same = false; break; }
-      if (same) return cached.box;
+      if (same) return tight ? cached.tightBox : cached.box;
     }
     try {
       owner.updateWorldMatrix?.(true, true);
       const box = new THREE.Box3().setFromObject(owner);
-      const result = box.isEmpty() ? null : box.expandByScalar(.12);
+      const tightBox = box.isEmpty() ? null : box; // Manual doors use the real bounds without the generic interaction padding.
+      const result = tightBox ? tightBox.clone().expandByScalar(.12) : null;
       const entry = cached || { matrix: new Float64Array(16) }; // Float64: matrixWorld elements are doubles, so a Float32 copy would never compare equal.
-      entry.box = result; entry.at = now;
+      entry.box = result; entry.tightBox = tightBox; entry.at = now;
       if (owner.matrixWorld) entry.matrix.set(owner.matrixWorld.elements);
       ownerBoxes.set(owner, entry);
-      return result;
+      return tight ? tightBox : result;
     } catch (_) { return null; }
   }
 
@@ -468,31 +493,58 @@
   // interaction ray picks one aimed object; only its actions are listed.
   function focusRows(rows) {
     const ambient = rows.filter(row => AMBIENT_KINDS.has(row.kind));
-    const nearbyDoor = rows.filter(row => PROXIMITY_DOOR_KINDS.has(row.kind))
-      .sort((a, b) => a.distance - b.distance)[0] || null; // Only one nearby door may claim Action 1; never choose a door on another story (providerRows already filters floorY).
-    const aimed = rows.filter(row => !AMBIENT_KINDS.has(row.kind) && !PROXIMITY_DOOR_KINDS.has(row.kind));
-    const owners = [...new Set(aimed.map(row => row.owner).filter(Boolean))];
-    const candidates = owners.map(owner => ({ type:'devRuinInteraction', id:owner.uuid || owner.id, data:owner, box:ownerBox(owner) })).filter(candidate => candidate.box);
-    let focus = candidates.length ? window.RangedWeapons?.focusCandidates?.(candidates, 6) || null : null;
-    // A control whose object sits inside another's box (a brazier on a dais
-    // pedestal) always lost to the bigger box the ray enters first; when the
-    // ray also reaches a nested candidate, that smaller one is the target.
+    const aimed = rows.filter(row => !AMBIENT_KINDS.has(row.kind));
+    const targets = new Map(); // One reticle candidate per object, or per explicit point-only control.
+    for (const row of aimed) {
+      const target = row.owner || row.key;
+      if (targets.has(target)) continue;
+      // Position-only exits must not use the entire ruin's bounding box.
+      const box = row.focusBox || (row.owner ? ownerBox(row.focusTarget || row.owner, row.manualDoor) : row.point
+        ? new THREE.Box3(
+          new THREE.Vector3(row.point.x-.55,row.point.y-.15,row.point.z-.55),
+          new THREE.Vector3(row.point.x+.55,row.point.y+2,row.point.z+.55))
+        : null);
+      if (box) targets.set(target,{type:'devRuinInteraction',id:row.owner?.uuid || row.owner?.id || row.key,data:target,box,manualDoor:row.manualDoor,range:row.range});
+    }
+    const candidates = [...targets.values()];
+    const player = candidates.some(candidate => candidate.manualDoor) ? playerWorldPosition() : null;
+    let hostileFocus; // Lazy, reused if several door candidates need the same enemy-precedence query.
+    let hostileChecked = false;
+    // A camera ray can cross a door behind the player (or skim a distant edge
+    // while the player stands near another edge). Such a hit must not claim an attack.
+    const doorHitAllowed = hit => {
+      if (!hit?.candidate?.manualDoor) return true;
+      const point = hit.point, direction = hit.rayDirection;
+      if (!player || !point || !direction) return false;
+      const dx = point.x - player.x, dz = point.z - player.z;
+      if (Math.hypot(dx,dz) > hit.candidate.range) return false;
+      const horizontal = Math.hypot(direction.x,direction.z);
+      if (horizontal > 1e-4 && dx*direction.x + dz*direction.z < -.08*horizontal) return false;
+      // A focused enemy in front of the door owns the intended attack.
+      if (!hostileChecked) {
+        hostileFocus = window.InteractionTargeting.focusedHostile(6);
+        hostileChecked = true;
+      }
+      return !hostileFocus || hostileFocus.distanceWorld >= hit.distanceWorld;
+    };
+    const select = list => window.InteractionTargeting.focusCandidates(list, 6, {
+      accept: doorHitAllowed, sightOwner: candidate => candidate.data,
+    }); // One shared filtered ray query; target geometry and nested controls remain authored here.
+    let focus = select(candidates);
+    // Prefer an aimed nested control (such as a brazier on its pedestal).
     if (focus?.candidate?.box) {
       const outer = focus.candidate.box;
       const nested = candidates.filter(candidate => candidate !== focus.candidate && outer.containsBox(candidate.box));
-      const inner = nested.length ? window.RangedWeapons.focusCandidates(nested, 6) : null;
+      const inner = select(nested);
       if (inner) focus = inner;
     }
-    let focusedOwner = focus?.candidate?.data || null;
-    const hasRay = !!window.RangedWeapons?.focusCandidates && candidates.length && focus !== null;
-    if (!focusedOwner && !window.RangedWeapons?.focusCandidates) { // No reticle system available: nearest object only.
-      focusedOwner = aimed.slice().sort((a, b) => a.distance - b.distance)[0]?.owner || null;
-    }
-    focusDebug = { candidates:candidates.length, focused:focusedOwner?.name || null, point:focus?.point ? { x:+focus.point.x.toFixed(2), y:+focus.point.y.toFixed(2), z:+focus.point.z.toFixed(2) } : null, hasRay:!!hasRay };
-    if (focusedOwner) window.DebugHitboxes?.noteInteractionFocus?.(focus);
-    const chosen = focusedOwner ? aimed.filter(row => row.owner === focusedOwner) : [];
-    const available = nearbyDoor ? [nearbyDoor, ...chosen, ...ambient] : [...chosen, ...ambient]; // Closed hallway doors do not depend on camera alignment; puzzle-gated stone doors are still handled by their puzzle state.
-    placePromptAnchor(focusedOwner || nearbyDoor?.owner, focus?.point || null, available);
+    const target = focus?.candidate?.data || null; // No ray hit means no manual world interaction.
+    const chosen = target ? aimed.filter(row => (row.owner || row.key) === target) : [];
+    const focusedOwner = chosen[0]?.owner || null;
+    focusDebug = { candidates:candidates.length, focused:focusedOwner?.name || chosen[0]?.kind || null, point:focus?.point ? { x:+focus.point.x.toFixed(2), y:+focus.point.y.toFixed(2), z:+focus.point.z.toFixed(2) } : null, hasRay:!!focus };
+    if (target) window.DebugHitboxes?.noteInteractionFocus?.(focus);
+    const available = [...chosen, ...ambient];
+    placePromptAnchor(focusedOwner, focus?.point || null, available);
     return available;
   }
 
@@ -503,7 +555,7 @@
     const player = playerWorldPosition();
     let x = aimPoint?.x, z = aimPoint?.z;
     if (!Number.isFinite(x)) {
-      const box = ownerBox(owner || rows[0]?.owner);
+      const box = !owner&&rows[0]?.kind==='skeerinestreset'?null:ownerBox(owner || rows[0]?.owner); // A trapped player needs the reset hint at their own position, not behind the obstruction.
       if (box && player) { x = Math.max(box.min.x, Math.min(player.x, box.max.x)); z = Math.max(box.min.z, Math.min(player.z, box.max.z)); }
       else if (player) { x = player.x; z = player.z; }
     }
@@ -519,8 +571,8 @@
     const rows = providerRows(now); // Contextual actions only: glyphs are shot with the ordinary ranged input, so no "Fire <weapon>" row is added near them.
     // Ledges are climbed with a forward dodge (see the ClimbSystem world-climb
     // provider below), like cliffs; no listed prompt.
-    const ladderHit = nearestLadder();
-    if (ladderHit && !rows.some(row => row.owner === ladderHit.ladder || row.kind === 'ladder')) {
+    for (const ladderHit of nearbyLadders()) {
+      if (rows.some(row => row.owner === ladderHit.ladder)) continue;
       rows.push({
         key:`ladder|${ladderHit.ladder.id}`,
         kind:'ladder',
@@ -542,12 +594,14 @@
     const slotActions=SLOT_ACTIONS; // Nearby world interactions own the ordinary five physical arch slots just like NPC/furniture context actions; attacks/items return as soon as the interaction leaves range.
     const touchButtonIds=TOUCH_BUTTON_IDS;
     const sorted=rows.sort((a, b) => b.priority - a.priority || a.distance - b.distance || b.seenAt - a.seenAt);
-    const reserved=new Set(sorted.filter(row=>!row.nativeInput&&SLOT_ACTIONS.includes(row.inputAction)).map(row=>row.inputAction)); // Explicit controls such as Grab Rope reserve their physical slot before generic nearby rows are assigned.
+    const offered = window.GameplayInputRouter.selectNavigationRows(sorted, true).rows; // Geometry ranks the candidates; the router reserves the third touch slot for navigation.
+    const reserved=new Set(offered.filter(row=>!row.nativeInput&&SLOT_ACTIONS.includes(row.inputAction)).map(row=>row.inputAction)); // Explicitly assigned world controls reserve their physical slot before generic nearby rows are assigned.
     const availableSlots=slotActions.filter(action=>!reserved.has(action)); // Prevents two rows from both claiming Action 1 and fighting over the same arch button.
     let slotIndex=0;
     const mapped=[];
-    for(let index=0;index<sorted.length;index++){
-      const entry=sorted[index];
+    for(let index=0;index<offered.length;index++){
+      const entry=offered[index];
+      if(entry.navigationAction){ mapped.push({...entry, action:'dev_ruin_world_door_'+index, touchButtonId:'btnAction3'}); continue; }
       if(entry.inputAction){
         const fixedIndex=SLOT_ACTIONS.indexOf(entry.inputAction); // Explicit semantic inputs own their matching physical touch button unless they are native/pass-through prompts such as Dodge.
         mapped.push({ ...entry, action:`dev_ruin_world_fixed_${entry.inputAction}_${index}`, touchButtonId:entry.nativeInput?null:(fixedIndex>=0?TOUCH_BUTTON_IDS[fixedIndex]:null) });
@@ -569,34 +623,39 @@
     return 'desktop';
   }
 
-  function bindingFor(action, device = currentDevice()) {
-    if (device === 'touch') return '';
-    const bindings = window.InputBindings?.getCurrentBindings?.();
-    return bindings?.[device]?.[action] || '';
-  }
-
-  function bindingLabel(action, device = currentDevice(), touchIcon = '✋') {
-    if (device === 'touch') return touchIcon;
-    const binding = bindingFor(action, device);
-    return window.InputBindings?.buttonLabel?.(binding, device) || binding || '';
-  }
-
-  function inputColor(action) {
-    return window.ActionArchSlotColors?.inputColors?.[action] || '#B8C5C0';
+  function liveClaimHandlers(row) {
+    let heldRelease = null; // Only a hold that actually began owns a subsequent release.
+    return {
+      onPress:detail=>{
+        if(!inRuin())return;
+        if(row.navigationAction && typeof deps !== 'undefined' && deps?.canUseAreaNavigation?.() === false)return; // Share the normal gameplay modal/character lock checks.
+        const current=currentRows().find(entry=>entry.key===row.key && entry.inputAction===row.inputAction);
+        if(!current)return; // Camera/position may have changed since the last 80 ms HUD refresh.
+        if(typeof current.onHoldStart==='function'){
+          heldRelease=current.onHoldEnd;
+          current.onHoldStart(detail); // Preserve the actual physical opener for delayed held selectors.
+        }else current.onPress?.();
+      },
+      onRelease:detail=>{
+        const release=heldRelease;
+        heldRelease=null;
+        release?.(detail); // Release remains paired even if aiming elsewhere during an intentional hold.
+      },
+    };
   }
 
   function syncInputClaims(rows) {
     const registry=window.WorldActionInputClaims;
     if(!registry)return;
     const claims=rows.filter(row=>!row.nativeInput&&row.inputAction).map(row=>({
-      actionId:row.inputAction,
+      actionId:row.navigationAction ? 'enterTravel' : registry.worldInputForSlot(row.inputAction),
+      chestInteraction:row.chestInteraction === true,
       label:row.label,
-      priority:1000+(Number(row.priority)||0), // World interactions intentionally outrank ordinary gameplay for an explicitly claimed input while remaining below menus/selectors in game.js.
-      onPress:()=>{
-        if(typeof row.onHoldStart==='function')row.onHoldStart();
-        else row.onPress?.();
-      },
-      onRelease:()=>row.onHoldEnd?.(),
+      priorityClass:row.navigationAction?'ruinNavigation':'ruinControl',
+      priority:Number(row.priority)||0, // Local geometric/control ordering within the router's named category.
+      showInArch:typeof row.onHoldStart==='function' && typeof row.onPress!=='function', // Hold-only rope adjustment needs the shared pointerdown/up arch, never the tap-only invokeAction fallback.
+      hudIcon:row.touchIcon||'✋', // The routed touch arch retains the same pictogram as the floating world prompt.
+      ...liveClaimHandlers(row),
     }));
     registry.setClaims(INPUT_CLAIM_OWNER,claims);
   }
@@ -620,28 +679,29 @@
       action:row.action,
       style:index===0?'primary':'secondary',
       allowed:true,
+      chestInteraction:row.chestInteraction === true,
       worldInteraction:true,
       promptRoot:promptAnchor, // Game.js's own popup pass anchors to the same camera-level point.
-      inputAction:row.inputAction, // Normal refreshActionBar uses this exact semantic slot for popup glyph/color and physical arch placement.
+      inputAction:row.inputAction, // Keeps the touch slot fixed.
+      worldInput:row.navigationAction ? 'enterTravel' : window.GameplayInputRouter.worldInputForSlot(row.inputAction), // Keyboard and controller prompts use the logical world binding.
+      fixedInput:!row.nativeInput && SLOT_ACTIONS.includes(row.inputAction), // The shared router must not repack a named ruin claim into a different physical slot.
       nativeInput:row.nativeInput===true, // Native Dodge rows stay in the floating list but are excluded from the five arch buttons.
+      navigationAction:row.navigationAction===true,
     }));
   }
 
   function syncWorldPopup(rows) {
     const popup=window.WorldPopupText;
     if(!popup?.syncInteractionPrompts)return;
-    const buttons=actionButtonsFromRows(rows);
-    const root=promptAnchor.parent?promptAnchor:(rows[0]?.owner||lastAnchor||ruinRoot()||null);
+    const torchHeld = window.AdventuringTools?.isHoldingTorch?.() === true;
     const device=currentDevice();
-    const promptInputs=buttons.map(button=>({
-      actionId:button.inputAction||'',
-      label:button.inputAction?bindingLabel(button.inputAction,device,button.icon):'',
-      color:button.inputAction?inputColor(button.inputAction):'#B8C5C0',
-    }));
+    const buttons=actionButtonsFromRows(rows).filter(button => device !== 'touch' || !torchHeld || (button.inputAction !== 'action1' && button.inputAction !== 'action2'));
+    const root=promptAnchor.parent?promptAnchor:(rows[0]?.owner||lastAnchor||ruinRoot()||null);
+    const promptInputs=window.ActionPromptUI.resolveWorldPromptInputs(buttons,null,device); // Shared remap, Jump priority, and arch-color hints for native rows.
     popup.syncInteractionPrompts({
       buttons,
       root,
-      enabled:inRuin()&&rows.length>0,
+      enabled:inRuin()&&buttons.length>0,
       scene:activeScene(),
       promptInputs,
       showInputHints:true,
@@ -665,15 +725,17 @@
       }
       return [];
     }
-    prepareSemanticObjects();
-    const rows=currentRows();
+    // Exclusive rope controls use the action arch, never the independently refreshed ruin popup.
+    const riding=!!window.DevRandomRuinSimplePuzzles?.getRidingRope?.(); // No geometry scan while the pendulum owns input.
+    if (!riding) prepareSemanticObjects();
+    const rows=riding?[]:currentRows();
     const signature=rowSignature(rows);
     const changed=signature!==lastRowsSignature;
     const hadRows=lastRows.length>0;
     lastRows=rows;
     lastRowsAt=performance.now();
     lastRowsSignature=signature;
-    lastAnchor=rows[0]?.owner||nearestOwnerForKind(rows[0]?.kind)||ruinRoot()||null;
+    lastAnchor=rows[0]?.owner||(rows.length ? promptAnchor : null); // No whole-ruin traversal when the camera is not aimed at an interaction.
     syncInputClaims(rows);
     // Keep the floating list live while the ruin has rows, and clear it once
     // when they go away. Syncing an empty list every frame wiped prompts the
@@ -709,26 +771,56 @@
     nearestLedge, // Diagnostics: the ledge a forward dodge would climb (pass { facingOnly:true } for the dodge rule).
     climbLedge,
     refresh:renderWorldList,
+    refreshInputClaims() {
+      if (inRuin() || lastRows.length) refreshRows(false); // Refresh just before world-input arbitration without rebuilding the action bar.
+    },
     getActionButtons() {
       // Called from game.js's action bar every frame; rows only need the 12.5 Hz refresh below.
       const rows = inRuin() && performance.now() - lastRowsAt < 80 ? lastRows : refreshRows(false);
-      return actionButtonsFromRows(rows);
+      return actionButtonsFromRows(rows).filter(button=>window.GameplayInputRouter?.canOfferWorldAction?.(button)!==false);
+    },
+    isChestAction(action) { return lastRows.some(row=>row.action===action && row.chestInteraction); },
+    getDoorActionButtons() {
+      if (!inRuin()) return [];
+      const rows = performance.now() - lastRowsAt < 80 ? lastRows : refreshRows(false); // Reuse the interaction provider's already validated distance/facing checks.
+      return actionButtonsFromRows(rows.filter(row => row.navigationAction));
+    },
+    invokeFocusedControl(kind, owner) {
+      if (!inRuin() || !owner || window.DevRandomRuinSimplePuzzles?.getRidingRope?.()) return false;
+      const row = currentRows().find(entry => entry.kind === kind && entry.owner === owner);
+      if (row?.navigationAction || typeof row?.onPress !== 'function') return false;
+      row.onPress();
+      return true; // Aimed contextual Interact consumes the key even if the block cannot move.
+    },
+    invokeDoorAction() { return false; }, // Legacy direct door input is intentionally disabled; use the router.
+    invokeAction(action) {
+      if (!inRuin() || !String(action || '').startsWith('dev_ruin_world_')) return false;
+      const offered = lastRows.find(row => row.action === action); // Cached visible owner of the tapped action-arch button.
+      if (!offered || offered.navigationAction || typeof offered.onPress !== 'function') return false;
+      const current = refreshRows(false).find(row => row.action === action && row.key === offered.key); // Reject vanished or reassigned inputs without firing another nearby control.
+      if (!current || typeof current.onPress !== 'function') return false;
+      current.onPress();
+      return true; // Dispatched a real interaction, even if its own lock/menu reports unavailable.
     },
     invoke(index = 0) {
       const row = lastRows[index];
-      if (!row) return false;
-      row.onPress?.();
+      if (!row || !inRuin()) return false;
+      const current = refreshRows(false).find(entry => entry.key === row.key && entry.action === row.action);
+      if (!current || typeof current.onPress !== 'function') return false;
+      current.onPress();
       return true;
     },
     snapshot() {
       return {
         active:inRuin(),
+        navigationAvailable:inRuin() && deps?.canUseAreaNavigation?.() !== false, // Diagnostic: distinguish a transition/modal gate from a missing ray target.
+        navigationGate:deps?.areaNavigationDebug?.() || null,
         nativeProviderMode:true,
         normalActionBarProvider:true,
         customPromptBridgeInstalled:false,
-        providerCount:[window.DevRandomRuin, window.DevRandomRuinPrototypeHooks, window.DevRandomRuinSimplePuzzles].filter(provider => typeof provider?.getInteractionControls === 'function').length,
+        providerCount:[window.DevRandomRuin, window.DevRandomRuinMotionRuntime, window.DevRandomRuinPrototypeHooks, window.DevRandomRuinSimplePuzzles].filter(provider => typeof provider?.getInteractionControls === 'function').length,
         ladderCount:ladders.length,
-        rows:lastRows.map(row => ({ label:row.label, kind:row.kind, action:row.action, inputAction:row.inputAction, inputActionId:row.inputAction, nativeInput:row.nativeInput===true, input:bindingLabel(row.inputAction, currentDevice(), row.touchIcon), distance:Number.isFinite(row.distance) ? +row.distance.toFixed(3) : null, owner:row.owner?.name||row.owner?.id||null })),
+        rows:lastRows.map(row => ({ label:row.label, kind:row.kind, action:row.action, inputAction:row.inputAction, inputActionId:row.inputAction, nativeInput:row.nativeInput===true, input:window.ActionPromptUI.worldPromptLabel(row.inputAction, currentDevice(), row.touchIcon), distance:Number.isFinite(row.distance) ? +row.distance.toFixed(3) : null, owner:row.owner?.name||row.owner?.id||null })),
         ownerName:lastAnchor?.name || null,
         ownerKind:semanticKind(lastAnchor),
         worldPopupVisible:lastRows.length>0,

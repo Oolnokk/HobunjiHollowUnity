@@ -128,7 +128,7 @@
     mesh.onBeforeRender=function ropeShellThicknessBefore(...args){
       previousBefore?.apply(this,args);
       const scene=args[1],material=args[4];
-      const uniform=(scene?.overrideMaterial&&material?.isShaderMaterial&&material.side===THREE.BackSide)
+      const uniform=(scene?.overrideMaterial&&(material?.isShaderMaterial||material?.isNodeMaterial)&&material.side===THREE.BackSide)
         ?material.uniforms?.uThickness:null;
       const previous=Number(uniform?.value);
       if(!uniform||!Number.isFinite(previous)){restoreStack.push(null);return;}

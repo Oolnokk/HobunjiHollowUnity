@@ -285,7 +285,12 @@
     } else if (kind === 'item' && entry?.key && Number.isInteger(entry.count) && entry.count > 0) {
       journal.items.push({ key: String(entry.key), count: entry.count, stars: Math.max(1, Math.min(5, Number(entry.stars) || 3)) });
     } else if (kind === 'mask' && /^(festivalmask_[\w'-]+|replica_bzabag_helm)$/.test(entry?.id || '')) {
-      if (!journal.masks.includes(entry.id)) journal.masks.push(entry.id);
+      if (entry.uid) {
+        const records = journal.maskInstances ||= {}; // Track the same awarded physical article through subsequent trades.
+        records[entry.uid] = entry.id;
+      } else if (!journal.masks.includes(entry.id)) journal.masks.push(entry.id);
+    } else if (kind === 'maskTrade' && entry?.uid && journal.maskInstances?.[entry.uid] && /^festivalmask_[\w'-]+$/.test(entry.id || '')) {
+      journal.maskInstances[entry.uid] = entry.id;
     } else return;
     writeFestivalSession(session);
   }
@@ -341,13 +346,15 @@
       ...(after.packClothing || []), ...(gearAfter.clothingItems || []), ...Object.values(gearAfter.clothing || {}),
     ]; // Festival rewards can be granted straight to worn/owned Gear instead of Pack.
     const cosmeticIdentity = item => String(item?.baseCosmeticId || item?.cosmeticId || item?.id || (typeof item === 'string' ? item : ''));
-    for (const cosmeticId of journal.masks || []) {
+    const maskRewards = [...(journal.masks || []).map(id=>({id})), ...Object.entries(journal.maskInstances || {}).map(([uid,id])=>({uid,id}))]; // Preserve legacy test-session journals.
+    for (const {id:cosmeticId,uid} of maskRewards) {
       if (!/^(festivalmask_[\w'-]+|replica_bzabag_helm)$/.test(cosmeticId)) continue;
       const alreadyOwned = owned.filter(item => cosmeticIdentity(item) === cosmeticId);
       const priorUids = new Set(alreadyOwned.map(item => item?.uid).filter(Boolean));
       const candidates = earned.filter(item => cosmeticIdentity(item) === cosmeticId);
-      const record = candidates.find(item => item?.uid && !priorUids.has(item.uid))
-        || (!alreadyOwned.length ? candidates.at(-1) : null);
+      const record = uid
+        ? candidates.find(item => item?.uid === uid && !owned.some(prior=>prior?.uid===uid))
+        : candidates.find(item => item?.uid && !priorUids.has(item.uid)) || (!alreadyOwned.length ? candidates.at(-1) : null); // Identity-tracked rewards must not substitute an unrelated crafted or previously owned mask.
       if (!record || typeof record !== 'object') throw new Error('New festival cosmetic missing from test save: ' + cosmeticId);
       const copy = JSON.parse(JSON.stringify(record)); // Never alias a gear article from the disposable snapshot.
       if (copy.uid && owned.some(item => item?.uid === copy.uid)) copy.uid += '_festival';
@@ -363,7 +370,7 @@
     const event = String(session.eventKey || '');
     if (event && afterFestival.claims?.[event]) {
       (beforeFestival.claims ||= {})[event] = {
-        ...(beforeFestival.claims?.[event] || {}), ...afterFestival.claims[event],
+        ...(beforeFestival.claims?.[event] || {}), ...Object.fromEntries(Object.entries(afterFestival.claims[event]).filter(([key])=>!key.startsWith('maskTrade:'))), // Sandbox exchanges using original-world or crafted stock must not alter real NPC masks.
       };
       if (event.endsWith(':gorkunash') && afterFestival.potluckContests?.[event]) {
         (beforeFestival.potluckContests ||= {})[event] = afterFestival.potluckContests[event];
@@ -388,6 +395,9 @@
       if (!Number.isFinite(oldDay) || !Number.isFinite(elapsedDay)) throw new Error('Could not translate festival blessing to the restored calendar.');
       const remaining = Math.max(0, Number(afterFestival.blessing.expiresDay) - age(elapsedDay));
       beforeFestival.blessing = { ...afterFestival.blessing, expiresDay: age(oldDay) + remaining };
+      beforeFestival.activeOfferingEvent = event; // Preserve actual replacement order rather than comparing preview festival years.
+      const claim = beforeFestival.claims?.[event]?.offering; // The independently recoverable receipt must use the restored timeline too.
+      if (claim && typeof claim === 'object') beforeFestival.claims[event].offering = { ...claim, expiresDay:beforeFestival.blessing.expiresDay };
     }
   }
 
@@ -414,7 +424,7 @@
     const preview = JSON.parse(JSON.stringify(baseline)); // Used only for the temporary festival-world boot.
     const previewWorld = preview.snapshot.meta.worlds.find(w => String(w.id) === ids.worldId);
     previewWorld.calendar.day = day;
-    previewWorld.calendar.time01 = (15 - cal.getHour(0)) / (cal.getHour(1) - cal.getHour(0)); // Begins at 15:00 using the calendar's own represented hours.
+    previewWorld.calendar.time01 = (15 - cal.getRepresentedHour(0)) / (cal.getRepresentedHour(1) - cal.getRepresentedHour(0)); // Begins at 15:00 of the calendar's continuous represented day (the wrapped getHour(1) equals getHour(0), which made this Infinity -> saved as null -> 06:00).
     previewWorld.lastDay = day; // Avoid treating every skipped day as a pending overnight rollover.
     previewWorld.lastSeason = cal.seasonForDay(day)?.name || previewWorld.lastSeason;
     const previewFestival = previewWorld.members?.[ids.characterId]?.festivals; // Only the disposable preview loses earlier claims so every festival activity can be retested.
@@ -865,7 +875,8 @@
     festivalStatus,
     recordFestivalFavor: (npcId, amount) => recordFestivalReward('favor', { npcId, amount }),
     recordFestivalItem: (key, count, stars) => recordFestivalReward('item', { key, count, stars }),
-    recordFestivalMask: id => recordFestivalReward('mask', { id }),
+    recordFestivalMask: (id, uid) => recordFestivalReward('mask', { id, uid }),
+    recordFestivalMaskTrade: (uid, id) => recordFestivalReward('maskTrade', { uid, id }),
     resumeFestivalAutoPlay,
     _slotSummary: slotSummary,
   };

@@ -45,6 +45,9 @@ state.coverTop=Infinity;
 result=resolver.resolve(origin,desired,opts);
 assert.equal(result.blocked,true,'tall cover blocks even the high arc');
 assert(result.target.x < 2.9 && result.target.x > .5,'the ring snaps to the near side of tall cover');
+const centeredBomb=resolver.resolve(origin,{...desired,y:.45},{...opts,landingAt:()=>.45,radius:.22});
+assert(centeredBomb.blocked && centeredBomb.target.x<2.9,'centered bomb uses the same cover clipping');
+assert.equal(centeredBomb.target.y,.45,'a shortened bomb throw preserves the center height above the reticle');
 state.coverTop=null;
 state.door=true;
 result=resolver.resolve(origin,desired,opts);
@@ -121,8 +124,7 @@ assert(indexSource.indexOf('throw-cover-trajectory.js')<indexSource.indexOf('sha
 for (const [name,content] of [['flask',flaskSource],['burden',burdenSource]]) {
   assert.match(content,/ThrowCoverTrajectory\?\.resolve/,'both throw systems use the shared height-aware resolver: '+name);
   assert.match(content,/ThrowCoverTrajectory\?\.sweep/,'both throw systems test in-flight cover: '+name);
-  assert.match(content,/ThrowCoverTrajectory\?\.attachOutline/,'both target rings receive black contours: '+name);
-  assert.match(content,/ThrowCoverTrajectory\?\.projectOutline/,'both black contours follow live terrain: '+name);
+  assert.match(content,/ThrowCoverTrajectory\?\.makeSpherePreview/,'both throws use the common spherical preview: '+name);
 }
 
 // Exercise AlchemyFlasks' *real* aim/release entry points with the shared
@@ -170,6 +172,7 @@ window.AlchemyFlasks.init({
   getPlayer:()=>flaskPlayer,getAimAngle:()=>0,
   getCurrentArea:()=> 'test',getActiveScene:()=>flaskScene,
   getSelectedItemKey:()=> 'testThrow',
+  getPlayerInteractionRay:()=>({origin:{x:0,y:1,z:.5},direction:{x:1,y:0,z:0}}),
   getGroundYAtWorld:()=>0,worldSurfaceY:()=>0,
   getHeldWorldPosition:()=>({x:.5,y:1.15,z:.5}),
   canOccupyAt:opts.deps.canOccupyAt,
@@ -179,9 +182,9 @@ state.coverTop=Infinity;
 assert(window.AlchemyFlasks.beginAim(),'the actual flask action enters aim while cover is present');
 assert(window.AlchemyFlasks.setTarget(8.5*64,.5*64),'the actual flask action accepts distant input');
 const actualAim = window.AlchemyFlasks.diagnostics(); // Preview source used by the live ring.
-const actualRing = flaskScene.children.find(item=>item.userData?.throwCoverOutline);
+const actualRing = flaskScene.children.find(item=>item.name==='throw_reticle_spherical_preview');
 assert(actualAim.coverBlocked,'the real flask aim reports cover rather than ignoring the resolver');
-assert(actualRing,'the actual flask ring carries its black outline');
+assert(actualRing,'the actual flask preview is spherical');
 assert(Math.abs(actualRing.position.x-actualAim.target.x/64)<1e-6,
   'the visible ground reticle is placed at the clipped aim point');
 assert(actualRing.position.x<2.9,'real aiming stops before high cover');
@@ -196,5 +199,14 @@ const expectedX=.5+(actualRing.position.x-.5)*ratio;
 assert(Math.abs(launched.position.x-expectedX)<0.03,
   'the launched flask follows the reticle-clipped endpoint, not the original distant aim');
 state.coverTop=null;
-
-console.log('Shared thrown-cover clipping, flight sweep, and black-ring-outline regression passed.');
+window.HobunjiRangedCameraFocus={firstSurfacePoint:()=>({x:4,y:5,z:.5})};
+assert(window.AlchemyFlasks.beginAim(),'second aim uses a wall point');
+const wallAim=window.AlchemyFlasks.diagnostics();
+assert.equal(wallAim.target.height,5,'live flask aim retains exact vertical coordinate');
+assert.equal(actualRing.position.y,5,'sphere is centered at wall height');
+window.AlchemyFlasks.setTarget(128,128);
+assert.equal(window.AlchemyFlasks.diagnostics().target.height,5,'manual input cannot overwrite an active ray hit');
+assert(window.AlchemyFlasks.confirmThrow());
+assert.equal(window.AlchemyFlasks.diagnostics().target.height,5,'release freezes the same height');
+window.AlchemyFlasks.cancelAim();
+console.log('Shared thrown-cover clipping, flight sweep, and spherical preview regression passed.');

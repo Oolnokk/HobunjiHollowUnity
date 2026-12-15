@@ -13,6 +13,7 @@ class Vector3 {
   constructor(x = 0, y = 0, z = 0) { this.set(x, y, z); }
   set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
   copy(v) { return this.set(v.x, v.y, v.z); }
+  lerpVectors(a,b,t) { return this.set(a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,a.z+(b.z-a.z)*t); }
   clone() { return new Vector3(this.x, this.y, this.z); }
   add(v) { this.x += v.x; this.y += v.y; this.z += v.z; return this; }
   addScaledVector(v, k) { this.x += v.x * k; this.y += v.y * k; this.z += v.z * k; return this; }
@@ -129,11 +130,68 @@ target.strikeHandler = () => { throw new Error('boom'); };
 const warn = console.warn; console.warn = () => {};
 assert.doesNotThrow(() => Sh.sweepMelee({ actor: player, rangePx: 3 * 64, halfConeRad: 0.6, yaw: 0, pitch: 0 })); console.warn = warn;
 
+// An exact lunge stop on a suspended burden must resolve the strike even if the
+// older broad-phase approximation misses; the normal strike must not swing it twice.
+const lungeTarget = burden('lunge-only', { x: 5.5, y: .35, z: 20.5 });
+lungeTarget.strikeHandler = (b, info) => { calls.push([b.id, info.attacker === player, info.source]); return true; };
+const originalCollider = collider;
+collider = { origin: new Vector3(-100, .35, -100), yaw: 0, horizontalRangeWorld: .5,
+  verticalRiseWorld: 0, halfConeRad: .3, halfHeightWorld: .1, direction: new Vector3(1, 0, 0) };
+player.lungeOriginMs = performance.now();
+const beforeDirect = calls.length;
+Sh.sweepMelee({ actor: player, rangePx: 3 * 64, halfConeRad: .6, yaw: 0, pitch: 0,
+  lungeContact: true, targetBurden: lungeTarget });
+assert.equal(calls.length, beforeDirect + 1, 'confirmed hanging burden contact executes its strike handler');
+assert.equal(lungeTarget.exploded, false, 'rope-strike handler keeps the burden intact');
+collider = originalCollider;
+Sh.sweepMelee({ actor: player, rangePx: 3 * 64, halfConeRad: .6, yaw: 0, pitch: 0 });
+assert.equal(calls.length, beforeDirect + 1, 'the scheduled melee pass does not repeat that lunge contact');
+
+
+// Multi-target contact uses the same exact Targetables Box3 probes as hostile melee.
+const secondLungeBurden=burden('lunge-second',{x:5.6,y:.35,z:20.5}); // A second simultaneous suspended target.
+secondLungeBurden.strikeHandler=(b,info)=>{calls.push([b.id,info.attacker===player,info.source]);return true;};
+game.Combat.meleeHit=(_actor,candidate,options)=>candidate?.owner===secondLungeBurden && options.debug===false;
+const multiBefore=calls.length;
+player.lungeOriginMs=performance.now();
+Sh.sweepMelee({actor:player,rangePx:3*64,halfConeRad:.6,yaw:0,pitch:0,
+  lungeContact:true,targetBurden:lungeTarget});
+assert.equal(calls.length,multiBefore+2,'one contact strikes both suspended burdens');
+assert.equal(lungeTarget.exploded,false);
+assert.equal(secondLungeBurden.exploded,false);
+Sh.sweepMelee({actor:player,rangePx:3*64,halfConeRad:.6,yaw:0,pitch:0});
+assert.equal(calls.length,multiBefore+2,'scheduled swing does not strike either suspended burden a second time');
+delete game.Combat.meleeHit;
+// Fixed hanging non-fruit burdens may also be hit: the Soursap fall-only rule remains.
+const ceiling=burden('ceiling', {x:5.5,y:.35,z:20.5},{hanging:true});
+const fruit=burden('canopy-fruit',{x:5.5,y:.35,z:20.5},{hanging:true,kind:'soursap'});
+let ceilingHits=0,fruitHits=0;
+ceiling.strikeHandler=()=>{ceilingHits++;return true;};
+fruit.strikeHandler=()=>{fruitHits++;return true;};
+player.lungeOriginMs=performance.now();
+Sh.sweepMelee({actor:player,rangePx:3*64,halfConeRad:.6,yaw:0,pitch:0,
+  lungeContact:true,targetBurden:ceiling});
+assert.equal(ceilingHits,1,'ceiling-hung burden is strikeable');
+assert.equal(fruitHits,0,'hanging Soursap is still protected until it falls');
+
 // ---- interact hangs a carried burden on a rope when one is in reach, otherwise drops it
 let hangCalls = 0, hangResult = true;
 game.HangingRopes = { tryHang: held => { hangCalls++; return hangResult && !!held; }, tick() { game.__ropeTicks = (game.__ropeTicks || 0) + 1; } };
 const carried = burden('carry1', { x: 3.5, y: .5, z: 4.5 });
+const pickupOrder = []; // Record the equipment handoff before the burden claims the hands.
+game.MusicMinigame = {
+  state: { active: true },
+  close() {
+    assert.equal(Sh.heldBurdenInfo(), null);
+    pickupOrder.push('close music');
+    this.state = null;
+  },
+};
+game.ActionArcUI = { stowForCarry: () => pickupOrder.push('holster gear') };
 assert.equal(Sh.pickUp(carried), true, 'can pick it up'); assert.equal(Sh.heldBurdenInfo()?.id, 'carry1');
+assert.deepEqual(pickupOrder, ['close music', 'holster gear'], 'pickup releases the live instrument before taking over the hands');
+delete game.MusicMinigame;
+delete game.ActionArcUI;
 assert.equal(Sh.interact(), true); assert.equal(hangCalls, 1, 'the carry-release action asks the rope first');
 assert.equal(Sh.heldBurdenInfo()?.id, 'carry1', 'and when the rope took it (the stub does not release it), drop() did not run');
 hangResult = false;
@@ -188,4 +246,62 @@ deps.getActiveScene = () => null;
 game.HronalWitchBombs.tick(0);
 assert.equal(Boolean(bridge.userData.puzzleActive),true);
 assert.equal(bomb.exploded,true);
-console.log('burden-ballistic: ok');
+// A dropped witch-bomb uses the same real physics when struck by a weapon.
+game.GridTileAccessors.getActiveScene=()=>scene;deps.getActiveScene=()=>scene;
+const looseBomb=burden('loose-weapon-bomb',{x:5.5,y:.45,z:2.5},{kind:game.HronalWitchBombs.KIND,fallGroundY:()=>.45});
+looseBomb.fuseSeconds=10;looseBomb.spawnedAtMs=performance.now();
+const originalFuse=looseBomb.spawnedAtMs;
+collider={origin:new Vector3(3.5,.45,2.5),yaw:0,horizontalRangeWorld:3,verticalRiseWorld:0,halfConeRad:.6,halfHeightWorld:.6,direction:new Vector3(1,0,0)};
+Sh.sweepMelee({actor:player,rangePx:3*64,knockbackPxS:640,halfConeRad:.6,yaw:0,pitch:0});
+assert(looseBomb.flying,'weapon launches loose bomb');
+tick(1,1/60);
+assert(looseBomb.group.position.x>10.5,'strong weapon impulse moves bomb more than five tiles');
+assert.equal(looseBomb.group.position.z,2.5);
+assert.equal(looseBomb.flying,false);
+assert.equal(looseBomb.spawnedAtMs,originalFuse);
+assert.equal(looseBomb.exploded,false);
+assert.equal(Sh.triggerBurdenBlastAt(area,looseBomb.group.position.x,2.5,.25),0,'neighbor blasts cannot detonate loose bomb');
+assert.equal(Sh.hitProjectile({vase:looseBomb},true,player,{knockbackPxS:128,direction:{x:0,z:1}}),true);
+tick(1,1/60);
+assert(looseBomb.group.position.z>3.5,'projectile uses its flight bearing and knockback');
+assert.equal(looseBomb.spawnedAtMs,originalFuse);
+// A wall contact ends horizontal motion, not gravity or the original fuse.
+const wallStart=looseBomb.group.position.x;
+game.NearbyVolumeCollision={segmentHit:(from,end)=>end.x>wallStart+.4?{t:.5}:null};
+assert(game.HronalWitchBombs.knockFromWeapon(looseBomb,640,{x:1,z:0}));
+tick(1,1/60);
+assert(looseBomb.group.position.x<wallStart+.7,'weapon-launched bomb stops at cover');
+assert.equal(looseBomb.group.position.y,.45,'cover contact settles to the floor rather than hovering');
+assert.equal(looseBomb.flying,false);
+assert.equal(looseBomb.spawnedAtMs,originalFuse);
+delete game.NearbyVolumeCollision;
+Sh.discardBurden(looseBomb);
+// The actual flyer factory and shared falling-burden integrator must agree on first contact.
+async function checkFlyingBoulder(){
+  game.GridTileAccessors.getActiveScene=()=>scene;deps.getActiveScene=()=>scene;
+  const cues=[],hits=[];
+  game.AudioSystem.playObjectSfxKeyAt=(...args)=>cues.push(args);
+  deps.damageCreature=(...args)=>hits.push(args);
+  const enemy={x:15*64,y:15*64,health:100,areaId:area},bomber={id:'large-flyer'};
+  deps.hostileObjects.add(enemy);
+  vm.runInContext(read('js/flying-animal-flight.js'),game);
+  vm.runInContext(read('js/pingdort-flocks.js'),game);
+  game.PingdortFlocks.init({TILE:64,player,zoneScenes:new Map([[area,{scene}]]),getCurrentArea:()=>area});
+  const rock=await Sh.createHangingBurden({kind:game.PingdortFlocks.BOULDER_KIND,id:'flight-rock',mapId:area,scene,x:15,y:4,z:15,fallGroundY:()=>1.36});
+  assert(rock);
+  rock.pingdortBomber=bomber;
+  assert.equal(rock.impactHandler(rock,'premature'),false,'attached rock cannot break before being dropped');
+  assert(Sh.releaseBurdenDownward(rock,'pingdort-bomber'));
+  tick(.1);
+  assert(!rock.exploded&&cues.length===0,'no timed or premature detonation');
+  for(let i=0;i<100&&!rock.exploded;i++)tick(.05);
+  assert(rock.exploded,'the real fall integration immediately removes the rock on first ground contact');
+  assert.equal(rock.group.parent,null);
+  assert.equal(rock.group.position.y,1.36);
+  assert.equal(cues.length,1);assert.equal(cues[0][0],'breakRock');
+  assert.equal(hits.length,1);assert.equal(hits[0][5].attacker,bomber);
+  tick(1);
+  assert.equal(cues.length,1);assert.equal(hits.length,1);
+  console.log('burden-ballistic: ok');
+}
+checkFlyingBoulder().catch(error=>{console.error(error);process.exitCode=1;});

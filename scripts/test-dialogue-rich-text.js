@@ -42,4 +42,11 @@ assert.equal(output.children.map(child => child.textContent).join(''), 'Use Def'
 vm.runInContext('stopNpcDialogueTypewriter(true)', context);
 assert.equal(output.children.map(child => child.textContent).join(''), 'Use Defensive Hold now.');
 assert.equal(output.children[1].style.color, '#8bd5ff', 'skip-to-end preserves the same colored phrase');
+const paginateStart = source.indexOf('  function _paginateNpcDialogueText(');
+const paginateEnd = source.indexOf('  function _npcDialogueLines(', paginateStart);
+const pager = vm.createContext({ window, npcDialogueTextConfig: () => ({ maxCharsPerPage: 12 }) });
+vm.runInContext(source.slice(paginateStart, paginateEnd), pager);
+const pages = vm.runInContext('_paginateNpcDialogueText("One two\\n\\n[color=#8bd5ff]Three four five six[/color] seven")', pager);
+assert.deepEqual(Array.from(pages, page => rich.plain(rich.parse(page))), ['One two', 'Three four', 'five six', 'seven']);
+for (const page of pages.slice(1, 3)) assert.equal(rich.parse(page)[0].color, '#8bd5ff', 'color survives a page boundary');
 console.log('Dialogue colored spans: safe markup, nested colors, editor HTML, cadence reveal, and skip-to-end passed.');

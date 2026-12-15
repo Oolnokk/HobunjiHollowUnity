@@ -5,13 +5,38 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {chromium}=require('playwright');
 const URL=process.env.HOBUNJI_TEST_URL||'http://127.0.0.1:8000/index.html?skipIntro=1';
+// Each lab regenerates a whole ruin and plays its room transition, which advances by
+// frames (game dt is capped at 0.04 s). Software-rendered CI runs near 1 FPS, so a
+// 20 s budget failed intermittently on a slow runner while the same step took 1-3 s
+// unloaded and up to ~19 s when two browsers shared the CPU locally.
+// The first ruin entry above already allows 120 s for the same kind of work.
+const LAB_REGEN_TIMEOUT_MS=60000;
 
 async function main(){
   const browser=await chromium.launch({headless:true});
   const page=await browser.newPage({viewport:{width:800,height:600}});
   const errors=[]; // Printed on a headless failure so mobile testers do not need a devtools console.
+  const missingResources=[]; // Keeps the actual 404 URLs for startup troubleshooting instead of generic console text.
+  async function waitForPuzzleFlag(flag,label) {
+    // Software WebGL may starve animation-frame polling; use a timer but keep
+    // the actual runtime link/ready condition mandatory.
+    try {
+      await page.waitForFunction(key=>window.DevRandomRuinSimplePuzzles?.snapshot?.().singleRoomChallenge?.[key]===true,
+        flag,{timeout:LAB_REGEN_TIMEOUT_MS,polling:250});
+    } catch(error) {
+      const state=await page.evaluate(()=>({
+        area:window.GridTileAccessors?.getCurrentArea?.(),
+        generation:window.DevRandomRuin?.getGenerationProgress?.(),
+        trial:window.DevRandomRuinSimplePuzzles?.snapshot?.().singleRoomChallenge||null,
+        projectileTargets:window.DevRandomRuinSimplePuzzles?.listProjectileTargets?.()?.length??null,
+        activeRuinState:window.DevRandomRuinSimplePuzzles?.hasActiveRuinState?.()??null,
+      })).catch(reason=>({inspectionFailed:String(reason)}));
+      throw new Error('Single-room '+label+' not ready: '+JSON.stringify(state),{cause:error});
+    }
+  }
   page.on('pageerror',e=>errors.push(String(e)));
   page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
+  page.on('response',r=>{if(r.status()===404&&missingResources.length<12)missingResources.push(r.url());});
   try{
     const deps={
       'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js':'three/build/three.min.js',
@@ -42,8 +67,26 @@ async function main(){
     await page.waitForFunction(()=>window.__hobunjiGameStarted===true&&!!window.DevRandomRuinSimplePuzzles
       &&!!window.DevRuinSingleRoomTrial&&!!window.RuinLayerChallenges,null,{timeout:120000});
     await page.waitForFunction(()=>window.GridTileAccessors?.getCurrentArea?.()==='interior',null,{timeout:120000});
-    await page.evaluate(()=>window.HobunjiTitleScreen?.start?.());
-    await page.waitForFunction(()=>!window.HobunjiTitleScreen?.isActive?.(),null,{timeout:20000});
+    const titleStart=await page.evaluate(()=>{ // Record whether title dismissal was accepted by the actual game runtime.
+      const title=window.HobunjiTitleScreen;
+      if(!title?.installed)throw new Error('Title screen runtime never installed');
+      return {accepted:title.start(),before:title.getDebug?.()};
+    });
+    if(!titleStart.accepted&&titleStart.before?.active&&!titleStart.before?.starting)
+      throw new Error('Title screen rejected startup: '+JSON.stringify(titleStart));
+    try{
+      // Poll by elapsed time rather than animation frame: software WebGL can starve requestAnimationFrame in CI.
+      // The game only needs 320ms to dismiss the title, but a saturated renderer may delay page timers.
+      await page.waitForFunction(()=>window.HobunjiTitleScreen?.isActive?.()===false,null,{timeout:60000,polling:250});
+    }catch(error){
+      const state=await page.evaluate(()=>({
+        title:window.HobunjiTitleScreen?.getDebug?.(),
+        gameStarted:window.__hobunjiGameStarted,
+        area:window.GridTileAccessors?.getCurrentArea?.(),
+        loading:window.HobunjiLiveLoadingStatus?.snapshot?.(),
+      })).catch(e=>({diagnosticError:String(e)}));
+      throw new Error('Puzzle lab title dismissal stalled: '+JSON.stringify({titleStart,state}),{cause:error});
+    }
     const ui=await page.evaluate(()=>({
       button:!!document.getElementById('devRandomRuinSingleRoomBtn'),
       options:[...document.querySelector('#devRandomRuinSinglePuzzleType')?.options||[]].map(o=>o.value),
@@ -56,7 +99,7 @@ async function main(){
       singleRoomTrial:true,puzzleType:'glyphObelisk',
     }),0x51a7cafe);
     assert.equal(forced,true,'V50 glyph lab must enter successfully');
-    await page.waitForFunction(()=>window.DevRandomRuinSimplePuzzles?.snapshot?.().singleRoomChallenge?.linked===true,null,{timeout:20000});
+    await waitForPuzzleFlag('linked','glyph projectile registry');
     let info=await page.evaluate(()=>({
       state:window.DevRandomRuin.getState(),runtime:window.DevRandomRuin.getRuntimeContext(),
       puzzle:window.DevRandomRuinSimplePuzzles.snapshot().singleRoomChallenge,
@@ -77,7 +120,7 @@ async function main(){
       return {ok,expected};
     });
     assert.equal(weighted.ok,true,'weighted lab must enter');
-    await page.waitForFunction(()=>window.DevRandomRuinSimplePuzzles?.snapshot?.().singleRoomChallenge?.ready===true,null,{timeout:20000});
+    await waitForPuzzleFlag('ready','weighted challenge');
     info=await page.evaluate(()=>({
       state:window.DevRandomRuin.getState(),runtime:window.DevRandomRuin.getRuntimeContext(),
       puzzle:window.DevRandomRuinSimplePuzzles.snapshot().singleRoomChallenge,
@@ -99,7 +142,7 @@ async function main(){
       singleRoomTrial:true,puzzleType:'ropeChain',
     }),0x2468ace0);
     assert.equal(rope,true,'rope-chain lab must enter');
-    await page.waitForFunction(()=>window.DevRandomRuinSimplePuzzles?.snapshot?.().singleRoomChallenge?.ropeLinked===true,null,{timeout:20000});
+    await waitForPuzzleFlag('ropeLinked','rope controller');
     const ropeInfo=await page.evaluate(()=>{
       const runtime=window.DevRandomRuin.getRuntimeContext();
       const simple=window.DevRandomRuinSimplePuzzles.snapshot();
@@ -131,7 +174,7 @@ async function main(){
       singleRoomTrial:true,puzzleType:'nativeStackedObelisk',
     }),0x4ed17f2a);
     assert.equal(native,true,'native V50 obelisk lab must enter');
-    await page.waitForFunction(()=>window.DevRandomRuinSimplePuzzles?.snapshot?.().singleRoomChallenge?.ready===true,null,{timeout:20000});
+    await waitForPuzzleFlag('ready','native V50 mechanism');
     const nativeInfo=await page.evaluate(()=>({
       state:window.DevRandomRuin.getState(),
       puzzle:window.DevRandomRuinSimplePuzzles.snapshot().singleRoomChallenge,
@@ -149,6 +192,7 @@ async function main(){
   }catch(error){
     console.error('Standalone puzzle lab smoke failure:',error);
     console.error('Recent browser errors:',errors.slice(-25).join('\n'));
+    if(missingResources.length)console.error('Missing resource URLs:',missingResources.join('\n'));
     throw error;
   }finally{await browser.close();}
 }

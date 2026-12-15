@@ -32,7 +32,7 @@ assert.match(farmEditorSource,
   /layout\.furniture\.push\(\{ key: obj\.furnitureKey, col: obj\.col, row: obj\.row, rotYDeg: obj\.rotYDeg \|\| 0/,
   'processor rotation is serialized into farm saves');
 assert.match(farmEditorSource,
-  /\(layout\.furniture \|\| \[\]\)\.forEach\(\(\{ key, col, row, job, rotYDeg \}\)[\s\S]{0,700}makeProcessingFurniture\(col, row, key, job, rotYDeg \|\| 0\)/,
+  /savedProcessing\.forEach\(\(saved, index\) => \{[\s\S]{0,380}const \{ key, col, row, job, rotYDeg \} = saved \|\| \{\};[\s\S]{0,480}makeProcessingFurniture\(col, row, key, job, rotYDeg \|\| 0\)/,
   'processor rotation is restored from farm saves');
 
 const stools = inn.furniture.filter(item => item.itemKey === 'stoolFurniture'); // All eight downstairs inn seats surround the two tables.
@@ -53,12 +53,12 @@ const authoredSeatBindings = [
   [kunjiF1, 'station_kinami_dayoff', 'benchFurniture', 1],
   [kunjiF2, 'station_jayis', 'chairSimpleFurniture', 0],
   [kunjiF2, 'station_njyek', 'chairSimpleFurniture', 0],
-  [temple, 'station_temple_pew_6', 'benchFurniture', 1],
-  [temple, 'station_temple_pew_7', 'benchFurniture', 0],
-  [temple, 'station_temple_pew_8', 'benchFurniture', 1],
-  [temple, 'station_temple_pew_9', 'benchFurniture', 0],
-  [temple, 'station_temple_pew_10', 'benchFurniture', 1],
-  [temple, 'station_temple_pew_11', 'benchFurniture', 0],
+  [temple, 'station_temple_pew_6', 'benchLongFurniture', 1],
+  [temple, 'station_temple_pew_7', 'benchLongFurniture', 0],
+  [temple, 'station_temple_pew_8', 'benchLongFurniture', 1],
+  [temple, 'station_temple_pew_9', 'benchLongFurniture', 0],
+  [temple, 'station_temple_pew_10', 'benchLongFurniture', 1],
+  [temple, 'station_temple_pew_11', 'benchLongFurniture', 0],
 ];
 for (const [map, id, furnitureKey, seatIndex] of authoredSeatBindings) {
   const station = stationById(map, id);
@@ -66,6 +66,11 @@ for (const [map, id, furnitureKey, seatIndex] of authoredSeatBindings) {
   assert.equal(station.pose, 'sit', `${id} remains a sit station`);
   assert.equal(station.furnitureKey, furnitureKey, `${id} identifies its actual seat furniture`);
   assert.equal(station.seatIndex, seatIndex, `${id} identifies the intended seat anchor`);
+  if (station.furnitureId) {
+    const piece=map.furniture.find(f=>f.id===station.furnitureId);
+    assert.equal(piece?.itemKey,furnitureKey,`${id} binds to real furniture, even when its original schedule tile differs`);
+    assert.equal(station.sourceFurnitureId,station.furnitureId,'layout moves the named chair and its station together');
+  }
 }
 for (const id of ['station_temple_counsel_teacup', 'station_temple_counsel_ring_1', 'station_temple_counsel_ring_2', 'station_temple_counsel_ring_3', 'station_temple_counsel_ring_4', 'station_temple_counsel_ring_5', 'station_temple_counsel_ring_6']) {
   const station = stationById(temple, id);
@@ -77,9 +82,27 @@ for (const id of ['station_temple_counsel_teacup', 'station_temple_counsel_ring_
 assert.match(gameSource,
   /pose: 'sit', furnitureKey, seatIndex: 0/,
   'chair-propagated stations retain the source furniture needed to resolve an authored seat');
-assert.match(gameSource,
-  /npcSeatTransformForTarget[\s\S]{0,900}resolveSeatWorldTransform/,
-  'NPCs reuse the player seat-anchor resolver');
+// Execute the live seat-owner function so the ground-seat path cannot mask a lost chair fallback.
+const vm = require('node:vm');
+const seatStart = gameSource.indexOf('      const npcFloorSeatTransforms =');
+const seatEnd = gameSource.indexOf('      function npcSeatNavigationTarget', seatStart);
+assert.ok(seatStart >= 0 && seatEnd > seatStart, 'the NPC seat owner can be isolated');
+const chair = { x: 4.5, z: 7.5, y: 0.5 };
+const seatCalls = [];
+const seatContext = {
+  window: { FurnitureTableSystem: { seatTransform: () => null } },
+  DECORATIVE_FURNITURE_DEFS: { testChair: { sit: true, fw: 2, fd: 1 } },
+  resolveSeatWorldTransform(...args) { seatCalls.push(args); return chair; },
+};
+const resolveNpcSeat = vm.runInNewContext(gameSource.slice(seatStart, seatEnd) + '\nnpcSeatTransformForTarget;', seatContext);
+const target = { pose: 'sit', furnitureKey: 'testChair', area: 'i_inn', c: 4, r: 7, rotY: 90, seatIndex: 1 };
+assert.equal(resolveNpcSeat(target), chair, 'unloaded chairs still use the shared player seat-anchor resolver');
+assert.deepEqual(seatCalls, [['testChair', 4, 7, 2, 1, 90, 1]], 'the shared resolver receives the authored NPC seat');
+seatContext.window.FurnitureTableSystem.requiresLiveSeat = () => true;
+assert.equal(resolveNpcSeat(target), null, 'a loaded map does not use stale coordinates for missing chairs');
+seatContext.window.FurnitureTableSystem.seatTransform = () => chair;
+assert.equal(resolveNpcSeat(target), chair, 'live chair transforms take priority over the fallback');
+assert.equal(seatCalls.length, 1);
 assert.match(gameSource,
   /this\.legs\.update\(dt, this\._moveSpeedTiles, !isVisibleArea, seatedPose, \{ allowSpeedRun: this\._npcRunning \}\)/,
   'NPC legs receive the same seated-pose data as player legs');
@@ -92,8 +115,8 @@ assert.match(gameSource,
 assert.match(gameSource,
   /root\.rotation\.y = this\.rot;[\s\S]{0,240}this\.legs\?\.group[\s\S]{0,120}rawRot - root\.rotation\.y/,
   'NPC portrait planes use deadzone facing while procedural feet retain exact logical facing');
-assert.match(legSource, /standingPosteriorY: posteriorY/,
-  'the procedural-leg handle exposes the standing posterior height for NPC chair sinking');
+assert.match(legSource, /get standingPosteriorY\(\) \{ return posteriorY; \}/,
+  'NPC chair sinking reads the LIVE standing posterior height after independent leg-length edits');
 assert.match(legSource,
   /const standingPosteriorY = chain\.hip\.position\.y;[\s\S]{0,700}const fullLegLength = Math\.max\(0\.001, standingPosteriorY - contactY\);/,
   'seated bone lengths stay tied to the character posterior-to-foot anatomy instead of chair height');

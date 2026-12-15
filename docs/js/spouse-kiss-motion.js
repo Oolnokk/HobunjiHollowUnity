@@ -408,33 +408,59 @@
     };
     const firstLimit = firstHeight * .32; // Anatomical reach budget; actor root, feet, and posterior remain unmoved.
     const secondLimit = secondHeight * .32; // Larger partner can contribute a proportionally larger head reach.
-    let firstTravel = Math.min(requestedTravel * .5, firstLimit);
-    const secondTravel = Math.min(requestedTravel - firstTravel, secondLimit);
-    firstTravel += Math.min(Math.max(0, requestedTravel - firstTravel - secondTravel),
-      Math.max(0, firstLimit - firstTravel)); // Spend available neck travel before declaring the small gap unreachable.
-    const directionSign = signedTravel >= 0 ? 1 : -1; // For overlapping faces, retract rather than aiming at zero distance.
+    const desiredGap = baselineGap - signedTravel * blend; // Preserve the original eased approach/recovery trajectory.
+    let firstTravel = 0, secondTravel = 0; // Actual world joint travel, bounded independently for each participant.
+    let distance = baselineGap;
     const moveJoint = (joint, travel, direction, worldPoint) => {
       if (!(travel > 0)) return;
       joint.getWorldPosition(worldPoint);
       joint.parent.updateWorldMatrix?.(true, false);
-      worldPoint.addScaledVector(data.delta, direction * directionSign * travel / Math.max(1e-8, data.delta.length()) * blend);
+      worldPoint.addScaledVector(data.delta, direction * travel / Math.max(1e-8, data.delta.length()));
       data.localPoint.copy(worldPoint);
-      joint.parent.worldToLocal(data.localPoint); // Convert the world lip gap through its true bowed/scaled neck parent.
-      joint.position.copy(data.localPoint); // The body, shoulders, posterior, feet, and exported actor root remain unmoved.
+      joint.parent.worldToLocal(data.localPoint);
+      joint.position.copy(data.localPoint);
       joint.updateWorldMatrix?.(true, true);
     };
-    moveJoint(firstJoint, firstTravel, 1, data.firstWorld);
-    moveJoint(secondJoint, secondTravel, -1, data.secondWorld);
-    first.updateWorldMatrix?.(true, true);
-    second.updateWorldMatrix?.(true, true);
-    if (!pose.headFrame(data.firstFrame, first) || !pose.headFrame(data.secondFrame, second)) {
-      return { contact: false, distance: null, reason: 'lip-reprojection-failed' };
+    // A rendered lip can carry less than 100% neck weight. Reproject and
+    // correct the residual using measured response, not a guessed rigid lip.
+    // At most two additional corrections; never move roots or exceed reach.
+    let response = 1;
+    for (let step = 0; step < 3; step++) {
+      const residual = distance - desiredGap;
+      if (Math.abs(residual) <= (step ? gapTolerance * .25 : 1e-8)) break;
+      const sign = residual >= 0 ? 1 : -1;
+      const demand = Math.abs(residual) / response;
+      const firstRemaining = Math.max(0, firstLimit * blend - firstTravel);
+      const secondRemaining = Math.max(0, secondLimit * blend - secondTravel);
+      let a = Math.min(demand * .5, firstRemaining);
+      const b = Math.min(demand - a, secondRemaining);
+      a += Math.min(Math.max(0, demand - a - b), firstRemaining - a);
+      if (a + b <= 1e-8) break;
+      moveJoint(firstJoint, a, sign, data.firstWorld);
+      moveJoint(secondJoint, b, -sign, data.secondWorld);
+      firstTravel += a; secondTravel += b;
+      first.updateWorldMatrix?.(true, true);
+      second.updateWorldMatrix?.(true, true);
+      if (!pose.headFrame(data.firstFrame, first) || !pose.headFrame(data.secondFrame, second)) {
+        return { contact: false, distance: null, reason: 'lip-reprojection-failed' };
+      }
+      const previousDistance = distance;
+      distance = data.firstFrame.position.distanceTo(data.secondFrame.position);
+      response = clamp((previousDistance - distance) * sign / (a + b), .15, 1);
+      data.delta.subVectors(data.secondFrame.position, data.firstFrame.position);
+      if (data.delta.lengthSq() <= 1e-12) {
+        // Keep a stable separation axis for the rare coincident-pixel case.
+        first.getWorldPosition(data.firstWorld);
+        second.getWorldPosition(data.secondWorld);
+        data.delta.subVectors(data.secondWorld, data.firstWorld);
+        if (data.delta.lengthSq() <= 1e-10) data.delta.set(0, 0, 1);
+      }
     }
-    const distance = data.firstFrame.position.distanceTo(data.secondFrame.position);
     return { contact: blend > .99 && Math.abs(distance - targetGap) <= gapTolerance,
       distance, baselineGap, blend, targetGap, gapTolerance,
-      reachLimited: firstTravel + secondTravel < requestedTravel - gapTolerance,
-      firstHeadMove: firstTravel * blend, secondHeadMove: secondTravel * blend };
+      reachLimited: Math.abs(distance - desiredGap) > gapTolerance &&
+        firstTravel + secondTravel >= (firstLimit + secondLimit) * blend - gapTolerance,
+      firstHeadMove: firstTravel, secondHeadMove: secondTravel };
   }
 
   function isWithinRig(node, root) {
@@ -472,6 +498,12 @@
     } else body.rotation.y = yaw; // Non-Three test rigs preserve the original Euler fallback.
     const torso = session.playerModel;
     if (torso !== body) {
+      // This paired pose owns the entire torso orientation. A late tool or
+      // camera writer may change yaw/roll after the simulation tick: restoring
+      // X alone can poison the quaternion and defeat scoped cleanup.
+      if (session.originalPlayerModelQuaternion && torso.quaternion?.copy) {
+        torso.quaternion.copy(session.originalPlayerModelQuaternion);
+      }
       torso.position.y = session.originalPlayerModelY - drop;
       torso.rotation.x = session.originalPlayerModelPitch + bow;
     }
@@ -526,52 +558,84 @@
     return root.getWorldPosition(new THREE.Vector3());
   }
 
+  function releaseKneeLimit(legs, previousLimit) {
+    if (legs?.getStanceDropLimitFraction?.() === KNEEL_LEG_FRACTION)
+      legs.setStanceDropLimitFraction?.(previousLimit);
+  }
+
   function clearMotion(reason) {
     const old = active;
     if (!old) return false;
     active = null;
+    let poseRelease = null; // Used in the last-result mobile diagnostic to reveal displaced transform owners.
+    let releasedFootTargets = false; // Pixel Probe records whether teardown removed an active kiss foot anchor.
     try {
       window.PlayerBodyTransformComposer?.clearChannel?.(SOURCE);
       window.PlayerBodyTransformComposer?.clearChannel?.(SOURCE + '-retreat');
-      old.releasePlayerRenderPose?.(); // Remove the festival-style late-render player pose owner before normal camera/weapon gaze resumes.
+      old.releasePlayerRenderPose?.(); // Remove late-render pose ownership before releasing its saved transforms.
       old.playerHands?.setPoseProvider?.(SOURCE, null);
-      if (old.player?.parent === old.playerParent && old.originalPlayerPosition) {
-        Object.assign(old.player.position, old.originalPlayerPosition); // Restore from festival-style temporary root hop/retreat.
-        if (old.originalPlayerQuaternion && old.player.quaternion?.copy) {
-          old.player.quaternion.copy(old.originalPlayerQuaternion); // Restore initial tool-independent root transform, including terrain pitch/roll.
-        } else old.player.rotation.y = old.originalPlayerYaw;
+      const scoped = !!old.poseSession; // Scoped ownership is the live game path; retain the original restoration for isolated previews.
+      poseRelease = old.poseSession?.release({ restoreUnaffectedProperties: true }) || null; // A newer root position can coexist with still-owned local joint poses.
+      const playerRestored = !scoped || (
+        old.poseSession.wasRestored(old.player, 'position')
+        && old.poseSession.wasRestored(old.player, 'quaternion'));
+      const npcRestored = !scoped || (
+        old.poseSession.wasRestored(old.walker?.root, 'position')
+        && old.poseSession.wasRestored(old.walker?.root, 'quaternion'));
+
+      if (!scoped) {
+        if (old.player?.parent === old.playerParent && old.originalPlayerPosition) {
+          Object.assign(old.player.position, old.originalPlayerPosition);
+          if (old.originalPlayerQuaternion && old.player.quaternion?.copy) {
+            old.player.quaternion.copy(old.originalPlayerQuaternion);
+            // Quaternion.copy re-derives Euler as (PI, PI - yaw, PI) past +/-90 degrees, and gameplay writes only rotation.y afterwards.
+            if (old.originalPlayerRotation && old.player.rotation?.copy) old.player.rotation.copy(old.originalPlayerRotation);
+          } else old.player.rotation.y = old.originalPlayerYaw;
+        }
+        if (old.playerModel && old.playerModel !== old.player) {
+          old.playerModel.position.y = old.originalPlayerModelY;
+          old.playerModel.rotation.x = old.originalPlayerModelPitch;
+        }
+        if (old.originalPlayerHands && old.playerHands?.group) {
+          old.playerHands.group.position.y = old.originalPlayerHands.y;
+          old.playerHands.group.rotation.x = old.originalPlayerHands.pitch;
+        }
       }
-      if (old.playerModel && old.playerModel !== old.player) {
-        old.playerModel.position.y = old.originalPlayerModelY;
-        old.playerModel.rotation.x = old.originalPlayerModelPitch;
+      if (playerRestored) {
+        old.playerHands?.useIdlePose?.(); // A displaced player's newer grip must not be replaced with the spouse's old idle pose.
+        old.playerLegs?.setStanceDrop?.(0, true);
       }
-      if (old.originalPlayerHands && old.playerHands?.group) {
-        old.playerHands.group.position.y = old.originalPlayerHands.y;
-        old.playerHands.group.rotation.x = old.originalPlayerHands.pitch;
+      if (npcRestored) {
+        if (old.npcSink && window.ActorBodySink?.apply) window.ActorBodySink.apply(old.npcSink, 0, 0, true);
+      } else {
+        window.ActorRigCompositor?.clear?.(old.npcRigRoot, old.npcSink?.ownerId); // Release only this action's sink, without changing a successor's knee target.
       }
-      old.playerHands?.useIdlePose?.(); // Restores held-tool/idle ownership instead of leaving wrists glued to the spouse's shoulders.
-      old.playerLegs?.setExternalFootTargets?.(null); // Release externally planted posterior feet on cancel, spouse switch, or completion.
-      old.npcLegs?.setExternalFootTargets?.(null);
-      old.playerLegs?.setStanceDrop?.(0, true);
-      if (old.npcSink && window.ActorBodySink?.apply) window.ActorBodySink.apply(old.npcSink, 0, 0, true);
-      old.playerLegs?.setStanceDropLimitFraction?.(old.originalPlayerKneeLimit);
-      old.npcLegs?.setStanceDropLimitFraction?.(old.originalNpcKneeLimit);
-      if (old.npcTiltPivot?.rotation && Number.isFinite(old.originalNpcTiltX)) old.npcTiltPivot.rotation.x = old.originalNpcTiltX;
-      if (old.walker?.root?.parent === old.npcParent) {
-        old.walker.root.position.y = old.originalNpcPosition.y; // Restore world-floor elevation after the small partner's hop.
-        old.walker.root.rotation.y = old.originalNpcYaw;
-        old.walker.root.position.x = old.originalNpcPosition.x; // Restores the approach displacement, including early dodge.
-        old.walker.root.position.z = old.originalNpcPosition.z;
+      // Knee limits are per leg handle, independent of root transform ownership.
+      releaseKneeLimit(old.playerLegs, old.originalPlayerKneeLimit);
+      releaseKneeLimit(old.npcLegs, old.originalNpcKneeLimit);
+      if (!scoped) {
+        if (old.npcTiltPivot?.rotation && Number.isFinite(old.originalNpcTiltX)) old.npcTiltPivot.rotation.x = old.originalNpcTiltX;
+        if (old.walker?.root?.parent === old.npcParent) {
+          old.walker.root.position.y = old.originalNpcPosition.y;
+          old.walker.root.rotation.y = old.originalNpcYaw;
+          old.walker.root.position.x = old.originalNpcPosition.x;
+          old.walker.root.position.z = old.originalNpcPosition.z;
+        }
+        if (old.npcNeck && old.originalNpcNeck) old.npcNeck.quaternion.copy(old.originalNpcNeck);
+        if (old.playerNeck && old.originalPlayerNeck) old.playerNeck.quaternion.copy(old.originalPlayerNeck);
+        if (old.playerNeck?.position && old.originalPlayerNeckPosition) old.playerNeck.position.copy(old.originalPlayerNeckPosition);
+        if (old.npcNeck?.position && old.originalNpcNeckPosition) old.npcNeck.position.copy(old.originalNpcNeckPosition);
       }
-      if (old.npcNeck && old.originalNpcNeck) old.npcNeck.quaternion.copy(old.originalNpcNeck);
-      if (old.playerNeck && old.originalPlayerNeck) old.playerNeck.quaternion.copy(old.originalPlayerNeck);
-      if (old.playerNeck?.position && old.originalPlayerNeckPosition) old.playerNeck.position.copy(old.originalPlayerNeckPosition); // Remove residual lips-to-lips reach on exit.
-      if (old.npcNeck?.position && old.originalNpcNeckPosition) old.npcNeck.position.copy(old.originalNpcNeckPosition);
+      const shortLegs = old.height.taller === 'first' ? old.npcLegs : old.playerLegs; // Only the hopping partner ever receives the kiss's foot targets.
+      const shortRootRestored = old.height.taller === 'first' ? npcRestored : playerRestored; // Grounded IK is safe only after restoring the actor's root.
+      releasedFootTargets = shortLegs?.releaseExternalFootTargets?.(old.footScratch.targets, shortRootRestored) === true;
+      if (releasedFootTargets && shortRootRestored) shortLegs.pants?.update?.();
     } finally {
       old.lock?.release?.();
       window.WorldActionInputClaims?.clearClaims?.(SOURCE);
     }
-    lastResult = { reason, npcId: old.walker?.rec?.id || null, touched: old.touched, height: old.height, elapsedS: old.elapsed };
+    lastResult = { reason, npcId: old.walker?.rec?.id || null, touched: old.touched, height: old.height, elapsedS: old.elapsed,
+      renderPoseCount: old.renderPoseCount, poseRelease, releasedFootTargets }; // Mobile evidence includes render checkpoints, skipped restores and detached feet.
     return true;
   }
 
@@ -658,7 +722,7 @@
       }
     }
 
-    const npcSink = { legs: npcLegs, lower: [{ obj: npcRigRoot, factor: () => npcRigRoot.scale?.y || 1 }] };
+    const npcSink = { ownerId: SOURCE + '-npc-sink', legs: npcLegs, lower: [{ obj: npcRigRoot, factor: () => npcRigRoot.scale?.y || 1 }] }; // Action-scoped sink cannot overwrite watchman/combat sink owners.
     const npcTiltPivot = walker._npcRunLeanPivot || (walker.avatarGroup?.parent?.name === 'npc_run_lean_visual'
       ? walker.avatarGroup.parent : walker.avatarGroup); // The existing portrait lean pivot keeps the legs out of the torso bow.
     if (height.taller === 'second' && height.tallerBowDeg > 1 && !npcTiltPivot?.rotation) {
@@ -672,15 +736,38 @@
           channels: ['movement', 'tools', 'actions', 'pose', 'facing', 'head'] },
       ],
     });
+    const poseSession = window.ActorRigCompositor?.createAbsoluteSession?.(SOURCE) || null; // One shared absolute-pose owner across both actors and their authored joints.
+    if (poseSession) {
+      const targets = [
+        [player, ['position', 'quaternion']], [playerModel, ['position', 'quaternion']],
+        [walker.root, ['position', 'quaternion']], [playerNeck, ['position', 'quaternion']],
+        [npcNeck, ['position', 'quaternion']], [npcTiltPivot, ['quaternion']],
+      ]; // Captures only transform nodes directly written by this animation, never the world movement or impact solver.
+      if (playerHands.group && !isWithinRig(playerHands.group, playerModel)) {
+        targets.push([playerHands.group, ['position', 'quaternion']]); // External player GLB hands follow their own authored pose.
+      }
+      if (!targets.every(([node, fields]) => node && poseSession.capture(node, fields))) {
+        poseSession.release();
+        lock?.release?.();
+        lastError = 'spouse-pose-already-owned'; // No authored pose writes occurred before a complete claim.
+        return false;
+      }
+    }
+    const renderReauthoredNodes = poseSession ? new Set([player, playerModel, playerNeck, npcNeck]) : null; // Only these claimed nodes receive kiss-owned writes in the last-render hook.
+    if (renderReauthoredNodes && playerHands.group && !isWithinRig(playerHands.group, playerModel)) {
+      renderReauthoredNodes.add(playerHands.group); // The separate GLB hand parent also follows the player torso at render time.
+    }
     const originalPlayerKneeLimit = playerLegs.setStanceDropLimitFraction?.(KNEEL_LEG_FRACTION) ?? .55;
     const originalNpcKneeLimit = npcLegs.setStanceDropLimitFraction?.(KNEEL_LEG_FRACTION) ?? .55;
     active = {
-      walker, player, playerModel, playerLegs, npcLegs, npcRigRoot, npcSink, composer,
+      walker, player, playerModel, playerLegs, npcLegs, npcRigRoot, npcSink, composer, poseSession, renderReauthoredNodes,
       playerParent: player.parent, // A rebuild or scene switch invalidates this exact paired character.
       originalPlayerPosition: { x: player.position.x, y: player.position.y, z: player.position.z }, // Festival-style root staging restores this on exit.
       originalPlayerYaw: player.rotation.y, // Turn the live player to face the partner during the action.
       originalPlayerQuaternion: player.quaternion?.clone?.() || null, // Restore exact rooted facing after authored yaw, not an Euler approximation.
+      originalPlayerRotation: player.rotation?.clone?.() || null, // The Euler gameplay writes (rotation.y only) must come back as it was, not re-derived from the quaternion.
       originalPlayerModelY: playerModel.position.y, originalPlayerModelPitch: playerModel.rotation.x, // Preserve the skinned torso's neutral transform.
+      originalPlayerModelQuaternion: playerModel.quaternion?.clone?.() || null, // Reassert all torso axes after late render/tool interference.
       originalPlayerHands: playerHands.group ? { y: playerHands.group.position.y, pitch: playerHands.group.rotation.x } : null, // GLB hands may live outside the portrait pivot.
       npcTiltPivot, originalNpcTiltX: npcTiltPivot?.rotation?.x,
       originalPlayerKneeLimit, originalNpcKneeLimit,
@@ -725,6 +812,12 @@
       const session = active; // A scoped festival-style render owner; never writes into a replaced character's rig.
       session.releasePlayerRenderPose = composer.addPostHeadAimHook(() => {
         if (active !== session || !session.lastPlayerPose) return;
+        // Late facing corrections are expected, but a changed world position means movement took over.
+        if (session.poseSession && (!session.poseSession.ownsProperty(session.player, 'position')
+            || !session.poseSession.canStamp(session.renderReauthoredNodes))) {
+          clearMotion('pose-owner-replaced-during-render');
+          return;
+        }
         const pose = session.lastPlayerPose; // The shared clip was sampled after simulation, not advanced separately per render pass.
         if (!session.playerLegs?.hasExternalFootTargets?.()) {
           session.playerLegs?.update?.(0, 0, false, null); // Last writer wins over a weapon stance or idle walk update in the same frame.
@@ -739,6 +832,13 @@
         session.lastHandContact = applyInitiatorShoulderHands(session.playerHands, session.npcHands,
           session.elapsed, session.height.taller === 'second', session.shoulderScratch);
         session.playerLegs?.pants?.update?.();
+        // The render hook is a second intentional pose writer: mutual gaze and skinned-mouth
+        // reprojection can move captured neck quaternions/positions after the simulation stamp.
+        // Publish that finished authored pose or the next tick mistakes our own render for a takeover.
+        if (session.poseSession && !session.poseSession.stamp(session.renderReauthoredNodes)) {
+          clearMotion('pose-owner-replaced-during-render'); // Unrelated NPC root/torso changes cannot be adopted as the kiss's own render output.
+          return;
+        }
         session.renderPoseCount++; // Report actual render-boundary ownership in Pixel Probe instead of guessing from an animation timer.
       });
     }
@@ -757,6 +857,7 @@
         session.playerModel?.userData?.proceduralHandRig !== session.playerHands ||
         session.walker?.root?.parent !== session.npcParent ||
         session.composer?.getPlayerMesh?.() !== session.player ||
+        session.composer?.getPlayerLegHandle?.() !== session.playerLegs ||
         session.walker.legs !== session.npcLegs ||
         (window.__hobunjiPlayerProfile?.characterId || null) !== session.characterId ||
         (Number.isFinite(Number(window.Combat?.deps?.player?.health)) && Number(window.Combat.deps.player.health) <= 0) ||
@@ -764,6 +865,11 @@
       clearMotion('partner-or-rig-changed');
       return;
     }
+    if (session.poseSession && !session.poseSession.owns()) {
+      clearMotion('pose-owner-taken-over'); // A newer absolute pose or rebuilt rig took over before this tick.
+      return;
+    }
+    try {
     session.elapsed += clamp(finite(context.deltaMs) / 1000, 0, .08);
     const pose = samplePose(session.elapsed);
     const playerIsTaller = session.height.taller === 'first';
@@ -805,6 +911,7 @@
     const expectedKneeWorld = kneeWorld;
     if (pose.blend > .8 && Math.abs(actualKneeWorld - expectedKneeWorld) > Math.max(.03, expectedKneeWorld * .09)) {
       lastError = 'actual-knee-limit-prevents-mouth-contact';
+      session.poseSession?.stamp(); // Capture this partial authored frame so cancellation can restore the affected body.
       clearMotion('knee-limit-mismatch');
       return;
     }
@@ -817,8 +924,12 @@
       const tallLegs = playerIsTaller ? session.playerLegs : session.npcLegs;
       session.footScratch.composerLift = false; // Festival-style live hop translates the real shorter-root and its leg group.
       const footTargets = posteriorStraddleFootTargets(window.THREE, tallLegs, shortLegs, session.height, jumpBlend, session.footScratch);
-      shortLegs.setExternalFootTargets?.(footTargets, { allowDeepFold: true }); // Two real legs bend onto the taller partner's individual left/right pelvis landmarks.
-      if (footTargets) shortLegs.applyWorldFootTargets?.(footTargets, null, false, true);
+      if (footTargets) {
+        shortLegs.setExternalFootTargets?.(footTargets, { allowDeepFold: true }); // Both feet follow their individual pelvis landmarks during the hop.
+        shortLegs.applyWorldFootTargets?.(footTargets, null, false, true);
+      } else if (shortLegs.releaseExternalFootTargets?.(session.footScratch.targets, true)) {
+        shortLegs.pants?.update?.(); // Replace the last hop pose on the landing frame, before renderer skinning.
+      }
     }
     session.playerHands?.applyOwnedPose?.(); // Immediately drive the real GLB sockets, as festival dance drives both hand pairs.
     session.lastLipContact = syncMouthContact(session.playerModel, session.walker.avatarGroup,
@@ -829,7 +940,18 @@
       try { session.onContact?.(); }
       catch (error) { lastError = 'contact-callback: ' + (error?.message || error); }
     }
+    if (session.poseSession && !session.poseSession.stamp()) {
+      clearMotion('pose-owner-replaced-during-frame');
+      return;
+    }
     if (session.elapsed >= DURATION_S) clearMotion('completed');
+    } catch (error) {
+      if (active === session) {
+        session.poseSession?.stamp(); // A partially completed solver frame must still be undone before locks release.
+        clearMotion('pose-solver-exception');
+      }
+      lastError = 'pose-solver-exception: ' + String(error?.message || error);
+    }
   }
 
   function init() {

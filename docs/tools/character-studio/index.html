@@ -56,6 +56,7 @@ label{display:block;color:var(--muted);font-size:12px;margin-bottom:4px}
 #apLeft{width:300px;min-width:260px;max-width:80vw;overflow:auto;-webkit-overflow-scrolling:touch;
   border-right:1px solid var(--line);background:linear-gradient(180deg,var(--panel),var(--panel2));padding:10px}
 #apRight{flex:1;min-width:0;overflow:auto;-webkit-overflow-scrolling:touch;padding:4px 4px 40px}
+#apPreviewDock{position:sticky;top:0;z-index:3;padding:6px;background:linear-gradient(180deg,var(--panel),var(--panel2));border-radius:12px} /* Keep animal preview visible while editing long pattern forms. */
 .portraitFrame{width:220px;height:220px;margin:0 auto;border:1px solid rgba(255,255,255,.16);border-radius:16px;
   background:radial-gradient(circle at 50% 28%,rgba(255,255,255,.12),rgba(255,255,255,.02));
   display:flex;align-items:center;justify-content:center;overflow:hidden}
@@ -131,7 +132,13 @@ label{display:block;color:var(--muted);font-size:12px;margin-bottom:4px}
   body{overflow:auto}
   #app{height:auto;min-height:100dvh}
   #appearancePane,#databasePane{flex-direction:column}
-  #apLeft{width:auto;max-width:none;border-right:none;border-bottom:1px solid var(--line)}
+  #apLeft{display:contents}
+  #apPreviewDock{position:sticky;top:0;z-index:5;width:100%;padding:6px;background:var(--panel);border-bottom:1px solid var(--line);box-shadow:0 6px 16px rgba(0,0,0,.42)}
+  #apPreviewDock .portraitFrame{width:112px;height:112px}
+  #apPreviewDock #apCanvas{width:104px;height:104px}
+  #apPreviewStatus{max-height:35px;overflow:auto}
+  #apLeftActions{padding:10px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,var(--panel),var(--panel2))}
+  #apRight{overflow:visible;width:100%} /* Mobile uses one scroll region; the preview dock stays visible above the editors. */
   #sidebar{width:auto;max-width:none;min-width:0;border-right:none;border-bottom:1px solid var(--line)}
   #npcList{max-height:40vh}
   .grid2,.grid3{grid-template-columns:1fr}
@@ -140,7 +147,7 @@ label{display:block;color:var(--muted);font-size:12px;margin-bottom:4px}
   .dyePanel{margin-left:0}
 }
 </style>
-<script src="../../js/panel-ui.js?v=20261109htzizpanelentry1"></script>
+<script src="../../js/panel-ui.js?v=20261214rakakoanGroom3"></script>
 </head>
 <body>
 <div id="app">
@@ -158,11 +165,14 @@ label{display:block;color:var(--muted);font-size:12px;margin-bottom:4px}
     <!-- ════════ Tab 1: Appearance ════════ -->
     <section id="appearancePane" class="mainPane activePane">
       <aside id="apLeft">
+        <div id="apPreviewDock">
         <div class="row" style="justify-content:center;margin-bottom:8px">
           <span class="pill" id="targetPill" style="border-color:rgba(106,167,255,.5);color:var(--text)">Editing: Player</span>
         </div>
         <div class="portraitFrame"><canvas id="apCanvas" width="200" height="200"></canvas></div>
         <div class="help" style="text-align:center;margin-top:5px" id="apPreviewStatus">Loading portrait assets…</div>
+        </div>
+        <div id="apLeftActions">
         <div class="row" style="margin-top:8px">
           <button id="toggle3dBtn" class="secondary" style="flex:1">Enable 3D plane preview</button>
         </div>
@@ -191,6 +201,7 @@ label{display:block;color:var(--muted);font-size:12px;margin-bottom:4px}
         <div class="help" style="margin-top:8px">
           Exports use the <b>npc_avatar_editor_export.v1</b> shape understood by the NPC database and avatar preview pipelines.
           “Set as my player” writes the <b>hobunjiPlayerProfile</b> localStorage key read by the game's onboarding.
+        </div>
         </div>
       </aside>
       <div id="apRight">
@@ -379,26 +390,28 @@ label{display:block;color:var(--muted);font-size:12px;margin-bottom:4px}
   <div id="logBody"></div>
 </div>
 
-<script src="../../js/local-db-overrides.js"></script>
-<script src="../../config/scratchbones-config.js?v=20261109stonebeatcfg1"></script>
+<script src="../../js/local-db-overrides.js?v=20261213coatInversion4"></script>
+<script src="../../config/scratchbones-config.js?v=20261215reactableStagger1"></script>
 <script src="../../config/colors/config.js?v=20261026h7f369c3"></script>
-<script src="../../js/color-fill.js?v=20260923colorfill7"></script>
-<script src="../../js/tool-metal-recolor.js?v=20261015hd172faa"></script>
-<script src="../../js/metal-armor-system.js?v=20261104hPatternQuick1435a"></script>
-<script src="../../js/sprite-recolor.js?v=20261027h649a218" data-character-studio-sprite-recolor="1"></script>
-<script src="../../js/repo-pattern-library.js?v=20261030lichPatterns3" data-character-studio-repo-pattern-library="1"></script>
-<script src="../../js/clothing-weaving-system.js?v=20261104hPatternQuick1435a" data-character-studio-weaving-compositor="1"></script>
-<script src="../../js/repo-picker.js?v=20261104nelkRig2"></script>
+<script src="../../js/color-fill.js?v=20261211hd4123d6"></script>
+<script src="../../js/tool-metal-recolor.js?v=20261210statusVfxAudit3"></script>
+<script src="../../js/metal-armor-system.js?v=20261213hf1607bf"></script>
+<script src="../../js/sprite-recolor.js?v=20261214constitutionAudit2" data-character-studio-sprite-recolor="1"></script>
+<script src="../../js/repo-pattern-library.js?v=20261111h873ccf1" data-character-studio-repo-pattern-library="1"></script>
+<script src="../../js/clothing-weaving-system.js?v=20261213classCombo3" data-character-studio-weaving-compositor="1"></script>
+<script src="../../js/repo-picker.js?v=20261213coatInversion4"></script>
 <script src="../../config/npcs/clothing-patterns.js?v=npcappearance1"></script>
-<script src="../../js/npc-wardrobe.js?v=20261107devvisual2"></script>
-<script src="../../js/portrait-utils.js?v=20261107h7418f3e"></script>
+<script src="../../js/npc-wardrobe.js?v=20261213materialColors2"></script>
+<script src="../../js/beard-hood-cutout.js?v=20261125pristineCloth1"></script>
+<script src="../../js/portrait-utils.js?v=20261214rakakoanGroom3"></script>
 <script src="../../js/portrait-breathing.js"></script>
 <script src="../../js/npc-avatar-preview-utils.js"></script>
 <script src="../../js/skeleton-species-runtime.js?v=20261010skelbridge1"></script>
-<script src="../../js/harlyao-skeleton-species-runtime.js?v=20261010h93464d4"></script>
-<script src="../../js/mao-ao-skeleton-species-runtime.js?v=20261010maoskel1"></script>
-<script src="../../js/png-plane-avatar.js?v=20261109h0b993e3"></script>
-<script src="../../js/bipedal-monster-assembler.js?v=20261109nohuknuk1"></script> <!-- NPC-only monster rig and creature body preview. -->
+<script src="../../js/harlyao-skeleton-species-runtime.js?v=20261215perchAudit1"></script>
+<script src="../../js/mao-ao-skeleton-species-runtime.js?v=20261215perchAudit1"></script>
+<script src="../../js/hat-overflow-plane.js?v=20261212rearCoordinate1"></script>
+<script src="../../js/png-plane-avatar.js?v=20261212overwearHand1"></script>
+<script src="../../js/bipedal-monster-assembler.js?v=20261204h78adfb4"></script> <!-- NPC-only monster rig and creature body preview. -->
 <script src="../../js/avatar-preview-scene.js"></script>
 <script>
 (() => {
@@ -1226,12 +1239,16 @@ function renderSpeciesControls() {
       const parentId = btn.dataset.parentSpecies;
       const wasActive = work.appearance.speciesId === childId;
       const newSpeciesId = wasActive ? parentId : childId;
-      const newGenderData = SPECIES_DATA[newSpeciesId]?.[work.appearance.gender];
-      const validSlots = new Set((newGenderData?.slots || []).map(s => s.slot));
+      const newSlots = appearanceSlotsFor(newSpeciesId, work.appearance.gender);
+      const validSlots = new Set(newSlots.map(s => s.slot));
       const oldCosmetics = { ...work.appearance.cosmetics };
       const newCosmetics = defaultCosmeticsFor(newSpeciesId, work.appearance.gender);
       for (const [slot, val] of Object.entries(oldCosmetics)) {
-        if (validSlots.has(slot)) newCosmetics[slot] = val;
+        if (!validSlots.has(slot)) continue;
+        if (slot === 'facialHair' && /grandbeard$/i.test(val || '')) {
+          const options = newSlots.find(s => s.slot === slot)?.options || [];
+          newCosmetics[slot] = options.find(o => o.id === val)?.id || options.find(o => /grandbeard$/i.test(o.id || ''))?.id || null;
+        } else newCosmetics[slot] = val;
       }
       work.appearance.speciesId = newSpeciesId;
       work.appearance.cosmetics = newCosmetics;
@@ -1249,13 +1266,54 @@ function renderSpeciesControls() {
   });
 }
 
+// Use the portrait loader's inherited allowlist instead of duplicating Grand Beard
+// donors in Character Studio. Native art wins, then the shared head fallback order.
+function appearanceSlotsFor(speciesId, gender) {
+  const slots = SPECIES_DATA[speciesId]?.[gender]?.slots || [];
+  if (gender !== 'male' || !_cosmetics) return slots;
+  const fighter = (window.getPortraitFighters?.() || []).find(f =>
+    normalizeSpeciesKey(f.speciesId) === normalizeSpeciesKey(speciesId) &&
+    (f.gender || (f.id === 'M' ? 'male' : f.id === 'F' ? 'female' : null)) === gender);
+  if (!fighter) return slots;
+  const forced = _cosmetics.forcedCosmeticsByFighter?.[fighter.id] || {};
+  const exclusive = _cosmetics.exclusiveCosmeticsByFighter?.[fighter.id]?.facialHair;
+  const allowedEntry = _cosmetics.allowedCosmeticsByFighter?.[fighter.id];
+  const allowed = allowedEntry instanceof Set ? allowedEntry : allowedEntry?.set;
+  if (!allowed) return slots;
+  const beardSlot = slots.find(slot => slot.slot === 'facialHair');
+  const isGrandBeard = id => /grandbeard$/i.test(id || '');
+  // Remove stale static choices as well as suppressing new ones for restricted fighters.
+  const candidates = Object.prototype.hasOwnProperty.call(forced, 'facialHair') ? [] :
+    (_cosmetics.indexEntries || []).filter(entry => {
+      if (!isGrandBeard(entry.id)) return false;
+      const option = _cosmetics.optionCache?.get(entry.id);
+      return option && allowed.has(option.id) &&
+        (!exclusive?.length || exclusive.includes(option.id));
+    });
+  const keys = typeof portraitVariantKeysForFighter === 'function'
+    ? portraitVariantKeysForFighter(fighter, { slot: 'facialHair' }) : [];
+  const rank = entry => {
+    const donor = normalizeSpeciesKey(entry.id.split('::')[1]?.replace(/_M$/i, ''));
+    const index = keys.findIndex(key => normalizeSpeciesKey(key.replace(/_male$/i, '')) === donor && /_male$/i.test(key));
+    return index < 0 ? Number.MAX_SAFE_INTEGER : index;
+  };
+  // Stable ordering even when the parallel cosmetic loader finishes out of order.
+  const preferred = candidates.slice().sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id))[0];
+  const options = (beardSlot?.options || []).filter(o => !isGrandBeard(o.id));
+  if (preferred) options.push({ id: preferred.id, label: 'Grand Beard' });
+  if (!beardSlot) {
+    return preferred ? [...slots, { slot: 'facialHair', label: 'Facial Hair', options: [{ id: null, label: 'None' }, ...options] }] : slots;
+  }
+  return slots.map(slot => slot === beardSlot ? { ...slot, options } : slot);
+}
+
 function renderCosmeticControls() {
   const ap = work.appearance;
-  const genderData = SPECIES_DATA[ap.speciesId]?.[ap.gender];
+  const slots = appearanceSlotsFor(ap.speciesId, ap.gender);
   const cosmetics = ap.cosmetics || {};
   let slotsHtml = '';
-  if (genderData && genderData.slots) {
-    for (const slotDef of genderData.slots) {
+  if (slots.length) {
+    for (const slotDef of slots) {
       const cur = cosmetics[slotDef.slot] || '';
       const opts = slotDef.options.map(o =>
         `<option value="${esc(o.id || '')}"${cur === (o.id || '') ? ' selected' : ''}>${esc(o.label)}</option>`
@@ -1518,7 +1576,7 @@ function renderCollections() {
     }
     const ownedItems = [...ownedMap.values()];
     const equippedItem = fullCatalog.find(c => c.id === equippedId);
-    const equippedDyeGroup = equippedItem?.dyeGroup || equippedItem?.material || 'cloth';
+    const equippedDyeGroup = window.ClothingDyeGroups?.groupFor(equippedItem || equippedId) || 'cloth'; // The actual article, not its whole wardrobe slot, owns the primary palette.
     const opts = [
       `<option value="">None</option>`,
       ...ownedItems.map(item =>
@@ -1535,7 +1593,7 @@ function renderCollections() {
       </div>`;
     if (isDyeOpen) {
       const [keyA, keyB, keyC] = slot.tintKeys;
-      const dyesForSlot = ownedDyes.filter(d => (d.group || 'cloth') === equippedDyeGroup);
+      const dyesForSlot = ownedDyes.filter(d => (d.group || 'cloth') === equippedDyeGroup || ((d.group || 'cloth') === 'cloth' && !!keyB)); // Cloth accents are independent of the material primary.
       const dyeRowHtml = (d) => {
         const color = d.color || { h: 0, s: 0, v: 0 };
         const style = d.hex ? `background:${d.hex}` : swatchStyle(window.SCRATCHBONES_CONFIG?.game?.dyes?.swatchBase, color.h, color.s, color.v);
@@ -1543,15 +1601,16 @@ function renderCollections() {
           <div class="dyeRow">
             <span class="dyeDot" style="${style}"></span>
             <span class="dyeName">${esc(d.label)}</span>
-            <button class="secondary applyBtn${appliedDyes[keyA] === d.id ? ' applied' : ''}" data-apply-dye="${esc(d.id)}" data-tint-key="${keyA}">A</button>
-            <button class="secondary applyBtn${appliedDyes[keyB] === d.id ? ' applied' : ''}" data-apply-dye="${esc(d.id)}" data-tint-key="${keyB}">B</button>
-            <button class="secondary applyBtn${appliedDyes[keyC] === d.id ? ' applied' : ''}" data-apply-dye="${esc(d.id)}" data-tint-key="${keyC}">C</button>
+            ${slot.tintKeys.map((key,index) => {
+              const channelGroup = index === 0 ? equippedDyeGroup : 'cloth';
+              return (d.group || 'cloth') === channelGroup ? `<button class="secondary applyBtn${appliedDyes[key] === d.id ? ' applied' : ''}" data-apply-dye="${esc(d.id)}" data-tint-key="${key}">${['A','B','C'][index]}</button>` : '';
+            }).join('')}
           </div>`;
       };
       let dyeRows = '';
       const categoriesById = new Map(dyeCategories.map(c => [c.id, c]));
       const sortDyes = list => [...list].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
-      if (equippedDyeGroup === 'cloth' && dyeCategories.length) {
+      if (dyeCategories.length) {
         dyeRows = dyeCategories.map(category => {
           const categoryDyes = sortDyes(dyesForSlot.filter(d => d.dyeCategory === category.id));
           if (!categoryDyes.length) return '';
@@ -2443,6 +2502,7 @@ async function init() {
   ensureCosmetics()
     .then(() => {
       $('apPreviewStatus').textContent = 'Live preview · breathing enabled';
+      renderCosmeticControls(); // The loaded portrait allowlists can add inherited beard choices.
       invalidatePreview();
       refreshColorPicker();
       requestAnimationFrame(renderPortraitCanvases);

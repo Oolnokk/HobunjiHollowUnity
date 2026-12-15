@@ -75,8 +75,9 @@
     syncWorld();
     window.DelversGuild?.bindInventoryDeps?.(injected); // Reuses these authoritative inventory and save adapters for the Stone and key-stones.
     window.TownMagicCheckpoint?.bindInventoryDeps?.(injected); // Shares the same live pack, member save and inventory UI for imperial custody.
-    window.DialogueContent?.registerTreeProvider?.('garanki_gabu', () => window.DelversGuild?.dialogueTree?.() || unlockDialogue());
-    window.DialogueContent?.registerNodeEnterHandler?.('garanki_gabu', node => {
+    window.DialogueContent?.registerTreeProvider?.('garanki_gabu', (_rec, options) => window.FeyArmamentQuest?.dialogueTreeFor?.('garanki_gabu', options) || window.DelversGuild?.dialogueTree?.() || unlockDialogue());
+    window.DialogueContent?.registerNodeEnterHandler?.('garanki_gabu', (node, context) => {
+      window.FeyArmamentQuest?.onDialogueNode?.(node, context); // Reuses Garanki's sole registered handler without displacing Guild/custody dialogue.
       if (node?.id === 'artifact_explanation') acknowledgeUnlocks();
       window.DelversGuild?.onDialogueNode?.(node); // End-node handoff launches the private tent cutscenes after dialogue closes.
     });
@@ -123,11 +124,12 @@
     const next = { ...state, pendingUnlocks: [] }; // Mark heard only when the explanation actually enters the dialogue box.
     if (window.WorldMetaStore?.saveArtifactCollection?.(worldId, next)) state = next;
   }
-  function rollArtifacts(tier = 1, culture = 'harlyao') {
+  function rollArtifacts(tier = 1, culture = 'harlyao', bonusReward = false) {
     const safeTier = Math.max(1, Math.min(4, Math.round(Number(tier) || 1))); // Malformed tier inputs cannot produce an empty pool or an unbounded chest.
     const hachutu=culture==='hachutu'; // Explicit loot culture prevents all Harlyao chests from accidentally gaining Hachutu relics.
     const eligible = Object.entries(ARTIFACTS).filter(([key,def]) => def.tier <= safeTier && key.startsWith('hachutu')===hachutu); // Better chests broaden the artifact pool.
-    const totalWeight = eligible.reduce((sum, [, def]) => sum + def.weight, 0); // Renormalizes weights across the artifacts available at this tier.
+    const weightFor = def => bonusReward ? Math.sqrt(def.weight) : def.weight; // Flattens the authored distribution only for earned chest drops.
+    const totalWeight = eligible.reduce((sum, [, def]) => sum + weightFor(def), 0); // Renormalizes weights across the artifacts available at this tier.
     const range = LOOT_TUNING.countsByTier[safeTier - 1]; // Higher-tier chests may award larger batches.
     const random = () => {
       const value = Number(window.GameRandom?.random?.() ?? Math.random()); // Uses seeded loot randomness, constrained to a valid half-open interval.
@@ -139,7 +141,7 @@
       let roll = random() * totalWeight; // Weighted draw with replacement, so coins remain abundant even in larger batches.
       let selected = eligible[eligible.length - 1][0]; // Floating-point boundary fallback always grants a valid artifact.
       for (const [key, def] of eligible) {
-        roll -= def.weight;
+        roll -= weightFor(def);
         if (roll < 0) { selected = key; break; }
       }
       gained[selected] = (gained[selected] || 0) + 1;

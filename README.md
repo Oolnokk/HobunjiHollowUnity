@@ -24,7 +24,7 @@ The game is `docs/index.html` (+ `docs/game.js`, `docs/onboarding.js`). All tool
 - `docs/tools/locale-editor/` — authors "locales": small, irregular hand-painted footprints (e.g. the Great Fey shrines for Banubu, Hiki-hiki, Mother Rahayobi, and Old Man Nohuknuk, plus Leaf & Pahu's House and the Researcher's Tent) meant to be stamped into the procedurally generated wilderness zones without overlapping generated terrain. Only painted cells belong to the locale — unpainted cells inside the working canvas are "open" so the wilderness generator's own terrain shows through there; the amber outline in the tool marks that blend seam. Exports `hobunji_locale.v1` JSON (tiles use the same tile-type vocabulary as `docs/tools/map-editor/`'s exterior maps) plus objects, named NPC anchors, wilderness-path connectors, and placement rules (allowed zones, clearance buffer, flat-ground requirement). Starter locale files for the six named story locations live under `docs/config/locales/`, indexed by `docs/config/locales/index.json`.
 - `docs/js/wilderness-map-generator.js`'s `stampLocales` places every `great_fey_shrine`- and `story_poi`-category locale into a zone during a Tothal Shift: it reserves a flat, clear rectangle (footprint + clearance buffer) via the generator's existing occupancy system so nothing else can overlap it, paints the locale's own tiles into the live grid, and registers a `structure` object with a `pathAnchor` so `generatePaths()` routes a path to it like any other landmark — exposed as `workspace.localeInstances`. `docs/game.js`'s `performTothalShift` feeds each zone the locales not yet successfully placed elsewhere this shift, so a singleton locale lands in exactly one of the four zones. A locale's `placement.allowedZones` can restrict it to specific zones, and `placement.sameSectorAsEntry` (used by the Researcher's Tent, restricted to `map_northern_cliffs`) constrains it to the same one of nine equal sectors as that zone's entry gate that shift — exact-sector placement isn't always possible on genuinely cliff-choked terrain near the entry corridor, so it falls back to the closest available spot in the whole zone rather than a uniformly random one. Leaf & Pahu's House is the one locale **not** stamped this way — it already had a fixed, non-relocating anchor via `TOTHAL_PRESERVED_TRANSITIONS` (a real building interior is meant to be authored there later), so it's listed as a constant in `FIXED_LOCALE_LANDMARKS` instead. The Researcher's Tent's own preserved transition now instead tracks wherever `stampLocales` actually placed it that shift. `requiresFlatGround` only verifies the *raw* generated height was uniform across a locale's footprint — it says nothing about whether those tiles carry a `plateauGroupId` from whatever terrain was there before, or what's just outside the locale's own edge. `docs/js/terrain-preview.js`'s `mergeZoneTilesInto` (which every zone scene's terrain actually renders from) reclassifies a plateau-tagged tile as a sloped/incline "ring" cell purely from adjacency to a differently-grouped (or ungrouped) neighbor, regardless of its own raw height — so a locale placed on/against a plateau (which "Northern Cliffs" terrain is dense with) could carry a stale tag straight into that reclassification and render as solid cliff geometry the flatness check never would have flagged. Rather than always flattening a locale to ground level to dodge that (which would visually sink it below a real plateau it's genuinely sitting on top of), `stampLocale` samples the ring of tiles just outside its placement rectangle for the majority matching-height `plateauGroupId` and adopts it on every locale-painted tile, folding the locale into that plateau's own mask as interior cells — the ring boundary `mergeZoneTilesInto` computes then lands on the locale's own outer edge instead of cutting across its middle. A locale can opt out via `placement.groundOnly` (exposed as a checkbox in the locale editor) to always render at flat ground level regardless of what it lands on, for content deliberately meant to read as a cut into the landscape.
 - Garanki Gabu (the Researcher's Tent's NPC) only has schedule stations that get registered once the (fire-and-forget) Tothal Shift finishes stamping his tent, which hasn't necessarily happened yet when `spawnScheduledNpcs()` runs at module init. `spawnScheduledNpcs()` defers any NPC with no resolvable schedule target and retries via `_retrySpawnDeferredNpcs` (every 1s, up to 30 attempts) until the shift catches up, so an NPC is only ever *created* once there's a real station to spawn at — but this only works if an unresolved schedule actually reports back `null`. Garanki's `scheduleHooks` used to carry a `defaultPosition: {c:20, r:20}` safety-net fallback (added to fix an earlier, different bug: he wasn't spawning at all) — but a fallback that always resolves to *something* means `resolveNpcScheduleTarget` never returns `null` for him, so the deferral above never triggered: he'd spawn immediately at that arbitrary tile before the tent even existed, and once his schedule re-resolved to his real (and correct) station a moment later, he'd have no way to actually get there — same-zone movement only knows how to beeline or follow an authored route, neither of which spans ~150 cliff-choked tiles with no route network in a wilderness zone, so he'd sit there permanently `idle`, correctly *aware* of where he should be but physically unable to path there. `defaultPosition` has been removed entirely — now a `null` target defers him properly, so he's never created until his real, already-nearby station is available and no pathing across the map is ever needed. (One station still had its own registration gap: `station_researchers_tent_sleep` lives in `config/maps/map_i_researchers_tent.json`'s own `npcStations`, only registered once `loadBuildingScene('map_i_researchers_tent')` runs — normally lazily, the first time a player walks in. `performTothalShift` now proactively calls it itself, right after registering the tent's desk/statue stations, so that station is never the one left unregistered either.)
-- The wilderness map: a per-zone fog-of-war (`_zoneLayouts`-scoped, revealed in a radius around the player, wiped whenever that zone's Tothal year goes stale) drives a top-left minimap widget (visible only inside a wilderness zone — this corner is otherwise empty now that health/stamina render as ground-projected resource rings instead of the old `#vitalsBar`) and a full "🗺 Map" tab in the pause menu (press `M`), both in `docs/game.js`/`docs/index.html`/`docs/style.css`. Discovering a locale (walking within the reveal radius) permanently flags it as found in `hobunjiSaveMeta` — the map always draws discovered locales from their *live* current placement rather than a remembered position, so a shrine's marker still tracks it correctly after a later Tothal Shift moves it. A locale can also set `placement.alwaysVisibleOnMap` (used by the Researcher's Tent) to show up on the map from the start, without needing to be discovered first. Garanki Gabu specifically is drawn as his own live portrait (the baked head-with-cosmetics canvas from `makeNpcWalker`'s `avatarFrontCanvas`, the same image his dialogue portrait uses) rather than a plain dot, on whichever zone tab he's actually in right now.
+- The wilderness map: a per-zone fog-of-war (`_zoneLayouts`-scoped, revealed in a radius around the player, wiped whenever that zone's Tothal year goes stale) drives a top-left minimap widget (visible only inside a wilderness zone — this corner is otherwise empty while the player's Health, Stamina and Footing use the on-screen vitals bars rather than ground-projected resource rings) and a full "🗺 Map" tab in the pause menu (press `M`), both in `docs/game.js`/`docs/index.html`/`docs/style.css`. Discovering a locale (walking within the reveal radius) permanently flags it as found in `hobunjiSaveMeta` — the map always draws discovered locales from their *live* current placement rather than a remembered position, so a shrine's marker still tracks it correctly after a later Tothal Shift moves it. A locale can also set `placement.alwaysVisibleOnMap` (used by the Researcher's Tent) to show up on the map from the start, without needing to be discovered first. Garanki Gabu specifically is drawn as his own live portrait (the baked head-with-cosmetics canvas from `makeNpcWalker`'s `avatarFrontCanvas`, the same image his dialogue portrait uses) rather than a plain dot, on whichever zone tab he's actually in right now.
 - **Root cause of the tent/Garanki bugs surviving several rounds of fixes**: `_loadTownFromWorkspace` (loading `config/town-workspace-v1.json`) had its own legacy code, predating the Tothal Shift procedural generator, that also called `_zoneLayouts.set(zoneId, ...)` for all four of `EXTERIOR_ZONES`' zones — using a hand-authored layout from *before* the locale-stamping/tent-piece/NPC-schedule system existed (that layout's own "Northern Cliffs" data included a fake placeholder tent building and a hand-placed "Garanki's Bluff" plateau submap with no real NPC). `performTothalShift`'s own `_zoneLayouts.set` for the same zones ran later at world start, so the two competed for the same map with no visible sign a conflict was even happening — depending on load timing, the player could easily end up standing on (and testing bug fixes against) the stale hand-authored version the whole session, explaining why fixes to the dynamic placement/rendering code appeared to have zero effect. `_loadTownFromWorkspace` now skips building a zone layout entirely for any `EXTERIOR_ZONES` id (`performTothalShift` owns those completely); every other exterior map still goes through the static path unchanged, and town's own authored gates into the four wilderness zones are unaffected since the zone-id set they're classified against isn't the thing that changed. Separately, `config/town-workspace-v1.json` also still carried a stale `map_i_researchers_tent` map-editor stub (6×6, no furniture) whose one transition sent the player through `enterBuilding('map_northern_cliffs', 0, 0)` on exit — treating the wilderness zone as if it were a building interior and landing them at the zone's raw origin corner, almost always inside boundary/escarpment terrain. `loadBuildingScene`'s `_wsOverride` mechanism (source-of-truth override for building interiors, keyed by map id) unconditionally preferred that stale stub's transitions over the real authored `config/maps/map_i_researchers_tent.json` interior's own `exits[]`, regardless of anything fixed on the dynamic-generation side. Removed that stub entirely (and its now-orphaned reference from the static Northern Cliffs entry) — `loadBuildingScene` now uses the authored interior's own exit untouched.
 - The Researcher's Tent's exterior mesh is rendered via `zoneData.buildings` (`docs/game.js`'s `performTothalShift`), keyed off `locale_researchers_tent.json`'s `obj_structure` (now `w:3,h:3`, matching `researchers-tent.json`'s actual 3x3 footprint — a smaller authored footprint here used to let the desk/statues overlap the rendered tent). The player-facing "enter the tent" trigger tile is derived from that structure's own footprint edge (one step off whichever side `TENT_DOOR_ROTATION_BY_SIDE` turns the door to face), not from the locale's path connector — the connector only marks where the wilderness path enters the *locale* (see `stampLocale`'s `pathAnchor` use of it), which can sit several tiles away across a clearing, so using it directly as the interior-transition trigger used to place that trigger nowhere near the actual door. The interior itself is a real authored `hobunji_building_interior.v1` map (`docs/config/maps/map_i_researchers_tent.json`) with a new `wallStyle: "canvas"` (flat cloth-colored panels via `buildCanvasWalls`, alongside the existing `"cavern"` rock-wall style) instead of falling back to the generic brick-walled placeholder room every other unauthored interior gets. Garanki's `station_researchers_tent_sleep` lives inside that interior file (not the exterior zone) so his 20:00–08:00 sleeping rule doesn't stand him inside/behind the opaque exterior tent mesh. His `scheduleHooks` also carries a `defaultPosition` fallback now — `spawnScheduledNpcs()` runs at module init, before the fire-and-forget Tothal Shift has registered any of his dynamically-stamped stations, and previously had no resolvable target at all at that point, so he was silently skipped and never spawned; the fallback just needs to resolve to *something* until the shift finishes and his `update()` loop (which re-resolves his schedule every frame) retargets him to the real station on the very next frame.
 - `docs/tools/index.html` — hub that embeds the tools with an NPC database sidebar.
@@ -42,6 +42,12 @@ The game is `docs/index.html` (+ `docs/game.js`, `docs/onboarding.js`). All tool
 ## Setup note
 
 Serve this repository as static files and load portrait scripts from `docs/js/` so the runtime can fetch configs from `docs/config/` and image assets from `docs/assets/`.
+
+## Rendering: start at the visual render pipeline map
+
+[docs/architecture/visual-render-pipeline.md](docs/architecture/visual-render-pipeline.md) is the map of a frame: every pass in order, who owns each visual system, the named layer registry (`js/render-layers.js`), render-time presentation hooks (`js/render-hooks.js`, which replaced ten of the ~25 `renderer.render` monkey-patches; the rest are listed there) and render scopes (`js/world-render-pipeline.js`). `WorldRenderPipeline.captureFrame()` then `.lastCapture()` lists every native render of a frame with its pass, layers, target and draw count.
+
+Character visuals (held items, hands, pants, shoulder pets, terrain and weather response) are written for every character — player, NPCs, enemies, creatures, companions — through `js/character-visuals.js` (enumeration + coverage table, `CharacterVisuals.audit()`) and `js/character-held-tools.js` (weapons use the holder's own mastery and metal). To measure rendering on a real device, use Settings → Dev Tools → **Render A/B benchmark** (copies fps and render time for as-shipped / hooks-per-pass / outlines-off).
 
 ## Rendering: ground x-ray and translucent water (regression contract)
 Shell outlines for registered held/foot x-ray objects inherit the same ground-visibility exception: they can show through classified walkable ground, while walls, furniture, rocks, snow and water remain occluders. The shell replay restores the ordinary depth buffer before later outline passes.
@@ -69,25 +75,25 @@ follow camera is still reachable by unchecking the toggle.
 
 ## Southern Cloud Forest fog
 
-The Southern Cloud Forest (`map_southern_cloud_forest`) sets its own zone
-config in `EXTERIOR_ZONES` (`docs/game.js`) to make the fog both thicker and
-actually present, and to make its vegetation cull radial instead of
-directional:
+The Southern Cloud Forest (`map_southern_cloud_forest`) uses denser white
+fog and a **shorter camera-forward vegetation corridor** than the other wilderness
+zones. The Cloud Forest-specific corridor remains configurable for performance tests:
 
 - **`fogDensity: 0.055`** vs. every other zone's shared `0.018`, read by
   `buildZoneScene`. Thematically, a *cloud* forest with no clouds in it was an
   obvious gap. `fogColor` is white (`0xffffff`) instead of every other zone's
   dark tint, so the mist reads as bright overcast weather rather than gloom.
-- **`vegCullRadiusTiles: 34`** — `updateZoneVegetationCulling` uses its
-  presence to swap the other zones' camera-forward/rear/width box for a plain
-  circle centered on the *player*. Shoulder Cam lets the camera actually look
-  down the length of the forest now, which had made that box's forward pop-in
-  edge (`VEG_CULL_FORWARD_TILES`, 42 tiles) visible; 34 tiles is where
-  `fogDensity` above has already made `FogExp2` ~97% opaque, so the (now
-  uniform-in-every-direction) pop-in ring stays hidden in the mist. A full
-  circle that size does mean more renders behind/beside the player than the
-  old forward-biased box did — an acceptable trade since the fog is now doing
-  the work that box used to.
+- **`vegCullRadiusTiles: 30`** is the initial dev slider setting. With the
+  short-directional toggle enabled, it produces a 21-tile forward corridor,
+  9.6 tiles on either side and a 2-tile rear margin (versus the normal
+  42-forward / 15-per-side corridor). The visibility gate uses XZ bounds for
+  tall trees instead of extending the horizontal reach by their full height.
+  The outer corridor bands fade tree opacity and omit their outline passes.
+  Disabling the toggle restores the ordinary camera-forward corridor; it
+  does **not** enable the old player-centered 30-tile circle.
+  `CloudForestTreeBatcher` uses the same corridor gate in baked-tree mode,
+  so its fog-frame refresh cannot restore groups hidden by the vegetation
+  culler. Fog-cylinder radii remain independently adjustable.
 - **`docs/js/cloud-forest-fog.js`** (`window.CloudForestFog`) adds three
   large, translucent white cylinders centered on the player — scaled to
   0.42×/0.70×/1.00× `vegCullRadiusTiles` — that the camera always renders from
@@ -104,7 +110,7 @@ directional:
 
 ## Outlines are fog-aware; the furniture seam pass is off
 
-`shellOutlineMat` (`docs/game.js`, the inverted-hull "Shell Outlines" pass —
+`shellOutlineMat` (`docs/js/world-render-pipeline.js`, formerly in `game.js`; the inverted-hull "Shell Outlines" pass —
 the dark border on rocks/crops/terrain steps) now declares `fog: true` and
 merges in `THREE.UniformsLib.fog`, so it mixes its black line toward whichever
 scene's actual `fogColor`/`fogDensity` is active based on distance, by hand in
@@ -117,8 +123,9 @@ into it instead of staying a crisp black line poking through.
 
 Two other, separate outline sources existed alongside the shell pass:
 
-- **Depth-edge outlines** (`s_depthOutlines`, Settings → Visual Effects →
-  "Depth Outlines") — already off by default; unchanged.
+- **Screen-space depth-edge outlines** were removed in September 2026.
+  The PNG occluder pass writes silhouettes into the depth buffer so 3D
+  shells behind sprites are hidden. It has no color output.
 - **Furniture material-seam outlines** (`_markFurnitureEdgeId`/the
   composite shader's `idEdge` — catches boundaries between two touching
   parts of the same furniture group, e.g. a chair leg against its seat) had
@@ -131,11 +138,10 @@ Two other, separate outline sources existed alongside the shell pass:
   `uSeamOutlinesOn` uniform zeroes its contribution in the composite shader
   regardless of that buffer's contents.
 
-All three outline sources' numeric/color tuning — shell/target-highlight line
+Outline numeric/color tuning — shell/target-highlight line
 thickness, the ally/hostile highlight colors, the furniture-seam ID palette
 (hue step/saturation/lightness), the seam color-distance and occlusion-depth
-thresholds, and the depth-edge base threshold plus the sensitivity slider's
-min/max threshold-scale bounds — now lives in
+thresholds — now lives in
 `docs/config/outline-rendering.json` instead of being baked into the shader/
 material literals, following the same pattern `atmosphere-lighting.json`
 uses for `CloudForestFog`: `docs/game.js` creates every outline material with
@@ -169,6 +175,47 @@ materials in place once the config loads.
   `equippedTrinkets`. Town Icons sell at Funji's; Harlyao trinkets drop from
   ruin dungeon chests (`trinket_<id>` loot entries); the Engraved Whistle is a
   Porakaneki daily-gift return (high Favor gains can roll unique rewards).
+  Trinket percentage effects, whether bonuses or drawbacks, add relative to
+  their unmodified baseline rather than multiplying each other (minimum final
+  multiplier 0.1 for stacked reductions); other stat providers retain their
+  separate stacking. BanditCombat draws enemy trinket loadouts once per spawn
+  from this same catalog using `config/bandits/bandit-gang-config.json`
+  rank/tier odds, up to three on captains. Enemy modifiers are cached per
+  actor; the normal resource system and shared hit scaling apply them in combat,
+  and the Testing Arena log exposes `trinkets=` for mobile inspection. This
+  changes enemy combat equipment, not their guaranteed corpse loot.
+- `docs/js/combat/combat-bandit.js` and `docs/js/combat/ranged-weapons.js` —
+  ordinary bandits now see foes from farther away, pursue them more decisively,
+  and maintain short coordinated standoff rings rather than drifting at 55 px/s
+  when a foe retreats. Chase speed starts at 290 px/s plus 6 per wilderness
+  danger tier and rank bonuses, before existing armor/debuff movement modifiers;
+  aggro begins at 8.5 tiles and leash at 16 tiles (plus rank bonuses). Ranged
+  bandits close ground beyond projectile range and between shots. Backstab
+  Flick fighters actively orbit behind their foe, with a two-second attempt and
+  retry timeout so a continuously turning target cannot stall combat. Exhaust
+  Cutter and Mercy Spike only roll when *their own* bonus condition holds,
+  scaling from 20% at tier zero to 83% at tier seven; Backstab Flick takes the
+  hit when it earns the behind condition. Non-bandit special humanoids and mine
+  encounters retain their existing chase/orbit behaviors. Four stable melee
+  approach sectors (front, left, right, rear) follow the opponent's facing,
+  with the rear preferentially claimed by Backstab Flick wielders. Only one
+  fighter per target may run a committed melee windup/strike at a time; its
+  turn frees immediately after the resolved hit, without waiting for the
+  weapon's cosmetic recovery. One other fighter may prepare a visibly held
+  Charged Breaker alongside that attack. Its charge uses the existing shared
+  weapon pose, then converts to the actual staged Charged Breaker when the
+  turn opens, with a timeout so blocked preparers cannot starve the gang.
+  A ready charge only gets priority within its actual safe strike reach.
+  Canceled charges restore authored idle weapon/hand stances, and both the
+  Light/Heavy stance adapter and dodge AI recognize the separate charging
+  phase. Fey Hyped double-strikes keep the turn through their second physical
+  hit. Counter Shield ripostes obey the same attack serialization. Both
+  close-in slots and outer waiting rings use WeakMap actor lookups with
+  frame-batched stale cleanup rather than repeated global scans; changing
+  to ranged/flask/staged combat releases stale melee assignments immediately.
+  Non-bandit special humanoids still use the original two-angle slots.
+  Testing Arena logs `tactic=`, `quickChance=`, `chasePxS=`, `flankT=`,
+  `sector=`, `attackOwner=`, `chargeOwner=`, and `chargeT=` for mobile diagnosis.
 - `docs/js/harlyao-relics.js` — boss-vault chests can drop a *bound* Harlyao
   Longsword/Broadsword with random, partial enchantments into the world
   inventory. Garanki Gabu (researcher's tent, "Shop") unbinds it for a fee,
@@ -184,17 +231,25 @@ Town Value (raised by extending the mine ladder, `docs/js/town-mine.js`) now pay
 - **Carpentry tiers.** Larger barn plans, incubator additions and Medium/Large processor plans need Town Value 1/2 at Dzibim's (`minTownValue` in `config/shops/shop-stock.json` and `config/farm-specializations.js`). Farm presets still grant any tier.
 - **Sale prices** rise +3% per Town Value, capped at +30% (`TownMine.salePriceMultiplier`/`applySaleBonus`). This covers the shipping box, store sales, and livestock and Nursery sales.
 
+## Town Mine depth: headroom, keystone chambers, planar bands
+
+Cavern ceilings rise gently with depth (`TownMine.ceilingHeightForFloor`: floor 1 = 1.00x, floor 61 = 2.40x, ~3.08x at 90) and deeper bands add local vaults; keystone floors (10..90) vault the chamber sanctum so the Great Door fits. `CavernGenerator` flattens the floor band of tall sculpts back to baseline height (`flattenTallFloor`) and exposes `roofHeightAt`/`floorHeightAt` for generation-time sampling. `scripts/test-mine-cavern-headroom.js` raycasts real carves.
+
+Floors 61..90 are planar bands. `js/underground-environment.js` (`window.UndergroundEnvironment.describe(areaId)`) is the one descriptor every darkness/hazard system asks for `{ kind, tradition, mineFloor, mineTier }`; ruins report their lich tradition through it, so `cloud-forest-fog.js` applies the same Tothal/Hronal/Kanthic darkness, tint and lantern policy to both. `js/planar-surfaces.js` holds the ice caps, icicle clusters, ice traction, lava shader/geometry and plasm surface/immersion math extracted from the ruin lich themes; `js/mine-planar-environment.js` plans (pure, in `TownMine.synthesizeFloorMapData`) and runs Tothium ice + roof-hung icicles, Hronium lava streams that a plain unbuffed jump (`PlayerAirMotionConfig.BASE`) always clears, and Kanthium plasm puddles (pull, visible sink, fire/holy-water cleansing). Hazard tiles never receive rocks, enemies or descent holes. `scripts/test-mine-planar-environment.js` covers all three bands on real carves.
+
+Planar floors replace the ghouls with **tradition-themed Mao'ao skeletons plus a planebent Skeeri flock** (9–15 enemies in all on 61–70, 12–18 on 71–80, 15–21 on 81–90). The skeletons go through `MinionCombat.makeEntity({ ruinTheme })`, so they get exactly the ruin Harlyao skeletons' tradition paint, Tothal/Hronal back stalagmites, Hronal lunge fire and Kanthic plasm drips (`MinePlanarEnvironment.addTimedPlasm`, 5 s), applied to the Mao'ao body. Floors 11–60 add **natural (non-planebent) Skeeri** beside the ghouls: earthy coats, no glowing eyes, one genotype per floor, and one nest of 1–3 babies of that genotype (`DenNestSystem.registerExternalNest` hold-to-take; taking a baby alerts the floor's brood via `SkeeriRuins.alertFlock`, a den without a mother). Planebent nests never appear in the mines. `TownMine.encounterPlan` rolls the total and the humanoid:Skeeri split (20–80 %) per visit. `js/mine-skeeri-flock.js` plans it once per visit: per-tile flight clearance (carved floor + local roof from the real mesh), 2–4 spread-out roost regions away from the arrival tile, validated hover points with a clear line to their region, and exactly three genotypes assigned one per bird. Its cave adapter (ground, roof, rock walls, straight-segment test, safe recovery, corpse landing) is the only collision authority the flock uses; `SkeeriRuins.mountFlock` runs it on the ruin's shared flight engine (no ground AI), staggering dives (≤3 at once, ≥0.45 s apart). Baked Skeeri sprites/GPU textures are now cached per genotype+pose and reference counted (`FlyingAnimalRig.create` accepts caller-owned `sharedTextures`), so birds sharing a coat share textures. Floor encounter spawning (Grehlr, the Ghoul roster and the flock) lives in `js/mine-floor-encounters.js` (extracted from `game.js`; `scripts/test-mine-floor-encounters.js`). Kills count toward descent like ghouls; `SkeeriRuins.flightLandingY` lands downed birds on the carved floor. `scripts/test-mine-skeeri-flock.js`.
+
 ## Downed companion, downed player (Second Wind), companion resilience perks
 
 - `docs/js/companion-downed.js` (`window.CompanionDowned`): a player companion at 0 Health is *downed*, not killed (`transitionCreatureToDeath` asks `tryDown` first). It rises on its own after 60 s (Quick Rally perk: up to 50% sooner) beside its master, or by a held Interact on it (shared `corpse_hold_loot` hold contract; base 4 s). The owner dying and respawning, Return to Camp / Return to Farm, or a held Interact on a Root Totem (base 3 s; only offered while a companion is down) revives it and brings it to the owner. State is keyed by Stable id so it survives area changes.
-- `docs/js/player-downed.js` (`window.PlayerDowned`): lethal combat damage and bleeding/burning/poison ticks put the player down for 30 s instead of respawning. While down: crawl at 30% speed, ranged weapon only (`useActiveAction`, `performDodge`, `Combat.input` are gated), hits taken cost 2 s of timer, and a kill by the player or their companion within 8 s of its last hit gives Second Wind (half Health). A ranged hit while down focuses the companion on that enemy. Drowning/hazard/scripted deaths still call `respawnPlayer` directly.
+- `docs/js/player-downed.js` (`window.PlayerDowned`): lethal combat damage and bleeding/burning/poison ticks put the player down for 30 s instead of respawning. While down: crawl at 30% speed, ranged weapon only (`useActiveAction`, `performDodge`, `Combat.input` are gated), hits taken cost 2 s of timer, and the death of a hostile creature damaged by the player or their companion gives Second Wind (half Health), even if an NPC lands the final blow or a lingering affliction kills it. A ranged hit while down focuses the companion on that enemy. Drowning/hazard/scripted deaths still call `respawnPlayer` directly.
 - `docs/js/player-crawl.js` (`window.PlayerCrawl`): the downed player's procedural **left-side lean crawl**. A player-only composer channel (`crawl`) sets the body's absolute yaw so the head points along the crawl heading and rolls the body 68° onto its left flank; the equipped tool only gets a translation-only world channel (`crawl-weapon`), so neck and weapon aim stay on the camera. The left hand is claimed through `HobunjiFreeHandPose` (read by `procedural-hand-frame-driver.js`; the right hand keeps the weapon) and runs a reach -> grab -> pull cycle built on the Overhead Punch dance arm (two resting arm lengths of reach, sin^0.45 snap, ~20 degree tilt at full extension; the hand stays planted while the body slides toward it), the legs are posed with `applyRecordedLegPose` (top leg tucks and kicks, bottom leg trails). Speed follows the arm pull (one stride per cycle); inputs more than 55° off the reach axis cannot be crawled, so the body pivots first (a 180° input is a u-turn).
 - Recorded ragdoll/prone leg poses are avatar-local, so channels flagged `absoluteLegs` (the `ragdoll` channel) tilt only the body: the composer keeps the leg group's orientation and applies just the summed translation. Before this the legs were rotated twice and the feet hung ~0.7 above the ground.
 - `docs/js/stable-companion-resilience.js` (`window.CompanionResilience`) owns the offense/defense/revival/Guardian Fury perks appended to the companion training tree and every number they produce. Held-revive perks multiply: Heel to Master (owner only) x Rallying Presence (anyone) = 0.5 x 0.5 = 75% shorter at max.
 
 ## Honeyfuzzle swarms, hive stumps and the Honeyfuzzle House
 
-Honeyfuzzles are hummingbird-like swarms: one creature entity drawn as an instanced flock with the new fly1/2/3 sprites softly blended together at staggered wing phases. Each bird's tailfeathers always layer underneath the body (primary pigment unless an expressed tailfeathers allele provides secondary color), with optional spectacles drawn above. They are always Medium (companions), live in hollow hive stumps in the wild (one long hold gives 1-3 fertile eggs and honey, then the stump collapses) and, on the farm, in a 1x1 Honeyfuzzle House bought from the carpenter instead of a barn or incubator. See [docs/architecture/honeyfuzzle.md](docs/architecture/honeyfuzzle.md).
+Honeyfuzzles are hummingbird-like swarms: one creature entity drawn as an instanced flock with the new fly1/2/3 sprites softly blended together at staggered wing phases. Each bird's tailfeathers always layer underneath the body (primary pigment unless an expressed tailfeathers allele provides secondary color), with optional spectacles drawn above. They are always Medium (companions), live in hollow hive stumps in the wild (one long hold gives exactly one queen plus honey, then the stump collapses) and, on the farm, in a 1x1 Honeyfuzzle House bought from the carpenter instead of a barn or incubator. See [docs/architecture/honeyfuzzle.md](docs/architecture/honeyfuzzle.md).
 
 ## Dev Companion window
 
@@ -328,7 +383,7 @@ will need addressing.
   in your chairs, potters around the farm, some afternoons back on their old
   town schedule).
 - **Children** (`docs/js/romance-family.js`): 3 months after the wedding a
-  pregnancy/egg is announced for same-species opposite-gender couples; the
+  pregnancy/egg is announced for biologically compatible opposite-gender couples; the
   first sleep in your farmhouse bed after 4 months brings the birth/hatching
   (or, for any other pairing, a dream in which the real character creator —
   `HobunjiOnboarding.openCreator`, the same creator UI plus its redesign/life
@@ -349,12 +404,19 @@ will need addressing.
 - Saved per character per world as `member.romanceState`. Executable coverage:
   `scripts/test-romance-dating.js`.
 
+### NPC agendas: fixed posts vs. deciding in the zone
+
+- Fixed tiles are for posts only: shopkeepers at their counters, smiths/carpenters/farmers/the Watch at work, Father Hunundi at the altar for prayers and Temple Service, Eldress Teacup at the communion fire during the Spirit Counsel, musicians performing, and everyone's own bed at night.
+- Everything else (meals, visits to the inn, days off, evenings at home, time in the square, attending services) is an `activity: "spendTime"` agenda beat naming only an **area** (`destinationArea`), what the NPC came for (`wants`: sit/eat/drink/chat/music/wander/visit) and optional `preferRoles`/`arrivalStationId`/`arrivalRole`. The NPC heads for an arrival spot there; once inside, `NpcActivityPlanner.runZoneLife` (`docs/js/npc-activity-planner.js`) picks from what the place actually offers (free seats, seats at tables for eating/drinking, people to talk to, a performance, role spots, room to wander), weighted by wants and personality, and holds that choice for 20–150 s before deciding again. People and performances are judged while the player is in the area; off-screen NPCs choose only among places.
+- Chairs named by tile in agenda data (`furniture_chair_<area>_<col>_<row>`) resolve to the chair registered on that tile even when it registered under its furniture instance id (`NpcScheduling.resolveNpcStationTarget`). Before this, seats such as Aliri's inn chair were never found and she wandered wherever she stood. A `spendTime` arrival seat that is missing or taken is only a preference; the NPC picks another spot in the area.
+- Long bed-only "home" windows were split into an evening at home (`spendTime` in the household's main room) and a shorter sleep. `scripts/test-npc-agenda-data-integrity.js` rejects a new leisure/plan beat pinned to a station.
+
 ### Family roadmap and hybrid schedules
 
-- An adoption dream now offers a direct decision before opening child creation. You may accept, or postpone until a later farmhouse sleep after **1, 14, or 28 in-game days**; the chosen earliest day persists through saves. Biological pregnancy and eggs are unchanged.
+- An adoption dream now offers a direct decision before opening child creation. You may accept, or postpone until a later farmhouse sleep after **1, 14, or 28 in-game days**; the chosen earliest day persists through saves. Biological pregnancy and eggs also apply between the Yubashi, Slagothim, Oliphanti and Kenkari/Rakako’an subspecies; the newborn randomly inherits either parent's species ID. On the pregnancy/egg announcement day, one month before the first eligible adoption dream, Father Hunundi queues a separate Pingdort letter (body intentionally unauthored), without replacing his doorstep visit. The letter body and biological groups are authored in `docs/config/romance-family-reproduction.js`.
 - `romance.family.maxChildrenPerMarriage` defaults to zero (unlimited), with optional positive caps. Siblings share the current household routines and individually saved usefulness XP; unique sibling conversations are not yet authored.
 - Once children finish toddlerhood, they become tagged villagers, form a social friendship with **Gantami Ginju**, and may visit town between 11:00 and 16:00 on a stable roll of 65% of days. They react to live village-child locations, prefer their listed friends, or use valid public stations; they stay at the farm when no safe town spot exists. Vat work has priority.
-- Spouses continue their existing authored NPC agenda during town visits (normally noon–17:00 every third day), returning to the farm routine for the other hours. `romance.spouse.townVisitsByNpc` permits authoring visits by weekday/time per spouse. The Farmwork manager assigns spouse/children/toddlers to plots, and the character command wheel assigns them to squeezing vats. Work levels are visible beside worker names.
+- Spouses continue their existing authored NPC agenda during town visits (normally noon–17:00 every third day), returning to the farm routine for the other hours. `romance.spouse.townVisitsByNpc` permits authoring visits by weekday/time per spouse. The Farmwork manager assigns spouses, children, and toddlers to plots; only children and toddlers can be assigned to squeezing vats through the character command wheel. Work levels are visible beside worker names.
 
 ## Child proportions
 
@@ -366,3 +428,18 @@ while their head only shrinks to `childHeadScaleMultiplier` of an adult head:
 and toddlers), and `character-rig-scale.js` re-enlarges just the head at the
 neck rig's head-scale bone by head ÷ body — the same bone the rig editor's
 head scale drives. `character-dimensions.js` accounts for it.
+
+
+### Enchantment formula research
+
+Garanki studies a bound weapon when unbinding/re-registering it. Every enchantment has five distinct formulas; the number discovered determines its available level (I–V), independent of discovery order. Reapplying a learned enchantment upgrades that weapon to the highest known level using the normal service fee. Flourish-slot permissions remain independently learned. Level I retains the original effect. Affliction buildup, enhanced resource grants and Sicced companion power gain 50% of their Level I magnitude per additional level (1×, 1.5×, 2×, 2.5×, 3×); Spirit Heal, Living Gust and False Bearing retain 25% per level (up to 2× at V). Self-costs, affliction rules, trigger probabilities (except False Bearing's existing rank scaling) and planar alignment counts do not increase. Legacy saves and bound keys retain level/formula I.
+
+Formula roll per enchantment on a recovered weapon:
+- Bandit captains: I or II for every non-Fey enchantment; II chance 10%, 25%, 40%, 55% at 5–8 stars.
+- Solitary wall-coffin skeletons and non-final Harlyao chests: II/III/IV; III chance 12/24/36%, IV chance 1/2/3% at cave/hole/lich rarity. Ordinary skeletons do not enter this reward pool.
+- Lich corpses and final Harlyao chests: IV (96%) or V (4%).
+- Ordinary relics: I. Fey weapons have a separate I–V pool; Boney prioritizes still-missing Fey research.
+
+Every Harlyao chest (including secret and final chests) awards one equipment item: 50% bound weapon, 50% tier-weighted trinket. Artifacts, metal bars, mastery rewards and lockpicking material bonuses remain separate. The separate dev Hachutu temple retains its authored reward rules.
+
+The formula is part of the bound pack key, so pickup, custody, save/load and registration preserve its identity. Applied levels persist alongside the actual weapon enchantments and are visible in Garanki's services, the combat loadout and mobile diagnostics.

@@ -30,6 +30,7 @@ sandbox.globalThis = sandbox;
 sandbox.window = sandbox; // Production LOS helpers read optional world-volume globals through window.
 vm.createContext(sandbox);
 vm.runInContext(`
+  const PROJECTILE_COLLIDER_SCALE = .5;
   const opaqueSpriteBoundsCache = new WeakMap();
   const thrownRadiusByDefinition = new WeakMap();
   ${productionBlock('opaqueSpriteBounds', 'createProjectileMesh')}
@@ -48,11 +49,11 @@ assert.equal(H.opaqueSpriteBounds(image), bounds, 'each decoded image gets just 
 const def = { rangedType: 'thrown', projectileRadiusPx: 8 }; // Original default radius would falsely strike the cliff.
 const plane = { geometry: { parameters: { width: 0.5 } }, scale: { x: 1 }, userData: { opaqueBounds: bounds } }; // Native live held projectile plane.
 const projectile = { def, mesh: { userData: { projectilePlane: plane } }, visual: { scale: { x: 1 } } };
-assert.ok(Math.abs(H.projectileCollisionRadiusWorld(projectile) - 0.05) < 1e-9, 'world collision radius follows the thin opaque spear rather than its full plane');
-assert.equal(H.projectileAimRadiusWorld(def), 0.25, 'before sprite decode, aim uses the safe authored projectile radius');
+assert.ok(Math.abs(H.projectileCollisionRadiusWorld(projectile) - 0.025) < 1e-9, 'world collision radius follows the thin opaque spear rather than its full plane');
+assert.equal(H.projectileAimRadiusWorld(def), 0.125, 'before sprite decode, aim uses the safe authored projectile radius');
 H.thrownRadiusByDefinition.set(def, H.projectileCollisionRadiusWorld(projectile));
-assert.ok(Math.abs(H.projectileAimRadiusWorld(def) - 0.05) < 1e-9, 'after decode, reticle and NPC LOS use the same opaque radius');
-assert.equal(H.opaqueProjectileRadiusWorld({ rangedType: 'crossbow', projectileRadiusPx: 8 }, plane), 0.25, 'ordinary non-thrown shots retain the authored radius');
+assert.ok(Math.abs(H.projectileAimRadiusWorld(def) - 0.025) < 1e-9, 'after decode, reticle and NPC LOS use the same opaque radius');
+assert.equal(H.opaqueProjectileRadiusWorld({ rangedType: 'crossbow', projectileRadiusPx: 8 }, plane), 0.125, 'ordinary non-thrown shots use the reduced radius');
 
 const c = { id: 'omgurku-shooter', x: 0, y: 0, def: {}, health: 20 }, opponent = { id: 'porakaneki-target', x: 128, y: 0, health: 20 }; // Two combatants on separated four-tile shelves.
 assert.equal(H.ledgesBlockMeleeApproach(c, opponent), false, 'clear same-level travel may transition to melee');
@@ -94,7 +95,7 @@ sandbox.deps.canOccupyAt = (_x, _y, radius) => { rayRadii.push(radius); return t
 sandbox.deps.hostileObjects = [c, opponent]; // Both tribes are hostileObjects, but the target is not an ally blocking its own shot.
 const clearOpponent = H.computeBanditLos(c, opponent, def);
 assert.equal(clearOpponent.clear, true, 'the actual rival tribe target cannot block its own ranged sightline');
-assert.ok(rayRadii.length > 0 && rayRadii.every(radius => Math.abs(radius - 0.05 * sandbox.deps.TILE) < 1e-9), 'NPC LOS occupancy checks use the opaque PNG radius, not the old full-plane radius');
+assert.ok(rayRadii.length > 0 && rayRadii.every(radius => Math.abs(radius - 0.025 * sandbox.deps.TILE) < 1e-9), 'NPC LOS occupancy checks use the opaque PNG radius, not the old full-plane radius');
 const ally = { id: 'omgurku-ally', health: 20 }; // A third actor really should obstruct the thrown spear.
 sandbox.deps.hostileObjects.push(ally);
 assert.equal(H.computeBanditLos(c, opponent, def).kind, 'ally', 'a different actor continues to block a friendly-fire shot');

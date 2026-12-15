@@ -27,6 +27,9 @@
   if (existing?.installed) return;
 
   const originalRender = rendererProto.render;
+  // WebGPURenderer (?renderer=webgpu) runs this same WebGLRenderer.prototype chain: js/render-hooks.js routes it here and
+  // picks the native draw at the bottom, so one wrapper serves both renderers.
+  const baseRenderOf = () => originalRender;
   if (originalRender.__hobunjiOutlineRenderPerfWrapped) {
     window.OutlineRenderPerformance = originalRender.__hobunjiOutlineRenderPerfApi || existing || { installed: true };
     return;
@@ -38,8 +41,9 @@
   const MASK_MATERIAL_ID = (1 << 3) >>> 0;
   const MASK_PNG_OCCLUDER = (1 << 4) >>> 0;
   const MASK_MIST = (1 << 5) >>> 0; // cloud-forest-fog.js mist cylinders: game.js redraws just this layer over the outline passes.
-  const TARGET_ALPHA_FILL_LAYER = 30; // Temporary per-draw layer used only to render flat alpha-cutout target cards as filled billboard silhouettes.
-  const WORLD_TEXT_OVERLAY_LAYER = 6; // Reserved here to carry depth-disabled world text outside the shell/post-process passes.
+  const TARGET_ALPHA_FILL_LAYER = globalThis.HobunjiRenderLayers?.TARGET_ALPHA_FILL ?? 30; // Temporary per-draw layer used only to render flat alpha-cutout target cards as filled billboard silhouettes.
+  const WORLD_TEXT_OVERLAY_LAYER = globalThis.HobunjiRenderLayers?.WORLD_TEXT_OVERLAY ?? 6; // Reserved here to carry depth-disabled world text outside the shell/post-process passes.
+  const SCORE_ACTOR_DEPTH_LAYER = globalThis.HobunjiRenderLayers?.SCORE_ACTOR_DEPTH ?? 24; // Temporary colorless character silhouette pass; unlike ordinary world text, active Scratchbone notes must NOT draw over the player or NPCs.
   const WORLD_TEXT_RENDER_ORDER_MIN = 1200; // WorldPopupText is 1200/1201; AmbientDialogue text/chatheads are 1210/1211.
   const BASE_REUSE_MAX_AGE_MS = 250; // Safety guard only; sequence adjacency is the primary gate.
   const LOG_INTERVAL_MS = 5000;
@@ -62,8 +66,15 @@
   let suppressedMaterialIdPasses = 0; // Debug counter: material-seam source draws blocked by wrappedRender().
   let suppressedCompositeActivations = 0; // Debug counter: post composites whose non-shell uniforms were zeroed.
   let finalWorldTextOverlayPasses = 0; // Debug counter: final canvas draws containing only popup/dialogue text planes.
+  let scoreActorDepthPasses = 0; // Number of active exterior-score frames that retained player/NPC silhouettes above cliff-visible notes.
+  let scoreActorDepthMeshes = 0; // Last frame's real actor meshes drawn into the depth-only score mask, exposed to mobile Pixel Probe.
+  let scoreActorRootProvider = null; // game.js supplies authoritative live player, NPC, hostile and animal roots; consulted only when a puzzle score is visible.
   let withheldWorldTextBasePasses = 0; // Debug counter: offscreen base draws where text was intentionally reserved for the final overlay.
   let abandonedWorldTextOverlays = 0; // Debug counter: stale pending overlays restored by the next base pass instead of reaching presentation.
+  let auxiliaryWorldBasePassesPreserved = 0; // Offscreen auxiliary renders no longer abandon the gameplay frame's pending popup/glyph overlay.
+  let scoreFramesWithMissingActorMask = 0; // Count visible-score frames suppressed because a trustworthy character mask was unavailable.
+  let scoreFramesWithActorMask = 0; // Count score frames successfully presented with their character-depth silhouette.
+  let lastScoreMaskStatus = 'not-checked'; // Mobile Pixel Probe differentiates a missing actor provider/mask from normal plate invisibility.
   let targetAlphaCutoutPasses = 0; // Target-outline passes where alpha-cutout parity preparation ran.
   let targetAlphaCutoutMeshesPrepared = 0; // Alpha-tested meshes given the per-draw target-mask hook.
   let targetAlphaShaderPatches = 0; // Target ShaderMaterials upgraded to sample source alpha before painting red/green.
@@ -103,21 +114,28 @@
     return null;
   }
 
+  // A scene that opts in with userData.hobunjiOutlineSequenceNeutral is an isolated proxy scene (the actor and
+  // distant-scenery occlusion probes) that is never added to the world and never touches its matrices. It is not a
+  // base frame and must not end the world scene's matrix-reuse sequence, or every later pass re-walks the whole scene.
+  const isSequenceNeutralScene = scene => scene?.userData?.hobunjiOutlineSequenceNeutral === true;
+
   function classifyPass(renderer, scene, camera) {
+    if (isSequenceNeutralScene(scene)) return 'other';
     const mask = Number(camera?.layers?.mask ?? 0) >>> 0;
     const override = scene?.overrideMaterial || null;
     const target = renderer.getRenderTarget?.() || null;
 
     if (
       mask === MASK_SHELL
-      && override?.isShaderMaterial
+      && (override?.isShaderMaterial || override?.isNodeMaterial)
       && override.side === THREE.BackSide
       && override.uniforms?.uThickness
     ) return 'shell';
+    if (mask === MASK_SHELL && override?.userData?.hobunjiScreenOutlineMask === true) return 'screenOutlineMask';
 
     if (
       mask === MASK_TARGET
-      && override?.isShaderMaterial
+      && (override?.isShaderMaterial || override?.isNodeMaterial)
       && override.side === THREE.BackSide
       && override.uniforms?.uThickness
       && override.uniforms?.uColor
@@ -125,7 +143,7 @@
 
     if (
       mask === MASK_MATERIAL_ID
-      && override?.isShaderMaterial
+      && (override?.isShaderMaterial || override?.isNodeMaterial)
       && override.uniforms?.uIdColor
     ) return 'materialId';
 
@@ -135,16 +153,15 @@
     // The final outline composite is a fullscreen post scene. Its camera normally
     // uses only the default layer, so camera.layers === MASK_ALL is not a valid
     // requirement for recognizing the presentation pass.
-    if (!target && !override && findOutlineCompositeMaterial(scene)) return 'postOrDirect';
-
     if (mask === MASK_ALL && !override) {
-      return target ? 'base' : 'postOrDirect';
+      return target ? 'base' : 'postOrDirect'; // Ordinary direct gameplay never needs a composite-material scan.
     }
+    if (!target && !override && findOutlineCompositeMaterial(scene)) return 'postOrDirect';
     return 'other';
   }
 
   function isSecondaryOutlinePass(pass) {
-    return pass === 'shell' || pass === 'target' || pass === 'materialId' || pass === 'pngDepth' || pass === 'mist';
+    return pass === 'shell' || pass === 'screenOutlineMask' || pass === 'target' || pass === 'materialId' || pass === 'pngDepth' || pass === 'mist';
   }
 
   function materialForGroup(mesh, group) {
@@ -161,7 +178,7 @@
     );
   }
 
-  const targetAlphaFillMaterial = new THREE.ShaderMaterial({
+  const targetAlphaFillMaterial = window.OutlineNodeMaterials?.enabled(THREE) ? window.OutlineNodeMaterials.targetFill(THREE) : new THREE.ShaderMaterial({
     uniforms: {
       uColor: { value: new THREE.Color(0xff2a1f) },
       uAlpha: { value: 0.42 },
@@ -207,6 +224,7 @@
   targetAlphaFillMaterial.userData.hobunjiTargetAlphaFill = true;
 
   function ensureTargetAlphaAwareShader(material) {
+    if (material?.isNodeMaterial) return material.userData?.hobunjiTargetAlphaAware === true; // Built alpha-aware (js/outline-node-materials.js).
     if (!material?.isShaderMaterial || !material.uniforms?.uColor || !material.uniforms?.uThickness) return false;
     material.userData ||= {};
     if (material.userData.hobunjiTargetAlphaAware === true) return true;
@@ -300,7 +318,8 @@
 
     let prepared = 0;
     const fillEntries = [];
-    scene?.traverse?.(object => {
+    const traverse = scene?.traverseVisible || scene?.traverse; // Match native renderer visibility; older isolated tools fall back to ordinary traversal.
+    traverse?.call(scene, object => {
       if (!object?.isMesh || !object.layers?.test?.(camera.layers)) return;
       const materials = Array.isArray(object.material) ? object.material : [object.material];
       if (!materials.some(isAlphaCutoutMaterial)) return;
@@ -357,7 +376,7 @@
       camera.layers.set(TARGET_ALPHA_FILL_LAYER);
       renderer.autoClear = false;
       if (shadowMap?.enabled) shadowMap.autoUpdate = false;
-      originalRender.call(renderer, scene, camera);
+      baseRenderOf(renderer).call(renderer, scene, camera);
       targetAlphaFillPasses++;
       targetAlphaFillMeshesDrawn += entries.length;
       return true;
@@ -391,15 +410,25 @@
     return Array.isArray(material) ? material.some(isWorldTextOverlayMaterial) : isWorldTextOverlayMaterial(material);
   }
 
-  // This used to traverse the whole scene on EVERY base pass (thousands of nodes in a
-  // wilderness zone) to find the handful of popup/dialogue planes. The set of candidate meshes
-  // only changes when the scene graph changes, so it is cached per scene and re-derived when an
-  // add()/remove()/clear() happened anywhere since the last scan, plus a periodic safety rescan
-  // for a mesh whose renderOrder/material changed after it was attached. Each frame still
-  // re-checks the predicate and re-reads layer mask/visibility of the cached candidates.
+  // This used to traverse the entire scene whenever any node was attached or removed.
+  // A scene add/remove can happen dozens of times inside a frame (VFX,
+  // temporary render chunks, props). Structure epochs still serve the score
+  // actor cache below, but must not force a full-world text search each time.
+  // On an add to an already-scanned scene, inspect only the attached subtree
+  // at the next base pass; removal is handled by the live ancestor check.
+  // A periodic full scan keeps late renderOrder/material edits discoverable.
   const WORLD_TEXT_RESCAN_MS = 1000;
-  const worldTextCandidates = new WeakMap(); // scene -> { epoch, at, meshes }
-  let structureEpoch = 0;
+  const worldTextCandidates = new WeakMap(); // Scene -> { at, meshes: Set }; reused between incidental structure changes.
+  const pendingWorldTextRoots = new WeakMap(); // Scene -> Set of newly attached roots, consumed before the next base render.
+  const sceneStructureEpochs = new WeakMap(); // Scene -> revision, still used by score-actor mesh discovery.
+  let worldTextFullScans = 0; // Shown in OutlineRenderPerformance.snapshot() to audit actual whole-scene work.
+  let worldTextIncrementalRoots = 0; // Counts attached subtrees examined without a full-scene scan.
+  let worldTextCacheHits = 0; // Counts base-pass collections using the candidate set without rescanning.
+  function owningScene(object) {
+    for (let node = object; node; node = node.parent) if (node.isScene) return node;
+    return null; // Detached groups do not belong to the active scene.
+  }
+  function sceneStructureEpoch(scene) { return sceneStructureEpochs.get(scene) || 0; }
 
   function installStructureEpoch() {
     for (const proto of [THREE.Object3D?.prototype, THREE.Scene?.prototype]) {
@@ -407,8 +436,30 @@
       for (const method of ['add', 'remove', 'clear']) {
         const previous = proto[method];
         if (typeof previous !== 'function' || previous.__hobunjiStructureEpochWrapped) continue;
-        const wrapped = function structureEpochWrapped(...args) { structureEpoch++; return previous.apply(this, args); };
-        Object.assign(wrapped, previous); // Other modules recognise their own wrapper on proto.add by marker properties; keep those visible.
+        const wrapped = function structureEpochWrapped(...args) {
+          const scene = owningScene(this); // Read before remove()/clear() detach children.
+          const previousRootCount = this === scene ? scene.children.length : undefined; // Detect missed direct root edits before this observed mutation.
+          const result = previous.apply(this, args);
+          if (scene) {
+            sceneStructureEpochs.set(scene, sceneStructureEpoch(scene) + 1);
+            // The static wall owner retires an enrolled root/leaf on structural edits.
+            window.DenseForestWallBatches?.noteStaticTopologyChange?.(this);
+            window.WildernessDistanceCull?.noteSceneTopology?.(scene,this,method,args); // Reuse this same topology observer for candidate-root invalidation.
+            if (this === scene) window.TerrainRenderChunks?.noteSceneTopology?.(scene,this,method,args,previousRootCount); // Only root attachments can change terrain geometry owners.
+            // Share the existing topology notification with instanced bounds; no second Object3D.add wrapper.
+            if (method === 'add' && typeof window !== 'undefined') window.InstancedMeshBounds?.noteSceneAttachment?.(scene, args);
+            if (method === 'add' && worldTextCandidates.has(scene)) {
+              let pending = pendingWorldTextRoots.get(scene);
+              if (!pending) {
+                pending = new Set(); // Coalesces repeated reparentings inside one frame.
+                pendingWorldTextRoots.set(scene, pending);
+              }
+              for (const object of args) if (object?.isObject3D) pending.add(object);
+            }
+          }
+          return result;
+        };
+        Object.assign(wrapped, previous); // Preserve downstream wrappers' metadata and unwrapping.
         wrapped.__hobunjiStructureEpochWrapped = true;
         proto[method] = wrapped;
       }
@@ -416,20 +467,60 @@
   }
   installStructureEpoch();
 
-  function collectWorldTextOverlayEntries(scene) {
+  function collectWorldTextOverlayEntries(scene, activeScoreMeshes) {
     if (!scene?.traverse) return [];
     const now = performance.now();
     let cached = worldTextCandidates.get(scene);
-    if (!cached || cached.epoch !== structureEpoch || now - cached.at > WORLD_TEXT_RESCAN_MS) {
-      const meshes = [];
-      scene.traverse(object => { if (isWorldTextOverlayMesh(object)) meshes.push(object); });
-      cached = { epoch: structureEpoch, at: now, meshes };
+    if (!cached || now - cached.at >= WORLD_TEXT_RESCAN_MS) {
+      const meshes = new Set(); // Rebuilt periodically; invalid candidate references are not retained forever.
+      scene.traverse(object => { if (isWorldTextOverlayMesh(object)) meshes.add(object); });
+      cached = { at: now, meshes };
       worldTextCandidates.set(scene, cached);
+      pendingWorldTextRoots.delete(scene); // The complete scan already saw all currently attached subtrees.
+      worldTextFullScans++;
+    } else {
+      const pending = pendingWorldTextRoots.get(scene);
+      if (pending?.size) {
+        for (const root of pending) {
+          if (owningScene(root) !== scene) continue; // It was removed/moved again before the next render.
+          // A whole subtree may be queued along with every child while it is
+          // assembled in the live scene. The ancestor already visits them all;
+          // rescanning each child would turn one build into quadratic work.
+          let coveredByQueuedAncestor = false; // Used only to skip redundant descendant scans in this flush.
+          for (let parent = root.parent; parent; parent = parent.parent) {
+            if (pending.has(parent)) { coveredByQueuedAncestor = true; break; }
+          }
+          if (coveredByQueuedAncestor) continue;
+          root.traverse?.(object => {
+            if (isWorldTextOverlayMesh(object)) cached.meshes.add(object);
+          });
+          worldTextIncrementalRoots++;
+        }
+        pending.clear();
+      } else worldTextCacheHits++;
+    }
+    // The puzzle owner knows which plates are active right now. Seed the
+    // existing candidate set directly instead of depending on its periodic scan.
+    if (activeScoreMeshes) for (const mesh of activeScoreMeshes) {
+      if (mesh?.userData?.puzzleCaveScoreOverlay === true && isWorldTextOverlayMesh(mesh)) cached.meshes.add(mesh);
     }
     const entries = [];
     for (const object of cached.meshes) {
+      // Material/renderOrder can change, or a child may have moved to a
+      // different scene. Check live ancestry before touching render layers.
       if (!isWorldTextOverlayMesh(object)) continue;
-      entries.push({ object, originalLayerMask: object.layers.mask, originalVisible: object.visible !== false });
+      let visible = true;
+      let node = object;
+      while (node && node !== scene) {
+        if (node.visible === false) visible = false;
+        node = node.parent;
+      }
+      if (node !== scene) {
+        cached.meshes.delete(object); // Removal never leaves a stale scene's mesh behind.
+        continue;
+      }
+      if (!visible || scene.visible === false) continue;
+      entries.push({ object, originalLayerMask: object.layers.mask, originalVisible: true });
     }
     return entries;
   }
@@ -457,9 +548,87 @@
     if (pending) {
       restoreWorldTextBaseVisibility(pending.entries);
       restoreWorldTextOverlayLayers(pending);
-      abandonedWorldTextOverlays++;
+      if (pending.entries.length) abandonedWorldTextOverlays++;
     }
     pendingWorldTextOverlayByRenderer.delete(renderer);
+  }
+
+  // Restore a one-off depth-only actor pass before drawing cliff-visible score notes.
+  // There is no new scene scan while the score is hidden. The authored PNG/rig
+  // materials supply their true alpha-cutout silhouette (not bounding boxes or
+  // an opaque substitute material), and are restored immediately afterwards.
+  const scoreActorMeshCache = new WeakMap(); // Reuses each stable rig's meshes until the existing scene structure epoch changes.
+  function prepareScoreActorDepth(scene) {
+    const layerStates = []; // Original layer membership of only the meshes eligible to write actor depth.
+    const materialStates = []; // Preserve original depth/color/alpha state for each authored rig material.
+    const seenMeshes = new Set(); // A corpse or companion may appear in more than one gameplay collection.
+    const seenMaterials = new Set(); // Shared material instances must be modified/restored only once.
+    const maskCutoff = Number(window.HobunjiSpritePngSurface?.maskAlphaTest?.()) || 0.35; // Match the established solid-coverage PNG depth threshold.
+    const restore = () => {
+      for (const [node, layers] of layerStates) node.layers.mask = layers;
+      for (const [material, colorWrite, depthWrite, depthTest, depthFunc, alphaTest] of materialStates) {
+        material.colorWrite = colorWrite;
+        material.depthWrite = depthWrite;
+        material.depthTest = depthTest;
+        material.depthFunc = depthFunc;
+        material.alphaTest = alphaTest;
+      }
+    };
+    let roots = [];
+    try { roots = scoreActorRootProvider?.() || []; } catch (_) { return { meshes: 0, restore }; }
+    try {
+      for (const root of roots) {
+        // Settled corpses are ordinary world art, not character x-ray silhouettes.
+        if (!root?.traverse || root.userData?.corpseNoSecondaryPasses) continue;
+        let attached = false; // Only visible character rigs in the active scene may write this depth mask.
+        for (let node = root; node; node = node.parent) {
+          if (node.visible === false) break;
+          if (node === scene) { attached = true; break; }
+        }
+        if (!attached) continue;
+        let cached = scoreActorMeshCache.get(root);
+        if (!cached || cached.epoch !== sceneStructureEpoch(scene)) {
+          const meshes = []; // Include hidden branches; visibility can change without a scene graph mutation.
+          root.traverse(node => { if (node?.isMesh) meshes.push(node); });
+          cached = { epoch: sceneStructureEpoch(scene), meshes };
+          scoreActorMeshCache.set(root, cached);
+        }
+        for (const node of cached.meshes) {
+          if (!node.layers || seenMeshes.has(node)) continue;
+          let visible = true;
+          for (let ancestor = node; ancestor && ancestor !== root; ancestor = ancestor.parent) {
+            if (ancestor.visible === false) { visible = false; break; }
+          }
+          if (!visible) continue;
+          const materials = Array.isArray(node.material) ? node.material : [node.material]; // Preserve the entire authored mesh material assignment.
+          // Transparent overlays without an actual alpha cutout, including additive
+          // creature eye/glow planes, would stamp their full rectangle into depth.
+          if (!materials.length || materials.some(material => !material
+              || material.visible === false || material.colorWrite === false || Number(material.opacity) <= 0 || material.depthTest === false
+              || (THREE.AdditiveBlending !== undefined && material.blending === THREE.AdditiveBlending)
+              || (material.transparent && material.map && !(Number(material.alphaTest) > 0)))) continue;
+          seenMeshes.add(node);
+          layerStates.push([node, node.layers.mask]);
+          node.layers.enable(SCORE_ACTOR_DEPTH_LAYER);
+          for (const material of materials) {
+            if (seenMaterials.has(material)) continue;
+            seenMaterials.add(material);
+            materialStates.push([material, material.colorWrite, material.depthWrite, material.depthTest, material.depthFunc, material.alphaTest]);
+            material.colorWrite = false;
+            material.depthWrite = true;
+            material.depthTest = true;
+            material.depthFunc = THREE.LessEqualDepth; // Never let a farther character replace a nearer silhouette.
+            if (material.map && Number(material.alphaTest) > 0) {
+              material.alphaTest = Math.max(Number(material.alphaTest), maskCutoff); // Use actual solid PNG pixels, not antialiased fringe.
+            }
+          }
+        }
+      }
+    } catch (_) {
+      restore(); // Errors during a rig update cannot leak material or layer mutations.
+      return { meshes: 0, restore() {} };
+    }
+    return { meshes: layerStates.length, restore };
   }
 
   // Render only reserved layer 6 onto the already-composited canvas. Parent Groups
@@ -494,7 +663,69 @@
       camera.layers.set(WORLD_TEXT_OVERLAY_LAYER);
       renderer.autoClear = false;
       if (shadowMap?.enabled) shadowMap.autoUpdate = false;
-      originalRender.call(renderer, scene, camera);
+      const scoreNotes = pending.entries.filter(entry => entry.object.userData?.puzzleCaveScoreOverlay === true); // Only plate-revealed Scratchbone ink and halos need character silhouettes.
+      let mask = null;
+      const scoreMaterialStates = new Map(); // Shared note materials must restore their original depth test exactly once.
+      const scoreOrderStates = []; // Keep ordinary text above note ink/glow without a second overlay draw.
+      const temporarilyHiddenNotes = []; // Fail closed when the game cannot provide a trustworthy character mask.
+      try {
+        if (scoreNotes.length) {
+          if (typeof renderer.clearDepth === 'function' && typeof scoreActorRootProvider === 'function') {
+            mask = prepareScoreActorDepth(scene);
+          }
+          if (!mask?.meshes) {
+            // An unavailable/missing actor mask must not silently turn active
+            // score notes into a player/NPC-covering HUD effect.
+            scoreFramesWithMissingActorMask++;
+            scoreActorDepthMeshes = 0;
+            lastScoreMaskStatus = typeof scoreActorRootProvider !== 'function' ? 'provider-unavailable'
+              : typeof renderer.clearDepth !== 'function' ? 'depth-clear-unavailable' : 'no-attached-actor-mesh';
+            for (const entry of scoreNotes) {
+              temporarilyHiddenNotes.push(entry.object);
+              entry.object.visible = false;
+            }
+          } else {
+            renderer.clearDepth(); // The outline composite owns canvas color; only its now-stale depth buffer is cleared.
+            camera.layers.set(SCORE_ACTOR_DEPTH_LAYER);
+            try {
+              baseRenderOf(renderer).call(renderer, scene, camera); // Colorless alpha-aware silhouettes of the player, NPCs, hostiles and animals.
+              scoreActorDepthPasses++;
+              scoreActorDepthMeshes = mask.meshes;
+              scoreFramesWithActorMask++;
+              lastScoreMaskStatus = 'presented';
+            } finally {
+              mask.restore(); // Do not leave rig material colorWrite/depthWrite or layer membership changed during final note draw.
+              mask = null;
+            }
+            let minTextOrder = Infinity, maxScoreOrder = -Infinity; // Compare only the meshes actually reserved for this frame.
+            for (const entry of pending.entries) {
+              if (entry.object.userData?.puzzleCaveScoreOverlay === true) maxScoreOrder = Math.max(maxScoreOrder, entry.object.renderOrder);
+              else minTextOrder = Math.min(minTextOrder, entry.object.renderOrder);
+            }
+            const orderShift = Number.isFinite(minTextOrder) ? Math.max(0, maxScoreOrder - minTextOrder + 1) : 0;
+            for (const entry of scoreNotes) {
+              const object = entry.object;
+              const materials = Array.isArray(object.material) ? object.material : [object.material];
+              for (const material of materials) {
+                if (!material || scoreMaterialStates.has(material)) continue;
+                scoreMaterialStates.set(material, material.depthTest);
+                material.depthTest = true; // The score ignores the cliff but obeys foreground character depth.
+              }
+              if (orderShift) {
+                scoreOrderStates.push([object, object.renderOrder]);
+                object.renderOrder -= orderShift; // Preserve halo/ink relative ordering below damage text/dialogue.
+              }
+            }
+            camera.layers.set(WORLD_TEXT_OVERLAY_LAYER);
+          }
+        }
+        baseRenderOf(renderer).call(renderer, scene, camera); // Ordinary popup/dialogue text remains depth-independent.
+      } finally {
+        mask?.restore();
+        for (const [material, depthTest] of scoreMaterialStates) material.depthTest = depthTest;
+        for (const [object, order] of scoreOrderStates) object.renderOrder = order;
+        for (const note of temporarilyHiddenNotes) note.visible = true;
+      }
       finalWorldTextOverlayPasses++;
       return true;
     } finally {
@@ -567,8 +798,8 @@
     if (now - lastLogAt < LOG_INTERVAL_MS) return;
     lastLogAt = now;
 
-    if (windowStats.shell?.renders) {
-      const order = ['base', 'pngDepth', 'shell', 'target', 'mist', 'materialId', 'postOrDirect'];
+    if (windowStats.shell?.renders || windowStats.screenOutlineMask?.renders) {
+      const order = ['base', 'pngDepth', 'shell', 'screenOutlineMask', 'target', 'mist', 'materialId', 'postOrDirect'];
       const parts = order.map(passSummary).filter(Boolean);
       parts.push(`matrix-reuse ${windowReusedSceneMatrixPasses}x`);
       if (windowSkippedShadowAutoUpdates) parts.push(`shadow-reuse ${windowSkippedShadowAutoUpdates}x`);
@@ -607,6 +838,9 @@
   }
 
   function updateSequence(renderer, scene, pass, endedAt, reused) {
+    // The isolated mist pass reuses world depth without modifying world matrices.
+    if (pass === 'mist' && scene?.userData?.cloudForestMistRedraw) return;
+    if (isSequenceNeutralScene(scene)) return; // Isolated probe scenes leave the world scene's reuse sequence intact.
     if (pass === 'base') {
       reuseSequenceByRenderer.set(renderer, { scene, baseAt: endedAt });
       return;
@@ -623,7 +857,64 @@
 
   function wrappedRender(scene, camera) {
     const renderer = this;
-    const pass = classifyPass(renderer, scene, camera);
+    if (window.HeldObjectRenderOrder?.replayingDepth) {
+      // Held/shell replays can reach this hook through other render decorators.
+      // They may use the world camera and target while rewriting cutout depth
+      // materials. Keep the base frame's overlay pending and out of those draws.
+      const pending = pendingWorldTextOverlayByRenderer.get(renderer); // Only overlays from this renderer's matching world frame can enter the replay.
+      if (pending?.scene !== scene) return baseRenderOf(renderer).call(renderer, scene, camera);
+      const hidden = []; // Remember only entries still visible after the replay's own scissor culling.
+      for (const { object } of pending.entries) {
+        if (!object.visible) continue;
+        hidden.push(object);
+        object.visible = false;
+      }
+      try {
+        return baseRenderOf(renderer).call(renderer, scene, camera);
+      } finally {
+        for (const object of hidden) object.visible = true;
+      }
+    }
+    let auxiliaryCameraHidden = null; // Pending popup/glyph meshes temporarily withheld from a same-scene auxiliary camera draw.
+    let pass = classifyPass(renderer, scene, camera);
+    if (pass === 'base') {
+      const pending = pendingWorldTextOverlayByRenderer.get(renderer); // Existing frame must reach the post composite even if a separate world preview renders meanwhile.
+      if (pending && (pending.scene !== scene || pending.camera !== camera)) {
+        // A genuine gameplay zone change may use the same renderer and camera;
+        // GridTileAccessors is the authority on which scene actually became active.
+        // An auxiliary scene/camera is NOT a new base frame, however, and may not
+        // invalidate the pending glyphs or floating text for the visible frame.
+        let auxiliaryScene = false; // Only offscreen draws of a non-active scene may preserve an older scene's overlay.
+        let auxiliaryCamera = false; // A different cinematic/gameplay camera must instead replace its own old pending frame.
+        if (pending.scene !== scene) {
+          let activeScene = null; // Resolve the gameplay owner only on a scene change, not every world render.
+          try { activeScene = window.GridTileAccessors?.getActiveScene?.() || null; } catch (_) {}
+          auxiliaryScene = activeScene !== scene;
+        } else if (pending.camera !== camera) {
+          let activeCamera = null; // The combat dependency uses the live gameplay camera, including cinematic transitions.
+          try { activeCamera = window.Combat?.deps?.getActiveCamera?.() || null; } catch (_) {}
+          auxiliaryCamera = !!activeCamera && activeCamera !== camera;
+          // Without a camera authority, prefer accepting a new world camera rather than
+          // indefinitely presenting glyphs from a stale camera after a scene transition.
+        }
+        if (pending.explicit || auxiliaryScene || auxiliaryCamera) {
+          auxiliaryWorldBasePassesPreserved++;
+          if (auxiliaryCamera) {
+            // The auxiliary camera traverses this same scene with every layer
+            // enabled. Keep pending text out of its render, but still take the
+            // ordinary 'other' pass below to advance scene matrix epochs and
+            // invalidate stale shadow/matrix reuse after the extra traversal.
+            auxiliaryCameraHidden = [];
+            for (const { object } of pending.entries) {
+              if (!object.visible) continue;
+              auxiliaryCameraHidden.push(object);
+              object.visible = false;
+            }
+          }
+          pass = 'other';
+        }
+      }
+    }
 
     // Material-ID is solely the old screen-space internal/material seam source.
     // Returning before WebGLRenderer.render() guarantees it cannot contribute a
@@ -673,7 +964,17 @@
     const startedAt = performance.now();
     let result;
     try {
-      if (pass === 'base') {
+      const explicit = pendingWorldTextOverlayByRenderer.get(renderer);
+      if (explicit?.explicit && explicit.scene === scene && explicit.camera === camera
+          && (pass === 'base' || pass === 'postOrDirect')) {
+        // The world pipeline already reserved and hid these meshes. Never let
+        // a nested composite, replay or direct render consume the reservation.
+        result = baseRenderOf(renderer).call(renderer, scene, camera);
+        if (pass === 'base' || !renderer.getRenderTarget?.()) {
+          explicit.matrixEpoch = matrixEpochOf(scene);
+          explicit.baseAt = performance.now();
+        }
+      } else if (pass === 'base') {
         // A still-pending overlay means the prior frame never reached the known
         // presentation pass. Restore those layers before collecting this frame so
         // a bad/alternate render sequence cannot strand popup meshes indefinitely.
@@ -686,17 +987,30 @@
             // Keep the gameplay camera mask unchanged here. Render wrappers loaded
             // beneath this one (notably CloudForestMistSoftDepth) use MASK_ALL to
             // identify the real base pass and must still see the authoritative mask.
-            result = originalRender.call(renderer, scene, camera);
+            result = baseRenderOf(renderer).call(renderer, scene, camera);
           } finally {
             restoreWorldTextBaseVisibility(entries);
           }
           pendingWorldTextOverlayByRenderer.set(renderer, { scene, camera, entries, matrixEpoch: matrixEpochOf(scene), baseAt: performance.now() });
           withheldWorldTextBasePasses++;
         } else {
-          result = originalRender.call(renderer, scene, camera);
+          result = baseRenderOf(renderer).call(renderer, scene, camera);
         }
       } else {
-        result = originalRender.call(renderer, scene, camera);
+        result = baseRenderOf(renderer).call(renderer, scene, camera);
+      }
+
+      // The explicit (pipeline-owned) world-text overlay may reuse the world scene's matrices at its final draw only if
+      // it knows when they were last computed. Stamp that after ANY render of the reserved scene that really walked its
+      // matrices, whatever the pass classification: the stamp above only ran for passes classified exactly 'base' or
+      // 'postOrDirect', which the pipeline's main pass never was, so every frame with a popup paid a second full scene
+      // matrix walk for ~1 draw (device Pixel Probe, 30 Nov: worldText "matrix-walk", ~6 ms per call).
+      if (hadSceneAutoUpdate && !canReuseBaseState && scene) {
+        const reserved = pendingWorldTextOverlayByRenderer.get(renderer);
+        if (reserved?.explicit && reserved.scene === scene) {
+          reserved.matrixEpoch = matrixEpochOf(scene);
+          reserved.baseAt = performance.now();
+        }
       }
 
       if (pass === 'target' && targetAlphaFillEntries.length) {
@@ -707,7 +1021,7 @@
       }
 
       const pending = pendingWorldTextOverlayByRenderer.get(renderer);
-      if (pass === 'postOrDirect' && pending && !renderer.getRenderTarget?.()) {
+      if (pass === 'postOrDirect' && pending && !pending.explicit && !renderer.getRenderTarget?.()) {
         const isOutlineComposite = !!findOutlineCompositeMaterial(scene);
         const isDirectGameplayPresentation = pending.scene === scene && pending.camera === camera;
         if (isOutlineComposite || isDirectGameplayPresentation) {
@@ -722,6 +1036,7 @@
       // renderer.render(), and auxiliary passes must not be able to delete popup
       // text before the real _postScene/_postCamera composite arrives.
     } finally {
+      if (auxiliaryCameraHidden) for (const object of auxiliaryCameraHidden) object.visible = true;
       restoreTargetAlphaFillLayers(targetAlphaFillEntries);
       if (canReuseBaseState && hadSceneAutoUpdate) scene.autoUpdate = true;
       if (canReuseBaseState && shadowMap?.enabled && hadShadowAutoUpdate) shadowMap.autoUpdate = true;
@@ -736,8 +1051,57 @@
 
   const api = {
     installed: true,
+    terrainOwnerTopologyNotifications: () => ['add','remove','clear'].every(method => THREE.Object3D?.prototype?.[method]?.__hobunjiStructureEpochWrapped === true && THREE.Scene?.prototype?.[method]?.__hobunjiStructureEpochWrapped === true), // Verify the existing observer is still installed before trusting incremental root notices.
+    wildernessChunkTopologyNotifications: ['add','remove','clear'].every(method=>THREE.Object3D?.prototype?.[method]?.__hobunjiStructureEpochWrapped===true),
+    sceneAttachmentNotifications: THREE.Object3D?.prototype?.add?.__hobunjiStructureEpochWrapped === true, // Old editor hosts fall back to global instance membership.
+    staticWallTopologyNotifications: THREE.Object3D?.prototype?.add?.__hobunjiStructureEpochWrapped === true
+      && THREE.Object3D?.prototype?.remove?.__hobunjiStructureEpochWrapped === true,
     nonShellOutlinesSuppressed: true,
     worldTextAboveShell: true,
+    setScoreCharacterRootsProvider(provider) {
+      scoreActorRootProvider = typeof provider === 'function' ? provider : null; // Injected once from the game, executed only for a plate-revealed exterior melody.
+    },
+    // The gameplay pipeline owns presentation timing; keep text out of every
+    // world/paint/perception pass, then draw exactly once on the finished canvas.
+    // The older render-wrapper detection remains only for standalone hosts.
+    prepareWorldTextOverlay(renderer, scene, camera, activeScoreMeshes) {
+      invalidatePendingWorldTextOverlay(renderer);
+      const entries = collectWorldTextOverlayEntries(scene, activeScoreMeshes);
+      const pending = { scene, camera, entries, explicit: true, matrixEpoch: -1, baseAt: NaN }; // Epoch becomes valid only after the base draw.
+      reserveWorldTextOverlayLayer(entries);
+      hideWorldTextDuringBase(entries);
+      pendingWorldTextOverlayByRenderer.set(renderer, pending);
+      if (entries.length) withheldWorldTextBasePasses++;
+      return function finishWorldTextOverlay(present) {
+        if (pendingWorldTextOverlayByRenderer.get(renderer) !== pending) return false;
+        restoreWorldTextBaseVisibility(entries);
+        if (present) return finalizeWorldTextOverlay(renderer, pending);
+        invalidatePendingWorldTextOverlay(renderer);
+        return false;
+      };
+    },
+    prepareDirectScoreOverlay(renderer, scene, camera, scoreMeshes) {
+      if (!scoreMeshes) return null;
+      const entries = []; // Reserve only active exterior notes for the direct canvas path.
+      for (const object of scoreMeshes) {
+        if (object.visible && isWorldTextOverlayMesh(object)) {
+          entries.push({ object, originalLayerMask: object.layers.mask, originalVisible: true });
+        }
+      }
+      if (!entries.length) return null;
+      reserveWorldTextOverlayLayer(entries);
+      hideWorldTextDuringBase(entries);
+      return function finishDirectScoreOverlay(present) {
+        restoreWorldTextBaseVisibility(entries);
+        try {
+          if (present) drawWorldTextOverlayToCanvas(renderer, {
+            scene, camera, entries, matrixEpoch: matrixEpochOf(scene), baseAt: performance.now(),
+          });
+        } finally {
+          restoreWorldTextOverlayLayers({ entries });
+        }
+      };
+    },
     targetAlphaCutoutParity: true,
     targetAlphaBillboardFill: true,
     worldTextOverlayLayer: WORLD_TEXT_OVERLAY_LAYER,
@@ -752,7 +1116,15 @@
         suppressedCompositeActivations,
         withheldWorldTextBasePasses,
         finalWorldTextOverlayPasses,
+        latestScoreChange: 'Final world text follows painterly/perception; active Scratchbone ink and halos respect actor silhouettes, with ordinary text above them.',
+        scoreActorDepthPasses,
+        scoreActorDepthMeshes,
+        scoreActorDepthReady: typeof scoreActorRootProvider === 'function',
         abandonedWorldTextOverlays,
+        auxiliaryWorldBasePassesPreserved,
+        scoreFramesWithMissingActorMask,
+        scoreFramesWithActorMask,
+        lastScoreMaskStatus,
         targetAlphaCutoutPasses,
         targetAlphaCutoutMeshesPrepared,
         targetAlphaShaderPatches,
@@ -766,6 +1138,9 @@
         worldTextOverlayLayer: WORLD_TEXT_OVERLAY_LAYER,
         maxReuseAgeMs: BASE_REUSE_MAX_AGE_MS,
         worldTextRescanMs: WORLD_TEXT_RESCAN_MS,
+        worldTextFullScans,
+        worldTextIncrementalRoots,
+        worldTextCacheHits,
       };
     },
     classifyPass,

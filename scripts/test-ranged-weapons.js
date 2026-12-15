@@ -14,7 +14,7 @@ const portraitUtils = read('docs/js/portrait-utils.js');
 const audioSystem = read('docs/js/audio-system.js');
 const bandit = read('docs/js/combat/combat-bandit.js');
 const editor = read('docs/tools/attack-animation-editor/index.html');
-const index = read('docs/index.html');
+const index = require('./classic-script-group-index.js').expandClassicScriptGroups();
 const combatConfig = JSON.parse(read('docs/config/combat/attack-values.json'));
 const gangConfig = JSON.parse(read('docs/config/bandits/bandit-gang-config.json'));
 const scratchbonesConfig = read('docs/config/scratchbones-config.js');
@@ -57,7 +57,21 @@ assert.match(ranged, /Math\.abs\(diff\) > PROJECTILE_PERP_DEAD_RAD/, 'projectile
 assert.match(ranged, /function projectileTrailColors\([\s\S]*ResourceRings\?\.AFFLICTION_COLORS[\s\S]*ResourceRings\?\.neonizeColor/, 'projectile trails must reuse the melee/resource-ring affliction palette');
 assert.match(ranged, /function projectileAfflictionBonuses\([\s\S]*team === 'player'\)[\s\S]*ammoPayload\?\.afflictionBonuses[\s\S]*afflictionBonusesForTag/, 'player arrows must use their ammo loadout while enemy arrows retain their tag affliction');
 assert.match(ranged, /function createProjectileTrails\([\s\S]*vertexColors:\s*true[\s\S]*THREE\.AdditiveBlending/, 'projectiles must create additive vertex-colored comet ribbons');
-assert.match(ranged, /afflictionBonuses:\s*p\.afflictionBonuses/, 'projectile impact and trail colors must describe the same afflictions');
+// Impacts may scale the strength, but must retain the exact ammo affliction identities
+// that were used to construct the trail. Exercise the shipped resolver for both hit types.
+const impactPowerStart=ranged.indexOf('  function impactPower(');
+const impactPowerEnd=ranged.indexOf('  function actorDebugHitbox(',impactPowerStart);
+assert(impactPowerStart>=0&&impactPowerEnd>impactPowerStart,'projectile impact has a shared power resolver');
+let headshot=false;
+const resolvePower=new Function('headshotForImpact','let lastHeadshot=null; const HEADSHOT_MULTIPLIER=2;\n'+ranged.slice(impactPowerStart,impactPowerEnd)+'\nreturn impactPower;')(()=>headshot);
+const testAmmo={itemKey:'crossbow',afflictionBonuses:{bleedingHealth:.15,woundedStamina:.2}};
+const bodyPower=resolvePower(testAmmo,null,null,null,0);
+assert.strictEqual(bodyPower.afflictionBonuses,testAmmo.afflictionBonuses,'body impact uses the original ammo effects without copying');
+headshot=true;
+const headPower=resolvePower(testAmmo,null,null,null,0);
+assert.deepStrictEqual(headPower.afflictionBonuses,{bleedingHealth:.3,woundedStamina:.4},'headshots double potency but preserve trail affliction identities');
+assert.deepStrictEqual(testAmmo.afflictionBonuses,{bleedingHealth:.15,woundedStamina:.2},'headshot scaling never mutates the original ammo payload');
+assert.strictEqual((ranged.match(/afflictionBonuses:\s*power\.afflictionBonuses/g)||[]).length,3,'player, hostile/companion and player-victim impact adapters all use the shared resolved afflictions');
 assert.match(ranged, /snapshot:\s*\(\) => \(\{[\s\S]*projectileDeadzoneDeg:[\s\S]*activeTrailMeshes:/, 'mobile ranged debug snapshot must report deadzone and comet-trail state');
 assert.match(ranged, /deps\.debugLog\?\.\('Ranged update:/, 'ranged startup must summarize the latest change in the visible mobile debug log');
 assert.match(game, /awardRangedMastery:[\s\S]*debugLog,\s*\/\/ Lets the ranged module report/, 'game bootstrap must supply the visible debug logger to the ranged module');
@@ -86,12 +100,55 @@ assert.match(editor, /Crossbow — Load/, 'editor must include crossbow load pre
 assert.match(editor, /Scatterbow — Fire/, 'editor must include scatterbow fire preset');
 assert.match(editor, /Tool scale \(uniform\)/, 'editor must expose neutral tool scale');
 assert.match(editor, /neutralOnly:\s*true/, 'tool scale must only be authored on the neutral pose');
-assert.match(editor, /id="neckStrength"[^>]*min="0"[^>]*max="2"[^>]*value="1"/, 'editor must expose a safe preview-only neck strength slider');
-assert.match(editor, /id="neckRadius"[^>]*min="0\.01"[^>]*max="0\.30"[^>]*value="0\.30"/, 'editor must default to the selected broad 30% neck blend');
-assert.match(editor, /function applyPreviewNeckWeights\(\)[\s\S]*weights\.setXYZW\(index, 1 - headWeight, headWeight, 0, 0\)/, 'neck radius preview must update only the root/head skin weights');
-assert.match(editor, /neckJoint\.rotation\.y = [^\n]*-rig\.rotation\.y \* neckPreviewStrength/, 'neck strength preview must scale the automatic body-yaw counter-turn');
+assert.match(editor, /id="neckStrength"[^>]*min="0"[^>]*max="4"[^>]*value="1"/, 'editor must expose the preview-only neck skin-weight strength slider');
+assert.match(editor, /id="neckRadius"[^>]*min="0\.005"[^>]*max="2\.00"[^>]*value="0\.30"/,
+  'editor starts at the restored native 30% shoulder blend');
+assert.match(editor, /const overrideWeights = neckPreviewRadiusCustomized \|\| neckPreviewWeightStrength !== 1;/,
+  'either explicitly edited diagnostic may request a reversible weight override');
+assert.match(editor, /if \(overrideWeights && neckRig\.headOffsetJoint\)[\s\S]*weights\.setXYZW\(index, skin\.wa, skin\.turn, skin\.scale, skin\.wb\)/,
+  'only an explicit diagnostic edit rewrites the real spine/rotation/scale skin weights');
+assert.match(editor, /neckPreviewOriginalSkin\.get\(geometry\)[\s\S]*indices\.array\.set\(baseline\.indices\)[\s\S]*weights\.array\.set\(baseline\.weights\)/,
+  'preview radius tweaks restore original four-slot indices and weights before reapplying');
+{
+  const start = editor.indexOf('  const neckJoint = avatarModel?.userData?.neckRig?.neckJoint;', editor.indexOf('function applyPoseToRig(pose)')); // Actual neck composition in the pose preview.
+  const end = editor.indexOf('  applyBodySink(', start);
+  assert(start >= 0 && end > start, 'editor neck composition must exist');
+  const compose = new Function('avatarModel', 'rig', 'handCalibrationPresentationActive', 'rotationPreviewHasHead', 'rotationPreview', 'restoreRotationPreviewNeck', editor.slice(start, end));
+  const neckJoint = { rotation: { x: .1, y: 0, z: .2, order: 'XYZ', set(x,y,z,order) { Object.assign(this, {x,y,z,order}); } } }; // Fake neck joint records real Euler assignments.
+  const avatarModel = { userData: { neckRig: { neckJoint } } }; // Minimal live rig shape consumed by the extracted code.
+  const rig = { rotation: { y: .6 } }; // Authored body yaw should be cancelled by automatic head yaw.
+  const preview = { neckJoint, pitch: .25, yaw: -.3 }; // Explicit head preview combines with the baseline correction.
+  const apply = (calibration, testingHead) => compose(avatarModel, rig, calibration, () => testingHead, preview, () => assert.fail('existing preview joint should not be restored'));
+  apply(false, false);
+  assert.equal(neckJoint.rotation.y, -.6, 'automatic body-yaw counter-turn is independent of neck weight strength');
+  apply(false, true);
+  assert(Math.abs(neckJoint.rotation.y - (-.9)) < 1e-9, 'explicit preview yaw is additive to automatic counter-turn');
+  assert.equal(neckJoint.rotation.x, .25, 'explicit preview pitch is applied');
+  assert.equal(neckJoint.rotation.order, 'YXZ', 'preview follows runtime Euler order');
+  apply(true, true);
+  assert.equal(neckJoint.rotation.y, 0, 'calibration must neutralize head yaw even during explicit preview');
+}
+assert.match(editor, /applyNeckPreviewWeightStrength\(skin, rawTurn, neckPreviewWeightStrength, spineWeight\)/,
+  'strength changes real rotation skin weights independently of the neck angle');
+{
+  const start = editor.indexOf('function applyNeckPreviewWeightStrength(');
+  const end = editor.indexOf('\n}', start) + 2;
+  assert(start >= 0 && end > start, 'production preview weight function exists');
+  const apply = new Function(editor.slice(start, end) + '\nreturn applyNeckPreviewWeightStrength;')();
+  // Test the actual production arithmetic at zero, neutral, intermediate, and saturated influence.
+  for (const [strength, expected] of [[0, .2], [1, .4], [2, .8], [4, 1]]) {
+    const skin = apply({ scale: .2 }, .4, strength, .25);
+    assert(Math.abs(skin.turn + skin.scale - expected) < 1e-9, 'rotation weight scales and clamps');
+    assert.strictEqual(skin.scale, .2, 'painted scale influence is preserved');
+    assert(Math.abs(skin.wa + skin.wb + skin.turn + skin.scale - 1) < 1e-9, 'skin weights sum to one');
+    assert(Math.abs(skin.wb - (1 - expected) * .25) < 1e-9, 'remaining body weight preserves spine interpolation');
+  }
+}
 assert.match(editor, /id="showHeadSkinVertices"/, 'editor must expose a head-skinned vertex overlay toggle');
-assert.match(editor, /function rebuildHeadSkinVertexOverlay\(\)[\s\S]*weights\.getY\(index\)[\s\S]*new THREE\.Points/, 'head overlay must visualize the actual head-bone weight at each unique vertex');
+assert.match(editor, /function rebuildHeadSkinVertexOverlay\(\)[\s\S]*neckTurnWeightAtVertex\(indices, weights, index\)[\s\S]*new THREE\.Points/,
+  'head overlay must visualize only the rotating head bones, never the separate placement bone');
+assert.match(editor, /if \(bone === 8 \|\| bone === 9\) total \+= weights\.array\[offset\]/,
+  'head-weight heatmap must sum actual neck and head-scale influence slots');
 assert.match(editor, /function updateHeadSkinVertexOverlay\(\)[\s\S]*(?:boneTransform|applyBoneTransform)/, 'head overlay markers must follow the live skinned deformation');
 assert.match(editor, /lightBlendColor[\s\S]*fullHeadColor[\s\S]*\.lerp\(fullHeadColor, vertex\.headWeight\)/, 'head overlay must use a visible weight heatmap');
 const exportFunction = editor.slice(editor.indexOf('function exportAnimObject()'), editor.indexOf("$('exportBtn').onclick"));
@@ -107,15 +164,24 @@ assert.match(sharedNeckRig, /y:\s*modelHeight \/ 2 - \(pivotPx\.y \/ pxH\) \* mo
 assert.doesNotMatch(sharedNeckRig, /neckLocal[\s\S]*- assemblyY/, 'shared neck pivot must not subtract the assembly placement twice');
 assert.match(portraitUtils, /onlyHeadSprite[\s\S]*fighter's undecorated base head only/, 'portrait renderer must support an undecorated base-head alpha mask');
 assert.match(pngAvatar, /function detectHeadRigPixels\([\s\S]*headMask\.centroidPx\.x[\s\S]*method: 'head-sprite-alpha-centroid'/, 'shared neck rig must derive its horizontal pivot from the base-head alpha centroid');
-assert.match(pngAvatar, /function buildSkinnedPlaneGeometry\([\s\S]*coverageMode: 'full-png-plane'/, 'shared neck geometry covers the full PNG plane grid');
+assert.match(pngAvatar, /function buildSkinnedPlaneGeometry\([\s\S]*coverageMode: cropped \? 'bounded-png-plane' : 'full-png-plane'/, 'shared neck geometry retains a full-plane fallback and reports bounded coverage');
+assert.match(pngAvatar, /const fullRows = neckBlendRows\(fullSegmentsY, pixelHeight, band\.topPx, band\.bottomPx\)/, 'bounded geometry starts with the original full-canvas neck-adaptive grid');
+assert.match(pngAvatar, /const x0 = \(firstColumn \+ column\) \/ fullSegmentsX \* pixelWidth/, 'bounded neck geometry preserves original source-space vertex positions');
 assert.match(pngAvatar, /planeBoundsPx:[\s\S]*planeCellCount:/, 'shared neck geometry must expose plane-coverage diagnostics');
-assert.match(pngAvatar, /Number\(options\.blendHeight\) \|\| modelHeight \* \.30/, 'shared player and NPC rigs must use the selected broad deformation falloff by default');
+assert.match(pngAvatar, /const band = neckBlendBand\(neckLocal\.y, modelHeight, pixelHeight\)/,
+  'shared player and NPC rigs anchor the broad blend to the exact species base-head bottom');
+assert.match(pngAvatar, /const height = safeHeight \* \.30;/,
+  'portrait resolution must not alter the restored 30% rotation falloff');
+assert.match(editor, /PNGPlaneAvatar\.humanoidSpineSkinAt\(y, neckRig\.neckLocal\.y, modelHeight, pixelX, neckRig\.headBoundsPx, radius, originalRadius/,
+  'diagnostic slider uses the same skin calculation with independent turn and scale radii');
+assert.match(pngAvatar, /neckBlendWeight\(y, neckY, turnHeight, modelHeight, true\)/,
+  'shared broad falloff remains continuous at small diagnostic radii');
 assert.match(sharedNeckRig, /frontMaterial\.skinning = true;[\s\S]*backMaterial\.skinning = true;/, 'r128 portrait materials must explicitly compile their skinning shader path');
 assert.match(editor, /renderProfileToCanvas\(headCanvas, profile, \{ onlyHeadSprite: true/, 'attack editor must render the head-only centroid mask');
 assert.strictEqual((game.match(/renderProfileToCanvas\(headCanvas, profile, \{ onlyHeadSprite: true/g) || []).length, 1, 'player neck rig must use the head-only centroid mask');
 assert.match(game, /renderProfileToCanvas\(headCanvas, profile, \{ \.\.\.staticRenderOptions, onlyHeadSprite: true \}\)/, 'walking NPC neck rig must also use the head-only centroid mask');
 assert.match(index, /png-plane-avatar\.js\?v=\d+\w*/, 'game bootstrap must invalidate the broad-deformation cache');
-assert.match(editor, /png-plane-avatar\.js\?v=[A-Za-z0-9_.-]+/, 'attack editor must invalidate the broad-deformation cache');
+assert.match(editor, /png-plane-avatar\.js\?v=[A-Za-z0-9_.-]+/, 'attack editor must invalidate the sprite-anchored neck cache');
 assert.doesNotMatch(editor, /Head Yaw|headYaw/, 'head turn must not be an authored attack-pose channel');
 
 for (const itemKey of ['crossbow', 'scatterbow']) {

@@ -67,7 +67,13 @@ assert.equal(requestContext.meleeAttackFacingCommit.angle,0.9,'manual heavy drag
 assert.doesNotMatch(game,/function updateMeleeAttackAlignment\(/,'player has no target-facing alignment simulation');
 assert.match(core, /configuredEase\(progress, targetingConfig\.alignmentEasing\)/, 'player alignment easing is configurable');
 assert.match(core, /configuredEase\(t, targetingConfig\.postAttackTurnEasing\)/, 'post-attack recovery easing is configurable');
-assert.match(enemySearch, /function enemyCanSeeTarget\([\s\S]{0,500}targetInsideAttackCone/, 'enemy sight uses the same shared cone');
+const sightStart = enemySearch.indexOf('  function enemyCanSeeTarget('); // Inspect the actual sight function, not an arbitrary character window.
+const sightEnd = enemySearch.indexOf('\n  function ', sightStart + 1);
+assert(sightStart >= 0 && sightEnd > sightStart, 'the shared sight function exists');
+const sightBody = enemySearch.slice(sightStart, sightEnd);
+assert.match(sightBody, /targetInsideAttackCone\?\.\(c, target, c\.facing \|\| 0\)/, 'ordinary enemy sight uses the same shared cone');
+assert.match(sightBody, /c\.ruinWaveAwareness === true \|\|/, 'only explicitly opted-in wave guards bypass facing');
+assert.match(sightBody, /hasLineOfSight\?\.\(c, target, true\)/, 'all observers still use shared geometry visibility');
 assert.match(enemySearch, /state = 'searching'/, 'enemies search after losing sight');
 assert.match(enemySearch, /function updateEnemySearch\(/, 'enemy scanning can reacquire the player');
 assert.match(game, /postAttackTurnMultiplier\?\.\(player\)/, 'player look inputs are rate-scaled after attacks');
@@ -94,6 +100,52 @@ runtime.window.Combat.applyTargetingConfig({
 assert(Math.abs(runtime.window.Combat.ATTACK_ALIGNMENT_HALF_CONE_RAD - Math.PI / 6) < 1e-9, 'authored cone updates the shared runtime getter');
 assert(Math.abs(runtime.window.Combat.playerAttackAlignmentDuration(Math.PI / 12) - 0.3) < 1e-9, 'authored glide range controls player alignment duration');
 assert.equal(runtime.window.Combat.playerAttackAlignmentProgress(0.25), 0.25, 'authored alignment easing changes the live curve');
+const tracking = runtime.window.Combat; // Executes the production angular integrator.
+const rad = d => d * Math.PI / 180;
+const small = tracking.alignmentTurnStep(rad(5), 1/60, 4);
+const large = tracking.alignmentTurnStep(rad(175), 1/60, 4);
+assert(large > small * 8 && large > rad(520/60), 'large errors exceed the old peak');
+assert(large <= rad(1200/60) + 1e-10, 'new peak is bounded');
+assert(tracking.alignmentTurnStep(rad(15), 1/60, 8) > tracking.alignmentTurnStep(rad(15), 1/60, 0.5), 'close target is more evasive');
+assert.equal(tracking.alignmentTurnStep(rad(15),0,4),0);
+assert.equal(tracking.alignmentTurnStep(rad(15),1/60,4,0),0);
+assert(Math.abs(tracking.alignmentTurnStep(-rad(175),1/60,4)+large)<1e-10);
+function remaining(hz) { let e=rad(175); for(let i=0;i<hz;i++) e-=tracking.alignmentTurnStep(e,1/hz,4); return e; }
+assert(Math.abs(remaining(30)-remaining(60))<1e-10, 'capped and uncapped portions agree across FPS');
+// Execute the real ranged AI fire/release branch against a moving opponent.
+const rangedSource = read('docs/js/combat/ranged-weapons.js'); // Shipping ranged AI, not a parallel simulator.
+const rangedStart = rangedSource.indexOf('  function updateBanditAI(');
+const rangedEnd = rangedSource.indexOf('  function updateBanditVisual(', rangedStart);
+assert(rangedStart >= 0 && rangedEnd > rangedStart);
+function rangedFixture(mounted, finalDt = 0.15) {
+  const shots = []; // Records the actual yaw and pitch passed to projectile creation.
+  const actor = { x:0, y:0, facing:0, def:{rangedWeaponKey:'bow'}, _rangedAimAngle:0, _rangedAimPitch:0,
+    _rangedAction:{kind:'fire',t:0,durationS:1,releaseAtS:0.2,chargeDurationS:0,fired:false},
+    rosterRecord:mounted ? {mountSpecies:'nazgraku'} : {} };
+  const target = {x:0,y:100,health:100}; // Target has moved 90 degrees since commitment.
+  const sandbox = {window:{Combat:tracking},deps:{TILE:10},defFor:()=>({rangedType:'crossbow'}),
+    banditAimPitch:()=>0.4,setLoaded(){},playRangedActionSfx(){},spawnVolley(...args){shots.push({yaw:args[3],pitch:args[7]});}};
+  const update = vm.runInNewContext(rangedSource.slice(rangedStart,rangedEnd)+'\nupdateBanditAI;',sandbox);
+  update(actor,0.05,target,100);
+  const pre = actor._rangedAimAngle; // Pre-release tracking.
+  update(actor,finalDt,target,100);
+  const fired = actor._rangedAimAngle; // Committed projectile direction.
+  target.x=-100;
+  update(actor,0.05,target,100);
+  assert.equal(shots.length,1,'one projectile release');
+  assert.equal(actor._rangedAimAngle,fired,'release freezes aim through follow-through');
+  assert.equal(shots[0].yaw,fired,'visual/shot yaw agree');
+  return {pre,fired,pitch:shots[0].pitch};
+}
+const onFoot = rangedFixture(false); // Foot archers cannot retarget during the windup.
+assert.equal(onFoot.fired,0); assert.equal(onFoot.pitch,0);
+const mounted = rangedFixture(true); // Mounted archers retain finite tracking rather than instant aim.
+assert(mounted.pre>0 && mounted.fired>mounted.pre && mounted.fired<Math.PI/2);
+assert(mounted.pitch>0 && mounted.pitch<0.4);
+const lateFrame = rangedFixture(true, 0.35); // A frame crossing release cannot track into follow-through.
+assert(Math.abs(lateFrame.fired-mounted.fired)<1e-10);
+assert(Math.abs(lateFrame.pitch-mounted.pitch)<1e-10);
+assert.match(game,/actor: c, target: targetPlayer, direction: committedBiteDirection,/,'bite trail uses the committed damage bearing');
 const recoveringActor = {}; // Actor timestamp verifies authored post-attack duration, floor, and easing together.
 runtime.window.Combat.noteAttackFinished(recoveringActor, 1000);
 assert.equal(runtime.window.Combat.postAttackTurnMultiplier(recoveringActor, 1000), 0.2, 'authored recovery floor applies immediately');
@@ -158,7 +210,7 @@ const inputRuntime = { // Minimal DOM/browser shell used to execute combat-input
   CustomEvent: function CustomEvent() {},
   console,
 };
-vm.runInNewContext(input, inputRuntime);
+vm.runInNewContext(input.replace('const MOBILE_AUTO_TARGET_AVAILABLE = false;', 'const MOBILE_AUTO_TARGET_AVAILABLE = true;'), inputRuntime); // Exercise retained opt-in alignment code in isolation.
 const holdCrossingMs = inputRuntime.window.Combat.input.HOLD_THRESHOLD_S * 1000 + 10; // Advances synthetic hold presses just past the real threshold.
 assert.equal(inputRuntime.window.Combat.input.isAutoTargetEnabled(), false, 'mobile defaults off');
 inputRuntime.window.Combat.input.setAutoTargetEnabled(false, { persist: false });
@@ -216,7 +268,7 @@ assert.match(bandit, /data: \{ isBandit: true, attacker: c/, 'bandit staged acti
 assert.match(indicator, /Object\.entries\(rawAfflictions \|\| \{\}\)/, 'opportunity effects accept progression maps without crashing');
 assert.match(indicator, /WorldPopupText\.avatarCentroidWorld\(root\)/, 'overlay samples the live target transform (avatarCentroidWorld refreshes the ancestor matrices)');
 assert.match(indicator, /try \{\s*\n\s*syncReadyTargets\(nowMs\);/, 'one renderer exception cannot strand a visible overlay (the scheduler itself now guarantees the next frame is scheduled regardless of subscriber outcome)');
-assert.match(indicator, /if \(sight\.frame !== frameSerial\) releaseSight\(target, sight\)/, 'overlay hides immediately when the bonus condition ends (behavior: test-quick-attack-bonus-indicator-scheduler.js)');
+assert.match(indicator, /if \(sight\.popStartedMs === null && sight\.frame !== frameSerial\) releaseSight\(target, sight\)/, 'unreferenced cues detach immediately except active impact bursts; cooldown cues remain referenced until recharge ends (behavior: test-quick-attack-bonus-indicator-scheduler.js)');
 assert.match(html, /quick-attack-bonus-indicator\.js/, 'opportunity indicator is loaded by the game page');
 
 for (const [name, source] of Object.entries({ html, style, bindings, config })) {

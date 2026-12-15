@@ -177,7 +177,7 @@ function migrateNpcDatabase() {
       day: 'Anan',
       from: '09:00',
       to: '11:00',
-      stationIds: Array.from({ length: 11 }, (_, i) => `station_temple_pew_${i + 1}`),
+      stationIds: Array.from({ length: 24 }, (_, i) => `station_temple_pew_${i + 1}`),
       excludeNpcIds: ['talisman_hatayap', 'bowstring_hatayap', 'hammerhead_tuhupnuk'],
       note: 'Any NPC with appliesToTag who has no schedule rule of their own for this window joins the congregation (least-recently-used pew, see game.js hashNpcIdToIndex).',
     }];

@@ -83,9 +83,9 @@
   // stand height) because shaft platforms re-publish their own support height every frame, which used to erase the sink.
   let presentationSink = 0;
   function setPresentationSink(depth) { presentationSink = Math.max(0, Number(depth) || 0); }
-  function getPlayerSupportY() {
+  function getPlayerSupportY(standY = lastPresentationElevation) {
     if (!ruin || deps?.getCurrentArea?.() !== MAP_ID) return null;
-    return Number.isFinite(lastPresentationElevation) ? lastPresentationElevation - presentationSink : null;
+    return Number.isFinite(standY) ? standY - presentationSink : null;
   }
   function getPlayerGroundSupportY() {
     if (!ruin || deps?.getCurrentArea?.() !== MAP_ID) return null;
@@ -116,14 +116,24 @@
     if (!Number.isFinite(x) || !Number.isFinite(z)) return false;
     const suppliedY = Number(point.y);
     const grounded = options.grounded !== false;
+    const checkpointTravel = grounded && options.checkpointTravel === true; // Only real checkpoint teleports cancel the old jump owner; rope landing and ordinary placement retain their contracts.
+    if (checkpointTravel && (!ruin || !Number.isFinite(suppliedY) || window.DevRandomRuinSimplePuzzles?.ownsPlayerMotion?.())) return false;
     let support = null;
     if (grounded) {
       const centerY = Number.isFinite(suppliedY) ? suppliedY : 0;
-      support = DS.sampleSupport?.(x, z, { minY:centerY - .45, maxY:centerY + .45, pad:.02 })
-        || DS.sampleSupport?.(x, z, { minY:-8, maxY:12, pad:.02 })
-        || null;
+      support = DS.sampleSupport?.(x, z, { minY:centerY - .45, maxY:centerY + .45, pad:.02 }) || null;
+      if (checkpointTravel && options.requireStorySupport === true && !support) {
+        const grid = shaftAt(x,z,centerY); // A structural shaft gallery can have voxel support without a separate dynamic surface record.
+        const level = grid?.yToLevel(centerY + 1e-5);
+        const col = grid?.xToCol(x), row = grid?.zToRow(z);
+        if (grid && Math.abs(grid.levelToY(level)-centerY) < .08 && grid.inBounds(col,row,level) && grid.canStand(col,row,level)) {
+          support = { id:`shaft:${col},${row},${level}`, y:centerY };
+        } else return false; // Never silently select the platform on the story below.
+      }
+      if (!support && !checkpointTravel) support = DS.sampleSupport?.(x, z, { minY:-8, maxY:12, pad:.02 }) || null;
     }
     const y = Number.isFinite(suppliedY) ? suppliedY : Number(support?.y) || 0;
+    if (checkpointTravel) window.PlayerJump?.reset?.(); // Clear old supported/airborne feet before committing the new story.
     deps.player.x = x * deps.TILE;
     deps.player.y = z * deps.TILE;
     deps.player.vx = 0;
@@ -134,6 +144,8 @@
       ruin.lastAcceptedPx = { x:deps.player.x, y:deps.player.y };
       ruin.lastSafePx = { ...ruin.lastAcceptedPx };
       ruin.falling = null;
+      ruin.obeliskFall=null;ruin.obeliskAttachedY=null;ruin.obeliskAttachedId=null;ruin.airPeakY=null; // Teleports cancel old fall state.
+      if (checkpointTravel) deps.player.physicalFeetY = y; // Rendering and the next physics tick start at the same destination elevation.
     }
     syncRuinPresentationHeight(y);
     if (options.snapCamera !== false) deps._snapCameraTarget?.();
@@ -177,13 +189,10 @@
   }
 
   function presentationSnapshot() {
-    const ring = deps?.player?._ringHud || null; // Used to expose resource-ring parity in the existing mobile/debug ruin snapshot.
     return {
       elevation:lastPresentationElevation,
       bodyY:Number(deps?.playerMesh?.position?.y) || 0,
       shadowY:Number(deps?.playerGroundShadow?.position?.y) || 0,
-      resourceRingY:ring?.position ? Number(ring.position.y) || 0 : null,
-      resourceRingVisible:ring?.visible ?? null,
       renderAuthority:'game-updatePlayerMesh',
     };
   }
@@ -254,6 +263,44 @@
     window.CloudForestFog?.refreshLightingOverlay?.(); // Redraw immediately while dragging/toggling instead of waiting for the normal 100ms overlay cadence.
     updateBadge();
     return { ...darknessSettings };
+  }
+
+  function bindDungeonMistControls(panel){
+    const fog=window.CloudForestFog;
+    if(!panel||!fog?.getDungeonMistProfile)return;
+    const theme=panel.querySelector('[data-mist-theme]'); // Controls select an independent tradition profile.
+    const sliders=[...panel.querySelectorAll('[data-mist-field]')];
+    const render=()=>{
+      const p=fog.getDungeonMistProfile(theme.value);
+      for(const input of sliders){
+        const key=input.dataset.mistField;
+        const value=key.startsWith('opacity')?p.opacity[Number(key.slice(7))]*100:key==='h'?p.h:p[key]*100;
+        if(key.startsWith('opacity'))input.max=theme.value==='kanthic'?'100':'45'; // Every position on the slider changes the actual mist.
+        input.value=String(Math.round(value));input.nextElementSibling.textContent=input.value+(key==='h'?'°':'%');
+      }
+    };
+    const commit=()=>{
+      if(!devModeEnabled())return;
+      const p=fog.getDungeonMistProfile(theme.value);
+      for(const input of sliders){
+        const key=input.dataset.mistField,value=Number(input.value);
+        if(key.startsWith('opacity'))p.opacity[Number(key.slice(7))]=value/100;
+        else p[key]=key==='h'?value:value/100;
+      }
+      fog.setDungeonMistProfile(theme.value,p);
+      render();
+    };
+    theme.addEventListener('change',render);
+    for(const input of sliders)input.addEventListener('input',commit);
+    panel.querySelector('[data-mist-reset]').addEventListener('click',()=>{if(devModeEnabled()){fog.resetDungeonMistProfile(theme.value);render();}});
+    panel.querySelector('[data-mist-export]').addEventListener('click',()=>{
+      if(!devModeEnabled())return;
+      const url=URL.createObjectURL(new Blob([JSON.stringify(fog.exportDungeonMistProfiles(),null,2)+'\n'],{type:'application/json'}));
+      const link=document.createElement('a');link.href=url;link.download='dungeon-mist-profiles.json';document.body.appendChild(link);link.click();link.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+    });
+    panel.addEventListener('toggle',()=>{if(panel.open){const active=window.DevRandomRuinLichThemes?.activeTheme?.();if([...theme.options].some(o=>o.value===active))theme.value=active;render();}});
+    render();
   }
 
   function bindDarknessControls(row) {
@@ -328,7 +375,7 @@
   };
 
   function playerSceneObjects() {
-    return [deps?.playerMesh, deps?.playerGroundShadow, deps?.player?._ringHud, deps?.toolHolder, deps?.reticleMesh,
+    return [deps?.playerMesh, deps?.playerGroundShadow, deps?.toolHolder, deps?.reticleMesh,
       deps?.reticleCircleMesh, deps?.reticleRingMesh, deps?.reticleWavyGroup].filter(Boolean);
   }
   function movePlayerObjectsTo(scene) {
@@ -338,6 +385,29 @@
   // Resolve only after the transition midpoint has actually applied the scene
   // switch. Reroll callers can then safely start another generation without a
   // stale midpoint callback acting on a later `ruin` instance.
+  // Ruin entry loader. The area-preparation reason makes LoadingScreenRuntime pause the world
+  // (game.js worldPaused), so neither the place being left nor the ruin simulates while the
+  // ruin is generated and its engravings are carved; the settle hide then waits for those atlases
+  // (FurniturePatternSurfaces.decorateRuin tracks them in HobunjiLiveLoadingStatus).
+  // Multiplayer: worldPaused() ignores loaders once TimeConsensus.shouldGate() (2+ players), so the shared world keeps
+  // running behind this screen; see docs/architecture/ruin-tiers-and-jump-shaft.md before relying on the pause.
+  function coverRuinEntry(){
+    const loader=window.LoadingScreenRuntime;
+    const finishTask=window.HobunjiLiveLoadingStatus?.begin?.('ruin generation')||null; // Any settle-gated hide (another caller's included) waits for the build.
+    if(!loader?.show)return {loader:null,generation:null,finishTask};
+    const holding=loader.coversWorld?.()&&loader.areaPreparationGeneration?.()&&/^(?:npc-area-placement|map-change|world-map-transition)$/.test(loader.getDebug?.().reason||''); // An area loader still in its show phase; one already lifting would expose the world mid-build.
+    if(!holding)
+      void Promise.resolve(loader.show({reason:'npc-area-placement'})).catch(error=>console.warn('[Random Test Ruin] entry loader',error)); // Area-preparation reason: worldPaused() holds while it covers.
+    return {loader,generation:loader.getDebug?.().generation??null,finishTask};
+  }
+  function releaseRuinEntry(entry,reason){
+    if(!entry||entry.released)return;
+    entry.released=true;
+    entry.finishTask?.(); // Engraving atlases were already tracked by decorateRuin, so the gate never sees a gap.
+    if(!entry.loader||entry.generation===null||entry.loader.getDebug?.().generation!==entry.generation)return; // Superseded by a newer loader.
+    void Promise.resolve(entry.loader.hide(reason)).catch(()=>{});
+  }
+
   function runSceneTransition(callback) {
     return new Promise((resolve, reject) => {
       let fired = false;
@@ -508,6 +578,10 @@
     floorCellSize = worldCellSize(meta);
     let floorMesh = null;
     ruin.localeRoot.traverse(o => { if (!floorMesh && o.userData?.wallBuilderRecipe === 'wallrecipe2.json') floorMesh = o; });
+    if (floorMesh?.isMesh) {
+      floorMesh.userData.hobunjiRuinFloorSurface = true; // The shared x-ray classifier uses this registered floor identity even when V50 has no plateau map.
+      window.HeldObjectRenderOrder?.markGroundMesh?.(floorMesh, 'interior-floor'); // Immediately registers the mesh in the selective ground depth replay.
+    }
     const levels = floorMesh?.userData?.plateauModel?.levelByCell || {};
     const step = Number(floorMesh?.userData?.plateauModel?.stepHeight ?? meta.plateauModel?.stepHeight ?? 0.42);
     const cs = worldCellSize(meta);
@@ -546,6 +620,13 @@
           object.userData.blockerPurpose = 'puzzle_tower_' + d.activatorType; // Makes their authoritative occupancy source visible in Pixel Probe.
         }
       }
+      if (motion === 'pressurePlate') {
+        // The base remains above the fully depressed slab on native weighted plates.
+        for (const part of [d.pressPlate, object.children?.[0]]) {
+          const support = DS.pressurePlateSurface?.(part, { id:'devruin-pressure-plate-'+part?.id, scope:SCOPE });
+          if (support) DS.registerSurface(support);
+        }
+      }
       if (d.pushable && (motion === 'pushPuzzleBlock' || motion === 'elevatorPushBlock')) ruin.pushBlocks.push(object);
       if (d.transitDoor) ruin.transitDoors.push(object);
       if (d.ruinInteriorWall) walls.push(object);
@@ -570,12 +651,16 @@
       const box=boxFor(panel),size=box?.getSize?.(new THREE.Vector3())||new THREE.Vector3(1,1,1),center=centerFor(door);
       state.crossingAxis=size.x<=size.z?'x':'z'; // Thin world axis is the direction a player crosses through the doorway.
       state.center={x:center.x,z:center.z}; // Exposed in mobile/browser diagnostics so closed-door collision and popup range can be verified without devtools.
+      state.floorY=Number(box?.min?.y)||0; // Vertical gate proximity uses the real stone-slab base, never another stacked story.
+      state.proximityDoor={x:state.center.x,z:state.center.z,y:state.floorY}; // Reused across frame ticks; no per-door temporary objects.
       ruin.transitDoorStates.push(state);
       // No separate DynamicSurfaces blocker here: DevRandomRuinTileOccupancy reads state.open and folds this panel into the ruin's one aggregate gameplay blocker.
       ruin.controls.push({
-        kind:'transitDoor',object:door,promptRoot:door,range:1.9,touchIcon:'✋',priority:24,claimAction1:true,
+        kind:'transitDoor',object:door,promptRoot:door,focusBox:box,floorY:state.floorY,range:1.9,touchIcon:'✋',priority:24,claimAction1:true,
+        available:()=>!window.RuinRoomSystem?.mounted?.(), // Active room doors open automatically; manual fallback stays usable in standalone V50 previews.
         label:()=>state.target>.5?'Close Hallway Door':'Open Hallway Door',
         onPress:()=>{
+          if(window.RuinRoomSystem?.mounted?.())return;
           const opening=state.target<=.5;
           state.target=opening?1:0;
           if(opening){
@@ -614,10 +699,12 @@
       }
       if(gated)continue;
       if(m.type==='stoneDoor'){
+        const panel=(m.root.children||[]).find(child=>child?.isMesh&&child.geometry)||m.root; // Capture the closed slab, not the subsequently animated root bounds.
+        const focusBox=boxFor(panel);
         m.root.userData.interactive3D=true;
         m.root.userData.devRuinInteractionType='stoneDoor';
         ruin.controls.push({
-          kind:'stoneDoor',object:m.root,promptRoot:m.root,range:1.9,touchIcon:'✋',priority:18,claimAction1:true,
+          kind:'stoneDoor',object:m.root,promptRoot:m.root,focusBox,floorY:focusBox?.min.y,range:1.9,touchIcon:'✋',priority:18,claimAction1:true,
           label:()=>m.lockReason?'Stone Door (Sealed)':m.target>.5?'Close Stone Door':'Open Stone Door',
           onPress:()=>{if(m.lockReason){deps.showToast?.(m.lockReason,false);return;}m.target=m.target>.5?0:1;},
         });
@@ -680,7 +767,8 @@
     block.userData.previewMotion={type:'pushPuzzleBlock'}; // Selected by both the V50 push controller and dynamic occupancy.
     if(!ruin.occupancy.registerSlidingPushBlock(block))return false;
     ruin.pushBlocks.push(block);
-    const pusher={block,localStep:Math.max(.5,Number(worldStep)||1)/RUIN_TILE_SCALE}; // Native pusher stores generator-local step sizes.
+    const pusher={block,worldStep:Math.max(.5,Number(worldStep)||1)}; // Late-built blocks may be under a world-space wing, not the scaled V50 root.
+    if(block.userData.broodStep===true)pusher.broodHome={x:block.position.x,z:block.position.z}; // Original local position for the nest-only recovery action.
     ruin.blockPushers.push(pusher);
     const control={kind:'pushBlock',object:block,label:'Push Stone Block',range:.36,touchIcon:'✋',
       onPress:()=>pushBlock(pusher,getPushFace(pusher,.36),true)}; // This specific block owns its push interaction.
@@ -704,6 +792,47 @@
     return true;
   }
 
+  // Explicit nest recovery only; never run collision searches during ordinary movement.
+  function resetBroodPushBlocks(blocks) {
+    if(!ruin?.occupancy||!Array.isArray(blocks)||blocks.length!==2||blocks[0]===blocks[1])return false;
+    if(deps.getCurrentArea?.()!==MAP_ID||ruin.blockSlide||ruin.falling)return false;
+    const pushers=blocks.map(block=>ruin.blockPushers.find(p=>p.block===block&&p.broodHome)); // Only registered Skeeri stones may reset.
+    if(pushers.some(p=>!p||!p.block.parent)||pushers[0].block.parent!==pushers[1].block.parent)return false; // Never combine stones from different brood rooms.
+    const player=deps.player;
+    if(player.climbing||player.onClimbSurface||player._freeJump?.phase==='air'||player.dodging||player.lunging||player.knockbackT>0)return false;
+    const px=player.x/deps.TILE,pz=player.y/deps.TILE,py=ruin.supportY;
+    if(![px,pz,py].every(Number.isFinite))return false;
+    const prior=pushers.map(({block})=>({x:block.position.x,z:block.position.z})); // Rollback keeps both stones unchanged if either home is obstructed.
+    const move=(p,position)=>{p.block.position.x=position.x;p.block.position.z=position.z;p.block.updateMatrixWorld?.(true);};
+    let valid=false;
+    try {
+      // Move both provisionally so one stone's old position cannot falsely obstruct the other's home.
+      pushers.forEach(p=>move(p,p.broodHome));
+      valid=pushers.every(({block})=>{
+        const box=ruin.occupancy.pushBlockBox(block);
+        if(!box)return false;
+        const x=(box.min.x+box.max.x)/2,z=(box.min.z+box.max.z)/2,y=box.min.y,height=box.max.y-y;
+        const radius=Math.max(.02,Math.max(box.max.x-box.min.x,box.max.z-box.min.z)/2-.035);
+        // Never place a stone over, underneath, or through the player.
+        if(px+PLAYER_RADIUS>box.min.x&&px-PLAYER_RADIUS<box.max.x&&pz+PLAYER_RADIUS>box.min.z&&pz-PLAYER_RADIUS<box.max.z
+          &&py+SHAFT_BODY_HEIGHT>=y&&py<=box.max.y+.18)return false;
+        const supported=[[0,0],[-radius,-radius],[-radius,radius],[radius,-radius],[radius,radius]]
+          .every(([dx,dz])=>DS.sampleSupport(x+dx,z+dz,{minY:y-.13,maxY:y+.13}));
+        const options={radius,actorHeight:height,y,worldY:y+.1,ignoreRuinSource:block.userData.__devRuinOccupancySource}; // Same ignore-self contract as normal pushing.
+        // Check the native sliding-block ledger explicitly: upper wings can extend outside the entrance grid's broad-phase bounds.
+        return supported&&!ruin.occupancy.blocksAt?.(x,z,radius,options)&&!DS.blockerAt(x,z,options)
+          &&!shaftVoxelBlocksAt(x,z,radius,y+.055,y+Math.max(height,SHAFT_BODY_HEIGHT));
+      });
+    } finally {
+      if(!valid)pushers.forEach((p,i)=>move(p,prior[i]));
+    }
+    if(!valid){deps.showToast?.('The nest stones cannot reset while their starting spaces are blocked.',false);return false;}
+    if(pushers.some(p=>ruin.blockBrace?.pusher===p))ruin.blockBrace=null;
+    window.RuinInteractionAudio?.activator?.(blocks[0]);
+    deps.showToast?.('Nest stones reset.',true);
+    return true;
+  }
+
   function getPushFace(pusher, reach) {
     const box = ruin.occupancy?.pushBlockBox(pusher.block);
     if (!box || pusher.block.userData?.findBlocksAvailable===false || pusher.block.userData?.findBlocksFalling || Math.abs(ruin.supportY - box.min.y) > .3) return null;
@@ -722,7 +851,15 @@
   function pushBlock(pusher, face, manual = false) {
     if (ruin.blockSlide || !face) return false;
     const {block,localStep} = pusher;
-    const worldStep = localStep*RUIN_TILE_SCALE;
+    const worldStep = pusher.worldStep??localStep*RUIN_TILE_SCALE;
+    const broodBounds=block.userData?.broodPushBounds; // Only nest stones need a permanent player-width approach behind each wall-facing side.
+    if(broodBounds){
+      const endX=face.x+face.sx*worldStep,endZ=face.z+face.sz*worldStep;
+      if(endX<broodBounds.minX-1e-5||endX>broodBounds.maxX+1e-5||endZ<broodBounds.minZ-1e-5||endZ>broodBounds.maxZ+1e-5){
+        if(manual)deps.showToast?.('Leave room to push the nest stone back from the wall.',false);
+        return false;
+      }
+    }
     const radius = Math.max(.02,Math.max(face.halfX,face.halfZ)-.035); // Small clearance keeps a V50 cube from scraping the walls of a one-cell route.
     const options = {radius, actorHeight:face.height, y:face.y, worldY:face.y+.1,
       ignoreRuinSource:block.userData.__devRuinOccupancySource};
@@ -735,12 +872,16 @@
       const mayFall=block.userData?.findBlocksCanDrop===true && Number.isFinite(floorY) && face.y>floorY+.5
         && [[0,0],[-radius,-radius],[-radius,radius],[radius,-radius],[radius,radius]]
           .every(([dx,dz])=>DS.sampleSupport(x+dx,z+dz,{minY:floorY-.13,maxY:floorY+.13,pad:0}));
-      if ((!supported&&!mayFall) || DS.blockerAt(x,z,options)) {
+      if ((!supported&&!mayFall) || DS.blockerAt(x,z,options) || (block.userData?.broodStep===true&&shaftVoxelBlocksAt(x,z,radius,face.y+.055,face.y+Math.max(face.height,SHAFT_BODY_HEIGHT)))) {
         if (manual) deps.showToast?.('The stone block cannot move that way.',false);
         return false;
       }
     }
-    ruin.blockSlide={block,x:block.position.x,z:block.position.z,dx:face.sx*localStep,dz:face.sz*localStep,elapsed:0};
+    // Convert the requested world displacement to the actual parent-local coordinate frame.
+    const move=pusher.worldStep!=null&&block.parent?.worldToLocal
+      ? block.parent.worldToLocal(new THREE.Vector3(face.x+face.sx*worldStep,face.y,face.z+face.sz*worldStep))
+        .sub(block.parent.worldToLocal(new THREE.Vector3(face.x,face.y,face.z))) : null;
+    ruin.blockSlide={block,x:block.position.x,z:block.position.z,dx:move?move.x:face.sx*localStep,dz:move?move.z:face.sz*localStep,elapsed:0};
     window.RuinInteractionAudio?.activator?.(block); // A successful physical push sounds once, never while bracing against blocked stone.
     ruin.blockBrace=null;
     return true;
@@ -841,12 +982,22 @@
     root.traverse(object=>{if(sourceStoneMaterial||!object?.isMesh||!object.userData?.ruinInteriorWall)return;sourceStoneMaterial=Array.isArray(object.material)?object.material[0]:object.material;});
 
     let stoneMeshes=0,convertedMaterials=0,totalMeshes=0;
+    const materialAliases=new WeakMap(); // Maps each V50 mesh's original decal materials to its final render materials, including stone and mixed-material walls.
+    const wholeStoneConverted=new WeakSet(); // Tracks only conversions performed in THIS pass; V50 preview roots retain userData across rerolls.
+    const rememberMaterial=(mesh,source,target)=>{
+      if(!source||!target||source===target)return;
+      let aliases=materialAliases.get(mesh);
+      if(!aliases){aliases=new Map();materialAliases.set(mesh,aliases);}
+      aliases.set(source,target);
+    };
     if(typeof natural?.naturalizeMesh==='function'){
       root.traverse(object=>{
         if(!object?.isMesh)return;
         const materials=Array.isArray(object.material)?object.material:[object.material];
         if(!materials.length||!materials.every(material=>isLegacyV50StoneMaterial(material,sourceStoneMaterial)))return;
-        object.material=window.ProceduralFurniture.makePartMaterial({materialTexture:'carved_smooth.png',materialLighting:'unlit',materialFillMode:'never',color:'#7a746b'});
+        const stone=window.ProceduralFurniture.makePartMaterial({materialTexture:'carved_smooth.png',materialLighting:'unlit',materialFillMode:'never',color:'#7a746b'});
+        object.material=stone;wholeStoneConverted.add(object);
+        for(const original of materials)rememberMaterial(object,original,stone); // The decoration pass still names the original V50 surface material.
         window.HobunjiSurfaceStretchUV?.mapMesh?.(object,{label:'ruin-stone',maxPatchWorldSize:6});
         object.userData=Object.assign({},object.userData,{devRandomRuinDenMaterial:true,devRandomRuinStoneMaterial:true,devRandomRuinUnlitMaterial:true});
         stoneMeshes++;
@@ -859,7 +1010,7 @@
       totalMeshes++;
       const list=Array.isArray(object.material)?object.material:[object.material];
       const next=list.map((material,index)=>{
-        if(isLegacyV50StoneMaterial(material,sourceStoneMaterial) && typeof natural?.naturalizeMesh==='function') {
+        if(isLegacyV50StoneMaterial(material,sourceStoneMaterial) && typeof natural?.naturalizeMesh==='function' && !wholeStoneConverted.has(object)) {
           object.userData.devRandomRuinStoneMaterial=true;
           return window.ProceduralFurniture.makePartMaterial({materialTexture:'carved_smooth.png',materialLighting:'unlit',materialFillMode:'never',color:'#7a746b'});
         }
@@ -872,20 +1023,35 @@
       });
       if(Array.isArray(object.material))object.material=next;
       else if(next[0])object.material=next[0];
+      list.forEach((material,index)=>rememberMaterial(object,material,next[index])); // Catch mixed stone/non-stone material arrays that skip the initial whole-mesh conversion.
       if(next.some(material=>material?.userData?.devRandomRuinUnlitMaterial||material?.userData?.naturalSurfaceUnlit))object.userData=Object.assign({},object.userData,{devRandomRuinUnlitMaterial:true});
       object.castShadow=false; object.receiveShadow=false; // There are deliberately no real light/shadow semantics in this test scene.
     });
 
-    root.traverse(object=>{ // V50's prepareRuntimeWallPlanes makes walls double-sided so both faces render; the stone/unlit swap above must not undo that.
-      if(!object?.isMesh||!object.userData?.ruinInteriorWall)return;
-      for(const material of Array.isArray(object.material)?object.material:[object.material]){
-        if(material&&material.side!==THREE.DoubleSide){material.side=THREE.DoubleSide;material.needsUpdate=true;}
+    const wallMaterials=new Map(); // Reused by V50 vertical walls only, so shared roof/floor material culling remains unchanged.
+    const twoSidedWallMaterial=source=>{
+      if(!source?.clone)return source;
+      if(!wallMaterials.has(source)){
+        const wall=window.RuinWallFaces?.visibleWallMaterial?.(THREE,source)||source.clone();
+        wall.side=THREE.DoubleSide;wall.needsUpdate=true;
+        wallMaterials.set(source,wall);
       }
+      return wallMaterials.get(source);
+    };
+    root.traverse(object=>{ // Ground vestibule and independently generated upper V50 stories share this material-isolation path.
+      if(!object?.isMesh||!object.userData?.ruinInteriorWall)return;
+      object.material=Array.isArray(object.material)
+        ?object.material.map(twoSidedWallMaterial):twoSidedWallMaterial(object.material);
     });
 
-    root.traverse(node=>{ // V50 glyph/obelisk decal lists referenced the pre-conversion materials, so recolouring them changed nothing visible (decals rendered black).
+    root.traverse(node=>{ // Engraved walls must keep pointing to their real material after both unlit and wall-only conversion.
       const list=node.userData?.decalMaterials;
-      if(Array.isArray(list))node.userData.decalMaterials=list.map(material=>replaced.get(material)||material);
+      if(Array.isArray(list))node.userData.decalMaterials=list.map(material=>{
+        const aliases=materialAliases.get(node);
+        let converted=aliases?.get(material)||replaced.get(material)||material;
+        for(let i=0;i<3&&aliases?.has(converted);i++)converted=aliases.get(converted); // Follow an intermediate stone/unlit replacement without another scene traversal.
+        return node.userData?.ruinInteriorWall?(wallMaterials.get(converted)||converted):converted;
+      });
     });
     window.DevRandomRuinFurniturePieces?.hidePlaceholderItems?.(root); // V50's gold treasure-diamond placeholders (a letter on a diamond) are never real loot; hidden, not removed, because the sanctum finds pedestals through them.
     window.DevRandomRuinDoorSlabs?.normalize?.(root); // V50 door slabs stop 0.45 above the floor; stretch them down to it (js/dev-random-ruin-door-slabs.js).
@@ -894,6 +1060,16 @@
     let remainingLitMaterials=0,legacyStoneMaterials=0;
     root.traverse(object=>{
       if(!object?.isMesh)return;
+      // V50 creates instance batches in the generator, bypassing WallBuilder's game-side bounds registration.
+      // The compatibility renderer otherwise bounds the entire brick floor by one brick at the origin.
+      // Register after UV/material conversion, once per transferred root (including native upper stories).
+      if(object.isInstancedMesh){
+        const bounds=window.InstancedMeshBounds; // Shared renderer/replay bounds; native Three culls without a second camera-pass registry.
+        if(bounds?.tag){
+          bounds.tag(object,{track:false});
+          bounds.localSphere?.(object); // Prime static instance bounds during generation, not on the first gameplay render.
+        }else object.frustumCulled=false; // Never fall back to the unsafe single-brick bound.
+      }
       for(const material of (Array.isArray(object.material)?object.material:[object.material])){
         if(isLitMaterial(material))remainingLitMaterials++;
         if(isLegacyV50StoneMaterial(material,sourceStoneMaterial) && !object.userData?.devRandomRuinStoneMaterial)legacyStoneMaterials++;
@@ -960,6 +1136,7 @@
     roots.localeRoot.name=`dev_v50_ruin_${seed}`; scene.add(roots.localeRoot);
     const ceilingMesh=buildTexturedCeiling(meta); // Gives the rope mounts and support pillars a real visible stone ceiling at the exact wall-top datum they already target.
     if(ceilingMesh)scene.add(ceilingMesh);
+    if(ceilingMesh)roots.localeRoot.userData.ruinCeilingClosure=window.DevRandomRuinWallPlanes?.closeUnderCeiling?.(roots.localeRoot,ceilingMesh.userData.devRandomRuinCeilingY,meta)||null; // Omitted/short "ruined" V50 walls and open arch tops left void under the roof.
     roots.particleRoot.scale.x*=RUIN_TILE_SCALE;roots.particleRoot.scale.z*=RUIN_TILE_SCALE;
     roots.particleRoot.position.set(roots.localeRoot.position.x,0,roots.localeRoot.position.z); // Snapshotted V50 sprites are in the original 2D world coordinate system and need the same horizontal projection as stone meshes.
     scene.add(roots.particleRoot);
@@ -986,7 +1163,7 @@
       const libraries=[ // Shared preview versions; preserve ordering so the UV patch can wrap the natural material factory.
         ['config/natural-surface-materials.js?v=20261027h1fb8ced',()=>!!window.NaturalSurfaceMaterialConfig],
         ['js/natural-surface-materials.js?v=20261027h1fb8ced',()=>!!window.NaturalSurfaceMaterials?.naturalizeMesh],
-        ['js/surface-stretch-uv-furniture.js?v=20261031h5856d5a',()=>!!window.HobunjiSurfaceStretchUV?.mapMesh],
+        ['js/surface-stretch-uv-furniture.js?v=20261212h8513859',()=>!!window.HobunjiSurfaceStretchUV?.mapMesh],
       ];
       for(const [path,ready] of libraries){
         if(ready())continue;
@@ -1095,6 +1272,7 @@
     const button=document.getElementById('devRandomTestRuinBtn'); if(button){button.disabled=true;button.textContent='Generating…';}
     const soloLaunch=document.getElementById('devRandomRuinSingleRoomBtn');if(soloLaunch)soloLaunch.disabled=true; // Prevent duplicate touch launches while the same generator is in flight.
     generationStartedMs=performance.now();generationMark('starting');
+    const entryLoader=coverRuinEntry(); // Opaque, world-paused loader from the first build step until the carved walls are ready.
     try {
       if (deps.getCurrentArea?.() !== MAP_ID) returnAnchor=opts.returnAnchor||{area:deps.getCurrentArea?.(),x:deps.player.x,y:deps.player.y};
       clearRuntime(false);
@@ -1103,6 +1281,7 @@
       if(singleRoomTrial&&!soloChoice)throw new Error('Single-room puzzle selector is unavailable.');
       const labFurnitureKey=window.DevRuinSingleRoomTrial?.AUTHORED_MECHANISMS?.[soloChoice?.kind]; // Only authored fixtures need a furniture definition.
       const labFurniture=labFurnitureKey?await window.AuthoredFurniture?.load?.(labFurnitureKey):null;
+      if(!singleRoomTrial)await window.AuthoredFurniture?.load?.('ruinStoneBench'); // Native floors mount synchronously after furniture is ready.
       if(labFurnitureKey&&!labFurniture)throw new Error('Puzzle Lab could not load '+labFurnitureKey+'.');
        const nativeSoloType=singleRoomTrial?window.DevRuinSingleRoomTrial?.NATIVE_VARIANTS?.[soloChoice.kind]||null:null; // Selects an original V50 mechanism family instead of the layered challenge adapter.
       await window.DevRandomRuinConfig?.reload?.(); // docs/config/random-ruin/ruin-config.json; edits apply to the next ruin.
@@ -1122,6 +1301,7 @@
       lastGenerationAudit={requestedSeed,acceptedSeed:null,attempts:[]};
 
       for(let attempt=0;attempt<maxAttempts;attempt++){
+        if(opts.canEnter&&!opts.canEnter())throw new Error('The player left the cave entrance.'); // Stop abandoned cave builds before another retry.
         if(attempt>0) clearRuntime(false);
         entryPadX=PAD;entryPadZ=PAD;
         const candidateSeed=generationCandidateSeed(requestedSeed,attempt); // Deterministic retry seed so rejected layouts can be reproduced from diagnostics.
@@ -1141,9 +1321,10 @@
            }:puzzleOptions,
            nativePuzzle:nativeSoloType, // The embedded V50 generator authors its real stone gate and matching activator inside the lab.
           ...(stoneAgeRequested?{pieceSet:'stoneAge',floorProps:'pillarsOnly'}:{})}).catch(error=>{
-            if(!nativeSoloType||!String(error?.message).includes('V50 one-room '+nativeSoloType+' fixture was not authored:'))throw error;
+            const fixtureRejected=nativeSoloType&&String(error?.message).includes('V50 one-room '+nativeSoloType+' fixture was not authored:');
+            if(error?.name!=='V50PillarClearanceError'&&!fixtureRejected)throw error;
             lastGenerationAudit.attempts.push({seed:candidateSeed,ok:false,failures:[error.message]});
-            return null; // Try the next deterministic seed when V50 cannot fit the requested fixture.
+            return null; // Try the next deterministic seed when V50 cannot fit the requested fixture or a clear pillar face.
           });
         if(!generated)continue;
         generationMark('projecting-v50-layout-'+(attempt+1));
@@ -1152,6 +1333,7 @@
         const placement=singleVestibule&&!singleRoomTrial?window.RuinV50Vestibule?.compose?.({
           meta,seed:candidateSeed,LayerPlan:window.RuinLayerPlan,ShaftHub:window.ShaftHub,
           Connector:window.RuinShaftConnector,tileScale:RUIN_TILE_SCALE,plinthTrial:trialRequested,tier:opts.tier||null,theme,
+          shaftTraversal:devModeEnabled()&&!opts.site?(opts.shaftTraversal||null):null, // Developer-only: force a central-shaft puzzle (e.g. 'ropeSwings').
         }):null; // Derived from the V50 entrance face, not a post-hoc exterior corridor.
         if(singleVestibule&&!singleRoomTrial&&!placement)throw new Error('Ruin V50 vestibule placement module missing.');
         entryPadX=placement?.padX??PAD;entryPadZ=placement?.padZ??PAD;
@@ -1190,6 +1372,12 @@
         ruin.specialBodyColor3 = bossBodyColor3; // Mobile dungeon diagnostics can compare wall glow against the eventual guardian portrait.
         ruin.lichColor = bossBodyColor3 || traditionWalls(theme,candidateSeed)?.ink || null; // Wing braziers burn in this lich's colour (named tomb: its exact wall-glow colour; others: their tradition's lich).
         if(!ruin.hachutu)window.FurniturePatternSurfaces?.decorateRuin?.(ruin.localeRoot, candidateSeed, specialDef ? { specialBoss:true, patternId:specialDef.glyph, ink:bossBodyColor3 } : traditionWalls(theme,candidateSeed)); // No Harlyao wall glyphs inside the Hachutu temple. // The same C hex colors both emissive wall motifs and the boss's dyed eyes.
+        if(theme==='kanthic'&&!ruin.hachutu&&rec.ceilingMesh){
+          const roof=rec.ceilingMesh; // Original V50 vestibule or standalone chamber roof lies outside the furniture locale root.
+          roof.userData.ruinCeilingPattern=true;
+          window.FurniturePatternSurfaces?.setRuinAwardTarget?.(roof,ruin.localeRoot);
+          window.FurniturePatternSurfaces?.decorateRuin?.(roof,candidateSeed,specialDef?{specialBoss:true,patternId:specialDef.glyph,ink:bossBodyColor3}:traditionWalls(theme,candidateSeed));
+        }
         generationMark('preparing-stone-age');
         if(stoneAgeRequested)await prepareStoneAgeScenery(ruin);
         generationMark('preparing-live-roots');
@@ -1214,10 +1402,16 @@
         ruin.nativeV50Pending=nativeSnapshots;
         if(planned?.nativeFloorCount){
           generationMark('generating-native-v50-floors');
-          await window.RuinV50NativeFloors.generateFloors({
-            api,plan:planned,seed:candidateSeed,density:cfg('generation.density',62),records:nativeSnapshots,
-            ...(stoneAgeRequested?{pieceSet:'stoneAge',floorProps:'pillarsOnly'}:{}),
-          }); // Skip expensive, unrelated room generation entirely for the five-room Hachutu root temple while preserving its climbable 3D shaft.
+          try{
+            await window.RuinV50NativeFloors.generateFloors({
+              api,plan:planned,seed:candidateSeed,density:cfg('generation.density',62),records:nativeSnapshots,
+              ...(stoneAgeRequested?{pieceSet:'stoneAge',floorProps:'pillarsOnly'}:{}),
+            });
+          }catch(error){
+            if(error?.name!=='V50PillarClearanceError')throw error;
+            lastGenerationAudit.attempts.push({seed:candidateSeed,ok:false,failures:[error.message]});
+            continue; // clearRuntime(false) on the next attempt disposes any previously accepted floor snapshots.
+          } // Skip expensive, unrelated room generation entirely for the five-room Hachutu root temple while preserving its climbable 3D shaft.
         }
         // Upper V50 stories reuse the source room's furniture-pattern pipeline.
         if(!ruin.hachutu)for(const item of nativeSnapshots){
@@ -1240,8 +1434,9 @@
         registerUpperStoryCameraObstacles(ruin);
         lastGenerationAudit.acceptedSeed=candidateSeed;
         generationMark('entering-ruin');
-        await enterRuin(); updateBadge();
+        await enterRuin(opts.canEnter); updateBadge();
         generationMark('entered');
+        releaseRuinEntry(entryLoader,'npc-area-ready'); // Settle gate: waits for arrival preparation and tracked engraving atlases.
         const retryCount=attempt;
         if(singleRoomTrial)deps.showToast?.(soloChoice.kind==='nativePushBlock'
           ?'Walk into a flat side to push the block. Interact pushes it one space. No loot.'
@@ -1255,13 +1450,14 @@
       throw new Error('No solvable ruin found in '+maxAttempts+' attempts'+(last?.failures?.length?': '+last.failures[0]:'')+'.');
     } catch(error) {
       generationMark('failed-'+String(error?.message||error).slice(0,80));
+      releaseRuinEntry(entryLoader,'ruin-generation-failed'); // Not a settle reason: no arrival happened, so lift without waiting for one.
       console.error('[Random Test Ruin interior]',error);
       if(singleRoomTrial&&deps.getCurrentArea?.()===MAP_ID)await leaveRuin();
       else clearRuntime(true);
       deps.showToast?.('Random Test Ruin failed: '+error.message,false);
       return false;
     }
-    finally { if(button){button.disabled=false;button.textContent='Generate';} if(soloLaunch)soloLaunch.disabled=false; }
+    finally { releaseRuinEntry(entryLoader,'ruin-generation-failed'); if(button){button.disabled=false;button.textContent='Generate';} if(soloLaunch)soloLaunch.disabled=false; } // Idempotent: never leaves the loader or its task open.
   }
 
   // Fixed story ruin: intentionally bypass V50 generation and all puzzle/boss composers.
@@ -1270,6 +1466,9 @@
   async function generateStoryVaultImpl(options = {}) {
     if (!deps || !buildingScenes || !window.DelversGuild?.hasTalisman?.()) return false;
     if (!['search','report'].includes(window.DelversGuild?.vaultPhase?.())) return false;
+    const sourceArea=deps.getCurrentArea?.(); // A delayed generator must not teleport a player who changed maps.
+    generationStartedMs=performance.now();generationMark('story-vault-furniture');
+    let pendingRoot=null; // Own partial meshes until the completed runtime record takes ownership.
     try {
       if (deps.getCurrentArea?.() !== MAP_ID) returnAnchor = options.returnAnchor || {
         area:deps.getCurrentArea?.(), x:deps.player.x, y:deps.player.y,
@@ -1281,112 +1480,263 @@
       for (let z = 13; z <= 27; z++) for (let x = 5; x <= 7; x++) walkable.add(x + ',' + z);
       for (let z = 3; z <= 12; z++) for (let x = 2; x <= 10; x++) walkable.add(x + ',' + z);
       const grid = Array.from({length:rows}, (_,z) => Array.from({length:cols}, (_,x) => makeTile(walkable.has(x + ',' + z))));
-      const scene = new THREE.Scene(), root = new THREE.Group(), particles = new THREE.Group(); // Reuses the existing ruin's map record and teardown structure.
+      const Faces = window.RuinWallFaces, furniture = window.AuthoredFurniture;
+      const makeMaterial = window.ProceduralFurniture?.makePartMaterial;
+      if (!Faces?.buildQuads || !furniture?.load || !furniture?.buildGroup || !makeMaterial)
+        throw new Error('Shared ruin masonry or furniture runtime is unavailable.');
+      const [greatDoorData, rubbleData, pedestalData, passageData, pillarData, brazierData] = await Promise.all(
+        ['ruinGreatDoor','ruinRubblePile','ruinDisplayPedestal','ruinPassageDoor','ruinTargetPillar','ruinStandingBrazier'].map(key => furniture.load(key)));
+      if (![greatDoorData,rubbleData,pedestalData].every(data => data?.parts?.length))
+        throw new Error('Could not load the authored vault furniture.');
+      const scene = new THREE.Scene(), root = new THREE.Group(), particles = new THREE.Group();
       scene.name = MAP_ID;
-      scene.background = new THREE.Color('#171614');
+      scene.background = new THREE.Color(0x2a1a0a);
       root.name = 'fixed_harlyao_story_vault';
+      pendingRoot=root;
       scene.add(root, particles);
-      const stone = new THREE.MeshBasicMaterial({color:0x504a43}); // Shared flat Harlyao masonry surface for this small authored interior.
-      const wallStone = new THREE.MeshBasicMaterial({color:0x3d3a36}); // Wall and archstone contrast without a new texture generator.
-      const brokenStone = new THREE.MeshBasicMaterial({color:0x6a645d}); // Clearly visible, non-colliding shattered door fragments.
-      const gold = new THREE.MeshBasicMaterial({color:0x8b8060}); // Subtle detailing for the now-empty legendary-item altar.
-      const floorGeometry = new THREE.BoxGeometry(1,0.14,1); // One reusable tile mesh source keeps the static geometry simple.
-      const wallGeometry = new THREE.BoxGeometry(1,2.9,1); // Only boundary tiles receive actual walls.
-      const occlusionMeshes = []; // Existing game camera handles normal occlusion around these fixed walls.
-      const addBox = (name,x,y,z,w,h,d,mat,parent=root) => {
-        const mesh = new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);
-        mesh.name=name;mesh.position.set(x,y,z);parent.add(mesh);return mesh;
-      }; // Used for door fragments and pedestal; intentionally none of these register blockers.
-      floorHeights.clear(); floorCellSize = 1;
+      const stone = makeMaterial({materialTexture:'carved_smooth.png',materialLighting:'unlit',
+        materialFillMode:'never',color:'#7a746b'}); // Same unfilled stone PNG as V50 and the generated wings.
+      const wallStone = Faces.visibleWallMaterial(THREE,stone); // Isolated two-sided walls; floor and roof retain their own facing.
+      const wallHeight = window.RuinRoomSystem?.WALL_HEIGHT || 3.6; // Match the generated wing ceiling datum.
+      const occlusionMeshes = []; // Camera boom receives the individual merged wall runs, not the roof.
+      const mask = new Uint8Array(cols*rows), edges = []; // Shared generation-only floor and perimeter geometry input.
+      entryPadX=0; entryPadZ=0; floorHeights.clear(); floorCellSize=1;
       DS.clearScope(SCOPE);
       for (const key of walkable) {
         const [x,z] = key.split(',').map(Number);
-        const floor = new THREE.Mesh(floorGeometry,stone);
-        floor.name = 'story_vault_floor_' + key;
-        floor.position.set(x+.5,-.08,z+.5); root.add(floor);
-        floorHeights.set((x-PAD)+','+(z-PAD),0);
+        mask[z*cols+x]=1;
+        floorHeights.set(key,0);
         DS.registerSurface({id:'story-vault-floor-'+key,scope:SCOPE,
           bounds:{minX:x,maxX:x+1,minZ:z,maxZ:z+1},topY:0,priority:2});
         for (const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]) {
           if (walkable.has((x+dx)+','+(z+dz))) continue;
-          // Hall entrance at z=27 has one open exit tile; no scripted collision is put across it.
-          if (z === 27 && dz === 1 && x === 6) continue;
-          const wall = new THREE.Mesh(wallGeometry,wallStone);
-          wall.name='story_vault_wall_'+x+'_'+z+'_'+dx+'_'+dz;
-          wall.scale.set(Math.abs(dx) ? .20 : 1,1,Math.abs(dz) ? .20 : 1);
-          wall.position.set(x+.5+dx*.5,1.38,z+.5+dz*.5);
-          root.add(wall);occlusionMeshes.push(wall);
+          if (z === 27 && dz === 1 && x === 6) continue; // Preserve the one-cell shaft/exit opening.
+          edges.push(dx
+            ? {along:'z',line:x+(dx>0?1:0),from:z,to:z+1,side:-dx}
+            : {along:'x',line:z+(dz>0?1:0),from:x,to:x+1,side:-dz});
         }
       }
-      // The great door was broken from the *outside*: fragments lie on both sides
-      // of the threshold, but neither the geometry nor the grid blocks passage.
-      const doorZ = 12.95; // Threshold between the 3-wide straight hallway and the large altar chamber.
-      addBox('shattered_great_door_left_jamb',4.55,.95,doorZ,.48,1.9,.75,brokenStone);
-      addBox('shattered_great_door_right_jamb',8.45,.91,doorZ,.48,1.82,.75,brokenStone);
-      for (let i=0;i<18;i++) {
-        const along = (i%6)-2.5, across = Math.floor(i/6)-1;
-        const block=addBox('noncolliding_great_door_fragment_'+i,6.5+along*.47,.10,doorZ+across*.58,
-          .23+(i%3)*.09,.16+(i%2)*.12,.26+(i%4)*.07,brokenStone);
-        block.rotation.y=(i*0.67)%Math.PI;block.rotation.z=((i%5)-2)*.19;
+      const rects = Faces.mergeMask(mask,cols,rows); // Reuse the real generated-wing patch UV and greedy face mesher.
+      const patch = {h:6,v:6};
+      const horizontal = (side,y) => Faces.buildQuads(rects.map(r=>({
+        axis:'y',side,plane:0,a0:r.i0,a1:r.i1,b0:r.j0,b1:r.j1
+      })),{origin:{x:0,y,z:0},size:{x:1,y:1,z:1},patch});
+      const masonry = (name,data,material) => {
+        const mesh = new THREE.Mesh(Faces.toGeometry(THREE,data),material);
+        mesh.name=name;
+        mesh.userData.ruinNoPattern=true; // Story vault masonry must remain plain, including on later decoration passes.
+        mesh.castShadow=false;mesh.receiveShadow=false;
+        root.add(mesh);return mesh;
+      };
+      const floorMesh = masonry('story_vault_floor',horizontal(1,0),stone);
+      floorMesh.userData.hobunjiGroundTopFacesOnly=true;
+      const ceilingMesh = masonry('story_vault_ceiling',horizontal(-1,wallHeight),stone);
+      Object.assign(ceilingMesh.userData,{devRuinFootprintIgnore:true,devRandomRuinCeiling:true,
+        devRandomRuinCeilingCells:walkable.size,devRandomRuinCeilingY:wallHeight});
+      const runs = Faces.mergeEdges(edges), wallOptions={y0:0,y1:wallHeight,thickness:.14,patch};
+      for (const [i,run] of runs.entries()) {
+        const wall=masonry('story_vault_wall_'+i,Faces.buildEdgeWallQuads([run],wallOptions),wallStone);
+        wall.userData.ruinInteriorWall=true;occlusionMeshes.push(wall);
       }
-      const pedestal = new THREE.Group(); // Named reticle target, not a pickup: the legendary-item mount is visibly empty.
-      pedestal.name='story_vault_empty_altar';
-      root.add(pedestal);
-      addBox('altar_base',6.5,.17,5.4,1.65,.34,1.45,wallStone,pedestal);
-      addBox('altar_plinth',6.5,.52,5.4,1.0,.45,.96,stone,pedestal);
-      addBox('empty_legendary_relic_rest',6.5,.81,5.4,.84,.14,.76,gold,pedestal);
-      // A slightly raised back wall silhouettes the empty rest without inventing the missing relic.
-      addBox('altar_rear_inscription',6.5,1.03,4.88,.95,.38,.16,wallStone,pedestal);
+      masonry('story_vault_wall_ends',Faces.buildEdgeCapQuads(runs,wallOptions),wallStone);
+      const corridorHeight=window.RuinShaftConnector?.CORRIDOR_HEIGHT || 2.4; // Seal above the lower, shared shaft connector roof.
+      if(corridorHeight<wallHeight) {
+        const lintel=masonry('story_vault_exit_lintel',Faces.buildEdgeWallQuads([
+          {along:'x',line:28,from:6,to:7,side:-1}
+        ],{...wallOptions,y0:corridorHeight}),wallStone);
+        lintel.userData.ruinInteriorWall=true;occlusionMeshes.push(lintel);
+      }
 
-      const footprintOwners = []; // PNG-projected floor planes are updated together when the async decal mask finishes loading.
-      const footprintMaterial = new THREE.MeshBasicMaterial({color:0x080808,transparent:true,opacity:0,
-        depthWrite:false,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-3}); // Keep the planes invisible until the black-on-white authored mask is loaded; otherwise they appear as solid rectangles.
-      const footprintGeometry = new THREE.PlaneGeometry(.28,.42);
-      function addPrint(x,z,yaw,index) {
-        const pivot = new THREE.Group(); // World-yaw parent; the child image's top/toes naturally point toward -Z at yaw zero.
-        pivot.name='hachutu_bird_footprint_'+index;pivot.position.set(x,.025,z);pivot.rotation.y=yaw;
-        const decal = new THREE.Mesh(footprintGeometry,footprintMaterial);
+      // Authored furniture is visual-only here: strip the intact door leaf, its
+      // puzzle/decals, and all item placements. The existing walkable threshold
+      // and single investigation interaction remain the gameplay authorities.
+      const buildProp=(data,name,x,z,sx=1,sy=1,sz=1,yaw=0)=>{
+        const model={...data,puzzle:null,decals:[],recognizedSurfaces:[],itemPlacements:[]};
+        const prop=furniture.buildGroup(model);
+        prop.name=name;prop.position.set(x,0,z);prop.scale.set(sx,sy,sz);prop.rotation.y=yaw;
+        prop.traverse(node=>{node.userData.ruinNoPattern=true;node.userData.devRuinFootprintIgnore=true;});
+        root.add(prop);return prop;
+      };
+      const doorZ=12.95; // Original story threshold between the hall and altar chamber.
+      buildProp({...greatDoorData,parts:greatDoorData.parts.filter(part=>part.id!=='leaf')},
+        'story_vault_shattered_great_door',6.5,doorZ,.95,wallHeight/3.74,1);
+      // The original leaf was smashed inward centuries ago. Use its authored
+      // dimensions as the source of settled, broken slabs rather than intact
+      // furniture or a freshly destroyed door animation. Most mass lies inside
+      // the chamber; only small spill fragments remain on the hallway sides.
+      const breach={generator:'DebrisifierV50',clusters:0,triangles:0,blockers:0,fallback:false,error:null}; // Mobile vault diagnostics.
+      const breachMeshes=[]; // Stage all geometry before mounting, so a failed pass can fall back atomically.
+      const leaf=greatDoorData.parts.find(part=>part.id==='leaf')?.transform;
+      const sites=[
+        {x:4.4,z:11.95,w:1.5,d:1.35,h:.65,f:.55,rubble:23},
+        {x:8.65,z:12.0,w:1.8,d:1.45,h:.7,f:.65,rubble:26},
+        {x:5.32,z:13.65,w:.52,d:1.1,h:.22,f:.23,rubble:12},
+        {x:7.68,z:14.15,w:.52,d:1.1,h:.24,f:.25,rubble:14},
+      ]; // Hard envelopes keep the ancient debris off both footprint lanes and the middle of the doorway.
+      try {
+        if(!leaf)throw new Error('Authored Great Door leaf missing');
+        generationMark('story-vault-fracturing-breach');
+        const api=await ensureGeneratorFrame();
+        if(!api.damageStaticSlab)throw new Error('V50 static fracture API unavailable');
+        for(const [i,site] of sites.entries()){
+          const geometry=api.damageStaticSlab({size:[leaf.sx*site.f,leaf.sz,leaf.sy*site.f],
+            seed:'harlyao-keystone-ancient-breach-'+i,recipe:{rubble:site.rubble,cut:i%2?58:42}}); // A fallen leaf is fractured horizontally on the floor.
+          try{
+            geometry.computeBoundingBox();
+            const box=geometry.boundingBox,dx=box.max.x-box.min.x,dz=box.max.z-box.min.z;
+            const dy=Math.max(.001,box.max.y); // Keep original floor datum: partially buried rubble stays buried.
+            if(![dx,dz,dy,box.min.y].every(Number.isFinite)||dx<=0||dz<=0||box.max.y<=0)
+              throw new Error('Invalid settled slab bounds');
+            const fit=Math.min(1,site.w/dx,site.d/dz,site.h/dy);
+            geometry.translate(-(box.min.x+box.max.x)/2,0,-(box.min.z+box.max.z)/2);
+            geometry.scale(fit,fit,fit);geometry.computeBoundingBox();geometry.computeBoundingSphere();
+            const mesh=new THREE.Mesh(geometry,stone);
+            mesh.name='story_vault_ancient_breach_'+i;mesh.position.set(site.x,0,site.z);
+            Object.assign(mesh.userData,{ruinNoPattern:true,devRuinFootprintIgnore:true,ancientBreach:true});
+            mesh.castShadow=false;mesh.receiveShadow=false;mesh.layers?.disable(1);
+            breachMeshes.push(mesh);
+            breach.triangles+=geometry.attributes.position.count/3;
+          }catch(error){geometry.dispose?.();throw error;}
+        }
+        for(const mesh of breachMeshes){
+          root.add(mesh);
+          const b=mesh.geometry.boundingBox,p=mesh.position; // Fitted immutable bounds, only the larger rubble heaps obstruct walking.
+          if(b.max.y<=.3)continue;
+          const top=b.max.y;
+          DS.registerBlocker({id:mesh.name,scope:SCOPE,
+            bounds:{minX:p.x+b.min.x,maxX:p.x+b.max.x,minZ:p.z+b.min.z,maxZ:p.z+b.max.z},
+            blocksAt:(_x,_z,height,_record,_radius,options)=>{
+              const feet=Number(options.worldY??options.y??0);
+              return feet<top-1e-5&&feet+height>1e-5;
+            }});
+          breach.blockers++;
+        }
+        breach.clusters=breachMeshes.length;
+      }catch(error){
+        for(const mesh of breachMeshes){DS.remove?.(mesh.name);mesh.parent?.remove(mesh);mesh.geometry.dispose?.();}
+        breach.fallback=true;breach.error=String(error?.message||error);breach.triangles=0;breach.blockers=0;
+        window.__farmLog?.('[Harlyao story vault] Ancient breach fallback: '+breach.error,'warn');
+        // Safe even without the fracture solver: preserve the same inward spill and flank clearance.
+        buildProp(rubbleData,'story_vault_door_rubble_left',4.4,11.95,.85,.65,.85);
+        buildProp(rubbleData,'story_vault_door_rubble_right',8.65,12,.9,.65,.85);
+        buildProp(rubbleData,'story_vault_door_rubble_outer',5.32,13.65,.35,.45,.65);
+      }
+      const pedestal=buildProp(pedestalData,'story_vault_empty_altar',6.5,5.4,1.5,.8,1.45);
+
+      // Borrow the generated ruin's architectural rhythm, but leave the quest's
+      // two footprint lanes, interaction radius, and the entire center aisle clear.
+      // Extra visual assets are optional: a missing decorative asset cannot prevent quest entry.
+      const accents={passageFrames:0,pilasters:0,unlitBraziers:0,blockers:0,missing:[]};
+      const staticPartBlocker=(name,part,x,z,sx,sy,sz)=>{
+        const p=part.transform; // New accents use axis-aligned authored parts; no per-frame mesh bounds.
+        if(!p||[p.rx,p.ry,p.rz].some(value=>Math.abs(Number(value)||0)>1e-6))return;
+        const cx=x+p.x*sx,cz=z+p.z*sz,halfX=p.sx*sx/2,halfZ=p.sz*sz/2;
+        const minY=(p.y-p.sy/2)*sy,maxY=(p.y+p.sy/2)*sy;
+        DS.registerBlocker({id:name+'-'+part.id,scope:SCOPE,
+          bounds:{minX:cx-halfX,maxX:cx+halfX,minZ:cz-halfZ,maxZ:cz+halfZ},
+          blocksAt:(_x,_z,height,_record,_radius,options)=>{
+            const feet=Number(options.worldY??options.y??0);
+            return feet<maxY-1e-5&&feet+height>minY+1e-5;
+          }});
+        accents.blockers++;
+      };
+      const placeAccent=(data,name,x,z,sx,sy,sz)=>{
+        buildProp(data,name,x,z,sx,sy,sz);
+        for(const part of data.parts)staticPartBlocker(name,part,x,z,sx,sy,sz);
+      };
+      // The frame and altar are real stone, too, not walk-through decorations.
+      for(const part of greatDoorData.parts.filter(part=>part.id!=='leaf'))
+        staticPartBlocker('story_vault_shattered_great_door',part,6.5,doorZ,.95,wallHeight/3.74,1);
+      for(const part of pedestalData.parts)
+        staticPartBlocker('story_vault_empty_altar',part,6.5,5.4,1.5,.8,1.45);
+      if(passageData?.parts?.length){
+        const frame={...passageData,parts:passageData.parts.filter(part=>['post_left','post_right','lintel'].includes(part.id))};
+        for(const z of [18.5,23.5]){
+          placeAccent(frame,'story_vault_open_passage_'+z,6.5,z,1.1,wallHeight/2.4,1);
+          accents.passageFrames++;
+        } // Posts sit mostly inside the sidewalls, and the overhead lintels meet the ceiling.
+      }else accents.missing.push('ruinPassageDoor');
+      if(pillarData?.parts?.length){
+        for(const x of [2.04,10.96])for(const z of [5.5,10.5]){
+          placeAccent(pillarData,'story_vault_chamber_pilaster_'+x+'_'+z,x,z,.76,wallHeight/2.57,.85);
+          accents.pilasters++;
+        } // Recessed supports articulate the chamber perimeter without crowding the altar.
+      }else accents.missing.push('ruinTargetPillar');
+      if(brazierData?.parts?.length){
+        for(const x of [4,9]){
+          placeAccent(brazierData,'story_vault_unlit_brazier_'+x,x,4.25,1,1,1);
+          accents.unlitBraziers++;
+        } // Empty, cold standing braziers; no new flames, light sources, or puzzle interactions.
+      }else accents.missing.push('ruinStandingBrazier');
+
+      const footprintOwners = []; // Static trail uses two shared materials, one for each authored foot.
+      const footSides=['left','right'];
+      const footprintMaterials=Object.fromEntries(footSides.map(side=>[side,new THREE.MeshBasicMaterial({
+        color:0x080808,transparent:true,opacity:0,depthWrite:false,side:THREE.DoubleSide,
+        polygonOffset:true,polygonOffsetFactor:-3})])); // Invisible until each alpha mask is ready.
+      const footprintGeometry = new THREE.PlaneGeometry(.42,.42); // Both authored PNGs are square; do not stretch the toe proportions.
+      const footprintAssets=Object.fromEntries(footSides.map(side=>[side,{path:'assets/textures/decals/footprint_hachutu-'+side+'.png',
+        count:0,ready:false,error:null}])); // Per-side mobile diagnostics expose loading failures without a console.
+      function addPrint(centerX,z,yaw,index) {
+        const side=footSides[index%2]; // Alternate continuously even when the ancient visitor turns around.
+        const localStep=side==='left'?-.14:.14;
+        const x=centerX+localStep*Math.cos(yaw); // Local left/right reverses in world X when facing +Z.
+        const pivot = new THREE.Group(); // Image top/toes point toward -Z at yaw zero.
+        pivot.name='hachutu_bird_footprint_'+(index+1);pivot.position.set(x,.025,z);pivot.rotation.y=yaw;
+        pivot.userData.footprintSide=side;
+        const decal = new THREE.Mesh(footprintGeometry,footprintMaterials[side]);
         decal.rotation.x=-Math.PI/2;decal.renderOrder=3;pivot.add(decal);root.add(pivot);
-        footprintOwners.push(pivot);
+        footprintOwners.push(pivot);footprintAssets[side].count++;
       }
       let footIndex=0;
-      for (let z=26.9;z>=5.8;z-=.65) {
-        const step=footIndex++%2===0 ? -.14 : .14; // Opposite feet stagger left/right while traveling toward the empty altar.
-        addPrint(6.04+step,z,0,footIndex);
+      for (let i=0;i<33;i++) {
+        const z=26.9-(26.9-6.45)*i/32; // End at the accessible front of the empty altar.
+        addPrint(6.04,z,0,footIndex++);
       }
-      for (let z=5.9;z<=26.9;z+=.65) {
-        const step=footIndex++%2===0 ? -.14 : .14;
-        addPrint(6.95+step,z,Math.PI,footIndex);
+      for (let i=0;i<33;i++) {
+        const z=6.45+(26.9-6.45)*i/32;
+        addPrint(6.95,z,Math.PI,footIndex++);
       }
-      // The author's PNG has toes pointing UP. Turning black pixels opaque and
-      // white pixels transparent prevents a white rectangular mask on the floor.
-      const decalImage = new Image();
-      decalImage.onload = () => {
-        if (ruin?.localeRoot !== root) return; // Async loads from an exited ruin cannot decorate the next visit.
-        const canvas=document.createElement('canvas');
-        canvas.width=decalImage.naturalWidth;canvas.height=decalImage.naturalHeight;
-        const ctx=canvas.getContext('2d',{willReadFrequently:true});
-        ctx.drawImage(decalImage,0,0);
-        const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
-        for (let i=0;i<pixels.data.length;i+=4) {
-          const gray=(pixels.data[i]+pixels.data[i+1]+pixels.data[i+2])/765;
-          pixels.data[i]=0;pixels.data[i+1]=0;pixels.data[i+2]=0;
-          pixels.data[i+3]=Math.round(pixels.data[i+3]*Math.max(0,Math.min(1,(.90-gray)*3)));
-        }
-        ctx.putImageData(pixels,0,0);
-        const texture=new THREE.CanvasTexture(canvas);
-        texture.colorSpace=THREE.SRGBColorSpace;texture.needsUpdate=true;
-        footprintMaterial.map=texture;footprintMaterial.opacity=.92;footprintMaterial.needsUpdate=true;
-        ruin.storyVaultDecalReady=true; // Exposed in the existing mobile diagnostics; not an assumed asset.
-      };
-      decalImage.onerror=()=>{if(ruin?.localeRoot===root)ruin.storyVaultDecalError='footprint_hachutu.png failed to load';}; // Missing assets never paint solid black boxes.
+      function loadFootprint(side){
+        const asset=footprintAssets[side],material=footprintMaterials[side];
+        const decalImage=new Image();
+        const fail=error=>{
+          if(ruin?.localeRoot!==root)return;
+          asset.error=asset.path+': '+error;
+          ruin.storyVaultDecalError=footSides.map(key=>footprintAssets[key].error).filter(Boolean).join('; ');
+        };
+        decalImage.onload=()=>{
+          if(ruin?.localeRoot!==root)return; // Exited/rerolled vaults must never receive stale textures.
+          try{
+            const canvas=document.createElement('canvas');
+            canvas.width=decalImage.naturalWidth;canvas.height=decalImage.naturalHeight;
+            const ctx=canvas.getContext('2d',{willReadFrequently:true});
+            ctx.drawImage(decalImage,0,0);
+            const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
+            for(let i=0;i<pixels.data.length;i+=4){
+              const gray=(pixels.data[i]+pixels.data[i+1]+pixels.data[i+2])/765;
+              pixels.data[i]=0;pixels.data[i+1]=0;pixels.data[i+2]=0;
+              pixels.data[i+3]=Math.round(pixels.data[i+3]*Math.max(0,Math.min(1,(.90-gray)*3)));
+            } // Preserve authored transparency, including antialiased edges.
+            ctx.putImageData(pixels,0,0);
+            const texture=new THREE.CanvasTexture(canvas);
+            texture.colorSpace=THREE.SRGBColorSpace;texture.needsUpdate=true;
+            material.map=texture;material.opacity=.92;material.needsUpdate=true;
+            asset.ready=true;
+            ruin.storyVaultDecalReady=footSides.every(key=>footprintAssets[key].ready);
+          }catch(error){fail(error.message||String(error));}
+        };
+        decalImage.onerror=()=>fail('failed to load');
+        decalImage.src=asset.path;
+      }
       const spawn={x:6.5,z:26.6}; // Same playable entrance as the fixed map exit.
       const floor=[...walkable].map(key=>key.split(',').map(Number));
       const exits=[{id:'exit_story_harlyao_vault',label:'Climb out of the vault',tiles:[[6,27]],targetMap:'',spawnCol:0,spawnRow:0}];
       const mapData={schema:'hobunji_building_interior.v1',id:MAP_ID,name:generationLabel,cols,rows,
         floor,exits,colliders:[],furniture:[],vendorZones:[],wallStyle:'cavern',devSessionOnly:true,storyVault:true};
       const rec={scene,grid,cols,rows,mapData,wallStyle:'cavern',floorSet:walkable,exits,
-        spawn,localeRoot:root,particleRoot:particles,occlusionMeshes};
+        spawn,localeRoot:root,particleRoot:particles,occlusionMeshes,ceilingMesh,
+        ceilingY:wallHeight,ceilingCellCount:walkable.size};
       buildingScenes.set(MAP_ID,rec);
       const controls=[{kind:'story-vault-pedestal',label:'Investigate the empty pedestal',touchIcon:'🔎',
         object:pedestal,promptRoot:pedestal,point:{x:6.5,y:.8,z:5.4},range:1.8,priority:110,
@@ -1397,16 +1747,26 @@
         puzzleOptions:{},puzzleGeneration:{},api:noPuzzles,...rec,controls,mechanisms:new Map(),activators:[],
         pressurePlateRoots:[],mechanismSignalRoots:[],pushBlocks:[],transitDoors:[],transitDoorStates:[],
         supportY:0,supportId:null,falling:null,solvability:{ok:true,story:true},storyVaultDecalReady:false,
-        storyVaultFootprintCount:footprintOwners.length, // Mobile diagnostics prove the authored texture is instanced along the entire return trail.
+        storyVaultFootprintCount:footprintOwners.length,storyVaultFootprintAssets:footprintAssets, // Mobile diagnostics expose the fixed trail and shared visual assets.
+        storyVaultVisuals:{stoneTexture:'carved_smooth.png',floorCells:walkable.size,wallRuns:runs.length,
+          ceilingY:wallHeight,furniture:['ruinGreatDoor','ruinRubblePile','ruinDisplayPedestal',
+            'ruinPassageDoor','ruinTargetPillar','ruinStandingBrazier'],wallPatterns:false,accents,breach},
         lastAcceptedPx:{x:spawn.x*deps.TILE,y:spawn.z*deps.TILE},
         lastSafePx:{x:spawn.x*deps.TILE,y:spawn.z*deps.TILE}};
-      decalImage.src='assets/textures/decals/footprint_hachutu.png';
+      pendingRoot=null; // The completed runtime now owns the static geometry.
+      for(const side of footSides)loadFootprint(side);
+      generationMark('story-vault-connecting-shaft');
       attachShaftHub(rec,0); // The fixed story vault is a ruin too; its authored corridor and quest content remain unchanged.
-      await enterRuin();
+      generationMark('story-vault-entering');
+      await enterRuin(()=>deps.getCurrentArea?.()===sourceArea&&window.DelversGuild?.hasTalisman?.()&&
+        ['search','report'].includes(window.DelversGuild?.vaultPhase?.())&&(!options.canEnter||options.canEnter()));
+      generationMark('entered');updateBadge();
       deps.showToast?.('A ruined entrance leads to a silent, empty Harlyao vault.', true);
       return true;
     } catch(error) {
       console.error('[Harlyao story vault]',error);
+      generationMark('story-vault-failed-'+String(error?.message||error).slice(0,80));
+      if(pendingRoot)disposeStoryVaultRoot(pendingRoot);
       deps.showToast?.('Could not enter the hidden vault: '+error.message,false);
       clearRuntime(true);
       return false;
@@ -1492,7 +1852,7 @@
   function arrivalTitle(entry) {
     if (!entry) return '';
     if (entry.lichName && entry.ruinName) return entry.ruinName;
-    if (entry.specialBoss || /\(Dev\)/.test(String(entry.ruinName || ''))) return entry.ruinName || '';
+    if (entry.storyVault || entry.specialBoss || /\(Dev\)/.test(String(entry.ruinName || ''))) return entry.ruinName || '';
     const theme = String(entry.theme || '').trim();
     const tradition = theme ? theme.charAt(0).toUpperCase() + theme.slice(1) : '';
     const epithet = RUIN_EPITHETS[Math.floor(moduleRoll(entry.seed, 0x7171) * RUIN_EPITHETS.length) % RUIN_EPITHETS.length];
@@ -1573,24 +1933,37 @@
     backing.userData.hobunjiGroundTopFacesOnly=true; // The repair participates in the same-height held-object floor replay.
     backing.userData.devRuinFootprintIgnore=true; // Visual repair cannot create support/collision; DynamicSurfaces and rope-pit cutouts remain authoritative.
     backing.raycast=()=>{};
+    // The backing's instance positions are in world coordinates, far from its origin.
+    // Its cached all-instance sphere refreshes after every puzzle-driven repack.
+    if(window.InstancedMeshBounds?.tag)window.InstancedMeshBounds.tag(backing,{track:false});
+    else backing.frustumCulled=false;
     owner.scene.add(backing);
     owner.floorShellRepair={object:backing,count:0}; // Repacked after creation and when a puzzle cuts new floor holes.
-    return updateRuinFloorShellBacking(owner);
+    const count=updateRuinFloorShellBacking(owner); // Populate the actual instance matrices before priming their bound.
+    window.InstancedMeshBounds?.localSphere?.(backing); // Keep the initial full-cell scan inside the arrival transition.
+    return count;
   }
 
-  function enterRuin() {
+  function enterRuin(canEnter) {
     const entering=ruin;
     return runSceneTransition(()=>{
       // A completed generate now awaits this callback, but keep the identity guard
       // so an explicit clear/leave during a transition cannot warp into stale data.
       if(!entering||ruin!==entering)return;
+      if(canEnter&&!canEnter())throw new Error('The player left the cave entrance.'); // Revalidate at the actual scene-switch midpoint, including transition fallback.
       for(const o of playerSceneObjects()) detach(o);
       deps.setCurrentArea(MAP_ID); deps.setCurrentBuildingMapId?.(MAP_ID);
+      window.SkeeriRuins?.prewarm?.()?.catch?.(error => window.__farmLog?.('[skeeri] ruin-entry appearance prewarm failed: '+String(error?.message||error),'warn')); // Start shared pose/eye/fur-pattern artwork immediately; never hold the scene transition on texture I/O.
        window.LocationArrival?.announce?.(arrivalTitle(entering), {area:MAP_ID}); // Every ruin gets the cave/camp arrival banner (a dungeon title card), not only boss tombs.
       deps.player.x=entering.spawn.x*deps.TILE; deps.player.y=entering.spawn.z*deps.TILE; deps.player.vx=0;deps.player.vy=0;
       movePlayerObjectsTo(entering.scene);
       repairRuinFloorShell(entering); // Seal only known walkable V50 floor cells; intentionally missing puzzle/shaft cells stay open.
       const s=DS.sampleSupport(entering.spawn.x,entering.spawn.z,{minY:-4,maxY:5,pad:.02}); entering.supportId=s?.id||null;entering.supportY=s?.y||0;
+      const entranceExit=entering.controls?.find(control=>control.kind==='exit'); // Anchor the exit to the sampled entrance support, not an assumed zero floor.
+      if(entranceExit){
+        entranceExit.floorY=entering.supportY;
+        entranceExit.point={...entranceExit.point,y:entering.supportY};
+      }
       entering.lastAcceptedPx={x:deps.player.x,y:deps.player.y}; entering.lastSafePx={...entering.lastAcceptedPx};
       syncRuinPresentationHeight(entering.supportY);
       deps._snapCameraTarget?.(); deps.refreshActionBar?.(); deps.closeMenu?.();
@@ -1601,10 +1974,11 @@
   function leaveRuin() {
     if (deps?.getCurrentArea?.()!==MAP_ID) return;
     const leaving=ruin;
-    const relocated=leaving?.storyVault ? window.RuinSites?.storyVaultSite?.('map_western_slope') : null; // A Tothal Shift may move the unique quest burrow while the player is underground.
+    const relocated=leaving?.storyVault ? window.RuinSites?.storyVaultSite?.('map_western_slope') : null; // The unique quest vault moves with Tothal.
+    const shiftedTomb=leaving?.storyVault ? null : window.RuinSites?.relocatedReturnAnchor?.(); // Named Lich ruins also move, but keep their original interior.
     const back=relocated
       ? {area:relocated.zoneId,x:(relocated.col+.5)*deps.TILE,y:(relocated.row+1.5)*deps.TILE}
-      : returnAnchor||{area:'farm',x:(deps.COLS/2)*deps.TILE,y:(deps.ROWS/2)*deps.TILE};
+      : shiftedTomb||returnAnchor||{area:'farm',x:(deps.COLS/2)*deps.TILE,y:(deps.ROWS/2)*deps.TILE};
     return runSceneTransition(()=>{
       if(!leaving||ruin!==leaving)return;
       for(const o of playerSceneObjects()) detach(o);
@@ -1635,7 +2009,23 @@
     });
   }
 
+  function disposeStoryVaultRoot(root){
+    const geometries=new Set(),materials=new Set(),textures=new Set(); // Deduplicate shared static resources, including during a partial build failure.
+    root.traverse(node=>{
+      if(node.geometry)geometries.add(node.geometry);
+      for(const material of Array.isArray(node.material)?node.material:[node.material])if(material)materials.add(material);
+    });
+    for(const geo of geometries)geo.dispose?.();
+    for(const material of materials){
+      if(material.map&&!material.map.userData?.furnitureShared)textures.add(material.map);
+      material.dispose?.();
+    }
+    for(const texture of textures)texture.dispose?.();
+    detach(root);
+  }
+
   function clearRuntime(removeMap=true) {
+    if(ruin){deps?.cancelRuinSeat?.();window.RuinStoneBenches?.clearScene?.(ruin.scene);} // Retire named seats and collisions before replacing the active occupancy model.
     if(ruin?.scene)window.HeldObjectRenderOrder?.forgetScene?.(ruin.scene); // Drop registered ruin geometry before any of its roots detach.
     if(ruin?.singleRoomTrial)window.DevRandomRuinSimplePuzzles?.clear?.(); // Release the old lab's rope, fire and encounter state before rebuilding its scene.
     window.RuinEncounters?.clearScope?.(MAP_ID); // No statue encounter or enemy survives a regenerated map.
@@ -1666,21 +2056,9 @@
     ruin?.rootGrowthAbort?.abort();for(const binding of ruin?.rootGrowthBindings||[])binding.dispose();
     ruin?.stoneAgeAbort?.abort();ruin?.stoneAgeScenery?.cover?.dispose();ruin?.stoneAgeScenery?.dispose(); // Restore native V50 visibility before the hidden generator reclaims its preview roots.
     ruin?.occupancy?.destroy?.();
-    if(ruin?.storyVault && ruin.localeRoot) {
-      const geometries=new Set(),materials=new Set(); // Static story rooms are rebuilt on each visit; release their owned GPU resources exactly once.
-      ruin.localeRoot.traverse(node=>{
-        if(node.geometry) geometries.add(node.geometry);
-        const mats=Array.isArray(node.material)?node.material:[node.material];
-        for(const material of mats) if(material) materials.add(material);
-      });
-      for(const geo of geometries) geo.dispose?.();
-      for(const material of materials) {
-        material.map?.dispose?.();
-        material.dispose?.();
-      }
-    }
+    if(ruin?.storyVault && ruin.localeRoot)disposeStoryVaultRoot(ruin.localeRoot);
     DS.clearScope(SCOPE);
-    if(ruin){detach(ruin.localeRoot);detach(ruin.particleRoot);detach(ruin.ceilingMesh);ruin.ceilingMesh?.geometry?.dispose?.();} if(removeMap) buildingScenes?.delete(MAP_ID);
+    if(ruin){detach(ruin.localeRoot);detach(ruin.particleRoot);detach(ruin.ceilingMesh);if(!ruin.storyVault)ruin.ceilingMesh?.geometry?.dispose?.();} if(removeMap) buildingScenes?.delete(MAP_ID);
     ruin=null;
     refreshPuzzleLabMenu();
     clearRuinPresentationHeight();
@@ -1700,10 +2078,10 @@
     }
   }
 
-  function registerShaftGrid(scope,grid,dispose,contains=null){
+  function registerShaftGrid(scope,grid,dispose,contains=null,flightShell=null){
     // contains selects the real footprint of a stacked wing, rather than
     // treating its whole rectangular voxel allocation as a playable room.
-    if(ruin)(ruin.shaftGrids??=new Map()).set(scope,{grid,dispose,contains});
+    if(ruin)(ruin.shaftGrids??=new Map()).set(scope,{grid,dispose,contains,flightShell});
   }
 
   function shaftSegmentHit(start,end,radius,intersect){
@@ -1731,6 +2109,7 @@
     if(!ruin?.shaftGrids?.size||deps.getCurrentArea?.()!==MAP_ID)return undefined;
     const source=actor?.shaftSupportY??actor?.surfaceYOverride?.()??actor?.supportY;
     const ref=Number.isFinite(Number(source))&&source!==null?Number(source):0; // Actor's own elevation selects between superimposed stories.
+    if(Number.isFinite(DS.pointInPit?.(x,z,0,ref)?.record?.storyY))return null; // Do not let implicit voxel bedrock bridge a rope-wing opening.
     const grid=shaftAt(x,z,ref); // No stacked floor here means ordinary movement owns this tile.
     if(!grid)return undefined;
     const col=grid.xToCol(x),row=grid.zToRow(z),level=grid.yToLevel(ref+1e-5);
@@ -1738,24 +2117,111 @@
     return floor<0?null:grid.levelToY(floor);
   }
 
-  // Flying creatures (ruin Skeeri): true when the straight segment between two world points (x/z in tiles, y in world
-  // units) stays out of every solid voxel of the shaft hub and the wing grids. Flight used to ignore walls entirely.
-  function flightClear(ax,ay,az,bx,by,bz){
-    if(!ruin?.shaftGrids?.size||deps.getCurrentArea?.()!==MAP_ID)return true;
-    const steps=Math.max(1,Math.ceil(Math.hypot(bx-ax,by-ay,bz-az)/.35));
+  const SHAFT_BODY_HEIGHT = 1.25; // Used by the shared area-footprint movement check for rolls, lunges and ordinary walking.
+  const SHAFT_FLIGHT_RADIUS = 0.16; // Used by Skeeri flight sweeps so their wings cannot skim through masonry at voxel edges.
+  function shaftVoxelBlocksAt(x,z,half,minY,maxY,flight=false){
+    if(!ruin?.shaftGrids?.size||deps.getCurrentArea?.()!==MAP_ID)return false;
+    if(![x,z,half,minY,maxY].every(Number.isFinite)||minY>maxY)return false;
+    const h=Math.max(.005,half); // Tested horizontal body extent, not a center-point-only wall probe.
+    const selected=window.RuinLayerPlayable?.selectGrid?.(ruin.shaftGrids,x,z,(minY+maxY)*.5)||null;
+    // Flight may intersect a lower wall while an overlapping higher wing has the
+    // nearer baseY. Inspect all physical wing slices; only the real shaft hub
+    // retains priority at its shared portal.
+    const owner=flight&&selected!==ruin.shaftGrids.get('shaft-hub')?.grid?null:selected;
+    // Two independently mounted grids overlap at the shaft/wing portal. Only the selected
+    // physical owner may block that shared aperture; the other grid's unopened border
+    // would otherwise create an invisible F2 wall despite a genuinely carved corridor.
+    // At coordinates with NO walkable owner, inspect all stone grids, including border
+    // voxels outside their contains() masks: a solid side wall must still stop lunges.
+    for(const {grid:g} of ruin.shaftGrids.values()){
+      if(!g||(owner&&g!==owner))continue;
+      const c0=Math.max(0,g.xToCol(x-h+.00001)),c1=Math.min(g.cols-1,g.xToCol(x+h-.00001));
+      const r0=Math.max(0,g.zToRow(z-h+.00001)),r1=Math.min(g.rows-1,g.zToRow(z+h-.00001));
+      const l0=Math.max(0,g.yToLevel(minY+.00001)),l1=Math.min(g.levels-1,g.yToLevel(maxY-.00001));
+      if(c0>c1||r0>r1||l0>l1)continue; // Do not mistake an overhead wing's implicit bedrock for a wall below it.
+      for(let c=c0;c<=c1;c++)for(let r=r0;r<=r1;r++){
+        // Wall-border voxels lie outside the walkable contains() mask: collision must test the actual stone cells.
+        // Other floor allocations default to AIR, and the Y band keeps stacked stories independent.
+        for(let l=l0;l<=l1;l++)if(g.isSolid(c,r,l))return true;
+      }
+    }
+    return false;
+  }
+  function shaftBodyBlocksAtFeet(x,z,half=.2,feetY=0) {
+    const radius=Math.max(.025,Number(half)||0),feet=Number(feetY); // The same complete body volume used by heightless walking and dodging.
+    return Number.isFinite(feet)&&shaftVoxelBlocksAt(x,z,radius,feet+.055,feet+SHAFT_BODY_HEIGHT);
+  }
+  function shaftBodyBlocksAt(x,z,half=.2,worldY=null){
+    const radius=Math.max(.025,Number(half)||0); // A shared occupancy caller supplies this horizontal radius in world tiles.
+    const explicitY=worldY!=null?Number(worldY):NaN; // Only projectiles and other height-aware probes pass a world height.
+    if(Number.isFinite(explicitY))return shaftVoxelBlocksAt(x,z,radius,explicitY-radius,explicitY+radius); // Test the actual shot/point volume, not a phantom full-height player.
+    const playerFeet=ruin?.supportY; // Heightless movement (walk, dodge, lunge) uses the current shaft support story.
+    const airborneFeet=deps.player?._freeJump ? Number(deps.player.physicalFeetY) : NaN; // Heightless jump motion still uses the airborne player's real feet.
+    const feet=Number.isFinite(airborneFeet)?airborneFeet:Number.isFinite(playerFeet)?playerFeet:0;
+    return shaftBodyBlocksAtFeet(x,z,radius,feet);
+  }
+  // Horizontal wing faces are not voxel layers: the deck is at baseY and the roof
+  // is at the authored wall height. Keep these exact planes separate from walking
+  // occupancy so rope pits remain open and no fictitious headroom is consumed.
+  function flightMaskTouches(cells,x,z,radius){
+    if(!cells)return false;
+    for(let c=Math.floor(x-radius);c<=Math.floor(x+radius);c++)
+      for(let r=Math.floor(z-radius);r<=Math.floor(z+radius);r++)
+        if(cells.has(c+','+r))return true;
+    return false;
+  }
+  function flightShellBlocksAt(x,z,radius,y,verticalRadius){
+    for(const {flightShell:shell} of ruin?.shaftGrids?.values()||[]){
+      if(!shell)continue;
+      if(Math.abs(y-shell.floorY)<verticalRadius&&flightMaskTouches(shell.floorCells,x,z,radius))return true;
+      if(Math.abs(y-shell.ceilingY)<verticalRadius&&flightMaskTouches(shell.ceilingCells,x,z,radius))return true;
+    }
+    return false;
+  }
+  function flightLandingY(x,z,fromY){
+    if(!ruin||deps.getCurrentArea?.()!==MAP_ID||![x,z,fromY].every(Number.isFinite))return null;
+    // Sample only BELOW this bird, not the player's story or the highest deck overhead.
+    const support=window.DynamicSurfaces?.sampleSupport?.(x,z,{maxY:fromY,pad:0});
+    let best=Number.isFinite(support?.y)?support.y:null;
+    for(const {flightShell:shell} of ruin.shaftGrids?.values()||[]){
+      if(!shell)continue;
+      for(const [y,cells] of [[shell.floorY,shell.floorCells],[shell.ceilingY,shell.ceilingCells]])
+        if(y<=fromY&&(best===null||y>best)&&flightMaskTouches(cells,x,z,0))best=y;
+    }
+    return best;
+  }
+
+  // Skeeri flight is a volume sweep through the SAME live shaft/wing voxels that stop the player's
+  // forced movement. Thin wall edges and solid 3D props must block the path as well as voxel centers.
+  function flightClear(ax,ay,az,bx,by,bz,radius=SHAFT_FLIGHT_RADIUS,verticalRadius=radius){
+    if(!ruin||deps.getCurrentArea?.()!==MAP_ID)return true;
+    if(![ax,ay,az,bx,by,bz,radius,verticalRadius].every(Number.isFinite)||radius<=0||verticalRadius<=0)return false;
+    const steps=Math.max(1,Math.ceil(Math.hypot(bx-ax,by-ay,bz-az)/Math.min(.25,2*verticalRadius,2*radius)));
     for(let i=1;i<=steps;i++){
       const t=i/steps,x=ax+(bx-ax)*t,y=ay+(by-ay)*t,z=az+(bz-az)*t;
-      for(const entry of ruin.shaftGrids.values()){
-        const g=entry.grid,c=g.xToCol(x),r=g.zToRow(z),l=g.yToLevel(y);
-        if(g.inBounds(c,r,l)&&g.isSolid(c,r,l))return false;
-      }
+      if(shaftVoxelBlocksAt(x,z,radius,y-verticalRadius,y+verticalRadius,true)
+        ||flightShellBlocksAt(x,z,radius,y,verticalRadius)
+        ||window.DevRandomRuinTileOccupancy?.solidAt?.(x,z,radius,y)
+        ||window.RuinJumpShaft?.flightBlockedAt?.(x,z,radius,y,verticalRadius))return false;
     }
     return true;
   }
 
   function shaftCreatureCanEnter(actor,wx,wz,walkingPath=false){
-    if(!ruin?.shaftGrids?.size||deps.getCurrentArea?.()!==MAP_ID)return true;
+    if(!ruin||deps.getCurrentArea?.()!==MAP_ID)return true;
     const x=wx/deps.TILE,z=wz/deps.TILE; // Convert game pixels to grid world coordinates.
+    if(actor?.isRuinSanctumBoss){
+      // Ordinary lich retreat/strafe and collision sidesteps must obey the same .32-tile body as knockback.
+      // Test the short path too, so a low-FPS step cannot skip a thin wall; pathfinding queries only test their destination.
+      const hasOrigin=!walkingPath&&Number.isFinite(actor.x)&&Number.isFinite(actor.y);
+      const fromX=hasOrigin?actor.x/deps.TILE:x,fromZ=hasOrigin?actor.y/deps.TILE:z;
+      const dx=x-fromX,dz=z-fromZ,steps=Math.max(1,Math.ceil(Math.hypot(dx,dz)/.25)); // Bounded by the actual requested movement distance.
+      for(let i=1;i<=steps;i++){
+        const t=i/steps;
+        if(window.AreaFootprintBlockers?.blocksBox(MAP_ID,fromX+dx*t,fromZ+dz*t,.32))return false;
+      }
+    }
+    if(!ruin.shaftGrids?.size)return true;
     const floor=shaftActorFloor(actor,x,z,walkingPath?0:1);
     if(floor===null)return false;
     if(floor===undefined && actor && shaftAt(actor.x/deps.TILE,actor.y/deps.TILE,actor.shaftSupportY??actor?.surfaceYOverride?.()??0)){
@@ -1793,7 +2259,7 @@
   function positionInfo(px,py,refY=null){const x=px/deps.TILE,z=py/deps.TILE;
     // Rooms with stacked floors (shaft hubs, js/shaft-hub.js) sample relative to where the player stands: the highest surface in a fixed band would be the balcony overhead, so the floor under it could never be walked. Ordinary ruins keep the fixed band.
     const relative=Number.isFinite(refY)?DS.sampleSupport(x,z,{minY:refY-8,maxY:refY+MAX_STEP_HEIGHT+.02,pad:.02}):null;
-    return{x,z,pit:DS.pointInPit(x,z,PLAYER_RADIUS*.25),support:relative||DS.sampleSupport(x,z,{minY:-4,maxY:5,pad:.02})};} // Horizontal collision is already resolved by the ordinary registered interior grid; this helper owns only ruin-specific vertical support/pit state.
+    return{x,z,pit:DS.pointInPit(x,z,PLAYER_RADIUS*.25,Number.isFinite(refY)?refY:0),support:relative||DS.sampleSupport(x,z,{minY:-4,maxY:5,pad:.02})};} // Horizontal collision is already resolved by the ordinary registered interior grid; this helper owns only ruin-specific vertical support/pit state.
   // Jump-platform shafts: a fall is survivable. Short drops are free; longer ones
   // cost Health (never lethal) and Footing, with a camera kick.
   function applyShaftFallDamage(drop,runtime){
@@ -1816,13 +2282,15 @@
     const currentPillar=[...obelisks.columns.values()].find(p=>
       ruin.supportId==='shaft-obelisks-'+p.id); // Scoped moving-platform ID is stable across support updates.
     if(currentPillar && !ruin.obeliskFall){
-      const prior=Number(ruin.obeliskAttachedY);
+      // Carry only with the SAME column's movement. After a landing, teleport or rope ride the stored height is
+      // null (Number(null) is 0: the column's whole height was added) or another column's (a fake hop up/down).
+      const prior=ruin.obeliskAttachedId===currentPillar.id?ruin.obeliskAttachedY:null;
       if(Number.isFinite(prior)){
         ruin.supportY+=currentPillar.y-prior; // Carry the player exactly with the top's world Y; never apply a fake climb hop.
         syncRuinPresentationHeight(ruin.supportY);
       }
-      ruin.obeliskAttachedY=currentPillar.y;
-    }else ruin.obeliskAttachedY=null;
+      ruin.obeliskAttachedY=currentPillar.y;ruin.obeliskAttachedId=currentPillar.id;
+    }else{ruin.obeliskAttachedY=null;ruin.obeliskAttachedId=null;}
     if(!ruin.obeliskFall){
       const levelY=Number(ruin.supportY)||0;
       // A horizontal approach cannot phase through the solid side of a raised
@@ -1844,7 +2312,7 @@
         return true;
       }
       ruin.obeliskFall={y:levelY,v:0,lastMs:now,startedY:levelY}; // Gravity takes over instead of the instantaneous downward support sampler.
-      ruin.supportId=null;ruin.obeliskAttachedY=null;
+      ruin.supportId=null;ruin.obeliskAttachedY=null;ruin.obeliskAttachedId=null;
     }
     const fall=ruin.obeliskFall;
     const dt=clamp((now-fall.lastMs)/1000,0,.05);
@@ -1966,7 +2434,7 @@
     // DynamicSurfaces support, so test its height-aware fatal pit FIRST.
     // Rope flight/attached motion returns above and is handled exclusively by
     // the native V50 rope engine until a landing or failed catch occurs.
-    if(grid&&window.DevRandomRuinSimplePuzzles?.isInstantDeathPit?.(x,z)){
+    if(window.DevRandomRuinSimplePuzzles?.isInstantDeathPit?.(x,z)||Number.isFinite(DS.pointInPit?.(x,z,0,ruin.supportY)?.record?.storyY)){
       if(window.DevRandomRuinSimplePuzzles.instantRopeChainDeath?.()===true)return;
       return; // Never allow ordinary footing damage/downed state inside a floorless rope abyss.
     }
@@ -1989,7 +2457,12 @@
         info={x,z,pit:!support,support:support||null};
       }else{
         const floor=grid.floorLevelAt(col,row,level);
-        info={x,z,pit:false,support:floor<0?null:{id:`shaft:${col},${row},${floor}`,y:grid.levelToY(floor)}};
+        const floorY=floor<0?null:grid.levelToY(floor); // Plate slabs sit on top of the voxel grid's structural floor.
+        const plate=floorY==null?null:DS.samplePressurePlate?.(MAP_ID,x,z,floorY,Math.max(floorY,ruin.supportY)+MAX_STEP_HEIGHT+.02);
+        // A composed room's voxel floor is not the top of its real climbable brood stone.
+        // Restrict this override to the brood support scope, keeping other puzzle movement rules intact.
+        const brood=ruin.supportY>floorY+.35?DS.sampleSupport(x,z,{scope:'ruin-brood-climb',minY:floorY+.35,maxY:ruin.supportY+MAX_STEP_HEIGHT+.02,pad:.02}):null;
+        info={x,z,pit:false,support:brood||plate||(floor<0?null:{id:`shaft:${col},${row},${floor}`,y:floorY})};
       }
     }else info=positionInfo(deps.player.x,deps.player.y,ruin.levelRelativeSupport?ruin.supportY:null);
     if(grid && info.support && ruin.supportY-info.support.y>grid.cellHeight+.02){
@@ -2029,13 +2502,19 @@
   function updateTransitDoors(dt){
     const player=deps?.player&&deps?.TILE?{x:deps.player.x/deps.TILE,z:deps.player.y/deps.TILE}:null;
     for(const state of ruin.transitDoorStates||[]){
+      const automatic=window.RuinRoomSystem?.mounted?.()===true;
+      if(automatic){
+        const near=window.RuinRoomSystem.doorNear(player,state.proximityDoor,state.target>.5,Number(ruin.supportY));
+        state.target=near?1:0; // Existing occupancy and rooted stone animation retain sole ownership of closed-door blocking.
+        state.openingSide=0;
+      }
       state.open+=clamp(state.target-state.open,-dt*2.4,dt*2.4);
       window.RuinInteractionAudio?.watchMovement?.(state.panel,state.open); // Audible when the physical stone door starts or reverses its travel.
       if(Math.abs(state.open-state.target)<.001)state.open=state.target;
       const eased=state.open*state.open*(3-2*state.open);
       if(state.door.rootGrowthBinding)state.door.rootGrowthBinding.setProgress(state.open);
       else state.panel.position.y=state.closedY+(state.openY-state.closedY)*eased;
-      if(state.target>.5&&state.open>.9&&player&&state.openingSide){
+      if(!automatic&&state.target>.5&&state.open>.9&&player&&state.openingSide){
         const center=centerFor(state.door),signed=(state.crossingAxis==='x'?player.x-center.x:player.z-center.z);
         if(Math.sign(signed)===-state.openingSide&&Math.abs(signed)>.48){
           state.target=0; // Authored transit behavior: once the player has crossed the threshold, the plain hallway door retracts back closed behind them.
@@ -2106,7 +2585,7 @@
   }
   DS.addBeforeRenderClient(()=>{if(!ruin)return;if(deps.getCurrentArea?.()!==MAP_ID)return;const now=performance.now(),dt=clamp((now-frameLastMs)/1000,0,.05);frameLastMs=now;updateTransitDoors(dt);updateMechanisms(dt);ruin.shaftObeliskRuntime?.tick?.(dt);reconcilePlayer(now);ruin.shaftLayerRuntime?.tick?.(dt);ruin.nativeV50Runtime?.tick?.(dt);ruin.shaftStyleTick?.();});
 
-  const BADGE_PART_ORDER=['base','solo','challenge','hooks','motion','simple','hachutu','lich','coverage','shaft'];
+  const BADGE_PART_ORDER=['base','storyVault','solo','challenge','hooks','motion','simple','hachutu','lich','coverage','shaft'];
   function setDebugBadgePart(part,text){
     // All ruin diagnostics write a *named segment* instead of caching/appending the entire
     // shared badge text. This makes frame-client order irrelevant and prevents runaway growth.
@@ -2152,6 +2631,11 @@
       b.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();toggle();}});
       document.body.appendChild(b);
     }
+    const vault=ruin.storyVault?ruin.storyVaultVisuals:null;
+    const footprints=ruin.storyVaultFootprintAssets;
+    setDebugBadgePart('storyVault',vault?(' · Vault footprints '+(footprints.left.ready?'L✓':'L?')+'/'+(footprints.right.ready?'R✓':'R?')+
+      (ruin.storyVaultDecalError?' ERR '+ruin.storyVaultDecalError.slice(0,130):'')+
+      ' · breach '+(vault.breach.fallback?'fallback: '+vault.breach.error.slice(0,100):vault.breach.clusters+' V50 heaps / '+vault.breach.triangles+' tris')):'');
     const occupancy=ruin.occupancy?.snapshot?.(); // Used to retain the existing red/green/blue occupancy counts in the badge.
     const roomPuzzleCounts=Object.values(ruin.puzzleGeneration?.countsByRoom||{}).map(Number); // Used to verify the configured room cap without opening devtools.
     const maxRoomPuzzles=roomPuzzleCounts.length?Math.max(...roomPuzzleCounts):0; // Used to report the busiest generated room.
@@ -2310,6 +2794,13 @@
     darknessRow.innerHTML='<div class="settings-label"><div class="settings-name">Test Ruin Darkness</div><div class="settings-desc">Lich-themed darkness is always active. Enable the severity override for easier puzzle inspection.</div></div><div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px 12px"><label style="display:flex;align-items:center;gap:6px"><input id="devRandomRuinDarknessEnabled" type="checkbox"><span>Darkness</span></label><label style="display:flex;align-items:center;gap:6px"><span>Severity</span><input id="devRandomRuinDarknessSeverity" type="range" min="0" max="100" step="1" value="100" style="width:min(180px,32vw)"><output id="devRandomRuinDarknessSeverityValue">100%</output></label></div>';
     optionsRow.insertAdjacentElement('afterend',darknessRow);
     bindDarknessControls(darknessRow);
+    const mistRow=document.createElement('div'); // Dev-only, mobile-friendly live mist tuning and JSON export.
+    mistRow.className='settings-row';mistRow.setAttribute('data-dev-only','');mistRow.style.display='block';
+    const mistFields=[['opacity0','Inner opacity',100],['opacity1','Middle opacity',100],['opacity2','Outer opacity',100],['h','Hue',360],['s','Saturation',100],['v','Value',100]];
+    const mistMarkup=mistFields.map(([key,label,max])=>`<label style="display:grid;grid-template-columns:minmax(86px,1fr) minmax(80px,2fr) 45px;gap:8px;align-items:center;min-height:32px"><span>${label}</span><input aria-label="${label}" data-mist-field="${key}" type="range" min="0" max="${max}" step="1" style="width:100%"><output></output></label>`).join('');
+    mistRow.innerHTML=`<details id="devDungeonMistControls"><summary class="settings-name">Dungeon Mist — Opacity &amp; HSV</summary><div class="settings-desc">Live preview per tradition. Ordinary ruins cap effective ring opacity at 45%. Ordinary ruin rings are independent of the outdoor fog sliders. Changes last for this session; export JSON to keep them.</div><label>Tradition <select data-mist-theme><option value="hronal">Hronal</option><option value="tothal">Tothal</option><option value="kanthic">Kanthic</option><option value="other">Other</option></select></label>${mistMarkup}<div style="display:flex;flex-wrap:wrap;gap:8px"><button type="button" class="settings-small-btn" data-mist-reset>Reset tradition</button><button type="button" class="settings-small-btn" data-mist-export>Export JSON</button></div></details>`;
+    darknessRow.insertAdjacentElement('afterend',mistRow);
+    bindDungeonMistControls(mistRow.querySelector('#devDungeonMistControls'));
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',installSettingsButton,{once:true});else installSettingsButton();
 
@@ -2320,9 +2811,9 @@
     const half=plan.options.shaftSize/2+1.5,x=deps.player.x/deps.TILE-plan.shaft.anchor.x,z=deps.player.y/deps.TILE-plan.shaft.anchor.z;
     return Math.abs(x)<=half&&Math.abs(z)<=half;
   }
-  window.DevRandomRuin=Object.freeze({isPlayerInShaft,getLichName:()=>ruin?.lichName||null,setDebugBadgeEnabled,getSeed:()=>ruin?.seed??null,getTitle:()=>ruin?arrivalTitle(ruin):'',getVestibuleRoots:()=>ruin?{stone:ruin.vestibuleStone||null,props:ruin.stoneAgeStats?.props||0,bindings:ruin.rootGrowthBindings?.length||0,rooted:!!ruin.rootedMechanisms,ms:ruin.vestibuleRootMs||0,error:ruin.vestibuleRootError||null}:null,generate,generateStoryVault,reroll:()=>ruin?.shaftTest?generateShaftTest():generate(randomSeed(),ruin?.singleRoomTrial?{singleRoomTrial:true,puzzleType:ruin.singleRoomTrial.mode==='weighted'?'weighted':ruin.singleRoomTrial.kind}:{hachutu:ruin?.hachutu===true,rootMechanisms:ruin?.rootedMechanisms===true,stoneAge:ruin?.stoneAgeRequested===true,composedTrial:ruin?.composedTrialForced===true?true:undefined}),clear:()=>{if(deps?.getCurrentArea?.()===MAP_ID)leaveRuin();else clearRuntime(true);},leave:leaveRuin,exitTo,getInteractionControls:()=>ruin?ruin.controls.filter(control=>control.kind!=='story-vault-pedestal'||window.DelversGuild?.vaultPhase?.()==='search').map(control=>({...control,range:Number.isFinite(Number(control.range))?Number(control.range):CONTROL_RANGE})):[],registerLabPushBlock,unregisterLabPushBlock,getNativeV50TestRuntime:()=>devModeEnabled()?ruin?.nativeV50Runtime||null:null, // Developer-mode-only diagnostic handle for Playwright to exercise the actual generated puzzle controls and stage gates; not a gameplay solver.
+  window.DevRandomRuin=Object.freeze({isPlayerInShaft,getLichName:()=>ruin?.lichName||null,setDebugBadgeEnabled,getSeed:()=>ruin?.seed??null,getTitle:()=>ruin?arrivalTitle(ruin):'',getVestibuleRoots:()=>ruin?{stone:ruin.vestibuleStone||null,props:ruin.stoneAgeStats?.props||0,bindings:ruin.rootGrowthBindings?.length||0,rooted:!!ruin.rootedMechanisms,ms:ruin.vestibuleRootMs||0,error:ruin.vestibuleRootError||null}:null,generate,generateStoryVault,reroll:()=>ruin?.shaftTest?generateShaftTest():generate(randomSeed(),ruin?.singleRoomTrial?{singleRoomTrial:true,puzzleType:ruin.singleRoomTrial.mode==='weighted'?'weighted':ruin.singleRoomTrial.kind}:{hachutu:ruin?.hachutu===true,rootMechanisms:ruin?.rootedMechanisms===true,stoneAge:ruin?.stoneAgeRequested===true,composedTrial:ruin?.composedTrialForced===true?true:undefined}),clear:()=>{if(deps?.getCurrentArea?.()===MAP_ID)leaveRuin();else clearRuntime(true);},leave:leaveRuin,exitTo,getInteractionControls:()=>ruin?ruin.controls.filter(control=>control.kind!=='story-vault-pedestal'||window.DelversGuild?.vaultPhase?.()==='search').map(control=>({...control,range:Number.isFinite(Number(control.range))?Number(control.range):CONTROL_RANGE})):[],registerLabPushBlock,unregisterLabPushBlock,resetBroodPushBlocks,getNativeV50TestRuntime:()=>devModeEnabled()?ruin?.nativeV50Runtime||null:null, // Developer-mode-only diagnostic handle for Playwright to exercise the actual generated puzzle controls and stage gates; not a gameplay solver.
     setPuzzleLabStatus,excludeFloorShellArea,
-    getRuntimeContext:()=>ruin?{scene:ruin.scene,grid:ruin.grid,root:ruin.localeRoot,meta:ruin.meta,floorSet:ruin.floorSet,floorScope:SCOPE,ceilingY:ruin.ceilingY,spawn:{...ruin.spawn},cols:ruin.cols,rows:ruin.rows,sanctumMapSize:ruin.sanctumMapSize,sanctumPlan:ruin.sanctumPlan||null,
+    getRuntimeContext:()=>ruin?{scene:ruin.scene,grid:ruin.grid,root:ruin.localeRoot,meta:ruin.meta,floorSet:ruin.floorSet,floorScope:SCOPE,floorOrigin:{x:entryPadX,z:entryPadZ},tileScale:RUIN_TILE_SCALE,ceilingY:ruin.ceilingY,spawn:{...ruin.spawn},cols:ruin.cols,rows:ruin.rows,sanctumMapSize:ruin.sanctumMapSize,sanctumPlan:ruin.sanctumPlan||null,lichColor:ruin.lichColor||null, // Shared actual ruin magic color for the hood emission bake.
     shaftEntrance:ruin.compactVestibule?window.RuinShaftConnector?.entranceOutside?.(ruin.meta,{x:entryPadX,z:entryPadZ},RUIN_TILE_SCALE)||null:null,seed:ruin.seed,theme:ruin.theme,tier:ruin.tier||null,specialBoss:ruin.specialBoss,ruinName:ruin.ruinName,hachutu:!!ruin.hachutu,stoneAge:!!ruin.stoneAge,stoneAgeStats:ruin.stoneAgeStats||null,shaftHub:!!ruin.shaftHub,singleRoomTrial:ruin.singleRoomTrial||null,labFurniture:ruin.labFurniture,noLoot:ruin.noLoot===true,puzzleOptions:{...ruin.puzzleOptions}}:null,getPuzzleGenerationOptions:()=>readPuzzleGenerationOptions(),setPuzzleGenerationOptions:options=>savePuzzleGenerationOptions(options),getOccupancySnapshot:()=>ruin?.occupancy?.snapshot?.()||null,hasOccupancy:()=>!!ruin?.occupancy?.snapshot,debugPlayerCollision:()=>{ // Pixel Probe readout: the 3D voxel grid (not the footprint registry) is what snaps to whole tiles.
       if(!ruin||!deps?.player)return null;
       const x=deps.player.x/deps.TILE,z=deps.player.y/deps.TILE,grid=shaftAt(x,z,ruin.supportY);
@@ -2343,6 +2834,7 @@
       const floor=Math.max(0,Math.min(count-1,Math.floor(Number(requestedFloor)||0)));
       const y=floor*(ruin.shaftHubPlan?.options?.floorHeight||4);
       const blocked=new Set(),open=new Set(); // A floor-specific projection of the ACTUAL CellGrid3D solids; the old occupancy legend cannot see these voxels.
+      const gridOwners=new Map(); // Per-cell authoritative voxel grid; collisions and map projections must agree at overlapping shaft/wing mouths.
       for(const [scope,entry] of ruin.shaftGrids){
         const grid=entry.grid,level=grid.yToLevel(y+.05);
         if(level<0||level>=grid.levels)continue;
@@ -2352,6 +2844,9 @@
           const cx=Math.floor(x),cz=Math.floor(z);
           if(cx<0||cz<0||cx>=ruin.cols||cz>=ruin.rows||entry.contains&&!entry.contains(x,z))continue;
           const key=cx+','+cz;
+          let owner=gridOwners.get(key);
+          if(owner===undefined){owner=window.RuinLayerPlayable?.selectGrid?.(ruin.shaftGrids,cx+.5,cz+.5,y)||null;gridOwners.set(key,owner);}
+          if(owner&&owner!==grid)continue; // An unopened border in an overlapping wing cannot hide an open, selectable shaft portal.
           if(grid.isSolid(col,row,level))blocked.add(key);
           else if(grid.canStand(col,row,level))open.add(key);
         }
@@ -2363,8 +2858,10 @@
     },
     isShaftNetworkComplete:()=>ruin?.shaftLayerRuntime?ruin.shaftNetworkComplete===true:true, // No allocation in the hot Sanctum Great Door update path.
     isSlidingPushBlock:block=>ruin?.blockSlide?.block===block, // Keeps the separate floor-settling pass from adjusting a block mid-slide.
-    getGenerationProgress:()=>({phase:generationPhase,elapsedS:+((performance.now()-generationStartedMs)/1000).toFixed(1),attempts:lastGenerationAudit?.attempts?.length||0}),getDarknessSettings,setDebugBadgePart,getOcclusionMeshes:()=>ruin?.occlusionMeshes||null,setPlayerWorldPoint,getPlayerSupportY,getPlayerGroundSupportY,shaftSegmentHit,shaftCreatureCanEnter,syncShaftCreatureFloor,registerShaftGrid,unregisterShaftGrid:scope=>ruin?.shaftGrids?.delete(scope),setLevelRelativeSupport:on=>{if(ruin)ruin.levelRelativeSupport=on!==false;return !!ruin?.levelRelativeSupport;},getGroundSupportYAt,acceptFreeJumpLanding,setMechanismTarget,lockMechanism,unlockMechanism,mechanismInfo,syncPlayerPresentationHeight:syncRuinPresentationHeight,setPresentationSink,flightClear,getState:()=>ruin?{mapId:MAP_ID,storyVault:ruin.storyVault ? {footprints:ruin.storyVaultFootprintCount,doorBlocks:false,puzzles:0,decalReady:ruin.storyVaultDecalReady,decalError:ruin.storyVaultDecalError||null} : null,seed:ruin.seed,theme:ruin.theme,tier:ruin.tier||null,specialBoss:ruin.specialBoss,ruinName:ruin.ruinName,hachutu:!!ruin.hachutu,shaftHub:!!ruin.shaftHub,singleRoomTrial:ruin.singleRoomTrial||null,noLoot:ruin.noLoot===true,shaftConnection:ruin.shaftConnection||null, // The mobile debug snapshot reports the laboratory's chosen puzzle and reward policy.shaftLayerRuntime:ruin.shaftLayerRuntime?.getState?.()||null,
+    getGenerationProgress:()=>({phase:generationPhase,elapsedS:+((performance.now()-generationStartedMs)/1000).toFixed(1),attempts:lastGenerationAudit?.attempts?.length||0}),getDarknessSettings,setDebugBadgePart,getOcclusionMeshes:()=>ruin?.occlusionMeshes||null,setPlayerWorldPoint,getPlayerSupportY,getPlayerGroundSupportY,shaftSegmentHit,shaftCreatureCanEnter,syncShaftCreatureFloor,registerShaftGrid,unregisterShaftGrid:scope=>ruin?.shaftGrids?.delete(scope),setLevelRelativeSupport:on=>{if(ruin)ruin.levelRelativeSupport=on!==false;return !!ruin?.levelRelativeSupport;},getGroundSupportYAt,acceptFreeJumpLanding,setMechanismTarget,lockMechanism,unlockMechanism,mechanismInfo,syncPlayerPresentationHeight:syncRuinPresentationHeight,setPresentationSink,shaftBodyBlocksAt,shaftBodyBlocksAtFeet,flightClear,flightLandingY,getState:()=>ruin?{mapId:MAP_ID,storyVault:ruin.storyVault ? {footprints:ruin.storyVaultFootprintCount,doorBlocks:false,puzzles:0,decalReady:ruin.storyVaultDecalReady,decalError:ruin.storyVaultDecalError||null,footprintAssets:ruin.storyVaultFootprintAssets,visuals:ruin.storyVaultVisuals} : null,seed:ruin.seed,theme:ruin.theme,tier:ruin.tier||null,specialBoss:ruin.specialBoss,ruinName:ruin.ruinName,hachutu:!!ruin.hachutu,shaftHub:!!ruin.shaftHub,singleRoomTrial:ruin.singleRoomTrial||null,noLoot:ruin.noLoot===true,shaftConnection:ruin.shaftConnection||null, // The mobile debug snapshot reports the laboratory's chosen puzzle and reward policy.
+    shaftLayerRuntime:ruin.shaftLayerRuntime?.getState?.()||null,
     nativeV50Runtime:ruin.nativeV50Runtime?.getState?.()||null,
+    stoneBenches:window.RuinStoneBenches?.snapshot?.()||null, // Expose count, coordinates and rejected candidates to the existing mobile diagnostics.
     checkpointTravel:ruin.checkpointRuntime?.getState?.()||null,
     floorShellRepair:ruin.floorShellRepair?.count||0, // Visible supported cells after intentionally floorless puzzle areas have been cut out.
     floorShellCutouts:ruin.floorShellCutouts?.length||0, // Mobile diagnostics show how many rope-pit masks were applied.

@@ -28,7 +28,8 @@
     smile: new Map(), // npcId -> async expression refresh state
     handApplications: 0,
     handBaseRefreshes: 0, // Counts fresh ordinary-hand baselines captured after the normal hand driver updates a socket.
-    handBaseReuses: 0, // Counts secondary/repeated draws that reuse the last ordinary baseline instead of stacking dance deltas.
+    handBaseReuses: 0, // Isolated previews; the compositor reports the authoritative game render-pass counters.
+    handOverlayConflicts: 0, // Tracks a rejected hand claim when a scripted paired action has priority.
     smileApplications: 0,
     smileRestores: 0,
     smileErrors: 0,
@@ -96,10 +97,19 @@
   }
 
   function socketsFor(entry) {
-    if (entry.left?.parent && entry.right?.parent) return { left: entry.left, right: entry.right };
+    const rigGroup = entry.walker?.avatarGroup?.userData?.proceduralHandRig?.group; // Current hand generation, not a stale detached avatar.
+    const belongs = socket => {
+      if (!socket?.parent) return false;
+      if (!rigGroup) return true;
+      for (let node = socket; node; node = node.parent) if (node === rigGroup) return true;
+      return false;
+    };
+    if (belongs(entry.left) && belongs(entry.right)) return { left: entry.left, right: entry.right };
+    if (entry.left || entry.right) releaseHandPose(entry); // Dispose old hand claims before a rebuilt rig takes over.
     let left = null;
     let right = null;
     entry.walker?.root?.traverse?.(node => {
+      if (!belongs(node)) return; // A rebuilt avatar can coexist briefly with old sockets under the same NPC root.
       if (node?.name === 'left_hand_socket') left = node;
       else if (node?.name === 'right_hand_socket') right = node;
     });
@@ -126,8 +136,11 @@
 
     const next = {
       basePos: socket.position.clone(), // Ordinary hand-driver position used as the source for every dance reapplication until that driver changes it.
-      baseQuat: socket.quaternion.clone(), // Ordinary hand-driver rotation paired with basePos.
+      baseQuat: (previous?.appliedQuat && socket.quaternion?.dot
+        && Math.abs(Math.abs(socket.quaternion.dot(previous.appliedQuat)) - 1) < 1e-7
+        ? previous.baseQuat : socket.quaternion).clone(), // A position-only hand refresh must not rebase rotation on our own previous dance twist.
       appliedPos: null,
+      appliedQuat: null, // Track the last dance-authored rotation separately from the forearm driver's rotation.
     };
     entry.handPoseState[side] = next;
     state.handBaseRefreshes++;
@@ -137,10 +150,57 @@
   function rememberAppliedPose(socket, poseState) {
     if (!poseState.appliedPos) poseState.appliedPos = socket.position.clone();
     else poseState.appliedPos.copy(socket.position);
+    if (!poseState.appliedQuat) poseState.appliedQuat = socket.quaternion.clone();
+    else poseState.appliedQuat.copy(socket.quaternion);
   }
 
+  function overlayOwner(entry, side) {
+    return 'npc-dance-hand:' + String(entry.walker?.rec?.id || 'unknown') + ':' + side; // Stable per-socket compositor ownership identifier.
+  }
+
+  function releaseHandPose(entry) {
+    // Release only the values this late render hook still owns. New hand-grip
+    // and forearm writers may have replaced either value independently.
+    if (entry.useCompositor && global.ActorRigCompositor?.releasePoseOverlay) {
+      for (const side of ['left', 'right']) {
+        const socket = entry[side];
+        if (socket && global.ActorRigCompositor.releasePoseOverlay(socket, overlayOwner(entry, side))) {
+          socket.updateMatrix?.();
+          socket.updateMatrixWorld?.(true);
+        }
+        entry.handPoseState[side] = null; // Compositor—not the old private snapshots—is authoritative in the game.
+      }
+      entry.useCompositor = false;
+      return;
+    }
+    for (const side of ['left', 'right']) {
+      const socket = entry[side], pose = entry.handPoseState?.[side];
+      if (!socket || !pose) continue;
+      let restored = false;
+      if (socketMatchesAppliedPose(socket, pose)) {
+        socket.position.copy(pose.basePos);
+        restored = true;
+      }
+      if (pose.appliedQuat && socket.quaternion?.dot
+          && Math.abs(Math.abs(socket.quaternion.dot(pose.appliedQuat)) - 1) < 1e-7) {
+        socket.quaternion.copy(pose.baseQuat);
+        restored = true;
+      }
+      if (restored) { socket.updateMatrix?.(); socket.updateMatrixWorld?.(true); }
+      entry.handPoseState[side] = null;
+    }
+  }
+
+  function cancelHandPose(entry) {
+    releaseHandPose(entry); // Cancel even when the sentinel was not drawn this frame (culled/hidden NPC).
+    entry.session = null;
+    entry.lastPresentedFrameId = null; // Next animation/render frame must first recompute the new owner's hand baseline.
+  }
   function lateHandPose(entry, target) {
-    if (!arrivedForSocialPose(entry.walker, target)) return;
+    if (!arrivedForSocialPose(entry.walker, target)) { cancelHandPose(entry); return; }
+    const participant = global.NpcCharacterState?.participantId?.(entry.walker?.rec?.id)
+      || 'npc:' + String(entry.walker?.rec?.id || ''); // Paired kisses and other exclusive pose owners outrank the presentation hand dance.
+    if (global.CharacterActionLocks?.isLocked?.(participant, 'pose')) { cancelHandPose(entry); return; }
 
     const presentation = target.socialDance || target.socialAncestorCeremony;
     const ceremony = !!target.socialAncestorCeremony; // Mourners do not dance or smile.
@@ -149,6 +209,7 @@
 
     const session = `${presentation.stimulusId || 'dance'}:${presentation.style || 'loose-sway'}:${presentation.armStyle || 'overhead-punch'}`;
     if (entry.session !== session) {
+      releaseHandPose(entry); // A new dance style must not inherit a prior dance's hand offset.
       entry.session = session;
       entry.handPoseState = { left: null, right: null };
     }
@@ -167,7 +228,7 @@
 
     for (const side of ['left', 'right']) {
       const socket = side === 'left' ? left : right;
-      const poseState = baselineForSide(entry, side, socket);
+      const paint = poseState => {
       socket.position.copy(poseState.basePos);
       socket.quaternion.copy(poseState.baseQuat);
 
@@ -197,7 +258,17 @@
       }
       socket.updateMatrix?.();
       socket.updateMatrixWorld?.(true);
-      rememberAppliedPose(socket, poseState);
+      }; // Same choreography for the shared game compositor and isolated preview fallback.
+      if (global.ActorRigCompositor?.applyPoseOverlay) {
+        const applied = global.ActorRigCompositor.applyPoseOverlay(socket, overlayOwner(entry, side),
+          (node, basePos, baseQuat) => paint({ basePos, baseQuat })); // Central idempotent baseline and paired-action conflict protection.
+        if (applied) entry.useCompositor = true;
+        else state.handOverlayConflicts++; // Do not seize a hand already held by a newer paired pose.
+      } else {
+        const poseState = baselineForSide(entry, side, socket);
+        paint(poseState);
+        rememberAppliedPose(socket, poseState); // Editor preview without compositor preserves the original behavior.
+      }
     }
 
     // Deliberately do NOT restore the sockets after renderer.render(). The player
@@ -210,6 +281,7 @@
   function disposeSentinel(entry) {
     const sentinel = entry?.sentinel;
     if (!sentinel) return;
+    cancelHandPose(entry); // Despawn/avatar replacement releases any pose still owned by dance.
     sentinel.parent?.remove?.(sentinel);
     sentinel.geometry?.dispose?.();
     sentinel.material?.dispose?.();
@@ -228,6 +300,7 @@
     material.colorWrite = false;
     const sentinel = new THREE.Mesh(geometry, material);
     sentinel.name = `${walker.rec.id}_npc_dance_hand_sync`;
+    (sentinel.userData ||= {}).hobunjiDrawHookOnly = true; // Hook only: the renderer runs onBeforeRender and skips the draw (js/renderer-backend.js).
     sentinel.frustumCulled = false;
     // ProceduralHandFrameDriver owns -100000. This deliberately follows it,
     // matching the working player-social dance ownership ordering.
@@ -238,17 +311,21 @@
       left: null,
       right: null,
       session: null, // Current dance session key; a change invalidates remembered ordinary baselines.
-      handPoseState: { left: null, right: null }, // Per-side ordinary baseline + last applied dance pose used to make repeated render passes idempotent.
+      handPoseState: { left: null, right: null }, // Legacy preview fallback; real gameplay uses compositor-owned hand overlays.
+      lastPresentedFrameId: null, // A secondary outline pass in the same scheduler frame must retain the FINAL forearm-aligned wrist.
     };
-    sentinel.onBeforeRender = () => {
+    sentinel.onBeforeRender = (_renderer, renderScene) => {
       const target = walker.currentScheduleTarget;
-      if (!target?.socialDance && !target?.socialAncestorCeremony) {
-        entry.session = null;
-        entry.handPoseState.left = null;
-        entry.handPoseState.right = null;
+      if (!arrivedForSocialPose(walker, target)) {
+        cancelHandPose(entry); // Leaving the dance location also releases the hands, not only ending the schedule.
         return;
       }
+      const frameId = global.RuntimeFrameScheduler?.frameId?.(); // Hand/forearm rendering is memoized by the same real frame ID.
+      if (renderScene?.overrideMaterial && frameId != null && entry.lastPresentedFrameId === frameId) {
+        return; // Outline/depth passes must KEEP the final forearm-aligned visible quaternion, not reapply pre-forearm dance.
+      }
       lateHandPose(entry, target);
+      if (entry.useCompositor && frameId != null) entry.lastPresentedFrameId = frameId;
     };
     walker.root.add(sentinel);
     state.sentinels.set(String(walker.rec.id), entry);
@@ -272,6 +349,8 @@
       if (!existing || existing.walker !== walker || existing.sentinel?.parent !== walker.root) {
         if (existing) disposeSentinel(existing);
         makeSentinel(walker);
+      } else if (!arrivedForSocialPose(walker, walker.currentScheduleTarget)) {
+        cancelHandPose(existing); // Periodic game tick releases offscreen dance poses without requiring render().
       }
     }
     for (const [id, entry] of state.sentinels) {
@@ -315,10 +394,10 @@
     const scratch = document.createElement('canvas');
     scratch.width = source.width;
     scratch.height = source.height;
-    await preview.renderProfileToCanvas(scratch, profile, {
+    if (await preview.renderProfileToCanvas(scratch, profile, {
       seatId,
       forceEyesOpen: true,
-    });
+    }) === false) throw new Error('NPC dance expression renderer declined the draw.');
     return scratch;
   }
 
@@ -364,6 +443,7 @@
         const desired = record.desired;
         const generation = record.generation;
         const walker = record.walker;
+        const profileAtStart = walker?.profile; // Prevent an old smile bake from overwriting a wardrobe refresh.
         const seatId = `world-dance:${record.id}`;
         let scratch;
         try {
@@ -376,7 +456,8 @@
         }
         // A dance may have ended/restarted while portrait assets were loading.
         // Never commit an obsolete expression frame to the live texture.
-        if (generation !== record.generation || desired !== record.desired || walker !== record.walker) continue;
+        if (generation !== record.generation || desired !== record.desired || walker !== record.walker
+            || walker?.profile !== profileAtStart) continue; // Profile identity changes only after the current outfit was committed.
         if (!commitExpressionCanvas(walker, scratch)) {
           record.lastError = 'PNGPlaneAvatar refresh failed';
           record.nextRetryAt = nowMs() + 1200;
@@ -444,6 +525,7 @@
           hasHandSentinel: !!entry?.sentinel?.parent,
           handSentinelRenderOrder: entry?.sentinel?.renderOrder ?? null,
           handPoseOwnership: 'persist-until-ordinary-hand-sync',
+          compositorOwner: entry?.useCompositor ? 'npc-dance-hand' : 'legacy-preview',
           handSession: entry?.session || null,
           dancing: !!entry?.walker?.currentScheduleTarget?.socialDance,
           smileDesired: smile?.desired ?? false,
@@ -455,6 +537,7 @@
       return {
         depsCaptured: !!state.plannerDeps,
         handPoseOwnership: 'persist-until-ordinary-hand-sync',
+        handOverlayConflicts: state.handOverlayConflicts,
         handSentinels: state.sentinels.size,
         handApplications: state.handApplications,
         handBaseRefreshes: state.handBaseRefreshes,

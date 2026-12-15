@@ -13,6 +13,10 @@ const shoulderPointConfigSource = read('docs/config/hand-shoulder-points.js');
 const shoulderPoseProfilesSource = read('docs/config/hand-shoulder-pose-profiles.js');
 const handSource = read('docs/js/procedural-hand-attachments.js');
 const handOutlineSource = read('docs/js/procedural-hand-outline-parity.js');
+assert.match(handOutlineSource, /const MAX_SNAPSHOT_AGE_MS = 1000;/, 'hand outline snapshots must survive up to one second of slow rendering');
+const outlinePassClassifier = handOutlineSource.match(/function secondaryPassKind\([\s\S]*?\n  function isVisibleHandDraw/)?.[0] || ''; // Used to constrain the following assertions to the hand depth-pass classifier.
+assert.match(outlinePassClassifier, /material\?\.colorWrite === false/, 'colorless hand depth draws must replay the visible pose');
+assert.doesNotMatch(outlinePassClassifier, /camera\?\.layers\?\.mask/, 'full-camera-mask hand depth replays must not be excluded');
 const gltfLoaderSource = read('docs/js/GLTFLoader.js');
 const driverSource = read('docs/js/procedural-hand-frame-driver.js');
 const gripConfigSource = read('docs/js/hand-tool-grips.js');
@@ -38,7 +42,7 @@ const materialRoleSource = read('docs/js/procedural-hand-foot-material-roles.js'
 const attachmentRigProfileSource = read('docs/config/attachment-rig-profiles.js'); // Executed below against the Animation Author's config-late loading order.
 const proceduralFeetSource = read('docs/js/procedural-leg-animation.js'); // Validates the shared gameplay/shoulder-rig foot runtime and nested-tool asset resolution.
 const pixelProbeSource = read('docs/js/pixel-probe.js'); // Guards mobile-readable water/foot contact diagnostics used to distinguish perspective from real submergence.
-const indexSource = read('docs/index.html'); // Guards the cache-bust for the water/foot diagnostic change.
+const indexSource = require('./classic-script-group-index.js').expandClassicScriptGroups(); // Guards the cache-bust for the water/foot diagnostic change (group manifests expanded).
 const furnitureAuthorSource = read('docs/tools/furniture-avatar-author/index.html'); // Guards the legacy seated-avatar fallback after body scales become gender maps.
 const npcDatabase = JSON.parse(read('docs/config/npcs/hobunji-starter-npc-database.json')); // Confirms child anatomy is driven by authored NPC metadata rather than a name-only runtime exception.
 const pngAvatarSource = read('docs/js/png-plane-avatar.js'); // Executes the real child-scale classifier against Garanki's authored record below.
@@ -314,15 +318,13 @@ assert.match(handSource, /animation-author.*esm\.sh\/three@\$\{version\}\/exampl
 assert.match(handSource, /RIGHT_SHOULDER_AXIS_TWIST_DEG = 180/, 'right hand must twist 180 degrees around its shoulder-pointing local axis');
 assert.match(handSource, /side === 'right'.*group\.rotation\.y = THREE\.MathUtils\.degToRad\(RIGHT_SHOULDER_AXIS_TWIST_DEG\)/, 'right-hand twist must be applied around visual local +Y without changing shoulder aim');
 assert.match(handSource, /modelKey === 'parrot' && role === 'body'/, 'Kenkari-family modeled wing continuation must be identified independently of its talons');
-assert.match(handSource, /depthWrite: !isParrotWingLayer/, 'portrait clothing must be able to occlude the parrot body-colored wing continuation');
+assert.doesNotMatch(handSource, /depthWrite: !isParrotWingLayer/, 'bare portrait must not override physically foreground hand geometry');
+assert.match(handSource, /HobunjiOverwearHandOcclusion\?\.create/, 'parrot hand attaches only an isolated owner clothing mask');
+assert.match(handSource, /hobunjiPortraitOccludedWingLayer === true\) overwearOcclusion\?\.attach/, 'only the body/wing primitive receives clothing occlusion');
 assert.match(handSource, /ownedMaterials\.every\(material => material\?\.userData\?\.hobunjiHandRole === 'body'\)/, 'the repository GLTFLoader\'s already-separated parrot body primitive must be tagged directly');
 assert.match(handSource, /hobunjiPortraitOccludedWingLayer: true,[\s\S]*hobunjiOutlineOccluderDepthReplay: true,[\s\S]*layers\.enable\(OUTLINE_OCCLUDER_DEPTH_LAYER\)/, 'the body-colored parrot hand must join both shell rendering and the portrait-aware pre-shell depth replay');
 assert.match(handSource, /registerDepthMesh\?\.\(child\)/, 'the parrot body primitive must register its material for colorless replay as well as joining layer 4');
 assert.doesNotMatch(handSource, /hobunjiPortraitOccludedWingLayer: true, noOutline: true/, 'the visible body-colored parrot hand must not be excluded from shell rendering with its covered wing continuation');
-assert.match(handSource, /function configureParrotBodyShell[\s\S]*keratinMaxY[\s\S]*trimmedShellIndexBelowY/, 'the continuous parrot body/wing primitive must derive a hand-only shell boundary from its separate keratin digits');
-assert.match(handSource, /const triangleMaxY = Math\.max\(position\.getY\(a\), position\.getY\(b\), position\.getY\(c\)\)[\s\S]*triangleMaxY <= maxY/, 'parrot shell trimming must reject any triangle that crosses into the portrait-covered arm/wing region instead of accepting it by triangle center');
-assert.match(handSource, /hobunjiShellIndexStorage/, 'the alternate shell index must remain owned by the cloned geometry for GPU cleanup');
-assert.match(handSource, /parrotBodyShellTrim: activeVisual/, 'mobile diagnostics must expose the source and retained body-shell triangle counts');
 assert.match(handOutlineSource, /hobunjiPortraitOccludedWingLayer === true\) return false/, 'portrait-occluded wing mesh must stay out of the held-object foreground replay');
 assert.match(handSource, /group\.userData\.handModelKey = modelKey/, 'permanent GLB hand visuals must retain a marker that distinguishes them from same-named fallbacks');
 assert.match(handOutlineSource, /const expectsGlb = !!debug\.glb/, 'outline parity should only wait for a permanent GLB when the hand profile actually configures one');
@@ -428,8 +430,6 @@ assert.doesNotMatch(handOutlineSource, /const leftLoaded = !!rig\.group\?\.getOb
 }
 assert.match(handOutlineSource, /return 'occluder-depth'/, 'the parrot body primitive depth replay must be recognized as a secondary hand render pass');
 assert.match(handOutlineSource, /lockedOccluderDepthDraws/, 'mobile diagnostics must confirm that the pre-shell hand depth replay uses the visible hand transform');
-assert.match(handOutlineSource, /passKind === 'shell'.*hobunjiShellIndex/s, 'only the shell pass may swap to the trimmed body-coloured hand index');
-assert.match(handOutlineSource, /restoreIndex.*setIndex/s, 'the full body/wing geometry index must be restored immediately after each shell draw');
 assert.match(driverSource, /placeHandWorld\?\.\('right'/, 'right hand must follow primary tool grip');
 assert.match(driverSource, /const primarySocket = toolSocketWorld\(record, toolHolder, primaryGrip(?:, visualBasis)?\)/, 'frame driver must retain the raw weapon grip target before Grip Mode and hand-model calibration');
 assert.match(driverSource, /const ownedHolder = record\?\.avatarRoot\?\.userData\?\.proceduralHandToolHolder/, 'hand socket resolution must distinguish actor-owned hostile holders from the player singleton');
@@ -446,7 +446,7 @@ assert.match(driverSource, /const modelCalibration = modelCalibrationForRecord\(
 assert.doesNotMatch(handSource, /function normalizedToolCalibration\(|syncToolCalibration\(|setToolCalibrationEnabled\(/, 'attachment rig must not maintain a second species-resolved calibration path');
 assert.doesNotMatch(shoulderAimSource, /toolCalibrationLocal|hand_calibration/, 'shoulder-follow must not read or write the model-calibration child at all');
 assert.match(shoulderAimSource, /localTargetDirection\.copy\(targetDirection\)\.applyQuaternion\(inverseAuthoredQuaternion\)/, 'shoulder-follow must transform the target into the authored generic hand-socket basis before solving local hinges');
-assert.match(shoulderAimSource, /calibrationOwnership: 'ignored-child-layer'/, 'shoulder diagnostics must make the ownership boundary visible');
+assert.match(shoulderAimSource, /calibrationOwnership: 'read-only-anatomical-basis'/, 'shoulder diagnostics must make the ownership boundary visible');
 assert.match(handSource, /lockedTo: 'raw-primary-grip-frame-before-grip-mode-and-hand-model-calibration'/, 'paper-hand diagnostics must identify the raw target before both downstream hand layers');
 assert.match(editorUiSource, /id="handModelCalibrationTab"/, '3D hand editor must expose a dedicated Calibrate GLB tab');
 assert.match(editorUiSource, /No attack animation, tool transform, Grip Mode, shoulder targeting, character-facing rotation, or animation-derived hand transform/, 'calibration tab must explicitly exclude the normal animation transform stack');
@@ -458,8 +458,10 @@ assert.match(handSource, /sockets\.left\.socket\.visible = false/, 'calibration 
 assert.match(handSource, /calibrationMode \? -1 : \(sourceIsLeft \? -1 : 1\)/, 'calibration paper handedness must stay fixed while GLB mirror settings change only the model');
 assert.match(handSource, /calibrationMode \? \(Number\(values\.speciesScale\) \|\| 1\) : \(Number\(values\.effectiveScale\) \|\| 1\)/, 'calibration paper size must exclude model scale so GLB scale can be judged against it');
 assert.match(scaleFreeHandSource, /scaleFreePlaceHandWorld\(side, worldPosition, worldQuaternion, modelCalibration = null\)[\s\S]*applyToolCalibration\?\.\(side, modelCalibration\)/, 'scale-free wrapper must forward and apply the fourth model-calibration argument');
-assert.match(shoulderAimSource, /shoulderAimPlaceHandWorld\(side, worldPosition, worldQuaternion, modelCalibration = null\)[\s\S]*originalPlaceHandWorld\(side, worldPosition, worldQuaternion, modelCalibration\)/, 'shoulder wrapper must forward the fourth model-calibration argument unchanged');
+assert.match(shoulderAimSource, /shoulderAimPlaceHandWorld\(side, worldPosition, worldQuaternion, modelCalibration = null, gripInfluence = 1\)[\s\S]*originalPlaceHandWorld\(side, worldPosition, worldQuaternion, modelCalibration\)/, 'shoulder wrapper must forward the fourth model-calibration argument unchanged');
 assert.match(gripConfigSource, /secondarySpanBlendWorld\(side, worldPosition, worldQuaternion, modelCalibration = null[^)]*\)[\s\S]*originalPlaceHandWorld\(side, worldPosition, worldQuaternion, modelCalibration\)/, 'off-hand span wrapper must forward the fourth model-calibration argument unchanged');
+assert.match(gripConfigSource, /if \(rig\.blendsGripBeforeShoulderAim\)[\s\S]*?return originalPlaceHandWorld\(side, worldPosition, worldQuaternion, modelCalibration, influence\)/, 'offhand grip influence must reach the shared wrist solver rather than overwrite its result');
+assert.match(shoulderAimSource, /socket\.position\.lerp\(leftIdlePosition, 1 - influence\);[\s\S]*?socket\.quaternion\.slerp\(leftIdleQuaternion, 1 - influence\);[\s\S]*?captureAuthoredBase\(side\);[\s\S]*?aimSide\(side\);/, 'the final blended hand pose must be constrained, not the unblended endpoint');
 assert.match(attackEditorSource, /setHandCalibrationPresentation\(active\)[\s\S]*toolBase\.visible = !handCalibrationPresentationActive/, 'calibration tab must hide the animation-derived held-item presentation');
 assert.match(attackEditorSource, /if \(handCalibrationPresentationActive\) return;[\s\S]*const action = currentAction\(\)/, 'calibration tab must suppress hitbox/combat overlays');
 
@@ -467,7 +469,10 @@ assert.match(driverSource, /secondaryGripForTool/, 'driver must support an optio
 assert.match(driverSource, /applyFallbackSide\(record, 'left'\)/, 'left hand must use locomotion fallback on one-handed tools');
 assert.match(driverSource, /profile: options\.profile \|\| null/, 'avatar profile must be retained for post-build shoulder scanning');
 assert.match(driverSource, /profile: record\.profile/, 'hand attachment must receive the original avatar profile');
-assert.doesNotMatch(driverSource, /clampDeltaWorld|armLength|elbow/, 'driver must never perform arm reach correction');
+assert.match(driverSource, /function liftHeldItemIntoReach\(record, target, scratch\)/,
+  'held-item presentation must move the object with its wrist when the grip exceeds anatomical reach');
+assert.doesNotMatch(driverSource, /clampDeltaWorld|adjustedTool/,
+  'held tool/weapon grip positions must remain authored, not clamped independently of their artwork');
 const garanki = npcDatabase.npcs.find(npc => npc.id === 'garanki_gabu');
 assert(!garanki?.tags?.includes('child'), 'Garanki must not carry the shared child avatar/anatomy scale marker');
 assert.strictEqual(garanki.ageBand, 'adult', 'Garanki adult classification must remain visible in authoring tools');
@@ -517,7 +522,9 @@ for (const toolKey of ['hatchet','hoe','bshuakauitl','pickshovel','daggersword',
   );
 }
 assert.strictEqual(grips.data.rangedGripPreset, 'melee-ranged-split-20260921-v8-spear-end-flip-mirrored', 'Committed grip data must advertise the mirrored end-flip ranged-grip revision.');
-assert.strictEqual(grips.toolScaleForTool('dagger'), 0.55, 'Dagger must use the editor-authored 0.55 item scale.');
+assert.strictEqual(grips.toolScaleForTool('dagger'), 0.75, 'Dagger must use the latest editor-authored 0.75 base scale, independent of species height.');
+assert.strictEqual(grips.heightMultiplierForTool('dagger'), 0, 'Dagger must not use height-based prescaling by default.');
+assert.strictEqual(grips.toolScaleForTool('fishingmace'), 0.9, 'Fishing mace retains the latest authored base scale.');
 assert.strictEqual(grips.authoredPrimaryGripForTool('dagger', 'melee').position.z, -0.09, 'Dagger melee grip keeps its authored blade-side Z.');
 assert.deepStrictEqual(
   JSON.parse(JSON.stringify(grips.authoredPrimaryGripForTool('dagger', 'ranged').position)),
@@ -778,8 +785,6 @@ assert.match(shoulderScanSpeciesSource, /scanSpecies/, 'fallback must resolve ar
 
 // Per-pose influence is continuous, and an ungripped left hand deliberately keeps both idle local hinges.
 assert.match(shoulderPoseRuntimeSource, /function weightsAt/, 'pose runtime must interpolate authored shoulder boxes');
-assert.match(shoulderPoseRuntimeSource, /secondaryGripActive/, 'pose runtime must distinguish a gripping vs idle left hand');
-assert.match(shoulderPoseRuntimeSource, /side === 'left'.*!secondaryGripActive/s, 'ungripped left hand must use idle shoulder behavior during active animation');
 assert.match(shoulderPoseRuntimeSource, /RangedWeapons\?\.playerActionState\?\.\(\)/, 'ranged load/fire hand playback must use the real live ranged action timeline');
 assert.match(shoulderPoseRuntimeSource, /combatNeutralWeight/, 'committed melee defaults must follow the exact neutral lerp weight');
 assert.match(shoulderPoseRuntimeSource, /__weaponToolStanceVisualHooks/, 'runtime must wait until the melee visual wrapper exists before capturing raw authored pose metadata');
@@ -797,9 +802,24 @@ assert.match(shoulderAimSource, /localWristProximalAxis = new THREE\.Vector3\(0,
 assert.match(shoulderAimSource, /localGripAxis = new THREE\.Vector3\(1, 0, 0\)/, 'the across-grip local X axis must be the first allowed shoulder hinge');
 assert.match(shoulderAimSource, /localPalmNormalAxis = new THREE\.Vector3\(0, 0, -1\)/, 'the directed palm-normal hinge must follow the authored away-from-camera local -Z normal');
 assert.match(shoulderAimSource, /palmNormal:\s*Math\.atan2\(x, y\)/, 'the -Z palm-normal hinge must use the matching positive-X angle equation rather than the old +Z sign');
-assert.match(shoulderAimSource, /targetDirection\.copy\(elbow\)\.sub\(socket\.position\)/, 'hand targeting must solve from the wrist socket\/origin back toward the resolved elbow');
+assert.match(shoulderAimSource, /targetDirection\.copy\(aimTarget\)\.sub\(socket\.position\)/, 'hand targeting must solve from the wrist socket\/origin back toward the resolved elbow (or arm anchor)');
+assert.match(shoulderAimSource, /const armAnchorAim = aimsAtArmAnchor\(side\);\s*const parrotArm = armAnchorAim \? solveParrotArm\(side, socket, shoulder, elbowSolve\) : null;/, 'parrot hand GLBs solve their own palm-to-shoulder arm');
+assert.match(shoulderAimSource, /const aimTarget = armAnchorAim \? \(parrotArm \? parrotArm\.aimPoint : shoulder\) : elbow;/, 'parrot hand GLBs aim at the arm anchor (or generated elbow) where other hands aim at the elbow');
+assert.match(shoulderAimSource, /if \(parrotArm\) targetDirection\.applyMatrix3\(socketFrameFixInverse\);/, 'the parrot bone is aimed in the frame the socket quaternion rotates in, so the drawn cap lands on the target');
+assert.match(shoulderAimSource, /if \(rig\.copyGlbUpLocal\?\.\(side, parrotPole\)\) parrotPole\.applyQuaternion\(authoredQuaternion\)\.applyMatrix3\(socketFrameFix\);/, 'the generated parrot elbow bends toward the GLB +Y as the pose orients the hand');
+assert.match(handSource, /copySocketToCapLocal\(side, out\)/, 'the attachment rig measures the bone from the hand socket to the GLB cap');
+assert.match(handSource, /applyMatrix4\(rec\.calibration\.matrix\)\.multiply\(rec\.socket\.scale\)/, 'the socket-to-cap bone includes the calibration offset and the socket scale');
+assert.match(shoulderAimSource, /handModelKey === 'parrot'/, 'only the parrot hand model switches to arm-anchor aiming');
 assert.match(shoulderAimSource, /localTargetDirection\.copy\(targetDirection\)\.applyQuaternion\(inverseAuthoredQuaternion\)/, 'target direction must be solved in the authored hand-local basis');
 assert.match(shoulderAimSource, /outputQuaternion\.copy\(authoredQuaternion\)\.multiply\(localCorrectionQuaternion\)/, 'local hinge correction must right-multiply the authored hand frame');
+assert.match(shoulderAimSource, /rig\.shoulderRestWorldPoints\(side === 'left' \? 0 : 1, skinShoulderNeutral, skinShoulderLive, pixel\) && pixel\.source !== 'anatomical-fallback'/, 'hand shoulder targets ride the skinned portrait pixel like a shoulder pet');
+assert.match(shoulderAimSource, /const point = rawShoulderInParent\(side\);\s*return point \? spineLowered\(point\) : null;/, 'rigid avatars without a skinned portrait keep the analytic spine curve');
+assert.match(shoulderAimSource, /skinShoulderRest\.distanceToSquared\(pixel\.raw\) > 1e-12\)\) pixel\.owner = null;/, 'moving the undeformed shoulder anchor rebinds its source pixel');
+assert.match(shoulderAimSource, /pixel\.sampler \|\|= global\.ShoulderPetAttachmentRuntime\?\.createPerchSampler/, 'each bound shoulder pixel owns its sampler (one compiled pixel per sampler)');
+assert.match(shoulderAimSource, /wristBasis\.identity\(\);\s*rig\.copyGripWristBasis\?\.\(side, wristBasis\);/, 'both hands, free or gripped, must measure the rendered anatomical basis');
+assert.doesNotMatch(shoulderAimSource, /!freeSide\[side\]\) rig\.copyGripWristBasis/, 'a free right hand must not lose its half-turn basis (mirrored wrist limits)');
+assert.match(shoulderAimSource, /localCorrectionQuaternion\.premultiply\(wristBasis\)\.multiply\(inverseWristBasis\)/, 'anatomical wrist correction must return to the grip socket without editing the visual child');
+assert.match(shoulderAimSource, /!freeSide\[side\] \|\| elbowSolve\?\.source === 'pose-authored' \? weights\.grip : 0/, 'shoulder-only gripped hands must honor the same enabled hinges as elbow-targeted grips');
 assert.match(shoulderAimSource, /targetFeature: 'elbow'/, 'hand diagnostics must expose the elbow as the proximal aim target');
 assert.match(shoulderAimSource, /componentSpace: 'hand-local'/, 'shoulder diagnostics must expose the hand-local hinge space');
 assert.doesNotMatch(shoulderAimSource, /weights\.yaw|localYawAxis|rotationVector/, 'the retired third shoulder hinge and parent-space rotation-vector gating must stay removed');
@@ -818,7 +838,9 @@ assert.match(shoulderPoseRuntimeSource, /activeThrownChargeItemKey\?\.\(\)[\s\S]
 assert.match(shoulderPoseRuntimeSource, /RangedWeapons\?\.isPlayerThrownFireThroughStrike\?\.\(\) === true/, 'ranged hand targeting must consume the real thrown-action phase API rather than debug state');
 assert.doesNotMatch(shoulderPoseRuntimeSource, /__rangedDebug|WeaponToolStances\?\.debugSnapshot/, 'gameplay hand targeting must never depend on diagnostic snapshots');
 assert.match(shoulderPoseRuntimeSource, /if \(!rangedWindupStrikeActive\(\)\) return weights;[\s\S]*return \{ \.\.\.weights, grip: 0 \}/, 'thrown Windup\/Strike must disable only the local grip-axis correction while preserving palm-normal targeting');
-assert.match(shoulderAimSource, /const appliedPalmNormalAngle = palmNormalAngle \* weights\.palmNormal/, 'palm-normal targeting must remain active through the ordinary shoulder\/elbow solver');
+assert.match(shoulderAimSource, /const appliedPalmNormalAngle = \(palmNormalAngle - wristLeeway\.palmNormal\) \* palmNormalWeight/, 'palm-normal targeting must correct only excess wrist deviation');
+assert.match(shoulderAimSource, /const palmNormalWeight = armAnchorAim \? \(weights\.palmNormal > 0 \? 1 : 0\) : weights\.palmNormal;/, 'non-parrot hands keep the pose palm-normal weight; parrot hands aim fully on a targeted hinge');
+assert.match(shoulderAimSource, /if \(armAnchorAim\) \{ wristLeeway\.grip = 0; wristLeeway\.palmNormal = 0; \}\s*else wristHingeLeeway\(/, 'only parrot hands skip the anatomical wrist leeway');
 assert.match(shoulderAimSource, /shoulder\.x \+ Number\(authoredOffset\.x/, 'authored elbow coordinates must be direct shoulder-relative pose offsets');
 assert.match(shoulderAimSource, /legacy-shoulder-target/, 'older animations without elbows must retain the old shoulder target instead of calculating a runtime midpoint');
 assert.doesNotMatch(shoulderAimSource, /copy\(shoulder\)\.add\(socket\.position\)\.multiplyScalar\(0\.5\)/, 'runtime must never synthesize the authoring midpoint');
@@ -872,6 +894,20 @@ assert.doesNotMatch(shoulderControlsSource, /global\.renderPortraitProfile\s*=|g
   vm.runInContext(shoulderAimSource, sandbox, { filename: 'procedural-hand-shoulder-aim.js' });
   const solve = sandbox.window.ProceduralHandShoulderAim?.solveLocalHingeAngles;
   assert.equal(typeof solve, 'function', 'shoulder solver must expose its pure local hinge decomposition for regression');
+  const leeway = sandbox.window.ProceduralHandShoulderAim.wristHingeLeeway;
+  const rad = degrees => degrees * Math.PI / 180;
+  for (const side of ['left', 'right']) {
+    const sign = side === 'left' ? -1 : 1;
+    for (const [grip, palm, expectedGrip, expectedPalm] of [
+      [0, 0, 0, 0], [45, 15, 45, 15], [-45, -15, -45, -15],
+      [90, 60, 70, 35], [-90, -60, -80, -20],
+      [70, 35, 70, 35], [-80, -20, -80, -20],
+    ]) {
+      const result = leeway(rad(grip), sign * rad(palm), side, {});
+      assert(Math.abs(result.grip - rad(expectedGrip)) < 1e-12, 'flexion/extension limit');
+      assert(Math.abs(result.palmNormal - sign * rad(expectedPalm)) < 1e-12, 'mirrored lateral wrist limit');
+    }
+  }
   const targets = [
     { x: 0.5, y: 0.8, z: 0.2 },
     { x: -0.45, y: 0.72, z: -0.31 },
@@ -892,6 +928,56 @@ assert.doesNotMatch(shoulderControlsSource, /global\.renderPortraitProfile\s*=|g
     for (const axis of ['x','y','z']) {
       assert(Math.abs(aimed[axis] - n[axis]) < 1e-9, `two-hinge solve missed target ${axis}: ${aimed[axis]} vs ${n[axis]}`);
     }
+  }
+
+  // Parrot hands aim their palm->proximal-cap bone, not +Y, with the same two hinges (grip about +X
+  // first, then palm normal about -Z). It must land exactly on any reachable target, and reduce to the
+  // +Y solve for a +Y bone.
+  const solveAxis = sandbox.window.ProceduralHandShoulderAim.solveLocalHingeAnglesForAxis;
+  assert.equal(typeof solveAxis, 'function', 'shoulder solver must expose the bone-axis hinge decomposition');
+  const unit = v => { const l = Math.hypot(v.x, v.y, v.z); return { x: v.x / l, y: v.y / l, z: v.z / l }; };
+  const rotate = (b, a) => {
+    const g = { x: b.x, y: b.y * Math.cos(a.grip) - b.z * Math.sin(a.grip), z: b.y * Math.sin(a.grip) + b.z * Math.cos(a.grip) };
+    const p = a.palmNormal; // About -Z: (x, y) -> (x cos p + y sin p, -x sin p + y cos p).
+    return { x: g.x * Math.cos(p) + g.y * Math.sin(p), y: -g.x * Math.sin(p) + g.y * Math.cos(p), z: g.z };
+  };
+  const parrotBone = unit({ x: 0.07548, y: 3.21670, z: -0.45405 }); // Measured parrot cap from the GLB origin.
+  for (const bone of [parrotBone, unit({ x: -0.3, y: 0.9, z: 0.25 }), unit({ x: 0.1, y: 0.6, z: 0.7 })]) {
+    for (const target of targets) {
+      const n = unit(target);
+      const aimed = rotate(bone, solveAxis(bone, n));
+      for (const axis of ['x','y','z']) assert(Math.abs(aimed[axis] - n[axis]) < 1e-9, `bone-axis solve missed target ${axis}`);
+    }
+  }
+  for (const target of targets) {
+    const n = unit(target), a = solve(n), b = solveAxis({ x: 0, y: 1, z: 0 }, n);
+    assert(Math.abs(a.grip - b.grip) < 1e-9 && Math.abs(a.palmNormal - b.palmNormal) < 1e-9, '+Y bone reduces to the ordinary solve');
+  }
+  const noGrip = solveAxis(parrotBone, unit(targets[0]), false);
+  assert.equal(noGrip.grip, 0, 'a pose that leaves the grip hinge at 0 keeps it at 0');
+
+  // Parrot arm: the bicep is a tape measure (zero by default, as long as needed). At least a bone away
+  // the arm is straight; closer, the elbow swings toward the pole, level with the shoulder along the line.
+  const twoBone = sandbox.window.ProceduralHandShoulderAim.solveTwoBoneElbow;
+  assert.equal(typeof twoBone, 'function', 'shoulder solver must expose the parrot two-bone elbow');
+  const V = (x, y, z) => ({ x, y, z, set(a, b, c) { this.x = a; this.y = b; this.z = c; return this; }, copy(o) { return this.set(o.x, o.y, o.z); } });
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+  const hand = V(0, 0, 0), bone = 1;
+  for (const reach of [2, 1]) {
+    const elbow = V(0, 0, 0);
+    assert.equal(twoBone(hand, V(0, reach, 0), bone, V(1, 0, -1), elbow), true, 'a shoulder at least a bone away keeps the arm straight');
+    assert(dist(elbow, V(0, 1, 0)) < 1e-12, 'a straight arm puts the elbow one bone along the line; the bicep spans the rest (zero at full reach)');
+  }
+  for (const [shoulder, pole] of [[V(0, 0.95, 0), V(1, 0, -1)], [V(0.3, 0.5, 0.2), V(0, 0, -1)], [V(0, 0.1, 0), V(-1, 0, 0)]]) {
+    const elbow = V(0, 0, 0), d = dist(shoulder, hand);
+    assert.equal(twoBone(hand, shoulder, bone, pole, elbow), false, 'a shoulder closer than the bone bends the arm');
+    assert(Math.abs(dist(elbow, hand) - bone) < 1e-9, 'the generated elbow keeps the full bone length');
+    assert(Math.abs(dist(elbow, shoulder) - Math.sqrt(bone * bone - d * d)) < 1e-9, 'the tape-measure bicep is only as long as it needs to be');
+    const u = { x: shoulder.x / d, y: shoulder.y / d, z: shoulder.z / d };
+    const along = elbow.x * u.x + elbow.y * u.y + elbow.z * u.z, pa = pole.x * u.x + pole.y * u.y + pole.z * u.z;
+    assert(Math.abs(along - d) < 1e-9, 'the elbow sits level with the shoulder along the hand-to-shoulder line');
+    const side = (elbow.x - u.x * along) * (pole.x - u.x * pa) + (elbow.y - u.y * along) * (pole.y - u.y * pa) + (elbow.z - u.z * along) * (pole.z - u.z * pa);
+    assert(side > 0, 'the generated elbow bends toward the pole');
   }
 }
 
@@ -932,13 +1018,14 @@ assert.match(animationAuthorSource, /id="maaRigVerticalParity"/, 'Shoulder Rig m
 assert.match(animationAuthorSource, /getStandingPoseDebug/, 'Shoulder Rig diagnostics must consume rendered procedural-foot bounds instead of assuming their visual bottom');
 assert.match(proceduralFeetSource, /function footBoundsInRoot\(foot\)/, 'the shared foot runtime must measure rendered geometry in avatar floor space');
 assert.match(proceduralFeetSource, /HOBUNJI_ATTACHMENT_RIG_MATH\?\.characterPosteriorY/, 'procedural legs must resolve their hip/posterior with the shared floor-relative rule');
-assert.match(proceduralFeetSource, /group: root, update, dispose, applyRecordedLegPose, getStandingPoseDebug/, 'game and rigger feet handles must expose the same standing-pose diagnostic');
+assert.match(proceduralFeetSource, /group: root, update, dispose, applyRecordedLegPose, setLegLengthMultiplier, setFootScaleMultiplier/, 'game and rigger share real hip-to-foot reach and independent foot-size controls');
+assert.match(proceduralFeetSource, /getStandingPoseDebug/, 'game and rigger feet handles must still expose their live standing-pose diagnostics');
 assert.match(proceduralFeetSource, /setHoverMode, isHoverMode/, 'procedural leg handles must expose the shared hover-pose ownership seam');
 assert.match(proceduralFeetSource, /applyHoverPose\('left', dt\)[\s\S]*applyHoverPose\('right', dt\)/, 'hover mode must solve both procedural legs every update');
 assert.match(pixelProbeSource, /function _pixelProbeWaterFootContactLines\(activeScene, currentArea, playerMesh\)/, 'Pixel Probe must expose a mobile-readable rendered water/foot contact diagnostic');
 assert.match(pixelProbeSource, /waterInto=\$\{fmt\(waterIntoFoot\)\} \(\$\{Math\.round\(submergedFraction \* 100\)\}% foot height\)/, 'water/foot diagnostics quantify how much rendered foot height lies below the visible water plane');
 assert.match(pixelProbeSource, /hitPointText[\s\S]{0,180}world=\(\$\{hit\.point\.x\.toFixed\(3\)\},\$\{hit\.point\.y\.toFixed\(3\)\},\$\{hit\.point\.z\.toFixed\(3\)\}\)/, 'Pixel Probe ray entries include exact world hit points for foot-versus-water comparisons');
-assert.match(indexSource, /pixel-probe\.js\?v=[^"']+/, 'the shipped page must cache-bust Pixel Probe so current water/foot diagnostics are loaded');
+assert.match(indexSource, /js\/pixel-probe\.js\?v=[^"']+/, 'the shipped page must cache-bust Pixel Probe so current water/foot diagnostics are loaded');
 assert(animationAuthorSource.lastIndexOf('installCanonicalCharacterRigProfilesV1537(animationAuthor.attachmentRigProfiles)') > animationAuthorSource.indexOf('installApprovedRigLibraryV1524(animationAuthor.attachmentRigProfiles'), 'canonical character profiles must install after the V15.24 full-library replacement');
 assert.match(animationAuthorSource, /if \(options\.fromAutosave\)[\s\S]*installCanonicalCharacterRigProfilesV1537\(animationAuthor\.attachmentRigProfiles\)/, 'autosave restoration must not reintroduce pre-calibration embedded character coordinates');
 assert.match(animationAuthorSource, /rigReferenceOnly = true/, 'reference NPC must be explicitly marked as comparison-only');
@@ -949,13 +1036,23 @@ assert.match(animationAuthorSource, /scaleRoot\.scale\.copy\(actor\.rigBodyVisua
 assert.doesNotMatch(animationAuthorSource, /presentation\.scale\.copy\(actor\.rigBodyPresentationBaseScaleV1532\)/, 'body-scale input must not leave hands, feet, and anchors behind by scaling only the portrait carrier');
 assert.doesNotMatch(animationAuthorSource, /rigBodyBoxBaseScaleV1531/, 'whole-root scaling must not double-scale the child rig preview box');
 assert.doesNotMatch(animationAuthorSource, /actor\.model\.scale\.copy\(actor\.rigBodyModelBaseScaleV1531\)/, 'body-scale input must not mutate the runtime-managed portrait model');
-assert.match(animationAuthorSource, /actor\.rigBuiltAvatarScaleV1533 = builtModelWidth \/ baseModelWidth/, 'body-scale reconciliation must measure the scale actually built into the replacement model');
+const builtScaleHelperSource = animationAuthorSource.match(/function rememberRigActorBodyScaleV1531\([\s\S]*?\n\}/)?.[0]; // Execute the actual builder reconciliation: width can be independently scaled by age.
+assert(builtScaleHelperSource, 'body-scale measurement must remain directly testable');
+const measuredScaleActor = { source: { type: 'npc' }, model: { userData: {
+  portraitScaleMultiplier: .54, portraitModelHeight: .486, portraitModelWidth: .72,
+} } }; // A nonuniform child whose width is not its body multiplier.
+const rememberBuiltScale = new Function('animationAuthorAvatarBaseWidthV1536', builtScaleHelperSource + '\nreturn rememberRigActorBodyScaleV1531;')(() => .9);
+rememberBuiltScale(measuredScaleActor);
+assert.strictEqual(measuredScaleActor.rigBuiltAvatarScaleV1533, .54, 'body-scale reconciliation uses the scale actually emitted by the gameplay builder');
+delete measuredScaleActor.model.userData.portraitScaleMultiplier;
+rememberBuiltScale(measuredScaleActor);
+assert(Math.abs(measuredScaleActor.rigBuiltAvatarScaleV1533 - .54) < 1e-10, 'older models use measured height, never independently scaled width');
 assert.match(animationAuthorSource, /function animationAuthorAvatarBaseWidthV1536\(\)/, 'Animation Author must share one gameplay-width resolver across portrait builds and scale diagnostics');
 assert.match(animationAuthorSource, /pngPlaneAvatar\?\.worldModelWidth/, 'Animation Author must use the same configured base avatar width as gameplay');
 assert.strictEqual((animationAuthorSource.match(/modelWidth: previewBaseWidth/g) || []).length, 3, 'repository viewer, editable actor, and reference NPC must all build at gameplay width');
 assert.strictEqual((animationAuthorSource.match(/modelHeight: previewBaseWidth/g) || []).length, 3, 'all three character preview paths must preserve square base dimensions like game.js');
 assert.match(animationAuthorSource, /const targetScale = requestedRigActorAvatarScaleV1534\(actor, portraitScale\)/, 'live body-scale preview must use the entered species\/gender scale instead of re-reading the prior resolver value');
-assert.match(animationAuthorSource, /return desiredScale \* childScale/, 'live body-scale preview must retain the real avatar builder\'s child multiplier');
+assert.match(animationAuthorSource, /PNGPlaneAvatar\?\.childScaleFor\?\.\(/, 'live body-scale preview must consult the actual gameplay age resolver');
 assert.doesNotMatch(animationAuthorSource, /const targetScale = resolvedRigActorAvatarScaleV1533/, 'live body-scale preview must not discard the entered value for a configured resolver result');
 assert.match(animationAuthorSource, /portraitModelWidth\) \|\| 1\) \* actorScaleX/, 'reference NPC spacing must include the editable character root\'s live X scale');
 assert.match(animationAuthorSource, /previewRigActorBodyScaleV1531\(actor, anatomy\.portraitScale\)/, 'every newly rebuilt rig actor must reapply its measured carrier correction');
@@ -965,8 +1062,11 @@ assert(liveBodyScaleHelperSource, 'live body-scale target helper must remain dir
 const liveBodyScaleSandbox = {
   state: { npcs: [{ id: 'adult' }, { id: 'child', role: 'child' }] },
   window: {
-    PNGPlaneAvatar: { isChildAvatar: options => options.npcRecord?.role === 'child' },
-    SCRATCHBONES_CONFIG: { game: { assets: { pngPlaneAvatar: { childScaleMultiplier: 0.8 } } } },
+    PNGPlaneAvatar: { childScaleFor: options => {
+      assert.strictEqual(options.speciesId, options.npcRecord?.role === 'child' ? 'engh-sho' : 'mashtzarr', 'pass explicit species to the shared age resolver');
+      assert.strictEqual(options.gender, 'male', 'pass explicit gender to the shared age resolver');
+      return options.npcRecord?.role === 'child' ? { body: 0.8, width: 0.61 } : null;
+    } },
   },
 }; // Models the adult and child branches of the real PNGPlaneAvatar builder without requiring a WebGL scene.
 vm.runInNewContext(`${liveBodyScaleHelperSource}\nthis.liveBodyScaleResults = [
@@ -1000,9 +1100,9 @@ assert.strictEqual(attachmentProfileWindow.HOBUNJI_ATTACHMENT_RIG_PROFILE_STATUS
 assert.strictEqual(attachmentProfileWindow.HOBUNJI_ATTACHMENT_RIG_PROFILE_STATUS.anchorPositionScale, 1);
 assert.strictEqual(attachmentProfileWindow.HOBUNJI_ATTACHMENT_RIG_PROFILE_STATUS.posteriorCoordinateSpace, 'floor-relative');
 const authoredCharacterProfiles = attachmentProfileWindow.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters; // Verifies the exact posterior and shoulder values shipped to gameplay and the author.
-assert.deepStrictEqual(Array.from(['x', 'y', 'z'], axis => authoredCharacterProfiles['mashtzarr::male'].anchors.shoulderPerch.position[axis]), [-0.3150161025604807, 0.504441432761613, 0], 'v9 must use the exact main-branch Mashtzarr shoulder perch');
+assert.deepStrictEqual(Array.from(['x', 'y', 'z'], axis => authoredCharacterProfiles['mashtzarr::male'].anchors.shoulderPerch.position[axis]), [-0.3481292844745114, 0.5072329547240978, 0], 'Mashtzarr master shoulder perch must match its master right-hand shoulder target');
 assert.deepStrictEqual(Array.from(['x', 'y', 'z'], axis => authoredCharacterProfiles['mashtzarr::male'].anchors.leftHandShoulder.position[axis]), [0.2938287377558306, 0.471474644548211, 0], 'v9 must use the exact main-branch left hand shoulder');
-assert.deepStrictEqual(Array.from(['x', 'y', 'z'], axis => authoredCharacterProfiles['engh-sho::female'].anchors.rightHandShoulder.position[axis]), [-0.24815066240089945, 0.46042886220274515, 0], 'v9 must retain gender-specific hand anchors');
+assert.deepStrictEqual(Array.from(['x', 'y', 'z'], axis => authoredCharacterProfiles['engh-sho::female'].anchors.rightHandShoulder.position[axis]), [-0.24815066240089945, 0.46042886220274515, 0], 'master must retain the original approved gender-specific right-hand shoulder target');
 assert.strictEqual(authoredCharacterProfiles['mashtzarr::male'].posteriorRule.heightPercentFromFloor, 5.5, 'current posterior coordinates use the portrait-bottom-minus-20-percent calibration instead of preserving the superseded floor height');
 assert.strictEqual(authoredCharacterProfiles['rakakoan::male'], authoredCharacterProfiles['kenkari::male'], 'Rakakoan male transforms must alias Kenkari male by object identity');
 assert.strictEqual(authoredCharacterProfiles['rakakoan::female'], authoredCharacterProfiles['kenkari::female'], 'Rakakoan female transforms must alias Kenkari female by object identity');

@@ -71,6 +71,8 @@
       || !!document.getElementById('introductionLoadingScreen')
       || !!combatDeps?.isDialogueOpen?.()
       || !!dialogueEl?.classList.contains('open')
+      || !!window.MusicMinigame?.state?.active // A player-owned instrument puzzle or performance must never display a combat sight.
+      || !!window.MelodyCameraFraming?.isPlateActive?.(combatDeps?.getCurrentArea?.()) // The score starts on the plate even before the player opens an instrument.
       || !!window.HOBUNJI_CHARACTER_VIEW_STATUS?.enabled
       || (!!sitInteraction && sitInteraction.phase !== 'out');
   }
@@ -161,6 +163,8 @@
     let lungePx = 0;
     let halfConeRad = Math.PI / 8;
     let kind = attackId || 'empty';
+    let sharedQuickProfile = null; // Both HUD and opportunity cue consume the actual quick attack profile.
+    let flurryReachPx = null, flurryPreviewRangePx = null; // Project the new approach and strike lengths for the held slot.
 
     if (slotId === 'tap1') {
       const steps = comboData[attackId];
@@ -173,6 +177,7 @@
     } else if (slotId === 'tap2') {
       const tech = quickData.TECHNIQUES?.[attackId];
       if (tech) {
+        sharedQuickProfile = quickData.getReachProfile?.(deps, attackId, effects) || null;
         rangePx = base.rangePx * (tech.rangeMul ?? 1) * (quickData.RANGE_SCALE ?? 0.6) * (1 + (stats.rangeMul || 0));
         lungePx = deps.TILE * (quickData.LUNGE_TILE_MUL ?? 0) * (1 + (stats.lungeMul || 0));
         halfConeRad = THREE.MathUtils.degToRad(tech.halfConeDeg ?? 18);
@@ -189,14 +194,34 @@
       lungePx = rangePx;
       halfConeRad = THREE.MathUtils.degToRad(counterData.COUNTER_HALF_CONE_DEG ?? 35);
     } else if (attackId === 'acceleratingFlurry') {
-      rangePx = base.rangePx * (1 + (stats.rangeMul || 0));
-      lungePx = rangePx;
-      halfConeRad = THREE.MathUtils.degToRad(flurryData.HALF_CONE_DEG ?? 25);
+      const shapeRange = window.WeaponShapeStats?.current?.()?.range || 1; // Same initial strike length/width scale as Flurry.
+      rangePx = base.rangePx * (1 + (stats.rangeMul || 0)) * shapeRange;
+      const nextLungeMultiplier = flurryData.getNextLungeMultiplier?.() ?? 1; // Read the next held strike's already-computed growth (one when idle).
+      const mobility = window.ResourceSystem?.movementMultiplier?.(deps.player, 'lunge') ?? 1; // Preview the same resource-driven travel modifier as the camera lunge.
+      const enchantment = window.EnchantmentSystem; // Read-only ranked Living Gust preview; never spend Footing or consume an attack event.
+      const weaponKey = deps.currentWeaponKey?.();
+      const hasGust = !!enchantment?.hasBase?.('livingGust', weaponKey);
+      const gustPower = hasGust ? (enchantment.getEnchantmentPowerMultiplier?.(weaponKey) ?? 1) * (enchantment.levelMultiplier?.(weaponKey, 'livingGust') ?? 1) : 0;
+      const gustMultiplier = 1 + ((enchantment?.TUNING?.LIVING_GUST_LUNGE_MULTIPLIER ?? 1) - 1) * gustPower;
+      lungePx = deps.TILE * (flurryData.LUNGE_TILE_MUL ?? 1.5) * nextLungeMultiplier * Math.max(0, 1 + (stats.lungeMul || 0)) * mobility * gustMultiplier;
+      if (!Number.isFinite(lungePx)) lungePx = 0;
+      halfConeRad = THREE.MathUtils.degToRad((flurryData.HALF_CONE_DEG_BASE ?? 29) + Math.min(flurryData.HALF_CONE_DEG_MAX_GROWTH ?? 22, (flurryData.HALF_CONE_DEG_GROWTH_PER_STRIKE ?? 1.4) * (flurryData.getNextStrikeCount?.() ?? 0))) * shapeRange;
+      const pitch = Number(deps.getPlayerMeleeAimPitch?.()) || 0; // Read-only base readiness, never spends Footing by preparing an attack.
+      const projection = window.Combat.meleeLungeProfile?.(lungePx, pitch, 0, 1, pitch >= 0 ? 1 : 0, pitch >= 0 ? 1 : 0, pitch >= 0); // Match native camera travel projection.
+      lungePx = Math.max(0, projection?.distancePx ?? lungePx);
+      const pitchCos = Math.max(0, Math.cos(projection?.pitch ?? pitch)); // Horizontal component of the shared melee cone.
+      flurryReachPx = lungePx + Math.max(0, rangePx) * pitchCos;
+      flurryPreviewRangePx = pitchCos > 1e-6 ? rangePx + lungePx / pitchCos : rangePx;
     }
 
     halfConeRad = Math.min(Math.PI, halfConeRad * (1 + (stats.coneWidthMul || 0))); // Readiness uses the same AoE width perk as the live strike; reach remains unchanged.
+    if (sharedQuickProfile) {
+      rangePx = sharedQuickProfile.rangePx;
+      lungePx = sharedQuickProfile.horizontalLungePx ?? sharedQuickProfile.lungePx;
+      halfConeRad = sharedQuickProfile.halfConeRad;
+    }
     const attackRangePx = Math.max(0, rangePx);
-    const reachPx = Math.max(attackRangePx, lungePx);
+    const reachPx = sharedQuickProfile?.reachPx ?? flurryReachPx ?? Math.max(attackRangePx, lungePx);
     return {
       slotId,
       slotLabel: SLOT_LABELS[SLOT_IDS.indexOf(slotId)],
@@ -205,6 +230,7 @@
       attackRangePx,
       lungePx: Math.max(0, lungePx),
       reachPx,
+      previewColliderRangePx: sharedQuickProfile?.previewColliderRangePx ?? flurryPreviewRangePx ?? reachPx, // The hitbox probe projects the vector length itself.
       halfConeRad,
       label: window.Combat.abilities?.get?.(attackId)?.label || attackId || 'Empty',
     };
@@ -213,6 +239,8 @@
   function profiles() {
     const deps = window.Combat?.deps;
     if (!deps?.player || !deps.TILE || !window.Combat?.loadout) return [];
+    const shared = window.Combat.playerAttackReach?.getHudProfiles(deps); // Static mastery/weapon geometry is shared across all consumers.
+    if (shared) return shared;
     const loadout = window.Combat.loadout.get?.() || {};
     return SLOT_IDS.map(slotId => baseAttackProfile(slotId, loadout[slotId], deps));
   }
@@ -224,7 +252,8 @@
       deps.player.avatarRef?.group?.position?.y || 0.55,
       deps.player.y / deps.TILE,
     );
-    const aim = new THREE.Vector3(Number(direction.x) || 1, Number(direction.y) || 0, Number(direction.z) || 0).normalize();
+    const ax = Number(direction.x) || 0, ay = Number(direction.y) || 0, az = Number(direction.z) || 0; // Zero X is a valid north/south aim.
+    const aim = new THREE.Vector3(ax * ax + ay * ay + az * az < 1e-8 ? 1 : ax, ay, az).normalize();
     let maxReachPx = 0;
     for (const profile of slotProfiles) if (profile.attackId && profile.reachPx > maxReachPx) maxReachPx = profile.reachPx;
     const maxReachWorld = maxReachPx / deps.TILE + OUT_OF_REACH_MARGIN_WORLD;
@@ -280,7 +309,7 @@
         if (outOfReach || !profile.attackId || profile.reachPx <= 0) return false;
         try {
           const result = window.Combat?.meleeHit?.(deps.player, target, {
-            rangePx: profile.reachPx,
+            rangePx: profile.previewColliderRangePx ?? profile.reachPx,
             halfConeRad: profile.halfConeRad,
             direction: aim,
             debug: false,

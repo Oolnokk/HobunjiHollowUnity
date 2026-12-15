@@ -4,7 +4,7 @@
   // Bandit camps — temporary-locale zone adapter, props, lifecycle,
   // companion perception, tent interaction, and corpse loot.
   let deps = null;
-  const BANDIT_TENT_PIECE_URL = 'config/pieces/bandit-tent.json'; // Authored Researcher-style House Editor piece used by every bandit-camp tent.
+  const BANDIT_TENT_PIECE_URL = 'config/pieces/bandit-tent.json'; // Garanki's authored tent, resized to the existing bandit-camp footprint.
   let _banditTentPiece = null; // Cached authored tent piece consumed by buildBanditTentMesh().
   let _banditTentPiecePromise = null; // Shared in-flight fetch so repeated camp setup never duplicates the piece request.
 
@@ -29,6 +29,8 @@
   }
 
   function init(injectedDeps) {
+    clearPreparedCamp(); // Never retain prepared portraits across dependency/world reinitialization.
+    nextPreparationAt = 0;
     deps = injectedDeps;
     Promise.all([window.AuthoredFurniture?.load?.('crateStack'),window.AuthoredFurniture?.load?.('looseCrate')]).then(() => {
       for (const zoneId of _banditCampInstances.keys()) ensureBanditCampMeshes(zoneId);
@@ -64,38 +66,25 @@
       };
       tiles[t.r][t.c] = view;
       srcByKey.set(`${t.c},${t.r}`, t);
-      if (t.type === deps.TileType.SHRUB || t.type === deps.TileType.ROCK) {
-        const id = `zclutter_${t.c}_${t.r}`;
+      if (t.type === deps.TileType.SHRUB) {
+        const id = `zclutter_${t.c}_${t.r}`; // Only flora is safely removable without rewriting a rock formation's full collider.
         objects.push({
           id, type: 'shrub', x: t.c, y: t.r, w: 1, h: 1,
           srcType: t.type, floraKind: t.floraKind || null,
         });
         view.occupiedBy = id;
+      } else if (t.type === deps.TileType.ROCK) {
+        const id = `zsolidrock_${t.c}_${t.r}`; // Includes undiggable boulders, ore rocks, and natural cliff faces; no camp may leave an orphaned rock.
+        objects.push({ id, type: 'unique', x: t.c, y: t.r, w: 1, h: 1, localeMeta: true });
+        view.occupiedBy = id;
       }
     }
-    let uniqueSeq = 0;
-    const blockRect = (col, row, w, h) => {
-      if (!Number.isFinite(col) || !Number.isFinite(row)) return;
-      const id = `zunique_${uniqueSeq++}`;
-      objects.push({ id, type: 'unique', x: col, y: row, w: w || 1, h: h || 1, localeMeta: true });
-      for (let r = row; r < row + (h || 1); r++) {
-        for (let cc = col; cc < col + (w || 1); cc++) if (tiles[r]?.[cc]) tiles[r][cc].occupiedBy = id;
-      }
-    };
-    for (const b of (layout.buildings || [])) blockRect(b.gridX || 0, b.gridZ || 0, b.footprintW ?? b.w ?? 1, b.footprintD ?? b.h ?? 1);
-    for (const d of (layout.dens || [])) blockRect(d.x, d.y, d.w || 1, d.h || 1);
-    for (const d of (layout.decor || [])) blockRect(d.col, d.row, 1, 1);
-    for (const f of (layout.furniture || [])) blockRect(f.col, f.row, 1, 1);
-    for (const tr of (layout.transitions || [])) blockRect(tr.col, tr.row, 1, 1);
-    for (const t of (layout.rootTotems || [])) blockRect(t.x ?? t.col, t.y ?? t.row, t.w || 1, t.h || 1);
-    for (const inst of (layout.localeInstances || [])) {
-      for (const o of (inst.objects || [])) blockRect(o.x, o.y, o.w || 1, o.h || 1);
-    }
+    window.WildernessPlacementRules.stampCampAuthoredReservations(layout,tiles,objects,'banditCamp',window.WildernessObjectFootprints,'zunique_');
     const zdef = deps.EXTERIOR_ZONES[zoneId];
     const entry = layout.toTownExit
       ? { x: layout.toTownExit.col, y: layout.toTownExit.row }
       : (Number.isFinite(zdef?.entryCol) ? { x: zdef.entryCol, y: zdef.entryRow } : null);
-    const view = { cols, rows, tiles, objects, entry, _srcByKey: srcByKey };
+    const view = { zoneId, cols, rows, tiles, objects, entry, _srcByKey: srcByKey, sourceLayout: layout }; // Shared scenery/camp reservation ownership uses the original wilderness layout, not this synthetic tile view.
     _banditZoneViews.set(zoneId, view);
     return view;
   }
@@ -119,6 +108,7 @@
       }
       changed++;
     }
+    if (changed && !restore) window.WildlifeSpawn?.onFloraCleared?.(zoneId, snapshots.filter(snap => snap.type === 'shrub')); // A cleared nest tree must not leave its nest floating.
     if (changed && zi) deps.refreshZoneGroundVisuals(zoneId);
     return changed;
   }
@@ -171,6 +161,9 @@
         group.add(flame);
       }
       group.scale.setScalar(scale);
+      group.name='bandit fire';
+      group.userData.torchIgnitionBounds=[-.30,0,-.30,.30,.70,.30]; // Fixed local flame extent follows campfire or burning tent scale.
+      group.userData.torchIgnitionCoverParent=true; // A burning tent's own canvas is not unrelated cover.
       group.userData.banditFireEffect = { flames, elapsed: deps?.rnd?.() * 10 || 0 };
       _banditFireEffects.add(group);
       return group;
@@ -221,11 +214,13 @@
 
   function buildBanditCampfireMesh() {
     const group = window.ProceduralFurniture?.buildFurnitureGroup?.('campfire', 0x6b4a28) || new THREE.Group();
+    group.userData.fireHazard = true; // This camp-owned fire may use a procedural or unloaded furniture visual.
     group.add(buildBanditFireEffect(1.15));
     return group;
   }
 
   const _banditCampMeshes = new Map();
+  const _banditChestsByZone = new Map(); // Tile-indexed replacement chests; ordinary world-object probes avoid camp/hostile scans.
 
   function banditTentCenterPx(obj) {
     return { x: (obj.x + (obj.w || 1) / 2) * deps.TILE, y: (obj.y + (obj.h || 1) / 2) * deps.TILE };
@@ -270,6 +265,8 @@
   }
 
   function _disposeBanditProp(zoneId, entry) {
+    entry.disposeCollision?.(); // Revealed treasure chest is retired with its tent record.
+    if (entry.chestTileKey) _banditChestsByZone.get(zoneId)?.delete(entry.chestTileKey);
     _restoreBanditTentGridCollision(zoneId, entry);
     if(entry.propId)window.CratePiles?.unregisterPile?.(zoneId,entry.propId);
     const zScene = deps.zoneScenes.get(zoneId)?.scene;
@@ -290,7 +287,13 @@
     const live = new Set();
     for (const rec of (_banditCampInstances.get(zoneId) || [])) {
       for (const obj of rec.props) {
-        if (obj.destroyed) continue;
+        if (obj.destroyed) {
+          if (obj.type === 'tent' && obj.chestRevealed && !obj.chestOpened) {
+            live.add(obj.id);
+            ensureBanditChestMesh(zoneId, rec, obj, zi, meshes);
+          }
+          continue;
+        }
         live.add(obj.id);
         const existing = meshes.get(obj.id);
         if (existing && existing.mesh.parent === zi.scene) continue;
@@ -331,7 +334,7 @@
           deps.markOutline(mesh);zi.scene.add(mesh);
           meshes.set(obj.id,{mesh,light:null,sfxSource:null,collisionTiles:[],propId:obj.id});
           window.CratePiles?.registerPile?.({id:obj.id,mapId:zoneId,scene:zi.scene,group:mesh,
-            count:obj.crateCount??3,lootable:true,onChange:count=>{obj.crateCount=count;}});
+            count:obj.crateCount??3,lootable:true,onChange:count=>{obj.crateCount=count;rememberRetirement(rec);}});
         } else if (obj.key && window.ProceduralFurniture) {
           const result = deps.makeDecorativeFurnitureMesh(obj.x, obj.y, obj.key, zi.scene, zoneId);
           if (!result) continue;
@@ -380,11 +383,158 @@
   const _banditCampInstances = new Map();
   const _banditZoneEntryPending = new Set();
   const _banditZoneWorkInFlight = new Set();
+  const _seededBanditZones = new Set(); // Hideout-only registrations must not suppress later exterior seeding.
+  const _pendingCampCollapseZones = new Set(); // Only zones with a confirmed outdoor captain death need turnover checks.
+  const retirementLedger = new Map(); // World/cycle-scoped receipts for defeated outdoor camps, including unloaded ones.
+  let retirementIdentity = null; // Read world metadata once per world/terrain cycle, never on each camp tick.
+  let retirementWorld = null, retirementCycle = null, retirementDirty = false, nextRetirementWrite = 0;
+  let retirementNeedsMemberSave = false; // Tent rewards and their consumption must be captured together. // Retry a failed save at the existing camp cadence.
+
+  function loadRetirements() {
+    const world = window.__hobunjiPlayerProfile?.worldId;
+    const clock = window.CalendarSystem;
+    if (!world || !window.WorldMetaStore?.loadBanditRetirements || clock?.isInitialized?.() === false) return false;
+    const cycle = Number(clock?.tothalCycle?.() ?? 1);
+    const identity = world + '|' + cycle;
+    if (identity === retirementIdentity) return true;
+    retirementIdentity = identity; retirementWorld = world; retirementCycle = cycle;
+    retirementLedger.clear(); retirementDirty = false; retirementNeedsMemberSave = false; nextRetirementWrite = 0;
+    const saved = window.WorldMetaStore.loadBanditRetirements(world);
+    if (saved?.version === 1 && saved.cycle === cycle && Array.isArray(saved.camps)) {
+      for (const entry of saved.camps) {
+        const site = entry?.site;
+        if (typeof entry?.id !== 'string' || typeof entry.zoneId !== 'string' || typeof entry.localeId !== 'string' ||
+            !Number.isFinite(entry.due) || !site || ![site.x, site.y, site.w, site.h].every(Number.isInteger) ||
+            site.x < 0 || site.y < 0 || site.w <= 0 || site.h <= 0) continue;
+        retirementLedger.set(entry.id, entry);
+      }
+    }
+    // A crash between the world receipt and the member quest save must not strand an accepted bounty.
+    for (const entry of retirementLedger.values()) {
+      const pin = deps?.activeBountyForZone?.(entry.zoneId);
+      if (pin?.captainName === entry.captainName) window.BountyBoard?.recordCaptainDeath?.(entry.zoneId, entry.captainName);
+    }
+    return true;
+  }
+
+  function retirementSnapshot() {
+    return { version: 1, cycle: retirementCycle, camps: [...retirementLedger.values()] };
+  }
+
+  // The ordinary member serializer (including direct folder snapshots) joins
+  // a pending receipt to the reward it represents without an extra frame scan.
+  function captureRetirements(world) {
+    if (!retirementDirty || world?.id !== retirementWorld) return false;
+    world.banditRetirements = retirementSnapshot();
+    const clock = window.CalendarSystem;
+    if (clock?.getClockAuthority?.() !== 'guest') {
+      const day = clock?.getRawDay?.(), time01 = clock?.getRawTime01?.();
+      if (Number.isFinite(day) && Number.isFinite(time01)) world.calendar = { ...world.calendar, day, time01 };
+    }
+    return true;
+  }
+
+  function memberSaveCommitted(worldId) {
+    if (worldId !== retirementWorld || !retirementDirty) return;
+    retirementDirty = false;
+    retirementNeedsMemberSave = false;
+    nextRetirementWrite = 0;
+  }
+
+  function flushRetirements(force = false) {
+    if (!retirementDirty) return true;
+    const now = Date.now();
+    if (!force && now < nextRetirementWrite) return false;
+    const captureMember = retirementNeedsMemberSave ? deps?.captureMemberWorldData : null;
+    const ok = window.WorldMetaStore?.saveBanditRetirements?.(retirementWorld, retirementSnapshot(), captureMember) === true;
+    if (ok) memberSaveCommitted(retirementWorld);
+    else {
+      nextRetirementWrite = now + 5000;
+      window.__farmLog?.('[bandits] camp retirement save failed; retrying.', 'warn');
+    }
+    return ok;
+  }
+
+  function rememberRetirement(rec, includeMember = false) {
+    if (!rec || rec.hideoutMapId || !rec.captainDefeated || !Number.isFinite(rec.collapseCivilDay) ||
+        !rec.instance?.site || !rec.instance.localeId || !loadRetirements()) return;
+    const ranks = { grunt: 0, flasker: 0, lieutenant: 0 }; // Restore only remaining non-captain slots, never a fresh gang.
+    for (const rank of Object.keys(ranks)) ranks[rank] = Math.max(0, Number(rec.reserveByRank?.[rank]) || 0)
+      + (rec.pendingRankClaims?.[rank] || 0);
+    for (const actor of deps.hostileObjects || []) {
+      if (actor.banditCampInstanceId !== rec.instance.id || !(actor.health > 0)) continue;
+      const rank = rec.activeRanksById?.get(actor.id);
+      if (Object.hasOwn(ranks, rank)) ranks[rank]++;
+    }
+    retirementLedger.set(rec.instance.id, {
+      id: rec.instance.id, zoneId: rec.zoneId, localeId: rec.instance.localeId, site: { ...rec.instance.site },
+      due: rec.collapseCivilDay, discoverySlot: rec.discoverySlot, discoveryKey: rec.discoveryKey,
+      tier: rec.tier, captainName: rec.captainName, captainSpeciesId: rec.captainSpeciesId,
+      captainGender: rec.captainGender, captainNameSeed: rec.captainNameSeed, ranks,
+      props: (rec.props || []).map(prop => ({
+        id: prop.id, destroyed: !!prop.destroyed, burning: !!prop.burning,
+        lootable: prop.interactable?.lootable, burnable: prop.interactable?.burnable, crateCount: prop.crateCount, chestRevealed: !!prop.chestRevealed, chestOpened: !!prop.chestOpened,
+      })),
+    });
+    retirementDirty = true;
+    retirementNeedsMemberSave ||= includeMember;
+    if (!includeMember || !deps?.captureMemberWorldData) flushRetirements(true); // Reward events use the existing deferred member save; the half-second tick is a fallback.
+  }
+
+  function commitRetirementRemoval(ids) {
+    // Write the removal before releasing the physical slot. If persistence is unavailable,
+    // keep the receipt and camp intact rather than spawning a replacement that a reload can undo.
+    const removed = [];
+    for (const id of ids) {
+      const receipt = retirementLedger.get(id);
+      if (receipt) removed.push(receipt);
+    }
+    if (!removed.length) return true; // Legacy isolated runtime tests and unsaved camps still retire normally.
+    if (Date.now() < nextRetirementWrite) return false;
+    for (const receipt of removed) retirementLedger.delete(receipt.id);
+    retirementDirty = true;
+    if (flushRetirements()) return true;
+    for (const receipt of removed) retirementLedger.set(receipt.id, receipt);
+    retirementDirty = true; // A subsequent retry can persist the current receipts before attempting removal again.
+    return false;
+  }
+
+  function pendingRetirementsForZone(zoneId) {
+    if (!loadRetirements()) return [];
+    return [...retirementLedger.values()].filter(entry => entry.zoneId === zoneId);
+  }
+
+
+  function campCivilDay() {
+    const clock = window.CalendarSystem;
+    const raw = Number(clock?.getRawDay?.() ?? deps?.calendar?.day ?? 1);
+    const time = Number(clock?.getRawTime01?.() ?? deps?.calendar?.time01 ?? 0);
+    return Number(clock?.civilDayForRawDay?.(raw, time) ?? (raw + (time >= .75 ? 1 : 0)));
+  }
+
+  function campZoneOccupied(zoneId) {
+    const inZone = area => area === zoneId || window.WildlifeSpawn?.denCavernZoneOf?.(area) === zoneId
+      || window.CaveSiteSystem?.profileForMapId?.(area)?.zoneId === zoneId;
+    if (inZone(deps.getCurrentArea()) || window.CaveSiteSystem?.isZoneOccupied?.(zoneId)) return true;
+    for (const area of window.ActorRegistry?.occupiedAreas?.() || []) if (inZone(area)) return true;
+    return false;
+  }
+
+  function hasPendingCampCollapse(zoneId) { return _pendingCampCollapseZones.has(zoneId); }
+
+  function campCollapseDue(rec, day) {
+    return !rec.hideoutMapId && rec.captainDefeated === true && Number.isFinite(rec.collapseCivilDay) && day >= rec.collapseCivilDay;
+  }
+
+  function campWorkInFlight(rec) {
+    return rec.fireEscapeInFlight || rec.captainSpawnInFlight || rec.reinforcementSpawnInFlight || rec.initialGuardSpawnInFlight || rec.ambushSpawnInFlight;
+  }
 
   function _campDiscoveryKey(zoneId, slot) { return `camp:${zoneId}:slot:${slot}`; }
 
-  function _nextCampDiscoverySlot(tracked) {
+  function _nextCampDiscoverySlot(zoneId, tracked) {
     const used = new Set((tracked || []).map(rec => rec.discoverySlot).filter(Number.isInteger));
+    for (const entry of retirementLedger.values()) if (entry.zoneId === zoneId && Number.isInteger(entry.discoverySlot)) used.add(entry.discoverySlot); // An unsafe-to-restore footprint still owns its map marker until retired.
     let slot = 0;
     while (used.has(slot)) slot++;
     return slot;
@@ -395,7 +545,7 @@
       .filter(rec => !isBanditCampCleared(rec))
       .map(rec => ({
         discoveryKey: rec.discoveryKey,
-        kind: 'camp', zoneId, label: 'Bandit Camp',
+        kind: 'camp', zoneId, label: rec.hideoutMapId ? 'Bandit Hideout' : 'Bandit Camp',
         col: rec.instance.site.x + rec.instance.site.w / 2,
         row: rec.instance.site.y + rec.instance.site.h / 2,
       }));
@@ -403,15 +553,48 @@
   }
 
   function banditTierForSite(cfg, view, site) {
-    const per = Number(cfg?.difficultyTiers?.tierDistanceTiles || 14);
-    const maxTier = Number(cfg?.difficultyTiers?.maxTier ?? 3);
+    const per = Number(cfg?.difficultyTiers?.tierDistanceTiles || 12);
+    const maxTier = Number(cfg?.difficultyTiers?.maxTier ?? 7);
     if (!view?.entry || !(per > 0)) return 0;
     const cx = site.x + site.w / 2, cy = site.y + site.h / 2;
     const dist = Math.hypot(cx - view.entry.x, cy - view.entry.y);
-    return deps.clamp(Math.floor(dist / per), 0, maxTier);
+    const geographicTier = deps.clamp(Math.floor(dist / per), 0, maxTier); // Existing distance-based risk remains a strong influence.
+    return window.EnemyTierProgression?.rollDangerTier?.(geographicTier, deps.rnd) ?? geographicTier;
+  }
+
+  // Only the confirmed death transition can mark a captain dead. Sleeping,
+  // captured, unspawned or evicted actors never count as defeated.
+  function recordBanditDeath(actor) {
+    if (!actor?.banditCampInstanceId || actor.isTribeHunter || actor.isPorakanekiHunter) return false;
+    const zoneId = actor.banditCampZoneId || actor.areaId;
+    const rec = (_banditCampInstances.get(zoneId) || []).find(r => r.instance.id === actor.banditCampInstanceId);
+    if (!rec && !actor.caveSiteMapId) return false; // A late event from a retired/evicted outdoor roster cannot complete a new bounty.
+    if (actor.caveSiteMapId && window.CaveSiteSystem?.recordHideoutDeath?.(actor) !== true) return false; // A retired cave's late or duplicate death cannot complete a new encounter.
+    const rank = actor.banditCampRank || rec?.activeRanksById?.get(actor.id) || actor.banditRank;
+    if (rank !== 'captain') {
+      if (rec?.captainDefeated) rememberRetirement(rec); // Persist surviving roster counts when a remaining resident dies.
+      return false;
+    }
+    if (rec?.captainDefeated) return false;
+    if (rec) {
+      rec.captainDefeated = true;
+      if (!rec.hideoutMapId) {
+        rec.collapseCivilDay = campCivilDay() + 1; // First civil midnight strictly after the confirmed death.
+        _pendingCampCollapseZones.add(zoneId);
+        rec.captainSpawned = true; // A confirmed captain death must never release another captain from reserve.
+        if (rec.reserveByRank) rec.reserveByRank.captain = 0;
+        rememberRetirement(rec);
+        window.__farmLog?.(`[bandits] ${rec.captainName}: camp collapse due civil day ${rec.collapseCivilDay}, once zone is empty.`, 'wildlife');
+      }
+    }
+    window.BountyBoard?.recordCaptainDeath?.(zoneId, rec?.captainName || actor.name);
+    return true;
   }
 
   function isBanditCampCleared(rec) {
+    if (rec.hideoutMapId) return !!rec.hideoutState?.occupantsCleared;
+    if (rec.fireEscapeQueue?.length || rec.fireEscapeInFlight || rec.captainSpawnInFlight || rec.reinforcementSpawnInFlight || rec.initialGuardSpawnInFlight) return false;
+    if (rec.reserveByRank && Object.values(rec.reserveByRank).some(n => n > 0)) return false;
     const view = _banditZoneViews.get(rec.zoneId);
     if (!view) return false;
     if (window.TemporaryLocales.livingTents(view, rec.instance).length) return false;
@@ -429,6 +612,8 @@
     _banditCampBannerAccum += dt;
     if (_banditCampBannerAccum < BANDIT_CAMP_BANNER_CHECK_INTERVAL_S) return;
     _banditCampBannerAccum = 0;
+    processPendingCampCollapses(); // Existing half-second local tick, including town/interiors; no ordinary-camp scan.
+    updatePreparedCamp(); // Reuse the existing half-second cadence; no additional frame loop.
     if (!deps.isZoneArea(deps.getCurrentArea())) return;
     const live = new Set();
     for (const rec of (_banditCampInstances.get(deps.getCurrentArea()) || [])) {
@@ -442,7 +627,8 @@
       const distTiles = Math.hypot(col - deps.player.x / deps.TILE, row - deps.player.y / deps.TILE);
       const inside = distTiles <= BANDIT_CAMP_BANNER_RADIUS_TILES;
       if (inside && !_banditCampBannerInside.get(rec.instance.id)) {
-        deps.showZoneBanner(rec.captainName ? `${rec.captainName}'s Bandit Camp` : 'Bandit Camp');
+        const label = rec.hideoutMapId ? 'Bandit Hideout' : 'Bandit Camp'; // Distinguish entrances from exterior camps.
+        deps.showZoneBanner(rec.captainName ? `${rec.captainName}'s ${label}` : label);
       }
       _banditCampBannerInside.set(rec.instance.id, inside);
     }
@@ -526,7 +712,7 @@
 
   function _ambushSourceCamp(zoneId) {
     const candidates = (_banditCampInstances.get(zoneId) || [])
-      .filter(rec => !isBanditCampCleared(rec) && !_perceivedThreats.has('camp:' + rec.instance.id));
+      .filter(rec => !rec.hideoutMapId && !isBanditCampCleared(rec) && !_perceivedThreats.has('camp:' + rec.instance.id));
     if (!candidates.length) return null;
     return candidates[Math.floor(deps.rnd() * candidates.length)];
   }
@@ -556,7 +742,7 @@
   async function _spawnAmbushBandit(rec, x, y) {
     const c = await spawnConfiguredBandit(rec, 'grunt', x, y, {
       zoneId: rec.zoneId,
-      extra: { state: 'idle', isAmbushBandit: true },
+      extra: { state: 'idle', isAmbushBandit: true, banditAmbushSourceId: rec.instance.id }, // Retire surviving ambushers with their source camp.
     });
     if (!c) return null;
     deps.hostileObjects.add(c);
@@ -566,6 +752,8 @@
   async function _tryStartRoadAmbush(zoneId) {
     const rec = _ambushSourceCamp(zoneId);
     if (!rec) return;
+    rec.ambushSpawnInFlight = true; // Prevent camp retirement during an asynchronous ambush build.
+    try {
     const angle = deps.rnd() * Math.PI * 2;
     const dist = deps.TILE * (ENCOUNTER_MIN_SPAWN_TILES + deps.rnd() * (ENCOUNTER_MAX_SPAWN_TILES - ENCOUNTER_MIN_SPAWN_TILES));
     const originX = deps.player.x + Math.cos(angle) * dist;
@@ -583,6 +771,7 @@
     _activeAmbush = { campRec: rec, banditIds, elapsedS: 0 };
     deps.showToast('Bandits ambush you!', true);
     window.__farmLog?.('[bandits] road ambush: 2 grunts sprung near the player, tied to camp ' + rec.instance.id + '.', 'wildlife');
+    } finally { rec.ambushSpawnInFlight = false; }
   }
 
   function _resolveAmbushVictory(ambush) {
@@ -594,7 +783,7 @@
 
   function updateRandomEncounters(dt) {
     const zoneId = deps.getCurrentArea();
-    if (!deps.isZoneArea(zoneId)) { _encounterCheckAccum = 0; return; }
+    if (!deps.isZoneArea(zoneId) || window.HarlyaoNightMarch?.suppressesExterior?.(zoneId)) { _encounterCheckAccum = 0; return; }
 
     if (_activeAmbush) {
       let anyAlive = false;
@@ -612,6 +801,11 @@
 
     if (_encounterCooldownRemaining > 0) {
       _encounterCooldownRemaining -= dt;
+      return;
+    }
+
+    if ((window.TothalBlizzard?.isShelteringFor?.(zoneId) || window.HarlyaoNightMarch?.suppressesExterior?.(zoneId))) {
+      _encounterCheckAccum = 0; // Road ambushes must not start while every camp is sheltering; existing active fights still resolve normally.
       return;
     }
 
@@ -638,24 +832,145 @@
   const SIMPLE_HYDRA_DEFAULT_BURN_S = 8;
   const SIMPLE_HYDRA_REINFORCEMENT_RANKS = ['grunt', 'flasker', 'lieutenant'];
 
-  function simpleHydraPoint(rec, exterior = false) {
-    if (exterior) {
-      const angle = deps.rnd() * Math.PI * 2;
-      const distance = deps.TILE * (1.0 + deps.rnd() * 2.6);
-      return {
-        x: rec.homeX + Math.cos(angle) * distance,
-        y: rec.homeY + Math.sin(angle) * distance,
-      };
-    }
-    const tents = rec.props.filter(o => o.type === 'tent' && !o.destroyed);
-    const tent = tents.length ? tents[Math.floor(deps.rnd() * tents.length)] : null;
-    if (!tent) return { x: rec.homeX, y: rec.homeY };
+  // Use a free tile immediately outside the burning footprint; the tent remains
+  // solid until the burn finishes. Resolve once per ignition, not per actor/frame.
+  function tentEscapePoint(rec, tent) {
+    const view = _banditZoneViews.get(rec.zoneId);
     const center = banditTentCenterPx(tent);
-    const angle = deps.rnd() * Math.PI * 2;
-    return {
-      x: center.x + Math.cos(angle) * deps.TILE * 0.45,
-      y: center.y + Math.sin(angle) * deps.TILE * 0.45,
-    };
+    if (!view) return [{ x: rec.homeX ?? center.x, y: rec.homeY ?? center.y }]; // Headless fixtures and pre-geometry compatibility.
+    const grid = deps.zoneScenes?.get(rec.zoneId)?.grid;
+    const right = tent.x + (tent.w || 1), bottom = tent.y + (tent.h || 1);
+    const baseHeight = view.tiles[tent.y]?.[tent.x]?.height;
+    const candidates = []; // Reuse one list for expanding the perimeter if the first ring is obstructed.
+    for (let radius = 1; radius <= 4 && !candidates.length; radius++) {
+      for (let y = tent.y - radius; y < bottom + radius; y++) {
+        for (let x = tent.x - radius; x < right + radius; x++) {
+          if (x >= tent.x && x < right && y >= tent.y && y < bottom && !tent.destroyed) continue;
+          const tile = view.tiles[y]?.[x];
+          const runtimeTile = grid?.[y]?.[x];
+          if (!window.WildernessPlacementRules.tentEscapeTerrainAllowed(tile,runtimeTile,baseHeight,rec.instance.id)) continue;
+          const px = (x + .5) * deps.TILE, py = (y + .5) * deps.TILE;
+          candidates.push({ x: px, y: py, distance: Math.hypot(px - rec.homeX, py - rec.homeY) });
+        }
+      }
+    }
+    candidates.sort((a, b) => a.distance - b.distance);
+    return candidates; // Never put an escapee on a solid tile just to satisfy the quota.
+  }
+
+  // A reinforcement walks down the tent's own outward centerline. The
+  // stamped footprint remains solid to everyone else, including this actor
+  // after it has crossed the threshold. No extra collision-provider scan.
+  function tentExitPlan(rec, tent) {
+    const center = banditTentCenterPx(tent);
+    const front = ((Math.round((Number(tent.rot) || 0) / 90) % 4) + 4) % 4;
+    const [dx, dy] = [[0, 1], [1, 0], [0, -1], [-1, 0]][front]; // Same +row convention as hunting camps.
+    const edge = (dx ? tent.w : tent.h) * deps.TILE / 2; // Distance from center to front footprint edge.
+    const halfDoor = (dx ? tent.h : tent.w) * deps.TILE * 0.38; // Garanki's doorway spans 80% of the resized canvas width.
+    const distance = edge + deps.TILE * 0.65; // Clear the entire ground collider before restoring normal AI.
+    return { tentId: tent.id, campId: rec.instance.id, zoneId: rec.zoneId,
+      startX: center.x, startY: center.y, dx, dy, edge, halfDoor,
+      exitX: center.x + dx * distance, exitY: center.y + dy * distance };
+  }
+
+  function allowsTentExitStep(actor, area, tentId, x, y, fromX, fromY, half = 0) {
+    const p = actor?._banditTentExit;
+    if (!actor?.isBandit || !p || p.tentId !== tentId || p.zoneId !== area || actor.areaId !== area ||
+        actor.banditCampInstanceId !== p.campId || ![x,y,fromX,fromY].every(Number.isFinite)) return false;
+    const progress = (fromX-p.startX)*p.dx + (fromY-p.startY)*p.dy;
+    const next = (x-p.startX)*p.dx + (y-p.startY)*p.dy;
+    const side = (x-p.startX)*p.dy - (y-p.startY)*p.dx;
+    const actualProgress = (actor.x-p.startX)*p.dx + (actor.y-p.startY)*p.dy;
+    // Pure predicate: speculative path probes cannot consume permission, walk
+    // backwards, cross another tent, or reopen the door from outside.
+    const bodyClear = p.edge + Math.max(0,half) * deps.TILE; // A center outside the tent may still have its back foot inside.
+    return Number.isFinite(actualProgress) && actualProgress >= -0.001 && actualProgress <= bodyClear &&
+      progress >= -0.001 && progress <= bodyClear && next >= Math.max(progress,actualProgress) - 0.001 &&
+      Math.abs(side) + half * deps.TILE <= p.halfDoor;
+  }
+
+  function advanceTentExit(actor, dt, moveToward) {
+    const p = actor._banditTentExit; // Only the staged camp reinforcement owns this short route.
+    if (!p) return { moving:false, aimAngle:actor.facing || 0 };
+    const aimAngle = Math.atan2(p.dy, p.dx);
+    if (actor.banditCampInstanceId !== p.campId || actor.areaId !== p.zoneId ||
+        !actor.isBandit || !Number.isFinite(actor.x) || !Number.isFinite(actor.y)) {
+      delete actor._banditTentExit;
+      return { moving:false, aimAngle };
+    }
+    const clear = () => (actor.x-p.startX)*p.dx + (actor.y-p.startY)*p.dy >= p.edge + deps.TILE*0.5;
+    if (clear()) {
+      delete actor._banditTentExit;
+      return { moving:false, aimAngle };
+    }
+    const moving = moveToward(actor,p.exitX,p.exitY,actor.def?.moveSpeed || deps.TILE,dt,{pursuit:false,tentExit:true});
+    if (clear()) {
+      delete actor._banditTentExit;
+      window.__farmLog?.('[bandits] ' + actor.id + ' cleared the one-way tent doorway.', 'wildlife');
+    }
+    return { moving, aimAngle };
+  }
+
+  // Test all corners of the destination against the existing camp placement
+  // view. A blocked entrance is not a reason to spend a reserve slot.
+  function validCampExteriorPoint(rec, x, y, baseHeight, ownTentId = null) {
+    const view = _banditZoneViews.get(rec.zoneId);
+    if (!view) return true; // Headless lifecycle fixtures have no stamped view.
+    const grid = deps.zoneScenes?.get(rec.zoneId)?.grid;
+    const half = deps.TILE * 0.45;
+    for (const [ox,oy] of [[0,0],[-half,-half],[half,-half],[-half,half],[half,half]]) {
+      const col = Math.floor((x+ox)/deps.TILE), row = Math.floor((y+oy)/deps.TILE);
+      const tile = view.tiles[row]?.[col], runtime = grid?.[row]?.[col]; // Separate authored occupancy from live terrain.
+      const ownTile = ownTentId != null && tile?.occupiedBy === ownTentId;
+      if (runtime?.incline || runtime?.mapBoundary || (runtime && deps.TileType &&
+          (runtime.type === deps.TileType.ROCK || runtime.type === deps.TileType.SHRUB))) return false;
+      if (!window.WildernessPlacementRules.tentEscapeTerrainAllowed(tile,
+          ownTile && runtime?._banditTentCollisionId === ownTentId ? null : runtime,
+          baseHeight,ownTile ? ownTentId : rec.instance.id)) return false;
+    }
+    return !window.WorldCollision?.blocksBox?.(rec.zoneId,x/deps.TILE,y/deps.TILE,0.45);
+  }
+
+  function validTentExitRoute(rec,tent,plan,baseHeight) {
+    // Check the whole straight route with a conservative body radius, not just
+    // the destination. This runs once per reinforcement, not every frame.
+    const length = plan.edge + deps.TILE*.65;
+    const steps = Math.ceil(length/(deps.TILE*.2));
+    for (let i=0;i<=steps;i++) {
+      const distance=length*i/steps;
+      if (!validCampExteriorPoint(rec,plan.startX+plan.dx*distance,plan.startY+plan.dy*distance,
+          baseHeight,tent.id)) return false;
+    }
+    return true;
+  }
+
+  function simpleHydraPoint(rec, exterior = false) {
+    const view = _banditZoneViews.get(rec.zoneId);
+    const tents = rec.props.filter(o => o.type === 'tent');
+    if (!exterior) {
+      const intact = tents.filter(t => !t.destroyed && !t.burning);
+      const plans = intact.map(t => ({ tent:t, plan:tentExitPlan(rec,t) })).filter(({tent,plan}) =>
+        validTentExitRoute(rec,tent,plan,view?.tiles[tent.y]?.[tent.x]?.height));
+      if (plans.length) {
+        const plan = plans[Math.floor(deps.rnd()*plans.length)].plan;
+        return { x:plan.startX, y:plan.startY, tentExit:plan };
+      }
+      if (intact.length) return null; // Retry instead of spawning inside a sealed tent.
+    }
+    const homeHeight = view?.tiles[Math.floor(rec.homeY/deps.TILE)]?.[Math.floor(rec.homeX/deps.TILE)]?.height;
+    if (exterior || view) {
+      for (let i=0;i<12;i++) {
+        const angle = deps.rnd() * Math.PI * 2;
+        const distance = deps.TILE * (1.0 + deps.rnd() * 2.6);
+        const x = rec.homeX + Math.cos(angle)*distance, y = rec.homeY + Math.sin(angle)*distance;
+        if (validCampExteriorPoint(rec,x,y,homeHeight)) return { x,y };
+      }
+      for (const tent of tents) {
+        const point = tentEscapePoint(rec,tent).find(p => validCampExteriorPoint(rec,p.x,p.y,homeHeight));
+        if (point) return point;
+      }
+    }
+    return validCampExteriorPoint(rec,rec.homeX,rec.homeY,homeHeight) ? { x:rec.homeX,y:rec.homeY } : null;
   }
 
   // Reinforcement ranks are drawn in proportion to what is left in the camp's reserve, so a
@@ -679,11 +994,241 @@
     return Math.floor(Math.max(0, grunts) / perFlasker);
   }
 
+  function rollGangComposition(cfg) {
+    const comp = cfg?.gangComposition || {};
+    const grunts = (comp.gruntsMin ?? 3) + Math.floor(deps.rnd() * Math.max(1, (comp.gruntsMax ?? 6) - (comp.gruntsMin ?? 3) + 1));
+    const lieutenants = (comp.lieutenantsMin ?? 1) + Math.floor(deps.rnd() * Math.max(1, (comp.lieutenantsMax ?? 2) - (comp.lieutenantsMin ?? 1) + 1));
+    const flaskers = flaskerCountForGrunts(comp, grunts); // One Flasker per four regular bandits (gangComposition.regularBanditsPerFlasker).
+    return { grunt: grunts, flasker: flaskers, lieutenant: lieutenants, captain: Math.max(1, Number(comp.captains ?? 1)) };
+  }
+
+  // Hideouts share the outdoor camp registry but never stamp exterior props
+  // or run the tent reinforcement loop. Their population is owned by cave state.
+  function registerHideout(profile, state, site, cfg) {
+    if (!deps || !profile || !state || !site || !cfg) return null;
+    const zoneId = profile.zoneId;
+    const tracked = _banditCampInstances.get(zoneId) || [];
+    const id = 'hideout:' + profile.signature; // Stable identity across cave unloads.
+    const existing = tracked.find(r => r.instance.id === id);
+    if (existing && existing.hideoutState === state) return existing;
+    if (existing) tracked.splice(tracked.indexOf(existing), 1);
+    if (!state.hideoutGang) {
+      const pin = deps.activeBountyForZone?.(zoneId);
+      const usePin = pin && !tracked.some(r => r.captainName === pin.captainName);
+      const identity = usePin ? pin : window.BountyBoard?.createCaptainIdentity?.(cfg); // Choose full identity before posting or spawning.
+      const composition = rollGangComposition(cfg);
+      const ranks = ['captain', ...Array(composition.lieutenant).fill('lieutenant'), ...Array(composition.flasker).fill('flasker'), ...Array(composition.grunt).fill('grunt')]; // Captain always gets a safe tile even in cramped caves.
+      state.hideoutGang = {
+        captainName: identity?.captainName || window.BanditCombat.randomName?.('captain') || 'Bandit Captain',
+        captainSpeciesId: identity?.captainSpeciesId || null, captainGender: identity?.captainGender || null,
+        captainNameSeed: identity?.captainNameSeed || null,
+        tier: usePin ? pin.tier : banditTierForSite(cfg, _banditZoneView(zoneId), site),
+        ranks, deadSlots: [], captainDefeated: false,
+      };
+      state.occupantsCleared = false; // Migrate old shallow encounters exactly once.
+      window.CaveSiteSystem?.saveHideoutState?.();
+    }
+    const gang = state.hideoutGang;
+    const rec = {
+      zoneId, cfg, hideoutMapId: profile.mapId, hideoutState: state,
+      instance: { id, site, localeId: 'cave_bandit_hideout', stampedObjectIds: [], removedObjectSnapshots: [] },
+      discoveryKey: 'camp:' + id, props: [], gangIds: new Set(),
+      tier: gang.tier, captainName: gang.captainName, captainSpeciesId: gang.captainSpeciesId,
+      captainGender: gang.captainGender, captainNameSeed: gang.captainNameSeed, captainDefeated: !!gang.captainDefeated,
+    };
+    tracked.push(rec);
+    _banditCampInstances.set(zoneId, tracked);
+    return rec;
+  }
+
+  function forgetHideout(mapId) {
+    for (const tracked of _banditCampInstances.values()) {
+      const index = tracked.findIndex(r => r.hideoutMapId === mapId); // Remove only this cave's registration.
+      if (index >= 0) {
+        window.WildernessMap?.forgetDiscoveredThreat?.(tracked[index].discoveryKey);
+        tracked.splice(index, 1);
+      }
+    }
+  }
+
+  function invalidateHideoutRegistrations() {
+    // A restored cave save owns new state objects. Never keep registry
+    // references to the retired objects or their old captain-death flags.
+    for (const [zoneId, tracked] of _banditCampInstances) {
+      for (let i = tracked.length - 1; i >= 0; i--) {
+        if (!tracked[i].hideoutMapId) continue;
+        tracked.splice(i, 1);
+        _seededBanditZones.delete(zoneId);
+      }
+    }
+  }
+
+  function spawnHideoutMember(rec, slot, x, y) {
+    const rank = rec.hideoutState.hideoutGang.ranks[slot];
+    return window.BanditCombat.makeEntity(rec.cfg, rank, rec.tier, x, y, {
+      zoneId: rec.hideoutMapId, nameOverride: rank === 'captain' ? rec.captainName : undefined,
+      captainIdentity: rank === 'captain' ? rec : null,
+      extra: { homeX: x, homeY: y, state: 'idle', caveSiteMapId: rec.hideoutMapId, hideoutSlot: slot,
+        banditCampInstanceId: rec.instance.id, banditCampZoneId: rec.zoneId, banditCampRank: rank },
+    });
+  }
+
+  // Only one nearby camp retains prepared reserve portrait canvases. They never enter the
+  // scene, hostile registry, gang IDs or reserve claims until the normal spawn.
+  const PREPARE_RADIUS_TILES = 48, RELEASE_RADIUS_TILES = 64; // Distance hysteresis bounds retained portraits.
+  const MAX_PREPARED_RESERVES = 10; // Covers the normal maximum gang; corrupt/legacy inflated reserves cannot exhaust memory.
+  const MAX_PREPARED_CANVAS_BYTES = 8 * 1024 * 1024; // Bound unique RGBA backing-store bytes, not total process memory.
+  const MIN_PREP_INTERVAL_MS = 1500; // Avoid a steady stream of expensive portrait baking while exploring.
+  let nextPreparationAt = 0; // Global real-time cooldown, including when switching camps.
+  let idlePreparation = null; // At most one browser idle callback; never force a bake into a busy frame.
+  const PREPARE_RANKS = ['grunt', 'lieutenant', 'flasker', 'captain']; // Ordinary support first, captain included.
+  let preparedCamp = null, preparingSlot = null; // One background build at a time across all camps.
+  const prepareStats = { ready: 0, reused: 0, coldEscapes: 0, pendingEscapes: 0, warmEscapes: 0, cancelled: 0, failed: 0, lastBuildMs: 0 }; // Mobile diagnostic counters.
+
+  function clearPreparedCamp(rec = preparedCamp) {
+    if (!rec) return;
+    for (const slot of rec.preparedReserve || []) {
+      slot.cancelled = true;
+      slot.release(null); // Cancellation also releases a build that has not reached the gate yet.
+      prepareStats.cancelled++;
+    }
+    rec.preparedReserve = [];
+    rec.reservePrepBudgetFull = false;
+    if (preparedCamp === rec) {
+      preparedCamp = null;
+      if (idlePreparation) { window.cancelIdleCallback?.(idlePreparation.id); idlePreparation = null; }
+    }
+  }
+
+  function prepareReserveSlot(rec, rank) {
+    let release;
+    const gate = new Promise(resolve => { release = resolve; }); // Resolved exactly once by spawn or eviction.
+    const slot = { rank, release, ready: false, started: window.performance?.now?.() ?? Date.now() };
+    (rec.preparedReserve ||= []).push(slot);
+    preparingSlot = slot;
+    slot.promise = spawnConfiguredBandit(rec, rank, rec.homeX, rec.homeY, {
+      zoneId: rec.zoneId, nameOverride: rank === 'captain' ? rec.captainName : undefined,
+      captainIdentity: rank === 'captain' ? rec : null,
+      extra: { banditCampInstanceId: rec.instance.id, banditCampZoneId: rec.zoneId, banditCampRank: rank }, // Name and loadout adapters see the same camp identity before release.
+      prepareCampSpawn: async (metrics = {}) => {
+        slot.canvasBytes = Math.max(0, Number(metrics.canvasBytes) || 0); // Backing store estimate for the retained canvases.
+        const retainedBytes = (rec.preparedReserve || []).reduce((sum, entry) => sum + (entry.canvasBytes || 0), 0);
+        if (retainedBytes > MAX_PREPARED_CANVAS_BYTES && (rec.preparedReserve || []).includes(slot)) {
+          slot.cancelled = true;
+          slot.release(null);
+          rec.reservePrepBudgetFull = true; // Stop trying the same oversized slot every half-second.
+        }
+        if (!slot.cancelled) {
+          slot.ready = true;
+          prepareStats.ready++;
+          prepareStats.lastBuildMs = Math.round((window.performance?.now?.() ?? Date.now()) - slot.started);
+        }
+        if (preparingSlot === slot) preparingSlot = null;
+        const point = await gate;
+        const valid = () => rec.zoneId === deps.getCurrentArea() &&
+          (_banditCampInstances.get(rec.zoneId) || []).includes(rec) &&
+          !window.TothalBlizzard?.isShelteringFor?.(rec.zoneId) &&
+          !window.HarlyaoNightMarch?.suppressesExterior?.(rec.zoneId);
+        return point && valid() ? { ...point, valid } : null;
+      },
+    }).then(actor => {
+      if (!actor && !slot.cancelled && !slot.ready) {
+        prepareStats.failed++;
+        rec.nextReservePrepAt = (window.performance?.now?.() ?? Date.now()) + 2000; // Bound repeated failed portrait requests.
+      }
+      return actor;
+    }).catch(error => {
+      prepareStats.failed++;
+      rec.nextReservePrepAt = (window.performance?.now?.() ?? Date.now()) + 2000;
+      deps.debugLog?.('Bandit reserve preparation failed: ' + error.message, 'warn');
+      return null;
+    }).finally(() => {
+      if (preparingSlot === slot) preparingSlot = null;
+      const index = rec.preparedReserve?.indexOf(slot) ?? -1;
+      if (index >= 0) rec.preparedReserve.splice(index, 1);
+    });
+    return slot;
+  }
+
+  function updatePreparedCamp(inIdleBudget = false) {
+    if (!deps || !campsEnabled || !window.BanditCombat?.supportsPreparedCampSpawn) {
+      clearPreparedCamp();
+      return;
+    }
+    const zone = deps.getCurrentArea();
+    const distance = rec => Math.hypot(rec.homeX - deps.player.x, rec.homeY - deps.player.y) / deps.TILE;
+    const eligible = rec => !rec.hideoutMapId && rec.reserveByRank && rec.activeRanksById &&
+      PREPARE_RANKS.some(rank => (rec.reserveByRank[rank] || 0) > 0);
+    if (!deps.isZoneArea(zone) || window.TothalBlizzard?.isShelteringFor?.(zone) ||
+        window.HarlyaoNightMarch?.suppressesExterior?.(zone)) {
+      clearPreparedCamp();
+      return;
+    }
+    const recs = _banditCampInstances.get(zone) || [];
+    if (preparedCamp && (preparedCamp.zoneId !== zone || !recs.includes(preparedCamp) ||
+        !eligible(preparedCamp) || distance(preparedCamp) > RELEASE_RADIUS_TILES)) clearPreparedCamp();
+    let closest = null, closestDistance = PREPARE_RADIUS_TILES;
+    for (const rec of recs) {
+      if (!eligible(rec)) continue;
+      const d = distance(rec);
+      if (d <= closestDistance) { closest = rec; closestDistance = d; }
+    }
+    if (closest && (!preparedCamp || (closest !== preparedCamp && closestDistance + 8 < distance(preparedCamp)))) {
+      clearPreparedCamp();
+      preparedCamp = closest;
+    }
+    const rec = preparedCamp;
+    if (!rec || preparingSlot || idlePreparation || rec.reservePrepBudgetFull || rec.initialGuardsPending || rec.initialGuardSpawnInFlight ||
+        rec.fireEscapeQueue?.length || rec.fireEscapeInFlight ||
+        (rec.preparedReserve?.length || 0) >= MAX_PREPARED_RESERVES ||
+        (window.performance?.now?.() ?? Date.now()) < (rec.nextReservePrepAt || 0)) return;
+    const now = window.performance?.now?.() ?? Date.now();
+    if (now < nextPreparationAt) return; // One paced bake, never a burst of queued speculative work.
+    const rank = PREPARE_RANKS.find(r => (rec.reserveByRank[r] || 0) >
+      (rec.preparedReserve || []).filter(slot => slot.rank === r).length);
+    if (!rank) return; // Fully prepared camps never query combat or request an idle callback.
+    // Do not compete with existing live character builds or active combat.
+    if (window.BanditCombat.hasPendingCharacterBuild?.() || window.GameplayInputRouter?.isInCombat?.() ||
+        window.MobileRenderBudget?.shouldSuspend?.() || window.__climbDebug?.isPaused?.()) return;
+    if (!inIdleBudget && typeof window.requestIdleCallback === 'function') {
+      const ticket = { id: null }; // Identity rejects an obsolete callback even if cancellation is unavailable.
+      idlePreparation = ticket;
+      ticket.id = window.requestIdleCallback(deadline => {
+        if (idlePreparation !== ticket) return;
+        idlePreparation = null;
+        if (deadline.timeRemaining() >= 6) updatePreparedCamp(true); // Recheck all eligibility after waiting; no timeout override.
+      });
+      return;
+    }
+    nextPreparationAt = now + MIN_PREP_INTERVAL_MS;
+    prepareReserveSlot(rec, rank);
+  }
+
+  function takePreparedReserve(rec, rank, point, extra, escape) {
+    const slots = rec.preparedReserve;
+    const index = slots?.findIndex(slot => slot.rank === rank) ?? -1;
+    if (index < 0) return null;
+    const [slot] = slots.splice(index, 1); // A reserve slot is consumed only by the existing rank claim.
+    rec.reservePrepBudgetFull = false; // Consuming a slot frees capacity for a subsequent bake.
+    prepareStats.reused++;
+    if (escape) prepareStats[slot.ready ? 'warmEscapes' : 'pendingEscapes']++;
+    slot.release({ x: point.x, y: point.y, extra });
+    return slot.promise;
+  }
+
+  function preparedReserveSnapshot() {
+    return { ...prepareStats, camp: preparedCamp?.instance?.id || null,
+      preparing: preparingSlot?.rank || null, idleCallbackPending: !!idlePreparation,
+      retainedCanvasBytes: (preparedCamp?.preparedReserve || []).reduce((sum, slot) => sum + (slot.canvasBytes || 0), 0),
+      canvasBudgetBytes: MAX_PREPARED_CANVAS_BYTES,
+      prepared: (preparedCamp?.preparedReserve || []).map(slot => ({ rank: slot.rank, ready: slot.ready })) };
+  }
+
   function rollGruntVariant(rec, rank) {
     const variant = rec.cfg?.gruntVariants?.slagothimBeastmaster;
     if (rank !== 'grunt' || !variant) return null;
     const maxPerCamp = Math.max(0, Number(variant.maxPerCamp ?? 1));
-    if ((rec.beastmastersSpawned || 0) >= maxPerCamp) return null;
+    if ((rec.beastmastersSpawned || 0) + (rec.preparedBeastmasters || 0) >= maxPerCamp) return null;
     const chance = deps.clamp(Number(variant.chancePerGrunt) || 0, 0, 1);
     return deps.rnd() < chance ? variant : null;
   }
@@ -692,8 +1237,9 @@
     const creatureKey = String(variant?.companionCreatureKey || 'dabinggi-hound');
     const angle = deps.rnd() * Math.PI * 2;
     const distance = deps.TILE * 0.8;
-    const spawnX = beastmaster.x + Math.cos(angle) * distance;
-    const spawnY = beastmaster.y + Math.sin(angle) * distance;
+    const emergence = beastmaster._banditTentExit; // Companions are not bandits: spawn beside the exit, never inside the solid tent.
+    const spawnX = emergence?.exitX ?? beastmaster.x + Math.cos(angle) * distance;
+    const spawnY = emergence?.exitY ?? beastmaster.y + Math.sin(angle) * distance;
     const genotypeKind = window.CreatureGenetics?.SPECIES_ALIAS?.[creatureKey] || creatureKey; // Resolves coat aliases for the standard genetics roll.
     const genotype = window.CreatureGenetics?.makeDefaultGenotype?.(genotypeKind) || null; // The factory uses this to paint the hound's coat, patterns, and eyes.
     const hound = deps.makeCreatureEntity(creatureKey, spawnX, spawnY, {
@@ -743,43 +1289,66 @@
 
   async function spawnConfiguredBandit(rec, rank, x, y, options = {}) {
     const variant = rollGruntVariant(rec, rank);
-    const speciesId = variant?.speciesId;
-    const entityCfg = speciesId ? { ...rec.cfg, speciesWeights: { [speciesId]: 1 } } : rec.cfg;
-    const c = await window.BanditCombat.makeEntity(entityCfg, rank, rec.tier, x, y, {
-      ...options,
-      defOverride: variant ? { ...(options.defOverride || {}), label: variant.label || 'Slagothim Beastmaster' } : options.defOverride,
-      extra: {
-        ...(options.extra || {}),
-        banditVariant: variant ? 'slagothimBeastmaster' : null,
-      },
-    });
+    const variantSpecies = variant?.speciesWeights || (variant?.speciesId ? { [variant.speciesId]: 1 } : null); // Beastmaster subspecies use the same 5% Longoran / 1:5 Nuhongan:Tletingan split.
+    const entityCfg = variantSpecies ? { ...rec.cfg, speciesWeights: variantSpecies } : rec.cfg;
+    const reservedVariant = !!(variant && options.prepareCampSpawn); // Respect per-camp cap before a prepared beastmaster is live.
+    if (reservedVariant) rec.preparedBeastmasters = (rec.preparedBeastmasters || 0) + 1;
+    let c;
+    try {
+      c = await window.BanditCombat.makeEntity(entityCfg, rank, rec.tier, x, y, {
+        ...options,
+        defOverride: variant ? { ...(options.defOverride || {}), label: variant.label || 'Slagothim Beastmaster' } : options.defOverride,
+        extra: {
+          ...(options.extra || {}),
+          banditVariant: variant ? 'slagothimBeastmaster' : null,
+        },
+      });
+    } finally {
+      if (reservedVariant) rec.preparedBeastmasters--;
+    }
     if (!c || !variant) return c;
     rec.beastmastersSpawned = (rec.beastmastersSpawned || 0) + 1;
     await spawnBeastmasterCompanion(rec, c, variant);
     return c;
   }
 
-  async function spawnSimpleHydraBandit(rec, rank, nameOverride, exterior = false) {
-    if (rec.zoneId !== deps.getCurrentArea()) return null;
+  async function spawnSimpleHydraBandit(rec, rank, nameOverride, exterior = false, escape = null) {
+    if (rec.zoneId !== deps.getCurrentArea() || (window.TothalBlizzard?.isShelteringFor?.(rec.zoneId) || window.HarlyaoNightMarch?.suppressesExterior?.(rec.zoneId))) return null; // Keep unspawned ranks inside intact tents during the shift storm.
     if ((rec.reserveByRank[rank] || 0) <= 0) return null;
+    if (escape && !escape.points.length) escape.points = tentEscapePoint(rec, escape.tent);
+    if (escape && !escape.points.length) return null; // Retry after the tent footprint opens rather than claiming an impossible position.
+    const point = escape ? escape.points[escape.spawned % escape.points.length] : simpleHydraPoint(rec, exterior); // Distribute escapees outside the actual tent.
+    if (!point) return null; // No viable doorway or exterior ground; keep the reserve for retry.
     rec.reserveByRank[rank]--; // Claimed before the async avatar build: concurrent callers can never spawn past the camp's reserve.
-    const point = simpleHydraPoint(rec, exterior);
+    const claims = rec.pendingRankClaims ||= {}; // Death/save during an awaited avatar build must include this claimed slot.
+    claims[rank] = (claims[rank] || 0) + 1;
     let c = null;
     try {
-      c = await spawnConfiguredBandit(rec, rank, point.x, point.y, {
-        zoneId: rec.zoneId,
-        extra: {
-          homeX: rec.homeX,
-          homeY: rec.homeY,
-          banditCampInstanceId: rec.instance.id,
-          state: 'idle',
-        },
-        nameOverride,
-      });
+      const extra = {
+        homeX: rec.homeX,
+        homeY: rec.homeY,
+        banditCampInstanceId: rec.instance.id,
+        banditCampZoneId: rec.zoneId, banditCampRank: rank, // Exact encounter identity for the death event.
+        ...(point.tentExit ? { _banditTentExit: point.tentExit } : {}), // Only ordinary inside-tent reinforcements get an exit permit.
+        state: 'idle',
+      };
+      const prepared = takePreparedReserve(rec, rank, point, extra, escape);
+      if (escape && !prepared) prepareStats.coldEscapes++;
+      c = await (prepared || spawnConfiguredBandit(rec, rank, point.x, point.y, {
+        zoneId: rec.zoneId, extra, nameOverride, captainIdentity: rank === 'captain' ? rec : null,
+      }));
     } finally {
+      claims[rank]--;
       if (!c) rec.reserveByRank[rank]++; // Failed or thrown builds give the slot back.
     }
     if (!c) return null;
+    if (escape) {
+      escape.spawned++; // Advance only after a real actor has been created.
+      const fraction = Math.max(0, Math.min(1, Number(rec.cfg?.campLifecycle?.tentEscapeBurningFraction ?? .35))); // Share of maximum Health affected by fire.
+      const amount = (Number(c.maxHealth) || Number(c.health) || 0) * fraction;
+      const added = window.ResourceSystem?.addAffliction?.(c, 'burningHealth', amount) || 0;
+      window.PlayerDowned?.recordDamageContribution?.(c, { environmental: true, killCreditAttacker: escape.attacker }, added);
+    }
     deps.hostileObjects.add(c);
     rec.gangIds.add(c.id);
     rec.activeRanksById.set(c.id, rank);
@@ -787,30 +1356,192 @@
     return c;
   }
 
+  // Each ignition reserves its own escape quota, including across travel or
+  // failed builds. Only successful spawns consume that quota.
+  function queueTentEscape(rec, tent) {
+    if (!rec?.reserveByRank) return;
+    const final = simpleHydraAllTentsBurning(rec);
+    const remaining = SIMPLE_HYDRA_REINFORCEMENT_RANKS.reduce((sum, rank) => sum + Math.max(0, rec.reserveByRank[rank] || 0), 0);
+    const queued = (rec.fireEscapeQueue || []).reduce((sum, event) => sum + Math.max(0, event.remaining - (event.claimInFlight ? 1 : 0)), 0); // A claimed slot is already absent from reserve.
+    const fraction = Math.max(0, Math.min(1, Number(rec.cfg?.campLifecycle?.tentEscapeReserveFraction ?? .5)));
+    const quota = Math.max(0, remaining - queued);
+    (rec.fireEscapeQueue ||= []).push({ tent, attacker: window.ActorRegistry?.getLocalPlayer?.() || deps.player,
+      final, remaining: final ? quota : Math.ceil(quota * fraction), points: tentEscapePoint(rec, tent), spawned: 0 });
+    if (final) rec.initialGuardsPending = 0;
+    return drainTentEscapes(rec);
+  }
+
+  async function drainTentEscapes(rec) {
+    if (rec.fireEscapeInFlight || rec.initialGuardSpawnInFlight || rec.reinforcementSpawnInFlight || rec.captainSpawnInFlight || !rec.fireEscapeQueue?.length || rec.zoneId !== deps.getCurrentArea() ||
+        (window.TothalBlizzard?.isShelteringFor?.(rec.zoneId) || window.HarlyaoNightMarch?.suppressesExterior?.(rec.zoneId))) return;
+    const now = window.performance?.now?.() ?? Date.now();
+    if (now < (rec.fireEscapeRetryAt || 0)) return; // Throttle a failed avatar build, without losing its quota.
+    rec.fireEscapeInFlight = true;
+    try {
+      while (rec.fireEscapeQueue.length && rec.zoneId === deps.getCurrentArea()) {
+        const event = rec.fireEscapeQueue[0];
+        while (event.remaining > 0 || event.final) {
+          const rank = simpleHydraRank(rec);
+          if (!rank) { event.remaining = 0; break; }
+          event.claimInFlight = true;
+          try {
+            if (!await spawnSimpleHydraBandit(rec, rank, undefined, false, event)) return;
+            event.remaining = Math.max(0, event.remaining - 1);
+          } finally { event.claimInFlight = false; }
+        }
+        if (event.final && (rec.reserveByRank.captain || 0) > 0) {
+          if (rec.captainSpawnInFlight) return;
+          rec.captainSpawnInFlight = true;
+          try {
+            if (!await spawnSimpleHydraBandit(rec, 'captain', rec.captainName, false, event)) return;
+            rec.captainSpawned = true;
+          } finally { rec.captainSpawnInFlight = false; }
+        }
+        rec.fireEscapeQueue.shift();
+      }
+    } catch (error) {
+      deps.debugLog?.('Bandit tent escape failed: ' + error.message, 'warn');
+    } finally {
+      rec.fireEscapeInFlight = false;
+      rec.fireEscapeRetryAt = rec.fireEscapeQueue.length ? (window.performance?.now?.() ?? Date.now()) + 500 : 0; // A new ignition need not wait after a successful burst.
+    }
+  }
+
   function simpleHydraAllTentsBurning(rec) {
     const tents = rec.props.filter(o => o.type === 'tent');
     return tents.length > 0 && tents.every(o => o.burning || o.destroyed);
   }
 
+  const tothalShelteredCampZones = new Set(); // Zones whose camp residents are sheltering; clearing the event restores their saved states.
+  const TOTHAL_SHELTER_RECHECK_MS = 2000; // During a storm, recheck same-size roster replacements no more than once every two seconds.
+  const tothalShelterSweeps = new Map(); // Zone -> last roster/camp identities and counts; avoids a full hostile scan every update frame.
+
+  function restoreTothalBanditResident(c, camp = null) {
+    const prior = c?._tothalTentShelter; // Exact pre-storm draw visibility, position and area for this bandit.
+    if (!prior) return;
+    delete c._tothalTentShelter;
+    if (c.health <= 0 || c.tzatzulCapturedBy || c.areaId !== 'map_i_tothal_storm_tent_' + prior.zoneId) {
+      delete c._banditTentExit; // Never keep a permit when a different owner has relocated the actor.
+      return;
+    }
+    c.areaId = prior.areaId;
+    const exit = c._banditTentExit; // Preserve the precise in-progress doorway location only for its still-live original tent.
+    const tent = exit && camp?.instance?.id === exit.campId && camp.props?.find(p=>p.id===exit.tentId && !p.destroyed && !p.burning);
+    if (tent) { c.x=prior.x; c.y=prior.y; }
+    else {
+      delete c._banditTentExit;
+      c.x = camp?.homeX ?? prior.x; c.y = camp?.homeY ?? prior.y;
+    }
+    c.state = 'idle';
+    const visibility = prior.visibility || {};
+    const objects = [c.avatarRef?.group, c.groundShadow, c._banditToolHolder, c._banditRangedToolHolder];
+    const before = [visibility.avatar, visibility.shadow, visibility.melee, visibility.ranged];
+    for (let i = 0; i < objects.length; i++) if (objects[i] && typeof before[i] === 'boolean') objects[i].visible = before[i];
+  }
+
+  function syncTothalBanditTentShelter(zoneId) {
+    const storm = !!(window.TothalBlizzard?.isShelteringFor?.(zoneId) || window.HarlyaoNightMarch?.suppressesExterior?.(zoneId));
+    const protectedZone = tothalShelteredCampZones.has(zoneId);
+    if (!storm && !protectedZone) return false; // Ordinary weather adds no hostile scan, timer or map allocation.
+    const camps = _banditCampInstances.get(zoneId) || null;
+    const roster = deps.hostileObjects;
+    const rosterCount = roster?.length ?? roster?.size ?? 0;
+    const nowMs = window.performance?.now?.() ?? Date.now(); // Monotonic decision clock, not an additional scheduler.
+    const previous = tothalShelterSweeps.get(zoneId);
+    if (storm && protectedZone && previous?.roster === roster && previous?.rosterCount === rosterCount
+        && previous?.camps === camps && previous?.campCount === (camps?.length || 0)
+        && nowMs >= previous.checkedAt && nowMs - previous.checkedAt < TOTHAL_SHELTER_RECHECK_MS) return true;
+    const campById = new Map((camps || []).map(rec => [rec.instance.id, rec])); // Built only on storm start, roster changes or a throttled refresh.
+    for (const c of roster || []) {
+      const camp = campById.get(c.banditCampInstanceId);
+      if (!storm && c._tothalTentShelter?.zoneId === zoneId) {
+        restoreTothalBanditResident(c, camp); // Restore even when its former camp no longer exists.
+        continue;
+      }
+      if (!camp || c.areaId !== zoneId || c.health <= 0 || c.tzatzulCapturedBy) continue; // Only shelter living exterior residents of this zone, not relocated or captured actors.
+      if (storm && !c._tothalTentShelter) {
+        c._tothalTentShelter = {
+          zoneId, areaId: c.areaId, x: c.x, y: c.y, state: c.state,
+          visibility: {
+            avatar: c.avatarRef?.group?.visible, shadow: c.groundShadow?.visible,
+            melee: c._banditToolHolder?.visible, ranged: c._banditRangedToolHolder?.visible,
+          },
+        }; // Each drawable keeps its own prior visibility; unequipped weapons stay hidden after the storm.
+        c.areaId = 'map_i_tothal_storm_tent_' + zoneId;
+        c.x = camp.homeX; c.y = camp.homeY;
+        c.state = 'idle'; c.targetCreature = null; c.targetPlayer = false; c._chunkCombatTarget = null;
+        if (c.avatarRef?.group) c.avatarRef.group.visible = false;
+        if (c.groundShadow) c.groundShadow.visible = false;
+        if (c._banditToolHolder) c._banditToolHolder.visible = false;
+        if (c._banditRangedToolHolder) c._banditRangedToolHolder.visible = false;
+      }
+    }
+    if (storm) {
+      tothalShelteredCampZones.add(zoneId);
+      tothalShelterSweeps.set(zoneId, { roster, rosterCount, camps, campCount: camps?.length || 0, checkedAt: nowMs });
+    } else {
+      tothalShelteredCampZones.delete(zoneId);
+      tothalShelterSweeps.delete(zoneId);
+    }
+    return storm;
+  }
+
+  function restoreTothalBanditZonesAfterTravel() {
+    if (!tothalShelteredCampZones.size) return; // Ordinary weather has no per-frame roster scan or allocation.
+    for (const shelteredZone of tothalShelteredCampZones) { // Clear distant tent assignments after the storm, even when the player is indoors or in another map.
+      if (!(window.TothalBlizzard?.isShelteringFor?.(shelteredZone) || window.HarlyaoNightMarch?.suppressesExterior?.(shelteredZone))) syncTothalBanditTentShelter(shelteredZone);
+    }
+  }
+
+  function hasLivingNonCaptain(activeRanksById) {
+    for (const rank of activeRanksById.values()) if (rank !== 'captain') return true;
+    return false;
+  }
+
   async function updateSimpleHydra(dt) {
+    restoreTothalBanditZonesAfterTravel(); // Before the active-zone early return, so fake tent interiors cannot persist off-map.
     const zoneId = deps.getCurrentArea();
     if (!deps.isZoneArea(zoneId)) return;
-    const recs = _banditCampInstances.get(zoneId) || [];
-    if (!recs.length) return;
-    const liveById = new Map();
-    for (const c of deps.hostileObjects) {
-      if (c.banditCampInstanceId && c.health > 0) liveById.set(c.id, c);
-    }
+    const recs = _banditCampInstances.get(zoneId);
+    if (syncTothalBanditTentShelter(zoneId)) return; // Do not emerge from tents or refill reserves while the event lasts.
+    if (!recs?.length) return;
+    let liveIds = null; // Shared lazy roster snapshot, rebuilt after any awaited spawn that can change membership.
 
     for (const rec of recs) {
       if (!rec.activeRanksById) continue;
-      let nonCaptainDeaths = 0;
-      for (const [id, rank] of [...rec.activeRanksById]) {
-        if (liveById.has(id)) continue;
-        rec.activeRanksById.delete(id);
-        if (rank !== 'captain') nonCaptainDeaths++;
+      if (rec.fireEscapeQueue?.length) { void drainTentEscapes(rec); continue; }
+      if (rec.fireEscapeInFlight) continue;
+      if (rec.initialGuardsPending > 0 && !rec.initialGuardSpawnInFlight) {
+        if (simpleHydraAllTentsBurning(rec) || (rec.reserveByRank.grunt || 0) <= 0) rec.initialGuardsPending = 0; // Never release guards from destroyed tents or exhausted reserves.
+        else {
+          const nowMs = window.performance?.now?.() ?? Date.now(); // Recovery uses the existing update clock, not a second scheduler.
+          if (nowMs >= (rec.initialGuardNextAtMs || 0)) {
+            rec.initialGuardSpawnInFlight = true;
+            rec.initialGuardNextAtMs = nowMs + 850; // Stagger delayed avatar builds instead of spawning a storm-sized burst in one frame.
+            try {
+              const guard = await spawnSimpleHydraBandit(rec, 'grunt', undefined, true); // Reuse the ordinary reserve, variant, and camp membership owner.
+              if (guard) rec.initialGuardsPending = Math.max(0, rec.initialGuardsPending - 1);
+            } finally { rec.initialGuardSpawnInFlight = false; liveIds = null; }
+          }
+        }
       }
-      if (nonCaptainDeaths && !rec.reinforcementPending
+      if (rec.fireEscapeInFlight || rec.fireEscapeQueue?.length) continue; // An ignition may have started during an awaited guard build.
+      let nonCaptainDeaths = 0;
+      if (rec.activeRanksById.size) {
+        if (!liveIds) {
+          liveIds = new Set();
+          for (const c of deps.hostileObjects) {
+            if (c.banditCampInstanceId && c.health > 0) liveIds.add(c.id);
+          }
+        }
+        // Deleting the current Map entry is safe during native iteration; no temporary entries array is needed.
+        for (const [id, rank] of rec.activeRanksById) {
+          if (liveIds.has(id)) continue;
+          rec.activeRanksById.delete(id);
+          if (rank !== 'captain') nonCaptainDeaths++;
+        }
+      }
+      if ((nonCaptainDeaths || (simpleHydraAllTentsBurning(rec) && !rec.activeRanksById.size)) && !rec.reinforcementPending
           && simpleHydraRank(rec)) {
         rec.reinforcementPending = true;
         rec.reinforcementTimer = Math.max(
@@ -832,7 +1563,7 @@
             rec.reinforcementSpawnInFlight = true;
             let c = null;
             try { c = await spawnSimpleHydraBandit(rec, rank); }
-            finally { rec.reinforcementSpawnInFlight = false; }
+            finally { rec.reinforcementSpawnInFlight = false; liveIds = null; }
             if (c) {
               rec.reinforcementPending = false;
               window.__farmLog?.(
@@ -848,9 +1579,7 @@
         }
       }
 
-      const livingNonCaptains = [...rec.activeRanksById.values()]
-        .filter(rank => rank !== 'captain').length;
-      const captainReady = !rec.captainSpawned
+      const captainReady = !rec.fireEscapeInFlight && !rec.fireEscapeQueue?.length && !rec.captainSpawned
         && !rec.captainSpawnInFlight
         && (rec.reserveByRank.captain || 0) > 0
         && !rec.reinforcementPending
@@ -859,20 +1588,19 @@
           || ((rec.reserveByRank.grunt || 0) === 0
             && (rec.reserveByRank.lieutenant || 0) === 0
             && (rec.reserveByRank.flasker || 0) === 0
-            && livingNonCaptains === 0));
+            && !hasLivingNonCaptain(rec.activeRanksById)));
       if (captainReady) {
         rec.captainSpawnInFlight = true;
-        const c = await spawnSimpleHydraBandit(rec, 'captain', rec.captainName);
+        let c; // Spawn result used to mark the captain as successfully staged.
+        try { c = await spawnSimpleHydraBandit(rec, 'captain', rec.captainName); }
+        finally { rec.captainSpawnInFlight = false; liveIds = null; }
         if (c) {
           rec.captainSpawned = true;
           window.__farmLog?.(
             '[bandits] simple hydra: captain emerged from the camp.',
             'wildlife',
           );
-        } else {
-          rec.captainSpawnInFlight = false;
         }
-        rec.captainSpawnInFlight = false;
       }
     }
   }
@@ -900,13 +1628,23 @@
   function wildernessChunkSizeTiles() {
     return Math.max(1, Math.floor(Number(window.WildernessChunks?.constants?.CHUNK_TILES) || 16));
   } // Canonical chunk size shared with the streamed wilderness renderer.
+  const BANDIT_MIN_ENTRY_DISTANCE_FLOOR = 6; // Last-resort entry buffer when the authored distance leaves no site.
   function tryStampBanditCamp(view, localeDef, placement, avoidPoints, avoidChunks) {
+    const authoredEntryDistance = Math.max(0, Number(placement.minDistanceFromEntry) || 0);
+    const entryDistances = [...new Set([authoredEntryDistance, Math.round(authoredEntryDistance / 2), Math.min(authoredEntryDistance, BANDIT_MIN_ENTRY_DISTANCE_FLOOR)])];
+    for (const minDistanceFromEntry of entryDistances) {
+      const instance = tryStampBanditCampAt(view, localeDef, placement, avoidPoints, avoidChunks, minDistanceFromEntry);
+      if (instance) return instance;
+    }
+    return null;
+  } // Keeps camps well away from the arrival road, relaxing only when the zone has no farther site.
+  function tryStampBanditCampAt(view, localeDef, placement, avoidPoints, avoidChunks, minDistanceFromEntry) {
     let instance = null;
     for (const clearance of [placement.clearanceTiles ?? 2, 1, 0]) {
       instance = window.TemporaryLocales.stamp(view, localeDef, {
         clearanceTiles: clearance,
         requiresFlatGround: placement.requiresFlatGround !== false,
-        minDistanceFromEntry: placement.minDistanceFromEntry,
+        minDistanceFromEntry,
         clearableTypes: _BANDIT_CLEARABLE_TYPES,
         rng: deps.rnd,
         avoidPoints,
@@ -918,17 +1656,37 @@
     return instance;
   } // Centralizes all retries so the hard chunk exclusion can never be omitted by a fallback.
 
-  async function spawnBanditCamp(zoneId, localeDef, cfg) {
+  async function spawnBanditCamp(zoneId, localeDef, cfg, saved = null) {
     const view = _banditZoneView(zoneId);
     if (!view) return null;
     const placement = localeDef.placement || {};
-    let avoidPoints = porakanekiAvoidPoints(zoneId, placement.minDistanceFromPorakanekiCamp ?? 12);
+    const caveAvoid = (window.LocaleTerrainPlacement?.isolatedLocaleAvoidPoints?.(deps.zoneLayouts?.get?.(zoneId)) || []) // Reuse the shared live Banubu cave site, not a duplicate hardcoded location.
+      .concat(window.WildlifeSpawn?.nestTreeAvoidPoints?.(zoneId, placement.minDistanceFromNestTree ?? 12) || []); // Chosen Drenkirra nest trees are never cleared for a camp.
+    let avoidPoints = porakanekiAvoidPoints(zoneId, placement.minDistanceFromPorakanekiCamp ?? 12).concat(caveAvoid);
     let avoidChunks = porakanekiAvoidChunks(zoneId);
-    let instance = tryStampBanditCamp(view, localeDef, placement, avoidPoints, avoidChunks);
+    let instance = null;
+    if (saved) {
+      const bbox = window.TemporaryLocales.footprintBBox(localeDef);
+      const clearance = bbox && (saved.site.w - bbox.w) / 2; // Recover the original padded footprint, not a new random location.
+      if (Number.isInteger(clearance) && clearance >= 0 && bbox.h + clearance * 2 === saved.site.h) {
+        instance = window.TemporaryLocales.stamp(view, localeDef, {
+          instanceId: saved.id, clearanceTiles: clearance,
+          requiresFlatGround: placement.requiresFlatGround !== false, minDistanceFromEntry: 0,
+          clearableTypes: _BANDIT_CLEARABLE_TYPES, rng: deps.rnd, avoidChunks,
+          chunkSizeTiles: wildernessChunkSizeTiles(), searchRadiusTiles: 0,
+          preferredPoint: { col: saved.site.x + saved.site.w / 2, row: saved.site.y + saved.site.h / 2 },
+        });
+      }
+      if (!instance) {
+        window.__farmLog?.('[bandits] saved defeated camp footprint unavailable; holding its slot until turnover.', 'warn');
+        return null; // Never invent a replacement captain because an old footprint is no longer safe.
+      }
+    } else instance = tryStampBanditCamp(view, localeDef, placement, avoidPoints, avoidChunks);
 
     // The authored distance buffer is cosmetic spacing. It may relax, but the
     // same-chunk rule never does: every retry still carries avoidChunks.
-    if (!instance && avoidPoints.length) instance = tryStampBanditCamp(view, localeDef, placement, [], avoidChunks);
+    if (!instance && avoidPoints.length) instance = tryStampBanditCamp(view, localeDef, placement, caveAvoid, avoidChunks); // Relax tribe spacing before relaxing Banubu's secluded cave.
+    if (!instance && caveAvoid.length) instance = tryStampBanditCamp(view, localeDef, placement, [], avoidChunks); // Never sacrifice a valid bandit camp just because the optional cave buffer is too large.
 
     // Bandit placement may consume *surplus* Porakaneki hunting camps when chunk
     // space is constrained, but PorakanekiCamps enforces a hard one-camp floor per
@@ -939,9 +1697,10 @@
     // seed places fewer bandit camps rather than erasing Porakaneki from the zone
     // or violating the hard chunk rule.
     while (!instance && (window.TribeCamps || window.PorakanekiCamps)?.reduceHuntingCampsForBandit?.(zoneId)) {
-      avoidPoints = porakanekiAvoidPoints(zoneId, placement.minDistanceFromPorakanekiCamp ?? 12);
+      avoidPoints = porakanekiAvoidPoints(zoneId, placement.minDistanceFromPorakanekiCamp ?? 12).concat(caveAvoid);
       avoidChunks = porakanekiAvoidChunks(zoneId);
       instance = tryStampBanditCamp(view, localeDef, placement, avoidPoints, avoidChunks)
+        || tryStampBanditCamp(view, localeDef, placement, caveAvoid, avoidChunks)
         || tryStampBanditCamp(view, localeDef, placement, [], avoidChunks);
     }
     if (!instance) {
@@ -953,10 +1712,10 @@
     const bountyPin = deps.activeBountyForZone(zoneId);
     const alreadyHasPinnedCaptain = bountyPin
       && (_banditCampInstances.get(zoneId) || []).some(r => r.captainName === bountyPin.captainName);
-    const pinThisCamp = bountyPin && !alreadyHasPinnedCaptain;
-    const tier = pinThisCamp ? bountyPin.tier : banditTierForSite(cfg, view, instance.site);
+    const pinThisCamp = !saved && bountyPin && !alreadyHasPinnedCaptain;
+    const tier = saved ? saved.tier : pinThisCamp ? bountyPin.tier : banditTierForSite(cfg, view, instance.site);
     const tracked = _banditCampInstances.get(zoneId) || [];
-    const discoverySlot = _nextCampDiscoverySlot(tracked);
+    const discoverySlot = saved && Number.isInteger(saved.discoverySlot) ? saved.discoverySlot : _nextCampDiscoverySlot(zoneId, tracked);
     const rec = {
       zoneId, instance, tier, cfg, discoverySlot, discoveryKey: _campDiscoveryKey(zoneId, discoverySlot), gangIds: new Set(),
       props: view.objects.filter(o => o.temporaryLocaleInstanceId === instance.id),
@@ -967,34 +1726,75 @@
       reinforcementPending: false,
       reinforcementSpawnInFlight: false,
       reinforcementTimer: 0,
+      initialGuardsPending: 0, // Number of initial exterior guards delayed by storm shelter at camp generation.
+      initialGuardSpawnInFlight: false, // Ensures asynchronous resume never spawns duplicate guards.
+      initialGuardNextAtMs: 0, // Spreads recovery over several existing update ticks.
       captainSpawned: false,
       captainSpawnInFlight: false,
       beastmastersSpawned: 0,
     };
     tracked.push(rec);
     _banditCampInstances.set(zoneId, tracked);
-    ensureBanditCampMeshes(zoneId);
-
-    const comp = cfg?.gangComposition || {};
-    const grunts = (comp.gruntsMin ?? 3) + Math.floor(deps.rnd() * Math.max(1, (comp.gruntsMax ?? 6) - (comp.gruntsMin ?? 3) + 1));
-    const lieutenants = (comp.lieutenantsMin ?? 1) + Math.floor(deps.rnd() * Math.max(1, (comp.lieutenantsMax ?? 2) - (comp.lieutenantsMin ?? 1) + 1));
-    const flaskers = flaskerCountForGrunts(comp, grunts); // One Flasker per four regular bandits (gangComposition.regularBanditsPerFlasker).
-    rec.reserveByRank.grunt = grunts;
-    rec.reserveByRank.flasker = flaskers;
-    rec.reserveByRank.lieutenant = lieutenants;
-    rec.reserveByRank.captain = Math.max(0, Number(comp.captains ?? 1));
-    rec.captainName = (pinThisCamp ? bountyPin.captainName : null)
-      || window.BanditCombat.randomName?.('captain')
-      || 'Bandit Captain';
+    if (saved) {
+      rec.captainDefeated = true;
+      rec.captainSpawned = true;
+      rec.collapseCivilDay = saved.due;
+      _pendingCampCollapseZones.add(zoneId);
+      const states = new Map((Array.isArray(saved.props) ? saved.props : []).filter(prop => typeof prop?.id === 'string').map(prop => [prop.id, prop]));
+      for (const obj of rec.props) {
+        const state = states.get(obj.id);
+        if (!state) continue;
+        if (Number.isFinite(state.crateCount)) obj.crateCount = Math.max(0, state.crateCount);
+        if (obj.interactable) {
+          if (typeof state.lootable === 'boolean') obj.interactable.lootable = state.lootable;
+          if (typeof state.burnable === 'boolean') obj.interactable.burnable = state.burnable;
+        }
+        if (state.destroyed) {
+          obj.destroyed = true;
+          obj.chestRevealed = state.chestRevealed === true;
+          obj.chestOpened = state.chestOpened === true;
+          removeBurnedTentFootprint(view, obj);
+        } else if (state.burning && obj.type === 'tent') {
+          obj.burning = true;
+          obj.burnEndsAt = (window.performance?.now?.() ?? Date.now()) + 1000; // Finish the already-started burn once after reload.
+        }
+      }
+    }
+    const composition = saved ? Object.fromEntries(['grunt', 'flasker', 'lieutenant', 'captain'].map(rank =>
+      [rank, rank === 'captain' ? 0 : Math.min(64, Math.max(0, Math.floor(Number(saved.ranks?.[rank]) || 0)))]))
+      : rollGangComposition(cfg); // Same ranks and proportions as cave hideouts.
+    Object.assign(rec.reserveByRank, composition);
+    const { grunt: grunts, flasker: flaskers, lieutenant: lieutenants } = composition;
+    const identity = saved || (pinThisCamp ? bountyPin : window.BountyBoard?.createCaptainIdentity?.(cfg)); // Pin the actual roster before a bounty may adopt this camp.
+    rec.captainName = identity?.captainName || window.BanditCombat.randomName?.('captain') || 'Bandit Captain';
+    rec.captainSpeciesId = identity?.captainSpeciesId || null;
+    rec.captainGender = identity?.captainGender || null;
+    rec.captainNameSeed = identity?.captainNameSeed || null;
+    ensureBanditCampMeshes(zoneId); // Crate rehydration may write a receipt synchronously; the restored roster and identity must already be complete.
     const initialGuardCount = Math.min(3, rec.reserveByRank.grunt);
+    if (saved && !initialGuardCount && simpleHydraRank(rec)) rec.reinforcementPending = true; // Restage a surviving specialist even when all grunts were killed.
     let initialGuards = 0;
     for (let i = 0; i < initialGuardCount; i++) {
-      const guard = await spawnSimpleHydraBandit(rec, 'grunt', undefined, true);
+      if ((window.TothalBlizzard?.isShelteringFor?.(zoneId) || window.HarlyaoNightMarch?.suppressesExterior?.(zoneId))) {
+        rec.initialGuardsPending = initialGuardCount - i; // Late-generated camps wait for clear weather, then release the usual exterior guard quota.
+        break;
+      }
+      if (rec.fireEscapeQueue?.length || rec.fireEscapeInFlight) { rec.initialGuardsPending = 0; break; }
+      rec.initialGuardSpawnInFlight = true;
+      let guard;
+      try { guard = await spawnSimpleHydraBandit(rec, 'grunt', undefined, true); }
+      finally { rec.initialGuardSpawnInFlight = false; }
       if (guard) initialGuards++;
+      else {
+        rec.initialGuardsPending = rec.fireEscapeQueue?.length ? 0 : initialGuardCount - i; // Retry failed or interrupted startup builds on the next valid tick.
+        break;
+      }
     }
-    if (!initialGuards) {
+    if (!initialGuards && !(window.TothalBlizzard?.isShelteringFor?.(zoneId) || window.HarlyaoNightMarch?.suppressesExterior?.(zoneId))) {
       window.__farmLog?.('[bandits] simple hydra: initial guards could not spawn.', 'warn');
     }
+    if (saved && !initialGuards && !rec.initialGuardsPending && simpleHydraRank(rec)) rec.reinforcementPending = true;
+    if (saved) for (const obj of rec.props) if (obj.burning && !obj.destroyed) await queueTentEscape(rec, obj);
     const total = grunts + flaskers + lieutenants + rec.reserveByRank.captain;
     window.__farmLog?.(
       '[bandits] zone "' + zoneId + '": camp ' + instance.id
@@ -1009,15 +1809,27 @@
   }
 
   async function seedBanditCampsForZone(zoneId) {
-    const [cfg, localeDefs] = await Promise.all([window.BanditCombat.loadGangConfig(), window.BanditCombat.loadCampLocaleDefs()]);
-    if (!cfg || !localeDefs.length) {
-      _banditCampInstances.set(zoneId, []);
-      _reconcileRememberedCamps(zoneId);
-      return;
-    }
+    const [cfg, loadedLocaleDefs] = await Promise.all([window.BanditCombat.loadGangConfig(), window.BanditCombat.loadCampLocaleDefs(),window.BanditCombat.prepareAppearanceSources?.()]);
+    const localeDefs = loadedLocaleDefs || [];
+    if (!cfg) return; // No configuration: do not replace existing registered hideouts.
     if (!_banditCampInstances.has(zoneId)) _banditCampInstances.set(zoneId, []);
     const maxCamps = Math.max(0, Number(cfg.campLifecycle?.maxCampsPerZone ?? 1));
-    for (let i = _banditCampInstances.get(zoneId).length; i < maxCamps; i++) {
+    loadRetirements(); // Reconcile any saved captain death before a fresh gang can adopt the old bounty.
+    const sites = window.CaveSiteSystem?.hideoutSitesForZone?.(zoneId) || []; // Existing cave inhabitant selection, not new exterior stamps.
+    // Restore all saved identities before assigning an outstanding bounty to a new site.
+    for (const { profile, state, site } of sites) if (state.hideoutGang) registerHideout(profile, state, site, cfg);
+    for (const { profile, state, site } of sites) if (!state.hideoutGang) registerHideout(profile, state, site, cfg);
+    const fraction = Math.max(0, Math.min(1, Number(cfg.campLifecycle?.caveReplacementFraction ?? .5)));
+    const outdoorBudget = maxCamps - Math.min(sites.length, Math.round(maxCamps * fraction));
+    const retirements = pendingRetirementsForZone(zoneId);
+    let unrestored = 0;
+    for (const entry of retirements) {
+      if (_banditCampInstances.get(zoneId).some(rec => rec.instance.id === entry.id)) continue;
+      const locale = localeDefs.find(def => def.id === entry.localeId);
+      if (!locale || !await spawnBanditCamp(zoneId, locale, cfg, entry)) unrestored++;
+    }
+    const existingOutdoor = _banditCampInstances.get(zoneId).filter(r => !r.hideoutMapId).length;
+    for (let i = existingOutdoor + unrestored; localeDefs.length && i < outdoorBudget; i++) {
       const localeDef = localeDefs[Math.floor(deps.rnd() * localeDefs.length)];
       const maxInstances = Number(localeDef.placement?.maxInstances ?? maxCamps);
       const already = _banditCampInstances.get(zoneId).filter(r => r.instance.localeId === localeDef.id).length;
@@ -1027,13 +1839,39 @@
     _reconcileRememberedCamps(zoneId);
   }
 
-  async function rerollBanditCamps(zoneId, clearedRecs) {
-    const [cfg, localeDefs] = await Promise.all([window.BanditCombat.loadGangConfig(), window.BanditCombat.loadCampLocaleDefs()]);
-    if (!cfg || !localeDefs.length) return;
+  // An invented bounty is only safe where a new captain can still be placed.
+  function canSeedBounty(zoneId) {
+    if (retirementDirty && Date.now() < nextRetirementWrite) return false; // A failed retirement transaction cannot promise a replacement bounty.
+    if (!_seededBanditZones.has(zoneId)) return !pendingRetirementsForZone(zoneId).length; // A saved defeated slot must turn over before an invented bounty can claim it.
+    // A due camp is not an available slot until its zone is vacant and async residents have settled.
+    return !campZoneOccupied(zoneId) && !_banditZoneWorkInFlight.has(zoneId)
+      && (_banditCampInstances.get(zoneId) || []).some(r => campCollapseDue(r, campCivilDay()) && !campWorkInFlight(r));
+  }
+
+  function releaseCollapsedBanditCamps(zoneId, clearedRecs) {
     const view = _banditZoneView(zoneId);
-    if (!view) return;
+    if (!view) return false;
     const tracked = _banditCampInstances.get(zoneId) || [];
+    const retiringIds = new Set(clearedRecs.map(rec => rec.instance.id)); // One roster pass for all retiring camps in the zone.
+    if (!commitRetirementRemoval(retiringIds)) return false; // Do not release/reseed a saved slot until retirement reaches disk.
+    const residents = new Set();
+    for (const roster of [deps.hostileObjects, deps.corpseObjects, deps.companionObjects]) {
+      for (const actor of roster || []) {
+        if (retiringIds.has(actor.banditCampInstanceId) || retiringIds.has(actor.banditAmbushSourceId)) residents.add(actor);
+      }
+    }
+    for (const actor of residents) {
+      deps.hostileObjects?.delete(actor);
+      deps.corpseObjects?.delete(actor);
+      deps.companionObjects?.delete(actor);
+      deps.despawnCreature?.(actor);
+      window.BanditCaptainArmaments?.discard?.(actor);
+    }
     for (const rec of clearedRecs) {
+      clearPreparedCamp(rec);
+      _perceivedThreats.delete('camp:' + rec.instance.id);
+      _banditCampBannerInside.delete(rec.instance.id);
+      if (_activeAmbush?.campRec === rec) _activeAmbush = null;
       window.WildernessMap?.forgetDiscoveredThreat?.(rec.discoveryKey);
       for(const obj of rec.props||[])if(obj.key==='crateStack')window.CratePiles?.forgetPile?.(zoneId,obj.id);
       for (const id of rec.instance.stampedObjectIds) removeBanditCampProp(zoneId, id);
@@ -1043,16 +1881,58 @@
       if (idx >= 0) tracked.splice(idx, 1);
     }
     _banditCampInstances.set(zoneId, tracked);
-    await seedBanditCampsForZone(zoneId);
+    _seededBanditZones.delete(zoneId); // Refill the outdoor budget lazily on the next local visit.
+    window.__farmLog?.(`[bandits] ${clearedRecs.length} camp(s) collapsed in ${zoneId}; sites released.`, 'wildlife');
+    return true;
+  }
+
+  function processPendingCampCollapses() {
+    loadRetirements();
+    if (!_pendingCampCollapseZones.size && !retirementLedger.size) { flushRetirements(); return; }
+    const day = campCivilDay();
+    for (const zoneId of _pendingCampCollapseZones) {
+      if (_banditZoneWorkInFlight.has(zoneId) || campZoneOccupied(zoneId)) continue;
+      const tracked = _banditCampInstances.get(zoneId) || [];
+      const ready = tracked.filter(rec => campCollapseDue(rec, day) && !campWorkInFlight(rec));
+      if (ready.length) releaseCollapsedBanditCamps(zoneId, ready);
+      if (!tracked.some(rec => !rec.hideoutMapId && Number.isFinite(rec.collapseCivilDay))) _pendingCampCollapseZones.delete(zoneId);
+    }
+    const unloadedReady = [];
+    for (const [id, entry] of retirementLedger) {
+      if (day < entry.due || _banditZoneWorkInFlight.has(entry.zoneId) || campZoneOccupied(entry.zoneId)) continue;
+      if ((_banditCampInstances.get(entry.zoneId) || []).some(rec => rec.instance.id === id)) continue;
+      unloadedReady.push(entry);
+    }
+    // Reloaded while away: there is no physical scene to release. Persist the removal before making the slots available.
+    if (unloadedReady.length && commitRetirementRemoval(unloadedReady.map(entry => entry.id))) {
+      for (const entry of unloadedReady) {
+        window.WildernessMap?.forgetDiscoveredThreat?.(entry.discoveryKey);
+        _seededBanditZones.delete(entry.zoneId);
+      }
+    }
+    flushRetirements();
   }
 
   function forgetZoneBanditState(zoneId) {
-    for(const rec of _banditCampInstances.get(zoneId)||[])for(const obj of rec.props||[])
-      if(obj.key==='crateStack')window.CratePiles?.unregisterPile?.(zoneId,obj.id);
+    window.CaveSiteSystem?.invalidateHideoutPopulation?.(zoneId); // Zone-cache eviction removes rigs, not saved cave casualties.
+    const view = _banditZoneViews.get(zoneId); // Eviction must free the same layout's footprint before a restored camp stamps again.
+    for(const rec of _banditCampInstances.get(zoneId)||[]){
+      clearPreparedCamp(rec);
+      if(view&&!rec.hideoutMapId)window.WildernessObjectFootprints?.releaseTemporaryLocale?.(view,rec.instance);
+      for(const obj of rec.props||[])if(obj.key==='crateStack')window.CratePiles?.unregisterPile?.(zoneId,obj.id);
+    }
     _banditCampMeshes.delete(zoneId);
+    _banditChestsByZone.delete(zoneId);
     _banditCampInstances.delete(zoneId);
+    _seededBanditZones.delete(zoneId);
+    _pendingCampCollapseZones.delete(zoneId); // Drop physical records; same-cycle saved receipts can still restore, unlike a new Tothal cycle.
     _banditZoneViews.delete(zoneId);
     _banditZoneEntryPending.delete(zoneId);
+    if (tothalShelteredCampZones.has(zoneId)) {
+      for (const c of deps?.hostileObjects || []) if (c._tothalTentShelter?.zoneId === zoneId) restoreTothalBanditResident(c); // A forced terrain regeneration must not leave residents stranded in non-existent tent areas.
+    }
+    tothalShelteredCampZones.delete(zoneId);
+    tothalShelterSweeps.delete(zoneId); // The new camp roster will be checked afresh on its next active tick.
     for (const [key, info] of _perceivedThreats) {
       if (info.zoneId !== zoneId) continue;
       _perceivedThreats.delete(key);
@@ -1061,6 +1941,24 @@
   }
 
   let campsEnabled = true;
+  function arrivalGuardPending(zoneId){
+    if(window.TothalBlizzard?.isShelteringFor?.(zoneId)||window.HarlyaoNightMarch?.suppressesExterior?.(zoneId))return false;
+    return (_banditCampInstances.get(zoneId)||[]).some(rec=>rec.initialGuardSpawnInFlight||
+      (rec.initialGuardsPending>0&&(rec.reserveByRank?.grunt||0)>0&&!simpleHydraAllTentsBurning(rec)&&!rec.fireEscapeQueue?.length&&!rec.fireEscapeInFlight));
+  }
+  function prepareArrivalGuards(){
+    if(!campsEnabled||!deps)return;
+    const zoneId=deps.getCurrentArea();
+    if(_banditZoneWorkInFlight.has(zoneId)||!arrivalGuardPending(zoneId))return;
+    const rec=(_banditCampInstances.get(zoneId)||[]).find(rec=>rec.initialGuardsPending>0&&!rec.initialGuardSpawnInFlight&&(rec.reserveByRank?.grunt||0)>0&&!simpleHydraAllTentsBurning(rec)&&!rec.fireEscapeQueue?.length&&!rec.fireEscapeInFlight);
+    if(!rec)return;
+    const now=window.performance?.now?.()??Date.now();
+    if(now<(rec.initialGuardNextAtMs||0))return;
+    rec.initialGuardNextAtMs=now+850;rec.initialGuardSpawnInFlight=true;
+    void spawnSimpleHydraBandit(rec,'grunt',undefined,true).then(guard=>{
+      if(guard)rec.initialGuardsPending=Math.max(0,rec.initialGuardsPending-1);
+    }).catch(e=>deps.debugLog('Bandits: arrival guard failed: '+e.message,'warn')).finally(()=>{rec.initialGuardSpawnInFlight=false;});
+  }
 
   function ensureCurrentZoneBanditCamps() {
     if (!campsEnabled) return;
@@ -1069,53 +1967,27 @@
     if (!window.TemporaryLocales) return;
     if (_banditZoneWorkInFlight.has(zoneId)) return;
     const reentered = _banditZoneEntryPending.delete(zoneId);
-    if (!_banditCampInstances.has(zoneId)) {
+    if (!_seededBanditZones.has(zoneId)) {
       _banditZoneWorkInFlight.add(zoneId);
       seedBanditCampsForZone(zoneId)
+        .then(() => _seededBanditZones.add(zoneId))
         .catch(e => deps.debugLog('Bandits: camp seed failed: ' + e.message, 'warn'))
         .finally(() => _banditZoneWorkInFlight.delete(zoneId));
       return;
     }
     ensureBanditCampMeshes(zoneId);
     if (!reentered) return;
-    const cleared = (_banditCampInstances.get(zoneId) || []).filter(isBanditCampCleared);
-    if (!cleared.length) return;
+    const pin = deps.activeBountyForZone?.(zoneId);
+    const missingPin = pin && !(_banditCampInstances.get(zoneId) || []).some(r => r.captainName === pin.captainName && !r.captainDefeated);
+    if (!missingPin) return;
     _banditZoneWorkInFlight.add(zoneId);
-    rerollBanditCamps(zoneId, cleared)
-      .catch(e => deps.debugLog('Bandits: camp re-roll failed: ' + e.message, 'warn'))
+    seedBanditCampsForZone(zoneId)
+      .catch(e => deps.debugLog('Bandits: camp seed failed: ' + e.message, 'warn'))
       .finally(() => _banditZoneWorkInFlight.delete(zoneId));
   }
 
-  const BANDIT_TENT_HOLD_S = 4;
   function banditTentNearPx() { return deps.TILE * 1.7; }
-  let _banditTentHoldT = 0;
-  let _banditTentHoldId = null;
-  let _banditTentHoldInterrupted = false;
-  let _tentActionHudEl = null;
-  let _tentActionLabelEl = null;
-  let _tentActionFillEl = null;
-  let _lastTentFocus = { result: 'not-checked', nearby: 0, hasRay: false, hasFocusApi: false }; // Mobile-readable focus plumbing/status for Pixel Probe.
-
-  function ensureTentActionHud() {
-    _tentActionHudEl ||= document.getElementById('tentActionHud');
-    _tentActionLabelEl ||= document.getElementById('tentActionLabel');
-    _tentActionFillEl ||= document.getElementById('tentActionFill');
-  }
-
-  function hideTentActionHud() {
-    ensureTentActionHud();
-    _tentActionHudEl?.classList.remove('visible');
-    _tentActionHudEl?.setAttribute('aria-hidden', 'true');
-    if (_tentActionFillEl) _tentActionFillEl.style.width = '0%';
-  }
-
-  function showTentActionHud(label, percent) {
-    ensureTentActionHud();
-    if (_tentActionLabelEl) _tentActionLabelEl.textContent = label;
-    if (_tentActionFillEl) _tentActionFillEl.style.width = Math.min(100, Math.max(0, percent)) + '%';
-    _tentActionHudEl?.setAttribute('aria-hidden', 'false');
-    _tentActionHudEl?.classList.add('visible');
-  }
+  let _lastTentFocus = { result: 'not-checked', nearby: 0, hasRay: false, hasFocusApi: false }; // Mobile-readable torch targeting.
 
   const BANDIT_TENT_AIM_MAX_WORLD = 24; // Camera-ray intersection budget for the visible tent surface, matching the shared world-focus range.
   let _banditTentRaycaster = null; // Reused by aimedBanditTent so checking the target every frame does not allocate a Raycaster.
@@ -1125,8 +1997,7 @@
     const surface = root?.children?.find(child => child.userData?.banditTentAimSurface); // The authored canvas mesh, excluding burn flames/outline children.
     if (!root?.visible || !surface?.visible) return null;
     root.updateWorldMatrix?.(true, true);
-    return raycaster.intersectObject(surface, true)
-      .find(hit => Number.isFinite(hit.distance) && hit.distance >= 0) || null;
+    return raycaster.intersectObject(surface, true); // The shared picker chooses the nearest real surface intersection.
   }
 
   function aimedBanditTent(zoneId) {
@@ -1136,38 +2007,19 @@
       return Math.hypot(deps.player.x - center.x, deps.player.y - center.y) <= banditTentNearPx();
     });
     if (!nearby.length) {
-      _lastTentFocus = { result: 'none-nearby', nearby: 0, hasRay: false, hasFocusApi: !!window.RangedWeapons?.focusCandidates };
+      _lastTentFocus = { result: 'none-nearby', nearby: 0, hasRay: false, hasFocusApi: !!window.InteractionTargeting?.focusCandidates };
       return null;
     }
-    const ray = deps.getPlayerInteractionRay?.() || deps.getPlayerAimRay?.();
-    if (!ray || !window.RangedWeapons?.focusCandidates) {
-      _lastTentFocus = { result: !ray ? 'missing-ray' : 'missing-focus-api', nearby: nearby.length, hasRay: !!ray, hasFocusApi: !!window.RangedWeapons?.focusCandidates };
+    const targeting = window.InteractionTargeting;
+    const ray = targeting.geometryReady() ? targeting.getRay() : (deps.getPlayerInteractionRay?.() || deps.getPlayerAimRay?.());
+    const raycaster = _banditTentRaycaster = targeting.raycasterFor(ray,BANDIT_TENT_AIM_MAX_WORLD,_banditTentRaycaster);
+    if (!raycaster) {
+      _lastTentFocus = { result: ray ? 'invalid-ray' : 'missing-ray', nearby: nearby.length, hasRay: !!ray, hasFocusApi: true };
       return null;
     }
-    const origin = ray.origin, dir = ray.direction; // Authoritative cursor/center ray used by the shared world focus resolver.
-    if (![origin?.x, origin?.y, origin?.z, dir?.x, dir?.y, dir?.z].every(Number.isFinite)) {
-      _lastTentFocus = { result: 'invalid-ray', nearby: nearby.length, hasRay: true, hasFocusApi: true };
-      return null;
-    }
-    const direction = new THREE.Vector3(dir.x, dir.y, dir.z); // Normalized for exact Three.js surface intersection.
-    if (direction.lengthSq() < 1e-8) {
-      _lastTentFocus = { result: 'invalid-ray', nearby: nearby.length, hasRay: true, hasFocusApi: true };
-      return null;
-    }
-    const raycaster = _banditTentRaycaster ||= new THREE.Raycaster(); // Only one reusable 3D ray query across all nearby tents.
-    raycaster.set(new THREE.Vector3(origin.x, origin.y, origin.z), direction.normalize());
-    raycaster.near = 0;
-    raycaster.far = BANDIT_TENT_AIM_MAX_WORLD;
-    let focus = null; // Closest actual tent-surface intersection, not the closest large bounding box.
-    for (const obj of nearby) {
-      const hit = banditTentRayHit(zoneId, obj, raycaster);
-      if (!hit || (focus && focus.distanceWorld <= hit.distance)) continue;
-      focus = {
-        candidate: { type: 'bandit-tent', id: obj.id, data: obj },
-        point: hit.point,
-        distanceWorld: hit.distance,
-      };
-    }
+    const selected = targeting.nearestMeshHit(nearby, obj => banditTentRayHit(zoneId,obj,raycaster));
+    const focus = selected ? {candidate:{type:'bandit-tent',id:selected.candidate.id,data:selected.candidate},
+      point:selected.point,distanceWorld:selected.distanceWorld} : null; // Real canvas, never a broad tent AABB.
     if (!focus) {
       _lastTentFocus = { result: 'ray-missed', nearby: nearby.length, hasRay: true, hasFocusApi: true };
       return null;
@@ -1176,8 +2028,12 @@
       _lastTentFocus = { result: 'not-actionable', nearby: nearby.length, hasRay: true, hasFocusApi: true, tentId: focus.candidate.data.id };
       return null; // A burning/empty tent physically blocks a tent behind it; never aim through its canvas.
     }
-    const hostile = window.RangedWeapons.focusedHostile?.(BANDIT_TENT_AIM_MAX_WORLD);
-    if (hostile && hostile.distanceWorld <= focus.distanceWorld + 0.05) {
+    const owner = _banditCampMeshes.get(zoneId)?.get(focus.candidate.data.id)?.mesh; // Do not treat the hit tent's own canvas as an occluder.
+    if (!targeting.meshSightClear(raycaster,selected.hit,owner)) {
+      _lastTentFocus = { result:'occluded',nearby:nearby.length,hasRay:true,hasFocusApi:true,tentId:focus.candidate.data.id };
+      return null;
+    }
+    if (targeting.hostilePrecedes(focus,BANDIT_TENT_AIM_MAX_WORLD)) {
       _lastTentFocus = { result: 'nearer-hostile', nearby: nearby.length, hasRay: true, hasFocusApi: true };
       return null;
     }
@@ -1186,52 +2042,108 @@
     return focus.candidate.data;
   }
 
-  function hasNearbyTent() {
-    const zoneId = deps?.getCurrentArea?.();
-    return !!(zoneId && deps.isZoneArea(zoneId) && aimedBanditTent(zoneId));
+  // The destroyed tent owns the revealed chest until the camp retires.
+  function banditChestTile(obj) {
+    const center = banditTentCenterPx(obj);
+    return { col: Math.floor(center.x / deps.TILE), row: Math.floor(center.y / deps.TILE) };
   }
 
-  function getNearbyTentAction() {
-    const zoneId = deps?.getCurrentArea?.();
-    if (!(zoneId && deps.isZoneArea(zoneId))) return null;
-    const tent = aimedBanditTent(zoneId);
-    if (!tent || !(tent.interactable?.lootable || tent.interactable?.burnable)) return null;
+  function ensureBanditChestMesh(zoneId, rec, obj, zi, meshes) {
+    if (meshes.get(obj.id)?.mesh?.parent === zi.scene) return;
+    const old = meshes.get(obj.id);
+    if (old) { _disposeBanditProp(zoneId, old); meshes.delete(obj.id); }
+    const mesh = window.WildTreasure?.buildChestMesh?.(1); // Reuse the normal wooden chest geometry.
+    if (!mesh) return;
+    const {col, row} = banditChestTile(obj);
+    const tile = zi.grid?.[row]?.[col];
+    mesh.position.set(col + .5, tile ? deps.tileSurfaceYInArea(tile, zoneId) : deps.NORMAL_TOP, row + .5);
+    deps.markOutline(mesh);
+    zi.scene.add(mesh);
+    const chestTileKey = col + ',' + row; // Stored on the mesh entry for exact removal on claim or camp collapse.
+    let lookup = _banditChestsByZone.get(zoneId);
+    if (!lookup) { lookup = new Map(); _banditChestsByZone.set(zoneId, lookup); }
+    lookup.set(chestTileKey, { rec, obj, mesh });
+    const disposeCollision=window.WildTreasure.registerChestCollision?.(zoneId,'bandit-chest:'+obj.id,mesh); // Same physical envelope as its shared chest model.
+    meshes.set(obj.id, { mesh, light: null, sfxSource: null, collisionTiles: [], propId: obj.id, chestTileKey, disposeCollision });
+  }
+
+  function chestObjectAt(zoneId, col, row) {
+    const entry = _banditChestsByZone.get(zoneId)?.get(col + ',' + row); // Cheap miss for every ordinary tile.
+    if (!entry) return null;
+    const { rec, obj, mesh } = entry;
+    const valid = () => deps.getCurrentArea() === zoneId && (_banditCampInstances.get(zoneId) || []).includes(rec)
+      && obj.chestRevealed && !obj.chestOpened && !!mesh?.parent
+      && Math.hypot(deps.player.x - (col+.5)*deps.TILE, deps.player.y - (row+.5)*deps.TILE) <= banditTentNearPx();
+    if (!valid()) return null;
+    const id = 'bandit-chest:' + zoneId + ':' + obj.id; // Stable lock progress for this camp instance.
     return {
-      icon: tent.interactable?.lootable ? '🪙' : '🔥',
-      label: tent.interactable?.lootable ? 'Loot Tent' : 'Burn Tent',
-      action: 'bandit_tent_interact',
-      style: 'primary',
-      allowed: true,
-      worldInteraction: true,
-      promptRoot: _banditCampMeshes.get(zoneId)?.get(tent.id)?.mesh || null,
+      id, col, row, mesh, type: 'treasure_chest', label: 'Bandit Chest',
+      getButtons: () => [{ icon:'🗝️', label:'Pick Bandit Chest Lock', action:'obj_pick_bandit_chest', allowed:true, style:'primary', worldInteraction:true, promptRoot:mesh }],
+      onAction(action) {
+        if (action !== 'obj_pick_bandit_chest' || !valid()) return {ok:false,message:'Chest unavailable.'};
+        const started = window.ChestLockpicking?.open?.({
+          id, title:'Bandit Chest', tier:1, valid,
+          onSuccess(award) {
+            if (!valid()) return;
+            const gained = deps.rollLootPool('banditChest', {zoneId, encounterTier: rec.tier});
+            obj.chestOpened = true; // Consume before reward callbacks can reenter the chest.
+            const parts = window.TrinketSystem?.claimLoot?.(gained, 'bandit-chest') || [];
+            parts.push(...grantBanditLoot(gained));
+            const bonusCount = Math.min(4, Math.max(0, Math.floor(Number(award?.bonusDrops)||0))); // Match the lockpicking award cap.
+            for (let i=0; i<bonusCount; i++) {
+              const extraPool = deps.rollLootPool('banditChest', {zoneId, encounterTier: rec.tier, bonusReward:true});
+              const candidates = Object.entries(extraPool).filter(([key,qty]) => qty > 0 && (!key.startsWith('trinket_') || window.TrinketSystem?.DEFINITIONS?.[key.slice(8)]));
+              const trinkets = candidates.filter(([key]) => key.startsWith('trinket_')); // Preserve boosted trinket odds instead of diluting rare wins with guaranteed gold.
+              const options = trinkets.length ? trinkets : candidates;
+              const random = () => window.GameRandom?.random?.() ?? Math.random(); // Existing single bonus draw.
+              const preferred = trinkets.length ? window.TrinketSystem?.pickWeighted?.(trinkets, entry => entry[0].slice(8), () => 1, random) : null;
+              const choice = preferred || options[Math.min(options.length-1, Math.floor(random() * options.length))] || ['gold', 4]; // Each earned bonus is one selected reward, not another entire tent chest.
+              const extra = {[choice[0]]: choice[1]};
+              const grant = () => {
+                const labels = window.TrinketSystem?.claimLoot?.(extra, 'bandit-chest') || [];
+                labels.push(...grantBanditLoot(extra));
+                parts.push(...labels.map(label => '✨ ' + label));
+              };
+              if (window.WorldPopupText?.withBonusReward) window.WorldPopupText.withBonusReward(grant); else grant();
+            }
+            removeBanditCampProp(zoneId, obj.id);
+            rememberRetirement(rec, true);
+            deps.refreshItemScroll(); deps.buildInventoryGrid(); deps.buildPackClothingSection?.(); deps.refreshActionBar();
+            (deps.scheduleLootMemberSave || deps.saveMemberWorldData)?.();
+            deps.showToast('Opened Bandit Chest: ' + parts.join(', '), true);
+          },
+        });
+        return {ok:false, deferMemberSave:true, message:started?'':'Lockpicking unavailable.'};
+      },
     };
   }
 
-  function lootBanditTent(zoneId, obj) {
-    const gained = deps.rollLootPool('banditTent', { zoneId });
-    const parts = grantBanditLoot(gained);
-    if (obj.interactable) obj.interactable.lootable = false;
-    deps.refreshItemScroll(); deps.buildInventoryGrid(); deps.refreshActionBar();
-    deps.saveMemberWorldData();
-    deps.showToast(parts.length
-      ? `Ransacked the tent: ${parts.join(' ')}`
-      : 'Nothing worth taking in the tent.', true);
+  function removeBurnedTentFootprint(view, obj) {
+    if (!view) return;
+    const idx = view.objects.indexOf(obj);
+    if (idx >= 0) view.objects.splice(idx, 1);
+    for (let r = obj.y; r < obj.y + (obj.h || 1); r++) {
+      for (let c = obj.x; c < obj.x + (obj.w || 1); c++) {
+        if (view.tiles[r]?.[c]?.occupiedBy === obj.id) view.tiles[r][c].occupiedBy = obj.temporaryLocaleInstanceId;
+      }
+    }
   }
 
   function finishBurnBanditTent(zoneId, obj) {
+    if (obj.destroyed) return;
+    const rec = (_banditCampInstances.get(zoneId) || []).find(r => r.instance.id === obj.temporaryLocaleInstanceId);
+    const amount = rec ? Math.max(0, Number(rec.cfg?.campLifecycle?.tentBurnRapport ?? 10)) : 0; // No reward from a retired camp's stale mesh.
     obj.burning = false;
     obj.destroyed = true;
-    const view = _banditZoneViews.get(zoneId);
-    if (view) {
-      const idx = view.objects.indexOf(obj);
-      if (idx >= 0) view.objects.splice(idx, 1);
-      for (let r = obj.y; r < obj.y + (obj.h || 1); r++) {
-        for (let c = obj.x; c < obj.x + (obj.w || 1); c++) {
-          if (view.tiles[r]?.[c]?.occupiedBy === obj.id) view.tiles[r][c].occupiedBy = obj.temporaryLocaleInstanceId;
-        }
-      }
-    }
+    removeBurnedTentFootprint(_banditZoneViews.get(zoneId), obj);
     removeBanditCampProp(zoneId, obj.id);
+    if (rec) { obj.chestRevealed = true; ensureBanditCampMeshes(zoneId); }
+    if (amount > 0) {
+      for (const id of ['spearhead_unumanuk', 'porakaneki_chief', 'omgurku_chief']) window.NpcRapport?.adjust?.(id, amount, 'bandit_tent_burned');
+      window.SlagothimTraders?.awardBanditTentRapport?.(amount);
+    }
+    rememberRetirement(rec, amount > 0); // Snapshot the consumed tent only after applying its reward.
+    if (amount > 0) (deps.scheduleLootMemberSave || deps.saveMemberWorldData)?.();
   }
 
   function burnBanditTent(zoneId, obj) {
@@ -1245,8 +2157,65 @@
     if (entry?.mesh && !entry.mesh.children.some(child => child.userData?.banditFireEffect)) {
       entry.mesh.add(buildBanditFireEffect(3.4));
     }
+    rememberRetirement(rec);
+    const ready = (rec?.preparedReserve || []).filter(slot => slot.ready).length;
+    window.__farmLog?.('[bandits] tent ignition: ' + ready + ' prepared reserve(s); ' + (rec?.preparedReserve?.length || 0) + ' total pending/ready.', 'wildlife');
+    queueTentEscape(rec, obj);
     deps.showToast('🔥 The bandit tent is ablaze.', true);
     window.__farmLog?.('[bandits] tent ' + obj.id + ' ignited; it will burn down in ' + burnS + 's.', 'wildlife');
+  }
+
+  function igniteAimedTentWithTorch() {
+    const zoneId=deps?.getCurrentArea?.(); // Current zone is the only eligible fire-action authority.
+    if (!zoneId || !deps.isZoneArea(zoneId)) return false;
+    const tent=aimedBanditTent(zoneId); // Uses the existing physical canvas ray and close-range check.
+    if (!tent || tent.burning || tent.destroyed) return false;
+    burnBanditTent(zoneId,tent);
+    return true;
+  }
+
+  function igniteTorchMelee(zoneId, matches, all = false) {
+    if (!deps?.isZoneArea(zoneId) || zoneId !== deps.getCurrentArea()) return false;
+    const meshes = _banditCampMeshes.get(zoneId);
+    let ignited = false; // Area flames may catch several tents at once.
+    for (const tent of _banditZoneTents(zoneId)) {
+      if (tent.destroyed || tent.burning || !matches(meshes?.get(tent.id)?.mesh)) continue;
+      burnBanditTent(zoneId, tent);
+      ignited = true;
+      if (!all) break;
+    }
+    return ignited;
+  }
+
+  function igniteTorchSegment(zoneId,start,end,maxT=1,radius=0) {
+    if (!deps || zoneId !== deps.getCurrentArea() || !deps.isZoneArea(zoneId) || !start || !end) return false;
+    const limit=Math.max(0,Math.min(1,Number(maxT) || 0));
+    const finish=start.clone().lerp(end,limit); // Cannot ignite a tent behind a projectile-blocking wall.
+    const delta=finish.clone().sub(start);
+    const box=new THREE.Box3(); // Reused for each tent rather than allocating per camp prop.
+    const meshMap=_banditCampMeshes.get(zoneId);
+    let first=null;
+    for (const tent of _banditZoneTents(zoneId)) {
+      if (tent.burning || tent.destroyed) continue;
+      const mesh=meshMap?.get(tent.id)?.mesh;
+      if (!mesh?.visible) continue;
+      mesh.updateWorldMatrix?.(true,true);
+      box.setFromObject(mesh).expandByScalar(Math.max(.04,Number(radius)||0));
+      if (box.isEmpty()) continue;
+      let enter=0, exit=1; // Slab intersection on the real world-space tent bounds.
+      for (const axis of ['x','y','z']) {
+        const d=delta[axis];
+        if (Math.abs(d)<1e-8) { if (start[axis]<box.min[axis] || start[axis]>box.max[axis]) {enter=2;break;} continue; }
+        const t0=(box.min[axis]-start[axis])/d, t1=(box.max[axis]-start[axis])/d;
+        enter=Math.max(enter,Math.min(t0,t1));
+        exit=Math.min(exit,Math.max(t0,t1));
+        if (enter>exit) break;
+      }
+      if (enter<=exit && enter>=0 && enter<=1 && (!first || enter<first.t)) first={tent,t:enter};
+    }
+    if (!first) return false;
+    burnBanditTent(zoneId,first.tent);
+    return true;
   }
 
   function updateBanditTentInteraction(dt) {
@@ -1258,35 +2227,6 @@
         if (tent.burning && performance.now() >= (tent.burnEndsAt || 0)) finishBurnBanditTent(zoneIdForBurn, tent);
       }
     }
-    const zoneId = deps.getCurrentArea();
-    const tent = deps.isZoneArea(zoneId) ? aimedBanditTent(zoneId) : null;
-    const actionHeldDown = deps.getActionHeldDown();
-    if (!actionHeldDown) _banditTentHoldInterrupted = false;
-    const looting = !!tent?.interactable?.lootable;
-    const interacting = !!tent
-      && deps.getActiveAction() === 'bandit_tent_interact'
-      && actionHeldDown
-      && !_banditTentHoldInterrupted;
-    if (!interacting) {
-      if (_banditTentHoldId !== null) { _banditTentHoldT = 0; _banditTentHoldId = null; }
-      hideTentActionHud();
-      return;
-    }
-    if (_banditTentHoldId !== tent.id) { _banditTentHoldId = tent.id; _banditTentHoldT = 0; }
-    const holdS = Number(tent.interactable?.holdSeconds) > 0
-      ? Number(tent.interactable.holdSeconds) : BANDIT_TENT_HOLD_S;
-    _banditTentHoldT += dt;
-    showTentActionHud(
-      looting ? 'Looting Tent...' : 'Burning Tent...',
-      (_banditTentHoldT / holdS) * 100,
-    );
-    if (_banditTentHoldT < holdS) return;
-    _banditTentHoldT = 0;
-    _banditTentHoldId = null;
-    _banditTentHoldInterrupted = true; // One press performs one action; release before burning a tent you just looted.
-    hideTentActionHud();
-    if (looting) lootBanditTent(zoneId, tent);
-    else burnBanditTent(zoneId, tent);
   }
 
   function grantBanditLoot(gained) {
@@ -1333,6 +2273,7 @@
 
   // `source` (optional, the dead entity) lets a Maskbound's mask keep the exact random procedural pattern it was generated with.
   function banditWornClothingItems(roster, source = null) {
+    roster = window.ClothingDyeGroups?.normalizeRoster?.(roster) || roster; // Legacy saved rosters retain the visible material shade as loot.
     const catalog = deps.getDyeCatalog();
     const items = [];
     const forcedBySlot = roster?.clothingPatterns?.forcedOverpassBySlot || {};
@@ -1358,6 +2299,11 @@
         sellPrice: Math.floor(piece.price * 0.4),
         sprite: deps.clothingSpriteForCosmetic(piece.id),
       };
+      const wool=window.ClothingWeavingSystem?.rosterWoolProperties?.(roster,lootItem);
+      if (wool?.weaveMaterial) {
+        Object.assign(lootItem,wool); // The garment's actual material and weight survive looting and re-equipping.
+        lootItem.label=(wool.weaveMaterial==='heavy'?'Heavy Wool ':'Light Wool ')+lootItem.label;
+      }
       applyLootPattern(lootItem, forcedBySlot[slot], slot);
       const maskPattern = slot === 'mask' ? (source?.avatarRef?.profile?.bodyColors?.__hobunjiWovenClothing || []).find(descriptor => descriptor?.slot === 'mask' && descriptor?.weaving) : null;
       if (maskPattern) lootItem.weaving = JSON.parse(JSON.stringify(maskPattern.weaving)); // The worn mask's own generated primary + overpass patterns and ink colors.
@@ -1396,8 +2342,13 @@
     return item;
   }
 
+  let lastEnemyLootMs = 0; // Latest corpse-loot input time for mobile diagnostics.
   function makeBanditCorpseWorldObject(c) {
-    const holdSeconds = Number(c.lootHoldSeconds) || 0; // Bodies flagged for a short hold (cave catacomb skeletons) loot through js/corpse-hold-loot.js.
+    const trophyKey = c.isTribeHunter === true
+      ? ({ omgurku: 'omgurkuHorn', porakaneki: 'porakanekiQuill' })[c.tribeId] || null
+      : c.isPorakanekiHunter === true ? 'porakanekiQuill' : null; // Existing tribal humanoid corpses drop their own trophy, never bandit treasure.
+    const holdSeconds = trophyKey ? 0 : (Number(c.lootHoldSeconds) || 0); // Tribal corpses use the ordinary pickup action, not the optional catacomb hold search.
+    const canSearch=()=>!c.caveBodyId||window.CaveSiteSystem?.canSearchBody?.(c)===true; // Stale corpse objects cannot survive a cave reset or area change.
     return {
       id: 'corpse_' + c.id,
       type: 'bandit_corpse',
@@ -1405,34 +2356,65 @@
       holdSeconds,
       holdLabel: 'Searching ' + (c.name || c.def.label) + '...',
       getButtons() {
-        if (c.ruinNoLoot===true)return []; // No corpse loot prompt in the isolated puzzle lab.
-        if (holdSeconds > 0) return [{ icon: c.lootIcon || '🦴', label: 'Hold to Search', action: 'corpse_hold_loot', style: 'primary', allowed: true, worldInteraction: true, promptRoot: c.avatarRef?.group || null }];
-        return [{ icon: '🪙', label: 'Loot ' + (c.name || c.def.label), action: 'obj_loot_corpse', style: 'primary', allowed: true }];
+        if (c.ruinNoLoot===true)return []; // Preserve the authored ruin no-loot contract and its existing regression guard.
+        if (!canSearch())return []; // Closed, rising, spent, and stale catacomb bodies cannot be searched.
+        if (trophyKey && c.corpseLooted === true)return []; // A claimed trophy must not leave a Collect prompt on a preserved corpse.
+        if (holdSeconds > 0) return [{ icon: c.lootIcon || '🦴', label: 'Hold to Search', action: 'corpse_hold_loot', style: 'primary', allowed: true, worldInteraction: true, requiresHold: true, holdTargetId: 'corpse_' + c.id, promptRoot: c.avatarRef?.group || null }];
+        return [{ icon: trophyKey === 'omgurkuHorn' ? '📯' : trophyKey === 'porakanekiQuill' ? '🪶' : '🪙',
+          label: trophyKey ? 'Collect ' + (trophyKey === 'omgurkuHorn' ? 'Omgurku Horn' : 'Porakaneki Quill') : 'Loot ' + (c.name || c.def.label),
+          action: 'obj_loot_corpse', style: 'primary', allowed: true }];
       },
       onAction(action) {
         if (action !== 'obj_loot_corpse') return { ok: false, message: 'Unknown action.' };
         if(c.ruinNoLoot===true)return {ok:false,message:'This test-room opponent carries no loot.'}; // Also protects against calling the corpse action directly.
-        const parts = grantBanditLoot(deps.rollLootPool(c.def.lootPool, { entity: c }));
-        const specialAmmo = window.RangedWeapons?.rollSpecialAmmoLoot?.() || 0;
-        if (specialAmmo) parts.push(`🏹 Special Ammo×${specialAmmo}`);
-        grantFlaskerLoadoutLoot(c, parts); // Flaskers always surrender several of both infinite combat loadout types on death.
-        const relic = window.GhoulSpecialVariants?.lootEnchantedWeapon?.(c); // A Shadowknight's enchanted weapon comes off the body, still bound.
-        if (relic) parts.push('🗡️ Bound ' + relic.label);
-        for (const item of banditWornClothingItems(c.rosterRecord, c)) {
-          deps.getPackClothing().push(item);
-          window.MetalArmorSystem?.learnBlueprints?.([item]); // Unlock at acquisition even if the player sells the loot before visiting the smith.
-          parts.push('👘 ' + item.label);
+        if (!canSearch())return {ok:false,message:'This body cannot be searched.'}; // Validate again at commit, not only when the hold prompt appears.
+        if (trophyKey && c.corpseLooted === true) return { ok: false, message: 'This trophy has already been collected.' }; // Repeated mobile presses cannot mint another tribal currency token.
+        if (trophyKey && (Number(deps.inventory[trophyKey]) || 0) >= (Number(window.InventoryStacks?.MAX_TOTAL) || 999)) {
+          return { ok: false, message: 'Make room in your pack to collect this trophy.' }; // Never consume the body when its one guaranteed token cannot fit.
+        }
+        const lootStarted=window.performance?.now?.() ?? Date.now(); // Measure only the active loot input.
+        if (trophyKey) window.NpcGifting?.registerTribalTrophyItems?.(deps.ITEM_DEFS, deps.inventoryItems); // Defensive registration when a corpse is opened before NPC gifting initialized.
+        // Save the unique bound weapon before consuming the corpse or awarding repeatable ordinary loot.
+        const captainWeapon = !trophyKey && c._banditCaptainArmament ? window.BanditCaptainArmaments?.grantCorpseWeapon?.(c) : null;
+        if (!trophyKey && c._banditCaptainArmament && !captainWeapon) return { ok: false, message: 'Could not collect the bound weapon. Try again.' };
+        const coffinRelic=c.ruinWallCoffin?window.GhoulSpecialVariants?.lootEnchantedWeapon?.(c):null;
+        if(c.ruinWallCoffin&&!coffinRelic)return {ok:false,message:'Could not collect the bound weapon; try again.'}; // Preserve corpse if grant fails.
+        let lichRelic=null; // A carried ancient armament is separate from the unarmed lich casting socket.
+        if(!trophyKey&&c.enemyClass==='harlyao-lich'&&!c.ruinNoLoot&&c.areaId!=='map_dev_arena'&&window.HarlyaoRelics?.makeRelic){
+          if(c._lichFormulaRelic===undefined)c._lichFormulaRelic=(window.GameRandom?.random?.()??Math.random())<.5?window.HarlyaoRelics.makeRelic(undefined,'Harlyao','final'):null;
+          if(c._lichFormulaRelic&&!c._lichFormulaKey){c._lichFormulaKey=window.HarlyaoRelics.grantBoundRelic(c._lichFormulaRelic);if(!c._lichFormulaKey)return {ok:false,message:'Could not collect the lich relic; try again.'};}
+          lichRelic=c._lichFormulaKey;
+        }
+        const parts = grantBanditLoot(trophyKey ? { [trophyKey]: 1 } : deps.rollLootPool(c.def.lootPool, { entity: c }));
+        if (trophyKey) c.corpseLooted = true; // Mark the actual source before despawn, not only the temporary interaction object.
+        if (!trophyKey) { // Ordinary bandits, ghouls and liches retain every existing corpse bonus; tribe hunters receive their trophy only.
+          const specialAmmo = window.RangedWeapons?.rollSpecialAmmoLoot?.() || 0;
+          if (specialAmmo) parts.push(`🏹 Special Ammo×${specialAmmo}`);
+          grantFlaskerLoadoutLoot(c, parts); // Flaskers always surrender several of both infinite combat loadout types on death.
+          const relic = coffinRelic||window.GhoulSpecialVariants?.lootEnchantedWeapon?.(c); // A Shadowknight's enchanted weapon comes off the body, still bound.
+          if (relic) parts.push('🗡️ Bound ' + relic.label);
+          if(lichRelic)parts.push('🗡️ Bound lich relic weapon');
+          if (captainWeapon) parts.push('⚒️ ' + captainWeapon);
+          for (const item of banditWornClothingItems(c.rosterRecord, c)) {
+            deps.getPackClothing().push(item);
+            window.MetalArmorSystem?.learnBlueprints?.([item]); // Unlock at acquisition even if the player sells the loot before visiting the smith.
+            parts.push('👘 ' + item.label);
+          }
         }
         // keepCorpseAfterLoot: the body stays where it fell (e.g. a lich's
         // skeletons it can raise again); it just stops being lootable.
-        if (c.keepCorpseAfterLoot) c.corpseLooted = true;
-        else { deps.corpseObjects.delete(c); deps.despawnCreature(c); }
+        if (c.keepCorpseAfterLoot) {
+          c.corpseLooted = true;
+          if(c.caveBodyId)window.CaveSiteSystem?.recordBodyLooted?.(c);
+        }
+        else { deps.corpseObjects.delete(c); deps.despawnCreature(c); if (captainWeapon) window.BanditCaptainArmaments?.discard?.(c); }
         deps.refreshItemScroll();
-        deps.buildInventoryGrid();
-        deps.buildPackClothingSection();
-        deps.saveMemberWorldData();
+        deps.buildInventoryGrid(); // This is a no-op when the Pack is closed.
+        if (deps.isMenuOpen?.() !== false) deps.buildPackClothingSection();
+        (deps.scheduleLootMemberSave || deps.saveMemberWorldData)();
+        lastEnemyLootMs=Math.round((window.performance?.now?.() ?? Date.now())-lootStarted);
         return {
-          ok: true,
+          ok: true, deferMemberSave: true, // Avoid useActiveAction doing an immediate save after we already queued a deferred one.
           message: parts.length
             ? `Looted the ${c.name || c.def.label}: ${parts.join(' ')}`
             : `The ${c.name || c.def.label} carried nothing.`, // Minions/liches share this path; their own name, not the base 'Bandit' def label.
@@ -1442,9 +2424,16 @@
   }
 
   window.BanditCamps = {
-    init,
-    _simpleHydra: { campInstances: _banditCampInstances, update: updateSimpleHydra, spawnBandit: spawnSimpleHydraBandit, rankFor: simpleHydraRank, flaskerCountForGrunts }, // Test seam: executes the camp reinforcement lifecycle without a full zone.
+    init, captureRetirements, memberSaveCommitted,
+    campMemberCapture: () => deps?.captureMemberWorldData || null, // Shared camp destruction/reward transaction serializer.
+    allowsTentExitStep, advanceTentExit, // Shared native creature movement, not a separate teleport or AI scheduler.
+    _simpleHydra: { campInstances: _banditCampInstances, update: updateSimpleHydra, spawnBandit: spawnSimpleHydraBandit, rankFor: simpleHydraRank, flaskerCountForGrunts, queueTentEscape, drainTentEscapes, finishBurnBanditTent, zoneViews: _banditZoneViews, tentExitPlan, simpleHydraPoint, updatePreparedCamp, clearPreparedCamp },
+    tothalShelterSnapshot: () => ({ storm: window.TothalBlizzard?.currentState?.()?.storm || 0,
+      shelteredZones: [...tothalShelteredCampZones],
+      residentCount: [...deps.hostileObjects].filter(c => !!c._tothalTentShelter).length }), // Mobile-copyable garrison audit. // Test seam: executes the camp reinforcement lifecycle without a full zone.
     isCampCleared: isBanditCampCleared,
+    recordDeath: recordBanditDeath,
+    registerHideout, forgetHideout, invalidateHideoutRegistrations, spawnHideoutMember, canSeedBounty,
     updateCampBanners: updateBanditCampBanners,
     senseTargets, // Active bandit-camp tents/fires for the Perception landmark glow.
     companionPerceptionRangePx: _companionPerceptionRangePx,
@@ -1452,34 +2441,23 @@
     forgetDenPerception,
     updateRandomEncounters,
     forgetZoneState: forgetZoneBanditState,
+    hasPendingCampCollapse, // Cache-release guard; do not re-seed a defeated captain before midnight.
+    campCollapseDebug: () => [..._pendingCampCollapseZones].flatMap(zoneId => (_banditCampInstances.get(zoneId) || []).filter(r => Number.isFinite(r.collapseCivilDay)).map(r => ({ zoneId, captain: r.captainName, due: r.collapseCivilDay, occupied: campZoneOccupied(zoneId) }))).concat([...retirementLedger.values()].filter(entry => !(_banditCampInstances.get(entry.zoneId) || []).some(rec => rec.instance.id === entry.id)).map(entry => ({ zoneId: entry.zoneId, captain: entry.captainName, due: entry.due, occupied: campZoneOccupied(entry.zoneId), unloaded: true }))),
     ensureCurrentZoneCamps: ensureCurrentZoneBanditCamps,
     updateTentInteraction: updateBanditTentInteraction,
-    hasNearbyTent,
-    getNearbyTentAction,
+    igniteAimedTentWithTorch, igniteTorchMelee, igniteTorchSegment, // Shared instant ignition for held and thrown lit torches.
+    chestObjectAt,
     makeCorpseWorldObject: makeBanditCorpseWorldObject,
     markZoneEntered: (zoneId) => _banditZoneEntryPending.add(zoneId),
-    interruptTentHold: () => {
-      const wasHolding = _banditTentHoldId !== null
-        || (deps?.getActiveAction?.() === 'bandit_tent_interact' && deps?.getActionHeldDown?.());
-      _banditTentHoldT = 0;
-      _banditTentHoldId = null;
-      _banditTentHoldInterrupted = !!wasHolding;
-      hideTentActionHud();
-    },
-    get tentInteractionDebug() {
-      ensureTentActionHud();
-      return {
-        holdSeconds: _banditTentHoldT,
-        tentId: _banditTentHoldId,
-        interrupted: _banditTentHoldInterrupted,
-        hudReady: !!(_tentActionHudEl && _tentActionLabelEl && _tentActionFillEl),
-        hudVisible: !!_tentActionHudEl?.classList.contains('visible'),
-        focus: { ..._lastTentFocus },
-      };
-    },
+    prepareArrivalGuards,
+    isZonePreparing: zoneId => _banditZoneWorkInFlight.has(zoneId)||arrivalGuardPending(zoneId), // Includes awaited initial guard portrait work.
+    get tentInteractionDebug() { return { focus: { ..._lastTentFocus } }; },
+    get lastEnemyLootMs() { return lastEnemyLootMs; }, // Exposed for mobile performance reports.
     get campInstances() { return _banditCampInstances; },
     get perceivedThreats() { return _perceivedThreats; },
     get campsEnabled() { return campsEnabled; },
-    set campsEnabled(v) { campsEnabled = !!v; },
+    set campsEnabled(v) { campsEnabled = !!v; if (!campsEnabled) clearPreparedCamp(); },
+    preparedReserveSnapshot, // Available to the existing mobile state/debug tooling.
   };
+  window.DevCompanion?.registerStateProvider?.('banditReserves', preparedReserveSnapshot);
 })();

@@ -18,7 +18,7 @@
     runtimeWaitMs: 0,
     setupAttempts: 0,
     startupRetries: 0,
-    latestChange: 'New-world startup now tolerates slow mobile runtime initialization, retries transient rescue setup failures before reveal, and blocks the normal town fallback with an on-screen Retry if the required opening still cannot load. Rescue locale remains the isolated generated Cloud Forest mini-wilderness; all prior cinematic, farm-tour, camera, seating, equipment and dialogue behavior is preserved.',
+    latestChange: 'Farm tour exterior shots now cut to a surveyed far-edge position and frame the whole farmhouse. Spearhead waits by the farm gate, offers an hourly sight-triggered reminder and releases his schedule on tour completion. New-world startup now tolerates slow mobile runtime initialization, retries transient rescue setup failures before reveal, and blocks the normal town fallback with an on-screen Retry if the required opening still cannot load. Rescue locale remains the isolated generated Cloud Forest mini-wilderness; all prior cinematic, farm-tour, camera, seating, equipment and dialogue behavior is preserved.',
   };
 
   function stateKey(profile) {
@@ -101,6 +101,7 @@
       if (fields.farmTourComplete === true) localStorage.setItem(stateKey(profile) + ':farm-tour', 'complete');
       if (Number.isFinite(fields.farmTourCompletedAtHours)) localStorage.setItem(stateKey(profile) + ':farm-tour:completed-hours', String(fields.farmTourCompletedAtHours));
       if (fields.jubmirFeyComplete === true) localStorage.setItem(stateKey(profile) + ':jubmir-fey', 'complete');
+      if (Number.isFinite(fields.farmGuideNextHour)) localStorage.setItem(stateKey(profile) + ':farm-guide-next-hour', String(fields.farmGuideNextHour));
     } catch (_) { /* The portable world save remains the authority. */ }
     return false;
   }
@@ -320,10 +321,12 @@
       { id: 'meeting_hunundi_rise', type: 'animation', actorId: 'hunundi', animKind: 'none', resultPose: 'standing', duration: 0.35, next: '__next__' },
       { id: 'meeting_hunundi_face_door', type: 'turn', actorId: 'hunundi', mode: 'actor', targetActorId: 'harkharash', duration: 0.4, next: '__next__' },
       { id: 'meeting_hunundi_door', type: 'talk', speakerId: 'hunundi', text: 'Hm? Come in.', next: '__next__' },
+      { id: 'meeting_office_door_open', type: 'furniture', doorId: 'door_11_5', doorState: 'open', duration: 0.55, next: '__next__' },
       { id: 'meeting_hark_enter', type: 'animation', animKind: 'none', resultPose: 'standing', duration: 0.35, visible: true, cameraMode: 'npcRelative', actorId: 'harkharash', next: '__next__' },
       { id: 'meeting_hark_intro', type: 'talk', speakerId: 'harkharash', text: "Surveyor Harkhanash, the Imperial Khannibarri Mining Company. I'm looking for Father Hunundi — the nearest thing to a leader here, I'm told.", next: '__next__' },
       { id: 'meeting_hunundi_no_leader', type: 'talk', speakerId: 'hunundi', text: "I'm Father Hunundi. I help settle disputes; the Hollow isn't mine. Have a seat.", next: '__next__' },
       { id: 'meeting_hark_to_seat', type: 'move', actorId: 'harkharash', targetWorld: { c: 9, r: 6 }, speed: 'normal', next: '__next__' },
+      { id: 'meeting_office_door_close', type: 'furniture', doorId: 'door_11_5', doorState: 'closed', duration: 0.55, next: '__next__' },
       { id: 'meeting_hark_sit', type: 'animation', cameraMode: 'wall', actorId: 'harkharash', animKind: 'none', resultPose: 'sit', duration: 0.35, next: '__next__' },
       { id: 'meeting_hunundi_reseat', type: 'animation', actorId: 'hunundi', animKind: 'none', resultPose: 'sit', duration: 0.4, next: '__next__' },
       { id: 'meeting_hark_offer', type: 'talk', speakerId: 'harkharash', text: 'Our surveys found substantial ore beneath this valley. The Company would like to buy the settlement and the surrounding claims to extract it.', next: '__next__' },
@@ -340,8 +343,10 @@
       { id: 'meeting_hunundi_invite', type: 'talk', speakerId: 'hunundi', text: "Surveyor, if you truly think you can convince everyone, you're welcome to stay in town and try. You can make your offer to the people whose homes you mean to buy.", next: '__next__' },
       { id: 'meeting_hark_agrees', type: 'talk', speakerId: 'harkharash', text: "Very well. That's all I wanted — a fair hearing. I'll make my arrangements in town.", next: '__next__' },
       { id: 'meeting_hark_stand', type: 'animation', actorId: 'harkharash', animKind: 'none', resultPose: 'standing', duration: 0.25, next: '__next__' },
+      { id: 'meeting_office_door_reopen', type: 'furniture', doorId: 'door_11_5', doorState: 'open', duration: 0.55, next: '__next__' },
       { id: 'meeting_hark_leave', type: 'move', actorId: 'harkharash', targetWorld: { c: 11, r: 5 }, speed: 'normal', next: '__next__' },
       { id: 'meeting_hark_hide', type: 'animation', actorId: 'harkharash', visible: false, animKind: 'none', resultPose: 'unchanged', duration: 0, next: '__next__' },
+      { id: 'meeting_office_door_final_close', type: 'furniture', doorId: 'door_11_5', doorState: 'closed', duration: 0.55, next: '__next__' },
       { id: 'meeting_spearhead_home', type: 'talk', speakerId: 'spearhead', text: "I lost my first home to a dragon. I'm sure as stone not losing this one to those bronze-hungry monsters.", next: '__next__' },
       { id: 'meeting_hunundi_resume', type: 'talk', speakerId: 'hunundi', text: 'Well. As I was saying.', next: '__next__' },
       { id: 'meeting_hunundi_final', type: 'talk', speakerId: 'hunundi', text: "The Nanjiri Farmstead is yours to use. Rest first. Tomorrow, we'll see what sort of life you want to make of it.", next: '__next__' },
@@ -353,7 +358,7 @@
       version: 6,
       title: "Father Hunundi's Room",
       mapId: 'map_i_temple_basement_hunundi',
-      furnitureTransforms: [{ furnitureId: 'f_tbhunundi_chair', transform: { rotationDeg: { y: -90 } } }],
+      furnitureTransforms: [{ furnitureId: 'f_tbhunundi_chair', transform: { rotationDeg: { y: -90 } } }, { doorId: 'door_11_5', doorState: 'closed' }],
       cinematicCameraId: 'hunundi_office_wall',
       actors,
       stages,
@@ -556,13 +561,174 @@
     return profile?.isWorldOwner !== true || tourComplete(profile);
   }
 
+  const FARM_GUIDE_ID = 'spearhead_unumanuk'; // The real scheduled guard, not a duplicate cutscene actor.
+  const FARM_GUIDE_EXIT_MESSAGE = 'Turn back and meet Spearhead on the south side of town first.';
+  let guideWorld = null, guideNextHour = null, guideScanAt = -Infinity, guideOpening = null; // World-scoped cooldown, throttled scan and pending dialogue token.
+  let guideStatus = 'waiting for opening'; // Mobile debug explanation of the most recent decision.
+
+  function farmGuideNeeded(profile = window.__hobunjiPlayerProfile) {
+    return profile?.isWorldOwner === true && readProgress(profile) === 'complete' && !tourComplete(profile);
+  }
+
+  function guideHour() {
+    const hours = window.CalendarSystem?.getAbsoluteGameHour?.(); // Actual monotonic game clock, including the overnight hours.
+    return Number.isFinite(hours) ? hours : null;
+  }
+
+  function syncGuideWorld(profile) {
+    const key = profile?.worldId || null;
+    if (guideWorld === key) return;
+    guideWorld = key;
+    const stored = storedStory(profile)?.farmGuideNextHour ?? legacyValue(stateKey(profile) + ':farm-guide-next-hour');
+    guideNextHour = stored != null && stored !== '' && Number.isFinite(Number(stored)) ? Number(stored) : null;
+    guideScanAt = -Infinity;
+    guideOpening = null;
+    guideStatus = 'waiting for opening';
+  }
+
+  function guideWalking(hour = guideHour()) {
+    return hour !== null && guideNextHour !== null && hour < guideNextHour;
+  }
+
+  window.NpcScheduling?.registerTargetOverride('opening-farm-guide', rec => {
+    const profile = window.__hobunjiPlayerProfile; // Stage him during initial world setup, before the opening cinematics end.
+    if (rec?.id !== FARM_GUIDE_ID || profile?.isWorldOwner !== true || tourComplete(profile)) return null;
+    syncGuideWorld(profile);
+    return window.AuthoredCutsceneRuntime?.farmGuideTarget?.(guideWalking()) || null;
+  }, 110); // The opening appointment takes precedence over ordinary schedules and festivals.
+
+  async function inviteFarmGuide(profile, runtime, walker, hour) {
+    const token = {}; // Only this invocation may release its pending-dialogue guard.
+    guideOpening = token;
+    try {
+      const result = await runtime.openFarmGuideDialogue(walker);
+      if (result === false || guideOpening !== token || guideWorld !== window.__hobunjiPlayerProfile?.worldId || profile.characterId !== window.__hobunjiPlayerProfile?.characterId || !farmGuideNeeded(window.__hobunjiPlayerProfile)) return;
+      guideNextHour = (guideHour() ?? hour) + 1;
+      changeStory(profile, { opening: 'complete', farmGuideNextHour: guideNextHour }); // Portable save also retains the reminder's deadline.
+      guideStatus = 'invited; awaiting farm entry';
+      window.NpcScheduling?.invalidateTargetDecisions?.();
+    } catch (error) {
+      if (guideOpening !== token) return; // An old world's failed asynchronous portrait load must not overwrite the new world's status.
+      guideStatus = 'invitation failed: ' + (error?.message || String(error));
+      log(guideStatus, 'warn');
+    } finally { if (guideOpening === token) guideOpening = null; }
+  }
+
+  function updateFarmGuide(now) {
+    if (now >= guideScanAt && now - guideScanAt < 250) return; // No promise allocation or geometry work on ordinary frames.
+    const profile = window.__hobunjiPlayerProfile;
+    syncGuideWorld(profile);
+    guideScanAt = now;
+    if (!farmGuideNeeded(profile)) { guideStatus = profile?.isWorldOwner && tourComplete(profile) ? 'tour complete' : 'waiting for opening'; return; }
+    if (status.running || guideOpening) return;
+    const hour = guideHour();
+    if (hour === null) return;
+    if (guideWalking(hour)) { guideStatus = 'cooldown'; return; }
+    const runtime = window.AuthoredCutsceneRuntime;
+    const walker = runtime?.visibleFarmGuide?.(); // Live town walker, range and real terrain line of sight.
+    if (!walker) { guideStatus = 'armed; awaiting line of sight'; return; }
+    return inviteFarmGuide(profile, runtime, walker, hour);
+  }
+
+  // Fixed exterior shots use the actual combined farmhouse footprint, not the door tile.
+  // Build them once per tour (also used by the Director), never in the render loop.
+  function farmTourCameras(points) {
+    const frame = points.cameraFrame; // Live farm dimensions, aspect and house-piece rectangles, or a Director fixture.
+    if (!frame) return { camera: points.camera, houseCamera: points.houseCamera }; // Older callers/test payloads retain their authored shots.
+    const cols = Math.max(1, Number(frame.cols) || 36), rows = Math.max(1, Number(frame.rows) || 26);
+    const minCol = Number.isFinite(frame.minCol) ? frame.minCol : 0;
+    const aspect = Math.max(.3, Number.isFinite(frame.aspect) && frame.aspect > 0 ? frame.aspect : 1); // Avoid transient zero-size/infinite viewports.
+    const validRect = r => r && [r.col, r.row, r.w, r.h].every(Number.isFinite) && r.w > 0 && r.h > 0;
+    const rects = (frame.rects || []).filter(validRect);
+    if (!rects.length) rects.push({ col: points.porch.c - 3, row: points.porch.r - 3, w: 7, h: 3 }); // Conservative starter-house fallback if the piece registry is unavailable.
+    const minX = Math.min(...rects.map(r => r.col)), maxX = Math.max(...rects.map(r => r.col + r.w));
+    const minZ = Math.min(...rects.map(r => r.row)), maxZ = Math.max(...rects.map(r => r.row + r.h));
+    const centerX = (minX + maxX) / 2, centerZ = (minZ + maxZ) / 2; // Centers the entire house, including the annex.
+    const sections = (frame.sections || []).filter(validRect); // Purchased sections only; an expanded bounding rectangle may contain unowned holes.
+    if (!sections.length) sections.push({ col: minCol, row: 0, w: cols - minCol, h: rows });
+    function yardEdge(axis, sign, face, lateral) {
+      const intervals = sections.filter(r => axis === 'z' ? lateral >= r.col && lateral < r.col + r.w : lateral >= r.row && lateral < r.row + r.h)
+        .map(r => axis === 'z' ? [r.row, r.row + r.h] : [r.col, r.col + r.w]).sort((a,b) => a[0]-b[0]);
+      const merged = []; // Merge touching owned sections along the sightline; never jump an unowned gap.
+      for (const interval of intervals) {
+        const last = merged[merged.length - 1];
+        if (last && interval[0] <= last[1]) last[1] = Math.max(last[1], interval[1]);
+        else merged.push(interval.slice());
+      }
+      const run = merged.find(([lo,hi]) => face >= lo - 1e-6 && face <= hi + 1e-6);
+      return run ? (sign > 0 ? run[1] - .5 : run[0] + .5) : face;
+    }
+    const sides = [ // Candidate yard edges; south wins ties if the actual facade cannot be used.
+      { axis: 'z', sign: 1, face: maxZ },
+      { axis: 'x', sign: -1, face: minX },
+      { axis: 'x', sign: 1, face: maxX },
+      { axis: 'z', sign: -1, face: minZ },
+    ].map(side => ({ ...side, edge: yardEdge(side.axis, side.sign, side.face, side.axis === 'z' ? centerX : centerZ) }));
+    const yardDistance = side => (side.edge - side.face) * side.sign; // Available yard depth for each candidate facade.
+    const front = frame.front; // Real door orientation; the Director supplies the same shape of input.
+    const doorDx = front?.approach?.c - front?.door?.c, doorDz = front?.approach?.r - front?.door?.r;
+    const preferred = sides.find(side => side.axis === 'x' ? Math.sign(doorDx) === side.sign : Math.sign(doorDz) === side.sign);
+    const side = preferred && yardDistance(preferred) >= 8 ? preferred : sides.reduce((best, candidate) => yardDistance(candidate) > yardDistance(best) ? candidate : best); // Prefer the actual front facade; if it is cramped, use the deepest yard.
+    const alongZ = side.axis === 'z', centerAxis = alongZ ? centerZ : centerX; // Axis normal to the selected house facade.
+    const lateral = alongZ ? centerX : centerZ; // Camera stays centered across the full house width.
+    const cameraAxis = side.face + side.sign * Math.max(8, yardDistance(side));
+    const centerDistance = (cameraAxis - centerAxis) * side.sign; // Positive camera-to-house-center distance in tiles.
+    const targetAxis = side.face + side.sign * 1.25; // Outside the wall and roof overhang: the collision boom must not start inside the house.
+    const pivotDistance = (targetAxis - centerAxis) * side.sign;
+    const aimY = 1.7; // Starter roof/chimney framing midpoint above the house's fixed ground plane.
+    let cameraY = aimY + Math.max(4, Math.min(9, centerDistance * .24));
+    function clearAbove(distance, top) {
+      if (Number.isFinite(top) && distance > 0) cameraY = Math.max(cameraY, aimY + (top + .5 - aimY) * centerDistance / distance);
+    }
+    for (const box of frame.obstacles || []) { // Raise the entire optical ray over any real building/furniture bounds between the exterior pivot and far camera.
+      const acrossMin = alongZ ? box.min.x : box.min.z, acrossMax = alongZ ? box.max.x : box.max.z;
+      if (lateral < acrossMin - .1 || lateral > acrossMax + .1) continue;
+      const a = ((alongZ ? box.min.z : box.min.x) - centerAxis) * side.sign;
+      const b = ((alongZ ? box.max.z : box.max.x) - centerAxis) * side.sign;
+      const near = Math.max(pivotDistance, Math.min(a,b));
+      if (near <= Math.min(centerDistance, Math.max(a,b))) clearAbove(near, box.max.y);
+    }
+    if (typeof frame.surfaceYAt === 'function') {
+      const steps = Math.max(1, Math.ceil((centerDistance - pivotDistance) / .5)); // Sample the exact terrain/snow/support clearance once, never during playback.
+      for (let i = 0; i <= steps; i++) {
+        const distance = pivotDistance + (centerDistance - pivotDistance) * i / steps;
+        const axis = centerAxis + side.sign * distance;
+        clearAbove(distance, frame.surfaceYAt(alongZ ? lateral : axis, alongZ ? axis : lateral));
+      }
+    }
+    const aimDistance = (cameraAxis - targetAxis) * side.sign;
+    const targetY = cameraY + (aimY - cameraY) * aimDistance / centerDistance; // Same optical axis as aiming at the house center, with an exterior collision pivot.
+    const position = alongZ ? { x: lateral, y: cameraY, z: cameraAxis } : { x: cameraAxis, y: cameraY, z: lateral };
+    const target = alongZ ? { x: lateral, y: targetY, z: targetAxis } : { x: targetAxis, y: targetY, z: lateral };
+
+    // Fit the padded footprint/roof/chimney box in perspective, accounting for pitch.
+    const pitchLength = Math.hypot(centerDistance, 1.7 - cameraY);
+    const cosPitch = centerDistance / pitchLength, sinPitch = (1.7 - cameraY) / pitchLength;
+    let requiredTan = 0; // Maximum projected half-angle of any padded corner.
+    for (const x of [minX - .65, maxX + .65]) for (const z of [minZ - .65, maxZ + .65]) for (const y of [-.1, 3.8]) {
+      const forward = (cameraAxis - (alongZ ? z : x)) * side.sign;
+      const dy = y - cameraY;
+      const depth = forward * cosPitch + dy * sinPitch;
+      const up = dy * cosPitch - forward * sinPitch;
+      const across = (alongZ ? x : z) - lateral;
+      requiredTan = Math.max(requiredTan, Math.abs(up) / depth, Math.abs(across) / (depth * aspect));
+    }
+    const houseFov = Math.max(10, Math.min(110, 2 * Math.atan(requiredTan * 1.12) * 180 / Math.PI));
+    const shared = { position, target, blendSeconds: 0, trackSpeaker: false, stagePlayer: false }; // Cut to a surveyed exterior pose; interpolating across the farm can fly through the house. The walking shot still blends.
+    return {
+      camera: { ...shared, id: 'farm_introduction_south', label: 'Farm introduction far-edge overview', fovDeg: Math.max(60, houseFov) },
+      houseCamera: { ...shared, id: 'farm_introduction_house', label: 'Whole farmhouse from far edge', fovDeg: houseFov },
+    };
+  }
+
   function buildFarmTourScene(records, profile, points) {
     const entry = points.entry; // Current farm arrival tile; the real player remains parked here during the authored tour.
     const porch = points.porch; // Shared farmhouse door resolver supplies the final stop instead of a hardcoded house coordinate.
+    const { camera, houseCamera } = farmTourCameras(points); // The two exterior shots share a distant position and differ only in lens framing.
     return {
       version: 6, title: 'Nanjiri Farmstead', mapId: 'farm',
-      cinematicCameraFromStageId: 'farm_choice', // Continuing Spearhead's opening line begins the south-side camera lerp.
-      cinematicCamera: points.camera, // Keeps the shared south-to-north wide shot through choices and the walk to the farmhouse.
+      cinematicCameraFromStageId: 'farm_choice', // Continuing Spearhead's opening line cuts to the far-edge view.
+      cinematicCamera: camera, // Wide view from the far edge before the existing walking follow shot.
       actors: [
         { id: 'player', name: profile?.nickname || 'Farmer', isPlayer: true, worldC: entry.c, worldR: entry.r, pose: 'standing' },
         npcActor(records, { id: 'spearhead', name: 'Spearhead', npcId: 'spearhead_unumanuk', worldC: points.guide.c, worldR: points.guide.r, pose: 'standing' }),
@@ -572,7 +738,7 @@
         { id: 'farm_choice', type: 'choice', speakerId: 'player', text: 'What do you make of it?', options: [{ text: 'Where should I start?', next: '__next__' }, { text: 'It has possibilities.', next: '__next__' }] },
         { id: 'farm_walk_guide', type: 'move', cameraMode: 'follow', followActorIds: ['player', 'spearhead'], cameraOffset: { x: 0, y: 5, z: 8 }, fovDeg: 55, blendSeconds: 1.25, actorId: 'spearhead', targetWorld: { c: porch.c, r: porch.r }, speed: 'normal', navigate: true, waitForArrival: false, next: '__next__' },
         { id: 'farm_walk_player', type: 'move', actorId: 'player', targetWorld: { c: points.playerPorch.c, r: points.playerPorch.r }, speed: 'normal', navigate: true, next: '__next__' },
-        { id: 'farm_house', type: 'talk', cameraMode: 'authored', camera: points.houseCamera, waitForActors: ['player', 'spearhead'], speakerId: 'spearhead', text: "The house is a mess inside. Last time I checked, though, the bed was still intact. Get some rest before you try clearing everything out.", next: '__next__' },
+        { id: 'farm_house', type: 'talk', cameraMode: 'authored', camera: houseCamera, waitForActors: ['player', 'spearhead'], speakerId: 'spearhead', text: "The house is a mess inside. Last time I checked, though, the bed was still intact. Get some rest before you try clearing everything out.", next: '__next__' },
         { id: 'farm_reply', type: 'choice', speakerId: 'player', text: 'How do you answer?', options: [{ text: 'A bed sounds good.', next: '__next__' }, { text: 'Thank you for showing me.', next: '__next__' }] },
         { id: 'farm_tour_final', type: 'talk', speakerId: 'spearhead', text: "You've got a roof and room to start again. Take your time. I'll see you around the Hollow.", next: '__end__' },
       ],
@@ -602,7 +768,10 @@
       status.phase = 'error';
       log('farm introduction failed: ' + status.lastError, 'error');
       return false;
-    } finally { status.running = false; }
+    } finally {
+      status.running = false;
+      window.NpcScheduling?.invalidateTargetDecisions?.(); // Release the guard even if cleanup failed after the final Continue.
+    }
   }
 
   // Dev/test URL flags: ?skipRescue=1 skips the Gar-wolf rescue, ?skipMeeting=1
@@ -721,7 +890,7 @@
   }
 
   function handlePlayerReady(event) {
-    if (window.__hobunjiCutscenePreview) return;
+    if (window.__hobunjiCutscenePreview || window.__hobunjiPrecreatorArena) return;
     const profile = event?.detail || window.__hobunjiPlayerProfile; // Uses onboarding's authoritative owner role for the selected world.
     if (!profile?.characterId || !profile?.worldId || profile.isWorldOwner !== true) return;
     const progress = readProgress(profile); // Completion belongs to this world, including openings finished by the earlier version.
@@ -740,11 +909,12 @@
     buildHunundiMeetingScene,
     buildJubmirFeyScene, nextFeyVisit, playJubmirFeyVisit,
     play: (profile = window.__hobunjiPlayerProfile) => play(profile, { replay: true }),
-    debugSnapshot: () => ({ ...status, farmTourComplete: tourComplete(window.__hobunjiPlayerProfile), wildernessUnlocked: canEnterWilderness(), jubmirFey: feyVisitState() }),
+    debugSnapshot: () => ({ ...status, farmTourComplete: tourComplete(window.__hobunjiPlayerProfile), wildernessUnlocked: canEnterWilderness(), jubmirFey: feyVisitState(), farmGuide: { status: tourComplete(window.__hobunjiPlayerProfile) ? 'tour complete' : guideStatus, nextHour: guideNextHour, walking: farmGuideNeeded() && guideWalking() } }),
     stateKey, readProgress,
     getStory: (profile = window.__hobunjiPlayerProfile) => storedStory(profile) || {}, // The Guild reads the same portable story record as Jubmir.
     updateStory: changeStory, // Reuses the single world-meta writer for additional story phases.
-    tourKey, needsTempleArrival, canEnterWilderness, onFarmEntered, buildFarmTourScene,
+    tourKey, needsTempleArrival, canEnterWilderness, onFarmEntered, buildFarmTourScene, farmTourCameras,
+    farmGuideNeeded, updateFarmGuide, farmGuideExitMessage: FARM_GUIDE_EXIT_MESSAGE,
   });
   function storyVisitPanel() {
     const profile = window.__hobunjiPlayerProfile; // Supplies owner eligibility for the companion's read-only story panel.
@@ -777,6 +947,9 @@
       rows: [
         ['World owner', profile?.isWorldOwner === true ? 'Yes' : 'No'],
         ['farmTourComplete', story.farmTourComplete ? 'Yes' : 'No'],
+        ['Spearhead invitation', story.farmGuide.status],
+        ['Spearhead next reminder (absolute hours)', story.farmGuide.nextHour ?? 'Armed / not yet invited'],
+        ['Spearhead heading to gate', story.farmGuide.walking ? 'Yes' : 'No'],
         ['Jubmir conversation complete', fey.completed ? 'Yes' : 'No'],
         ['Hours until visit', fey.hoursUntilVisit === null ? 'Unavailable' : Math.ceil(fey.hoursUntilVisit * 100) / 100],
         ['Farm tour completed at (world hours)', fey.farmTourCompletedAtHours ?? 'Unavailable'],

@@ -30,8 +30,16 @@
       "file": "config/furniture-authored/bedroll.json"
     },
     {
+      "key": "beastTrap",
+      "file": "config/furniture-authored/beastTrap.json"
+    },
+    {
       "key": "bench",
       "file": "config/furniture-authored/bench.json"
+    },
+    {
+      "key": "benchLong",
+      "file": "config/furniture-authored/benchLong.json"
     },
     {
       "key": "benchlog",
@@ -126,6 +134,10 @@
       "file": "config/furniture-authored/dresser.json"
     },
     {
+      "key": "duelScheduleBoard",
+      "file": "config/furniture-authored/duelScheduleBoard.json"
+    },
+    {
       "key": "dryingRack",
       "file": "config/furniture-authored/dryingRack.json"
     },
@@ -154,6 +166,10 @@
       "file": "config/furniture-authored/festivalDanceFloor.json"
     },
     {
+      "key": "festivalDuelArena",
+      "file": "config/furniture-authored/festivalDuelArena.json"
+    },
+    {
       "key": "festivalFeast",
       "file": "config/furniture-authored/festivalFeast.json"
     },
@@ -174,8 +190,16 @@
       "file": "config/furniture-authored/festivalSweets.json"
     },
     {
+      "key": "flamingLichHeart",
+      "file": "config/furniture-authored/flamingLichHeart.json"
+    },
+    {
       "key": "generalStoreSign",
       "file": "config/furniture-authored/generalStoreSign.json"
+    },
+    {
+      "key": "glowGlyphOrb",
+      "file": "config/furniture-authored/glowGlyphOrb.json"
     },
     {
       "key": "handMill",
@@ -232,6 +256,18 @@
     {
       "key": "looseCrate",
       "file": "config/furniture-authored/looseCrate.json"
+    },
+    {
+      "key": "mineCipherPillar",
+      "file": "config/furniture-authored/mineCipherPillar.json"
+    },
+    {
+      "key": "mineGreatDoor",
+      "file": "config/furniture-authored/mineGreatDoor.json"
+    },
+    {
+      "key": "mineKeystoneTerminal",
+      "file": "config/furniture-authored/mineKeystoneTerminal.json"
     },
     {
       "key": "mineLadder",
@@ -306,6 +342,10 @@
       "file": "config/furniture-authored/ruinRopeMount.json"
     },
     {
+      "key": "ruinStoneBench",
+      "file": "config/furniture-authored/ruinStoneBench.json"
+    },
+    {
       "key": "servingPot",
       "file": "config/furniture-authored/servingPot.json"
     },
@@ -316,6 +356,10 @@
     {
       "key": "shippingBox",
       "file": "config/furniture-authored/shippingBox.json"
+    },
+    {
+      "key": "sightlessLichHeart",
+      "file": "config/furniture-authored/sightlessLichHeart.json"
     },
     {
       "key": "smoker",
@@ -358,8 +402,20 @@
       "file": "config/furniture-authored/tothalWitchBomb.json"
     },
     {
+      "key": "townStairBridge",
+      "file": "config/furniture-authored/townStairBridge.json"
+    },
+    {
+      "key": "traderSack",
+      "file": "config/furniture-authored/traderSack.json"
+    },
+    {
       "key": "trough",
       "file": "config/furniture-authored/trough.json"
+    },
+    {
+      "key": "unsleepingLichHeart",
+      "file": "config/furniture-authored/unsleepingLichHeart.json"
     },
     {
       "key": "wardrobe",
@@ -376,6 +432,14 @@
     {
       "key": "woodenDoor",
       "file": "config/furniture-authored/woodenDoor.json"
+    },
+    {
+      "key": "jailBars",
+      "file": "config/furniture-authored/jailBars.json"
+    },
+    {
+      "key": "jailDoor",
+      "file": "config/furniture-authored/jailDoor.json"
     }
   ]
 }

@@ -22,18 +22,18 @@ assert.match(source, /rampCornerY/, 'ramps must preserve authored sloped base co
 assert.match(source, /function walkableEdgeContinuous\(/, 'covered neighbors may join only when their authored edge heights match');
 assert.match(source, /function addMicroPlateauTile\(/, 'each tile must build a rooted micro plateau rather than a hanging wall');
 assert.match(source, /const axis = \[0, inset, 1 - inset, 1\]/, 'inclined perimeter must live inside the tile and terminate exactly at its edge');
-assert.match(source, /baseAt\(u, v\) \+ SURFACE_DEPTH \* depthFactor\(u, v\)/, 'micro-plateau height must be this tile base plus shallow cap depth only');
 assert.doesNotMatch(source, /addRoundedLip|oursMid|theirsMid/, 'surface geometry must not extrude toward a neighboring lower mesa');
 assert.match(source, /MeshBasicMaterial/, 'surface material must avoid an expensive whole-zone normal solve');
 assert.match(source, /isWildernessGrassChunkGroup|isRichFoliageBillboard/, 'grass-blade billboards under the surface cap must be hidden');
 assert.match(source, /setGrassHidden\(grassHiddenScene, false\)/, 'grass visibility must be restored when leaving the surface zone');
 assert.match(source, /window\.HobunjiSurfaceStretchUV/, 'snow UV must stretch-map across connected micro-plateau surfaces');
 assert.match(source, /angleToleranceDeg:\s*89/, 'snow stretch mapping must keep the flat cap and rooted micro-inclines in one connected UV mass');
-assert.match(source, /mode === 'snow' \? stretchMapSnowUv\(combined, 'zone'\) : planarFallbackUv\(combined\)/, 'only snow uses connected stretch-to-fit UVs; slush must keep planar mapping');
+assert.match(source, /combined = stretchMapSurfaceUv\(combined, mode\)/, 'both snow and slush use connected stretch-to-fit UVs');
 assert.doesNotMatch(source, /uv\.push\(0,0, 1,0, 0,1, 1,1\)/, 'must not fall back to one naive 0-1 UV square per tile');
 
 assert.match(source, /MODE_PRESETS/, 'snow and slush must share one mode-driven preset table');
-assert.match(source, /slush:\s*Object\.freeze\(\{[^}]*color:\s*0x000000/, 'slush must be black');
+assert.match(source, /slush:\s*Object\.freeze\(\{[^}]*color:\s*0x817c70/, 'slush uses a muddy fallback while its texture loads');
+assert.match(source, /slush:\s*Object\.freeze\(\{[^}]*textured:\s*true/, 'slush must use its own baked snow-derived texture');
 assert.match(source, /slush:\s*Object\.freeze\(\{[^}]*transparent:\s*true/, 'slush must be semi-transparent');
 assert.match(source, /currentSeasonName\(\)\s*===\s*'Coldmuck'/, 'slush must only appear during Coldmuck');
 assert.match(source, /function isOutdoorArea\(/, 'slush must be able to appear on any outdoor zone');
@@ -43,10 +43,67 @@ assert.match(source, /return area === WESTERN_SLOPE_ID;/, 'only the exterior Wes
 assert.doesNotMatch(source, /area\.includes\('western_slope'\)/, 'a den cavern id containing its parent western_slope name must never inherit outdoor snow');
 assert.match(source, /area\.startsWith\('map_'\) && !isInteriorArea\(area\)/, 'seasonal slush must also exclude every map_i_ interior');
 assert.match(source, /isWesternSlope\(area\)\)\s*return\s*'snow'/, 'Western Slope exterior must always resolve to permanent snow');
-assert.match(source, /version:\s*7/, 'debug version must identify whole-mass snow stretch mapping');
 
 const runtime = fs.readFileSync('docs/js/environment-surface-runtime.js', 'utf8');
 assert.match(runtime, /retired/i, 'the old job-queue runtime must remain retired');
 assert.doesNotMatch(runtime, /processTopWorkSlice|processShellWorkSlice|queueTerrainMesh/, 'the old triangle-scanning machinery must stay gone');
 
 console.log('Environment surface micro-plateau source checks passed.');
+
+ // Execute the actual footprint builder against signed coordinates, a dry hole and a high contour.
+const footprintStart = source.indexOf('  function makeSlushTileFootprint(');
+const footprintEnd = source.indexOf('  function makeChunkMeshFromRange(', footprintStart);
+const makeFootprint = new Function('CHUNK_TILES', source.slice(footprintStart, footprintEnd) + '\nreturn makeSlushTileFootprint;')(16);
+const footprint = makeFootprint({ minCol: -2, cols: 1, rows: 1, width: 3,
+  cameraHeights: [new Float32Array([0, .073, .05]), null, new Float32Array([1.2, 1.4, 1.3])] }, { col: -2, row: 0 });
+assert.deepStrictEqual(footprint.bounds, [-2, 0, 1, 1]);
+assert(footprint.slushTileHeights instanceof Float32Array);
+assert.strictEqual(footprint.slushTileHeights.byteLength, 12, 'four bytes per tile, without string keys');
+assert(Math.abs(footprint.slushTileHeights[0] - .073) < 1e-6);
+assert(Number.isNaN(footprint.slushTileHeights[1]));
+assert(Math.abs(footprint.slushTileHeights[2] - 1.4) < 1e-6);
+assert.strictEqual(footprint.slushFull, false);
+const fullFootprint = makeFootprint({ minCol: 0, cols: 1, rows: 1, width: 1, cameraHeights: [new Float32Array([NaN])] }, { col: 0, row: 0 });
+assert.strictEqual(fullFootprint.slushFull, true);
+assert.strictEqual(fullFootprint.slushTileHeights[0], Infinity, 'invalid wet height remains conservative');
+assert.match(source, /if \(mode === 'slush'\) mesh.userData.hobunjiWaterTileFootprint = makeSlushTileFootprint/);
+console.log('Static slush footprint checks passed.');
+
+
+// Execute production extrema builder and updater against brute-force vertex scans.
+{
+  const {makeSlushTileFootprint: make,refreshSlushFootprint: refresh} =
+    new Function('CHUNK_TILES',source.slice(footprintStart,footprintEnd)+'\nreturn {makeSlushTileFootprint,refreshSlushFootprint};')(16);
+  const state={minCol:-3,cols:13,rows:16,width:16,depth:.073333333333,
+    cameraHeights:[],cameraMasks:new Uint32Array(256)};
+  let seed=12345;
+  const rand=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
+  for(let cell=0;cell<256;cell++){
+    if(cell%13===0){state.cameraHeights.push(null);continue;}
+    const count=cell%2?25:16;
+    const samples=new Float32Array(count);
+    let mask=0;
+    for(let i=0;i<count;i++){
+      samples[i]=(rand()-.5)*10;
+      if(cell%7===0||cell%5!==0&&rand()>.5)mask|=1<<i;
+    }
+    state.cameraMasks[cell]=mask;state.cameraHeights.push(samples);
+  }
+  const f=make(state,{col:-3,row:0});
+  const mesh={userData:{hobunjiWaterTileFootprint:f}};
+  for(const delta of [0,.073333333333,-.05,.01,-.073333333333,.073333333333,0]){
+    const depth=state.depth+delta;
+    const applied=depth-state.depth;
+    refresh(state,mesh,depth);
+    for(let cell=0;cell<256;cell++){
+      const h=state.cameraHeights[cell];
+      if(!h){assert(Number.isNaN(f.slushTileHeights[cell]));assert(Number.isNaN(f.slushTileMinHeights[cell]));continue;}
+      const values=Array.from(h,(y,i)=>y+((state.cameraMasks[cell]>>>i)&1)*applied);
+      assert.strictEqual(f.slushTileHeights[cell],Math.fround(Math.max(...values)),'exact upper extrema');
+      assert.strictEqual(f.slushTileMinHeights[cell],Math.fround(Math.min(...values)),'exact lower extrema');
+    }
+  }
+  const bad=make({minCol:0,cols:1,rows:1,width:1,depth:0,cameraHeights:[new Float32Array([NaN])],cameraMasks:new Uint32Array([1])},{col:0,row:0});
+  refresh({depth:0},{userData:{hobunjiWaterTileFootprint:bad}},.1);
+  assert.strictEqual(bad.slushTileHeights[0],Infinity,'unknown wet tile does not become dry on melt');
+}

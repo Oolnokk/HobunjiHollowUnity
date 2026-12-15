@@ -57,6 +57,17 @@ assert.equal(stacks.reduce((sum, stack) => sum + stack.count, 0), 3);
 assert.equal(stacks.length, 2, 'Pack shows one stack per exact coat identity');
 assert.equal(stacks.find(stack => stack.stars === 4).count, 2);
 assert.equal(H.quote(key, 2, 'pack', 26, 3).total, 143, 'mixed sales sum one common and one rare specimen without a second star multiplier');
+for (const available of [1, 2, 3, 4, 9999]) {
+  const before = H.serialize(); // The summary must not consume, clone into storage, or reorder any specimen.
+  const summary = H.packSaleSummary(key, 26, available);
+  assert.equal(summary.ok, true);
+  assert.equal(summary.count, available);
+  assert.equal(summary.total, H.quote(key, available, 'pack', 26, available).total);
+  assert.equal(summary.lowest, H.quote(key, 1, 'pack', 26, available).total);
+  assert.deepEqual(H.serialize(), before);
+}
+assert.equal(H.packSaleSummary(key, 26, 0).ok, false);
+assert.equal(H.packSaleSummary('garWolfMeat', 26, 3).ok, false);
 
 const copy = JSON.parse(JSON.stringify(H.serialize()));
 assert.equal(copy.pack[key].length, 3);

@@ -65,13 +65,16 @@ function burden(id, kind, extra = {}) {
   const group = new Node(); group.position.set(5.5, 1, 4.5);
   return Shattercasks.registerHangingBurden({ id, mapId: area, scene, group, kind, hanging: extra.hanging !== false, data: {} });
 }
+game.HronalWitchBombs={isWitchBombKind:kind=>kind==='hronalWitchBomb'}; // Production fuse-kind predicate used by the live lunge capability.
 const bomb = burden('bomb1', 'hronalWitchBomb'), cask = burden('cask1', 'shattercask', { hanging: false }), fruit = burden('fruit1', 'soursap', { hanging: false });
 const ids = cap => Array.from(Targetables.query(area, cap), e => e.id).sort(); // Array.from: results from the vm realm have a different Array prototype, which deepEqual would reject.
 
 assert.deepEqual(ids('burden'), ['bomb1', 'cask1', 'fruit1'], 'every live burden is a targetable');
 assert.deepEqual(ids('explosive'), ['bomb1', 'cask1'], 'explosive is derived from the burden kind; soursap bursts but is not explosive');
 assert.deepEqual(ids('hangable'), ['bomb1'], 'hangable follows the live hanging state');
-assert.deepEqual(ids('lungeStop'), [], 'nothing stops a lunge by default: existing gameplay is unchanged');
+assert.deepEqual(ids('lungeStop'), ['bomb1'], 'a hanging non-fruit burden stops the lunge so its melee strike can connect');
+fruit.hanging = true; assert.deepEqual(ids('lungeStop'), ['bomb1'], 'a hanging Soursap still requires its fall interaction rather than a lunge');
+fruit.hanging = false;
 assert.equal(Targetables.query('some_other_map', 'burden').length, 0, 'targetables are scoped to their map');
 
 const entry = Targetables.query(area, 'burden').find(e => e.id === 'bomb1');
@@ -80,6 +83,8 @@ assert.equal(entry.owner, bomb); assert.equal(entry.hitbox(), null, 'no authored
 assert.equal(entry.toActor().__targetable, entry);
 
 bomb.hanging = false; assert.deepEqual(ids('hangable'), [], 'a released burden stops being hangable');
+assert.deepEqual(ids('lungeStop'), ['bomb1'], 'a loose Witch-bomb halts the lunge so the committed strike cannot overshoot it');
+bomb.flying = true; assert.deepEqual(ids('lungeStop'), [], 'an airborne bomb does not stop another lunge'); bomb.flying = false;
 bomb.lungeStop = true; assert.deepEqual(ids('lungeStop'), ['bomb1'], 'a system opts a burden in by setting lungeStop');
 bomb.carried = true; assert.deepEqual(ids('lungeStop'), [], 'a carried burden is not a target');
 bomb.carried = false;

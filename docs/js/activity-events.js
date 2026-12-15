@@ -9,10 +9,10 @@
 //             (also re-dispatched as a window 'hobunji-activity' CustomEvent)
 //
 // Activity types currently emitted (detail fields in parentheses):
-//   fish_caught, tree_felled, rock_broken, ore_mined (oreKey), herb_picked,
+//   fish_caught, tree_felled, rock_broken, ore_mined (oreKey), herb_picked, wild_plant_picked (source),
 //   crop_harvested (label), livestock_harvested (kind), meal_cooked (recipe),
 //   potion_brewed, chest_opened (buried), creature_killed (creatureKey, label,
-//   isBandit, isBarbarian, selfDefense, isPredator) via emitCreatureKilled,
+//   isBandit, isBarbarian, isAnimal, selfDefense, isPredator) via emitCreatureKilled,
 //   animal_petted (farm, kind),
 //   nest_stolen (liveBirth), drink_accepted (npcId), dance (player started a
 //   dance), dance_together (npcId), kurraya_played
@@ -44,18 +44,20 @@
   }
 
   // game.js's transitionCreatureToDeath calls this for every non-companion
-  // death. Only the player's (or their companion's) own kills are announced:
-  // an NPC-vs-NPC fight nearby is not something the player did. Porakaneki /
+  // death. Only deaths the player or their companion contributed to are announced:
+  // an untouched NPC-vs-NPC fight nearby is not something the player did. Porakaneki /
   // Omgurku hunters are the setting's "barbarians"; killing one that was
   // already hostile and attacked first is flagged selfDefense.
   function emitCreatureKilled(c) {
     if (!c || c.isCompanion) return false;
+    window.BanditCamps?.recordDeath?.(c); // Actual death, independent of who landed the final blow.
     if (window.PlayerDowned?.isTeamKill && !window.PlayerDowned.isTeamKill(c)) return false;
     const isBarbarian = c.isTribeHunter === true || c.isPorakanekiHunter === true;
     return emit('creature_killed', {
-      creatureKey: c.def?.key || c.kind || null, label: c.def?.label || null,
+      creatureKey: c.creatureKey || c.def?.key || c.kind || null, label: c.def?.label || null, // Native wildlife actors store creatureKey; their shared definitions need not carry a key.
       isBandit: !!c.isBandit && !isBarbarian, // Tribe hunters reuse the bandit combat actor but are not bandits.
       isBarbarian,
+      isAnimal: !c.isBandit && !isBarbarian && !c.rootledoot && !c.isRootledoot, // Material rewards exclude humanoids and rootledoots.
       selfDefense: isBarbarian && window.PorakanekiFactionRules?.killedInSelfDefense?.(c) === true,
       isPredator: !c.isBandit && !isBarbarian && !!c.def?.hostile && c.def?.diet !== 'herbivore',
     });

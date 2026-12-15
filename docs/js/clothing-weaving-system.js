@@ -8,7 +8,54 @@
   const HEAVY_WOOL_KEY = 'puktukWool'; // Existing save-compatible Puktuk item key; presented in-game as Heavy Wool.
   const COMBAT_GRACE_MS = 6000; // Matches the game's quiet-period notion closely enough to limit movement burden to active combat.
   const STANDARD_WEIGHT_BY_SLOT = Object.freeze({ hat: 1, hood: 2, pants: 2, torso: 3, overwear: 4 }); // Baseline units for ordinary bought/looted cloth.
-  const WOOL_COST_BY_SLOT = Object.freeze({ hat: 1, hood: 2, pants: 2, torso: 3, overwear: 4 }); // Used to price loom copies by garment coverage.
+  const WOOL_COST_BY_SLOT = Object.freeze({ hat: 1, hood: 2, mask: 2, pants: 2, torso: 3, overwear: 4 }); // Used to price loom copies by garment coverage.
+  const FESTIVAL_MASK_MATERIALS = Object.freeze({
+    'festivalmask_gar-wolf': { key:'garWolfHide', label:'Gar-wolf Hide' },
+    'festivalmask_grehlr': { key:'grehlrHide', label:'Grehlr Hide' },
+    "festivalmask_uumkao'ii": { key:'uumkaoiiShell', label:"Uumkao’ii Shell" },
+    'festivalmask_voorg-ass': { key:'voorgAssHide', label:'Voorg-Ass Hide' },
+  }); // Canonical species material per festival mask; Uumkao’ii produce shells rather than hides.
+  function festivalMaskMaterial(item) { return FESTIVAL_MASK_MATERIALS[baseCosmeticId(item)] || null; }
+  function festivalMaskAccent(item) { return baseCosmeticId(item) === 'festivalmask_grehlr'; } // Only the Grehlr festival sprite has an authored C layer.
+  function festivalMaskRecipe(bp, material, weaving = null) {
+    const animal = festivalMaskMaterial(bp); // Both UI and craft transaction read exactly this recipe.
+    return animal ? [{...animal, count:1}, {key:'shadewoodLog',label:'Shadewood Log',count:1},
+      {key:'shadewoodNutOil',label:'Shadewood Nut Oil',count:1}, {key:material.itemKey,label:material.label,count:weavingHasOverpass(weaving) ? 4 : 2}] : null; // Advanced overpass doubles wool only, as with other clothing.
+  }
+  function hasCollectedFestivalMask(bp, gear = gearInventory()) {
+    const id = baseCosmeticId(bp); // Pack ownership alone must not teach an as-yet-uncollected mask.
+    return [...(gear?.clothingItems || []), gear?.clothing?.mask].some(item => baseCosmeticId(item) === id);
+  }
+  function missingMaskMaterial(recipe, inventory) {
+    return recipe?.find(row => !(Number(inventory?.[row.key]) >= row.count)) || null;
+  }
+  function consumeFestivalMaskMaterials(recipe) {
+    const inventory = equipmentDeps?.inventory; // Authoritative world inventory and quality/provenance ledgers.
+    if (missingMaskMaterial(recipe, inventory)) return null;
+    const animal = recipe[0]; // Hides have a separate physical coat ledger.
+    const hides = window.AnimalHides;
+    const trackedHide = hides?.isHide?.(animal.key);
+    if (trackedHide && !hides.quote(animal.key,1,'pack',1,inventory[animal.key]).ok) return null;
+    const consumed = []; // Successfully spent ordinary quality groups, restored if a later material fails.
+    function rollback() {
+      for (const {row,result} of consumed) {
+        inventory[row.key] = (Number(inventory[row.key]) || 0) + row.count;
+        if (!result.fallback) for (const group of result.groups) window.CookingSystem?.recordItemQuality?.(row.key,group.stars,group.amount);
+      }
+    }
+    for (const row of [...recipe.slice(1), ...(trackedHide ? [] : [animal])]) {
+      const result = consumeWoolWithQuality(row.key,row.count); // Existing shared quality consumer; hide appearance never contributes to the resulting mask.
+      if (!result) { rollback(); return null; }
+      consumed.push({row,result});
+    }
+    if (trackedHide) {
+      const taken = hides.consume(animal.key,1,'pack',1,inventory[animal.key]); // Consume one physical hide regardless of inherited coat.
+      if (!taken.ok) { rollback(); return null; }
+      inventory[animal.key] -= 1;
+      equipmentDeps?.clampInventoryStack?.(animal.key);
+    }
+    return consumed.find(entry => entry.row.key === recipe[3].key)?.result || null; // Wool quality keeps ordinary loom valuation behavior.
+  }
   const MATERIALS = Object.freeze({
     light: Object.freeze({ id: 'light', label: 'Light Wool', itemKey: LIGHT_WOOL_KEY, weightMul: 0.60 }),
     heavy: Object.freeze({ id: 'heavy', label: 'Heavy Wool', itemKey: HEAVY_WOOL_KEY, weightMul: 1.50 }),
@@ -58,7 +105,48 @@
   let cosmeticsIndexPromise = null; // Shared fetch for cosmetic id -> JSON path lookup.
   let clothingTrimConfigPromise = null; // Loads the repo-authored garment-trim manifest shared by the loom, runtime portrait renderer, and dev editor.
   const cosmeticConfigPromises = new Map(); // Reuses per-article cosmetic JSON fetches for pattern layer lookup.
-  const patternedCanvasCache = new Map(); // Reuses expensive pattern composites across repeated portrait renders.
+  const spritePaletteKeysCache = new WeakMap(); // Reuses each loaded cosmetic's resolved A/B sprite metadata across recurring player/NPC portrait renders.
+  const patternedCanvasCache = new Map(); // LRU of baked pattern composites shared by animal frames, garment previews and portraits.
+  const PATTERNED_CANVAS_CACHE_LIMIT = 96; // Maximum baked surfaces retained across long sessions.
+  const PATTERNED_CANVAS_CACHE_BYTES = 48 * 1024 * 1024; // Approximate RGBA budget for mobile memory.
+  const patternedCanvasBytesByKey = new Map(); // Tracks the size of each retained baked canvas.
+  let patternedCanvasBytes = 0; // Updated on insert/eviction and shown in the mobile diagnostics.
+  let patternedCanvasEvictions = 0; // Counts evictions to reveal cache thrashing.
+  let patternedCanvasEpoch = 0; // Cache generation invalidates late async raster results after appearance changes.
+  const pendingPatternStackCanvases = new Map(); // Key -> shared bake promise and live priority sources.
+  let patternStackJoinCount = 0; // Counts duplicate builds avoided for mobile diagnostics.
+  function forgetPatternedCanvas(key) {
+    patternedCanvasBytes -= patternedCanvasBytesByKey.get(key) || 0;
+    patternedCanvasBytesByKey.delete(key);
+    patternedCanvasCache.delete(key);
+  }
+  function clearPatternedCanvases() {
+    patternedCanvasEpoch++; // Ignore any old in-flight paint job which finishes after this appearance reset.
+    patternedCanvasCache.clear();
+    patternedCanvasBytesByKey.clear();
+    patternedCanvasBytes = 0;
+    pendingPatternStackCanvases.clear();
+    pendingPatternCanvasPromises.clear(); // Do not reuse stale jobs for the next appearance; old callers may still receive their own images.
+  }
+  function cachedPatternedCanvas(key) {
+    const canvas = patternedCanvasCache.get(key);
+    if (canvas) { patternedCanvasCache.delete(key); patternedCanvasCache.set(key, canvas); } // LRU keeps recently displayed frames hot.
+    return canvas || null;
+  }
+  function rememberPatternedCanvas(key, canvas, epoch = patternedCanvasEpoch) {
+    if (!canvas || epoch !== patternedCanvasEpoch) return canvas; // Never cache a result from a previous appearance generation.
+    if (patternedCanvasCache.has(key)) forgetPatternedCanvas(key);
+    const bytes = Math.max(0, Number(canvas.width) || 0) * Math.max(0, Number(canvas.height) || 0) * 4;
+    if (bytes > PATTERNED_CANVAS_CACHE_BYTES) return canvas; // Large temporary canvases are not retained.
+    patternedCanvasCache.set(key, canvas);
+    patternedCanvasBytesByKey.set(key, bytes);
+    patternedCanvasBytes += bytes;
+    while (patternedCanvasCache.size > PATTERNED_CANVAS_CACHE_LIMIT || patternedCanvasBytes > PATTERNED_CANVAS_CACHE_BYTES) {
+      forgetPatternedCanvas(patternedCanvasCache.keys().next().value);
+      patternedCanvasEvictions++;
+    }
+    return canvas;
+  }
   const wovenIconDataUrlPromises = new Map(); // Caches fully dyed + patterned inventory sprites by their visual state; rebuilt only when dyes/weaving/species/gender change.
   const pendingPatternCanvasPromises = new Map(); // Cache key -> in-flight compositor promise; lets overlapping portrait renders wait on the same build instead of each committing a plain fallback frame.
   const portraitPatternStats = { renderScopes: 0, patternedTintCalls: 0, compatibilityTintCalls: 0, serializedRenders: 0, cacheHits: 0, cacheMisses: 0, retryRenders: 0, hookRepairAttempts: 0, hookRepairs: 0, gearPreparePasses: 0, sessionReadyEvents: 0, sessionRefreshAttempts: 0, sessionRefreshes: 0 }; // Exposed by debugSnapshot so woven portrait ownership/cache behavior is diagnosable without a console.
@@ -127,8 +215,18 @@
     return weaving?.layers?.[role || DEFAULT_LAYER_ROLE] || null; // Used by per-layer pattern lookup and the independent base/trim color-swap flag.
   }
 
+  function weavingUsesCrossDyePatterns(weaving) {
+    return !!weaving?.crossDyePatterns; // Item-only toggle; old garments continue to use their independent Dye C.
+  }
+
+  function patternInkHexForLayer(weaving, role, paletteKey, primaryHex, secondaryHex, patternHex) {
+    if (!weavingUsesCrossDyePatterns(weaving)) return patternHex;
+    const isTrimSprite = paletteKey === 'B' || (paletteKey !== 'A' && role === 'trim'); // Palette metadata wins, with authored trim role as fallback.
+    return isTrimSprite ? (primaryHex || patternHex) : (secondaryHex || primaryHex || patternHex); // Trim motif gets A; base motif gets B.
+  }
+
   function weavingSwapsPatternColorsForRole(weaving, role) {
-    return !!weavingEntryForRole(weaving, role)?.swapPatternColors; // Used only at garment application time; never mutates the reusable pattern definition.
+    return !weavingUsesCrossDyePatterns(weaving) && !!weavingEntryForRole(weaving, role)?.swapPatternColors; // Cross-dye mode takes priority without erasing saved per-layer swaps.
   }
 
   // A garment's weaving data can carry one pattern per layer role (new
@@ -142,9 +240,9 @@
   // so every consumer (portrait rendering, loom/redye previews, debug
   // snapshots) agrees on what "this item has a pattern" and "what pattern
   // applies to this specific layer" mean.
-  function normalizePatternStack(value) {
+  function normalizePatternStack(value, maxEntries = 2) {
     const raw = Array.isArray(value) ? value : (Array.isArray(value?.patterns) ? value.patterns : [value]); // Used by every woven/runtime caller so optional second-pattern data has one save-compatible normalization seam.
-    return raw.filter(pattern => !!pattern && typeof pattern === 'object').slice(0, 2); // The shared compositor intentionally supports at most primary + overpass.
+    return raw.filter(pattern => !!pattern && typeof pattern === 'object').slice(0, Math.max(2, Math.min(7, Number(maxEntries) || 2))); // Normal weaving remains two-slot; animal fused masks opt into up to six primary shapes plus one overpass.
   }
 
   function forcedOverpassPatternForWeaving(weaving, role = undefined) {
@@ -180,6 +278,11 @@
     if (Array.isArray(weaving.patterns)) patterns = normalizePatternStack(weaving.patterns);
     else if (weaving.pattern) patterns = [weaving.pattern]; // Legacy save: one pattern, applied to every layer.
     return withForcedOverpass(weaving, patterns, role);
+  }
+
+  function dyeRoutedPatterns(weaving, patterns) {
+    if (!weavingUsesCrossDyePatterns(weaving)) return patterns;
+    return patterns.map(pattern => { const routed = { ...pattern }; delete routed.inkColorHex; return routed; }); // In cross mode both primary and overpass motifs inherit their layer's A/B ink; saved custom ink stays intact for unchecked mode.
   }
 
   function weavingPatternForRole(weaving, role) {
@@ -368,9 +471,18 @@
     return equippedOutfitItems().reduce((sum, item) => sum + itemWeightUnits(item), 0);
   }
 
+  function rosterWoolProperties(roster,item) {
+    const material=MATERIALS[roster?.classWoolMaterial]; // Same material multipliers as real player-crafted wool.
+    if (!material || !isCraftableCloth(item)) return {};
+    return {weaveMaterial:material.id,weightUnits:Math.round(standardWeightFor(item)*material.weightMul*100)/100};
+  }
+
   function outfitItemsFromRoster(roster) {
     const slots = roster?.cosmeticSlots || {}; // Maps each NPC cosmetic id back to the same clothing slot used by player gear.
-    return (roster?.equippedCosmetics || []).map(cosmeticId => ({ cosmeticId, slot: slots[cosmeticId] || '' }));
+    return (roster?.equippedCosmetics || []).map(cosmeticId => {
+      const item={cosmeticId,slot:slots[cosmeticId]||''};
+      return {...item,...rosterWoolProperties(roster,item)};
+    });
   }
 
   function totalOutfitWeight(items) {
@@ -427,10 +539,12 @@
     };
     RS.applyDamage.__clothingWeightArmor = true;
 
+    const sharedFootingScale = typeof RS.registerStatModifierProvider === 'function'; // Share armor mitigation with continuous Footing costs before resource rounding.
+    if (sharedFootingScale) RS.registerStatModifierProvider((entity, key) => key === 'incomingFootingDamage' && (entity === window.Combat?.deps?.player || entity?._usesOutfitWeight) ? armorStatsForEntity(entity).footingTakenMul : 1);
     const originalFooting = RS.spendFooting.bind(RS); // Preserves perk resistance and prone handling beneath cloth resistance.
-    RS.spendFooting = function clothingWeightFooting(entity, amount, reason = 'hit') {
-      if (entity === window.Combat?.deps?.player || entity?._usesOutfitWeight) amount *= armorStatsForEntity(entity).footingTakenMul;
-      return originalFooting(entity, amount, reason);
+    RS.spendFooting = function clothingWeightFooting(entity, amount, reason = 'hit', options = {}) {
+      if (!sharedFootingScale && !options.effectiveCost && (entity === window.Combat?.deps?.player || entity?._usesOutfitWeight)) amount *= armorStatsForEntity(entity).footingTakenMul;
+      return originalFooting(entity, amount, reason, options);
     };
     RS.spendFooting.__clothingWeightArmor = true;
 
@@ -613,7 +727,7 @@
     for (const item of packCandidates) if (materializeWeavingLibrarySnapshots(item)) packChanged = true;
     for (const item of candidates) {
       const id = baseCosmeticId(item);
-      if (!isCraftableCloth(item) || !id || knownIds.has(id)) continue;
+      if (!isCraftableCloth(item) || !id || knownIds.has(id) || (festivalMaskMaterial(item) && !hasCollectedFestivalMask(item,gear))) continue; // Festival masks unlock on permanent collection, not merely trading.
       knownIds.add(id);
       known.push({
         baseCosmeticId: id,
@@ -627,7 +741,7 @@
     }
     if (gearChanged) equipmentDeps?.saveGearInventory?.();
     if (packChanged) equipmentDeps?.saveMemberWorldData?.();
-    return known.filter(isCraftableCloth);
+    return known.filter(item => isCraftableCloth(item) && (!festivalMaskMaterial(item) || hasCollectedFestivalMask(item,gear))); // Do not expose legacy Pack-only mask blueprints.
   }
 
   function annotateClothingCells() {
@@ -680,14 +794,17 @@
     if (!panel || !titleEl || !subslotsEl || !groupsEl || !previewEl) return;
 
     const gear = gearInventory();
-    const hasSecondary = !item?.furHood && !item?.furTrimColorName && await hasSecondaryDyeForItem(item); // One-color garments such as Ragged Hood no longer inherit a fake Trim channel from their broad slot type.
-    const thirdLabel = await hasPixelDyeForItem(item) ? 'Dye color 3 · Glow' : 'Pattern';
-    const showPatternDye = !item?.furTrimColorName || weavingHasAnyPattern(item.weaving); // Hide the unused C channel on undecorated fur-lined hoods.
+    const crossPatternDyes = weavingHasAnyPattern(item?.weaving) && weavingUsesCrossDyePatterns(item?.weaving); // Redye must honor this garment's saved cross-dye routing.
+    const hasSecondary = !item?.furHood && !item?.furTrimColorName && (crossPatternDyes || await hasSecondaryDyeForItem(item)); // B is editable even on a base-only sprite when it inks that base's pattern.
+    const dyeCColorsAddedTrim = weavingHasOptionalTrim(item?.weaving) && normalizeTrimDyeSlot(item.weaving?.trim?.dyeSlot) === 'C'; // Fixed trim may still explicitly use C.
+    const hasPixelDye = await hasPixelDyeForItem(item); // A glow/mask pixel channel remains editable even when woven pattern ink uses A/B.
+    const thirdLabel = festivalMaskAccent(item) ? (crossPatternDyes ? 'Dye color 3 · Accent' : 'Dye color 3 · Accent / pattern') : hasPixelDye ? 'Dye color 3 · Glow' : crossPatternDyes ? 'Added trim' : 'Pattern';
+    const showPatternDye = festivalMaskMaterial(item) ? (festivalMaskAccent(item) || (weavingHasAnyPattern(item.weaving) && !crossPatternDyes) || dyeCColorsAddedTrim) : (!item?.furTrimColorName || weavingHasAnyPattern(item.weaving)) && (!crossPatternDyes || dyeCColorsAddedTrim || hasPixelDye); // Mask C is its real accent or a visible pattern/trim ink. // Cross dye hides only motif ink, never an independently authored glow or fixed trim.
     const original = { colorA: clone(item.colorA), colorB: clone(item.colorB), colorC: clone(item.colorC), label: item.label };
     let active = item?.furHood ? 'C' : 'A'; // Natural hides expose only dyed custom-pattern ink, never their inherited base coat.
     let pendingA = item.colorA?.dyeId || null;
     let pendingB = item.colorB?.dyeId || null;
-    let pendingC = item.colorC?.dyeId || (item?.furHood ? ownedGlobalDyes()[0]?.id : pendingA);
+    let pendingC = item.colorC?.dyeId || ((item?.furHood || (window.ClothingDyeGroups?.groupFor(item) || 'cloth') !== 'cloth') ? ownedGlobalDyes().find(dye => (dye.group || 'cloth') === 'cloth')?.id : pendingA); // Material A is never reused as a default ordinary accent.
     const getPending = () => active === 'A' ? pendingA : active === 'B' ? pendingB : pendingC;
     const setPending = id => { if (active === 'A') pendingA = id; else if (active === 'B') pendingB = id; else pendingC = id; };
     const worn = () => gear?.clothing?.[item.slot]?.uid === item.uid;
@@ -739,7 +856,7 @@
 
     function renderGroups() {
       groupsEl.innerHTML = '';
-      const groups = window.DyeSystem?.ownedByHue?.(item?.furHood ? ownedGlobalDyes().map(dye => dye.id) : (item.articleDyeIds || [])) || [];
+      const groups = window.DyeSystem?.ownedByHue?.(item?.furHood ? ownedGlobalDyes().map(dye => dye.id) : (item.articleDyeIds || []), window.ClothingDyeGroups?.groupFor(item, active) || 'cloth') || [];
       for (const group of groups) {
         const section = document.createElement('div');
         section.className = 'dye-hue-group';
@@ -767,7 +884,7 @@
       item.colorB = original.colorB;
       item.colorC = original.colorC;
       item.label = original.label;
-      patternedCanvasCache.clear();
+      clearPatternedCanvases();
       if (worn()) equipmentDeps?.refreshPlayerAvatar?.();
     }
 
@@ -784,7 +901,8 @@
       const dyeA = window.DyeSystem?.getById?.(pendingA);
       const dyeB = hasSecondary ? window.DyeSystem?.getById?.(pendingB) : null;
       const dyeC = showPatternDye ? window.DyeSystem?.getById?.(pendingC) : null;
-      if ((!item?.furHood && !dyeA) || (showPatternDye && !dyeC) || (hasSecondary && !dyeB)) { equipmentDeps?.showToast?.('Pick every visible dye slot first.', false); return; }
+      const policy = window.ClothingDyeGroups; // The UI filter is not a substitute for validating the saved channels.
+      if ((!item?.furHood && (!dyeA || (policy && !policy.accepts(item, 'A', dyeA)))) || (showPatternDye && (!dyeC || (policy && !policy.accepts(item, 'C', dyeC)))) || (hasSecondary && (!dyeB || (policy && !policy.accepts(item, 'B', dyeB))))) { equipmentDeps?.showToast?.('Pick every visible dye slot first.', false); return; }
       if (!item?.furHood) item.colorA = window.DyeSystem.toClothingColor(dyeA);
       if (dyeB) item.colorB = window.DyeSystem.toClothingColor(dyeB);
       if (showPatternDye) item.colorC = window.DyeSystem.toClothingColor(dyeC);
@@ -859,7 +977,7 @@
   }
 
   function invalidateClothingVisualCaches() {
-    patternedCanvasCache.clear();
+    clearPatternedCanvases();
     wovenIconDataUrlPromises.clear();
   }
 
@@ -872,7 +990,7 @@
       .loomcraft-panel{width:min(860px,100%);max-height:94vh;overflow:auto;background:#11191e;border:1px solid #355046;border-radius:16px;color:#eef8f5;box-shadow:0 20px 60px rgba(0,0,0,.55)}
       .loomcraft-head{display:flex;align-items:center;justify-content:space-between;padding:13px 15px;border-bottom:1px solid rgba(255,255,255,.1)}
       .loomcraft-head h2{font-size:17px;margin:0}.loomcraft-close{border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:inherit;border-radius:9px;width:32px;height:32px}
-      .loomcraft-body{display:grid;grid-template-columns:minmax(240px,1fr) minmax(220px,.8fr);gap:14px;padding:14px}@media(max-width:680px){.loomcraft-body{grid-template-columns:1fr}}
+      .loomcraft-body{display:grid;grid-template-columns:minmax(240px,1fr) minmax(220px,.8fr);gap:14px;padding:14px}.loomcraft-preview-column{position:sticky;top:12px;align-self:start;z-index:2}@media(max-width:680px){.loomcraft-body{display:flex;flex-direction:column}.loomcraft-preview-column{order:-1;top:0;width:100%;background:#11191e;border:1px solid #355046;border-radius:12px;padding:6px;box-shadow:0 7px 18px rgba(0,0,0,.45)}.loomcraft-preview{min-height:105px;max-height:25dvh}.loomcraft-preview img{max-height:23dvh}.loomcraft-stats{max-height:8dvh;overflow:auto}}
       .loomcraft-card{border:1px solid #2c443c;background:rgba(255,255,255,.035);border-radius:12px;padding:11px;margin-bottom:10px}.loomcraft-card h3{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;text-transform:uppercase;letter-spacing:.4px;margin:0 0 8px;color:#b9d5cc}
       .loomcraft-behindToggle{min-height:24px;padding:3px 9px;font-size:10px;text-transform:none;letter-spacing:0;font-weight:700;border-radius:8px;border:1px solid #3a564d;background:#17232a;color:#eef8f5;cursor:pointer}.loomcraft-behindToggle.active{outline:2px solid #7fc7bc;background:#1a3432}
       .loomcraft-field{display:grid;gap:5px;margin-bottom:9px}.loomcraft-field label{font-size:11px;font-weight:800;color:#a9c0b9}.loomcraft-field select,.loomcraft-field button{min-height:38px;border-radius:9px;border:1px solid #3a564d;background:#17232a;color:#eef8f5;padding:7px 9px}
@@ -912,7 +1030,8 @@
       equipmentDeps?.showToast?.('Obtain a cloth garment before using it as a loom template.', false);
       return false;
     }
-    const dyes = ownedGlobalDyes();
+    const allDyes = ownedGlobalDyes(); // Global collection now includes material finishes.
+    const dyes = allDyes.filter(dye => (dye.group || 'cloth') === 'cloth'); // Trim and pattern ink remain ordinary dye.
     if (!dyes.length) {
       if (!reweaveUid && window.FurHoodLeatherworking?.openLoom) return window.FurHoodLeatherworking.openLoom(equipmentDeps, { advanced }); // Natural hides need no dyes or prior dye unlocks.
       equipmentDeps?.showToast?.('No unlocked dyes are available.', false);
@@ -929,6 +1048,7 @@
       dyeA: reweaveItem?.colorA?.dyeId || dyes[0].id, // Reweaving preserves this channel; crafting authors it.
       dyeB: reweaveItem?.colorB?.dyeId || dyes[Math.min(1, dyes.length - 1)].id, // Reweaving preserves this channel; crafting authors it.
       dyeC: reweaveItem?.colorC?.dyeId || dyes[Math.min(2, dyes.length - 1)].id, // Pattern dye remains editable when reweaving.
+      crossDyePatterns: !reweaveItem?.furHood && !reweaveItem?.furTrimColorName && weavingUsesCrossDyePatterns(reweaveItem?.weaving), // Rehydrate the saved cross-dye choice; new garments start off.
       layersReady: false, // Blocks submission until the garment layers and saved weave have been initialized.
       layerRequest: 0, // Rejects stale layer loads after changing templates or reopening the loom.
       previewRevision: 0, // Rejects stale asynchronous preview renders after garment/dye/view changes.
@@ -979,6 +1099,7 @@
         };
       }
       const weaving = Object.keys(layers).length ? { layers } : {}; // Fixed trim can exist without any reusable weaving pattern.
+      if (Object.keys(layers).length && state.crossDyePatterns) weaving.crossDyePatterns = true; // Saved on the garment rather than changing reusable pattern assets.
       if (state.trimAvailable && state.trimEnabled) weaving.trim = { enabled: true, dyeSlot: normalizeTrimDyeSlot(state.trimDyeSlot) };
       return Object.keys(weaving).length ? weaving : null;
     }
@@ -1031,13 +1152,13 @@
         <div class="loomcraft-body">
           <div>
             <div class="loomcraft-card loomcraft-operation"><h3>Operation</h3><button data-act="leatherworking" type="button">Leatherworking · Fur Hoods</button><div class="loomcraft-field"><label>Craft new or reweave Gear clothing</label><select data-field="reweaveItem"><option value="">Craft new garment</option></select></div><div class="loomcraft-note">Reweaving edits the selected permanent Gear item in place. You can remove, swap, or custom-edit its woven pattern without replacing the garment.</div></div>
-            <div class="loomcraft-card" data-craft-only><h3>Garment template</h3><div class="loomcraft-field"><label>Obtained cloth article</label><select data-field="blueprint"></select></div><div class="loomcraft-note">Obtaining an eligible article permanently teaches its loom template. The original article is never consumed.</div></div>
+            <div class="loomcraft-card" data-craft-only><h3>Garment template</h3><div class="loomcraft-field"><label>Obtained cloth article</label><select data-field="blueprint"></select></div><div class="loomcraft-note">Obtaining an eligible article teaches its loom template. Festival masks must first be transferred to Gear. The original article is never consumed.</div></div>
             <div class="loomcraft-card" data-craft-only><h3>Wool weight</h3><div class="loomcraft-row"><button type="button" class="loomcraft-material active" data-material="light">Light Wool</button><button type="button" class="loomcraft-material" data-material="heavy">Heavy Wool</button></div><div class="loomcraft-note" data-material-note></div></div>
-            <div class="loomcraft-card"><h3>${isReweave ? 'Decoration dyes' : 'Default dyes'}</h3><div class="loomcraft-field" data-primary-field><label>Dye A — primary</label><select data-field="dyeA">${dyeOptionHtml(dyes, state.dyeA)}</select></div><div class="loomcraft-field" data-trim-field><label>Dye B — secondary</label><select data-field="dyeB">${dyeOptionHtml(dyes, state.dyeB)}</select></div><div class="loomcraft-field" data-pattern-dye-field><label>Dye C — pattern / third color</label><select data-field="dyeC">${dyeOptionHtml(dyes, state.dyeC)}</select></div></div>
+            <div class="loomcraft-card"><h3>${isReweave ? 'Decoration dyes' : 'Default dyes'}</h3><div class="loomcraft-field" data-primary-field><label>Dye A — primary</label><select data-field="dyeA">${dyeOptionHtml(dyes, state.dyeA)}</select></div><div class="loomcraft-field" data-trim-field><label>Dye B — secondary</label><select data-field="dyeB">${dyeOptionHtml(dyes, state.dyeB)}</select></div><div class="loomcraft-field" data-pattern-dye-field><label>Dye C — pattern / third color</label><select data-field="dyeC">${dyeOptionHtml(dyes, state.dyeC)}</select></div><label class="loomcraft-pattern-swap"><input type="checkbox" data-field="crossDyePatterns" ${state.crossDyePatterns ? 'checked' : ''}><span>Use opposite dyes for patterns — base uses Dye B, trim uses Dye A</span></label></div>
             <div class="loomcraft-card" data-optional-trim-card style="display:none"><h3>Added trim</h3><label class="loomcraft-pattern-swap"><input type="checkbox" data-field="trimEnabled"><span>Add this garment's authored trim</span></label><div class="loomcraft-field" data-trim-dye-slot-field><label>Color trim with</label><select data-field="trimDyeSlot"><option value="A">Dye A</option><option value="B">Dye B</option><option value="C">Dye C</option></select></div><div class="loomcraft-note">This is a fixed, clothing-specific, non-tiling overlay authored separately for each supported species/gender. It renders above woven patterns and receives its own black separation outline.</div></div>
-            <div class="loomcraft-card"><h3>Weaving pattern</h3><div data-pattern-layers><span class="loomcraft-note">Loading…</span></div><div class="loomcraft-note">Uses the same saved/unlocked pattern library and authoring workflow as mastered-tool verdigris removal. Each layer's motif is baked into this crafted item; only its third dye color remains freely changeable afterward.${advanced ? ' Advanced Loom: add an optional overpass pattern above the base motif; any overpass doubles the wool cost.' : ''}</div></div>
+            <div class="loomcraft-card"><h3>Weaving pattern</h3><div data-pattern-layers><span class="loomcraft-note">Loading…</span></div><div class="loomcraft-note">Uses the same saved/unlocked pattern library and authoring workflow as mastered-tool verdigris removal. Each layer's motif is baked into this crafted item. By default it uses Dye C; enable opposite dyes to reuse the two fabric dyes instead.${advanced ? ' Advanced Loom: add an optional overpass pattern above the base motif; any overpass doubles the wool cost.' : ''}</div></div>
           </div>
-          <div><div class="loomcraft-card"><h3>Preview <button class="loomcraft-behindToggle" type="button" data-act="toggleBehindView" style="display:none">Behind view</button></h3><div class="loomcraft-preview" data-preview><span class="loomcraft-note">Loading preview…</span></div><div class="loomcraft-stats" data-stats></div></div><button class="loomcraft-craft" type="button" data-act="craft">Craft</button></div>
+          <div class="loomcraft-preview-column"><div class="loomcraft-card"><h3>Preview <button class="loomcraft-behindToggle" type="button" data-act="toggleBehindView" style="display:none">Behind view</button></h3><div class="loomcraft-preview" data-preview><span class="loomcraft-note">Loading preview…</span></div><div class="loomcraft-stats" data-stats></div></div><button class="loomcraft-craft" type="button" data-act="craft">Craft</button></div>
         </div>
       </div>`;
     document.body.appendChild(overlay);
@@ -1049,6 +1170,8 @@
     const optionalTrimCard = overlay.querySelector('[data-optional-trim-card]'); // Shown only when the selected garment has a repo-authored trim mask for this player variant.
     const trimEnabledInput = overlay.querySelector('[data-field="trimEnabled"]'); // Writes the per-garment optional trim toggle into weaving.trim.
     const trimDyeSlotSelect = overlay.querySelector('[data-field="trimDyeSlot"]'); // Chooses whether fixed trim reuses dye A, B, or C.
+    const crossDyeInput = overlay.querySelector('[data-field="crossDyePatterns"]'); // Single garment-level mode switch for both sprite roles.
+    crossDyeInput.disabled = !!reweaveItem?.furHood || !!reweaveItem?.furTrimColorName; // Natural hide/trim colors cannot be independently dyed A and B.
     overlay.querySelector('[data-act="leatherworking"]').onclick = () => { closeLoom(); window.FurHoodLeatherworking?.openLoom?.(equipmentDeps, { advanced }); }; // One tab on both ordinary and Advanced Looms.
     for (const item of reweaveItems) {
       const option = document.createElement('option');
@@ -1088,12 +1211,12 @@
       : (blueprints.find(bp => bp.baseCosmeticId === state.blueprintId) || blueprints[0]);
     const selectedMaterial = () => isReweave ? reweaveMaterial : (MATERIALS[state.materialId] || MATERIALS.light);
     const patternRoles = () => patternRolesForLayers(state.layers); // Gives front/back sprites sharing one cloth role a single loom pattern control.
-    const hasSecondary = () => !reweaveItem?.furTrimColorName && layersUseSecondaryDye(state.layers); // Shows Trim only when this garment actually has a palette-B cloth layer.
-    const dyeById = id => window.DyeSystem?.getById?.(id) || dyes.find(dye => dye.id === id) || dyes[0];
+    const hasSecondary = () => !!festivalMaskMaterial(selectedBlueprint()) || (!reweaveItem?.furTrimColorName && layersUseSecondaryDye(state.layers)); // Shows Trim only when this garment actually has a palette-B cloth layer.
+    const dyeById = id => id ? (window.DyeSystem?.getById?.(id) || allDyes.find(dye => dye.id === id) || null) : null;
     const selectedPrimaryHex = () => isReweave && !hybridCap && !reweaveItem?.furTrimColorName ? clothingColorHex(reweaveItem.colorA) : dyeById(state.dyeA)?.hex;
     const selectedSecondaryHex = () => {
       const trimUsesB = state.trimEnabled && normalizeTrimDyeSlot(state.trimDyeSlot) === 'B'; // Lets a normally single-color garment preview a newly-added B-colored trim during reweave.
-      return isReweave && !trimUsesB ? clothingColorHex(reweaveItem.colorB, selectedPrimaryHex()) : ((hasSecondary() || trimUsesB) ? dyeById(state.dyeB)?.hex : null);
+      return isReweave && !trimUsesB && !state.crossDyePatterns ? clothingColorHex(reweaveItem.colorB, selectedPrimaryHex()) : ((hasSecondary() || trimUsesB || state.crossDyePatterns) ? dyeById(state.dyeB)?.hex : null);
     };
     const selectedPatternHex = () => dyeById(state.dyeC)?.hex || clothingColorHex(reweaveItem?.colorC);
 
@@ -1114,7 +1237,7 @@
           ? { ...patternData, ...(existing?.inkColorHex ? { inkColorHex: existing.inkColorHex } : {}) }
           : currentStack[1]; // Retain the separately dyed overpass when primary authoring is open.
         const patterns = isOverpass ? [primary, second].filter(Boolean) : (second ? [patternData, second] : [patternData]);
-        const weaving = { layers: { ...base.layers, [roleKey]: { ...currentLayer, pattern: patterns[0], patterns, swapPatternColors } } };
+        const weaving = { ...base, layers: { ...base.layers, [roleKey]: { ...currentLayer, pattern: patterns[0], patterns, swapPatternColors } } }; // Preserve cross-dye and optional-trim choices during live motif authoring.
         return renderClothingLayers(bp.baseCosmeticId, {
           primaryHex: selectedPrimaryHex(), secondaryHex: selectedSecondaryHex(), patternHex: selectedPatternHex(),
           weaving, view, furTrimColorName: reweaveItem?.furTrimColorName || null, furHood: reweaveItem?.furHood || null,
@@ -1186,6 +1309,7 @@
       trimDyeSlotSelect.value = normalizeTrimDyeSlot(state.trimDyeSlot);
       seedReweavePatternsFromItem();
       patternLayersEl.innerHTML = '';
+      crossDyeInput.disabled = !!reweaveItem?.furHood || !!reweaveItem?.furTrimColorName; // Festival masks use ordinary per-layer pattern controls.
       for (const { role, key } of patternRoles()) {
         const row = document.createElement('div');
         row.className = 'loomcraft-pattern-layer';
@@ -1209,20 +1333,23 @@
             if (patternId === '__custom') return; // The custom overpass is already stored as a snapshot.
             if (!patternId) delete state.overpassPatterns[key];
             else state.overpassPatterns[key] = { ...previous, pattern: clone(window.PatternLibrary?.getById?.(patternId)), patternId, patternLabel: overpassSelect.selectedOptions[0]?.textContent || 'None' };
-            if (overpassDyeSelect) overpassDyeSelect.disabled = !patternId;
+            if (overpassDyeSelect) overpassDyeSelect.disabled = state.crossDyePatterns || !patternId;
             overpassQuick?.refresh();
             refreshPreview();
           };
           row.appendChild(overpassSelect);
           const overpassInkLabel = document.createElement('label');
-          overpassInkLabel.textContent = 'Overpass ink';
+          overpassInkLabel.textContent = state.crossDyePatterns ? 'Overpass ink (uses opposite dye)' : 'Overpass ink';
+          overpassInkLabel.setAttribute('data-overpass-ink-label', ''); // Checkbox updates this explanation without remounting the authoring rows.
           row.appendChild(overpassInkLabel);
           overpassDyeSelect = document.createElement('select');
-          overpassDyeSelect.innerHTML = '<option value="">Same as Dye C</option>' + dyeOptionHtml(dyes, state.overpassPatterns[key]?.inkDyeId || '');
+          overpassDyeSelect.innerHTML = '<option value="">' + (state.crossDyePatterns ? 'Same as opposite dye' : 'Same as Dye C') + '</option>' + dyeOptionHtml(dyes, state.overpassPatterns[key]?.inkDyeId || '');
+          overpassDyeSelect.dataset.patternRole = key; // Global cross-dye checkbox uses this to disable overpass-specific ink choices.
+          overpassDyeSelect.setAttribute('data-overpass-ink', '');
           const savedInk = state.overpassPatterns[key]?.inkColorHex;
           if (savedInk && state.overpassPatterns[key]?.inkDyeId === '__saved') overpassDyeSelect.add(new Option('Saved dye (' + savedInk + ')','__saved'));
           overpassDyeSelect.value = state.overpassPatterns[key]?.inkDyeId || '';
-          overpassDyeSelect.disabled = !state.overpassPatterns[key];
+          overpassDyeSelect.disabled = state.crossDyePatterns || !state.overpassPatterns[key];
           overpassDyeSelect.onchange = () => {
             const entry = state.overpassPatterns[key];
             if (!entry) return;
@@ -1236,8 +1363,10 @@
         swapWrap.className = 'loomcraft-pattern-swap';
         const swapCheck = document.createElement('input'); // Writes only state.layerPatterns[key].swapPatternColors; base and trim therefore remain independent.
         swapCheck.type = 'checkbox';
+        swapCheck.dataset.patternRole = key; // Lets the new global checkbox disable this row's swap without destroying its saved preference.
+        swapCheck.setAttribute('data-pattern-swap-role', '');
         swapCheck.checked = !!state.layerPatterns[key]?.swapPatternColors;
-        swapCheck.disabled = !state.layerPatterns[key];
+        swapCheck.disabled = !!state.crossDyePatterns || !state.layerPatterns[key];
         const swapText = document.createElement('span'); // Labels which resolved garment layer this independent swap applies to.
         swapText.textContent = `Swap ${role ? layerLabel(role).toLowerCase() : 'cloth'} ↔ pattern colors`;
         swapWrap.appendChild(swapCheck);
@@ -1257,8 +1386,8 @@
           } else {
             state.layerPatterns[key] = { pattern: clone(window.PatternLibrary?.getById?.(patternId)), patternId, patternLabel: select.selectedOptions[0]?.textContent || 'None', swapPatternColors: keepSwap };
             if (overpassSelect) overpassSelect.disabled = false;
-            if (overpassDyeSelect) overpassDyeSelect.disabled = !state.overpassPatterns[key];
-            swapCheck.disabled = false;
+            if (overpassDyeSelect) overpassDyeSelect.disabled = state.crossDyePatterns || !state.overpassPatterns[key];
+            swapCheck.disabled = !!state.crossDyePatterns;
           }
           primaryQuick?.refresh(); overpassQuick?.refresh();
           if (overpassAuthorBtn) overpassAuthorBtn.disabled = !state.layerPatterns[key];
@@ -1321,13 +1450,23 @@
     async function refreshPreview() {
       const revision = ++state.previewRevision; // Every awaited stage below validates this before committing UI.
       const bp = selectedBlueprint();
+      const primaryGroup = window.ClothingDyeGroups?.groupFor(bp, 'A') || 'cloth'; // Per-article primary palette.
+      const primaryDyes = allDyes.filter(dye => (dye.group || 'cloth') === primaryGroup);
+      const primarySelect = overlay.querySelector('[data-field="dyeA"]');
+      if (!primaryDyes.some(dye => dye.id === state.dyeA)) state.dyeA = primaryDyes[0]?.id || '';
+      if (primarySelect.dataset.materialDyeGroup !== primaryGroup) {
+        primarySelect.innerHTML = dyeOptionHtml(primaryDyes, state.dyeA);
+        primarySelect.dataset.materialDyeGroup = primaryGroup;
+        overlay.querySelector('[data-primary-field] label').textContent = primaryGroup === 'cloth' ? 'Dye A — primary' : window.ClothingDyeGroups.labelFor(primaryGroup) + ' — primary';
+      }
       const blueprintId = bp.baseCosmeticId; // Used to reject a render for a template that is no longer selected.
       const material = selectedMaterial();
       const weaving = weavingFromState(); // One immutable snapshot drives stats, controls, and pixels for this refresh.
       const primaryHex = selectedPrimaryHex(); // Captured before awaits so this render cannot mix dye states.
       const secondaryHex = selectedSecondaryHex(); // Captured with primaryHex for a coherent preview frame.
       const patternHex = selectedPatternHex(); // Captured with the weaving snapshot for a coherent preview frame.
-      const baseCost = isReweave ? reweaveMaterialCost(reweaveItem) : (WOOL_COST_BY_SLOT[bp.slot] || 1); // Ordinary Simple Loom price before the Advanced Loom overpass multiplier.
+      const maskRecipe = !isReweave ? festivalMaskRecipe(bp,material,weaving) : null; // Exact mask recipe displayed and enforced by the same helper.
+      const baseCost = maskRecipe ? 2 : isReweave ? reweaveMaterialCost(reweaveItem) : (WOOL_COST_BY_SLOT[bp.slot] || 1); // Ordinary Simple Loom price before the Advanced Loom overpass multiplier.
       const cost = baseCost * (weavingHasOverpass(weaving) ? 2 : 1); // Any player-authored overpass doubles craft/reweave wool exactly once, regardless of garment layer count.
       const owned = Number(equipmentDeps?.inventory?.[material.itemKey]) || 0;
       const weight = isReweave ? itemWeightUnits(reweaveItem) : standardWeightFor(bp) * material.weightMul;
@@ -1335,13 +1474,14 @@
       const hasTrim = !reweaveItem?.furHood && !reweaveItem?.furTrimColorName && weavingHasOptionalTrim(weaving); // Natural hood trim is genetic and cannot receive the optional dyed trim pass.
       const trimDyeSlot = normalizeTrimDyeSlot(weaving?.trim?.dyeSlot);
       overlay.querySelector('[data-primary-field]').style.display = (reweaveItem?.furHood || (isReweave && !hybridCap && !reweaveItem?.furTrimColorName)) ? 'none' : '';
-      overlay.querySelector('[data-trim-field]').style.display = !reweaveItem?.furHood && !reweaveItem?.furTrimColorName && ((!isReweave && hasSecondary()) || (hasTrim && trimDyeSlot === 'B' && !hybridCap)) ? '' : 'none';
-      overlay.querySelector('[data-pattern-dye-field]').style.display = (hasPattern || (hasTrim && trimDyeSlot === 'C')) ? '' : 'none';
-      overlay.querySelector('[data-material-note]').textContent = `${material.label}: ${owned} owned · ${cost} required${isReweave ? ' to reweave' : ''}${weavingHasOverpass(weaving) ? ' (2× for overpass)' : (isReweave ? ' (half craft cost, rounded up)' : '')}.`;
+      overlay.querySelector('[data-trim-field]').style.display = !reweaveItem?.furHood && !reweaveItem?.furTrimColorName && ((!isReweave && hasSecondary()) || (hasTrim && trimDyeSlot === 'B' && !hybridCap) || (hasPattern && state.crossDyePatterns)) ? '' : 'none';
+      overlay.querySelector('[data-pattern-dye-field]').style.display = (festivalMaskAccent(bp) || (!state.crossDyePatterns && hasPattern) || (hasTrim && trimDyeSlot === 'C')) ? '' : 'none';
+      overlay.querySelector('[data-pattern-dye-field] label').textContent = festivalMaskAccent(bp) ? (hasPattern && !state.crossDyePatterns ? 'Dye C — accent / pattern' : 'Dye C — accent') : state.crossDyePatterns ? 'Dye C — added trim' : 'Dye C — pattern / third color'; // Only fixed trim can request a separate third dye in cross mode.
+      overlay.querySelector('[data-material-note]').textContent = maskRecipe ? maskRecipe.map(row => `${row.label}: ${Number(equipmentDeps?.inventory?.[row.key]) || 0}/${row.count}`).join(' · ') : `${material.label}: ${owned} owned · ${cost} required${isReweave ? ' to reweave' : ''}${weavingHasOverpass(weaving) ? ' (2× for overpass)' : (isReweave ? ' (half craft cost, rounded up)' : '')}.`;
       overlay.querySelector('[data-stats]').textContent = `Weight: ${weight.toFixed(1)} units\nDefense: +${Math.round(weight * TUNING.defensePerUnit * 100)}%\nFooting resistance: +${Math.round(weight * TUNING.footingResistancePerUnit * 100)}%\nDodge efficacy: −${Math.round(weight * TUNING.dodgePenaltyPerUnit * 100)}%\nCombat movement: −${Math.round(weight * TUNING.combatMovePenaltyPerUnit * 100)}%\nPattern: ${summarizePatterns(weaving)}\nAdded trim: ${hasTrim ? 'Dye ' + trimDyeSlot : 'None'}`;
       const craft = overlay.querySelector('[data-act="craft"]');
-      craft.textContent = isReweave ? `Reweave · ${cost} ${material.label}` : `Craft · ${cost} ${material.label}`;
-      craft.disabled = !state.layersReady || owned < cost;
+      craft.textContent = maskRecipe ? 'Craft festival mask' : isReweave ? `Reweave · ${cost} ${material.label}` : `Craft · ${cost} ${material.label}`;
+      craft.disabled = !state.layersReady || (maskRecipe ? !!missingMaskMaterial(maskRecipe,equipmentDeps?.inventory) : owned < cost);
       const behindToggleBtn = overlay.querySelector('[data-act="toggleBehindView"]');
       const showBehindToggle = await hasBehindView(blueprintId) || !!window.FurHoodLeatherworking?.specialPartsFor?.(reweaveItem?.furHood, playerSpeciesGender().speciesId, playerSpeciesGender().gender)?.some(part => part.pos === 'back');
       if (!loomOverlay || revision !== state.previewRevision || state.blueprintId !== blueprintId) return; // Closed or superseded while awaiting behind-view metadata.
@@ -1398,6 +1538,16 @@
       };
     });
     for (const key of ['dyeA', 'dyeB', 'dyeC']) overlay.querySelector(`[data-field="${key}"]`).onchange = event => { state[key] = event.target.value; refreshPreview(); };
+    crossDyeInput.onchange = () => {
+      state.crossDyePatterns = !crossDyeInput.disabled && !!crossDyeInput.checked; // Route both motif inks from the existing garment dyes.
+      for (const swap of patternLayersEl.querySelectorAll('[data-pattern-swap-role]')) swap.disabled = state.crossDyePatterns || !state.layerPatterns[swap.dataset.patternRole]; // Keep previous per-layer swaps for when mode is unchecked.
+      for (const ink of patternLayersEl.querySelectorAll('[data-overpass-ink]')) {
+        ink.disabled = state.crossDyePatterns || !state.overpassPatterns[ink.dataset.patternRole]; // Named overpass inks are retained but ignored while opposite dyes are active.
+        if (ink.options[0]) ink.options[0].textContent = state.crossDyePatterns ? 'Same as opposite dye' : 'Same as Dye C'; // The displayed default follows the active ink-routing policy.
+      }
+      for (const label of patternLayersEl.querySelectorAll('[data-overpass-ink-label]')) label.textContent = state.crossDyePatterns ? 'Overpass ink (uses opposite dye)' : 'Overpass ink';
+      refreshPreview();
+    };
     trimEnabledInput.onchange = () => { state.trimEnabled = state.trimAvailable && !!trimEnabledInput.checked; refreshPreview(); }; // Optional trim never appears on unsupported variants.
     trimDyeSlotSelect.onchange = () => { state.trimDyeSlot = normalizeTrimDyeSlot(trimDyeSlotSelect.value); refreshPreview(); }; // Reuses A/B/C rather than inventing a fourth dye channel.
     overlay.querySelector('[data-act="craft"]').onclick = () => {
@@ -1414,40 +1564,46 @@
   function craftFromLoom(state, bp, material, dyeById, hasSecondary, weaving, advanced = false) {
     const gear = gearInventory();
     if (!gear || !bp || !material) return false;
-    const baseCost = WOOL_COST_BY_SLOT[bp.slot] || 1; // Used by Simple Loom crafting and as the Advanced Loom overpass base price.
+    const maskRecipe = festivalMaskRecipe(bp,material,weaving); // Fixed animal material, wood and oil; ordinary overpass wool surcharge.
+    if (maskRecipe && (!hasCollectedFestivalMask(bp,gear) || ![LIGHT_WOOL_KEY,HEAVY_WOOL_KEY].includes(material.itemKey))) return false;
+    const baseCost = maskRecipe ? 2 : (WOOL_COST_BY_SLOT[bp.slot] || 1); // Used by Simple Loom crafting and as the Advanced Loom overpass base price.
     if (weavingHasOverpass(weaving) && !advanced) { equipmentDeps?.showToast?.('An Advanced Loom is required to weave an overpass pattern.', false); return false; }
     const cost = baseCost * (weavingHasOverpass(weaving) ? 2 : 1);
     const inventory = equipmentDeps?.inventory;
-    if (!inventory || Number(inventory[material.itemKey]) < cost) {
-      equipmentDeps?.showToast?.(`Need ${cost} ${material.label}.`, false);
+    const missing = maskRecipe && missingMaskMaterial(maskRecipe,inventory); // Validate every material before any inventory mutation.
+    if (!inventory || (Number(inventory[material.itemKey]) || 0) < cost || missing) {
+      equipmentDeps?.showToast?.(missing ? `Need ${missing.count} ${missing.label}.` : `Need ${cost} ${material.label}.`, false);
       return false;
     }
     const hasPattern = weavingHasAnyPattern(weaving);
     const hasTrim = weavingHasOptionalTrim(weaving);
     const trimDyeSlot = normalizeTrimDyeSlot(weaving?.trim?.dyeSlot);
-    const needsDyeB = hasSecondary || (hasTrim && trimDyeSlot === 'B'); // Single-color garments may still carry a B-only optional trim color.
-    const needsDyeC = hasPattern || (hasTrim && trimDyeSlot === 'C'); // Trim can reuse the third dye channel even when no reusable pattern is woven.
+    const crossPatternDyes = hasPattern && weavingUsesCrossDyePatterns(weaving); // Dye B is also required when it inks base patterns.
+    const needsDyeB = !!maskRecipe || hasSecondary || crossPatternDyes || (hasTrim && trimDyeSlot === 'B'); // Single-color garments can still carry a B-only motif or trim.
+    const needsDyeC = festivalMaskAccent(bp) || (hasPattern && !crossPatternDyes) || (hasTrim && trimDyeSlot === 'C'); // Authored Grehlr accent also requires C.
     const dyeA = dyeById(state.dyeA);
     const dyeB = needsDyeB ? dyeById(state.dyeB) : null;
     const dyeC = needsDyeC ? dyeById(state.dyeC) : null;
-    if (!dyeA || (needsDyeB && !dyeB) || (needsDyeC && !dyeC)) {
+    const policy = window.ClothingDyeGroups; // Validate all channels before consuming ingredients.
+    if (!dyeA || (needsDyeB && !dyeB) || (needsDyeC && !dyeC) || (policy && (!policy.accepts(bp, 'A', dyeA) || (needsDyeB && !policy.accepts(bp, 'B', dyeB)) || (needsDyeC && !policy.accepts(bp, 'C', dyeC))))) {
       equipmentDeps?.showToast?.('Choose all required dyes.', false);
       return false;
     }
-    const materialQuality = consumeWoolWithQuality(material.itemKey, cost); // Consumes the same wool units from the shared quality buckets and returns their weighted-average star result.
+    if (maskRecipe && (![dyeA,dyeB,...(needsDyeC?[dyeC]:[])].every(dye=>window.DyeSystem?.owns?.(dye.id)) || !Array.isArray(equipmentDeps?.getPackClothing?.()))) return false; // Only globally learned dyes, and a real Pack destination.
+    const materialQuality = maskRecipe ? consumeFestivalMaskMaterials(maskRecipe) : consumeWoolWithQuality(material.itemKey, cost); // Consumes the same wool units from the shared quality buckets and returns their weighted-average star result.
     if (!materialQuality) {
       lastError = `Could not resolve ${cost} ${material.label} quality unit${cost === 1 ? '' : 's'}.`;
       equipmentDeps?.showToast?.('Could not resolve cloth quality for this craft.', false);
       return false;
     }
-    lastCraftQuality = { itemKey: material.itemKey, cost, stars: materialQuality.stars, groups: clone(materialQuality.groups), fallback: materialQuality.fallback }; // Used by Pixel Probe/mobile diagnostics to verify exactly which quality units fed the garment.
+    lastCraftQuality = { itemKey: material.itemKey, cost, stars: materialQuality.stars, groups: clone(materialQuality.groups), fallback: materialQuality.fallback, ...(maskRecipe ? {recipe:clone(maskRecipe)} : {}) }; // Used by Pixel Probe/mobile diagnostics to verify exactly which quality units fed the garment.
     const uid = 'gcloth_loom_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7); // Unique instance id keeps weight/pattern/dyes bound to this literal garment.
     const baseLabel = bp.label || bp.baseLabel || bp.baseCosmeticId;
     const patternSummary = summarizeWeavingLabel(weaving); // null for plain cloth.
     const weightUnits = Math.round(standardWeightFor(bp) * material.weightMul * 100) / 100;
     const entry = {
       uid,
-      cosmeticId: uniqueCraftCosmeticId(bp.baseCosmeticId, uid),
+      cosmeticId: maskRecipe ? bp.baseCosmeticId : uniqueCraftCosmeticId(bp.baseCosmeticId, uid), // Festival trade uses the canonical animal ID; patterned articles remain individually collected by UID.
       baseCosmeticId: bp.baseCosmeticId,
       slot: bp.slot,
       label: `${dyeA.label}${dyeB ? ' & ' + dyeB.label : ''} ${baseLabel}${patternSummary ? ' (Woven)' : ''}`,
@@ -1478,7 +1634,7 @@
     window.EquipmentPanel?.buildPackClothingSection?.();
     invalidateClothingVisualCaches();
     equipmentDeps?.showToast?.(`Wove ${material.label} ${baseLabel} (${weightUnits.toFixed(1)} weight) — added to your pack.`, true);
-    openLoom(null, { advanced });
+    if (loomOverlay) openLoom(null, { advanced }); // Refresh an active loom only; the shared craft transaction also works without a UI.
     return true;
   }
 
@@ -1496,18 +1652,19 @@
     const hasPattern = weavingHasAnyPattern(weaving);
     const hasTrim = !item?.furHood && weavingHasOptionalTrim(weaving); // Fur hoods never acquire a second dyeable trim channel.
     const trimDyeSlot = normalizeTrimDyeSlot(weaving?.trim?.dyeSlot);
-    const needsDyeC = hasPattern || (hasTrim && trimDyeSlot === 'C'); // Pattern ink and C-colored trim share the existing third garment dye.
-    const needsDyeB = hasTrim && trimDyeSlot === 'B'; // Reweaving may introduce B solely for added trim on a single-color article.
-    if (needsDyeC && !patternDye) {
+    const crossPatternDyes = hasPattern && weavingUsesCrossDyePatterns(weaving); // Saved mode removes the need for a separate pattern ink.
+    const needsDyeC = festivalMaskAccent(item) || (hasPattern && !crossPatternDyes) || (hasTrim && trimDyeSlot === 'C'); // Preserve the independently authored Grehlr accent.
+    const needsDyeB = crossPatternDyes || (hasTrim && trimDyeSlot === 'B'); // Reweaving can introduce B for base motifs even on a base-only article.
+    if (needsDyeC && (!patternDye || (window.ClothingDyeGroups && !window.ClothingDyeGroups.accepts(item, 'C', patternDye)))) {
       equipmentDeps?.showToast?.('Choose dye C first.', false);
       return false;
     }
-    if (needsDyeB && !secondaryDye) {
+    if (needsDyeB && (!secondaryDye || (window.ClothingDyeGroups && !window.ClothingDyeGroups.accepts(item, 'B', secondaryDye)))) {
       equipmentDeps?.showToast?.('Choose dye B first.', false);
       return false;
     }
 
-    if ((isReweavableClothComponent(item) || item?.furTrimColorName) && !primaryDye) { equipmentDeps?.showToast?.('Choose a cap dye first.', false); return false; }
+    if ((isReweavableClothComponent(item) || item?.furTrimColorName) && (!primaryDye || (window.ClothingDyeGroups && !window.ClothingDyeGroups.accepts(item, 'A', primaryDye)))) { equipmentDeps?.showToast?.('Choose a cap dye first.', false); return false; }
     inventory[material.itemKey] -= cost;
     equipmentDeps?.clampInventoryStack?.(material.itemKey);
     if (isReweavableClothComponent(item) || item?.furTrimColorName) {
@@ -1516,7 +1673,7 @@
     const safeWeaving = (item?.furHood || item?.furTrimColorName) && weaving?.trim ? { ...weaving, trim: null } : weaving; // Preserve natural fur trim from accidental optional cloth-trim toggles.
     item.weaving = weavingHasAnyDecoration(safeWeaving) ? clone(safeWeaving) : null;
     if (needsDyeB) item.colorB = window.DyeSystem.toClothingColor(secondaryDye);
-    item.colorC = needsDyeC ? window.DyeSystem.toClothingColor(patternDye) : null;
+    item.colorC = needsDyeC ? window.DyeSystem.toClothingColor(patternDye) : (crossPatternDyes ? item.colorC : null); // Keep previously chosen Dye C dormant so unchecking cross dyes on a later reweave can restore it.
     item.articleDyeIds = [...new Set([...(item.articleDyeIds || []), primaryDye?.id, needsDyeB ? secondaryDye?.id : null, needsDyeC ? patternDye?.id : null].filter(Boolean))];
 
     const baseLabel = articleLabel(item);
@@ -1726,8 +1883,9 @@
       try {
         const cfg = await cosmeticConfig(descriptor.baseCosmeticId);
         const paletteLayerMap = cfg?.palette?.layers && typeof cfg.palette.layers === 'object' ? cfg.palette.layers : null; // Used by runtime color swapping to choose the exact base-vs-trim dye for each sprite layer.
+        const spritePaletteKeys = paletteKeysForCosmeticSprites(cfg); // Some older authored roles lack map entries but declare A/B on the image itself.
         for (const [url, role] of collectPatternImageUrls(cfg)) {
-          const paletteKey = role && paletteLayerMap ? paletteLayerMap[role] : null; // Stored only in the transient portrait descriptor; it is not garment save data.
+          const paletteKey = spritePaletteKeys.get(url) || (role && paletteLayerMap ? paletteLayerMap[role] : null); // Matches loom/icon layer classification for portrait textures.
           const variantKey = weavingHasOptionalTrim(descriptor.weaving) ? variantKeyForSourceUrl(cfg, url) : null; // Connects this raster to its exact species/gender trim authoring record.
           const trimPattern = variantKey ? authoredTrimPatternFromManifest(trimManifest, descriptor.baseCosmeticId, variantKey, view) : null;
           if (!descriptor.furHood && !(descriptor.furTrimColorName && role === 'trim') && !weavingPatternsForRole(descriptor.weaving, naturalHoodWeavingRole(role, descriptor.furHood)).length && !trimPattern && !window.FurHoodLeatherworking?.markingsFor?.(descriptor.furHood, role)?.length) continue; // Every natural fur layer enters the runtime tint map, even when no drawn motif exists.
@@ -1758,6 +1916,29 @@
     return [...new Set([hyphen, under, species])].map(form => `${form}_${genderKey}`);
   }
 
+  function spriteLayerPaletteKey(layer, paletteLayerMap) {
+    const mappedRole = layer?.layerRole && paletteLayerMap ? paletteLayerMap[layer.layerRole] : null; // The author's palette map wins when present.
+    const declaredColors = layer?.image?.colors; // Legacy cosmetic sprites sometimes name their single A/B dye here instead of on the layer role.
+    const soleImageColor = Array.isArray(declaredColors) && declaredColors.length === 1 ? declaredColors[0] : null;
+    return mappedRole || layer?.paletteColorKey || (['A','B','C'].includes(soleImageColor) ? soleImageColor : null);
+  }
+
+  function paletteKeysForCosmeticSprites(cfg) {
+    if (!cfg || typeof cfg !== 'object') return new Map();
+    const cached = spritePaletteKeysCache.get(cfg); // Config objects are stable because cosmeticConfigPromises caches their fetch.
+    if (cached) return cached;
+    const paletteLayerMap = cfg?.palette?.layers && typeof cfg.palette.layers === 'object' ? cfg.palette.layers : null; // Mirrors the preview's authored palette map.
+    const paletteByUrl = new Map(); // Indexed by raster URL for the portrait compatibility path, which only knows a sprite URL and role.
+    const allParts = [cfg?.parts, ...Object.values(cfg?.speciesVariants || {}).map(variant => variant?.parts)]; // Both default and species-specific art can supply different A/B metadata.
+    for (const parts of allParts) {
+      for (const layer of collectLayerImageUrls(parts, paletteLayerMap, [])) {
+        if (['A','B','C'].includes(layer.paletteKey)) paletteByUrl.set(layer.url, layer.paletteKey);
+      }
+    }
+    spritePaletteKeysCache.set(cfg, paletteByUrl); // One config scan, not a repeat per portrait upload.
+    return paletteByUrl;
+  }
+
   function collectLayerImageUrls(partsNode, paletteLayerMap, into) {
     if (!partsNode || typeof partsNode !== 'object') return into;
     for (const [partName, part] of Object.entries(partsNode)) {
@@ -1766,7 +1947,7 @@
       for (const [layerName, layer] of Object.entries(layers)) {
         const role = layer?.layerRole || null; // Used with the cosmetic's palette map to identify BODY/NONE overlays, and (below) to key this layer's own pattern separately from its siblings.
         const mappedRole = role && paletteLayerMap ? paletteLayerMap[role] : null;
-        const paletteKey = mappedRole || layer?.paletteColorKey || null; // 'A'/'B' — which dye slot this layer recolors with (see renderClothingLayers).
+        const paletteKey = spriteLayerPaletteKey(layer, paletteLayerMap); // Single source of truth for A/B in loom icons and runtime portrait pattern descriptors.
         const skip = mappedRole === 'BODY' || mappedRole === 'NONE' || layer?.paletteColorKey === 'BODY' || layer?.paletteColorKey === 'NONE'; // Same bypass routes collectPatternImageUrls already skips.
         const url = layer?.image?.url;
         if (!skip && typeof url === 'string' && /\.(png|webp|jpe?g)(?:$|[?#])/i.test(url)) into.push({ url: normalizeAssetPath(url), behindUrl: layer?.behindImage?.url ? normalizeAssetPath(layer.behindImage.url) : null, // The game's rear-view renderer can swap a layer by its own config rather than the global URL rules.
@@ -1788,8 +1969,10 @@
     const slot = cfg?.slot || null; // Carries garment semantics into flat inventory/loom rendering without hard-coding a specific cosmetic id.
     const variantKeys = cfg?.onlyExactSpeciesVariant ? speciesVariantKeyCandidates(speciesId, gender)
       : typeof window.portraitVariantKeysForFighter === 'function'
-        ? window.portraitVariantKeysForFighter({ speciesId, gender }, { slot })
+        ? window.portraitVariantKeysForFighter({ speciesId, gender }, { slot, fallbackVariantByGender: cfg?.fallbackVariantByGender })
         : speciesVariantKeyCandidates(speciesId, gender); // Partially illustrated prize helmets must not borrow a nearest species' headgear in icons, looms or editor previews. // Matches the portrait's inherited and nearest supported garment variant.
+    const genderFallback = cfg?.fallbackVariantByGender?.[String(gender || '').trim().toLowerCase()]; // Standalone clothing editors may load before portrait-utils; preserve the same Kenkari fallback.
+    if (!cfg?.onlyExactSpeciesVariant && genderFallback && !variantKeys.includes(genderFallback)) variantKeys.push(genderFallback);
     for (const key of variantKeys) {
       const layers = collectLayerImageUrls(cfg?.speciesVariants?.[key]?.parts, paletteLayerMap, []);
       if (layers.length) return layers.map(layer => ({ ...layer, slot }));
@@ -1915,6 +2098,7 @@
       furHood: item?.furHood || null, // Genotype and skin provenance are part of icon cache identity even without player patterns.
       weaving: {
         ...(weaving?.layers ? { layers: resolvedLayers } : { pattern: weaving?.pattern || null, patterns: weaving?.patterns || null }),
+        crossDyePatterns: weavingUsesCrossDyePatterns(weaving), // Cross-dyed icons must not share caches with separate-Dye-C garments.
         forcedOverpassPattern: weaving?.forcedOverpassPattern || null, // Bandit loot uses this separate slot; missing it made distinct motifs reuse the same cached Gear/Pack icon.
         forcedOverpassRoles: weaving?.forcedOverpassRoles || null, // A hood base and poncho wrap may show different areas of the same forced motif.
         trim: weaving?.trim || null,
@@ -1931,7 +2115,7 @@
   async function iconSpriteForCosmetic(item, fallbackSprite = null) {
     const id = baseCosmeticId(item);
     const hybrid = isReweavableClothComponent(item); // Mixed material requires full final icon composition even without a woven pattern.
-    if (id && (weavingHasAnyDecoration(item?.weaving) || hybrid || item?.furHood || item?.furTrimColorName)) {
+    if (id && (festivalMaskMaterial(item) || weavingHasAnyDecoration(item?.weaving) || hybrid || item?.furHood || item?.furTrimColorName)) { // Multi-channel mask icons use the complete dyed composite.
       const cacheKey = wovenIconVisualKey(item);
       if (!wovenIconDataUrlPromises.has(cacheKey)) {
         wovenIconDataUrlPromises.set(cacheKey, renderClothingLayers(id, {
@@ -2040,12 +2224,13 @@
         continue;
       }
       const shadingSource = img; // Original authored raster; pattern ink samples this light/shadow field even after the base dye is applied.
-      const patterns = weavingPatternsForRole(weaving, naturalHoodWeavingRole(role, furHood)); // Custom base weaving also covers the matching hide-derived animal front and back.
+      const patterns = dyeRoutedPatterns(weaving, weavingPatternsForRole(weaving, naturalHoodWeavingRole(role, furHood))); // Cross mode also suppresses explicit per-motif overpass ink without changing saved patterns.
       const pattern = patterns[0] || null; // Retained as the primary-pattern compatibility name used by color/swap code below.
       const swapPatternColors = !furHood && patterns.length > 0 && weavingSwapsPatternColorsForRole(weaving, role); // Swaps only this garment layer's cloth and shared pattern dye.
-      const clothColorHex = (furTrimColorName && role === 'trim' ? furApi?.trimHexForName?.(furTrimColorName) : null) || furApi?.colorForRole?.(furHood, role) || (paletteKey === 'B' ? secondaryColorHex : primaryColorHex); // A natural trim follows an expressed gene even without a motif; special parts may choose base or pattern.
-      const layerBaseHex = swapPatternColors ? patternHex : clothColorHex; // Whole sprite is dyed with the pattern color first when swapping.
-      const layerPatternHex = swapPatternColors ? clothColorHex : patternHex; // Motif receives the original cloth dye when swapping.
+      const clothColorHex = (furTrimColorName && role === 'trim' ? furApi?.trimHexForName?.(furTrimColorName) : null) || furApi?.colorForRole?.(furHood, role) || (paletteKey === 'C' ? patternHex : paletteKey === 'B' ? secondaryColorHex : primaryColorHex); // A natural trim follows an expressed gene even without a motif; special parts may choose base or pattern.
+      const layerInkHex = furHood ? patternHex : patternInkHexForLayer(weaving, role, paletteKey, primaryColorHex, secondaryColorHex, patternHex); // A/B cross-routing is strictly for dyed cloth, not natural hides.
+      const layerBaseHex = swapPatternColors ? layerInkHex : clothColorHex; // Old per-role cloth/pattern swap remains available when cross mode is off.
+      const layerPatternHex = swapPatternColors ? clothColorHex : layerInkHex; // Same ink rule drives preview, icons, and saved garment sprites.
       const tintValue = parseInt(String(layerBaseHex || '').replace('#', ''), 16);
       // Recolor the image already loaded above rather than asking
       // SpriteRecolor.getRecoloredCanvas to reload it by this same url —
@@ -2090,7 +2275,8 @@
           'clothing-trim'
         ); // Second pass deliberately sits above ordinary patterns and builds its own black outline/unmerge boundary.
       }
-      rendered.push(furHood ? (furApi?.preserveProtectedColors?.(shadingSource,img,furHood,role) || img) : img); // Exact source detail survives drawn motifs and regular reweaving.
+      const protectedArt=furHood ? (furApi?.preserveProtectedColors?.(shadingSource,img,furHood,role) || img) : img; // Natural hide markings are already baked.
+      rendered.push(!furPaintMaskOnly&&furHood?.veteran ? (window.VeteranWildlife?.scarredCanvas(protectedArt,furHood.veteran,role)||protectedArt) : protectedArt); // Exact source detail survives drawn motifs and regular reweaving.
     }
     if (!rendered.length) return { canvas: null, layers };
     const width = Math.max(...rendered.map(img => img.naturalWidth || img.width || 0));
@@ -2214,7 +2400,7 @@
   }
 
   function portraitClothHex(descriptor) {
-    const clothColor = descriptor?.paletteKey === 'B' ? (descriptor?.colorB || descriptor?.colorA) : descriptor?.colorA; // Used by runtime swapping to recover the exact original base/trim dye.
+    const clothColor = descriptor?.paletteKey === 'C' ? descriptor?.colorC : descriptor?.paletteKey === 'B' ? (descriptor?.colorB || descriptor?.colorA) : descriptor?.colorA; // Used by runtime swapping to recover the exact original base/trim dye.
     return resolvePatternHex(clothColor);
   }
 
@@ -2386,7 +2572,70 @@
     return canvas;
   }
 
-  function buildPatternMask(width, height, rawPatternDef, motifImg) {
+  // Shared pure motif preparation (direct trim or ordinary source-space morphology).
+  function prepareWeavingMotif(mask,{width,height,direct=false,invert=false,fixed=false,thickness=0}) {
+    const separator=invert?null:buildMotifClusterSeparatorMask(mask,width,height);
+    if(direct)return {bbox:null,adjusted:mask,separator};
+    const bbox=fixed?{x0:0,y0:0,w:width,h:height}:findOpaqueBounds(mask,width,height);
+    const allowed=new Uint8Array(mask.length).fill(1);
+    return {bbox,adjusted:adjustMaskThickness(mask,allowed,width,height,thickness,separator),separator};
+  }
+
+  const MOTIF_HEADER_BYTES=24; // Six signed 32-bit fields: bbox presence/x/y/w/h and separator presence.
+  function prepareWeavingMotifBuffer(data,args) {
+    const n=args.width*args.height;
+    if(data.length!==MOTIF_HEADER_BYTES+2*n)throw new Error('Invalid weaving motif buffer length');
+    const header=new DataView(data.buffer,data.byteOffset,MOTIF_HEADER_BYTES);
+    const input=data.subarray(MOTIF_HEADER_BYTES,MOTIF_HEADER_BYTES+n);
+    const {bbox,adjusted,separator}=prepareWeavingMotif(input,args);
+    header.setInt32(0,bbox?1:0,true);
+    for(const [i,value] of [bbox?.x0,bbox?.y0,bbox?.w,bbox?.h].entries())header.setInt32(4+i*4,value||0,true);
+    header.setInt32(20,separator?1:0,true);
+    input.set(adjusted);
+    if(separator)data.set(separator,MOTIF_HEADER_BYTES+n);
+  }
+
+  async function prepareWeavingMotifAsync(mask,args,pixelWork) {
+    if(mask.length<WEAVING_WORKER_MIN_BYTES/4 || !pixelWork?.canUseWorker?.())return prepareWeavingMotif(mask,args);
+    const n=mask.length;
+    const data=new Uint8ClampedArray(MOTIF_HEADER_BYTES+2*n); // Fixed result layout: adjusted flags, separator flags, bbox.
+    const slice=1<<20; // Yield while copying large source masks.
+    for(let from=0;from<n;from+=slice){
+      data.set(mask.subarray(from,Math.min(n,from+slice)),MOTIF_HEADER_BYTES+from);
+      await pixelWork.maybeYield();
+    }
+    await pixelWork.processPixels('weaving-motif',data,args,()=>prepareWeavingMotifBuffer(data,args),{waitForWorker:true});
+    const header=new DataView(data.buffer,data.byteOffset,MOTIF_HEADER_BYTES);
+    const bbox=header.getInt32(0,true)?{x0:header.getInt32(4,true),y0:header.getInt32(8,true),w:header.getInt32(12,true),h:header.getInt32(16,true)}:null;
+    return {bbox,adjusted:data.subarray(MOTIF_HEADER_BYTES,MOTIF_HEADER_BYTES+n),
+      separator:header.getInt32(20,true)?data.subarray(MOTIF_HEADER_BYTES+n):null};
+  }
+
+  // The synchronous editor API and async runtime execute the same canvas operations.
+  function buildPatternMask(width,height,rawPatternDef,motifImg) {
+    const steps=buildPatternMaskSteps(width,height,rawPatternDef,motifImg);
+    let step=steps.next();
+    while(!step.done){
+      const request=step.value;
+      step=steps.next(request?prepareWeavingMotif(request.mask,request.args):undefined);
+    }
+    return step.value;
+  }
+  async function buildPatternMaskAsync(width,height,rawPatternDef,motifImg,pixelWork) {
+    const steps=buildPatternMaskSteps(width,height,rawPatternDef,motifImg);
+    await pixelWork?.maybeYield?.();
+    const advance=value=>pixelWork?.measureMainStep
+      ?pixelWork.measureMainStep('weaving mask raster step',()=>steps.next(value)):steps.next(value);
+    let step=advance();
+    while(!step.done){
+      const request=step.value;
+      const prepared=request?await prepareWeavingMotifAsync(request.mask,request.args,pixelWork):undefined;
+      await pixelWork?.maybeYield?.();
+      step=advance(prepared);
+    }
+    return step.value;
+  }
+  function* buildPatternMaskSteps(width, height, rawPatternDef, motifImg) {
     const patternDef = legacyFrameFields(rawPatternDef);
     if (patternDef?.directMask === true) {
       const canvas = Object.assign(document.createElement('canvas'), { width, height }); // Garment trim authoring uses an exact sprite-space alpha mask: no frame, centering, rotation, or mesh transform is allowed to move painted pixels afterward.
@@ -2395,8 +2644,9 @@
       ctx.drawImage(motifImg, 0, 0, width, height); // Authoring normally produces a same-size PNG; nearest-neighbor scaling is only a resilience fallback if an asset is later resized.
       const pixels = ctx.getImageData(0, 0, width, height).data;
       const directMask = new Uint8Array(width * height); // Used only to derive the same disconnected-island separator ordinary motifs receive before outline growth.
-      for (let p = 0, i = 3; p < directMask.length; p++, i += 4) if (pixels[i] > 16) directMask[p] = 1;
-      const separator = buildMotifClusterSeparatorMask(directMask, width, height);
+      yield null; // Separate potentially blocking readback from the alpha scan.
+      for (let p = 0, i = 3; p < directMask.length; p++, i += 4) { if (pixels[i] > 16) directMask[p] = 1; if((p&65535)===65535)yield null; }
+      const {separator}=yield {mask:directMask,args:{width,height,direct:true}};
       canvas.__motifClusterSeparatorCanvas = separator ? maskCanvas(separator, width, height) : null;
       return canvas;
     }
@@ -2427,16 +2677,16 @@
     srcCtx.rotate(motifRad);
     srcCtx.drawImage(motifImg, -naturalW / 2, -naturalH / 2, naturalW, naturalH);
     const srcData = srcCtx.getImageData(0, 0, srcSize, srcSize).data, srcMask = new Uint8Array(srcSize * srcSize);
-    for (let p = 0, i = 0; i < srcData.length; i += 4, p++) if (srcData[i + 3] > 16) srcMask[p] = 1;
-    const bbox = patternDef?.garmentFixed === true && patternDef?.tiling === false
-      ? { x0: 0, y0: 0, w: srcSize, h: srcSize } // Direct hood painting uses a fixed full-canvas source frame so adding/removing ink cannot recenter the motif.
-      : findOpaqueBounds(srcMask, srcSize, srcSize); // Ordinary patterns retain their authored ink-bound crop geometry.
-    const sourceClusterSeparatorMask = patternDef?.invert ? null : buildMotifClusterSeparatorMask(srcMask, srcSize, srcSize); // Inverted patterns treat transparency as ink, so source-ink island separation does not apply.
-    const sourceAllowedMask = new Uint8Array(srcMask.length); sourceAllowedMask.fill(1); // Source-space thickening may expand anywhere inside the rotated motif work canvas; the frame clip still decides what finally prints.
-    const sourceSignedThickness = (patternDef?.invert ? -1 : 1) * (Number(patternDef?.motifThinPx) || 0); // Inversion flips foreground/background, so reverse the source operation to preserve positive=visibly thinner semantics.
-    const adjustedSrcMask = adjustMaskThickness(srcMask, sourceAllowedMask, srcSize, srcSize, sourceSignedThickness, sourceClusterSeparatorMask); // Motif thinning/thickening is measured here, before motif/frame/mesh scaling.
+    yield null;
+    for (let p = 0, i = 0; i < srcData.length; i += 4, p++) { if (srcData[i + 3] > 16) srcMask[p] = 1; if((p&65535)===65535)yield null; }
+    const sourceSignedThickness = (patternDef?.invert ? -1 : 1) * (Number(patternDef?.motifThinPx) || 0); // Inversion reverses the source-space contour operation.
+    const {bbox,adjusted:adjustedSrcMask,separator:sourceClusterSeparatorMask}=yield {mask:srcMask,args:{
+      width:srcSize,height:srcSize,invert:!!patternDef?.invert,
+      fixed:patternDef?.garmentFixed===true&&patternDef?.tiling===false,thickness:sourceSignedThickness}};
     const adjustedSrc = maskCanvas(adjustedSrcMask, srcSize, srcSize);
+    yield null;
     const clusterSeparatorSrc = maskCanvas(sourceClusterSeparatorMask, srcSize, srcSize);
+    yield null;
 
     ctx.save();
     ctx.translate(width / 2 + offsetX, height / 2 + offsetY);
@@ -2524,9 +2774,11 @@
           }
           maxI=Math.min(300,Math.ceil(maxI)+2); maxJ=Math.min(300,Math.ceil(maxJ)+2);
         }
+        let stamps=0; // Async callers yield without changing authored stamp order.
         for (let j=-maxJ;j<=maxJ;j++) for (let i=-maxI;i<=maxI;i++) {
           const ox = i*basisU.x+j*basisV.x, oy = i*basisU.y+j*basisV.y;
           if (Math.hypot(ox,oy) <= reach) stamp(ox,oy);
+          if(++stamps%32===0)yield null;
         }
       } else {
         stampCell(ctx, adjustedSrc, -cellW / 2, -cellH / 2);
@@ -2535,12 +2787,12 @@
     }
     ctx.restore();
     if (clusterSeparatorSrc) clusterSeparatorCtx.restore();
-    if(patternDef?.invert){const image=ctx.getImageData(0,0,width,height),data=image.data;for(let i=0;i<data.length;i+=4)data[i+3]=255-data[i+3];ctx.putImageData(image,0,0);}
+    if(patternDef?.invert){const image=ctx.getImageData(0,0,width,height),data=image.data;yield null;for(let i=0;i<data.length;i+=4){data[i+3]=255-data[i+3];if((i&262143)===262140)yield null;}ctx.putImageData(image,0,0);}
     canvas.__motifClusterSeparatorCanvas = clusterSeparatorSrc ? clusterSeparatorCanvas : null; // Consumed only by the later thickness/outline passes; ordinary callers still receive a Canvas.
     return canvas;
   }
 
-  function loadImageUrl(url) {
+  function loadImageUrl(url, priority = 0) {
     if (!url) return Promise.resolve(null);
     const value = String(url);
     const isAbsoluteOrBlob = /^(?:https?:|blob:|data:|\/\/)/i.test(value); // RepoPatternLibrary emits absolute motifUrl values on raw.githack/CDN builds; never feed those through game-relative loadImg path normalization.
@@ -2549,16 +2801,31 @@
     return new Promise((resolve, reject) => {
       const image = new Image();
       image.crossOrigin = 'anonymous';
-      image.onload = () => resolve(image);
-      image.onerror = () => reject(new Error(`Failed to load pattern/clothing image ${resolvedValue}`));
+      const promote = () => {
+        if ((typeof priority === 'function' ? priority() : priority) === 3 && 'fetchPriority' in image) image.fetchPriority = 'high';
+      };
+      const unsubscribe = priority?.onPromote?.(promote); // Absolute motif requests can be promoted while already downloading.
+      promote();
+      image.onload = () => { unsubscribe?.(); resolve(image); };
+      image.onerror = () => { unsubscribe?.(); reject(new Error(`Failed to load pattern/clothing image ${resolvedValue}`)); };
       image.src = resolvedValue;
     });
   }
 
+  function compactPatternCacheKey(value) {
+    const source = String(value); // Never hold full user-authored PNG data URLs as map keys.
+    let a = 2166136261, b = 0x9e3779b9; // Two independent hashes plus source length identify the raster recipe.
+    for (let i = 0; i < source.length; i++) {
+      const code = source.charCodeAt(i);
+      a = Math.imul(a ^ code, 16777619);
+      b = Math.imul(b ^ code, 2246822519);
+    }
+    return source.length.toString(36) + ':' + (a >>> 0).toString(36) + ':' + (b >>> 0).toString(36);
+  }
   function patternStackCanvasKey(imageOrCanvas, patterns, colorHex, cachePrefix = '') {
-    const width = imageOrCanvas?.naturalWidth || imageOrCanvas?.width || 1; // Used to keep species/gender sprite-size variants from sharing a composite.
-    const height = imageOrCanvas?.naturalHeight || imageOrCanvas?.height || 1; // Used with width in the deterministic pattern cache key.
-    return `${cachePrefix}|${width}x${height}|${colorHex}|${JSON.stringify(normalizePatternStack(patterns))}`;
+    const width = imageOrCanvas?.naturalWidth || imageOrCanvas?.width || 1; // Species/frame raster dimensions distinguish bake entries.
+    const height = imageOrCanvas?.naturalHeight || imageOrCanvas?.height || 1;
+    return `${cachePrefix}|${width}x${height}|${colorHex}|${compactPatternCacheKey(JSON.stringify(normalizePatternStack(patterns)))}`;
   }
 
   function patternCanvasKey(imageOrCanvas, pattern, colorHex, cachePrefix = '') {
@@ -2814,64 +3081,293 @@
     return motifDataUrl ? { ...pattern, motifDataUrl } : pattern;
   }
 
+  function fuseSampledPatternMasks(masks, separators, primaryCount) {
+    const combinedMask = new Uint8Array(masks[0] || []); // Primary color-fill mask; same-layer additions fuse by union before any outlines are grown.
+    let combinedSeparator = separators[0] ? new Uint8Array(separators[0]) : null; // Internal motif separation is suppressed where another fused motif overlaps it.
+    for (let index = 1; index < primaryCount; index++) {
+      const next = masks[index], separator = separators[index];
+      if (!next) continue;
+      const previous = new Uint8Array(combinedMask); // Only used to remove separators crossing an already-painted motif.
+      for (let p = 0; p < combinedMask.length; p++) if (next[p]) combinedMask[p] = 1;
+      if (combinedSeparator || separator) {
+        const nextSeparator = new Uint8Array(combinedMask.length); // Internal marks never create seams between two intersecting primary motifs.
+        for (let p = 0; p < combinedMask.length; p++) {
+          if ((combinedSeparator?.[p] && !next[p]) || (separator?.[p] && !previous[p])) nextSeparator[p] = 1;
+        }
+        combinedSeparator = nextSeparator;
+      }
+    }
+    return { combinedMask, combinedSeparator };
+  }
+
+  function patternStackRenderKey(imageOrCanvas, renderable, colorHex, cachePrefix, options, requestedFusedCount, debugLabel = 'woven-motif') {
+    const width = imageOrCanvas?.naturalWidth || imageOrCanvas?.width || 1; // Separate frame sizes in the baked raster identity.
+    const height = imageOrCanvas?.naturalHeight || imageOrCanvas?.height || 1;
+    return `${cachePrefix}|${width}x${height}|${colorHex}|${debugLabel}|${compactPatternCacheKey(JSON.stringify(renderable))}`
+      + (options.inkOnly ? ':ink' : '')
+      + (options.continuousSurface === true ? ':continuous' : '')
+      + `:fused:${requestedFusedCount}`; // One hash covers every motif; outline mode also prevents cross-workflow cache poisoning.
+  }
+
   async function applyPatternStackToTintedImage(imageOrCanvas, rawPatterns, colorHex, cachePrefix = '', shadingSource = null, debugLabel = 'woven-motif', options = {}) {
-    const patterns = normalizePatternStack(rawPatterns);
-    if (!imageOrCanvas || !patterns.length) return imageOrCanvas;
-    const renderable = patterns.filter(pattern => !!(pattern?.motifDataUrl || pattern?.motifUrl || pattern?.customMotifId));
+    if (!imageOrCanvas || options.cache === false) return composePatternStackToTintedImage(imageOrCanvas, rawPatterns, colorHex, cachePrefix, shadingSource, debugLabel, options);
+    const fusedCount = Math.max(1, Math.min(6, Math.floor(Number(options.fusedPrimaryCount) || 1))); // Preserves the actual raster compositor's primary/overpass boundary.
+    const patterns = normalizePatternStack(rawPatterns, fusedCount > 1 ? fusedCount + 1 : 2);
+    const renderableSlots = patterns.flatMap((pattern, sourceIndex) =>
+      pattern?.motifDataUrl || pattern?.motifUrl || pattern?.customMotifId ? [{ pattern, sourceIndex }] : []
+    ); // Preserve original slot indices so a missing fused motif cannot silently become the overpass, or vice versa.
+    const renderable = renderableSlots.map(entry => entry.pattern); // Source image resolution still uses ordinary pattern objects.
     if (!renderable.length) return imageOrCanvas;
+    if (fusedCount > 1 && renderableSlots.filter(entry => entry.sourceIndex < fusedCount).length !== fusedCount) {
+      throw new Error('Missing motif image in fused animal pattern group'); // Better than showing an incomplete coat as a successful bake.
+    }
+    const key = patternStackRenderKey(imageOrCanvas, renderableSlots, colorHex, cachePrefix, options, fusedCount, debugLabel); // Same key for cache, concurrent bake, and final canvas.
+    const cached = cachedPatternedCanvas(key);
+    if (cached) return cached;
+    const pending = pendingPatternStackCanvases.get(key);
+    if (pending) {
+      patternStackJoinCount++;
+      pending.addPriority(options.pixelPriority ?? 0); // Joining urgent consumer inherits existing work and pending motif requests.
+      return pending.task;
+    }
+    const priorities = new Set(); // Live sources stay out of the cache key and expire with the bake.
+    const listeners = new Set(); // Pending motif loads subscribe to the bake's priority changes.
+    const subscriptions = []; // Release upstream priority listeners as soon as the bake settles.
+    const pixelPriority = () => {
+      let rank = 0;
+      for (const source of priorities) {
+        const value = typeof source === 'function' ? source() : source;
+        if (value === 3) return 3;
+        if (value === 2) rank = 2;
+      }
+      return rank;
+    };
+    const notify = () => {
+      if (pixelPriority() === 0) return;
+      for (const listener of listeners) { try { listener(); } catch (_) { /* Fetch hints are advisory. */ } }
+    };
+    pixelPriority.onPromote = listener => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    };
+    const addPriority = source => {
+      if (priorities.has(source)) return;
+      priorities.add(source);
+      if (typeof source?.onPromote === 'function') subscriptions.push(source.onPromote(notify));
+      notify();
+    };
+    addPriority(options.pixelPriority ?? 0);
+    const task = composePatternStackToTintedImage(imageOrCanvas, rawPatterns, colorHex, cachePrefix, shadingSource, debugLabel, { ...options, pixelPriority });
+    const entry = { task, addPriority };
+    pendingPatternStackCanvases.set(key, entry);
+    try { return await task; }
+    finally {
+      if (pendingPatternStackCanvases.get(key) === entry) pendingPatternStackCanvases.delete(key);
+      for (const unsubscribe of subscriptions) unsubscribe?.();
+      listeners.clear();
+    }
+  }
+
+  async function composePatternStackToTintedImage(imageOrCanvas, rawPatterns, colorHex, cachePrefix = '', shadingSource = null, debugLabel = 'woven-motif', options = {}) {
+    const bakeEpoch = patternedCanvasEpoch; // Captured before async image decoding to protect cache invalidation.
+    const requestedFusedCount = Math.max(1, Math.min(6, Math.floor(Number(options.fusedPrimaryCount) || 1))); // Only animal painting opts into six fused primary masks; clothes retain the existing two-slot behavior.
+    const maxEntries = requestedFusedCount > 1 ? requestedFusedCount + 1 : 2;
+    const patterns = normalizePatternStack(rawPatterns, maxEntries);
+    if (!imageOrCanvas || !patterns.length) return imageOrCanvas;
+    const renderableSlots = patterns.flatMap((pattern, sourceIndex) =>
+      pattern?.motifDataUrl || pattern?.motifUrl || pattern?.customMotifId ? [{ pattern, sourceIndex }] : []
+    ); // Preserve original slot indices so a missing fused motif cannot silently become the overpass, or vice versa.
+    const renderable = renderableSlots.map(entry => entry.pattern); // Source image resolution still uses ordinary pattern objects.
+    if (!renderable.length) return imageOrCanvas;
+    if (requestedFusedCount > 1 && renderableSlots.filter(entry => entry.sourceIndex < requestedFusedCount).length !== requestedFusedCount) {
+      throw new Error('Missing motif image in fused animal pattern group'); // Better than showing an incomplete coat as a successful bake.
+    }
     const width = imageOrCanvas.naturalWidth || imageOrCanvas.width || 1, height = imageOrCanvas.naturalHeight || imageOrCanvas.height || 1;
-    const key = patternStackCanvasKey(imageOrCanvas, renderable, colorHex, cachePrefix) + (options.inkOnly ? ":ink" : "");
-    if (options.cache !== false && patternedCanvasCache.has(key)) return patternedCanvasCache.get(key);
+    const key = patternStackRenderKey(imageOrCanvas, renderableSlots, colorHex, cachePrefix, options, requestedFusedCount, debugLabel); // A short stable signature avoids retaining large motif PNG strings.
+    if (options.cache !== false) {
+      const cached = cachedPatternedCanvas(key);
+      if (cached) return cached;
+    }
 
     const motifUrls = await Promise.all(renderable.map(async pattern =>
       pattern.motifDataUrl || pattern.motifUrl || await window.MotifStore?.loadMotif?.(pattern.customMotifId)
     )); // Used by primary + optional overpass without changing either reusable pattern definition.
-    const loaded = await Promise.all(motifUrls.map(url => url ? loadImageUrl(url) : Promise.resolve(null)));
-    const active = renderable.map((pattern, index) => ({ pattern, motif: loaded[index] })).filter(entry => !!entry.motif).slice(0, 2);
+    const loaded = await Promise.all(motifUrls.map(url => url ? loadImageUrl(url, options.pixelPriority) : Promise.resolve(null)));
+    const active = renderableSlots.map((entry, index) => ({ ...entry, motif: loaded[index] })).filter(entry => !!entry.motif).slice(0, maxEntries); // Original sourceIndex is retained through loading and filtering.
     if (!active.length) return imageOrCanvas;
+    const overpassIndex = active.findIndex((entry, index) => index > 0 && entry.sourceIndex >= requestedFusedCount); // Normal slot 2 still creates a clearance; same-ink additions never do.
+    const fusedCount = overpassIndex >= 0 ? overpassIndex : active.length; // Number of masks unioned under one perimeter.
 
     const directMaskPass = exactDirectMaskPass(active); // Exact garment trim masks must bypass every generic repeating-pattern translation/scaling seam.
     const pad = patternWorkPad(directMaskPass);
     const maskWidth = width + pad * 2, maskHeight = height + pad * 2;
-    // Snapshot the source (and shading source) pixels before the first yield
-    // below, so the composite never mixes two states of a caller's canvas.
+    // Capture both source canvases synchronously, before any queue wait: callers
+    // can edit their source while a bake is waiting. Defer the expensive RGBA
+    // readbacks until this bake owns the raster slot, including worker failure.
     const out = Object.assign(document.createElement('canvas'), { width, height });
-    const ctx = out.getContext('2d');
-    ctx.drawImage(imageOrCanvas, 0, 0, width, height);
-    const base = ctx.getImageData(0, 0, width, height);
-    let shadeSourceData = base.data; // Defaults to the visible base for callers that do not have the pre-tint raster.
-    if (shadingSource) {
-      try {
-        const shadeCanvas = Object.assign(document.createElement('canvas'), { width, height });
-        const shadeCtx = shadeCanvas.getContext('2d');
-        shadeCtx.drawImage(shadingSource, 0, 0, width, height);
-        shadeSourceData = shadeCtx.getImageData(0, 0, width, height).data;
-      } catch (_) {
-        shadeSourceData = base.data;
+    const ctx = out.getContext('2d', { willReadFrequently: true });
+    const measurePixelStep=(label,fn)=>window.PixelWorkYield?.measureMainStep?window.PixelWorkYield.measureMainStep(label,fn):fn();
+    measurePixelStep('weaving base snapshot',()=>ctx.drawImage(imageOrCanvas, 0, 0, width, height));
+    let shadeCanvas=null;
+    if(shadingSource){
+      try{
+        shadeCanvas=Object.assign(document.createElement('canvas'),{width,height});
+        const shadeCtx=shadeCanvas.getContext('2d');
+        measurePixelStep('weaving shade snapshot',()=>shadeCtx.drawImage(shadingSource,0,0,width,height));
+      }catch(_){shadeCanvas=null;}
+    }
+    const sharedPixelWork=window.PixelWorkYield;
+    const pixelPriority=options.pixelPriority??0; // Dynamic scheduling only; never part of the generated texture identity.
+    const shadeConfig=window.ColorFill?.shadeFillConfig?.(); // Snapshot dye settings before waiting for the raster slot.
+    const compose=async(grantedPriority=pixelPriority)=>{
+      const pixelWork=sharedPixelWork&&grantedPriority?{
+        ...sharedPixelWork,
+        maybeYield:()=>sharedPixelWork.maybeYield?.(grantedPriority),
+        processPixels:(kind,data,args,fallback,workerOptions)=>sharedPixelWork.processPixels(kind,data,args,fallback,{...workerOptions,priority:grantedPriority}),
+      }:sharedPixelWork;
+      const yieldPixelWork=pixelWork?.maybeYield;
+      await yieldPixelWork?.();
+      const readSnapshot=async(canvas,context,label)=>{ // The private snapshot remains available for an exact local fallback.
+        const fallback=()=>measurePixelStep(label,()=>context.getImageData(0,0,width,height));
+        return sharedPixelWork?.readCanvasPixels?sharedPixelWork.readCanvasPixels(canvas,fallback,{priority:grantedPriority}):fallback();
+      };
+      const base=await readSnapshot(out,ctx,'weaving base readback');
+      let shadeSourceData=base.data;
+      if(shadeCanvas){
+        await yieldPixelWork?.();
+        try{shadeSourceData=(await readSnapshot(shadeCanvas,shadeCanvas.getContext('2d'),'weaving shade readback')).data;}
+        catch(_){shadeSourceData=base.data;}
+        shadeCanvas=null; // Release the private snapshot once its pixels have been extracted.
       }
+      // The steps below are pure pixel math on private buffers; between them,
+      // give the browser a frame if this job has hogged the main thread (see
+      // pixel-work-yield.js). Output pixels are unchanged.
+      // Build each temporary motif only when sampling it below. Keeping six 4-channel
+      // canvases alive at once would waste tens of MiB on large animal sprites.
+      // The primary pattern may carry its own ink colour too (procedural mask glyphs paint every pattern in its own hue); otherwise it
+      // uses the item's pattern dye as before. The overpass is compared against the primary's actual ink.
+      const primaryInkHex = /^#[0-9a-f]{6}$/i.test(String(active[0].pattern.inkColorHex || '')) ? active[0].pattern.inkColorHex : colorHex;
+      const overpassInkHex = overpassIndex >= 0 && /^#[0-9a-f]{6}$/i.test(String(active[overpassIndex].pattern.inkColorHex || ''))
+        && String(active[overpassIndex].pattern.inkColorHex).toLowerCase() !== String(primaryInkHex).toLowerCase()
+        ? active[overpassIndex].pattern.inkColorHex : null; // Same-color overpasses take the old single-pass fast path. // Optional per-instance slot-2 dye, shared across weaving, animal paint and furniture; older stacks retain one ink.
+      const recipe = {width,height,pad,maskWidth,directMaskPass,fusedCount,overpassIndex,
+        anchored:active.map(({pattern})=>pattern.garmentFixed===true && pattern.tiling===false),
+        continuousSurface:options.continuousSurface===true,inkOnly:!!options.inkOnly,
+        primaryRgb:hexRgb(primaryInkHex),overpassRgb:overpassInkHex?hexRgb(overpassInkHex):null,
+        outlineWidth:scaledOutlineWidth(PATTERN_OUTLINE_WIDTH,active[0]?.pattern,debugLabel,width,height),
+        clearanceWidth:overpassIndex>=0?scaledOutlineWidth(PATTERN_OUTLINE_WIDTH,active[overpassIndex]?.pattern,debugLabel,width,height)*overpassClearanceMultiplier(active[overpassIndex]?.pattern):0,
+        debugLabel,config:shadeConfig,
+        shadeSourceData:shadeSourceData===base.data?null:shadeSourceData}; // Only cloneable raster data and scalar settings cross the worker boundary.
+      const readMask=async index=>{
+        const {pattern,motif}=active[index];
+        const canvas=await buildPatternMaskAsync(maskWidth,maskHeight,pattern,motif,pixelWork);
+        const alpha=await readWeavingAlpha(canvas,maskWidth,maskHeight,yieldPixelWork);
+        const separator=canvas.__motifClusterSeparatorCanvas;
+        return {alpha,separator:separator?await readWeavingAlpha(separator,maskWidth,maskHeight,yieldPixelWork):null};
+      };
+      // Only amortize worker handoff for substantial sprites. Standalone tools and small
+      // icons retain streaming main-thread composition, including custom ColorFill fixtures.
+      if (base.data.length>=WEAVING_WORKER_MIN_BYTES && pixelWork?.canUseWorker?.() &&
+          (recipe.inkOnly || typeof window.ColorFill?.shadeFillPixels==='function')) {
+        {
+          const masks=[]; // One raster job at a time bounds pending mask memory.
+          for(let index=0;index<active.length;index++){
+            await yieldPixelWork?.();
+            masks.push(await readMask(index));
+          }
+          const args={...recipe,masks};
+          await pixelWork.processPixels('weaving-compose',base.data,args,
+            ()=>composeWeavingPixels(base.data,args,null,yieldPixelWork),{
+              waitForWorker:true,
+              // Transfer private mask/source copies in slices, not one large structured clone.
+              prepareArgs:async copy=>{
+                const masks=[];
+                for(const m of args.masks)masks.push({alpha:await copy(m.alpha),separator:m.separator?await copy(m.separator):null});
+                return {...args,masks,shadeSourceData:args.shadeSourceData?await copy(args.shadeSourceData):null};
+              }
+            });
+        }
+      } else {
+        await composeWeavingPixels(base.data,recipe,readMask,yieldPixelWork);
+      }
+      await yieldPixelWork?.();
+      measurePixelStep('weaving composite upload',()=>ctx.putImageData(base, 0, 0));
+      if (options.cache !== false) rememberPatternedCanvas(key, out, bakeEpoch);
+      return out;
+    };
+    // Serialize the complete expensive path, not merely the final worker call.
+    // Standalone and tiny icons remain immediate to avoid needless queue latency.
+    if(!sharedPixelWork||width*height*4<WEAVING_WORKER_MIN_BYTES)return compose();
+    return queueWeavingRaster(compose,pixelPriority);
+  }
+
+  const WEAVING_WORKER_MIN_BYTES = 128*1024; // Transfer overhead dominates tiny icon jobs.
+  const weavingRasterQueue=[]; // Still one raster at a time; pending initial-pet paint can overtake ordinary clothes.
+  let weavingRasterActive=false, weavingRasterStreak=0;
+  let runningRaster=null, rasterPromotions=0; // Only the current serial owner inherits waiting pet priority.
+  const weavingPriority=job=>typeof job.priority==='function'?job.priority():job.priority;
+  function notifyRasterPriority(){
+    if(!runningRaster)return;
+    let rank=weavingPriority(runningRaster.job)||0;
+    for(const job of weavingRasterQueue){rank=Math.max(rank,weavingPriority(job)||0);if(rank===3)break;}
+    if(rank<=runningRaster.rank)return;
+    runningRaster.rank=rank;rasterPromotions++;
+    for(const listener of runningRaster.listeners){try{listener();}catch(_){}}
+  }
+  function queueWeavingRaster(compose,priority){
+    return new Promise((resolve,reject)=>{
+      const job={compose,priority,resolve,reject,unsubscribe:null};
+      weavingRasterQueue.push(job);
+      job.unsubscribe=priority?.onPromote?.(notifyRasterPriority);
+      notifyRasterPriority();
+      if(!weavingRasterActive){weavingRasterActive=true;Promise.resolve().then(drainWeavingRaster);}
+    });
+  }
+  async function drainWeavingRaster(){
+    try{
+      while(weavingRasterQueue.length){
+        let pick=0;
+        for(let i=1;i<weavingRasterQueue.length;i++)if(weavingPriority(weavingRasterQueue[i])>weavingPriority(weavingRasterQueue[pick]))pick=i;
+        const fairness=weavingRasterStreak>=4;
+        if(fairness){const lower=weavingRasterQueue.findIndex(job=>weavingPriority(job)<weavingPriority(weavingRasterQueue[pick]));if(lower>=0)pick=lower;}
+        const job=weavingRasterQueue.splice(pick,1)[0];
+        weavingRasterStreak=weavingPriority(job)>0&&!fairness?weavingRasterStreak+1:0;
+        const owner={job,rank:weavingPriority(job)||0,listeners:new Set()};
+        runningRaster=owner;
+        const grantedPriority=()=>Math.max(owner.rank,weavingPriority(job)||0);
+        grantedPriority.onPromote=listener=>{owner.listeners.add(listener);return()=>owner.listeners.delete(listener);};
+        notifyRasterPriority();
+        try{job.resolve(await job.compose(grantedPriority));}catch(error){job.reject(error);}
+        finally{job.unsubscribe?.();owner.listeners.clear();runningRaster=null;}
+      }
+    }finally{weavingRasterActive=false;}
+  }
+  async function readWeavingAlpha(canvas,width,height,yieldPixelWork) {
+    await yieldPixelWork?.();
+    const read=()=>canvas.getContext('2d').getImageData(0,0,width,height).data;
+    const rgba=window.PixelWorkYield?.measureMainStep?window.PixelWorkYield.measureMainStep('weaving mask readback',read):read();
+    const flags=new Uint8Array(width*height); // Only alpha eligibility is needed; omit RGB from handoff.
+    const chunk=65536; // Limit the main-thread alpha extraction loop per budget check.
+    for(let from=0;from<flags.length;from+=chunk){
+      const end=Math.min(flags.length,from+chunk);
+      for(let p=from;p<end;p++)flags[p]=rgba[p*4+3]>16?1:0;
+      await yieldPixelWork?.();
     }
-    // The steps below are pure pixel math on private buffers; between them,
-    // give the browser a frame if this job has hogged the main thread (see
-    // pixel-work-yield.js). Output pixels are unchanged.
-    const patternCanvases = [];
-    for (const { pattern, motif } of active) {
-      await window.PixelWorkYield?.maybeYield();
-      patternCanvases.push(buildPatternMask(maskWidth, maskHeight, pattern, motif)); // Direct mask receives exact sprite dimensions; reusable motifs retain padded work space.
-    }
-    await window.PixelWorkYield?.maybeYield();
-    // The primary pattern may carry its own ink colour too (procedural mask glyphs paint every pattern in its own hue); otherwise it
-    // uses the item's pattern dye as before. The overpass is compared against the primary's actual ink.
-    const primaryInkHex = /^#[0-9a-f]{6}$/i.test(String(active[0].pattern.inkColorHex || '')) ? active[0].pattern.inkColorHex : colorHex;
-    const [r, g, b] = hexRgb(primaryInkHex);
-    const overpassInkHex = active.length > 1 && /^#[0-9a-f]{6}$/i.test(String(active[1].pattern.inkColorHex || ''))
-      && String(active[1].pattern.inkColorHex).toLowerCase() !== String(primaryInkHex).toLowerCase()
-      ? active[1].pattern.inkColorHex : null; // Same-color overpasses take the old single-pass fast path. // Optional per-instance slot-2 dye, shared across weaving, animal paint and furniture; older stacks retain one ink.
+    return flags;
+  }
+
+  // Shared by the existing pixel worker and standalone/local fallback. No DOM or canvas.
+  async function composeWeavingPixels(data,recipe,readMask=null,yieldPixelWork=null) {
+    const {width,height,pad,maskWidth,directMaskPass,fusedCount,overpassIndex,anchored,continuousSurface,
+      inkOnly,primaryRgb,overpassRgb,outlineWidth,clearanceWidth,debugLabel,config,masks}=recipe;
+    const [r,g,b]=primaryRgb; // Both paths use the same authored ink values.
+    const shadeSourceData=recipe.shadeSourceData || data; // Preserve legacy alias semantics across both dye passes.
     const directShadeFill = window.ColorFill?.shadeFillPixels;
     const pixelCount = width * height;
     const garmentMask = new Uint8Array(pixelCount); // Reusable patterns avoid authored dark outlines; exact direct masks instead honor every opaque garment pixel selected by manual authoring.
     const directOutlineSurfaceMask = directMaskPass ? new Uint8Array(pixelCount) : null; // Direct trim color may cover any opaque pixel, but its generated black separator must not duplicate existing dark sprite outlines.
     const directAuthoredOutlineMask = directMaskPass ? new Uint8Array(pixelCount) : null; // Existing near-black/anti-aliased sprite border suppresses any adjacent generated trim border.
-    for (let p = 0, i = 0; i < base.data.length; i += 4, p++) {
+    for (let p = 0, i = 0; i < data.length; i += 4, p++) {
       const maxChannel = Math.max(shadeSourceData[i], shadeSourceData[i + 1], shadeSourceData[i + 2]);
       if (patternGarmentPixelEligible(shadeSourceData[i + 3], maxChannel, directMaskPass)) garmentMask[p] = 1;
       if (directOutlineSurfaceMask && directTrimOutlineSurfacePixelEligible(shadeSourceData[i + 3], maxChannel)) directOutlineSurfaceMask[p] = 1;
@@ -2879,51 +3375,47 @@
     }
 
     const { labels: cellLabels } = labelPatternCells(garmentMask, width, height);
-    await window.PixelWorkYield?.maybeYield();
+    await yieldPixelWork?.();
     const sampledMasks = []; // Used below to apply the Celtic-knot-style overpass before any visible black outline is generated.
     const sampledSeparators = [];
-    for (let patternIndex = 0; patternIndex < patternCanvases.length; patternIndex++) {
-      const patternCanvas = patternCanvases[patternIndex]; // Used to preserve ordinary cell stagger while garment-fixed, non-tiling motifs remain stationary across separate fur pieces.
-      const paddedMaskData = patternCanvas.getContext('2d').getImageData(0, 0, maskWidth, maskHeight).data;
-      const separatorCanvas = patternCanvas.__motifClusterSeparatorCanvas;
-      const paddedSeparatorData = separatorCanvas ? separatorCanvas.getContext('2d').getImageData(0, 0, maskWidth, maskHeight).data : null;
+    for (let patternIndex = 0; patternIndex < anchored.length; patternIndex++) {
+      await yieldPixelWork?.();
+      const { alpha:paddedMaskData, separator:paddedSeparatorData } = masks ? masks[patternIndex] : await readMask(patternIndex);
       const mask = new Uint8Array(pixelCount);
       const separator = paddedSeparatorData ? new Uint8Array(pixelCount) : null;
       for (let p = 0; p < pixelCount; p++) {
         if (!garmentMask[p]) continue;
         const x = p % width, y = (p / width) | 0;
-        const anchored = active[patternIndex]?.pattern?.garmentFixed === true && active[patternIndex]?.pattern?.tiling === false; // One authored image should not shift by five pixels on each disconnected hood region.
-        const off = patternCellOffset(cellLabels[p], directMaskPass || anchored);
+        const off = patternCellOffset(cellLabels[p], directMaskPass || anchored[patternIndex] || continuousSurface); // Animal body and beard share the same atlas origin rather than independent fur-island shifts.
         const mx = x + pad - off, my = y + pad - off; // Direct masks sample the exact authored (x,y); only reusable motifs receive per-cell visual variation.
-        const mi = (my * maskWidth + mx) * 4;
-        if (paddedMaskData[mi + 3] > 16) mask[p] = 1;
-        if (separator && paddedSeparatorData[mi + 3] > 16) separator[p] = 1;
+        const mi = my * maskWidth + mx;
+        if (paddedMaskData[mi]) mask[p] = 1;
+        if (separator && paddedSeparatorData[mi]) separator[p] = 1;
       }
       sampledMasks.push(mask);
       sampledSeparators.push(separator);
-      await window.PixelWorkYield?.maybeYield();
+      await yieldPixelWork?.();
     }
 
-    const combinedMask = new Uint8Array(sampledMasks[0]); // Primary motif is the under-strand when an overpass exists.
-    let combinedSeparator = sampledSeparators[0] ? new Uint8Array(sampledSeparators[0]) : null;
-    if (sampledMasks[1]) {
-      const overpassMask = sampledMasks[1]; // Slot 2 is always the visually-over strand.
-      const overpassOutlineWidth = scaledOutlineWidth(PATTERN_OUTLINE_WIDTH, active[1]?.pattern, debugLabel, width, height);
-      const clearanceMultiplier = overpassClearanceMultiplier(active[1]?.pattern); // Player/dev-authored slot-2 gap, clamped to 3×..12× normal outline width.
+    const fused = fuseSampledPatternMasks(sampledMasks, sampledSeparators, fusedCount); // Union happens BEFORE outlining; overlaps cannot leave outlines inside the common shape.
+    const combinedMask = fused.combinedMask;
+    let combinedSeparator = fused.combinedSeparator;
+    if (overpassIndex >= 0) {
+      const overpassMask = sampledMasks[overpassIndex]; // Only the distinct overpass punches clearance through the fused primary shape.
       const clearanceMask = buildPatternOutlineMask(
         overpassMask,
         garmentMask,
         width,
         height,
-        overpassOutlineWidth * clearanceMultiplier, // Invisible clearance uses the authored 3×..12× multiple through the exact same raster-outline function as the visible border.
-        sampledSeparators[1],
+        clearanceWidth, // Invisible clearance uses the authored 3×..12× multiple through the exact same raster-outline function as the visible border.
+        sampledSeparators[overpassIndex],
       );
-      await window.PixelWorkYield?.maybeYield();
+      await yieldPixelWork?.();
       for (let p = 0; p < pixelCount; p++) {
         if (clearanceMask[p] || overpassMask[p]) combinedMask[p] = 0; // Punch the under-strand before any black outline exists.
       }
       for (let p = 0; p < pixelCount; p++) if (overpassMask[p]) combinedMask[p] = 1; // Then place the over-strand itself back on top.
-      const overSeparator = sampledSeparators[1];
+      const overSeparator = sampledSeparators[overpassIndex];
       if (combinedSeparator || overSeparator) {
         const nextSeparator = new Uint8Array(pixelCount);
         for (let p = 0; p < pixelCount; p++) {
@@ -2934,41 +3426,45 @@
       }
     }
 
-    if (options.inkOnly) {
+    if (inkOnly) {
       for (let p = 0; p < pixelCount; p++) {
         const i = p * 4; // Preserve canonical inversion, frame, thickness, island separation and overpass masks without a colored backing or exterior border.
-        base.data[i] = base.data[i + 1] = base.data[i + 2] = 0;
-        base.data[i + 3] = combinedMask[p] && !combinedSeparator?.[p] ? 255 : 0;
+        data[i] = data[i + 1] = data[i + 2] = 0;
+        data[i + 3] = combinedMask[p] && !combinedSeparator?.[p] ? 255 : 0;
       }
-      ctx.putImageData(base, 0, 0);
-      if (options.cache !== false) patternedCanvasCache.set(key, out);
-      return out;
+      return;
     }
 
     if (typeof directShadeFill !== 'function') throw new Error('ColorFill unavailable during woven pattern composition');
-    await window.PixelWorkYield?.maybeYield();
-    directShadeFill(base.data, [r, g, b], {
+    await yieldPixelWork?.();
+    // Per-pixel flag arrays rather than predicates: ColorFill's mask fast path picks the same
+    // pixels without a closure call per pixel, which kept this one step a long task on big sprites.
+    const overpassStrand = overpassRgb && overpassIndex >= 0 ? sampledMasks[overpassIndex] : null;
+    const primaryApply = new Uint8Array(pixelCount);
+    for (let p = 0; p < pixelCount; p++) primaryApply[p] = garmentMask[p] && combinedMask[p] && !(overpassStrand && overpassStrand[p]) ? 1 : 0;
+    directShadeFill(data, [r, g, b], {
       sourceData: shadeSourceData,
-      debugLabel,
+      debugLabel, config,
       samplePredicate: i => !!garmentMask[i >> 2],
-      applyPredicate: i => {
-        const p = i >> 2;
-        return !!garmentMask[p] && !!combinedMask[p] && (!overpassInkHex || !sampledMasks[1]?.[p]);
-      },
+      sampleMask: garmentMask,
+      applyMask: primaryApply,
     });
-    if (overpassInkHex && sampledMasks[1]) {
+    if (overpassStrand) {
       // A second shade-fill pass uses the uncolored authored source, not the primary ink, so the
       // overpass retains its own dye/shading without bleeding into the under-strand or its clearance.
-      directShadeFill(base.data, hexRgb(overpassInkHex), {
+      await yieldPixelWork?.();
+      const overpassApply = new Uint8Array(pixelCount);
+      for (let p = 0; p < pixelCount; p++) overpassApply[p] = garmentMask[p] && overpassStrand[p] ? 1 : 0;
+      directShadeFill(data, overpassRgb, {
         sourceData: shadeSourceData,
-        debugLabel,
+        debugLabel, config,
         samplePredicate: i => !!garmentMask[i >> 2],
-        applyPredicate: i => !!garmentMask[i >> 2] && !!sampledMasks[1][i >> 2],
+        sampleMask: garmentMask,
+        applyMask: overpassApply,
       });
     }
 
-    await window.PixelWorkYield?.maybeYield();
-    const outlineWidth = scaledOutlineWidth(PATTERN_OUTLINE_WIDTH, active[0]?.pattern, debugLabel, width, height);
+    await yieldPixelWork?.();
     const outlineGarmentMask = directOutlineSurfaceMask || garmentMask;
     let outlinePatternMask = combinedMask;
     if (directOutlineSurfaceMask) {
@@ -2977,14 +3473,11 @@
     }
     let outlineMask = buildPatternOutlineMask(outlinePatternMask, outlineGarmentMask, width, height, outlineWidth, combinedSeparator);
     if (directAuthoredOutlineMask) outlineMask = suppressGeneratedOutlineAgainstAuthoredOutline(outlineMask, directAuthoredOutlineMask, width, height);
-    for (let p = 0, i = 0; i < base.data.length; i += 4, p++) {
+    for (let p = 0, i = 0; i < data.length; i += 4, p++) {
       if (!outlineMask[p]) continue;
-      base.data[i] = 0; base.data[i + 1] = 0; base.data[i + 2] = 0;
+      data[i] = 0; data[i + 1] = 0; data[i + 2] = 0;
     }
 
-    ctx.putImageData(base, 0, 0);
-    if (options.cache !== false) patternedCanvasCache.set(key, out);
-    return out;
   }
 
   async function applyPatternToTintedImage(imageOrCanvas, pattern, colorHex, cachePrefix = '', shadingSource = null, debugLabel = 'woven-motif') {
@@ -3010,7 +3503,7 @@
     // Pixel-dye layers (the mask) extend their tint key with '|pixelDye|<glowOnly>|<rgb>'. The cloth/wood partition (glowOnly=false) is
     // patterned like any layer; the luminous partition (the eyes) is never patterned.
     const descriptor = patternMap?.get(normalizeAssetPath(String(sourceKey).replace(/\|pixelDye\|false\|[^|]*$/, '')));
-    const patterns = descriptor ? weavingPatternsForRole(descriptor.weaving, naturalHoodWeavingRole(descriptor.role, descriptor.furHood)) : []; // User overweaves cover all hide pieces; each part still retains its own natural-marking role.
+    const patterns = descriptor ? dyeRoutedPatterns(descriptor.weaving, weavingPatternsForRole(descriptor.weaving, naturalHoodWeavingRole(descriptor.role, descriptor.furHood))) : []; // Runtime portrait uses the same cross-dye ink precedence as icons and loom.
     const furApi = window.FurHoodLeatherworking;
     const naturalMarkings = furApi?.markingsFor?.(descriptor?.furHood, descriptor?.role) || []; // Independent animal genes retain independent inks under player weaving.
     const trimPattern = descriptor?.trimPattern && weavingHasOptionalTrim(descriptor.weaving) ? { ...descriptor.trimPattern, tiling: false } : null; // Repo trim geometry is fixed and is intentionally not a third reusable pattern slot.
@@ -3019,22 +3512,25 @@
     if (!patterns.length && !trimPattern && !naturalMarkings.length && !naturalHex) return baseTintResolver(img, sourceKey, tint);
     portraitPatternStats.patternedTintCalls++;
     const swapPatternColors = !descriptor?.furHood && patterns.length > 0 && weavingSwapsPatternColorsForRole(descriptor.weaving, descriptor.role); // Trim alone never swaps the underlying cloth/pattern colors.
-    const patternColorHex = resolvePatternHex(descriptor.colorC); // Third dye slot is the ordinary woven-ink color and becomes the sprite color when swapped.
+    const patternColorHex = descriptor?.furHood ? resolvePatternHex(descriptor.colorC)
+      : patternInkHexForLayer(descriptor.weaving, descriptor.role, descriptor.paletteKey, resolvePatternHex(descriptor.colorA), resolvePatternHex(descriptor.colorB || descriptor.colorA), resolvePatternHex(descriptor.colorC)); // Match the loom renderer's A/B routing for every live portrait layer.
     const clothColorHex = portraitClothHex(descriptor); // Exact saved A/B dye becomes the motif color when this layer is swapped.
     const trimColorHex = trimColorHexForDescriptor(descriptor); // Fixed trim independently reuses A, B, or C after the ordinary weave pass.
     const appliedTint = swapPatternColors ? portraitTintForHex(tint, patternColorHex) : naturalHex ? portraitTintForHex(tint, naturalHex) : tint;
     const tinted = keyedAnimal || baseTintResolver(img, sourceKey, appliedTint); // Only the selective Grehlr part bypasses normal whole-layer portrait tint.
-    if (!patterns.length && !trimPattern && !naturalMarkings.length) return descriptor?.furHood ? (furApi?.preserveProtectedColors?.(img,tinted,descriptor.furHood,descriptor.role) || tinted) : tinted;
+    const finishFur=art=>{const protectedArt=descriptor?.furHood?(furApi?.preserveProtectedColors?.(img,art,descriptor.furHood,descriptor.role)||art):art;return descriptor?.furHood?.veteran?(window.VeteranWildlife?.scarredCanvas(protectedArt,descriptor.furHood.veteran,descriptor.role)||protectedArt):protectedArt;}; // Same scar compositor for worn sprites and icons.
+    if (!patterns.length && !trimPattern && !naturalMarkings.length) return finishFur(tinted);
     const tintKey = keyedAnimal ? `grehlr:${naturalHex || ''}:${furApi.patternColorFor?.(descriptor.furHood,'coloredstripe') || ''}`
       : appliedTint?.mode === 'shadeFill' ? `shade:${(appliedTint.rgb || []).join(',')}` : appliedTint?.mode === 'hueSatFill' ? `huesat:${appliedTint.hue}:${appliedTint.sat}` : 'none';
     const prefix = `runtime:${normalizeAssetPath(sourceKey)}:${tintKey}:swap${swapPatternColors ? 1 : 0}`;
     const colorHex = swapPatternColors ? clothColorHex : patternColorHex;
     const basePatternKey = patternStackCanvasKey(tinted, patterns, colorHex, prefix);
     const trimSlot = normalizeTrimDyeSlot(descriptor?.weaving?.trim?.dyeSlot);
-    const fullKey = `${basePatternKey}|natural-markings:${JSON.stringify(naturalMarkings)}` + (trimPattern
-      ? `|garment-trim:${trimSlot}:${trimColorHex}:${JSON.stringify(trimPattern)}`
+    const scarKey = descriptor?.furHood?.veteran ? '|scar:' + descriptor.furHood.veteran.rank + ':' + descriptor.furHood.veteran.seed : ''; // Prevent differently scarred trophies from sharing a patterned canvas.
+    const fullKey = `${basePatternKey}|natural-markings:${compactPatternCacheKey(JSON.stringify(naturalMarkings))}${scarKey}` + (trimPattern
+      ? `|garment-trim:${trimSlot}:${trimColorHex}:${compactPatternCacheKey(JSON.stringify(trimPattern))}`
       : ''); // Final-cache key includes both passes so trim-only and woven+trim sprites never alias plain woven output.
-    const cached = patternedCanvasCache.get(fullKey);
+    const cached = cachedPatternedCanvas(fullKey);
     if (cached) {
       portraitPatternStats.cacheHits++;
       return cached;
@@ -3042,6 +3538,7 @@
     portraitPatternStats.cacheMisses++;
     let pending = pendingPatternCanvasPromises.get(fullKey);
     if (!pending) {
+      const pendingEpoch = patternedCanvasEpoch; // Woven garments obey the same appearance-reset epoch as animal surface paint.
       pending = (async () => {
         let decorated = tinted;
         for (const mark of naturalMarkings) {
@@ -3053,21 +3550,21 @@
             decorated,
             [trimPattern],
             trimColorHex,
-            `${prefix}:garment-trim:${trimSlot}:${JSON.stringify(normalizePatternStack(patterns))}`,
+            `${prefix}:garment-trim:${trimSlot}:${compactPatternCacheKey(JSON.stringify(normalizePatternStack(patterns)))}`,
             img,
             'clothing-trim'
           ); // Trim goes last so it overlaps reusable motifs and receives its own independent black outline.
         }
-        if (descriptor?.furHood) decorated = furApi?.preserveProtectedColors?.(img,decorated,descriptor.furHood,descriptor.role) || decorated; // Last pass protects the immutable source swatches even from optional motifs.
-        patternedCanvasCache.set(fullKey, decorated); // Cached natural+player passes are reused by the portrait's synchronous second render.
+        if (descriptor?.furHood) decorated = finishFur(decorated); // Last pass protects the immutable source swatches even from optional motifs.
+        rememberPatternedCanvas(fullKey, decorated, pendingEpoch); // Old in-flight garment work cannot repopulate a reset cache.
         return decorated;
       })()
         .catch(error => { lastError = String(error?.message || error); throw error; })
-        .finally(() => pendingPatternCanvasPromises.delete(fullKey));
+        .finally(() => { if (pendingPatternCanvasPromises.get(fullKey) === pending) pendingPatternCanvasPromises.delete(fullKey); }); // An old job cannot delete a newer generation's pending entry.
       pendingPatternCanvasPromises.set(fullKey, pending);
     }
     onPatternPending?.(pending);
-    return descriptor?.furHood ? (furApi?.preserveProtectedColors?.(img,tinted,descriptor.furHood,descriptor.role) || tinted) : tinted;
+    return finishFur(tinted);
   }
 
   function flushPortraitRenderGate() {
@@ -3250,14 +3747,21 @@
       mounted: mounted(),
       equippedWeight: stats.weightUnits,
       stats,
-      equipped: equippedOutfitItems().map(item => ({ uid: item.uid, article: articleLabel(item), slot: item.slot, material: item.weaveMaterial || 'standard', weightUnits: itemWeightUnits(item), woven: weavingHasAnyPattern(item.weaving), addedTrim: weavingHasOptionalTrim(item.weaving) ? normalizeTrimDyeSlot(item.weaving.trim.dyeSlot) : null })),
+      equipped: equippedOutfitItems().map(item => ({ uid: item.uid, article: articleLabel(item), slot: item.slot, material: item.weaveMaterial || 'standard', weightUnits: itemWeightUnits(item), woven: weavingHasAnyPattern(item.weaving), addedTrim: weavingHasOptionalTrim(item.weaving) ? normalizeTrimDyeSlot(item.weaving.trim.dyeSlot) : null, crossDyePatterns: weavingUsesCrossDyePatterns(item.weaving) })),
       blueprints: currentBlueprints().map(bp => ({ id: bp.baseCosmeticId, slot: bp.slot, label: bp.label })),
       wool: { light: Number(equipmentDeps?.inventory?.[LIGHT_WOOL_KEY]) || 0, heavy: Number(equipmentDeps?.inventory?.[HEAVY_WOOL_KEY]) || 0 },
-      portraitPatterns: { ...portraitPatternStats, cacheSize: patternedCanvasCache.size, pending: pendingPatternCanvasPromises.size, gateReaders: portraitGateReaders, gateWriterActive: portraitGateWriterActive, gateWaitingWriters: portraitGateWaitingWriters, gatePreferReaders: portraitGatePreferReaders }, // Mobile-visible counters expose cache behavior plus ordinary-vs-woven gate ownership without a console.
+      portraitPatterns: { ...portraitPatternStats, cacheSize: patternedCanvasCache.size, cacheEstimatedBytes: patternedCanvasBytes, cacheBudgetBytes: PATTERNED_CANVAS_CACHE_BYTES, cacheEvictions: patternedCanvasEvictions, cacheEpoch: patternedCanvasEpoch, pendingStackBakes: pendingPatternStackCanvases.size, joinedStackBakes: patternStackJoinCount, pending: pendingPatternCanvasPromises.size, gateReaders: portraitGateReaders, gateWriterActive: portraitGateWriterActive, gateWaitingWriters: portraitGateWaitingWriters, gatePreferReaders: portraitGatePreferReaders }, // Mobile-visible counters expose cache behavior plus ordinary-vs-woven gate ownership without a console.
+      festivalMaskRecipes: currentBlueprints().filter(festivalMaskMaterial).map(bp=>({id:bp.baseCosmeticId,materials:festivalMaskRecipe(bp,MATERIALS.light).map(row=>({...row,owned:Number(equipmentDeps?.inventory?.[row.key])||0})),heavyWoolOwned:Number(equipmentDeps?.inventory?.[HEAVY_WOOL_KEY])||0})), // Mobile loom diagnostics list exact requirements.
       lastCraftQuality: clone(lastCraftQuality),
       furHoods: window.FurHoodLeatherworking?.debugSnapshot?.() || null, // Read through the same mobile debug panel as cloth and loom failures. // Mobile-visible proof of the input quality groups and averaged star result used by the latest loom craft.
       lastError,
     };
+  }
+
+  // Lazy import by sprite-pixel-worker: do not install DOM, equipment or portrait hooks.
+  if (window.__hobunjiPixelWorker === true) {
+    window.WeavingPixelMath = Object.freeze({composeWeavingPixels,prepareWeavingMotifBuffer});
+    return;
   }
 
   window.ClothingWeavingSystem = Object.freeze({
@@ -3277,6 +3781,7 @@
     itemWeightUnits,
     totalEquippedWeight,
     outfitItemsFromRoster,
+    rosterWoolProperties,
     totalOutfitWeight,
     armorStats,
     armorStatsForEntity,
@@ -3287,19 +3792,21 @@
     garmentPaintToMotif, // Inverts the exact mesh scale/rotation/offsets before a normal motif PNG is exported.
     garmentMotifToPaint, // Restores a saved full-canvas motif to the direct-paint surface using the same transform.
     applyPatternToTintedImage, // Save-compatible single-pattern wrapper.
-    applyPatternStackToTintedImage, // Shared primary+overpass compositor; slot 2 punches an authored 3×..12×-outline-width invisible clearance through slot 1 before black outlining.
+    applyPatternStackToTintedImage, // Shared primary+overpass and opt-in fused-primary compositor; slot 2 punches an authored 3×..12×-outline-width invisible clearance through slot 1 before black outlining.
     renderProfileWithWovenPatterns, // Stable adapter used by NpcAvatarPreview when later runtime wrappers replace the initially wrapped global renderer.
     decorateAvatarDataWithWovenItems, // Reuses the player's woven portrait marker contract for NPC/default clothing without duplicating renderer internals.
     patternStackForLayer: weavingPatternsForRole, // Character Studio edits the same per-layer primary/overpass data as the loom.
     resolveLayersForCosmetic: resolveIconLayers, // Editor layer choices follow species/gender sprite roles from the production garment resolver.
     hasBehindView,
     iconSpriteForCosmetic,
-    hasWovenPattern: item => !!item?.furHood || weavingHasAnyDecoration(item?.weaving), // Compatibility API means "needs the fully-composited clothing path"; trim-only garments qualify too.
+    requiresExtendedMaskRedye: festivalMaskAccent, // Grehlr's authored third dye exists even without a woven pattern.
+    hasWovenPattern: item => !!festivalMaskMaterial(item) || !!item?.furHood || weavingHasAnyDecoration(item?.weaving), // Compatibility API means "needs the fully-composited clothing path"; trim-only garments qualify too.
     hasAddedTrim: item => weavingHasOptionalTrim(item?.weaving),
     reweaveMaterialCost,
     woolCostForSlot: slot => WOOL_COST_BY_SLOT[slot] || 1, // Commission quotes reuse the loom's actual wool cost per garment slot.
     debugSnapshot,
-    __test: Object.freeze({ isReweavableClothComponent, clothingColorHex, resolvePatternHex, baseCosmeticId, uniqueCraftCosmeticId, thirdTintKey, buildPatternMask, applyPatternToTintedImage, applyPatternStackToTintedImage, labelPatternCells, behindViewUrlsFor, behindViewResultFor, buildPortraitPatternMap, collectPatternImageUrls, resolveIconLayerUrls, patternRolesForLayers, layersUseSecondaryDye, iconLayersForView, cosmeticConfig, summarizeWeavingLabel, weavingPatternForRole, weavingPatternsForRole, normalizePatternStack, forcedOverpassPatternForWeaving, withForcedOverpass, weavingSwapsPatternColorsForRole, weavingHasAnyPattern, weavingHasOptionalTrim, weavingHasAnyDecoration, normalizeTrimDyeSlot, clothingTrimConfig, authoredTrimPatternFromManifest, authoredTrimPatternForCosmetic, variantKeyForSourceUrl, trimColorHexForDescriptor, weavingCarriesSavedPattern, gearHasEquippedWovenClothing, requestSessionReadyPlayerAvatarRefresh, decorateAvatarDataWithWovenItems, materializeWeavingLibrarySnapshots, docsRelativeUrl, standaloneAssetUrl, frameShapeFor, wovenIconVisualKey, reweaveMaterialCost, consumeWoolWithQuality, craftFromLoom, resolvedPatternMeshScale, buildMotifClusterSeparatorMask, adjustMaskThickness, buildPatternOutlineMask, scaledOutlineWidth, overpassClearanceMultiplier, exactDirectMaskPass, patternWorkPad, patternGarmentPixelEligible, directTrimOutlineSurfacePixelEligible, directTrimAuthoredOutlinePixel, suppressGeneratedOutlineAgainstAuthoredOutline, patternCellOffset }),
+    rasterQueueSnapshot:()=>({pending:weavingRasterQueue.length,active:!!runningRaster,activePriority:runningRaster?.rank??null,promotions:rasterPromotions}), // Cheap primitive snapshot for the existing hitch recorder.
+    __test: Object.freeze({ composeWeavingPixels, readWeavingAlpha, prepareWeavingMotif, prepareWeavingMotifBuffer, buildPatternMaskAsync, festivalMaskRecipe, hasCollectedFestivalMask, missingMaskMaterial, consumeFestivalMaskMaterials, weavingUsesCrossDyePatterns, patternInkHexForLayer, dyeRoutedPatterns, spriteLayerPaletteKey, paletteKeysForCosmeticSprites, isReweavableClothComponent, clothingColorHex, resolvePatternHex, baseCosmeticId, uniqueCraftCosmeticId, thirdTintKey, buildPatternMask, applyPatternToTintedImage, applyPatternStackToTintedImage, labelPatternCells, behindViewUrlsFor, behindViewResultFor, buildPortraitPatternMap, collectPatternImageUrls, resolveIconLayerUrls, patternRolesForLayers, layersUseSecondaryDye, iconLayersForView, cosmeticConfig, summarizeWeavingLabel, weavingPatternForRole, weavingPatternsForRole, normalizePatternStack, fuseSampledPatternMasks, compactPatternCacheKey, cachedPatternedCanvas, rememberPatternedCanvas, clearPatternedCanvases, forcedOverpassPatternForWeaving, withForcedOverpass, weavingSwapsPatternColorsForRole, weavingHasAnyPattern, weavingHasOptionalTrim, weavingHasAnyDecoration, normalizeTrimDyeSlot, clothingTrimConfig, authoredTrimPatternFromManifest, authoredTrimPatternForCosmetic, variantKeyForSourceUrl, trimColorHexForDescriptor, weavingCarriesSavedPattern, gearHasEquippedWovenClothing, requestSessionReadyPlayerAvatarRefresh, decorateAvatarDataWithWovenItems, materializeWeavingLibrarySnapshots, docsRelativeUrl, standaloneAssetUrl, frameShapeFor, wovenIconVisualKey, reweaveMaterialCost, consumeWoolWithQuality, craftFromLoom, resolvedPatternMeshScale, buildMotifClusterSeparatorMask, adjustMaskThickness, buildPatternOutlineMask, scaledOutlineWidth, overpassClearanceMultiplier, exactDirectMaskPass, patternWorkPad, patternGarmentPixelEligible, directTrimOutlineSurfacePixelEligible, directTrimAuthoredOutlinePixel, suppressGeneratedOutlineAgainstAuthoredOutline, patternCellOffset }),
   });
   window.__clothingWeavingDebug = debugSnapshot;
 

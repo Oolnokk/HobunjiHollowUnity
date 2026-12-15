@@ -107,7 +107,7 @@
     if(!plan?.ok||!api?.generateInteriorLocale||!api?.takePreviewRoots)
       throw new Error('Native V50 generation requires a valid plan and generator');
     for(const floor of plan.floors.filter(item=>item.nativePort)){
-      let failure=null; // Keep retries local to the failed floor; accepted snapshots belong to the caller's cleanup lifecycle.
+      let failure=null; // Keep the last error (including its retryable name) while accepted snapshots belong to the caller's cleanup lifecycle.
       for(let retry=0;retry<6;retry++){
         try{
           const generated=await api.generateInteriorLocale({
@@ -124,9 +124,13 @@
           api.snapMechanismState(0); // Preserve genuine unsolved V50 puzzles; the native game bridge now owns their interactive state.
           records.push({floor:floor.floor,generated,roots:api.takePreviewRoots({snapshot:true,floor:floor.floor})});
           failure=null;break;
-        }catch(error){failure=String(error?.message||error);}
+        }catch(error){failure=error||new Error('Unknown V50 generation failure');}
       }
-      if(failure)throw new Error('V50 could not generate traversable floor '+floor.floor+': '+failure);
+      if(failure){
+        const error=new Error('V50 could not generate traversable floor '+floor.floor+': '+String(failure?.message||failure));
+        if(failure.name==='V50PillarClearanceError')error.name=failure.name; // Exhausted local retries can reroll the parent ruin.
+        throw error;
+      }
     }
     return records;
   }
@@ -207,6 +211,7 @@
     owner.lightSources=()=>owner.disposed?[]:brazierLights; // Read-only compositor feed, owned by this native floor runtime.
     const disposeMeshes=new Set(),controls=[],scopes=[]; // These are owned by native V50 floors, not the existing one-floor V50 entry.
     const views=[];
+    const benchOwners=[]; // Optional seat registrations belong to each native floor generation.
     function addControl(control){ruin.controls.push(control);controls.push(control);}
     function removeControl(control){
       const i=ruin.controls.indexOf(control);if(i>=0)ruin.controls.splice(i,1);
@@ -216,7 +221,7 @@
       const mesh=new THREE.Mesh(geometry,mat);mesh.name=name;mesh.position.set(x,y,z);
       mesh.userData.devRuinFootprintIgnore=true;parent.add(mesh);return mesh;
     }
-    function setGate(stage,blocked,silent=false){
+    function setGatePhysical(stage,blocked,silent=false){
       const {grid,tiles,object,surfaceY,height}=stage.gate;
       const lower=grid.yToLevel(surfaceY+.01),upper=grid.yToLevel(surfaceY+height-.01); // Cover the actual plateau doorway, not the story's nominal Y=0 slice.
       if(lower<0||upper>=grid.levels)throw new Error('Native V50 gate exceeds its height-aware voxel grid');
@@ -227,6 +232,14 @@
       if(blocked){root.GameFeel?.cancelSink?.(object);object.visible=true;}
       else if(object.visible){if(!silent)root.RuinInteractionAudio?.mechanism?.(object,{size:4});if(silent||!root.GameFeel?.sinkAway?.(object))object.visible=false;} // Restored doors skip the cinematic sink and audio.
       else object.visible=false;
+    }
+    function setGate(stage,blocked,silent=false){
+      if(stage?.gate){
+        stage.gate.unlocked=!blocked; // Puzzle progression is permanent; physical open/close is reversible.
+        stage.gate.seenApproach=silent; // Restored saves start with normal auto-closing doors; a newly solved gate stays open through its reveal.
+        stage.gate.openPhysical=!blocked;
+      }
+      setGatePhysical(stage,blocked,silent);
     }
     function updateGoals(){
       ruin.shaftLayerRuntime?.setNativeGoalState?.(owner.total,owner.lit);
@@ -249,6 +262,7 @@
           object?.parent?.remove?.(object); // Do not traverse and dispose native mesh resources again with the corridor root.
         }
       }
+      for(const seating of benchOwners)seating.dispose();
       for(const fire of nativeFlames)fire.dispose?.(); // Native floor rerolls release the exact authored campfire particle renderer.
       for(const control of [...controls])removeControl(control);
       for(const scope of scopes){DS.clearScope(scope);Dev.unregisterShaftGrid?.(scope);}
@@ -310,6 +324,32 @@
           group.add(particles);
         }
         options.prepareMaterials?.(nativeRoot); // V50's *existing* unlit stone conversion is shared with floor zero.
+        let nativeFloorMesh=null; // The floor used by held-object depth replay on this upper story, independent of wall pieces.
+        nativeRoot.traverse(node=>{if(!nativeFloorMesh&&node.isMesh&&node.userData?.wallBuilderRecipe==='wallrecipe2.json')nativeFloorMesh=node;});
+        if(nativeFloorMesh){
+          nativeFloorMesh.userData.hobunjiRuinFloorSurface=true; // Flat upper-story V50 floors have no plateau data but still need selective x-ray.
+          root.HeldObjectRenderOrder?.markGroundMesh?.(nativeFloorMesh,'interior-floor');
+        }
+        const RoomSystem=root.RuinRoomSystem,faces=root.RuinWallFaces; // Shared with authored wing rooms; no per-native-floor room manager or scene.
+        const nativeRooms=RoomSystem?.v50Rooms?.(meta,{
+          originX:place.originX,originZ:place.originZ,tileScale:options.tileScale||2,
+          y:floor.y+(Number(meta.floorSurfaceY)||0),prefix:'v50-f'+item.floor,theme:ruin.theme,
+          supportYAt:(x,z)=>floor.y+(heights.get(key(Math.floor(x),Math.floor(z)))??(Number(meta.floorSurfaceY)||0)), // Room ownership samples the same authored support tiles as physics and native gate collision.
+        })||[];
+        ruin.shaftLayerRuntime?.registerRooms?.(nativeRooms); // Room IDs apply to AI/light isolation even on V50's original physical layout.
+        if(faces?.buildQuads&&faces?.toGeometry){
+          const roofHeight=floor.y+(Number(meta.floorSurfaceY)||0)+(Number(meta.wallHeight)||3); // Every native room gets a ceiling at its own story's wall-top datum.
+          for(const room of nativeRooms){
+            const roofData=faces.buildQuads([{
+              axis:'y',side:-1,plane:0,a0:0,a1:room.w,b0:0,b1:room.d,
+            }],{origin:{x:room.x,y:roofHeight,z:room.z},size:{x:1,y:1,z:1},patch:{h:6,v:6}});
+            const roof=new THREE.Mesh(faces.toGeometry(THREE,roofData),material);
+            roof.name='ruin-native-room-ceiling-'+room.id;
+            roof.userData.ruinRoomId=room.id;
+            roof.userData.devRuinFootprintIgnore=true;
+            group.add(roof); // Downward-wound roof leaves the overhead third-person camera unobstructed.
+          }
+        }
         NativeMechanisms.namespace(nativeRoot,item.floor); // Prevent V50's per-generation mechanism IDs colliding across stacked stories.
         let minLocalY=0,maxLocalY=0;
         for(const localY of heights.values()){
@@ -445,6 +485,7 @@
               tick:()=>{
                 if(challenge.disposed||challenge.solved||owner.disposed||record.solved!==i
                   ||!record.nativeMechanisms.isSolved(authored.id))return;
+                record.nativeMechanisms.acceptSolution(authored.id); // Latched exit mechanism keeps opening after room progression advances.
                 challenge.solved=true;record.solved++;options.onProgressChange?.();root.RuinInteractionAudio?.puzzleComplete?.();setGate(challenge,false);
                 options.showToast?.('A mechanism grinds — the next chamber unlocks.',true);
                 options.onStateChange?.();
@@ -454,6 +495,7 @@
           }else{
             challenge=Challenges.compose({
               THREE,parent:group,room:world,id:challengeId,kind,y:challengeY,
+              ruinTier:ruin.tier??plan.options?.tier??null, // Native V50 stages inherit the same rarity as the shaft wings.
               isActive:()=>!owner.disposed&&record.solved===i,
               getPlayerPosition,getPlayerY,addControl,removeControl,
               onLink:options.onStateChange,onError:options.onError,
@@ -481,7 +523,8 @@
           const object=authoredGate?authoredGate.object:primitive(group,'v50-native-gate-'+item.floor+'-'+i,
             new THREE.BoxGeometry(door.axis==='x'?.8:span,gateHeight,door.axis==='x'?span:.8),
             gateMaterial,x,surfaceY+gateHeight/2,z);
-          challenge.gate={tiles,object,grid,surfaceY,height:gateHeight};
+          challenge.gate={tiles,object,grid,surfaceY,height:gateHeight,
+            proximityDoor:{x,y:surfaceY,z}}; // Reused by the shared room-door policy; never recomputed from a retracting slab every frame.
           setGate(challenge,true);
           record.challenges.push(challenge);
         }
@@ -493,6 +536,7 @@
         const flame=new THREE.Group(); // No solid cone: the same campfire visual as a player-placed brazier fire.
         flame.name='v50-native-brazier-flame-'+item.floor;
         flame.position.set(cx,goalY+1.22,cz);flame.visible=false;group.add(flame);
+        flame.userData.torchIgnitionBounds=[-.40,-.08,-.40,.40,.85,.40]; // Manual lighting and save restoration share the same visible flame gate.
         const flameTone=ruin.lichColor||({tothal:'#8fd6ff',hronal:'#ff8a3a',kanthic:'#b47bff'})[ruin.theme]||'#ff8b3d'; // Native upper-floor wing goals share the authored lich's real glow.
         const flameHex=/^#[a-f0-9]{6}$/i.test(String(flameTone))?parseInt(String(flameTone).slice(1),16):0xff8b3d;
         const flameRGB=[(flameHex>>16)&255,(flameHex>>8)&255,flameHex&255]; // Used by both campfire particles and the Kanthic darkness mask.
@@ -500,7 +544,7 @@
         const flameBright=(brightRGB[0]<<16)|(brightRGB[1]<<8)|brightRGB[2];
         const flameVisual=root.PersistentGroundFire?.attachCampfireFlame?.(flame,{scale:1.08,rateScale:.95,colorA:'#'+flameBright.toString(16).padStart(6,'0'),colorB:'#'+flameHex.toString(16).padStart(6,'0')}); // The shared emitter only accepts six-digit hex strings.
         if(flameVisual)nativeFlames.push(flameVisual);
-        const brazierLight={x:cx,y:goalY+1.4,z:cz,floorY:goalY,radius:10.5,strength:.98,
+        const brazierLight={x:cx,y:goalY+1.4,z:cz,floorY:goalY,radius:10.5,strength:.98,flameAnchor:flame,
           color:flameRGB,active:false}; // Uses actual raised support Y, not the nominal story level; otherwise native plateau light floats underground.
         if(ruin.theme==='kanthic')brazierLights.push(brazierLight);
         record.goalBrazier={pedestal,flame,restoreLit:()=>{
@@ -527,6 +571,11 @@
             options.showToast?.(network?.complete?'All wing braziers are lit — the Great Door\'s binding breaks.':network?.braziers?`Wing brazier ignited (${network.lit}/${network.braziers}).`:'Wing brazier ignited.',true);
           }
         });
+        const stageIds=new Set(analysis.stages.map(room=>String(room.id))); // Optional seats never occupy a stage's active puzzle hardware or future travel.
+        const eligible=nativeRooms.filter(room=>!stageIds.has(room.id.slice(room.id.indexOf(':')+1)));
+        const projected=root.RuinStoneBenches?.projectRooms?.(meta,{x:place.originX,z:place.originZ},place.cs,floor.y,eligible);
+        const seating=root.RuinStoneBenches?.mount?.({scene:rec.scene,clearanceRoot:group,parent:group,rooms:projected,scope,controls,addControl,removeControl,tag:'ruin-benches-native-'+item.floor,limit:1,showToast:options.showToast});
+        if(seating)benchOwners.push(seating); // Mount only after stage hardware and the goal brazier.
         views.push({floor:item.floor,root:group});
       }
       updateGoals();
@@ -538,10 +587,29 @@
       for(const {floor,root:group} of views)
         group.visible=plan.floors[floor].y<=y+.8;
       for(const fire of nativeFlames)fire.update?.(Math.max(0,Math.min(.05,dt))); // No second render clock.
+      const player=getPlayerPosition?.(); // Native V50 solved gates also close when traversed, without a map transition.
       for(const record of owner.records){
-        record.nativeMechanisms?.tick?.(dt); // V50 solution signals and moving-support transforms are applied before gates test completion.
-        record.challenges[record.solved]?.tick?.(dt);
-        for(let i=0;i<record.solved;i++)record.challenges[i]?.animate?.(dt);
+        const currentStage=record.analysis.stages?.[record.solved];
+        const currentId=currentStage?'v50-f'+record.floor+':'+currentStage.id:null;
+        const active=!root.RuinRoomSystem?.isRoomActive||!currentId||root.RuinRoomSystem.isRoomActive(currentId);
+        if(active)record.nativeMechanisms?.tick?.(dt); // Current room owns its authored puzzle mechanisms.
+        else record.nativeMechanisms?.tickDormant?.(dt); // Complete accepted exit motion and transit doors, without waking inactive puzzles.
+        for(const challenge of record.challenges){
+          const gate=challenge.gate;
+          if(!gate?.unlocked||!player)continue;
+          const near=root.RuinRoomSystem?.doorNear?.(player,gate.proximityDoor,gate.openPhysical,y)
+            ??(Math.abs(y-gate.surfaceY)<1.5&&Math.hypot(player.x-gate.proximityDoor.x,player.z-gate.proximityDoor.z)<2.7);
+          if(near)gate.seenApproach=true;
+          const open=near||!gate.seenApproach; // Newly solved gate stays open for its first crossing and reveal pan.
+          if(open!==gate.openPhysical){
+            setGatePhysical(challenge,!open,true);gate.openPhysical=open;
+          }
+        }
+        const pendingChallenge=record.challenges[record.solved]; // The native source mechanism, not active-room presentation, is authoritative once an input has genuinely solved it.
+        if(active || pendingChallenge?.kind==='v50Authored'
+          &&record.nativeMechanisms?.isSolved?.(pendingChallenge.nativeMechanism?.id))
+          pendingChallenge?.tick?.(dt); // Finalize a completed exit even when the player stands just outside the chamber's ownership bounds.
+        if(active)for(let i=0;i<record.solved;i++)record.challenges[i]?.animate?.(dt);
       }
     };
     owner.serializeProgress=()=>Object.fromEntries(owner.records.map(record=>[
@@ -555,7 +623,10 @@
         if(!data||!Number.isInteger(data.solved)||data.solved<0||data.solved>record.challenges.length)continue;
         for(let i=0;i<data.solved;i++){
           const challenge=record.challenges[i];
-          if(challenge?.kind==='v50Authored')challenge.solved=true;
+          if(challenge?.kind==='v50Authored'){
+            challenge.solved=true;
+            record.nativeMechanisms?.acceptSolution?.(challenge.nativeMechanism.id,true); // Restored authored exit starts at its completed physical pose.
+          }
           setGate(challenge,false,true); // Restore the collision grid as well as the visible door.
         }
         record.solved=data.solved;

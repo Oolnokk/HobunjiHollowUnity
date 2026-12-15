@@ -114,8 +114,15 @@
   // unusual (skinned, instanced, morph targets, custom draw range, geometry
   // that keeps changing) falls back to three's untouched raycast, as do
   // unbounded picking rays (far = Infinity), so editors/pickers are unchanged.
-  const ACCEL_MIN_TRIANGLES = 2000;
+  // Town house shells (760-2,000 triangles) used to sit under the old
+  // 2,000 floor and cost ~0.4 ms per boom ray between them; mid-size meshes
+  // now chunk too, into smaller chunks (see chunkTarget) so a short ray
+  // still prunes most of them.
+  const ACCEL_MIN_TRIANGLES = 600;
   const ACCEL_TARGET_TRIANGLES_PER_CHUNK = 400;
+  const ACCEL_MIN_TRIANGLES_PER_CHUNK = 96;
+  const ACCEL_CHUNKS_FOR_MID_MESHES = 16; // A mid-size mesh aims for about this many chunks.
+  const chunkTarget = total => Math.min(ACCEL_TARGET_TRIANGLES_PER_CHUNK, Math.max(ACCEL_MIN_TRIANGLES_PER_CHUNK, total / ACCEL_CHUNKS_FOR_MID_MESHES));
   const ACCEL_MAX_GRID = 14; // Cells per axis.
   const ACCEL_MAX_BOUNDED_FAR = 1e5; // At or beyond this a ray behaves like a picking ray.
   const ACCEL_MAX_REBUILDS = 3; // A geometry rewritten more often than this is animated: stop chunking it...
@@ -235,7 +242,7 @@
           if (cz < minZ) minZ = cz; if (cz > maxZ) maxZ = cz;
         }
       }
-      const cellsWanted = Math.max(1, Math.round(total / ACCEL_TARGET_TRIANGLES_PER_CHUNK));
+      const cellsWanted = Math.max(1, Math.round(total / chunkTarget(total)));
       const spanX = Math.max(1e-6, maxX - minX), spanY = Math.max(1e-6, maxY - minY), spanZ = Math.max(1e-6, maxZ - minZ);
       const edge = Math.cbrt(spanX * spanY * spanZ / cellsWanted) || Math.max(spanX, spanY, spanZ);
       const gx = Math.min(ACCEL_MAX_GRID, Math.max(1, Math.ceil(spanX / Math.max(edge, spanX / ACCEL_MAX_GRID))));
@@ -418,7 +425,97 @@
     return acceleratedRaycast.__hobunjiBoundedRayAccel;
   }
 
+  // ---------------------------------------------------------------------
+  // Per-instance ray filter for InstancedMesh.
+  //
+  // The bundled InstancedMesh.raycast (r128 shape) has no bounds test at all:
+  // for EVERY instance it multiplies the instance matrix into a world matrix
+  // and runs Mesh.raycast. Town walls are instanced bricks, so one camera
+  // boom ray through a street walked ~5,800 instances (~0.9 ms per ray,
+  // every frame). This wrapper caches each instance's world bounding sphere
+  // (the exact sphere Mesh.raycast would compute and test first) and only
+  // runs three's per-instance path for instances the ray can touch: the
+  // infinite ray for picking rays, the [0, far] segment for bounded rays.
+  // Every skipped instance is one three would have rejected or whose hits
+  // would all lie outside [near, far], so results are unchanged. The cache
+  // is rebuilt when the instance matrices, count, geometry sphere or the
+  // mesh's world matrix change, so moving instanced meshes stay exact.
+  function installInstancedRayFilter(THREE) {
+    const proto = THREE?.InstancedMesh?.prototype;
+    const original = proto?.raycast;
+    if (typeof original !== 'function') return null;
+    if (original.__hobunjiInstancedRayFilter) return original.__hobunjiInstancedRayFilter;
+    const CACHE = Symbol('instancedRayFilter');
+    const stats = { enabled: true, calls: 0, rebuilds: 0, instancesTested: 0, instancesSkipped: 0 };
+    const stand = new THREE.Mesh(); // Stand-in carrying the instance's geometry/material/world matrix.
+    const instanceLocal = new THREE.Matrix4();
+    const instanceWorld = new THREE.Matrix4();
+    const sphere = new THREE.Sphere();
+    const hits = [];
+
+    function cacheFor(mesh, geoSphere) {
+      const elements = mesh.matrixWorld.elements, version = mesh.instanceMatrix.version, count = mesh.count;
+      let cache = mesh[CACHE];
+      if (cache && cache.version === version && cache.count === count && cache.geometry === mesh.geometry
+        && cache.cx === geoSphere.center.x && cache.cy === geoSphere.center.y && cache.cz === geoSphere.center.z && cache.r === geoSphere.radius) {
+        let same = true;
+        for (let i = 0; i < 16; i++) if (cache.world[i] !== elements[i]) { same = false; break; }
+        if (same) return cache;
+      }
+      if (!cache || cache.spheres.length < count * 4) cache = mesh[CACHE] = { spheres: new Float64Array(Math.max(4, count * 4)), world: new Float64Array(16) };
+      cache.version = version; cache.count = count; cache.geometry = mesh.geometry;
+      cache.cx = geoSphere.center.x; cache.cy = geoSphere.center.y; cache.cz = geoSphere.center.z; cache.r = geoSphere.radius;
+      for (let i = 0; i < 16; i++) cache.world[i] = elements[i];
+      const out = cache.spheres;
+      for (let i = 0; i < count; i++) {
+        mesh.getMatrixAt(i, instanceLocal);
+        instanceWorld.multiplyMatrices(mesh.matrixWorld, instanceLocal);
+        sphere.copy(geoSphere).applyMatrix4(instanceWorld);
+        out[i * 4] = sphere.center.x; out[i * 4 + 1] = sphere.center.y; out[i * 4 + 2] = sphere.center.z; out[i * 4 + 3] = sphere.radius;
+      }
+      stats.rebuilds++;
+      return cache;
+    }
+
+    function filteredRaycast(raycaster, intersects) {
+      const geometry = this.geometry;
+      if (!stats.enabled || this.material === undefined || !geometry?.isBufferGeometry || !this.instanceMatrix || !(this.count > 0)) return original.call(this, raycaster, intersects);
+      if (geometry.boundingSphere === null) geometry.computeBoundingSphere();
+      const geoSphere = geometry.boundingSphere;
+      if (!geoSphere || !Number.isFinite(geoSphere.radius)) return original.call(this, raycaster, intersects);
+      stats.calls++;
+      const cache = cacheFor(this, geoSphere);
+      const ray = raycaster.ray, o = ray.origin, d = ray.direction;
+      const far = raycaster.far;
+      // Segment pruning needs a unit direction (Raycaster's contract); anything else uses the infinite ray only.
+      const bounded = far < 1e5 && Math.abs(d.x * d.x + d.y * d.y + d.z * d.z - 1) <= 1e-4;
+      const s = cache.spheres;
+      stand.geometry = geometry; stand.material = this.material;
+      for (let i = 0; i < this.count; i++) {
+        const cx = s[i * 4] - o.x, cy = s[i * 4 + 1] - o.y, cz = s[i * 4 + 2] - o.z, r = s[i * 4 + 3];
+        // Slightly widened so float rounding can only keep an instance three would test, never drop one.
+        const rr = r * r * (1 + 1e-6) + 1e-9;
+        let t = cx * d.x + cy * d.y + cz * d.z;
+        if (bounded) { if (t < 0) t = 0; else if (t > far) t = far; } else if (t < 0) t = 0;
+        const dx = cx - d.x * t, dy = cy - d.y * t, dz = cz - d.z * t;
+        if (dx * dx + dy * dy + dz * dz > rr) { stats.instancesSkipped++; continue; }
+        stats.instancesTested++;
+        this.getMatrixAt(i, instanceLocal);
+        stand.matrixWorld = instanceWorld.multiplyMatrices(this.matrixWorld, instanceLocal);
+        stand.raycast(raycaster, hits);
+        for (let h = 0; h < hits.length; h++) { const hit = hits[h]; hit.instanceId = i; hit.object = this; intersects.push(hit); }
+        hits.length = 0;
+      }
+    }
+    filteredRaycast.__hobunjiInstancedRayFilter = { stats, original };
+    proto.raycast = filteredRaycast;
+    return filteredRaycast.__hobunjiInstancedRayFilter;
+  }
+
   const accelerator = installBoundedRayAccelerator(typeof window !== 'undefined' ? window.THREE : null);
+  const instancedFilter = installInstancedRayFilter(typeof window !== 'undefined' ? window.THREE : null);
+  const setInstancedRayFilterEnabled = (enabled) => { if (instancedFilter) instancedFilter.stats.enabled = !!enabled; };
+  const instancedRayFilterStats = () => (instancedFilter ? { ...instancedFilter.stats } : null);
   const setBoundedRayAcceleratorEnabled = (enabled) => { if (accelerator) accelerator.stats.enabled = !!enabled; };
   const boundedRayAcceleratorStats = () => (accelerator ? { ...accelerator.stats } : null);
   const prepareBoundedRayMesh = (mesh) => (accelerator ? accelerator.prepare(mesh) : false);
@@ -426,5 +523,6 @@
   window.CameraOcclusionChunks = Object.freeze({
     replaceLargeMeshes, MIN_TRIANGLES, CHUNK_SIZE,
     installBoundedRayAccelerator, setBoundedRayAcceleratorEnabled, boundedRayAcceleratorStats, prepareBoundedRayMesh, ACCEL_MIN_TRIANGLES,
+    installInstancedRayFilter, setInstancedRayFilterEnabled, instancedRayFilterStats,
   });
 })();

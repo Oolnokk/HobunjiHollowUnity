@@ -64,14 +64,23 @@
   }
 
   let _arcEls = [], _arcBd = null, _arcOpen = null, _arcSlots = [], _arcActive = -1;
+  let _lastAdventuringToolId = null; // Last confirmed equipment choice in the Adventuring Tools sub-arch (session only).
+  let _entryControllerSource = null; // Original physical controller input, used to reject navigation on its release frame.
+  let _entryControllerStick = null; // Physical opener's assigned stick for a special held entry arch; cleared with the arch.
   let _heldEntrySelectorKind = null; // Shared by keyboard/controller/pointer adapters so wheel input knows which held selector owns it.
   let _fadingEls = [];
+  let _itemCategoryControls = null; // Owns the visible previous/next category prompts while the item wheel is open.
+  let _lastItemCategoryJump = null; // Shown by the mobile-friendly item selector diagnostic API.
+  let _toolItemSession = false; // Retains item browsing under the original tool opener until its release/cancel.
 
   function _clearArc(keepBackdrop = false) {
+    if (_iScrollT) { clearInterval(_iScrollT); _iScrollT = null; } // A canceled/changed arch cannot keep its item scroll timer alive.
+    _iScrollDir = 0; // New wheel opens with no stale edge-sentinel direction.
+    _itemCategoryControls?.remove(); _itemCategoryControls = null; // Never leave category controls over a different selection arch.
     if (_arcBd && !keepBackdrop) { _arcBd.remove(); _arcBd = null; }
     _arcEls.forEach(e => e.remove()); _arcEls = [];
     _fadingEls.forEach(e => e.remove()); _fadingEls = [];
-    _arcSlots = []; _arcActive = -1; _arcOpen = null;
+    _arcSlots = []; _arcActive = -1; _arcOpen = null; _entryControllerStick = null; _entryControllerSource = null; _toolItemSession = false;
     deps.toolBtn.style.visibility = '';
     if (_itemBtn) _itemBtn.style.visibility = '';
   }
@@ -82,7 +91,9 @@
     el.className = 'arc-slot' + (extra ? ' ' + extra : '');
     el.style.cssText = `position:fixed;left:${pt.x}px;top:${pt.y}px;z-index:201;pointer-events:none;`;
     el.innerHTML = `<span class="arc-icon">${icon}</span>`
-                 + (label ? `<span class="arc-label">${label}</span>` : '');
+                 + (label ? `<span class="arc-label">${label}</span>` : '')
+                 + (extra?.includes('flask-charge-tile') ? '<span class="flask-charge-overlay" aria-hidden="true"></span>' : '');
+    if(extra?.includes('flask-charge-tile'))window.AlchemyFlasks?.applyChargeStyle?.(el.style);
     document.body.appendChild(el);
     _arcEls.push(el);
     return el;
@@ -104,19 +115,45 @@
     document.body.appendChild(_arcBd);
     const activeTool = deps.getActiveTool();
     const backBurden=window.Shattercasks?.backCarriedInfo?.(); // Adds one virtual entry without modifying saved equipment slots.
-    const slots=backBurden?[...deps.WHEEL_SLOTS,'backBurden']:deps.WHEEL_SLOTS;
+    const slots=['adventuringGateway',...(backBurden?['backBurden']:[]),...deps.WHEEL_SLOTS]; // Carryables sit between the Adventuring gateway and Shovel; regular tools retain their order.
     const n=slots.length,step=n>1?(ARC_S-ARC_E)/(n-1):0;
     slots.forEach((slot, i) => {
       const deg = ARC_S - i * step;
+      const isGateway=slot==='adventuringGateway';
       const isBack=slot==='backBurden';
       const eq = !isBack?deps.equipmentSlots[slot]:null, def = eq ? deps.TOOL_ITEM_DEFS[eq] : null;
       const fallbackIcon = {shovel:'⛏️',hoe:'🪓',weapon:'🗡️',axe:'🪓',pick:'⛏️',harpoon:'🎣'}[slot] || '🔧';
-      const icon  = isBack?'🎒':deps.toolSelectIconHTML(def, fallbackIcon, '1.4em');
-      const label = isBack?backBurden.displayName:({shovel:'Shovel',hoe:'Hoe',weapon:'Weapon',axe:'Axe',pick:'Pick',harpoon:'Harpoon'}[slot] || slot);
+      const icon  = isGateway?'🧭':isBack?'🎒':deps.toolSelectIconHTML(def, fallbackIcon, '1.4em');
+      const label = isGateway?'Adventuring Tools':isBack?backBurden.displayName:({shovel:'Shovel',hoe:'Hoe',weapon:'Weapon',axe:'Axe',pick:'Pick',harpoon:'Harpoon'}[slot] || slot);
       const el = _mkSlot(deg, icon, label, activeTool === slot ? 'arc-active' : '');
       _arcSlots.push({ angle: deg, el, data: slot });
       if (activeTool === slot) _arcActive = i;
     });
+    if (_arcActive < 0) _setActive(Math.max(0, slots.indexOf(deps.WHEEL_SLOTS[0]))); // Default to the first real tool, not the optional burden or gateway.
+    if (deps.getInventoryStackItems?.()?.length && document.head) _showItemCategoryControls(); // The same category controls also enter the remembered item group from Tools.
+  }
+
+  function _openAdventuringArc() {
+    const available = window.AdventuringTools?.entries?.() || [];
+    const remembered = available.find(entry => entry.id === _lastAdventuringToolId && !entry.disabled); // Match the current registry by stable tool ID.
+    const initial = remembered || available.find(entry => entry.active && !entry.disabled)
+      || (available.length === 1 && !available[0].disabled ? available[0] : null); // Preserve the original first-open behavior.
+    _openEntries('adventuring', [
+      {id:'back',icon:'↩',label:'Back to Tools',onSelect:_openToolArc},
+      ...available.map(entry => ({
+        ...entry, active:false, initial:entry === initial,
+        onSelect:() => {
+          if (typeof entry.onSelect !== 'function') return false;
+          const result = entry.onSelect(); // Equip via the registry; explicit failures must not change recall.
+          if (result !== false && result?.ok !== false) _lastAdventuringToolId = entry.id;
+          return result;
+        },
+      })),
+      {id:'instrument',icon:'♫',label:'Play instrument',onSelect:()=>{
+        _clearArc(); // Remove the selector before the instrument claims gameplay input and camera ownership.
+        window.MusicMinigame?.beginPlayerSession?.({initialMode:'puzzle'});
+      }},
+    ]); // Instruments are a session action, not an adventuring equipment slot or unlock.
   }
 
   function _openAmmoArc() {
@@ -223,20 +260,21 @@
       _arcBd.className = 'arc-backdrop';
       let pointerId = null; // One pointer owns general entry-arch navigation until commit/cancel.
       _arcBd.addEventListener('pointerdown', event => {
+        if (_arcOpen === 'entries:action-overflow' || _entryControllerStick) { event.preventDefault(); return; } // Only the original physical opener may commit this wheel.
         pointerId = event.pointerId;
         try { _arcBd.setPointerCapture(pointerId); } catch (error) { /* Pointer capture is an optional enhancement. */ }
         _arcMove(event.clientX, event.clientY);
         event.preventDefault();
       });
-      _arcBd.addEventListener('pointermove', event => { if (event.pointerId === pointerId) _arcMove(event.clientX, event.clientY); });
-      _arcBd.addEventListener('pointerup', event => { if (event.pointerId === pointerId) { pointerId = null; _arcUp(); } });
-      _arcBd.addEventListener('pointercancel', event => { if (event.pointerId === pointerId) { pointerId = null; _clearArc(); } });
+      _arcBd.addEventListener('pointermove', event => { if (!_entryControllerStick && event.pointerId === pointerId) _arcMove(event.clientX, event.clientY); });
+      _arcBd.addEventListener('pointerup', event => { if (event.pointerId === pointerId) { pointerId = null; if (!_entryControllerStick) _arcUp(); } });
+      _arcBd.addEventListener('pointercancel', event => { if (event.pointerId === pointerId) { pointerId = null; if (!_entryControllerStick) _clearArc(); } });
       document.body.appendChild(_arcBd);
     }
     const n = entries.length, step = n > 1 ? (ARC_S - ARC_E) / (n - 1) : 0;
     entries.forEach((entry, index) => {
       const deg = ARC_S - index * step;
-      const extra = [(entry.active || entry.initial) ? 'arc-active' : '', entry.disabled ? 'blocked' : '', entry.className || ''].filter(Boolean).join(' ');
+      const extra = [(entry.active || entry.initial) ? 'arc-active' : '', entry.disabled ? 'blocked' : '', entry.className || '', (entry.flaskCharge || window.AlchemyFlasks?.isThrowingFlask?.(entry.id)) ? 'flask-charge-tile' : ''].filter(Boolean).join(' ');
       const el = _mkSlot(deg, entry.icon, entry.label, extra, radius);
       _arcSlots.push({ angle: deg, el, data: { ...entry, type: 'entry' } });
       if (entry.initial) _arcActive = index;
@@ -273,7 +311,7 @@
 
   function _openPotionBranch(branch) {
     const state = window.AlchemySystem?.potionCategoryState?.(deps.player) || {};
-    const healing = state.healing || {}, cures = state.cures || {}, buffs = state.buffs || {}, flasks = state.flasks || {};
+    const healing = state.healing || {}, cures = state.cures || {}, buffs = state.buffs || {};
     const urgent = state.inCombat !== false; // Outside combat, unavailable marks stay muted.
     const healingClass = `potion-category${healing.needed ? '' : ' muted'}${healing.urgentMissing ? ` unavailable${urgent ? ' urgent' : ''}` : ''}`;
     const curesUseful = (cures.usefulItems || []).length > 0;
@@ -285,7 +323,6 @@
     ] : [
       { id:'buffs', icon:`✨${buffs.owned ? '' : '<b class="category-x white">×</b>'}`, label:'Buffs', className:`potion-category${buffsUseful ? '' : ' muted'}`, disabled:!buffsUseful, onSelect:() => _openPotionItems('buffs') },
       { id:'utility', icon:'⚗️', label:'Utility', className:'potion-branch utility', onSelect:_openPotionRoot },
-      { id:'flasks', icon:`🫙${flasks.owned ? '' : '<b class="category-x white">×</b>'}`, label:'Flasks', className:`potion-category${flasks.owned ? '' : ' muted'}`, disabled:!flasks.owned, onSelect:() => _openPotionItems('flasks') },
     ];
     _openEntries(`potion-${branch}`, entries, _outerR());
   }
@@ -294,7 +331,7 @@
     const state = window.AlchemySystem?.potionCategoryState?.(deps.player) || {};
     const items = category === 'healing' ? state.healing?.usefulItems
       : category === 'cures' ? state.cures?.usefulItems
-        : category === 'buffs' ? state.buffs?.items : state.flasks?.items;
+        : category === 'buffs' ? state.buffs?.items : [];
     const itemEntries = (items || []).map(entry => {
       const definition = entry.recipe || window.AlchemySystem.RECIPE_DEFS[entry.payload.recipeId];
       const active = category === 'buffs' && window.AlchemySystem.activeEffects.some(effect => effect.recipeId === definition.id);
@@ -327,7 +364,7 @@
     slots.forEach((s, i) => {
       const deg = ARC_S - i * step, pt = _arcPt(deg);
       const k = s.type === 'arrow' ? `a${s.dir}` : `i${s.index}`;
-      const extra = s.type === 'arrow' ? 'arc-arrow' : (s.index === activeItemIndex ? 'arc-active' : '');
+      const extra = s.type === 'arrow' ? 'arc-arrow' : [s.index === activeItemIndex ? 'arc-active' : '',window.AlchemyFlasks?.isThrowingFlask?.(s.key) ? 'flask-charge-tile' : ''].filter(Boolean).join(' ');
       if (oldByKey.has(k)) {
         const old = oldByKey.get(k); kept.add(k);
         old.el.style.left = pt.x + 'px'; old.el.style.top = pt.y + 'px';
@@ -338,13 +375,16 @@
         el.className = 'arc-slot' + (extra ? ' ' + extra : '');
         el.style.cssText = `position:fixed;left:${pt.x}px;top:${pt.y}px;z-index:201;pointer-events:none;opacity:0;`;
         el.innerHTML = `<span class="arc-icon">${s.icon}</span>`
-                     + (s.label ? `<span class="arc-label">${s.label}</span>` : '');
+                     + (s.label ? `<span class="arc-label">${s.label}</span>` : '')
+                     + '<span class="flask-charge-overlay" aria-hidden="true"></span>'; // Slot reuse across categories is safe: the flask class owns visibility.
         document.body.appendChild(el);
         _arcEls.push(el);
         requestAnimationFrame(() => { el.style.opacity = '1'; });
         newSlots.push({ angle: deg, el, data: s });
       }
-      const iconEl = newSlots[newSlots.length - 1].el.querySelector('.arc-icon');
+      const slotEl=newSlots[newSlots.length - 1].el;
+      if(extra.includes('flask-charge-tile'))window.AlchemyFlasks?.applyChargeStyle?.(slotEl.style);
+      const iconEl = slotEl.querySelector('.arc-icon');
       if (s.type === 'item') {
         deps.applyItemSpriteIcon(iconEl, deps.ITEM_DEFS[s.key], s.key);
       }
@@ -366,6 +406,90 @@
     _arcActive = newSlots.findIndex(s => s.data.type === 'item' && s.data.index === activeItemIndex);
   }
 
+  function _jumpItemCategory(direction) {
+    if (_arcOpen === 'tool') {
+      const stacks = deps.getInventoryStackItems(); // Read the live, ordered inventory only on a category press.
+      if (!stacks.length) return false;
+      const remembered = deps.getActiveItemIndex(); // First jump recalls this exact stack instead of skipping its category.
+      const index = Number.isInteger(remembered) && remembered >= 0 && remembered < stacks.length ? remembered : 0;
+      deps.setHeldMode('item');
+      deps.setActiveItemIndex(index);
+      window.HudUpdate.refreshItemScroll(); deps.refreshActionBar();
+      _openItemArc();
+      _toolItemSession = true;
+      window.ItemArchCategoryColors?.refresh?.();
+      _lastItemCategoryJump = { from: null, to: stacks[index].key, direction: 'recall', at: Date.now() };
+      return true;
+    }
+    if (_arcOpen !== 'item') return false; // Shortcuts never open a closed wheel or interfere with potion/item commits.
+    const stacks = deps.getInventoryStackItems(); // Live owned, wheel-eligible stack order from game.js.
+    const oldIndex = deps.getActiveItemIndex(); // Used to preserve the selection if no other category exists.
+    const nextIndex = window.ItemArchCategoryColors?.nextCategoryIndex?.(stacks, oldIndex, direction) ?? -1; // One canonical category resolver for every input device.
+    if (nextIndex < 0 || nextIndex === oldIndex) return false;
+    if (_iScrollT) { clearInterval(_iScrollT); _iScrollT = null; }
+    _iScrollDir = 0; // Stops a held edge-sentinel scroll from undoing the category jump.
+    deps.setHeldMode('item');
+    deps.setActiveItemIndex(nextIndex);
+    window.HudUpdate.refreshItemScroll(); deps.refreshActionBar();
+    _iScroll = Math.max(0, Math.min(Math.max(0, stacks.length - ITEM_VIS), nextIndex - Math.floor(ITEM_VIS / 2))); // Centers the new group's first item when space allows.
+    _buildItemSlots();
+    window.ItemArchCategoryColors?.refresh?.();
+    _lastItemCategoryJump = { from: stacks[oldIndex]?.key || null, to: stacks[nextIndex]?.key || null, direction: direction < 0 ? 'previous' : 'next', at:Date.now() }; // Captures exact item keys for debugging on mobile.
+    return true;
+  }
+
+  function _positionItemCategoryControls() {
+    if (!_itemCategoryControls || (_arcOpen !== 'item' && _arcOpen !== 'tool')) return;
+    const promptAngle = 136; // Both prompts share the same arc tangent; Y is radially outside and A is inside.
+    const innerPoint = _arcPt(promptAngle, Math.max(48, _innerR() - 28)); // A is the bottom face button, nearest the wheel center.
+    const outerPoint = _arcPt(promptAngle, _outerR() + 60); // Y is the top face button, beyond the item and category-label arc.
+    const tangentDeg = promptAngle - 180; // SVG text curves follow the ring's local clockwise tangent.
+    const previousButton = _itemCategoryControls.querySelector('.item-category-prev'); // Inside prompt for LMB / controller A.
+    const nextButton = _itemCategoryControls.querySelector('.item-category-next'); // Outside prompt for RMB / controller Y.
+    if (previousButton) { previousButton.style.left = innerPoint.x + 'px'; previousButton.style.top = innerPoint.y + 'px'; previousButton.style.transform = 'translate(-50%,-50%) rotate(' + tangentDeg + 'deg)'; }
+    if (nextButton) { nextButton.style.left = outerPoint.x + 'px'; nextButton.style.top = outerPoint.y + 'px'; nextButton.style.transform = 'translate(-50%,-50%) rotate(' + tangentDeg + 'deg)'; }
+  }
+
+  function _showItemCategoryControls() {
+    if (_itemCategoryControls) return;
+    if (!document.getElementById('itemCategoryControlStyle')) {
+      const style = document.createElement('style'); // Shared responsive presentation for mouse/controller prompts and stacked mobile arrows.
+      style.id = 'itemCategoryControlStyle';
+      style.textContent = [
+        '#itemCategoryControls{position:fixed;inset:0;z-index:205;pointer-events:none}',
+        '#itemCategoryControls .item-category-control{position:fixed;display:grid;place-items:center;width:156px;height:48px;padding:0;box-sizing:border-box;border:0;background:transparent;color:var(--border-bright,#f9e28a);font-weight:800;font-size:12px;line-height:1.15;font-family:inherit;box-shadow:none;pointer-events:auto;touch-action:manipulation;cursor:pointer}',
+        '#itemCategoryControls .item-category-desktop-label{display:block;width:156px;height:48px;overflow:visible;filter:drop-shadow(0 1px 2px #000) drop-shadow(0 0 5px rgba(249,226,138,.7))}',
+        '#itemCategoryControls .item-category-desktop-label text{fill:currentColor;font-family:inherit;font-size:12px;font-weight:800;letter-spacing:.05em}',
+        '#itemCategoryControls .item-category-control:focus-visible{outline:2px solid var(--border-bright,#f9e28a);outline-offset:2px}',
+        '#itemCategoryControls .item-category-mobile-arrow{display:none}',
+        '@media (pointer:coarse){#itemCategoryControls .item-category-control{left:max(10px,env(safe-area-inset-left,0px))!important;transform:none!important;width:52px;min-width:52px;height:52px;padding:0;border:1px solid var(--border-bright,#f9e28a);border-radius:7px;background:var(--glass,rgba(18,24,34,.85));font-size:25px;top:auto!important}#itemCategoryControls .item-category-prev{top:calc(50vh - 56px)!important}#itemCategoryControls .item-category-next{top:calc(50vh + 4px)!important}#itemCategoryControls .item-category-desktop-label{display:none}#itemCategoryControls .item-category-mobile-arrow{display:block}}',
+      ].join('\n');
+      document.head.appendChild(style);
+    }
+    const controls = document.createElement('div'); // Created only for an open item arch and removed by _clearArc().
+    controls.id = 'itemCategoryControls';
+    for (const [direction, className, desktopLabel, mobileArrow, accessibleLabel] of [
+      [-1, 'item-category-prev', '◀  LMB / A', '↑', 'Previous item category'],
+      [1, 'item-category-next', 'RMB / Y  ▶', '↓', 'Next item category'],
+    ]) {
+      const button = document.createElement('button'); // Each on-screen prompt is also a usable control, including for mobile multitouch.
+      button.type = 'button'; button.className = 'item-category-control ' + className;
+      button.setAttribute('aria-label', accessibleLabel);
+      const pathId = className + '-text-arc'; // Unique SVG text path for the same curved typography as the item category heading.
+      button.innerHTML = '<svg class="item-category-desktop-label" viewBox="0 0 156 48" aria-hidden="true"><defs><path id="' + pathId + '" d="M 4 40 Q 78 0 152 40"/></defs><text><textPath href="#' + pathId + '" startOffset="50%" text-anchor="middle">' + desktopLabel + '</textPath></text></svg><span class="item-category-mobile-arrow" aria-hidden="true">' + mobileArrow + '</span>';
+      button.addEventListener('pointerdown', event => {
+        if (event.pointerType !== 'mouse' || event.button !== 2) return;
+        event.preventDefault(); event.stopPropagation();
+        _jumpItemCategory(1); // Right-click advances even when the pointer is directly over a category prompt.
+      });
+      button.addEventListener('contextmenu', event => event.preventDefault()); // The desktop shortcut must not open a browser menu over its own prompt.
+      button.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); _jumpItemCategory(direction); });
+      controls.appendChild(button);
+    }
+    document.body.appendChild(controls);
+    _itemCategoryControls = controls;
+    _positionItemCategoryControls();
+  }
   function _openItemArc() {
     window.Spyglass?.endAim?.('item arch opened');
     _clearArc(); _arcOpen = 'item';
@@ -376,6 +500,7 @@
     _iScroll = Math.max(0, deps.getActiveItemIndex() - Math.floor(ITEM_VIS / 2));
     _iScrollDir = 0;
     _buildItemSlots();
+    _showItemCategoryControls();
   }
 
   function _arcMove(px, py) {
@@ -405,7 +530,7 @@
       }
     } else if (_arcOpen === 'entries:potion-medicine' || _arcOpen === 'entries:potion-utility') {
       const category = _arcSlots[best]?.data;
-      if (category && !category.disabled && ['healing', 'cures', 'buffs', 'flasks'].includes(category.id)) {
+      if (category && !category.disabled && ['healing', 'cures', 'buffs'].includes(category.id)) {
         _openPotionItems(category.id);
         _arcMove(px, py); // The replacement Cancel button becomes selected immediately under the uninterrupted drag.
       }
@@ -417,11 +542,13 @@
     if (!_arcOpen) return;
     const slot = _arcSlots[_arcActive];
     const selectedSpyglass = _arcOpen === 'entries:utilities' && slot?.data?.id === 'spyglass'; // Used to restore cursorless camera look only after the utility backdrop is gone.
-    if (slot && slot.data?.id !== 'spyglass') window.Spyglass?.stow?.('other utility or equipment selected');
+    if (slot && slot.data?.id !== 'spyglass' && _arcOpen !== 'entries:action-overflow') window.Spyglass?.stow?.('other utility or equipment selected');
     if (_arcOpen === 'tool' && slot) {
+      if(slot.data==='adventuringGateway'){_openAdventuringArc();return;}
       if(slot.data==='backBurden')window.Shattercasks?.takeFromBack?.();
       else {
-        deps.setHeldMode('tool'); deps.setLastHeldFarmTool(slot.data);
+        deps.setHeldMode('tool');
+        if (deps.WHEEL_SLOTS.includes(slot.data)) deps.setLastHeldFarmTool(slot.data); // Selecting a weapon is temporary: keep the last farm/adventuring tool in memory.
         deps.setActiveTool(slot.data); // calls refreshActionBar internally
       }
     } else if (_arcOpen === 'item' && slot?.data.type === 'item') {
@@ -442,6 +569,31 @@
 
   function _bindListeners() {
     _itemBtn = document.getElementById('itemBtn');
+    window.addEventListener?.('resize', _positionItemCategoryControls, { passive:true }); // Keeps desktop prompts aligned; the optional DOM hook preserves headless tool-recall regression tests.
+    document.addEventListener('pointerdown', event => {
+      if ((_arcOpen !== 'item' && _arcOpen !== 'tool') || event.pointerType !== 'mouse' || (event.button !== 0 && event.button !== 2)) return;
+      if (event.target?.closest?.('#itemCategoryControls, #itemBtn, #toolBtn')) return; // Respect the actual item hold gesture and the on-screen prompt buttons.
+      _jumpItemCategory(event.button === 0 ? -1 : 1);
+      event.preventDefault(); event.stopImmediatePropagation(); // A category click must not swing/use the selected item underneath the arch.
+    }, true);
+    document.addEventListener('pointerup', event => {
+      if ((_arcOpen !== 'item' && _arcOpen !== 'tool') || event.pointerType !== 'mouse' || (event.button !== 0 && event.button !== 2)) return;
+      if (event.target?.closest?.('#itemCategoryControls, #itemBtn, #toolBtn')) return;
+      event.preventDefault(); event.stopImmediatePropagation(); // Do not release a held world action when the mouse click was a category shortcut.
+    }, true);
+    document.addEventListener('click', event => {
+      if ((_arcOpen !== 'item' && _arcOpen !== 'tool') || (event.button !== 0 && event.button !== 2)) return;
+      if (event.target?.closest?.('#itemCategoryControls, #itemBtn, #toolBtn')) return;
+      // Some browsers emit click as a MouseEvent without pointerType. The wheel backdrop is
+      // the exclusive desktop category-click surface; never swallow touch-generated clicks.
+      if (event.pointerType && event.pointerType !== 'mouse') return;
+      if (!event.target?.closest?.('.arc-backdrop') && event.pointerType !== 'mouse') return;
+      event.preventDefault(); event.stopImmediatePropagation();
+    }, true);
+    document.addEventListener('contextmenu', event => {
+      if ((_arcOpen !== 'item' && _arcOpen !== 'tool') || event.target?.closest?.('#itemCategoryControls')) return;
+      event.preventDefault(); event.stopImmediatePropagation(); // Right-click turns categories instead of opening the browser context menu.
+    }, true);
     window._desktopSelectionArc = {
       openTool() {
         // Tool Select is claimed outright by the faced Shattercask, even for
@@ -449,18 +601,32 @@
         if(window.Shattercasks?.toolArchAction?.()==='pickup'){
           window.Shattercasks.toolArchTap();return;
         }
+        if (_arcOpen === 'item' && _toolItemSession) return; // A wheel tick from the same held tool opener must not reset the item category.
         if (_arcOpen !== 'tool') _openToolArc();
       },
       openItem() { if (_arcOpen !== 'item') _openItemArc(); },
       openAmmo() { if (_arcOpen !== 'entries:ammo') _openAmmoArc(); },
       openPotions() { _openPotionRoot(); },
       openUtilities() { if (_arcOpen !== 'entries:utilities') _openUtilitiesArc(); },
-      openEntries(mode, entries, options = {}) { _openEntries(mode, entries, options.radius || _outerR()); },
+      openEntries(mode, entries, options = {}) {
+        _openEntries(mode, entries, options.radius || _outerR());
+        if (typeof options.openerSource === 'string' && options.openerSource.startsWith('controller:')) {
+          _entryControllerSource = options.openerSource;
+          _entryControllerStick = window.ControllerSelectionUI?.stickForOpener?.(options.openerSource) || 'right';
+        }
+      },
+      flaskChargeStyles() { return _arcEls.filter(el=>el.classList.contains('flask-charge-tile')).map(el=>el.style); }, // Called only on a quantized charge change.
+      entryControllerSource() { return _entryControllerSource; }, // Original physical opener, not a mutable binding.
+      entryControllerStick() { return _entryControllerStick; }, // Shared gameplay poll reads the hand captured from this arch's original press.
+      rememberedTool() {
+        const fallback = deps.WHEEL_SLOTS.find(slot => deps.equipmentSlots[slot]) || deps.WHEEL_SLOTS[0]; // Used when the selected tool was removed from its gear slot.
+        const remembered = deps.getLastHeldFarmTool(); // Also remembers 'adventuring' after explicitly selecting the torch.
+        return (deps.WHEEL_SLOTS.includes(remembered) || remembered === 'adventuring') && deps.equipmentSlots[remembered]
+          ? remembered : fallback;
+      },
       recallLastTool() {
         window.Spyglass?.stow?.('tool recalled');
-        const fallback = deps.WHEEL_SLOTS.find(slot => deps.equipmentSlots[slot]) || deps.WHEEL_SLOTS[0]; // Deleted/invalid remembered references degrade safely.
-        const lastHeldFarmTool = deps.getLastHeldFarmTool();
-        const recalled = deps.WHEEL_SLOTS.includes(lastHeldFarmTool) && deps.equipmentSlots[lastHeldFarmTool] ? lastHeldFarmTool : fallback;
+        const recalled = this.rememberedTool(); // Weapon quick-switch and item selection must not overwrite the selected tool.
         deps.setLastHeldFarmTool(recalled);
         deps.setHeldMode('tool');
         deps.setActiveTool(recalled);
@@ -468,17 +634,22 @@
       },
       scrollTool(dir) {
         window.Spyglass?.stow?.('tool selected');
+        if (_arcOpen === 'entries:adventuring') { this.scrollEntries(dir); return; }
+        if (_arcOpen === 'item' && _toolItemSession) { this.scrollItem(dir); return; }
         if (_arcOpen !== 'tool') _openToolArc();
         const idx=_arcActive>=0?_arcActive:_arcSlots.findIndex(s=>s.data===deps.getActiveTool());
         const next=(idx+dir+_arcSlots.length)%_arcSlots.length;
         const chosen=_arcSlots[next]?.data;
+        if(chosen==='adventuringGateway'){_openAdventuringArc();return;}
         if(chosen!=='backBurden'){
           deps.setHeldMode('tool');
-          deps.setLastHeldFarmTool(chosen);
+          if (deps.WHEEL_SLOTS.includes(chosen)) deps.setLastHeldFarmTool(chosen); // Scroll-selected weapons must not erase the selected torch.
           deps.setActiveTool(chosen);
         }
         _setActive(next); // Back-carried Burdens are taken into the hands only when the selector commits.
       },
+      jumpItemCategory(dir) { return _jumpItemCategory(dir); }, // Category-level shortcuts are separate from ordinary per-item wheel scrolling.
+      itemCategoryDebug() { return { open:_arcOpen === 'item', mode:_arcOpen, toolItemSession:_toolItemSession, lastJump:_lastItemCategoryJump, visibleControls:!!_itemCategoryControls }; },
       scrollItem(dir) {
         window.Spyglass?.stow?.('item selected');
         if (_arcOpen !== 'item') _openItemArc();
@@ -510,7 +681,7 @@
           return true;
         }
         if (_arcOpen === 'entries:potion-medicine' || _arcOpen === 'entries:potion-utility') {
-          const categoryId = _arcOpen.endsWith('medicine') ? (dir < 0 ? 'healing' : 'cures') : (dir < 0 ? 'buffs' : 'flasks');
+          const categoryId = _arcOpen.endsWith('medicine') ? (dir < 0 ? 'healing' : 'cures') : 'buffs';
           const category = _arcSlots.find(slot => slot.data.id === categoryId);
           if (category && !category.data.disabled) _openPotionItems(categoryId);
           else if (category) _setActive(_arcSlots.indexOf(category));
@@ -524,8 +695,8 @@
         }
         return true;
       },
-      movePointer(x, y) { _arcMove(x, y); },
-      commit() { _arcUp(); },
+      movePointer(x, y) { if (!_entryControllerStick) _arcMove(x, y); }, // Mouse/touch movement cannot steer a controller-owned hold.
+      commit() { if (!_entryControllerStick) _arcUp(); }, // Controller-held world entries commit via their paired releaseSelection, not unrelated confirm.
       releaseSelection() {
         if (_arcOpen?.startsWith('entries:potion-') && !_arcOpen.startsWith('entries:potion-items-')) _clearArc();
         else _arcUp();
@@ -535,9 +706,11 @@
       heldSelectionKind() { return _heldEntrySelectorKind; },
       close() { _clearArc(); },
       entryMenuOpen() { return Boolean(_arcOpen?.startsWith('entries:')); },
+      currentMode() { return _arcOpen; }, // A held world interaction may only commit the exact selector it opened, never a replacement menu.
       toolMenuOpen() { return _arcOpen === 'tool'; }
     };
     window.SharedSelectionArch = window._desktopSelectionArc; // One configurable arch presenter for tools/items/ammo/potions.
+    if (typeof CustomEvent === 'function') document.dispatchEvent?.(new CustomEvent('hobunji-action-arc-ready')); // Explicit handoff to the contextual potion adapter.
     document.addEventListener('hobunji-alchemy-change', () => {
       if (_arcOpen === 'entries:potion-medicine') _openPotionBranch('medicine');
       else if (_arcOpen === 'entries:potion-utility') _openPotionBranch('utility');
@@ -545,8 +718,9 @@
     }); // Refresh the open hierarchy only when its thresholded context changes.
 
     let _tPtId = null, _tHeld = false, _tTimer = null, _tDx = 0, _tDy = 0, _tMoved = false, _tShatterPickup = false;
-    deps.toolBtn.addEventListener('pointerdown', ev => {
-      if (_tPtId !== null) return;
+    window.GameplayInputRouter.bindPointerGesture(deps.toolBtn,'toolSelect','touch-tool',{
+      press: ev => {
+      if (_entryControllerStick || _tPtId !== null) return false;
       _tPtId = ev.pointerId; _tHeld = false; _tMoved = false;
       _tShatterPickup = window.Shattercasks?.toolArchAction?.()==='pickup';
       _tDx = ev.clientX; _tDy = ev.clientY;
@@ -556,60 +730,63 @@
       // leave _tPtId stuck non-null, permanently blocking this button via
       // the pointerdown guard above.
       try { deps.toolBtn.setPointerCapture(ev.pointerId); } catch (err) { /* degrade gracefully */ }
-      if(!_tShatterPickup)_tTimer = setTimeout(() => { _tHeld = true; _openToolArc(); }, 350);
+      if(!_tShatterPickup)_tTimer = setTimeout(() => { _tHeld = true; if (!_entryControllerStick) _openToolArc(); }, 350);
       ev.preventDefault();
-    });
-    deps.toolBtn.addEventListener('pointermove', ev => {
+      },
+      move: ev => {
       if (ev.pointerId !== _tPtId) return;
       if (!_tMoved && Math.hypot(ev.clientX - _tDx, ev.clientY - _tDy) > 6) _tMoved = true;
-      if (_arcOpen === 'tool') _arcMove(ev.clientX, ev.clientY);
-    });
-    deps.toolBtn.addEventListener('pointerup', ev => {
+      if (_arcOpen === 'tool' || (_arcOpen === 'item' && _toolItemSession)) _arcMove(ev.clientX, ev.clientY);
+      },
+      release: ev => {
       if (ev.pointerId !== _tPtId) return;
       _tPtId = null;
       if (_tTimer) { clearTimeout(_tTimer); _tTimer = null; }
+      if (_entryControllerStick) { _tHeld = false; _tMoved = false; _tShatterPickup = false; return; }
       if (_tShatterPickup){
         window.Shattercasks?.toolArchTap?.();
-      }else if (_arcOpen === 'tool') _arcUp();
+      }else if (_arcOpen === 'tool' || (_arcOpen === 'item' && _toolItemSession)) _arcUp();
       else if (!_tHeld && !_tMoved) {
-        // A Tool Select tap recalls the last valid held tool — unless a
-        // tool is already out, in which case the same tap now dequips
-        // instead (replacing the removed dedicated put-away button; see
-        // its matching case in itemBtn's own pointerup below).
+        // Tapping the selected tool again holsters it; a temporary weapon
+        // or item instead returns to the remembered tool without opening the arch.
         if (!window.Shattercasks?.toolArchTap?.()) {
-          if (deps.getHeldMode() === 'tool') deps.putAwayHeldEquipment();
+          const selectedTool = window._desktopSelectionArc.rememberedTool(); // Tap while a temporary weapon is drawn returns to the selected tool.
+          if (deps.getHeldMode() === 'tool' && deps.getActiveTool() === selectedTool) deps.putAwayHeldEquipment();
           else window._desktopSelectionArc.recallLastTool();
         }
       }
       _tHeld = false; _tMoved = false; _tShatterPickup = false;
-    });
-    deps.toolBtn.addEventListener('pointercancel', ev => {
+      },
+      cancel: ev => {
       if (ev.pointerId !== _tPtId) return;
       _tPtId = null;
       if (_tTimer) { clearTimeout(_tTimer); _tTimer = null; }
-      _clearArc(); _tHeld = false; _tMoved = false; _tShatterPickup = false;
+      if (!_entryControllerStick) _clearArc(); _tHeld = false; _tMoved = false; _tShatterPickup = false;
+      },
     });
 
     if (_itemBtn) {
       let _iPtId = null, _iHeld = false, _iTimer = null, _iDx = 0, _iDy = 0, _iMoved = false;
-      _itemBtn.addEventListener('pointerdown', ev => {
-        if (_iPtId !== null) return;
+      window.GameplayInputRouter.bindPointerGesture(_itemBtn,'itemSelect','touch-item',{
+        press: ev => {
+        if (_entryControllerStick || _iPtId !== null) return false;
         _iPtId = ev.pointerId; _iHeld = false; _iMoved = false;
         _iDx = ev.clientX; _iDy = ev.clientY;
         // See handleJoystickPointerDown's comment.
         try { _itemBtn.setPointerCapture(ev.pointerId); } catch (err) { /* degrade gracefully */ }
-        _iTimer = setTimeout(() => { _iHeld = true; _openItemArc(); }, 350);
+        _iTimer = setTimeout(() => { _iHeld = true; if (!_entryControllerStick) _openItemArc(); }, 350);
         ev.preventDefault();
-      });
-      _itemBtn.addEventListener('pointermove', ev => {
+        },
+        move: ev => {
         if (ev.pointerId !== _iPtId) return;
         if (!_iMoved && Math.hypot(ev.clientX - _iDx, ev.clientY - _iDy) > 6) _iMoved = true;
         if (_arcOpen === 'item') _arcMove(ev.clientX, ev.clientY);
-      });
-      _itemBtn.addEventListener('pointerup', ev => {
+        },
+        release: ev => {
         if (ev.pointerId !== _iPtId) return;
         _iPtId = null;
         if (_iTimer) { clearTimeout(_iTimer); _iTimer = null; }
+        if (_entryControllerStick) { _iHeld = false; _iMoved = false; return; }
         if (_arcOpen === 'item') _arcUp();
         else if (!_iHeld && !_iMoved) {
           window.Spyglass?.stow?.('item selector tapped');
@@ -627,13 +804,14 @@
           }
         }
         _iHeld = false; _iMoved = false;
-      });
-      _itemBtn.addEventListener('pointercancel', ev => {
+        },
+        cancel: ev => {
         if (ev.pointerId !== _iPtId) return;
         _iPtId = null;
         if (_iTimer) { clearTimeout(_iTimer); _iTimer = null; }
         if (_iScrollT) { clearInterval(_iScrollT); _iScrollT = null; }
-        _clearArc(); _iHeld = false; _iMoved = false;
+        if (!_entryControllerStick) _clearArc(); _iHeld = false; _iMoved = false;
+        },
       });
     }
 
@@ -647,29 +825,31 @@
     const btnUtilityMenu = document.getElementById('btnUtilityMenu');
     if (btnUtilityMenu) {
       let _uPtId = null, _uHeld = false, _uTimer = null;
-      btnUtilityMenu.addEventListener('pointerdown', ev => {
-        if (_uPtId !== null) return;
+      window.GameplayInputRouter.bindPointerGesture(btnUtilityMenu,'utilityMenu','touch-utility',{
+        press: ev => {
+        if (_entryControllerStick || _uPtId !== null) return false;
         _uPtId = ev.pointerId; _uHeld = false;
         try { btnUtilityMenu.setPointerCapture(ev.pointerId); } catch (err) { /* degrade gracefully */ }
-        _uTimer = setTimeout(() => { _uHeld = true; _openUtilitiesArc(); }, 350);
+        _uTimer = setTimeout(() => { _uHeld = true; if (!_entryControllerStick) _openUtilitiesArc(); }, 350);
         ev.preventDefault();
-      });
-      btnUtilityMenu.addEventListener('pointermove', ev => {
+        },
+        move: ev => {
         if (ev.pointerId !== _uPtId) return;
         if (_arcOpen === 'entries:utilities') _arcMove(ev.clientX, ev.clientY);
-      });
-      btnUtilityMenu.addEventListener('pointerup', ev => {
+        },
+        release: ev => {
         if (ev.pointerId !== _uPtId) return;
         _uPtId = null;
         if (_uTimer) { clearTimeout(_uTimer); _uTimer = null; }
         if (_arcOpen === 'entries:utilities') _arcUp();
         _uHeld = false;
-      });
-      btnUtilityMenu.addEventListener('pointercancel', ev => {
+        },
+        cancel: ev => {
         if (ev.pointerId !== _uPtId) return;
         _uPtId = null;
         if (_uTimer) { clearTimeout(_uTimer); _uTimer = null; }
-        _clearArc(); _uHeld = false;
+        if (!_entryControllerStick) _clearArc(); _uHeld = false;
+        },
       });
     }
   }
@@ -679,6 +859,7 @@
     // Allow nearby world objects to expose contextual Tool Select behavior
     // without retaining or mutating the selector's private equipment state.
     heldMode: () => deps?.getHeldMode?.() ?? null,
+    rememberedAdventuringTool: () => _lastAdventuringToolId, // Read by mobile Pixel Probe on demand.
     stowForCarry: () => deps?.putAwayHeldEquipment?.(),
   };
 })();

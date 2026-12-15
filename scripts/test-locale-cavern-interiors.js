@@ -41,9 +41,14 @@ assert.deepStrictEqual(awakeCamera?.target, { x: 6.5, y: 0.65, z: 6 }, 'Banubu a
 assert.strictEqual(awakeCamera?.targetNpcId, '', 'Banubu awake camera must use an absolute cavern-centered target');
 assert.deepStrictEqual(sleepCamera?.position, { x: 7.024, y: 0.142, z: 8.3 }, 'Banubu sleeping camera ignores the discarded runtime-only sleep-camera edit');
 assert.strictEqual(sleepCamera?.targetNpcId, 'banubu', 'sleeping dialogue may continue following Banubu’s live face');
-assert.deepStrictEqual(keyCamera?.position, { x: 7.392, y: 0.507, z: 7.3 }, 'only the user-edited key-camera runtime transform is adopted');
-assert.deepStrictEqual(keyCamera?.target, { x: 6.5, y: 0, z: 5.5 }, 'Banubu key camera must aim at the fixed sparkle reveal spot while Banubu moves backward');
+assert.deepStrictEqual(keyCamera?.position, { x: 7.392, y: 0.85, z: 7.3 }, 'key camera must sit above the cave floor to reveal Banubu and the sparkling key');
+assert.deepStrictEqual(keyCamera?.target, { x: 6.5, y: 0.4, z: 5.5 }, 'key camera must look above the stationary sparkle reveal spot instead of into the cave floor');
 assert.strictEqual(keyCamera?.targetNpcId, '', 'Banubu key camera must not follow Banubu away from the stationary key sparkle');
+const keyRevealHorizontalDistance = Math.hypot(keyCamera.position.x - 6.5, keyCamera.position.z - 5.5); // Used to verify the stationary floor-level sparkle remains on-screen after the camera lifts.
+const keyRevealFloorAngleDeg = Math.atan2(0 - keyCamera.position.y, keyRevealHorizontalDistance) * 180 / Math.PI; // The sparkle is rooted at cave-floor height directly below the raised target.
+const keyRevealAimAngleDeg = Math.atan2(keyCamera.target.y - keyCamera.position.y, keyRevealHorizontalDistance) * 180 / Math.PI; // Camera's authored vertical aim must keep the sparkle below center but within its field of view.
+assert(keyRevealAimAngleDeg > keyRevealFloorAngleDeg, 'key camera must look above the sparkle anchor, showing more than bare cave floor');
+assert(keyRevealAimAngleDeg - keyRevealFloorAngleDeg < keyCamera.fovDeg / 2, 'the floor-level sparkle must remain visible in the raised key-camera shot');
 const secret = banubu.connectors.find(c => c.id === 'color_pools_door');
 assert(secret, 'Banubu cave must author its hidden rear connector');
 assert.strictEqual(secret.targetMap, 'map_i_color_pools');
@@ -64,7 +69,13 @@ for (const pool of pools) {
   for (const [c, r] of pool.tiles) assert(colorFloor.has(c + ',' + r), pool.id + ' pool tiles must lie inside the authored cave footprint');
 }
 const altar = colorPools.objects.find(object => object.id === 'color_pools_altar');
-assert(altar && altar.col === 7 && altar.row === 7, 'Color Pools altar remains authored at the room center');
+assert(altar && altar.col === 5 && altar.row === 5, 'Color Pools altar remains authored at the compact room center');
+assert(Object.keys(colorPools.tiles).length < Object.keys(banubu.tiles).length, 'Color Pools uses a smaller painted footprint');
+assert.deepStrictEqual(colorPools.cavern.generation, banubu.cavern.generation, 'Both caves share proven carve clearance and resolution');
+const basins = pools.map(pool => colorPools.objects.find(o => o.id === pool.objectId));
+assert(basins.every(o => o && o.kind === 'furniture' && o.w === 2 && o.h === 2));
+assert(basins[0].col+2 <= altar.col && basins[1].row+2 <= altar.row && basins[2].col > altar.col);
+assert(basins.every((o,i) => pools[i].tiles.every(([c,r]) => c>=o.col && c<o.col+2 && r>=o.row && r<o.row+2)));
 
 // Fast integration test: mock only the expensive SDF call and exercise the real
 // locale -> building-map synthesis, proving authored footprint/connectors survive.
@@ -101,8 +112,105 @@ assert(Number.isFinite(built.floorSurfaceY), 'cavern synthesis must expose a fin
 assert.strictEqual(built.floor.length, Object.keys(banubu.tiles).length);
 assert.strictEqual(carveCall.floor.length, built.floor.length, 'the exact painted locale footprint must be handed to the cavern sculptor');
 assert.deepStrictEqual(carveCall.options.entrance, { col: 6, row: 10, side: 'south' });
+const basement = require('../docs/config/maps/map_i_watchhouse_arena.json');
+const basementBuilt = context.CavernGenerator.synthesizeBuildingCavernMapData(basement); // Same locale synthesis call, with the actual authored building map.
+assert.strictEqual(basementBuilt.id, basement.id);
+assert.strictEqual(basementBuilt.wallStyle, basement.wallStyle, 'keep the original underground room classification');
+assert.strictEqual(basementBuilt.floor, basement.floor, 'arena walkable tiles are unchanged');
+assert.strictEqual(basementBuilt.furniture, basement.furniture, 'fight club board and benches retain all authored placement settings');
+assert.strictEqual(basementBuilt.exits, basement.exits, 'stairs retain the exact original destination and door settings');
+assert.strictEqual(basementBuilt.colliders, basement.colliders, 'unobstructed fixture preserves original colliders');
+assert.deepStrictEqual(Array.from(basementBuilt.authoredCavernRockBlockers), [], 'empty test shell introduces no blockers');
+assert.strictEqual(basementBuilt.mesh.surfaceMaterial, banubu.cavern.surfaceMaterial);
+assert.strictEqual(basementBuilt.cavernSeed, basement.authoredCavern.seed);
+assert.strictEqual(Object.keys(basementBuilt.floorSurfaceByTile).length, basement.floor.length);
+assert.deepStrictEqual(carveCall.options.entrance, { col: 10, row: 18, side: 'south' });
+assert.strictEqual(carveCall.floor.length, basement.floor.length);
+assert(!basement.mesh, 'authored input must remain serializable and unmodified');
+assert.strictEqual(context.CavernGenerator.synthesizeBuildingCavernMapData(basementBuilt), basementBuilt, 'already-generated rooms do not carve twice');
+// The mine lobby uses the actual small SDF carve, not a mocked shell:
+// verify that its preserved travel and furniture coordinates survive the rock rim.
+{
+  const lobby = require('../docs/config/maps/map_i_town_mine_safe.json'); // The only authored layout source for the permanent mine hub.
+  const wilderness = read('docs/js/wilderness-map-generator.js'); // Match the canonical production seed sequence.
+  const rngStart = wilderness.indexOf('  function hashSeed(text)');
+  const rngEnd = wilderness.indexOf('  function randFloat(', rngStart);
+  assert(rngStart >= 0 && rngEnd > rngStart);
+  const makeRng = new Function(wilderness.slice(rngStart, rngEnd) + '\nreturn makeRng;')();
+  const realWindow = {}; // Isolated production sculptor without replacing the other tests' fixtures.
+  const realContext = vm.createContext({ window: realWindow, WildernessMapGenerator: { makeRng } });
+  vm.runInContext(read('docs/js/cavern-sculptor.js'), realContext);
+  vm.runInContext(read('docs/js/cavern-generator.js'), realContext);
+  const carved = realWindow.CavernGenerator.synthesizeBuildingCavernMapData(lobby);
+  assert.strictEqual(carved.id, 'map_i_town_mine_safe');
+  assert.strictEqual(carved.wallStyle, 'mine', 'retain the mine lighting and runtime classification');
+  assert.strictEqual(carved.mineSafeRoom, true);
+  assert.strictEqual(carved.floor, lobby.floor);
+  assert.strictEqual(carved.exits, lobby.exits);
+  assert.strictEqual(carved.furniture, lobby.furniture);
+  assert.strictEqual(carved.cavernSeed, lobby.authoredCavern.seed);
+  assert.strictEqual(carved.mesh.surfaceMaterial, banubu.cavern.surfaceMaterial);
+  assert.deepStrictEqual(lobby.authoredCavern.generation, banubu.cavern.generation);
+  assert(carved.mesh.positions.length && carved.mesh.indices.length, 'real carved rock geometry must exist');
+  assert.strictEqual(carved.mesh.exteriorMouth.side, 'south');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(carved.mesh.exteriorMouth.tiles)), [[4, 6]]);
+  assert.strictEqual(Object.keys(carved.floorSurfaceByTile).length, lobby.floor.length);
+  assert(Object.values(carved.floorSurfaceByTile).every(Number.isFinite), 'all furniture and character grounding samples must be finite');
+  assert.strictEqual(lobby.exits.find(e => e.id === 'mine_ladder_floor_1').targetMap, 'map_i_town_mine_f_001');
+  assert(!carved.denMotherKind && !carved.creatureSpawns?.length && !carved.oreRocks?.length, 'safe room must not acquire generated encounters or ore');
+
+  const blocked = new Set(carved.colliders.map(tile => tile.join(','))); // Real SDF boundary obstructions.
+  const walkable = new Set(carved.floor.map(tile => tile.join(',')).filter(key => !blocked.has(key)));
+  const reached = new Set(['4,6']); // Existing town entrance, also the primary cavern opening.
+  assert(walkable.has('4,6'));
+  const queue = [[4,6]]; // Cardinal flood fill of the usable lobby.
+  for (let i = 0; i < queue.length; i++) {
+    const [c,r] = queue[i];
+    for (const [dc,dr] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+      const next = [c+dc,r+dr], key = next.join(',');
+      if (!walkable.has(key) || reached.has(key)) continue;
+      reached.add(key);
+      queue.push(next);
+    }
+  }
+  assert.strictEqual(reached.size, walkable.size, 'no walkable island may be isolated behind the carved rim');
+  assert(reached.has('4,3'), 'mine floors return to the existing safe-room arrival tile');
+  for (const exit of lobby.exits) for (const tile of exit.tiles) assert(reached.has(tile.join(',')), exit.id + ' must stay reachable');
+  for (const fixture of lobby.furniture) assert(reached.has([fixture.col, fixture.row].join(',')), fixture.id + ' must stay clear of carved rock');
+  assert.strictEqual(realWindow.CavernGenerator.synthesizeBuildingCavernMapData(carved), carved, 'already-carved rooms are not regenerated');
+  assert(!lobby.mesh, 'the authored map stays serializable');
+}
+const normalFootprintCarver = context.CavernSculptor.carveFootprintCavern; // Restore the fixture before testing Color Pools.
+context.CavernSculptor.carveFootprintCavern = () => ({
+  // A single upward-facing rock slab covering a boundary tile, not the rest of the room.
+  mesh: { positions: [3,1.5,3, 3,1.5,4, 4,1.5,4, 4,1.5,3], indices: [0,1,2,0,2,3] },
+});
+const obstructed = context.CavernGenerator.synthesizeBuildingCavernMapData({ ...basement, _interiorManualColliderKeys: [] });
+assert.deepStrictEqual(JSON.parse(JSON.stringify(obstructed.authoredCavernRockBlockers)), [[3,3]]);
+assert.deepStrictEqual(JSON.parse(JSON.stringify(obstructed.colliders)), [[3,3]]);
+assert.deepStrictEqual(Array.from(obstructed._interiorManualColliderKeys), ['3,3'], 'rock cannot become a player-passable furniture collider');
+assert.strictEqual(obstructed.floor, basement.floor, 'rock blocking preserves the painted floor for the renderer');
+assert.strictEqual(obstructed.exits, basement.exits, 'rock blocking never replaces authored stairs');
+context.CavernSculptor.carveFootprintCavern = normalFootprintCarver;
 const builtColorPools = context.CavernGenerator.synthesizeLocaleCavernMapData(colorPools); // Run only after Banubu carve-call assertions so the second synthesis cannot overwrite that fixture.
 assert.strictEqual(builtColorPools.mesh.surfaceMaterial, 'farm-cliff', 'Color Pools synthesized shell carries Banubu-compatible farm-cliff metadata into the shared renderer');
+assert.strictEqual(builtColorPools.furniture.length,4);
+assert(builtColorPools.furniture.every(f => f.groundContact === true), 'all four fixtures preserve explicit ground contact');
+{
+  // Directly exercise the production correction against uneven floor samples
+  // and a mesh whose origin is above its actual bottom.
+  const contactWindow={THREE:{},InteriorFurnitureGrid:{occupiedTiles:()=>[[2,5],[3,5],[2,6],[3,6]]}};
+  vm.runInNewContext(read('docs/js/interior-scene-builder.js'),{window:contactWindow});
+  const three={Box3:class {setFromObject(model){this.min={y:model.position.y-.2};return this;}}};
+  const model={position:{y:.4},updateMatrixWorld(){}};
+  const mapData={floorSurfaceByTile:{'2,5':.024,'3,5':.021,'2,6':.023,'3,6':.022}};
+  const report=contactWindow.InteriorSceneBuilder.seatCavernFurniture(three,model,{groundContact:true},mapData);
+  assert(Math.abs(model.position.y-.215)<1e-10);
+  assert(Math.abs(report.bottomY-.015)<1e-10 && report.tilesSampled===4);
+  assert(report.bottomY<report.floorMinY && report.floorMaxY-report.bottomY<.01);
+  assert.equal(contactWindow.InteriorSceneBuilder.seatCavernFurniture(three,model,{},mapData),null,'ordinary furniture is not moved');
+  assert.equal(contactWindow.InteriorSceneBuilder.seatCavernFurniture(three,model,{groundContact:true,wallAttachment:{}},mapData),null,'wall-mounted pieces are not moved');
+}
 assert.strictEqual(built.keyGatedDoors[0].requiresKeyItem, 'color_pools_key');
 assert.deepStrictEqual(JSON.parse(JSON.stringify(built.entrySpots.color_pools_door)), { col: 6, row: 1, side: 'north' });
 assert(built.npcStations.some(station => station.id === 'station_banubu_cave_sleep' && station.pose === 'lie'));
@@ -111,7 +219,7 @@ assert(built.npcStations.some(station => station.id === 'station_banubu_cave_sle
 const sculptorSource = read('docs/js/cavern-sculptor.js');
 const generatorSource = read('docs/js/cavern-generator.js');
 const gameSource = read('docs/game.js');
-const gameIndexSource = read('docs/index.html');
+const gameIndexSource = require('./classic-script-group-index.js').expandClassicScriptGroups();
 const dialogueSource = read('docs/js/dialogue-content.js');
 const dialogueStyleSource = read('docs/style.css');
 const cinematicCameraSource = read('docs/js/cinematic-camera-runtime.js');
@@ -127,7 +235,10 @@ assert(!gameIndexSource.includes('id="npcPortraitCanvas"') && !gameIndexSource.i
 assert(!dialogueStyleSource.includes('#npcPortraitCanvas') && !dialogueStyleSource.includes('#npcPortraitWrap'), 'legacy screen-space NPC portrait CSS must be removed');
 assert(!gameSource.includes('_npcPortraitCanvas'), 'game runtime must not retain a viewport portrait canvas handle');
 assert(!dialogueSource.includes('_npcPortraitCanvas'), 'dialogue renderer must not draw expressions into a viewport portrait canvas');
-assert(dialogueSource.includes('renderProfileToCanvas(walker.avatarFrontCanvas'), 'dialogue expression/yap rendering must update the existing world-space NPC avatar');
+assert(dialogueSource.includes('renderProfileToCanvas(slot.canvas, profile, renderOptions)') &&
+  dialogueSource.includes('ctx.drawImage(slot.canvas, 0, 0)') &&
+  dialogueSource.includes('refreshSinglePlaneAvatarModel(group, live)'),
+  'dialogue expression/yap rendering must stage privately, then promote into the existing world-space NPC avatar');
 assert(gameIndexSource.indexOf('js/cinematic-camera-runtime.js') < gameIndexSource.indexOf('js/dialogue-content.js'), 'world-space camera runtime must load before dialogue content');
 assert(gameSource.includes('function _namedAnimalFaceWorldPosition(walker)') && gameSource.includes('headBone.localToWorld(face)'), 'named-animal dialogue targeting must resolve the live transformed face rather than unscaled standing height');
 assert(gameSource.includes('resolveSkinnedPixelWorldPosition(walker.avatarGroup, centroid)'), 'humanoid dialogue targeting must resolve the live skinned head centroid');
@@ -161,7 +272,7 @@ assert(interiorBuilderSource.includes("terrainJigsawIgnore: true") && interiorBu
 assert(interiorBuilderSource.includes("farmCliffParity") && interiorBuilderSource.includes("natural.naturalizeMesh(mesh, 'rocks', 'planar-stretch')"), 'Banubu/Color Pools floors must additionally use the farm-cliff unlit rock material path');
 assert(gameSource.includes("surfaceMaterial: mapData.mesh?.surfaceMaterial || ''"), 'runtime must pass each cavern shell surface preset into the explicit floor overlay');
 assert(gameSource.includes('const exactSurfaceY = Number(tile?.surfaceY)') && gameSource.includes('bGrid[r][c].surfaceY = Number.isFinite(sampledSurfaceY)') && gameSource.includes('Number.isFinite(fallbackSurfaceY) ? fallbackSurfaceY : 0'), 'player tile grounding must preserve exact cavern floor samples while pinning ordinary interior floors to Y=0 before collider mutation');
-assert(gameSource.includes(': (_isZoneArea(area) ? surfaceYAtWorld(area, c + 0.5, r + 0.5) : tileSurfaceYInArea(tile, area))'), 'NPC building grounding must share the exact tile surface resolver with the player');
+assert.match(gameSource, /function npcSurfaceY\(area, c, r\)[\s\S]{0,1000}_isZoneArea\(area\) \? surfaceYAtWorld\(area, x, z\)[\s\S]{0,450}tileSurfaceYInArea\(tile, area\)/, 'NPC building grounding must share the exact tier/ramp floor resolver with the player, before optional town subtle and walkable supports');
 assert(!gameSource.includes('_isBuildingArea(area) ? 0 : npcSurfaceY(area, spawnPos.c, spawnPos.r)'), 'NPC building transfers must never force Y=0');
 assert(gameSource.includes('InteriorSceneBuilder.buildCavernFloorMesh?.('), 'game cavern scenes must add the explicit textured walkable floor mesh');
 assert(gameSource.includes('mapData.denMotherKind || mapData.cavernCreatureKind'), 'authored caverns must select texture family from their authored creature habitat');

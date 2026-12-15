@@ -27,7 +27,7 @@ assert.equal(cfg.gangComposition.regularBanditsPerFlasker, 4, 'one Flasker per f
 assert.equal(cfg.flasker.loadoutSize, 2, 'Flaskers always carry two distinct flask recipe types');
 assert.equal(cfg.rangedWeaponChanceByRank.flasker, 0, 'Flaskers reserve their ranged role for alchemy flasks');
 assert.equal(cfg.flasker.lootMinPerType, 2);
-assert.equal(attackValues.bandit.enemyDodge.chanceByRank.flasker, 0.44, 'Flasker dodge chance lives in the existing singular bandit config');
+assert.equal(attackValues.bandit.enemyDodge.chanceByRank.flasker, 0.22, 'Flasker dodge chance lives in the existing singular bandit config');
 assert.equal(attackValues.bandits, undefined, 'no dead plural bandits config block is introduced');
 assert.match(enemyDodge, /\['grunt', 'flasker', 'lieutenant', 'captain'\]/, 'authored Flasker dodge chance is actually consumed');
 assert.ok(loot.pools.bandit_flasker, 'Flasker base corpse pool exists');
@@ -65,10 +65,10 @@ const cleanupEvents = []; // Check removal and GPU resource disposal exactly onc
 const holder = {parent:{remove(){cleanupEvents.push('remove');}},traverse(fn){fn({geometry:{dispose(){cleanupEvents.push('geometry');}},material:{map:{dispose(){cleanupEvents.push('texture');}},dispose(){cleanupEvents.push('material');}}});}}; // Dedicated per-Flasker texture ownership.
 const cleanupContext = {window:{CombatVocalizations:{forgetEntity(){cleanupEvents.push('voice');}}},scene:{remove(){}}}; // Minimal regular presentation owner dependencies.
 vm.createContext(cleanupContext);
-vm.runInContext(game.slice(game.indexOf('      function disposeCreaturePresentation('),game.indexOf('      // ── Loot & Shop config')),cleanupContext);
+vm.runInContext(read('docs/js/creature-presentation-disposal.js'),cleanupContext);
 const discarded = {avatarRef:{group:{},dispose(){}},_banditFlaskToolHolder:holder}; // Otherwise already-empty creature presentation.
-cleanupContext.disposeCreaturePresentation(discarded);
-cleanupContext.disposeCreaturePresentation(discarded);
+cleanupContext.window.CreaturePresentationDisposal.release(discarded, cleanupContext.scene);
+cleanupContext.window.CreaturePresentationDisposal.release(discarded, cleanupContext.scene);
 assert.equal(discarded._banditFlaskToolHolder,null);
 for(const event of ['remove','geometry','texture','material']) assert.equal(cleanupEvents.filter(value=>value===event).length,1,event+' released exactly once');
 

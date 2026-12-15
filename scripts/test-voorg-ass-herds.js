@@ -15,7 +15,7 @@ assert.match(gameSource, /roamingHerdCount:\s*2/, 'Northern Cliffs config author
 assert.match(gameSource, /c\.herdKey\s*&&\s*herdNight[\s\S]*?_animalSleeping\s*=\s*true/, 'game AI beds open-air herd members down at night');
 assert.match(gameSource, /carriedBabyItemKey[\s\S]*?inventory\[carriedBabyKey\]/, 'Herd-Mother babies are recovered only through corpse looting');
 assert.match(gameSource, /!c\._animalSleeping[\s\S]*?c\.state !== 'return'/, 'sleeping herd members do not keep tracking the player with awake look-at behavior');
-assert.match(gameSource, /const visualGenotype = opts\.visualSizeClass && opts\.genotype[\s\S]*?const sizeScale = window\.CreatureGenetics\.creatureSizeScale\(creatureKey, visualGenotype\)/, 'wild creature construction preserves inherited genes while applying optional adult display size');
+assert.match(gameSource, /const visualGenotype = opts\.visualSizeClass && opts\.genotype[\s\S]*?const authoredSizeScale = window\.CreatureGenetics\.creatureSizeScale\(creatureKey, visualGenotype\)/, 'wild creature construction preserves inherited genes while applying optional adult display size');
 assert.match(gameSource, /window\.CreatureGenetics\.applyCreatureBillboardScale\(avatarRef\.group, sizeScale\)/, 'wild creature construction applies the resolved size scale to the rendered animal');
 
 class Group {
@@ -156,10 +156,19 @@ assert.equal(creatureDb['voorg-ass-herd-mother']?.defaultSizeClass, 'large');
 assert(windowStub.CreatureGeneticsRender.SPECIES['voorg-ass'], 'WildlifeSpawn.init makes Voorg-Ass genotype rendering available before DOMContentLoaded');
 assert.deepEqual(deps.EXTERIOR_ZONES[zoneId].roamingHerdSpecies, ['voorg-ass']);
 assert.equal(deps.EXTERIOR_ZONES[zoneId].roamingHerdCount, 2);
+const rejected = [], accepted = [];
+deps.canSpawnHerdAt = (x, y, radius) => {
+  const clear = x + radius <= 16 * 32 || x - radius >= 17 * 32;
+  (clear ? accepted : rejected).push([x, y]);
+  return clear;
+};
 windowStub.WildlifeSpawn.updateHostileSpawning(3);
 
 const living = [...hostiles].filter(c => c.health > 0);
 assert(living.length >= 16 && living.length <= 24, 'two large herds spawn 8-12 adults each');
+assert(rejected.length, 'formation overlaps a cliff face');
+assert(living.every(c => accepted.some(([x,y]) => c.x === x && c.y === y)));
+assert(living.some(c => c.x === 55.5 * 32), 'open formation keeps its authored position');
 const herdKeys = new Set(living.map(c => c.herdKey));
 assert.equal(herdKeys.size, 2, 'Northern Cliffs maintain two independently keyed herds');
 assert.equal(genotypeRolls, 2, 'each herd rolls its random genotype exactly once');
@@ -196,16 +205,19 @@ const corpseContext = vm.createContext({
     FarmAnimals: { queueItemGenotype: (key, genotype) => recoveredGenotypes.push({ key, genotype }) },
   },
   inventory,
-  ITEM_DEFS: { voorgAssBaby: { label: 'Voorg-Ass Baby' } },
+  ITEM_DEFS: { voorgAssBaby: { label: 'Voorg-Ass Baby' }, mootBaby: { label: 'Baby Moot' } },
   itemIconForKey: () => 'baby',
   corpseObjects: new Set(),
   despawnCreature() {},
+  scheduleLootMemberSave() {}, // Game-owned idle-save scheduler is outside this extracted function.
 });
 vm.runInContext(gameSource.slice(corpseStart, corpseEnd), corpseContext);
 const mother = living.find(c => c.isHerdMother); // Uses an actual spawned herd's genotype for loot and deployment metadata.
 const originalBabyCount = mother.carriedBabyCount; // Checks every recovered baby, before the one-shot corpse action clears the count.
 const corpse = corpseContext.makeCorpseWorldObject({ ...mother }); // Executes the production corpse-loot path without altering the living census fixture.
-assert.equal(corpse.onAction('obj_loot_corpse').ok, true);
+const firstLootResult = corpse.onAction('obj_loot_corpse');
+assert.equal(firstLootResult.ok, true);
+assert.equal(firstLootResult.deferMemberSave, true, 'Herd-Mother loot skips the immediate world-action save');
 assert.equal(inventory.voorgAssBaby, originalBabyCount);
 assert.equal(recoveredGenotypes.length, originalBabyCount);
 assert(recoveredGenotypes.every(entry => entry.key === 'voorgAssBaby' && JSON.stringify(entry.genotype) === JSON.stringify(mother.genotype)), 'recovered babies carry the exact herd genotype into the existing saved-lineage queue');
@@ -218,6 +230,17 @@ assert.equal(inventory.voorgAssBaby, 99);
 assert.equal(recoveredGenotypes.length, originalBabyCount + 1, 'only accepted babies receive metadata near the inventory cap');
 corpseContext.makeCorpseWorldObject({ ...mother, carriedBabyCount: 4 }).onAction('obj_loot_corpse');
 assert.equal(recoveredGenotypes.length, originalBabyCount + 1, 'a full bag cannot leave phantom baby genotypes');
+
+const mootGenotype = { sizeClass: 'large', base: { color: '#9CBD9E', copies: 2 } }; // One known wild Moot bloodline for the shared corpse-recovery path.
+const mootMother = { ...mother, creatureKey: 'moot-herd-mother', carriedBabyItemKey: 'mootBaby', carriedBabyCount: 3, genotype: mootGenotype }; // Exercises the actual generic corpse handler with the new species.
+const beforeMootRecovery = recoveredGenotypes.length; // Asserts the recovery queue grows only by accepted Moot babies.
+const mootCorpse = corpseContext.makeCorpseWorldObject(mootMother);
+assert.equal(mootCorpse.onAction('obj_loot_corpse').ok, true);
+assert.equal(inventory.mootBaby, 3, 'Moot mother corpse grants the exact three carried babies');
+assert.deepEqual(recoveredGenotypes.slice(beforeMootRecovery).map(entry => entry.key), ['mootBaby', 'mootBaby', 'mootBaby']);
+assert(recoveredGenotypes.slice(beforeMootRecovery).every(entry => JSON.stringify(entry.genotype) === JSON.stringify(mootGenotype) && entry.genotype !== mootGenotype), 'every recovered Moot baby carries an independent clone of its herd genotype');
+mootCorpse.onAction('obj_loot_corpse');
+assert.equal(inventory.mootBaby, 3, 'repeated Moot corpse interaction cannot duplicate offspring');
 
 const census = windowStub.WildlifeSpawn.roamingHerdCensus(zoneId);
 assert.equal(census.configuredHerds, 2);

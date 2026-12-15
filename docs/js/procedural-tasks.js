@@ -39,8 +39,9 @@
   function init(injectedDeps) { deps = injectedDeps; }
 
   function setTaskStatus(taskId, status, progressPatch) {
-    deps.setQuestStatus(taskId, status, progressPatch);
+    const saved = deps.setQuestStatus(taskId, status, progressPatch); // Lets request dialogue distinguish a rejected save from a successful offer.
     invalidateCompassTargets();
+    return saved;
   }
 
   const TASK_DOMAINS = ['farming', 'fishing', 'combat', 'alchemy'];
@@ -342,7 +343,7 @@
       accept: (task, nick) => {
         const experienced = task.experienced;
         const pronoun = task.captainGender === 'female' ? 'her' : task.captainGender === 'male' ? 'him' : 'them';
-        return `Great. Since you're ${experienced ? 'not a stranger to the process' : 'new'}, I'll send you after one of the ${experienced ? 'more' : 'less'} dangerous gangs in the area. Head into the ${task.zoneLabel} and track down ${task.captainName}'s camp. Kill ${pronoun}, burn the tents and come back. Then we can strike that one off the list.`;
+        return `Great. Since you're ${experienced ? 'not a stranger to the process' : 'new'}, I'll send you after one of the ${experienced ? 'more' : 'less'} dangerous gangs in the area. Head into the ${task.zoneLabel} and track down ${task.captainName}'s camp or hideout. Kill ${pronoun} and we can strike that one off the list. Burning any tents you find would also be appreciated.`;
       },
     },
   };
@@ -426,23 +427,42 @@
     const npcId = npcRec?.id;
     const giver = npcId && REQUEST_GIVERS[npcId];
     if (!giver) return null;
-    let pending = findNpcTask(npcId, 'request', ['offered']);
-    if (!pending) {
-      pending = findNpcTask(npcId, 'request', ['announced']);
-      if (!pending) return null;
-      let patch = {};
-      if (giver.combat) {
-        const experienced = Object.values(deps.getQuestProgress()).some(st => st.progress?.kind === 'bounty' && st.status === 'completed');
-        const reservation = await window.BountyBoard?.reserveForRequest?.(experienced);
-        if (!reservation) return null; // no huntable zone available right now — leave it announced for a later try
-        patch = { ...reservation, experienced };
-        pending = { ...pending, ...patch };
+    const pending = findNpcTask(npcId, 'request', ['offered']) || findNpcTask(npcId, 'request', ['announced']); // Preserve the existing request ID even if an old reservation is stale.
+    if (!pending) return null;
+    const unavailable = askText => ({ task: pending, unavailable: true, askText }); // Retains the request and displays an explicit explanation.
+    const saveFailure = () => unavailable('I cannot put that request in order just now. Come see me again later.'); // Shared rejected-save dialogue.
+    let patch = {}; // Replaces the bounty reference only when a valid posting is reserved.
+    if (giver.combat) {
+      const progress = deps.getQuestProgress(); // Live quest store used to verify the saved reservation before offering it again.
+      const reserved = progress[pending.bountyTaskId]; // May be missing or already taken from the wanted-poster menu.
+      if (pending.status === 'offered' && reserved?.progress?.kind === 'bounty' && ['available', 'completed'].includes(reserved.status)) {
+        // Already accepted via the board, or the bounty saved but the request completion did not.
+        // Reconcile rather than assign a second target.
+        if (setTaskStatus(pending.id, 'completed', {}) === false) return saveFailure();
+        return null;
       }
-      setTaskStatus(pending.id, 'offered', patch);
-    } else if (giver.combat && pending.bountyTaskId == null) {
-      return null; // an 'offered' combat request without a reserved bounty is a stale save — let it quietly drop
+      if (pending.status !== 'offered' || reserved?.status !== 'posted' || reserved.progress?.kind !== 'bounty') {
+        const experienced = Object.values(progress).some(st => st.progress?.kind === 'bounty' && st.status === 'completed');
+        let reservation = null; // Config/name-generation errors must not strand the dialogue.
+        try { reservation = await window.BountyBoard?.reserveForRequest?.(experienced); }
+        catch (error) { window.__farmLog?.('[requests] Bounty reservation failed: ' + String(error?.message || error), 'warn'); }
+        if (deps.getQuestProgress() !== progress) return null; // Do not write an offer into another member's log.
+        const current = progress[pending.id]; // Recheck pending state after the await.
+        if (!current || !['announced', 'offered'].includes(current.status)) return null;
+        const posting = reservation && progress[reservation.bountyTaskId]; // Verify the returned posting survived its save.
+        if (posting?.status !== 'posted' || posting.progress?.kind !== 'bounty') {
+          return unavailable('I had a bounty in mind for you, but I have no one I can send you after just now. Come see me again later.');
+        }
+        patch = { ...reservation, experienced };
+      }
     }
-    return { task: pending, askText: giver.ask(pending, playerNickname()) };
+    if (pending.status !== 'offered' || Object.keys(patch).length) {
+      if (setTaskStatus(pending.id, 'offered', patch) === false) {
+        return saveFailure();
+      }
+    }
+    const offered = { ...pending, ...patch, status: 'offered' }; // Dialogue and acceptance both refer to the persisted offer.
+    return { task: offered, askText: giver.ask(offered, playerNickname()) };
   }
 
   function acceptRequest(taskId) {
@@ -451,11 +471,14 @@
     if (!task || st.status !== 'offered') return { ok: false, message: 'That request is no longer available.' };
     const giver = REQUEST_GIVERS[task.npcId];
     if (giver?.combat) {
-      window.BountyBoard?.take(task.bountyTaskId);
-      setTaskStatus(taskId, 'completed', {});
+      const result = window.BountyBoard?.take(task.bountyTaskId); // The posting may have been taken elsewhere after the request opened.
+      if (!result?.ok) return { ok: false, message: result?.message || 'That bounty is no longer available. Talk to me again.' };
+      if (setTaskStatus(taskId, 'completed', {}) === false) {
+        window.__farmLog?.('[requests] Bounty accepted; request completion will retry on next Talk.', 'warn');
+      }
       return { ok: true, message: 'Bounty accepted.' };
     }
-    setTaskStatus(taskId, 'available', {});
+    if (setTaskStatus(taskId, 'available', {}) === false) return { ok: false, message: 'Could not save that request. Please try again.' };
     deps.showToast(`📋 Took on ${task.npcName}'s request.`, true);
     return { ok: true, message: 'Request added to your log.' };
   }

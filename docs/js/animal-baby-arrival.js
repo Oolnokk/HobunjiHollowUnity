@@ -9,25 +9,29 @@
   const NAME_MAX = 30; // Matches Nursery and Stable's existing rename-field limit.
   const queue = []; // FIFO of new-baby naming requests and finished-incubation celebrations.
   const suggested = new Set(); // Avoids suggesting identical names during one batch.
-  const starts = ['bo', 'bu', 'ba', 'bi', 'mo', 'mu', 'mi', 'ma', 'po', 'pu', 'pi', 'pa', 'no', 'nu', 'ni', 'na', 'ki', 'ko', 'ku', 'ke', 'lo', 'lu', 'li', 'la', 'to', 'tu', 'ti', 'ta', 'fu', 'fi', 'fa', 'pe', 'be', 'chi', 'chu', 'shi', 'wa', 'wi']; // Soft initial syllables used by generateName.
-  const finishes = ['bo', 'bu', 'bi', 'ba', 'mo', 'mu', 'mi', 'ma', 'po', 'pu', 'pi', 'pa', 'no', 'nu', 'ni', 'na', 'ko', 'ku', 'ki', 'ka', 'lo', 'lu', 'li', 'la', 'to', 'tu', 'ti', 'ta', 'chi', 'chu', 'shi', 'fie', 'bee', 'bun', 'bit', 'kin', 'let', 'pop', 'puff']; // Cutesy nickname endings used by generateName.
+  const syllables = ['ba', 'be', 'bi', 'bo', 'bu', 'da', 'de', 'di', 'do', 'du', 'fa', 'fe', 'fi', 'fo', 'fu', 'ga', 'ge', 'gi', 'go', 'gu', 'ka', 'ke', 'ki', 'ko', 'ku', 'la', 'le', 'li', 'lo', 'lu', 'ma', 'me', 'mi', 'mo', 'mu', 'na', 'ne', 'ni', 'no', 'nu', 'pa', 'pe', 'pi', 'po', 'pu', 'sa', 'se', 'si', 'so', 'su', 'ta', 'te', 'ti', 'to', 'tu', 'wa', 'we', 'wi', 'wo', 'chi', 'chu', 'sha', 'shi', 'shu']; // Simple spoken syllables for either position in a baby's name.
+  const finalConsonants = ['n', 'm', 't', 'k', 'b', 'g', 'p']; // Optional single-letter codas; b, g and p broaden the existing clipped-name sound.
   const speciesEmoji = { grehlr: '🐺', 'gar-wolf': '🐺', nelk: '🦎', puktuk: '🐇', nazgraku: '🐐', drenkirra: '🐾', uumkaoii: '🦆', 'voorg-ass': '🐴', voorgass: '🐴', honeyfuzzle: '🐝', moot: '🐂' }; // Hatch visuals use species hints where there is no portrait available.
-  const CHANGE = 'Nursery births/deployments and Stable babies offer cute names; successful incubator maturation shows an evolution-style reveal.'; // Mobile debug snapshot change log.
+  const CHANGE = 'Animal arrivals defer on dangerous maps, hourly hostile checks, downed state and explicit time transitions; duplicate pending arrivals coalesce.'; // Mobile debug snapshot change log.
   let active = null; // Modal currently borrowing input focus, if any.
   let root = null; // Lazily created overlay so feature loading never touches the opening screen.
   let expiry = null; // The automatic end timer for an incubation reveal.
   let wakeTimer = null; // Only one deferred wake is needed when many babies arrive in a single tick.
+  const CLOCK_POLL_MS = 250; // Only a pending deferred queue samples the clock; danger scans occur on hour changes.
+  let deferredHour = null; // Absolute game-hour bucket of the last blocked attempt.
+  let deferredReason = null; // Explains the most recent blocked attempt in mobile diagnostics.
   let actionLock = null; // Prevents player movement and attacks while the modal is active.
   let previousFocus = null; // Restores keyboard focus on completing the queue.
   let lastEvent = null; // Most recent arrival/celebration for mobile diagnostics.
+  let lastPortrait = null; // Tracks loading/success/failure for the most recent naming portrait in mobile debug snapshots.
 
   const choose = (items, rng) => items[Math.min(items.length - 1, Math.max(0, Math.floor(rng() * items.length)))]; // Used by name generation with injectable randomness.
 
   function generateName(rng = Math.random) {
-    const first = choose(starts, rng); // Opening syllable chosen with the caller's random source.
-    const second = rng() < 0.24 ? first : choose(finishes, rng); // Reduplication produces Mimi / Bobo style names.
-    const tail = rng() < 0.19 ? choose(['ie', 'o', 'y', 'kins', 'bean'], rng) : ''; // Occasional familiar nickname endings.
-    const name = (first + second + tail).slice(0, NAME_MAX);
+    const first = choose(syllables, rng); // First plain syllable, from the shared pronounceable inventory.
+    const second = rng() < 0.24 ? first : choose(syllables, rng); // Retains Mimi/Bobo-style reduplication.
+    const ending = rng() < 0.28 ? choose(finalConsonants, rng) : ''; // A consonant, never a nickname suffix.
+    const name = (first + second + ending).slice(0, NAME_MAX);
     return name.charAt(0).toUpperCase() + name.slice(1);
   }
 
@@ -48,6 +52,13 @@
       '#'+ROOT_ID+'[hidden]{display:none!important}',
       '#'+ROOT_ID+' .aba-card{position:relative;box-sizing:border-box;width:min(440px,100%);max-height:calc(100dvh - 36px);overflow-y:auto;margin:auto;padding:24px 22px 20px;text-align:center;background:linear-gradient(155deg,#30253e,#161a25);border:2px solid #e7bf88;border-radius:20px;box-shadow:0 22px 80px #000c,0 0 38px #f6cf9e30}',
       '#'+ROOT_ID+' .aba-kicker{color:#ffdfad;letter-spacing:.12em;text-transform:uppercase;font-size:12px;font-weight:800}',
+      '#'+ROOT_ID+' .aba-heading{display:flex;align-items:center;justify-content:center;gap:14px;margin:10px 0 12px}',
+      '#'+ROOT_ID+' .aba-heading h2{margin:0;text-align:left}',
+      '#'+ROOT_ID+' .aba-portrait{flex:0 0 94px;width:94px;height:94px;display:grid;place-items:center;overflow:hidden;border-radius:14px;border:1px solid #b7a3c7;background:radial-gradient(circle at 50% 36%,#57456b,#1a1927)}',
+      '#'+ROOT_ID+' .aba-chathead{display:block;position:static;inset:auto;width:100%;height:100%;max-width:100%;max-height:100%;image-rendering:pixelated}',
+      '#'+ROOT_ID+' .aba-chathead[hidden]{display:none}',
+      '#'+ROOT_ID+' .aba-chathead-fallback{font-size:11px;line-height:1.2;padding:8px;color:#f3dfc6}',
+      '#'+ROOT_ID+' .aba-chathead-fallback[hidden]{display:none}',
       '#'+ROOT_ID+' h2{font-size:clamp(22px,5vw,30px);margin:10px 0;line-height:1.15}',
       '#'+ROOT_ID+' p{font-size:14px;line-height:1.5;opacity:.9;margin:8px 0 16px}',
       '#'+ROOT_ID+' label{display:block;text-align:left;margin:14px 0 6px;font-weight:700}',
@@ -116,7 +127,7 @@
     expiry = null;
     active = null;
     if (root) { root.hidden = true; root.replaceChildren(); }
-    if (queue.length) { showNext(); return; }
+    if (queue.length) { showNext(); if (active) return; } // Release the old modal's lock if the next arrival must wait.
     actionLock?.release?.();
     actionLock = null;
     const previous = previousFocus; // Target from before the whole arrival batch.
@@ -124,11 +135,35 @@
     if (previous?.isConnected) previous.focus?.({ preventScroll: true });
   }
 
+  async function drawBabyChathead(item, card) {
+    const canvas = card.querySelector('.aba-chathead'); // The visible canvas is also the shared dialogue renderer's output target.
+    const fallback = card.querySelector('.aba-chathead-fallback'); // An explicit non-emoji fallback if a species portrait cannot load.
+    const chathead = window.AnimalChatheadFrame; // The existing authored crop and genotype-aware compositor, not a second portrait pipeline.
+    canvas.setAttribute('aria-label', 'Baby ' + item.kindLabel + ' portrait');
+    lastPortrait = { id: item.id, kind: item.kind, status: 'loading' };
+    const unavailable = () => {
+      if (active !== item) return; // Never update a newer dialog after an older portrait promise settles.
+      canvas.hidden = true;
+      fallback.hidden = false;
+      lastPortrait = { id: item.id, kind: item.kind, status: 'unavailable' };
+    };
+    if (!item.kind || typeof chathead?.renderCreatureChathead !== 'function') { unavailable(); return; }
+    try {
+      const painted = await chathead.renderCreatureChathead(canvas, item.kind, { genotype: item.genotype });
+      if (active !== item) return;
+      if (!painted) { unavailable(); return; }
+      lastPortrait = { id: item.id, kind: item.kind, status: 'ready' };
+    } catch (error) {
+      unavailable();
+      window.__farmLog?.('[animal-arrival] Chathead failed: ' + String(error), 'warn');
+    }
+  }
+
   function renderName(item) {
     root.setAttribute('aria-label', 'Name your new baby animal');
     const card = document.createElement('form'); // Submitting is the only operation that persists the edited name.
     card.className = 'aba-card';
-    card.innerHTML = '<div class="aba-kicker">🐣 New arrival</div><h2>Name your little one!</h2><p></p><label for="animalBabyNameInput">Baby’s name</label><input id="animalBabyNameInput" name="babyName" type="text" maxlength="30" autocomplete="off" required><div class="aba-error" role="status"></div><div class="aba-actions"><button class="aba-primary" type="submit" data-ctrl-default>Keep this name</button><button type="button" data-ctrl-cancel>Later</button><button type="button" class="aba-reroll">🎲 Another</button></div>';
+    card.innerHTML = '<div class="aba-kicker">New arrival</div><div class="aba-heading"><div class="aba-portrait"><canvas class="aba-chathead" width="128" height="128" role="img"></canvas><span class="aba-chathead-fallback" hidden>Portrait unavailable</span></div><h2>Name your little one!</h2></div><p></p><label for="animalBabyNameInput">Baby’s name</label><input id="animalBabyNameInput" name="babyName" type="text" maxlength="30" autocomplete="off" required><div class="aba-error" role="status"></div><div class="aba-actions"><button class="aba-primary" type="submit" data-ctrl-default>Keep this name</button><button type="button" data-ctrl-cancel>Later</button><button type="button" class="aba-reroll">Another name</button></div>';
     const input = card.querySelector('input'); // Editable default suggestion shown without an extra click.
     const error = card.querySelector('.aba-error'); // Inline validation feedback on mobile.
     card.querySelector('p').textContent = 'A new ' + item.kindLabel + ' joined your ' + (item.scope === 'stable' ? 'Stable' : 'Nursery') + '. Choose a name or use this suggestion.';
@@ -150,6 +185,7 @@
     card.querySelector('[data-ctrl-cancel]').addEventListener('click', finish); // No rename on cancel; original persisted name remains intact.
     card.querySelector('.aba-reroll').addEventListener('click', () => { input.value = nextName(); input.focus(); input.select(); });
     root.appendChild(card);
+    void drawBabyChathead(item, card); // Painting is async; naming and controller focus never depend on network image latency.
     input.focus({ preventScroll: true });
     input.select();
   }
@@ -168,8 +204,66 @@
     expiry = setTimeout(finish, reduced ? 900 : 3100);
   }
 
+  function dangerReason() {
+    const deps = window.Combat?.deps; // Live combat entities and player coordinates, not a scene traversal.
+    const grid = window.GridTileAccessors; // Canonical map registry, independent of whether the current scene has rendered.
+    const area = grid?.getCurrentArea?.() || deps?.getCurrentArea?.(); // Current player area.
+    if (!area) return 'world-not-ready';
+    if (/^map_i_(?:den_|town_mine_|.*(?:cave|cavern|ruin))/.test(area)
+      || window.WildlifeSpawn?.denCavernZoneOf?.(area)
+      || window.CavernGenerator?.isLocaleCavernMapId?.(area)
+      || ['cavern', 'mine'].includes(grid?.getBuildingWallStyle?.(area))) return 'dangerous-interior';
+    const wilderness = grid?.isZoneArea?.(area) || /^map_(?:northern_cliffs|western_slope|eastern_mire|cloud_forest|wilderness_lab)$/.test(area); // Includes streamed zones before scene creation.
+    if (!wilderness) return null;
+    const player = deps?.player; // Positions are in world pixels on both axes.
+    const chunkSize = Number(deps?.TILE) * Number(window.WildernessChunks?.constants?.CHUNK_TILES); // Use the streamer's actual chunk dimensions.
+    if (!player || !Number.isFinite(player.x) || !Number.isFinite(player.y) || !(chunkSize > 0) || !deps?.hostileObjects) return 'world-not-ready';
+    const cx = Math.floor(player.x / chunkSize), cy = Math.floor(player.y / chunkSize); // Player's current wilderness chunk.
+    for (const foe of deps.hostileObjects) {
+      if (!foe || !(foe.health > 0) || foe.areaId !== area || foe.isCompanion || foe._denHidden
+        || foe.denDisplacedPrey || foe._hiveTucked || foe.isEncounterProxy || foe.state === 'dying' || foe.state === 'corpse'
+        || foe._porakanekiPlannerControlled === true) continue;
+      const phase = foe._territorialBehavior?.phase; // Warning and fighting wildlife are threats even if ordinarily neutral.
+      if (!foe.isDenMother && !foe.isBandit && !foe.banditCompanion && phase !== 'warning' && phase !== 'fight'
+        && foe.def?.hostile === false) continue;
+      if (Math.floor(foe.x / chunkSize) === cx && Math.floor(foe.y / chunkSize) === cy) return 'hostile-in-chunk';
+    }
+    return null;
+  }
+
+  function scheduleWake(delay = 0) {
+    if (wakeTimer !== null || active || !queue.length) return;
+    wakeTimer = setTimeout(() => { wakeTimer = null; showNext(); }, delay);
+  }
+
   function showNext() {
-    if (active || !queue.length || !ensureRoot()) return;
+    if (active || !queue.length) return;
+    const clock = window.CalendarSystem; // Authoritative monotonic game time, including midnight and time skips.
+    const absoluteHour = clock?.getAbsoluteGameHour?.(); // Used solely to gate deferred danger checks.
+    const hour = Number.isFinite(absoluteHour) ? Math.floor(absoluteHour) : null; // Integer game-hour bucket.
+    if (hour === null || clock?.isTimePassageActive?.() || window.DayProgressReview?.isBlocking?.()) {
+      deferredReason = 'clock-not-ready-or-time-passage-or-review';
+      scheduleWake(CLOCK_POLL_MS);
+      return;
+    }
+    if (window.PlayerDowned?.isDowned?.() || window.Combat?.deps?.player?.health <= 0) {
+      deferredReason = 'player-downed';
+      scheduleWake(CLOCK_POLL_MS);
+      return;
+    }
+    if (deferredHour === hour) { scheduleWake(CLOCK_POLL_MS); return; }
+    const reason = dangerReason(); // Initial arrivals are checked immediately; retries only after the clock advances.
+    if (reason) {
+      // An uninitialized world is not a danger result: retry readiness without consuming the next hourly scan.
+      deferredHour = reason === 'world-not-ready' ? null : hour;
+      deferredReason = reason;
+      lastEvent = { type: 'deferred', id: queue[0].id, reason, hour };
+      scheduleWake(CLOCK_POLL_MS);
+      return;
+    }
+    deferredHour = null;
+    deferredReason = null;
+    if (!ensureRoot()) { scheduleWake(CLOCK_POLL_MS); return; }
     active = queue.shift(); // Only one prompt can borrow focus at once.
     acquireFocus();
     if (active.type === 'name') renderName(active);
@@ -182,16 +276,18 @@
   }
 
   function enqueue(item) {
-    if (!item?.id || typeof document === 'undefined' || queue.length >= 64) return false;
-    queue.push(item);
-    if (!active && !wakeTimer) wakeTimer = setTimeout(() => { wakeTimer = null; showNext(); }, 0); // Complete saves first and coalesce same-tick arrivals.
+    if (!item?.id || typeof document === 'undefined') return false;
+    const sameArrival = other => other && other.type === item.type && other.id === item.id && other.scope === item.scope; // Prevent repeated callbacks from inflating a long deferred batch.
+    if (sameArrival(active) || queue.some(sameArrival)) return true;
+    queue.push(item); // Distinct arrivals remain queued even during extended expeditions.
+    scheduleWake(); // Complete saves first and coalesce same-tick arrivals; a deferred wake is never duplicated.
     return true;
   }
 
   function requestName(entry, options = {}) {
     if (!entry?.id || typeof options.commit !== 'function') return false;
     const kindLabel = window.CREATURE_DB?.[entry.kind]?.label || window.CreatureGenetics?.defaultLivestockName?.(entry.kind) || 'animal'; // Uses existing species names where possible.
-    return enqueue({ type: 'name', id: String(entry.id), scope: options.scope || 'nursery', kindLabel, commit: options.commit, refresh: options.refresh });
+    return enqueue({ type: 'name', id: String(entry.id), scope: options.scope || 'nursery', kind: String(entry.kind || '').toLowerCase().replace(/_/g, '-'), kindLabel, genotype: entry.genotype || entry.animalGenotype || entry.creatureGenotype || null, commit: options.commit, refresh: options.refresh });
   }
 
   function celebrateMaturation(entry) {
@@ -202,9 +298,10 @@
   function debugSnapshot() {
     return { mostRecentChange: CHANGE, active: active ? { type: active.type, id: active.id } : null,
       queued: queue.map(item => ({ type: item.type, id: item.id, scope: item.scope })),
-      lastEvent, locked: !!actionLock, rootVisible: !!root && !root.hidden };
+      deferredHour, deferredReason, retryPending: wakeTimer !== null,
+      lastEvent, lastPortrait, locked: !!actionLock, rootVisible: !!root && !root.hidden };
   }
 
   window.AnimalBabyArrival = { requestName, celebrateMaturation, generateName, debugSnapshot };
-  window.__animalBabyArrivalDebug = { snapshot: debugSnapshot, showTestMaturation: () => celebrateMaturation({ id: 'preview', name: 'Bubbi', kind: 'puktuk' }) };
+  window.__animalBabyArrivalDebug = { snapshot: debugSnapshot, showTestNaming: (kind = 'puktuk') => requestName({ id: 'preview-baby', kind }, { commit: () => true }), showTestMaturation: () => celebrateMaturation({ id: 'preview', name: 'Bubbi', kind: 'puktuk' }) };
 })();

@@ -27,7 +27,7 @@
     const area = deps.getCurrentArea?.();
     if (window.InteriorDoorTiles?.blocksBox?.(area, point.x, point.z, radius, point.y)) return 'door';
     if (typeof deps.canOccupyAt === 'function') {
-      if (!deps.canOccupyAt(point.x * tile, point.z * tile, radius * tile, point.y)) return 'tile-cover';
+      if (!deps.canOccupyAt(point.x * tile, point.z * tile, radius * tile, point.y, 'projectile')) return 'tile-cover';
     } else {
       // Fallback for isolated Burden previews before Combat's adapters are connected.
       const grid = window.GridTileAccessors?.getActiveGrid?.();
@@ -61,7 +61,7 @@
   }
 
   function elevatedSupportHit(start, end, radius, opts) {
-    const sample = window.DynamicSurfaces?.sampleSupport;
+    const sample = (window.WorldCollision || window.DynamicSurfaces)?.sampleSupport;
     if (typeof sample !== 'function') return null;
     const dx = end.x - start.x, dy = end.y - start.y, dz = end.z - start.z;
     const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy, dz) / 0.2));
@@ -79,7 +79,7 @@
       const expectedGround = Number(opts?.groundAt?.(x, z)); // Same elevation used to place the ground reticle.
       const isLandingSupport = Number.isFinite(expectedGround)
         && Math.abs(height - expectedGround) <= 0.08
-        && start.y > height + radius + 0.01;
+        && start.y >= height - 0.01 && end.y <= start.y + 0.00001; // Descending onto the supporting plane is not hitting its underside.
       if (!support || !Number.isFinite(height)
         || height <= terrainY(x, z, opts) + 0.08 || isLandingSupport) continue;
       if (low > height + radius + 0.01 || high < height - radius - 0.01) continue;
@@ -100,7 +100,7 @@
     let first = semantic && Number.isFinite(semantic.t)
       ? { t: Math.max(0, Math.min(1, semantic.t)), kind: 'semantic-cover' }
       : null;
-    const shaft = window.DevRandomRuin?.shaftSegmentHit?.(start, end, radius, segmentHitboxInterval);
+    const shaft = window.WorldCollision ? window.WorldCollision.shaftSegmentHit(start, end, radius, segmentHitboxInterval) : window.DevRandomRuin?.shaftSegmentHit?.(start, end, radius, segmentHitboxInterval);
     if (Number.isFinite(shaft) && shaft >= 0 && shaft <= 1 && (!first || shaft < first.t))
       first = { t:shaft, kind:'shaft-cover' }; // Matches the ranged weapon's cross-story solid voxel blocker.
     const support = elevatedSupportHit(start, end, radius, opts);
@@ -145,8 +145,9 @@
     const end = Math.max(start, Math.min(1, finite(toProgress, 1)));
     if (end <= start) return null;
     const distance = Math.hypot(target.x - origin.x, target.z - origin.z);
+    const sweepDistance = Math.hypot(target.x - origin.x, target.y - origin.y, target.z - origin.z); // Vertical throws need the same collision sampling density.
     const flightPosition = opts.flightPosition || fallbackFlight;
-    const steps = Math.max(1, Math.ceil(distance * (end - start) / AIM_STEP_TILES));
+    const steps = Math.max(1, Math.ceil((sweepDistance + Math.min(1.65,.72+distance*.065)*2) * (end - start) / AIM_STEP_TILES)); // Include the vertical arc even for near-zero displacement.
     let previous = flightPosition(origin, target, start, distance);
     for (let i = 1; i <= steps; i++) {
       const a = start + (end - start) * (i - 1) / steps;
@@ -164,7 +165,12 @@
       return { target: requested, blocked: false, kind: null };
     }
     const groundAt = opts.groundAt || (() => 0);
-    let target = { x: requested.x, y: finite(requested.y, groundAt(requested.x, requested.z)), z: requested.z };
+    const landingAt = opts.landingAt || groundAt; // Centered physical burdens may rest above the ground reticle and terrain collision plane.
+    let target = { x: requested.x, y: finite(requested.y, landingAt(requested.x, requested.z)), z: requested.z };
+    if (opts.preserveContact) {
+      const hit = sweepFlight(origin, target, 0, 1, opts); // Actual 3D contact, never projected down to terrain.
+      return hit ? { target:{x:hit.x,y:hit.y,z:hit.z}, blocked:true, kind:hit.kind } : { target, blocked:false, kind:null };
+    }
     const directionX = target.x - origin.x, directionZ = target.z - origin.z;
     const originalDistance = Math.hypot(directionX, directionZ);
     if (originalDistance < 0.001) return { target, blocked: false, kind: null };
@@ -181,7 +187,7 @@
       kind = impact.kind;
       const traveled = Math.max(0, Math.min(distance, Math.hypot(impact.x - origin.x, impact.z - origin.z) - 0.14));
       const shortened = { x: origin.x + unitX * traveled, z: origin.z + unitZ * traveled };
-      shortened.y = finite(groundAt(shortened.x, shortened.z));
+      shortened.y = finite(landingAt(shortened.x, shortened.z));
       if (Math.hypot(target.x - shortened.x, target.z - shortened.z) < 0.005) break;
       target = shortened;
     }
@@ -217,5 +223,35 @@
     outline.geometry.computeBoundingSphere?.();
   }
 
-  window.ThrowCoverTrajectory = { resolve, sweep, sweepFlight, attachOutline, projectOutline };
+  function surfaceTarget(ray, origin, range, exact = false) {
+    return window.HobunjiRangedCameraFocus?.firstSurfacePoint?.(ray, origin, range, exact) || null;
+  }
+
+  // One spherical actor-distance authority, based on the live combat body center.
+  // The fallback is for actors without a rendered hitbox (including headless/co-op).
+  function actorDistance(actor, center, tile = 64, deps = window.Combat?.deps) {
+    const body = window.RangedWeapons?.actorHitbox?.(actor)?.center;
+    const x = Number.isFinite(body?.x) ? body.x : Number(actor?.x)/tile;
+    const z = Number.isFinite(body?.z) ? body.z : Number(actor?.y)/tile;
+    let y = body?.y;
+    if (!Number.isFinite(y)) { // Resolve fallback heights only when the shared hitbox is unavailable.
+      const base = Number.isFinite(actor?.physicalFeetY) ? actor.physicalFeetY : deps?.getActorWorldY?.(actor);
+      const terrain = Number.isFinite(base) ? base : deps?.worldSurfaceY?.(actor?.x,actor?.y);
+      y = Number.isFinite(terrain) ? terrain + 0.45 : 0.45;
+    }
+    return Math.hypot(x-center.x,y-center.y,z-center.z);
+  }
+
+  function makeSpherePreview(THREE, color) {
+    if (!THREE?.SphereGeometry || !THREE?.MeshBasicMaterial) return null;
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(1,24,16),
+      new THREE.MeshBasicMaterial({color,transparent:true,opacity:0.19,side:THREE.DoubleSide,depthWrite:false}));
+    mesh.name = 'throw_reticle_spherical_preview';
+    mesh.userData.interactionAimIgnore = true;
+    mesh.raycast = () => {};
+    mesh.renderOrder = 40;
+    return mesh;
+  }
+
+  window.ThrowCoverTrajectory = { resolve, sweep, sweepFlight, attachOutline, projectOutline, surfaceTarget, actorDistance, makeSpherePreview };
 })();

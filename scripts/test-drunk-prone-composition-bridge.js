@@ -55,6 +55,7 @@ class MockGroup {
   updateWorldMatrix() {}
 }
 
+let runLeanProvider = null; // Captured existing Dev Companion state provider for mobile-diagnostics regression.
 const player = {
   prone: false,
   footing: 70,
@@ -69,6 +70,9 @@ let composerSet = null;
 let composerCleared = null;
 let renderObserver = null; // Inspects temporary enemy transforms inside the real render hook.
 let baseRenderCount = 0;
+let poseSampleClockMs = 1000; // Controlled render clock for stale and fresh animation frame tests.
+let lastDrunkSampleAtMs = 1000; // Last solver sample; drawing must not renew this timestamp.
+let debugSnapshotCalls = 0; // A render must not allocate or request the expensive human-readable debug payload.
 let pendingBanditEntity = null;
 let baseBanditAiCalls = 0;
 
@@ -137,24 +141,28 @@ const documentStub = {
 
 const context = {
   console,
+  performance: { now: () => poseSampleClockMs }, // The same monotonic clock used by both production pose owners.
   document: documentStub,
   window: {
     ResourceSystem,
     ProceduralLegAnimation,
     PlayerBodyTransformComposer,
     BanditCombat,
+    DevCompanion: { registerStateProvider: (name, provider) => { if (name === 'playerRunLean') runLeanProvider = provider; } }, // Existing mobile bridge, no new UI.
     THREE,
     Combat: { deps: { player } },
     HobunjiDrunkWalk: {
-      getDebug() {
-        return { pitchDeg: 12, rollDeg: -18 };
+      currentPlayerPoseSample() {
+        return { pitch: 12 * Math.PI / 180, roll: -18 * Math.PI / 180, lastUpdatedAtMs: lastDrunkSampleAtMs }; // Real runtime returns its shared state without allocating.
       },
+      getDebug() { debugSnapshotCalls++; return { pitchDeg: 12, rollDeg: -18 }; }, // Human-requested diagnostics remain available outside the render hot path.
     },
   },
 };
 context.window.document = documentStub;
 context.globalThis = context.window;
 vm.createContext(context);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'docs', 'js', 'rig-transform-layers.js'), 'utf8'), context);
 vm.runInContext(source, context, { filename: modulePath });
 
 (async () => {
@@ -207,6 +215,7 @@ vm.runInContext(source, context, { filename: modulePath });
   playerLegs.update(0.016, 2.5, true, undefined);
   assert.strictEqual(lastLegUpdate.suppressed, true);
 
+  player.vx = 0; player.vy = 4.3; // Initial velocity-only fixture has no committed positions yet.
   mockedRunLean = 0.15;
   playerLegs.update(0.016, 3, false, undefined, { combat: true });
   assert.strictEqual(composerSet.name, 'run-lean');
@@ -226,6 +235,41 @@ vm.runInContext(source, context, { filename: modulePath });
     assert(Math.abs(upZ - Math.cos(yaw) * 0.5) < 1e-12);
     assert(Math.abs(upY - Math.cos(Math.PI / 6)) < 1e-12);
   }
+  // Raised ruin supports can update committed position but leave native vx/vy at zero.
+  // The torso must follow that physical travel, not remain pitched toward world +Z.
+  player.vx = 0; player.vy = 0;
+  player.x = 5000; player.y = 4000; // Starts a new traversal sample after the original velocity-only fixture.
+  playerLegs.update(0.016, 0, false, undefined, { combat: true }); // A checkpoint warp is never gait motion.
+  assert.strictEqual(composerCleared, 'run-lean');
+  mockedRunLean = Math.PI / 6;
+  for (const [dx, dy] of [[8, 0], [0, -8], [-8, 0], [0, 8], [4, 4]]) {
+    player.x += dx; player.y += dy;
+    playerLegs.update(0.016, 3.2, false, undefined, { combat: true });
+    const yaw = Math.atan2(dx, dy); // Ground-travel heading uses game X/Z pixel-space axes.
+    const q = composerSet.contribution.quaternion;
+    const upX = -2 * q.w * q.z, upZ = 2 * q.w * q.x;
+    assert(Math.abs(upX - Math.sin(yaw) * 0.5) < 1e-12, 'lean follows committed ruin travel X');
+    assert(Math.abs(upZ - Math.cos(yaw) * 0.5) < 1e-12, 'lean follows committed ruin travel Z');
+    assert.strictEqual(context.window.HobunjiDrunkProneCompositionBridge.getDebug().playerRunHeadingSource, 'committed-travel');
+  }
+  player.vx = 10; player.vy = 0; player.y += 7; // Even stale physics velocity must not override real raised-surface travel.
+  playerLegs.update(0.016, 3.2, false, undefined, { combat: true });
+  assert(Math.abs(composerSet.contribution.quaternion.x - Math.sin(Math.PI / 12)) < 1e-12);
+  player.x += 12000; player.y -= 16000; // Teleport is filtered by the canonical gait-speed input.
+  playerLegs.update(0.016, 0, false, undefined, { combat: true });
+  assert.strictEqual(composerCleared, 'run-lean', 'teleport does not preserve a leaning body');
+  player.x += 5; player.vx = 0; player.vy = 0;
+  playerLegs.update(0.016, 3.2, false, undefined, { combat: true });
+  assert.strictEqual(context.window.HobunjiDrunkProneCompositionBridge.getDebug().playerRunHeadingSource, 'committed-travel', 'gait recovers after a warp');
+  playerLegs.update(0.016, 3.2, false, undefined, { combat: true }); // No displacement and no physics velocity.
+  assert.strictEqual(composerCleared, 'run-lean', 'unknown heading does not lean toward arbitrary world +Z');
+  assert.strictEqual(context.window.HobunjiDrunkProneCompositionBridge.getDebug().playerRunHeadingSource, 'heading-unavailable');
+  assert.strictEqual(typeof runLeanProvider, 'function', 'run-lean debug integrates with the existing mobile Dev Companion');
+  assert.strictEqual(runLeanProvider().headingSource, 'heading-unavailable');
+  player.x = undefined; player.y = undefined; player.vx = 4; player.vy = 0;
+  playerLegs.update(0.016, 3.2, false, undefined, { combat: true });
+  assert.strictEqual(context.window.HobunjiDrunkProneCompositionBridge.getDebug().playerRunHeadingSource, 'velocity-fallback', 'non-positional callers keep original velocity support');
+
   playerLegs.update(0.016, 3, true, undefined, { combat: true });
   assert.strictEqual(composerCleared, 'run-lean', 'mount/prone suppression removes running lean');
   playerLegs.dispose();
@@ -290,6 +334,7 @@ vm.runInContext(source, context, { filename: modulePath });
     pendingBanditEntity.facing = i * Math.PI / 4;
     banditBodyRoot.rotation.y = 0.37;
     renderObserver = () => {
+      assert.equal(context.window.ActorRigCompositor.getDebug().activeRenderPoses, 1, 'hostile body pivot is owned for the draw');
       const q = visualRoot.quaternion; // Transform tilted local up through the avatar's independent world yaw.
       const x = -2*q.w*q.z, z = 2*q.w*q.x, yaw = banditBodyRoot.rotation.y;
       const worldX = Math.cos(yaw)*x + Math.sin(yaw)*z;
@@ -298,6 +343,7 @@ vm.runInContext(source, context, { filename: modulePath });
       assert(Math.abs(worldZ - Math.sin(pendingBanditEntity.facing)*0.5) < 1e-12);
     };
     leanRenderer.render();
+    assert.equal(context.window.ActorRigCompositor.getDebug().activeRenderPoses, 0);
   }
   renderObserver = null;
   mockedRunLean = 0;
@@ -336,13 +382,39 @@ vm.runInContext(source, context, { filename: modulePath });
   const renderer = new WebGLRenderer();
   composerSet = null;
   composerCleared = null;
+  const debugCallsBeforeRender = debugSnapshotCalls; // Used below to prove hot-path reads never request a full diagnostic object.
   assert.strictEqual(renderer.render(), 'rendered');
+  assert.strictEqual(debugSnapshotCalls, debugCallsBeforeRender, 'render hooks must use the allocation-free live gait sample');
   assert.strictEqual(baseRenderCount, 1);
   assert.strictEqual(composerSet?.name, 'drunk');
   assert.strictEqual(composerSet?.contribution?.mode, 'additive');
   assert.strictEqual(Object.hasOwn(composerSet?.contribution || {}, 'preserveFacingSide'), false);
   assert.ok(Math.abs(composerSet.contribution.rotation.pitch - 12 * Math.PI / 180) < 1e-12);
   assert.ok(Math.abs(composerSet.contribution.rotation.roll - (-18 * Math.PI / 180)) < 1e-12);
+
+  // Rendering continued but gait stopped: the compositor must NOT renew the
+  // stale drunken pose forever, even when the old debug sample stays nonzero.
+  poseSampleClockMs = 1600;
+  composerSet = null; composerCleared = null;
+  renderer.render();
+  assert.strictEqual(composerSet, null, 'render-only passes cannot republish old sway');
+  assert.strictEqual(composerCleared, 'drunk', 'stale sway ownership is released');
+  assert.strictEqual(context.window.HobunjiDrunkProneCompositionBridge.getDebug().drunkPoseSyncReason, 'stale-gait-sample');
+
+  // The next genuine gait update makes its sample fresh again.
+  lastDrunkSampleAtMs = poseSampleClockMs;
+  composerSet = null; composerCleared = null;
+  renderer.render();
+  assert.strictEqual(composerSet?.name, 'drunk', 'fresh gait resumes normal body sway');
+  assert.strictEqual(composerCleared, null);
+
+  // A standing recovery can still own the entire body even before prone=true.
+  context.window.ImpactRagdollPlayback = { isActive: () => true };
+  composerSet = null; composerCleared = null;
+  renderer.render();
+  assert.strictEqual(composerSet, null, 'standing ragdoll recovery suppresses drunken sway');
+  assert.strictEqual(composerCleared, 'drunk');
+  delete context.window.ImpactRagdollPlayback;
 
   // While prone, the player's low-Footing body channel is removed so physical
   // knockdown/recovery owns the pose exclusively.

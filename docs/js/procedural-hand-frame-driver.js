@@ -56,6 +56,14 @@
       handAttachY: avatarRoot.userData?.handAttachY,
       avatarRoot,
       name: record.name || avatarRoot.name || 'avatar',
+      onHandVisualReplaced(side, visual) {
+        const factor = Number(avatarRoot.userData?.hobunjiChildLimbVisualModifiers?.hand) || 1;
+        if (factor > 0 && factor !== 1 && visual?.scale?.multiplyScalar) {
+          visual.scale.multiplyScalar(factor); // Independent child NPCs get the same global hand modifier as the age lineup.
+          visual.updateMatrix?.();
+        }
+        record.onHandVisualReplaced?.(side, visual); // Author-only callback rebinds final imported GLBs after their fallback has gone away.
+      },
     });
     if (!rig) return false;
     avatarRoot.userData.proceduralHandRig = rig;
@@ -78,6 +86,7 @@
       gender: identity.gender,
       bodyColors: options.profile?.bodyColors || options.appearance?.bodyColors || options.bodyColors,
       name: options.name,
+      onHandVisualReplaced: options.onHandVisualReplaced, // Avatar construction may provide a low-frequency visual replacement callback.
       rig: null,
       syncSentinel: null,
       lastToolKey: null,
@@ -123,8 +132,9 @@
     return null;
   }
 
+  let attackEditorPage = null; // The page path cannot change without a reload; this ran several times per hand rig per frame.
   function inAttackEditor() {
-    return /\/tools\/attack-animation-editor\//.test(location.pathname);
+    return attackEditorPage ??= /\/tools\/attack-animation-editor\//.test(location.pathname);
   }
 
   function inHandCalibrationMode() {
@@ -147,8 +157,10 @@
   }
   function freeRightHandFor(record, toolKey) {
     if (inAttackEditor()) return global.HobunjiAttackEditorRightHand?.currentPose?.() || null;
-    return toolKey === 'kurraya' && playerKurrayaActive(record)
-      ? global.KurrayaInstrument?.playerRightHandPose?.() || null : null; // Live sounded-note clock is player-only.
+    const npcAuthored = record?.avatarRoot?.userData?.proceduralHandFreeRightPose; // Musician carries the real authored right-hand pluck pose, not the player's singleton session.
+    if (toolKey === 'kurraya' && record?.avatarRoot?.userData?.proceduralHandToolHolder?.parent && npcAuthored) return npcAuthored;
+    return toolKey === 'kurraya' && (playerKurrayaActive(record) || !!playerKurrayaTarget(record))
+      ? global.KurrayaInstrument?.playerRightHandPose?.() || null : null; // Keep the independent free hand in authored Neutral while carrying Kurraya, between and after notes.
   }
   function currentToolKey(record = null) {
     const ownedKey = record?.avatarRoot?.userData?.proceduralHandToolKey; // Hostile/NPC avatar roots can name their own held item without leaking through the player-singleton stance state.
@@ -196,7 +208,8 @@
   // toolHolder, so the player's hands used to fall back to free-hand idle while holding them.
   function heldItemTarget(record) {
     if (inAttackEditor()) return null;
-    if (playerKurrayaActive(record) || global.KurrayaInstrument?.fluteDiagnostics?.().active && record?.rig?.parent === gameDeps?.playerMesh) return null; // A music session owns both hands before generic held bags/burdens can take them.
+    if (gameDeps?.playerMesh && record?.rig?.parent === gameDeps.playerMesh
+        && (playerKurrayaActive(record) || playerKurrayaTarget(record) || global.KurrayaInstrument?.fluteDiagnostics?.().active)) return null; // A visible carried Kurraya owns Neutral hands even between music sessions; generic bags cannot replace its grip.
     const authoredHostileItem = record?.avatarRoot?.userData?.proceduralHeldItemTarget; // Enemy-carried physical Burdens use the same authored two-hand grip as player carryables.
     if (authoredHostileItem?.holder?.parent) return authoredHostileItem;
     if (record?.avatarRoot?.userData?.proceduralHandToolHolder) return null;
@@ -320,6 +333,18 @@
     const Quaternion = toolHolder.quaternion.constructor;
     const identity = new Quaternion();
     if (toolHolder.name === 'player_flute_mouth_mount') return { quaternion: identity, source: 'flute-mouth-mount', angleDeg: 0 }; // Never apply the previous weapon's sweep correction to the flute.
+    const actorHolder = record?.avatarRoot?.userData?.proceduralHandToolHolder === toolHolder; // Bandits own a separate weapon pose; the player's stance snapshot cannot describe their grip.
+    if (actorHolder) {
+      const visibleMesh = toolHolder.children?.[0]; // Bandit's actual weapon child is mirrored across the owner's midline for a Backhand swing.
+      const plane = visibleMesh?.userData?.toolPlane || findToolVisualPlane(toolHolder); // Read after the enemy pose/visual adapter has updated this weapon.
+      const angle = Number(plane?.rotation?.z) || 0; // Enemy Neutral is z=0; a Sweep twists the blade as far as -90 degrees.
+      const mirrorX = Number(visibleMesh?.scale?.x) < 0; // This reflection is not representable by a quaternion; mirror the socket offset separately.
+      if (Math.abs(angle) < 1e-7) return { quaternion: identity, source: mirrorX ? 'actor-mirrored-neutral' : 'actor-neutral', angleDeg: 0, mirrorX };
+      const delta = new Quaternion().setFromAxisAngle(new record.THREE.Vector3(0, 0, 1), angle);
+      return { quaternion: delta, source: mirrorX ? 'actor-mirrored-sweep-plane' : 'actor-visible-sweep-plane', angleDeg: angle * 180 / Math.PI, mirrorX };
+    }
+    if (!inAttackEditor() && typeof playerKurrayaTarget === 'function' && playerKurrayaTarget(record)?.holder === toolHolder)
+      return { quaternion: identity, source: 'kurraya-authored-basis', angleDeg: 0 }; // A previous weapon sweep must not rotate this thrust-style instrument's grip.
 
     // The sweep is the ONLY stance that rotates the visual plane's grip basis.
     // Decide that before traversing the weapon hierarchy: ordinary held tools,
@@ -406,11 +431,16 @@
       toolHolder.updateWorldMatrix?.(true, true);
       quaternion = hierarchyWorldQuaternion(record, toolHolder, new Quaternion());
     }
-    quaternion.multiply(visualBasis.quaternion);
+    const groundPose=global.HeldGroundPose; // Exact final sprite basis published by the clearance solver for this holder only.
+    quaternion.multiply(groundPose?.gripBasisFor?.(toolHolder)||visualBasis.quaternion);
     if (gripFrame) {
-      const p = gripFrame.position || {};
-      const localOffset = new Vector3(Number(p.x) || 0, Number(p.y) || 0, Number(p.z) || 0)
-        .applyQuaternion(visualBasis.quaternion);
+      const rawPoint = gripFrame.position || {};
+      const localOffset = new Vector3();
+      if(!groundPose?.resolveGripLocal?.(toolHolder,rawPoint,localOffset)){
+        const p = groundPose?.adjustGrip?.(toolHolder, rawPoint) || rawPoint; // Legacy unsupported geometry retains the longitudinal fit.
+        localOffset.set(Number(p.x) || 0, Number(p.y) || 0, Number(p.z) || 0).applyQuaternion(visualBasis.quaternion);
+        if (visualBasis.mirrorX) localOffset.x = -localOffset.x; // Backhand reflects the entire weapon child after its sweep-plane twist.
+      }
       if (bakedWorldMatrix) localOffset.applyMatrix4(bakedWorldMatrix);
       else toolHolder.localToWorld(localOffset);
       position = localOffset;
@@ -603,10 +633,151 @@
     return record.heldItemScratch;
   }
 
+  // Move the HELD OBJECT and its grips together when a resting wrist would
+  // fall below that character's measured shoulder-to-wrist reach. No arm IK,
+  // hand-only clamp, or authored animation/GLB calibration is introduced.
+  // Reuse the actual shoulder targets and rigger reach from the attached rig.
+  function restoreHeldItemReach(record) {
+    const scratch = record.heldItemScratch;
+    const corrected=scratch?.clearanceHolder; // Undo the render-only floor correction before releasing the earlier reach lift.
+    if(corrected){
+      if(corrected.parent&&corrected.position.distanceToSquared(scratch.clearancePlaced)<1e-10&&Math.abs(corrected.quaternion.dot(scratch.clearancePlacedQ))>1-1e-10){
+        corrected.position.copy(scratch.clearanceBase);
+        corrected.quaternion.copy(scratch.clearanceBaseQ);
+        corrected.updateWorldMatrix(true,true);
+      }
+      scratch.clearanceHolder=null; // Gameplay may already have replaced the pose (e.g. drink, throw, or note).
+    }
+    const holder = scratch?.reachHolder;
+    if (!holder) return;
+    // Gameplay may have authored a new holder pose since our last render.
+    // Only undo the offset if the holder still has the position we set.
+    if (holder.parent && holder.position.distanceToSquared(scratch.reachPlaced) < 1e-10) {
+      holder.position.sub(scratch.reachApplied);
+      holder.updateWorldMatrix(true, false);
+    }
+    scratch.reachHolder = null;
+    scratch.reachApplied.set(0, 0, 0);
+  }
+
+  function liftHeldItemIntoReach(record, target, scratch) {
+    restoreHeldItemReach(record); // Repeated pre-render and outline renders must never accumulate offsets.
+    const holder = target?.holder;
+    const rig = record.rig;
+    const parent = rig?.parent;
+    if (!holder?.parent || !parent || !rig.shoulderPositionLocal || !rig.armLengthForSide || inAttackEditor()) return;
+    const THREE = record.THREE;
+    scratch.reachShoulder ||= new THREE.Vector3(); // Current anatomical anchor used for held-item reach checks.
+    scratch.reachGrip ||= new THREE.Vector3(); // Current held-item wrist in the hand parent's coordinate frame.
+    scratch.reachGripOffset ||= new THREE.Vector3(); // Grip-mode palm offset applied before measuring reach.
+    scratch.reachQuaternion ||= new THREE.Quaternion(); // Shared held-item rotation including canonical hand orientation.
+    scratch.reachOrigin ||= new THREE.Vector3(); // Hand-parent origin in world space for transforming the lift.
+    scratch.reachRaised ||= new THREE.Vector3(); // Raised hand-parent origin in world space.
+    scratch.reachHolderOrigin ||= new THREE.Vector3(); // Unraised origin in the item's parent frame.
+    scratch.reachHolderRaised ||= new THREE.Vector3(); // Raised origin in the item's parent frame.
+    scratch.reachApplied ||= new THREE.Vector3(); // Last local displacement, reversible without changing gameplay's authored pose.
+    scratch.reachPlaced ||= new THREE.Vector3(); // Last shifted holder position, used to detect external pose writes.
+    holder.updateWorldMatrix(true, false);
+    parent.updateWorldMatrix?.(true, false);
+    hierarchyWorldQuaternion(record, holder, scratch.holderQuat);
+    const mode = gripModeTransformForRecord(record)?.position || {};
+    let lift = 0;
+    let allowableLift = Infinity;
+    let validHands = 0;
+    for (const side of ['right', 'left']) {
+      if (side === 'left' && target.mode !== 'large' && target.mode !== 'authored-world') continue;
+      const reach = Number(rig.armLengthForSide(side));
+      const shoulder = rig.shoulderPositionLocal(side, scratch.reachShoulder);
+      if (!shoulder || !Number.isFinite(reach) || reach <= 0) continue;
+      const hand = target.mode === 'authored-world' ? target.handTargets?.[side] || {} : null;
+      const edge = (Number(target.width) || 0) / 2 + HELD_LARGE_EDGE_MARGIN;
+      const x = hand ? Number(hand.x) || 0 : target.mode === 'large' ? (side === 'right' ? edge : -edge) : 0;
+      const y = hand ? Number(hand.y) || 0 : 0;
+      const z = hand ? Number(hand.z) || 0 : target.mode === 'large' ? 0 : (Number(target.height) || 0) * (Number(target.neckFraction) || 0.2);
+      const rotationName = target.mode === 'large' || target.mode === 'authored-world' ? side : 'bottle';
+      scratch.reachQuaternion.copy(scratch.holderQuat).multiply(scratch.rotations[rotationName]);
+      if (hand) {
+        const r = hand.rotation || {};
+        scratch.authoredEuler ||= new THREE.Euler(0, 0, 0, 'XYZ');
+        scratch.authoredQuaternion ||= new THREE.Quaternion();
+        scratch.authoredEuler.set((Number(r.x) || 0) * Math.PI / 180,
+          (Number(r.y) || 0) * Math.PI / 180, (Number(r.z) || 0) * Math.PI / 180, 'XYZ');
+        scratch.reachQuaternion.multiply(scratch.authoredQuaternion.setFromEuler(scratch.authoredEuler));
+      }
+      holder.localToWorld(scratch.reachGrip.set(x, y, z));
+      scratch.reachGripOffset.set(Number(mode.x) || 0, Number(mode.y) || 0, Number(mode.z) || 0)
+        .applyQuaternion(scratch.reachQuaternion);
+      scratch.reachGrip.add(scratch.reachGripOffset);
+      parent.worldToLocal(scratch.reachGrip);
+      const dx = scratch.reachGrip.x - shoulder.x;
+      const dz = scratch.reachGrip.z - shoulder.z;
+      const lateralSquared = dx * dx + dz * dz;
+      if (lateralSquared >= reach * reach) continue; // An impossible sideways grip cannot be fixed by raising it.
+      const verticalReach = Math.sqrt(reach * reach - lateralSquared);
+      lift = Math.max(lift, shoulder.y - verticalReach - scratch.reachGrip.y);
+      allowableLift = Math.min(allowableLift, shoulder.y + verticalReach - scratch.reachGrip.y);
+      validHands++;
+    }
+    lift = validHands ? Math.max(0, Math.min(lift, allowableLift)) : 0;
+    if (!(lift > 1e-6)) return;
+    // Convert a +Y translation in the *hand parent* into the holder parent's
+    // local axes. Works through player lean, NPC facing and non-uniform scaling.
+    parent.localToWorld(scratch.reachOrigin.set(0, 0, 0));
+    parent.localToWorld(scratch.reachRaised.set(0, lift, 0));
+    scratch.reachHolderOrigin.copy(scratch.reachOrigin);
+    scratch.reachHolderRaised.copy(scratch.reachRaised);
+    holder.parent.worldToLocal(scratch.reachHolderOrigin);
+    holder.parent.worldToLocal(scratch.reachHolderRaised);
+    scratch.reachApplied.copy(scratch.reachHolderRaised).sub(scratch.reachHolderOrigin);
+    holder.position.add(scratch.reachApplied);
+    scratch.reachPlaced.copy(holder.position);
+    scratch.reachHolder = holder;
+    holder.updateWorldMatrix(true, false);
+  }
+
+  function applyCarryClearance(record,holder,root,context){
+    const solver=global.HeldGroundPose;
+    if(inAttackEditor()||!gameDeps?.playerMesh||record.rig?.parent!==gameDeps.playerMesh||!solver?.enabled?.()||!root)return false;
+    const scratch=heldItemScratch(record);
+    const T=record.THREE;
+    scratch.clearanceBase||=new T.Vector3(); // Local authored position to restore before a subsequent action or render.
+    scratch.clearanceBaseQ||=new T.Quaternion();
+    scratch.clearancePlaced||=new T.Vector3();
+    scratch.clearancePlacedQ||=new T.Quaternion();
+    scratch.clearanceBase.copy(holder.position);scratch.clearanceBaseQ.copy(holder.quaternion);
+    if(!solver.constrainCarry?.(holder,root,{...context,rig:record.rig}))return false;
+    scratch.clearancePlaced.copy(holder.position);scratch.clearancePlacedQ.copy(holder.quaternion);
+    scratch.clearanceHolder=holder;
+    return true;
+  }
+
+  function constrainIdleHeldItem(record,target){
+    if(target.groundPoseIdle!==true)return; // A drink, aimed throw or living carry must keep its explicit pose owner.
+    const scratch=heldItemScratch(record);
+    scratch.clearanceGrip||=new record.THREE.Vector3(); // Same exact socket coordinates as the placement below.
+    scratch.clearanceOther||=new record.THREE.Vector3();
+    scratch.clearanceGrips||=[scratch.clearanceGrip,scratch.clearanceOther];
+    const grip=scratch.clearanceGrip,other=scratch.clearanceOther;
+    let otherGrips=null;
+    if(target.mode==='authored-world'){
+      const right=target.handTargets?.right||{},left=target.handTargets?.left||{};
+      grip.set(Number(right.x)||0,Number(right.y)||0,Number(right.z)||0);
+      other.set(Number(left.x)||0,Number(left.y)||0,Number(left.z)||0);
+      otherGrips=scratch.clearanceGrips;
+    }else if(target.mode==='large'){
+      const edge=target.width/2+HELD_LARGE_EDGE_MARGIN;
+      grip.set(edge,0,0);other.set(-edge,0,0);
+      otherGrips=scratch.clearanceGrips;
+    }else grip.set(0,0,target.height*(Number(target.neckFraction)||0.2));
+    applyCarryClearance(record,target.holder,target.plane||target.holder,{itemKey:target.itemKey,grip,otherGrips,preserveOrientation:target.mode!=='bottle'});
+  }
+
   function syncRigToHeldItem(record, target) {
     const holder = target.holder;
-    holder.updateWorldMatrix(true, false);
     const scratch = heldItemScratch(record);
+    liftHeldItemIntoReach(record, target, scratch);
+    constrainIdleHeldItem(record,target); // Resolve the visible prop before either hand reads its socket.
+    holder.updateWorldMatrix(true, false);
     const holderQuat = hierarchyWorldQuaternion(record, holder, scratch.holderQuat);
     const modelCalibration = modelCalibrationForRecord(record);
     const place = (side, x, y, z, rotationName) => {
@@ -654,6 +825,38 @@
     record.lastVisualGripBasis = null;
   }
 
+  // Only the player's eligible equipment needs an early clearance bake.
+  // Other actors and editors retain their existing hand-sync workload.
+  function prepareGroundPoseForSockets(record,toolHolder,toolKey,gripContext,scaleIdentity,dualWield,dualSolve) {
+    const groundPose=global.HeldGroundPose;
+    if(inAttackEditor()||!gameDeps?.playerMesh||record.avatarRoot?.userData?.proceduralHandToolHolder
+      ||record.rig?.parent!==gameDeps.playerMesh||toolHolder!==gameDeps.toolHolder
+      ||!groundPose?.enabled?.())return undefined;
+    const stances=global.WeaponToolStances;
+    const state=stances?.getRuntimeState?.();
+    const slot=state?.activeSlot;
+    if(!(stances?.groundPoseEligible?.(slot,state?.itemKey||toolKey,toolHolder)??(slot==='weapon'&&gripContext==='melee')))return undefined;
+    const weaponDual=slot==='weapon'&&gripContext==='melee'; // Tool and ranged slots must never spawn weapon-only copies.
+    const offhandIdle=!weaponDual||dualWield?null:(toolGrips.offhandIdleStateForTool?.(toolKey,gripContext,scaleIdentity)||null);
+    // Dual sync can rebake the holder and move both visible copies. Do it
+    // before either canonical socket, then reuse this one prepared result.
+    if(weaponDual&&(dualWield||offhandIdle)){
+      const visuals=global.HobunjiDualWieldWeaponVisuals;
+      if(visuals?.syncNow){
+        toolHolder.parent.updateWorldMatrix?.(true,false);
+        dualSolve.dualWieldState=visuals.syncNow(record);
+        dualSolve.dualWieldRecord=record;dualSolve.dualWieldSynced=true;dualSolve.clearancePrepared=true;
+      }
+    }
+    // A single weapon without a dual helper may not have baked yet this
+    // frame. Avoid another traversal when an earlier owner already did.
+    if(!groundPose.hasCurrentGripPose?.(toolHolder)){
+      toolHolder.parent.updateWorldMatrix?.(true,false);
+      toolHolder.updateMatrixWorld?.(true);
+    }
+    return offhandIdle;
+  }
+
   function syncRigToTool(record, toolHolder, diagnostic = false) {
     if (!record?.rig || !toolHolder?.parent || syncing) return null;
     if (!toolHolder.visible) {
@@ -665,6 +868,7 @@
     }
 
     syncing = true;
+    const dualSolve = {}; // One synchronous multi-hand solve: the dual-wield weapon pose is synced once for both hands.
     try {
       const toolKey = currentToolKey(record);
       const gripContext = currentGripContext(record);
@@ -676,7 +880,13 @@
         scaleIdentity.animationGripState = record.avatarRoot.userData.proceduralHandAnimationGrip ?? null; // Each NPC’s own animation gates both ranges; idle NPCs stay 1H.
       }
       const dualWield = toolGrips.dualWieldStateForTool?.(toolKey, gripContext, scaleIdentity) || null;
+      const preparedOffhandIdle=prepareGroundPoseForSockets(record,toolHolder,toolKey,gripContext,scaleIdentity,dualWield,dualSolve);
       const primaryGrip = toolGrips.primaryGripForTool(toolKey, gripContext, scaleIdentity);
+      const instrument=toolKey==='kurraya'?playerKurrayaTarget(record):null; // Only the silent, visible player instrument may use the carry correction.
+      if(instrument?.groundPoseIdle&&instrument.holder===toolHolder){
+        const secondary=toolGrips.secondaryGripForTool(toolKey,gripContext,scaleIdentity);
+        applyCarryClearance(record,toolHolder,instrument.root,{itemKey:toolKey,grip:secondary?.position||primaryGrip?.position,preserveOrientation:true});
+      }
       const visualBasis = visualGripBasisDelta(record, toolHolder); // The holder and its visual basis are stable throughout this synchronous multi-hand solve.
       const primarySocket = toolSocketWorld(record, toolHolder, primaryGrip, visualBasis); // Raw fixed 1H target remains the canonical weapon-grip reference before optional Dual Wield remapping.
       record.rig.placePaperHandGuideWorld?.(primarySocket.position, primarySocket.quaternion);
@@ -693,7 +903,7 @@
         primary.quaternion.slerp(handRotation, weight);
       }
       if (dualWield) {
-        const dualPrimarySocket = global.HobunjiDualWieldWeaponVisuals?.transformSocketForHand?.(record, 'right', primarySocket) || primarySocket;
+        const dualPrimarySocket = global.HobunjiDualWieldWeaponVisuals?.transformSocketForHand?.(record, 'right', primarySocket, dualSolve) || primarySocket;
         primary = handSocketAfterGripMode(record, dualPrimarySocket); // Dual Wield alone remaps the same canonical grip onto the lagged main-hand weapon copy.
       }
       const modelCalibration = modelCalibrationForRecord(record);
@@ -711,8 +921,11 @@
       } else if (dualWield) {
         const offhandGrip = toolGrips.offhandPrimaryGripForTool?.(toolKey, gripContext, scaleIdentity) || primaryGrip; // Same authored 1H grip point, minus the main hand's palm-side offset: the offhand holds its copy from the other side.
         const offhandBaseSocket = toolSocketWorld(record, toolHolder, offhandGrip, visualBasis);
-        const offhandSocket = global.HobunjiDualWieldWeaponVisuals?.transformSocketForHand?.(record, 'left', offhandBaseSocket) || offhandBaseSocket;
+        const offhandSocket = global.HobunjiDualWieldWeaponVisuals?.transformSocketForHand?.(record, 'left', offhandBaseSocket, dualSolve) || offhandBaseSocket;
         const secondary = handSocketAfterGripMode(record, offhandSocket);
+        // Reflected pairs use the anatomical mirror of the raw main grip, before either wrist is constrained.
+        // Preserve the existing offhand position and the non-reflected authoring/legacy socket path.
+        global.HobunjiDualWieldWeaponVisuals?.mirrorPairedWristOrientation?.(record, dualSolve, primary.quaternion, secondary.quaternion);
         record.rig.placeHandWorld?.('left', secondary.position, secondary.quaternion, modelCalibration, dualWield.influence);
         record.secondaryActive = true;
         ensureFallbackState(record).owners.left = 'dual-wield-offhand-grip';
@@ -726,9 +939,9 @@
         } else {
           // Not 2H and not Dual Wield: the free hand holds an INVISIBLE copy of the weapon at an authored offhand pose (default: the dual-wield
           // offhand stance) instead of falling back to the locomotion idle, which reads wrong once the legs bend. Enemies read it from their own animation grip.
-          const offhandIdle = toolGrips.offhandIdleStateForTool?.(toolKey, gripContext, scaleIdentity);
+          const offhandIdle=preparedOffhandIdle===undefined?toolGrips.offhandIdleStateForTool?.(toolKey,gripContext,scaleIdentity):preparedOffhandIdle;
           const offhandBaseSocket = offhandIdle ? toolSocketWorld(record, toolHolder, toolGrips.offhandPrimaryGripForTool?.(toolKey, gripContext, scaleIdentity) || primaryGrip, visualBasis) : null;
-          const offhandSocket = offhandBaseSocket ? global.HobunjiDualWieldWeaponVisuals?.transformSocketForHand?.(record, 'left', offhandBaseSocket) : null;
+          const offhandSocket = offhandBaseSocket ? global.HobunjiDualWieldWeaponVisuals?.transformSocketForHand?.(record, 'left', offhandBaseSocket, dualSolve) : null;
           if (offhandSocket && offhandSocket !== offhandBaseSocket && offhandSocket.dualWield) {
             applyFallbackSide(record, 'left'); // The fallback is the other end of the blend: the invisible tool takes over as its weight rises.
             const idleHand = handSocketAfterGripMode(record, offhandSocket);
@@ -782,7 +995,49 @@
     };
   }
 
+  // The render-time sync repeats the pre-render solve so hands follow anything that moved in between
+  // (the player's tool is posed by matrix hooks during the scene update, the Hook tactic poses after
+  // the checkpoint, ...). When neither the rig's frame nor the thing it holds has moved since this
+  // frame's pre-render solve, the repeat is a pure function of the same inputs and gives the same
+  // result (measured: no difference in ~1,750 such repeats across 16 enemies and town NPCs), so the
+  // sentinel keeps the pre-render pose. Only tool and free-hand (fallback) solves are fingerprinted;
+  // carried items (held-item reach lift), owned poses and calibration always re-solve.
+  function writeMatrix(target, object) {
+    const e = object?.matrixWorld?.elements;
+    if (!e) return false;
+    for (let i = 0; i < 16; i++) target[i] = e[i];
+    return true;
+  }
+  function sameMatrix(stored, object) {
+    const e = object?.matrixWorld?.elements;
+    if (!e) return false;
+    for (let i = 0; i < 16; i++) if (stored[i] !== e[i]) return false;
+    return true;
+  }
+  function recordPreRenderSync(record, frameId, holder) {
+    const fp = record._preRenderSync ||= { frameId: null, holder: null, parent: new Float64Array(16), target: new Float64Array(16) };
+    fp.frameId = null;
+    const parent = record.rig?.parent;
+    if (frameId == null) return;
+    parent?.updateWorldMatrix?.(true, false); // Record what the solve saw, never a stale matrix.
+    holder?.updateWorldMatrix?.(true, false);
+    if (!writeMatrix(fp.parent, parent)) return;
+    if (holder && !writeMatrix(fp.target, holder)) return;
+    fp.holder = holder || null;
+    fp.frameId = frameId;
+  }
+  function unchangedSincePreRender(record, frameId, holder) {
+    const fp = record._preRenderSync;
+    if (!fp || frameId == null || fp.frameId !== frameId || fp.holder !== (holder || null)) return false;
+    record.rig.parent.updateWorldMatrix?.(true, false);
+    if (!sameMatrix(fp.parent, record.rig.parent)) return false;
+    if (!holder) return true;
+    holder.updateWorldMatrix?.(true, false);
+    return sameMatrix(fp.target, holder);
+  }
+
   function disposeSyncSentinel(record) {
+    restoreHeldItemReach(record); // Release any visual lift when an avatar is discarded.
     const sentinel = record?.syncSentinel;
     if (!sentinel) return;
     sentinel.parent?.remove?.(sentinel);
@@ -800,10 +1055,12 @@
       0.0001, 0, 0,
       0, 0.0001, 0,
     ], 3));
+    geometry.setDrawRange(0, 0); // Three.js runs the pose callback before checking the draw range.
     const material = new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, depthWrite: false });
     material.colorWrite = false;
     const sentinel = new THREE.Mesh(geometry, material);
     sentinel.name = `${record.name || 'avatar'}_direct_hand_sync`;
+    (sentinel.userData ||= {}).hobunjiDrawHookOnly = true; // Hook only: the renderer runs onBeforeRender and skips the draw (js/renderer-backend.js).
     sentinel.frustumCulled = false;
     sentinel.renderOrder = -100000;
     sentinel.onBeforeRender = () => {
@@ -823,18 +1080,24 @@
       // pose with it (visible as a one-frame hand pop).
       const frameId = global.RuntimeFrameScheduler?.frameId?.();
       if (frameId != null) record._lastRenderedFrameId = frameId; // Lets updateManagedRigs skip rigs nobody is drawing.
+      // A draw-only placement moves the already-solved hand with its rig. Sampling
+      // it here would teach the persistent hand solver the talon pose next frame.
+      if (global.ActorRigCompositor?.renderPoseOwner?.(sentinel)) return;
       if (frameId != null && record._lastHandSyncFrameId === frameId) return;
       record._lastHandSyncFrameId = frameId;
-      if (record.rig.applyOwnedPose?.()) return; // A paired action retains its hand contacts through the final render-time sync too.
+      restoreHeldItemReach(record); // A previous carried object's visual lift never leaks into an action or another holder.
+      if (record.rig.applyOwnedPose?.()) return; // A paired action owns hand contacts through the final render sync.
       if (inHandCalibrationMode()) {
         syncCalibrationWorkspace(record); // Render-time authority stays on the neutral calibration frame while this tab is active.
       } else {
         const heldItem = heldItemTarget(record);
         const holder = heldItem ? null : currentToolHolder(record);
+        if (!heldItem && unchangedSincePreRender(record, frameId, holder)) return; // Same inputs as the pre-render solve: its pose and published bases stand.
         if (heldItem) syncRigToHeldItem(record, heldItem);
         else if (holder) syncRigToTool(record, holder);
         else applyFallbackBoth(record);
       }
+      publishHandSolvedBases(record); // Exactly one authoritative hand solve for the renderer's first pass this frame.
     };
     record.rig.parent.add(sentinel);
     record.syncSentinel = sentinel;
@@ -853,6 +1116,19 @@
     return frameId - record._lastRenderedFrameId <= UNRENDERED_GRACE_FRAMES;
   }
 
+  function publishHandSolvedBases(record) {
+    const compositor = global.ActorRigCompositor; // One registry for authored hand-placement baselines and named dance/yawn/grip overlays.
+    if (!compositor?.setSolvedBase) return;
+    for (const side of ['left', 'right']) {
+      const group = record.rig?.group; // The owning rig builds left/right sockets as direct children.
+      const name = side + '_hand_socket';
+      const socket = group?.children?.find(child => child.name === name) || group?.getObjectByName?.(name); // Legacy/nested authoring hosts retain recursive discovery.
+      if (!socket?.parent) continue;
+      compositor.setSolvedBase(socket, 'position', socket.position);
+      compositor.setSolvedBase(socket, 'quaternion', socket.quaternion); // The complete scale-free shoulder/grip solve is the neutral orientation.
+    }
+  }
+
   function updateManagedRigs() {
     for (const record of [...managed]) {
       if (!record.avatarRoot?.userData || record.avatarRoot.userData.proceduralHandRig !== record.rig) {
@@ -861,6 +1137,7 @@
         continue;
       }
       ensureSyncSentinel(record);
+      restoreHeldItemReach(record); // Revert the previous visual pose even when the rig is no longer being rendered.
       if (!rigRecentlyRendered(record)) {
         record._poseSyncSkipped = true;
         continue;
@@ -872,6 +1149,7 @@
         record.fallback.lastSampleMs = null;
       }
       record._poseSyncSkipped = false;
+      if (record._preRenderSync) record._preRenderSync.frameId = null; // Set again below only for a solve the sentinel may reuse.
       updateFallbackMotion(record);
       if (record.rig.applyOwnedPose?.()) continue; // Explicit pose ownership precedes held-tool and idle fallback writers.
       if (inHandCalibrationMode()) {
@@ -882,7 +1160,9 @@
         if (heldItem) syncRigToHeldItem(record, heldItem);
         else if (holder) syncRigToTool(record, holder);
         else applyFallbackBoth(record);
+        if (!heldItem) recordPreRenderSync(record, global.RuntimeFrameScheduler?.frameId?.(), holder);
       }
+      publishHandSolvedBases(record); // Compose on the active rig only, after its actual grip/idle solver has finished.
     }
   }
 
@@ -894,6 +1174,7 @@
   // exact tool/hand matrix stays entirely in ensureSyncSentinel's
   // onBeforeRender hook below, untouched by either piece of this split.
   function attachmentSweep() {
+    if (!pending.size) return; // No per-frame array copy when nothing is waiting.
     for (const record of [...pending]) {
       if (!record.avatarRoot?.userData) {
         pending.delete(record);
@@ -911,21 +1192,64 @@
   }
 
   global.ProceduralHandFrameDriver = {
+    refreshOverwearMask(avatarRoot, profile) {
+      // Wardrobe can finish before a pending hand rig is attached to the scene.
+      for (const record of pending) if (record.avatarRoot === avatarRoot) record.profile = profile;
+      return avatarRoot?.userData?.proceduralHandRig?.refreshOverwearMask?.(profile);
+    },
+    groundPoseContext(holder, itemKey) {
+      const preview=inAttackEditor();
+      if(preview?holder!==global.HobunjiAttackEditorToolContext?.toolHolder:(!gameDeps?.playerMesh||holder!==gameDeps.toolHolder))return null;
+      for(const record of managed) {
+        if((!preview&&record.rig?.parent!==gameDeps.playerMesh)||record.avatarRoot?.userData?.proceduralHandToolHolder||currentToolHolder(record)!==holder)continue;
+        const key=preview?toolGrips.toolKeyFor(itemKey):currentToolKey(record);
+        const gripContext=currentGripContext(record);
+        if(!key||(preview&&gripContext!=='melee'))return null;
+        const identity={speciesId:record.speciesId,gender:record.gender,rigScaleY:Number(record.avatarRoot?.userData?.proceduralHandRigScaleY)||null};
+        const slot=preview?'weapon':global.WeaponToolStances?.getRuntimeState?.()?.activeSlot;
+        const dual=(preview||slot==='weapon')&&gripContext==='melee'&&!!toolGrips.dualWieldStateForTool?.(key,'melee',identity);
+        return {rig:record.rig,itemKey:itemKey||key,preview,scaleIdentity:identity,dual,gripContext,
+          offhand:dual?toolGrips.offhandPrimaryGripForTool?.(key,'melee',identity):null,
+          fitIdentity:[identity.speciesId,identity.gender,identity.rigScaleY||'',toolGrips.actualCharacterHeight?.(identity.speciesId,identity.gender,identity.rigScaleY)||''].join(':'),
+          authoredGripZ:toolGrips.authoredPrimaryGripForTool(key,gripContext)?.position?.z,
+          primary:toolGrips.primaryGripForTool(key,gripContext,identity),
+          secondary:toolGrips.secondaryGripForTool(key,gripContext,identity),
+          profile:toolGrips.groundProfileForTool?.(itemKey||key)};
+      }
+      return null;
+    },
+    syncForRender(rig) {
+      // Runs a rig's render-time solve now (same sentinel hook, so the per-frame
+      // de-duplication still applies) for presentation that must see the final pose
+      // before three.js uploads geometry (js/camera-relative-hand-geometry.js).
+      for (const record of managed) {
+        if (record.rig !== rig) continue;
+        record.syncSentinel?.onBeforeRender?.();
+        return true;
+      }
+      return false;
+    },
     syncNow() {
       const results = [];
       for (const record of managed) {
         updateFallbackMotion(record);
+        restoreHeldItemReach(record); // Explicit diagnostics obey the same release-before-owner order as rendering.
         if(record.rig.applyOwnedPose?.()){results.push({poseOwned:true});continue;} // Async shoulder/profile refreshes obey the same action owner as normal frames.
         if (inHandCalibrationMode()) {
           results.push(syncCalibrationWorkspace(record, true));
         } else {
-          const holder = currentToolHolder(record);
-          if (holder) results.push(syncRigToTool(record, holder, true));
+          const heldItem = heldItemTarget(record);
+          const holder = heldItem ? null : currentToolHolder(record);
+          if (heldItem) {
+            syncRigToHeldItem(record, heldItem);
+            results.push({ direct: true, heldItem: true, reachLift: record.heldItemScratch?.reachApplied?.length?.() || 0 });
+          } else if (holder) results.push(syncRigToTool(record, holder, true));
           else {
             applyFallbackBoth(record);
             results.push({ direct: true, toolVisible: false, secondaryActive: false });
           }
         }
+        publishHandSolvedBases(record); // Explicit mobile/editor sync follows the same authoritative pose handoff.
       }
       return results;
     },
@@ -954,6 +1278,7 @@
         primaryGrip: toolGrips.primaryGripForTool(record.lastToolKey, toolGrips.currentGripContext?.(), { speciesId: record.speciesId, gender: record.gender }),
         secondaryGrip: toolGrips.secondaryGripForTool(record.lastToolKey, toolGrips.currentGripContext?.(), { speciesId: record.speciesId, gender: record.gender }) || null,
         hand: record.rig?.getDebug?.() || null,
+        heldItemReachLift: Number(record.heldItemScratch?.reachApplied?.length?.() || 0), // Mobile diagnostics report any active anatomical holder lift.
         hasPreRenderSentinel: !!record.syncSentinel,
         poseSyncSkipped: !!record._poseSyncSkipped,
       }));

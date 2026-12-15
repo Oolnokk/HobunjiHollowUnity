@@ -5,8 +5,9 @@
 // until one of these happens:
 //   * its auto-revive timer runs out (60 s base, shortened by Quick Rally) and
 //     it reappears at its master's side;
-//   * someone holds Interact on it (js/corpse-hold-loot.js drives the timer;
-//     Heel to Master / Rallying Presence shorten it) and it gets up in place;
+//   * someone holds Interact on it (js/corpse-hold-loot.js sends rescue pulses;
+//     Heel to Master / Rallying Presence strengthen them) and the same rally
+//     countdown reaches zero, getting it up in place;
 //   * the owner respawns after dying, uses Return to Camp / Return to Farm, or
 //     holds Interact on a Root Totem, which revives it and brings it to them.
 //
@@ -18,7 +19,7 @@
 
   const CONFIG = Object.freeze({
     autoReviveSeconds: 60,       // Base wait before a downed companion gets up by itself.
-    reviveHoldSeconds: 4,        // Base held-Interact duration on the companion.
+    reviveSecondsPerPulse: 1,    // Extra rally time removed per half-second of direct rescue.
     totemHoldSeconds: 3,         // Base held-Interact duration on a Root Totem (also teleports the pet).
     reviveHealthFraction: 0.5,   // Health fraction restored on any revive.
     reviveReachTiles: 2.4,       // How close the reviver must be to the companion.
@@ -28,7 +29,8 @@
     reviveInvulnSeconds: 1.5,
   });
 
-  const downed = new Map(); // stableId -> { remainingS, totalS, name }
+  const downed = new Map(); // stableId -> { remainingS, totalS, name, episode }
+  let rescueFrom = null, rescueTo = null; // Reused world-space semantic-cover query endpoints.
   let deps = null; // { player, companionObjects, getCurrentArea, TILE, showToast, updateCreatureMesh, updateCreatureAnimFrame, canOccupyAt, getRootTotems }
   let hud = null; // { root, text } created lazily.
   let hudText = ''; // Last HUD string written, so idle frames make no DOM writes.
@@ -103,7 +105,7 @@
     if (actor._downed) return true;
     const entry = entryFor(stableId);
     const total = CONFIG.autoReviveSeconds * (resilience()?.autoReviveMultiplier?.(entry) ?? 1);
-    downed.set(stableId, { remainingS: total, totalS: total, name: displayName(actor, stableId) });
+    downed.set(stableId, { remainingS: total, totalS: total, name: displayName(actor, stableId), episode: Symbol('companion-down') });
     applyDownedPose(actor);
     lastEvent = { type: 'down', stableId, at: Date.now() };
     deps.showToast?.(`🐾 ${displayName(actor, stableId)} is down! Hold Interact beside them to revive (or they rally in ${Math.round(total)}s).`, false);
@@ -176,18 +178,63 @@
     return Math.max(0.25, base * (resilience()?.reviveHoldMultiplier?.(entryFor(stableId), isOwner) ?? 1));
   }
 
+  // Direct rescue and automatic rally share this Stable entry's timer. Completed
+  // pulses survive interrupted gestures, while the ordinary timer keeps ticking.
+  function applyRevivePulses(stableId, pulses, reviver = deps?.player, reason = 'hold-revive') {
+    const record = downed.get(stableId);
+    if (!record || !Number.isSafeInteger(pulses) || pulses <= 0) return false;
+    const multiplier = holdSecondsFor(stableId, 1, reviver); // Existing owner/anyone perks increase assistance speed.
+    record.remainingS = Math.max(0, record.remainingS - pulses * CONFIG.reviveSecondsPerPulse / multiplier);
+    if (record.remainingS <= 1e-9) return revive(stableId, { reason });
+    return false;
+  }
+
+  function getReviveProgress(stableId) {
+    const record = downed.get(stableId);
+    return record ? Math.max(0, Math.min(1, 1 - record.remainingS / record.totalS)) : 1;
+  }
+
   function reticleNear(actorX, actorY, col, row, slackTiles) {
     const T = deps.TILE;
     return Math.hypot((col + 0.5) * T - actorX, (row + 0.5) * T - actorY) <= slackTiles * T;
   }
 
-  function findAimedDownedCompanion(col, row) {
+  // Direct player/pet rescue shares the semantic cover query used by tribal rescue.
+  // Run only after the cheap area, reach and aim gates.
+  function canReachDirectRescue(reviver, target, root, targetFeetOverride) {
+    if (!deps || !reviver || !target || target.tzatzulCapturedBy || target._inCutscene || reviver._inCutscene) return false;
+    const feet = (actor, override) => {
+      const authored = actor.physicalFeetY ?? actor.shaftSupportY ?? actor.surfaceYOverride?.() ?? (actor.onBranch ? actor.branchSurfaceY : undefined) ?? actor.surfaceY;
+      if (Number.isFinite(authored)) return authored;
+      if (Number.isFinite(override)) return override;
+      const groupY = actor.avatarRef?.group?.position?.y;
+      const lift = actor.groundLift ?? actor.halfHeight;
+      if (Number.isFinite(groupY) && Number.isFinite(lift)) return groupY - lift * (actor.scaleY ?? 1);
+      return deps.getSurfaceY?.(actor.x / deps.TILE, actor.y / deps.TILE);
+    };
+    const fromY = feet(reviver), toY = feet(target, targetFeetOverride); // Actual feet including generated ruin shaft elevations.
+    if (!Number.isFinite(fromY) || !Number.isFinite(toY)) return true; // Minimal adapters retain 2D reach.
+    if (Math.abs(fromY - toY) >= 0.9) return false;
+    const collision = window.NearbyVolumeCollision, Vector3 = window.THREE?.Vector3;
+    if (!Vector3 || !collision?.segmentSightHit) return true;
+    rescueFrom ||= new Vector3();
+    rescueTo ||= new Vector3();
+    rescueFrom.set(reviver.x / deps.TILE, fromY + 0.5, reviver.y / deps.TILE);
+    rescueTo.set(target.x / deps.TILE, toY + 0.5, target.y / deps.TILE);
+    const hit = collision.segmentSightHit(rescueFrom, rescueTo, 0, root);
+    return !hit || hit.t >= 0.98;
+  }
+
+  function findAimedDownedCompanion(col, row, holdTargetId = null) {
     const T = deps.TILE, player = deps.player;
     let best = null, bestDist = Infinity;
     for (const actor of liveDownedActors()) {
+      // During a hold, another closer companion cannot replace the captured target.
+      if (holdTargetId !== null && `companion-revive:${actor.stableId}` !== holdTargetId) continue;
       const dist = Math.hypot(actor.x - player.x, actor.y - player.y);
       if (dist > CONFIG.reviveReachTiles * T || dist >= bestDist) continue;
       if (dist > T * 1.3 && !reticleNear(actor.x, actor.y, col, row, CONFIG.aimSlackTiles)) continue;
+      if (!canReachDirectRescue(player, actor, actor.avatarRef?.group)) continue;
       best = actor; bestDist = dist;
     }
     return best;
@@ -208,31 +255,45 @@
   }
 
   function reviverCanAct() {
-    return !!deps && window.PlayerDowned?.isDowned?.() !== true && (Number(deps.player?.health) || 0) > 0;
+    return !!deps && !deps.player?._inCutscene && window.PlayerDowned?.isDowned?.() !== true && (Number(deps.player?.health) || 0) > 0;
   }
 
   // Interact prompt offered through the shared hold action (corpse_hold_loot).
   function getHoldButton(col, row) {
-    if (!deps || !downed.size || !reviverCanAct()) return null;
-    const actor = findAimedDownedCompanion(col, row);
-    if (actor) return { icon: '🐾', label: `Hold to Revive ${displayName(actor, actor.stableId)}`, action: 'corpse_hold_loot', style: 'primary', allowed: true, worldInteraction: true, promptRoot: actor.avatarRef?.group || null };
-    if (findAimedRootTotem(col, row)) return { icon: '🌳', label: 'Hold to Call Companion', action: 'corpse_hold_loot', style: 'primary', allowed: true, worldInteraction: true, promptRoot: null };
+    if (!deps || !reviverCanAct()) return null;
+    const press = window.GameplayInputRouter?.getWorldContextPress?.('corpse_hold_loot'); // A live rescue owns the displayed target as well as the timer.
+    const holdTargetId = typeof press?.holdTargetId === 'string' && /^(?:companion|player)-revive:/.test(press.holdTargetId) ? press.holdTargetId : null;
+    const playerButton = window.RemotePlayerState?.getHoldButton?.(col, row, deps, holdTargetId);
+    if (playerButton) return playerButton;
+    if (holdTargetId?.startsWith('player-revive:') || !downed.size) return null;
+    const actor = findAimedDownedCompanion(col, row, holdTargetId);
+    if (actor) return { icon: '🐾', label: `Hold to Revive ${displayName(actor, actor.stableId)}`, action: 'corpse_hold_loot', style: 'primary', allowed: true, worldInteraction: true, requiresHold: true, holdTargetId: `companion-revive:${actor.stableId}`, promptRoot: actor.avatarRef?.group || null };
+    if (holdTargetId !== null) return null; // An invalid captured target cannot display another rescue or recall until release.
+    const totem = findAimedRootTotem(col, row); // Capture the exact recall target, just as a direct rescue captures its pet.
+    if (totem) return { icon: '🌳', label: 'Hold to Call Companion', action: 'corpse_hold_loot', style: 'primary', allowed: true, worldInteraction: true, requiresHold: true, combatRestricted: true, holdTargetId: `companion-totem:${totem.x},${totem.y}`, promptRoot: null };
     return null;
   }
 
-  // Shaped like the world object corpse-hold-loot.js drives: it calls
-  // onAction('obj_loot_corpse') once holdSeconds have elapsed.
-  function getHoldTarget(col, row) {
-    if (!deps || !downed.size || !reviverCanAct()) return null;
-    const actor = findAimedDownedCompanion(col, row);
+  // Direct rescues receive pulses from the shared world hold; totem recall keeps
+  // its original fixed-duration onAction contract.
+  function getHoldTarget(col, row, holdTargetId = null) {
+    if (!deps || !reviverCanAct()) return null;
+    const playerTarget = window.RemotePlayerState?.getHoldTarget?.(col, row, deps, holdTargetId);
+    if (playerTarget) return playerTarget;
+    if (holdTargetId?.startsWith('player-revive:') || !downed.size) return null;
+    const actor = findAimedDownedCompanion(col, row, holdTargetId);
     if (actor) {
-      const stableId = actor.stableId;
+      const stableId = actor.stableId, record = downed.get(stableId); // Capture this downing for callbacks and gesture identity.
+      if (!record) return null;
       return {
         id: `companion-revive:${stableId}`, type: 'companion_revive', promptRoot: actor.avatarRef?.group || null,
-        holdSeconds: holdSecondsFor(stableId, CONFIG.reviveHoldSeconds), holdLabel: `Reviving ${displayName(actor, stableId)}...`,
-        onAction: () => ({ ok: revive(stableId, { reason: 'hold-revive' }), message: '' }),
+        reviveEpisode: record.episode,
+        holdLabel: `Reviving ${displayName(actor, stableId)}...`,
+        onRevivePulses: pulses => downed.get(stableId) === record && applyRevivePulses(stableId, pulses),
+        getReviveProgress: () => downed.get(stableId) === record ? getReviveProgress(stableId) : 1,
       };
     }
+    if (holdTargetId !== null) return null; // A captured pet rescue must never turn into a totem recall.
     const totem = findAimedRootTotem(col, row);
     if (!totem) return null;
     const stableId = [...downed.keys()][0];
@@ -270,8 +331,14 @@
     for (const [stableId, record] of [...downed]) {
       const isWhistle = String(stableId).startsWith('whistle:');
       if (!isWhistle && !entryFor(stableId)) { downed.delete(stableId); continue; } // Released from the Stable while down.
-      record.remainingS -= dt;
-      if (record.remainingS <= 0) revive(stableId, { reason: 'auto-revive', teleport: true });
+      record.remainingS = Math.max(0, record.remainingS - dt);
+      if (record.remainingS <= 1e-9) {
+        // Both timer paths share the finish line: valid assistance stands the pet up in place.
+        const direct = window.CorpseHoldLoot?.isActiveDirectRescue?.(`companion-revive:${stableId}`);
+        const actor = !direct && window.TribeCamps?.isActivelyRescuing ? liveDownedActors().find(pet => pet.stableId === stableId) : null;
+        const tribal = actor && window.TribeCamps.isActivelyRescuing(actor);
+        revive(stableId, direct || tribal ? { reason: direct ? 'hold-revive' : 'tribal-rescue' } : { reason: 'auto-revive', teleport: true });
+      }
     }
   }
 
@@ -308,11 +375,15 @@
     onCompanionSpawned,
     isDowned,
     hasDowned,
+    liveDownedActors,
     revive,
     reviveAll,
+    applyRevivePulses,
+    getReviveProgress,
+    canReachDirectRescue,
     getHoldButton,
     getHoldTarget,
     holdSecondsFor,
-    debugSnapshot: () => ({ downed: [...downed].map(([id, record]) => ({ id, ...record })), lastEvent }),
+    debugSnapshot: () => ({ downed: [...downed].map(([id, { episode, ...record }]) => ({ id, ...record })), lastEvent }),
   });
 })();

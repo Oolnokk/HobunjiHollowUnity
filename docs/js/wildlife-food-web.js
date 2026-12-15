@@ -6,7 +6,7 @@
 
   const PROFILES = Object.freeze({
     nelk: Object.freeze({ hunts: ['puktuk'], huntRadiusTiles: 13 }),
-    puktuk: Object.freeze({ forage: 'burrow', particles: 'snow', fightBackAgainst: ['nelk'] }),
+    puktuk: Object.freeze({ forage: 'burrow', particles: 'snow', fleeFrom: ['nelk'] }),
     nazgraku: Object.freeze({ forage: 'berry-tuber', particles: 'dirt', guardFood: true }),
   }); // Species-driven food/defense declarations; future species add rules here, not diet enums.
   const BOLT_MIN_TILES = 1.2; // Used by forage destination generation.
@@ -26,13 +26,73 @@
   const particles = []; // Tracks world-space snow/dirt clods independently of any creature's streamed avatar lifetime.
   const materials = new Map(); // One material per snow/dirt subtype, shared by every burst.
   let geometry = null; // Shared tetrahedron geometry for every lightweight dig particle.
+  // Opt-in until native device A/B demonstrates a win. No observer/roster work on the legacy path.
+  let ambientHuntGateEnabled = false; // Read once at startup; the game passes this mode into its existing hostile batch.
+  try { ambientHuntGateEnabled = new URLSearchParams(window.location?.search || '').get('activityGatedWildlife') === '1'; } catch (_) {}
+  const ambientGateStats = { food: 0, grazing: 0, veteran: 0 }; // Counts actual selected ambient encounter starts deferred, not empty scans or kills.
+  function isOrdinaryAmbientActor(c) {
+    return !!c && c.streamVisuals === true && !c.isBandit && !c.isTribeHunter && !c.isPorakanekiHunter &&
+      !c.isCompanion && !c.banditCompanion && !c.isHarlyaoArmyMember && !c.combatTutorialTarget &&
+      !c.combatTutorialPreview && !c._festivalDuel && !c._inCutscene && !c.isRuinSkeeri && !c.hiveKey &&
+      !c.isDenMother && !c.isHerdMother && !c.isNestMother && !c._deathTransitionStarted && c.health > 0 &&
+      !c.def?.isFlyingSpecies && !c._tzFlight && !c.tzatzulCapturedBy && !c.tzatzulCarrying && !c._hookCaptured && !c._hookFlight && !c.onBranch;
+  }
+  function isUncommittedDataWildlife(c) {
+    return isOrdinaryAmbientActor(c) && c._wildlifeVisualsReleased === true && c._wildlifeVisualLodHidden === true &&
+      !c.targetPlayer && !c.targetCreature && !c._nestDefense && !c._foodWeb?.guardTarget &&
+      !c._chunkCombatTarget && !c._chunkFactionEcologyTarget && !c._voorgRearKickThreat &&
+      !c.prone && !(c.knockbackT > 0) && !c._attachment && !c._enemyDodge && !c._enemyDodgePending &&
+      !c._knockbackLedgeFall && !c._knockbackLedgeAir && !c._cliffClimb && !c._cliffRouteTravel &&
+      !c._climbLeap && !c._denHidden && !c._downed && !c._animalSleeping && !combatBusy(c);
+  }
+  // Evaluate only after the native search selects a real target. Never replace a
+  // chosen target with a different opponent, skip special targets, or pay the
+  // observation test for an empty scan. Both actors must be uncommitted data-only
+  // wildlife. The search radius pads the player's combat presentation boundary.
+  function canStartAmbientHunt(c, target, players, ctx, searchTiles, kind) {
+    if (!ambientHuntGateEnabled || !ctx?.ambientHuntGate || !isUncommittedDataWildlife(c) ||
+        !isUncommittedDataWildlife(target) || c === target || target.areaId !== c.areaId ||
+        (c.state !== 'idle' && c.state !== 'patrolling' && c.state !== 'wander' && c.state !== 'at-station-grazing')) return true;
+    const radius = window.WildlifeVisualLod?.combatReleaseRadius?.(); // Reuse the live settings and hysteresis owner's larger radius.
+    if (!Number.isFinite(radius) || radius <= 0 || !Number.isFinite(searchTiles) || searchTiles < 0 ||
+        !Number.isFinite(ctx.tile) || ctx.tile <= 0 || !ctx.zoneId || c.areaId !== ctx.zoneId ||
+        !Number.isFinite(c.x) || !Number.isFinite(c.y) || !Number.isFinite(target.x) || !Number.isFinite(target.y) || !players?.length ||
+        !ctx.companions || !window.ActorRegistry?.areaOf) return true;
+    const limit = (radius + searchTiles) * ctx.tile; // Triangle-inequality padding protects targets at the edge of the observation radius.
+    const limit2 = limit * limit; // Avoid square roots; boundary equality remains active.
+    if (!Number.isFinite(limit2)) return true;
+    const tx = target.x - c.x, ty = target.y - c.y; // Verify the native target actually lies in the certified search circle.
+    if (tx * tx + ty * ty > (searchTiles * ctx.tile) ** 2) return true;
+    let sameAreaPlayer = false; // Unknown/no same-area player is not proof of safe deferral.
+    for (const p of players) {
+      if (!p) return true;
+      const area = window.ActorRegistry.areaOf(p); // Authoritative local and co-op area, not a guessed actor field.
+      if (!area) return true;
+      if (area !== c.areaId) continue;
+      sameAreaPlayer = true;
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return true;
+      const dx = p.x - c.x, dy = p.y - c.y;
+      if (dx * dx + dy * dy <= limit2) return true;
+    }
+    if (!sameAreaPlayer) return true;
+    for (const pet of ctx.companions) {
+      if (!pet?.areaId) return true;
+      if (pet.areaId !== c.areaId) continue;
+      if (!Number.isFinite(pet.x) || !Number.isFinite(pet.y)) return true;
+      const dx = pet.x - c.x, dy = pet.y - c.y;
+      if (dx * dx + dy * dy <= limit2) return true;
+    }
+    if (Object.prototype.hasOwnProperty.call(ambientGateStats, kind)) ambientGateStats[kind]++;
+    return false;
+  }
+
   const npcProxies = new WeakMap(); // Keeps ordinary walker targets stable when they are close to a guarded site.
 
   function rng() { return window.GameRandom?.random?.() ?? Math.random(); }
   function kindOf(c) { return window.CreatureGenetics?.SPECIES_ALIAS?.[c?.creatureKey] || c?.creatureKey || ''; }
   function profile(c) { return PROFILES[kindOf(c)] || null; }
   function available(c) {
-    return !!c && c.health > 0 && !c.isCompanion && !c._denHidden && !c._animalSleeping &&
+    return !!c && c.health > 0 && !c.isCompanion && !c._denHidden && !c._animalSleeping && !c._hookCaptured && !c._hookFlight &&
       !c.prone && !(c.knockbackT > 0) && !c.combatTutorialTarget && !c.combatTutorialPreview;
   }
   function combatBusy(c) {
@@ -125,7 +185,7 @@
     }
     // Non-combat NPC walkers are approached/repelled without inventing a creature Health pool.
     for (const walker of walkers || []) {
-      if (walker.area !== ctx.zoneId || !walker.root?.position) continue;
+      if (walker.area !== ctx.zoneId || !walker.root?.position || (window.RomanceFamily?.isProtectedFamilyChild?.(walker.rec?.id) ?? window.RomanceFamily?.isBasketBaby?.(walker.rec?.id))) continue; // Infants are never guard-site intruders.
       const candidate = npcProxy(walker, ctx.zoneId, ctx.tile);
       const dx = candidate.x - spot.x, dy = candidate.y - spot.y, dist2 = dx * dx + dy * dy;
       if (dist2 < bestD2) { best = candidate; bestD2 = dist2; }
@@ -148,7 +208,9 @@
     window.__farmLog?.('[food-web] ' + debug.last, 'wildlife');
   }
   function updateThreats(c, dt, actors, players, walkers, ctx) {
-    if (!available(c) || !profile(c)) return;
+    if (window.VeteranWildlife?.updateThreat(c,dt,actors,players,walkers,ctx,npcProxy)) return; // Veteran aggression owns the decision instead of ordinary food-web behavior.
+    window.WildlifeThreatResponse?.update?.(c, dt, actors, players, ctx); // Shared prey panic and nest defense run on the existing wildlife update cadence.
+    if (c?.state === 'herd-panic' || !available(c) || !profile(c)) return;
     const state = stateFor(c), food = profile(c);
     if (food.guardFood) {
       const guard = state.guardTarget, spot = state.spot;
@@ -184,6 +246,7 @@
     state.nextHuntScanS = HUNT_TICK_SECONDS;
     const prey = scanPrey(c, actors, ctx.tile);
     if (prey) {
+      if (ctx.ambientHuntGate && !canStartAmbientHunt(c, prey, players, ctx, food.huntRadiusTiles, 'food')) return;
       c.state = 'patrol-chase';
       c.targetCreature = prey;
       state.phase = 'rest';
@@ -195,16 +258,14 @@
   }
   function onSkirmishHit(attacker, target) {
     if (!target || !attacker || target.health <= 0) return;
-    const counter = profile(target)?.fightBackAgainst;
-    if (!counter?.includes(kindOf(attacker)) || target.health / (target.maxHealth || 1) <= 0.3) return;
+    if (target.veteran || target._nestDefense || !profile(target)?.fleeFrom?.includes(kindOf(attacker))) return;
     target._animalSleeping = false;
-    target.state = 'patrol-chase';
-    target.targetCreature = attacker; // Defending does not make Puktuk hunt unprovoked.
-    const state = stateFor(target);
-    state.phase = 'rest';
-    state.t = 0;
-    debug.defensive++;
-    debug.last = 'puktuk retaliated against ' + kindOf(attacker);
+    cancelForage(target); // Release the current dig/chew pose before starting a collision-aware escape.
+    if (!window.WildlifeThreatResponse?.fleeAttacker?.(target, attacker)) {
+      target.state = 'fleeing-low-health'; // Legacy isolated tools without the threat module retain the ordinary retreat path.
+      target.targetCreature = null; target.targetPlayer = null;
+    }
+    debug.last = 'puktuk fled from ' + kindOf(attacker);
     window.__farmLog?.('[food-web] ' + debug.last, 'wildlife');
   }
   function isDefending(c) { return !!stateForIfPresent(c)?.guardTarget; }
@@ -212,6 +273,8 @@
   function stepPhase(state, phase, duration) { state.phase = phase; state.t = 0; state.duration = duration; }
 
   function tickForage(c, dt, ctx) {
+    const panic = window.WildlifeThreatResponse?.tickPanic?.(c, dt, ctx); // Escape shares the existing collision-aware travel branch; no second movement loop.
+    if (panic) return panic;
     const rule = profile(c);
     if (!rule?.forage || !available(c) || combatBusy(c) ||
       (c.denKey && (window.Music?.isNightTime?.() || window.HobunjiCloudForestWildlife?.isPackOffShift?.(c))) ||
@@ -373,7 +436,7 @@
     // Ordinary NPC walkers lack Health/Combat resources. This records an actual
     // defended confrontation without assigning fabricated health or killing an NPC.
     const walker = target?.walker;
-    if (!walker) return false;
+    if (!walker || (window.RomanceFamily?.isProtectedFamilyChild?.(walker.rec?.id) ?? window.RomanceFamily?.isBasketBaby?.(walker.rec?.id))) return false;
     walker._wildlifeThreatUntil = performance.now() + 2500;
     walker._wildlifeThreatSource = { x: attacker.x, y: attacker.y }; // Walker's normal pathing update steers away from this bite source. // Exposed for NPC scheduling/flight behavior to consume in a later combat-aware update.
     debug.last = 'nazgraku confronted NPC ' + (walker.rec?.id || 'walker');
@@ -382,7 +445,8 @@
 
   window.WildlifeFoodWeb = Object.freeze({
     PROFILES, profile, kindOf, updateThreats, tickForage, applyPose,
+    ambientHuntGateEnabled, canStartAmbientHunt,
     onSkirmishHit, isDefending, cancelForage, abandon, tickParticles,
-    npcWalkerStrike, emitDig, getDebug: () => ({ ...debug }), // Public snow/dirt burst adapter shared by a digging named NPC; existing particle cap/simulation remains singular.
+    npcWalkerStrike, emitDig, getDebug: () => ({ ...debug, ambientHuntGate: { enabled: ambientHuntGateEnabled, ...ambientGateStats } }), // Public snow/dirt burst adapter shared by a digging named NPC; existing particle cap/simulation remains singular.
   });
 })();

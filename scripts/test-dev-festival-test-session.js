@@ -49,7 +49,8 @@ const context = vm.createContext({
   window: {
     __hobunjiGameStarted: true,
     CalendarSystem: {
-      getHour: t => 6 + 16 * t,
+      getHour: t => (6 + 24 * t) % 24, // The live clock is the full 24-hour cycle; the public hour wraps at midnight (so getHour(1) === getHour(0)).
+      getRepresentedHour: t => 6 + 24 * t, // Continuous hour: what a time01 for a given wall-clock hour is derived from.
       aotYearNumber: () => 1154,
       absDayForMonthStart: (year, monthIdx) => 1 - 84 + (year - 1154) * 336 + monthIdx * 28,
       dayOfYear: day => ((day + 83) % 336) + 1,
@@ -83,7 +84,7 @@ vm.runInContext("const FESTIVAL_TEST_KEY = 'hobunjiFestivalTestSession.v1'; cons
   const preview = savedSlots.get(session.previewSlotId);
   assert.equal(preview.snapshot.meta.worlds[0].calendar.day, 372, 'festival preview uses the next opening date');
   assert.equal(preview.snapshot.meta.worlds[0].lastDay, 372, 'previous daily rollover pointer is neutralized');
-  assert.equal(preview.snapshot.meta.worlds[0].calendar.time01, 9 / 16, 'festival begins at 3 PM');
+  assert.equal(preview.snapshot.meta.worlds[0].calendar.time01, 9 / 24, 'festival begins at 3 PM on the 24-hour clock (it used to compute Infinity from the wrapped getHour, which saved as null and booted at 06:00)');
   assert.ok(!preview.snapshot.meta.worlds[0].members.farmer.festivals.claims['1155:gorkunash'],
     'preview removes prior event claims');
   assert.deepEqual(savedSlots.get('baseline'), initial, 'the original Quick Save is never changed');

@@ -3,8 +3,8 @@
 // patina coloration identical to the town mine, registered in the same mesh table
 // the outdoor ore rocks use (mineableRocksByTile/isMineableRockTile/
 // removeZoneMineableRockVisual), so mining a cavern rock needs no new code.
-// Den caverns and every cave-site history (js/cave-site-system.js — ore
-// mines, the mineable chamber separator) go through this one builder.
+// Den caverns and every cave-site history share this builder. Hidden chamber
+// separators are mineable plain stone that match the carved cave shell, not ore.
 (() => {
   'use strict';
 
@@ -174,17 +174,42 @@
     const THREE=window.THREE;
     const geometry=fusedRockGeometry(THREE,wall); // Re-mesh every exposed side after each pickaxe strike or Shattercask tile removal.
     if(!geometry)return;
-    const next=new THREE.Mesh(geometry,wall.material);
+    let caveShell=wall.caveShell; // Reuse the discovered cave shell instead of traversing every scene object after each mined tile.
+    if(!caveShell?.parent){
+      caveShell=null;
+      wall.scene.traverse?.(node=>{
+        if(!caveShell&&node.isMesh&&node.userData?.interiorCavernMaterialParity&&!node.userData?.caveSeparatorFused&&!node.userData?.caveCarvedDoorOpening)caveShell=node;
+      });
+      wall.caveShell=caveShell; // Only re-scan if the original shell was detached or had not yet been built.
+    }
+    const fallback=caveShell?null:(wall.material || window.OreRockTextures?.materialFor?.(THREE,'stone',{})
+      || new THREE.MeshBasicMaterial({color:0x777267})); // Do not create an unused ore-texture material when the cave shell is present.
+    const next=new THREE.Mesh(geometry,caveShell?.material||fallback);
+    if(!caveShell&&!wall.naturalized&&window.NaturalSurfaceMaterials?.naturalizeMesh){
+      window.NaturalSurfaceMaterials.naturalizeMesh(next,'rocks','planar-stretch'); // Match the shell's farm-cliff finish if it is not yet in this scene.
+      window.FacetedNaturalSurfaceShellReduction?.suppressMesh?.(next,'rocks');
+      wall.material=next.material; // Reuse the naturalized material when later mining exposes another wall face.
+      wall.naturalized=true;
+    }
+    if(window.HobunjiSurfaceStretchUV?.mapMesh){
+      delete next.geometry.userData.hobunjiSurfaceStretchSignature;
+      delete next.geometry.userData.hobunjiSurfaceStretch;
+      delete next.geometry.userData.naturalSurfaceUvMapping;
+      window.HobunjiSurfaceStretchUV.mapMesh(next,{label:'interior-cavern:separator-wall',maxPatchWorldSize:6});
+    }
     next.name='cave_separator_fused_sculpted_wall';
     next.userData.caveSeparatorMass=true;
     next.userData.caveSeparatorFused=true;
     next.userData.caveSeparatorHeight=wall.height;
     next.userData.caveSeparatorLiveTiles=wall.tiles.size; // Mobile scene-inspector reports actual mined openings without devtools.
     next.userData.caveSeparatorDoorOpening=!!wall.door;
+    next.userData.caveSharedWallMaterial=!!caveShell; // Mobile scene diagnostics distinguish the native cave shell from standalone fallback.
+    next.userData.interiorCavernMaterialParity=caveShell?.userData?.interiorCavernMaterialParity||'farm-cliffs';
+    next.userData.caveSeparatorStoneOnly=true; // The pickaxe still opens the wall, but its tiles never award ore.
     next.castShadow=next.receiveShadow=true;
-    window.OreRockTextures.fitRockMesh(next); // Shares existing stone/ore look and its continuous texture ownership.
+    // Do not call OreRockTextures.fitRockMesh: it incorrectly labels carved cave walls with legacy ore UVs.
     wall.mesh?.parent?.remove(wall.mesh);
-    wall.mesh?.geometry?.dispose?.(); // Retire old triangulation, but keep the shared authored ore material and its texture.
+    wall.mesh?.geometry?.dispose?.(); // Retire only geometry; cave-shell and cached natural-surface materials are shared.
     wall.mesh=next;
     wall.scene.add(next);
     deps.markOutline(next);
@@ -199,11 +224,15 @@
     const frameWidth=width+Math.max(.45,Number(options.sideThickness)||.95);
     const frameHeight=Math.max(height+.75,Number(options.roofHeight)||9);
     const depth=Math.max(.16,Number(options.wallDepth)||.31);
+    const nx=Math.abs(Number(options.nx)||0)===1?Math.sign(options.nx):0;
+    const nz=nx?0:(Number(options.nz)<0?-1:1); // Cardinal outward normal; the existing interior gate still defaults to +Z.
+    const extentX=Math.abs(nz)*frameWidth/2+Math.abs(nx)*depth+.9;
+    const extentZ=Math.abs(nx)*frameWidth/2+Math.abs(nz)*depth+.9; // Sample bounds follow the rotated wall, not the original south-only wall.
     const wall={
       tiles:new Map(),height:baseY+frameHeight,
-      bounds:{minX:options.x-frameWidth/2-.9,maxX:options.x+frameWidth/2+.9,
-        minZ:options.z-depth-.9,maxZ:options.z+depth+.9},
-      door:{x:options.x,z:options.z,nx:0,nz:1,baseY,outerHalfWidth:frameWidth/2,
+      bounds:{minX:options.x-extentX,maxX:options.x+extentX,
+        minZ:options.z-extentZ,maxZ:options.z+extentZ},
+      door:{x:options.x,z:options.z,nx,nz,baseY,outerHalfWidth:frameWidth/2,
         outerHeight:frameHeight,outerDepth:depth,openingHalfWidth:width/2,
         openingHeight:height,openingDepth:depth+.4},
     }; // The same sculpting field works for a locked puzzle gate and for a mined wall.
@@ -214,7 +243,7 @@
       if(!caveWall&&node.isMesh&&node.userData?.interiorCavernMaterialParity)caveWall=node;
     }); // The already-built cave shell is the visual authority for the cave's rock texture and lighting.
     const material=caveWall?.material || window.OreRockTextures?.materialFor?.(THREE,'stone',{})
-      || new THREE.MeshStandardMaterial({color:0x777267,roughness:.94});
+      || new THREE.MeshBasicMaterial({color:0x777267});
     const mesh=new THREE.Mesh(geometry,material);
     if(!caveWall && window.NaturalSurfaceMaterials?.naturalizeMesh){
       window.NaturalSurfaceMaterials.naturalizeMesh(mesh,'rocks','planar-stretch'); // Standalone labs without a cave shell use its same farm-cliff material pipeline.
@@ -299,6 +328,7 @@
     oreRockMeshes.delete=key=>{
       const group=oreRockMeshes.get(key);
       if(!deleteTile(key))return false;
+      if(!group?.userData?.caveSeparatorTile)window.CaveSiteSystem?.recordMinedCaveRock?.(mapId,String(key)); // Both pickaxe and blast use this index.
       if(group?.userData?.caveSeparatorTile){
         const [col,row]=String(key).split(',').map(Number),tile=grid[row]?.[col]; // Same logical tile continues to own collision and projectile cover.
         if(tile?.caveSeparator)delete tile.projectileCoverHeightTiles; // Never leave a tall, invisible cover column after this rock is mined.
@@ -325,20 +355,27 @@
         minZ:Math.min(minRow,door ? door.z-.9 : Infinity)-.8,
         maxZ:Math.max(maxRow+1,door ? door.z+.9 : -Infinity)+.8};
       const height=Math.max(8,3*(Number(mapData.cavernCarvedHeightScale)||1.5)+3); // Deliberately pierces even the tall carved vault; no gap beneath the ceiling.
-      const material=window.OreRockTextures.materialFor(THREE,barriers[0].oreKey||barriers[0].oreKind,deps.oreDefs);
-      separatorWalls.set(mapId,{scene,tiles,bounds,height,material,door,mesh:null});
+      separatorWalls.set(mapId,{scene,tiles,bounds,height,material:null,naturalized:false,door,mesh:null}); // Resolve the actual cave-shell material when each wall mesh is built.
     }
     if(mapData.oreRocks?.length)deps.zoneMineableRockMeshes.set(mapId,oreRockMeshes);
+    const depleted=window.CaveSiteSystem?.minedCaveRockKeys?.(mapId)||new Set(); // One lookup per build.
     for(const rock of mapData.oreRocks||[]){
+      if(!rock.caveSeparator&&depleted.has(rock.col+','+rock.row)){
+        const tile=grid[rock.row]?.[rock.col];
+        if(tile?.type===deps.TileType.ROCK)tile.type=deps.TileType.GRASS;
+        if(tile){delete tile.oreKey;delete tile.oreKind;delete tile.rockKind;}
+        continue;
+      }
       if(grid[rock.row]?.[rock.col]){
         const tile=grid[rock.row][rock.col];
-        tile.type=deps.TileType.ROCK;tile.rockKind='diggableRockOre';tile.oreKind=rock.oreKind;
-        tile.oreKey=deps.oreDefs?.[rock.oreKey||rock.oreKind]?(rock.oreKey||rock.oreKind):null;
+        tile.type=deps.TileType.ROCK;tile.rockKind='diggableRockOre'; // Preserve the existing pickaxe, collision and Shattercask interactions.
+        tile.oreKind=rock.caveSeparator?'stone':rock.oreKind;
+        tile.oreKey=!rock.caveSeparator&&deps.oreDefs?.[rock.oreKey||rock.oreKind]?(rock.oreKey||rock.oreKind):null; // Even older metal-walled maps yield only Stone after loading.
         tile.caveSeparator=rock.caveSeparator===true;
         if(rock.caveSeparator)tile.projectileCoverHeightTiles=separatorWalls.get(mapId)?.height||8; // Tall stone mass must stop midair shots above the old ore-mound cover height.
       }
       const rockGroup=new THREE.Group();
-      rockGroup.name='cave_ore_'+rock.col+'_'+rock.row;
+      rockGroup.name=(rock.caveSeparator?'cave_stone_wall_':'cave_ore_')+rock.col+'_'+rock.row;
       rockGroup.userData.caveSeparatorTile=rock.caveSeparator===true;
       if(!rock.caveSeparator){
         const {stoneGeo}=window.TerrainGeometry.buildRockTileGeo(rock.col,rock.row);
@@ -349,7 +386,10 @@
         rockMesh.castShadow=rockMesh.receiveShadow=true;
         rockGroup.add(rockMesh);
       }
-      rockGroup.position.set(rock.col+.5,0,rock.row+.5);
+      const surfaceY=grid[rock.row]?.[rock.col]?.surfaceY; // Ground ordinary mounds on the same tile surface as walking and Shattercasks.
+      const sampledY=mapData.floorSurfaceByTile?.[`${rock.col},${rock.row}`] ?? mapData.floorSurfaceY; // Fallback for standalone scene builders without a populated grid.
+      const groundY=Number.isFinite(surfaceY)?surfaceY:Number.isFinite(sampledY)?sampledY:0; // Keep the fused separator wall's existing world-space anchor.
+      rockGroup.position.set(rock.col+.5,rock.caveSeparator?0:groundY,rock.row+.5);
       scene.add(rockGroup);
       if(!rock.caveSeparator)deps.markOutline(rockGroup); // Fused wall gets one outline after its tessellation is ready.
       oreRockMeshes.set(rock.col+','+rock.row,rockGroup);

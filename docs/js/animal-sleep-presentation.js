@@ -6,7 +6,7 @@
   const LEGACY_SLEEP_SCALE_Y = 0.5; // Normalizes older barn/wilderness callers that still author their pre-render pose at 50%.
   const DEFAULT_SLEEP_HEAD_DOWN_DEG = 30; // Fallback downward pitch when an animal head rig does not publish its authored max angle.
   const STATIC_SLEEP_PREFIXES = ['barn_sleep_', 'nest_sleep_', 'incubator_sleep_']; // Names emitted by the three existing static sleeper builders.
-  const STATIC_COMPOSE_MAX_AGE_MS = 2500; // Prevents an abandoned sleeper build from claiming an unrelated later compose of the same species.
+  const SLEEP_COMPOSE_RETRY_MS = 2000; // Back off before retrying an unavailable closed-eye artwork frame.
 
   let farmDeps = null; // Captured from FarmAnimals.init for live outdoor livestock.
   let combatDeps = null; // Captured from Combat.init for live wilderness animals.
@@ -34,11 +34,14 @@
   let lastContext = null; // Mobile-visible label for the most recently corrected sleeper.
 
   const staticSleepers = new Map(); // group -> { avatarRef, kind }; retains the head controller for barn/nest/incubator sleepers.
-  const pendingStaticComposes = new Map(); // kind -> [{group, createdAt}], pairing a new static sleeper with its first genotype compose.
   const liveFrameStates = new WeakMap(); // Live entity -> original plane maps and sleep-only body-facing state so waking restores ordinary behavior.
   const externalSleepers = new Map(); // Named-animal NPCs and other non-livestock actors opt into the same sleep presentation through callbacks instead of duplicating pose/eye logic.
-  const frameCache = new Map(); // kind|frame|genotype -> permanently closed-eye texture pair for sleeping presentation.
-  const temporaryTransforms = []; // Render-only scale/position changes restored by the post-game scheduler phase after all gameplay render passes.
+  const frameCache = new Map(); // kind|frame|genotype -> successful pairs or retryable failed entries for sleeping presentation.
+  let failedSleepComposites = 0; // Mobile-visible counter for async closed-eye texture composition failures.
+  let lastSleepComposeError = null; // Last sleep-layer failure shown in getDebug() instead of requiring a desktop console.
+  const temporaryTransforms = []; // Compositor rollback stacks per sleeper, restored after all gameplay render passes.
+  const activeSleepGroups = new WeakSet(); // Prevent double-flattening when secondary renders reuse a prepared sleeper.
+  let sleepTransformConflicts = 0; // Mobile diagnostics for poses owned by another action.
   const groundingScaleCoefficients = new WeakMap(); // group -> parent-local Y correction per unit of group.scale.y; measured once from exact Box3 bounds, then reused.
 
   let boxBefore = null; // Lazily allocated Box3 used to preserve visible ground contact while rescaling.
@@ -93,22 +96,7 @@
       avatarRef: avatarRef || group.userData.animalSleepAvatarRef || null,
       kind: kind || group.userData.animalSleepKind || null,
     });
-    if (kind) {
-      const queue = pendingStaticComposes.get(kind) || [];
-      queue.push({ group, createdAt: nowMs() });
-      pendingStaticComposes.set(kind, queue);
-    }
     return group;
-  }
-
-  function takePendingStaticCompose(kind) {
-    const queue = pendingStaticComposes.get(kind);
-    if (!queue?.length) return null;
-    const cutoff = nowMs() - STATIC_COMPOSE_MAX_AGE_MS;
-    while (queue.length && (queue[0].createdAt < cutoff || !queue[0].group)) queue.shift();
-    const entry = queue.shift() || null;
-    if (!queue.length) pendingStaticComposes.delete(kind);
-    return entry;
   }
 
   function patchPngAnimalBuilder() {
@@ -127,30 +115,20 @@
     return true;
   }
 
-  function patchGenotypeComposer() {
+  // Static baby/barn builds explicitly provide their avatar; never steal a
+  // same-species wild/companion composition merely because a sleeper was created first.
+  function composeStaticFrame(group, kind, genotype, eyesClosed = true) {
     const renderer = window.CreatureGeneticsRender;
-    if (!renderer || renderer.__animalSleepPresentationComposerPatched || typeof renderer.composeFrame !== 'function') return false;
-    const original = renderer.composeFrame;
-    renderer.composeFrame = function sleepAwareComposeFrame(kind, frame, genotype, blinkShut = false) {
-      if (frame === 'idle') {
-        const pending = takePendingStaticCompose(kind);
-        if (pending) {
-          const descriptor = frameDescriptor(kind, window.CREATURE_DB?.[kind], true);
-          pending.group.userData ||= {};
-          pending.group.userData.animalSleepKind = kind;
-          pending.group.userData.animalSleepGenotype = genotype || null;
-          pending.group.userData.animalSleepFrame = descriptor.frame;
-          pending.group.userData.animalSleepBlinkOverlay = blinkOverlayFor(kind);
-          if (descriptor.usesRun2) run2Redirects++;
-          // Sleeping eyes never participate in the normal blink cycle: the sleep
-          // composite is always authored with the species' blink/closed-eye overlay.
-          return original.call(this, kind, descriptor.frame, genotype, true);
-        }
-      }
-      return original.apply(this, arguments);
-    };
-    renderer.__animalSleepPresentationComposerPatched = true;
-    return true;
+    if (typeof renderer?.composeFrame !== 'function') return Promise.resolve(null);
+    const descriptor = frameDescriptor(kind, window.CREATURE_DB?.[kind], true);
+    if (group && isStaticSleepName(group.name)) {
+      registerStaticSleeper(group, kind, group.userData?.animalSleepAvatarRef || null);
+      group.userData.animalSleepGenotype = genotype || null;
+      group.userData.animalSleepFrame = descriptor.frame;
+      group.userData.animalSleepBlinkOverlay = blinkOverlayFor(kind);
+    }
+    if (descriptor.usesRun2) run2Redirects++;
+    return renderer.composeFrame(kind, descriptor.frame, genotype, eyesClosed);
   }
 
   function patchFarmAnimals() {
@@ -239,20 +217,33 @@
     if (!renderer?.composeFrame) return null;
     const key = frameCacheKey(kind, descriptor.frame, genotype, eyesClosed);
     let entry = frameCache.get(key);
-    if (entry) return entry;
-    entry = { key, descriptor, blinkOverlay: blinkOverlayFor(kind), pair: null, promise: null };
+    if (entry) {
+      if (!entry.retryAt || nowMs() < entry.retryAt) return entry; // Never retry an unavailable texture every render frame.
+      frameCache.delete(key);
+    }
+    entry = { key, descriptor, blinkOverlay: blinkOverlayFor(kind), pair: null, promise: null, retryAt: 0 }; // Failure state expires after a short cooldown.
     if (eyesClosed) closedEyeComposites++;
     entry.promise = (async () => {
-      let canvas = null;
+      let pair = null;
       try {
         // Closed sleepers use the species' *_blink.png overlay. External named
         // sleepers can deliberately request the same run2/head-down sleep body
         // with awake eyes while an authored conversation is active.
-        canvas = await renderer.composeFrame(kind, descriptor.frame, genotype || null, eyesClosed);
-      } catch (_) {}
-      if (canvas) canvas = window.CreatureTextureCache?.fitGeneratedCanvas?.(canvas) || canvas; // Same display-size bound as awake genotype frames.
-      const pair = canvas ? pairFromCanvas(canvas) : null;
+        let canvas = await renderer.composeFrame(kind, descriptor.frame, genotype || null, eyesClosed);
+        if (canvas) canvas = window.CreatureTextureCache?.fitGeneratedCanvas?.(canvas) || canvas; // Same display-size bound as awake genotype frames.
+        pair = canvas ? pairFromCanvas(canvas) : null;
+      } catch (error) {
+        lastSleepComposeError = String(error?.message || error); // Includes canvas resize/GPU preparation, not only asset composition.
+      }
       entry.pair = pair;
+      if (!pair) {
+        failedSleepComposites++;
+        entry.retryAt = nowMs() + SLEEP_COMPOSE_RETRY_MS;
+        lastSleepComposeError ||= `Sleep texture unavailable for ${kind}/${descriptor.frame}`;
+        window.__farmLog?.(`[animal-sleep] ${kind}/${descriptor.frame} failed; retrying after cooldown: ${lastSleepComposeError}`, 'warn');
+      } else {
+        lastSleepComposeError = null;
+      }
       return pair;
     })();
     frameCache.set(key, entry);
@@ -411,6 +402,21 @@
     } catch (_) { return NaN; }
   }
 
+  function claimScaleTransform(group, owner, undo) {
+    undo.push(() => group.updateMatrixWorld?.(true)); // Refresh world matrices only after the compositor has restored local transforms.
+    if (window.ActorRigCompositor?.captureRenderTransforms([group], owner, undo, false, ['position', 'scale'])) return true;
+    undo.pop();
+    sleepTransformConflicts++;
+    return false;
+  }
+
+  function rollbackScaleTransform(undo) {
+    for (let i = undo.length - 1; i >= 0; i--) {
+      try { undo[i](); } catch (_) { /* Restore other sleeper properties even on a failed matrix refresh. */ }
+    }
+    undo.length = 0;
+  }
+
   function groundingCorrectionForScale(group, originalScaleY, targetScaleY) {
     const scaleDeltaY = targetScaleY - originalScaleY; // Used by both render-time sleep scaling and camera face projection to reproduce the same ground-preserving shift.
     if (Math.abs(scaleDeltaY) < 1e-8) return 0;
@@ -426,6 +432,8 @@
     parentScale ||= THREE_NS?.Vector3 ? new THREE_NS.Vector3(1, 1, 1) : null;
     if (!boxBefore || !boxAfter) return 0;
 
+    const undo = []; // Bounds measurement temporarily changes the same authored scale and must also be scoped.
+    if (!claimScaleTransform(group, 'animal-sleep-grounding-probe', undo)) return 0;
     groundingCacheMisses++;
     const originalPositionY = Number(group.position?.y) || 0; // Restored before returning because this helper measures without owning visible render state.
     let correctionY = 0; // Returned to whichever caller is projecting or applying the target scale.
@@ -447,9 +455,7 @@
         groundingScaleCoefficients.set(group, correctionY / scaleDeltaY); // Shared by the later pre-render transform and cinematic target projection.
       }
     } finally {
-      group.scale.y = originalScaleY;
-      group.position.y = originalPositionY;
-      group.updateMatrixWorld?.(true);
+      rollbackScaleTransform(undo);
     }
     return correctionY;
   }
@@ -467,21 +473,22 @@
       return new THREE_NS.Vector3(x, y, z);
     }
 
+    if (activeSleepGroups.has(group)) return new THREE_NS.Vector3(x, y, z); // Already drawn in the exact sleep frame; do not flatten it twice.
     group.updateMatrixWorld?.(true);
     const localPoint = group.worldToLocal(new THREE_NS.Vector3(x, y, z)); // Used to replay the face point through the exact temporary group transform applied immediately before rendering.
     const originalScaleY = Number(group.scale.y) || 1; // Restored synchronously after projection; no sleep-only transform leaks into simulation.
     const originalPositionY = Number(group.position.y) || 0; // Restored with scaleY even if matrix projection throws.
     const targetScaleY = originalScaleY * SLEEP_SCALE_Y; // Matches applyExternalSleepers(), which authors named-animal NPCs upright before the common 0.75× sleep flattening.
     const correctionY = groundingCorrectionForScale(group, originalScaleY, targetScaleY); // Predicts the same floor-preserving Y shift that pre-render will apply.
+    const undo = []; // The camera projection cannot leave a modified rig behind.
+    if (!claimScaleTransform(group, 'animal-sleep-face-projection', undo)) return new THREE_NS.Vector3(x, y, z);
     try {
       group.scale.y = targetScaleY;
       group.position.y = originalPositionY + correctionY;
       group.updateMatrixWorld?.(true);
       return group.localToWorld(localPoint);
     } finally {
-      group.scale.y = originalScaleY;
-      group.position.y = originalPositionY;
-      group.updateMatrixWorld?.(true);
+      rollbackScaleTransform(undo);
     }
   }
 
@@ -489,14 +496,18 @@
     const numericRatio = Number(ratio);
     if (!group?.scale || !group?.position || !Number.isFinite(numericRatio) || numericRatio <= 0 || Math.abs(numericRatio - 1) < 1e-5) return false;
 
+    if (activeSleepGroups.has(group)) return false;
     const originalScaleY = Number(group.scale.y) || 1;
     const originalPositionY = Number(group.position.y) || 0;
     const targetScaleY = originalScaleY * numericRatio;
     const correctionY = groundingCorrectionForScale(group, originalScaleY, targetScaleY); // Shared with cinematic face projection so both see the exact same final sleeping geometry.
+    const undo = []; // Stored before mutating so scheduler/external-render failures still roll back.
+    if (!claimScaleTransform(group, 'animal-sleep-scale', undo)) return false;
+    temporaryTransforms.push({ group, undo });
+    activeSleepGroups.add(group);
     group.scale.y = targetScaleY;
     group.position.y = originalPositionY + correctionY;
     group.updateMatrixWorld?.(true);
-    temporaryTransforms.push({ group, scaleY: originalScaleY, positionY: originalPositionY });
     lastContext = contextLabel || group.name || 'sleeping animal';
     return true;
   }
@@ -504,10 +515,8 @@
   function restoreTemporaryTransforms() {
     for (let index = temporaryTransforms.length - 1; index >= 0; index--) {
       const entry = temporaryTransforms[index];
-      if (!entry.group?.scale || !entry.group?.position) continue;
-      entry.group.scale.y = entry.scaleY;
-      entry.group.position.y = entry.positionY;
-      entry.group.updateMatrixWorld?.(true);
+      rollbackScaleTransform(entry.undo);
+      activeSleepGroups.delete(entry.group);
     }
     temporaryTransforms.length = 0;
   }
@@ -547,7 +556,7 @@
   }
 
   function wildernessSets() {
-    return [combatDeps?.hostileObjects, combatDeps?.companionObjects].filter(Boolean);
+    return [combatDeps?.hostileObjects, combatDeps?.visualCompanionObjects || combatDeps?.companionObjects].filter(Boolean);
   }
 
   function externalSleepingState(entity, config) {
@@ -601,8 +610,12 @@
         const avatarRef = creature?.avatarRef;
         const group = avatarRef?.group;
         if (!group?.parent || group.visible === false) continue;
-        const sleeping = creature?._cfDrenkirra?.mode === 'sleeping' || creature?._animalSleeping === true;
         const kind = creature.creatureKey || creature.animalKey || null;
+        if (creature.stableRole === 'shoulderPet' && window.PlayerBodyAttachmentBridge?.ownsCreatureFrame?.(creature)) {
+          setLiveFrame(creature, group, kind, creature.genotype, creature.def, false); // Release any pre-perch sleeper texture without reviving it.
+          continue; // A perched animal's head-warped/split portrait belongs to the shoulder presenter, not the wild sleeper pass.
+        }
+        const sleeping = creature?._cfDrenkirra?.mode === 'sleeping' || creature?._animalSleeping === true;
         setLiveFrame(creature, group, kind, creature.genotype, creature.def, sleeping);
         if (!sleeping) continue;
         forceHeadDown(avatarRef, creature);
@@ -690,7 +703,6 @@
 
   function install() {
     patchPngAnimalBuilder();
-    patchGenotypeComposer();
     patchFarmAnimals();
     patchCombat();
     installSchedulerOwnership();
@@ -708,7 +720,8 @@
       staticSleepers: [...staticSleepers.keys()].filter(group => !!group?.parent).length,
       externalSleepers: externalSleepers.size,
       cachedSleepFrames: frameCache.size,
-      pendingStaticComposes: [...pendingStaticComposes.values()].reduce((sum, queue) => sum + queue.length, 0),
+      failedSleepComposites,
+      lastSleepComposeError,
       run2Redirects,
       closedEyeComposites,
       headDownApplications,
@@ -729,6 +742,7 @@
       externalRenderDepth,
       lastExternalContext,
       activeTemporaryTransforms: temporaryTransforms.length,
+      sleepTransformConflicts,
       farmDepsReady: !!farmDeps,
       combatDepsReady: !!combatDeps,
     };
@@ -741,6 +755,7 @@
     forceHeadDown,
     projectExternalSleeperWorldPoint,
     registerStaticSleeper,
+    composeStaticFrame,
     registerExternalSleeper,
     unregisterExternalSleeper,
     beginExternalRenderScope,
@@ -751,7 +766,6 @@
   window.__animalSleepPresentationDebug = debugSnapshot;
 
   chainFutureGlobal('PNGPlaneAvatar', patchPngAnimalBuilder);
-  chainFutureGlobal('CreatureGeneticsRender', patchGenotypeComposer);
   chainFutureGlobal('FarmAnimals', patchFarmAnimals);
   chainFutureGlobal('Combat', patchCombat);
   chainFutureGlobal('RuntimeFrameScheduler', installSchedulerOwnership);

@@ -183,6 +183,7 @@ const renderWin = {
   ProceduralHandAttachments: { gameDeps: { toolHolder: tool } },
   Shattercasks: { heldHandTarget: () => ({ holder: burden }) },
 };
+vm.runInNewContext(read('docs/js/rig-transform-layers.js'), { window: renderWin });
 vm.runInNewContext(presentationSource, { window: renderWin });
 assert.equal(typeof hook, 'function', 'render hook installs through the existing composer');
 const contacts = renderWin.CliffCrawlPresentation;
@@ -198,6 +199,7 @@ function draw() {
 function restore(undo) { for (let i = undo.length - 1; i >= 0; i--) undo[i](); }
 
 let frame = draw();
+assert.equal(renderWin.ActorRigCompositor.getDebug().activeRenderPoses, 3, 'body and both hand sockets are owned by the shared draw transaction');
 const portraitFace = new Vec(0, 0, 1).applyQuaternion(mesh.quaternion); // Must face the cliff or its back without turning edge-on.
 const portraitUp = new Vec(0, 1, 0).applyQuaternion(mesh.quaternion);
 assert(Math.abs(portraitFace.x) > 0.97 && Math.abs(portraitFace.z) < 0.05,
@@ -227,6 +229,7 @@ assert(Math.abs((route.project(0, 0.35, 0).x - mesh.position.x) - 0.20) < 1e-9,
   'avatar root follows the same stone face as its limbs at the authored torso clearance');
 const originalBodyX = mesh.position.x; // Compare the complete body's response to a change in real wall relief.
 restore(frame.undo);
+assert.equal(renderWin.ActorRigCompositor.getDebug().activeRenderPoses, 0, 'all draw claims are released');
 rockRelief = 0.07;
 const reliefFrame = draw();
 assert(Math.abs(mesh.position.x - originalBodyX - rockRelief) < 1e-9,
@@ -284,6 +287,7 @@ assert.equal(sockets.left.position.y, 0, 'even interrupted renders restore the h
 assert.equal(gait.left.y, 2, 'even interrupted renders restore gait targets');
 assert(tool.visible && item.visible && burden.visible, 'interrupted render leaves equipment visible');
 assert.equal(rig.owner, null, 'interrupted render releases procedural hand ownership');
+assert.equal(renderWin.ActorRigCompositor.getDebug().activeRenderPoses, 0, 'failed draw releases every compositor claim');
 assert(returnedToIdle > 0, 'cliff pose returns to the default idle pose');
 failFootPose = false;
 frame = draw();

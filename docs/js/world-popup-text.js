@@ -8,7 +8,10 @@
   const STORAGE_KEY = 'hobunjiWorldPopupSettings.v1';
   const POPUP_FONT_FAMILY = "'KhymeryyanRomanLetters+Numbers', 'DM Mono', monospace"; // Used for popup measurement and canvas rendering.
   const TANKAN_FONT_FAMILY = "'TankanScript', 'KhymeryyanRomanLetters+Numbers', 'DM Mono', monospace"; // Used by the persistent Quick Attack condition callout.
-  const TANKAN_FONT_URL = 'assets/hud/tankanscript_rotated_flipped_horiz.otf'; // Existing HUD font used to render the vertical Hahai condition callout.
+  const TANKAN_FONT_URL = 'assets/hud/tankanscript_rotated_flipped_horiz.otf'; // Fallback path for the gameplay page and headless tests.
+  const tankanScriptSrc = typeof document !== 'undefined' ? document.currentScript?.src : ''; // Resolves the same font in nested authoring pages.
+  const COMBAT_FLOAT_TEXT_SCALE = 0.65; // Used for damage/healing Float+ text, including the larger impact callout.
+  const COMBAT_FLOAT_RADIUS_SCALE = 0.8; // Used for combat placement radius and spacing, independently of glyph size.
   const CENTERED_LIST_SCALE = 0.25; // Interaction, reward, and progression lists render at one quarter of their former world-space size.
   const INTERACTION_LIST_SCALE = 0.25; // Keeps connector words at the former physical prompt size while segment fonts add emphasis selectively.
   const INTERACTION_VERB_COLOR = '#FFFFFF'; // Used for the enlarged, deliberately uncoded verb in every interaction row.
@@ -19,14 +22,14 @@
   const INTERACTION_CONNECTORS = new Set(['to', 'or', 'at', 'on', 'in', 'for', 'of', 'the', 'a', 'an']); // Used to keep grammatical glue visibly subordinate to the actionable words.
   const DEFAULTS = {
     assignments: {
-      damage: 'floatPlus', healing: 'floatPlus', skillXp: 'centeredFiveRow',
+      damage: 'floatPlus', healing: 'floatPlus', skillXp: 'centeredFiveRow', usefulnessXp: 'floatPlus',
       masteryXp: 'centeredFiveRow', favor: 'centeredFiveRow', rapport: 'centeredFiveRow', romance: 'centeredFiveRow', festivalFun: 'centeredFiveRow', livestockFavor: 'centeredFiveRow',
       currency: 'centeredFiveRow', loot: 'centeredFiveRow', interaction: 'centeredFiveRow',
     },
     floatPlus: { worldHeight: 0.36, xOffsetPercent: 10, yOffsetPercent: 13, lifetimeMs: 1150 },
     centeredFiveRow: { worldHeight: 0.32, xOffsetPercent: 40, yOffsetPercent: -4, lifetimeMs: 3200, rowSpacing: 1.08, maxRows: 5, textAlign: 'left' },
     colors: {
-      damage: '#fff4e2', healing: '#71f59a', skillXp: '#9de7ff',
+      damage: '#fff4e2', healing: '#71f59a', skillXp: '#9de7ff', usefulnessXp: '#9de7ff',
       masteryXp: '#78cfff', favor: '#ff9fd7', rapport: '#ffd84d', romance: '#ff3d73', festivalFun: '#b8f080', livestockFavor: '#ffb8d8', currency: '#ffe181', loot: '#ffffff', interaction: '#ffffff', conditionReady: '#fff4e2',
     },
   };
@@ -41,6 +44,7 @@
   const POPUP_RENDER_ORDER = 1200; // Routes canvas meshes through the final world-popup overlay pass.
   const MAX_ICON_EFFECTS = 20; // Bounds live and loading icon effects in crowded scenes.
   let tankanFontPromise = null; // Used to load the existing Tankan OTF once before redrawing any persistent callout canvas.
+  let tankanFontState = 'idle'; // Used by the reward flush and mobile diagnostics to avoid baking a temporary fallback glyph.
 
   const clone = value => JSON.parse(JSON.stringify(value));
   const merge = (base, extra) => {
@@ -80,11 +84,17 @@
 
   function ensureTankanFont() {
     if (tankanFontPromise) return tankanFontPromise;
-    if (typeof FontFace !== 'function' || !document.fonts) return Promise.resolve(false);
-    tankanFontPromise = new FontFace('TankanScript', `url('${TANKAN_FONT_URL}')`, { weight: 'normal', style: 'normal' })
-      .load()
-      .then(font => { document.fonts.add(font); return true; })
-      .catch(() => false);
+    if (typeof FontFace !== 'function' || !document.fonts) {
+      tankanFontState = 'unsupported';
+      return (tankanFontPromise = Promise.resolve(false));
+    }
+    tankanFontState = 'loading';
+    const fontUrl = tankanScriptSrc && typeof URL === 'function'
+      ? new URL('../' + TANKAN_FONT_URL, tankanScriptSrc).href : TANKAN_FONT_URL; // Same authored font regardless of page depth.
+    tankanFontPromise = Promise.resolve()
+      .then(() => new FontFace('TankanScript', `url('${fontUrl}')`, { weight: 'normal', style: 'normal' }).load())
+      .then(font => { document.fonts.add(font); tankanFontState = 'loaded'; return true; })
+      .catch(() => { tankanFontState = 'error'; return false; });
     return tankanFontPromise;
   }
 
@@ -137,33 +147,207 @@
     return metrics.center.clone().add(new state.deps.THREE.Vector3(xOffset, yOffset, 0));
   }
 
-  function makePlane(text, kind, layout) {
+  // Popup text materials are pooled, not disposed. Every damage number, label,
+  // prompt and stacked row used to create one MeshBasicMaterial and dispose it
+  // when it faded; whenever the last live one went, three.js deleted their shared
+  // shader program and the next popup compiled and linked it again. In one
+  // headless bandit fight that program was rebuilt 35 times (0 while idle): a
+  // shader compile per hit, which is slow on ANGLE/D3D11 and shows as stutter.
+  // A released material waits here (still holding the program) and only its map
+  // and opacity change on reuse; r128 does not rebuild a program for a new map.
+  const POPUP_MATERIAL_POOL_MAX = 32;
+  const popupMaterialPool = [];
+  const popupMaterialStats = { created: 0, reused: 0, disposed: 0 };
+  const poolableMaterials = new WeakSet(); // Materials made by popupTextMaterial (the only ones the pool accepts).
+  function popupTextMaterial(THREE, texture) {
+    const pooled = popupMaterialPool.pop();
+    if (pooled) {
+      popupMaterialStats.reused++;
+      pooled.map = texture;
+      pooled.opacity = 1;
+      pooled.visible = true;
+      return pooled;
+    }
+    popupMaterialStats.created++;
+    const material = new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthTest: false, depthWrite: false, fog: false, side: THREE.DoubleSide });
+    poolableMaterials.add(material);
+    return material;
+  }
+  function releasePopupTextMaterial(material) {
+    if (!material) return;
+    if (poolableMaterials.has(material) && popupMaterialPool.length < POPUP_MATERIAL_POOL_MAX
+        && !popupMaterialPool.includes(material)) {
+      material.map = null; // The popup's own texture is disposed by its owner; the next popup brings a new one.
+      popupMaterialPool.push(material);
+      return;
+    }
+    popupMaterialStats.disposed++;
+    material.dispose();
+  }
+
+  // Icon materials differ from text materials (authored PNG cutoff and
+  // tone mapping); keep their leases separate. Only immutable canvases
+  // explicitly supplied by the reaction owner may survive an event.
+  const ICON_MATERIAL_POOL_MAX = 32;
+  const ICON_GEOMETRY_POOL_MAX = 8;
+  const ICON_TEXTURE_CACHE_MAX = 32;
+  const iconResourcesByThree = new WeakMap(); // Renderer namespace -> bounded session cache.
+  function iconResourcesFor(THREE) {
+    let resources = iconResourcesByThree.get(THREE);
+    if (!resources) {
+      resources = { materials: [], geometries: [], textures: new Map(),
+        stats: { materialCreated: 0, materialReused: 0, geometryCreated: 0, geometryReused: 0,
+          textureCreated: 0, textureReused: 0, textureDisposed: 0, materialDisposed: 0, geometryDisposed: 0 } };
+      iconResourcesByThree.set(THREE, resources);
+    }
+    return resources;
+  }
+  function acquireIconTexture(resources, THREE, pngSurface, canvas, name, immutable) {
+    const cached = immutable && resources.textures.get(canvas);
+    if (cached) {
+      cached.refs++;
+      resources.stats.textureReused++;
+      // Refresh LRU order only at acquisition, never during animation.
+      resources.textures.delete(canvas);
+      resources.textures.set(canvas, cached);
+      return cached;
+    }
+    if (immutable && resources.textures.size >= ICON_TEXTURE_CACHE_MAX) {
+      for (const [key, entry] of resources.textures) {
+        if (entry.refs) continue;
+        resources.textures.delete(key);
+        entry.texture.dispose();
+        resources.stats.textureDisposed++;
+        break;
+      }
+    }
+    const texture = pngSurface.makeCanvasTexture(THREE, canvas, name);
+    const shared = immutable && resources.textures.size < ICON_TEXTURE_CACHE_MAX;
+    const entry = { texture, refs: 1, shared }; // One reference per event, not per ray/coin.
+    resources.stats.textureCreated++;
+    if (shared) resources.textures.set(canvas, entry);
+    return entry;
+  }
+  function releaseIconTexture(resources, entry) {
+    if (!entry || entry.refs <= 0) return;
+    entry.refs--;
+    if (!entry.refs && !entry.shared) {
+      entry.texture.dispose();
+      resources.stats.textureDisposed++;
+    }
+  }
+  function acquireIconMaterial(resources, THREE, pngSurface, texture, name) {
+    const cutoff = pngSurface.alphaTest?.() ?? null; // Match the live authored sprite config.
+    const index = resources.materials.findIndex(entry => entry.cutoff === cutoff);
+    if (index >= 0) {
+      const { material } = resources.materials.splice(index, 1)[0];
+      material.map = texture;
+      material.name = name;
+      material.opacity = 0;
+      material.visible = true;
+      resources.stats.materialReused++;
+      return { material, cutoff };
+    }
+    const material = pngSurface.makeMaterial(THREE, texture, name, {
+      opacity: 0, depthTest: false, depthWrite: false, fog: false, toneMapped: false, side: THREE.DoubleSide,
+    });
+    resources.stats.materialCreated++;
+    return { material, cutoff };
+  }
+  function releaseIconMaterial(resources, lease) {
+    const material = lease.material;
+    material.map = null; // A retired material must not pin a unique or evicted texture.
+    material.opacity = 0;
+    if (resources.materials.length < ICON_MATERIAL_POOL_MAX) resources.materials.push(lease);
+    else { material.dispose(); resources.stats.materialDisposed++; }
+  }
+  function acquireIconGeometry(resources, THREE) {
+    if (resources.geometries.length) {
+      resources.stats.geometryReused++;
+      return resources.geometries.pop();
+    }
+    resources.stats.geometryCreated++;
+    return new THREE.PlaneGeometry(1, 1);
+  }
+  function releaseIconGeometry(resources, geometry) {
+    if (!geometry) return;
+    if (resources.geometries.length < ICON_GEOMETRY_POOL_MAX) resources.geometries.push(geometry);
+    else { geometry.dispose(); resources.stats.geometryDisposed++; }
+  }
+  // Track row work without allocations; sampled only by the debug snapshot.
+  let rowLayoutBuilds = 0;
+  function iconResourceSnapshot() {
+    const resources = state.deps?.THREE && iconResourcesByThree.get(state.deps.THREE);
+    return resources ? { ...resources.stats, pooledMaterials: resources.materials.length,
+      pooledGeometries: resources.geometries.length, cachedTextures: resources.textures.size,
+      liveCachedTextures: [...resources.textures.values()].filter(entry => entry.refs > 0).length,
+      limits: { materials: ICON_MATERIAL_POOL_MAX, geometries: ICON_GEOMETRY_POOL_MAX, textures: ICON_TEXTURE_CACHE_MAX } } : null;
+  }
+
+  function popupCurrencyRuns(value) {
+    const text = String(value ?? '');
+    if (!/\d[ \t]*g\b/.test(text)) return null;
+    if (window.HobunjiCurrencyLore?.glyphRuns) return window.HobunjiCurrencyLore.glyphRuns(text);
+    // The standalone popup authoring editor does not initialize the gameplay HUD.
+    // Match its run boundaries exactly, including the sign and punctuation.
+    let runs = null; // Allocated only for actual currency.
+    let offset = 0; // Start of the next Roman-font run.
+    for (const match of text.matchAll(/(?<![\w.,])\d[\d,]*(?:\.\d+)?[ \t]*g\b/g)) {
+      const glyphIndex = match.index + match[0].length - 1;
+      if (!runs) runs = [];
+      if (glyphIndex > offset) runs.push({ text: text.slice(offset, glyphIndex), currency: false });
+      runs.push({ text: 'g', currency: true });
+      offset = glyphIndex + 1;
+    }
+    if (runs && offset < text.length) runs.push({ text: text.slice(offset), currency: false });
+    return runs;
+  }
+
+  function makePlane(text, kind, layout, color, bonusReward = false) {
     const THREE = state.deps.THREE;
-    const size = layout.worldHeight;
+    const size = layout.worldHeight * (bonusReward ? 116 / 92 : 1); // Preserve glyph size despite the extra halo padding.
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d');
     const fontPx = 64;
-    ctx.font = `900 ${fontPx}px ${POPUP_FONT_FAMILY}`;
-    const width = Math.ceil(ctx.measureText(text).width + 28);
+    const romanFont = `900 ${fontPx}px ${POPUP_FONT_FAMILY}`; // Keeps numbers and words in the original popup font.
+    const currencyFont = `${fontPx}px ${TANKAN_FONT_FAMILY}`; // Only the ganang suffix uses TankanScript.
+    const runs = popupCurrencyRuns(text); // Mixed-font measurement occurs only on currency-bearing popups.
+    ctx.font = romanFont;
+    const textWidth = runs ? runs.reduce((total, run) => {
+      ctx.font = run.currency ? currencyFont : romanFont;
+      run.width = ctx.measureText(run.text).width;
+      return total + run.width;
+    }, 0) : ctx.measureText(text).width;
+    const width = Math.ceil(textWidth + (bonusReward ? 52 : 28)); // Extra transparent padding prevents clipping the baked glow.
     canvas.width = Math.max(64, width);
-    canvas.height = 92;
-    ctx.font = `900 ${fontPx}px ${POPUP_FONT_FAMILY}`;
+    canvas.height = bonusReward ? 116 : 92;
+    ctx.font = romanFont;
     const leftAligned = layout.textAlign === 'left';
-    const textX = leftAligned ? 14 : canvas.width / 2;
-    ctx.textAlign = leftAligned ? 'left' : 'center';
+    const textX = leftAligned ? (bonusReward ? 26 : 14) : canvas.width / 2;
+    ctx.textAlign = leftAligned || runs ? 'left' : 'center';
+    const paint = method => { // Shares the measured positions for both the stroke and fill passes.
+      if (!runs) { ctx[method](text, textX, canvas.height / 2); return; }
+      let x = leftAligned ? textX : textX - textWidth / 2;
+      for (const run of runs) {
+        ctx.font = run.currency ? currencyFont : romanFont;
+        ctx[method](run.text, x, canvas.height / 2);
+        x += run.width;
+      }
+    };
     ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round';
     ctx.lineWidth = 9;
     ctx.strokeStyle = 'rgba(15,10,8,.9)';
-    ctx.strokeText(text, textX, canvas.height / 2);
-    ctx.fillStyle = state.settings.colors[kind] || '#fff';
-    ctx.fillText(text, textX, canvas.height / 2);
+    paint('strokeText');
+    ctx.fillStyle = color || state.settings.colors[kind] || '#fff';
+    if (bonusReward) { ctx.shadowColor = '#ffcf58'; ctx.shadowBlur = 14; } // Baked once into the existing popup canvas; no render pass or animation.
+    paint('fillText');
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.minFilter = THREE.LinearFilter;
     const aspect = canvas.width / canvas.height;
     const geometry = new THREE.PlaneGeometry(aspect, 1);
-    const material = new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthTest: false, depthWrite: false, fog: false, side: THREE.DoubleSide });
+    const material = popupTextMaterial(THREE, texture);
     const plane = new THREE.Mesh(geometry, material);
     plane.scale.setScalar(size);
     plane.renderOrder = POPUP_RENDER_ORDER;
@@ -212,7 +396,7 @@
     texture.minFilter = THREE.LinearFilter;
     const aspect = canvas.width / canvas.height;
     const geometry = new THREE.PlaneGeometry(aspect, 1);
-    const material = new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthTest: false, depthWrite: false, fog: false, side: THREE.DoubleSide });
+    const material = popupTextMaterial(THREE, texture);
     const plane = new THREE.Mesh(geometry, material);
     plane.scale.setScalar(size);
     plane.renderOrder = 1200;
@@ -277,7 +461,7 @@
     texture.minFilter = THREE.LinearFilter;
     const aspect = canvas.width / canvas.height; // Used to prevent horizontal stretching of mixed-size text.
     const geometry = new THREE.PlaneGeometry(aspect, 1); // Used as the row's camera-facing surface.
-    const material = new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthTest: false, depthWrite: false, fog: false, side: THREE.DoubleSide }); // Used to keep prompts readable through their target.
+    const material = popupTextMaterial(THREE, texture); // Used to keep prompts readable through their target.
     const plane = new THREE.Mesh(geometry, material); // Added to the active scene by setInteractionPrompts.
     plane.scale.setScalar(size);
     plane.renderOrder = 1200;
@@ -320,7 +504,7 @@
     texture.minFilter = THREE.LinearFilter;
     const aspect = canvas.width / canvas.height;
     const geometry = new THREE.PlaneGeometry(aspect, 1);
-    const material = new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthTest: false, depthWrite: false, fog: false, side: THREE.DoubleSide });
+    const material = popupTextMaterial(THREE, texture);
     const plane = new THREE.Mesh(geometry, material);
     const totalHeight = layout.worldHeight * Math.max(2.7, chars.length * 0.82); // Each stacked glyph reads at roughly the same scale as one centered reward-list row.
     plane.scale.setScalar(totalHeight);
@@ -338,15 +522,22 @@
   function dispose(event) {
     event.plane.parent?.remove(event.plane);
     if (event.mode === 'iconEffect') {
-      event.cancelled = true; // An image that resolves after clear/replacement cannot attach a popup.
-      for (const item of event.items) item.mesh.material.dispose();
-      for (const texture of event.textures.values()) texture.dispose();
-      event.geometry?.dispose();
+      if (event.cancelled) return;
+      event.cancelled = true; // Delayed loads cannot attach a retired popup or release its leases twice.
+      for (const item of event.items) {
+        event.plane.remove(item.mesh);
+        releaseIconMaterial(event.resources, item.lease);
+      }
+      for (const entry of event.textures.values()) releaseIconTexture(event.resources, entry);
+      releaseIconGeometry(event.resources, event.geometry);
+      event.items.length = 0;
+      event.textures.clear();
+      event.geometry = null;
       event.onDispose?.();
       return;
     }
     event.geometry.dispose();
-    event.material.dispose();
+    releasePopupTextMaterial(event.material);
     event.texture.dispose();
   }
 
@@ -354,8 +545,8 @@
   // irrespective of the world popup style selected in the authoring tool.
   // RewardReadout excludes damage, non-acquisitions, and negative values.
   function forwardToReadout(event) {
-    if (!event || event.interactionPrompt || !['centeredFiveRow', 'floatPlus'].includes(event.mode)) return;
-    window.RewardReadout?.enqueue(event.kind, event.text, { color: state.settings.colors[event.kind] });
+    if (!event || event.kind === 'usefulnessXp' || event.interactionPrompt || !['centeredFiveRow', 'floatPlus'].includes(event.mode)) return; // Family gains never enter the player's acquisition readout.
+    window.RewardReadout?.enqueue(event.kind, event.text, { color: state.settings.colors[event.kind], bonusReward: event.bonusReward === true });
   }
 
   function listFor(root) {
@@ -370,38 +561,78 @@
       .sort((a, b) => a.sequence - b.sequence);
   }
 
-  function claimFloatOffset(root, bounds) {
+  function claimFloatOffset(root, bounds, scatter = false, emphasis = false, compactCombat = scatter) {
     const worldHeight = state.settings.floatPlus.worldHeight;
+    const radiusScale = compactCombat ? COMBAT_FLOAT_RADIUS_SCALE : 1; // Used for candidate offsets and spacing margins.
     const existing = state.active.filter(event => event.root === root && event.mode === 'floatPlus');
-    const pathXClearance = worldHeight * 0.24;
-    const pathYClearance = 0.075;
-    const isFree = point => existing.every(event =>
-      Math.abs(point.x - event.offsetX) > (bounds.width + event.width) * 0.5 + pathXClearance ||
-      Math.abs(point.y - event.offsetY) > (bounds.height + event.height) * 0.5 + pathYClearance
-    );
-    const searchCount = Math.max(240, (existing.length + 1) * 240);
-    for (let index = 0; index < searchCount; index++) {
-      const angle = index * 2.399963229728653;
-      const radius = Math.max(0.18, worldHeight * 3.2) * Math.sqrt(index / 239);
-      const point = { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius * 0.62 };
-      if (isFree(point)) return point;
+    const pathXClearance = worldHeight * radiusScale * (scatter ? 0.7 : 0.24); // Allow scattered numbers to drift outward without crossing nearby text.
+    const pathYClearance = scatter ? Math.max(0.075, worldHeight * radiusScale * 0.55) : 0.075;
+    // Reserve the full animation envelope (including the first-frame pop),
+    // not just the resting text dimensions. Compute existing envelopes once
+    // per emitted burst number, never on the frame loop.
+    function envelope(x, y, width, height, scattered, peak) {
+      const travel = scattered ? 0.22 : 0;
+      const halfWidth = width * peak * 0.5, halfHeight = height * peak * 0.5;
+      return { left: Math.min(x, x * (1 + travel)) - halfWidth,
+        right: Math.max(x, x * (1 + travel)) + halfWidth + height * 0.12,
+        bottom: Math.min(y, y * (1 + travel)) - halfHeight,
+        top: Math.max(y, y * (1 + travel)) + halfHeight + 0.075 };
     }
+    const peak = emphasis ? 1.4 : 1.1; // Same scale peak as the frame updater.
+    const reserved = scatter ? existing.map(event => envelope(event.offsetX, event.offsetY, event.width, event.height, event.scatter, event.emphasis ? 1.4 : event.kind === 'damage' ? 1.1 : 1)) : null;
+    const isFree = point => {
+      if (reserved) {
+        const candidate = envelope(point.x, point.y, bounds.width, bounds.height, true, peak);
+        return reserved.every(other => candidate.right + worldHeight * radiusScale * 0.1 < other.left || candidate.left > other.right + worldHeight * radiusScale * 0.1 ||
+          candidate.top + worldHeight * radiusScale * 0.1 < other.bottom || candidate.bottom > other.top + worldHeight * radiusScale * 0.1);
+      }
+      return existing.every(event =>
+        Math.abs(point.x - event.offsetX) > (bounds.width + event.width) * 0.5 + pathXClearance ||
+        Math.abs(point.y - event.offsetY) > (bounds.height + event.height) * 0.5 + pathYClearance);
+    };
+    const searchCount = Math.max(240, (existing.length + 1) * 240);
+    const preferNear = scatter && compactCombat && existing.length > 0; // Preserve the first popup's direction; only tighten subsequent placements.
+    let nearest = null, nearestDistanceSq = Infinity; // Best non-overlapping candidate in camera-plane distance.
+    for (let index = 0; index < searchCount; index++) {
+      const angle = index * 2.399963229728653 + (scatter ? 0.55 : 0);
+      const radius = scatter
+        ? Math.max(0.18, worldHeight * 1.8) * radiusScale * Math.sqrt(1 + index / 7) // Start off-center and distribute the burst in different directions.
+        : Math.max(0.18, worldHeight * 3.2) * radiusScale * Math.sqrt(index / 239);
+      if (preferNear && radius * radius * 0.85 * 0.85 >= nearestDistanceSq) break; // All subsequent ellipse samples have a greater minimum distance.
+      const point = { x: Math.cos(angle) * radius * (scatter ? 1.35 : 1), y: Math.sin(angle) * radius * (scatter ? 0.85 : 0.62) };
+      if (!preferNear) {
+        if (isFree(point)) return point;
+        continue;
+      }
+      const distanceSq = point.x * point.x + point.y * point.y; // Actual radius, not the elliptical spiral parameter.
+      if (distanceSq >= nearestDistanceSq || !isFree(point)) continue; // Avoid checking envelopes for candidates that cannot improve the result.
+      nearest = point;
+      nearestDistanceSq = distanceSq;
+    }
+    if (nearest) return nearest;
+    if (reserved) return { x: 0, y: reserved.reduce((top, item) => Math.max(top, item.top), 0) + bounds.height * peak * 0.5 + worldHeight * radiusScale * 0.1 }; // Safe fallback for an unusually crowded burst.
     const topEdge = existing.reduce((top, event) => Math.max(top, event.offsetY + event.height * 0.5), 0);
     return { x: 0, y: topEdge + bounds.height * 0.5 + pathYClearance };
   }
 
   function spawn(entry) {
-    const mode = entry.modeOverride || state.settings.assignments[entry.kind];
+    const mode = entry.scatter ? 'floatPlus' : entry.modeOverride || state.settings.assignments[entry.kind]; // Combat bursts never inherit list assignments.
     if (!state.deps || !entry.root || (mode !== 'floatPlus' && mode !== 'centeredFiveRow')) return null;
     const cfg = state.settings[mode];
     const scene = entry.scene || state.deps.getActiveScene?.(); // Resolved scene owner is retained so zone cleanup sees default-scene rewards.
     if (!scene?.add) return null;
+    const compactCombat = mode === 'floatPlus' && (entry.kind === 'damage' || entry.kind === 'healing' || entry.scatter === true); // Only combat-style floating text uses compact sizing.
+    const sizeMultiplier = (entry.emphasis ? 1.65 : 1) * (compactCombat ? COMBAT_FLOAT_TEXT_SCALE : 1); // Retains impact emphasis and the same scale throughout the animation.
     const planeCfg = mode === 'centeredFiveRow'
       ? { ...cfg, worldHeight: cfg.worldHeight * CENTERED_LIST_SCALE }
-      : cfg;
-    const parts = makePlane(entry.text, entry.kind, planeCfg);
-    const event = { ...entry, scene, ...parts, mode, sequence: state.sequence++, startedAt: performance.now(), lifetimeMs: cfg.lifetimeMs, listSlot: -1, offsetX: 0, offsetY: 0 };
+      : sizeMultiplier !== 1 ? { ...cfg, worldHeight: cfg.worldHeight * sizeMultiplier } : cfg;
+    const parts = makePlane(entry.text, entry.kind, planeCfg, entry.color, entry.bonusReward);
+    const event = { ...entry, scene, ...parts, mode, sizeMultiplier: sizeMultiplier * (entry.bonusReward ? 116 / 92 : 1), sequence: state.sequence++, startedAt: performance.now(), lifetimeMs: cfg.lifetimeMs, listSlot: -1, offsetX: 0, offsetY: 0 };
     if (mode === 'centeredFiveRow') {
+      if (entry.bonusReward) {
+        event.rowHeight = planeCfg.worldHeight; // Original glyph grid, independent of the extra transparent halo.
+        event.rowWidth = Math.max(0, event.width - 24 * planeCfg.worldHeight / 92); // Keep the left glyph edge aligned with ordinary loot.
+      }
       const list = listFor(entry.root);
       if (list.length >= cfg.maxRows) {
         const oldest = list.reduce((candidate, item) => item.sequence < candidate.sequence ? item : candidate, list[0]);
@@ -412,7 +643,7 @@
       listFor(entry.root).forEach((item, index) => { item.listSlot = index; });
       event.listSlot = listFor(entry.root).length;
     } else {
-      const offset = claimFloatOffset(entry.root, parts);
+      const offset = claimFloatOffset(entry.root, parts, entry.scatter, entry.emphasis, compactCombat);
       event.offsetX = offset.x;
       event.offsetY = offset.y;
     }
@@ -428,7 +659,7 @@
     return null;
   }
 
-  function showIconEffect(root, { kind, duration, height, size, loadParts, sample, onDispose }) {
+  function showIconEffect(root, { kind, duration, height, offsetX = 0, headOffset = null, getSide, size, loadParts, sample, onDispose, immutableCanvases = false }) {
     const THREE = state.deps?.THREE; // Uses the same scene and Three instance as text popups.
     const pngSurface = window.HobunjiSpritePngSurface; // Shared authored-PNG canvas and unlit material factories.
     const scene = iconAnchorScene(root); // Capture the real scene so zone eviction also cancels loading effects.
@@ -440,35 +671,40 @@
     const plane = new THREE.Group(); // One world-space billboard for all animated icon parts.
     plane.visible = false;
     const event = { mode: 'iconEffect', kind, root, scene, plane, items: [], textures: new Map(),
-      height, size, sample, onDispose, lifetimeMs: duration, startedAt: null };
+      resources: iconResourcesFor(THREE), height, offsetX, headOffset, getSide, size, sample, onDispose, animalSide: -1, lifetimeMs: duration, startedAt: null };
     state.active.push(event);
     Promise.resolve().then(loadParts).then(parts => {
       if (event.cancelled) return;
       if (iconAnchorScene(root) !== scene || !parts.some(part => part.canvas)) throw new Error('Icon popup has no visible anchor or artwork');
-      event.geometry = new THREE.PlaneGeometry(1, 1);
+      event.geometry = acquireIconGeometry(event.resources, THREE);
       for (const part of parts) {
         if (!part.canvas) continue;
-        let texture = event.textures.get(part.canvas); // Repeated particles share an upload within this popup.
-        if (!texture) {
-          texture = pngSurface.makeCanvasTexture(THREE, part.canvas, part.name);
-          event.textures.set(part.canvas, texture);
+        let entry = event.textures.get(part.canvas); // Coins share one reference/upload per artwork per event.
+        if (!entry) {
+          entry = acquireIconTexture(event.resources, THREE, pngSurface, part.canvas, part.name, immutableCanvases === true);
+          event.textures.set(part.canvas, entry);
         }
-        const material = pngSurface.makeMaterial(THREE, texture, part.name, {
-          opacity: 0, depthTest: false, depthWrite: false, fog: false, toneMapped: false, side: THREE.DoubleSide,
-        });
-        const mesh = new THREE.Mesh(event.geometry, material); // Canvas-backed mesh qualifies for the popup overlay.
+        const lease = acquireIconMaterial(event.resources, THREE, pngSurface, entry.texture, part.name);
+        let mesh;
+        try {
+          mesh = new THREE.Mesh(event.geometry, lease.material); // Canvas-backed mesh qualifies for the popup overlay.
+        } catch (error) {
+          releaseIconMaterial(event.resources, lease);
+          throw error;
+        }
+        event.items.push({ ...part, mesh, lease }); // Register the lease before attaching, even if an add-time hook throws.
         mesh.name = part.name;
         mesh.renderOrder = POPUP_RENDER_ORDER;
         mesh.frustumCulled = false;
         mesh.visible = false;
         plane.add(mesh);
-        event.items.push({ ...part, mesh });
       }
       scene.add(plane);
       event.startedAt = performance.now();
     }).catch(() => {
       if (event.cancelled) return;
-      state.active.splice(state.active.indexOf(event), 1);
+      const index = state.active.indexOf(event);
+      if (index >= 0) state.active.splice(index, 1);
       dispose(event);
     });
     return true;
@@ -478,7 +714,7 @@
     return state.active.filter(event => event.mode === 'iconEffect' && event.kind === kind).length;
   }
 
-  function updateIconEffect(event, camera, now) {
+  function updateIconEffect(event, camera, cameraRight, now) {
     if (iconAnchorScene(event.root) !== event.scene) return false;
     if (event.startedAt === null) return true;
     const progress = Math.max(0, (now - event.startedAt) / event.lifetimeMs);
@@ -489,16 +725,36 @@
     const scaleX = Math.hypot(matrix[0], matrix[1], matrix[2]);
     const scaleY = Math.hypot(matrix[4], matrix[5], matrix[6]);
     plane.position.y += event.height * scaleY;
+    let mirror = event.getSide?.() === -1 ? -1 : 1; // Read the live setting so in-flight reactions move with a portrait flip.
+    let sideOffset = event.offsetX * scaleX * mirror; // Default camera-facing displacement works for humanoids and non-animal icons.
+    if (event.headOffset) {
+      const head = event.headOffset; // Reuses the source-space chathead center and half-width captured when the reaction started.
+      const frontPlane = head.avatarRef?.frontPlane; // The actual card can turn separately from the root during the camera deadzone correction.
+      frontPlane?.updateWorldMatrix(true, false);
+      const card = frontPlane?.matrixWorld.elements; // The back card maps the same source X direction through its mirrored texture.
+      if (card) plane.position.y = card[13] + event.height * card[5]; // Anchor to the rendered card's center after its ground-padding adjustment.
+      const axisProjection = card
+        ? card[0] * cameraRight.x + card[1] * cameraRight.y + card[2] * cameraRight.z
+        : -(matrix[8] * cameraRight.x + matrix[9] * cameraRight.y + matrix[10] * cameraRight.z);
+      const signedWidth = Number.isFinite(axisProjection) ? axisProjection : 0; // Zero-width cards retain the last side until the other face becomes visible.
+      const headCenterScreenX = head.centerX * head.width * signedWidth; // Places the crop center relative to the animal root along the projected sprite width.
+      const headHalfScreenWidth = head.halfWidth * head.width * Math.abs(signedWidth); // Head crop always extends equally left and right of its projected center.
+      const sourceSide = head.sourceSide === 1 ? 1 : -1; // Source-space head location comes from the authored species crop, not a fixed all-animals-face-left rule.
+      if (Math.abs(signedWidth) > 1e-6) event.animalSide = signedWidth * sourceSide < 0 ? -1 : 1; // Mirror the crop's actual outward edge into camera space; edge-on cards retain their last side.
+      sideOffset = headCenterScreenX + event.animalSide * (headHalfScreenWidth + head.gap * scaleX);
+      mirror = -event.animalSide; // Play emoji motion outward from whichever side holds this species' visible head.
+    }
+    plane.position.addScaledVector(cameraRight, sideOffset); // Horizontal displacement remains in screen space rather than world X.
     plane.quaternion.copy(camera.quaternion);
     plane.visible = true;
     for (const item of event.items) {
       const pose = event.sample(progress, item.part, item.index); // The reaction owns its source choreography.
       const mesh = item.mesh;
       mesh.visible = pose.alpha > 0.001;
-      mesh.position.set(pose.x * size * scaleX, pose.y * size * scaleY, 0);
+      mesh.position.set(pose.x * size * scaleX * mirror, pose.y * size * scaleY, 0);
       mesh.scale.set(size * scaleX * pose.scale * item.widthScale, size * scaleY * pose.scale * item.heightScale, 1);
       mesh.material.opacity = pose.alpha;
-      mesh.rotation.z = pose.rotation * Math.PI / 180;
+      mesh.rotation.z = pose.rotation * Math.PI / 180 * mirror;
     }
     return true;
   }
@@ -516,7 +772,7 @@
       socialGainTimer = null;
       lastSocialGains = [];
       for (const [type, gain] of socialGains) {
-        const label = { favor: 'Favor', rapport: 'Rapport', romance: 'Romance', festivalFun: 'Festival Fun', livestockFavor: 'Livestock Favor' }[type]; // Player-facing labels distinguish the five progress types.
+        const label = { favor: 'Favor', rapport: 'Bonding', romance: 'Romance', festivalFun: 'Festival Fun', livestockFavor: 'Livestock Favor' }[type]; // Player-facing labels distinguish the five progress types.
         const value = Math.round(gain.amount * 100) / 100; // Preserve small continuous gains rather than rounding them to zero.
         const subject = gain.subjects.values().next().value || ''; // Display label is independent of the unique recipient id.
         const target = gain.subjects.size === 1 ? (type === 'livestockFavor' ? subject : state.deps?.getNpcName?.(subject) || subject) : gain.subjects.size > 1 ? `${gain.subjects.size} recipients` : ''; // Names a single target or summarizes a group.
@@ -529,25 +785,88 @@
     return true;
   }
 
-  function queueReward(kind, text, options = {}) {
-    state.pending.push({ kind, text: String(text), root: options.root || state.deps?.playerRoot, scene: options.scene, modeOverride: options.mode });
-    if (state.flushQueued) return;
-    state.flushQueued = true;
-    queueMicrotask(() => {
-      state.flushQueued = false;
-      const batch = state.pending.splice(0).sort((a, b) => (PRIORITY[a.kind] ?? 99) - (PRIORITY[b.kind] ?? 99));
-      batch.forEach(spawn);
-    });
+  let bonusRewardDepth = 0; // Synchronous inventory writes mark their own popup, never later unrelated rewards.
+  function withBonusReward(grant) {
+    bonusRewardDepth++;
+    try { return grant(); } finally { bonusRewardDepth--; }
+  }
+  function flushRewards() {
+    // Canvas textures retain whichever font was available at rasterization.
+    // Only a batch containing currency waits for the already-started font load.
+    if ((tankanFontState === 'idle' || tankanFontState === 'loading') &&
+        state.pending.some(entry => popupCurrencyRuns(entry.text))) {
+      ensureTankanFont().then(flushRewards);
+      return;
+    }
+    state.flushQueued = false;
+    const batch = state.pending.splice(0).sort((a, b) => (PRIORITY[a.kind] ?? 99) - (PRIORITY[b.kind] ?? 99));
+    batch.forEach(spawn);
   }
 
+  function queueReward(kind, text, options = {}) {
+    const bonusReward = (kind === 'loot' || kind === 'currency') && (options.bonusReward === true || bonusRewardDepth > 0); // Capture the flag before the existing microtask flush.
+    state.pending.push({ kind, text: String(text), root: options.root || state.deps?.playerRoot, scene: options.scene || state.deps?.getActiveScene?.(), modeOverride: options.mode, bonusReward });
+    if (state.flushQueued) return;
+    state.flushQueued = true;
+    queueMicrotask(flushRewards);
+  }
+
+  function showFamilyUsefulness(root, amount) {
+    const camera = state.deps?.camera, scene = state.deps?.getActiveScene?.();
+    if (!root || !camera || !scene || iconAnchorScene(root) !== scene || !Number.isFinite(amount) || amount <= 0) return false;
+    const point = avatarCentroidWorld(root); // Only project on actual awards, never scan family members each frame.
+    if (!point?.project) return false;
+    point.project(camera);
+    if (![point.x, point.y, point.z].every(Number.isFinite) || Math.abs(point.x) > 1 || Math.abs(point.y) > 1 || Math.abs(point.z) > 1) return false;
+    const rounded = Math.round(amount * 100) / 100;
+    return spawn({ kind: 'usefulnessXp', text: '+' + (rounded || '<0.01') + ' Usefulness XP', root, scene, modeOverride: 'floatPlus' }) != null;
+  }
   function showChange(kind, amount, options = {}) {
     const value = Math.round(Math.abs(Number(amount) || 0) * 10) / 10;
     if (!value) return null;
     const sign = Number(amount) >= 0 ? '+' : '-';
     const text = options.text || `${sign}${value}`;
-    if (kind === 'damage' || kind === 'healing') return spawn({ kind, text, root: options.root || state.deps?.playerRoot, scene: options.scene, modeOverride: options.mode });
+    if (kind === 'damage' || kind === 'healing') return spawn({ kind, text, root: options.root || state.deps?.playerRoot, scene: options.scene, modeOverride: options.mode, color: options.color, scatter: options.scatter === true, emphasis: options.emphasis === true });
     queueReward(kind, text, options);
     return state.sequence;
+  }
+
+  // Resolve ownership at the actual hit, never by proximity.
+  function isLocalCombatSource(attacker) {
+    const registry = window.ActorRegistry; // Shared player/companion ownership authority.
+    return !!attacker && !!registry && (registry.isLocalPlayer(attacker) ||
+      registry.isLocalPlayer(registry.ownerPlayerOf(attacker)));
+  }
+
+  let lastCombatEffect = null; // Existing debug snapshot exposes the last emitted combat number.
+  function showCombatEffect(entity, id, amount, credited, source = 'attack') {
+    if (!credited || !(amount > 0) || !Number.isFinite(amount) || window.ActorRegistry?.isPlayer(entity)) return null;
+    const root = entity?.avatarRef?.group || entity?.root; // Existing avatar anchor.
+    const scene = state.deps?.getActiveScene?.(); // Never draw another area's combat in the local scene.
+    if (!root || !scene || iconAnchorScene(root) !== scene) return null;
+    const value = Math.round(amount * 10) / 10; // Authored damage-number precision.
+    if (!value) return null;
+    const label = id === 'health' ? '' : id === 'footing' ? 'Footing' : (window.ResourceSystem?.AFFLICTIONS?.[id]?.name || id).replace(/\s+(Health|Stamina|Footing)$/i, ''); // Short popup labels omit only the trailing resource name.
+    const palette = window.HOBUNJI_CONFIG?.resourceRings; // Shared authored resource and affliction colors, resolved only on a real hit.
+    const color = id === 'footing' ? palette?.colors?.footing : palette?.afflictionColors?.[id]; // Health retains the popup editor's authored damage color.
+    const text = label ? `-${value} ${label}` : undefined;
+    const sequence = showChange('damage', -value, { root, scene, text, color, mode: 'floatPlus', scatter: true });
+    if (sequence != null) lastCombatEffect = { id, amount: value, sequence, source, color: color || null, at: Date.now() };
+    return sequence;
+  }
+
+  // One prominent callout per resolved hit, not one suffix per damage number.
+  function showCombatCallout(entity, text) {
+    if (window.ActorRegistry?.isPlayer(entity)) return null;
+    const root = entity?.avatarRef?.group || entity?.root; // Same target anchor as the applied numbers.
+    const scene = state.deps?.getActiveScene?.();
+    if (!root || !scene || iconAnchorScene(root) !== scene) return null;
+    return spawn({ kind: 'damage', text, root, scene, scatter: true, emphasis: true, color: '#ffe181' });
+  }
+
+  function showImpactCallout(entity) { return showCombatCallout(entity, 'IMPACT!!!'); }
+  function showHeadshotCallout(entity, attacker) {
+    return isLocalCombatSource(attacker) ? showCombatCallout(entity, 'HEADSHOT!!!') : null;
   }
 
   function finishLevelUpAnnouncement() {
@@ -721,7 +1040,7 @@
       const slot = buttons.indexOf(button);
       const promptInput = promptInputs[slot] || null; // Supplies the binding label, semantic action, and matching color for this exact list row.
       const keyHint = options.showInputHints !== false && slot >= 0 // Used as the colored leading segment, including rebound keys/buttons.
-        ? String(promptInput?.label || promptKeys[slot] || `Action ${slot + 1}`)
+        ? String(promptInput ? (promptInput.label || '') : (promptKeys[slot] || `Action ${slot + 1}`)) // A structured but unusable binding must stay blank, not resurrect the obsolete positional E/Q/F3 hint.
         : '';
       const prompt = {
         ...button,
@@ -919,30 +1238,51 @@
     if (clamped !== x) plane.position.addScaledVector(right, clamped - x);
   }
   const INTERACTION_MAX_SCREEN_FRACTION = 0.035; // A prompt row never exceeds 3.5% of the viewport height.
-  const _updateScratch = { right: null, forward: null };
+  const _updateScratch = { right: null, forward: null, up: null };
   function update(now) {
     const camera = state.deps?.camera;
-    if (!camera) return;
+    if (!camera || (!state.active.length && !state.conditionCallout && !state.aimLabel && !state.infoLists.size)) return;
+    camera.updateMatrixWorld?.(); // Apply this frame's camera turn before reading its screen-right axis.
     if (!_updateScratch.right) { _updateScratch.right = new state.deps.THREE.Vector3(); _updateScratch.forward = new state.deps.THREE.Vector3(); }
     const cameraRight = _updateScratch.right.setFromMatrixColumn(camera.matrixWorld, 0).normalize(); // Reused per frame (was a new Vector3 every frame).
     const cameraBack = _updateScratch.forward.setFromMatrixColumn(camera.matrixWorld, 2).normalize(); // Camera looks down -Z, so view depth is minus the dot with this axis.
     const halfFovTan = Math.tan(((Number(camera.fov) || 42) * Math.PI / 180) / 2);
     const finishedRewards = []; // Completed rewards are forwarded in their original event order after the reverse removal pass.
+    let rowLayouts = null; // Allocate only if a live row needs layout; damage numbers and emojis do not.
+    // Anchor transforms are identical for a root/mode within this update. Keep the cached base
+    // separate from the animated offset, and never carry it into the next frame.
+    const shareAnchors = state.active.length > 1; // Single popups need no cache.
+    let floatAnchors = null, rowAnchors = null; // Lazily allocate one map per text mode, never one map per actor.
+    let scatterUp = null; // Camera up is computed once, only on frames with a scattered popup.
     for (let index = state.active.length - 1; index >= 0; index--) {
       const event = state.active[index];
       if (event.mode === 'iconEffect') {
-        if (!updateIconEffect(event, camera, now)) {
+        if (!updateIconEffect(event, camera, cameraRight, now)) {
           state.active.splice(index, 1);
           dispose(event);
         }
+        // getSide/sample/onDispose are callbacks; any of them may change an actor's pose.
+        floatAnchors?.clear(); rowAnchors?.clear();
         continue;
       }
       const progress = event.interactionPrompt ? 0 : Math.max(0, Math.min(1, (now - event.startedAt) / event.lifetimeMs));
-      const center = popupAnchorWorld(event.root, event.mode);
+      let center;
+      if (progress < 1 && shareAnchors && (event.mode === 'floatPlus' || event.mode === 'centeredFiveRow')) {
+        const anchors = event.mode === 'floatPlus' ? (floatAnchors ||= new Map()) : (rowAnchors ||= new Map()); // Mode-specific, current-frame cache.
+        if (!anchors.has(event.root)) anchors.set(event.root, popupAnchorWorld(event.root, event.mode));
+        const base = anchors.get(event.root);
+        if (base) {
+          const scratch = _updateScratch.popupCenter ||= new state.deps.THREE.Vector3(); // Mutable per-event offset, not the cached anchor.
+          scratch.copy(base);
+          center = scratch;
+        }
+      } else if (progress < 1) center = popupAnchorWorld(event.root, event.mode);
       if (!center || progress >= 1) {
         finishedRewards.push(event); // Also covers a player root lost during a scene change.
+        rowLayouts?.delete(event.root); // Remaining rows retain the original same-frame compaction behavior.
         dispose(event);
         state.active.splice(index, 1);
+        floatAnchors?.clear(); rowAnchors?.clear(); // Scene removal listeners can move any actor.
         continue;
       }
       // Interaction prompts are world-anchored, so a camera pushed against a
@@ -957,23 +1297,39 @@
         if (baseHeight > maxHeight) screenClamp = maxHeight / baseHeight;
       }
       if (event.mode === 'floatPlus') {
-        center.addScaledVector(cameraRight, event.offsetX + Math.sin(progress * Math.PI) * event.height * 0.12);
-        center.y += event.offsetY + 0.075 * (1 - Math.pow(1 - progress, 2));
+        const drift = event.scatter ? 0.22 * (1 - Math.pow(1 - progress, 2)) : 0; // Each number drifts away along its own chosen scatter direction.
+        center.addScaledVector(cameraRight, event.offsetX * (1 + drift) + Math.sin(progress * Math.PI) * event.height * 0.12);
+        const verticalOffset = event.offsetY * (1 + drift) + 0.075 * (1 - Math.pow(1 - progress, 2));
+        if (event.scatter) {
+          if (!scatterUp) {
+            if (!_updateScratch.up) _updateScratch.up = new state.deps.THREE.Vector3();
+            scatterUp = _updateScratch.up.setFromMatrixColumn(camera.matrixWorld, 1).normalize();
+          }
+          center.addScaledVector(scatterUp, verticalOffset); // True screen-space spacing survives a steep camera angle.
+        } else center.y += verticalOffset;
       } else {
-        const list = event.interactionPrompt ? interactionListFor(event.root) : listFor(event.root);
-        list.forEach((item, slot) => { item.listSlot = slot; });
+        if (!rowLayouts) rowLayouts = new Map();
+        let layouts = rowLayouts.get(event.root);
+        if (!layouts) { layouts = {}; rowLayouts.set(event.root, layouts); }
+        const key = event.interactionPrompt ? 'interaction' : 'reward';
+        let list = layouts[key];
+        if (!list) {
+          list = layouts[key] = event.interactionPrompt ? interactionListFor(event.root) : listFor(event.root);
+          rowLayoutBuilds++;
+          for (let slot = 0; slot < list.length; slot++) list[slot].listSlot = slot;
+        }
         const centerSlot = event.interactionPrompt
           ? (Math.max(1, list.length) - 1) * 0.5
           : (state.settings.centeredFiveRow.maxRows - 1) * 0.5;
-        center.y += (centerSlot - event.listSlot) * event.height * state.settings.centeredFiveRow.rowSpacing * screenClamp;
-        if (state.settings.centeredFiveRow.textAlign === 'left') center.addScaledVector(cameraRight, event.width * 0.5 * screenClamp);
+        center.y += (centerSlot - event.listSlot) * (event.rowHeight ?? event.height) * state.settings.centeredFiveRow.rowSpacing * screenClamp;
+        if (state.settings.centeredFiveRow.textAlign === 'left') center.addScaledVector(cameraRight, (event.rowWidth ?? event.width) * 0.5 * screenClamp);
       }
       event.plane.position.copy(center);
       event.plane.quaternion.copy(camera.quaternion);
       event.material.opacity = event.interactionPrompt ? 1 : progress < 0.72 ? 1 : (1 - progress) / 0.28;
-      const pop = event.kind === 'damage' ? 1.1 - 0.1 * Math.min(1, progress / 0.24) : 1;
+      const pop = event.emphasis ? 1.4 - 0.4 * Math.min(1, progress / 0.24) : event.kind === 'damage' ? 1.1 - 0.1 * Math.min(1, progress / 0.24) : 1;
       const listScale = event.mode === 'centeredFiveRow' ? CENTERED_LIST_SCALE : 1;
-      event.plane.scale.setScalar(state.settings[event.mode].worldHeight * listScale * pop * screenClamp);
+      event.plane.scale.setScalar(state.settings[event.mode].worldHeight * listScale * (event.sizeMultiplier || 1) * pop * screenClamp);
       if (event.interactionPrompt) keepPromptRowOnScreen(event.plane, camera, cameraRight, cameraBack, halfFovTan);
     }
     finishedRewards.sort((a, b) => a.sequence - b.sequence).forEach(forwardToReadout);
@@ -1036,8 +1392,8 @@
 
   const api = {
     releaseScene,
-    init, update, showChange, queueReward, queueSocialGain, queueLevelUp,
-    showIconEffect, countIconEffects,
+    init, update, showChange, isLocalCombatSource, showCombatEffect, showImpactCallout, showHeadshotCallout, showFamilyUsefulness, queueReward, withBonusReward, queueSocialGain, queueLevelUp,
+    showIconEffect, countIconEffects, iconResourceSnapshot,
     setInteractionPrompts, syncInteractionPrompts, clearInteractionPrompts,
     setConditionCallout, clearConditionCallout,
     setAimLabel, clearAimLabel,
@@ -1045,7 +1401,12 @@
     avatarCentroidWorld, loadSettings, applySettings, clear,
     defaults: clone(DEFAULTS), storageKey: STORAGE_KEY,
     debugSnapshot: () => ({
-      latestChange: 'Scratchbones reactions use the shared world-popup overlay and scene cleanup.',
+      latestChange: 'Earned chest rewards have a baked gold text halo with the original row spacing; bonus metadata survives the reward readout handoff.',
+      currencyFontState: tankanFontState, // Reports unsupported or failed font loads instead of silently hiding fallback use.
+      activeBonusRewards: state.active.filter(event => event.bonusReward).map(event => event.text), // Inspect actual glowing world rows from mobile diagnostics.
+      combatFloatTextScale: COMBAT_FLOAT_TEXT_SCALE,
+      combatFloatRadiusScale: COMBAT_FLOAT_RADIUS_SCALE,
+      lastCombatEffect: lastCombatEffect ? { ...lastCombatEffect } : null,
       lastSocialGains: lastSocialGains.map(gain => ({ ...gain, recipients: [...gain.recipients] })),
       pendingSocialGainKinds: [...socialGains.keys()],
       interactionSignature: state.interactionSignature,
@@ -1060,6 +1421,9 @@
       levelUpActive: state.levelUpActive ? { ...state.levelUpActive } : null,
       infoLists: [...state.infoLists.keys()],
       rewardReadout: window.RewardReadout?.debugSnapshot?.() || null, // Mobile debug surfaces can inspect the five visible and remaining queued gains.
+      rowLayoutBuilds, // Actual sorted row groups, not the number of rows drawn.
+      iconResources: iconResourceSnapshot(), // Mobile debug: allocation/reuse counters and cache bounds.
+      popupMaterials: { ...popupMaterialStats, pooled: popupMaterialPool.length }, // Reuse keeps the shared shader program alive between popups.
     }),
   };
   window.WorldPopupText = api;

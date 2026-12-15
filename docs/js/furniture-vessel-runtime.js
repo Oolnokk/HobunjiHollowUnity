@@ -143,7 +143,13 @@
   const existingAuthoredBuildGroup = authoredRuntime?.buildGroup;
   if (typeof existingAuthoredBuildGroup === 'function' && !existingAuthoredBuildGroup.__hobunjiFurnitureProportionsWrapped) {
     function buildGroupWithFurnitureProportions(data, ...args) {
-      return existingAuthoredBuildGroup.call(this, applyFurnitureProportions(data), ...args);
+      const group = existingAuthoredBuildGroup.call(this, applyFurnitureProportions(data), ...args);
+      if (data?.key === 'nest' || data?.key === 'nestBranch') {
+        const body = data.parts?.find(part => part.kind === 'cup');
+        const rim = data.parts?.find(part => part.kind === 'hoop');
+        applyWovenNest(group, data.key, body, group?.userData?.meshById?.get(body?.id), group?.userData?.meshById?.get(rim?.id));
+      }
+      return group;
     }
     buildGroupWithFurnitureProportions.__hobunjiFurnitureProportionsWrapped = true;
     buildGroupWithFurnitureProportions.__hobunjiFurnitureProportionsOriginal = existingAuthoredBuildGroup;
@@ -355,6 +361,7 @@
 
   function disposeFallbackVisual(root) {
     root?.traverse?.((object) => {
+      if (object.userData?.hobunjiSharedWallTorchArt) return; // Several wall torches reuse one cached PNG geometry/material; an upgrade must not dispose the other torches' GPU resources.
       object.geometry?.dispose?.();
       for (const material of (Array.isArray(object.material) ? object.material : [object.material]).filter(Boolean)) {
         // Textures in ProceduralFurniture are cached/shared; disposing a material
@@ -362,6 +369,45 @@
         material.dispose?.();
       }
     });
+  }
+
+  // Preserve the existing cup transform, authored part IDs and furniture
+  // root: nest-content placement, branch elevation and collision stay unchanged.
+  function applyWovenNest(group, key, bodyPart, bodyMesh, rimMesh) {
+    if (!group || !bodyMesh || !bodyPart || group.userData?.wovenNest) return false;
+    const build = window.LiveRootGrowth?.buildWovenNest; // Completed branch-only geometry, not an animated growth instance.
+    if (typeof build !== 'function') {
+      group.userData.wovenNestError = 'LiveRootGrowth.buildWovenNest unavailable';
+      return false;
+    }
+    try {
+      const woven = build(THREE, bodyPart, key);
+      if (!woven) return false;
+      bodyMesh.geometry?.dispose?.();
+      for (const material of (Array.isArray(bodyMesh.material) ? bodyMesh.material : [bodyMesh.material]).filter(Boolean)) material.dispose?.();
+      bodyMesh.geometry = woven.geometry;
+      bodyMesh.material = woven.material;
+      bodyMesh.layers?.enable?.(1);
+      Object.assign(bodyMesh.userData, woven.userData);
+      // Retain the rim's authored transform/identity but remove it from both
+      // rendering and mesh raycasts. Only the actual wood tubes are visible.
+      if (rimMesh) {
+        rimMesh.visible = false;
+        rimMesh.geometry?.setDrawRange?.(0, 0);
+        rimMesh.layers?.disable?.(1);
+        rimMesh.userData.noOutline = true;
+      }
+      group.userData.wovenNest = true;
+      delete group.userData.wovenNestError;
+      group.userData.wovenNestBranchCount = woven.userData.wovenNestBranchCount;
+      group.userData.wovenNestTriangles = woven.userData.wovenNestTriangles;
+      return true;
+    } catch (error) {
+      // Leave the original hollow cup usable if a renderer dependency failed.
+      group.userData.wovenNestError = String(error?.message || error);
+      console.warn('[woven nest]', group.userData.wovenNestError);
+      return false;
+    }
   }
 
   function upgradeProceduralNestToOpenCup(group, key) {
@@ -404,6 +450,7 @@
     group.userData = group.userData || {};
     group.userData.hobunjiOpenNest = true;
     group.userData.hobunjiOpenNestSource = 'furniture-cup-preset';
+    applyWovenNest(group, key, cupPart, bodyMesh, rimMesh);
     return group;
   }
 
@@ -452,11 +499,20 @@
       authoredFurnitureUpgradeSource: 'async-fallback-upgrade',
       pendingAuthoredFurnitureKey: null,
     });
+    // A failed fallback must not leave a stale success/error on the authored result.
+    if (data.key === 'nest' || data.key === 'nestBranch') {
+      target.userData.wovenNest = replacement.userData?.wovenNest === true;
+      target.userData.wovenNestBranchCount = replacement.userData?.wovenNestBranchCount || 0;
+      target.userData.wovenNestTriangles = replacement.userData?.wovenNestTriangles || 0;
+      target.userData.wovenNestError = replacement.userData?.wovenNestError || null;
+    }
     target.updateMatrixWorld?.(true);
     window.FestivalProps?.onAuthoredFurnitureReady?.(target); // Applies intrinsic arch span only after final authored mesh ownership is known.
     if (target.userData.instanceSurfacePlacements) authoredRuntime.setItemPlacements(target, data, target.userData.instanceSurfacePlacements); // Instance arrangements survive the same asynchronous upgrade as authored furniture.
     window.FurniturePatternSurfaces?.applyOverrides?.(target, target.userData?.patternOverrides); // Instance decorations survive asynchronous replacement of the procedural placeholder.
+    window.InteriorEnvironmentRuntime?.fitCeilingFurniture?.(target); // Asynchronously upgraded ladders reach the correct ceiling, even if the scene was already built.
     window.InteriorFireFloorRuntime?.onAuthoredFurnitureReady?.(target, data, data.key || target.userData?.authoredFurnitureKey); // Reattaches part-bound ambient VFX only after the real authored mesh map exists.
+    window.FurnitureTableSystem?.refreshPlayerGeometry?.(target); // Refresh registered player bounds after the authored geometry replaces the placeholder.
     return true;
   }
 
@@ -511,8 +567,8 @@
   function loadInteriorFireFloorCompanions() {
     if (typeof document === 'undefined') return;
     const currentSrc = document.currentScript?.src || ''; // Resolves sibling scripts correctly in both docs/index.html and the nested Interior Editor bridge.
-    const coreSrc = currentSrc ? new URL('interior-fire-floor-runtime.js?v=20261109htzizf1', currentSrc).href : 'js/interior-fire-floor-runtime.js?v=20261109htzizf1';
-    const integrationSrc = currentSrc ? new URL('interior-fire-floor-integration.js?v=20261027htemple-floors-a2', currentSrc).href : 'js/interior-fire-floor-integration.js?v=20261027htemple-floors-a2';
+    const coreSrc = currentSrc ? new URL('interior-fire-floor-runtime.js?v=20261119visualauth2', currentSrc).href : 'js/interior-fire-floor-runtime.js?v=20261119visualauth2';
+    const integrationSrc = currentSrc ? new URL('interior-fire-floor-integration.js?v=20261207arenaLighting1', currentSrc).href : 'js/interior-fire-floor-integration.js?v=20261207arenaLighting1';
     const hasScript = fileName => [...document.scripts].some(script => script.src && script.src.includes('/' + fileName)); // Avoids duplicate requests if another dev surface explicitly loaded the companions.
     if (document.readyState === 'loading') {
       if (!window.InteriorFireFloorRuntime?.installed && !hasScript('interior-fire-floor-runtime.js')) document.write(`<script src="${coreSrc}"><\/script>`);
@@ -539,7 +595,7 @@
     createEmptyLiquidGeometry,
     adoptAuthoredVisual,
     applyFurnitureProportions,
-    latestChange: 'Floor-rooted tables/counters are half-height; bed meshes inset to a quarter-tile clear margin; candle and lantern accessories stay full-size and follow their lowered tables.',
+    latestChange: 'Ground and branch nests use static woven LiveRootGrowth branch geometry; authored transforms and open clutch basin are preserved.',
     liveAuthoredUpgrade: !!furniture.buildFurnitureGroup?.__hobunjiAuthoredLiveUpgradeWrapped,
   };
   loadInteriorFireFloorCompanions();

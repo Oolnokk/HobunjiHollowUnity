@@ -152,6 +152,15 @@ function _getUrMaskCanvas(w, h) {
   return { canvas: _urMaskOffCanvas, ctx: _urMaskOffCtx };
 }
 
+// Older Kenkari-specific kasa IDs stay readable, but new purchases use one item per style.
+function canonicalRiverlandKasaId(id) {
+  const legacy = /^appearance::Kenkari_[MF]::kenk_riverlandskasa_(low|wide)$/.exec(String(id || ''));
+  if (legacy) return `appearance::hat::riverlandskasa_${legacy[1]}`;
+  return /^appearance::Kenkari_[MF]::kenk_bowlkasa$/.test(String(id || ''))
+    ? 'appearance::hat::bowlkasa' : id;
+}
+window.canonicalRiverlandKasaId = canonicalRiverlandKasaId;
+
 function _normalizeSpeciesKey(speciesId) {
   return String(speciesId || '').trim().toLowerCase().replace(/_/g, '-');
 }
@@ -289,9 +298,11 @@ const IMG_CACHE = new PortraitPixelCache(48 * 1024 * 1024);
 const PORTRAIT_IMAGE_RETRY_BASE_MS = 1000; // First failed image retries on demand after a one-second cooldown.
 const PORTRAIT_IMAGE_RETRY_MAX_MS = 30000; // Persistent missing optional art backs off instead of retrying every portrait frame.
 const portraitImageLoadDebug = { failures: 0, retries: 0, recoveries: 0,
-  latestChange: 'Failed portrait images retry with a bounded cooldown when rendered again.' }; // Included in existing mobile pixel-cache diagnostics.
+  cacheHits: 0, pendingHits: 0, requests: 0, slowLoads: 0, longestLoadMs: 0, slowestAsset: null, // Existing mobile pixel-cache panel uses these counters to identify a slow image path.
+  latestChange: 'Head-only rendering skips all non-head PNGs; static portraits skip blink assets. Cold image-load timings are tracked.' }; // Included in existing mobile pixel-cache diagnostics.
 
 const DEFAULT_BEHIND_LAYER_ORDER = [
+  'hoodTrim', // A hood's trim lines the face opening: from behind it sits under the whole body (facial hair is not drawn from behind).
   'sideLeft', 'rightSideHair',
   'baseLeftArm', 'baseTorso', 'baseRightArm',
   'head', 'frontHair',
@@ -355,8 +366,9 @@ function loadImg(relPath) {
   const cached = IMG_CACHE.get(relPath);
   // Fast path: image already resolved — return a pre-resolved promise so callers
   // can still await it uniformly, but the microtask queue is not involved.
-  if (cached instanceof Image) return Promise.resolve(cached);
-  if (cached !== undefined && (!cached.portraitRetryAtMs || Date.now() < cached.portraitRetryAtMs)) return cached;
+  if (cached instanceof Image) { portraitImageLoadDebug.cacheHits++; return Promise.resolve(cached); }
+  if (cached !== undefined && (!cached.portraitRetryAtMs || Date.now() < cached.portraitRetryAtMs)) { portraitImageLoadDebug.pendingHits++; return cached; }
+  const startedAtMs = Date.now(); // One wall-clock start for the complete source/fallback attempt in mobile diagnostics.
   const previousFailures = cached?.portraitFailureCount || 0; // A retry replaces only an expired failure; pending loads still deduplicate.
   if (previousFailures) portraitImageLoadDebug.retries++;
 
@@ -395,6 +407,7 @@ function loadImg(relPath) {
   });
 
   const tryLoadUrl = (url) => new Promise((resolve, reject) => {
+    portraitImageLoadDebug.requests++; // Includes any necessary alternate host requests.
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => resolve(img);
@@ -406,7 +419,12 @@ function loadImg(relPath) {
   // repo-root layout when that request actually fails; racing both candidates
   // made every successful portrait emit a spurious fallback 404.
   const promise = uniqueCandidates.reduce(
-    (chain, url) => chain.catch(() => tryLoadUrl(url)),
+    (chain, url) => chain.catch(() => {
+      // Keep the raw image request block intact: commit-pinned Animation Author
+      // installs its bounded mirror fallback there. Shared hits need no request.
+      const shared=globalThis.FullPreloadRuntime?.getDecodedImage?.(url);
+      return shared || tryLoadUrl(url);
+    }),
     Promise.reject()
   ).catch(() => {
     const error = new Error(`Failed to load portrait asset "${relPath}"`);
@@ -416,13 +434,25 @@ function loadImg(relPath) {
     throw error;
   });
 
+  globalThis.HobunjiLiveLoadingStatus?.track?.(promise, 'portrait art').catch(() => {}); // Corner status; failures are handled below.
+
   // Once the image resolves, upgrade the cache entry from Promise → Image so
   // subsequent calls get a synchronous hit and renderProfile can skip await.
+  const recordLoadDuration = () => {
+    const elapsedMs = Math.max(0, Date.now() - startedAtMs); // Includes all fallback attempts for this asset, whether successful or failed.
+    if (elapsedMs > 1500) portraitImageLoadDebug.slowLoads++;
+    if (elapsedMs > portraitImageLoadDebug.longestLoadMs) {
+      portraitImageLoadDebug.longestLoadMs = elapsedMs;
+      portraitImageLoadDebug.slowestAsset = String(relPath).slice(0, 180); // Mobile diagnostics can reveal a stalled/missing file even when its final attempt fails.
+    }
+  }; // Shared by successful and failed loads so neither delay disappears from the slow-asset report.
   promise.then(img => {
+    recordLoadDuration();
     if (IMG_CACHE.get(relPath) !== promise) return; // Cleared/evicted requests cannot resurrect their cache entries.
     IMG_CACHE.set(relPath, img);
     if (previousFailures) portraitImageLoadDebug.recoveries++;
   }, () => {
+    recordLoadDuration();
     if (IMG_CACHE.get(relPath) !== promise) return;
     promise.portraitFailureCount = previousFailures + 1;
     promise.portraitRetryAtMs = Date.now() + Math.min(PORTRAIT_IMAGE_RETRY_MAX_MS,
@@ -543,7 +573,7 @@ function _resolveTargetHueSat(color, referenceHex) {
   const cacheKey = ref.hex + '|' + filter;
   if (_TARGET_HUESAT_CACHE.has(cacheKey)) return _TARGET_HUESAT_CACHE.get(cacheKey);
   if (!_filterSimCanvas) _filterSimCanvas = Object.assign(document.createElement('canvas'), { width: 1, height: 1 });
-  const ctx = _filterSimCanvas.getContext('2d');
+  const ctx = _filterSimCanvas.getContext('2d', { willReadFrequently: true }); // Shared 1x1 probe, read on every call.
   ctx.clearRect(0, 0, 1, 1);
   ctx.filter = filter;
   ctx.fillStyle = `rgb(${ref.r},${ref.g},${ref.b})`;
@@ -580,7 +610,7 @@ function _resolveTargetRgbColor(color, referenceHex) {
   const cacheKey = ref.hex + '|' + filter;
   if (_TARGET_RGB_CACHE.has(cacheKey)) return _TARGET_RGB_CACHE.get(cacheKey);
   if (!_filterSimCanvas) _filterSimCanvas = Object.assign(document.createElement('canvas'), { width: 1, height: 1 });
-  const ctx = _filterSimCanvas.getContext('2d');
+  const ctx = _filterSimCanvas.getContext('2d', { willReadFrequently: true }); // Shared 1x1 probe, read on every call.
   ctx.clearRect(0, 0, 1, 1);
   ctx.filter = filter;
   ctx.fillStyle = `rgb(${ref.r},${ref.g},${ref.b})`;
@@ -667,6 +697,14 @@ function getHueSatFillCanvas(img, sourceKey, tint) {
   return canvas;
 }
 
+// Authored mint body paint includes both muted green and blue-green highlights.
+// Non-mint details, grayscale, and black outlines remain native; evaluated only on cache misses.
+function isOmgurkuMintPixel(r, g, b) {
+  const delta = g - Math.min(r, b); // Green must be the dominant channel; hue is 120 + (b-r)/delta * 60.
+  if (g < r || g < b || g === 0 || delta / g < .09) return false;
+  const hue = 120 + 60 * (b - r) / delta;
+  return hue >= 100 && hue <= 165;
+}
 const _SHADE_FILL_CACHE = new PortraitPixelCache(12 * 1024 * 1024);
 function getShadeFillCanvas(img, sourceKey, tint) {
   if (!img || tint?.mode !== 'shadeFill') return img;
@@ -675,7 +713,7 @@ function getShadeFillCanvas(img, sourceKey, tint) {
   const cacheKey = [
     sourceKey || img.currentSrc || img.src || 'inline', tr, tg, tb,
     options.shadowFloor, options.highlightBoost, options.neutralLuminance, options.gamma,
-    options.preserveNearBlackOutlines, options.outlineThreshold, options.preserveZeroSaturation,
+    options.preserveNearBlackOutlines, options.outlineThreshold, options.preserveZeroSaturation, options.omgurkuMintOnly === true,
   ].join('|');
   if (options.cacheEnabled && _SHADE_FILL_CACHE.has(cacheKey)) return _SHADE_FILL_CACHE.get(cacheKey);
 
@@ -689,6 +727,7 @@ function getShadeFillCanvas(img, sourceKey, tint) {
   const data = imageData.data;
   const shouldTint = i => {
     if (data[i + 3] === 0) return false;
+    if (options.omgurkuMintOnly) return isOmgurkuMintPixel(data[i], data[i + 1], data[i + 2]);
     return !(options.preserveZeroSaturation && isEffectivelyZeroSaturation(data[i], data[i + 1], data[i + 2]));
   };
   colorFillApi().shadeFillPixels(data, [tr, tg, tb], {
@@ -785,16 +824,9 @@ function pixelDyeLayerImage(img, layer, rgb) {
   return canvas;
 }
 
-// Behind-view layers that need to cancel the later whole-canvas mirror (see
-// _cloneBehindLayer) carry a negative sx. Doing that via a canvas transform
-// (translate+scale) at the call site breaks as soon as the draw goes through
-// _drawPortraitLayerTriangle, which calls ctx.setTransform() -- an ABSOLUTE
-// assignment that silently discards whatever transform was active, so the
-// flip vanished and the layer's already-off-center "flipped" position (meant
-// to be interpreted post-translate) got used as an absolute canvas position
-// instead, sending it halfway off the portrait. Pre-flipping the pixel
-// content itself sidesteps that entirely: everything downstream keeps using
-// plain, always-positive positioning math.
+// Behind-view layers pre-flip their pixel source (see _cloneBehindLayer).
+// Keep that reflection explicit in image space, so both ordinary draws and
+// mesh-deformed draws share the same positive-sized source rectangle.
 const _flippedImageCache = new WeakMap();
 function _getFlippedImage(img) {
   let flipped = _flippedImageCache.get(img);
@@ -833,10 +865,51 @@ function getBodyTintedCanvas(img, sourceKey, color, speciesId = '', slot = 'A') 
 // these surface PNGs into the body's tonal envelope BEFORE the exact same body
 // tint stage. The body sprites themselves are untouched.
 const _AUTHORED_SURFACE_TONE_CACHE = new PortraitPixelCache(4 * 1024 * 1024);
+// Small bounded caches shared by temporary NPC portrait canvases and persistent player/dialogue canvases.
+const _BEARD_HOOD_RESULT_CACHE = new PortraitPixelCache(8 * 1024 * 1024, 32); // Two 200x200 negotiated layers per entry.
+const _BEARD_HOOD_SOURCE_CACHE = new PortraitPixelCache(4 * 1024 * 1024, 24); // Pristine beard ImageData, never mutated by negotiation.
+const _BEARD_HOOD_CLOTH_CACHE = new PortraitPixelCache(4 * 1024 * 1024, 24); // Immutable unwarped hood readbacks shared across beard combinations.
+const _BEARD_HOOD_IMAGE_IDS = new WeakMap(); // Identifies decoded canonical images without keeping them alive.
+let _beardHoodNextImageId = 0;
+const _beardHoodPerf = { hits:0, misses:0, beardReadHits:0, beardReads:0, hoodReadHits:0, clothReadHits:0, clothReads:0, bypasses:0 };
+function beardHoodIdentity(value) {
+  let id = _BEARD_HOOD_IMAGE_IDS.get(value);
+  if (!id) { id = ++_beardHoodNextImageId; _BEARD_HOOD_IMAGE_IDS.set(value,id); }
+  return id;
+}
+function beardHoodLayerKey(layers, imgMap, resolveXform, prepared) {
+  const parts = [PORTRAIT_CW,PORTRAIT_CH,PORTRAIT_L]; // Authoring can change logical dimensions and layer size.
+  for (const entry of layers) {
+    const layer = entry.layer;
+    const image = imgMap.get(layer.url);
+    if (layer.pixelDye || !(image instanceof Image) || !image.complete || !image.naturalWidth || !image.naturalHeight) return null;
+    const tint = entry.tint || entry.filter;
+    const options = tint?.mode === 'shadeFill' || tint?.mode === 'hueSatFill' ? (tint.options || getPortraitTintingConfig()) : null;
+    if (options && !options.cacheEnabled) return null; // Authoring tools may deliberately request a fresh tint.
+    const xform = resolveXform(layer);
+    if (![xform.ax,xform.ay,xform.sx,xform.sy].every(Number.isFinite)) return null;
+    // Resolve each immutable tint once and draw that exact object. Even a
+    // tint-cache eviction during another layer's preparation cannot make
+    // the key describe different pixels than the actual source draw.
+    const tinted = _imageForTint(image,layer.url,tint);
+    prepared.set(entry,{image:tinted,xform});
+    parts.push([beardHoodIdentity(image),beardHoodIdentity(tinted),image.currentSrc||image.src,
+      image.naturalWidth,image.naturalHeight,layer.url,xform]);
+  }
+  return JSON.stringify(parts);
+}
+function beardHoodReadContext(scratch) {
+  // The FIRST getContext call chooses backing-store policy. Request the CPU
+  // surface before clear/draw/stretch, not only when negotiation reads pixels.
+  if (scratch.width !== PORTRAIT_CW) scratch.width = PORTRAIT_CW;
+  if (scratch.height !== PORTRAIT_CH) scratch.height = PORTRAIT_CH;
+  return scratch.getContext('2d',{willReadFrequently:true});
+}
 window.__portraitPixelCacheDebug = () => ({
   images: IMG_CACHE.snapshot(), hueSat: _HUESAT_FILL_CACHE.snapshot(),
   shade: _SHADE_FILL_CACHE.snapshot(), surfaceTone: _AUTHORED_SURFACE_TONE_CACHE.snapshot(),
   imageLoads: { ...portraitImageLoadDebug },
+  beardHood: { ..._beardHoodPerf, negotiated: _BEARD_HOOD_RESULT_CACHE.snapshot(), pristine: _BEARD_HOOD_SOURCE_CACHE.snapshot(), pristineCloth: _BEARD_HOOD_CLOTH_CACHE.snapshot() },
 });
 function _surfaceToneConfig() {
   const cfg = window.SCRATCHBONES_CONFIG?.game?.portrait?.tinting || {};
@@ -959,8 +1032,54 @@ function spritePngMaterialOptions(THREE, texture, debugName, overrides = {}) {
   return options;
 }
 
+// Solid-depth black ink should be solid in color too, without changing
+// silhouette coverage, transparent draw order or deliberately soft effects.
+function installSpritePngInkCoverage(material, cutoff) {
+  const coverage = cutoff.toFixed(6); // Same solid-coverage cutoff as PNG depth replays.
+  const previousCompile = material.onBeforeCompile;
+  const previousKey = material.customProgramCacheKey;
+  material.onBeforeCompile = function spriteInkCompile(shader, renderer) {
+    previousCompile?.call(this, shader, renderer);
+    shader.fragmentShader = shader.fragmentShader.replace('#include <alphatest_fragment>', `
+      #include <alphatest_fragment>
+      #if defined(USE_MAP) && !defined(USE_ALPHAMAP)
+        // The original alpha test still rejects empty pixels first.
+        if (opacity >= 0.999 && diffuseColor.a >= ${coverage}
+            && max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) <= 0.025) {
+          diffuseColor.a = 1.0;
+        }
+      #endif
+    `);
+  };
+  material.customProgramCacheKey = function spriteInkKey() {
+    return 'hobunji-sprite-ink-' + coverage + '|' + (previousKey?.call(this) || '');
+  };
+  // WebGPURenderer: the same rule after the node material's alpha test (js/node-material-ports.js).
+  window.HobunjiNodePorts?.extend(material, 'setupDiffuseColor', 'sprite-ink:' + coverage, function spriteInkNode(builder, base) {
+    const result = base();
+    if (!this.map || this.alphaMap) return result; // USE_MAP && !USE_ALPHAMAP
+    const { If, max, diffuseColor, materialOpacity } = window.THREE.TSL;
+    If(materialOpacity.greaterThanEqual(0.999).and(diffuseColor.a.greaterThanEqual(cutoff))
+      .and(max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)).lessThanEqual(0.025)), () => { diffuseColor.a.assign(1); });
+    return result;
+  });
+  const baseClone = material.clone; // Three.js Material.copy drops shader callbacks.
+  if (typeof baseClone === 'function') {
+    material.clone = function spriteInkClone() {
+      return installSpritePngInkCoverage(baseClone.call(this), cutoff);
+    };
+  }
+  return material;
+}
+
 function makeSpritePngUnlitMaterial(THREE, texture, debugName, overrides = {}) {
-  return new THREE.MeshBasicMaterial(spritePngMaterialOptions(THREE, texture, debugName, overrides));
+  const options = spritePngMaterialOptions(THREE, texture, debugName, overrides);
+  const material = new THREE.MeshBasicMaterial(options);
+  // Keep UI, glows, alpha maps and explicitly translucent effects unchanged.
+  if (options.map && options.transparent && options.depthWrite && options.opacity === 1 && !options.alphaMap) {
+    installSpritePngInkCoverage(material, spritePngMaskAlphaTest());
+  }
+  return material;
 }
 
 // Carvings retain the authored stroke but darken only a thinner core inside it.
@@ -1009,22 +1128,47 @@ window.getBodyTintedCanvas = getBodyTintedCanvas;
 
 // ── Canvas helpers ─────────────────────────────────────────
 
-function drawPortraitLayer(ctx, img, xform, tint, sourceKey, imageForTint = _imageForTint) {
+// Draw rectangle of a whole layer image. Normally the image IS the standard
+// layer canvas (e.g. 234x173 headwear). An optional xform.frame {x, y, width,
+// height} says where that standard canvas sits inside a larger, padded PNG --
+// hats whose brims reach past the standard canvas -- so the frame keeps the
+// usual size/position and the padding simply extends around it.
+function _portraitLayerDrawRect(img, xform) {
   const { ax, ay, sx, sy } = xform;
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+  const frame = _validLayerFrame(xform.frame, iw, ih);
+  const fw = frame ? frame.width : iw, fh = frame ? frame.height : ih;
   const h  = PORTRAIT_L * sy;
-  const w  = (img.naturalWidth / img.naturalHeight) * PORTRAIT_L * Math.abs(sx);
+  const w  = (fw / fh) * PORTRAIT_L * Math.abs(sx);
   const cx = PORTRAIT_CW / 2 + ay * PORTRAIT_L;
   const cy = PORTRAIT_CH / 2 - ax * PORTRAIT_L;
+  if (!frame) return { x: cx - w / 2, y: cy - h / 2, w, h };
+  const kx = w / fw, ky = h / fh;
+  const fx = sx < 0 ? iw - frame.x - frame.width : frame.x; // Pre-flipped behind layers mirror the padding too.
+  return { x: cx - w / 2 - fx * kx, y: cy - h / 2 - frame.y * ky, w: iw * kx, h: ih * ky };
+}
+
+function _validLayerFrame(frame, iw, ih) {
+  if (!frame || typeof frame !== 'object') return null;
+  const x = Number(frame.x), y = Number(frame.y), width = Number(frame.width), height = Number(frame.height);
+  if (![x, y, width, height].every(Number.isFinite) || width <= 0 || height <= 0) return null;
+  if (iw && ih && (x < 0 || y < 0 || x + width > iw + 0.5 || y + height > ih + 0.5)) return null; // A frame must lie inside its PNG.
+  return { x, y, width, height };
+}
+
+function drawPortraitLayer(ctx, img, xform, tint, sourceKey, imageForTint = _imageForTint) {
+  const { sx } = xform;
+  const { x: rx, y: ry, w, h } = _portraitLayerDrawRect(img, xform);
   ctx.save();
   // A negative sx (a behind-view layer pre-flipped to cancel the later
   // whole-canvas mirror; see _cloneBehindLayer) is handled by pre-flipping the
   // pixel content via _getFlippedImage, not a canvas transform -- see its
   // comment for why a translate+scale here breaks as soon as a caller further
-  // down (e.g. the mesh-warp path) calls ctx.setTransform.
+  // down (e.g. the mesh-warp path) needs matching source coordinates.
   let drawImg = imageForTint(img, sourceKey, tint);
   if (sx < 0) drawImg = _getFlippedImage(drawImg);
   ctx.filter = 'none';
-  ctx.drawImage(drawImg, cx - w / 2, cy - h / 2, w, h);
+  ctx.drawImage(drawImg, rx, ry, w, h);
   ctx.restore();
 }
 
@@ -1051,7 +1195,7 @@ function _drawPortraitLayerTriangle(ctx, img, imgX, imgY, imgW, imgH, s0, s1, s2
   const m_d = (sx0 * (dy1 - dy2) + sx1 * (dy2 - dy0) + sx2 * (dy0 - dy1)) / det;
   const m_e = (dx0 * (sx1 * sy2 - sx2 * sy1) + dx1 * (sx2 * sy0 - sx0 * sy2) + dx2 * (sx0 * sy1 - sx1 * sy0)) / det;
   const m_f = (dy0 * (sx1 * sy2 - sx2 * sy1) + dy1 * (sx2 * sy0 - sx0 * sy2) + dy2 * (sx0 * sy1 - sx1 * sy0)) / det;
-  ctx.setTransform(m_a, m_b, m_c, m_d, m_e, m_f);
+  ctx.transform(m_a, m_b, m_c, m_d, m_e, m_f); // Compose with the canvas's existing logical-to-device scale and padding.
   ctx.drawImage(img, imgX, imgY, imgW, imgH);
   ctx.restore();
 }
@@ -1063,8 +1207,9 @@ function _drawPortraitLayerTriangle(ctx, img, imgX, imgY, imgW, imgH, s0, s1, s2
  * The outer ctx.save() / ctx.filter setup is the caller's responsibility so that
  * CSS filters compose correctly with existing canvas state.
  */
-function _drawPortraitLayerWarped(ctx, img, layerX, layerY, layerW, layerH, neutralPts, deformedPts, gridCols, gridRows) {
-  const toCanvas = (pt) => [layerX + pt[0] * layerW, layerY + pt[1] * layerH];
+function _drawPortraitLayerWarped(ctx, img, layerX, layerY, layerW, layerH, neutralPts, deformedPts, gridCols, gridRows, rearMirrored = false) {
+  // Reflect both source and destination triangles, including their diagonal, in rear canvas space.
+  const toCanvas = (pt) => [layerX + (rearMirrored ? 1 - pt[0] : pt[0]) * layerW, layerY + pt[1] * layerH];
   for (let r = 0; r < gridRows - 1; r++) {
     for (let c = 0; c < gridCols - 1; c++) {
       const i00 = r * gridCols + c,      i10 = r * gridCols + c + 1;
@@ -1103,25 +1248,20 @@ function _buildNeutralGrid(cols, rows) {
  * in normalised body-layer space). Applied additively on top of the breathing animation
  * (or on top of the neutral grid when no breathing composer is present).
  */
-function drawPortraitLayerWarped(ctx, img, xform, tint, breathingComposer, speciesId, gender, nowMs, phaseOffsetMs, seatId, staticDeform, sourceKey, imageForTint = _imageForTint) {
-  const { ax, ay, sx, sy } = xform;
-  const h  = PORTRAIT_L * sy;
-  const w  = (img.naturalWidth / img.naturalHeight) * PORTRAIT_L * Math.abs(sx);
-  const cx = PORTRAIT_CW / 2 + ay * PORTRAIT_L;
-  const cy = PORTRAIT_CH / 2 - ax * PORTRAIT_L;
-  const layerX = cx - w / 2;
-  const layerY = cy - h / 2;
+function drawPortraitLayerWarped(ctx, img, xform, tint, breathingComposer, speciesId, gender, nowMs, phaseOffsetMs, seatId, staticDeform, sourceKey, imageForTint = _imageForTint, preparedBreathing = null) {
+  const { sx } = xform;
+  const { x: layerX, y: layerY, w, h } = _portraitLayerDrawRect(img, xform); // Padded big-hat PNGs: see _portraitLayerDrawRect.
   // See drawPortraitLayer's identical pre-flip: a negative sx (a behind-view
   // layer pre-flipped in _cloneBehindLayer) is handled by flipping the pixel
   // content itself via _getFlippedImage, not a canvas transform -- a transform
-  // here would get silently discarded by _drawPortraitLayerWarped's use of
-  // ctx.setTransform below. This path is the one hood/overwear/torso layers
+  // here would have to be coordinated with every mesh triangle's source
+  // and destination coordinates. This path is the one hood/overwear/torso layers
   // actually take (they're drawn via drawBreathingLayers, not drawEmoteLayers),
   // so it needs the same fix.
   let drawImg = imageForTint(img, sourceKey, tint);
   if (sx < 0) drawImg = _getFlippedImage(drawImg);
 
-  const breathingPts = breathingComposer?.getInterpolatedPoints(speciesId, gender, nowMs, phaseOffsetMs, seatId);
+  const breathingPts = preparedBreathing ? preparedBreathing.points : breathingComposer?.getInterpolatedPoints(speciesId, gender, nowMs, phaseOffsetMs, seatId);
   if (!breathingPts && !staticDeform) {
     ctx.save();
     ctx.filter = 'none';
@@ -1130,7 +1270,7 @@ function drawPortraitLayerWarped(ctx, img, xform, tint, breathingComposer, speci
     return;
   }
 
-  const anim = breathingPts ? breathingComposer.getAnimData(speciesId, gender) : null;
+  const anim = breathingPts ? (preparedBreathing ? preparedBreathing.anim : breathingComposer.getAnimData(speciesId, gender)) : null;
   const gridCols = anim?.gridCols ?? 4;
   const gridRows = anim?.gridRows ?? 6;
   const neutralPts = _buildNeutralGrid(gridCols, gridRows);
@@ -1148,7 +1288,7 @@ function drawPortraitLayerWarped(ctx, img, xform, tint, breathingComposer, speci
 
   ctx.save();
   ctx.filter = 'none';
-  _drawPortraitLayerWarped(ctx, drawImg, layerX, layerY, w, h, neutralPts, finalPts, gridCols, gridRows);
+  _drawPortraitLayerWarped(ctx, drawImg, layerX, layerY, w, h, neutralPts, finalPts, gridCols, gridRows, xform.rearMirrored === true);
   ctx.restore();
 }
 
@@ -1187,10 +1327,32 @@ function hoodHidesFacialHair(hood) {
   return hasPortraitTag(hood, hoodHidesFacialHairTag);
 }
 
+// Front hair is occluded by actual worn hats, not removed from the profile.
+function hatHidesFrontHair(hat, fighter) {
+  if (!hat || hat.id === 'none') return false;
+  const preservesFrontHair = [hat.id, hat.originalId].some(id => {
+    const key = String(id || '').split('::').pop().toLowerCase(); // Canonical cosmetic ID, including decorated equipment.
+    return /headband|circlet/.test(key) || key === 'five_blossom_crown';
+  });
+  return !preservesFrontHair && resolveOptionLayers(hat, fighter).length > 0;
+}
+
 function eyeAccessoryLayersAboveUnderHoodHat(eyes, hat) {
   if (!hatLayersUnderHood(hat)) return false;
   const { eyeAccessoryAboveUnderHoodHatTag } = getPortraitLayeringConfig();
   return hasPortraitTag(eyes, eyeAccessoryAboveUnderHoodHatTag);
+}
+
+// Role of one cosmetic hood layer inside the crafted fur-hood stack
+// (FurHoodLeatherworking.orderLayersForView). Exposed wearer anatomy
+// (mashtzarr ear/tusk/trunk) keeps its authored side of the trim instead of
+// being sorted in with the hood fabric under the animal pieces.
+function furHoodStackRole(layer, index, layers) {
+  if (layer?.layerRole === 'exposed' || layer?.layerRole === 'exposedSkin') {
+    const trimIndex = layers.findIndex(other => other?.paletteColorKey === 'B' && other?.layerRole !== 'exposed' && other?.layerRole !== 'exposedSkin');
+    return trimIndex >= 0 && index < trimIndex ? 'exposedUnderTrim' : 'exposed';
+  }
+  return layer?.paletteColorKey === 'B' ? 'trim' : 'base';
 }
 
 function furHoodProfileLayers(profile) {
@@ -1269,7 +1431,7 @@ function getProfileSpriteXforms(profile) {
       records.push({ part: 'headOverlay', url: layer.url || null, renderOrder: layer.renderOrder || 'normal', xform: getPortraitXformPreset('B') });
     }
     // Front hairstyle, right side hairstyle
-    pushGroupRecords(hairFront);
+    if (!hatHidesFrontHair(hat, resolvedFighter)) pushGroupRecords(hairFront);
     pushGroupRecords(hairSide);
     // Hat (under hood), hood, pauldron, hat (over hood)
     if (hatIsUnderHood) pushGroupRecords(hat);
@@ -1278,7 +1440,7 @@ function getProfileSpriteXforms(profile) {
     const hoodFront = resolveOptionLayers(hood, resolvedFighter).filter(layer => layer.pos !== 'back'); // Keep the exact wearer-fit hood sprite and transforms.
     const furPieces = furHoodProfileLayers(profile); // Both front/back-named animal pieces are visible in the hood stack.
     if(profile?.bodyColors?.__hobunjiWovenClothing?.some(item=>item?.slot==='hood' && item?.furHood)){
-      const stack=[...hoodFront.map(layer=>({role:layer.paletteColorKey==='B'?'trim':'base',layer})),
+      const stack=[...hoodFront.map((layer,index)=>({role:furHoodStackRole(layer,index,hoodFront),layer})),
         ...furPieces.map(layer=>({role:layer.role,layer}))]; // Match the rendered front plane's exact layer order.
       for(const entry of window.FurHoodLeatherworking?.orderLayersForView?.(stack,'front')||stack)
         records.push(toRecord('cosmetic',entry.layer,{group:hood?.id||null,pos:'front'}));
@@ -1312,6 +1474,7 @@ const _MOUTH_SPECIES_MAP = {
   'engh-sho': { sprite: 'engh',     gendered: true,  masked: false },
   'engh_sho': { sprite: 'engh',     gendered: true,  masked: false },
   'tletingan':{ sprite: 'tletingan',gendered: true,   masked: false },
+  'longoran': { sprite: 'tletingan',gendered: true,   masked: false }, // Same expression sprite family, before any runtime alias wraps direct lookups.
   'kenkari':   { sprite: 'kenkari',   gendered: false, masked: true  },
   'rakakoan':  { sprite: 'kenkari',   gendered: false, masked: true  },
   'mammakhbuur': { sprite: 'mashtz', gendered: true, masked: true },
@@ -1410,20 +1573,27 @@ function _getBehindLayerUrl(layer, group, gender) {
 // it looks on the front -- an asymmetric hair tuft curls the wrong way, a
 // knot points the wrong way, a head's own asymmetric features face the wrong
 // way -- whether or not the layer got dedicated back-view art. Negating sx
-// pre-flips just the sprite content so the two flips cancel out and
+// pre-flips the sprite content. Its horizontal centre (ay) must also be
+// reflected about the logical canvas centre before the full-canvas mirror so
+// both the pixels and their placement cancel out and
 // front/back silhouettes match. This has to apply uniformly to every layer
 // drawn behind -- cosmetics AND the base head/arms/torso -- or the ones that
 // get it end up consistent with the front while the ones that don't (the
 // head, previously) stick out as the one thing still mirrored.
 // Cosmetic and body layers alike carry a fixed xformPreset:'B' (see
 // _extractLayersFromParts) that resolveXform reads *instead of* the layer's
-// own ax/ay/sx/sy whenever it's set, so the negated sx has to be baked into
+// own ax/ay/sx/sy whenever it's set, so the negated sx and ay must be baked into
 // explicit ax/ay/sx/sy fields with xformPreset cleared, or it's ignored.
+function _behindPortraitXform(xform) {
+  // Reflect the complete horizontal transform into rear-view canvas coordinates.
+  return { ...xform, ay: -xform.ay, sx: -xform.sx, rearMirrored: true };
+}
+
 function _behindFlippedLayer(layer) {
   const preset = layer.xformPreset ? getPortraitXformPreset(layer.xformPreset) : {
     ax: layer.ax ?? 0, ay: layer.ay ?? 0, sx: layer.sx ?? 1, sy: layer.sy ?? 1,
   };
-  return { ...layer, xformPreset: null, ax: preset.ax, ay: preset.ay, sx: -preset.sx, sy: preset.sy };
+  return { ...layer, xformPreset: null, ..._behindPortraitXform(preset) };
 }
 
 function _isFurLinedHood(hood) {
@@ -1443,7 +1613,11 @@ function _cloneBehindLayer(layer, group, gender) {
   if (!layer) return layer;
   const url = _getBehindLayerUrl(layer, group, gender);
   if (!url) return { ...layer, url };
-  return _behindFlippedLayer({ ...layer, url });
+  // A padded PNG's frame belongs to that PNG: explicit rear art carries its own, replacement art has none.
+  const frame = typeof layer.behindUrl === 'string' && url === layer.behindUrl
+    ? (layer.behindFrame || (url === layer.url ? layer.frame : null) || null)
+    : url === layer.url ? (layer.frame || null) : null;
+  return _behindFlippedLayer({ ...layer, url, frame });
 }
 
 // A layer's paletteColorKey normally selects a sub-slot of its OWN group's
@@ -1477,8 +1651,14 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   const omitHeadSpriteAndCosmetics = renderOptions?.omitHeadSpriteAndCosmetics === true;
   const headCosmeticsOnly = renderOptions?.headCosmeticsOnly === true; // Front-view alpha source for the 'mask' head gate: the head sprite plus every head-slot cosmetic, without arms, torso, clothing or pauldrons.
   const skipHeadSprite = renderOptions?.skipHeadSprite === true; // Headless characters (Imlao): the head sprite is simply not drawn, so everything it would have hidden shows through.
+  const onlyOverwear = renderOptions?.onlyOverwear === true; // Actual fitted overwear alpha for owner-local wing occlusion, not a color-difference approximation.
+  const onlyTorsoSprite = renderOptions?.onlyTorsoSprite === true; // Unoccluded base torso art, before arms, clothing, skull or hair layers.
   const onlyHeadSprite = renderOptions?.onlyHeadSprite === true; // Used below to render an alpha mask from the fighter's undecorated base head only.
   const renderBehindView = renderOptions?.portraitView === 'behind' || renderOptions?.view === 'behind';
+  // Hat overflow bake (js/hat-overflow-plane.js): only the hat's own layers, drawn into a canvas padded by
+  // hatOverflowPad logical px on every side so pixels past the 200x200 portrait square survive at the same scale.
+  const hatOverflowPad = Math.max(0, Number(renderOptions?.hatOverflowPad) || 0);
+  const hatOnly = hatOverflowPad > 0 || renderOptions?.hatOnly === true;
   const breathingComposer   = renderOptions?.breathingComposer ?? window.portraitBreathingComposer ?? null;
   const breathingPhaseOffset = Number(renderOptions?.breathingPhaseOffsetMs) || 0;
   const seatId = renderOptions?.seatId ?? null;
@@ -1507,18 +1687,20 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     const blinkUrl = blinkUrlFor(layer?.url);
     if (blinkUrl) blinkOverlayUrlsByBase.set(layer.url, blinkUrl);
   }
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true }); // Usually this canvas's first context: portraits are scanned for bounds, masks and rig rows many times.
   // Scale the context when the canvas pixel dimensions differ from the logical render
   // size (e.g. 220×220 cinematic canvases vs the 200×200 logical coordinate space).
   // This keeps all drawing helpers working in the same PORTRAIT_CW×PORTRAIT_CH space
   // while the portrait fills and is centered within any canvas size.
-  const _scaleX = canvas.width / PORTRAIT_CW;
-  const _scaleY = canvas.height / PORTRAIT_CH;
-  const _needsScale = (_scaleX !== 1 || _scaleY !== 1);
-  if (_needsScale) { ctx.save(); ctx.scale(_scaleX, _scaleY); }
-  ctx.clearRect(0, 0, PORTRAIT_CW, PORTRAIT_CH);
+  const _scaleX = canvas.width / (PORTRAIT_CW + 2 * hatOverflowPad);
+  const _scaleY = canvas.height / (PORTRAIT_CH + 2 * hatOverflowPad);
+  const _needsScale = (_scaleX !== 1 || _scaleY !== 1 || hatOverflowPad > 0);
+  if (_needsScale) { ctx.save(); ctx.scale(_scaleX, _scaleY); ctx.translate(hatOverflowPad, hatOverflowPad); }
+  ctx.clearRect(-hatOverflowPad, -hatOverflowPad, PORTRAIT_CW + 2 * hatOverflowPad, PORTRAIT_CH + 2 * hatOverflowPad);
   canvas.hobunjiPortraitGlow = null; // Rebuild/removal must clear stale mask lighting.
   canvas.hobunjiPortraitGlows = null;
+  canvas.hobunjiBeardHoodCutout = null; // Mobile/debug snapshot, reset so changing to an unmasked beard cannot report stale holes.
+  canvas.hobunjiBreathingRects = renderOptions?.recordBreathingRects === true ? [] : null; // GPU breathing (js/portrait-gpu-breathing.js) maps the warp grid from these canvas-pixel layer rects.
 
   const _tintSpeciesId = resolvedFighter?.speciesId || fighter?.speciesId || '';
   const tintFor = (slot) => {
@@ -1528,7 +1710,14 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     const referenceHex = _dyeReferenceHexForSlot(slot, _tintSpeciesId);
     return shadeFillTintForBodyColor(bodyColors[slot], referenceHex);
   };
-  const tintA = baseBodyTintEnabled ? tintFor('A') : { mode: 'none' };
+  const baseBodyTintFor = slot => { // Restrict mint-keying to Omgurku anatomy, not its dyed clothing or other species.
+    const tint = tintFor(slot);
+    if (_normalizeSpeciesKey(_tintSpeciesId) === 'omgurku' && tint.mode === 'shadeFill') {
+      tint.options = { ...tint.options, omgurkuMintOnly: true };
+    }
+    return tint;
+  };
+  const tintA = baseBodyTintEnabled ? baseBodyTintFor('A') : { mode: 'none' };
 
   const baseLeftArmLayers = [];
   const baseTorsoLayers = [];
@@ -1541,7 +1730,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
       : normalizedId.includes('armr') ? baseRightArmLayers
       : normalizedId.includes('torso') ? baseTorsoLayers
       : baseTorsoLayers;
-    const layerTint = baseBodyTintEnabled ? tintFor(layer.tintSlot || 'A') : { mode: 'none' }; // Authored-color species bypass base-body recoloring while clothing and procedural extremities retain their normal tint paths.
+    const layerTint = baseBodyTintEnabled ? baseBodyTintFor(layer.tintSlot || 'A') : { mode: 'none' }; // Authored-color species bypass base-body recoloring while clothing and procedural extremities retain their normal tint paths.
     if (target === baseTorsoLayers && layerTint?.mode !== 'none') {
       layerTint.options = {
         ...(layerTint.options || getPortraitTintingConfig()),
@@ -1569,6 +1758,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   const { hoodShowsFrontHairTag } = getPortraitLayeringConfig();
   const hoodShowsFrontHair = hasPortraitTag(hood, hoodShowsFrontHairTag);
   const hiddenCosmeticGroups = new Set([
+    ...(hatHidesFrontHair(hat, resolvedFighter) ? [hairFront] : []),
     ...(hoodHideFrontAndSideHair ? [...(hoodShowsFrontHair ? [] : [hairFront]), hairSide, hairSideL] : []),
     ...((hoodHidesFacialHair(hood) || hoodHidesFacialHair(mask)) ? [facialHair] : []),
   ].filter(Boolean));
@@ -1642,9 +1832,11 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
         return naturalHex ? shadeFillTintForBodyColor({hex:naturalHex},_dyeReferenceHexForSlot(hood.tintSlot,_tintSpeciesId))
           : tintFor(resolveLayerTintSlot(part.paletteColorKey,hood.tintSlot)); // Drenkirra front and all other parts tint independently of trim.
       };
-      if(furData){
-        const stack=[...groupLayers.filter(layer=>layer.pos!=='back').map(layer=>({
-          role:layer.paletteColorKey==='B'?'trim':'base',
+      const isFurHood=[hood?.id,hood?.originalId].includes('fur_hood'); // A plain (uncrafted) Fur Hood still needs the crafted stack's rear order: trim under the rear shell.
+      if(furData||isFurHood){
+        const frontHoodLayers=groupLayers.filter(layer=>layer.pos!=='back');
+        const stack=[...frontHoodLayers.map((layer,index)=>({
+          role:furHoodStackRole(layer,index,frontHoodLayers),
           layer,tint:tintFor(resolveLayerTintSlot(layer.paletteColorKey,hood.tintSlot)),group:hood,metalState,
         })),...animalParts.map(part=>({role:part.role,layer:part,tint:tintForAnimalPart(part),group:hood,metalState:null}))];
         // Front: animal back, base, animal front, trim. Rear: trim, animal front, furhood-behind, animal back.
@@ -1743,6 +1935,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     ? [...eyesLayers, ...elevatedEyeAccessoryLayers].filter(isSnowgogglesLayer)
     : [];
 
+  const forceEyesOpen = renderOptions?.forceEyesOpen === true; // Static head/front/back bakes never need speculative blink sprite requests.
   const neededUrls = new Set([
     ...(headUrl ? [headUrl] : []),
     ...(renderBehindView ? behindUrLayers.map(m => m.url) : urLayerSource.map(m => m.url)),
@@ -1765,13 +1958,17 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     ...hoodLayers.map(({ layer }) => layer.url),
     ...pauldronLayers.map(({ layer }) => layer.url),
     ...hatOverLayers.map(({ layer }) => layer.url),
-    ...(renderBehindView ? [] : blinkOverlayUrlsByBase.values()),
+    ...((renderBehindView || forceEyesOpen || onlyHeadSprite) ? [] : blinkOverlayUrlsByBase.values()),
   ].filter(Boolean));
 
   const optionalBehindUrls = new Set(behindUrLayers.filter(layer => layer.optional).map(layer => layer.url));
+  const hatOnlyBackLayers = hatOnly ? preBackLayers.filter(entry => entry.group === hat) : null; // Hat rear art shares preBackLayers with back hair.
+  const hatOnlyUrls = hatOnly ? [...hatOnlyBackLayers, ...hatUnderLayers, ...hatOverLayers].map(({ layer }) => layer.url).filter(Boolean) : null;
   let imgMap;
   // Fast synchronous path: all images already resolved in cache — avoid async overhead.
-  const _allUrls = [...neededUrls];
+  const _allUrls = onlyOverwear ? [...new Set(overwearLayers.map(({layer})=>layer.url).filter(Boolean))] : onlyTorsoSprite ? [...new Set(baseTorsoLayers.map(({layer})=>layer.url).filter(Boolean))] : onlyHeadSprite ? (headUrl ? [headUrl] : []) : hatOnly ? [...new Set(hatOnlyUrls)] : [...neededUrls]; // Alpha-only neck rig masks require the head PNG, not every outfit layer.
+  const overwearExtras = new Set(onlyOverwear && Array.isArray(renderOptions?.overwearExtras) ? renderOptions.overwearExtras : []); // Opt-in coverage additions (currently 'pauldron'); the game's wing stencil passes none.
+  if (overwearExtras.has('pauldron')) for (const { layer } of pauldronLayers) if (layer.url && !_allUrls.includes(layer.url)) _allUrls.push(layer.url);
   const _allResolved = _allUrls.every(url => layerImageOverrides?.has(url) || IMG_CACHE.get(url) instanceof Image);
   if (_allResolved) {
     imgMap = new Map(_allUrls.map(url => [url, layerImageOverrides?.get(url) || IMG_CACHE.get(url)]));
@@ -1817,7 +2014,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   }
   // Load mouth expression sprite separately — it may not exist for all species/gender combos.
   let mouthImg = null;
-  if (mouthSpriteUrl && renderHeadSprite) {
+  if (!onlyOverwear && !onlyHeadSprite && !hatOnly && mouthSpriteUrl && renderHeadSprite) { // Head masks have no separate expression mouth.
     const _mouthCached = IMG_CACHE.get(mouthSpriteUrl);
     if (_mouthCached instanceof Image) {
       mouthImg = _mouthCached;
@@ -1828,7 +2025,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
 
   // Capture current time after image loading so blink-state timing is accurate.
   const nowMs = Date.now();
-  const headBlinkState = getBlinkState(headUrl);
+  const headBlinkState = onlyOverwear ? null : getBlinkState(headUrl); // Clothing-only bakes must not change shared head blink capabilities.
   if (headBlinkState) {
     headBlinkState.supported = false;
     for (const blinkUrl of blinkOverlayUrlsByBase.values()) {
@@ -1845,47 +2042,51 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   // forceEyesOpen callers: makeNpcWalker/refreshPlayerAvatar's world avatar
   // builds). A continuously-refreshed canvas (dialogue portraits, cutscenes)
   // doesn't set this and blinks normally.
-  const forceEyesOpen = renderOptions?.forceEyesOpen === true;
-  const isBlinkFrame = !forceEyesOpen && shouldRenderBlink(headUrl, nowMs);
-  const resolveXform = (layer) => layer.xformPreset
+  // blinkOverride: the caller already asked shouldRenderBlink (js/world-portrait-life.js caches one
+  // composite per eyes-open/closed state), so asking again here would advance the shared timing twice.
+  const isBlinkFrame = !onlyOverwear && !forceEyesOpen && (typeof renderOptions?.blinkOverride === 'boolean'
+    ? renderOptions.blinkOverride && headBlinkState?.supported === true
+    : shouldRenderBlink(headUrl, nowMs));
+  canvas.hobunjiBlinkHeadUrl = onlyOverwear ? null : (headUrl || null); // Key for PortraitBlink.shouldRender without another composite.
+  const resolveXform = (layer) => layer.frame
+    ? { ...(layer.xformPreset ? getPortraitXformPreset(layer.xformPreset) : { ax: layer.ax ?? 0, ay: layer.ay ?? 0, sx: layer.sx ?? 1, sy: layer.sy ?? 1 }), frame: layer.frame, rearMirrored: layer.rearMirrored === true } // Padded PNG: see _portraitLayerDrawRect.
+    : layer.xformPreset
     ? getPortraitXformPreset(layer.xformPreset)
     : {
       ax: layer?.ax ?? 0,
       ay: layer?.ay ?? 0,
       sx: layer?.sx ?? 1,
       sy: layer?.sy ?? 1,
+      rearMirrored: layer?.rearMirrored === true, // Reflect rear static/breathing warp in the same frame as the art.
     };
 
   // Pre-compute emote overlay deformation for this portrait (null when no emote is active).
-  const emoteDeformedPts = breathingComposer?.getOverlayOnlyPoints(nowMs, seatId) ?? null;
+  const emoteDeformedPts = hatOnly ? null : (breathingComposer?.getOverlayOnlyPoints(nowMs, seatId) ?? null); // Hat overflow stays on the static authored headwear geometry.
   const emoteNeutralPts  = emoteDeformedPts ? _buildNeutralGrid(4, 6) : null;
 
   // Draws a single image with emote deformation if active, else plain.
-  const drawLayerWithEmote = (img, xform, tint, alpha = 1, sourceKey) => {
+  const drawLayerWithEmote = (img, xform, tint, alpha = 1, sourceKey, destination = ctx, tintResolver = imageForTint) => {
     const numericAlpha = Number(alpha);
     const opacity = Number.isFinite(numericAlpha) ? Math.max(0, Math.min(1, numericAlpha)) : 1;
     if (opacity <= 0) return;
     if (emoteDeformedPts) {
-      const { ax, ay, sx, sy } = xform;
-      const h = PORTRAIT_L * sy;
-      const w = (img.naturalWidth / img.naturalHeight) * PORTRAIT_L * Math.abs(sx);
-      const cx = PORTRAIT_CW / 2 + ay * PORTRAIT_L;
-      const cy = PORTRAIT_CH / 2 - ax * PORTRAIT_L;
+      const { sx } = xform;
+      const { x: rx, y: ry, w, h } = _portraitLayerDrawRect(img, xform);
       // See drawPortraitLayer's identical pre-flip via _getFlippedImage.
-      ctx.save();
-      ctx.globalAlpha = opacity;
-      let drawImg = imageForTint(img, sourceKey, tint);
+      destination.save();
+      destination.globalAlpha = opacity;
+      let drawImg = tintResolver(img, sourceKey, tint);
       if (sx < 0) drawImg = _getFlippedImage(drawImg);
-      ctx.filter = 'none';
-      _drawPortraitLayerWarped(ctx, drawImg, cx - w / 2, cy - h / 2, w, h, emoteNeutralPts, emoteDeformedPts, 4, 6);
-      ctx.restore();
+      destination.filter = 'none';
+      _drawPortraitLayerWarped(destination, drawImg, rx, ry, w, h, emoteNeutralPts, emoteDeformedPts, 4, 6, xform.rearMirrored === true);
+      destination.restore();
     } else if (opacity < 1) {
-      ctx.save();
-      ctx.globalAlpha = opacity;
-      drawPortraitLayer(ctx, img, xform, tint, sourceKey, imageForTint);
-      ctx.restore();
+      destination.save();
+      destination.globalAlpha = opacity;
+      drawPortraitLayer(destination, img, xform, tint, sourceKey, tintResolver);
+      destination.restore();
     } else {
-      drawPortraitLayer(ctx, img, xform, tint, sourceKey, imageForTint);
+      drawPortraitLayer(destination, img, xform, tint, sourceKey, tintResolver);
     }
   };
 
@@ -1899,7 +2100,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     return [c.r, c.g, c.b];
   };
 
-  const withPixelDyeLayer = (entry, draw) => {
+  const withPixelDyeLayer = (entry, draw, destination = ctx) => {
     const { layer, group } = entry;
     let img = imgMap.get(layer.url);
     if (!img) return;
@@ -1916,11 +2117,11 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
         const glow = layer.pixelDye.glow;
         if (glow && img.pixelDyeCentroids?.length) {
           const color = '#' + rgb.map(c => Math.round(c).toString(16).padStart(2, '0')).join('');
-          ctx.save();
-          ctx.shadowColor = color;
-          ctx.shadowBlur = Number(glow.blur) || 3;
+          destination.save();
+          destination.shadowColor = color;
+          destination.shadowBlur = Number(glow.blur) || 3;
           draw(img, tint, sourceKey);
-          ctx.restore();
+          destination.restore();
           const xf = resolveXform(layer);
           const h = PORTRAIT_L * xf.sy;
           const w = img.width / img.height * PORTRAIT_L * Math.abs(xf.sx);
@@ -1938,33 +2139,87 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   };
 
   // Draws a list of layers with emote deformation applied to each (head, hair, eyes, hat, etc.).
-  const drawEmoteLayers = (layerList) => {
+  const drawEmoteLayers = (layerList, destination = ctx, prepared = null) => {
     for (const entry of layerList) withPixelDyeLayer(entry, (img, tint, sourceKey) => {
-      drawLayerWithEmote(img, resolveXform(entry.layer), tint, 1, sourceKey);
-    });
+      const ready = prepared?.get(entry);
+      drawLayerWithEmote(img, ready?.xform || resolveXform(entry.layer), tint, 1, sourceKey, destination,
+        ready ? () => ready.image : imageForTint);
+    }, destination);
   };
 
   // Draws body/cosmetic/hood layers with full breathing + emote deformation.
-  const drawBreathingLayers = (layerList) => {
+  const drawBreathingLayers = (layerList, destination = ctx, preparedBreathing = null, prepared = null) => {
     for (const entry of layerList) withPixelDyeLayer(entry, (img, tint, sourceKey) => {
-      if (breathingComposer || staticDeform) {
-        drawPortraitLayerWarped(ctx, img, resolveXform(entry.layer), tint, breathingComposer, speciesId, gender, nowMs, breathingPhaseOffset, seatId, staticDeform, sourceKey, imageForTint);
-      } else {
-        drawPortraitLayer(ctx, img, resolveXform(entry.layer), tint, sourceKey, imageForTint);
+      const ready = prepared?.get(entry);
+      const xform = ready?.xform || resolveXform(entry.layer);
+      const tintResolver = ready ? () => ready.image : imageForTint;
+      const breathingRects = destination === ctx ? ctx.canvas?.hobunjiBreathingRects : null; // ctx.canvas is the render target.
+      if (breathingRects) {
+        const r = _portraitLayerDrawRect(img, xform), m = ctx.getTransform(); // Canvas pixels, through the bake's scale/padding.
+        breathingRects.push({ x: m.a * r.x + m.c * r.y + m.e, y: m.b * r.x + m.d * r.y + m.f, w: m.a * r.w, h: m.d * r.h });
       }
-    });
+      if (breathingComposer || staticDeform) {
+        drawPortraitLayerWarped(destination, img, xform, tint, breathingComposer, speciesId, gender, nowMs, breathingPhaseOffset, seatId, staticDeform, sourceKey, tintResolver, preparedBreathing);
+      } else {
+        drawPortraitLayer(destination, img, xform, tint, sourceKey, tintResolver);
+      }
+    }, destination);
   };
 
   // Neck-rig construction needs the base head's real opaque-pixel centroid,
   // uncontaminated by torso, hair, hats, or other cosmetics. Keep this inside
   // the canonical renderer so it uses the exact same tint and portrait preset
   // as the composite world-avatar canvas.
+  if (hatOnly) {
+    // Same per-view hat order as the full composite: front draws rear art, then under/over-hood fronts;
+    // the behind view follows the configured rear layer order (hat rear art sits in its hairBack slot).
+    const hatDraw = { hairBack: hatOnlyBackLayers, hatUnder: hatUnderLayers, hatOver: hatOverLayers };
+    const order = renderBehindView
+      ? (renderOptions?.behindLayerOrder || DEFAULT_BEHIND_LAYER_ORDER).filter(key => hatDraw[key])
+      : ['hairBack', 'hatUnder', 'hatOver'];
+    // Overflow reuse is based on the exact resolved draw sequence, not a cosmetic ID.
+    // Missing images, mutable authoring overrides and pixel-dye effects remain uncached.
+    if (typeof renderOptions.reuseHatOverflow==='function' && !layerImageOverrides && imageForTint===_imageForTint) {
+      const entries=order.flatMap(key=>hatDraw[key]); // Preserve authored front/rear layer order.
+      if(entries.every(({layer,tint})=>layer.url && imgMap.get(layer.url) instanceof Image && !layer.pixelDye && tint?.options?.cacheEnabled!==false)){
+        const layers=entries.map(({layer,tint,filter})=>({image:imgMap.get(layer.url),url:layer.url,xform:resolveXform(layer),tint:tint||filter}));
+        if(renderOptions.reuseHatOverflow(layers)){if(_needsScale)ctx.restore();return;}
+      }
+    }
+    for (const key of order) drawEmoteLayers(hatDraw[key]);
+    if (_needsScale) ctx.restore();
+    return;
+  }
+
+  // One-off hostile face emission bake: identical fitted front cosmetic transforms,
+  // with no rear hood, body, skull or other opaque pixels mixed into the mask.
+  if (renderOptions?.kanthicFaceMask === 'hood' || renderOptions?.kanthicFaceMask === 'eyes') {
+    if(renderOptions.kanthicFaceMask==='hood') drawBreathingLayers(hoodLayers);
+    else drawEmoteLayers(eyesLayers.filter(entry=>entry.layer.pixelDyeOnly));
+    if (_needsScale) ctx.restore();
+    return;
+  }
+
+  if (onlyOverwear) {
+    drawBreathingLayers(overwearLayers); // Same resolved front/rear, clipping, tint and static-deform path as the composite.
+    if (overwearExtras.has('pauldron')) drawEmoteLayers(pauldronLayers);
+    canvas.hobunjiOverwearOnly = true; // Reject stale renderer versions that would return a full portrait as a mask.
+    if (_needsScale) ctx.restore();
+    return;
+  }
+
+  if (onlyTorsoSprite) {
+    drawBreathingLayers(baseTorsoLayers); // Identical rear sprite transform and authored scale; no subtraction of head pixels.
+    if (_needsScale) ctx.restore();
+    return;
+  }
+
   if (onlyHeadSprite) {
     if (headUrl) {
       const image = imgMap.get(headUrl);
       if (image) {
         const headPreset = getPortraitXformPreset('B'); // Match the behind-view head's mirrored transform when generating rear alpha masks.
-        drawLayerWithEmote(image, renderBehindView ? { ...headPreset, sx: -headPreset.sx } : headPreset, tintA, 1, headUrl);
+        drawLayerWithEmote(image, renderBehindView ? _behindPortraitXform(headPreset) : headPreset, tintA, 1, headUrl);
       }
     }
     if (_needsScale) ctx.restore();
@@ -1972,7 +2227,27 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   }
 
   if (renderBehindView) {
+    // Rear view: every hood's trim goes behind the whole body (first in the
+    // rear order), so the head, torso and the hood shell all cover it. Trim is any hood layer with the 'trim' role (fur-hood stacks also
+    // tag their entries); the Fur-lined Hood's reused front trim keeps its crop.
+    const furLinedRearTrim = _isFurLinedHood(hood) && hoodLayers[0]?.layer?.paletteColorKey === 'B' ? hoodLayers[0] : null;
+    const rearHoodTrim = hoodLayers.filter(entry => entry === furLinedRearTrim || entry.role === 'trim' || entry.layer?.layerRole === 'trim');
+    const drawRearHoodTrim = () => {
+      for (const entry of rearHoodTrim) {
+        if (entry !== furLinedRearTrim) { drawBreathingLayers([entry]); continue; }
+        const xf = resolveXform(entry.layer); // Match the rear trim's transformed source rectangle.
+        const height = PORTRAIT_L * xf.sy; // Crop the unrelated topmost 20% of the reused front trim without touching its fringe.
+        const cropTop = PORTRAIT_CH / 2 - xf.ax * PORTRAIT_L - height * 0.30; // Source pixels at y=35/173 and below remain visible.
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, cropTop, PORTRAIT_CW, PORTRAIT_CH);
+        ctx.clip();
+        drawBreathingLayers([entry]);
+        ctx.restore();
+      }
+    };
     const _behindDraw = {
+      hoodTrim:      () => drawRearHoodTrim(),
       sideLeft:      () => drawEmoteLayers(sideLeftLayers),
       rightSideHair: () => drawEmoteLayers(rightSideHairLayers),
       baseLeftArm:   () => drawBreathingLayers(baseLeftArmLayers),
@@ -1985,7 +2260,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
         drawEmoteLayers(maskLayers); // The far-side face mask must remain behind the rear skull.
         if (headUrl && !skipHeadSprite) {
           const img = imgMap.get(headUrl);
-          if (img) drawLayerWithEmote(img, { ...getPortraitXformPreset('B'), sx: -getPortraitXformPreset('B').sx }, tintA, 1, headUrl);
+          if (img) drawLayerWithEmote(img, _behindPortraitXform(getPortraitXformPreset('B')), tintA, 1, headUrl);
         }
         // Back-view layers use the same head preset and pre-flip as the rear
         // skull so the final back-plane texture unflips each asymmetric horn.
@@ -1993,7 +2268,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
         for (const layer of behindUrLayers) {
           const img = imgMap.get(layer.url);
           if (img) drawLayerWithEmote(img,
-            { ...getPortraitXformPreset('B'), sx: -getPortraitXformPreset('B').sx },
+            _behindPortraitXform(getPortraitXformPreset('B')),
             'none', 1, layer.url);
         }
       },
@@ -2002,18 +2277,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
       hatUnder:      () => drawEmoteLayers(hatUnderLayers),
       hood:          () => {
         drawBreathingLayers(hoodBackLayers);
-        const rearTrim = _isFurLinedHood(hood) && hoodLayers[0]?.layer?.paletteColorKey === 'B' ? hoodLayers[0] : null; // Only the Fur-lined Hood uses its front trim as rear fur fringe.
-        if (!rearTrim) { drawBreathingLayers(hoodLayers); return; }
-        const xf = resolveXform(rearTrim.layer); // Match the rear trim's transformed source rectangle.
-        const height = PORTRAIT_L * xf.sy; // Crop the unrelated topmost 20% of the reused front trim without touching its fringe.
-        const cropTop = PORTRAIT_CH / 2 - xf.ax * PORTRAIT_L - height * 0.30; // Source pixels at y=35/173 and below remain visible.
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(0, cropTop, PORTRAIT_CW, PORTRAIT_CH);
-        ctx.clip();
-        drawBreathingLayers([rearTrim]);
-        ctx.restore();
-        drawBreathingLayers(hoodLayers.slice(1)); // The existing finehood-back shell covers the fur, preserving the intended edge.
+        drawBreathingLayers(hoodLayers.filter(entry => !rearHoodTrim.includes(entry))); // The trim was already drawn first, behind the body.
       },
       pauldron:      () => drawEmoteLayers(pauldronLayers),
       hatOver:       () => drawEmoteLayers(hatOverLayers),
@@ -2042,13 +2306,129 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     drawBreathingLayers(overwearLayers);
   }
   drawBreathingLayers(hoodBackLayers); // Rear hood cloth must sit behind the skull/head; front opening is drawn later with ordinary hood layers.
+  const cutoutApi = window.PortraitBeardHoodCutout;
+  const beardAuthoring = resolveBeardHoodAuthoring(facialHair, resolvedFighter);
+  const paintedBeardMask = renderOptions?.beardHoodCutoutMaskOverride || beardAuthoring.mask;
+  const whiskerMask = renderOptions?.beardHoodWhiskerMaskOverride || beardAuthoring.whiskers; // Priority beard marks defeat protected hood pixels.
+  const tuftRoots = renderOptions?.beardHoodTuftRootsOverride || beardAuthoring.roots;
+  let negotiatedBeard = null, negotiatedHood = null, negotiation = null, negotiationError = null; // Prepared before the beard's original stage; errors must not let protected hood pixels be carved.
+  if (cutoutApi && facialHairLayers.length && hoodLayers.length
+      && !hiddenCosmeticGroups.has(facialHair)
+      && (paintedBeardMask?.runs?.length || whiskerMask?.runs?.length
+        || beardAuthoring.requestMode==='silhouette')) {
+    const hoodPolicy = resolveHoodBeardPolicy(hood, resolvedFighter);
+    const canonicalArt = imageForTint === _imageForTint && !layerImageOverrides
+      && PORTRAIT_CW === cutoutApi.SIZE && PORTRAIT_CH === cutoutApi.SIZE;
+    // Custom preview composers may be stateful: never skip or resample their draws.
+    const canonicalBreathing = !breathingComposer || breathingComposer === window.portraitBreathingComposer
+      || (breathingComposer.hobunjiStaticBreathingOf === window.portraitBreathingComposer && !breathingComposer.getInterpolatedPoints()); // GPU-breathing variant: the shared composer with the body warp removed.
+    const preparedBreathing = canonicalArt && canonicalBreathing ? (() => {
+      const points = breathingComposer?.getInterpolatedPoints(speciesId,gender,nowMs,breathingPhaseOffset,seatId) || null;
+      return {points,anim:points ? breathingComposer.getAnimData(speciesId,gender) : null};
+    })() : null;
+    const preparedBeard = canonicalArt && !emoteDeformedPts ? new Map() : null;
+    const beardKey = preparedBeard ? beardHoodLayerKey(facialHairLayers,imgMap,resolveXform,preparedBeard) : null;
+    // Editor mask overrides can be mutable/non-JSON. Cache only the authored
+    // policy, and keep the pristine beard cache independent of those edits.
+    const authoredPolicy = !renderOptions?.beardHoodCutoutMaskOverride && !renderOptions?.beardHoodWhiskerMaskOverride
+      && !renderOptions?.beardHoodTuftRootsOverride;
+    const validStaticDeform = staticDeform == null || (Array.isArray(staticDeform)
+      && staticDeform.every(point => point == null || (Array.isArray(point)
+        && point.every(value => value == null || Number.isFinite(value)))));
+    const preparedHood = beardKey && preparedBreathing && !preparedBreathing.points && authoredPolicy && validStaticDeform ? new Map() : null;
+    const hoodKey = preparedHood ? beardHoodLayerKey(hoodLayers,imgMap,resolveXform,preparedHood) : null;
+    // Static deformation and every authoring permission value participate.
+    // Animated hoods always negotiate their current pixels; the unwarped
+    // beard can still reuse its pristine readback independently.
+    let resultKey = null; // Unserializable authoring data must not break the original compositor.
+    if (hoodKey) {
+      try {
+        resultKey = JSON.stringify([beardHoodIdentity(cutoutApi),beardKey,hoodKey,staticDeform,
+          paintedBeardMask,whiskerMask,tuftRoots,beardAuthoring.requestMode,
+          beardAuthoring.maxStretch,beardAuthoring.subdivision,beardAuthoring.aboveInfluence,
+          beardAuthoring.belowInfluence,hoodPolicy]);
+      } catch (_) { /* Preserve uncached behavior. */ }
+    }
+    const cached = resultKey ? _BEARD_HOOD_RESULT_CACHE.get(resultKey) : null;
+    if (cached) {
+      _beardHoodPerf.hits++;
+      negotiatedBeard = cached.beard;
+      negotiatedHood = cached.hood;
+      negotiation = {...cached.stats}; // Diagnostics cannot mutate the shared result.
+    } else {
+      if (resultKey) _beardHoodPerf.misses++; else _beardHoodPerf.bypasses++;
+      // Cache-owned canvases are immutable after the successful render.
+      // Dynamic/editor canvases are per-target scratch and never alias them.
+      const beardScratch = resultKey ? document.createElement('canvas')
+        : (canvas.hobunjiBeardHoodBeardCanvas || document.createElement('canvas'));
+      const hoodScratch = resultKey ? document.createElement('canvas')
+        : (canvas.hobunjiBeardHoodTempCanvas || document.createElement('canvas'));
+      const beardCtx = beardHoodReadContext(beardScratch);
+      const hoodCtx = beardHoodReadContext(hoodScratch);
+      beardCtx.clearRect(0,0,PORTRAIT_CW,PORTRAIT_CH);
+      hoodCtx.clearRect(0,0,PORTRAIT_CW,PORTRAIT_CH);
+      if (!resultKey) {
+        canvas.hobunjiBeardHoodBeardCanvas = beardScratch;
+        canvas.hobunjiBeardHoodTempCanvas = hoodScratch;
+      }
+      drawEmoteLayers(facialHairLayers, beardCtx, beardKey ? preparedBeard : null);
+      drawBreathingLayers(hoodLayers, hoodCtx, preparedBreathing, hoodKey ? preparedHood : null);
+      let beardImageData = beardKey ? _BEARD_HOOD_SOURCE_CACHE.get(beardKey) : null;
+      if (beardImageData) _beardHoodPerf.beardReadHits++;
+      else if (beardKey) {
+        try {
+          beardImageData = beardCtx.getImageData(0,0,PORTRAIT_CW,PORTRAIT_CH);
+          _BEARD_HOOD_SOURCE_CACHE.set(beardKey,beardImageData);
+          _beardHoodPerf.beardReads++;
+        } catch (_) { /* Shared negotiation retains its safe error fallback. */ }
+      }
+      // Reuse only the same canonical, static draw; dynamic hoods and custom
+      // preview composers keep their fresh readbacks. Beard-specific policy
+      // is deliberately absent from this pristine cloth key.
+      const clothKey = resultKey ? JSON.stringify([hoodKey,staticDeform]) : null;
+      let pristineCloth = clothKey ? _BEARD_HOOD_CLOTH_CACHE.get(clothKey) : null;
+      if (pristineCloth) _beardHoodPerf.clothReadHits++;
+      else if (clothKey) {
+        try {
+          pristineCloth = hoodCtx.getImageData(0,0,PORTRAIT_CW,PORTRAIT_CH);
+          _BEARD_HOOD_CLOTH_CACHE.set(clothKey,pristineCloth);
+          _beardHoodPerf.clothReads++;
+        } catch (_) { /* Fall through to the normal readback/error handling. */ }
+      }
+      const stretch = cutoutApi.stretchHoodToRoots(hoodScratch, tuftRoots, {
+        maxStretch:beardAuthoring.maxStretch,subdivision:beardAuthoring.subdivision,
+        aboveInfluence:beardAuthoring.aboveInfluence,belowInfluence:beardAuthoring.belowInfluence,
+        retainUnchangedImageData:true,pristineHoodImageData:pristineCloth
+      });
+      if (stretch.unchangedImageData) _beardHoodPerf.hoodReadHits++;
+      const result = cutoutApi.negotiateBeardHood(beardScratch, hoodScratch, paintedBeardMask, hoodPolicy.mask,
+        {hoodMoves:stretch.moves,permissionMode:hoodPolicy.mode,coneSpread:hoodPolicy.coneSpread,
+          topConeSpread:hoodPolicy.topConeSpread,topUpConeSpread:hoodPolicy.topUpConeSpread,
+          topDownConeLength:hoodPolicy.topDownConeLength,hoodAlphaFloor:hoodPolicy.alphaFloor,whiskerMask,
+          requestMode:beardAuthoring.requestMode,beardImageData,unchangedHoodImageData:stretch.unchangedImageData,
+          pristineHoodImageData:!stretch.applied && !stretch.error ? pristineCloth : null});
+      if (!result.error) {
+        negotiatedBeard = beardScratch;
+        negotiatedHood = hoodScratch;
+        negotiation = { ...result,maskPixels:result.approvedPixels,
+          requestedRoots:stretch.requested,stretchedRoots:stretch.stretched,
+          limitedRoots:stretch.limited,skippedRoots:stretch.missingRing,
+          deformationError:stretch.error||null };
+        if (resultKey && !stretch.error) _BEARD_HOOD_RESULT_CACHE.set(resultKey,{
+          width:PORTRAIT_CW,height:PORTRAIT_CH*2,beard:beardScratch,hood:hoodScratch,stats:{...negotiation}});
+      } else negotiationError=result.error;
+    }
+  }
+  const drawNegotiatedBeard = () => negotiatedBeard
+    ? ctx.drawImage(negotiatedBeard,0,0,PORTRAIT_CW,PORTRAIT_CH)
+    : drawEmoteLayers(facialHairLayers);
   const _beardBelowHead = _BEARD_BELOW_HEAD_SPECIES.has(String(speciesId || '').toLowerCase().replace(/_/g, '-'));
   drawEmoteLayers(sideLeftLayers);
-  if (_beardBelowHead) drawEmoteLayers(facialHairLayers);
+  if (_beardBelowHead) drawNegotiatedBeard();
   if (headUrl && !skipHeadSprite) { const img = imgMap.get(headUrl); if (img) drawLayerWithEmote(img, getPortraitXformPreset('B'), tintA, 1, headUrl); }
   const _isMaskSpecies = mouthImg && _isMouthMask(speciesId);
   drawEmoteLayers(rightSideHairLayers);
-  if (!_beardBelowHead) drawEmoteLayers(facialHairLayers);
+  if (!_beardBelowHead) drawNegotiatedBeard();
   drawEmoteLayers(frontHairLayers);
   drawEmoteLayers(eyesLayers);
   // Species anatomy is universally below hoods. Mashtzarr tusks are the sole
@@ -2106,7 +2486,38 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   drawEmoteLayers(upperFaceLayers);
   drawEmoteLayers(hatUnderLayers);
   drawEmoteLayers(elevatedEyeAccessoryLayers);
-  drawBreathingLayers(hoodLayers);
+  // The negotiated beard was drawn in its original location earlier.
+  // Only the front hood is composited here; never redraw the beard above eyes,
+  // head, cosmetics, or the face mask.
+  if (negotiatedHood) {
+    ctx.drawImage(negotiatedHood,0,0,PORTRAIT_CW,PORTRAIT_CH);
+    canvas.hobunjiBeardHoodCutout = negotiation;
+  } else if (negotiationError) {
+    drawBreathingLayers(hoodLayers); // Safe fallback: no unapproved hood cuts after failed readback.
+    canvas.hobunjiBeardHoodCutout = {applied:false,error:negotiationError};
+  } else if (cutoutApi && hoodLayers.length && facialHairLayers.length
+      && !hiddenCosmeticGroups.has(facialHair)
+      && (paintedBeardMask?.runs?.length || tuftRoots?.length)) {
+    // Existing legacy path: no explicit beard/hood arbitration was needed.
+    const cloth = canvas.hobunjiBeardHoodTempCanvas || document.createElement('canvas');
+    if (cloth.width !== PORTRAIT_CW) cloth.width = PORTRAIT_CW;
+    if (cloth.height !== PORTRAIT_CH) cloth.height = PORTRAIT_CH;
+    canvas.hobunjiBeardHoodTempCanvas = cloth;
+    const clothContext = beardHoodReadContext(cloth);
+    clothContext.clearRect(0,0,PORTRAIT_CW,PORTRAIT_CH);
+    drawBreathingLayers(hoodLayers, clothContext);
+    const stretch = cutoutApi.stretchHoodToRoots(cloth, tuftRoots, {
+      maxStretch:beardAuthoring.maxStretch,subdivision:beardAuthoring.subdivision,
+      aboveInfluence:beardAuthoring.aboveInfluence,belowInfluence:beardAuthoring.belowInfluence
+    });
+    const result = cutoutApi.applyToHood(cloth, paintedBeardMask);
+    ctx.drawImage(cloth,0,0,PORTRAIT_CW,PORTRAIT_CH);
+    canvas.hobunjiBeardHoodCutout = {applied:result.applied,maskPixels:result.cutPixels,
+      requestedRoots:stretch.requested,stretchedRoots:stretch.stretched,
+      limitedRoots:stretch.limited,skippedRoots:stretch.missingRing,deformationError:stretch.error||null};
+  } else {
+    drawBreathingLayers(hoodLayers);
+  }
   drawEmoteLayers(maskLayers); // Face masks sit over the hood opening in the front portrait (hood first, mask on top).
   if (!headCosmeticsOnly) drawEmoteLayers(pauldronLayers);
   for (const mid of aboveHoodBelowHatUrLayers) {
@@ -2158,12 +2569,15 @@ function _extractLayersFromParts(partsJson, paletteLayerMap, allowNonPortraitAss
           layers.push({
             url: portraitRelPath(imgUrl),
             ...(layer?.behindImage?.url ? { behindUrl: portraitRelPath(layer.behindImage.url) } : {}), // Keep rear-only artwork attached to its matching front layer and material role.
+            ...(layer.image?.frame ? { frame: { ...layer.image.frame } } : {}), // Padded PNG (big hats): where the standard layer canvas sits inside it.
+            ...(layer?.behindImage?.frame ? { behindFrame: { ...layer.behindImage.frame } } : {}),
             ax:  xf.ax     ?? 0,
             ay:  xf.ay     ?? 0,
             sx:  xf.scaleX ?? 1,
             sy:  xf.scaleY ?? 1,
             pos: layerName === 'back' ? 'back' : 'front',
             paletteColorKey,
+            layerRole, // Lets layered renderers (fur-hood stack) keep exposed wearer anatomy in its authored place.
             pixelDye: layer.pixelDye || null,
             materialKind: layer.materialKind || null, // Per-layer hybrid material survives cosmetic portrait layer extraction.
             xformPreset: 'B',
@@ -2316,20 +2730,28 @@ function portraitVariantKeysForFighter(fighter, option) {
   };
 
   pushCandidate(speciesId, gender);
-  if (kind === 'head') pushCandidate(speciesId, otherGender);
-  for (const parentSpeciesId of _speciesParentChain(speciesId)) {
-    pushCandidate(parentSpeciesId, gender);
-    if (kind === 'head') pushCandidate(parentSpeciesId, otherGender);
-  }
-  for (const neighbor of _fallbackNeighborSpecies(speciesId, gender, kind)) {
-    pushCandidate(neighbor.speciesId, neighbor.gender);
-    if (kind === 'head') pushCandidate(neighbor.speciesId, otherGender);
+  if (option?.fallbackVariantByGender) {
+    // Garments explicitly naming a gender fallback choose the wearer's own gender first,
+    // then inherited species of that gender, never an unrelated neighbor's opposite gender.
+    for (const parentSpeciesId of _speciesParentChain(speciesId)) pushCandidate(parentSpeciesId, gender);
+  } else {
+    if (kind === 'head') pushCandidate(speciesId, otherGender);
+    for (const parentSpeciesId of _speciesParentChain(speciesId)) {
+      pushCandidate(parentSpeciesId, gender);
+      if (kind === 'head') pushCandidate(parentSpeciesId, otherGender);
+    }
+    for (const neighbor of _fallbackNeighborSpecies(speciesId, gender, kind)) {
+      pushCandidate(neighbor.speciesId, neighbor.gender);
+      if (kind === 'head') pushCandidate(neighbor.speciesId, otherGender);
+    }
   }
 
   const keys = [];
   for (const candidate of candidates) {
     for (const speciesForm of candidate.speciesForms) keys.push(`${speciesForm}_${candidate.gender}`);
   }
+  const fallbackKey = option?.fallbackVariantByGender?.[gender]; // Used only when no same-gender wearer/parent art was authored.
+  if (typeof fallbackKey === 'string' && fallbackKey) keys.push(fallbackKey);
   return [...new Set(keys)];
 }
 
@@ -2341,10 +2763,112 @@ function resolveOptionLayers(option, fighter) {
   if (vl && fighter) {
     for (const key of portraitVariantKeysForFighter(fighter, option)) {
       const resolved = vl[key];
-      if (resolved && resolved.length) return resolved;
+      if (resolved && resolved.length) return _withoutBorrowedAnatomy(resolved, key, fighter);
     }
   }
   return option.layers || [];
+}
+
+// Exposed/exposedSkin layers (e.g. a mashtzarr hood's ear/tusk/trunk) are the
+// owning species' own anatomy. A wearer may inherit them from its own variant
+// or its parent species' (mammakhbuur -> mashtzarr), but never from a
+// fallback-group neighbour: kenkari borrowing the mashtzarr fur hood must not
+// grow a trunk. Filtered arrays are cached so per-render calls never allocate.
+const _BORROWED_ANATOMY_CACHE = new WeakMap();
+function _withoutBorrowedAnatomy(layers, variantKey, fighter) {
+  if (!layers.some(layer => layer?.layerRole === 'exposed' || layer?.layerRole === 'exposedSkin')) return layers;
+  const owner = _normalizeSpeciesKey(String(variantKey).replace(/_(male|female)$/i, ''));
+  const wearer = _normalizeSpeciesKey(fighter?.speciesId);
+  if (owner === wearer || _speciesParentChain(wearer).some(parent => _normalizeSpeciesKey(parent) === owner)) return layers;
+  let filtered = _BORROWED_ANATOMY_CACHE.get(layers);
+  if (!filtered) {
+    filtered = layers.filter(layer => layer?.layerRole !== 'exposed' && layer?.layerRole !== 'exposedSkin');
+    _BORROWED_ANATOMY_CACHE.set(layers, filtered);
+  }
+  return filtered;
+}
+
+function resolveBeardHoodAuthoring(option, fighter) {
+  if (!option) return {mask:null,whiskers:null,requestMode:null,roots:[],maxStretch:36,subdivision:4,aboveInfluence:100,belowInfluence:100};
+  const cutout = window.PortraitBeardHoodCutout;
+  if (fighter) {
+    const keys=portraitVariantKeysForFighter(fighter, option);
+    for (const key of keys) {
+      // Prefer variant artwork, but an EXACT species/gender may also author
+      // only cutout metadata while reusing a shared beard PNG. Never inherit
+      // another species' metadata from a fallback without matching artwork.
+      const exactSharedArt=key===keys[0]&&option.layers?.length&&(
+        Object.prototype.hasOwnProperty.call(option.variantHoodCutoutMasks||{},key)
+        ||Object.prototype.hasOwnProperty.call(option.variantHoodTuftRoots||{},key)
+        ||Object.prototype.hasOwnProperty.call(option.variantHoodTuftMaxStretch||{},key)
+        ||Object.prototype.hasOwnProperty.call(option.variantHoodTuftSubdivision||{},key)
+        ||Object.prototype.hasOwnProperty.call(option.variantHoodWhiskerMasks||{},key)
+        ||Object.prototype.hasOwnProperty.call(option.variantHoodCutoutRequestModes||{},key)
+      );
+      if (!option.variantLayers?.[key]?.length && !exactSharedArt) continue;
+      return {
+        mask:option.variantHoodCutoutMasks?.[key] ?? option.hoodCutoutMask ?? null,
+        whiskers:option.variantHoodWhiskerMasks?.[key] ?? option.hoodWhiskerMask ?? null,
+        requestMode:option.variantHoodCutoutRequestModes?.[key] ?? option.hoodCutoutRequestMode ?? null,
+        roots:cutout?.normalizeRoots(option.variantHoodTuftRoots?.[key] ?? option.hoodTuftRoots),
+        maxStretch:Number.isFinite(option.variantHoodTuftMaxStretch?.[key])
+          ? option.variantHoodTuftMaxStretch[key] : option.hoodTuftMaxStretch,
+        subdivision:cutout?.normalizeSubdivision(
+          option.variantHoodTuftSubdivision?.[key] ?? option.hoodTuftSubdivision),
+        aboveInfluence:cutout?.normalizeVerticalInfluence(
+          option.variantHoodTuftAboveInfluence?.[key] ?? option.hoodTuftAboveInfluence),
+        belowInfluence:cutout?.normalizeVerticalInfluence(
+          option.variantHoodTuftBelowInfluence?.[key] ?? option.hoodTuftBelowInfluence),
+      };
+    }
+  }
+  return {mask:option.hoodCutoutMask||null,whiskers:option.hoodWhiskerMask||null,
+    requestMode:option.hoodCutoutRequestMode||null,
+    roots:cutout?.normalizeRoots(option.hoodTuftRoots)||[],
+    maxStretch:option.hoodTuftMaxStretch,
+    subdivision:cutout?.normalizeSubdivision(option.hoodTuftSubdivision),
+    aboveInfluence:cutout?.normalizeVerticalInfluence(option.hoodTuftAboveInfluence),
+    belowInfluence:cutout?.normalizeVerticalInfluence(option.hoodTuftBelowInfluence)};
+}
+
+function resolveHoodBeardPolicy(option, fighter) {
+  const api=window.PortraitBeardHoodCutout;
+  if (!option) return {mask:null,mode:'auto',coneSpread:0,
+    topConeSpread:null,topUpConeSpread:0,topDownConeLength:200,alphaFloor:242};
+  let mask=option.beardCutoutAllowedMask??null;
+  let mode=option.beardCutoutPermissionMode;
+  let spread=option.beardCutoutConeSpread;
+  let topSpread=option.beardCutoutTopConeSpread; // A missing value leaves existing whisker priority unchanged.
+  let topUpSpread=option.beardCutoutTopUpConeSpread; // Independent widening above the top inner rim.
+  let topDownLength=option.beardCutoutTopDownConeLength; // Per-rim vertical reach of the drooping lower cone.
+  let floor=option.beardCutoutPaintAlphaFloor; // 8-bit near-opaque hood paint / automatic ring threshold.
+  if (fighter) {
+    for(const key of portraitVariantKeysForFighter(fighter,option)){
+      const hasMode=Object.prototype.hasOwnProperty.call(option.variantBeardCutoutPermissionMode||{},key);
+      const hasMask=Object.prototype.hasOwnProperty.call(option.variantBeardCutoutAllowedMasks||{},key);
+      const hasSpread=Object.prototype.hasOwnProperty.call(option.variantBeardCutoutConeSpread||{},key);
+      const hasTopSpread=Object.prototype.hasOwnProperty.call(option.variantBeardCutoutTopConeSpread||{},key);
+      const hasTopUpSpread=Object.prototype.hasOwnProperty.call(option.variantBeardCutoutTopUpConeSpread||{},key);
+      const hasTopDownLength=Object.prototype.hasOwnProperty.call(option.variantBeardCutoutTopDownConeLength||{},key);
+      const hasFloor=Object.prototype.hasOwnProperty.call(option.variantBeardCutoutPaintAlphaFloor||{},key);
+      if(!hasMode&&!hasMask&&!hasSpread&&!hasTopSpread&&!hasTopUpSpread&&!hasTopDownLength&&!hasFloor)continue;
+      if(hasMask)mask=option.variantBeardCutoutAllowedMasks[key];
+      if(hasMode)mode=option.variantBeardCutoutPermissionMode[key];
+      if(hasSpread)spread=option.variantBeardCutoutConeSpread[key];
+      if(hasTopSpread)topSpread=option.variantBeardCutoutTopConeSpread[key];
+      if(hasTopUpSpread)topUpSpread=option.variantBeardCutoutTopUpConeSpread[key];
+      if(hasTopDownLength)topDownLength=option.variantBeardCutoutTopDownConeLength[key];
+      if(hasFloor)floor=option.variantBeardCutoutPaintAlphaFloor[key];
+      break;
+    }
+  }
+  const resolvedMode=['auto','painted','all'].includes(mode)
+    ? mode : (mask?'painted':'auto'); // Existing authored masks remain painted; absent policies use a generated cone.
+  return {mask,mode:resolvedMode,coneSpread:api?.normalizeConeSpread(spread)??0,
+    topConeSpread:topSpread==null?null:(api?.normalizeConeSpread(topSpread)??0),
+    topUpConeSpread:api?.normalizeConeSpread(topUpSpread)??0,
+    topDownConeLength:api?.normalizeCoverLength(topDownLength)??200,
+    alphaFloor:api?.alphaFloor(floor??242,242)??242};
 }
 
 function portraitOptionFromJson(entry, json) {
@@ -2392,11 +2916,92 @@ function portraitOptionFromJson(entry, json) {
                          : tintSlot);
   const hairSlot = json.hairSlot || null; // 'front' | 'back' | 'side' | 'side-L'
   const portraitSlot = json.portraitSlot || null; // 'eyes' | 'upperFace' | 'facialHair' | 'hairFront' | 'hairBack' | 'hairSide' | 'hairSideL'
+  const fallbackVariantByGender = json.fallbackVariantByGender || null; // Shared with clothing previews.
   const onlyExactSpeciesVariant = json.onlyExactSpeciesVariant === true; // Used by incomplete-variant equipment such as Bzabag's prize helm.
+  const rewardOnly = json.rewardOnly === true; // Authored quest prizes may be equipped explicitly but must not be randomly assigned.
   const hoodLayering = json.hoodLayering || null; // 'under' means hat renders under hood; default is over
   const specialHeadwearRules = json.specialHeadwearRules !== false; // False makes low-profile pieces behave like ordinary baked head cosmetics.
   const originalId = (json.appearance && json.appearance.originalId) || null;
-  return { id: shortId, label, tintSlot: resolvedTintSlot, layers, variantLayers, slot: json.slot || null, portraitSlot, colorRange, hairSlot, tags, materialTag, hoodLayering, specialHeadwearRules, originalId, onlyExactSpeciesVariant };
+  const maskApi = window.PortraitBeardHoodCutout;
+  const hoodCutoutMask = maskApi?.normalizeMask?.(json.hoodCutoutMask) || null;
+  const hoodWhiskerMask = maskApi?.normalizeMask?.(json.hoodWhiskerMask) || null;
+  const hoodCutoutRequestMode = ['silhouette','painted'].includes(json.hoodCutoutRequestMode)
+    ? json.hoodCutoutRequestMode : null; // Each beard's own art supplies the automatic request. // Priority whisker pixels belong to beard cosmetic.
+  const variantHoodCutoutRequestModes = {}; // Variant metadata can switch request shape without copying another beard mask.
+  const variantHoodWhiskerMasks = {}; // Shared/variant whisker paint is independent from normal requests. // Authored in front-portrait coordinates, independent of beard art tint.
+  const hoodTuftRoots = maskApi?.normalizeRoots?.(json.hoodTuftRoots) || []; // Optional inner-ring stretch targets, not extra beard geometry.
+  const hoodTuftMaxStretch = json.hoodTuftMaxStretch != null && Number.isFinite(Number(json.hoodTuftMaxStretch))
+    ? Math.max(0,Math.min(64,Number(json.hoodTuftMaxStretch))) : 36; // Fractional displacement budget: 0 disables, no sudden all-or-nothing threshold.
+  const hoodTuftSubdivision = maskApi?.normalizeSubdivision?.(json.hoodTuftSubdivision) ?? 4; // 1 broad to 16 local; 4 matches earlier deformation.
+  const hoodTuftAboveInfluence = maskApi?.normalizeVerticalInfluence?.(json.hoodTuftAboveInfluence) ?? 100; // Above the marker; defaults to full legacy deformation.
+  const hoodTuftBelowInfluence = maskApi?.normalizeVerticalInfluence?.(json.hoodTuftBelowInfluence) ?? 100; // Below the marker; independently controlled.
+  const variantHoodTuftAboveInfluence = {}; // Optional per-variant upper falloff strength.
+  const variantHoodTuftBelowInfluence = {}; // Optional per-variant lower falloff strength.
+  const variantHoodTuftSubdivision = {}; // Individual variant beard art can set its own influence locality.
+  const variantHoodTuftMaxStretch = {}; // Species-specific settings, when explicitly authored.
+  const variantHoodTuftRoots = {}; // Species-specific tuft positions match the same resolved beard artwork.
+  const beardCutoutAllowedMask = maskApi?.normalizeMask?.(json.beardCutoutAllowedMask) || null;
+  const beardCutoutPermissionMode = ['auto','painted','all'].includes(json.beardCutoutPermissionMode)
+    ? json.beardCutoutPermissionMode : null; // Missing field selects painted if an authored mask exists, otherwise auto.
+  const beardCutoutConeSpread = maskApi?.normalizeConeSpread?.(json.beardCutoutConeSpread) ?? 0; // Cone expansion below detected inner ring.
+  const beardCutoutTopConeSpread = json.beardCutoutTopConeSpread == null ? null
+    : (maskApi?.normalizeConeSpread?.(json.beardCutoutTopConeSpread)??0); // Optional upper cover cone; legacy hoods have none.
+  const beardCutoutTopUpConeSpread = maskApi?.normalizeConeSpread?.(json.beardCutoutTopUpConeSpread)??0; // Independent cone widening ABOVE the overhang.
+  const beardCutoutTopDownConeLength = maskApi?.normalizeCoverLength?.(json.beardCutoutTopDownConeLength)??200; // Maximum downward droop before lower rim.
+  const beardCutoutPaintAlphaFloor = maskApi?.alphaFloor?.(json.beardCutoutPaintAlphaFloor??242,242) ?? 242; // Hood painting and automatic ring share an 8-bit opacity floor.
+  const variantBeardCutoutPermissionMode = {}; // Explicit variant choice of auto/painted/allow-all.
+  const variantBeardCutoutConeSpread = {}; // Per-variant expansion rate.
+  const variantBeardCutoutTopConeSpread = {}; // Species-specific downward upper-rim cone widening.
+  const variantBeardCutoutTopUpConeSpread = {}; // Species-specific upward widening.
+  const variantBeardCutoutTopDownConeLength = {}; // Species-specific downward length cap.
+  const variantBeardCutoutPaintAlphaFloor = {}; // Per-species hood opacity threshold. // A hood-owned removal permission mask; null is legacy fully-removable.
+  const variantBeardCutoutAllowedMasks = {}; // Explicit empty masks mean this hood variant forbids all beard penetration.
+  const variantHoodCutoutMasks = {}; // Stored per species/gender when the cosmetic supplies variant artwork.
+  for (const [key, value] of Object.entries(json.speciesVariants || {})) {
+    const mask = maskApi?.normalizeMask?.(value?.hoodCutoutMask);
+    const whiskers = maskApi?.normalizeMask?.(value?.hoodWhiskerMask);
+    if (whiskers) variantHoodWhiskerMasks[key]=whiskers;
+    if (['silhouette','painted'].includes(value?.hoodCutoutRequestMode))
+      variantHoodCutoutRequestModes[key]=value.hoodCutoutRequestMode;
+    if (mask) variantHoodCutoutMasks[key] = mask; // An explicitly empty variant mask clears the shared cutout.
+    const allowed = maskApi?.normalizeMask?.(value?.beardCutoutAllowedMask);
+    if (allowed) variantBeardCutoutAllowedMasks[key] = allowed;
+    if (['auto','painted','all'].includes(value?.beardCutoutPermissionMode))
+      variantBeardCutoutPermissionMode[key]=value.beardCutoutPermissionMode;
+    if (value?.beardCutoutConeSpread != null)
+      variantBeardCutoutConeSpread[key]=maskApi?.normalizeConeSpread?.(value.beardCutoutConeSpread)??0;
+    if (Object.prototype.hasOwnProperty.call(value||{},'beardCutoutTopConeSpread'))
+      variantBeardCutoutTopConeSpread[key]=value.beardCutoutTopConeSpread==null
+        ? null : (maskApi?.normalizeConeSpread?.(value.beardCutoutTopConeSpread)??0); // null explicitly disables shared upper cover.
+    if (value?.beardCutoutTopUpConeSpread != null)
+      variantBeardCutoutTopUpConeSpread[key]=maskApi?.normalizeConeSpread?.(value.beardCutoutTopUpConeSpread)??0;
+    if (value?.beardCutoutTopDownConeLength != null)
+      variantBeardCutoutTopDownConeLength[key]=maskApi?.normalizeCoverLength?.(value.beardCutoutTopDownConeLength)??200;
+    if (value?.beardCutoutPaintAlphaFloor != null)
+      variantBeardCutoutPaintAlphaFloor[key]=maskApi?.alphaFloor?.(value.beardCutoutPaintAlphaFloor,242)??242;
+    if (Array.isArray(value?.hoodTuftRoots))
+      variantHoodTuftRoots[key] = maskApi?.normalizeRoots?.(value.hoodTuftRoots) || []; // [] explicitly disables inherited shared corners.
+    if (Number.isFinite(Number(value?.hoodTuftMaxStretch)) && value?.hoodTuftMaxStretch != null)
+      variantHoodTuftMaxStretch[key] = Math.max(0,Math.min(64,Number(value.hoodTuftMaxStretch)));
+    if (value?.hoodTuftSubdivision != null)
+      variantHoodTuftSubdivision[key] = maskApi?.normalizeSubdivision?.(value.hoodTuftSubdivision) ?? 4;
+    if (value?.hoodTuftAboveInfluence != null)
+      variantHoodTuftAboveInfluence[key] = maskApi?.normalizeVerticalInfluence?.(value.hoodTuftAboveInfluence) ?? 100;
+    if (value?.hoodTuftBelowInfluence != null)
+      variantHoodTuftBelowInfluence[key] = maskApi?.normalizeVerticalInfluence?.(value.hoodTuftBelowInfluence) ?? 100;
+  }
+  return { id: shortId, label, tintSlot: resolvedTintSlot, layers, variantLayers, fallbackVariantByGender, slot: json.slot || null, portraitSlot, colorRange, hairSlot, tags, materialTag, hoodLayering, specialHeadwearRules, originalId, onlyExactSpeciesVariant, rewardOnly, hoodCutoutMask, variantHoodCutoutMasks, hoodTuftRoots, variantHoodTuftRoots, hoodTuftMaxStretch, variantHoodTuftMaxStretch, hoodTuftSubdivision, variantHoodTuftSubdivision,
+    hoodTuftAboveInfluence, hoodTuftBelowInfluence,
+    variantHoodTuftAboveInfluence, variantHoodTuftBelowInfluence,
+    beardCutoutAllowedMask, variantBeardCutoutAllowedMasks,
+    beardCutoutPermissionMode,variantBeardCutoutPermissionMode,
+    beardCutoutConeSpread,variantBeardCutoutConeSpread,
+    beardCutoutTopConeSpread,variantBeardCutoutTopConeSpread,
+    beardCutoutTopUpConeSpread,variantBeardCutoutTopUpConeSpread,
+    beardCutoutTopDownConeLength,variantBeardCutoutTopDownConeLength,
+    beardCutoutPaintAlphaFloor,variantBeardCutoutPaintAlphaFloor,
+    hoodWhiskerMask,variantHoodWhiskerMasks,
+    hoodCutoutRequestMode,variantHoodCutoutRequestModes };
 }
 
 const portraitSpeciesLoadStatus = { phase: 'idle', loaded: 0, retryCount: 0, lastError: null }; // Copied by Pixel Probe; species failures must not be cached as a complete portrait registry.
@@ -2444,7 +3049,7 @@ async function loadPortraitCosmetics(configBase) {
       const opt = portraitOptionFromJson(entry, json);
       if (opt.layers.length || Object.keys(opt.variantLayers).length) {
         optionCache.set(entry.id, opt);
-        indexEntries.push(entry);
+        if (!entry.legacyOnly) indexEntries.push(entry); // Old save IDs resolve through optionCache without becoming duplicate selectable hats.
       }
     }
   }));
@@ -3006,6 +3611,16 @@ function hatHideRuleFor(hatId, randomizationRules) {
  *   per-category weights map (see weightedPickRng docs above). When omitted the selection
  *   falls back to the original uniform-random behaviour.
  */
+// Body C uses existing material swatches rather than clothing unlock state.
+function getRakakoanEyepatchPalette() {
+  const catalog = window.SCRATCHBONES_CONFIG?.game?.dyes?.catalog || [];
+  const cream = catalog.find(dye => dye.id === 'dye:CLOTH:cream');
+  const leather = window.ClothingDyeGroups?.palette?.('leather') || catalog.filter(dye => dye.group === 'leather');
+  return [/^#[0-9a-f]{6}$/i.test(cream?.hex || '') ? cream : { hex: '#FFF0CC', label: 'Cream' }, ...leather]
+    .filter(dye => /^#[0-9a-f]{6}$/i.test(dye?.hex || ''))
+    .map(dye => ({ ...(dye.color || {}), hex: dye.hex, label: dye.label }));
+}
+
 function randomProfileSeeded(rng, fighters, hairFrontOptions, hairBackOptions, hairSideOptions, hairSideLOptions, eyesOptions, upperFaceOptions, facialHairOptions, bodyColorRangesByGender, allowedCosmeticsByFighter, hatOptions, hoodOptions, cosmeticWeightsByFighter, torsoPortraitOptions, armPortraitOptions, forcedCosmeticsByFighter, conditionalCosmeticsByFighter, randomizationRulesByFighter, mandatoryCosmeticSlotsByFighter, exclusiveCosmeticsByFighter) {
   const pickRng   = (arr) => arr[Math.floor(rng() * arr.length)];
   const fighterInput = pickRng(fighters);
@@ -3070,7 +3685,7 @@ function randomProfileSeeded(rng, fighters, hairFrontOptions, hairBackOptions, h
   const filteredEyes       = applySlotRules(filterArr(eyesOptions), 'eyes')       ?? [];
   const filteredUpperFace  = applySlotRules(filterArr(upperFaceOptions), 'upperFace')  ?? [];
   const filteredFacialHair = applySlotRules(filterArr(facialHairOptions), 'facialHair') ?? [];
-  const filteredHat        = applySlotRules(filterArr(hatOptions), 'hat') ?? [{ id: 'none', label: 'No Hat', tintSlot: null, layers: [] }];
+  const filteredHat        = applySlotRules(filterArr(hatOptions?.filter(option => !option.rewardOnly)), 'hat') ?? [{ id: 'none', label: 'No Hat', tintSlot: null, layers: [] }]; // Reward-only hats remain loadable and equippable, never random NPC/character-creation options.
   const filteredHood       = applySlotRules(filterArr(hoodOptions), 'hood') ?? [{ id: 'none', label: 'No Hood', tintSlot: null, layers: [] }];
 
   let hairFront  = weightedPickRng(filteredHairFront.length  ? filteredHairFront  : [{ id: 'none', label: 'No Front Hair', tintSlot: null, layers: [] }], weights?.hairFront,  rng);
@@ -3280,6 +3895,10 @@ function randomProfileSeeded(rng, fighters, hairFrontOptions, hairBackOptions, h
       ? bodyColors.CLOTH
       : randomColorFromRangeSeeded(hatSourceRange, rng);
   }
+  if (_normalizeSpeciesKey(fighter.speciesId) === 'rakakoan') {
+    const palette = getRakakoanEyepatchPalette(); // Seeded NPC eyepatches use the same swatches as the creator.
+    if (palette.length) bodyColors.C = { ...palette[Math.min(palette.length - 1, Math.floor(rng() * palette.length))] };
+  }
   return ensurePortraitClothingPaletteColors(
     { fighter, hairFront, hairBack, hairSide, hairSideL, hood, mask, eyes, upperFace, facialHair, hat, torsoCosmetic, armCosmetic, bodyColors },
     rng,
@@ -3327,6 +3946,7 @@ window.setPortraitConfig = setPortraitConfig;
 window.resolvePortraitAssetUrl = resolvePortraitAssetUrl; // Shared by material processors that must resolve source art through the same asset root as portrait rendering.
 window.getPortraitFighters = () => FIGHTERS;
 window.preloadAllPortraitSprites = preloadAllPortraitSprites;
+window.preloadPortraitAsset = loadImg; // Startup full preload uses the same authored source cache as profile rendering.
 window.getPortraitXformPreset = getPortraitXformPreset;
 
 // Kept as a real constant (not just a property on renderProfile) because
@@ -3341,10 +3961,13 @@ renderProfile.defaultBehindLayerOrder = DEFAULT_BEHIND_LAYER_ORDER;
 
 window.loadPortraitCosmetics = loadPortraitCosmetics;
 window.renderPortraitProfile = renderProfile;
+window.getPortraitCanvasLogicalSize = () => ({ width: PORTRAIT_CW, height: PORTRAIT_CH }); // Logical portrait square, for overflow bakes that pad around it.
 // renderProfile is also exported as window.renderProfile for consumers that check that name
 // (bootstrap.js, scratchbones-lobby.js).
 window.renderProfile = renderProfile;
+window.PortraitBlink = Object.freeze({ shouldRender: shouldRenderBlink }); // Same shared per-head timing a render consults; see blinkOverride.
 window.randomPortraitProfileSeeded = randomProfileSeeded;
+window.getRakakoanEyepatchPalette = getRakakoanEyepatchPalette;
 window.randomColorFromRangeSeeded = randomColorFromRangeSeeded;
 window.ensurePortraitClothingPaletteColors = ensurePortraitClothingPaletteColors;
 window.drawPortraitLayerWarped = drawPortraitLayerWarped;

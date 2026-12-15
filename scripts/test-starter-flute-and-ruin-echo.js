@@ -39,7 +39,7 @@ function testStarterGrant() {
   assert.equal(existingGear.tools.flute,true);
   assert.equal(existingSlots.instrument,'kurraya','migration never overrides the chosen instrument');
   assert.equal(old.saves.slots,0);
-  assert.match(read('docs/onboarding-core.js'),/equipmentSlots:\s*\{ instrument: 'flute' \}/,'new characters start assigned');
+  assert.match(read('docs/onboarding-core.js'),/equipmentSlots:\s*\{[^}]*\binstrument: 'flute'[^}]*\}/,'new characters start assigned');
 }
 
 function testFluteSpriteMatte() {
@@ -95,11 +95,12 @@ async function testMidiFallback() {
   assert(Math.abs(played[1]/played[0]-2)<1e-8,'an octave must double the oscillator frequency');
 }
 
-async function testIframeEchoInput() {
+async function testIframeEchoInput(instrument='flute') {
   const html=read('docs/assets/minigames/kurraya-puzzle.html');
   const embedded=html.match(/<script>\s*([\s\S]*?)<\/script>/)?.[1]; // Execute the shipped eight-note iframe itself, not a simplified imitation.
   assert(embedded,'eight-note puzzle iframe must contain its playable script');
   const messages=[], timers=[]; // Captures completion events and advances playback delays without a browser or waiting for real seconds.
+  const audioEvents=[]; // Verifies an echo's plucked notes retain a sounding window before each stop.
   const listeners={};
   const makeNode=()=>({
     textContent:'',value:'',disabled:false,hidden:false,children:[],style:{},
@@ -113,7 +114,7 @@ async function testIframeEchoInput() {
   const ids=Object.fromEntries(['notes','result','songList','debug','echoReplay','bookToggle','bookHint','diagnostics'].map(name=>[name,makeNode()]));
   const music={
     SCALES:{'Pentatonic Major':[0,2,4,7,9]},NOTE_CODES:require('../docs/js/kurraya-puzzle.js').NOTE_CODES,
-    createSampler:()=>({ready:()=>Promise.resolve(),play:()=>Promise.resolve(true),stop:noop,diagnostics:{ready:true}}),
+    createSampler:()=>({ready:()=>Promise.resolve(),play:()=>{audioEvents.push({kind:'play'});return Promise.resolve(true);},stop:()=>audioEvents.push({kind:'stop'}),diagnostics:{ready:true}}),
     listSongs:()=>[],settings:()=>({scale:'Pentatonic Major',tonicMidi:60}),noteName:midi=>String(midi),
     pitchFor:index=>60+index,matchSuffix:()=>null,setSettings:noop,
   }; // A deterministic silent audio transport keeps this focused on the real Simon Says sequence/state machine.
@@ -121,17 +122,26 @@ async function testIframeEchoInput() {
     window:{KurrayaPuzzle:music,addEventListener:(name,fn)=>{listeners[name]=fn;}},
     document:{getElementById:id=>ids[id],createElement:()=>makeNode(),activeElement:{tagName:'BODY'}},
     parent:{postMessage:data=>messages.push(data)},
-    location:{search:'?instrument=flute'},URLSearchParams,
-    setTimeout:(fn,ms)=>{timers.push(fn);if(ms!==850&&ms!==1800)queueMicrotask(fn);return timers.length;}, // Watchdog timeouts must not fire before an immediately ready audio context in this test.
+    location:{search:'?instrument='+instrument},URLSearchParams,
+    setTimeout:(fn,ms)=>{timers.push(fn);if(ms!==850&&ms!==1800){audioEvents.push({kind:'delay',ms});queueMicrotask(fn);}return timers.length;}, // Watchdog timeouts must not fire before an immediately ready audio context in this test.
   };
   vm.runInNewContext(embedded,sandbox,{filename:'kurraya-puzzle.html inline'});
   const api=sandbox.window.HobunjiPuzzleInstrument;
   assert.equal(api.playNote(0),true);
   assert.equal(messages.filter(entry=>entry.type==='puzzle-note'&&entry.noteIndex===0).length,1,'ordinary instrument note is sent to the ruin regardless of audio loading');
+  const exampleStart=audioEvents.length;
   assert(api.startEchoChallenge('test-puzzle',[0,1,7]));
   const settle=async()=>{for(let i=0;i<80;i++)await Promise.resolve();};
   await settle();
   assert.equal(api.getState().echo.phase,'input','challenge example must finish before note input is accepted');
+  if(instrument!=='flute'){
+    const example=audioEvents.slice(exampleStart);
+    const firstPlay=example.findIndex(event=>event.kind==='play');
+    const firstStop=example.findIndex((event,index)=>index>firstPlay&&event.kind==='stop');
+    assert(firstPlay>=0&&firstStop>firstPlay,'the plucked echo example must start and end each note');
+    assert(example.slice(firstPlay+1,firstStop).some(event=>event.kind==='delay'&&event.ms>100),
+      'a plucked echo note must be audible before stop(), not silenced in its own callback');
+  }
   assert.equal(api.playNote(0),true);
   assert.equal(api.playNote(3),true);
   assert.equal(api.getState().echo.phase,'retry');
@@ -155,6 +165,7 @@ function testChallengeHandoff() {
   const win={
     addEventListener:(name,callback)=>{(fns[name]||=[]).push(callback);},
     dispatchEvent:event=>out.push(['event',event.type,event.detail.id ?? event.detail.noteIndex]),
+    KurrayaPuzzle:{NOTE_CODES:require('../docs/js/kurraya-puzzle.js').NOTE_CODES}, // Host-side key map must be usable even before the puzzle iframe finishes loading.
     KurrayaInstrument:{beginFlute:()=>out.push('flute-begin'),endFlute:()=>out.push('flute-end')},
   };
   class CustomEvent {constructor(type,options){this.type=type;this.detail=options.detail;}}
@@ -167,7 +178,8 @@ function testChallengeHandoff() {
     listInstrumentPerformers:()=>[],beginMusicCamera:noop,endMusicCamera:noop,
     refreshActionBar:noop,showToast:noop,
   });
-  assert.equal(win.MusicMinigame.beginPlayerSession({echoChallenge:{id:'test-echo',notes:[7,0,2,1]}}),true);
+  assert.equal(win.MusicMinigame.beginPlayerSession({initialMode:'performance',echoChallenge:{id:'test-echo',notes:[7,0,2,1]}}),true);
+  assert.equal(win.MusicMinigame.state.instrumentMode,'puzzle','echo sessions override a requested Performance start');
   assert.match(frame.src,/instrument=flute/);
   assert.equal(win.MusicMinigame.switchInstrumentMode('performance'),false,'challenge cannot switch to performance mode');
   loads.load();
@@ -188,6 +200,11 @@ function testChallengeHandoff() {
   sendNote(99);
   assert.equal(out.filter(item=>Array.isArray(item)&&item[1]==='hobunji-kurraya-puzzle-note').length,1,'the bridge forwards only valid single-note events');
   assert(out.some(item=>Array.isArray(item)&&item[1]==='hobunji-kurraya-puzzle-note'&&item[2]===5));
+  loads.load(); // Start the host keyboard handler with an iframe that has no playable audio function yet.
+  const beforeKeyboard=out.filter(item=>Array.isArray(item)&&item[1]==='hobunji-kurraya-puzzle-note').length;
+  fns.keydown.at(-1)({code:'KeyA',repeat:false,timeStamp:200,preventDefault:noop,stopImmediatePropagation:noop});
+  assert.equal(out.filter(item=>Array.isArray(item)&&item[1]==='hobunji-kurraya-puzzle-note').length,beforeKeyboard+1,
+    'a physical host key is judged immediately even when the iframe audio UI has not loaded');
   win.MusicMinigame.close();
 }
 
@@ -198,7 +215,7 @@ function testTimedRuinMelodyWiring(){
   const plan=read('docs/js/ruin-layer-plan.js');
   assert.match(ruin,/set\.session=composer\.createSession\(song/,'each random-ruin melody uses the shared timed judge');
   assert.match(ruin,/set\.session\?\.step\(dt,down\)/,'the physical plate owns the timed note clock');
-  assert.match(ruin,/set\.session\?\.note\(note\)/,'input is judged by timing, pitch and plate occupancy');
+  assert.match(ruin,/set\.session\?\.note\(note,event\.detail\.pressedAtMs\)/,'input is judged by timing, pitch and plate occupancy');
   assert.doesNotMatch(ruin,/replayEchoSet|matchSuffix\?\.\(set\.heardNotes/,'the sample demo and untimed suffix matcher must not return');
   assert.match(layered,/installTimedSession\(composer,song\)/,'layered ruins use the same cave melody judge');
   assert.doesNotMatch(layered,/onMelodyResult=/,'an echo-result message must not bypass the timed score');
@@ -224,6 +241,33 @@ function testTimedRuinMelodyWiring(){
     assert.equal(session.note(note.index),true,'correct timed note is accepted');
   }
   assert.equal(solved,1,'only the complete timed melody solves');
+  let clockMs=0; // A stalled score tick can run after a physical note event without changing that event's original time.
+  const delayed=composer.createSession(song,{clockMs:()=>clockMs});
+  delayed.step(0,true);
+  const first=song.notes[0],second=song.notes[1]; // Two consecutive real notes exercise the retained pre-stall progress.
+  assert.equal(delayed.note(first.index,(first.startTick+.1)*song.secondsPerTick*1000),true);
+  clockMs=(second.startTick+second.lengthTicks+1)*song.secondsPerTick*1000;
+  delayed.step(0,true); // Simulate one blocked render/frame that jumps beyond the second note's window.
+  assert.equal(delayed.snapshot().progress,0,'the displayed score may reset when its deadline passes');
+  assert.equal(delayed.note(second.index,(second.startTick+.1)*song.secondsPerTick*1000),true,
+    'late-delivered physical note recovers its original score slot rather than suffering render delay');
+  const musicHost=read('docs/js/music-minigame.js'); // The host, not the iframe audio loop, owns the note timestamp and scoring order.
+  const controller=read('docs/js/controller-input.js'); // Shared poll preserves an unclamped prior timestamp for optional hardware timing.
+  assert.match(musicHost,/pad\?\.timestamp/,'Gamepad API timestamps can recover a note edge after a stalled controller poll');
+  assert.match(musicHost,/controllerPuzzlePressMs\(frame\)/,'controller note dispatch keeps the measured hardware input time');
+  assert.match(musicHost,/lastPuzzleDisplaySignature/,'unchanged puzzle legends do not rerender on each note');
+  assert.match(controller,/frame\.previousNow = lastNow/,'controller input exposes the prior poll boundary');
+
+  const helperStart=musicHost.indexOf('  function controllerPuzzlePressMs(frame) {'); // Run the shipped controller note timestamp helper, not a copied implementation.
+  const helperEnd=musicHost.indexOf('  function publishPuzzleNote(',helperStart); // The following function boundary isolates the pure timing policy from the DOM host.
+  assert(helperStart>=0&&helperEnd>helperStart,'controller puzzle timing helper is present');
+  const controllerPressTime=vm.runInNewContext('(() => { const puzzlePressMs=()=>1100; '+musicHost.slice(helperStart,helperEnd)+' return controllerPuzzlePressMs; })()'); // Uses only a fixed fallback clock.
+  const inputFrame={now:1100,previousNow:1000,padChanged:false,pad:{timestamp:1050}}; // Deliberately late poll with a valid hardware input update.
+  assert.equal(controllerPressTime(inputFrame),1050,'hardware timestamp survives an expensive controller polling gap');
+  assert.equal(controllerPressTime({...inputFrame,pad:{timestamp:900}}),1100,'previously sampled gamepad data cannot backdate a new note');
+  assert.equal(controllerPressTime({...inputFrame,padChanged:true}),1100,'switching gamepads cannot borrow the previous device timestamp');
+  assert.equal(controllerPressTime({...inputFrame,pad:{timestamp:1200}}),1100,'future-dated hardware samples fall back to the current poll');
+  assert.equal(controllerPressTime({...inputFrame,pad:{timestamp:0}}),1100,'browsers without gamepad timestamps use the current poll');
 }
 
 (async()=>{
@@ -231,6 +275,7 @@ function testTimedRuinMelodyWiring(){
   testFluteSpriteMatte();
   await testMidiFallback();
   await testIframeEchoInput();
+  await testIframeEchoInput('kurraya');
   testChallengeHandoff();
   testTimedRuinMelodyWiring();
   console.log('starter flute + timed ruin melody tests passed');

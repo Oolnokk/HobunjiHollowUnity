@@ -10,6 +10,8 @@
   // markAudioUrlFailed, audioUrlFailed) are passed in via deps instead.
   let deps = null;
   const activeSfx = new Set(); // Intro audio cleanup stops one-shots and pooled voices already in flight.
+  const activeSfxEndListeners = new WeakSet(); // Each pooled native audio element installs one reusable ended handler, not one per interrupted wingbeat.
+  const areaAudioSleeping = () => window.HobunjiAudioMix?.isAreaLoading?.() === true; // Cheap playback/scheduler gate during covered arrivals.
   let introductionMix = null; // Single owner restores audio settings after success/cancellation.
   const objectSfxPreloads = new Map(); // Retains eagerly loaded tool cues for low-latency clones in playObjectSfx.
   let metronomeSfxVoice = null; // Native fallback owns one voice; decoded stonebeats use independent scheduled Web Audio sources.
@@ -24,6 +26,28 @@
   const animalVoicePreloads = new Map(); // Keeps species calls decoded/ready before a semantic vocal intent fires.
   const footstepAudioPools = new Map(); // URL -> reusable preloaded native-audio voices used by every recorded footstep.
   let footstepUnlockListenersInstalled = false; // Prevents duplicate touch/key priming listeners if AudioSystem.init is wrapped or repeated.
+  // Non-player footstep voice budget. Every hostile/NPC footfall starts its own HRTF-positioned voice, so a 30-fighter
+  // brawl started ~60 spatial voices a second (main-thread node setup plus heavy audio-thread HRTF on mobile) that blur
+  // into one wash anyway. Steps within NEAR_FOOTSTEP_ALWAYS_TILES always play (they are positional gameplay cues);
+  // farther ones share a small rolling budget of roughly one clip's audible length. The player's own steps are never limited.
+  const NEAR_FOOTSTEP_ALWAYS_TILES = 3;
+  const FAR_FOOTSTEP_VOICE_WINDOW_MS = 250;
+  const FAR_FOOTSTEP_VOICE_CAP = 6;
+  const farFootstepStarts = []; // One timestamp per requested audio layer inside the current window, oldest first.
+  const FOOTSTEP_MIN_PLAY_VOLUME = 0.002; // Shared audibility threshold for playback and far-crowd voice reservation.
+  let farFootstepsDropped = 0;
+  function nonPlayerFootstepVoiceAvailable(source, voiceCount) {
+    const player = deps?.player;
+    const tile = deps?.TILE || 64;
+    if (player && Number.isFinite(source?.x) && Number.isFinite(source?.y)
+      && Math.hypot(source.x - player.x, source.y - player.y) <= NEAR_FOOTSTEP_ALWAYS_TILES * tile) return true;
+    const now = performance.now();
+    while (farFootstepStarts.length && now - farFootstepStarts[0] > FAR_FOOTSTEP_VOICE_WINDOW_MS) farFootstepStarts.shift();
+    // Reserve the entire crossfade or drop the entire distant step; never distort its mix to fit one remaining slot.
+    if (farFootstepStarts.length + voiceCount > FAR_FOOTSTEP_VOICE_CAP) { farFootstepsDropped++; return false; }
+    for (let i = 0; i < voiceCount; i++) farFootstepStarts.push(now);
+    return true;
+  }
   let footstepPlayRequestCount = 0; // Shown in mobile diagnostics to prove cadence reached actual media playback.
   let footstepPlayStartedCount = 0; // Shown in mobile diagnostics to distinguish successful starts from requested footsteps.
   let footstepPlayFailureCount = 0; // Shown in mobile diagnostics when native media playback rejects or throws.
@@ -31,9 +55,11 @@
   let lastFootstepPlayError = null; // Keeps the newest media failure copyable without requiring a browser console.
   let lastFootstepPlayErrorKey = null; // Suppresses repeated identical footstep failure lines in the in-game debug log.
   let lastObjectSfxKeyDebug = null; // Reported by Pixel Probe to diagnose cue lookup/preload timing on mobile.
+  let lastWeaponImpactDebug = null; // Pixel Probe tracks rejected weapon impact requests separately from the most recent cue.
   let lastCombatSfxDebug = null; // Reported by Pixel Probe to verify swing index, damage type, and impact size on mobile.
   let lastCombatSpatialDebug = null; // Retains source distance/elevation/gain for the mobile-copyable combat audio report.
   const combatDecodedByUrl = new Map(); // Cache shares decoded one-shot weapons, impacts and blocks without allocating a new media source per hit.
+  const reversedObjectBuffers = new Map(); // One decoded/reversed buffer per special object recording; Kanthic blasts reuse the combat HRTF context and ruin wet bus.
   const combatDecodeQueue = []; // Bounded preloads prevent large simultaneous decode spikes during wilderness startup.
   const activePositionalCombat = new Set(); // Stops positional Web Audio sources when the introduction takes sole ownership of the soundscape.
   const activeDirectionalRoutes = new Set(); // Retains HRTF routes only for the duration of their active audio source.
@@ -51,12 +77,16 @@
     deps = injectedDeps;
     installCombatGestureUnlock(); // Warm audio unlock happens on a trusted gesture, before the next wilderness attack.
     installCombatDirectionalUpdates(); // Turn the camera mid-grunt without leaving an enemy pinned to an old ear.
+    preloadConfiguredCombatSfx();
+    preloadSpecialCombatSfx(); // Keep attack readiness ahead of the newly predecoded object SFX queue.
     preloadConfiguredObjectSfx();
     preloadStoneBeatBuffers(); // Decode all four real recordings before a player steps onto a timed melody plate.
-    preloadConfiguredCombatSfx();
-    preloadSpecialCombatSfx(); // Drenkirra projectile sounds are authored separately from the shared combat manifest.
     preloadAnimalVoices();
     preloadConfiguredFootstepSfx();
+    // A short takeoff stroke can end before its first native media request starts; warm the three tiny positional clips ahead of flight.
+    if (typeof window.AudioContext === 'function' || typeof window.webkitAudioContext === 'function') {
+      for (const url of WINGFLAP_URLS) prepareCombatPositionalClip(url);
+    }
     installFootstepAudioUnlock();
     preloadHardFootstepNormalization();
   }
@@ -83,7 +113,7 @@
   //
   // Each surface's clip list normally comes from config
   // (audio.footsteps.surfaces[key].urls, see scratchbones-config.js) —
-  // FOOTSTEP_POST_FX also carries the dedicated hard-step and snow-step URLs
+  // FOOTSTEP_POST_FX also carries the dedicated hard-step, snow-step and slush-step URLs
   // so runtime-owned surface recordings work immediately without duplicating
   // them into the large audio config. The remaining fields are oscillator+
   // noise synth fallback tuning used when no urls are configured for a surface.
@@ -104,6 +134,33 @@
     'assets/audio/sfx/footsteps/sfx_snowstep_5.mp3',
     'assets/audio/sfx/footsteps/sfx_snowstep_6.mp3',
   ]);
+  const SLUSH_FOOTSTEP_URLS = Object.freeze([ // Approved, pre-mixed single footfalls; reused by playback and startup preloading.
+    'assets/audio/sfx/footsteps/sfx_slushstep_1.mp3',
+    'assets/audio/sfx/footsteps/sfx_slushstep_2.mp3',
+    'assets/audio/sfx/footsteps/sfx_slushstep_3.mp3',
+    'assets/audio/sfx/footsteps/sfx_slushstep_4.mp3',
+    'assets/audio/sfx/footsteps/sfx_slushstep_5.mp3',
+    'assets/audio/sfx/footsteps/sfx_slushstep_6.mp3',
+  ]);
+  const WINGFLAP_URLS = Object.freeze([ // Shared flight-footstep recordings for all three native winged species.
+    'assets/audio/sfx/footsteps/sfx_wingflap_1.mp3',
+    'assets/audio/sfx/footsteps/sfx_wingflap_2.mp3',
+    'assets/audio/sfx/footsteps/sfx_wingflap_3.mp3',
+  ]);
+  const WINGFLAP_PITCH_FROM_LARGE = Object.freeze({ large: 0, medium: 2.5, small: 5 }); // Voice fallback: 2.5-semitone size steps, with Large at original pitch.
+  const WINGFLAP_EXTRA_WET = 0.026; // Match the animal utterance baseline in addition to map reverb and distance-dependent reflection.
+  const WINGFLAP_EARSHOT_TILES = Object.freeze({ large: 40, medium: 15, small: 9 }); // Large fallback is the outdoor Tzatzul territory; medium and small retain their existing 3D ranges.
+  const WINGFLAP_MAX_BURSTS = 6; // Three two-voice pools: prevent a synchronized flock from repeatedly stealing active clips.
+  const WINGFLAP_BURST_WINDOW_MS = 85; // At most six wingbeats start during a shared stroke; the next cycle opens a new window.
+  let wingflapWindowStartMs = -Infinity; // Last flock-level burst window; only checked on a requested wingbeat.
+  let wingflapStartsInWindow = 0; // O(1) mobile-safe simultaneous-bird cap.
+  let wingflapAttempts = 0; // Includes rejected stroke requests so the mobile probe distinguishes silence from an absent visual cue.
+  let lastWingflapRejection = null; // Records the latest rejected stroke and its acoustic distance where available.
+  let wingflapRequests = 0; // Copyable mobile diagnostics count audible-range wingbeats.
+  let wingflapSuppressed = 0; // Copyable mobile diagnostics count flock polyphony limits.
+  let lastWingflapSfxDebug = null; // Copyable mobile diagnostics show which bird, recording, pitch, and rate were requested.
+  const activeWingflaps = new WeakMap(); // Per-creature handle lets a glide/perch stop only its own in-progress wing recording.
+  const liveWingflapPlays = new Set(); // Strict six-playing-voice cap covers decoded HRTF sources as well as pooled native media.
   const HARD_FOOTSTEP_TARGET_DBFS = -6; // Used by the one-time decoder scan below to peak-normalize every hard-step recording consistently.
   const HARD_FOOTSTEP_TARGET_PEAK = Math.pow(10, HARD_FOOTSTEP_TARGET_DBFS / 20); // Converts the authored dBFS target to the linear amplitude used by Web Audio.
   const hardFootstepNormalizationGainByUrl = new Map(); // Used by hard-step playback to apply each clip's cached -6 dBFS peak-normalization multiplier.
@@ -115,11 +172,12 @@
     gravel: { filterFreqMul: 4.6, filterQ: 2.4, durationMul: 0.6, pitchMul: 1.2, volumeMul: 0.9 },
     hard:   { urls: HARD_FOOTSTEP_URLS, volumeMul: 1.0 },
     snow:   { urls: SNOW_FOOTSTEP_URLS, volumeMul: 3.0 },
+    slush:  { urls: SLUSH_FOOTSTEP_URLS, volumeMul: 0.5 }, // Lower the louder mixed recordings toward the snowstep listening level (-6 dB).
     water:  { filterFreqMul: 5.5, filterQ: 1.0, durationMul: 1.3, pitchMul: 1.7, volumeMul: 1.0, filterType: 'highpass' },
   });
 
   function configuredFootstepUrls() {
-    const urls = new Set([...HARD_FOOTSTEP_URLS, ...SNOW_FOOTSTEP_URLS]); // Includes both runtime-owned recorded surfaces even though neither is duplicated in config.
+    const urls = new Set([...HARD_FOOTSTEP_URLS, ...SNOW_FOOTSTEP_URLS, ...SLUSH_FOOTSTEP_URLS, ...WINGFLAP_URLS]); // Preload runtime-owned recorded surfaces without duplicating their lists in config.
     const surfaces = gameAudioConfig().footsteps?.surfaces || {};
     for (const surface of Object.values(surfaces)) {
       if (surface?.url) urls.add(surface.url);
@@ -133,6 +191,7 @@
     snd.preload = 'auto';
     snd.dataset.footstepUrl = url;
     snd.dataset.footstepPoolIndex = String(poolIndex);
+    if (WINGFLAP_URLS.includes(url)) snd.dataset.environmentalReverb = 'off'; // Wingbeats own their fallback wet send; the generic media wrapper must not duplicate it.
     snd.addEventListener?.('error', () => {
       const error = snd.error;
       recordFootstepPlayFailure(url, error || new Error('footstep media error'), 'media-error');
@@ -155,10 +214,11 @@
     for (const url of configuredFootstepUrls()) ensureFootstepAudioPool(url);
   }
 
-  function acquireFootstepAudio(url) {
+  function acquireFootstepAudio(url, requireUnleased = false) {
     const pool = ensureFootstepAudioPool(url);
     if (!pool?.length) return null;
-    const available = pool.find(snd => snd.paused || snd.ended);
+    const available = pool.find(snd => (snd.paused || snd.ended) && (!requireUnleased || (!snd._wingflapPlay && !snd._footstepPrimePending)));
+    if (requireUnleased && !available) return null; // Pending native play() can still report paused: don't steal another bird's reserved voice.
     const snd = available || pool.reduce((oldest, candidate) =>
       (candidate._footstepRequestedAt || 0) < (oldest._footstepRequestedAt || 0) ? candidate : oldest);
     if (!snd.paused) snd.pause();
@@ -199,28 +259,44 @@
     const markStarted = () => {
       if (started || snd._footstepPlayRequestId !== requestId) return;
       started = true;
+      if (snd._footstepMarkPlaying === markStarted) snd._footstepMarkPlaying = null; // One reusable native playing listener, including interrupted wingbeats.
       footstepPlayStartedCount++;
+      if (surfaceKey === 'wingflap') Promise.resolve().then(() => {
+        if (snd._footstepPlayRequestId === requestId) startNativeWingflapWet(snd); // Wait for actual native playback and for its owner lease to be installed.
+      });
       if (lastFootstepSfxDebug?.surfaceKey === surfaceKey && lastFootstepSfxDebug?.url === url) {
         lastFootstepSfxDebug.playState = 'playing';
         lastFootstepSfxDebug.playError = null;
       }
     };
-    snd.addEventListener?.('playing', markStarted, { once: true });
+    snd._footstepMarkPlaying = markStarted; // Replaces an interrupted request instead of accumulating once-listeners.
+    if (!snd._footstepPlayingListenerInstalled) {
+      snd._footstepPlayingListenerInstalled = true;
+      snd.addEventListener?.('playing', () => snd._footstepMarkPlaying?.());
+    }
     try {
       const result = snd.play();
       if (result?.then) result.then(markStarted).catch(error => {
-        if (snd._footstepPlayRequestId === requestId) recordFootstepPlayFailure(url, error, 'play');
+        if (snd._footstepPlayRequestId === requestId) {
+          if (snd._footstepMarkPlaying === markStarted) snd._footstepMarkPlaying = null;
+          recordFootstepPlayFailure(url, error, 'play');
+          if (surfaceKey === 'wingflap' && snd._wingflapPlay) {
+            rejectWingflap(snd._wingflapPlay.actor, 'native-play-rejected', snd._wingflapPlay.spatial);
+            releaseWingflapPlay(snd._wingflapPlay, true); // Failed asynchronous media starts free their lease promptly.
+          }
+        }
       });
       else markStarted();
       return true;
     } catch (error) {
+      if (snd._footstepMarkPlaying === markStarted) snd._footstepMarkPlaying = null;
       recordFootstepPlayFailure(url, error, 'play');
       return false;
     }
   }
 
   function primeFootstepVoice(snd, reason) {
-    if (!snd || snd._footstepPrimed || snd._footstepPrimePending) return;
+    if (!snd || snd._footstepPrimed || snd._footstepPrimePending || snd._wingflapPlay) return; // A trusted gesture must not reset an in-flight or pending wingbeat.
     snd._footstepPrimePending = true;
     const previousVolume = Number.isFinite(Number(snd.volume)) ? snd.volume : 1;
     const previousRate = Number.isFinite(Number(snd.playbackRate)) ? snd.playbackRate : 1;
@@ -252,6 +328,7 @@
   }
 
   function unlockFootstepAudio(reason = 'user gesture') {
+    if (areaAudioSleeping()) return;
     const ctx = window._footstepAudioCtx;
     if (ctx?.state === 'suspended') ctx.resume?.().catch(error => recordFootstepPlayFailure('(AudioContext)', error, 'prime'));
     let primed = 0;
@@ -329,9 +406,7 @@
     return cached || null;
   }
 
-  // How much of a ground footstep's own volume a simultaneous waterstep
-  // blends in at when the tile is fully flooded (tile.water === MAX_WATER)
-  // — scales linearly down to 0 at tile.water === 0. See playFootstepSfx.
+  // Preserve the authored rainwater loudness ceiling independently of the crossfade weight.
   const FOOTSTEP_WATER_BLEND_MAX = 0.8;
 
   // Distance an entity must travel between alternating footfalls, in world px
@@ -371,11 +446,20 @@
   // Other hard-packed/exposed ground — tilled or raised soil, dug trenches,
   // rock, shrub, ramps — remains gravelstep. Outside Western Slope, anything
   // that actually holds standing water (river/stream/waterfall/paddy) =
-  // waterstep rather than a moisture blend.
-  function footstepSurfaceKey(area, type) {
+  // waterstep unless an actual Coldmuck cap covers it. Slush blends with
+  // the same ordinary substrate mapping, without adding a third splash.
+  function footstepSurfaceKey(area, type, tile = null) {
+    if (Object.hasOwn(FOOTSTEP_POST_FX, tile?.footstepSurfaceOverride)) return tile.footstepSurfaceOverride; // Authored walking material overrides the underlying terrain.
     if (isHardFootstepArea(area)) return 'hard';
     if (area === 'interior' || deps._isBuildingArea(area)) return 'hard';
     if (isWesternSlopeSnowFootstepTile(area, type)) return 'snow';
+    // Check the weather owner's actual covered tile, not merely the calendar month.
+    // Only runs on contact, and respects dug trenches, uncovered water and excluded locales.
+    if (window.EnvironmentSurfaceMicroPlateau?.surfaceModeForTile?.(area, tile || (type == null ? null : { type })) === 'slush') return 'slush';
+    return substrateFootstepSurfaceKey(type);
+  }
+
+  function substrateFootstepSurfaceKey(type) {
     const TileType = deps.TileType;
     switch (type) {
       case TileType.PADDY:
@@ -398,11 +482,17 @@
   // creatures walking around in areas the player isn't currently
   // viewing). Callers read both .type (surface) and .water (moisture
   // blend) off the result.
-  function footstepTileAt(area, wx, wy, grid) {
+  function footstepTileAt(area, wx, wy, grid, feetY) {
     const g = grid || deps.npcGridForArea(area);
     if (!g) return null;
     const col = Math.floor(wx / deps.TILE), row = Math.floor(wy / deps.TILE);
-    return g[row]?.[col] ?? null;
+    const tile = g[row]?.[col] ?? null; // Preserve terrain identity for non-audio callers.
+    // Player callers share the live ground-relative body height; NPCs can supply their own root height.
+    if (!Number.isFinite(feetY) && area === deps.getCurrentArea?.() && wx === deps.player?.x && wy === deps.player?.y)
+      feetY = deps.player.physicalFeetY ?? audioActorWorldY(deps.player);
+    const surface = window.FurnitureTableSystem?.footstepSurfaceAt?.(area, wx / deps.TILE, wy / deps.TILE, feetY);
+    if (tile && surface) return { ...tile, footstepSurfaceOverride: surface }; // Preserve the actual grid and moisture.
+    return tile;
   }
 
   // Advances a per-entity footstep stride accumulator; returns true (and
@@ -443,7 +533,7 @@
           lastFootstepSfxDebug.requestedLinearVolume = adjustedVolume;
           lastFootstepSfxDebug.nativeVolume = 0; // This cue rendered via a buffer, not its reserved native pool voice.
         }
-        return;
+        return rendered; // Caller may stop a live wingbeat immediately on a glide without affecting other actors.
       }
       combatSpatialFallbacks++; // Native recorded footstep until the decoded HRTF clip becomes available.
     }
@@ -454,7 +544,11 @@
       lastFootstepSfxDebug.requestedLinearVolume = adjustedVolume;
       lastFootstepSfxDebug.normalizationClampedByNativeVolume = adjustedVolume > 1;
     }
-    requestFootstepMediaPlay(snd, url, surfaceKey);
+    if (!requestFootstepMediaPlay(snd, url, surfaceKey)) {
+      activeSfx.delete(snd); // A synchronous browser play rejection never creates a live wingbeat lease.
+      return null;
+    }
+    return snd; // Native pooled wingflaps also need an actor-owned stop handle.
   }
 
   // Plays one surface's footfall at `volume` — a random pick from that
@@ -468,19 +562,34 @@
   // lowpass was intentionally dropped from this path because reliable dry
   // playback matters more than an optional filter on devices where the
   // MediaElementSource destination has already proven unreliable.
+  function footstepSampleUrls(area, tile) {
+    const key = footstepSurfaceKey(area, tile?.type ?? null, tile); // Same surface and runtime fallback used by ordinary steps.
+    const cfg = { ...FOOTSTEP_POST_FX[key], ...(gameAudioConfig().footsteps?.surfaces?.[key] || {}) };
+    return cfg.urls || (cfg.url ? [cfg.url] : []);
+  }
+
   function playFootstepSurface(surfaceKey, footstepCfg, volume, pan, heavy = false, spatial = null) {
     // A non-finite volume (NaN/Infinity — e.g. from a caller's distance
     // falloff math going through a NaN position) throws a hard
     // Uncaught TypeError the instant it's assigned to <audio>.volume,
     // instead of just silently muting like an out-of-range number would.
-    if (!Number.isFinite(volume) || volume <= 0.002) return;
+    if (!Number.isFinite(volume) || volume <= FOOTSTEP_MIN_PLAY_VOLUME) return;
     const postFx = { ...FOOTSTEP_POST_FX[surfaceKey], ...(footstepCfg.surfaces?.[surfaceKey] || {}) };
     const urls = postFx.urls || (postFx.url ? [postFx.url] : null);
     const finalVolume = Math.min(1, volume * Math.max(0, Number(postFx.volumeMul) || 1));
 
     if (urls && urls.length) {
-      const url = urls[Math.floor(Math.random() * urls.length)];
-      const snd = acquireFootstepAudio(url) || new Audio(url);
+      const pickIndex = Math.floor(Math.random() * urls.length); // Random starting recording, also used to search free slush voices.
+      let url = urls[pickIndex]; // Selected recording for playback and diagnostics.
+      let snd = null; // Reuse an idle native voice before interrupting a slush decay.
+      if (surfaceKey === 'slush') {
+        for (let offset = 0; offset < urls.length; offset++) {
+          const candidateUrl = urls[(pickIndex + offset) % urls.length]; // Try the other recordings only when the random pick is busy.
+          snd = acquireFootstepAudio(candidateUrl, true);
+          if (snd) { url = candidateUrl; break; }
+        }
+      }
+      snd = snd || acquireFootstepAudio(url) || new Audio(url); // Preserve the bounded-pool fallback when every voice is occupied.
       snd.playbackRate = heavy ? (0.6 + Math.random() * 0.1) : (0.92 + Math.random() * 0.16);
       const normalization = surfaceKey === 'hard' ? hardFootstepNormalizationFor(url) : null; // Cached per-file source peak correction; null until the tiny startup decode completes.
       const normalizationGain = normalization?.gain ?? 1;
@@ -559,27 +668,52 @@
   // playHeavyLandingSfx — plays both layers through playFootstepSurface's
   // heavy (louder, pitched-down) mode instead of a plain stride.
   //
-  // Ground surfaces (grass/gravel/hard) layer in a second, simultaneous
-  // waterstep clip scaled by the tile's moisture (tile.water, 0..
-  // MAX_WATER) — a bone-dry tile blends none in, a fully flooded one
-  // blends it in at FOOTSTEP_WATER_BLEND_MAX (80%) of the footstep's own
-  // volume. Western Slope snow is the raised contact surface itself, so it
-  // deliberately suppresses that underlying moisture blend. Actual water
-  // tiles (river/stream/waterfall, plus paddy outside Western Slope) already
-  // resolve straight to 'water' and skip the blend as well.
+  // Ground and its wet covering crossfade in linear gain on each contact.
+  // Rain uses tile.water/MAX_WATER; slush uses the renderer's normalized cap
+  // depth (half at the seasonal baseline, full at peak sleet accumulation).
+  // Snow, open water, and authored furniture contacts retain their own sound.
+  // A slush recording already includes splash, so rain never adds a third voice.
   function playFootstepSfx(area, tile, volumeScale = 1, pan = 0, opts = {}) {
+    if (areaAudioSleeping()) return;
     const audioCfg = gameAudioConfig();
     if (audioCfg.enabled === false) return;
     const footstepCfg = audioCfg.footsteps || {};
     if (footstepCfg.enabled === false) return;
     const heavy = !!opts.heavy;
-    const surfaceKey = footstepSurfaceKey(area, tile?.type ?? null);
-    const wetFraction = deps.clamp((Number(tile?.water) || 0) / deps.MAX_WATER, 0, 1);
+    const baseVolume = Math.max(0, Math.min(1, Number(footstepCfg.volume ?? 0.65))); // A zero mixer setting must remain silent.
+    const volume = baseVolume * Math.max(0, Number(audioCfg.sfxVolume ?? 1))
+      * Math.max(0, volumeScale) * Math.max(0, Number(FOOTSTEP_BASE.volume) || 0.26); // Shared base gain before applying either layer.
+    if (!Number.isFinite(volume) || volume <= FOOTSTEP_MIN_PLAY_VOLUME) return;
+    const contactKey = footstepSurfaceKey(area, tile?.type ?? null, tile); // Resolved contact, including weather and authored floors.
+    const authored = Object.hasOwn(FOOTSTEP_POST_FX, tile?.footstepSurfaceOverride); // Furniture sounds ignore the terrain below them.
+    const wetFraction = authored ? 0 : deps.clamp((Number(tile?.water) || 0) / deps.MAX_WATER, 0, 1);
+    const slush = !authored && contactKey === 'slush'; // Slush takes precedence over tile rainwater.
+    const rain = !authored && !slush && contactKey !== 'water' && contactKey !== 'snow' && wetFraction > 0;
+    const substrateKey = slush ? substrateFootstepSurfaceKey(tile?.type ?? null) : contactKey; // Underlying ordinary contact for the dry layer.
+    const overlayKey = slush ? 'slush' : rain ? 'water' : null; // At most one wet covering.
+    const blend = slush ? deps.clamp(window.EnvironmentSurfaceMicroPlateau?.slushDepthFraction?.() ?? 0.5, 0, 1) : rain ? wetFraction : 0; // Fall back to the seasonal baseline if an older weather script is cached.
+    const substrateWeight = 1 - blend; // Fade the substrate out as the covering deepens.
+    const overlayWeight = blend * (rain ? FOOTSTEP_WATER_BLEND_MAX : 1); // Retain the established rainwater gain ceiling.
+    const substrateVolume = volume * substrateWeight; // Requested gain before the substrate recording's own calibration.
+    const overlayVolume = volume * overlayWeight; // Requested gain before the wet recording's own calibration.
+    const playSubstrate = substrateVolume > FOOTSTEP_MIN_PLAY_VOLUME; // Match the playback helper's cutoff.
+    const playOverlay = !!overlayKey && overlayVolume > FOOTSTEP_MIN_PLAY_VOLUME;
+    const voiceCount = Number(playSubstrate) + Number(playOverlay); // Reserve actual requested layers, not just footfall events.
+    if (!voiceCount) return;
+    if (opts.source && opts.source !== deps.player && !heavy && !nonPlayerFootstepVoiceAvailable(opts.source, voiceCount)) return;
+    const surfaceKey = playOverlay && (!playSubstrate || slush || overlayWeight >= substrateWeight) ? overlayKey : substrateKey; // Diagnostics follow a layer that actually plays.
     lastFootstepSfxDebug = {
       area: String(area || ''),
       tileType: tile?.type ?? null,
       surfaceKey,
+      contactKey,
       wetFraction,
+      substrateKey,
+      substrateWeight,
+      overlayKey,
+      overlayWeight,
+      blend,
+      voiceCount,
       heavy,
       url: null,
       normalizationReady: false,
@@ -598,17 +732,172 @@
     };
     if (surfaceKey !== lastFootstepDebugSurface) {
       lastFootstepDebugSurface = surfaceKey;
-      window.__farmLog?.(`[footstep] area=${String(area || '-')} surface=${surfaceKey} tile=${String(tile?.type ?? '-')} wet=${wetFraction.toFixed(2)}`, 'audio');
+      window.__farmLog?.(`[footstep] area=${String(area || '-')} surface=${surfaceKey} tile=${String(tile?.type ?? '-')} wet=${wetFraction.toFixed(2)} substrate=${substrateKey}:${substrateWeight.toFixed(2)} overlay=${overlayKey || '-'}:${overlayWeight.toFixed(2)}`, 'audio');
     }
-    const baseVolume = Math.max(0, Math.min(1, Number(footstepCfg.volume) || 0.65));
-    const volume = baseVolume * Math.max(0, Number(audioCfg.sfxVolume ?? 1))
-      * Math.max(0, volumeScale) * Math.max(0, Number(FOOTSTEP_BASE.volume) || 0.26);
     const spatial = opts.source && opts.source !== deps.player ? combatAudioSpatial(opts.source, { earshotTiles: 9 }) : null; // NPC/hostile footfalls come from their real location.
-    playFootstepSurface(surfaceKey, footstepCfg, volume, spatial?.panX ?? pan, heavy, spatial);
+    // Both layers use the same spatial route, heavy-landing behavior and existing pools.
+    // The playback helper skips inaudible/zero gains before selecting a recording.
+    if (playSubstrate) playFootstepSurface(substrateKey, footstepCfg, substrateVolume, spatial?.panX ?? pan, heavy, spatial);
+    if (playOverlay) playFootstepSurface(overlayKey, footstepCfg, overlayVolume, spatial?.panX ?? pan, heavy, spatial);
+  }
 
-    if (surfaceKey !== 'water' && surfaceKey !== 'snow') {
-      playFootstepSurface('water', footstepCfg, volume * wetFraction * FOOTSTEP_WATER_BLEND_MAX, spatial?.panX ?? pan, heavy, spatial);
+  // A flying wingbeat replaces a ground step: never add surface/moisture layers.
+  // The visual owner triggers this only when a wing actually flaps; all three
+  // authored recordings reuse the existing preloaded, gesture-unlocked pool.
+  function startNativeWingflapWet(voice) {
+    const playing = voice._wingflapPlay; // This exact native request owns its parallel wet-only source.
+    if (!playing || playing.wetRequested) return;
+    const isCurrent = () => voice._wingflapPlay === playing && !voice.paused && !voice.ended
+      && playing.actor.health > 0 && playing.spatial.areaId === deps?.getCurrentArea?.()
+      && gameAudioConfig().enabled !== false && gameAudioConfig().footsteps?.enabled !== false
+      && Number(gameAudioConfig().footsteps?.volume ?? 0.65) > 0 && Number(gameAudioConfig().sfxVolume ?? 1) > 0;
+    if (!isCurrent()) return;
+    playing.wetRequested = true;
+    try {
+      playing.nativeWet = window.EnvironmentalReverb?.playWetUrl?.(playing.url, {
+        context: combatPositionalContext?.state === 'running' ? combatPositionalContext : null,
+        volume: playing.initialVolume, playbackRate: playing.rate, area: playing.spatial.areaId,
+        extraWet: playing.spatial.extraWetBoost,
+        // Recheck ownership after asynchronous decoding and synchronize with the actual native playback position.
+        getOffsetS: () => isCurrent() ? Number(voice.currentTime) || 0 : null,
+        onStarted: ({ wet, profile }) => {
+          if (playing.debug) {
+            playing.debug.wetRoute = 'native-wet';
+            playing.debug.wetGain = +wet.toFixed(3);
+            playing.debug.wetPreset = profile.preset;
+          }
+        },
+      }) || null;
+      if (playing.volume !== playing.initialVolume) playing.nativeWet?.setVolume?.(playing.volume); // A delayed native start uses the latest attenuation, not the originally requested gain.
+      if (playing.debug && playing.nativeWet && playing.debug.wetRoute !== 'native-wet') playing.debug.wetRoute = 'pending';
+    } catch (_) { /* Preserve native dry playback if the optional wet-only renderer fails. */ }
+  }
+
+  function releaseWingflapPlay(playing, stop = false) {
+    if (!playing) return false;
+    if (activeWingflaps.get(playing.actor) === playing) activeWingflaps.delete(playing.actor);
+    liveWingflapPlays.delete(playing); // No strong actor references survive a stopped or naturally completed cue.
+    if (playing.handle === playing.nativeVoice) {
+      const voice = playing.nativeVoice;
+      if (voice._wingflapPlay === playing) {
+        playing.nativeWet?.stop?.(); // Stop fresh reflected input; the shared convolver retains its already-generated tail.
+        voice._footstepPlayRequestId = (voice._footstepPlayRequestId || 0) + 1;
+        voice._footstepMarkPlaying = null; // Late play() callbacks cannot start an echo for a reused or stopped voice.
+        if (stop) {
+          playing.handle.pause?.(); // Only this bird's native voice may be interrupted.
+          activeSfx.delete(playing.handle); // pause does not dispatch the 'ended' event.
+        }
+        voice._wingflapOwner = null;
+        voice._wingflapPlay = null;
+      }
+    } else if (stop) {
+      playing.handle.onFinish = null; // Stop already releases the lease; avoid redundant cleanup through the HRTF onended hook.
+      playing.handle.pause?.(); // Decoded HRTF handles stop their own buffer and dispose their spatial graph.
     }
+    return true;
+  }
+
+  function stopWingflapSfx(actor) {
+    return releaseWingflapPlay(actor && activeWingflaps.get(actor), true);
+  }
+
+  function rejectWingflap(actor, reason, spatial = null) {
+    lastWingflapRejection = { actor: String(actor?.id || actor?.creatureKey || '-'), reason,
+      distanceTiles: spatial ? +(spatial.distance / (deps?.TILE || 64)).toFixed(2) : null,
+      earshotTiles: spatial ? +(spatial.earshotPx / (deps?.TILE || 64)).toFixed(2) : null,
+      atMs: Math.round(performance.now()) }; // Mobile diagnostics, without logging every wingbeat.
+    return false;
+  }
+
+  function wingflapEarshotTiles(actor, size) {
+    if (size !== 'large') return WINGFLAP_EARSHOT_TILES[size];
+    const spawnRange = actor.isWildPingdort ? window.PingdortFlocks?.FLOCK_SPAWN_TILES : window.TzatzulFlightRuntime?.TERRITORY_TILES; // Wild Pingdorts spawn radially; zone/encounter-spawned flyers use the outdoor territory extent.
+    return Number.isFinite(spawnRange) && spawnRange > 0 ? spawnRange : actor.isWildPingdort ? 26 : WINGFLAP_EARSHOT_TILES.large; // The respective authored defaults also cover standalone audio previews.
+  }
+
+  function playWingflapSfx(actor, volumeScale = 1) {
+    if (areaAudioSleeping()) return false;
+    wingflapAttempts++;
+    const audioCfg = gameAudioConfig();
+    if (!deps?.player || !actor || !(actor.health > 0) || !Number.isFinite(actor.x) || !Number.isFinite(actor.y)
+      || audioCfg.enabled === false || audioCfg.footsteps?.enabled === false) {
+      if (actor) stopWingflapSfx(actor); // A mute/death gate also stops a tail from an earlier stroke.
+      return rejectWingflap(actor, 'unavailable-or-muted');
+    }
+    const reportedSize = window.AnimalVocalizations?.creatureSizeClass?.(actor);
+    const size = Object.prototype.hasOwnProperty.call(WINGFLAP_PITCH_FROM_LARGE, reportedSize) ? reportedSize : 'medium';
+    const earshotTiles = wingflapEarshotTiles(actor, size); // Shared spawn/territory range for large wings, including elevation.
+    const spatial = combatAudioSpatial(actor, { earshotTiles, power: size === 'large' ? 1 : 1.5 }); // Large wings interpolate linearly from silence at the range boundary.
+    spatial.extraWetBoost += WINGFLAP_EXTRA_WET; // The same reflected mix applies to decoded and native fallback wingbeats.
+    const scale = Number(volumeScale);
+    const footstepCfg = audioCfg.footsteps || {};
+    const footstepVolume = Number(footstepCfg.volume ?? 0.65); // Honors an intentionally muted zero-volume footstep channel.
+    const baseVolume = (Number.isFinite(footstepVolume) ? Math.max(0, footstepVolume) : 0.65) * Math.max(0, Number(audioCfg.sfxVolume ?? 1))
+      * FOOTSTEP_BASE.volume * (Number.isFinite(scale) ? Math.max(0, scale) : 1); // Unattenuated gain keeps moving large-wing volume correct even when the initial stroke clips at 1.
+    const volume = baseVolume * spatial.gain;
+    if (size === 'large') spatial.followBaseVolume = baseVolume;
+    if (!Number.isFinite(volume) || volume <= 0.002) {
+      stopWingflapSfx(actor); // A bird that has left earshot cannot leave a still-audible sample behind.
+      return rejectWingflap(actor, spatial.gain <= 0 ? 'out-of-range-or-area' : 'too-quiet-or-muted', spatial);
+    }
+    const authoredPitch = window.AnimalVocalizations?.sizePitchDifferenceFromLarge?.(actor);
+    const pitchSemitones = Math.max(0, Math.min(12, Number.isFinite(authoredPitch) ? authoredPitch : WINGFLAP_PITCH_FROM_LARGE[size]));
+    const playbackRate = Math.pow(2, pitchSemitones / 12); // Large 1x, Medium/Small progressively higher like their authored calls.
+    const startedAt = performance.now();
+    stopWingflapSfx(actor); // The previous downstroke must end before a new one; also frees its native pool slot.
+    for (const playing of liveWingflapPlays) {
+      if (playing.handle?.ended || (playing.handle?.paused && startedAt - playing.startedAt > 350)) {
+        releaseWingflapPlay(playing, !playing.handle.ended); // Cancel timed-out native starts, rather than freeing a still-pending play request.
+      }
+    }
+    if (startedAt - wingflapWindowStartMs >= WINGFLAP_BURST_WINDOW_MS) {
+      wingflapWindowStartMs = startedAt;
+      wingflapStartsInWindow = 0;
+    }
+    if (liveWingflapPlays.size >= WINGFLAP_MAX_BURSTS || wingflapStartsInWindow >= WINGFLAP_MAX_BURSTS) {
+      wingflapSuppressed++; return rejectWingflap(actor, 'voice-cap', spatial); // Both simultaneously playing voices and synchronized start bursts remain bounded.
+    }
+    const first = Math.floor(Math.random() * WINGFLAP_URLS.length); // Rotates the three recordings without allocating an additional shuffle list.
+    let url = null; // Prefer a free voice instead of cutting off an audible wingbeat from another bird.
+    for (let i = 0; i < WINGFLAP_URLS.length; i++) {
+      const candidate = WINGFLAP_URLS[(first + i) % WINGFLAP_URLS.length];
+      const pool = ensureFootstepAudioPool(candidate);
+      if (pool?.some(voice => (voice.paused || voice.ended) && !voice._wingflapPlay && !voice._footstepPrimePending)) { url = candidate; break; }
+    }
+    if (!url) { wingflapSuppressed++; return rejectWingflap(actor, 'native-pool-busy', spatial); } // All six native slots busy: dropping a stroke is better than stealing another bird's cue.
+    const snd = acquireFootstepAudio(url, true);
+    if (!snd) return rejectWingflap(actor, 'native-pool-unavailable', spatial);
+    disablePitchPreservation(snd); // Existing native-audio helper disables time stretching, so playbackRate genuinely transposes pitch.
+    snd.playbackRate = playbackRate;
+    const handle = playRecordedFootstepClip(snd, url, 'wingflap', Math.min(1, volume), 1, false, spatial);
+    if (!handle) return rejectWingflap(actor, 'play-failed', spatial);
+    const playing = { actor, handle, nativeVoice: snd, startedAt, spatial, url, initialVolume: Math.min(1, volume), volume: Math.min(1, volume), rate: playbackRate, nativeWet: null, wetRequested: false, debug: null }; // Used by the bounded live-voice set and the matching per-actor stop.
+    if (handle === snd) {
+      snd._wingflapOwner = actor;
+      snd._wingflapPlay = playing; // The existing shared 'ended' listener clears this exact native lease.
+    } else handle.onFinish = () => releaseWingflapPlay(playing); // Decoded sources also free the cap and actor when their natural playback ends.
+    activeWingflaps.set(actor, playing);
+    liveWingflapPlays.add(playing);
+    wingflapStartsInWindow++;
+    wingflapRequests++;
+    lastWingflapSfxDebug = playing.debug = {
+      actor: String(actor.id || actor.creatureKey || '-'), size, url,
+      pitchSemitones: +pitchSemitones.toFixed(3), playbackRate: +playbackRate.toFixed(3),
+      volume: +Math.min(1, volume).toFixed(3), area: actor.areaId || actor.area || null,
+      distanceTiles: +(spatial.distance / (deps.TILE || 64)).toFixed(2), earshotTiles, attenuationPower: spatial.attenuationPower,
+      backend: handle === snd ? 'native' : 'decoded', // Identifies the first-stroke fallback versus a warmed positional clip.
+      wetRoute: handle === snd ? 'native-awaiting-play' : handle.wetGain > 0 ? 'decoded-wet' : 'none',
+      wetGain: handle.wetGain || 0, wetPreset: handle.wetPreset || null, // Report the actual wet send, not just whether reverb is enabled.
+      atMs: Math.round(startedAt), // Pixel Probe distinguishes a live flap from a stale recording without devtools.
+    };
+    return true;
+  }
+
+  function wingflapSfxDebugSnapshot() {
+    return { attempts: wingflapAttempts, requests: wingflapRequests, suppressed: wingflapSuppressed,
+      lastRejection: lastWingflapRejection ? { ...lastWingflapRejection } : null,
+      active: liveWingflapPlays.size, // Grounded voice count for Pixel Probe and concurrent-HRTF regression checks.
+      last: lastWingflapSfxDebug ? { ...lastWingflapSfxDebug } : null };
   }
 
   function footstepSfxDebugSnapshot() {
@@ -628,10 +917,12 @@
     return {
       ...(lastFootstepSfxDebug ? { ...lastFootstepSfxDebug } : {}),
       playbackRequests: footstepPlayRequestCount,
+      farCrowdStepsDropped: farFootstepsDropped, // Non-player steps beyond 3 tiles skipped by the rolling voice budget.
       playbackStarts: footstepPlayStartedCount,
       playbackFailures: footstepPlayFailureCount,
       primeFailures: footstepPrimeFailureCount,
       lastPlayError: lastFootstepPlayError ? { ...lastFootstepPlayError } : null,
+      wingflap: wingflapSfxDebugSnapshot(), // Mobile-visible flight-footstep proof.
       poolUrlCount: footstepAudioPools.size,
       pools,
     };
@@ -656,6 +947,7 @@
     if (!AudioCtx) return null;
     try { combatPositionalContext = new AudioCtx(); }
     catch (error) { combatSpatialLastError = String(error?.message || error); return null; }
+    window.EnvironmentalReverb?.registerContext?.(combatPositionalContext); // Lets the room reverb bus build in idle time instead of on the first swing.
     return combatPositionalContext;
   }
 
@@ -670,6 +962,7 @@
   }
 
   function resumeCombatPositionalContext() {
+    if (areaAudioSleeping()) return;
     const ctx = combatPositionalContext;
     if (ctx && (ctx.state === 'suspended' || ctx.state === 'interrupted')) {
       try { ctx.resume?.().catch?.(error => { combatSpatialLastError = String(error?.message || error); }); }
@@ -690,7 +983,7 @@
       combatDecodeInFlight++;
       entry.state = 'loading';
       entry.attempts = (entry.attempts || 0) + 1;
-      Promise.resolve().then(() => fetch(entry.url))
+      Promise.resolve().then(() => (window.FullPreloadRuntime?.fetchAsset || fetch)(entry.url))
         .then(response => { if (!response.ok) throw new Error('combat audio HTTP ' + response.status); return response.arrayBuffer(); })
         .then(bytes => ctx.decodeAudioData(bytes))
         .then(buffer => {
@@ -722,6 +1015,17 @@
     if (priority) combatDecodeQueue.unshift(entry);
     else combatDecodeQueue.push(entry);
     pumpCombatDecodeQueue();
+  }
+
+  async function preloadFullSfx(url, isActive = () => true) {
+    prepareCombatPositionalClip(url);
+    while(isActive()){
+      const entry=combatDecodedByUrl.get(url);
+      if(!entry||entry.state==='failed'||entry.state==='unsupported')return false;
+      if(entry.state==='ready')return !!entry.buffer;
+      await new Promise(resolve=>setTimeout(resolve,20)); // Same bounded two-job decode queue as real combat/object playback.
+    }
+    return false;
   }
 
   let soursapRenderedSource = null; // The decoded splat source associated with our independently shifted, time-stretched cached recording.
@@ -797,10 +1101,31 @@
     }
   }
 
+  function updateNativeLargeWingflaps() {
+    // The existing 80ms audio scheduler visits at most six leased wing sounds, never the wildlife roster.
+    for (const playing of liveWingflapPlays) {
+      const voice = playing.nativeVoice; // Only the native fallback needs manual dry/wet gain updates.
+      if (playing.handle !== voice || voice._wingflapPlay !== playing || voice.ended || playing.spatial.attenuationPower !== 1) continue;
+      const actor = playing.actor; // Resolve current 3D distance and the same listener area as decoded playback.
+      const actorArea = actor.areaId || actor.area || null;
+      const validPosition = Number.isFinite(actor.x) && Number.isFinite(actor.y); // Invalidated emitters must not jump to full volume.
+      const distance = validPosition ? animalVoiceAcousticDistancePx(actor) : Infinity;
+      const gain = actor.health > 0 && (!actorArea || actorArea === deps?.getCurrentArea?.()) && Number.isFinite(distance)
+        ? distanceAttenuation(distance, playing.spatial.earshotPx, 1) : 0;
+      const volume = Math.min(1, playing.spatial.followBaseVolume * gain);
+      if (playing.volume === volume) continue;
+      playing.volume = volume;
+      voice.volume = volume; // Pending native play() also picks up the current gain before it becomes audible.
+      playing.nativeWet?.setVolume?.(volume); // Only fresh reflected input fades; the shared room tail decays naturally.
+    }
+  }
+
   function updateCombatDirectionalRoutes(frame = {}) {
+    if (areaAudioSleeping()) return;
     const now = Number.isFinite(frame.timestamp) ? frame.timestamp : performance.now();
     if (now - lastDirectionalRouteUpdateMs < 80) return;
     lastDirectionalRouteUpdateMs = now;
+    if (liveWingflapPlays.size) updateNativeLargeWingflaps();
     for (const route of activeDirectionalRoutes) {
       const pos = acousticPosition3D(route.actor); // Sample the current player and emitting actor, not their starting positions.
       if (!pos) continue;
@@ -822,8 +1147,10 @@
         const actorArea = route.actor?.areaId || route.actor?.area || null;
         const sameArea = !actorArea || actorArea === deps?.getCurrentArea?.();
         const distance = animalVoiceAcousticDistancePx(route.actor); // Re-evaluate true horizontal+vertical separation, not merely pan.
-        const nextGain = sameArea ? Math.pow(Math.max(0, 1 - distance / followed.earshotPx), 1.5) : 0;
-        const value = Math.max(0, Math.min(4, followed.base * nextGain / followed.initialGain)); // Isolated attenuation avoids undoing charge-stop fades.
+        const nextGain = sameArea ? distanceAttenuation(distance, followed.earshotPx, followed.attenuationPower) : 0;
+        const value = Number.isFinite(followed.unattenuatedVolume)
+          ? Math.min(1, followed.unattenuatedVolume * nextGain)
+          : Math.max(0, Math.min(4, followed.base * nextGain / followed.initialGain)); // Preserve the original mixer cap for moving large wingbeats and existing combat fades elsewhere.
         if (typeof followed.param.setTargetAtTime === 'function') followed.param.setTargetAtTime(value, route.ctx.currentTime, 0.025);
         else followed.param.value = value;
       }
@@ -833,7 +1160,7 @@
   function installCombatDirectionalUpdates() {
     if (directionalRouteSchedulerInstalled || !window.RuntimeFrameScheduler?.register) return;
     window.RuntimeFrameScheduler.register('combat-spatial-listener', updateCombatDirectionalRoutes, {
-      phase: 'post-game', owner: 'AudioSystem', description: 'Update active HRTF combat emitters at player-relative coordinates.',
+      phase: 'post-game', owner: 'AudioSystem', description: 'Update active positional combat emitters and native large-wing gain at player-relative coordinates.',
     });
     directionalRouteSchedulerInstalled = true;
   }
@@ -875,10 +1202,15 @@
       return route;
     }
     input.connect(ctx.destination);
-    return { node: null, backend: 'mono-fallback', dispose() {} };
+    const route = { node: null, backend: 'mono-fallback', actor: spatial?.sourceActor, followGain: spatial?.followGain || null, ctx,
+      dispose() { activeDirectionalRoutes.delete(route); },
+    }; // Even when positional panners are unavailable, a large moving wingbeat still needs its distance gain.
+    if (route.actor && Number.isFinite(route.followGain?.unattenuatedVolume)) activeDirectionalRoutes.add(route);
+    return route;
   }
 
   function playDecodedCombatSfx(cfgEntry, volume, rate, spatial, bufferOverride = null, startAt = null) {
+    if (areaAudioSleeping()) return null;
     const entry = combatDecodedByUrl.get(cfgEntry.url);
     const ctx = combatPositionalContext;
     const playbackBuffer = bufferOverride || entry?.buffer; // Only independently rendered splats replace a clip; all other combat SFX use their cached original.
@@ -897,13 +1229,15 @@
         gain.connect(lowpass);
       }
       route = connectCombatSpatialDry(ctx, lowpass || gain, { ...spatial,
-        followGain: { param: gain.gain, initialGain: spatial.gain, base: gain.gain.value, earshotPx: spatial.earshotPx },
+        followGain: { param: gain.gain, initialGain: spatial.gain, base: gain.gain.value, earshotPx: spatial.earshotPx, attenuationPower: spatial.attenuationPower, unattenuatedVolume: spatial.followBaseVolume },
       }); // One-shot volume also updates if a lunge crosses a major elevation/earshot boundary while playing.
       wet = window.EnvironmentalReverb?.connectWetNode?.(ctx, gain, { volume: 1, extraWet: spatial.extraWetBoost, area: spatial.areaId || null }) || null;
       const handle = {
         pause() { try { source.stop(); } catch (_) {} cleanup(); },
         get paused() { return finished; },
         get ended() { return finished; },
+        onFinish: null, // Optional owner cleanup used only by wingflap leases; ordinary combat sources add no per-shot listener.
+        wetGain: Number(wet?.wet) || 0, wetPreset: wet?.profile?.preset || null, // Diagnostics for actual environmental routing.
       }; // Minimal native-compatible lifecycle for active-SFX cleanup; bandage loops never use this path.
       let finished = false;
       function cleanup() {
@@ -914,6 +1248,9 @@
         try { lowpass?.disconnect(); } catch (_) {}
         try { route.dispose?.(); } catch (_) {}
         try { wet?.send?.disconnect?.(); } catch (_) {}
+        const onFinish = handle.onFinish;
+        handle.onFinish = null;
+        try { onFinish?.(); } catch (error) { combatSpatialLastError = String(error); } // Unpin the wing's actor on natural WebAudio completion.
       }
       source.onended = cleanup;
       source.start(Number.isFinite(startAt) ? Math.max(ctx.currentTime, startAt) : 0); // Optional sample-accurate scheduling keeps two finisher slashes strictly consecutive.
@@ -1007,7 +1344,8 @@
   // One-shot combat SFX player (weapon swing/impact, block, bark, claw hit) —
   // simpler than playFootstepSfx since these always have a real audio
   // file staged (no procedural WebAudio fallback needed).
-  function playOneShotSfx(cfgEntry, volumeScale = 1, pitch = 1, spatial = null) {
+  function playOneShotSfx(cfgEntry, volumeScale = 1, pitch = 1, spatial = null, transposeNative = false) {
+    if (areaAudioSleeping()) return null;
     const audioCfg = gameAudioConfig();
     if (audioCfg.enabled === false || !cfgEntry?.url) return null;
     if (combatSfxConfig().enabled === false) return null;
@@ -1025,6 +1363,14 @@
     }
     const snd = acquireCombatSfxAudio(cfgEntry.url) || new Audio(cfgEntry.url);
     trackActiveSfx(snd);
+    // Pooled voices must not carry a collision's pitch-preservation setting into a normal hit.
+    if (transposeNative) {
+      if (!snd._impactOriginalPitchFlags) snd._impactOriginalPitchFlags = ['preservesPitch', 'mozPreservesPitch', 'webkitPreservesPitch'].filter(key => key in snd).map(key => [key, snd[key]]); // Original native flags restored when this voice is reused.
+      disablePitchPreservation(snd);
+    } else if (snd._impactOriginalPitchFlags) {
+      for (const [key, value] of snd._impactOriginalPitchFlags) { try { snd[key] = value; } catch (_) {} }
+      snd._impactOriginalPitchFlags = null;
+    }
     snd.playbackRate = rate;
     if (snd._combatRequestedAt != null && !(Number(cfgEntry.gainBoost) > 1)) playPooledCombatSfx(snd, volume);
     else playSfxAudioElement(snd, volume, Number(cfgEntry.gainBoost) || 1);
@@ -1046,7 +1392,65 @@
       snd.dataset.objectSfxKey = key;
       snd.load();
       objectSfxPreloads.set(cfgEntry.url, snd);
+      if (!/^stoneBeat[1-4]$/.test(key) && (typeof window.AudioContext === 'function' || typeof window.webkitAudioContext === 'function')) {
+        prepareCombatPositionalClip(cfgEntry.url); // Pre-warm world object one-shots, but do not decode numbered metronome clips twice.
+      }
     }
+  }
+
+  // World-space (Three.js tile units) -> gameplay pixels. Keeping this one conversion
+  // in AudioSystem lets puzzle furniture, burden explosions and foraging use one HRTF path.
+  function objectSfxSourceAt(worldX, worldZ, areaId, worldY = null) {
+    if (!Number.isFinite(worldX) || !Number.isFinite(worldZ)) return null;
+    const tileSize = Math.max(1, Number(deps?.TILE) || 64); // The same world-unit conversion used by combatAudioSpatial.
+    const source = { x: worldX * tileSize, y: worldZ * tileSize, areaId: areaId || deps?.getCurrentArea?.() }; // A static emitter, retained while its one-shot finishes.
+    if (typeof worldY === 'number' && Number.isFinite(worldY)) source.worldY = worldY; // Shaft/floor height is independent of the ground tile.
+    return source;
+  }
+
+  function objectSfxSpatial(source, cfgEntry) {
+    if (!deps?.player || !Number.isFinite(source?.x) || !Number.isFinite(source?.y)) return null;
+    return combatAudioSpatial(source, { earshotTiles: Math.max(1, Number(source?.earshotTiles || cfgEntry?.earshotTiles) || 12) }); // Heavy blasts can carry farther than quiet tool cues.
+  }
+
+  const TOOL_CONTACT_SFX_KEYS = new Set(['dig','pick','chop','breakTree','breakRock']); // Legacy tool-action stages have an aimed contact position but do not yet pass an explicit audio emitter.
+  function toolContactSfxSource(key) {
+    if (!TOOL_CONTACT_SFX_KEYS.has(key)) return null;
+    const target = deps?.getReticleTile?.() || window.Combat?.deps?.getReticleTile?.(); // Prefer the game's authoritative aimed tile when exposed.
+    const areaId = deps?.getCurrentArea?.() || window.GridTileAccessors?.getCurrentArea?.();
+    if (Number.isFinite(target?.col) && Number.isFinite(target?.row)) return objectSfxSourceAt(target.col+.5,target.row+.5,areaId);
+    const debug = window.__hobunjiFurnitureDebug; // Existing mobile state bridge knows the player and world-facing action aim.
+    const player = debug?.playerState, angle = Number(debug?.targetAimAngleDeg);
+    if (!player || !Number.isFinite(player.x) || !Number.isFinite(player.y) || !Number.isFinite(angle)) return null; // Never invent a world origin from an ordinary UI cue.
+    const radius = Number(window.SCRATCHBONES_CONFIG?.game?.input?.targeting?.orbitRadiusTiles); // The authored reticle contact radius, not an extra raycast.
+    const tileSize = Math.max(1,Number(deps?.TILE)||64);
+    const distance = tileSize * (Number.isFinite(radius) ? radius : .62);
+    const radians = angle*Math.PI/180;
+    return { x:player.x+Math.cos(radians)*distance,y:player.y+Math.sin(radians)*distance,areaId };
+  }
+
+  function reversedObjectBuffer(url) {
+    if (reversedObjectBuffers.has(url)) return reversedObjectBuffers.get(url);
+    const context = ensureCombatPositionalContext(); // Reverse playback uses the same HRTF listener and environmental wet bus as forward object sounds.
+    if (!context || typeof fetch !== 'function') return null;
+    const decoded = combatDecodedByUrl.get(url)?.buffer; // A preloaded original saves an extra network/decode request.
+    const promise = (decoded ? Promise.resolve(decoded) : (window.FullPreloadRuntime?.fetchAsset || fetch)(url).then(response => {
+      if (!response.ok) throw new Error('reversed object audio HTTP ' + response.status);
+      return response.arrayBuffer();
+    }).then(bytes => context.decodeAudioData(bytes))).then(buffer => {
+      const reversed = context.createBuffer(buffer.numberOfChannels, buffer.length, buffer.sampleRate); // Never reverse the shared forward source in place.
+      for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
+        reversed.getChannelData(channel).set(buffer.getChannelData(channel));
+        reversed.getChannelData(channel).reverse();
+      }
+      return reversed;
+    }).catch(error => {
+      reversedObjectBuffers.delete(url); // Retry transient decoding errors at the next blast rather than permanently muting the cue.
+      combatSpatialLastError = 'reversed object SFX ' + url + ': ' + (error?.message || error);
+      return null;
+    });
+    reversedObjectBuffers.set(url, promise);
+    return promise;
   }
 
   function createObjectSfxAudio(url) {
@@ -1121,13 +1525,16 @@
     }
   }
 
-  function playObjectSfx(cfgEntry, volumeScale = 1, pitch = 1, metronomeLimitSeconds = null) {
+  function playObjectSfx(cfgEntry, volumeScale = 1, pitch = 1, metronomeLimitSeconds = null, source = null) {
+    if (areaAudioSleeping()) return;
     const audioCfg = gameAudioConfig();
     if (audioCfg.enabled === false || !cfgEntry) return;
     if (objectSfxConfig().enabled === false) return;
     const volume = Math.max(0, Math.min(1, Number(cfgEntry.volume) || 0.8))
       * Math.max(0, Number(audioCfg.sfxVolume ?? 1)) * Math.max(0, volumeScale);
     if (volume <= 0.002) return;
+    const spatial = objectSfxSpatial(source, cfgEntry); // World-owned object effects share combat's distance, elevation and camera-relative HRTF.
+    if (spatial && spatial.gain <= 0.002) return; // Do not decode/play distant or different-area world events.
     const gainBoost = Number(cfgEntry.gainBoost) || 1;
     const pickPlaceholder = () => (cfgEntry.placeholderUrls?.length)
       ? cfgEntry.placeholderUrls[Math.floor(Math.random() * cfgEntry.placeholderUrls.length)]
@@ -1138,6 +1545,31 @@
     if (!url) return;
     const pitchVariance = Number(cfgEntry.pitchVarianceMul) || 0;
     const rate = Math.max(0.3, pitch * (Number(cfgEntry.pitch) || 1) * (1 + (Math.random() * 2 - 1) * pitchVariance));
+    if (spatial?.position3d) {
+      if (source?.reverse) {
+        const reversed = reversedObjectBuffer(url); // Kanthic keeps its authored reverse waveform, including the first (possibly loading) blast.
+        if (reversed) {
+          reversed.then(buffer => {
+            if (introductionMix || gameAudioConfig().enabled === false || objectSfxConfig().enabled === false) return;
+            if (source.areaId && source.areaId !== deps?.getCurrentArea?.()) return; // Never play a delayed decode in a different map.
+            const currentSpatial = objectSfxSpatial(source, cfgEntry);
+            if (buffer && currentSpatial && currentSpatial.gain > 0.002) {
+              resumeCombatPositionalContext();
+              if (playDecodedCombatSfx({ ...cfgEntry, url }, volume * currentSpatial.gain, rate, currentSpatial, buffer)) return;
+            }
+            playObjectSfx(cfgEntry, volumeScale, pitch, null, { ...source, reverse: false }); // Audible forward/native fallback when Web Audio cannot decode or start.
+          });
+          return;
+        }
+      } else {
+        prepareCombatPositionalClip(url, true); // Uncached world cues become directional as soon as their waveform decodes.
+        resumeCombatPositionalContext();
+        const rendered = playDecodedCombatSfx({ ...cfgEntry, url }, volume * spatial.gain, rate, spatial);
+        if (rendered) return rendered; // One dry HRTF route + one environmental wet send; no duplicate media-element echo.
+      }
+      combatSpatialFallbacks++;
+      combatSpatialBackend = 'native-fallback'; // First-time decode and locked mobile browsers remain audible via the original object transport.
+    }
     const snd = createObjectSfxAudio(url);
     if (Number.isFinite(metronomeLimitSeconds) && metronomeLimitSeconds > 0) {
       const metronomeDebug = lastObjectSfxKeyDebug; // Pixel Probe reports actual media start/error rather than only a successful key lookup.
@@ -1176,19 +1608,22 @@
         if ('preservesPitch' in fallback) fallback.preservesPitch = false;
         if ('webkitPreservesPitch' in fallback) fallback.webkitPreservesPitch = false;
         if ('mozPreservesPitch' in fallback) fallback.mozPreservesPitch = false;
-        playSfxAudioElement(fallback, volume, gainBoost, Number(cfgEntry.lowpassHz) || 0);
+        playSfxAudioElement(fallback, volume * (spatial?.gain ?? 1), gainBoost, Number(cfgEntry.lowpassHz) || 0);
       }, { once: true });
     }
-    playSfxAudioElement(snd, volume, gainBoost, Number(cfgEntry.lowpassHz) || 0);
+    playSfxAudioElement(snd, volume * (spatial?.gain ?? 1), gainBoost, Number(cfgEntry.lowpassHz) || 0); // Native mobile fallback must still obey source distance.
   }
 
-  function playObjectSfxKeyIndependentPitch(key, pitch = 1, volumeScale = 1) {
+  function playObjectSfxKeyIndependentPitch(key, pitch = 1, volumeScale = 1, source = null) {
+    if (areaAudioSleeping()) return false;
     const cfgEntry = objectSfxConfig()[key]; // The same configured stone recording and mixer as ordinary object SFX.
     const audioCfg = gameAudioConfig();
     if (!cfgEntry || audioCfg.enabled === false || objectSfxConfig().enabled === false) return false;
     const volume = Math.max(0, Math.min(1, Number(cfgEntry.volume) || 0.8))
       * Math.max(0, Number(audioCfg.sfxVolume ?? 1)) * Math.max(0, Number(volumeScale) || 0);
     if (volume <= 0.002) return false;
+    const spatial = objectSfxSpatial(source, cfgEntry); // Size-pitched stone mechanisms retain the same 3D object origin as neutral-speed cues.
+    if (spatial && spatial.gain <= 0.002) return true; // Out-of-earshot stone is valid but silent.
     const rate = Math.max(0.3, (Number.isFinite(Number(pitch)) ? Number(pitch) : 1) * (Number(cfgEntry.pitch) || 1));
     const semitones = Math.round(12 * Math.log2(rate) * 2) / 2; // Half-semitone bins reuse the independent-render cache across similarly sized stone pieces.
     const player = window.AnimalVoiceIndependentPlayback; // Reuses the game's WSOLA pitch/tempo-independent renderer; no bespoke audio engine.
@@ -1196,13 +1631,15 @@
     if (Math.abs(semitones) >= 0.05 && cfgEntry.url && !deps?.audioUrlFailed?.(cfgEntry.url) && typeof player?.playIndependent === 'function') {
       try {
         handle = player.playIndependent(cfgEntry.url, {
-          tempo: 1, pitchSemitones: semitones, volume: Math.min(1, volume * Math.max(1, Number(cfgEntry.gainBoost) || 1)),
+          tempo: 1, pitchSemitones: semitones, volume: Math.min(1, volume * (spatial?.gain ?? 1) * Math.max(1, Number(cfgEntry.gainBoost) || 1)),
+          position3d: spatial?.position3d, panX: spatial?.panX, sourceActor: spatial?.sourceActor,
+          extraWetBoost: spatial?.extraWetBoost, area: spatial?.areaId,
           trimSilence: false, tailPadS: 0, edgeFadeS: 0, extraWetBase: 0,
           preserveDurationOnFallback: true, // If Web Audio is locked/unavailable, never translate size into faster/slower stone travel.
         });
       } catch (_) { handle = null; }
     }
-    if (!handle) playObjectSfxKey(key, volumeScale, 1); // Neutral recording is preferable to changing duration on an unsupported device.
+    if (!handle) playObjectSfxKey(key, volumeScale, 1, source); // Neutral fallback retains the object origin and ruin wet profile.
     const preloaded = cfgEntry.url ? objectSfxPreloads.get(cfgEntry.url) : null;
     lastObjectSfxKeyDebug = {
       key, found: true, url: cfgEntry.url || null, preloaded: !!preloaded,
@@ -1214,23 +1651,37 @@
     return true;
   }
 
-  function playGeneratedStoneKchunk(volume = 1) {
+  function playGeneratedStoneKchunk(volume = 1, source = null) {
+    if (areaAudioSleeping()) return;
     const AudioCtx=window.AudioContext||window.webkitAudioContext; // Temporary procedural completion cue; intended to be replaced by a recorded stone kchunk asset later.
     if(!AudioCtx)return false;
     try{
-      const ctx=playGeneratedStoneKchunk._ctx||(playGeneratedStoneKchunk._ctx=new AudioCtx());
+      const spatial=objectSfxSpatial(source,objectSfxConfig().puzzleComplete); // Procedural stone confirmation must not bypass its recorded cue's physical origin.
+      if(spatial && spatial.gain<=.002)return true;
+      const ctx=spatial?.position3d ? ensureCombatPositionalContext() : (playGeneratedStoneKchunk._ctx||(playGeneratedStoneKchunk._ctx=new AudioCtx()));
+      if(!ctx)return false;
       ctx.resume?.();
       const now=ctx.currentTime,osc=ctx.createOscillator(),gain=ctx.createGain(),filter=ctx.createBiquadFilter();
       osc.type='square';osc.frequency.setValueAtTime(92,now);osc.frequency.exponentialRampToValueAtTime(46,now+.18);
       filter.type='lowpass';filter.frequency.value=520;
-      gain.gain.setValueAtTime(.0001,now);gain.gain.exponentialRampToValueAtTime(Math.max(.0001,.16*volume),now+.012);gain.gain.exponentialRampToValueAtTime(.0001,now+.24);
-      osc.connect(filter).connect(gain).connect(ctx.destination);osc.start(now);osc.stop(now+.25);
+      gain.gain.setValueAtTime(.0001,now);gain.gain.exponentialRampToValueAtTime(Math.max(.0001,.16*volume*(spatial?.gain??1)),now+.012);gain.gain.exponentialRampToValueAtTime(.0001,now+.24);
+      osc.connect(filter).connect(gain);
+      const route=spatial?.position3d?connectCombatSpatialDry(ctx,gain,spatial):null; // Reuse the game's directional renderer instead of a second stereo implementation.
+      const wet=route?window.EnvironmentalReverb?.connectWetNode?.(ctx,gain,{area:spatial.areaId,extraWet:spatial.extraWetBoost}):null;
+      if(!route)gain.connect(ctx.destination);
+      let finished=false;
+      const handle={pause(){try{osc.stop();}catch(_){} cleanup();}};
+      function cleanup(){if(finished)return;finished=true;activePositionalCombat.delete(handle);try{osc.disconnect();filter.disconnect();gain.disconnect();route?.dispose?.();wet?.send?.disconnect?.();}catch(_){}}
+      osc.onended=cleanup;
+      osc.start(now);osc.stop(now+.25);
+      if(route)activePositionalCombat.add(handle); // Introduction can silence every world-facing one-shot, including the procedural stone layer.
       return true;
     }catch(_){return false;}
   }
 
-  function playObjectSfxKey(key, volumeScale = 1, pitch = 1) {
+  function playObjectSfxKey(key, volumeScale = 1, pitch = 1, source = null) {
     const cfgEntry = objectSfxConfig()[key]; // Resolves named UI/object/tool cues without leaking the config shape to gameplay systems.
+    const origin = source || toolContactSfxSource(key); // Old tool callbacks now inherit their real reticle origin without changing action/timing APIs.
     const preloaded = cfgEntry?.url ? objectSfxPreloads.get(cfgEntry.url) : null; // Used by the mobile-readable debug snapshot below.
     lastObjectSfxKeyDebug = {
       key,
@@ -1239,9 +1690,10 @@
       preloaded: !!preloaded,
       readyState: preloaded?.readyState ?? null,
       atMs: Math.round(performance.now()),
+      source: origin ? { x: origin.x, y: origin.y, areaId: origin.areaId, worldY: origin.worldY ?? null, reverse: !!origin.reverse } : null, // Copyable mobile proof of a positional object cue.
     };
-    if (cfgEntry) playObjectSfx(cfgEntry, volumeScale, pitch);
-    if (cfgEntry?.generatedStoneKchunk && gameAudioConfig().enabled !== false && objectSfxConfig().enabled !== false && Number(gameAudioConfig().sfxVolume ?? 1) > 0) playGeneratedStoneKchunk(Math.max(0,Number(gameAudioConfig().sfxVolume ?? 1))*Math.max(0,Number(cfgEntry.volume ?? .8))*volumeScale);
+    if (cfgEntry) playObjectSfx(cfgEntry, volumeScale, pitch, null, origin);
+    if (cfgEntry?.generatedStoneKchunk && gameAudioConfig().enabled !== false && objectSfxConfig().enabled !== false && Number(gameAudioConfig().sfxVolume ?? 1) > 0) playGeneratedStoneKchunk(Math.max(0,Number(gameAudioConfig().sfxVolume ?? 1))*Math.max(0,Number(cfgEntry.volume ?? .8))*volumeScale,origin);
   }
 
   function stoneBeatAudioContext() {
@@ -1326,9 +1778,12 @@
     };
   }
 
-  function playObjectSfxKeyMetronome(volumeScale = 1, beatIndex = 0, whenMs = null) {
+  function playObjectSfxKeyMetronome(volumeScale = 1, beatIndex = 0, whenMs = null, pitchSemitones = 0) {
+    if (areaAudioSleeping()) return false;
     const beat = Number.isFinite(beatIndex) ? ((Math.trunc(beatIndex) % 4 + 4) % 4) + 1 : 1;
     const key = 'stoneBeat' + beat;
+    const semitones = Number.isFinite(pitchSemitones) ? Math.max(-24,Math.min(24,pitchSemitones)) : 0; // A separate +9-stonebeat percussion hit uses the same recorder and scheduler.
+    const pitchRate = Math.pow(2,semitones/12); // Web Audio adjusts pitch at onset; only this percussive hit has a shorter decay.
     const cfgEntry = objectSfxConfig()[key];
     const audioCfg = gameAudioConfig();
     if (!cfgEntry?.url || audioCfg.enabled === false || objectSfxConfig().enabled === false ||
@@ -1346,7 +1801,7 @@
     });
     const baseDebug = {
       key,found:true,url:cfgEntry.url,preloaded:!!preloaded,readyState:preloaded?.readyState ?? null,
-      metronome:true,beat,scheduledAtMs:targetMs,lookaheadMs:STONEBEAT_LOOKAHEAD_MS,
+      metronome:true,beat,pitchSemitones:semitones,playbackRate:pitchRate,scheduledAtMs:targetMs,lookaheadMs:STONEBEAT_LOOKAHEAD_MS,
       decoded:!!clip,atMs:Math.round(performance.now()),
     };
     if (clip && context?.state === 'running') {
@@ -1357,7 +1812,7 @@
         const gain = context.createGain();
         const startAt = context.currentTime + Math.max(0,(targetMs-performance.now())/1000);
         source.buffer = clip.buffer;
-        source.playbackRate.value = 1; // Never accelerate the four authored recordings to fit a beat.
+        source.playbackRate.value = pitchRate; // Numbered metronome ticks remain untouched; the +9-st percussion retains its precise onset.
         gain.gain.setValueAtTime(Math.max(0,Math.min(1,volume)),startAt);
         source.connect(gain).connect(context.destination);
         const entry = { source, whenMs:targetMs }; // Used to cancel only not-yet-sounded events on plate release.
@@ -1375,15 +1830,15 @@
     }
     const fallback = () => {
       if (gameAudioConfig().enabled === false || objectSfxConfig().enabled === false) return;
-      playObjectSfx(cfgEntry,volumeScale,1,3); // Existing native HTML fallback still interrupts its previous voice.
+      playObjectSfx(cfgEntry,volumeScale,pitchRate,semitones===0?3:null); // The pitched percussion gets an independent native voice instead of cutting off the numbered metronome.
     };
     const remainingMs = targetMs - performance.now();
     if (remainingMs > 4) {
       const timer = setTimeout(() => {stoneBeatFallbackTimers.delete(timer);fallback();},remainingMs);
       stoneBeatFallbackTimers.add(timer);
-      lastObjectSfxKeyDebug = {...baseDebug,oneVoice:true,maxDurationSec:3,backend:'native-fallback',playbackState:'queued'};
+      lastObjectSfxKeyDebug = {...baseDebug,oneVoice:semitones===0,maxDurationSec:semitones===0?3:null,backend:'native-fallback',playbackState:'queued'};
     } else {
-      lastObjectSfxKeyDebug = {...baseDebug,oneVoice:true,maxDurationSec:3,backend:'native-fallback',playbackState:'requested'};
+      lastObjectSfxKeyDebug = {...baseDebug,oneVoice:semitones===0,maxDurationSec:semitones===0?3:null,backend:'native-fallback',playbackState:'requested'};
       fallback();
     }
     return true;
@@ -1458,7 +1913,8 @@
     if (ANIMAL_VOICE_POOLS[animalVoiceSpeciesKey(c)]?.length) return true;
     const profile = window.AnimalVocalizations?.profileForDebug?.(c); // The cached authored profile owns voices for species added after the legacy pools.
     return !!(profile?.chatter?.allowedClips?.length
-      || profile?.warning?.allowedClips?.length || profile?.growl?.allowedClips?.length);
+      || profile?.warning?.allowedClips?.length || profile?.growl?.allowedClips?.length
+      || profile?.exertion?.allowedClips?.length); // A future mount-only species still qualifies for its independently authored exertion voice.
   }
 
   function animalVoicePool(c, opts) {
@@ -1510,6 +1966,7 @@
   // The caller supplies world Y (Three.js units); map x/y remain pixels.
   function audioActorWorldY(actor) {
     if (!actor || !deps) return null;
+    if (typeof actor.worldY === 'number' && Number.isFinite(actor.worldY)) return actor.worldY; // Static furniture/explosions supply their exact floor or platform elevation.
     const explicitY = actor.avatarRef?.group?.position?.y ?? actor.root?.position?.y;
     if (typeof explicitY === 'number' && Number.isFinite(explicitY)) return explicitY;
     const sampled = deps.getActorWorldY?.(actor);
@@ -1565,6 +2022,16 @@
   // Weapon/impact cues and humanoid grunts must share the same source-based
   // distance curve. Expose gain separately: native combat SFX cannot reliably
   // use MediaElementSource panners on all supported mobile browsers.
+  function distanceAttenuation(distance, rangePx, power = 1.5) {
+    const linear = Math.max(0, 1 - distance / rangePx); // Shared initial and moving-source falloff; large wingbeats skip the exponent.
+    return power === 1 ? linear : Math.pow(linear, power);
+  }
+  function instrumentMusicGain(source) {
+    if (!deps?.player || !Number.isFinite(source?.x) || !Number.isFinite(source?.y)) return 0;
+    if ((source.areaId || source.area) !== deps.getCurrentArea?.()) return 0;
+    const rangePx = deps.TILE * 24; // Live instruments carry farther than speech or a single footfall.
+    return distanceAttenuation(animalVoiceAcousticDistancePx(source), rangePx, 1.5);
+  }
   function combatAudioSpatial(c, opts = {}) {
     const spatial = creatureAudioSpatial(c, opts);
     const earshotTiles = Math.max(1, Number(opts.earshotTiles) || 12); // Voices can carry farther than short weapon impacts.
@@ -1572,8 +2039,8 @@
     const power = Math.max(1, Number(opts.power) || 1.5); // More depth contrast than a flat linear volume ramp.
     const validPosition = Number.isFinite(c?.x) && Number.isFinite(c?.y);
     const otherArea = (c?.areaId || c?.area) && c.areaId !== deps?.getCurrentArea?.() && c.area !== deps?.getCurrentArea?.();
-    const gain = otherArea ? 0 : validPosition ? Math.pow(Math.max(0, 1 - spatial.distance / rangePx), power) : 1;
-    const result = { ...spatial, gain, earshotPx: rangePx, areaId: c?.areaId || c?.area || deps?.getCurrentArea?.() };
+    const gain = otherArea ? 0 : validPosition ? distanceAttenuation(spatial.distance, rangePx, power) : 1;
+    const result = { ...spatial, gain, earshotPx: rangePx, attenuationPower: power, areaId: c?.areaId || c?.area || deps?.getCurrentArea?.() };
     if (validPosition) {
       lastCombatSpatialDebug = {
         source: c?.id || c?.npcId || c?.name || c?.creatureKey || 'world impact',
@@ -1614,6 +2081,7 @@
   // means and when each utterance is due; AudioSystem resolves the asset,
   // distance mix, tempo/pitch playback, and browser Audio lifecycle.
   function playAnimalVoiceUtterance(c, opts = {}) {
+    if (areaAudioSleeping()) return false;
     if (animalVoiceSpeciesKey(c) === 'honeyfuzzle') return false; // Direct callers also cannot trigger honeyfuzzle utterances; buzzing is handled separately.
     const pool = animalVoicePool(c, opts); // Authored species must pass the native preparation gate before independent tempo/pitch playback can start.
     if (!pool?.length || !deps || c?.areaId !== deps.getCurrentArea()) return false;
@@ -1717,37 +2185,66 @@
   // see combat-core.js's deps.getCurrentArea()). size is authored by the
   // attack: combos use small/medium/large, while huge stays reserved for
   // true heavy strikes and quick attacks that earned their condition bonus.
-  function playWeaponHitSfx(tag, x, y, areaId, pitch, size = 'medium') {
-    if (areaId !== deps.getCurrentArea()) return;
+  // Impact positions are static, but their elevation must come from the struck actor
+  // or projectile contact rather than the terrain underneath a stacked ruin floor.
+  function impactSpatial(x, y, areaId, origin = null) {
+    const source = { x, y, areaId }; // Static world position retained for the lifetime of this one-shot.
+    const authoredY = Number.isFinite(origin) ? origin : origin && typeof origin === 'object' ? audioActorWorldY(origin) : null; // Prefer the actual contact height.
+    source.worldY = authoredY ?? audioActorWorldY(source); // Snapshot the legacy terrain fallback once too, avoiding repeated surface sampling.
+    return combatAudioSpatial(source, { earshotTiles: 9 });
+  }
+
+  function playWeaponHitSfx(tag, x, y, areaId, pitch, size = 'medium', transposeNative = false, origin = null) {
+    const listenerArea = deps?.getCurrentArea?.(); // Keep remote-area combat from leaking into the local listener.
     const normalizedSize = ['small', 'medium', 'large', 'huge'].includes(size) ? size : 'medium';
     const family = tag === 'blunt' ? 'Blunt' : 'Sharp';
     const key = `weaponHit${family}${normalizedSize[0].toUpperCase()}${normalizedSize.slice(1)}`;
     const cfgEntry = combatSfxConfig()[key];
-    if (!cfgEntry) return;
-    const spatial = combatAudioSpatial({ x, y, areaId }, { earshotTiles: 9 });
-    if (spatial.gain <= 0.002) return;
-    const falloff = spatial.gain;
-    recordCombatSfx(key, cfgEntry, { tag: family.toLowerCase(), size: normalizedSize });
-    playOneShotSfx(cfgEntry, falloff, pitch, spatial);
+    const report = lastWeaponImpactDebug = { key, areaId, listenerArea, x, y, atMs: Math.round(performance.now()), status: 'requested' }; // One bounded event record, including silent attempts.
+    if (!deps || areaId !== listenerArea) { report.status = 'other-area'; return; }
+    if (!Number.isFinite(x) || !Number.isFinite(y)) { report.status = 'invalid-position'; return; }
+    if (!cfgEntry?.url) { report.status = 'missing-cue'; return; }
+    const spatial = impactSpatial(x, y, areaId, origin);
+    report.gain = spatial.gain;
+    report.worldY = spatial.sourceActor?.worldY ?? null;
+    report.verticalTiles = spatial.verticalDistancePx / (deps.TILE || 64);
+    if (spatial.gain <= 0.002) { report.status = 'out-of-earshot'; return; }
+    if (areaAudioSleeping()) { report.status = 'area-loading'; return; }
+    recordCombatSfx(key, cfgEntry, { tag: family.toLowerCase(), size: normalizedSize, ...(transposeNative ? { impact: true, requestedPitch: pitch } : {}) });
+    const handle = playOneShotSfx(cfgEntry, spatial.gain, pitch, spatial, transposeNative); // A native request is not proof the browser played the sound.
+    report.status = !handle ? 'mix-suppressed' : activePositionalCombat.has(handle) ? 'decoded-start' : 'native-request';
   }
 
-  function playQuickAttackBonusSfx(x, y, areaId) {
+  // Environmental impacts reuse the existing hit/ignition recordings and spatial audio.
+  function playCollisionImpactSfx(cue, x, y, areaId, worldY = null) {
+    if (!deps || !Number.isFinite(x) || !Number.isFinite(y) || !areaId || areaId !== deps.getCurrentArea()) return;
+    if (gameAudioConfig().enabled === false || combatSfxConfig().enabled === false) return; // Every impact is combat feedback, including the reused object ignition cue.
+    const pitch = 0.65; // Deep collision transposition (~7.5 semitones), shared by all three cue families.
+    if (cue === 'fire') {
+      const source = { x, y, areaId, worldY, earshotTiles: 9 }; // Actor gameplay coordinates, not Three.js world units.
+      playObjectSfxKey('igniteLarge', 1, pitch, source);
+    } else if (cue === 'sharp' || cue === 'blunt') {
+      playWeaponHitSfx(cue, x, y, areaId, pitch, 'medium', true, worldY);
+    }
+  }
+
+  function playQuickAttackBonusSfx(x, y, areaId, origin = null) {
     if (areaId !== deps?.getCurrentArea?.()) return;
     const cfgEntry = combatSfxConfig().quickAttackBonusSlash; // One semantic anime-slash cue for player and all NPC conditional quick hits.
     if (!cfgEntry) return;
-    const spatial = combatAudioSpatial({ x, y, areaId }, { earshotTiles: 9 });
+    const spatial = impactSpatial(x, y, areaId, origin);
     if (spatial.gain <= 0.002) return;
     recordCombatSfx('quickAttackBonusSlash', cfgEntry, { conditional: true });
     playOneShotSfx(cfgEntry, spatial.gain, 1, spatial);
   }
 
-  function playComboFinisherBonusSfx(x, y, areaId) {
+  function playComboFinisherBonusSfx(x, y, areaId, origin = null) {
     if (areaId !== deps?.getCurrentArea?.()) return;
     const audioCfg = gameAudioConfig(); // Matches Quick Attack's global and combat-SFX mute switches.
     if (audioCfg.enabled === false || combatSfxConfig().enabled === false) return;
     const cfgEntry = combatSfxConfig().quickAttackBonusSlash; // Same authored anime-slash file, separate finisher treatment.
     if (!cfgEntry?.url) return;
-    const spatial = combatAudioSpatial({ x, y, areaId }, { earshotTiles: 9 }); // Identical earshot/panning to an ordinary Quick Attack bonus.
+    const spatial = impactSpatial(x, y, areaId, origin); // Identical earshot/panning to an ordinary Quick Attack bonus.
     if (spatial.gain <= 0.002) return;
     const configuredVolume = Number(cfgEntry.volume); // Respect an explicitly muted slash asset as well as ordinary authored levels.
     const baseVolume = Number.isFinite(configuredVolume) ? Math.max(0, Math.min(1, configuredVolume)) : 0.8; // Matches the existing default for absent SFX volume.
@@ -1796,11 +2293,11 @@
     playNativePart(0);
   }
 
-  function playSoursapBurstSfx(x, y, areaId) {
+  function playSoursapBurstSfx(x, y, areaId, origin = null) {
     if (areaId !== deps?.getCurrentArea?.() || gameAudioConfig().enabled === false || combatSfxConfig().enabled === false) return;
     const cfgEntry = combatSfxConfig().soursapSplat; // Exactly the Drenkirra pellet recording, but separately transposed and slowed.
     if (!cfgEntry) return;
-    const spatial = combatAudioSpatial({ x, y, areaId }, { earshotTiles: 9 });
+    const spatial = impactSpatial(x, y, areaId, origin);
     if (spatial.gain <= 0.002) return;
     const entry = combatDecodedByUrl.get(cfgEntry.url); // The shared positional decode pipeline is reused, not another audio loader.
     if (entry?.buffer) prepareSoursapIndependentClip(entry);
@@ -1820,32 +2317,32 @@
     playOneShotSfx(cfgEntry, spatial.gain, approximateRate, spatial); // Never slow to 40% tempo by multiplying both independent rates.
   }
 
-  function playCounterShieldBlockSfx(x, y, areaId) {
+  function playCounterShieldBlockSfx(x, y, areaId, origin = null) {
     if (areaId !== deps.getCurrentArea()) return;
     const cfgEntry = combatSfxConfig().counterShieldBlock;
     if (!cfgEntry) return;
-    const spatial = combatAudioSpatial({ x, y, areaId }, { earshotTiles: 9 });
+    const spatial = impactSpatial(x, y, areaId, origin);
     if (spatial.gain <= 0.002) return;
     const falloff = spatial.gain;
     recordCombatSfx('counterShieldBlock', cfgEntry, { block: true });
     playOneShotSfx(cfgEntry, falloff, undefined, spatial);
   }
 
-  function playThrownCoverChopSfx(x, y, areaId) {
+  function playThrownCoverChopSfx(x, y, areaId, origin = null) {
     if (areaId !== deps.getCurrentArea() || objectSfxConfig().enabled === false) return;
     const cfgEntry = objectSfxConfig().chop; // Reuses the recorded wood-chop cue for thrown blade impacts on cover.
     if (!cfgEntry) return;
-    const spatial = combatAudioSpatial({ x, y, areaId }, { earshotTiles: 9 }); // Matches ordinary projectile falloff and positional audio.
+    const spatial = impactSpatial(x, y, areaId, origin); // Matches ordinary projectile falloff and positional audio.
     if (spatial.gain <= 0.002) return;
     recordCombatSfx('thrownCoverChop', cfgEntry, { cover: true, weapon: 'sharp-thrown' }); // Visible in mobile combat audio diagnostics.
     playOneShotSfx(cfgEntry, spatial.gain, 1, spatial);
   }
 
-  function playRangedImpactSfx(x, y, areaId, pitch = 1) {
+  function playRangedImpactSfx(x, y, areaId, pitch = 1, origin = null) {
     if (areaId !== deps.getCurrentArea()) return;
     const cfgEntry = combatSfxConfig().rangedImpact;
     if (!cfgEntry) return;
-    const spatial = combatAudioSpatial({ x, y, areaId }, { earshotTiles: 9 });
+    const spatial = impactSpatial(x, y, areaId, origin);
     if (spatial.gain <= 0.002) return;
     const falloff = spatial.gain;
     recordCombatSfx('rangedImpact', cfgEntry, { rangedImpact: true, pitch });
@@ -1855,6 +2352,7 @@
   function combatSfxDebugSnapshot() {
     return {
       last: lastCombatSfxDebug ? { ...lastCombatSfxDebug } : null,
+      lastWeaponImpact: lastWeaponImpactDebug ? { ...lastWeaponImpactDebug } : null,
       spatial: lastCombatSpatialDebug ? { ...lastCombatSpatialDebug } : null, // Mobile diagnostics compare horizontal vs ravine depth.
       backend: combatSpatialBackend, spatialStarts: combatSpatialStarts, nativeFallbacks: combatSpatialFallbacks, activeRoutes: activeDirectionalRoutes.size, // Mobile reports live HRTF routes to diagnose cleanup.
       decoded: [...combatDecodedByUrl.values()].filter(v => v.state === 'ready').length,
@@ -1903,8 +2401,24 @@
 
   function trackActiveSfx(audio) {
     activeSfx.add(audio);
-    audio.addEventListener?.('ended', () => activeSfx.delete(audio), { once: true });
+    if (!activeSfxEndListeners.has(audio) && typeof audio.addEventListener === 'function') {
+      activeSfxEndListeners.add(audio);
+      audio.addEventListener('ended', () => {
+        activeSfx.delete(audio);
+        if (audio._wingflapPlay) releaseWingflapPlay(audio._wingflapPlay); // Natural ends relinquish their live-voice cap and actor reference.
+      }); // Restarted/paused wingbeats share the same handler for their entire pooled lifetime.
+    }
     return audio;
+  }
+
+  function stopWorldAudioForLoading() {
+    cancelObjectSfxMetronome();
+    for (const entry of stoneBeatScheduled) { try { entry.source.stop(); } catch (_) {} }
+    stoneBeatScheduled.clear();
+    for (const playing of [...liveWingflapPlays]) releaseWingflapPlay(playing, true);
+    for (const audio of activeSfx) audio.pause?.();
+    activeSfx.clear();
+    for (const source of [...activePositionalCombat]) source.pause();
   }
 
   function beginIntroductionMix() {
@@ -1915,6 +2429,7 @@
     window.HobunjiAmbientBgs?.silence?.();
     window.HoneyfuzzleAudio?.silence?.(); // Introduction narration owns the soundscape exclusively.
     window.EnvironmentalReverb?.stopAll?.();
+    for (const playing of [...liveWingflapPlays]) releaseWingflapPlay(playing, true); // Intro mix cancels pending native wingbeats as well as live decoded sources.
     for (const audio of activeSfx) audio.pause?.();
     activeSfx.clear();
     for (const source of [...activePositionalCombat]) source.pause(); // Intro wind must replace in-flight 3D weapon and impact tails too.
@@ -1955,15 +2470,22 @@
 
   window.AudioSystem = {
     beginIntroductionMix,
+    stopWorldAudioForLoading,
+    preloadFullSfx,
     init(injectedDeps) {
       init(injectedDeps);
       initDerivedConstants();
     },
     gameAudioConfig,
     footstepSurfaceKey,
+    footstepSampleUrls,
+    instrumentMusicGain,
     footstepTileAt,
     footstepAdvance,
     playFootstepSfx,
+    playWingflapSfx,
+    stopWingflapSfx,
+    wingflapSfxDebugSnapshot,
     footstepSfxDebugSnapshot,
     playHeavyLandingSfx,
     combatSfxConfig,
@@ -1972,6 +2494,14 @@
     objectSfxConfig,
     playObjectSfx,
     playObjectSfxKey,
+    objectSfxSourceAt, // Converts world objects to combat-compatible actor coordinates, including multi-story shaft height.
+    playObjectSfxKeyAt(key, worldX, worldZ, areaId, worldY = null, opts = {}) {
+      const source = objectSfxSourceAt(worldX, worldZ, areaId, worldY); // Required: no source means the legacy non-positional call remains available.
+      if (!source) return false;
+      if (opts.reverse) source.reverse = true; // Only the Kanthic variant reverses the same recorded blast.
+      if (Number.isFinite(opts.earshotTiles)) source.earshotTiles = Math.max(1,opts.earshotTiles); // Blast-range override follows its emitter into the renderer.
+      return playObjectSfxKey(key, opts.volumeScale ?? 1, opts.pitch ?? 1, source);
+    },
     playObjectSfxKeyMetronome,
     cancelObjectSfxMetronome,
     stoneBeatDebugSnapshot,
@@ -1989,6 +2519,8 @@
     playCreatureClawHit,
     playWeaponSlashSfx,
     playWeaponHitSfx,
+    captureImpactHeight: audioActorWorldY, // Snapshot the target height before damage can remove or move its rig.
+    playCollisionImpactSfx,
     playQuickAttackBonusSfx,
     playComboFinisherBonusSfx,
     playSoursapBurstSfx,

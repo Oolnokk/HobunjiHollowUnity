@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "id": "status-windedStamina",
+  "name": "Winded Stamina",
+  "seed": 1921710423,
+  "layers": [
+    {
+      "name": "Short puffs of breath only from mouth",
+      "type": "magic",
+      "magicId": "spirit-wisp",
+      "anchor": "mouth",
+      "anchors": [],
+      "distribution": "point",
+      "radius": 0,
+      "space": "released",
+      "start": 0,
+      "duration": 3.4,
+      "burst": 0,
+      "rate": 1.5,
+      "life": 0.55,
+      "lifeRandom": 0.1,
+      "size": 0.12,
+      "sizeRandom": 0.2,
+      "speed": 0.18,
+      "spread": 0.25,
+      "gravity": -0.55,
+      "drag": 0.5,
+      "spin": 0,
+      "colorA": "#e0e6e5",
+      "colorB": "#adbdc1",
+      "blend": "normal",
+      "glow": 0,
+      "opacity": 0.6,
+      "opacityCurve": [
+        0.35,
+        1,
+        0.85,
+        0.5,
+        0
+      ],
+      "sizeCurve": [
+        0.4,
+        0.7,
+        1,
+        1.25,
+        1.5
+      ],
+      "glowCurve": [
+        0.25,
+        1,
+        0.8,
+        0.4,
+        0
+      ],
+      "inheritRotation": false,
+      "inheritScale": true,
+      "offset": [
+        0,
+        0,
+        0.025
+      ],
+      "motion": "linear",
+      "orientation": "fixed",
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "orientationOffset": 0,
+      "stretch": 1,
+      "outline2D": false,
+      "outlineThickness": 6,
+      "occludesActor": true
+    }
+  ],
+  "effectMode": "cycle"
+}

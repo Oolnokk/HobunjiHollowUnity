@@ -9,12 +9,20 @@
   const INFO_MIN_FONT_PX = 2.75; // Emergency floor used only when a very dense item detail must remain non-scrolling.
 
   let observedSection = null; // Tracks the current Gear equipment root; EquipmentPanel may rebuild it at runtime.
+  let observedSummary = null; // Tracks replacement of the left summary even while the enclosing section stays mounted.
+  let observedOwned = null; // Tracks replacement of the middle inventory region for ResizeObserver reattachment.
   let observedInfo = null; // Tracks the item-detail panel so resize fitting follows menu/orientation changes.
-  let resizeObserver = null; // Re-fits only when one of the three Gear regions actually changes size.
+  let resizeObserver = null; // Watches Gear region dimensions without treating independent left-side resizing as a detail-font change.
+  let resizeTargetSizes = new WeakMap(); // Last ResizeObserver content-box size per node; first notifications are baselines, not changes.
   let inventoryMutationObserver = null; // Watches Gear rebuilds, item-detail changes, and readability-floor annotations.
   let fitQueued = false; // Coalesces rebuild/resize/orientation bursts into one presentation pass.
   let lastDebug = null; // Mobile-friendly snapshot of the latest workspace + item-detail fit.
-  const fitStats = { passes: 0, inactiveSkips: 0, ignoredMutations: 0 }; // Counts layout work avoided or performed for the in-game debug snapshot.
+  let pendingGearScroll = null; // One rebuild's two scroll offsets, retained until the replacement rails are ready.
+  let detailFitInvalidated = true; // Item-detail mutations, visibility changes, or resizes require a new measured font fit.
+  let lastFittedInfo = null; // The specific detail node whose most recent fit can be reused during left-rail updates.
+  let lastDetailFit = null; // Result reused when only the independent Gear summary/inventory changes.
+  let ownFloorRemovals = null; // Only the pending observer delivery owns self-removal markers.
+  const fitStats = { passes: 0, detailFits: 0, reusedDetailFits: 0, inactiveSkips: 0, ignoredMutations: 0, ownFloorSkips:0 }; // Counts layout work avoided or performed for the in-game debug snapshot.
 
   function installStyles() {
     if (typeof document === 'undefined' || document.getElementById(STYLE_ID)) return;
@@ -26,7 +34,8 @@
         left:calc(1 * var(--inv-col)) !important;
         top:calc(4 * var(--inv-row)) !important;
         width:calc(40 * var(--inv-col)) !important;
-        height:calc(23 * var(--inv-row)) !important;
+        height:auto !important; /* The designed 23 rows are a cap: a pane shorter than the 28-row model must clip INSIDE the section, not below #mpInventory's overflow edge. */
+        bottom:0 !important;
         max-height:calc(23 * var(--inv-row)) !important;
         display:grid !important;
         grid-template-columns:minmax(0,.82fr) minmax(0,1.68fr) !important;
@@ -330,7 +339,8 @@
       const slotPair = document.createElement('div'); // Single top container requested for tool slots left + clothing slots right.
       slotPair.className = 'gear-slot-pair';
       slotPair.append(toolSlots, clothingSlots);
-      summary.replaceChildren(slotPair, toolStats, outfitStats);
+      const flaskLoadout=summary.querySelector('.gear-flask-loadout'); // Preserve the equipped flask slots in the left rail during compact reparenting.
+      summary.replaceChildren(slotPair, ...(flaskLoadout?[flaskLoadout]:[]), toolStats, outfitStats);
       summary.classList.add('gear-summary-panel');
     }
     // classList.add() rewrites the class attribute even when the token is already
@@ -346,6 +356,7 @@
     let released = 0;
     root.querySelectorAll('[data-menu-font-floor="1"]').forEach((element) => {
       element.style.removeProperty('font-size'); // Item detail intentionally scales below the global menu text floor to stay fully visible without scrolling.
+      (ownFloorRemovals ||= new WeakSet()).add(element);
       delete element.dataset.menuFontFloor;
       released += 1;
     });
@@ -399,18 +410,71 @@
   }
 
   function hookResizeTargets(workspace, info) {
-    if (workspace?.section === observedSection && info === observedInfo) return;
+    const section = workspace?.section || null; // Stable workspace identity, including the no-section case while Gear is rebuilding.
+    const summary = workspace?.summary || null; // New inner rail nodes must replace stale ResizeObserver targets.
+    const owned = workspace?.owned || null; // Middle gear inventory can be rebuilt separately from its parent.
+    const detail = info || null; // Actual detail node; replacement always needs a newly measured font fit.
+    if (section === observedSection && summary === observedSummary && owned === observedOwned && detail === observedInfo) return;
     resizeObserver?.disconnect?.();
-    observedSection = workspace?.section || null;
-    observedInfo = info || null;
-    resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(scheduleFit) : null;
-    [workspace?.section, workspace?.summary, workspace?.owned, info].filter(Boolean).forEach((node) => resizeObserver?.observe?.(node));
+    observedSection = section;
+    observedSummary = summary;
+    observedOwned = owned;
+    observedInfo = detail;
+    resizeTargetSizes = new WeakMap(); // Old observed targets must not influence the new workspace's first size notifications.
+    resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver((entries) => {
+      let workspaceResized = false; // Non-detail region changes need only to refresh the presentation workspace.
+      let detailResized = false; // Only the detail or its overall section can invalidate the fitted font.
+      for (const entry of entries) {
+        const target = entry?.target;
+        const width = entry?.contentRect?.width;
+        const height = entry?.contentRect?.height;
+        if (!target) continue;
+        if (!Number.isFinite(width) || !Number.isFinite(height)) {
+          detailResized = true; // Missing dimensions: preserve old fail-safe resize behavior.
+          break;
+        }
+        const previous = resizeTargetSizes.get(target);
+        resizeTargetSizes.set(target, { width, height });
+        if (!previous || (previous.width === width && previous.height === height)) continue;
+        workspaceResized = true;
+        if (target === observedInfo || target === observedSection) detailResized = true;
+      }
+      if (detailResized) invalidateDetailFit();
+      else if (workspaceResized) scheduleFit();
+    }) : null;
+    [section, summary, owned, detail].filter(Boolean).forEach((node) => resizeObserver?.observe?.(node));
   }
 
   function gearActuallyVisible(pane) {
     const menu = document.getElementById('menuPanel'); // The menu uses opacity, not display:none, so layout measurements still run when closed.
     return !!(pane?.classList.contains('inv-mode-gear') && pane.classList.contains('active')
       && menu?.classList.contains('open'));
+  }
+
+  function captureScrollBeforeRebuild(section) {
+    if (!gearActuallyVisible(document.getElementById('mpInventory'))) {
+      pendingGearScroll = null;
+      return;
+    }
+    const summary = section?.querySelector?.(':scope > .gear-loadout-grid'); // Existing left rail, before EquipmentPanel clears the section.
+    const owned = section?.querySelector?.(':scope > .gear-owned-section'); // Existing middle rail, including the trinket collection.
+    if (!summary?.classList.contains('gear-summary-panel') || !owned?.classList.contains('gear-middle-inventory')) return; // Another rebuild may already be awaiting decoration; keep its original offsets.
+    pendingGearScroll = { section, summary: summary.scrollTop || 0, owned: owned.scrollTop || 0 };
+  }
+
+  function restoreGearScroll(workspace) {
+    if (!pendingGearScroll || !workspace) return;
+    const saved = pendingGearScroll; // Consume only once, so later observer passes cannot pull the user back after a manual scroll.
+    pendingGearScroll = null;
+    if (workspace.section !== saved.section) return;
+    // A fresh left rail may still contain the placeholder instead of its dynamic effects.
+    // Populate the existing effects owner before scrolling deep into that rail.
+    if (saved.summary > 0 && !workspace.summary.querySelector?.('.gear-character-effects-final')) {
+      window.InventoryCharacterEffects?.refresh?.();
+    }
+    // The browser clamps offsets naturally if equipping/unequipping changes the number of rows.
+    if (workspace.summary.scrollTop !== saved.summary) workspace.summary.scrollTop = saved.summary;
+    if (workspace.owned.scrollTop !== saved.owned) workspace.owned.scrollTop = saved.owned;
   }
 
   function refreshPresentation() {
@@ -422,7 +486,11 @@
       // Do not measure/reflow a hidden detail panel or keep resize observers
       // attached; the pane's Gear-mode class change schedules the next fit.
       fitStats.inactiveSkips++;
+      pendingGearScroll = null; // Leaving Gear ends the in-place refresh transaction; never restore into a later visit.
       hookResizeTargets(null, null);
+      lastFittedInfo = null;
+      lastDetailFit = null;
+      detailFitInvalidated = true; // Hidden Gear can change without tracked item-detail mutations; always fit on the next open.
       lastDebug = { version:VERSION, gearActive:false, workspaceReady:false };
       return lastDebug;
     }
@@ -430,20 +498,31 @@
     const workspace = ensureGearWorkspace();
     const info = document.getElementById('invInfo');
     hookResizeTargets(workspace, info);
-    const detailFit = fitInfoPanel(info);
+    restoreGearScroll(workspace); // Compact classes and the new independent scrollers now exist.
+    if (detailFitInvalidated || info !== lastFittedInfo) {
+      lastDetailFit = fitInfoPanel(info);
+      lastFittedInfo = info;
+      detailFitInvalidated = false;
+      fitStats.detailFits++;
+    } else {
+      fitStats.reusedDetailFits++; // Rebuilding the left summary cannot change the independent right-panel font fit.
+    }
 
+    // Debug-only geometry measurements used to force a synchronous layout after
+    // every refresh. The on-demand snapshot reads them only when requested.
     lastDebug = {
       version:VERSION,
       gearActive:true,
       workspaceReady:!!workspace,
-      summaryScrollHeight:Number((workspace?.summary?.scrollHeight || 0).toFixed?.(2) || 0),
-      summaryClientHeight:Number((workspace?.summary?.clientHeight || 0).toFixed?.(2) || 0),
-      ownedClientHeight:Number((workspace?.owned?.clientHeight || 0).toFixed?.(2) || 0),
-      detailWidth:Number((info?.getBoundingClientRect?.().width || 0).toFixed?.(2) || 0),
-      detailFit,
+      detailFit:lastDetailFit,
       viewport:[window.innerWidth || 0, window.innerHeight || 0],
     };
     return lastDebug;
+  }
+
+  function invalidateDetailFit() {
+    detailFitInvalidated = true;
+    scheduleFit();
   }
 
   function scheduleFit() {
@@ -462,8 +541,22 @@
       const gearActive = gearActuallyVisible(pane);
       const visibilityChanged = gearActive !== lastGearVisible;
       lastGearVisible = gearActive;
+      const pendingRemovals = ownFloorRemovals;
+      ownFloorRemovals = null; // Discard delivered markers, including when the menu closed before delivery.
+      if (!gearActive && !visibilityChanged) { fitStats.ignoredMutations += records.length; return; } // No record array allocation while gameplay is active.
+      if (pendingRemovals) records = records.filter(record => {
+        const target = record.target;
+        if (record.type !== 'attributes' || record.attributeName !== 'data-menu-font-floor' || !pendingRemovals.has(target)) return true;
+        pendingRemovals.delete(target);
+        // An external readability pass that immediately re-adds the floor must still invalidate the fit.
+        if (target.dataset?.menuFontFloor === '1') return true;
+        fitStats.ownFloorSkips++;
+        return false;
+      });
+      if (!records.length && !visibilityChanged) return;
       const relevant = visibilityChanged || (gearActive && records.some((record) => {
         const target = record.target?.nodeType === 1 ? record.target : record.target?.parentElement;
+        if (target?.closest?.('.gear-active-buff-list')) return false; // One-second buff countdown, icon, or description updates cannot change the independent right-hand item-detail geometry.
         if (record.type === 'attributes') {
           // Non-Gear tab changes and class churn on the inventory pane itself
           // are not changes to item-detail geometry.
@@ -474,8 +567,17 @@
         // child change is relevant because it can replace either region.
         return target === pane || !!target?.closest?.('#invEquipSection, #invInfo');
       }));
-      if (relevant) scheduleFit();
-      else fitStats.ignoredMutations += records.length;
+      if (relevant) {
+        if (visibilityChanged || records.some((record) => {
+          const target = record.target?.nodeType === 1 ? record.target : record.target?.parentElement;
+          // Direct pane replacements can swap the info node; other left-rail
+          // mutations only need workspace maintenance, not font measurement.
+          return (record.type === 'childList' && target === pane)
+            || target === document.getElementById('invInfo')
+            || !!target?.closest?.('#invInfo');
+        })) detailFitInvalidated = true;
+        scheduleFit();
+      } else fitStats.ignoredMutations += records.length;
     });
     const menu = document.getElementById('menuPanel'); // Closing/reopening the opacity-hidden menu must also release/restart Gear fitting.
     menu && inventoryMutationObserver.observe(menu, { attributes:true, attributeFilter:['class'] });
@@ -486,16 +588,34 @@
       attributes:true,
       attributeFilter:['class','data-menu-font-floor'],
     });
-    window.addEventListener?.('resize', scheduleFit, { passive:true });
-    window.addEventListener?.('orientationchange', scheduleFit, { passive:true });
+    window.addEventListener?.('resize', invalidateDetailFit, { passive:true });
+    window.addEventListener?.('orientationchange', invalidateDetailFit, { passive:true });
     scheduleFit();
   }
 
   function debugSnapshot() {
-    return { ...(lastDebug || { version:VERSION, workspaceReady:false }), fitStats:{ ...fitStats } };
+    const snapshot = { ...(lastDebug || { version:VERSION, workspaceReady:false }), fitStats:{ ...fitStats } }; // Public on-demand metrics; never sampled by the frame refresh.
+    if (snapshot.gearActive) {
+      const summary = observedSection?.querySelector?.('.gear-summary-panel'); // Summary height for the mobile diagnostic readout.
+      const owned = observedSection?.querySelector?.('.gear-middle-inventory'); // Middle inventory height for the same readout.
+      const info = observedInfo; // Only this explicit debug call reads the right panel's bounding rectangle.
+      snapshot.summaryScrollHeight = Number((summary?.scrollHeight || 0).toFixed?.(2) || 0);
+      snapshot.summaryClientHeight = Number((summary?.clientHeight || 0).toFixed?.(2) || 0);
+      snapshot.ownedClientHeight = Number((owned?.clientHeight || 0).toFixed?.(2) || 0);
+      snapshot.summaryScrollTop = summary?.scrollTop || 0; // On-demand mobile diagnostics for both restored rails.
+      snapshot.ownedScrollTop = owned?.scrollTop || 0;
+      snapshot.scrollRestorePending = !!pendingGearScroll;
+      snapshot.detailWidth = Number((info?.getBoundingClientRect?.().width || 0).toFixed?.(2) || 0);
+    }
+    return snapshot;
   }
 
-  window.InventoryGearCompactEffects = Object.freeze({ version:VERSION, refresh:refreshPresentation, debugSnapshot });
+  function refresh() {
+    refreshPresentation();
+    return debugSnapshot(); // Explicit developer refresh retains the old measured diagnostics.
+  }
+
+  window.InventoryGearCompactEffects = Object.freeze({ version:VERSION, refresh, debugSnapshot, captureScrollBeforeRebuild });
   window.__inventoryGearCompactEffectsDebug = debugSnapshot;
 
   if (typeof document !== 'undefined') {

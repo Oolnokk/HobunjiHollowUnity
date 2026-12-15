@@ -8,14 +8,14 @@ const vm = require('node:vm');
 
 const ROOT = process.env.HOBUNJI_TEST_ROOT || process.cwd(); // Test root used for CI and local checkout.
 const game = fs.readFileSync(path.join(ROOT, 'docs/game.js'), 'utf8'); // Checks the large closure-private combat AI integration.
-const index = fs.readFileSync(path.join(ROOT, 'docs/index.html'), 'utf8'); // Ensures the attack module is loaded before game.js.
+const index = require('./classic-script-group-index.js').expandClassicScriptGroups(); // Ensures the attack module is loaded before game.js.
 const script = fs.readFileSync(path.join(ROOT, 'docs/js/combat/combat-voorg-ass-rear-kick.js'), 'utf8'); // Executed in isolated VM with mock combat deps.
 
 assert.match(index, /combat-voorg-ass-rear-kick\.js/, 'index loads the named kick attack');
 assert.ok(index.indexOf('combat-animal-attacks.js') < index.indexOf('combat-voorg-ass-rear-kick.js'), 'named-attack registry loads first');
 assert.ok(index.indexOf('combat-voorg-ass-rear-kick.js') < index.indexOf('src="game.js'), 'kick is registered before game starts');
 assert.match(game, /_voorgRearKickThreat = retaliator/, 'a struck wild Voorg-Ass targets its aggressor');
-assert.match(game, /animalAttacks\?\.start\(c, 'rearKick', \{ target: prey \}\)/, 'wildlife-vs-wildlife retaliations invoke the named kick');
+assert.match(game, /const attackCtx = window\.Combat\.animalAttacks\.fundSpecialBase\(c,\s*'rearKick',\s*\{\s*target:\s*prey\s*\},\s*def\.attackStaminaCost,\s*'rear kick'\);[^\n]*\n\s*c\.attackCooldownT = [^\n]*\n\s*if \(window\.Combat\?\.animalAttacks\?\.start\(c, 'rearKick', attackCtx\)\)/, 'wildlife retaliation funds the named kick against its actual prey and passes the same context to dispatch');
 assert.match(game, /window\.VoorgAssRearKick\.canUse\(c\) \? 'rearKick' : 'guardCharge'/, 'companion kicks respect their own cooldown');
 assert.match(game, /_voorgRearKickSpent = false/, 'wild kick re-arms after returning home');
 assert.match(game, /VoorgAssRearKick\?\.isHoldingKickPose\?\.\(c\)/, 'companion keeps a fired kick pose even after the target is defeated or disappears');
@@ -321,6 +321,35 @@ async function main() {
     }
   }
 
+  // Herd-owned animal fight: native kick retains its impact but cannot force individual flight.
+  const herdActor={...wild,id:'herd-voorg',x:0,y:0,stamina:100,health:80,herdKey:'a',state:'patrol-chase',attackCooldownT:0,
+    _animalAttack:null,_voorgRearKickSpent:false,_voorgRearKickThreat:null,_voorgRearKickCooldownUntil:0,
+    def:{...wild.def,attacks:['rearKick'],attackStaminaCost:10,attackCooldownS:2}};
+  const herdVictim={...target,x:30,y:0,health:50,herdKey:'b'};
+  const herdHits=[]; // Record the real dispatcher impact and exact target.
+  herdActor.targetCreature=herdVictim;
+  windowStub.SharedHerdCombat={fighting:c=>c===herdActor,controlled:c=>c===herdActor};
+  windowStub.ResourceSystem={spendStamina(c,cost){c.stamina-=cost;}};
+  windowStub.WildlifeSpawn={applyWildlifeSkirmishDamage(...args){herdHits.push(args);}};
+  windowStub.Combat.deps=companionDeps;
+  const herdKick=windowStub.VoorgAssRearKick;
+  const dispatcher=windowStub.Combat.animalAttacks;
+  assert(!herdKick.tryHerdAttack(herdActor,{...herdVictim,herdKey:'a'},30),'no same-herd kick');
+  assert(herdKick.tryHerdAttack(herdActor,herdVictim,30),'native rear kick starts against herd opponent');
+  assert.equal(herdActor.stamina,90);
+  await settle();
+  for(let i=0;i<300&&dispatcher.isBusy(herdActor);i++)dispatcher.update(herdActor,1/60);
+  assert(!dispatcher.isBusy(herdActor),'herd kick finishes normally');
+  assert.equal(herdHits.length,1);
+  assert.equal(herdHits[0][1],herdVictim);
+  assert.equal(herdHits[0][3].knockback,1900);
+  assert(herdHits[0][3].options.footingDamageMultiplier>=80);
+  assert.equal(herdActor.state,'patrol-chase','only herd may retreat');
+  assert.equal(herdActor.targetCreature,herdVictim);
+  assert.equal(herdActor._voorgRearKickSpent,false);
+  herdActor.attackCooldownT=0;
+  assert(!herdKick.tryHerdAttack(herdActor,herdVictim,30),'native signature cooldown also governs herd kicks');
+  assert(game.includes('VoorgAssRearKick?.tryHerdAttack?.(c,prey,pdist)'),'actual patrol chase dispatches herd rear kick');
   console.log('Voorg-Ass rear-kick split pose, delayed art, Footing, knockback, flee and companion cooldown passed.');
 }
 

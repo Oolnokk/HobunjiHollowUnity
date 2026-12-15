@@ -7,6 +7,7 @@ const path = require('node:path'); // Resolves source paths relative to this tes
 const root = path.resolve(__dirname, '..'); // Repository root for the source and integration checks.
 const source = fs.readFileSync(path.join(root, 'docs/js/npc-movement-head-target.js'), 'utf8'); // The production movement gaze implementation.
 const window = { PerpRotation: { clearHeadtrackHint() { window.clears = (window.clears || 0) + 1; } } }; // Minimal browser stand-in, including headtrack cleanup.
+vm.runInNewContext(fs.readFileSync(path.join(root, 'docs/js/rig-transform-layers.js'), 'utf8'), { window });
 vm.runInNewContext(source, { window });
 const gaze = window.NpcMovementHeadTarget; // API shared by game.js and render-time hostile lean.
 const near = (a, b) => Math.abs(a - b) < 1e-6; // Avoids treating harmless trigonometric rounding as a regression.
@@ -49,6 +50,40 @@ options.currentArea = 'mine';
 assert.equal(gaze.updateWalker(walker, 0.5, 0.7, options), false);
 assert.equal(walker._npcMotionLookActive, false, 'off-area LOD does not strand the last gait gaze');
 
+// An exclusive kiss/festival claims the NPC neck quaternion through the shared
+// pose session. The ordinary movement gaze must not reset it on a frame where
+// the spouse stopped moving, changed LOD, or still has the previous bed flag.
+walker.rec = { id: 'spouse' }; // Same participant identity acquired by scoped paired choreography.
+window.NpcCharacterState = { participantId: id => 'npc:' + id };
+let lockedChannel = null; // Different action types can acquire head alone or the entire body pose.
+window.CharacterActionLocks = { isLocked(id, channel) {
+  assert.equal(id, 'npc:spouse', 'the gaze guard reads the same character ID as the pair lock');
+  return channel === lockedChannel;
+} };
+const claimedHead = { x: .32, y: -.21, z: .08 }; // Author-directed local head pose, deliberately non-neutral on all axes.
+const restoredWindow = { ...claimedHead }; // Stable comparison proves no motion update mutated the paired neck.
+for (const channel of ['head', 'pose']) {
+  lockedChannel = channel;
+  walker._npcMotionLookActive = true;
+  walker._bedLieActive = true;
+  neck.rotation.set(claimedHead.x, claimedHead.y, claimedHead.z);
+  const clearsBefore = window.clears || 0; // The ordinary walk headtrack hint is retired without changing the authored head.
+  options.currentArea = 'town';
+  assert.equal(gaze.updateWalker(walker, .5, .7, options), false,
+    'scoped paired ' + channel + ' lock suppresses regular movement gaze');
+  assert.deepEqual({ x: neck.rotation.x, y: neck.rotation.y, z: neck.rotation.z }, restoredWindow,
+    'paired ' + channel + ' head orientation survives even a lingering bed flag');
+  assert.equal(walker._npcMotionLookActive, true, 'old movement gaze cleanup stays pending until paired gaze releases');
+  assert.equal(window.clears, clearsBefore + 1, 'stale headtrack hint is cleared without rewriting the bone');
+}
+lockedChannel = null;
+walker._bedLieActive = false;
+walker._npcMotionLookActive = true;
+gaze.updateWalker(walker, walker.root.position.x, walker.root.position.z, options);
+assert.equal(neck.rotation.y, 0, 'ordinary idle head tracking resumes after paired lock release');
+assert.equal(walker._npcMotionLookActive, false, 'the formerly deferred motion-gaze cleanup finally completes');
+delete window.CharacterActionLocks;
+
 // Minimal Three.js quaternion composition; tests actual head orientation,
 // not only whether one local Euler pitch happened to change.
 class MockQuaternion {
@@ -78,6 +113,7 @@ for (const heading of [0, Math.PI / 6, Math.PI / 3, Math.PI / 2, Math.PI, -Math.
       frontPlane: { rotation: { y: Math.PI / 2 } }, backPlane: { rotation: { y: -Math.PI / 2 } } };
     const undo = []; // Actual 3D renderer restores neck transforms between independent passes.
     assert.equal(gaze.applyHostileRunPitch(avatar, lean, heading, undo), true);
+    assert.equal(window.ActorRigCompositor.getDebug().activeRenderPoses, 2, 'both actual neck bones have scoped compositor ownership');
     const bodyLean = leanQuaternion(lean, heading);
     for (const [bone, yaw] of [[frontBone, Math.PI / 2], [backBone, -Math.PI / 2]]) {
       const restPlane = yawQuaternion(yaw);
@@ -85,6 +121,7 @@ for (const heading of [0, Math.PI / 6, Math.PI / 3, Math.PI / 2, Math.PI, -Math.
       assert(sameRotation(renderedHead, restPlane), 'head stays exactly level for all run headings and both cameras');
     }
     for (let i = undo.length - 1; i >= 0; i--) undo[i]();
+    assert.equal(window.ActorRigCompositor.getDebug().activeRenderPoses, 0);
     assert(sameRotation(frontBone.quaternion, new MockQuaternion()), 'front render cleanup is exact');
     assert(sameRotation(backBone.quaternion, new MockQuaternion()), 'rear render cleanup is exact');
   }
@@ -109,7 +146,7 @@ assert.equal(gaze.applyHostileRunPitch({ neckJoint: { front, back } }, .25, 0, [
 const game = fs.readFileSync(path.join(root, 'docs/game.js'), 'utf8'); // Verifies the actual walker/hostile simulation invokes the new API.
 const bridge = fs.readFileSync(path.join(root, 'docs/js/drunk-prone-composition-bridge.js'), 'utf8'); // Ensures hostile correction runs inside the render boundary.
 const combat = fs.readFileSync(path.join(root, 'docs/js/combat/combat-bandit.js'), 'utf8'); // All humanoid enemies share the exposed fallback.
-const html = fs.readFileSync(path.join(root, 'docs/index.html'), 'utf8'); // Checks the new browser module is loaded before the game.
+const html = require('./classic-script-group-index.js').expandClassicScriptGroups(); // Checks the new browser module is loaded before the game.
 assert(game.includes('updateWalker?.(w, oldHeadX, oldHeadZ, npcMovementHeadLookOptions)'));
 assert(game.includes('updateMovementHeadLook?.(c, entityDt, moving, aimAngle)'));
 const movingHeadIndex = game.indexOf('const hasMovementGaze = window.BanditCombat?.updateMovementHeadLook?.(c, entityDt, moving, aimAngle);'); // Captures the visible hostile's movement-gaze dispatch.

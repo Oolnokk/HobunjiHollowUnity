@@ -127,6 +127,7 @@ const server=http.createServer((request,response)=>{
         }
         return {
           rings:centers.length,
+          tracedRings:generated.userData.surfaceGrowthStats?.strandRingsBefore||0, // Before ring simplification drops redundant straight-run rings.
           maxDeviation:Math.max(...centers.map(p=>Math.hypot(p.x-renderLift-clearance,p.z-renderLift-clearance))),
           endDeviation:Math.max(Math.hypot(centers[0].x-renderLift-clearance,centers[0].z-renderLift-clearance),
             Math.hypot(centers[centers.length-1].x-renderLift-clearance,centers[centers.length-1].z-renderLift-clearance))
@@ -462,12 +463,31 @@ const server=http.createServer((request,response)=>{
         centerCount:0,insideCenters:0,outerCenters:0};
       const mesh=generated.children.find(m=>m.isMesh);
       const positions=mesh?.geometry?.getAttribute('position');
-      if(positions)for(let i=0;i+5<positions.count;i+=6){
+      const uv=mesh?.geometry?.getAttribute('uv'); // The preserved V coordinate identifies original ring spacing and strand boundaries.
+      // Measure the actual simplified centerline, not the density of retained rings.
+      // Flat interior stretches lose many more rings than bends; counting rings
+      // would overrepresent bends even if the geometry itself has barely moved.
+      let previous=null,previousV=0;
+      if(positions&&uv)for(let i=0;i+5<positions.count;i+=6){
         const center=new T.Vector3();
         for(let j=0;j<5;j++)center.add(new T.Vector3().fromBufferAttribute(positions,i+j));
-        center.multiplyScalar(.2);measures.centerCount++;
-        if(Math.abs(center.x)<1&&Math.abs(center.y)<.5&&Math.abs(center.z)<1)measures.insideCenters++;
-        if(Math.abs(center.x)>1.04||Math.abs(center.y)>.54||Math.abs(center.z)>1.04)measures.outerCenters++;
+        center.multiplyScalar(.2);
+        const v=uv.getY(i);
+        if(previous&&v>previousV){
+          const length=previous.distanceTo(center);
+          // Uniform spatial samples include the straight segments between
+          // retained rings. Weight by length so subdividing a segment does
+          // not change its contribution to the containment measurement.
+          const samples=Math.max(1,Math.ceil(length/.005));
+          const weight=length/samples;
+          for(let k=0;k<samples;k++){
+            const p=previous.clone().lerp(center,(k+.5)/samples);
+            measures.centerCount+=weight;
+            if(Math.abs(p.x)<1&&Math.abs(p.y)<.5&&Math.abs(p.z)<1)measures.insideCenters+=weight;
+            if(Math.abs(p.x)>1.04||Math.abs(p.y)>.54||Math.abs(p.z)>1.04)measures.outerCenters+=weight;
+          }
+        }
+        previous=center;previousV=v;
       }
       return measures;
     });
@@ -534,7 +554,7 @@ const server=http.createServer((request,response)=>{
         name+': the elevated surface must fill after its supporting posts');
       assert(report.done,name+': every part must finish growth');
     }
-    assert(data.rawEdgeSpline.rings>=10,'Corner Fill should have intermediate spline rings along long straight architectural edges');
+    assert(data.rawEdgeSpline.tracedRings>=10,'Corner Fill should have intermediate spline rings along long straight architectural edges');
     assert(data.rawEdgeSpline.maxDeviation<.001,'With zero curl and zero clearance the spline must run on the actual corner, not float a radius off it');
     assert(data.curledEdgeSpline.maxDeviation>.008&&data.curledEdgeSpline.maxDeviation<.055,'Curl should be visible but bounded to roughly the strand radius');
     assert(data.curledEdgeSpline.endDeviation<.001,'Cosmetic curl must pin the spline back to the real edge at section endpoints');
@@ -654,6 +674,63 @@ const server=http.createServer((request,response)=>{
     assert.equal(data.savedRecipe?.reuseSurfaceSampling,true,'Editing a layer must preserve cave geometry caching');
     assert.equal(data.restoredStyle,'wrap','Selecting a saved layer must restore its style');
     assert.equal(Number(data.restoredDensity),.75,'Selecting a saved layer must restore density');
+    // Native r128 test runs after the workflow installs Three/Playwright, not in
+    // the pre-install Node suite. Exercise both real furniture build paths.
+    await page.evaluate(()=>{
+      window.__hobunjiFurnitureConfigBase='/docs/config/furniture-authored/';
+      window.InteriorFireFloorRuntime={installed:true}; // Unrelated fire companions are not required by this nest fixture.
+      window.InteriorFireFloorIntegration={installed:true};
+    });
+    for (const name of ['procedural-furniture','authored-furniture-runtime','furniture-vessel-runtime']) {
+      await page.addScriptTag({url:'/docs/js/'+name+'.js'});
+    }
+    const nestReports=await page.evaluate(async()=>{
+      const T=window.THREE, A=window.AuthoredFurniture, P=window.ProceduralFurniture;
+      const reports=[];
+      for(const key of ['nest','nestBranch']){
+        const fallback=P.buildFurnitureGroup(key,0xc9a227);
+        const initial=fallback.children[0], marker=new T.Group();
+        fallback.add(marker);
+        const fallbackWoven=fallback.userData.wovenNest===true;
+        const data=await A.load(key);
+        await new Promise(resolve=>setTimeout(resolve,0));
+        const direct=A.buildGroup(data,0xc9a227), ready=P.buildFurnitureGroup(key,0xc9a227);
+        const body=data.parts.find(p=>p.kind==='cup'), rim=data.parts.find(p=>p.kind==='hoop');
+        const mesh=direct.userData.meshById.get(body.id), g=mesh.geometry;
+        const second=ready.userData.meshById.get(body.id);
+        const oldRim=direct.userData.meshById.get(rim.id);
+        const pos=g.attributes.position, uv=g.attributes.uv;
+        let centerMax=-Infinity;
+        for(let i=0;i<pos.count;i++){
+          if(Math.hypot(pos.getX(i)/body.transform.sx,pos.getZ(i)/body.transform.sz)<.23)
+            centerMax=Math.max(centerMax,pos.getY(i));
+        }
+        direct.updateMatrixWorld(true);
+        const hits=new T.Raycaster(new T.Vector3(0,1,0),new T.Vector3(0,-1,0)).intersectObject(direct,true);
+        reports.push({key,fallbackWoven,upgraded:fallback.userData.authoredFurnitureUpgraded===true&&fallback.userData.wovenNest===true,
+          markerSurvives:marker.parent===fallback,oldDetached:initial.parent===null,
+          fallbackRimHidden:fallback.userData.meshById.get(rim.id).visible===false,
+          readyWoven:ready.userData.wovenNest===true, directWoven:direct.userData.wovenNest===true,
+          triangles:g.index.count/3,branches:direct.userData.wovenNestBranchCount,finite:pos.array.every(Number.isFinite),
+          independent:g!==second.geometry&&g.attributes.position.array!==second.geometry.attributes.position.array,
+          deterministic:pos.array.every((v,i)=>v===second.geometry.attributes.position.array[i]),
+          indexValid:g.index.array.every(i=>i<pos.count),
+          uvCorrect:Math.abs(uv.getX(1)-1/6)<1e-5&&uv.getY(1)===0&&uv.getX(7)===0&&uv.getY(7)>0,
+          bark:mesh.material.isMeshBasicMaterial&&!!mesh.material.map&&mesh.userData.naturalSurface==='trunks',
+          rimHidden:!oldRim.visible&&oldRim.geometry.drawRange.count===0,
+          centerClear:centerMax<0&&hits.length>0&&hits.every(hit=>hit.point.y<.095),
+          bounds:g.boundingBox.max.y<=body.transform.sy*.65&&g.boundingBox.max.x<=body.transform.sx*.56&&g.boundingBox.max.z<=body.transform.sz*.56});
+        for(const group of [fallback,direct,ready])group.traverse(node=>{node.geometry?.dispose();node.material?.dispose();});
+      }
+      return reports;
+    });
+    for(const report of nestReports){
+      assert.equal(report.triangles,3936);
+      assert.equal(report.branches,32);
+      for(const field of ['fallbackWoven','upgraded','markerSurvives','oldDetached','fallbackRimHidden','readyWoven','directWoven','finite','independent','deterministic','indexValid','uvCorrect','bark','rimHidden','centerClear','bounds'])
+        assert.equal(report[field],true,report.key+': '+field+' '+JSON.stringify(report));
+    }
+    console.log('Native woven nest regression passed: '+JSON.stringify(nestReports));
     assert.deepEqual(pageErrors,[], 'Shared authoring or growth must not emit browser errors');
     console.log('Surface foliage browser regression passed: flat/corner/gapped meshes, Wrap boundary endpoints/spacing/UVs/outline, seed determinism and shared editor controls.');
   } finally {

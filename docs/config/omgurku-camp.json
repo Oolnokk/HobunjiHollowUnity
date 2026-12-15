@@ -14,7 +14,7 @@
     "huntingPartiesMaxPerZone": 4,
     "minResidents": 2,
     "maxResidents": 4,
-    "notes": "Each wilderness map contains exactly one persistent Omgurku hunting camp, placed near the opposite end from the Porakaneki camp without sharing a stream chunk. Its procedural residents do not migrate with the chief. The single camp preserves the former 2–4 separate camp-population rolls as 2–4 independent den-hunting cohorts, keeping their combined original resident count and routes."
+    "notes": "Each wilderness map contains exactly one persistent Omgurku hunting camp, placed near the opposite end from the Porakaneki camp without sharing a stream chunk. Its procedural residents do not migrate with the chief. The single camp preserves the former 2–4 separate camp-population rolls as 2–4 independent den-hunting cohorts, keeping their combined original resident count; only the scheduled cohort goes on expedition."
   },
   "chiefCamp": {
     "localeId": "locale_porakaneki_camp_chief",
@@ -40,6 +40,7 @@
     "weaponMetalKey": "nativeCopper"
   },
   "behavior": {
+    "intermittentExpeditions": true,
     "fullSimulationChunkTiles": 10,
     "fullSimulationRadiusTiles": 18,
     "fullSimulationReleaseRadiusTiles": 24,
@@ -71,9 +72,9 @@
     "greetingFavorThreshold": 1,
     "greetingRadiusTiles": 3,
     "greetingLines": [
-      "Good to see you, friend.",
-      "Welcome back to our camp.",
-      "You walk safe here."
+      "It's good to see you, friend.",
+      "Welcome back. We're glad to have you at our camp.",
+      "You're safe to walk here."
     ],
     "killPenalty": 0,
     "selfDefenseKillPenalty": -1,
@@ -85,13 +86,13 @@
     "warningRadiusTiles": 10,
     "warningStaySeconds": 10,
     "initialWarnings": [
-      "Go way. No want trouble",
-      "This our spot, not yours. Leave.",
-      "No want fight. Go way."
+      "Stay to your path, and we shall stay to ours, deceived one.",
+      "You intrude upon our territory, deceived one. Go back the way you came, or face the consequences.",
+      "Leave this place now and no blood shall be spilled. Stay, and it shall!"
     ],
     "escalationWarnings": [
-      "Leave or we fight!",
-      "We said go way. Go way. Now!"
+      "Leave, or we'll fight!",
+      "We told you to go away. Leave. Now!"
     ]
   }
 }

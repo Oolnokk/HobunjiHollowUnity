@@ -7,10 +7,11 @@ const vm = require('node:vm'); // Executes the browser IIFE against a determinis
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'docs', 'js', 'combat', 'combat-quickattacks.js'), 'utf8'); // Exact runtime source under test.
 
-function runBackstabScenario(targetFacing, conditionOverride = null) {
+function runBackstabScenario(targetFacing, conditionOverride = null, secondary = null, withMastery = secondary != null, scenario = {}) {
   const registered = new Map(); // Ability registrations captured so the test can fire Backstab Flick exactly as gameplay does.
   const damageCalls = []; // Damage payloads used to prove the struck creature's conditional controls damage/vulnerability.
   const lungeCalls = []; // Lunge distances used to pin the authored 4.5-tile reach.
+  const debuffs = [], bleedout = [], slashSounds = []; // Capture actual conditional mastery requests at the resource boundary.
   const toasts = []; // In-game feedback retained to prove the refund is surfaced without devtools.
   const player = {
     x: 0, y: 0, angle: 0,
@@ -25,6 +26,8 @@ function runBackstabScenario(targetFacing, conditionOverride = null) {
     def: { label: 'Target' },
   };
 
+  Object.assign(target, scenario.target || {});
+  let clock = 1000; // Deterministic separation of input commitment and actual impact.
   const ResourceSystem = {
     spendStamina(entity, amount) {
       const spent = Math.min(entity.stamina, amount);
@@ -39,6 +42,8 @@ function runBackstabScenario(targetFacing, conditionOverride = null) {
     getExhaustionSpeed() { return 1; },
     getEffectiveMax(entity) { return entity.maxStamina; },
     enforceCaps() {},
+    applyTimedDebuff(_target, id, durationS, options) { debuffs.push({ id, durationS, ...options }); return { durationS, stacks: options.stacks, power: options.power }; },
+    bleedOut(_target, amount) { bleedout.push(amount); return { consumed: amount }; },
   };
 
   const Combat = {
@@ -50,6 +55,8 @@ function runBackstabScenario(targetFacing, conditionOverride = null) {
     meleeHit() { return true; },
     playerMeleeThreat(rangePx, halfConeRad, options = {}) { return { rangePx, halfConeRad, ...options }; },
     beginStagedAction(options) {
+      scenario.beforeStrike?.(target, player);
+      clock += scenario.elapsedMs || 0;
       options.onStrike();
       options.onComplete();
       return null;
@@ -81,22 +88,30 @@ function runBackstabScenario(targetFacing, conditionOverride = null) {
 
   const context = vm.createContext({
     console,
-    performance: { now: () => 1000 },
-    window: { Combat, ResourceSystem },
+    performance: { now: () => clock },
+    window: { Combat, ResourceSystem, AudioSystem: { playQuickAttackBonusSfx(...args) { slashSounds.push(args); } },
+      CombatProgression: withMastery ? {
+        getSecondaryCondition: () => secondary,
+        getEffects: () => ({ stats: {}, afflictions: {}, quickBonusAfflictions: { bleedingHealth: 0.5 },
+          quickBonusDebuffs: [{ id: 'exposed', durationS: 12 }, { id: 'knockdown', durationS: 1 }],
+          quickBonusInstantEffects: [{ id: 'bleedout', amount: 6 }], secondaryEffects: secondary ? { quickBonusAfflictions: { bleedingHealth: 0.25 }, quickBonusDebuffs: [{ id: 'sapped', durationS: 12 }], quickBonusInstantEffects: [{ id: 'bleedout', amount: 2 }] } : null }),
+      } : undefined,
+      CombatAttackEvents: { scaleAfflictions: (map, power) => Object.fromEntries(Object.entries(map || {}).map(([id, value]) => [id, value * power])) },
+    },
   });
   vm.runInContext(source, context, { filename: 'combat-quickattacks.js' });
 
   if (conditionOverride) Combat.getQuickAttackConditions = conditionOverride; // Simulates the shared evaluator installed by the later-loaded condition contract.
-  const backstab = registered.get('backstabFlick');
+  const backstab = registered.get(scenario.attackId || 'backstabFlick');
   assert(backstab, 'Backstab Flick should register');
   backstab.onTap();
 
-  return { Combat, player, target, damageCalls, lungeCalls, toasts, backstab };
+  return { Combat, player, target, damageCalls, lungeCalls, toasts, backstab, debuffs, bleedout, slashSounds };
 }
 
 const behind = runBackstabScenario(0); // Target faces east while the player stands west of it: player is behind.
 assert.strictEqual(behind.damageCalls.length, 1);
-assert.strictEqual(behind.damageCalls[0].damage, 45, 'actual struck target should receive the stronger Backstab Flick conditional damage');
+assert.strictEqual(behind.damageCalls[0].damage, 34, 'actual struck target should receive the stronger Backstab Flick conditional damage');
 assert.strictEqual(behind.damageCalls[0].options.consumeHealthVulnerability, true, 'conditional hit should consume power-hit vulnerability');
 assert.strictEqual(behind.player.stamina, 70, '60 stamina is spent and 30 is refunded after the correct conditional lands');
 assert.strictEqual(behind.lungeCalls[0], 32 * 4.5, 'quick-attack forward reach should be 4.5 tiles');
@@ -127,7 +142,7 @@ behind.player.stamina = 100;
 behind.Combat.deps.hostileObjects = [second];
 behind.backstab.onTap();
 assert.strictEqual(behind.damageCalls[2].creature, second);
-assert.strictEqual(behind.damageCalls[2].damage, 45, 'a fresh enemy receives the bonus while another enemy is cooling down');
+assert.strictEqual(behind.damageCalls[2].damage, 34, 'a fresh enemy receives the bonus while another enemy is cooling down');
 assert.strictEqual(behind.Combat.quickAttackData.lastResolution.bonusEffectProcs, 1);
 assert.strictEqual(behind.Combat.quickAttackData.bonusEffectCooldownRemaining(second), 5, 'the newly struck enemy starts its own cooldown');
 assert.strictEqual(behind.Combat.quickAttackData.bonusEffectCooldownRemaining(behind.target), 5, "the first enemy's clock is untouched");
@@ -141,7 +156,7 @@ cleave.Combat.quickAttackData.resetBonusEffectCooldowns();
 cleave.Combat.deps.hostileObjects = [cleave.target, partner];
 cleave.backstab.onTap();
 const cleaveHits = cleave.damageCalls.slice(-2);
-assert.deepStrictEqual(cleaveHits.map(call => call.damage), [45, 45], 'each ready enemy in one cleave gets the bonus');
+assert.deepStrictEqual(cleaveHits.map(call => call.damage), [34, 34], 'each ready enemy in one cleave gets the bonus');
 assert.strictEqual(cleave.Combat.quickAttackData.lastResolution.bonusEffectProcs, 2);
 assert.strictEqual(cleave.Combat.quickAttackData.lastResolution.cooldownTargets.length, 2, 'each bonus recipient starts its own cooldown');
 assert.strictEqual(cleave.Combat.quickAttackData.lastResolution.refunded, 30, 'cleaving several bonus recipients still refunds once');
@@ -170,3 +185,117 @@ console.log('quick attack conditional/refund regression tests passed');
 const sharedCondition = runBackstabScenario(0, () => ({ behind: false })); // Shared verdict deliberately differs from the private legacy geometry.
 assert.strictEqual(sharedCondition.damageCalls[0].options.conditionBonusUsed, false, 'strike honors the same public condition verdict as the floating cue');
 assert.strictEqual(sharedCondition.Combat.quickAttackData.lastResolution.bonusEffectProcs, 0, 'shared false verdict cannot consume the bonus cooldown');
+
+for (const [primary, secondary, pf, sf] of [[false,false,0,0],[false,true,0,0.5],[true,false,0.5,0],[true,true,1,1]]) {
+  const scenario = runBackstabScenario(0, () => ({ behind: primary, exhausted: secondary }), 'exhausted');
+  const resolution = scenario.Combat.quickAttackData.lastResolution;
+  assert.equal(scenario.Combat.quickAttackData.conditionalEffectScale('behind', 'exhausted', { behind: primary, exhausted: secondary }), 5/8 * pf);
+  assert.equal(resolution.bonusEffectProcs, primary ? 1 : 0);
+  assert.equal(resolution.refunded, primary ? 30 : 0);
+  assert.equal(scenario.damageCalls[0].options.afflictionBonuses.bleedingHealth || 0, 5/8 * pf + 0.5 * 9/8 * sf);
+  assert.deepEqual(scenario.debuffs.map(entry => entry.stacks), [...(pf ? [10*pf,2*pf] : []), ...(sf ? [18*sf] : [])]);
+  assert.deepEqual(scenario.bleedout, [...(pf ? [7.5*pf] : []), ...(sf ? [4.5*sf] : [])]);
+  assert.equal(resolution.conditionScales[0]?.scale || 0, 5/8 * pf);
+  assert.equal(resolution.cooldownTargets.length, pf || sf ? 1 : 0);
+  assert.equal(resolution.masteryEffectProcs, pf || sf ? 1 : 0);
+  assert.equal(scenario.slashSounds.length, pf || sf ? 1 : 0);
+  assert.equal(scenario.damageCalls[0].damage, primary ? 34 : 6);
+}
+assert.equal(behind.Combat.quickAttackData.conditionalEffectScale('behind', null, { behind: true }), 5/8);
+console.log('Independent conditional tracks: zero, half, full, secondary-only and native primary rewards passed.');
+
+const normalMastery = runBackstabScenario(0, () => ({ behind: true }), null, true);
+assert.equal(normalMastery.damageCalls[0].options.afflictionBonuses.bleedingHealth, 5/8);
+assert.deepEqual(normalMastery.debuffs.map(entry => entry.stacks), [10, 2], 'Backstab grants ten severity stacks and unchanged duration units');
+assert.deepEqual(normalMastery.bleedout, [7.5]);
+const mixed = runBackstabScenario(0, (_deps, target) => ({ behind: true, exhausted: target.stamina === 0 }), 'exhausted');
+mixed.Combat.quickAttackData.resetBonusEffectCooldowns();
+mixed.damageCalls.length = mixed.debuffs.length = mixed.bleedout.length = 0;
+mixed.player.stamina = 100;
+const dualTarget = { ...mixed.target, id: 'dual', stamina: 0 }; // Fresh second target in the same swing.
+mixed.Combat.deps.hostileObjects.push(dualTarget);
+mixed.backstab.onTap();
+assert.deepEqual(mixed.damageCalls.map(call => call.options.afflictionBonuses.bleedingHealth), [5/16, 5/8 + 0.5 * 9/8]);
+assert.deepEqual(mixed.debuffs.map(entry => entry.stacks), [5, 1, 10, 2, 18]);
+assert.deepEqual(mixed.bleedout, [3.75, 7.5, 4.5]);
+assert.equal(mixed.Combat.quickAttackData.lastResolution.refunded, 30, 'mixed cleave still refunds just once');
+mixed.damageCalls.length = mixed.debuffs.length = mixed.bleedout.length = 0;
+mixed.backstab.onTap();
+assert.equal(mixed.Combat.quickAttackData.lastResolution.bonusEffectProcs, 0);
+assert.deepEqual(mixed.debuffs, []);
+assert.deepEqual(mixed.bleedout, []);
+assert(mixed.damageCalls.every(call => !call.options.afflictionBonuses.bleedingHealth), 'cooldown blocks both strengths');
+console.log('Unconfigured, mixed cleave, and per-target cooldown scaling passed.');
+
+const weights = behind.Combat.quickAttackData.CONDITION_MASTERY_STACKS;
+assert.equal(Object.keys(weights).length, 12);
+assert(Object.values(weights).every(value => Number.isInteger(value) && value % 2 === 0 && value >= 10 && value <= 24));
+assert(weights.crushingCorner > weights.behind && weights.bloodiedResolve > weights.lowHealth);
+
+const dodged = runBackstabScenario(0, () => ({ behind: true, exhausted: true }), 'exhausted');
+dodged.Combat.quickAttackData.resetBonusEffectCooldowns();
+dodged.target.invulnUntil = 1001;
+dodged.player.stamina = 100;
+dodged.damageCalls.length = dodged.debuffs.length = dodged.bleedout.length = dodged.slashSounds.length = 0;
+dodged.backstab.onTap();
+assert.equal(dodged.damageCalls.length, 0);
+assert.equal(dodged.debuffs.length, 0);
+assert.equal(dodged.bleedout.length, 0);
+assert.equal(dodged.slashSounds.length, 0);
+assert.equal(dodged.Combat.quickAttackData.lastResolution.refunded, 0);
+assert.equal(dodged.Combat.quickAttackData.lastResolution.cooldownTargets.length, 0);
+const secondaryOnly = runBackstabScenario(0, () => ({ behind: false, exhausted: true }), 'exhausted');
+secondaryOnly.player.stamina = 100;
+secondaryOnly.backstab.onTap();
+assert.equal(secondaryOnly.debuffs.length, 1, 'secondary-only proc shares the same cooldown');
+assert.equal(secondaryOnly.slashSounds.length, 1);
+assert.match(secondaryOnly.toasts[0], /secondary mastery bonus/);
+// Test named NPC affliction weighting using the actual runtime, not a copied rule.
+const npcWindow = { Combat: behind.Combat };
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'docs', 'js', 'combat', 'npc-combat-profiles.js'), 'utf8'), { window: npcWindow });
+const profile = { npcCombatMasteryEffects: { backstabFlick: { afflictions: { ordinary: 0.2 }, quickBonusAfflictions: { bleedingHealth: 0.5 } } } };
+assert.equal(npcWindow.NpcCombatProfiles.afflictions(profile, 'backstabFlick', {}, true).bleedingHealth, 5/8);
+assert.equal(npcWindow.NpcCombatProfiles.afflictions(profile, 'backstabFlick', {}, false).bleedingHealth, undefined);
+assert.equal(npcWindow.NpcCombatProfiles.afflictions(profile, 'backstabFlick', {}, true).ordinary, 0.2);
+
+
+// Exercise the actual registered ability, rather than just the grace helper.
+const landedBeforeContact = runBackstabScenario(0,null,null,false,{
+  attackId:'groundingStrike',target:{_freeJump:{phase:'air'}},elapsedMs:200,
+  beforeStrike:target=>{target._freeJump=null;},
+});
+assert.equal(landedBeforeContact.damageCalls[0].damage,30,'grounding opening committed during air survives landing before contact');
+assert.equal(landedBeforeContact.Combat.quickAttackData.lastResolution.refunded,30);
+assert.deepEqual(landedBeforeContact.Combat.quickAttackData.lastResolution.reservedOpenings[0].keys,['groundingStrike']);
+const late = runBackstabScenario(0,null,null,false,{
+  attackId:'groundingStrike',target:{_freeJump:{phase:'air'}},elapsedMs:501,
+  beforeStrike:target=>{target._freeJump=null;},
+});
+assert.equal(late.damageCalls[0].damage,6,'grace cannot bank a condition beyond 500ms');
+assert.equal(late.Combat.quickAttackData.lastResolution.refunded,0);
+const newOpening = runBackstabScenario(0,null,null,false,{
+  attackId:'groundingStrike',elapsedMs:200,beforeStrike:target=>{target._freeJump={phase:'air'};},
+});
+assert.equal(newOpening.damageCalls[0].damage,30,'condition becoming true during windup still procs at contact');
+const reeling = runBackstabScenario(0,null,null,false,{
+  attackId:'reelingStrike',target:{knockbackT:.1},elapsedMs:200,beforeStrike:target=>{target.knockbackT=0;},
+});
+assert.equal(reeling.damageCalls[0].damage,26,'reeling recovery does not invalidate a committed punish');
+const momentum = runBackstabScenario(0,null,null,false,{
+  attackId:'momentumBreaker',target:{vx:-200,vy:0},elapsedMs:200,beforeStrike:target=>{target.vx=0;},
+});
+assert.equal(momentum.damageCalls[0].damage,26,'stopping inside reach does not invalidate a committed interception');
+const evade = runBackstabScenario(0,null,null,false,{
+  attackId:'groundingStrike',target:{_freeJump:{phase:'air'}},elapsedMs:200,
+  beforeStrike:target=>{target._freeJump=null;target.invulnUntil=1300;},
+});
+assert.equal(evade.damageCalls.length,0,'commitment grace never bypasses invulnerability');
+assert.equal(evade.Combat.quickAttackData.lastResolution.refunded,0);
+const reservedSecondary = runBackstabScenario(Math.PI,null,'groundingStrike',true,{
+  target:{_freeJump:{phase:'air'}},elapsedMs:200,beforeStrike:target=>{target._freeJump=null;},
+});
+assert.equal(reservedSecondary.damageCalls[0].damage,6,'secondary-only reservation does not award primary damage');
+assert.equal(reservedSecondary.Combat.quickAttackData.lastResolution.refunded,0);
+assert.equal(reservedSecondary.Combat.quickAttackData.lastResolution.masteryEffectProcs,1);
+assert.equal(reservedSecondary.Combat.quickAttackData.lastResolution.conditionScales[0].secondaryStacks,11);
+console.log('Actual Quick Attack impact grace, expiration, late openings, dodge and secondary-only rewards passed.');

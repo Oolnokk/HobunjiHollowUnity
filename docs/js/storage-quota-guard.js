@@ -28,14 +28,21 @@
     'hobunjiSaveCheckpoint.preRestore.v1',
     'hobunjiSaveCheckpoint.manual.v1',
   ]);
+  const SAVE_META_KEY = 'hobunjiSaveMeta'; // The compass tracks this one key without polling its full value.
+  let saveMetaRevision = 0; // Advances whenever the guarded canonical metadata can change.
+  let saveMetaLocaleRevision = 0; // Compass-only revision: ignores changes unrelated to locale discovery.
+  let lastLocaleSections; // Serialized discoveredLocales fragments, not a second copy of the entire save.
+  let guardedLocalStorage = null; // Virtual preview storage uses its own methods and must bypass revision caching.
   const stats = { quotaHits: 0, evicted: [], unresolved: 0, lastKey: '' };
   const folderStaging = new Map(); // Canonical values that no longer fit in the browser, read by the existing folder snapshot pipeline.
   let importingFolder = false; // Allows a validated folder import to stage before autosync is armed.
+  let recoveryMigrationProtected = false; // Legacy recovery copies cannot be evicted before IndexedDB confirms migration.
+  let recoveryEvictionSuppressed = false; // Scoped safety for non-save writes that must never displace checkpoints.
   let browserPersistenceRequired = false; // Browser-only restores must not report transient folder staging as durable storage.
 
   function canStageForFolder(key) {
     if (browserPersistenceRequired) return false;
-    if (key !== 'hobunjiSaveMeta' && !key.startsWith('hobunji_farm_layout_v3:')) return false;
+    if (key !== SAVE_META_KEY && !key.startsWith('hobunji_farm_layout_v3:')) return false;
     const status = window.LocalSaveFolder?.getStatus?.(); // Only an explicitly armed primary folder permits a transient browser mirror.
     return importingFolder || (status?.state === 'ready' && status?.autoSyncArmed === true);
   }
@@ -49,8 +56,59 @@
   }
 
   function evictionCandidates(key) {
+    if (recoveryMigrationProtected || recoveryEvictionSuppressed) return []; // Recovery history is protected during migration and explicitly scoped writes.
     const rank = CHECKPOINT_EVICTION_ORDER.indexOf(String(key));
     return rank < 0 ? CHECKPOINT_EVICTION_ORDER : CHECKPOINT_EVICTION_ORDER.slice(0, rank);
+  }
+
+  // Extract discoveredLocales JSON values without parsing the complete metadata.
+  // Performed on writes or cross-tab events, never during compass-frame polls.
+  function localeSections(raw) {
+    if (typeof raw !== 'string') return null;
+    const needle = '"discoveredLocales"';
+    const parts = [];
+    let cursor = 0;
+    while (cursor < raw.length) {
+      const at = raw.indexOf(needle, cursor);
+      if (at === -1) break;
+      cursor = at + needle.length;
+      if (raw[at - 1] === '\\') continue; // JSON-escaped key-like text inside a value is not a property.
+      let pos = cursor;
+      while (pos < raw.length && /\s/.test(raw[pos])) pos++;
+      if (raw[pos] !== ':') continue;
+      pos++;
+      while (pos < raw.length && /\s/.test(raw[pos])) pos++;
+      const start = pos;
+      if (raw[pos] === '{' || raw[pos] === '[') {
+        const stack = []; // Tracks only this one value's nested object/array boundaries.
+        let quoted = false, escaped = false;
+        for (; pos < raw.length; pos++) {
+          const char = raw[pos];
+          if (quoted) {
+            if (escaped) escaped = false;
+            else if (char === '\\') escaped = true;
+            else if (char === '"') quoted = false;
+          } else if (char === '"') quoted = true;
+          else if (char === '{') stack.push('}');
+          else if (char === '[') stack.push(']');
+          else if (char === '}' || char === ']') {
+            if (stack.pop() !== char) return raw; // Corrupt metadata must invalidate conservatively.
+            if (!stack.length) { pos++; break; }
+          }
+        }
+        if (stack.length || quoted) return raw;
+      } else {
+        while (pos < raw.length && !/[,}\]\s]/.test(raw[pos])) pos++;
+      }
+      parts.push(raw.slice(at, pos));
+      cursor = Math.max(pos, start + 1);
+    }
+    return parts.join('\u001f');
+  }
+  function noteLocaleWrite(value, force = false) {
+    const next = localeSections(value);
+    if (force || lastLocaleSections !== next) saveMetaLocaleRevision++;
+    lastLocaleSections = next;
   }
 
   function install() {
@@ -68,12 +126,19 @@
     proto.removeItem = function (key) {
       key = String(key);
       const result = originalRemoveItem.call(this, key); // Preserve native errors before changing staged state.
-      if (this === window.localStorage) folderStaging.delete(key);
+      if (this === window.localStorage) {
+        folderStaging.delete(key);
+        if (key === SAVE_META_KEY) { saveMetaRevision++; noteLocaleWrite(null, true); }
+      }
       return result;
     };
     if (originalClear) proto.clear = function () {
       const result = originalClear.call(this);
-      if (this === window.localStorage) folderStaging.clear();
+      if (this === window.localStorage) {
+        folderStaging.clear();
+        saveMetaRevision++;
+        noteLocaleWrite(null, true);
+      }
       return result;
     };
     const guardedSetItem = function hobunjiQuotaGuardedSetItem(key, value) {
@@ -81,7 +146,10 @@
       value = String(value);
       try {
         const result = originalSetItem.call(this, key, value);
-        if (this === window.localStorage) folderStaging.delete(key);
+        if (this === window.localStorage) {
+          folderStaging.delete(key);
+          if (key === SAVE_META_KEY) { saveMetaRevision++; noteLocaleWrite(value); }
+        }
         return result;
       } catch (error) {
         let local = null;
@@ -96,6 +164,7 @@
           try {
             const result = originalSetItem.call(this, key, value);
             folderStaging.delete(key);
+            if (key === SAVE_META_KEY) { saveMetaRevision++; noteLocaleWrite(value); }
             console.warn(`[storage-quota] freed space for "${key}" by dropping browser recovery copy "${victim}".`);
             return result;
           } catch (retryError) {
@@ -107,6 +176,7 @@
           // is staging, not durable success: syncSnapshot/syncNow must still
           // finish their actual disk writes before the UI reports a save.
           folderStaging.set(key, value);
+          if (key === SAVE_META_KEY) { saveMetaRevision++; noteLocaleWrite(value); }
           return;
         }
         stats.unresolved += 1;
@@ -115,14 +185,43 @@
     };
     guardedSetItem.__hobunjiQuotaGuard = true;
     proto.setItem = guardedSetItem;
+    window.addEventListener?.('storage', event => {
+      if (event.storageArea === window.localStorage && (event.key === SAVE_META_KEY || event.key === null)) {
+        saveMetaRevision++;
+        noteLocaleWrite(event.key === null ? null : event.newValue, event.key === null); // Cross-tab restore/delete.
+      }
+    });
+    try {
+      guardedLocalStorage = window.localStorage;
+      lastLocaleSections = localeSections(originalGetItem.call(guardedLocalStorage, SAVE_META_KEY)); // One boot-time read, no JSON.parse.
+    } catch (_) {}
     return true;
   }
 
   window.HobunjiStorageQuota = {
     install,
     isQuotaError,
+    protectRecoveryMigration() { recoveryMigrationProtected = true; },
+    finishRecoveryMigration() { recoveryMigrationProtected = false; },
+    withoutRecoveryEviction(callback) {
+      const previous = recoveryEvictionSuppressed; // Nested callers keep the outer checkpoint protection active.
+      recoveryEvictionSuppressed = true;
+      try { return callback(); } finally { recoveryEvictionSuppressed = previous; }
+    },
     CHECKPOINT_EVICTION_ORDER,
     hasStagedValues: () => folderStaging.size > 0,
+    getSaveMetaRevision() {
+      try {
+        if (guardedLocalStorage && guardedLocalStorage === window.localStorage) return saveMetaRevision;
+      } catch (_) {}
+      return undefined;
+    },
+    getSaveMetaLocaleRevision() {
+      try {
+        if (guardedLocalStorage && guardedLocalStorage === window.localStorage && lastLocaleSections !== undefined) return saveMetaLocaleRevision;
+      } catch (_) {}
+      return undefined; // Custom/preview storage uses the existing direct read path.
+    },
     getWriteFailureCount: () => stats.unresolved,
     requireBrowserPersistence(callback) {
       const previous = browserPersistenceRequired; // Nested synchronous writes retain the caller's durability requirement.
@@ -135,7 +234,7 @@
       try { return callback(); } finally { importingFolder = previous; }
     },
     debugSnapshot: () => ({
-      ...stats, evicted: stats.evicted.slice(-10), stagedKeys: [...folderStaging.keys()],
+      ...stats, recoveryMigrationProtected, evicted: stats.evicted.slice(-10), stagedKeys: [...folderStaging.keys()],
       latestChange: 'Canonical saves that exceed browser quota remain readable for the armed Primary Save Folder; disk writes still determine save success.',
     }),
   };

@@ -48,7 +48,7 @@ assert.match(source, /function poseQuaternion\(pose, foldBodyYaw = false\)/, 'he
 
 // Watchmen should use the exact player/bandit plane factory, preserving material/texture conventions; recolor swaps pixels on a clone of that texture.
 assert.match(source, /banditDeps\?\.makeToolPlaneMesh/, 'v4 must capture the shared player\/bandit tool-plane factory');
-assert.match(source, /factory\(loadout\.toolKey\)/, 'watchman construction must request the shared shape from that factory');
+assert.match(source, /factory\(loadout\.toolKey, \{ holder:/, 'watchman construction must request the shared shape from that factory');
 assert.match(source, /const texture = source\?\.clone\?\.\(\)[\s\S]*texture\.image = canvas/, 'verdigris should replace only the cloned shared texture image');
 assert.match(source, /alphaTest: \.08, side: three\.DoubleSide/, 'fallback construction must match the player/editor alpha-cutout convention');
 assert.doesNotMatch(source, /applyPrimaryCorrection\(/, 'watchman build must not call the retired inverse-weapon grip correction');
@@ -74,7 +74,31 @@ assert.strictEqual(snap.sharedPlaneFactoryReady, true, 'BanditCombat init captur
 assert.strictEqual(typeof window.__farmDebugTools.npcHeldEquipmentSnapshot, 'function');
 assert.strictEqual(typeof window.__farmDebugTools.rescanNpcHeldEquipment, 'function');
 assert.strictEqual(intervals.length, 1);
-assert.strictEqual(intervals[0].ms, 100);
+assert.strictEqual(intervals[0].ms, 1000);
+const late = {rec:{id:'late'}, area:'town', update(){return 1;}};
+const initialLateUpdate = late.update;
+const roster = [walker];
+window.__hobunjiFurnitureDebug.getNpcWalkers = () => roster;
+vm.runInContext(fs.readFileSync('docs/js/npc-pathfinding.js','utf8'),context);
+window.NpcPathfinding.trackWalkerArray(roster);
+roster.push(late);
+assert.notStrictEqual(late.update, initialLateUpdate, 'push immediately wraps a new walker');
+assert.ok(window.NpcHeldEquipment.debugSnapshot('late'));
+roster.splice(1, 1);
+assert.strictEqual(late.update, initialLateUpdate, 'splice restores the retired walker update');
+assert.strictEqual(window.NpcHeldEquipment.debugSnapshot('late'), null);
+roster.push(late);
+assert.ok(window.NpcHeldEquipment.debugSnapshot('late'), 're-adoption is supported');
+const selfRetiring = {rec:{id:'self-retiring'}, area:'town',
+  update(){roster.splice(roster.indexOf(this),1);return 'retired';},
+  get currentScheduleTarget(){throw new Error('disposed walker must not run held-equipment update');}};
+roster.push(selfRetiring);
+assert.equal(selfRetiring.update(),'retired','original update can remove itself without a stale held pose');
+assert.equal(window.NpcHeldEquipment.debugSnapshot('self-retiring'),null);
+roster.length = 0;
+intervals[0].fn();
+assert.strictEqual(window.NpcHeldEquipment.debugSnapshot('late'), null, 'fallback releases even an empty roster');
+assert.strictEqual(window.NpcHeldEquipment.debugSnapshot('spearhead_unumanuk'), null);
 
 class TestVector3 {
   constructor(x = 0, y = 0, z = 0) { this.set(x, y, z); }
@@ -86,13 +110,15 @@ class TestVector3 {
 }
 class TestQuaternion {
   constructor(x = 0, y = 0, z = 0, w = 1) { this.x = x; this.y = y; this.z = z; this.w = w; }
+  set(x, y, z, w) { this.x = x; this.y = y; this.z = z; this.w = w; return this; }
+  normalize() { return this; }
   setFromEuler() { return this; }
   copy(other) { this.x = other.x; this.y = other.y; this.z = other.z; this.w = other.w; return this; }
   clone() { return new TestQuaternion(this.x, this.y, this.z, this.w); }
   multiply() { return this; }
   invert() { return this; }
 }
-class TestEuler { constructor(x = 0, y = 0, z = 0, order = 'XYZ') { this.x = x; this.y = y; this.z = z; this.order = order; } }
+class TestEuler { constructor(x = 0, y = 0, z = 0, order = 'XYZ') { this.set(x, y, z, order); } set(x, y, z, order = this.order) { this.x = x; this.y = y; this.z = z; this.order = order; return this; } }
 class TestGroup {
   constructor() {
     this.children = [];
@@ -182,7 +208,17 @@ function makeRuntimeWalker(id, name) {
     return root;
   }
 
+  // Records how the shared pose scaler is driven: the per-avatar frame cache must reach transformPosePoint,
+  // and the needsPoseMap inputs (axes, height) must not be recomputed every frame.
+  const scalerCalls = { axes: 0, height: 0, caches: [] };
+  const poseScaler = {
+    axesForPose() { scalerCalls.axes++; return { x: 1, y: 1, z: 1 }; },
+    heightMetrics() { scalerCalls.height++; return { heightRatio: 1.2, rigScaleY: 1 }; }, // != 1, so the pose map path runs.
+    transformPosePoint(point, options, cache) { scalerCalls.caches.push(cache); return point; },
+  };
+
   const runtimeWindow = {
+    HobunjiSpeciesPoseScale: poseScaler,
     THREE: { Group: TestGroup, Vector3: TestVector3, Quaternion: TestQuaternion, Euler: TestEuler },
     Combat: { deps: { makeToolPlaneMesh } },
     WeaponToolStances: {
@@ -233,6 +269,35 @@ function makeRuntimeWalker(id, name) {
   const watchmanHolders = runtimeScene.children.filter(child => child.userData?.npcWatchmanWeapon);
   assert.equal(watchmanHolders.length, 2, 'both watch guards must add their weapon holders to the live scene');
   assert.deepEqual(watchmanHolders.map(holder => holder.userData.toolKey).sort(), ['fishingspear', 'hatchet']);
+
+  for (let i = 0; i < 4; i++) { spearhead.update(1 / 60); oddclaw.update(1 / 60); }
+  assert.ok(scalerCalls.caches.length >= 8, 'watchman placement runs through transformPosePoint');
+  assert.ok(scalerCalls.caches.every(cache => cache && typeof cache === 'object'), 'every call passes a pose-frame cache');
+  assert.equal(new Set(scalerCalls.caches).size, 2, 'one cache per character, reused across frames');
+  assert.ok(scalerCalls.height <= 2 && scalerCalls.axes <= 2, `needsPoseMap inputs are memoised per character (height ${scalerCalls.height}, axes ${scalerCalls.axes})`);
+
+  // The stance body-yaw wrapper refreshes its whole upper-body subtree only when the yaw changes.
+  const yawWrapper = mountedTorso.parent;
+  assert.equal(yawWrapper.userData.npcHeldStanceBodyYaw, true);
+  let subtreeRefreshes = 0;
+  const baseUpdate = yawWrapper.updateWorldMatrix;
+  yawWrapper.updateWorldMatrix = function (parents, children) { if (children) subtreeRefreshes++; return baseUpdate.call(this, parents, children); };
+  const heldYaw = yawWrapper.rotation.y;
+  assert.notEqual(heldYaw, 0, 'the watchman stance turns the upper body');
+  for (let i = 0; i < 3; i++) spearhead.update(1 / 60);
+  assert.equal(subtreeRefreshes, 0, 'an unchanged stance yaw does not re-walk the body subtree');
+  assert.equal(yawWrapper.rotation.y, heldYaw);
+  spearhead._cinematicPose = 'sit'; // Seated: the yaw drops to 0, which must propagate once.
+  spearhead.update(1 / 60);
+  assert.equal(yawWrapper.rotation.y, 0);
+  assert.equal(subtreeRefreshes, 1, 'a changed yaw refreshes the subtree once');
+  spearhead.update(1 / 60);
+  assert.equal(subtreeRefreshes, 1);
+  delete spearhead._cinematicPose;
+  spearhead.update(1 / 60);
+  assert.equal(yawWrapper.rotation.y, heldYaw);
+  assert.equal(subtreeRefreshes, 2);
+  yawWrapper.updateWorldMatrix = baseUpdate;
 
   spearhead.area = 'map_i_temple_basement_hunundi'; // Exercise the same real actor used in the office, including an already-created outdoor spear.
   spearhead.update(1/60);

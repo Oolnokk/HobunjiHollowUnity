@@ -44,11 +44,13 @@ const context = vm.createContext({
   applyAuthoredCinematicCamera: () => false,
   cameraModeConfig: () => mode, cameraContainerAspect: () => 1,
   clampCameraPitchOffsetDeg: (value, baseAngleDeg = 9) => Math.max(-90 - baseAngleDeg, Math.min(90 - baseAngleDeg, Number(value) || 0)), // Mirrors the shared vertical clamp in this isolated startup harness.
+  applyElevatedAutoTargetLook: () => false, // Isolated collision fixtures model manual camera ownership; lock-on is exercised separately.
   dialoguePortraitCameraAim: () => null, _lastCameraLookPoint: { set() {} },
   currentAreaOcclusionMeshes: () => [], performance: { now: () => 1000 },
   THREE: { MathUtils: { degToRad: n => n * Math.PI / 180 } },
   window: { FormatUtils: { clamp: (n, lo, hi) => Math.max(lo, Math.min(hi, n)) } },
 }); // Stubs rendering/input only; all terrain math and initialization remain production code.
+vm.runInContext(fs.readFileSync('docs/js/world-collision.js', 'utf8'), context); // Shared analytical geometry dependency.
 vm.runInContext(fs.readFileSync('docs/js/camera-tile-collision.js', 'utf8'), context); // Grid boom collision lives in its own module (window.CameraTileCollision).
 vm.runInContext(fs.readFileSync('docs/js/farm-surface-sample.js', 'utf8'), context, { filename: 'docs/js/farm-surface-sample.js' }); // farmSurfaceYAtWorld delegates here.
 context.window.FarmSurfaceSample.init({ getGrid: () => grid, tileSurfaceYInArea: (...args) => context.tileSurfaceYInArea(...args), TileType }); // Mirrors game.js's init beside TileType.

@@ -104,15 +104,24 @@ function exitWithResult(){setImmediate(()=>process.exit(process.exitCode||0));}
     const chair=await page.evaluate(async()=>{
       await window.AuthoredFurniture.load('chairSimple');
       const deps=window.RomanceSystem.helpers.deps(),walker=window.__omgurkuGameWalker;
-      const target={area:walker.area,c:Math.floor(walker.root.position.x),r:Math.floor(walker.root.position.z),pose:'sit',furnitureKey:'chairSimple'};
-      const seat=deps.seatTransformForTarget(target);
-      if(!seat)return {available:false};
-      window.NpcScheduling.registerTargetOverride('omgurku-chair-qa',rec=>rec.id===walker.rec.id?target:null);
-      walker.root.position.set(seat.x,0,seat.z);walker.state='idle';
-      for(let i=0;i<60;i++)walker.update(1/60);
-      const y=walker.root.position.y,station=walker._seatedStationKey;
-      window.NpcScheduling.registerTargetOverride('omgurku-chair-qa',null);
-      return {available:true,y,station};
+      const target={area:walker.area,c:Math.floor(walker.root.position.x),r:Math.floor(walker.root.position.z),pose:'sit',furnitureKey:'chairSimple',furnitureId:'omgurku-chair-qa'};
+      const chairRoot=new window.THREE.Group(); // Register an actual scene anchor rather than inventing a chair on an empty tile.
+      chairRoot.position.set(target.c+.5,0,target.r+.5);
+      walker.root.parent.add(chairRoot);
+      window.FurnitureTableSystem.registerPlacement(target.area,{id:target.furnitureId,key:target.furnitureKey,col:target.c,row:target.r},chairRoot,{sit:true,fw:1,fd:1});
+      try {
+        const seat=deps.seatTransformForTarget(target);
+        if(!seat)return {available:false};
+        window.NpcScheduling.registerTargetOverride('omgurku-chair-qa',rec=>rec.id===walker.rec.id?target:null);
+        walker.root.position.set(seat.x,0,seat.z);walker.state='idle';
+        for(let i=0;i<60;i++)walker.update(1/60);
+        const y=walker.root.position.y,station=walker._seatedStationKey;
+        return {available:true,y,station};
+      } finally {
+        window.NpcScheduling.registerTargetOverride('omgurku-chair-qa',null);
+        window.FurnitureTableSystem.unregisterPlacement(target.area,target.furnitureId);
+        chairRoot.parent?.remove(chairRoot);
+      }
     });
     assert(chair.available,'chair fixture uses a real authored seat anchor');
     assert(Math.abs(chair.y)<.02,'a resting hybrid never sinks its quadruped body below the floor to fit a humanoid chair');
@@ -125,8 +134,21 @@ function exitWithResult(){setImmediate(()=>process.exit(process.exitCode||0));}
       return species;
     });
     assert.equal(legacy,'omgurku','legacy species-only NPC records keep their hybrid identity');
-    await page.waitForFunction(()=>window.__omgurkuGameWalker.avatarGroup.userData.omgurkuComposite.lowerRefs
-      .every(ref=>String(ref.frontPlane.material.map?.name||'').startsWith('omgurku-lower|')),null,{timeout:60000}); // Capture the shared coat only after asynchronous tinting replaces the raw frames.
+    try {
+      await page.waitForFunction(()=>window.__omgurkuGameWalker.avatarGroup.userData.omgurkuComposite.lowerRefs
+        .every(ref=>String(ref.frontPlane.material.map?.name||'').startsWith('omgurku-lower|')),null,{timeout:60000});
+    } catch (error) {
+      // Preserve the original readiness assertion and timeout. Report the
+      // exact queue, worker and texture state if the asynchronous coat stalls.
+      const diagnostics=await page.evaluate(()=>({
+        coat:window.HobunjiOmgurkuSpecies?.debugSnapshot?.(),
+        maps:window.__omgurkuGameWalker?.avatarGroup?.userData?.omgurkuComposite?.lowerRefs?.map(ref=>ref.frontPlane.material.map?.name),
+        composer:window.CreatureGeneticsRender?.memorySnapshot?.(),
+        pixels:window.PixelWorkYield?.getDebug?.(),
+      })).catch(e=>({diagnosticsError:String(e)}));
+      console.error('Omgurku coat readiness diagnostics:',JSON.stringify(diagnostics));
+      throw error;
+    }
     const shared=await page.evaluate(async()=>{
       const deps=window.RomanceSystem.helpers.deps(),walker=window.__omgurkuGameWalker;
       const refs=walker.avatarGroup.userData.omgurkuComposite.lowerRefs;

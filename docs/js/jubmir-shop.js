@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  // Jubmir the traveling trader — a daily egg plus one copy of each combat
+  // Jubmir the traveling trader — daily hound eggs plus one copy of each combat
   // manual, world-scoped (one shared stock record per day, like a real trader
   // visiting the whole village rather than per-character copies).
   // Extracted out of game.js following the same window.<Namespace> +
@@ -10,7 +10,13 @@
   // game.js on purpose — both are shared across every save-scoped shop and
   // loot-pool system, not owned by Jubmir alone — and come in through deps.
   let deps = null;
+  let stagedStock = null; // Only during an atomic purchase; captured into the same world as the member inventory.
   function init(injectedDeps) { deps = injectedDeps; }
+  function captureStagedStock(world) {
+    if (!stagedStock) return;
+    if (world.id !== stagedStock.worldId) throw new Error('Jubmir stock world changed during purchase');
+    world.jubmirStock = stagedStock.stock;
+  }
 
   function _loadJubmirStock() {
     const worldId = deps.tothalWorldId();
@@ -43,43 +49,72 @@
   function _jubmirEggEntry() {
     return (deps.getShopStock().jubmirWares?.goods || []).find(e => e.key === 'dabinggiHoundEgg') || {
       key: 'dabinggiHoundEgg', icon: '🥚', name: 'Dabinggi-hound Egg',
-      desc: 'A rare, non-native find. One only, restocked daily.',
-      price: 200, givesGenotype: 'dabinggi-hound', restockDays: 1, maxPerRestock: 1,
+      desc: "A rare, non-native find. Matches Jubmir's hounds; two or three restocked daily.",
+      price: 200, givesGenotype: 'dabinggi-hound', restockDays: 1, maxPerRestock: 3,
     };
   }
 
-  // Returns today's stock, rolling a fresh egg genotype and resetting each
-  // entry's purchase count on a new day. Legacy {genotype,purchased} saves
-  // migrate without restoring an already-bought egg.
+  // Jubmir's authored hounds share a genotype; one daily batch of two or three.
+  // Preserve purchase counts from both legacy stock shapes.
   function getJubmirStock() {
     let stock = _loadJubmirStock();
     if (!stock || stock.day !== deps.calendar.day) {
-      stock = { day: deps.calendar.day, eggGenotype: window.CreatureGenetics.makeDefaultGenotype(_jubmirEggEntry().givesGenotype), purchasedByKey: {} };
-      _saveJubmirStock(stock);
-    } else if (!stock.purchasedByKey) {
-      stock = { day: stock.day, eggGenotype: stock.eggGenotype || stock.genotype || window.CreatureGenetics.makeDefaultGenotype(_jubmirEggEntry().givesGenotype), purchasedByKey: stock.purchased ? { dabinggiHoundEgg: 1 } : {} };
+      stock = { day: deps.calendar.day, purchasedByKey: {} };
+    }
+    if (!stock.eggQuantity || !stock.eggGenotype || !stock.purchasedByKey) {
+      stock.purchasedByKey ||= stock.purchased ? { dabinggiHoundEgg: 1 } : {};
+      stock.eggQuantity ||= 2 + Math.floor(Math.random() * 2); // Fixed for this visit, not per shop open.
+      stock.eggGenotype = window.JubmirDabinggiHounds?.makeJubmirHoundGenotype?.() || null;
       _saveJubmirStock(stock);
     }
     return stock;
   }
 
-  function buyJubmirGood(entry) {
+  function stockCap(entry, stock) {
+    return entry.key === 'dabinggiHoundEgg' ? (stock.eggGenotype ? stock.eggQuantity : 0) : Math.max(1, Number(entry.maxPerRestock) || 1);
+  }
+
+  function purchaseLimit(entry, stock = getJubmirStock()) {
+    const remaining = Math.max(0, stockCap(entry, stock) - (Number(stock.purchasedByKey[entry.key]) || 0));
+    return window.ShopQuantity.max(deps.inventory, { price: entry.price, grants: { [entry.key]: 1 },
+      limit: entry.abilityId || entry.givesGenotype ? Math.min(remaining, 1) : remaining });
+  }
+
+  function buyJubmirGood(entry, quantity = 1) {
     const stock = getJubmirStock();
     const purchased = Number(stock.purchasedByKey[entry.key]) || 0; // Used to enforce this goods entry's authored daily stock cap.
-    const maxPerRestock = Math.max(1, Number(entry.maxPerRestock) || 1); // Used as the maximum copies Jubmir carries today.
+    const maxPerRestock = stockCap(entry, stock); // Used as the maximum copies Jubmir carries today.
     if (purchased >= maxPerRestock) { deps.showToast("Jubmir's sold out of that for today.", false); return; }
     if (entry.abilityId && window.TechniqueScrolls?.isUnlocked?.(entry.abilityId)) { deps.showToast(`${entry.name}: you already know that technique.`, false); return; }
     const gold = deps.inventory.gold || 0;
-    if (gold < entry.price) { deps.showToast('Not enough ganang.', false); return; }
-    deps.inventory.gold = gold - entry.price;
-    deps.inventory[entry.key] = Math.min(window.InventoryStacks.MAX_TOTAL, (deps.inventory[entry.key] || 0) + 1);
-    if (entry.givesGenotype) window.FarmAnimals.queueItemGenotype(entry.key, stock.eggGenotype);
-    stock.purchasedByKey[entry.key] = purchased + 1;
-    _saveJubmirStock(stock);
-    deps.showToast(`Bought ${entry.name} from Jubmir!`, true);
+    if (!window.ShopQuantity.valid(quantity, purchaseLimit(entry, stock))) { deps.showToast('Not enough ganang, stock or inventory space.', false); return; }
+    const owned = deps.inventory[entry.key] || 0;
+    const lineage = window.LivestockItemGenotypePersistence;
+    if (entry.givesGenotype && (!stock.eggGenotype || typeof lineage?.commitAcquisition !== 'function')) {
+      deps.showToast('Egg lineage is not ready yet.', false);
+      return;
+    }
+    deps.inventory[entry.key] = owned + quantity;
+    deps.inventory.gold = gold - entry.price * quantity;
+    stock.purchasedByKey[entry.key] = purchased + quantity;
+    if (entry.givesGenotype) {
+      let committed = false;
+      try {
+        stagedStock = { worldId: deps.tothalWorldId(), stock };
+        committed = lineage.commitAcquisition(entry.key, stock.eggGenotype, () => deps.saveMemberWorldData()) === true;
+      } finally { stagedStock = null; }
+      if (!committed) {
+        deps.inventory[entry.key] = owned;
+        deps.inventory.gold = gold;
+        stock.purchasedByKey[entry.key] = purchased;
+        deps.showToast('Could not save that egg purchase. Try again.', false);
+        return;
+      }
+    } else _saveJubmirStock(stock);
+    deps.showToast(`Bought ${quantity}× ${entry.name} from Jubmir!`, true);
     renderJubmirShopPage();
     deps.buildInventoryGrid();
-    deps.saveMemberWorldData();
+    if (!entry.givesGenotype) deps.saveMemberWorldData(); // Egg acquisition already committed the complete snapshot.
   }
 
   function renderJubmirShopPage() {
@@ -92,7 +127,8 @@
     for (const entry of _jubmirGoods()) {
       if (!window.ConditionRegistry.entryEligible(entry, deps.lootShopWorldState())) continue;
       const purchased = Number(stock.purchasedByKey[entry.key]) || 0; // Used to render this entry's remaining daily stock.
-      const soldOut = purchased >= Math.max(1, Number(entry.maxPerRestock) || 1); // Used to disable a depleted goods row.
+      const waiting = !!entry.givesGenotype && !stock.eggGenotype; // A late feature load is not sold-out stock.
+      const soldOut = purchased >= stockCap(entry, stock); // Used to disable a depleted goods row.
       const learned = !!entry.abilityId && !!window.TechniqueScrolls?.isUnlocked?.(entry.abilityId); // Used to avoid selling a manual whose only purpose is already fulfilled.
       if (entry.abilityId) window.TechniqueScrolls?.ensureManualItemDef?.(entry.abilityId);
       const row = document.createElement('div');
@@ -101,12 +137,14 @@
         <div class="sh-icon">${entry.icon || '📦'}</div>
         <div class="sh-info">
           <div class="sh-name">${deps.esc(entry.name)}</div>
-          <div class="sh-desc">${learned ? 'Already learned.' : soldOut ? 'Sold out — Jubmir will have another tomorrow.' : deps.esc(entry.desc || '')}</div>
+          <div class="sh-desc">${learned ? 'Already learned.' : waiting ? 'Egg lineage is still loading. Reopen the shop shortly.' : soldOut ? 'Sold out — Jubmir will have more tomorrow.' : deps.esc(entry.desc || '')}${entry.givesGenotype && !soldOut ? ` In stock: ${stockCap(entry, stock) - purchased}` : ''}</div>
           <div class="sh-price">${entry.price}g</div>
         </div>
-        <button class="shop-buy-btn" ${soldOut || learned ? 'disabled' : ''}>${learned ? 'Learned' : soldOut ? 'Sold Out' : 'Buy'}</button>
+        <button class="shop-buy-btn" ${soldOut || learned ? 'disabled' : ''}>${learned ? 'Learned' : waiting ? 'Loading' : soldOut ? 'Sold Out' : 'Buy'}</button>
       `;
-      if (!soldOut && !learned) row.querySelector('button')?.addEventListener('click', () => buyJubmirGood(entry));
+      if (!soldOut && !learned) window.ShopQuantity.attach(row.querySelector('button'), {
+        maximum: () => purchaseLimit(entry, stock), price: entry.price, showControls: !entry.abilityId && !entry.givesGenotype && Number(entry.maxPerRestock) > 1,
+        purchase: quantity => buyJubmirGood(entry, quantity) });
       list.appendChild(row);
     }
   }
@@ -115,5 +153,6 @@
     init,
     render: renderJubmirShopPage,
     getStock: getJubmirStock,
+    captureStagedStock,
   };
 })();

@@ -29,7 +29,8 @@ const inputClaims = read('docs/js/world-action-input-claims.js');
 const simplePuzzles = read('docs/js/dev-random-ruin-simple-puzzles.js');
 const ropeCore = read('docs/js/rope-core.js'); // The rope swing arithmetic and constants (ROPE_BODY_RADIUS etc.) now live here; the ruin runtime delegates to it.
 const cloudFog = read('docs/js/cloud-forest-fog.js');
-const gameIndex = read('docs/index.html');
+const gameIndex = require('./classic-script-group-index.js').expandClassicScriptGroups();
+const actionPromptUi = read('docs/js/action-prompt-ui.js'); // Shared input-to-arch mapper is no longer implemented inside game.js.
 const game = read('docs/game.js');
 const climbSystem = read('docs/js/climb-system.js');
 const audioSystem = read('docs/js/audio-system.js');
@@ -115,16 +116,20 @@ assert(interactions.includes("control.claimAction1===true?'action1'") && interac
 assert(interactions.includes('const reserved=new Set(') && interactions.includes('const availableSlots=slotActions.filter(action=>!reserved.has(action))'), 'explicit rope/door input claims must reserve their arch slot before generic ruin interactions receive remaining slots');
 assert(interactions.includes('entry.nativeInput?null:(fixedIndex>=0?TOUCH_BUTTON_IDS[fixedIndex]:null)'), 'explicit contextual claims must retain the matching physical touch slot');
 assert(interactions.includes('const slotActions=SLOT_ACTIONS'), 'nearby ruin interactions must be allowed to occupy Action 1–3 as well as Item Action 1–2 instead of reserving combat slots');
-assert(simplePuzzles.includes("claimAction1:true") && simplePuzzles.includes("label:'Grab Rope'"), 'rope grab must be able to replace weapon Action 1 while nearby');
+assert(!simplePuzzles.includes("label:'Grab Rope'") && !simplePuzzles.includes('function attachRope(') && !simplePuzzles.includes('function canGrabShaftRope('), 'rope riding is airborne-only and must not claim weapon Action 1');
 assert(interior.includes("kind:'transitDoor'") && interior.includes("claimAction1:true"), 'hallway doors must be able to replace weapon Action 1 while nearby');
 assert(game.includes("window.DevRandomRuinInteractions?.getActionButtons?.()"), 'normal building-interior action resolution must consume ruin context actions before held attacks/items');
-assert(game.includes("const actionId = button.inputAction ||"), 'normal WorldPopupText prompts must honor the exact physical input assigned by the ruin provider');
+assert(game.includes('const promptInputs = window.ActionPromptUI.resolveWorldPromptInputs(promptButtons, archLayout, lastInputDevice, worldInputForButton)')
+  && game.includes('window.ActionPromptUI.createActionArchLayout(btns, heldMode, sitInteraction)')
+  && actionPromptUi.includes('function resolveWorldPromptInputs(buttons, archLayout = null, device = getLastInputDevice(), worldInputForButton = null)')
+  && actionPromptUi.includes('const physicalSlot = archLayout?.slots?.indexOf(button)'),
+  'normal WorldPopupText prompts must resolve semantic inputs through the extracted physical action-arch mapper (behavior covered by test-interaction-prompt-input-colors.js)');
 assert(interactions.includes('normalActionBarProvider:true') && interactions.includes('function syncWorldPopup(rows)') && interactions.includes('syncWorldPopup(rows)'), 'ruin interactions must keep the floating WorldPopupText list synchronized directly with proximity/claim updates while the normal action bar owns physical arch layout');
-assert(game.includes("!window.WorldActionInputClaims?.hasClaim?.('action3')") && game.includes("!window.WorldActionInputClaims?.hasClaim?.('action2')"), 'potion/ammo selectors must yield their physical buttons while a nearby world interaction claims those slots');
+assert(game.includes("window.GameplayInputRouter.canStartSelector(actionId, () => {") && game.includes("const button = equipmentActionButtonForSlot(3)") && game.includes("window.GameplayInputRouter.canStartSelector(actionId, () => equipmentActionButtonForSlot(2)") && inputClaims.includes("return !isClaimed(actionId) && available()"), 'potion/ammo selectors must yield their physical buttons through the canonical router');
 assert(inputClaims.includes('hasClaim:isClaimed'), 'shared claim registry must expose the hasClaim semantic consumed by early potion/ammo selector arbitration');
-assert(game.includes("dispatchWorldInputClaim(actionId,'press','game-input')"), 'keyboard/controller gameplay dispatch must consult world-input claims before weapon actions');
-assert(game.includes("dispatchWorldInputClaim(mouseAction,'press','desktop-mouse')"), 'desktop mouse weapon input must consult the same contextual claim registry');
-assert(game.includes("dispatchWorldInputClaim(physicalInputAction,'press','touch-arch')"), 'touch action-arch input must consult the same contextual claim registry');
+assert(game.includes("dispatchWorldInputClaim(actionId,'press',source)") && game.includes("routeGameplayInput(boundDesktopAction, 'press', 'keyboard:' + event.code, event)") && game.includes("routeBoundGameplayPress('controller', button, 'controller:' + button"), 'keyboard/controller gameplay dispatch must consult world-input claims before weapon actions');
+assert(game.includes("routeBoundGameplayPress('desktop', 'Mouse' + e.button, 'mouse:' + e.button, e)"), 'desktop mouse weapon input must consult the same contextual claim registry');
+assert(game.includes("dispatchWorldInputClaim(claimInput,'press','touch-arch:' + ev.pointerId)"), 'touch action-arch input must consult the same contextual claim registry');
 
 assert(interior.includes('m.manualFallback=true') && interior.includes("'Raise Stone Platform'") && interior.includes("if(gated)continue;\n        m.manualFallback=true;"), 'only puzzle-free moving daises get a manual Raise/Lower control; puzzle-linked ones move only through their puzzle');
 assert(solvability.includes('manual lift fallback reachable'), 'pre-entry audit must understand the simple-mode lift fallback');
@@ -166,9 +171,12 @@ assert(interior.includes("checkbox.addEventListener('change'"), 'each simple puz
 assert(interior.includes("DevRandomRuinSimplePuzzles?.ownsPlayerMotion?.()"), 'rope swing / ballistic release must temporarily own player motion without floor reconciliation fighting it');
 assert(simplePuzzles.includes("anchorY=ceilingBase+wallHeight-.035"), 'rope anchors must use the authored room ceiling datum instead of floating at a derived mid-room height');
 assert(simplePuzzles.includes("dev_ruin_swing_rope_ceiling_mount_"), 'rope traversal must render an explicit ceiling attachment');
-assert(simplePuzzles.includes("inputAction:'dodge'") && simplePuzzles.includes("nativeInput:true"), 'rope jump-off prompt must advertise the canonical Dodge input without stealing an action slot');
-assert(simplePuzzles.includes("label:'Grab Rope'") && simplePuzzles.includes("point:candidate.grabPoint"), 'idle ropes must remain discoverable through the normal floating interaction list');
-assert(!simplePuzzles.includes('tryAutoGrabRope'), 'ropes are grabbed only through the Grab Rope prompt (which claims Action 1); proximity auto-grab caught players unintentionally');
+assert(game.includes("ropeRide ? 'Jump Off Rope' : 'Dodge'"), 'native Dodge must advertise jump-off during a rope ride');
+const dodgeHandler = game.slice(game.indexOf('function performContextAction()'), game.indexOf('function performJumpAction()'));
+assert(dodgeHandler.includes('window.DevRandomRuinSimplePuzzles?.releaseActiveRope?.()'), 'native Dodge actually dismounts the active rope');
+assert(simplePuzzles.includes('catchAirborneRope, // Called by PlayerJump') && simplePuzzles.includes('function ropeCatchPoint(rope,point)'), 'every ruin rope must be catchable through the PlayerJump airborne route');
+assert(!simplePuzzles.includes('tryAutoGrabRope') && simplePuzzles.includes('RopeCore.catchesAirborne(rope,point'), 'only the physical PlayerJump airborne catch attaches the player; no grounded auto-snap or Action 1 grab');
+assert(simplePuzzles.includes('ropes.forEach(registerRuinRope)') && simplePuzzles.includes('registerRuinRope(rope)') && simplePuzzles.includes('HangingRopes?.adoptRope?.(rope'), 'all generated and furniture ruin ropes must register the same rope instance for swinging burdens');
 assert(simplePuzzles.includes('ROPE_BODY_RADIUS = RopeCore.BODY_RADIUS') && ropeCore.includes('BODY_RADIUS: 0.045') && simplePuzzles.includes('sharedCylinderGeometry(ROPE_BODY_RADIUS,ROPE_BODY_RADIUS,1,8)'), 'rope must render as a thick world-space cylinder rather than a one-pixel THREE.Line');
 assert(simplePuzzles.includes('sweptRopePoint') && simplePuzzles.includes('ropeBlockedAt') && simplePuzzles.includes('ROPE_ROUTE_SAMPLES'), 'rope generation, swinging, and release flight must use the shared interior occupancy instead of tunnelling through solids');
 assert(simplePuzzles.includes("String(door?.to)===String(hall.id)") && simplePuzzles.includes('approachAtMin'), 'safe-path reveal pedestal must derive the player-approach side from the actual room-to-hall doorway rather than always using the low-coordinate end');
@@ -179,8 +187,8 @@ assert(simplePuzzles.includes("window.DevRandomRuin?.setMechanismTarget?.(module
 assert(interior.includes('mechanism.externalTarget=normalized') && interior.includes('if(hasExternalTarget)'), 'explicit modular door unlocks must override stale V50 puzzle signals and drive visible mechanism progress');
 assert(simplePuzzles.includes("playObjectSfxKey?.('puzzleComplete')") && simplePuzzles.includes('playStoneUnlockKchunk();'), 'four-note completion must play an unmistakable low stone unlock cue');
 assert(simplePuzzles.includes("recordModulePlacement('timedMelodyTrigger'") && simplePuzzles.includes('notes:melody'), 'the retired chord collection must be replaced by a one-trigger timed melody module');
-assert(simplePuzzles.includes("mesh.name='dev_ruin_rope_lava'") && simplePuzzles.includes("textureUrl:'assets/textures/wibbly_surface.png'"), 'rope fall/burn zones must be visibly represented by the existing animated water surface treatment recolored as lava');
-assert(simplePuzzles.includes("HobunjiDrenkirraPellet?.sfx?.acidSizzle"), 'visible lava contact must reuse the Drenkirra pellet acid-sizzle cue');
+assert(simplePuzzles.includes("mesh.name='dev_ruin_rope_lava'") && simplePuzzles.includes('PlanarSurfaces.createLavaMaterial') && read('docs/js/planar-surfaces.js').includes("textureUrl: 'assets/textures/wibbly_surface.png'"), 'rope fall/burn zones must be visibly represented by the existing animated water surface treatment recolored as lava');
+assert(read('docs/js/planar-surfaces.js').includes("HobunjiDrenkirraPellet?.sfx?.acidSizzle") && simplePuzzles.includes('PlanarSurfaces.playLavaSizzle()'), 'visible lava contact must reuse the Drenkirra pellet acid-sizzle cue');
 assert(!simplePuzzles.includes("recordModulePlacement('projectileHallwayTrap'") && !simplePuzzles.includes('spawnTrapProjectile(') && !simplePuzzles.includes('updateHallwayTraps('), 'fireball/poison-dart obstacle courses must neither generate nor tick');
 assert(simplePuzzles.includes("recordModulePlacement('timedMelodyTrigger'") && simplePuzzles.includes('set.session=composer.createSession(song') && simplePuzzles.includes('set.session?.step(dt,down)') && simplePuzzles.includes("window.addEventListener('hobunji-kurraya-puzzle-note'"), 'timed melody triggers must work in hallways and rooms with plate-gated instrument notes');
 assert(simplePuzzles.includes('RuinMelodyGlyphDecal?.create?.(') && simplePuzzles.includes('notes:melody') && simplePuzzles.includes('advanceGlyphGlow?.('), 'the exact generated timed score must create in-world Scratchbone clues with animated light');
@@ -201,7 +209,10 @@ assert(simplePuzzles.includes("window.MinionCombat?.makeEntity?.({") && simplePu
 assert(simplePuzzles.includes('spawnedMinions:new Set()') && simplePuzzles.includes('disposeSpawnedMinion(entity)'), 'sarcophagus-spawned minions must be owned and torn down by the generated ruin run');
 assert(game.includes('c.surfaceYOverride?.()') && simplePuzzles.includes('creature.surfaceYOverride=()=>'), 'sarcophagus Minions must render against live ruin DynamicSurfaces instead of the flat building grid');
 assert(simplePuzzles.includes('state===ownerState') && simplePuzzles.includes('ownerState.sarcophagusModules.includes(module)'), 'late async skeleton spawns must not leak across ruin rerolls');
-assert(simplePuzzles.includes('notes:melody') && simplePuzzles.includes("const song=composer.generate('ruin:'") && simplePuzzles.includes('song.notes.map(note=>note.index)'), 'every ruin melody must have a stable per-puzzle timed song and its exact Scratchbone notes');
+assert(simplePuzzles.includes('notes:melody') && simplePuzzles.includes("const scoreId='ruin:'")
+  && simplePuzzles.includes('composer.generate(scoreId,') && simplePuzzles.includes('state.context?.tier')
+  && simplePuzzles.includes('song.notes.map(note=>note.index)'),
+  'every ruin melody must derive its score from a stable seed and ruin tier, then display the exact Scratchbone notes');
 assert(audioSystem.includes('playGeneratedStoneKchunk'), 'four-note completion must expose a generated placeholder kchunk until a recorded cue replaces it');
 assert(simplePuzzles.includes('opensUpstairsMechanism') && interior.includes('setMechanismTarget'), 'compound lower-room completion must be able to open an ordinary generated stone door upstairs');
 assert(simplePuzzles.includes('onwardGeneratedStoneDoorMechanism') && simplePuzzles.includes('const authoredDoorways=roomDoorways(context,room)'), 'compound completion must choose an onward door only from the current room graph');
@@ -217,7 +228,23 @@ assert(interior.includes("DEFAULT_DARKNESS_SETTINGS = Object.freeze({ enabled:fa
 assert(interior.includes('devRandomRuinDarknessEnabled') && interior.includes('devRandomRuinDarknessSeverity'), 'Random Test Ruin Settings must expose a darkness toggle and severity slider');
 assert(interior.includes('getDarknessSettings'), 'Random Test Ruin must expose its live darkness settings to the shared lighting authority');
 assert(cloudFog.includes("window.DevRandomRuin?.getDarknessSettings?.()"), 'shared enclosed lighting must consult the Random Test Ruin override');
-assert(cloudFog.includes("return testSettings?.enabled === true ? base * severity : base;") && cloudFog.includes("tradition === 'kanthic' ? 1") && cloudFog.includes("tradition === 'hronal' ? .91"), 'the ruin uses its active lich darkness by default, with an optional severity override instead of the deprecated bright-mode default');
+// Execute the actual darkness policy with the production profile compiler and constants,
+ // rather than requiring the pre-mist ternary expression to remain verbatim.
+const darknessScope={window:{DevRandomRuinLichThemes:{activeTheme:()=>theme},DevRandomRuin:{getDarknessSettings:()=>settings}},THREE:null};
+let theme='hronal',settings={enabled:false,severity:.5};
+const darknessCode=cloudFog.slice(cloudFog.indexOf('  function enclosedDarknessOverlayAlpha('),cloudFog.indexOf('  function enclosedDarknessKind('));
+const profileCode=cloudFog.slice(cloudFog.indexOf('  const DUNGEON_MIST_DEFAULTS ='),cloudFog.indexOf('  function dungeonMistSnapshot('));
+const policy=new Function('window','dungeonMistEnabled','DEN_DARKNESS_OVERLAY_ALPHA','clamp01','finiteOr',profileCode+'\n'+darknessCode+'\nreturn enclosedDarknessOverlayAlpha("map_i_dev_random_ruin");');
+const clamp=value=>Math.max(0,Math.min(1,Number(value)||0));
+const sample=enabled=>policy(darknessScope.window,enabled,.91,clamp,(value,fallback)=>Number.isFinite(Number(value))?Number(value):fallback);
+for(const [tradition,on,off] of [['hronal',.24,.91],['tothal',.22,.73],['kanthic',1,1]]){
+  theme=tradition;settings={enabled:false,severity:.5};
+  assert.strictEqual(sample(true),on,'mist-on darkness follows '+theme);
+  assert.strictEqual(sample(false),off,'mist-off restores authored darkness for '+theme);
+  settings.enabled=true;
+  assert.strictEqual(sample(true),on*.5,'dev severity scales mist-on darkness');
+  assert.strictEqual(sample(false),off*.5,'dev severity scales mist-off darkness');
+}
 assert(cloudFog.includes('refreshLightingOverlay'), 'test lighting controls must be able to redraw the existing lighting overlay immediately');
 assert(interior.includes('puzzles:singleVestibule?{') && interior.includes('...Object.fromEntries(Object.keys(puzzleOptions).map(key=>[key,false]))')
   && interior.includes('...(nativeSoloType?{[nativeSoloType]:true')
@@ -236,15 +263,15 @@ assert(interactions.includes('control.promptRoot || control.object'), 'shared ru
 assert(interactions.includes('horizontalDistanceToOwner'), 'tower interaction range must be measured from the physical object footprint rather than only its origin');
 assert(interactions.includes("['simple', window.DevRandomRuinSimplePuzzles]"), 'simple runtime controls must join the same WorldPopupText interaction provider list');
 assert(interactions.includes("typeof control.onHoldStart") && interactions.includes("onHoldEnd"), 'ruin input claims must support held rope brake/adjust controls');
-assert(game.includes("phase==='release'&&dispatchWorldInputClaim(actionId,'release','game-input')"), 'normal keyboard/controller input release must pair with held ruin interaction claims');
+assert(game.includes("dispatchWorldInputClaim(actionId,'release',source)") && game.includes("routeGameplayInput(null, 'release', 'controller:' + button)") && game.includes("routeGameplayInput(null, 'release', 'keyboard:' + event.code, event)"), 'normal keyboard/controller input release must pair with held ruin interaction claims');
 assert(game.includes("dispatchWorldInputClaim(_claimedInputAction,'release'") || game.includes("dispatchWorldInputClaim(_claimedInputAction"), 'normal touch arch must pair claimed world-interaction press/release without a ruin-only pointer listener');
 assert(simplePuzzles.includes("'burningHealth',GRID_BURNING"), 'unsafe path plates must apply the existing Burning Health affliction');
 assert(!simplePuzzles.includes('HALL_FIRE_BURNING') && !simplePuzzles.includes('HALL_POISON') && !simplePuzzles.includes('dev_ruin_hall_projectile_'), 'retired fireball/poison-dart hallway emitters must not apply afflictions or create projectiles');
 assert(simplePuzzles.includes('safePathCells') && simplePuzzles.includes('GRID_REVEAL_MS'), 'safe-path grids must generate one continuous route and reveal it only temporarily');
 assert(simplePuzzles.includes('devRandomRuinMandatoryTraversal') && simplePuzzles.includes('usedHallways.add(hall.id)'), 'safe-path grids must occupy a required hallway crossing rather than a bypassable room-center square');
 assert(simplePuzzles.includes('updateAttachedRope') && simplePuzzles.includes('ROPE_GRAVITY') && ropeCore.includes('rope.omega'), 'rope traversal must use a real pendulum state rather than teleporting between platforms');
-assert(simplePuzzles.includes("label:'Jump Off Rope'") && simplePuzzles.includes("inputAction:'dodge'") && simplePuzzles.includes("label:'Hold to Stop / Adjust Rope'"), 'rope controls must expose Dodge jump-off plus the held brake/adjust action');
-assert(ropeCore.includes('rope.yaw += move.side') && ropeCore.includes('rope.length = Math.max'), 'held rope braking must allow reorientation and rope-length adjustment');
+assert(inputClaims.includes("'Hold to Stop / Adjust Rope'"), 'shared rope control projection labels the held brake/adjust action');
+assert(ropeCore.includes('Number.isFinite(move.cameraYaw)') && simplePuzzles.includes('adjustmentIntent(rope)') && ropeCore.includes('rope.length = Math.max'), 'held rope braking must allow reorientation and rope-length adjustment');
 assert(simplePuzzles.includes('player?.inputX') && simplePuzzles.includes('player?.inputY') && simplePuzzles.includes('player?.inputStrength'), 'rope pumping/reorientation must consume the game-published movement intent rather than velocity the rope runtime zeroes');
 assert(simplePuzzles.includes('doorwayCrossing') && simplePuzzles.includes("activateCheckpoint('ruin-entry'"), 'ruin entry and every doorway must feed session checkpoint tracking');
 assert(game.includes("function respawnPlayer(reason = 'death')") && game.includes("window.DevRandomRuinSimplePuzzles?.respawnAtCheckpoint?.(reason)"), 'canonical respawnPlayer must offer every death source to the active ruin checkpoint before mine/totem/farm recovery while preserving its diagnostic reason');
@@ -282,7 +309,24 @@ assert(renderProxy.includes('allNativeMainRealmMaterials'), 'native render diagn
 assert(renderProxy.includes('litSourceMaterials:'), 'native render diagnostics must expose any accidentally relit source materials');
 assert(!renderProxy.includes('new THREE.Mesh(geometry, material)'), 'native render verifier must not allocate a duplicate visible mesh graph');
 assert(interior.includes('tools/debris-ifier/index.html?devRuntime=1'), 'hidden generator must request embedded V50 runtime mode');
-assert(interior.includes('await enterRuin(); updateBadge();'), 'generate must await the actual ruin transition midpoint before reporting success');
+assert(interior.includes('await enterRuin(opts.canEnter); updateBadge();'), 'generate must await the actual ruin transition midpoint before reporting success');
+{
+  // Exercise the actual scene-switch callback with a delayed transition, not a string-only assertion.
+  const start=interior.indexOf('  function enterRuin(canEnter) {');
+  const end=interior.indexOf('  function leaveRuin() {',start);
+  assert(start>=0&&end>start);
+  let stillInCave=true,midpoint=null,detaches=0;
+  const enter=vm.runInNewContext(interior.slice(start,end)+'\nenterRuin',{
+    ruin:{spawn:{x:0,z:0}},runSceneTransition:callback=>{midpoint=callback;},
+    playerSceneObjects:()=>[{}],detach:()=>{detaches++;},
+  });
+  enter(()=>stillInCave);
+  assert.equal(typeof midpoint,'function');
+  stillInCave=false;
+  assert.throws(()=>midpoint(),/left the cave entrance/);
+  assert.equal(detaches,0,'an abandoned cave generation must not detach or teleport the player');
+}
+
 assert(interior.includes('const entering=ruin;'), 'ruin entry transition must capture the generated instance it is entering');
 assert(interior.includes('if(!entering||ruin!==entering)return;'), 'stale ruin-entry transition callbacks must be identity-guarded');
 assert(interior.includes('if(removeMap) removeGeneratorFrame();'), 'rerolls must retain the V50 iframe while full clear/leave removes it');
@@ -294,9 +338,9 @@ assert(!hooks.includes('registerBlocker(`devruin-transit-door-'), 'transit doors
 assert(!hooks.includes('registerBlocker(`devruin-elevator-'), 'elevator objects must not retain object-wide blockers outside the Map snapshot');
 assert(interactions.includes("matchMedia?.('(pointer: coarse)')"), 'mobile ruin actions must recognize coarse-pointer desktop-view devices');
 assert(!interactions.includes("source:'semantic-glyph'"), 'glyph targets are shot with the ordinary ranged input; the list must not add a generic "Fire <weapon>" row');
-assert(interactions.includes('window.RangedWeapons?.focusCandidates?.(candidates, 6)'), 'ruin interactions must use the shared reticle focus, listing only the aimed object\'s actions');
-assert(interior.includes('function getPlayerSupportY()') && interior.includes('getPlayerSupportY') && interior.includes('syncPlayerPresentationHeight:syncRuinPresentationHeight'), 'multi-level ruin presentation must expose one authoritative support height to the normal player renderer');
-assert(game.includes('window.DevRandomRuin?.getPlayerSupportY?.()') && game.includes('Number.isFinite(ruinStandY) ? ruinStandY'), 'game.js must consume ruin support before positioning body, shadow, resources, held equipment, and shoulder pets');
+assert(interactions.includes('window.InteractionTargeting.focusCandidates(list, 6'), 'ruin interactions must use the shared reticle focus, listing only the aimed object\'s actions');
+assert(interior.includes('function getPlayerSupportY(') && interior.includes('syncPlayerPresentationHeight:syncRuinPresentationHeight'), 'multi-level ruin presentation must expose one authoritative support height to the normal player renderer');
+assert(game.includes('window.DevRandomRuin?.getPlayerSupportY?.(') && game.includes('Number.isFinite(ruinStandY) ? ruinStandY'), 'game.js must consume ruin support before positioning body, shadow, resources, held equipment, and shoulder pets');
 assert(interior.includes('ruin.supportY=climbY') && interior.includes('ruin.lastAcceptedPx={x:deps.player.x,y:deps.player.y}'), 'ladder motion must advance the ruin step baseline so the landing cannot be rejected as an oversized step');
 assert(!interior.includes('RUIN_ELEVATION_CHANNEL'), 'ruin elevation must not post-correct attachments through a second composer channel');
 assert(interactions.includes('ClimbSystem?.startScriptedWorldClimb'), 'authored stone ladders must use the shared cliff-climb animation instead of teleporting by default');
@@ -312,6 +356,9 @@ new vm.Script(inputClaims, { filename:'world-action-input-claims.js' });
 {
   const claimWindow={};
   vm.runInNewContext(inputClaims,{window:claimWindow,console});
+  const ropeControls = claimWindow.GameplayInputRouter.ropeControlButtons({ attached: true });
+  assert.deepEqual(Array.from(ropeControls, button => [button.action, button.inputAction]), [['rope_brake', 'action2']],
+    'brake owns only Action 2; native Dodge stays outside the action arch');
   let presses=0,releases=0;
   claimWindow.WorldActionInputClaims.setClaims('test',[{actionId:'action1',label:'Test Interaction',priority:5,onPress:()=>presses++,onRelease:()=>releases++}]);
   assert.equal(claimWindow.WorldActionInputClaims.isClaimed('action1'),true,'registered world interaction must claim Action 1');
@@ -429,13 +476,18 @@ const hitSource = read('docs/js/dev-random-ruin-hit-puzzles.js');
 assert(hitSource.startsWith('// Dev Random Test Ruin'), 'decoded hit-puzzle source header must be intact');
 assert(hitSource.includes('window.DevRandomRuinHitPuzzles'), 'decoded hit runtime must export its public API');
 assert(hitSource.includes('debugActivateGlyph(object = null)') && hitSource.includes('return target ? activateGlyph(target) : false'), 'hit runtime diagnostics must exercise the same authoritative glyph state transition as real projectile hits');
-assert(hitSource.includes('TORCH_BURN_MS = 12000'), 'temporary ruin torch must retain its 12-second burn budget');
-assert(hitSource.includes('harpoon_fishingmace.png'), 'temporary ruin torch must reuse the fishing-mace sprite');
-assert(hitSource.includes('glyphObelisk'), 'decoded hit runtime must support projectile glyph targets');
-assert(hitSource.includes('brazier'), 'decoded hit runtime must support physical brazier ignition');
-assert(hitSource.includes('alwaysLitTorch'), 'decoded hit runtime must discover V50 always-lit reference torches as fuel sources');
-assert(hitSource.includes('installRanged'), 'decoded hit runtime must install a ranged-projectile seam');
-assert(hitSource.includes('installCombat'), 'decoded hit runtime must install its torch-sweep combat seam');
+assert(!hitSource.includes('TORCH_BURN_MS') && !hitSource.includes('harpoon_fishingmace.png'),
+  'V50 must not recreate its retired 12-second fishing-mace torch pickup');
+assert(!hitSource.includes('installCombatAbility') && !hitSource.includes('loadout.getSlot ='),
+  'V50 must not patch combat loadouts for the removed temporary-torch attack');
+assert(hitSource.includes('glyphObelisk'), 'hit runtime must support projectile glyph targets');
+assert(hitSource.includes('brazier'), 'hit runtime must support physical brazier ignition');
+assert(hitSource.includes('alwaysLitTorch') && hitSource.includes('source.userData.fireHazard = true'),
+  'V50 always-lit source braziers must be reusable fire hazards, not torch supplies');
+assert(hitSource.includes('isIgnitionSourceAlongSegment') && hitSource.includes('contactAdventuringTorchSegment'),
+  'permanent adventuring-torch swing and throw contacts must ignite V50 physical mechanisms');
+assert(hitSource.includes('temporaryTorchPickupsDisabled:true'), 'diagnostics must report that old puzzle torch supplies are disabled');
+assert(hitSource.includes('installRanged'), 'hit runtime must retain the ranged-projectile glyph seam');
 new vm.Script(hitSource, { filename: 'dev-random-ruin-hit-puzzles.js' });
 new vm.Script(coverage, { filename: 'dev-random-ruin-runtime-coverage.js' });
 
@@ -445,7 +497,7 @@ const lootPools = JSON.parse(read('docs/config/loot/loot-pools.json')).pools;
 for (let tier = 1; tier <= 4; tier++) assert(Array.isArray(lootPools[`dungeonChest_tier${tier}`]?.entries), `Dungeon Chest tier ${tier} loot pool must exist (empty until authored)`);
 const ropeRewards = read('docs/js/dev-random-ruin-rope-rewards.js');
 assert(ropeRewards.includes("SimplePuzzles.registerComposer({ id:'ropeRewards'"), 'rope payoffs / lava basins must register as a simple-puzzle composer');
-assert(game.includes('grantLoot: gained =>'), 'DevSpawner deps must expose grantLoot for Dungeon Chests');
+assert(/\bgrantLoot\s*:\s*(?:\([^)]*\)|\w+)\s*=>/.test(game), 'DevSpawner deps must expose grantLoot for Dungeon Chests');
 new vm.Script(ropeRewards, { filename: 'dev-random-ruin-rope-rewards.js' });
 new vm.Script(read('docs/js/dev-random-ruin-dungeon-chests.js'), { filename: 'dev-random-ruin-dungeon-chests.js' });
 const sanctum = read('docs/js/dev-random-ruin-sanctum.js');

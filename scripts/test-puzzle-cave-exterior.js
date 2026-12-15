@@ -22,12 +22,12 @@ class SceneObject {
 class Group extends SceneObject {}
 class Mesh extends SceneObject {constructor(geometry,material){super();this.geometry=geometry;this.material=material;this.isMesh=true;}}
 class Material {
-  constructor(opts={}){this.color={hex:opts.color,setHex(v){this.hex=v;}};this.map=opts.map;this.opacity=opts.opacity??1;}
+  constructor(opts={}){this.color={hex:opts.color,setHex(v){this.hex=v;}};this.map=opts.map;this.opacity=opts.opacity??1;this.depthTest=opts.depthTest??true;this.depthWrite=opts.depthWrite??true;}
   dispose(){this.disposed=true;}
 }
 class Geometry {constructor(...dimensions){this.dimensions=dimensions;}dispose(){this.disposed=true;}}
 const maskPaints=[]; // Records the real white-alpha tinting operations without relying on WebGL in the headless test.
-class CanvasTexture {constructor(image){this.image=image;this.needsUpdate=false;}}
+class CanvasTexture {constructor(image){this.image=image;this.needsUpdate=false;this.isCanvasTexture=true;}} // The real three.js CanvasTexture tag selects the shared post-composite overlay.
 class TextureLoader {
   load(name,onLoad){
     const source={name,image:{width:45,height:38},dispose(){this.disposed=true;}};
@@ -59,7 +59,9 @@ context.AudioSystem={
   objectSfxConfig:()=>Object.fromEntries([1,2,3,4].map(beat=>['stoneBeat'+beat,
     {url:'assets/audio/sfx/sfx_stonebeat-'+beat+'.mp3',preload:true}])),
   objectSfxDebugSnapshot:()=>({last:{found:true,preloaded:true,readyState:4,oneVoice:true,maxDurationSec:3}}),
-  playObjectSfxKeyMetronome:(volume,beatIndex)=>{sounds.push({key:'stoneBeat'+(beatIndex+1),volume,pitch:1,shortVoice:true});return true;},
+  playObjectSfxKeyMetronome:(volume,beatIndex,whenMs,pitchSemitones=0)=>{
+    sounds.push({key:'stoneBeat'+(beatIndex+1),volume,pitch:Math.pow(2,pitchSemitones/12),pitchSemitones,whenMs,shortVoice:true});return true;
+  },
   playObjectSfxKey:(key,volume,pitch)=>sounds.push({key,volume,pitch}),
 };
 function load(file) {
@@ -114,6 +116,14 @@ for(let seed=0;seed<12;seed++){
     sampledPortals++;
     assert(context.CliffRouteNetwork.shelfContains(p.shelf,p.plate.x,p.plate.z,-.13),
       'the music plate must stay inside the actual irregular balcony polygon');
+    assert(p.plate.radius>0&&p.plate.radius<=.46,'plate radius stays within the authored one-tile maximum');
+    assert(context.CliffRouteNetwork.shelfClearanceAt(p.shelf,p.plate.x,p.plate.z)>=p.plate.radius+.01999,
+      'the complete slab, not just its center, sits on the structural cap');
+    for(let i=0;i<72;i++){
+      const angle=i*Math.PI/36; // Independent rim sampling, not just the new clearance helper.
+      assert(context.CliffRouteNetwork.shelfContains(p.shelf,p.plate.x+p.plate.radius*Math.cos(angle),p.plate.z+p.plate.radius*Math.sin(angle)),
+        'every sampled point around the plate is supported by the cap polygon');
+    }
     assert(p.shelf.footprint.some(cell=>cell.c===Math.floor(p.plate.x)&&cell.r===Math.floor(p.plate.z)),
       'the music plate must stand above a real registered balcony tile');
     assert(Math.hypot(p.plate.x-p.entry.c-.5,p.plate.z-p.entry.r-.5)>.65,
@@ -184,6 +194,41 @@ for(let index=0;index<gate.glyphs.length;index++){
     'every Scratchbone note is on its authored column, in alternating left-right reading order');
 }
 assert(gate.scoreStone.visible,'the physical paired pillars remain visible even when their music glyphs are hidden');
+assert.equal(gate.scoreBoard.userData.scoreOcclusion,'post-composite-notes', 'only the existing score group opts its glyphs into the post-shell overlay');
+assert(pillars.every(p=>p.material.depthTest && p.material.depthWrite), 'physical stone pillars still obey terrain occlusion');
+assert(gate.glyphs.every(g=>!g.material.depthTest && !g.material.depthWrite && !g.frustumCulled), 'score ink remains visible through nearby cliff rock while the plate is active');
+assert(gate.glyphs.every(g=>g.renderOrder>=1200 && g.userData.noOutline), 'authored ink uses the existing final canvas overlay, not just an ordinary world draw order');
+assert(gate.glyphGlows.every(g=>!g.material.depthTest && !g.material.depthWrite), 'inner note halos follow the same selective score visibility');
+assert(gate.glyphOuterGlows.every(g=>!g.material.depthTest && !g.material.depthWrite), 'outer note halos cannot vanish behind the cliff');
+for(const [kind,parts] of [['ink',gate.glyphs],['inner glow',gate.glyphGlows],['outer glow',gate.glyphOuterGlows]]){
+  assert(parts.every(mesh=>mesh.userData.puzzleCaveScoreOverlay===true),
+    `every ${kind} plane must opt into the character-depth mask, not draw over the player/NPC`);
+}
+const gameSource=read('docs/game.js'); // Verify the renderer receives the same live actor roots as gameplay, not a screenshot-only proxy.
+assert(gameSource.includes('setScoreCharacterRootsProvider?.(scoreActorDepthRoots)'),
+  'the gameplay bootstrap must register the lazy live-character silhouette provider');
+assert(gameSource.includes('function* scoreActorDepthRoots()'), 'provider should yield roots without cloning collections');
+assert(gameSource.includes('for (const walker of npcWalkers) yield walker.root'),'live NPC walkers are masked');
+for(const group of ['hostileObjects','companionObjects','shoulderPetObjects','animalObjects','corpseObjects'])
+  assert(gameSource.includes('for (const actor of '+group+') yield actor.avatarRef?.group'),
+    `the silhouette provider must include the ${group} Set without copying it`);
+assert.match(read('docs/js/outline-render-performance.js'), /renderer\.clearDepth\(\)/,
+  'final note rendering must clear only depth before rebuilding near-character silhouettes');
+
+const outlineSource=read('docs/js/outline-render-performance.js'); // Exercise the renderer's *actual* overlay selector rather than merely duplicating a matching number.
+const predicateStart=outlineSource.indexOf('  function isWorldTextOverlayMaterial(');
+const predicateEnd=outlineSource.indexOf('  // This used to traverse',predicateStart);
+assert(predicateStart>=0&&predicateEnd>predicateStart,'the existing post-composite overlay selector remains discoverable');
+const isPostCompositeOverlay=new Function('WORLD_TEXT_RENDER_ORDER_MIN',
+  outlineSource.slice(predicateStart,predicateEnd)+'\nreturn isWorldTextOverlayMesh;')(1200);
+for(const [kind,parts] of [['ink',gate.glyphs],['inner glow',gate.glyphGlows],['outer glow',gate.glyphOuterGlows]]){
+  assert(parts.every(isPostCompositeOverlay),`every ${kind} plane is selected for the real renderer's final canvas pass`);
+}
+assert(pillars.every(p=>!isPostCompositeOverlay(p)), 'physical score pillars must remain in the ordinary depth-tested stone pass');
+assert(!isPostCompositeOverlay({isMesh:true,renderOrder:1300,material:{map:{isCanvasTexture:false},depthTest:false,depthWrite:false}}),
+  'the final overlay remains restricted to canvas-backed clue/text planes');
+assert(!isPostCompositeOverlay({isMesh:true,renderOrder:1300,material:{map:{isCanvasTexture:true},depthTest:true,depthWrite:false}}),
+  'a depth-tested world surface never enters the last-draw overlay');
 assert.equal(gate.glyphGlows.length,gate.song.notes.length,'each outdoor note has a shared-visibility additive halo');
 assert(gate.glyphs.every(glyph=>typeof glyph.material.onBeforeCompile==='function'),
   'the exterior glyphs must use the Witch-bomb alpha-only ink shader');
@@ -222,12 +267,27 @@ assert(!blocker.blocksAt(0,0,1,null,0,{y:gate.door.y-4}),
   'lower ground under the raised balcony is never blocked by a gate above it');
 player.onCliffBalcony=gate.shelf.id;
 player.x=gate.plate.x*64;player.y=gate.plate.z*64;
+assert.equal(Exterior.isPlayerSolvingMelody(),true,
+  'attack readiness senses the live plate immediately, before the next puzzle update tick');
 Exterior.update(.01,area);
 assert.equal(opened,0,'stepping onto the plate must not auto-equip or open an instrument');
 assert.equal(gate.lastDown,true,'standing on the real raised plate activates the melody clue');
+assert.equal(Exterior.isPlayerSolvingMelody(),true,
+  'the actual unsolved exterior melody plate registers player focus without requiring a hosted instrument');
 assert(gate.scoreBoard.visible,'the exterior Scratchbone score lights up on the active raised plate');
+assert.equal([...Exterior.activeScoreMeshes(area,scene)].length,gate.glyphs.length*3,
+  'the direct world pass collects active note ink and both halos from its own scene');
+assert.equal([...Exterior.activeScoreMeshes(area,new Group())].length,0,
+  'a cached score cannot be picked up by another scene');
+assert.equal(Exterior.debugSnapshot().areas[0].portals[0].scoreOverlayReady,true, 'puzzle debug snapshot confirms all clue ink is post-composite eligible');
+assert.match(read('docs/js/pixel-probe.js'), /Puzzle Cave note overlay:[^\n]*finalPassReady=/,
+  'the existing copyable mobile Pixel Probe reports active score overlay readiness');
 assert(sounds.some(event=>event.key==='stoneBeat1'&&event.volume===.72&&event.pitch===1),
   'stepping onto the plate immediately plays the real first stonebeat at its authored pitch');
+assert(sounds.some(event=>event.key==='stoneBeat2'&&event.pitchSemitones===9),
+  'stepping onto a song plate plays the score rhythm using the second stonebeat shifted up nine semitones');
+assert.equal(context.RuinInteractionAudio.debugSnapshot().percussionHits,1,
+  'percussion is independently counted in mobile diagnostics');
 assert(context.RuinInteractionAudio.debugSnapshot().metronomeSource==='assets/audio/sfx/sfx_stonebeat-1.mp3',
   'mobile audio diagnostics expose the correct numbered recording');
 assert(context.RuinInteractionAudio.debugSnapshot().metronomeShortVoice===true&&
@@ -248,17 +308,21 @@ assert(gate.flashRemaining>0&&gate.glyphs[0].material.color.hex===0xff6666,
   'wrong notes flash the current beat red rather than failing silently');
 Exterior.update(.5,area);
 assert.equal(gate.flashRemaining,0,'error feedback clears without requiring another note');
-const initialBeatCount=sounds.filter(event=>/^stoneBeat[1-4]$/.test(event.key)).length;
+const initialBeatCount=sounds.filter(event=>/^stoneBeat[1-4]$/.test(event.key)&&event.pitchSemitones===0).length;
 Exterior.update(gate.song.secondsPerTick*4.02,area);
-assert.equal(sounds.filter(event=>/^stoneBeat[1-4]$/.test(event.key)).length,initialBeatCount+1,
+assert.equal(sounds.filter(event=>/^stoneBeat[1-4]$/.test(event.key)&&event.pitchSemitones===0).length,initialBeatCount+1,
   'the next quarter-note boundary adds exactly one numbered stonebeat');
 assert(sounds.some(event=>event.key==='stoneBeat2'&&event.volume===.54&&event.pitch===1),
   'the second beat uses the second original-pitch recording at the existing softer volume');
 
 const scoreHeight=gate.scoreBoard.position.y; // The exterior score must remain pinned to its wall or pillar during door animation.
 player.x=(gate.plate.x+1.2)*64;player.y=(gate.plate.z+1.2)*64;
+assert.equal(Exterior.isPlayerSolvingMelody(),false,
+  'the player stepping away releases protection immediately, even before the puzzle update');
 Exterior.update(.01,area);
 assert(!gate.scoreBoard.visible,'stepping off the pressure plate hides both glyphs and their glows');
+assert.equal(Exterior.isPlayerSolvingMelody(),false,'stepping off releases the attack-readiness activity');
+assert.equal([...Exterior.activeScoreMeshes(area,scene)].length,0,'an inactive plate adds no direct overlay work');
 assert.equal(sounds.filter(event=>event.key==='stoneActivator').length,2,
   'releasing the exterior plate plays one more edge-triggered stone cue');
 player.x=gate.plate.x*64;player.y=gate.plate.z*64;
@@ -290,6 +354,7 @@ for(const note of song.notes){
     handler({detail:{area,noteIndex:note.index}});
 }
 assert(gate.solved,'the procedural one/two-measure outdoor score opens the gate');
+assert.equal(Exterior.isPlayerSolvingMelody(),false,'solving the melody releases attack-readiness immediately');
 assert(gate.glyphs.every((glyph,i)=>glyph.geometry===immutableInkGeometry[i]&&glyph.scale.x===1&&glyph.scale.y===1),
   'ink plane geometry and scale stay constant across every musical note, success and failure');
 assert(gate.glyphOuterGlows.every((glow,i)=>glow.geometry===immutableHaloGeometry[i]&&glow.scale.x===1&&glow.scale.y===1),
@@ -380,8 +445,32 @@ THREE.Raycaster=class {
 };
 const cliffScene=new Group();
 cliffScene.add(caveRock);cliffScene.add(snowCap);
+// Revisit the already solved music cave first: persistence must open the door
+// without creating a second music session or asking for its notes again.
+const [restoredGate]=Exterior.mount(area,network,cliffScene,[profile]);
+await Promise.resolve();await Promise.resolve();
+assert(restoredGate.solved&&restoredGate.rise===1,
+  're-entering a solved exterior song cave restores its fully raised stone slab');
+assert.equal(restoredGate.session,undefined,
+  'solved exterior cave entrances no longer build a redundant music session');
+assert.equal(restoredGate.scoreSurface,null,
+  'solved cave entrances do not require the player to reconstruct music score pillars');
+player.onCliffBalcony=restoredGate.shelf.id;
+player.x=(restoredGate.entry.c+.5)*64;
+player.y=(restoredGate.entry.r+.5)*64;
+Exterior.update(.01,area);
+assert.equal(layoutTransition.target,'building',
+  'the restored open cave door becomes usable without replaying the exterior music puzzle');
+Exterior.clear(area);
+
+// The cliff inscription tests intentionally require an *unsolved* music cave.
+// A solved gate correctly omits music/glyph construction, so give this visual
+// geometry fixture its own fresh save state instead of reusing the solved one.
+saved.delete(mapId);
 let [withoutCliff]=Exterior.mount(area,network,cliffScene,[profile]);
 await Promise.resolve();await Promise.resolve();
+assert(withoutCliff.requiresSong&&!withoutCliff.solved,
+  'the note-placement fixture must actually mount an unsolved music challenge');
 assert.equal(withoutCliff.scoreSurface?.kind,'pillarPair',
   'snow caps and carved cave walls may not displace deliberately built notation pillars');
 Exterior.clear(area);

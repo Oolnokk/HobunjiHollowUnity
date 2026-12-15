@@ -17,7 +17,7 @@ const game = source('docs/game.js');
 const fishing = source('docs/js/fishing-minigame.js'); // Verifies the successful-catch path fires the semantic gameplay music cue.
 const loadingScreen = source('docs/js/loading-screen-runtime.js'); // Other authored loading context remains separate from mine titles.
 const config = source('docs/config/scratchbones-config.js');
-const index = source('docs/index.html');
+const index = require('./classic-script-group-index.js').expandClassicScriptGroups();
 const nightbugsPath = path.join(__dirname, '../docs/assets/audio/sfx/bgs/bgs_nightbugs1.mp3'); // Points the asset-presence check at the normalized runtime recording.
 const skirmishPath = path.join(__dirname, '../docs/assets/audio/music/bgm/bgm_skirmish.m4a'); // Confirms the authored combat loop exists at the configured runtime path.
 const skirmishBinary = fs.readFileSync(skirmishPath).toString('latin1'); // Reads container metadata so the authored trim values cannot drift away from the actual M4A.
@@ -65,7 +65,7 @@ const progressDeeperCuePath = path.join(__dirname, '../docs/assets/audio/music/c
     playMusicTrack(url) { return { src: url, currentTime: 12, listeners: {}, addEventListener(event, callback) { this.listeners[event] = callback; } }; },
     requestGameAudioPlay() { live.plays++; return Promise.resolve(); },
   };
-  const schedulerSource = music.slice(music.indexOf('  function isCombatMusicRequested()'), music.indexOf('  function setLoopingBgs(')); // Includes both the live demand helper and the scheduler's real callback closure.
+  const schedulerSource = music.slice(music.indexOf('  function lichFightMusicRequested('), music.indexOf('  function setLoopingBgs(')); // Includes both the live demand helper and the scheduler's real callback closure.
   vm.runInNewContext(schedulerSource, context);
   context.updateAmbientCues();
   assert.equal(state.combatOverrideActive, false, 'ordinary exploration keeps ambient music');

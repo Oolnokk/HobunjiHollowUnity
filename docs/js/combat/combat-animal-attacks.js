@@ -20,7 +20,7 @@
   function companionEngagementRangePx(creature, tilePx) {
     const attackReach = Number(creature?.def?.attackRangePx); // Baseline reach before adding one committed burst.
     return Number.isFinite(attackReach) && attackReach > 0 && Number.isFinite(tilePx) && tilePx > 0
-      ? attackReach + tilePx * COMPANION_LUNGE_MAX_TILES : attackReach;
+      ? Math.max(attackReach + tilePx * COMPANION_LUNGE_MAX_TILES, Number(creature?.def?.chargeEngageRangePx) || 0) : attackReach;
   }
 
   function register(id, def) { ATTACKS[id] = def; }
@@ -45,9 +45,10 @@
 
   function startFuriousSpecial(c, ctx) {
     if (!ctx?.target || c?._animalAttack || !window.ResourceSystem?.removeAffliction) return false;
+    const available = window.ResourceSystem.getAffliction?.(c, 'furiousStamina') ?? c.afflictions?.furiousStamina ?? 0;
+    if (!(available > 0)) return false; // Do not normalize Stable tactics or enumerate special costs for the common unbuffed companion.
     const special = mostExpensiveCompanionSpecial(c, ctx); // No species special means Furious Stamina waits rather than forcing Guard Charge.
     if (!special) return false;
-    const available = window.ResourceSystem.getAffliction?.(c, 'furiousStamina') ?? c.afflictions?.furiousStamina ?? 0;
     if (available + 0.0001 < special.cost) return false;
     const now = performance.now(); // Snapshots a real-time signature cooldown that normally uses performance.now rather than attackCooldownT.
     const cooldownBefore = Math.max(0, Number(c.attackCooldownT) || 0);
@@ -73,92 +74,257 @@
     c._furiousSpecial = null;
   }
 
+  // An already-funded special reuses its authored def.start/def.update. No
+  // duplicate creature AI, animation player, or stamina payment is introduced.
+  function beginSpecialPhase(c, def, ctx, deps, echoRatio = null) {
+    const state = echoRatio == null ? {} : { feyHypedEchoRatio: echoRatio }; // Shared cone-lunge owner scales only the second physical movement effect.
+    const target = ctx?.target; // Original target stays committed; each special's own live collision checks can still miss it.
+    const reach = Number(c.def?.attackRangePx) || 0;
+    const distance = target && Number.isFinite(target.x) && Number.isFinite(target.y)
+      ? Math.hypot(target.x - c.x, target.y - c.y) : 0;
+    let approach = null; // Optional native companion opening lunge, never a second extra approach for a special that owns one.
+    if (c.isCompanion && !def.ownsApproach && reach > 0 && distance > reach && distance <= companionEngagementRangePx(c, deps.TILE)) {
+      approach = echoRatio == null ? {} : { feyHypedEchoRatio: echoRatio };
+      beginConeLunge(c, approach, ctx, deps, {
+        targets: [target], rangePx: reach, halfConeRad: Math.PI / 3,
+        maxDistancePx: deps.TILE * COMPANION_LUNGE_MAX_TILES,
+        speedPxS: deps.TILE * COMPANION_LUNGE_MAX_TILES / COMPANION_LUNGE_DURATION_S,
+      });
+      window.__farmLog?.('[companion-lunge] ' + (c.id || c.creatureKey || 'animal') + ' charging for ' + def.label, 'wildlife');
+    } else def.start(c, state, ctx, deps);
+    return { state, approach };
+  }
+
+  function targetPresent(c, target) {
+    return !target || ((Number(target.health) > 0 || !Number.isFinite(Number(target.health)))
+      && (!c.areaId || !target.areaId || c.areaId === target.areaId)); // A vanished/moved foe cannot be hit by a new second special.
+  }
+
+  // In the first pass, all dependencies are unchanged. A replay receives one
+  // actor-local view of the real damage owner; other creatures attacking in
+  // the same frame are entirely unaffected by the currently Hyped animal.
+  function specialDeps(c, aa, deps) {
+    const hype = aa.hyped;
+    if (!hype || hype.phase !== 1) return deps;
+    if (hype.deps) return hype.deps;
+    const view = Object.create(deps); // Preserve Combat.deps lookups, live LOS, map height and target services without cloning the whole context.
+    const effects = window.FeyHypedAttacks;
+    if (typeof deps.damagePlayer === 'function') view.damagePlayer = (amount, x, y, knockback, opts = {}) => {
+      const player = deps.player; // Actual player damage authority retains its own dodge, i-frame and injury rules.
+      if (player && (!targetPresent(c, player) || Number(player.health) <= 0)) return false;
+      const payload = effects?.creatureDamagePayload?.(c, amount, knockback, opts);
+      if (!payload) return deps.damagePlayer(amount, x, y, knockback, opts);
+      const applied = deps.damagePlayer(payload.damage, x, y, payload.knockback, payload.opts);
+      if (applied !== false) hype.hits++; // Count independently resolved secondary contacts, not precomputed victim copies.
+      return applied;
+    };
+    if (typeof deps.damageCreature === 'function') view.damageCreature = (target, amount, x, y, knockback, opts = {}) => {
+      if (!targetPresent(c, target) || Number(target?.health) <= 0) return false;
+      const payload = effects?.creatureDamagePayload?.(c, amount, knockback, opts);
+      if (!payload) return deps.damageCreature(target, amount, x, y, knockback, opts);
+      const applied = deps.damageCreature(target, payload.damage, x, y, payload.knockback, payload.opts);
+      if (applied !== false) hype.hits++;
+      return applied;
+    };
+    hype.deps = view; // One wrapper per paid creature special, allocated only for the second stage.
+    return view;
+  }
+
+  function replaySpecial(c, aa, deps) {
+    const hype = aa.hyped;
+    if (!hype || hype.phase !== 0 || (Number.isFinite(Number(c.health)) && Number(c.health) <= 0) || !targetPresent(c, aa.ctx?.target)
+      || (hype.area && c.areaId !== hype.area)) return false;
+    c.scaleY = 1; c._banditLungeHopCurrent = 0; // The first leap/burrow cannot leave a vertical offset behind before the new authored stage starts.
+    hype.phase = 1;
+    hype.hits = 0;
+    const ctx = { ...aa.ctx, feyHypedEcho: true }; // Attack-specific target, training and pose data are unchanged.
+    const phase = beginSpecialPhase(c, aa.def, ctx, deps, hype.ratio);
+    aa.state = phase.state;
+    aa.approach = phase.approach;
+    aa.ctx = ctx;
+    c._lastHypedCreatureAttack = { id: aa.id, used: hype.used, ratio: hype.ratio, stage: 'echo' }; // Mobile-readable status without holding a target reference.
+    return true;
+  }
+
+  function specialAdditionalCost(c, id, ctx, deps) {
+    return Math.max(0, Number(ATTACKS[id]?.additionalStaminaCost?.(c, ctx, deps)) || 0) * (window.AnimalAttackMastery?.stat(c,id,'staminaCostMul') ?? 1);
+  }
+
+  // The generic and authored extra debit are one attack for Hyped eligibility.
+  // Snapshot their cost once at commitment; no extra work during animation.
+  function fundSpecialBase(c, id, ctx, baseCost, reason = 'creature attack') {
+    const additionalCost = specialAdditionalCost(c,id,ctx,window.Combat.deps);
+    const payment = window.ResourceSystem?.spendStamina(c,baseCost,reason,{
+      actionKind:'combatCreatureSpecial',abilityId:'creatureSpecial',
+      hypedMinimumCost: Math.max(0,Number(baseCost)||0)+additionalCost,
+    });
+    const hypedPaid = !!payment?.consumed?.some(entry=>entry.id==='hypedStamina');
+    return {...ctx, specialPayment: {id,additionalCost,hypedPaid,baseCost}}; // Used only by the matching special's synchronous top-up.
+  }
+
   // ctx: { target } — the creature/player object this attack was aimed at
   // when triggered (player for a hostile, nearest hostile for a companion).
   function start(c, id, ctx) {
     const def = ATTACKS[id];
-    if (!def || !c || c._animalAttack || (Number.isFinite(c.health) && c.health <= 0)) return false; // A second request must never overwrite an already committed attack or reanimate a defeated companion.
+    if (!def || !c || c._animalAttack || (Number.isFinite(c.health) && c.health <= 0) || (def.canStart&&!def.canStart(c,ctx))) return false;
     const deps = window.Combat.deps;
-    // game.js pays each species' generic attackStaminaCost immediately before
-    // calling start(). Named attacks can top that payment up here without
-    // making the generic bite/Guard Charge share their larger specialty cost.
-    const additionalStaminaCost = Math.max(0, Number(def.additionalStaminaCost?.(c, ctx, deps)) || 0);
+    const plan = ctx?.specialPayment?.id === id ? ctx.specialPayment : null; // A fallback Guard Charge must not inherit a rejected Pounce's top-up.
+    const additionalStaminaCost = plan ? plan.additionalCost : specialAdditionalCost(c,id,ctx,deps);
     if (additionalStaminaCost > 0 && !ctx?.furiousSpecial) {
-      const taxed = Number(window.ResourceSystem?.timedDebuffModifier?.(c, 'staminaCost') ?? 1); // Taxed increases the real cost of the special top-up.
+      const taxed = Number(window.ResourceSystem?.timedDebuffModifier?.(c, 'staminaCost') ?? 1);
       const required = additionalStaminaCost * (Number.isFinite(taxed) && taxed >= 0 ? taxed : 1);
-      if (c.isCompanion && !c.banditCompanion && Number.isFinite(c.stamina) && c.stamina + 0.0001 < required) return false; // Only player pets use the bite fallback; wild animals keep their authored exhaustion behavior.
-      window.ResourceSystem?.spendStamina(c, additionalStaminaCost, def.label || id); // Furious interrupts already paid for the whole special.
+      const remainingHyped = plan?.hypedPaid ? (window.ResourceSystem?.getAffliction?.(c,'hypedStamina') || 0) : 0; // A fully funded special may finish paying from the same eligible reserve.
+      if (c.isCompanion && !c.banditCompanion && Number.isFinite(c.stamina) && c.stamina + remainingHyped + 0.0001 < required) {
+        window.FeyHypedAttacks?.clearCredit?.(c, 'creatureSpecial'); // A rejected top-up cannot give a later unpaid special a stale echo.
+        return false;
+      }
+      window.ResourceSystem?.spendStamina(c, additionalStaminaCost, def.label || id, {
+        actionKind: 'combatCreatureSpecial', abilityId: 'creatureSpecial', hypedContinuation: true,
+        hypedDisabled: !!(plan && plan.baseCost > 0 && !plan.hypedPaid), // An underfunded reserve cannot become eligible midway through this same attack.
+      }); // Pounce's actual top-up may also spend Hyped; the entire paid amount funds one double attack.
     }
-    const state = {};
-    const target = ctx?.target; // Original companion decision remains locked during the opening charge.
-    const reach = Number(c.def?.attackRangePx) || 0; // Ordinary attack reach controls where the opening charge stops.
-    const distance = target && Number.isFinite(target.x) && Number.isFinite(target.y)
-      ? Math.hypot(target.x - c.x, target.y - c.y) : 0; // Only eligible targets outside melee reach need the burst.
-    let approach = null;
-    if (c.isCompanion && !def.ownsApproach && reach > 0 && distance > reach && distance <= companionEngagementRangePx(c, deps.TILE)) { // A named move with its own charge, leap, burrow or attachment approach must not lunge twice.
-      approach = {}; // Separate shared-lunge state never leaks into a signature attack's own state machine.
-      beginConeLunge(c, approach, ctx, deps, {
-        targets: [target], rangePx: reach, halfConeRad: Math.PI / 3, // Only the committed forward attack cone stops the charge; targets behind it must not trigger phantom contact.
-        maxDistancePx: deps.TILE * COMPANION_LUNGE_MAX_TILES,
-        speedPxS: deps.TILE * COMPANION_LUNGE_MAX_TILES / COMPANION_LUNGE_DURATION_S,
-      });
-      window.__farmLog?.('[companion-lunge] ' + (c.id || c.creatureKey || 'animal') + ' charging for ' + id, 'wildlife');
-    } else {
-      def.start(c, state, ctx, deps);
+    ctx = {...ctx, animalMasteryId:id}; // Committed attack identity for native and approach lunge geometry.
+    const phase = beginSpecialPhase(c, def, ctx, deps);
+    const hype = ctx?.furiousSpecial ? null : window.FeyHypedAttacks?.claimCreatureSpecial?.(c);
+    c._animalAttack = { id, def, state: phase.state, approach: phase.approach, ctx,
+      outcome: def.trackAttackOutcome ? window.ResourceSystem?.createAttackOutcome?.(c) : null, // Opt-in only when the registered special owns a terminal hit/miss seam.
+      hyped: hype ? { ...hype, phase: 0, hits: 0, area: c.areaId, deps: null } : null };
+    if (hype) {
+      c._lastHypedCreatureAttack = { id, used: hype.used, ratio: hype.ratio, stage: 'first' };
+      window.__farmLog?.('[fey-hyped-creature] ' + (c.id || c.creatureKey || 'creature') + ' ' + id + ' two attacks at x2, second effect x' + hype.ratio.toFixed(2), 'combat');
     }
-    c._animalAttack = { id, def, state, approach, ctx };
-    deps?.requestThreatGrowl?.(c, `attack:${id}`);
+    if (window.GameplayHitchRecorder?.isEnabled?.()) window.GameplayHitchRecorder.noteAttack(null, c, 'animal-start', id); // Preserve named specials that finish between frame samples.
+    deps?.requestThreatGrowl?.(c, 'attack:' + id);
     return true;
   }
 
   function update(c, dt) {
-    const aa = c._animalAttack;
+    const aa = c?._animalAttack;
     if (!aa) return false;
-    dt *= c._furiousSpecial ? 2 : 1; // All stages, including opening lunges and recovery, run at double speed during the funded special.
+    const wildlifeTarget = aa.ctx?.wildlifeTarget && aa.ctx.target; // Cancel if a committed animal opponent disappears.
+    if (aa.ctx?.wildlifeTarget && (!wildlifeTarget || !targetPresent(c,wildlifeTarget) || wildlifeTarget._downed || wildlifeTarget._denHidden || wildlifeTarget._deathTransitionStarted)) { cancel(c); return false; }
+    if ((Number.isFinite(Number(c.health)) && Number(c.health) <= 0) || (aa.hyped?.area && c.areaId !== aa.hyped.area)) { cancel(c); return false; } // Health-less editor/test actors remain active; only explicit death or map departure cancels.
+    // Hyped and Furious each mean 2x speed; these are exclusive commitments,
+    // never a 4x compound tempo or a free third attack.
+    const speed = (aa.hyped || c._furiousSpecial) ? 2 : 1;
+    const elapsed = Math.max(0, Number(dt) || 0) * speed;
+    const deps = window.Combat.deps;
     if (aa.approach) {
-      const reason = advanceConeLunge(c, aa.approach, dt, window.Combat.deps); // Uses the same collision substeps as every other animal attack lunge.
+      const reason = advanceConeLunge(c, aa.approach, elapsed, deps);
+      if(reason==='trapped'||c._animalAttack!==aa)return false; // Trap cancellation must not restart a captured attack.
       if (!reason) return true;
-      window.__farmLog?.('[companion-lunge] ' + (c.id || c.creatureKey || 'animal') + ' stopped: ' + reason + ' after ' + (aa.approach.lungeTraveledPx / Math.max(1, window.Combat.deps.TILE)).toFixed(2) + ' tiles', 'wildlife');
+      window.__farmLog?.('[companion-lunge] ' + (c.id || c.creatureKey || 'animal') + ' stopped: ' + reason + ' after ' + (aa.approach.lungeTraveledPx / Math.max(1, deps.TILE)).toFixed(2) + ' tiles', 'wildlife');
       aa.approach = null;
-      aa.def.start(c, aa.state, aa.ctx, window.Combat.deps); // One committed original attack, without paying its Stamina/cooldown twice.
+      aa.def.start(c, aa.state, aa.ctx, deps);
       return true;
     }
-    const busy = aa.def.update(c, aa.state, dt, window.Combat.deps);
-    if (!busy) endAttackPresentation(c);
-    return busy;
+    const busy = aa.outcome && window.ResourceSystem?.withAttackOutcome
+      ? window.ResourceSystem.withAttackOutcome(aa.outcome, () => aa.def.update(c, aa.state, elapsed, specialDeps(c, aa, deps)))
+      : aa.def.update(c, aa.state, elapsed, specialDeps(c, aa, deps)); // Retain contact until the whole special resolves.
+    if(c._animalAttack!==aa)return false; // The shared lunge interceptor may have synchronously cancelled this special.
+    if (busy) return true;
+    if (aa.hyped?.phase === 0 && replaySpecial(c, aa, deps)) return true;
+    endAttackPresentation(c);
+    return false;
   }
 
-  // Every way an attack ends (finished, hit landed, cancelled) puts the body back
-  // on the ground at full height. A leap that lands its hit mid-arc otherwise
-  // left the creature drawn (and colliding) in mid-air until its next leap.
-  function endAttackPresentation(c) {
-    finishFuriousSpecial(c); // Complete and cancel both restore the pre-interrupt cooldown clocks.
+  function finishAnimalStrike(c, cancelled = false) {
+    const aa = c?._animalAttack; // The same token spans the complete Hyped double-special, not each visual pulse.
+    if (aa?.outcome && (cancelled || aa.hyped?.phase !== 0)) window.ResourceSystem?.finishAttackOutcome?.(aa.outcome, cancelled);
+  }
+
+  function endAttackPresentation(c, status = 'finished') {
+    const aa = c?._animalAttack;
+    if (aa && window.GameplayHitchRecorder?.isEnabled?.()) window.GameplayHitchRecorder.noteAttack(null, c, status === 'finished' ? 'animal-finish' : 'animal-cancel', aa.id);
+    if (aa?.outcome) window.ResourceSystem?.finishAttackOutcome?.(aa.outcome, status !== 'finished' || aa.state?.cancelled === true || aa.state?.phase === 'failed'); // A cancelled windup must never become a miss.
+    if (aa?.hyped) {
+      const hype = aa.hyped;
+      window.FeyHypedAttacks?.noteCreatureEcho?.(c, status, aa.id, hype, hype.hits);
+      c._lastHypedCreatureAttack = { id: aa.id, used: hype.used, ratio: hype.ratio, stage: status, hits: hype.hits };
+      hype.deps = null; // Release the actor-local damage wrappers when the attack's final state completes.
+    }
+    if (aa?.state?.acceleratingCharge && !c.isCompanion) c._mootChargeNeedsSpace = true; // Hit, miss, block, or cancellation all require a new run-up.
+    finishFuriousSpecial(c);
     c._animalAttack = null;
     c.scaleY = 1;
     c._banditLungeHopCurrent = 0;
   }
 
-  function isBusy(c) { return !!c._animalAttack; }
+  function isBusy(c) { return !!c?._animalAttack; }
 
-  // Quick Attack condition checks use this instead of guessing at private
-  // named-attack stage strings. Each attack can declare exactly which part
-  // is its committed/strike window; Pounce's is the whole leap.
+  // Wildlife specials reuse the registered attacks and commit only to the actual creature opponent.
+  function wildlifeSpecialReady(c,target,distance,range) {
+    return !!(c?.def&&!isBusy(c)&&!c.isBandit&&!c.isCompanion&&c.health>0&&!(c.attackCooldownT>0)&&!c.prone&&!c.onBranch&&!c._cliffClimb&&!c.climbing&&
+      target&&target!==c&&!target.isPlayer&&!target.isNpcWalker&&target.health>0&&target.areaId===c.areaId&&!target._downed&&!target._denHidden&&!target._deathTransitionStarted&&
+      target.stableRole!=='shoulderPet'&&!(c.herdKey&&c.herdKey===target.herdKey)&&Number.isFinite(distance)&&distance>=0&&distance<=range);
+  }
+
+  function commitWildlifeSpecial(c,target,id) {
+    const def=ATTACKS[id]; // Registered native handler is authoritative for availability and full funding.
+    const ctx={target,wildlifeTarget:true};
+    if(!def||(def.canStart&&!def.canStart(c,ctx)))return false;
+    const cost=Math.max(0,Number(c.def.attackStaminaCost)||0)*(window.AnimalAttackMastery?.stat(c,id,'staminaCostMul')??1);
+    const total=cost+specialAdditionalCost(c,id,ctx,window.Combat.deps);
+    const tax=Math.max(0,Number(window.ResourceSystem?.timedDebuffModifier?.(c,'staminaCost')??1));
+    if(!Number.isFinite(c.stamina)||c.stamina+.0001<total*tax)return false;
+    const paid=fundSpecialBase(c,id,ctx,cost,'wildlife '+id);
+    if(!window.Combat.animalAttacks.start(c,id,paid)){window.FeyHypedAttacks?.clearCredit?.(c,'creatureSpecial');return false;}
+    c.attackCooldownT=c.def.attackCooldownS||1;
+    window.__farmLog?.('[wildlife '+id+'] '+(c.id||c.creatureKey)+' -> '+(target.id||target.creatureKey),'wildlife');
+    return true;
+  }
+
+  function tryWildlifeCharge(c,target,distance) {
+    const def=c?.def; // Running Moot and ordinary tier-granted Guard Charges retain their own authored range.
+    if(!def?.attacks?.includes('guardCharge')||!wildlifeSpecialReady(c,target,distance,Math.max(Number(def.attackRangePx)||0,Number(def.chargeEngageRangePx)||0)))return false;
+    if(!window.WildlifeSpawn?.applyWildlifeSkirmishDamage&&!window.SharedHerdCombat?.fighting(c))return false; // Legacy headless herd fixture has no spawn authority.
+    return commitWildlifeSpecial(c,target,'guardCharge');
+  }
+
+  function nativeWildlifeSignature(c) {
+    const ids=c?.def?.attacks; // The loader may still expose legacy pounce IDs during startup.
+    if(!ids?.length)return null;
+    if(ids.includes('causticPellet')||(ids.includes('pounce')&&window.HobunjiDrenkirraPellet?.isDrenkirra?.(c)))return 'causticPellet';
+    if(ids.includes('grehlrBurrow')||(ids.includes('pounce')&&/^(?:grehlr|grehlr-den-mother)$/.test(c.creatureKey||'')))return 'grehlrBurrow';
+    if(ids.includes('grehlrStink'))return 'grehlrStink';
+    if(ids.includes('swarm'))return 'swarm';
+    return null;
+  }
+
+  function tryWildlifeSignature(c,target,distance,engageRange) {
+    const id=nativeWildlifeSignature(c);
+    if(!id||!ATTACKS[id]||!window.WildlifeSpawn?.applyWildlifeSkirmishDamage)return false;
+    const tile=window.Combat.deps.TILE,base=Math.max(Number(c.def.attackRangePx)||0,Number(engageRange)||0);
+    const range=id==='causticPellet'?tile*(window.HobunjiDrenkirraPellet?.tuning?.PROJECTILE_RANGE_TILES||7.5)*.92:
+      id==='grehlrBurrow'||id==='grehlrStink'?Math.min(base,tile*(window.HobunjiGrehlrStink?.tuning?.MAX_SELECTION_RANGE_TILES||4.5)):base;
+    if(!wildlifeSpecialReady(c,target,distance,range))return false;
+    if(id==='swarm'&&(c._attachment||target._attachment||(target._attachedBy?.size||0)>=(window.Combat.attach?.config('swarm')?.maxPerHost??3)))return false;
+    return commitWildlifeSpecial(c,target,id);
+  }
+
+  function tryWildlifePounce(c,target,distance,engageRange) {
+    const def=c?.def;
+    if(!def?.attacks?.includes('pounce')||nativeWildlifeSignature(c)||!window.WildlifeSpawn?.applyWildlifeSkirmishDamage||
+      !wildlifeSpecialReady(c,target,distance,Math.max(Number(def.attackRangePx)||0,Number(engageRange)||0)))return false;
+    return commitWildlifeSpecial(c,target,'pounce');
+  }
+
   function isStriking(c) {
     const aa = c?._animalAttack;
     return !aa?.approach && !!(aa?.def?.isStriking?.(aa.state, c));
   }
 
   function isWindingUp(c) {
-    const aa = c?._animalAttack; // Named attacks declare preparation windows without leaking private stage names to Quick Attacks.
+    const aa = c?._animalAttack;
     return !aa?.approach && !!(aa?.def?.isWindingUp?.(aa.state, c));
   }
 
   function cancel(c) {
-    const aa = c._animalAttack;
+    const aa = c?._animalAttack;
     if (!aa) return;
-    if (aa.approach) { c.vx = 0; c.vy = 0; } // Cancel an unstarted signature attack without calling its stage-specific cleanup.
-    else if (aa.def.cancel) aa.def.cancel(c, aa.state, window.Combat.deps);
-    endAttackPresentation(c);
+    if (aa.approach) { c.vx = 0; c.vy = 0; }
+    else aa.def.cancel?.(c, aa.state, window.Combat.deps);
+    endAttackPresentation(c, 'cancelled');
   }
 
   // A selected named attack owns this forward charge until its own cone sees a
@@ -168,10 +334,12 @@
     state.lungeAngle = target && Number.isFinite(target.x) && Number.isFinite(target.y)
       ? Math.atan2(target.y - c.y, target.x - c.x) : (Number(c.facing) || 0);
     state.lungeTargets = options.targets || (target ? [target] : []); // Eligible actors sampled against the moving cone.
-    state.lungeRangePx = Math.max(0, Number(options.rangePx) || 0); // Cone reach used only for stopping the charge.
+    state.lungeRangePx = Math.max(0, Number(options.rangePx) || 0) * (window.AnimalAttackMastery?.stat(c, context?.animalMasteryId || c._animalAttack?.id || 'basic','rangeMul') ?? 1); // Cone reach used only for stopping the charge.
     state.lungeHalfConeRad = Math.max(0, Number(options.halfConeRad) || 0); // Cone width shared with the eventual special.
-    state.lungeMaxDistancePx = Math.max(0, Number(options.maxDistancePx) || 0); // Finite movement budget after commitment.
-    state.lungeSpeedPxS = Math.max(1, Number(options.speedPxS) || 1); // Movement rate independent of the normal chase AI.
+    const echoRatio = Number.isFinite(state.feyHypedEchoRatio) ? Math.max(0, state.feyHypedEchoRatio) : 1; // The second creature special's physical burst has 2%-per-point reach; its hit cone remains authoritative.
+    const mobility = (window.ResourceSystem?.movementMultiplier?.(c, 'lunge') ?? 1) * (window.AnimalAttackMastery?.stat(c, context?.animalMasteryId || c._animalAttack?.id || 'basic','lungeMul') ?? 1); // All creature special lunges share the same scalar movement budget.
+    state.lungeMaxDistancePx = Math.max(0, Number(options.maxDistancePx) || 0) * echoRatio * mobility; // Finite movement budget after commitment.
+    state.lungeSpeedPxS = Math.max(1, Number(options.speedPxS) || 1) * echoRatio * mobility * (deps.combatBurstSpeedScale ?? 1); // A reduced second lunge cannot travel its full original budget on a slow frame.
     state.lungeCollideRadiusPx = Math.max(0, Number(options.collideRadiusPx) || (deps.TILE || 32) * 0.32);
     state.lungeTraveledPx = 0; // Integrates the actual traversed distance, not target distance.
     state.lungeDetect = options.detect || null; // Optional 3D-specific collision test supplied by the named attack.
@@ -183,7 +351,7 @@
   function coneLungeContact(c, state, deps) {
     for (const target of state.lungeTargets) {
       if (!target || !Number.isFinite(target.x) || !Number.isFinite(target.y)
-          || target._downed || (Number.isFinite(target.health) && target.health <= 0)
+          || target._downed || target._denHidden || target._deathTransitionStarted || (Number.isFinite(target.health) && target.health <= 0)
           || (target.areaId != null && c.areaId != null && target.areaId !== c.areaId)) continue;
       if (state.lungeDetect) {
         if (state.lungeDetect(c, target, state, deps)) return target;
@@ -204,16 +372,39 @@
     let remaining = Math.min(Math.max(0, Number(dt) || 0), 0.2) * state.lungeSpeedPxS;
     remaining = Math.min(remaining, Math.max(0, state.lungeMaxDistancePx - state.lungeTraveledPx));
     const maxStep = Math.max(1, (deps.TILE || 32) * 0.2); // Substeps prevent skipping thin targets or running through walls on slow frames.
+    let rotationOffsetS = 0; // Offset of each native substep in this update's trajectory.
     while (remaining > 0.0001) {
       const step = Math.min(remaining, maxStep);
-      const nx = c.x + Math.cos(state.lungeAngle) * step;
-      const ny = c.y + Math.sin(state.lungeAngle) * step;
-      if (deps.canOccupyAt && !deps.canOccupyAt(nx, ny, state.lungeCollideRadiusPx)) return 'blocked';
-      c.x = nx;
-      c.y = ny;
-      state.lungeTraveledPx += step;
+      const rs = window.ResourceSystem; // Composes each bounded terrain substep, preserving contact tests along the actual drifted route.
+      const motion = rs?.composeMovement?.(c, Math.cos(state.lungeAngle) * step, Math.sin(state.lungeAngle) * step, { mode: 'lunge', scalarApplied: true, rotationIntervalS: step / Math.max(.001, state.lungeSpeedPxS), rotationStartOffsetS: rotationOffsetS, reference: step, airborne: state.airborne === true, dt: step / Math.max(.001, state.lungeSpeedPxS) });
+      const dx = motion?.x ?? Math.cos(state.lungeAngle) * step, dy = motion?.y ?? Math.sin(state.lungeAngle) * step;
+      // Wind can enlarge an airborne substep by up to three quarters; subdivide the composed path
+      // again so the original maximum collision interval remains authoritative.
+      const splits = Math.max(1, Math.ceil(Math.hypot(dx, dy) / maxStep));
+      for (let i = 0; i < splits; i++) {
+        const nx = c.x + dx / splits, ny = c.y + dy / splits;
+        if (deps.canOccupyAt && !deps.canOccupyAt(nx, ny, state.lungeCollideRadiusPx)) {
+          if (motion?.wind) rs.commitMovement?.(c, motion, i / splits, window.Combat?.deps?.movementFootingDepleted);
+          return 'blocked';
+        }
+        if(window.BattleTactics?.hasTrap?.()){
+          const trapHit=window.BattleTactics.interceptLunge(c,nx,ny,state.lungeMaxDistancePx-state.lungeTraveledPx,step/splits);
+          if(trapHit){state.lungeTraveledPx+=step/splits*trapHit.fraction;return 'trapped';}
+        }
+        c.x = nx; c.y = ny;
+        state.lungeTraveledPx += step / splits; // Authored progress, not extra wind distance: assisted lunges keep their original duration.
+        deps.tickCreatureFootsteps?.(c, Math.hypot(dx, dy) / splits);
+        const hit = coneLungeContact(c, state, deps);
+        if (hit) {
+          if (motion?.wind) rs.commitMovement?.(c, motion, (i + 1) / splits, window.Combat?.deps?.movementFootingDepleted);
+          if (c.prone) return 'range';
+          state.lungeContact = hit; return 'target';
+        }
+      }
+      if (motion?.wind) rs.commitMovement?.(c, motion, 1, window.Combat?.deps?.movementFootingDepleted);
+      if (c.prone) return 'range';
       remaining -= step;
-      deps.tickCreatureFootsteps?.(c, step);
+      rotationOffsetS += step / Math.max(.001, state.lungeSpeedPxS);
       const contact = coneLungeContact(c, state, deps);
       if (contact) { state.lungeContact = contact; return 'target'; }
     }
@@ -283,12 +474,13 @@
   }
 
   window.Combat.animalAttacks = {
-    register, start, update, isBusy, isStriking, isWindingUp, cancel,
+    register, start, fundSpecialBase, tryWildlifeCharge, tryWildlifePounce, tryWildlifeSignature, update, isBusy, isStriking, isWindingUp, cancel, finishAnimalStrike,
     mostExpensiveCompanionSpecial, startFuriousSpecial,
+    hypedDebug: c => ({ active: !!c?._animalAttack?.hyped, last: c?._lastHypedCreatureAttack || null }), // Pixel Probe and mobile creature diagnostics without a new widget.
     furiousDebug: c => ({ active: !!c?._furiousSpecial, threshold: mostExpensiveCompanionSpecial(c, { target: c })?.cost ?? null, last: c?._lastFuriousSpecial || null }),
     beginConeLunge, advanceConeLunge, leapConeDetect, advanceLeap,
     companionEngagementRangePx, createParticleBatch,
-    companionLungeTuning: Object.freeze({ maxTiles: COMPANION_LUNGE_MAX_TILES, durationS: COMPANION_LUNGE_DURATION_S }), // Mobile-accessible inspection of shared engagement timing.
+    companionLungeTuning: Object.freeze({ maxTiles: COMPANION_LUNGE_MAX_TILES, durationS: COMPANION_LUNGE_DURATION_S, get effectiveDurationS() { return COMPANION_LUNGE_DURATION_S / (window.Combat?.deps?.combatBurstSpeedScale ?? 1); } }), // Mobile-accessible inspection of shared engagement timing.
   };
 
   // ── Pounce ──────────────────────────────────────────────────────────
@@ -328,11 +520,12 @@
   // wander into the cone by accident. Hostiles can accidentally clip a
   // companion; companions can accidentally clip any hostile (not just the
   // one they were chasing).
-  function gatherTargets(c, deps) {
+  function gatherTargets(c, deps, ctx) {
+    if (ctx?.wildlifeTarget) return [{ isPlayer: false, ref: ctx.target }]; // Faction attacks never clip the player's party or herd mates.
     const out = [];
     if (c.isCompanion && !c.banditCompanion) {
       for (const h of deps.hostileObjects) {
-        if (h.health > 0 && h.areaId === c.areaId) out.push({ isPlayer: false, ref: h });
+        if (h !== c && h.health > 0 && h.areaId === c.areaId && !h._downed && !h._denHidden && !h._deathTransitionStarted) out.push({ isPlayer: false, ref: h });
       }
     } else {
       // deps.players is the full player list (see game.js's `players` array)
@@ -346,10 +539,18 @@
         // leap/charge cone (see combat-drenkirra-pellet.js's gatherTargets
         // for the same exclusion and reasoning).
         if (comp.stableRole === 'shoulderPet' || (c.banditCompanion && comp.banditCompanion)) continue; // Enemy pets can strike player companions, never their allied Beastmaster pets.
-        if (comp.health > 0 && comp.areaId === c.areaId) out.push({ isPlayer: false, ref: comp });
+        if (comp !== c && comp.health > 0 && comp.areaId === c.areaId && !comp._downed && !comp._denHidden && !comp._deathTransitionStarted) out.push({ isPlayer: false, ref: comp });
       }
     }
     return out;
+  }
+
+  // The leap/charge cone can catch any player in `state.targets`; hit the one it
+  // actually caught (DamageAuthority), falling back to the legacy local-player
+  // damagePlayer dep for ad-hoc deps objects loaded without it.
+  function hitPlayer(deps, target, amount, x, y, knockback, opts) {
+    if (window.DamageAuthority) return window.DamageAuthority.hit(target, amount, x, y, knockback, opts);
+    return deps.damagePlayer(amount, x, y, knockback, opts);
   }
 
   function pounceStart(c, state, ctx, deps) {
@@ -360,7 +561,8 @@
     // genuinely dodgeable.
     state.angle = Math.atan2(ctx.target.y - c.y, ctx.target.x - c.x);
     state.aimPitch = window.Combat?.meleeAimSolution?.(c, ctx.target, state.angle, 0)?.pitch || 0; // Used by the pounce's real 3D pie-prism collider.
-    state.targets = gatherTargets(c, deps);
+    state.wildlifeTarget = ctx.wildlifeTarget === true; // Preserve the native wildlife lethality policy at impact.
+    state.targets = gatherTargets(c, deps, ctx);
     state.rangePx = c.def.attackRangePx;
     state.halfConeRad = c.def.attackHalfConeRad;
     state.damage = c.def.attackDamage;
@@ -397,12 +599,15 @@
   // contact test; null falls back to advanceConeLunge's flat cone check.
   function leapConeDetect() {
     if (!window.Combat?.meleeHit) return null;
-    return (c, target, state) => window.Combat.meleeHit(c, target, {
-      rangePx: state.lungeRangePx,
-      halfConeRad: state.lungeHalfConeRad,
-      yaw: state.lungeAngle,
-      pitch: state.aimPitch || 0,
-    });
+    const probe = { debug: false }; // Reused substep options select the existing scratch collider rather than recording diagnostic geometry for every candidate.
+    return (c, target, state) => {
+      probe.rangePx = state.lungeRangePx;
+      probe.halfConeRad = state.lungeHalfConeRad;
+      probe.yaw = state.lungeAngle;
+      probe.pitch = state.aimPitch || 0;
+      probe.liveAttackerPosition = state.acceleratingCharge === true; // Ground charge collision follows each physical substep, not the previous rendered pose.
+      return window.Combat.meleeHit(c, target, probe);
+    };
   }
 
   // One frame of a committed leap: sub-stepped travel (dt capped, so a frame
@@ -412,6 +617,7 @@
   function advanceLeap(c, state, dt, deps, afflictionBonuses) {
     const traveledBefore = state.lungeTraveledPx;
     const stopReason = advanceConeLunge(c, state, dt, deps);
+    if(stopReason==='trapped')return stopReason; // Do not restore the cancelled airborne pose.
     const leapProgress = state.lungeMaxDistancePx > 0.001 ? Math.min(1, state.lungeTraveledPx / state.lungeMaxDistancePx) : 1;
     c._banditLungeHopCurrent = (state.lungeProfile?.hopUnits || 0) * Math.sin(leapProgress * Math.PI);
     const movedPx = state.lungeTraveledPx - traveledBefore;
@@ -449,7 +655,7 @@
     }
 
     // stage === 'leap'
-    const dmgTag = c.def.attackTag || 'sharp';
+    const dmgTag = window.AnimalAttackMastery?.typeFor(c.creatureKey, 'pounce') || 'sharp'; // Use the same family for impact and lunge afflictions.
     const afflictionBonuses = window.ResourceSystem?.afflictionBonusesForTag(dmgTag);
     const stopReason = advanceLeap(c, state, dt, deps, afflictionBonuses);
     if (!stopReason) return true;
@@ -467,9 +673,12 @@
     const ref = stopReason === 'target' ? state.lungeContact : null; // The first living target the moving cone caught.
     if (!ref) return false; // Ran out of travel or hit terrain: stop in place.
     const isPlayer = state.targets.some(target => target.isPlayer && target.ref === ref);
-    if (isPlayer) deps.damagePlayer(state.damage, c.x, c.y, POUNCE_KNOCKBACK_PX_S, { tag: dmgTag, afflictionBonuses, attacker: c });
+    if (state.wildlifeTarget) window.WildlifeSpawn?.applyWildlifeSkirmishDamage(c, ref, state.damage, {
+      knockback: POUNCE_KNOCKBACK_PX_S, options: {tag:dmgTag, afflictionBonuses}, damageCreature: deps.damageCreature,
+    }); // Reuse real faction damage or the existing ordinary skirmish floor; Hyped keeps its actor-local damage wrapper.
+    else if (isPlayer) hitPlayer(deps, ref, state.damage, c.x, c.y, POUNCE_KNOCKBACK_PX_S, { tag: dmgTag, afflictionBonuses, attacker: c });
     else if (window.CompanionOffense) window.CompanionOffense.damageCreature(deps.damageCreature, c, ref, state.damage, c.x, c.y, POUNCE_KNOCKBACK_PX_S, { tag: dmgTag, afflictionBonuses, attacker: c }); // Whistle/Sicced empowerment for player companions; wild attackers pass through unchanged.
-    else deps.damageCreature(ref, state.damage, c.x, c.y, POUNCE_KNOCKBACK_PX_S, { tag: dmgTag, afflictionBonuses });
+    else deps.damageCreature(ref, state.damage, c.x, c.y, POUNCE_KNOCKBACK_PX_S, { tag: dmgTag, afflictionBonuses, attacker: c });
     deps.playCreatureClawHit?.(c);
     return false; // hit landed; stop in place (update() lowers the hop)
   }
@@ -481,6 +690,7 @@
 
   register('pounce', {
     label: 'Pounce',
+    trackAttackOutcome: true,
     ownsApproach: true, // Its existing crouch-to-leap sequence already commits to a single attack lunge.
     start: pounceStart,
     update: pounceUpdate,
@@ -496,14 +706,24 @@
   let GUARD_CHARGE_TARGET_ANGLE_WEIGHT = 0.55;
   let GUARD_CHARGE_AWAY_FROM_MASTER_WEIGHT = 0.45;
 
+  // Running charge constants are shared by adult and mother Moots; all other Guard Charges retain their native timing.
+  const MOOT_CHARGE_TILES = 5, MOOT_CHARGE_RAMP_S = 0.65, MOOT_CHARGE_MAX_TILES_S = 13, MOOT_CHARGE_START_FRACTION = 2 / 13;
+  function mootChargeDistanceFactor(t) {
+    // Integral of the normalized speed curve: use interval averages so acceleration does not depend on frame rate.
+    const ramp = Math.min(t, MOOT_CHARGE_RAMP_S);
+    return MOOT_CHARGE_START_FRACTION * ramp + (1 - MOOT_CHARGE_START_FRACTION) * ramp * ramp / (2 * MOOT_CHARGE_RAMP_S) + Math.max(0, t - MOOT_CHARGE_RAMP_S);
+  }
+
   function guardChargeStart(c, state, ctx, deps) {
     state.t = 0;
     const directAngle = Math.atan2(ctx.target.y - c.y, ctx.target.x - c.x);
     const master = c.master || deps.player;
-    const awayFromMasterAngle = Math.atan2(c.y - master.y, c.x - master.x);
+    const awayFromMasterAngle = master?Math.atan2(c.y - master.y, c.x - master.x):directAngle; // Scene-free wildlife fixtures need no master.
     const targetDistancePx = Math.hypot(ctx.target.x - c.x, ctx.target.y - c.y); // Checks whether an extended-range companion charge should commit directly toward its enemy.
     const extendingCharge = c.isCompanion && targetDistancePx > (Number(c.def.attackRangePx) || 0); // Preserves the old master-defensive blend for attacks already within melee reach.
-    state.angle = extendingCharge ? directAngle : Math.atan2(
+    state.acceleratingCharge = c.def.acceleratingCharge === true; // Snapshot the running profile for this committed attack.
+    if (state.acceleratingCharge && !c.isCompanion) c._mootChargeNeedsSpace = false; // A newly committed run consumes the recovery latch.
+    state.angle = state.acceleratingCharge || !c.isCompanion || extendingCharge ? directAngle : Math.atan2(
       Math.sin(directAngle) * GUARD_CHARGE_TARGET_ANGLE_WEIGHT + Math.sin(awayFromMasterAngle) * GUARD_CHARGE_AWAY_FROM_MASTER_WEIGHT,
       Math.cos(directAngle) * GUARD_CHARGE_TARGET_ANGLE_WEIGHT + Math.cos(awayFromMasterAngle) * GUARD_CHARGE_AWAY_FROM_MASTER_WEIGHT,
     );
@@ -515,39 +735,59 @@
     if (extendingCharge) {
       state.distancePx = Math.min(COMPANION_LUNGE_MAX_TILES * deps.TILE, Math.max(state.distancePx, targetDistancePx - state.rangePx + deps.TILE * 0.08)); // Extend the ONE native charge, not a second generic approach.
     }
+    if (state.acceleratingCharge) state.distancePx = MOOT_CHARGE_TILES * deps.TILE;
     state.halfConeRad = c.def.attackHalfConeRad;
-    state.targets = gatherTargets(c, deps);
+    state.wildlifeTarget = ctx.wildlifeTarget === true; // Route through the actual encounter's lethal/nonlethal policy.
+    state.targets = gatherTargets(c, deps, ctx);
     // The same sub-stepped cone lunge as Pounce, on the blended guard bearing rather than straight at the target.
     beginConeLunge(c, state, ctx, deps, {
       targets: state.targets.map(target => target.ref),
       rangePx: state.rangePx,
       halfConeRad: state.halfConeRad,
       maxDistancePx: state.distancePx,
-      speedPxS: state.distancePx / GUARD_CHARGE_DURATION_S,
+      speedPxS: state.acceleratingCharge ? MOOT_CHARGE_MAX_TILES_S * deps.TILE : state.distancePx / GUARD_CHARGE_DURATION_S,
       collideRadiusPx: deps.TILE * 0.32,
       detect: leapConeDetect(),
     });
+    state.chargeMaxSpeedPxS = state.lungeSpeedPxS; // Already includes native mobility and echo modifiers.
     state.lungeAngle = state.angle;
     c.facing = state.angle;
   }
 
   function guardChargeUpdate(c, state, dt, deps) {
-    state.t += dt;
+    if (state.acceleratingCharge) {
+      const stepS = Math.min(Math.max(0, Number(dt) || 0), 0.2); // Match the shared lunge's slow-frame cap.
+      const nextT = state.t + stepS;
+      if (stepS > 0) state.lungeSpeedPxS = state.chargeMaxSpeedPxS * (mootChargeDistanceFactor(nextT) - mootChargeDistanceFactor(state.t)) / stepS;
+      state.t = nextT;
+    } else state.t += dt;
+    if (state.acceleratingCharge && (!(state.chargeMaxSpeedPxS > 0) || !Number.isFinite(state.chargeMaxSpeedPxS))) {
+      state.cancelled = true; // A disabled or invalid movement budget must not leave an immortal busy charge.
+      return false;
+    }
     const stopReason = advanceConeLunge(c, state, dt, deps);
     if (!stopReason) return true;
+    if (state.acceleratingCharge) window.__farmLog?.('[moot-charge] ' + (c.id || c.creatureKey) + ' stopped: ' + stopReason + ' after ' + (state.lungeTraveledPx / Math.max(1, deps.TILE)).toFixed(2) + ' tiles', 'wildlife'); // One terminal diagnostic per charge; no per-frame logging.
     const ref = stopReason === 'target' ? state.lungeContact : null;
     if (!ref) return false; // Covered its distance or hit terrain.
-    const dmgTag = c.def.attackTag || 'blunt';
+    const dmgTag = state.acceleratingCharge ? 'blunt' : (window.AnimalAttackMastery?.typeFor(c.creatureKey, 'guardCharge') || 'sharp'); // Resolve the actual impact even on untrained animals.
     const afflictionBonuses = window.ResourceSystem?.afflictionBonusesForTag(dmgTag);
+    const progress = state.acceleratingCharge ? Math.min(1, state.lungeTraveledPx / Math.max(1, MOOT_CHARGE_TILES * deps.TILE)) : 0; // Scale from completed travel, not the original target distance.
+    const knockback = GUARD_CHARGE_KNOCKBACK_PX_S * (1 + 1.5 * progress); // Up to 2.5x native impact on a full run.
+    const chargeDamage = Math.max(0, Number(c.def?.guardChargeDamage) || 0) * (1 + 2 * progress); // Wild Moot and defending nest adults can inflict direct Health damage; existing companion Guard Charge stays knockback-only.
+    const chargeOptions = { tag: dmgTag, afflictionBonuses, attacker: c, ...(state.wildlifeTarget ? { friendlyFire: true, factionCombat: true } : {}) }; // Shared damage attribution for both player and creature charge contacts.
     const isPlayer = state.targets.some(target => target.isPlayer && target.ref === ref);
-    if (isPlayer) deps.damagePlayer(0, c.x, c.y, GUARD_CHARGE_KNOCKBACK_PX_S, { tag: dmgTag, afflictionBonuses });
-    else if (window.CompanionOffense) window.CompanionOffense.damageCreature(deps.damageCreature, c, ref, 0, c.x, c.y, GUARD_CHARGE_KNOCKBACK_PX_S, { tag: dmgTag, afflictionBonuses }); // Scales the charge's affliction buildup for player companions.
-    else deps.damageCreature(ref, 0, c.x, c.y, GUARD_CHARGE_KNOCKBACK_PX_S, { tag: dmgTag, afflictionBonuses });
+    if(state.wildlifeTarget&&window.WildlifeSpawn?.applyWildlifeSkirmishDamage)window.WildlifeSpawn.applyWildlifeSkirmishDamage(c,ref,chargeDamage,{
+      knockback,options:{tag:dmgTag,afflictionBonuses},damageCreature:deps.damageCreature,
+    }); // Preserve actual wildlife lethality; older headless herd fixtures use the faction fallback below.
+    else if (isPlayer) hitPlayer(deps, ref, chargeDamage, c.x, c.y, knockback, chargeOptions);
+    else if (window.CompanionOffense) window.CompanionOffense.damageCreature(deps.damageCreature, c, ref, chargeDamage, c.x, c.y, knockback, chargeOptions); // Scales charge afflictions for player companions.
+    else deps.damageCreature(ref, chargeDamage, c.x, c.y, knockback, chargeOptions);
     deps.playCreatureClawHit?.(c);
     return false;
   }
 
-  register('guardCharge', { start: guardChargeStart, update: guardChargeUpdate, ownsApproach: true }); // This move already performs its own 0.12-second collision-aware charge.
+  register('guardCharge', { start: guardChargeStart, update: guardChargeUpdate, ownsApproach: true, trackAttackOutcome: true }); // This move already performs its own 0.12-second collision-aware charge.
 
   window.Combat.animalAttacks.applyConfig = function (cfg) {
     if (!cfg) return;

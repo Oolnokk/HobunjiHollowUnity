@@ -58,40 +58,62 @@
   // same world-space Y plane; renderOrder handles which layer paints last.
   const RESOURCE_FILL_Y_OFFSET = .004;
 
-  function makeFlatArcGeometry(innerRadius, outerRadius, startDeg, endDeg, segments) {
+  function appendFlatArc(vertices, indices, innerRadius, outerRadius, startDeg, endDeg, yOffset, segments) {
     const span = endDeg - startDeg;
     const safeSegments = Math.max(2, Math.ceil(Math.abs(span) / 8), segments);
-    const vertices = [];
-    const indices = [];
+    const vertexStart = vertices.length / 3; // Offsets triangle indices when several arcs share one mesh.
 
     for (let i = 0; i <= safeSegments; i++) {
       const t = i / safeSegments;
       const angle = (startDeg + span * t) * Math.PI / 180;
       const cos = Math.cos(angle);
       const sin = Math.sin(angle);
-      vertices.push(cos * outerRadius, 0, sin * outerRadius);
-      vertices.push(cos * innerRadius, 0, sin * innerRadius);
+      vertices.push(cos * outerRadius, yOffset, sin * outerRadius);
+      vertices.push(cos * innerRadius, yOffset, sin * innerRadius);
     }
 
     for (let i = 0; i < safeSegments; i++) {
-      const outerA = i * 2;
+      const outerA = vertexStart + i * 2;
       const innerA = outerA + 1;
       const outerB = outerA + 2;
       const innerB = outerA + 3;
       indices.push(outerA, outerB, innerA, innerA, outerB, innerB);
     }
+  }
 
+  function makeArcMesh(innerRadius, outerRadius, startDeg, endDeg, color, opacity, yOffset, segments = 32, additive = false, renderOrderOffset = yOffset) {
+    const vertices = []; // Holds this arc's final positions for the shared mesh builder.
+    const indices = []; // Holds this arc's triangle indices.
+    appendFlatArc(vertices, indices, innerRadius, outerRadius, startDeg, endDeg, yOffset, segments);
+    return makeArcMeshFromBuffers(vertices, indices, color, opacity, additive, renderOrderOffset);
+  }
+
+  // Ring arcs are rebuilt whenever a resource value changes. Arcs with the same color, opacity and
+  // blending share one material (none is changed after creation), so a rebuild only makes new
+  // geometry: no new material for the renderer to set up (WebGPU builds per new material).
+  const sharedArcMaterials = new Map();
+  const sharedArcMaterialSet = new WeakSet(); // Shared arc materials outlive their meshes.
+  const MAX_SHARED_ARC_MATERIALS = 128;
+  function sharedArcMaterial(color, opacity, additive) {
+    const key = `${typeof color === 'number' ? color : String(color)}|${Math.round(opacity * 1000)}|${additive ? 1 : 0}`;
+    let material = sharedArcMaterials.get(key);
+    if (material) return material;
+    if (sharedArcMaterials.size >= MAX_SHARED_ARC_MATERIALS) return null;
+    material = new THREE.MeshBasicMaterial({
+      color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false, depthTest: false, fog: false,
+      ...(additive ? { blending: THREE.AdditiveBlending } : {}),
+    });
+    sharedArcMaterialSet.add(material);
+    sharedArcMaterials.set(key, material);
+    return material;
+  }
+
+  function makeArcMeshFromBuffers(vertices, indices, color, opacity, additive, renderOrderOffset) {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
     geometry.setIndex(indices);
     geometry.computeVertexNormals();
-    return geometry;
-  }
-
-  function makeArcMesh(innerRadius, outerRadius, startDeg, endDeg, color, opacity, yOffset, segments = 32, additive = false, renderOrderOffset = yOffset) {
-    const geometry = makeFlatArcGeometry(innerRadius, outerRadius, startDeg, endDeg, segments);
-    geometry.translate(0, yOffset, 0);
-    const material = new THREE.MeshBasicMaterial({
+    const material = sharedArcMaterial(color, opacity, additive) || new THREE.MeshBasicMaterial({
       color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false,
       // X-ray through grass billboards/foliage/anything else in front —
       // this HUD should always read, not get lost behind ground clutter.
@@ -163,16 +185,20 @@
     return group;
   }
 
+  const DASH_COUNT = 9; // Used by both Exhaustion and the Health-risk overlay.
+  let dashedArcsBuilt = 0; // Pixel Probe counts one batch per constructed dashed arc.
+
   function makeDashedArc(innerRadius, outerRadius, startDeg, endDeg, color, opacity, yOffset) {
-    const group = new THREE.Group();
-    const dashCount = 9;
+    const vertices = []; // Holds all dash positions at their authored individual elevations.
+    const indices = []; // Holds nine disconnected sets of triangles in one draw.
     const span = endDeg - startDeg;
-    for (let i = 0; i < dashCount; i++) {
-      const dashStart = startDeg + span * (i / dashCount);
-      const dashEnd = startDeg + span * ((i + .48) / dashCount);
-      group.add(makeArcMesh(innerRadius, outerRadius, dashStart, dashEnd, color, opacity, yOffset + i * .0008, 5));
+    for (let i = 0; i < DASH_COUNT; i++) {
+      const dashStart = startDeg + span * (i / DASH_COUNT);
+      const dashEnd = startDeg + span * ((i + .48) / DASH_COUNT);
+      appendFlatArc(vertices, indices, innerRadius, outerRadius, dashStart, dashEnd, yOffset + i * .0008, 5);
     }
-    return group;
+    dashedArcsBuilt++;
+    return makeArcMeshFromBuffers(vertices, indices, color, opacity, false, yOffset);
   }
 
   // Subtracts every range in `claimed` from every range in `ranges`,
@@ -323,16 +349,11 @@
   // tagged with a resourceKey — runs every frame (not just on rebuild) so
   // the animation keeps playing across frames where nothing else changed.
   function applyAfflictionPulseTransform(hudGroup, entity, nowMs) {
-    // Resource arcs live one level below the rotated fighter-ring wrapper.
-    // Walk the tree rather than checking only the HUD's direct children;
-    // the old direct-child loop never reached a tagged arc, so the intended
-    // affliction feedback animation could not run.
-    const pending = [...hudGroup.children];
-    while (pending.length) {
-      const child = pending.pop();
-      pending.push(...child.children);
-      const key = child.userData?.resourceKey;
-      if (!key) continue;
+    // The rotated resource wrapper is the first child, before the optional
+    // target halo. Only its immediate resource groups can receive a pulse.
+    const resourceGroups = hudGroup.children[0].children; // Excludes all arc meshes, dash geometry and target-lock rings.
+    for (const child of resourceGroups) {
+      const key = child.userData.resourceKey;
       const until = entity._afflictionPulseUntil?.[key] || 0;
       const remaining = (until - nowMs) / 1000;
       if (remaining > 0) {
@@ -400,20 +421,68 @@
     group.add(makeDashedArc(inner + radius * .08, outer - radius * .08, startAngle, endAngle, 0xff9b2f, .96, spec.y + .03));
   }
 
-  function buildGroundRingForFighter(entity, radius) {
-    const group = new THREE.Group();
-    // Matches the source demo's ringGroup.rotation.y = Math.PI/2 — the
-    // HEALTH_ARC/STAMINA_ARC angles above are authored against that same
-    // fixed offset, so the group needs it too or the whole ring reads 90deg
-    // off from its intended facing.
+  // Geometry keys are intentionally resource-specific. In a crowded fight,
+  // Stamina is spent and regenerated much more often than Health or Footing.
+  // Their unchanged mesh trees, material programs and target halo should survive.
+  let resourceArcRebuilds = 0; // Read by debugSnapshot to measure actual arc geometry churn.
+  let resourceArcReuses = 0; // Read by debugSnapshot to measure reuse after unrelated resource changes.
+  let targetHaloRebuilds = 0; // Read by debugSnapshot to measure target-halo allocations.
+  let capacityChecks = 0; // Debug snapshot shows how many low-frequency stat-provider checks ran.
+  let capacityInvalidations = 0; // Debug snapshot shows detected live capacity changes without a resource event.
+  let capacityPollSequence = 0; // Spreads new fighters' scheduled follow-up checks over separate frames instead of creating a recurring crowd-wide spike.
+
+  function resourceArcSignature(entity, resourceKey, radius) {
+    const q = value => Math.round(Number(value) || 0);
+    const { max, current } = resourceFields(entity, resourceKey);
+    const afflictionParts = []; // Captures only status segments belonging to this resource.
+    const RS = window.ResourceSystem;
+    for (const [id, definition] of Object.entries(RS.AFFLICTIONS)) {
+      if (definition.resource === resourceKey) afflictionParts.push(id + ":" + q(RS.getAffliction(entity, id)));
+    }
+    // The orange Health-risk dashes depend on *Stamina* afflictions as well.
+    const healthRisk = resourceKey === "health"
+      ? q(RS.getAffliction(entity, "woundedStamina")) + ":" + q(RS.getAffliction(entity, "infectedStamina")) : "";
+    const exhaustion = resourceKey === "stamina"
+      ? (entity.exhaustion.active ? "1:" + q(entity.exhaustion.blackStamina) : "0") : "";
+    const effectiveMax = RS.getEffectiveMax(entity, resourceKey); // Stat modifiers can change a rendered capacity mark while the raw maximum stays fixed.
+    return [q(current), max, effectiveMax, radius, afflictionParts.join(","), healthRisk, exhaustion].join("|");
+  }
+
+  function buildGroundRingForFighter(entity, radius, previous = null) {
+    const group = previous || new THREE.Group();
+    // Keep the same rotated, directly parented resource groups so pulses and
+    // ground projection apply to the identical mesh topology as before.
     group.rotation.y = Math.PI / 2;
-    const healthSpec = { resourceKey: "health", ...HEALTH_ARC, color: HEALTH_COLOR, innerMul: .74, outerMul: .92, y: .018 };
-    const staminaSpec = { resourceKey: "stamina", ...STAMINA_ARC, color: entity.exhaustion.active ? EXHAUSTED_COLOR : STAMINA_COLOR, innerMul: .74, outerMul: .92, y: .02 };
-    if (!isResourceHomeostatic(entity, "health")) group.add(buildGroundResourceArc(entity, healthSpec, radius));
-    if (!isResourceHomeostatic(entity, "stamina")) group.add(buildGroundResourceArc(entity, staminaSpec, radius));
-    if (Number.isFinite(entity.maxFooting) && !isResourceHomeostatic(entity, "footing")) {
-      const footingSpec = { resourceKey: "footing", ...FOOTING_ARC, color: FOOTING_COLOR, innerMul: .74, outerMul: .92, y: .022 };
-      group.add(buildGroundResourceArc(entity, footingSpec, radius));
+    const keys = group.userData.hobunjiArcSignatures || (group.userData.hobunjiArcSignatures = {});
+    const specs = [
+      { resourceKey: "health", ...HEALTH_ARC, color: HEALTH_COLOR, innerMul: .74, outerMul: .92, y: .018 },
+      { resourceKey: "stamina", ...STAMINA_ARC, color: entity.exhaustion.active ? EXHAUSTED_COLOR : STAMINA_COLOR, innerMul: .74, outerMul: .92, y: .02 },
+      { resourceKey: "footing", ...FOOTING_ARC, color: FOOTING_COLOR, innerMul: .74, outerMul: .92, y: .022 },
+    ]; // Preserves the original Health -> Stamina -> Footing draw ordering.
+    let orderChanged = false; // Sort the direct children only when an arc was inserted or removed.
+    for (const spec of specs) {
+      const id = spec.resourceKey;
+      const active = (id !== "footing" || Number.isFinite(entity.maxFooting)) && !isResourceHomeostatic(entity, id);
+      const current = group.children.find(child => child.userData.resourceKey === id);
+      const signature = active ? resourceArcSignature(entity, id, radius) : "";
+      if (active && current && keys[id] === signature) {
+        resourceArcReuses++;
+        continue;
+      }
+      if (current) {
+        group.remove(current);
+        disposeObject(current);
+        orderChanged = true;
+      }
+      keys[id] = signature;
+      if (!active) continue;
+      group.add(buildGroundResourceArc(entity, spec, radius));
+      resourceArcRebuilds++;
+      orderChanged = true;
+    }
+    if (orderChanged) {
+      const order = { health: 0, stamina: 1, footing: 2 }; // Keeps equivalent translucent draw order after partial replacements.
+      group.children.sort((a, b) => order[a.userData.resourceKey] - order[b.userData.resourceKey]);
     }
     return group;
   }
@@ -459,8 +528,9 @@
     if (object.children) while (object.children.length) disposeObject(object.children.pop());
     if (object.geometry) object.geometry.dispose();
     if (object.material) {
-      if (Array.isArray(object.material)) object.material.forEach(m => m.dispose());
-      else object.material.dispose();
+      const release = m => { if (m && !sharedArcMaterialSet.has(m)) m.dispose?.(); };
+      if (Array.isArray(object.material)) object.material.forEach(release);
+      else release(object.material);
     }
   }
 
@@ -488,7 +558,29 @@
   // "should I rebuild at all" decision is quantized.
   function makeHudKey(entity) {
     const q = v => Math.round(v);
-    return `${q(entity.health)}|${entity.maxHealth}|${q(entity.stamina)}|${entity.maxStamina}|${q(entity.footing ?? 0)}|${entity.maxFooting ?? 0}|${entity.exhaustion.active}|${entity.exhaustion.blackStamina}|${Object.values(entity.afflictions).map(q).join(",")}`;
+    const blackStamina = entity.exhaustion.active ? q(entity.exhaustion.blackStamina) : ""; // The Black-Stamina arc needs only whole-point changes while exhausted.
+    return `${q(entity.health)}|${entity.maxHealth}|${q(entity.stamina)}|${entity.maxStamina}|${q(entity.footing ?? 0)}|${entity.maxFooting ?? 0}|${entity.exhaustion.active}|${blackStamina}|${Object.values(entity.afflictions).map(q).join(",")}`;
+  }
+
+  // Equipment and trinket providers read mutable state, so registration-time
+  // events alone cannot detect each change. Visible ring HUDs check their
+  // effective capacities twice per second, never on every rendered frame.
+  const CAPACITY_CHECK_INTERVAL_MS = 500; // Bounds stat-provider calls while still responding to stand-alone equipment changes.
+  function capacityChangedSinceLastCheck(entity, nowMs) {
+    const nextAt = entity._ringHudNextCapacityCheckAt;
+    if (Number.isFinite(nextAt) && nowMs >= nextAt - CAPACITY_CHECK_INTERVAL_MS && nowMs < nextAt) return false;
+    const RS = window.ResourceSystem;
+    const capacityKey = [RS.getEffectiveMax(entity, "health"),
+      RS.getEffectiveMax(entity, "stamina"),
+      RS.getEffectiveMax(entity, "footing")].join("|"); // Samples the live existing equipment, perks and temporary-stat providers.
+    const changed = entity._ringHudCapacityKey !== undefined && entity._ringHudCapacityKey !== capacityKey;
+    const firstCheck = entity._ringHudCapacityKey === undefined; // The first sample establishes the comparison baseline for this fighter.
+    entity._ringHudCapacityKey = capacityKey;
+    const staggerMs = firstCheck ? (capacityPollSequence++ % 10) * (CAPACITY_CHECK_INTERVAL_MS / 10) : 0; // Distributes simultaneous spawns across ten update slots.
+    entity._ringHudNextCapacityCheckAt = nowMs + CAPACITY_CHECK_INTERVAL_MS - staggerMs;
+    capacityChecks++;
+    if (changed) capacityInvalidations++;
+    return changed;
   }
 
   const HOMEOSTASIS_KEY = "homeostasis";
@@ -502,6 +594,11 @@
   // rings independently of the resource arcs. Full, unafflicted resources
   // stay hidden even when the target indicator itself is visible.
   function updateRingHud(entity, scene, radius = .6, opts = {}) {
+    if (!entity) return null;
+    if (entity.stableRole === 'shoulderPet' || entity === window.Combat?.deps?.player) {
+      disposeRingHud(entity); // Retire a stale HUD before doing any pulse, capacity, mesh or scene work.
+      return null;
+    }
     const isTarget = !!opts.isTarget;
     const nowMs = performance.now();
     updateAfflictionPulses(entity, nowMs);
@@ -527,12 +624,29 @@
     }
 
     entity._ringHud.visible = true;
+    const capacityChanged = capacityChangedSinceLastCheck(entity, nowMs); // Stand-alone equipment changes invalidate only visible ring arcs, not the whole scene.
     const key = makeHudKey(entity) + "|" + radius + "|" + isTarget;
-    if (key !== entity._ringHudKey) {
+    if (key !== entity._ringHudKey || capacityChanged) {
       entity._ringHudKey = key;
-      clearGroup(entity._ringHud);
-      entity._ringHud.add(buildGroundRingForFighter(entity, radius));
-      if (isTarget) entity._ringHud.add(buildTargetIndicatorRings(radius));
+      const previousResourceGroup = entity._ringHud.children[0];
+      if (previousResourceGroup) buildGroundRingForFighter(entity, radius, previousResourceGroup);
+      else entity._ringHud.add(buildGroundRingForFighter(entity, radius));
+
+      // Target rings have no dependency on Health/Stamina changes: preserve
+      // them until the selected target or the world's radius actually changes.
+      const halo = entity._ringHud.children[1];
+      if (!isTarget || (halo && halo.userData.hobunjiTargetRadius !== radius)) {
+        if (halo) {
+          entity._ringHud.remove(halo);
+          disposeObject(halo);
+        }
+      }
+      if (isTarget && !entity._ringHud.children[1]) {
+        const nextHalo = buildTargetIndicatorRings(radius);
+        nextHalo.userData.hobunjiTargetRadius = radius;
+        entity._ringHud.add(nextHalo);
+        targetHaloRebuilds++;
+      }
     }
     applyAfflictionPulseTransform(entity._ringHud, entity, nowMs);
     return entity._ringHud;
@@ -544,11 +658,14 @@
     clearGroup(entity._ringHud);
     entity._ringHud = null;
     entity._ringHudKey = "";
+    delete entity._ringHudCapacityKey;
+    delete entity._ringHudNextCapacityCheckAt;
   }
 
   window.ResourceRings = {
     updateRingHud,
     disposeRingHud,
+    debugSnapshot: () => ({ dashedArcsBuilt, dashMeshesAvoided: dashedArcsBuilt * (DASH_COUNT - 1), resourceArcRebuilds, resourceArcReuses, targetHaloRebuilds, capacityChecks, capacityInvalidations }),
     parseCssColor,
     // Exposed so other visual systems (game.js's weapon ghost-trail) can
     // reuse the exact same per-affliction color the resource bars themselves

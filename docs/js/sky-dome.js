@@ -3,9 +3,6 @@
 
   const ASSET_BASE = './assets/sky_sprites/';
   const CLOUD_NAMES = Array.from({ length: 8 }, (_, i) => `cloud${i + 1}.png`);
-  const CLOCK_OLD_TARGET_SECONDS = 672;
-  const CLOCK_FULL_DAY_TARGET_SECONDS = 1008; // Used by the outer time01 accessor to preserve the existing ~42 real seconds per represented game hour across all 24 hours.
-  const EXTRA_NATURAL_TIME_SCALE = CLOCK_OLD_TARGET_SECONDS / CLOCK_FULL_DAY_TARGET_SECONDS; // Applied before CalendarSystem's existing 3/7 natural-time scale so the combined scale becomes 2/7.
   const DAY_ROLLOVER_HOUR = 6;
   const CELESTIAL_AZIMUTH_OFFSET_U = -0.25; // Used by both celestial paths to rotate the shared north↔south UV trajectory onto the game's east→south→west compass axes.
   // Gameplay camera far=200. A camera-centered sphere larger than that gets its
@@ -22,19 +19,32 @@
   const CLOUD_OCCLUSION_INSET_PX = 1.5; // Used to shrink each cloud's hard occlusion silhouette so its own thick black outline can cover the seam instead of exposing a gap.
   const CLOUD_OCCLUSION_ALPHA_THRESHOLD = 8; // Used only while building cached hard-alpha sprite masks; low antialias fringe stays visual rather than cutting the cloud behind it.
   const CLOUD_DEPTH_EROSION_PX = 1.5; // Used by the three depth-only cloud shells to keep cross-band masking slightly inside the visible cloud edge.
+  // Cloud depth masks draw after the opaque world instead of before it, so
+  // pixels already covered by terrain/buildings fail the depth test instead
+  // of running the mask shader. Only the opaque sort order changes: they
+  // still precede the transparent cloud shells that test against them.
+  const CLOUD_DEPTH_MASK_RENDER_ORDER = 100000;
   const CLOUD_DEPTH_ALPHA_CUTOFF = 0.12; // Used by the depth-only shell shader to ignore faint atlas fringe while still masking the solid cloud body.
   const SUN_SIZE = 22;
   const MOON_SIZE = 20;
   const CLEAR_CLOUD_COVER = 0.34;
   const OVERCAST_TRANSITION_SECONDS = 4.5;
   const OVERCAST_SKY_START = 0.08;
-  const OVERCAST_DARKNESS_START = 0.30;
-  const OVERCAST_DARKNESS_FULL = 0.92;
-  const OVERCAST_MAX_DARKNESS_ALPHA = 0.34;
+  const OVERCAST_DARKNESS_EXPONENT = 1.4; // Used by fullDayLightingState to make rain and storms darken nonlinearly as cloud cover thickens.
+  const OVERCAST_TINT_EXPONENT = 0.5; // Used by fullDayLightingState so even light rain has a visibly cool, dim tint.
+  const OVERCAST_MAX_DARKNESS_ALPHA = 0.78; // Used by fullDayLightingState to make a daytime storm approach nighttime darkness without changing the lantern or interior passes.
   const LANTERN_ACTIVATION_ALPHA = 0.24;
   const LANTERN_FULL_ALPHA = 0.34;
-  const OVERCAST_AMBIENT_RGB = Object.freeze([104, 110, 116]);
+  const OVERCAST_AMBIENT_RGB = Object.freeze([48, 56, 68]); // Used by fullDayLightingState for the deep slate tint at peak daytime rain and storm cover.
+  const OVERCAST_NIGHT_AMBIENT_RGB = Object.freeze([2, 4, 10]); // Used by fullDayLightingState to stop gray weather tint from making already-dark nights brighter.
   const OVERCAST_SKY_COLORS = Object.freeze({ top: 0xc5cbcc, mid: 0xd6d9d8, bottom: 0xe2e1dc });
+  const TIME_LIGHTING_STOPS = [
+    [6, 40, 30, 80, 0.55], [6.5, 220, 100, 40, 0.38], [7.5, 240, 160, 60, 0.22],
+    [9, 255, 230, 180, 0.08], [12, 255, 245, 210, 0.04], [15, 255, 225, 160, 0.10],
+    [17.5, 255, 160, 60, 0.28], [18.5, 220, 90, 30, 0.42], [19.5, 130, 50, 80, 0.52],
+    [20.5, 30, 30, 80, 0.62], [22, 10, 10, 40, 0.72], [24, 6, 9, 25, 0.78],
+    [26, 5, 8, 23, 0.80], [28, 8, 10, 30, 0.78], [29, 18, 16, 48, 0.70], [30, 40, 30, 80, 0.55],
+  ]; // Reused by the time-of-day lighting sampler on every lookup.
   const SCREEN_SKY_UV_GLSL = `
     uniform vec2 uSkyResolution;
     uniform vec2 uSkyProjectionScale;
@@ -84,9 +94,10 @@
   let lastCloudBucket = -1;
   let lastMoonDay = -1;
   let lastLoggedHourBucket = -1;
-  let clockDeps = null;
   let overcastLevel = 0; // Smoothed 0..1 overcast amount used by sky color, cloud brightness, and ambient darkness.
   let overcastInitialized = false; // Prevents weather from fading in from clear when a save initially loads during rain/storm.
+  let erodedCloudMasks = true; // A/B switch (HobunjiSkyDome.setErodedCloudMasks): false restores the 9-tap mask shader and its pre-world draw order.
+  let skyColorScratch = null; // Lazily built Color scratch set for updateSkyColors().
   let lastLanternActive = null; // Used only to log threshold crossings for mobile-friendly runtime debugging.
   const cloudOcclusionMaskCache = new WeakMap(); // Used by atlas rebuilds to reuse one hard-alpha silhouette per authored cloud sprite instead of re-reading pixels for every placement.
 
@@ -121,14 +132,31 @@
   function currentCloudCover() {
     const calendar = deps?.calendar;
     if (!calendar) return CLEAR_CLOUD_COVER;
+    const shift = window.TothalBlizzard?.stormIntensityFor?.(deps?.getCurrentArea?.()) || 0; // All four wilderness skies share the Tothal curve.
+    if (shift > 0) return Math.max(CLEAR_CLOUD_COVER + (1 - CLEAR_CLOUD_COVER) * shift,
+      calendar.rainStrength >= 3 || calendar.weather === 'storm' ? 1 : calendar.rainStrength >= 2 ? 0.78 : CLEAR_CLOUD_COVER); // Never weaken an overlapping natural storm.
     if (calendar.rainStrength >= 3 || calendar.weather === 'storm') return 1;
     if (calendar.rainStrength >= 2) return 0.78;
     if (calendar.rainStrength >= 1 || calendar.isRaining || calendar.weather === 'rain') return 0.62;
     return CLEAR_CLOUD_COVER;
   }
 
+  function currentLightingCloudCover() {
+    const calendar = deps?.calendar;
+    if (!calendar) return CLEAR_CLOUD_COVER;
+    const shift = window.TothalBlizzard?.stormIntensityFor?.(deps?.getCurrentArea?.()) || 0; // Gradual peak overcast; never change non-wilderness skies.
+    const rainStrength = calendar.isRaining ? Number(calendar.rainStrength) || 0 : 0; // Drives weather darkness independently of the cloud atlas, avoiding large texture rebuilds at rain-window boundaries.
+    if (shift > 0) return Math.max(shift, rainStrength >= 3 ? 1 : rainStrength >= 2 ? 0.78 : rainStrength >= 1 ? 0.62 : calendar.weather === 'storm' ? 0.78 : calendar.weather === 'rain' ? 0.62 : CLEAR_CLOUD_COVER); // Respect the normal day's independent forecast.
+    if (rainStrength >= 3) return 1;
+    if (rainStrength >= 2) return 0.78;
+    if (rainStrength >= 1) return 0.62;
+    if (calendar.weather === 'storm') return 0.78; // Forecast storm: heavy clouds during dry intervals, not peak downpour darkness.
+    if (calendar.weather === 'rain') return 0.62; // Rainy days remain a little overcast between showers.
+    return CLEAR_CLOUD_COVER;
+  }
+
   function rawOvercastLevel() {
-    return smoothstep(CLEAR_CLOUD_COVER, 1, currentCloudCover());
+    return smoothstep(CLEAR_CLOUD_COVER, 1, currentLightingCloudCover());
   }
 
   function currentOvercastLevel() {
@@ -147,14 +175,10 @@
       return;
     }
     const seconds = Math.max(0, Number(dt) || 0);
-    if (seconds <= 0) return;
+    if (seconds <= 0 || overcastLevel === target) return;
     const k = 1 - Math.exp(-seconds / OVERCAST_TRANSITION_SECONDS);
     overcastLevel += (target - overcastLevel) * k;
     if (Math.abs(target - overcastLevel) < 0.0005) overcastLevel = target;
-  }
-
-  function overcastDarknessStrength() {
-    return smoothstep(OVERCAST_DARKNESS_START, OVERCAST_DARKNESS_FULL, currentOvercastLevel());
   }
 
   function currentCloudBucket() {
@@ -162,25 +186,17 @@
     return cover >= 0.9 ? 3 : cover >= 0.7 ? 2 : cover >= 0.5 ? 1 : 0;
   }
 
-  function starVisibility() {
+  function starVisibility(night = nightFactor()) {
     const effectiveCover = lerp(CLEAR_CLOUD_COVER, 1, currentOvercastLevel());
     const coverSuppression = 1 - clamp(effectiveCover * 0.96, 0, 0.98);
-    return clamp(nightFactor() * coverSuppression, 0, 1);
+    return clamp(night * coverSuppression, 0, 1);
   }
 
-  function timeLightingState() {
-    const rawHour = getHour();
+  function timeLightingState(rawHour) {
     const h = rawHour < DAY_ROLLOVER_HOUR ? rawHour + 24 : rawHour; // Used to interpolate continuously across midnight toward the 06:00 rollover.
-    const stops = [
-      [6, 40, 30, 80, 0.55], [6.5, 220, 100, 40, 0.38], [7.5, 240, 160, 60, 0.22],
-      [9, 255, 230, 180, 0.08], [12, 255, 245, 210, 0.04], [15, 255, 225, 160, 0.10],
-      [17.5, 255, 160, 60, 0.28], [18.5, 220, 90, 30, 0.42], [19.5, 130, 50, 80, 0.52],
-      [20.5, 30, 30, 80, 0.62], [22, 10, 10, 40, 0.72], [24, 6, 9, 25, 0.78],
-      [26, 5, 8, 23, 0.80], [28, 8, 10, 30, 0.78], [29, 18, 16, 48, 0.70], [30, 40, 30, 80, 0.55],
-    ];
     let r = 10, g = 10, b = 40, a = 0.72;
-    for (let i = 0; i < stops.length - 1; i++) {
-      const p = stops[i], q = stops[i + 1];
+    for (let i = 0; i < TIME_LIGHTING_STOPS.length - 1; i++) {
+      const p = TIME_LIGHTING_STOPS[i], q = TIME_LIGHTING_STOPS[i + 1];
       if (h < p[0] || h > q[0]) continue;
       const t = (h - p[0]) / (q[0] - p[0]);
       r = lerp(p[1], q[1], t); g = lerp(p[2], q[2], t); b = lerp(p[3], q[3], t); a = lerp(p[4], q[4], t);
@@ -190,21 +206,27 @@
   }
 
   function fullDayLightingState() {
-    let { r, g, b, a } = timeLightingState();
-    const night = nightFactor();
+    const hour = getHour(); // One clock reading for the base color and night weighting.
+    let { r, g, b, a } = timeLightingState(hour);
+    const night = nightFactor(hour);
     const overcast = currentOvercastLevel();
-    const darkness = overcastDarknessStrength();
+    const darkness = Math.pow(overcast, OVERCAST_DARKNESS_EXPONENT);
     // Overcast makes the sky visually brighter/whiter while reducing scene illumination.
     // Scale the extra darkness down at night so storms do not double-stack a daytime
     // darkness penalty on top of the already-dark night curve.
     const daytimeInfluence = 1 - night * 0.58;
-    const tintStrength = darkness * daytimeInfluence;
-    r = lerp(r, OVERCAST_AMBIENT_RGB[0], tintStrength);
-    g = lerp(g, OVERCAST_AMBIENT_RGB[1], tintStrength);
-    b = lerp(b, OVERCAST_AMBIENT_RGB[2], tintStrength);
+    const tintStrength = Math.pow(overcast, OVERCAST_TINT_EXPONENT) * daytimeInfluence; // Used for the gray-blue rain tint even while the darkness curve is still rising.
+    const baseAlpha = a; // Used to report actual weather-added darkness after the night safety cap is applied.
+    const stormR = Math.min(r, lerp(OVERCAST_AMBIENT_RGB[0], OVERCAST_NIGHT_AMBIENT_RGB[0], night)); // Restricts tint to colors no brighter than the time-of-day baseline.
+    const stormG = Math.min(g, lerp(OVERCAST_AMBIENT_RGB[1], OVERCAST_NIGHT_AMBIENT_RGB[1], night)); // Keeps green-channel weather shading darkening from sunset through dawn.
+    const stormB = Math.min(b, lerp(OVERCAST_AMBIENT_RGB[2], OVERCAST_NIGHT_AMBIENT_RGB[2], night)); // Avoids storm cloud blue artificially brightening the night.
+    r = lerp(r, stormR, tintStrength);
+    g = lerp(g, stormG, tintStrength);
+    b = lerp(b, stormB, tintStrength);
     a = clamp(a + OVERCAST_MAX_DARKNESS_ALPHA * darkness * daytimeInfluence, 0, 0.86);
+    const weatherDarknessAddedAlpha = a - baseAlpha; // Exposed in mobile sky diagnostics; capped darkness is never overstated at night.
     const lanternActivation = smoothstep(LANTERN_ACTIVATION_ALPHA, LANTERN_FULL_ALPHA, a);
-    return { r, g, b, a, overcast, overcastDarkness: darkness, lanternActivation };
+    return { r, g, b, a, overcast, overcastDarkness: darkness, weatherDarknessAddedAlpha, lanternActivation };
   }
 
   function lanternActivationStrength() {
@@ -272,8 +294,13 @@
     };
   }
 
+  // WebGPURenderer runs only node materials: js/sky-dome-node-materials.js holds
+  // TSL versions of the shaders below (same uniforms). Keep the two in step.
+  const nodeSky = () => window.SkyDomeNodeMaterials?.enabled(deps.THREE) ? window.SkyDomeNodeMaterials : null;
+
   function makeSkyMaterial() {
     const THREE = deps.THREE;
+    if (nodeSky()) return nodeSky().sky(THREE);
     return new THREE.ShaderMaterial({
       side: THREE.BackSide, depthTest: false, depthWrite: false, transparent: false, fog: false,
       uniforms: {
@@ -290,7 +317,7 @@
         ${SCREEN_SKY_UV_GLSL}
         float hash12(vec2 p){ vec3 p3=fract(vec3(p.xyx)*.1031); p3+=dot(p3,p3.yzx+33.33); return fract((p3.x+p3.y)*p3.z); }
         vec3 starField(vec2 uv){ vec2 cell=vec2(uv.x*190.0,uv.y*108.0); vec2 id=floor(cell); vec2 gv=fract(cell)-.5; id.x=mod(mod(id.x,190.0)+190.0,190.0); float rnd=hash12(id); float mask=step(.9785,rnd); vec2 jitter=(vec2(hash12(id+13.1),hash12(id+37.4))-.5)*.34; float d=length(gv+jitter); float core=smoothstep(.042,0.0,d); float halo=smoothstep(.17,0.0,d)*.38; float periodicX=fract(uv.x); float twinkle=.82+.18*sin((periodicX*67.0+uv.y+rnd)*6.28318530718); vec3 tint=mix(vec3(.92,.96,1.0),vec3(1.0,.96,.90),hash12(id+17.2)); return tint*mask*(core+halo)*twinkle*smoothstep(.18,.34,uv.y); }
-        void main(){ vec2 skyUv=hobunjiSkyUvFromScreen(); float upper=smoothstep(.48,.92,skyUv.y); float lower=1.0-smoothstep(.16,.53,skyUv.y); vec3 day=mix(uMid,uTop,upper); day=mix(day,uBottom,lower*.62); vec3 night=mix(vec3(.018,.025,.075),vec3(.035,.055,.13),smoothstep(.20,.85,skyUv.y)); vec3 rgb=mix(day,night,uNight); rgb+=starField(skyUv)*uStars; gl_FragColor=vec4(rgb,1.0); }`,
+        void main(){ vec2 skyUv=hobunjiSkyUvFromScreen(); float upper=smoothstep(.48,.92,skyUv.y); float lower=1.0-smoothstep(.16,.53,skyUv.y); vec3 day=mix(uMid,uTop,upper); day=mix(day,uBottom,lower*.62); vec3 night=mix(vec3(.018,.025,.075),vec3(.035,.055,.13),smoothstep(.20,.85,skyUv.y)); vec3 rgb=mix(day,night,uNight); if(uStars>0.0) rgb+=starField(skyUv)*uStars; gl_FragColor=vec4(rgb,1.0); }`, // Uniform branch: daytime pixels skip the star hash entirely.
     });
   }
 
@@ -298,6 +325,9 @@
     // Keep depth testing against terrain and cloud masks, but decouple sky depth
     // from camera-centered shell geometry so distant scenery stays in front.
     material.userData = Object.assign({}, material.userData, { skyLayerDepthNdc: depth });
+    if (material.isNodeMaterial) { nodeSky()?.setLayerDepth(deps.THREE, material, depth); return; }
+    window.HobunjiNodePorts?.clipPosition(material, 'sky-layer-depth:' + depth, (builder, clip) =>
+      deps.THREE.TSL.vec4(clip.xy, clip.w.mul(window.HobunjiNodePorts.ndcDepth(builder, depth)), clip.w)); // Celestial sprites under WebGPURenderer.
     material.onBeforeCompile = shader => {
       shader.uniforms.uSkyLayerDepth = { value: depth };
       shader.vertexShader = 'uniform float uSkyLayerDepth;\n' + shader.vertexShader.replace(
@@ -309,6 +339,7 @@
 
   function makeCloudMaterial(texture) {
     const THREE = deps.THREE;
+    if (nodeSky()) return nodeSky().cloud(THREE, texture);
     return new THREE.ShaderMaterial({
       // depthTest stays on (unlike the base sky sphere, which is opaque and
       // relies on draw order instead) because this material is transparent:
@@ -366,10 +397,90 @@
     ctx.restore();
   }
 
+  // The depth mask used to erode the cloud alpha on the GPU with nine
+  // texture reads per pixel, for each of the three bands, over the whole
+  // screen, every frame. The atlas only changes when the weather bucket
+  // changes, so bake the same erosion once on the CPU here and let the mask
+  // shader read it once. It reproduces the shader exactly at texel centres:
+  // a linear tap 1.5 texels from a centre is the average of the two texels it
+  // straddles, so the 9-tap min is a min over three horizontal pair-averages
+  // (wrapping longitude) each taken at three vertical pair-averages (clamped
+  // latitude). Full atlas resolution, one byte per texel. Returns null when
+  // the atlas cannot be read back, which keeps the original 9-tap shader.
+  function erodeCloudAlpha(rgba, w, h) {
+    const n = w * h;
+    // Horizontal taps in units of 2x alpha: centre, -1.5 and +1.5 texels.
+    const H0 = new Uint16Array(n), Hm = new Uint16Array(n), Hp = new Uint16Array(n);
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        const i = row + x;
+        const x1 = x === 0 ? w - 1 : x - 1, x2 = x1 === 0 ? w - 1 : x1 - 1;
+        const x3 = x === w - 1 ? 0 : x + 1, x4 = x3 === w - 1 ? 0 : x3 + 1;
+        H0[i] = rgba[i * 4 + 3] * 2;
+        Hm[i] = rgba[(row + x1) * 4 + 3] + rgba[(row + x2) * 4 + 3];
+        Hp[i] = rgba[(row + x3) * 4 + 3] + rgba[(row + x4) * 4 + 3];
+      }
+    }
+    const out = new Uint8Array(n);
+    for (let y = 0; y < h; y++) {
+      const r0 = y * w, a1 = Math.max(0, y - 1) * w, a2 = Math.max(0, y - 2) * w;
+      const b1 = Math.min(h - 1, y + 1) * w, b2 = Math.min(h - 1, y + 2) * w;
+      const dst = (h - 1 - y) * w; // CanvasTexture uploads with flipY; a DataTexture does not, so flip rows here.
+      for (let x = 0; x < w; x++) {
+        let m = H0[r0 + x] * 2, v; // Units of 4x alpha from here on.
+        v = H0[a1 + x] + H0[a2 + x]; if (v < m) m = v; v = H0[b1 + x] + H0[b2 + x]; if (v < m) m = v;
+        v = Hm[r0 + x] * 2; if (v < m) m = v; v = Hm[a1 + x] + Hm[a2 + x]; if (v < m) m = v; v = Hm[b1 + x] + Hm[b2 + x]; if (v < m) m = v;
+        v = Hp[r0 + x] * 2; if (v < m) m = v; v = Hp[a1 + x] + Hp[a2 + x]; if (v < m) m = v; v = Hp[b1 + x] + Hp[b2 + x]; if (v < m) m = v;
+        out[dst + x] = (m + 2) >> 2;
+      }
+    }
+    return out; // Bottom row first, ready for a DataTexture.
+  }
+
+  function buildErodedCloudMaskTexture(canvas) {
+    try {
+      const THREE = deps.THREE;
+      const w = canvas?.width | 0, h = canvas?.height | 0;
+      if (w < 3 || h < 3 || !THREE?.DataTexture) return null;
+      const rgba = canvas.getContext('2d')?.getImageData(0, 0, w, h)?.data;
+      if (!rgba) return null;
+      const out = erodeCloudAlpha(rgba, w, h);
+      const texture = new THREE.DataTexture(out, w, h, THREE.RedFormat, THREE.UnsignedByteType); // Single-channel mask read as .r; LuminanceFormat no longer exists in current three.js.
+      texture.unpackAlignment = 1; // Rows are 1 byte per texel, so any width is tightly packed.
+      texture.wrapS = THREE.RepeatWrapping; texture.wrapT = THREE.ClampToEdgeWrapping;
+      texture.minFilter = THREE.LinearFilter; texture.magFilter = THREE.LinearFilter; texture.generateMipmaps = false;
+      texture.needsUpdate = true;
+      return texture;
+    } catch (error) {
+      debugLog(`cloud mask pre-erosion unavailable, keeping 9-tap mask: ${error?.message || error}`, 'warn');
+      return null;
+    }
+  }
+
+  function makeErodedCloudDepthMaskMaterial(maskTexture) {
+    const THREE = deps.THREE;
+    if (nodeSky()) return nodeSky().erodedDepthMask(THREE, maskTexture, CLOUD_DEPTH_ALPHA_CUTOFF);
+    return new THREE.ShaderMaterial({
+      side: THREE.BackSide, colorWrite: false, depthTest: true, depthWrite: true, fog: false, blending: THREE.NoBlending,
+      uniforms: { ...makeScreenSkyUniforms(), uMask: { value: maskTexture }, uOffset: { value: new THREE.Vector2() }, uCutoff: { value: CLOUD_DEPTH_ALPHA_CUTOFF } },
+      vertexShader: `void main(){ gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+      fragmentShader: `
+        precision highp float; uniform sampler2D uMask; uniform vec2 uOffset; uniform float uCutoff;
+        ${SCREEN_SKY_UV_GLSL}
+        void main(){
+          vec2 baseUv=hobunjiSkyUvFromScreen();
+          if(texture2D(uMask,vec2(baseUv.x+uOffset.x,clamp(baseUv.y+uOffset.y,0.0,1.0))).r<uCutoff) discard;
+          gl_FragColor=vec4(0.0);
+        }`,
+    });
+  }
+
   function makeCloudDepthMaskMaterial(texture) {
     const THREE = deps.THREE;
     const width = Math.max(1, Number(texture?.image?.width) || 2048);
     const height = Math.max(1, Number(texture?.image?.height) || 1024);
+    if (nodeSky()) return nodeSky().depthMask(THREE, texture, new THREE.Vector2(1 / width, 1 / height), CLOUD_DEPTH_EROSION_PX, CLOUD_DEPTH_ALPHA_CUTOFF);
     return new THREE.ShaderMaterial({
       side: THREE.BackSide,
       colorWrite: false,
@@ -486,12 +597,15 @@
       band.mesh.geometry.dispose();
       band.material.uniforms.uMap.value.dispose();
       band.material.dispose();
+      band.depthMaterial.uniforms.uMask?.value?.dispose?.();
       band.depthMaterial.dispose();
     }
     cloudBands = CLOUD_RADII.map((radius, index) => {
-      const texture = new deps.THREE.CanvasTexture(createCloudAtlas(images, index)); texture.wrapS = deps.THREE.RepeatWrapping; texture.wrapT = deps.THREE.ClampToEdgeWrapping; texture.minFilter = deps.THREE.LinearFilter; texture.magFilter = deps.THREE.LinearFilter; texture.generateMipmaps = false; texture.needsUpdate = true; // Avoid derivative-driven mip selection at the longitude wrap becoming a one-pixel cloud seam.
+      const atlas = createCloudAtlas(images, index);
+      const texture = new deps.THREE.CanvasTexture(atlas); texture.wrapS = deps.THREE.RepeatWrapping; texture.wrapT = deps.THREE.ClampToEdgeWrapping; texture.minFilter = deps.THREE.LinearFilter; texture.magFilter = deps.THREE.LinearFilter; texture.generateMipmaps = false; texture.needsUpdate = true; // Avoid derivative-driven mip selection at the longitude wrap becoming a one-pixel cloud seam.
       const geometry = new deps.THREE.SphereGeometry(radius, 64, 36); // Shared by this band's invisible depth mask and visible cloud shell.
-      const depthMaterial = makeCloudDepthMaskMaterial(texture);
+      const erodedMask = erodedCloudMasks ? buildErodedCloudMaskTexture(atlas) : null;
+      const depthMaterial = erodedMask ? makeErodedCloudDepthMaskMaterial(erodedMask) : makeCloudDepthMaskMaterial(texture);
       const depthMesh = new deps.THREE.Mesh(geometry, depthMaterial);
       const material = makeCloudMaterial(texture);
       const mesh = new deps.THREE.Mesh(geometry, material);
@@ -499,7 +613,7 @@
       setSkyLayerDepth(material, CLOUD_DEPTH_NDC[index]);
       depthMesh.name = `hobunji_cloud_depth_mask_${index}`;
       depthMesh.frustumCulled = false;
-      depthMesh.renderOrder = -850 + index;
+      depthMesh.renderOrder = (erodedCloudMasks ? CLOUD_DEPTH_MASK_RENDER_ORDER : -850) + index; // Nearest band first, after every opaque world mesh (see the constant).
       depthMesh.layers.set(0);
       depthMesh.userData.hobunjiNoOutline = true;
       depthMesh.userData.noOutline = true; // Used by any generic outline traversal to keep this invisible occlusion shell out of auxiliary edge passes.
@@ -508,6 +622,7 @@
       mesh.layers.set(0);
       mesh.userData.hobunjiNoOutline = true;
       mesh.userData.noOutline = true; // Visible cloud art owns its authored PNG edges; sphere topology must never become an outline source.
+      mesh.userData.hobunjiDepthReplayInert = true; // depthWrite:false shell; HeldObjectRenderOrder leaves it out of colorless depth replays (the depth mask above stays in).
       cloudGroup.add(depthMesh, mesh);
       return { depthMesh, depthMaterial, mesh, material, speed: CLOUD_SPEEDS[index], offset: index * 0.173 };
     });
@@ -516,8 +631,11 @@
 
   function buildRoot() {
     const THREE = deps.THREE; root = new THREE.Group(); root.name = 'hobunji_dynamic_skydome'; skyMaterial = makeSkyMaterial();
+    // The camera sits inside every shell, so a bounding-sphere test never rejects them and each reticle scan paid ~32k
+    // triangle tests for hits beyond its 40-unit ceiling (shells are r176-198). The aim walk prunes this whole subtree.
+    root.userData.interactionAimIgnore = true;
     const skyMesh = new THREE.Mesh(new THREE.SphereGeometry(SKY_RADIUS, 64, 36), skyMaterial); skyMesh.frustumCulled = false; skyMesh.renderOrder = -1000;
-    skyMesh.layers.set(0); skyMesh.userData.hobunjiNoOutline = true; skyMesh.userData.noOutline = true; // Keeps the background shell explicitly out of every geometry-outline auxiliary layer.
+    skyMesh.layers.set(0); skyMesh.userData.hobunjiNoOutline = true; skyMesh.userData.noOutline = true; skyMesh.userData.hobunjiDepthReplayInert = true; // Keeps the background shell explicitly out of every geometry-outline auxiliary layer.
     cloudGroup = new THREE.Group(); cloudGroup.name = 'hobunji_cloud_domes'; celestialGroup = new THREE.Group(); celestialGroup.name = 'hobunji_celestial_sprites'; root.add(skyMesh, celestialGroup, cloudGroup);
   }
 
@@ -566,24 +684,29 @@
     });
   }
 
-  function updateSkyColors() {
+  function updateSkyColors(hour) {
     if (!skyMaterial) return;
     const THREE = deps.THREE;
-    const light = timeLightingState();
-    const night = nightFactor();
+    const light = timeLightingState(hour);
+    const night = nightFactor(hour);
     const overcast = currentOvercastLevel();
     const skyLerp = smoothstep(OVERCAST_SKY_START, 1, overcast);
-    const base = new THREE.Color().setRGB(light.r / 255, light.g / 255, light.b / 255);
-    const top = base.clone().lerp(new THREE.Color(0x315d96), 0.52 * (1 - night));
-    const mid = base.clone().lerp(new THREE.Color(0x7da9ca), 0.62 * (1 - night));
-    const bottom = base.clone().lerp(new THREE.Color(0xc39774), 0.34 * (1 - night));
-    top.lerp(new THREE.Color(OVERCAST_SKY_COLORS.top), skyLerp);
-    mid.lerp(new THREE.Color(OVERCAST_SKY_COLORS.mid), skyLerp);
-    bottom.lerp(new THREE.Color(OVERCAST_SKY_COLORS.bottom), skyLerp);
+    const c = skyColorScratch || (skyColorScratch = { // Per-frame path: reuse colors instead of allocating ten each frame.
+      base: new THREE.Color(), top: new THREE.Color(), mid: new THREE.Color(), bottom: new THREE.Color(),
+      dayTop: new THREE.Color(0x315d96), dayMid: new THREE.Color(0x7da9ca), dayBottom: new THREE.Color(0xc39774),
+      overTop: new THREE.Color(OVERCAST_SKY_COLORS.top), overMid: new THREE.Color(OVERCAST_SKY_COLORS.mid), overBottom: new THREE.Color(OVERCAST_SKY_COLORS.bottom),
+    });
+    const base = c.base.setRGB(light.r / 255, light.g / 255, light.b / 255);
+    const top = c.top.copy(base).lerp(c.dayTop, 0.52 * (1 - night));
+    const mid = c.mid.copy(base).lerp(c.dayMid, 0.62 * (1 - night));
+    const bottom = c.bottom.copy(base).lerp(c.dayBottom, 0.34 * (1 - night));
+    top.lerp(c.overTop, skyLerp);
+    mid.lerp(c.overMid, skyLerp);
+    bottom.lerp(c.overBottom, skyLerp);
     skyMaterial.uniforms.uTop.value.copy(top);
     skyMaterial.uniforms.uMid.value.copy(mid);
     skyMaterial.uniforms.uBottom.value.copy(bottom);
-    skyMaterial.uniforms.uNight.value = night; skyMaterial.uniforms.uStars.value = starVisibility();
+    skyMaterial.uniforms.uNight.value = night; skyMaterial.uniforms.uStars.value = starVisibility(night);
   }
 
   function updateCelestialPack(pack, kind, uv, opacity, illumination = 1) {
@@ -626,8 +749,9 @@
     if (!deps || !root) return;
     const safeDt = Math.max(0, Number(dt) || 0);
     advanceOvercast(safeDt);
-    attachToScene(); root.position.copy(deps.camera.position); syncScreenSkyUniforms(); updateSkyColors();
-    const hour = getHour(), sunUv = sunUvForHour(hour), moonUv = moonUvForHour(hour), sunOpacity = celestialOpacity('sun', hour), moonOpacity = celestialOpacity('moon', hour), moonIllumination = lunarIllumination();
+    const hour = getHour(); // Keeps sky colors and celestial positioning on the same frame clock.
+    attachToScene(); root.position.copy(deps.camera.position); syncScreenSkyUniforms(); updateSkyColors(hour);
+    const sunUv = sunUvForHour(hour), moonUv = moonUvForHour(hour), sunOpacity = celestialOpacity('sun', hour), moonOpacity = celestialOpacity('moon', hour), moonIllumination = lunarIllumination();
     updateCelestialPack(sunPack, 'sun', sunUv, sunOpacity, 1); updateCelestialPack(moonPack, 'moon', moonUv, moonOpacity, moonIllumination); updateClouds(safeDt, sunUv, moonUv, sunOpacity, moonOpacity, moonIllumination);
     if (assetsReady && currentCloudBucket() !== lastCloudBucket) rebuildClouds(root.userData.cloudImages || []); if (assetsReady && lunarDay() !== lastMoonDay) rebuildMoon();
     const lanternActive = fullDayLightingState().a >= LANTERN_ACTIVATION_ALPHA;
@@ -655,27 +779,6 @@
     window.WeatherFX.__fullDaySkyHooked = true;
   }
 
-  function wrapNaturalTimeAccessor(calendar) {
-    const descriptor = Object.getOwnPropertyDescriptor(calendar, 'time01'); if (!descriptor?.get || !descriptor?.set || calendar.__fullDayTimeAccessor) return;
-    Object.defineProperty(calendar, 'time01', { configurable: true, enumerable: true, get() { return descriptor.get.call(calendar); }, set(nextValue) { const current = descriptor.get.call(calendar), numeric = Number(nextValue); if (!Number.isFinite(numeric)) return; const delta = numeric - current; const naturalFrameWrite = window.__hobunjiGameStarted === true && delta > 0 && delta <= 0.02; descriptor.set.call(calendar, naturalFrameWrite ? current + delta * EXTRA_NATURAL_TIME_SCALE : numeric); } });
-    Object.defineProperty(calendar, '__fullDayTimeAccessor', { value: true, configurable: true });
-  }
-
-  function installClockHook() {
-    if (!window.CalendarSystem || window.CalendarSystem.__fullDaySkyHooked) return;
-    const originalInit = window.CalendarSystem.init;
-    window.CalendarSystem.init = function (injectedDeps) {
-      const morningHour = Number(injectedDeps.MORNING_HOUR) || DAY_ROLLOVER_HOUR;
-      injectedDeps.NIGHT_HOUR = morningHour + 24; const result = originalInit.call(this, injectedDeps); clockDeps = injectedDeps; wrapNaturalTimeAccessor(injectedDeps.calendar);
-      window.CalendarSystem.getHour = function (time01 = injectedDeps.calendar.time01) { return mod(morningHour + Number(time01 || 0) * 24, 24); };
-      const oldSnapshot = window.CalendarSystem.timeDebugSnapshot; if (typeof oldSnapshot === 'function') window.CalendarSystem.timeDebugSnapshot = function () { return { ...oldSnapshot.call(this), fullDayClock: true, representedHour: window.CalendarSystem.getHour(), dayRolloverHour: morningHour, effectiveDaySeconds: CLOCK_FULL_DAY_TARGET_SECONDS, naturalScale: 2 / 7 }; };
-      window.CalendarSystem.constants = Object.freeze({ ...window.CalendarSystem.constants, TARGET_DAY_LENGTH_SECONDS: CLOCK_FULL_DAY_TARGET_SECONDS, FULL_DAY_CYCLE: true, DAY_ROLLOVER_HOUR: morningHour });
-      const logger = window.__farmLog || console.log; try { logger(`[time] full 24-hour clock enabled: ${morningHour}:00→${morningHour}:00, effective ${CLOCK_FULL_DAY_TARGET_SECONDS}s represented day (2/7 natural scale)`, 'info'); } catch {}
-      return result;
-    };
-    window.CalendarSystem.__fullDaySkyHooked = true;
-  }
-
   function installRainHook() {
     if (!window.RainPlanes || window.RainPlanes.__skyDomeHooked) return;
     const originalInit = window.RainPlanes.init;
@@ -687,9 +790,17 @@
 
   function getDebugState() {
     const lighting = fullDayLightingState();
-    return { initialized: !!deps, assetsReady, activeScene: activeScene?.name || activeScene?.uuid || null, hour: getHour(), rawDay: deps?.calendar?.day ?? null, dayOfMonth: lunarDay(), moonPhase: lunarPhaseName(), moonIllumination: lunarIllumination(), stars: starVisibility(), cloudCover: currentCloudCover(), cloudBucket: currentCloudBucket(), overcastTarget: rawOvercastLevel(), overcast: currentOvercastLevel(), overcastDarkness: lighting.overcastDarkness, ambientOverlayAlpha: lighting.a, lanternActivationStrength: lighting.lanternActivation, lanternActive: lighting.a >= LANTERN_ACTIVATION_ALPHA, lanternActivationAlpha: LANTERN_ACTIVATION_ALPHA, lanternFullAlpha: LANTERN_FULL_ALPHA, effectiveDaySeconds: CLOCK_FULL_DAY_TARGET_SECONDS, dayRolloverHour: DAY_ROLLOVER_HOUR, clockHookReady: !!clockDeps, cloudOverlapMasking: true, distantBackgroundsInFrontOfSky: true, cloudDepthNdc: [...CLOUD_DEPTH_NDC], celestialDepthNdc: CELESTIAL_DEPTH_NDC, skyFaceIndependentScreenMapping: true, skyLongitudeSeamUnwrapped: true, cloudMipSeamSuppressed: true, skyResolution: skyMaterial?.uniforms?.uSkyResolution?.value ? `${Math.round(skyMaterial.uniforms.uSkyResolution.value.x)}x${Math.round(skyMaterial.uniforms.uSkyResolution.value.y)}` : null, cloudMaskInsetPx: CLOUD_OCCLUSION_INSET_PX, cloudDepthErosionPx: CLOUD_DEPTH_EROSION_PX, cloudDepthMaskCount: cloudBands.filter(band => !!band.depthMesh).length, skyRadius: SKY_RADIUS, celestialRadius: CELESTIAL_RADIUS, cameraFar: deps?.camera?.far ?? null, oversizedCelestialGlowDisabled: false, celestialNoOutline: true, celestialAzimuthOffsetU: CELESTIAL_AZIMUTH_OFFSET_U, sunUv: sunUvForHour(), moonUv: moonUvForHour() };
+    return { initialized: !!deps, assetsReady, activeScene: activeScene?.name || activeScene?.uuid || null, hour: getHour(), rawDay: deps?.calendar?.day ?? null, dayOfMonth: lunarDay(), moonPhase: lunarPhaseName(), moonIllumination: lunarIllumination(), stars: starVisibility(), cloudCover: currentCloudCover(), cloudBucket: currentCloudBucket(), overcastTarget: rawOvercastLevel(), overcast: currentOvercastLevel(), overcastDarkness: lighting.overcastDarkness, weatherDarknessAddedAlpha: lighting.weatherDarknessAddedAlpha, ambientOverlayAlpha: lighting.a, lanternActivationStrength: lighting.lanternActivation, lanternActive: lighting.a >= LANTERN_ACTIVATION_ALPHA, lanternActivationAlpha: LANTERN_ACTIVATION_ALPHA, lanternFullAlpha: LANTERN_FULL_ALPHA, effectiveDaySeconds: window.CalendarSystem?.constants?.TARGET_DAY_LENGTH_SECONDS ?? null, dayRolloverHour: DAY_ROLLOVER_HOUR, clockHookReady: !!window.CalendarSystem?.getClockDebug, cloudOverlapMasking: true, distantBackgroundsInFrontOfSky: true, cloudDepthNdc: [...CLOUD_DEPTH_NDC], celestialDepthNdc: CELESTIAL_DEPTH_NDC, skyFaceIndependentScreenMapping: true, skyLongitudeSeamUnwrapped: true, cloudMipSeamSuppressed: true, skyResolution: skyMaterial?.uniforms?.uSkyResolution?.value ? `${Math.round(skyMaterial.uniforms.uSkyResolution.value.x)}x${Math.round(skyMaterial.uniforms.uSkyResolution.value.y)}` : null, cloudMaskInsetPx: CLOUD_OCCLUSION_INSET_PX, cloudDepthErosionPx: CLOUD_DEPTH_EROSION_PX, cloudDepthMaskCount: cloudBands.filter(band => !!band.depthMesh).length, erodedCloudMasks: cloudBands.filter(band => !!band.depthMaterial?.uniforms?.uMask).length, cloudDepthMaskRenderOrder: cloudBands[0]?.depthMesh?.renderOrder ?? null, skyRadius: SKY_RADIUS, celestialRadius: CELESTIAL_RADIUS, cameraFar: deps?.camera?.far ?? null, oversizedCelestialGlowDisabled: false, celestialNoOutline: true, celestialAzimuthOffsetU: CELESTIAL_AZIMUTH_OFFSET_U, sunUv: sunUvForHour(), moonUv: moonUvForHour() };
   }
 
-  installClockHook(); installWeatherHook(); installRainHook();
-  window.HobunjiSkyDome = { init, update, getDebugState, getLightingState: fullDayLightingState, getOvercastStrength: currentOvercastLevel, getLanternActivationStrength: lanternActivationStrength, lunarIllumination, lunarPhaseName };
+  installWeatherHook(); installRainHook(); // The 24-hour clock and its natural speed now live in CalendarSystem (no init/time01 patch here).
+  function setErodedCloudMasks(enabled = true) {
+    erodedCloudMasks = enabled !== false;
+    if (assetsReady) rebuildClouds(root?.userData?.cloudImages || []);
+    return erodedCloudMasks;
+  }
+
+  window.HobunjiSkyDome = { init, update, getDebugState,
+    getSceneRoot: scene => root?.parent === scene ? root : null, // Draw diagnostics can look up the existing dome without traversing the scene.
+ setErodedCloudMasks, erodeCloudAlpha, getLightingState: fullDayLightingState, getOvercastStrength: currentOvercastLevel, getLanternActivationStrength: lanternActivationStrength, lunarIllumination, lunarPhaseName };
 })();

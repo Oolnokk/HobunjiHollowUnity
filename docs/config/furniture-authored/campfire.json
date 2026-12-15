@@ -7,6 +7,7 @@
   "parts": [
     {
       "id": "campfire_ash",
+      "materialLighting": "unlit",
       "kind": "disc",
       "name": "Campfire Ash Bed",
       "transform": { "x": 0, "y": 0.025, "z": 0, "rx": 0, "ry": 0, "rz": 0, "sx": 0.58, "sy": 0.05, "sz": 0.58 },
@@ -26,7 +27,7 @@
       "textureDataUrl": null, "textureName": "", "textureTransparent": true, "textureTileSize": 1
     },
     {
-      "id": "campfire_stone_0", "kind": "cylinder", "name": "Fire Ring Stone 1",
+      "id": "campfire_stone_0", "materialLighting": "unlit", "kind": "cylinder", "name": "Fire Ring Stone 1",
       "transform": { "x": 0.36, "y": 0.085, "z": 0, "rx": 0, "ry": 0, "rz": 0, "sx": 0.2, "sy": 0.15, "sz": 0.15 },
       "color": "#64605a", "segments": 8, "taperAxis": "y",
       "topScaleX": 0.82, "topScaleZ": 0.88, "bottomScaleX": 1, "bottomScaleZ": 1,
@@ -39,7 +40,7 @@
       "timelineUseSubstanceColor": false, "textureDataUrl": null, "textureName": "", "textureTransparent": true, "textureTileSize": 1
     },
     {
-      "id": "campfire_stone_1", "kind": "cylinder", "name": "Fire Ring Stone 2",
+      "id": "campfire_stone_1", "materialLighting": "unlit", "kind": "cylinder", "name": "Fire Ring Stone 2",
       "transform": { "x": 0.276, "y": 0.085, "z": 0.234, "rx": 0, "ry": -40, "rz": 0, "sx": 0.2, "sy": 0.15, "sz": 0.15 },
       "color": "#64605a", "segments": 8, "taperAxis": "y",
       "topScaleX": 0.82, "topScaleZ": 0.88, "bottomScaleX": 1, "bottomScaleZ": 1,
@@ -52,7 +53,7 @@
       "timelineUseSubstanceColor": false, "textureDataUrl": null, "textureName": "", "textureTransparent": true, "textureTileSize": 1
     },
     {
-      "id": "campfire_stone_2", "kind": "cylinder", "name": "Fire Ring Stone 3",
+      "id": "campfire_stone_2", "materialLighting": "unlit", "kind": "cylinder", "name": "Fire Ring Stone 3",
       "transform": { "x": 0.062, "y": 0.085, "z": 0.355, "rx": 0, "ry": -80, "rz": 0, "sx": 0.2, "sy": 0.15, "sz": 0.15 },
       "color": "#64605a", "segments": 8, "taperAxis": "y",
       "topScaleX": 0.82, "topScaleZ": 0.88, "bottomScaleX": 1, "bottomScaleZ": 1,
@@ -65,7 +66,7 @@
       "timelineUseSubstanceColor": false, "textureDataUrl": null, "textureName": "", "textureTransparent": true, "textureTileSize": 1
     },
     {
-      "id": "campfire_stone_3", "kind": "cylinder", "name": "Fire Ring Stone 4",
+      "id": "campfire_stone_3", "materialLighting": "unlit", "kind": "cylinder", "name": "Fire Ring Stone 4",
       "transform": { "x": -0.194, "y": 0.085, "z": 0.303, "rx": 0, "ry": -120, "rz": 0, "sx": 0.2, "sy": 0.15, "sz": 0.15 },
       "color": "#64605a", "segments": 8, "taperAxis": "y",
       "topScaleX": 0.82, "topScaleZ": 0.88, "bottomScaleX": 1, "bottomScaleZ": 1,
@@ -78,7 +79,7 @@
       "timelineUseSubstanceColor": false, "textureDataUrl": null, "textureName": "", "textureTransparent": true, "textureTileSize": 1
     },
     {
-      "id": "campfire_stone_4", "kind": "cylinder", "name": "Fire Ring Stone 5",
+      "id": "campfire_stone_4", "materialLighting": "unlit", "kind": "cylinder", "name": "Fire Ring Stone 5",
       "transform": { "x": -0.335, "y": 0.085, "z": 0.113, "rx": 0, "ry": -160, "rz": 0, "sx": 0.2, "sy": 0.15, "sz": 0.15 },
       "color": "#64605a", "segments": 8, "taperAxis": "y",
       "topScaleX": 0.82, "topScaleZ": 0.88, "bottomScaleX": 1, "bottomScaleZ": 1,
@@ -91,7 +92,7 @@
       "timelineUseSubstanceColor": false, "textureDataUrl": null, "textureName": "", "textureTransparent": true, "textureTileSize": 1
     },
     {
-      "id": "campfire_stone_5", "kind": "cylinder", "name": "Fire Ring Stone 6",
+      "id": "campfire_stone_5", "materialLighting": "unlit", "kind": "cylinder", "name": "Fire Ring Stone 6",
       "transform": { "x": -0.335, "y": 0.085, "z": -0.113, "rx": 0, "ry": -200, "rz": 0, "sx": 0.2, "sy": 0.15, "sz": 0.15 },
       "color": "#64605a", "segments": 8, "taperAxis": "y",
       "topScaleX": 0.82, "topScaleZ": 0.88, "bottomScaleX": 1, "bottomScaleZ": 1,
@@ -104,7 +105,7 @@
       "timelineUseSubstanceColor": false, "textureDataUrl": null, "textureName": "", "textureTransparent": true, "textureTileSize": 1
     },
     {
-      "id": "campfire_stone_6", "kind": "cylinder", "name": "Fire Ring Stone 7",
+      "id": "campfire_stone_6", "materialLighting": "unlit", "kind": "cylinder", "name": "Fire Ring Stone 7",
       "transform": { "x": -0.194, "y": 0.085, "z": -0.303, "rx": 0, "ry": -240, "rz": 0, "sx": 0.2, "sy": 0.15, "sz": 0.15 },
       "color": "#64605a", "segments": 8, "taperAxis": "y",
       "topScaleX": 0.82, "topScaleZ": 0.88, "bottomScaleX": 1, "bottomScaleZ": 1,
@@ -117,7 +118,7 @@
       "timelineUseSubstanceColor": false, "textureDataUrl": null, "textureName": "", "textureTransparent": true, "textureTileSize": 1
     },
     {
-      "id": "campfire_stone_7", "kind": "cylinder", "name": "Fire Ring Stone 8",
+      "id": "campfire_stone_7", "materialLighting": "unlit", "kind": "cylinder", "name": "Fire Ring Stone 8",
       "transform": { "x": 0.062, "y": 0.085, "z": -0.355, "rx": 0, "ry": -280, "rz": 0, "sx": 0.2, "sy": 0.15, "sz": 0.15 },
       "color": "#64605a", "segments": 8, "taperAxis": "y",
       "topScaleX": 0.82, "topScaleZ": 0.88, "bottomScaleX": 1, "bottomScaleZ": 1,
@@ -130,7 +131,7 @@
       "timelineUseSubstanceColor": false, "textureDataUrl": null, "textureName": "", "textureTransparent": true, "textureTileSize": 1
     },
     {
-      "id": "campfire_stone_8", "kind": "cylinder", "name": "Fire Ring Stone 9",
+      "id": "campfire_stone_8", "materialLighting": "unlit", "kind": "cylinder", "name": "Fire Ring Stone 9",
       "transform": { "x": 0.276, "y": 0.085, "z": -0.234, "rx": 0, "ry": -320, "rz": 0, "sx": 0.2, "sy": 0.15, "sz": 0.15 },
       "color": "#64605a", "segments": 8, "taperAxis": "y",
       "topScaleX": 0.82, "topScaleZ": 0.88, "bottomScaleX": 1, "bottomScaleZ": 1,
@@ -143,7 +144,7 @@
       "timelineUseSubstanceColor": false, "textureDataUrl": null, "textureName": "", "textureTransparent": true, "textureTileSize": 1
     },
     {
-      "id": "campfire_log_0", "kind": "beam", "name": "Campfire Log",
+      "id": "campfire_log_0", "materialLighting": "unlit", "kind": "beam", "name": "Campfire Log",
       "transform": { "x": 0, "y": 0.17, "z": 0, "rx": 0, "ry": 0, "rz": 0, "sx": 0.66, "sy": 0.13, "sz": 0.14 },
       "color": "#6d3e20", "segments": 4, "taperAxis": "y",
       "topScaleX": 0.94, "topScaleZ": 0.94, "bottomScaleX": 1, "bottomScaleZ": 1,
@@ -156,7 +157,7 @@
       "timelineUseSubstanceColor": false, "textureDataUrl": null, "textureName": "", "textureTransparent": true, "textureTileSize": 1
     },
     {
-      "id": "campfire_log_1", "kind": "beam", "name": "Campfire Log",
+      "id": "campfire_log_1", "materialLighting": "unlit", "kind": "beam", "name": "Campfire Log",
       "transform": { "x": 0, "y": 0.17, "z": 0, "rx": 0, "ry": 60, "rz": 0, "sx": 0.66, "sy": 0.13, "sz": 0.14 },
       "color": "#6d3e20", "segments": 4, "taperAxis": "y",
       "topScaleX": 0.94, "topScaleZ": 0.94, "bottomScaleX": 1, "bottomScaleZ": 1,
@@ -169,7 +170,7 @@
       "timelineUseSubstanceColor": false, "textureDataUrl": null, "textureName": "", "textureTransparent": true, "textureTileSize": 1
     },
     {
-      "id": "campfire_log_2", "kind": "beam", "name": "Campfire Log",
+      "id": "campfire_log_2", "materialLighting": "unlit", "kind": "beam", "name": "Campfire Log",
       "transform": { "x": 0, "y": 0.17, "z": 0, "rx": 0, "ry": -60, "rz": 0, "sx": 0.66, "sy": 0.13, "sz": 0.14 },
       "color": "#6d3e20", "segments": 4, "taperAxis": "y",
       "topScaleX": 0.94, "topScaleZ": 0.94, "bottomScaleX": 1, "bottomScaleZ": 1,

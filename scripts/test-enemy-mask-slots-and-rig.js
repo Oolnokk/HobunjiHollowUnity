@@ -150,6 +150,7 @@ vm.runInContext(
 );
 context._speciesPoseScaling = pose;
 context._toolPoseCentroidDebug = { rawWorld: {}, finalWorld: {} };
+context._playerPoseFrameCache = {}; // Per-character pose-frame cache owned by the same game.js closure.
 context.playerPoseIdentity = () => context.identity;
 context.playerToolPoseCentroidScale = () =>
   pose.scaleForPose(context.playerPoseOrbitScale, context.playerArmLength);
@@ -176,6 +177,7 @@ for (const speciesId of [
     context.identity = { speciesId, gender };
     context.playerMesh = { position: { x: 2, y: floorY, z: 4 } };
     context.playerToolBaseY = handY;
+    context.playerPoseCentroidY = modelHeight / 2; // Exercises the exact player body-centroid pivot when comparing enemy orbits.
     context.playerArmLength = 0.558;
     context.playerAvatarModelHeight = modelHeight;
     context.playerPoseOrbitScale = pose.resolveAxes(speciesId, gender);
@@ -340,7 +342,7 @@ context.smoothstep01 = (value) => {
   const t = Math.max(0, Math.min(1, value));
   return t * t * (3 - 2 * t);
 };
-for (const name of ['headScaleGateAtPixel', 'headScaleWeightAt'])
+for (const name of ['neckBlendWeight', 'headScaleGateAtPixel', 'headScaleWeightAt'])
   vm.runInContext(extract(avatarSource, name), context);
 near(
   context.headScaleWeightAt(0.1, 0.1, 1, 50, { left: 40, right: 60 }, 0.4),

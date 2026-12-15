@@ -68,10 +68,11 @@
     scratchDir ||= new THREE.Vector3(); scratchUp ||= new THREE.Vector3(0, 1, 0);
     const mesh = window.DungeonRopeArt?.createRopePlane?.('hanging_rope_' + rope.id) || (() => {
       ropeGeometry ||= new THREE.CylinderGeometry(CONFIG.ropeRadius, CONFIG.ropeRadius, 1, 8, 1);
-      ropeMaterial ||= new THREE.MeshBasicMaterial({ color: CONFIG.ropeColor });
+      ropeMaterial ||= new THREE.MeshBasicMaterial({ color: CONFIG.ropeColor, toneMapped: false });
       return new THREE.Mesh(ropeGeometry, ropeMaterial);
     })();
     mesh.name = 'hanging_rope_' + rope.id;
+    mesh.userData.noOutline = true; // The authored rope ink (or thin fallback cylinder) must not receive a solid shell.
     mesh.userData.hangingRopeId = rope.id;
     rope.scene.add(mesh);
     return mesh;
@@ -194,10 +195,12 @@
     const player = window.Combat?.deps?.player;
     if (!player || !held) return null;
     const t = tile(), px = player.x / t, pz = player.y / t, mapId = area();
+    const feetY = mapId === 'map_i_dev_random_ruin' ? window.DevRandomRuin?.getPlayerGroundSupportY?.() : null; // Layered shaft hooks must belong to the player's story.
     let best = null, bestDist = CONFIG.hangReach;
     for (const rope of ropes.values()) {
       if (rope.mapId !== mapId || !canAttach(rope, held, { fromHand: true })) continue;
       const bob = rope.bob || RC.bobAt(rope), d = Math.hypot(px - bob.x, pz - bob.z); // to the hook
+      if (Number.isFinite(feetY) && Math.abs(bob.y - feetY) > CONFIG.hangReach) continue; // Never hang a burden on an invisible rope on the floor above/below.
       if (d <= bestDist) { best = rope; bestDist = d; }
     }
     return best;
@@ -217,15 +220,7 @@
   // Ruin-owned ropes use their own layered collision and hazard checks. A normal
   // furniture rope outside ruins uses this same RopeCore pendulum and PlayerJump
   // supplies the physical airborne state, rendering and ballistic dismount.
-  function ropeCatches(rope, f) {
-    const bob = rope.bob || RC.bobAt(rope), a = rope.anchor;
-    const dx = bob.x - a.x, dy = bob.y - a.y, dz = bob.z - a.z;
-    const len2 = dx * dx + dy * dy + dz * dz;
-    if (len2 < 1e-6) return false;
-    const t = Math.max(0, Math.min(1, ((f.x - a.x) * dx + (f.y - a.y) * dy + (f.z - a.z) * dz) / len2));
-    if (t * Math.sqrt(len2) < RC.MIN_LENGTH - 0.05) return false;
-    return Math.hypot(f.x - a.x - dx * t, f.y - a.y - dy * t, f.z - a.z - dz * t) <= RC.AIR_CATCH_RADIUS;
-  }
+  const ropeCatches = (rope, point) => RC.catchesAirborne(rope, point); // The ruin uses this exact RopeCore catch geometry too.
   function catchAirborneRope(f) {
     if (!f || playerRope || !window.PlayerJump?.beginRopeRide) return false;
     const player = window.Combat?.deps?.player;
@@ -238,9 +233,11 @@
       rope.lastSafeBob = RC.clonePoint(rope.bob);
       if (!window.PlayerJump.beginRopeRide(rope)) return false;
       rope.attached = true;
+      rope.rideEpoch = (rope.rideEpoch || 0) + 1; // The held brake captures this particular attachment.
+      rope.braking = false;
       playerRope = rope;
       updateVisual(rope);
-      window.Combat?.deps?.showToast?.('Caught the rope — move to swing; Jump to let go.', true);
+      window.Combat?.deps?.showToast?.('Caught the rope — move to swing; Dodge to let go.', true);
       return true;
     }
     return false;
@@ -256,11 +253,21 @@
     playerRope = null;
     return true;
   }
+  function getRidingRope() {
+    const player=window.Combat?.deps?.player; // Validate the shared airborne owner before exposing controls.
+    return playerRope?.attached && playerRope.mapId===area() && player?._freeJump?.phase==='rope' && player._freeJump.ropeId===playerRope.id ? playerRope : null;
+  }
+  function setRiderBrake(rope, held) {
+    if (!rope || getRidingRope()!==rope) return false;
+    rope.braking=!!held; // RopeCore already implements stop, yaw and length adjustment.
+    return true;
+  }
   function tickPlayerRope(rope, dt) {
     const player = window.Combat?.deps?.player;
     if (rope.mapId !== area() || player?._freeJump?.phase !== 'rope' ||
         player._freeJump.ropeId !== rope.id) {
       rope.attached = false;
+      rope.braking = false;
       playerRope = null;
       return;
     }
@@ -353,7 +360,7 @@
       }
     }
     if (playerRope && playerRope.mapId !== mapId) {
-      playerRope.attached = false; playerRope = null;
+      playerRope.attached = false; playerRope.braking = false; playerRope = null;
     }
   }
 
@@ -363,5 +370,5 @@
     ropes: [...ropes.values()].map(r => ({ id: r.id, mapId: r.mapId, external: !!r.external, burden: r.burden?.id || null, armed: r.armed, angle: +r.angle.toFixed(3), omega: +r.omega.toFixed(3) })),
   });
 
-  window.HangingRopes = Object.freeze({ installed: true, CONFIG, strikeSpeed, registerRope, adoptRope, removeRope, clearScope, attach, detach, canAttach, findHook, tryHang, onStruck, applyStrike, catchAirborneRope, releaseActiveRope, tick, configure, debugSnapshot, get ropes() { return [...ropes.values()]; } });
+  window.HangingRopes = Object.freeze({ installed: true, CONFIG, strikeSpeed, registerRope, adoptRope, removeRope, clearScope, attach, detach, canAttach, findHook, tryHang, onStruck, applyStrike, catchAirborneRope, releaseActiveRope, getRidingRope, setRiderBrake, tick, configure, debugSnapshot, get ropes() { return [...ropes.values()]; } });
 })();

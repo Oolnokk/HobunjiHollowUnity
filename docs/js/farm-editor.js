@@ -40,6 +40,7 @@
   // the moment this init() object literal is built and throw.
   let deps = null;
   let _restoringLayoutObjects = false; // Held across the full room/furniture/barn restoration transaction, never across worlds.
+  let _restoreProcessingState = null; // Tracks saved processors not yet spawned; blocks writing a partial farm back over the authoritative layout.
   function init(injectedDeps) {
     deps = injectedDeps;
     _bindListeners();
@@ -77,7 +78,7 @@
 
   function applyFarmEditBrush(col, row) {
     if (!deps.getFarmEditMode()) return;
-    if (col < 0 || col >= deps.COLS || row < 0 || row >= deps.ROWS) return;
+    if (!deps.getGrid()[row]?.[col]) return;
     if (deps.getCurrentArea() === 'farm' && deps.isHouseFootprint(col, row)) return;
     const grid = deps.getGrid();
     const tile = grid[row]?.[col];
@@ -250,7 +251,20 @@
     }
     localStorage.removeItem(linkedWindowBackupKey()); // Prior saved window plus no live record and no wall placement is the intentional-removal signal.
   }
-  function captureFarmLayout(previousLayout = parseStoredJson(farmLayoutKey())) {
+  function captureFarmLayout(previousLayout = parseStoredJson(farmLayoutKey()), options = null) {
+    const key = farmLayoutKey(); // The restore barrier is world-specific; switching worlds cannot inherit another world's failure.
+    if (_restoringLayoutObjects) throw new Error('Farm layout capture blocked: world objects are still being restored.');
+    const allowStarterGrant = options?.allowStartupStarterGrant === true
+      && !!(window.__hobunjiPlayerProfile || deps.getPlayerData())?.worldId
+      && _restoreProcessingState?.key === key
+      && _restoreProcessingState.complete === true
+      && _restoreProcessingState.pending.size === 0; // FarmProduction is allowed to commit its one-time starter grant only after this world's farm finished restoring.
+    if (window.__hobunjiGameStarted !== true && previousLayout?.version === 3 && !allowStarterGrant) {
+      throw new Error('Farm layout capture blocked: the existing saved world is not fully hydrated yet.');
+    }
+    if (_restoreProcessingState?.key === key && _restoreProcessingState.pending.size) {
+      throw new Error('Farm layout capture blocked: ' + _restoreProcessingState.pending.size + ' saved processing stations failed to restore.');
+    }
     const grid = deps.getGrid();
     const shippingBoxObject = deps.getShippingBoxObject();
     const supplyBoxObject = deps.getSupplyBoxObject();
@@ -260,9 +274,11 @@
     if (farmPlots?.length) layout.farmPlots = farmPlots; // Persist assigned family plot groups alongside normal layout.
     if (shippingBoxObject) layout.objects.sellCrate = [shippingBoxObject.col, shippingBoxObject.row];
     if (supplyBoxObject)   layout.objects.supplyBox = [supplyBoxObject.col, supplyBoxObject.row];
-    for (let r = 0; r < deps.ROWS; r++) {
-      for (let c = 0; c < deps.COLS; c++) {
-        const t = grid[r][c];
+    const { minCol = 0, cols = deps.COLS, rows = deps.ROWS } = window.FarmExpansion?.bounds || {};
+    for (let r = 0; r < rows; r++) {
+      for (let c = minCol; c < cols; c++) {
+        const t = grid[r]?.[c];
+        if (!t) continue;
         const def = deps.createDayOneTile(c, r);
         if (t.type !== def.type || (t.crop && t.crop !== deps.CropType.NONE) || t.dewPile) {
           layout.tiles.push({ c, r, type: t.type, depth: t.type === deps.TileType.TRENCH && Number.isFinite(t.depth) ? window.FormatUtils.clamp(t.depth, 0, 1) : 0, crop: t.crop || '', dewPile: t.dewPile || '',
@@ -275,6 +291,7 @@
       const job = obj.getJob && obj.getJob();
       layout.furniture.push({ key: obj.furnitureKey, col: obj.col, row: obj.row, rotYDeg: obj.rotYDeg || 0, ...(job ? { job } : {}) });
     });
+    const wallPlacements = window.WallOrnamentPlacement?.getAllPlayerPlacements?.(); // One detached world-sidecar snapshot for the entire decor serialization.
     deps.interiorFurnitureObjects.forEach(obj => {
       if (obj.derivedLinkedWindow) return; // Opposite-side farmhouse windows are runtime derivatives; only the inventory-backed primary belongs in the authoritative decor save.
       layout.decor.push({ id: obj.id, key: obj.key, col: obj.col, row: obj.row, area: obj.area,
@@ -286,7 +303,7 @@
         rugLayer: obj.key === 'rug' ? Math.max(0, Math.min(32, Number(obj.rugLayer) || 0)) : null, // Rug stack layer survives reloads independently of its size.
         localCol: Number.isFinite(obj.localCol) ? obj.localCol : null,
         localRow: Number.isFinite(obj.localRow) ? obj.localRow : null,
-        wallPlacement: window.WallOrnamentPlacement?.getPlayerPlacement?.(obj.id) || null }); // Primary wall-space link is sufficient to deterministically regenerate the opposite-side peer after rebuild.
+        wallPlacement: (wallPlacements ? (Object.hasOwn(wallPlacements, obj.id) ? wallPlacements[obj.id] : null) : window.WallOrnamentPlacement?.getPlayerPlacement?.(obj.id)) || null }); // Primary wall-space link is sufficient to deterministically regenerate the opposite-side peer after rebuild.
     });
     // Movable buildings — every house piece (starter + built/foundation
     // deeds) and every barn (foundation or built). Added as extra fields
@@ -307,7 +324,7 @@
     if (fixtureInventory.length) layout.architecturalInventory = fixtureInventory;
     const farmBuildings = deps.getFarmBuildings();
     if (farmBuildings.length) {
-      layout.buildings = farmBuildings.map(b => ({ id: b.id, kind: b.kind, tier: b.tier, col: b.col, row: b.row, w: b.w, h: b.h, stage: b.stage, ...(b.troughs ? { troughs: b.troughs } : {}) }));
+      layout.buildings = farmBuildings.map(b => ({ id: b.id, kind: b.kind, tier: b.tier, col: b.col, row: b.row, w: b.w, h: b.h, stage: b.stage, ...(b.rot ? { rot: b.rot } : {}), ...(b.troughs ? { troughs: b.troughs } : {}) }));
     }
     // Preserve map-editor-authored travel data through in-game saves
     const worldRoutes = deps.getWorldRoutes(), worldNpcPaths = deps.getWorldNpcPaths(), worldTransitions = deps.getWorldTransitions();
@@ -318,10 +335,10 @@
     return layout;
   }
 
-  function saveFarmLayout() {
+  function saveFarmLayout(options = null) {
     try {
       const previousLayout = parseStoredJson(farmLayoutKey()); // Shared capture preserves unknown decor before the optional browser backups are written.
-      const layout = captureFarmLayout(previousLayout); // The same serializer supplies direct folder saves without writing browser storage.
+      const layout = captureFarmLayout(previousLayout, options); // The same serializer supplies direct folder saves without writing browser storage.
       localStorage.setItem(farmLayoutKey(), JSON.stringify(layout));
       writeLinkedWindowBackup(layout, previousLayout);
       return true;
@@ -413,13 +430,32 @@
     }
   }
 
+  function clearOrphanedHouseReservation(col, row, housePieces) {
+    const tileKey = col + ',' + row; // Only saved processor tiles are inspected, never a full farm-wide cleanup pass.
+    const occupant = deps.worldObjects.get(tileKey); // A bootstrap house may leave an unowned footprint or doorway reservation during a world switch.
+    if (!occupant || !['house_piece', 'house_entrance', 'house_entrance_approach'].includes(occupant.type)) return false;
+    const stillOwned = housePieces.some(piece => piece._worldObj === occupant
+      || (piece.features || []).some(feature => feature._doorObj === occupant || feature._approachObj === occupant));
+    if (stillOwned) return false; // Never erase any tile belonging to a genuinely restored house or its live entrance.
+    deps.worldObjects.delete(tileKey);
+    return true;
+  }
+
   function applyFarmLayoutObjects(layout) {
     if (!layout || layout.version !== 3) {
+      _restoreProcessingState = null; // A genuinely empty/new world has no prior processing-station obligation.
       window.FarmhouseRoomPlanner?.restore?.(null); // Fresh worlds must not inherit the previous world's custom partitions.
       deps.rebuildInteriorGeometry?.(); // initWorldObjects may have rendered the prior world's walls during a scene switch.
       return;
     }
     _restoringLayoutObjects = true;
+    const savedProcessing = Array.isArray(layout.furniture) ? layout.furniture : []; // Original saved records are the authoritative expectation for this hydration.
+    _restoreProcessingState = {
+      key: farmLayoutKey(),
+      pending: new Map(savedProcessing.map((record, index) => [index, record])),
+      blocked: [],
+      complete: false, // Only a fully finished house/furniture/barn hydration may authorize a starter-building grant save.
+    }; // Guard remains active after restoration if any saved processor cannot be instantiated.
     let complete = false; // Only a fully restored house can safely migrate formerly occupied wall tiles.
     try {
       // Repair extension-owned furniture definitions before saved decor is
@@ -445,17 +481,81 @@
         }
       }
       window.FarmhouseRoomPlanner?.restore?.(layout.farmhousePartitions); // Older saves default to no manual subdivisions.
-      (layout.furniture || []).forEach(({ key, col, row, job, rotYDeg }) => {
-        // Guarded per-entry: one malformed saved processing station must not
-        // throw and abort the rest of this restore (decor, house pieces,
-        // barns, dew-pile meshes all run after this loop in the same call).
+      // Restore saved house footprint BEFORE processing stations: the temporary starter
+      // house at (26,2) can occupy saved processor tiles even when the actual saved
+      // house was moved. Placement validation must see final, not bootstrap, footprints.
+      // House pieces — initWorldObjects() already seeded the starter piece at
+      // its hard default position before this runs. A modern save's own
+      // housePieces array may have moved the starter (a legacy "Move
+      // Building" save carried forward) and/or built additional deed
+      // pieces; an old pre-modular-house save only ever has the legacy
+      // houseCol/houseRow fields, which just repositions the starter with
+      // nothing else to restore.
+      let housePieces = deps.getHousePieces(); // Registry is replaced by clearAll; refresh this reference before populating or reconciling pieces.
+      let starterEntry = housePieces.find(p => p.id === 'house_starter');
+      if (Array.isArray(layout.housePieces) && layout.housePieces.length) {
+        const savedStarter = layout.housePieces.find(p => p.id === 'house_starter');
+        const housePieceCatalog = deps.getHousePieceCatalog();
+        if (savedStarter) {
+          // Restore the saved records themselves instead of reseeding a
+          // default starter pair and skipping pieceKey:'starter'. The old
+          // path restored the main room but silently reset a rearranged
+          // starter annex to its default position on every reload.
+          window.HousePieces.clearAll();
+          housePieces = deps.getHousePieces(); // clearAll replaces the registry array; never append saved pieces to the discarded one.
+          layout.housePieces.forEach(saved => {
+            const def = saved.pieceKey === 'starter' ? housePieceCatalog.starter : housePieceCatalog[saved.pieceKey];
+            if (!def || !saved.id) return;
+            const entry = {
+              id: saved.id, pieceKey: saved.pieceKey, col: saved.col, row: saved.row,
+              w: saved.w || def.w, h: saved.h || def.h, stage: saved.stage || 'foundation',
+              roofAxis: saved.roofAxis || null,
+              features: Array.isArray(saved.features) ? saved.features.map(f => ({ ...f })) : [],
+            };
+            housePieces.push(entry);
+            window.HousePieces.spawnEntry(entry);
+          });
+          starterEntry = housePieces.find(p => p.id === 'house_starter');
+        } else {
+          // Transitional saves with deeds but no explicit main-room record.
+          layout.housePieces.forEach(saved => {
+            if (saved.pieceKey === 'starter' || !housePieceCatalog[saved.pieceKey] || housePieces.some(p => p.id === saved.id)) return;
+            const def = housePieceCatalog[saved.pieceKey];
+            const entry = { id: saved.id, pieceKey: saved.pieceKey, col: saved.col, row: saved.row,
+              w: saved.w || def.w, h: saved.h || def.h, stage: saved.stage || 'foundation',
+              roofAxis: saved.roofAxis || null, features: saved.features || [] };
+            housePieces.push(entry);
+            window.HousePieces.spawnEntry(entry);
+          });
+        }
+      } else if (Number.isFinite(layout.houseCol) && Number.isFinite(layout.houseRow) && starterEntry
+                 && (layout.houseCol !== starterEntry.col || layout.houseRow !== starterEntry.row)) {
+        window.HousePieces.clearAll();
+        window.HousePieces.seedStarter(layout.houseCol, layout.houseRow);
+        housePieces = deps.getHousePieces(); // Legacy relocation also replaces the whole registry.
+      }
+      savedProcessing.forEach((saved, index) => {
+        // A failed saved placement must remain in the pending set, not disappear into the next autosave.
+        const { key, col, row, job, rotYDeg } = saved || {}; // One malformed record must not abort later furniture/barn restoration.
         try {
+          clearOrphanedHouseReservation(col, row, housePieces); // Remove only reservations no longer owned by any restored house piece.
           if (deps.PROCESSING_FURNITURE_DEFS[key] && deps.canPlaceFurnitureAt(col, row)) {
             const obj = deps.makeProcessingFurniture(col, row, key, job, rotYDeg || 0);
-            if (obj) { deps.worldObjects.set(col + ',' + row, obj); deps.processingFurnitureObjects.add(obj); }
+            if (obj) {
+              deps.worldObjects.set(col + ',' + row, obj);
+              deps.processingFurnitureObjects.add(obj);
+              _restoreProcessingState.pending.delete(index);
+            }
           }
         } catch (err) {
           console.error('[farm-editor] failed to restore processing furniture', { key, col, row }, err);
+        }
+        if (_restoreProcessingState.pending.has(index)) {
+          const blocker = deps.worldObjects.get(col + ',' + row); // Identify genuine occupancy versus an unknown definition or terrain restriction.
+          const reason = !deps.PROCESSING_FURNITURE_DEFS[key] ? 'unknown-definition'
+            : blocker ? (blocker.type || blocker.id || 'world-object') : 'tile-or-placement-rule';
+          _restoreProcessingState.blocked.push({ key, col, row, reason });
+          deps.debugLog?.('Saved processor not restored: ' + key + '@' + col + ',' + row + ' (' + reason + '). Farm saves are protected.', 'error');
         }
       });
       (layout.decor || []).forEach(({ id, key, col, row, area, rotYDeg, ownerPieceId, localCol, localRow, derivedLinkedWindow, wallPlacement, patternOverrides, tableId, tableAttachment, npcStationId, surfaceItems, serviceId, npcWardrobeFor, widthTiles, heightTiles, rugLayer }) => {
@@ -503,54 +603,6 @@
           console.error('[farm-editor] failed to restore decorative furniture', { key, col, row, area }, err);
         }
       });
-      // House pieces — initWorldObjects() already seeded the starter piece at
-      // its hard default position before this runs. A modern save's own
-      // housePieces array may have moved the starter (a legacy "Move
-      // Building" save carried forward) and/or built additional deed
-      // pieces; an old pre-modular-house save only ever has the legacy
-      // houseCol/houseRow fields, which just repositions the starter with
-      // nothing else to restore.
-      const housePieces = deps.getHousePieces();
-      let starterEntry = housePieces.find(p => p.id === 'house_starter');
-      if (Array.isArray(layout.housePieces) && layout.housePieces.length) {
-        const savedStarter = layout.housePieces.find(p => p.id === 'house_starter');
-        const housePieceCatalog = deps.getHousePieceCatalog();
-        if (savedStarter) {
-          // Restore the saved records themselves instead of reseeding a
-          // default starter pair and skipping pieceKey:'starter'. The old
-          // path restored the main room but silently reset a rearranged
-          // starter annex to its default position on every reload.
-          window.HousePieces.clearAll();
-          layout.housePieces.forEach(saved => {
-            const def = saved.pieceKey === 'starter' ? housePieceCatalog.starter : housePieceCatalog[saved.pieceKey];
-            if (!def || !saved.id) return;
-            const entry = {
-              id: saved.id, pieceKey: saved.pieceKey, col: saved.col, row: saved.row,
-              w: saved.w || def.w, h: saved.h || def.h, stage: saved.stage || 'foundation',
-              roofAxis: saved.roofAxis || null,
-              features: Array.isArray(saved.features) ? saved.features.map(f => ({ ...f })) : [],
-            };
-            housePieces.push(entry);
-            window.HousePieces.spawnEntry(entry);
-          });
-          starterEntry = housePieces.find(p => p.id === 'house_starter');
-        } else {
-          // Transitional saves with deeds but no explicit main-room record.
-          layout.housePieces.forEach(saved => {
-            if (saved.pieceKey === 'starter' || !housePieceCatalog[saved.pieceKey] || housePieces.some(p => p.id === saved.id)) return;
-            const def = housePieceCatalog[saved.pieceKey];
-            const entry = { id: saved.id, pieceKey: saved.pieceKey, col: saved.col, row: saved.row,
-              w: saved.w || def.w, h: saved.h || def.h, stage: saved.stage || 'foundation',
-              roofAxis: saved.roofAxis || null, features: saved.features || [] };
-            housePieces.push(entry);
-            window.HousePieces.spawnEntry(entry);
-          });
-        }
-      } else if (Number.isFinite(layout.houseCol) && Number.isFinite(layout.houseRow) && starterEntry
-                 && (layout.houseCol !== starterEntry.col || layout.houseRow !== starterEntry.row)) {
-        window.HousePieces.clearAll();
-        window.HousePieces.seedStarter(layout.houseCol, layout.houseRow);
-      }
       // Manual entrances/chimneys recovered by removal or a wall junction —
       // independent of any one piece's position, so restored unconditionally
       // here rather than inside either branch above.
@@ -570,7 +622,7 @@
         try {
           if (saved.kind !== 'barn' || !barnTiers[saved.tier]) return;
           if (farmBuildings.some(b => b.id === saved.id)) return;
-          const entry = { id: saved.id, kind: 'barn', tier: saved.tier, col: saved.col, row: saved.row, w: saved.w || window.FarmBuildings.FOOTPRINT_W, h: saved.h || window.FarmBuildings.FOOTPRINT_D, stage: saved.stage || 'foundation', ...(Array.isArray(saved.troughs) ? { troughs: saved.troughs } : {}) };
+          const entry = { id: saved.id, kind: 'barn', tier: saved.tier, col: saved.col, row: saved.row, w: saved.w || window.FarmBuildings.FOOTPRINT_W, h: saved.h || window.FarmBuildings.FOOTPRINT_D, stage: saved.stage || 'foundation', rot: saved.rot || 0, ...(Array.isArray(saved.troughs) ? { troughs: saved.troughs } : {}) };
           farmBuildings.push(entry);
           window.FarmBuildings.spawnEntry(entry);
         } catch (err) {
@@ -583,12 +635,14 @@
       // same two-phase split as furniture (data now, objects/meshes here).
       window.DewVats.rebuildMeshesFromGrid();
       complete = true;
+      _restoreProcessingState.complete = true; // A partial/throwing restore must never unlock the one-time startup grant path.
     } finally {
       _restoringLayoutObjects = false;
       if (complete) {
         const recovered = deps.reconcileInteriorFurniture?.() || []; // One migration pass after every saved room and furnishing exists.
-        if (recovered.some(entry => entry.action === 'moved' || entry.action === 'stored')) {
-          saveFarmLayout(); // Persist the corrected furniture together with all restored barns and house features.
+        if (recovered.some(entry => entry.action === 'moved' || entry.action === 'stored')
+            && window.__hobunjiGameStarted === true && !_restoreProcessingState?.pending.size) {
+          saveFarmLayout(); // Never serialize a startup-only or partially restored farm as a corrected layout.
         }
       }
     }
@@ -599,10 +653,11 @@
   function farmworkTileAccess() {
     if (!deps) return null;
     const editable = deps.getCurrentArea() === 'farm' && deps.isFarmOwner() && !deps.getFarmEditMode(); // Gameplay workers may modify only their owned farm.
-    const valid = (c, r) => Number.isInteger(c) && Number.isInteger(r) && c >= 0 && r >= 0 && c < deps.COLS && r < deps.ROWS;
+    const { minCol = 0, cols = deps.COLS, rows = deps.ROWS } = window.FarmExpansion?.bounds || {};
+    const valid = (c, r) => Number.isInteger(c) && Number.isInteger(r) && !!deps.getGrid()[r]?.[c];
     const blockedTiles = new Set([deps.TileType.ROCK, deps.TileType.SHRUB, deps.TileType.WATER]); // Shared for all map buttons within this Farmwork render, avoiding per-tile allocations.
     return {
-      editable, cols: deps.COLS, rows: deps.ROWS, scene: deps.getScene(),
+      editable, minCol, cols, rows, scene: deps.getScene(), contains: valid,
       aimTile: () => deps.getReticleTile?.(),
       refreshActions: () => deps.refreshActionBar?.(),
       canDesignate: (c, r, kind) => {
@@ -622,6 +677,26 @@
       suspendMouseCameraForUi: () => deps.suspendMouseCameraForUi?.(),
       resumeMouseCameraAfterUi: () => deps.resumeMouseCameraAfterUi?.(),
     };
+  }
+
+  function unassignedReadyHarvestCount() {
+    if (!deps?.getGrid || !Number.isInteger(deps.COLS) || !Number.isInteger(deps.ROWS)) return null;
+    const assigned = new Set(); // Excludes any field tile with an active family harvesting lineup from the spouse's reminder.
+    for (const plot of window.FarmPlotEditor?.plots?.() || []) {
+      if (plot.kind !== 'till' || !(plot.workers || []).length) continue;
+      for (const tile of plot.tiles || []) assigned.add(String(tile[0]) + ',' + String(tile[1]));
+    }
+    const grid = deps.getGrid(); // The owned farm's persistent grid remains authoritative even when the player is in town.
+    if (!Array.isArray(grid)) return null;
+    let count = 0; // Used only when spouse advice is selected, not every frame.
+    const { minCol = 0, cols = deps.COLS, rows = deps.ROWS } = window.FarmExpansion?.bounds || {};
+    for (let row = 0; row < rows; row++) {
+      for (let col = minCol; col < cols; col++) {
+        const tile = grid[row]?.[col];
+        if (tile?.crop && tile.cropReady && !assigned.has(col + ',' + row)) count++;
+      }
+    }
+    return count;
   }
 
   // ── Farm editor pointer handlers ──────────────────────────────
@@ -682,10 +757,97 @@
     };
   }
 
+  function inspectFarmRestore() {
+    if (!deps) return { ready: false }; // Save Diagnostics may be opened before the runtime farm editor is initialized.
+    const worldId = (window.__hobunjiPlayerProfile || deps.getPlayerData())?.worldId || null; // Selected world determines the authoritative browser-mirror key.
+    const key = farmLayoutKey(); // Same world-scoped browser key used by loadFarmLayout, not a guessed folder filename.
+    const saved = parseStoredJson(key); // Read-only snapshot; diagnostics never repairs or overwrites a farm layout.
+    const layout = saved?.version === 3 ? saved : null; // Unsupported versions must not be presented as successfully loaded empty farms.
+    const records = {
+      tiles: Array.isArray(layout?.tiles) ? layout.tiles : [],
+      processing: Array.isArray(layout?.furniture) ? layout.furniture : [],
+      decor: Array.isArray(layout?.decor) ? layout.decor.filter(item => item && !item.derivedLinkedWindow) : [],
+      barns: Array.isArray(layout?.buildings) ? layout.buildings : [],
+      houses: Array.isArray(layout?.housePieces) ? layout.housePieces : [],
+      production: Array.isArray(layout?.productionBuildings) ? layout.productionBuildings : [],
+    }; // Saved per-category placement records compared with actual instantiated objects below.
+    const grid = deps.getGrid(); // The actual hydrated farm tiles; pre-player defaults can differ from restored overrides.
+    const processing = [...deps.processingFurnitureObjects]; // Live processing stations including squeezers and aging vessels.
+    const decor = deps.interiorFurnitureObjects.filter(item => !item.derivedLinkedWindow); // Decor peers generated from windows are not independently saved.
+    const barns = deps.getFarmBuildings(); // Current barn and nursery registry.
+    const houses = deps.getHousePieces(); // Current modular house and annex registry.
+    const production = window.FarmProduction?.serialize?.(); // Null indicates specialty production has not finished loading.
+    const placed = (savedItem, currentItem) => currentItem?.col === savedItem.col && currentItem?.row === savedItem.row; // Tile placement comparison detects default-position resets with matching IDs.
+    const matchingTile = item => {
+      const tile = grid[item.r]?.[item.c];
+      return !!tile && tile.type === item.type
+        && (tile.crop || '') === (item.crop || '') && (tile.dewPile || '') === (item.dewPile || '');
+    }; // Compare persistent geometry, crops and dew piles; time-dependent crop growth is intentionally excluded.
+    const findDecor = item => decor.find(actual => item.id
+      ? actual.id === item.id
+      : actual.key === item.key && (actual.area || 'farm') === (item.area || 'farm') && placed(item, actual)); // Legacy ID-less records use their original placement for identification.
+    const findById = (items, entry) => items?.find(actual => actual.id === entry.id); // Durable building IDs distinguish moved buildings from missing ones.
+    const describe = item => (item?.key || item?.pieceKey || item?.kind || item?.id || 'unknown') + '@' + item.col + ',' + item.row; // Compact mobile debug labels for misplaced structures.
+    const expected = {
+      tiles: records.tiles.length,
+      processing: records.processing.length,
+      decor: records.decor.length,
+      barns: records.barns.length,
+      houses: records.houses.length,
+      production: records.production.length,
+    }; // Expected serialized record counts for the selected world.
+    const live = {
+      tiles: records.tiles.filter(matchingTile).length,
+      processing: processing.length,
+      decor: decor.length,
+      barns: barns.length,
+      houses: houses.length,
+      production: production?.length ?? null,
+    }; // Live tile matches and registry counts from the running scene.
+    const missing = {
+      tiles: records.tiles.filter(item => !matchingTile(item)).map(item => describe({ ...item, key: item.type, col: item.c, row: item.r })).slice(0, 8),
+      processing: records.processing.filter(item => !processing.some(actual => actual.furnitureKey === item.key && placed(item, actual))).map(describe).slice(0, 8),
+      decor: records.decor.filter(item => !findDecor(item)).map(describe).slice(0, 8),
+      barns: records.barns.filter(item => !findById(barns, item)).map(describe).slice(0, 8),
+      houses: records.houses.filter(item => !findById(houses, item)).map(describe).slice(0, 8),
+      production: production === null ? [] : records.production.filter(item => !findById(production, item)).map(describe).slice(0, 8),
+    }; // First eight missing records in each category; no console or devtools required.
+    const misplaced = {
+      decor: records.decor.filter(item => {
+        const actual = findDecor(item);
+        return actual && (!placed(item, actual) || (actual.area || 'farm') !== (item.area || 'farm'));
+      }).map(describe).slice(0, 8),
+      barns: records.barns.filter(item => {
+        const actual = findById(barns, item);
+        return actual && !placed(item, actual);
+      }).map(describe).slice(0, 8),
+      houses: records.houses.filter(item => {
+        const actual = findById(houses, item);
+        return actual && !placed(item, actual);
+      }).map(describe).slice(0, 8),
+      production: production === null ? [] : records.production.filter(item => {
+        const actual = findById(production, item);
+        return actual && !placed(item, actual);
+      }).map(describe).slice(0, 8),
+    }; // Matching IDs but wrong coordinates are equally important when a layout appears reset.
+    return {
+      ready: window.__hobunjiGameStarted === true,
+      source: 'selected-world-browser-mirror',
+      worldId, key, storedLayoutVersion: saved?.version ?? null,
+      expected, live, missing, misplaced,
+      restoreProtection: {
+        startupSaveBlocked: window.__hobunjiGameStarted !== true && !!layout,
+        missingProcessors: _restoreProcessingState?.key === key ? _restoreProcessingState.pending.size : 0,
+        blockers: _restoreProcessingState?.key === key ? _restoreProcessingState.blocked.slice(0, 8) : [],
+      }, // Read-only mobile trace of skipped saved placements and the bootstrap save barrier.
+    };
+  }
+
   window.FarmEditor = {
     init,
-    toggleFarmEditMode, farmEditorSetBrush, applyFarmEditBrush, farmworkTileAccess,
+    toggleFarmEditMode, farmEditorSetBrush, applyFarmEditBrush, farmworkTileAccess, unassignedReadyHarvestCount,
     farmLayoutKey, captureFarmLayout, saveFarmLayout, loadFarmLayout, applyFarmLayoutToGrid,
+    inspectFarmRestore, // Read-only selected-world layout versus live farm comparison for mobile Save Diagnostics.
     cleanupLegacyFarmEntranceRoad, applyFarmLayoutObjects,
     isRestoringLayout: () => _restoringLayoutObjects, // Prevent intermediate house-piece rebuilds from moving furniture during load.
   };

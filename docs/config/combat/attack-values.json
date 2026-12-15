@@ -10,7 +10,7 @@
   "targeting": {
     "attackAlignmentHalfConeDeg": 45,
     "attackAlignmentToleranceDeg": 2,
-    "enemyAlignmentTurnRateDegS": 520,
+    "enemyAlignmentTurnRateDegS": 1200,
     "playerAlignmentMinS": 0.11,
     "playerAlignmentMaxS": 0.22,
     "alignmentEasing": "smoothstep",
@@ -20,17 +20,17 @@
   },
 
   "combo": {
-    "RANGE_SCALE": 0.6, "LUNGE_SCALE": 1.5, "COMBO_RESET_S": 1.8,
+    "RANGE_SCALE": 0.6, "LUNGE_SCALE": 1.5, "COMBO_RESET_S": 1.8, "NPC_COST_MUL": 0.5,
     "sfxPitchByStep": [1.0, 1.5, 2.0],
     "swingCombo": [
-      { "name": "Forehand Swing", "damageMul": 1.0,  "halfConeDeg": 26, "rangeMul": 1.0,  "knockbackMul": 0.45, "staminaCost": 16, "windupS": 0.345,  "strikeS": 0.07,  "anim": "sweep", "dirSign": 1,  "holdS": 0.43, "dmgTag": "blunt", "lungeMul": 2.0 },
-      { "name": "Backhand Swing", "damageMul": 1.25, "halfConeDeg": 30, "rangeMul": 1.05, "knockbackMul": 0.55, "staminaCost": 19, "windupS": 0.345,  "strikeS": 0.07,  "anim": "sweep", "dirSign": -1, "holdS": 0.43, "dmgTag": "blunt", "lungeMul": 1.0 },
-      { "name": "Cleave",         "damageMul": 1.35, "halfConeDeg": 42, "rangeMul": 1.15, "knockbackMul": 2.4,  "staminaCost": 28, "windupS": 0.5175, "strikeS": 0.105, "returnS": 0.30, "anim": "sweep", "dirSign": 1,  "power": 1.3, "holdS": 0.41375, "dmgTag": "blunt", "heavy": true, "lungeMul": 1.0 }
+      { "name": "Forehand Swing", "damageMul": 0.6,  "halfConeDeg": 26, "rangeMul": 1.0,  "knockbackMul": 0.10, "staminaCost": 8, "windupS": 0.276,  "strikeS": 0.056,  "anim": "sweep", "dirSign": 1,  "holdS": 0.344, "dmgTag": "blunt", "lungeMul": 2.0 },
+      { "name": "Backhand Swing", "damageMul": 0.75, "halfConeDeg": 30, "rangeMul": 1.05, "knockbackMul": 0.15, "staminaCost": 9.5, "windupS": 0.276,  "strikeS": 0.056,  "anim": "sweep", "dirSign": -1, "holdS": 0.344, "dmgTag": "blunt", "lungeMul": 1.0 },
+      { "name": "Cleave",         "damageMul": 0.81, "halfConeDeg": 42, "rangeMul": 1.15, "knockbackMul": 2.4,  "staminaCost": 14, "windupS": 0.414, "strikeS": 0.084, "returnS": 0.24, "anim": "sweep", "dirSign": 1,  "power": 1.3, "holdS": 0.331, "dmgTag": "blunt", "heavy": true, "lungeMul": 1.0 }
     ],
     "pokeCombo": [
-      { "name": "Short Thrust", "damageMul": 0.95, "halfConeDeg": 9,  "rangeMul": 1.15, "knockbackMul": 0.4, "staminaCost": 13, "windupS": 0.18, "strikeS": 0.09, "anim": "thrust", "dirSign": 1,  "holdS": 0.47, "dmgTag": "sharp", "lungeMul": 2.0 },
-      { "name": "Step Thrust",  "damageMul": 1.15, "halfConeDeg": 12, "rangeMul": 1.35, "knockbackMul": 0.5, "staminaCost": 16, "windupS": 0.24, "strikeS": 0.10, "anim": "thrust", "dirSign": 1,  "holdS": 0.46, "dmgTag": "sharp", "lungeMul": 1.0 },
-      { "name": "Long Lunge",   "damageMul": 1.25, "halfConeDeg": 13, "rangeMul": 1.65, "knockbackMul": 2.85, "staminaCost": 25, "windupS": 0.405, "strikeS": 0.12, "returnS": 0.35, "anim": "thrust", "dirSign": 1,  "power": 1.35, "holdS": 0.4325, "dmgTag": "sharp", "heavy": true, "lungeMul": 1.0 }
+      { "name": "Short Thrust", "damageMul": 0.57, "halfConeDeg": 9,  "rangeMul": 1.15, "knockbackMul": 0.08, "staminaCost": 6.5, "windupS": 0.144, "strikeS": 0.072, "anim": "thrust", "dirSign": 1,  "holdS": 0.376, "dmgTag": "sharp", "lungeMul": 2.0 },
+      { "name": "Step Thrust",  "damageMul": 0.69, "halfConeDeg": 12, "rangeMul": 1.35, "knockbackMul": 0.12, "staminaCost": 8, "windupS": 0.192, "strikeS": 0.08, "anim": "thrust", "dirSign": 1,  "holdS": 0.368, "dmgTag": "sharp", "lungeMul": 1.0 },
+      { "name": "Long Lunge",   "damageMul": 0.75, "halfConeDeg": 13, "rangeMul": 1.65, "knockbackMul": 2.85, "staminaCost": 12.5, "windupS": 0.324, "strikeS": 0.096, "returnS": 0.28, "anim": "thrust", "dirSign": 1,  "power": 1.35, "holdS": 0.346, "dmgTag": "sharp", "heavy": true, "lungeMul": 1.0 }
     ]
   },
 
@@ -59,14 +59,22 @@
     "BONUS_EFFECT_COOLDOWN_S": 5, "BONUS_EFFECT_POWER_MULTIPLIER": 2.0,
     "RANGE_SCALE": 0.6, "LUNGE_TILE_MUL": 4.5,
     "techniques": {
-      "opportunistJab": { "label": "Opportunist Jab", "condKey": "enemyStriking", "halfConeDeg": 16, "rangeMul": 0.95,
-        "base": { "damageMul": 0.5,  "knockbackMul": 0.9 }, "bonus": { "damageMul": 4.0, "knockbackMul": 2.4 }, "bonusText": "bonus: target was winding up or striking" },
-      "exhaustCutter": { "label": "Exhaust Cutter", "condKey": "exhausted", "halfConeDeg": 18, "rangeMul": 1.0,
-        "base": { "damageMul": 0.57, "knockbackMul": 1.0 }, "bonus": { "damageMul": 3.9, "knockbackMul": 2.5 }, "bonusText": "bonus: target stamina was empty" },
-      "backstabFlick": { "label": "Backstab Flick", "condKey": "behind", "halfConeDeg": 39, "rangeMul": 1.25,
-        "base": { "damageMul": 0.57, "knockbackMul": 1.0 }, "bonus": { "damageMul": 4.5, "knockbackMul": 3.0 }, "bonusText": "bonus: player was behind target" },
-      "mercySpike": { "label": "Mercy Spike", "condKey": "lowHealth", "halfConeDeg": 14, "rangeMul": 1.5,
-        "base": { "damageMul": 0.43, "knockbackMul": 0.85 }, "bonus": { "damageMul": 4.9, "knockbackMul": 2.1 }, "bonusText": "bonus: target was below 30% health" }
+      "balanceBreaker": {"label":"Balance Breaker","condKey":"balanceBreaker","halfConeDeg":18,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":2.625,"knockbackMul":2.5},"bonusText":"bonus: target has 25% footing or less and is not prone"},
+      "crossStrike": {"label":"Cross Strike","condKey":"crossStrike","halfConeDeg":24,"rangeMul":1.1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":2.25,"knockbackMul":2},"bonusText":"bonus: target was struck by another combatant within 2 seconds"},
+      "groundingStrike": {"label":"Grounding Strike","condKey":"groundingStrike","halfConeDeg":18,"rangeMul":1.15,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3,"knockbackMul":2.4},"bonusText":"bonus: target is airborne or mounted"},
+      "momentumBreaker": {"label":"Momentum Breaker","condKey":"momentumBreaker","halfConeDeg":20,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":2.625,"knockbackMul":2.5},"bonusText":"bonus: target is rapidly approaching"},
+      "retaliator": {"label":"Retaliator","condKey":"retaliator","halfConeDeg":22,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":2.625,"knockbackMul":2.3},"bonusText":"bonus: target struck attacker within 3 seconds"},
+      "reelingStrike": {"label":"Reeling Strike","condKey":"reelingStrike","halfConeDeg":24,"rangeMul":1.1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":2.625,"knockbackMul":2.3},"bonusText":"bonus: target is staggered or being knocked back, but not prone"},
+      "crushingCorner": {"label":"Crushing Corner","condKey":"crushingCorner","halfConeDeg":18,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3,"knockbackMul":2.5},"bonusText":"bonus: target collided with an obstacle during knockback within 2.5 seconds"},
+      "bloodiedResolve": {"label":"Bloodied Resolve","condKey":"bloodiedResolve","halfConeDeg":22,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3,"knockbackMul":2.3},"bonusText":"bonus: attacker has 25% health or less"},
+      "opportunistJab": { "label": "Opportunist Strike", "condKey": "opportunistJab", "halfConeDeg": 16, "rangeMul": 0.95,
+        "base": { "damageMul": 0.5,  "knockbackMul": 0.9 }, "bonus": { "damageMul": 3, "knockbackMul": 2.4 }, "bonusText": "bonus: target missed an attack within 2 seconds" },
+      "exhaustCutter": { "label": "Exhaustion Strike", "condKey": "exhausted", "halfConeDeg": 18, "rangeMul": 1.0,
+        "base": { "damageMul": 0.57, "knockbackMul": 1.0 }, "bonus": { "damageMul": 2.925, "knockbackMul": 2.5 }, "bonusText": "bonus: target is Exhausted or has 20% Stamina or less" },
+      "backstabFlick": { "label": "Blindside Strike", "condKey": "behind", "halfConeDeg": 39, "rangeMul": 1.25,
+        "base": { "damageMul": 0.57, "knockbackMul": 1.0 }, "bonus": { "damageMul": 3.375, "knockbackMul": 3.0 }, "bonusText": "bonus: player was behind target" },
+      "mercySpike": { "label": "Mercy Strike", "condKey": "lowHealth", "halfConeDeg": 14, "rangeMul": 1.5,
+        "base": { "damageMul": 0.43, "knockbackMul": 0.85 }, "bonus": { "damageMul": 3.675, "knockbackMul": 2.1 }, "bonusText": "bonus: target was below 30% health" }
     }
   },
 
@@ -89,7 +97,7 @@
     "DAMAGE_MUL_BASE": 0.43, "DAMAGE_MUL_PER_STRIKE": 0.17,
     "KNOCKBACK_MUL_BASE": 0.255, "KNOCKBACK_MUL_PER_STRIKE": 0.054,
     "HALF_CONE_DEG_BASE": 29, "HALF_CONE_DEG_MAX_GROWTH": 22, "HALF_CONE_DEG_GROWTH_PER_STRIKE": 1.4,
-    "SIDE_OFFSET_DEG": 15, "WINDUP_S": 0.0525, "STRIKE_S": 0.085,
+    "SIDE_OFFSET_DEG": 15, "WINDUP_S": 0.0525, "STRIKE_S": 0.085, "LUNGE_TILE_MUL": 1.5, "LUNGE_DISTANCE_GROWTH": 1.1,
     "NEXT_STRIKE_MIN_S": 0.10, "NEXT_STRIKE_BASE_S": 0.42, "NEXT_STRIKE_DECAY_PER_STRIKE": 0.026,
     "MOVE_SPEED_MUL_BASE": 1.15, "MOVE_SPEED_MUL_PER_STRIKE": 0.05, "MOVE_SPEED_MUL_MAX": 1.9,
     "HOLD_S": 0.49125, "GLOW_FULL_S": 3.0
@@ -214,7 +222,7 @@
     "attackCooldownSCaptain": 0.95, "attackCooldownSOther": 1.15,
     "targetTurnRateRadS": 6,
     "enemyDodge": {
-      "chanceByRank": { "grunt": 0.34, "flasker": 0.44, "lieutenant": 0.52, "captain": 0.7 },
+      "chanceByRank": { "grunt": 0.17, "flasker": 0.22, "lieutenant": 0.26, "captain": 0.35 },
       "reactionDelayS": 0.055,
       "cooldownS": 1.15,
       "staminaCost": 18,

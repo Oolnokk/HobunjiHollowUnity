@@ -78,6 +78,8 @@
   function emptySurfaceData(tileCount = 0) {
     return {
       positions: [],
+      tileSlopeY: new Map(), // Non-flat cells retain the four rendered heights for swimming.
+      tileMaxY: new Map(), // Rendered tops for local quads. Flat flood rectangles share one baseline top.
       uvs: [],
       depths: [],
       coverages: [],
@@ -90,6 +92,7 @@
       baselineCoverage: null,
       baselineSurfaceY: null,
       baselineRectangles: 0,
+      baselineFootprint: null, // Exact emitted rectangles for map-wide and inverted water.
       exceptionCount: 0,
       maskedCellCount: 0,
       inversionFallback: false,
@@ -104,15 +107,22 @@
       [cell.col + 1, cell.row + 1],
     ];
     const vertexIndex = data.positions.length / 3; // Used by the two triangles appended after the four vertices.
+    let maxY = -Infinity; // Highest rendered corner of this wet tile.
     for (const [x, z] of corners) {
       const touching = touchingCells(touchingByKey, x, z); // Used to keep gentle water heads continuous across shared corners.
       const y = cornerHeightFor(cell, touching, joinThreshold) + yOffset; // Used as the rendered surface height for this corner.
+      maxY = Math.max(maxY, y);
       data.positions.push(x, y, z);
       data.uvs.push(x / textureTileSize, z / textureTileSize);
       data.depths.push(cell.depth);
       data.coverages.push(cell.coverage);
       data.flows.push(cell.flowX, cell.flowZ);
     }
+    const key = cellKey(cell.col, cell.row); // Same tile identity as the existing water-depth metadata.
+    data.tileMaxY.set(key, maxY);
+    const y0 = data.positions[vertexIndex * 3 + 1], y1 = data.positions[vertexIndex * 3 + 4];
+    const y2 = data.positions[vertexIndex * 3 + 7], y3 = data.positions[vertexIndex * 3 + 10];
+    if (y0 !== y1 || y0 !== y2 || y0 !== y3) data.tileSlopeY.set(key, [y0, y1, y2, y3]);
     data.indices.push(
       vertexIndex, vertexIndex + 2, vertexIndex + 3,
       vertexIndex, vertexIndex + 3, vertexIndex + 1,
@@ -191,9 +201,11 @@
     const textureTileSize = Math.max(0.001, Number.isFinite(options.textureTileSize)
       ? options.textureTileSize
       : DEFAULT_TEXTURE_TILE_SIZE); // Used to preserve the same world-space water texture scale across the whole map.
-    const mapRectangle = { col: 0, row: 0, width: cols, height: rows }; // Used to emit exactly one quad spanning the playable map.
-    appendFlatRectangle(data, mapRectangle, baseline, yOffset, textureTileSize);
-    data.baselineRectangles = 1;
+    const rectangles = options.rectangles || [{ col: 0, row: 0, width: cols, height: rows }];
+    for (const rectangle of rectangles) appendFlatRectangle(data, rectangle, baseline, yOffset, textureTileSize);
+    data.baselineRectangles = rectangles.length;
+    data.baselineFootprint = rectangles;
+    data.tileCount = rectangles.reduce((total, rect) => total + rect.width * rect.height, 0);
     return data;
   }
 
@@ -241,15 +253,22 @@
       [cell.col + 1, cell.row + 1],
     ];
     const vertexIndex = data.positions.length / 3; // Used by this exception tile's two triangles.
+    let maxY = -Infinity; // Highest rendered corner of this wet tile.
     for (const [x, z] of corners) {
       const touching = touchingGridCells(grid, cols, rows, x, z); // Used to preserve old shared-corner slopes without string-key lookups.
       const y = cornerHeightFor(cell, touching, joinThreshold) + yOffset; // Used as the rendered exception-corner height.
+      maxY = Math.max(maxY, y);
       data.positions.push(x, y, z);
       data.uvs.push(x / textureTileSize, z / textureTileSize);
       data.depths.push(cell.depth);
       data.coverages.push(cell.coverage);
       data.flows.push(cell.flowX, cell.flowZ);
     }
+    const key = cellKey(cell.col, cell.row); // Same tile identity as the existing water-depth metadata.
+    data.tileMaxY.set(key, maxY);
+    const y0 = data.positions[vertexIndex * 3 + 1], y1 = data.positions[vertexIndex * 3 + 4];
+    const y2 = data.positions[vertexIndex * 3 + 7], y3 = data.positions[vertexIndex * 3 + 10];
+    if (y0 !== y1 || y0 !== y2 || y0 !== y3) data.tileSlopeY.set(key, [y0, y1, y2, y3]);
     data.indices.push(
       vertexIndex, vertexIndex + 2, vertexIndex + 3,
       vertexIndex, vertexIndex + 3, vertexIndex + 1,
@@ -362,6 +381,7 @@
     data.baselineCoverage = baseline.coverage;
     data.baselineSurfaceY = baseline.surfaceY;
     data.baselineRectangles = rectangles.length;
+    data.baselineFootprint = rectangles;
     data.exceptionCount = wetExceptionIndices.length;
     data.maskedCellCount = maskedCellCount;
     for (const rectangle of rectangles) appendFlatRectangle(data, rectangle, baseline, yOffset, textureTileSize);
@@ -387,10 +407,16 @@
       uDeepColor: { value: new THREE.Color(options.deepColor ?? 0x14658e) },
       uShallowColor: { value: new THREE.Color(options.shallowColor ?? 0x75d5df) },
       uOpacity: { value: Math.max(0, Math.min(1, options.opacity ?? 0.8)) },
+      uHobunjiOpaqueSurface: { value: 0 }, // Replay-free mode forces full fragment alpha.
       uHobunjiSurfaceOcclusionDepthOnly: { value: 0 },
       uHobunjiSurfaceOcclusionDepthAlphaThreshold: { value: depthAlphaThreshold },
+      uHobunjiWaterReplayClipScopeCount: { value: 0 }, // Zero disables physical clipping during normal water rendering.
+      uHobunjiWaterReplayClipRadius: { value: 0 }, // The held renderer supplies the same tile radius used by its CPU guard.
+      uHobunjiWaterReplayClipScopes: { value: new Float32Array(24) }, // Six vec4 pairs cover twelve owner tiles with modest WebGL1 uniforms.
     };
-    const material = new THREE.ShaderMaterial({
+    const material = typeof window !== 'undefined' && window.HobunjiRenderer?.nodeMaterials && THREE.TSL
+      ? createNodeMaterial(THREE, uniforms)
+      : new THREE.ShaderMaterial({
       name: 'merged_textured_water_material',
       uniforms,
       vertexShader: `
@@ -401,7 +427,9 @@
         varying float vDepth;
         varying float vCoverage;
         varying vec2 vFlow;
+        varying vec2 vWaterWorldXZ;
         void main() {
+          vWaterWorldXZ = (modelMatrix * vec4(position, 1.0)).xz; // Per-fragment world position, never the merged river's huge bounds.
           vUv = uv;
           vDepth = aDepth;
           vCoverage = aCoverage;
@@ -415,13 +443,33 @@
         uniform vec3 uDeepColor;
         uniform vec3 uShallowColor;
         uniform float uOpacity;
+         uniform float uHobunjiOpaqueSurface;
         uniform float uHobunjiSurfaceOcclusionDepthOnly;
         uniform float uHobunjiSurfaceOcclusionDepthAlphaThreshold;
+        uniform float uHobunjiWaterReplayClipScopeCount;
+        uniform float uHobunjiWaterReplayClipRadius;
+        uniform vec4 uHobunjiWaterReplayClipScopes[6];
+        varying vec2 vWaterWorldXZ;
         varying vec2 vUv;
         varying float vDepth;
         varying float vCoverage;
         varying vec2 vFlow;
         void main() {
+          // The selective held/foot replay clips physical water fragments to
+          // nearby owner tiles, even when one merged river spans the whole zone.
+          // Scope count stays zero in the ordinary world color pass.
+          if (uHobunjiWaterReplayClipScopeCount > 0.5) {
+            bool nearOwner = false;
+            for (int i = 0; i < 6; i++) {
+              float first = float(i * 2);
+              vec4 pair = uHobunjiWaterReplayClipScopes[i];
+              if (first < uHobunjiWaterReplayClipScopeCount
+                  && all(lessThanEqual(abs(vWaterWorldXZ - (pair.xy + vec2(0.5))), vec2(uHobunjiWaterReplayClipRadius)))) nearOwner = true;
+              if (first + 1.0 < uHobunjiWaterReplayClipScopeCount
+                  && all(lessThanEqual(abs(vWaterWorldXZ - (pair.zw + vec2(0.5))), vec2(uHobunjiWaterReplayClipRadius)))) nearOwner = true;
+            }
+            if (!nearOwner) discard;
+          }
           vec2 textureOffset = vec2(uTime * ${TEXTURE_SCROLL_U.toFixed(3)}, uTime * ${TEXTURE_SCROLL_V.toFixed(3)});
           vec2 textureUv = fract(vUv + textureOffset);
           vec3 textureColor = texture2D(uWaterTexture, textureUv).rgb;
@@ -439,7 +487,7 @@
           // full-strength depth occluder.
           if (uHobunjiSurfaceOcclusionDepthOnly > 0.5
               && alpha < uHobunjiSurfaceOcclusionDepthAlphaThreshold) discard;
-          gl_FragColor = vec4(surfaceColor, alpha);
+          gl_FragColor = vec4(surfaceColor, mix(alpha, 1.0, uHobunjiOpaqueSurface));
         }
       `,
       transparent: true,
@@ -450,6 +498,7 @@
 
     if (options.textureUrl) {
       new THREE.TextureLoader().load(options.textureUrl, texture => {
+        const uniforms = material.uniforms; // The node material's uniforms replace the plain ones above.
         texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
         texture.colorSpace = THREE.SRGBColorSpace;
         uniforms.uWaterTexture.value = texture;
@@ -459,6 +508,70 @@
         options.log?.(`[water-render] texture load failed (${options.textureUrl}): ${error?.message || error}`, 'warn');
       });
     }
+    return material;
+  }
+
+  // WebGPURenderer runs only node materials: TSL version of the water shader in
+  // createMaterial(), with the same uniforms object (held-object-render-order.js
+  // writes the replay-clip and depth-only slots). Keep the two in step.
+  // uHobunjiWaterReplayClipScopes stays a plain Float32Array that callers fill
+  // in place; six vec4 uniforms copy it before each render.
+  function createNodeMaterial(THREE, plain) {
+    const {
+      Fn, If, Discard, uniform, texture, attribute, uv, positionWorld, vec2, vec3, vec4, float,
+      fract, dot, mix, clamp, min, length, sin, smoothstep, abs, max,
+    } = THREE.TSL;
+    const material = new THREE.NodeMaterial();
+    Object.assign(material, {
+      name: 'merged_textured_water_material', transparent: true, depthTest: true, depthWrite: false,
+      side: THREE.FrontSide, fog: false, lights: false,
+    });
+    const u = material.uniforms = {
+      uTime: uniform(plain.uTime.value),
+      uWaterTexture: texture(plain.uWaterTexture.value),
+      uDeepColor: uniform(plain.uDeepColor.value),
+      uShallowColor: uniform(plain.uShallowColor.value),
+      uOpacity: uniform(plain.uOpacity.value),
+      uHobunjiOpaqueSurface: uniform(plain.uHobunjiOpaqueSurface.value),
+      uHobunjiSurfaceOcclusionDepthOnly: uniform(0),
+      uHobunjiSurfaceOcclusionDepthAlphaThreshold: uniform(plain.uHobunjiSurfaceOcclusionDepthAlphaThreshold.value),
+      uHobunjiWaterReplayClipScopeCount: uniform(0),
+      uHobunjiWaterReplayClipRadius: uniform(0),
+      uHobunjiWaterReplayClipScopes: plain.uHobunjiWaterReplayClipScopes,
+    };
+    const packed = u.uHobunjiWaterReplayClipScopes.value;
+    const scopePairs = Array.from({ length: 6 }, (_, i) => {
+      const value = new THREE.Vector4();
+      return uniform(value).onRenderUpdate(() => value.fromArray(packed, i * 4));
+    });
+    material.fragmentNode = Fn(() => {
+      const worldXZ = positionWorld.xz;
+      If(u.uHobunjiWaterReplayClipScopeCount.greaterThan(0.5), () => {
+        const nearOwner = float(0).toVar();
+        const near = (center, index) => float(index).lessThan(u.uHobunjiWaterReplayClipScopeCount)
+          .and(max(abs(worldXZ.x.sub(center.x.add(0.5))), abs(worldXZ.y.sub(center.y.add(0.5)))).lessThanEqual(u.uHobunjiWaterReplayClipRadius));
+        scopePairs.forEach((pair, i) => {
+          If(near(pair.xy, i * 2).or(near(pair.zw, i * 2 + 1)), () => { nearOwner.assign(1); });
+        });
+        If(nearOwner.lessThan(0.5), () => { Discard(); });
+      });
+      const vUv = uv();
+      const depth = attribute('aDepth', 'float');
+      const coverage = attribute('aCoverage', 'float');
+      const flow = attribute('aFlow', 'vec2');
+      const textureUv = fract(vUv.add(vec2(u.uTime.mul(TEXTURE_SCROLL_U), u.uTime.mul(TEXTURE_SCROLL_V))));
+      const pattern = dot(u.uWaterTexture.sample(textureUv).rgb, vec3(0.299, 0.587, 0.114));
+      const baseColor = mix(u.uShallowColor, u.uDeepColor, clamp(depth, 0, 1));
+      const flowSheen = min(1, length(flow)).mul(0.045)
+        .mul(sin(vUv.x.add(vUv.y).mul(28).sub(u.uTime.mul(2))).mul(0.5).add(0.5));
+      const surfaceColor = mix(baseColor.mul(0.72), baseColor.mul(1.22), pattern).add(flowSheen);
+      const alpha = u.uOpacity.mul(mix(0.075, 1, smoothstep(0, 1, coverage))).toVar();
+      // Colorless depth replay: faint fringe must not become a full-strength depth occluder.
+      If(u.uHobunjiSurfaceOcclusionDepthOnly.greaterThan(0.5).and(alpha.lessThan(u.uHobunjiSurfaceOcclusionDepthAlphaThreshold)), () => { Discard(); });
+      // Later passes (js/water-body-outline-overlay.js) add colour steps here, as the GLSL patches splice in after flowSheen.
+      const color = (material.hobunjiSurfaceColorHooks || []).reduce((c, hook) => hook(c), surfaceColor);
+      return vec4(color, mix(alpha, 1, u.uHobunjiOpaqueSurface));
+    })();
     return material;
   }
 
@@ -484,6 +597,37 @@
 
     const statKey = options.statKey || mesh.name; // Used to expose this area's representation cost to mobile/in-game diagnostics.
     mesh.userData.mergedWaterStatKey = statKey;
+    // The held/foot tint compositor must use actual wet tiles, not this merged
+    // mesh's often enormous projected bounding sphere (a distant river can
+    // cover the character on screen without touching the character's tiles).
+    // Full-map floods use one rectangle instead of allocating a tile Set.
+    const waterTileFootprint = options.mapWidePlane
+      ? { bounds: [0, 0, Number(options.cols) || 0, Number(options.rows) || 0], tiles: null }
+      : { bounds: [Infinity, Infinity, -Infinity, -Infinity], tiles: new Set() };
+    if (!options.mapWidePlane) {
+      for (const cell of cells || []) {
+        if (!cell || cell.visible === false || !Number.isFinite(cell.col)
+            || !Number.isFinite(cell.row) || !Number.isFinite(cell.surfaceY)) continue;
+        const col = Math.floor(cell.col), row = Math.floor(cell.row); // Exact tile identity used by the player's water-tint replay.
+        waterTileFootprint.tiles.add(col + ',' + row);
+        waterTileFootprint.bounds[0] = Math.min(waterTileFootprint.bounds[0], col);
+        waterTileFootprint.bounds[1] = Math.min(waterTileFootprint.bounds[1], row);
+        waterTileFootprint.bounds[2] = Math.max(waterTileFootprint.bounds[2], col + 1);
+        waterTileFootprint.bounds[3] = Math.max(waterTileFootprint.bounds[3], row + 1);
+      }
+    }
+    if (options.mapWidePlane && options.rectangles?.length) {
+      waterTileFootprint.bounds = [
+        Math.min(...options.rectangles.map(rect => rect.col)), 0,
+        Math.max(...options.rectangles.map(rect => rect.col + rect.width)), Number(options.rows) || 0,
+      ];
+    }
+    waterTileFootprint.tileMaxY = data.tileMaxY;
+    waterTileFootprint.tileSlopeY = data.tileSlopeY;
+    if (data.baselineFootprint) waterTileFootprint.rectangles = data.baselineFootprint.map(r => ({ ...r }));
+    const yOffset = Number.isFinite(options.yOffset) ? options.yOffset : 0.015; // Same vertical offset used by flat baseline vertices.
+    if (data.baselineVisible) waterTileFootprint.baselineMaxY = data.baselineSurfaceY + yOffset;
+    mesh.userData.hobunjiWaterTileFootprint = waterTileFootprint;
     stats[statKey] = {
       tiles: data.tileCount,
       vertices: data.positions.length / 3,

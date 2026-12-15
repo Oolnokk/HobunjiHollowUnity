@@ -123,6 +123,7 @@
     const locked = gate(quest); // Prevents stale dialogue buttons bypassing a level/prerequisite gate.
     if (locked) { deps.toast(locked, false); return false; }
     if (!walker?.root) { deps.toast('Spearhead is not ready. Talk to him again.', false); return false; }
+    if(window.FestivalDuels?.prepareTutorial?.()===false){deps.toast('A sparring partner is still getting ready. Try the lesson again shortly.',false);return false;}
     busy = true;
     try {
       if (quest.mastery || quest.rangedMastery) quest = window.CombatTutorialMastery.build(quest, deps);
@@ -143,7 +144,7 @@
       if (session !== starting) return false;
       walker.transferToArea(practiceArea(), quest.practice ? { c: quest.practice.c - 2.5, r: quest.practice.r + 1.5 } : { c: 8, r: 14 });
       walker.pause = Infinity;
-      const target = await deps.spawnTarget(quest.practice); // Oddclaw remains present throughout the sequential lesson.
+      const target = await deps.spawnTarget(quest.practice, quest.opponentNpcId); // Oddclaw remains present throughout the sequential lesson.
       if (session !== starting || deps.getArea() !== practiceArea()) {
         if (target) deps.removeTarget(target);
         if (session === starting) await leave(false);
@@ -188,9 +189,14 @@
   function applyPreview(lesson) {
     const preview = lesson.preview; // Each generated stage describes the same live upgrade option it explains.
     if (!preview) return;
-    if (preview.kind === 'melee') {
+    if (preview.kind === 'melee' || preview.kind === 'rangedMastery') {
       session.previewHandle = window.CombatProgression.beginPreview(lesson.weapon, preview.ability, preview.rank, preview.index, { demonstration: preview.demonstration === true });
       if (!session.previewHandle) throw new Error('This weapon no longer qualifies for the upgrade preview.');
+      if (preview.kind === 'rangedMastery') {
+        const ammo = JSON.parse(JSON.stringify(session.ammoBaseline)); // Private training weapon; never spend real ammo.
+        ammo.activeAmmo = 'basic';
+        session.ammo.rangedAmmoLoadouts[lesson.weapon] = ammo;
+      }
     } else {
       const ammo = JSON.parse(JSON.stringify(session.ammoBaseline)); // Earlier saved choices form the baseline for each ammunition trial.
       ammo.basicEffects ||= {}; ammo.specialSlots ||= {};
@@ -223,7 +229,11 @@
     const lesson = step(); // Events are emitted only at successful combat/defense commit points.
     if (!lesson || lesson.check !== kind || session.hits >= (lesson.count || 1)) return false;
     if (session.quest.weapon && deps.equipment[session.quest.family] !== session.quest.weapon) return false;
-    if (lesson.preview && kind === 'rangedHit' && details.ammoId !== (lesson.preview.kind === 'specialAmmo' ? lesson.preview.optionId : 'basic')) return false;
+    if (lesson.preview && kind === 'rangedHit') {
+      if (lesson.preview.kind === 'rangedMastery') {
+        if (details.ammoId !== 'basic' || (lesson.preview.ability === 'rangedHeadshot' && !details.headshot)) return false;
+      } else if (details.ammoId !== (lesson.preview.kind === 'specialAmmo' ? lesson.preview.optionId : 'basic')) return false;
+    }
     if (details.target && details.target !== session.target) return false;
     if (lesson.ability && details.abilityId && lesson.ability !== details.abilityId) return false;
     if (['hit', 'quickBonus', 'rangedHit'].includes(kind) && !details.target) return false;
@@ -237,7 +247,7 @@
   function hit(target, options = {}) {
     if (target !== session?.target) return;
     const before = session.hits; // Wrong attacks inform coaching without awarding progress.
-    if (options.ranged) observe('rangedHit', { target, ammoId: options.ammoId });
+    if (options.ranged) observe('rangedHit', { target, ammoId: options.ammoId, headshot: options.headshot === true });
     else if (options.abilityId) {
       observe('hit', { target, abilityId: options.abilityId });
       if (options.conditionBonusUsed) observe('quickBonus', { target, abilityId: options.abilityId });
@@ -251,7 +261,7 @@
   function coaching(lesson, options) {
     // Names what went wrong so repeated misses teach instead of only restarting the card.
     if (!lesson) return '';
-    if (options.ranged) return lesson.check === 'rangedHit' ? 'Fire the previewed ammunition for this exercise.' : 'This exercise does not use your ranged weapon.';
+    if (options.ranged) return lesson.check === 'rangedHit' ? (lesson.preview?.ability === 'rangedHeadshot' ? 'Aim for Oddclaw’s head.' : 'Fire and hit Oddclaw for this exercise.') : 'This exercise does not use your ranged weapon.';
     if (!lesson.ability) return lesson.check === 'dodge' ? 'No need to attack here. Just dodge.' : '';
     if (options.abilityId && options.abilityId !== lesson.ability) return `That was ${abilityName(options.abilityId)}. This exercise needs ${abilityName(lesson.ability)}.`;
     if (lesson.check === 'quickBonus') return `The ${abilityName(lesson.ability)} landed, but without its bonus. ${lesson.hint || ''}`.trim();

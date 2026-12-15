@@ -17,6 +17,8 @@
   const INPUT_COLORS = Object.freeze({
     action1: SLOT_COLORS.tap1,
     action2: SLOT_COLORS.tap2,
+    interactA: '#66B7FF', // Blue for the physical binding shown on Interact A world prompts.
+    interactB: SLOT_COLORS.tap2, // Yellow for the physical binding shown on Interact B world prompts.
     dodge: SLOT_COLORS.dodge,
     jump: SLOT_COLORS.jump,
   }); // Used by floating interaction lists to match the arch's semantic input colors.

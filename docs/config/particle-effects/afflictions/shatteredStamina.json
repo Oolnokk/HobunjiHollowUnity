@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "id": "status-shatteredStamina",
+  "name": "Shattered Stamina",
+  "seed": 3789454632,
+  "layers": [
+    {
+      "name": "Pulsing joint-pain rays",
+      "type": "magic",
+      "magicId": "sleet-needle",
+      "anchor": "leftKnee",
+      "anchors": [
+        "leftKnee",
+        "rightKnee",
+        "leftElbow",
+        "rightElbow"
+      ],
+      "distribution": "point",
+      "radius": 0.12,
+      "space": "attached",
+      "start": 0,
+      "duration": 0.35,
+      "burst": 3,
+      "rate": 0,
+      "life": 0.65,
+      "lifeRandom": 0,
+      "size": 0.095,
+      "sizeRandom": 0,
+      "speed": 0,
+      "spread": 1,
+      "gravity": 0,
+      "drag": 0,
+      "spin": 0,
+      "colorA": "#ffe5bd",
+      "colorB": "#efbd87",
+      "blend": "normal",
+      "glow": 0,
+      "opacity": 1,
+      "opacityCurve": [
+        0,
+        1,
+        0.7,
+        1,
+        0
+      ],
+      "sizeCurve": [
+        0.4,
+        1,
+        0.65,
+        1,
+        0
+      ],
+      "glowCurve": [
+        0.25,
+        1,
+        0.8,
+        0.4,
+        0
+      ],
+      "inheritRotation": false,
+      "inheritScale": false,
+      "offset": [
+        0,
+        0,
+        0.025
+      ],
+      "motion": "pulse-rays",
+      "outline2D": false,
+      "occludesActor": true,
+      "bounce": 0,
+      "speedCurve": [
+        1,
+        0.65,
+        0.22,
+        0.05,
+        0
+      ],
+      "orientation": "velocity",
+      "orientationOffset": 0,
+      "stretch": 2.2,
+      "outlineThickness": 6
+    }
+  ],
+  "effectMode": "cycle"
+}

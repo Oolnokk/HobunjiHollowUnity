@@ -18,10 +18,10 @@ const creatureRenderer = fs.readFileSync('docs/js/creature-genetics-render.js', 
 const overrides = JSON.parse(fs.readFileSync('docs/config/npcs/species-overrides.json', 'utf8'));
 const game = fs.readFileSync('docs/game.js', 'utf8');
 
-assert.match(creatureRenderer, /compositor\(clippedSource, patterns, dyeHex, cachePrefix, null, 'animal-surface-pattern'\)/,
+assert.match(creatureRenderer, /compositor\(clippedSource, patterns, dyeHex, cachePrefix, null, 'animal-surface-pattern', \{ \.\.\.\(compositorOptions \|\| \{\}\), fusedPrimaryCount(?:, pixelPriority: [\w$]+)? \}\)/,
   'animal Color Pools labels the shared two-pattern compositor pass separately from clothing weaving');
-assert.match(creatureRenderer, /patterns\.length > 1 \? \{ clearanceMultiplier: Math\.max\(3, Math\.min\(12/,
-  'animal surface-paint diagnostics expose the authored 3×..12× overpass path');
+assert.match(creatureRenderer, /overpass: overpass \? \{ clearanceMultiplier: Math\.max\(3, Math\.min\(12/,
+  'animal surface-paint diagnostics report clearance only for the separate overpass, never for fused motifs');
 
 assert.equal(overrides.npcs.banubu.species, 'grehlr', 'Banubu must be authored as Grehlr');
 assert.equal(overrides.npcs.banubu.kind, 'animal', 'Banubu must use the animal NPC route');
@@ -50,6 +50,8 @@ assert.match(namedAnimal, /syncSpeciesFromAppearance/, 'native animal form edits
 assert.match(namedAnimal, /appearance\.creatureKind = speciesId/, 'species selection must synchronize creature identity into appearance data');
 assert.match(namedAnimal, /appearance\.avatarType = 'animal'/, 'animal species must explicitly select the animal avatar route');
 assert.match(namedAnimal, /creatureColorOverrides/, 'runtime bridge must apply native editor custom-hex overrides');
+assert.match(namedAnimal, /creatureKindForProfile\(profile, options\) === 'grehlr' && genotype\.beard && genotype\.base\?\.color/,
+  'Named Grehlr NPCs must derive beard tint from the effective custom base coat, ignoring obsolete beard-only overrides');
 assert.match(namedAnimal, /animalOpacity/, 'runtime bridge must carry native editor opacity');
 assert.match(namedAnimal, /animalHatId/, 'runtime bridge must carry native editor animal headwear');
 assert.match(namedAnimal, /AnimalNpcHeadwear\.composeWithHat/, 'runtime render must reuse the restored animal headwear compositor');
@@ -92,6 +94,7 @@ assert.match(nativeAppearance, /humanCard\.style\.display = animal \? 'none' : '
 assert.match(nativeAppearance, /creatureGenotype/, 'native editor must persist breeding-compatible genotype data');
 assert.match(nativeAppearance, /class=\"colorSwatch animalNpcColor/, 'native editor must retain its original coat/pattern swatches');
 assert.match(nativeAppearance, /animalNpcPatternToggle/, 'native editor must retain per-pattern expression toggles');
+assert.match(nativeAppearance, /Uses body color/, 'Character Studio labels the Grehlr beard as base-colored rather than offering a dead swatch');
 assert.match(nativeAppearance, /animalNpcRepoPatternScale/, 'native animal editor must expose normalized surface-pattern scale per painted region');
 assert.match(nativeAppearance, /min="7" max="14"/, 'animal pattern scale cannot drop below the 7× minimum and leaves headroom beyond 10×');
 assert.match(nativeAppearance, /patternScale/, 'normalized animal pattern scale must persist in colorPoolPaint data rather than mutating the reusable repo pattern');
@@ -117,7 +120,7 @@ assert.ok(repoPicker.indexOf("color-fill.js") < repoPicker.indexOf("sprite-recol
 assert.match(feyExtras, /class=\"animalNpcCustomHex\"/, 'native extension must retain independent #RRGGBB fields for animal layers');
 assert.match(feyExtras, /id=\"animalNpcScaleMultiplier\"/, 'Fey/custom appearance controls must expose the named-animal in-game size multiplier next to the other non-genetic overrides');
 assert.match(feyExtras, /creatureScaleMultiplier/, 'Fey/custom appearance must persist the generic scale multiplier on the appearance record');
-assert.match(feyExtras, /Each base\/pattern layer has its own independent #RRGGBB override/, 'hex overrides must remain intentionally independent of breeding presets');
+assert.match(feyExtras, /Body colors A and B each accept an exact #RRGGBB override/, 'Fey/custom colors must not pretend the Grehlr beard has an independently selectable pigment');
 assert.match(feyExtras, /id=\"animalNpcOpacity\" type=\"range\"/, 'native extension must retain animal opacity control');
 assert.match(feyExtras, /id=\"animalNpcHatSelect\"/, 'native extension must retain animal hat selection');
 assert.match(feyExtras, /controlsSignature/, 'native extension must avoid rebuilding focused hex/select controls during polling');
@@ -129,6 +132,84 @@ assert.match(repoPicker, /character-studio-animal-fey-extras\.js/, 'Character St
 assert.match(repoPicker, /animal-npc-headwear\.js/, 'Character Studio must load animal headwear before the fey extras');
 assert.match(chathead, /banubu: 'grehlr'/, 'legacy Banubu chathead mapping remains backward compatibility only');
 assert.match(chathead, /hiki_hiki: 'drenkirra'/, 'legacy Hiki-hiki chathead mapping remains backward compatibility only');
+
+const editorSandbox = { // Directly executes both Character Studio animal modules without opening a DOM or starting polling loops.
+  console,
+  document: { readyState: 'loading', currentScript: null, addEventListener() {} },
+  location: { pathname: '/tools/character-studio/index.html' },
+  URL,
+  setInterval() {},
+  setTimeout() {},
+  SCRATCHBONES_CONFIG: { game: { creatureGenetics: { palettes: { default: [
+    { id: 'light', name: 'Light', hex: '#AABBCC', weight: 1 },
+    { id: 'dark', name: 'Dark', hex: '#445566', weight: 1 },
+  ] } } } },
+};
+editorSandbox.window = editorSandbox;
+vm.createContext(editorSandbox);
+vm.runInContext(nativeAppearance, editorSandbox, { filename: 'character-studio-animal-appearance.js' });
+vm.runInContext(feyExtras, editorSandbox, { filename: 'character-studio-animal-fey-extras.js' });
+const animalEditor = editorSandbox.CharacterStudioAnimalAppearance;
+const animalFey = editorSandbox.CharacterStudioAnimalFeyExtras;
+assert.deepEqual(Array.from(animalEditor.patternIdsFor('grehlr')), ['mitts', 'coloredstripe', 'beard', 'spectacles'],
+  'Character Studio fallback includes Grehlr beard in the correct painter/compositor order');
+assert.deepEqual(Array.from(animalEditor.patternIdsFor('nelk')), ['cape', 'brushtail', 'spectacles'],
+  'Character Studio Nelk fallback places brushtail above cape');
+const freshEditorGrehlr = animalEditor.defaultAnimalGenotype('grehlr'); // No separate beard pigment is created even if its expression is disabled.
+assert.equal(freshEditorGrehlr.beard.color, freshEditorGrehlr.base.color);
+const oldEditorGrehlr = animalEditor.normalizeGenotype('grehlr', {
+  base: { color: '#778899' }, beard: { color: '#FF0000', copies: 1, enabled: true },
+});
+assert.equal(oldEditorGrehlr.beard.color, oldEditorGrehlr.base.color,
+  'Character Studio normalizes a stale or independently imported Grehlr beard to its base coat');
+const customEditorGrehlr = animalFey.genotypeWithOverrides({
+  creatureKind: 'grehlr', creatureGenotype: oldEditorGrehlr,
+  creatureColorOverrides: { base: '#223344', beard: '#FFFFFF', secondary: '#554433' },
+});
+assert.equal(customEditorGrehlr.base.color, '#223344');
+assert.equal(customEditorGrehlr.beard.color, customEditorGrehlr.base.color,
+  'Fey exact-hex override on the base coat must also recolor the beard, ignoring old beard-only hex overrides');
+assert.equal(customEditorGrehlr.spectacles.color, '#554433',
+  'All secondary markings share the exact B override');
+assert.match(feyExtras, /return \['base', 'secondary'\]/,
+  'Character Studio Fey hex controls exclude the Grehlr beard');
+assert(!animalEditor.paintableSurfaceRegions('grehlr', oldEditorGrehlr).some(region => region.id === 'beard'),
+  'Character Studio Color Pools UI excludes redundant Grehlr beard paint regions');
+for (const [kind, pattern] of [['moot', 'overcoat'], ['drenkirra', 'bodystripes']]) {
+  const genes = animalEditor.normalizeGenotype(kind, { base: { color: '#112233' }, secondary: { color: '#aabbcc' }, [pattern]: { copies: 2, enabled: true } });
+  const regions = animalEditor.paintableSurfaceRegions(kind, genes);
+  assert.equal(regions.find(region => region.id === 'base').color, '#aabbcc', 'Inverted base paint swatch uses B');
+  assert.equal(regions.find(region => region.id === pattern).color, '#112233', 'Primary overlay is independently paintable using A');
+  genes[pattern].enabled = false;
+  assert.equal(animalEditor.paintableSurfaceRegions(kind, genes).find(region => region.id === 'base').color, '#112233', 'Inactive inversion leaves base paint swatch on A');
+}
+
+const bridgeSandbox = { // Exercises the actual named-NPC effective-genotype renderer bridge without scheduling browser polling.
+  console, location: { pathname: '/docs/index.html' },
+  document: { currentScript: null, readyState: 'loading', addEventListener() {},
+    querySelector() { return null; }, createElement() { return {}; }, head: { appendChild() {} } },
+  setTimeout() {}, setInterval() {}, clearInterval() {},
+};
+bridgeSandbox.window = bridgeSandbox;
+vm.createContext(bridgeSandbox);
+vm.runInContext(namedAnimal, bridgeSandbox, { filename: 'named-animal-npc.js' });
+const bridgeInput = { base: { color: '#445566' },
+  beard: { copies: 2, enabled: true, color: '#111111' },
+  spectacles: { copies: 1, enabled: true, color: '#222222' } }; // Old named-NPC beard pigment must be ignored after custom color overrides.
+const bridgeOutput = bridgeSandbox.NamedAnimalNpc.effectiveGenotype({ creatureKind: 'grehlr', appearance: {
+  creatureKind: 'grehlr', creatureGenotype: bridgeInput,
+  creatureColorOverrides: { base: '#AABBCC', beard: '#FFFFFF', secondary: '#00FF00' },
+} });
+assert.equal(bridgeOutput.beard.color, bridgeOutput.base.color,
+  'Named Grehlr NPC effective genetics use their exact-hex base override for the beard as well');
+assert.equal(bridgeOutput.spectacles.color, '#00FF00', 'Other named-animal custom markings share B');
+assert.equal(bridgeInput.beard.color, '#111111', 'Runtime overrides never mutate the underlying authored NPC record');
+const oldMoot = { base: { color: '#112233' }, mitts: { color: '#ff5500', copies: 1, enabled: true }, coloredneck: { color: '#aabbcc', copies: 2, enabled: true } }; // Deliberately out-of-order legacy keys without loaded registries.
+const mootOutput = bridgeSandbox.NamedAnimalNpc.effectiveGenotype({ creatureKind: 'moot', appearance: { creatureKind: 'moot', creatureGenotype: oldMoot } });
+assert.equal(mootOutput.secondary.color, '#aabbcc', 'Canonical overcoat order supplies legacy B independently of object insertion order');
+assert.equal(mootOutput.overcoat.color, '#112233');
+assert.equal(mootOutput.mitts.color, '#aabbcc');
+assert.equal(oldMoot.coloredneck.color, '#aabbcc');
 
 const storage = new Map();
 const sandbox = {

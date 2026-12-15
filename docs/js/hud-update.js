@@ -31,6 +31,7 @@
     digHookInstalled: false,
     textObserverInstalled: false,
     textRewriteCount: 0,
+    currencyGlyphCount: 0, // Counts newly styled numeric currency suffixes for mobile diagnostics.
     lastTextRewrite: null,
     lastDig: null,
   };
@@ -63,39 +64,90 @@
     return text;
   }
 
+  // Only amount suffixes are currency; never replace the g in ordinary words.
+  function currencyGlyphRuns(value) {
+    const text = String(value ?? '');
+    const pattern = /(?<![\w.,])\d[\d,]*(?:\.\d+)?[ \t]*g\b/g; // Finds compact or spaced ganang amounts, including signed amounts.
+    let offset = 0; // Tracks the start of the next Roman-font run.
+    let runs = null; // Allocated only when a currency suffix actually occurs.
+    for (const match of text.matchAll(pattern)) {
+      const glyphIndex = match.index + match[0].length - 1;
+      if (!runs) runs = [];
+      if (glyphIndex > offset) runs.push({ text: text.slice(offset, glyphIndex), currency: false });
+      runs.push({ text: 'g', currency: true });
+      offset = glyphIndex + 1;
+    }
+    if (runs && offset < text.length) runs.push({ text: text.slice(offset), currency: false });
+    return runs;
+  }
+
+  function installCurrencyGlyphStyle() {
+    if (!document.head?.appendChild || !document.createElement || document.getElementById?.('ganangCurrencyGlyphStyle')) return;
+    const style = document.createElement('style'); // Shared style for generated suffixes and existing shop/wallet suffix hosts.
+    style.id = 'ganangCurrencyGlyphStyle';
+    style.textContent = '@font-face{font-family:GanangCurrencyGlyph;src:url("assets/hud/tankanscript_rotated_flipped_horiz.otf") format("opentype");font-display:swap;unicode-range:U+0067}.ganang-currency-glyph,.wallet-unit,.sb-gold-suffix,.inv-wallet-suffix{font-family:GanangCurrencyGlyph,"KhymeryyanRomanLetters+Numbers",monospace!important;text-transform:none!important}';
+    document.head.appendChild(style);
+  }
+
   function rewriteCurrencyTextNode(node) {
     if (!node || node.nodeType !== 3 || typeof node.nodeValue !== 'string') return false;
     const before = node.nodeValue; // Used to preserve physical-metal wording whenever no currency-specific pattern matches.
-    const after = formatCurrencyText(before); // Used to translate only unambiguous legacy money phrases into ganang.
-    if (after === before) return false;
-    node.nodeValue = after;
-    loreEconomyDebug.textRewriteCount++;
-    loreEconomyDebug.lastTextRewrite = { before, after, at: Date.now() };
+    if (!/gold|\d[ \t]*g\b/i.test(before)) return false;
+    const parent = node.parentElement; // Restricts presentation changes to ordinary rendered HTML text.
+    if (parent && (parent.isContentEditable ||
+        parent.closest?.('script,style,textarea,select,option,pre,code,.ganang-currency-glyph,.wallet-unit,.sb-gold-suffix,.inv-wallet-suffix'))) return false;
+    const after = /gold/i.test(before) ? formatCurrencyText(before) : before;
+    if (after !== before) {
+      node.nodeValue = after;
+      loreEconomyDebug.textRewriteCount++;
+      loreEconomyDebug.lastTextRewrite = { before, after, at: Date.now() };
+    }
+    // Preserve the legacy normalization of standalone text nodes, but only
+    // insert glyph markup into attached HTML text, never SVG or detached nodes.
+    if (!parent || parent.namespaceURI !== 'http://www.w3.org/1999/xhtml' ||
+        !parent.replaceChild || !document.createDocumentFragment) return after !== before;
+    const runs = currencyGlyphRuns(after); // Preserve the exact textual value and wrap only the currency character.
+    if (!runs) return after !== before;
+    const fragment = document.createDocumentFragment();
+    for (const run of runs) {
+      if (!run.currency) {
+        fragment.appendChild(document.createTextNode(run.text));
+        continue;
+      }
+      const glyph = document.createElement('span');
+      glyph.className = 'ganang-currency-glyph';
+      glyph.textContent = run.text;
+      fragment.appendChild(glyph);
+      loreEconomyDebug.currencyGlyphCount++;
+    }
+    parent.replaceChild(fragment, node);
     return true;
   }
 
   function rewriteCurrencySubtree(root) {
-    if (!root) return 0;
-    // Every formatCurrencyText pattern requires the literal substring "gold"
-    // (case-insensitively) somewhere in the text, so a single native
-    // textContent scan lets this bail out of an entire irrelevant subtree in
-    // one call instead of manually recursing into every child/text node.
-    // This observer watches the whole document.body, so during combat --
-    // constant DOM churn from damage numbers, HUD bars, hit-flash class
-    // toggles, none of it about currency -- that recursion used to run in
-    // full on every single mutation batch.
-    if (!/gold/i.test(root.textContent || '')) return 0;
-    let changed = 0; // Used by diagnostics/tests to report how many visible text nodes were normalized.
-    if (rewriteCurrencyTextNode(root)) changed++;
-    const children = root.childNodes ? Array.from(root.childNodes) : [];
-    for (const child of children) changed += rewriteCurrencySubtree(child);
+    if (!root || root.nodeType === 1 && root.matches?.('script,style,textarea,select,option,pre,code,.ganang-currency-glyph')) return 0;
+    // One native textContent read rejects unrelated HUD churn before traversing.
+    if (!/gold|\d[ \t]*g\b/i.test(root.textContent || '')) return 0;
+    let changed = 0; // Counts rewritten text nodes for existing callers and diagnostics.
+    const pendingNodes = [root]; // Traverses only once; the old recursion re-read textContent for every nested element, which could rescan descendants quadratically.
+    while (pendingNodes.length) {
+      const node = pendingNodes.pop(); // Used to visit each element/text node once without recursion or temporary child arrays.
+      if (node.nodeType === 3) {
+        if (rewriteCurrencyTextNode(node)) changed++;
+        continue;
+      }
+      const children = node.childNodes; // Reads live child references so nested currency text is still discovered.
+      if (!children) continue;
+      for (let i = children.length - 1; i >= 0; i--) pendingNodes.push(children[i]);
+    }
     return changed;
   }
 
   function installCurrencyTextObserver() {
     if (currencyTextObserver) { loreEconomyDebug.textObserverInstalled = true; return true; }
     if (typeof MutationObserver !== 'function' || !document?.body) return false;
-    rewriteCurrencySubtree(document.body); // Normalizes any static or already-rendered currency copy before watching future menus/toasts/dialogue.
+    installCurrencyGlyphStyle();
+    rewriteCurrencySubtree(document.body); // Normalizes and styles existing currency copy before watching future menus/toasts/dialogue.
     currencyTextObserver = new MutationObserver(records => {
       for (const record of records || []) {
         if (record.type === 'characterData') rewriteCurrencyTextNode(record.target);
@@ -160,6 +212,7 @@
       kind: 'currency',
       suffix: 'g',
       formatText: formatCurrencyText,
+      glyphRuns: currencyGlyphRuns,
       rewriteSubtree: rewriteCurrencySubtree,
       installTextObserver: installCurrencyTextObserver,
     });
@@ -240,6 +293,8 @@
     });
   }
 
+  const keyHudMarkup = new WeakMap(); // Last source HTML for each actual HUD node, not browser-reserialized img markup.
+  let keyHudWrites = 0, keyHudWriteSkips = 0;
   function refreshKeyHud(btns) {
     if (!deps.keyHudEl) return;
     const item = deps.getActiveInventoryItem();
@@ -260,11 +315,11 @@
 
     // Action buttons → key prompts: first = [Space/E], second = [Q]
     btns.forEach((b, idx) => {
-      const keyLabel = idx === 0 ? 'E' : idx === 1 ? 'Q' : `F${idx}`;
+      const keyLabel = b.navigationAction || b.controlState==='rope' ? window.ActionPromptUI?.actionPromptGlyph?.(b.navigationAction?'enterTravel':b.inputAction, null, 'desktop') : idx === 0 ? 'E' : idx === 1 ? 'Q' : `F${idx}`; // Rope brake uses the real remapped Action 2 binding.
       const blocked  = !b.allowed;
       parts.push(
         `<div class="kh-group">` +
-        `<span class="kh-key${blocked ? '" style="opacity:0.35' : ''}">${keyLabel}</span>` +
+        (keyLabel ? `<span class="kh-key${blocked ? '" style="opacity:0.35' : ''}">${keyLabel}</span>` : '') +
         `<span class="kh-action ${b.style}${blocked ? ' blocked' : ''}">${b.icon} ${b.label}</span>` +
         `</div>`
       );
@@ -300,7 +355,16 @@
     parts.push('<div class="kh-div"></div>');
     parts.push('<div class="kh-group"><span class="kh-key">Esc</span><span class="kh-label">Menu</span></div>');
 
-    deps.keyHudEl.innerHTML = parts.join('');
+    const html = parts.join('');
+    if (keyHudMarkup.get(deps.keyHudEl) === html && deps.keyHudEl.firstChild) keyHudWriteSkips++;
+    else {
+      deps.keyHudEl.innerHTML = html;
+      keyHudMarkup.set(deps.keyHudEl,html);
+      keyHudWrites++;
+    }
+    // The canonical sprite renderer already deduplicates identical requests.
+    // Recheck it even if the text matches: two items may share a label/icon,
+    // and item definitions or asynchronously loaded art can change independently.
     if (item) {
       deps.applyItemSpriteIcon(deps.keyHudEl.querySelector('.kh-item-icon'), deps.ITEM_DEFS[item.key], item.key);
     }
@@ -330,6 +394,8 @@
 
   // ── Item scroll ────────────────────────────────────────
   let _lastItemScrollKey = null;
+  window.__keyHudWriteDebug = () => ({ writes:keyHudWrites, skipped:keyHudWriteSkips });
+
   function refreshItemScroll(stacks = deps.getInventoryStackItems()) {
     const n = stacks.length;
     const iBtnEl = deps.itemBtnEl;
@@ -450,23 +516,29 @@
     // refreshItemScroll/refreshActionBar (and the desktop item pill) each
     // re-filter-and-sort the whole inventory from scratch — this runs every
     // frame, and inventory contents don't change nearly that often.
+    const inventoryPerf=window.PerfProfiler?.begin('hud: inventory stack list');
     const stacks = deps.getInventoryStackItems();
+    window.PerfProfiler?.end(inventoryPerf);
 
     // Desktop: show active item in status pill (item scroll is hidden)
     if (deps.isDesktop) {
       const item = deps.getActiveInventoryItem(stacks);
       if (deps.spItem && item) {
-        deps.spItem.style.display = '';
-        deps.spItemDiv.style.display = '';
+        if (deps.spItem.style.display !== '') deps.spItem.style.display = '';
+        if (deps.spItemDiv && deps.spItemDiv.style.display !== '') deps.spItemDiv.style.display = ''; // Optional status-pill divider may be absent in a condensed HUD.
         const itemText = '[Tab] ' + itemIcon(item) + ' ' + item.label + ' ×' + (deps.inventory[item.key] || 0);
         if (itemText !== _hud.item) { _hud.item = itemText; deps.spItem.textContent = itemText; }
       }
     }
 
+    const scrollPerf=window.PerfProfiler?.begin('hud: item scroll');
     refreshItemScroll(stacks);
+    window.PerfProfiler?.end(scrollPerf);
     // refreshActionBar is called after actions and on tool/item change; the
     // dirty-key check makes it cheap to call here too for reticle updates
+    const archPerf=window.PerfProfiler?.begin('hud: action arch');
     deps.refreshActionBar(stacks);
+    window.PerfProfiler?.end(archPerf);
     if (deps.isMenuOpen()) {
       // Keep wallet display live while menu is open
       const wd = document.getElementById('invWalletAmount');
@@ -481,7 +553,7 @@
     formatCurrencyText,
     installCurrencyTextObserver,
     getDebug: () => ({ ...loreEconomyDebug, bronzeBarSellPrices: { ...loreEconomyDebug.bronzeBarSellPrices } }),
-    formatDebug: () => `Lore economy: Gold Ore ${loreEconomyDebug.goldOreSellPrice ?? '?'}g | Gold Bar ${loreEconomyDebug.goldBarSellPrice ?? '?'}g | dig hook ${loreEconomyDebug.digHookInstalled ? 'on' : 'off'} | text ${loreEconomyDebug.textObserverInstalled ? 'on' : 'off'} (${loreEconomyDebug.textRewriteCount}) | last dig ${loreEconomyDebug.lastDig ? JSON.stringify(loreEconomyDebug.lastDig) : 'none'}`,
+    formatDebug: () => `Lore economy: Gold Ore ${loreEconomyDebug.goldOreSellPrice ?? '?'}g | Gold Bar ${loreEconomyDebug.goldBarSellPrice ?? '?'}g | dig hook ${loreEconomyDebug.digHookInstalled ? 'on' : 'off'} | text ${loreEconomyDebug.textObserverInstalled ? 'on' : 'off'} (${loreEconomyDebug.textRewriteCount}; ${loreEconomyDebug.currencyGlyphCount} glyphs) | last dig ${loreEconomyDebug.lastDig ? JSON.stringify(loreEconomyDebug.lastDig) : 'none'}`,
   };
 
   window.HudUpdate = {

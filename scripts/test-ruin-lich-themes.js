@@ -13,14 +13,38 @@ const gameSource = fs.readFileSync('docs/game.js', 'utf8'); // Native player mov
 const bootstrapSource = fs.readFileSync('docs/js/dev-random-ruin-bootstrap.js', 'utf8'); // Ensures module is loaded after the composer runtime.
 assert.match(ruinSource, /const theme = .*requestedSeed/, 'Ruin theme must remain stable across generation retries');
 assert.match(ruinSource, /puzzleOptions\.lavaBasin = theme === 'hronal'/, 'Only Hronal generates lava basins');
-assert.match(ruinSource, /getRuntimeContext:\(\)=>ruin\?\{[^}]*floorSet:ruin\.floorSet,[^}]*ceilingY:ruin\.ceilingY/, 'Composer must receive the authoritative walkable set and ceiling');
+assert.match(ruinSource, /getRuntimeContext:\(\)=>ruin\?\{[^}]*floorSet:ruin\.floorSet,floorScope:SCOPE,floorOrigin:\{x:entryPadX,z:entryPadZ\},tileScale:RUIN_TILE_SCALE,ceilingY:ruin\.ceilingY/, 'Composer must receive the authoritative walkable set, floor coordinates and ceiling');
 assert.match(puzzlesSource, /state\?\.context\?\.theme !== 'hronal'\) return null/, 'Rope lava is Hronal-only');
-assert.match(fogSource, /tradition === 'kanthic' \? 1/, 'Kanthic rooms retain pure blackness');
+assert.match(fogSource, /kanthic: Object\.freeze\(\{ opacity:Object\.freeze\(\[\.42,\.78,1\]\), h:260,s:0,v:0,overlay:1 \}\)/, 'Kanthic default retains its solid black outer ring and darkness');
 assert.match(fogSource, /ruinTradition === 'tothal'\) return/, 'Tothal lantern illumination is disabled');
-assert.match(fogSource, /ruinLanternScale = 1/, 'Kanthic lantern shares the normal feathered radius');
-assert.match(fogSource, /getKanthicLanternRadiusTiles:\(\)=>tuning\.lantern\.radiusTiles,/, 'Kanthic uses the ordinary full-radius lantern');
-assert.doesNotMatch(fogSource, /ctx\.clip\(/, 'No hard camera-centered lantern clipping circle may survive');
+assert.match(fogSource, /const KANTHIC_LANTERN_RADIUS_SCALE = 2 \/ 2\.4;/, 'Kanthic default radius is 2 tiles');
+assert.match(fogSource, /ruinLanternScale = carriedLanternRadiusScale\(currentArea, ruinTradition\)/, 'The shared feathered mask uses the central lantern radius policy');
+{
+  // Execute the production policy instead of pinning its previous inline ternary.
+  const lightingWindow = { THREE: { Vector3: class {} }, WeatherFX: { init() {} } };
+  vm.runInNewContext(fogSource, { window: lightingWindow, performance: { now: () => 0 }, console });
+  const fog = lightingWindow.CloudForestFog;
+  const scale = fog.__test.carriedLanternRadiusScale;
+  const checkRadius = (area, tradition, expected) =>
+    assert.ok(Math.abs(2.4 * scale(area, tradition) - expected) < 1e-10, area + ': ' + tradition + ' radius');
+  checkRadius('map_i_dev_random_ruin', 'kanthic', 2);
+  checkRadius('map_i_dev_random_ruin', 'hronal', 2.4);
+  checkRadius('map_i_dev_random_ruin', 'tothal', 2.4); // Nominal radius only; the mask is still disabled above.
+  checkRadius('map_i_dev_random_ruin', null, 2.4);
+  checkRadius('map_i_town_mine_f_011', null, 2.2);
+  checkRadius('map_i_town_mine_f_060', null, 2.2);
+  checkRadius('map_i_town_mine_f_010', null, 2.4);
+  checkRadius('map_i_town_mine_f_081', 'kanthic', 2);
+  checkRadius('map_i_den_test', null, 2.4);
+  assert.equal(fog.getKanthicLanternRadiusTiles(), 2, 'rope consumers retain the actual Kanthic radius');
+}
+assert.match(fogSource, /getKanthicLanternRadiusTiles:\(\)=>tuning\.lantern\.radiusTiles\*KANTHIC_LANTERN_RADIUS_SCALE,/, 'Kanthic exposes the same live radius to rope and ruin light consumers');
+const lanternMaskSource = fogSource.slice(fogSource.indexOf('function drawLanternMasksCompat('), fogSource.indexOf('function ruinShadowPolygons(')); // Only the lantern path is forbidden from using a hard camera-centered clipping circle.
+assert(lanternMaskSource.length > 0, 'Shared lantern-mask function is present');
+assert.doesNotMatch(lanternMaskSource, /ctx\.clip\(/, 'No hard camera-centered lantern clipping circle may survive');
+assert.match(fogSource, /function renderKanthicGlyphFrame\(/, 'Kanthic glyphs are composited with real world depth rather than triangle-shaped Canvas2D cutouts');
 assert.match(fogSource, /KANTHIC_STANDARD_DARKNESS_ALPHA = 0\.95/, 'Kanthic darkness uses the shared underground ambient rendering pass');
+assert.match(fogSource, /radiusTiles: 2\.4,/, 'default lantern tuning remains 2.4 tiles, or 2 in Kanthic');
 assert.match(fogSource, /drawRuinTraditionLightMasks/, 'Ruin sources must be drawn through the central 2D overlay');
 assert.match(bootstrapSource, /dev-random-ruin-lich-themes\.js/, 'Loader must include the theme composer');
 const interiorSource=fs.readFileSync('docs/js/dev-random-ruin-interior-map.js','utf8'); // Ground height remains separate from the renderer's sinking height.
@@ -35,23 +59,23 @@ class Vector {
   applyAxisAngle() { return this; }
 }
 class Node {
-  constructor() { this.children = []; this.position = new Vector(); this.rotation = new Vector(); this.scale = new Vector(); this.matrix = {}; this.visible = true; this.disposed=false; this.userData={}; }
+  constructor() { this.children = []; this.position = new Vector(); this.rotation = new Vector(); this.scale = new Vector(); this.matrix = {}; this.visible = true; this.disposed=false; this.userData={}; this.layers={mask:1,enable(bit){this.mask|=1<<bit;}}; }
   add(...nodes) { for (const node of nodes) { node.parent = this; this.children.push(node); } }
   remove(node) { this.children = this.children.filter(child => child !== node); node.parent = null; }
   traverse(visitor) { visitor(this); for (const child of this.children) child.traverse(visitor); }
   updateMatrix() {}
   dispose() {this.disposed=true;}
 }
-class Geometry { constructor() {this.attributes={};this.indices=[];this.disposed=false;} rotateX(){return this;}rotateZ(){return this;}setAttribute(key,value){this.attributes[key]=value;return this;}getAttribute(key){return this.attributes[key];}setIndex(indices){this.indices=indices;return this;}dispose(){this.disposed=true;} }
-class Material { constructor(options) { Object.assign(this, options); } dispose() {} }
+class Geometry { constructor() {this.attributes={};this.indices=[];this.disposed=false;} rotateX(){return this;}rotateY(){return this;}rotateZ(){return this;}translate(){return this;}setAttribute(key,value){this.attributes[key]=value;return this;}getAttribute(key){return this.attributes[key];}setIndex(indices){this.indices=indices;return this;}dispose(){this.disposed=true;} }
+class Material { constructor(options) { Object.assign(this, options); } clone() { return new Material(this); } dispose() {} }
 class Mesh extends Node { constructor(geometry, material) { super(); this.isMesh = true; this.geometry = geometry; this.material = material; } }
-class Instances extends Mesh { constructor(geometry, material, count) { super(geometry, material); this.count = count; this.instanceMatrix = {}; this.isInstancedMesh=true; } setMatrixAt() {} }
+class Instances extends Mesh { constructor(geometry, material, count) { super(geometry, material); this.count = count; this.instanceMatrix = {}; this.isInstancedMesh=true; this.matrixWrites=0; } setMatrixAt(){this.matrixWrites++;} }
 const THREE = {
   Group:Node, Object3D:Node, Vector3:Vector, Mesh, InstancedMesh:Instances,
-  PlaneGeometry:Geometry, ConeGeometry:Geometry, TetrahedronGeometry:Geometry, BoxGeometry:Geometry,
+  PlaneGeometry:Geometry, ConeGeometry:Geometry, TetrahedronGeometry:Geometry, BoxGeometry:Geometry, CylinderGeometry:Geometry,
   BufferGeometry:Geometry,Float32BufferAttribute:class {constructor(array,itemSize){this.array=array;this.itemSize=itemSize;this.count=array.length/itemSize;}getX(i){return this.array[i*this.itemSize];}getY(i){return this.array[i*this.itemSize+1];}getZ(i){return this.array[i*this.itemSize+2];}},
   MeshBasicMaterial:Material, DoubleSide:2, RepeatWrapping:1,
-  TextureLoader:class { load(_url, done) { const texture = {dispose(){}}; done?.(texture); return texture; } },
+  TextureLoader:class { load(url, done) { const texture = {url,dispose(){}}; done?.(texture); return texture; } },
 }; // Lightweight renderer stand-ins preserve creation, instance batching and cleanup code paths.
 
 function setup(theme, playerX = 3.1, playerZ = 3.1, options = {}) {
@@ -65,7 +89,8 @@ function setup(theme, playerX = 3.1, playerZ = 3.1, options = {}) {
   const presentationHeights=[]; // Detect hazards stealing rope/bridge presentation height.
   const player = {x:playerX * 64, y:playerZ * 64, health:100, facing:3};
   const window = {
-    THREE, DevRandomRuinSimplePuzzles:{registerComposer(next) { composer = next; },respawnAtCheckpoint:options.respawnAtCheckpoint},
+    THREE, PersistentGroundFire:options.fireSources?{plasmFireSources:options.fireSources}:null,
+    DevRandomRuinSimplePuzzles:{registerComposer(next) { composer = next; },respawnAtCheckpoint:options.respawnAtCheckpoint},
     DevRandomRuinTileOccupancy:{
       solidAt:() => false, refresh() {}, clearSolids() {},
       addSolidBox(_id, box, enabled) { footprint = {box,enabled}; },
@@ -75,7 +100,7 @@ function setup(theme, playerX = 3.1, playerZ = 3.1, options = {}) {
     DevRandomRuin:{syncPlayerPresentationHeight(y) {presentationHeights.push(y);},setPresentationSink(d) {presentationHeights.push(-d);}},
     DevRandomRuinSanctum:{getState:()=>options.arena ? {layout:{arena:options.arena}} : null}, // Only the boss-emitter tests opt into a real sanctum boundary.
     AudioSystem:{gameAudioConfig:() => ({sfxVolume:1})},
-    CloudForestFog:{getKanthicLanternRadiusTiles:()=>options.lanternRadius??.9}, // Default: 2.4 × .375. Cap stress tests may suppress visibility without changing production logic.
+    CloudForestFog:{getKanthicLanternRadiusTiles:()=>options.lanternRadius??.9}, // Fixed fixture radius; cap stress tests may override visibility independently of production tuning.
     HobunjiSurfaceStretchUV:{
       mapGeometry(geo,settings){
         // The real nine-slice mapper is independently covered by
@@ -100,6 +125,7 @@ function setup(theme, playerX = 3.1, playerZ = 3.1, options = {}) {
   }; // Gameplay APIs stubbed at the contract boundaries, not duplicated in the tests.
   const document = {getElementById:() => null}; // The mobile diagnostics path intentionally handles a missing badge.
   const Audio = class {constructor(url){this.url=url;this.playbackRate=1;}play(){audioEvents.push({url:this.url,rate:this.playbackRate});return Promise.resolve();}};
+  vm.runInNewContext(require('fs').readFileSync('docs/js/planar-surfaces.js','utf8'),{window}); // Shared ice/icicle builders.
   vm.runInNewContext(themeSource, {window, document, Audio, console}, {filename:'dev-random-ruin-lich-themes.js'});
   const floorSet = new Set();
   for(let x=2;x<(options.maxX||12);x++)for(let z=2;z<12;z++)floorSet.add(x+','+z);
@@ -116,6 +142,64 @@ function setup(theme, playerX = 3.1, playerZ = 3.1, options = {}) {
   const api = window.DevRandomRuinLichThemes;
   const tick = (frames, seconds = .25) => {for (let index = 0; index < frames; index++) composer.update(kit, index * seconds * 1000, seconds);};
   return {api,kit,context,composer,player,tick,damageEvents,get impactCount(){return impactCount;},get afflictionCount(){return afflictionCount;},get footprint(){return footprint;}, audioEvents,mappedPatches,presentationHeights};
+}
+
+// Both isolated death fixtures execute the real checkpoint and rope helpers.
+// Mock only the physical floor and visual boundary, not checkpoint validation.
+function checkpointRecovery(env) {
+  const slice=(first,next)=>{
+    const start=puzzlesSource.indexOf('  function '+first+'(');
+    const end=puzzlesSource.indexOf('  function '+next+'(',start+1);
+    assert(start>=0&&end>start,'checkpoint runtime helper '+first+' is present');
+    return puzzlesSource.slice(start,end);
+  };
+  const state=env.state;
+  state.ropes??=[]; // The lich fixture has no ropes unless explicitly supplied.
+  state.ropeChains??=[];
+  const point=state.checkpoints.active.point;
+  const core=require('../docs/js/rope-core.js');
+  const source=slice('insideRopeChain','crossedRopeChainDeathPlane')+
+    slice('safeCheckpointPoint','activateCheckpoint')+
+    slice('restoreRopeGeometry','resetDepartedRopes')+
+    slice('respawnAtCheckpoint','buildCheckpoints');
+  return vm.runInNewContext(source+'\nrespawnAtCheckpoint;',{
+    DS:{sampleSupport(x,z,{minY,maxY}){
+      return Math.abs(x-point.x)<.01&&Math.abs(z-point.z)<.01&&point.y>=minY&&point.y<=maxY?{y:point.y}:null;
+    }},
+    ROPE_COLLISION_RADIUS:core.COLLISION_RADIUS,ropeBlockedAt:()=>false,
+    updateRopeVisual:rope=>(rope.bob=core.bobAt(rope)), // Actual pendulum geometry without WebGL.
+    ...env,
+  });
+}
+
+// Execute the actual shard owner with renderer stand-ins: retire, reuse, and cap a burst style.
+{
+  const start=themeSource.indexOf('  const MAX_RETIRED_SHARDS_PER_STYLE=');
+  const end=themeSource.indexOf('  function findMixedPillarRooms(',start);
+  assert(start>=0&&end>start,'the lich effect pool owner is present');
+  const shardWorld={group:new Node(),bursts:[],dummy:new Node()};
+  const fx=vm.runInNewContext('let world=shardWorld;\n'+themeSource.slice(start,end)+
+    '\n({emitShards,updateBursts,disposeShardBurst})',{THREE,shardWorld});
+  fx.emitShards(1,2,3,0x726359,3.1,24);
+  const first=shardWorld.bursts[0];
+  assert.equal(first.mesh.count,24,'one instanced draw owns a full shard spray');
+  assert.equal(first.mesh.matrixWrites,24,'new shards receive initial matrices before the first render tick');
+  for(let frame=0;frame<14;frame++)fx.updateBursts(.1);
+  assert.equal(shardWorld.bursts.length,0,'an expired shard burst leaves the rendered scene');
+  assert.equal(shardWorld.shardPool.get(first.key).length,1,'retired shard buffers are retained for reuse');
+  const writesBeforeReuse=first.mesh.matrixWrites;
+  fx.emitShards(4,5,6,0x726359,3.1,24);
+  assert.equal(first.mesh.matrixWrites,writesBeforeReuse+24,
+    'recycled shards are all rewritten immediately instead of showing the previous explosion positions');
+  assert.strictEqual(shardWorld.bursts[0].mesh,first.mesh,'the next burst reuses the same GPU instance buffer');
+  assert.equal(shardWorld.shardPoolHits,1,'mobile diagnostics count one actual effect reuse');
+  for(let frame=0;frame<14;frame++)fx.updateBursts(.1);
+  for(let i=0;i<5;i++)fx.emitShards(i,0,i,0x726359,3.1,24);
+  const five=shardWorld.bursts.map(burst=>burst.mesh);
+  for(let frame=0;frame<14;frame++)fx.updateBursts(.1);
+  assert.equal(shardWorld.shardPool.get(first.key).length,4,'retired per-style bursts have a bounded pool');
+  assert.equal(five.filter(mesh=>mesh.geometry.disposed).length,1,
+    'excess retired geometry is released rather than retained forever');
 }
 
 function assertPlasmSeams(t) {
@@ -149,16 +233,23 @@ function assertPlasmSeams(t) {
   assert.equal(t.api.snapshot().plasmTiles,initial,'Even death leaves stationary patches untouched');
   for(let z=2;z<12;z++)for(let x=2;x<12;x++)assert.equal(t.api.isPlasmAt(x+.5,z+.5),seed.has(x+','+z));
   assertPlasmSeams(t);
-  const start=puzzlesSource.indexOf('  function respawnAtCheckpoint('),end=puzzlesSource.indexOf('\n  function buildCheckpoints(',start);
-  const recovery={checkpoints:{active:{point:{x:3,y:0,z:3}},respawnCount:0},context:t.context,kit:t.kit};
-  const respawn=vm.runInNewContext('('+puzzlesSource.slice(start,end)+')',{
+  const rope={anchor:{x:4,y:4,z:4},length:1.65,restLength:3,yaw:1,restYaw:0,angle:.2,launchAngle:.1,omega:.5,attached:true,braking:true};
+  const recovery={checkpoints:{active:{point:{x:3,y:0,z:3}},respawnCount:0},context:t.context,kit:t.kit,ropes:[rope],activeRope:rope};
+  const respawn=checkpointRecovery({
     inRuin:()=>true,state:recovery,deps:t.kit.deps,composers:[t.composer],MAP_ID:'map_i_dev_random_ruin',
     restorePlayerScene(){},clearPlayerAfflictions(){},setPlayerWorld(){},restoreRopeEquipment(){},
-    clonePoint:p=>({...p}),CHECKPOINT_INVULN_MS:1000,performance:{now:()=>100},console,
+    clonePoint:p=>({...p}),CHECKPOINT_INVULN_MS:1000,performance:{now:()=>100},console,window:{},
   });
   t.player.maxHealth=100;t.player.health=0;
   assert.equal(respawn('combat'),true);
   assert.equal(t.player.health,50,'Checkpoint still restores health synchronously');
+  assert.equal(recovery.activeRope,null,'Combat death releases active rope ownership');
+  assert.equal(rope.length,3,'Combat death restores original rope length');
+  assert.equal(rope.yaw,0,'Combat death restores original rope yaw');
+  assert.equal(rope.angle,.1,'Combat death restores original rope angle');
+  assert.equal(rope.omega,0,'Combat death clears rope momentum');
+  assert.equal(rope.attached,false,'Combat death detaches rider');
+  assert.deepEqual(rope.bob,rope.lastSafeBob,'Death updates the rope collision origin');
   assert.equal(mesh(),original,'Respawn never reconstructs stationary plasm');
   const [x,z]=[...seed][0].split(',').map(Number);
   t.player.x=(x+.5)*64;t.player.y=(z+.5)*64;
@@ -212,10 +303,18 @@ function assertPlasmSeams(t) {
   t.kit.root.traverse(mesh => { if (mesh.name === 'tothal_falling_icicle') target.push(mesh); });
   assert.ok(target.length>=5,'Every 3x3 clear room cell should produce a cluster with just one draw call');
   for(const mesh of target){
+    assert.equal(mesh.layers.mask,3,'Room icicle retains world and outline layers');
     const attr=mesh.geometry.attributes.position;
     assert.ok(attr.count>=5*7*3,'Icicle meshes must contain several needles, batched in one mesh');
     const verts=attr.array;
     const triangles=verts.length/9;
+    // Each seven-triangle needle has a common top ring and tip. Signed volume about its top center must be positive.
+    for(let start=0;start<verts.length;start+=63){
+      const center=[0,0,0];for(let i=start;i<start+63;i+=9)for(let axis=0;axis<3;axis++)center[axis]+=verts[i+axis]/7;
+      let volume=0;
+      for(let i=start;i<start+63;i+=9){const a=verts.slice(i,i+3).map((v,j)=>v-center[j]),b=verts.slice(i+3,i+6).map((v,j)=>v-center[j]),d=verts.slice(i+6,i+9).map((v,j)=>v-center[j]);volume+=a[0]*(b[1]*d[2]-b[2]*d[1])+a[1]*(b[2]*d[0]-b[0]*d[2])+a[2]*(b[0]*d[1]-b[1]*d[0]);}
+      assert(volume>0,'Falling icicle must face outward');
+    }
     assert.ok(triangles>=35,'Each cluster contains at least five irregular cone needles');
   }
   const caps=[];
@@ -248,6 +347,7 @@ function assertPlasmSeams(t) {
   const bossMeshes=[];
   t.kit.root.traverse(node=>{if(node.name==='tothal_boss_falling_icicle')bossMeshes.push(node);});
   assert.equal(bossMeshes.length,1,'A trigger never builds the old 32-icicle room barrage');
+  assert.equal(bossMeshes[0].layers.mask,3,'Boss icicle uses the same depth outline layer');
   assert.equal(bossMeshes[0].geometry.attributes.position.count,7*3,'One drop has a single seven-triangle needle, not a batched cluster');
   assert.equal(bossMeshes[0].position.x,4,'The first icicle starts above Nanahi’s target');
   target.x=9*64;target.y=8*64;
@@ -262,6 +362,16 @@ function assertPlasmSeams(t) {
   assert.equal(followup[1].position.x,pursuing.x,'Later icicles use the current tracked position');
   assert.equal(t.api.snapshot().activeBossIcicles,2);
   assert.equal(followup[1].geometry.attributes.position.count,7*3,'Later drops also remain single needles');
+  // A full encounter reset must detach every boss-only icicle while leaving seeded room hazards untouched.
+  const ordinaryBefore=t.api.snapshot().icicles-2;
+  t.api.resetBossHazards(boss);
+  assert.equal(t.api.snapshot().bossIcicleEmitter,null,'Retiring Nanahi removes the moving icicle origin');
+  assert.equal(t.api.snapshot().activeBossIcicles,0,'No temporary boss icicles survive a sanctum reset');
+  assert.equal(t.api.snapshot().icicles,ordinaryBefore,'Seeded room icicles are not reset by the boss-specific cleanup');
+  assert.equal(followup[0].parent,null,'Already released boss needles are detached on retreat');
+  assert.equal(followup[1].parent,null,'Every in-flight boss needle is detached on retreat');
+  assert.equal(t.api.triggerBossBlizzard(boss),0,'A retired Nanahi emitter cannot release another needle');
+
   t.tick(30,.25);
   assert.equal(t.api.snapshot().activeBossIcicles,0,'Completed boss icicles are removed without keeping invisible mesh instances');
   assert.equal(followup[0].parent,null,'Shared-geometry icicle cleanup detaches the first temporary mesh');
@@ -403,6 +513,26 @@ function assertPlasmSeams(t) {
     'Friction decay must be frame-rate-independent at 30 and 60 fps');
   t.composer.clear();
 }
+{
+  const flames=[];
+  const t=setup('kanthic',11.5,11.5,{fireSources:()=>flames});
+  const lower=t.api.createPlasmPatch([{x:20,z:20,y:0},{x:21,z:20,y:0}],{ignoreClear:true,ttl:5});
+  const upper=t.api.createPlasmPatch([{x:20,z:20,y:8}],{ignoreClear:true,ttl:5});
+  assert(lower&&upper);
+  flames.push({x:20.5,z:20.5,y:0,radius:.6}); // Precisely one tile, on the lower story.
+  t.tick(1,.1);
+  assert(!lower.contains(20.5,20.5,0));
+  assert(lower.contains(21.5,20.5,0));
+  assert(upper.contains(20.5,20.5,8),'fire cannot cleanse an identical tile on a higher floor');
+  assert(lower.mesh.children.some(n=>n.name==='kanthic_plasm_seam_glow'),'partial timed cleanse preserves the animated seam');
+  flames[0].radius=1.5;t.tick(1,.1);
+  assert.equal(lower.isActive(),false,'last tile retires its timer and live handle');
+  assert(upper.isActive());
+  flames.length=0;
+  const renewed=t.api.createPlasmPatch([{x:20,z:20,y:0}],{ignoreClear:true,ttl:5});
+  assert(renewed?.isActive(),'new plasm can appear after fire is gone');
+  t.composer.clear();
+}
 console.log('Harlyao ruin lich-theme tests passed: static Kanthic patches, cached surfaces, shared lantern darkness, Tothal friction and icicles, teardown.');
 
 {
@@ -455,6 +585,23 @@ console.log('Harlyao ruin lich-theme tests passed: static Kanthic patches, cache
   t.composer.clear();
 }
 
+
+{
+  let recoveries=0; // Tracks the timed bomb puddle's fatal checkpoint recovery.
+  const t=setup('kanthic',-20.5,-20.5,{respawnAtCheckpoint(reason){
+    assert.equal(reason,'kanthic-plasm');recoveries++;return true;
+  }});
+  const puddle=t.api.createPlasmPuddle(-20.5,-20.5,{radius:1.1,ttl:5}); // Far from the fixed patch, so only the temporary hazard is contacted.
+  assert.ok(puddle&&puddle.contains(-20.5,-20.5),'the bomb creates a real timed patch at the player');
+  t.tick(5,.25); // 1.25 s: the player must still be able to escape.
+  assert.equal(recoveries,0,'temporary Kanthic plasm allows a short but real reaction window');
+  assert.ok(t.api.snapshot().sinking>.85,'temporary plasm sinks much faster than the permanent surface');
+  t.tick(1,.25);
+  assert.equal(recoveries,1,'temporary Kanthic plasm finishes its sink within 1.5 seconds');
+  puddle.dispose();
+  t.composer.clear();
+}
+
 {
   const t=setup('kanthic');
   let seed;
@@ -467,4 +614,92 @@ console.log('Harlyao ruin lich-theme tests passed: static Kanthic patches, cache
   t.player.x=seed.x*64;t.player.y=seed.z*64;t.tick(1);
   assert.ok(t.api.snapshot().sinking>0,'Elevated spell contact must not be masked by room plasm below');
   upper.dispose();t.composer.clear();
+}
+
+{
+  let respawn; // The mounted hazard calls the real checkpoint recovery function below.
+  const t=setup('kanthic',3.1,3.1,{respawnAtCheckpoint:reason=>respawn(reason)});
+  const shaftSource=fs.readFileSync('docs/js/ruin-jump-shaft.js','utf8');
+  const shaftWindow={DevRandomRuinLichThemes:t.api};
+  vm.runInNewContext(shaftSource,{self:shaftWindow});
+  const hub=require('../docs/js/shaft-hub.js').compose({
+    theme:'kanthic',seed:5,floors:2,shaft:23,spacing:6,traversal:'jumpPlatforms',
+  });
+  const parent=new Node(); // Mounted platform art, separate from the theme's plasm meshes.
+  const shaft=shaftWindow.RuinJumpShaft.mount(hub.jumpShaft,{
+    THREE,parent,DynamicSurfaces:{registerSurface(){},clearScope(){}},
+  });
+  shaft.tick();
+  assert.ok(shaft.getState().plasmSlabs>1,'The mounted shaft registers both the pit and platform plasm');
+  for(const platform of shaft.columns.values()) {
+    assert.deepEqual(platform.holder.children.map(child=>child.name),[platform.id+'-stone'],
+      'Kanthic slabs must leave the oil and safe stepping tiles free of purple trim');
+  }
+  const platform=hub.jumpShaft.platforms.find(p=>p.kind==='plasm');
+  const tile=platform.tiles[0];
+  const bomb=t.api.createPlasmPuddle(-20.5,-20.5);
+  const oilMeshes=[]; // Compare actual mounted surfaces with the temporary bomb puddle.
+  t.kit.root.traverse(mesh=>{if(mesh.name==='kanthic_plasm_connected_room_tiles')oilMeshes.push(mesh);});
+  assert.ok(oilMeshes.length>0);
+  assert.equal(bomb.mesh.material.map.url,'assets/textures/dark_oil.png.png');
+  assert.ok(oilMeshes.every(mesh=>mesh.material.map===bomb.mesh.material.map));
+
+  const getSupport=vm.runInNewContext(interiorSource.slice(interiorSource.indexOf('  let presentationSink ='),
+    interiorSource.indexOf('  function getPlayerGroundSupportY()'))+'\n({getPlayerSupportY,setPresentationSink});',{
+    ruin:{},deps:{getCurrentArea:()=> 'ruin'},MAP_ID:'ruin',lastPresentationElevation:0,
+  }); // Execute the real presentation offset, with a stale cached stand height on purpose.
+  const renderStandY=new Function('window','player','currentArea','wx','wz',gameSource.slice(gameSource.indexOf('        const supportedJump ='),
+    gameSource.indexOf('        const standY = knockbackVisualSurfaceY'))+'\nreturn ordinaryStandY;');
+  const renderWindow={DevRandomRuin:getSupport};
+  const jumpWindow={}; // Load the real PlayerJump reset used by checkpoint recovery.
+  vm.runInNewContext(fs.readFileSync('docs/js/player-jump.js','utf8'),{window:jumpWindow});
+  jumpWindow.PlayerJump.init({player:t.player});
+  const point={x:3.5,z:3.5,y:0}; // Simulated dry checkpoint below the elevated slab.
+  const checkpoints={active:{point},respawnCount:0};
+  respawn=checkpointRecovery({
+    window:jumpWindow,inRuin:()=>true,deps:{player:t.player},state:{checkpoints,kit:t.kit},
+    composers:[t.composer],MAP_ID:'ruin',CHECKPOINT_INVULN_MS:1200,performance,
+    restorePlayerScene(){},clearPlayerAfflictions(){},restoreRopeEquipment(){},clonePoint:p=>({...p}),
+    setPlayerWorld(p){
+      assert.equal(t.player.physicalFeetY,null,'The old platform height must clear before the checkpoint positions the player');
+      t.player.x=p.x*64;t.player.y=p.z*64;
+    },
+  });
+  t.player.x=(tile.x+.5)*64;
+  t.player.y=(tile.z+.5)*64;
+  t.player._freeJump={phase:'supported'};
+  t.player.physicalFeetY=platform.y;
+  assert.equal(renderStandY(renderWindow,t.player),platform.y);
+  t.tick(4);
+  getSupport.setPresentationSink(-t.presentationHeights.at(-1));
+  assert.ok(renderStandY(renderWindow,t.player)<platform.y-.5,'After a jump landing, the avatar visibly sinks while still alive');
+  assert.equal(t.player.health,100);
+  assert.equal(t.player.physicalFeetY,platform.y,'The player can still jump from the real support height');
+  t.player._freeJump.phase='air';
+  assert.equal(renderStandY(renderWindow,t.player),platform.y,'Airborne rendering ignores the old immersion immediately');
+  t.tick(1);
+  assert.equal(t.api.snapshot().sinking,0,'Jumping out resets immersion');
+  t.player._freeJump.phase='supported';
+  t.tick(1);
+  t.player.physicalFeetY=platform.y-.4;
+  t.tick(1);
+  assert.equal(t.api.snapshot().sinking,0,'The slab cannot keep sinking a player on a lower level');
+  t.player.physicalFeetY=platform.y;
+  t.tick(1);
+  const [dryX,dryZ]=platform.clearTiles[0].split(',').map(Number); // Clear stepping tile on the same slab.
+  t.player.x=(dryX+.5)*64;t.player.y=(dryZ+.5)*64;
+  t.tick(1);
+  assert.equal(t.api.snapshot().sinking,0,'Stepping onto bare stone clears immersion');
+  t.player.x=(tile.x+.5)*64;t.player.y=(tile.z+.5)*64;
+  t.player.maxHealth=100;
+  t.tick(11);
+  assert.equal(checkpoints.respawnCount,0,'Platform plasm allows the full escape window');
+  t.tick(1);
+  assert.equal(checkpoints.lastReason,'kanthic-plasm');
+  assert.equal(checkpoints.respawnCount,1);
+  assert.equal(t.player.health,50,'Fatal sinking uses normal checkpoint recovery');
+  assert.equal(t.player._freeJump,null,'Respawn releases the elevated jump support');
+  assert.equal(-t.presentationHeights.at(-1),0,'Checkpoint recovery clears the visible sink');
+  shaft.dispose();
+  t.composer.clear();
 }

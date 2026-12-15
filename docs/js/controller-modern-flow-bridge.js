@@ -136,7 +136,7 @@
     for (const [buttonId, actionId] of ACTION_BUTTONS) {
       const button = document.getElementById(buttonId); // Live rendered action slot used to map Sleep back to its remappable controller action.
       if (!button || button.classList?.contains?.('abt-hidden') || button.classList?.contains?.('blocked')) continue;
-      if (button.dataset?.action !== 'obj_interact') continue;
+      if (button.dataset?.worldInput || button.dataset?.action !== 'obj_interact') continue; // Remappable world rows use the live gameplay target.
       const label = button.querySelector?.('.abt-label')?.textContent || button.textContent || ''; // Authored action label distinguishes bed Sleep from every other generic object interaction.
       if (/\bSleep\b/i.test(String(label))) return { button, actionId };
     }
@@ -148,6 +148,7 @@
     if (window.ControllerUI?.isActive?.()) return false;
     const route = bedSleepAction(); // Used to claim only the controller action currently displaying the player's bed Sleep interaction.
     if (!route || !controllerActionPressed(frame, route.actionId)) return false;
+    if (window.InputBindings?.routeControllerWorldPress?.(configuredControllerBinding(route.actionId))) return true;
     const open = window.HobunjiSleepPassageActionBridge?.openSharedSleepPassage; // Parser-time bridge owns the same one-shot Well Rested token and legacy-input suppression used by keyboard/touch.
     if (typeof open !== 'function') {
       lastAction = 'bed Sleep unavailable: sleep passage bridge not ready';
@@ -156,7 +157,8 @@
     }
 
     window.ControllerInput.setOwner('menu'); // Claims this press before gameplay dispatch can invoke game.js's legacy sleepInBed() action.
-    const opened = open.call(window.HobunjiSleepPassageActionBridge);
+    let opened=false;
+    window.GameplayInputRouter.tapPhysical(route.actionId,{source:'controller-context:sleep'},(_id,phase)=>{if(phase==='release')opened=open.call(window.HobunjiSleepPassageActionBridge);});
     if (opened === false) {
       if (!window.ControllerUI?.isActive?.() && window.ControllerInput.owner === 'menu') window.ControllerInput.setOwner('gameplay');
       lastAction = 'bed Sleep failed to open';
@@ -172,13 +174,15 @@
     if (typeof document === 'undefined') return null;
     const button = document.getElementById('btnAction2'); // Action 2 is repurposed by CalendarSystem only while the player is seated in a usable chair.
     if (!button || button.classList.contains('abt-hidden') || button.classList.contains('blocked')) return null;
-    return button.dataset?.action === 'calendar_wait' ? button : null;
+    return !button.dataset?.worldInput && button.dataset?.action === 'calendar_wait' ? button : null;
   }
 
   function tryOpenSeatedWait(frame) {
+    if (window.GameplayInputRouter?.seatedControlsOwned) return false; // Canonical gameplay owns this press and release.
     if (window.ControllerInput?.owner !== 'gameplay') return false;
     if (window.ControllerUI?.isActive?.()) return false;
     if (!controllerActionPressed(frame, SEATED_WAIT_ACTION_ID) || !seatedWaitButton()) return false;
+    if (window.InputBindings?.routeControllerWorldPress?.(configuredControllerBinding(SEATED_WAIT_ACTION_ID))) return true;
     const open = window.CalendarSystem?.openTimePassage; // CalendarSystem remains the single owner of wait duration, time passage, iris animation and resource/calendar effects.
     if (typeof open !== 'function') {
       lastAction = 'seated wait unavailable: CalendarSystem not ready';
@@ -187,7 +191,8 @@
     }
 
     window.ControllerInput.setOwner('menu'); // Claims the same frame before gameplay dispatch can consume the remapped Action 2 press as an ordinary tool/item action.
-    const opened = open.call(window.CalendarSystem, 'wait');
+    let opened=false;
+    window.GameplayInputRouter.tapPhysical(SEATED_WAIT_ACTION_ID,{source:'controller-context:wait'},(_id,phase)=>{if(phase==='release')opened=open.call(window.CalendarSystem,'wait');});
     if (opened === false) {
       if (!window.ControllerUI?.isActive?.() && window.ControllerInput.owner === 'menu') window.ControllerInput.setOwner('gameplay');
       lastAction = 'seated wait failed to open';
@@ -221,10 +226,10 @@
       const button = document.getElementById(buttonId);
       if (!button || button.classList?.contains?.('abt-hidden') || button.classList?.contains?.('blocked')) continue;
       const renderedAction = String(button.dataset?.action || '');
-      if (!POINTER_ONLY_ACTIONS.has(renderedAction) || !controllerActionPressed(frame, actionId)) continue;
+      if (button.dataset?.worldInput || !POINTER_ONLY_ACTIONS.has(renderedAction) || !controllerActionPressed(frame, actionId)) continue;
+      if (window.InputBindings?.routeControllerWorldPress?.(configuredControllerBinding(actionId))) return true;
       const pointerId = ++syntheticPointerId; // One id spans down/up so pointer-owned contextual modules see a normal single tap gesture.
-      button.dispatchEvent(pointerEvent('pointerdown', button, pointerId));
-      button.dispatchEvent(pointerEvent('pointerup', button, pointerId));
+      window.GameplayInputRouter.tapPhysical(actionId,{source:'controller-context:'+actionId},(_id,phase)=>button.dispatchEvent(pointerEvent(phase==='press'?'pointerdown':'pointerup',button,pointerId)));
       lastAction = `${renderedAction} opened through rendered Action ${actionId.slice(-1)}`;
       log(lastAction);
       return true;

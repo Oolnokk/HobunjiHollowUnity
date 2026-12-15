@@ -8,6 +8,7 @@ const path = require('node:path');
 const read = name => fs.readFileSync(path.join(__dirname, '..', name), 'utf8');
 const jumpSource = read('docs/js/player-jump.js'); // Shared airborne state under test.
 const ropeSource = read('docs/js/hanging-ropes.js'); // Outdoor rope riding and automatic catch owner.
+const surfaceSource = read('docs/js/dynamic-surfaces.js'); // Actual story-pit registry used by fatal plane detection.
 const ruinSource = read('docs/js/dev-random-ruin-simple-puzzles.js'); // Ruin integration must retain special hazards.
 for (const [name, source] of [['player-jump',jumpSource],['hanging-ropes',ropeSource],['ruin-ropes',ruinSource]]) {
   new vm.Script(source, { filename:name });
@@ -16,6 +17,12 @@ assert(ruinSource.includes('catchAirborneRope, // Called by PlayerJump'), 'ruins
 assert(ruinSource.includes('external:true, source:\'ruin rope swing\''), 'ruin release creates shared airborne state');
 assert(ruinSource.includes('PlayerJump?.airControl?.(0.6)'), 'ruin free flight allows direction while retaining the release velocity');
 assert(ruinSource.includes('PlayerJump?.syncExternalFlight?.(f)'), 'ruin renderer receives the shared physical feet');
+
+function storySurfaces(){
+  const window={}; // Each test owns its pit records; no shared state between fixtures.
+  vm.runInNewContext(surfaceSource,{window,console},{filename:'dynamic-surfaces.js'});
+  return window.DynamicSurfaces;
+}
 
 const TILE=64; // Same unit conversion as the live game's player coordinates.
 function world() {
@@ -80,11 +87,19 @@ function world() {
   assert.equal(t.player._freeJump?.phase,'rope','jumping toward the rope catches it automatically');
   assert.equal(t.window.HangingRopes.debugSnapshot().activePlayerRope,'outdoor-swing');
   assert(Number.isFinite(t.player.physicalFeetY),'rope rider retains physical elevation');
+  assert.equal(t.window.HangingRopes.getRidingRope(),rope);
+  assert(t.window.HangingRopes.setRiderBrake(rope,true));
+  assert.equal(rope.braking,true);
+  t.step();assert.equal(rope.omega,0,'outdoor brake uses shared pendulum solver');
+  assert(t.window.HangingRopes.setRiderBrake(rope,false));
+  assert.equal(rope.braking,false);
   const before=t.player.physicalFeetY;
   for(let i=0;i<8;i++)t.step();
   assert(Number.isFinite(t.player.physicalFeetY)&&t.player._freeJump?.phase==='rope');
   assert(t.window.HangingRopes.releaseActiveRope(),'releasing a rope produces a normal ballistic jump');
   assert.equal(t.player._freeJump.phase,'air');
+  assert.equal(t.window.HangingRopes.getRidingRope(),null);
+  assert.equal(t.window.HangingRopes.setRiderBrake(rope,true),false,'old rider cannot reclaim brake after release');
   assert(Number.isFinite(t.player._freeJump.vx)&&Number.isFinite(t.player._freeJump.vy));
   assert.equal(t.player._freeJump.ropeId,'outdoor-swing','release excludes the just-dismounted rope from immediate re-catching');
   t.input.x=0;
@@ -142,7 +157,7 @@ function world() {
 // specially tagged rope-chain links. It must never recatch the released rope.
 {
   const start=ruinSource.indexOf('  function catchAirborneRope(f, from = null) {');
-  const end=ruinSource.indexOf('\n\n  function createLavaMaterial() {',start);
+  const end=ruinSource.indexOf('\n  // Lava material and world-UV lava geometry now live in js/planar-surfaces.js',start);
   assert(start>=0&&end>start,'the ruin shares one airborne catch routine');
   const rope={id:'another-ordinary-rope',attached:false,burden:null};
   let catches=0; // Confirms both owner-controlled releases and ordinary airborne approaches reach the real catch path.
@@ -170,6 +185,136 @@ function world() {
   assert.equal(swept(fast,{x:2.5,y:.4,z:3.5}),true,
     'a fast ruin rope release catches a grip even when both frame endpoints miss');
   assert(caughtAt>=3.05&&caughtAt<=3.35,'the catch happens on the swept path');
+}
+// Shaft ropes cannot be grabbed by Action 1, including from another floor with
+// the same X/Z. A physical airborne approach catches the visible end instead.
+{
+  const core=require('../docs/js/rope-core.js');
+  assert(!ruinSource.includes('function attachRope('),'direct grab paths must be retired');
+  assert(!ruinSource.includes("label:'Grab Rope'"),'rope proximity must never claim Action 1');
+  assert(ruinSource.includes('HangingRopes?.adoptRope?.(rope'),'ruin ropes support burdens on their own pendulum instance');
+  const rope={...core.create({anchor:{x:0,y:13,z:0},length:4.14}),
+    id:'shaft-test',shaftRopeId:'shaft-test',launchPad:{x:0,z:0,w:2,d:2,y:8}};
+  rope.bob=core.bobAt(rope);
+  assert.equal(core.catchesAirborne(rope,{x:0,y:0,z:0},{endOnly:true}),false,
+    'a lower story cannot catch an upper shaft rope merely by matching X/Z');
+  assert.equal(core.catchesAirborne(rope,{...rope.bob},{endOnly:true}),true,
+    'the visible shaft brush tip remains a legal airborne catch');
+  const state={flight:null,activeRope:null,ropes:[rope],controls:[],context:{singleRoomTrial:true}}; // Exercised by the real held-adjust interaction.
+  const player={x:0,y:0,inputStrength:1,inputX:-1,inputY:0,vx:0,vy:0};
+  let riderPoint=null,holsters=0,resets=0; // The mock records control transfer, never another rope simulator.
+  const window={PlayerJump:{reset:()=>{resets++;}}};
+  let cameraYaw=0,bodyYaw=null;
+  const deps={player,TILE:1,showToast:()=>{},getActiveCamera:()=>({getWorldDirection:v=>Object.assign(v,{x:Math.cos(cameraYaw),z:Math.sin(cameraYaw)})}),setFacingAngle:y=>{bodyYaw=y;}};
+  const grabStart=ruinSource.indexOf('  function catchRopeInFlight(rope,f) {');
+  const grabEnd=ruinSource.indexOf('  // Ordinary jumps and unscripted falls',grabStart);
+  assert(grabStart>=0&&grabEnd>grabStart,'the original airborne catch must transfer to pendulum state');
+  const catchRopeInFlight=new Function('state','window','RopeCore','holsterRopeEquipment',
+    'updateRopeVisual','clonePoint','setPlayerWorld','deps',
+    ruinSource.slice(grabStart,grabEnd)+'\nreturn catchRopeInFlight;')(
+      state,window,core,()=>{holsters++;},r=>(r.bob=core.bobAt(r)),p=>({...p}),
+      p=>{riderPoint=p;},deps);
+  const pickStart=ruinSource.indexOf('  function catchAirborneRope(f, from = null) {');
+  const pickEnd=ruinSource.indexOf('\n  // Lava material and world-UV lava geometry now live in js/planar-surfaces.js',pickStart);
+  const catchAirborne=new Function('state','inRuin','ropeCatchPoint','catchRopeInFlight',
+    ruinSource.slice(pickStart,pickEnd)+'\nreturn catchAirborneRope;')(
+      state,()=>true,(r,p)=>core.catchesAirborne(r,p,{endOnly:!!r.shaftRopeId}),catchRopeInFlight);
+  assert.equal(catchAirborne({x:0,y:0,z:0,vx:2,vy:0,vz:0}),false,'wrong-floor contact never attaches');
+  assert.equal(catchAirborne({...rope.bob,vx:-2,vy:1,vz:0}),true,'an airborne approach catches the brush tip');
+  assert.equal(state.activeRope,rope);
+  assert.equal(rope.attached,true);
+  assert.equal(holsters,1);
+  assert.equal(resets,1);
+  assert.deepEqual(riderPoint,rope.bob);
+  assert(rope.omega<0,'incoming motion starts the backswing without Action 1 momentum injection');
+
+  const updateStart=ruinSource.indexOf('  function ropeIntent(');
+  const updateEnd=ruinSource.indexOf('  function updateIdleRope(',updateStart);
+  const updateAttachedRope=new Function('RopeCore','deps','updateRopeVisual','clonePoint','setPlayerWorld','sweptRopePoint','ropeDirection','window',
+    ruinSource.slice(updateStart,updateEnd)+'\nreturn updateAttachedRope;')(
+    core,deps,r=>(r.bob=core.bobAt(r)),p=>({...p}),
+    p=>{riderPoint=p;},()=>({blocked:false}),{},window);
+  for(let i=0;i<20;i++)updateAttachedRope(rope,.016);
+  assert(rope.angle<-.1,'the normal rope pendulum continues to pump after automatic catch');
+  const swingBeforeBrake=Math.abs(rope.angle); // The authored shaft rider and ordinary ropes use the same held straightener.
+  const controlsStart=ruinSource.indexOf('  function getRidingRope() {');
+  const controlsEnd=ruinSource.indexOf('  function getInteractionControls() {',controlsStart);
+  assert(controlsStart>=0&&controlsEnd>controlsStart,'rope adjust exposes its real control-state owner');
+  const setRiderBrake=new Function('state','inRuin','updateAttachedRope',
+    ruinSource.slice(controlsStart,controlsEnd)+'\nreturn setRiderBrake;')(
+      state,()=>true,updateAttachedRope);
+  const holdAdjust={onHoldStart:()=>assert(setRiderBrake(rope,true)),onHoldEnd:()=>assert(setRiderBrake(rope,false))}; // Exercise the actual provider called by the canonical physical executor.
+  holdAdjust.onHoldStart();
+  assert.equal(rope.braking,true,'the real held-action starts straightening');
+  player.inputX=0;player.inputY=1;
+  updateAttachedRope(rope,.05);
+  assert.equal(rope.omega,0,'shaft Adjust immediately cancels its inherited swing momentum');
+  assert(Math.abs(rope.angle)<swingBeforeBrake,'shaft Adjust lerps its rope back toward straight down');
+  assert.equal(rope.yaw,0,'braking keeps the shaft rope on its intended swing plane');
+  player.inputX=1;player.inputY=0;
+  updateAttachedRope(rope,.05);
+  assert.equal(rope.length,4.14,'braking must not shorten the authored shaft rope');
+  for(let i=0;i<40;i++)updateAttachedRope(rope,.05);
+  assert.equal(rope.angle,0,'holding Adjust settles a shaft rope exactly vertical');
+  assert.equal(rope.omega,0,'the shaft finishes with no leftover swing velocity');
+  holdAdjust.onHoldEnd();
+  assert.equal(rope.braking,false,'releasing the adjust hold returns control to ordinary rope pumping');
+  player.inputX=0;player.inputY=0;
+  updateAttachedRope(rope,.05);
+  assert.equal(rope.angle,0,'the former momentum must not restart the swing when the hold ends');
+  assert.equal(rope.omega,0,'neutral input leaves the rider stationary');
+  player.inputX=1;
+  updateAttachedRope(rope,.05);
+  assert(rope.angle>0&&rope.omega>0,'movement after a complete held adjustment starts a new swing');
+  assert.equal(rope.yaw,0,'restarting preserves the authored shaft swing plane');
+  assert.equal(rope.length,4.14,'restarting preserves the authored shaft rope length');
+  assert.deepEqual(riderPoint,rope.bob);
+  rope.shaftRopeId=null;rope.angle=0;rope.omega=0;
+  holdAdjust.onHoldStart();cameraYaw=Math.PI/2;player.inputX=0;player.inputY=1;
+  updateAttachedRope(rope,.05);
+  assert.equal(bodyYaw,Math.PI/2,'body facing owner follows camera');
+  assert.equal(rope.yaw,Math.PI/2,'real adjust tick aims rope');
+  assert(rope.length<4.14,'camera-forward movement shortens rope');
+  cameraYaw=Math.PI;holdAdjust.onHoldEnd();
+  assert.equal(rope.yaw,Math.PI,'release captures latest camera bearing without another tick');
+  assert.equal(rope.braking,false);
+  rope.length=4.14;rope.braking=true;
+  core.stepAttached(rope,{forward:0,side:1,cameraYaw:Math.PI/2},.05,()=>false);
+  assert.equal(rope.yaw,Math.PI/2,'camera bearing overrides old side-stick yaw');
+  core.stepAttached(rope,{forward:1,side:0,cameraYaw:Math.PI},.05,()=>true);
+  assert.equal(rope.yaw,Math.PI/2,'blocked adjustment rolls back camera yaw');
+  assert.equal(rope.length,4.14,'blocked adjustment rolls back length');
+}
+// Every generated ruin rope is also the SAME object consumed by the burden
+// attachment system; registering one does not create a second pendulum.
+{
+  const t=world();
+  const core=t.window.RopeCore;
+  const sourceStart=ruinSource.indexOf('  function registerRuinRope(rope) {');
+  const sourceEnd=ruinSource.indexOf('  function disposeRopeObject(rope) {',sourceStart);
+  assert(sourceStart>=0&&sourceEnd>sourceStart,'the ruin shares one rope registration hook');
+  const sharedScene={add(){}};
+  const state={ropes:[],context:{scene:sharedScene}};
+  const register=new Function('state','window','MAP_ID',
+    ruinSource.slice(sourceStart,sourceEnd)+'\nreturn registerRuinRope;')(
+      state,t.window,'zone-test');
+  const rope={...core.create({anchor:{x:3.1,y:2.1,z:3.5},length:1.7}),
+    id:'ruin-burden-hook'};
+  rope.bob=core.bobAt(rope);
+  assert.strictEqual(register(rope),rope);
+  assert.strictEqual(state.ropes[0],rope,'the traversal runtime retains the exact registered rope');
+  assert.strictEqual(t.window.HangingRopes.ropes[0],rope,'HangingRopes adopts that same rope without cloning its state');
+  assert.equal(rope.external,true,'adopted ropes are stepped only once by the ruin owner');
+  const burden={id:'swing-cask',mapId:'zone-test',carried:false,exploded:false,
+    group:{quaternion:{identity(){}},scale:{setScalar(){}},position:{set(){}}}};
+  assert(t.window.HangingRopes.attach(rope,burden),'the shared rope accepts a carried/placed burden');
+  assert.strictEqual(rope.burden,burden);
+  assert.strictEqual(burden.rope,rope);
+  assert.equal(t.window.HangingRopes.catchAirborneRope({...rope.bob,vx:0,vy:0,vz:0}),false,
+    'a burden-occupied rope is never a competing player grab');
+  assert(t.window.HangingRopes.removeRope(rope));
+  assert.equal(burden.rope,null,'removing a ruin rope releases the burden registry reference');
+  assert.equal(t.window.HangingRopes.ropes.length,0,'a reroll cannot leave a stale burden hook');
 }
 // Ruin ledge falls use the same entry point when directional movement is held.
 {
@@ -206,3 +351,79 @@ function world() {
   assert.equal(calls,1);
 }
 console.log('shared airborne rope ok');
+
+// Fatal plane uses story-specific heights and a swept bank-edge crossing.
+{
+  const from=ruinSource.indexOf('  function insideRopeChain(');
+  const to=ruinSource.indexOf('  function instantRopeChainDeath(',from);
+  const bounds={minX:0,maxX:4,minZ:0,maxZ:4};
+  const state={ropeChains:[{floorY:0,bounds},{floorY:6,bounds,external:true}]};
+  const DS=storySurfaces();
+  const {ropeChainPitAt,crossedRopeChainDeathPlane:cross}=new Function('state','inRuin','DS',
+    ruinSource.slice(from,to)+'\nreturn {ropeChainPitAt,crossedRopeChainDeathPlane};')(state,()=>true,DS);
+  assert.equal(ropeChainPitAt(2,2,6).floorY,6,'upper story is not claimed by native lower hall');
+  assert.equal(ropeChainPitAt(2,2,3),null,'space between stories is not ground');
+  assert.equal(cross(2,2,6,5.4),true,'upper abyss kills before lower landing');
+  assert.equal(cross(2,2,5,4.8),false,'fall below unrelated upper pit is not fatal');
+  assert.equal(cross(4.2,2,6,5,3.6,2),true,'crossing below pit before exiting bank is fatal');
+  assert.equal(cross(4.2,2,6,5,4.1,2),false,'safe bank fall is not a pit death');
+  // A physical wing pit exists before its rope-chain runtime is linked.
+  DS.registerPit({id:'unlinked-wing',scope:'test',bounds,storyY:12,bottomY:9});
+  assert.equal(cross(2,2,12,11.4),true,'unlinked wing pit kills before lower-story landing');
+  assert.equal(cross(2,2,11,10.8),false,'unrelated elevations do not trigger the upper pit');
+  assert.equal(cross(4.2,2,12,11,3.6,2),true,'swept edge crossing also works before rope linking');
+  DS.clearScope('test');
+  assert.equal(cross(2,2,12,11.4),false,'disposed wing pit no longer kills');
+}
+// Room departure resets physical and visible rope geometry, but never steals a burden.
+{
+  const from=ruinSource.indexOf('  function restoreRopeGeometry(');
+  const to=ruinSource.indexOf('  function updateRopes(',from);
+  const core=require('../docs/js/rope-core.js');
+  const rope={...core.create({anchor:{x:2,y:4,z:2},length:2}),restLength:3,restYaw:0,launchAngle:.1,roomId:'r'};
+  const state={ropes:[rope],ropeChains:[],context:{meta:{rooms:[{id:'r'}]}}};
+  const p={x:2,y:0,z:2};
+  const {restoreRopeGeometry,resetDepartedRopes}=new Function('state','deps','window','playerWorld','roomBounds','clonePoint','updateRopeVisual',
+    ruinSource.slice(from,to)+'\nreturn {restoreRopeGeometry,resetDepartedRopes};')(
+      state,{player:{}},{},()=>p,()=>({minX:0,maxX:4,minZ:0,maxZ:4}),core.clonePoint,r=>(r.bob=core.bobAt(r)));
+  resetDepartedRopes();assert.equal(rope.length,2,'stay in room preserves adjustment');
+  p.x=5;resetDepartedRopes();assert.equal(rope.length,3,'leave room restores length');
+  assert.equal(rope.angle,.1,'authored rest angle restored');assert.deepEqual(rope.bob,rope.lastSafeBob);
+  rope.length=2;rope.burden={};restoreRopeGeometry(rope);assert.equal(rope.length,2,'burden rope is preserved');
+  rope.burden=null;restoreRopeGeometry(rope);assert.equal(rope.length,3,'death reset restores reach');
+}
+
+ // Production PlayerJump must stop before accepting the lower story and preserve the respawn's new position.
+{
+  const t=world(),player=t.player;
+  const from=ruinSource.indexOf('  function insideRopeChain(');
+  const to=ruinSource.indexOf('  function instantRopeChainDeath(',from);
+  const state={ropeChains:[]}; // Deliberately unlinked: PlayerJump must honor the physical registry alone.
+  const DS=storySurfaces();
+  DS.registerPit({id:'flight-wing',scope:'test',bounds:{minX:2,maxX:3,minZ:3,maxZ:4},storyY:4,bottomY:2});
+  const cross=new Function('state','inRuin','DS',ruinSource.slice(from,to)+'\nreturn crossedRopeChainDeathPlane;')(state,()=>true,DS);
+  let deaths=0,landings=0;
+  t.window.FallSystem.land=()=>{landings++;};
+  t.window.DevRandomRuinSimplePuzzles={crossedRopeChainDeathPlane:cross,instantRopeChainDeath(){
+    deaths++;t.window.PlayerJump.reset();player.x=TILE;player.y=TILE;player.physicalFeetY=4;return true;
+  }};
+  t.window.PlayerJump.beginFlight({x:2.5,y:4.2,z:3.5,vx:0,vy:-5,vz:0},{source:'rope-chain test'});
+  for(let i=0;i<20&&!deaths;i++)t.step();
+  assert.equal(deaths,1,'ordinary jump runs fatal crossing before landing');
+  assert.equal(landings,0,'no lower-story landing impact runs');
+  assert.equal(player.x,TILE,'death returns the player to checkpoint');
+  assert.equal(player.physicalFeetY,4,'jump tick must not overwrite the new spawn height');
+  assert.equal(player._freeJump,null,'old flight ownership is cleared');
+}
+ // Checkpoint support must stay on the intended story and reject abyss coordinates.
+{
+  const from=ruinSource.indexOf('  function safeCheckpointPoint(');
+  const to=ruinSource.indexOf('  function activateCheckpoint(',from);
+  const samples=[];
+  const DS={sampleSupport(x,z,opts){samples.push(opts);return x>2.2?{y:6.12}:null;}};
+  const safe=new Function('DS','ropeChainPitAt','ropeBlockedAt','ROPE_COLLISION_RADIUS',
+    ruinSource.slice(from,to)+'\nreturn safeCheckpointPoint;')(DS,(x,z)=>x<2.3,()=>false,.24);
+  assert.deepEqual(safe({x:2,y:6,z:3}),{x:2.35,y:6.12,z:3},'unsupported checkpoint moves to nearby safe support');
+  assert(samples.every(o=>o.minY===5.55&&o.maxY===6.45),'never query another story during recovery');
+  assert.equal(safe({x:0,y:6,z:3}),null,'no floor means canonical fallback, not false success');
+}

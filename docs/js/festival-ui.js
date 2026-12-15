@@ -117,7 +117,8 @@
     // ControllerUI enters this detail group with scroll:false, so reveal the confirm control before it tries to focus it.
   }
   function open(anchor = system().nearestActivity()) {
-    if (!anchor || !system().atProp(anchor) || !system().festival()) return false;
+    if (window.FestivalDuels?.canOpenBoard?.()) return window.TownProposals?.openDuelSchedule?.()===true;
+    if (!anchor || !system().atProp(anchor) || !system().festival() || system().festival().id === 'hachutukara') return false;
     // A joinable locale begins through the ordinary Action input, without another festival menu.
     // Offerings, masks and gift selection retain their necessary inventory/choice menus.
     if (anchor.festivalLocale && ['dance','duel','story','music','remembrance'].includes(anchor.activity?.type)) {
@@ -136,7 +137,7 @@
   }
   function openFeast(index = 0) {
     const api = system();
-    if (api?.festival?.()?.id !== 'gorkunash' || !api.festivalHours?.()) return false;
+    if (!['gorkunash','five_blossoms'].includes(api?.festival?.()?.id) || !api.festivalHours?.()) return false;
     const meal = api.feastDishDetails?.(index);
     if (!meal || meal.id === 'reserved') return false;
     ensure();
@@ -167,52 +168,60 @@
     const api = system(); // One rule authority for disabled state, preview, and commit.
     const f = api.festival();
     const type = feastInspectIndex !== null ? 'feast' : prop.activity.type;
-    root.querySelector('#festivalTitle').textContent = type === 'feast' ? '🍲 Gorkunash potluck dishes'
+    root.querySelector('#festivalTitle').textContent = type === 'feast' ? (f.id === 'gorkunash' ? '🍲 Gorkunash potluck dishes' : '🌸 Five Blossoms buffet')
       : `${f.icon} ${prop.activity.label || window.FestivalCalendar.activityLabels[type]}`;
     root.querySelector('#festivalSubtitle').textContent = `${f.name} · ${window.CalendarSystem.formatCalendarDate()} · gatherings ${api.gatheringHoursLabel()}`;
     const content = root.querySelector('#festivalContent');
     root.querySelector('.festival-card')?.classList?.toggle('festival-offering-view',type==='offering'); // Responsive width only for offerings.
     let html = '';
     if (type === 'feast') {
-      const dishes = api.feastMenu(); // Same persisted seven-pot lineup that the furniture service serves.
+      const dishes = api.feastMenu(); // Both festivals use the same seven physical serving pots.
+      const contest = f.id === 'gorkunash'; // Never show competition points, daily rankings or donation prompts at Five Blossoms.
       const chosen = api.feastDishDetails(feastInspectIndex);
       const describeEffects = effects => Object.entries(effects || {}).filter(([,amount])=>Number(amount)>0)
         .map(([effect,amount])=>window.CookingSystem?.formatEffectStrength?.(effect,amount) || `${effect} (+${amount})`);
-      html = '<p class="festival-note">Contest points multiply ingredient star quality, processing depth and any known source rarity. The actual eating buffs still depend on quality and processing. The strongest dish in the competition may not give you the skill benefits you need today.</p>';
-      html += `<h3>Compare dishes · day ${api.contestStandings()?.day || 1} of 7</h3><div class="festival-dish-picker">${dishes.map((meal,index)=>
-        button(`${index+1}. ${meal.label} · ${meal.id==='reserved'?'Not yet entered':meal.score+' points'}\n${describeEffects(meal.foodEffects).slice(0,3).join(', ') || 'No food buffs recorded'}`,
+      html = contest ? '<p class="festival-note">Contest points multiply ingredient star quality, processing depth and any known source rarity. The actual eating buffs still depend on quality and processing. The strongest dish in the competition may not give you the skill benefits you need today.</p>'
+        : '<p class="festival-note">Seven fixed dishes are served throughout the Feast of the Five Blossoms. Choose the food buffs you like; there is no contest, donation or rotating menu.</p>';
+      html += `<h3>${contest ? 'Compare dishes · day ' + (api.contestStandings()?.day || 1) + ' of 7' : 'The weeklong buffet'}</h3><div class="festival-dish-picker">${dishes.map((meal,index)=>
+        button(`${index+1}. ${meal.label}${contest ? ' · '+(meal.id==='reserved'?'Not yet entered':meal.score+' points') : ''}\n${describeEffects(meal.foodEffects).slice(0,3).join(', ') || 'No food buffs recorded'}`,
           'inspect-pot', meal.id==='reserved', `data-pot-index="${index}" aria-pressed="${index===feastInspectIndex}"`)
       ).join('')}</div>`;
+      if (contest) {
+        const standings=api.contestStandings();
+        if(standings?.rosterValid)html+=`<p class="festival-note">Week's highest rival: ${esc(standings.strongest?.label||'None')} · ${standings.strongest?.score||0} points. ${standings.entry?'Your entry: '+esc(standings.entry.label)+' · '+standings.entry.score+' points'+(standings.winning?' (ahead or tied).':' (behind).'):'You have not entered yet.'} ${standings.remainingDays} competition day(s) remaining.</p>`;
+        else html+='<p class="festival-note">Contest roster unavailable or incomplete. Results cannot be judged yet.</p>';
+      }
       if (chosen && chosen.id !== 'reserved') {
         html += `<section class="festival-dish-info"><h3>${esc(chosen.label)}</h3>`;
-        html += `<p class="festival-dish-total"><strong>${chosen.score} contest points</strong> · ${chosen.ingredientDetails.length} ingredients</p>`;
+        html += `<p class="festival-dish-total">${contest ? `<strong>${chosen.score} contest points</strong> · ` : ''}${chosen.ingredientDetails.length} ingredients</p>`;
         if (chosen.estimatedQuality) html += '<p class="festival-note">This older dish predates ingredient-quality records. Ingredient stars are estimated from finished-food quality; the saved contest score and eating buffs remain authoritative.</p>';
         if (chosen.estimatedEffects) html += '<p class="festival-note">Individual ingredient buffs are approximate for this older recipe; the total eating effects shown below are the stored values.</p>';
         const inspectedTotal = Math.round((chosen.ingredientDetails || []).reduce((sum,item)=>sum+(Number(item.points)||0),0)*100)/100; // Older saved entries may predate rarity snapshots.
-        if (Math.abs((Number(chosen.score)||0)-inspectedTotal)>0.01) html += '<p class="festival-note">Historical score preserved. The ingredient breakdown reflects current source estimates because the original rarity multipliers were not recorded.</p>';
-        html += '<h4>Ingredient quality and contribution</h4><ul class="festival-ingredient-list">';
+        if (contest && Math.abs((Number(chosen.score)||0)-inspectedTotal)>0.01) html += '<p class="festival-note">Historical score preserved. The ingredient breakdown may reflect current source or processing estimates where original judging multipliers were not recorded.</p>';
+        html += `<h4>${contest ? 'Ingredient quality and contribution' : 'Ingredients'}</h4><ul class="festival-ingredient-list">`;
         html += chosen.ingredientDetails.map(item=>{
           const contribution=describeEffects(item.effects).join(', ') || 'No cooking buff';
           const rarity = Number(item.rarityMultiplier) || 1; // Cook-time factor is authoritative for the preserved Gorkunash score.
           const math = rarity === 1 ? `${item.stars} × ${item.processingMultiplier ?? item.multiplier}`
             : `${item.stars} × ${item.processingMultiplier} processing × ${rarity.toFixed(2)} rarity (${item.raritySource || 'estimated'})`;
-          return `<li><strong>${esc(item.icon)} ${esc(item.label)}</strong> · ${'★'.repeat(item.stars)}${'☆'.repeat(5-item.stars)} · ${esc(math)} = <strong>${item.points} points</strong><small>${esc(contribution)}</small></li>`;
+          return contest ? `<li><strong>${esc(item.icon)} ${esc(item.label)}</strong> · ${'★'.repeat(item.stars)}${'☆'.repeat(5-item.stars)} · ${esc(math)} = <strong>${item.points} points</strong><small>${esc(contribution)}</small></li>`
+            : `<li><strong>${esc(item.icon)} ${esc(item.label)}</strong> · ${'★'.repeat(item.stars)}${'☆'.repeat(5-item.stars)}<small>${esc(contribution)}</small></li>`;
         }).join('') || '<li>Original ingredient details were not recorded for this older dish.</li>';
         html += '</ul><h4>Effects when eaten</h4><div class="festival-dish-total">';
         html += describeEffects(chosen.foodEffects).map(value=>`<div>${esc(value)}</div>`).join('') || 'No recorded food buffs';
-        html += '</div><p class="festival-note">Each seated bite gives five minutes of these buffs, up to fifty minutes total. Fullness still applies. To eat this dish, close the list and aim at its pot with a bowl to use Fill bowl.</p></section>';
+        html += '</div><p class="festival-note">Each seated bite gives four in-game hours of these buffs, up to forty hours total. Fullness still applies. To eat this dish, close the list and aim at its pot with a bowl to use Fill bowl.</p></section>';
       }
     } else if (type === 'welcome') {
       html = `<p>${esc(f.description)}</p><p class="festival-note">All roads, building entrances, and town exits remain open. Rewards are once per festival unless stated otherwise.</p><ul>${api.activityProps().filter(p => p.activity.type !== 'welcome').map(p => `<li>${esc(p.activity.label || window.FestivalCalendar.activityLabels[p.activity.type])} — town tile ${p.col}, ${p.row}</li>`).join('')}</ul>`;
     } else if (type === 'potluck' || type === 'offering') {
       const done = api.claimed(type);
       html = `<p>${type === 'potluck' && f.id==='gorkunash'
-        ? 'Enter one cooked dish in the seven-day potluck competition. Every ingredient contributes its own star level; processed ingredients earn twice their source ingredient score per processing step, and known source rarity multiplies that result. Rivals have fixed quality ceilings. The seventh serving pot is yours for the rest of the festival. After the festival, Hreesh visits the winning cook with the Replica Helm of Bzabag. Your normal 10× friendly gift Favor still applies.'
+        ? 'Enter one cooked dish in the seven-day potluck competition. Every ingredient contributes its own star level; processed ingredients earn twice their source ingredient score per processing step, and known source rarity multiplies that result. Rivals have fixed quality ceilings. The seventh serving pot is yours for the rest of the festival. After the festival, Hreesh visits the winning cook with the Replica Helm of Bzabag. A winning entry earns 19.2 base Favor with each eligible resident; entering alone grants no Favor.'
         : type==='potluck'?'Give one cooked meal to the feast.':'Surrender a keepsake to the ancestor pyre, or release a baby animal alive. Item rarity, scarcity of its sources, its value, crafting effort and star quality multiply into a 336-day blessing. The type of offering determines its unique fortune; rarity, quality, effort and inherited animal traits determine its power.'}</p>`;
       if(type==='potluck'&&f.id==='gorkunash') {
         const bowl=api.festivalBowl();
         const dishes=api.feastMenu();
-        html+=`<h3>Seven pots · day ${api.contestStandings()?.day || 1} of 7</h3><p class="festival-note">Feast hours: ${esc(api.gatheringHoursLabel())}. Pick up a temporary bowl, fill it with ten portions of one meal, then eat while sitting with the villagers. Each portion adds five minutes of that food buff (up to fifty). At 10/10 fullness, no more festival food can be eaten for eighteen in-game hours from the first serving.</p>`;
+        html+=`<h3>Seven pots · day ${api.contestStandings()?.day || 1} of 7</h3><p class="festival-note">Feast hours: ${esc(api.gatheringHoursLabel())}. Pick up a temporary bowl, fill it with ten portions of one meal, then eat while sitting with the villagers. Each portion adds four in-game hours of that food buff (up to forty). At 10/10 fullness, no more festival food can be eaten for twenty-four in-game hours from the first serving.</p>`;
         html+=`<p>🥣 Bowl: ${bowl?.meal ? esc(bowl.meal.label)+' · '+bowl.uses+'/10':bowl?'empty · 0/10':'not held'} · Fullness ${api.currentFullness()}/10</p>`;
         html+=button('Take fresh bowl','take-bowl',!api.festivalHours());
         html+=`<div class="festival-options">${dishes.map((meal,index)=>button(`${meal.icon} Pot ${index+1}: ${meal.label}${meal.id==='reserved'?'':' · '+meal.score+'★'}`,'fill-bowl',!bowl||!api.festivalHours()||meal.id==='reserved',`data-pot-index="${index}"`)).join('')}</div>`;
@@ -228,7 +237,7 @@
       }
     } else if (type === 'gifts' || type === 'sweets') {
       const candidates = type === 'sweets' ? api.residents() : api.getNpcs().filter(npc => !npc.deceased && !npc.dead && !String(npc.homeId || '').includes('deceased') && api.favorHearts(npc.id) >= 3);
-      html = `<p>${type === 'gifts' ? 'Friends with at least three hearts have left high-potency restorative gifts for you. Collect each friend’s gift once this festival.' : 'Each townsfolk has one animal-shaped sweet for you this festival. Eat it through your normal inventory food action.'}</p><div class="festival-options">${candidates.map(npc => button(`${npc.name || npc.displayName || npc.id}${api.claimed(`${type === 'gifts' ? 'gift' : 'sweet'}:${npc.id}`) ? ' · collected' : ''}`, 'perform', api.claimed(`${type === 'gifts' ? 'gift' : 'sweet'}:${npc.id}`), `data-npc-id="${esc(npc.id)}"`)).join('') || '<p>No eligible friends yet. Build Favor through conversation and gifts.</p>'}</div>`;
+      html = `<p>${type === 'gifts' ? 'Friends with at least three hearts have left high-potency restorative gifts for you. Collect each friend’s gift once this festival.' : 'Each townsfolk has three potent animal-shaped sweets for you this year. Each lasts 24 in-game hours; save them for difficult days. Eat through the normal inventory food action.'}</p><div class="festival-options">${candidates.map(npc => button(`${npc.name || npc.displayName || npc.id}${api.claimed(`${type === 'gifts' ? 'gift' : 'sweet'}:${npc.id}`) ? ' · collected' : ''}`, 'perform', api.claimed(`${type === 'gifts' ? 'gift' : 'sweet'}:${npc.id}`), `data-npc-id="${esc(npc.id)}"`)).join('') || '<p>No eligible friends yet. Build Favor through conversation and gifts.</p>'}</div>`;
     } else if (type === 'masks') {
       html = '<p>Choose one free animal mask. It is ordinary wearable clothing and stays yours after the festival.</p><div class="festival-options">' + api.MASKS.map(mask => button(mask, 'perform', api.claimed('mask'), `data-mask="${esc(mask)}"`)).join('') + '</div>';
     } else if (type === 'remembrance') {
@@ -287,7 +296,7 @@
       if (eventId !== `${system().year()}:${system().festival()?.id}` || !system().festivalHours?.()) close();
       return;
     }
-    if (prop && (!system().atProp(prop) || eventId !== `${system().year()}:${system().festival()?.id}`)) close();
+    if (prop && (!system().atProp(prop) || system().hachutukaraOpen?.() === false || eventId !== `${system().year()}:${system().festival()?.id}`)) close();
   }
   window.FestivalUI = { open, openFeast, close, update, isOpen: () => !!prop || feastInspectIndex !== null,
     diagnostics: () => ({ ...offeringUiDebug, selectedKey:selection.key || null, hasGenotypeSelection:typeof selection.variant==='string' }) };

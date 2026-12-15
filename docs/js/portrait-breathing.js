@@ -323,6 +323,14 @@ class BreathingComposer {
     this._overlay = null;
   }
 
+  /** True while an emote overlay deforms this seat's portrait (world-portrait-life keeps the 2D path then). */
+  hasOverlayFor(seatId, nowMs) {
+    const ol = this._overlay;
+    if (!this.enabled || !ol) return false;
+    if ((nowMs ?? Date.now()) - ol.startMs >= ol.durationMs) return false;
+    return ol.targetSeatId === null || ol.targetSeatId === String(seatId ?? '');
+  }
+
   // ── Facial expression state ──────────────────────────────
 
   /**

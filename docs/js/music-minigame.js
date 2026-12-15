@@ -28,8 +28,8 @@
   // browser that already cached an older lyre-performance.html under this
   // exact URL would keep serving it indefinitely after an update, since
   // nothing about the request ever changes.
-  const MUSIC_MINIGAME_SRC = 'assets/minigames/lyre-performance.html?v=20261110npcFollowAudit4';
-  const PUZZLE_MINIGAME_SRC = 'assets/minigames/kurraya-puzzle.html?v=20261107fluteMonophonic1'; // The default eight-note puzzle surface, independent of the performance engine.
+  const MUSIC_MINIGAME_SRC = 'assets/minigames/lyre-performance.html?v=20261214tapBeatFill2&overworld=1';
+  const PUZZLE_MINIGAME_SRC = 'assets/minigames/kurraya-puzzle.html?v=20261110releaseGrid1'; // The default eight-note puzzle surface, independent of the performance engine.
   // The ONE songbook entry the ported app currently knows (see
   // lyre-performance.html's SONGBOOK) — surfaced to the compact song
   // picker below alongside Free Play and the built-in practice patterns.
@@ -125,6 +125,14 @@
     try { localStorage.setItem(LYRE_APP_SETTINGS_KEY, JSON.stringify({ ...loadLyreAppSettings(), ...patch })); }
     catch {}
   }
+  function gameMusicDevMode() { return document.getElementById('settingDevMode')?.checked === true; } // Game's real Dev Mode setting gates any tuning override.
+  function sharedPerformanceTuningSignature() {
+    if (!gameMusicDevMode()) return '48|Pentatonic Minor'; // Ordinary gameplay never inherits an older saved non-C tuning.
+    const saved = loadLyreAppSettings(); // In Dev Mode the saved Root note / Scale pair remains shared by musicians and player.
+    const tonic = Number.isFinite(saved.tonicMidi) ? saved.tonicMidi : 48; // Same C3 default as the performance engine.
+    const scale = FREEPLAY_SCALE_NAMES.includes(saved.scaleName) ? saved.scaleName : 'Pentatonic Minor'; // Single shared default.
+    return `${tonic}|${scale}`;
+  }
   const AUTO_PICK_PATTERNS = [
     ['direct', 'Single Note'],
     ['arp-forward-8', 'Forward Roll · eighths'],
@@ -150,25 +158,7 @@
   const DEFAULT_AUTO_PICK_SLOTS = ['direct', 'arp-forward-reverse-16', 'tremolo-16', 'strum-reggae-8']; // Up, Right, Down, Left — matches lyre-performance.html's own default.
   const AUTO_PICK_SLOT_LABELS = ['Up', 'Right', 'Down', 'Left'];
   function renderPatternLoadoutSettings() {
-    const container = document.getElementById('lyrePatternLoadoutSettings');
-    if (!container) return;
-    container.innerHTML = '';
-    const saved = loadLyreAppSettings();
-    const validIds = new Set(AUTO_PICK_PATTERNS.map(([id]) => id));
-    const slots = Array.from({ length: 4 }, (_, index) => {
-      const candidate = Array.isArray(saved.autoPickSlots) ? saved.autoPickSlots[index] : null;
-      return candidate && validIds.has(candidate) ? candidate : DEFAULT_AUTO_PICK_SLOTS[index];
-    });
-    slots.forEach((currentId, slotIndex) => {
-      const row = document.createElement('div');
-      row.className = 'input-binding-row';
-      row.innerHTML = `<span class="settings-name">${AUTO_PICK_SLOT_LABELS[slotIndex]}</span><select class="settings-select">${AUTO_PICK_PATTERNS.map(([id, label]) => `<option value="${id}"${id === currentId ? ' selected' : ''}>${label}</option>`).join('')}</select>`;
-      row.querySelector('select').addEventListener('change', event => {
-        slots[slotIndex] = event.target.value;
-        saveLyreAppSettings({ autoPickSlots: slots.slice() });
-      });
-      container.appendChild(row);
-    });
+    // Legacy game.js settings-render call: directional patterns now live in Loadout → Instrument.
   }
 
   const FREEPLAY_TONIC_NOTES = [['C',0],['C#',1],['D',2],['D#',3],['E',4],['F',5],['F#',6],['G',7],['G#',8],['A',9],['A#',10],['B',11]];
@@ -178,6 +168,13 @@
     const container = document.getElementById('lyreFreeplayKeySettings');
     if (!container) return;
     container.innerHTML = '';
+    if (!gameMusicDevMode()) {
+      const row = document.createElement('div'); // Read-only confirmation for players; the instrument iframe also enforces the same lock.
+      row.className = 'input-binding-row';
+      row.textContent = 'C · Pentatonic Minor — locked (enable Dev Mode to edit)';
+      container.appendChild(row);
+      return;
+    }
     const saved = loadLyreAppSettings();
     const savedTonicMidi = Number.isFinite(saved.tonicMidi) ? saved.tonicMidi : FREEPLAY_TONIC_BASE_MIDI;
     const currentOffset = ((savedTonicMidi - FREEPLAY_TONIC_BASE_MIDI) % 12 + 12) % 12;
@@ -185,20 +182,24 @@
 
     const keyRow = document.createElement('div');
     keyRow.className = 'input-binding-row';
-    keyRow.innerHTML = `<span class="settings-name">Root note</span><select class="settings-select">${FREEPLAY_TONIC_NOTES.map(([name, offset]) => `<option value="${offset}"${offset === currentOffset ? ' selected' : ''}>${name}</option>`).join('')}</select>`;
+    keyRow.innerHTML = `<span class="settings-name">Shared root note (player + NPCs)</span><select class="settings-select">${FREEPLAY_TONIC_NOTES.map(([name, offset]) => `<option value="${offset}"${offset === currentOffset ? ' selected' : ''}>${name}</option>`).join('')}</select>`;
     keyRow.querySelector('select').addEventListener('change', event => {
+      if (!gameMusicDevMode()) { renderFreeplayKeySettings(); return; }
       saveLyreAppSettings({ tonicMidi: FREEPLAY_TONIC_BASE_MIDI + Number(event.target.value) });
     });
     container.appendChild(keyRow);
 
     const scaleRow = document.createElement('div');
     scaleRow.className = 'input-binding-row';
-    scaleRow.innerHTML = `<span class="settings-name">Scale</span><select class="settings-select">${FREEPLAY_SCALE_NAMES.map(name => `<option value="${name}"${name === currentScale ? ' selected' : ''}>${name}</option>`).join('')}</select>`;
+    scaleRow.innerHTML = `<span class="settings-name">Shared scale (player + NPCs)</span><select class="settings-select">${FREEPLAY_SCALE_NAMES.map(name => `<option value="${name}"${name === currentScale ? ' selected' : ''}>${name}</option>`).join('')}</select>`;
     scaleRow.querySelector('select').addEventListener('change', event => {
+      if (!gameMusicDevMode()) { renderFreeplayKeySettings(); return; }
       saveLyreAppSettings({ scaleName: event.target.value });
     });
     container.appendChild(scaleRow);
   }
+
+  document.getElementById('settingDevMode')?.addEventListener('change',renderFreeplayKeySettings); // Immediately relock or reveal the settings when Dev Mode changes.
 
   const overlayEl = document.getElementById('musicMinigameOverlay');
   const frameEl = document.getElementById('musicMinigameFrame');
@@ -242,12 +243,16 @@
   }, true);
 
   let playerSession = null; // { mode:'lead'|'jam'|'puzzle', area, npcId, songId } while the overlay is open, else null.
+  let puzzleBeatClock = null; // The occupied plate's tempo/time origin is also the puzzle flute's release-grid origin.
   let musicActionLock = null; // Suppresses player tool/item attacks while either hosted instrument mode owns inputs.
   const leaderByArea = new Map(); // area -> { type:'player'|'npc', id, songId, startedAt }
+  const ambientFrameGains = new WeakMap(); // Last applied distance gain per hidden iframe; avoids repeated audio automation.
   const ambientFrames = new Map(); // npcId -> hidden <iframe>, for each NPC currently the ambient audio source in their area.
   let unsubscribePuzzleController = null; // Shared music-priority controller subscription, retired when the puzzle closes or changes mode.
   const puzzleHeldActions = new Set(); // Edge-tracks controller buttons so holding a note cannot produce repeats.
   let lastPuzzleSong = null; // Kept for in-game diagnostics and future puzzle/ruin mechanisms.
+  let lastPuzzleInputTiming = null; // Last sounded input edge and transport delay for mobile debugging of stutter.
+  let lastPuzzleDisplaySignature = null; // Avoids rewriting the iframe's control legend every note/frame when the displayed bindings are unchanged.
   function silenceAmbientForPuzzle() {
     // Puzzle input is strictly monophonic; any nearby NPC backing track must
     // also go quiet until Performance mode or normal overworld playback resumes.
@@ -258,9 +263,35 @@
       stopAmbientForNpc(performer.npcId); // The NPC's own song will restart independently when the puzzle ends.
     }
   }
-  function puzzleNote(index) {
-    if (playerSession?.instrumentMode !== 'puzzle') return;
-    try { frameEl?.contentWindow?.HobunjiPuzzleInstrument?.playNote(index); } catch (error) {
+  function puzzlePressMs(event) {
+    const now=window.performance?.now?.()??Date.now(); // Controller edges use the host's monotonic clock; key events preserve the original hardware event time.
+    const timestamp=Number(event?.timeStamp);
+    return Number.isFinite(timestamp)&&Math.abs(timestamp-now)<5000?timestamp:now;
+  }
+  function controllerPuzzlePressMs(frame) {
+    const nowMs = Number(frame?.now); // The shared input-phase controller poll's actual wall-clock timestamp.
+    const previousMs = Number(frame?.previousNow); // Rejects a pad's stale, pre-poll timestamp rather than backdating unrelated movement.
+    const padMs = Number(frame?.pad?.timestamp); // Gamepad API hardware update timestamp, when exposed by the browser.
+    if (!frame?.padChanged && Number.isFinite(nowMs) && Number.isFinite(previousMs) && previousMs > 0
+      && Number.isFinite(padMs) && padMs > 0 && padMs >= previousMs - 8
+      && padMs <= nowMs + 8 && nowMs - padMs <= 5000) return Math.min(padMs, nowMs);
+    return Number.isFinite(nowMs) && nowMs > 0 ? nowMs : puzzlePressMs();
+  }
+  function publishPuzzleNote(index,pressedAtMs) {
+    if(playerSession?.instrumentMode!=='puzzle'||playerSession.echoChallenge)return;
+    const detail={noteIndex:index,area:playerSession.area,instrumentKey:playerSession.instrumentKey,pressedAtMs};
+    window.dispatchEvent(new CustomEvent('hobunji-kurraya-puzzle-note',{detail})); // Physical inputs can be judged before the iframe's audio or message queue runs.
+  }
+  function puzzleNote(index,pressedAtMs=puzzlePressMs(),source='unknown') {
+    if (playerSession?.instrumentMode !== 'puzzle' || !Number.isInteger(index)
+      || index<0 || index>=(window.KurrayaPuzzle?.NOTE_CODES?.length??8)) return;
+    const deliveredAtMs = puzzlePressMs(); // Diagnostic only; never replaces a valid hardware timestamp for actual score judging.
+    lastPuzzleInputTiming = {source,noteIndex:index,pressedAtMs,deliveredAtMs,
+      deliveryLagMs:Math.max(0,deliveredAtMs-pressedAtMs)}; // Accessible from existing MusicMinigame.diagnostics() on mobile.
+    publishPuzzleNote(index,pressedAtMs); // Judge the physical edge before any iframe/audio work, even when the iframe has not loaded yet.
+    try {
+      puzzleView()?.playNote?.(index,{publishInput:false,pressedAtEpochMs:(window.performance?.timeOrigin??Date.now()-puzzlePressMs())+pressedAtMs});
+    } catch (error) {
       window.__farmLog?.('Kurraya puzzle note failed: ' + error.message, 'warn');
     }
   }
@@ -269,21 +300,40 @@
   function puzzleView() {
     return frameEl?.contentWindow?.HobunjiPuzzleInstrument;
   }
+  function setPuzzleBeatClock(bpm,startedAtMs=null) {
+    const tempo=Number(bpm);
+    if(!Number.isFinite(tempo)||tempo<=0)return false;
+    const perf=window.performance,now=perf?.now?.()??Date.now();
+    const start=startedAtMs!==null&&Number.isFinite(Number(startedAtMs))?Number(startedAtMs):now;
+    puzzleBeatClock={bpm:tempo,originEpochMs:(perf?.timeOrigin??Date.now()-now)+start}; // Convert the host clock to an epoch usable by its same-origin iframe.
+    if(playerSession?.instrumentMode==='puzzle')puzzleView()?.setBeatClock?.(puzzleBeatClock);
+    return true;
+  }
+  function clearPuzzleBeatClock() {
+    puzzleBeatClock=null;
+    if(playerSession?.instrumentMode==='puzzle')puzzleView()?.setBeatClock?.(null);
+  }
   function musicControllerBindings() {
     const bindings = window.InputBindings?.getCurrentBindings?.()?.controller || {};
     const defaults = window.InputBindings?.getDefaultBindings?.('controller') || {};
     return action => Object.prototype.hasOwnProperty.call(bindings,action) ? bindings[action] : defaults[action];
   }
   function showPuzzleInput(device, binding = musicControllerBindings()) {
+    const view = puzzleView(); // Only cache a signature when the iframe exists and can accept the display update.
+    if (!view?.setInputDevice) return;
     const label = code => code ? window.InputBindings?.buttonLabel?.(code) || code : '—'; // Use the same glyph names as the game settings.
     const faces = puzzleFaceActions.map(binding); // The displayed notes follow the same binding snapshot as playback.
     const modifier = binding('musicBank1');
     const upper = faces.map(face => modifier && face ? label(modifier) + ' + ' + label(face) : '—');
-    puzzleView()?.setInputDevice?.(device,faces.map(label).concat(upper),label(binding(puzzleBookAction)));
+    const labels = faces.map(label).concat(upper); // Used in the signature and the actual controls so their contents cannot drift.
+    const bookLabel = label(binding(puzzleBookAction)); // Included when a player's saved bindings change.
+    const signature = JSON.stringify([device, labels, bookLabel]); // One cheap comparison prevents repeated iframe DOM writes in the note path.
+    if (signature === lastPuzzleDisplaySignature) return;
+    view.setInputDevice(device,labels,bookLabel);
+    lastPuzzleDisplaySignature = signature;
   }
   function puzzleKeyboard(event) {
     if (playerSession?.instrumentMode !== 'puzzle') return;
-    showPuzzleInput('desktop');
     if (event.repeat) return;
     if (event.code === 'Escape') {
       event.preventDefault();
@@ -298,13 +348,15 @@
     event.preventDefault();
     event.stopImmediatePropagation();
     if (index < 0) puzzleView()?.toggleSongbook?.();
-    else puzzleNote(index);
+    else puzzleNote(index,puzzlePressMs(event),'keyboard');
+    showPuzzleInput('desktop'); // Judge the physical event before writing to the iframe's visual controls.
   }
   function stopPuzzleInputs() {
     window.removeEventListener?.('keydown', puzzleKeyboard, true);
     unsubscribePuzzleController?.();
     unsubscribePuzzleController = null;
     puzzleHeldActions.clear();
+    lastPuzzleDisplaySignature = null;
     if (window.ControllerInput?.owner === 'music-puzzle') window.ControllerInput.setOwner('gameplay');
   }
   function startPuzzleInputs() {
@@ -336,9 +388,9 @@
       }
       if (!ready) return; // Seed held buttons from the shared snapshot so opening the HUD cannot play a note.
       if (exit) { close(); return; }
-      if (frame.pressed?.size || shiftedNow || stickMoved || book || note >= 0) showPuzzleInput('controller',binding);
       if (book) puzzleView()?.toggleSongbook?.();
-      if (note >= 0) puzzleNote(note + (shifted ? faceCodes.length : 0));
+      if (note >= 0) puzzleNote(note + (shifted ? faceCodes.length : 0),controllerPuzzlePressMs(frame),'controller');
+      if (frame.pressed?.size || shiftedNow || stickMoved || book || note >= 0) showPuzzleInput('controller',binding); // Input dispatch precedes nonessential iframe/UI writes.
     }
     const initialFrame = window.ControllerInput?.frame?.(); // Snapshot from the normal controller poller, even if the overlay opened mid-press.
     if (initialFrame) readFrame(initialFrame,false);
@@ -356,8 +408,9 @@
     if (playerSession?.instrumentMode !== 'performance') return false; // Never synchronize the puzzle instrument.
     const playerBridge = bridgeOf(frameEl); // Player keeps this separate voice regardless of the NPC's instrument sample.
     const area = playerSession.area;
-    const musician = performers.find(person => person.area === area && person.npcId === playerSession.npcId)
-      || performers.find(person => person.area === area); // Retain the existing leader while on duty; choose a new one only when necessary.
+    const audible = person => person.area === area && (deps?.getNpcMusicGain?.(person.npcId) ?? 1) > .002; // Never synchronize to an inaudible distant performer.
+    const musician = performers.find(person => audible(person) && person.npcId === playerSession.npcId)
+      || performers.find(audible); // Retain the existing leader while on duty; choose a new one only when necessary.
     if (!musician) {
       if (playerSession.mode === 'jam') {
         playerBridge?.stopJamFollow?.(); // Recovers the player's original scale, tonic and solo clock when the NPC leaves.
@@ -392,6 +445,7 @@
   function onPlayerFrameLoaded() {
     if (!playerSession) return;
     if (playerSession.instrumentMode === 'puzzle') {
+      puzzleView()?.setBeatClock?.(puzzleBeatClock); // An instrument equipped after stepping onto a plate must inherit its already-running beat.
       // The puzzle iframe owns its eight single-note buttons and audio; never boot the chord/timing bridge here.
       startPuzzleInputs();
       if (playerSession.echoChallenge) {
@@ -444,7 +498,7 @@
     if (playerSession.instrumentMode === 'performance') bridgeOf(frameEl)?.stopJamFollow?.(); // Switching back to Puzzle releases the NPC clock without persisting pitch changes.
     const area = playerSession.area;
     if (next === 'performance') {
-      const performer = deps.listInstrumentPerformers?.()?.find(person => person.area === area); // An NPC's separate audio source may have been suspended by the puzzle.
+      const performer = deps.listInstrumentPerformers?.()?.find(person => person.area === area && (deps?.getNpcMusicGain?.(person.npcId) ?? 1) > .002); // An NPC's separate audio source may have been suspended by the puzzle.
       if (performer) {
         if (!ambientFrames.has(performer.npcId)) startAmbientForNpc(performer.npcId, performer.songId); // Resume independently immediately instead of duplicating their song in the player's iframe.
         Object.assign(playerSession,{mode:'jam',npcId:performer.npcId,songId:performer.songId,songSnapshot:null});
@@ -478,7 +532,8 @@
     frameEl.src = next === 'puzzle'
       ? PUZZLE_MINIGAME_SRC + (playerSession.instrumentKey === 'flute' ? '&instrument=flute' : '') +
         (/(?:[?&])debugMusic=1(?:&|$)/.test(window.location?.search || '') ? '&debugMusic=1' : '')
-      : MUSIC_MINIGAME_SRC + (playerSession.instrumentKey === 'flute' ? '&instrument=flute' : ''); // Performance retains its chords, arpeggios and song controls while the iframe selects the flute's own sound.
+      : MUSIC_MINIGAME_SRC + '&instrument-key=' + encodeURIComponent(playerSession.instrumentKey) + (playerSession.instrumentKey === 'flute' ? '&instrument=flute' : ''); // Player frame loads the equipped instrument's own four slots; NPC frames have none.
+    if(next==='puzzle')startPuzzleInputs(); // Capture physical notes immediately; iframe load only attaches/restarts the audible instrument.
     return true;
   }
   modeBtnEl?.addEventListener('click',event => {
@@ -488,12 +543,18 @@
 
   function beginPlayerSession(options = {}) {
     if (playerSession || !overlayEl || !frameEl || !deps) return false;
+    if (window.Shattercasks?.heldBurdenInfo?.()) {
+      deps.showToast?.('Free your hands before playing an instrument.', false);
+      return false;
+    }
     const proposedEcho = options?.echoChallenge; // Optional, ephemeral encounter melody; no songbook writes or global music-mode changes.
     if (proposedEcho && (!proposedEcho.id || !Array.isArray(proposedEcho.notes) || proposedEcho.notes.length < 3 ||
         proposedEcho.notes.length > 12 || !proposedEcho.notes.every(note => Number.isInteger(note) && note >= 0 && note < (window.KurrayaPuzzle?.NOTE_CODES.length ?? 8)))) return false;
     window.EquipmentPanel?.ensureStarterFlute?.(); // Existing saved characters receive their one-time flute before the first music session.
     const instrumentKey = deps.getEquippedInstrument?.(); // Both instrument modes use the currently assigned slot item.
     if (!instrumentKey) { deps.showToast?.('Equip an instrument in your gear before playing.',false); return false; }
+    window.SocialActionWheel?.stopDance?.('instrument'); // Both menu paths release any previous dance pose before taking instrument ownership.
+    const initialMode = !proposedEcho && options?.initialMode === 'performance' ? 'performance' : 'puzzle'; // Callers choose the opening mode; ruin echoes and unspecified callers stay in Puzzle.
     playerSession = {
       active:true,mode:'puzzle',instrumentMode:'initializing',area:deps.getCurrentArea(),
       instrumentKey:instrumentKey,instrumentItem:{key:instrumentKey},
@@ -506,7 +567,7 @@
     window.Combat?.input?.abortAllPresses?.(); // Cancel a weapon hold already underway, without turning its release into an attack.
     overlayEl.classList.add('open');
     if (modeBtnEl) { modeBtnEl.disabled = !!proposedEcho; modeBtnEl.hidden = !!proposedEcho; } // Ruin echoes use puzzle-only controls; restore the performance switch on close.
-    switchInstrumentMode('puzzle'); // Puzzle is always the default.
+    switchInstrumentMode(initialMode); // Initialize directly, without loading or claiming the other mode first.
     startModeToggle();
     if (instrumentKey === 'flute') window.KurrayaInstrument?.beginFlute?.(); // A flute session has its own mouth-held gameplay animation.
     else if (instrumentKey === 'kurraya') window.KurrayaInstrument?.beginPlayerKurraya?.(); // Enables player-only plucking-hand animation; NPCs have their own note clocks.
@@ -557,8 +618,10 @@
     if (data.type === 'exit-requested') close();
     if (data.type === 'puzzle-note' && playerSession?.instrumentMode === 'puzzle' &&
         Number.isInteger(data.noteIndex) && data.noteIndex >= 0 && data.noteIndex < (window.KurrayaPuzzle?.NOTE_CODES?.length ?? 8)) {
-      const detail = {noteIndex:data.noteIndex,area:playerSession.area,instrumentKey:playerSession.instrumentKey}; // The active player's normal instrument publishes notes; ruin listeners never receive example playback or NPC notes.
-      window.dispatchEvent(new CustomEvent('hobunji-kurraya-puzzle-note',{detail})); // The iframe separately reports its sounded-note event after audio actually plays; that one alone animates.
+      const rawEpoch=Number(data.pressedAtEpochMs);
+      const projected=rawEpoch-(window.performance?.timeOrigin??NaN);
+      const pressedAtMs=Number.isFinite(projected)&&Math.abs(projected-puzzlePressMs())<5000?projected:puzzlePressMs(); // Translate child time origin before judging its actual pointer timestamp.
+      publishPuzzleNote(data.noteIndex,pressedAtMs); // The iframe separately reports its sounded-note event after audio actually plays; that one alone animates.
     }
     if (data.type === 'puzzle-echo-result' && playerSession?.instrumentMode === 'puzzle' &&
         playerSession.echoChallenge?.id === data.id) {
@@ -715,9 +778,7 @@
         <div class="concertinaGroupHead"><strong>Auto Pick</strong><small>4 slottable modes</small></div>
         <div class="edgeLeftStickRow fourWayAutoPickRow" aria-label="Four-way Auto Pick controls">
           <div class="autoPickCrossWrap">
-            <label style="display:grid;gap:3px;font-size:11px">Plucking pattern
-              <select data-plucking-pattern aria-label="Pattern for selected direction" style="min-width:0;max-width:100%;width:100%;color:inherit;background:#18222c">${AUTO_PICK_PATTERNS.map(([id,label]) => `<option value="${id}">${label}</option>`).join('')}</select>
-            </label>
+            <div class="autoPickLoadoutHint" style="font-size:11px;opacity:.85">Assign patterns in Loadout → Instrument</div>
             <div class="autoPickCross" aria-label="Four-way Auto Pick mode cross">
               <button class="edgeControllerBtn autoPickCrossBtn" type="button" data-auto-pick-sector="0" aria-label="Select Up Auto Pick mode"><span class="directionGlyph">▲</span><span class="modeText">UP</span></button>
               <button class="edgeControllerBtn autoPickCrossBtn" type="button" data-auto-pick-sector="1" aria-label="Select Right Auto Pick mode"><span class="directionGlyph">▶</span><span class="modeText">RIGHT</span></button>
@@ -1057,11 +1118,6 @@
         () => endVisibleNoteHold(button));
     });
 
-    leftMount.querySelector('[data-plucking-pattern]')?.addEventListener('change', event => {
-      const sector = Number(bridge.getState?.()?.leftStickSector) || 0; // Assigns the chosen figure to the active direction, including every strum.
-      bridge.setAutoPickSlot?.(sector, event.target.value);
-      readMode();
-    });
     leftMount.querySelectorAll('[data-auto-pick-sector]').forEach(button => {
       button.addEventListener('pointerdown', event => {
         event.preventDefault();
@@ -1097,9 +1153,6 @@
         if (modeText) modeText.textContent = String(labels[sector] || `MODE ${sector + 1}`).replace(/\s+/g, ' ').slice(0, 8);
         button.classList.toggle('selected', sector === selectedSector);
       });
-      const patternSelect = leftMount.querySelector('[data-plucking-pattern]'); // Mirrors the selected directional slot without overwriting a user's open picker each frame.
-      const patternId = stateSnapshot.autoPickSlots?.[selectedSector] || DEFAULT_AUTO_PICK_SLOTS[selectedSector]; // Shared slot id from the engine.
-      if (patternSelect && patternSelect.value !== patternId) patternSelect.value = patternId;
       const hint = leftMount.querySelector('[data-auto-pick-hint]');
       if (hint) hint.textContent = activeInputLayout === 'keyboard' ? 'Hold Shift' : (activeInputLayout === 'controller' ? 'Left stick' : 'Tap direction');
     };
@@ -1431,7 +1484,21 @@
     const frame = ambientFrames.get(npcId);
     if (!frame) return;
     ambientFrames.delete(npcId);
-    frame.remove();
+    try { bridgeOf(frame)?.stopAmbientLead?.(); }
+    catch (error) { window.__farmLog?.(`[music] NPC performance teardown failed: ${error.message}`, 'warn'); }
+    finally { frame.remove(); } // Never retain a retired iframe if audio teardown throws.
+  }
+
+  function updateAmbientGain(npcId, frame) {
+    const bridge = bridgeOf(frame);
+    if (!bridge?.setAmbientGain) return; // A not-yet-loaded iframe is retried on its load event.
+    const raw = deps?.getNpcMusicGain?.(npcId) ?? 1; // Older host/test adapters retain unity gain.
+    const gain = Number.isFinite(raw) ? Math.max(0, Math.min(1, raw)) : 0;
+    const previous = ambientFrameGains.get(frame);
+    if (previous !== undefined && Math.abs(previous-gain) < .005 && gain !== 0 && gain !== 1) return;
+    if (previous === gain) return;
+    bridge.setAmbientGain(gain);
+    ambientFrameGains.set(frame, gain);
   }
 
   function startAmbientForNpc(npcId, songId) {
@@ -1440,29 +1507,50 @@
     frame.setAttribute('aria-hidden', 'true');
     frame.title = 'Ambient instrument performance';
     frame.allow = 'autoplay';
-    document.body.appendChild(frame);
-    ambientFrames.set(npcId, frame);
+    ambientFrames.set(npcId, frame); // Register the owner before the real document can load.
     // Gives the ambient metronome a beat matching the ground this NPC is
     // actually standing on (see game.js's npcFootstepSampleUrl) instead of
     // a generic click — null falls back to the iframe's own default.
     const footstepSampleUrl = deps.getNpcFootstepSampleUrl?.(npcId) || null;
-    frame.addEventListener('load', () => { bridgeOf(frame)?.startAmbientLead?.(songId, footstepSampleUrl); }, { once: true });
+    frame.addEventListener('load', () => {
+      if (ambientFrames.get(npcId) !== frame) return; // Ignore a load from a retired performer.
+      updateAmbientGain(npcId, frame); // Store gain before the iframe creates its audio graph or schedules its first attack.
+      bridgeOf(frame)?.startAmbientLead?.(songId, footstepSampleUrl)?.catch(error => {
+        if (ambientFrames.get(npcId) === frame) window.__farmLog?.(`[music] NPC performance failed: ${error.message}`, 'info');
+      });
+    }, { once: true });
     frame.src = MUSIC_MINIGAME_SRC;
+    document.body.appendChild(frame); // Avoid an about:blank load consuming the one-shot handler.
   }
 
+  let lastSharedTuningSignature = sharedPerformanceTuningSignature(); // The existing one-second ambient scheduler watches in-game tuning changes without extra timers.
   let _tickAccum = 0;
+  let gainTickAccum = 0; // Ten updates per second only while there are live ambient performers.
   function tick(dt) {
+    if (ambientFrames.size) {
+      gainTickAccum += dt;
+      if (gainTickAccum >= .1) {
+        gainTickAccum %= .1;
+        for (const [npcId, frame] of ambientFrames) updateAmbientGain(npcId, frame);
+      }
+    } else gainTickAccum = 0;
     _tickAccum += dt;
     if (_tickAccum < AMBIENT_RECHECK_S) return;
     _tickAccum = 0;
     if (!deps) return;
+    if (playerSession?.instrumentMode === 'performance') bridgeOf(frameEl)?.syncGameplayTuning?.(); // Dev Mode toggling off relocks an already-open player's iframe without another timer.
+    const nextTuningSignature = sharedPerformanceTuningSignature(); // Do not restart NPC audio when unrelated Auto Pick preferences change.
+    if (nextTuningSignature !== lastSharedTuningSignature) {
+      lastSharedTuningSignature = nextTuningSignature;
+      for (const npcId of [...ambientFrames.keys()]) stopAmbientForNpc(npcId); // Hidden NPC iframes hold their original note set; relaunch them in the new key.
+      for (const [area, leader] of leaderByArea) if (leader.type === 'npc') leaderByArea.delete(area); // Never discard the player's own solo leader.
+      window.__farmLog?.(`[music] Shared player/NPC tuning changed to ${nextTuningSignature}; restarting ambient performers`, 'info');
+    }
     const performers = deps.listInstrumentPerformers();
     const performerById = new Map(performers.map(performer => [performer.npcId,performer])); // One linear lookup table replaces an O(N²) schedule scan when multiple hidden NPC frames exist.
     if (playerSession?.instrumentMode === 'puzzle') silenceAmbientForPuzzle(); // Includes NPCs whose schedules become active mid-puzzle.
-    // The hidden ambient <iframe> plays through the browser's normal (non-
-    // positional) audio output, so it's audible everywhere regardless of
-    // which map it's attached to — only ever start/keep one sounding for
-    // whichever area the player is actually standing in right now.
+    // Keep the transport alive within the player's map, even at zero gain,
+    // so approaching a musician never restarts the performance or beat clock.
     const currentArea = deps.getCurrentArea();
 
     // Stop ambient audio (and release leadership) for anyone no longer on
@@ -1491,6 +1579,7 @@
   window.MusicMinigame = {
     init,
     beginPlayerSession,
+    setPuzzleBeatClock,clearPuzzleBeatClock, // Cave and ruin scores use one existing instrument to schedule flute release.
     getEquippedInstrument: () => deps?.getEquippedInstrument?.() || null,
     close,
     switchInstrumentMode, // Lets other gameplay systems open the legacy performance controls without rewriting the puzzle path.
@@ -1499,18 +1588,26 @@
     renderNoteKeySettings, // Called once at boot by game.js, the same way it calls window.InputSettingsPanel.render().
     renderPatternLoadoutSettings,
     renderFreeplayKeySettings,
+    patternOptions: () => AUTO_PICK_PATTERNS.map(pair => pair.slice()), // Loadout → Instrument reuses the exact existing automatic pattern list.
     get state() { return playerSession; },
     // True while any instrument NPC's ambient audio is sounding, even when
     // the player's own overlay is closed — see updateLyreDucking in
     // js/music-system.js, which ducks the game's ambient bgm/cues for as
     // long as either this or the player session is active.
-    get ambientActive() { return ambientFrames.size > 0; },
-    diagnostics: () => ({latestChange:'Independent instrument audio with NPC-tempo/chord transport follow, mobile drift diagnostics and exclusive action input.',
+    get ambientActive() {
+      for (const frame of ambientFrames.values()) if ((ambientFrameGains.get(frame) ?? 1) > .002) return true;
+      return false; // Do not duck the background soundtrack for inaudible performances.
+    },
+    diagnostics: () => ({latestChange:'Distance-attenuated NPC performances and shared inn-floor footstep samples; uninterrupted NPC transport.',
       controllerOwner:window.ControllerInput?.owner||null,actionLockActive:!!musicActionLock,
       jamFollow:bridgeOf(frameEl)?.jamFollowState?.()||{active:false},
+      sharedTuning:sharedPerformanceTuningSignature(), // On-mobile diagnostics compare the effective key with each musician's actual audible state.
+      musicDevTuning:gameMusicDevMode(),
+      instrumentSlots:window.InstrumentPatternLoadout?.getSlots?.(deps?.getEquippedInstrument?.()) || null,
+      playerTuning:playerSession?.instrumentMode === 'performance' ? (() => { const state = bridgeOf(frameEl)?.getState?.(); return {tonicMidi:state?.tonicMidi,scaleName:state?.scaleName}; })() : null, // On-device key readout without the console.
       player:playerSession?{mode:playerSession.mode,instrumentMode:playerSession.instrumentMode,instrumentKey:playerSession.instrumentKey,echoChallengeId:playerSession.echoChallenge?.id||null,npcId:playerSession.npcId||null}:null,
-      lastPuzzleSong:lastPuzzleSong,
+      lastPuzzleSong:lastPuzzleSong,puzzleBeatClock,lastPuzzleInputTiming, // Mobile diagnostics show the actual physical note timing and audio transport.
       flute:window.KurrayaInstrument?.fluteDiagnostics?.()||null,
-      npcPerformances:[...ambientFrames].map(([npcId,frame])=>({npcId,...bridgeOf(frame)?.ambientPerformanceState?.()}))}),
+      npcPerformances:[...ambientFrames].map(([npcId,frame])=>({npcId,distanceGain:ambientFrameGains.get(frame)??null,...bridgeOf(frame)?.ambientPerformanceState?.()}))}),
   };
 })();

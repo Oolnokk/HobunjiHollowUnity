@@ -211,6 +211,27 @@ assert([out[2], out[5], out[8]].every(z => near(z, 0.012, 1e-6)), 'depth is carr
   assert(Core.defaultBeltAtPosterior(NaN).every(p => Number.isFinite(p.y)), 'a missing posterior still yields a belt');
 }
 
+{ // Nuhongan pants must inherit the authored torso's WIDTH, not a pathological affine shear from the curved five-point belt.
+  const garment = [
+    { x: .34, y: .28 }, { x: .41512225534039254, y: .2896459066261255 },
+    { x: .4892831157757257, y: .29863517056835537 },
+    { x: .5791749990806067, y: .2918932091095862 }, { x: .66, y: .28 },
+  ]; // Actual starter-pants authored belt points, intentionally almost horizontal.
+  const nuhongan = [.9187355932151067, .9087355932151067, .9037355932151067, .9087355932151067, .9187355932151067]
+    .map((y, i) => ({ x: [.34, .42, .5, .58, .66][i], y })); // Nuhongan male portrait's existing five waist anchors.
+  const fit = Core.solveAffine(garment, nuhongan); // Runtime uses this exact core fit before binding to procedural legs.
+  const mappedLeft = Core.applyAffine(fit, garment[0]), mappedRight = Core.applyAffine(fit, garment[4]); // Visible belt endpoints in portrait pixels.
+  assert.strictEqual(fit.kind, 'belt-width', 'the near-flat garment uses a width-constrained belt fit');
+  assert(near(mappedLeft.x, .34, 1e-9) && near(mappedRight.x, .66, 1e-9), 'pants belt edges align with both Nuhongan torso edges');
+  assert(near(fit.c, 0, 1e-12), 'waist curvature never becomes a horizontal shear through pants legs');
+  assert(near(Core.applyAffine(fit, { x: .5, y: .65 }).x, Core.applyAffine(fit, { x: .5, y: .28 }).x, 1e-9), 'legs remain centred below the belt');
+  const widerTorso = nuhongan.map(p => ({ ...p, x: .5 + (p.x - .5) * 1.25 })); // Full Character Scale-like torso width variation, without changing authored belt y.
+  const widerFit = Core.solveAffine(garment, widerTorso); // Parent scaling must not be baked into the pant vertices a second time.
+  assert(near(Core.applyAffine(widerFit, garment[4]).x - Core.applyAffine(widerFit, garment[0]).x, .4, 1e-9), 'belt fit follows a different authored torso span exactly');
+  assert(near(widerFit.c, 0, 1e-12), 'wider torso still cannot create horizontal shear');
+}
+
+
 // ---- initial planar warp + animation motion ------------------------------------------
 {
   const P = (x, y, z = 0) => ({ x, y, z });
@@ -432,4 +453,107 @@ console.log('Pants rig bone skinning: PASS');
   const fit = Core.solveAffine(sagging, arched);
   assert(fit.a * fit.d - fit.b * fit.c > 0, 'belt affine keeps the garment right way up');
   assert(Core.applyAffine(fit, { x: 0.5, y: 0.65 }).y > Core.applyAffine(fit, { x: 0.5, y: 0.3 }).y, 'the hem stays below the waistband');
+}
+
+{ // November 14: pant hems acquire the same extra width as uniformly averaged hands/feet.
+  const segments = 4, stride = segments + 1; // Small deterministic square garment grid.
+  const rest = new Float32Array(stride * stride * 3); // Belt, thigh, and ankle vertices in avatar-local space.
+  for (let row = 0; row < stride; row++) for (let col = 0; col < stride; col++) {
+    const i = (row * stride + col) * 3; // Rest vertex addressed by the shared renderer's row-major grid.
+    rest[i] = col / segments; rest[i + 1] = row / segments; rest[i + 2] = 0;
+  }
+  const sample = (row, col) => ({ i: row * stride + Math.min(col, segments - 1), fx: col === segments ? 1 : 0, fy: 0 }); // Clamp the final-column sample like the actual garment renderer.
+  const leftWeight = new Float32Array(stride * stride); // Left opening owns its half and fades out toward the belt.
+  const rightWeight = new Float32Array(stride * stride); // Right opening owns its half independently.
+  for (let row = 0; row < stride; row++) for (let col = 0; col < stride; col++) {
+    const weight = row >= 3 ? 1 : row === 2 ? 0.5 : 0;
+    if (col <= 1) leftWeight[row * stride + col] = weight;
+    if (col >= 3) rightWeight[row * stride + col] = weight;
+  }
+  const rings = {
+    left: { anchor: { ...sample(3, 0), fx: 0.5 }, influence: leftWeight },
+    right: { anchor: { ...sample(3, 3), fx: 0.5 }, influence: rightWeight },
+  }; // Hem centres stay pinned to each calf axis.
+  const splines = {
+    leftAnkle: { samples: [sample(3, 0), sample(3, 1)] },
+    rightAnkle: { samples: [sample(3, 3), sample(3, 4)] },
+  }; // Distinct fitted hems begin 0.25 units wide with an untouched central seam.
+  const stretched = rest.slice(); // Source artwork must remain unchanged for repeated fitting.
+  const longoranWidthRatio = (1.05 + 2) / (2 * 1.05); // Same body X/Y average used by November 14 foot meshes.
+  assert(Core.stretchLegOpeningSpans(stretched, segments, rings, splines, longoranWidthRatio));
+  const xAt = (a, row, col) => a[(row * stride + col) * 3];
+  assert(near(xAt(stretched, 3, 1) - xAt(stretched, 3, 0), 0.25 * longoranWidthRatio, 1e-6),
+    'left ankle spline lengthens by the foot-width ratio');
+  assert(near(xAt(stretched, 3, 4) - xAt(stretched, 3, 3), 0.25 * longoranWidthRatio, 1e-6),
+    'right ankle spline gets the same lengthening independently');
+  assert(near((xAt(stretched, 3, 0) + xAt(stretched, 3, 1)) / 2, 0.125, 1e-6) && near((xAt(stretched, 3, 3) + xAt(stretched, 3, 4)) / 2, 0.875, 1e-6),
+    'each opening stays centred on its own knee-to-ankle pole');
+  assert(near(xAt(stretched, 2, 0) - xAt(rest, 2, 0), (xAt(stretched, 3, 0) - xAt(rest, 3, 0)) * 0.5, 1e-6),
+    'the extra width tapers smoothly toward the knee');
+  assert(Array.from(stretched.slice(0, stride * 3)).every((v, i) => near(v, rest[i])),
+    'the whole waistband is undisturbed');
+  assert(!Core.stretchLegOpeningSpans(stretched, segments, rings, splines, 1),
+    'neutral X/Y body proportions do not touch the garment');
+  const shorter = rest.slice(); // Narrower-than-tall body proportions also follow the actual foot formula.
+  assert(Core.stretchLegOpeningSpans(shorter, segments, rings, splines, 0.95));
+  assert(near(xAt(shorter, 3, 1) - xAt(shorter, 3, 0), 0.25 * 0.95, 1e-6),
+    'ratio below one shortens the opening to match the smaller foot width');
+  assert(!Core.stretchLegOpeningSpans(rest, segments, rings, splines, Infinity),
+    'invalid body scaling cannot damage the authored grid');
+  assert(!Core.stretchLegOpeningSpans(rest, segments, null, null, 1.4),
+    'missing spline data leaves geometry intact');
+  console.log('Pants ankle opening vs uniform foot scale: PASS');
+}
+
+{ // Real independent X dimensions, including a sloped cuff and a mirrored waist.
+  const segments = 8, stride = segments + 1;
+  const positions = new Float32Array(stride * stride * 3); // Deterministic rest-grid fixture.
+  const waistInfluence = new Float32Array(stride * stride);
+  const rings = { left: { influence: new Float32Array(stride * stride) }, right: { influence: new Float32Array(stride * stride) } };
+  const sample = (row, col, fx = 0, fy = 0) => ({ i: row * stride + col, fx, fy });
+  for (let row = 0; row < stride; row++) for (let col = 0; col < stride; col++) {
+    const i = row * stride + col;
+    positions[i * 3] = 1 - col / segments; // Portrait mirror: source left corresponds to positive local X.
+    positions[i * 3 + 1] = row / segments + col * .015; // Sloped cuff: chord length differs from X width.
+    positions[i * 3 + 2] = .02;
+    waistInfluence[i] = row <= 2 ? 1 : row === 3 ? .5 : 0;
+    if (row >= 5 && col <= 3) rings.left.influence[i] = 1;
+    if (row >= 5 && col >= 5) rings.right.influence[i] = 1;
+  }
+  const belt = [sample(1, 1, .25, .5), sample(1, 4, 0, .5), sample(1, 6, .75, .5)];
+  const splines = {
+    leftAnkle: { samples: [sample(6, 1, .25, .25), sample(6, 2, .75, .25)] },
+    rightAnkle: { samples: [sample(6, 5, .25, .25), sample(6, 6, .75, .25)] },
+  };
+  rings.left.anchor = sample(6, 2, 0, .25); rings.right.anchor = sample(6, 6, 0, .25);
+  const original = positions.slice(); // Fit must not move Y/Z even on a curved or angled seam.
+  assert(Core.fitWaistSpanX(positions, segments, belt, { left: .13, right: .71 }, waistInfluence));
+  const beforeCuffs = positions.slice();
+  assert(Core.stretchLegOpeningSpans(positions, segments, rings, splines, { left: .31, right: .09 }));
+  const span = samples => {
+    const xs = samples.map(p => Core.sampleGridX(positions, segments, p));
+    return Math.max(...xs) - Math.min(...xs);
+  };
+  assert(near(span(belt), .58, 1e-6), 'mirrored waist exactly spans the two torso edges');
+  const waistXs = belt.map(p => Core.sampleGridX(positions, segments, p));
+  assert(near(Math.min(...waistXs), .13, 1e-6) && near(Math.max(...waistXs), .71, 1e-6), 'asymmetric waist center is also fitted');
+  assert(near(span(splines.leftAnkle.samples), .31, 1e-6), 'left cuff independently widens to its measured X width');
+  assert(near(span(splines.rightAnkle.samples), .09, 1e-6), 'right cuff independently narrows to its measured X width');
+  for (let i = 0; i < positions.length; i++) {
+    if (i % 3 !== 0) assert.strictEqual(positions[i], original[i], 'width fitting never moves Y or Z');
+    if (Math.floor(i / (stride * 3)) <= 2) assert.strictEqual(positions[i], beforeCuffs[i], 'cuff fit does not alter the waist');
+  }
+  // A valid target and tiny nonzero source span can previously expand the whole grid.
+  const tinySeam = [sample(1, 1, 0, 0), sample(1, 1, .000001, 0)];
+  const unsafeWaist = original.slice();
+  assert(!Core.fitWaistSpanX(unsafeWaist, segments, tinySeam, { left: .1, right: .9 }, waistInfluence, 8), 'reject ill-conditioned waist before it changes a vertex');
+  assert(unsafeWaist.every((v, i) => v === original[i]), 'failed waist fit leaves the original grid intact');
+  const unsafeCuff = beforeCuffs.slice();
+  assert(!Core.stretchLegOpeningSpans(unsafeCuff, segments, rings, splines, { left: 100, right: .09 }, 2), 'reject cuff extrapolation outside local bounds');
+  assert(unsafeCuff.every((v, i) => v === beforeCuffs[i]), 'failed coupled cuff fit is atomic across both legs');
+  const bounded = original.slice();
+  assert(Core.fitWaistSpanX(bounded, segments, belt, { left: .13, right: .71 }, waistInfluence, 8));
+  assert(Core.stretchLegOpeningSpans(bounded, segments, rings, splines, { left: .31, right: .09 }, 8));
+  assert(bounded.every((v, i) => v === positions[i]), 'safe bounded solver produces identical coordinates');
+  console.log('Independent absolute pants seam widths: PASS');
 }

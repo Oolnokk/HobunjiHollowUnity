@@ -49,6 +49,7 @@
   // for no benefit.
   function releaseZone(mapId) {
     if (!deps || !enabled() || mapId === deps.getCurrentArea()) return 0;
+    if (window.BanditCamps?.hasPendingCampCollapse?.(mapId)) return 0; // Keep pending captain-death deadlines intact until the normal turnover tick releases the camp.
     const residents = deps.zoneResidents(mapId);
     const pinning = residents.filter(isPinning);
     if (!pinning.length || !pinning.every(isBanditFamily)) return 0;

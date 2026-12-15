@@ -367,26 +367,6 @@
     return piecePromise;
   }
 
-  function rotatedVerticalPiece(source) {
-    const piece = deepClone(source); // Rotated clone keeps the canonical repo piece editable as 3×1.
-    const floor = piece.base?.faces?.find(face => face.tag === 'floor'); // Used to find the authored piece center for quarter-turning every vertex.
-    const points = floor?.v || []; // Floor corners bound the whole canonical rectangle.
-    const cx = points.reduce((sum, point) => sum + point[0], 0) / Math.max(1, points.length); // Rotation pivot X.
-    const cz = points.reduce((sum, point) => sum + point[2], 0) / Math.max(1, points.length); // Rotation pivot Z.
-    for (const face of piece.base?.faces || []) {
-      face.v = face.v.map(([x, y, z]) => [cx + (z - cz), y, cz - (x - cx)]);
-    }
-    const cells = piece.footprint?.cells || []; // Used only so buildGroupFromPiece resolves the rotated 1×3 authored footprint.
-    if (cells.length) {
-      const minX = Math.min(...cells.map(cell => cell.x)); // Canonical grid origin X.
-      const minY = Math.min(...cells.map(cell => cell.y)); // Canonical grid origin Y.
-      const width = Math.max(...cells.map(cell => cell.x)) - minX + 1; // Canonical long dimension.
-      piece.footprint.cells = cells.map(cell => ({ x: minX + (cell.y - minY), y: minY + (width - 1 - (cell.x - minX)) }));
-    }
-    for (const section of piece.roof?.crossGableSections || []) section.axis = section.axis === 'x' ? 'z' : 'x';
-    return piece;
-  }
-
   function registerAdditionObject(barn, addition) {
     if (!buildingDeps?.worldObjects) return;
     const rect = absoluteRect(barn, addition); // Farm-grid tiles reserved by the addition.
@@ -433,13 +413,15 @@
     disposeExteriorMesh(addition.id);
     registerAdditionObject(barn, addition);
     if (typeof THREE === 'undefined' || !window.HousePieceGen || !buildingDeps?.scene) return;
+    const registration = exteriorObjects.get(addition.id); // A newer rebuild owns the mesh if this async asset request finishes late.
     const source = addition.tier === 'medium' ? await loadPiece() : await fetch('config/pieces/barn-incubator-' + addition.tier + '.json').then(response => response.ok ? response.json() : null); // Repo-authored 3×1 Highland room with the lowered ridge.
-    if (!source || !additionById(addition.id)) return;
-    const piece = addition.w < addition.h ? rotatedVerticalPiece(source) : source; // East/west attachments use the same authored piece quarter-turned.
+    if (!source || !additionById(addition.id) || exteriorObjects.get(addition.id) !== registration) return;
+    const piece = source; // The shared piece generator rotates all authored geometry and retains the proper grid origin.
     const rect = absoluteRect(barn, addition); // World top-left consumed by HousePieceGen.
     try {
       const mesh = window.HousePieceGen.buildGroupFromPiece(THREE, piece, rect.col, rect.row, {
         wallBuilder: buildingDeps.houseWallBuilder || null,
+        rotationDeg: { north: 0, west: 90, south: 180, east: 270 }[addition.side] || 0, // Align exterior with the same orientation as the interior nest.
         farmNaturalColors: window.FarmWorldSettings?.current(),
         wbUsePlaceholder: true,
         wbOpts: { unitMult: 0.4375, rockScale: 1.5, preScale: [1, 1, 0.6], brickJitter: { rotYDeg: 8, shiftU: 0.04, shiftV: 0.03 } },
@@ -451,6 +433,26 @@
     } catch (error) {
       console.warn('[BarnIncubator] exterior build failed:', error);
     }
+  }
+
+  function rotationParts(ids) {
+    return ids.flatMap(id => {
+      const barn = barnById(id); // Each addition remains owned by its original barn and keeps its maturation slots.
+      return barn ? additionsForBarn(id).map(addition => ({ id: addition.id, barnId: id, ...absoluteRect(barn, addition) })) : [];
+    });
+  }
+
+  function applyRotatedParts(plans) {
+    if (!plans.length) return;
+    for (const plan of plans) {
+      const barn = barnById(plan.barnId), addition = additionById(plan.id); // Domain already validated the group's destination rectangles.
+      if (!barn || !addition) continue;
+      const side = window.FarmBuildings.rotateSide(addition.side);
+      Object.assign(addition, { localCol: plan.col - barn.col, localRow: plan.row - barn.row, w: plan.w, h: plan.h,
+        side, rotY: { north: 0, west: 90, south: 180, east: 270 }[side] });
+    }
+    rebuildExteriorAll();
+    saveState('Rotated attached barn incubators.', false);
   }
 
   function rebuildExteriorAll() {
@@ -558,6 +560,7 @@
     const index = list.findIndex(entry => entry.id === babyId && isFarmBaby(entry)); // Exact baby record location.
     if (index < 0) return { ok: false, message: 'That Nursery baby is no longer available.' };
     const baby = list[index]; // Persist the full baby before removing its Nursery copy.
+    if (window.PendingAnimalSales?.pendingFor?.(baby)) return { ok: false, message: 'Cancel the pending sale before incubating this baby.' };
     slot.baby = deepClone(baby);
     slot.daysRemaining = CONFIG.gameplay.maturationDays;
     slot.blockedReason = null;
@@ -953,12 +956,12 @@
     if (sleepingBabies.has(key) || !slot.baby || typeof THREE === 'undefined') return;
     const renderer = window.CreatureGeneticsRender; // Existing genotype compositor and species sprite registry.
     const avatarApi = window.PNGPlaneAvatar; // Existing front/back animal billboard builder.
-    const species = renderer?.SPECIES?.[slot.baby.kind]; // Idle sprite metadata for this baby species.
-    const idleUrl = species?.base?.idle; // Texture source for the sleeping billboard.
-    const scene = activeScene(); // Current barn interior scene.
-    const anchor = attachmentLocal(authored, slot.index); // Editable furniture-authored animal location.
+    const species = renderer?.SPECIES?.[slot.baby.kind]; // Registered species have a complete genotype compositor.
+    const speciesDef = animalDeps?.CREATURE_DB?.[slot.baby.kind] || {}; // Also supplies source sprites for other baby species.
+    const idleUrl = species?.base?.idle || speciesDef.sprites?.idle; // Always use an actual IDLE pose to establish the head mask.
+    const scene = activeScene();
+    const anchor = attachmentLocal(authored, slot.index);
     if (!renderer || !avatarApi?.buildAnimalPlaneAvatarModel || !idleUrl || !scene || !anchor) return;
-    const speciesDef = animalDeps?.CREATURE_DB?.[slot.baby.kind] || {}; // Sprite aspect source shared with farm animals.
     const configuredWidths = window.SCRATCHBONES_CONFIG?.game?.livestock?.animalWidths || {}; // Existing per-species size overrides.
     const adultWidth = slot.baby.kind === 'uumkaoii' ? 1.275 * (600 / 1375) / (451 / 641) : (Number(configuredWidths[slot.baby.kind]) || 1.7); // Match corrected standing-adult Uumkao'ii width.
     const aspect = Number(speciesDef.spriteAspect) || (slot.baby.kind === 'uumkaoii' ? 451 / 641 : 600 / 1375); // Preserve native Uumkao'ii aspect even before the species definition loads.
@@ -983,8 +986,32 @@
     sleepingBabies.set(key, { avatarRef, babyId: slot.baby.id });
 
     try {
-      const canvas = await renderer.composeFrame(slot.baby.kind, 'idle', slot.baby.genotype, false); // Applies the baby's actual inherited colors/patterns.
-      if (!canvas || !sleepingBabies.has(key)) return;
+      let composed = null;
+      if (species?.base?.idle && typeof renderer.composeFrame === 'function') {
+        try { composed = await (window.AnimalSleepPresentation?.composeStaticFrame?.(avatarRef.group, slot.baby.kind, slot.baby.genotype, true)
+          || renderer.composeFrame(slot.baby.kind, 'idle', slot.baby.genotype, false)); }
+        catch (_) {} // A failed genotype composite can still use the original native idle sprite.
+      }
+      if (!composed) {
+        composed = await new Promise((resolve, reject) => {
+          const image = new Image();
+          image.crossOrigin = 'anonymous'; // The fallback PNG must be pixel-readable for the baby head's opacity mask.
+          image.onload = () => {
+            const rawCanvas = document.createElement('canvas'); // No genotype compositor exists for some registered babies.
+            rawCanvas.width = image.naturalWidth;
+            rawCanvas.height = image.naturalHeight;
+            rawCanvas.getContext('2d').drawImage(image, 0, 0);
+            resolve(rawCanvas);
+          };
+          image.onerror = () => reject(new Error('Could not load incubator baby idle sprite: ' + idleUrl));
+          image.src = idleUrl;
+        });
+      }
+      if (!sleepingBabies.has(key)) return;
+      await window.BabyAnimalHeadWarp?.ensureIdleMask?.(slot.baby.kind, composed);
+      if (!sleepingBabies.has(key)) return;
+      const canvas = window.BabyAnimalHeadWarp?.applyToCanvas(composed, slot.baby.kind) || composed; // Baby-only warp preserves the adult genotype canvas.
+      avatarRef.setAnimalSpriteWarp?.(window.BabyAnimalHeadWarp?.rigWarpForCanvas?.(canvas));
       const front = new THREE.CanvasTexture(canvas); // Front genotype texture.
       const back = new THREE.CanvasTexture(canvas); // Mirrored back genotype texture.
       if ('colorSpace' in front && THREE.SRGBColorSpace) { front.colorSpace = THREE.SRGBColorSpace; back.colorSpace = THREE.SRGBColorSpace; }
@@ -1035,53 +1062,8 @@
     interiorSyncTimer = window.setInterval(() => syncSleepingBabies(false), CONFIG.visuals.syncMs); // Low-cost visual reconciliation while an interior is loaded.
   }
 
-  function buyIncubatorPlan() {
-    const definition = stockDefinition(); // Shop-stock authored price, plan key, and conditions.
-    const deps = carpenterDeps; // Carpenter wallet/inventory seam.
-    const key = ensurePlanItemDef(); // Physical plan stack granted on purchase.
-    if (!definition || !deps || !key) return { ok: false, message: 'Incubator plan stock is not loaded yet.' };
-    if (window.ConditionRegistry?.entryEligible && !window.ConditionRegistry.entryEligible(definition, deps.lootShopWorldState?.() || {})) {
-      return { ok: false, message: 'That plan is not available right now.' };
-    }
-    const gold = Number(deps.inventory.gold) || 0; // Current wallet.
-    if (gold < definition.price) return { ok: false, message: `Not enough gold (need ${definition.price}g).` };
-    deps.inventory.gold = gold - definition.price;
-    deps.inventory[key] = Math.min(window.InventoryStacks.MAX_TOTAL, (deps.inventory[key] || 0) + 1);
-    deps.saveMemberWorldData?.();
-    deps.buildInventoryGrid?.();
-    deps.showToast?.(`Bought ${definition.label}!`, true);
-    window.CarpenterShop?.render?.();
-    return { ok: true, message: `Bought ${definition.label}.` };
-  }
-
-  function decorateCarpenterShop() {
-    if (typeof document === 'undefined') return;
-    const list = document.getElementById('carpenterShopList'); // Existing Carpenter list receiving a generic Barn Additions section.
-    const definition = stockDefinition(); // Authored addition stock.
-    if (!list || !definition || list.querySelector('[data-barn-incubator-shop]')) return;
-    ensurePlanItemDef();
-    const header = document.createElement('div'); // Section heading inserted before furniture blueprints when possible.
-    header.className = 'shop-section-label';
-    header.dataset.barnIncubatorShop = 'header';
-    header.textContent = '🏚 Barn Additions';
-    const row = document.createElement('div'); // Purchase row matching existing carpenter shop styling.
-    row.className = 'shop-row';
-    row.dataset.barnIncubatorShop = 'incubator';
-    const owned = Number(carpenterDeps?.inventory?.[planItemKey()]) || 0; // Current unplaced plan count.
-    row.innerHTML = `
-      <div class="sh-icon">${definition.icon || '🪺'}</div>
-      <div class="sh-info">
-        <div class="sh-name">${panelDeps?.esc?.(definition.label) || definition.label}</div>
-        <div class="sh-desc">${panelDeps?.esc?.(definition.desc) || definition.desc} Owned: ${owned}</div>
-        <div class="sh-price">${definition.price}g each</div>
-      </div>
-      <button class="shop-buy-btn" type="button">Buy</button>`;
-    row.querySelector('button')?.addEventListener('click', buyIncubatorPlan);
-    const blueprintHeader = [...list.querySelectorAll('.shop-section-label')].find(element => /Furniture Blueprints/i.test(element.textContent || '')); // Keeps building additions grouped with other structural purchases.
-    list.insertBefore(header, blueprintHeader || null);
-    list.insertBefore(row, blueprintHeader || null);
-  }
-
+  // CarpenterShop owns all configured barn-addition rows and purchases, including incubators.
+  // This module only supplies their item definitions and placement/runtime behavior.
   function wrapCarpenterShop(api) {
     if (!api || api.__barnIncubatorWrapped) return !!api;
     api.__barnIncubatorWrapped = true;
@@ -1090,15 +1072,7 @@
       api.init = function incubatorCarpenterInit(injectedDeps, ...args) {
         const result = original.carpenterInit.call(this, injectedDeps, ...args);
         carpenterDeps = injectedDeps;
-        ensurePlanItemDef();
-        return result;
-      };
-    }
-    original.carpenterRender = api.render; // Existing three carpenter sections render first.
-    if (typeof original.carpenterRender === 'function') {
-      api.render = function incubatorCarpenterRender(...args) {
-        const result = original.carpenterRender.apply(this, args);
-        decorateCarpenterShop();
+        for (const tier of Object.keys(CONFIG.tiers)) ensurePlanItemDef(tier);
         return result;
       };
     }
@@ -1334,7 +1308,9 @@
     if ((panelDeps || animalDeps)?.hasFarmPermission?.('livestock') === false) return { ok: false, message: 'Livestock permission required.' };
     const valid = nurseryIncubationChoices().find(entry => entry.additionId === choice?.additionId && entry.slotIndex === choice?.slotIndex && entry.barnId === choice?.barnId && entry.troughIndex === choice?.troughIndex); // Reject stale selections rather than changing a different reservation.
     if (!valid) return { ok: false, message: 'That incubation space is no longer available.' };
-    if (!nurseryBabies().some(baby => baby.id === babyId)) return { ok: false, message: 'Select an available Nursery baby first.' };
+    const nurseryBaby = nurseryBabies().find(baby => baby.id === babyId); // Inspect the current record before reserving a trough for maturation.
+    if (!nurseryBaby) return { ok: false, message: 'Select an available Nursery baby first.' };
+    if (window.PendingAnimalSales?.pendingFor?.(nurseryBaby)) return { ok: false, message: 'Cancel the pending sale before incubating this baby.' };
     const slot = additionById(valid.additionId)?.slots[valid.slotIndex]; // Preserve an existing reservation if starting fails.
     const previous = { barnId: slot.troughBarnId, troughIndex: slot.troughIndex }; // Rollback target.
     const result = reserveTrough(valid.additionId, valid.slotIndex, valid.barnId, valid.troughIndex);
@@ -1488,7 +1464,7 @@
     window.FarmPanel?.refreshLayoutEditor?.();
     refreshManagement();
     if (document.getElementById('mpFarm')?.classList.contains('active')) decorateFarmPanel();
-    carpenterDeps && decorateCarpenterShop();
+    // The canonical CarpenterShop renderer owns its own rows; do not append duplicates.
   }
 
   function install() {
@@ -1534,7 +1510,7 @@
     cancelMaturation,
     advanceMaturationDay,
     extendBarnInterior,
-    rebuildExteriorAll,
+    rebuildExteriorAll, rotationParts, applyRotatedParts,
     syncSleepingBabies,
     debugSnapshot,
     setInteriorRoomOffsets: (mapId, offsets) => { interiorRoomMapId = mapId; interiorRoomOffsets = offsets || {}; },

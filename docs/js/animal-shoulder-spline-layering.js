@@ -76,9 +76,14 @@
       overlay.renderOrder = Number(source.renderOrder || 0) + INTRA_PET_RENDER_EPSILON;
     }
     const requestedVisible = overlay.parent?.userData?.hobunjiShoulderRest?.splitOverlayVisible === true; // Shoulder presentation owns whether this helper layer exists at all; parity may only gate that request by the paired source face's visibility.
-    overlay.visible = requestedVisible && source.visible !== false;
+    overlay.visible = requestedVisible && source.visible !== false && window.PNGPlaneAvatar?.meshBudget?.wireframeEnabled?.() !== true; // A late layer sync must not undo the shared wireframe controller's temporary split-frame hide.
     overlay.frustumCulled = source.frustumCulled;
-    if (source.layers && overlay.layers && Number.isFinite(source.layers.mask)) overlay.layers.mask = source.layers.mask;
+    if (source.layers && overlay.layers && Number.isFinite(source.layers.mask)) {
+      const ownerStencilMask = 1 << 24; // The main held compositor owns private front-portrait stencil participation.
+      overlay.layers.mask = (source.layers.mask & ~ownerStencilMask)
+        | (overlay.userData?.hobunjiShoulderPetStencilForeground === true
+          ? source.layers.mask & ownerStencilMask : 0); // Do not copy the source's front-stencil layer to a background split half.
+    }
     copyMaterialRenderState(source, overlay);
     overlay.userData = overlay.userData || {};
     overlay.userData.hobunjiShoulderSplitLayerParity = {
@@ -107,6 +112,7 @@
           syncOverlay(source, this); // Material/depth flags can still change dynamically; refresh them immediately before draw.
           return previous?.apply?.(this, args);
         };
+        overlay.onBeforeRender.hobunjiDrawHookWraps = typeof previous === 'function' ? previous : null; // Material sync only: held-replay bounds follow the wrapped hook.
         overlay.userData.hobunjiShoulderSplitLayerParityWrapped = true;
       }
       if (syncOverlay(source, overlay)) count++;

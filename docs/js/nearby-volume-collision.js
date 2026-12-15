@@ -27,10 +27,15 @@
   const proceduralRecipeBounds = new Map(); // Cached once per furniture key; recipes are expressed in tile-relative authored units.
   const authoredRecipeBounds = new Map(); // Cached once per authored furniture key from its runtime part metadata.
 
+  function activeArea() {
+    return deps?.getCurrentArea?.() ?? window.GridTileAccessors?.getCurrentArea?.() ?? null; // Root collision also works with the older projectile-cover init deps, which did not require an area getter.
+  }
+
   function init(injectedDeps) {
     deps = injectedDeps;
     options = { ...options, ...(injectedDeps.options || {}), textureAlpha: false };
     invalidate();
+    window.AreaFootprintBlockers?.remove?.('wilderness-tree-roots'); // Legacy hot-reload cleanup; only the central solid trunk tile owns collision.
     deps.debugLog?.('Nearby cover: height-only semantic projectile cover enabled; mesh, UV, triangle, and raycast collision are disabled.');
   }
 
@@ -292,7 +297,9 @@
     const stack = [...(scene.children || [])];
     while (stack.length) {
       const node = stack.pop();
-      if (!node || node.visible === false) continue;
+      if (!node) continue;
+      if (node.userData?.worldCollisionManagedCover) continue; // Explicit physical declarations own the entire prop; no stale recipe envelope.
+      if (node.visible === false) continue;
       const semantic = semanticCoverFor(node);
       if (semantic) {
         const candidate = candidateFrom(node, semantic);
@@ -429,7 +436,7 @@
     return vertical ? vertical.enter : null;
   }
 
-  function segmentHit(start, end, radiusWorld = 0, forSight = false) {
+  function segmentHit(start, end, radiusWorld = 0, forSight = false, ignoreOwner = null) {
     if (!deps || !ensureCandidates(forSight)) return null;
     const startedAt = performance.now();
     const projectileRadius = Math.max(0, finite(radiusWorld));
@@ -440,11 +447,17 @@
     let nearest = null;
     for (const candidate of nearby) {
       if (candidate.node?.visible === false || !candidate.node?.parent) continue;
+      if(ignoreOwner){let node=candidate.node;while(node&&node!==ignoreOwner)node=node.parent;if(node)continue;} // Keep looking beyond the target's own collider.
       const t = candidateEntry(candidate, start, end, projectileRadius);
       if (t == null || (nearest && t >= nearest.t)) continue;
       nearest = { candidate, t };
     }
 
+    const declared=window.WorldCollision?.segmentHit?.(activeArea(),start,end,projectileRadius,ignoreOwner); // Reuse live crate/chest boxes; don't rebuild their geometry in the scene scan.
+    if(declared&&(!nearest||declared.t<nearest.t)){
+      nearest={t:declared.t,candidate:{node:declared.object,kind:'object',key:declared.id,source:'declared-world-collider',
+        heightWorld:declared.bounds.maxY-declared.bounds.minY}};
+    }
     lastSegmentMs = Number((performance.now() - startedAt).toFixed(3));
     maxSegmentMs = Math.max(maxSegmentMs, lastSegmentMs);
     if (!nearest) return null;
@@ -471,15 +484,20 @@
     };
   }
 
-  // Read-only walking/jumping cover query. It intentionally uses the same
-  // authored/procedural furniture bounds as projectiles, even when combat is
-  // inactive or projectile collision is disabled by the player's settings.
+  // Read-only walking/jumping cover query. Ordinary props reuse projectile
+  // bounds even outside combat. The town bridge and fenced festival deck have
+  // authored floor supports and narrow railing blockers in HobunjiWalkableElevation instead.
   function movementCoverNear(x, z, radius = 0.2) {
     if (!deps || !Number.isFinite(x) || !Number.isFinite(z)) return [];
     if (deps.getActiveScene?.() !== cachedScene) rebuild();
     return querySegmentCandidates({ x, z }, { x, z }, Math.max(0, radius))
       .filter(candidate => {
         if (candidate.node?.visible === false || !candidate.node?.parent) return false;
+        // Fenced decks already register their floor and rails separately. Their
+        // aggregate cover top is railing height, not a movement volume or landing.
+        // Keep the cover envelope for projectile/sight queries only.
+        if (candidate.node.userData?.townBridgeCrossing === true ||
+            candidate.node.userData?.townFestivalDeckId) return false;
         if (candidate.shape === 'aabb') {
           return Math.abs(candidate.x - x) <= candidate.halfX + radius
             && Math.abs(candidate.z - z) <= candidate.halfZ + radius;
@@ -502,6 +520,7 @@
       algorithm: 'semantic-height',
       candidates: candidates.length,
       spatialCells: spatial.size,
+      rootRidges: 0, rootSpatialCells: 0, rootCollisionRegistered: false, rootResidencyVersion: null, rootCacheHits: 0, rootCacheBuilds: 0, // Compatibility counters: roots are intentionally visual-only.
       radiusTiles: null,
       refreshCount,
       testedRayCount: 0,
@@ -524,7 +543,7 @@
     setOptions,
     invalidate,
     segmentHit,
-    segmentSightHit: (start, end, radiusWorld = 0) => segmentHit(start, end, radiusWorld, true), // NPC perception must retain semantic cover even when projectile collision is disabled or combat has not started.
+    segmentSightHit: (start, end, radiusWorld = 0, ignoreOwner = null) => segmentHit(start, end, radiusWorld, true, ignoreOwner), // NPC perception must retain semantic cover even when projectile collision is disabled or combat has not started.
     debugSnapshot,
     debugVolumes,
     movementCoverNear, // Reuses the exact cover heights for ordinary jump clearance and landings.

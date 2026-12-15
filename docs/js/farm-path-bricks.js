@@ -142,20 +142,10 @@
 
   function ensureReady() {
     if (readyPromise) return readyPromise;
-    const builder = terrainDeps?.pathWallBuilder; // Existing TerrainGeometry-owned WallBuilder; no second paving renderer/cache is created.
-    const recipeId = terrainDeps?.PATH_SURFACE_RECIPE_ID; // Exact production recipe registration key used by registerPathBrickChunks.
-    if (!builder || !recipeId) return Promise.reject(new Error('TerrainGeometry path WallBuilder dependencies are not initialized'));
-    readyPromise = Promise.all([
-      builder.loadDefaultGlb(),
-      fetch('assets/models/recipes/walls/wallrecipe2.json').then(response => {
-        if (!response.ok) throw new Error(`HTTP ${response.status} fetching wallrecipe2.json`);
-        return response.json();
-      }),
-    ]).then(([, recipe]) => {
-      builder.addRecipe(recipeId, recipe);
-      builder.tintDefaultGlb?.('assets/textures/carved_smooth.png', '#545039');
-      return true;
-    }).catch(error => {
+    // TerrainGeometry's pathWallBuilder is the shared js/path-brick-builder.js
+    // builder, which owns the one GLB/recipe/tint load.
+    if (!window.PathBrickBuilder) return Promise.reject(new Error('PathBrickBuilder is not loaded'));
+    readyPromise = window.PathBrickBuilder.ensureReady().then(() => true).catch(error => {
       readyPromise = null;
       throw error;
     });

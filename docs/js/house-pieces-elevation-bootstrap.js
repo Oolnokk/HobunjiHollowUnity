@@ -177,7 +177,7 @@
   // Barns use the same farm grass field but are owned by FarmBuildings rather
   // than HousePieces. Their footprint mutations do not change the farmhouse
   // elevation stamp, so refresh only the grass mask after those operations.
-  const farmBuildingOperations = ['spawnEntry', 'placePlan', 'demolish', 'move', 'clearAll']; // Operations that can add/remove/move barn footprint cells.
+  const farmBuildingOperations = ['spawnEntry', 'placePlan', 'demolish', 'move', 'moveGroup', 'rotateGroup', 'clearAll']; // Operations that can add/remove/move barn footprint cells.
   const farmBuildings = window.FarmBuildings; // Existing farm-building API wrapped only to refresh shared grass suppression after footprint changes.
   if (farmBuildings && !farmBuildings.__hobunjiGrassFootprintRefreshPatched) {
     for (const name of farmBuildingOperations) {

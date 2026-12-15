@@ -3,12 +3,13 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const vm = require('node:vm');
 
 const ambient = fs.readFileSync('docs/js/ambient-dialogue.js', 'utf8'); // Verifies player- and NPC-directed ambient greetings own only NPC neck yaw.
 const composer = fs.readFileSync('docs/js/player-body-transform-composer.js', 'utf8'); // Verifies NPC greeting yaw reads the player's physical head-turn cap.
 const pixelProbe = fs.readFileSync('docs/js/pixel-probe.js', 'utf8'); // Verifies mobile diagnostics expose the rendered greeting yaw.
 const loader = fs.readFileSync('docs/js/combat/combat-config-loader.js', 'utf8'); // Verifies the changed composer is cache-busted.
-const index = fs.readFileSync('docs/index.html', 'utf8'); // Verifies changed ambient/probe assets are cache-busted.
+const index = require('./classic-script-group-index.js').expandClassicScriptGroups(); // The page as the parser sees it (group manifests expanded); verifies changed ambient/probe assets are cache-busted.
 
 assert.match(
   ambient,
@@ -27,8 +28,8 @@ assert.match(
 );
 assert.match(
   ambient,
-  /applyGreetingHeadTurn\(walker, target\); \/\/ Every ambient greeting preserves locomotion\/seat heading/,
-  'player and NPC-friend greetings must both start with head-only facing',
+  /if \(newborn\) \{[\s\S]{0,750}return true;\s*\}[\s\S]{0,220}applyGreetingHeadTurn\(walker, target\);/,
+  'newborn babbling returns before the head-turn owner, while player/NPC/toddler greetings retain head-only facing',
 );
 assert.match(
   ambient,
@@ -52,7 +53,7 @@ assert.match(
 );
 assert.match(
   ambient,
-  /function greetingMayOwnNeck\(walker\) \{\s*return !state\.deps\?\.isDialogueOpen\?\.\(\) && !walker\?\._ambientLookActive;/,
+  /function greetingMayOwnNeck\(walker\) \{[\s\S]{0,600}return !state\.deps\?\.isDialogueOpen\?\.\(\) && !walker\?\._ambientLookActive[\s\S]{0,700}canWriteSolvedTransform\(walker\.neckJoint,'quaternion'\)/,
   'greeting head turns must yield the neck to dialogue staging and authored station lookAt',
 );
 assert.match(
@@ -67,7 +68,7 @@ assert.match(
 );
 assert.match(
   ambient,
-  /function releaseGreetingHeadTurn\(event\)[\s\S]{0,320}neckJoint\.rotation\.y = 0/,
+  /function releaseGreetingHeadTurn\(event\)[\s\S]{0,850}greetingMayOwnNeck\(event\.faceWalker\)[\s\S]{0,450}setSolvedEulerAxes\(neckJoint,undefined,0\)/,
   'ambient greeting disposal must release the neck yaw it owns',
 );
 assert.match(
@@ -77,6 +78,25 @@ assert.match(
 );
 assert.match(loader, /player-body-transform-composer\.js\?v=[A-Za-z0-9_-]+/, 'composer cache bust must ship');
 assert.match(index, /ambient-dialogue\.js\?v=[A-Za-z0-9_-]+/, 'ambient greeting cache bust must ship');
-assert.match(index, /pixel-probe\.js\?v=\w+/, 'combined greeting + lich Pixel Probe cache bust must ship');
+assert.match(index, /js\/pixel-probe\.js\?v=\w+/, 'combined greeting + lich Pixel Probe cache bust must ship');
+
+const context = {
+  state: { deps: { isDialogueOpen: () => false } },
+  window: {
+    PerpRotation: { clampedNeckYaw() { throw new Error('Camera-facing must not redirect a greeting'); } },
+    ActorRigCompositor: {
+      canWriteSolvedTransform: () => true,
+      setSolvedEulerAxes(neck, _pitch, yaw) { neck.rotation.y = yaw; return true; },
+    },
+  },
+}; // Executes the actual greeting solve with a simulated conflicting camera rule.
+const greeting = ambient.slice(ambient.indexOf('  function playerHeadMaxYawRad('), ambient.indexOf('  function releaseGreetingHeadTurn('));
+vm.runInNewContext(greeting, context);
+const walker = { rec: { id: 'greeter' }, rot: Math.PI / 4, root: { position: { x: 0, z: 0 } }, neckJoint: { rotation: {}, quaternion: {} } };
+assert(context.applyGreetingHeadTurn(walker, { x: 1, z: 0 }));
+assert(Math.abs(walker.neckJoint.rotation.y - Math.PI / 4) < 1e-8, 'a reachable target retains its bearing');
+assert(context.applyGreetingHeadTurn(walker, { x: -1, z: 0 }));
+assert(Math.abs(walker.neckJoint.rotation.y + 65 * Math.PI / 180) < 1e-8, 'an unreachable target retains the physical turn cap');
+assert.equal(walker.rot, Math.PI / 4, 'greeting leaves body direction alone');
 
 console.log('Ambient greeting head-turn checks passed.');

@@ -8,6 +8,7 @@ const PAGE = 'http://127.0.0.1:8000/tools/animation-author/index.html?scene=pahu
 const ROOT = path.resolve(__dirname, '..');
 const DOCS = path.join(ROOT, 'docs');
 const RAW_RE = /^https:\/\/raw\.githubusercontent\.com\/Oolnokk\/HobunjiHollowUnity\/[^/]+\/(.+)$/;
+const JSDELIVR_RE = /^https:\/\/cdn\.jsdelivr\.net\/gh\/Oolnokk\/HobunjiHollowUnity@[^/]+\/(docs\/.+)$/; // Same fixed fixture ref may be fetched from either GitHub Raw or its CDN fallback.
 async function main() {
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 980, height: 620 }, hasTouch: true, isMobile: true });
@@ -21,7 +22,13 @@ async function main() {
     const authorHtml = fs.readFileSync(path.join(DOCS, 'tools/animation-author/index.html'), 'utf8');
     const authorMarker = 'window.MultiAvatarAnimationAuthor.fullBodyDiagnostics = fullCharacterPreviewDiagnosticsV1548;';
     if (!authorHtml.includes(authorMarker)) throw Error('Animation author no longer exposes the full-body diagnostics anchor');
-    const instrumentedHtml = authorHtml.replace(authorMarker, authorMarker + `
+    // Regression for a CI-only race: the startup rig-snapshot import switches the
+    // author to Rig mode when it finishes, which used to land mid URL-scene install
+    // and clear Pahu (Rig mode keeps one actor). Delay that import so the race is
+    // deterministic here; the author must wait for it before building the scene.
+    const rigImportMarker = "    if (COMPATIBLE_ATTACHMENT_RIG_SCHEMAS.has(data?.schema)) {\n      await setAnimationAuthorMode('rig');";
+    if (!authorHtml.includes(rigImportMarker)) throw Error('Animation author rig-import anchor moved; update the startup-import race regression');
+    const instrumentedHtml = authorHtml.replace(rigImportMarker, rigImportMarker.replace("{\n", "{\n      await new Promise(resolve => setTimeout(resolve, 900)); // Test-only slow startup import.\n")).replace(authorMarker, authorMarker + `
       window.MultiAvatarAnimationAuthor.__testScaleNpcAndRebuildKiss = (npcId, fraction) => {
         const actor = animationAuthor.actors.find(entry => entry.source?.id === npcId);
         if (!actor) throw Error('NPC was not loaded: ' + npcId);
@@ -29,6 +36,12 @@ async function main() {
         const initiator = actorById(animationAuthor.kissInitiatorActorIdV1550);
         if (initiator) selectAnimationActor(initiator.id); // Preserve leader identity when rebuilding the preset.
         return applyKissPresetV1546();
+      };
+      window.MultiAvatarAnimationAuthor.__testKissInputs = () => { // Failure diagnostics only: the exact height-solver inputs CI saw.
+        const pair = kissPairHeightV1546();
+        return { solution: pair.solution, actors: animationAuthor.actors.map(actor => ({ name: actor.label,
+          height: kissActorHeightV1546(actor), mouth: kissNeutralMouthHeightV1552(actor), visualScaleY: actor.visualOffset?.scale?.y,
+          legLengths: (actor.rigFeetPreview?.motionAnatomy?.() || []).map(record => record?.length), hipY: actor.rigFeetPreview?.standingPosteriorY ?? null })) };
       };
       window.MultiAvatarAnimationAuthor.__testRealMouths = () => {
         const THREE = state.three.THREE; // Probe actual species-specific B'shuakauitl mouth coordinates.
@@ -51,15 +64,23 @@ async function main() {
       route.fulfill({ status: 200, contentType: 'text/html', body: instrumentedHtml }));
     await page.route('https://api.github.com/repos/Oolnokk/HobunjiHollowUnity/commits/**', route =>
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sha: 'scene-smoke-fixture' }) }));
-    await page.route(RAW_RE, route => {
-      const match = RAW_RE.exec(route.request().url());
-      const relative = decodeURIComponent(match[1]);
-      const local = path.resolve(ROOT, relative);
-      if (!local.startsWith(DOCS + path.sep) || !fs.existsSync(local) || !fs.statSync(local).isFile())
-        return route.fulfill({ status: 404, body: 'Missing checkout asset ' + relative });
+    const serveCheckoutFixture = (route, relative) => {
+      const safe = String(relative || '').replace(/[?#].*$/, ''); // The local browser fixture must not attempt external CDN requests for new cosmetics.
+      const local = path.resolve(ROOT, safe); // Maps CDN and raw origin assets onto the exact current checkout.
+      if (!safe.startsWith('docs/') || !local.startsWith(DOCS + path.sep) || !fs.existsSync(local) || !fs.statSync(local).isFile()) {
+        return route.fulfill({ status: 404, body: 'Missing checkout asset ' + safe });
+      }
       const mime = local.endsWith('.json') ? 'application/json' : local.endsWith('.js') ? 'application/javascript'
         : local.endsWith('.png') ? 'image/png' : local.endsWith('.html') ? 'text/html' : 'application/octet-stream';
       return route.fulfill({ status: 200, contentType: mime, body: fs.readFileSync(local) });
+    };
+    await page.route(RAW_RE, route => {
+      const match = RAW_RE.exec(route.request().url());
+      return serveCheckoutFixture(route, decodeURIComponent(match?.[1] || ''));
+    });
+    await page.route(JSDELIVR_RE, route => {
+      const match = JSDELIVR_RE.exec(route.request().url());
+      return serveCheckoutFixture(route, decodeURIComponent(match?.[1] || ''));
     });
     await page.addInitScript(() => {
       // Explicit URL must win over even a broken previously saved project.
@@ -402,6 +423,44 @@ async function main() {
         contact: contact.find(actor => actor.name === 'Pahu')?.preview };
     });
     console.log('Shorter initiator posterior hop PASS:', JSON.stringify(shortInitiatorHop));
+
+    // Exercise the actual creature PNG meshes, not just the pure profile math.
+    // Public addCreature previously captured an obsolete method before V15.54 installed.
+    const creatureParity = await page.evaluate(async () => {
+      const api = window.MultiAvatarAnimationAuthor;
+      const actor = await api.addCreature('grehlr', 'idle', { creatureSizeClass: 'medium' });
+      if (!actor?.id) throw Error('Live Animation Author did not create a Grehlr actor');
+      const results = [];
+      for (const cls of ['small', 'medium', 'large']) {
+        if (!api.setCreatureSizeClass(actor.id, cls)) throw Error('Could not choose Grehlr class ' + cls);
+        const report = api.creatureGameplayParity();
+        if (!report || report.sizeClass !== cls || report.species !== 'grehlr') {
+          throw Error('Selected creature parity diagnostics are stale for ' + cls + ': ' + JSON.stringify(report));
+        }
+        const expected = report.game;
+        const actual = report.effective;
+        const plane = report.planeLocalScale?.[0];
+        const anchor = report.anchorScale;
+        if (!expected || !actual || !plane || !anchor) throw Error('Missing live PNG/anchor scales for ' + cls);
+        const near = (first, second) => Math.abs(first - second) <= 0.00001;
+        if (!near(actual.widthScale, expected.widthScale) ||
+            !near(actual.heightScale, expected.heightScale) ||
+            !near(actual.groundLift, expected.groundLift) ||
+            !near(plane.x, plane.nativeX * expected.widthScale) ||
+            !near(plane.y, plane.nativeY * expected.heightScale) ||
+            !near(anchor.x, expected.widthScale) ||
+            !near(anchor.y, expected.heightScale) ||
+            !near(anchor.z, 1) ||
+            !near(report.previewOriginY, expected.groundLift)) {
+          throw Error('Live Grehlr PNG/rig/floor mismatch for ' + cls + ': ' + JSON.stringify(report));
+        }
+        results.push({ size: cls, pngWidth: plane.x, pngHeight: plane.y,
+          anchorX: anchor.x, anchorY: anchor.y, groundY: report.previewOriginY,
+          authoredGround: expected.groundLift });
+      }
+      return results;
+    });
+    console.log('Live Grehlr three-class gameplay parity PASS:', JSON.stringify(creatureParity));
   } catch (error) {
     let snapshot;
     try {
@@ -413,6 +472,8 @@ async function main() {
     } catch (_) { snapshot = { pageNotReadable: true }; }
     console.error('Animation URL smoke FAILED:', error.stack || error);
     console.error('Author diagnostics:', JSON.stringify(snapshot));
+    try { console.error('Kiss solver inputs:', JSON.stringify(await page.evaluate(() => window.MultiAvatarAnimationAuthor?.__testKissInputs?.() || null))); }
+    catch (kissError) { console.error('Kiss solver inputs unavailable:', kissError.message); }
     console.error('JS errors:', errors.slice(0, 15).join('\n\n'));
     console.error('Request failures:', failures.slice(-15).join('\n'));
     process.exitCode = 1;

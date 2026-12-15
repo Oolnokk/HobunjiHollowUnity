@@ -1,0 +1,136 @@
+#!/usr/bin/env node
+'use strict';
+
+// Executes docs/js/auto-target-cycle.js: lock-on cycling over the live hostile Set (the old inline code threw
+// "hostileObjects.filter is not a function" inside gameLoop), and checks game.js routes through it.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const win = {};
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../docs/js/auto-target-cycle.js'), 'utf8'), { window: win });
+const { next, nextDirectional, manualHudTarget } = win.AutoTargetCycle;
+
+const origin = { x: 0, y: 0 }, right = { x: 1, y: 0 }; // Screen-right is +x.
+const a = { x: -2, y: 5 }, b = { x: 0, y: 5 }, c = { x: 3, y: 5 }, far = { x: 9, y: 5 };
+const hostiles = new Set([c, far, a, b]); // A Set, in insertion order unrelated to screen order: the real shape.
+const all = () => true;
+
+assert.equal(next(hostiles, b, all, origin, right, 1), c, 'right of b is c');
+assert.equal(next(hostiles, b, all, origin, right, -1), a, 'left of b is a');
+assert.equal(next(hostiles, far, all, origin, right, 1), a, 'cycling right from the rightmost wraps to the leftmost');
+assert.equal(next(hostiles, a, all, origin, right, -1), far, 'and left from the leftmost wraps to the rightmost');
+assert.equal(next(hostiles, b, x => x !== c, origin, right, 1), far, 'ineligible candidates are skipped');
+assert.equal(next(hostiles, b, x => x === b, origin, right, 1), null, 'fewer than two candidates: nothing to cycle to');
+assert.equal(next(hostiles, b, all, origin, right, 0), null, 'no direction: no change');
+assert.equal(next(hostiles, null, all, origin, right, 1), null, 'no current selection: no change');
+const outside = { x: 1, y: 1 };
+assert.equal(next(hostiles, outside, x => x !== outside, origin, right, 1), a, 'a selection outside the candidates starts from the leftmost going right');
+
+// Ties on screen position break by distance, then by collection order (stable).
+const near = { x: 1, y: 2 }, nearFar = { x: 1, y: 8 }, twinA = { x: 5, y: 5 }, twinB = { x: 5, y: 5 };
+const tie = new Set([twinB, nearFar, twinA, near]);
+assert.equal(next(tie, near, all, origin, right, 1), nearFar, 'same screen x: nearer first');
+assert.equal(next(tie, nearFar, all, origin, right, 1), twinB, 'identical positions: collection order');
+assert.equal(next(tie, twinB, all, origin, right, 1), twinA);
+// Arrays still work (any iterable).
+assert.equal(next([a, b, c], a, all, origin, right, 1), b);
+
+// game.js calls the helper with the live Set rather than array methods on it, and the page loads the helper first.
+const game = fs.readFileSync(path.join(__dirname, '../docs/game.js'), 'utf8');
+const body = game.slice(game.indexOf('function cycleAutoTarget('), game.indexOf('function requestMeleeAttackAlignment('));
+assert.ok(body.includes('window.AutoTargetCycle.next(hostileObjects'), 'cycleAutoTarget uses AutoTargetCycle');
+assert.ok(!/hostileObjects\.(filter|indexOf)\(/.test(body), 'no array methods on the hostile Set');
+const html = fs.readFileSync(path.join(__dirname, '../docs/index.html'), 'utf8');
+assert.ok(html.indexOf('js/auto-target-cycle.js?v=') > 0 && html.indexOf('js/auto-target-cycle.js?v=') < html.indexOf('src="game.js?v='),
+  'helper loads before game.js');
+
+// Camera coordinates: negative Z is forward; positive Y is up.
+const current = { x: 0, y: 0, z: -5 };
+const tree = { x: 0.4, y: 4, z: -5 };
+const ground = { x: 3, y: 0, z: 2 };
+const leftGround = { x: -3, y: 0, z: -5 };
+const below = { x: 0, y: -3, z: -5 };
+const group = new Set([tree, ground, current, leftGround, below]);
+const point = c => c;
+assert.equal(nextDirectional(group, current, all, point, 1, 0), ground, 'sideways skips elevated nearby enemy for ground enemy behind');
+assert.equal(nextDirectional(group, current, all, point, 0, -1), tree, 'up selects elevated enemy');
+assert.equal(nextDirectional(group, current, all, point, 0, 1), below, 'down selects lower enemy');
+assert.equal(nextDirectional(group, current, all, point, -1, 0), leftGround, 'left selects left enemy');
+assert.equal(nextDirectional(group, current, c => c !== ground, point, 1, 0), null, 'no suitable direction does not wrap');
+assert.equal(nextDirectional(group, current, all, point, 0, 0), null, 'neutral does not switch');
+const diagonal = { x: 2, y: 2, z: -5 };
+assert.equal(nextDirectional([...group, diagonal], current, all, point, 1, -1), diagonal, 'diagonal honors both axes');
+const rayAt = (degrees = 0) => ({origin:{x:0,y:0,z:0}, direction:{x:Math.sin(degrees*Math.PI/180),y:0,z:-Math.cos(degrees*Math.PI/180)}});
+const actorAt = degrees => ({x:5*Math.sin(degrees*Math.PI/180),y:0,z:-5*Math.cos(degrees*Math.PI/180)});
+const first = actorAt(2), second = actorAt(7);
+const crowd = new Set([first,second]);
+const focus = (previous, degrees, eligible=all, visible=all) => manualHudTarget(crowd, previous, rayAt(degrees), eligible, point, visible);
+assert.equal(focus(null, 0),first,'near-miss aim acquires within narrow cone');
+assert.equal(focus(null, -2),null,'outside acquisition cone does not acquire');
+assert.equal(focus(first, -2),first,'retention radius is wider');
+assert.equal(focus(first, 4),first,'aim between clustered actors does not steal focus');
+assert.equal(focus(first, 7),second,'intentional aim at neighbor overrides retention');
+assert.equal(focus(first, -9),null,'outside retention cone clears');
+assert.equal(focus(first, 2, c=>c!==first),null,'invalid previous target clears');
+assert.equal(focus(first, 2, all, c=>c!==first),null,'occluded previous target clears');
+assert.equal(manualHudTarget([ground],null,rayAt(),all,point,all),null,'behind-camera enemy cannot acquire manual HUD');
+assert.ok(game.includes('cycleAutoTarget(rx, ry)'), 'controller forwards both stick axes');
+assert.ok(game.includes('window.AutoTargetCycle.manualHudTarget('), 'manual HUD uses independent focus helper');
+// Actual hitbox edges count even when the combat-center bearing misses the cone.
+const big = {x:0.8,y:0,z:-2};
+const box = {min:{x:-0.1,y:-1,z:-2.2},max:{x:1.7,y:1,z:-1.8}};
+assert.equal(manualHudTarget([big],null,rayAt(),all,point,all,()=>box),big,'direct body-edge aim acquires despite far-off center');
+assert.equal(manualHudTarget([big],null,rayAt(),all,point,all,()=>null),null,'missing hitbox falls back to center cone');
+assert.equal(manualHudTarget([big],null,rayAt(),all,point,()=>false,()=>box),null,'body edge cannot bypass visibility');
+const foreground = {x:0,y:0,z:-1}, background = {x:0,y:0,z:-4};
+const bodies = new Map([[foreground,{min:{x:-0.2,y:-0.2,z:-1.2},max:{x:0.2,y:0.2,z:-0.8}}],[background,{min:{x:-0.5,y:-0.5,z:-4.5},max:{x:0.5,y:0.5,z:-3.5}}]]);
+assert.equal(manualHudTarget([background,foreground],null,rayAt(),all,point,all,c=>bodies.get(c)),foreground,'direct overlap initially picks nearer body entry');
+assert.equal(manualHudTarget([background,foreground],background,rayAt(),all,point,all,c=>bodies.get(c)),background,'overlapping bodies do not steal retained focus');
+assert.equal(manualHudTarget([first,big],first,rayAt(),all,point,all,c=>c===big?box:null),big,'direct body hit wins over retained near miss');
+assert.equal(manualHudTarget([big],null,{origin:{x:0,y:0,z:0},direction:{x:0,y:0,z:3}},all,point,all,()=>box),null,'body behind ray cannot acquire');
+// Execute the actual game.js HUD owner with the real selection helper. No combat targeting
+// query exists in this fixture: any accidental acquisition call fails immediately.
+const hudUpdates = []; // Captures presentation only, without touching actor resources.
+let now = 100, scans = 0, currentRay = rayAt(); // Deterministic timing and manual camera ray.
+const scope = {
+  THREE:{Vector3:class {}}, window:{AutoTargetCycle:win.AutoTargetCycle,PlayerVitals:{refreshTargetVitalsHud:c=>hudUpdates.push(c)}},
+  menuOpen:false,dialogueOpen:false,sitInteraction:null,farmEditMode:false,characterViewMode:{enabled:false},
+  cutscenePreviewActive:false,sceneTransDir:0,currentArea:'farm',gameFrameSerial:1,autoTargetCacheFrame:1,autoTargetCacheValue:null,
+  TILE:10,LOCK_ON_ACQUIRE_TILES:10,autoTargetRange:()=>40,hostileObjects:crowd,
+  autoTargetCandidatePresent:c=>crowd.has(c),autoTargetCandidateValid:c=>crowd.has(c),
+  resolveAutoTargetAimPoint:c=>c,autoTargetVisible:all,performance:{now:()=>now},
+  currentPlayerAimRay:()=>{scans++;return currentRay;},currentPlayerInteractionRay:()=>null,
+}; // Supplies the real game owner only the dependencies it is allowed to use.
+vm.createContext(scope);
+const hudStart = game.indexOf('      let manualVitalsTarget = null;'), hudEnd = game.indexOf('      function updateMobileAutoTargetCamera(', hudStart);
+assert.ok(hudStart >= 0 && hudEnd > hudStart, 'manual HUD owner is extractable');
+vm.runInContext(game.slice(hudStart,hudEnd),scope);
+const latest = () => hudUpdates[hudUpdates.length-1];
+scope.updateEnemyVitalsAimHud(false);
+assert.equal(latest(),first,'live manual aim acquires without lock-on');
+now+=10;currentRay=rayAt(7);scope.updateEnemyVitalsAimHud(false);
+assert.equal(latest(),first,'HUD scan is throttled between frames');
+assert.equal(scans,1,'no repeated candidate scan on hot path');
+now+=70;scope.updateEnemyVitalsAimHud(false);
+assert.equal(latest(),second,'next scan follows intentional aim');
+scope.autoTargetCacheValue=first;scope.updateEnemyVitalsAimHud(false);
+assert.equal(latest(),first,'actual cached lock takes precedence');
+scope.autoTargetCacheFrame=-1;scope.updateEnemyVitalsAimHud(false);
+assert.equal(latest(),second,'invalidated lock cannot reacquire from HUD');
+scope.menuOpen=true;scope.updateEnemyVitalsAimHud(false);
+assert.equal(latest(),null,'menu clears HUD focus');
+scope.menuOpen=false;scope.updateEnemyVitalsAimHud(false);
+assert.equal(latest(),second,'resume samples fresh aim');
+crowd.delete(second);scope.updateEnemyVitalsAimHud(false);
+assert.equal(latest(),null,'despawn invalidates focus immediately between scans');
+crowd.add(second);now+=70;scope.updateEnemyVitalsAimHud(false);
+assert.equal(latest(),second,'live actor is eligible again');
+scope.currentArea='cave';currentRay=rayAt(-2);scope.updateEnemyVitalsAimHud(false);
+assert.equal(latest(),null,'area change cannot carry retention across maps');
+scope.updateEnemyVitalsAimHud(true);
+assert.equal(latest(),null,'pause clears focus');
+assert.ok(game.indexOf('updateEnemyVitalsAimHud(paused);') > game.indexOf('updateCameraPosition(); // Paired choreography'), 'HUD owner runs after final camera pose');
+
+console.log('Auto-target cycle and manual vitals focus tests passed');

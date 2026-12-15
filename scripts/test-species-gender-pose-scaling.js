@@ -23,6 +23,8 @@ assert.strictEqual(api.resolveScale('mashtzarr', 'male', 9), 0.8, 'Mashtzarr mal
 assert.strictEqual(api.resolveScale('mashtzarr', 'female', 9), 0.65, 'Mashtzarr female authored orbit must be exactly 0.65');
 assert.strictEqual(api.resolveScale('tletingan', 'male', 0.1), 0.5, 'Tletingan male authored orbit must be exactly 0.5');
 assert.strictEqual(api.resolveScale('tletingan', 'female', 0.1), 0.47, 'Tletingan female authored orbit must be exactly 0.47');
+assert.strictEqual(api.resolveScale('nuhongan', 'male', 9), 0.5, 'Nuhongan default orbit must not temporarily inherit anatomical arm length before async config loads');
+assert.strictEqual(api.resolveScale('longoran', 'female', 9), 0.47, 'Longoran default orbit must not temporarily inherit anatomical arm length before async config loads');
 assert(Math.abs(api.scaleForPose(null, 0.612) - (0.612 / 0.558)) < 1e-12, 'missing explicit orbit may use arm length only as a legacy fallback');
 
 api.setScale('kenkari', 'female', 0.72);
@@ -38,14 +40,16 @@ assert.deepStrictEqual(mao, raw, 'explicit scale-1 point must use the exact fast
 for (const orbitScale of [0.65, 1.25]) {
   const point = { ...raw };
   api.scalePointAroundCentroid(point, centroid.x, centroid.y, centroid.z, 999, orbitScale);
-  for (const axis of ['x', 'z']) {
+  for (const axis of ['x', 'y', 'z']) {
     const expected = centroid[axis] + (raw[axis] - centroid[axis]) * orbitScale;
     assert(Math.abs(point[axis] - expected) < 1e-12, `${axis} displacement must scale by explicit horizontal orbit scale`);
   }
-  assert.strictEqual(point.y, raw.y, 'poseOrbitScale must never change Y');
+  assert(Math.abs(Math.hypot(point.x - centroid.x, point.y - centroid.y, point.z - centroid.z) -
+    Math.hypot(raw.x - centroid.x, raw.y - centroid.y, raw.z - centroid.z) * orbitScale) < 1e-12,
+    'numeric orbit must preserve a spherical radius');
   api.unscalePointAroundCentroid(point, centroid.x, centroid.y, centroid.z, 0.001, orbitScale);
   for (const axis of ['x', 'y', 'z']) {
-    assert(Math.abs(point[axis] - raw[axis]) < 1e-12, `horizontal orbit inverse round-trip failed on ${axis}`);
+    assert(Math.abs(point[axis] - raw[axis]) < 1e-12, `spherical orbit inverse round-trip failed on ${axis}`);
   }
 }
 
@@ -69,16 +73,17 @@ assert(Math.abs(height.heightRatio - (0.576 / 0.891)) < 1e-12, 'vertical pose sc
 const splitRaw = { x: 0.5, y: 0.6, z: -0.25 };
 const splitPoint = { ...splitRaw };
 api.transformPosePoint(splitPoint, {
-  cx: 0, cz: 0, floorY: 0, baseY: 0.4,
+  cx: 0, cy: 0.45, cz: 0, floorY: 0, baseY: 0.4,
   speciesId: 'engh-sho', gender: 'male',
   modelHeight: 0.72, rigScaleY: 0.8,
   armLength: 999, poseOrbitScale: 0.5,
 });
 assert(Math.abs(splitPoint.x - 0.25) < 1e-12, 'X must use authored horizontal orbit scale');
 assert(Math.abs(splitPoint.z + 0.125) < 1e-12, 'Z must use authored horizontal orbit scale');
-assert(Math.abs(splitPoint.y - (0.32 + 0.2 * (0.576 / 0.891))) < 1e-12, 'Y must use rigger-scaled hand anchor plus rendered-height-scaled authored Y displacement');
+assert(Math.abs(splitPoint.y - (0.32 + (0.05 + 0.15 * 0.5) * (0.576 / 0.891))) < 1e-12,
+  'Y must follow height mapping then scalar orbit about the body centroid');
 api.untransformPosePoint(splitPoint, {
-  cx: 0, cz: 0, floorY: 0, baseY: 0.4,
+  cx: 0, cy: 0.45, cz: 0, floorY: 0, baseY: 0.4,
   speciesId: 'engh-sho', gender: 'male',
   modelHeight: 0.72, rigScaleY: 0.8,
   armLength: 999, poseOrbitScale: 0.5,
@@ -95,6 +100,7 @@ assert.deepStrictEqual(orbitConfig.species, {
   mashtzarr: { male: 0.8, female: 0.65 },
   tletingan: { male: 0.5, female: 0.47 },
   nuhongan: { male: 0.5, female: 0.47 },
+  longoran: { male: 0.5, female: 0.47 },
 }, 'repo defaults must exactly match the complete authored species+gender orbit table');
 
 const game = fs.readFileSync('docs/game.js', 'utf8');
@@ -110,14 +116,15 @@ const heldActions = fs.readFileSync('docs/js/held-action-animations.js', 'utf8')
 const idleConfig = fs.readFileSync('docs/config/combat/weapon-idle-stances.json', 'utf8');
 
 assert.match(png, /root\.userData\.poseOrbitScale = poseOrbitScale/, 'avatar must cache explicit orbit scale separately from arm length');
+assert(png.includes('?? { x: fallbackOrbit, y: fallbackOrbit, z: fallbackOrbit }'), 'avatar emergency fallback must also use a 3D spherical orbit');
 assert.match(png, /orbitScaler\?\.resolveAxes\?\.\(speciesId, gender, legacyArmLength\)/, 'avatar construction must resolve species+gender orbit from authored config');
 assert.match(game, /let playerPoseOrbitScale = 1/, 'player must cache explicit pose orbit scale');
 assert.match(game, /scaleForPose\?\.\(playerPoseOrbitScale, playerArmLength\)/, 'player final pose scale must prefer explicit orbit over anatomy');
 assert.match(game, /transformPosePoint\(point, \{[\s\S]*baseY,[\s\S]*modelHeight: playerAvatarModelHeight[\s\S]*poseOrbitScale: playerPoseOrbitScale/, 'player finished point must split horizontal orbit from rigger-derived vertical height mapping');
 assert.match(game, /function playerRangedReticleOrbitFrame\(targetOverride = null\)[\s\S]*targetOverride \|\| currentPlayerPerspectiveTarget\(\)\?\.point[\s\S]*yawRad: Math\.atan2\(dx, dz\)[\s\S]*pitchRad: Math\.atan2\(dy, horizontal\)/, 'ranged pose frame must derive yaw and vertical aim from either fishing\'s fixed cast target or the shared finite 3D reticle point, never camera pitch sign conventions');
-assert.match(game, /function orbitScaledRangedToolPointTowardReticle\(point, reticleFrame[\s\S]*const pitch = -\(Number\(reticleFrame\?\.pitchRad\) \|\| 0\)[\s\S]*pitchedY = dy \* cosPitch \+ forward \* sinPitch/, 'ready ranged pose orbit must explicitly reverse the visual X-axis sign so looking up raises rather than lowers the animation orbit');
+assert.match(game, /function orbitScaledRangedToolPointTowardReticle\(point, reticleFrame[\s\S]*const pitch = Number\(reticleFrame\?\.pitchRad\) \|\| 0[\s\S]*pitchedY = dy \* cosPitch \+ forward \* sinPitch/, 'explicit orbit math uses positive elevation to raise forward points');
 assert.match(game, /const reticleFrame = rangedTracksAim \? playerRangedReticleOrbitFrame\(\) : null[\s\S]*toolAimPitchRad = rangedTracksAim \? -\(reticleFrame\?\.pitchRad \?\? currentPlayerAimPitch\(\)\) : 0[\s\S]*orbitScaledRangedToolPointTowardReticle\(toolHolder\.position, reticleFrame, toolVθ\)/, 'idle ranged stance must use the shared reticle target while applying the corrected visual pitch sign');
-assert.match(game, /const reticleAligned = combatSwingAlignToReticle && \(activeTool === 'ranged' \|\| activeTool === 'harpoon'\)[\s\S]*const reticleFrame = reticleAligned \? playerRangedReticleOrbitFrame\(combatSwingAimTargetOverride\) : null[\s\S]*orbitScaledRangedToolPointTowardReticle\(toolHolder\.position, reticleFrame, vθ\)/, 'ranged and fishing throw poses must share the same scaled aim-frame path, with fishing able to pin the selected water tile');
+assert.match(game, /const reticleAligned = combatSwingAlignToReticle && \(activeTool === 'ranged' \|\| activeTool === 'harpoon' \|\| activeTool === 'adventuring'\)[\s\S]*const reticleFrame = aimWeight > 0 \? playerRangedReticleOrbitFrame\(combatSwingAimTargetOverride\) : null[\s\S]*orbitScaledRangedToolPointTowardReticle\(toolHolder\.position, reticleFrame, vθ\)/, 'ranged and fishing share the scaled reticle frame, with fishing able to pin the selected water tile');
 assert.match(game, /rangedReticleOrbit:[\s\S]*species-scale-then-shared-reticle-orbit/, 'mobile pose debug must expose the shared reticle target and reticle-driven orbit mode');
 // Player/hostile rig height and orbit equality is executed in test-enemy-mask-slots-and-rig.js.
 assert.match(bandit, /poseOrbitScale/, 'bandit melee must propagate explicit orbit scale');
@@ -130,7 +137,7 @@ assert.match(localDb, /speciesPoseOrbitScales/, 'local database override system 
 assert.doesNotMatch(editor, /id="poseOrbitScale"|orbitScalesDownloadBtn|orbitScalesSaveOverrideBtn|orbitScalesClearOverrideBtn/, 'Attack Editor must not expose retired per-species weapon-scale authoring controls');
 assert.doesNotMatch(editor, /setOverride\('speciesPoseOrbitScales'|setScale\?\.\(\$\('avatarSpecies'\)\.value, \$\('avatarGender'\)\.value/, 'Attack Editor must not author per-species weapon scale anymore');
 assert.match(editor, /character-dimensions\.js\?v=/, 'Attack Editor must load the calculated character-height service used by weapon sizing');
-assert.match(handGripSource, /'handToolHeightMultiplier', 'Height multiplier'/, 'Attack Editor held-item metadata UI must replace species scale authoring with a per-weapon height multiplier');
+assert.match(handGripSource, /'handToolHeightMultiplier', 'Species scale multiplier'/, 'Attack Editor held-item metadata UI must replace species scale authoring with a per-weapon height multiplier');
 assert.match(handGripSource, /effectiveToolScaleForTool/, 'held-item runtime must expose the shared base + calculated-height effective scale');
 assert.match(editor, /currentPoseOrbitScale/, 'editor may still consume legacy species pose-orbit data internally for pose POSITION mapping');
 assert.match(editor, /untransformPosePoint[\s\S]*currentAvatarModelHeight[\s\S]*currentPoseOrbitScale/, 'editor gizmo inverse must undo both horizontal pose orbit and rigger-height Y mapping');
@@ -143,8 +150,10 @@ assert.match(editor, /character-rig-scale-defaults\.js/, 'Attack Editor must con
 assert.match(helperSource, /let loadGeneration = 0/, 'pose-orbit config loader must version concurrent source requests');
 assert.match(helperSource, /loaded && generation === loadGeneration/, 'only the newest repo\/LocalDB request may replace live orbit config');
 assert.match(helperSource, /get ready\(\) \{ return readyPromise; \}/, '.ready must always expose the newest selected-source load rather than the parser-time fetch');
-assert.doesNotMatch(helperSource, /Math\.hypot|lengthSq|setLength/, 'shared pose scaler must remain direct per-axis mapping, not a reach clamp');
-assert.match(helperSource, /Y must never be derived from a plain-number poseOrbitScale/, 'shared helper must document the XZ-orbit/Y-height ownership split');
+assert.match(helperSource, /shoulderGap = Math\.hypot\(/, 'sphere diameter must measure the true 3D separation between shoulder targets');
+assert.match(helperSource, /diameter = 2 \* finalArmLength \+ shoulderGap/, 'shoulder sphere must fit twice the final arm reach plus shoulder separation');
+assert.doesNotMatch(helperSource, /\.setLength\(|\.clampLength\(|lengthSq\(\)/, 'shared pose scaler must not clamp authored attack animation paths to a sphere surface');
+assert.match(helperSource, /A numeric species orbit scale then scales the resulting X\/Y\/Z/, 'shared helper must document isotropic 3D scaling after body-height mapping');
 assert.match(helperSource, /head scale\/Y offset, age hunch, hand[\s\S]*foot scale/i, 'vertical weapon scaling must explicitly exclude head-only and attachment-only scale controls');
 assert.doesNotMatch(heldActions, /HobunjiSpeciesPoseScale/, 'timing/rotation action data must remain independent of translation scaling');
 assert.doesNotMatch(idleConfig, /armLength|poseOrbitScale|poseCentroid|SpeciesPoseScale/i, 'authored idle pose data must not contain species scaling');
@@ -152,5 +161,51 @@ assert.doesNotMatch(idleConfig, /armLength|poseOrbitScale|poseCentroid|SpeciesPo
 const tletingan = JSON.parse(fs.readFileSync('docs/config/species/tletingan.json', 'utf8'));
 assert.strictEqual(tletingan.male.armLength, 0.612, 'anatomical arm length must remain intact');
 assert.strictEqual(tletingan.female.armLength, 0.603, 'anatomical arm length must remain intact');
+
+
+// Execute the real orbit helper at every cardinal heading, with positive/negative elevation
+// and a legitimate world-zero pivot (not the deliberately nonzero player fallback).
+{
+  const orbitSource = game.slice(game.indexOf('      function orbitScaledRangedToolPointTowardReticle('), game.indexOf('      window.HobunjiAttackArmReachDebug'));
+  const orbit = vm.runInNewContext(orbitSource + '\n orbitScaledRangedToolPointTowardReticle;', {
+    scaleToolWorldPointAroundPlayerCentroid() {},
+    _toolPoseCentroidDebug: { finalWorld: {} },
+    THREE: { MathUtils: { radToDeg: n => n * 180 / Math.PI } },
+    playerMesh: { position: { x: 9, y: 9, z: 9 } },
+  });
+  for (const yaw of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+    for (const pitch of [-Math.PI / 6, 0, Math.PI / 6]) {
+      const point = { x: Math.sin(yaw), y: 0, z: Math.cos(yaw), set(x,y,z) { Object.assign(this,{x,y,z}); } };
+      orbit(point, { yawRad: yaw, pitchRad: pitch, pivotX: 0, pivotY: 0, pivotZ: 0 }, yaw);
+      assert(Math.abs(point.y - Math.sin(pitch)) < 1e-10, 'reticle elevation must raise/lower a forward weapon point at every heading');
+      assert(Math.abs(Math.hypot(point.x, point.y, point.z) - 1) < 1e-10, 'aim orbit preserves radius');
+    }
+  }
+}
+// Both reloadable bow definitions opt in; their authored ready and empty
+// stances remain distinct, and NPC recovery uses the opposite endpoint.
+{
+  const start = ranged.indexOf('  const POSE_CHANNELS =');
+  const end = ranged.indexOf('  function playerActionLabel(', start);
+  const source = ranged.slice(start, end);
+  const sample = vm.runInNewContext(source + '\n poseAtAction;', {
+    poseForAction: (def, kind) => kind === 'load' ? def.loadPose : def.firePose,
+    fireReleaseFrac: () => 0.08, fireWindupFrac: () => 0.05,
+  });
+  const neutral = { x: 0.23, y: 0.08, z: 0.14, pitch: 16, yaw: 65, roll: 11, bodyYaw: -52 };
+  const empty = { x: 0, y: 0.12, z: 0.18, pitch: -8, yaw: 0, roll: 0, bodyYaw: 0 };
+  const def = { switchReadyOnRecovery: true, fireSequence: 'attack', reloadSequence: 'attack',
+    fireHoldFrac: 0.17, reloadHoldFrac: 0.692, firePose: { neutral, windup: neutral, strike: neutral },
+    loadPose: { neutral: empty, windup: empty, strike: empty } };
+  for (const [kind, from, to] of [['fire', neutral, empty], ['load', empty, neutral]]) {
+    for (const key of Object.keys(from)) {
+      assert(Math.abs(sample(def, kind, 0)[key] - from[key]) < 1e-10);
+      assert(Math.abs(sample(def, kind, 1)[key] - to[key]) < 1e-10);
+    }
+  }
+  assert.equal(sample({ ...def, switchReadyOnRecovery: false }, 'fire', 1).yaw, neutral.yaw, 'other ranged archetypes retain their own recovery');
+  assert.match(ranged, /returnNeutral: poseForAction\(def, kind === 'load' \? 'fire' : 'load'\)\?\.neutral/);
+  assert.match(game, /readyTransition === 'fire' \? 1 - recovery : readyTransition === 'load' \? recovery/);
+}
 
 console.log('species/gender authored pose orbit scaling regression: ok');

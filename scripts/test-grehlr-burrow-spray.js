@@ -29,6 +29,7 @@ const context = { // Supplies only browser APIs used by the loaded attack module
 };
 context.window = context;
 vm.createContext(context);
+vm.runInContext(fs.readFileSync('docs/js/enemy-tier-progression.js', 'utf8'), context); // The live AI now uses the shared wildlife attack selector.
 for (const file of ['combat-animal-attacks', 'combat-grehlr-burrow', 'combat-grehlr-stink', 'combat-grehlr-drenkirra-followup']) {
   vm.runInContext(fs.readFileSync(`docs/js/combat/${file}.js`, 'utf8'), context);
 }
@@ -154,6 +155,8 @@ Object.assign(context, {
   creatureAimColliderReachPx: () => 440, isCreatureSwimming: () => false,
   enemyAttackAlignment: () => ({ eligible: true, aligned: true, desiredFacing: 0 }),
 });
+Object.assign(context.c.def, context.def); // The real AI reads the same per-instance definition as its actor.
+context.def = context.c.def;
 context.c.attackCooldownT = 0;
 context.updateCreatureBehaviorStage = (c, dt, target, def, attempt) => {
   assert.equal(attempt(500), false, 'AI approaches beyond the charge trigger range');

@@ -46,6 +46,8 @@ assert.deepEqual(cfg.chiefCamp.seasonZoneMap, {
   Longpour: 'map_eastern_mire',
   Coldmuck: 'map_northern_cliffs',
 });
+assert.equal(cfg.behavior.intermittentExpeditions, true, 'shipped camps use intermittent expeditions');
+cfg.behavior.intermittentExpeditions = false; // Exercise legacy placement, faction, and patrol mechanics independently of the schedule.
 assert.equal(cfg.behavior.fullSimulationChunkTiles, 10, 'legacy chunk size remains only for debug/backward compatibility');
 assert.equal(cfg.behavior.fullSimulationRadiusTiles, 18);
 assert.equal(cfg.behavior.fullSimulationReleaseRadiusTiles, 24);
@@ -71,14 +73,17 @@ function assertTentsFaceFire(locale, label) {
   const fireCenterX = fire.col + fire.w * 0.5; // Used to compute the normalized tent-to-fire direction.
   const fireCenterZ = fire.row + fire.h * 0.5; // Used with fireCenterX for facing checks in locale grid space.
   for (const tent of locale.objects.filter(object => object.kind === 'tent')) {
-    const tentCenterX = tent.col + tent.w * 0.5; // Runtime group center of this 2x2 shelter.
+    const tentCenterX = tent.col + tent.w * 0.5; // Runtime group center of the stamped shelter.
     const tentCenterZ = tent.row + tent.h * 0.5; // Runtime group center paired with tentCenterX.
     const dx = fireCenterX - tentCenterX; // Direction toward the center fire on the locale X axis.
     const dz = fireCenterZ - tentCenterZ; // Direction toward the center fire on the locale Z/row axis.
     const distance = Math.hypot(dx, dz); // Normalizes the direction before comparing it to authored yaw.
     const yaw = Number(tent.rot || 0) * Math.PI / 180; // HousePieceGen rotation convention: 0 faces +row, +90 faces +col.
     const dot = Math.sin(yaw) * (dx / distance) + Math.cos(yaw) * (dz / distance); // 1 means the tent doorway faces exactly at the fire.
-    assert(dot > 0.999, `${label} ${tent.id} faces its bonfire (dot=${dot.toFixed(4)})`);
+    // The long tent's straight, tile-aligned entrance is slightly off the fire's exact centerline.
+    const longTent = tent.id === 'obj_tent_s' && tent.w === 3 && tent.h === 4;
+    if (longTent) assert.equal(tent.rot, 180, 'the long tent opens north onto the camp courtyard');
+    assert(dot > Math.cos((longTent ? 4 : 2.5) * Math.PI / 180), `${label} ${tent.id} faces its bonfire (dot=${dot.toFixed(4)})`);
   }
 }
 assertTentsFaceFire(smallLocale, 'small camp');
@@ -93,7 +98,9 @@ assert.equal(chiefLocale.meta.namedNpc, 'porakaneki_chief');
 assert.equal(smallLocale.objects.filter(object => object.kind === 'tent').length, 3, 'small hunting camp keeps three shelters around its open center');
 assert.equal(chiefLocale.objects.filter(object => object.kind === 'tent').length, 8, 'chief camp keeps a full eight-tent ring');
 assert(smallLocale.objects.filter(object => object.kind === 'tent').every(object => object.w === 2 && object.h === 2), 'every small-camp hunting tent reserves its authored 2x2 footprint');
-assert(chiefLocale.objects.filter(object => object.kind === 'tent').every(object => object.w === 2 && object.h === 2), 'every chief-camp hunting tent reserves its authored 2x2 footprint');
+const councilTent = chiefLocale.objects.find(object => object.id === 'obj_tent_s' && object.kind === 'tent');
+assert.deepEqual([councilTent?.w, councilTent?.h], [3, 4], 'the council tent has an odd-width, extra-deep footprint');
+assert(chiefLocale.objects.filter(object => object.kind === 'tent' && object !== councilTent).every(object => object.w === 2 && object.h === 2), 'every chief-camp hunting tent reserves its authored 2x2 footprint');
 assert.deepEqual(
   smallLocale.objects.filter(object => object.key === 'bonfire').map(object => [object.w, object.h]),
   [[2, 2]],
@@ -152,7 +159,7 @@ assert(localeIndex.locales.some(entry => entry.id === 'locale_porakaneki_camp_ch
 assert(/porakaneki-camps-runtime\.js\?v=[A-Za-z0-9_.-]+/.test(houseLoader));
 assert(runtimeSource.includes("bodyColorsForSeed: seed => window.HobunjiPorakanekiSpecies?.bodyColorsForSeed?.(seed, 'male') || null") && runtimeSource.includes('bodyColorsOverride: tribe.bodyColorsForSeed?.(hunter.id) || null'), 'camp residents must choose an authored Mashtzarr swatch only when materializing their avatar');
 const bodyColorWriteIndex = combatBanditSource.indexOf('roster.appearance.bodyColors = opts.bodyColorsOverride'); // Used with avatar-build ordering below to ensure explicit finite colors reach the portrait before raster work begins.
-const banditAvatarBuildIndex = combatBanditSource.indexOf('const avatarRef = await buildQueuedBanditAvatar(roster, opts.zoneId);'); // Must occur after the explicit body-color assignment.
+const banditAvatarBuildIndex = combatBanditSource.indexOf('await buildQueuedBanditAvatar(roster, opts.zoneId', combatBanditSource.indexOf('async function makeBanditEntity(')); // Must occur after the explicit body-color assignment.
 assert(bodyColorWriteIndex >= 0 && banditAvatarBuildIndex > bodyColorWriteIndex, 'BanditCombat must apply explicit body colors before portrait generation');
 assert(!combatBanditSource.includes('opts.appearanceSeed'), 'Porakaneki color variation must not randomize the whole portrait profile or create continuous body tint-cache keys');
 assert(devSpawnerSource.includes('window.HobunjiPorakanekiSpecies?.bodyColorsForSeed?.(`dev-porakaneki:'), 'Testing Arena Porakaneki must use the same bounded authored swatch helper');
@@ -210,10 +217,13 @@ function makeLayout() {
 }
 const zoneLayouts = new Map(ZONES.map(zoneId => [zoneId, makeLayout()]));
 
+const minimumRecoveryAttempts = []; // Records the production runtime's ordinary and minimum placement options for the constrained zone.
 function fakeStamp(view, localeDef, opts) {
   const instanceId = String(opts.instanceId || '');
-  const forceMinimumRecovery = instanceId.startsWith('porakaneki_small_map_northern_cliffs_') && !instanceId.endsWith('_minimum'); // Simulates a zone where every ordinary hunting-camp placement attempt fails.
-  if (forceMinimumRecovery) return null;
+  if (instanceId.startsWith('porakaneki_small_map_northern_cliffs_')) {
+    minimumRecoveryAttempts.push(opts);
+    if (minimumRecoveryAttempts.length === 1) return null; // Make the constrained zone reject the ordinary stamp.
+  }
   view.__stampSeq = (view.__stampSeq || 0) + 1;
   const seq = view.__stampSeq;
   const isChief = localeDef.id === 'locale_porakaneki_camp_chief';
@@ -299,6 +309,7 @@ const contextWindow = {
 contextWindow.window = contextWindow;
 let fakeNowMs = 1000;
 const context = vm.createContext({ window: contextWindow, fetch: contextWindow.fetch, console, Date, Math, Set, Map, Promise, performance: { now: () => fakeNowMs } });
+contextWindow.WildernessPlacementRules = require('../docs/js/wilderness-placement-rules.js');
 vm.runInContext(runtimeSource, context, { filename: 'porakaneki-camps-runtime.js' });
 
 const randomValues = [0.91, 0.91, 0.12, 0.4, 0.6, 0.2, 0.8, 0.3, 0.7, 0.1];
@@ -432,7 +443,12 @@ function hunterDebug(api, zoneId, campId, index) {
     }
   }
   assert.equal(api.__test.MIN_HUNTING_CAMPS_PER_ZONE, 1, 'runtime exposes the hard hunting-camp floor used by generation and bandit conflict resolution');
+  assert.equal(minimumRecoveryAttempts.length, 2, 'constrained placement retries once with the protected minimum');
+  assert.equal(minimumRecoveryAttempts[0].minimumCampRequired, false, 'ordinary placement cannot shrink a camp');
+  assert.equal(minimumRecoveryAttempts[1].minimumCampRequired, true, 'runtime arms compact recovery for the required camp');
   assert.equal(debug.chiefZoneId, 'map_southern_cloud_forest');
+  assert.equal(debug.zones.map_eastern_mire.chiefActive, false);
+  assert(api.reservedCampChunks('map_eastern_mire').includes('0,0'), 'the future chief site at (4,4) reserves its chunk even off season');
   const tentCollision = tentCollisionProviders.get('porakaneki-camp-tents:map_southern_cloud_forest'); // Provider tracks current active tents rather than stale off-season reservations.
   assert(tentCollision, 'Porakaneki and Omgurku runtime registers physical tent blockers for wilderness');
   assert.equal(tentCollision.area, 'map_southern_cloud_forest');
@@ -687,6 +703,17 @@ function hunterDebug(api, zoneId, campId, index) {
     chunk: '2,2', porakaneki: 1, omgurku: 0, bandits: 1, predators: 1, prey: 1, humanoidTargets: 2, predatorTargets: 1,
   }, 'debug snapshot exposes the active 16x16 ecology chunk and assignment counts for mobile verification');
   assert.equal(api.hasSharedEnemyNearby(pora), true, 'bandit/predator in the player chunk activates crossfire forgiveness');
+  bandit.tzatzulCapturedBy = 'tzatzul:carry-test'; bandit.state = 'tzatzul-carried';
+  api.__test.updateChunkEcology(); // The 5 Hz ecology pass used to overwrite the live talon attachment with 'chase'.
+  assert.equal(bandit.state, 'tzatzul-carried', 'ecology must not restore chase while the bandit is airborne');
+  assert.equal(bandit._chunkCombatTarget, null, 'capture relinquishes its previous tribal-combat target');
+  assert.notEqual(pora._chunkCombatTarget, bandit, 'tribe fighters stop pursuing a bandit after its pickup');
+  assert.notEqual(predator.targetCreature, bandit, 'predators also stop selecting a captive as prey');
+  assert.equal(api.debugSnapshot().ecology.bandits, 0, 'mobile ecology diagnostics exclude carried actors from ground combat');
+  bandit.tzatzulCapturedBy = null; bandit.state = 'return'; // Release restores normal target selection on the next ecology pass.
+  api.__test.updateChunkEcology();
+  assert.equal(bandit._chunkCombatTarget, pora, 'a surviving released bandit can rejoin the fight without stealing a still-committed tribal target');
+
 
   hostileObjects.delete(bandit);
   hostileObjects.delete(predator);
@@ -766,7 +793,29 @@ function hunterDebug(api, zoneId, campId, index) {
   hostileObjects.add(nextChunkBandit);
   api.__test.updateChunkEcology();
   assert.equal(pora._chunkCombatTarget, nextChunkBandit, 'a visible actor across the 16-tile chunk boundary is still a faction target');
+  // Resting residents keep an already committed fight, but don't start a
+  // new chase across the player's ecology radius or hunt harmless prey.
+  pora._tribalCampDuty = true;
+  api.__test.updateChunkEcology();
+  assert.equal(pora._chunkCombatTarget, nextChunkBandit, 'recall does not cancel an existing committed fight');
+  pora._chunkCombatTarget = null;
+  api.__test.updateChunkEcology();
+  assert.equal(pora._chunkCombatTarget, null, 'off-duty hunter does not start a distant fight');
+  nextChunkBandit.x = 35 * combatDeps.TILE;
+  api.__test.updateChunkEcology();
+  assert.equal(pora._chunkCombatTarget, nextChunkBandit, 'off-duty hunter can defend against a nearby threat');
   hostileObjects.delete(nextChunkBandit);
+  hostileObjects.add(prey);
+  api.__test.updateChunkEcology();
+  assert.equal(pora._chunkCombatTarget, null, 'off-duty hunter does not start hunting prey');
+  pora._tribalCampDuty = false;
+  api.__test.updateChunkEcology();
+  assert.equal(pora._chunkCombatTarget, prey, 'on-duty hunter retains normal prey acquisition');
+  pora._tribalCampDuty = true;
+  api.__test.updateChunkEcology();
+  assert.equal(pora._chunkCombatTarget, prey, 'recall does not cancel a committed prey fight');
+  pora._tribalCampDuty = false;
+  hostileObjects.delete(prey);
   const outsideBandit = { id: 'eco_outside_bandit', x: 32 * combatDeps.TILE, y: 57 * combatDeps.TILE, health: 20, maxHealth: 20, areaId: currentArea, isBandit: true, def: {} };
   hostileObjects.add(outsideBandit);
   api.__test.updateChunkEcology();
@@ -775,13 +824,112 @@ function hunterDebug(api, zoneId, campId, index) {
   assert.deepEqual(JSON.parse(JSON.stringify(api.__test.streamChunkOfTile(16, 0))), { x: 1, y: 0 });
 
   const easternBefore = api.debugSnapshot().zones.map_eastern_mire.smallCampCount;
+  const easternChunks = api.reservedCampChunks('map_eastern_mire'); // Capture the complete exclusion before a bandit recovery request.
   assert.equal(easternBefore, 1);
   assert.equal(api.reduceHuntingCampsForBandit('map_eastern_mire'), null, 'bandit placement cannot sacrifice the only Porakaneki hunting camp');
   const easternAfter = api.debugSnapshot().zones.map_eastern_mire;
   assert.equal(easternAfter.smallCampCount, 1, 'the one-hunting-camp cap and protected floor remain intact');
   assert.equal(easternAfter.chiefReserved, true, 'future chief-camp reservation is never sacrificed for bandit placement');
+  assert.deepEqual(api.reservedCampChunks('map_eastern_mire'), easternChunks, 'bandit recovery preserves the occupied and reserved chunks');
 
-  console.log('Porakaneki distributed seasonal camp regression checks passed.');
+  {
+    // Exercise the real rescue planner during an ecology duel, including an interrupted hold.
+    const zone=api.ensureZoneState(currentArea), camp=zone.smallCamps[0];
+    camp.provokedUntilMs=0; relation.favor=5; hostileObjects.clear();
+    const player=combatDeps.player,T=combatDeps.TILE;
+    player.x=32*T;player.y=32*T;player.physicalFeetY=0;
+    let playerDown=true,petDown=true,revivals=0,petRevivals=0,cancellations=0;
+    let playerRemaining=10,petRemaining=60; // No passive time tick in this planner-only fixture.
+    const pet={stableId:'audit-pet',x:player.x+T,y:player.y,physicalFeetY:0,areaId:currentArea};
+    contextWindow.PlayerDowned={isDowned:()=>playerDown,applyRevivePulses(pulses,reason){assert.equal(reason,'tribal-rescue');playerRemaining+=pulses;if(playerRemaining<20)return false;playerDown=false;revivals++;return true;}};
+    contextWindow.CompanionDowned={hasDowned:()=>petDown,liveDownedActors:()=>petDown?[pet]:[],isDowned:actor=>actor===pet&&petDown,applyRevivePulses(id,pulses,reviver,reason){assert.equal(id,pet.stableId);assert.equal(reason,'tribal-rescue');petRemaining-=pulses;if(petRemaining>0)return false;petDown=false;petRevivals++;return true;}};
+    contextWindow.Combat={cancelStagedForAttacker(){cancellations++;},isStaggered:e=>!!e.staggered};
+    const mk=(id,x)=>({id,x,y:player.y,physicalFeetY:0,health:20,maxHealth:20,areaId:currentArea,
+      isBandit:true,isTribeHunter:true,tribeId:'porakaneki',porakanekiCampId:camp.id,_porakanekiPlannerControlled:true,
+      avatarRef:{group:avatarGroup()},def:{aggroRangePx:0,moveSpeed:118,chaseSpeed:165},state:'chase'});
+    const a=mk('rescuer-a',player.x+.25*T),b=mk('rescuer-b',player.x+T);
+    const ha={id:a.id,entity:a,camp,x:a.x/T,y:a.y/T,activity:'camp'},hb={id:b.id,entity:b,camp,x:b.x/T,y:b.y/T,activity:'camp'};
+    const threat={id:'rescue-enemy',health:20,x:player.x+2*T,y:player.y,areaId:currentArea,isBandit:true,def:{}};
+    hostileObjects.add(a);hostileObjects.add(b);hostileObjects.add(threat);
+    a._chunkCombatTarget=threat;b._chunkCombatTarget=threat;
+    api.__test.refreshRescueAssignments();
+    assert.equal(api.__test.rescueAssignmentFor(a).target,player);
+    assert.equal(api.__test.rescueAssignmentFor(b).target,pet);
+    api.__test.updateChunkEcology();
+    assert.equal(a._chunkCombatTarget,null,'rescue outranks shared enemy');
+    for(let i=0;i<9;i++)assert.equal(api.__test.tryRescue(ha,.2),true);
+    assert.equal(revivals,0,'full bar required');assert.equal(playerRemaining,13,'three half-second pulses applied');
+    assert(contextWindow.TribeCamps.isActivelyRescuing(player),'valid contact is visible to the shared rally owner');
+    a.staggered=true;api.__test.tryRescue(ha,.2);a.staggered=false;
+    assert.equal(api.__test.rescueAssignmentFor(a).progress,0,'stagger interrupts hold');
+    assert(!contextWindow.TribeCamps.isActivelyRescuing(player),'stagger clears valid contact');
+    for(let i=0;i<5;i++)api.__test.tryRescue(ha,.2);
+    a.health--;api.__test.tryRescue(ha,.2);
+    assert.equal(api.__test.rescueAssignmentFor(a).progress,0,'damage without stagger interrupts the hold too');
+    for(let i=0;i<13;i++)api.__test.tryRescue(ha,.2);
+    assert.equal(revivals,1);assert.equal(cancellations,1);
+    for(let i=0;i<150;i++)api.__test.tryRescue(hb,.2);
+    assert.equal(petRevivals,1);
+    api.__test.refreshRescueAssignments();api.__test.updateChunkEcology();
+    assert.equal(a._chunkCombatTarget,threat,'resume combat after rescue');
+    // Production separates 5Hz planner contact from simulation-clock pulses.
+    playerDown=true;playerRemaining=10;
+    contextWindow.TribeCamps.useSimulationClock();
+    api.__test.refreshRescueAssignments();
+    assert(api.__test.tryRescue(ha,.2));
+    assert.equal(playerRemaining,10,'planner does not credit raw wall time in production');
+    contextWindow.TribeCamps.advanceRescues(.25);
+    assert.equal(playerRemaining,10,'partial simulation pulse');
+    contextWindow.TribeCamps.advanceRescues(.25);
+    assert.equal(playerRemaining,11,'one completed simulation pulse');
+    a.staggered=true;contextWindow.TribeCamps.advanceRescues(1);a.staggered=false;
+    assert.equal(playerRemaining,11,'incapacitation between planner ticks prevents additional pulses');
+    playerDown=false;api.__test.refreshRescueAssignments();
+    playerDown=true;player.physicalFeetY=3;
+    api.__test.refreshRescueAssignments();
+    for(let i=0;i<16;i++)api.__test.tryRescue(ha,.2);
+    assert.equal(revivals,1,'cannot revive through floor');
+    assert.equal(api.__test.rescueAssignmentFor(a),null,'blocked rescuer yields');
+    api.__test.refreshRescueAssignments();
+    assert.equal(api.__test.rescueAssignmentFor(b).target,player,'alternate hunter claims blocked rescue');
+    playerDown=false;api.__test.refreshRescueAssignments();
+    playerDown=true;relation.favor=-1;contextWindow.NpcRapport={get:()=>10};
+    api.__test.refreshRescueAssignments();
+    assert.equal(api.__test.rescueAssignmentFor(b),null,'a temporary truce alone is not friendship');
+    delete contextWindow.NpcRapport;playerDown=false;
+  }
+  {
+    // Persistent destruction and reputation: real ignition entry point, fake render objects.
+    const relations=new Map([['porakaneki_chief',{favor:10,memory:[]}],['omgurku_chief',{favor:10,memory:[]}]]);
+    contextWindow.DialogueContent.getNpcDlgState=id=>relations.get(id);
+    contextWindow.__hobunjiPlayerProfile={worldId:'audit-world'};
+    let savedBurns=null;
+    contextWindow.WorldMetaStore={loadTribalTentBurns:()=>savedBurns,saveTribalTentBurns(_world,receipt){savedBurns=JSON.parse(JSON.stringify(receipt));return true;}};
+    const zone=api.ensureZoneState(currentArea),camp=zone.smallCamps[0],tents=camp.props.filter(p=>p.type==='tent');
+    const roots=tents.map(prop=>{
+      const root={visible:true,position:{x:prop.x,y:0,z:prop.y},parent:{remove(){}},traverse(){}};
+      camp.propMeshes.set(prop.id,{mesh:root});
+      zone.view.tiles[prop.y][prop.x].occupiedBy=prop.id;
+      return root;
+    });
+    assert.equal(api.igniteTorchMelee(currentArea,root=>root===roots[0]),true);
+    assert.equal(api.igniteTorchMelee(currentArea,root=>root===roots[0]),false,'no duplicate reward');
+    assert.equal(camp.spawnDisabled,false);
+    assert.equal(relations.get('porakaneki_chief').favor,5);
+    assert.equal(relations.get('omgurku_chief').favor,13);
+    api.__test.finishTribalTentBurn(camp,tents[0]);
+    assert.equal(zone.view.tiles[tents[0].y][tents[0].x].occupiedBy,null);
+    assert.equal(api.igniteTorchMelee(currentArea,()=>true,true),true);
+    assert.equal(camp.spawnDisabled,true);
+    assert.equal(savedBurns.tents.length,tents.length);
+    zoneLayouts.set(currentArea,makeLayout());
+    const rebuilt=api.ensureZoneState(currentArea).smallCamps[0];
+    assert.equal(rebuilt.spawnDisabled,true);
+    assert(rebuilt.props.filter(p=>p.type==='tent').every(p=>p.destroyed));
+    contextWindow.__hobunjiPlayerProfile.worldId='audit-other-world';savedBurns=null;
+    assert.equal(api.ensureZoneState(currentArea).smallCamps[0].spawnDisabled,false,'same-layout world switch clears old burn ledger');
+  }
+  console.log('Porakaneki distributed seasonal camp and tribal rescue/arson regression checks passed.');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;

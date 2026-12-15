@@ -130,6 +130,7 @@ const root = path.resolve(__dirname, '..');
           document.getElementById('invGrid').appendChild(tile);
         }
       }, gameSource.slice(first, last));
+      await page.addScriptTag({ path: path.join(root, 'docs/js/controller-menu-dismissal.js') }); // Match the shipped controller dependency order.
       await page.addScriptTag({ path: path.join(root, 'docs/js/controller-ui-nav.js') });
       await page.addScriptTag({ path: path.join(root, 'docs/js/inventory-ui.js') });
       await page.evaluate(() => window.InventoryUI.init({ isDevMode: () => false }));
@@ -277,8 +278,181 @@ const root = path.resolve(__dirname, '..');
       assert.match(await page.locator('#inventoryDirectUseBtn').innerText(), /Already learned/);
       assert.equal(await page.evaluate(key => window.__items.inventory[key], keys[0]), 1);
       assert.deepEqual(await page.evaluate(() => window.__observerLoops), []);
+      // Inventory readability should update a changed Pack detail without rescanning unrelated menu pages.
+      const readabilityBefore = await page.evaluate(() => window.InventoryUI.debugSnapshot().menuReadability.fullPasses);
+      await page.evaluate(() => {
+        const tinyLabel = document.createElement('span'); // The in-browser scan must raise a newly injected 8px text label to the menu floor.
+        tinyLabel.id = 'inventoryPerformanceTinyLabel';
+        tinyLabel.textContent = 'Tiny inventory label';
+        tinyLabel.style.fontSize = '8px';
+        document.getElementById('invGridArea').appendChild(tinyLabel);
+      });
+      await page.waitForTimeout(100);
+      const readabilityAfter = await page.evaluate(() => ({
+        fullPasses: window.InventoryUI.debugSnapshot().menuReadability.fullPasses,
+        fontPx: parseFloat(getComputedStyle(document.getElementById('inventoryPerformanceTinyLabel')).fontSize),
+      }));
+      assert.equal(readabilityAfter.fullPasses, readabilityBefore, 'single Pack subtree mutation does not request a full-menu readability scan');
+      assert(readabilityAfter.fontPx >= 11, 'scoped readability still applies the 11px menu font floor');
+      // Real mode clicks, not a direct call to decorate(), must trigger lazy Gear layout building.
+      await page.evaluate(() => {
+        const pane = document.getElementById('mpInventory'); // Existing observer and click bridge own this fixture.
+        const section = document.createElement('div'); // Gear rows mimic the section emitted by EquipmentPanel.
+        section.id = 'invEquipSection';
+        for (const heading of ['Tool Slots', 'Owned Tools', 'Clothing', 'Owned Clothing']) {
+          const label = document.createElement('div');
+          label.className = 'inv-equip-label';
+          label.textContent = heading;
+          const row = document.createElement('div');
+          row.className = 'inv-equip-row';
+          section.append(label, row);
+        }
+        pane.appendChild(section);
+        const gearButton = document.createElement('button');
+        gearButton.id = 'invTabGear';
+        gearButton.textContent = 'Gear';
+        gearButton.addEventListener('click', () => pane.classList.add('inv-mode-gear'));
+        pane.appendChild(gearButton);
+        gearButton.click();
+      });
+      await page.waitForTimeout(125);
+      assert.equal(await page.evaluate(() => !!document.querySelector('#invEquipSection > .gear-loadout-grid')), true,
+        'mode click automatically builds the Gear loadout when it first becomes visible');
+      assert.deepEqual(await page.evaluate(() => window.__observerLoops), [],
+        'lazy Gear decoration never starts an inventory mutation feedback loop');
+      // Use the actual equipment owner, rather than the legacy clothing-clone adapter,
+      // to exercise the two disclosure levels with semantic controller A/B actions.
+      await page.addScriptTag({ path: path.join(root, 'docs/js/equipment-panel.js') });
+      const nested = await page.evaluate(() => {
+        const pane = document.getElementById('mpInventory');
+        pane.classList.remove('inv-mode-gear');
+        const grid = document.getElementById('invGrid');
+        grid.replaceChildren();
+        grid.style.cssText = '--inv-col:12px;--inv-row:12px;--inv-gap:4px;--inv-pad:4px;display:grid;grid-template-columns:repeat(7,minmax(40px,1fr));gap:4px;width:490px;';
+        const articles = [
+          { uid:'plain-1', label:'Test Coat', baseLabel:'Test Coat', cosmeticId:'test-coat', slot:'overwear' },
+          { uid:'plain-2', label:'Test Coat', baseLabel:'Test Coat', cosmeticId:'test-coat', slot:'overwear' },
+          { uid:'woven-1', label:'Test Coat', baseLabel:'Test Coat', cosmeticId:'test-coat', slot:'overwear', weaving:{pattern:{motifDataUrl:'data:test'}} },
+          { uid:'hood-1', label:'Test Hood', baseLabel:'Test Hood', cosmeticId:'test-hood', slot:'hood' },
+        ];
+        window.EquipmentPanel.__test.setCrownTestDeps({getPackClothing:()=>articles,clearInvSelection(){},clearInventoryDetail(){}});
+        window.EquipmentPanel.previewPackClothingItem = () => {}; // This fixture exercises focus scope, not the detail transaction.
+        window.InventoryUI.refreshPackClothing();
+        const [coat,hood] = grid.querySelectorAll(':scope > .clothing-nest-pack');
+        const isOpen = node => node.querySelector(':scope > [data-ctrl-group-open]').getAttribute('aria-expanded') === 'true';
+        const focus = node => { node.tabIndex = 0; node.focus(); };
+        window.ControllerUI.showSection('mpInventory','invGridArea');
+        focus(coat);
+        window.ControllerUI.press('confirm');
+        const openedParent = isOpen(coat);
+        const plain = coat.querySelector('.clothing-nest-body > .clothing-nest');
+        if (!plain) return {openedParent, missingPlain:true,debug:window.ControllerUI.debugState()};
+        focus(plain);
+        window.ControllerUI.press('confirm');
+        const openedChild = isOpen(plain);
+        window.ControllerUI.press('cancel');
+        const backToParent = isOpen(coat) && !isOpen(plain) && window.ControllerUI.focusedElement() === plain;
+        window.ControllerUI.press('cancel');
+        const backToGrid = !isOpen(coat) && window.ControllerUI.focusedElement() === coat;
+        focus(hood);
+        window.ControllerUI.press('confirm');
+        const unrelatedOnly = isOpen(hood) && !isOpen(coat);
+        window.ControllerUI.showSection('mpInventory','invGridArea');
+        return {openedParent,openedChild,backToParent,backToGrid,unrelatedOnly,sectionClosed:!isOpen(hood),articleCount:articles.length};
+      });
+      assert.deepEqual(nested,{openedParent:true,openedChild:true,backToParent:true,backToGrid:true,unrelatedOnly:true,sectionClosed:true,articleCount:4}, 'A opens and B collapses exactly one real clothing nest; section changes leave none open');
       assert.deepEqual(errors, []);
     }
+    // Exercise the shipped Gear owner and trinket actions with real Chromium scroll
+    // ranges, actual MutationObservers, and the two-stage inventory decoration.
+    const gearPage = await browser.newPage({ viewport: { width: 900, height: 500 } });
+    const gearErrors = []; // Report asynchronous renderer failures as test failures.
+    gearPage.on('pageerror', error => gearErrors.push(error.message));
+    await gearPage.setContent(`<div id="menuPanel" class="open" data-ctrl-panel>
+      <div id="mpInventory" class="mp-pane active inv-mode-gear" style="position:relative;width:820px;height:240px;--inv-col:16px;--inv-row:18px;--inv-gap:4px;--inv-pad:4px;--inv-radius:4px;--inv-font-xs:11px">
+        <div id="invEquipSection" class="inv-equip-section"></div>
+      </div>
+    </div>`);
+    for (const file of ['equipment-panel.js', 'trinket-system.js', 'inventory-ui.js', 'inventory-gear-compact-effects.js', 'controller-menu-dismissal.js', 'controller-ui-nav.js']) {
+      await gearPage.addScriptTag({ path: path.join(root, 'docs/js', file) });
+    }
+    // Constrain the fixture's scrollers without replacing any production render code.
+    await gearPage.addStyleTag({ content: `
+      #menuPanel #mpInventory.inv-mode-gear #invEquipSection {position:relative!important;top:0!important;left:0!important;bottom:auto!important;width:700px!important;height:180px!important;grid-template-columns:230px 460px!important;}
+      #menuPanel #mpInventory #invEquipSection > .gear-summary-panel,
+      #menuPanel #mpInventory #invEquipSection > .gear-middle-inventory {height:180px!important;box-sizing:border-box;overflow-y:auto!important;}
+      .ctrl-nav-subtab-hidden{display:none!important}
+    ` });
+    await gearPage.evaluate(() => {
+      const defs = Object.values(window.TrinketSystem.DEFINITIONS); // Distinct definitions generate a realistically long trinket list.
+      const gear = { tools: {}, clothing: {}, clothingItems: [], starterPantsGranted: true,
+        trinkets: defs.flatMap(def => [0, 1].map(i => ({ uid: def.id + '-' + i, id: def.id }))), equippedTrinkets: [] };
+      window.__scrollTestGear = gear;
+      window.TrinketSystem._setFallbackGear(gear);
+      window.WhistleEquip = { build() {} };
+      window.EquipmentPanel.__test.setCrownTestDeps({
+        getGearInventory: () => gear, getActiveTool: () => 'weapon', equipmentSlots: {},
+        TOOL_ITEM_DEFS: {}, saveGearInventory() {}, getPackClothing: () => [],
+      });
+      window.InventoryUI.init({ isDevMode: () => false });
+      window.EquipmentPanel.buildEquipmentSlots();
+    });
+    await gearPage.waitForFunction(() => {
+      const owned = document.querySelector('.gear-middle-inventory');
+      const summary = document.querySelector('.gear-summary-panel');
+      return owned && summary && owned.scrollHeight > owned.clientHeight + 200 && summary.scrollHeight > summary.clientHeight;
+    });
+    const beforeEquip = await gearPage.evaluate(() => {
+      const owned = document.querySelector('.gear-middle-inventory');
+      const summary = document.querySelector('.gear-summary-panel');
+      const buttons = [...owned.querySelectorAll('.trinket-inventory-row button:not(:disabled)')];
+      const button = buttons[Math.floor(buttons.length / 2)]; // Choose a middle available stack, not the first item.
+      owned.scrollTop += button.getBoundingClientRect().top - owned.getBoundingClientRect().top - 40;
+      summary.scrollTop = 65;
+      const before = { owned: owned.scrollTop, summary: summary.scrollTop };
+      button.focus({ preventScroll: true });
+      window.__oldOwned = owned;
+      button.click(); // Actual trinket Equip handler -> EquipmentPanel -> deferred compact layout.
+      return before;
+    });
+    assert(beforeEquip.owned > 100 && beforeEquip.summary > 0, 'fixture starts with both real Gear rails scrolled');
+    await gearPage.waitForFunction(before => {
+      const owned = document.querySelector('.gear-middle-inventory');
+      const summary = document.querySelector('.gear-summary-panel');
+      return owned && summary && owned !== window.__oldOwned &&
+        Math.abs(owned.scrollTop - before.owned) <= 1 && Math.abs(summary.scrollTop - before.summary) <= 1;
+    }, beforeEquip);
+    assert.equal(await gearPage.evaluate(() => window.__scrollTestGear.equippedTrinkets.length), 1);
+    const beforeUnequip = await gearPage.evaluate(() => {
+      const owned = document.querySelector('.gear-middle-inventory');
+      const summary = document.querySelector('.gear-summary-panel');
+      const button = owned.querySelector('.trinket-inventory-row.active-slot button');
+      owned.scrollTop += button.getBoundingClientRect().top - owned.getBoundingClientRect().top - 10;
+      const before = { owned: owned.scrollTop, summary: summary.scrollTop };
+      button.focus({ preventScroll: true });
+      window.__oldOwned = owned;
+      button.click();
+      window.EquipmentPanel.buildEquipmentSlots(); // Second rebuild before the first deferred layout completes.
+      return before;
+    });
+    await gearPage.waitForFunction(before => {
+      const owned = document.querySelector('.gear-middle-inventory');
+      const summary = document.querySelector('.gear-summary-panel');
+      return owned && summary && owned !== window.__oldOwned &&
+        Math.abs(owned.scrollTop - Math.min(before.owned, owned.scrollHeight - owned.clientHeight)) <= 1 &&
+        Math.abs(summary.scrollTop - before.summary) <= 1;
+    }, beforeUnequip);
+    assert.equal(await gearPage.evaluate(() => window.__scrollTestGear.equippedTrinkets.length), 0);
+    const manualTop = await gearPage.evaluate(() => {
+      const owned = document.querySelector('.gear-middle-inventory');
+      owned.scrollTop = 160;
+      return owned.scrollTop;
+    });
+    await gearPage.waitForTimeout(100);
+    assert.equal(await gearPage.evaluate(() => document.querySelector('.gear-middle-inventory').scrollTop), manualTop,
+      'subsequent presentation passes cannot undo deliberate scrolling');
+    assert.deepEqual(gearErrors, []);
+    await gearPage.close();
     console.log('controller mastery inventory browser tests passed');
   } finally {
     await browser.close();

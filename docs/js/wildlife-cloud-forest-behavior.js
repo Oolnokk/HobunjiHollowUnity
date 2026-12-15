@@ -141,7 +141,7 @@
   function updateGarWolfPack(creature, hour) {
     if (!creature.denKey || !GARWOLF_SPECIES.has(creature.creatureKey)) return;
     const state = ensureGarWolfState(creature);
-    const onShift = inShiftWindow(hour);
+    const onShift = inShiftWindow(hour) && !window.TothalBlizzard?.isShelteringFor?.(creature.areaId);
     setOffShiftOverlay(creature, state, !onShift);
     if (!onShift) return; // game.js's own off-shift branch (see isPackOffShift) already walks it home and settles it there
 
@@ -159,8 +159,9 @@
   }
 
   function isPackOffShift(creature) {
-    if (!deps || !creature?.denKey || !GARWOLF_SPECIES.has(creature.creatureKey)) return false;
-    return !inShiftWindow(window.CalendarSystem?.getHour?.() ?? 12);
+    if (!deps || !creature?.denKey) return false;
+    if (window.TothalBlizzard?.isShelteringFor?.(creature.areaId)) return true; // All den residents now use game.js's existing doorway/hidden-den behavior during the shift storm.
+    return GARWOLF_SPECIES.has(creature.creatureKey) && !inShiftWindow(window.CalendarSystem?.getHour?.() ?? 12);
   }
 
   // ── Drenkirra branch anchoring (foraging + sleeping share this) ─────
@@ -196,9 +197,23 @@
 
   const _fruitSelectionCache = new Map(); // zoneId -> [branchKey,...]
   function eligibleFruitBranches(zoneId) {
-    const all = (window.ClimbSystem?.debugBranchesFor?.(zoneId) || []).filter(b => !b.felled && !b.nest && isPerchWorthy(b));
-    const liveByKey = new Map(all.map(b => [branchKey(b), b]));
+    const branches = window.ClimbSystem?.debugBranchesFor?.(zoneId) || [];
     let selectedKeys = _fruitSelectionCache.get(zoneId);
+    // While any selected branch is eligible, the established rule never
+    // changes the selection. Avoid terrain-height sampling for every other
+    // tree in a resident forest on every half-second ecology tick.
+    if (selectedKeys?.length) {
+      const wanted = new Set(selectedKeys); // Bounded by FRUIT_MAX_PER_ZONE.
+      const selectedLive = new Map(); // Last eligible branch wins for duplicate tile keys, as before.
+      for (const branch of branches) {
+        if (branch.felled || branch.nest) continue;
+        const key = branchKey(branch);
+        if (wanted.has(key) && isPerchWorthy(branch)) selectedLive.set(key, branch);
+      }
+      if (selectedLive.size) return selectedKeys.map(key => selectedLive.get(key)).filter(Boolean);
+    }
+    const all = branches.filter(b => !b.felled && !b.nest && isPerchWorthy(b));
+    const liveByKey = new Map(all.map(b => [branchKey(b), b]));
     // A Tothal Shift regenerates the zone's trees under new tile keys — if
     // every cached key has gone stale (chunk streaming alone only ever
     // invalidates a few at once, see wildlife-spawn.js's nest-tree rebind),
@@ -544,9 +559,14 @@
     // Computed once and shared — both of these otherwise independently
     // re-filter and re-copy every registered branch in the zone via
     // eligibleFruitBranches/ClimbSystem.debugBranchesFor.
-    const fruitBranches = eligibleFruitBranches(zoneId);
-    ensureZoneFruit(zoneId, fruitBranches);
-    updateFruitRespawns(zoneId, fruitBranches);
+    const perf = window.PerfProfiler; // Nested labels distinguish pickable fruit maintenance from animal AI.
+    const fruitTiming = perf?.begin?.('spawn: forest fruit maintenance');
+    try {
+      const fruitBranches = eligibleFruitBranches(zoneId);
+      ensureZoneFruit(zoneId, fruitBranches);
+      updateFruitRespawns(zoneId, fruitBranches);
+    } finally { perf?.end?.(fruitTiming); }
+    if (window.HarlyaoNightMarch?.suppressesExterior?.(zoneId)) return; // Fruit is a harvestable world object; ordinary animal schedules are not.
     const hour = window.CalendarSystem?.getHour?.() ?? 12;
     const night = !!window.Music?.isNightTime?.();
     for (const c of deps.hostileObjects) {

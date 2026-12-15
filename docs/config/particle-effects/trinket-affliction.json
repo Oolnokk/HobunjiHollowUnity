@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "id": "trinket-affliction",
+  "name": "trinket affliction",
+  "seed": 71,
+  "layers": [
+    {
+      "name": "goo-thread",
+      "type": "magic",
+      "magicId": "goo-thread",
+      "burst": 12,
+      "life": 0.65,
+      "size": 0.19,
+      "speed": 0.85,
+      "gravity": 0,
+      "distribution": "sphere",
+      "radius": 0.22,
+      "offset": [
+        0,
+        0.38,
+        0
+      ],
+      "colorA": "#9cc979",
+      "colorB": "#9cc979",
+      "blend": "normal",
+      "glow": 0.25,
+      "motion": "authored",
+      "opacityCurve": [
+        0.2,
+        1,
+        1,
+        0.6,
+        0
+      ]
+    }
+  ]
+}

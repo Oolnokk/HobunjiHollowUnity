@@ -5,6 +5,7 @@ const assert = require('node:assert/strict'); // Used for deterministic static r
 const fs = require('node:fs'); // Used to read the shipped runtime/editor/config source files.
 const path = require('node:path'); // Used to resolve repository-relative fixture paths consistently.
 const vm = require('node:vm'); // Executes the pure interior-wall splitter in an isolated browser-like context for geometry regression coverage.
+const { expandClassicScriptGroups } = require('./classic-script-group-index.js'); // Read the effective ordered startup scripts after feature manifests expand.
 
 const root = path.resolve(__dirname, '..'); // Repository root for every source/config assertion below.
 const read = relative => fs.readFileSync(path.join(root, relative), 'utf8'); // Small helper keeps each assertion readable.
@@ -252,7 +253,8 @@ const farmEditor = read('docs/js/farm-editor.js'); // Farm save persists only th
 assert.match(farmEditor, /if \(obj\.derivedLinkedWindow\) return/, 'synthetic opposite-side windows must never serialize as duplicate owned decor');
 assert.match(farmEditor, /if \(derivedLinkedWindow\) return/, 'transitional saves that briefly serialized peers must ignore those duplicate records on restore');
 assert.doesNotMatch(farmEditor, /derivedLinkedWindow: !!obj\.derivedLinkedWindow/, 'new authoritative saves must not contain a second synthetic decor record');
-assert.match(farmEditor, /wallPlacement: window\.WallOrnamentPlacement\?\.getPlayerPlacement\?\.\(obj\.id\) \|\| null/, 'authoritative farm layout must embed mounted wall placement as a backup');
+assert.match(farmEditor, /const wallPlacements = window\.WallOrnamentPlacement\?\.getAllPlayerPlacements\?\.\(\)/, 'authoritative farm layout must snapshot the wall sidecar once before decor serialization');
+assert.match(farmEditor, /wallPlacement: \(wallPlacements \? \(Object\.hasOwn\(wallPlacements, obj\.id\) \? wallPlacements\[obj\.id\] : null\) : window\.WallOrnamentPlacement\?\.getPlayerPlacement\?\.\(obj\.id\)\) \|\| null/, 'authoritative farm layout must embed mounted wall placement with a legacy per-object fallback');
 assert.match(farmEditor, /preserveUnknownDecorRecords\(layout, previousLayout\)/, 'farm saves must carry forward decor records whose definitions are unknown to the current build');
 assert.match(farmEditor, /LINKED_WINDOW_BACKUP_KEY = 'hobunji_farm_linked_window_backup_v1'/, 'linked windows need a separate per-world recovery sidecar that older branches will not rewrite');
 assert.match(farmEditor, /mergeLinkedWindowBackup\(layout\)/, 'farm loads must merge surviving linked-window primaries back after an older branch omits them from layout.decor');
@@ -291,10 +293,11 @@ async function runLinkedWindowReloadRegression() {
   }
   const farmScene = makeNode('farmScene'), interiorScene = makeNode('interiorScene');
   farmScene.isScene = interiorScene.isScene = true;
+  let wallBulkReads = 0, wallSingleReads = 0; // Count sidecar reads in the direct-capture parity regression.
   const wallApi = {
     version:5,
-    getPlayerPlacement(id){ const p=roundTripPlacements.get(id); return p ? JSON.parse(JSON.stringify(p)) : null; },
-    getAllPlayerPlacements(){ return Object.fromEntries([...roundTripPlacements].map(([id,p])=>[id,JSON.parse(JSON.stringify(p))])); },
+    getPlayerPlacement(id){ wallSingleReads++; const p=roundTripPlacements.get(id); return p ? JSON.parse(JSON.stringify(p)) : null; },
+    getAllPlayerPlacements(){ wallBulkReads++; return Object.fromEntries([...roundTripPlacements].map(([id,p])=>[id,JSON.parse(JSON.stringify(p))])); },
     async setPlayerPlacement(id,p,options={}){ const copy=JSON.parse(JSON.stringify(p)); roundTripPlacements.set(id,copy); if(options.notify!==false){ const obj=roundTripObjects.find(entry=>entry.id===id)||null; for(const listener of placementChanged) await listener(id,JSON.parse(JSON.stringify(copy)),obj); } return true; },
     removePlayerPlacement(id,options={}){ const p=roundTripPlacements.get(id); if(!p)return false; roundTripPlacements.delete(id); if(options.notify!==false) for(const listener of placementRemoved) listener(id,JSON.parse(JSON.stringify(p)),roundTripObjects.find(entry=>entry.id===id)||null); return true; },
     onPlayerPlacementChanged(listener){ placementChanged.add(listener); return ()=>placementChanged.delete(listener); },
@@ -339,6 +342,7 @@ async function runLinkedWindowReloadRegression() {
     threeContainer:{addEventListener(){}}, showToast(){}, isFarmOwner:()=>true, debugLog(){},
   };
   farmRoundTripContext.FarmEditor.init(deps);
+  farmRoundTripContext.__hobunjiGameStarted = true; // The regression exercises gameplay saves after world hydration, not a pre-login partial farm snapshot.
 
   const linkTest = farmRoundTripContext.HouseWindowLinkage.__test;
   assert.equal(linkTest.EXTERIOR_HEIGHT_SCALE, 0.5, 'farm exterior window and brick opening are half the authored height');
@@ -391,6 +395,20 @@ async function runLinkedWindowReloadRegression() {
 
   const primary={ id:'decor_window_roundtrip', key:'simpleWindow', col:5, row:3, area:'farm', rotYDeg:90, mesh:makeNode('primary') };
   roundTripObjects.push(primary); farmScene.add(primary.mesh);
+  // Exercise the production capture directly: optimized and legacy paths must persist identical records.
+  wallBulkReads = wallSingleReads = 0;
+  const bulkCapture = farmRoundTripContext.FarmEditor.captureFarmLayout();
+  assert.equal(wallBulkReads, 1, 'one capture must read the bulk sidecar exactly once');
+  assert.equal(wallSingleReads, 0, 'bulk capture must not read individual wall placements');
+  const bulkReader = wallApi.getAllPlayerPlacements;
+  try {
+    wallApi.getAllPlayerPlacements = undefined;
+    const legacyCapture = farmRoundTripContext.FarmEditor.captureFarmLayout();
+    assert.equal(wallSingleReads, 1, 'legacy capture must use the per-object placement reader');
+    assert.deepEqual(JSON.parse(JSON.stringify(legacyCapture)), JSON.parse(JSON.stringify(bulkCapture)), 'bulk and legacy captures must preserve the same authoritative layout');
+  } finally {
+    wallApi.getAllPlayerPlacements = bulkReader;
+  }
   assert.equal(farmRoundTripContext.FarmEditor.saveFarmLayout(), true, 'mounted window farm layout must serialize successfully');
   const roundTripKey = 'hobunji_farm_layout_v3:window-roundtrip-world';
   const serializedWindowLayout = JSON.parse(farmStorage.get(roundTripKey));
@@ -550,7 +568,7 @@ assert.match(houseCore, /const roofRect = _renderRectFor\(entry, exts\)/, 'only 
 assert.match(wallPlacement, /ControllerInput\.subscribe\('wall-ornament-placement'/, 'wall preview may reuse the shared controller frame cadence without private gamepad polling');
 assert.match(wallPlacement, /sharedControllerFrame\(\)[\s\S]{0,180}updatePlayerReticlePreview\(\)/, 'shared controller cadence must update only the reticle preview and leave movement/look channels untouched');
 assert.match(gameSource, /WallOrnamentPlacement\?\.handleGameplayAction\?\.\(actionId, phase\)/, 'keyboard/controller/touch must route wall Action 1\/2 through the central semantic gameplay dispatcher');
-assert.match(gameSource, /isPlayerReticlePlacementActive\?\.\(\)[\s\S]{0,260}runInputAction\(mouseAction, 'press'\)/, 'mouse Action 1\/2 must use the same reticle action path instead of click-position placement');
+assert.match(gameSource, /routeBoundGameplayPress\('desktop', 'Mouse' \+ e\.button, 'mouse:' \+ e\.button, e\)/, 'mouse Action 1\/2 must use the same reticle action path instead of click-position placement');
 assert.doesNotMatch(gameSource, /if \(furniturePlacementArmedKey \|\| furnitureMoveArmedId\) return;/, 'reticle furniture placement must never freeze mouse camera rotation');
 assert.match(gameSource, /menuOpen \|\| window\._desktopSelectionArc\?\.entryMenuOpen\?\.\(\) \|\| window\.FurniturePlacer\?\.isOpen\?\.\(\)/, 'mouse camera motion must be disabled for the full lifetime of the click-required furniture selector');
 assert.match(gameSource, /isUiBlockingPointerLock: \(\) => [^\n]*FurniturePlacer\?\.isOpen\?\.\(\)/, 'Pointer Lock must not be reacquired while a click-required furniture menu is open');
@@ -574,7 +592,7 @@ assert.match(gameIndex, /interior-scene-builder\.js\?v=[A-Za-z0-9_-]+/, 'game in
 assert.match(gameIndex, /house-window-linkage\.js\?v=[A-Za-z0-9_-]+/, 'game index must cache-bust the shared window and brick-cut aperture root');
 assert.match(linkage, /const surface = exteriorSlotSurface\(resolveRun\(binding\), binding\)/, 'exterior window visual must use the same Highland wall surface as placement and cut');
 assert.doesNotMatch(linkage, /makeRotationX\(Math\.PI\)/, 'the discarded Wide Window hinge rotation must not remain');
-assert.match(gameIndex, /farm-editor\.js\?v=[A-Za-z0-9_-]+/, 'game index must cache-bust primary-only linked-window persistence');
+assert.match(expandClassicScriptGroups(gameIndex), /farm-editor\.js\?v=[A-Za-z0-9_-]+/, 'farm manifest must cache-bust primary-only linked-window persistence');
 assert.match(canvasBuilder, /map: texture/, 'merge resolution must preserve main\'s stretched canvas texture while keeping per-panel wall meshes');
 assert.match(canvasBuilder, /canvasSurfaceStretch = 'one-png-per-wall-panel'/, 'canvas wall merge must preserve one texture copy per panel');
 
@@ -583,7 +601,8 @@ assert.match(overlayScheduler, /setInterval\(updatePaneTint, PANE_TINT_MS\)/, 'p
 assert.doesNotMatch(overlayScheduler, /baseDraw|daylightDraw|drawLightingOverlay\s*=|WINDOW_REDRAW_MS/, 'scheduler must not alternate base-only and window-composited overlay frames');
 const cloudFog = read('docs/js/cloud-forest-fog.js'); // Shared compositor must keep enclosed rooms stable while local light masks reveal nearby sources.
 assert.match(cloudFog, /const darknessAlpha = enclosedDarknessOverlayAlpha\(currentArea\)/, 'enclosed interiors must retain the established darkness baseline');
-const enclosedBranchStart = cloudFog.indexOf('if (enclosed && !undergroundFog) {');
+const enclosedBranchStart = cloudFog.indexOf('if (enclosed && (!undergroundFog || subtleRuin)) {'); // Ordinary ruins keep the same lantern/furniture path even with mist.
+assert(enclosedBranchStart >= 0, 'enclosed lighting branch must exist');
 const enclosedBranchEnd = cloudFog.indexOf('    lastInteriorDarknessDraw = null; // Never report an interior base fill after returning outside.', enclosedBranchStart); // Split at the actual enclosed/underground branch boundary, regardless of underground tint selection.
 const enclosedBranch = cloudFog.slice(enclosedBranchStart, enclosedBranchEnd);
 assert.match(enclosedBranch, /drawLanternMasksCompat\(1\)/, 'ordinary interiors must retain the stable positional carried-lantern reveal');
@@ -594,7 +613,7 @@ const undergroundBranchStart = enclosedBranchEnd;
 const undergroundBranchEnd = cloudFog.indexOf('if (lightningAlpha > 0) {', undergroundBranchStart);
 const undergroundBranch = cloudFog.slice(undergroundBranchStart, undergroundBranchEnd);
 assert.match(undergroundBranch, /drawLanternMasksCompat\(undergroundFog \? 1 : currentOutdoorLanternActivation\(\), !undergroundFog\)/, 'underground spaces must retain the stable positional carried-lantern reveal');
-assert.match(undergroundBranch, /if \(!\(undergroundFog && activeRuinTradition\(\) === 'kanthic'\)\) drawFurnitureLightMasksCompat\(!undergroundFog\)/, 'underground spaces must retain positional furniture-light reveals except in pure-black Kanthic ruins');
+assert.match(undergroundBranch, /const kanthicVoid = fogTradition === 'kanthic';[\s\S]*if \(!kanthicVoid\) drawFurnitureLightMasksCompat\(!undergroundFog\)/, 'underground spaces must retain positional furniture-light reveals except in pure-black Kanthic ruins and Kanthium floors');
 assert.doesNotMatch(cloudFog, /function sampleEnclosedAtmosphere|function drawBlendedInteriorAtmosphere/, 'the retired whole-room atmosphere blend must not linger as dead code');
 assert.match(gameIndex, /cloud-forest-fog\.js\?v=[A-Za-z0-9_-]+/, 'game index must cache-bust the unified lighting compositor');
 assert.match(gameIndex, /daylight-window-runtime\.js\?v=[A-Za-z0-9_-]+/, 'game index must cache-bust the canonical daylight-window visual hierarchy');

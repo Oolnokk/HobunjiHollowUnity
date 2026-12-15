@@ -115,9 +115,7 @@ assert.ok(fs.existsSync('docs/js/runtime-frame-scheduler.js'), 'the parser-boots
 // Modules allowed to touch navigator.getGamepads directly, and why.
 const ALLOWED_DIRECT_GAMEPAD_ACCESS = {
   'docs/js/controller-input.js': 'the authority itself',
-  'docs/js/input-settings-panel.js': 'binding capture needs raw pads, and only while listening',
-  'docs/js/dev-zone-gate.js': 'deliberately wraps getGamepads to neutralize input at blocked entrances',
-  'docs/js/title-screen-runtime.js': 'deliberately wraps getGamepads to gate input behind the title screen',
+  'docs/js/title-screen-runtime.js': 'early title gate runs before the shared controller module and scheduler are ready',
 };
 
 function listJsFiles(dir, out = []) {
@@ -135,7 +133,7 @@ for (const file of [...listJsFiles('docs/js'), 'docs/game.js']) {
   // Ignore prose: only flag real calls.
   const callSites = read(file)
     .split('\n')
-    .filter(line => /navigator\.getGamepads\s*(\?\.)?\s*\(/.test(line) && !line.trim().startsWith('//'));
+    .filter(line => /navigator\s*\.\s*getGamepads\b|(?:defineProperty|defineProperties)\s*\(\s*navigator\s*,\s*['"]getGamepads['"]/.test(line) && !line.trim().startsWith('//'));
   if (callSites.length) offenders.push(`${file} (${callSites.length})`);
 }
 assert.deepStrictEqual(
@@ -164,7 +162,7 @@ assert.ok(
 );
 assert.match(
   game,
-  /if \(phase === 'release'\)[\s\S]*activeTool === 'ranged'[\s\S]*activeThrownChargeItemKey\?\.\(\)[\s\S]*releaseThrownCharge\?\.\('input-action-release'\)/,
+  /if \(ordinaryThrownPresses\.delete\(source\)\) \{\s*if \(heldMode === 'tool' && activeTool === 'ranged'\) window\.HobunjiRangedWeaponArchetypes\?\.releaseThrownCharge\?\.\('input-action-release'\)/,
   'controller/keyboard release must flow through game.js shared Action 1 release dispatch instead',
 );
 assert.ok(

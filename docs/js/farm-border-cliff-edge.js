@@ -23,6 +23,7 @@
 
   let deps = null;
   let buildCount = 0;
+  let currentBorder = []; // Current base and cliff meshes for live reveals.
   const stats = {
     replacedBuilds: 0,
     removedOriginalMeshes: 0,
@@ -73,8 +74,11 @@
     if (!deps || !scene) throw new Error('BorderTerrain dependencies/scene unavailable');
 
     const BV = BORDER_W * 2;
-    const PVW = deps.COLS * 2;
-    const PVH = deps.ROWS * 2;
+    const layout = window.FarmExpansion?.bounds; // The outer rectangle can contain unopened sections.
+    const minCol = layout?.minCol ?? 0;
+    const PVW = ((layout?.cols ?? deps.COLS) - minCol) * 2;
+    const PVH = (layout?.rows ?? deps.ROWS) * 2;
+    const expanded = (layout?.sections?.length ?? 1) > 1;
     const GW = PVW + 2 * BV + 1;
     const GH = PVH + 2 * BV + 1;
     const CW = GW - 1;
@@ -98,17 +102,25 @@
       h = Math.imul(h ^ h >>> 13, 1274126177) >>> 0;
       return 2.2 + (h >>> 0) / 4294967296 * 3.2;
     }
+    const rectangles = (layout?.sections || [{ col: 0, row: 0 }]).map(section => {
+      const left = BV + (section.col - minCol) * 2, top = BV + section.row * 2;
+      return { left, top, right: left + deps.COLS * 2, bottom: top + deps.ROWS * 2 };
+    });
     const vSteps = (gi, gj) => {
-      const vi = gi - BV, vj = gj - BV;
-      const dx = Math.max(0, -vi, vi - PVW), dz = Math.max(0, -vj, vj - PVH);
-      return Math.sqrt(dx * dx + dz * dz);
+      let distance2 = Infinity;
+      for (const { left, top, right, bottom } of rectangles) {
+        const dx = Math.max(0, left - gi, gi - right), dz = Math.max(0, top - gj, gj - bottom);
+        distance2 = Math.min(distance2, dx * dx + dz * dz);
+        if (distance2 === 0) return 0;
+      }
+      return Math.sqrt(distance2);
     };
-    const isPlayable = (ci, cj) => ci >= BV && ci < BV + PVW && cj >= BV && cj < BV + PVH;
+    const isPlayable = (ci, cj) => rectangles.some(rect => ci >= rect.left && ci < rect.right && cj >= rect.top && cj < rect.bottom);
     const cv4 = (ci, cj) => [cj * GW + ci, cj * GW + ci + 1, (cj + 1) * GW + ci, (cj + 1) * GW + ci + 1];
 
     const Y = new Float32Array(GW * GH);
     for (let gj = 0; gj < GH; gj++) for (let gi = 0; gi < GW; gi++) {
-      Y[gj * GW + gi] = deps.NORMAL_TOP + hashDisp(gi - BV, gj - BV);
+      Y[gj * GW + gi] = deps.NORMAL_TOP + hashDisp(gi - BV + minCol * 2, gj - BV);
     }
 
     function pickGroup(ci0, cj0, maxSz) {
@@ -141,7 +153,7 @@
         const gi = vi % GW, gj = vi / GW | 0, st = vSteps(gi, gj);
         if (st === 0) continue;
         const blend = Math.min(1, st / BLEND_STEPS);
-        const raised = deps.NORMAL_TOP + hashDisp(gi - BV, gj - BV) + blend * (target - deps.NORMAL_TOP);
+        const raised = deps.NORMAL_TOP + hashDisp(gi - BV + minCol * 2, gj - BV) + blend * (target - deps.NORMAL_TOP);
         if (raised > Y[vi]) Y[vi] = raised;
       }
     }
@@ -191,21 +203,21 @@
     for (let gj = 0; gj < GH; gj++) for (let gi = 0; gi < GW; gi++) {
       const outsideSteps = vSteps(gi, gj);
       if (outsideSteps <= 0) continue;
-      const wx = (gi - BV) * 0.5;
+      const wx = minCol + (gi - BV) * 0.5;
       const wz = (gj - BV) * 0.5;
       const outward = Math.max(0, -wz);
       const half = ENTRANCE_HALF_WIDTH + ENTRANCE_FLARE * Math.min(1, outward / BORDER_W);
       const inEntrance = wz <= 0 && wz >= -BORDER_W && Math.abs(wx - ENTRANCE_CENTER_X) <= half;
       const k = gj * GW + gi;
       if (inEntrance) {
-        const target = deps.NORMAL_TOP + hashDisp(gi - BV, gj - BV);
+        const target = deps.NORMAL_TOP + hashDisp(gi - BV + minCol * 2, gj - BV);
         if (Math.abs(Y[k] - target) > 1e-5) {
           Y[k] = target;
           clearedEntrance++;
         }
       } else {
         const rise = townRidgeRise(gi, gj);
-        const target = deps.NORMAL_TOP + rise + hashDisp(gi - BV, gj - BV) * 0.35;
+        const target = deps.NORMAL_TOP + rise + hashDisp(gi - BV + minCol * 2, gj - BV) * 0.35;
         if (outsideSteps <= 1.01) {
           seamRiseMin = Math.min(seamRiseMin, rise);
           seamRiseMax = Math.max(seamRiseMax, rise);
@@ -220,7 +232,7 @@
     const pos = new Float32Array(GW * GH * 3);
     const uv = new Float32Array(GW * GH * 2);
     for (let gj = 0; gj < GH; gj++) for (let gi = 0; gi < GW; gi++) {
-      const k = gj * GW + gi, wx = (gi - BV) * 0.5, wz = (gj - BV) * 0.5;
+      const k = gj * GW + gi, wx = minCol + (gi - BV) * 0.5, wz = (gj - BV) * 0.5;
       pos[k * 3] = wx;
       pos[k * 3 + 1] = Y[k];
       pos[k * 3 + 2] = wz;
@@ -252,11 +264,12 @@
       const positions = [], skinUv = [], idxArr = [];
       let vi = 0, cells = 0;
       for (let gj = gjMin; gj < gjMax; gj++) for (let gi = giMin; gi < giMax; gi++) {
+        if (expanded && isPlayable(gi, gj)) continue;
         const y00 = Y[gj * GW + gi], y10 = Y[gj * GW + gi + 1], y01 = Y[(gj + 1) * GW + gi], y11 = Y[(gj + 1) * GW + gi + 1];
         const cnx = -0.5 * ((y10 + y11) - (y00 + y01));
         const cnz = 0.5 * ((y10 - y01) - (y11 - y00));
         if (cnx * cnx + cnz * cnz <= 0.194) continue;
-        const x0 = (gi - BV) * 0.5, x1 = x0 + 0.5, z0 = (gj - BV) * 0.5, z1 = z0 + 0.5;
+        const x0 = minCol + (gi - BV) * 0.5, x1 = x0 + 0.5, z0 = (gj - BV) * 0.5, z1 = z0 + 0.5;
         positions.push(x0,y00,z0, x1,y10,z0, x0,y01,z1, x1,y11,z1);
         skinUv.push(x0,z0, x1,z0, x0,z1, x1,z1);
         idxArr.push(vi, vi + 2, vi + 3, vi, vi + 3, vi + 1);
@@ -285,6 +298,7 @@
     elevStoneSkin(GH - 1 - BV, GH - 1, 0, GW - 1);
     elevStoneSkin(BV, GH - 1 - BV, 0, BV);
     elevStoneSkin(BV, GH - 1 - BV, GW - 1 - BV, GW - 1);
+    if (expanded) elevStoneSkin(BV, GH - 1 - BV, BV, GW - 1 - BV); // Draw the cliff faces of missing parcels.
 
     // Run the established material + surface-detection + one-PNG-per-surface
     // mapper only after every replacement cliff mesh has been created and added.
@@ -292,6 +306,7 @@
     // BorderTerrain call stack, so no older synchronous wrapper can overwrite it.
     stats.surfacePipelineScheduled++;
     const applyFinishedCliffSurfaces = () => {
+      if (baseMesh.parent !== scene) return; // A new topology already replaced this build.
       const farmCliff = window.FarmCliffRockOutline;
       if (farmCliff?.applyRockMaterialAndTextureOutline) {
         farmCliff.applyRockMaterialAndTextureOutline([baseMesh, ...cliffMeshes]);
@@ -318,28 +333,40 @@
     return { baseMesh, cliffMeshes, raisedInner, clearedEntrance, cliffCells };
   }
 
+  function rebuild() {
+    const scene = deps?.scene;
+    try {
+      const next = buildAuthoritativeFarmBorder(scene);
+      for (const object of currentBorder) {
+        scene.remove(object);
+        object.geometry?.dispose?.();
+      }
+      currentBorder = [next.baseMesh, ...next.cliffMeshes];
+      buildCount++;
+      stats.replacedBuilds++;
+      stats.lastError = null;
+      log(`authoritative rebuild ${buildCount}: ${next.cliffMeshes.length} cliff skins, ${next.cliffCells} steep cells`);
+      return true;
+    } catch (error) {
+      stats.lastError = String(error?.message || error);
+      log(`authoritative rebuild failed: ${stats.lastError}`, 'warn');
+      return false;
+    }
+  }
+
   const previousBuild = border.buildBorderTerrain;
   border.buildBorderTerrain = function (...args) {
     const scene = deps?.scene;
     const before = new Set(scene?.children || []);
     const result = previousBuild.apply(this, args);
-    try {
-      const removed = removeOriginalBuildMeshes(scene, before);
-      const rebuilt = buildAuthoritativeFarmBorder(scene);
-      buildCount++;
-      stats.replacedBuilds++;
-      stats.lastError = null;
-      log(`authoritative rebuild ${buildCount}: removed ${removed} stock mesh(es); cliff begins at playable seam; cleared entrance through full border at x=${ENTRANCE_CENTER_X}; ${rebuilt.cliffMeshes.length} textured cliff skin(s), ${rebuilt.cliffCells} steep cell(s)`);
-    } catch (error) {
-      stats.lastError = String(error?.message || error);
-      log(`authoritative rebuild failed: ${stats.lastError}`, 'warn');
-    }
+    if (rebuild()) removeOriginalBuildMeshes(scene, new Set([...before, ...currentBorder]));
     return result;
   };
   border.__farmBorderCliffEdgePatched = true;
 
   window.FarmBorderCliffEdge = {
     installed: true,
+    rebuild,
     snapshot: () => ({
       buildCount,
       entranceCenterX: ENTRANCE_CENTER_X,

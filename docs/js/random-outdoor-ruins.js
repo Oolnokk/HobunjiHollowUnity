@@ -4,32 +4,42 @@
 (() => {
   'use strict';
   const SOURCE_SHA = '038a5d54c66b0ae2a9ceeb66967b9e5c32b616040f40b503eec59d5331885f40';
-  let frame = null, apiPromise = null;
+  let frame = null, apiPromise = null, generationTail = Promise.resolve(); // Serialize mutations to the shared V50 preview roots.
+  let failedAt = -Infinity; // Bound repeated startup failures.
 
   function wait(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
   async function api() {
     if (apiPromise) return apiPromise;
+    if (performance.now() - failedAt < 60000) throw new Error('V50 outdoor generator retry cooldown');
     apiPromise = (async () => {
       frame = document.createElement('iframe');
       frame.id = 'randomOutdoorRuinGeneratorFrame'; frame.tabIndex = -1; frame.setAttribute('aria-hidden', 'true');
       frame.style.cssText = 'position:fixed;left:-10000px;top:-10000px;width:16px;height:16px;opacity:0;pointer-events:none;border:0;z-index:-1';
-      frame.src = `tools/debris-ifier/index.html?runtimeOutdoor=1&t=${Date.now()}`;
+      frame.src = `tools/debris-ifier/index.html?devRuntime=1&runtimeAsync=1&runtimeOutdoor=1&t=${Date.now()}`;
       document.body.appendChild(frame);
       const started = performance.now();
       while (performance.now() - started < 20000) {
         const candidate = frame.contentWindow?.DebrisifierV50;
-        if (candidate?.sourceSha256 === SOURCE_SHA && candidate.generateOutdoorLocale) return candidate;
+        if (candidate?.sourceSha256 === SOURCE_SHA && candidate.generateOutdoorLocale) { candidate.pausePreviewLoop?.(); return candidate; }
+        if (/FAILED/i.test(frame.contentDocument?.getElementById('debug')?.textContent || '')) break;
         await wait(40);
       }
       throw new Error('V50 outdoor ruin generator timed out');
-    })();
+    })().catch(error => { frame?.remove(); frame = null; apiPromise = null; failedAt = performance.now(); throw error; });
     return apiPromise;
   }
 
-  async function generateLocaleDefs(seedPrefix, count = 4) {
+  function generateLocaleDefs(seedPrefix, count = 4) {
+    const run = generationTail.then(() => generateLocaleDefsSerial(seedPrefix, count));
+    generationTail = run.catch(() => {});
+    return run;
+  }
+
+  async function generateLocaleDefsSerial(seedPrefix, count) {
     const generator = await api();
     const locales = [];
     for (let index = 0; index < Math.max(1, Math.min(8, count)); index++) {
+      await wait(0); // Give gameplay a task boundary between indivisible V50 generations.
       const generated = await generator.generateOutdoorLocale({ seed:`${seedPrefix}|outdoor-ruin-${index + 1}`, size:index % 3 === 0 ? 'large' : 'medium', density:58 + (index % 3) * 7, sunkenChance:18 });
       const locale = generated.locale;
       locale.id = `locale_random_outdoor_ruin_${index + 1}`;

@@ -1,0 +1,238 @@
+/* Attack-local mastery; lessons are character-wide, chosen builds belong to individual Stable entries. */
+(function () {
+  'use strict';
+  const retired = id => window.CombatProgression?.isRetiredMasteryEffect?.(id) === true; // Shared retired lesson identity; retained saved ranks are inert.
+  const TYPES = ['blunt', 'sharp', 'biological']; // Separate from melee weapon unlocks.
+  const bluntLungers = new Set(['uumkaoii', 'nazgraku', 'nelk']); // Shared species exceptions for Pounce and Guard Charge.
+  const explicit = {rearKick:'blunt',grehlrBurrow:'sharp',grehlrStink:'biological',causticPellet:'biological',swarm:'biological',pingdortBoulderBomb:'blunt',flyingCompanionDive:'sharp'};
+  const biological = [
+    ['windedStamina', .9, 'Winding secretion'], ['poisonedHealth', .42, 'Venomous secretion'],
+    ['infectedStamina', .6, 'Septic secretion'], ['corrodedHealth', .45, 'Caustic secretion'],
+    ['frostbittenStamina', .65, 'Freezing secretion'], ['burningHealth', .42, 'Scalding secretion'],
+  ].map(([id,power,label])=>({effectId:'bio_'+id,label,desc:'Adds '+id.replace(/([A-Z])/g,' $1').toLowerCase()+' buildup on contact.',afflictions:{[id]:power}})); // Existing ResourceSystem statuses, no new magical affliction registry.
+  function typeFor(kind,id,def={}) {
+    const species = String(window.CreatureGenetics?.SPECIES_ALIAS?.[kind] || kind || '').toLowerCase(); // Mother variants use their real species' damage family.
+    if (id === 'guardCharge' && (species === 'dabinggi-hound' || species === 'pingdort')) return 'biological';
+    if (id === 'flyingCompanionDive' && species === 'pingdort') return 'biological';
+    if (id === 'guardCharge' || id === 'pounce') {
+      return bluntLungers.has(species.replace(/['’]/g, '')) ? 'blunt' : 'sharp';
+    }
+    if(Object.hasOwn(explicit,id))return explicit[id];
+    const tag=String(def.attackTag||'sharp').toLowerCase();
+    return /poison|toxin|corros|biolog/.test(tag)?'biological':tag==='blunt'?'blunt':'sharp';
+  }
+  function row(type,id,rank,getTree=window.CombatProgression?.getTree) {
+    if(id==='basic'||!TYPES.includes(type)||!Number.isInteger(rank)||rank<1||rank>5)return [];
+    if(type==='biological'){
+      const order=[0,1,2,3,4,5],first=(rank-1)%4; // Two initial choices, other natural effects taught by casks.
+      return [biological[order[first]],biological[order[first+1]],...biological.filter((_,i)=>i!==first&&i!==first+1)];
+    }
+    const heavy=id!=='guardCharge'&&rank%2===1; // Guard Charge uses the basic move's quick-attack rows.
+    return (getTree?.(heavy?'chargedBreaker':'opportunistJab',type)?.[rank-1]||[]).filter(o=>o.quickBonusDebuff?.id!=='knockdown').map(o=>o.quickBonusDebuff?{...o,desc:o.desc?.replace('Adds condition-weighted stacks of','Adds eight stacks of')}:o); // Animal hits grant eight fine severity stacks, half the standard player Quick Attack grant.
+  }
+  function lessonOptions(type,rank,getTree) {
+    const options=new Map(); // One lesson unlocks the same bonus on every matching attack.
+    for(const id of ['guardCharge','special'])for(const o of row(type,id,rank,getTree).slice(2))options.set(o.effectId,o);
+    return [...options.values()];
+  }
+  function lessonType(type){return 'companion-'+type;}
+  function validLesson(type,rank,id,getTree){
+    return type?.startsWith('companion-') && lessonOptions(type.slice(10),rank,getTree).some(o=>o.effectId===id);
+  }
+  function itemKey(type,rank,id){return (type==='biological'?'companionElixirCask:':'companionTrainingManual:')+lessonType(type)+':'+rank+':'+id;}
+  function registerItems(deps,getTree){
+    const known=new Set(deps.inventoryItems.map(i=>i.key)); // Existing inventory catalog remains the registration authority.
+    for(const type of TYPES)for(let rank=1;rank<=5;rank++)for(const option of lessonOptions(type,rank,getTree)){
+      const key=itemKey(type,rank,option.effectId),cask=type==='biological';
+      const label=option.label+' — '+type[0].toUpperCase()+type.slice(1)+' '+rank+' '+(cask?'Companion Elixir Cask':'Training Manual');
+      deps.ITEM_DEFS[key]={...deps.ITEM_DEFS[key],label,icon:cask?'🛢️':'📕',cat:'scroll',sellPrice:75+65*rank,tags:['Mastery','Companion','Consumable'],masteryUnlock:{type:lessonType(type),rank,effectId:option.effectId},desc:'Permanently unlocks this option at rank '+rank+' for all compatible animal companions. '+(cask?'Contains enough elixir for every companion. Found only.':'Read once to teach the training method.')};
+      if(!known.has(key))deps.inventoryItems.push({key,icon:deps.ITEM_DEFS[key].icon,label:label.toUpperCase(),max:99});
+    }
+    for(let rank=1;rank<=5;rank++){
+      const key=itemKey('blunt',rank,'debuff_durationS_1_id_knockdown'); // Keep previously acquired manuals sellable without granting a retired lesson.
+      const label='Retired Companion Training Manual '+rank;
+      const {masteryUnlock:removedUnlock,...previous}=deps.ITEM_DEFS[key]||{};
+      deps.ITEM_DEFS[key]={...previous,label,icon:'📕',cat:'scroll',sellPrice:75+65*rank,tags:['Combat','Companion'],desc:'Obsolete training manual; may be sold but no longer teaches an attack effect.'};
+      if(!known.has(key))deps.inventoryItems.push({key,icon:'📕',label:label.toUpperCase(),max:99});
+    }
+  }
+  function discoverLessonEffects(lesson,notify,getTree){
+    const option=lessonOptions(lesson.type.slice(10),Number(lesson.rank),getTree).find(o=>o.effectId===lesson.effectId);
+    if(option)window.CompendiumDiscovery?.masteryOption?.(option,notify);
+  }
+  function rankFor(entry){return Math.min(5,Math.max(0,Math.floor((Number(entry?.level)||0)/6)));}
+  function entryFor(actor){
+    const p=window.StableAnimalProgression,player=window.Combat?.deps?.player;
+    if(!actor?.isCompanion||actor.banditCompanion||actor.stableRole!=='companion'||(player&&actor.master&&actor.master!==player))return null;
+    return (actor.stableId&&p?.findStableEntry?.(actor.stableId))||p?.activeEntryForRole?.('companion')||null;
+  }
+  function available(type,id,rank){
+    return row(type,id,rank).filter((o,i)=>i<2||window.CombatProgression?.hasEffectUnlock?.(lessonType(type),rank,o.effectId));
+  }
+  function attackIds(actor){
+    const kind=String(actor.creatureKey||actor.kind||''),ids=new Set(); // Only real wild specials: Guard Charge is authored or inserted by wildlifeDefinition.
+    for(let id of actor.def?.attacks||[]){if(id==='pounce'&&/grehlr/i.test(kind))id='grehlrBurrow';if(id==='pounce'&&/drenkirra/i.test(kind))id='causticPellet';ids.add(id);}
+    if(/grehlr/i.test(kind)&&ids.has('grehlrBurrow'))ids.add('grehlrStink');
+    const species=window.CreatureGenetics?.SPECIES_ALIAS?.[kind] || kind; // Match the underlying flying species for mother variants as well.
+    if (species === 'pingdort' || species === 'tzatzul') ids.add('flyingCompanionDive'); // Wild swoops can roll and use a dive build.
+    return [...ids];
+  }
+  function configureWild(actor,random=Math.random){
+    if(!actor||actor.isCompanion||actor.isBandit||actor.stableRole||(!actor.veteran&&!actor.isDenMother&&!actor.isHerdMother&&!actor.denKey&&!actor.herdKey&&!actor.wildlifeRole&&!Number.isFinite(actor.wildlifeTier)))return;
+    const mother=!!(actor.isDenMother||actor.isHerdMother)&&!actor.veteran;
+    const tier=Number.isFinite(actor.wildlifeTier)?actor.wildlifeTier:0;
+    const cap=actor.veteranMasteryCap||(mother?(window.EnemyTierProgression?.wildlifeMasteryCap?.(tier,true)??Math.min(3,1+Math.floor(tier/2))):Number.isFinite(actor.wildlifeTier)?(window.EnemyTierProgression?.wildlifeMasteryCap?.(tier,false)??Math.min(3,Math.floor(tier/2))):Math.min(3,Math.floor(Number(window.TownMine?.getTownValue?.()||0)/3)));
+    if(!cap)return;
+    const choices={}; // Roll once at spawn; never reroll while attacking.
+    for(const id of attackIds(actor)){
+      const type=typeFor(actor.creatureKey,id,actor.def),build={};
+      for(let rank=1;rank<=cap;rank++){const options=row(type,id,rank);const teachable=(mother||(actor.veteran&&rank>=4))?new Set(lessonOptions(type,rank).map(o=>o.effectId)):null;const learnable=teachable?options.filter(o=>teachable.has(o.effectId)):[];const pool=learnable.length?learnable:options; // Mothers and veteran-exclusive ranks use teachable effects when available.
+        if(pool.length)build[rank]=pool[Math.floor(random()*pool.length)]?.effectId;}
+      choices[id]=build;
+    }
+    actor._animalMasteries=choices;actor._animalMasteryRank=cap;
+  }
+  function rollLoot(actor,random=Math.random){
+    const cap=actor?._animalMasteryRank||0;
+    if(!cap||actor.isCompanion)return null;
+    if(actor.veteran||actor.isDenMother||actor.isHerdMother)return rollLootItems(actor,random)[0]||null; // Legacy single-item consumers cannot bypass the actual elite build.
+    if(random()>=.12)return null;
+    const ids=attackIds(actor);if(!ids.length)return null; // Passive species cannot roll a fictitious lesson.
+    const id=ids[Math.floor(random()*ids.length)],type=typeFor(actor.creatureKey,id,actor.def);
+    const rank=1+Math.floor(random()*cap),options=lessonOptions(type,rank);
+    const option=options[Math.floor(random()*options.length)];
+    return option?itemKey(type,rank,option.effectId):null;
+  }
+  function rollLootItems(actor,random=Math.random){
+    if(!actor||actor.isCompanion)return [];
+    if(!actor.veteran&&!actor.isDenMother&&!actor.isHerdMother){
+      const item=rollLoot(actor,random); // Ordinary wildlife keeps its existing rare lesson roll.
+      return item?[item]:[];
+    }
+    const firstRank=actor.veteran?4:1; // Veteran rewards are reserved for their unique advanced ranks.
+    const lastRank=Math.min(actor.veteran?5:3,actor._animalMasteryRank||0);
+    const candidates=new Set(); // Only distinct, registered lesson identities from this defeated elite's own build.
+    for(const id of attackIds(actor)){
+      const type=typeFor(actor.creatureKey,id,actor.def),build=actor._animalMasteries?.[id]||{};
+      for(let rank=1;rank<=lastRank;rank++){
+        const effectId=build[rank]; // Match effects(): later ranks cannot teach an inactive build behind a missing choice.
+        if(!row(type,id,rank).some(o=>o.effectId===effectId)){if(retired(effectId))continue;break;}
+        if(rank>=firstRank&&validLesson(lessonType(type),rank,effectId))candidates.add(itemKey(type,rank,effectId));
+      }
+    }
+    const pool=[...candidates],drops=[];
+    const count=Math.min(pool.length,1+Math.floor(random()*3)); // No duplicates or unrelated fallback rewards.
+    for(let i=0;i<count;i++)drops.push(pool.splice(Math.floor(random()*pool.length),1)[0]);
+    window.__farmLog?.('[wildlife mastery loot] '+(actor.name||actor.creatureKey)+' rank '+lastRank+' — '+(drops.join(', ')||'no valid teachable choices'),'wildlife'); // Mobile combat provenance, emitted only on an actual elite corpse roll.
+    return drops;
+  }
+  const cache=new WeakMap(); // Rebuild only when the chosen attack or saved build changes.
+  const empty={stats:{},afflictions:{},quick:{},debuffs:[],instant:[]};
+  function savedBuild(entry, id) {
+    const builds = entry?.companionMasteries; // Reuse compatible selections from the preview's Basic Attack slot.
+    return builds?.[id] ?? (id === 'guardCharge' ? builds?.basic : undefined);
+  }
+  function effects(actor,id='basic'){
+    if(!actor||id==='basic')return empty;
+    const entry=entryFor(actor),build=savedBuild(entry,id)||actor._animalMasteries?.[id];
+    if(!build||typeof build!=='object')return empty;
+    const cap=entry?rankFor(entry):actor._animalMasteryRank||0;
+    const type=typeFor(actor.creatureKey||entry?.kind,id,actor.def),prior=cache.get(build);
+    if(prior?.cap===cap&&prior.type===type&&prior.id===id)return prior.effects;
+    const e={stats:{},afflictions:{},quick:{},debuffs:[],instant:[]};
+    const add=(to,from)=>{for(const [k,v] of Object.entries(from||{}))to[k]=(to[k]||0)+v;};
+    for(let rank=1;rank<=cap;rank++){
+      const options=entry?available(type,id,rank):row(type,id,rank),option=options.find(o=>o.effectId===build[rank]);
+      if(!option){if(retired(build[rank]))continue;break;} // A retired paid choice is inert, but does not invalidate subsequent legitimate ranks.
+      add(e.stats,option.stat);add(e.afflictions,option.afflictions);add(e.quick,option.quickBonusAfflictions);
+      if(option.quickBonusDebuff)e.debuffs.push(option.quickBonusDebuff);
+      if(option.quickBonusInstantEffect)e.instant.push(option.quickBonusInstantEffect);
+    }
+    cache.set(build,{cap,type,id,effects:e});return e;
+  }
+  function stat(actor,id,key){return Math.max(0,1+(effects(actor,id).stats[key]||0));}
+  function attackId(actor,opts){return opts?.animalAttackId||actor?._animalAttack?.id||'basic';}
+  function modifyHit(actor,amount,knockback,opts){
+    if(!actor||opts?.animalMasteryApplied||opts?.environmental||opts?.environmentalImpact||!actor.creatureKey||(!actor._animalMasteries&&!actor.isCompanion))return null;
+    const id=attackId(actor,opts),e=effects(actor,id);
+    if(e===empty)return null;
+    const type=typeFor(actor.creatureKey,id,actor.def); // Each committed attack owns its family, not the animal's default tag.
+    const next={...opts,tag:type==='biological'?(opts?.tag==='sharp'||opts?.tag==='blunt'?'biological':opts?.tag||'biological'):type,animalMasteryApplied:true,animalMasteryId:id,animalMasteryEffects:e};
+    next.afflictionBonuses={...opts?.afflictionBonuses};
+    for(const [key,value] of Object.entries(e.afflictions))next.afflictionBonuses[key]=(next.afflictionBonuses[key]||0)+value;
+    return {amount:amount*(1+(e.stats.damageMul||0)),knockback:Number.isFinite(knockback)?knockback*(1+(e.stats.knockbackMul||0)):knockback,opts:next};
+  }
+  const quickCooldowns=new WeakMap(); // Per attacking animal/target/attack; rapid swarm ticks cannot spam conditional bonuses.
+  function applyAccepted(target,opts,amount){
+    const actor=opts?.attacker,e=opts?.animalMasteryEffects;if(!e||!actor||!target||target.health<=0||target._downed||target._deathTransitionStarted)return;
+    const res=window.ResourceSystem,power=Math.max(1,Number(actor.def?.attackDamage)||Number(amount)||1);
+    if(!(amount>0))for(const [id,mul] of Object.entries(e.afflictions))res?.addAffliction?.(target,id,power*mul);
+    if(!Object.keys(e.quick).length&&!e.debuffs.length&&!e.instant.length)return;
+    let targets=quickCooldowns.get(actor);if(!targets){targets=new WeakMap();quickCooldowns.set(actor,targets);}
+    let ready=targets.get(target);if(!ready){ready=new Map();targets.set(target,ready);}
+    const now=performance.now(),id=opts.animalMasteryId;
+    if((ready.get(id)||0)>now)return;ready.set(id,now+4000);
+    for(const [key,mul] of Object.entries(e.quick))res?.addAffliction?.(target,key,power*mul);
+    for(const d of e.debuffs)res?.applyTimedDebuff?.(target,d.id,d.durationS,{stacks:8,source:'Animal mastery'});
+    for(const instant of e.instant)if(instant.id==='bleedout')res?.bleedOut?.(target,instant.amount,{source:'Animal mastery'});
+  }
+  function applyDirect(actor,target,id,power){
+    const e=effects(actor,id),res=window.ResourceSystem;
+    for(const [key,mul] of Object.entries(e.afflictions))res?.addAffliction?.(target,key,power*mul);
+    applyAccepted(target,{attacker:actor,animalMasteryId:id,animalMasteryEffects:e},power);
+  }
+  function appendUI(panel,entry,abilities,progression,def){
+    const box=document.createElement('div'); // Shared Stable and Loadout editor; no frame callbacks.
+    box.className='companion-attack-masteries';
+    box.style.cssText='display:grid;gap:6px;padding:6px;border:1px solid #777;border-radius:5px';
+    const title=document.createElement('strong');title.textContent='Attack masteries · '+rankFor(entry)+'/5 ranks (one per six levels)';box.append(title);
+    for(const ability of abilities){
+      if(ability.id==='basic')continue; // Ordinary fallback attacks do not have mastery ranks.
+      const type=typeFor(entry.kind,ability.id,def),head=document.createElement('b');head.textContent=ability.label+' · '+type;box.append(head);
+      const controls=[]; // Refresh only this attack's existing controls so controller arrows retain focus.
+      function refresh(){
+        const saved=savedBuild(entry,ability.id),cap=rankFor(entry);
+        let previousRankValid=true;
+        for(const {rank,select,choices,description,placeholder} of controls){
+          const selected=choices.find(o=>o.effectId===saved?.[rank]);
+          select.disabled=entry.lifeStage==='baby'||rank>cap||!previousRankValid||!choices.length;
+          placeholder.textContent='Rank '+rank+' — '+(rank>cap?'Level '+rank*6+' required':!previousRankValid?'Choose previous rank first':'Choose mastery');
+          select.value=selected?.effectId||'';
+          const detail=selected?.desc||(retired(saved?.[rank])?'Retired mastery — choose a replacement.':'');
+          if(description.textContent!==detail)description.textContent=detail;
+          previousRankValid=previousRankValid&&(!!selected||retired(saved?.[rank]));
+        }
+      }
+      for(let rank=1;rank<=5;rank++){
+        const select=document.createElement('select'); // Stable ID also permits the generic controller stepper to restore focus after external rerenders.
+        select.className='settings-select';
+        select.id=(panel.id||'stableMastery')+'_companionMastery_'+encodeURIComponent(String(entry.id??entry.kind))+'_'+ability.id+'_'+rank;
+        select.style.cssText='min-width:0;width:100%;min-height:44px';
+        select.setAttribute('aria-label',ability.label+' mastery rank '+rank);
+        const placeholder=document.createElement('option');placeholder.value='';placeholder.disabled=true;select.append(placeholder);
+        const choices=available(type,ability.id,rank);
+        for(const option of choices){
+          const el=document.createElement('option');el.value=option.effectId;el.textContent='Rank '+rank+' · '+option.label;select.append(el);
+        }
+        const description=document.createElement('div'); // Selected effect description remains visible on touch/controller without opening a dropdown.
+        description.style.cssText='font-size:11px;opacity:.85;overflow-wrap:anywhere';
+        controls.push({rank,select,choices,description,placeholder});
+        select.addEventListener('change',()=>{
+          const saved=savedBuild(entry,ability.id)||{};
+          const choice=available(type,ability.id,rank).find(o=>o.effectId===select.value);
+          const previousValid=Array.from({length:rank-1},(_,i)=>i+1).every(n=>retired(saved[n])||available(type,ability.id,n).some(o=>o.effectId===saved[n]));
+          if(!select.disabled&&entry.lifeStage!=='baby'&&rank<=rankFor(entry)&&previousValid&&choice&&saved[rank]!==choice.effectId){
+            entry.companionMasteries={...entry.companionMasteries,[ability.id]:{...saved,[rank]:choice.effectId}};
+            progression.saveStable?.();
+          }
+          refresh(); // Invalid/no-op changes restore the saved value without writing or replacing a focused control.
+        });
+        box.append(select,description);
+      }
+      refresh();
+    }
+    panel.append(box);
+    return box;
+  }
+  window.AnimalAttackMastery={typeFor,row,validLesson,registerItems,discoverLessonEffects,rankFor,configureWild,rollLoot,rollLootItems,effects,stat,modifyHit,applyAccepted,applyDirect,appendUI};
+})();

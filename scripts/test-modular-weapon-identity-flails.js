@@ -39,6 +39,39 @@ assert.deepEqual(plain(definitions[item('fishing-spear', 'hatchet')].slots), ['w
   'only a tool-worthy handle with an axe-capable head grants the existing axe action and mastery events');
 assert.deepEqual(plain(definitions[item('dagger','hatchet')].slots), ['weapon'],
   'the same head on a non-tool-worthy hilt must not become an axe');
+assert.equal(config.shafts.kylie.toolWorthy, true, 'Kylie haft is a tool-worthy forge component');
+assert.deepEqual(plain(definitions[item('kylie','hatchet')].slots), ['weapon','axe'],
+  'Kylie haft gains a tool role when a compatible head provides it');
+assert.deepEqual(plain(definitions[item('kylie','plains-blade')].slots), ['weapon'],
+  'a tool-worthy Kylie haft does not invent tool roles for a weapon-only head');
+const draftStore = new Map(); // Simulates a user's existing local editor draft across page reloads.
+const originalDraft = plain(config); // Older v5 catalog had Kylie set false while retaining other authored mounts.
+originalDraft.shafts.kylie.toolWorthy = false;
+draftStore.set('hobunji.modularWeapons.v5', JSON.stringify(originalDraft));
+const reopenWithDraft = () => { // Re-evaluate the actual module so boot-time draft migration is exercised.
+  const isolatedWindow = {
+    RuntimeFrameScheduler: { register() {} },
+    localStorage: {
+      getItem(key) { return draftStore.get(key) ?? null; },
+      setItem(key, value) { draftStore.set(key, value); }
+    }
+  }; // Independent game/browser globals; reuses only persisted draft bytes.
+  const isolatedContext = vm.createContext({ window: isolatedWindow }); // Fresh page reload environment.
+  for (const file of ['docs/config/weapon-sprite-assemblies.js', 'docs/config/modular-weapons.js',
+    'docs/js/modular-weapon-bridge-fill.js', 'docs/js/modular-weapons.js'])
+    vm.runInContext(fs.readFileSync(file, 'utf8'), isolatedContext, { filename: file });
+  return isolatedWindow.ModularWeapons;
+};
+const upgradedDraftApi = reopenWithDraft(); // First load must migrate the stored false flag once.
+assert.equal(upgradedDraftApi.getConfig().shafts.kylie.toolWorthy, true,
+  'older local editor drafts cannot override the newly enabled Kylie haft');
+assert.equal(JSON.parse(draftStore.get('hobunji.modularWeapons.v5')).shafts.kylie.toolWorthy, true,
+  'Kylie upgrade is persisted so subsequent reloads retain it');
+const newAuthorDraft = plain(upgradedDraftApi.getConfig()); // A future intentional editor edit must remain possible.
+newAuthorDraft.shafts.kylie.toolWorthy = false;
+upgradedDraftApi.replace(newAuthorDraft, true);
+assert.equal(reopenWithDraft().getConfig().shafts.kylie.toolWorthy, false,
+  'one-time migration does not permanently override future author choices');
 assert.deepEqual(plain(definitions[item('fishing-spear','pickshovel-scoop')].slots), ['weapon','shovel'],
   'tool role originates with the selected head, not the shaft donor');
 assert(config.heads.hoe.toolSlots.includes('hoe'),
@@ -143,6 +176,26 @@ assert.equal(api.attachmentRig(config.shafts['grapple-flail'],config.heads['fish
 assert.equal(shaftOwner.flail.head.layers.length, 1);
 assert.equal(shaftOwner.flail.head.layers[0].sprite, config.heads['fishing-mace'].sprite);
 assert.equal(shaftOwner.flail.head.anchorLayer, 'modular-head');
+assert.equal(shaftOwner.flail.head.groundRestAngleDeg,30,'fishing mace defaults to 30 degrees');
+for (const head of ['pick-shovel-pick','pickshovel-scoop','porakaneki-greatclub','warhammer','work-hammer','bshuakauitl']) {
+  assert.equal(api.flailRecipe('grapple-flail',head).flail.head.groundRestAngleDeg,30,head+' rests as a bludgeon');
+}
+assert.equal(api.flailRecipe('grapple-flail','dagger').flail.head.groundRestAngleDeg,5);
+const restDraft=plain(api.getConfig()); // Same validated save/import path used by the editor.
+restDraft.shafts['grapple-flail'].overrides['fishing-mace'].groundRestAngleDeg=12.5;
+api.replace(restDraft);
+assert.equal(api.flailRecipe('grapple-flail','fishing-mace').flail.head.groundRestAngleDeg,12.5);
+assert.equal(api.getConfig().shafts['grapple-flail'].overrides['fishing-mace'].groundRestAngleDeg,12.5);
+restDraft.shafts['grapple-flail'].overrides['fishing-mace'].groundRestAngleDeg=0;
+api.replace(restDraft);
+assert.equal(api.flailRecipe('grapple-flail','fishing-mace').flail.head.groundRestAngleDeg,0);
+restDraft.shafts['grapple-flail'].overrides['fishing-mace'].groundRestAngleDeg='inherit';
+api.replace(restDraft);
+assert.equal(api.flailRecipe('grapple-flail','fishing-mace').flail.head.groundRestAngleDeg,30);
+restDraft.shafts['grapple-flail'].overrides['fishing-mace'].groundRestAngleDeg=91;
+api.replace(restDraft);
+assert.equal(api.flailRecipe('grapple-flail','fishing-mace').flail.head.groundRestAngleDeg,30);
+api.replace(plain(config));
 assert.deepEqual(plain(shaftOwner.flail.head.anchor), plain(config.heads['fishing-mace'].mount.end),
   'shaft-owned flail hangs a sleeve head at its original END without changing the rigid head arrow');
 assert.equal(shaftOwner.flail.head.anchorSpace, 'layer',
@@ -154,6 +207,7 @@ assert.deepEqual(plain(api.flailRecipe('grapple-flail','war-cleaver').flail.head
 assert.equal(shaftOwner.sprite, config.shafts['grapple-flail'].sprite);
 const headOwner = api.flailRecipe('fishing-mace', 'grapple-flail'); // Head-owned rope reattaches original multilayer head to a different shaft.
 assert(headOwner?.flail);
+assert.equal(headOwner.flail.head.groundRestAngleDeg,original.flail.head.groundRestAngleDeg,'dedicated grapple head keeps its authored angle');
 assert.equal(headOwner.flail.head.layers.length, original.flail.head.layers.length,
   'a multi-layer flexible head retains its full authored back/front render ordering');
 assert.deepEqual(plain(headOwner.flail.haftAnchor), plain(config.shafts['fishing-mace'].mounts.find(m => m.type === 'rope').start),

@@ -96,18 +96,29 @@ assert.match(atmosphereSource, /getSceneTransAlpha/, 'scene fade-to-black is exp
 assert.doesNotMatch(atmosphereSource, /new window\.THREE\.PointLight/, 'twice-dark atmosphere must not add expensive scene lights');
 new vm.Script(atmosphereSource, { filename: 'harlyao-night-march-atmosphere.js' });
 
-assert.match(ghostifySource, /pixels\.data\[i \+ 3\]/, 'Ghostify preserves source alpha while replacing visible RGB');
+assert.match(ghostifySource, /pixels\.data\[i \+ 3\]/, 'Ghostify preserves source alpha while tinting visible RGB');
 assert.match(ghostifySource, /new THREE\.CanvasTexture\(canvas\)/, 'Ghostify builds an alpha-preserving recolored texture');
 assert.match(ghostifySource, /material\.transparent = true/, 'Ghostify materials are explicitly transparent');
-assert.match(ghostifySource, /material\.emissive\.copy\(color\)/, 'lit materials receive the spectral emissive color');
+assert.match(ghostifySource, /material\.emissiveMap = ghostTexture/, 'lit materials retain the spectral map in their emission');
 assert.match(ghostifySource, /registerGlowSource/, 'Ghostify exposes reusable formation/object glow registration');
 assert.match(ghostifySource, /destination-out/, 'spectral glow clears the existing darkness overlay like lanterns do');
 assert.doesNotMatch(ghostifySource, /new THREE\.PointLight/, 'twenty ghosts must not become twenty real Three.js lights');
 
-assert.match(probeSource, /debugProbeResult/, 'march diagnostics append to the existing copyable Pixel Probe result surface');
 assert.match(probeSource, /window\.HarlyaoNightMarch/, 'Pixel Probe adapter reads the controller instead of reimplementing march state');
 assert.match(probeSource, /window\.HarlyaoNightMarchMusic/, 'Pixel Probe also reports proximity music stage and live lerp volume');
-assert.match(probeSource, /MutationObserver/, 'Pixel Probe adapter follows asynchronous report publication on mobile');
+const probeWindow = { // Isolated mobile Pixel Probe host verifies that new runtime counters actually reach copyable text.
+  PixelProbe: { init() {} },
+  HarlyaoNightMarch: { debugSnapshot: () => ({
+    membersAlive: 20, membersCached: 0, expectedMembers: 20,
+    updateTicks: 54, coarseTicks: 11, abstractPlannerSkips: 43,
+    blockedPlacements: 2, blockedBuildSkips: 17, reason: 'simulating',
+  }) },
+};
+const probeSandbox = { window: probeWindow }; // The report provider has no DOM dependency.
+vm.runInNewContext(fs.readFileSync('docs/js/pixel-probe-reports.js', 'utf8'), probeSandbox);
+vm.runInNewContext(probeSource, probeSandbox, { filename: 'harlyao-night-march-pixel-probe.js' });
+const mobileReport = probeWindow.PixelProbeReports.begin({ hits: [] })().join('\n'); // Content through the real capture boundary.
+assert.match(mobileReport, /ticks=54 coarseTicks=11 plannerSkips=43 blockedPlacements=2 blockedBuildSkips=17/, 'mobile report must include the actual optimization counters');
 assert.match(probeSource, /scheduled=.*playerChunk=.*liveChunk=.*members=.*visible=.*provoked=.*reason=/, 'copied line carries route, chunk, LOD, population, hostility, and lifecycle reason');
 
 const context = {

@@ -18,7 +18,7 @@
   const legApi = window.ProceduralLegAnimation;
   if (!THREE || !legApi?.attach || window.PlayerBodyTransformComposer) return;
 
-  const channels = new Map();
+  const channels = window.ActorRigCompositor?.channelStore?.('player-body') || new Map(); // Shares the canonical actor-pose ownership registry with all named rig layers.
   const externalRootProviders = new Map();
   const PLAYER_HEAD_MAX_YAW_DEG = 65; // Shared body-relative neck limit used by ordinary aim, animation-composed body yaw, and seated camera look.
   const PLAYER_HEAD_MAX_YAW_RAD = THREE.MathUtils.degToRad(PLAYER_HEAD_MAX_YAW_DEG); // Used by applyPlayerNeckYawLimit for range checks and the final hard clamp.
@@ -28,14 +28,98 @@
   let playerPosteriorY = 0;
   let playerNeckJointCache = null; // Cached current player neck bone; invalidated when the rig/avatar is replaced so rebuilds retarget automatically.
   let renderSequence = 0; // Incremented for Pixel Probe correlation across real render calls.
+  let unrelatedSceneSkips = 0; // Counts editor/preview render passes whose scenes do not contain the live player rig.
   let lastRenderDebug = null; // Read by getDebug() so mobile reports can inspect temporary render state after restoration.
   const headAimTarget = new THREE.Vector3(); // Copied from gameplay's shared interaction/fishing target before render.
   const headAimOrigin = new THREE.Vector3(); // Reused for the neck's position after all body lean has been composed.
   const headAimDirection = new THREE.Vector3(); // Reused to resolve the target in the final neck-parent orientation.
   const headAimParentQuaternion = new THREE.Quaternion(); // Inverts final body yaw/pitch/roll without treating mirrored scale as rotation.
-  let headAimEnabled = false; // Dialogue, cutscene, inspection, and ragdoll owners clear this target.
+  let headAimEnabled = false; // Cutscene, inspection, and ragdoll owners clear this target.
   let headAimSource = null; // Exposed through existing mobile render diagnostics.
+  let headAimFaces = null; // Optional dialogue-only live origin and target providers, cleared with the ordinary aim target.
+  let headAimMaxYaw = Math.PI, headAimMaxPitch = Math.PI; // Optional physical range for staged eye contact.
   let pendingCapture = null; // One-shot callback fired mid-render, after the temporary delta lands but before it's undone — see captureNextRenderTransforms().
+
+  // Windblown is an additive visual consumer of ResourceSystem's shared motion
+  // state, not another movement or facing solver. Draw it in this existing
+  // frame transaction so main/depth/replay passes see the same pose.
+  const WINDBLOWN_CHANNEL = 'windblown-tilt'; // Player world-space channel and non-player draw owner.
+  const WINDBLOWN_MAX_TILT_RAD = Math.PI / 4; // 100 Windblown points = 45 degrees; matches movement's 100-point severity cap.
+  const windPoseSample = { x: 0, y: 0, amount: 0 }; // Reused for every affected actor, no per-actor sample allocation.
+  const windWorldQuaternion = new THREE.Quaternion(); // World-space downwind lean, independent of facing.
+  const windParentQuaternion = new THREE.Quaternion(); // Parent orientation used to convert the same wind to each actor's local frame.
+  const windLocalQuaternion = new THREE.Quaternion(); // Temporary additive local rotation for non-player rigs.
+
+  function readWindblownTilt(entity, target) {
+    if (!entity || entity.prone || entity.health <= 0 || entity._impactRagdollPlayback ||
+        entity.state === 'alcohol-blackout' ||
+        !window.ResourceSystem?.sampleWindblown?.(entity, windPoseSample)) return 0;
+    const angle = windPoseSample.amount * WINDBLOWN_MAX_TILT_RAD / 100;
+    const halfSin = Math.sin(angle * 0.5);
+    // Gameplay X/Y is world X/Z. The axis (windZ, 0, -windX)
+    // rotates world up toward the actual direction of displacement.
+    target.set(windPoseSample.y * halfSin, 0, -windPoseSample.x * halfSin, Math.cos(angle * 0.5));
+    return angle;
+  }
+
+  function syncPlayerWindblownChannel(suppressed, renderDebug) {
+    const player = window.Combat?.deps?.player;
+    const angle = suppressed || window.ImpactRagdollPlayback?.isActive?.() ? 0 : readWindblownTilt(player, windWorldQuaternion);
+    renderDebug.windblownPlayerTiltDeg = angle * 180 / Math.PI;
+    if (!angle) { if (channels.has(WINDBLOWN_CHANNEL)) clearChannel(WINDBLOWN_CHANNEL); return; }
+    const prior = channels.get(WINDBLOWN_CHANNEL)?.quaternion; // Renew unchanged wind without replacing its channel record.
+    if (prior && prior.x === windWorldQuaternion.x && prior.y === windWorldQuaternion.y &&
+        prior.z === windWorldQuaternion.z && prior.w === windWorldQuaternion.w &&
+        touchChannel(WINDBLOWN_CHANNEL)) return;
+    setChannel(WINDBLOWN_CHANNEL, {
+      priority: 90, mode: 'additive', space: 'world', leaseMs: 500,
+      excludeExternalProviders: ['equippedTool', 'heldItem'], // Same attachment policy as ordinary movement lean.
+      quaternion: windWorldQuaternion,
+    });
+  }
+
+  function composeOtherWindblownTilts(scene, undo, renderDebug) {
+    const visuals = window.CharacterVisuals;
+    const ledger = window.ActorRigCompositor;
+    renderDebug.windblownOtherActors = 0;
+    renderDebug.windblownOtherSkipped = 0;
+    const area = window.GridTileAccessors?.getCurrentArea?.();
+    if (!playerMesh || !scene?.isScene || area == null || !visuals?.forEachCharacter ||
+        !ledger?.captureRenderTransforms || !window.ResourceSystem?.sampleWindblown ||
+        window.ResourceSystem.hasOtherWindblown?.(area) === false) return;
+    const kinds = visuals.KINDS;
+    let applied = 0, skipped = 0; // Existing mobile compositor report records coverage and ownership conflicts.
+    visuals.forEachCharacter(area, (kind, root, entity) => {
+      if (kind === kinds.PLAYER || kind === kinds.CORPSE || kind === kinds.SHOULDER_PET ||
+          !readWindblownTilt(entity, windWorldQuaternion)) return;
+      // Civilian NPCs have a dedicated torso lean pivot; combat avatars and
+      // creatures already expose a common visual root including both faces.
+      const target = kind === kinds.NPC ? (entity._npcRunLeanPivot || entity.avatarGroup || root) : root;
+      if (!target?.isObject3D || target === playerMesh || target.matrixAutoUpdate === false ||
+          !isDescendantOf(target, scene) || ledger.renderPoseOwner?.(target) ||
+          (entity.rec?.id && window.CharacterActionLocks?.isLocked?.(`npc:${entity.rec.id}`, 'pose')) ||
+          ledger.absoluteOwner?.(entity.avatarRef?.impactPivot, 'quaternion') ||
+          ledger.absoluteOwner?.(entity._cinematicPosePivot, 'quaternion')) { skipped++; return; }
+      // Respect explicit pose/placement ownership anywhere above the portrait.
+      for (let node = target; node && node !== scene; node = node.parent) {
+        if (node.visible === false || ledger.absoluteOwner?.(node, 'quaternion')) { skipped++; return; }
+      }
+      // The existing ledger owns the exact authored Euler/quaternion rollback,
+      // including run lean, drunken sway, attack poses and later layer writes.
+      // Matrix restoration must also happen for manual-matrix render passes.
+      undo.push(() => target.updateWorldMatrix?.(true, true));
+      if (!ledger.captureRenderTransforms([target], WINDBLOWN_CHANNEL, undo, false, ['quaternion'])) {
+        undo.pop(); skipped++; return;
+      }
+      hierarchyWorldQuaternion(target.parent, windParentQuaternion);
+      windLocalQuaternion.copy(windParentQuaternion).invert().multiply(windWorldQuaternion).multiply(windParentQuaternion);
+      target.quaternion.premultiply(windLocalQuaternion);
+      target.updateWorldMatrix?.(true, true);
+      applied++;
+    });
+    renderDebug.windblownOtherActors = applied;
+    renderDebug.windblownOtherSkipped = skipped;
+  }
 
   function finite(value, fallback = 0) {
     const n = Number(value);
@@ -137,7 +221,7 @@
   // the body squares up. If that transient ever reads as an overtwist on
   // screen, clamp the locked branch here rather than reintroducing a second
   // aim authority upstream.
-  function applyPlayerNeckYawLimit(renderDebug, camera) {
+  function applyPlayerNeckYawLimit(renderDebug, camera, undo) {
     if(window.CharacterActionLocks?.isLocked?.('player','head'))return; // A scoped authored/procedural gaze keeps its own anatomical limits.
     const neckJoint = currentPlayerNeckJoint();
     if (!neckJoint) return;
@@ -145,6 +229,10 @@
     if (headAimEnabled && headAimSource === 'fishing-water') {
       renderDebug.neckYaw = { source: 'fishing-water', renderedDeg: THREE.MathUtils.radToDeg(neckJoint.rotation.y), waterTargetLocked: true };
       return; // Fishing's authored torso twist and side camera must not override the solved water gaze.
+    }
+    if (renderDebug.headAim?.source === 'npc-dialogue') {
+      renderDebug.neckYaw = { source: 'npc-dialogue', renderedDeg: THREE.MathUtils.radToDeg(neckJoint.rotation.y) };
+      return; // The final dialogue solve shares horizontal excess with the body and preserves gaze.
     }
     const rawYaw = finite(neckJoint.rotation.y); // Game-authored local neck yaw inspected below before the visual physical limit is applied.
     const sitState = window.__hobunjiFurnitureDebug?.sitInteraction; // Used only to distinguish the seated camera-look fallback from normal aim clamping.
@@ -155,7 +243,13 @@
     const renderedYaw = perspectiveAimLocked
       ? requestedYaw
       : THREE.MathUtils.clamp(requestedYaw, -PLAYER_HEAD_MAX_YAW_RAD, PLAYER_HEAD_MAX_YAW_RAD); // Other head-turn sources retain the ordinary physical limit.
-    neckJoint.rotation.y = window.PerpRotation?.clampedNeckYaw?.(neckJoint, playerMesh?.position, renderedYaw, perspectiveAimLocked ? Math.PI : PLAYER_HEAD_MAX_YAW_RAD, camera?.position) ?? renderedYaw;
+    const clampedYaw = window.PerpRotation?.clampedNeckYaw?.(neckJoint, playerMesh?.position, renderedYaw, perspectiveAimLocked ? Math.PI : PLAYER_HEAD_MAX_YAW_RAD, camera?.position) ?? renderedYaw;
+    const compositor = window.ActorRigCompositor;
+    if (Math.abs(clampedYaw - rawYaw) > 1e-9) {
+      if (compositor && (!undo || !compositor.captureRenderTransforms([neckJoint], 'player-neck-render', undo, false, ['quaternion'], true))) return;
+      if (!compositor && undo) { const oldYaw = neckJoint.rotation.y; undo.push(() => { neckJoint.rotation.y = oldYaw; }); }
+      neckJoint.rotation.y = clampedYaw;
+    }
     renderDebug.neckYaw = {
       cameraDeadzone: neckJoint.userData?.cameraDeadzone?.pixelProbeDebug || null, // Mobile probe can compare the independent head clamp with body facing.
       rawDeg: THREE.MathUtils.radToDeg(rawYaw),
@@ -168,10 +262,15 @@
     };
   }
 
-  function setHeadAimTarget(point, source = 'interaction-ray') {
+  function setHeadAimTarget(point, source = 'interaction-ray', maxYawDeg = 180, maxPitchDeg = 180, faces = null) {
     headAimEnabled = !!point && Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.z);
     headAimSource = headAimEnabled ? source : null;
-    if (headAimEnabled) headAimTarget.copy(point);
+    headAimFaces = headAimEnabled && source === 'npc-dialogue' ? faces : null;
+    if (headAimEnabled) {
+      headAimTarget.copy(point);
+      headAimMaxYaw = THREE.MathUtils.degToRad(maxYawDeg);
+      headAimMaxPitch = THREE.MathUtils.degToRad(maxPitchDeg);
+    }
     return headAimEnabled;
   }
 
@@ -184,25 +283,103 @@
     return () => postHeadAimHooks.delete(hook);
   }
 
+  // A dialogue neck budget is a body-turn threshold, not a gaze clamp.
+  // Begin sharing yaw at 60% of the budget; transfer at least all excess.
+  function dialogueYawTransfer(yaw, maxYaw) {
+    if (!Number.isFinite(yaw) || !Number.isFinite(maxYaw) || maxYaw <= 0) return 0;
+    const magnitude = Math.abs(yaw); // Signed excess calculated independently of turn direction.
+    return Math.sign(yaw) * Math.max(0, (magnitude - maxYaw * .6) * .5, magnitude - maxYaw);
+  }
+
+  function dialogueLocalDirection(neck, origin, target) {
+    return new THREE.Vector3().copy(target).sub(origin).applyQuaternion(hierarchyWorldQuaternion(neck.parent).invert());
+  }
+
+  function transferPlayerDialogueYaw(yaw, undo) {
+    if (!playerMesh?.isObject3D || playerMesh.visible === false || window.CharacterActionLocks?.isLocked?.('player','pose')
+        || window.CharacterActionLocks?.isLocked?.('player','facing')) return false;
+    renderFacingRotation.setFromAxisAngle(renderFacingUp, yaw);
+    const pivot = playerMesh.localToWorld(renderFacingPivot.set(0, playerPosteriorY, 0)); // Rotate the same body and visual roots as the existing facing composer.
+    if (applyWorldDelta(playerMesh, pivot, renderFacingRotation, renderFacingTranslation, undo) === false) return false;
+    for (const {root} of currentOwnedRootEntries()) {
+      if (root !== playerMesh) applyWorldDelta(root, pivot, renderFacingRotation, renderFacingTranslation, undo);
+    }
+    return true;
+  }
+
+  function transferNpcDialogueYaw(root, neck, origin, target, maxYawDeg, undo) {
+    if (!root?.isObject3D || root.visible === false || !neck?.parent) return 0;
+    const direction = dialogueLocalDirection(neck, origin, target); // Use the same orientation convention as the exact dialogue neck solve.
+    if (!Number.isFinite(direction.x) || !Number.isFinite(direction.z) || Math.hypot(direction.x, direction.z) < 1e-8) return 0;
+    const yaw = dialogueYawTransfer(Math.atan2(direction.x, direction.z), THREE.MathUtils.degToRad(maxYawDeg)); // Only horizontal overflow turns the rest of the NPC.
+    if (Math.abs(yaw) < 1e-6) return 0;
+    const compositor = window.ActorRigCompositor;
+    if (compositor) {
+      if (!compositor.captureRenderTransforms([root], 'npc-dialogue-body-render', undo, false, ['quaternion'], true)) return 0;
+    } else {
+      const previous = root.rotation.clone(); // Restore the simulation pose in isolated renderers.
+      undo.push(() => root.rotation.copy(previous));
+    }
+    const parentWorld = hierarchyWorldQuaternion(root.parent); // Convert world-up yaw into the actual parent frame.
+    const turn = new THREE.Quaternion().setFromAxisAngle(renderFacingUp, yaw);
+    root.quaternion.premultiply(parentWorld.clone().invert().multiply(turn).multiply(parentWorld));
+    root.updateWorldMatrix(true, true);
+    return yaw;
+  }
+
   function applyPlayerHeadAim(undo, renderDebug) {
     if (!headAimEnabled || window.CharacterActionLocks?.isLocked?.('player','head')) return;
     const neck = currentPlayerNeckJoint(); // Uses the current rebuilt rig rather than a second head registry.
-    if (!neck?.parent) return;
+    if (!neck?.parent || neck.userData?.maskboundHeadtakerNeckControlled) return;
     neck.updateWorldMatrix(true, false);
     neck.getWorldPosition(headAimOrigin);
-    headAimDirection.copy(headAimTarget).sub(headAimOrigin);
+    let target = headAimTarget; // Non-dialogue sources retain their existing neck-pivot aim.
+    if (headAimFaces) {
+      const liveTarget = headAimFaces.target?.();
+      if (!liveTarget || !Number.isFinite(liveTarget.x) || !Number.isFinite(liveTarget.y) || !Number.isFinite(liveTarget.z)) return;
+      target = liveTarget;
+      const liveOrigin = headAimFaces.origin?.();
+      if (liveOrigin && Number.isFinite(liveOrigin.x) && Number.isFinite(liveOrigin.y) && Number.isFinite(liveOrigin.z)) headAimOrigin.copy(liveOrigin);
+    }
+    headAimDirection.copy(target).sub(headAimOrigin);
     if (headAimDirection.lengthSq() < 1e-12) return;
     hierarchyWorldQuaternion(neck.parent, headAimParentQuaternion).invert();
     headAimDirection.applyQuaternion(headAimParentQuaternion);
-    const previousRotation = neck.rotation.clone(); // Restore the authored head pose after each draw, preventing accumulating counter-lean.
-    undo.push(() => { neck.rotation.copy(previousRotation); });
-    neck.rotation.set(
-      -Math.atan2(headAimDirection.y, Math.hypot(headAimDirection.x, headAimDirection.z)),
-      Math.atan2(headAimDirection.x, headAimDirection.z), 0, 'YXZ'
-    );
+    const compositor = window.ActorRigCompositor;
+    if (compositor) {
+      if (!compositor.captureRenderTransforms([neck], 'player-neck-render', undo, false, ['quaternion'], true)) return;
+    } else {
+      const previousRotation = neck.rotation.clone(); // Isolated tools without the shared ledger.
+      undo.push(() => { neck.rotation.copy(previousRotation); });
+    }
+    const dialogue = headAimSource === 'npc-dialogue'; // Other sources keep existing aim behavior.
+    let bodyYaw = 0; // Accumulated horizontal transfer reported by Pixel Probe.
+    if (dialogue) {
+      for (let i = 0; i < 2; i++) {
+        if (Math.hypot(headAimDirection.x, headAimDirection.z) < 1e-8) break;
+        const transfer = dialogueYawTransfer(Math.atan2(headAimDirection.x, headAimDirection.z), headAimMaxYaw); // Re-solve after the body moves the face.
+        if (Math.abs(transfer) < 1e-6 || !transferPlayerDialogueYaw(transfer, undo)) break;
+        bodyYaw += transfer;
+        neck.updateWorldMatrix(true, false);
+        neck.getWorldPosition(headAimOrigin);
+        const liveOrigin = headAimFaces?.origin?.(); // Actual skinned face after the body turn.
+        if (liveOrigin && Number.isFinite(liveOrigin.x) && Number.isFinite(liveOrigin.y) && Number.isFinite(liveOrigin.z)) headAimOrigin.copy(liveOrigin);
+        headAimDirection.copy(target).sub(headAimOrigin);
+        hierarchyWorldQuaternion(neck.parent, headAimParentQuaternion).invert();
+        headAimDirection.applyQuaternion(headAimParentQuaternion);
+      }
+    }
+    const pitch = -Math.atan2(headAimDirection.y, Math.hypot(headAimDirection.x, headAimDirection.z));
+    const yaw = Math.atan2(headAimDirection.x, headAimDirection.z);
+    // A locked body may leave more residual yaw, but must never stop exact gaze.
+    neck.rotation.set(dialogue ? pitch : THREE.MathUtils.clamp(pitch, -headAimMaxPitch, headAimMaxPitch),
+      dialogue ? yaw : THREE.MathUtils.clamp(yaw, -headAimMaxYaw, headAimMaxYaw), 0, 'YXZ');
     renderDebug.headAim = {
-      source: headAimSource, target: { x: headAimTarget.x, y: headAimTarget.y, z: headAimTarget.z },
+      source: headAimSource, target: { x: target.x, y: target.y, z: target.z },
+      origin: { x: headAimOrigin.x, y: headAimOrigin.y, z: headAimOrigin.z },
       pitchDeg: THREE.MathUtils.radToDeg(neck.rotation.x),
+      yawDeg: THREE.MathUtils.radToDeg(neck.rotation.y),
+      bodyYawTransferDeg: THREE.MathUtils.radToDeg(bodyYaw),
     }; // Mobile Pixel Probe can verify both the selected water point and the counter-lean pitch.
   }
 
@@ -294,9 +471,11 @@
     const translation = new THREE.Vector3();
     const applied = [];
     let absoluteYaw = null;
+    let freeSpinPitch = null; // An authored prone pitch spin bypasses billboard/gaze correction.
 
     for (const [name, channel] of ordered) {
       if (Number.isFinite(channel.absoluteYaw)) absoluteYaw = channel.absoluteYaw;
+      if (Number.isFinite(channel.freeSpinPitch)) freeSpinPitch = channel.freeSpinPitch;
       const q = channelQuaternion(channel);
       const t = channel.translation || channel.position || null;
       if (channel.mode === 'override') rotation.copy(q);
@@ -309,7 +488,7 @@
       }
       applied.push(name);
     }
-    return { rotation, translation, applied, absoluteYaw };
+    return { rotation, translation, applied, absoluteYaw, freeSpinPitch };
   }
 
   let absoluteYawScratch = null; // Allocated on first use: { euler, axis, quaternion }.
@@ -348,45 +527,56 @@
     );
   }
 
-  function applyWorldDelta(root, pivotWorld, worldRotation, worldTranslation, undo) {
+  const worldDeltaPosition = new THREE.Vector3(); // Placement scratch reused for each body root.
+  const worldDeltaQuaternion = new THREE.Quaternion(); // Local result after the world delta and parent conversion.
+  const worldDeltaParent = new THREE.Quaternion(); // Parent orientation for that conversion.
+  const carryPosition = new THREE.Vector3(); // Native player pivot used to place its scene-sibling followers.
+  const carryTranslation = new THREE.Vector3(); // Native-to-talon world displacement.
+  const carryBaseQuaternion = new THREE.Quaternion(); // Native hub orientation used to derive the followers' rotation.
+  const carryRotation = new THREE.Quaternion(); // Native-to-talon world rotation.
+
+  function applyWorldDelta(root, pivotWorld, worldRotation, worldTranslation, undo, renderOwner) {
     if (!root?.isObject3D || root.visible === false) return;
     root.updateWorldMatrix?.(true, false);
 
-    const oldPosition = root.position.clone();
-    const oldRotation = root.rotation.clone(); // Restored after render so Three cannot rewrite a >90° yaw into equivalent 180-degree X/Z Euler angles.
-    const worldPosition = root.getWorldPosition(new THREE.Vector3());
-    const worldQuaternion = hierarchyWorldQuaternion(root);
-
-    const nextWorldPosition = pivotWorld.clone()
-      .add(worldPosition.sub(pivotWorld).applyQuaternion(worldRotation))
-      .add(worldTranslation);
-    const nextWorldQuaternion = worldRotation.clone().multiply(worldQuaternion);
-
+    root.getWorldPosition(worldDeltaPosition).sub(pivotWorld).applyQuaternion(worldRotation)
+      .add(pivotWorld).add(worldTranslation);
+    hierarchyWorldQuaternion(root, worldDeltaQuaternion).premultiply(worldRotation);
     if (root.parent?.isObject3D) {
-      root.parent.updateWorldMatrix?.(true, false);
-      const parentWorldQuaternion = hierarchyWorldQuaternion(root.parent);
-      root.position.copy(root.parent.worldToLocal(nextWorldPosition.clone()));
-      root.quaternion.copy(parentWorldQuaternion.invert().multiply(nextWorldQuaternion));
-    } else {
-      root.position.copy(nextWorldPosition);
-      root.quaternion.copy(nextWorldQuaternion);
+      root.parent.worldToLocal(worldDeltaPosition);
+      worldDeltaQuaternion.premultiply(hierarchyWorldQuaternion(root.parent, worldDeltaParent).invert());
     }
 
-    undo.push(() => {
-      root.position.copy(oldPosition);
-      root.rotation.copy(oldRotation);
-    });
+    if (renderOwner) {
+      window.ActorRigCompositor.applyRenderPose(root, renderOwner, worldDeltaPosition, worldDeltaQuaternion, undo);
+      return;
+    }
+    const compositor = window.ActorRigCompositor;
+    if (compositor) {
+      if (!compositor.captureRenderTransforms([root], 'player-body-compose', undo, false, ['position','quaternion'], true)) return false;
+    } else {
+      const oldPosition = root.position.clone(); // Standalone legacy renderer only.
+      const oldRotation = root.rotation.clone();
+      undo.push(() => { root.position.copy(oldPosition); root.rotation.copy(oldRotation); });
+    }
+    root.position.copy(worldDeltaPosition);
+    root.quaternion.copy(worldDeltaQuaternion);
   }
 
   function setChannel(name, contribution = {}) {
     if (!name) return false;
+    const leaseMs = Number.isFinite(contribution.leaseMs) && contribution.leaseMs > 0
+      ? Math.min(contribution.leaseMs, 5000) : 0; // Continuously refreshed animation channels expire if their owner disappears.
     const stored = {
       priority: finite(contribution.priority),
+      leaseMs, // A missing animation tick cannot leave a temporary tilt permanently active.
+      expiresAtMs: leaseMs ? performance.now() + leaseMs : null, // The render compositor discards expired leases before solving the frame.
       space: contribution.space === 'world' ? 'world' : 'local', // Movement lean is applied after portrait yaw and its camera clamp.
       mode: contribution.mode === 'override' ? 'override' : 'additive',
       translationMode: contribution.translationMode === 'override' ? 'override' : 'additive',
       enabled: contribution.enabled !== false,
       absoluteYaw: Number.isFinite(contribution.absoluteYaw) ? contribution.absoluteYaw : undefined, // Final world yaw (rotation.y convention) of the body; the composer derives the delta from the live base yaw each render.
+      freeSpinPitch: Number.isFinite(contribution.freeSpinPitch) ? contribution.freeSpinPitch : undefined, // Additional local pitch for already-authored absolute leg poses.
       absoluteLegs: contribution.absoluteLegs === true, // Recorded/authored leg poses are avatar-local: the leg group ignores this channel's rotation and keeps only its translation (see resolveAbsoluteLegsTranslation).
       absoluteLegsLiftY: finite(contribution.absoluteLegsLiftY), // Raises the legs relative to the body so authored foot centres do not sink the soles into the floor.
       includePlayer: contribution.includePlayer !== false,
@@ -409,18 +599,47 @@
     channels.clear();
   }
 
+  const leaseRecovery = { expired: 0, lastExpired: null }; // Visible in the existing mobile composer debug snapshot.
+  function touchChannel(name) {
+    const channel = channels.get(String(name));
+    if (!channel) return false;
+    const nowMs = performance.now(); // An expired owner must republish its actual current pose, not silently revive stale values.
+    if (channel.expiresAtMs != null && nowMs >= channel.expiresAtMs) {
+      channels.delete(String(name));
+      leaseRecovery.expired++;
+      leaseRecovery.lastExpired = String(name);
+      return false;
+    }
+    if (channel.leaseMs) channel.expiresAtMs = nowMs + channel.leaseMs;
+    return true; // An unchanged live stance renews ownership without rebuilding its stored pose.
+  }
+
+  function expireStaleChannels(nowMs = performance.now()) {
+    let expired = 0; // Count recovered animation channels on this render; persistent channels are deliberately exempt.
+    for (const [name, channel] of channels) {
+      if (channel.expiresAtMs == null || nowMs < channel.expiresAtMs) continue;
+      channels.delete(name);
+      leaseRecovery.expired++;
+      leaseRecovery.lastExpired = name;
+      expired++;
+    }
+    return expired;
+  }
+
   function registerExternalRootProvider(name, provider) {
     if (!name || typeof provider !== 'function') return () => {};
     externalRootProviders.set(String(name), provider);
     return () => externalRootProviders.delete(String(name));
   }
 
-  let renderFacingState = {}; // Final body deadzone includes weapon/channel yaw after ordinary gameplay facing.
+  let renderFacingState = {}; // Final-facing deadzone uses the composed body yaw, with stable logical heading as its fallback side hint.
   const renderFacingForward = new THREE.Vector3(); // Reused by final quaternion-to-yaw conversion.
   const renderFacingUp = new THREE.Vector3(0, 1, 0); // World yaw axis for body and owned held visuals.
   const renderFacingTranslation = new THREE.Vector3(); // Zero translation shared by the final yaw correction.
   const renderFacingPivot = new THREE.Vector3(); // Reused posterior pivot for final facing correction.
   const renderFacingRotation = new THREE.Quaternion(); // Reused collision-free billboard yaw delta.
+  // The camera's portrait-facing adjustment is a visual rotation of the entire character, including its legs.
+  // Counter-rotating only the leg root made knees face backward relative to the torso at sharp turns.
   function applyRenderedFacingDeadzone(camera, undo, renderDebug) {
     if(window.CharacterActionLocks?.isLocked?.('player','facing'))return; // Paired inward-facing choreography must not be counter-rotated by the ordinary billboard clamp.
     const api = window.PerpRotation; // Shared hysteresis/clamp authority; unavailable in isolated editor fixtures.
@@ -428,34 +647,79 @@
     const perps = api.cameraRelativePerpsAtWorldPosition(playerMesh.position, camera.position);
     if (!perps) return;
     renderFacingForward.set(0, 0, 1).applyQuaternion(hierarchyWorldQuaternion(playerMesh));
-    const rawYaw = Math.atan2(renderFacingForward.x, renderFacingForward.z); // Actual composed portrait direction, after every stance/animation channel.
+    const composedYaw = Math.atan2(renderFacingForward.x, renderFacingForward.z); // Used only to diagnose the composed stance/body orientation.
+    // The actual composed yaw MUST be clamped: adding the default -40° Light
+    // Weapon stance after a 40° deadzone clamp can leave the PNG exactly
+    // edge-on. The logical gameplay facing is only a directional fallback for
+    // choosing a stable edge when the stance passes through the deadzone.
+    // Mirror the GAMEPLAY deadzone's real direction hints. game.js authors
+    // player.perpState using movement/headtrack priority before this render;
+    // feeding a second private clamp invented movement state can select the
+    // opposite edge on a fast turn. Never mutate the gameplay's own state:
+    // secondary depth renders must not change next frame's facing decisions.
+    const gameplayFacing = !renderDebug.authoredAbsoluteYaw
+      ? window.Combat?.deps?.player?.perpState : null; // The live player's prior simulation-frame deadzone authority.
+    renderFacingState.movementYaw = Number.isFinite(gameplayFacing?.movementYaw)
+      ? gameplayFacing.movementYaw : null;
+    renderFacingState.headtrackYaw = Number.isFinite(gameplayFacing?.headtrackYaw)
+      ? gameplayFacing.headtrackYaw : null;
+    renderFacingState.headtrackAtMs = renderFacingState.headtrackYaw !== null
+      ? gameplayFacing.headtrackAtMs : null;
+    renderFacingState.lastMovementYaw = Number.isFinite(gameplayFacing?.lastMovementYaw)
+      ? gameplayFacing.lastMovementYaw
+      : Number.isFinite(renderDebug.baseFacingYaw) && !renderDebug.authoredAbsoluteYaw
+        ? renderDebug.baseFacingYaw : null; // Standalone editors retain a stable non-velocity fallback.
+    const rawYaw = composedYaw;
     const solved = api.perpClamp(renderFacingState, rawYaw, perps);
-    const correction = wrapSignedAngle(solved.effectiveTarget - rawYaw);
-    renderDebug.bodyDeadzone = { rawYaw, renderedYaw: solved.effectiveTarget, correction, latestChange: 'Final body clamp follows stance yaw; seated feet retain chair facing.' };
+    const correction = wrapSignedAngle(solved.effectiveTarget - composedYaw);
+    renderDebug.bodyDeadzone = {
+      rawYaw, baseYaw: renderDebug.baseFacingYaw, composedYaw,
+      renderedYaw: solved.effectiveTarget, correction,
+      logicalHeadingFallback: renderFacingState.lastMovementYaw,
+      gameplayFacingHints: !!gameplayFacing,
+      correctiveSource: renderFacingState.pixelProbeDebug?.correctiveSource || 'nearest-edge',
+      latestChange: 'Final composed yaw stays out of the camera deadzone; actual gameplay movement hints select the side.',
+    };
     if (Math.abs(correction) < 1e-8) return;
     renderFacingRotation.setFromAxisAngle(renderFacingUp, correction);
     const pivot = playerMesh.localToWorld(renderFacingPivot.set(0, playerPosteriorY, 0)); // Same posterior pivot used by all composer-owned attachments.
     for (const entry of currentOwnedRootEntries()) applyWorldDelta(entry.root, pivot, renderFacingRotation, renderFacingTranslation, undo);
-    if (playerLegRoot) {
-      const feetYaw = playerLegRoot.rotation.y; // Feet keep their logical heading while the flat body avoids an edge-on view.
-      playerLegRoot.rotation.y -= correction;
-      undo.push(() => { playerLegRoot.rotation.y = feetYaw; });
-    }
+    renderDebug.bodyDeadzone.legFacing = 'follows-body'; // The real IK legs share the final portrait facing rather than acquiring its inverse.
     const neck = currentPlayerNeckJoint(); // Counter the body correction so physical neck limits operate on the original logical gaze.
-    if (neck) { const yaw = neck.rotation.y; neck.rotation.y -= correction; undo.push(() => { neck.rotation.y = yaw; }); }
+    if (neck && !neck.userData?.maskboundHeadtakerNeckControlled && !window.CharacterActionLocks?.isLocked?.('player','head')) {
+      const compositor = window.ActorRigCompositor;
+      if (compositor) {
+        if (!compositor.captureRenderTransforms([neck], 'player-neck-render', undo, false, ['quaternion'], true)) return;
+      } else {
+        const yaw = neck.rotation.y; undo.push(() => { neck.rotation.y = yaw; });
+      }
+      neck.rotation.y -= correction;
+    }
   }
 
+  const freeSpinLegsQuaternion = new THREE.Quaternion(); // Reused for the added pitch of the absolute leg pose.
+  const freeSpinLegsBasisInverse = new THREE.Quaternion(); // Reused to convert actor-local pitch to world space.
+  function absoluteLegsPitchSpin(pitch, baseWorldQuaternion) {
+    const half = pitch * .5; // Half-angle for the local X-axis quaternion.
+    return freeSpinLegsQuaternion.set(Math.sin(half), 0, 0, Math.cos(half))
+      .premultiply(baseWorldQuaternion).multiply(freeSpinLegsBasisInverse.copy(baseWorldQuaternion).invert());
+  }
   const absoluteLegsParentQuaternion = new THREE.Quaternion(); // Reused by restoreAbsoluteLegs.
   function restoreAbsoluteLegs(base, undo, renderDebug) {
     if (!playerLegRoot?.parent) return;
-    const oldPosition = playerLegRoot.position.clone();
-    const oldQuaternion = playerLegRoot.quaternion.clone();
+    const compositor = window.ActorRigCompositor;
+    if (compositor) {
+      if (!compositor.captureRenderTransforms([playerLegRoot], 'player-body-compose', undo, false, ['position','quaternion'], true)) return;
+    } else {
+      const oldPosition = playerLegRoot.position.clone();
+      const oldQuaternion = playerLegRoot.quaternion.clone();
+      undo.push(() => { playerLegRoot.position.copy(oldPosition); playerLegRoot.quaternion.copy(oldQuaternion); });
+    }
     playerLegRoot.parent.updateWorldMatrix?.(true, false);
     const worldPosition = base.position.clone().add(base.translation);
     playerLegRoot.position.copy(playerLegRoot.parent.worldToLocal(worldPosition));
     hierarchyWorldQuaternion(playerLegRoot.parent, absoluteLegsParentQuaternion).invert();
     playerLegRoot.quaternion.copy(absoluteLegsParentQuaternion.multiply(base.quaternion));
-    undo.push(() => { playerLegRoot.position.copy(oldPosition); playerLegRoot.quaternion.copy(oldQuaternion); });
     renderDebug.absoluteLegs = true;
   }
 
@@ -512,6 +776,7 @@
     playerNeckJointCache = null;
     setHeadAimTarget(null);
     clearAllChannels();
+    window.ActorRigCompositor?.clearAll?.(parent); // A disposed avatar root cannot retain an old generation's local deformation.
   }
 
   // Observe the existing rig constructor rather than requiring game.js to know
@@ -520,7 +785,9 @@
   const previousAttach = legApi.attach.bind(legApi);
   legApi.attach = function composerAwareLegAttach(THREEArg, parent, options = {}) {
     const handle = previousAttach(THREEArg, parent, options);
-    if (String(options.name || '').toLowerCase() !== 'player' || !handle) return handle;
+    // A label is not sufficient to identify an NPC/cinematic rig as the live player.
+    // Keep the legacy name fallback for independent tools that omit the explicit role.
+    if (!handle || options.isLivePlayer === false || (options.isLivePlayer !== true && String(options.name || '').toLowerCase() !== 'player')) return handle;
     registerPlayerRig(parent, handle);
     const originalDispose = typeof handle.dispose === 'function' ? handle.dispose.bind(handle) : null;
     handle.dispose = function composerAwareLegDispose() {
@@ -531,86 +798,213 @@
   };
   legApi.__playerBodyTransformComposerWrapped = true;
 
-  if (THREE.WebGLRenderer && !THREE.WebGLRenderer.prototype.__playerBodyTransformComposerRenderHook) {
-    const proto = THREE.WebGLRenderer.prototype;
-    const originalRender = proto.render;
-    proto.render = function composedPlayerBodyRender(scene, camera) {
-      const undo = [];
-      const renderDebug = {
-        sequence: ++renderSequence,
-        timestampMs: performance.now(),
-        appliedOrder: [],
-        portraitFaceCulling: 'material-frontside',
-        forcedPortraitDoubleSide: false,
-        baseWorldEulerDeg: null,
-        composedWorldEulerDeg: null,
-        neckYaw: null,
-      }; // Persisted below before temporary transforms are restored.
-      let absoluteLegsBase = null; // Set when a channel flagged absoluteLegs owns the leg group's world pose this frame.
-      const poseLocked=window.CharacterActionLocks?.isLocked?.('player','pose'); // Explicit paired poses already solve limbs against their final roots; ordinary additive sway must not move them afterward.
-      if (playerMesh && !poseLocked) {
-        const bodyDelta = resolveDelta('player');
-        const externalDelta = resolveDelta('external');
-        renderDebug.appliedOrder = [...new Set([...bodyDelta.applied, ...externalDelta.applied])];
-        if (hasResolvedDelta(bodyDelta) || hasResolvedDelta(externalDelta)) {
-          playerMesh.updateWorldMatrix?.(true, false);
-          const baseWorldQuaternion = hierarchyWorldQuaternion(playerMesh);
-          renderDebug.baseWorldEulerDeg = quaternionEulerDegrees(baseWorldQuaternion);
-          applyAbsoluteYaw(bodyDelta, baseWorldQuaternion);
-          const pivotWorld = playerMesh.localToWorld(new THREE.Vector3(0, playerPosteriorY, 0));
-          const legsTranslation = playerLegRoot ? resolveAbsoluteLegsTranslation() : null;
-          if (legsTranslation) {
-            playerLegRoot.updateWorldMatrix?.(true, false);
-            absoluteLegsBase = {
-              position: playerLegRoot.getWorldPosition(new THREE.Vector3()),
-              quaternion: hierarchyWorldQuaternion(playerLegRoot),
-              translation: legsTranslation.applyQuaternion(baseWorldQuaternion),
-            };
+  // ── Render-time composition ───────────────────────────────────────────
+  // The player's render-only contributions (channel deltas, camera deadzone,
+  // head aim, neck limit, post-head attachment hooks, pants re-skin) are
+  // applied by composePlayerBodyForRender() and rolled back by
+  // restorePlayerBodyAfterRender(). With js/render-hooks.js loaded (the game
+  // and every page that loads it) they run as a 'frame' hook: applied once
+  // before the first pass of a world frame that draws the player and undone
+  // once after the last pass, so the main, PNG-depth, shell and held-object
+  // replay passes all draw the same composed body. Without RenderHooks the
+  // historical per-render prototype wrapper (makeLegacyComposerRender) is used.
+  function playerBodyRenderApplies(scene) {
+    // WebGLRenderer is shared by the main world and standalone preview
+    // scenes. An unrelated scene's camera must never advance the player's
+    // private deadzone history, run post-head hooks, or consume the next
+    // live-world transform dump. The real world scene still uses the full
+    // composition path, including secondary renders of that same scene.
+    if (playerMesh?.isObject3D && scene?.isScene && !isDescendantOf(playerMesh, scene)) {
+      unrelatedSceneSkips++;
+      return false;
+    }
+    return true;
+  }
+
+  function composeCarryPlacement(scene, undo) {
+    const visuals = window.TzatzulLiveVisuals; // Owns authored talon placement; this composer owns the player and its followers.
+    const activeOwner = window.ActorRigCompositor?.renderPoseOwner?.(playerMesh); // Nested draws share an already composed placement.
+    if (activeOwner) return activeOwner;
+    const placement = visuals?.getPlayerCarryPlacement(playerMesh, scene);
+    if (!placement) return null;
+    const followers = currentOwnedRootEntries(); // Resolve providers before changing the player's world frame.
+    playerMesh.getWorldPosition(carryPosition);
+    hierarchyWorldQuaternion(playerMesh, carryBaseQuaternion);
+    if (!visuals.applyPlayerCarryPlacement(playerMesh, placement, undo)) return null;
+    const owner = window.ActorRigCompositor.renderPoseOwner(playerMesh); // Share the same transaction with scene-sibling attachments.
+    hierarchyWorldQuaternion(playerMesh, carryRotation).multiply(carryBaseQuaternion.invert());
+    playerMesh.getWorldPosition(carryTranslation).sub(carryPosition);
+    for (const { root } of followers) {
+      if (root !== playerMesh) applyWorldDelta(root, carryPosition, carryRotation, carryTranslation, undo, owner);
+    }
+    return owner;
+  }
+
+  // A failure part-way rolls back the composed body before propagating the error.
+  function composePlayerBodyForRender(camera, scene) {
+    const undo = [];
+    const pantsDuringRender = playerLegHandle?.pants || null; // Reskins the player's actual garment after render-only joint transforms and again after rollback.
+    const renderDebug = {
+      sequence: ++renderSequence,
+      timestampMs: performance.now(),
+      appliedOrder: [],
+      portraitFaceCulling: 'material-frontside',
+      forcedPortraitDoubleSide: false,
+      baseWorldEulerDeg: null,
+      composedWorldEulerDeg: null,
+      neckYaw: null,
+      baseFacingYaw: null, // Gameplay root yaw sampled before any render-only attack/idle-stance contributions.
+      authoredAbsoluteYaw: false, // Crawl/bed author a complete heading and still need the final composed-yaw clamp.
+    }; // Persisted below before temporary transforms are restored.
+    renderDebug.expiredPoseChannels = expireStaleChannels(renderDebug.timestampMs); // Recover abandoned additive/override poses before any render pass applies them.
+    renderDebug.expiredRigLayers = window.ActorRigCompositor?.expireStale?.(renderDebug.timestampMs) ?? 0; // Also recover NPC/animal quaternion and per-node axis leases on the same render clock.
+    const state = { undo, pantsDuringRender, renderDebug }; // Everything restorePlayerBodyAfterRender needs.
+    let absoluteLegsBase = null; // Set when a channel flagged absoluteLegs owns the leg group's world pose this frame.
+    try {
+    const carryOwner = playerMesh ? composeCarryPlacement(scene, undo) : null; // The talon placement replaces normal whole-body presentation for this draw.
+    if (carryOwner) renderDebug.appliedOrder.push(carryOwner);
+    if (playerMesh?.isObject3D && !carryOwner) {
+      renderFacingForward.set(0, 0, 1).applyQuaternion(hierarchyWorldQuaternion(playerMesh));
+      renderDebug.baseFacingYaw = Math.atan2(renderFacingForward.x, renderFacingForward.z); // Never allow the temporary weapon yaw to choose a different deadzone edge.
+    }
+    const poseLocked=window.CharacterActionLocks?.isLocked?.('player','pose'); // Explicit paired poses already solve limbs against their final roots; ordinary additive sway must not move them afterward.
+    syncPlayerWindblownChannel(!playerMesh || poseLocked || !!carryOwner, renderDebug);
+    if (playerMesh && !poseLocked && !carryOwner) {
+      const bodyDelta = resolveDelta('player');
+      const externalDelta = resolveDelta('external');
+      renderDebug.appliedOrder = [...new Set([...bodyDelta.applied, ...externalDelta.applied])];
+      if (hasResolvedDelta(bodyDelta) || hasResolvedDelta(externalDelta)) {
+        playerMesh.updateWorldMatrix?.(true, false);
+        const baseWorldQuaternion = hierarchyWorldQuaternion(playerMesh);
+        renderDebug.baseWorldEulerDeg = quaternionEulerDegrees(baseWorldQuaternion);
+        renderDebug.freeBodySpin = Number.isFinite(bodyDelta.freeSpinPitch); // Explicit animation pitch is not a locomotion-facing request.
+        if (renderDebug.freeBodySpin) renderDebug.freeSpinPitchDeg = bodyDelta.freeSpinPitch * 180 / Math.PI; // Existing mobile debug shows the continuous pitch phase.
+        renderDebug.authoredAbsoluteYaw = Number.isFinite(bodyDelta.absoluteYaw); // A complete authored crawl/bed yaw intentionally replaces the gameplay heading.
+        applyAbsoluteYaw(bodyDelta, baseWorldQuaternion);
+        const pivotWorld = playerMesh.localToWorld(new THREE.Vector3(0, playerPosteriorY, 0));
+        const legsTranslation = playerLegRoot ? resolveAbsoluteLegsTranslation() : null;
+        if (legsTranslation) {
+          playerLegRoot.updateWorldMatrix?.(true, false);
+          absoluteLegsBase = {
+            position: playerLegRoot.getWorldPosition(new THREE.Vector3()),
+            quaternion: hierarchyWorldQuaternion(playerLegRoot),
+            translation: legsTranslation.applyQuaternion(baseWorldQuaternion),
+          };
+          if (Number.isFinite(bodyDelta.freeSpinPitch)) {
+            // The recorded tail already includes its pitch/roll; only the added spin rotates the legs around the same posterior.
+            const spin = absoluteLegsPitchSpin(bodyDelta.freeSpinPitch, baseWorldQuaternion);
+            absoluteLegsBase.position.sub(pivotWorld).applyQuaternion(spin).add(pivotWorld);
+            absoluteLegsBase.quaternion.premultiply(spin);
           }
-          for (const entry of currentOwnedRootEntries()) {
-            const delta = entry.kind === 'player' ? bodyDelta : externalDelta;
-            if (!hasResolvedDelta(delta)) continue;
-            const worldRotation = baseWorldQuaternion.clone()
-              .multiply(delta.rotation)
-              .multiply(baseWorldQuaternion.clone().invert());
-            const worldTranslation = delta.translation.clone().applyQuaternion(baseWorldQuaternion);
-            applyWorldDelta(entry.root, pivotWorld, worldRotation, worldTranslation, undo);
-          }
-          renderDebug.composedWorldEulerDeg = quaternionEulerDegrees(hierarchyWorldQuaternion(playerMesh));
         }
+        for (const entry of currentOwnedRootEntries()) {
+          const delta = entry.kind === 'player' ? bodyDelta : externalDelta;
+          if (!hasResolvedDelta(delta)) continue;
+          const worldRotation = baseWorldQuaternion.clone()
+            .multiply(delta.rotation)
+            .multiply(baseWorldQuaternion.clone().invert());
+          const worldTranslation = delta.translation.clone().applyQuaternion(baseWorldQuaternion);
+          applyWorldDelta(entry.root, pivotWorld, worldRotation, worldTranslation, undo);
+        }
+        renderDebug.composedWorldEulerDeg = quaternionEulerDegrees(hierarchyWorldQuaternion(playerMesh));
       }
+    }
 
-      if (playerMesh) { applyRenderedFacingDeadzone(camera, undo, renderDebug); if(!poseLocked)applyWorldChannels(undo, renderDebug); if (absoluteLegsBase) restoreAbsoluteLegs(absoluteLegsBase, undo, renderDebug); applyPlayerHeadAim(undo, renderDebug); applyPlayerNeckYawLimit(renderDebug, camera); for (const hook of postHeadAimHooks) { try { hook(undo, renderDebug, camera); } catch (_) { /* An attachment hook must never break rendering. */ } } } // Clamp after channels land, using the same live camera as this render; head attachments then follow the drawn head.
+    // The conversation target can also have a render-only lean. Apply it
+    // before the live face providers and the subsequent NPC gaze correction.
+    composeOtherWindblownTilts(scene, undo, renderDebug);
+    if (playerMesh && !carryOwner) { if (!renderDebug.freeBodySpin) applyRenderedFacingDeadzone(camera, undo, renderDebug); if(!poseLocked)applyWorldChannels(undo, renderDebug); if (absoluteLegsBase) restoreAbsoluteLegs(absoluteLegsBase, undo, renderDebug); if (!renderDebug.freeBodySpin) { applyPlayerHeadAim(undo, renderDebug); applyPlayerNeckYawLimit(renderDebug, camera, undo); } for (const hook of postHeadAimHooks) { try { hook(undo, renderDebug, camera); } catch (_) { /* An attachment hook must never break rendering. */ } } } // Clamp after channels land, using the same live camera as this render; head attachments then follow the drawn head.
+    lastRenderDebug = renderDebug;
+    if (pantsDuringRender?.update) {
+      try { pantsDuringRender.update(true); renderDebug.pantsPoseResynced = true; }
+      catch (error) { renderDebug.pantsPoseError = String(error?.message || error); } // Garment failure must never block rendering the actor.
+    }
+
+    return state;
+    } catch (error) {
+      renderDebug.renderError = String(error?.message || error); // Mobile diagnostics retain the failed compose phase.
       lastRenderDebug = renderDebug;
+      restorePlayerBodyAfterRender(state);
+      throw error;
+    }
+  }
 
+  function restorePlayerBodyAfterRender(state) {
+    if (!state) return;
+    const { undo, pantsDuringRender } = state;
+    const renderDebug = state.renderDebug;
+    // Pre-render failure must restore all temporary transforms. If one
+    // rollback itself fails, continue restoring the others rather than
+    // letting a single stale attachment leave the feet turned all session.
+    let rollbackIndex = undo.length - 1; // Reverse-order undo index; the normal path has no per-item try/catch cost.
+    try {
+      for (; rollbackIndex >= 0; rollbackIndex--) undo[rollbackIndex]();
+    } catch (error) {
+      renderDebug.rollbackErrors = [String(error?.message || error)]; // Inspect from the existing mobile composer snapshot.
+      for (rollbackIndex--; rollbackIndex >= 0; rollbackIndex--) {
+        try { undo[rollbackIndex](); }
+        catch (nextError) { renderDebug.rollbackErrors.push(String(nextError?.message || nextError)); }
+      }
+      lastRenderDebug = renderDebug;
+    }
+    if (pantsDuringRender?.update) {
+      try { pantsDuringRender.update(true); } // Restore the exact uncomposed IK garment for the next simulation/depth pass.
+      catch (error) { renderDebug.pantsPoseRestoreError = String(error?.message || error); lastRenderDebug = renderDebug; }
+    }
+  }
+
+  // Fires the one-shot captureNextRenderTransforms() callback after the real
+  // draw (so anything that re-syncs itself off playerMesh/toolHolder inside
+  // that render, e.g. the procedural hand sockets' onBeforeRender sentinel,
+  // has already used THIS frame's composed transform) but before the delta is
+  // undone — the one point where playerMesh, toolHolder, and the hand sockets
+  // are all simultaneously in the exact state actually shown on screen.
+  function capturePlayerBodyAfterRender() {
+    if (!pendingCapture) return;
+    const callback = pendingCapture;
+    pendingCapture = null;
+    try { callback(); } catch (_) { /* diagnostic-only; must never break rendering */ }
+  }
+
+  // Fallback for pages without js/render-hooks.js: compose, draw and undo
+  // around every render() call of a scene containing the player.
+  function makeLegacyComposerRender(originalRender) {
+    return function composedPlayerBodyRender(scene, camera) {
+      if (!playerBodyRenderApplies(scene)) return originalRender.call(this, scene, camera);
+      const state = composePlayerBodyForRender(camera, scene);
       try {
         const result = originalRender.call(this, scene, camera);
-        // Fires after the real render (so anything that re-syncs itself off
-        // playerMesh/toolHolder inside that render, e.g. the procedural hand
-        // sockets' onBeforeRender sentinel, has already used THIS frame's
-        // composed transform) but before the delta below is undone — the one
-        // point where playerMesh, toolHolder, and the hand sockets are all
-        // simultaneously in the exact state actually shown on screen.
-        if (pendingCapture) {
-          const callback = pendingCapture;
-          pendingCapture = null;
-          try { callback(); } catch (_) { /* diagnostic-only; must never break rendering */ }
-        }
+        capturePlayerBodyAfterRender();
         return result;
-      }
-      finally {
-        for (let i = undo.length - 1; i >= 0; i--) undo[i]();
+      } catch (error) {
+        state.renderDebug.renderError = String(error?.message || error); // Mobile diagnostics retain the failed draw phase.
+        lastRenderDebug = state.renderDebug;
+        throw error;
+      } finally {
+        restorePlayerBodyAfterRender(state);
       }
     };
-    // held-object-render-order.js's internal depth-replay passes need the
-    // TRUE, undecorated render() — no visual-delta wrapper applied — and
-    // find it by walking a chain of __hobunji*Original markers left by each
-    // wrapper (see its unwrapRendererRender). Without this marker on this
-    // wrap specifically, that unwrap stopped one link too early and those
-    // replay passes still ran this wrap's full apply-delta/render/undo cycle
-    // (with scene.autoUpdate forced false around them, so the freshly-applied
-    // delta never propagated into matrixWorld for that one call) instead of
-    // the plain pass-through the depth-replay design intends.
+  }
+  // ── end of render-time composition ──
+
+  if (window.RenderHooks?.register) {
+    window.RenderHooks.register({
+      id: 'player-body-composer',
+      owner: 'player-body-transform-composer.js',
+      order: window.RenderHooks.ORDER.PLAYER_BODY_COMPOSER,
+      scope: 'frame',
+      appliesTo: ctx => playerBodyRenderApplies(ctx.scene) && (!ctx.frame || ctx.scene === ctx.frame.scene),
+      before: ctx => composePlayerBodyForRender(ctx.camera, ctx.scene),
+      afterRender: () => capturePlayerBodyAfterRender(),
+      after: (_ctx, state) => restorePlayerBodyAfterRender(state),
+    });
+  } else if (THREE.WebGLRenderer && !THREE.WebGLRenderer.prototype.__playerBodyTransformComposerRenderHook) {
+    const proto = THREE.WebGLRenderer.prototype;
+    const originalRender = proto.render;
+    proto.render = makeLegacyComposerRender(originalRender);
+    // held-object-render-order.js's unwrapRendererRender walks __hobunji*Original
+    // markers looking for the undecorated render; keep this one so its chain
+    // walk behaves exactly as before on pages that still use this wrapper.
     proto.render.__hobunjiPlayerBodyComposerOriginal = originalRender;
     proto.__playerBodyTransformComposerRenderHook = true;
   }
@@ -639,6 +1033,7 @@
   // ends up countering only playerMesh.rotation.y's pre-delta resting yaw
   // and the head renders off-target by whatever yaw a channel contributes.
   function resolvedYawDeltaRad() {
+    expireStaleChannels(); // Head aim must not incorporate an expired body-yaw contribution before rendering.
     const delta = resolveDelta('player');
     if (playerMesh && Number.isFinite(delta.absoluteYaw)) applyAbsoluteYaw(delta, hierarchyWorldQuaternion(playerMesh)); // Same base-yaw comparison the render hook makes.
     return new THREE.Euler().setFromQuaternion(delta.rotation, 'YXZ').y;
@@ -646,7 +1041,10 @@
 
   window.PlayerBodyTransformComposer = {
     setChannel,
+    touchChannel,
     setHeadAimTarget,
+    dialogueLocalDirection,
+    transferNpcDialogueYaw,
     addPostHeadAimHook,
     clearChannel,
     clearAllChannels,
@@ -664,6 +1062,7 @@
       const neckJoint = currentPlayerNeckJoint(); // Used below so the mobile/debug report can show the currently clamped local neck yaw without console access.
       return {
         playerAttached: !!playerMesh,
+        unrelatedSceneSkips, // Existing mobile compositor debug can identify secondary render contamination avoided.
         posteriorY: playerPosteriorY,
         headMaxYawDeg: PLAYER_HEAD_MAX_YAW_DEG,
         currentNeckYawDeg: neckJoint ? THREE.MathUtils.radToDeg(neckJoint.rotation.y) : null,
@@ -673,9 +1072,12 @@
         externalProviders: Array.from(externalRootProviders.keys()),
         portraitFaceCulling: 'material-frontside',
         forcedPortraitDoubleSide: false,
+        leaseRecovery: { ...leaseRecovery }, // Helps mobile debugging distinguish an expired stale pose from a missing animation writer.
         channels: Array.from(channels.entries()).map(([name, channel]) => ({
           name,
           priority: channel.priority,
+          leaseMs: channel.leaseMs,
+          expiresInMs: channel.expiresAtMs == null ? null : Math.max(0, Math.round(channel.expiresAtMs - performance.now())),
           space: channel.space,
           mode: channel.mode,
           enabled: channel.enabled !== false,

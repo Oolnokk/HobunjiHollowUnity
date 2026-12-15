@@ -12,9 +12,9 @@ function functionSource(name) {
 }
 const TileType = { ROCK:'rock', SHRUB:'shrub', GRASS:'grass', RIVER:'river', STREAM:'stream', TILLED:'tilled', WEEDS:'weeds', RAISED:'raised', PADDY:'paddy', TRENCH:'trench' }; // Runtime tile IDs used by the extracted code.
 const grid = Array.from({length:4}, () => Array.from({length:4}, () => ({type:'grass'}))); // Mutable scene grid used to exercise all blocker kinds.
-const state = { area:'map_northern_cliffs', tree:false, furniture:false, footprint:false }; // Query fixtures switched between assertions.
+const state = { minCol:0, area:'map_northern_cliffs', tree:false, furniture:false, footprint:false }; // Query fixtures switched between assertions.
 const context = { TileType, TILE:32, NORMAL_TOP:0, ROCK_H:0.75, PLATEAU_UNIT:0.5, SWIM_SPEED_MUL:0.5, player:{x:48,y:48},
-  window:{ GridTileAccessors:{getActiveCols:()=>4,getActiveRows:()=>4,getActiveGrid:()=>grid,isTownBuildingCollisionTile:()=>false}, AreaFootprintBlockers:{blocksBox:()=>state.footprint}},
+  window:{ GridTileAccessors:{getActiveMinCol:()=>state.minCol,isHouseFootprint:()=>false,isFarmBuildingCollisionTile:()=>false,getActiveCols:()=>4,getActiveRows:()=>4,getActiveGrid:()=>grid,isTownBuildingCollisionTile:()=>false}, AreaFootprintBlockers:{blocksBox:()=>state.footprint}},
   isSolid:type=>type === 'rock' || type === 'shrub', isChoppableTreeTile:()=>state.tree,
   _isCavernBuildingArea:()=>state.area === 'cavern', _isZoneArea:()=>false,
   furnitureBlocksMovementAt:()=>state.furniture,
@@ -67,6 +67,12 @@ context.player.x = 48; context.player.y = 48; // Old-save boundary resident may 
 assert.equal(occupy(1), false, 'projectile collisions never inherit the boundary-unstuck exception');
 context.player.x = 16; context.player.y = 16;
 assert.equal(occupy(2), true, 'shots above the boundary rock crest may pass');
+
+state.area = 'farm'; state.minCol = -2;
+grid[1][-1] = { type: 'grass' }; // Purchased ground west of the original farm.
+assert.equal(context.canOccupyAt(-16,48,2), true, 'walking can use purchased western farmland');
+assert.equal(context.canOccupyAt(-16,48,2,3), true, 'shots can cross the original farm boundary');
+assert.equal(context.canOccupyAt(-48,48,2), false, 'unexcavated ground inside the expanded bounds remains blocked');
 
 const scene = {children:[]}; // Minimal visible scene for semantic-cover runtime tests.
 const browser = {}; // Receives the actual collision module API.

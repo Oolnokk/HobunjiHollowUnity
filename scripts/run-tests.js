@@ -28,6 +28,8 @@ const SLOW = new Set([
 
 // Need Playwright; run by their dedicated browser workflow steps.
 const BROWSER = new Set([
+  'test-particle-compositor-browser.js', // Real browser regression runs after Chromium installation.
+  'test-depth-outline-experiments-browser.js', // Real Three r128 / WebGL depth textures, run by regression-suite after installing Chromium.
   'test-ruin-construction-browser.js', // Playwright runs after Chromium installation in the ruin smoke workflow.
   'test-v50-native-playthrough-browser.js', // Seed-replayable V50 dungeon autoplayer runs only after Playwright/Chromium installation in its dedicated workflow.
   'test-dev-random-ruin-browser.js',
@@ -36,6 +38,7 @@ const BROWSER = new Set([
   'test-selection-arc-browser.js', // Runs after Chromium installation; not part of the fast Node regression suite.
   'test-farmwork-controller-browser.js', // Real-browser Farmwork controller and stepper test.
   'test-controller-mastery-inventory-browser.js', // Runs in the existing Chromium workflow step.
+  'test-compact-pack-geometry-browser.js', // Real CSS geometry; selected by the browser regression workflow.
   'test-interior-editor-exit-browser.js', // Runs after Chromium installation in regression-suite.yml.
   'test-modular-editor-ui-browser.js', // Real touch controls and same-browser Kylie draft recovery after Chromium is installed.
   'test-foundry-forge-button-browser.js', // Actual small mobile viewport and touch forge; run after Chromium installation.
@@ -46,9 +49,18 @@ const BROWSER = new Set([
   'test-surface-foliage-styles-browser.js', // Real THREE and shared editor growth-style browser smoke.
   'test-omgurku-gameplay-browser.js', // Full game NPC spawn/transfer/despawn coverage.
   'test-omgurku-calibration-browser.js', // Runs in the existing browser workflow step.
+  'test-animation-author-age-lineup-browser.js', // Requires Playwright and a served Animation Author; dedicated smoke workflow runs it.
   'test-bipedal-monster-preview-browser.js', // Chromium/GLTFLoader model-swap smoke; run by the Animation Author browser workflow.
   'test-omgurku-tribe-browser.js', // Full game Omgurku-vs-Porakaneki hostile fight and camp placement.
   'test-spouse-kiss-live-player-rig.js', // Needs three@0.128.0; runs in smoke-animation-author-scene-url.yml after installing it.
+  'test-hachutu-root-tear-browser.js', // Needs three + Chromium; runs in smoke-dev-random-ruin-full.yml.
+  'test-hachutu-root-ruin-browser.js', // Needs a served game + Chromium; runs in smoke-dev-random-ruin-full.yml.
+  'test-ice-stalagmite-coverage-browser.js', // Needs three@0.128.0 + Chromium; runs in smoke-surface-foliage-semantic.yml.
+  'test-pants-portrait-depth-browser.js', // Needs three + Chromium; runs in regression-suite.yml's browser steps.
+  'test-clothing-fit-runtime-browser.js', // Needs a served game + Chromium; runs in regression-suite.yml's browser steps.
+  'test-portrait-silhouette-browser.js', // Real Chromium canvas pixels: the rear-face silhouette composite equals the old per-pixel loop; run locally: node scripts/test-portrait-silhouette-browser.js.
+  'test-gpu-color-fill-browser.js', // Real WebGL2 pixels (software GL opt-in) for the GPU shade fill against ColorFill on the production animal sprites; run locally: node scripts/test-gpu-color-fill-browser.js. The Node-side half, test-gpu-color-fill.js, is in the fast suite.
+  'test-render-pass-budget-browser.js', // Needs a served game + Chromium; caps native renders/draws/triangles/nodes per frame (regression-suite.yml, render_budget).
 ]);
 
 // Tests that fail on main and are skipped until fixed. Keep this empty: a

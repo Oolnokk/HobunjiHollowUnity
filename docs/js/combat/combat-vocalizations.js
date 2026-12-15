@@ -3,10 +3,11 @@
 (() => {
   'use strict';
 
-  const VERSION = 5;
+  const VERSION = 9;
   const CONFIG_URL = 'config/combat/combat-vocalizations.json';
   const LOCAL_OVERRIDE_KEY = 'hobunji_combat_vocalizations_override_v1';
   const SCHEDULER_ID = 'combat-vocalizations-breath';
+  const AGE_PITCH_DEFAULTS = Object.freeze({ baby: 9, toddler: 6, child: 3 }); // Fallback age offsets used if an older imported voice config omits the new values.
   const SKELETON_VOICE_SPECIES = new Set(['harlyao-skeleton', 'mao-ao-skeleton']); // Ordinary NPC skeletons shriek when alerted or attacking, never for being struck or breathing.
   const SKELETON_SHRIEK_URL = 'assets/audio/sfx/utterances/sfx_skeletonshriek_1.ogg'; // One authored recording shared by skeleton alarms and offensive voices.
   const SKELETON_SHRIEK_TEMPO = 1; // Alerts and finishers retain the recorded tempo; ordinary combo hits use authored strike-duration compression instead.
@@ -54,6 +55,7 @@
           ]
       },
       "utteranceModulation": {
+          "agePitchSemitones": { "baby": 9, "toddler": 6, "child": 3 },
           "default": {
               "male": {
                   "pitchSemitones": 0,
@@ -237,6 +239,7 @@
   let configSource = 'defaults';
   let configError = null;
   let installedCombatHooks = false;
+  let lastPunishmentPainAtMsByEntity = new WeakMap(); // Bounds repeated action-punishment cries during continuous exertion or wrong-way walking.
   let lastDotPainAtMsByEntity = new WeakMap(); // Pain cadence is per character so one NPC's DoT cannot silence another's.
   let activeAbilityContext = null;
   let originalBeginStagedAction = null;
@@ -249,13 +252,14 @@
   const trackedBreathers = new Set(); // Only non-player humanoids currently below max Stamina stay in the frame scheduler set.
   const breathStateByEntity = new WeakMap(); // Per-character cadence prevents NPCs from sharing the player's next-breath clock.
   let skeletonAlarmActiveByEntity = new WeakMap(); // Tracks each skeleton's current combat-alert transition without retaining despawned actors.
+  const COFFIN_ALERT_GRACE_MS = 2800; // Only the near-immediate detection after emergence duplicates the already-played coffin shriek.
+  let pendingCoffinSpawnAlerts = new WeakMap(); // Each skeleton's opening-scream suppression expires if combat starts much later.
   let lastBreathPlaybackHandle = null; // Mobile diagnostics inspect this handle after asynchronous render failures can switch playback to native audio.
   let pitchBackendMissingSinceMs = null; // Bounds the startup wait for the asynchronously loaded pitch renderer before native compatibility fallback.
   const VOICE_FADE_OUT_S = 0.008; // Same sudden anti-pop handoff used by dialogue ownership.
   const DODGE_DURATION_SCALE = 0.75; // Dodge compresses pain intensity 1 to 75% of its normal species/gender-modulated duration.
   const BREATH_RETRY_AFTER_SUPPRESSION_MS = 100; // Resume passive breathing promptly once pain/attack vocals release the mouth.
   const SINGLE_UTTERANCE_ABILITIES = new Set(['acceleratingFlurry']); // One grunt per strike across its whole pose sequence.
-  const attackActions = new Set(); // Player staged attacks whose windup/strike/recovery still blocks buffered starts.
   const strikeBuffers = new Map(); // Decoded release/combo clips reused by the same timed renderer as charge vocals.
   const debug = {
     lastBreath: null,
@@ -332,23 +336,37 @@
     return !!entity && SKELETON_VOICE_SPECIES.has(voiceIdentity(entity).speciesId);
   }
 
+  function isRootledootVoice(entity) {
+    return entity?.rootledoot === true || entity?.rootledootBig === true || entity?.enemyClass === 'rootledoot'
+      || entity?.rosterRecord?.rootledoot === true || entity?.rec?.rootledoot === true || entity?.npcRecord?.rootledoot === true;
+  }
+
   function voiceModulation(entity = player()) {
     const { speciesId, gender } = voiceIdentity(entity);
     const root = config.utteranceModulation || {};
     const fallback = root.default?.[gender] || root.default?.male || {};
     const authored = root.species?.[speciesId]?.[gender] || {};
+    const rootledoot = isRootledootVoice(entity); // Rootledoots borrow Mao-ao anatomy, not its voice pitch.
     return {
+      ...(rootledoot ? { rootledoot: true } : {}),
       speciesId,
       gender,
-      pitchSemitones: Number(authored.pitchSemitones ?? fallback.pitchSemitones ?? 0) || 0,
+      pitchSemitones: rootledoot ? 27 : (Number(authored.pitchSemitones ?? fallback.pitchSemitones ?? 0) || 0),
       tempo: clamp(authored.tempo ?? fallback.tempo ?? 1, 0.35, 3),
       gain: SKELETON_VOICE_SPECIES.has(speciesId) ? 1 : clamp(authored.gain ?? fallback.gain ?? 1, 0, 3), // Skeletons are otherwise muted by their previous generic-human-voice profile.
     };
   }
 
+  // Random voice pitch snaps to five fixed steps (-span, -span/2, 0, +span/2, +span).
+  // Every distinct pitch is a separate pitch-preserving render, so a continuous
+  // random value missed the render cache on almost every swing and re-rendered
+  // (and re-allocated) the grunt each time. Same idea as SKELETON_SHRIEK_PITCH_STEPS.
+  const RANDOM_PITCH_STEPS = 2; // Steps per side of zero.
   function randomPitchSemitones(span) {
     const amount = Math.max(0, Number(span) || 0);
-    return amount > 0 ? (Math.random() * 2 - 1) * amount : 0;
+    if (!(amount > 0)) return 0;
+    const step = Math.round((Math.random() * 2 - 1) * RANDOM_PITCH_STEPS); // -2..2
+    return (step / RANDOM_PITCH_STEPS) * amount;
   }
 
   function specialVoiceFor(entity, event) {
@@ -363,12 +381,34 @@
     };
   }
 
+  function voiceAgePhase(entity, speakerId = null) {
+    const rec = entity?.rosterRecord || entity?.rec || entity?.npcRecord || entity?.profile?.npcRecord || entity || {}; // Real NPC record takes precedence over display-only appearance.
+    const id = String(speakerId || rec.id || entity?.npcId || entity?.id || ''); // Family ID resolves the authoritative saved growth stage without copying its full snapshot.
+    const familyPhase = id ? window.RomanceFamily?.voiceAgePhase?.(id) : null;
+    if (familyPhase === 'baby' || familyPhase === 'toddler' || familyPhase === 'child') return familyPhase;
+    const authored = String(rec.voiceAgePhase || rec.ageBand || rec.ageStage || rec.lifeStage || entity?.ageBand || '').toLowerCase();
+    if (['baby', 'newborn', 'infant', 'basket'].includes(authored)) return 'baby';
+    if (authored === 'toddler' || authored === 'child') return authored;
+    return rec.isChild === true || rec.role === 'child' ? 'child' : 'adult'; // Legacy child NPCs still receive a child voice without inventing a birth date.
+  }
+
+  function agePitchOffsetForStage(stage) {
+    if (!Object.hasOwn(AGE_PITCH_DEFAULTS, stage)) return 0; // Adult and unknown ages always remain neutral, even when a malformed import adds extra keys.
+    const authored = config.utteranceModulation?.agePitchSemitones?.[stage]; // Missing, null, or malformed values must inherit the safe per-age default.
+    const configured = authored == null || authored === '' ? NaN : Number(authored);
+    return Number.isFinite(configured) ? clamp(configured, -24, 24) : (AGE_PITCH_DEFAULTS[stage] || 0);
+  }
+
   function voicePlaybackPlan(randomSemitones = 0, entity = player()) {
     const mod = voiceModulation(entity);
+    const ageStage = voiceAgePhase(entity); // Resolve only when an utterance is requested, not in the animation or NPC frame scheduler.
+    const agePitchSemitones = agePitchOffsetForStage(ageStage); // Added to species/gender and variation without changing tempo.
     return {
-      modulation: mod,
+      modulation: { ...mod, ageStage, agePitchSemitones },
       tempo: clamp(mod.tempo, 0.35, 3),
-      pitchSemitones: clamp(mod.pitchSemitones + randomSemitones, -24, 24),
+      pitchSemitones: mod.rootledoot
+        ? clamp(mod.pitchSemitones + randomSemitones, 25.5, 28.5) // Even the lowest variant exceeds the ordinary humanoid +24 cap.
+        : clamp(mod.pitchSemitones + agePitchSemitones + randomSemitones, -24, 24),
     };
   }
 
@@ -380,6 +420,7 @@
 
   function voicePriority(kind) {
     const shared = window.CharacterVoiceOwner?.priorities || {};
+    if (kind === 'afflictionPunishment') return Number(shared.active ?? 3) + 1; // A punished action must not drown out its own pain reaction.
     if (kind === 'active') return Number(shared.active ?? 3);
     if (kind === 'pain') return Number(shared.pain ?? 2);
     return Number(shared.breath ?? 1);
@@ -474,6 +515,7 @@
         snd = renderer(url, {
           tempo: plan.tempo,
           pitchSemitones: plan.pitchSemitones,
+          pitchMaxSemitones: plan.modulation.rootledoot ? 30 : undefined, // Opt into the wider DSP ceiling only for Rootledoots.
           volume,
           trimSilence: true,
           tailPadS: 0,
@@ -606,7 +648,9 @@
     trackedBreathers.delete(entity);
     breathStateByEntity.delete(entity);
     skeletonAlarmActiveByEntity.delete(entity);
+    pendingCoffinSpawnAlerts.delete(entity); // Despawning cannot leave an obsolete coffin alarm pending.
     lastDotPainAtMsByEntity.delete(entity);
+    lastPunishmentPainAtMsByEntity.delete(entity);
     window.CharacterVoiceOwner?.stop?.(entity, VOICE_FADE_OUT_S);
     for (const token of activeChargeTokens) if (token.entity === entity) cancelCharge(token);
   }
@@ -677,7 +721,7 @@
     return candidates[Math.floor(Math.random() * candidates.length)];
   }
 
-  function playPain(entity, kind, delta, atMs) {
+  function playPain(entity, kind, delta, atMs, cause = null) {
     if (hasSkeletonVoice(entity)) return; // Impacts and damage-over-time do not trigger an undead alarm.
     const intensity = choosePainIntensity(entity);
     if (intensity == null) return;
@@ -688,11 +732,12 @@
       config.pain?.pitchRandomSemitones ?? 0,
       'pain',
       { intensity, kind },
-      'pain',
+      kind === 'afflictionPunishment' ? 'afflictionPunishment' : 'pain',
     );
     debug.lastPain = {
       atMs: Math.round(atMs),
       kind,
+      cause,
       intensity,
       delta,
       entity: entity?.id || entity?.npcId || entity?.name || (entity === player() ? 'player' : 'npc'),
@@ -729,9 +774,21 @@
     return played;
   }
 
+  function playAfflictionPunishment(entity, amount, cause) {
+    if (!(amount > 0) || !isHumanoidVocalEntity(entity) || hasSkeletonVoice(entity)) return;
+    const atMs = nowMs(); // Used for the same authored repeat interval as damage-over-time cries.
+    const repeatMs = Math.max(100, (Number(config.pain?.dotRepeatS) || 1) * 1000);
+    const previous = lastPunishmentPainAtMsByEntity.get(entity);
+    if (Number.isFinite(previous) && atMs - previous < repeatMs) return;
+    lastPunishmentPainAtMsByEntity.set(entity, atMs);
+    trackBreather(entity);
+    playPain(entity, 'afflictionPunishment', -amount, atMs, cause); // Existing mobile voice diagnostics identify the punished action without mutating an older record.
+  }
+
   function onResourceChange(event) {
     const detail = event?.detail || {};
     const entity = detail.entity;
+    if (detail.actionPunishment === true) return; // The enclosing stamina transaction emits one aggregated pain reaction instead.
     if (!isHumanoidVocalEntity(entity) || hasSkeletonVoice(entity) || !(Number(detail.delta) < 0)) return;
     trackBreather(entity);
     const atMs = nowMs();
@@ -746,11 +803,22 @@
     playPain(entity, 'dot', Number(detail.delta) || 0, atMs);
   }
 
+  function suppressSkeletonCoffinSpawnAlert(entity) {
+    if (!hasSkeletonVoice(entity)) return false;
+    pendingCoffinSpawnAlerts.set(entity, nowMs() + COFFIN_ALERT_GRACE_MS); // Brief idle states do not rearm an immediate duplicate.
+    return true;
+  }
+
   function onHostileAlertState(entity, active) {
     if (!hasSkeletonVoice(entity)) return null; // Other humanoids and Maskbound Guardians retain their own voice systems.
     if (!active || !(Number(entity.health) > 0)) {
       skeletonAlarmActiveByEntity.delete(entity); // Leaving combat rearms the next genuine detection alarm.
       return null;
+    }
+    const coffinDeadline = pendingCoffinSpawnAlerts.get(entity); // Consume the saved opening only for its short emergence window.
+    if (coffinDeadline !== undefined) {
+      pendingCoffinSpawnAlerts.delete(entity);
+      if (nowMs() <= coffinDeadline) { skeletonAlarmActiveByEntity.set(entity, true); return null; }
     }
     if (skeletonAlarmActiveByEntity.has(entity)) return null; // Do not shriek every AI/presentation frame.
     skeletonAlarmActiveByEntity.set(entity, true);
@@ -860,7 +928,10 @@ function stopSource(source, when = 0) {
 function liveChargeTargetDurationS(abilityId) {
   if (abilityId === 'chargedBreaker') {
     const authoritative = Number(window.Combat?.chargedBreakerData?.MAX_CHARGE_S);
-    if (authoritative > 0) return authoritative / (window.WeaponShapeStats?.current?.()?.speed || 1); // The live charged pose and its stretch-grunt must reach 100% together.
+    if (authoritative > 0) {
+      const shapeSpeed = window.WeaponShapeStats?.current?.()?.speed || 1;
+      return authoritative / (window.Combat?.playerAttackSpeed?.(shapeSpeed) ?? shapeSpeed);
+    } // The live charged pose and its stretch-grunt must reach 100% together.
   }
   const fallback = Number(config.chargePlayback?.fullChargeDurationByAbility?.[abilityId]);
   return fallback > 0 ? fallback : null;
@@ -1044,7 +1115,7 @@ function beginCharge(options = {}) {
       plan.stretchedTempo = clamp(plan.stretchedTempo * special.tempoMultiplier, 1 / 9, maxMappedTempo);
       plan.catchUpTempo = clamp(plan.catchUpTempo * special.tempoMultiplier, 1 / 9, 4);
     }
-    const renderOpts = { pitchSemitones: voice.pitchSemitones, tailPadS: 0, trimSilence: false, maxTempo: maxMappedTempo,
+    const renderOpts = { pitchSemitones: voice.pitchSemitones, pitchMaxSemitones: voice.modulation.rootledoot ? 30 : undefined, tailPadS: 0, trimSilence: false, maxTempo: maxMappedTempo,
       ...(token.shortSkeletonCombo ? { minimumStretch: 1 / 256 } : {}) }; // Keep the existing 4x waveform ceiling on finishers and all other voices.
     const [fullRendered, catchUpRendered] = await Promise.all([
       renderIndependent(audibleBuffer, ctx, { ...renderOpts, tempo: plan.stretchedTempo }),
@@ -1129,31 +1200,9 @@ function beginCharge(options = {}) {
     return pending;
   }
 
-  function attackStartDelayS() {
-    let delayS = 0; // Gameplay animation timing owns the queue even when audio is muted, suppressed, or unavailable.
-    let tracked = false; // A tracked attack's own utterance span is the whole gate; the frame-clamped visual clock must not outlast it.
-    for (const action of attackActions) {
-      if (action.cancelled || action.phase === 'done') attackActions.delete(action);
-      else {
-        tracked = true;
-        delayS = Math.max(delayS, Math.max(0, (Number(action.totalS) || 0) - (Number(action.t) || 0)));
-      }
-    }
-    if (tracked) return delayS;
-    const timeline = window.Combat?.deps?.getWeaponAttackTimeline?.(); // The cosmetic return tail must not extend the next attack's queue.
-    return Number(timeline?.activeRemainingS ?? timeline?.remainingS) || 0;
-  }
-
-  // Attack inputs during a gated attack queue only once its Strike pose is
-  // reached; earlier presses are ignored rather than buffered.
-  function attackQueueOpen() {
-    for (const action of attackActions) {
-      if (action.cancelled || action.phase === 'done') continue;
-      if ((Number(action.t) || 0) < (Number(action.windupS) || 0) + (Number(action.strikeS) || 0)) return false;
-    }
-    const timeline = window.Combat?.deps?.getWeaponAttackTimeline?.();
-    return !(Number(timeline?.strikeRemainingS) > 0);
-  }
+  // Compatibility/diagnostic bridge: Combat owns eligibility independently of audio.
+  function attackStartDelayS() { return window.Combat?.attackStartDelayS?.() ?? 0; }
+  function attackQueueOpen() { return true; } // The shared single buffer accepts every swing phase.
 
   function pickStrikeGruntUrl(category) {
     const urls = category === 'combo' ? (config.assets?.comboAttackGrunts || []) : [config.assets?.releaseGrunt];
@@ -1183,7 +1232,7 @@ function beginCharge(options = {}) {
         const voice = voicePlaybackPlan(pitchOffsetSemitones, entity);
         const plan = chargeRatePlan(audible.duration, durationS, voice.tempo, maxMappedTempo);
         const tempo = special ? clamp(plan.stretchedTempo * special.tempoMultiplier, 1 / 9, maxMappedTempo) : plan.stretchedTempo; // Match beginCharge exactly so cached pitch-preserving audio is reusable.
-        return playback.renderDecodedIndependentBuffer(audible, ctx, { pitchSemitones: voice.pitchSemitones, tailPadS: 0, trimSilence: false, maxTempo: maxMappedTempo, tempo,
+        return playback.renderDecodedIndependentBuffer(audible, ctx, { pitchSemitones: voice.pitchSemitones, pitchMaxSemitones: voice.modulation.rootledoot ? 30 : undefined, tailPadS: 0, trimSilence: false, maxTempo: maxMappedTempo, tempo,
           ...(maxMappedTempo === SHORT_SKELETON_COMBO_MAX_TEMPO ? { minimumStretch: 1 / 256 } : {}) }); // Prewarm the exact short-combo render without changing the finisher's DSP.
       }).catch(() => {});
     }
@@ -1285,23 +1334,12 @@ function beginCharge(options = {}) {
         release = playStrikeGrunt(context.entity, context.category, context.id, releaseS, elapsedS, releasePreset, { shortSkeletonCombo });
       };
       if (windupS <= 0) startRelease(0);
-      // gameLoop clamps dt to 0.04s, so below 25 fps the staged clock falls behind the
-      // wall-clock utterance and the next attack waited after the voice had stopped.
-      // Player attacks advance by real elapsed time (capped per frame so a pause can't skip the strike).
-      let wallClockS = 0;
-      let lastWallMs = nowMs();
+      // Combat owns staged progression, including bounded real-time catch-up and hit-stop.
       const originalStrike = spec.onStrike; // Gameplay hit callbacks retain their authored impact time.
       const originalCancel = spec.onCancel; // Canceling either phase stops its audio as well as queued starts.
       const action = originalBeginStagedAction.call(this, {
         ...spec,
-        recoverS: Math.max(Number(spec.recoverS) || 0, totalS - (Number(spec.windupS) || 0) - (Number(spec.strikeS) || 0)),
         onUpdate: action => {
-          if (isPlayer) {
-            const atMs = nowMs();
-            wallClockS += Math.min(0.25, Math.max(0, (atMs - lastWallMs) / 1000));
-            lastWallMs = atMs;
-            if (wallClockS > action.t) action.t = wallClockS;
-          }
           if (action.t >= windupS) startRelease(Math.max(0, action.t - windupS));
           spec.onUpdate?.(action);
         },
@@ -1320,7 +1358,6 @@ function beginCharge(options = {}) {
           return originalCancel?.(...args);
         },
       });
-      if (context.entity === player() && action) attackActions.add(action);
       return action;
     };
     wrapped.__combatVocalWrapped = true;
@@ -1402,12 +1439,13 @@ function beginCharge(options = {}) {
   }
 
   function resetTransientState() {
-    attackActions.clear();
     lastBreathPlaybackHandle = null;
     window.Combat?.input?.abortAllPresses?.();
     lastDotPainAtMsByEntity = new WeakMap();
+    lastPunishmentPainAtMsByEntity = new WeakMap();
     trackedBreathers.clear();
     skeletonAlarmActiveByEntity = new WeakMap(); // Starting a new world permits fresh detection alerts from surviving entity objects.
+    pendingCoffinSpawnAlerts = new WeakMap(); // World reset retires every pending coffin opening cue.
     for (const value of liveChargesByAbility.values()) Promise.resolve(value).then(token => cancelCharge(token));
     liveChargesByAbility.clear();
     for (const token of [...activeChargeTokens]) cancelCharge(token);
@@ -1422,7 +1460,7 @@ function beginCharge(options = {}) {
     } catch (_) {}
 
     const request = typeof fetch === 'function'
-      ? fetch(`${CONFIG_URL}?v=20261023breathPitch1`).then(response => response.ok ? response.json() : null)
+      ? fetch(`${CONFIG_URL}?v=20261123youngVoices1`).then(response => response.ok ? response.json() : null)
       : Promise.resolve(null);
 
     return request.then(authored => {
@@ -1465,7 +1503,7 @@ function beginCharge(options = {}) {
 
   window.CombatVocalizations = {
     version: VERSION,
-    latestChange: 'Ordinary skeleton combo hits now use one pitch-preserving, time-compressed shriek across the living NPC attack vocal window (windup plus strike), with a bounded delayed-start recovery on slower devices; finishers retain their original windup and release. Skeleton shrieks now play on enemy combat alert and offensive actions only, not damage, dodge, or breathing. Release grunts overlap without interrupting one another, including between consecutive attacks and across windups; voice priority, fades, and actor cleanup remain in force. NPC combat voices use elevation-aware distance attenuation, dry-path treble rolloff and far-field reverb while player voices remain close; breathing retries during async pitch-renderer loading and Web Audio unlock before playing, keeping species/gender shifting consistent from cold startup; mobile diagnostics expose fallback status. Release spans windup through the end of the Strike hold (one utterance per Flurry strike); the input gate ends halfway through the hold and inputs queue only after the Strike pose. Dodge uses pain intensity 1 at 75% duration; all combat vocals retain species/gender modulation.',
+    latestChange: 'Rootledoot pitch stays above the baby cap, including timed grunts; extended playback preserves duration with a filtered lower-rate buffer.',
     configPromise,
     reloadConfig: loadConfig,
     forgetEntity,
@@ -1475,13 +1513,17 @@ function beginCharge(options = {}) {
     playStrikeGrunt,
     prewarmStrikeGrunt,
     playDodge,
+    playAfflictionPunishment, // Shared resource/Entranced consequence hook; never called on affliction application.
     onHostileAlertState, // Called by the shared hostile combat-state transition, not by damage callbacks.
+    suppressSkeletonCoffinSpawnAlert, // Prevents a late, duplicate alarm on a coffin's emerging skeleton.
     attackStartDelayS,
     attackQueueOpen,
     chargeRatePlan,
     liveChargeTargetDurationS,
     getConfig: () => clone(config),
     getVoiceModulation: entity => ({ ...voiceModulation(entity || player()) }),
+    getVoiceAgeStage: (entity, speakerId = null) => voiceAgePhase(entity, speakerId),
+    getAgePitchOffset: (entity, speakerId = null) => agePitchOffsetForStage(voiceAgePhase(entity, speakerId)),
     getVoicePriority: kind => voicePriority(kind),
     debugSnapshot: () => ({
       version: VERSION,
@@ -1493,6 +1535,7 @@ function beginCharge(options = {}) {
       configSource,
       configError,
       attackStartDelayS: attackStartDelayS(),
+      attackTiming: window.Combat?.attackTimingSnapshot?.() || null, // Existing Pixel Probe already displays this diagnostic domain.
       queuedAttacks: window.Combat?.input?.queueSnapshot?.() || [],
       nextBreathInMs: (() => { const p = player(); const s = p ? breathStateByEntity.get(p) : null; return s?.nextAtMs > 0 ? Math.max(0, Math.round(s.nextAtMs - nowMs())) : null; })(),
       lastBreathIntervalS: (() => { const p = player(); return p ? breathStateByEntity.get(p)?.lastIntervalS || 0 : 0; })(),
@@ -1514,7 +1557,8 @@ function beginCharge(options = {}) {
         cancelled: token.cancelled,
       })),
       liveChargeAbilities: [...liveChargesByAbility.keys()],
-      modulation: voiceModulation(),
+      modulation: { ...voiceModulation(), ageStage: voiceAgePhase(player()), agePitchSemitones: agePitchOffsetForStage(voiceAgePhase(player())) },
+      agePitchSettings: { ...config.utteranceModulation?.agePitchSemitones }, // Mobile Pixel Probe shows the applied global age offsets.
       lastBreath: debug.lastBreath ? {
         ...debug.lastBreath,
         independentPitch: lastBreathPlaybackHandle?.independentPitch ?? debug.lastBreath.independentPitch, // Reflects native fallback even if the decode failed after playBreath returned.

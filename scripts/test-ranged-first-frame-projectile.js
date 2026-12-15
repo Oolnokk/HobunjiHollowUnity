@@ -65,6 +65,7 @@ vm.runInContext(
   'let playerAction = null;\n' +
   functionSource('fireReleaseFrac', 'isLoaded') + '\n' +
   functionSource('updatePlayerAction', 'createProjectileMesh') + '\n' +
+  functionSource('settleProjectileAttack', 'disposeProjectile') + '\n' + // The real terminal outcome owner is now a dependency of projectile updates.
   functionSource('updateProjectiles', 'banditAimPitch') + '\n' +
   functionSource('update', 'playerLockRangePx') + '\n' +
   'globalThis.sim = { fire(itemKey, def) { playerAction = { itemKey, def, kind: "fire", t: 0, durationS: def.fireDurationS, fired: false, damageScale: 1, heldHidden: false }; }, update, fireReleaseFrac };',

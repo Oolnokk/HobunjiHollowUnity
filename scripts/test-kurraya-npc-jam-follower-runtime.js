@@ -21,6 +21,7 @@ const state={
   gameTime:0
 }; // Represents a player whose Kurraya is ready for Free Play before a nearby NPC starts.
 let clockMs=10000,epochMs=1800000000000,stoppedRootPads=0,visualRefreshes=0;
+let activeFret=null,armedTarget=null; // Records realignment of a running figure without creating a browser timer.
 const sixEight={numerator:6,denominator:8,groupStarts:[0,3],quarterUnitsPerBeat:0.5,measureQuarterBeats:3,label:'6/8'};
 const threeFour={numerator:3,denominator:4,groupStarts:[0],quarterUnitsPerBeat:1,measureQuarterBeats:3,label:'3/4'};
 function mixedPhase(quarter) {
@@ -33,6 +34,9 @@ function mixedPhase(quarter) {
 } // Predictable seam for the already-covered fixed mixed-meter helper, not a replacement for bridge methods.
 const context={
   state,nowMs:()=>clockMs,Date:{now:()=>epochMs},clamp:(v,a,b)=>Math.max(a,Math.min(b,v)),
+  FRETTED_PLUCK_MODES:{'arp-forward-8':{division:2},'arp-forward-16':{division:4}}, // Used by the actual automatic-subdivision scheduler.
+  automaticPlaybackFretData:()=>activeFret,canUseCompatibilitySampler:()=>false,PULSE_LOOKAHEAD_MS:90,
+  armAutomaticPulseAt:target=>{armedTarget=target;state.pluckNextPulseAt=target;},
   stopRootPad:()=>{stoppedRootPads++;state.rootPadVoices=[];},
   stopSong:()=>{state.game.active=false;},
   updateHarmonyVisual:()=>visualRefreshes++,
@@ -56,6 +60,10 @@ const context={
 vm.runInNewContext(
   'let jamLeaderSync = null;\n' +
   section('  function activeClockBpm() {','  function harmonyElapsedMs() {') + '\n' +
+  section('  function pluckIntervalMs(mode) {','  async function playImmediateAutomaticMelody') + '\n' +
+  section('  function automaticTapTiming(','  function automaticPlaybackFretData(') + '\n' +
+  section('  function nextAutomaticSubdivisionAt(','  function armAutomaticPulseAt(') + '\n' +
+  'this.interval=pluckIntervalMs; this.nextSubdivision=nextAutomaticSubdivisionAt; this.tap=automaticTapTiming;\n' +
   'const bridge = {\n' +
   section('    jamLeaderSnapshot() {','    // Kept for standalone Music Lab preview compatibility') +
   section('    getState() {','  };\n\n  init();') +
@@ -76,6 +84,12 @@ assert.equal(state.tonicMidi,48,'player tonic follows the NPC without overwritin
 assert.equal(state.scaleName,'Pentatonic Minor','player note scale follows the NPC');
 assert.equal(state.kurrayaSongBodySteps[6],4,'NPC authored C chord is copied into the live follower');
 assert.equal(bridge.getState().bpm,120,'the public performance state advertises NPC tempo, not the old 104 BPM');
+assert.equal(context.interval('arp-forward-8'),250,'Auto Pick eighths follow the NPC BPM, not the solo 96 BPM');
+assert.equal(context.interval('arp-forward-16'),125,'sixteenths also follow the shared clock');
+state.pluckInputMode='arp-forward-8';
+assert.equal(context.nextSubdivision(clockMs+70),clockMs+250,'the next automatic pulse follows the NPC transport grid');
+activeFret={beatAnchorAt:clockMs,beatMs:625,beatStopAt:clockMs+625};
+state.pluckTimer=1;state.pluckStep=7; // A held arpeggio is still sounding when the NPC's clock changes.
 assert.equal(bridge.getState().measureIndex,10,'the public measure index resolves the real NPC 3/4 song bar');
 assert.equal(bridge.getState().measurePhaseMs,0,'joining at an exact NPC bar starts on that bar beat');
 assert.equal(bridge.getState().measureDurationMs,1500,'a 3/4 bar at 120 quarter-BPM lasts 1500 ms');
@@ -87,8 +101,13 @@ assert.equal(stoppedRootPads,1,'periodic drift checks must not stop and restart 
 clockMs+=200;epochMs+=200;
 assert.equal(bridge.followJamLeader({...leader,elapsedMs:2500,sampledEpochMs:epochMs}),true,'the song loop can reset sharply');
 assert.equal(bridge.getState().measureIndex,1,'the follower resets into the NPC 6/8 intro instead of continuing a stale 3/4 bar');
+assert.equal(armedTarget,clockMs+250,'NPC restart rearms a held roll on its new clock');
+assert.equal(state.pluckStep,7,'resync preserves the authored arpeggio pattern index');
+assert.equal(activeFret.beatMs,500,'held fret adopts the new beat duration');
 assert.equal(bridge.getState().measureDurationMs,1500,'the 6/8 measure still contains three quarter-note units');
 assert.equal(bridge.getState().measurePhaseMs,1000,'the mixed-meter phase resolves the intro measure offset');
+clockMs+=80;epochMs+=80;
+assert.equal(context.nextSubdivision(clockMs+70),clockMs+170,'subdivisions keep advancing during the NPC intro, before the melody begins');
 assert.equal(bridge.stopJamFollow(),true,'leaving the NPC restores a solo instrument');
 assert.equal(bridge.stopJamFollow(),false,'repeated cleanup is idempotent');
 assert.equal(context.follower(),null,'no NPC time remains after closing the follower');
@@ -96,8 +115,48 @@ assert.equal(state.tonicMidi,36,'the original solo tonic is restored');
 assert.equal(state.scaleName,'Major','the original solo note set is restored');
 assert.deepEqual(Array.from(state.kurrayaSongIntroSteps),baseIntro,'solo authored intro bars are restored');
 assert.equal(bridge.getState().bpm,96,'solo HUD reports the actual free-play harmony BPM, not the songbook BPM');
+assert.equal(context.interval('arp-forward-8'),312.5,'Auto Pick resumes the solo tempo after the NPC leaves');
+assert.equal(armedTarget,clockMs+312.5,'leaving the leader rephases the active roll onto the solo clock');
+state.pluckTimer=null; activeFret=null;
+state.game={active:true,startTime:clockMs-750,pauseAccum:0,pausedAt:0,countInBeats:4,countInMs:2400};state.bpm=100;
+assert.equal(context.tap(clockMs).errorMs,150,'solo count-in still advances the signed melody-relative timing grid');
+assert.equal(context.nextSubdivision(clockMs),clockMs+150,'solo count-in advances eighth-note subdivisions');
+state.game={active:false};
+// Judgment must precede any awaited sampler startup in the three immediate input paths.
+for(const [start,end,judge] of [
+  ['  async function triggerNote(','  async function triggerArpeggioStrum(','evaluateGameHit('],
+  ['  async function playImmediateAutomaticMelody(','  async function playFrettedPluckPulse(','evaluateGameHit(']
+]) {
+  const source=section(start,end); // Exercise the actual direct and automatic melody entry points.
+  assert.ok(source.indexOf(judge)>=0 && source.indexOf(judge)<source.indexOf('await ensureAudio()'),'physical input is judged before sampler startup');
+}
+const rotation=section('    const index = clamp(Math.round(indexOverride), 0, 7);','  async function triggerDualArpeggioNote(');
+assert.ok(rotation.indexOf('evaluateArpeggioHit(index)')>=0 && rotation.indexOf('evaluateArpeggioHit(index)')<rotation.indexOf('await startSamplerVoice'),'rotation input is judged before sampler startup');
 assert.equal(visualRefreshes>=2,true,'jam start and stop refresh the harmony HUD');
-state.ambientOnly=true;state.game.active=true;
+// Verify that the current clock, not a stale rendered rectangle, decides a Lyre hit.
+const prompt={time:1000,inputType:'note',noteIndex:0,modeOffset:0,state:'pending',
+  lyrePath:{topX:40,bottomX:60,topY:10,bottomY:90},
+  element:{getBoundingClientRect:()=>({left:500,right:520,top:500,bottom:560,width:20,height:60})}};
+const wrongBank={...prompt,time:1200,modeOffset:4}; // A closer prompt must not steal a valid input from another bank.
+const hits=[];
+const judgeState={visualPreset:'lyre-view',paused:false,hitWindow:170,game:{active:true,travelMs:3000,events:[wrongBank,prompt],attempts:0}};
+const judge={state:judgeState,refs:{lyreField:{getBoundingClientRect:()=>({width:400,height:400})}},
+  gameTime:()=>1200,scoreGameEvent:(event,time)=>hits.push([event,time]),feedback:()=>{},reportGameplayJudgment:()=>{},updateHUD:()=>{}};
+vm.runInNewContext(section('  function eventIsPlayableNow(','  function lyrePromptHasPassedTarget(')+
+  section('  function evaluateGameHit(','  function evaluateArpeggioHit(')+
+  '\nthis.playable=eventIsPlayableNow;this.hit=evaluateGameHit;',judge);
+assert.equal(judge.playable(prompt,1200),true,'the press is inside the projected prompt despite stale visual coordinates');
+assert.equal(judge.playable(prompt,1400),false,'the press is outside the projected spatial window');
+judge.hit(0,0);
+assert.equal(hits.length,1,'overlapping windows still produce exactly one judgment');
+assert.equal(hits[0][0],prompt,'the matching bank wins over a closer wrong-bank note');
+assert.equal(hits[0][1],1200,'the actual press time determines the grade');
+const pausedAudio={state:{paused:true},document:{hidden:false}};
+vm.runInNewContext(section('  function playMetronomeClick(','  function midiFrequency(')+'\nthis.click=playMetronomeClick;',pausedAudio);
+pausedAudio.click(); // No audio context or follower lookup is allowed through the paused frame fallback.
+pausedAudio.state.paused=false;pausedAudio.document.hidden=true;
+pausedAudio.click(); // Hidden transport is also silent; explicit Music Lab sample previews retain their force override.
+state.bpm=104;state.ambientOnly=true;state.game.active=true;
 state.game.songType='when-the-kininjis-bloom';
 state.game.startTime=5000;state.game.pauseAccum=0;state.game.pausedAt=0;
 const ambient=bridge.jamLeaderSnapshot();

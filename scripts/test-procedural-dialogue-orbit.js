@@ -257,6 +257,7 @@ const collisionContext = vm.createContext({
   window: { FormatUtils: { clamp: (n, lo, hi) => Math.max(lo, Math.min(hi, n)) }, CinematicCameraRuntime: { isActive: () => true, activeRecord: () => ({signature:shotSignature, camera:{horizontalCameraCollision:horizontalRequested}}) } },
   _cameraOcclusionOriginVec: rayOrigin, _cameraOcclusionDirVec: rayDirection, _cameraOcclusionRaycaster: raycaster,
 });
+vm.runInContext(fs.readFileSync(require('node:path').join(__dirname, '../docs/js/world-collision.js'), 'utf8'), collisionContext); // Shared analytical geometry dependency.
 vm.runInContext(fs.readFileSync(require('node:path').join(__dirname, '../docs/js/camera-tile-collision.js'), 'utf8'), collisionContext); // Grid boom collision now lives in its own module.
 vm.runInContext(game.slice(solverStart, solverEnd) + '\nthis.solve=occlusionSafeCameraPosition;this.horizontalDebug=()=>_cameraHorizontalDebug;this.tileDistance=cameraTileCollisionDistance;', collisionContext);
 const squeezed = collisionContext.solve(0, 1, 0, 0, 1.6, 3); // A wall barely crossing the camera's right edge must pull the X/Z orbit inward.

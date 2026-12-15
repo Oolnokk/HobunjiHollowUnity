@@ -18,7 +18,7 @@ const nv = read('docs/js/nearby-volume-collision.js');
 const reticle = read('docs/js/combat/melee-hud-reticle.js');
 const dodge = read('docs/js/combat/combat-enemy-dodge.js');
 const enemySearch = read('docs/js/combat/enemy-search-ai.js');
-const html = read('docs/index.html');
+const html = require('./classic-script-group-index.js').expandClassicScriptGroups();
 
 const MathUtils = {
   degToRad: degrees => degrees * Math.PI / 180,
@@ -53,7 +53,30 @@ assert.match(deathFn, /EnemyDodge\?\.cancel\?\.\(c\)/, 'death ends any in-flight
 // ── Enemy dodge cancel ────────────────────────────────────────────────
 assert.match(dodge, /function cancel\(entity\)[\s\S]{0,200}finishDodge\(entity\)/, 'EnemyDodge.cancel finishes an active roll');
 assert.match(dodge, /threatStatus, cancel, debugSnapshot/, 'EnemyDodge exposes cancel');
-assert.match(game, /window\.BanditCombat\?\.cancelLunge\?\.\(c\);\s*\n\s*window\.EnemyDodge\?\.cancel\?\.\(c\)/, 'leaving chase ends a bandit dodge');
+// Exercise the live routing seam: an active roll leaves chase without freezing.
+const routeStart = game.indexOf('const dodgeInFlight =');
+const routeEnd = game.indexOf('if (dodgeResult?.handled)', routeStart);
+assert(routeStart >= 0 && routeEnd > routeStart);
+const routeDodge = vm.runInNewContext(`(c, window, landing) => {
+  const jugEscape = landing, entityDt = .05, targetPlayer = {}, distToPlayer = 100, TILE = 64, visuallyLodSleeping = false;
+  ${game.slice(routeStart, routeEnd)}
+  return dodgeResult;
+}`);
+const dodgeActor = {isBandit:true,state:'patrol',_enemyDodge:{}};
+let dodgeUpdates = 0, dodgeCancels = 0;
+const routingWindow = { EnemyDodge: {
+  update(actor, dt, target, allowNewThreat) {
+    assert.equal(actor,dodgeActor);
+    assert.equal(allowNewThreat,false,'patrol may finish a committed roll, not begin a threat dodge');
+    dodgeUpdates++;
+    return {handled:true};
+  },
+  cancel(actor) { assert.equal(actor,dodgeActor); dodgeCancels++; },
+} };
+assert.equal(routeDodge(dodgeActor,routingWindow,false).handled,true);
+assert.equal(routeDodge(dodgeActor,routingWindow,true),null,'a forced escape must own movement');
+assert.equal(dodgeUpdates,1,'a committed dodge continues immediately after chase ends');
+assert.equal(dodgeCancels,1,'a forced movement takeover still cancels the active roll');
 
 // ── Projectile exclusion no longer drops id-less hostiles ─────────────
 assert.doesNotMatch(ranged, /c\.id === exclude\?\.id/, 'a null exclude no longer matches every hostile without an id');
@@ -70,7 +93,8 @@ assert.match(ranged, /losTerrainStepTiles: 0\.25/, 'NPC sight samples terrain fi
 assert.match(ranged, /InteriorDoorTiles\?\.blocksBox\?\.\(deps\.getCurrentArea\(\)/, 'closed interior doors block NPC line of sight even though they are separate from terrain tiles');
 assert.match(ranged, /function engagementRangePx\(itemKey\)[\s\S]{0,220}RANGE_FALLOFF_DISTANCE_MULTIPLIER/, "ranged engagement radius follows the projectile's actual maximum travel distance");
 assert.match(ranged, /function rangedAttackRadiusPx\(entity\)[\s\S]{0,260}rangedAttackRadiusPx/, 'an enemy definition may reduce its ranged attack radius without exceeding projectile reach');
-assert.match(ranged, /if \(distToPlayer > maxRange\) \{\s*return \{ aimAngle, moving: false, handled: true, holdingRange: true \}/, 'ranged bandits hold position instead of approaching targets');
+assert.match(ranged, /const ordinaryBandit = c\.enemyLoadoutKind\?\.startsWith\('bandit:'\) === true/, 'only ordinary bandits opt into the new ranged pursuit behavior');
+assert.match(ranged, /if \(distToPlayer > maxRange\) \{\s*if \(!ordinaryBandit\) return \{ aimAngle, moving: false, handled: true, holdingRange: true \};\s*const moving = deps\.moveCreatureToward\(c, targetPlayer\.x, targetPlayer\.y, c\.def\.chaseSpeed, dt\)/, 'ordinary ranged bandits chase out-of-range enemies, while special ranged encounters retain their authored stand-ground behavior');
 assert.match(ranged, /const result = computeBanditLos\(observer, target, \{ projectileRadiusPx: 0, losTerrainStepTiles: 0\.25 \}\)/, 'NPC perception uses the real terrain and cover segment test');
 assert.match(ranged, /NearbyVolumeCollision\?\.segmentSightHit/, 'NPC sight uses the setting-independent semantic-cover query');
 assert.match(nv, /function ensureCandidates\(forSight = false\)[\s\S]{0,260}if \(!deps \|\| \(!forSight && \(!options\.enabled \|\| !options\.projectiles\)\)\)/, 'sight candidate indexing bypasses projectile-only settings while ordinary projectile checks still respect them');

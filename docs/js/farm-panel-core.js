@@ -23,6 +23,7 @@
   function init(injectedDeps) {
     deps = injectedDeps;
     registerStarterWindowItemDefs();
+    window.PendingAnimalSales?.init?.(injectedDeps); // Shares this roster, wallet and save authority with the shipping cutoff.
   }
 
   const STARTER_WINDOW_STORAGE_SENTINEL = '__starterWindowsGrantedV1'; // Persisted inside world storage so each world receives the free farmhouse window set exactly once.
@@ -96,6 +97,7 @@
     renderFarmDew();
     renderFarmFurniture();
     renderFarmLivestock();
+    renderFamilyProgress();
     renderFarmStoragePane();
     renderFarmhandsSection();
 
@@ -121,6 +123,41 @@
       window.__hobunjiAddFarmhand(id, {});
       renderFarmhandsSection();
     };
+  }
+
+  function renderFamilyProgress() {
+    if (typeof document === 'undefined') return;
+    const host = document.getElementById('farmFamilyProgress');
+    if (!host) return;
+    const family = window.RomanceFamily?.familyProgress?.() || [];
+    const chores = window.RomanceFamily?.familyChores?.() || {};
+    const fields = window.FarmPlotEditor?.plots?.() || [];
+    const stations = new Map((window.FarmProduction?.familyStations?.({ includeInputs: false }) || []).map(station => [station.id, station.label]));
+    const escape = deps?.esc || (value => String(value ?? '').replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch])));
+    const xpText = value => String(Math.round((Number(value) || 0) * 100) / 100);
+    host.innerHTML = family.length ? family.map(member => {
+      const assigned = fields.filter(field => field.workers?.includes(member.id)).map(field => field.label || 'Field');
+      if (chores.livestock === member.id) assigned.push('Livestock');
+      for (const [id, assignment] of Object.entries(chores.processing || {})) if (assignment?.workerId === member.id && stations.has(id)) assigned.push(stations.get(id));
+      if (member.vatId) assigned.push('Squeezing vat');
+      const maxed = member.level >= member.maxLevel;
+      const progress = maxed ? 1 : Math.max(0, Math.min(1, member.xp / Math.max(1, member.nextLevelXp)));
+      const status = member.carrying ? 'Being carried' : member.following ? 'Following you' : member.role === 'Baby' ? 'Learning by observation' : 'Assignments: ' + (assigned.join(', ') || 'None');
+      return `<div class="farm-row" style="display:grid;gap:5px;align-items:start">
+        <strong>${escape(member.name)} · ${escape(member.role)}</strong>
+        <span>Usefulness level ${escape(member.level)} / ${escape(member.maxLevel)}</span>
+        <progress aria-label="Usefulness XP" max="1" value="${progress}" style="width:100%;accent-color:var(--accent,#d9ad65)"></progress>
+        <span class="farm-note">${maxed ? 'Maximum level' : xpText(member.xp) + ' / ' + xpText(member.nextLevelXp) + ' XP'}</span>
+        <span class="farm-note">${escape(status)}</span>
+      </div>`;
+    }).join('') : '<p class="farm-note">No spouse or children yet.</p>';
+    const refresh = document.getElementById('farmFamilyRefreshBtn');
+    if (refresh) refresh.onclick = renderFamilyProgress;
+  }
+  function refreshVisibleFamilyProgress() {
+    if (typeof document === 'undefined') return;
+    const pane = document.getElementById('mpFarm'), section = document.getElementById('farmSectionFamily');
+    if (pane?.classList.contains('active') && section?.getClientRects?.().length) renderFamilyProgress();
   }
 
   function showFarmMap() {
@@ -186,8 +223,20 @@
     const canvas = document.getElementById('farmGlanceCanvas');
     if (!canvas) return;
     const FARM_GLANCE_TILE_COLORS = _tileColors();
-    canvas.width = deps.COLS * FARM_GLANCE_PX;
-    canvas.height = deps.ROWS * FARM_GLANCE_PX;
+    const { minCol = 0, cols = deps.COLS, rows = deps.ROWS } = window.FarmExpansion?.bounds || {};
+    canvas.width = (cols - minCol) * FARM_GLANCE_PX;
+    canvas.height = rows * FARM_GLANCE_PX;
+    const expansion = window.FarmExpansion;
+    let progress = document.getElementById('farmExpansionStatus');
+    if (expansion?.active) {
+      if (!progress) {
+        progress = document.createElement('p');
+        progress.id = 'farmExpansionStatus';
+        canvas.parentElement.parentElement?.appendChild(progress);
+      }
+      progress.hidden = false;
+      progress.textContent = `Cliff excavation · ${expansion.remainingHours()} in-game hours remaining`;
+    } else if (progress) progress.hidden = true;
     canvas.dataset.iconMarkers = '1';
     const markers = document.getElementById('farmGlanceMarkers') || document.createElement('div'); // Independent DOM icons reuse the inventory renderers without tainting the map canvas.
     markers.id = 'farmGlanceMarkers';
@@ -196,18 +245,18 @@
     const marker = (col, row, label, icon) => {
       const element = document.createElement('span'); // Non-focusable map annotations never add navigation stops.
       element.className = 'farm-map-icon'; element.title = label; element.setAttribute('aria-label', label);
-      element.style.left = `${(col + 0.5) / deps.COLS * 100}%`;
-      element.style.top = `${(row + 0.5) / deps.ROWS * 100}%`;
+      element.style.left = `${(col - minCol + 0.5) / (cols - minCol) * 100}%`;
+      element.style.top = `${(row + 0.5) / rows * 100}%`;
       element.textContent = icon; markers.appendChild(element); return element;
     };
     const ctx = canvas.getContext('2d');
     const PX = FARM_GLANCE_PX;
     const grid = deps.getGrid();
-    for (let r = 0; r < deps.ROWS; r++) {
-      for (let c = 0; c < deps.COLS; c++) {
+    for (let r = 0; r < rows; r++) {
+      for (let c = minCol; c < cols; c++) {
         const tile = grid[r]?.[c];
         ctx.fillStyle = tile ? (FARM_GLANCE_TILE_COLORS[tile.type] || '#3c6e3f') : '#1a1a1a';
-        ctx.fillRect(c * PX, r * PX, PX, PX);
+        ctx.fillRect((c - minCol) * PX, r * PX, PX, PX);
         if (tile?.crop) {
           const key = deps.cropData?.[tile.crop]?.cropKey || tile.crop; // Harvest item identity drives the same icon as the bag.
           const def = deps.ITEM_DEFS[key] || {}; // Missing/modded crops retain a readable fallback.
@@ -217,7 +266,7 @@
         }
         if (deps.isHouseFootprint(c, r)) {
           ctx.fillStyle = 'rgba(120,90,60,0.9)';
-          ctx.fillRect(c * PX, r * PX, PX, PX);
+          ctx.fillRect((c - minCol) * PX, r * PX, PX, PX);
         }
         // Dew piles are tile data, not a worldObjects entry (see
         // dew-vats.js), so they'd otherwise never show up on this map at
@@ -226,7 +275,7 @@
         if (tile?.dewPile) {
           ctx.fillStyle = '#5fc9f5';
           ctx.beginPath();
-          ctx.arc(c * PX + PX / 2, r * PX + PX / 2, PX * 0.28, 0, Math.PI * 2);
+          ctx.arc((c - minCol) * PX + PX / 2, r * PX + PX / 2, PX * 0.28, 0, Math.PI * 2);
           ctx.fill();
         }
       }
@@ -243,7 +292,7 @@
       const [c, r] = key.split(',').map(Number);
       ctx.fillStyle = obj.type === 'processing_furniture' ? FARM_PROCESSOR_STATUS_COLORS[farmProcessorStatus(obj, _glanceLivestock).status]
         : WORLD_OBJECT_TYPE_COLORS[obj.type] || WORLD_OBJECT_TYPE_COLORS.default;
-      ctx.fillRect(c * PX, r * PX, PX, PX);
+      ctx.fillRect((c - minCol) * PX, r * PX, PX, PX);
     });
     // Shared chatheads preserve each animal's authored framing and genotype.
     deps.animalObjects.forEach(a => {
@@ -278,7 +327,8 @@
       canvas.addEventListener('click', (e) => {
         if ((!_farmPlacementMode && !window.FarmProduction?.hasPlacement()) || !deps.hasFarmPermission('alterFarm')) return;
         const rect = canvas.getBoundingClientRect();
-        const col = Math.floor((e.clientX - rect.left) * (canvas.width / rect.width) / PX);
+        const origin = window.FarmExpansion?.bounds.minCol ?? 0; // The bound handler survives map redraws.
+        const col = origin + Math.floor((e.clientX - rect.left) * (canvas.width / rect.width) / PX);
         const row = Math.floor((e.clientY - rect.top) * (canvas.height / rect.height) / PX);
         if (window.FarmProduction?.hasPlacement()) {
           const productionResult = window.FarmProduction.placeAt(col, row); // Uses this same map-click owner for multi-tile production buildings.
@@ -426,6 +476,7 @@
           barn:_layoutAdapter ? (_layoutAdapter.debugSnapshot ? _layoutAdapter.debugSnapshot() : window.BarnIncubator?.debugSnapshot?.()) : null,
           cropGenealogy:{status:window.CropVarieties?.provenanceStatus || null,lastBreeding:breeding || null,
             lastChildRoutes:breeding ? window.CropVarieties?.provenanceFor?.(breeding.offspring) || null : null},
+          breedingMateFollowing:window.FarmAnimals?.breedingFollowDebug?.() || null, // Existing mobile Copy Layout Debug now shows live world-only follower-to-leader bindings.
           livestockBirths:(deps?.loadWorldLivestock?.() || []).filter(entry=>entry.offspringProvenance)
             .slice(-20).map(entry=>({id:entry.id,species:entry.kind,provenance:entry.offspringProvenance})),
           stabledBirths:(deps?.getStable?.() || []).filter(entry=>entry.offspringProvenance)
@@ -475,6 +526,8 @@
   // built) plus a fixed margin, clamped to the farm's own bounds — defines
   // the 3D camera's framing.
   function _houseLayoutViewBounds() {
+    const farm = _layoutAdapter?.kind === 'farm' ? window.FarmExpansion?.bounds : null;
+    if (farm) return { col: farm.minCol, row: 0, w: farm.cols - farm.minCol, h: farm.rows };
     const pieces = _layoutAdapter?.getViewPieces?.() || _layoutPieces(); // Include possible addition positions when framing the shared editor.
     if (!pieces.length) return { col: 0, row: 0, w: Math.min(deps.COLS, 10), h: Math.min(deps.ROWS, 10) };
     let minC = Infinity, minR = Infinity, maxC = -Infinity, maxR = -Infinity;
@@ -482,10 +535,11 @@
       minC = Math.min(minC, p.col); minR = Math.min(minR, p.row);
       maxC = Math.max(maxC, p.col + p.w); maxR = Math.max(maxR, p.row + p.h);
     });
-    const col = Math.max(0, minC - HOUSE_LAYOUT_MARGIN);
+    const limits = _layoutAdapter?.kind === 'barn' ? window.FarmExpansion?.bounds : null; // Barn editors must frame relocated structures; house rooms retain their original interior-coordinate domain.
+    const col = Math.max(limits?.minCol ?? 0, minC - HOUSE_LAYOUT_MARGIN);
     const row = Math.max(0, minR - HOUSE_LAYOUT_MARGIN);
-    const w = Math.min(deps.COLS, maxC + HOUSE_LAYOUT_MARGIN) - col;
-    const h = Math.min(deps.ROWS, maxR + HOUSE_LAYOUT_MARGIN) - row;
+    const w = Math.min(limits?.cols ?? deps.COLS, maxC + HOUSE_LAYOUT_MARGIN) - col;
+    const h = Math.min(limits?.rows ?? deps.ROWS, maxR + HOUSE_LAYOUT_MARGIN) - row;
     return { col, row, w, h };
   }
 
@@ -501,7 +555,8 @@
     if (_houseLayout3d) return _houseLayout3d;
     const canvas = document.getElementById('houseLayout3dCanvas');
     if (!canvas || !deps.scene || typeof THREE === 'undefined') return null;
-    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    // The game's renderer kind (js/renderer-backend.js): this draws the live scene, whose materials are node materials under WebGPU.
+    const renderer = window.HobunjiRenderer ? window.HobunjiRenderer.create({ canvas, antialias: true }) : new THREE.WebGLRenderer({ canvas, antialias: true });
     renderer.autoClear = false; // manual clear() once per frame, see _renderHouseLayout3d — lets the overlay scene draw over the real one without a second clear
     const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 200);
     camera.up.set(0, 0, -1); // straight down would leave the default (0,1,0) up parallel to the view direction
@@ -704,8 +759,9 @@
     const piece = _layoutPieces().find(p => p.id === _houseLayoutSelectedId) || _layoutPieces()[0];
     const targetCol = piece ? piece.col + Math.floor(piece.w / 2) : Math.floor(bounds.col + bounds.w / 2);
     const targetRow = piece ? piece.row + Math.floor(piece.h / 2) : Math.floor(bounds.row + bounds.h / 2);
-    _layoutCursor.col = Math.max(0, Math.min(deps.COLS - 1, targetCol));
-    _layoutCursor.row = Math.max(0, Math.min(deps.ROWS - 1, targetRow));
+    const farm = ['farm', 'barn'].includes(_layoutAdapter?.kind) ? window.FarmExpansion?.bounds : null;
+    _layoutCursor.col = Math.max(farm?.minCol ?? 0, Math.min((farm?.cols ?? deps.COLS) - 1, targetCol));
+    _layoutCursor.row = Math.max(0, Math.min((farm?.rows ?? deps.ROWS) - 1, targetRow));
     _setLayoutCursorActive(true);
     _layoutCursor.confirmDown = true; // The opening A press must be released before A can pick up a room.
     _layoutCursor.cancelDown = false;
@@ -762,8 +818,9 @@
   }
 
   function _stepLayoutCursor(dx, dy) {
-    const col = Math.max(0, Math.min(deps.COLS - 1, _layoutCursor.col + dx)); // Snap to authored farm grid, never fractional world space.
-    const row = Math.max(0, Math.min(deps.ROWS - 1, _layoutCursor.row + dy));
+    const farm = ['farm', 'barn'].includes(_layoutAdapter?.kind) ? window.FarmExpansion?.bounds : null;
+    const col = Math.max(farm?.minCol ?? 0, Math.min((farm?.cols ?? deps.COLS) - 1, _layoutCursor.col + dx)); // Snap to authored farm grid, never fractional world space.
+    const row = Math.max(0, Math.min((farm?.rows ?? deps.ROWS) - 1, _layoutCursor.row + dy));
     if (col === _layoutCursor.col && row === _layoutCursor.row) return;
     _layoutCursor.col = col;
     _layoutCursor.row = row;
@@ -1104,6 +1161,7 @@
   function _buildStablePickRow(entry, ref, pairs, canManage, onRename, onSell) {
     const hasGenotype = !!(entry.genotype?.fur || entry.genotype?.base);
     const value = hasGenotype ? window.CreatureGenetics.sellValueFor(entry.genotype, entry.kind) : null;
+    const babyPrice = entry.lifeStage === 'baby' ? window.LivestockNurseryGrid?.babyValueFor?.(entry)?.amount : null; // Farm roster quotes the same baby price as the Nursery.
     const pending = pairs.some(p => window.FarmAnimals.refsEqual(p.parentA, ref) || window.FarmAnimals.refsEqual(p.parentB, ref));
     const pickKey = `${ref.source}:${ref.id}`;
     const row = document.createElement('div');
@@ -1116,7 +1174,7 @@
       (onRename
         ? `<input class="farm-row-name" value="${deps.esc(entry.name || window.CreatureGenetics.defaultLivestockName(entry.kind))}" ${canManage ? '' : 'disabled'} maxlength="30">`
         : `<span class="farm-row-name" style="padding:2px 4px">${deps.esc(entry.name || window.CreatureGenetics.defaultLivestockName(entry.kind))}</span>`) +
-      `<span class="farm-row-value${value ? ' tier-' + deps.esc(value.tier) : ''}">${value ? `${value.amount}g · ${deps.esc(value.tier)}` : 'Companion'}${pending ? ' · breeding…' : ''}</span>` +
+      `<span class="farm-row-value${value ? ' tier-' + deps.esc(value.tier) : ''}">${value ? `${babyPrice ?? value.amount}g · ${deps.esc(value.tier)}` : 'Companion'}${pending ? ' · breeding…' : ''}</span>` +
       (onSell ? `<button class="settings-small-btn farm-sell-btn">Sell</button>` : '') +
       _livestockTraitsHtml(entry.genotype, entry.kind);
     window.InventoryStacks?.applyHeadIcon?.(row.querySelector('.farm-row-icon'), entry.kind, entry.genotype); // Reuses Nursery's cached genotype portrait.
@@ -1151,7 +1209,7 @@
     const isAging = deps.AGING_METHODS.has(def.method);
     const job = obj.getJob ? obj.getJob() : null;
     const list = livestock || (def.method === 'squeezing' ? deps._loadWorldLivestock() : null);
-    const worker = def.method === 'squeezing' && list ? list.find(l => l.assignedVatId === obj.id && window.DewVats.vatCanAccept(l.kind, l.genotype)) : null;
+    const worker = def.method === 'squeezing' && list ? window.DewVats.assignedWorkerForVat(obj.id, list) : null;
     if (job) {
       const currentHour = window.ItemProcessing?.gameHour?.(); // Used to report the same in-game deadline as the processor object.
       const baseHours = window.ItemProcessing?.baseProcessHours?.(def.method) || 1;
@@ -1187,7 +1245,7 @@
       tile.style.borderLeftColor = FARM_PROCESSOR_STATUS_COLORS[status];
       tile.innerHTML = `
         <div class="fp-top"><span class="fp-icon">${def.icon}</span><span class="fp-name">${def.name}</span></div>
-        <div class="fp-status" style="color:${FARM_PROCESSOR_STATUS_COLORS[status]}">${label}</div>
+        <div class="fp-status" style="color:${FARM_PROCESSOR_STATUS_COLORS[status]}">${deps.esc(label)}</div>
         <div class="fp-loc">at (${obj.col}, ${obj.row})</div>
       `;
       if (status === 'ready' && deps.hasFarmPermission('alterFarm')) {
@@ -1201,7 +1259,7 @@
         });
         tile.appendChild(btn);
       }
-      if (worker && deps.hasFarmPermission('livestock')) {
+      if (worker && !worker.external && deps.hasFarmPermission('livestock')) { // Family work is cancelled through the child's existing command wheel, not a livestock API.
         const btn = document.createElement('button');
         btn.className = 'settings-small-btn';
         btn.textContent = 'Unassign';
@@ -1216,7 +1274,7 @@
     });
     if (summary) {
       summary.textContent = processors.length
-        ? `${counts.working} working · ${counts.ready} ready to collect · ${counts.livestock} livestock-worked · ${counts.idle} idle`
+        ? `${counts.working} working · ${counts.ready} ready to collect · ${counts.livestock} worker-assigned · ${counts.idle} idle`
         : '';
     }
   }
@@ -1325,10 +1383,32 @@
     list.innerHTML = '';
     if (!livestock.length) list.appendChild(Object.assign(document.createElement('div'), { className: 'farm-note', textContent: 'No livestock on the farm yet.' }));
     livestock.forEach(entry => {
+      const queued = window.PendingAnimalSales?.pendingFor?.(entry); // Used by the roster's reversible shipping action.
       const row = _buildStablePickRow(
-        entry, { source: 'world', id: entry.id }, pairs, canManage,
-        name => renameLivestock(entry.id, name), () => sellLivestock(entry.id)
+        entry, { source: 'world', id: entry.id }, pairs, queued ? false : canManage,
+        queued ? null : name => renameLivestock(entry.id, name),
+        queued ? null : () => sellLivestock(entry.id)
       );
+      if (queued) {
+        const status = document.createElement('span');
+        status.className = 'farm-note';
+        status.textContent = '📦 Queued for shipping pickup · ' + queued.price + 'g (no payment yet)';
+        row.appendChild(status);
+        if (canManage) {
+          const cancelBtn = document.createElement('button');
+          cancelBtn.type = 'button';
+          cancelBtn.className = 'settings-small-btn';
+          cancelBtn.textContent = 'Cancel Sale';
+          cancelBtn.addEventListener('click', () => {
+            const result = window.PendingAnimalSales.cancel(entry.id);
+            deps.showToast(result.message, result.ok);
+            if (result.ok) { renderFarmLivestock(); renderFarmGridGlance(); }
+          });
+          row.appendChild(cancelBtn);
+        }
+        list.appendChild(row);
+        return; // While queued, barn, breeding, stable and farmhand transfers cannot change this animal.
+      }
 
       // Ownership-transfer / marketplace row — owner gets move/stable-able/
       // offer-for-sale controls; a visiting farmhand gets Buy (if priced)
@@ -1384,11 +1464,12 @@
           noneOpt.value = ''; noneOpt.textContent = '🚫 No vat (drops a pile)';
           vatSelect.appendChild(noneOpt);
           vats.forEach(v => {
-            const takenBy = livestock.find(l => l.assignedVatId === v.id && window.DewVats.vatCanAccept(l.kind, l.genotype));
+            const takenBy = window.DewVats.assignedWorkerForVat(v.id, livestock); // Children occupy the same exclusive worker slot as livestock.
             const opt = document.createElement('option');
             opt.value = v.id;
-            opt.textContent = v.label + (takenBy && takenBy.id !== entry.id ? ` (worked by ${takenBy.name})` : '');
-            opt.disabled = !!(takenBy && takenBy.id !== entry.id);
+            const occupied = !!(takenBy && (takenBy.external || takenBy.id !== entry.id)); // External workers never share the animal's assignment slot.
+            opt.textContent = v.label + (occupied ? ` (worked by ${takenBy.name})` : '');
+            opt.disabled = occupied;
             vatSelect.appendChild(opt);
           });
           vatSelect.value = entry.assignedVatId || '';
@@ -1494,10 +1575,21 @@
     const icon = STABLE_KIND_ICONS[entry.kind] || '🦆';
     return `${icon} ${deps.esc(entry.name || window.CreatureGenetics.defaultLivestockName(entry.kind))}`;
   }
+  function fertilityPotionInBag() {
+    for (const [key, count] of Object.entries(deps.inventory || {})) {
+      if (!(count > 0)) continue;
+      const payload = window.AlchemySystem?.POTION_ITEMS?.[key] || window.AlchemySystem?.parseBrewedItemKey?.(key); // Reuses the exact alchemy recipe identity of saved or found bottles.
+      const recipe = payload?.recipeId && window.AlchemySystem?.RECIPE_DEFS?.[payload.recipeId]; // Only the authored one-day livestock effect can shorten breeding.
+      if (recipe?.useMode === 'livestock' && recipe.application === 'reduceBreedingDays') return key;
+    }
+    return null;
+  }
+
   function renderFarmBreedingPairsList(pairs, livestock) {
     const list = document.getElementById('farmBreedingPairsList');
     if (!list) return;
     list.innerHTML = '';
+    const fertilityKey = deps.hasFarmPermission('livestock') ? fertilityPotionInBag() : null; // Farm tab administration works even when one or both parents are personal-Stable animals.
     pairs.forEach(pair => {
       const pct = Math.max(0, Math.min(100, Math.round((pair.progress || 0) * 100)));
       const row = document.createElement('div');
@@ -1507,8 +1599,20 @@
         `<span class="farm-row-name" style="padding:2px 4px;flex:1 0 100%">${_pairParentLabel(pair.parentA, livestock)} × ${_pairParentLabel(pair.parentB, livestock)}</span>` +
         `<div style="flex:1 0 100%;display:flex;align-items:center;gap:6px;padding:0 4px 2px;">` +
           `<div style="flex:1;height:6px;border-radius:3px;background:rgba(255,255,255,.12);overflow:hidden;"><div style="width:${pct}%;height:100%;background:#e08a3c;"></div></div>` +
-          `<span class="farm-note" style="white-space:nowrap">${pct >= 100 ? 'Ready — resolves this hour' : pct + '%'}</span>` +
+          `<span class="farm-note" style="white-space:nowrap">${Number(pair.progress) >= 1 ? 'Ready — resolves this hour' : pct >= 100 ? 'Almost ready' : pct + '%'}</span>` +
         `</div>`;
+      if (fertilityKey && !(Number(pair.progress) >= 1)) { // Do not hide Fertility when 99.5%+ merely rounds to 100%.
+        const button = document.createElement('button'); // Pair-specific Farm action avoids requiring a physically spawned parent, including for Stable pairings.
+        button.type = 'button';
+        button.className = 'settings-small-btn';
+        button.textContent = '🥚 Use Potion of Fertility';
+        button.addEventListener('click', () => {
+          const result = window.FarmAnimals.administerFertilityPotion(pair.id, fertilityKey);
+          deps.showToast(result.message, !!result.ok);
+          if (result.ok) renderFarmLivestock(); // Refresh both the progress bar and the remaining potion selection.
+        });
+        row.appendChild(button);
+      }
       list.appendChild(row);
     });
   }
@@ -1526,22 +1630,31 @@
 
   function sellLivestock(id) {
     if (!deps.hasFarmPermission('livestock')) return;
-    const entry = _removeWorldLivestockAndCleanup(id);
+    const entry = deps._loadWorldLivestock().find(animal => animal.id === id);
     if (!entry) return;
+    if (entry.lifeStage === 'baby') {
+      const result = window.LivestockNurseryGrid?.sellBaby?.(id) || { ok: false, message: 'The Nursery sale system is not ready.' };
+      deps.showToast(result.message, result.ok);
+      if (result.ok) { renderFarmLivestock(); renderFarmGridGlance(); }
+      return;
+    }
     const value = window.CreatureGenetics.sellValueFor(entry.genotype, entry.kind);
-    const amount = window.TownMine?.applySaleBonus?.(value.amount) ?? value.amount; // Town Value sale bonus.
-    deps.inventory.gold = (deps.inventory.gold || 0) + amount;
-    deps.saveMemberWorldData();
-    deps.showToast(`Sold ${entry.name || window.CreatureGenetics.defaultLivestockName(entry.kind)} for ${amount}g`, true);
-    refreshGoldHud();
-    renderFarmLivestock(); renderFarmGridGlance();
+    const amount = window.TownMine?.applySaleBonus?.(value.amount) ?? value.amount; // Freeze the quoted sale price when queued.
+    const result = window.PendingAnimalSales?.queue?.(id, amount) || { ok: false, message: 'Animal shipping is not ready.' };
+    deps.showToast(result.message, result.ok);
+    if (result.ok) { renderFarmLivestock(); renderFarmGridGlance(); }
   }
 
   function setBreedingPair(refA, refB) {
     if (!deps.hasFarmPermission('livestock') || !refA || !refB || window.FarmAnimals.refsEqual(refA, refB)) return;
     const pairs = deps._loadWorldBreedingPairs();
+    if (pairs.some(pair => [pair.parentA, pair.parentB].some(ref => window.FarmAnimals.refsEqual(ref, refA) || window.FarmAnimals.refsEqual(ref, refB)))) {
+      deps.showToast('One of those animals is already in a breeding pair.', false);
+      return;
+    }
     pairs.push({ id: 'pair_' + Math.random().toString(36).slice(2, 10), parentA: refA, parentB: refB, startedDay: deps.calendar.day, progress: 0 });
     deps._saveWorldBreedingPairs(pairs);
+    window.FarmAnimals.invalidateBreedingFollowCache?.(); // Pair follow behavior starts on the next farm AI tick.
     deps.showToast('Breeding pair set — track their progress bar in the Farm tab (keep them fed for a faster, luckier litter).', true);
   }
 
@@ -1554,7 +1667,7 @@
   function _removeWorldLivestockAndCleanup(id) {
     const livestock = deps._loadWorldLivestock();
     const idx = livestock.findIndex(l => l.id === id);
-    if (idx < 0) return null;
+    if (idx < 0 || livestock[idx].pendingAnimalSale) return null; // A queued animal can only leave through WorldMetaStore's atomic paid collection.
     const [entry] = livestock.splice(idx, 1);
     deps._saveWorldLivestock(livestock);
     const ref = { source: 'world', id };
@@ -1570,6 +1683,16 @@
       deps.animalObjects.delete(animal);
     }
   }
+  function onAnimalSalesCollected(ids) {
+    // WorldMetaStore has ALREADY committed the roster, breeding cleanup and
+    // seller gold together. Only dispose the live views and stale selection
+    // handles here; never perform a second persistence write.
+    for (const id of ids || []) {
+      farmPairPicks.delete('world:' + id);
+      removeLiveAnimalEntity(id);
+    }
+  }
+
   function refreshGoldHud() {
     const amount = deps.spGold?.querySelector('#spGoldAmount'); // Update the live amount without detaching the wallet icon or currency suffix.
     if (amount) amount.textContent = deps.inventory.gold;
@@ -1691,17 +1814,22 @@
     if (!canAccess) return;
 
     const store = ensureStarterWindowsInFarmStorage();
+    const food = window.CookingSystem; // Shared owner of exact grades and generated definitions.
+    food?.hydrateStorageDefinitions?.(store);
     const bagList = document.getElementById('farmStorageBagList');
     if (bagList) {
       const keys = Object.keys(deps.inventory).filter(k => k !== 'gold' && deps.ITEM_DEFS[k] && (deps.inventory[k] || 0) > 0);
       bagList.innerHTML = keys.length ? '' : '<div class="farm-note">Bag is empty.</div>';
       keys.forEach(k => {
         const def = deps.ITEM_DEFS[k];
-        const row = document.createElement('div');
-        row.className = 'farm-storage-row';
-        row.innerHTML = `<span class="farm-row-icon">${def.icon}</span><span class="farm-row-value">${deps.esc(def.label)} ×${deps.inventory[k]}</span><button class="settings-small-btn">Store</button>`;
-        row.querySelector('button').addEventListener('click', () => depositToFarmStorage(k, 1));
-        bagList.appendChild(row);
+        const grades = food?.isFarmFoodStock?.(store, k) ? food.availableQualityEntries(k) : []; // Each graded stack gets its own explicit transfer control.
+        for (const grade of grades.length ? grades : [{ stars: null, count: deps.inventory[k] }]) {
+          const row = document.createElement('div');
+          row.className = 'farm-storage-row';
+          row.innerHTML = `<span class="farm-row-icon">${def.icon}</span><span class="farm-row-value">${deps.esc(def.label)}${grade.stars == null ? '' : ' · ' + grade.stars + '★'} ×${grade.count}</span><button class="settings-small-btn">Store</button>`;
+          row.querySelector('button').addEventListener('click', () => depositToFarmStorage(k, 1, grade.stars));
+          bagList.appendChild(row);
+        }
       });
     }
     const boxList = document.getElementById('farmStorageBoxList');
@@ -1710,40 +1838,74 @@
       boxList.innerHTML = keys.length ? '' : '<div class="farm-note">Storage is empty.</div>';
       keys.forEach(k => {
         const def = deps.ITEM_DEFS[k] || { icon: '📦', label: k };
-        const row = document.createElement('div');
-        row.className = 'farm-storage-row';
-        row.innerHTML = `<span class="farm-row-icon">${def.icon}</span><span class="farm-row-value">${deps.esc(def.label)} ×${store[k]}</span><button class="settings-small-btn">Take</button>`;
-        row.querySelector('button').addEventListener('click', () => withdrawFromFarmStorage(k, 1));
-        if (window.FurniturePlacer?.canPlaceFromStorage?.(k)) {
-          const placeButton = document.createElement('button'); // Starts ordinary reticle placement directly from shared farm stock.
-          placeButton.className = 'settings-small-btn';
-          placeButton.textContent = 'Place';
-          placeButton.addEventListener('click', () => window.FurniturePlacer.placeFromStorage(k));
-          row.appendChild(placeButton);
+        const graded = food?.isFarmFoodStock?.(store, k); // Potion provenance remains with AlchemySystem.
+        const grades = graded ? food.storageQualityEntries(store, k) : [];
+        const label = graded ? food.storedFoodLabel(store, k) : def.label; // A conflicting legacy identity retains its own visible name.
+        for (const grade of grades.length ? grades : [{ stars: null, count: store[k] }]) {
+          const row = document.createElement('div');
+          row.className = 'farm-storage-row';
+          row.innerHTML = `<span class="farm-row-icon">${def.icon}</span><span class="farm-row-value">${deps.esc(label)}${grade.stars == null ? '' : ' · ' + grade.stars + '★'} ×${grade.count}</span><button class="settings-small-btn">Take</button>`;
+          row.querySelector('button').addEventListener('click', () => withdrawFromFarmStorage(k, 1, grade.stars));
+          if (window.FurniturePlacer?.canPlaceFromStorage?.(k)) {
+            const placeButton = document.createElement('button'); // Starts ordinary reticle placement directly from shared farm stock.
+            placeButton.className = 'settings-small-btn';
+            placeButton.textContent = 'Place';
+            placeButton.addEventListener('click', () => window.FurniturePlacer.placeFromStorage(k));
+            row.appendChild(placeButton);
+          }
+          boxList.appendChild(row);
         }
-        boxList.appendChild(row);
       });
     }
   }
 
-  function depositToFarmStorage(key, amount) {
+  function transferFoodStorage(store, key, amount, direction, stars) {
+    const food = window.CookingSystem; // Only the cooking owner can move graded items.
+    if (!food?.isFarmFoodStock?.(store, key)) return null;
+    if (typeof deps.commitFoodStorage !== 'function') return { ok: false, message: 'Food storage is not ready.' };
+    return food.transferFarmFood(store, key, amount, direction, deps.commitFoodStorage, stars);
+  }
+
+  function finishFoodStorageTransfer(result) {
+    if (!result) return false;
+    if (!result.ok) { deps.showToast?.(result.message, false); return true; }
+    // The food transfer callback already committed both inventories in one metadata write.
+    renderFarmStoragePane(); deps.buildInventoryGrid(); deps.refreshActionBar();
+    window.HudUpdate?.refreshItemScroll?.(); // Held-item wheel and quality selections reflect the transfer immediately.
+    return true;
+  }
+
+  function depositToFarmStorage(key, amount, stars = null) {
     if (!deps.hasFarmPermission('storage')) return;
     const n = Math.min(amount, deps.inventory[key] || 0);
     if (n <= 0) return;
+    const store = deps._loadWorldStorage(); // World-level stock holds provenance even when another character withdraws it.
+    if (finishFoodStorageTransfer(transferFoodStorage(store, key, n, 'deposit', stars))) return;
+    const potion = window.AlchemySystem?.parseBrewedItemKey?.(key); // Only authored alchemy stacks require the provenance sidecar.
+    if (potion) {
+      const batches = store.__alchemyPotionBatches || (store.__alchemyPotionBatches = {}); // Reserved world-storage metadata ignored by ordinary item rows.
+      if (!window.AlchemySystem.movePotionProvenance(key, n, 'deposit', batches, store[key] || 0)) return;
+    }
     deps.inventory[key] -= n;
     deps.clampInventoryStack(key);
-    const store = deps._loadWorldStorage();
     store[key] = (store[key] || 0) + n;
     deps._saveWorldStorage(store);
     deps.saveMemberWorldData();
     renderFarmStoragePane(); deps.buildInventoryGrid(); deps.refreshActionBar();
   }
 
-  function withdrawFromFarmStorage(key, amount) {
+  function withdrawFromFarmStorage(key, amount, stars = null) {
     if (!deps.hasFarmPermission('storage')) return;
     const store = deps._loadWorldStorage();
-    const n = Math.min(amount, store[key] || 0);
+    const room = Math.max(0, (window.InventoryStacks?.MAX_TOTAL || 9999) - (deps.inventory[key] || 0)); // Do not discard bottles when a bag is already full.
+    const n = Math.min(amount, store[key] || 0, room);
     if (n <= 0) return;
+    if (finishFoodStorageTransfer(transferFoodStorage(store, key, n, 'withdraw', stars))) return;
+    const potion = window.AlchemySystem?.parseBrewedItemKey?.(key); // Restore the original colors instead of treating returned potions as newly found.
+    if (potion) {
+      const batches = store.__alchemyPotionBatches || (store.__alchemyPotionBatches = {}); // Persist the shared stock's remaining ingredient counts.
+      if (!window.AlchemySystem.movePotionProvenance(key, n, 'withdraw', batches, store[key] || 0)) return;
+    }
     store[key] -= n;
     if (store[key] <= 0) delete store[key];
     deps._saveWorldStorage(store);
@@ -1896,7 +2058,8 @@
     render: renderFarmPanel,
     showMap: showFarmMap,
     renderStablePanel,
-    renderFarmProcessors,
+    renderFarmProcessors, renderFamilyProgress, refreshVisibleFamilyProgress,
+    onAnimalSalesCollected, // Mirrors atomically collected animals out of the farm scene without re-saving.
     activeStableIdForRole,
     openLayoutEditor: openHouseLayoutModal,
     closeLayoutEditor: closeHouseLayoutModal,

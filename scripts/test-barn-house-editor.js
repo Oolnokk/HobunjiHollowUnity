@@ -3,6 +3,7 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const vm = require('node:vm');
 
 const farmBuildingsSource = fs.readFileSync('docs/js/farm-buildings.js', 'utf8');
 const editorSource = fs.readFileSync('docs/tools/house-piece-author/index.html', 'utf8');
@@ -37,8 +38,25 @@ assert.match(farmBuildingsSource, /medium:\s*\{ file: 'config\/pieces\/barn-medi
   'Medium barn uses its own 4x5 piece and placement footprint');
 assert.match(farmBuildingsSource, /large:\s*\{ file: 'config\/pieces\/barn-large\.json',\s*w: 6, h: 5 \}/,
   'Large barn uses its own 6x5 piece and placement footprint');
-assert.match(farmBuildingsSource, /entry\.w = def\.w; entry\.h = def\.h;/,
-  'older saved barns migrate from the retired universal footprint to the selected tier footprint');
+const context = { window: {} };
+vm.createContext(context);
+vm.runInContext(farmBuildingsSource, context);
+const worldObjects = new Map();
+const farmBuildings = context.window.FarmBuildings;
+farmBuildings.init({ TileType: {}, worldObjects, debugLog() {} });
+for (const [tier, { w, h }] of Object.entries(expectedBarns)) {
+  for (const rot of [undefined, 0, 1, 2, 3]) {
+    worldObjects.clear();
+    const entry = { id: tier, tier, col: 2, row: 3, w: 9, h: 9, rot, stage: 'built' };
+    farmBuildings.spawnEntry(entry);
+    const turned = rot % 2 === 1;
+    assert.deepEqual([entry.w, entry.h, entry.rot], [turned ? h : w, turned ? w : h, rot ?? 0],
+      `${tier} saved footprint migrates for rotation ${rot}`);
+    assert.equal(worldObjects.size, w * h, 'the migrated footprint is registered');
+    assert.equal(worldObjects.get(`${entry.col + entry.w - 1},${entry.row + entry.h - 1}`), entry._worldObj);
+    assert.equal(worldObjects.get(`${entry.col + entry.w},${entry.row}`), undefined);
+  }
+}
 assert.match(farmBuildingsSource, /Promise\.all\(\[\s*deps\.houseWallBuilder\.loadDefaultGlb\(\),\s*HousePieceGen\.loadShingleGlb\('assets\/models\/'\)/,
   'farm structure rebuild waits for both real brick and shingle templates');
 assert.match(farmBuildingsSource, /window\.HousePieces\?\.rebuildStructureMeshes\?\.\(\)/,

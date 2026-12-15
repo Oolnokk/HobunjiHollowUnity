@@ -164,7 +164,15 @@
     const baseRadius = Math.max(1.2, Math.sqrt(metalPixels.length / Math.max(1, requestedCount) / Math.PI));
 
     for (let c = 0; c < requestedCount; c++) {
-      const p = metalPixels[Math.floor(rng() * metalPixels.length)] || metalPixels[0];
+      let p = metalPixels[Math.floor(rng() * metalPixels.length)] || metalPixels[0];
+      if(opts.separateBlotches&&centers.length){
+        let best=-1; // Pick the farthest of a bounded random sample rather than overlapping earlier centers.
+        for(let k=0;k<32;k++){
+          const candidate=metalPixels[Math.floor(rng()*metalPixels.length)],x=candidate%width,y=Math.floor(candidate/width);
+          const separation=Math.min(...centers.map(center=>(x-center.x)**2+(y-center.y)**2));
+          if(separation>best){best=separation;p=candidate;}
+        }
+      }
       centers.push({
         x: p % width,
         y: Math.floor(p / width),
@@ -174,6 +182,10 @@
       });
     }
 
+    if(opts.separateBlotches)for(const center of centers){
+      const nearest=Math.min(...centers.filter(other=>other!==center).map(other=>Math.hypot(center.x-other.x,center.y-other.y)));
+      center.radius=opts.looseBlotches?Math.min(center.radius,baseRadius*1.12,nearest*.49):Math.min(center.radius,baseRadius*.70,nearest*.29); // Loose portrait patches may touch/merge locally or reach the silhouette; existing strict separated mode is unchanged.
+    }
     const scored = [];
     for (const p of metalPixels) {
       const x = p % width;
@@ -188,7 +200,8 @@
         const wideWobble = valueNoise1D(angle01 * 5.2 + center.phase, seed + c * 977 + 101) * 0.36;
         const fineJitter = valueNoise1D(angle01 * 17.0 + center.phase, seed + c * 977 + 202) * 0.14;
         const kinkNoise = Math.max(0, valueNoise1D(angle01 * 8.0 + center.phase, seed + c * 977 + 303) - 0.62) * center.kink * 0.22;
-        const radius = Math.max(0.35, center.radius * (1 + wideWobble + fineJitter + kinkNoise));
+        const irregularity=opts.looseBlotches?1.35:1; // Larger irregular Kanthic contours use the same seeded verdigris edge function.
+        const radius = Math.max(0.35, center.radius * (1 + (wideWobble + fineJitter + kinkNoise)*irregularity));
         const grain = valueNoise2D(x * 0.18, y * 0.18, seed + c * 977 + 404) * 0.08;
         best = Math.min(best, (distance / radius) + grain);
       }
@@ -196,7 +209,10 @@
     }
 
     scored.sort((a, b) => a.score - b.score);
-    for (let i = 0; i < targetCount; i++) mask[scored[i].p] = 1;
+    for (let i = 0; i < targetCount; i++) {
+      if(opts.separateBlotches&&scored[i].score>1)break; // Never inflate the isolated blobs just to meet coverage.
+      mask[scored[i].p] = 1;
+    }
     return mask;
   }
 
@@ -888,6 +904,19 @@
 
   // Returns a cached canvas for all pixel-affecting options. Mastery only
   // supplies oxidationAmount; it does not alter the reference algorithm.
+  // The pixel identity getRecoloredCanvas caches on, for callers that skip
+  // a refresh whose inputs have not changed (js/character-held-tools.js).
+  function recolorIdentity(spritePath, opts = {}) {
+    const modular = window.ModularWeapons?.decode?.(spritePath);
+    const modularRevision = modular ? (window.ModularWeapons.diagnostics(spritePath)?.revision || 0) : 0;
+    const patterns = normalizeAuthoredPatterns(opts);
+    return [spritePath, modularRevision, opts.sourceHex || SOURCE_HEX, opts.targetHex, opts.verdigrisHex || '',
+      clamp01(opts.oxidationAmount).toFixed(3), opts.seed ?? DEFAULT_OXIDATION_SEED, opts.blotchCount ?? DEFAULT_BLOTCH_COUNT,
+      opts.outlineWidth ?? DEFAULT_OUTLINE_WIDTH, opts.hueToleranceDeg ?? DEFAULT_HUE_TOL_DEG,
+      opts.saturationTolerance ?? DEFAULT_SAT_TOL, opts.alphaMin ?? DEFAULT_ALPHA_MIN, opts.saturationMode || 'target',
+      patterns.length ? JSON.stringify(patterns) : '', _cacheGeneration].join('|');
+  }
+
   function getRecoloredCanvas(spritePath, opts = {}) {
     const seed = opts.seed ?? DEFAULT_OXIDATION_SEED;
     const blotchCount = opts.blotchCount ?? DEFAULT_BLOTCH_COUNT;
@@ -940,6 +969,7 @@
     debugLog(opts, 'recolor request', requestInfo);
     const cached = _canvasCache.get(cacheKey);
     if (cached) {
+      _canvasCache.delete(cacheKey); _canvasCache.set(cacheKey, cached); // Least-recently-used eviction: a canvas still worn is never the one dropped.
       debugLog(opts, 'canvas cache hit', { spritePath, oxidationAmount });
       return Promise.resolve(cached);
     }
@@ -1012,6 +1042,7 @@
       if (_pendingCanvasCache.get(cacheKey) === work) _pendingCanvasCache.delete(cacheKey);
     });
     _pendingCanvasCache.set(cacheKey, work);
+    globalThis.HobunjiLiveLoadingStatus?.track?.(work, 'metal art').catch(() => {}); // World-map loaders wait for queued recolors; failures are handled above.
     return work;
   }
 
@@ -1024,7 +1055,11 @@
   }
 
   window.ToolMetalRecolor = {
+    buildAuthoredClearedMask, // Shared editor motif rasterizer.
+    buildOxidationMask, // Shared irregular texture reveal mask.
+    buildOxidationOutlineMask, // Shared authored-style black perimeter for other texture reveals.
     getRecoloredCanvas,
+    recolorIdentity,
     clearCache,
     rgbToHsv,
     hsvToRgb,

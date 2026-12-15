@@ -12,8 +12,7 @@
 
   let installed = false; // Used to make runtime integration idempotent.
   let runtimeDeps = null; // Injected by game.js so Banubu mutates the exact live questProgress object rendered by TasksPanel instead of a detached profile copy.
-  let installTimer = null; // Used to stop dependency polling after success/timeout.
-  let installStartedAt = 0; // Used to bound dependency polling on editor/partial pages.
+  let readiness = null; // Shared startup lease; game init can recheck it or retry after timeout.
   const debugState = { lastAction: null, lastTarget: null, lastTurnIn: null, lastPresentation: null, lastError: null }; // Used by mobile diagnostics/tests.
   const presentationState = { walker: null, sparkleVisual: null, sparkleAnchor: null, schedulerRegistered: false, actorOrigin: null, actorMove: null, pendingTurnIn: null, pendingQuestAction: null, pendingIntroAttempt: null, previewTarget: null }; // Used to own Banubu's temporary presentation state plus every uncommitted dialogue-driven quest mutation.
   const PRESENTATION_SCHEDULER_ID = 'banubu-dialogue-presentation'; // Stable shared-frame subscriber used only while Banubu's sparkle emitter is active.
@@ -74,6 +73,13 @@
       member.cookingState = JSON.parse(JSON.stringify(profile.cookingState));
     }
     try { global.localStorage?.setItem('hobunjiSaveMeta', JSON.stringify(meta)); return true; } catch (_) { return false; }
+  }
+
+  function peekQuestState() {
+    const injected = runtimeDeps?.getQuestProgress?.(); // Uses the game's live member quest store without creating, migrating or saving quests.
+    const store = injected && typeof injected === 'object' ? injected : playerData()?.questProgress; // Fallback is the current profile, never persisted world metadata.
+    const state = store?.[QUEST_ID]; // Read-only progress for the World Town Progress pane.
+    return state && typeof state === 'object' ? state : null;
   }
 
   function ensureQuestState() {
@@ -812,7 +818,7 @@
 
   function init(injectedDeps) {
     runtimeDeps = injectedDeps || runtimeDeps; // Getter closures remain valid when game.js later replaces questProgress during save-load.
-    return install();
+    return beginInstallPolling();
   }
 
   function install() {
@@ -832,14 +838,10 @@
   }
 
   function beginInstallPolling() {
-    if (install()) return;
-    installStartedAt = Date.now();
-    installTimer = global.setInterval(() => {
-      if (install() || Date.now() - installStartedAt >= INSTALL_TIMEOUT_MS) {
-        global.clearInterval(installTimer);
-        installTimer = null;
-      }
-    }, INSTALL_INTERVAL_MS);
+    if (readiness?.snapshot().status === 'pending') return readiness.checkNow();
+    if (!global.SceneReadyPoller?.installWhenReady) return install(); // Headless contexts can inject ready dependencies directly.
+    readiness = global.SceneReadyPoller.installWhenReady('banubu-questline', install, {timeoutMs:INSTALL_TIMEOUT_MS,intervalMs:INSTALL_INTERVAL_MS});
+    return readiness.snapshot().status === 'ready';
   }
 
   global.BanubuQuestline = {
@@ -848,6 +850,7 @@
     selectTree,
     dialogueEyesOpen,
     ensureQuestState,
+    peekQuestState,
     stageDefinition,
     allFeasibleTargets: allFeasibleFishTargets,
     allFeasibleFishTargets,
@@ -864,6 +867,7 @@
     diagnosticsText,
     debugSnapshot: () => ({
       installed,
+      startup: readiness?.snapshot() || null,
       ...JSON.parse(JSON.stringify(debugState)),
       presentation: {
         sparklesActive: !!presentationState.sparkleVisual,

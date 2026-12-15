@@ -261,12 +261,12 @@
   const colorFillSource = moduleUrl('color-fill.js', '20260923colorfill7'); // Shared source-art fill math required by sprite, creature, and weaving renderers.
   const spriteRecolorSource = moduleUrl('sprite-recolor.js', '20260923colorfill2');
   const repoPatternSource = moduleUrl('repo-pattern-library.js', '20260920repo1');
-  const weavingSource = moduleUrl('clothing-weaving-system.js', '20261103furpaint2');
-  const creatureRendererSource = moduleUrl('creature-genetics-render.js', '20261104nelkRig1');
-  const headwearSource = moduleUrl('animal-npc-headwear.js', '20260905feyhat1');
-  const bridgeSource = moduleUrl('animal-chathead-frame.js', '20260915perf1');
-  const source = moduleUrl('character-studio-animal-appearance.js', '20261020animal2');
-  const extrasSource = moduleUrl('character-studio-animal-fey-extras.js', '20261020animal2');
+  const weavingSource = moduleUrl('clothing-weaving-system.js', '20261210sw01e1');
+  const creatureRendererSource = moduleUrl('creature-genetics-render.js', '20261213coatInversion3');
+  const headwearSource = moduleUrl('animal-npc-headwear.js', '20261115animalhat1');
+  const bridgeSource = moduleUrl('animal-chathead-frame.js', '20261213coatInversion3');
+  const source = moduleUrl('character-studio-animal-appearance.js', '20261213coatInversion4');
+  const extrasSource = moduleUrl('character-studio-animal-fey-extras.js', '20261213coatInversion3');
 
   function appendModule(src, dataKey, errorLabel) {
     if (document.querySelector(`script[data-${dataKey}]`)) return;

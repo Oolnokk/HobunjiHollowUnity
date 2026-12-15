@@ -6,7 +6,23 @@
   "textWorldHeight": 0.28,
   "chatheadWorldSize": 0.48,
   "anchorLiftTiles": 0.18,
-  "friendGroups": [],
+  "friendGroups": [
+    [
+      "sloomi",
+      "namui_u_hakaru",
+      "nashka_khibu"
+    ],
+    [
+      "aliri_ginju",
+      "tooth_hatayap",
+      "foroji_funji"
+    ],
+    [
+      "takua_ao_hakaru",
+      "oddclaw_unumanuk",
+      "spearhead_unumanuk"
+    ]
+  ],
   "npcNicknames": {
     "sloomi": {
       "kzubug": "Dad"
@@ -43,6 +59,43 @@
     "Hello, {targetName}!",
     "Ah, {targetName} — there you are!"
   ],
+  "weekdayGreetings": {
+    "Anan": [
+      "One last quiet Anan before the week starts again.",
+      "Anan already? Where did the weekend go?",
+      "Best enjoy Anan while it lasts."
+    ],
+    "Hronu": [
+      "Hronu, am I right?",
+      "Oh, Hronu again. Back to work, then.",
+      "It's going to be a long week, and it's only Hronu."
+    ],
+    "Kruru": [
+      "Only Kruru? I could've sworn it was later in the week.",
+      "At least it isn't Hronu anymore. Happy Kruru!",
+      "Kruru already. Better get on with the week's work."
+    ],
+    "Muunu": [
+      "Happy Muunu! Halfway through the working week.",
+      "Well, it's Muunu. All downhill from here!",
+      "Made it to Muunu, at least."
+    ],
+    "Naru": [
+      "It's Naru! Just one more day till Tothu.",
+      "Naru already? The week's flown by.",
+      "One more day of work after Naru, and then the weekend."
+    ],
+    "Tothu": [
+      "Thank the Breath it's Tothu!",
+      "It's Tothu! Any plans for the weekend?",
+      "Ah, Tothu at last. What a week!"
+    ],
+    "Uung": [
+      "Happy Uung! Got anything nice planned for the weekend?",
+      "Nothing quite like waking up on Uung.",
+      "It's Uung. The week's work can wait a little."
+    ]
+  },
   "npcGreetings": {
     "kzubug": {
       "player": [
@@ -69,7 +122,11 @@
     },
     "gorobi_ginju": {
       "player": [
-        "Howdy there, partner!"
+        "Howdy there, partner!",
+        "Howdy, neighbor! How's that patch of yours comin' along?",
+        "Well now, {targetName}! You plannin' to outgrow me this season?",
+        "How's your harvest shaping up? Mine's comin' along just fine.",
+        "Good to see you! Work's better when you've got someone to keep up with."
       ],
       "friends": {
         "gikali_ginju": [],
@@ -79,7 +136,11 @@
     },
     "gikali_ginju": {
       "player": [
-        "Good {dayPart}!"
+        "Good {dayPart}!",
+        "Oh, hello, {targetName}. You look well. That's good.",
+        "Good to see you. Don't go workin' yourself sick, all right?",
+        "Howdy, dear. Everything goin' all right on your farm?",
+        "I reckon we'll manage another day's work. We always do."
       ],
       "friends": {
         "gorobi_ginju": [],
@@ -89,7 +150,12 @@
     },
     "aliri_ginju": {
       "player": [
-        "Howdy-hey, {targetName}!"
+        "Howdy-hey, {targetName}!",
+        "Howdy-hey, {targetName}! Bet I finished my chores before you.",
+        "Hey, rival! How's that harvest comin' along?",
+        "You think you've got a head start? We'll see about that!",
+        "There's my competition! You bring your best, and I'll bring mine.",
+        "Hey, {targetName}! Been practicin' your farmwork?"
       ],
       "friends": {
         "gorobi_ginju": [],
@@ -99,7 +165,12 @@
     },
     "gantami_ginju": {
       "player": [
-        "Hi!"
+        "Hi!",
+        "Psst! Betcha can't catch me!",
+        "Hey, {targetName}! I ain't done nothin'!",
+        "Wanna see a trick? No, wait, Mama said not to.",
+        "Catch me if you can! Hee hee!",
+        "Shhh! Don't tell Papa!"
       ],
       "friends": {
         "gorobi_ginju": [],
@@ -109,15 +180,24 @@
     },
     "leaf": {
       "player": [
-        "Hey..."
+        "Hey...",
+        "Hello."
       ],
       "friends": {
-        "pahu": []
+        "pahu": [
+          "Hey, Pahu.",
+          "Hello."
+        ]
       }
     },
     "pahu": {
       "player": [
-        "Ahoy there, {targetName}!!!"
+        "Ahoy there, {targetName}!!!",
+        "Ahoy, {targetName}! Ye've got a spring in yerr step today!",
+        "There ye arr! Oy was just tryin' to remember how that old sea song goes.",
+        "Ahoy! Another day, another chance to make a little noise!",
+        "Oy say, {targetName}, it's a foine day forr a tune, don't ye think?",
+        "Keep that wind behoind ye, {targetName}!"
       ],
       "friends": {
         "leaf": []
@@ -141,7 +221,9 @@
     },
     "namui_u_hakaru": {
       "player": [
-        "Heyo {targetName}!"
+        "Heyo {targetName}!",
+        "Oh, hey! Good to see you!",
+        "Come say hello when you have a minute!"
       ],
       "friends": {
         "takua_ao_hakaru": [],
@@ -151,7 +233,9 @@
     },
     "takua_ao_hakaru": {
       "player": [
-        "Hey-hey {targetName}!"
+        "Oh. Hello, {targetName}.",
+        "Good to see you.",
+        "Hey."
       ],
       "friends": {
         "namui_u_hakaru": [],
@@ -319,6 +403,86 @@
         "Gladly.",
         "Don't mind if I do.",
         "Just one swig."
+      ],
+      "refuseLines": [
+        "No, thank you.",
+        "Not right now."
+      ]
+    },
+    "leaf": {
+      "acceptMode": "always",
+      "acceptConditions": {},
+      "acceptLines": [
+        "Just one swig."
+      ],
+      "refuseLines": [
+        "No, thank you.",
+        "Not right now."
+      ]
+    },
+    "hreesh": {
+      "acceptMode": "always",
+      "acceptConditions": {},
+      "acceptLines": [
+        "Don't mind if I do.",
+        "Just one swig."
+      ],
+      "refuseLines": [
+        "No, thank you.",
+        "Not right now."
+      ]
+    },
+    "takua_ao_hakaru": {
+      "acceptMode": "always",
+      "acceptConditions": {},
+      "acceptLines": [
+        "Don't mind if I do.",
+        "Just one swig."
+      ],
+      "refuseLines": [
+        "No, thank you.",
+        "Not right now."
+      ]
+    },
+    "binding_hatayap": {
+      "acceptMode": "always",
+      "acceptConditions": {},
+      "acceptLines": [
+        "Gladly."
+      ],
+      "refuseLines": [
+        "No, thank you.",
+        "Not right now."
+      ]
+    },
+    "kinami_kunji": {
+      "acceptMode": "always",
+      "acceptConditions": {},
+      "acceptLines": [
+        "Gladly."
+      ],
+      "refuseLines": [
+        "No, thank you.",
+        "Not right now."
+      ]
+    },
+    "father_hunundi_hodu": {
+      "acceptMode": "always",
+      "acceptConditions": {},
+      "acceptLines": [
+        "Gladly.",
+        "Don't mind if I do."
+      ],
+      "refuseLines": [
+        "No, thank you.",
+        "Not right now."
+      ]
+    },
+    "khannibarri_agent": {
+      "acceptMode": "always",
+      "acceptConditions": {},
+      "acceptLines": [
+        "Gladly."
       ],
       "refuseLines": [
         "No, thank you.",
@@ -501,6 +665,22 @@
         "small": 1,
         "medium": 0.87,
         "large": 0.75
+      },
+      "exertion": {
+        "intervalMs": 0,
+        "volume": 0.7,
+        "earshotTiles": 12,
+        "tailMs": 700,
+        "utterances": [
+          {
+            "tempo": 1,
+            "pitchSemitones": 0
+          }
+        ],
+        "allowedClips": [
+          "sfx_rattle-caw-rattle.ogg",
+          "sfx_rattle-caw.ogg"
+        ]
       }
     },
     "grehlr": {
@@ -570,6 +750,21 @@
         "small": 1.33,
         "medium": 1.15,
         "large": 1
+      },
+      "exertion": {
+        "intervalMs": 0,
+        "volume": 0.7,
+        "earshotTiles": 12,
+        "tailMs": 700,
+        "utterances": [
+          {
+            "tempo": 1,
+            "pitchSemitones": 0
+          }
+        ],
+        "allowedClips": [
+          "sfx_hollowhiss_rattling.ogg"
+        ]
       }
     },
     "nelk": {
@@ -577,6 +772,21 @@
         "small": 1.15,
         "medium": 1,
         "large": 0.87
+      },
+      "exertion": {
+        "intervalMs": 0,
+        "volume": 0.7,
+        "earshotTiles": 12,
+        "tailMs": 700,
+        "utterances": [
+          {
+            "tempo": 1,
+            "pitchSemitones": 0
+          }
+        ],
+        "allowedClips": [
+          "sfx_spookyghost-ribbit.ogg"
+        ]
       }
     },
     "gar-wolf": {
@@ -660,6 +870,23 @@
         "small": 1.15,
         "medium": 1,
         "large": 0.87
+      },
+      "exertion": {
+        "intervalMs": 0,
+        "volume": 0.7,
+        "earshotTiles": 12,
+        "tailMs": 700,
+        "utterances": [
+          {
+            "tempo": 1,
+            "pitchSemitones": 0
+          }
+        ],
+        "allowedClips": [
+          "sfx_hound_growl.ogg",
+          "sfx_rattle-ghostgrowl-rattle.ogg",
+          "sfx_whine-cacaw.ogg"
+        ]
       }
     },
     "dabinggi-hound": {
@@ -730,6 +957,23 @@
         "small": 1.15,
         "medium": 1,
         "large": 0.87
+      },
+      "exertion": {
+        "intervalMs": 0,
+        "volume": 0.7,
+        "earshotTiles": 12,
+        "tailMs": 700,
+        "utterances": [
+          {
+            "tempo": 1,
+            "pitchSemitones": 0
+          }
+        ],
+        "allowedClips": [
+          "sfx_bark-cricket.ogg",
+          "sfx_hound_growl.ogg",
+          "sfx_whine-cacaw.ogg"
+        ]
       }
     },
     "uumkaoii": {
@@ -742,6 +986,22 @@
         "small": 1.33,
         "medium": 1.15,
         "large": 1
+      },
+      "exertion": {
+        "intervalMs": 0,
+        "volume": 0.7,
+        "earshotTiles": 12,
+        "tailMs": 700,
+        "utterances": [
+          {
+            "tempo": 1,
+            "pitchSemitones": 0
+          }
+        ],
+        "allowedClips": [
+          "sfx_grunt-rattle.ogg",
+          "sfx_chirp-rattle.ogg"
+        ]
       }
     },
     "puktuk": {
@@ -813,6 +1073,21 @@
         "bandit-camp": [
           "Orf-orf-orf!"
         ]
+      },
+      "exertion": {
+        "intervalMs": 0,
+        "volume": 0.7,
+        "earshotTiles": 12,
+        "tailMs": 700,
+        "utterances": [
+          {
+            "tempo": 1,
+            "pitchSemitones": 0
+          }
+        ],
+        "allowedClips": [
+          "sfx_rattling_growl_1.ogg"
+        ]
       }
     },
     "voorg-ass": {
@@ -875,6 +1150,21 @@
         ],
         "bandit-camp": [
           "Hrayooo!"
+        ]
+      },
+      "exertion": {
+        "intervalMs": 0,
+        "volume": 0.7,
+        "earshotTiles": 12,
+        "tailMs": 700,
+        "utterances": [
+          {
+            "tempo": 1,
+            "pitchSemitones": 0
+          }
+        ],
+        "allowedClips": [
+          "sfx_whinny-whistle-bark.ogg"
         ]
       }
     },
@@ -955,6 +1245,22 @@
           }
         ],
         "intervalMs": 150
+      },
+      "exertion": {
+        "intervalMs": 0,
+        "volume": 0.7,
+        "earshotTiles": 12,
+        "tailMs": 700,
+        "utterances": [
+          {
+            "tempo": 1,
+            "pitchSemitones": 0
+          }
+        ],
+        "allowedClips": [
+          "sfx_hoot-squeak.ogg",
+          "sfx_scream_chirp.ogg"
+        ]
       }
     },
     "tzatzul": {
@@ -987,6 +1293,21 @@
             "tempo": 0.8,
             "pitchSemitones": 0
           }
+        ]
+      },
+      "exertion": {
+        "intervalMs": 0,
+        "volume": 0.7,
+        "earshotTiles": 12,
+        "tailMs": 700,
+        "utterances": [
+          {
+            "tempo": 1,
+            "pitchSemitones": 0
+          }
+        ],
+        "allowedClips": [
+          "sfx_spooky_raptor.ogg"
         ]
       }
     },
@@ -1028,6 +1349,21 @@
           }
         ],
         "intervalMs": 100
+      },
+      "exertion": {
+        "intervalMs": 0,
+        "volume": 0.7,
+        "earshotTiles": 12,
+        "tailMs": 700,
+        "utterances": [
+          {
+            "tempo": 1,
+            "pitchSemitones": 0
+          }
+        ],
+        "allowedClips": [
+          "sfx_crying_bird.ogg"
+        ]
       }
     }
   },
@@ -1044,5 +1380,65 @@
       "Was that it?",
       "Try again!"
     ]
+  },
+  "weekdayGreetingExcludedNpcIds": [
+    "leaf",
+    "pahu",
+    "hreesh",
+    "jubmir",
+    "garanki_gabu",
+    "father_hunundi_hodu",
+    "teacup_unumanuk",
+    "spearhead_unumanuk",
+    "bird_bone",
+    "nohuknuk",
+    "mother_rahayobi",
+    "khannibarri_agent",
+    "foroji_funji"
+  ],
+  "voicePools": {
+    "leaf": {
+      "greetings": [
+        "Hey...",
+        "Hello."
+      ],
+      "crowd": {
+        "cheer": [
+          "Good.",
+          "Well done."
+        ],
+        "jeer": [
+          "No.",
+          "Try again."
+        ]
+      }
+    },
+    "porakaneki": {
+      "greetings": [
+        "Good see you.",
+        "You back.",
+        "Hello, {targetName}."
+      ],
+      "crowd": {
+        "cheer": [
+          "Good!",
+          "Do again!"
+        ],
+        "jeer": [
+          "No good.",
+          "Try again."
+        ]
+      },
+      "alcohol": {
+        "acceptLines": [
+          "I take.",
+          "Thank you."
+        ],
+        "refuseLines": [
+          "No thank you.",
+          "Not now."
+        ]
+      }
+    }
   }
 }

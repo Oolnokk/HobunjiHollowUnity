@@ -17,6 +17,13 @@
   const lastBlockLogAt = new WeakMap(); // Rate-limits mobile-visible collision diagnostics per walker.
   const debugStats = { decoratedWalkers: 0, blockedMoves: 0, pathReplans: 0, pathFailuresSkipped: 0, cutsceneMovesUpgraded: 0, lastBlock: null }; // Read by debugSnapshot() for mobile diagnostics.
   const PATH_FAILURE_RETRY_MS = 750; // How long a walker waits before repeating a grid search that just failed from the same tile.
+  // A walker standing still with an unreachable target (an occupied exit, a
+  // destination across a cliff) used to repeat the same failed search every
+  // 750 ms forever. A failed search explores its whole bounded box: up to
+  // ~33 ms for a town NPC, every 0.75 s, even while the player is elsewhere.
+  // Each further failure from the same tile to the same target doubles the
+  // wait, up to this cap; moving, a new target or a success resets it.
+  const PATH_FAILURE_RETRY_MAX_MS = 12000;
   const FURNITURE_SAMPLE_OFFSETS = Object.freeze([[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, -1], [-1, 1], [1, 1]]); // Reused by every per-frame footprint probe instead of allocating nine offsets per check.
 
   function init(injectedDeps) { deps = injectedDeps; }
@@ -38,7 +45,10 @@
     // Every area (especially a wilderness zone) must validate against its own terrain grid, not the farm's.
     const g = typeof deps.npcGridForArea === 'function' ? deps.npcGridForArea(area) : (area === 'interior' ? deps.getInteriorGrid() : area === 'town' ? deps.getTownGrid() : deps.getGrid());
     const tile = g?.[r]?.[c];
-    if (!tile || deps.isSolid(tile.type) || tile.crop || tile.type === deps.TileType.TRENCH || tile.type === deps.TileType.RIVER || tile.type === deps.TileType.STREAM) return false;
+    const isWater = tile && (tile.type === deps.TileType.RIVER || tile.type === deps.TileType.STREAM); // Town bridges leave actual water tiles underneath their walkable floor.
+    const onTownBridge = area === 'town' && tile?.bridgeCrossing === true && isWater; // Only bridge-footprint water is walkable.
+    if (!tile || (deps.isSolid(tile.type) && !onTownBridge) || tile.crop || tile.type === deps.TileType.TRENCH
+      || (isWater && !onTownBridge)) return false;
     if (deps.isZoneArea?.(area) && tile.incline) return false; // Cliff faces may be crossed only by selected route-hops.
     if (area === 'farm' && (deps.worldObjects.has(c + ',' + r) || deps.isHouseFootprint(c, r))) return false;
     if (area === 'town' && deps.isTownBuildingCollisionTile(c, r)) return false;
@@ -127,6 +137,39 @@
       if (best) return best;
     }
     return fallback || { c, r };
+  }
+
+  // Explicit chore relocation uses the same safe tile and terrain height
+  // as ordinary walkers, without carrying over the previous area's route.
+  function teleportWalkerToTile(walker, area, target) {
+    const root = walker?.root; // Existing live actor, never a duplicate avatar.
+    if (!root?.position || !deps || !Number.isFinite(target?.c) || !Number.isFinite(target?.r)
+      || !isNpcTileWalkable(area, target.c, target.r)) return false;
+    const y = deps.npcSurfaceY?.(area, target.c, target.r); // Safe resting height for when the chore releases the rendered attachment.
+    if (!Number.isFinite(y)) return false;
+    if (walker.area !== area) {
+      if (typeof walker.transferToArea !== 'function') return false;
+      walker.transferToArea(area, target);
+      if (walker.area !== area) return false;
+    }
+    walker.resetRouteState?.();
+    walker._npcCliffClimb = null; walker._cliffNpcY = null; walker._npcCliffGoal = null; // Old airborne paths cannot move a relocated actor.
+    if (walker._bedLieActive) {
+      if (window.BedLiePose?.releaseNpc) window.BedLiePose.releaseNpc(walker);
+      else {
+        walker._npcCharacterRigRoot?.position?.set?.(0, 0, 0);
+        walker._npcCharacterRigRoot?.quaternion?.identity?.();
+        walker._bedLieActive = false;
+      }
+    }
+    walker._bedLieSurface = null;
+    window.FurnitureTableSystem?.setSeatTarget?.(walker.rec?.id, target);
+    root.position.set(target.c + 0.5, y, target.r + 0.5);
+    walker._legsPrevX = root.position.x; walker._legsPrevZ = root.position.z; walker._moveSpeedTiles = 0;
+    walker.currentScheduleTarget = target;
+    walker._npcScheduleDecision = null;
+    root.updateMatrixWorld?.(true);
+    return true;
   }
 
   function canNpcTraverse(area, fromX, fromZ, toX, toZ, {
@@ -330,16 +373,47 @@
   // box and node budget so a detour around a long wall/fence is still found;
   // A blocked destination tile stays unreachable on purpose (see the occupied
   // chair case in test-npc-collision-aware-pathing.js).
-  function findNpcPathWithFallbacks(area, fromX, fromZ, target, allowOccupiedTarget) {
+  // `stage` 'local' runs only the local box and returns WIDEN_LATER when the
+  // wide search is still needed; 'wide' skips straight to it.
+  const WIDEN_LATER = Object.freeze({ widenLater: true });
+  function findNpcPathWithFallbacks(area, fromX, fromZ, target, allowOccupiedTarget, stage = 'both') {
     const seat = allowOccupiedTarget ? deps.npcSeatTransformForTarget?.(target) : null; // Search toward the rendered seat cell rather than the furniture's origin.
     const c = seat ? Math.floor(seat.x) : target.c; // Final cell used by both bounded search attempts.
     const r = seat ? Math.floor(seat.z) : target.r;
     const attempt = opts => findNpcPath(area, fromX, fromZ, c, r, { allowOccupiedTarget, ...opts });
-    let path = attempt({ padding: 6 });
-    if (path?.length) return path;
+    let path = null;
+    if (stage !== 'wide') {
+      path = attempt({ padding: 6 });
+      if (path?.length) return path;
+      if (stage === 'local') return WIDEN_LATER;
+    }
     path = attempt({ padding: 16, maxNodes: 4000 });
     if (path?.length) return path;
     return path;
+  }
+
+  // Path-search frame budget. Every walker in the current area may start a
+  // grid search in the same frame, and a failed search followed by its wide
+  // retry can take 100+ ms alone, so frames stalled as NPC counts grew. Once
+  // searches this frame have used PATH_SEARCH_FRAME_BUDGET_MS, further walkers
+  // wait a frame (they idle and retry, exactly as after a failed search, but
+  // without the failure backoff), and a failed local search defers its wide
+  // retry to a later frame. The first search of a frame always runs. Frames are
+  // js/runtime-frame-scheduler.js frame ids (every game loop, rendered or
+  // menu-throttled); without the scheduler nothing is deferred.
+  const PATH_SEARCH_FRAME_BUDGET_MS = 4;
+  let pathBudgetFrame = null, pathBudgetSpentMs = 0;
+  const nowMs = () => globalThis.performance?.now?.() ?? Date.now();
+  function pathBudgetRemainingMs() {
+    const frame = window.RuntimeFrameScheduler?.frameId?.();
+    if (!Number.isFinite(frame)) return Infinity;
+    if (frame !== pathBudgetFrame) { pathBudgetFrame = frame; pathBudgetSpentMs = 0; }
+    return PATH_SEARCH_FRAME_BUDGET_MS - pathBudgetSpentMs;
+  }
+  function spendPathBudget(ms) {
+    pathBudgetSpentMs += ms;
+    if (ms > (debugStats.pathSearchMaxMs || 0)) debugStats.pathSearchMaxMs = +ms.toFixed(1);
+    if (pathBudgetSpentMs > (debugStats.pathSearchFrameMaxMs || 0)) debugStats.pathSearchFrameMaxMs = +pathBudgetSpentMs.toFixed(1);
   }
 
   // Seats and beds are furniture the NPC is meant to end up on, so their own
@@ -430,6 +504,7 @@
     const wandering = walker.state === 'station-wander' && walker._wanderTarget; // Recovery must preserve the active wander destination, not return to its station.
     const target = walker._exitSpot ? { ...walker._exitSpot, routeId: 'exit:' + walker._exitToArea } : wandering || walker.currentScheduleTarget; // Exit coordinates belong to the current map.
     if (!target || !Number.isFinite(target.c) || !Number.isFinite(target.r) || typeof walker._tryStartGridPath !== 'function') return false;
+    window.GroundObstacleAvoidance?.resetNpc?.(walker); // A fresh global route invalidates its local detour.
     walker._npcPathFailKey = null; // The cached failure was for the world before this blocker mattered.
     walker.routePath = null; walker._routePathTargetKey = null;
     walker.routeNode = null; walker.routeTarget = null; walker._gridPath = null;
@@ -449,7 +524,7 @@
     return false;
   }
 
-  const cliffDebug = { started: 0, completed: 0, replanFailures: 0 }; // On-device diagnostic for scheduled NPC cliff routes.
+  const cliffDebug = { started: 0, completed: 0, intentionalDrops: 0, replanFailures: 0, retriesSkipped: 0 }; // On-device diagnostic for scheduled NPC cliff routes.
   function cliffNetwork(area) {
     const g = deps?.isZoneArea?.(area) && deps.npcGridForArea(area);
     return g && window.CliffRouteNetwork?.forGrid?.(g, {
@@ -468,7 +543,45 @@
     return edge ? { edge, net } : null;
   }
 
+  function planNpcDrop(walker, toC, toR) {
+    if (!walker?.root?.position || ![toC, toR].every(Number.isFinite) ||
+        !deps?.isZoneArea?.(walker.area)) return null;
+    const net = cliffNetwork(walker.area), g = deps.npcGridForArea(walker.area); // Same terrain and components as the climb graph.
+    return window.CliffRouteNetwork?.findIntentionalDrop?.(net, g,
+      walker.root.position.x, walker.root.position.z, toC + 0.5, toR + 0.5, {
+        isBoundary: t => window.MapBoundaryGuard?.isBoundaryTile?.(t) || false,
+        isSolid: deps.isSolid,
+        canLand: (col, row) => isNpcTileWalkable(walker.area, col, row),
+      }) || null;
+  }
+
+  function beginNpcDrop(walker, drop) {
+    const startY = deps.tileSurfaceYInArea(drop.startTile, walker.area); // Existing terrain-height adapter matches normal cliff climbing.
+    const endY = deps.tileSurfaceYInArea(drop.landTile, walker.area); // Landing height for the short jump-down animation.
+    walker._npcCliffClimb = {
+      drop: { startX: walker.root.position.x, startZ: walker.root.position.z, startY,
+        endX: drop.landingX, endZ: drop.landingZ, endY }, elapsed: 0,
+    }; // The scheduled walker tick owns the leap until its feet land.
+    walker._npcCliffGoal = null;
+    walker._npcCliffApproach = null; walker._npcCliffApproachKey = null; walker._npcCliffApproachFailure = null;
+    walker._gridPath = null; walker.routePath = null; // Re-plan on the lower shelf, not toward a stale upper handhold.
+    cliffDebug.started++;
+    cliffDebug.intentionalDrops++;
+  }
+
+  // Retreat destinations across a nearby ledge are reachable without a long
+  // climb: prove the landing and a real swept path onward before selecting cover.
+  function canNpcReachByDrop(area, x, z, toC, toR) {
+    const walker = { area, root: { position: { x, z } } }; // Read-only planning proxy for the same walker descent predicate.
+    const drop = planNpcDrop(walker, toC, toR);
+    if (!drop) return false;
+    const continuation = findNpcPath(area, drop.landingX, drop.landingZ, toC, toR,
+      { padding: 5, maxNodes: 650 }); // Lower-shelf footpath must exist (an empty path means already there).
+    return continuation !== null;
+  }
+
   function beginNpcCliff(walker, edge) {
+    walker._npcCliffApproachFailure = null;
     walker._npcCliffClimb = {
       route: edge.route, entry: edge.entry,
       index: edge.entry, exit: edge.entry === 0 ? edge.route.upperNode : 0,
@@ -484,6 +597,25 @@
     if (!climb) return false;
     const root = walker.root;
     if (!root?.position || !deps?.isZoneArea?.(walker.area)) { walker._npcCliffClimb = null; return false; }
+    if (climb.drop) {
+      const d = climb.drop; // One committed downhill leap; no further pathfinding occurs until it lands.
+      climb.elapsed = Math.min(0.42, climb.elapsed + Math.max(0, dt || 0));
+      const t = Math.min(1, climb.elapsed / 0.42);
+      root.position.x = d.startX + (d.endX - d.startX) * t;
+      root.position.z = d.startZ + (d.endZ - d.startZ) * t;
+      root.position.y = d.startY + (d.endY - d.startY) * t * t + Math.sin(t * Math.PI) * 0.24;
+      walker._cliffNpcY = root.position.y;
+      if (climb.elapsed >= 0.42) {
+        root.position.set(d.endX, d.endY, d.endZ);
+        walker._npcCliffClimb = null; walker._cliffNpcY = null;
+        walker.state = 'idle';
+        if (Number.isFinite(walker.footing)) window.FallSystem?.land?.(walker, {
+          dropWorld: Math.max(0, d.startY - d.endY), deliberate: true, source: 'intentional cliff descent',
+        }); // NPCs with ResourceSystem Footing pay the same landing cost as creatures.
+        cliffDebug.completed++;
+      }
+      return true;
+    }
     if (climb.index === climb.exit && !climb.start) {
       walker._npcCliffClimb = null;
       walker._cliffNpcY = null;
@@ -523,8 +655,10 @@
     const originalMoveToward = walker.moveToward;
     walker.moveToward = function collisionAwareNpcMoveToward(tx, tz, dt) {
       if (!deps || !this.root?.position) return originalMoveToward.call(this, tx, tz, dt);
-      if (this._npcCliffClimb) return false; // The NPC update loop owns each successive hop.
+      if (this._npcCliffClimb) { window.GroundObstacleAvoidance?.resetNpc?.(this); return false; } // Cliff traversal has its own movement owner.
       const goal = this._npcCliffGoal || { c: Math.floor(tx), r: Math.floor(tz) };
+      const directDrop = planNpcDrop(this, goal.c, goal.r); // Only a lower reachable shelf triggers a deliberate leap.
+      if (directDrop) { beginNpcDrop(this, directDrop); return false; }
       const crossing = npcCliffEdge(this, goal.c, goal.r);
       if (crossing) {
         const { edge } = crossing, node = edge.route.nodes[edge.entry];
@@ -534,9 +668,19 @@
         // inconvenient mountain. The collision wrapper still validates it.
         const key = this.area + ':' + edge.route.id + ':' + edge.entry;
         if (this._npcCliffApproachKey !== key || !this._npcCliffApproach?.length) {
+          const col = Math.floor(this.root.position.x), row = Math.floor(this.root.position.z); // Start tile for the retry check.
+          const failure = this._npcCliffApproachFailure; // A rebuilt route object permits a fresh search immediately.
+          const now = Date.now(); // Uses the same clock as normal NPC path retries.
+          if (failure?.key === key && failure.route === edge.route &&
+              failure.col === col && failure.row === row && now < failure.retryAt) {
+            cliffDebug.retriesSkipped++;
+            return false;
+          }
+          const path = findNpcPath(this.area, this.root.position.x, this.root.position.z,
+            Math.floor(node.x), Math.floor(node.z), { padding: 12, maxNodes: 7500 }); // Reuse the collision-aware walker planner.
           this._npcCliffApproachKey = key;
-          this._npcCliffApproach = findNpcPath(this.area, this.root.position.x, this.root.position.z,
-            Math.floor(node.x), Math.floor(node.z), { padding: 12, maxNodes: 7500 }) || [];
+          this._npcCliffApproach = path || [];
+          this._npcCliffApproachFailure = path ? null : { key, route: edge.route, col, row, retryAt: now + PATH_FAILURE_RETRY_MS };
         }
         const wp = this._npcCliffApproach[0];
         if (!wp) { cliffDebug.replanFailures++; return false; }
@@ -566,7 +710,26 @@
         return false;
       }
 
-      if (_npcStepIsClear(this, startX, startZ, desiredX, desiredZ, { ignoreFurnitureTile: seatFurnitureTile })) { _noteWalkerProgress(this, dt, false); return arrived; }
+      const directClear = _npcStepIsClear(this, startX, startZ, desiredX, desiredZ, { ignoreFurnitureTile: seatFurnitureTile });
+      const avoidance = window.GroundObstacleAvoidance, activeRoute = avoidance?.hasNpcRoute?.(this); // A single weak lookup in ordinary movement.
+      if ((!directClear || activeRoute) && avoidance) {
+        const rendered = !seatOverlap && !crossing && this.area === deps.getCurrentArea?.() && this.root.parent && this.root.visible !== false && !this._npcLodFar && !window.NpcViewFrustumCull?.wasOffscreen?.(this);
+        if (rendered) {
+          const travel = Math.hypot(desiredX - startX, desiredZ - startZ);
+          const route = avoidance.steerNpc(this, this.area, startX, startZ, tx, tz, 1,
+            (x,z) => isNpcPositionWalkable(this.area,x,z), dt, !directClear,
+            (ax,az,bx,bz) => canNpcTraverse(this.area,ax,az,bx,bz));
+          if (route && travel > 1e-6) {
+            const step = Math.min(travel, route.waypointDistance), x = startX + route.x * step, z = startZ + route.y * step;
+            if (_npcStepIsClear(this, startX, startZ, x, z)) {
+              this.root.position.x = x; this.root.position.z = z;
+              this.applyFacingDeadzone?.(-Math.atan2(route.y,route.x)+Math.PI/2,.15);
+              _noteWalkerProgress(this,dt,false); return false; // The original schedule target alone determines arrival.
+            }
+          }
+        } else if (activeRoute) avoidance.resetNpc(this);
+      }
+      if (directClear) { _noteWalkerProgress(this,dt,false); return arrived; }
 
       const resolved = _resolveBlockedStep(this, startX, startZ, desiredX, desiredZ, { ignoreFurnitureTile: seatFurnitureTile });
       this.root.position.x = resolved.x;
@@ -580,7 +743,7 @@
 
     if (typeof walker._tryStartGridPath === 'function') {
       walker._tryStartGridPath = function collisionAwareNpcGridPath(target) {
-        if (!target || !this.root?.position) return false;
+        if (!target || !this.root?.position || this._npcCliffClimb) return false; // A scheduled replan must not restart a committed midair descent.
         // The scheduler retries this every frame while a target is unreachable
         // (occupied seat, walled-off tile), and a failed swept A* explores its
         // whole bounded box. Remember the failure briefly; a new target, area or
@@ -588,17 +751,39 @@
         const failKey = this.area + '|' + target.c + ',' + target.r + '|' + Math.floor(this.root.position.x) + ',' + Math.floor(this.root.position.z) + '|' + targetOccupiesFurniture(target);
         const now = Date.now();
         if (this._npcPathFailKey === failKey && now < this._npcPathFailUntil) { debugStats.pathFailuresSkipped++; return false; }
+        const directDrop = planNpcDrop(this, target.c, target.r); // A nearby downhill shortcut beats a distant handhold.
+        if (directDrop) { beginNpcDrop(this, directDrop); return true; }
         const edge = npcCliffEdge(this, target.c, target.r);
         const foot = edge?.edge.route.nodes[edge.edge.entry];
         const waypointTarget = foot ? { c: Math.floor(foot.x), r: Math.floor(foot.z) } : target;
-        const path = findNpcPathWithFallbacks(this.area, this.root.position.x, this.root.position.z, waypointTarget, foot ? false : targetOccupiesFurniture(target));
+        const budgetLeft = pathBudgetRemainingMs();
+        if (budgetLeft <= 0) { debugStats.pathSearchesDeferred = (debugStats.pathSearchesDeferred || 0) + 1; return false; }
+        const searchKey = failKey + '|' + waypointTarget.c + ',' + waypointTarget.r;
+        const stage = budgetLeft === Infinity ? 'both' : this._npcPathWidenKey === searchKey ? 'wide' : 'local';
+        const searchStart = nowMs();
+        let path = findNpcPathWithFallbacks(this.area, this.root.position.x, this.root.position.z, waypointTarget, foot ? false : targetOccupiesFurniture(target), stage);
+        if (budgetLeft !== Infinity) spendPathBudget(nowMs() - searchStart);
+        this._npcPathWidenKey = null;
+        if (path === WIDEN_LATER) {
+          if (pathBudgetRemainingMs() <= 0) { // Wide retry next frame, from the same tile toward the same target.
+            this._npcPathWidenKey = searchKey;
+            debugStats.pathWideSearchesDeferred = (debugStats.pathWideSearchesDeferred || 0) + 1;
+            return false;
+          }
+          const wideStart = nowMs();
+          path = findNpcPathWithFallbacks(this.area, this.root.position.x, this.root.position.z, waypointTarget, foot ? false : targetOccupiesFurniture(target), 'wide');
+          spendPathBudget(nowMs() - wideStart);
+        }
         if (foot) this._npcCliffGoal = { c: target.c, r: target.r }; // Used by moveToward even when the next grid waypoint is on the lower tier.
         if (!path?.length && !foot) {
+          this._npcPathFailStreak = this._npcPathFailKey === failKey ? (this._npcPathFailStreak || 0) + 1 : 0;
           this._npcPathFailKey = failKey;
-          this._npcPathFailUntil = now + PATH_FAILURE_RETRY_MS;
+          this._npcPathFailUntil = now + Math.min(PATH_FAILURE_RETRY_MAX_MS, PATH_FAILURE_RETRY_MS * 2 ** Math.min(this._npcPathFailStreak, 8));
+          debugStats.pathFailureBackoffs = (debugStats.pathFailureBackoffs || 0) + (this._npcPathFailStreak ? 1 : 0);
           return false;
         }
         this._npcPathFailKey = null;
+        this._npcPathFailStreak = 0;
         this._gridPath = path?.length ? path : [waypointTarget]; // One final entry check if already standing at the climb foot.
         this._gridPathTargetKey = target.routeId + '|' + target.c + ',' + target.r;
         debugStats.pathReplans++;
@@ -637,7 +822,16 @@
     Object.defineProperty(array, '__npcCollisionAwarePush', { value: true, configurable: true });
     array.push = function npcCollisionAwareWalkerPush(...walkers) {
       for (const walker of walkers) decorateWalkerCollision(walker);
-      return originalPush.apply(this, walkers);
+      const length = originalPush.apply(this, walkers);
+      for (const walker of walkers) window.NpcHeldEquipment?.registerWalker?.(walker); // Adopt after collision decoration and insertion.
+      return length;
+    };
+    const originalSplice = array.splice; // Preserve native insertion/removal semantics.
+    array.splice = function npcHeldRosterSplice(...args) {
+      const removed = originalSplice.apply(this, args);
+      for (const walker of removed) if (!this.includes(walker)) window.NpcHeldEquipment?.unregisterWalker?.(walker);
+      for (let i = 2; i < args.length; i++) window.NpcHeldEquipment?.registerWalker?.(args[i]);
+      return removed;
     };
     return array;
   }
@@ -731,7 +925,7 @@
       ...debugStats,
       cliffRoutes: { ...cliffDebug },
       collisionRadiusTiles: npcCollisionRadiusTiles(),
-      latestChange: 'NPC path searches skip non-improving sweeps and reuse clear footprints. Area routes still skip generated animal-den entrances.',
+      latestChange: 'NPCs can choose safe direct downhill cliff jumps with swept lower-shelf routing; generated animal-den prewarm stays disabled during NPC route searches.',
     };
   }
 
@@ -739,9 +933,11 @@
     init,
     isNpcTileWalkable,
     nearestWalkableTile,
+    teleportWalkerToTile,
     isNpcPositionWalkable,
     canNpcTraverse,
     canNpcBeeline,
+    canNpcReachByDrop, // Fleeing followers can select proven cover across a lower ledge.
     canNpcEscapeExistingOverlap,
     findNpcPath,
     decorateWalkerCollision,

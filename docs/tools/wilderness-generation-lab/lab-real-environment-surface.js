@@ -52,6 +52,16 @@
 
   function refresh() {
     applyOverridesFromUi();
+    // The live surface owns opacity and height; these legacy controls are readouts.
+    const surface = window.EnvironmentSurfaceMicroPlateau?.debugSnapshot?.(); // Uses the selected live mode, even before its rebuild.
+    for (const [id, value] of [['winterOpacity', surface?.opacity], ['winterOpacityNum', surface?.opacity],
+      ['winterHeight', surface?.thickness], ['winterHeightNum', surface?.thickness]]) {
+      const control = document.getElementById(id);
+      if (!control) continue;
+      control.disabled = true;
+      control.title = 'Set by the live game surface';
+      if (Number.isFinite(value)) control.value = String(value);
+    }
     rebuildShimGrid();
     // forceRebuild() only tears down an existing build when a surface is
     // actually still active; if the layer just got disabled, the real

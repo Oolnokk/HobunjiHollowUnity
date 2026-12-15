@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { expandClassicScriptGroups } = require('./classic-script-group-index.js'); // Verifies the shipped held-overlay module cache version, not the old HUD adapter.
 
 const root = path.resolve(__dirname, '..');
 const fireCode = fs.readFileSync(path.join(root, 'docs/js/dungeon-fire.js'), 'utf8');
@@ -102,9 +103,14 @@ const THREE = {
 const window = { THREE };
 const fireStreams = []; // Captures authored particle emitter definitions for the palette/rise regression.
 let heldWeapon = null; // Simulated player-owned modular ranged weapon presented by the shared hand renderer.
+const createdPoints = []; // Every plume emitter's points, to check which ones join the held overlay.
+const gearLinks = new Map(); // HeldObjectRenderOrder.linkGearParticle records: points -> owner weapon plane.
+window.HeldObjectRenderOrder = { HELD_OVERLAY_LAYER: 29, linkGearParticle(particle, owner) { if (owner) gearLinks.set(particle, owner); else gearLinks.delete(particle); return !!owner; } };
 window.AuthoredFurniture = { createEmitterVisual(group, emitter, capacity) {
   fireStreams.push({ group, emitter, capacity });
   const points = new Object3D();
+  points.layers = { mask: 1, enable(layer) { this.mask = (this.mask | (1 << layer)) >>> 0; } };
+  createdPoints.push(points);
   group.add(points);
   return { points, update() {}, dispose() { group.remove(points); } };
 } };
@@ -206,6 +212,8 @@ async function main() {
     object: target,
     onBurn: () => { burns++; return true; },
   }), 'fire-reactive target registers');
+  assert.equal(api.hasTarget('test-ceiling-target'),true,'cached cave targets can detect live registration');
+  assert.equal(api.hasTarget('nonexistent-target'),false,'missing targets report absent without allocating a new registry');
   api.updateProjectile(thrown.projectile, .016);
   assert.doesNotThrow(() => api.contactProjectile(
     thrown.projectile, thrown.projectile.mesh.position, thrown.projectile.mesh.position, 1, .05
@@ -216,6 +224,8 @@ async function main() {
   api.disposeProjectile(thrown.projectile);
   api.disposeProjectile(arrow.projectile);
   assert.equal(api.debugSnapshot().activeVisuals, 0, 'projectile disposal releases every attached flame');
+  assert.ok(createdPoints.length > 0 && createdPoints.every(points => points.layers.mask === 1), 'a flying projectile\'s plume stays on the world layer only');
+  assert.equal(gearLinks.size, 0, 'and is never a gear particle');
   const scene = new Object3D();
   const holder = new Object3D(), plane = new Object3D();
   heldWeapon = new Object3D();
@@ -230,11 +240,21 @@ async function main() {
   assert.equal(api.debugSnapshot().heldAnchorKind, 'metal', 'modular fishing mace uses its assembled metal mask');
   assert.equal(api.debugSnapshot().heldWeaponKey, 'test-bow');
   assert.equal(fireStreams.length, 9, 'held weapons use the same three-stream particle system as projectiles');
+  // The held plume is drawn once, right after its weapon in the held replay (so the redrawn weapon PNG never
+  // covers its base): every emitter joins the held-overlay layer and is linked to the weapon plane, whose
+  // replay scissor is padded to the plume's full rise.
+  const heldPoints = [...gearLinks.keys()];
+  assert.equal(heldPoints.length, 3, 'the three held plume streams are linked as gear particles');
+  assert.ok([...gearLinks.values()].every(owner => owner === plane), 'linked to the held weapon plane');
+  assert.ok(heldPoints.every(points => ((points.layers.mask >>> 29) & 1) === 1), 'on the held-overlay layer');
+  assert.ok(plane.userData.hobunjiDungeonFireVfxPadding > 2, 'the weapon\'s replay scissor covers the plume rise');
   const formerFlame = scene.children.find(child => child.name === 'dungeonFire_chargedHeldWeapon'); // Captures room-owned fire before a simulated ruin-room transition.
   const secondRoom = new Object3D(); // Tests an actual reparent instead of a stale Combat.deps.scene pointer.
   secondRoom.add(holder);
   assert.equal(api.updateHeldVisual(.016), true, 'a charged weapon resumes fire after changing scenes');
   assert.equal(formerFlame.parent, null, 'changing rooms removes particles from the previous scene');
+  assert.ok(heldPoints.every(points => !gearLinks.has(points)), 'the old room\'s plume is unlinked when disposed');
+  assert.equal(gearLinks.size, 3, 'only the new plume is linked');
   assert(secondRoom.children.some(child => child.name === 'dungeonFire_chargedHeldWeapon'),
     'charged fire is created in the weapon\'s new scene');
   holder.visible = false;
@@ -247,12 +267,20 @@ async function main() {
 
   assert.equal(api.consumeNextProjectile(), true, 'firing transfers one charge away from the weapon');
   assert.equal(api.debugSnapshot().heldFire, false, 'the in-hand fire disappears when consumed');
+  assert.equal(gearLinks.size, 0, 'no linked plume outlives the held fire');
+  assert.equal(plane.userData.hobunjiDungeonFireVfxPadding, undefined, 'and the weapon\'s scissor padding is cleared');
   assert.equal(api.armNextProjectile(), true);
   assert.equal(api.debugSnapshot().heldFire, true);
   api.clear();
   assert.equal(api.debugSnapshot().heldFire, false, 'ruin cleanup removes held weapon fire too');
   assert.equal(api.debugSnapshot().reactiveTargets, 0, 'clear removes all fire-reactive targets');
+  assert.equal(api.hasTarget('test-ceiling-target'), false, 'cached cave callers can notice a global registry reset');
 
+  const basketBuilder=mechanismCode.slice(mechanismCode.indexOf('function basketBrazier'),mechanismCode.indexOf('function attachBrazierFire')); // Rounded fixtures participate, but embers and contacts never become outline volumes.
+  assert.match(basketBuilder,/const foot = outlineRound\(new THREE\.Mesh/);
+  assert.match(basketBuilder,/const upperRing = outlineRound\(new THREE\.Mesh/);
+  assert.match(basketBuilder,/const collider = new THREE\.Mesh/);
+  assert.match(basketBuilder,/const ember = new THREE\.Mesh/);
   const sourceBuilder=mechanismCode.slice(mechanismCode.indexOf('function buildSourceBrazier'),mechanismCode.indexOf('function buildNet'));
   assert(sourceBuilder.includes('world.group.add(group)'),
     'the source brazier belongs to the composer-owned group and is removed on clear/reroll');
@@ -271,6 +299,7 @@ async function main() {
     mechanismCode.includes('brazier.cleansed=window.DevRandomRuinLichThemes?.clearPlasmRadius?.(point.x,point.z,brazier.radius)||0;') &&
     !mechanismCode.includes('brazer=>'),
     'Kanthic cleansing callback consistently uses its brazier record');
+  assert(mechanismCode.includes('brazier.activated=true')&&!mechanismCode.includes('if(!brazier.cleansed)'),'a valid cleansing brazier ignition still succeeds if an ordinary torch has already cleared the oil');
   assert(mechanismCode.includes('mesh.userData.projectileCoverHeightTiles=height') &&
     mechanismCode.includes('mesh.userData.projectileCoverHalfXTiles=halfX') &&
     mechanismCode.includes('delete mesh.userData.projectileCoverHeightTiles') &&
@@ -289,7 +318,7 @@ async function main() {
     'ceiling payloads drop vertically through the shared Burden impact resolver');
   assert(themeCode.includes('function clearPlasmRadius(') &&
     themeCode.includes('clearPlasmRadius,') &&
-    themeCode.includes('room.plasm.delete(key)'),
+    themeCode.includes('patch.plasm.delete(key)'),
     'Kanthic cleansing removes live plasm tiles and rebuilds affected surfaces');
   assert(burdenCode.includes('BURDEN_FACTORIES') &&
     burdenCode.includes('BURDEN_IMPACT_HANDLERS') &&
@@ -300,10 +329,8 @@ async function main() {
     'the charged fire uses production player-held plane and assembled modular source exports');
   assert(rangedCode.includes('window.DungeonFire?.updateHeldVisual?.(dt)'),
     'the regular ranged frame must animate the already-armed held weapon before firing');
-  const heldOverlayCode = fs.readFileSync(path.join(root, 'docs/js/held-object-render-order.js'), 'utf8'); // Confirms every world-up particle stays inside the shared weapon x-ray replay.
-  assert(heldOverlayCode.includes('hobunjiDungeonFireVfxPadding') &&
-    /held-object-render-order\.js\?v=[A-Za-z0-9_-]+/.test(fs.readFileSync(path.join(root, 'docs/js/tool-icon-render.js'), 'utf8')), // Any token: scripts/check-cache-busts.js moves it whenever the module changes, so pinning one value breaks on every later edit.
-    'the authored flame padding is supported and the dynamic loader still carries a cache token');
+  assert(/held-object-render-order\.js\?v=[A-Za-z0-9_-]+/.test(expandClassicScriptGroups(fs.readFileSync(path.join(root, 'docs/index.html'), 'utf8'))), // Any token: the pre-game services manifest owns held overlay cache refresh independently of the HUD adapter.
+    'the parser-ordered rendering manifest carries the held overlay cache token');
   assert(rangedCode.includes('const dungeonFire = window.DungeonFire?.consumeNextProjectile?.() === true;') &&
     rangedCode.includes('shotOptions?.dungeonFire === true && i > 0'),
     'only one player projectile in a volley consumes the one-shot fire charge');

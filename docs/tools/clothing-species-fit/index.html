@@ -41,11 +41,17 @@
 
       <section>
         <h2>Mode</h2>
-        <div class="modes" style="grid-template-columns:repeat(4,1fr)">
+        <div class="modes" style="grid-template-columns:repeat(3,minmax(0,1fr))">
           <button data-mode="transform" class="active">Base transform</button>
           <button data-mode="body">Grid only</button>
           <button data-mode="fit">Species fit</button>
+          <button data-mode="quad">Quad corners</button>
+          <button data-mode="hole">Hood hole</button>
+          <button data-mode="pin">Pin outline</button>
           <button data-mode="preview">Preview</button>
+          <button data-mode="protect">Protect pixels</button>
+          <button data-mode="headband">Band spline</button>
+          <button data-mode="rear-paint">Paint rear</button>
         </div>
         <div id="help" class="help" style="margin-top:6px"></div>
       </section>
@@ -58,6 +64,7 @@
           <label class="small"><input id="showMeshes" type="checkbox" checked> grids</label>
         </div>
         <div class="row"><label class="small"><input id="match3D" type="checkbox" checked> Match 3D portrait in 2D</label></div>
+        <div class="row"><label class="small"><input id="showHair" type="checkbox"> Hair, eyes &amp; beard on preview character</label></div>
         <div id="match3DStatus" class="small" aria-live="polite">Preparing game-matched front portrait…</div>
         <div class="small">When enabled, the 2D canvas shows the same front portrait texture used by the 3D rig, projected onto the editable 6×6 canvas. Turn off to inspect uncolored original PNG pixels. Grid coordinates and PNG exports remain unchanged. Procedural neck, hands, and feet appear only in 3D.</div>
         <div class="field"><label for="opacity">Warped garment opacity</label><input id="opacity" type="range" min="0" max="1" step=".05" value=".78"></div>
@@ -78,6 +85,44 @@
         <div class="small">Saved separately for body and headwear per species+gender. In Base Transform mode, drag the canvas to reposition the selected art.</div>
       </section>
 
+      <section id="hoodHoleSection" hidden>
+        <h2>Hood opening deform</h2>
+        <div class="small">Uses the beard mask tool's hood-opening detection. In <b>Hood hole</b> mode, drag the yellow opening corners. The opening follows the quad and every layer of the hood moves together; cloth between the opening rim (cyan; bright cyan shows where it will end up) and the hood outline (dashed magenta) follows with the falloff below, so the outline never moves.</div>
+        <div class="row"><label class="small"><input id="holeEnabled" type="checkbox"> apply hood-opening deform</label></div>
+        <div class="field"><label for="holeRate">Falloff rate with distance from the opening (0 = even spread to the outline, higher = concentrated around the hole)</label><div class="row"><input id="holeRate" type="range" min="0" max="12" step="0.05" value="1.5"><input id="holeRateNumber" type="number" min="0" max="12" step="0.05" value="1.5" aria-label="Falloff rate"></div></div>
+        <div class="field" id="holeTrimField"><label for="holeTrimFollow">Trim follows the opening (0 = moves like the base cloth, 1 = rides along with the hole, uncovering the base where it moves away)</label><div class="row"><input id="holeTrimFollow" type="range" min="0" max="1" step="0.01" value="1"><input id="holeTrimFollowNumber" type="number" min="0" max="1" step="0.01" value="1" aria-label="Trim follow"></div></div>
+        <div class="row"><label class="small"><input id="holeLayerColors" type="checkbox" checked> colour each layer while editing the opening</label></div>
+        <div id="holeLegend" class="hole-legend" aria-label="Hood layers"></div>
+        <div class="row"><button type="button" id="holeReset">Reset opening corners</button></div>
+        <div id="holeStatus" class="small" aria-live="polite"></div>
+      </section>
+
+      <section id="pinSection" hidden>
+        <h2>Pinned outline</h2>
+        <div class="small">In <b>Pin outline</b> mode the item is shown untransformed. Paint along the parts of its silhouette that must not move; the brush snaps to the outline pixels it covers (red). After the fit and hood-hole deform, pinned pixels return to exactly where they are in the original art and the cloth around them follows smoothly. Saved per item.</div>
+        <div class="field"><label for="pinBrush">Brush radius (sprite px)</label><div class="row"><input id="pinBrush" type="range" min="1" max="12" step="0.5" value="3"><input id="pinBrushNumber" type="number" min="1" max="12" step="0.5" value="3" aria-label="Pin brush radius"></div></div>
+        <div class="field"><label for="pinSigma">Falloff radius around pinned pixels (sprite px)</label><div class="row"><input id="pinSigma" type="range" min="2" max="40" step="0.5" value="8"><input id="pinSigmaNumber" type="number" min="2" max="40" step="0.5" value="8" aria-label="Pin falloff radius"></div></div>
+        <div class="row"><label class="small"><input id="pinErase" type="checkbox"> erase pins</label><button type="button" id="pinClear">Clear pins</button></div>
+        <div class="row"><button type="button" id="pinCopyRear">Copy front pins to rear</button></div>
+        <div class="small">Switch the headwear view to <b>Back</b> to see and paint the rear art's pins (shown mirrored, as the game shows it from behind).</div>
+        <div id="pinStatus" class="small" aria-live="polite"></div>
+      </section>
+
+      <section id="recipeSection">
+        <h2>Fit recipes</h2>
+        <div class="small">A recipe is a saved base transform + 6×6 deformation. Apply it to the current item, or to several items at once (one ZIP). Library recipes come from <code>config/clothing-fit-recipes/</code>.</div>
+        <div class="field"><label for="recipeSelect">Recipe</label><select id="recipeSelect"></select></div>
+        <div id="recipeInfo" class="small" aria-live="polite">Loading recipes…</div>
+        <div class="row"><label class="small"><input id="recipeUseSpecies" type="checkbox" checked> switch to the recipe's starting/target species</label></div>
+        <div class="row"><button type="button" id="recipeApply">Apply to current item</button><button type="button" id="recipeDownload">Download recipe JSON</button></div>
+        <div class="field"><label>Apply to these items and export one ZIP</label><div id="recipeGarments" style="max-height:140px;overflow:auto;border:1px solid #334155;border-radius:6px;padding:4px"></div></div>
+        <div class="row"><button type="button" id="recipeBatch">Apply to ticked items &amp; export</button></div>
+        <div class="field"><label for="recipeName">Save current fit as recipe</label><input id="recipeName" placeholder="Recipe name"></div>
+        <div class="field"><label for="recipeDescription">Description (optional)</label><input id="recipeDescription" placeholder="What the recipe does"></div>
+        <div class="row"><button type="button" id="recipeSave">Save recipe</button><button type="button" id="recipeImport">Import recipe JSON</button><button type="button" id="recipeDelete">Delete saved</button><input id="recipeFile" type="file" accept=".json,application/json" hidden></div>
+        <div id="recipeStatus" class="small" aria-live="polite"></div>
+      </section>
+
       <section>
         <h2>Target grid</h2>
         <div class="row">
@@ -86,6 +131,78 @@
           <button id="redo">Redo</button>
         </div>
         <div class="small">Orange is the normalized starting-sprite source, green is the recorded base transform, and blue adds the local 6×6 corrections.</div>
+      </section>
+
+      <section id="contourFitSection">
+        <h2>Automatic torso outline fit</h2>
+        <div class="row"><label class="small"><input id="contourEnabled" type="checkbox"> fit garment to torso silhouette</label><label class="small"><input id="contourShowOutline" type="checkbox" checked> trace outlines</label></div>
+        <div class="field"><label for="contourStrength">Fit strength</label><input id="contourStrength" type="range" min="0" max="1" step="0.05" value="1"></div>
+        <div class="field"><label for="contourFeather">Protected-area falloff (pixels)</label><input id="contourFeather" type="range" min="4" max="40" step="1" value="14"></div>
+        <div class="row"><button type="button" id="contourPaintMode">Paint protected pixels</button><button type="button" id="contourEraseMode">Erase protection</button></div>
+        <div class="field"><label for="contourBrush">Brush radius (pixels)</label><input id="contourBrush" type="range" min="1" max="24" step="1" value="4"></div>
+        <div class="row"><button type="button" id="contourClear">Clear protected mask</button><button type="button" id="contourMaskPng">Export mask PNG</button></div>
+        <div id="contourStatus" class="small" aria-live="polite">Load a body garment to trace its donor and target torsos.</div>
+        <div class="small">Select <b>Protect pixels</b>, then paint directly over the neck opening or any artwork that must stay fixed. Transparent holes can be protected too. The cyan lines show the target torso edges, the orange lines the starting torso. Protected pixels are tinted magenta. Use a wider falloff for smooth fabric transitions. Every garment/source/target combination saves its own mask; exports bake the result into each PNG layer.</div>
+      </section>
+
+      <section id="headbandSplineSection" hidden>
+        <h2>Seven-point headband / flower crown spline</h2>
+        <div class="row"><label class="small"><input id="headbandEnabled" type="checkbox"> Deform artwork along editable spline</label></div>
+        <div class="field"><label for="headbandEditCurve">Drag which seven nodes?</label>
+          <select id="headbandEditCurve"><option value="source">Map original band (orange)</option><option value="target" selected>Shape fitted band (cyan)</option></select>
+        </div>
+        <div class="field"><label for="headbandView">Head plane to edit</label><select id="headbandView"><option value="front">Front head</option><option value="back">Backplane head (rear)</option></select></div>
+        <div class="row"><button type="button" id="headbandFlipH">Flip selected curve horizontally</button><button type="button" id="headbandFlipV">Flip selected curve vertically</button></div>
+
+        <div class="headband-whole-controls" id="headbandWholeSection">
+          <h2>Whole spline · selected curve</h2>
+          <div class="small">Move, resize or rotate all seven nodes together around the curve's center. Applies to the selected original/target curve on the chosen front/back plane.</div>
+          <div class="headband-whole-field">
+            <label for="headbandWholeX">X position (px)</label>
+            <input id="headbandWholeX" type="range" min="-120" max="120" step="0.1" value="0">
+            <input id="headbandWholeXNumber" type="number" min="-120" max="120" step="0.01" value="0" aria-label="X position px">
+          </div>
+          <div class="headband-whole-field">
+            <label for="headbandWholeY">Y position (px)</label>
+            <input id="headbandWholeY" type="range" min="-120" max="120" step="0.1" value="0">
+            <input id="headbandWholeYNumber" type="number" min="-120" max="120" step="0.01" value="0" aria-label="Y position px">
+          </div>
+          <div class="headband-whole-field">
+            <label for="headbandWholeScaleX">Width (%)</label>
+            <input id="headbandWholeScaleX" type="range" min="20" max="250" step="0.1" value="100">
+            <input id="headbandWholeScaleXNumber" type="number" min="20" max="250" step="0.01" value="100" aria-label="Width %">
+          </div>
+          <div class="headband-whole-field">
+            <label for="headbandWholeScaleY">Height (%)</label>
+            <input id="headbandWholeScaleY" type="range" min="20" max="250" step="0.1" value="100">
+            <input id="headbandWholeScaleYNumber" type="number" min="20" max="250" step="0.01" value="100" aria-label="Height %">
+          </div>
+          <div class="headband-whole-field">
+            <label for="headbandWholeRotation">Rotation (°)</label>
+            <input id="headbandWholeRotation" type="range" min="-60" max="60" step="0.1" value="0">
+            <input id="headbandWholeRotationNumber" type="number" min="-60" max="60" step="0.01" value="0" aria-label="Rotation °">
+          </div>
+          <div class="row"><label class="small"><input type="checkbox" id="headbandWholeDrag"> Drag whole curve instead of individual nodes</label></div>
+          <div class="row"><button type="button" id="headbandWholeReset">Reset whole transform</button><button type="button" id="headbandWholeBake">Bake as new baseline</button></div>
+          <div id="headbandWholeStatus" class="small" aria-live="polite">Whole-curve position, width, height and rotation are saved with this garment.</div>
+          <div class="small">The editor limits any edit that would leave the sprite or reverse the left-to-right node order. Individual node dragging or flipping bakes the current whole-curve transform as its new baseline.</div>
+        </div>
+        <div class="row"><button type="button" id="headbandTraceSource">Auto-map original</button><button type="button" id="headbandTraceTarget">Trace authored target</button></div>
+        <div class="row"><button type="button" id="headbandCopy">Copy original to target</button><button type="button" id="headbandReset">Reset both curves</button></div>
+        <div id="headbandRearSection" hidden>
+          <h2>Backplane sprite authoring</h2>
+          <div class="row"><button type="button" id="headbandRearFromFront">Create rear from fitted front</button><button type="button" id="headbandRearFromExisting">Copy existing rear sprite</button></div>
+          <div class="row"><button type="button" id="headbandRearBlank">Blank rear canvas</button><button type="button" id="headbandRearRemove">Remove authored rear</button></div>
+          <div class="field"><label for="headbandRearImport">Import existing rear PNG (native game orientation)</label><input type="file" id="headbandRearImport" accept="image/png"></div>
+          <div class="row"><button type="button" id="headbandRearExport">Export rear PNG (game orientation)</button><button type="button" id="headbandRearEdit">Paint rear pixels</button></div>
+          <div class="row"><button type="button" id="headbandRearDraw">Draw</button><button type="button" id="headbandRearErase">Erase</button><button type="button" id="headbandRearSample">Pick color</button></div>
+          <div class="row"><label class="small">Brush color <input id="headbandRearColor" type="color" value="#a8d0a7" aria-label="Rear sprite paint color"></label><label class="small">Brush radius <input id="headbandRearBrush" type="range" min="1" max="18" step="1" value="2" aria-label="Rear sprite brush radius"></label></div>
+          <div class="row"><label class="small"><input type="checkbox" id="headbandRearFullPlane"> Show full backplane body reference</label></div>
+          <div id="headbandRearStatus" class="small" aria-live="polite">The actual game back-facing head is the tracing reference. Create or import a rear sprite to paint.</div>
+          <div class="small">Painting is in the *visible backplane* orientation. Export reverses the game's behind-view horizontal flip automatically. A distinct <code>behindImage</code> is included in the fitted layers ZIP and the 3D preview. The front image remains unchanged. Use Backplane + Band spline to shape its own seven-node rear curve; use Paint rear to edit unwarped pixels.</div>
+        </div>
+        <div id="headbandStatus" class="small" aria-live="polite">Choose a headband, then drag seven points in Band spline mode.</div>
+        <div class="small">Start with the normal 6×6 transform, then switch to <b>Band spline</b>. Map seven orange points across the original band or crown, then drag seven cyan points into the desired curved position. The whole sprite bends with the spline, preserving its transparency and pixel-art edges. Source and target curves are saved independently for each garment/species pair. Works for headbands, flower crowns and other narrow headwear; ordinary hats and hoods retain their existing grid fitting unless explicitly enabled.</div>
       </section>
 
       <section id="bodyMaskSection">
@@ -142,7 +259,7 @@
       </details>
     </aside>
 
-    <main class="panel">
+    <main class="panel previews">
       <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:7px">
         <div><h2 style="margin:0">2D front portrait / fitting canvas</h2><div id="label" class="small"></div></div>
         <div class="legend">

@@ -28,6 +28,32 @@ const vm = require('node:vm');
   assert.match(source, /folder-baseline/, 'old folders seed recovery from canonical state before future writes');
   assert.match(source, /rollbackRestore/, 'failed restores attempt a canonical folder rollback');
 
+  // Execute the actual folder writer, including the asynchronous directory
+  // boundary, rather than relying exclusively on the simulated adapter below.
+  {
+    const start = folderCoreSource.indexOf('  async function writeRecoveryCheckpoint(');
+    const end = folderCoreSource.indexOf('  async function readRecoveryCheckpoint(', start);
+    assert.ok(start >= 0 && end > start);
+    const record = { reason: 'before I/O', snapshot: { marker: 1 } };
+    let rawOnDisk = null, stringifyCalls = 0, failClose = false;
+    const writable = { async write(raw) { rawOnDisk = raw; }, async close() { if (failClose) throw Error('close failed'); } };
+    const handle = { async getDirectoryHandle() {
+      record.snapshot.marker = 2;
+      return { async getFileHandle() { return { async createWritable() { return writable; } }; } };
+    } };
+    const json = { stringify(value) { stringifyCalls++; return JSON.stringify(value); } };
+    const write = new Function('_state','_handle','RECOVERY_DIR','recoveryFilename','JSON',
+      folderCoreSource.slice(start,end)+'\nreturn writeRecoveryCheckpoint;')('ready',handle,'recovery',slot=>slot,json);
+    const raw = await write('manual',record,{returnSerialized:true});
+    assert.equal(stringifyCalls,1);
+    assert.equal(raw,rawOnDisk);
+    assert.equal(JSON.parse(raw).snapshot.marker,1,'capture precedes the async directory lookup');
+    assert.equal(record.snapshot.marker,2);
+    assert.equal(await write('manual',record),record,'legacy callers keep their original return type');
+    failClose=true;
+    await assert.rejects(write('manual',record,{returnSerialized:true}),/close failed/,'uncommitted bytes must not be returned');
+  }
+
   const store = new Map(); // In-memory localStorage proves browser fallback remains independent from folder files.
   const localStorage = {
     getItem(key) { return store.has(key) ? store.get(key) : null; },
@@ -63,6 +89,8 @@ const vm = require('node:vm');
   let folderSyncs = 0; // Successful/partially-successful canonical write attempts.
   let failNextFolderSyncAfterWrite = false; // Simulates I/O failure after canonical files already changed.
   let failPrimarySnapshotRead = false; // Simulates a malformed canonical world that recovery must repair instead of requiring a successful primary read.
+  let legacyRecoveryWriter = true, mutateRecoveryInput = false; // Exercise old adapters and asynchronous mutation after serialization.
+  let recoverySlotReads = 0; // Counts actual recovery reads requested from the folder adapter.
   let hungRecoverySlot = ''; // Simulates a File System Access read that never settles so the recovery UI timeout path is exercised.
   const folderListeners = []; // Captures LocalSaveFolder status listeners.
   const documentListeners = new Map(); // Captures lifecycle listeners without a browser DOM.
@@ -87,15 +115,18 @@ const vm = require('node:vm');
     getStatus: () => ({ ...folderStatus }),
     onChange(listener) { folderListeners.push(listener); return () => {}; },
     async readRecoveryCheckpoint(slot) {
+      recoverySlotReads++;
       if (slot === hungRecoverySlot) return new Promise(() => {}); // Intentional never-settling I/O used to prove recovery history fails soft.
       return folderRecovery.has(slot) ? structuredClone(folderRecovery.get(slot)) : null;
     },
     async readRecoveryCheckpoints() {
       return Object.fromEntries(['manual', 'campfire', 'auto', 'autoPrevious', 'preRestore'].map(slot => [slot, folderRecovery.get(slot) || null]));
     },
-    async writeRecoveryCheckpoint(slot, record) {
-      folderRecovery.set(slot, structuredClone(record));
-      return record;
+    async writeRecoveryCheckpoint(slot, record, { returnSerialized = false } = {}) {
+      const raw = JSON.stringify(record);
+      folderRecovery.set(slot, JSON.parse(raw));
+      if (mutateRecoveryInput) record.reason = 'mutated after disk write';
+      return returnSerialized && !legacyRecoveryWriter ? raw : record;
     },
     async readPrimarySnapshot() {
       if (failPrimarySnapshotRead) throw new Error('Primary Save Folder contains unreadable character/world file(s): worlds/broken.json');
@@ -191,9 +222,14 @@ const vm = require('node:vm');
   const api = window.HobunjiSaveCheckpoints; // Public API used by folder core, menu UI, and diagnostics.
   assert.ok(api, 'checkpoint manager exposes its public API');
 
+  const statsBuilds = () => window.__hobunjiSaveCheckpointDebug.snapshot().checkpointStatsBuilds;
+  let beforeStats = statsBuilds();
   let manualResult = await api.saveManual(); // Browser fallback manual save is independent from rolling autosave.
   assert.equal(manualResult.ok, true);
   assert.equal(manualResult.folder, false);
+  assert.equal(statsBuilds()-beforeStats,1,'browser manual record builds checkpoint stats exactly once');
+  assert.equal(manualResult.record.stats.bytes,JSON.stringify(manualResult.record.snapshot,(k,v)=>k==='_mesh'?undefined:v).length,'native size is identical to the original canonical replacer');
+  assert.ok(window.__hobunjiSaveCheckpointDebug.snapshot().checkpointNativeSizePasses>0);
   assert.equal(flushes, 1, 'manual save flushes runtime farm/member data before snapshotting');
   assert.ok(store.has('hobunjiSaveCheckpoint.manual.v1'));
   assert.equal(store.has('hobunjiSaveCheckpoint.auto.v1'), false, 'manual save does not overwrite rolling autosave');
@@ -203,14 +239,24 @@ const vm = require('node:vm');
   assert.equal(autoResult.reason, 'load-grace');
   assert.equal(store.has('hobunjiSaveCheckpoint.auto.v1'), false);
 
+  beforeStats = statsBuilds();
   const earlyTravel = await api.saveMapChange({ fromArea: 'farm', toArea: 'town' }); // Completed travel must work during the ordinary timer grace period.
   assert.equal(earlyTravel.ok, true);
+  assert.equal(statsBuilds()-beforeStats,1,'browser travel guard and record share statistics');
   assert.equal(earlyTravel.skipped, undefined);
   assert.equal(store.has('hobunjiSaveCheckpoint.auto.v1'), false);
 
   now += 46_000;
+  beforeStats = statsBuilds();
   autoResult = await api.saveAuto({ reason: 'test-first-auto' });
+  assert.equal(statsBuilds()-beforeStats,1,'browser autosave guard and promotion share statistics');
   assert.equal(autoResult.ok, true);
+  const sameAuto = await api.saveAuto({ reason: 'test-unchanged' });
+  assert.equal(sameAuto.reason, 'unchanged', 'unchanged durable browser checkpoint is skipped');
+  store.delete('hobunjiSaveCheckpoint.auto.v1'); // Model quota eviction or another tab deleting the mirror.
+  const recreatedAuto = await api.saveAuto({ reason: 'test-recreate-evicted-auto' });
+  assert.equal(recreatedAuto.ok, true);
+  assert.equal(recreatedAuto.skipped, undefined, 'cached fingerprint cannot suppress recreating a missing recovery slot');
   const firstAutoRaw = store.get('hobunjiSaveCheckpoint.auto.v1');
   assert.ok(firstAutoRaw, 'first post-grace browser autosave is written');
 
@@ -224,6 +270,11 @@ const vm = require('node:vm');
   assert.equal(store.get('hobunjiSaveCheckpoint.mapChange.v1'), travelRaw);
   assert((await api.listRecoveryChoices()).choices.some(choice => choice.slot === 'mapChange'));
 
+  const parsesBeforeRepeatedGuards = window.__hobunjiSaveCheckpointDebug.snapshot().browserCheckpointParses; // Browser checkpoint parsing should happen once per storage version.
+  for (let i = 0; i < 5; i++) api.evaluateSnapshotForFolderWrite(structuredClone(originalSnapshot));
+  assert.equal(window.__hobunjiSaveCheckpointDebug.snapshot().browserCheckpointParses, parsesBeforeRepeatedGuards,
+    'repeated save integrity guards reuse unchanged browser recovery records instead of reparsing full snapshots');
+
   const legacyMeshRecord = JSON.parse(firstAutoRaw); // Simulates a recovery checkpoint written before treasure meshes were excluded from save data.
   legacyMeshRecord.snapshot.meta.worlds[0].members.char_a.zoneTreasureState = {
     zone_test: { week: 0, placements: [{ col: 1, row: 1, found: false, loot: {}, _mesh: { payload: 'x'.repeat(20_000) } }] },
@@ -233,6 +284,9 @@ const vm = require('node:vm');
   store.set('hobunjiSaveCheckpoint.auto.v1', JSON.stringify(legacyMeshRecord));
   const meshCleanupGuard = api.evaluateSnapshotForFolderWrite(structuredClone(originalSnapshot), { recoveryKind: 'auto' }); // Clean candidate is materially smaller only because runtime mesh junk disappeared.
   assert.equal(meshCleanupGuard.ok, true, 'legacy treasure mesh bloat does not trigger the 40% save-shrink corruption guard');
+  assert.ok(window.__hobunjiSaveCheckpointDebug.snapshot().checkpointLegacySizePasses>0,'legacy mesh exclusions still use compatibility sizing');
+  assert.equal(window.__hobunjiSaveCheckpointDebug.snapshot().browserCheckpointParses, parsesBeforeRepeatedGuards + 1,
+    'an external overwrite of browser recovery data invalidates its cached record');
   store.set('hobunjiSaveCheckpoint.auto.v1', firstAutoRaw);
 
   currentSnapshot.meta.worlds[0].members.char_a.nonGearInventory = {};
@@ -317,6 +371,8 @@ const vm = require('node:vm');
   assert.deepEqual(folderPrimarySnapshot, beforeFirstBadFolderWrite, 'first bad post-upgrade autosave leaves canonical folder untouched');
 
   // A safe canonical autosave advances latest recovery and rotates the seeded baseline.
+  legacyRecoveryWriter = false; // The earlier baseline already covered legacy adapters.
+  const committedBefore = window.__hobunjiSaveCheckpointDebug.snapshot().committedRecoveryMirrors;
   currentSnapshot = structuredClone(beforeFirstBadFolderWrite);
   currentSnapshot.meta.worlds[0].members.char_a.nonGearInventory.turnip = 7;
   now += 30_000;
@@ -324,12 +380,31 @@ const vm = require('node:vm');
   assert.equal(safeFolderStatus.lastError, null);
   assert.deepEqual(folderRecovery.get('auto').snapshot, currentSnapshot, 'successful canonical autosave advances latest folder recovery');
   assert.ok(folderRecovery.has('autoPrevious'), 'seeded baseline rotates into earlier autosave');
+  assert.equal(store.get('hobunjiSaveCheckpoint.auto.v1'), JSON.stringify(folderRecovery.get('auto')));
+  assert.equal(window.__hobunjiSaveCheckpointDebug.snapshot().committedRecoveryMirrors - committedBefore, 2);
+
+  const readsAfterSave = recoverySlotReads; // Recovery rotation already performed the reads needed for this save.
+  for (let i = 0; i < 60; i++) {
+    for (const listener of folderListeners) listener({ ...folderStatus }, { refreshRecovery: false });
+  }
+  assert.equal(recoverySlotReads, readsAfterSave, 'routine status notifications never sweep recovery files');
+
+  const externalCheckpoint = structuredClone(folderRecovery.get('auto')); // Simulates another device adding a recovery checkpoint.
+  externalCheckpoint.reason = 'externally changed checkpoint';
+  folderRecovery.set('manual', externalCheckpoint);
+  await api.syncRecoveryMirrorsFromFolder();
+  assert.equal(recoverySlotReads - readsAfterSave, 6, 'an explicit refresh still reads every recovery slot');
+  assert.equal(api.getStatus().manual.reason, externalCheckpoint.reason, 'explicit refresh imports externally updated checkpoints');
 
   // Create one known-good manual checkpoint in folder-first mode.
   currentSnapshot.meta.worlds[0].members.char_a.nonGearInventory.turnip = 5;
   now += 30_000;
+  mutateRecoveryInput = true;
   manualResult = await api.saveManual();
+  mutateRecoveryInput = false;
   assert.equal(manualResult.ok, true, 'manual save commits through folder-first path');
+  assert.equal(store.get('hobunjiSaveCheckpoint.manual.v1'), JSON.stringify(folderRecovery.get('manual')), 'mirror is exact disk JSON even if input mutates');
+  assert.equal(manualResult.record.reason, folderRecovery.get('manual').reason, 'cached record is the committed disk copy');
   assert.equal(manualResult.folder, true);
   assert.deepEqual(folderRecovery.get('manual').snapshot, folderPrimarySnapshot, 'folder manual checkpoint equals canonical manual snapshot');
   const goodManualFolderRaw = JSON.stringify(folderRecovery.get('manual'));
@@ -489,10 +564,18 @@ const vm = require('node:vm');
   assert.match(folderRecovery.get('mapChange').reason, /town → map_i_temple/);
 
   const gameSource = fs.readFileSync(path.join(repoRoot, 'docs/game.js'), 'utf8'); // Run the real transition functions to verify the save wiring and loading boundary.
-  const transitionSource = gameSource.slice(gameSource.indexOf('      function startSceneTransition(callback)'), gameSource.indexOf('      // ── Enter / exit the interior'));
+  assert.match(gameSource, /const elapsedFrameDt = Math\.max\(0, \(now - lastTime\) \/ 1000\)/, 'transition clock uses uncapped real frame time');
+  assert.match(gameSource, /updateSceneTransition\(elapsedFrameDt\)/, 'slow rendering cannot strand a transition behind the simulation timestep cap');
+  assert.match(gameSource, /const rawFrameDt = Math\.min\(window\.GameFeel\?\.maxFrameDt\?\.\(\) \?\? 0\.04, elapsedFrameDt\)/, 'gameplay physics retains its capped timestep');
+  const transitionStart = gameSource.indexOf('      function startSceneTransition('); // Match the function regardless of optional parameters.
+  const transitionEnd = gameSource.indexOf('      // ── Enter / exit the interior', transitionStart);
+  assert.ok(transitionStart >= 0 && transitionEnd > transitionStart, 'transition source is available');
+  const transitionSource = gameSource.slice(transitionStart, transitionEnd);
   const travelCalls = []; // Captures completed transitions without needing the WebGL game.
   const transitionContext = vm.createContext({ window: { HobunjiSaveCheckpoints: { saveMapChange: entry => travelCalls.push(entry) } }, travelCalls });
   vm.runInContext(`let sceneTransAlpha = 0, sceneTransDir = 0, sceneTransCb = null, sceneTransFromArea = null, currentArea = 'farm';
+    let npcAreaLoaderGeneration = null, sceneTransEpoch = 0, sceneTransPending = false, sceneTransCatchupDone = false;
+    function reconcileNpcAreaSchedules() { return true; }
     const _buildingScenes = new Map();
     const _isBuildingArea = area => area.startsWith('map_i_');
     function catchNpcsOnPlayerAreaTransition() {}
@@ -506,6 +589,151 @@ const vm = require('node:vm');
   assert.equal(travelCalls.length, 1, 'one checkpoint after destination is ready');
   assert.equal(travelCalls[0].fromArea, 'farm');
   assert.equal(travelCalls[0].toArea, 'map_i_barn');
+
+  // The timer must defer the live flush/capture itself, not only its final storage write.
+  folderStatus.state = 'not-configured';
+  folderStatus.autoSyncArmed = false;
+  now += 45_000;
+  const pendingIdleCallbacks = []; // Fake browser idle queue for verifying no gameplay capture occurs during a busy frame.
+  window.requestIdleCallback = callback => pendingIdleCallbacks.push(callback);
+  const flushesBeforeIdle = flushes;
+  const idleSave = api.saveAuto({ reason: 'timer' });
+  assert.equal(flushes, flushesBeforeIdle, 'the automatic timer does not flush gameplay before idle');
+  assert.equal(pendingIdleCallbacks.length, 1, 'the timer requests an idle slice before capturing');
+  currentSnapshot.meta.worlds[0].idleSaveTestMarker = now; // Captured only after the idle callback runs.
+  pendingIdleCallbacks.shift()();
+  const idleResult = await idleSave;
+  assert.equal(idleResult.ok, true, 'the idle autosave writes its deferred live state');
+  assert.equal(flushes, flushesBeforeIdle + 1, 'the live save is captured once in the idle callback');
+  assert.equal(JSON.parse(store.get('hobunjiSaveCheckpoint.auto.v1')).snapshot.meta.worlds[0].idleSaveTestMarker, now,
+    'idle autosave captures the latest state rather than a stale pre-idle snapshot');
+
+
+  // Full localStorage quota must not evict recovery history or block a durable safety copy.
+  async function indexedDbRecoveryRegression(source) {
+    const legacy = new Map(), persisted = new Map();
+    const key = slot => 'hobunjiSaveCheckpoint.' + slot + '.v1';
+    const makeSnapshot = marker => ({ snapshotVersion: 1, meta: { characters: [{ id: 'farmer' }], worlds: [{ id: 'world', marker }] }, farmLayouts: {} });
+    for (const slot of ['manual', 'campfire', 'auto', 'autoPrevious', 'mapChange', 'preRestore']) {
+      legacy.set(key(slot), JSON.stringify({ checkpointVersion: 1, kind: slot, savedAt: 100, snapshot: makeSnapshot(slot) }));
+    }
+    let failCommit = true, current = makeSnapshot('current'), applied = 0, failApply = false;
+    let migrationProtected = false, now = 1_000_000;
+    class RecoveryDate extends Date { static now() { return now; } }
+    const storage = {
+      getItem: k => legacy.get(k) ?? null,
+      setItem() { throw Object.assign(new Error('localStorage quota exceeded'), { name: 'QuotaExceededError' }); },
+      removeItem: k => legacy.delete(k),
+    };
+    // Simulate request callbacks followed by an atomic IDB transaction commit or abort.
+    const indexedDB = {
+      open() {
+        const request = {};
+        queueMicrotask(() => {
+          request.result = {
+            objectStoreNames: { contains: () => true },
+            close() {},
+            transaction(_name, mode) {
+              const tx = {}, draft = new Map(persisted), requests = [];
+              let aborted = false;
+              tx.abort = () => { aborted = true; };
+              const store = {
+                get(k) { const req = {}; requests.push(() => { req.result = draft.get(k); req.onsuccess?.(); }); return req; },
+                put(value, k) { draft.set(k, value); },
+                delete(k) { draft.delete(k); },
+              };
+              tx.objectStore = () => store;
+              queueMicrotask(() => {
+                requests.forEach(run => run());
+                if (aborted || (failCommit && mode === 'readwrite')) { tx.error = new Error('simulated transaction abort'); tx.onabort?.(); return; }
+                persisted.clear(); for (const [k, v] of draft) persisted.set(k, v);
+                tx.oncomplete?.();
+              });
+              return tx;
+            },
+          };
+          request.onsuccess?.();
+        });
+        return request;
+      },
+    };
+    const boot = () => {
+      const window = {
+        __hobunjiGameStarted: true,
+        __hobunjiPlayerProfile: { characterId: 'farmer', worldId: 'world' },
+        HobunjiRuntimeSave: { isReady: () => true, flushNow: () => ({ ok: true }) },
+        HobunjiStorageQuota: { protectRecoveryMigration() { migrationProtected = true; }, finishRecoveryMigration() { migrationProtected = false; } },
+        HobunjiSaveSnapshot: {
+          validate(snapshot) { if (!snapshot?.meta) throw new Error('invalid'); },
+          summary: () => ({}),
+          fingerprint: snapshot => JSON.stringify(snapshot),
+          capture: () => JSON.parse(JSON.stringify(current)),
+          apply(snapshot) { current = JSON.parse(JSON.stringify(snapshot)); applied++; if (failApply) { failApply = false; throw new Error('partial canonical apply'); } },
+        },
+      };
+      const document = { addEventListener() {}, querySelector() { return null; } };
+      const context = vm.createContext({ window, document, localStorage: storage, indexedDB, setTimeout, clearTimeout, Date: RecoveryDate,
+        location: { reload() {} }, console });
+      vm.runInContext(source, context);
+      return window.HobunjiSaveCheckpoints;
+    };
+    let api = boot();
+    let choices = await api.listRecoveryChoices();
+    assert.equal(legacy.size, 6, 'failed migration retains all legacy checkpoints');
+    assert.equal(migrationProtected, true, 'quota eviction stays disabled after failed migration');
+    assert.equal(persisted.size, 0, 'aborted migration cannot publish partial records');
+    assert.ok(choices.choices.some(choice => choice.slot === 'auto' && choice.available));
+    assert.equal((await api.restoreLatestAuto()).ok, false, 'restore requires a durable safety copy');
+    assert.equal(applied, 0);
+
+    failCommit = false;
+    api = boot();
+    choices = await api.listRecoveryChoices();
+    assert.equal(legacy.size, 0, 'legacy copies released only after successful transaction');
+    assert.equal(migrationProtected, false, 'successful migration releases the quota protection');
+    assert.equal(persisted.size, 6, 'all six history slots survive migration');
+    assert.ok(choices.choices.some(choice => choice.slot === 'autoPrevious' && choice.available));
+
+    failCommit = true;
+    assert.equal((await api.restoreLatestAuto()).ok, false, 'failed safety checkpoint write blocks restore');
+    assert.equal(applied, 0);
+    assert.equal(JSON.parse(persisted.get(key('preRestore'))).snapshot.meta.worlds[0].marker, 'preRestore');
+
+    failCommit = false;
+    failApply = true;
+    assert.equal((await api.restoreLatestAuto()).ok, false, 'partial browser apply reports failure');
+    assert.equal(current.meta.worlds[0].marker, 'current', 'partial browser apply rolls back to its durable safety copy');
+    const restored = await api.restoreLatestAuto();
+    assert.equal(restored.ok, true, restored.error || 'recovery works despite full localStorage checkpoint quota');
+    assert.equal(current.meta.worlds[0].marker, 'auto');
+    assert.equal(JSON.parse(persisted.get(key('preRestore'))).snapshot.meta.worlds[0].marker, 'current');
+    assert.equal(persisted.size, 6, 'restoring does not evict other history');
+    api = boot();
+    await api.listRecoveryChoices();
+    assert.equal(api.getStatus().preRestore.snapshot.meta.worlds[0].marker, 'current', 'safety checkpoint survives page reload');
+    assert.equal((await api.restorePreRestore()).ok, true);
+    assert.equal(current.meta.worlds[0].marker, 'current');
+    api = boot(); await api.listRecoveryChoices();
+    await api.saveAuto({ reason: 'visibility-hidden' }); // Establish the hydration timestamp.
+    now += 400_000;
+    current = makeSnapshot('new auto');
+    const beforeRotation = new Map(persisted);
+    failCommit = true;
+    assert.equal((await api.saveAuto({ reason: 'visibility-hidden' })).ok, false);
+    assert.equal(persisted.get(key('auto')), beforeRotation.get(key('auto')));
+    assert.equal(persisted.get(key('autoPrevious')), beforeRotation.get(key('autoPrevious')), 'rotation failure cannot partially update history');
+    failCommit = false;
+    assert.equal((await api.saveAuto({ reason: 'visibility-hidden' })).ok, true);
+    assert.equal(JSON.parse(persisted.get(key('auto'))).snapshot.meta.worlds[0].marker, 'new auto');
+    // A second loaded page sees the committed history when it opens recovery.
+    const other = boot(); await other.listRecoveryChoices();
+    now += 400_000; current = makeSnapshot('newer auto');
+    assert.equal((await api.saveAuto({ reason: 'visibility-hidden' })).ok, true);
+    await other.listRecoveryChoices();
+    assert.equal(other.getStatus().auto.snapshot.meta.worlds[0].marker, 'newer auto');
+    assert.equal(other.getStatus().autoPrevious.snapshot.meta.worlds[0].marker, 'new auto');
+  }
+  await indexedDbRecoveryRegression(source);
 
   console.log('save checkpoint manager folder-first regression: ok');
 })().catch(error => {

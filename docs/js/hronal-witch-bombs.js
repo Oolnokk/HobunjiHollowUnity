@@ -15,8 +15,12 @@
   const THREE = window.THREE;
   const KIND = 'hronalWitchBomb'; // Original/default kind; see VARIANTS below.
   const DEFAULT_FUSE_SECONDS = 10;
-  const BLAST_RADIUS = 4.4;
+  const ENEMY_FUSE_SECONDS = 14; // Shared live fuse for Skeeri and plinth demolitionists.
+  const BLAST_RADIUS = 2.4; // Shared damage, prop destruction, statue vulnerability and throw-preview radius in tiles.
+  const LANDING_CENTER_HEIGHT = .45; // Existing fuse-bomb resting height, shared by ceiling drops and player throw endpoints.
   const BLAST_SFX_KEY = 'witchBombBlast'; // Used once for every successful Witch-bomb detonation.
+  const GROUND_HIT_SFX_KEY = 'witchBombGroundHit'; // Landing thud for any tradition's physical bomb, separate from the fuse blast.
+  const GROUND_HIT_PITCH = Math.pow(2, -9 / 12); // Nine semitones below the recorded large blunt impact.
   const RUIN_MAP_ID = 'map_i_dev_random_ruin';
   const VARIANTS = Object.freeze({
     hronal: Object.freeze({ id:'hronal', kind:'hronalWitchBomb', furnitureKey:'hronalWitchBomb', displayName:'Hronal Witch-bomb', glow:'#ff7417',
@@ -26,7 +30,7 @@
       tag:'ice', damage:20, minimumDamage:4, knockbackPxS:4400, footingDamage:60, frostbittenStamina:58, afflictionBonuses:{bruisedHealth:.3,woundedStamina:.2},
       effect:{ flash:0xaee6ff, tongue:0xdff6ff, gravity:3.4, name:'ice' } }),
     kanthic: Object.freeze({ id:'kanthic', kind:'kanthicWitchBomb', furnitureKey:'kanthicWitchBomb', displayName:'Kanthic Witch-bomb', glow:'#b07dff',
-      tag:'plasm', damage:12, minimumDamage:3, knockbackPxS:320, footingDamage:30, afflictionBonuses:{bruisedHealth:.1}, plasm:{ radius:3.4, ttl:5 }, reverseSfx:true,
+      tag:'plasm', damage:12, minimumDamage:3, knockbackPxS:320, footingDamage:30, afflictionBonuses:{bruisedHealth:.1}, plasm:{ radius:BLAST_RADIUS-1, ttl:5 }, reverseSfx:true,
       effect:{ flash:0x8a55d6, tongue:0xb98cff, gravity:1.4, name:'plasm' } }),
   });
   const KINDS = new Set(Object.values(VARIANTS).map(variant => variant.kind));
@@ -38,7 +42,10 @@
   }
   const dispensers = new Map(); // Stable furniture id -> one live bomb slot.
   const breakables = new Map(); // Explicitly registered destructible props; ordinary furniture is never implicitly removed.
-  const bursts = []; // One small additive flash per active explosion.
+  const bursts = []; // Active instanced explosion effects, retired into their variant pools after fading.
+  const burstPools = new Map(); // Palette name -> reusable meshes and GPU instance buffers.
+  const BURST_POOL_LIMIT = 6; // Bounds retained effects for each tradition after chain reactions.
+  let burstPoolHits=0,burstPoolMisses=0; // Mobile diagnostics for reused versus newly allocated effects.
   let spawnSerial = 0;
   let breakableSerial = 0;
 
@@ -64,18 +71,18 @@
   function groundY({x,z,mapId,y:fromY}) {
     if (String(mapId)===RUIN_MAP_ID && Number.isFinite(Number(fromY))) { // Ruin stories and shaft platforms are dynamic supports, not tile heights.
       const support=window.DynamicSurfaces?.sampleSupport?.(x,z,{minY:Number(fromY)-40,maxY:Number(fromY)+.3,pad:.02});
-      if (support) return support.y+.45;
+      if (support) return support.y+LANDING_CENTER_HEIGHT;
     }
     const tile=tileAt(mapId,x,z),hazard=tileHazard(tile);
     if (hazard==='void') return -8; // Keep falling visibly through a bottomless tile before retiring the burden.
     if (hazard) {
       const deps=window.Combat?.deps,TILE=Number(deps?.TILE)||64;
       const y=Number(deps?.getGroundYAtWorld?.(x,z) ?? deps?.getGroundY?.(x*TILE,z*TILE));
-      return (Number.isFinite(y)?y:0)+.45;
+      return (Number.isFinite(y)?y:0)+LANDING_CENTER_HEIGHT;
     }
     const deps=window.Combat?.deps,TILE=Number(deps?.TILE)||64;
     const y=Number(deps?.getGroundYAtWorld?.(x,z) ?? deps?.getGroundY?.(x*TILE,z*TILE));
-    return (Number.isFinite(y)?y:0)+.45; // Sphere center rests one radius above the sampled support.
+    return (Number.isFinite(y)?y:0)+LANDING_CENTER_HEIGHT; // Sphere center rests one radius above the sampled support.
   }
   function clearDispenserSlot(dispenserId,bomb) {
     const dispenser=dispensers.get(String(dispenserId));
@@ -94,59 +101,92 @@
     bomb.enemyCarrier=null;
     return true;
   }
+  function landingHazard(bomb,world) {
+    let hazard=world?tileHazard(tileAt(bomb.mapId,world.x,world.z)):'void';
+    if (hazard==='void' && bomb.mapId===RUIN_MAP_ID && world &&
+        window.DynamicSurfaces?.sampleSupport?.(world.x,world.z,{minY:world.y-1.2,maxY:world.y+.15,pad:.02}))
+      hazard=''; // A shaft platform is solid even if the shared 2D ruin tile directly beneath it is void.
+    return hazard;
+  }
+  function playGroundHit(bomb,point,centerHeight=LANDING_CENTER_HEIGHT) {
+    if(!point || !Number.isFinite(point.x) || !Number.isFinite(point.z) || landingHazard(bomb,point)) return;
+    playStoneLandingAt(point.x,point.z,bomb.mapId,point.y-centerHeight);
+  }
+  // Shared physical stone landing cue; callers provide the actual contact point, not an object's center.
+  function playStoneLandingAt(x,z,mapId,y){
+    if(![x,z,y].every(Number.isFinite))return;
+    const audio=window.AudioSystem; // Use the normal world-positioned mixer, including 3D bearing, floor elevation and cavern reverb.
+    if(audio?.playObjectSfxKeyAt) audio.playObjectSfxKeyAt(GROUND_HIT_SFX_KEY,x,z,mapId,y,{pitch:GROUND_HIT_PITCH,earshotTiles:14});
+    else audio?.playObjectSfxKey?.(GROUND_HIT_SFX_KEY,1,GROUND_HIT_PITCH);
+  }
   function impact(bomb,cause='impact') {
     if (!bomb || bomb.exploded) return false;
-    if (String(cause).includes('witch-bomb-chain')) {
-      explode(bomb,'chain-reaction');
-      return true;
-    }
+    if (['witch-bomb-chain','melee','weapon','projectile','carrier-hit'].includes(String(cause))) return false; // External strikes and blasts never advance the fuse.
     const world=bomb.group?.getWorldPosition?.(new THREE.Vector3()) || bomb.group?.position;
-    const hazard=world?tileHazard(tileAt(bomb.mapId,world.x,world.z)):'void';
-    if (hazard) {
+    if (landingHazard(bomb,world)) {
       window.Shattercasks?.discardBurden?.(bomb);
       return true;
     }
+    if(String(cause).includes('ground-impact')) playGroundHit(bomb,world); // One physical landing sound; water, lava and unsupported voids make no stone thud.
     return false; // Solid ordinary surfaces catch the bomb intact; its spawn-time fuse keeps running.
+  }
+  function knockFromWeapon(bomb,knockbackPxS,direction) {
+    if (!bomb || !KINDS.has(bomb.kind) || bomb.exploded || bomb.carried || bomb.flying || bomb.hanging || bomb.plinthAttached) return false;
+    const speed=Number(knockbackPxS)/(Number(window.Combat?.deps?.TILE)||64); // Convert combat knockback into world tiles/sec for Burden ballistics.
+    const dx=Number(direction?.x),dz=Number(direction?.z),length=Math.hypot(dx,dz); // Use the committed attack bearing, not the vector from attacker to bomb.
+    if (!Number.isFinite(speed)||speed<=0||!Number.isFinite(length)||length<1e-6) return false;
+    const launch={x:dx/length*speed,y:4.5,z:dz/length*speed}; // Brief hop keeps the bomb clear of the floor while its horizontal impulse carries it away.
+    return window.Shattercasks?.releaseBurdenWithVelocity?.(bomb,launch,'witch-bomb-weapon-knockback')===true; // Existing swept collision, landing/hazard, and unchanged fuse.
   }
   function buildEffect(targetScene,x,y,z,variant=VARIANTS.hronal) {
     if (!targetScene) return;
     const palette=variant.effect;
-    const group=new THREE.Group(); // One scene root owns the expanding flash and instanced flame tongues.
-    group.name='witch_bomb_'+palette.name+'_burst';
-    group.position.set(x,y,z);
-    targetScene.add(group);
-    const flash=new THREE.Mesh(
-      new THREE.SphereGeometry(.22,12,8),
-      new THREE.MeshBasicMaterial({color:palette.flash,transparent:true,opacity:.92,depthWrite:false,blending:THREE.AdditiveBlending})
-    );
-    flash.name='witch_bomb_'+palette.name+'_flash';
-    flash.renderOrder=12;
-    group.add(flash);
-    // Icy bursts throw sharp crystalline shards instead of flame tongues; plasm throws fat droplets.
-    const count=palette.name==='ice'?44:32;
-    const geometry=palette.name==='ice'?new THREE.ConeGeometry(.055,.42,4,1):palette.name==='plasm'?new THREE.SphereGeometry(.11,8,6):new THREE.ConeGeometry(.075,.34,5,1);
-    const material=new THREE.MeshBasicMaterial({color:palette.tongue,transparent:true,opacity:.94,depthWrite:false,blending:palette.name==='ice'?THREE.NormalBlending:THREE.AdditiveBlending,side:THREE.DoubleSide});
-    const flames=new THREE.InstancedMesh(geometry,material,count);
-    flames.name='witch_bomb_'+palette.name+'_particles';
-    flames.frustumCulled=false;
-    group.add(flames);
-    const parts=[];
-    for(let i=0;i<count;i++){
-      const angle=i*2.399963229728653,speed=1.15+(i%6)*.28;
-      parts.push({x:0,y:0,z:0,vx:Math.cos(angle)*speed,vz:Math.sin(angle)*speed,vy:1.0+(i%5)*.34});
+    let pool=burstPools.get(palette.name);
+    if(!pool){pool=[];burstPools.set(palette.name,pool);}
+    let state=pool.pop();
+    if(state)burstPoolHits++;
+    else {
+      burstPoolMisses++;
+      const group=new THREE.Group(); // Root, flash and GPU instance buffers persist between bursts.
+      group.name='witch_bomb_'+palette.name+'_burst';
+      const flash=new THREE.Mesh(
+        new THREE.SphereGeometry(.22,12,8),
+        new THREE.MeshBasicMaterial({color:palette.flash,transparent:true,opacity:.92,depthWrite:false,blending:THREE.AdditiveBlending})
+      );
+      flash.name='witch_bomb_'+palette.name+'_flash';
+      flash.renderOrder=12;
+      group.add(flash);
+      // Preserve the original variant-specific shapes and blending.
+      const count=palette.name==='ice'?44:32;
+      const geometry=palette.name==='ice'?new THREE.ConeGeometry(.055,.42,4,1):palette.name==='plasm'?new THREE.SphereGeometry(.11,8,6):new THREE.ConeGeometry(.075,.34,5,1);
+      const material=new THREE.MeshBasicMaterial({color:palette.tongue,transparent:true,opacity:.94,depthWrite:false,blending:palette.name==='ice'?THREE.NormalBlending:THREE.AdditiveBlending,side:THREE.DoubleSide});
+      const flames=new THREE.InstancedMesh(geometry,material,count);
+      flames.name='witch_bomb_'+palette.name+'_particles';
+      flames.frustumCulled=false;
+      group.add(flames);
+      const parts=Array.from({length:count},()=>({x:0,y:0,z:0,vx:0,vz:0,vy:0}));
+      state={variantName:palette.name,group,flash,flames,geometry,material,parts,
+        dummy:new THREE.Object3D(),up:new THREE.Vector3(0,1,0),direction:new THREE.Vector3(),
+        age:0,duration:.72,gravity:palette.gravity};
     }
-    const dummy=new THREE.Object3D(),up=new THREE.Vector3(0,1,0),direction=new THREE.Vector3();
-    for(let i=0;i<count;i++){
-      const part=parts[i];
-      direction.set(part.vx,part.vy,part.vz).normalize();
-      dummy.position.set(0,0,0);
-      dummy.quaternion.setFromUnitVectors(up,direction);
-      dummy.scale.setScalar(.72+(i%4)*.12);
-      dummy.updateMatrix();
-      flames.setMatrixAt(i,dummy.matrix);
+    state.group.position.set(x,y,z);
+    state.age=0;state.gravity=palette.gravity;
+    state.flash.scale.setScalar(1);state.flash.material.opacity=.92;
+    state.material.opacity=.94;
+    for(let i=0;i<state.parts.length;i++){
+      const part=state.parts[i],angle=i*2.399963229728653,speed=1.15+(i%6)*.28;
+      part.x=0;part.y=0;part.z=0;
+      part.vx=Math.cos(angle)*speed;part.vz=Math.sin(angle)*speed;part.vy=1.0+(i%5)*.34;
+      state.direction.set(part.vx,part.vy,part.vz).normalize();
+      state.dummy.position.set(0,0,0);
+      state.dummy.quaternion.setFromUnitVectors(state.up,state.direction);
+      state.dummy.scale.setScalar(.72+(i%4)*.12);
+      state.dummy.updateMatrix();
+      state.flames.setMatrixAt(i,state.dummy.matrix);
     }
-    flames.instanceMatrix.needsUpdate=true;
-    bursts.push({group,flash,flames,geometry,material,parts,dummy,up,direction,age:0,duration:.72,gravity:palette.gravity});
+    state.flames.instanceMatrix.needsUpdate=true;
+    targetScene.add(state.group);
+    bursts.push(state);
   }
   // Kanthic: instead of detonating, an explodeable is wrapped in plasm (SubstanceCoverShell,
   // the shared outline-layer covering) and shrunk to nothing; `done` then runs the removal /
@@ -183,60 +223,62 @@
       }
     }
   }
-  // The detonation recording played backwards (Kanthic): decoded once, reversed in place.
-  let reversedBlast=null,reversedLoading=null,reverseContext=null;
-  function playReversedBlast() {
-    const audio=window.AudioSystem,cfg=audio?.objectSfxConfig?.()?.[BLAST_SFX_KEY],settings=audio?.gameAudioConfig?.()||{};
-    if (!cfg?.url || settings.enabled===false) return false;
-    const volume=clamp(Number(cfg.volume)||.95,0,1)*clamp(Number(settings.sfxVolume??1),0,1.5);
-    const Context=window.AudioContext||window.webkitAudioContext;
-    if (!Context || volume<=.002) return false;
-    try {
-      reverseContext||=new Context();
-      reverseContext.resume?.().catch?.(()=>{});
-      const play=()=>{
-        const source=reverseContext.createBufferSource(),gain=reverseContext.createGain();
-        source.buffer=reversedBlast;gain.gain.value=volume;
-        source.connect(gain).connect(reverseContext.destination);source.start();
-      };
-      if (reversedBlast) {play();return true;}
-      if (!reversedLoading) reversedLoading=window.fetch(cfg.url).then(r=>{if(!r.ok)throw new Error('blast sample unavailable');return r.arrayBuffer();})
-        .then(data=>reverseContext.decodeAudioData(data)).then(buffer=>{
-          for (let c=0;c<buffer.numberOfChannels;c++) buffer.getChannelData(c).reverse();
-          reversedBlast=buffer;
-        }).catch(()=>{reversedLoading=null;});
-      reversedLoading.then(()=>{if(reversedBlast)play();else audio.playObjectSfxKey?.(BLAST_SFX_KEY);}); // First blast waits for the decode; a failed decode falls back to the forward cue.
-      return true;
-    } catch(_) {return false;}
+  let legacyScanScene=null,legacyScanEntries=null,explodeDepth=0; // Cache markers only while a nested blast call stack is active.
+  let legacySceneScans=0,legacyScanReuses=0; // Debug evidence of avoided full-scene traversal on chain reactions.
+  function markedBreakables(scene) {
+    if(!scene?.traverse)return [];
+    if(legacyScanScene===scene&&legacyScanEntries){
+      legacyScanReuses++;
+      return legacyScanEntries;
+    }
+    const found=[];
+    scene.traverse(node=>{if(node.userData?.hronalBombBreakable===true)found.push(node);});
+    legacySceneScans++;
+    // Registered breakables use the fast Map path. Nested chain reactions share a
+    // snapshot until the outermost explosion completes. Two independent explosions
+    // in one tick must rescan: the first could have spawned new breakable props.
+    legacyScanScene=scene;legacyScanEntries=found;
+    return found;
   }
-  function breakNearby(mapId,x,z,radius,variant=VARIANTS.hronal) {
+  function invalidateLegacyBreakableScan() {
+    // A break callback can author a replacement prop before the outermost chain blast.
+    legacyScanScene=null;legacyScanEntries=null;
+  }
+  function breakNearby(mapId,x,z,radius,variant=VARIANTS.hronal,height=null) {
+    const point=new THREE.Vector3(),radiusSq=radius*radius; // One world-position scratch for this blast.
     for (const [id,record] of [...breakables]) {
       if (record.mapId!==mapId || !record.object?.parent) continue;
       record.object.updateWorldMatrix?.(true,true);
-      const p=record.object.getWorldPosition?.(new THREE.Vector3()) || record.object.position;
-      if (!p || Math.hypot(p.x-x,p.z-z)>Math.min(radius,Number(record.radius)||radius)) continue;
+      point.set(0,0,0); // Some authored groups and test stubs add into the target rather than overwrite it.
+      const p=record.object.getWorldPosition?.(point) || record.object.position;
+      const limit=Math.min(radius,Number(record.radius)||radius);
+      if (!p || (p.x-x)**2+(p.z-z)**2+(Number.isFinite(height)?(p.y-height)**2:0)>limit*limit) continue;
+      const impactY=p.y; // Capture before the scratch vector is reused or Kanthic defers completion.
       const finish=()=>{
+        invalidateLegacyBreakableScan(); // onBreak may mount new userData-marked destructibles.
         let removed=true;
-        try { if (typeof record.onBreak==='function') removed=record.onBreak(record.object,{mapId,x,y:p.y,z,radius})!==false; }
+        try { if (typeof record.onBreak==='function') removed=record.onBreak(record.object,{mapId,x,y:impactY,z,radius})!==false; }
         catch(error){removed=false;console.warn('[HronalWitchBombs] breakable callback failed',error);}
         if (removed) {record.object.parent?.remove(record.object);breakables.delete(id);}
         else record.object.scale.set(1,1,1);
       };
-      if (variant.plasm) {breakables.delete(id);dissolveWithPlasm(record.object,()=>{record.object.scale.set(1,1,1);finish();breakables.delete(id);});continue;} // Covered and shrunk, then removed.
+      if (variant.plasm) {breakables.delete(id);dissolveWithPlasm(record.object,()=>{record.object.scale.set(1,1,1);finish();breakables.delete(id);});continue;}
       finish();
     }
-    const markedProps=[]; // Collect scene nodes before callbacks or removals can change the traversal.
-    currentScene()?.traverse?.(node=>{
-      if (node.userData?.hronalBombBreakable!==true || node.userData?.hronalBombBreakQueued) return;
+    const markedProps=[];
+    for(const node of markedBreakables(currentScene())){
+      if(!node.parent||node.userData?.hronalBombBreakQueued)continue;
       node.updateWorldMatrix?.(true,false);
-      const p=node.getWorldPosition?.(new THREE.Vector3());
-      if (!p || Math.hypot(p.x-x,p.z-z)>radius) return;
+      point.set(0,0,0); // Each candidate must be measured from the origin, not the previous candidate.
+      const p=node.getWorldPosition?.(point);
+      if (!p || (p.x-x)**2+(p.z-z)**2+(Number.isFinite(height)?(p.y-height)**2:0)>radiusSq) continue;
       markedProps.push({node,y:p.y});
-    });
+    }
     for (const {node,y} of markedProps) {
       if (!node.parent || node.userData.hronalBombBreakQueued) continue;
       node.userData.hronalBombBreakQueued=true;
       const finish=()=>{
+        invalidateLegacyBreakableScan(); // Newly spawned marked props must be visible to the parent blast.
         try { node.userData.onHronalBombBreak?.({mapId,x,y,z,radius}); }
         catch(error){console.warn('[HronalWitchBombs] breakable callback failed',error);}
         finally { node.parent?.remove(node); }
@@ -244,25 +286,29 @@
       if (variant.plasm) dissolveWithPlasm(node,finish); else finish();
     }
   }
-  function actorsWithin(mapId,x,z,radius) {
-    const deps=window.Combat?.deps,TILE=Number(deps?.TILE)||64,list=[];
+  function actorsWithin(mapId,x,z,radius,y) {
+    const deps=window.Combat?.deps,TILE=Number(deps?.TILE)||64,list=[],seen=new Set();
     const consider=actor=>{
-      if (!actor||actor.health<=0) return;
+      if (!actor||actor.health<=0||seen.has(actor)||window.ActorRegistry?.isElsewhere?.(actor,mapId)) return;
+      seen.add(actor);
       if ((actor.areaId&&actor.areaId!==mapId)||(actor.area&&actor.area!==mapId)) return;
-      if (Math.hypot(Number(actor.x)/TILE-x,Number(actor.y)/TILE-z)<=radius) list.push(actor);
+      if ((window.ThrowCoverTrajectory?.actorDistance?.(actor,{x,y,z},TILE,deps)??Math.hypot(Number(actor.x)/TILE-x,Number(actor.y)/TILE-z))<=radius) list.push(actor);
     };
-    consider(deps?.player);
+    const players=window.ActorRegistry?.getPlayers?.();
+    if(players?.length)for(const actor of players)consider(actor);else consider(deps?.player);
     for (const actor of deps?.hostileObjects||[]) consider(actor);
     return list;
   }
-  function dissolveNearbyExplosives(mapId,x,z,radius,sourceId) { // Kanthic: casks and the like are removed, not detonated.
+  function dissolveNearbyExplosives(mapId,x,z,radius,sourceId,height=null) { // Kanthic: casks and the like are removed, not detonated.
     let count=0;
+    const point=new THREE.Vector3(),radiusSq=radius*radius; // Reuse the same world-position scratch for nearby Burdens.
     for (const burden of window.Shattercasks?.activeBurdenRecords?.(mapId)||[]) {
       if (!burden||burden.id===sourceId||burden.exploded||burden.carried||burden.flying||!burden.group?.parent||KINDS.has(burden.kind)) continue;
       if (burden.kind!=='shattercask'&&burden.kind!=='flameShattercask'&&burden.kind!=='soursap') continue;
       burden.group.updateWorldMatrix?.(true,true);
-      const world=burden.group.getWorldPosition?.(new THREE.Vector3())||burden.group.position;
-      if (!world||Math.hypot(world.x-x,world.z-z)>radius) continue;
+      point.set(0,0,0); // Reset shared scratch for additive world-position helpers.
+      const world=burden.group.getWorldPosition?.(point)||burden.group.position;
+      if (!world||(world.x-x)**2+(world.z-z)**2+(Number.isFinite(height)?(world.y-height)**2:0)>radiusSq) continue;
       burden.exploded=true; // Never detonate while it dissolves (a later hit must not pop it).
       if (dissolveWithPlasm(burden.group,()=>window.Shattercasks?.discardBurden?.(burden))) count++;
     }
@@ -271,6 +317,8 @@
   function explode(bomb,cause='fuse') {
     if (!bomb || bomb.exploded || bomb._witchBombExploding) return false;
     bomb._witchBombExploding=true;
+    explodeDepth++; // Brackets recursive bomb-to-bomb chains; unrelated same-tick blasts must not share stale props.
+    try {
     const variant=variantOfKind(bomb.kind);
     bomb.group?.updateWorldMatrix?.(true,true);
     const position=bomb.group?.getWorldPosition?.(new THREE.Vector3()) || bomb.group?.position;
@@ -278,32 +326,43 @@
     const carrier=window.Shattercasks?.backCarrierPosition?.(bomb); // An expired back-carried fuse explodes exactly at the carrier, not the art offset.
     const x=carrier?.x??position.x,z=carrier?.z??position.z,y=carrier?.y??position.y,mapId=bomb.mapId;
     const scene=bomb.group.parent?.isScene?bomb.group.parent:currentScene();
-    window.Shattercasks?.applyBlast?.(mapId,x,z,{
-      y,sourceId:bomb.id,
+    const outcome=bomb.combatAttackOutcome, responsibleActor=bomb.combatResponsibleActor||null; // Optional authored bomber responsibility, not ambient bombs or dispenser traps.
+    const applyInitialBlast=()=>{window.Shattercasks?.applyBlast?.(mapId,x,z,{
+      y,sourceId:bomb.id,responsibleActor,
       radius:BLAST_RADIUS,damage:variant.damage,minimumDamage:variant.minimumDamage,
       knockbackPxS:variant.knockbackPxS,tag:variant.tag,
       reason:variant.displayName,burningHealth:variant.burningHealth||0,
       footingDamage:variant.footingDamage,footingDamageMultiplier:1.5,
       afflictionBonuses:variant.afflictionBonuses,
     });
-    if (variant.frostbittenStamina) for (const actor of actorsWithin(mapId,x,z,BLAST_RADIUS)) window.ResourceSystem?.addAffliction?.(actor,'frostbittenStamina',variant.frostbittenStamina); // The existing Tothal frost affliction.
+    if (variant.frostbittenStamina) for (const actor of actorsWithin(mapId,x,z,BLAST_RADIUS,y)) {
+      const added=window.ResourceSystem?.addAffliction?.(actor,'frostbittenStamina',variant.frostbittenStamina); // Original Tothal frost amount.
+      if(responsibleActor)window.ResourceSystem?.recordCombatImpact?.(actor,{responsibleActor,damageSource:'skeeriBomb'},added);
+    }};
+    const rs=window.ResourceSystem;
+    if(outcome&&rs?.withAttackOutcome)rs.withAttackOutcome(outcome,applyInitialBlast);else applyInitialBlast();
+    rs?.finishAttackOutcome?.(outcome);
     if (variant.plasm) {
-      dissolveNearbyExplosives(mapId,x,z,BLAST_RADIUS,bomb.id);
+      dissolveNearbyExplosives(mapId,x,z,BLAST_RADIUS,bomb.id,y);
       window.DevRandomRuinLichThemes?.createPlasmPuddle?.(x,z,{radius:variant.plasm.radius,ttl:variant.plasm.ttl,y});
-    } else window.Shattercasks?.triggerBurdenBlastAt?.(mapId,x,z,BLAST_RADIUS,bomb.id);
-    breakNearby(mapId,x,z,BLAST_RADIUS,variant);
+    } else window.Shattercasks?.triggerBurdenBlastAt?.(mapId,x,z,BLAST_RADIUS,bomb.id,null,y);
+    breakNearby(mapId,x,z,BLAST_RADIUS,variant,y);
     buildEffect(scene,x,y,z,variant);
-    if (!(variant.reverseSfx&&playReversedBlast())) window.AudioSystem?.playObjectSfxKey?.(BLAST_SFX_KEY); // Same recording for every variant; Kanthic plays it backwards.
+    if (window.AudioSystem?.playObjectSfxKeyAt) window.AudioSystem.playObjectSfxKeyAt(BLAST_SFX_KEY,x,z,mapId,y,{reverse:!!variant.reverseSfx,earshotTiles:18}); // Real 3D blast origin and the ruin's shared echo space; Kanthic retains reversed playback.
+    else window.AudioSystem?.playObjectSfxKey?.(BLAST_SFX_KEY); // Headless/legacy fallback preserves the semantic cue.
     clearEnemyGrip(bomb); // An explosion must release the carrier's procedural two-hand target before its mesh is removed.
     window.Shattercasks?.discardBurden?.(bomb);
     window.__farmLog?.('[witch-bomb:'+variant.id+'] '+bomb.id+' exploded via '+cause,'world');
     return true;
+    } finally {
+      if(--explodeDepth===0){legacyScanScene=null;legacyScanEntries=null;}
+    }
   }
   function createGroupFactory() {
     for (const variant of Object.values(VARIANTS)) window.Shattercasks.registerBurdenFactory(variant.kind,async()=>{
       const data=await window.AuthoredFurniture?.load?.(variant.furnitureKey);
       if (!data || !window.AuthoredFurniture?.buildGroup) throw new Error(variant.displayName+' authored sphere failed to load.');
-      return {group:window.AuthoredFurniture.buildGroup(data),data,displayName:variant.displayName,onImpact:impact};
+      return {group:window.AuthoredFurniture.buildGroup(data),data,displayName:variant.displayName,onImpact:impact,fallGroundY:groundY};
     });
   }
   async function spawn(options={}) {
@@ -321,6 +380,8 @@
     bomb.fuseSeconds=clamp(options.fuseSeconds??DEFAULT_FUSE_SECONDS,1,120);
     bomb.spawnedAtMs=now(); // Fuse starts when the physical sphere is first registered in the world.
     bomb.impactRadius=.22;
+    const previousDrop=bomb.onDrop; // The player's Action 2 places a Burden directly on the floor rather than sending it through the falling-impact callback.
+    bomb.onDrop=record=>{try{previousDrop?.(record);}finally{const position=record.group?.getWorldPosition?.(new THREE.Vector3())||record.group?.position;playGroundHit(record,position,0);}};
     return bomb; // createHangingBurden already installed the exact onLost callback; wrapping it again would release a tube twice.
   }
   function registerDispenser(mapId,id,root,puzzle={}) {
@@ -385,15 +446,15 @@
     const handRoot=enemy?.avatarRef?.handRigAvatarRoot;
     const scene=enemy?.scene||body?.parent||currentScene();
     const mapId=String(options.mapId||enemy?.areaId||currentArea());
-    if (!body?.isObject3D||!handRoot?.userData||!scene) return null;
+    if (!body?.isObject3D||!handRoot?.userData||!scene || options.canAttach?.() === false) return null;
     const bomb=await spawn({
       mapId,scene,id:options.id||('hronal_witch_bomb_carrier_'+(++spawnSerial)),
       x:0,y:0,z:0,fuseSeconds:options.fuseSeconds??DEFAULT_FUSE_SECONDS,hanging:false,
-      onLost:options.onLost,
+      onLost:options.onLost,onPickup:options.onPickup,
     });
     if (!bomb) return null;
-    if (!body.parent || (Number(enemy.health)||0)<=0) {
-      window.Shattercasks?.discardBurden?.(bomb); // A late async load must not attach an item to an already-despawned/dead enemy.
+    if (!body.parent || (Number(enemy.health)||0)<=0 || options.canAttach?.() === false) {
+      window.Shattercasks?.discardBurden?.(bomb); // A late asset load cannot attach to an invalid, displaced or dead carrier.
       return null;
     }
     const previousPickup=bomb.onPickup,previousLost=bomb.onLost;
@@ -417,22 +478,23 @@
   function dropEnemyBomb(bomb) {
     const enemy=bomb?.enemyCarrier;
     if (!enemy || !bomb.group?.parent) return false;
+    const scene=enemy.scene||currentScene();
+    if (!scene) return false;
     clearEnemyGrip(bomb);
     bomb.group.updateWorldMatrix?.(true,true);
     const p=bomb.group.getWorldPosition(new THREE.Vector3());
-    const q=bomb.group.getWorldQuaternion(new THREE.Quaternion());
-    const scale=bomb.group.getWorldScale(new THREE.Vector3());
-    const scene=enemy.scene||currentScene();
-    if (!scene) return false;
     scene.add(bomb.group);
     bomb.group.position.copy(p);
     bomb.group.quaternion.identity();
     bomb.group.scale.setScalar(1); // Restore the normal world scale after detaching from the enemy's scaled body rig.
     const deps=window.Combat?.deps,TILE=Number(deps?.TILE)||64;
-    const y=Number(deps?.getGroundYAtWorld?.(p.x,p.z)??deps?.getGroundY?.(p.x*TILE,p.z*TILE));
-    bomb.group.position.y=(Number.isFinite(y)?y:0)+.45;
+    const storyY=enemy.surfaceYOverride?.(); // A stacked defense chamber already supplies the carrier's actual floor.
+    const y=Number.isFinite(storyY)?storyY:Number(deps?.getGroundYAtWorld?.(p.x,p.z)??deps?.getGroundY?.(p.x*TILE,p.z*TILE));
+    bomb.group.position.y=(Number.isFinite(y)?y:0)+LANDING_CENTER_HEIGHT;
     bomb.carried=false;bomb.enemyCarrier=null;
     bomb.col=Math.floor(p.x);bomb.row=Math.floor(p.z);
+    window.Shattercasks?.refreshBurdenBounds?.(bomb); // The dropped bomb is immediately targetable at its new world position.
+    playGroundHit(bomb,bomb.group.position); // Enemy-held bombs are placed straight onto the ground instead of passing through Burden flight.
     return true;
   }
   function registerBreakable(object,options={}) {
@@ -452,7 +514,7 @@
       if (!bomb.group?.parent) {window.Shattercasks.discardBurden(bomb);continue;}
       if (!bomb.carried && !bomb.flying) {
         const position=bomb.group.getWorldPosition(new THREE.Vector3());
-        if (tileHazard(tileAt(mapId,position.x,position.z))) {
+        if (landingHazard(bomb,position)) {
           window.Shattercasks.discardBurden(bomb); // A dropped bomb is destroyed by water/lava/void even when it did not arrive through a ceiling fall.
           continue;
         }
@@ -493,16 +555,23 @@
       state.material.opacity=.94*(1-t);
       if(t>=1){
         state.group.parent?.remove(state.group);
-        state.geometry.dispose();state.material.dispose();
-        state.flash.geometry.dispose();state.flash.material.dispose();
+        let pool=burstPools.get(state.variantName);
+        if(!pool){pool=[];burstPools.set(state.variantName,pool);}
+        if(pool.length<BURST_POOL_LIMIT)pool.push(state);
+        else {
+          state.flames.dispose?.(); // Release surplus instance buffers; never grow the retained effect pool without bound.
+          state.geometry.dispose();state.material.dispose();
+          state.flash.geometry.dispose();state.flash.material.dispose();
+        }
         bursts.splice(i,1);
       }
     }
   }
   function debugSnapshot() {
     return {
-      latestChange:'Witch-bomb detonation uses the lowblast SFX; the spawn-time fuse, glyph acceleration and dispenser recycle behavior are unchanged.',
-      blastSfxKey:BLAST_SFX_KEY,
+      latestChange:'Witch-bombs use a 2.4-tile blast radius, detonate only on fuse expiry and launch loose bombs on weapon hits.',
+      blastRadius:BLAST_RADIUS,plasmRadius:VARIANTS.kanthic.plasm.radius, // Current area-effect tuning for mobile inspection.
+      blastSfxKey:BLAST_SFX_KEY,groundHitSfxKey:GROUND_HIT_SFX_KEY,groundHitPitchSemitones:-9,
       dispensers:[...dispensers.values()].map(item=>({id:item.id,mapId:item.mapId,activeBombId:item.activeBombId,dispensing:item.dispensing,fuseSeconds:item.fuseSeconds})),
       variants:Object.keys(VARIANTS),ruinVariant:ruinVariantId(currentArea()),dissolving:dissolving.size,
       activeBombs:(window.Shattercasks.activeBurdenRecords?.(currentArea())||[]).filter(item=>KINDS.has(item.kind)).map(item=>({
@@ -511,12 +580,14 @@
         carrier:item.enemyCarrier?.id||null,hanging:!!item.hanging,flying:!!item.flying,
       })),
       breakables:breakables.size,activeFlashes:bursts.length,
+      burstPoolHits,burstPoolMisses,pooledFlashes:Object.fromEntries([...burstPools].map(([name,pool])=>[name,pool.length])),
+      legacySceneScans,legacyScanReuses,
     };
   }
   createGroupFactory();
   window.HronalWitchBombs=Object.freeze({
-    installed:true,KIND,KINDS,VARIANTS,DEFAULT_FUSE_SECONDS,BLAST_RADIUS,isWitchBombKind:kind=>KINDS.has(kind),variantFor:ruinVariantId,dissolveWithPlasm,
+    installed:true,KIND,KINDS,VARIANTS,DEFAULT_FUSE_SECONDS,ENEMY_FUSE_SECONDS,BLAST_RADIUS,LANDING_CENTER_HEIGHT,isWitchBombKind:kind=>KINDS.has(kind),variantFor:ruinVariantId,dissolveWithPlasm,
     spawn,registerDispenser,unregisterDispenser,dispenseFromMechanism,spawnCarriedByEnemy,
-    registerBreakable,dropEnemyBomb,tick,debugSnapshot,
+    registerBreakable,dropEnemyBomb,knockFromWeapon,playStoneLandingAt,tick,debugSnapshot,
   });
 })();

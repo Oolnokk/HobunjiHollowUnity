@@ -279,6 +279,10 @@
             width:.4,height:.4,idleColor:'#edac62',activeColor:'#72ffc7',
           }); // Only the engraved PNG rune lights when a Hachutu mechanism is activated.
           entry.plateMesh.userData.devRuinFootprintIgnore=true;
+          const support=window.DynamicSurfaces?.pressurePlateSurface?.(entry.plateMesh,{
+            id:'hachutu-pressure-plate-'+ring+'-'+index,
+          }); // The platform remains support around the slab's narrower cap.
+          if(support)kit.registerSurface(support);
         } // Each platform retains an independent glyph signal without modifying shared stone.
         kit.registerSurface({id:'hachutu-moving-'+ring+'-'+index,
           bounds:()=>({minX:entry.position.x-1.12,maxX:entry.position.x+1.12,minZ:entry.position.z-1.12,maxZ:entry.position.z+1.12}),
@@ -535,7 +539,11 @@
     if(!entity)return;
     owner.deps?.hostileObjects?.delete?.(entity);
     owner.deps?.corpseObjects?.delete?.(entity);
-    owner.deps?.despawnCreature?.(entity);
+    if (owner.deps?.despawnCreature) {
+      owner.deps.despawnCreature(entity);
+      return;
+    }
+    if (window.CreaturePresentationDisposal?.release(entity)) return;
     entity.avatarRef?.group?.parent?.remove?.(entity.avatarRef.group);
     entity.groundShadow?.parent?.remove?.(entity.groundShadow);
     entity._banditToolHolder?.parent?.remove?.(entity._banditToolHolder);
@@ -548,7 +556,7 @@
     try{
       const enemy=await combat.makeEntity({troopType:record.troop,tier:titan?4:2,x:record.x*tile,y:record.z*tile,
         zoneId:MAP,scene:owner.context.scene,grid:owner.context.grid,cols:owner.context.cols,rows:owner.context.rows,
-        extra:{state:'chase',homeX:record.x*tile,homeY:record.z*tile,hachutuRuin:true}});
+        extra:{state:'chase',homeX:record.x*tile,homeY:record.z*tile,hachutuRuin:true,isMaskboundTitan:titan}});
       if(!enemy)return null;
       if(owner.ended||session!==owner||owner.deps?.getCurrentArea?.()!==MAP){retireEntity(enemy,owner);return null;}
       if(titan)applyTitanStats(enemy);

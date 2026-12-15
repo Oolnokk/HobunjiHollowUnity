@@ -5,7 +5,6 @@
 
   const CAMERA_MODE = 'shoulderSurf'; // Existing free-look camera used while the spyglass is equipped.
   const CLAIM_OWNER = 'utility-spyglass'; // Reserves both spyglass actions without triggering weapons or nearby interactions.
-  const CLAIM_PRIORITY = 1000; // Wins over ordinary world action interactions while equipped.
   const ACTION_DEBOUNCE_MS = 85; // Collapses overlapping Action 2 observers into one toggle per physical press.
   let cameraDeps = null; // Captured from Fishing.init and used only for the standard gameplay camera.
   let viewDeps = null; // Captured from ActionArcUI.init and used to restore Character View and detect held equipment.
@@ -20,6 +19,7 @@
   let actionObserver = null; // Reapplies the normal action-arch prompt if the game rebuilds its buttons.
   let lastReason = 'not equipped'; // Mobile-readable diagnostic reason for the latest state transition.
   let lastAction2At = -Infinity; // Debounces the Action 2 toggle against its second observer.
+  let controllerSource1 = null, controllerSource2 = null; // Press-time controller source survives a live remap.
   let controllerAction1Down = false; // Tracks the held Action 1 edge and release on controllers.
   let controllerAction2Down = false; // Tracks the Action 2 toggle edge on controllers.
   const closePointers = new Set(); // Pairs touch/mouse Action 1 down with pointerup or pointercancel.
@@ -246,6 +246,9 @@
     action1Held = false;
     controllerAction1Down = false;
     controllerAction2Down = false;
+    window.GameplayInputRouter.cancelPhysical('spyglass:');
+    for(const source of [controllerSource1,controllerSource2])if(source)window.GameplayInputRouter.routePhysical(null,'cancel',{source});
+    controllerSource1=controllerSource2=null;
     closePointers.clear();
     releaseInputClaim();
     equipped = false;
@@ -306,13 +309,13 @@
     lastReason = 'equipped';
     window.WorldActionInputClaims.setClaims(CLAIM_OWNER, [{
       actionId: 'action1',
-      priority: CLAIM_PRIORITY,
+      priorityClass: 'equippedUtility',
       label: 'Look Closer (hold)',
       onPress: () => action1Press('claimed action 1'),
       onRelease: () => action1Release('claimed action 1 released'),
     }, {
       actionId: 'action2',
-      priority: CLAIM_PRIORITY,
+      priorityClass: 'equippedUtility',
       label: 'Raise / Lower Spyglass',
       onPress: () => action2Press('claimed action 2'),
       onRelease: () => {}, // Action 2 only toggles on press, never on physical release.
@@ -347,7 +350,8 @@
       return;
     }
     if (!frame?.pad) {
-      action1Release('controller disconnected');
+      for(const source of [controllerSource1,controllerSource2])if(source)window.GameplayInputRouter.routePhysical(null,'cancel',{source});
+      controllerSource1=controllerSource2=null;
       controllerAction1Down = false;
       controllerAction2Down = false;
       return;
@@ -367,11 +371,19 @@
       ((typeof frame.isDown === 'function' && frame.isDown(binding)) || [...codes].some(code => frame.down?.has?.(code)));
     const down1 = downFor(binding1, codes1);
     const down2 = downFor(binding2, codes2);
-    if ((down2 || pressed.some(code => codes2.has(code))) && !controllerAction2Down)
-      action2Press('controller action 2');
-    if ((down1 || pressed.some(code => codes1.has(code))) && !controllerAction1Down)
-      action1Press('controller action 1');
-    if (!down1 && controllerAction1Down) action1Release('controller action 1 released');
+    // Use the exact same source as the gameplay controller adapter. Its
+    // subsequent edge is ignored, rather than toggling the lens twice.
+    const router=window.GameplayInputRouter;
+    if(binding2 && (down2 || pressed.some(code=>codes2.has(code))) && !controllerAction2Down){
+      controllerSource2='controller:'+binding2;
+      router.routeClaimInput('action2','press',{source:controllerSource2});
+    }
+    if(binding1 && (down1 || pressed.some(code=>codes1.has(code))) && !controllerAction1Down){
+      controllerSource1='controller:'+binding1;
+      router.routeClaimInput('action1','press',{source:controllerSource1});
+    }
+    if(!down1 && controllerAction1Down && controllerSource1){router.routeClaimInput(null,'release',{source:controllerSource1});controllerSource1=null;}
+    if(!down2 && controllerAction2Down && controllerSource2){router.routeClaimInput(null,'release',{source:controllerSource2});controllerSource2=null;}
     controllerAction1Down = down1;
     controllerAction2Down = down2;
   }
@@ -381,9 +393,9 @@
     const action1 = actionBinding('action1', 'desktop');
     const action2 = actionBinding('action2', 'desktop');
     if (!event.ctrlKey && !event.altKey && !event.metaKey && event.code === action2 && action2) {
-      action2Press('keyboard action 2');
+      window.GameplayInputRouter.routeClaimInput('action2','press',{source:'spyglass:key:'+event.code,event});
     } else if (!event.ctrlKey && !event.altKey && !event.metaKey && event.code === action1 && action1) {
-      action1Press('keyboard action 1');
+      window.GameplayInputRouter.routeClaimInput('action1','press',{source:'spyglass:key:'+event.code,event});
     } else {
       stow('other keyboard input: ' + (event.code || event.key || 'unknown'));
       return;
@@ -393,13 +405,13 @@
   }
 
   function handleKeyboardRelease(event) {
-    if (!equipped) return;
-    if (event.code === actionBinding('action1', 'desktop')) {
-      action1Release('keyboard action 1 released');
+    if (window.GameplayInputRouter.routeClaimInput(null,'release',{source:'spyglass:key:'+event.code,event})) {
       event.preventDefault?.();
       event.stopImmediatePropagation?.();
     }
   }
+
+  function pointerSource(event) { return 'spyglass:pointer:'+event.pointerId+':'+(event.pointerType==='mouse'?event.button:'touch'); }
 
   function handlePointerInput(event) {
     if (!equipped) return;
@@ -413,18 +425,15 @@
       stow('other pointer input');
       return;
     }
-    if (actionId === 'action2') action2Press('pointer action 2');
-    else {
-      closePointers.add(event.pointerId);
-      action1Press('pointer action 1');
-    }
+    if (window.GameplayInputRouter.routeClaimInput(actionId,'press',{source:pointerSource(event),event})) closePointers.add(event.pointerId);
     event.preventDefault?.();
     event.stopImmediatePropagation?.();
   }
 
   function handlePointerRelease(event) {
-    if (!closePointers.delete(event.pointerId)) return;
-    action1Release(event.type === 'pointercancel' ? 'pointer canceled' : 'pointer action 1 released');
+    closePointers.delete(event.pointerId);
+    if(event.type==='pointercancel'){window.GameplayInputRouter.cancelPhysical('spyglass:pointer:'+event.pointerId+':');return;}
+    if (!window.GameplayInputRouter.routeClaimInput(null,'release',{source:pointerSource(event),event})) return;
     event.preventDefault?.();
     event.stopImmediatePropagation?.();
   }

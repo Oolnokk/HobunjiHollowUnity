@@ -302,8 +302,19 @@
     return true;
   }
 
+  function installHooks() {
+    const mineReady = patchTownMine();
+    const musicReady = patchMusic(); // Independent dependency: do not delay wrapping Music.init on TownMine.
+    return mineReady && musicReady;
+  }
+
+  let readiness = null; // Shared bounded startup lease; the real game initialization rechecks it before Music.init.
   function install() {
-    return patchTownMine() && patchMusic();
+    if (readiness?.snapshot().status === 'ready') return true;
+    if (readiness?.snapshot().status === 'pending') return readiness.checkNow();
+    if (!window.SceneReadyPoller?.installWhenReady) return installHooks(); // Standalone tool/test contexts may have all dependencies already.
+    readiness = window.SceneReadyPoller.installWhenReady('harlyao-march-music', installHooks, {timeoutMs:60000,intervalMs:250});
+    return readiness.snapshot().status === 'ready';
   }
 
   function debugSnapshot() {
@@ -351,9 +362,4 @@
 
   install(); // Main parser path must wrap Music.init before game.js injects dependencies; providers remain inactive until config finishes loading.
   loadConfig();
-  if ((!installedTownMine || !installedMusic) && typeof window.setInterval === 'function') {
-    const retry = window.setInterval(() => {
-      if (install()) window.clearInterval?.(retry);
-    }, 250); // Only needed in dev/tool loading orders where TownMine or Music appears after this module.
-  }
 })();

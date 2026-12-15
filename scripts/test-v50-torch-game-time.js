@@ -1,40 +1,57 @@
 #!/usr/bin/env node
 'use strict';
-// Verify the shipped V50 torch never expires just because a browser/GPU frame
-// stalls: 12 seconds must mean 12 seconds of active clamped gameplay.
-const assert=require('node:assert/strict');
-const fs=require('node:fs'); // Reads exactly the shipped hit-puzzle functions.
-const vm=require('node:vm');
-const source=fs.readFileSync('docs/js/dev-random-ruin-hit-puzzles.js','utf8');
-const shipped=(start,end)=>{
-  const begin=source.indexOf('  function '+start+'('),finish=source.indexOf('  function '+end+'(',begin+1);
-  assert(begin>=0&&finish>begin,'Missing actual hit-puzzle function '+start);
-  return source.slice(begin,finish);
-};
-let now=0,notifications=0; // Mock time and browser notices, used to prove GPU stalls do not burn torches.
-const record={status:'held',lit:true,burnRemainingMs:12000};
-const frame={
-  TORCH_BURN_MS:12000,temporaryTorches:[record],carriedTorch:record,
-  performance:{now:()=>now},devDeps:{showToast:()=>notifications++},
-  updateFlameVisual:()=>{},hideUnderlyingWeaponVisual:()=>{},setTorchLit:null,
-};
-vm.createContext(frame);
-vm.runInContext(shipped('setTorchLit','spawnSourceTorch')+
-  '\n'+shipped('updateTorchTimers','updateCarrySwitchDetection'),frame);
-frame.setTorchLit=frame.setTorchLit;
-assert.equal(record.burnRemainingMs,12000);
-now+=180000;frame.updateTorchTimers(0);
-assert.equal(record.burnRemainingMs,12000,'three minutes stuck compiling WebGL must not consume game-time torch');
-for(let i=0;i<60;i++)frame.updateTorchTimers(.05);
-assert.equal(Math.round(record.burnRemainingMs),9000,'three seconds of real game frames burns three seconds');
-frame.setTorchLit(record,true,true);
-assert.equal(record.burnRemainingMs,12000,'relighting from a permanent source restores full burn window');
-frame.updateTorchTimers(.05);
-assert.equal(record.burnRemainingMs,11950);
-for(let i=0;i<239;i++)frame.updateTorchTimers(.05);
-assert.equal(record.lit,false,'twelve seconds of active gameplay extinguishes the torch');
-assert.equal(record.burnRemainingMs,0);
-assert.equal(notifications,1,'one burn-out notification, not once per frame');
-for(let i=0;i<100;i++)frame.updateTorchTimers(.05);
-assert.equal(notifications,1,'spent torches stay extinguished without repeatedly notifying');
-console.log('ok V50 torch: GPU stalls ignored, 12 active seconds retained, relight resets, one expiry notice');
+// The permanent Adventuring Tools torch can be relit, but each ignition burns for 30 real seconds.
+const assert = require('node:assert/strict');
+const fs = require('node:fs'); // Read the shipped state machine, not a test copy.
+const vm = require('node:vm');
+const source = fs.readFileSync('docs/js/adventuring-tools.js', 'utf8');
+assert.match(source, /TORCH_BURN_MS\s*=\s*30_000/, 'the shared portable flame has a 30-second budget');
+let now = 0; // Controlled monotonic clock for precise expiry checks.
+let heldMode = 'tool'; // Simulates drawing and stowing without resetting the torch state.
+let refreshes = 0; // Confirms timeout pushes its new state to the in-game action bar.
+const world = { CharacterMetaSave: { update() {} } };
+vm.runInNewContext(source, { window:world, performance: { now: () => now } });
+const torch = world.AdventuringTools;
+torch.init({
+  getActiveTool:()=> 'adventuring',
+  getHeldMode:()=> heldMode,
+  getEquippedTool:()=> 'torch',
+  getUnlocked:()=> [],
+  refreshActionBar() { refreshes++; },
+});
+assert.equal(torch.light(), true, 'a fire hazard lights the held torch');
+now = 12000;
+assert.equal(torch.isLit(), true, 'held torch remains lit before the deadline');
+torch.stow();
+heldMode = 'none';
+assert.equal(torch.isLit(), true, 'the flame survives being put on the belt');
+assert.equal(torch.debug.onBelt, true, 'mobile debug identifies the stowed torch');
+assert.equal(torch.debug.burnRemainingMs, 18000, 'stow does not reset the original expiry');
+assert.equal(torch.light(), false, 'a belt torch cannot ignite itself while not held');
+now = 29999;
+assert.equal(torch.isLit(), true, 'belt torch survives until just before the exact deadline');
+heldMode = 'tool';
+assert.equal(torch.canThrow(), true, 'redrawing before expiry preserves a lit throwable torch');
+now = 30000;
+assert.equal(torch.isLit(), false, 'the same clock extinguishes the held torch at 30 seconds');
+assert.equal(torch.canThrow(), false, 'the expired torch cannot be thrown');
+assert.equal(torch.debug.burnRemainingMs, 0);
+assert(refreshes >= 2, 'ignition and timeout refresh the action bar');
+assert.equal(torch.light(), true, 'the same portable torch can be relit when held');
+now = 40000;
+torch.stow();
+heldMode = 'none';
+now = 60000;
+torch.updateBurn();
+assert.equal(torch.isLit(), false, 'the second burn also expires on the belt');
+heldMode = 'tool';
+assert.equal(torch.light(), true, 'a new flame starts a fresh 30-second deadline');
+assert.equal(torch.debug.burnRemainingMs, 30000);
+now += 5000;
+assert.equal(torch.light(), false, 'ordinary ignition does not silently renew the flame');
+assert.equal(torch.light(true), true, 'deliberate flame contact renews a held lit torch');
+now += 29000;
+assert.equal(torch.isLit(), true, 'renewed flame survives beyond original deadline');
+now += 1000;
+assert.equal(torch.isLit(), false, 'renewed flame still has exactly 30 seconds');
+console.log('portable torch: 30s held/belt lifetime, no stow reset, throw gating and relight PASS');

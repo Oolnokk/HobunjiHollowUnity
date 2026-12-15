@@ -1444,9 +1444,14 @@
     var generatedLogMode = ['log', 'logs', 'stackedlogs', 'stacked-logs'].includes(authoredWallStyle) && !!global.StackedLogWalls?.buildGroup; // True only when the real generated-log renderer is available.
     var faces   = (piece.base && piece.base.faces) ? piece.base.faces : [];
     var pcells  = (piece.footprint && piece.footprint.cells) ? piece.footprint.cells : [];
+    var extensions = piece.footprint && piece.footprint.extensions || {};
+    var balconyCells = (piece.balconies || []).flatMap(function(b) { return b.cells || []; }); // Custom balcony footprints contribute to a full-footprint building's rotation envelope.
+    var anchorCells = piece.placementOrigin === 'fullFootprint'
+      ? pcells.concat(extensions.entryTunnels || [], extensions.tallEntryTunnels || [], extensions.chimneys || [], extensions.porches || [], extensions.porchStairs || [], extensions.railings || [], balconyCells)
+      : pcells; // Full-footprint pieces include outward porches in their placement bounding box; legacy houses still anchor on the structural shell.
     var gc      = Math.floor((piece.gridSize || 18) / 2);
-    var minCX   = pcells.length ? Math.min.apply(null, pcells.map(function(c) { return c.x; })) : gc;
-    var minCZ   = pcells.length ? Math.min.apply(null, pcells.map(function(c) { return c.y; })) : gc;
+    var minCX   = anchorCells.length ? Math.min.apply(null, anchorCells.map(function(c) { return c.x; })) : gc;
+    var minCZ   = anchorCells.length ? Math.min.apply(null, anchorCells.map(function(c) { return c.y; })) : gc;
     var offX    = bldgMinC + (gc - minCX);
     var offZ    = bldgMinR + (gc - minCZ);
     var offY    = opts.elevationY || 0;
@@ -1457,8 +1462,8 @@
     var cosR = 1, sinR = 0, pivX = 0, pivZ = 0, txAdj = 0, tzAdj = 0;
     if (rotDeg) {
       cosR = Math.cos(rotRad); sinR = Math.sin(rotRad);
-      var maxCXp = pcells.length ? Math.max.apply(null, pcells.map(function(c){return c.x;})) : gc + 3;
-      var maxCZp = pcells.length ? Math.max.apply(null, pcells.map(function(c){return c.y;})) : gc + 3;
+      var maxCXp = anchorCells.length ? Math.max.apply(null, anchorCells.map(function(c){return c.x;})) : gc + 3;
+      var maxCZp = anchorCells.length ? Math.max.apply(null, anchorCells.map(function(c){return c.y;})) : gc + 3;
       var fw0 = maxCXp - minCX + 1, fd0 = maxCZp - minCZ + 1;
       pivX = bldgMinC + fw0 / 2;
       pivZ = bldgMinR + fd0 / 2;
@@ -1493,7 +1498,7 @@
     var matCanvas = opts.matCanvas || new THREE.MeshLambertMaterial({ color: 0xcbb489, side: THREE.DoubleSide });
     var matDoorOpening = opts.matDoorOpening || new THREE.MeshBasicMaterial({ color: 0x080808, side: THREE.DoubleSide });
 
-    var BOARD_TAGS = { porch: 1, porchStair: 1, railing: 1, floor: 1 };
+    var BOARD_TAGS = { porch: 1, porchStair: 1, railing: 1, floor: 1, balcony: 1 }; // Shared natural wood finish for roof terraces.
     var STONE_TAGS = { chimney: 1 };
 
     var group       = new THREE.Group();
@@ -1588,9 +1593,12 @@
       geom.computeVertexNormals();
       var mesh = new THREE.Mesh(geom, mat);
       mesh.castShadow = mesh.receiveShadow = true;
+      mesh.userData.housePieceFaceTag = f.tag; // Authored face identity drives narrow railing collision without relying on an out-of-scope material tag.
+      mesh.userData.housePieceExtensionFace = f.extensionFace || null; // Paired with the face tag for supporting the authored porch/stair physical boundaries.
       if (tag === 'wall' || tag === 'entryTunnel') mesh.userData.surfaceFoliageRole = 'walls';
       if (f.doorwayFrame === true) mesh.userData.housePieceDoorwayFrame = true; // Shared-finish identity for mobile mesh inspection.
       mesh.userData.farmMaterialRole = (tag === 'roof' || BOARD_TAGS[tag] || f.doorwayFrame === true) ? 'wood' : (STONE_TAGS[tag] ? 'stone' : null); // Natural farm finish role; canvases keep their authored appearance.
+      mesh.userData.hobunjiStaticBatchable = true; // Static quad: the world render draws it merged per material (js/farm-tile-render-batches.js); this mesh stays the raycast/collision/tint authority.
       group.add(mesh);
     }
 
@@ -1661,6 +1669,7 @@
       }
     }
     global.FoliageGenerator?.applySurfaceGrowth(group, piece.surfaceGrowth);
+    group.userData.hobunjiStaticBatchGroup = true; // Its face quads draw as merged batches when this group sits directly in a non-zone world scene.
     return group;
   }
 

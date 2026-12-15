@@ -20,7 +20,11 @@ const campfire = JSON.parse(fs.readFileSync('docs/config/furniture-authored/camp
 const hearth = JSON.parse(fs.readFileSync('docs/config/furniture-authored/hearth.json', 'utf8')); // Existing built-in flame fixture must persist its hazard flag.
 
 // Integration guards: keep the feature attached to the real movement/death/editor paths.
-assert.match(gameSource, /KnockbackCollisionImpact\?\.begin\?\.\(target, speedPxS, KNOCKBACK_DUR_S\)/,
+assert.match(gameSource, /CreatureCliffClimb\?\.knockOff\?\.\(entity, 'knocked prone', entity\._knockbackCollisionImpact\?\.popupCredit === true\)/, 'cliff-climb knockdowns retain shove attribution');
+assert.match(gameSource, /dropWorld, dropTiers, dirX: 0, dirY: 0, popupCredit: entity\._knockbackCollisionImpact\?\.popupCredit === true/, 'airborne prone falls retain their original hit credit');
+assert.match(gameSource, /popupCredit: \(entity\._knockbackCollisionImpact\?\.popupCredit \?\? air\.popupCredit\) === true/, 'a later obstruction cannot erase the ledge landing credit');
+assert.match(gameSource, /_knockbackLedgeAir\.popupCredit = entity\._knockbackCollisionImpact\.popupCredit === true; return api\.resolve/, 'the latest shove owns subsequent landing credit before horizontal resolution clears the state');
+assert.match(gameSource, /KnockbackCollisionImpact\?\.begin\?\.\(target, speedPxS, KNOCKBACK_DUR_S, popupCredit\)/,
   'ordinary knockback records its authored intended travel once when the shove starts');
 const sweptMoveSource = fs.readFileSync('docs/js/swept-move.js', 'utf8'); // sweptMove was extracted out of game.js.
 assert.match(gameSource, /const sweptMove = window\.SweptMove\.sweptMove;/, 'game.js must keep using the extracted shared swept move');
@@ -28,9 +32,10 @@ assert.match(sweptMoveSource, /function sweptMove\([^)]*stopOnBlock = false\)[\s
   'shared swept collision can stop forced movement at the first rejected position and expose that impact point');
 assert.match(gameSource, /function sweepKnockbackMotion[\s\S]{0,1800}tryStartKnockbackLedgeTransit/,
   'forced knockback owns a shared ledge-aware sweep before ordinary collision resolution');
-assert.match(gameSource, /function knockbackAirborneCanOccupyAt[\s\S]{0,1800}obstacleSurfaceY >= originSurfaceY/,
+const airborneOccupancy = gameSource.slice(gameSource.indexOf('function knockbackAirborneCanOccupyAt'), gameSource.indexOf('function tryStartKnockbackLedgeTransit'));
+assert.match(airborneOccupancy, /obstacleSurfaceY >= originSurfaceY/,
   'airborne ledge knockback ignores lower terrain but still collides with same/higher obstructions');
-assert.match(gameSource, /function findClosestKnockbackLedgeLanding[\s\S]{0,2200}canOccupyAt\(x, y, radiusPx\)/,
+assert.match(gameSource, /function findClosestKnockbackLedgeLanding[\s\S]{0,2200}canOccupyCreatureGround\(x, y, radiusPx\)/,
   'ledge falls require a strict safe lower landing tile on the far side of the cliff');
 assert.match(gameSource, /knockbackDescriptorOverride = \{ kind: 'fallback', label: 'Unsafe cliff edge' \}/,
   'a cliff with no safe far-side landing uses the ordinary fallback collision profile');
@@ -57,16 +62,27 @@ assert.match(gameSource, /candleTable:\s*\{\s*fireHazard:\s*true/,
   'Candle Table is explicitly marked as a Fire Hazard in the runtime furniture definition');
 assert.match(gameSource, /campfireFurniture:\s*\{\s*fireHazard:\s*true[\s\S]{0,700}bonfireFurniture:\s*\{\s*fireHazard:\s*true/,
   'Campfire and Bonfire fixtures are explicitly marked as Fire Hazards');
-assert.doesNotMatch(gameSource, /hearth:\s*\{\s*fireHazard:\s*true/,
-  'Hearth is not a Fire Hazard merely because it has flame visuals');
+assert.match(gameSource, /hearth:\s*\{\s*fireHazard:\s*true/,
+  'Hearth is explicitly marked as a Fire Hazard in the runtime furniture definition');
 assert.match(gameSource, /tile\?\.incline[\s\S]{0,180}kind: 'stone'/,
   'cliff-side collision is assigned the stone profile');
 assert.match(gameSource, /tile\?\.type === TileType\.SHRUB[\s\S]{0,500}kind: 'wood'/,
   'tree\/stump\/log\/bush collision is assigned the wood profile');
 assert.match(gameSource, /_banditTentCollisionId[\s\S]{0,100}kind: 'wood'/,
   'tent collision is assigned the wood profile');
-assert.match(gameSource, /performDodge[\s\S]{0,2400}coolBurningOnDodge/,
-  'player roll dodge cools Burning Health exactly once when the dodge starts');
+const rollStart = gameSource.indexOf('function performDodge(backwardWhenIdle = false)');
+const rollEnd = gameSource.indexOf('// Dodge owns evasion', rollStart);
+assert(rollStart >= 0 && rollEnd > rollStart);
+const roller = {stamina:100,angle:0};
+let rollCooling = 0;
+const startRoll = vm.runInNewContext('(' + gameSource.slice(rollStart,rollEnd).trim() + ')', {
+  player:roller, DODGE_STAMINA_COST:10, DODGE_DUR_S:.2, DODGE_COOLDOWN_S:.3, DODGE_IFRAME_MS:200,
+  performance:{now:()=>1000},
+  window:{KnockbackCollisionImpact:{coolBurningOnDodge(entity) { assert.equal(entity,roller); rollCooling++; }}},
+});
+assert.equal(startRoll(),true,'a regular ground roll starts');
+assert.equal(startRoll(),false,'duplicate input cannot start an overlapping roll');
+assert.equal(rollCooling,1,'player roll dodge cools Burning Health exactly once when a roll actually starts');
 
 assert.match(gameSource, /BurningAfflictionVfx\?\.syncEntity\?\.\(player, playerMesh\)/,
   'player visual update keeps Burning Health VFX attached to the live avatar root');
@@ -84,7 +100,7 @@ assert(indexSource.indexOf('js/combat/burning-affliction-vfx.js') > indexSource.
 
 assert.match(resourceSource, /burningHealth:\s*\{[\s\S]{0,300}resource:\s*"health"[\s\S]{0,300}tags:\s*\["fire", "physical"\]/,
   'Burning Health is a first-class Health affliction tagged as fire damage');
-assert.match(resourceSource, /function resolveBurningTick[\s\S]{0,450}removeAffliction\(entity, "burningHealth", amount\)[\s\S]{0,220}applyHealthAfflictionDamage\(entity, amount, ['"]burningHealth['"]\)/,
+assert.match(resourceSource, /function resolveBurningTick[\s\S]{0,450}recoverAfflictionNaturally\(entity, "burningHealth", cfg\.burnTickPerSec \* dt, "damage"\)[\s\S]{0,260}applyHealthAfflictionDamage\(entity, amount, ['"]burningHealth['"], true\)/,
   'Burning consumes its buildup through the lethal Health-affliction path while tagging its fatal cause');
 assert.match(playerVitalsSource, /isPlayerInWater\?\.\(\)[\s\S]{0,120}extinguishInWater/,
   'player vitals clears Burning immediately when the player enters water');
@@ -115,7 +131,7 @@ assert.doesNotMatch(editorSource, /state\.fireHazard=!!\(data\.fireHazard\|\|/,
   'furniture author no longer promotes visual fire emitters into gameplay hazards');
 assert.equal(candleTable.fireHazard, true, 'Candle Table is explicitly authored as a Fire Hazard');
 assert.equal(campfire.fireHazard, true, 'Campfire is explicitly authored as a Fire Hazard');
-assert.notEqual(hearth.fireHazard, true, 'Hearth authored data remains non-hazardous unless explicitly changed');
+assert.equal(hearth.fireHazard, true, 'Hearth is explicitly authored as a Fire Hazard');
 assert.match(scratchConfigSource, /"knockbackCollision"\s*:\s*\{[\s\S]{0,1000}"burningDodgeRecovery"\s*:\s*12/,
   'collision effect strengths and dodge recovery remain centrally tunable');
 
@@ -297,4 +313,96 @@ const KNOCKBACK_DUR_S = 0.18; // Production fixed knockback duration.
   assert.equal(ResourceSystem.getAffliction(e, 'burningHealth'), 0, 'water fully extinguishes Burning');
 }
 
+// Credit belongs to the actual movement, never a lingering last attacker.
+{
+  const popups = [], callouts = [];
+  windowStub.WorldPopupText = { showCombatEffect(target, id, amount, credited, source) { if (credited) { popups.push({ target, id, amount, source }); return popups.length; } }, showImpactCallout(target) { callouts.push(target); } };
+  const e = entity();
+  const hooks = { dealHealthDamage(target, amount) { return { applied: Math.min(amount, 2), lethal: false }; } };
+  Impact.begin(e, TILE, 1, true);
+  assert.equal(popups.length, 0, 'starting knockback cannot emit collision numbers');
+  const impact = Impact.resolve(e, { kind: 'stone' }, TILE, hooks);
+  assert.equal(impact.popupCredit, true);
+  assert.equal(impact.popupCount, 4);
+  assert.deepEqual(callouts,[e],'one callout per collision, not per number');
+  assert(popups.every(p => p.source === 'impact'));
+  assert.equal(Impact.debugCreditSnapshot().lastImpact.popupCount, 4);
+  assert.deepEqual(Object.fromEntries(popups.map(p => [p.id, p.amount])), { health: 2, footing: 20, shatteredStamina: 5, bruisedHealth: 4 });
+  assert.equal(Impact.resolve(e, { kind: 'stone' }, TILE, hooks), null);
+  assert.equal(popups.length, 4);
+  Impact.begin(e, TILE, 1, true);
+  Impact.begin(e, TILE, 1); // An unrelated shove replaces credited movement.
+  Impact.resolve(e, { kind: 'stone' }, TILE, hooks);
+  assert.equal(popups.length, 4, 'unrelated shove cannot inherit earlier credit');
+  const fallTarget = entity();
+  Impact.resolveStrength(fallTarget, { kind: 'stone' }, 1, TILE, hooks, { mode: 'ledge-fall', popupCredit: true });
+  assert.equal(popups.length, 8, 'credited ledge landing displays its own effects');
+  Impact.resolveStrength(fallTarget, { kind: 'stone' }, 1, TILE, hooks, { mode: 'ledge-fall' });
+  assert.equal(popups.length, 8, 'natural falls have no combat popup credit');
+  assert.deepEqual(callouts,[e,fallTarget],'only credited resolved impacts emit callouts');
+  assert.equal(Impact.debugCreditSnapshot().lastImpact.mode, 'ledge-fall');
+  const noContact = entity();
+  Impact.begin(noContact, TILE, 1, true);
+  Impact.cancel(noContact);
+  assert.equal(popups.length, 8, 'unobstructed motion cannot emit collision numbers');
+  const rejected = entity();
+  const rejectedImpact = Impact.resolveStrength(rejected, { kind: 'stone' }, 1, TILE, { dealHealthDamage: () => false }, { popupCredit: true });
+  assert.equal(rejectedImpact.appliedEffects.health, undefined, 'rejected Health is never reported as applied');
+  delete windowStub.WorldPopupText;
+}
+
 console.log('Knockback collision + ledge fall + Burning Health regression passed');
+
+ // Direct Health and affliction application report only credited attacks, using actual values.
+{
+  const local = {}, pet = {}, other = {}, popups = [];
+  windowStub.WorldPopupText = {
+    isLocalCombatSource: source => source === local || source === pet,
+    showCombatEffect(target,id,amount,credited) { if (credited) popups.push({id,amount}); },
+  };
+  const target = entity({health:100,maxHealth:100});
+  const lost = ResourceSystem.applyDamage(target,10,{attacker:local,attackPower:10,afflictionBonuses:{bleedingHealth:0.4}});
+  assert.equal(lost,10);
+  assert.deepEqual(Object.fromEntries(popups.map(p=>[p.id,p.amount])),{bleedingHealth:4,health:10});
+  popups.length=0;
+  ResourceSystem.applyDamage(target,5,{attacker:pet,fixedAfflictionBuildup:{woundedStamina:3}});
+  assert.deepEqual(Object.fromEntries(popups.map(p=>[p.id,p.amount])),{woundedStamina:3,health:5});
+  popups.length=0;
+  ResourceSystem.applyDamage(target,5,{attacker:other,afflictionBonuses:{bleedingHealth:0.4}});
+  ResourceSystem.applyDamage(target,5,{attacker:local,environmentalImpact:true});
+  assert.equal(popups.length,0);
+  delete windowStub.WorldPopupText;
+}
+
+// Environmental sound follows actual applied effects, not popup count or attacker.
+{
+  const calls = []; // Records semantic sound requests from the real resolver.
+  windowStub.AudioSystem = { captureImpactHeight: actor => actor.height ?? 0, playCollisionImpactSfx(...args) { calls.push(args); } };
+  const hostile = entity({hostile:true,areaId:'farm',x:30,y:40,height:12});
+  const hooks = {dealHealthDamage: (_target, amount) => ({applied:amount,lethal:false})};
+  for (const [descriptor,cue] of [[{kind:'stone'},'blunt'],[{kind:'wood'},'sharp'],[{bladedHazard:true},'sharp'],[{fireHazard:true,bladedHazard:true},'fire']]) {
+    const before = calls.length;
+    Impact.begin(hostile,TILE,1);
+    const result = Impact.resolve(hostile,descriptor,TILE,hooks);
+    assert.equal(result.impactSfx,cue);
+    assert.deepEqual(calls.at(-1),[cue,30,40,'farm',12]);
+    assert.equal(calls.length,before+1);
+    assert.equal(Impact.resolve(hostile,descriptor,TILE,hooks),null);
+    assert.equal(calls.length,before+1);
+  }
+  const before = calls.length;
+  Impact.begin(hostile,TILE,1);
+  hostile.x += TILE;
+  Impact.resolve(hostile,{kind:'stone'},TILE,hooks);
+  Impact.resolveStrength(entity({areaId:'farm',isCompanion:true,hostile:true}),{kind:'stone'},1,TILE,hooks,{popupCredit:true});
+  Impact.resolveStrength(entity({areaId:'farm'}),{kind:'stone'},1,TILE,hooks);
+  assert.equal(calls.length,before,'no effect, companion and unrelated nonhostile collisions stay silent');
+  const enemyHound = entity({isCompanion:true,banditCompanion:true,areaId:'farm'}); // Beastmaster pets are enemies, not the player's companions.
+  Impact.resolveStrength(enemyHound,{kind:'stone'},1,TILE,hooks);
+  assert.deepEqual(calls.at(-1),['blunt',0,0,'farm',0]);
+  assert.equal(calls.length,before+1);
+  const lethal = entity({hostile:true,areaId:'farm',x:12,y:34,height:12});
+  Impact.resolveStrength(lethal,{kind:'stone'},1,TILE,{dealHealthDamage(target,amount){target.x=999;target.height=0;return {applied:amount,lethal:true};}});
+  assert.deepEqual(calls.at(-1),['blunt',12,34,'farm',12],'lethal collision retains original location');
+  delete windowStub.AudioSystem;
+}

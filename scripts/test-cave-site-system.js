@@ -5,7 +5,7 @@ const path = require('path');
 
 const root = path.join(__dirname, '..');
 const source = fs.readFileSync(path.join(root, 'docs/js/cave-site-system.js'), 'utf8');
-const indexHtml = fs.readFileSync(path.join(root, 'docs/index.html'), 'utf8');
+const indexHtml = require('./classic-script-group-index.js').expandClassicScriptGroups(); // Parser order with group manifests expanded.
 
 function rngFactory(seedText) {
   let h = 2166136261 >>> 0;
@@ -37,10 +37,13 @@ context.WildernessMapGenerator = context.window.WildernessMapGenerator = { makeR
 context.__farmLog = () => {};
 vm.createContext(context);
 vm.runInContext(fs.readFileSync(path.join(root, 'docs/js/cavern-sculptor.js'), 'utf8'), context);
-// Placement fixtures use a flat shell; the boundary integration test runs the real SDF carve.
+// Placement fixtures use a flat floor and a downward-facing roof; the boundary integration test runs the real SDF carve.
 context.CavernSculptor.carveFootprintCavern = floor => {
   const cols = Math.max(...floor.map(tile => tile[0])) + 1, rows = Math.max(...floor.map(tile => tile[1])) + 1; // Flat test surface covers every requested tile.
-  return { mesh:{ positions:[0,0,0, cols,0,0, 0,0,rows, cols,0,rows], indices:[0,2,1,1,2,3] } };
+  return { mesh:{
+    positions:[0,0,0, cols,0,0, 0,0,rows, cols,0,rows, 0,6,0, cols,6,0, 0,6,rows, cols,6,rows],
+    indices:[0,2,1,1,2,3, 4,5,6,5,7,6],
+  } };
 };
 vm.runInContext(fs.readFileSync(path.join(root, 'docs/js/cavern-generator.js'), 'utf8'), context);
 const expandCavernMapData = context.CavernGenerator.expandCavernMapData; // Keep the real footprint/collision/grounding owner when testing later installation hooks.
@@ -48,6 +51,80 @@ vm.runInContext(fs.readFileSync(path.join(root, 'docs/js/cave-tripwire-traps.js'
 vm.runInContext(source, context, { filename: 'cave-site-system.js' });
 const Cave = context.CaveSiteSystem;
 assert(Cave, 'CaveSiteSystem exports');
+{
+  const progSource = fs.readFileSync(path.join(root,'docs/js/enemy-tier-progression.js'),'utf8');
+  let townValue=0; context.TownMine={getTownValue:()=>townValue};
+  vm.runInContext(progSource,context);
+  const fresh={signature:'world-level-fresh-cave'}, late={signature:'world-level-late-cave'};
+  assert.equal(Cave.puzzleDifficultyFor(fresh,'interior',.52),2);
+  townValue=12;
+  assert.equal(Cave.puzzleDifficultyFor(late,'interior',.52),4);
+  assert.equal(Cave.puzzleDifficultyFor(fresh,'interior',.52),2,'cached cave difficulty cannot change on re-entry');
+  assert.equal(Cave.puzzleDifficultyFor(fresh,'exterior',.52),4,'exterior and interior are separately fixed');
+  const persisted = {window:null,__hobunjiPlayerProfile:{worldId:'difficulty-save-test'},TownMine:{getTownValue:()=>townValue},setTimeout:()=>0,console};
+  persisted.window=persisted; vm.createContext(persisted);vm.runInContext(progSource,persisted);vm.runInContext(source,persisted);
+  townValue=0;
+  const live=persisted.CaveSiteSystem;
+  assert.equal(live.puzzleDifficultyFor(fresh,'interior',.52),2);
+  assert.equal(live.puzzleDifficultyFor(fresh,'exterior',.999),5);
+  const saved=live.serialize();
+  assert.equal(saved.sites[fresh.signature].puzzleDifficulty,2);
+  assert.equal(saved.sites[fresh.signature].outdoorPuzzleDifficulty,5);
+  townValue=12;live.restore(saved);
+  assert.equal(live.puzzleDifficultyFor(fresh,'interior',.52),2,'world reload retains the original difficulty even after progression');
+  assert.equal(live.puzzleDifficultyFor(late,'interior',.52),4);
+  assert.equal(live.serialize().sites[fresh.signature].outdoorPuzzleDifficulty,5,'adding a new site preserves other saved fields');
+  delete context.EnemyTierProgression; delete context.TownMine; // Preserve legacy geometry fixtures below.
+}
+
+// Exercise the production roof sampler on a sloping vault and a raised floor.
+function pillarFixture(withRoof = true) {
+  const floor = [], floorSurfaceByTile = {};
+  for (let row=0;row<13;row++) for (let col=0;col<13;col++) {
+    floor.push([col,row]); floorSurfaceByTile[col+','+row]=.2;
+  }
+  return {floor,floorSurfaceByTile,colliders:[],exitCol:6,exitRow:0,exits:[{tiles:[[6,0]]}],
+    mesh:{positions:[0,.2,0,13,.2,0,0,.2,13,13,.2,13,...(withRoof?[0,5,0,13,6,0,0,5,13,13,6,13]:[])],
+      indices:[0,2,1,1,2,3,...(withRoof?[4,5,6,5,7,6]:[])]}};
+}
+function placePillars(map,shattercasks=[]) {
+  return Cave.__test.addPuzzleCavePillars(map,{puzzleCave:{col:6,row:6},shattercasks});
+}
+{
+  const map = pillarFixture(), shell = map.mesh;
+  const pillars = placePillars(map,[{col:3,row:2}]); // First left candidate is too close to a flame charge.
+  assert.equal(pillars.length,2,'one solid pillar on each available side of the puzzle');
+  assert.equal(pillars[0].row,4,'occupied first slot uses the alternate side-aisle tile');
+  assert.equal(map.colliders.length,2,'only visible pillars become solid tiles');
+  assert.equal(map.mesh.positions.length-shell.positions.length,96,'two eight-sided columns add only 32 vertices');
+  assert.equal(map.mesh.indices.length-shell.indices.length,96,'two columns add only 32 triangles');
+  assert.equal(shell.positions.length,24,'cached carved rock is not mutated');
+  for (const p of pillars) {
+    assert(p.bottomY<p.groundY && p.topY>p.roofY,'both ends are embedded in the sampled surfaces');
+    assert(map.colliders.some(([c,r])=>c===p.col&&r===p.row),'visual and collision share the same tile');
+    assert(!Cave.__test.floorTiles(map).some(t=>t.col===p.col&&t.row===p.row),'placement helpers exclude the new solid tile');
+  }
+  // The first side triangle must face away from the column center (FrontSide cave material).
+  const vertices=map.mesh.positions, [ia,ib,ic]=map.mesh.indices.slice(shell.indices.length,shell.indices.length+3).map(i=>i*3);
+  const ab=[vertices[ib]-vertices[ia],vertices[ib+1]-vertices[ia+1],vertices[ib+2]-vertices[ia+2]];
+  const ac=[vertices[ic]-vertices[ia],vertices[ic+1]-vertices[ia+1],vertices[ic+2]-vertices[ia+2]];
+  const nx=ab[1]*ac[2]-ab[2]*ac[1],nz=ab[0]*ac[1]-ab[1]*ac[0];
+  assert(nx*(vertices[ia]-pillars[0].col-.5)+nz*(vertices[ia+2]-pillars[0].row-.5)>0,'pillar triangles face outward');
+  const noRoof = pillarFixture(false), bareShell=noRoof.mesh;
+  assert.equal(placePillars(noRoof).length,0,'unknown ceiling produces no floating pillar');
+  assert.equal(noRoof.colliders.length,0,'unknown ceiling produces no invisible blocker');
+  assert.strictEqual(noRoof.mesh,bareShell,'no-op keeps original mesh');
+  const obstructed=pillarFixture();
+  assert.equal(placePillars(obstructed,[{col:3,row:3}]).length,1,'fully occupied side is skipped safely');
+  const split=pillarFixture(); // Only the candidate tile connects two branches; a new column must not sever them.
+  split.floor=[[0,3],[1,3],[2,3],[3,3],[4,3],[5,3],[3,2],[3,4]];
+  split.exitCol=0;split.exitRow=3;split.exits=[{tiles:[[0,3]]}];
+  // The first candidate has all four neighbors and is well outside exit clearance,
+  // so only the reachability check can reject it. The second lacks neighbors.
+  assert.equal(placePillars(split).length,0,'four-neighbor articulation tile cannot receive a column');
+  assert.equal(split.colliders.length,0,'rejected connectivity candidate leaves no blocker');
+}
+
 
 // Existing den anchors are promoted in place, not replaced.
 const workspace = {
@@ -110,8 +187,11 @@ function withRockRim(map) {
 const rimmed = withRockRim(baseMap('rimmed_separator_test'));
 const rimReservations = new Set(rimmed.outerRimTiles.map(cell => cell.join(',')));
 const rimPlan = { separator: null };
-assert(Cave.__test.installMineableSeparator(rimmed, rngFactory('rimmed-cave'), rimReservations, rimPlan),
+const wallSeedRng = rngFactory('rimmed-cave'); // Original seeded stream used to verify wall creation keeps its historical RNG draw.
+let wallSeedDraws = 0; // Counts the retired wall-ore roll so later cave placements retain their seed sequence.
+assert(Cave.__test.installMineableSeparator(rimmed, () => { wallSeedDraws++; return wallSeedRng(); }, rimReservations, rimPlan),
   'realistic rim/colliders no longer reject the cave corridor');
+assert.equal(wallSeedDraws, 1, 'stone walls consume the former single ore roll to preserve seeded cave contents');
 assert(rimPlan.separator.cells.some(tile => tile.layer === 5), 'the rimmed corridor still receives five contiguous mineable rock strata');
 assert(rimReservations.has('6,3'), 'installed wall is reserved for later features');
 const separator = Cave.__test.findMineableSeparator(baseMap('separator_test'));
@@ -192,11 +272,35 @@ for(const map of puzzleCaves){
   const puzzle=map.cavePuzzle;
   assert(puzzle && puzzle.room.width===9 && puzzle.room.depth===9,
     'Puzzle Cave always receives its own nine-by-nine room');
+  const originalHeight=context.CavernGenerator.caveShape().base; // Every puzzle-room carve must be twice as high as ordinary tunnels.
+  assert(map.cavernTallTiles?.some(tile=>tile[0]===puzzle.col&&tile[1]===puzzle.row),
+    'the puzzle center is registered as a tall vault point for the real SDF carver');
+  assert(map.cavernPuzzleCeilingScale>=originalHeight*2,
+    'the puzzle vault is at least twice ordinary cave height');
+  assert(map.cavernCarvedHeightScale>=originalHeight*2,
+    'the actual clearance recarve uses the requested double-height sculpt volume');
   const floorKeys=new Set(map.floor.map(tile=>tile.join(','))); // Source-of-truth carved floor validates puzzle placement.
   for(let row=puzzle.room.row;row<puzzle.room.row+9;row++)
     for(let col=puzzle.room.col;col<puzzle.room.col+9;col++)
       assert(floorKeys.has(col+','+row), 'the whole challenge room remains walkable after cavern collision carving');
   assert.equal(map.creatureSpawns.length,0,'Puzzle Cave contains no inherited Den-Mother spawns');
+  const exitWall=map.puzzleCaveExitWall;
+  assert(exitWall,'puzzle cave has a permanent boundary stone exit');
+  const exit=map.exits.find(e=>e.id==='den_exit');
+  assert(exit.puzzleCaveStoneExit && !exit.generateDoor,'no generic facade or wooden door on the stone exit');
+  assert.deepEqual(JSON.parse(JSON.stringify(exit.tiles)),[[exitWall.col,exitWall.row]]);
+  assert(floorKeys.has(exitWall.col+','+exitWall.row),'exit interaction remains on playable floor');
+  assert(!floorKeys.has((exitWall.col+exitWall.dx)+','+(exitWall.row+exitWall.dz)),'door faces a nonwalkable cave boundary');
+  assert(floorKeys.has((exitWall.col-exitWall.dx)+','+(exitWall.row-exitWall.dz)),'exit has an inward walkable approach');
+  assert(!map.mesh.exteriorMouth,'stone exit does not carry generic daylight aperture metadata');
+  assert.equal(map.entrySpots.den_exit.col,exitWall.col);
+  assert.equal(map.entrySpots.den_exit.row,exitWall.row);
+  const exitProp=map.caveProps.find(p=>p.id==='puzzle-cave-boundary-exit');
+  assert(exitProp?.key==='cliffGate'&&exitProp.alwaysOpen&&exitProp.embedded,'reuse the permanently open authored interior gate');
+  assert(!map.oreRocks.some(p=>(p.col===exitWall.col&&p.row===exitWall.row)||(p.col===exitWall.col-exitWall.dx&&p.row===exitWall.row-exitWall.dz)),'exit and inward step never overlap mineable rock');
+  assert(map.oreRocks.every(rock=>rock.col<puzzle.room.col||rock.col>=puzzle.room.col+9||
+    rock.row<puzzle.room.row||rock.row>=puzzle.room.row+9),'natural ore cannot occupy the puzzle chamber');
+  assert(Object.values(puzzle.gateReachability).every(Boolean),'all generated puzzle variants pass the final closed/open traversal');
   const treasure=map.cavePuzzleTreasure; // The earned loot has a tangible authored chest even when it is initially concealed.
   assert(treasure&&floorKeys.has(treasure.col+','+treasure.row),'puzzle chest is on an actual carved floor tile');
   const gateZ=puzzle.room.row+9-2.8; // Same chamber gate depth used by the live puzzle compositor.
@@ -214,6 +318,171 @@ for(const map of puzzleCaves){
   }
 }
 
+// Generate actual late-world chambers, not just synthetic composer records.
+{
+  context.TownMine={getTownValue:()=>12};
+  vm.runInContext(fs.readFileSync(path.join(root,'docs/js/enemy-tier-progression.js'),'utf8'),context);
+  let high=null;
+  for(let i=0;i<80&&!high;i++){
+    const map=decorate(profile('map_i_test_late_fire_'+i,'puzzle_cave'));
+    if(map.cavePuzzle?.kind==='fireSconces'&&map.cavePuzzle.difficulty===5)high=map;
+  }
+  assert(high,'high Town Value produces expert fire chambers');
+  assert.equal(high.cavePuzzle.sconceCount,4,'expert chamber fits all four sconces');
+  assert.equal(high.caveShattercasks.filter(c=>c.kind==='flameShattercask'&&c.guaranteed).length,4,'all four expert sconces have reachable supplies');
+  assert(Object.values(high.cavePuzzle.gateReachability).every(Boolean),'expert chamber retains closed/open reachability');
+  delete context.EnemyTierProgression;delete context.TownMine;
+}
+
+// Reproduce a cave whose entrance is on the high-row side of the old chamber:
+ // its farthest floor is at low rows, so distance-only selection puts the player
+ // behind the closed stone wall. Also cover a bent approach from the side.
+for(const bent of [false,true]){
+  const p=profile('map_i_test_gate_approach_'+bent,'puzzle_cave');
+  installProfile(p);
+  const map=baseMap(p.mapId);
+  map.floor=[];
+  for(let row=1;row<=8;row++)for(let col=1;col<=9;col++)map.floor.push([col,row]);
+  for(let row=9;row<=17;row++)for(let col=4;col<=6;col++)map.floor.push([col,row]);
+  if(bent)for(let row=15;row<=17;row++)for(let col=7;col<=14;col++)map.floor.push([col,row]);
+  map.exitCol=bent?14:5;map.exitRow=17;map.exits[0].tiles=[[map.exitCol,map.exitRow]];
+  map.cols=16;map.rows=19;map.oreRocks=[{col:5,row:16,oreKind:'stone'},{col:5,row:3,oreKind:'stone'}];
+  const originalMaxRow=Math.max(...map.floor.map(tile=>tile[1]));
+  Cave.decorateCavernMapData(map.id,map);
+  const puzzle=map.cavePuzzle;
+  assert(map.oreRocks.some(rock=>rock.row===3),'unrelated cave ore remains intact');
+  assert(map.oreRocks.every(rock=>rock.col<puzzle.room.col||rock.col>=puzzle.room.col+9||
+    rock.row<puzzle.room.row||rock.row>=puzzle.room.row+9),'reserved puzzle chamber contains no natural ore');
+  assert(puzzle.row+2>originalMaxRow,'locked gate lies beyond the original floor, not across the entrance route');
+  const walkable=new Set(Cave.__test.floorTiles(map).map(t=>t.col+','+t.row));
+  const reach=opened=>{
+    const gateRow=puzzle.row+2,seen=new Set([map.exitCol+','+map.exitRow]),queue=[ [map.exitCol,map.exitRow] ];
+    for(let i=0;i<queue.length;i++){
+      const [c,r]=queue[i];
+      for(const [dc,dr] of [[-1,0],[1,0],[0,-1],[0,1]]){
+        const x=c+dc,z=r+dr,key=x+','+z;
+        if(!walkable.has(key)||seen.has(key))continue;
+        if(z===gateRow&&Math.abs(x-puzzle.col)<=4&&(!opened||Math.abs(x-puzzle.col)>1))continue;
+        seen.add(key);queue.push([x,z]);
+      }
+    }
+    return seen;
+  };
+  const before=reach(false),after=reach(true);
+  assert(before.has(puzzle.col+','+(puzzle.row-2)),'pressure plate can be reached with the slab closed');
+  for(const dx of [-3,3])assert(before.has((puzzle.col+dx)+','+(puzzle.row+1)),'both note/sconce fixture approaches are reachable');
+  const chest=map.cavePuzzleTreasure,colrow=chest.col+','+chest.row;
+  assert(!before.has(colrow)&&after.has(colrow),'chest stays gated until the central passage opens');
+  for(const charge of map.caveShattercasks||[])assert(before.has(charge.col+','+charge.row),'fire supplies are on the accessible side');
+  assert(Object.values(puzzle.gateReachability).every(Boolean),'generation diagnostics agree with independent traversal');
+}
+
+// The real cave-site owner must not select an unplayable fire gate when a
+// melody is unavailable but the cave lacks guaranteed flame charges.
+{
+  const map=decorate(profile('map_i_test_plate_fallback','puzzle_cave')); // Independent fixture avoids modifying reward tests' cave states.
+  const plan=Cave.__test.plansByMapId.get(map.id);
+  assert(plan?.puzzleCave,'fallback fixture has a normal 9x9 playable chamber');
+  plan.puzzleCave.kind='timedMelody'; // Reproduces a saved music assignment when its runtime cannot be initialized.
+  map.caveShattercasks=[]; // A melody cave did not generate the fire puzzle's consumable charges.
+  const composed=[]; // Captures the same RuinLayerChallenges.compose arguments used by the actual cave scene loader.
+  context.PersistentGroundFire={intersects:()=>false}; // Fire support alone cannot conjure supplies missing from a melody cave.
+  context.RuinLayerChallenges={compose(options){
+    const challenge={kind:options.kind,solved:false,doorRise:0,door:{position:{y:0}},
+      plateSignal:{setActive(value){challenge.plateLit=!!value;}},
+      dispose(){challenge.disposed=true;}};
+    composed.push({options,challenge});
+    return challenge;
+  }};
+  const scene={add(){}};
+  Cave.buildInteriorProps(map.id,map,scene); // Real interior builder owns fallback choice and persisted completion restoration.
+  assert.equal(composed.length,1);
+  assert.equal(composed[0].options.kind,'cavePressurePlate',
+    'music failure uses the one-step plate, never an unsupplied fire-sconce gate');
+  composed[0].options.onSolved();
+  assert.equal(Cave.__test.runtimeStateBySignature.get(Cave.profileForMapId(map.id).signature)?.puzzleSolved,true,
+    'stepping on an interior fallback plate stores the canonical solved flag');
+  Cave.buildInteriorProps(map.id,map,scene);
+  assert.equal(composed.length,2);
+  assert.equal(composed[1].challenge.kind,'cavePressurePlate');
+  assert(composed[1].challenge.solved&&composed[1].challenge.plateLit&&composed[1].challenge.doorRise===1,
+    're-entering a solved interior cave restores both raised gate and illuminated plate without another puzzle');
+  assert.equal(composed[1].challenge.door.position.y,3.5,
+    'the fallback gate is already physically raised on scene rebuild');
+  assert.equal(composed[0].challenge.disposed,true,'old cave puzzle is disposed when its interior scene is rebuilt');
+  delete context.RuinLayerChallenges;
+  delete context.PersistentGroundFire;
+}
+
+// Small independent cave maps previously had no eligible room and silently
+// produced neither an interior challenge nor the reward it should guard.
+{
+  const p=profile('map_i_test_cramped_puzzle','puzzle_cave');
+  installProfile(p);
+  const cramped=baseMap(p.mapId);
+  cramped.floor=[[1,1],[1,2],[2,1],[2,2],[2,3]];
+  cramped.cols=5;cramped.rows=5;cramped.exitCol=1;cramped.exitRow=1;
+  cramped.exits[0].tiles=[[1,1]];
+  cramped.oreRocks=[];cramped.creatureSpawns=[];
+  Cave.decorateCavernMapData(cramped.id,cramped);
+  assert.equal(cramped.cavePuzzle?.kind,'cavePressurePlate',
+    'a floor too small to host a standard music/fire puzzle receives the single pressure-plate fallback');
+  const keys=new Set(cramped.floor.map(tile=>tile.join(',')));
+  for(let row=cramped.cavePuzzle.room.row;row<cramped.cavePuzzle.room.row+9;row++)
+    for(let col=cramped.cavePuzzle.room.col;col<cramped.cavePuzzle.room.col+9;col++)
+      assert(keys.has(col+','+row),'the fallback cave chamber is fully carved and walkable');
+  assert(keys.has(cramped.cavePuzzleTreasure.col+','+cramped.cavePuzzleTreasure.row),
+    'cramped fallback still has a reachable real chest beyond the plate-controlled stone gate');
+}
+
+const musicalCliff=outdoor.find(site=>Cave.exteriorPuzzleKind(site)==='timedMelody'); // Exterior and interior puzzle kinds share one deterministic seed.
+assert(musicalCliff,'the outdoor fixture has a musical entrance');
+const correspondingInterior=decorate(musicalCliff);
+assert.equal(correspondingInterior.cavePuzzle?.kind,'fireSconces',
+  'a musical exterior always selects a non-musical interior puzzle');
+const simpleCliff=outdoor.find(site=>Cave.exteriorPuzzleKind(site)==='cavePressurePlate');
+assert(simpleCliff,'the outdoor fixture also exercises its non-musical pressure-plate option');
+
+ 
+// Regression: an old, entered cliff cave can have a music interior in its stored
+// layout; the modern exterior-music rule selects fire or a safe plate instead.
+// The cave scene builder must finish even if the optional fire runtime is absent.
+{
+  const map=correspondingInterior; // Already generated from a musical exterior, so the new interior selects fire.
+  const plan=Cave.__test.plansByMapId.get(map.id); // Reuse the real deterministic placement and reward, not a synthetic map.
+  const composed=[]; // Captures the actual challenge-kind decision made on each scene build.
+  const scene={add(){}};
+  context.RuinLayerChallenges={compose(options){
+    const challenge={kind:options.kind,solved:false,doorRise:0,door:{position:{y:0}},
+      plateSignal:{setActive(){}},dispose(){challenge.disposed=true;}};
+    composed.push({options,challenge});
+    return challenge;
+  }};
+  context.PersistentGroundFire={intersects:()=>false}; // The live fire hit-test is enough for the authored two-sconce puzzle.
+  const loaded=Cave.buildInteriorProps(map.id,map,scene);
+  assert.equal(typeof loaded?.then,'function','fire-sconce cave scene construction returns the ordinary loading promise');
+  assert.equal(composed[0].options.kind,'fireSconces',
+    'the exterior-music cave can construct a fire-sconce interior without an undefined-variable crash');
+
+  delete context.PersistentGroundFire;
+  assert.doesNotThrow(()=>Cave.buildInteriorProps(map.id,map,scene),
+    'when persistent ground fire is missing, the cave loader must not throw or hang');
+  assert.equal(composed[1].options.kind,'cavePressurePlate',
+    'missing fire runtime uses the immediately playable plate instead of an unwinnable fire gate');
+
+  plan.puzzleCave.kind='timedMelody'; // Emulates a pre-update cave first entered with an interior music challenge.
+  context.PuzzleCaveMelody={generate(){},createSession(){}};
+  context.PersistentGroundFire={intersects:()=>false};
+  assert.doesNotThrow(()=>Cave.buildInteriorProps(map.id,map,scene),
+    'a pre-update interior melody must still load after the puzzle-selection rule changes');
+  assert.equal(composed[2].options.kind,'cavePressurePlate',
+    'an existing music interior behind an exterior music puzzle migrates to a safe non-music plate');
+  assert.equal(composed[0].challenge.disposed,true,'the old challenge is disposed before rebuilding the same cave scene');
+  delete context.RuinLayerChallenges;
+  delete context.PersistentGroundFire;
+  delete context.PuzzleCaveMelody;
+}
+
 const mineMap = decorate(profile('map_i_test_mine', 'ore_mine'));
 assert.equal(mineMap.denMotherKind, null, 'cave without an animal den strips Den-Mother');
 assert.equal(mineMap.nestCol, null, 'cave without an animal den strips nest');
@@ -222,7 +491,28 @@ assert(mineMap.oreRocks.length >= 7, 'ore-rich cave reuses oreRock mechanic at r
 const catMap = decorate(profile('map_i_test_catacomb', 'catacomb'));
 assert(catMap.caveProps.filter(item => item.key === 'ruinSanctumCoffin').length >= 3, 'catacomb places authored coffin props');
 assert(!catMap.furniture.some(item => /^ruin/.test(item.itemKey)), 'authored ruin pieces stay out of FURNITURE_DEFS-keyed mapData.furniture');
-assert(catMap.caveBodies.length >= 8, "catacomb has a whole lot of Mao'ao skeleton bodies lying around");
+assert(catMap.caveBodies.length >= 2 && catMap.caveBodies.length <= 17, 'compact catacomb has contained bodies');
+const coffinProps=catMap.caveProps.filter(item=>item.key==='ruinSanctumCoffin');
+assert(catMap.caveBodies.every(body=>coffinProps.some(coffin=>coffin.id===body.coffinId&&coffin.col===body.col&&coffin.row===body.row)), 'every skeleton belongs inside its own authored coffin');
+assert.equal(new Set(catMap.caveBodies.map(body=>body.coffinId)).size,catMap.caveBodies.length,'no two bodies share a coffin');
+assert.equal(catMap.caveBodies.length,coffinProps.length-(coffinProps.length>=6?1:0),'only the deliberate empty coffin lacks a planned occupant');
+{
+  const map={id:'dense-catacomb',floor:[]}; // Large open fixture isolates placement from unrelated cave features.
+  for(let row=0;row<20;row++)for(let col=0;col<20;col++)map.floor.push([col,row]);
+  const plan={};
+  Cave.__test.addCatacombLayer(map,rngFactory(map.id),Cave.__test.floorTiles(map).filter(t=>t.col>1),new Set(['0,0']),plan);
+  assert(plan.coffins.length>11&&plan.coffins.length<=18,'spacious catacombs exceed the original eleven-coffin cap');
+  assert.equal(plan.bodies.length,plan.coffins.length-1,'one intended empty coffin, all others occupied');
+  for(const coffin of plan.coffins)for(const exit of coffin.exits)
+    assert(!plan.coffins.some(other=>Cave.__test.coffinBlocksBox(other,{openedCoffins:[other.id]},exit.col+.5,exit.row+.5,.32,null)),'dense placement keeps every exit clear even with all lids open');
+  const first=Cave.__test.restlessBodyIds(plan,map.id);
+  assert.equal(first.size,Math.ceil(plan.bodies.length*.35),'restless quota scales with population');
+  assert.deepEqual([...first],[...Cave.__test.restlessBodyIds(plan,map.id)],'retry cannot reroll restless slots');
+  const near=plan.bodies[0];
+  const annex={...plan,separator:{farKeys:plan.bodies.slice(1).map(b=>b.col+','+b.row)}};
+  assert(Cave.__test.restlessBodyIds(annex,map.id).has(near.id),'at least one restless skeleton is outside a sealed annex');
+  assert(Cave.__test.restlessBodyIds({bodies:[near]},map.id).has(near.id),'even a single-body cave has a restless skeleton');
+}
 assert(!catMap.caveGhoulSpawns, 'ghouls are deep-mine morlocks, not catacomb guardians');
 assert.equal(catMap.creatureSpawns.length, 0, 'cave without an animal den keeps no den creature spawns');
 
@@ -254,6 +544,8 @@ const wall = cacheMap.caveSitePlan.separatorRock;
 assert(wall && wall.cells.length === cacheMap.oreRocks.filter(rock => rock.caveSeparator).length, 'hidden cache is sealed behind a wall of mineable ore rocks');
 assert(wall.cells.some(cell => cell.layer === 5), 'sealed chamber uses five successive mineable strata');
 assert(cacheMap.oreRocks.filter(rock=>rock.caveSeparator).every(rock=>Number.isInteger(rock.caveSeparatorLayer)), 'each wall rock records its layer for diagnostics');
+assert(cacheMap.oreRocks.filter(rock=>rock.caveSeparator).every(rock=>rock.oreKind==='stone'), 'every hidden-chamber wall generates plain stone rather than a random metal ore');
+assert.equal(cacheMap.caveSitePlan.separatorRock.oreKind,'stone','saved cave-wall metadata also identifies plain stone');
 assert(cacheMap.caveShattercasks.some(charge=>charge.guaranteed), 'every mineable cave separator guarantees an entrance-side Shattercask');
 const plan = Cave.__test.plansByMapId.get('map_i_test_cache');
 assert(plan.separator.farKeys.includes(`${cacheMap.caveCache.col},${cacheMap.caveCache.row}`), 'cache sits behind the wall');
@@ -310,6 +602,78 @@ for (const contents of ['ore_mine', 'catacomb', 'mushroom_cave']) {
   if (contents === 'mushroom_cave') assert(extended.caveMushrooms.some(far), 'hidden grotto includes a pickable Duskcap');
 }
 
+// Mineable partitions must ALWAYS conceal an actual destination, not a vacant
+// chamber or only ordinary mine/mushroom/crypt decoration. The doorway is
+// reserved before those layers, and the backup chest uses normal lockpicking.
+{
+  let rockDoors = 0; // Count hidden puzzle-cave portals exercised across independent deterministic seeds.
+  let surpriseCaches = 0; // Count chest-only fallbacks on non-cache cave histories.
+  let walledChambers = 0; // Number of generated side chambers that must all have a real payoff.
+  for (const contents of ['ore_mine', 'catacomb', 'mushroom_cave', 'ruin_entrance', 'trapped_cache']) {
+    for (let index = 0; index < 14; index++) {
+      const map = extendedCave(profile(`map_i_rewarded_wall_${contents}_${index}`, contents));
+      const plan = Cave.__test.plansByMapId.get(map.id);
+      if (!plan.separator) {
+        assert(!map.oreRocks.some(rock => rock.caveSeparator), 'an omitted side chamber leaves no false mineable wall');
+        continue;
+      }
+      walledChambers++;
+      const hidden = new Set(plan.separator.farKeys);
+      const hiddenRuin = !!(plan.ruinEntrance && hidden.has(plan.ruinEntrance.col + ',' + plan.ruinEntrance.row));
+      const reward = hiddenRuin ? plan.ruinEntrance : (plan.puzzleDoor || plan.cache);
+      assert(reward, `${map.id}: breakable walls never hide a rewardless chamber`);
+      assert(hidden.has(reward.col + ',' + reward.row), `${map.id}: the reward is physically behind the barrier`);
+      assert.equal(map.caveSitePlan.extension?.rewardType,
+        hiddenRuin ? 'ruin_entrance' : plan.puzzleDoor ? 'puzzle_cave' : 'cache', `${map.id}: diagnostics disclose the actual destination`);
+      assert(map.floor.some(([col,row]) => col === reward.col && row === reward.row),
+        `${map.id}: destination stands on carved floor, not empty rock`);
+      if (hiddenRuin) {
+        assert(map.caveRuinEntrance?.id === reward.id, `${map.id}: the real full-size ruin threshold is retained`);
+        assert(map.caveProps.some(prop => prop.id === reward.id && prop.key === 'ruinEntranceDoor'),
+          `${map.id}: ruin destination uses the existing modeled ruin doorway`);
+      } else if (plan.puzzleDoor) {
+        rockDoors++;
+        assert(map.exits.some(exit => exit.id === reward.id && exit.targetMap === reward.targetMapId),
+          `${map.id}: puzzle doorway has a working native cave transition`);
+        assert(map.caveProps.some(prop => prop.id === reward.id && prop.key === 'cliffDoor'),
+          `${map.id}: the destination has a visible modeled door`);
+      } else {
+        if (contents !== 'trapped_cache') surpriseCaches++;
+        assert(map.caveProps.some(prop => prop.id === reward.id && prop.key === 'ruinDungeonChestT2'),
+          `${map.id}: backup destination is a visible physical chest`);
+        assert(map.caveCache?.id === reward.id, `${map.id}: cache has the existing saved lockpicking identity`);
+      }
+    }
+  }
+  assert(walledChambers > 0, 'regression fixture exercises at least one destructible wall');
+  assert(rockDoors > 0, 'spacious hidden chambers can contain genuine Puzzle Cave entrances');
+  assert(surpriseCaches > 0, 'non-cache histories also generate the guaranteed secret cache outcome');
+}
+
+// A trapped-cache cave can have BOTH a sealed independent Puzzle Cave door and
+// its normal cache. The optional chest must fall back to reachable cave floor,
+// not remove the valid mined wall when the secret room is too crowded for both.
+{
+  const map = baseMap('bonus_cache_constrained_hidden_door');
+  const plan = { separator:null, cache:null, traps:[] }; // Real builder fields needed for an extra lockpickable chest.
+  const blocked = new Set(map.oreRocks.map(rock => rock.col + ',' + rock.row)); // Keep original ore out of chest footprints.
+  assert(Cave.__test.installMineableSeparator(map, rngFactory('constrained-hidden-door'), blocked, plan),
+    'fixture has a mineable wall separating substantial rooms');
+  const far = new Set(plan.separator.farKeys); // All hidden tiles intentionally reserved by the independent door's other fixtures.
+  for(const key of far) blocked.add(key);
+  const allFloor = Cave.__test.floorTiles(map);
+  assert.equal(Cave.__test.addCacheLayer(map, rngFactory('cache-behind-door'), allFloor, blocked, plan), false,
+    'extra cache is impossible in a fully reserved hidden room');
+  assert(Cave.__test.addCacheLayer(map, rngFactory('cache-near-side'), allFloor, blocked, plan, false, true),
+    'normal chest can be placed on the accessible side without erasing the sealed Puzzle Cave destination');
+  assert(plan.separator && map.oreRocks.some(rock => rock.caveSeparator),
+    'the reward-protecting destructible wall still exists after the chest fallback');
+  assert(plan.separator.nearKeys.includes(plan.cache.col + ',' + plan.cache.row),
+    'the bonus cache is reachable without requiring an extra secret-room slot');
+  assert(map.caveProps.some(prop => prop.id === plan.cache.id && prop.key === 'ruinDungeonChestT2'),
+    'the accessible fallback is a physical lockpickable chest, not invisible loot');
+}
+
 // Ruin-door caves are also eligible, provided the extension doesn't wall off the
 // mandatory doorway. Use an explicit near-side doorway fixture to isolate that
 // safety rule from the more restrictive full SDF ruin-door placement.
@@ -321,6 +685,15 @@ for (const contents of ['ore_mine', 'catacomb', 'mushroom_cave']) {
   assert(Cave.__test.installMineableSeparator(ruinSide, rngFactory('ruin-side'), reserved, plan), 'near-side ruin door permits a mined annex');
   assert(plan.separator.nearKeys.includes('3,3'), 'the original ruin door remains accessible before any rock is broken');
   assert(!plan.separator.farKeys.includes('3,3'), 'the ruin doorway is never sealed behind the annex wall');
+
+  const concealedRuin=baseMap('ruin_hidden_extension'); // Full doorway already occupies the far chamber of a connected two-room cave.
+  const hiddenPlan={ruinEntrance:{col:9,row:3},separator:null}; // Existing fully generated ruin doorway; the wall is not allowed to fabricate one.
+  assert(Cave.__test.installMineableSeparator(concealedRuin,rngFactory('ruin-hidden'),new Set(),hiddenPlan,true),
+    'hidden-ruin mode can install a separator without inventing or relocating the doorway');
+  assert(hiddenPlan.separator.farKeys.includes('9,3'),
+    'the authentic ruin threshold can deliberately lie on the mined side when space permits');
+  assert(!hiddenPlan.separator.nearKeys.includes('9,3'),
+    'the full-size door cannot be reached before blasting the wall in hidden-ruin mode');
 
   // An animal Den-Mother and her eggs must never be locked inside a pocket:
   // the optional extension adds loot, it must not alter the boss encounter.
@@ -343,6 +716,7 @@ function assertSpaced(map) {
   const features = [...map.oreRocks, ...(map.caveProps || []).filter(prop => !prop.embedded), ...(map.caveBodies || []), ...(map.caveMushrooms || []), ...(map.caveBanditSpawns || []), ...(map.caveTraps || [])]; // All feature centres used to check cross-layer spacing.
   for (let i = 0; i < features.length; i++) for (let j = i + 1; j < features.length; j++) {
     if (features[i].caveSeparator && features[j].caveSeparator) continue; // Five mineable wall strata deliberately touch each other.
+    if([features[i],features[j]].some((body,k)=>body.coffinId===[features[j],features[i]][k].id&&[features[j],features[i]][k].key==='ruinSanctumCoffin'))continue; // Only a body and its own coffin may intentionally share a tile.
     assert(Math.hypot(features[i].col - features[j].col, features[i].row - features[j].row) >= 1.4, `${map.id}: ${JSON.stringify(features[i])} too close to ${JSON.stringify(features[j])}`);
   }
 }
@@ -428,26 +802,107 @@ const census = context.WildlifeSpawn.denNestCensus('map_test_wilds');
 assert.equal(census.caveCount, workspace.animalDens.length, 'wildlife diagnostics expose generic cave total');
 assert.equal(census.denCount, expectedAnimalDens, 'wildlife diagnostics retain true animal-den count');
 
-// Exercise the live cave threshold, including the license check and generator arguments.
+// Stone senses actual deterministic cave traditions without constructing interiors.
 {
-  const previousArea = deps.getCurrentArea;
-  const entrance = Cave.__test.plansByMapId.get(ruinMap.id).ruinEntrance;
-  const calls = [];
-  context.DevRandomRuin = { generate(seed, options) { calls.push({ seed, options }); return true; } };
-  deps.getCurrentArea = () => ruinMap.id;
-  deps.player.x = (entrance.col + 0.5) * deps.TILE;
-  deps.player.y = (entrance.row + 0.5) * deps.TILE;
+  const area='map_test_stone_sensing', id='map_i_den_map_test_stone_sensing_probe';
+  const template=Cave.__test.sitesByMapId.get(ruinMap.id);
+  const profile={...template,mapId:id,zoneId:area,denId:'probe',signature:'stone-sensing-probe',mouthAnchor:{x:8,y:9}};
+  const den={id:'probe',x:0,y:0,mouthAnchor:{x:8,y:9},caveSite:profile};
+  zoneLayouts.set(area,{dens:[den]});
+  Cave.__test.sitesByZone.set(area,[profile]);
+  Cave.__test.sitesByMapId.set(id,profile);
+  const seed=Cave.__test.hashSeed(profile.signature+':ruin');
+  const target=()=>Cave.stoneRuinTargets(area,()=>false);
+  let result=target()[0];
+  assert.equal(result.kind,'possible cave ruin');
+  assert.equal(result.x,8.5);
+  assert.equal(result.z,9.5);
+  assert.equal(result.theme,['tothal','hronal','kanthic'][seed%3]);
+  const actual=Cave.__test.sitesByMapId.get(id);
+  Cave.__test.plansByMapId.set(id,{profile:actual,ruinEntrance:{seed,col:4,row:5}});
+  result=target()[0];
+  assert.equal(result.kind,'cave ruin');
+  const inside=Cave.stoneRuinTargets(id,()=>false)[0];
+  assert.equal(inside.x,4.5);
+  assert.equal(inside.z,5.5);
+  assert.equal(inside.theme,result.theme);
+  assert.equal(Cave.stoneRuinTargets(area,(s,n)=>s===actual.signature&&n===seed).length,0);
+  assert.equal(Cave.stoneRuinTargets(id,()=>true).length,0);
+  Cave.__test.plansByMapId.set(id,{profile:actual,ruinEntrance:null});
+  assert.equal(target().length,0,'actual cave without a valid doorway is not sensed');
+  Cave.__test.plansByMapId.set(id,{profile:{...actual,signature:'retired'},ruinEntrance:null});
+  assert.equal(target()[0].kind,'possible cave ruin','old cached plan cannot hide a new cave incarnation');
+  den.collapsed=true;
+  assert.equal(target().length,0);
+  Cave.__test.plansByMapId.delete(id);
+  Cave.__test.sitesByMapId.delete(id);
+  Cave.__test.sitesByZone.delete(area);
+  zoneLayouts.delete(area);
+}
+
+// Exercise the real aimed door prompt and explicit action, including all four orientations.
+{
+  const previousArea=deps.getCurrentArea;
+  const entrance=Cave.__test.plansByMapId.get(ruinMap.id).ruinEntrance;
+  const originalRotation=entrance.rotY, calls=[];
+  const action='obj_ruin_site_door';
+  context.RuinSites={enterCaveRuin(options){calls.push(options);return true;}};
+  deps.getCurrentArea=()=>ruinMap.id;
+  let aim;
+  for(const rotY of [0,90,180,270]){
+    entrance.rotY=rotY;
+    const angle=rotY*Math.PI/180,dx=Math.sin(angle),dz=Math.cos(angle);
+    deps.player.x=(entrance.col+.5+dx*1.75)*deps.TILE;
+    deps.player.y=(entrance.row+.5+dz*1.75)*deps.TILE;
+    aim={dir:{x:-dx,y:-dz}};
+    const door=Cave.ruinDoorAt(ruinMap.id,aim);
+    assert(door,'door is reachable from beyond the former 0.9-tile trigger');
+    assert.equal(door.getButtons()[0].action,action);
+    assert.equal(door.getButtons()[0].allowed,false,'unlicensed player still sees a locked prompt');
+    assert.equal(door.getButtons()[0].showWhenUnavailable,true,'locked prompt survives the floating popup filter');
+    assert.equal(door.onAction(action).ok,false);
+    assert.equal(Cave.ruinDoorAt(ruinMap.id,{dir:{x:dx,y:dz}}),null,'looking away hides the prompt');
+    assert.equal(Cave.ruinDoorAt(ruinMap.id,{dir:{x:dz,y:-dx}}),null,'looking sideways hides the prompt');
+    deps.player.x=(entrance.col+.5+dx*3)*deps.TILE;
+    deps.player.y=(entrance.row+.5+dz*3)*deps.TILE;
+    assert.equal(Cave.ruinDoorAt(ruinMap.id,aim),null,'out of range');
+    deps.player.x=(entrance.col+.5-dx)*deps.TILE;
+    deps.player.y=(entrance.row+.5-dz)*deps.TILE;
+    assert.equal(Cave.ruinDoorAt(ruinMap.id,{dir:{x:dx,y:dz}}),null,'embedded rear approach is rejected');
+  }
+  entrance.rotY=originalRotation;
+  const angle=originalRotation*Math.PI/180,dx=Math.sin(angle),dz=Math.cos(angle);
+  deps.player.x=(entrance.col+.5+dx*.8)*deps.TILE;
+  deps.player.y=(entrance.row+.5+dz*.8)*deps.TILE;
+  aim={dir:{x:-dx,y:-dz}};
+  context.DelversGuild={hasStone:()=>true};
   Cave.updateCurrentCaveRuntime(1);
-  assert.equal(calls.length, 0, 'the ruin still requires a Delver’s Stone');
-  context.DelversGuild = { hasStone: () => true };
-  Cave.updateCurrentCaveRuntime(1);
-  assert.equal(calls.length, 1, 'the licensed passage starts generation once');
-  assert.equal(calls[0].seed, entrance.seed, 'the cave keeps its deterministic entrance seed');
-  assert.equal(calls[0].options.tier, 'cave', 'the cave threshold must use the sized cave layout');
-  assert.equal(calls[0].options.site, true);
-  deps.getCurrentArea = previousArea;
+  assert.equal(calls.length,0,'even a licensed player never enters automatically');
+  const door=Cave.ruinDoorAt(ruinMap.id,aim);
+  assert.equal(door.getButtons()[0].allowed,true);
+  assert.equal(door.onAction(action).ok,true);
+  assert.equal(calls.length,1,'explicit interaction starts generation once');
+  assert.equal(door.onAction(action).ok,false,'duplicate actions cannot start another generation');
+  assert.equal(calls[0].seed,entrance.seed);
+  assert.equal(calls[0].caveMapId,ruinMap.id);
+  assert.equal(calls[0].canEnter(),true,'pending generation may enter this exact cave');
+  const originalProfile=Cave.__test.sitesByMapId.get(ruinMap.id); // Normal zone registration replaces the profile object with a clone.
+  Cave.__test.sitesByMapId.set(ruinMap.id,{...originalProfile});
+  assert.equal(calls[0].canEnter(),true,'refreshing equivalent cave metadata must not cancel the entry');
+  Cave.__test.sitesByMapId.set(ruinMap.id,{...originalProfile,signature:originalProfile.signature+'-new'});
+  assert.equal(calls[0].canEnter(),false,'a different cave incarnation still cancels the entry');
+  Cave.__test.sitesByMapId.set(ruinMap.id,originalProfile);
+  assert.equal(Cave.markRuinCompleted(ruinMap.id,entrance.seed),true);
+  assert.equal(door.getButtons()[0].allowed,false,'collapsed entrance displays a disabled prompt');
+  assert.equal(door.getButtons()[0].showWhenUnavailable,true);
+  assert.equal(calls[0].canEnter(),false,'completion invalidates a pending transition');
+  assert.equal(door.onAction(action).ok,false);
+  assert.equal(calls.length,1,'completed ruin cannot regenerate');
+  deps.getCurrentArea=previousArea;
+  assert.equal(calls[0].canEnter(),false,'abandoned cave cannot warp the player later');
+  assert.equal(door.onAction(action).ok,false,'stale prompt cannot enter from another map');
   delete context.DelversGuild;
-  delete context.DevRandomRuin;
+  delete context.RuinSites;
 }
 
 // Cave cache loot is no longer auto-granted while walking near its rendered chest.
@@ -572,7 +1027,7 @@ console.log(`PASS cave-site-system: ${workspace.animalDens.length} anchors -> ${
   const oreSource = fs.readFileSync(path.join(root, 'docs/js/cavern-ore-rocks.js'), 'utf8');
   class Obj {
     constructor(geometry=null,material=null) {
-      this.position = { set() {} };this.scale={set() {}};this.rotation={y:0};
+      this.position = { set(x,y,z) { Object.assign(this,{x,y,z}); } };this.scale={set() {}};this.rotation={y:0};
       this.geometry=geometry;this.material=material;this.children = []; this.userData = {}; this.parent = null;
     }
     add(c) { this.children.push(c); c.parent = this; }
@@ -601,9 +1056,11 @@ console.log(`PASS cave-site-system: ${workspace.animalDens.length} anchors -> ${
   vm.runInContext(oreSource, oreCtx, { filename: 'cavern-ore-rocks.js' });
   const ORE_DEFS = { copper: {}, tinCopper: {}, mushistonite: {}, tin: {}, arsenic: {}, lead: {}, silver: {}, gold: {} };
   oreCtx.CavernOreRocks.init({ TileType: { ROCK: 'rock' }, markOutline() {}, zoneMineableRockMeshes: new Map(), oreDefs: ORE_DEFS });
-  const grid = [[{}, {}]];
+  const grid = [[{surfaceY:.32}, {surfaceY:-.12}]];
   const oreScene = new Obj(); // Scene-local Sense Mode tests reject the old cave and accept only intact mounds.
-  oreCtx.CavernOreRocks.build('map_i_den_test', { oreRocks: [{ col: 0, row: 0, oreKind: 'copper' }, { col: 1, row: 0, oreKind: 'stone' }] }, oreScene, grid);
+  const groundedRocks = oreCtx.CavernOreRocks.build('map_i_den_test', { oreRocks: [{ col: 0, row: 0, oreKind: 'copper' }, { col: 1, row: 0, oreKind: 'stone' }] }, oreScene, grid);
+  assert.equal(groundedRocks.get('0,0').position.y,.32,'raised cave rock follows walking surface');
+  assert.equal(groundedRocks.get('1,0').position.y,-.12,'lower cave rock follows walking surface');
   assert.equal(oreCtx.CavernOreRocks.senseTargets(oreScene).length, 2, 'Sense Mode highlights every intact cave mound, including stone');
   assert.equal(oreCtx.CavernOreRocks.senseTargets(new Obj()).length, 0, 'stale cave scenes cannot leak highlights');
   assert.equal(grid[0][0].oreKey, 'copper', 'copper-look cavern rock drops copper ore');
@@ -620,8 +1077,13 @@ console.log(`PASS cave-site-system: ${workspace.animalDens.length} anchors -> ${
   assert.equal(fittedFaces, 5, 'Ordinary cave resource rock mounds keep the UV-preserving fitting helper');
   assert.deepEqual(newGrid[0].map(cell => cell.oreKey), ['tinCopper', 'mushistonite', 'tin'], 'Wild-cave rocks preserve all three new ore identities and drops');
   const separatorScene=new Obj(),separatorGrid=[[{},{}]],separatorMap='map_i_cave_rock_wall';
+  const caveShell=new Obj(null,{key:'actual-cave-wall-material'}); // Simulates the already-carved cavern shell; separators must reuse its material by identity.
+  caveShell.isMesh=true;caveShell.userData.interiorCavernMaterialParity='farm-cliffs';separatorScene.add(caveShell);
+  const originalSceneTraverse=separatorScene.traverse.bind(separatorScene); // Keeps the normal test scene walk while tracking expensive full-scene searches.
+  let separatorSceneScans=0; // A mined tile must re-mesh without searching every scene object again.
+  separatorScene.traverse=fn=>{separatorSceneScans++;originalSceneTraverse(fn);};
   const separatorGroups=oreCtx.CavernOreRocks.build(separatorMap,{oreRocks:[
-    {col:0,row:0,oreKind:'stone',caveSeparator:true,caveSeparatorLayer:1},
+    {col:0,row:0,oreKind:'gold',caveSeparator:true,caveSeparatorLayer:1}, // Legacy save with a metal wall must still mine only Stone.
     {col:1,row:0,oreKind:'stone',caveSeparator:true,caveSeparatorLayer:2},
   ]},separatorScene,separatorGrid); // Adjacent layers share a logical cave wall but each tile is a standalone diggable rock.
   const rock0=separatorGroups.get('0,0'),rock1=separatorGroups.get('1,0');
@@ -641,6 +1103,13 @@ console.log(`PASS cave-site-system: ${workspace.animalDens.length} anchors -> ${
   const fused=()=>separatorScene.children.filter(child=>child.userData?.caveSeparatorFused);
   assert.equal(fused().length,1,'touching rocks fuse into exactly one rendered rock wall, without overlapping clipped lobes');
   const oldMesh=fused()[0],oldGeo=oldMesh.geometry;
+  assert.equal(oldMesh.material,caveShell.material,'the diggable wall reuses the exact cave-shell material, not an ore material');
+  assert.equal(separatorSceneScans,1,'the shared cave-shell material is found once when building the wall');
+  assert.equal(oldMesh.userData.caveSharedWallMaterial,true,'mobile scene diagnostics identify shared native cave-wall material');
+  assert.notEqual(oldMesh.userData.naturalSurfaceUvOwner,'legacy-continuous-rock-uv','carved stone never inherits ore-only UV ownership');
+  assert.equal(fittedFaces,5,'building a fused stone wall never runs the ore-mound UV fitter');
+  assert.equal(separatorGrid[0][0].oreKind,'stone','legacy metal walls become plain stone on load');
+  assert.equal(separatorGrid[0][0].oreKey,null,'the old metal wall cannot award ore');
   assert.equal(oldMesh.userData.caveSeparatorLiveTiles,2,'shared wall tracks both independently mineable tiles');
   assert(oldGeo.userData.caveFusedRockTriangles>0,'the wall is an actual triangulated solid');
   assertSealedStone(oldMesh);
@@ -660,6 +1129,8 @@ console.log(`PASS cave-site-system: ${workspace.animalDens.length} anchors -> ${
   assert.equal(oldGeo.disposed,true,'old triangulations are disposed after remeshing, avoiding a mobile GPU leak');
   assert.equal(fused().length,1,'rebuilding replaces the wall mesh instead of leaving overlaid versions');
   assert.equal(fused()[0].userData.caveSeparatorLiveTiles,1,'only unbroken tiles contribute to the unified visible wall');
+  assert.equal(fused()[0].material,caveShell.material,'exposed faces after mining keep the same cave-shell material');
+  assert.equal(separatorSceneScans,1,'mining reuses the cached cave shell rather than scanning all NPCs and scene objects');
   assert(oreCtx.CavernOreRocks.probeRock(separatorMap,.55,1,.5)>0,'the mined gap is genuinely open, not an invisible overlapping mesh');
   assert(oreCtx.CavernOreRocks.probeRock(separatorMap,1.5,1,.5)<0,'remaining rock has a freshly sealed exposed rock face');
   assert.equal(oreCtx.CavernOreRocks.removeVisual(separatorMap,1,0),true,'Shattercask blasts can retire the next rock independently');
@@ -742,27 +1213,87 @@ console.log(`PASS cave-site-system: ${workspace.animalDens.length} anchors -> ${
   const corpseObjects = new Set();
   const despawned = [];
   let made = 0;
+  let failBodyId=null; // One transient null creation exercises retry without duplicating successful slots.
+  let pauseBodyId=null,resumeBody=null; // Controlled async cancellation of the second portrait build.
+  let failRiseId=null; // Simulate failed live replacement without destroying the old corpse.
   context.MinionCombat = {
     async makeEntity(opts) {
       made++;
-      return { id: `skel_${made}`, x: opts.x, y: opts.y, state: opts.extra?.state, health: 10, rosterRecord: { name: opts.name, equippedCosmetics: ['rugged_poncho'] }, speciesId: opts.speciesId, def: { lootPool: opts.defOverride?.lootPool }, ...opts.extra };
+      if(opts.extra?.caveBodyId===pauseBodyId){pauseBodyId=null;await new Promise(resolve=>{resumeBody=resolve;});}
+      if(opts.extra?.caveBodyId===failBodyId){failBodyId=null;return null;}
+      if(opts.extra?.state==='chase'&&opts.extra?.caveBodyId===failRiseId){failRiseId=null;return null;}
+      const vec=()=>({x:0,y:0,z:0,set(x,y,z){Object.assign(this,{x,y,z});}});
+      return { id: `skel_${made}`, x: opts.x, y: opts.y, state: opts.extra?.state, health: 10, halfHeight:.7, avatarRef:{group:{position:vec(),rotation:vec(),scale:{y:.82}},legs:{update(){}}}, rosterRecord: opts.roster||{ name: opts.name, equippedCosmetics: ['rugged_poncho'] }, speciesId: opts.speciesId, def: { lootPool: opts.defOverride?.lootPool }, ...opts.extra };
     },
   };
-  context.CreatureDeath = { settleAsCorpse(entity) { entity.state = 'corpse'; entity.health = 0; corpseObjects.add(entity); return true; } };
+  context.CreatureDeath = { settleAsCorpse(entity,opts) { entity.state = 'corpse'; entity.health = 0; entity.avatarRef.group.scale.y=1;entity.avatarRef.group.rotation.set(0,opts.yaw,Math.PI/2);entity.avatarRef.group.position.set(entity.x/deps.TILE,.084,entity.y/deps.TILE);corpseObjects.add(entity); return true; } };
   context.DevSpawner.init({ grantLoot() { return []; }, corpseObjects, despawnCreature(entity) { despawned.push(entity); } });
   const hostiles = new Set();
   Object.assign(deps, { getCurrentArea: () => 'map_i_test_catacomb', hostileObjects: hostiles, showToast() {} });
   const bodiesPlan = Cave.__test.plansByMapId.get('map_i_test_catacomb').bodies;
+  pauseBodyId=bodiesPlan[1].id;
+  deps.player.x=-10000;deps.player.y=-10000; // Keep existing risers unarmed while testing async population.
+  Cave.updateCurrentCaveRuntime(1);
+  const interrupted=Cave.__test.bodySpawnPromises.get('map_i_test_catacomb');
+  await new Promise(resolve=>setImmediate(resolve));
+  const published=Cave.__test.bodiesByMapId.get('map_i_test_catacomb');
+  assert.equal(published.length,1,'first finished occupant is published before the second portrait completes');
+  assert(Cave.debugSnapshot().currentPlan.bodyPopulation.pending,'mobile report distinguishes pending population');
+  deps.getCurrentArea=()=> 'map_other';
+  resumeBody();await interrupted;
+  assert.strictEqual(Cave.__test.bodiesByMapId.get('map_i_test_catacomb'),published,'leaving mid-build retains completed occupants in the cached cave');
+  assert(!despawned.includes(published[0].entity),'leaving during population does not destroy a published occupant');
+  deps.getCurrentArea=()=> 'map_i_test_catacomb';
+  failBodyId=bodiesPlan[bodiesPlan.length-1].id;
   Cave.updateCurrentCaveRuntime(1);
   await Cave.__test.bodySpawnPromises.get('map_i_test_catacomb');
+  const partial=Cave.__test.bodiesByMapId.get('map_i_test_catacomb');
+  assert.equal(partial.length,bodiesPlan.length-1,'one failed spawn leaves the successful records intact');
+  const calls=made;
+  Cave.updateCurrentCaveRuntime(1);
+  assert.equal(made,calls,'missing body retry respects backoff');
+  Cave.updateCurrentCaveRuntime(5);
+  await Cave.__test.bodySpawnPromises.get('map_i_test_catacomb');
   const records = Cave.__test.bodiesByMapId.get('map_i_test_catacomb');
+  assert.equal(made,calls+1,'only the missing skeleton is recreated');
+  assert(partial.every(record=>records.includes(record)),'retry retains original record identity');
+  assert.equal(records.filter(r=>r.riser).length,Math.ceil(records.length*.35),'runtime population uses guaranteed restless quota');
+  const coffinAsset=JSON.parse(fs.readFileSync(path.join(root,'docs/config/furniture-authored/ruinSanctumCoffin.json'),'utf8')); // Shipped dimensions, not a synthetic coffin.
+  const supports=new Map();
+  context.HobunjiWalkableElevation={registerBox(bounds,opts){supports.set(opts.id,{bounds,opts});return opts.id;},unregister(id){supports.delete(id);},worldSurfaceTopAt(x,z,fallback,area){const matches=[...supports.values()].filter(s=>s.opts.area===area&&x>=s.bounds.minX&&x<=s.bounds.maxX&&z>=s.bounds.minZ&&z<=s.bounds.maxZ);return matches.length?Math.max(...matches.map(s=>s.bounds.topY)):fallback;}};
+  const plan=Cave.__test.plansByMapId.get('map_i_test_catacomb');
+  for(const coffin of plan.coffins)Cave.__test.registerCoffinSupports('map_i_test_catacomb',coffin,{},coffinAsset,{});
+  assert.equal(supports.size,plan.coffins.length*coffinAsset.parts.length,'each authored floor, wall and closed lid registers as a walkable support');
   assert.equal(records.length, bodiesPlan.length, 'every planned body is laid out');
-  assert(records.every(r => r.entity.state === 'corpse' && corpseObjects.has(r.entity)), 'bodies are settled, lootable corpses');
+  assert(records.every(r=>r.entity.avatarRef.group.scale.y===.82),'settled bodies retain authored vertical scale');
+  assert(records.every(r => r.entity.state === 'corpse' && !corpseObjects.has(r.entity) && r.entity._caveCoffinSealed), 'closed bodies are settled but cannot be targeted for loot');
   assert(records.every(r => r.entity.speciesId === 'mao-ao-skeleton' && r.entity.lootHoldSeconds === 2 && r.entity.keepCorpseAfterLoot), "Mao'ao skeleton bodies need a 2s hold and stay where they lie once searched");
   assert(records.every(r => r.entity.def.lootPool === 'caveSkeletonBody'), 'bodies roll the grave-goods loot pool');
   assert.equal(hostiles.size, 0, 'bodies are not live enemies until one rises');
 
-  // Search one body: the looted state is persisted by id.
+  // Open one coffin and wait for the authored transition before search becomes available.
+  for(const record of records)record.riser=false;
+  const firstBody=records[0].body;
+  deps.player.x=(firstBody.exitCol+.5)*deps.TILE;deps.player.y=(firstBody.exitRow+.5)*deps.TILE;
+  const coffinAction=Cave.objectAt('map_i_test_catacomb',firstBody.col,firstBody.row);
+  assert.equal(coffinAction.getButtons()[0].action,'obj_open_cave_coffin');
+  deps.player.x=(firstBody.col+.5)*deps.TILE;deps.player.y=(firstBody.row+.5)*deps.TILE;deps.player.physicalFeetY=.45;
+  assert(!coffinAction.onAction('obj_open_cave_coffin').ok,'closed lid cannot open underneath a standing player');
+  deps.player.x=(firstBody.exitCol+.5)*deps.TILE;deps.player.y=(firstBody.exitRow+.5)*deps.TILE;delete deps.player.physicalFeetY;
+  assert(coffinAction.onAction('obj_open_cave_coffin').ok);
+  assert(!supports.has('cave-coffin:map_i_test_catacomb:'+firstBody.coffinId+':lid'),'moving lid no longer provides phantom support');
+  assert(Math.abs(context.HobunjiWalkableElevation.worldSurfaceTopAt(firstBody.col+.5,firstBody.row+.5,0,'map_i_test_catacomb')-.0541)<.00001,'open center supports the actor at the actual plinth height');
+  const closedCoffin=plan.coffins.find(c=>c.id!==firstBody.coffinId);
+  assert(!Cave.__test.coffinBlocksBox(closedCoffin,{},closedCoffin.col+.5,closedCoffin.row+.5,.1,.50),'standing above the closed lid is not blocked by the old full-height envelope');
+  assert(Cave.__test.coffinBlocksBox(closedCoffin,{},closedCoffin.col+.5,closedCoffin.row+.5,.1,.40),'closed lid remains solid at its true height');
+  assert(!coffinAction.onAction('obj_open_cave_coffin').ok,'stale presses cannot restart opening');
+  assert(!corpseObjects.has(records[0].entity),'animation must finish before search');
+  Cave.updateCurrentCaveRuntime(1);
+  assert(corpseObjects.has(records[0].entity)&&!records[0].entity._caveCoffinSealed,'open body becomes searchable');
+  assert(Cave.canSearchBody(records[0].entity),'current open corpse can be searched');
+  deps.getCurrentArea=()=> 'map_other';
+  assert(!Cave.canSearchBody(records[0].entity),'stale interaction cannot loot from another map');
+  deps.getCurrentArea=()=> 'map_i_test_catacomb';
   records[0].entity.corpseLooted = true;
   Cave.updateCurrentCaveRuntime(1);
   assert(Cave.debugSnapshot().currentState.lootedBodies.includes(records[0].body.id), 'searched bodies are remembered');
@@ -771,19 +1302,83 @@ console.log(`PASS cave-site-system: ${workspace.animalDens.length} anchors -> ${
   for (const r of records) { r.riser = false; r.armedAt = null; } // An earlier update may already have armed a randomly chosen riser; start its timer fresh.
   const riser = records[1];
   riser.riser = true;
-  deps.player.x = (riser.body.col + 0.5) * deps.TILE; deps.player.y = (riser.body.row + 0.5) * deps.TILE;
+  deps.player.x = (riser.body.exitCol + 0.5) * deps.TILE; deps.player.y = (riser.body.exitRow + 0.5) * deps.TILE;
   Cave.updateCurrentCaveRuntime(1);
-  assert(riser.armedAt != null && riser.delay >= 3 && riser.delay <= 12, 'walking close arms a 3-12s delay');
+  assert(riser.armedAt != null && riser.delay >= 2 && riser.delay <= 6, 'walking close arms a 2-6s delay');
   const oldCorpse = riser.entity;
   Cave.updateCurrentCaveRuntime(riser.delay - 0.5);
   assert(!riser.risen && !riser.rising, 'nothing happens before the delay runs out');
   Cave.updateCurrentCaveRuntime(1);
+  assert(!riser.risen && !riser.rising,'restless corpse first opens its own coffin');
+  const exits=riser.body.exits;
+  const blockers=exits.map(p=>({areaId:'map_i_test_catacomb',health:1,x:(p.col+.5)*deps.TILE,y:(p.row+.5)*deps.TILE}));
+  for(const actor of blockers)hostiles.add(actor);
+  Cave.updateCurrentCaveRuntime(1);
+  assert(!riser.risen&&!riser.rising,'no emergence into occupied exits');
+  for(const actor of blockers)hostiles.delete(actor);
+  deps.player.x=(riser.body.col+.5)*deps.TILE;deps.player.y=(riser.body.row+.5)*deps.TILE; // Fixture frees every reserved exit.
+  const claimant=records[0]; // A second skeleton in a dense catacomb may be walking toward the same aisle.
+  claimant.emergence={phase:'walk',exit:exits[0]};
+  assert(!Cave.__test.clearEmergenceExit('map_i_test_catacomb',riser,exits[0]),'an exit claimed by a walking skeleton cannot be chosen by another');
+  claimant.emergence=null;
+  assert(Cave.__test.clearEmergenceExit('map_i_test_catacomb',riser,exits[0]),'released exit is available again');
+  failRiseId=riser.body.id;
+  Cave.updateCurrentCaveRuntime(1);
+  await new Promise(resolve => setImmediate(resolve));
+  assert(!riser.rising&&!riser.risen&&riser.entity===oldCorpse,'failed emergence keeps the searchable original corpse');
+  const failedRiseCalls=made;
+  Cave.updateCurrentCaveRuntime(1);
+  assert.equal(made,failedRiseCalls,'failed live portrait retry is throttled');
+  Cave.updateCurrentCaveRuntime(5);
   await new Promise(resolve => setImmediate(resolve));
   await new Promise(resolve => setImmediate(resolve));
-  assert(riser.risen, 'the restless body rises after its delay');
+  assert(riser.rising&&!riser.risen&&riser.emergence.phase==='rise','replacement starts prone at the coffin, not on the exit tile');
+  const actor=riser.entity,group=actor.avatarRef.group,startX=actor.x,startY=actor.y,startHeight=group.position.y;
+  assert.equal(group.rotation.z,Math.PI/2);
+  Cave.updateCurrentCaveRuntime(.35);
+  assert(group.rotation.z>0&&group.rotation.z<Math.PI/2,'body continuously rotates toward standing');
+  assert(group.position.y>startHeight&&actor.x===startX&&actor.y===startY,'rise increases height without translating');
+  assert(!hostiles.has(actor),'AI cannot interrupt the standing animation');
+  Cave.updateCurrentCaveRuntime(.35);
+  Cave.updateCurrentCaveRuntime(.15);
+  assert(actor.x!==startX||actor.y!==startY,'walk translates continuously toward the exit');
+  assert(!riser.risen,'walking does not activate AI prematurely');
+  const walkingHeight=group.position.y;
+  assert(walkingHeight>actor.halfHeight,'feet remain elevated while stepping out');
+  const exit=riser.emergence.exit;
+  const obstruction={areaId:'map_i_test_catacomb',health:1,x:(exit.col+.5)*deps.TILE,y:(exit.row+.5)*deps.TILE};
+  hostiles.add(obstruction);
+  const before=riser.emergence.walk;
+  // Move the fixture player away from the return route, as a real player cannot stand inside the sealed coffin.
+  deps.player.x=(riser.body.col+.5)*deps.TILE-3*deps.TILE;deps.player.y=(riser.body.row+.5)*deps.TILE;
+  Cave.updateCurrentCaveRuntime(.05);
+  assert(riser.emergence.walk<before,'blocked walking reverses rather than passing through the occupant');
+  deps.getCurrentArea=()=> 'map_other';
+  const paused=riser.emergence.walk;
+  Cave.updateCurrentCaveRuntime(.2);
+  assert.equal(riser.emergence.walk,paused,'off-map emergence pauses');
+  deps.getCurrentArea=()=> 'map_i_test_catacomb';
+  hostiles.delete(obstruction);
+  let rimChecked=false;
+  for(let i=0;i<40&&!riser.risen;i++){
+    Cave.updateCurrentCaveRuntime(.025);
+    const progress=riser.emergence?.walk;
+    if(progress>=.65&&progress<=.8){rimChecked=true;assert(group.position.y-actor.halfHeight>=.4158,'feet stay above stone until the full footprint clears');}
+  }
+  assert(rimChecked,'test sampled the late rim crossing');
+  assert(riser.risen,'the restless body finishes walking before combat');
   assert(hostiles.has(riser.entity) && riser.entity.state === 'chase', 'it comes up fighting');
+  assert(riser.body.exits.some(p=>riser.entity.x===(p.col+.5)*deps.TILE&&riser.entity.y===(p.row+.5)*deps.TILE),'emerges beyond the solid coffin');
+  if(riser.body.exits.length>1)assert.notEqual(riser.entity.x+','+riser.entity.y,deps.player.x+','+deps.player.y,'uses the alternate exit instead of spawning on the player');
+  assert(Cave.__test.coffinBlocksBox({col:0,row:0,rotY:90,id:'test'}, {},.5,.5,.1,null),'coffin center is solid');
+  assert(!Cave.__test.coffinBlocksBox({col:0,row:0,rotY:90,id:'test'}, {},1.5,.5,.1,null),'exit side stays clear');
+  assert(Cave.__test.coffinBlocksBox({col:0,row:0,rotY:90,id:'test'}, {openedCoffins:['test']},-.5,.5,.1,null),'open lid is also solid');
   assert(!corpseObjects.has(oldCorpse) && despawned.includes(oldCorpse), 'the corpse is replaced where it lay');
+  assert(!Cave.canSearchBody(oldCorpse),'replaced corpse cannot be searched');
+  assert(!Cave.canSearchBody({...records[0].entity,corpseLooted:false}),'copied record cannot bypass spent state');
   assert.deepEqual(riser.entity.rosterRecord.equippedCosmetics, ['rugged_poncho'], 'an unsearched body rises in its own rags');
+  Cave.resetCave('map_i_test_catacomb');
+  assert.equal(supports.size,0,'cave renewal unregisters every coffin support');
   console.log(`PASS cave catacomb bodies: ${records.length} bodies, riser up after ${riser.delay.toFixed(1)}s`);
 })().catch(error => { console.error(error); process.exitCode = 1; });
 

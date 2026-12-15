@@ -26,6 +26,18 @@ for (const key of inner) {
 const generated = CavernGenerator.generateCavernFloor('rim-integration-10', { fast:true }); // Full SDF generation must carry the reserved boundary into runtime data.
 const floorKeys = new Set(generated.floor.map(tile => tile.join(','))); // Shared collision/placement membership used below.
 assert(generated.outerRimTiles.length > 20 && generated.floor.length > 80);
+const mouthCells = generated.mesh.exteriorMouth.footprint;
+assert.equal(mouthCells.length,24,'the six-tile entrance reserves four full rows of visual-only exterior vestibule');
+assert(mouthCells.every(tile=>!floorKeys.has(tile.join(','))),'the carved exterior vestibule never becomes playable');
+for (const seed of ['audit-exit-1','audit-exit-2','audit-exit-3']) {
+  const cave = CavernGenerator.generateCavernFloor(seed,{fast:true,cache:false});
+  const keys = new Set(cave.floor.map(tile=>tile.join(',')));
+  const mouth = cave.mesh.exteriorMouth;
+  assert(mouth.tiles.length>0 && mouth.footprint.length===24,seed+' has a complete reserved exit locale');
+  assert(mouth.footprint.every(tile=>!keys.has(tile.join(','))),seed+' does not claim the visual exit footprint');
+  assert.equal(cave.disconnectedFloorTilesRemoved,0,seed+' retains entrance connectivity');
+  for (let dc=0;dc<2;dc++) for(let dr=0;dr<2;dr++) assert(keys.has((cave.nestCol+dc)+','+(cave.nestRow+dr)),seed+' keeps a valid nest');
+}
 for (const tile of generated.outerRimTiles) assert(!floorKeys.has(tile.join(',')));
 assert.equal(CavernGenerator.entranceConnectedFloor(generated.floor, generated.exitCol, generated.exitRow).removed, 0);
 for (let dc=0; dc<2; dc++) for (let dr=0; dr<2; dr++) assert(floorKeys.has(`${generated.nestCol+dc},${generated.nestRow+dr}`), 'complete nest stays inside the rim');
@@ -69,7 +81,76 @@ const assertRoofed=(map,label)=>{ // Each walkable tile sits under the faceted r
   assert(facets.reduce((sum,area)=>sum+area,0)>=roofArea*.6,`${label} most roof area lies on shared flat facets`);
   assert.equal(CavernGenerator.rockCoveredFloorTiles(map.floor,map.mesh,new Set([`${map.exitCol},${map.exitRow}`])).size,0,`${label} has no walkable tile inside rendered rock`);
 };
+require('../docs/js/cavern-entrance-light.js');
+const assertDaylightMouth = map => {
+  const exit = map.exits.find(record => !record.targetMap);
+  const keys = new Set(exit.tiles.map(tile=>tile.join(',')));
+  const mouth = CavernEntranceLight.__test.mouthBounds(keys,map,(c,r)=>map.floorSurfaceByTile[c+','+r]);
+  assert(mouth && mouth.z > map.exitRow+1.2 && mouth.z < map.exitRow+1.4,'mouth must seal the throat of the generated south vestibule rather than sit on the floor');
+  const x=map.exitCol+.5, y=(map.floorSurfaceByTile[map.exitCol+','+map.exitRow]||0)+1, startZ=map.exitRow+.5;
+  assert(Math.abs(x-mouth.x)<mouth.width/2 && Math.abs(y-mouth.y)<mouth.height/2,'daylight mesh covers the actual walkable entrance at eye height');
+  // The pane perimeter extends into the rock around the entire transition footprint.
+  const carved=map.mesh.exteriorMouth;
+  assert(carved?.tiles.length && carved.rockReturns===0,'real sculpted recess has an aperture without artificial return panels');
+  const minX=Math.min(...carved.tiles.map(tile=>tile[0])), maxX=Math.max(...carved.tiles.map(tile=>tile[0]))+1;
+  const left=mouth.x-mouth.width/2,right=mouth.x+mouth.width/2;
+  assert(left<=minX+1e-8 && right>=maxX-1e-8,'daylight pane spans the actual sculpted doorway');
+  for(const [c,r] of map.floor) if(r===map.exitRow+1) {
+    assert(right<=c+1e-8 || left>=c+1-1e-8,'the recessed pane must not cross adjacent playable floor');
+  }
+  assert.equal(map.mesh.indices.length,carved.shellIndexCount,'no supplemental wall triangles are added to the sculpted shell');
+  assert.equal(map.mesh.positions.length,carved.shellPositionCount,'no supplemental wall vertices are added to the sculpted shell');
+  assert(mouth.y-mouth.height/2<(map.floorSurfaceByTile[map.exitCol+','+map.exitRow]||0),'daylight pane embeds below the walkable floor');
+  // Intersect the real carved shell with the straight eye-height ray toward the aperture.
+  const P=map.mesh.positions,I=map.mesh.indices;
+  for(let i=0;i<I.length;i+=3){
+    const a=I[i]*3,b=I[i+1]*3,c=I[i+2]*3;
+    const den=(P[b+1]-P[c+1])*(P[a]-P[c])+(P[c]-P[b])*(P[a+1]-P[c+1]);
+    if(Math.abs(den)<1e-9)continue;
+    const wa=((P[b+1]-P[c+1])*(x-P[c])+(P[c]-P[b])*(y-P[c+1]))/den;
+    const wb=((P[c+1]-P[a+1])*(x-P[c])+(P[a]-P[c])*(y-P[c+1]))/den,wc=1-wa-wb;
+    if(Math.min(wa,wb,wc)<-1e-8)continue;
+    const z=wa*P[a+2]+wb*P[b+2]+wc*P[c+2];
+    assert(!(z>startZ+1e-5&&z<mouth.z),'carved rock occludes the aperture from the center of the actual exit');
+  }
+};
+assertDaylightMouth(caveMap);
 assertRoofed(caveMap,'ordinary cave');
+{
+  // Real footprint sculpt: a stone exit reserves a short recess outside playable floor and retains a back wall.
+  const floor=[];for(let row=2;row<8;row++)for(let col=2;col<8;col++)floor.push([col,row]);
+  const map={id:'boundary-stone-exit-regression',cols:12,rows:12,floor,exitCol:4,exitRow:7,
+    exits:[{id:'den_exit',tiles:[[4,7]],puzzleCaveStoneExit:true}],
+    puzzleCaveExitWall:{col:4,row:7,side:'south',dx:0,dz:1}};
+  CavernGenerator.expandCavernMapData(map,[],()=>.5);
+  assert.deepEqual(map.mesh.puzzleExitRecess,[[4,8],[4,9]]);
+  assert(!map.mesh.exteriorMouth,'closed stone recess must not become a daylight aperture');
+  assert(map.floor.some(([c,r])=>c===4&&r===7),'entrance stays on the connected floor');
+  assert(map.outerRimTiles.some(([c,r])=>c===4&&r===8),'visual recess remains outside playable collision');
+  assert.equal(CavernEntranceLight.__test.mouthBounds(new Set(['4,7']),map,()=>0),null);
+}
+{
+  // Reproduce a nominal exit strip whose last tile opens into another room.
+  // The far side of the visual-only vestibule must be rock, not a second
+  // way to see behind the window from an adjacent playable tile.
+  const shell={positions:[0,-.1,1, 3,2.5,2, 0,2.5,2],indices:[0,1,2]};
+  const seal=CavernGenerator.__test.describeExteriorMouth;
+  assert.equal(seal(shell,undefined,[],[[0,0]]),shell,'absent entrance metadata preserves the existing exit-footprint fallback');
+  const noMouth=seal(shell,[],[],[[0,0]]);
+  assert.deepEqual(noMouth.exteriorMouth.tiles,[],'an explicit empty entrance must not invent a fallback aperture');
+  assert.equal(noMouth.positions,shell.positions,'an empty opening needs no new geometry');
+  const sealed=seal(shell,[[0,0],[1,0],[2,0]],[[0,1],[1,1],[2,1],[0,2],[1,2],[2,2]],[[0,0],[1,0],[2,0],[2,1],[2,2]],'south',[1,0]);
+  assert.deepEqual(sealed.exteriorMouth.tiles,[[0,0],[1,0]],'outward walkable tile is not part of the visual opening');
+  assert.equal(sealed.exteriorMouth.rockReturns,0,'the facade, not appended rock panels, encloses the vestibule');
+  assert.equal(sealed.positions,shell.positions,'metadata generation preserves the original vertex array');
+  assert.equal(sealed.indices,shell.indices,'metadata generation preserves the original index array');
+  assert.equal(shell.positions.length,9,'sealing must not mutate the cached shell');
+  assert.equal(shell.indices.length,3);
+  const pane=CavernEntranceLight.__test.mouthBounds(new Set(['0,0','1,0','2,0']),{exits:[{tiles:[[0,0],[1,0],[2,0]]}],floor:[[0,0],[1,0],[2,0],[2,1],[2,2]],mesh:sealed},()=>0);
+  assert(pane.x+pane.width/2<=2+1e-8,'no part of the pane crosses the neighboring room');
+  assert(pane.x-pane.width/2<0,'the opposite pane edge still embeds into rock');
+
+}
 assert(generated.rockCoveredFloorTiles <= generated.floor.length*.03,`walls land on tile edges, so few tiles need the rock-covered collision fallback (${generated.rockCoveredFloorTiles})`);
 CaveSiteSystem.__test.sitesByMapId.set(caveMap.id,{mapId:caveMap.id,signature:caveMap.id,zoneId:'test-zone',denId:'den_0',contents:'ruin_entrance',inhabitant:'bandit_hideout'});
 CaveSiteSystem.decorateCavernMapData(caveMap.id,caveMap);
@@ -78,6 +159,8 @@ assert.equal(caveMap.cavernCarvedHeightScale,2.5,'the clearance recarve sweeps t
 assert.equal(caveMap.mesh.wallHeightScale,undefined,'ruin height is carved, never stretched from the shorter shell');
 assert(Math.max(...caveMap.mesh.positions.filter((_,i)=>i%3===1)) > 6,'the ruin recarve reaches the full 2.5x height');
 assertRoofed(caveMap,'ruin cave');
+assertDaylightMouth(caveMap); // The clearance recarve must derive its aperture from the newly carved connector.
+assert.equal(caveMap.mesh.exteriorMouth.tiles.length,1,'clearance recarve has a one-tile sculpted connector, not the old wide transition');
 { // Tall at the ruin door, about 60% of that far from it.
   const door=caveMap.caveRuinEntrance, roofAt=(col,row)=>nearestAbove(caveMap.mesh,col+.5,row+.5,1).y;
   const byDistance=caveMap.floor.map(([col,row])=>({col,row,d:Math.hypot(col-door.col,row-door.row)}));
@@ -152,5 +235,66 @@ assert(mappingCalls.every(call=>call.maxPatchWorldSize===6));
   assert(tallerTop > plainTopY*1.2,`minHeightFraction 0.8 carves ordinary caves taller (${tallerTop.toFixed(2)} vs ${plainTopY.toFixed(2)})`);
   assert.equal(CavernGenerator.caveShape().base,2,'configured minimum height is 0.8 of 2.5');
   delete global.HobunjiCaveShapeConfig;
+}
+// Full SDF carve regression: the original 2x sculpt volume was only 1.67x high
+// at the puzzle's center after irregular roof facets were applied.
+{
+  const footprint=[]; // One nine-by-nine challenge room joined to the ordinary-height entrance corridor.
+  for(let row=2;row<=14;row++)for(let col=5;col<=7;col++)footprint.push([col,row]);
+  for(let row=14;row<=22;row++)for(let col=2;col<=10;col++)footprint.push([col,row]);
+  const buildPuzzleShell=tall=>{
+    const cave={id:'double-vault-actual-geometry',floor:footprint,exitCol:6,exitRow:2,cols:12,rows:25,mesh:{}};
+    if(tall){
+      cave.cavernTallTiles=[[6,18]]; // Same height marker that CaveSiteSystem places at the center of a puzzle chamber.
+      cave.cavernPuzzleCeilingScale=CavernGenerator.caveShape().base*2.5; // Raised SDF volume supplies real twofold room after low facets.
+    }
+    return CavernGenerator.expandCavernMapData(cave,[],()=>.5);
+  };
+  const normal=buildPuzzleShell(false),tall=buildPuzzleShell(true);
+  assert.equal(tall.mesh.wallHeightScale,undefined,'the double-height puzzle ceiling is actually carved rather than visually stretched');
+  assert(tall.cavernCarvedHeightScale>=normal.cavernCarvedHeightScale*2,'the puzzle sculpt volume more than doubles');
+  const heightAt=(map,col,row)=>{
+    const hit=nearestAbove(map.mesh,col+.5,row+.5,1);
+    assert(hit&&!hit.up,`puzzle geometry ${col},${row} retains a solid vaulted ceiling above playable floor`);
+    return hit.y;
+  };
+  let minRatio=Infinity; // Worst actual roof-to-floor clearance ratio across every one of the 81 challenge tiles.
+  for(let row=14;row<=22;row++)for(let col=2;col<=10;col++){
+    const baseHeight=heightAt(normal,col,row),raisedHeight=heightAt(tall,col,row);
+    const ratio=raisedHeight/baseHeight;
+    minRatio=Math.min(minRatio,ratio);
+    assert(ratio>=2,`puzzle tile ${col},${row} has only ${ratio.toFixed(2)}x the true ordinary ceiling height`);
+  }
+  assert(heightAt(tall,6,3)<heightAt(normal,6,3)*1.8,
+    'the raised puzzle chamber ceiling tapers back toward ordinary headroom through the entrance tunnel');
+  assert.equal(tall.floor.length,normal.floor.length,'vault raising never deletes or adds puzzle floor collision tiles');
+  assertRoofed(tall,'double-height puzzle cave');
+  // Reuse the actual carved vault above: no second expensive carve for pillars.
+  require('../docs/js/cave-tripwire-traps.js');
+  const originalShell=tall.mesh; // Cached SDF geometry must stay pristine.
+  const pillars=CaveSiteSystem.__test.addPuzzleCavePillars(tall,{
+    puzzleCave:{col:6,row:18},shattercasks:[{col:4,row:16},{col:8,row:16}],
+  });
+  assert.equal(pillars.length,2,'the real sculpted vault accommodates both side pillars');
+  assert.equal(tall.mesh.indices.length-originalShell.indices.length,96,'only 32 column triangles join the existing cave batch');
+  const solids=new Set(tall.colliders.map(cell=>cell.join(',')));
+  const walkable=tall.floor.filter(cell=>!solids.has(cell.join(',')));
+  assert.equal(CavernGenerator.entranceConnectedFloor(walkable,tall.exitCol,tall.exitRow).removed,0,
+    'pillars preserve all remaining real cave floor connectivity');
+  for(const pillar of pillars){
+    assert(solids.has(pillar.col+','+pillar.row),'real column is a solid collision tile');
+    for(let dx=-.5;dx<=.5;dx+=.125)for(let dz=-.5;dz<=.5;dz+=.125){
+      if(Math.abs(dx)+Math.abs(dz)>.820001)continue; // Sample across the octagonal footprint, not just the center.
+      const x=pillar.col+.5+dx,z=pillar.row+.5+dz;
+      const roof=nearestAbove(originalShell,x,z,1);
+      assert(roof && pillar.topY>roof.y,'column meets the real vaulted roof across its footprint');
+      const floor=nearestAbove(originalShell,x,z,pillar.bottomY); // Ignore the underside of the cave shell beneath the pillar base.
+      assert(floor && floor.up && floor.y<pillar.groundY+.25 && pillar.bottomY<floor.y,
+        'column base embeds into the upward-facing playable carved floor');
+    }
+  }
+  console.log('PASS real cave pillar roof/floor attachment, mesh budget and connected collision footprint');
+
+  console.log('PASS puzzle cavern physical roof height >=2x over all 81 chamber tiles; minimum '+minRatio.toFixed(2)+'x');
 }
 console.log('PASS solid cave rim, connected floor, complete nest, shared wall/floor material and stretch, upward-only 2.5x ruin wall growth, faceted low-poly roofs and walls, ruin caves tall at the door, walls on tile edges');

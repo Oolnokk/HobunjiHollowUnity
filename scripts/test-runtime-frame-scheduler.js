@@ -3,24 +3,11 @@
 
 const assert = require('node:assert/strict'); // Verifies scheduler lifecycle, ordering, and migration contracts.
 const fs = require('node:fs'); // Loads the browser modules and architecture guide under test.
-const vm = require('node:vm'); // Runs the real scheduler against a deterministic browser-frame fixture.
+const { buildScheduler } = require('./lib/runtime-frame-scheduler-fixture');
 
 const read = path => fs.readFileSync(path, 'utf8'); // Shared source loader for runtime and structural checks.
-const schedulerSource = read('docs/js/runtime-frame-scheduler.js'); // Executed below to test the actual public API.
-const frames = new Map(); // Represents the browser's pending RAF queue and proves there is only one shared callback.
-const cancelled = []; // Records cancellation when the final subscriber is removed.
-const errors = []; // Captures isolated subscriber failures without polluting test output.
-let nextFrameHandle = 0; // Supplies deterministic browser RAF handles.
 let profileNow = 100; // Supplies deterministic opt-in profiling timestamps.
-const context = {
-  window: {},
-  console: { error: (...args) => errors.push(args) },
-  performance: { now: () => profileNow++ },
-  requestAnimationFrame(callback) { const id = ++nextFrameHandle; frames.set(id, callback); return id; },
-  cancelAnimationFrame(id) { cancelled.push(id); frames.delete(id); },
-}; // Minimal browser environment used by the unmodified scheduler.
-vm.runInNewContext(schedulerSource, context, { filename: 'runtime-frame-scheduler.js' });
-const scheduler = context.window.RuntimeFrameScheduler; // Public API used by feature modules.
+const { scheduler, frames, cancelled, errors, runFrame } = buildScheduler({ now: () => profileNow++ });
 const calls = []; // Records subscriber order and shared frame-context identity.
 let firstContext = null; // Proves every subscriber receives the same allocation-free context object.
 let lateRegistered = false; // Ensures a callback added during dispatch becomes eligible on the following frame only.
@@ -43,13 +30,6 @@ scheduler.register('last', frame => { calls.push(['last', frame === firstContext
   owner: 'LastRuntime', description: 'last test subscriber',
 });
 assert.equal(frames.size, 1, 'many subscribers share one pending browser RAF');
-
-function runFrame(timestamp) {
-  assert.equal(frames.size, 1, 'scheduler owns exactly one browser RAF');
-  const [id, callback] = frames.entries().next().value; // Removes the browser callback before replaying native RAF delivery.
-  frames.delete(id);
-  callback(timestamp);
-}
 
 runFrame(1000);
 assert.deepEqual(calls, [['first', 1, 1000], ['broken'], ['last', true]], 'stable order and error isolation preserve later subscribers');
@@ -84,9 +64,6 @@ assert(cancelled.length > 0, 'final unregistration reached cancelAnimationFrame'
 
 const index = read('docs/index.html'); // Guards the shipped bootstrap/load-order contract smaller-context models depend on.
 const authority = read('docs/js/controller-input.js'); // Main's current parser bootstrap when index lacks an explicit scheduler tag.
-const melee = read('docs/js/combat/melee-hud-reticle.js'); // Guards conservative ownership-only migration.
-const ranged = read('docs/js/combat/ranged-hud-reticle.js'); // Guards conservative ownership-only migration.
-const quick = read('docs/js/combat/quick-attack-bonus-indicator.js'); // Guards animated fallback cadence ownership.
 const guide = read('docs/architecture/runtime-frame-scheduler.md'); // Ensures the extension contract ships beside the runtime.
 const authorityAt = index.indexOf('js/controller-input.js?v='); // Used to validate either explicit or parser-bootstrap scheduler startup.
 const schedulerAt = index.indexOf('js/runtime-frame-scheduler.js?v='); // Optional explicit load path; current main uses ControllerInput's parser bootstrap.
@@ -97,25 +74,57 @@ if (schedulerAt >= 0) {
   assert(/runtime-frame-scheduler\.js\?v=[A-Za-z0-9_.-]+/.test(authority), 'ControllerInput must parser-bootstrap the scheduler when index omits the explicit tag');
   assert(authority.includes('document.write'), 'the current bootstrap must remain parser-synchronous so later HUD modules cannot race it');
 }
-for (const [name, source, id] of [
-  ['melee', melee, 'melee-hud-reticle'],
-  ['ranged', ranged, 'ranged-hud-reticle'],
-]) {
-  assert(source.includes(`SCHEDULER_ID = '${id}'`), `${name} exposes a stable scheduler identity`);
-  assert(source.includes('RuntimeFrameScheduler.register'), `${name} registers with the shared browser-frame owner`);
-  assert(!source.includes('requestAnimationFrame('), `${name} no longer owns a private RAF`);
+// Execute the actual HUD installers against the real shared scheduler. The
+// global RAF census still independently guards against unauthorized RAF sites.
+for (const readyState of ['loading', 'complete']) {
+  const readyCallbacks = []; // Parser-time installers must wait until the DOM is ready.
+  const document = {
+    readyState,
+    getElementById: () => null, // No canvas host yet; the real callbacks must safely retry.
+    addEventListener(type, callback, options) {
+      assert.equal(type, 'DOMContentLoaded');
+      assert.equal(options?.once, true);
+      readyCallbacks.push(callback);
+    },
+  };
+  const { scheduler: hudScheduler, frames: hudFrames, errors: hudErrors, context, load, runFrame: runHudFrame } =
+    buildScheduler({ globals: { document } });
+  const hudModules = [
+    ['melee-hud-reticle', 'MeleeHudReticle'],
+    ['ranged-hud-reticle', 'RangedHudReticle'],
+  ];
+  for (const [id] of hudModules) load('docs/js/combat/' + id + '.js');
+  if (readyState === 'loading') {
+    assert.equal(hudScheduler.getDebug().registered, 0, 'HUD installation waits for DOM readiness');
+    assert.equal(hudFrames.size, 0, 'loading before DOM readiness creates no background frame');
+    assert.equal(readyCallbacks.length, hudModules.length);
+    document.readyState = 'complete';
+    for (const callback of readyCallbacks) callback();
+  } else assert.equal(readyCallbacks.length, 0, 'late installation starts immediately');
+  assert.equal(hudScheduler.getDebug().registered, hudModules.length);
+  assert.equal(hudFrames.size, 1, 'both HUD owners share one native RAF');
+  runHudFrame(1000);
+  for (const [id, owner] of hudModules) {
+    const entry = hudScheduler.getDebug().entries.find(item => item.id === id);
+    assert(entry, owner + ' registers under its public diagnostic ID');
+    assert.equal(entry.owner, owner);
+    assert.equal(entry.phase, 'post-game');
+    assert.equal(entry.callCount, 1, owner + ' runs once on the shared frame');
+    assert.equal(entry.errorCount, 0);
+    assert.equal(context.window[owner].snapshot().visible, false, 'absent canvas/gameplay is safe');
+    context.window[owner].dispose();
+    assert(!hudScheduler.getDebug().entries.some(item => item.id === id), owner + ' retires its subscription');
+  }
+  assert.equal(hudErrors.length, 0);
+  assert.equal(hudFrames.size, 0, 'disposing both HUD owners retires the shared RAF');
 }
-assert(!quick.includes('requestAnimationFrame('), 'Quick Attack no longer owns a private RAF');
-assert(quick.includes("RuntimeFrameScheduler.register"), 'Quick Attack registers with the shared browser-frame owner');
-assert(quick.includes("phase: 'pre-game'"), 'Quick Attack must be on the pre-game phase so it keeps running before gameLoop, now expressed as an explicit phase instead of independent RAF registration order');
+// Quick Attack phase and fallback animation are executed by
+// test-quick-attack-bonus-indicator-scheduler.js, not private source spellings.
 const quickAt = index.indexOf('quick-attack-bonus-indicator.js');
 const popupAt = index.indexOf('world-popup-text.js');
 const gameAt = index.indexOf('<script src="game.js?');
 assert(quickAt > popupAt, 'Quick Attack loads only after WorldPopupText exposes avatarCentroidWorld');
 assert(quickAt < gameAt, 'Quick Attack still loads before game.js so its pre-game scheduler subscription is ready for gameplay');
-assert(melee.includes("document.addEventListener('DOMContentLoaded', init"), 'melee scheduler registration remains after gameLoop setup');
-assert(ranged.includes("document.addEventListener('DOMContentLoaded', init"), 'ranged scheduler registration remains after gameLoop setup');
-assert(quick.includes('drawProceduralReticle(nowMs)'), 'Quick Attack keeps its animated procedural fallback');
 assert(guide.includes('No search through `game.js`'), 'architecture guide explicitly supports local subsystem comprehension');
 assert(read('AGENTS.md').includes('docs/architecture/runtime-frame-scheduler.md'), 'root coding instructions route small-context models to the cadence contract');
 console.log('runtime frame scheduler, current-main bootstrap, conservative HUD migration, and Quick Attack pre-game migration contracts passed');

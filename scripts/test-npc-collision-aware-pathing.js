@@ -122,6 +122,40 @@ assert.equal(window.NpcPathfinding.debugSnapshot().pathFailuresSkipped, skippedB
 walker.root.position.x = 1.5; walker.root.position.z = 1.5;
 assert.equal(walker._tryStartGridPath({ c: 3, r: 1, routeId: 'test' }), true, 'a reachable target is not held back by an earlier failure');
 
+// A walker standing still with a permanently unreachable target backs off
+// exponentially instead of repeating the full failed search every 750 ms.
+{
+  const realNow = Date.now; let clock = 1e9; Date.now = () => clock;
+  try {
+    let attempts = 0; // Every call that was not answered from the failure cache re-ran the fallback search.
+    const searches = () => attempts - window.NpcPathfinding.debugSnapshot().pathFailuresSkipped;
+    const tryStart = walker._tryStartGridPath.bind(walker);
+    walker._tryStartGridPath = t => { attempts++; return tryStart(t); };
+    const target = { c: 4, r: 4, routeId: 'backoff' };
+    const retryTimes = [];
+    let last = searches();
+    walker._tryStartGridPath(target); // First failure: 750 ms wait.
+    for (let t = 0; t <= 40000; t += 50) {
+      clock = 1e9 + t;
+      walker._tryStartGridPath(target);
+      const now = searches();
+      if (now !== last) { retryTimes.push(t); last = now; }
+    }
+    const gaps = retryTimes.map((t, i) => t - (i ? retryTimes[i - 1] : 0));
+    assert.ok(gaps.length >= 3, 'the walker still retries now and then: ' + gaps);
+    assert.ok(gaps[1] > gaps[0] && gaps[2] > gaps[1], 'each repeat failure waits longer: ' + gaps);
+    assert.ok(Math.max(...gaps) <= 12000 + 50, 'the wait is capped: ' + gaps);
+    assert.ok(retryTimes.length <= 8, 'about 40 s of standing still costs a handful of searches, not ~53: ' + retryTimes.length);
+    walker.root.position.x = 2.5; walker.root.position.z = 2.5;
+    const before = searches();
+    walker._tryStartGridPath(target);
+    assert.equal(searches(), before + 1, 'moving resets the backoff: the new tile searches at once');
+    walker.root.position.x = 1.5; walker.root.position.z = 1.5;
+    assert.equal(walker._tryStartGridPath({ c: 3, r: 1, routeId: 'test' }), true, 'a reachable target is still found immediately');
+    walker._tryStartGridPath = tryStart;
+  } finally { Date.now = realNow; }
+}
+
 const chairEscapeWalker = {
   area: 'interior',
   rec: { id: 'chair_escape_npc' },
@@ -249,7 +283,7 @@ const upgraded = window.NpcPathfinding.upgradeCutscenePayload({ stages: [
 ]});
 assert.equal(upgraded.stages[0].navigate, true);
 assert.equal(upgraded.stages[1].navigate, undefined);
-assert.match(gameSource, /async function runCutscenePreview\(payload, runtimeOptions = \{\}\) \{\s*payload = window\.NpcPathfinding\?\.upgradeCutscenePayload\?\.\(payload\)/, 'live cutscenes and Director previews both pass through the navigation upgrade');
+assert.match(gameSource, /async function runCutscenePreviewScene\(payload, runtimeOptions = \{\}\) \{\s*payload = window\.NpcPathfinding\?\.upgradeCutscenePayload\?\.\(payload\)/, 'live cutscenes and Director previews both pass through the navigation upgrade (runCutscenePreview wraps this scene runner in the shared co-op session)');
 assert.equal(Object.getOwnPropertyDescriptor(window, 'AuthoredCutsceneRuntime'), undefined, 'no assignment hooks are installed on window globals');
 
 assert.match(gameSource, /if \(entity\.walker\) window\.NpcPathfinding\?\.decorateWalkerCollision\?\.\(entity\.walker\)/, 'real cutscene NPC walkers must get the collision guard where they are attached');
@@ -332,3 +366,30 @@ const cutWalker = {
   assert(Math.hypot(walker.root.position.x-c-.5,walker.root.position.z-r-.5)<.01,name+' walks out of bed and reaches its stairs');
  }
 }
+
+// Path-search frame budget: once a frame's searches use the budget, other
+// walkers wait a frame, and a failed local search runs its wide retry later.
+{
+  const realNow = Date.now; let clock = 2e9; Date.now = () => (clock += 5); // Every timed search "takes" at least 5 ms.
+  let frame = 1; window.RuntimeFrameScheduler = { frameId: () => frame };
+  try {
+    const make = id => { const w = { area: 'interior', rec: { id }, root: { position: { x: 1.5, z: 1.5 } }, moveToward() { return true; }, _tryStartGridPath() { return false; } }; window._npcWalkers.push(w); return w; };
+    const a = make('budget_a'), b = make('budget_b'), c = make('budget_c');
+    const stats = () => window.NpcPathfinding.debugSnapshot();
+    const deferredBefore = stats().pathSearchesDeferred || 0;
+    assert.equal(a._tryStartGridPath({ c: 3, r: 1, routeId: 'budget' }), true, 'the first search of a frame always runs');
+    assert.equal(b._tryStartGridPath({ c: 3, r: 1, routeId: 'budget' }), false, 'a second search waits once the frame budget is used');
+    assert.equal(stats().pathSearchesDeferred, deferredBefore + 1);
+    frame++;
+    assert.equal(b._tryStartGridPath({ c: 3, r: 1, routeId: 'budget' }), true, 'the deferred walker searches next frame, with no failure backoff');
+    frame++;
+    const wideBefore = stats().pathWideSearchesDeferred || 0, skippedBefore = stats().pathFailuresSkipped;
+    assert.equal(c._tryStartGridPath({ c: 4, r: 4, routeId: 'budget' }), false, 'an unreachable target fails its local search');
+    assert.equal(stats().pathWideSearchesDeferred, wideBefore + 1, 'its wide retry is deferred to a later frame');
+    frame++;
+    assert.equal(c._tryStartGridPath({ c: 4, r: 4, routeId: 'budget' }), false, 'the wide retry runs and fails');
+    assert.equal(c._tryStartGridPath({ c: 4, r: 4, routeId: 'budget' }), false);
+    assert.equal(stats().pathFailuresSkipped, skippedBefore + 1, 'only the completed (wide) failure starts the backoff');
+  } finally { Date.now = realNow; delete window.RuntimeFrameScheduler; }
+}
+console.log('npc path-search frame budget checks passed');

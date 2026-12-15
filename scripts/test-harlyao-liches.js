@@ -8,7 +8,7 @@ const root = path.resolve(__dirname, '..');
 const lichSource = fs.readFileSync(path.join(root, 'docs/js/combat/combat-lich.js'), 'utf8');
 const resourceSource = fs.readFileSync(path.join(root, 'docs/js/combat/resource-system.js'), 'utf8');
 const devSpawnerSource = fs.readFileSync(path.join(root, 'docs/js/dev-spawner.js'), 'utf8');
-const indexSource = fs.readFileSync(path.join(root, 'docs/index.html'), 'utf8');
+const indexSource = require('./classic-script-group-index.js').expandClassicScriptGroups();
 const pixelProbeSource = fs.readFileSync(path.join(root, 'docs/js/pixel-probe.js'), 'utf8');
 const portraitSource = fs.readFileSync(path.join(root, 'docs/js/portrait-utils.js'), 'utf8');
 const styleSource = fs.readFileSync(path.join(root, 'docs/style.css'), 'utf8');
@@ -56,6 +56,7 @@ const ResourceSystem = {
     entity.afflictions[id] = before + amount;
     return amount;
   },
+  recoverAfflictionNaturally(entity, id, amount) { return this.removeAffliction(entity, id, amount); },
   removeAffliction(entity, id, amount) {
     entity.afflictions ||= {};
     const before = Number(entity.afflictions[id]) || 0;
@@ -132,9 +133,9 @@ windowObject.BanditCombat.init({
   tileSurfaceYInArea: () => 0,
 });
 
-const allowedTothal = /dye:CLOTH:(pure|muted|dusty|dark_muted)_(green_blue|blue|blue_indigo)$/;
+const allowedTothal = /dye:CLOTH:(pure|muted|dusty|dark_muted)_(green_blue|blue)$/;
 const allowedHronal = /dye:CLOTH:(pure|muted|dusty|dark_muted)_(red|red_orange|orange|yellow_orange|yellow)$/;
-const allowedKanthic = /dye:CLOTH:(?:(?:pure|muted|dusty|dark_muted)_(?:indigo|indigo_violet|violet)|white|gray|charcoal)$/;
+const allowedKanthic = /dye:CLOTH:(?:(?:pure|muted|dusty|dark_muted)_(?:blue_indigo|indigo|indigo_violet|violet)|white|gray|charcoal)$/;
 for (let i = 0; i <= 100; i++) {
   randomValue = Math.min(0.999999, i / 100);
   assert(allowedTothal.test(api.rollDye('tothal')), 'Tothal dye escaped green-blue through blue-indigo');
@@ -310,7 +311,7 @@ assert.match(lichSource, /WESTERN_SLOPE_SNOW_DEPTH_REFERENCE = 0\.22[\s\S]*PETRO
 assert.match(lichSource, /PETROLEUM_OPACITY = 0\.88/, 'Spell plasm uses the same opacity as the static ruin hazard');
 assert.match(lichSource, /PETROLEUM_TEXTURE_PATH = 'assets\/textures\/canvas\.png'/, 'Kanthic petroleum must reuse the Western Slope canvas texture');
 assert.match(lichSource, /rgb: \[37, 28, 52\][\s\S]{0,1600}petroleumSurfaceMaterial\.map = finalTexture/, 'plasm tint must match the static ruin color while preserving canvas texture grain');
-assert.match(lichSource, /group\.name = 'kanthic_plasm_surface'[\s\S]{0,500}mesh\.scale\.set\(PUDDLE_RADIUS_TILES, 1, PUDDLE_RADIUS_TILES\)/, 'Kanthic spell impacts use the same static-plasm visual family');
+assert.match(lichSource, /buildPetroleumSurfaceGeometry[\s\S]*cells\.set\(plasmCellKey/, 'Arena plasm uses individually removable tile surfaces');
 assert.doesNotMatch(lichSource, /const amber = new THREE\.MeshBasicMaterial|const violet = new THREE\.MeshBasicMaterial/, 'old amber/violet gasoline sheen must be removed');
 assert.match(lichSource, /HRONAL_STONE_INSTANCE_CAP = 112/, 'Hronal stone visuals must have a bounded per-eruption instance budget');
 assert.match(lichSource, /new THREE\.InstancedMesh\(hronalStoneGeometry, hronalStoneMaterial, HRONAL_STONE_INSTANCE_CAP\)/, 'Hronal warning stones must batch into one instanced draw call per eruption');
@@ -406,6 +407,17 @@ assert(puddle,'Kanthic hit must construct a real puddle');
 assert.equal(api.debugSnapshot().puddles,1);
 assert.equal(api.makeGasolinePuddle(caster,player.x+1,player.y),puddle,'Overlapping casts refresh the same mesh');
 assert.equal(api.debugSnapshot().puddles,1);
+const blockedCell={area:'map_dev_arena',x:6,z:6,y:puddle.groundY};
+assert.equal(api.clearPlasmTile({...blockedCell,y:puddle.groundY+3}),0,'Do not cleanse a different elevation');
+assert.equal(api.clearPlasmTile(blockedCell),1,'Cleanse exactly the hit arena tile');
+assert(!puddle.cells.has('6,6'));
+assert(puddle.cells.size>0,'Neighboring arena tiles remain');
+windowObject.AdventuringJug={isConsecrated:t=>t.area===blockedCell.area&&Math.floor(t.x)===6&&Math.floor(t.z)===6};
+assert.equal(api.makeGasolinePuddle(caster,player.x,player.y),null,'Consecrated tile rejects a new cast or refresh');
+windowObject.RangedWeapons.update(.5);
+assert.equal(api.debugSnapshot().playerPlasmSinkPct,0,'Cleansed tile has no residual immersion');
+delete windowObject.AdventuringJug;
+player.x=5.5*64;player.y=5.5*64;
 windowObject.RangedWeapons.update(.5);
 assert(api.debugSnapshot().playerPlasmSinkPct>0,'Plasm starts the sustained immersion meter on contact');
 player.x=2000;player.y=2000;windowObject.RangedWeapons.update(.25);
@@ -443,6 +455,8 @@ ruinSolid=false;
 const ruinPatch=api.makeGasolinePuddle(ruinCaster,7.5*64,7.5*64);
 assert(ruinPatch,'Clear, walkable sunken-floor tile accepts boss plasm');
 assert.equal(ruinPatch.groundY,-2,'Spell puddles use actual ruin surface elevation, not the generic zero-height area grid');
+assert(ruinPatch.cells.has('7,7'),'Fallback includes the actual sunken support');
+assert(!ruinPatch.cells.has('7,6'),'Fallback excludes tiles outside the ruin floor set');
 ruinSolid=true;
 for(let i=0;i<3;i++)windowObject.RangedWeapons.update(.7);
 assert.equal(player.x,7.8*64,'Plasm pull cannot move the player through a solid door or wall');
@@ -480,6 +494,27 @@ currentArea='farm';
 windowObject.RangedWeapons.update(.1);
 assert.equal(api.debugSnapshot().puddles,0,'Ruin departure disposes remaining boss puddles');
 assert.equal(sharedDisposed,sharedCreated,'Area cleanup releases every composer-owned spell patch exactly once');
+ // Retreat removes the retiring guardian's residual effects immediately, without waiting for the next projectile tick.
+ currentArea=ruinArea;player.areaId=ruinArea;
+ player.afflictions.entrancedHealth=12;
+ player._entrancedCommandState={source:ruinCaster};
+ api.addGooSlow(player);
+ player._kanthicPuddleSink={elapsed:.6};
+ api.clearBossEffects(ruinCaster);
+ assert.equal(player.afflictions.entrancedHealth,0,'Boss disposal clears its legacy Entranced status');
+ assert.equal(player._entrancedCommandState,undefined,'Boss disposal releases its command state');
+ assert.equal(player._kanthicGooSlow,undefined,'Boss disposal restores movement speed immediately');
+ assert.equal(player._kanthicPuddleSink,undefined,'Boss disposal restores presentation height immediately');
+ assert.equal(windowObject.Combat.getMovementSpeedMul(),1,'No retired boss slowdown survives on the active map');
+ player.afflictions.entrancedHealth=7;
+ const unrelatedController={id:'independent'};
+ player._entrancedCommandState={source:unrelatedController};
+ api.clearBossEffects(ruinCaster);
+ assert.equal(player._entrancedCommandState.source,unrelatedController,'Other referential controllers are not overwritten by the retired lich');
+ assert.equal(player.afflictions.entrancedHealth,7,'Other controller buildup is not cleared');
+ delete player._entrancedCommandState;
+ player.afflictions.entrancedHealth=0;
+ 
 
 console.log('Harlyao Lich regression checks passed.');
 

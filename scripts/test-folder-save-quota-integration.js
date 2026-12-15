@@ -50,7 +50,10 @@ function directory(name, disk) {
   };
 }
 
+const recoveryDatabases = new WeakMap(); // IndexedDB recovery records survive a browser reload with the same origin storage.
 async function boot(folder, nativeData, sessionData = new Map()) {
+  if (!recoveryDatabases.has(nativeData)) recoveryDatabases.set(nativeData, new Map());
+  const recoveryRecords = recoveryDatabases.get(nativeData);
   const nativeAttempts = []; // Proves direct capture does not attempt browser writes before the folder commit.
   class Storage { // Fresh prototype per browser session, with a quota shared by its native values.
     constructor() { this.limit = Infinity; }
@@ -75,7 +78,31 @@ async function boot(folder, nativeData, sessionData = new Map()) {
   const navigator = {}; // Tests can enable Web Locks after exercising the fallback queue.
   const actions = { reloads: 0, suppressed: [], alerts: [] }; // Records real reload/error decisions made by production modules.
   const indexedDB = { // Minimal async IndexedDB adapter for the folder core's handle bookkeeping.
-    open() {
+    open(name) {
+      if (name === 'hobunjiSaveCheckpoints') {
+        const request = { result: {
+          close() {},
+          transaction(_store, mode) {
+            const tx = {}, pending = [], draft = new Map(recoveryRecords);
+            let aborted = false;
+            tx.abort = () => { aborted = true; };
+            tx.objectStore = () => ({
+              get(key) { const read = {}; pending.push(() => { read.result = draft.get(key); read.onsuccess?.(); }); return read; },
+              put(value, key) { draft.set(key, value); },
+              delete(key) { draft.delete(key); },
+            });
+            queueMicrotask(() => {
+              pending.forEach(run => run());
+              if (aborted) { tx.onabort?.(); return; }
+              if (mode === 'readwrite') { recoveryRecords.clear(); for (const [k, v] of draft) recoveryRecords.set(k, v); }
+              tx.oncomplete?.();
+            });
+            return tx;
+          },
+        } };
+        queueMicrotask(() => request.onsuccess?.());
+        return request;
+      }
       const request = {}; // Core assigns onsuccess before the microtask runs.
       request.result = {
         transaction() {
@@ -107,7 +134,7 @@ async function boot(folder, nativeData, sessionData = new Map()) {
     setInterval: () => 1, clearInterval() {}, setTimeout: (fn, delay) => { if (delay === 0) fn(); return 1; }, clearTimeout() {},
     location: { reload() { actions.reloads++; } }, confirm: () => true, alert: message => actions.alerts.push(message),
   });
-  for (const file of ['storage-quota-guard', 'save-snapshot-core', 'local-save-folder-core', 'folder-save-primary', 'farm-editor', 'folder-save-runtime-flush', 'save-checkpoint-manager', 'folder-save-quit-guard']) {
+  for (const file of ['storage-quota-guard', 'save-snapshot-core', 'local-save-folder-core', 'folder-save-primary', 'farm-editor', 'character-meta-save', 'folder-save-runtime-flush', 'save-checkpoint-manager', 'folder-save-quit-guard']) {
     vm.runInContext(fs.readFileSync(`docs/js/${file}.js`, 'utf8'), context, { filename: `${file}.js` });
   }
   await new Promise(resolve => setImmediate(resolve));
@@ -123,9 +150,12 @@ async function boot(folder, nativeData, sessionData = new Map()) {
       Object.assign(context, {
         inventory, packClothing: [], questProgress: {}, player: { x: 0, y: 0, angle: 0 }, currentArea: 'farm',
         _playerData: window.__hobunjiPlayerProfile, _tothalWorldId: () => window.__hobunjiPlayerProfile.worldId,
+        snapshotWorldCalendar: () => ({ day: 7, time01: 0.45, weather: 'rain' }), // Live calendar now belongs to the captured generation.
         defaultWorldMemberState: () => ({}), serializeWildernessChunkState: () => ({}),
         serializeZoneFelledTreeState: () => ({}), serializeZoneMinedRockState: () => ({}),
       });
+      vm.runInContext(fs.readFileSync('docs/js/quest-progress-store.js', 'utf8'), context, { filename: 'quest-progress-store.js' });
+      window.QuestProgressStore.restore({}); // Canonical member serialization reads this store instead of game.js's former local variable.
       const game = fs.readFileSync('docs/game.js', 'utf8'); // Execute the actual gameplay serializer rather than a miniature inventory-only substitute.
       const start = game.indexOf('      function captureMemberWorldData('); // Shared production serializer and its browser writer are adjacent.
       const end = game.indexOf('\n      // ── Owner/farmhand', start);
@@ -166,8 +196,13 @@ async function boot(folder, nativeData, sessionData = new Map()) {
   const inventory = { cookedPie: 1 }; // The real member serializer must capture the current live bag.
   first.installLiveMember(inventory);
   assert.equal(first.window.HobunjiRuntimeSave.flushNow().ok, false, 'the real linked-window browser backup still hits quota');
+  first.window.CharacterMetaSave.schedule({ gearInventory: { motesOfProwess: 1 }, skillExperience: { combat: 8 } });
   const beforeCapture = first.nativeAttempts.length; // Browser writes are forbidden during the replacement live capture path.
-  assert.equal(first.window.HobunjiRuntimeSave.captureSnapshot().ok, true);
+  const captured = first.window.HobunjiRuntimeSave.captureSnapshot(); // Simulates saving while the kill rewards still await the idle callback.
+  assert.equal(captured.ok, true, captured.error);
+  assert.equal(captured.snapshot.meta.worlds[0].calendar.day, 7);
+  assert.equal(captured.snapshot.meta.characters[0].gearInventory.motesOfProwess, 1);
+  assert.equal(captured.snapshot.meta.characters[0].skillExperience.combat, 8);
   assert.equal(first.nativeAttempts.length, beforeCapture, 'direct live capture makes zero browser write attempts');
   const saved = await first.window.HobunjiSaveCheckpoints.saveManual(); // Real gameplay serializers → folder write → optional browser mirrors.
   assert.equal(saved.ok, true, JSON.stringify(saved));
@@ -185,9 +220,11 @@ async function boot(folder, nativeData, sessionData = new Map()) {
   assert.equal(second.sessionStorage.getItem('hobunjiFolderPrimarySkipOnce'), null, 'staged folder imports must not skip folder loading after reload');
   const reloaded = second.window.HobunjiSaveSnapshot.capture(); // Real snapshot adapter must now see the pie and farm layout from disk.
   assert.equal(reloaded.meta.worlds[0].members.farmer.nonGearInventory.cookedPie, 1);
+  assert.equal(reloaded.meta.characters[0].gearInventory.motesOfProwess, 1, 'the folder reload preserves queued kill rewards');
+  assert.equal(reloaded.meta.characters[0].skillExperience.combat, 8, 'combat XP survives folder-only capture under browser quota');
   assert.equal(reloaded.farmLayouts.hollow.decor[0].key, 'simpleWindow', 'linked windows survive alongside the pie');
 
-  const third = await boot(folder, nativeData, sessionData); // Real pre-onboarding owner must reread disk rather than trust the stale native copy.
+  let third = await boot(folder, nativeData, sessionData); // Real pre-onboarding owner must reread disk rather than trust the stale native copy.
   third.storage.limit = first.storage.limit;
   assert.equal(await third.window.FolderSavePrimary.prepareBeforeOnboarding(), 'folder');
   assert.equal(third.window.HobunjiSaveSnapshot.capture().meta.worlds[0].members.farmer.nonGearInventory.cookedPie, 1);
@@ -197,21 +234,25 @@ async function boot(folder, nativeData, sessionData = new Map()) {
   assert.equal(restored.ok, true, JSON.stringify(restored));
   assert.equal(third.actions.reloads, 1, 'successful folder-backed recovery reloads after durable disk write');
 
+  // A successful restore locks the old page until reload; emulate that reload before the next recovery.
+  third = await boot(folder, nativeData, sessionData);
   third.storage.limit = Infinity;
+  await third.window.FolderSavePrimary.prepareBeforeOnboarding();
   const imported = await third.window.LocalSaveFolder.readRecoveryCheckpoint('manual'); // Import while browser space is available, then fill it before applying.
   await third.window.HobunjiSaveCheckpoints.importRecoveryFiles([{ name: 'manual.json', text: async () => JSON.stringify(imported) }]);
   third.storage.limit = first.storage.limit;
   const failedEmergency = await third.window.HobunjiSaveCheckpoints.restoreManual(); // Emergency import promises browser persistence and disconnects its folder only after a durable apply.
   assert.equal(failedEmergency.ok, false);
   assert.match(failedEmergency.error, /quota/);
-  assert.equal(third.actions.reloads, 1, 'failed browser-only recovery never reloads and loses its transient data');
+  assert.equal(third.actions.reloads, 0, 'failed browser-only recovery never reloads and loses its transient data');
   assert.equal(third.window.LocalSaveFolder.getStatus().folderName, 'Primary Save', 'failed browser-only recovery keeps the existing folder connected');
 
   const small = await boot(folder, new Map([['hobunjiSaveMeta', JSON.stringify(initial)]])); // Native persistence still supports the original skip-once optimization.
   small.window.FolderSavePrimary.markFolderAlreadyApplied();
   assert.equal(small.sessionStorage.getItem('hobunjiFolderPrimarySkipOnce'), 'applied', 'native browser saves keep the ordinary reload handoff');
   small.window.FolderSavePrimary.markFolderAlreadyApplied('folder-loaded-in-settings');
-  assert.equal(await small.window.FolderSavePrimary.prepareBeforeOnboarding(), 'folder-already-applied');
+  assert.equal(await small.window.FolderSavePrimary.prepareBeforeOnboarding(), 'folder');
+  assert.equal(small.window.LocalSaveFolder.getStatus().autoSyncArmed, true, 'Settings reload revalidates the folder and rearms autosaving');
   assert.equal(small.sessionStorage.getItem('hobunjiFolderPrimarySkipOnce'), null, 'native reload handoff is consumed exactly once');
   await small.window.LocalSaveFolder.forget();
   small.storage.limit = 1;
@@ -313,13 +354,86 @@ async function boot(folder, nativeData, sessionData = new Map()) {
   ], 'manual/restore snapshots cannot bypass the shared folder write lock');
 
   const beforeBadCapture = (await first.window.LocalSaveFolder.readPrimarySnapshot()).snapshot; // A serialization failure must not replace a good folder save with stale browser state.
+  const originalCookingSerialize = first.window.CookingSystem.serialize; // Restored after the intentional failure so later autosync tests can capture live state.
   first.window.CookingSystem.serialize = () => { throw new Error('cooking capture failed'); };
   const badCapture = await first.window.HobunjiSaveCheckpoints.saveManual();
   assert.equal(badCapture.ok, false);
   assert.match(badCapture.error, /cooking capture failed/);
   assert.equal(JSON.stringify((await first.window.LocalSaveFolder.readPrimarySnapshot()).snapshot), JSON.stringify(beforeBadCapture));
+  first.window.CookingSystem.serialize = originalCookingSerialize;
 
   disk.failWrites = true;
-  assert.match((await second.window.LocalSaveFolder.syncNow()).lastError, /Disk write failed/, 'staging cannot hide a real folder write failure');
+  assert.match((await first.window.LocalSaveFolder.syncNow()).lastError, /Disk write failed/, 'staging cannot hide a real folder write failure');
+  // Separate sandbox: the preceding disk-failure test deliberately leaves an
+  // unreadable character file, which the production loader correctly refuses.
+  const externalDisk = { failWrites: false }; // Clean disk for Google Drive version replacement.
+  const externalFolder = directory('Externally Restored Farm', externalDisk);
+  const externalBrowser = new Map([
+    ['hobunjiSaveMeta', JSON.stringify(initial)],
+    ['hobunji_farm_layout_v3:hollow', JSON.stringify(reloaded.farmLayouts.hollow)],
+  ]); // Baseline browser layout is intentionally missing any squeezers.
+  const externalSession = await boot(externalFolder, externalBrowser);
+  assert.equal((await externalSession.window.LocalSaveFolder.syncNow()).lastError, null);
+  const layoutDir = await externalFolder.getDirectoryHandle('farm-layouts');
+  const layoutFile = await layoutDir.getFileHandle('hollow.json');
+  // Drive's downloaded versions can coexist beside the canonical file. They
+  // must never win just because entries() returns them after hollow.json.
+  for (const [name, stationCount] of [['hollow (1).json', 1], ['hollow(3).json', 3]]) {
+    const backupHandle = await layoutDir.getFileHandle(name, { create: true }); // Simulates the user's numbered Google Drive versions.
+    const archive = JSON.parse(await (await layoutFile.getFile()).text());
+    archive.layout.furniture = Array.from({ length: stationCount }, (_, index) => ({
+      key: 'squeezer', col: 25 + index, row: 3, rotYDeg: 0,
+    }));
+    const backupWriter = await backupHandle.createWritable();
+    await backupWriter.write(JSON.stringify(archive));
+    await backupWriter.close();
+  }
+  assert.equal((await externalSession.window.LocalSaveFolder.readPrimarySnapshot()).snapshot.farmLayouts.hollow.furniture.length, 0,
+    'canonical farm wins over numbered Drive copies regardless of directory enumeration order');
+  const prematureAutoSave = await externalSession.window.LocalSaveFolder.syncNow({ automatic: true }); // This isolated fixture has no hydrated live gameplay, so its normal checkpoint guard must still hold.
+  assert.equal(prematureAutoSave.lastAction, 'autosync-blocked-checkpoint-integrity',
+    'premature autosave stays blocked while gameplay hydrates, regardless of harmless numbered backups');
+  assert.equal((await externalSession.window.LocalSaveFolder.syncNow()).lastError, null,
+    'harmless numbered backups do not block a deliberate folder save');
+  const backupLoad = await externalSession.window.LocalSaveFolder.loadFromFolder();
+  assert.equal(backupLoad.ok, true);
+  assert.deepEqual(Array.from(externalSession.window.LocalSaveFolder.getStatus().ignoredFarmLayoutBackupFiles).sort(),
+    ['hollow (1).json', 'hollow(3).json'], 'mobile save diagnostics expose ignored Drive version files');
+
+  const restoredLayout = JSON.parse(await (await layoutFile.getFile()).text()); // Preserve the current layout and transplant just the historical squeeze station records.
+  restoredLayout.layout.furniture = [
+    { key: 'squeezer', col: 25, row: 3, rotYDeg: 0 },
+    { key: 'squeezer', col: 26, row: 3, rotYDeg: 0 },
+  ];
+  const edit = await layoutFile.createWritable();
+  await edit.write(JSON.stringify(restoredLayout));
+  await edit.close();
+  const blockedExternalEdit = await externalSession.window.LocalSaveFolder.syncNow({ automatic: true, reason: 'folder-timer' });
+  assert.equal(blockedExternalEdit.lastAction, 'autosync-blocked-external-layout', 'autosync must not erase a farm restored outside the game');
+  assert.match(blockedExternalEdit.lastError, /changed outside this game session/);
+  assert.equal((JSON.parse(await (await layoutFile.getFile()).text())).layout.furniture.length, 2,
+    'external farm restore survives the attempted autosync unchanged');
+  const explicitLoad = await externalSession.window.LocalSaveFolder.loadFromFolder();
+  assert.equal(explicitLoad.ok, true, 'Load from Folder imports the external farm restoration: ' + JSON.stringify(explicitLoad));
+  assert.equal(externalSession.window.HobunjiSaveSnapshot.capture().farmLayouts.hollow.furniture.length, 2,
+    'the restored processor positions reach browser storage after explicit load');
+  assert.equal((await externalSession.window.LocalSaveFolder.readPrimarySnapshot()).snapshot.farmLayouts.hollow.furniture.length, 2,
+    'both numbered backups remain ignored after external canonical restore');
+
+  await layoutDir.removeEntry('hollow.json'); // Canonical layout missing; only the two Drive copies remain.
+  const missingCanonical = await externalSession.window.LocalSaveFolder.loadFromFolder();
+  assert.equal(missingCanonical.ok, false, 'Drive backups alone must not silently reset the farm');
+  assert.equal(missingCanonical.action, 'load-blocked-missing-canonical-layout');
+  assert.match(missingCanonical.message, /restore one copy as hollow.json/);
+
+  // The manifest retains the expected canonical layout count even if someone
+  // removes every backup too: never turn an incomplete folder into a blank farm.
+  await layoutDir.removeEntry('hollow (1).json');
+  await layoutDir.removeEntry('hollow(3).json');
+  const deletedCanonical = await externalSession.window.LocalSaveFolder.loadFromFolder();
+  assert.equal(deletedCanonical.ok, false, 'missing layout with no backups is also refused');
+  assert.equal(deletedCanonical.action, 'load-blocked-missing-canonical-layout');
+  assert.match(deletedCanonical.message, /manifest.json: expected 1 canonical farm layout/);
+
   console.log('folder quota integration: actual gameplay/farm serializers, linked-window quota failure, zero-write capture, manual/campfire/travel/autosync/quit, browser mirror errors, reloads, and real capture/disk errors verified');
 })().catch(error => { console.error(error); process.exitCode = 1; });

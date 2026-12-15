@@ -9,6 +9,8 @@
   const savedCounts = new Map(); // Wilderness camp supplies survive reentry and reload.
   const restoredScenes = new Map(); // Track one rehydration pass per active area scene.
   let persistenceIdentity = null; // World and Tothal cycle, partitioned like Shattercasks.
+  let supplySaveQueued = false; // Defer/coalesce persistence after walking over crate junk.
+  let lastJunkPickupMs = 0; // Measured junk pickup time for mobile debugSnapshot().
   let identityPollSeconds = 0; // Avoid repeatedly reading world-settings storage on every combat frame.
   const bursts = []; // Active crate-textured wood shard effects.
   const spareBursts = []; // At most ten reusable instanced meshes and matrices; no per-shatter GPU buffer churn.
@@ -34,8 +36,9 @@
     const identity=worldIdentity();
     if (!identity || identity===persistenceIdentity) return;
     if (persistenceIdentity && persistenceIdentity!==identity) {
+      flushQueuedSupplySave(); // Finish outgoing-world loot saves before clearing savedDrops.
       for(const drop of junk.values())drop.group.parent?.remove(drop.group);
-      junk.clear();piles.clear();restoredScenes.clear();savedDrops.clear();savedCounts.clear();
+      junk.clear();for(const pile of piles.values())clearPileCollision(pile);piles.clear();restoredScenes.clear();savedDrops.clear();savedCounts.clear();
     }
     persistenceIdentity=identity;
     if(typeof localStorage==='undefined')return;
@@ -55,8 +58,23 @@
     try{
       localStorage.setItem('hobunji.crate-supplies.v1:'+persistenceIdentity,
         JSON.stringify({counts:Object.fromEntries(savedCounts),drops:[...savedDrops.values()]}));
+      supplySaveQueued = false; // The full write includes all queued pickups.
     }catch(error){window.__farmLog?.('[crates] supply save failed: '+error.message,'warn');}
   }
+  function flushQueuedSupplySave() {
+    if (supplySaveQueued) persistSupplies();
+  }
+  function queueSupplySave() {
+    if (supplySaveQueued || !persistenceIdentity) return;
+    supplySaveQueued = true;
+    if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(flushQueuedSupplySave, { timeout: 1500 });
+    else if (typeof setTimeout === 'function') setTimeout(flushQueuedSupplySave, 100);
+    else flushQueuedSupplySave(); // Headless harnesses do not have browser timers.
+  }
+  window.addEventListener?.('pagehide', flushQueuedSupplySave);
+  if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', () => {
+    if (document.hidden) flushQueuedSupplySave();
+  });
   function playerTiles() {
     const player = window.Combat?.deps?.player;
     return player ? { x: Number(player.x) / tileSize(), z: Number(player.y) / tileSize() } : null;
@@ -70,6 +88,23 @@
   function validPile(pile) {
     return !!(pile && pile.lootable && pile.count > 0 && !pile.busy
       && pile.scene && pile.group?.parent === pile.scene);
+  }
+  function clearPileCollision(pile) {
+    for(const dispose of pile?.collisionDisposers||[])dispose();
+    if(pile)pile.collisionDisposers=[];
+  }
+  function refreshPileCollision(pile) {
+    clearPileCollision(pile);
+    const C=window.WorldCollision; // Native runtime variants are the only source of which wooden boxes still exist.
+    if(!C||!THREE.Box3)return;
+    C.markManagedCover(pile.group); // Includes the final transition to zero crates.
+    if(pile.count<=0)return;
+    pile.group.updateWorldMatrix?.(true,true);
+    for(const [id,mesh] of pile.group.userData?.meshById||[]){
+      if(mesh.visible===false||pile.group.userData.partById?.get(id)?.kind!=='box')continue;
+      const entry=C.registerPhysicalProp({id:'crate-pile:'+pile.id+':'+id,area:pile.mapId,owner:pile.group,mesh});
+      if(entry)pile.collisionDisposers.push(entry.dispose);
+    }
   }
   function registerPile(options = {}) {
     // Town scenery and user-placed furniture never call this explicit registration gate.
@@ -89,12 +124,14 @@
         drop.group.parent?.remove(drop.group);junk.delete(dropId);
       }
     }
+    clearPileCollision(existing);
     piles.set(id,pile);
     window.AuthoredFurniture?.setRuntimeValues?.(pile.group,{crateCount:count});
+    refreshPileCollision(pile);
     if(count!==rawCount)options.onChange?.(count); // Sync the camp prop snapshot with restored counts.
     return pile;
   }
-  function unregisterPile(mapId,id) { return piles.delete(key(mapId,id)); }
+  function unregisterPile(mapId,id) { const k=key(mapId,id);clearPileCollision(piles.get(k));return piles.delete(k); }
   function forgetPile(mapId,id) {
     unregisterPile(mapId,id);
     const changed=savedCounts.delete(key(mapId,id)); // A rerolled camp must start with fresh crates.
@@ -108,7 +145,7 @@
   function releaseZone(mapId) {
     restoredScenes.delete(mapId);
     const prefix=String(mapId)+'::';
-    for(const id of [...piles.keys()])if(id.startsWith(prefix))piles.delete(id);
+    for(const [id,pile] of piles)if(id.startsWith(prefix)){clearPileCollision(pile);piles.delete(id);}
     for(const [id,drop] of [...junk])if(drop.mapId===mapId||id.startsWith(prefix)){drop.group.parent?.remove(drop.group);junk.delete(id);}
   }
   function nearestInteractable(mapId,x,z) {
@@ -126,6 +163,7 @@
     if (!validPile(pile)) return false;
     pile.count = Math.max(0,pile.count-1);
     window.AuthoredFurniture?.setRuntimeValues?.(pile.group,{crateCount:pile.count});
+    refreshPileCollision(pile);
     pile.onChange?.(pile.count);
     if(!pile.persistViaParent){savedCounts.set(key(pile.mapId,pile.id),pile.count);persistSupplies();}
     return true;
@@ -222,7 +260,7 @@
     group.position.set(x,y+.015,z);
     group.userData.crateJunkId=id;
     scene.add(group);
-    const record={id,mapId,scene,group,loot};
+    const record={id,mapId,scene,group,loot,x,z,y}; // Static pickup coordinates avoid each junk decal's world-matrix update.
     junk.set(key(mapId,id),record);
     if(!restoreId){
       ensurePersistence();
@@ -274,13 +312,14 @@
       radius:1,damage:7,minimumDamage:1,knockbackPxS:65,
       tag:'blunt',reason:'Smashed crate',afflictionBonuses:{bleedingHealth:.35},
       footingDamage:90,footingDamageMultiplier:0,
+      killCreditAttacker:attacker, // The existing strike/impact owner, not the nearest player.
       excludeActor:source==='melee'?attacker:null, // Don't knock down the character smashing it by hand.
     });
     const groundY=window.Combat?.deps?.getGroundYAtWorld?.(x,z)
       ?? window.Combat?.deps?.worldSurfaceY?.(x*tileSize(),z*tileSize())
       ?? (source==='melee'?y-.32:y);
     scatterJunk(mapId,scene,x,z,groundY,rollJunk()); // Never bury thrown drops below the landing surface.
-    window.AudioSystem?.playWeaponHitSfx?.('blunt',x*tileSize(),z*tileSize(),mapId,undefined,'heavy');
+    window.AudioSystem?.playWeaponHitSfx?.('blunt',x*tileSize(),z*tileSize(),mapId,undefined,'medium',false,y); // Preserve the existing medium fallback size, with the actual crate height.
     lastEvent='crate shattered by '+source+' in '+mapId;
     window.__farmLog?.('[crates] '+lastEvent,'combat');
     return true;
@@ -297,26 +336,70 @@
     if (!window.Shattercasks?.discardBurden?.(burden)) return false;
     return breakAt(burden.mapId,scene,p.x,p.y,p.z,cause,attacker);
   }
-  function sweepMelee(collider,opts={}) {
-    if (!collider) return false;
-    let hit=false;
+  const lungeColliderScratch={origin:{x:0,y:0,z:0},direction:{x:0,y:0,z:0}}; // Reused by the per-frame crate/lunge probe without Three.js allocations.
+  const cookiePileBounds={min:{x:0,y:0,z:0},max:{x:0,y:0,z:0}}; // One scratch box for the synchronous circular melee probe.
+  const pileProbePosition=new THREE.Vector3(); // Reused for world positions in crate cone checks and impacts.
+  const lungeProbeOptions={lungeContact:true}; // Shared read-only collision options for lunge detection.
+  // One predicate for the lunge-stop probe and the real melee strike: probing never consumes loot.
+  function pileIntersectsMelee(pile,collider,opts={}) {
+    if(!collider || !validPile(pile))return false;
+    const stamp=Number(opts.actor?.lungeOriginMs); // Suppresses the scheduled strike on a stack already broken by this lunge.
+    if(!opts.lungeContact && Number.isFinite(stamp) && stamp>0
+      && pile.lastLungeContactStamp===stamp
+      && typeof performance!=='undefined' && performance.now()-stamp<800)return false;
+    const p=pile.group.getWorldPosition?.(pileProbePosition)||pile.group.position;
+    if(!p)return false;
+    if(collider.shape==='oblate-spheroid') {
+      // Retain the crate's existing approximate extent, but use the cookie boundary.
+      const {min,max}=cookiePileBounds;
+      min.x=p.x-.40; min.y=p.y+.03; min.z=p.z-.40;
+      max.x=p.x+.40; max.y=p.y+.67; max.z=p.z+.40;
+      return window.Combat.oblateIntersectsBox(collider,cookiePileBounds);
+    }
+    const dx=p.x-collider.origin.x,dz=p.z-collider.origin.z;
+    const radial=Math.hypot(dx,dz);
+    if(radial>collider.horizontalRangeWorld+.40)return false;
+    const angle=Math.atan2(Math.sin(Math.atan2(dz,dx)-collider.yaw),
+      Math.cos(Math.atan2(dz,dx)-collider.yaw));
+    if(Math.abs(angle)>(collider.halfConeRad||.5)+.17)return false;
+    const expectedY=collider.origin.y+collider.verticalRiseWorld*radial/
+      Math.max(.1,collider.horizontalRangeWorld);
+    return Math.abs(expectedY-(p.y+.35))<=collider.halfHeightWorld+.32;
+  }
+  function firstMeleePile(collider,opts={}) {
+    if(!collider)return null;
     const mapId=currentArea();
     for(const pile of piles.values()) {
-      if (pile.mapId!==mapId || !validPile(pile)) continue;
-      const p=positionOf(pile.group);
-      const dx=p.x-collider.origin.x,dz=p.z-collider.origin.z;
-      const radial=Math.hypot(dx,dz);
-      if (radial>collider.horizontalRangeWorld+.40) continue;
-      const angle=Math.atan2(Math.sin(Math.atan2(dz,dx)-collider.yaw),
-        Math.cos(Math.atan2(dz,dx)-collider.yaw));
-      if (Math.abs(angle)>(collider.halfConeRad||.5)+.17) continue;
-      const expectedY=collider.origin.y+collider.verticalRiseWorld*radial/
-        Math.max(.1,collider.horizontalRangeWorld);
-      if (Math.abs(expectedY-(p.y+.35))>collider.halfHeightWorld+.32) continue;
-      // The melee sweep strikes one crate at a time; ordinary decorative furniture has no registration.
-      reducePile(pile);hit=true;
-      breakAt(mapId,pile.scene,p.x,p.y+.32,p.z,'melee',opts.actor||null);
-      break;
+      if(pile.mapId===mapId && pileIntersectsMelee(pile,collider,opts))return pile;
+    }
+    return null;
+  }
+  function hasLungeTarget(actor,opts={}) {
+    if(!actor || !(opts.rangePx>0))return false;
+    let present=false;
+    const mapId=currentArea();
+    for(const pile of piles.values()) {
+      if(pile.mapId===mapId && validPile(pile)){present=true;break;}
+    }
+    if(!present)return false; // No collider work where there are no live crate stacks.
+    const collider=window.Combat?.meleeColliderVolume?.(actor,opts,null,lungeColliderScratch);
+    return !!firstMeleePile(collider,lungeProbeOptions);
+  }
+  function sweepMelee(collider,opts={}) {
+    if(!collider)return false;
+    let hit=false;
+    const mapId=currentArea();
+    const stamp=Number(opts.actor?.lungeOriginMs); // One strike identity shared by the initial contact and later scheduled swing.
+    for(const pile of piles.values()) {
+      if(pile.mapId!==mapId || !pileIntersectsMelee(pile,collider,opts))continue;
+      const p=pile.group.getWorldPosition?.(pileProbePosition)||pile.group.position;
+      if(!p)continue;
+      const x=p.x,y=p.y,z=p.z; // Save impact position before authored variants update the visible crate stack.
+      if(!reducePile(pile))continue;
+      if(opts.lungeContact && Number.isFinite(stamp) && stamp>0)pile.lastLungeContactStamp=stamp;
+      breakAt(mapId,pile.scene,x,y+.32,z,'melee',opts.actor||null);
+      hit=true;
+      if(!opts.lungeContact)break; // Preserve one crate per ordinary swing; a lunge AOE catches every distinct stack in its cone.
     }
     return hit;
   }
@@ -352,16 +435,17 @@
     const p=playerTiles();if(!p)return;
     for (const [id,drop] of junk) {
       if (drop.mapId!==area || drop.group.parent!==drop.scene) continue;
-      const q=positionOf(drop.group);
-      if (Math.hypot(p.x-q.x,p.z-q.z)>.65) continue;
+      if (Math.hypot(p.x-drop.x,p.z-drop.z)>.65) continue;
+      const started=window.performance?.now?.() ?? Date.now(); // Only measure the actual collection.
       // Grant first: a missing inventory service must not silently destroy a pickup.
       const awarded=window.Shattercasks?.grantBurdenLoot?.(drop.loot);
       if (!awarded || (Array.isArray(awarded)&&awarded.length===0)) continue;
       junk.delete(id);drop.group.parent?.remove(drop.group);
-      savedDrops.delete(id);persistSupplies();
+      savedDrops.delete(id);queueSupplySave(); // Only the storage write is deferred, not the loot award/removal.
       const summary=Object.keys(drop.loot).slice(0,3).join(', ');
       window.Combat?.deps?.showToast?.('Collected crate junk: '+summary,false);
       lastEvent='collected '+drop.id+': '+summary;
+      lastJunkPickupMs=Math.round((window.performance?.now?.() ?? Date.now())-started);
       window.__farmLog?.('[crates] '+lastEvent,'world');
     }
   }
@@ -372,7 +456,8 @@
     looseJunk:[...junk.values()].filter(d=>d.mapId===currentArea()).length,
     activeDebrisBursts:bursts.length,reusableDebrisBuffers:spareBursts.length,
     savedUncollectedDrops:savedDrops.size,savedCountOverrides:savedCounts.size,
+    lastJunkPickupMs,supplySaveQueued,
   });
   window.CratePiles={installed:true,registerPile,unregisterPile,nearestInteractable,takeCrate,
-    shatterBurden,sweepMelee,tick,forgetPile,releaseZone,debugSnapshot};
+    shatterBurden,sweepMelee,hasLungeTarget,tick,forgetPile,releaseZone,debugSnapshot};
 })();

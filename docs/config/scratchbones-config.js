@@ -12,6 +12,7 @@ window.SCRATCHBONES_CONFIG = {
   clothingLightOffset: 0,
 
   game: {
+    tothalShiftIntervalDays: 24, // Exact game-day recurrence; CalendarSystem chooses a festival-free phase or warns and uses its safe fallback. Reload after editing.
     wildlifeStreaming: { // Data-tracked den/herd actors keep identity and AI; only nearby ones allocate a native-resolution rig.
       wakeRadiusTiles: 14,
       releaseRadiusTiles: 18,
@@ -61,16 +62,38 @@ window.SCRATCHBONES_CONFIG = {
           {id:'fox-red',name:'Fox Red',hex:'#b15d30',weight:1},{id:'rosy-beige',name:'Rosy Beige',hex:'#997267',weight:4},
           {id:'lilac-grey',name:'Lilac Grey',hex:'#746775',weight:4},{id:'black-brown',name:'Black-Brown',hex:'#4f3f36',weight:4},
         ],
-        // Small forest/mire hunters: woodland earth pigments with muted greens, not tropical parrot hues.
+        // Small forest/mire hunters: deep, muted yellow, green and blue marsh pigments lead,
+        // while brown/grey coats remain possible. Weights feed wild nests, fertile eggs and breeding.
         "pingdort": [
           {id:'soot-brown',name:'Soot Brown',hex:'#5b4c43',weight:5},{id:'ash',name:'Ash',hex:'#6d7068',weight:4},
           {id:'warm-grey',name:'Warm Grey',hex:'#74685f',weight:4},{id:'mushroom',name:'Mushroom',hex:'#77635b',weight:4},
           {id:'fawn',name:'Fawn',hex:'#a47650',weight:4},{id:'sand',name:'Sand',hex:'#b28754',weight:4},
           {id:'sable',name:'Sable',hex:'#714c37',weight:4},{id:'chocolate',name:'Chocolate',hex:'#6a412e',weight:3},
           {id:'cream',name:'Cream',hex:'#c7aa77',weight:2},{id:'russet',name:'Russet',hex:'#994b30',weight:1},
-          {id:'olive-grey',name:'Olive Grey',hex:'#6d7058',weight:4},{id:'moss',name:'Moss Green',hex:'#536747',weight:3},
-          {id:'sage',name:'Sage Green',hex:'#859578',weight:3},{id:'fern',name:'Fern Green',hex:'#55744e',weight:3},
-          {id:'lichen',name:'Lichen Green',hex:'#a3a77e',weight:2},{id:'deep-pine',name:'Deep Pine',hex:'#354b3f',weight:1},
+          {id:'olive-grey',name:'Olive Grey',hex:'#6d7058',weight:4},{id:'moss',name:'Moss Green',hex:'#485543',weight:8},
+          {id:'sage',name:'Sage Green',hex:'#859578',weight:5},{id:'fern',name:'Fern Green',hex:'#55744e',weight:6},
+          {id:'lichen',name:'Lichen Green',hex:'#a3a77e',weight:4},{id:'deep-pine',name:'Deep Pine',hex:'#354b3f',weight:1},
+          {id:'blue-moss',name:'Blue Moss',hex:'#4a5d61',weight:8},
+          {id:'bog-olive',name:'Bog Olive',hex:'#687149',weight:8},
+          // More marsh pigments: three muted yellow, three green and three blue/teal options;
+          // weight 6 keeps each common while the three established reference coats retain weight 8.
+          {id:'peat-mustard',name:'Peat Mustard',hex:'#786947',weight:6},
+          {id:'reed-yellow',name:'Reed Yellow',hex:'#7b8155',weight:6},
+          {id:'silt-ochre',name:'Silt Ochre',hex:'#5b6546',weight:6},
+          {id:'dusk-moss',name:'Dusk Moss',hex:'#344d43',weight:6},
+          {id:'kelp-green',name:'Kelp Green',hex:'#4e6958',weight:6},
+          {id:'marsh-sage',name:'Marsh Sage',hex:'#66745d',weight:6},
+          {id:'slatewater-blue',name:'Slatewater Blue',hex:'#495769',weight:6},
+          {id:'rainpool-blue',name:'Rainpool Blue',hex:'#4d606b',weight:6},
+          {id:'fen-teal',name:'Fen Teal',hex:'#426061',weight:6},
+          // Six deeper alternatives: two murky yellows, two moss greens and two blue/teals.
+          // These retain the full older palette and roll at weight 4 each for dark-coat variety.
+          {id:'shadow-mustard',name:'Shadow Mustard',hex:'#4a4735',weight:4},
+          {id:'deep-reed',name:'Deep Reed',hex:'#414939',weight:4},
+          {id:'night-moss',name:'Night Moss',hex:'#2d3d34',weight:4},
+          {id:'black-kelp',name:'Black Kelp',hex:'#33443b',weight:4},
+          {id:'blackwater-blue',name:'Blackwater Blue',hex:'#37414c',weight:4},
+          {id:'deep-fen-teal',name:'Deep Fen Teal',hex:'#304344',weight:4},
         ],
         // Nelk favor pale and middle tones; the darkest coats remain inheritable, but uncommon.
         "nelk": [
@@ -160,6 +183,9 @@ window.SCRATCHBONES_CONFIG = {
         "drenkirra": { "itemKey": "drenkirraEgg", "cooldownDays": 1 },
         "nelk": { "itemKey": "nelkEggs", "cooldownDays": 1 },
         "nazgraku": { "itemKey": "nazgrakuEggs", "cooldownDays": 2 }
+      },
+      "additionalResources": {
+        "nazgraku": [{ "itemKey": "nazgrakuMilk", "cooldownDays": 1, "verb": "Milk", "interactive": true }] // An independent dairy cycle alongside the existing egg resource.
       }
     },
     "debug": {
@@ -191,7 +217,8 @@ window.SCRATCHBONES_CONFIG = {
         "bandolier1": "assets/cosmetics/clothes/torso/portrait/bandolier1_mao-ao_m.png",
         "appearance::hat::basic_headband": "assets/cosmetics/clothes/hat/headband.png",
         "appearance::hat::leather_headband": "assets/cosmetics/clothes/hat/headband.png",
-        "appearance::hat::riverlandskasa_wide": "assets/cosmetics/clothes/hat/riverlandskasa_wide-front.png"
+        "appearance::hat::riverlandskasa_wide": "assets/cosmetics/clothes/hat/riverlandskasa_wide-front.png",
+        "appearance::hat::old_highlands_kasa": "assets/cosmetics/clothes/hat/oldhighlandskasa-front.png"
       }
     },
     "movement": {
@@ -351,7 +378,10 @@ window.SCRATCHBONES_CONFIG = {
         "inputAimDeadzone": 0.08
       },
       "actions": [
-        { "id": "interact", "label": "Interact", "desktop": "KeyE", "controller": "Button0" },
+        { "id": "interact", "label": "Interact", "desktop": null, "controller": "Button0" },
+        { "id": "interactA", "label": "Interact A", "desktop": "KeyE", "controller": "Button2", "context": "world" },
+        { "id": "interactB", "label": "Interact B", "desktop": "KeyR", "controller": "Button3", "context": "world" },
+        { "id": "enterTravel", "label": "Enter / Travel", "desktop": "Space", "controller": "Button0", "context": "world" },
         { "id": "dodge", "label": "Dodge", "desktop": "ShiftLeft", "controller": "Button1" },
         { "id": "jump", "label": "Jump / Climb", "desktop": "Space", "controller": null },
         { "id": "action1", "label": "Tool/Item Action 1", "desktop": "Mouse0", "controller": "RightTrigger" },
@@ -365,9 +395,10 @@ window.SCRATCHBONES_CONFIG = {
         { "id": "swapTarget", "label": "Swap Target", "desktop": "KeyC", "controller": "Button5" },
         { "id": "toggleMount", "label": "Call/Dismiss Mount", "desktop": "KeyV", "controller": "Button13" },
         { "id": "perceptionMode", "label": "Perception Mode", "desktop": "KeyB", "controller": "Button14" },
-        { "id": "weaponSwitch", "label": "Swap Melee / Ranged", "desktop": "KeyR", "controller": "Button11" },
+        { "id": "weaponSwitch", "label": "Swap Melee / Ranged", "desktop": "KeyR", "controller": "Button3" },
         { "id": "utilityMenu", "label": "Utility Menu", "desktop": "KeyC", "controller": null },
-        { "id": "toolSelect", "label": "Tool Select", "desktop": "KeyT", "controller": "Button10" },
+        { "id": "toolSelect", "label": "Tool / Item Select", "desktop": "KeyE", "controller": "Button4" },
+        { "id": "combatInput", "label": "Battle Tactic / Flask", "desktop": "KeyQ", "controller": "Button5" },
         { "id": "itemPrev", "label": "Previous Item", "desktop": "Comma", "controller": null },
         { "id": "itemNext", "label": "Next Item", "desktop": "Period", "controller": null },
         { "id": "toolPrev", "label": "Previous Tool", "desktop": "BracketLeft", "controller": null },
@@ -379,9 +410,7 @@ window.SCRATCHBONES_CONFIG = {
         { "id": "tool6", "label": "Tool 6: Harpoon", "desktop": "Digit6", "controller": null }
       ],
       "modeShifts": [
-        { "id": "desktop-q", "label": "Desktop Held Q", "device": "desktop", "button": "KeyQ", "bindings": { "WheelUp": "itemPrev", "WheelDown": "itemNext" } },
-        { "id": "desktop-e", "label": "Desktop Held E", "device": "desktop", "button": "KeyE", "bindings": { "WheelUp": "toolPrev", "WheelDown": "toolNext" } },
-        { "id": "controller-left-bumper", "label": "Controller Held LB", "device": "controller", "button": "Button4", "bindings": { "RightStickLeft": "toolPrev", "RightStickRight": "toolNext", "RightStickUp": "itemPrev", "RightStickDown": "itemNext" } }
+
       ]
     },
     "combat": {
@@ -412,7 +441,7 @@ window.SCRATCHBONES_CONFIG = {
         "pukeChancePerSec": 0.16,
         "footingMax": 100,
         "footingRegenPerSec": 6,
-        "proneRecoveryDelayS": 1.5
+        "proneRecoveryDelayS": 1
       },
       // Every landed, non-lethal hit causes a full interrupt and stagger.
       // The lockout is normally only baseDurationSeconds, then approaches
@@ -420,34 +449,38 @@ window.SCRATCHBONES_CONFIG = {
       // maxDurationAtFootingFraction (1 Footing on the default 100-point
       // resource). See game.js's applyHitStagger. Impact clips are retimed to
       // this gameplay duration rather than making differently authored
-      // directions stun for different lengths.
+      // directions stun for different lengths. Standing light shoves also
+      // finish within the new short recovery budget (game.js).
       "knockbackCollision": {
         // These values are authored before the global Footing-damage bridge doubles spendFooting().
         // Health/status payloads are reduced in the same pass so collision remains a follow-up payoff,
         // not a larger attack layered on top of the hit that caused the knockback.
         "fallback": { "footing": 6 },
         "stone": { "health": 4, "footing": 10, "shatteredStamina": 5, "bruisedHealth": 4 },
+        "body": { "health": 4, "footing": 7, "bruisedHealth": 4 }, // Living-body impact per untraveled tile; same shared resolver as terrain.
         "wood": { "footing": 7, "bleedingHealth": 4, "woundedStamina": 4 },
         "bladed": { "health": 10, "bleedingHealth": 11, "woundedStamina": 7 },
         "fire": { "burningHealth": 9 },
         "burningDodgeRecovery": 12
       },
       "stagger": {
-        "baseDurationSeconds": 0.1,
-        "maxDurationSeconds": 1,
+        "baseDurationSeconds": 0.025,
+        "maxDurationSeconds": 0.075,
         "maxDurationAtFootingFraction": 0.01,
-        "visualMinDurationSeconds": 0.45,
+        "visualMinDurationSeconds": 0.075,
         "footingLossPerDamage": 1.6,
         "damageTypeMultipliers": {
-          // Sharp keeps a modest direct-Health edge; Blunt keeps baseline Health damage
-          // but applies 50% more Footing pressure than Sharp before shared Footing scaling.
+          // Sharp retains its direct-Health edge. Blunt deals 75% of base Health
+          // damage, with 125% Footing and knockback for tactical displacement.
           "sharp": {
             "healthDamage": 1.10,
-            "footingDamage": 0.80
+            "footingDamage": 0.80,
+            "knockback": 1.00
           },
           "blunt": {
-            "healthDamage": 1.00,
-            "footingDamage": 1.20
+            "healthDamage": 0.75,
+            "footingDamage": 1.25,
+            "knockback": 1.25
           }
         }
       },
@@ -1028,17 +1061,10 @@ window.SCRATCHBONES_CONFIG = {
       "shopCatalog": [
         { "id": "appearance::hat::basic_headband",       "label": "Basic Headband",        "price": 35, "category": "hat",      "description": "A simple cloth headband." },
         { "id": "appearance::hat::leather_headband",     "label": "Leather Headband",      "price": 40, "category": "hat",      "description": "A sturdy leather headband.", "material": "leather" },
-        { "id": "appearance::hat::riverlandskasa_low",   "label": "Riverland Kasa (Low)",  "price": 45, "category": "hat",      "description": "Traditional riverland hat, worn low.", "material": "rigid_fiber", "dyeGroup": "cloth" },
-        { "id": "appearance::hat::riverlandskasa_tight", "label": "Riverland Kasa (Tight)", "price": 45, "category": "hat",      "description": "Traditional riverland hat, tight fit.", "material": "rigid_fiber", "dyeGroup": "cloth" },
-        { "id": "appearance::hat::riverlandskasa_wide",  "label": "Riverland Kasa (Wide)", "price": 45, "category": "hat",      "description": "Traditional riverland hat, wide brim.", "material": "rigid_fiber", "dyeGroup": "cloth" },
-        { "id": "appearance::Kenkari_M::kenk_riverlandskasa_low",  "label": "Kenkari Kasa (Low)",  "price": 45, "category": "hat", "species": "kenkari", "gender": "male",   "description": "Kenkari riverland hat, worn low.", "material": "rigid_fiber", "dyeGroup": "cloth" },
-        { "id": "appearance::Kenkari_F::kenk_riverlandskasa_low",  "label": "Kenkari Kasa (Low)",  "price": 45, "category": "hat", "species": "kenkari", "gender": "female", "description": "Kenkari riverland hat, worn low.", "material": "rigid_fiber", "dyeGroup": "cloth" },
-        { "id": "appearance::Kenkari_M::kenk_riverlandskasa_wide", "label": "Kenkari Kasa (Wide)", "price": 45, "category": "hat", "species": "kenkari", "gender": "male",   "description": "Kenkari riverland hat, wide brim.", "material": "rigid_fiber", "dyeGroup": "cloth" },
-        { "id": "appearance::Kenkari_F::kenk_riverlandskasa_wide", "label": "Kenkari Kasa (Wide)", "price": 45, "category": "hat", "species": "kenkari", "gender": "female", "description": "Kenkari riverland hat, wide brim.", "material": "rigid_fiber", "dyeGroup": "cloth" },
-        { "id": "appearance::Kenkari_M::kenk_bowlkasa", "label": "Kenkari Bowl-Kasa", "price": 55, "category": "hat", "species": "kenkari", "gender": "male", "description": "A carved wooden bowl-kasa fitted for Kenkari horns.", "material": "wood" },
-        { "id": "appearance::Kenkari_F::kenk_bowlkasa", "label": "Kenkari Bowl-Kasa", "price": 55, "category": "hat", "species": "kenkari", "gender": "female", "description": "A carved wooden bowl-kasa fitted for Kenkari horns.", "material": "wood" },
-        { "id": "appearance::Kenkari_M::kenk_bowlkasa", "label": "Kenkari Bowl-Kasa", "price": 55, "category": "hat", "species": "rakakoan", "gender": "male", "description": "A carved wooden bowl-kasa fitted for Kenkari horns.", "material": "wood" },
-        { "id": "appearance::Kenkari_F::kenk_bowlkasa", "label": "Kenkari Bowl-Kasa", "price": 55, "category": "hat", "species": "rakakoan", "gender": "female", "description": "A carved wooden bowl-kasa fitted for Kenkari horns.", "material": "wood" },
+        { "id": "appearance::hat::riverlandskasa_low",   "label": "Riverland Kasa (Low)",  "price": 45, "category": "hat",      "description": "Traditional riverland hat, worn low.", "material": "rigid_fiber", "dyeGroup": "fiber" },
+        { "id": "appearance::hat::riverlandskasa_tight", "label": "Riverland Kasa (Tight)", "price": 45, "category": "hat",      "description": "Traditional riverland hat, tight fit.", "material": "rigid_fiber", "dyeGroup": "fiber" },
+        { "id": "appearance::hat::riverlandskasa_wide",  "label": "Riverland Kasa (Wide)", "price": 45, "category": "hat",      "description": "Traditional riverland hat, wide brim.", "material": "rigid_fiber", "dyeGroup": "fiber" },
+        { "id": "appearance::hat::bowlkasa", "label": "Bowl-Kasa", "price": 55, "category": "hat", "description": "A carved wooden bowl-kasa; artwork follows its wearer's species and gender.", "material": "wood" },
         { "id": "pants_basic",      "label": "Basic Pants",       "price": 35, "category": "pants",    "description": "Plain cloth pants that follow the wearer's legs.", "material": "cloth" },
         { "id": "draped_pants", "label": "Draped Pants", "price": 50, "category": "pants", "usesB": true, "description": "Cloth pants with a separately dyed drape.", "material": "cloth" },
         { "id": "layered_skirt", "label": "Layered Skirt", "price": 50, "category": "pants", "description": "An overlapping cloth skirt.", "material": "cloth" },
@@ -1641,6 +1667,23 @@ window.SCRATCHBONES_CONFIG = {
         "disgust": {
           "horizontalDeformationScale": 0.2
         }
+      },
+      // Walking-portrait blink/breathing/expressions (js/world-portrait-life.js).
+      // A portrait that breathes in 2D is recomposited about six times a second;
+      // one that does not shows cached faces, recomposed only when its eyes or
+      // mouth change. Render Optimization settings can override these per device.
+      "worldLife": {
+        "enabled": true,
+        "intervalS": 0.16,             // Refresh cadence of the nearest faces.
+        "nearTiles": 2,                // Within this, NPC faces update every interval...
+        "farTiles": 5,                 // ...out to this (capped at 5), every interval * midIntervalMul.
+        "midIntervalMul": 4,
+        "playerBreathing": true,       // Player portrait breathes (2D, or GPU when gpuBreathing is on).
+        "limitNpcBreathRange": true,   // NPCs breathe only within breathTiles (false: anywhere inside farTiles).
+        "breathTiles": 2,
+        "limitNpcBreathCone": true,    // ...and only inside breathConeDeg of the player's facing (false: any direction).
+        "breathConeDeg": 120,
+        "gpuBreathing": false          // Breathe as a vertex offset on the portrait mesh instead (js/portrait-gpu-breathing.js).
       }
     },
     "ai": {
@@ -3791,6 +3834,9 @@ window.SCRATCHBONES_CONFIG = {
             "volume": 0.8,
             "preload": true
           },
+          "ruinCoffinShriek": { "url": "assets/audio/sfx/utterances/sfx_skeletonshriek_1.ogg", "volume": 0.86, "preload": true }, // Spatial one-shot as the wall coffin starts opening.
+          "witchBombGroundHit": { "url": "assets/audio/sfx/combat/sfx_blunt_hit_large.mp3", "volume": 0.96, "preload": true }, // Runtime supplies the exact -9-semitone pitch shift.
+          "beastTrapMechanism": { "url": "assets/audio/sfx/combat/sfx_loading_mechanism.m4a", "volume": 0.42, "preload": true }, // Crossbow's rangedLoad recording via the positional, duration-preserving object mixer.
           "climbStep": {
             "url": "assets/audio/sfx/farming/sfx_climb_step.mp3",
             "placeholderUrls": [
@@ -4186,49 +4232,49 @@ window.SCRATCHBONES_CONFIG = {
               "urlIncludes": [
                 "cosmetics/clothes/hat/tangedcirclet_m.png"
               ],
-              "url": "cosmetics/clothes/hat/headband.png"
+              "url": "cosmetics/clothes/hat/headband_behind_metal.png"
             },
             {
               "urlIncludes": [
                 "cosmetics/clothes/hat/tl_tangedcirclet_m.png"
               ],
-              "url": "cosmetics/clothes/hat/tl_headband.png"
+              "url": "cosmetics/clothes/hat/tl_headband_behind_metal.png"
             },
             {
               "urlIncludes": [
                 "cosmetics/clothes/hat/kenk_tangedcirclet_m.png"
               ],
-              "url": "cosmetics/clothes/hat/kenk_headband_m.png"
+              "url": "cosmetics/clothes/hat/kenk_headband_m_behind_metal.png"
             },
             {
               "urlIncludes": [
                 "cosmetics/clothes/hat/kenk_tangedcirclet_f.png"
               ],
-              "url": "cosmetics/clothes/hat/kenk_headband_f.png"
+              "url": "cosmetics/clothes/hat/kenk_headband_f_behind_metal.png"
             },
             {
               "urlIncludes": [
                 "cosmetics/clothes/hat/engh_tangedcirclet_m.png"
               ],
-              "url": "cosmetics/clothes/hat/headband.png"
+              "url": "cosmetics/clothes/hat/headband_behind_metal.png"
             },
             {
               "urlIncludes": [
                 "cosmetics/clothes/hat/hskel_tangedcirclet_m.png"
               ],
-              "url": "cosmetics/clothes/hat/headband.png"
+              "url": "cosmetics/clothes/hat/headband_behind_metal.png"
             },
             {
               "urlIncludes": [
                 "cosmetics/clothes/hat/hskel_tangedcirclet_f.png"
               ],
-              "url": "cosmetics/clothes/hat/headband.png"
+              "url": "cosmetics/clothes/hat/headband_behind_metal.png"
             },
             {
               "urlIncludes": [
                 "cosmetics/clothes/hat/mashtz_tangedcirclet_m.png"
               ],
-              "url": "cosmetics/clothes/hat/mashtz_headband_m.png"
+              "url": "cosmetics/clothes/hat/mashtz_headband_m_behind_metal.png"
             },
             {
               "idIncludes": ["snowgoggles"],
@@ -5574,4 +5620,155 @@ window.SCRATCHBONES_CONFIG.game.layout.fitter = window.SCRATCHBONES_CONFIG.game.
     const radiusCss = clampToCss(entry?.radiusClamp);
     if (cssVar && radiusCss) rootStyle.setProperty(cssVar, radiusCss);
   }
+})(window);
+
+// Material finishes share the existing dye catalog and collection. One policy
+// serves equipment, crafting, merchant stock, portraits and enemy loot.
+(function configureMaterialDyes(root) {
+  'use strict';
+  const config = root.SCRATCHBONES_CONFIG.game.dyes; // Canonical dye and unlock metadata.
+  const groups = {
+    varnish: { label: 'Varnishes', singular: 'Varnish', starter: 'honey', shades: [
+      ['pale_tan','Pale Tan','#D8BA87'], ['honey','Honey','#BF9050'], ['amber','Amber','#AC7138'],
+      ['warm_brown','Warm Brown','#8B5534'], ['reddish_brown','Reddish Brown','#80432E'],
+      ['dark_brown','Dark Brown','#594032'], ['gray_brown','Gray Brown','#918477'], ['near_black','Near Black','#302724']
+    ] },
+    fiber: { label: 'Fibers', singular: 'Fiber', starter: 'golden', shades: [
+      ['cream','Cream','#E4D8B4'], ['golden','Golden','#CEB16D'], ['khaki','Khaki','#AF9A64'],
+      ['yellow_green','Yellow Green','#8D9B60'], ['ochre','Ochre','#9A8653'], ['olive','Olive','#65764A'],
+      ['ash_gray','Ash Gray','#8A8776'], ['dark_tan','Dark Tan','#665744']
+    ] },
+    leather: { label: 'Leathers', singular: 'Leather', starter: 'tan', shades: [
+      ['pale_beige','Pale Beige','#D6BD99'], ['buff','Buff','#C4A377'], ['tan','Tan','#AC8052'],
+      ['russet','Russet','#985D3D'], ['rich_brown','Rich Brown','#814829'], ['dark_brown','Dark Brown','#533829'],
+      ['gray','Gray','#8C8375'], ['black','Black','#302B27']
+    ] }
+  }; // Natural shades, never named for species.
+  config.materialDropChances = { tree_felled: .18, herb_picked: .08, wild_plant_picked: .08, crop_harvested: .04, creature_killed: .12 }; // Per completed player action.
+  config.materialMysteryPools = Object.entries(groups).map(([group, def]) => ({
+    id: group, group, label: 'Mystery ' + def.singular, hueFamilies: [],
+    description: 'Grants one unowned ' + def.singular.toLowerCase() + ' shade.'
+  })); // Distinct from existing mystery-dye treasure and shop pools.
+  for (const [group, def] of Object.entries(groups)) {
+    config.categories.push({ id: group, label: def.label });
+    for (const [index, [key, name, hex]] of def.shades.entries()) {
+      const id = 'dye:' + group.toUpperCase() + ':' + key;
+      const starter = key === def.starter;
+      config.catalog.push({
+        id, label: name + ' ' + def.singular, group, dyeSlot: group.toUpperCase(), dyeCategory: group,
+        hueFamily: def.label, hueFamilyId: group, color: {}, hex, neutral: false,
+        acquisition: starter ? 'starter' : 'mystery', mysteryPools: starter ? [] : [group], sortOrder: 200 + index
+      });
+      if (starter) config.starterDyeIds.push(id);
+    }
+  }
+  const tintForSlot = { hat: 'HAT', mask: 'MASK', torso: 'TORSO', hood: 'HOOD', overwear: 'CLOTH', pants: 'PANTS', pauldron: 'PAULDRON' }; // Clothing tint namespace.
+  function cosmeticId(item) {
+    const id = String(typeof item === 'string' ? item : item?.baseCosmeticId || item?.cosmeticId || item?.id || '');
+    return String(root.canonicalRiverlandKasaId?.(id) || id).toLowerCase(); // Match legacy variant IDs as well as current shop IDs.
+  }
+  const catalogById = new Map(config.catalog.map(dye => [dye.id, dye])); // Reused by normalization; no full catalog scan for every wardrobe channel.
+  function lookup(id) {
+    return catalogById.get(id) || catalogById.get(config.legacyDyeMigrations?.[id]) || null;
+  }
+  function groupFor(item, channel = 'A') {
+    if (!['A','PRIMARY','HAT','MASK','TORSO'].includes(String(channel).toUpperCase())) return 'cloth';
+    const id = cosmeticId(item);
+    if (/^(festivalmask_|hachutu_binding_mask)/.test(id) || /(?:^|::)(?:kenk_)?bowlkasa$/.test(id)) return 'varnish';
+    if (/(?:^|::)(?:kenk_)?riverlandskasa_(?:low|tight|wide)$/.test(id)) return 'fiber';
+    if (/(?:^|::)leather_headband$/.test(id) || /(?:^|::)bandolier1$/.test(id)) return 'leather';
+    return 'cloth';
+  }
+  function palette(group = 'cloth', catalog = config.catalog) { return catalog.filter(dye => (dye.group || 'cloth') === group); }
+  function defaultFor(group) { return palette(group).find(dye => dye.acquisition === 'starter') || null; }
+  function accepts(item, channel, dye) { return !!dye && (dye.group || 'cloth') === groupFor(item, channel); }
+  function hexChannels(hex) {
+    if (!/^#[0-9a-f]{6}$/i.test(hex || '')) return null;
+    return [1,3,5].map(i => parseInt(hex.slice(i, i + 2), 16));
+  }
+  function resolve(item, channel, color, seed = '') {
+    const group = groupFor(item, channel); // Legacy shades map to nearest natural finish.
+    const id = typeof color === 'string' ? color : color?.dyeId || color?.id;
+    const old = lookup(id);
+    if (old && accepts(item, channel, old)) return old;
+    if (group === 'cloth' && (!old || (old.group || 'cloth') === 'cloth')) return old || null;
+    const options = palette(group);
+    const rgb = hexChannels(color?.hex || old?.hex || (typeof color === 'string' ? color : null));
+    if (rgb) {
+      let nearest = null, distance = Infinity;
+      for (const dye of options) {
+        const candidate = hexChannels(dye.hex);
+        if (!candidate) continue;
+        const score = candidate.reduce((sum, component, i) => sum + (component - rgb[i]) ** 2, 0);
+        if (score < distance) { nearest = dye; distance = score; }
+      }
+      if (nearest) return nearest;
+    }
+    if (seed && options.length) {
+      let hash = 2166136261;
+      for (const letter of String(seed)) hash = Math.imul(hash ^ letter.charCodeAt(0), 16777619);
+      return options[(hash >>> 0) % options.length];
+    }
+    return defaultFor(group);
+  }
+  function colorOf(dye) { return dye ? { ...(dye.color || {}), hex: dye.hex, dyeId: dye.id, label: dye.label } : null; }
+  function normalizeItem(item, seed = '') {
+    if (!item || item.materialKind === 'metal' || item.dyeable === false) return false;
+    const oldLabel = item.colorA?.label;
+    let changed = false; // Migrate invalid colors, without introducing new B/C channels on one-color articles.
+    for (const channel of ['A','B','C']) {
+      const key = 'color' + channel;
+      const current = item[key];
+      const group = groupFor(item, channel);
+      const old = lookup(typeof current === 'string' ? current : current?.dyeId); // Fast lookup preserves ordinary cloth/custom descriptors.
+      if (group === 'cloth' && (!old || (old.group || 'cloth') === 'cloth')) continue;
+      const dye = resolve(item, channel, current, seed);
+      if (!dye || (current?.dyeId === dye.id && current.hex === dye.hex && current.label === dye.label)) continue;
+      item[key] = colorOf(dye);
+      changed = true;
+    }
+    if (!changed) return false;
+    if (item.baseLabel && (!item.label || item.label === item.baseLabel || (oldLabel && item.label.startsWith(oldLabel)))) {
+      item.label = (item.colorA?.label || '') + (item.colorB?.label ? ' & ' + item.colorB.label : '') + ' ' + item.baseLabel;
+    }
+    return true;
+  }
+  function normalizeRoster(roster) {
+    if (!roster) return roster;
+    const original = roster.appliedDyes || {}; // Read-only source; never mutate an authored record.
+    let dyes = original;
+    const equipped = roster.equippedCosmetics || [];
+    const shop = root.SCRATCHBONES_CONFIG.game.account?.shopCatalog || [];
+    const active = new Map(); // Match portrait preview's catalog-first single winner per slot, even for legacy double-equipped hats.
+    for (const rawId of equipped) {
+      const id = root.canonicalRiverlandKasaId?.(rawId) || rawId;
+      const catalogIndex = shop.findIndex(entry => entry.id === id);
+      const group = groupFor(id);
+      const slot = roster.cosmeticSlots?.[rawId] || roster.cosmeticSlots?.[id] || shop[catalogIndex]?.category
+        || (group !== 'cloth' ? (/mask/.test(id) ? 'mask' : /bandolier/.test(id) ? 'torso' : 'hat') : null);
+      if (!tintForSlot[slot]) continue;
+      const priority = catalogIndex < 0 ? Infinity : catalogIndex;
+      if (!active.has(slot) || priority < active.get(slot).priority) active.set(slot, { id, rawId, priority });
+    }
+    for (const [slot, {id,rawId}] of active) {
+      const baseKey = tintForSlot[slot];
+      const seed = (roster.id || roster.appearance?.randomSeed || roster.name || '') + ':' + rawId;
+      for (const channel of ['A','B','C']) {
+        const key = baseKey + (channel === 'A' ? '' : '_' + channel);
+        const color = original[key] || roster.appearance?.bodyColors?.[key];
+        const old = lookup(original[key]);
+        if (groupFor(id, channel) === 'cloth' && (!old || (old.group || 'cloth') === 'cloth')) continue; // Preserve unrelated authored colors.
+        const dye = resolve(id, channel, color, seed);
+        if (dye && original[key] !== dye.id) {
+          if (dyes === original) dyes = { ...original };
+          dyes[key] = dye.id;
+        }
+      }
+    }
+    return dyes === original ? roster : { ...roster, appliedDyes: dyes };
+  }
+  root.ClothingDyeGroups = Object.freeze({ groupFor, palette, defaultFor, accepts, resolve, colorOf, normalizeItem, normalizeRoster,
+    labelFor: group => groups[group]?.label || 'Dyes',
+    starterIds: () => config.starterDyeIds.filter(id => !id.startsWith('dye:CLOTH:'))
+  });
 })(window);

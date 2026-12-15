@@ -191,9 +191,21 @@
     return profile;
   }
 
+  function applyEquippedHatHairOcclusion(profile, cosmetics) {
+    const fighterId = profile?.fighter?.id; // Looks up the wearer's existing species-specific hat/hair rule table.
+    const hatId = profile?.hat?.id; // The final worn hat, after Pack/Gear overrides random profile equipment.
+    const hidden = cosmetics?.randomizationRulesByFighter?.[fighterId]?.hatHideRules?.[hatId]?.hideSlots;
+    if (!Array.isArray(hidden)) return;
+    for (const slot of hidden) {
+      if (!['hairFront', 'hairBack', 'hairSide', 'hairSideL'].includes(slot)) continue;
+      profile[slot] = { id: 'none', label: 'No Hair', layers: [] }; // Render-only occlusion; never discard the saved hairstyle.
+    }
+  }
+
   function buildProfileFromNpcExport(npc) {
     const cosmetics = cosmeticsCache;
     if (!cosmetics || !npc?.appearance) return null;
+    npc = window.ClothingDyeGroups?.normalizeRoster?.(npc) || npc; // Resolve active slots before deriving woven descriptors.
     if (npc.id !== 'player' && (npc.id || npc.clothingPatterns) && window.NpcWardrobe?.wornClothingItemsForRecord && window.ClothingWeavingSystem?.decorateAvatarDataWithWovenItems) {
       const items = window.NpcWardrobe.wornClothingItemsForRecord(npc, true); // Supplies both cloth weaving and metal verdigris-removal treatments.
       npc = window.ClothingWeavingSystem.decorateAvatarDataWithWovenItems(npc, items);
@@ -220,24 +232,25 @@
     const forcedSlots = new Set(Object.keys(forced));
     const mandatorySlots = new Set(cosmetics.mandatoryCosmeticSlotsByFighter?.[profile.fighter?.id] || []);
     const exclusiveBySlot = cosmetics.exclusiveCosmeticsByFighter?.[profile.fighter?.id] || {};
-    const isAllowedSavedCosmetic = (slot, id) => {
-      const exclusive = exclusiveBySlot?.[slot];
-      return !Array.isArray(exclusive) || !exclusive.length || exclusive.includes(id);
-    };
     const lookup = id => id ? (optionCache?.get(id) ?? null) : null;
+    const isAllowedSavedCosmetic = (slot, id) => {
+      const exclusive = exclusiveBySlot?.[slot]; // Saved full IDs resolve to the same short IDs used by portrait allowlists.
+      return !Array.isArray(exclusive) || !exclusive.length || exclusive.includes(id) || exclusive.includes(lookup(id)?.id);
+    };
     for (const [slot, profileKey] of Object.entries({
       hairFront: 'hairFront', hairBack: 'hairBack', hairSide: 'hairSide', hairSideL: 'hairSideL',
       eyes: 'eyes', upperFace: 'upperFace', facialHair: 'facialHair',
     })) {
       if (savedCosmetics[slot] === undefined || forcedSlots.has(slot) || !isAllowedSavedCosmetic(slot, savedCosmetics[slot])) continue;
-      if (slot === 'upperFace' && mandatorySlots.has(slot) && (!savedCosmetics[slot] || savedCosmetics[slot] === 'none')) continue;
-      profile[profileKey] = lookup(savedCosmetics[slot]);
+      const selected = lookup(savedCosmetics[slot]); // Keep the generated required cosmetic if the saved value is missing or invalid.
+      if (mandatorySlots.has(slot) && (!selected || selected.id === 'none')) continue;
+      profile[profileKey] = selected;
     }
     if (appearance.bodyColors) profile.bodyColors = { ...(profile.bodyColors || {}), ...appearance.bodyColors };
     if (Array.isArray(appearance.bodyDeform)) profile.bodyDeform = appearance.bodyDeform;
 
     const catalog = window.ScratchbonesAccount.getShopCatalog();
-    const equippedIds = Array.isArray(npc.equippedCosmetics) ? npc.equippedCosmetics : [];
+    const equippedIds = (Array.isArray(npc.equippedCosmetics) ? npc.equippedCosmetics : []).map(id => window.canonicalRiverlandKasaId?.(id) || id); // Old Kenkari kasa items are Riverland kasa.
     const resolveVariantId = (category, equippedId) => {
       if (!equippedId) return null;
       const base = catalog.find(i => i.id === equippedId);
@@ -265,6 +278,7 @@
       profile[key] = (resolvedId && isAllowedSavedCosmetic(category, resolvedId) && optionCache?.has(resolvedId)) ? optionCache.get(resolvedId) : (noneOpt || { id: 'none', tintSlot: null, layers: [] });
     };
     applyEquip('hat', 'hat', hatOptions?.[0]);
+    applyEquippedHatHairOcclusion(profile, cosmetics); // Explicitly worn Bowl-Kasa still hides hair even when the random placeholder hat did not.
     applyEquip('hood', 'hood', hoodOptions?.[0]);
     applyEquip('mask', 'mask', cosmetics.maskOptions?.[0]);
     stripExorcisedMaskGlow(profile); // The worn item's descriptor (with its exorcised flag) is already in bodyColors at this point.

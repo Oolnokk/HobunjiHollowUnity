@@ -9,11 +9,12 @@ function position() { return { x: 0, y: 0, z: 0, set(x, y, z) { Object.assign(th
 function scene() { return { children: new Set(), add(root) { root.parent = this; this.children.add(root); }, remove(root) { this.children.delete(root); root.parent = null; } }; }
 async function host(options = {}) {
   let hour = 0, day = 1, area = 'town', paused = false; // Mutable game lifecycle controls.
+  let calendarDebugCalls = 0; // Detect expensive full-calendar debug snapshots during ordinary march and beacon reads.
   const world = scene(); // Tracks live versus parked render roots.
   const grid = Array.from({ length: 200 }, () => Array.from({ length: 200 }, () => ({ surfaceY: 7 }))); // Raised terrain detects placement bugs.
   const made = [], discarded = [], subscriptions = new Map(), restored = []; // Entity lifecycle and scheduler evidence.
   const player = { x: 0, y: 0 }; // Pixel-space player.
-  const deps = { TILE: 64, player, hostileObjects: new Set(), zoneLayouts: new Map([['map_northern_cliffs', { cols: 200, rows: 200 }]]), getCurrentArea: () => area, getActiveScene: () => world, getActiveGrid: () => grid, getActiveCols: () => 200, getActiveRows: () => 200, tileSurfaceYInArea: tile => tile.surfaceY, isPaused: () => paused, creatureCanEnterTile: options.canEnter }; // Real dependency contracts include Set storage.
+  const deps = { TILE: 64, player, calendar: options.omitDirectCalendar ? null : { get day() { return day; } }, hostileObjects: new Set(), zoneLayouts: new Map([['map_northern_cliffs', { cols: 200, rows: 200 }]]), getCurrentArea: () => area, getActiveScene: () => world, getActiveGrid: () => grid, getActiveCols: () => 200, getActiveRows: () => 200, tileSurfaceYInArea: tile => tile.surfaceY, isPaused: () => paused, creatureCanEnterTile: options.canEnter }; // Real dependency contracts include Set storage.
   const combat = {
     init() {}, async loadGangConfig() { return {}; },
     async makeEntity(_cfg, _rank, _tier, x, y, opts) {
@@ -24,13 +25,14 @@ async function host(options = {}) {
     },
     discardEntity(c) { discarded.push(c); c.avatarRef.dispose(); c.avatarRef.group.parent?.remove(c.avatarRef.group); deps.hostileObjects.delete(c); },
   }; // Shared humanoid construction/disposal authority.
-  const window = { BanditCombat: combat, BanditCamps: { updateCampBanners() {} }, CalendarSystem: { getHour: () => hour, timeDebugSnapshot: () => ({ rawDay: day }) }, RuntimeFrameScheduler: { register(id, callback, opts) { subscriptions.set(id, { callback, opts }); } }, Ghostify: { apply() {}, restore(root) { restored.push(root); }, registerGlowSource() {} }, requestAnimationFrame: callback => callback() }; // Browser-shaped production integration.
+  const window = { BanditCombat: combat, BanditCamps: { updateCampBanners() {} }, CalendarSystem: { getHour: () => hour, timeDebugSnapshot: () => { calendarDebugCalls++; return { rawDay: day }; } }, RuntimeFrameScheduler: { register(id, callback, opts) { subscriptions.set(id, { callback, opts }); } }, Ghostify: { apply() {}, restore(root) { restored.push(root); }, registerGlowSource() {} }, requestAnimationFrame: callback => callback() }; // Browser-shaped production integration.
   const sharedContext = { window }; // Use real skeleton equipment generation when materializing ghost soldiers.
   for (const file of ['metal-armor-system.js', 'combat/combat-minion.js']) vm.runInNewContext(fs.readFileSync('docs/js/' + file, 'utf8'), sharedContext);
-  vm.runInNewContext(source, { window, fetch: async () => ({ ok: true, json: async () => structuredClone(config) }), performance, Date });
+  vm.runInNewContext(source, { window, fetch: async () => ({ ok: true, json: async () => ({ ...structuredClone(config), memberCount: options.memberCount ?? config.memberCount }) }), performance, Date });
   await flush(); combat.init(deps);
   return { api: window.HarlyaoNightMarch, made, discarded, deps, subscriptions, world, window, restored,
     setHour(value) { hour = value; }, setDay(value) { day = value; }, setArea(value) { area = value; }, setPaused(value) { paused = value; },
+    get calendarDebugCalls() { return calendarDebugCalls; },
     tick(dt = 0.2) { window.HarlyaoNightMarch.update(dt); },
     movePlayer(x, y) { player.x = x * 64; player.y = y * 64; },
   };
@@ -45,6 +47,16 @@ async function host(options = {}) {
   for (let i = 0; i < 50; i++) h.tick();
   d = h.api.debugSnapshot();
   assert(d.commander.x > initialX && d.commander.x < initialX + 13, 'offscreen speed follows elapsed seconds');
+  assert(d.abstractPlannerSkips >= 35, 'unloaded-zone formation planning runs at coarse cadence rather than every 0.2 seconds');
+  assert(d.coarseTicks >= 8 && d.coarseTicks <= 11, 'the offscreen squad still advances in elapsed-time batches');
+  for (let i = 0; i < 120; i++) h.api.commanderTarget(); // Mimic the pre-render beacon reading the commander at 60 FPS.
+  assert.equal(h.calendarDebugCalls, 0, 'commander lookups use the live raw calendar day without formatting a full debug snapshot');
+  const fallbackClock = await host({ omitDirectCalendar: true }); // Before combat/calendar wiring, the original debug accessor is still legal.
+  fallbackClock.tick();
+  assert(fallbackClock.calendarDebugCalls > 0 && fallbackClock.api.commanderTarget(), 'startup fallback still resolves the absolute day');
+  const fallbackCalls = fallbackClock.calendarDebugCalls; // The beacon should not perform route/day diagnostics even while the live calendar is unbound.
+  for (let i = 0; i < 120; i++) fallbackClock.api.commanderTarget();
+  assert.equal(fallbackClock.calendarDebugCalls, fallbackCalls, 'per-frame beacon targets use only the active hour, not the full calendar diagnostics');
   const beforeJump = d.commander.x; // Game-hour changes must not interpolate toward an endpoint.
   h.setHour(5.5); h.tick();
   assert(Math.abs(h.api.commanderTarget().x - beforeJump) < 1.2, 'no clock-driven chunk teleport');
@@ -120,6 +132,34 @@ async function host(options = {}) {
   impassable.setArea('map_northern_cliffs'); impassable.movePlayer(2, 100); impassable.tick(); await flush();
   assert.equal(impassable.deps.hostileObjects.size, 0); assert.equal(impassable.api.debugSnapshot().membersAlive, 20);
   assert.equal(impassable.made[0].avatarRef.group.parent, null);
+  let blockedStill = true; // Mutable collision result proves a formerly obstructed arrival can recover without changing zones.
+  const blockedRetry = await host({ canEnter: () => !blockedStill, memberCount: 1 }); // One soldier isolates repeated failed builds from the initial twenty-member arrival queue.
+  blockedRetry.setArea('map_northern_cliffs'); blockedRetry.movePlayer(2, 100);
+  for (let i = 0; i < 40; i++) { blockedRetry.tick(); await flush(); }
+  const retryReport = blockedRetry.api.debugSnapshot();
+  assert(blockedRetry.made.length <= 8, 'blocked terrain must not rebuild and dispose an expensive ghost rig at planner frequency');
+  assert(retryReport.blockedBuildSkips > 0 && retryReport.blockedPlacements > 0, 'mobile diagnostics expose failed placements and suppressed retries');
+  blockedStill = false; // Simulates clearing blocked terrain after the member's most recent failed arrival.
+  for (let i = 0; i < 90 && blockedRetry.deps.hostileObjects.size === 0; i++) { blockedRetry.tick(); await flush(); }
+  assert.equal(blockedRetry.deps.hostileObjects.size, 1, 'periodic blocked-spawn retries recover when the current emergence tile becomes passable');
+  assert.equal(blockedRetry.api.debugSnapshot().membersAlive, 1, 'blocked-spawn retries never lose logical army members');
+  const warm = await host(); // Temporarily leaving a rendering bubble in the same zone should reuse fully built spectral rigs.
+  warm.setArea('map_northern_cliffs'); warm.movePlayer(8, 100);
+  for (let i = 0; i < 24; i++) { warm.tick(); await flush(); }
+  assert.equal(warm.made.length, 20);
+  warm.movePlayer(100, 100);
+  for (let i = 0; i < 20; i++) warm.tick();
+  assert.equal(warm.deps.hostileObjects.size, 20, 'temporarily distant marchers keep their parked entities inside the same zone');
+  assert.equal(warm.made[0].avatarRef.group.parent, null, 'cached ghosts still detach their entire hidden Object3D hierarchy');
+  warm.movePlayer(8, 100);
+  for (let i = 0; i < 2; i++) warm.tick();
+  assert.equal(warm.made.length, 20, 'waking before the same-zone grace period performs no new avatar construction');
+  assert.equal(warm.api.debugSnapshot().detailedMembers, 20, 'all cached ghosts wake into native travel without altering squad size');
+  warm.movePlayer(100, 100); // Staying distant beyond the grace period must eventually dispose expensive cached portraits.
+  for (let i = 0; i < 70; i++) warm.tick();
+  assert.equal(warm.deps.hostileObjects.size, 0, 'same-zone dormant ghosts eventually leave the native hostile update collection');
+  assert.equal(warm.api.debugSnapshot().membersCached, 0, 'same-zone grace period does not retain indefinite avatar or tool rigs');
+  assert.equal(warm.api.debugSnapshot().membersAlive, 20, 'dormant retirement preserves the offscreen logical formation');
   for (const day of [1, 2, 3, 4]) { // All four daily directions retain a cohesive data-only army.
     const routeHost = await host(); routeHost.setDay(day); routeHost.tick();
     const start = routeHost.api.commanderTarget(); // Route-specific entry point.
@@ -170,5 +210,33 @@ async function host(options = {}) {
   frozen.window.DevTestingSwitchbox = { flags: { noNpcBehavior: true } };
   for (let i = 0; i < 20; i++) frozen.tick();
   assert.equal(frozen.api.commanderTarget().x, frozenX);
-  console.log('Commander simulation, native travel, regrouping, LOD, retirement, succession and dawn races passed.');
+  const shelter = await host({memberCount: 1});
+  const zone = 'map_northern_cliffs', den = zone + ':a', cave = 'map_i_den_test'; // Separate native exterior and loaded interior.
+  shelter.deps.zoneLayouts.get(zone).dens = [{id:'a',x:5,y:5,w:2,h:2}];
+  const outside = { id:'wolf', areaId:zone, denKey:den, streamVisuals:true, health:31, def:{}, x:384,y:384, homeX:384,homeY:384, scene:shelter.world, areaGrid:shelter.deps.getActiveGrid(), avatarRef:{group:{visible:true}} };
+  const roamer = {...outside,id:'roamer',denKey:null,genotype:{color:'brown'},avatarRef:{group:{visible:true}}};
+  const bandit = {...outside,id:'bandit',isBandit:true,avatarRef:{group:{visible:true}}};
+  const pet = {...outside,id:'pet',isCompanion:true,avatarRef:{group:{visible:true}}};
+  const elsewhere = {...outside,id:'elsewhere',areaId:'map_eastern_mire',avatarRef:{group:{visible:true}}};
+  for (const actor of [outside,roamer,bandit,pet,elsewhere]) shelter.deps.hostileObjects.add(actor);
+  shelter.setHour(23.99); shelter.api.syncExteriorPopulation(); assert.equal(outside.areaId,zone);
+  shelter.setHour(0); assert(shelter.api.suppressesExterior(zone)); assert(!shelter.api.suppressesExterior(elsewhere.areaId));
+  shelter.api.syncExteriorPopulation();
+  for (const actor of [outside,roamer,bandit]) {assert.notEqual(actor.areaId,zone);assert.equal(actor.avatarRef.group.visible,false);}
+  assert.equal(pet.areaId,zone); assert.equal(elsewhere.areaId,'map_eastern_mire');
+  const caveScene=scene(), caveGrid=Array.from({length:9},()=>Array.from({length:9},()=>({surfaceY:0})));
+  shelter.window.WildlifeSpawn={denKeyForCavern:a=>a===cave?den:null,marchShelterScene:a=>a===cave?{scene:caveScene,grid:caveGrid}:null};
+  shelter.window.WildlifeVisualLod={releaseForAreaTransfer:c=>{c.avatarRef={group:{visible:false}};c._wildlifeVisualsReleased=true;return true;}};
+  shelter.deps.getActiveScene=()=>caveScene; shelter.deps.getActiveGrid=()=>caveGrid; shelter.deps.getActiveCols=()=>9;
+  shelter.deps.creatureCanEnterTile=(_def,x,y,_fx,_fy,c)=>c.areaGrid===caveGrid&&x<448&&y<448;
+  shelter.setArea(cave); shelter.movePlayer(1,1); shelter.api.syncExteriorPopulation();
+  assert.equal(outside.areaId,cave); assert.equal(roamer.areaId,cave); assert.equal(outside.scene,caveScene);
+  assert.equal(outside.health,31); assert.equal(roamer.genotype.color,'brown'); assert(shelter.api.hasShelteredNativePack(den));
+  assert.notEqual(outside.x+','+outside.y,roamer.x+','+roamer.y,'distinct safe den positions');
+  assert.notEqual(bandit.areaId,cave,'bandits cannot enter wildlife shelters');
+  shelter.setHour(6); shelter.api.syncExteriorPopulation();
+  assert.equal(outside.areaId,zone); assert.equal(outside.denKey,den); assert.equal(outside.scene,shelter.world); assert.equal(outside.x,384);
+  assert.equal(roamer.denKey,null); assert.equal(roamer.areaId,zone); assert.equal(bandit.areaId,zone); assert.equal(bandit.avatarRef.group.visible,true);
+  assert(!shelter.api.suppressesExterior(zone)); assert(!shelter.api.hasShelteredNativePack(den));
+  console.log('Commander simulation, native travel, regrouping, LOD, retirement, succession, regional shelter, den transfers and dawn races passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

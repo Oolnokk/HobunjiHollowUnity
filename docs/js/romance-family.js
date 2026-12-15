@@ -1,11 +1,11 @@
 // Children after marriage (builds on js/romance-system.js's spouse state).
 //
 // 3 months after the wedding (and then on a recurring six-month birth cadence):
-//   • you male + spouse female, same species → spouse announces a pregnancy
+//   • you male + spouse female, biologically compatible species → spouse announces a pregnancy
 //     (Kenkari: an egg, and the spouse stays in bed with it until it hatches)
-//   • you female + spouse male, same species → you feel sick, bloated, and
+//   • you female + spouse male, biologically compatible species → you feel sick, bloated, and
 //     throw up (Kenkari: you lay an egg, and your spouse stays in bed with it)
-//   • any other pairing → nothing yet (see the dream below)
+//   • any other pairing → Hunundi's letter is queued (see the dream below)
 // The first time you sleep in your farmhouse bed 4 months after the wedding:
 //   • an egg hatches / a baby is born — case 1 babies mix both parents'
 //     colors, case 2 babies take colors near their same-gender parent
@@ -24,17 +24,23 @@
   let H = null; // RomanceSystem.helpers
   let fam = defaultFamily();
   const spawning = new Set(); // child ids whose walker build is in flight
+  const vatWorkerPoses = new Map(); // Active vat ID → live child pose; never serialized.
   let lastRawDay = null;
+  let checkedLegacyPlan = null; // Inspect a restored adoption plan once, not every lifecycle tick.
+  let lastMailAttemptDay = null; // Retry a failed mail enqueue at most once per game day.
   let announceTimers = [];
   let doorstepRegistered = false;
   let frameRegistered = false;
   let uiOverlay = null;
+  let lastDreamCompletionId = 0; // Highest passage completion already considered: one passage can open a dream or a birth at most once.
   let pendingBabyPromptScheduled = false; // Prevents the lifecycle tick from racing an already queued birth/naming overlay.
   let registeredSocialGraph = null; // Previously linked social graph, used to detect world changes.
-  let registeredChildFriends = ''; // Signature of world-specific NPC friendship links, avoids work each tick.
+  const DEFAULT_CHILD_FRIENDS = Object.freeze(['gantami_ginju']); // Stable fallback for the family friendship graph.
+  let registeredChildIds = []; // Last linked IDs, compared without sorting or serializing during the lifecycle tick.
+  let registeredFriendIds = []; // Last linked friend IDs; also detects in-place authoring changes.
 
   function defaultFamily() {
-    return { pregnancy: null, children: [], pendingAdoption: null, pendingBaby: null, spouseUsefulness: null, spouseVatId: null, spouseVatWorkerId: null };
+    return { pregnancy: null, children: [], pendingAdoption: null, pendingBaby: null, adoptionMailOutbox: [], spouseUsefulness: null, farmChores: { livestock: '', processing: {} } };
   }
   const cfg = () => H?.cfg?.()?.family || {};
   const num = (value, fallback = 0) => Number.isFinite(Number(value)) ? Number(value) : fallback;
@@ -68,14 +74,123 @@
     const xp = num(stage === 'adult' ? record.xp : record.usefulnessXp, 0);
     return { level, xp, nextLevelXp: Math.max(1, num(usefulnessCfg().xpPerLevelFactor, 40)) * level * level, stage, intelligenceMultiplier: multiplier };
   }
+  // One saved usefulness XP pool; infants accumulate experience but cannot perform jobs.
+  const BABY_OBSERVATION_XP_RATE = 0.01; // Share of actual player skill XP while back-stowed.
+  let unsubscribeObservationXp = null; // One subscription across family reinitialization.
+  let lastUsefulnessPopup = null; // Latest attempted award, exposed through the existing family mobile diagnostics.
+  const CARRY_RAPPORT_MINUTES = 9; // Naturally elapsed game minutes between carry rapport awards, in either slot.
+  const CARRY_RAPPORT_POINTS = 5; // Twenty awards fill the 100-point daily bar in three game hours.
+  const MAX_CARRY_CLOCK_STEP = 5; // Reject clock skips and long suspended ticks rather than granting unobserved care.
+  const carryRapport = new Map(); // At most two live child sessions; transient and independent of the arms/back pose.
+  let lastCarryMinute = null; // Shared clock sample for both slots.
+  let lastCarryRapportGain = null; // Mobile family diagnostics: most recent successful passive award.
+
+  function resetCarryRapport() {
+    carryRapport.clear();
+    lastCarryMinute = null;
+  }
+  function resetCarryRapportFor(id) {
+    carryRapport.delete(id); // Pickup/drop/throw boundaries invalidate just this child, never the other carry slot.
+  }
+  function carryChildId(info) {
+    return info?.kind === 'familyBaby' && typeof info.id === 'string' && info.id.startsWith('family_baby_')
+      ? info.id.slice('family_baby_'.length) : null;
+  }
+  function accrueCarryRapport(id, elapsed, rapport) {
+    if (!id) return false;
+    let session = carryRapport.get(id);
+    if (!session) {
+      const child = fam.children.find(c => c.id === id);
+      if (!child || phaseOf(child) === 'child') return false;
+      carryRapport.set(id, { child, minutes: 0 }); // Pickup establishes a baseline; no retroactive award.
+      return false;
+    }
+    session.minutes += elapsed;
+    if (session.minutes + 1e-8 < CARRY_RAPPORT_MINUTES) return false;
+    if (phaseOf(session.child) === 'child') { carryRapport.delete(id); return false; }
+    const intervals = Math.floor((session.minutes + 1e-8) / CARRY_RAPPORT_MINUTES); // Avoid a late tick due solely to floating-point clock rounding.
+    session.minutes = Math.max(0, session.minutes - intervals * CARRY_RAPPORT_MINUTES);
+    const applied = Number(rapport.adjust(id, intervals * CARRY_RAPPORT_POINTS, 'carry_family_child')) || 0;
+    if (applied <= 0) return false; // Central relationship authority clamps the daily cap; no extra save at cap.
+    lastCarryRapportGain = { id, amount: applied };
+    return true;
+  }
+  function tickCarryRapport() {
+    const burdens = window.Shattercasks;
+    const rapport = window.NpcRapport;
+    if (!fam.children.length || !rapport?.adjust || !rapport?.absoluteGameMinute || window.CalendarSystem?.isInitialized?.() === false || window.CalendarSystem?.isTimePassageActive?.()) {
+      if (carryRapport.size || lastCarryMinute !== null) resetCarryRapport();
+      return;
+    }
+    const arms = carryChildId(burdens?.heldBurdenInfo?.());
+    const back = carryChildId(burdens?.backCarriedInfo?.());
+    if (!arms && !back) {
+      if (carryRapport.size || lastCarryMinute !== null) resetCarryRapport();
+      return; // No clock, relationship lookup or allocation while not carrying a child.
+    }
+    const minute = Number(rapport.absoluteGameMinute());
+    if (!Number.isFinite(minute)) { resetCarryRapport(); return; }
+    const step = lastCarryMinute === null ? 0 : minute - lastCarryMinute;
+    lastCarryMinute = minute;
+    const elapsed = step > 0 && step <= MAX_CARRY_CLOCK_STEP ? step : 0;
+    for (const id of carryRapport.keys()) if (id !== arms && id !== back) carryRapport.delete(id);
+    const armsGained = accrueCarryRapport(arms, elapsed, rapport);
+    const backGained = back !== arms && accrueCarryRapport(back, elapsed, rapport);
+    if (armsGained || backGained) {
+      const save = deps().scheduleMemberSave;
+      if (save) save(); else H.persist(); // Coalesce both children into the existing member save queue.
+    }
+  }
+  function presentUsefulnessGain(id, gain) {
+    if (!(gain > 0)) return;
+    const walker = H?.findWalker?.(id);
+    const carried = window.FamilyBabyAmbientVoice?.anchorFor?.(id); // Use the real visible arms/back proxy rather than its hidden walker.
+    const root = carried?.group || walker?.root;
+    const shown = window.WorldPopupText?.showFamilyUsefulness?.(root, gain) === true;
+    lastUsefulnessPopup = { id, gain, shown };
+    window.FarmPanel?.refreshVisibleFamilyProgress?.(); // Event-driven only; no frame loop or closed-menu rendering.
+  }
+  function awardObservationXp(event) {
+    if (!H?.rawDay) return; // Progression can fire before the family system has initialized.
+    const gain = Number(event?.amount) * BABY_OBSERVATION_XP_RATE;
+    if (!Number.isFinite(gain) || gain <= 0) return;
+    const id = window.Shattercasks?.backCarriedInfo?.()?.id;
+    if (!id) return;
+    const child = fam.children.find(c => id === 'family_baby_' + c.id && phaseOf(c) !== 'child');
+    if (!child) return;
+    const maxLevel = Math.max(1, Math.floor(num(usefulnessCfg().maxLevel, 5)));
+    child.usefulnessLevel = clamp(Math.floor(num(child.usefulnessLevel, 1)), 1, maxLevel);
+    if (child.usefulnessLevel >= maxLevel) return; // Maxed babies need no repeated saves.
+    const previousLevel = child.usefulnessLevel, previousXp = Math.max(0, num(child.usefulnessXp, 0));
+    child.usefulnessXp = previousXp + gain;
+    while (child.usefulnessLevel < maxLevel) {
+      const threshold = Math.max(1, num(usefulnessCfg().xpPerLevelFactor, 40)) * child.usefulnessLevel ** 2;
+      if (child.usefulnessXp < threshold) break;
+      child.usefulnessXp -= threshold;
+      child.usefulnessLevel++;
+      H.toast(`⭐ ${child.name} reached usefulness level ${child.usefulnessLevel}!`, true);
+    }
+    if (child.usefulnessLevel >= maxLevel) child.usefulnessXp = 0;
+    presentUsefulnessGain(child.id, appliedUsefulnessGain(previousLevel, previousXp, child.usefulnessLevel, child.usefulnessXp));
+    // Family XP is world-member data, not character skill metadata; coalesce writes with the existing idle-save queue.
+    if (deps().scheduleMemberSave) deps().scheduleMemberSave(); else H.persist();
+  }
+  function appliedUsefulnessGain(beforeLevel, beforeXp, afterLevel, afterXp) {
+    let gain = afterXp - beforeXp;
+    const factor = Math.max(1, num(usefulnessCfg().xpPerLevelFactor, 40));
+    for (let level = beforeLevel; level < afterLevel; level++) gain += factor * level * level;
+    return Math.max(0, gain); // Report actual accepted XP, including level-up carryover but excluding overflow at cap.
+  }
   function awardWork(workerId, action) {
     const profile = workProfileFor(workerId);
     if (!profile || !Object.prototype.hasOwnProperty.call(workActions(), action)) return null;
     const { record, stage, multiplier } = profile;
     const levelKey = stage === 'adult' ? 'level' : 'usefulnessLevel';
     const xpKey = stage === 'adult' ? 'xp' : 'usefulnessXp';
-    record[xpKey] = Math.max(0, num(record[xpKey], 0)) + Math.max(0, num(workActions()[action], 0)) * Math.max(0, multiplier);
     const maxLevel = Math.max(1, Math.floor(num(usefulnessCfg().maxLevel, 5)));
+    if (record[levelKey] >= maxLevel) return usefulnessInfo(workerId);
+    const previousLevel = record[levelKey], previousXp = Math.max(0, num(record[xpKey], 0));
+    record[xpKey] = previousXp + Math.max(0, num(workActions()[action], 0)) * Math.max(0, multiplier);
     while (record[levelKey] < maxLevel) {
       const threshold = Math.max(1, num(usefulnessCfg().xpPerLevelFactor, 40)) * record[levelKey] * record[levelKey];
       if (record[xpKey] < threshold) break;
@@ -84,6 +199,7 @@
       H.toast(`⭐ ${stage === 'adult' ? H.npcName(workerId) : record.name} reached usefulness level ${record[levelKey]}!`, true);
     }
     if (record[levelKey] >= maxLevel) record[xpKey] = 0;
+    presentUsefulnessGain(workerId, appliedUsefulnessGain(previousLevel, previousXp, record[levelKey], record[xpKey]));
     H.persist();
     return usefulnessInfo(workerId);
   }
@@ -97,29 +213,39 @@
   }
 
   // ── Pairing / case resolution ─────────────────────────────────────────
-  function reconcileSpouseVat() {
-    if (!fam.spouseVatId) { fam.spouseVatWorkerId = null; return; }
-    const spouseId = R?.getSpouse?.()?.npcId || null; // Used to prevent a newly married spouse inheriting an old spouse's vat shift.
-    if (!fam.spouseVatWorkerId && spouseId) {
-      fam.spouseVatWorkerId = spouseId; // Older saves predate the owner field; bind their existing job to their restored spouse.
-      H.persist();
-      return;
-    }
-    if (!spouseId || fam.spouseVatWorkerId !== spouseId) {
-      window.DewVats?.setExternalWorker?.(fam.spouseVatId, null);
-      fam.spouseVatId = null;
-      fam.spouseVatWorkerId = null;
-      H.persist();
-    }
+  function biologicalSpeciesId(value) {
+    const id = String(value || '').trim().toLowerCase().replace(/[_’']/g, '-'); // Normalize legacy spellings to actual registered newborn asset IDs.
+    if (id === 'rakako-an') return 'rakakoan';
+    if (id === 'mammakh') return 'mammakhbuur';
+    return id || null;
   }
-  function isEggLayer(speciesId) { return (cfg().eggLayingSpecies || ['kenkari']).includes(speciesId); }
-  function resolveKind(spouseId) {
-    const you = H.playerAppearance();
-    const them = H.npcAppearance(spouseId);
-    const sameSpecies = !!you.speciesId && you.speciesId === them.speciesId;
-    if (sameSpecies && you.gender === 'male' && them.gender === 'female') return isEggLayer(them.speciesId) ? 'spouse_egg' : 'spouse_live';
-    if (sameSpecies && you.gender === 'female' && them.gender === 'male') return isEggLayer(you.speciesId) ? 'player_egg' : 'player_live';
+  function isEggLayer(speciesId) { return (cfg().eggLayingSpecies || ['kenkari', 'rakakoan']).includes(biologicalSpeciesId(speciesId)); }
+  function compatibleSpecies(a, b) {
+    return !!a && !!b && (a === b || (cfg().biologicalSpeciesGroups || []).some(group => group.includes(a) && group.includes(b)));
+  }
+  function parentsReady(you, them) {
+    return !!you.speciesId && !!them.speciesId && ['male', 'female'].includes(you.gender) && ['male', 'female'].includes(them.gender);
+  }
+  function resolveKindFor(you, them) {
+    const compatible = compatibleSpecies(biologicalSpeciesId(you.speciesId), biologicalSpeciesId(them.speciesId)); // Biological family, independent of rig inheritance.
+    if (compatible && you.gender === 'male' && them.gender === 'female') return isEggLayer(them.speciesId) ? 'spouse_egg' : 'spouse_live';
+    if (compatible && you.gender === 'female' && them.gender === 'male') return isEggLayer(you.speciesId) ? 'player_egg' : 'player_live';
     return 'adoption';
+  }
+  function resolveKind(spouseId) { return resolveKindFor(H.playerAppearance(), H.npcAppearance(spouseId)); }
+  function migrateFamilyPlan(plan) {
+    if (!plan || plan.born || plan.awaitingChild || fam.pendingAdoption || fam.pendingBaby || checkedLegacyPlan === plan) return;
+    const you = H.playerAppearance(), them = H.npcAppearance(plan.spouseId); // Wait for both complete identities on load.
+    if (!parentsReady(you, them)) return;
+    checkedLegacyPlan = plan;
+    const kind = resolveKindFor(you, them); // Old adoption plans and Rakako'an live-birth plans may need correction.
+    const becameBiological = plan.kind === 'adoption' && kind !== 'adoption'; // Never rewrite accepted adoptions.
+    const becameEgg = (plan.kind === 'player_live' && kind === 'player_egg') || (plan.kind === 'spouse_live' && kind === 'spouse_egg');
+    if (!becameBiological && !becameEgg) return;
+    plan.kind = kind;
+    plan.announced = false; // Correct announcement and incubation state; original dates stay intact.
+    delete plan.nextDreamRawDay;
+    H.persist();
   }
   function ensurePlan() {
     const spouse = R.getSpouse();
@@ -127,7 +253,12 @@
     const existingChildren = fam.children.filter(child => child.otherParentId === spouse.npcId); // Existing children count toward a per-marriage limit.
     const childLimit = Math.floor(num(cfg().maxChildrenPerMarriage, 0));
     if (childLimit > 0 && existingChildren.length >= childLimit) return null;
-    if (fam.pendingAdoption || fam.pendingBaby || (fam.pregnancy?.spouseId === spouse.npcId && (!fam.pregnancy.born || fam.pregnancy.awaitingChild))) return fam.pregnancy;
+    if (fam.pendingAdoption || fam.pendingBaby || (fam.pregnancy?.spouseId === spouse.npcId && (!fam.pregnancy.born || fam.pregnancy.awaitingChild))) {
+      if (fam.pregnancy?.spouseId === spouse.npcId) migrateFamilyPlan(fam.pregnancy);
+      return fam.pregnancy;
+    }
+    const you = H.playerAppearance(), them = H.npcAppearance(spouse.npcId); // Do not permanently classify a missing NPC record as an adoption.
+    if (!parentsReady(you, them)) return null;
     const firstWeddingDay = num(spouse.marriedRawDay, H.rawDay());
     const latestBirth = existingChildren.length ? Math.max(...existingChildren.map(child => num(child.bornRawDay, 0))) : null;
     const firstDue = firstWeddingDay + num(cfg().birthAfterDays, 112);
@@ -135,12 +266,13 @@
     const conceptionDay = nextDue - num(cfg().birthAfterDays, 112); // Subsequent pregnancies are delayed until their own spaced due day.
     fam.pregnancy = {
       spouseId: spouse.npcId,
-      kind: resolveKind(spouse.npcId),
+      kind: resolveKindFor(you, them),
       announceRawDay: conceptionDay + num(cfg().announceAfterDays, 84),
       dueRawDay: nextDue,
       announced: false,
       born: false,
     };
+    checkedLegacyPlan = fam.pregnancy; // Newly created plans already used the current compatibility rule.
     H.persist();
     return fam.pregnancy;
   }
@@ -168,11 +300,17 @@
     for (const channel of ['A', 'B', 'C']) out[channel] = jitter(source?.[channel], 0.6);
     return out;
   }
+  function inheritedSpecies(a, b, random = Math.random) {
+    a = biologicalSpeciesId(a);
+    b = biologicalSpeciesId(b);
+    if (a && b && a !== b && compatibleSpecies(a, b)) return random() < 0.5 ? a : b;
+    return a || b || 'mao-ao';
+  }
   function babyFromParents(kind) {
     const you = H.playerAppearance();
     const them = H.npcAppearance(fam.pregnancy.spouseId);
     const gender = Math.random() < 0.5 ? 'male' : 'female';
-    const speciesId = you.speciesId || them.speciesId || 'mao-ao';
+    const speciesId = inheritedSpecies(you.speciesId, them.speciesId); // One parent's authored species ID; saved with the pending newborn.
     let bodyColors;
     if (kind === 'spouse_live' || kind === 'spouse_egg') bodyColors = mixedColors(you.bodyColors, them.bodyColors);
     else bodyColors = nearColors(gender === you.gender ? you.bodyColors : them.bodyColors); // Sexual dimorphism: colors near the same-gender parent.
@@ -183,11 +321,17 @@
   function clearAnnounceTimers() { announceTimers.forEach(clearTimeout); announceTimers = []; }
   function maybeAnnounce() {
     const p = fam.pregnancy;
-    if (!p || p.announced || H.rawDay() < p.announceRawDay) return;
+    if (!p || p.born || H.rawDay() < p.announceRawDay) return;
+    if (checkedLegacyPlan !== p) migrateFamilyPlan(p); // Old plans must be corrected before new mail or egg announcements.
+    if (checkedLegacyPlan !== p) return; // The spouse/player appearance is not available yet.
+    if (p.kind === 'adoption') {
+      announceAdoption(p, H.rawDay());
+      return;
+    }
+    if (p.announced) return;
     const d = deps();
     if (d.isDialogueOpen?.()) return;
     const spouseName = H.npcName(p.spouseId);
-    if (p.kind === 'adoption') { p.announced = true; H.persist(); return; }
     if (p.kind === 'spouse_live' || p.kind === 'spouse_egg') {
       const walker = H.findWalker(p.spouseId);
       const player = d.getPlayerTilePosition?.();
@@ -221,19 +365,35 @@
   }
 
   // ── Births (first farmhouse sleep after the one-month pregnancy) ──────
+  // Driven by the passage completion record (CalendarSystem "Passage completion"): the sleeper's OWN participant entry says
+  // which bed they slept in and for how many hours actually elapsed, so a sleep cancelled before its first hour, a seated
+  // Wait, or a sleep anywhere but a farmhouse bed can never deliver a baby or open the adoption dream.
   function onTimePassage(event) {
     const detail = event?.detail || {};
-    if (detail.kind !== 'sleep') return;
+    if (Number(detail.actualHours) > 0) {
+      resetCarryRapport(); // Skipped time must not award passive care; a passage that skipped nothing resets nothing.
+      const plan = fam.pregnancy; // Passage completion also covers Wait and non-farmhouse sleep crossing the announcement date.
+      if (plan && !plan.born && plan.kind === 'adoption' && plan.spouseId === R?.getSpouse?.()?.npcId) {
+        migrateFamilyPlan(plan);
+        if (checkedLegacyPlan === plan) announceAdoption(plan, Number(detail.to?.day));
+      }
+    }
+    const me = Array.isArray(detail.participants) ? detail.participants.find(participant => participant.local) : null;
+    if (!me || me.kind !== 'sleep' || !(Number(detail.actualHours) > 0)) return;
+    if (Number.isFinite(detail.id)) { if (detail.id <= lastDreamCompletionId) return; lastDreamCompletionId = detail.id; }
+    const day = Number(detail.to?.day); // The day the sleeper woke on: the due date is judged against it, not against whenever this handler happens to run.
     const p = fam.pregnancy;
-    if (!p || p.born || H.rawDay() < p.dueRawDay) return;
-    if (p.kind === 'adoption' && H.rawDay() < num(p.nextDreamRawDay, p.dueRawDay)) return; // Save-compatible deferred dream.
-    if (deps().getCurrentArea?.() !== 'interior') return; // Only sleeping in your own farmhouse bed counts.
-    if (!p.announced) p.announced = true;
-    const spouseName = H.npcName(p.spouseId);
+    if (!p || p.born || !Number.isFinite(day) || day < p.dueRawDay) return;
+    migrateFamilyPlan(p); // A qualifying sleep may complete before the first post-load lifecycle tick.
+    if (checkedLegacyPlan !== p) return; // Never deliver a child before both parent identities are available.
+    if (p.kind === 'adoption' && day < num(p.nextDreamRawDay, p.dueRawDay)) return; // Save-compatible deferred dream.
+    if (me.bed?.areaId !== 'interior') return; // Only sleeping in your own farmhouse bed counts (the bed the sleeper used, not where they happen to stand afterwards).
     if (p.kind === 'adoption') {
       setTimeout(() => { if (fam.pregnancy === p && !p.born) openDreamDecision(); }, 900);
       return;
     }
+    if (!p.announced) p.announced = true;
+    const spouseName = H.npcName(p.spouseId);
     p.born = true;
     p.awaitingChild = true; // Prevents creating a new pregnancy while the birth naming UI is unresolved.
     const baby = babyFromParents(p.kind);
@@ -296,6 +456,75 @@
     if (age < Math.max(basketDays() + toddlingDays(), num(cfg().independentAfterDays, 168))) return 'toddler';
     return 'child';
   }
+  function voiceAgePhase(npcId) {
+    if (!H?.rawDay) return null; // Saved family ages are unavailable until the family system has initialized.
+    const child = fam.children.find(entry => entry.id === npcId); // Only a recognized family child can override a generic NPC's authored age band.
+    if (!child) return null;
+    const phase = phaseOf(child); // Share the existing day-accurate basket/toddler/child transition.
+    return phase === 'basket' ? 'baby' : phase;
+  }
+  function isBasketBaby(npcId) {
+    const child = fam.children.find(entry => entry.id === npcId); // Saved family age is authoritative for follower commands.
+    return !!child && phaseOf(child) === 'basket';
+  }
+  function isCarryFollowing(id) {
+    const child = fam.children.find(entry => entry.id === id); // Only active carry/follow ownership, not age or speech.
+    return !!child && (phaseOf(child) === 'basket' || phaseOf(child) === 'toddler') && !!(child.carryBy || child.followPlayer || window.FamilyBabyBurdens?.isProxyActive?.(id));
+  }
+  function isProtectedFamilyChild(id) {
+    const child = fam.children.find(entry => entry.id === id); // Carry protection does not change toddler speech or ordinary development.
+    if (!child) return false;
+    const phase = phaseOf(child);
+    return phase === 'basket' || window.FamilyBabyBurdens?.isProxyActive?.(id) === true
+      || (phase === 'toddler' && !!(child.carryBy || child.followPlayer));
+  }
+  function isFamilyWorkUnavailable(id) { return isProtectedFamilyChild(id); }
+  function familyProgress() {
+    const maxLevel = Math.max(1, Math.floor(num(usefulnessCfg().maxLevel, 5)));
+    const spouse = R?.getSpouse?.(), rows = [];
+    if (spouse?.npcId) rows.push({ id: spouse.npcId, name: H?.npcName?.(spouse.npcId) || spouse.npcId, role: 'Spouse', ...usefulnessInfo(spouse.npcId), maxLevel });
+    for (const child of fam.children) {
+      const phase = phaseOf(child);
+      const info = usefulnessInfo(child.id) || { level: num(child.usefulnessLevel, 1), xp: num(child.usefulnessXp, 0),
+        nextLevelXp: Math.max(1, num(usefulnessCfg().xpPerLevelFactor, 40)) * num(child.usefulnessLevel, 1) ** 2 };
+      rows.push({ id: child.id, name: child.name, role: phase === 'basket' ? 'Baby' : phase === 'toddler' ? 'Toddler' : 'Child',
+        ...info, maxLevel, vatId: child.vatId || null, carrying: child.carryBy || null, following: !!child.followPlayer });
+    }
+    return rows;
+  }
+  function retargetProcessingAssignment(oldId, newId) {
+    const assignments = fam.farmChores?.processing;
+    if (!assignments || !Object.prototype.hasOwnProperty.call(assignments, oldId) || oldId === newId) return false;
+    const assignment = assignments[oldId];
+    delete assignments[oldId];
+    if (newId) assignments[newId] = assignment;
+    window.NpcFarmPlots?.invalidateFamilyChores?.(); H?.persist?.(); return true;
+  }
+  function familyChores() { return fam.farmChores || null; } // Saved assignments belong to the family, not the map.
+  function setFamilyChore(kind, stationId, workerId, inputKey = '') {
+    if (workerId && !workProfileFor(workerId)) return false;
+    if (!fam.farmChores || typeof fam.farmChores !== 'object') fam.farmChores = { livestock: '', processing: {} };
+    if (kind === 'livestock') fam.farmChores.livestock = workerId || '';
+    else if (kind === 'processing') {
+      if (!window.FarmProduction?.isFamilyStation?.(stationId, inputKey)) return false;
+      if (!fam.farmChores.processing || typeof fam.farmChores.processing !== 'object') fam.farmChores.processing = {};
+      if (!workerId && !inputKey) delete fam.farmChores.processing[stationId];
+      else fam.farmChores.processing[stationId] = { workerId: workerId || '', inputKey: inputKey || '' };
+    } else return false;
+    window.NpcFarmPlots?.invalidateFamilyChores?.(); H.persist(); return true;
+  }
+  function releaseCarryFollow(id) {
+    const child = fam.children.find(entry => entry.id === id);
+    if (!child || phaseOf(child) !== 'toddler' || child.carryBy || !child.followPlayer) return false;
+    child.followPlayer = false; child.carrySpot = null;
+    window.FamilyBabyFollow?.clearWalker?.(walkerFor(child)); H.persist(); return true;
+  }
+  function babyAmbientSound(npcId, random = Math.random) {
+    return window.FamilyBabyAmbientVoice?.sound?.(npcId, isBasketBaby(npcId), cfg(), random) || null; // Voice module owns phonetics, family owns saved age.
+  }
+  function syncChildAmbientGreetings(child) {
+    return window.FamilyBabyAmbientVoice?.sync?.(child.id, phaseOf(child), cfg()); // Single narrow age-stage notification.
+  }
   // 99 (barely any usable Footing) → 0 over the toddling span. Hidden: children have no resource bars.
   function toddlingFooting(child) {
     if (phaseOf(child) !== 'toddler') return phaseOf(child) === 'basket' ? 99 : 0;
@@ -304,9 +533,15 @@
   }
   function phaseScaleFields(phase) {
     const scales = cfg().phaseScales?.[phase];
-    return scales ? { childBodyScale: scales.body, childHeadScale: scales.head } : {};
+    return scales ? { childBodyScale: scales.height ?? scales.body, childBodyHeightScale: scales.height ?? scales.body, childBodyWidthScale: scales.width ?? scales.body, childHeadScale: scales.head, childWidthConvergence: scales.widthConvergence ?? 0, childHeightConvergence: scales.heightConvergence ?? 0 } : {}; // Both independent axes travel with family baby/toddler records.
   }
   function childRecord(child) {
+    const phase = phaseOf(child); // Same stage identity for the portrait and any direct record consumer.
+    const stage = phase === 'basket' ? 'baby' : phase;
+    const api = window.HobunjiCharacterAgeRigConfig;
+    const individual = api?.profileFor?.(stage,child.speciesId,child.gender);
+    const adult = window.HobunjiCharacterRigScale?.scaleFor?.(child.speciesId,child.gender) || window.HobunjiCharacterRigScaleDefaults?.scaleFor?.(child.speciesId,child.gender);
+    const resolved = individual ? api.relativeProfile(individual,adult) : null;
     return {
       id: child.id,
       name: child.name,
@@ -319,10 +554,12 @@
       role: 'child',
       homeId: 'farmhouse', // Keeps village children anchored to their farm household.
       tags: phaseOf(child) === 'child' ? ['child', 'family', 'villager'] : ['child', 'family'], // Join village activities only when old enough.
-      ...phaseScaleFields(phaseOf(child)),
+      childGrowthStage: stage, // Explicit phase for species/gender baked proportion lookup.
+      ...phaseScaleFields(phase),
+      ...(resolved ? {childBodyScale:resolved.height,childBodyHeightScale:resolved.height,childBodyWidthScale:resolved.width,childHeadScale:resolved.head,childWidthConvergence:0,childHeightConvergence:0} : {}),
       bio: `Your ${child.gender === 'female' ? 'daughter' : 'son'}.`,
       relationship: { canBefriend: true, canDate: false, canMarry: false, maxHearts: 10 },
-      ambientGreetings: phaseOf(child) === 'child',
+      ambientGreetings: true, // Babies babble and toddlers have first words without a new speech loop.
       scheduleHooks: { rules: [] },
     };
   }
@@ -349,8 +586,8 @@
 
   function walkerFor(child) { return H.findWalker(child.id); }
   const spawnRetryAt = new Map(); // child id → earliest performance.now() for another build attempt after a failure.
-  function ensureWalker(child) {
-    if (walkerFor(child) || spawning.has(child.id) || !deps().spawnNpcRecord) return;
+  function ensureWalker(child, existingWalker = walkerFor(child)) {
+    if (existingWalker || spawning.has(child.id) || !deps().spawnNpcRecord) return;
     if (performance.now() < num(spawnRetryAt.get(child.id), 0)) return;
     const target = childTarget(child);
     if (!target) return;
@@ -369,7 +606,138 @@
     return bed ? { area: 'interior', c: bed.c, r: bed.r } : null;
   }
   function vatObject(child) {
-    return child.vatId ? (window.DewVats?.listSqueezingVats?.() || []).find(obj => obj.id === child.vatId) || null : null;
+    if (!child.vatId) return null;
+    const vats = window.DewVats; // Same current processor registry used by the full list API.
+    if (vats?.findSqueezingVatById) return vats.findSqueezingVatById(child.vatId);
+    return (vats?.listSqueezingVats?.() || []).find(obj => obj.id === child.vatId) || null; // Compatibility for isolated tools/test fixtures.
+  }
+
+  function vatJobActive(vat) {
+    const job = vat?.getJob?.(); // A pending real batch may start before the ordinary 08:00 shift.
+    if (job?.kind !== 'timed') return false;
+    const now = window.ItemProcessing?.gameHour?.(); // Offscreen processors may retain expired jobs until the farm is rendered again.
+    return job.readyAtGameHour == null || !Number.isFinite(now)
+      || !Number.isFinite(Number(job.readyAtGameHour)) || Number(job.readyAtGameHour) > now;
+  }
+
+  // The furniture timeline already resolves the animated sack surface, bounce,
+  // and placement yaw for livestock. Children have a floor-relative rig root
+  // rather than an animal shoulderGrip: put their feet on that same point.
+  function vatPoseBlocked(child, walker) {
+    const participant = 'npc:' + child.id; // Shared action-lock identity, including paired animations.
+    return walker?.combatTutorialSuspended || window.FestivalWheelDanceRuntime?.isPartner?.(walker)
+      || window.CharacterActionLocks?.isLocked?.(participant, 'pose')
+      || window.HobunjiDrunkGameplayBridge?.isNpcBlackedOut?.(child.id);
+  }
+
+  function canPoseVatWorker(child, walker, vatId) {
+    const target = walker?.currentScheduleTarget; // Only an arrived worker on the matching chore may enter the animation.
+    const root = walker?.root;
+    const hour = H?.clockHour?.();
+    return !!(child && child.vatId === vatId && !isFamilyWorkUnavailable(child.id)
+      && deps().getCurrentArea?.() === 'farm'
+      && walker?.area === 'farm' && root?.parent && root.visible !== false && !vatPoseBlocked(child, walker)
+      && target?.area === 'farm' && target.vatId === vatId
+      && Math.hypot(root.position.x - target.c - 0.5, root.position.z - target.r - 0.5) <= 0.35
+      && ((hour >= 8 && hour < 18) || vatJobActive(vatObject(child))));
+  }
+
+  function clearVatWorkerPose(vatId) {
+    const pose = vatWorkerPoses.get(vatId); // Owns the temporary render matrix, not the schedule position.
+    if (!pose) return;
+    vatWorkerPoses.delete(vatId);
+    const root = pose.root; // Release the originally captured rig even if the walker has since rebuilt its root.
+    root.removeEventListener?.('removed', pose.release);
+    if (pose.matrixSession) pose.matrixSession.release();
+    else { // Isolated legacy fixtures without the gameplay ledger.
+      root.matrixAutoUpdate = true;
+      root.updateMatrix();
+      root.matrixWorldNeedsUpdate = true;
+    }
+    pose.movementLock?.release?.(); // No held movement channel survives the batch or rig removal.
+    pose.walker._npcScheduleDecision = null;
+    if (pose.shadow) pose.shadow.visible = pose.shadowVisible;
+    window.__farmLog?.(`[squeezing-vat] child ${pose.childId} released from ${vatId}`, 'info');
+  }
+
+  function setVatWorkerPose(vatId, targetMatrix, worker) {
+    if (!worker?.familyWorker || !targetMatrix) { clearVatWorkerPose(vatId); return null; }
+    const child = fam.children.find(entry => entry.id === worker.id);
+    let pose = vatWorkerPoses.get(vatId); // Cached matrix/vector scratch for the active worker.
+    const walker = H?.findWalker?.(worker.id);
+    if (!canPoseVatWorker(child, walker, vatId)) {
+      clearVatWorkerPose(vatId); pose = null;
+      // The processor calls this only while a timed batch is running. Unlike
+      // ordinary schedules, a short squeeze must not finish while its worker
+      // is still walking out of the farmhouse or across the farm.
+      if (!child || child.vatId !== vatId || phaseOf(child) === 'basket'
+        || deps().getCurrentArea?.() !== 'farm' || !walker?.root || walker.root.visible === false
+        || walker.root.matrixAutoUpdate === false
+        || vatPoseBlocked(child, walker)) return null;
+      const target = childTarget(child); // Reuse the same validated approach tile and active-shift policy.
+      if (target?.vatId !== vatId || !window.NpcPathfinding?.teleportWalkerToTile?.(walker, 'farm', target)
+        || !canPoseVatWorker(child, walker, vatId)) return null;
+      window.__farmLog?.(`[squeezing-vat] child ${child.id} relocated to ${vatId}`, 'info');
+    }
+    const root = walker.root;
+    if (pose && (pose.walker !== walker || pose.root !== root)) { clearVatWorkerPose(vatId); pose = null; }
+    if (!pose) {
+      if (!root.matrixAutoUpdate) return null; // Never take over another presentation's manual matrix.
+      const compositor = window.ActorRigCompositor;
+      const matrixSession = compositor?.createMatrixSession(root, 'child-vat');
+      if (compositor && !matrixSession) return null;
+      pose = { childId: child.id, walker, root, matrixSession, matrix: targetMatrix.clone(),
+        position: root.position.clone(), quaternion: root.quaternion.clone(), scale: root.scale.clone(),
+        shadow: walker.groundShadow, shadowVisible: walker.groundShadow?.visible,
+        movementLock: window.CharacterActionLocks?.acquire?.({
+          owner: 'child-vat', participants: ['npc:' + child.id], channels: ['movement'],
+        }), // Keep the logical feet on the safe tile; the shared animation owns the visible hop.
+        release: () => clearVatWorkerPose(vatId) };
+      vatWorkerPoses.set(vatId, pose);
+      root.addEventListener?.('removed', pose.release); // Despawn/area transfer releases the live rig before reparenting.
+      if (!matrixSession) root.matrixAutoUpdate = false;
+      window.__farmLog?.(`[squeezing-vat] child ${child.id} stomping at ${vatId}`, 'info');
+    }
+    root.parent.updateWorldMatrix(true, false);
+    pose.matrix.copy(root.parent.matrixWorld).invert().multiply(targetMatrix);
+    pose.matrix.decompose(pose.position, pose.quaternion, pose.scale);
+    // Use the animated contact position and rotation, but never inherit the
+    // cloth/liquid mesh's squash scale. The child's own authored body scale
+    // lives inside this root and remains intact.
+    pose.matrix.compose(pose.position, pose.quaternion, root.scale);
+    if (pose.matrixSession) {
+      if (!pose.matrixSession.apply(pose.matrix)) { clearVatWorkerPose(vatId); return null; }
+    } else {
+      root.matrix.copy(pose.matrix);
+      root.matrixWorldNeedsUpdate = true;
+    }
+    root.updateWorldMatrix?.(false, false); // Later NPC gaze and targeting systems see the current rendered root, not last frame's contact.
+    if (walker.groundShadow) walker.groundShadow.visible = false;
+    return worker;
+  }
+
+  function pruneVatWorkerPoses() {
+    for (const [vatId, pose] of vatWorkerPoses) {
+      const child = fam.children.find(entry => entry.id === pose.childId); // Only active jobs are examined.
+      if (!canPoseVatWorker(child, pose.walker, vatId)
+        || H.findWalker(pose.childId) !== pose.walker || pose.walker.root !== pose.root
+        || !vatJobActive(vatObject(child))) clearVatWorkerPose(vatId);
+    }
+  }
+
+  function retargetVatAssignments(oldVatId, newVatId) {
+    if (!oldVatId || oldVatId === newVatId) return 0;
+    clearVatWorkerPose(oldVatId);
+    let changed = 0; // Count saved family assignments moved or removed with the physical processor.
+    for (const child of fam.children) {
+      if (child.vatId !== oldVatId) continue;
+      child.vatId = newVatId || null;
+      const walker = H?.findWalker?.(child.id);
+      if (walker) walker._npcScheduleDecision = null; // Do not walk toward the previous tile for the rest of the schedule lease.
+      changed++;
+    }
+    if (changed) H?.persist?.();
+    return changed;
   }
 
   function childVisitDay(child) {
@@ -410,17 +778,33 @@
   function childTarget(child) {
     const phase = phaseOf(child);
     const hour = H.clockHour();
-    if (phase === 'basket') {
+    if (phase === 'basket' || isCarryFollowing(child.id) || window.FamilyBabyBurdens?.isProxyActive?.(child.id)) {
+      const following = window.FamilyBabyFollow?.scheduleTarget?.(child, phase);
+      if (following) return following;
+      const carry = child.carrySpot; // Saved safe landing spot: a put-down or thrown baby does not teleport to the basket on reload.
+      if (carry && window.FamilyBabyBurdens?.isAllowedArea?.(carry.area)
+          && Number.isFinite(carry.c) && Number.isFinite(carry.r)) {
+        return { area: carry.area, c: carry.c, r: carry.r, activity: 'resting after being carried' };
+      }
+      if (phase !== 'basket') return null; // A carried child has no independent farm or vat schedule.
       const basket = basketObject(child);
       if (basket) return { area: 'interior', c: basket.col, r: basket.row, activity: 'napping in the basket' };
       const anchor = interiorAnchor();
       return anchor ? { ...anchor, activity: 'napping' } : null;
     }
+    const vat = vatObject(child);
+    // Daily squeezing starts at the 06:00 rollover. A real unfinished batch
+    // takes priority over sleep/free time so the child can actually reach it.
+    // Do not postpone production, alter output, or hold a child at an expired
+    // offscreen job that has not yet been collected by processor VFX.
+    if (vat && ((hour >= 8 && hour < 18) || vatJobActive(vat)) && Number.isFinite(vat.col) && Number.isFinite(vat.row)) {
+      const spot = H.nearestWalkable('farm', vat.col, vat.row + 1, 2);
+      if (spot) return { area: 'farm', c: spot.c, r: spot.r, activity: 'working the squeezing vat', vatId: vat.id };
+    }
     if (hour >= 20 || hour < 7) {
       const anchor = interiorAnchor();
       return anchor ? { ...anchor, activity: 'sleeping' } : null;
     }
-    const vat = vatObject(child);
     if (!child.vatId) {
       const chore = window.NpcFarmPlots?.targetFor?.({ id: child.id }, { familyOnly: true }); // Toddlers may work on the farm, but never visit town.
       if (chore) return chore;
@@ -428,10 +812,6 @@
         const townTarget = childTownTarget(child);
         if (townTarget) return townTarget;
       }
-    }
-    if (vat && hour >= 8 && hour < 18 && Number.isFinite(vat.col) && Number.isFinite(vat.row)) {
-      const spot = H.nearestWalkable('farm', vat.col, vat.row + 1, 2);
-      if (spot) return { area: 'farm', c: spot.c, r: spot.r, activity: 'working the squeezing vat' };
     }
     const door = H.farmhouseDoorAnchor();
     if (door) return { area: 'farm', c: door.c, r: door.r, activity: phase === 'toddler' ? 'toddling on the farm' : 'playing outside', stationId: `child_play_${child.id}`, wanderMode: 'radius', wanderRadiusTiles: phase === 'toddler' ? 3 : 7 };
@@ -444,12 +824,23 @@
     return child ? childTarget(child) : null;
   }
 
+  function activeVatScheduleOverride(rec) {
+    if (!rec?.isChild) return null;
+    const child = fam.children.find(entry => entry.id === rec.id);
+    if (!child?.vatId || isFamilyWorkUnavailable(child.id) || !vatJobActive(vatObject(child))) return null;
+    const target = childTarget(child); // Only real unfinished batches outrank follow/wait and other ordinary schedules.
+    return target?.vatId === child.vatId ? target : null;
+  }
+
   function updateChild(child) {
-    ensureWalker(child);
     const walker = walkerFor(child);
+    if (!walker) ensureWalker(child, walker); // One NPC lookup for already-spawned children, rather than two full roster scans.
     const phase = phaseOf(child);
+    syncChildAmbientGreetings(child); // Sync only on phase changes; module caches the last stage.
+    if (phase === 'child' && !window.FamilyBabyBurdens?.isProxyActive?.(child.id)) { child.followPlayer = false; window.FamilyBabyFollow?.clearWalker?.(walker); }
     if (phase !== 'basket' && child.basketId) {
       const basket = basketObject(child);
+      if (child.carryBy === 'spouse') window.FamilyBabyBurdens?.returnToBasket?.(child, basket); // Finish newborn-only automatic care before removing the cradle.
       if (basket) deps().furniture?.removeInteriorFurniture?.(basket.id);
       child.basketId = null;
       H.toast(`🧸 ${child.name} has outgrown the baby basket and is toddling around!`, true);
@@ -463,15 +854,24 @@
     if (child.vatId && !vatObject(child)) { window.DewVats?.setExternalWorker?.(child.vatId, null); child.vatId = null; H.persist(); }
     if (child.vatId && phase !== 'basket') window.DewVats?.setExternalWorker?.(child.vatId, { id: child.id, name: child.name, efficacy: num(cfg().vatEfficacyMultiplier, 2), familyWorker: true });
     if (!walker) return; // Offscreen children still keep their vat jobs registered above.
-    if (walker.rec) walker.rec.ambientGreetings = phase === 'child';
+    if (walker.rec) walker.rec.ambientGreetings = true; // Old saved babies and toddlers can use ambient speech.
     // Proportions are baked when the avatar is built (PNGPlaneAvatar child
     // scale + the rig scaler's head compensation), so a child who grows into
     // the next phase is rebuilt once with that phase's body/head scale.
     if (walker._childPhase && walker._childPhase !== phase && deps().despawnNpcWalker) {
+      if (window.FamilyBabyBurdens?.isProxyActive?.(child.id)) return; // Finish the active carry/throw before rebuilding the source avatar at its new age.
+      window.FamilyBabyBurdens?.discard?.(child.id, phase === 'toddler' && !!child.followPlayer); // Growth preserves a dropped baby's safe position/follow state.
       deps().despawnNpcWalker(walker);
       return;
     }
     walker._childPhase = phase;
+    const individual = window.HobunjiCharacterAgeRigConfig?.profileFor?.(phase === 'basket' ? 'baby' : phase, child.speciesId, child.gender);
+    const limbScale = individual || (phase === 'child' ? cfg().childLimbModifiers : cfg().phaseScales?.[phase]); // Same age-global hand/foot fields exported by Full Character Scale.
+    if (phase === 'basket' || (limbScale && (Number(limbScale.hand) !== 1 || Number(limbScale.foot) !== 1))) {
+      window.FamilyBabyLimbs?.balanceWalker?.(walker, limbScale); // Preserve the baby's carried proxy, and support optional toddler/child limb modifiers without a permanent new frame loop.
+    }
+    window.FamilyBabyBurdens?.sync?.(child,walker,phase,()=>H.persist());
+    window.FamilyBabyFollow?.bind?.(child, walker, phase); // The normal walker tick owns the baby's movement.
     if (phase === 'toddler') {
       const footing = toddlingFooting(child) / 99;
       const now = performance.now();
@@ -485,19 +885,53 @@
     }
   }
 
-  // Toddler wobble / tumble presentation (visual only; per-frame but bounded
-  // to the handful of child walkers, and disabled when none are toddling).
+  // Toddler tumble is a visual roll on the shared floor-relative character
+  // rig. Never turn the navigation root (its yaw is written by pathfinding).
+  const toddlerWobbles = new Map(); // Only currently contributing children, cleared on carry/rebuild/area changes.
+  const TODDLER_OWNER = 'family-toddler-wobble';
+  function clearToddlerWobble(id) {
+    const pose = toddlerWobbles.get(id);
+    if (!pose) return;
+    toddlerWobbles.delete(id);
+    if (window.ActorRigCompositor) window.ActorRigCompositor.clear(pose.rig, TODDLER_OWNER);
+    else if (pose.rig.rotation) pose.rig.rotation.z = pose.baseRoll;
+  }
+
+  function toddlerPoseRig(child, walker, area) {
+    if (!walker?.root || walker.area !== area || (walker._childPhase || phaseOf(child)) !== 'toddler'
+      || child.carryBy || window.FamilyBabyBurdens?.isProxyActive?.(child.id)
+      || walker._bedLieActive || walker.root.matrixAutoUpdate === false
+      || window.CharacterActionLocks?.isLocked?.('npc:' + child.id, 'pose')) return null;
+    const compositor = window.ActorRigCompositor;
+    const rig = walker._npcCharacterRigRoot || (!compositor ? walker.root : null); // Legacy fixtures may not create the real body/feet pivot.
+    if (!rig || (compositor && !compositor.canWriteSolvedTransform(rig, 'quaternion'))) return null;
+    return rig;
+  }
+
   function updateToddlerFrame() {
-    const now = performance.now();
+    const now = performance.now(), area = deps().normalizeNpcArea?.(deps().getCurrentArea?.());
+    const compositor = window.ActorRigCompositor;
     for (const child of fam.children) {
       const walker = walkerFor(child);
-      if (!walker?.root) continue;
+      const rig = toddlerPoseRig(child, walker, area);
+      let pose = toddlerWobbles.get(child.id);
+      if (pose && (pose.rig !== rig || pose.walker !== walker)) { clearToddlerWobble(child.id); pose = null; }
+      if (!rig) continue;
       const footing = num(walker._toddlingFooting, 0) / 99;
       const tumbling = walker._toddleTumbleUntil > now;
+      if (!pose && !footing && !tumbling) continue;
       const target = tumbling ? 1.15 : Math.sin(now / 160 + child.id.length) * 0.11 * footing;
-      const current = walker.root.rotation.z;
+      const current = pose?.angle || 0; // Interpolate only this contribution, not another layer's composed roll.
       const next = current + (target - current) * (tumbling ? 0.25 : 0.35);
-      if (Math.abs(next - current) > 1e-4) walker.root.rotation.z = next;
+      if (!target && Math.abs(next) < 0.0001) { clearToddlerWobble(child.id); continue; }
+      if (Math.abs(next - current) <= 1e-4) continue;
+      if (!pose) {
+        pose = { walker, rig, angle: 0, baseRoll: Number(rig.rotation?.z) || 0 };
+        toddlerWobbles.set(child.id, pose);
+      }
+      if (compositor) {
+        if (compositor.setAxis(rig, TODDLER_OWNER, 'rotation', 'z', next)) pose.angle = next;
+      } else { rig.rotation.z = pose.baseRoll + next; pose.angle = next; }
     }
   }
   function syncFrameSubscriber() {
@@ -508,15 +942,23 @@
       frameRegistered = true;
     }
     const area = deps().normalizeNpcArea?.(deps().getCurrentArea?.());
-    const active = fam.children.some(child => { const w = walkerFor(child); return w && w.area === area && (num(w._toddlingFooting, 0) > 0 || Math.abs(w.root?.rotation?.z || 0) > 0.001); });
+    // The 250ms lifecycle also cleans up detached/deleted rigs before disabling
+    // the frame subscriber; no pose can survive a pickup just because it was last.
+    for (const [id, pose] of toddlerWobbles) {
+      const child = fam.children.find(entry => entry.id === id);
+      const walker = child && walkerFor(child);
+      if (!child || toddlerPoseRig(child, walker, area) !== pose.rig || walker !== pose.walker) clearToddlerWobble(id);
+    }
+    const active = fam.children.some(child => {
+      const w = walkerFor(child);
+      return !!toddlerPoseRig(child, w, area) && (num(w._toddlingFooting, 0) > 0
+        || w._toddleTumbleUntil > performance.now() || toddlerWobbles.has(child.id));
+    });
     scheduler.setEnabled?.(FRAME_ID, active);
   }
 
   function onNewDay() {
-    reconcileSpouseVat(); // Day-rollover squeezing must use the actual current spouse, not a former spouse's saved vat.
-    const spouse = R.getSpouse();
-    const workers = fam.children.filter(child => child.vatId && phaseOf(child) !== 'basket').map(child => ({ id: child.id, name: child.name, vatId: child.vatId }));
-    if (spouse?.npcId && fam.spouseVatId && !spouseHoldingEgg()) workers.push({ id: spouse.npcId, name: H.npcName(spouse.npcId), vatId: fam.spouseVatId }); // An egg-tending spouse rests rather than squeezing.
+    const workers = fam.children.filter(child => child.vatId && phaseOf(child) !== 'basket' && !isFamilyWorkUnavailable(child.id)).map(child => ({ id: child.id, name: child.name, vatId: child.vatId })); // Squeezing is a child/toddler chore; spouses retain ordinary plot work.
     for (const worker of workers) {
       const status = window.DewVats?.squeezePileWithExternalWorker?.(worker.vatId);
       if (status === 'started') {
@@ -530,9 +972,14 @@
   function syncChildFriendships() {
     const relationships = window.SCRATCHBONES_CONFIG?.game?.socialRelationships?.relationships;
     if (!Array.isArray(relationships)) return;
-    const friends = cfg().childTown?.friendNpcIds || ['gantami_ginju']; // Authored first friend; configurable without changing NPC AI.
-    const signature = JSON.stringify(fam.children.map(child => child.id).sort()) + JSON.stringify(friends);
-    if (relationships === registeredSocialGraph && signature === registeredChildFriends) return;
+    const friends = cfg().childTown?.friendNpcIds || DEFAULT_CHILD_FRIENDS; // Authored first friend; configurable without changing NPC AI.
+    if (relationships === registeredSocialGraph
+        && fam.children.length === registeredChildIds.length && friends.length === registeredFriendIds.length) {
+      let unchanged = true; // Only scan the small ID lists; no temporary arrays, sorting or JSON in steady state.
+      for (let i = 0; i < fam.children.length; i++) if (fam.children[i].id !== registeredChildIds[i]) { unchanged = false; break; }
+      if (unchanged) for (let i = 0; i < friends.length; i++) if (friends[i] !== registeredFriendIds[i]) { unchanged = false; break; }
+      if (unchanged) return;
+    }
     for (let i = relationships.length - 1; i >= 0; i--) {
       if (relationships[i]?.familyChildFriend === true) relationships.splice(i, 1); // Remove links left by a different loaded world.
     }
@@ -542,7 +989,8 @@
       }
     }
     registeredSocialGraph = relationships;
-    registeredChildFriends = signature;
+    registeredChildIds = fam.children.map(child => child.id);
+    registeredFriendIds = Array.from(friends);
   }
 
   // ── Dialogue for children ─────────────────────────────────────────────
@@ -556,45 +1004,38 @@
   }
   function registerChildDialogue(child) {
     window.DialogueContent?.registerTreeProvider?.(child.id, () => childTree(child));
-    window.AmbientDialogue?.setNpcGreetings?.(child.id, { player: ['Hi {{name}}!', 'Hiya!', 'Look what I found!', 'Can we play later?'] });
+    syncChildAmbientGreetings(child); // Standalone voice policy, original family Talk trees unchanged.
   }
 
-  // ── Command wheel (family squeezing jobs) ─────────────────────────────
+  // ── Command wheel (child/toddler squeezing jobs) ──────────────────────
   function commandOptionsFor(walker) {
-    const workerId = walker?.rec?.id;
-    const child = fam.children.find(entry => entry.id === workerId);
-    const spouse = R?.getSpouse?.();
-    const isSpouse = spouse?.npcId === workerId;
-    if (!isSpouse && (!child || phaseOf(child) === 'basket')) return [];
-    const vatId = isSpouse ? fam.spouseVatId : child.vatId;
-    if (vatId) return [{ id: 'unvat', icon: '🛑', label: 'Stop Vat Work', run: () => {
-      window.DewVats?.setExternalWorker?.(vatId, null);
-      if (isSpouse) { fam.spouseVatId = null; fam.spouseVatWorkerId = null; } else child.vatId = null;
+    const child = fam.children.find(entry => entry.id === walker?.rec?.id);
+    const infantOptions = window.FamilyBabyCare?.commandOptionsFor?.(walker) || []; // Spouses retain baby handoffs, but never receive vat-work commands.
+    if (!child || isFamilyWorkUnavailable(child.id)) return infantOptions;
+    if (child.vatId) return [...infantOptions, { id: 'unvat', icon: '🛑', label: 'Stop Vat Work', run: () => {
+      clearVatWorkerPose(child.vatId);
+      window.DewVats?.setExternalWorker?.(child.vatId, null);
+      child.vatId = null;
       H.persist(); H.say(walker, 'Okay! Time to play!');
     } }];
     const vats = (window.DewVats?.listSqueezingVats?.() || []).filter(vat => !window.DewVats.assignedWorkerForVat(vat.id));
-    return [{ id: 'vat', icon: '🥛', label: 'Work the Vat', muted: !vats.length, run: () => {
+    return [...infantOptions, { id: 'vat', icon: '🥛', label: 'Work the Vat', muted: !vats.length, run: () => {
       const available = (window.DewVats?.listSqueezingVats?.() || []).find(vat => !window.DewVats.assignedWorkerForVat(vat.id));
       if (!available) { H.toast('There is no free squeezing vat on the farm.', false); return; }
-      if (isSpouse) { fam.spouseVatId = available.id; fam.spouseVatWorkerId = workerId; } else child.vatId = available.id;
-      window.DewVats.setExternalWorker(available.id, { id: workerId, name: isSpouse ? H.npcName(workerId) : child.name, efficacy: num(cfg().vatEfficacyMultiplier, 2), familyWorker: true });
+      child.vatId = available.id;
+      window.DewVats.setExternalWorker(available.id, { id: child.id, name: child.name, efficacy: num(cfg().vatEfficacyMultiplier, 2), familyWorker: true });
       H.persist(); H.say(walker, "I'll work at the squeezing vat!");
     } }];
   }
 
-  // ── Spouse override hook (egg rest or assigned squeezing work) ──────
+  // ── Spouse override hook (egg rest and baby care) ────────────────────
   function spouseTargetOverride(rec, { bedSpot } = {}) {
     if (spouseHoldingEgg() && fam.pregnancy.spouseId === rec.id) {
       const bed = (bedSpot || H.bedSpot)();
       return bed ? { ...bed, activity: 'keeping the egg warm in bed', stationId: 'spouse_egg_bed' } : null;
     }
-    if (fam.spouseVatId && R.getSpouse()?.npcId === rec.id && H.clockHour() >= 8 && H.clockHour() < 18) {
-      const vat = (window.DewVats?.listSqueezingVats?.() || []).find(entry => entry.id === fam.spouseVatId);
-      if (vat) {
-        const spot = H.nearestWalkable('farm', vat.col, vat.row + 1, 2);
-        if (spot) return { area: 'farm', c: spot.c, r: spot.r, activity: 'working the squeezing vat' };
-      }
-    }
+    const babyCare = window.FamilyBabyCare?.spouseTarget?.(rec, { bedSpot }); // Nursery time precedes idle wandering, not assigned farmwork.
+    if (babyCare) return babyCare;
     return null;
   }
 
@@ -622,7 +1063,11 @@
 #romanceFamilyOverlay button{font:inherit;color:inherit;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);border-radius:8px;padding:6px 10px;cursor:pointer}
 #romanceFamilyOverlay button.on{background:rgba(220,160,255,.35);border-color:rgba(240,200,255,.7)}
 #romanceFamilyOverlay .rf-label{font-size:12px;opacity:.75;margin-top:4px}
-#romanceFamilyOverlay canvas{display:block;margin:0 auto 8px;width:160px;height:160px}
+#romanceFamilyOverlay .rf-name-heading{display:flex;align-items:center;gap:12px;margin-bottom:8px}
+#romanceFamilyOverlay .rf-name-portrait{display:grid;place-items:center;flex:0 0 64px;width:64px;height:64px;overflow:hidden;border-radius:12px;background:rgba(255,255,255,.06)}
+#romanceFamilyOverlay .rf-name-portrait canvas{position:static;inset:auto;display:block;margin:0;width:100%;height:100%;max-width:100%;max-height:100%;image-rendering:pixelated}
+#romanceFamilyOverlay .rf-name-portrait canvas[hidden],#romanceFamilyOverlay .rf-name-fallback[hidden]{display:none}
+#romanceFamilyOverlay .rf-name-fallback{font-size:32px;line-height:1}
 #romanceFamilyOverlay input{font:inherit;width:100%;box-sizing:border-box;padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,.25);background:rgba(0,0,0,.35);color:#fff}
 #romanceFamilyOverlay .rf-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:12px}
 #romanceFamilyOverlay .rf-primary{background:rgba(200,130,255,.45)}
@@ -636,6 +1081,10 @@
     if (document.pointerLockElement) { try { document.exitPointerLock(); } catch (_) {} }
     uiOverlay = document.createElement('div');
     uiOverlay.id = 'romanceFamilyOverlay';
+    uiOverlay.setAttribute('data-ctrl-panel', ''); // Route dream and naming interactions through the existing menu controller.
+    uiOverlay.setAttribute('data-ctrl-modal', ''); // Prevent other visible panels from stealing focus.
+    uiOverlay.setAttribute('role', 'dialog');
+    uiOverlay.setAttribute('aria-modal', 'true');
     uiOverlay.innerHTML = `<div class="rf-card">${html}</div>`;
     uiOverlay.addEventListener('keydown', event => event.stopPropagation()); // Typing a name must not drive the game.
     uiOverlay.addEventListener('keyup', event => event.stopPropagation());
@@ -654,6 +1103,42 @@
     H.persist();
     return true;
   }
+  function adoptionMailInstance(plan) {
+    const world = String(window.__hobunjiPlayerProfile?.worldId || 'local').replace(/[^a-zA-Z0-9_-]/g, '_'); // Distinguish character mail originating in different worlds.
+    return world.slice(0, 55) + '-' + String(plan.dueRawDay); // One durable letter per scheduled child, independent of appearance.
+  }
+  function flushAdoptionMail() {
+    if (!fam.adoptionMailOutbox.length || !window.MailDelivery?.sendSeries) return;
+    const template = cfg().adoptionLetter; // Shared authored body; no duplicated letter text per child.
+    if (!template) return;
+    window.MailDelivery.registerSeries(template);
+    const remaining = fam.adoptionMailOutbox.filter(instance => !window.MailDelivery.sendSeries(template.id, instance).ok);
+    if (remaining.length !== fam.adoptionMailOutbox.length) {
+      fam.adoptionMailOutbox = remaining;
+      H.persist();
+    }
+  }
+  function announceAdoption(p, day) {
+    if (p.kind !== 'adoption' || p.born || p.adoptionMailScheduled) return false;
+    const due = num(p.announceRawDay, num(p.dueRawDay) - (num(cfg().birthAfterDays, 112) - num(cfg().announceAfterDays, 84))); // Legacy plans use the same interval.
+    if (!Number.isFinite(day) || day < due) return false;
+    p.announced = true;
+    p.adoptionMailScheduled = true; // Distinguish old silent announcements from actual queued mail.
+    fam.adoptionMailOutbox.push(adoptionMailInstance(p)); // Persist intent before transferring ownership to MailDelivery.
+    H.persist();
+    flushAdoptionMail();
+    lastMailAttemptDay = H.rawDay();
+    return true;
+  }
+  function completeDream(p, choice) {
+    if (fam.pregnancy !== p || p.born || p.kind !== 'adoption') return false;
+    p.born = true; // Only commit when the player finishes character creation.
+    p.awaitingChild = true;
+    fam.pendingAdoption = { ...choice, spouseId: p.spouseId };
+    H.toast('You wake from a vivid dream of a child you have never met…', true);
+    H.persist();
+    return true;
+  }
   function openDreamDecision() {
     const p = fam.pregnancy;
     if (!p || p.kind !== 'adoption' || p.born || fam.pendingAdoption) return false;
@@ -662,8 +1147,8 @@
       <h2>🌙 A child in your dream</h2>
       <p>A child waits for you, familiar and yet unknown. Are you ready to welcome them into your family?</p>
       <div class="rf-actions" style="flex-direction:column">
-        <button class="rf-primary" data-rf-ready>Yes. I want to meet them.</button>
-        <button data-rf-postpone="soon">Soon, but not yet (ask again in 24 hours)</button>
+        <button class="rf-primary" data-rf-ready data-ctrl-default>Yes. I want to meet them.</button>
+        <button data-rf-postpone="soon" data-ctrl-cancel>Soon, but not yet (ask again in 24 hours)</button>
         <button data-rf-postpone="time">I need some time (ask again in 2 weeks)</button>
         <button data-rf-postpone="month">I'm not ready yet (ask again in 1 month)</button>
       </div>`);
@@ -671,31 +1156,39 @@
       () => postponeDream(delays[button.dataset.rfPostpone] || 1)));
     root.querySelector('[data-rf-ready]').addEventListener('click', () => {
       closeUi();
-      const opened = openDreamPicker(choice => {
-        if (fam.pregnancy !== p || p.born) return;
-        p.born = true; // Only commit when the player finishes character creation.
-        p.awaitingChild = true; // The doorstep and naming events must finish before another birth is scheduled.
-        fam.pendingAdoption = { ...choice, spouseId: p.spouseId };
-        H.toast('You wake from a vivid dream of a child you have never met…', true);
-        H.persist();
-      });
+      const opened = openDreamPicker(choice => completeDream(p, choice));
       if (!opened) H.toast('The dream could not open. You can try again after another sleep.', false);
     });
     return true;
   }
 
   async function renderPreview(canvas, choice) {
-    const preview = window.NpcAvatarPreview;
-    if (!canvas || !preview?.buildProfileFromNpcExport || !preview?.renderProfileToCanvas) return;
+    const preview = window.NpcAvatarPreview; // Builds the baby from its authored appearance, without a second portrait profile builder.
+    const fallback = canvas?.parentElement?.querySelector('.rf-name-fallback'); // The baby emoji remains visible until the chathead successfully paints.
+    const renderChathead = window.AmbientDialogue?.renderChatheadImage; // Uses the same head-only crop as NPC floating dialogue.
+    if (!canvas || !preview?.buildProfileFromNpcExport || typeof renderChathead !== 'function') return;
     try {
+      await preview.ensurePortraitCosmetics?.(); // Lazy portrait assets must be ready before converting a newborn into the shared NPC profile.
+      if (!canvas.isConnected || !canvas.closest('#romanceFamilyOverlay')) return; // Asset loading may outlive this naming dialog.
       const profile = preview.buildProfileFromNpcExport({
         name: 'dream_child',
         appearance: { speciesId: choice.speciesId, gender: choice.gender, bodyColors: choice.bodyColors, cosmetics: { ...(choice.cosmetics || {}) } },
         equippedCosmetics: [...(choice.equippedCosmetics || [])],
         appliedDyes: { ...(choice.appliedDyes || {}) },
       });
-      if (profile) await preview.renderProfileToCanvas(canvas, profile);
-    } catch (error) { console.warn('[RomanceFamily] child preview failed', error); }
+      if (!profile) return;
+      const rendered = await renderChathead(canvas, profile); // The shared renderer crops the finished portrait into the small icon square.
+      if (!rendered || !canvas.isConnected || !canvas.closest('#romanceFamilyOverlay')) return;
+      const pixels = canvas.getContext('2d', { willReadFrequently: true })?.getImageData(0, 0, canvas.width, canvas.height)?.data; // Visible alpha distinguishes a real chathead from a renderer that returned true with a blank crop.
+      let hasPortrait = false; // Only an actually painted newborn can replace the naming prompt's emoji fallback.
+      for (let i = 3; i < (pixels?.length || 0); i += 4) {
+        if (pixels[i] >= 8) { hasPortrait = true; break; }
+      }
+      if (hasPortrait) {
+        canvas.hidden = false;
+        if (fallback) fallback.hidden = true;
+      }
+    } catch (error) { console.warn('[RomanceFamily] child chathead failed; using emoji fallback', error); }
   }
 
   // The dream is the real character creator (HobunjiOnboarding.openCreator):
@@ -742,10 +1235,9 @@
   }
   function openNamingPrompt(baby, onDone) {
     const root = openOverlay(`
-      <h2>👶 Name your ${baby.gender === 'female' ? 'daughter' : 'son'}</h2>
+      <h2 class="rf-name-heading"><span class="rf-name-portrait"><canvas width="200" height="200" hidden role="img" aria-label="Your baby's portrait" data-rf-preview></canvas><span class="rf-name-fallback" aria-hidden="true">👶</span></span><span>Name your ${baby.gender === 'female' ? 'daughter' : 'son'}</span></h2>
       <p>What will you call them?</p>
-      <canvas width="200" height="200" data-rf-preview></canvas>
-      <input type="text" maxlength="32" autocomplete="off" spellcheck="false" data-rf-name value="${randomName(baby.speciesId, baby.gender).replace(/"/g, '')}">
+      <input type="text" maxlength="32" autocomplete="off" spellcheck="false" data-ctrl-default data-rf-name value="${randomName(baby.speciesId, baby.gender).replace(/"/g, '')}">
       <div class="rf-actions"><button data-rf-random>Random</button><button class="rf-primary" data-rf-done>Name them</button></div>`);
     const input = root.querySelector('[data-rf-name]');
     renderPreview(root.querySelector('[data-rf-preview]'), baby);
@@ -760,6 +1252,86 @@
     setTimeout(() => input.focus(), 50);
   }
 
+
+  // One read-only source for Dev Companion family timing; game events still own scheduling/delivery.
+  function devArrivalPanel() {
+    const spouse = R?.getSpouse?.(); // Identifies the current marriage, not a plan from a previous spouse.
+    const plan = fam.pregnancy?.spouseId === spouse?.npcId ? fam.pregnancy : null; // Only the current spouse's plan can be upcoming.
+    const today = H.rawDay(); // Same raw in-game day used by the actual sleep and birth gates.
+    const savedDay = value => value != null && value !== '' && Number.isFinite(Number(value)) && Number(value) >= 0 ? Math.floor(Number(value)) : null; // Saved milestone parser: missing dates must never become raw day zero.
+    const daysLeft = target => Math.max(0, target - today); // Count only whole in-game days remaining on each companion state poll.
+    const dateLabel = target => target == null ? 'Not recorded' : window.CalendarSystem?.formatCalendarDateFull?.(target) || `Game day ${target}`; // Civil date when available; avoid fabricating absent dates.
+    const rows = [['Spouse', spouse?.npcId ? H.npcName(spouse.npcId) : 'None']]; // Shared first row across every arrival state.
+
+    if (fam.pendingBaby) {
+      const adopted = fam.pendingBaby.origin === 'adopted'; // Distinguishes a doorstep adoption from a biological birth.
+      const arrivalDay = savedDay(fam.pendingBaby.bornRawDay); // A malformed legacy date must not be shown as an actual birthday.
+      return {
+        summary: adopted ? 'Adopted baby arrived' : 'Baby arrived',
+        rows: [...rows, ['Status', 'Awaiting newborn naming'], ['Arrival date', dateLabel(arrivalDay)]],
+        note: arrivalDay == null
+          ? 'A newborn is awaiting a name, but this save has no valid recorded arrival day.'
+          : 'The child has arrived. Complete the naming prompt; its original arrival date is already saved.',
+      };
+    }
+    if (fam.pendingAdoption) {
+      const doorstep = window.DoorstepVisits; // Shared provider owns the real visitor lifecycle and any spawn failure.
+      const atDoor = doorstep?.activeVisitKey?.() === 'romance_adoption'; // Detects a visitor who actually spawned, not merely a queued provider.
+      const attempt = atDoor ? null : doorstep?.debugSnapshot?.()?.lastSpawnAttempt; // Read only while queued to keep the regular state poll inexpensive.
+      const failedAttempt = attempt?.key === 'romance_adoption' && attempt.reason && attempt.reason !== 'Spawned successfully.' ? String(attempt.reason) : null; // Last matching failure only; unrelated visitors do not affect this family status.
+      return {
+        summary: atDoor ? 'Adoption visitor at farmhouse' : 'Adoption visit queued',
+        rows: [...rows, ['Visitor', 'Father Hunundi'], ['Arrival', atDoor ? 'Waiting outside the farmhouse' : 'Next eligible farmhouse exit'], ...(failedAttempt ? [['Last spawn attempt', failedAttempt]] : [])],
+        note: atDoor
+          ? 'Speak to Father Hunundi and complete the conversation. Leaving early keeps the visit pending.'
+          : 'Exit the farmhouse into the farm to trigger this visit. There is no fixed arrival time; unavailable NPC or doorway placement can delay it.',
+      };
+    }
+    if (!spouse) return { summary: 'No family arrival scheduled', rows, note: 'Family arrivals are planned after marriage.' };
+    if (!plan || plan.born) return { summary: 'No family arrival currently scheduled', rows, note: 'No birth, adoption dream, or visitor is pending. The family system schedules the next eligible plan during its normal tick.' };
+    const kind = String(plan.kind || ''); // Validate old or incomplete saves before interpreting a birth as a dream or vice versa.
+    if (!['adoption', 'spouse_live', 'player_live', 'spouse_egg', 'player_egg'].includes(kind)) return {
+      summary: 'Family arrival plan needs attention', rows: [...rows, ['Plan kind', kind || 'Missing']],
+      note: 'The saved plan has an unrecognized event type; no reliable birth/adoption estimate can be shown.',
+    };
+    const due = savedDay(plan.dueRawDay); // Authoritative earliest eligible day used by the actual sleep handler.
+    if (due == null) return {
+      summary: 'Family arrival date unavailable', rows: [...rows, ['Plan kind', kind]],
+      note: 'The saved family plan has no valid due day. Check the saved plan before relying on an arrival countdown.',
+    };
+
+    if (kind === 'adoption') {
+      const mailDay = savedDay(plan.announceRawDay); // Same authored calendar day as pregnancy or egg announcement.
+      const mailStatus = plan.adoptionMailScheduled ? (fam.adoptionMailOutbox.length ? 'Queued for retry' : 'Sent to courier') : mailDay == null ? 'Not recorded' : dateLabel(mailDay);
+      const earliest = Math.max(due, savedDay(plan.nextDreamRawDay) ?? due); // Postponements affect dreams, not wedding or birth dates.
+      const remaining = daysLeft(earliest); // Zero means eligible for a farmhouse sleep, not that the visitor has appeared.
+      return {
+        summary: remaining ? `Adoption dream in ${remaining} game day${remaining === 1 ? '' : 's'}` : 'Adoption dream eligible',
+        rows: [...rows, ['Hunundi letter', mailStatus], ['Earliest dream', dateLabel(earliest)], ['Time remaining', remaining ? `${remaining} game day${remaining === 1 ? '' : 's'}` : 'Ready for farmhouse sleep'], ['Visit', 'After accepting the dream and creating the child']],
+        note: 'Sleep in the farmhouse on or after the eligible day to receive the dream. Accept it and finish the child creator; Father Hunundi then visits on a farmhouse exit.',
+      };
+    }
+
+    const remaining = daysLeft(due); // Overdue deliveries remain due until the required sleep.
+    const event = kind.endsWith('_egg') ? 'Egg hatching' : 'Birth'; // Same types resolved by ensurePlan.
+    const announceDay = savedDay(plan.announceRawDay); // Announcement may be delayed for NPC proximity, independently of the delivery day.
+    const announcement = plan.announced ? 'Announced' : announceDay == null ? 'Date not recorded' : today >= announceDay ? 'Eligible; announcement pending' : dateLabel(announceDay);
+    return {
+      summary: remaining ? `${event} due in ${remaining} game day${remaining === 1 ? '' : 's'}` : `${event} due — sleep required`,
+      rows: [...rows, ['Event', event], ['Announcement', announcement], ['Earliest arrival', dateLabel(due)], ['Time remaining', remaining ? `${remaining} game day${remaining === 1 ? '' : 's'}` : 'Due now'], ['Delivery trigger', 'Farmhouse sleep on or after the due date']],
+      note: 'Births and hatching happen on the first qualifying farmhouse sleep, not automatically when the clock reaches the due date.',
+    };
+  }
+  function registerDevCompanionPanel() {
+    window.DevCompanion?.registerPanel?.({
+      id: 'family-arrivals',
+      title: '👶 Family arrivals',
+      order: 25,
+      when: () => window.__hobunjiGameStarted === true && !!R && !!H,
+      render: devArrivalPanel,
+    });
+  }
+
   // ── Lifecycle ─────────────────────────────────────────────────────────
   function tick() {
     if (!R || !H) return;
@@ -767,35 +1339,77 @@
     const day = H.rawDay();
     if (lastRawDay !== null && day !== lastRawDay) onNewDay();
     lastRawDay = day;
-    reconcileSpouseVat();
+    if (fam.adoptionMailOutbox.length && lastMailAttemptDay !== day) {
+      lastMailAttemptDay = day;
+      flushAdoptionMail();
+    }
     ensurePlan();
     maybeAnnounce();
     if (fam.pendingBaby && !pendingBabyPromptScheduled && !uiOverlay && !deps().isDialogueOpen?.()) promptPendingBaby();
     syncChildFriendships();
+    pruneVatWorkerPoses();
     for (const child of fam.children) updateChild(child);
-    if (R.getSpouse()?.npcId && fam.spouseVatId) {
-      const available = (window.DewVats?.listSqueezingVats?.() || []).some(vat => vat.id === fam.spouseVatId);
-      if (!available) { fam.spouseVatId = null; fam.spouseVatWorkerId = null; H.persist(); }
-      else window.DewVats?.setExternalWorker?.(fam.spouseVatId, { id: R.getSpouse().npcId, name: H.npcName(R.getSpouse().npcId), efficacy: num(cfg().vatEfficacyMultiplier, 2), familyWorker: true });
-    }
+    window.FamilyBabyCare?.tick?.(); // One lightweight family update, not a new per-frame character behavior.
+    tickCarryRapport(); // Reuse the existing 250ms lifecycle tick; no extra interval or RAF.
     syncFrameSubscriber();
   }
 
   function init(romanceApi) {
     R = romanceApi;
     H = romanceApi.helpers;
+    if (cfg().adoptionLetter) window.MailDelivery?.registerSeries?.(cfg().adoptionLetter);
+    unsubscribeObservationXp?.();
+    unsubscribeObservationXp = window.SkillSystem?.onAward?.(awardObservationXp) || null;
+    window.NpcScheduling?.registerTargetOverride?.('romance-family-vat', activeVatScheduleOverride, 20); // Below festival ceremony priority (100).
     window.NpcScheduling?.registerTargetOverride?.('romance-family', scheduleOverride);
     window.addEventListener('hobunji-time-passage', onTimePassage);
     registerDoorstep();
+    registerDevCompanionPanel();
     return api;
   }
-  function serialize() { return JSON.parse(JSON.stringify(fam)); }
+  function serialize() {
+    const saved = JSON.parse(JSON.stringify(fam));
+    // The shared Burden slots are not serialized. Save a safe nearby landing for
+    // a baby held in the wilderness so reloading never sends them back home.
+    const carried = H?.rawDay ? saved.children.filter(c => c.carryBy === 'player') : [];
+    const spot = carried.length && window.FamilyBabyFollow?.savedCarrySpot?.();
+    for (const child of carried) {
+      child.carryBy = null; child.carryPose = null; // Physical burden slots are not persisted.
+      const canFollow = ['basket', 'toddler'].includes(phaseOf(child)) && !!spot;
+      child.carrySpot = canFollow ? { ...spot } : null;
+      child.followPlayer = canFollow;
+    }
+    return saved;
+  }
   function restore(saved) {
+    for (const vatId of vatWorkerPoses.keys()) clearVatWorkerPose(vatId);
     closeUi(); // A naming/dream dialog belongs to the former character/world, not the one being loaded.
+    window.FamilyBabyBurdens?.clear?.(); // A new world gets its own baby burden handles.
+    window.FamilyBabyFollow?.clear?.();
+    window.FamilyBabyCare?.clear?.(); // No childcare intervals leak across restored families.
+    lastUsefulnessPopup = null;
+    resetCarryRapport();
+    lastCarryRapportGain = null;
+    window.NpcFarmPlots?.invalidateFamilyChores?.(); // Old family claims cannot survive a world/character change.
+    window.FamilyBabyAmbientVoice?.clear?.(); // Remove prior world child speech registrations.
     window.DewVats?.clearFamilyWorkers?.(); // Remove stale assignments before rehydrating the newly loaded family's vats.
     fam = saved && typeof saved === 'object'
       ? { ...defaultFamily(), ...saved, children: Array.isArray(saved.children) ? saved.children.map(child => ({ ...child })) : [] }
       : defaultFamily();
+    if (!Array.isArray(fam.adoptionMailOutbox)) fam.adoptionMailOutbox = [];
+    checkedLegacyPlan = null;
+    lastMailAttemptDay = null;
+    if (!fam.farmChores || typeof fam.farmChores !== 'object') fam.farmChores = { livestock: '', processing: {} }; // Legacy saves remain opt-in.
+    for (const child of fam.children) {
+      // Older saves may contain an unsaved hand/back slot; don't block ensureWalker on a nonexistent proxy.
+      if (child.carryBy) { child.carryBy = null; child.carryPose = null; child.followPlayer = !!child.carrySpot && !!child.followPlayer; }
+      if (!child.carrySpot || !window.FamilyBabyBurdens?.isAllowedArea?.(child.carrySpot.area)) {
+        child.carrySpot = null; child.followPlayer = false;
+      }
+      if (H?.rawDay && phaseOf(child) === 'child') child.followPlayer = false;
+    }
+    delete fam.spouseVatId; // Retired adult vat jobs from older saves are discarded; clearFamilyWorkers above releases their runtime shifts.
+    delete fam.spouseVatWorkerId; // No obsolete spouse vat ownership is written back on the next save.
     // Save migration: shorten an existing three-month gestation to one month. A pre-migration
     // save interrupted during newborn naming can retry delivery on the next farmhouse sleep.
     const plan = fam.pregnancy;
@@ -813,22 +1427,29 @@
     return {
       pregnancy: fam.pregnancy ? { ...fam.pregnancy } : null,
       pendingAdoption: !!fam.pendingAdoption,
+      adoptionMailOutbox: [...fam.adoptionMailOutbox], // Mobile diagnostics: pending enqueue, separate from courier flight.
       pendingBaby: !!fam.pendingBaby, // Mobile diagnostics reveal a naming prompt waiting to resume after reload.
       spouseUsefulness: R?.getSpouse?.()?.npcId ? usefulnessInfo(R.getSpouse().npcId) : null,
-      children: fam.children.map(child => ({ id: child.id, name: child.name, speciesId: child.speciesId, gender: child.gender, origin: child.origin, ageDays: ageDays(child), phase: phaseOf(child), toddlingFooting: toddlingFooting(child), vatId: child.vatId, usefulness: usefulnessInfo(child.id), spawned: !!walkerFor(child) })), 
+      lastUsefulnessPopup,
+      carryRapport: { minutesPerPoint: CARRY_RAPPORT_MINUTES / CARRY_RAPPORT_POINTS, minutesPerAward: CARRY_RAPPORT_MINUTES, pointsPerAward: CARRY_RAPPORT_POINTS, lastGain: lastCarryRapportGain, active: [...carryRapport].map(([id, session]) => ({ id, minutes: session.minutes })) },
+      babyFollow: window.FamilyBabyFollow?.snapshot?.() || null,
+      babyCare: window.FamilyBabyCare?.snapshot?.() || [], // Mobile debug rows show arms/back/basket and current shift.
+      babyBurdens: window.FamilyBabyBurdens?.snapshot?.() || null, // Mobile shows proxy geometry, reverse-art policy and parent scene without devtools.
+      children: fam.children.map(child => ({ id: child.id, name: child.name, speciesId: child.speciesId, gender: child.gender, origin: child.origin, ageDays: ageDays(child), phase: phaseOf(child), carrySpot: child.carrySpot || null, carrying: window.FamilyBabyBurdens?.carrying?.(child.id) || false, toddlingFooting: toddlingFooting(child), vatId: child.vatId, vatStomping: vatWorkerPoses.get(child.vatId)?.childId === child.id, usefulness: usefulnessInfo(child.id) || (phaseOf(child) === 'basket' ? { level: num(child.usefulnessLevel, 1), xp: num(child.usefulnessXp, 0), observationRate: BABY_OBSERVATION_XP_RATE } : null), spawned: !!walkerFor(child) })), 
     };
   }
 
   const api = {
-    init, tick, serialize, restore, snapshot,
-    spouseTargetOverride, commandOptionsFor, spouseHoldingEgg,
-    usefulnessInfo, awardWork, rollWorkQuality,
-    isAssignedToVat: id => R?.getSpouse?.()?.npcId === id ? !!fam.spouseVatId : fam.children.some(child => child.id === id && !!child.vatId),
+    init, tick, serialize, restore, snapshot, setVatWorkerPose, clearVatWorkerPose, retargetVatAssignments,
+    spouseTargetOverride, commandOptionsFor, spouseHoldingEgg, isBasketBaby, isCarryFollowing, isProtectedFamilyChild, isFamilyWorkUnavailable, releaseCarryFollow, babyAmbientSound, voiceAgePhase,
+    careContext: () => ({ family: fam, helpers: H, romance: R, phaseOf, walkerFor, basketObject, persist: () => H.persist() }), // One source of family state for childcare.
+    usefulnessInfo, awardWork, rollWorkQuality, awardObservationXp, resetCarryRapportFor, familyChores, setFamilyChore, familyProgress, retargetProcessingAssignment,
+    isAssignedToVat: id => fam.children.some(child => child.id === id && phaseOf(child) !== 'basket' && !!child.vatId), // Only non-infant children can reserve vats and interrupt family plot claims.
     openDreamPicker, openNamingPrompt, createChild,
     wardrobeRecordFor: id => { const child = fam.children.find(entry => entry.id === id); return child ? childRecord(child) : null; }, // Offscreen children still have identity/clothing for their family chest.
     isWardrobeChild: id => fam.children.some(child => child.id === id), // Fast per-frame physical wardrobe targeting avoids allocating a full family snapshot.
     wardrobeChildName: id => fam.children.find(child => child.id === id)?.name || null, // The interaction label follows a renamed child without querying the full family snapshot.
-    _test: { resolveKind, mixedColors, nearColors, phaseOf, toddlingFooting, childVisitDay, childTownTarget, childTarget, childRecord, onTimePassage, postponeDream, openDreamDecision, syncChildFriendships, getFamily: () => fam },
+    _test: { tickCarryRapport, resolveKind, resolveKindFor, inheritedSpecies, maybeAnnounce, completeDream, migrateFamilyPlan, flushAdoptionMail, mixedColors, nearColors, phaseOf, toddlingFooting, childVisitDay, childTownTarget, childTarget, childRecord, onTimePassage, postponeDream, openDreamDecision, syncChildFriendships, syncChildAmbientGreetings, getFamily: () => fam },
   };
   window.RomanceFamily = api;
 })();

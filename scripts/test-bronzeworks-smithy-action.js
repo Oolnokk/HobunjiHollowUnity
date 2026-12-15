@@ -33,7 +33,7 @@ assert.match(game, /if \(activeAction === smithyAction\(\)\) \{[\s\S]{0,260}open
   'using the action opens the existing metal craft shop menu');
 assert.match(game, /button\?\.action === npcDialogueAction\(\)[\s\S]{0,100}button\?\.action === smithyAction\(\)/,
   'the Smithy action participates in world interaction prompt rendering');
-assert.match(game, /activeTool === 'ranged'[\s\S]{0,100}actionButtonForPhysicalSlot\(2\)\?\.action === 'ammo_select'/,
+assert.match(game, /activeTool === 'ranged'[\s\S]{0,100}equipmentActionButtonForSlot\(2\)\?\.action === 'ammo_select'/,
   'ranged ammo selection cannot intercept Smithy when Smithy occupies Action 2');
 assert.match(game, /const isNavAction = act === npcDialogueAction\(\) \|\| act === smithyAction\(\)/,
   'a stale tool cooldown cannot swallow a Smithy action-arch press');

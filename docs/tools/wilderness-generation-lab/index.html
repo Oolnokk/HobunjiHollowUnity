@@ -7,12 +7,15 @@
 <title>Hobunji Hollow — Wilderness Generation Lab</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="../../config/config.js"></script>
-<script src="../../js/color-fill.js?v=20260923colorfill7"></script>
-<script src="../../js/portrait-utils.js?v=20261107h7418f3e"></script>
+<script src="../../js/color-fill.js?v=20261211hd4123d6"></script>
+<script src="../../js/beard-hood-cutout.js?v=20261125pristineCloth1"></script>
+<script src="../../js/portrait-utils.js?v=20261214rakakoanGroom3"></script>
 <script src="../../js/terrain-preview.js"></script>
-<script src="../../js/den-cliff-placement.js?v=20261028localeopen1"></script>
+<script src="../../js/wilderness-placement-rules.js?v=20261203consolidationPlacement2"></script>
+<script src="../../js/den-cliff-placement.js?v=20261201placement3"></script>
 <script src="../../js/wilderness-archipelago.js?v=20261020islandatlas1"></script>
-<script src="../../js/wilderness-map-generator.js?v=20261107mireOutlet1"></script>
+<script src="../../js/wilderness-seclusion.js?v=20261114tothalSecretLos1"></script>
+<script src="../../js/wilderness-map-generator.js?v=20261204rootTotemHill4"></script>
 <script src="lab-features.js?v=20261107cliffRelief1"></script>
 <script src="lab-preview.js?v=20261029maskSlots2"></script>
 <style>
@@ -188,7 +191,7 @@ function currentSettingsPackage(){return{schema:'hobunji_wilderness_generation_l
 for(const [range,num] of [['hybridRise','hybridRiseNum'],['hybridCliffPosition','hybridCliffPositionNum'],['hybridInclineRun','hybridInclineRunNum'],['hybridWidth','hybridWidthNum'],['hybridCenter','hybridCenterNum'],['hybridShoulder','hybridShoulderNum'],['hybridCurve','hybridCurveNum'],['hybridJitter','hybridJitterNum']])bindPair(range,num,onGeneratorControlChanged);
 $('hybridEnabled').addEventListener('change',onGeneratorControlChanged);$('hybridApproach').addEventListener('change',onGeneratorControlChanged);
 for(const [range,num] of [['winterHeight','winterHeightNum'],['winterOpacity','winterOpacityNum'],['winterNoise','winterNoiseNum'],['winterBulge','winterBulgeNum'],['winterLayers','winterLayersNum'],['edgeWrapWidth','edgeWrapWidthNum'],['edgeWrapDrop','edgeWrapDropNum'],['edgeWrapRoundness','edgeWrapRoundnessNum']])bindPair(range,num,()=>Preview.rebuildWinter(winterSettings()));
-for(const id of ['winterEnabled','winterPreset','winterTarget','edgeWrapEnabled'])$(id).addEventListener('change',()=>{if(id==='winterPreset'){$('winterOpacity').value=$('winterOpacityNum').value=$('winterPreset').value==='slush'?.55:1}Preview.rebuildWinter(winterSettings())});
+for(const id of ['winterEnabled','winterPreset','winterTarget','edgeWrapEnabled'])$(id).addEventListener('change',()=>{if(id==='winterPreset'){$('winterOpacity').value=$('winterOpacityNum').value=$('winterPreset').value==='slush'?.50:1}Preview.rebuildWinter(winterSettings())});
 $('generateBtn').addEventListener('click',generateNow);$('randomSeedBtn').addEventListener('click',randomSeed);$('seedInput').addEventListener('change',()=>scheduleGenerate(false));$('applyRecipeBtn').addEventListener('click',applyRecipe);$('resetSettingsBtn').addEventListener('click',()=>{applySettingsToControls(defaults);applyHybridToControls(Features.defaultHybridEscarpmentSettings());$('advancedJson').value='';scheduleGenerate(true)});$('advancedJson').addEventListener('change',()=>scheduleGenerate(false));
 $('show3dBtn').addEventListener('click',()=>setView('3d'));$('show2dBtn').addEventListener('click',()=>setView('2d'));$('fitBtn').addEventListener('click',()=>Preview.fit());
 $('downloadWorkspaceBtn').addEventListener('click',()=>{if(currentWorkspace)jsonDownload(`wilderness-${$('seedInput').value.trim()||'seed'}.workspace.json`,currentWorkspace)});$('downloadSettingsBtn').addEventListener('click',()=>jsonDownload(`wilderness-lab-settings-${$('seedInput').value.trim()||'seed'}.json`,currentSettingsPackage()));$('copySettingsBtn').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(JSON.stringify(currentSettingsPackage(),null,2));$('statusText').textContent='Settings copied.'}catch(error){log(`Clipboard failed: ${error.message}`)}});

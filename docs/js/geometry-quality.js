@@ -21,6 +21,9 @@
   let shippedProfiles = []; // Packaged profiles, restored after clearing local imports.
   let loaderInstalled = false; // One global GLTFLoader wrapper covers authored models without duplicating per-system loading code.
 
+  // A live render A/B does not change the asset-load preference.
+  const prefersGlobalGeometry = () => root.GeometryAutoLOD?.prefersPrebakedVariants?.() ?? root.GeometryAutoLOD?.isEnabled?.();
+
   function readTier() {
     try { const value = root.localStorage?.getItem(STORAGE_TIER); return TIERS.includes(value) ? value : 'high'; }
     catch (_) { return 'high'; }
@@ -105,7 +108,7 @@
     // When the global optimized mode is on, use baked low-detail variants
     // FIRST even if an older save still has 'High' selected. Explicit tier
     // arguments continue to honor the exact tier the caller requested.
-    const globalMode = arguments.length < 2 && root.GeometryAutoLOD?.isEnabled?.();
+    const globalMode = arguments.length < 2 && prefersGlobalGeometry();
     const effectiveTier = globalMode ? 'low' : requestedTier;
     return templates.get(canonical)?.variants?.[effectiveTier] || source;
   }
@@ -168,7 +171,7 @@
         }
       };
       const start = () => {
-        const optimizedGameMode = root.GeometryAutoLOD?.isEnabled?.() && canonicalModelPath(path);
+        const optimizedGameMode = prefersGlobalGeometry() && canonicalModelPath(path);
         if (optimizedGameMode) {
           // Critical: the ORIGINAL GLB remains the result used by gameplay for
           // physics, raycasts, procedural edits and interactions. Load the
@@ -176,7 +179,7 @@
           const onOriginal = gltf => {
             success(gltf, false); // Give callers the original immediately.
             const tryBaked = () => {
-              if (!root.GeometryAutoLOD?.isEnabled?.()) return;
+              if (!prefersGlobalGeometry()) return;
               const preferred = resolvePath(path);
               if (preferred === path) return; // Never probe a guessed URL.
               try {
@@ -212,7 +215,7 @@
             onProgress, error => failure(error, preferred));
         } catch (error) { failure(error, preferred); return undefined; }
       };
-      if (!diagnostics.loaded && canonicalModelPath(path) && !root.GeometryAutoLOD?.isEnabled?.()) {
+      if (!diagnostics.loaded && canonicalModelPath(path) && !prefersGlobalGeometry()) {
         ready.then(start, error => failure(error, path)); // Manual quality settings require the shipped manifest first.
         return undefined;
       }
@@ -287,7 +290,7 @@
   const ready = loadShipped(); // Initial GLB requests await this one-time quality manifest read.
   function snapshot() {
     return {
-      tier, effectiveTier: root.GeometryAutoLOD?.isEnabled?.() ? 'low' : tier, loaderInstalled, loaded: diagnostics.loaded, profiles: templates.size, imported: localProfiles.length,
+      tier, effectiveTier: prefersGlobalGeometry() ? 'low' : tier, loaderInstalled, loaded: diagnostics.loaded, profiles: templates.size, imported: localProfiles.length,
       prebakedLoads: diagnostics.prebakedLoads, originalLoads: diagnostics.originalLoads,
       fallbackCount: diagnostics.fallbackCount, lastFallback: diagnostics.lastFallback || null,
       lastError: diagnostics.lastError || null,
@@ -296,7 +299,7 @@
   function updateStatus() {
     const element = root.document?.getElementById?.('geometryQualityStatus');
     if (!element) return;
-    element.textContent = (root.GeometryAutoLOD?.isEnabled?.() ? 'Global optimized (pre-baked Low variants preferred)' : tier + ' geometry') +
+    element.textContent = (prefersGlobalGeometry() ? 'Global optimized (pre-baked Low variants preferred)' : tier + ' geometry') +
       ' · ' + templates.size + ' quality profiles · ' + diagnostics.prebakedLoads + ' baked models loaded · ' +
       diagnostics.fallbackCount + ' missing-variant fallbacks.' +
       (diagnostics.lastError ? ' ' + diagnostics.lastError : '') +

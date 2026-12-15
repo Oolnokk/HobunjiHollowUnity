@@ -57,6 +57,17 @@
   // reading an unconfigured weapon's loadout just returns the defaults
   // above without creating an entry.
   let loadoutsByWeapon = {};
+  const devComboSelections = new Map(); // Temporary per-weapon, per-role overrides; excluded from serialize().
+  let mountedLoadoutsByWeapon = {}; // Per-weapon Action 2 tap selection while riding; foot loadouts stay independent.
+  const MOUNTED_STORAGE_KEY = '__mountedCombatLoadouts'; // Dedicated key in the existing character combatLoadout save record.
+  const MOUNTED_SLOTS = Object.freeze({ tap1: 'mountedStrike', hold1: 'chargedBreaker', hold2: null }); // Locked mounted controls share existing combo/heavy mastery sources.
+
+  function isMounted() {
+    return window.Mounts?.rideState === 'mounted' || window.Mounts?.rideState === 'climbLeap'; // Selects the active combat context without touching ranged weapon input.
+  }
+  function mountedMode(mode = 'auto') {
+    return mode === 'mounted' || (mode === 'auto' && isMounted()); // UI can inspect either loadout while dismounted.
+  }
 
   function registerAbility(id, def) {
     abilities.set(id, { ...def, id, label: def.label || id });
@@ -102,11 +113,14 @@
     return loadoutsByWeapon[key] || DEFAULT_SLOT_LOADOUT;
   }
 
-  function getLoadout() {
+  function getLoadout(mode = 'auto') {
+    if (mountedMode(mode)) return { ...MOUNTED_SLOTS, tap2: mountedLoadoutsByWeapon[weaponKey()]?.tap2 ?? null };
     return { ...weaponLoadout(weaponKey()), tap1: comboAbilityId() };
   }
 
-  function getSlot(slotId) {
+  function getSlot(slotId, mode = 'auto') {
+    if (!SLOT_IDS.includes(slotId)) return null;
+    if (mountedMode(mode)) return slotId === 'tap2' ? (mountedLoadoutsByWeapon[weaponKey()]?.tap2 ?? null) : MOUNTED_SLOTS[slotId];
     if (slotId === 'tap1') return comboAbilityId();
     return weaponLoadout(weaponKey())[slotId] ?? null;
   }
@@ -118,44 +132,138 @@
   // for the category/family check — an ability not registered yet is
   // allowed through so the default loadout above can reference ids before
   // their modules load.
-  function setSlot(slotId, abilityId) {
+  function setSlot(slotId, abilityId, mode = 'auto', explicitOnly = false) {
+    if (mountedMode(mode) && slotId !== 'tap2') return false; // Fixed mount one-off / heavy charge and deliberately empty special are never replaceable.
     if (slotId === 'tap1') return false;
     if (!SLOT_IDS.includes(slotId)) return false;
-    if (abilityId === 'opportunistJab') return false; // Disabled technique cannot be assigned by stale callers.
     const def = abilities.get(abilityId);
     if (def && def.slotFamily !== SLOT_FAMILY[slotId]) return false;
     if (def && !SLOT_CATEGORIES[slotId].includes(def.category)) return false;
     const key = weaponKey();
-    if (!loadoutsByWeapon[key]) loadoutsByWeapon[key] = { ...DEFAULT_SLOT_LOADOUT };
+    if (mountedMode(mode)) {
+      if (abilityId != null && (!def || def.category !== 'quickAttack')) return false; // Mount Action 2 tap accepts only learned, registered ordinary Quick Attacks.
+      if (abilityId == null) delete mountedLoadoutsByWeapon[key];
+      else mountedLoadoutsByWeapon[key] = { tap2: abilityId };
+      persist();
+      return true;
+    }
+    if (!Object.hasOwn(loadoutsByWeapon, key)) loadoutsByWeapon[key] = explicitOnly ? {} : { ...DEFAULT_SLOT_LOADOUT };
     loadoutsByWeapon[key][slotId] = abilityId;
     persist();
     return true;
   }
 
+  // Direct explicit-choice lookup for the scroll gate; no serialization on gameplay reads.
+  function getExplicitSlot(slotId, key = weaponKey(), mounted = false) {
+    const records = mounted ? mountedLoadoutsByWeapon : loadoutsByWeapon;
+    const slots = Object.hasOwn(records, key) ? records[key] : null;
+    return slots && Object.hasOwn(slots, slotId) ? slots[slotId] : null;
+  }
+
+  function isLearnedCombo(id) {
+    return window.TechniqueScrolls?.isUnlocked?.(id) === true;
+  }
+  function isAvailableCombo(id) {
+    return (window.TechniqueScrolls?.isComboManeuverAvailable?.(id) ?? isLearnedCombo(id)) === true;
+  }
+  function clearDevComboSelections() {
+    devComboSelections.clear();
+    window.Combat?.playerAttackReach?.invalidate?.();
+  }
+  function getComboManeuvers(key = weaponKey()) {
+    const catalog = window.ComboManeuvers; // Late-bound for isolated legacy callers.
+    if (!catalog) return [];
+    const saved = catalog.normalize(loadoutsByWeapon[key]?.comboManeuvers, isLearnedCombo);
+    if (!window.TechniqueScrolls?.isDevComboUnlockActive?.()) return saved;
+    const temporary = devComboSelections.get(key); // Only replace stages being tested; genuine selections remain underneath.
+    return temporary ? catalog.normalize(saved.map((id,i) => temporary.get(i) ?? id), isAvailableCombo) : saved;
+  }
+  function storeLearnedCombo(key, index, id) {
+    const catalog = window.ComboManeuvers;
+    const choices = catalog.normalize(loadoutsByWeapon[key]?.comboManeuvers, isLearnedCombo); // Never copy a temporary choice into durable data.
+    choices[index] = id;
+    if (!Object.hasOwn(loadoutsByWeapon, key)) loadoutsByWeapon[key] = {};
+    if (choices.every((choice, i) => choice === catalog.defaults[i])) delete loadoutsByWeapon[key].comboManeuvers;
+    else loadoutsByWeapon[key].comboManeuvers = choices;
+    if (!Object.keys(loadoutsByWeapon[key]).length) delete loadoutsByWeapon[key];
+  }
+  function persistLearnedCombos() {
+    persist();
+  }
+  function promoteDevComboSelection(id) {
+    if (!isLearnedCombo(id) || !window.TechniqueScrolls?.isDevComboUnlockActive?.()) return;
+    let changed = false; // Persist once even when several weapons had the newly learned maneuver equipped.
+    for (const [key, slots] of devComboSelections) {
+      for (const [index, choice] of slots) {
+        if (choice !== id) continue;
+        storeLearnedCombo(key, index, id);
+        slots.delete(index);
+        changed = true;
+      }
+      if (!slots.size) devComboSelections.delete(key);
+    }
+    if (changed) persistLearnedCombos();
+  }
+  function setComboManeuver(role, id, key = weaponKey()) {
+    const catalog = window.ComboManeuvers; // Validate role and real or temporary availability before any mutation.
+    if (!catalog?.canSelect(id, role, isAvailableCombo) || typeof key !== 'string' || !key || key === 'none' || key === MOUNTED_STORAGE_KEY || ['__proto__', 'constructor', 'prototype'].includes(key)) return false;
+    const index = catalog.roles.indexOf(role);
+    if (!catalog.get(id).isDefault && !isLearnedCombo(id)) {
+      if (!window.TechniqueScrolls?.isDevComboUnlockActive?.()) return false;
+      if (!devComboSelections.has(key)) devComboSelections.set(key, new Map());
+      devComboSelections.get(key).set(index, id);
+    window.Combat?.playerAttackReach?.invalidate?.();
+      return true;
+    }
+    const temporary = devComboSelections.get(key);
+    temporary?.delete(index);
+    if (temporary && !temporary.size) devComboSelections.delete(key);
+    storeLearnedCombo(key, index, id);
+    persistLearnedCombos();
+    return true;
+  }
+
   function serialize() {
-    return JSON.parse(JSON.stringify(loadoutsByWeapon));
+    return JSON.parse(JSON.stringify({ ...loadoutsByWeapon, [MOUNTED_STORAGE_KEY]: mountedLoadoutsByWeapon })); // One atomic character record preserves both contexts.
   }
 
   function load(saved) {
+    window.Combat?.playerAttackReach?.invalidate?.(); // Geometry is rebuilt on the next read after a stat/loadout mutation.
+    clearDevComboSelections();
     loadoutsByWeapon = {};
+    mountedLoadoutsByWeapon = {};
     if (!saved || typeof saved !== 'object') return;
+    const mountRecords = saved[MOUNTED_STORAGE_KEY]; // Legacy saves have no mounted section and remain valid.
+    if (mountRecords && typeof mountRecords === 'object' && !Array.isArray(mountRecords)) {
+      for (const [key, slots] of Object.entries(mountRecords)) {
+        if (typeof slots?.tap2 === 'string' && slots.tap2) mountedLoadoutsByWeapon[key] = { tap2: slots.tap2 };
+      }
+    }
     for (const [key, slots] of Object.entries(saved)) {
       if (!slots || typeof slots !== 'object') continue;
       const clean = {};
       for (const slotId of ['tap2', 'hold1', 'hold2']) {
-        if (typeof slots[slotId] === 'string' && slots[slotId]) clean[slotId] = slots[slotId] === 'opportunistJab' ? 'exhaustCutter' : slots[slotId];
+        if (typeof slots[slotId] === 'string' && slots[slotId]) clean[slotId] = slots[slotId];
+      }
+      if (key === MOUNTED_STORAGE_KEY || ['__proto__', 'constructor', 'prototype'].includes(key)) continue;
+      if (Array.isArray(slots.comboManeuvers) && window.ComboManeuvers) {
+        const choices = window.ComboManeuvers.normalize(slots.comboManeuvers, () => true); // Ownership is validated after unlock hydration.
+        if (choices.some((id, i) => id !== window.ComboManeuvers.defaults[i])) clean.comboManeuvers = choices;
       }
       if (Object.keys(clean).length) loadoutsByWeapon[key] = clean;
     }
   }
 
   function persist() {
+    window.Combat?.playerAttackReach?.invalidate?.(); // Geometry is rebuilt on the next read after a stat/loadout mutation.
+    const snapshot = serialize(); // One snapshot for both active profile and durable metadata.
+    if (window.__hobunjiPlayerProfile) window.__hobunjiPlayerProfile.combatLoadout = snapshot;
     try {
       const meta = JSON.parse(localStorage.getItem('hobunjiSaveMeta') || 'null');
       if (!meta || !window.__hobunjiPlayerProfile?.characterId) return;
       const ch = (meta.characters || []).find(c => c.id === window.__hobunjiPlayerProfile.characterId);
       if (ch) {
-        ch.combatLoadout = serialize();
+        ch.combatLoadout = snapshot;
         localStorage.setItem('hobunjiSaveMeta', JSON.stringify(meta));
       }
     } catch {}
@@ -181,9 +289,13 @@
     SLOT_IDS,
     SLOT_FAMILY,
     SLOT_CATEGORIES,
+    MOUNTED_STORAGE_KEY,
+    isMounted,
     get: getLoadout,
     getSlot,
+    getExplicitSlot,
     setSlot,
+    getComboManeuvers, setComboManeuver, clearDevComboSelections, promoteDevComboSelection,
     serialize,
     load,
   };
@@ -285,7 +397,7 @@
     }
     if (pendingStanceScript || document.querySelector('script[data-weapon-tool-stances]')) return; // One active script request per session.
     const script = document.createElement('script'); // Dynamic module loaded after shared melee spacing.
-    script.src = 'js/weapon-tool-stances.js?v=20261030hb3c4ee1';
+    script.src = 'js/weapon-tool-stances.js?v=20261213he8e7292';
     script.async = false;
     script.dataset.weaponToolStances = 'true';
     pendingStanceScript = script;

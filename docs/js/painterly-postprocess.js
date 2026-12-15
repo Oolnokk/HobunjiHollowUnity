@@ -10,17 +10,14 @@
   const MODE_SAMPLE_COUNT = Object.freeze({ off: 0, low: 68, medium: 72, high: 76 });
 
   let mode = loadMode(); // Read by the settings control and shader uniforms.
-  let rendererAttached = false; // Reported by the in-game status/debug API.
+  let compositeRendererSeen = false; // Standalone callers may supply a renderer without the gameplay global.
   let compositeSeenAt = 0; // Reported so mobile testing can confirm the post scene was found.
   let lastError = ''; // Shown in Settings when shader patching/attachment fails.
-  let attachAttempts = 0; // Limits startup polling if the gameplay renderer never appears.
   const patchedMaterials = new Set(); // Updated by setMode() when the quality dropdown changes.
 
-  let cachedRenderScene = null; // Scene identity from the last wrapped render() call; skips re-scanning children when it hasn't changed.
-  let cachedRenderSceneMaterial = null; // Composite material found for cachedRenderScene (or null if that scene has none).
-
-  let rendererRef = null; // Used by the multi-pass painterly pipeline when the final world composite is presented.
   let pipeline = null; // Reused low-resolution render targets/scenes; avoids per-frame GPU allocation.
+  let outlineFirst = true; // Nonpersistent A/B override; the shipped order paints finished ink.
+  let outlinedFrames = 0; // Mobile diagnostics: successful outline-before-paint submissions.
   let pipelineFrames = 0; // Reported by Pixel Probe to prove the screenshot-faithful stack is actually running.
   let lastPipelineSize = ''; // Reported by Pixel Probe so mobile can verify the internal preview-sized buffer.
   let lastPipelineMode = 'off'; // Reported by Pixel Probe to distinguish selected mode from the last completed paint pass.
@@ -50,23 +47,6 @@
     return MODE_TO_VALUE[mode] || 0;
   }
 
-  function findCompositeMaterial(scene) {
-    for (const child of scene?.children || []) {
-      const materials = Array.isArray(child?.material) ? child.material : [child?.material];
-      for (const material of materials) {
-        const uniforms = material?.uniforms;
-        if (
-          material?.isShaderMaterial
-          && uniforms?.tColor
-          && uniforms?.tEdgeId
-          && uniforms?.uTexel
-          && uniforms?.uSeamOutlinesOn
-        ) return material;
-      }
-    }
-    return null;
-  }
-
   const FULLSCREEN_VERTEX = `
     varying vec2 vUv;
     void main() {
@@ -94,8 +74,8 @@
     }
 
     vec3 hobunjiFinishReferenceStack(vec2 uv) {
-      vec3 c = hobunjiPaintRead(uv);
       if (uHobunjiPaintMode < 0.5) return texture2D(tColor, uv).rgb;
+      vec3 c = hobunjiPaintRead(uv);
 
       vec2 t = uHobunjiPaintTexel;
       vec3 tl = hobunjiPaintRead(uv + vec2(-t.x,  t.y));
@@ -265,7 +245,100 @@
     `;
   }
 
-  function makeFullscreenPass(THREE, fragmentShader, uniforms) {
+  // ── WebGPURenderer (js/renderer-backend.js): the three passes in TSL ──
+  // Same uniforms names and math as the GLSL above. Inputs are render
+  // targets, sampled in texture space (V flipped, js/outline-composite-material.js);
+  // every tap pattern is symmetric, so offsets need no flip.
+  function nodeTextureSlot(THREE, initial) {
+    const placeholder = initial || new THREE.RenderTarget(1, 1).texture;
+    const node = THREE.TSL.texture(placeholder);
+    return { node, get value() { return node.value === placeholder && !initial ? null : node.value; }, set value(v) { if (v) node.value = v; } };
+  }
+  function nodeSafeSampler(THREE, slot, texel) {
+    const { uv, vec2, max, clamp } = THREE.TSL;
+    const coord = vec2(uv().x, uv().y.oneMinus());
+    const h = max(texel.mul(0.5), vec2(0.000001));
+    return offset => slot.node.sample(clamp(offset ? coord.add(offset) : coord, h, vec2(1).sub(h))).rgb;
+  }
+  const nodeFragments = {
+    oil(THREE, u, profile) {
+      const { Fn, vec2, vec3, vec4, dot, floor, clamp, min, max, step, mix, float, select } = THREE.TSL;
+      return Fn(() => {
+        const read = nodeSafeSampler(THREE, u.tSource, u.uWorkTexel);
+        const sums = [vec3(0).toVar(), vec3(0).toVar(), vec3(0).toVar()];
+        const counts = [float(0).toVar(), float(0).toVar(), float(0).toVar()];
+        for (const y of profile.oilOffsets) for (const x of profile.oilOffsets) {
+          const c = read(vec2(x, y).mul(u.uWorkTexel)).toVar();
+          const bin = min(2, floor(clamp(dot(c, vec3(0.2126, 0.7152, 0.0722)), 0, 0.999999).mul(3))).toVar();
+          const w0 = float(1).sub(step(0.5, bin)), w2 = step(1.5, bin), w1 = float(1).sub(w0).sub(w2);
+          [w0, w1, w2].forEach((w, i) => { sums[i].addAssign(c.mul(w)); counts[i].addAssign(w); });
+        }
+        const oil = sums[0].div(max(counts[0], 1)).toVar(), best = counts[0].toVar();
+        oil.assign(select(counts[1].greaterThan(best), sums[1].div(max(counts[1], 1)), oil));
+        best.assign(max(best, counts[1]));
+        oil.assign(select(counts[2].greaterThan(best), sums[2].div(max(counts[2], 1)), oil));
+        return vec4(mix(read(null), oil, 0.27), 1);
+      })();
+    },
+    washH(THREE, u, radius) {
+      const { Fn, vec2, vec3, vec4 } = THREE.TSL;
+      return Fn(() => {
+        const read = nodeSafeSampler(THREE, u.tOil, u.uWorkTexel);
+        let sum = vec3(0);
+        for (let x = -radius; x <= radius; x++) sum = sum.add(read(vec2(u.uWorkTexel.x.mul(x), 0)));
+        return vec4(sum.div(radius * 2 + 1), 1);
+      })();
+    },
+    tone(THREE, u, profile) {
+      const { Fn, vec2, vec3, vec4, abs, clamp, pow, max, min, dot, mix, smoothstep, float } = THREE.TSL;
+      const radius = profile.waterRadius;
+      return Fn(() => {
+        const readWash = nodeSafeSampler(THREE, u.tWashH, u.uWorkTexel);
+        let sum = vec3(0);
+        for (let y = -radius; y <= radius; y++) sum = sum.add(readWash(vec2(0, u.uWorkTexel.y.mul(y))));
+        const wash = sum.div(radius * 2 + 1).toVar();
+        const src = nodeSafeSampler(THREE, u.tOil, u.uWorkTexel)(null).toVar();
+        const color = mix(src, wash, profile.waterMix).toVar();
+        const diff = abs(src.r.sub(wash.r)).add(abs(src.g.sub(wash.g))).add(abs(src.b.sub(wash.b)));
+        const edge = clamp(diff.div(0.705882353), 0, 1);
+        color.mulAssign(float(1).sub(edge.mul(profile.edgeStain).mul(0.18)));
+        color.assign(pow(max(color, vec3(0)), vec3(0.81)));
+        const avg = color.r.add(color.g).add(color.b).div(3);
+        const shadowGate = clamp(float(0.46).sub(avg).div(0.46), 0, 1);
+        color.assign(max(vec3(0), color.sub(vec3(shadowGate.mul(0.18)))));
+        color.assign(clamp(color.sub(0.5).mul(0.8).add(0.5), 0, 1));
+        const grey = vec3(dot(color, vec3(0.299, 0.587, 0.114))).toVar();
+        color.assign(grey.add(color.sub(grey).mul(0.68)));
+        const paletteBase = color.toVar();
+        const paletteChroma = max(color.r, max(color.g, color.b)).sub(min(color.r, min(color.g, color.b)));
+        const blueDeficit = clamp(min(color.r, color.g).sub(color.b).mul(2.5), 0, 1).toVar();
+        const greenLead = smoothstep(-0.015, 0.075, color.g.sub(color.r)).toVar();
+        const vividGate = smoothstep(0.085, 0.22, paletteChroma).toVar();
+        const yellowGreenGate = blueDeficit.mul(greenLead).mul(vividGate).toVar();
+        color.assign(color.add(vec3(yellowGreenGate.mul(0.08 * 0.75), yellowGreenGate.mul(0.08), yellowGreenGate.mul(-0.67))));
+        const tanProtection = blueDeficit.mul(float(1).sub(greenLead.mul(vividGate)));
+        color.assign(mix(color, paletteBase, tanProtection.mul(0.86)));
+        return vec4(clamp(color, 0, 1), 1);
+      })();
+    },
+  };
+
+  function makeFullscreenPass(THREE, fragmentShader, uniforms, nodeFragment = null) {
+    if (nodeFragment && window.HobunjiNodePorts?.enabled()) {
+      const { uniform, vec4, positionGeometry } = THREE.TSL;
+      const u = {};
+      for (const [name, slot] of Object.entries(uniforms)) u[name] = name.startsWith('t') ? nodeTextureSlot(THREE, slot.value) : uniform(slot.value);
+      const material = new THREE.NodeMaterial();
+      Object.assign(material, { depthTest: false, depthWrite: false, fog: false, lights: false });
+      material.uniforms = u;
+      material.vertexNode = vec4(positionGeometry.xy, 0, 1);
+      material.fragmentNode = nodeFragment(u);
+      const scene = new THREE.Scene();
+      const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
+      scene.add(mesh);
+      return { scene, camera, mesh, material };
+    }
     const material = new THREE.ShaderMaterial({
       uniforms,
       vertexShader: FULLSCREEN_VERTEX,
@@ -280,7 +353,7 @@
     return { scene, camera, mesh, material };
   }
 
-  function ensurePipeline(renderer) {
+  function ensurePipeline() {
     if (pipeline) return pipeline;
     const THREE = window.THREE;
     if (!THREE?.WebGLRenderTarget || !THREE?.ShaderMaterial) {
@@ -307,7 +380,6 @@
       profiles: Object.create(null),
       width: 1,
       height: 1,
-      rawRender: null,
     };
     return pipeline;
   }
@@ -323,16 +395,16 @@
     const oil = makeFullscreenPass(THREE, oilFragment(profile), {
       tSource: { value: null },
       uWorkTexel: { value: new THREE.Vector2(1, 1) },
-    });
+    }, u => nodeFragments.oil(THREE, u, profile));
     const washH = makeFullscreenPass(THREE, horizontalWashFragment(profile.waterRadius), {
       tOil: { value: p.oilRT.texture },
       uWorkTexel: { value: new THREE.Vector2(1, 1) },
-    });
+    }, u => nodeFragments.washH(THREE, u, profile.waterRadius));
     const tone = makeFullscreenPass(THREE, verticalWashToneFragment(profile), {
       tOil: { value: p.oilRT.texture },
       tWashH: { value: p.washHRT.texture },
       uWorkTexel: { value: new THREE.Vector2(1, 1) },
-    });
+    }, u => nodeFragments.tone(THREE, u, profile));
     p.profiles[modeName] = { oil, washH, tone };
     return p.profiles[modeName];
   }
@@ -357,10 +429,77 @@
     };
   }
 
-  function runReferencePipeline(renderer, compositeMaterial) {
+  // GPU timing for the three full-screen passes, so a Pixel Probe report shows their real GPU cost (CPU timers cannot).
+  // Uses EXT_disjoint_timer_query_webgl2 when the browser exposes it; sampled on every 4th frame; results are polled
+  // asynchronously so it never stalls the pipeline. Reported as an EMA and a max in snapshot().
+  const gpuTimer = { gl: null, ext: null, supported: null, pending: [], samples: 0, disjoint: 0, ema: { oil: 0, washH: 0, tone: 0 }, max: { oil: 0, washH: 0, tone: 0 } };
+  function gpuTimerInit(renderer) {
+    if (gpuTimer.supported !== null) return gpuTimer.supported;
+    try {
+      const gl = renderer.getContext?.();
+      const ext = gl?.getExtension?.('EXT_disjoint_timer_query_webgl2');
+      gpuTimer.supported = !!(gl && ext && typeof gl.createQuery === 'function');
+      if (gpuTimer.supported) { gpuTimer.gl = gl; gpuTimer.ext = ext; }
+    } catch (_) { gpuTimer.supported = false; }
+    return gpuTimer.supported;
+  }
+  function gpuTimerPoll() {
+    const { gl, ext, pending } = gpuTimer;
+    if (!gl || !pending.length) return;
+    let disjoint = false;
+    try { disjoint = gl.getParameter(ext.GPU_DISJOINT_EXT); } catch (_) { gpuTimer.supported = false; return; }
+    while (pending.length) {
+      const entry = pending[0];
+      if (!gl.getQueryParameter(entry.query, gl.QUERY_RESULT_AVAILABLE)) break;
+      pending.shift();
+      if (disjoint) gpuTimer.disjoint++;
+      else {
+        const ms = gl.getQueryParameter(entry.query, gl.QUERY_RESULT) / 1e6;
+        gpuTimer.ema[entry.name] = gpuTimer.samples ? gpuTimer.ema[entry.name] * 0.8 + ms * 0.2 : ms;
+        gpuTimer.max[entry.name] = Math.max(gpuTimer.max[entry.name], ms);
+        if (entry.name === 'tone') gpuTimer.samples++;
+      }
+      gl.deleteQuery(entry.query);
+    }
+  }
+  function timedPass(name, sample, run) {
+    if (!sample) { run(); return; }
+    const { gl, ext } = gpuTimer;
+    let query = null;
+    try { query = gl.createQuery(); gl.beginQuery(ext.TIME_ELAPSED_EXT, query); }
+    catch (_) { gpuTimer.supported = false; query = null; } // Timing must never be able to break the painterly passes.
+    try { run(); }
+    finally {
+      if (query) {
+        try { gl.endQuery(ext.TIME_ELAPSED_EXT); gpuTimer.pending.push({ name, query }); }
+        catch (_) { gpuTimer.supported = false; }
+      }
+    }
+  }
+
+  // The tone target is dead until the final tone pass; oil consumes the
+  // outlined source before tone overwrites it. No extra target or world draw.
+  function renderOutlinedSource(renderer, p, material, scene, camera, sourceTexture) {
+    const u = material.uniforms;
+    const oldMode = u.uHobunjiPaintMode.value;
+    const oldPaint = u.tHobunjiPaint.value;
+    try {
+      u.uHobunjiPaintMode.value = 0;
+      // Even samplers in disabled GLSL branches must not alias the bound FBO.
+      u.tHobunjiPaint.value = sourceTexture;
+      renderer.setRenderTarget(p.toneRT);
+      renderer.render(scene, camera);
+    } finally {
+      u.uHobunjiPaintMode.value = oldMode;
+      u.tHobunjiPaint.value = oldPaint;
+    }
+    return p.toneRT.texture;
+  }
+
+  function runReferencePipeline(renderer, compositeMaterial, scene, camera) {
     if (mode === 'off') return null;
-    const p = ensurePipeline(renderer);
-    if (!p?.rawRender) return null;
+    const p = ensurePipeline();
+    if (!p) return null;
     const passes = ensureProfilePasses(mode);
     const profile = MODE_PROFILE[mode];
     const sourceTexture = compositeMaterial?.uniforms?.tColor?.value;
@@ -377,6 +516,10 @@
 
     const texelX = 1 / size.width;
     const texelY = 1 / size.height;
+    const u = compositeMaterial.uniforms;
+    // Shell outlines are already in tColor; none/off need no precomposite.
+    const precompose = outlineFirst && (Number(u.uDepthOutlinesOn?.value) > 0.5
+      || (Number(u.uSeamOutlinesOn.value) > 0.5 && window.OutlineRenderPerformance?.nonShellOutlinesSuppressed !== true));
     passes.oil.material.uniforms.tSource.value = sourceTexture;
     passes.oil.material.uniforms.uWorkTexel.value.set(texelX, texelY);
     passes.washH.material.uniforms.uWorkTexel.value.set(texelX, texelY);
@@ -384,19 +527,29 @@
 
     const previousTarget = renderer.getRenderTarget?.() || null;
     const previousAutoClear = renderer.autoClear;
+    const timing = gpuTimerInit(renderer);
+    if (timing) gpuTimerPoll();
+    // Render A/B owns elapsed-time queries during its frame/per-pass windows.
+    // Starting another query here would end or corrupt its active GL query.
+    const sample = timing && gpuTimer.supported && !window.RenderABBenchmark?.isRunning?.()
+      && pipelineFrames % 4 === 0 && gpuTimer.pending.length < 12; // Bounded outstanding queries.
     try {
       renderer.autoClear = true;
+      if (precompose) {
+        // Offscreen: the existing canvas-only world-text hook waits for presentation.
+        passes.oil.material.uniforms.tSource.value = renderOutlinedSource(renderer, p, compositeMaterial, scene, camera, sourceTexture);
+      }
       renderer.setRenderTarget(p.oilRT);
       renderer.clear?.(true, false, false);
-      p.rawRender.call(renderer, passes.oil.scene, passes.oil.camera);
+      timedPass('oil', sample, () => renderer.render(passes.oil.scene, passes.oil.camera));
 
       renderer.setRenderTarget(p.washHRT);
       renderer.clear?.(true, false, false);
-      p.rawRender.call(renderer, passes.washH.scene, passes.washH.camera);
+      timedPass('washH', sample, () => renderer.render(passes.washH.scene, passes.washH.camera));
 
       renderer.setRenderTarget(p.toneRT);
       renderer.clear?.(true, false, false);
-      p.rawRender.call(renderer, passes.tone.scene, passes.tone.camera);
+      timedPass('tone', sample, () => renderer.render(passes.tone.scene, passes.tone.camera));
     } finally {
       renderer.autoClear = previousAutoClear;
       renderer.setRenderTarget(previousTarget);
@@ -405,13 +558,28 @@
     compositeMaterial.uniforms.tHobunjiPaint.value = p.toneRT.texture;
     compositeMaterial.uniforms.uHobunjiPaintTexel.value.set(texelX, texelY);
     pipelineFrames += 1;
-    lastPipelineSize = `${size.width}x${size.height}`;
+    if (precompose || compositeMaterial.userData?.hobunjiScreenInkBeforeAtmosphere === true) outlinedFrames += 1;
     lastPipelineMode = mode;
-    return p.toneRT.texture;
+    const reportedSize = `${size.width}x${size.height}`; // Refresh Settings after a completed first pass or resize.
+    if (lastPipelineSize !== reportedSize) {
+      lastPipelineSize = reportedSize;
+      updateStatus();
+    }
+    return precompose;
   }
 
   function patchCompositeMaterial(material) {
     if (!material) return false;
+    if (material.userData?.hobunjiPainterlyNode && material.uniforms?.uHobunjiPaintMode) { // TSL composite: the finish is built in.
+      if (!patchedMaterials.has(material)) {
+        material.uniforms.uHobunjiPaintMode.value = modeValue();
+        patchedMaterials.add(material);
+        compositeSeenAt = performance.now();
+        lastError = '';
+        updateStatus();
+      }
+      return true;
+    }
     if (material.userData?.hobunjiPainterlyPatched) {
       patchedMaterials.add(material);
       return true;
@@ -460,25 +628,31 @@
 
   function outlinesEnabled() {
     try {
-      const value = window.__climbDebug?.outlinesSetting;
+      const value = window.WorldRenderPipeline?.outlinesEnabled; // The world pass reads the same live setting.
       return typeof value === 'boolean' ? value : null;
     } catch (_) {
       return null;
     }
   }
 
+  function hasGameplayRenderer() {
+    return compositeRendererSeen || !!window.__hobunjiGameRenderer;
+  }
+
   function statusText() {
     if (lastError) return `Paint filter error: ${lastError}`;
     if (mode === 'off') return 'Off — no extra texture samples are executed.';
-    if (!rendererAttached) return `${mode} selected — waiting for the gameplay renderer.`;
+    if (outlinesEnabled() === false) return `${mode} selected. Enable Outlines to apply the paint filter.`;
+    if (!hasGameplayRenderer()) return `${mode} selected — waiting for the gameplay renderer.`;
     if (!patchedMaterials.size) return `${mode} selected — waiting for the outline composite's first frame.`;
-    if (outlinesEnabled() === false) return `${mode} selected, but Outlines are off; this experiment currently reuses the outline composite and is inactive.`;
     return `${mode[0].toUpperCase() + mode.slice(1)} active — full-res radius-10/3-bin oil @ .27; watercolor=${MODE_PROFILE[mode]?.waterRadius || 0}px/${MODE_PROFILE[mode]?.waterMix?.toFixed(2) || '0'} mix, stain=1.00; internal=${lastPipelineSize || 'waiting'}; HUD/dialogue stay crisp.`;
   }
 
   function updateStatus() {
     const status = document.getElementById('painterlyPostprocessStatus');
-    if (status) status.textContent = statusText();
+    if (!status) return;
+    const text = statusText(); // Avoid publishing the same status again on successive draws.
+    if (status.textContent !== text) status.textContent = text;
   }
 
   function bindOutlineStatus() {
@@ -499,68 +673,54 @@
     return true;
   }
 
-  function attachRenderer(renderer) {
-    if (!renderer || renderer.__hobunjiPainterlyPostprocessWrapped) return false;
-    const originalRender = renderer.render;
-    if (typeof originalRender !== 'function') {
-      lastError = 'Gameplay renderer has no callable render() method.';
-      updateStatus();
-      return false;
-    }
+  function renderComposite(renderer, material, scene, camera) {
+    compositeRendererSeen = true;
+    if (!patchCompositeMaterial(material) || mode === 'off') return renderer.render(scene, camera);
 
-    rendererRef = renderer;
-    renderer.render = function hobunjiPainterlyRender(scene, camera) {
-      let material = null;
-      if (!this.getRenderTarget?.()) {
-        if (scene !== cachedRenderScene) {
-          cachedRenderScene = scene;
-          cachedRenderSceneMaterial = findCompositeMaterial(scene);
-        }
-        material = cachedRenderSceneMaterial;
+    const precomposed = runReferencePipeline(renderer, material, scene, camera); // Signals which ink is already baked into the paint source.
+    const uniforms = material.uniforms; // Restored after presenting the finished image, including when the draw throws.
+    if (precomposed == null) {
+      const selected = uniforms.uHobunjiPaintMode.value; // A missing input presents the unfiltered world for this draw.
+      try {
+        uniforms.uHobunjiPaintMode.value = 0;
+        return renderer.render(scene, camera);
+      } finally {
+        uniforms.uHobunjiPaintMode.value = selected;
       }
-      if (material) {
-        patchCompositeMaterial(material);
-        const p = ensurePipeline(this);
-        if (p) p.rawRender = originalRender;
-        if (mode !== 'off' && material.userData?.hobunjiPainterlyPatched) runReferencePipeline(this, material);
-      }
-      return originalRender.call(this, scene, camera);
-    };
-    renderer.render.__hobunjiPainterlyOriginal = originalRender;
-    renderer.__hobunjiPainterlyPostprocessWrapped = true;
-    rendererAttached = true;
-    updateStatus();
-    return true;
-  }
+    }
+    if (!precomposed) return renderer.render(scene, camera);
 
-  function tryAttachRenderer() {
-    bindSettingsControl();
-    const renderer = window.__hobunjiGameRenderer;
-    if (renderer) {
-      attachRenderer(renderer);
-      return true;
+    const depth = uniforms.uDepthOutlinesOn?.value; // Precomposed ink should appear exactly once.
+    const seam = uniforms.uSeamOutlinesOn.value; // The next composite still reads the caller's seam setting.
+    try {
+      if (uniforms.uDepthOutlinesOn) uniforms.uDepthOutlinesOn.value = 0;
+      uniforms.uSeamOutlinesOn.value = 0;
+      return renderer.render(scene, camera);
+    } finally {
+      if (uniforms.uDepthOutlinesOn) uniforms.uDepthOutlinesOn.value = depth;
+      uniforms.uSeamOutlinesOn.value = seam;
     }
-    attachAttempts += 1;
-    if (attachAttempts >= 80) {
-      lastError = 'Gameplay renderer was not found during startup.';
-      updateStatus();
-      return true;
-    }
-    return false;
   }
 
   window.PainterlyPostprocess = {
     setMode,
+    renderComposite,
     getMode: () => mode,
+    getOutlineFirst: () => outlineFirst,
+    setOutlineFirst: enabled => { outlineFirst = enabled !== false; }, // Render A/B only; not a saved setting.
     snapshot: () => ({
-      latestChange: 'Latest full-res HTML-reference stack plus tan protection: yellow lift/blue suppression now target vivid yellow-green only, preserving muted tan/ochre while keeping weaving accents saturated.',
+      latestChange: 'Authored and generated ink share the painterly finish; atmospheric frames bake screen ink before darkness and mist, without drawing it twice.',
+      outlineFirst,
+      outlinedFrames,
       mode,
       sampleCount: MODE_SAMPLE_COUNT[mode],
       internalSize: lastPipelineSize || null,
       pipelineFrames,
       pipelineMode: lastPipelineMode,
+      gpuTiming: { supported: gpuTimer.supported, samples: gpuTimer.samples, disjoint: gpuTimer.disjoint, pending: gpuTimer.pending.length,
+        emaMs: { ...gpuTimer.ema }, maxMs: { ...gpuTimer.max } }, // Real GPU milliseconds per painterly pass when the browser exposes timer queries.
       referenceSettings: `oil 10/3/.27 all tiers; watercolor ${MODE_PROFILE[mode]?.waterRadius || 0}/${MODE_PROFILE[mode]?.waterMix?.toFixed(2) || '0'}/1.00/0; gamma .81; crush .18; contrast .80; saturation .68; yellow .08 + blue .67 on vivid yellow-green gate only; tan protection .86; teal 0; deblur 1; debrown 0; revive .80; edge .76; detail 1.00; grain 0`,
-      rendererAttached,
+      rendererAttached: hasGameplayRenderer(),
       compositePatched: patchedMaterials.size > 0,
       compositeSeenAt,
       outlinesEnabled: outlinesEnabled(),
@@ -570,9 +730,4 @@
 
   bindSettingsControl();
   bindOutlineStatus();
-  if (!tryAttachRenderer()) {
-    const attachTimer = setInterval(() => {
-      if (tryAttachRenderer()) clearInterval(attachTimer);
-    }, 100);
-  }
 })();

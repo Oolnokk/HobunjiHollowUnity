@@ -40,7 +40,7 @@
     inv.hachutuRelics ||= {};
     inv.tools ||= {};
     inv.toolMastery ||= {};
-    inv.hachutuRelics[key]={shape,uid,bound:false,source:'hachutu-temple-heart'};
+    inv.hachutuRelics[key]={shape,uid,bound:false,source:'hachutu-temple-heart',originalEnchantments:{base:[base],flourishes:{}}}; // Preserve the boss-looted enchantment for Guild credit.
     inv.tools[key]=true;
     inv.toolMastery[key]={xp:0};
     if(!register(key,shape)){

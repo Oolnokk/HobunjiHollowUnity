@@ -91,8 +91,9 @@
   }
 
   function folderActionSucceeded(result) {
-    const status = localSave.getStatus();
-    return Boolean(result?.ok || (!status.lastError && status.state === 'ready' && status.autoSyncArmed));
+    // A connected, autosyncing folder is not proof that this particular import succeeded.
+    // Especially after a refused/corrupt read, never reload stale browser data as if it were recovered.
+    return result?.ok === true;
   }
 
   function waitForCoreStatus() {
@@ -131,7 +132,7 @@
       gate.innerHTML = `
         <div class="folder-save-primary-gate-card">
           <div class="folder-save-primary-gate-title">💾 Primary Save Folder</div>
-          <div class="folder-save-primary-gate-copy">Your save folder “${esc(status.folderName || 'Save Folder')}” is remembered. Reconnect it and the folder will be loaded before farmers and worlds are shown.</div>
+          <div class="folder-save-primary-gate-copy">Your save folder “${esc(status.folderName || 'Save Folder')}” is remembered. Reconnect to load its saved progress before farmers and worlds are shown, or use browser fallback to preserve this device’s working copy.</div>
           <div class="folder-save-primary-gate-status" data-folder-primary-status></div>
           <div class="folder-save-primary-gate-actions">
             <button type="button" class="folder-save-primary-gate-fallback" data-folder-primary-browser>Use browser fallback</button>
@@ -218,8 +219,14 @@
         }
       })();
       if (skipOnce) {
-        startupMode = 'folder-already-applied';
-        return startupMode;
+        const phase = window.HobunjiQuickSave?.festivalStatus?.()?.phase; // Preserve intentional festival/quick-load handoffs.
+        if (skipOnce !== 'folder-loaded-in-settings' || (phase && phase !== 'idle')) {
+          startupMode = 'folder-already-applied';
+          return startupMode;
+        }
+        // The previous runtime deliberately blocked saves after importing.
+        // Reconcile the durable folder on the new boot to verify it and rearm
+        // autosaving. Browser Drive still uses the ordinary reconnect gate.
       }
 
       // A Dev Companion quick load replaces the browser save at this exact
@@ -296,8 +303,17 @@
     else if (mode === 'change') status = await localSave.changeFolder();
     else if (mode === 'reconnect') status = await localSave.reconnect();
 
+    // A canceled/blocked picker can leave the *previous* folder in ready state.
+    // Never treat that old connection as the newly selected folder.
+    if ((mode === 'choose' || mode === 'change') &&
+        (status.lastAction === 'folder-picker-aborted' || status.lastAction === 'choose-error')) {
+      return { ok: false, changed: false, message: status.lastError || 'Folder selection was canceled or failed.' };
+    }
     if (status.state !== 'ready') return { ok: false, changed: false, message: status.lastError || 'Folder access was not completed.' };
 
+    if (status.transport === 'google-drive-browser' && !confirm('Use this Google Drive save folder? Loading replaces this device’s working save. If the folder is empty, the game initializes it from this device. Preserve newer progress first.')) {
+      return { ok: false, changed: false, message: 'Drive folder connected; load or initialize it explicitly when ready.' };
+    }
     const result = await localSave.loadFromFolder();
     const succeeded = folderActionSucceeded(result);
     const afterMeta = localStorage.getItem(SAVE_META_KEY) || ''; // Fresh local metadata after the folder either loaded or adopted the browser save.
@@ -489,9 +505,10 @@
     if (!statusEl) return;
     const text = !status.supported ? 'Folder saves are not supported in this browser; using browser fallback.'
       : !status.folderName ? 'No primary save folder connected.'
-      : status.state === 'needs-permission' ? `Primary folder “${status.folderName}” needs permission.`
+      : status.state === 'needs-permission' ? `Primary folder “${status.folderName}” needs permission.${status.lastError ? ' ' + status.lastError : ''}`
       : status.lastError ? `Primary folder “${status.folderName}”: ${status.lastError}`
       : status.autoSyncArmed ? `Primary folder “${status.folderName}” is connected and autosyncing.`
+      : status.transport === 'google-drive-browser' && !status.driveCanWrite ? `Google Drive “${status.folderName}” connected; load the folder or recover before saving.`
       : `Primary folder “${status.folderName}” is connected; load or save to choose direction.`;
     // Same self-triggering-observer hazard noted in promoteEmptySaveGate above.
     if (statusEl.textContent !== text) statusEl.textContent = text;
@@ -521,7 +538,7 @@
     if (!row.classList.contains('folder-save-settings-primary')) row.classList.add('folder-save-settings-primary');
     const name = row.querySelector('.settings-name'); // Existing heading rewritten so folder storage is not described as a mere backup.
     const desc = row.querySelector('.settings-desc'); // Existing description explains runtime cache versus portable folder truth.
-    const descText = 'Recommended save method. The game uses browser storage as a working cache while running, then syncs characters, worlds, and farm layouts to this portable folder.';
+    const descText = 'Recommended save method. Connect a local folder or Google Drive in supported browsers. The game syncs characters, worlds and farm layouts to the selected portable folder.';
     if (name && name.textContent !== 'Primary Save Folder') name.textContent = 'Primary Save Folder';
     if (desc && desc.textContent !== descText) desc.textContent = descText;
 
@@ -564,11 +581,35 @@
     }
   }
 
+  function reloadImportedFolderRuntime(result, reason) {
+    // A Settings folder load is a world restore, even when file and browser JSON are equal.
+    // First-run empty folders are connected for later saves, not a replacement world to hydrate.
+    if (!folderActionSucceeded(result)
+        || result.action === 'empty-folder-connected-awaiting-first-save'
+        || result.action === 'initialized-empty-folder'
+        || !(result.changed || window.__hobunjiGameStarted === true)) return false;
+    markFolderAlreadyApplied('folder-loaded-in-settings');
+    window.HobunjiSessionPersistenceStartupGuard?.suppressExitFlush?.(reason); // The departing runtime still contains the old farm and inventory.
+    location.reload(); // Only one shared reload path; the new boot applies the folder's complete save.
+    return true;
+  }
+
   async function handleSettingsFolderAction(button, mode) {
     setBusy(button, true, mode === 'reconnect' ? 'Reconnecting…' : 'Opening Folder…');
     try {
+      if (mode === 'reconnect' && localSave.getStatus().transport === 'google-drive-browser') {
+        const status = await localSave.reconnect(); // Reauth must not reload over newer live progress.
+        if (status.state !== 'ready') alert(status.lastError || 'Drive reconnect failed.');
+        else alert(status.driveCanWrite ? 'Drive reconnected. Use Save to Folder to preserve your current progress.' : 'Drive reconnected, but its previous baseline is unavailable or changed. Preserve current progress separately before using Load Folder.');
+        refreshSettingsButtons(status);
+        return;
+      }
       const result = await establishPrimaryFolder(mode);
-      if (!result.ok && result.message) alert(result.message);
+      if (!result.ok) {
+        if (result.message) alert(result.message);
+        return;
+      }
+      if (reloadImportedFolderRuntime(result, 'settings-folder-' + mode)) return;
       refreshSettingsButtons(localSave.getStatus());
     } catch (error) {
       lastUiError = String(error?.message || error);
@@ -603,7 +644,7 @@
   }
 
   async function handleSettingsLoad(button) {
-    if (!confirm('Load the primary folder into this running game? If the save differs, the game will restart once so every runtime system uses the restored data.')) return;
+    if (!confirm('Load the primary folder into this running game? The game will restart to rebuild the farm and furniture even if the browser cache already matches the folder.')) return;
     setBusy(button, true, 'Loading…');
     try {
       const result = await localSave.loadFromFolder();
@@ -612,12 +653,7 @@
         return;
       }
       lastUiAction = 'settings-load-folder';
-      if (result.changed) {
-        markFolderAlreadyApplied('folder-loaded-in-settings');
-        window.HobunjiSessionPersistenceStartupGuard?.suppressExitFlush?.('settings-folder-load'); // The departing runtime still contains the old inventory.
-        location.reload();
-        return;
-      }
+      if (reloadImportedFolderRuntime(result, 'settings-folder-load')) return;
       refreshSettingsButtons(localSave.getStatus());
     } catch (error) {
       lastUiError = String(error?.message || error);
@@ -674,18 +710,18 @@
     else bodyChildObserver.observe(document.body, { childList: true, subtree: false });
     scheduleUiRefresh();
   };
-  if (document.body) beginObserving();
+  if (document.body && !document.body.dataset?.hobunjiBootShell) beginObserving();
   else document.addEventListener('DOMContentLoaded', beginObserving, { once: true });
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'hidden') return;
     const status = localSave.getStatus(); // Current state checked before a best-effort background flush.
-    if (status.state === 'ready' && status.autoSyncArmed) localSave.syncNow({ automatic: true }).catch(() => {});
+    if (status.state === 'ready' && status.autoSyncArmed) localSave.syncNow({ automatic: true, reason: 'visibility-hidden' }).catch(() => {});
   });
 
   window.addEventListener('pagehide', () => {
     const status = localSave.getStatus(); // Final best-effort flush complements the core's beforeunload handler on mobile tab switches.
-    if (status.state === 'ready' && status.autoSyncArmed) localSave.syncNow({ automatic: true }).catch(() => {});
+    if (status.state === 'ready' && status.autoSyncArmed) localSave.syncNow({ automatic: true, reason: 'pagehide' }).catch(() => {});
   });
 
   window.FolderSavePrimary = {

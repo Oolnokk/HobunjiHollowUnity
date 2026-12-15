@@ -30,6 +30,7 @@
     drenkirra: '🦎',
     moot: '🐾', // Displayed on the Nursery baby list for Moot offspring.
     pingdort: '🐦', // Fertile wild flock eggs hatch in the existing nursery and barn facilities.
+    skeeri: '🐦', // Ruin eggs use the same Nursery facilities and maturation rules.
   };
   const SPECIES_LABELS = {
     uumkaoii: "Uumkao'ii",
@@ -39,6 +40,7 @@
     drenkirra: 'Drenkirra',
     moot: 'Moot', // Keeps the Ranch starter's juvenile name consistent with its adult creature label.
     pingdort: 'Pingdort', // Shares inherited Stable size and coat lineage.
+    skeeri: 'Skeeri', // The saved coat and Size follow the same inherited lineage.
   };
 
   let animalDeps = null; // Captures FarmAnimals' existing injected save/world/permission seam.
@@ -218,8 +220,9 @@
       nursery.tier = NURSERY_TIER;
       nursery.nursery = true;
       nursery.protected = true;
-      nursery.w = NURSERY_PIECE_DEF.w;
-      nursery.h = NURSERY_PIECE_DEF.h;
+      const turned = (nursery.rot || 0) % 2; // Preserve the already registered rotated footprint on every menu refresh.
+      nursery.w = turned ? NURSERY_PIECE_DEF.h : NURSERY_PIECE_DEF.w;
+      nursery.h = turned ? NURSERY_PIECE_DEF.w : NURSERY_PIECE_DEF.h;
       patchNurseryWorldObject(nursery);
       return nursery;
     }
@@ -264,6 +267,7 @@
     const list = currentLivestock();
     const entry = list.find(item => item.id === livestockId);
     if (!entry || !isBaby(entry)) return { ok: false, message: 'That Nursery baby was not found.' };
+    if (window.PendingAnimalSales?.pendingFor?.(entry)) return { ok: false, message: 'Cancel the pending animal sale before growing this baby.' };
     const count = adultCount();
     const capacity = adultCapacity();
     if (count >= capacity) return { ok: false, message: `No adult barn space is available (${count}/${capacity}). Build or upgrade a barn first.` };
@@ -422,11 +426,12 @@
     back.name = name + '_back';
     front.needsUpdate = true;
     back.needsUpdate = true;
-    return { front, back };
+    return { front, back, spriteWarp: window.BabyAnimalHeadWarp?.rigWarpForCanvas?.(canvas) };
   }
 
   function applyTexturePair(agent, pair) {
     if (!agent?.avatarRef?.group || !pair) return;
+    agent.avatarRef.setAnimalSpriteWarp?.(pair.spriteWarp); // Idle, run and blink each carry the rig mapping for their texture.
     agent.avatarRef.group.traverse(child => {
       if (!child?.material) return;
       const materials = Array.isArray(child.material) ? child.material : [child.material];
@@ -443,20 +448,73 @@
     });
   }
 
+  const rawBabyFrameCache = new Map(); // Shares raw fallback sprites across nursery babies when a species lacks genotype composition.
+  function rawBabyFrameCanvas(url) {
+    if (!url) return Promise.resolve(null);
+    if (rawBabyFrameCache.has(url)) return rawBabyFrameCache.get(url);
+    const pending = new Promise(resolve => {
+      const image = new Image();
+      image.crossOrigin = 'anonymous'; // The idle-mask generator must be able to read raw PNG alpha.
+      image.onload = () => {
+        try {
+          const canvas = document.createElement('canvas'); // Unmodified sprite at its native pixel resolution.
+          canvas.width = image.naturalWidth;
+          canvas.height = image.naturalHeight;
+          canvas.getContext('2d').drawImage(image, 0, 0);
+          resolve(canvas);
+        } catch (error) {
+          window.__farmLog?.('[nursery] raw baby sprite could not be decoded: ' + String(error?.message || error), 'warn');
+          resolve(null); // Never leave the agent's async texture preparation permanently unresolved.
+        }
+      };
+      image.onerror = () => resolve(null); // The normal baby remains visible if an optional pose is absent.
+      image.src = url;
+    });
+    rawBabyFrameCache.set(url, pending);
+    pending.then(canvas => { // A transient raw-PNG failure must not strand every future nursery retry.
+      if (!canvas && rawBabyFrameCache.get(url) === pending) rawBabyFrameCache.delete(url);
+    });
+    return pending;
+  }
+
   async function prepareAgentFrames(agent, entry, token) {
     const renderer = window.CreatureGeneticsRender;
-    if (!renderer?.composeFrame || !entry?.genotype) return;
+    if (!renderer || agent._framePreparing) return;
+    agent._framePreparing = true; // Per-agent ownership: a retry cannot overlap an earlier full genotype-frame build.
     try {
       const names = ['idle', 'run1', 'run2'];
-      const canvases = await Promise.all(names.map(name => renderer.composeFrame(entry.kind, name, entry.genotype, false)));
+      const species = renderer.SPECIES?.[entry.kind]; // Registered species retain complete recolor, pattern and eye layers.
+      const sprites = animalDeps?.CREATURE_DB?.[entry.kind]?.sprites || {};
+      const rawRun = Array.isArray(sprites.run) ? sprites.run : sprites.run ? [sprites.run] : [];
+      const rawPaths = { idle: sprites.idle, run1: rawRun[0] || sprites.idle, run2: rawRun[1] || rawRun[0] || sprites.idle };
+      const canvases = await Promise.all(names.map(async name => {
+        let composed = null;
+        if (species && typeof renderer.composeFrame === 'function') {
+          composed = await renderer.composeFrame(entry.kind, name, entry.genotype, false);
+          if (!composed) throw new Error(`Incomplete nursery genotype for ${entry.kind}/${name}`); // Never permanently replace registered eye/pattern artwork with a raw PNG.
+          return composed;
+        }
+        const raw = await rawBabyFrameCanvas(species?.base?.[name] || rawPaths[name]);
+        if (!raw) throw new Error(`Nursery source sprite unavailable for ${entry.kind}/${name}`);
+        return raw;
+      }));
+      if (token !== swarmGeneration || !swarmAgents.includes(agent)) return;
+      if (canvases[0]) await window.BabyAnimalHeadWarp?.ensureIdleMask?.(entry.kind, canvases[0]); // Seed once from the true idle composition, not a later run pose.
       if (token !== swarmGeneration || !swarmAgents.includes(agent)) return;
       for (let i = 0; i < names.length; i++) {
-        if (canvases[i]) agent.frames[names[i]] = makeTexturePair(canvases[i], `nursery_${entry.id}_${names[i]}`);
+        if (canvases[i]) {
+          const babyCanvas = window.BabyAnimalHeadWarp?.applyToCanvas(canvases[i], entry.kind) || canvases[i]; // Baby head warp follows genotype, never changes the shared adult source.
+          agent.frames[names[i]] = makeTexturePair(babyCanvas, `nursery_${entry.id}_${names[i]}`);
+        }
       }
       agent.frameName = agent.frames.run1 ? 'run1' : 'idle';
       applyTexturePair(agent, agent.frames[agent.frameName] || agent.frames.idle);
+      agent._frameRetryAt = 0; // All three fully composed frames are ready; normal animation resumes.
     } catch (error) {
-      console.warn('[Nursery] baby frame compose failed:', entry.kind, error);
+      agent._frameRetryAt = performance.now() + 2000; // Keep the animal present on source art while its full genotype retries.
+      window.__farmLog?.('[nursery] baby frame composition retry for ' + entry.kind + ': ' + String(error?.message || error), 'warn');
+    } finally {
+      agent._framePreparing = false;
     }
   }
 
@@ -496,10 +554,9 @@
     const avatarApi = window.PNGPlaneAvatar;
     if (typeof THREE === 'undefined' || !renderer || !avatarApi?.buildAnimalPlaneAvatarModel || token !== swarmGeneration) return null;
     const spec = renderer.SPECIES?.[entry.kind];
-    const idleUrl = spec?.base?.idle;
+    const speciesDef = animalDeps?.CREATURE_DB?.[entry.kind] || {}; // Some baby species have authored PNGs but no genotype compositor entry.
+    const idleUrl = spec?.base?.idle || speciesDef.sprites?.idle;
     if (!idleUrl) return null;
-
-    const speciesDef = animalDeps?.CREATURE_DB?.[entry.kind] || {};
     const configuredWidths = window.SCRATCHBONES_CONFIG?.game?.livestock?.animalWidths || {};
     const adultWidth = entry.kind === 'uumkaoii' ? 1.275 * (600 / 1375) / (451 / 641) : (Number(configuredWidths[entry.kind]) || 1.7); // Match Uumkao'ii's standing adult width after source-aspect correction.
     const spriteAspect = Number(speciesDef.spriteAspect) || (entry.kind === 'uumkaoii' ? 451 / 641 : 600 / 1375);
@@ -526,6 +583,7 @@
       id: entry.id,
       kind: entry.kind,
       genotype: entry.genotype,
+      appearanceEntry: entry, // Nursery retry reuses the same genotype/visual identity instead of rolling a new one.
       avatarRef,
       modelHeight,
       wx: 0.65 + Math.random() * Math.max(0.2, bounds.cols - 1.3),
@@ -539,7 +597,7 @@
       hopPhase: Math.random() * Math.PI * 2,
       hopHz: randomBetween(HOP_MIN_HZ, HOP_MAX_HZ),
       hopHeight: randomBetween(HOP_MIN_HEIGHT, HOP_MAX_HEIGHT),
-      animTimer: randomBetween(FRAME_MIN_SEC, FRAME_MAX_SEC),
+      runProgress: 0, // Fractional progress through the two-frame running cycle.
       framePeriod: randomBetween(FRAME_MIN_SEC, FRAME_MAX_SEC),
       frameName: 'idle',
       frames: {},
@@ -593,13 +651,14 @@
   }
 
   function updateAgentFrame(agent, moving, dt) {
-    agent.animTimer -= dt;
-    if (agent.animTimer > 0) return;
-    agent.animTimer = agent.framePeriod;
     let next = 'idle';
     if (moving && (agent.frames.run1 || agent.frames.run2)) {
-      next = agent.frameName === 'run1' ? 'run2' : 'run1';
+      agent.runProgress = ((agent.runProgress || 0) + dt / agent.framePeriod) % 2; // The existing two-frame period stays intact; carry fractional time across ticks.
+      const index = window.CreatureGait?.frameIndex(agent.runProgress, 2) ?? Math.floor(agent.runProgress); // Same pose split as adult animals.
+      next = index === 0 ? 'run1' : 'run2';
       if (!agent.frames[next]) next = agent.frames.run1 ? 'run1' : agent.frames.run2 ? 'run2' : 'idle';
+    } else {
+      agent.runProgress = 0;
     }
     if (next === agent.frameName || !agent.frames[next]) return;
     agent.frameName = next;
@@ -616,6 +675,10 @@
       buildSwarm();
     }
     for (const agent of swarmAgents) {
+      if (agent._frameRetryAt && performance.now() >= agent._frameRetryAt && !agent._framePreparing) {
+        agent._frameRetryAt = 0;
+        prepareAgentFrames(agent, agent.appearanceEntry, swarmGeneration); // Retest the full artwork after a temporary image/paint failure.
+      }
       agent.turnTimer -= dt;
       const dx = agent.targetX - agent.wx;
       const dz = agent.targetZ - agent.wz;
@@ -692,18 +755,28 @@
   function nurseryInteriorMap() {
     const nursery = ensureNurseryBuilding();
     if (!nursery) return null;
-    const cols = Math.max(6, nursery.w * 2);
-    const rows = Math.max(5, nursery.h * 2);
+    const rot = nursery.rot || 0; // Quarter-turns share the barn's grid coordinate transform.
+    const canonicalCols = Math.max(6, NURSERY_PIECE_DEF.w * 2);
+    const canonicalRows = Math.max(5, NURSERY_PIECE_DEF.h * 2);
+    const cols = rot % 2 ? canonicalRows : canonicalCols, rows = rot % 2 ? canonicalCols : canonicalRows;
     const floor = [];
     for (let row = 0; row < rows; row++) for (let col = 0; col < cols; col++) floor.push([col, row]);
-    const center = Math.floor(cols / 2);
-    const doorCols = [center - 1, center, center + 1].filter(col => col > 0 && col < cols - 1);
+    const center = Math.floor(canonicalCols / 2);
+    const doorCols = [center - 1, center, center + 1].filter(col => col > 0 && col < canonicalCols - 1);
+    const doorTiles = doorCols.map(col => {
+      let rect = { col, row: canonicalRows - 1, w: 1, h: 1 }, w = canonicalCols, h = canonicalRows;
+      for (let i = 0; i < rot; i++) {
+        rect = window.FarmBuildings.rotateRect(rect, { col: 0, row: 0, w, h });
+        [w, h] = [h, w];
+      }
+      return [rect.col, rect.row];
+    }); // Entrance follows the actual exterior, including odd-sized Nursery footprint.
     return {
       schema: 'hobunji_building_interior.v1',
       id: NURSERY_MAP_ID,
       name: 'Nursery Interior',
       cols, rows,
-      exits: [{ id: 'exit_nursery_front', label: 'Nursery Door', tiles: doorCols.map(col => [col, rows - 1]), targetMap: '', spawnCol: 0, spawnRow: 0 }],
+      exits: [{ id: 'exit_nursery_front', label: 'Nursery Door', tiles: doorTiles, direction: rot ? window.FarmBuildings.rotateSide('north', rot) : 'north', targetMap: '', spawnCol: 0, spawnRow: 0 }],
       colliders: [], vendorZones: [], floor, furniture: [], npcStations: [],
     };
   }
@@ -778,6 +851,35 @@
     }
     section.appendChild(stack);
 
+    const headWarp = window.BabyAnimalHeadWarp; // Nursery's touch-accessible experiment control; the actual deformation is shared with nests/incubators.
+    if (headWarp) {
+      const tuning = document.createElement('label');
+      tuning.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:11px;margin-top:7px;padding-top:6px;border-top:1px solid var(--border,#444);';
+      const initialScale = headWarp.getScale(); // Current user-selected head magnification, also shown in the mobile Debug snapshot.
+      tuning.innerHTML = `Baby head size (experiment) <input type="range" aria-label="Baby head size" min="1" max="${headWarp.MAX_SCALE}" step="0.01" value="${initialScale}" style="flex:1;min-width:100px;"><output>${Math.round(initialScale * 100)}%</output>`;
+      const slider = tuning.querySelector('input');
+      const value = tuning.querySelector('output');
+      slider?.addEventListener('input', () => { value.textContent = Math.round(Number(slider.value) * 100) + '%'; });
+      slider?.addEventListener('change', () => {
+        headWarp.setScale(slider.value); // Commit only on release: recomposing native-size pixel frames on every slider tick would stutter.
+        rerollSwarm(); // Refreshes visible Nursery babies immediately; distant incubator/nest textures refresh on re-entry.
+      });
+      section.appendChild(tuning);
+
+      const shortenTuning = document.createElement('label'); // Touch-friendly global muzzle shortening, independent of the enlargement slider.
+      shortenTuning.style.cssText = tuning.style.cssText;
+      const initialShortening = headWarp.getShortening?.() ?? 0.08; // Inherited 8% shortening also applies to eligible Small shoulder pets.
+      shortenTuning.innerHTML = `Baby head shortening <input type="range" aria-label="Baby head shortening" min="0" max="${headWarp.MAX_SHORTENING || 0.45}" step="0.01" value="${initialShortening}" style="flex:1;min-width:100px;"><output>${Math.round(initialShortening * 100)}%</output>`;
+      const shortenSlider = shortenTuning.querySelector('input');
+      const shortenValue = shortenTuning.querySelector('output');
+      shortenSlider?.addEventListener('input', () => { shortenValue.textContent = Math.round(Number(shortenSlider.value) * 100) + '%'; });
+      shortenSlider?.addEventListener('change', () => {
+        headWarp.setShortening?.(shortenSlider.value); // Recompute only on release; do not reprocess huge sprite art on every thumb movement.
+        rerollSwarm();
+      });
+      section.appendChild(shortenTuning);
+    }
+
     const selected = babyList.find(entry => entry.id === selectedBabyId);
     if (selected) {
       const actions = document.createElement('div');
@@ -790,6 +892,7 @@
       rename.textContent = 'Rename';
       rename.disabled = animalDeps?.hasFarmPermission?.('livestock') === false;
       rename.addEventListener('click', () => {
+        if (window.PendingAnimalSales?.pendingFor?.(selected)) return; // Queued babies retain their sale identity until cancelled.
         const value = prompt('Rename baby:', selected.name);
         const trimmed = String(value || '').trim().slice(0, 30);
         if (!trimmed) return;
@@ -995,7 +1098,7 @@
     const babyRecords = records.filter(isBaby); // Reused for the snapshot's baby list/count.
     const adultRecords = records.filter(entry => !isBaby(entry)); // Reused for the snapshot's adult count.
     return {
-      mostRecentChange: 'Nursery navigation preserves focus and incubation destination during grid, stepper and unrelated menu updates.',
+      mostRecentChange: 'Experimental baby head-size slider warps authored head pixels with distance-faded neck and body transitions; 100% disables the effect.',
       nursery: nursery && { id: nursery.id, col: nursery.col, row: nursery.row, w: nursery.w, h: nursery.h, tier: nursery.tier },
       currentArea: currentArea(),
       babies: babyRecords.map(entry => ({ id: entry.id, name: entry.name, kind: entry.kind, size: entry.genotype?.sizeClass })),
@@ -1009,6 +1112,7 @@
       visibleLimit: NURSERY_VISIBLE_LIMIT,
       visibleIds: [...swarmVisibleIds],
       babyScale: BABY_SCALE,
+      babyHeadWarp: window.BabyAnimalHeadWarp?.debugSnapshot?.() || null, // Mobile diagnostics for missing head-frame metadata or failed image reads.
       speedMultiplier: BABY_SPEED_MULTIPLIER,
     };
   }

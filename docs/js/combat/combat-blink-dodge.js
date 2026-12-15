@@ -24,9 +24,18 @@
   const AFTERIMAGE_FORCED_MOVE_INTERVAL_S = 0.055; // Used by updateForcedMovementAfterimages() for the denser short trails on ordinary dodges and melee lunges.
   const AFTERIMAGE_BASE_OPACITY = 0.34; // Used by cloneAfterimageMaterial() as the strongest alpha at spawn before the short fade.
   const AFTERIMAGE_REGULAR_INTENSITY_PER_TILE = 0.5; // Used by rolls and lunges; Blink hops retain full intensity per tile.
-  const afterimageTravelByActor = new WeakMap(); // Stores per-action traveled distance without allocating state every frame.
+  let afterimageTravelByActor = new WeakMap(); // Per-actor movement snapshots; reset when re-enabling so disabled movement never becomes a fake dash.
   const AFTERIMAGE_HOP_SAMPLES = 3; // Used by spawnHopAfterimages() to bridge the instantaneous Blink hop with frozen portraits along its traveled path.
   const AFTERIMAGE_MAX_ACTIVE = 24; // Shared cap sized for simultaneous player/enemy dodge-lunge bursts while still bounding transient portrait GPU objects.
+  const AFTERIMAGE_MAX_PER_ROOT = 3; // Live snapshots per actor: with the 0.28 s fade the oldest of five were nearly invisible, yet each is a full portrait mesh in every scene pass.
+  const AFTERIMAGE_DECIMATE_CELLS = 2; // A ghost merges NxN cells of the portrait's skinned grid into one quad (28x36 cells -> 14x18): a quarter of the triangles and of the per-snapshot skinning work.
+  const AFTERIMAGE_MAX_POOLED_ENTRIES = 24; // Maximum detached portrait mesh/material/texture sets retained for reuse between short combat movements.
+  const AFTERIMAGE_POOL_IDLE_S = 4; // Maximum time an unused snapshot remains GPU-resident after the last dodge, lunge, or Blink burst.
+  const AFTERIMAGE_TEXTURE_SLOTS = ['map', 'alphaMap', 'emissiveMap']; // Shared texture slots checked and refreshed when reusing a frozen portrait.
+  const AFTERIMAGE_SETTING_KEY = 'hobunjiCombatAfterimages'; // Saved by the Visual Effects checkbox; no missing-key migration enables costly ghosts.
+  let afterimagesEnabled = false; // Read once at startup and updated only when the Settings checkbox changes.
+  try { afterimagesEnabled = localStorage.getItem(AFTERIMAGE_SETTING_KEY) === '1'; } catch (_) { /* Private storage/isolated tests: off. */ }
+
 
   const blinkRuntimeDebug = { // Updated by the hold state machine and exposed through HobunjiDodgeFeedback for mobile-readable diagnostics.
     active: false,
@@ -54,8 +63,10 @@
   let iframeMissCount = 0; // Used by HobunjiDodgeFeedback.getDebug() to confirm iframe-hit attempts reached this shared combat seam.
   let lastIframeMissAtMs = null; // Used by HobunjiDodgeFeedback.getDebug() to timestamp the most recent visible miss popup.
   const blinkAfterimages = []; // Used by updateBlinkAfterimages() as the complete bounded set of live frozen portrait snapshots.
+  const afterimageEntryPool = []; // Detached frozen portrait entries reused across player/NPC lunges instead of reallocating meshes, canvases, GPU textures, and materials.
+  let lastAfterimagePoolPruneAtS = -Infinity; // Throttles idle-pool disposal to once per second while combat updates are running.
   const cachedAfterimagePortraits = new WeakMap(); // Root -> portrait meshes cache reused by player and humanoid-enemy trail samples without re-traversing unchanged rigs.
-  const enemyAfterimageMotion = new WeakMap(); // Enemy -> last dodge/lunge sample state used to rate-limit hostile portrait trails independently.
+  let enemyAfterimageMotion = new WeakMap(); // Enemy -> independent sample state; reset on preference changes to avoid stale motion.
   let lastMoveAfterimageAtS = -Infinity; // Used by maybeSpawnMovementAfterimage() to rate-limit normal Blink locomotion samples.
   let lastDodgeAfterimageAtS = -Infinity; // Used by updateForcedMovementAfterimages() to rate-limit ordinary-dodge portrait snapshots independently of Blink locomotion.
   let lastLungeAfterimageAtS = -Infinity; // Used by updateForcedMovementAfterimages() to rate-limit melee-lunge portrait snapshots independently of Dodge/Blink.
@@ -72,6 +83,11 @@
     enemySnapshots: 0,
     enemyCombatants: 0,
     playerCombatFrown: false,
+    pooled: 0,
+    entriesCreated: 0,
+    entriesReused: 0,
+    textureRefreshes: 0,
+    poolEvictions: 0,
   };
 
   function now() { return performance.now() / 1000; }
@@ -89,6 +105,16 @@
     if (!travel) {
       travel = { x: actor.x, y: actor.y, dodgeTiles: 0, lungeTiles: 0 };
       afterimageTravelByActor.set(actor, travel);
+    }
+    if (!dodging && !lunging) {
+      // All idle humanoids pass through this once per combat frame. Preserve
+      // their previous position for accurate first-frame motion snapshots,
+      // but avoid the expensive hypot and numeric conversion for stationary actors.
+      travel.dodgeTiles = 0;
+      travel.lungeTiles = 0;
+      travel.x = actor.x;
+      travel.y = actor.y;
+      return travel;
     }
     const tilePx = Math.max(1, Number(window.Combat?.deps?.TILE) || 64); // Same pixel-to-tile conversion used by Blink hops.
     const stepTiles = Math.hypot(Number(actor.x) - Number(travel.x), Number(actor.y) - Number(travel.y)) / tilePx; // Actual travel includes collision clamping rather than intended velocity.
@@ -157,27 +183,145 @@
     return window.GridTileAccessors?.getActiveScene?.() || null;
   }
 
-  function bakePortraitGeometry(source) {
+  function refreshStaticAfterimageGeometry(sourceGeometry, frozenGeometry) {
+    // Ordinary Mesh portraits can update vertex buffers in place, even when
+    // their geometry identity stays unchanged. A pooled ghost must capture
+    // those new vertices/UVs/colors just like a fresh geometry clone would.
+    const attributes = sourceGeometry.attributes; // Source attributes are checked before touching any pooled buffers.
+    if (!attributes) return true;
+    for (const [name, source] of Object.entries(attributes)) {
+      const target = frozenGeometry.getAttribute?.(name); // Destination of the next frozen static-portrait snapshot.
+      if (!target?.array?.set || target.count !== source.count || target.itemSize !== source.itemSize
+        || target.array.length !== source.array?.length) return false;
+    }
+    const sourceIndex = sourceGeometry.getIndex?.(); // Optional draw index validated and refreshed if it changes in place.
+    const targetIndex = frozenGeometry.getIndex?.();
+    if (!!sourceIndex !== !!targetIndex || (sourceIndex && (
+      !targetIndex?.array?.set || sourceIndex.array?.length !== targetIndex.array.length
+    ))) return false;
+    for (const [name, source] of Object.entries(attributes)) {
+      const target = frozenGeometry.getAttribute(name);
+      target.array.set(source.array);
+      target.needsUpdate = true;
+    }
+    if (sourceIndex) {
+      targetIndex.array.set(sourceIndex.array);
+      targetIndex.needsUpdate = true;
+    }
+    return true;
+  }
+
+  // The skinned portrait plane (png-plane-avatar.js buildSkinnedPlaneGeometry) is a NON-indexed grid: segmentsX x
+  // segmentsY cells, 6 vertices per cell (two triangles), front face then optional back face. A 0.34-opacity ghost that
+  // fades in 0.28 s does not need that density, so the ghost is rebuilt from the four corner vertices of every
+  // NxN block of cells: same UVs and same skinned positions at those corners, a quarter of the triangles (4,032 -> 1,008)
+  // and a quarter of the boneTransform calls per snapshot. Returns null for any geometry that is not that grid, and the
+  // caller falls back to the old full clone.
+  const decimationPlans = new WeakMap(); // source geometry -> { src: Uint32Array of source vertex per ghost vertex, groups, count } | null
+  function decimationPlanFor(sourceGeometry) {
+    if (decimationPlans.has(sourceGeometry)) return decimationPlans.get(sourceGeometry);
+    let plan = null;
+    const segX = Number(sourceGeometry?.userData?.segmentsX), segY = Number(sourceGeometry?.userData?.segmentsY);
+    const position = sourceGeometry?.getAttribute?.('position');
+    const faceGroups = (sourceGeometry?.groups || []).length;
+    if (AFTERIMAGE_DECIMATE_CELLS > 1 && segX >= 2 && segY >= 2 && position && !sourceGeometry.getIndex?.() && (faceGroups === 1 || faceGroups === 2)) {
+      const cellsPerFace = segX * segY;
+      const faces = position.count / (cellsPerFace * 6);
+      if (Number.isInteger(faces) && faces === faceGroups) {
+        const k = AFTERIMAGE_DECIMATE_CELLS;
+        const blocks = [];
+        for (let r = 0; r < segY; r += k) for (let c = 0; c < segX; c += k) blocks.push([c, r, Math.min(k, segX - c), Math.min(k, segY - r)]);
+        const perFace = blocks.length * 6;
+        const src = new Uint32Array(perFace * faces);
+        for (let face = 0; face < faces; face += 1) {
+          const faceBase = face * cellsPerFace * 6;
+          // Original cell order is v0=(x0,y1) v1=(x1,y1) v2=(x0,y0) v3=(x1,y1) v4=(x1,y0) v5=(x0,y0); the back face is the same list reversed.
+          const at = (c, r, i) => faceBase + (r * segX + c) * 6 + (face === 0 ? i : 5 - i);
+          let out = face * perFace;
+          for (const [c, r, w, h] of blocks) {
+            const A = at(c, r + h - 1, 0), B = at(c + w - 1, r + h - 1, 1), C = at(c, r, 2), D = at(c + w - 1, r, 4);
+            const quad = face === 0 ? [A, B, C, B, D, C] : [C, D, B, C, B, A];
+            for (const index of quad) src[out++] = index;
+          }
+        }
+        plan = { src, count: src.length, faces, perFace };
+      }
+    }
+    decimationPlans.set(sourceGeometry, plan);
+    return plan;
+  }
+
+  function buildDecimatedGhostGeometry(THREE, sourceGeometry, plan) {
+    const geometry = new THREE.BufferGeometry();
+    const uv = sourceGeometry.getAttribute('uv');
+    const normal = sourceGeometry.getAttribute('normal');
+    geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(plan.count * 3), 3));
+    if (uv) {
+      const out = new Float32Array(plan.count * 2);
+      for (let i = 0; i < plan.count; i += 1) { out[i * 2] = uv.getX(plan.src[i]); out[i * 2 + 1] = uv.getY(plan.src[i]); }
+      geometry.setAttribute('uv', new THREE.BufferAttribute(out, 2));
+    }
+    if (normal) {
+      const out = new Float32Array(plan.count * 3);
+      for (let i = 0; i < plan.count; i += 1) { out[i * 3] = normal.getX(plan.src[i]); out[i * 3 + 1] = normal.getY(plan.src[i]); out[i * 3 + 2] = normal.getZ(plan.src[i]); }
+      geometry.setAttribute('normal', new THREE.BufferAttribute(out, 3));
+    }
+    for (let face = 0; face < plan.faces; face += 1) geometry.addGroup(face * plan.perFace, plan.perFace, sourceGeometry.groups[face]?.materialIndex ?? face);
+    geometry.userData = { afterimageDecimated: true, sourceVertexCount: sourceGeometry.getAttribute('position').count };
+    return geometry;
+  }
+
+  // vertex already holds the bind-pose position: r151+ applyBoneTransform skins it in place; r128 boneTransform re-reads the same vertex.
+  function skinVertex(source, index, vertex) {
+    if (source.applyBoneTransform) source.applyBoneTransform(index, vertex); else source.boneTransform(index, vertex);
+  }
+
+  function bakePortraitGeometry(source, reusableGeometry = null) {
     const THREE = window.THREE;
     const sourceGeometry = source?.geometry;
     if (!THREE || !sourceGeometry?.clone) return null;
-    const geometry = sourceGeometry.clone();
-    if (source.isSkinnedMesh && typeof source.boneTransform === 'function') {
+    const plan = source.isSkinnedMesh && typeof (source.applyBoneTransform || source.boneTransform) === 'function' && THREE.BufferGeometry ? decimationPlanFor(sourceGeometry) : null;
+    if (plan) {
+      // A pooled ghost is only reusable for the same decimated topology; anything else is rebuilt by the caller.
+      if (reusableGeometry && reusableGeometry.userData?.afterimageDecimated !== true) return null;
+      const sourcePositions = sourceGeometry.getAttribute('position');
+      if (reusableGeometry && reusableGeometry.getAttribute('position')?.count !== plan.count) return null;
+      const geometry = reusableGeometry || buildDecimatedGhostGeometry(THREE, sourceGeometry, plan);
+      const bakedPositions = geometry.getAttribute('position');
+      source.skeleton?.update?.();
+      const vertex = new THREE.Vector3();
+      for (let i = 0; i < plan.count; i += 1) {
+        const index = plan.src[i];
+        vertex.fromBufferAttribute(sourcePositions, index);
+        skinVertex(source, index, vertex);
+        bakedPositions.setXYZ(i, vertex.x, vertex.y, vertex.z);
+      }
+      bakedPositions.needsUpdate = true;
+      return geometry;
+    }
+    const geometry = reusableGeometry || sourceGeometry.clone(); // Reuses the same ghost buffer on later lunges while keeping it independent of the actor.
+    if (reusableGeometry && reusableGeometry.userData?.afterimageDecimated === true) return null; // Source stopped matching the grid: do not reuse the quarter-density ghost for it.
+    if (reusableGeometry && !source.isSkinnedMesh && !refreshStaticAfterimageGeometry(sourceGeometry, geometry)) return null;
+    if (source.isSkinnedMesh && typeof (source.applyBoneTransform || source.boneTransform) === 'function') {
       const sourcePositions = sourceGeometry.getAttribute?.('position');
       const bakedPositions = geometry.getAttribute?.('position');
-      if (!sourcePositions || !bakedPositions) return geometry;
+      if (!sourcePositions || !bakedPositions) return geometry; // Preserve the old fallback for unconventional portrait geometries without position attributes.
+      if (sourcePositions.count !== bakedPositions.count) {
+        if (!reusableGeometry) geometry.dispose?.(); // A stale pooled topology must not leak its abandoned fresh replacement.
+        return null;
+      }
       source.skeleton?.update?.();
-      const vertex = new THREE.Vector3(); // Reused for every vertex while freezing this one afterimage's current skinned pose.
+      const vertex = new THREE.Vector3(); // Reused across all vertices in this one pose-bake pass.
       for (let i = 0; i < sourcePositions.count; i += 1) {
         vertex.fromBufferAttribute(sourcePositions, i);
-        source.boneTransform(i, vertex);
+        skinVertex(source, i, vertex);
         bakedPositions.setXYZ(i, vertex.x, vertex.y, vertex.z);
       }
       bakedPositions.needsUpdate = true;
       geometry.deleteAttribute?.('skinIndex');
       geometry.deleteAttribute?.('skinWeight');
-      geometry.computeBoundingBox?.();
-      geometry.computeBoundingSphere?.();
+      // These ghosts opt out of frustum culling because their parent transforms
+      // are frozen. Skipping per-sample bounding-volume recomputation is safe.
     }
     return geometry;
   }
@@ -251,73 +395,182 @@
     afterimageRuntimeDebug.active = blinkAfterimages.length;
   }
 
-  function trimAfterimagesToLimit() {
+  function recycleAfterimage(record) {
+    if (!record) return;
+    const pooledAtS = now(); // Starts each detached entry's short idle-retention window.
+    for (const entry of record.entries || []) {
+      entry.mesh?.parent?.remove?.(entry.mesh);
+      entry.pooledAtS = pooledAtS;
+      if (afterimageEntryPool.length >= AFTERIMAGE_MAX_POOLED_ENTRIES) {
+        const evicted = afterimageEntryPool.shift(); // Bounded FIFO prevents inactive NPCs from retaining GPU resources indefinitely.
+        disposeAfterimage({ entries: [evicted] });
+        afterimageRuntimeDebug.poolEvictions += 1;
+      }
+      afterimageEntryPool.push(entry);
+    }
+    afterimageRuntimeDebug.pooled = afterimageEntryPool.length;
+  }
+
+  function pruneAfterimagePool() {
+    if (!afterimageEntryPool.length) return;
+    const t = now(); // Used to expire detached GPU resources even after combat activity stops.
+    if (t - lastAfterimagePoolPruneAtS < 1) return;
+    lastAfterimagePoolPruneAtS = t;
+    for (let i = afterimageEntryPool.length - 1; i >= 0; i -= 1) {
+      if (t - afterimageEntryPool[i].pooledAtS < AFTERIMAGE_POOL_IDLE_S) continue;
+      const entry = afterimageEntryPool.splice(i, 1)[0];
+      disposeAfterimage({ entries: [entry] });
+      afterimageRuntimeDebug.poolEvictions += 1;
+    }
+    afterimageRuntimeDebug.pooled = afterimageEntryPool.length;
+  }
+
+  function takePooledAfterimageEntry(source, sourceMaterials) {
+    for (let i = afterimageEntryPool.length - 1; i >= 0; i -= 1) {
+      const entry = afterimageEntryPool[i];
+      if (entry.sourceGeometry !== source.geometry || entry.sourceSkinned !== !!source.isSkinnedMesh) continue;
+      if (entry.sourceMaterials.length !== sourceMaterials.length) continue;
+      if (!sourceMaterials.every((material, m) => (
+        material === entry.sourceMaterials[m]
+        && AFTERIMAGE_TEXTURE_SLOTS.every((slot, j) => material[slot] === entry.sourceTextures[m][j])
+      ))) continue; // A swapped outfit, face map or material never inherits a stale snapshot.
+      afterimageEntryPool.splice(i, 1);
+      afterimageRuntimeDebug.pooled = afterimageEntryPool.length;
+      return entry;
+    }
+    return null;
+  }
+
+  function refreshPooledAfterimageTextures(entry, sourceMaterials) {
+    // Check all destinations first: a resized/replaced image invalidates the
+    // pooled texture rather than silently drawing a stretched or stale portrait.
+    for (let m = 0; m < sourceMaterials.length; m += 1) {
+      for (const slot of AFTERIMAGE_TEXTURE_SLOTS) {
+        const texture = sourceMaterials[m][slot];
+        if (!texture) continue;
+        const image = texture.image;
+        const canvas = entry.materials[m]?.[slot]?.image;
+        const width = Number(image?.width || image?.videoWidth || image?.naturalWidth) || 0;
+        const height = Number(image?.height || image?.videoHeight || image?.naturalHeight) || 0;
+        if (!image || !canvas?.getContext || canvas.width !== width || canvas.height !== height) return false;
+      }
+    }
+    try {
+      const refreshed = new Set(); // Avoid repainting the same frozen map when map/alphaMap/emissiveMap alias it.
+      for (let m = 0; m < sourceMaterials.length; m += 1) {
+        for (const slot of AFTERIMAGE_TEXTURE_SLOTS) {
+          const sourceTexture = sourceMaterials[m][slot];
+          if (!sourceTexture) continue;
+          const frozen = entry.materials[m][slot];
+          if (refreshed.has(frozen)) continue;
+          refreshed.add(frozen);
+          const canvas = frozen.image;
+          const context = canvas.getContext('2d');
+          if (!context) return false;
+          context.clearRect(0, 0, canvas.width, canvas.height);
+          context.drawImage(sourceTexture.image, 0, 0, canvas.width, canvas.height);
+          frozen.needsUpdate = true;
+          afterimageRuntimeDebug.textureRefreshes += 1;
+        }
+      }
+    } catch (_) { return false; }
+    return true;
+  }
+
+  function trimAfterimagesToLimit(root) {
+    if (root) { // One actor's trail never keeps more than AFTERIMAGE_MAX_PER_ROOT ghosts alive, whatever the global cap allows.
+      let mine = 0;
+      for (const record of blinkAfterimages) if (record.root === root) mine += 1;
+      for (let i = 0; mine >= AFTERIMAGE_MAX_PER_ROOT && i < blinkAfterimages.length;) {
+        if (blinkAfterimages[i].root !== root) { i += 1; continue; }
+        recycleAfterimage(blinkAfterimages.splice(i, 1)[0]);
+        mine -= 1;
+      }
+    }
     while (blinkAfterimages.length >= AFTERIMAGE_MAX_ACTIVE) {
       const oldest = blinkAfterimages.shift();
-      disposeAfterimage(oldest);
+      recycleAfterimage(oldest);
     }
   }
 
   function spawnAfterimageForRoot(root, reason, worldOffsetX = 0, worldOffsetZ = 0, opacityScale = 1) {
+    if (!afterimagesEnabled) return false; // Disabled means no portrait scans, skinning, geometry, canvas work, or GPU allocations.
     if (!(opacityScale > 0) || !Number.isFinite(opacityScale)) return false; // Stationary or fully blocked actions produce no visible blur.
     const THREE = window.THREE;
     const sources = findPortraitMeshes(root);
     const scene = sources.length ? afterimageSceneFor(sources[0]) : null;
     if (!THREE || !sources.length || !scene) return false;
+    scene.updateWorldMatrix?.(true, false);
+    const worldToScene = scene.matrixWorld?.clone?.()?.invert?.() || null; // One parent-space conversion per snapshot, not one per portrait plane.
+    trimAfterimagesToLimit(root); // Free the oldest live record before snapshotting: a full pool can immediately reuse its resources.
     const entries = [];
     for (const source of sources) {
-      source.updateWorldMatrix?.(true, true); // Refresh each portrait plane and its child bones so the frozen snapshot carries the exact current pose/expression frame.
-      const geometry = bakePortraitGeometry(source);
-      if (!geometry) continue;
+      source.updateWorldMatrix?.(true, !!source.isSkinnedMesh); // Refresh parent transforms and, for skinned rigs, the child bones before freezing the pose.
       const sourceMaterials = afterimageMaterialsOf(source);
-      const clones = sourceMaterials.map(material => cloneAfterimageMaterial(material, opacityScale)); // Each clone deep-copies its portrait texture pixels so expression/breathing changes on the live actor cannot alter an existing ghost.
-      if (!clones.length || clones.some(clone => !clone?.material)) {
-        geometry.dispose?.();
-        for (const clone of clones) {
-          clone?.material?.dispose?.();
-          for (const texture of clone?.frozenTextures || []) texture?.dispose?.();
+      let entry = takePooledAfterimageEntry(source, sourceMaterials); // Reuse an exact matching topology; never share live materials or textures.
+      if (entry && (!refreshPooledAfterimageTextures(entry, sourceMaterials) || !bakePortraitGeometry(source, entry.geometry))) {
+        disposeAfterimage({ entries: [entry] });
+        entry = null;
+      }
+      if (!entry) {
+        const geometry = bakePortraitGeometry(source);
+        if (!geometry) continue;
+        const clones = sourceMaterials.map(material => cloneAfterimageMaterial(material, opacityScale)); // New entries freeze independent canvases; later samples draw into those same canvases.
+        if (!clones.length || clones.some(clone => !clone?.material)) {
+          geometry.dispose?.();
+          for (const clone of clones) {
+            clone?.material?.dispose?.();
+            for (const texture of clone?.frozenTextures || []) texture?.dispose?.();
+          }
+          continue;
         }
-        continue;
-      }
-      const materials = clones.map(clone => clone.material);
-      const frozenTextures = clones.flatMap(clone => clone.frozenTextures || []);
-
-      const assignedMaterial = Array.isArray(source.material) ? materials : materials[0];
-      const mesh = new THREE.Mesh(geometry, assignedMaterial);
-      mesh.name = 'combat_portrait_afterimage';
-      mesh.userData.blinkAfterimage = true;
-      mesh.userData.noOutline = true;
-      mesh.frustumCulled = false;
-      mesh.castShadow = false;
-      mesh.receiveShadow = false;
-      mesh.renderOrder = Math.max(Number(source.renderOrder) || 0, 3);
-      mesh.matrixAutoUpdate = false;
-      const worldMatrix = source.matrixWorld.clone(); // Frozen world transform of this visible front/back plane before detaching it from the moving actor hierarchy.
-      worldMatrix.elements[12] += Number(worldOffsetX) || 0;
-      worldMatrix.elements[14] += Number(worldOffsetZ) || 0;
-      scene.updateWorldMatrix?.(true, false);
-      if (scene.matrixWorld?.clone) {
-        const worldToScene = scene.matrixWorld.clone().invert();
-        mesh.matrix.multiplyMatrices(worldToScene, worldMatrix);
+        const materials = clones.map(clone => clone.material);
+        const frozenTextures = clones.flatMap(clone => clone.frozenTextures || []);
+        const assignedMaterial = Array.isArray(source.material) ? materials : materials[0];
+        const mesh = new THREE.Mesh(geometry, assignedMaterial);
+        mesh.name = 'combat_portrait_afterimage';
+        mesh.userData.blinkAfterimage = true;
+        mesh.userData.noOutline = true;
+        mesh.frustumCulled = false;
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+        mesh.matrixAutoUpdate = false;
+        entry = {
+          mesh, geometry, materials, frozenTextures,
+          baseOpacities: materials.map(material => material.opacity),
+          sourceMaterials: sourceMaterials.slice(),
+          sourceTextures: sourceMaterials.map(material => AFTERIMAGE_TEXTURE_SLOTS.map(slot => material[slot])),
+          sourceGeometry: source.geometry,
+          sourceSkinned: !!source.isSkinnedMesh,
+          sourceName: source.name || source.type || null,
+        };
+        afterimageRuntimeDebug.entriesCreated += 1;
       } else {
-        mesh.matrix.copy(worldMatrix);
+        afterimageRuntimeDebug.entriesReused += 1;
       }
-      mesh.matrixWorldNeedsUpdate = true;
-      if (source.layers) mesh.layers.mask = source.layers.mask;
-      entries.push({
-        mesh,
-        geometry,
-        materials,
-        frozenTextures,
-        baseOpacities: materials.map(material => material.opacity),
-        sourceName: source.name || source.type || null,
-      });
+      for (let m = 0; m < entry.materials.length; m += 1) {
+        const material = entry.materials[m];
+        const original = sourceMaterials[m];
+        const sourceOpacity = Number.isFinite(Number(original.opacity)) ? Number(original.opacity) : 1;
+        const baseOpacity = Math.max(0, Math.min(1, AFTERIMAGE_BASE_OPACITY * opacityScale * sourceOpacity)); // Restores fresh opacity after a previous fade.
+        material.opacity = baseOpacity;
+        entry.baseOpacities[m] = baseOpacity;
+        material.color?.copy?.(original.color);
+        material.emissive?.copy?.(original.emissive);
+      }
+      entry.mesh.renderOrder = Math.max(Number(source.renderOrder) || 0, 3);
+      entry.mesh.matrix.copy(source.matrixWorld); // No extra world-matrix allocations on every portrait sample.
+      entry.mesh.matrix.elements[12] += Number(worldOffsetX) || 0;
+      entry.mesh.matrix.elements[14] += Number(worldOffsetZ) || 0;
+      if (worldToScene) entry.mesh.matrix.multiplyMatrices(worldToScene, entry.mesh.matrix);
+      entry.mesh.matrixWorldNeedsUpdate = true;
+      if (source.layers) entry.mesh.layers.mask = source.layers.mask;
+      entries.push(entry);
     }
     if (!entries.length) return false;
 
-    trimAfterimagesToLimit();
     for (const entry of entries) scene.add(entry.mesh);
-    blinkAfterimages.push({ entries, ageS: 0, reason });
+    blinkAfterimages.push({ entries, ageS: 0, reason, root });
     afterimageRuntimeDebug.active = blinkAfterimages.length;
     afterimageRuntimeDebug.spawned += 1;
     if (String(reason).startsWith('enemy-')) afterimageRuntimeDebug.enemySnapshots += 1;
@@ -328,6 +581,7 @@
   }
 
   function spawnAfterimage(reason, worldOffsetX = 0, worldOffsetZ = 0, opacityScale = 1) {
+    if (!afterimagesEnabled) return false;
     const portraits = findPlayerPortraitMeshes();
     if (!portraits.length) return false;
     if (afterimageRuntimeDebug.playerCombatFrown && window.WorldPortraitLife?.isPlayerCombatExpressionApplied?.() === false) return false; // Never snapshot the player's pre-frown face during the brief cache/render handoff at combat entry.
@@ -335,6 +589,7 @@
   }
 
   function spawnHopAfterimages(dxWorld, dzWorld) {
+    if (!afterimagesEnabled) return; // Blink locomotion still works, without emitting the three-hop ghost burst.
     const intensity = distanceAfterimageIntensity(Math.hypot(dxWorld, dzWorld), true); // Blink keeps the original full-strength per-tile rate.
     for (let i = 0; i < AFTERIMAGE_HOP_SAMPLES; i += 1) {
       const fraction = i / AFTERIMAGE_HOP_SAMPLES; // Leaves the destination clear for the live player while bridging the instant hop from its origin.
@@ -343,7 +598,7 @@
   }
 
   function maybeSpawnMovementAfterimage(input) {
-    if (!defensiveHoldActive || !input?.active) return;
+    if (!afterimagesEnabled || !defensiveHoldActive || !input?.active) return;
     const t = now();
     if (t - lastMoveAfterimageAtS < AFTERIMAGE_MOVE_INTERVAL_S) return;
     lastMoveAfterimageAtS = t;
@@ -351,6 +606,7 @@
   }
 
   function updateForcedMovementAfterimages() {
+    if (!afterimagesEnabled) return; // Entire opt-in sampler stays off during normal combat.
     const player = window.Combat?.deps?.player;
     if (!player) return;
     const t = now(); // Shared timestamp keeps dodge/lunge sampling deterministic when both state flags change in one combat tick.
@@ -383,7 +639,7 @@
     const player = deps?.player;
     const hostiles = deps?.hostileObjects;
     if (!player || !hostiles) return;
-    const t = now();
+    const t = afterimagesEnabled ? now() : 0; // Clock only needed for opt-in ghost sampling.
     let playerInCombat = false;
     let enemyCombatants = 0;
     for (const entity of hostiles) {
@@ -395,14 +651,21 @@
         enemyCombatants += 1;
       }
       if (entity.isBandit) window.BanditCombat?.setCombatExpression?.(entity, inCombat); // Bandit/Minion/Lich humanoids share this synchronous frown/resting portrait swap.
-      if (!entity.isBandit || entity.health <= 0 || !entity.avatarRef?.group) continue;
+      if (!afterimagesEnabled || entity.health <= 0 || !entity.avatarRef?.group) continue; // Frown processing remains active even with ghosts off.
+      const dodging = !!(entity.dodging || entity._enemyDodge); // Animals only need trail sampling while actually dodging.
+      if (!entity.isBandit && !dodging) {
+        if (enemyAfterimageMotion.has(entity)) {
+          enemyAfterimageMotion.delete(entity);
+          afterimageTravelByActor.delete(entity);
+        }
+        continue;
+      }
 
       let motion = enemyAfterimageMotion.get(entity);
       if (!motion) {
         motion = { dodgeActive: false, lungeActive: false, lastDodgeAtS: -Infinity, lastLungeAtS: -Infinity };
         enemyAfterimageMotion.set(entity, motion);
       }
-      const dodging = !!(entity.dodging || entity._enemyDodge);
       const travel = updateAfterimageTravel(entity, dodging, !!entity._banditLunging); // Enemy trails use the same actual-distance scale as the player.
       if (dodging && (!motion.dodgeActive || t - motion.lastDodgeAtS >= AFTERIMAGE_FORCED_MOVE_INTERVAL_S)) {
         motion.lastDodgeAtS = t;
@@ -425,20 +688,60 @@
   }
 
   function updateBlinkAfterimages(dt) {
+    if (!afterimagesEnabled) return; // Hidden mode never runs alpha fades or pool maintenance each frame.
     const safeDt = Math.max(0, Number(dt) || 0);
     for (let i = blinkAfterimages.length - 1; i >= 0; i -= 1) {
       const record = blinkAfterimages[i];
       record.ageS += safeDt;
+      if (record.ageS >= AFTERIMAGE_LIFETIME_S) {
+        blinkAfterimages.splice(i, 1);
+        recycleAfterimage(record);
+        continue;
+      }
       const fade = Math.max(0, 1 - record.ageS / AFTERIMAGE_LIFETIME_S);
       for (const entry of record.entries || []) {
         for (let m = 0; m < entry.materials.length; m += 1) entry.materials[m].opacity = entry.baseOpacities[m] * fade;
       }
-      if (record.ageS >= AFTERIMAGE_LIFETIME_S) {
-        blinkAfterimages.splice(i, 1);
-        disposeAfterimage(record);
-      }
     }
     afterimageRuntimeDebug.active = blinkAfterimages.length;
+    pruneAfterimagePool();
+  }
+
+  function setAfterimagesEnabled(enabled) {
+    const next = !!enabled; // Explicit setting choice persisted for later game launches.
+    if (next === afterimagesEnabled) return afterimagesEnabled;
+    afterimagesEnabled = next;
+    try { localStorage.setItem(AFTERIMAGE_SETTING_KEY, next ? '1' : '0'); } catch (_) { /* Storage can be blocked. */ }
+    if (!next) {
+      // Off must release real resources immediately, not merely make existing ghosts invisible.
+      while (blinkAfterimages.length) disposeAfterimage(blinkAfterimages.pop());
+      while (afterimageEntryPool.length) disposeAfterimage({ entries: [afterimageEntryPool.pop()] });
+      afterimageRuntimeDebug.active = 0;
+      afterimageRuntimeDebug.pooled = 0;
+      lastAfterimagePoolPruneAtS = -Infinity;
+    }
+    afterimageTravelByActor = new WeakMap(); // Restart velocity samples without counting all movement while disabled.
+    enemyAfterimageMotion = new WeakMap(); // Restart hostile sample timers after an opt-in change.
+    lastMoveAfterimageAtS = -Infinity;
+    lastDodgeAfterimageAtS = -Infinity;
+    lastLungeAfterimageAtS = -Infinity;
+    dodgeAfterimageWasActive = false;
+    lungeAfterimageWasActive = false;
+    if (typeof document !== 'undefined') {
+      const input = document.getElementById?.('settingCombatAfterimages');
+      if (input && input.checked !== next) input.checked = next;
+    }
+    return next;
+  }
+
+  function bindAfterimageSettings() {
+    if (typeof document === 'undefined') return;
+    const input = document.getElementById?.('settingCombatAfterimages'); // Existing Visual Effects panel; available after parsing.
+    if (!input) return;
+    input.checked = afterimagesEnabled;
+    if (input.dataset?.afterimagePreferenceBound) return;
+    if (input.dataset) input.dataset.afterimagePreferenceBound = '1';
+    input.addEventListener('change', () => setAfterimagesEnabled(input.checked));
   }
 
   function showIframeMissPopup() {
@@ -521,8 +824,10 @@
       originalUpdate(dt);
       updateBaseDodgeEnhancements();
       updateEnemyCombatPresentation();
-      updateForcedMovementAfterimages();
-      updateBlinkAfterimages(dt);
+      if (afterimagesEnabled) {
+        updateForcedMovementAfterimages();
+        updateBlinkAfterimages(dt);
+      } // No snapshot sampling, fading or pooled-geometry pruning when disabled.
     };
     enhancedUpdate.__hobunjiBaseDodgeEnhancements = true;
     window.Combat.update = enhancedUpdate;
@@ -590,7 +895,7 @@
         const spendAmount = quanta * PASSIVE_DRAIN_QUANTUM; // Used as the authored amount passed through normal stamina perks/alchemy/affliction handling.
         passiveDrainCarry = Math.max(0, passiveDrainCarry - spendAmount);
         if (window.ResourceSystem) {
-          window.ResourceSystem.spendStamina(deps.player, Math.min(deps.player.stamina, spendAmount), 'Blink Dodge (passive)');
+          window.ResourceSystem.spendStamina(deps.player, Math.min(deps.player.stamina, spendAmount), 'Blink Dodge (passive)', { actionKind: 'blinkPassive' });
         } else {
           deps.player.stamina = Math.max(0, deps.player.stamina - Math.min(deps.player.stamina, spendAmount));
         }
@@ -621,10 +926,30 @@
       const zipDistancePx = ZIP_DISTANCE_PX * (1 + (stats.zipDistanceMul || 0)); // Used as the one-hop displacement magnitude.
       const startX = deps.player.x; // Used with startY to derive the actual collision-clamped hop displacement for the frozen afterimage burst.
       const startY = deps.player.y; // Used with startX to derive the actual collision-clamped hop displacement for the frozen afterimage burst.
-      const desiredX = deps.player.x + input.x * zipDistancePx; // Used by the existing axis-separated occupancy test.
-      const desiredY = deps.player.y + input.y * zipDistancePx; // Used by the existing axis-separated occupancy test.
-      if (deps.canPlayerOccupy(desiredX, deps.player.y)) deps.player.x = desiredX;
-      if (deps.canPlayerOccupy(deps.player.x, desiredY)) deps.player.y = desiredY;
+      const rs = window.ResourceSystem; // The hop's input already carries Demented steering; compose its dodge distance exactly once.
+      const mobility = rs?.movementMultiplier?.(deps.player, 'dodge') ?? 1;
+      const payment = rs?.spendStamina(deps.player, ZIP_COST * (1 + (stats.zipCostMul || 0)), 'Blink Dodge hop', { actionKind: 'combatDodge', abilityId: 'blinkDodge' }); // Pay once before computing the actual instant dodge budget.
+      const panicMul = payment?.panicSpent > 0 ? (window.FeyIllusions?.dodgeTravelMultiplier?.(deps.player) || 1) : 1;
+      const travelPx = zipDistancePx * mobility * panicMul; // One scalar; no additional movement loop.
+      const motion = rs?.composeMovement?.(deps.player, input.x * travelPx, input.y * travelPx, { mode: 'dodge', scalarApplied: true, rotationApplied: true, reference: travelPx, dt: .2 }); // Instant hop uses a nominal 0.2-second exertion for Footing, independent of frame time.
+      const desiredX = deps.player.x + (motion?.x ?? input.x * travelPx);
+      const desiredY = deps.player.y + (motion?.y ?? input.y * travelPx);
+      const panic = panicMul > 1 ? window.FeyIllusions : null; // Ordinary Blink keeps its authored endpoint behavior.
+      if (panic && window.SweptMove?.sweptMove) {
+        const swept = window.SweptMove.sweptMove(startX,startY,desiredX,desiredY,deps.canPlayerOccupy,true);
+        deps.player.x=swept.x; deps.player.y=swept.y;
+        panic.onDodgeStep?.(deps.player,startX,startY,swept.x,swept.y);
+        if (swept.blockedX || swept.blockedY) {
+          const collision=deps.describeFeyDodgeCollision?.(deps.player,swept,(Number(deps.TILE)||64)*.32,input.x,input.y)||{};
+          panic.onDodgeBlocked?.(deps.player,{...collision,remainingPx:Math.hypot(desiredX-swept.x,desiredY-swept.y)});
+        }
+      } else {
+        if (deps.canPlayerOccupy(desiredX, deps.player.y)) deps.player.x = desiredX;
+        if (deps.canPlayerOccupy(deps.player.x, desiredY)) deps.player.y = desiredY;
+        panic?.onDodgeStep?.(deps.player,startX,startY,deps.player.x,deps.player.y);
+      }
+      if (panic) panic.endDodge?.(deps.player); // Instant contact sequence has no frame-owned roll state.
+      if (motion?.wind) rs.commitMovement?.(deps.player, motion, Math.min(1, Math.hypot(deps.player.x - startX, deps.player.y - startY) / Math.max(.00001, Math.hypot(motion.x, motion.y))));
       const tilePx = Math.max(1, Number(deps.TILE) || 64); // Converts the player's pixel-space hop displacement into the Three.js world-space X/Z used by the portrait mesh.
       spawnHopAfterimages((deps.player.x - startX) / tilePx, (deps.player.y - startY) / tilePx);
       const travel = afterimageTravelByActor.get(deps.player); // Exclude the instantaneous hop from a concurrent ordinary roll/lunge's distance.
@@ -634,7 +959,7 @@
       // Never refuses for lack of stamina — overspending pushes into
       // Exhausted instead (see resource-system.js's spendStamina), same as
       // this game's base dodge (game.js's performDodge).
-      window.ResourceSystem?.spendStamina(deps.player, ZIP_COST * (1 + (stats.zipCostMul || 0)), 'Blink Dodge hop');
+      // Stamina was committed before the native hop above.
       const invulnMs = ZIP_INVULN_S * (1 + (stats.invulnMul || 0)) * 1000; // Used to extend the player's shared iframe deadline for this hop.
       deps.player.invulnUntil = Math.max(deps.player.invulnUntil || 0, performance.now() + invulnMs);
       nextZipAt = t + ZIP_COOLDOWN_S * (1 + (stats.zipCooldownMul || 0));
@@ -734,6 +1059,8 @@
   }
 
   window.HobunjiDodgeFeedback = Object.freeze({
+    afterimagesEnabled: () => afterimagesEnabled, // Used by Settings and manual mobile performance comparisons.
+    setAfterimagesEnabled, // Toggle without a reload; disabling actively disposes all previous ghosts.
     getDebug() {
       const player = window.Combat?.deps?.player;
       const remainingIframeMs = player
@@ -748,6 +1075,7 @@
           ...blinkRuntimeDebug,
           afterimages: {
             ...afterimageRuntimeDebug,
+            enabled: afterimagesEnabled,
             supported: !!window.THREE,
             motion: {
               dodging: dodgeAfterimageWasActive,
@@ -770,12 +1098,20 @@
             afterimageForcedMoveIntervalS: AFTERIMAGE_FORCED_MOVE_INTERVAL_S,
             afterimageHopSamples: AFTERIMAGE_HOP_SAMPLES,
             afterimageMaxActive: AFTERIMAGE_MAX_ACTIVE,
+            afterimageMaxPerRoot: AFTERIMAGE_MAX_PER_ROOT,
+            afterimageDecimateCells: AFTERIMAGE_DECIMATE_CELLS,
+            afterimageMaxPooledEntries: AFTERIMAGE_MAX_POOLED_ENTRIES,
+            afterimagePoolIdleS: AFTERIMAGE_POOL_IDLE_S,
           },
         },
       };
     },
   });
 
+  if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') document.addEventListener?.('DOMContentLoaded', bindAfterimageSettings, { once: true });
+    else bindAfterimageSettings();
+  }
   installIframeMissFeedback();
   installBaseDodgeEnhancements();
   register();

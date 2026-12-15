@@ -4,17 +4,17 @@
   "specialHeadwearRules": false,
   "material": "cloth",
   "tags": [
-    "material:cloth",
-    "hides-facial-hair"
+    "material:cloth"
   ],
   "meta": {
     "name": "Gar Wolf Festival Mask"
   },
   "palette": {
     "layers": {
-      "base": "A",
-      "trim": "B",
-      "accent": "C"
+      "base": "B",
+      "trim": "A",
+      "accent": "C",
+      "fixed": "NONE"
     }
   },
   "parts": {
@@ -57,6 +57,157 @@
             }
           },
           "layerRole": "trim"
+        },
+        "fixed": {
+          "image": {
+            "url": "./assets/cosmetics/clothes/masks/festivalmask_gar-wolf-extras3.png"
+          },
+          "spriteStyle": {
+            "base": {
+              "xform": {
+                "head": {
+                  "ax": -0.2,
+                  "ay": 0,
+                  "scaleX": 2.55,
+                  "scaleY": 2.55,
+                  "rotDeg": 0
+                }
+              }
+            }
+          },
+          "layerRole": "fixed"
+        }
+      }
+    }
+  },
+  "speciesVariants": {
+    "mashtzarr_male": {
+      "parts": {
+        "head": {
+          "layers": {
+            "front": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/masks/festivalmask_gar-wolf_mashtzarr_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "base"
+            },
+            "trim": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/masks/festivalmask_gar-wolf-extras1_mashtzarr_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "trim"
+            },
+            "fixed": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/masks/festivalmask_gar-wolf-extras3_mashtzarr_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "fixed"
+            }
+          }
+        }
+      }
+    },
+    "mashtzarr_female": {
+      "parts": {
+        "head": {
+          "layers": {
+            "front": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/masks/festivalmask_gar-wolf_mashtzarr_f.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "base"
+            },
+            "trim": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/masks/festivalmask_gar-wolf-extras1_mashtzarr_f.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "trim"
+            },
+            "fixed": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/masks/festivalmask_gar-wolf-extras3_mashtzarr_f.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "fixed"
+            }
+          }
         }
       }
     }

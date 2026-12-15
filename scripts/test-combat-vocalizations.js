@@ -152,7 +152,7 @@ vm.runInContext(voiceOwnerSource, context, { filename: 'character-voice-owner.js
 vm.runInContext(source, context, { filename: 'combat-vocalizations.js' });
 
 assert(context.window.CombatVocalizations, 'runtime API should install');
-assert.equal(context.window.CombatVocalizations.version, 5);
+assert.ok(Number(context.window.CombatVocalizations.version) >= 5, 'shared combat voice runtime must satisfy the existing v5 API contract across additive version bumps');
 assert.equal(typeof scheduledBreath, 'function', 'breath loop should use shared scheduler');
 
 const chargePlan = context.window.CombatVocalizations.chargeRatePlan(1.2, 4, 1.25);
@@ -171,7 +171,7 @@ assert.match(animalPlaybackSource, /extraWetBase/, 'generic combat one-shots rou
 assert.match(source, /__combatVocalWet = window\.EnvironmentalReverb\?\.connectWetNode/, 'custom charge playback also sends into the current environmental reverb space');
 assert.match(animalPlaybackSource, /function stop\(fadeOutS = 0\)/, 'shared processed voice handles must support click-safe fade stops');
 assert.match(banditSource, /voiceCategory: 'combo'/, 'NPC combo attacks must carry semantic vocal metadata');
-assert.match(banditSource, /isComboFinisher: isFinalStep/, 'NPC combo finishers must carry their actual final-step flag so short skeleton grunts never replace their finishers');
+assert.match(banditSource, /isComboFinisher:\s*isFinalStep\s*&&\s*finalImpact/, 'NPC combo finishers must carry the final-step and final-impact flags so interior strikes do not get finisher vocalizations');
 assert.match(banditSource, /voiceCategory: 'quickAttack'/, 'NPC quick attacks must carry semantic vocal metadata');
 assert.match(banditSource, /voiceCategory: 'offensiveHold'/, 'NPC charged attacks must carry semantic vocal metadata');
 assert.match(source, /chargeRatePlan\(audibleBuffer\.duration/, 'charge duration math uses the silence-trimmed audible buffer');
@@ -229,6 +229,26 @@ const beforeDirect = played.length;
 emit(listeners, 'hobunji-resource-change', { entity: player, delta: -30, immediate: true, reason: 'damage' });
 assert.equal(played.length, beforeDirect + 1);
 assert(played.at(-1).url.includes('sfx_pain_'));
+
+// Affliction pain must win against a grunt, but never duplicate its flagged damage event.
+played.at(-1).handle.finish();
+now = 22000;
+const punishmentOwner = W.CharacterVoiceOwner.request(player, { kind: 'active', priority: W.CharacterVoiceOwner.priorities.active });
+const beforePunishment = played.length;
+emit(listeners, 'hobunji-resource-change', { entity: player, delta: -5, immediate: true, actionPunishment: true });
+assert.equal(played.length, beforePunishment, 'tagged Wounded/Infected events do not double-play');
+W.CombatVocalizations.playAfflictionPunishment(player, 5, 'staminaSpend');
+assert.equal(played.length, beforePunishment + 1, 'action punishment vocalizes over the action grunt');
+assert.equal(punishmentOwner.preempted, true);
+assert(played.at(-1).url.includes('sfx_pain_'));
+assert.equal(W.CombatVocalizations.debugSnapshot().lastPain.cause, 'staminaSpend');
+W.CombatVocalizations.playAfflictionPunishment(player, 1, 'staminaSpend');
+assert.equal(played.length, beforePunishment + 1, 'continuous punishment is throttled');
+played.at(-1).handle.finish();
+now += 501;
+W.CombatVocalizations.playAfflictionPunishment(player, 2, 'windblownStamina');
+assert.equal(played.length, beforePunishment + 2, 'punishment repeats at the authored cadence');
+played.at(-1).handle.finish();
 
 // DoT vocalizations throttle to the authored half-second cadence.
 now = 30000;
@@ -324,6 +344,13 @@ assert.equal(played.at(-1).volume, 0.9 * 0.25, 'distant NPC pain uses 3D attenua
 assert(played.at(-1).lowpassHz < 18000, 'far NPC pain loses direct high frequencies');
 played.at(-1).handle.finish();
 
+const beforeNpcPunishment = played.length;
+W.CombatVocalizations.playAfflictionPunishment(npc, 4, 'staminaSpend');
+assert.equal(played.length, beforeNpcPunishment + 1, 'NPC punishment uses the same pain path');
+assert(played.at(-1).pitchSemitones > 7.5, 'NPC punishment preserves species/gender pitch');
+assert.equal(played.at(-1).panX, 0.5, 'NPC punishment remains spatial');
+played.at(-1).handle.finish();
+
 scheduledBreath({ timestamp: 51000 });
 assert(played.at(-1).url.includes('heavybreath_'), 'tracked winded NPC should emit heavy breathing');
 assert(played.at(-1).pitchSemitones > 7.5, 'NPC breathing uses NPC species/gender pitch');
@@ -361,45 +388,32 @@ W.CombatVocalizations.forgetEntity(npc);
 assert.equal(W.CombatVocalizations.debugSnapshot().trackedNpcBreathers, 0, 'despawn releases retained NPC references');
 assert.equal(played.at(-1).stopped, true, 'despawn fades the current NPC voice');
 
-// Active visual phases own both voice timing and the queue; the return tail is cosmetic.
+// Voice uses authored visual timing but cannot change gameplay recovery, time or eligibility.
 emit(docListeners, 'hobunjiPlayerReady');
-let visualRemainingS = 1.3; // Includes 0.2s windup, 0.1s strike, 0.7s hold, and 0.3s return.
+let visualRemainingS = 1.3;
+let authoritativeGate = 1;
+W.Combat.attackStartDelayS = () => authoritativeGate; // Real Combat gate is exercised in test-player-attack-timing.
 W.Combat.deps.getWeaponAttackTimeline=()=>({remainingS:visualRemainingS,activeRemainingS:Math.max(0,visualRemainingS-0.3),windupRemainingS:0.2,strikeRemainingS:Math.max(0,visualRemainingS-1.0),holdEndRemainingS:Math.max(0,visualRemainingS-0.3)});
 W.AudioSystem.gameAudioConfig=()=>({enabled:false});
 abilities.get('swingCombo').onTap();
-assert(Math.abs(W.CombatVocalizations.attackStartDelayS()-1)<1e-9,'muted attacks wait through Hold only');
-assert(Math.abs(stagedSpec.recoverS-0.7)<1e-9,'staged recovery includes hold but excludes return');
-const beforePhase = W.CombatVocalizations.debugSnapshot().lastStrike; // Windup must retain its charge voice until the exact boundary.
+assert.equal(W.CombatVocalizations.attackStartDelayS(),1,'muted voice exposes the core gate');
+assert.equal(stagedSpec.recoverS,undefined,'audio must not extend gameplay recovery');
+const beforePhase = W.CombatVocalizations.debugSnapshot().lastStrike;
 stagedSpec.onUpdate({t:0.19});
 assert.deepEqual(W.CombatVocalizations.debugSnapshot().lastStrike,beforePhase);
 stagedSpec.onUpdate({t:0.2});
-assert(Math.abs(W.CombatVocalizations.debugSnapshot().lastStrike.durationS-0.8)<1e-9,'second grunt spans Windup through Strike and the whole hold');
+assert(Math.abs(W.CombatVocalizations.debugSnapshot().lastStrike.durationS-0.8)<1e-9,'release voice still spans the authored visual strike and hold');
 assert.equal(W.CombatVocalizations.debugSnapshot().lastStrike.category,'combo');
 stagedSpec.onStrike({t:0.3});
-assert(Math.abs(W.CombatVocalizations.debugSnapshot().lastStrike.durationS-0.8)<1e-9,'impact does not restart the release voice');
-stagedAction.t=0.99;
-visualRemainingS=0.31;
-assert(Math.abs(W.CombatVocalizations.attackStartDelayS()-0.01)<1e-9,'queue still waits during the final Hold interval');
-stagedAction.t=1;
-visualRemainingS=0.3;
-assert.equal(W.CombatVocalizations.attackStartDelayS(),0,'tracked action and visual timeline both release the queue before return');
-stagedSpec.onComplete(stagedAction);
-stagedAction.phase='done';
-assert.equal(W.CombatVocalizations.attackStartDelayS(),0,'completed actions cannot reinstate the return delay');
-emit(docListeners, 'hobunjiPlayerReady');
-assert.equal(W.CombatVocalizations.attackStartDelayS(),0,'return tail does not gate attacks after old actions are cleared');
-// Below 25 fps gameLoop clamps dt, so the staged clock must follow the wall-clock utterance instead.
-visualRemainingS = 1.3;
-abilities.get('swingCombo').onTap();
-const slowAction = stagedAction;
-now += 200;
-slowAction.t = 0.04; // One clamped frame of game time.
+assert(Math.abs(W.CombatVocalizations.debugSnapshot().lastStrike.durationS-0.8)<1e-9,'impact does not restart the voice');
+authoritativeGate=0;
+assert.equal(W.CombatVocalizations.attackStartDelayS(),0,'audio cannot reinstate the gate during the cosmetic tail');
+assert.equal(W.CombatVocalizations.attackQueueOpen(),true,'audio never rejects windup buffering');
+const slowAction=stagedAction;
+now+=5000;
+slowAction.t=0.04;
 stagedSpec.onUpdate(slowAction);
-assert(Math.abs(slowAction.t-0.2)<1e-9,'player attack clock advances by real elapsed time');
-assert(Math.abs(W.CombatVocalizations.attackStartDelayS()-0.8)<1e-9,'queue ends with the utterance, not the slower game clock');
-now += 5000;
-stagedSpec.onUpdate(slowAction);
-assert(Math.abs(slowAction.t-0.45)<1e-9,'a long pause catches up at most 0.25s per frame');
+assert.equal(slowAction.t,0.04,'audio cannot advance the gameplay clock or bypass hit-stop');
 stagedSpec.onComplete(slowAction);
 slowAction.phase='done';
 // Flurry: one utterance per strike, mapped over its whole Windup -> Strike -> hold.
@@ -415,7 +429,7 @@ console.log('shared animation timeline voice and queue timing: ok');
 const gameSource = fs.readFileSync(path.join(__dirname,'..','docs','game.js'),'utf8'); // Executes the real visual timeline bridge, including explicit and automatic hold endpoints.
 const timelineContext = {activeTool:'weapon',combatSwingAnim:'thrust',toolSwingT:1.3,toolSwingDur:1.3,combatSwingWindupFrac:0.2/1.3,combatSwingStrikeFrac:0.3/1.3,combatSwingHoldS:0.7,combatSwingHeld:false}; // Animation clock at Neutral.
 vm.createContext(timelineContext);
-vm.runInContext(gameSource.slice(gameSource.indexOf('      function getWeaponAttackTimeline()'),gameSource.indexOf('      // Ranged actions supply separate load/fire pose sets')),timelineContext);
+vm.runInContext(gameSource.slice(gameSource.indexOf('      function getWeaponAttackTimeline('),gameSource.indexOf('      // Ranged actions supply separate load/fire pose sets')),timelineContext);
 assert.equal(timelineContext.getWeaponAttackTimeline().remainingS,1.3);
 assert(Math.abs(timelineContext.getWeaponAttackTimeline().activeRemainingS-0.65)<1e-9,'input gate ends halfway through the 0.7s hold');
 assert(Math.abs(timelineContext.getWeaponAttackTimeline().strikeRemainingS-0.3)<1e-9);
@@ -452,7 +466,7 @@ for (const [speciesId, genders] of Object.entries(W.CombatVocalizations.getConfi
     };
     const isSkeleton = speciesId === 'mao-ao-skeleton' || speciesId === 'harlyao-skeleton'; // Both ordinary skeleton species use the dedicated shared shriek recording.
     const expectedGain = isSkeleton ? 1 : profile.gain; // Their old human-vocal modulation muted them; their new special voice is audible.
-    const expectedPitch = profile.pitchSemitones + (isSkeleton ? 3 : 1.47); // Math.random() = 0.99 selects +3 of the seven shriek semitone variants.
+    const expectedPitch = profile.pitchSemitones + (isSkeleton ? 3 : 1.5); // Math.random() = 0.99 selects +3 of the seven shriek semitone variants, and the top (+span) of the five ordinary grunt pitch steps.
     const expectedTempo = profile.tempo; // The incomplete "3x" phrase must not introduce any skeleton speed change.
     const skeletonShriekUrl = 'assets/audio/sfx/utterances/sfx_skeletonshriek_1.ogg'; // Verified shipped OGG source and runtime routing target.
     for (const category of ['combo', 'quickAttack', 'offensiveHold']) {
@@ -494,7 +508,7 @@ for (const [speciesId, genders] of Object.entries(W.CombatVocalizations.getConfi
     played.at(-1).handle.finish();
     scheduledBreath({ timestamp: 100000 });
     assert(isSkeleton ? played.at(-1).url === skeletonShriekUrl : played.at(-1).url.includes('heavybreath_'), 'skeleton breathing uses the shriek, other humanoids retain breath audio');
-    assert(Math.abs(played.at(-1).pitchSemitones - (isSkeleton ? expectedPitch : profile.pitchSemitones + 0.2156)) < 1e-9, `${actor.id}/breath pitch`);
+    assert(Math.abs(played.at(-1).pitchSemitones - (isSkeleton ? expectedPitch : profile.pitchSemitones + 0.22)) < 1e-9, `${actor.id}/breath pitch`);
     assert.equal(played.at(-1).tempo, expectedTempo);
     assert.equal(played.at(-1).volume, Math.min(1, 0.72 * expectedGain));
     const breathEntry = played.at(-1); // Dodge must preempt this actor's breathing with the shared click-safe handoff.
@@ -509,6 +523,27 @@ for (const [speciesId, genders] of Object.entries(W.CombatVocalizations.getConfi
     assert.equal(W.CombatVocalizations.debugSnapshot().lastDodge.intensity, 1);
     W.CombatVocalizations.forgetEntity(actor);
   }
+}
+// All live Rootledoot ranks use the same extended pitch for ordinary grunts, pain, breath and dodge.
+for(const rank of ['grunt','lieutenant','captain']){
+  const actor={id:'root-voice-'+rank,health:80,maxHealth:100,stamina:50,maxStamina:100,rootledoot:true,rootledootBig:rank==='captain',enemyClass:'rootledoot',rosterRecord:{rootledoot:true,appearance:{speciesId:'mao-ao',gender:'male'}}};
+  const before=played.length;
+  W.CombatVocalizations.playStrikeGrunt(actor,'combo','root-audit');
+  assert.equal(played.length,before+1);
+  assert.equal(played.at(-1).pitchSemitones,28.5);
+  assert.equal(played.at(-1).pitchMaxSemitones,30);
+  played.at(-1).handle.finish();
+  emit(listeners,'hobunji-resource-change',{entity:actor,delta:-1,immediate:true});
+  assert.equal(played.at(-1).pitchSemitones,28.5);
+  assert.equal(played.at(-1).pitchMaxSemitones,30);
+  played.at(-1).handle.finish();
+  scheduledBreath({timestamp:100000});
+  assert(Math.abs(played.at(-1).pitchSemitones-27.22)<1e-9);
+  assert.equal(played.at(-1).pitchMaxSemitones,30);
+  W.CombatVocalizations.playDodge(actor);
+  assert.equal(played.at(-1).pitchSemitones,28.5);
+  assert.equal(played.at(-1).pitchMaxSemitones,30);
+  W.CombatVocalizations.forgetEntity(actor);
 }
 assert.equal(W.CombatVocalizations.playDodge(null), null, 'missing actors are ignored');
 assert.equal(W.CombatVocalizations.playDodge({}), null, 'animals do not acquire humanoid dodge vocals');
@@ -528,7 +563,7 @@ W.Audio = function Audio(url) { // Captures HTMLAudioElement properties without 
 W.__hobunjiPlayerProfile = { appearance: { speciesId: 'mashtzarr', gender: 'male' } };
 const nativeDodge = W.CombatVocalizations.playDodge(player); // Native-only browsers couple speed/pitch, but keep authored voice identity.
 assert.equal(nativeDodge.snd.preservesPitch, false);
-assert(Math.abs(nativeDodge.snd.playbackRate - ((1 / 0.75) * Math.pow(2, (-6 + 1.47) / 12))) < 1e-9);
+assert(Math.abs(nativeDodge.snd.playbackRate - ((1 / 0.75) * Math.pow(2, (-6 + 1.5) / 12))) < 1e-9);
 assert.equal(nativeDodge.independentPitch, false);
 W.CharacterVoiceOwner.release(nativeDodge.claim);
 player.stamina = 5;
@@ -539,7 +574,7 @@ now += 6000; // Simulates an unavailable module after the bounded startup retry 
 scheduledBreath({ timestamp: 150100 });
 const nativeBreathDebug = W.CombatVocalizations.debugSnapshot().lastBreath; // Confirms that the native-only path still transposes a winded player's voice.
 assert.equal(nativeBreathDebug.independentPitch, false);
-assert(Math.abs(nativeBreathDebug.pitchSemitones - (-6 + 0.2156)) < 1e-9, 'native breathing retains the authored Mashtzarr male pitch shift and subtle randomized variation');
+assert(Math.abs(nativeBreathDebug.pitchSemitones - (-6 + 0.22)) < 1e-9, 'native breathing retains the authored Mashtzarr male pitch shift and subtle randomized variation');
 assert.equal(W.CharacterVoiceOwner.current(player)?.kind, 'breath');
 W.CharacterVoiceOwner.stop(player, 0);
 
@@ -551,7 +586,7 @@ const dodgeContext = vm.createContext({
   player: dodgeActor, DODGE_STAMINA_COST: 18, DODGE_DUR_S: 0.22, DODGE_COOLDOWN_S: 0.5, DODGE_IFRAME_MS: 250,
   beginSomersaultRecovery: () => true, performance: { now: () => 0 }, Math,
 }); // Exact closure dependencies needed by performDodge.
-vm.runInContext(gameSource.slice(gameSource.indexOf('      function performDodge()'), gameSource.indexOf('      // Single dedicated "context action" button')), dodgeContext);
+vm.runInContext(gameSource.slice(gameSource.indexOf('      function performDodge(backwardWhenIdle = false)'), gameSource.indexOf('      // Dodge owns evasion', gameSource.indexOf('      function performDodge(backwardWhenIdle = false)'))), dodgeContext);
 assert.equal(dodgeContext.performDodge(), true);
 assert.equal(ordinaryDodgeCalls, 1);
 assert.equal(dodgeContext.performDodge(), false);
@@ -606,7 +641,7 @@ console.log('all species/gender combat voice profiles, dodge duration, native fa
         });
         for (let turn = 0; turn < 20 && !token.ready && !token.done; turn++) await Promise.resolve();
         assert.equal(token.ready, true, `${speciesId}/${gender}/${category} renders`);
-        assert(Math.abs(token.pitchSemitones - (profile.pitchSemitones + (isSkeleton ? 3 : 1.47))) < 1e-9, `${speciesId}/${gender}/${category} modulation`);
+        assert(Math.abs(token.pitchSemitones - (profile.pitchSemitones + (isSkeleton ? 3 : 1.5))) < 1e-9, `${speciesId}/${gender}/${category} modulation`);
         assert.equal(token.output.gain.value, 0.86 * (isSkeleton ? 1 : profile.gain), 'timed voice master preserves the enabled special skeleton recording');
         assert.equal(token.output.__combatVocalDistanceGain?.gain.value, 1, 'distance-following attenuation is a separate gain node');
         assert.equal(renders.at(-1).pitchSemitones, token.pitchSemitones);
@@ -619,6 +654,22 @@ console.log('all species/gender combat voice profiles, dodge duration, native fa
       }
     }
   }
+  const rootTimed={id:'root-timed',health:80,rootledoot:true,rosterRecord:{rootledoot:true,appearance:{speciesId:'mao-ao',gender:'male'}}}; // Real timed attack and prewarm must pass the same extended pitch limit.
+  const beforeRootRender=renders.length;
+  const preset=W.CombatVocalizations.prewarmStrikeGrunt(rootTimed,'combo',.6);
+  for(let turn=0;turn<30&&renders.length===beforeRootRender;turn++)await Promise.resolve();
+  assert(renders.length>beforeRootRender,'Rootledoot prewarm actually renders');
+  const prewarmOpts=renders.at(-1);
+  assert.equal(prewarmOpts.pitchSemitones,28.5);
+  assert.equal(prewarmOpts.pitchMaxSemitones,30);
+  const rootToken=W.CombatVocalizations.playStrikeGrunt(rootTimed,'combo','root-timed',.6,0,preset);
+  // playStrikeGrunt returns its diagnostic record, not the live token; wait for the recorded timed render.
+  for(let turn=0;turn<30&&renders.length===beforeRootRender+1;turn++)await Promise.resolve();
+  assert(renders.length>beforeRootRender+1,'Rootledoot timed strike actually renders');
+  assert.equal(renders.at(-1).pitchSemitones,prewarmOpts.pitchSemitones);
+  assert.equal(renders.at(-1).pitchMaxSemitones,prewarmOpts.pitchMaxSemitones);
+  assert.equal(renders.at(-1).tempo,prewarmOpts.tempo);
+  W.CombatVocalizations.forgetEntity(rootTimed);
   // Exercise the real staged NPC vocal hook: ordinary skeleton combo steps should have
   // ONE shortened shriek across a living NPC's entire combined windup-and-strike vocal window, with no pitch shift.
   const livingComboActor = { id: 'living-combo-probe', health: 80, appearance: { speciesId: 'harlyao', gender: 'male' } }; // Living control case provides the same authored combo attack timing.
@@ -718,6 +769,30 @@ console.log('all species/gender combat voice profiles, dodge duration, native fa
   assert.equal(timedReleaseB.cancelled, true, 'despawn must clean up the middle release');
   assert.equal(timedReleaseC.cancelled, true, 'despawn must clean up the newest release');
   assert.equal(claims().length, 0, 'despawn must clear all release claims');
+  const coffinSkeleton = { id:'coffin-emergence-alert-probe', health:80,
+    rosterRecord:{appearance:{speciesId:'harlyao-skeleton',gender:'male'}} }; // Distinct actor verifies the coffin's preplayed scream survives an idle transition.
+  assert.equal(W.CombatVocalizations.suppressSkeletonCoffinSpawnAlert(coffinSkeleton),true);
+  W.CombatVocalizations.onHostileAlertState(coffinSkeleton,false); // Spawn AI may report idle before noticing the player.
+  const beforeCoffinAlert=played.length; // Neither opening nor the first active detection may replay the shriek through combat voices.
+  assert.equal(W.CombatVocalizations.onHostileAlertState(coffinSkeleton,true),null);
+  assert.equal(played.length,beforeCoffinAlert,'the already-heard coffin shriek is not doubled by AI detection');
+  assert.equal(W.CombatVocalizations.onHostileAlertState(coffinSkeleton,true),null,'repeated active ticks remain silent');
+  W.CombatVocalizations.onHostileAlertState(coffinSkeleton,false);
+  W.CombatVocalizations.onHostileAlertState(coffinSkeleton,true);
+  assert.equal(W.CombatVocalizations.debugSnapshot().lastAlert.entity,'coffin-emergence-alert-probe',
+    'a later genuine combat re-entry can still use the normal skeleton alarm');
+  W.CombatVocalizations.forgetEntity(coffinSkeleton);
+  const delayedCoffin = { id:'coffin-late-detection-probe', health:80,
+    rosterRecord:{appearance:{speciesId:'harlyao-skeleton',gender:'male'}} }; // Later detection is a new combat event, not a duplicate opening.
+  assert.equal(W.CombatVocalizations.suppressSkeletonCoffinSpawnAlert(delayedCoffin),true);
+  now+=4000; // Exceeds the short emergence grace; do not permanently mute a skeleton's first detection.
+  W.CombatVocalizations.onHostileAlertState(delayedCoffin,true);
+  assert.equal(W.CombatVocalizations.debugSnapshot().lastAlert.entity,'coffin-late-detection-probe',
+    'a genuinely later combat alert is allowed after the opening-scream grace expires');
+  W.CombatVocalizations.forgetEntity(delayedCoffin);
+  now-=4000;
+
+
   console.log('time-stretched release grunts overlap through followup attacks and clean up independently: ok');
   console.log('all species/gender profiles reach timed charge/combo/quick/held renderers: ok');
 })().catch(error => { console.error(error); process.exitCode = 1; });

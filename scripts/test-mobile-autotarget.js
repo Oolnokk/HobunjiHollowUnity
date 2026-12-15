@@ -13,19 +13,28 @@ assert.equal(preference(false).isAutoTargetEnabled(), false, 'fresh mobile start
 assert.equal(preference(false, 'false').isAutoTargetEnabled(), false, 'mobile saved off is respected');
 assert.equal(preference(false, null, true).isAutoTargetEnabled(), false, 'blocked storage starts off');
 assert.equal(preference(false, 'true').isAutoTargetEnabled(), false, 'saved on cannot enable targeting automatically');
+const disabledMobile = preference(false, 'true'); // Execute the shipped feature gate, not an enabled fixture.
+assert.equal(disabledMobile.autoTargetAvailable, false);
+assert.equal(disabledMobile.setAutoTargetEnabled(true), false, 'mobile activation cannot bypass the feature gate');
+assert.equal(disabledMobile.autoTargetSettingsSnapshot().preferenceEnabled, false);
+assert.equal(disabledMobile.mountAutoTargetSetting(), false, 'disabled setting never mounts or touches DOM');
 const desktop = preference(true, 'true'); // Desktop fixture must stay manual regardless of preference changes.
 assert.equal(desktop.isAutoTargetEnabled(), false);
 desktop.setAutoTargetEnabled(true);
 assert.equal(desktop.isAutoTargetEnabled(), false, 'desktop cannot enable assist');
 
-const targetContext = { isDesktop:false,enabled:true,window:{Combat:{input:{isAutoTargetEnabled:()=>targetContext.enabled},attackAlignmentStep:(p,c,dt,o)=>({eligible:Math.abs(Math.atan2(c.y-p.y,c.x-p.x)-o.facing)<=o.halfConeRad,deltaRad:Math.atan2(c.y-p.y,c.x-p.x)-o.facing})},RangedWeapons:{playerLockRangePx:()=>100}},heldMode:'tool',activeTool:'ranged',equipmentSlots:{weapon:'sword',ranged:'bow'},TILE:10,combatConfig:()=>({autoTargetRangeTiles:4}),player:{x:0,y:0},currentArea:'farm',hostileObjects:[],manualAutoTarget:null,meleeAttackTargetLock:null,mobileArchCombatAim:null,currentMeleeAimAngle:()=>0,angleDiff:(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b)),invalidateAutoTargetCache(){} }; // Executes the shared selector against changing actor state.
+const targetContext = { isDesktop:false,enabled:true,window:{Combat:{input:{autoTargetAvailable:true,isAutoTargetEnabled:()=>targetContext.enabled},attackAlignmentStep:(p,c,dt,o)=>({eligible:Math.abs(Math.atan2(c.y-p.y,c.x-p.x)-o.facing)<=o.halfConeRad,deltaRad:Math.atan2(c.y-p.y,c.x-p.x)-o.facing})},RangedWeapons:{playerLockRangePx:()=>100}},heldMode:'tool',activeTool:'ranged',equipmentSlots:{weapon:'sword',ranged:'bow'},TILE:10,combatConfig:()=>({autoTargetRangeTiles:4}),player:{x:0,y:0},currentArea:'farm',hostileObjects:[],manualAutoTarget:null,meleeAttackTargetLock:null,mobileArchCombatAim:null,currentMeleeAimAngle:()=>0,angleDiff:(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b)),invalidateAutoTargetCache(){} }; // Executes the shared selector against changing actor state.
+{ const cycle = {}; vm.runInNewContext(fs.readFileSync('docs/js/auto-target-cycle.js', 'utf8'), { window: cycle }); targetContext.window.AutoTargetCycle = cycle.AutoTargetCycle; } // The real ordering helper game.js loads first.
 vm.createContext(targetContext);
 function load(start,end) { vm.runInContext(game.slice(game.indexOf(start),game.indexOf(end,game.indexOf(start))),targetContext); }
-load('      function mobileAutoTargetEnabled()', '      const mobileAutoTargetView');
+targetContext.resetAutoTargetCameraTracking=()=>{}; // Selector-only fixture has no camera pose state.
+load('      function rangedAutoTargetBlocked()', '      const mobileAutoTargetView');
 load('      function autoTargetCandidateValid(', '      function autoTargetVisible(');
 load('      function meleeWeaponOut()', '      function commitMeleeAttackFacing(');
 load('      function meleeAttackTargetCandidate(', '      function computeAutoTarget(');
 load('      function computeAutoTarget(', '      function invalidateAutoTargetCache(');
+targetContext.window.Mounts = { isMountedActor: () => targetContext.mounted === true }; // Exercise the mounted gate.
+targetContext.mounted = true;
 targetContext.activeCameraAzimuthRad = () => Math.PI / 2;
 load('      function targetStickWorldAngle(', '      function swapAutoTarget(');
 assert(Math.abs(targetContext.targetStickWorldAngle(1,0) + Math.PI/2)<1e-8,'target stick follows rotated camera right');
@@ -36,6 +45,22 @@ const near = {id:'near',health:10,x:15,y:0,areaId:'farm'}; // Initial nearest ra
 const east = {id:'east',health:10,x:30,y:3,areaId:'farm'}; // Slightly farther directional choice.
 const south = {id:'south',health:10,x:0,y:25,areaId:'farm'}; // Stick's south candidate.
 targetContext.hostileObjects=[near,east,south];
+assert.equal(targetContext.computeAutoTarget(),near);
+targetContext.mounted=false;
+assert.equal(targetContext.computeAutoTarget(),null,'on-foot ranged lock is cleared');
+assert.equal(targetContext.computeAutoTarget(true),null,'on-foot ranged preview is blocked');
+assert.equal(targetContext.swapAutoTarget(0),false,'on-foot ranged cannot swap locks');
+assert.equal(targetContext.toggleLockOn(),false,'on-foot ranged cannot explicitly acquire a lock');
+targetContext.mounted=true;
+assert.equal(targetContext.computeAutoTarget(),near,'mounted ranged can acquire again');
+assert.equal(targetContext.toggleLockOn(),true,'mounted ranged explicit lock-on succeeds');
+assert.equal(targetContext.activeTool,'ranged','mounted lock-on does not switch to melee');
+assert.equal(targetContext.toggleLockOn(),false,'explicit lock can be released');
+assert.equal(targetContext.computeAutoTarget(),near,'mobile fixture reacquires after release');
+targetContext.activeTool='weapon';
+assert.equal(targetContext.toggleLockOn(),true,'explicit melee lock still succeeds');
+assert.equal(targetContext.toggleLockOn(),false,'melee lock can be released');
+targetContext.activeTool='ranged';
 assert.equal(targetContext.computeAutoTarget(),near);
 east.x=10;
 assert.equal(targetContext.computeAutoTarget(),near,'closer entrant does not steal valid lock');
@@ -70,14 +95,66 @@ targetContext.enabled=true;targetContext.isDesktop=true;
 assert.equal(targetContext.computeAutoTarget(),null,'desktop ranged stays manual');
 assert.equal(targetContext.swapAutoTarget(0),false,'desktop cannot swap an assisted target');
 
+// Verify cycling, wraparound, hostile successor selection, and never replacing desktop lock-on with passive prey.
+targetContext.isDesktop=false; targetContext.enabled=true; targetContext.activeTool='ranged';
+const leftTarget={id:'left-cycle',health:10,x:-20,y:20,areaId:'farm',state:'idle'}; // Leftmost screen candidate.
+const middleTarget={id:'middle-cycle',health:10,x:0,y:20,areaId:'farm',state:'idle'}; // Selected target before player cycling.
+const rightTarget={id:'right-cycle',health:10,x:20,y:20,areaId:'farm',state:'chase'}; // Actual pursuing enemy eligible to inherit a fallen lock.
+targetContext.activeCameraAzimuthRad=()=>0;
+targetContext.hostileObjects=new Set([leftTarget,middleTarget,rightTarget]); // game.js holds hostiles in a Set; an array fixture hid "hostileObjects.filter is not a function".
+targetContext.manualAutoTarget=middleTarget;
+assert.equal(targetContext.cycleAutoTarget(1),true,'right selects the next visible target');
+assert.equal(targetContext.manualAutoTarget,rightTarget);
+assert.equal(targetContext.cycleAutoTarget(1),true,'cycling at the right edge wraps to the left');
+assert.equal(targetContext.manualAutoTarget,leftTarget);
+assert.equal(targetContext.cycleAutoTarget(-1),true,'cycling at the left edge wraps to the right');
+assert.equal(targetContext.manualAutoTarget,rightTarget);
+targetContext.manualAutoTarget=middleTarget; middleTarget.health=0;
+assert.equal(targetContext.computeAutoTarget(),rightTarget,'a pursuing enemy inherits a dead target ahead of idle prey');
+rightTarget.x=150; targetContext.manualAutoTarget=middleTarget;
+assert.equal(targetContext.computeAutoTarget(),rightTarget,'a chasing enemy is eligible anywhere within lock retention range');
+rightTarget.x=20; targetContext.isDesktop=true;
+vm.runInContext('desktopLockOnActive = true',targetContext);
+targetContext.manualAutoTarget=middleTarget;
+assert.equal(targetContext.computeAutoTarget(),rightTarget,'desktop lock-on also reacquires chasing enemies');
+rightTarget.state='idle'; targetContext.manualAutoTarget=middleTarget;
+assert.equal(targetContext.computeAutoTarget(),null,'desktop lock-on releases instead of locking passive prey');
+vm.runInContext('desktopLockOnActive = false',targetContext);
+targetContext.isDesktop=false; targetContext.manualAutoTarget=null;
+assert.equal(targetContext.cycleAutoTarget(0),false,'neutral input never cycles');
+// Real 3D distance excludes enemies on another floor and allows overhead enemies inside range.
+const overhead={id:'overhead',health:10,x:0,y:0,areaId:'farm',height:3};
+const remoteFloor={id:'remote-floor',health:10,x:0,y:0,areaId:'farm',height:31};
+targetContext.window.RangedWeapons.actorHitbox=actor=>({center:{x:actor.x/10,y:actor.height||0,z:actor.y/10}});
+targetContext.hostileObjects=new Set([overhead,remoteFloor]);
+targetContext.activeTool='weapon';
+targetContext.currentMeleeAimAngle=()=>Math.PI;
+assert.equal(targetContext.autoTargetCandidateValid(remoteFloor,40),false,'flat overlap does not put another floor in range');
+assert.equal(targetContext.autoTargetCandidateValid(overhead,40),true,'reachable overhead target remains eligible');
+assert.equal(targetContext.computeAutoTarget(),overhead,'an overhead target is not rejected for an arbitrary yaw');
+overhead._wildlifeVisualsReleased=true;
+assert.equal(targetContext.autoTargetCandidateValid(overhead,40),false,'coarse wildlife with no visuals cannot lock');
+overhead._wildlifeVisualsReleased=false;
+assert.equal(targetContext.autoTargetCandidateValid(null,Infinity),false,'invalid target is never eligible at infinite range');
+targetContext.hostileObjects.delete(overhead);
+assert.equal(targetContext.computeAutoTarget(),null,'removed but still healthy object cannot retain lock');
+delete targetContext.window.RangedWeapons.actorHitbox;
+targetContext.currentMeleeAimAngle=()=>0; // Restore shared fixture before the later desktop acquisition cases.
+
 const handlers = {}; // Captures handlers attached by the real target-stick installation.
 const timers = new Map(); // Deterministic hold timer callbacks without sleeping.
 let timerId = 0, selectedAngle = null, enabled = true, transitions = 0, buttonHidden = false; // Shared observable gesture results.
 const button = {classList:{contains:name=>name==='abt-hidden'&&buttonHidden},style:{},addEventListener:(name,fn)=>handlers[name]=fn,getBoundingClientRect:()=>({left:10,top:10,width:44,height:44}),setPointerCapture(){},releasePointerCapture(){}}; // Only the existing button's required DOM methods.
-const gesture = {btnSwapTarget:button,isDesktop:false,window:{Combat:{input:{setAutoTargetEnabled(value){enabled=value;transitions++;}}},addEventListener(){}},document:{hidden:false,body:{appendChild(){}},createElement:()=>({style:{},remove(){}}),addEventListener(){}},mobileAutoTargetEnabled:()=>enabled,targetStickWorldAngle:(x,y)=>Math.atan2(y,x),swapAutoTarget:angle=>{selectedAngle=angle;},syncMobileAutoTargetButton(){},setTimeout:fn=>{timers.set(++timerId,fn);return timerId;},clearTimeout:id=>timers.delete(id)}; // Runs production pointerdown/move/up/cancel lifecycle.
+const gesture = {btnSwapTarget:button,isDesktop:false,window:{Combat:{input:{autoTargetAvailable:true,setAutoTargetEnabled(value){enabled=value;transitions++;}}},addEventListener(){}},document:{hidden:false,body:{appendChild(){}},createElement:()=>({style:{},remove(){}}),addEventListener(){}},mobileAutoTargetEnabled:()=>enabled,targetStickWorldAngle:(x,y)=>Math.atan2(y,x),swapAutoTarget:angle=>{selectedAngle=angle;},syncMobileAutoTargetButton(){},setTimeout:fn=>{timers.set(++timerId,fn);return timerId;},clearTimeout:id=>timers.delete(id)}; // Runs production pointerdown/move/up/cancel lifecycle.
+vm.runInNewContext(fs.readFileSync('docs/js/world-action-input-claims.js','utf8'),gesture);
 const gestureStart = game.indexOf('      if (btnSwapTarget && !isDesktop)'); // Isolates the real handler block rather than recreating its state machine.
 vm.runInNewContext(game.slice(gestureStart,game.indexOf('      const desktopTapWindowMs',gestureStart)),gesture);
 const event = id => ({pointerId:id,clientX:32,clientY:32,preventDefault(){},stopPropagation(){}}); // Button-centered pointer fixture.
+gesture.window.Combat.input.autoTargetAvailable=false;
+handlers.pointerdown(event(99));handlers.pointerup(event(99));
+assert.equal(timers.size,0,'unavailable feature cannot begin a gesture even if its button is visible');
+assert.equal(transitions,0,'unavailable feature cannot toggle through a stale button');
+gesture.window.Combat.input.autoTargetAvailable=true;
 handlers.pointerdown(event(1));handlers.pointerup(event(1));
 assert.equal(enabled,false,'tap turns assist off');
 handlers.pointerdown(event(2));[...timers.values()].forEach(fn=>fn());handlers.pointerup(event(2));
@@ -103,6 +180,107 @@ buttonHidden=true;
 assert.equal(transitions,beforeCancel,'combat ending before the hold timer does not enable targeting');
 assert.equal(timers.size,0,'hidden hold gesture releases its timer');
 buttonHidden=false;
+
+// Exercise the actual controller gesture block with simulated selector, binding and stick states.
+const stickStart=game.indexOf('        const targetSelectorOpen ='); // Start of the production controller target-ownership decision.
+const stickEnd=game.indexOf('        if (gamepadState.primeButtonsOnResume)',stickStart); // Excludes unrelated device action dispatch.
+assert(stickStart>=0 && stickEnd>stickStart,'controller target-flick arbitration exists');
+const stickTransitions=[]; // Records real target changes from the production gesture.
+let stickArchOpen=false; // Simulates menu ownership across open/close transitions.
+let stickTargetAvailable=true; // Simulates an unavailable combat lock.
+const stickScope={
+  rightStickOwner:'camera',rx:0.85,ry:0.1,menuOpen:false,farmEditMode:false,heldControllerArch:false,
+  controllerTargetStickLatch:0,controllerCameraX:0.85,controllerCameraY:0.1,
+  gamepadState:{primeButtonsOnResume:false},down:new Set(['RightStickRight','RightStickUp']),
+  window:{_desktopSelectionArc:{isOpen:()=>stickArchOpen},SocialActionWheel:{isOpen:()=>false},FurniturePlacer:{isOpen:()=>false}},
+  mobileAutoTargetEnabled:()=>true,findAutoTarget:()=>stickTargetAvailable?{health:10}:null,
+  cycleAutoTarget:(x,y)=>stickTransitions.push([x,y]),
+}; // Supplies only the production block's required context.
+vm.createContext(stickScope);
+vm.runInContext(fs.readFileSync('docs/js/world-action-input-claims.js','utf8'),stickScope);
+stickScope.router=stickScope.window.GameplayInputRouter;
+function pollTargetStick(owner='camera') {
+  stickScope.rightStickOwner=owner;
+  vm.runInContext('(()=>{\n'+game.slice(stickStart,stickEnd)+'\n})()',stickScope);
+}
+pollTargetStick();
+assert.deepEqual(stickTransitions,[[0.85,0.1]],'first right flick cycles once');
+assert.equal(stickScope.down.size,0,'flick does not fire remapped right-stick buttons');
+assert.equal(stickScope.controllerCameraX,0,'flick does not independently turn the camera');
+pollTargetStick();
+assert.deepEqual(stickTransitions,[[0.85,0.1]],'held stick cannot repeatedly cycle');
+stickScope.rx=-0.85; stickScope.down=new Set(['RightStickLeft']); pollTargetStick();
+assert.deepEqual(stickTransitions,[[0.85,0.1]],'reversing direction without neutral is still the same gesture');
+stickArchOpen=true; pollTargetStick('selection');
+stickArchOpen=false; pollTargetStick();
+assert.deepEqual(stickTransitions,[[0.85,0.1]],'closing selection menu cannot trigger a held target flick');
+stickScope.rx=0; stickScope.ry=0; pollTargetStick();
+stickScope.rx=-0.85; stickScope.down=new Set(['RightStickLeft']); pollTargetStick();
+assert.deepEqual(stickTransitions,[[0.85,0.1],[-0.85,0]],'neutral then left flick switches target');
+stickScope.rx=-0.3; stickScope.controllerCameraX=-0.3; stickScope.controllerCameraY=0.1; stickScope.down=new Set(['RightStickLeft']); pollTargetStick();
+assert.equal(stickScope.controllerCameraX,0,'target-owned return-to-neutral does not rotate camera');
+assert.equal(stickScope.controllerCameraY,0,'target-owned return-to-neutral suppresses both axes');
+assert.equal(stickScope.down.size,0,'releasing the stick cannot trigger a remapped input while it crosses the threshold');
+stickScope.rx=0; stickScope.ry=0; pollTargetStick();
+stickTargetAvailable=false; stickScope.rx=0.85; stickScope.down=new Set(['RightStickRight']); stickScope.controllerCameraX=0.85;
+pollTargetStick();
+assert(stickScope.down.has('RightStickRight'),'no target leaves original stick binding available');
+assert.equal(stickScope.controllerCameraX,0.85,'no target leaves camera controls intact');
+
+// A remapped world input must outrank target selection until neutral.
+stickScope.rx=0; stickScope.ry=0; pollTargetStick();
+stickTargetAvailable=true;
+stickScope.rx=.85; stickScope.down=new Set(['RightStickRight']);
+assert.equal(stickScope.router.routePhysical('interactA','press',{source:'controller:RightStickRight'},()=>true),true);
+pollTargetStick();
+assert.deepEqual(stickTransitions,[[0.85,0.1],[-0.85,0]],'owned world press cannot cycle targets');
+assert.equal(stickScope.down.has('RightStickRight'),true,'world press retains its physical release');
+stickScope.router.routePhysical(null,'release',{source:'controller:RightStickRight'});
+pollTargetStick();
+assert.deepEqual(stickTransitions,[[0.85,0.1],[-0.85,0]],'release cannot trigger a deferred target change');
+stickScope.rx=0; stickScope.ry=0; pollTargetStick();
+// Contextual arches retain raw physical stick-button state for matching release;
+// the final gameplay dispatch separately suppresses new virtual stick presses.
+stickScope.heldControllerArch=true; stickArchOpen=true; stickScope.rx=.85;
+stickScope.down=new Set(['RightStickRight']); pollTargetStick('ammo selection');
+assert(stickScope.down.has('RightStickRight'),'stick-direction opener remains physically held while an arch is open');
+assert.deepEqual(stickTransitions,[[0.85,0.1],[-0.85,0]],'arch navigation does not cycle targets');
+stickScope.heldControllerArch=false; stickArchOpen=false; stickScope.rx=0; stickScope.ry=0; pollTargetStick();
+// A vertical flick retains the same neutral latch and sends both analog axes.
+stickScope.ry=-0.85; stickScope.down=new Set(['RightStickUp']); pollTargetStick();
+assert.deepEqual(stickTransitions,[[0.85,0.1],[-0.85,0],[0,-0.85]],'vertical flick passes the full direction');
+stickScope.rx=0.7; stickScope.ry=-0.7; pollTargetStick();
+assert.equal(stickTransitions.length,3,'diagonal reversal without neutral remains latched');
+stickScope.rx=0; stickScope.ry=0; pollTargetStick();
+stickScope.rx=0.6; stickScope.ry=0.6; pollTargetStick();
+assert.deepEqual(stickTransitions[3],[0.6,0.6],'diagonal flick keeps both components');
+// The actual wheel handler must only cycle when no held selector/menu owns scrolling.
+const wheelStart=game.indexOf('      function handleGameWheel('); // Game wheel priority/target selection function.
+const wheelEnd=game.indexOf("      window.addEventListener('wheel'",wheelStart); // End before DOM listeners.
+assert(wheelStart>=0 && wheelEnd>wheelStart,'wheel router exists');
+const wheelCycles=[]; // Captures wheel-driven target direction.
+let wheelZoomCalls=0; // Counts normal zoom fallback for selectors that block target selection.
+const wheelScope={
+  heldOverflowSelection:null,
+  window:{_desktopSelectionArc:{heldSelectionKind:()=>null,isOpen:()=>false},SocialActionWheel:{isOpen:()=>false},FurniturePlacer:{isOpen:()=>false}},
+  menuOpen:false,farmEditMode:false,isDesktop:true,
+  potionAction3Press:{down:false},heldRangedCombatInput:null,toolSelectPress:{down:false},desktopHoldKeys:{q:{down:false},e:{down:false},c:{down:false}},
+  cutscenePreviewActive:false,dialogueZoomActive:()=>false,mobileAutoTargetEnabled:()=>true,
+  cycleAutoTarget:direction=>wheelCycles.push(direction),cameraModeConfig:()=>({}),activeCameraMode:'default',
+  desktopControlsConfig:()=>({wheelZoomStep:0.05}),setCameraZoomScale:()=>{wheelZoomCalls++;},s_zoomScale:1,
+}; // Minimal test of the real wheel logic, not a reimplementation.
+vm.createContext(wheelScope);
+vm.runInContext(game.slice(wheelStart,wheelEnd),wheelScope);
+const wheelEvent=(deltaY)=>({deltaY,preventDefault(){}}); // Supplies synthetic mouse wheel direction.
+assert.equal(wheelScope.handleGameWheel(wheelEvent(120),false),true);
+assert.equal(wheelScope.handleGameWheel(wheelEvent(-120),false),true);
+assert.deepEqual(wheelCycles,[1,-1],'wheel direction cycles targets while locked');
+wheelScope.window._desktopSelectionArc.isOpen=()=>true;
+wheelScope.handleGameWheel(wheelEvent(120),false);
+assert.deepEqual(wheelCycles,[1,-1],'open selection arch prevents target cycling');
+assert.equal(wheelZoomCalls,1,'blocked target cycling follows the preexisting zoom fallback');
+assert.equal(wheelScope.handleGameWheel(wheelEvent(120),true),false,'capture-phase wheel does not double-consume target cycling');
+console.log('controller target cycling, wheel precedence and hostile succession checks passed');
 
 console.log('mobile autotarget preference, acquisition, switching, and gesture checks passed');
 
@@ -155,7 +333,7 @@ console.log('executed runtime target size, label, and social-ring layout regress
 const visibilityClasses = new Set(); // Tracks the production control's active and hidden state without a browser renderer.
 let visibilityWrites = 0, eligibleTarget = false, visibilityEnabled = true; // Verifies combat transitions and deduplicated DOM updates.
 const visibilityAttrs = {}; // Cached accessibility state written by the production sync function.
-const visibilityContext = {btnSwapTarget:{classList:{contains:name=>visibilityClasses.has(name),toggle(name,value){visibilityWrites++;if(value)visibilityClasses.add(name);else visibilityClasses.delete(name);}},getAttribute:name=>visibilityAttrs[name],setAttribute(name,value){visibilityWrites++;visibilityAttrs[name]=value;}},isDesktop:false,mobileAutoTargetEnabled:()=>visibilityEnabled,findAvailableAutoTarget:()=>eligibleTarget?{id:"prey"}:null}; // Isolated live button presentation owner.
+const visibilityContext = {window:{Combat:{input:{autoTargetAvailable:true}}},btnSwapTarget:{classList:{contains:name=>visibilityClasses.has(name),toggle(name,value){visibilityWrites++;if(value)visibilityClasses.add(name);else visibilityClasses.delete(name);}},getAttribute:name=>visibilityAttrs[name],setAttribute(name,value){visibilityWrites++;visibilityAttrs[name]=value;}},isDesktop:false,mobileAutoTargetEnabled:()=>visibilityEnabled,findAvailableAutoTarget:()=>eligibleTarget?{id:"prey"}:null}; // Isolated live button presentation owner.
 const visibilityStart = game.indexOf('      function syncMobileAutoTargetButton()'); // Runs the actual owner rather than mirroring its logic.
 vm.runInNewContext(game.slice(visibilityStart,game.indexOf("      window.addEventListener('hobunji-auto-target-change'",visibilityStart)),visibilityContext);
 visibilityContext.syncMobileAutoTargetButton();
@@ -172,7 +350,17 @@ assert.equal(visibilityWrites,settledWrites,'unchanged visibility does not rewri
 eligibleTarget=false;
 visibilityContext.syncMobileAutoTargetButton();
 assert(visibilityClasses.has('abt-hidden'),'losing every eligible target hides the control');
-eligibleTarget=true;visibilityContext.isDesktop=true;
+eligibleTarget=true;visibilityContext.window.Combat.input.autoTargetAvailable=false;
+visibilityEnabled=true; // Even an active deliberate lock must not light up the unavailable mobile control.
+const previousPreview=visibilityContext.findAvailableAutoTarget;
+visibilityContext.findAvailableAutoTarget=()=>{throw Error('unavailable feature must not scan for targets');};
+visibilityContext.syncMobileAutoTargetButton();
+assert(visibilityClasses.has('abt-hidden'), 'disabled feature stays hidden even with an eligible target');
+assert(!visibilityClasses.has('active'));
+assert.equal(visibilityAttrs['aria-pressed'],'false');
+visibilityContext.findAvailableAutoTarget=previousPreview;
+visibilityContext.window.Combat.input.autoTargetAvailable=true;
+visibilityContext.isDesktop=true;
 visibilityContext.syncMobileAutoTargetButton();
 assert(visibilityClasses.has('abt-hidden'),'desktop never exposes the mobile button');
 assert.equal(declaration(labelsCss,'#btnSwapTarget .arch-meaning-label','color'),'#b8b8b8','disabled target label is gray');
@@ -184,6 +372,9 @@ targetContext.manualAutoTarget=null;targetContext.hostileObjects=[near];near.sta
 targetContext.gameFrameSerial=100;targetContext.availableAutoTargetCacheFrame=-1;targetContext.availableAutoTargetCacheValue=null;
 load('      function findAvailableAutoTarget()', '      function currentPlayerAimAngle()');
 assert.equal(targetContext.findAvailableAutoTarget(),near,'disabled ranged assist previews idle prey without requiring aggression');
+targetContext.window.Combat.input.autoTargetAvailable=false;
+assert.equal(targetContext.findAvailableAutoTarget(),null,'unavailable feature cannot return even a cached candidate');
+targetContext.window.Combat.input.autoTargetAvailable=true;
 assert.equal(targetContext.manualAutoTarget,null,'availability preview does not select a target while disabled');
 assert.equal(targetContext.enabled,false,'availability preview does not enable aiming');
 targetContext.activeTool='weapon';targetContext.gameFrameSerial++;
@@ -197,11 +388,17 @@ assert.equal(targetContext.findAvailableAutoTarget(),null,'an unequipped weapon 
 console.log('executed disabled-mode prey acquisition preview checks passed');
 
 const lifecycleListeners = {};
-const lifecycle = {isDesktop:false,inCombat:false,weaponOut:false,enabled:false,transitions:0,window:{dispatchEvent(event){lifecycleListeners[event.type]?.();},Combat:{input:{setAutoTargetEnabled(value){lifecycle.enabled=value;lifecycle.transitions++;}}}},CustomEvent:function(type){this.type=type;},isPlayerInCombat:()=>lifecycle.inCombat,shoulderSurfCombatStanceActive:()=>lifecycle.weaponOut};
+const lifecycle = {isDesktop:false,inCombat:false,weaponOut:false,enabled:false,transitions:0,window:{dispatchEvent(event){lifecycleListeners[event.type]?.();},Combat:{input:{autoTargetAvailable:true,setAutoTargetEnabled(value){lifecycle.enabled=value;lifecycle.transitions++;}}}},CustomEvent:function(type){this.type=type;},isPlayerInCombat:()=>lifecycle.inCombat,shoulderSurfCombatStanceActive:()=>lifecycle.weaponOut};
 const lifecycleStart = game.indexOf('      let mobileAutoTargetWasInCombat');
 vm.createContext(lifecycle);
 vm.runInContext(game.slice(lifecycleStart,game.indexOf('      function syncMobileAutoTargetButton()',lifecycleStart)),lifecycle);
 function combatTick() { vm.runInContext('syncMobileAutoTargetCombatState()',lifecycle); }
+lifecycle.window.Combat.input.autoTargetAvailable=false;
+const previousCombatCheck=lifecycle.isPlayerInCombat;
+lifecycle.isPlayerInCombat=()=>{throw Error('unavailable feature must not check combat state');};
+combatTick();
+lifecycle.isPlayerInCombat=previousCombatCheck;
+lifecycle.window.Combat.input.autoTargetAvailable=true;
 combatTick();lifecycle.inCombat=true;lifecycle.weaponOut=true;combatTick();
 assert.equal(lifecycle.enabled,false,'combat entry never enables assist');
 lifecycle.enabled=true;combatTick();assert.equal(lifecycle.enabled,true,'explicit activation survives active combat');
@@ -251,3 +448,69 @@ console.log('cave resident auto-target acquisition checks passed');
   assert.equal(targetContext.toggleLockOn(), false, 'nothing in front: no lock');
 }
 console.log('desktop lock-on checks passed');
+
+
+ // Execute the actual manual ranged friction owner; the fake camera-local transform is identity.
+ {
+   const c = { now: 0, paused: false, heldMode:'tool', activeTool:'ranged', equipmentSlots:{ranged:'bow'},
+     menuOpen:false, dialogueOpen:false, sitInteraction:null, farmEditMode:false, characterViewMode:{enabled:false},
+     window:{}, currentArea:'farm', hostileObjects:[], autoTargetRange:()=>100,
+     mobileAutoTargetEnabled:()=>c.locked === true, performance:{now:()=>c.now},
+     camera:{matrixWorldInverse:{},updateMatrixWorld(){}},
+     THREE:{Vector3:class { applyMatrix4(){return this;} }},
+     autoTargetCandidateValid:(a,range)=>!!a && a.health>0 && a.areaId===c.currentArea && a.distance<=range && !a.hidden && !a.companion,
+     autoTargetVisible:a=>!a.blocked,
+     resolveAutoTargetAimPoint:(a,out)=>Object.assign(out,a.point) };
+   const start=game.indexOf('      const rangedFrictionView =');
+   const end=game.indexOf('      function meleeWeaponOut()',start);
+   assert(start>=0 && end>start,'ranged assist production owner exists');
+   vm.createContext(c);
+   vm.runInContext(game.slice(start,end),c);
+   const enemy={id:'enemy',health:10,areaId:'farm',distance:30,point:{x:0,y:0,z:-10}};
+   const sample=()=>c.rangedLookFriction();
+   assert.equal(sample(),1,'no target means no friction');
+   c.hostileObjects=[enemy]; c.now=66;
+   assert.equal(sample(),0.5,'centered enemy halves manual camera speed');
+   assert.equal(c.rangedFrictionSnapshot().target,'enemy');
+   const scanned = c.rangedFrictionSnapshot().scans;
+   for(let n=0;n<30;n++) assert.equal(sample(),0.5);
+   assert.equal(c.rangedFrictionSnapshot().scans,scanned,'high-rate mouse input never rescans within 65ms');
+   enemy.point.x=1; // About 5.7 degrees from center.
+   assert(sample()>0.5 && sample()<1,'outer assist feathers smoothly');
+   enemy.point.x=2;
+   assert.equal(sample(),1,'looking away restores speed before next scan');
+   enemy.point.x=0; enemy.blocked=true;
+   assert.equal(sample(),1,'obstruction releases friction');
+   enemy.blocked=false; enemy.health=0;
+   assert.equal(sample(),1,'dead cached target is never assisted');
+   enemy.health=10; enemy.point.z=10; c.now+=66;
+   assert.equal(sample(),1,'behind-camera target is excluded');
+   enemy.point.z=-10; enemy.distance=110; c.now+=66;
+   assert.equal(sample(),1,'outside weapon range is excluded');
+   enemy.distance=30; c.now+=66;
+   assert.equal(sample(),0.5);
+   c.locked=true;
+   assert.equal(sample(),1,'mounted lock-on does not stack friction');
+   c.locked=false;
+   assert.equal(sample(),0.5);
+   c.activeTool='weapon';
+   assert.equal(sample(),1,'melee remains unchanged');
+   c.activeTool='ranged'; c.paused=true;
+   assert.equal(sample(),1,'pause releases assist');
+   c.paused=false; c.currentArea='cave';
+   assert.equal(sample(),1,'area change invalidates cached target');
+   assert.equal(c.rangedFrictionSnapshot().target,null);
+   c.currentArea='farm'; c.menuOpen=true;
+   assert.equal(sample(),1,'menu ownership bypasses assist');
+   c.menuOpen=false; c.now+=200;
+   assert.equal(sample(),0.5,'first look after idle reacquires');
+   c.equipmentSlots.ranged='sling'; enemy.distance=110;
+   assert.equal(sample(),1,'weapon switch revalidates range immediately');
+   c.equipmentSlots.ranged='bow'; enemy.distance=30;
+   assert.equal(sample(),0.5);
+   c.activeTool='weapon';
+   assert.equal(c.rangedFrictionSnapshot().scale,1,'diagnostics do not report stale friction after switching tools');
+   assert.match(game,/CAMERA_JOYSTICK_DEG_PER_SEC \* turnMultiplier \* rangedLookFriction\(\)/);
+   assert.match(game,/CONTROLLER_LOOK_DEG_PER_SEC \* s_controllerLookSensitivity \* turnMultiplier \* rangedLookFriction\(\)/);
+   assert.match(game,/cameraTrackingSpeed = 1\.75/);
+ }

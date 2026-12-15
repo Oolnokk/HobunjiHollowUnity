@@ -38,6 +38,7 @@
   const PANEL_ID = 'slagothimTradePanel';
   const SAVE_VERSION = 1;
   const IMPORTED_SPICES = Object.freeze(['cloudSaffron','starpepper','nightCardamom']); // Shared with rarity: one or two distinct imported spice keys per caravan.
+  const BOWL_KASA_COSMETIC_ID = 'appearance::hat::bowlkasa'; // One tradable article; the wearer determines its artwork.
 
   const TUNING = Object.freeze({
     MIN_TOWN_VALUE: 1, // Caravans never appear before the town has grown at least once.
@@ -64,7 +65,9 @@
     RELEASE_RADIUS_TILES: 90,
     COMPASS_RADIUS_TILES: 60,
     PRICE_MARKUP: 2.2, // Over an item's ordinary sale value.
-    HIGH_BAR_COUNT_WEIGHTS: Object.freeze([0.7, 0.25, 0.05]), // 0 / 1 / 2 bars above the Town Value metal ceiling.
+    BOWL_KASA_CHANCE: 0.25, // One imported Kenkari bowl-kasa on roughly a quarter of caravans.
+    BOWL_KASA_BASE_PRICE: 55, // Matches the registered Kenkari Bowl-Kasa shop price.
+    HIGH_BAR_COUNT_WEIGHTS: Object.freeze([0.7, 0.25, 0.05]), // 0 / 1 / 2 rarity-biased imported bars.
     HIGH_BAR_PRICE_PER_TIER: 70,
     HIGH_BAR_PRICE_BASE: 40,
     TRINKET_CHANCE: 0.06,
@@ -142,7 +145,7 @@
     return h < TUNING.TRAVEL_START_HOUR ? TUNING.TRAVEL_START_HOUR - h : 24 - h + TUNING.TRAVEL_START_HOUR;
   }
   function tilesPerHour() {
-    const dayLength = num(window.CalendarSystem?.constants?.TARGET_DAY_LENGTH_SECONDS, 672);
+    const dayLength = num(window.CalendarSystem?.constants?.TARGET_DAY_LENGTH_SECONDS, 1440);
     return TUNING.WALK_TILES_PER_SECOND * dayLength / 24;
   }
   function townValue() { return Math.max(0, Math.floor(num(window.TownMine?.getTownValue?.(), 0))); }
@@ -591,6 +594,68 @@
     return { id: `item:${key}`, kind: 'item', key, qty, price, icon: def.icon || '📦', label: def.label || key, desc: def.desc || '', ...extra };
   }
 
+  // The caravan owns the actual escort genes and their finite stock, not a live scene actor.
+  function ensureEggStock(caravan) {
+    if (caravan.eggStockReady) return true;
+    const hounds = window.JubmirDabinggiHounds;
+    const genetics = window.CreatureGenetics;
+    const signature = window.InventoryStacks?.genotypeKey;
+    if (!hounds?.escortCount || !genetics?.makeDefaultGenotype || !signature) return false;
+    // During rescue, the default generator is temporarily overridden with Jubmir's authored coat.
+    if (window.OpeningStoryCutscene?.debugSnapshot?.().phase === 'rescue') return false;
+    try { return buildEggStock(caravan, hounds, genetics, signature); }
+    catch (error) {
+      const message = String(error?.message || error);
+      if (caravan._eggStockError !== message) window.__farmLog?.('[slagothim] hound egg stock: ' + message, 'warn');
+      caravan._eggStockError = message; // A late feature loader must not break road travel or flood diagnostics.
+      return false;
+    }
+  }
+
+  function buildEggStock(caravan, hounds, genetics, signature) {
+    const unique = new Map(); // Full alleles, including hidden carriers, distinguish stock rows.
+    for (const member of caravan.members) {
+      const id = `slagothim_trader:${caravan.id}:${member.index}`;
+      const count = hounds.escortCount(id);
+      const genes = member.houndGenotypes ||= []; // Persisted across scene transitions and reloads.
+      for (let slot = 0; slot < count; slot++) {
+        if (!genes[slot]) genes[slot] = genetics.makeDefaultGenotype('dabinggi-hound');
+        const genotype = genes[slot];
+        if (!genotype?.base) return false; // Wait for genetics rather than offer an unrelated egg.
+        const key = signature(genotype);
+        if (!unique.has(key)) unique.set(key, { genotype, names: new Set() });
+        unique.get(key).names.add(member.name);
+      }
+    }
+    const rng = seededRng(`${worldSeedLabel()}:${caravan.id}:hound-eggs`); // Separate from existing seeded goods.
+    const eggs = []; // Stage every row before publishing; retries cannot append a partial batch.
+    for (const { genotype, names } of unique.values()) {
+      const traits = genetics.genotypeTraits?.('dabinggi-hound', genotype);
+      const colors = traits?.colors?.map(color => color.colorName || color.color) || [genotype.base.color];
+      const patterns = traits?.patterns?.map(pattern => pattern.label + (pattern.carrier ? ' (carrier)' : '')) || [];
+      const label = [colors.join(' / '), ...patterns].filter(Boolean).join(' · ');
+      eggs.push(itemEntry('dabinggiHoundEgg', intRoll(rng, 2, 3), 200, {
+        id: `item:dabinggiHoundEgg:${signature(genotype)}`, genotype: JSON.parse(JSON.stringify(genotype)),
+        label: 'Dabinggi-hound Egg', icon: '🥚',
+        desc: label, note: 'Hound lineage: ' + [...names].join(', '),
+      }));
+    }
+    caravan.stock.push(...eggs);
+    caravan._eggStockError = null;
+    caravan.eggStockReady = true; // Keep zero-quantity rows and this flag so a sold-out visit cannot refill.
+    return true;
+  }
+
+  function getHoundGenotypes(walker) {
+    const caravan = caravanForWalker(walker);
+    if (!caravan) return walker?._slagothimTrader ? null : undefined; // A retired caravan cannot roll a new unrelated escort.
+    if (!caravan.eggStockReady) {
+      if (!ensureEggStock(caravan)) return null;
+      deps?.save?.(); // Legacy/early escort initialization only; never a per-frame save.
+    }
+    return caravan.members.find(member => walker.rec?.id === `slagothim_trader:${caravan.id}:${member.index}`)?.houndGenotypes || null;
+  }
+
   function outOfSeasonFish(season) {
     return (window.FishCatalog?.entries || []).filter(fish => {
       const raw = String(fish?.seasons || 'any');
@@ -625,24 +690,25 @@
       if (deps?.ITEM_DEFS?.[key]) stock.push(itemEntry(key,intRoll(rng,1,3),Math.max(35,itemPrice(key,5)),{note:'Rare imported spice',rare:true}));
     }
     const metals = deps?.VERDIGRIS_METAL_KEYS || [];
-    const ceiling = num(window.TownMine?.maximumMetalTierForTownValue?.(value), value + 1);
+    // Structural metals are sidegrades: any can be stocked, weighted by the shared
+    // MetalRarity curve. Extra rarity-biased bars are the caravan's imports.
+    const rarityPick = bonus => window.MetalRarity?.pick(rng, metals, { bonus, townValue: value }) ?? metals[intRoll(rng, 1, metals.length) - 1];
     if (metals.length && rng() < 0.5) {
-      const tier = intRoll(rng, 1, Math.min(ceiling, metals.length));
-      const key = deps.metalBarItemKey?.(metals[tier - 1]);
+      const key = deps.metalBarItemKey?.(rarityPick(false));
       if (key && deps.ITEM_DEFS?.[key]) stock.push(itemEntry(key, intRoll(rng, 2, 4), itemPrice(key)));
     }
-    // Bars above the Town Value metal ceiling: usually none, sometimes one, rarely two.
+    // Imported bars: usually none, sometimes one, rarely two, priced by rarity.
     const roll = rng();
     const weights = TUNING.HIGH_BAR_COUNT_WEIGHTS;
     const highCount = roll < weights[0] ? 0 : roll < weights[0] + weights[1] ? 1 : 2;
-    for (let i = 0; i < highCount; i++) {
-      const tier = ceiling + 1 + (rng() < 0.3 ? 1 : 0);
-      const metalKey = metals[tier - 1];
+    for (let i = 0; i < highCount && metals.length; i++) {
+      const metalKey = rarityPick(true);
       const key = metalKey && deps.metalBarItemKey?.(metalKey);
       if (!key || !deps.ITEM_DEFS?.[key]) continue;
       const existing = stock.find(entry => entry.key === key);
       if (existing) { existing.qty += 1; continue; }
-      stock.push(itemEntry(key, 1, TUNING.HIGH_BAR_PRICE_BASE + TUNING.HIGH_BAR_PRICE_PER_TIER * tier, { note: 'Not yet found in the Hollow', rare: true }));
+      const rarityIndex = metals.indexOf(metalKey) + 1;
+      stock.push(itemEntry(key, 1, TUNING.HIGH_BAR_PRICE_BASE + TUNING.HIGH_BAR_PRICE_PER_TIER * rarityIndex, { note: 'Imported by caravan', rare: true }));
     }
     const trinketChance = Math.min(TUNING.TRINKET_CHANCE_MAX, TUNING.TRINKET_CHANCE + value * TUNING.TRINKET_CHANCE_PER_TOWN_VALUE);
     const trinkets = Object.values(window.TrinketSystem?.DEFINITIONS || {}).filter(def => def.source === 'harlyaoRuin');
@@ -663,6 +729,21 @@
         desc: `An enchanted blade still bound to its dead Harlyao owner (${count} enchantment${count === 1 ? '' : 's'}). Garanki Gabu can unbind it.`,
         note: 'Enchanted' });
     }
+    // Keep the imported clothing roll last so adding hats cannot alter earlier seeded fish, bar, trinket, or relic rolls.
+    if (rng() < TUNING.BOWL_KASA_CHANCE) {
+      const cosmeticId = BOWL_KASA_COSMETIC_ID; // All species and genders buy the same inventory item.
+      const finishes = window.ClothingDyeGroups?.palette?.('varnish') || []; // Stable imported finish, independent of the escort egg stock.
+      const finish = finishes.length ? finishes[Math.floor(rng() * finishes.length)] : null;
+      stock.push({ id: `clothing:${cosmeticId}`, kind: 'clothing', cosmeticId, slot: 'hat', qty: 1,
+        colorA: window.ClothingDyeGroups?.colorOf?.(finish) || null,
+        price: Math.ceil(Number((TUNING.BOWL_KASA_BASE_PRICE * TUNING.PRICE_MARKUP).toFixed(2))),
+        sellPrice: Math.floor(TUNING.BOWL_KASA_BASE_PRICE * 0.4),
+        icon: '👒', label: 'Bowl-Kasa', desc: 'A carved wooden bowl-kasa with a fitted crown.',
+        note: 'Imported headwear' });
+    }
+    // Separate late roll preserves all existing seeded caravan wares; one rare Monastic scroll per successful stock roll.
+    const vaultItem=window.BattleTactics?.UNLOCK_ITEMS?.vault;
+    if(vaultItem&&deps.ITEM_DEFS?.[vaultItem.key]&&rng()<.08)stock.push(itemEntry(vaultItem.key,1,300,{note:'Rare monastic teaching',rare:true}));
     return stock;
   }
 
@@ -675,6 +756,12 @@
     return FALLBACK_NAMES[hashSeed(seedText) % FALLBACK_NAMES.length];
   }
 
+  // Trader population weights are 6:3:1, not a forced composition in each small caravan.
+  function rollTraderSpecies(rng) {
+    const roll = rng(); // Seeded once when a member is created; persisted with the abstract caravan.
+    return roll < .1 ? 'longoran' : roll < .4 ? 'nuhongan' : 'tletingan';
+  }
+
   function createCaravan(day) {
     const id = `caravan_${day}_${++state.seq}`;
     const rng = seededRng(`${worldSeedLabel()}:${id}`);
@@ -683,7 +770,8 @@
     const members = [];
     for (let i = 0; i < memberCount; i++) {
       const gender = 'male'; // Slagothim caravan merchants are exclusively male; other Slagothim remain unrestricted.
-      members.push({ index: i, gender, name: memberName(`${worldSeedLabel()}:${id}:${i}`, gender), roster: null });
+      const speciesId = rollTraderSpecies(rng); // Target 60% Tletingan, 30% Nuhongan, 10% Longoran.
+      members.push({ index: i, gender, speciesId, name: memberName(`${worldSeedLabel()}:${id}:${i}`, gender), roster: null });
     }
     return {
       id, day, legs, destination, members,
@@ -706,6 +794,7 @@
     let t = fromHours, left = Math.max(0, hours), guard = 0;
     const speed = tilesPerHour();
     while (left > 1e-7 && !caravan.done && guard++ < 512) {
+      if (window.HarlyaoNightMarch?.suppressesExterior?.(caravanArea(caravan))) return false; // Hold the abstract itinerary without accumulating catch-up movement.
       const route = legRoute(caravan);
       if (!route) return false; // Area not loaded/generated yet: hold position.
       if (caravan.pauseLeft > 0) {
@@ -823,7 +912,10 @@
 
   // ── Walkers ─────────────────────────────────────────────────────────
   function memberRecord(caravan, member) {
-    const roster = member.roster || { appearance: { speciesId: 'tletingan', gender: member.gender, cosmetics: {} }, equippedCosmetics: [], appliedDyes: {} };
+    const speciesId = member.roster?.appearance?.speciesId || member.speciesId || 'tletingan'; // Prior save records remain valid and keep their already-generated appearance.
+    const roster = member.roster || { appearance: { speciesId, gender: member.gender, cosmetics: {} }, equippedCosmetics: [], appliedDyes: {} };
+    // Equip real trousers before building the walker; cached rosters retain their existing garment and dye.
+    window.PantsGarmentRenderer?.ensureNpcPants?.(roster);
     const greeting = pick(Math.random, [
       'Goods from past the southern road, friend. Have a look.',
       'Hobunji Hollow is growing. Good — growing towns buy.',
@@ -833,7 +925,7 @@
     return {
       id: `slagothim_trader:${caravan.id}:${member.index}`,
       name: member.name,
-      species: 'Tletingan',
+      species: ({ tletingan: 'Tletingan', nuhongan: 'Nuhongan', longoran: 'Longoran' })[speciesId] || 'Tletingan',
       gender: member.gender,
       relationship: false,
       appearance: roster.appearance,
@@ -856,7 +948,7 @@
     try {
       const base = await window.BanditCombat?.loadGangConfig?.();
       const roster = base && window.BanditCombat?.rollRoster
-        ? await window.BanditCombat.rollRoster({ ...base, speciesWeights: { tletingan: 1 } }, 'grunt', member.name, 'male')
+        ? await window.BanditCombat.rollRoster({ ...base, speciesWeights: { [member.speciesId || 'tletingan']: 1 } }, 'grunt', member.name, 'male')
         : null;
       if (roster?.appearance) {
         if (roster.appearance.gender !== 'male') {
@@ -875,13 +967,15 @@
     if (caravan._walkers || caravan._building) return;
     const area = caravanArea(caravan);
     const route = legRoute(caravan);
-    if (!area || !route || !deps?.makeNpcWalker) return;
+    if (!area || !route || !deps?.makeNpcWalker || window.HarlyaoNightMarch?.suppressesExterior?.(area)) return;
+    if (!caravan.eggStockReady && ensureEggStock(caravan)) deps?.save?.(); // Initialize older caravans before their walkers appear.
     caravan._building = true;
     const generation = caravan._generation = (caravan._generation || 0) + 1;
     const walkers = [];
     try {
       for (const member of caravan.members) {
         await rollMemberRoster(member);
+        if (caravan._generation !== generation || window.HarlyaoNightMarch?.suppressesExterior?.(area)) break; // Midnight can interrupt any awaited member build.
         const spot = memberTarget(caravan, member.index, route);
         const walker = await deps.makeNpcWalker(memberRecord(caravan, member), { area, c: Math.floor(spot.x), r: Math.floor(spot.z) });
         if (!walker) continue;
@@ -896,7 +990,7 @@
     } finally {
       caravan._building = false;
     }
-    const stillWanted = caravan._generation === generation && caravanArea(caravan) === area && state.caravans.includes(caravan) && area === currentArea();
+    const stillWanted = caravan._generation === generation && caravanArea(caravan) === area && state.caravans.includes(caravan) && area === currentArea() && !window.HarlyaoNightMarch?.suppressesExterior?.(area);
     for (const walker of walkers) deps.npcWalkers?.push(walker);
     if (!stillWanted) { walkers.forEach(walker => deps.despawnNpcWalker?.(walker)); return; }
     caravan._walkers = walkers;
@@ -906,7 +1000,12 @@
   function release(caravan) {
     caravan._generation = (caravan._generation || 0) + 1; // Invalidates an in-flight build.
     for (const walker of (caravan._walkers || [])) {
-      if (!deps?.despawnNpcWalker?.(walker)) walker.root?.parent?.remove?.(walker.root);
+      window.JubmirDabinggiHounds?.releaseWalker?.(walker); // Also covers the fallback walker teardown.
+      if (!deps?.despawnNpcWalker?.(walker)) {
+        walker.root?.parent?.remove?.(walker.root);
+        const index=deps?.npcWalkers?.indexOf?.(walker); // Fallback must not leave a detached trader eligible for a new escort pair.
+        if(index>=0)deps.npcWalkers.splice(index,1);
+      }
     }
     caravan._walkers = null;
     caravan._walkerArea = null;
@@ -978,6 +1077,7 @@
 
   function syncPresence(caravan, dt, nowHours, playerTile) {
     const area = caravanArea(caravan);
+    if (window.HarlyaoNightMarch?.suppressesExterior?.(area)) { if (caravan._walkers || caravan._building) release(caravan); return; }
     const route = area ? legRoute(caravan) : null;
     let wanted = false;
     if (route && area === currentArea() && playerTile) {
@@ -1011,10 +1111,28 @@
     return spawnCaravan(day, nowHours);
   }
 
+  // Award abstract caravan members too; no walker needs to be materialized.
+  function awardBanditTentRapport(amount) {
+    const gain = Math.max(0, Number(amount) || 0); // Shared per-tent reward.
+    if (!gain) return;
+    if (!state.caravans.length) {
+      state.pendingTentRapport = (state.pendingTentRapport || 0) + gain;
+      return;
+    }
+    for (const caravan of state.caravans) {
+      for (const member of caravan.members) window.NpcRapport?.adjust?.(`slagothim_trader:${caravan.id}:${member.index}`, gain, 'bandit_tent_burned');
+    }
+  }
+
   function spawnCaravan(day = Math.floor((worldHours() ?? 24) / 24), nowHours = worldHours()) {
     if (!gridForArea(CLOUD_FOREST)) { state.lastReason = 'cloud forest not generated yet'; return null; }
     const caravan = createCaravan(day);
     state.caravans.push(caravan);
+    ensureEggStock(caravan); // Included in the existing spawn save; no second full-world write.
+    if (state.pendingTentRapport) {
+      awardBanditTentRapport(state.pendingTentRapport);
+      state.pendingTentRapport = 0;
+    }
     state.lastReason = `day ${day}: ${caravan.id} spawned (${caravan.destination || 'market only'})`;
     if (nowHours != null) announceArrival(caravan, nowHours);
     deps?.save?.();
@@ -1024,6 +1142,7 @@
   // ── Frame update ────────────────────────────────────────────────────
   function update(dt) {
     if (!deps) return;
+    window.BoneyShinjimiWilderness?.update?.(dt); // Shares the existing traveller frame scheduler; no extra frame scan.
     const nowHours = worldHours();
     if (nowHours == null) return;
     if (lastWorldHours == null || nowHours < lastWorldHours - 1e-6 || nowHours - lastWorldHours > 24 * 30) lastWorldHours = nowHours;
@@ -1119,6 +1238,7 @@
   function openTrade(walker) {
     const caravan = caravanForWalker(walker) || state.caravans.find(c => c.id === openCaravanId);
     if (!caravan) return false;
+    if (!caravan.eggStockReady && ensureEggStock(caravan)) deps?.save?.(); // Covers legacy visits before the first escort poll.
     openCaravanId = caravan.id;
     try { if (document.pointerLockElement) document.exitPointerLock?.(); } catch (_) { /* ignore */ }
     ensurePanel().style.display = 'flex';
@@ -1153,34 +1273,82 @@
           <div class="sh-price">${entry.price}g</div>
         </div>
         <button class="shop-buy-btn" type="button"${short ? ` disabled title="You need ${short}g more" style="opacity:.55"` : ''}>${short ? `Need ${short}g` : 'Buy'}</button>`;
-      row.querySelector('button').addEventListener('click', () => { buy(caravan.id, entry.id); });
+      window.ShopQuantity.attach(row.querySelector('button'), { maximum: () => purchaseLimit(entry),
+        price: entry.price, showControls: entry.kind === 'item' && !entry.genotype && entry.qty > 1,
+        unavailableLabel: () => num(deps.inventory.gold, 0) < entry.price ? `Need ${entry.price - num(deps.inventory.gold, 0)}g` : 'Unavailable',
+        purchase: quantity => buy(caravan.id, entry.id, quantity) });
       list.appendChild(row);
     }
   }
 
-  function buy(caravanId, entryId) {
+  function purchaseLimit(entry) {
+    return window.ShopQuantity.max(deps.inventory, { price: entry.price, limit: entry.kind === 'item' && !entry.genotype ? entry.qty : Math.min(1, entry.qty),
+      grants: entry.kind === 'item' ? { [entry.key]: 1 } : {} });
+  }
+
+  function buy(caravanId, entryId, quantity = 1) {
     const caravan = state.caravans.find(c => c.id === caravanId);
     const entry = caravan?.stock.find(e => e.id === entryId);
-    if (!caravan || !entry || entry.qty < 1 || !deps?.inventory) return { ok: false, reason: 'unavailable' };
+    if (!caravan || !entry || !['item', 'trinket', 'relic', 'clothing'].includes(entry.kind) || entry.qty < 1 || !deps?.inventory) return { ok: false, reason: 'unavailable' };
     const gold = num(deps.inventory.gold, 0);
-    if (gold < entry.price) { deps.showToast?.('Not enough ganang.', false); return { ok: false, reason: 'gold' }; }
+    if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > entry.qty || (entry.kind !== 'item' && quantity !== 1)) return { ok: false, reason: 'quantity' };
+    if (gold < entry.price * quantity) { deps.showToast?.('Not enough ganang.', false); return { ok: false, reason: 'gold' }; }
+    if (!window.ShopQuantity.valid(quantity, purchaseLimit(entry))) { deps.showToast?.('You cannot carry that many.', false); return { ok: false, reason: 'full' }; }
+    const lineage = window.LivestockItemGenotypePersistence; // Canonical atomic lineage writer; no independent queue save.
+    if (entry.genotype && (quantity !== 1 || typeof lineage?.commitAcquisition !== 'function')) return { ok: false, reason: 'genotype' };
+    let savedByGrant = false; // Clothing and lineage grants own the atomic member save.
     if (entry.kind === 'item') {
       const owned = num(deps.inventory[entry.key], 0);
       const maxTotal = num(window.InventoryStacks?.MAX_TOTAL, 9999); // Shared bag cap (js/inventory-stacks.js).
-      if (owned >= maxTotal) { deps.showToast?.('You cannot carry any more of that.', false); return { ok: false, reason: 'full' }; }
-      deps.inventory[entry.key] = owned + 1;
+      if (owned + quantity > maxTotal) { deps.showToast?.('You cannot carry any more of that.', false); return { ok: false, reason: 'full' }; }
+      deps.inventory[entry.key] = owned + quantity;
+      if (entry.genotype) {
+        deps.inventory.gold = gold - entry.price * quantity;
+        entry.qty -= quantity;
+        if (!lineage.commitAcquisition(entry.key, entry.genotype, () => deps.save?.())) {
+          deps.inventory[entry.key] = owned;
+          deps.inventory.gold = gold;
+          entry.qty += quantity;
+          deps.showToast?.('Could not save that egg purchase. Try again.', false);
+          return { ok: false, reason: 'genotype' };
+        }
+        savedByGrant = true;
+      }
       if (entry.key.startsWith('cv_')) window.CropVarieties?.refreshBrushes?.(); // Imported seed becomes a farm-editor option immediately after buying.
+    } else if (entry.kind === 'clothing') {
+      // EquipmentPanel.grantPackClothing saves the member immediately, so stage the gold and quantity
+      // first to persist the complete purchase (rather than a free hat) in that single save.
+      const grant = window.EquipmentPanel?.grantPackClothing; // Canonical Pack/Gear owner used by other merchant rewards.
+      if (typeof grant !== 'function') { deps.showToast?.('That clothing is not available.', false); return { ok: false, reason: 'clothing' }; }
+      deps.inventory.gold = gold - entry.price;
+      entry.qty -= 1;
+      const article = grant({
+        cosmeticId: entry.cosmeticId, slot: entry.slot, label: entry.label, baseLabel: entry.label, colorA: entry.colorA || null,
+        description: entry.desc, sellPrice: entry.sellPrice,
+        sprite: window.EquipmentPanel?.clothingSpriteForCosmetic?.(entry.cosmeticId)
+          || 'assets/cosmetics/clothes/hat/bowlkasa-front.png', // Authored PNG fallback until the layered Pack icon is composited.
+      });
+      if (!article) {
+        deps.inventory.gold = gold; // A refused grant must not charge for clothing the player never received.
+        entry.qty += 1; // Put the unsold hat back on this caravan.
+        deps.showToast?.('That clothing is not available.', false);
+        return { ok: false, reason: 'clothing' };
+      }
+      savedByGrant = true;
+      window.EquipmentPanel?.buildPackClothingSection?.();
     } else if (entry.kind === 'trinket') {
-      if (!window.TrinketSystem?.grant?.(entry.trinketId, 'slagothim')) { deps.showToast?.('That trinket is not available.', false); return { ok: false, reason: 'trinket' }; }
+      if (!window.TrinketSystem?.grant?.(entry.trinketId, 'slagothim', quantity)) { deps.showToast?.('That trinket is not available.', false); return { ok: false, reason: 'trinket' }; }
     } else if (entry.kind === 'relic') {
       if (!window.HarlyaoRelics?.grantBoundRelic?.(entry.relic)) { deps.showToast?.('That blade is not available.', false); return { ok: false, reason: 'relic' }; }
     }
-    deps.inventory.gold = gold - entry.price;
-    entry.qty -= 1;
-    deps.showToast?.(`Bought ${entry.label} for ${entry.price}g.`, true);
+    if (!savedByGrant) {
+      deps.inventory.gold = gold - entry.price * quantity;
+      entry.qty -= quantity;
+    }
+    deps.showToast?.(`Bought ${quantity}× ${entry.label} for ${entry.price * quantity}g.`, true);
     deps.buildInventoryGrid?.();
     deps.refreshActionBar?.();
-    deps.save?.();
+    if (!savedByGrant) deps.save?.();
     if (openCaravanId === caravanId) renderPanel();
     return { ok: true };
   }
@@ -1189,20 +1357,24 @@
   function serialize() {
     return {
       version: SAVE_VERSION,
+      boneyShinjimi: window.BoneyShinjimiWilderness?.serialize?.() || null, // World-scoped moonlit encounter, saved with existing caravan record.
       lastRollDay: state.lastRollDay,
+      pendingTentRapport: state.pendingTentRapport || 0,
       seq: state.seq,
       caravans: state.caravans.map(caravan => ({
         id: caravan.id, day: caravan.day, legs: caravan.legs, destination: caravan.destination,
-        members: caravan.members.map(member => ({ index: member.index, gender: member.gender, name: member.name, roster: member.roster || null })),
+        members: caravan.members.map(member => ({ index: member.index, gender: member.gender, speciesId: member.speciesId || member.roster?.appearance?.speciesId || 'tletingan', name: member.name, roster: member.roster || null, houndGenotypes: member.houndGenotypes || [] })),
         legIndex: caravan.legIndex, dist: caravan.dist, pauseIdx: caravan.pauseIdx, pauseLeft: caravan.pauseLeft,
-        stock: caravan.stock, announced: caravan.announced, passNoticeLeg: caravan.passNoticeLeg,
+        stock: caravan.stock, eggStockReady: !!caravan.eggStockReady, announced: caravan.announced, passNoticeLeg: caravan.passNoticeLeg,
       })),
     };
   }
   function restore(saved) {
+    window.BoneyShinjimiWilderness?.restore?.(saved?.boneyShinjimi); // Older saves have no encounter; reset safely.
     state.caravans.forEach(release);
     state.caravans = [];
     state.lastRollDay = saved?.lastRollDay ?? null;
+    state.pendingTentRapport = Math.max(0, num(saved?.pendingTentRapport, 0));
     state.seq = Math.max(0, Math.floor(num(saved?.seq, 0)));
     for (const raw of (Array.isArray(saved?.caravans) ? saved.caravans : [])) {
       if (!Array.isArray(raw?.legs) || !raw.legs.length || !Array.isArray(raw.members)) continue;
@@ -1210,14 +1382,17 @@
         id: String(raw.id), day: num(raw.day, 0), legs: raw.legs, destination: raw.destination || null,
         members: raw.members.map((member, index) => ({
           index, gender: 'male',
+          speciesId: member.roster?.appearance?.speciesId || member.speciesId || rollTraderSpecies(seededRng(`${worldSeedLabel()}:${raw.id}:${index}:species`)),
           name: member.gender === 'female'
             ? memberName(`${worldSeedLabel()}:${raw.id}:${index}`, 'male')
             : String(member.name || FALLBACK_NAMES[index % FALLBACK_NAMES.length]),
           roster: member.roster?.appearance?.gender === 'male' ? member.roster : null,
+          houndGenotypes: Array.isArray(member.houndGenotypes) ? member.houndGenotypes : [],
         })),
         legIndex: clamp(Math.floor(num(raw.legIndex, 0)), 0, raw.legs.length - 1),
         dist: Math.max(0, num(raw.dist, 0)), pauseIdx: Math.max(0, Math.floor(num(raw.pauseIdx, 0))), pauseLeft: Math.max(0, num(raw.pauseLeft, 0)),
         stock: Array.isArray(raw.stock) ? raw.stock.filter(entry => entry && entry.id && num(entry.qty, 0) >= 0) : [],
+        eggStockReady: raw.eggStockReady === true,
         announced: !!raw.announced, done: false, passNoticeLeg: num(raw.passNoticeLeg, -1),
       });
     }
@@ -1368,6 +1543,7 @@
 
   function init(injectedDeps) {
     deps = injectedDeps;
+    window.BoneyShinjimiWilderness?.init?.(injectedDeps); // Reuses our real NPC, calendar, resource and inventory adapters.
     gridCache.clear();
     registerDevCompanionPanel();
     if (!schedulerRegistered && window.RuntimeFrameScheduler?.register) {
@@ -1391,10 +1567,12 @@
     actionButtonFor,
     isTraderWalker,
     openTrade,
+    getHoundGenotypes,
     closePanel,
     buy,
+    awardBanditTentRapport,
     spawnCaravan, // Dev/testing: force a caravan in at the southern road now.
     debugSnapshot,
-    __test: Object.freeze({ setTownValueForDev, skipToNextStop, registerDevCompanionPanel, dailySpawnChance, maxActiveCaravans, findRoute, buildZoneGrid, gridForArea, legRoute, advance, pointAt, rollStock, buildItinerary, createCaravan, rollMemberRoster, hoursUntilMarket, isTravelHour, hoursUntilTravel, tilesPerHour, maybeRollSpawn, state, gridCache, outOfSeasonFish, outOfSeasonProduce, checkClosestPass, memberTarget, steerWalkers }),
+    __test: Object.freeze({ rollTraderSpecies, setTownValueForDev, skipToNextStop, registerDevCompanionPanel, dailySpawnChance, maxActiveCaravans, findRoute, buildZoneGrid, gridForArea, legRoute, advance, pointAt, rollStock, ensureEggStock, buildItinerary, createCaravan, rollMemberRoster, memberRecord, hoursUntilMarket, isTravelHour, hoursUntilTravel, tilesPerHour, maybeRollSpawn, state, gridCache, outOfSeasonFish, outOfSeasonProduce, checkClosestPass, memberTarget, steerWalkers }),
   });
 })();

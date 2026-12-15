@@ -25,6 +25,8 @@
 })(typeof self !== 'undefined' ? self : globalThis, function () {
   'use strict';
   const root = typeof self !== 'undefined' ? self : globalThis;
+  const supportPillars = typeof module === 'object' && module.exports
+    ? require('./ruin-shaft-support-pillars.js') : root.RuinShaftSupportPillars; // Authoring-driven structural visuals; jump/pit physics remain here.
   const TRAVERSAL = 'jumpPlatforms';
   // PlayerJump.CONFIG (docs/js/player-jump.js). Duplicated on purpose: the
   // layout proof must run under node without the browser module.
@@ -37,8 +39,14 @@
   const MIN_SIZE = 1.1, MAX_SIZE = 6; // Big chambers get big, forgiving slabs rather than long gaps.
   const PILLAR_RADIUS = 3.1; // js/dev-random-ruin-lich-themes.js PILLAR_RADIUS.
   const PILLAR_HEIGHT = 2.4;
+  const FIXTURE_MARGIN = .12; // Keeps central fixtures inside each slab's walkable perimeter, including the smallest ice pads.
   const SAFE_GAP_FRACTION = 0.85;
   const FALL_SAFE_DROP = 3, FALL_DAMAGE_PER_UNIT = 3.2;
+  const WING_DEATH_DEPTH = 3; // Preferred depth, reduced when a lower story's ceiling needs room.
+  const PIT_BASIN_THICKNESS=.4, PIT_BASIN_CENTER_OFFSET=.22; // Shared visual basin dimensions.
+  const PIT_UNDERSIDE=PIT_BASIN_THICKNESS/2+PIT_BASIN_CENTER_OFFSET;
+  const WING_PIT_CLEARANCE=.25; // Minimum vertical air gap between basin underside and lower roof.
+  const MIN_WING_PIT_DEPTH=.75; // The fatal plane is .5 below the bank; never build a shallower hazard than that.
   const DEATH_DEPTH = 8; // Pit bottom sits this far below the ground gallery.
 
   const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
@@ -152,6 +160,9 @@
       }
       for (const record of chosen.records) {
         if (record.kind === 'plasm') record.tiles = plasmTiles(record, record.axis, record.side === 'N' || record.side === 'E'); // N and E sides run toward +x/+z.
+        const fixtureSize = Math.min(1.05, record.w - FIXTURE_MARGIN * 2, record.d - FIXTURE_MARGIN * 2); // Size shared by props on Tothal, Hronal and Kanthic platforms.
+        record.fixtureSlot = { x: record.x, y: record.y, z: record.z, w: fixtureSize, d: fixtureSize,
+          occupiedBy: record.kind === 'pillar' ? 'explodingPillar' : record.kind === 'plasm' ? 'plasm' : null }; // A pillar/plasm occupies the slot by default but can be replaced while composing.
         platforms.push(record);
         ids.push(record.id);
       }
@@ -183,6 +194,41 @@
   }
 
 
+  function assignFixture(plan, platformId, fixtureKind) {
+    // Hazard fixtures must be reserved before mount. Once a Hronal pillar or
+    // Kanthic plasm slab exists, changing only the plan would leave the live
+    // hazard behind. Harmless props on ice/plain slabs can be reserved later.
+    const kind = String(fixtureKind || '').trim();
+    if (!/^[a-z][a-z0-9-]{0,40}$/i.test(kind)) return null;
+    const platform = plan?.platforms?.find?.(p => p.id === platformId);
+    const slot = platform?.fixtureSlot;
+    if (!slot || (slot.occupiedBy && !['explodingPillar', 'plasm', kind].includes(slot.occupiedBy))) return null;
+    const replacesHazard = platform.kind === 'pillar' || platform.kind === 'plasm';
+    if (replacesHazard && (plan.mounted || plan.hazardsMounted)) return null;
+    if (slot.occupiedBy === kind) return slot;
+    const old = {kind:platform.kind, originalKind:platform.originalKind, tiles:platform.tiles,
+      clearTiles:platform.clearTiles, occupiedBy:slot.occupiedBy, checks:plan.checks, ok:plan.ok}; // Undo an invalid assignment atomically.
+    if (replacesHazard) {
+      platform.originalKind = platform.kind; // Debugging records whether a pillar or plasm patch was swapped.
+      platform.kind = 'plain'; // Preserve every dimension and the already verified jump route.
+      delete platform.tiles; delete platform.clearTiles;
+    }
+    slot.occupiedBy = kind;
+    const checks = verify(plan);
+    if (!checks.every(check => check.ok)) {
+      platform.kind = old.kind;
+      if (old.originalKind === undefined) delete platform.originalKind;
+      else platform.originalKind = old.originalKind;
+      if (old.tiles === undefined) delete platform.tiles; else platform.tiles = old.tiles;
+      if (old.clearTiles === undefined) delete platform.clearTiles; else platform.clearTiles = old.clearTiles;
+      slot.occupiedBy = old.occupiedBy;
+      plan.checks = old.checks; plan.ok = old.ok;
+      return null;
+    }
+    plan.checks = checks; plan.ok = true;
+    return slot;
+  }
+
   function verify(plan) {
     const checks = [], add = (name, ok, detail) => checks.push({ name, ok: !!ok, detail: detail || '' });
     const limit = plan.physics.reach * SAFE_GAP_FRACTION;
@@ -209,11 +255,101 @@
         add(`story${route.story}-${p.id}-steppingTiles`, hasIsland);
       }
     }
+    add('fixtureSlots', plan.platforms.every(p => p.fixtureSlot && p.fixtureSlot.w >= .8 && p.fixtureSlot.d >= .8 &&
+      p.fixtureSlot.x === p.x && p.fixtureSlot.y === p.y && p.fixtureSlot.z === p.z &&
+      p.fixtureSlot.w <= p.w - FIXTURE_MARGIN * 2 + 1e-6 && p.fixtureSlot.d <= p.d - FIXTURE_MARGIN * 2 + 1e-6));
     add('uniqueIds', new Set(plan.platforms.map(p => p.id)).size === plan.platforms.length);
     return checks;
   }
 
   // ---------------------------------------------------------------- runtime
+  function platformSlabBlocksAt(platforms,x,z,half,feet,verticalRadius=null){
+    if(!Number.isFinite(feet))return false;
+    const radius=Math.max(0,Number(half)||0); // Shared mover half-width, also used by point/projectile probes.
+    const pointHalf=verticalRadius==null?null:Math.max(.025,Number(verticalRadius)||0); // Height-aware callers are small volumes, not full-height bodies.
+    const bottom=pointHalf===null?feet+.055:feet-pointHalf;
+    const top=pointHalf===null?feet+1.25:feet+pointHalf; // A grounded actor can stand ON a slab; a projectile can clear it from below.
+    for(const p of platforms||[]){
+      if(bottom>=p.y-.001||top<=p.y-THICKNESS+.001)continue;
+      if(x+radius<=p.x-p.w/2||x-radius>=p.x+p.w/2
+        ||z+radius<=p.z-p.d/2||z-radius>=p.z+p.d/2)continue;
+      return true; // An adjacent stone platform's sides block a roll/lunge at the actual platform height.
+    }
+    return false;
+  }
+
+  function wingPitDepth(storySpacing,lowerCeilingHeight){
+    if(![storySpacing,lowerCeilingHeight].every(Number.isFinite))throw new Error('Invalid wing pit clearance inputs');
+    const available=storySpacing-lowerCeilingHeight-PIT_UNDERSIDE-WING_PIT_CLEARANCE;
+    const depth=Math.min(WING_DEATH_DEPTH,Math.floor((available+1e-9)*100)/100); // Round down, never exceed clearance.
+    if(depth<MIN_WING_PIT_DEPTH)throw new Error('Insufficient vertical clearance for a wing death pit: '+available);
+    return depth;
+  }
+
+  // Both the shaft and wing rooms own this exact tradition-specific basin; the bed is never a walkable support.
+  function buildDeathPit({THREE,group,owned,materials,DS,scope,id,bounds,topY,bottomY,tradition,seed=0,name='death-pit',plasmLabel=id,storyY}) {
+    const basic=(color,extra={})=>{const m=new THREE.MeshBasicMaterial({color,...extra});materials.push(m);return m;};
+    const makeStone=()=>root.ProceduralFurniture?.makePartMaterial?.({materialTexture:'carved_smooth.png',materialLighting:'unlit',materialFillMode:'never',color:'#726d63'})||new THREE.MeshBasicMaterial({color:0x726d63});
+    const firstOwned=owned.length; // Mark only this basin's meshes as non-navigation geometry.
+    const pitY = bottomY, sizeX = bounds.maxX-bounds.minX, sizeZ = bounds.maxZ-bounds.minZ; // Rectangular wings and square shafts share the same geometry.
+    const cx=(bounds.minX+bounds.maxX)/2, cz=(bounds.minZ+bounds.maxZ)/2;
+    const basin = new THREE.Mesh(new THREE.BoxGeometry(sizeX, PIT_BASIN_THICKNESS, sizeZ), basic(0x211c1b));
+    basin.position.set(cx, pitY - PIT_BASIN_CENTER_OFFSET, cz); basin.name = name+'-death-pit'; group.add(basin); owned.push(basin);
+    // The basin's four sides, from below its bed up to the ground gallery. Without them the 8-unit drop was open
+    // to the black void on every side (and a fall showed straight past the gallery). Same patch-stretched carved
+    // stone as the shaft masonry (RuinWallFaces); faces point into the pit only. Visual only: the pit stays fatal.
+    const Faces = root.RuinWallFaces || (typeof module === 'object' && module.exports ? require('./ruin-wall-faces.js') : null);
+    if (Faces?.pitWallQuads && THREE.BufferGeometry) {
+      const wallStone = makeStone(); materials.push(wallStone); // Own material: the slab floor x-ray uniforms must not reach the pit walls.
+      const pitWalls = new THREE.Mesh(Faces.toGeometry(THREE, Faces.pitWallQuads({ minX: bounds.minX, minZ: bounds.minZ, sizeX, sizeZ, bottom: pitY - PIT_UNDERSIDE, top: topY })), wallStone);
+      pitWalls.name = name+'-death-pit-walls';
+      pitWalls.layers?.disable?.(1); // Each stretched carved-stone patch carries its own ink: no generated shell outline.
+      group.add(pitWalls); owned.push(pitWalls);
+    }
+    if (tradition !== 'kanthic') {
+      const sheet = new THREE.Mesh(new THREE.PlaneGeometry(sizeX, sizeZ), basic(tradition === 'tothal' ? 0xb7ecfa : 0xff4215));
+      sheet.rotation.x = -Math.PI / 2; sheet.position.set(cx, pitY + .03, cz); sheet.name = name+'-' + tradition + '-hazard'; group.add(sheet); owned.push(sheet);
+    }
+    if (tradition === 'tothal' && root.IceStalagmiteCoverage?.build) {
+      const iceScale=Math.min(1,(topY-bottomY-.30-.04)/2.2); // Tips remain >= .30 below the bank, including their .04 lift.
+      const ice = root.IceStalagmiteCoverage, tempMaterial = basic(0xffffff, { transparent: true, opacity: 0, depthWrite: false });
+      const chunk = 8, width = Math.floor(sizeX), depth = Math.floor(sizeZ), baseX = cx-width/2, baseZ = cz-depth/2;
+      for (let dz = 0; dz < depth; dz += chunk) for (let dx = 0; dx < width; dx += chunk) {
+        const source = new THREE.Group(), cubes = [];
+        for (let zz = dz; zz < Math.min(depth, dz + chunk); zz++) for (let xx = dx; xx < Math.min(width, dx + chunk); xx++) {
+          const cube = new THREE.Mesh(new THREE.BoxGeometry(1, .02, 1), tempMaterial);
+          cube.position.set(xx + .5, 0, zz + .5); cube.userData.authoredPartId = 'ice-death-cube-' + xx + '-' + zz; source.add(cube); cubes.push(cube);
+        }
+        const growth = ice.build(THREE, source, { kind: 'iceStalagmites', seed: seed + dx * 131 + dz * 17, count: Math.min(64, cubes.length), density: 1, iceCluster: 3, radius: .28,
+          iceHeightMin: .65*iceScale, iceHeightMax: 2.2*iceScale, iceRoughness: .27, iceOpacity: .92, color: '#c2e8fb', iceEngulf: .45, iceFootprintPadding: .06, iceFacets: 5, iceTipSharpness: .84, iceLean: .14, target: 'all' });
+        growth.position.set(baseX + dx, pitY + .04, baseZ + dz); group.add(growth);
+        growth.traverse(node => { if (node.isMesh) {owned.push(node);if(node.material)materials.push(node.material);} });
+        for (const cube of cubes) cube.geometry.dispose();
+      }
+    }
+    for(let i=firstOwned;i<owned.length;i++){
+      owned[i].userData ||= {};
+      owned[i].userData.devRuinFootprintIgnore=true;
+    }
+    DS?.registerPit?.({id,scope,bounds,storyY,bottomY});
+    let plasm=null; // The canonical Kanthic patch is mounted once the theme world exists.
+    let disposed=false;
+    return {
+      attachPlasm(){
+        if(disposed)return false;
+        if(tradition!=='kanthic'||plasm)return true;
+        const themes=root.DevRandomRuinLichThemes;
+        if(themes?.activeTheme?.()!==tradition)return false;
+        const tiles=[];
+        for(let z=Math.floor(bounds.minZ);z<Math.ceil(bounds.maxZ);z++)for(let x=Math.floor(bounds.minX);x<Math.ceil(bounds.maxX);x++)tiles.push({x,z,y:bottomY});
+        plasm=themes.createPlasmPatch?.(tiles,{permanent:true,ignoreClear:true,label:plasmLabel,...(Number.isFinite(storyY)?{parent:group}:{})})||null;
+        return !!plasm;
+      },
+      plasmAttached:()=>!!plasm,
+      dispose(){if(disposed)return;disposed=true;plasm?.dispose?.();plasm=null;DS?.remove?.(id);}
+    };
+  }
+
   function mount(plan, deps = {}) {
     if (!plan?.ok) throw new Error('Cannot mount an unverified jump shaft.');
     const { THREE, DynamicSurfaces: DS, parent } = deps;
@@ -222,84 +358,84 @@
     const group = new THREE.Group(); group.name = 'jump-shaft'; parent.add(group);
     const tradition = String(deps.tradition || plan.options.theme || 'hronal').toLowerCase();
     const owned = [], materials = [], columns = new Map();
-    const stone = root.ProceduralFurniture?.makePartMaterial?.({ materialTexture: 'carved_smooth.png', materialLighting: 'unlit', materialFillMode: 'never', color: '#726d63' })
-      || new THREE.MeshBasicMaterial({ color: 0x726d63 });
-    materials.push(stone);
+    const platformEngravings=[]; // Each Kanthic slab owns its top-face glyph surfaces and disposable atlases.
+    const makeStone = () => root.ProceduralFurniture?.makePartMaterial?.({ materialTexture: 'carved_smooth.png', materialLighting: 'unlit', materialFillMode: 'never', color: '#726d63' })
+      || new THREE.MeshBasicMaterial({ color: 0x726d63 }); // Slabs and pillars reuse the same finish and cached PNG.
+    const stone = makeStone(), pillarStone = makeStone(); // Floor x-ray uniforms affect slabs only.
+    materials.push(stone, pillarStone);
     const basic = (color, extra = {}) => { const m = new THREE.MeshBasicMaterial({ color, ...extra }); materials.push(m); return m; };
     const iceMaterial = basic(0x8bcdf5, { transparent: true, opacity: .42, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-    const tradeTrim = { tothal: 0xb7ecfa, hronal: 0xff7a30, kanthic: 0xa072d8 }[tradition] || 0xb7ecfa;
-    const trimMaterial = basic(tradeTrim, { transparent: true, opacity: .55, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); // Offset keeps the sheet from flickering against the slab top.
+    const tradeTrim = { tothal: 0xb7ecfa, hronal: 0xff7a30 }[tradition] || 0xb7ecfa;
+    const trimMaterial = tradition === 'kanthic' ? null : basic(tradeTrim, { transparent: true, opacity: .55, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); // Offset keeps the sheet from flickering against the slab top.
     const cx = plan.centre.x, cz = plan.centre.z, half = plan.central / 2;
-    // ── Death pit under the whole central chamber ─────────────────────────
-    // The ground story is a gallery around it. Nothing is registered as support in the
-    // pit, so walking off the edge or missing a jump falls to the bottom (fatal). Registering
-    // it as a DynamicSurfaces pit also stops free jumps counting the ruin's ground tile as a
-    // landing floor. Hazard art follows the tradition: lava, ice spikes or real plasm.
-    const pitY = plan.pit.bottomY, pitSize = plan.central;
-    const basin = new THREE.Mesh(new THREE.BoxGeometry(pitSize, .4, pitSize), basic(0x211c1b));
-    basin.position.set(cx, pitY - .22, cz); basin.name = 'jump-shaft-death-pit'; group.add(basin); owned.push(basin);
-    if (tradition !== 'kanthic') {
-      const sheet = new THREE.Mesh(new THREE.PlaneGeometry(pitSize, pitSize), basic(tradition === 'tothal' ? 0xb7ecfa : 0xff4215));
-      sheet.rotation.x = -Math.PI / 2; sheet.position.set(cx, pitY + .03, cz); sheet.name = 'jump-shaft-' + tradition + '-hazard'; group.add(sheet); owned.push(sheet);
-    }
-    if (tradition === 'tothal' && root.IceStalagmiteCoverage?.build) {
-      const ice = root.IceStalagmiteCoverage, tempMaterial = basic(0xffffff, { transparent: true, opacity: 0, depthWrite: false });
-      const chunk = 8, size = Math.floor(pitSize), baseX = cx - size / 2, baseZ = cz - size / 2;
-      for (let dz = 0; dz < size; dz += chunk) for (let dx = 0; dx < size; dx += chunk) {
-        const source = new THREE.Group(), cubes = [];
-        for (let zz = dz; zz < Math.min(size, dz + chunk); zz++) for (let xx = dx; xx < Math.min(size, dx + chunk); xx++) {
-          const cube = new THREE.Mesh(new THREE.BoxGeometry(1, .02, 1), tempMaterial);
-          cube.position.set(xx + .5, 0, zz + .5); cube.userData.authoredPartId = 'ice-death-cube-' + xx + '-' + zz; source.add(cube); cubes.push(cube);
-        }
-        const growth = ice.build(THREE, source, { kind: 'iceStalagmites', seed: plan.options.seed + dx * 131 + dz * 17, count: Math.min(64, cubes.length), density: 1, iceCluster: 3, radius: .28,
-          iceHeightMin: .65, iceHeightMax: 2.2, iceRoughness: .27, iceOpacity: .92, color: '#c2e8fb', iceEngulf: .45, iceFootprintPadding: .06, iceFacets: 5, iceTipSharpness: .84, iceLean: .14, target: 'all' });
-        growth.position.set(baseX + dx, pitY + .04, baseZ + dz); group.add(growth);
-        growth.traverse(node => { if (node.isMesh) owned.push(node); });
-        for (const cube of cubes) cube.geometry.dispose();
-      }
-    }
-    DS.registerPit?.({ id: scope + '-death-pit', scope, bounds: { minX: cx - half, maxX: cx + half, minZ: cz - half, maxZ: cz + half } });
+    const deathPit = buildDeathPit({THREE, group, owned, materials, DS, scope, id:scope+'-death-pit',
+      bounds:{minX:cx-half,maxX:cx+half,minZ:cz-half,maxZ:cz+half}, topY:plan.options.baseY,
+      bottomY:plan.pit.bottomY, tradition, seed:plan.options.seed, name:'jump-shaft', plasmLabel:'shaft-pit'});
     for (const p of plan.platforms) {
       const holder = new THREE.Group(); holder.name = p.id; holder.position.set(p.x, p.y, p.z); group.add(holder);
       const slab = new THREE.Mesh(new THREE.BoxGeometry(p.w, THICKNESS, p.d), stone);
       slab.userData.hobunjiGroundTopFacesOnly = true; // Only the walkable face participates in same-level x-ray.
-      slab.position.y = -THICKNESS / 2; slab.name = p.id + '-stone'; holder.add(slab); owned.push(slab);
-      // A thin coloured lip tells the player which tradition's trick a platform plays.
-      // Top-facing plane only: a box would show its translucent underside as a floating coloured
-      // sheet to anyone standing on a lower platform.
-      const lip = new THREE.Mesh(new THREE.PlaneGeometry(p.w + .04, p.d + .04), p.kind === 'ice' ? iceMaterial : trimMaterial);
-      lip.userData.hobunjiGroundTopFacesOnly = true; // The ice/trim overlay follows the slab's floor replay.
-      lip.rotation.x = -Math.PI / 2; lip.position.y = .014; lip.renderOrder = 2; lip.name = p.id + '-trim'; holder.add(lip); owned.push(lip);
+      slab.userData.ruinShaftPlatform = true; // Fog uses the physical slab's transformed bounds to clip wall engravings, even after TileSpan replaces its geometry.
+      slab.position.y = -THICKNESS / 2; slab.name = p.id + '-stone';
+      supportPillars?.stretchStoneFaces?.(slab);
+      if(tradition==='kanthic'){
+        const motifUrl=root.RuinEmblem?.MOTIFS?.kanthic||'assets/patterns/motif_harlyao_glyph_ignorance.png'; // Reuse the actual Kanthic tradition motif.
+        root.FurniturePatternSurfaces?.applyPart?.(slab,{patternSurfaces:[{
+          slot:'top',selector:'top',mode:'engraving',pattern:{motifUrl},
+          scale:0.9,opacity:.55,palette:['#aaa1bc','#d9c8ff'],
+          glowColor:'#d6c9ff',glowIntensity:1.35,glowPulseDepth:.06,
+          maxAtlasPx:256,tilePx:192, // Bound individual slab textures and retain readable repeat density on mobile.
+        }]});
+        platformEngravings.push(...slab.children.filter(child=>child.userData?.furniturePattern));
+      }
+      holder.add(slab); owned.push(slab);
+      // Kanthic slabs show the actual oil on hazardous tiles and bare stone on safe ones.
+      // Hronal and Tothal use a top-facing trim so it is hidden from the floor below.
+      if (trimMaterial) {
+        const lip = new THREE.Mesh(new THREE.PlaneGeometry(p.w + .04, p.d + .04), p.kind === 'ice' ? iceMaterial : trimMaterial); // Carries the tradition's surface treatment.
+        lip.userData.hobunjiGroundTopFacesOnly = true; // The ice/trim overlay follows the slab's floor replay.
+        lip.rotation.x = -Math.PI / 2; lip.position.y = .014; lip.renderOrder = 2; lip.name = p.id + '-trim'; holder.add(lip); owned.push(lip);
+      }
       const record = { ...p, width: Math.max(p.w, p.d), holder, baseY: p.y - THICKNESS, moving: false };
       columns.set(p.id, record);
       DS.registerSurface({ id: scope + '-' + p.id, scope, topY: p.y, priority: 4,
         bounds: { minX: p.x - p.w / 2, maxX: p.x + p.w / 2, minZ: p.z - p.d / 2, maxZ: p.z + p.d / 2 } });
     }
+    const platformSupports = supportPillars?.mount?.(plan,{ THREE, parent: group, slabThickness: THICKNESS, material: pillarStone }); // Grounded authored pillar per slab, no new landing supports/blockers.
     let disposed = false, hazardsAttached = false, plasmHandles = [], fallEvents = 0;
-    const pillarRecords = [];
+    const slabBlockerId=scope+'-platform-slabs'; // Reuses the ordinary forced-movement blocker registry and is removed on disposal.
+    const footprintBlockers=root.AreaFootprintBlockers; // One shared authority for walking, dodging, lunging and creatures.
+    footprintBlockers?.register?.(slabBlockerId,{
+      area:'map_i_dev_random_ruin',
+      enabled:()=>!disposed,
+      blocksBox:(x,z,half,worldY)=>{
+        const explicitY=worldY!=null?Number(worldY):NaN; // Ranged shots use the supplied point height instead of the player's story.
+        if(Number.isFinite(explicitY))return platformSlabBlocksAt(plan.platforms,x,z,half,explicitY,half);
+        const supportY=Number(deps.getPlayerY?.()); // Heightless forced movement uses the actual current player support.
+        return platformSlabBlocksAt(plan.platforms,x,z,half,supportY);
+      },
+    });
+    const pillarRecords = [], attachedPillars = new Set(), attachedPlasm = new Set(); // Retry an incomplete theme mount without duplicating hazards.
     // The theme composer (lich-themes) owns pillar/plasm behaviour; it may not
     // have built its world yet when the shaft mounts, so attach on first ticks.
     const attachHazards = () => {
       const themes = root.DevRandomRuinLichThemes;
       if (!themes || themes.activeTheme?.() !== tradition) return false;
       if (tradition === 'hronal') {
-        for (const p of plan.platforms) if (p.kind === 'pillar') {
+        for (const p of plan.platforms) if (p.kind === 'pillar' && !attachedPillars.has(p.id)) {
           const record = themes.addPlatformPillar?.({ x: p.x, z: p.z, y: p.y, height: PILLAR_HEIGHT, id: 'jump-' + p.id });
           if (!record) return false;
-          pillarRecords.push(record);
+          attachedPillars.add(p.id); pillarRecords.push(record);
         }
       } else if (tradition === 'kanthic') {
-        const pitTiles = []; // The old sinking Kanthic plasm fills the pit (it is deadly to reach in any case).
-        for (let tz = Math.floor(cz - half); tz < Math.ceil(cz + half); tz++) for (let tx = Math.floor(cx - half); tx < Math.ceil(cx + half); tx++) pitTiles.push({ x: tx, z: tz, y: plan.pit.bottomY });
-        const pitPlasm = themes.createPlasmPatch?.(pitTiles, { permanent: true, ignoreClear: true, label: 'shaft-pit' });
-        if (!pitPlasm) return false;
-        plasmHandles.push(pitPlasm);
-        for (const p of plan.platforms) if (p.kind === 'plasm') {
+        if (!deathPit.attachPlasm()) return false;
+        for (const p of plan.platforms) if (p.kind === 'plasm' && !attachedPlasm.has(p.id)) {
           const handle = themes.createPlasmPatch?.(p.tiles.map(t => ({ x: t.x, z: t.z, y: p.y })), { permanent: true, ignoreClear: true });
           if (!handle) return false;
-          plasmHandles.push(handle);
+          attachedPlasm.add(p.id); plasmHandles.push(handle);
         }
       }
+      plan.hazardsMounted = true; // Subsequent fixture assignments must not silently orphan mounted hazards.
       return true;
     };
     const playerOn = (p, x, z, y) => Math.abs(x - p.x) <= p.w / 2 + .05 && Math.abs(z - p.z) <= p.d / 2 + .05 && Math.abs(y - p.y) <= .35;
@@ -319,17 +455,33 @@
     const isVoidAt = (x, z) => Math.abs(x - cx) < half && Math.abs(z - cz) < half;
     const dispose = () => {
       if (disposed) return; disposed = true;
+      plan.mounted = false; // The live scene no longer owns the slots, but hazardsMounted remains an explicit historical guard.
+      deathPit.dispose();
       DS.clearScope(scope);
+      footprintBlockers?.remove?.(slabBlockerId); // No slab side collision may outlive its jump-shaft geometry.
       for (const handle of plasmHandles) handle?.dispose?.();
       plasmHandles = [];
+      platformSupports?.dispose?.(); // Free TileSpan's hidden geometries and prevent late load reattachment.
       group.parent?.remove(group);
+      for(const engraving of platformEngravings){
+        engraving.parent?.remove(engraving);
+        engraving.geometry?.dispose?.();
+        engraving.material?.dispose?.(); // Canonical material disposal also releases the atlas and paired glyph-glow pass.
+      }
+      platformEngravings.length=0;
       for (const node of owned) node.geometry?.dispose?.();
       for (const m of materials) m.dispose?.();
       columns.clear();
     };
-    const state = () => ({ method: TRAVERSAL, active: false, beat: 0, measure: 0, moving: 0, // `active` stays false: the ambient-music silencer keys on the obelisk beat clock. platforms: plan.platforms.length, hazards: tradition, hazardsAttached, falls: fallEvents,
+    const state = () => ({ method: TRAVERSAL, active: false, beat: 0, measure: 0, moving: 0,
+      // 'active' stays false: the ambient-music silencer keys on the obelisk beat clock.
+      platforms: plan.platforms.length, engravedPlatformTops:platformEngravings.length, hazards: tradition, hazardsAttached, falls: fallEvents,
+      fixtures: plan.platforms.filter(p => p.fixtureSlot?.occupiedBy
+        && !['explodingPillar','plasm'].includes(p.fixtureSlot.occupiedBy)).map(p => [p.id, p.fixtureSlot.occupiedBy, p.originalKind || null]),
       route0: plan.platforms.filter(p => p.floor === 0).map(p => [p.kind, +p.x.toFixed(2), +p.z.toFixed(2), +p.y.toFixed(2), +p.w.toFixed(2), +p.d.toFixed(2)]), // Compact layout for on-device checks and headless drivers.
-      pillars: pillarRecords.length, plasmSlabs: plasmHandles.length, iceTiles: plan.platforms.filter(p => p.kind === 'ice').length, pit: 'death-pit' });
+      pillars: pillarRecords.length, supportPillars: platformSupports?.getState?.() || null,
+      plasmSlabs: plasmHandles.length+(deathPit.plasmAttached()?1:0), iceTiles: plan.platforms.filter(p => p.kind === 'ice').length, pit: 'death-pit' });
+    plan.mounted = true; // Future Hronal/Kanthic requests cannot swap out already-rendered hazards.
     return {
       plan, method: TRAVERSAL, tick, dispose, columns, supportAt, isVoidAt, isIceAt, tradition, pitY: plan.pit.bottomY, softLanding: true,
       noteFall: () => { fallEvents++; }, getState: state,
@@ -342,8 +494,10 @@
   let active = null;
   const mountTracked = (plan, deps) => { active?.dispose?.(); const runtime = mount(plan, deps); const dispose = runtime.dispose; active = runtime; runtime.dispose = () => { if (active === runtime) active = null; dispose(); }; return runtime; };
   return Object.freeze({
-    TRAVERSAL, RISE, GALLERY, PILLAR_RADIUS, reach, compose, verify, mount: mountTracked, plasmTiles,
+    buildDeathPit, wingPitDepth, WING_DEATH_DEPTH, PIT_UNDERSIDE, WING_PIT_CLEARANCE, TRAVERSAL, RISE, GALLERY, PILLAR_RADIUS, reach, compose, verify, assignFixture, mount: mountTracked, plasmTiles, platformSlabBlocksAt, // Pure helper is also used by platform regression tests.
+    THICKNESS, EDGE, FIXTURE_MARGIN, SAFE_GAP_FRACTION, DEATH_DEPTH, perimeterPoint, edgeGap, // Shared layout primitives for js/ruin-rope-shaft.js (same slabs, other layout).
     isIceAt: (x, z, y) => !!active?.isIceAt?.(x, z, y),
+    flightBlockedAt:(x,z,radius,y,verticalRadius=radius)=>!!active&&platformSlabBlocksAt(active.plan.platforms,x,z,radius,y,verticalRadius), // Skeeri hit the same real slab volume as other flying projectiles.
     senseTargets: () => [],
   });
 });

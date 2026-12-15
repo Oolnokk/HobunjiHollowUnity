@@ -1,0 +1,84 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const source = fs.readFileSync('docs/js/offarea-npc-tick.js','utf8');
+let area='town', minute=600, day=1, revision=0, players=1, decisions=0;
+const targets=new Map(), moves=[]; let routeAvailable = true, brokenId = null;
+const window={
+  CalendarSystem:{getHour:()=>minute/60,getRawDay:()=>day},
+  ActorRegistry:{playerCount:()=>players,isAnyPlayerInArea:()=>false},
+  NpcScheduling:{getTargetRevision:()=>revision,hasPresenceSchedule:r=>!!r.visitorPresence},
+  NpcPathfinding:{findNpcAreaLink:(from,to)=>routeAvailable ? ({toArea:to,spawn:{c:1,r:2}}) : null},
+};
+vm.runInNewContext(source,{window,performance:{now:()=>0},URLSearchParams});
+const T=window.OffAreaNpcTick;
+T.init({getCurrentArea:()=>area,resolveLogicalTarget:r=>{decisions++;if(r.id===brokenId)throw Error('broken schedule');return targets.get(r.id)},relocateLogical:(w,t,p,options)=>{
+  assert.equal(options.deferLoad,true);
+  w.area=t.area; w.currentScheduleTarget=t; moves.push([w.rec.id,p.c,p.r]);return true;
+}});
+const actor=(id,area,extra={})=>({area,rec:{id,agenda:[{}]},...extra});
+const goal=(area,c=8,r=9)=>({area,c,r});
+const a=actor('a','inn'), b=actor('b','farm'), c=actor('c','town'), special=actor('special','inn',{animalDef:{}});
+const walkers=[a,b,c,special];
+targets.set('a',goal('inn'));targets.set('b',goal('farm'));targets.set('c',goal('town'));
+assert.equal(T.reconcileBatch(walkers),true);
+assert.equal(decisions,2);assert.equal(T.skipDormant(a),true);assert.equal(T.skipDormant(b),true);
+assert.equal(T.skipDormant(c),false);assert.equal(T.skipDormant(special),false);
+for(let i=0;i<120;i++){T.reconcileBatch(walkers);assert.equal(T.skipDormant(a),true);}
+assert.equal(decisions,2,'no repeated schedule decisions in the same clock minute');
+minute++;targets.set('b',goal('town'));
+T.reconcileBatch(walkers);
+assert.equal(T.skipDormant(b),false);assert.equal(b.area,'town');
+assert.deepEqual(moves.at(-1),['b',1,2],'live arrivals walk from doorway rather than materializing at the station');
+area='inn';T.reconcileBatch(walkers,{covered:true,ready:false});
+assert.equal(T.skipDormant(a),true,'dormant actor waits for the destination grid');
+T.reconcileBatch(walkers,{covered:true,ready:true});
+assert.equal(T.skipDormant(a),false);
+assert.deepEqual(moves.filter(m=>m[0]==='a').at(-1),['a',8,9],'covered entry resolves directly to the schedule tile');
+assert.equal(T.skipDormant(c),true);
+const prior=decisions;revision++;
+T.reconcileBatch(walkers);assert.ok(decisions>prior,'schedule revisions invalidate the shared boundary');
+let locked = false, lockRevision = 0;
+window.CharacterActionLocks={getRevision:()=>lockRevision,isLocked:id=>locked&&id==='npc:c'};
+T.reconcileBatch(walkers); locked=true;lockRevision++;
+T.reconcileBatch(walkers);assert.equal(T.skipDormant(c),false,'new movement owner wakes a dormant NPC immediately');
+locked=false;lockRevision++;T.reconcileBatch(walkers);assert.equal(T.skipDormant(c),true);
+const priorDay=decisions;day++;T.reconcileBatch(walkers);assert.ok(decisions>priorDay);
+// A walker leaving the visible map must park immediately, not keep updating for a full game minute.
+const departure=actor('departure','inn');walkers.push(departure);targets.set('departure',goal('town'));
+T.noteDeparture(departure);departure.area='town';T.noteDeparture(departure);
+assert.equal(T.skipDormant(departure),true);
+T.reconcileBatch(walkers);assert.equal(T.skipDormant(departure),true);
+// No authored route: never wake an unseen actor into full pathfinding or teleport it on screen.
+routeAvailable=false;targets.set('departure',goal('inn'));minute++;
+T.reconcileBatch(walkers);assert.equal(departure.area,'town');assert.equal(T.skipDormant(departure),true);
+routeAvailable=true;minute++;T.reconcileBatch(walkers);assert.equal(departure.area,'inn');assert.equal(T.skipDormant(departure),false);
+brokenId='c';minute++;T.reconcileBatch(walkers);assert.equal(T.skipDormant(c),true,'one bad logical schedule is isolated');
+// Separate emergency boundaries cannot alias when one emergency is already active.
+let flood=true, storm=0;
+window.WaterSystem={isTownFloodEmergency:()=>flood};
+window.TothalBlizzard={currentState:()=>({storm})};
+T.reconcileBatch(walkers);let before=decisions;storm=1;
+T.reconcileBatch(walkers);assert.ok(decisions>before,'blizzard onset during flood invalidates schedules');
+before=decisions;flood=false;T.reconcileBatch(walkers);assert.ok(decisions>before,'flood ending during blizzard invalidates schedules');
+// A same-area readiness cycle must not snap actively observed walkers to their schedule tiles.
+const observedMoves=moves.length;
+T.reconcileBatch(walkers,{covered:true,ready:false});T.reconcileBatch(walkers,{covered:true,ready:true});
+assert.equal(moves.length,observedMoves,'same-area readiness does not teleport live residents');
+// Ownership can change without a schedule revision.
+const owned=actor('owned','farm');walkers.push(owned);targets.set('owned',goal('farm'));
+T.reconcileBatch(walkers);assert.equal(T.skipDormant(owned),true);
+owned.currentScheduleTarget={...goal('farm'),overrideOwner:'quest'};
+assert.equal(T.skipDormant(owned),false,'quest owner immediately wakes a previously dormant NPC');
+assert.equal(T.canPark(owned),false);
+owned.currentScheduleTarget=goal('farm');T.reconcileBatch(walkers);assert.equal(T.skipDormant(owned),true);
+let blackout=false;window.HobunjiDrunkGameplayBridge={isNpcBlackedOut:id=>blackout&&id==='owned'};
+blackout=true;assert.equal(T.skipDormant(owned),false,'blackout owner wakes the NPC immediately');
+blackout=false;T.reconcileBatch(walkers);assert.equal(T.skipDormant(owned),true);
+owned.currentScheduleTarget={...goal('farm'),floodShelter:true};assert.equal(T.canPark(owned),false,'emergency movement cannot defer destination loading');
+players=2;assert.equal(T.canParkRecord(owned.rec),false,'co-op startup cannot use dormant placement');assert.equal(T.reconcileBatch(walkers),false);assert.equal(T.skipDormant(c),false);
+players=1;T.setEnabled(true);assert.equal(T.canParkRecord(owned.rec),false);assert.equal(T.reconcileBatch(walkers),false);T.setEnabled(false);
+window.DevTestingSwitchbox={flags:{noNpcBehavior:true}};
+assert.equal(T.reconcileBatch(walkers),false);
+console.log('Lazy NPC schedule boundaries passed');

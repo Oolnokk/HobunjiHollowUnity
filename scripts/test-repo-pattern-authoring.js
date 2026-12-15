@@ -53,7 +53,7 @@ assert.match(colorFill, /isAuthoredWhite\(sourceData\[i\], sourceData\[i \+ 1\],
 assert.match(spriteRecolor, /directShadeFillPixels\(data, \[tr, tg, tb\], null\)/, 'SpriteRecolor direct mode routes through the shared shade-fill implementation');
 assert.doesNotMatch(spriteRecolor, /CreatureGeneticsRender\?\.recolorPixels/, 'pattern tint must not delegate back into the animal renderer');
 assert.match(weaving, /window\.ColorFill\?\.shadeFillPixels/, 'woven motif ink uses the canonical ColorFill shade implementation directly');
-assert.match(weaving, /sourceData: shadeSourceData,[\s\S]*?samplePredicate:[\s\S]*?applyPredicate:/, 'woven motifs measure source shading separately from their paint mask');
+assert.match(weaving, /sourceData: shadeSourceData,[\s\S]*?sampleMask: garmentMask,[\s\S]*?applyMask: primaryApply,/, 'woven motifs measure source shading separately from their paint mask');
 assert.match(renderer, /window\.ColorFill\?\.shadeFillPixels/, 'animal base and genetic pattern recoloring use the same canonical ColorFill implementation');
 assert.doesNotMatch(tool, /ctx\.createPattern\(/, 'preview must not tile the background texture');
 assert.match(tool, /'pattern-tool:weaving:' \+ background/, 'Weaving preview cache identity includes its mode plus the selected weaving background');
@@ -82,8 +82,8 @@ assert.match(weaving, /const ANIMAL_PATTERN_OUTLINE_REFERENCE_WIDTH = 6;[\s\S]*c
 assert.match(weaving, /const outlineDiskOffsetCache = new Map\(\)/, 'large pattern outlines reuse cached disk neighborhoods');
 assert.match(weaving, /for \(const boundaryPixel of boundaryPixels\)/, 'outline dilation expands from motif boundaries instead of searching around every garment pixel');
 assert.match(weaving, /patternDef\?\.usageScaleMultiplier/, 'shared pattern compositor supports a purpose-specific normalized scale multiplier after authored pattern scale resolution');
-assert.match(weaving, /scaledOutlineWidth\(PATTERN_OUTLINE_WIDTH, active\[0\]\?\.pattern, debugLabel, width, height\)/, 'the final stack outline pass receives the source raster dimensions so animal line weight is resolution-relative');
-assert.match(weaving, /scaledOutlineWidth\(PATTERN_OUTLINE_WIDTH, active\[1\]\?\.pattern, debugLabel, width, height\)/, 'the optional overpass clearance uses the same resolution-relative animal outline width before applying its multiplier');
+assert.match(weaving, /scaledOutlineWidth\(PATTERN_OUTLINE_WIDTH,\s*active\[0\]\?\.pattern,\s*debugLabel,\s*width,\s*height\)/, 'the final stack outline pass receives the source raster dimensions so animal line weight is resolution-relative');
+assert.match(weaving, /scaledOutlineWidth\(PATTERN_OUTLINE_WIDTH,\s*active\[overpassIndex\]\?\.pattern,\s*debugLabel,\s*width,\s*height\)/, 'the optional overpass clearance uses the same resolution-relative animal outline width before applying its multiplier');
 assert.match(weaving, /isAbsoluteOrBlob = \/\^\(\?:https\?:\|blob:\|data:\|\\\/\\\/\)\/i/, 'absolute/CDN repo motif URLs bypass game-relative loadImg normalization');
 assert.match(renderer, /getLastPatternPaintDebug/, 'creature compositor exposes per-region pattern paint diagnostics to Character Studio');
 assert.match(renderer, /compositor returned the unpatterned source/, 'creature compositor reports a visibly unapplied pattern instead of failing silently');
@@ -117,14 +117,14 @@ assert.match(devExporter, /schema: 'hobunji_pattern\.v1'/, 'character pattern JS
 assert.match(devExporter, /motifPng: 'assets\/patterns\/' \+ motifFile/, 'character pattern JSON references its sibling repo PNG instead of embedding base64');
 assert.match(devExporter, /MotifStore\.loadMotif/, 'Settings exporter can resolve indirectly stored custom motif pixels before PNG export');
 
-const sourceThicknessIndex = weaving.indexOf('const adjustedSrcMask = adjustMaskThickness(srcMask, sourceAllowedMask'); // Signed contour work belongs in motif-source pixels, before scaling/stamping.
+const sourceThicknessIndex = weaving.indexOf('adjusted:adjustMaskThickness(mask,allowed,width,height,thickness,separator)'); // Signed contour work belongs in motif-source pixels, before scaling/stamping.
 const meshScaleIndex = weaving.indexOf('ctx.scale(meshScale', sourceThicknessIndex);
 const repeatMaskIndex = weaving.indexOf('const sampledMasks = []'); // Repeated motif instances still flatten into one final sampled mask per primary/overpass slot.
-const stackCombineIndex = weaving.indexOf('const combinedMask = new Uint8Array(sampledMasks[0])', repeatMaskIndex); // Slot masks are combined only after their source-pixel contour work and garment-cell sampling are complete.
+const stackCombineIndex = weaving.indexOf('const fused = fuseSampledPatternMasks(sampledMasks, sampledSeparators, fusedCount)', repeatMaskIndex); // All same-color motifs unite once before the optional overpass and final outline.
 const sharedOutlineIndex = weaving.indexOf('let outlineMask = buildPatternOutlineMask(', stackCombineIndex); // The one visible black-outline pass still happens after overpass recombination; direct trim may substitute stricter outline masks before this call.
 const directOutlineSuppressionIndex = weaving.indexOf('suppressGeneratedOutlineAgainstAuthoredOutline(outlineMask', sharedOutlineIndex); // Direct trim may filter that one final outline against existing sprite line art, but never generates a second outline pass.
 assert(sourceThicknessIndex >= 0 && meshScaleIndex > sourceThicknessIndex, 'woven motif thinning/thickening must happen before whole-pattern mesh scaling');
-assert(repeatMaskIndex > meshScaleIndex && stackCombineIndex > repeatMaskIndex && sharedOutlineIndex > stackCombineIndex, 'repeated instances union into the two-slot stack before the shared final outline, with no second output-pixel thickness pass');
+assert(repeatMaskIndex > meshScaleIndex && stackCombineIndex > repeatMaskIndex && sharedOutlineIndex > stackCombineIndex, 'all motif instances union before the optional overpass and shared final outline, with no second thickness pass');
 assert(directOutlineSuppressionIndex > sharedOutlineIndex, 'direct trim suppresses duplicate edge pixels only after the shared final outline is built; it does not introduce a second outline generator');
 
 
@@ -132,10 +132,10 @@ assert.doesNotMatch(weaving, /\berodeMask\b/, 'weaving module must not retain st
 assert.match(weaving, /__test: Object\.freeze\([^]*buildMotifClusterSeparatorMask[^]*adjustMaskThickness[^]*buildPatternOutlineMask/, 'weaving test exports expose motif-island topology, signed contour, and centered outline helpers');
 assert.match(weaving, /function buildMotifClusterSeparatorMask\(mask, width, height\)/, 'weaving derives a watershed between disconnected opaque islands in one source motif');
 assert.match(weaving, /canvas\.__motifClusterSeparatorCanvas = clusterSeparatorSrc \? clusterSeparatorCanvas : null/, 'each rendered motif mesh carries its transformed per-instance no-fuse watershed');
-assert.match(weaving, /separator && paddedSeparatorData\[mi \+ 3\] > 16/, 'garment-cell sampling applies the same offset to each motif slot and its island separator');
+assert.match(weaving, /if \(separator && paddedSeparatorData\[mi\]\) separator\[p\] = 1/, 'garment-cell sampling applies the same offset to each motif slot and its island separator');
 assert.match(weaving, /!clusterSeparatorMask\?\.\[p\] && offset\.d2 <= outward2/, 'outward outline growth skips intra-motif island separator pixels while expanding from motif boundaries');
 assert.match(weaving, /!allowedMask\[p\] \|\| clusterSeparatorMask\?\.\[p\]/, 'motif thickening cannot bridge two separate ink islands inside one motif instance');
-assert.match(weaving, /const adjustedSrcMask = adjustMaskThickness\(srcMask, sourceAllowedMask, srcSize, srcSize, sourceSignedThickness, sourceClusterSeparatorMask\)/, 'weaving measures signed contour thickness in rotated source-motif pixels');
+assert.match(weaving, /adjusted:adjustMaskThickness\(mask,allowed,width,height,thickness,separator\)[\s\S]*?separator:sourceClusterSeparatorMask\}=yield \{mask:srcMask,args:\{[\s\S]*?thickness:sourceSignedThickness\}/, 'weaving measures signed contour thickness in rotated source-motif pixels');
 assert.match(weaving, /const sourceSignedThickness = \(patternDef\?\.invert \? -1 : 1\)/, 'inverted weaving reverses source morphology so positive values remain visibly thinner');
 assert.doesNotMatch(weaving, /adjustMaskThickness\(patternMask, garmentMask/, 'weaving no longer performs coarse final-garment-pixel contour adjustment');
 assert.match(metalRecolor, /const adjustedSrcMask = adjustMaskThickness\(srcMask, sourceAllowedMask, srcSize, srcSize, patternDef\.motifThinPx/, 'metal authored patterns use the same pre-scale motif-pixel measurement');

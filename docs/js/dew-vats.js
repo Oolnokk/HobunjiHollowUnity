@@ -57,8 +57,9 @@
     const orbit = Number.isFinite(orbitRadiusTiles) ? orbitRadiusTiles : 0.62;
     const angle = angleDeg * Math.PI / 180;
     const tileSize = 64; // Player positions in this bridge are world pixels; farm tile size is the game's canonical 64 px.
-    const col = Math.max(0, Math.min(COLS - 1, Math.floor((playerState.x + Math.cos(angle) * tileSize * orbit) / tileSize)));
-    const row = Math.max(0, Math.min(ROWS - 1, Math.floor((playerState.y + Math.sin(angle) * tileSize * orbit) / tileSize)));
+    const { minCol = 0, cols = COLS, rows = ROWS } = window.FarmExpansion?.bounds || {};
+    const col = Math.max(minCol, Math.min(cols - 1, Math.floor((playerState.x + Math.cos(angle) * tileSize * orbit) / tileSize)));
+    const row = Math.max(0, Math.min(rows - 1, Math.floor((playerState.y + Math.sin(angle) * tileSize * orbit) / tileSize)));
     const tile = debug.farmGridTileAt?.(col, row);
     return tile?.dewPile ? { col, row, colorKey: tile.dewPile } : null;
   }
@@ -66,12 +67,17 @@
   function _playDewShovelSfx(volumeScale = 1, pitch = 1) {
     const audioCfg = window.AudioSystem?.gameAudioConfig?.() || {};
     if (audioCfg.enabled === false) return false;
-    const snd = dewShovelSfxPreload?.cloneNode?.(true) || (typeof Audio === 'function' ? new Audio(DEW_SHOVEL_SFX_URL) : null);
-    if (!snd) return false;
-    snd.volume = Math.max(0, Math.min(1, 0.9 * Math.max(0, Number(audioCfg.sfxVolume ?? 1)) * Math.max(0, Number(volumeScale) || 0)));
-    snd.playbackRate = Math.max(0.3, Number(pitch) || 1);
-    snd.play().catch(() => {});
-    const target = _targetedDewPile();
+    const target = _targetedDewPile(); // The farm reticle identifies the dew pile before its digging mutation.
+    const audio = window.AudioSystem; // Shared object renderer preserves HRTF, distance and the farm's acoustic reverb.
+    const source = target ? audio?.objectSfxSourceAt?.(target.col + .5, target.row + .5, 'farm') : null;
+    if (audio?.playObjectSfx) audio.playObjectSfx({ url: DEW_SHOVEL_SFX_URL, volume: .9 }, volumeScale, pitch, null, source);
+    else {
+      const snd = dewShovelSfxPreload?.cloneNode?.(true) || (typeof Audio === 'function' ? new Audio(DEW_SHOVEL_SFX_URL) : null);
+      if (!snd) return false;
+      snd.volume = Math.max(0, Math.min(1, .9 * Math.max(0, Number(audioCfg.sfxVolume ?? 1)) * Math.max(0, Number(volumeScale) || 0)));
+      snd.playbackRate = Math.max(.3, Number(pitch) || 1);
+      snd.play().catch(() => {});
+    } // Older diagnostics and headless harnesses still work without the decoupled AudioSystem.
     lastDewShovelSfxDebug = {
       atMs: Math.round(performance.now()),
       target,
@@ -86,9 +92,9 @@
     const audio = window.AudioSystem;
     if (!audio?.playObjectSfxKey || audio.__hobunjiDewShovelSfxOverride) return false;
     const originalPlayObjectSfxKey = audio.playObjectSfxKey.bind(audio); // Preserves every existing keyed cue unchanged outside dew digging.
-    audio.playObjectSfxKey = function dewAwareObjectSfxKey(key, volumeScale = 1, pitch = 1) {
+    audio.playObjectSfxKey = function dewAwareObjectSfxKey(key, volumeScale = 1, pitch = 1, source = null) {
       if (key === 'dig' && _targetedDewPile()) return _playDewShovelSfx(volumeScale, pitch);
-      return originalPlayObjectSfxKey(key, volumeScale, pitch);
+      return originalPlayObjectSfxKey(key, volumeScale, pitch, source); // Never drop a caller's world emitter while passing through this optional override.
     };
     audio.__hobunjiDewShovelSfxOverride = true;
     return true;
@@ -220,8 +226,9 @@
       const [c, r] = key.split(',').map(Number);
       removeMesh(c, r);
     });
-    for (let r = 0; r < ROWS; r++) {
-      for (let c = 0; c < COLS; c++) {
+    const { minCol = 0, cols = COLS, rows = ROWS } = window.FarmExpansion?.bounds || {};
+    for (let r = 0; r < rows; r++) {
+      for (let c = minCol; c < cols; c++) {
         if (grid[r]?.[c]?.dewPile) spawnMesh(c, r, grid[r][c].dewPile);
       }
     }
@@ -247,8 +254,9 @@
   function listPiles() {
     const grid = deps.getGrid();
     const piles = [];
-    for (let r = 0; r < ROWS; r++) {
-      for (let c = 0; c < COLS; c++) {
+    const { minCol = 0, cols = COLS, rows = ROWS } = window.FarmExpansion?.bounds || {};
+    for (let r = 0; r < rows; r++) {
+      for (let c = minCol; c < cols; c++) {
         const colorKey = grid[r]?.[c]?.dewPile;
         if (colorKey) piles.push({ col: c, row: r, colorKey });
       }
@@ -263,9 +271,10 @@
   // case; a few missed rolls on a crowded farm just cost a handful of
   // cheap canPlaceAt checks.
   function dropOnRandomOpenTile(colorKey, maxAttempts = 60) {
+    const { minCol = 0, cols = COLS, rows = ROWS } = window.FarmExpansion?.bounds || {};
     for (let i = 0; i < maxAttempts; i++) {
-      const col = Math.floor(deps.rnd() * COLS);
-      const row = Math.floor(deps.rnd() * ROWS);
+      const col = minCol + Math.floor(deps.rnd() * (cols - minCol));
+      const row = Math.floor(deps.rnd() * rows);
       if (drop(col, row, colorKey)) return true;
     }
     return false;
@@ -297,10 +306,15 @@
   // squeezePileWithExternalWorker), at `efficacy`× the yield.
   const externalWorkers = new Map(); // vatId → worker
   function clearFamilyWorkers() { // Family assignments are save-scoped; remove ghosts when changing characters/worlds.
-    for (const [vatId, worker] of externalWorkers) if (worker.familyWorker) externalWorkers.delete(vatId);
+    for (const [vatId, worker] of externalWorkers) if (worker.familyWorker) {
+      window.RomanceFamily?.clearVatWorkerPose?.(vatId);
+      externalWorkers.delete(vatId);
+    }
   }
   function setExternalWorker(vatId, worker) {
     if (!vatId) return false;
+    const previous = externalWorkers.get(vatId); // Releasing/replacing a worker also releases their render attachment.
+    if (previous?.familyWorker && (!worker?.familyWorker || previous.id !== worker.id)) window.RomanceFamily?.clearVatWorkerPose?.(vatId);
     if (worker) externalWorkers.set(vatId, { ...worker, external: true });
     else externalWorkers.delete(vatId);
     return true;
@@ -312,8 +326,19 @@
     for (const obj of deps.processingFurnitureObjects) if (obj.id === vatId) return obj;
     return null;
   }
+  // Single-record lookup for the active family pose/schedule path; no temporary list of all vats.
+  function findSqueezingVatById(vatId) {
+    for (const obj of deps?.processingFurnitureObjects || []) {
+      if (obj.id === vatId && deps.PROCESSING_FURNITURE_DEFS[obj.furnitureKey]?.method === 'squeezing') return obj;
+    }
+    return null;
+  }
   function _workerRequiredResult() {
     return { ok: false, workerRequired: true, message: 'Assign housed Small livestock to this squeezing vat before starting it.' };
+  }
+  function availableVatWorker(vatId) {
+    const worker = assignedWorkerForVat(vatId);
+    return worker && (!worker.familyWorker || !window.RomanceFamily?.isFamilyWorkUnavailable?.(worker.id)) ? worker : null;
   }
   function _guardSqueezingVatStart(vat) {
     if (!vat || vat.__smallWorkerStartGuard) return;
@@ -321,7 +346,7 @@
     const originalOnAction = vat.onAction; // Used to block manual inputs before game.js consumes the selected ingredient.
     if (typeof originalOnAction === 'function') {
       vat.onAction = function guardedSqueezingAction(action) {
-        if (action === 'obj_process_' + vat.furnitureKey && !vat.getJob?.() && !assignedWorkerForVat(vat.id)) {
+        if (action === 'obj_process_' + vat.furnitureKey && !vat.getJob?.() && !availableVatWorker(vat.id)) {
           window.__farmLog?.(`[squeezing-vat] blocked manual start without housed Small livestock worker vat=${vat.id}`, 'livestock');
           return _workerRequiredResult();
         }
@@ -331,7 +356,7 @@
     const originalStartTimedJob = vat.startTimedJob; // Used to protect livestock/other programmatic starts through the public processor API.
     if (typeof originalStartTimedJob === 'function') {
       vat.startTimedJob = function guardedTimedSqueezingStart(options) {
-        if (!vat.getJob?.() && !assignedWorkerForVat(vat.id)) {
+        if (!vat.getJob?.() && !availableVatWorker(vat.id)) {
           window.__farmLog?.(`[squeezing-vat] blocked timed start without housed Small livestock worker vat=${vat.id}`, 'livestock');
           return _workerRequiredResult();
         }
@@ -361,7 +386,8 @@
     if (!vatCanAccept(rec.kind, rec.genotype)) return { ok: false, message: `${rec.name} is not Small; only Small livestock can work a squeezing vat.` };
     const vat = findVatById(vatId);
     if (!vat || deps.PROCESSING_FURNITURE_DEFS[vat.furnitureKey]?.method !== 'squeezing') return { ok: false, message: 'That is not a squeezing vat.' };
-    if (list.some(l => l.assignedVatId === vatId && l.id !== livestockId && _workerCanOperate(l))) return { ok: false, message: 'That vat already has livestock assigned to it.' };
+    const worker = assignedWorkerForVat(vatId, list); // Same authority as processing and animated worker dispatch.
+    if (worker && (worker.external || worker.id !== livestockId)) return { ok: false, message: 'That vat already has a worker assigned to it.' };
     const oldVatId = rec.assignedVatId; // Used to release a live pose when transferring a worker between vats.
     rec.assignedVatId = vatId;
     deps.saveWorldLivestock(list);
@@ -381,6 +407,7 @@
     return { ok: true, message: `${rec.name} unassigned from its vat.` };
   }
   function retargetAssignments(oldVatId, newVatId = null) {
+    if (!oldVatId || oldVatId === newVatId) return 0;
     const list = deps.loadWorldLivestock();
     let changed = 0;
     for (const rec of list) {
@@ -389,8 +416,14 @@
       changed++;
     }
     if (changed) deps.saveWorldLivestock(list);
-    if (changed) window.FarmAnimals?.clearVatWorkerPose?.(oldVatId);
-    return changed;
+    const external = externalWorkers.get(oldVatId); // Keep the live external assignment in sync with the moved processor.
+    if (external) {
+      externalWorkers.delete(oldVatId);
+      if (newVatId) externalWorkers.set(newVatId, external);
+    }
+    const familyChanged = window.RomanceFamily?.retargetVatAssignments?.(oldVatId, newVatId) || 0;
+    if (changed || external || familyChanged) window.FarmAnimals?.clearVatWorkerPose?.(oldVatId);
+    return changed + (familyChanged || (external ? 1 : 0));
   }
   // Starts the vat's real authored squeezing job for raw dew (bypassing the
   // dig-up-a-pile step). Returns 'started', 'busy', or false when the vat no
@@ -399,7 +432,7 @@
   function autoSqueezeAtVat(vatId, colorKey) {
     const vat = findVatById(vatId);
     const worker = assignedWorkerForVat(vatId);
-    if (!vat || !worker) return false;
+    if (!vat || !worker || (worker.familyWorker && window.RomanceFamily?.isFamilyWorkUnavailable?.(worker.id))) return false;
     _guardSqueezingVatStart(vat);
     const outputs = deps.getProcessingOutputs('squeezing', deps.dewItemKey(colorKey));
     if (!outputs) return false;
@@ -426,7 +459,8 @@
   // Lets an external worker pull one dug-up-able dew pile off the farm into
   // its vat. Returns the autoSqueezeAtVat status, or 'no-dew'.
   function squeezePileWithExternalWorker(vatId) {
-    if (!externalWorkers.has(vatId)) return false;
+    const external = externalWorkers.get(vatId); // Legacy conflicting assignments must not consume dew using another worker's job.
+    if (!external || assignedWorkerForVat(vatId) !== external) return false;
     const pile = listPiles()[0];
     if (!pile) return 'no-dew';
     const status = autoSqueezeAtVat(vatId, pile.colorKey);
@@ -452,6 +486,7 @@
     vatCanAccept,
     assignedWorkerForVat,
     findVatById,
+    findSqueezingVatById,
     assignToVat,
     unassignFromVat,
     retargetAssignments,

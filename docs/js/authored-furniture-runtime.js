@@ -15,7 +15,8 @@
 (function () {
   'use strict';
 
-  const CONFIG_BASE = window.__hobunjiFurnitureConfigBase || 'config/furniture-authored/'; // Editor previews resolve the same repository assets from their own document root.
+  const CONFIG_BASE = window.__hobunjiFurnitureConfigBase || 'config/furniture-authored/';
+  const AUTHORED_ASSET_REVISIONS = Object.freeze({ beastTrap:'20261213trapPatinaFlasks1', colorPoolRed:'20261210exitAudit3', colorPoolGreen:'20261210exitAudit3', colorPoolBlue:'20261210exitAudit3', festivalDuelArena:'20261206duelBoard1', traderSack:'20261208portraitSack1', festivalBlossoms:'20261118blossomVases1', bedroll:'20261129bedrollPlacement2', wallTorch:'20261130wallTorchGrip2', shattercaskBlasting:'20261128unlit1', ruinDefensePlinth:'20261128compositorMaterials1', burdenPlinth:'20261128compositorMaterials1', looseCrate:'20261128compositorMaterials1', crateStack:'20261130caveMaterials1', lifeTotem:'20261128compositorMaterials1', mineLadder:'20261128compositorMaterials1', campfire:'20261128compositorMaterials1' }); // Returning players must receive the new petal-free authored vase, not a cached rigid-flower JSON. // Editor previews resolve the same repository assets from their own document root.
   let surfaceBuildAncestors = []; // Scoped synchronous construction context survives existing two-argument furniture/VFX wrappers.
   const _cache = new Map(); // furnitureKey -> Promise<data|null>, .__value set once resolved
 
@@ -29,12 +30,88 @@
 
   function load(furnitureKey) {
     if (_cache.has(furnitureKey)) return _cache.get(furnitureKey);
-    const promise = fetch(CONFIG_BASE + furnitureKey + '.json')
+    const revision = AUTHORED_ASSET_REVISIONS[furnitureKey]; // Only changed assets use a revisioned URL; the ordinary furniture cache stays untouched.
+    const promise = fetch(CONFIG_BASE + furnitureKey + '.json' + (revision ? '?v=' + revision : ''))
       .then((res) => (res.ok ? res.json() : null))
       .catch(() => null)
       .then((data) => { promise.__value = data; return data; });
     _cache.set(furnitureKey, promise);
     return promise;
+  }
+
+
+  const wallTorchSpriteUrl = typeof document !== 'undefined' && document.currentScript?.src
+    ? new URL('../assets/toolsprites/torch_wall.png', document.currentScript.src).href
+    : 'assets/toolsprites/torch_wall.png'; // Offline copy of torch.png with the held torch's off-white fuel tint; raw markers remain in the handheld source.
+  const wallTorchArtCaches = new WeakMap(); // One torch texture and mesh/material pair per Three.js instance, not per fixture.
+  function getWallTorchArt(Three) {
+    if (wallTorchArtCaches.has(Three)) return wallTorchArtCaches.get(Three);
+    if (!Three?.TextureLoader || !Three?.PlaneGeometry || !Three?.MeshBasicMaterial) return null;
+    const texture = new Three.TextureLoader().load(wallTorchSpriteUrl, undefined, undefined,
+      error => window.__farmLog?.('[wall torch] torch.png: ' + String(error?.message || error), 'warn'));
+    if (Three.SRGBColorSpace) texture.colorSpace = Three.SRGBColorSpace;
+    if (Three.NearestFilter) texture.magFilter = Three.NearestFilter; // Preserve pixel edges.
+    const art = {
+      texture,
+      geometry: new Three.PlaneGeometry(.26,.70),
+      material: new Three.MeshBasicMaterial({
+        map:texture,color:0xffffff,transparent:true,alphaTest:.1,
+        depthTest:true,depthWrite:true,side:Three.DoubleSide,toneMapped:false
+      }),
+    }; // Shared geometry and material keep multiple torches cheap.
+    wallTorchArtCaches.set(Three,art);
+    return art;
+  }
+
+  function attachWallTorchSprite(group, Three = window.THREE, options = {}) {
+    if (!group?.add || !Three?.Group || !Three?.Mesh) return null;
+    const previous = group.getObjectByName?.('wall_torch_handheld_sprite');
+    if (previous) return previous; // Avoid duplicate decorative lights on reattachment.
+    const shared = getWallTorchArt(Three);
+    if (!shared) return null;
+    const origin = options.position || [0,.865,.34]; // Baked grip pivot at the unchanged wall_torch_rest box centroid.
+    const scale = Number.isFinite(Number(options.scale)) ? Math.min(3,Math.max(.2,Number(options.scale))) : 1;
+    const pivot = new Three.Group(); // Parent transform follows arbitrary wall yaw and support adjustment.
+    pivot.name = 'wall_torch_handheld_sprite';
+    pivot.position.set(Number(origin[0])||0,Number(origin[1])||0,Number(origin[2])||0);
+    pivot.rotation.x = Math.PI / 6; // 30° outward from vertical; the wooden socket below uses the same X-axis tilt.
+    pivot.scale.setScalar(scale);
+    const png = new Three.Mesh(shared.geometry,shared.material);
+    png.name = 'wall_torch_actual_handheld_png';
+    png.rotation.z = Math.PI; // torch.png's business end is image -Y: DOWN on the artwork is UP when mounted.
+    // Baked from the authored hand grip (-.08, 0, -.05), its .5 x (1204/900) plane,
+    // the .26 x .70 furniture plane and PI sprite flip. The grip is now exactly the pivot.
+    png.position.set(-.0416,.0261627907,0);
+    png.userData.nonInteractive = true;
+    png.raycast = () => {}; // Pixel art never blocks fixture selection or game interactions.
+    png.userData.noOutline = true; // The authored torch PNG already has its own black silhouette ink.
+    png.userData.hobunjiSharedWallTorchArt = true; // FurnitureVesselRuntime preserves this cached geometry/material when discarding a temporary fallback.
+    png.layers?.disable?.(1); // A billboard must never inherit the 3D generated-shell outline pass.
+    pivot.add(png);
+    const flameAnchor = new Three.Group(); // World/player-campfire particles follow the torch's existing tilted grip.
+    flameAnchor.name = 'wall_torch_campfire_flame_anchor';
+    flameAnchor.position.set(-.0337484383,.2692937755,.021); // Baked original purple-mask centroid, relative to the grip; retain the front-of-art depth.
+    pivot.add(flameAnchor);
+    group.userData = group.userData || {};
+    group.userData.wallTorchFireAnchor = flameAnchor; // InteriorFireFloorRuntime uses this anchor for the canonical emitter.
+    if (Three.PointLight && options.light !== false) {
+      const light = new Three.PointLight(0xffa04a,.85,5,2); // Preserve existing wall-torch light mask behavior.
+      light.name = 'WallTorchLight';
+      light.position.set(-.0337484383,.2692937755,.043); // Move the existing light with the corrected wick; no extra light.
+      light.userData.intentionalFakeLightSource = true;
+      light.userData.furnitureLightMask = true;
+      window.FurnitureLightRegistry?.register?.(light);
+      pivot.add(light);
+    }
+    pivot.userData.wallTorchSpriteUrl = wallTorchSpriteUrl; // Mobile-visible inspection of loaded sprite provenance.
+    group.add(pivot);
+    group.addEventListener?.('added', () => {
+      // Only a mounted host owns ambient fire. FurnitureVesselRuntime may create an
+      // unattached temporary authored group and move its children into the live one.
+      // Registering on that temporary group used to allocate an orphan emitter.
+      window.InteriorFireFloorRuntime?.onAuthoredFurnitureReady?.(group, null, 'wallTorch');
+    }); // House-mounted torches bypass the normal furniture builder but still join the shared ambient scheduler.
+    return pivot;
   }
 
   // Builds a full-fidelity THREE.Group from authored `parts`. Each child
@@ -51,6 +128,7 @@
     group.userData.surfaceAncestry = [...ancestors, data.key]; // Passed to nested authored furniture builds, including asynchronous loads.
     group.name = `authored_furniture_${data.key || 'unknown'}`;
     group.userData.authoredFurnitureKey = data.key || null; // Used by Pixel Probe/runtime diagnostics to identify authored furniture instances.
+    if (data.fireHazard === true) group.userData.fireHazard = true; // Keep authored contact behavior on the live furniture root.
     group.userData.authoredFurnitureData = data; // Recognized-surface definitions drive live payload attachment anchors.
     if (data.puzzle) window.FurniturePuzzleProperties?.applyToObject3D?.(group, data.puzzle, data.key); // Authored activators/mechanisms carry the same metadata into gameplay that the editors wire per instance.
     const meshById = new Map();
@@ -89,8 +167,12 @@
       }
       if (!cyclic) parent.add(child); // Imported transforms are relative to the parent piece.
     }
+    if (data.key === 'wallTorch') attachWallTorchSprite(group, THREE); // Author and game share the handheld torch artwork.
     group.userData.meshById = meshById;
     group.userData.partById = partById;
+    if(data.tileSpan?.axis==='y'&&data.tileSpan.verticalTarget==='ceiling')
+      group.addEventListener?.('added',()=>{window.InteriorEnvironmentRuntime?.fitCeilingFurniture?.(group);}); // Match the final owning room after placement.
+    setTileSpan(group); // Apply rigid end offsets and surface-rooted center deformation before downstream attachments.
     if(data.parts.some(part=>part.rockShape?.enabled)&&window.ProceduralFurniture.applyRockContacts){
       const refreshRockContacts=()=>{group.userData.rockContactReport=window.ProceduralFurniture.applyRockContacts(meshById,data.parts);}; // Recompute the authored contact interfaces without modifying cached furniture definitions.
       for(const part of data.parts)if(part.kind==='glb')meshById.get(part.id).userData.onRockSourceReady=refreshRockContacts;
@@ -108,7 +190,10 @@
         };
       }
     }
-    group.userData.authoredParticleEmitters = (data.particleEmitters || []).map(record => JSON.parse(JSON.stringify(record))); // FurniturePuzzleRuntime scales these between OFF/ON emission states.
+    group.userData.authoredParticleEmitters = (data.particleEmitters || []).map(record => JSON.parse(JSON.stringify(record))); // Puzzle state controls moving effect rates.
+    group.userData.staticGlowEmitterVisuals = group.userData.authoredParticleEmitters
+      .filter(record => record.type === 'glowingSphere')
+      .map(record => createEmitterVisual(group, record)); // Ordinary furniture displays glows even outside a puzzle, without a new frame loop.
     group.userData.timelineLiquidStates = new Map(); // Used by the live stomp anchor to follow the animated surface level.
     setItemPlacements(group, data, data.itemPlacements || []);
     // Gameplay shares the named, detected authoring surfaces (IDs + face memberships).
@@ -134,14 +219,16 @@
       || !Array.isArray(surface.localNormal) || !Array.isArray(surface.basisU)) return null;
     const anchors = group.userData.payloadAttachmentAnchors ||= new Map();
     const existing = anchors.get(String(surfaceId));
-    if (existing?.parent === partMesh) return existing;
-    existing?.parent?.remove?.(existing);
+    if (existing?.parent !== partMesh) existing?.parent?.remove?.(existing);
     const center = new THREE.Vector3().fromArray(surface.localCentroid);
+    window.FurnitureTileSpan?.mapLocalPoint?.(partMesh, center);
     const normal = new THREE.Vector3().fromArray(surface.localNormal).normalize();
     const u = new THREE.Vector3().fromArray(surface.basisU).normalize();
+    window.FurnitureTileSpan?.mapLocalDirection?.(partMesh, normal, true);
+    window.FurnitureTileSpan?.mapLocalDirection?.(partMesh, u);
     const z = new THREE.Vector3().crossVectors(u, normal).normalize(); // Right-handed local frame: payload Y points out of the recognized face.
     if (z.lengthSq() < .5 || normal.lengthSq() < .5) return null;
-    const anchor = new THREE.Group();
+    const anchor = existing?.parent === partMesh ? existing : new THREE.Group();
     anchor.name = 'payload_attachment_' + String(surfaceId).replace(/[^a-z0-9_-]/gi,'_');
     anchor.position.copy(center).addScaledVector(normal, Math.max(0, Number(normalOffset) || 0));
     anchor.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(u, normal, z));
@@ -150,7 +237,8 @@
       1 / Math.max(.001, Math.abs(partMesh.scale.y)),
       1 / Math.max(.001, Math.abs(partMesh.scale.z))); // Follow the surface position/orientation without inheriting the host part's animated compression.
     anchor.userData.payloadAttachmentSurfaceId = String(surfaceId);
-    partMesh.add(anchor); // A child of the detected part, so animated mechanisms carry the inserted burden with the surface.
+    anchor.userData.surfaceNormalOffset = Math.max(0, Number(normalOffset) || 0); // Resize preserves the caller's surface clearance.
+    if (anchor.parent !== partMesh) partMesh.add(anchor); // A child of the detected part, so animated mechanisms carry the inserted burden with the surface.
     anchors.set(String(surfaceId), anchor);
     return anchor;
   }
@@ -176,10 +264,16 @@
       if (!surface || !partMesh || (!record.furnitureKey && !png)) continue;
       group.updateWorldMatrix(true, true);
       const relative = new THREE.Matrix4().copy(group.matrixWorld).invert().multiply(partMesh.matrixWorld); // Resolve fallback-upgraded child parts into furniture-root space.
-      const center = new THREE.Vector3().fromArray(surface.localCentroid).applyMatrix4(relative);
-      const u = new THREE.Vector3().fromArray(surface.basisU).transformDirection(relative);
-      const v = new THREE.Vector3().fromArray(surface.basisV).transformDirection(relative);
-      const normal = new THREE.Vector3().fromArray(surface.localNormal).transformDirection(relative);
+      const center = new THREE.Vector3().fromArray(surface.localCentroid);
+      const u = new THREE.Vector3().fromArray(surface.basisU);
+      const v = new THREE.Vector3().fromArray(surface.basisV);
+      const normal = new THREE.Vector3().fromArray(surface.localNormal);
+      window.FurnitureTileSpan?.mapLocalPoint?.(partMesh, center); // Surface metadata is authored at minimum span; live geometry may be longer.
+      window.FurnitureTileSpan?.mapLocalDirection?.(partMesh, u);
+      window.FurnitureTileSpan?.mapLocalDirection?.(partMesh, v);
+      window.FurnitureTileSpan?.mapLocalDirection?.(partMesh, normal, true);
+      center.applyMatrix4(relative);
+      u.transformDirection(relative);v.transformDirection(relative);normal.transformDirection(relative);
       const holder = new THREE.Group(); // Keeps normal/u/v placement separate from the item plane's alpha-bottom grounding.
       holder.position.copy(center).addScaledVector(u, Number(record.position?.u) || 0).addScaledVector(v, Number(record.position?.v) || 0).addScaledVector(normal, Number(record.position?.normal) || 0);
       const scale = Math.max(.001, Number(record.scale) || .25); // Authored sprite height in furniture-local units.
@@ -238,6 +332,29 @@
     return layer;
   }
 
+  function setTileSpan(group, totalTiles) {
+    const data = group?.userData?.authoredFurnitureData;
+    const spec = window.FurnitureTileSpan?.normalize(data?.tileSpan);
+    if (spec?.enabled && spec.axis === 'y') {
+      const height=Math.max(.1,Math.min(128,Number.isFinite(Number(totalTiles)) ? Number(totalTiles) : spec.targetHeight)); // Height in local world units, not a tile count.
+      if(group.userData.activeHeightSpan===height && !(group.userData.tileSpanDiagnostics?.errors?.length))
+        return {enabled:true,targetHeight:height,delta:height-spec.baseHeight,errors:[]};
+      totalTiles=height; // Forward the owning ceiling height into the shared surface-rooted solver.
+    }
+    if (spec?.enabled && spec.axis !== 'y' && group?.userData?.activeTileSpanTiles != null) {
+      const target = Math.max(spec.baseTiles, Math.min(512, Math.floor(Number.isFinite(Number(totalTiles)) ? Number(totalTiles) : spec.totalTiles)));
+      if (group.userData.activeTileSpanTiles === target && !(group.userData.tileSpanDiagnostics?.errors?.length))
+        return { enabled: true, totalTiles: target, delta: (target - spec.baseTiles) * spec.tileSize, errors: [] }; // Avoid rebuilding surface items on an unchanged placement size.
+    }
+    const result = window.FurnitureTileSpan?.apply(group, data, totalTiles) || { enabled: false };
+    if (group?.userData?.authoredItemPlacements && Array.isArray(data?.itemPlacements))
+      setItemPlacements(group, data, data.itemPlacements); // Move displayed objects to their newly stretched surface positions.
+    for (const [surfaceId, anchor] of group?.userData?.payloadAttachmentAnchors || [])
+      createSurfaceAnchor(group, surfaceId, anchor.userData?.surfaceNormalOffset ?? .012); // Existing children keep following their relocated anchors.
+    window.FurnitureTableSystem?.refreshPlayerGeometry?.(group); // Spanning parts may move beyond their previous envelope.
+    return result;
+  }
+
   function addFurniturePlacement(holder, record, ancestors = [], isCurrent = () => true) {
     const key = String(record.furnitureKey || ''); // Same authored furniture key used by ordinary placed furniture and editor exports.
     if (!key || ancestors.includes(key) || ancestors.length >= 8) return Promise.resolve(null);
@@ -252,6 +369,7 @@
           : buildGroup(data, record.color ?? 0x8b6540);
       } finally { surfaceBuildAncestors = previousAncestors; }
       child.userData.surfaceFurnitureKey = key;
+      if (record.tileSpanTiles != null) setTileSpan(child, record.tileSpanTiles); // Saved placement chooses how many middle tiles to add.
       if (record.liquidColor) child.traverse(node => { if (node.userData?.authoredPart?.kind === 'liquidSurface') node.material?.color?.set?.(record.liquidColor); });
       holder.add(child);
       window.FurnitureTableSystem?.refreshServices?.();
@@ -454,6 +572,51 @@
     }
   }
 
+  let stationaryGlowTexture = null; // One shared GPU mask serves every furniture glow.
+  function stationaryGlowMap() {
+    if (stationaryGlowTexture) return stationaryGlowTexture;
+    const canvas = document.createElement('canvas'); // Generated once, never during frame updates.
+    canvas.width = canvas.height = 64;
+    const context = canvas.getContext('2d'); // A smooth white alpha falloff tinted by each emitter.
+    const gradient = context.createRadialGradient(32, 32, 0, 32, 32, 32);
+    gradient.addColorStop(0, 'rgba(255,255,255,1)');
+    gradient.addColorStop(.23, 'rgba(255,255,255,.92)');
+    gradient.addColorStop(.55, 'rgba(255,255,255,.43)');
+    gradient.addColorStop(1, 'rgba(255,255,255,0)');
+    context.fillStyle = gradient;
+    context.fillRect(0, 0, 64, 64);
+    stationaryGlowTexture = new THREE.CanvasTexture(canvas);
+    return stationaryGlowTexture;
+  }
+
+  function createStationaryGlow(group, emitter) {
+    const parent = group.userData?.meshById?.get?.(emitter.attachedPartId) || group; // Attached glow follows its authored part.
+    const anchor = new THREE.Group(); // Emitter-local origin never spawns moving particles.
+    anchor.position.set(Number(emitter.position?.x) || 0, Number(emitter.position?.y) || 0, Number(emitter.position?.z) || 0);
+    anchor.name = 'authored_furniture_glow_' + (emitter.id || 'unnamed');
+    anchor.userData.authoredEmitterId = emitter.id || null;
+    const options = { map: stationaryGlowMap(), transparent: true, depthWrite: false, depthTest: true, blending: THREE.AdditiveBlending };
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ ...options, color: emitter.colorB || '#4a9fff', opacity: .55 })); // Soft outer radial falloff.
+    const core = new THREE.Sprite(new THREE.SpriteMaterial({ ...options, color: emitter.colorA || '#ffffff', opacity: .96 })); // Bright inner sphere.
+    halo.raycast = () => {}; core.raycast = () => {}; // Decorations never capture object or gameplay picks.
+    anchor.add(halo, core);parent.add(anchor);
+    function update(_dt, active = true, override = null) {
+      const live = override || emitter; // Optional timeline values reuse the same materials and sprites.
+      const diameter = Math.max(.01, Number(live.size ?? emitter.size) || .65);
+      anchor.visible = !!active && live.enabled !== false;
+      halo.scale.set(diameter, diameter, 1);
+      core.scale.set(diameter * .37, diameter * .37, 1);
+      halo.material.color.set(live.colorB || emitter.colorB || '#4a9fff');
+      core.material.color.set(live.colorA || emitter.colorA || '#ffffff');
+    }
+    update(0, true);
+    function dispose() {
+      anchor.parent?.remove(anchor);
+      halo.material.dispose();core.material.dispose();
+    }
+    return { points: halo, update, dispose };
+  }
+
   // ── Particle emitter playback ───────────────────────────────────────
   // Lightweight sprite-burst version of the authoring tool's emitter
   // preview — a single THREE.Points draw call per emitter, parented to its
@@ -463,15 +626,37 @@
   // beyond a rotated emission cone) — enough for "something is happening
   // here" station feedback, not a full VFX authoring surface.
   function createEmitterVisual(group, emitter, maxParticles) {
+    if (emitter?.type === 'glowingSphere') return createStationaryGlow(group, emitter);
     const meshById = group.userData.meshById;
     const parent = (emitter.attachedPartId && meshById && meshById.get(emitter.attachedPartId)) || group;
     const cap = maxParticles || 40;
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(cap * 3), 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(cap * 3), 3));
-    const mat = new THREE.PointsMaterial({ size: Math.max(0.01, emitter.size || 0.05), vertexColors: true, transparent: true, opacity: 0.85, depthWrite: false, sizeAttenuation: true });
-    const points = new THREE.Points(geo, mat);
+    const useInstanced = !!(window.HobunjiRenderer?.nodeMaterials && THREE.PointsNodeMaterial && THREE.TSL?.instancedBufferAttribute);
+    const Attribute = useInstanced ? THREE.InstancedBufferAttribute : THREE.BufferAttribute; // Both backends consume the same particle positions and colors.
+    const posAttr = new Attribute(new Float32Array(cap * 3), 3);
+    const colorAttr = new Attribute(new Float32Array(cap * 3), 3);
+    const settings = { size: Math.max(0.01, emitter.size || 0.05), transparent: true, opacity: 0.85, depthWrite: false, sizeAttenuation: true };
+    let mat, points, geo; // One drawable per emitter on either backend.
+    if (useInstanced) {
+      // Native WebGPU point primitives are one pixel. Three's instanced sprite
+      // path preserves PointsMaterial's perspective-size formula and one draw.
+      const { instancedBufferAttribute } = THREE.TSL;
+      mat = new THREE.PointsNodeMaterial({ ...settings, alphaToCoverage: false,
+        positionNode: instancedBufferAttribute(posAttr), colorNode: instancedBufferAttribute(colorAttr) });
+      points = new THREE.Sprite(mat);
+      geo = points.geometry.clone(); // Own the instance attributes; never dispose Three's shared sprite quad.
+      geo.setAttribute('emitterPosition', posAttr);
+      geo.setAttribute('emitterColor', colorAttr);
+      points.geometry = geo;
+      points.count = 0;
+    } else {
+      geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', posAttr);
+      geo.setAttribute('color', colorAttr);
+      mat = new THREE.PointsMaterial({ ...settings, vertexColors: true });
+      points = new THREE.Points(geo, mat);
+    }
     points.name = `authored_furniture_emitter_${emitter.name || emitter.id || 'unnamed'}`;
+    points.userData.hobunjiEmitterBackend = useInstanced ? 'instanced-sprite' : 'points'; // Mobile probe can distinguish the backend.
     points.userData.authoredEmitterId = emitter.id || null; // Used by Pixel Probe/runtime diagnostics to distinguish VFX from furniture geometry.
     points.position.set((emitter.position && emitter.position.x) || 0, (emitter.position && emitter.position.y) || 0, (emitter.position && emitter.position.z) || 0);
     points.frustumCulled = false;
@@ -486,10 +671,14 @@
     const colorA = new THREE.Color(emitter.colorA || '#ffffff');
     const colorB = new THREE.Color(emitter.colorB || '#ffffff');
     const particles = [];
+    const emissionOrigins = Array.isArray(emitter.emissionOrigins) && emitter.emissionOrigins.length
+      ? emitter.emissionOrigins.filter(origin => Number.isFinite(origin?.x) && Number.isFinite(origin?.y) && Number.isFinite(origin?.z))
+      : null; // Optional multiple wick origins share ONE canonical authored Points emitter/draw call.
+    let nextEmissionOrigin = 0; // Round-robin spawn distribution prevents the first few candles monopolizing a frame.
     let spawnAccum = 0;
 
     function update(dt, active, override) {
-      const live = Object.assign({}, emitter, override || {});
+      const live = override ? { ...emitter, ...override } : emitter; // Most ambient campfire emitters have no per-frame override; avoid allocating a copy every tick.
       const rate = active && live.enabled !== false ? (live.rate || 0) : 0;
       mat.size = Math.max(.01, live.size || .05);
       colorA.set(live.colorA || '#ffffff'); colorB.set(live.colorB || '#ffffff');
@@ -499,9 +688,10 @@
           spawnAccum -= 1;
           const spread = live.spread || 0.05, radius = live.radius || 0, speed = live.speed || 0.5;
           const jr = Math.random() * radius, ja = Math.random() * Math.PI * 2;
+          const origin = emissionOrigins?.length ? emissionOrigins[nextEmissionOrigin++ % emissionOrigins.length] : null; // Selected once per spawned particle; single-origin effects behave exactly as before.
           particles.push({
             age: 0, life: Math.max(0.05, live.lifetime || 0.6),
-            x: Math.cos(ja) * jr, y: 0, z: Math.sin(ja) * jr,
+            x: (origin?.x || 0) + Math.cos(ja) * jr, y: origin?.y || 0, z: (origin?.z || 0) + Math.sin(ja) * jr,
             vx: baseDir.x * speed + (Math.random() - 0.5) * spread,
             vy: baseDir.y * speed + (Math.random() - 0.5) * spread,
             vz: baseDir.z * speed + (Math.random() - 0.5) * spread,
@@ -517,13 +707,17 @@
         p.vy -= (live.gravity || 0) * dt;
         p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
       }
-      const posAttr = geo.attributes.position, colorAttr = geo.attributes.color;
-      for (let i = 0; i < cap; i++) {
+      const drawCount = particles.length; // The node renderer draws only live instances; classic Points retains its original buffer contract.
+      if (useInstanced) points.count = drawCount;
+      for (let i = 0; i < (useInstanced ? drawCount : cap); i++) {
         if (i < particles.length) {
           const p = particles[i];
           posAttr.setXYZ(i, p.x, p.y, p.z);
-          const c = colorA.clone().lerp(colorB, p.age / p.life);
-          colorAttr.setXYZ(i, c.r, c.g, c.b);
+          const fade = p.age / p.life; // Reuse the authored campfire gradient without allocating a THREE.Color per particle per frame.
+          colorAttr.setXYZ(i,
+            colorA.r + (colorB.r - colorA.r) * fade,
+            colorA.g + (colorB.g - colorA.g) * fade,
+            colorA.b + (colorB.b - colorA.b) * fade);
         } else {
           posAttr.setXYZ(i, 0, -9999, 0);
         }
@@ -701,6 +895,8 @@
     load,
     peek,
     buildGroup,
+    attachWallTorchSprite,
+    setTileSpan,
     setRuntimeValues,
     setItemPlacements,
     addFurniturePlacement,

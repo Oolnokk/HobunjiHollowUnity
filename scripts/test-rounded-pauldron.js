@@ -151,7 +151,14 @@ const onboarding = read('docs/onboarding-core.js');
 assert(onboarding.includes("{ key: 'pauldron', label: '🛡 Pauldrons'"), 'the pauldron slot remains an ordinary clothing category for future non-metal pieces');
 assert(onboarding.includes('PAULDRON: clothDyeColor(clothDyeA)'), 'non-metal pauldrons retain the ordinary dye channel');
 assert(Object.hasOwn(vm.runInNewContext('(' + /clothing: (\{[^\n]+\})/.exec(onboarding)[1] + ')'),'pauldron'), 'gear schema still owns a dedicated pauldron slot');
-assert(onboarding.includes("catalog.filter(i => i.category === slot.category && !i.smithOnly)"), 'character creation can expose future non-metal pauldrons while hiding smith-only metal recipes');
+assert(onboarding.includes("catalog.filter(i => i.category === slot.category && starterClothingAllowed(i, ap))"), 'character creation uses the shared starter clothing policy');
+const starterPolicyStart = onboarding.indexOf('  function starterClothingAllowed('); // Extract the shipped eligibility helper rather than matching its obsolete filter spelling.
+const starterPolicyEnd = onboarding.indexOf('  function starterEquippedCosmetics(', starterPolicyStart);
+assert(starterPolicyStart >= 0 && starterPolicyEnd > starterPolicyStart);
+const starterAllowed = vm.runInNewContext(onboarding.slice(starterPolicyStart, starterPolicyEnd) + ';starterClothingAllowed;', { window: {} });
+const starterAppearance = { speciesId: 'mao-ao', gender: 'male' };
+assert(starterAllowed({ id: 'cloth_pauldron', label: 'Cloth Pauldron', category: 'pauldron', material: 'cloth', price: 25 }, starterAppearance), 'future ordinary non-metal pauldrons are eligible');
+assert(!starterAllowed({ id: 'rounded_pauldron', label: 'Rounded Pauldron', category: 'pauldron', material: 'metal', price: 25, smithOnly: true }, starterAppearance), 'smith-only armor stays excluded even with a positive price');
 
 const equipment = read('docs/js/equipment-panel.js');
 assert(equipment.includes('MetalArmorSystem?.applyImageVisual'), 'gear icons use the shared metal/verdigris renderer');
@@ -174,13 +181,12 @@ assert(weaving.includes('MetalArmorSystem?.isMetalArmor?.(itemOrBlueprint)'), 'l
 assert.match(weaving, /const explicit = Number\(item\?\.weightUnits\);[\s\S]*if \(Number\.isFinite\(explicit\)/, 'explicit smith weight is honored before cloth-only fallback');
 
 const smith = read('docs/js/metal-craft-shop.js');
-assert(smith.includes('MetalArmorSystem?.renderSmithySection?.(list)'), 'smithy renders the new metal-clothing section');
+assert(smith.includes('MetalArmorSystem?.renderSmithyCraftSection?.('), 'smithy renders the metal-clothing section');
 assert(smith.includes('MetalArmorSystem?.init?.'), 'smithy injects existing inventory/save/avatar adapters into the generic metal-armor module');
 
 const game = read('docs/game.js');
 assert(read('docs/js/tool-mastery.js').includes("MetalArmorSystem?.awardExperience?.(amount, 'tool/weapon Mastery XP', { save: false })"), 'tool/weapon Mastery XP contributes to every equipped metal armor article');
 assert(read('docs/js/mastery-policy.js').includes("MetalArmorSystem?.awardExperience?.(delta, 'tool/weapon Mastery XP', { save: false })"), 'policy-permitted Mastery awards also contribute to equipped metal armor');
-assert(skillSystemSource.includes('notifyAward(skillKey, gain, reason);'), 'SkillSystem emits from the authoritative award path used by both external and internal XP grants');
 assert(metalArmorSource.includes('skillSystem.onAward'), 'ordinary SkillSystem XP reaches Temper through the authoritative award event');
 assert(!metalArmorSource.includes('skillSystem.award = wrapped'), 'Temper no longer relies on a public-method monkey patch that misses internal SkillSystem awards');
 assert(!metalArmorSource.includes('setToolReinforcement'), 'Temper unlocks cosmetic smith treatments, not stat-changing reinforcement');

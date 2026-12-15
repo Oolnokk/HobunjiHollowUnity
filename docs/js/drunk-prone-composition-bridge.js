@@ -30,6 +30,9 @@
   const RUN_CHANNEL = 'run-lean'; // Separate additive player channel keeps running compatible with Footing sway.
   const DRUNK_CHANNEL = 'drunk';
   const DRUNK_PRIORITY = 200;
+  const DRUNK_SAMPLE_MAX_AGE_MS = 500; // Match the composer's channel lease: only live gait frames can renew render-time sway.
+  let lastDrunkPoseSyncReason = 'waiting'; // Existing mobile debug report explains why a render reused or rejected sway.
+  let lastDrunkPoseSampleAgeMs = null; // Latest age measured at the renderer boundary, not a guessed animation progress value.
   const DEG = Math.PI / 180;
   const banditStateByLegHandle = new WeakMap(); // Binds a pre-entity bandit leg attachment to its entity once makeEntity finishes.
   const banditStates = new Set(); // Iterated only at render time to compose visible sway without touching persistent facing state.
@@ -99,6 +102,32 @@
   function setForwardLeanQuaternion(target, pitch, yaw) {
     const halfSin = Math.sin(pitch * 0.5); // Rotates local up toward the actor's logical forward, independent of billboard yaw.
     return target.set(Math.cos(yaw) * halfSin, 0, -Math.sin(yaw) * halfSin, Math.cos(pitch * 0.5));
+  }
+
+  const playerRunTravel = { x: NaN, y: NaN, headingRad: null, source: 'uninitialized' }; // Remembers the preceding committed player position so raised ruin floors need not supply velocity.
+  function resolvePlayerRunHeading(player, dt, gaitSpeed) {
+    const x = Number(player?.x), y = Number(player?.y); // World X/Z are stored as player.x/y in gameplay pixel coordinates.
+    const hasPosition = player && Number.isFinite(x) && Number.isFinite(y);
+    const hasPrevious = Number.isFinite(playerRunTravel.x) && Number.isFinite(playerRunTravel.y);
+    const dx = hasPosition && hasPrevious ? x - playerRunTravel.x : 0; // Used below to resolve the true travel bearing independent of physics velocity.
+    const dy = hasPosition && hasPrevious ? y - playerRunTravel.y : 0; // Matches the gait sampler's committed player.y -> world Z convention.
+    playerRunTravel.x = hasPosition ? x : NaN;
+    playerRunTravel.y = hasPosition ? y : NaN;
+    const moving = Number.isFinite(gaitSpeed) && gaitSpeed > 0.02; // The canonical leg solver already rejects blocked movement and teleport distances.
+    if (moving && Number.isFinite(dt) && dt > 0 && Math.hypot(dx, dy) > 1e-4) {
+      playerRunTravel.headingRad = Math.atan2(dx, dy);
+      playerRunTravel.source = 'committed-travel';
+      return playerRunTravel.headingRad;
+    }
+    const vx = Number(player?.vx) || 0, vy = Number(player?.vy) || 0; // Fallback for non-positional motion providers and the first gait frame.
+    if (moving && Math.hypot(vx, vy) > 1e-4) {
+      playerRunTravel.headingRad = Math.atan2(vx, vy);
+      playerRunTravel.source = 'velocity-fallback';
+      return playerRunTravel.headingRad;
+    }
+    playerRunTravel.headingRad = null; // An unknown heading must never silently become a fixed +Z world tilt.
+    playerRunTravel.source = moving ? 'heading-unavailable' : 'idle-or-suppressed';
+    return null;
   }
 
   function makeBanditSwayState(THREEArg, legsPivot) {
@@ -200,10 +229,11 @@
         const effectiveSuppressed = !!suppressed || !!player?.prone;
         const result = previousUpdate(dt, speedWorldUnitsPerSecond, effectiveSuppressed, seatedPose, motion);
         const pitch = Number(handle.getRunLean?.()) || 0; // Reads the gait's own blend without recomputing movement state.
-        if (pitch && !effectiveSuppressed && !seatedPose) composer.setChannel(RUN_CHANNEL, {
-          priority: 100, mode: 'additive', space: 'world',
+        const heading = resolvePlayerRunHeading(player, dt, speedWorldUnitsPerSecond); // Raised ruin supports can move the player while native vx/vy stay at zero.
+        if (pitch && Number.isFinite(heading) && !effectiveSuppressed && !seatedPose) composer.setChannel(RUN_CHANNEL, {
+          priority: 100, mode: 'additive', space: 'world', leaseMs: 500, // Remove abandoned movement lean after interrupted gait updates.
           excludeExternalProviders: ['equippedTool', 'heldItem'], // Scene-level weapons/tools and player-nested bag items (including Kurraya) ignore movement lean.
-          quaternion: setForwardLeanQuaternion(runLeanQuaternion, pitch, Math.atan2(Number(player?.vx) || 0, Number(player?.vy) || 0)),
+          quaternion: setForwardLeanQuaternion(runLeanQuaternion, pitch, heading),
         });
         else composer.clearChannel(RUN_CHANNEL);
         return result;
@@ -250,12 +280,11 @@
   }
 
   function prepareBanditSwayForRender(undo) {
-    for (const state of Array.from(banditStates)) {
+    for (const state of banditStates) {
       const entity = state.entity;
       const visualRoot = state.visualRoot;
       if (!entity || !visualRoot?.quaternion) continue;
 
-      visualRoot.quaternion.identity();
       if (entity.prone) {
         clearBanditTransientMotion(entity);
         continue;
@@ -269,7 +298,9 @@
       // pre-sway front/back choice or mutate material.side: the portrait's
       // existing THREE.FrontSide materials must keep ordinary backface culling
       // authoritative after the final transformed orientation is known.
-      const previousRotation = visualRoot.rotation?.clone?.() || null;
+      const compositor = window.ActorRigCompositor; // Claim this isolated presentation pivot before touching its authored rotation.
+      if (!compositor?.captureRenderTransforms([visualRoot], 'hostile-body-sway', undo, false, ['quaternion'])) continue;
+      visualRoot.quaternion.identity();
       if (loss > 0) visualRoot.quaternion.copy(state.driverRoot.quaternion);
       if (runLean) {
         const headingYaw = Math.PI / 2 - (Number(entity.facing) || 0) - (Number(entity.def?.aimAngleOffset) || 0); // Same world heading convention as game.js's creature facing resolver.
@@ -278,42 +309,58 @@
         visualRoot.quaternion.multiply(state.runLeanQuaternion);
         window.NpcMovementHeadTarget?.applyHostileRunPitch?.(entity.avatarRef, runLean, localHeading, undo); // Counter-pitch only the head skins for this draw; existing combat head yaw remains untouched.
       }
-      undo.push(() => {
-        if (previousRotation && visualRoot.rotation?.copy) visualRoot.rotation.copy(previousRotation);
-        else visualRoot.quaternion.identity();
-      });
     }
   }
 
   function syncDrunkComposerChannel() {
     const player = window.Combat?.deps?.player;
-    if (!player) return;
-
-    // Prone/knockdown playback owns the pose completely. Removing only the
-    // unsteady-walk channel leaves the ragdoll/recovery channel and every other
-    // body contribution untouched. Stored drunkenness remains on the entity.
-    if (player.prone) {
-      composer.clearChannel(RUN_CHANNEL);
+    if (!player) {
       composer.clearChannel(DRUNK_CHANNEL);
+      lastDrunkPoseSyncReason = 'no-player';
+      lastDrunkPoseSampleAgeMs = null;
       return;
     }
 
-    const debug = window.HobunjiDrunkWalk?.getDebug?.();
-    if (!debug) return;
-    const pitch = Number(debug.pitchDeg) * DEG;
-    const roll = Number(debug.rollDeg) * DEG;
-    if (!Number.isFinite(pitch) || !Number.isFinite(roll)) return;
+    // Explicit pose owners always beat unsteady locomotion, including the
+    // standing recovery arc where player.prone may already be false.
+    if (player.prone || window.ImpactRagdollPlayback?.isActive?.()
+        || window.CharacterActionLocks?.isLocked?.('player', 'pose')) {
+      composer.clearChannel(RUN_CHANNEL);
+      composer.clearChannel(DRUNK_CHANNEL);
+      lastDrunkPoseSyncReason = 'body-pose-owned';
+      lastDrunkPoseSampleAgeMs = null;
+      return;
+    }
 
-    // Reassert at the render boundary, after game.js has resolved this frame's
-    // normal facing/auto-target yaw. The composer then post-composes this local
-    // pitch/roll onto that base orientation, so target tracking cannot replace
-    // the low-Footing lean; it can only rotate the already-leaning body to face
-    // the target. Attack/ragdoll channels continue to compose by priority.
+    const sample = window.HobunjiDrunkWalk?.currentPlayerPoseSample?.(); // Direct live solver state; a full mobile diagnostics snapshot is too expensive to build per draw.
+    const stamp = sample?.lastUpdatedAtMs;
+    const nowMs = typeof performance !== 'undefined' && typeof performance.now === 'function'
+      ? performance.now() : Date.now(); // Must use the same time origin as the gait writer and composer.
+    const sampleAgeMs = typeof stamp === 'number' && Number.isFinite(stamp) ? nowMs - stamp : NaN;
+    lastDrunkPoseSampleAgeMs = Number.isFinite(sampleAgeMs) ? sampleAgeMs : null;
+    if (!Number.isFinite(sampleAgeMs) || sampleAgeMs < 0 || sampleAgeMs >= DRUNK_SAMPLE_MAX_AGE_MS) {
+      composer.clearChannel(DRUNK_CHANNEL);
+      lastDrunkPoseSyncReason = 'stale-gait-sample'; // Rendering without simulation must never keep renewing a stale pitch/roll.
+      return;
+    }
+
+    const pitch = Number(sample.pitch); // Sampled gait pitch is already in radians, unlike the debug-only pitchDeg value.
+    const roll = Number(sample.roll); // Sampled gait roll shares the composer's local rotation convention.
+    if (!Number.isFinite(pitch) || !Number.isFinite(roll)) {
+      composer.clearChannel(DRUNK_CHANNEL);
+      lastDrunkPoseSyncReason = 'invalid-gait-sample';
+      return;
+    }
+
+    // Gameplay has resolved this frame's base facing. Only the fresh gait's
+    // pitch/roll may be republished at this boundary, never a cached debug pose.
     composer.setChannel(DRUNK_CHANNEL, {
       priority: DRUNK_PRIORITY,
+      leaseMs: DRUNK_SAMPLE_MAX_AGE_MS,
       mode: 'additive',
       rotation: { pitch, roll },
     });
+    lastDrunkPoseSyncReason = 'fresh-gait-sample';
   }
 
   // combat-config-loader makes r128 renderer instances delegate render() to
@@ -322,13 +369,34 @@
   // loads. Bandit sway is also composed only for the real render call, then its
   // portrait child is restored so no tilt can contaminate next frame's yaw.
   const rendererProto = THREE.WebGLRenderer?.prototype;
-  if (rendererProto?.render && !rendererProto.__drunkProneCompositionRenderHook) {
+  if (window.RenderHooks?.register) {
+    // Registered ahead of the player-body composer (js/render-hooks.js ORDER) so
+    // the drunk channel is published before the composer resolves this frame.
+    window.RenderHooks.register({
+      id: 'drunk-prone-composition',
+      owner: 'drunk-prone-composition-bridge.js',
+      order: window.RenderHooks.ORDER.DRUNK_PRONE,
+      scope: 'frame',
+      before: () => {
+        syncDrunkComposerChannel();
+        const undo = [];
+        try {
+          prepareBanditSwayForRender(undo);
+        } catch (error) {
+          for (let i = undo.length - 1; i >= 0; i--) undo[i](); // Never leave a partial sway behind.
+          throw error;
+        }
+        return undo;
+      },
+      after: (_ctx, undo) => { for (let i = (undo?.length || 0) - 1; i >= 0; i--) undo[i](); },
+    });
+  } else if (rendererProto?.render && !rendererProto.__drunkProneCompositionRenderHook) {
     const previousRender = rendererProto.render;
     rendererProto.render = function drunkProneCompositionRender(scene, camera, ...rest) {
       syncDrunkComposerChannel();
       const undo = [];
-      prepareBanditSwayForRender(undo);
       try {
+        prepareBanditSwayForRender(undo);
         return previousRender.call(this, scene, camera, ...rest);
       } finally {
         for (let i = undo.length - 1; i >= 0; i--) undo[i]();
@@ -354,6 +422,8 @@
       return {
         lastChange: 'Movement-only NPC forward gaze and render-time enemy neck counter-pitch preserve level sightlines',
         runLeanSpace: 'world-movement',
+        playerRunHeadingSource: playerRunTravel.source, // Also exposed by the existing mobile Dev Companion provider.
+        playerRunHeadingDeg: Number.isFinite(playerRunTravel.headingRad) ? playerRunTravel.headingRad / DEG : null,
         playerProne: !!player?.prone,
         footing: Number(player?.footing) || 0,
         maxFooting: Number(player?.maxFooting) || 0,
@@ -364,8 +434,22 @@
         portraitFaceCulling: 'material-frontside',
         forcedPortraitDoubleSide: false,
         drunkWalk: window.HobunjiDrunkWalk?.getDebug?.() || null,
+        drunkPoseSyncReason: lastDrunkPoseSyncReason, // Visible on mobile when animation updates freeze but drawing continues.
+        drunkPoseSampleAgeMs: lastDrunkPoseSampleAgeMs,
         composer: composer.getDebug?.() || null,
       };
     },
   });
+
+  window.DevCompanion?.registerStateProvider?.('playerRunLean', () => {
+    const player = window.Combat?.deps?.player; // Read on request so mobile diagnostics show the current traversal frame, not a startup snapshot.
+    return {
+      headingSource: playerRunTravel.source,
+      headingDegrees: Number.isFinite(playerRunTravel.headingRad) ? playerRunTravel.headingRad / DEG : null,
+      leanDegrees: (Number(composer.getPlayerLegHandle?.()?.getRunLean?.()) || 0) / DEG,
+      nativeVX: Number(player?.vx) || 0,
+      nativeVY: Number(player?.vy) || 0,
+      inProne: !!player?.prone,
+    };
+  }); // Existing Dev Companion state report works on mobile without browser devtools.
 })();

@@ -21,8 +21,9 @@ const alignmentIndex = loader.indexOf('js/combat/combat-camera-alignment-bridge.
 const dualRoleIndex = loader.indexOf('js/combat/ranged-dual-role-anim-style.js?v=');
 assert(focusIndex >= 0 && alignmentIndex > focusIndex && dualRoleIndex > alignmentIndex,
   'camera authority bridge loads after ranged focus and before later ranged adapters');
-assert.match(loader, /HobunjiCombatCameraAlignment\?\.version\) >= 6/,
-  'loader requires camera-alignment bridge v6 frozen melee endpoint API');
+const minimumAlignmentVersion = Number(loader.match(/HobunjiCombatCameraAlignment\?\.version\)\s*>=\s*(\d+)/)?.[1]); // Loader must require predictive-pursuit support, and agree with the shipped bridge below.
+assert(minimumAlignmentVersion >= 10, 'loader requires the predictive-pursuit camera bridge or newer');
+assert.match(pixelProbe, /Melee lunge sweep:[\s\S]{0,500}lastLungeSweepWork/, 'latest sweep and stop evidence are copyable in mobile Pixel Probe');
 assert.doesNotMatch(source, /setInterval\s*\(/, 'alignment bridge adds no polling interval');
 assert.doesNotMatch(source, /requestAnimationFrame\s*\(/, 'alignment bridge adds no animation-frame loop');
 assert.doesNotMatch(source, /\.update\s*=\s*function/, 'alignment bridge does not wrap a per-frame update');
@@ -64,11 +65,24 @@ assert.match(game,
   /function meleeAttackCurrentlyActive\(\)[\s\S]{0,500}activeTool === 'weapon'/,
   'one shared melee-activity helper owns the weapon windup/lunge definition used by body authority and committed-facing lifetime');
 assert.match(game,
-  /function shoulderBodyPerspectiveAuthority[\s\S]{0,500}meleeAttackCurrentlyActive\(\)[\s\S]{0,500}isPlayerAttacking[\s\S]{0,900}return 'idle-neck-catchup'[\s\S]{0,300}return 'idle-free'/,
-  'one body/root authority boundary distinguishes attacks, movement, idle neck catch-up, and idle free-look');
+  /function shoulderBodyPerspectiveAuthority[\s\S]{0,500}meleeAttackCurrentlyActive\(\)[\s\S]{0,500}isPlayerAttacking[\s\S]{0,900}return 'camera-weapon'[\s\S]{0,500}return 'idle-neck-catchup'[\s\S]{0,300}return 'idle-free'/,
+  'body authority distinguishes attacks, camera-owned armed stance, and unarmed free-look');
 assert.match(game,
-  /const perspectiveAuthority = shoulderBodyPerspectiveAuthority\(inputStrength, perspectiveFacing\);[\s\S]{0,900}const meleeFacingOverride = meleeAttackBodyFacingOverride\(\);[\s\S]{0,900}facingAngle = meleeFacingOverride;[\s\S]{0,500}else if \(perspectiveAuthority === 'movement' \|\| perspectiveAuthority === 'attack'\)[\s\S]{0,300}facingAngle = perspectiveFacing;/,
-  'committed melee body yaw outranks the shoulder perspective point while ordinary movement and ranged attacks still use the shared point');
+  /const perspectiveAuthority = shoulderBodyPerspectiveAuthority\(cameraFacing\);[\s\S]{0,900}facingAngle = meleeFacingOverride;[\s\S]{0,500}else if \(perspectiveAuthority === 'attack'\)[\s\S]{0,300}facingAngle = shoulderPerspectiveFacingAngle\(\);[\s\S]{0,500}else if \(perspectiveAuthority === 'camera-weapon'\)[\s\S]{0,300}facingAngle = cameraFacing;/,
+  'committed melee wins; neutral armed yaw follows stable camera bearing, not movement');
+assert.match(game, /setMovementHint\(player\.perpState, activeCameraMode === SHOULDER_SURF_MODE && !dialogueOpen \? rawTargetRotY :/,
+  'shoulder strafe velocity cannot select the opposite portrait deadzone edge');
+assert.match(game, /if \(activeCameraMode !== SHOULDER_SURF_MODE && !Number\.isFinite\(mobileArchDragAngle\).*targetAimAngle = Math\.atan2\(iy, ix\)/,
+  'shoulder locomotion cannot overwrite aim');
+const authoritySource = game.slice(game.indexOf('function shoulderBodyPerspectiveAuthority('), game.indexOf('// Mouse-look: on desktop'));
+const authority = vm.runInNewContext('(function(){' + authoritySource + ';return shoulderBodyPerspectiveAuthority;})()', {
+  activeCameraMode:'shoulderSurf', SHOULDER_SURF_MODE:'shoulderSurf', heldMode:'tool', activeTool:'weapon',
+  cameraFacingAngleRad:()=>0, meleeAttackCurrentlyActive:()=>false, window:{}, facingAngle:0,
+  angleDiff:(a,b)=>a-b, SHOULDER_SURF_BODY_FREE_LOOK_RAD:Math.PI/3,
+});
+assert.equal(authority(0),'camera-weapon');
+assert.equal(authority(Math.PI/2),'camera-weapon','turning camera never changes armed authority');
+assert.doesNotMatch(authoritySource,/inputStrength|movementStrength|player\.v[xy]/,'strafing cannot switch neutral body authority');
 assert.match(game,
   /SHOULDER_SURF_BODY_FREE_LOOK_RAD = Math\.PI \/ 3/,
   'idle body preserves the former 60-degree independent neck allowance');
@@ -88,7 +102,7 @@ for (const label of ['camera', 'head → point', 'body/movement → point', 'mel
 assert.match(pixelProbe, /Perspective point:.*cameraRay=.*beyondPlayer=.*bodyRoot=/,
   'mobile Pixel Probe reports the one 3D target, horizon distance, and current body/root authority');
 assert.match(debugHitboxes, /body\/movement → point.*bodyPerspectiveAuthority/,
-  'raycast overlay labels whether body/root convergence is idle-free, movement-, or attack-driven');
+  'raycast overlay labels whether body/root convergence is idle-free, camera-, or attack-driven');
 assert.match(pixelProbe, /Point convergence errors: head=.*bodyYaw=.*melee=.*lastLunge=.*lastRanged=/,
   'mobile Pixel Probe reports consumer-to-point errors directly');
 assert.doesNotMatch(debugHitboxes, /requestAnimationFrame\s*\(|setInterval\s*\(/,
@@ -243,7 +257,8 @@ const windowStub = {
 const context = { window: windowStub, Date, Math, console };
 vm.runInNewContext(source, context, { filename: 'combat-camera-alignment-bridge.js' });
 
-assert.equal(windowStub.HobunjiCombatCameraAlignment.version, 6);
+assert.equal(windowStub.HobunjiCombatCameraAlignment.version, minimumAlignmentVersion,
+  'loader minimum matches the shipped camera-alignment bridge version');
 assert.equal(windowStub.HobunjiCombatCameraAlignment.debugSnapshot().updateMode,
   'initialization-only-no-frame-hook');
 
@@ -355,4 +370,32 @@ assert.equal(debug.lastError, null);
 assert(logs.some(line => line.includes('frozen exact-reticle melee lunges/strikes')),
   'bridge installation is visible in the mobile in-game debug log');
 
+// Resource mobility must survive the camera-authored replacement of the native lunge vector.
+for (const mobility of [2, 0.5]) {
+  windowStub.ResourceSystem = { movementMultiplier(entity, mode) { assert.equal(entity, player); assert.equal(mode, 'lunge'); return mobility; } };
+  player.lunging = false;
+  windowStub.Combat.deps.beginCombatLunge(128, 0.4, 0.3, { rangePx: 96 });
+  assert.equal(windowStub._lastProfile.distancePx, 128 * mobility, 'shared mobility is applied exactly once');
+  assert(Math.abs(player.lungeDistancePx - 128 * mobility * expectedUpwardDistanceScale * Math.cos(expectedPitch)) < 1e-9);
+  assert(Math.abs(player.lungeVerticalTravelUnits - 2 * mobility * expectedUpwardDistanceScale * Math.sin(expectedPitch)) < 1e-9);
+}
+// Native movement's committed ceiling must survive camera projection and mobility.
+player._combatLungeDistanceCapPx = 96;
+windowStub.ResourceSystem = { movementMultiplier: () => 2 };
+player.lunging = false;
+windowStub.Combat.deps.beginCombatLunge(400, .4, .3, {rangePx:96,comboPursuit:true,comboPursuitPx:100});
+assert.equal(windowStub._lastProfile.distancePx,96,'out of combat: boosted pursuit cannot exceed one base step');
+assert.equal(windowStub.HobunjiCombatCameraAlignment.debugSnapshot().lastLunge.outOfCombatCapPx,96);
+assert.equal(windowStub.HobunjiCombatCameraAlignment.debugSnapshot().lastLunge.appliedPursuitBudgetPx,0);
+windowStub.ResourceSystem = {movementMultiplier:()=>.5};
+player.lunging=false;
+windowStub.Combat.deps.beginCombatLunge(64,.4,0,{rangePx:96});
+assert.equal(windowStub._lastProfile.distancePx,32,'shorter lunges and mobility penalties are preserved');
+player._combatLungeDistanceCapPx=null;
+player.lunging=false;
+windowStub.ResourceSystem={movementMultiplier:()=>2};
+windowStub.Combat.deps.beginCombatLunge(128,.4,0,{rangePx:96});
+assert.equal(windowStub._lastProfile.distancePx,256,'combat still permits boosted lunges');
+assert(game.includes('getCombatLungeDistanceCap: (distancePx, hitTest, mobility, horizontalOnly, reticle)'));
+assert(game.includes('if (isPlayerInCombat()) return Infinity;'));
 console.log('Shared perspective-point movement/combat alignment checks passed.');

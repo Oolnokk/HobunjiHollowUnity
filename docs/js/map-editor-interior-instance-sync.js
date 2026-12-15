@@ -13,7 +13,7 @@
 
   const INDEX_URL = '../../config/maps/index.json'; // Used by syncStandaloneInteriors to find authoritative map files.
   const WORKSPACE_KEY = 'hobunji_map_editor_workspace_v1'; // Used to persist the refreshed editor workspace immediately.
-  const SITTING_KEYS = new Set(['stool', 'chairsimple', 'chaircushion', 'bench']); // Used to identify runtime-sittable furniture.
+  const SITTING_KEYS = new Set(['stool', 'chairsimple', 'chaircushion', 'bench', 'benchlong']); // Used to identify runtime-sittable furniture.
   const EDITOR_ONLY_FLAG = '_editorOnlyDynamicFurnitureStation'; // Used to omit visualized runtime stations from static exports.
   const state = { // Used by the visible debug report and MapEditorInteriorInstanceSync.debug().
     installed: false,
@@ -83,6 +83,7 @@
       chairsimple: 'Simple Chair',
       chaircushion: 'Cushioned Chair',
       bench: 'Bench',
+      benchlong: 'Long Bench',
     };
     return names[key.toLowerCase()] || key || 'Seat';
   }

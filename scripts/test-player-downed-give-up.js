@@ -125,10 +125,12 @@ PD.reset();
 
 // Execute the opening guard from the real keyboard/controller dispatcher. Its
 // normal-action body needs the full game, but the downed guard executes first.
-const inputStart = game.indexOf("function runInputAction(actionId, phase = 'press') {");
+const inputStart = game.indexOf("function runInputAction(actionId, phase = 'press', source = 'game-input', physicalEvent = null) {");
 const inputEnd = game.indexOf("if (actionId === 'perceptionMode')", inputStart);
 assert(inputStart >= 0 && inputEnd > inputStart, 'gameplay input has a downed Dodge guard');
 const inputContext = {
+  areaLoadingGeneration: () => 0,
+  heldOverflowSelection:null,
   window: context,
   HobunjiOnboarding: null,
 };
@@ -153,7 +155,23 @@ const dodgeBtn = {
   addEventListener(type, handler) { touchHandlers.set(type, handler); },
   setPointerCapture() {},
 };
-const touchContext = { window: context, document, dodgeBtn, performContextAction() { ordinaryDodges++; } };
+const touchContext = {
+  areaLoadingGeneration: () => 0,
+  window: context, document, dodgeBtn, console,
+  ridingRopeControl:()=>null, // Downed and ordinary Dodge fixtures have no active rope.
+  sitInteraction:null, // Real physical adapter also handles seated action-slot input.
+  semanticActionSources: new Map(), semanticWeaponPresses: new Map(),
+  runInputAction(actionId, phase) {
+    assert.equal(actionId, 'dodge');
+    if (PD.isDowned()) PD.setGiveUpHeld(phase === 'press');
+    else if (phase === 'press') ordinaryDodges++;
+  },
+  cancelInputAction() { PD.setGiveUpHeld(false); },
+};
+vm.runInNewContext(fs.readFileSync('docs/js/world-action-input-claims.js', 'utf8'), touchContext);
+const adapterStart = game.indexOf('function executePhysicalGameplayAction('); // Real shared physical input adapter.
+const adapterEnd = game.indexOf('function runInputAction(', adapterStart);
+vm.runInNewContext(game.slice(adapterStart, adapterEnd), touchContext);
 vm.createContext(touchContext);
 vm.runInContext(game.slice(touchStart, touchEnd), touchContext);
 const pointer = id => ({ pointerId: id, preventDefault() {} });

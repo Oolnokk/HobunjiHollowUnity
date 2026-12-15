@@ -31,7 +31,7 @@ const twoPointAuthorSource = fs.readFileSync(twoPointAuthorPath, 'utf8');
 const shellSource = fs.readFileSync(shellPath, 'utf8');
 const bridgeSource = fs.readFileSync(bridgePath, 'utf8');
 const combatLoaderSource = fs.readFileSync(combatLoaderPath, 'utf8');
-const indexSource = fs.readFileSync(indexPath, 'utf8');
+const indexSource = require('./classic-script-group-index.js').expandClassicScriptGroups(); // Assert against the real parser-expanded startup list, including feature-owned manifests.
 
 global.window = global;
 delete global.AnimalShoulderSpline;
@@ -53,6 +53,18 @@ const parityOverlayMesh = { visible: false, renderOrder: 2, frustumCulled: false
 parityGroup.children.push(paritySourceMesh, parityOverlayMesh);
 parityApi.syncOverlay(paritySourceMesh, parityOverlayMesh);
 assert.equal(parityOverlayMesh.visible, false, 'ordinary farm/wild/barn avatars keep shoulder-only split overlays hidden even while their source face is visible');
+paritySourceMesh.layers.mask |= 1 << 24;
+parityApi.syncOverlay(paritySourceMesh, parityOverlayMesh);
+assert.equal(parityOverlayMesh.layers.mask & (1 << 24), 0,
+  'a background split sprite never inherits the private front-portrait stencil layer from its source');
+parityOverlayMesh.userData.hobunjiShoulderPetStencilForeground = true;
+parityApi.syncOverlay(paritySourceMesh, parityOverlayMesh);
+assert.equal(parityOverlayMesh.layers.mask & (1 << 24), 1 << 24,
+  'a foreground shoulder split sprite joins its carrier owner stencil');
+delete parityOverlayMesh.userData.hobunjiShoulderPetStencilForeground;
+parityApi.syncOverlay(paritySourceMesh, parityOverlayMesh);
+assert.equal(parityOverlayMesh.layers.mask & (1 << 24), 0,
+  'pose inversion removes the private layer without removing normal sprite rendering');
 parityGroup.userData.hobunjiShoulderRest.splitOverlayVisible = true;
 parityApi.syncOverlay(paritySourceMesh, parityOverlayMesh);
 assert.equal(parityOverlayMesh.visible, true, 'shoulder presentation can explicitly enable the split foreground');
@@ -181,10 +193,10 @@ assert.equal(oldCurl.beforePoints.length, 7, 'rotation/falloff export gets a BEF
 assert.equal(oldCurl.afterPoints.length, 7, 'rotation/falloff export gets an AFTER line');
 assert(!Object.hasOwn(oldCurl, 'weightFalloff'));
 
-assert.match(profilesSource, /\['grehlr', 'voorg-ass', 'uumkaoii', 'gar-wolf', 'dabinggi-hound', 'puktuk'\]/,
-  'only the approved six species receive shoulder-spline support');
-assert.match(profilesSource, /version: 3, species: SPECIES/,
-  'profile registry version bump prevents cached pre-Puktuk allowlist from being accepted');
+assert.match(profilesSource, /\['grehlr', 'voorg-ass', 'uumkaoii', 'gar-wolf', 'dabinggi-hound', 'puktuk', 'moot', 'nelk', 'drenkirra', 'nazgraku'\]/,
+  'ground species with independent shoulder rigs must be supported');
+assert.match(profilesSource, /version: 5, species: SPECIES/,
+  'profile registry version bump prevents cached pre-Nazgraku allowlists from being accepted');
 assert.match(profilesSource, /beforePoints:\s*GREHLR_BEFORE/);
 assert.match(profilesSource, /afterPoints:\s*GREHLR_AFTER/);
 assert.match(profilesSource, /bodyOnlyRig\(\)/, 'Voorg-Ass/Uumkao’ii can carry a body spline before head paint exists');
@@ -296,7 +308,10 @@ assert.match(splineSource, /rest\.separatorAspect = runtimeDimensions\.width \/ 
 assert.match(paritySource, /INTRA_PET_RENDER_EPSILON = 0\.01/);
 assert.match(paritySource, /Object\.defineProperty\(overlay, 'renderOrder'/,
   'split foreground stays a live follower of pet x-ray render order');
-assert.match(paritySource, /overlay\.layers\.mask = source\.layers\.mask/);
+assert.match(paritySource, /const ownerStencilMask = 1 << 24/,
+  'private stencil layer is an explicit owner-compositor exception to general split parity');
+assert.match(paritySource, /hobunjiShoulderPetStencilForeground === true/,
+  'split overlays are only granted private stencil access while in front of their carrier');
 assert.match(paritySource, /const requestedVisible = overlay\.parent\?\.userData\?\.hobunjiShoulderRest\?\.splitOverlayVisible === true/,
   'split-layer parity reads the shoulder-presenter activation state instead of making every authored overlay visible');
 assert.match(paritySource, /overlay\.visible = requestedVisible && source\.visible !== false/,

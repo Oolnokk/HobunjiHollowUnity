@@ -46,16 +46,17 @@ async function createRuntime(area = 'map_northern_cliffs') {
   }
   const config = window.SCRATCHBONES_CONFIG.game.assets.audio; // Uses actual Northern Cliffs authoring and cue timing.
   window.AudioSystem = { gameAudioConfig: () => ({ ...config, startupBgm: null }) };
+  const player = { x: 64, y: 64, health: 100, wind: 0 }; // Actual local listener and eligible Windblown actor.
   window.Music.init({
     getCurrentArea: () => live.area, getHour: () => live.hour, getPaused: () => false, getGameStarted: () => true,
-    player: { x: 64, y: 64 }, TILE: 64, // Positional door-audio regression uses a listener one tile from its source.
+    player, TILE: 64, // Positional door-audio regression uses a listener one tile from its source.
     isPlayerInCombat: () => live.combat, _isZoneArea: area => area === 'map_northern_cliffs' || area === 'map_western_slope', // Generated ruins are interior maps, not exterior zones.
     EXTERIOR_ZONES: { map_northern_cliffs: {}, map_western_slope: {} }, getWorkspaceMaps: () => [],
     calendar: { day: 1, weather: 'clear', isRaining: false }, MORNING_HOUR: 6,
     clamp: (v, min, max) => Math.min(max, Math.max(min, v)),
     debugLog: message => live.logs.push(message),
   });
-  return { live, window, statusButton, statusOutput };
+  return { live, window, statusButton, statusOutput, player };
 }
 
 async function run() {
@@ -168,8 +169,9 @@ async function run() {
   assert.match(slopeNight.live.media.at(-1).src, /bgm_snow_and_darkness\.m4a$/);
 
   const ruin = await createRuntime('map_i_dev_random_ruin'); // Exercises the real music scheduler with the Great Door's unlock signal.
+  let lichFightActive = false; // Simulate the live encounter, independently of the generic combat signal.
   let greatDoorUnlocked = false; // Simulates the sanctum composer switching from sealed to awake; used by the scheduler bridge.
-  ruin.window.DevRandomRuinSanctum = { isGreatDoorUnlocked: () => greatDoorUnlocked };
+  ruin.window.DevRandomRuinSanctum = { isGreatDoorUnlocked: () => greatDoorUnlocked, bossFightMusicActive: () => lichFightActive };
   ruin.window.Music.updateAmbientCues();
   const ruinSong = ruin.live.media.at(-1); // Current ruin BGM must relinquish ownership once the Great Door awakens.
   assert.match(ruinSong.src, /bgm_of_bygone_Kings\.ogg$/);
@@ -188,6 +190,13 @@ async function run() {
   ruin.live.now += 10000;
   ruin.window.Music.updateAmbientCues();
   assert.equal(ruin.live.media.filter(sound => /bgm_of_bygone_Kings/.test(sound.src)).length, 1, 'later scheduler ticks cannot restart the ruin score');
+  lichFightActive = true;
+  ruin.window.Music.updateAmbientCues();
+  assert.match(ruin.live.media.at(-1).src, /bgm_lichfight\.m4a$/, 'boss fight bypasses unlocked door silence even without a generic combat flag');
+  lichFightActive = false;
+  ruin.window.Music.updateAmbientCues();
+  assert.equal(ruin.live.media.at(-1)._musicTarget, 0, 'victory immediately retires the boss soundtrack');
+  ruin.live.now += 10000;
   ruin.live.area = 'map_northern_cliffs';
   ruin.window.Music.updateAmbientCues();
   assert.equal(ruin.window.Music.ambientDiagnostics().ruinVaultSilenced, false, 'other maps are not silenced by an unlocked Great Door');
@@ -215,6 +224,116 @@ async function run() {
   unsupported.window.Music.updateAmbientCues();
   assert.equal(unsupported.window.Music.getMusicDebugState().pool.failed, 14);
   assert.match(unsupported.window.Music.getMusicDebugState().cuePlayback.lastPhaseExit, /no playable cues:.*pool=14 failed=14/);
+
+  const windy = await createRuntime('map_northern_cliffs'); // Real proximity transport with a deterministic media clock.
+  const enemy = { x: 64, y: 64, areaId: windy.live.area, health: 100, wind: 50 };
+  const enemies = new Set([enemy]); // Live actor membership prevents stale targets from allocating sources.
+  windy.window.Combat = { deps: { hostileObjects: enemies } };
+  windy.window.ResourceSystem = { getAffliction: actor => actor.wind };
+  const music = windy.window.Music;
+  const initialMedia = windy.live.media.length;
+  music.syncWindblownSource({ ...enemy });
+  assert.equal(windy.live.media.length, initialMedia, 'unregistered actor copies cannot allocate wind transports');
+  enemy.x = 64 * 10;
+  music.syncWindblownSource(enemy);
+  assert.equal(windy.live.media.length, initialMedia, 'distant windblown enemies allocate no media');
+  enemy.x = 64;
+  music.syncWindblownSource(enemy);
+  const loop = windy.live.media.at(-1);
+  assert.equal(windy.live.media.length, initialMedia + 1);
+  assert.equal(loop.loop, true);
+  music.syncWindblownSource(enemy);
+  assert.equal(windy.live.media.length, initialMedia + 1, 'resource ticks reuse the same source');
+  windy.live.now += 100;
+  music.updateFurnitureSfxSources();
+  const halfVolume = loop.volume;
+  assert(halfVolume > 0 && !loop.paused, 'nearby afflicted enemy plays the existing wind recording');
+  enemy.wind = 100;
+  music.updateFurnitureSfxSources();
+  assert(Math.abs(halfVolume - .665) < .001 && Math.abs(loop.volume - .78) < .001, 'body wind is loud even at partial severity and grows with buildup');
+  enemy.x = 128;
+  music.updateFurnitureSfxSources();
+  assert(loop.volume < .78 && loop.volume > 0, 'wind follows the actor and attenuates with distance');
+  loop.currentTime = 12;
+  music.restartWindblownSource(enemy);
+  windy.live.now += 32;
+  music.updateFurnitureSfxSources();
+  const fadingVolume = loop.volume;
+  assert(fadingVolume > 0 && fadingVolume < .78 && loop.currentTime === 12, 'fade begins before the seek');
+  music.restartWindblownSource(enemy); // A second hit during the short fade cannot indefinitely postpone the pending restart.
+  windy.live.now += 33;
+  music.updateFurnitureSfxSources();
+  assert.equal(loop.volume, 0, 'the seek is silent');
+  assert.equal(loop.currentTime, 0, 'the same media transport restarts from its beginning');
+  windy.live.now += 100;
+  music.updateFurnitureSfxSources();
+  assert(loop.volume > fadingVolume, 'the restarted loop fades back in');
+  assert.equal(windy.live.media.length, initialMedia + 1, 'reapplication never creates a second media element');
+  assert.equal(music.getMusicDebugState().windblownSources.length, 1, 'mobile report exposes the active source');
+  enemy.x = 64 * 8;
+  music.updateFurnitureSfxSources();
+  assert(loop.paused && music.getMusicDebugState().windblownSources.length === 0, 'leaving the audible radius releases the transport');
+  enemy.x = 64;
+  music.syncWindblownSource(enemy);
+  enemy.health = 0;
+  music.updateFurnitureSfxSources();
+  assert.equal(music.getMusicDebugState().windblownSources.length, 0, 'dead enemies retire their source');
+  enemy.health = 100;
+  music.syncWindblownSource(enemy);
+  music.unregisterFurnitureSfxSourcesForArea(enemy.areaId);
+  assert.equal(music.getMusicDebugState().windblownSources.length, 0, 'area teardown removes the actor lease');
+  music.syncWindblownSource(enemy);
+  const resumedLoop = windy.live.media.at(-1);
+  windy.live.now += 100;
+  music.updateFurnitureSfxSources();
+  assert(resumedLoop._musicTarget > 0, 'autoplay unlock can see the desired audible target');
+  resumedLoop.currentTime = 12;
+  music.restartWindblownSource(enemy);
+  windy.live.now += 150;
+  music.updateFurnitureSfxSources();
+  assert(resumedLoop.volume > 0 && resumedLoop.currentTime === 12, 'a low-FPS frame cannot skip directly to the silent seek');
+  windy.live.now += 150;
+  music.updateFurnitureSfxSources();
+  assert.equal(resumedLoop.currentTime, 0, 'second slow frame completes the fade before the seek');
+  assert.equal(resumedLoop.volume, 0);
+  windy.live.now += 100;
+  music.updateFurnitureSfxSources();
+  const endLoading = music.beginQuietLoading({ areaLoad: true });
+  assert.equal(music.getMusicDebugState().windblownSources.length, 0, 'travel removes actor sources before collecting resume transports');
+  assert(resumedLoop.paused && resumedLoop._musicRetired);
+  endLoading();
+  assert(resumedLoop.paused, 'the loading resume closure cannot resurrect retired sources');
+
+  const local = windy.player; // No areaId: local player area follows the real listener.
+  local.wind = 1;
+  music.syncWindblownSource(local);
+  const playerLoop = windy.live.media.at(-1);
+  windy.live.now += 100;
+  music.updateFurnitureSfxSources();
+  assert.match(playerLoop.src, /bgs_wind2\.mp3$/);
+  assert(playerLoop.volume >= .55 && !playerLoop.paused, 'even a single Windblown point makes the local body audibly windy');
+  assert.equal(music.getMusicDebugState().windblownSources[0].localPlayer, true);
+  music.syncWindblownSource(local);
+  assert.equal(windy.live.media.at(-1), playerLoop, 'the local player reuses one transport');
+  const companion = { x: 64, y: 64, health: 100, areaId: windy.live.area, wind: 25 }; // Live companion also owns a resource-driven body loop.
+  windy.window.Combat.deps.companionObjects = new Set([companion]);
+  music.syncWindblownSource(companion);
+  assert.equal(music.getMusicDebugState().windblownSources.length, 2);
+  windy.window.Combat.deps.companionObjects.delete(companion);
+  music.updateFurnitureSfxSources();
+  assert.equal(music.getMusicDebugState().windblownSources.length, 1, 'despawned companion releases its loop');
+  local.wind = 0;
+  music.updateFurnitureSfxSources();
+  assert(playerLoop.paused && music.getMusicDebugState().windblownSources.length === 0, 'player recovery retires the sound');
+  local.wind = 10;
+  music.syncWindblownSource(local);
+  windy.live.area = 'map_western_slope';
+  music.updateFurnitureSfxSources();
+  assert.equal(music.getMusicDebugState().windblownSources.length, 0, 'area change retires the old local transport');
+  music.syncWindblownSource(local);
+  assert.equal(music.getMusicDebugState().windblownSources[0].area, windy.live.area, 'local wind can reacquire in the new area');
+
+
   console.log('music-cycle-runtime: event ordering, real config/manifests, HTTP recovery, playback reporting, ruin vault BGM handoff, and Western Slope day/night passed');
 }
 

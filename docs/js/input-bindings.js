@@ -12,7 +12,7 @@
   // loadInputBindings() to bootstrap `inputBindings`), then again right
   // after with the getInputBindings getter added once that const exists.
   let deps = null;
-  const AUTOMATIC_SELECTION_ACTION_IDS = new Set(['toolSelect', 'itemSelect', 'utilityMenu', 'socialWheel']); // Used to keep held wheel/arch openers out of ordinary gameplay dispatch and reserve their sticks for selector navigation.
+  const AUTOMATIC_SELECTION_ACTION_IDS = new Set(['toolSelect', 'utilityMenu', 'socialWheel']); // Used to keep held wheel/arch openers out of ordinary gameplay dispatch and reserve their sticks for selector navigation.
   const CANONICAL_CONTROLLER_DEFAULTS = Object.freeze({
     interact: 'Button0',
     dodge: 'Button1',
@@ -25,12 +25,13 @@
     action7: null,
     action8: null,
     swapTarget: null,
-    lockOn: 'Button3', // Y / Triangle: Zelda-style lock-on toggle (free in the gameplay context).
+    lockOn: 'Button11', // Right stick click toggles lock-on.
     toggleMount: 'Button10',
     perceptionMode: 'Button14', // D-pad left: free in gameplay context (menu uiLeft / music scale-prev share it in their own contexts).
-    weaponSwitch: 'Button11',
+    weaponSwitch: 'Button3', // Y / Triangle swaps melee and ranged when no Interact B is offered.
     utilityMenu: 'Button12',
-    toolSelect: 'Button5',
+    toolSelect: 'Button4',
+    combatInput: 'Button5',
     itemPrev: null,
     itemNext: null,
     toolPrev: null,
@@ -62,10 +63,8 @@
     musicScalePrev: 'Button14',
     musicScaleNext: 'Button15',
     socialWheel: 'Button15',
-    itemSelect: 'Button4',
   }); // Canonical controller reset/fresh-player layout; kept in one map so legacy authored values cannot drift away from the shipped controller experience.
   const REQUIRED_CONTROLLER_ACTIONS = Object.freeze([
-    { id: 'itemSelect', label: 'Item Select', desktop: null, controller: CANONICAL_CONTROLLER_DEFAULTS.itemSelect, devices: ['controller'], context: 'selection' },
     { id: 'socialWheel', label: 'Social Actions', desktop: 'Shift+KeyQ', controller: CANONICAL_CONTROLLER_DEFAULTS.socialWheel, context: 'selection' },
     { id: 'toggleMount', label: 'Call/Dismiss Mount', desktop: 'KeyV', controller: CANONICAL_CONTROLLER_DEFAULTS.toggleMount },
     { id: 'lockOn', label: 'Lock On (target nearest enemy)', desktop: 'Mouse1', controller: CANONICAL_CONTROLLER_DEFAULTS.lockOn },
@@ -93,7 +92,7 @@
   ]); // Controller-only schema is owned here so global gameplay config and unrelated camera work never need to author or migrate these rows.
 
   function removeLegacyControllerModeShift(modeShifts) {
-    return (Array.isArray(modeShifts) ? modeShifts : []).filter(shift => shift?.id !== 'controller-left-bumper');
+    return (Array.isArray(modeShifts) ? modeShifts : []).filter(shift => shift?.id !== 'controller-left-bumper' && !(shift?.id==='desktop-q' && shift.bindings?.WheelUp==='itemPrev' && shift.bindings?.WheelDown==='itemNext') && !(shift?.id==='desktop-e' && shift.bindings?.WheelUp==='toolPrev' && shift.bindings?.WheelDown==='toolNext'));
   }
 
   function cloneModeShift(shift) {
@@ -145,14 +144,33 @@
     patchAutomaticSelectionDefaults(INPUT_DEFAULTS);
     try {
       const saved = JSON.parse(localStorage.getItem(INPUT_DEFAULTS.storageKey) || 'null');
-      const controller = { ...INPUT_DEFAULTS.controller, ...(saved?.controller || {}) }; // Used as the live controller map after adding controller actions introduced after an older save was written.
+      const controller = { ...INPUT_DEFAULTS.controller, ...(saved?.controller || {}) }; // Live controller bindings include new actions absent from older saves.
+      if (INPUT_DEFAULTS.storageKey === 'scratchbones.inputBindings.v1' && saved?.controller?.lockOn === 'Button3'
+          && saved.controller.weaponSwitch === 'Button11' && !Object.hasOwn(saved.controller, 'interactA')) {
+        controller.lockOn = CANONICAL_CONTROLLER_DEFAULTS.lockOn;
+        controller.weaponSwitch = CANONICAL_CONTROLLER_DEFAULTS.weaponSwitch;
+      } // Migrate the old default pair together. Preserve customized pairs.
       // A pre-existing music remap keeps its button when the mode switch is added to an older save.
       if (saved?.controller && !Object.prototype.hasOwnProperty.call(saved.controller, 'musicModeToggle') &&
           Object.entries(saved.controller).some(([action, code]) => code === controller.musicModeToggle && actionContext(action) === 'music')) {
         controller.musicModeToggle = null;
       }
+      const desktop = { ...INPUT_DEFAULTS.desktop, ...(saved?.desktop || {}) }; // Migrate the retired item selector without clobbering custom bindings.
+      if (INPUT_DEFAULTS.storageKey === 'scratchbones.inputBindings.v1') {
+        if (!Object.hasOwn(saved?.controller || {}, 'combatInput')) {
+          if (saved?.controller?.toolSelect === 'Button5' && (saved.controller.itemSelect == null || saved.controller.itemSelect === 'Button4')) controller.toolSelect = 'Button4';
+          if (controller.toolSelect === 'Button5' || Object.entries(controller).some(([id,code])=>id!=='combatInput' && id!=='itemSelect' && code==='Button5' && ['gameplay','selection'].includes(actionContext(id)))) controller.combatInput = null;
+        }
+        delete controller.itemSelect;
+        if (!Object.hasOwn(saved?.desktop || {}, 'combatInput')) {
+          if (saved?.desktop?.toolSelect === 'KeyT') desktop.toolSelect = 'KeyE';
+          if (desktop.interact === 'KeyE' && desktop.toolSelect === 'KeyE') desktop.interact = null;
+          if (Object.entries(desktop).some(([id,code])=>id!=='combatInput' && id!=='itemSelect' && code==='KeyQ' && ['gameplay','selection'].includes(actionContext(id)))) desktop.combatInput = null;
+        }
+        delete desktop.itemSelect;
+      }
       return {
-        desktop: { ...INPUT_DEFAULTS.desktop, ...(saved?.desktop || {}) },
+        desktop,
         controller,
         modeShifts: removeLegacyControllerModeShift(Array.isArray(saved?.modeShifts) ? saved.modeShifts : INPUT_DEFAULTS.modeShifts),
       };
@@ -174,11 +192,7 @@
     return true;
   }
 
-  // Held outside the rebindable-action set entirely (see game.js's
-  // desktopHoldKeys) — binding anything else here would look successful in
-  // Settings but silently never fire, since KeyQ never reaches the generic
-  // dispatch on desktop.
-  const RESERVED_DESKTOP_CODES = { KeyQ: 'the held Item Wheel' };
+  const RESERVED_DESKTOP_CODES = {}; // Q is now a normal rebindable combat action.
 
   function actionDefinition(actionId) {
     return deps?.INPUT_DEFAULTS?.actions?.find(action => action.id === actionId)
@@ -250,11 +264,23 @@
   }
 
 
-  function resolveActionForButton(device, button, heldShift = null) {
-    if (heldShift?.bindings?.[button]) return heldShift.bindings[button];
-    const bindings = getCurrentBindings()?.[device] || {}; // Uses the live map so game.js never needs to know how contextual controller actions are authored.
-    if (bindings.toolSelect === button && window.Shattercasks?.toolArchAction?.() === 'pickup') return 'toolSelect'; // Contextual pickup is dispatched by gameplay; ordinary selectors remain owned by ControllerSelectionUI.
-    return Object.keys(bindings).find(actionId => bindings[actionId] === button && actionContext(actionId) === 'gameplay') || null;
+  function dungeonJumpOwnsButton(device, button, heldShift = null) {
+    return window.GameplayInputRouter.dungeonJumpOwnsButton(device, button, heldShift,
+      getCurrentBindings()?.controller, window.GridTileAccessors?.getCurrentArea?.());
+  }
+
+  function resolveActionForButton(device, button, heldShift = null, worldAvailable = null) {
+    const bindings = getCurrentBindings()?.[device] || {}; // Binding data remains here; contextual precedence belongs to the router.
+    return window.GameplayInputRouter.resolveBindingAction(device, button, heldShift, bindings, actionContext,
+      window.GridTileAccessors?.getCurrentArea?.(), () => window.Shattercasks?.toolArchAction?.() === 'pickup', worldAvailable);
+  }
+
+  function routeControllerWorldPress(button) {
+    if (!button) return false;
+    const down = window.ControllerInput?.frame?.()?.down; // Early UI consumers use the gameplay mode shift.
+    const shift = getCurrentBindings()?.modeShifts?.find(entry => entry.device === 'controller' && down?.has(entry.button)
+      && !window.GameplayInputRouter?.hasPhysical?.('controller:' + entry.button));
+    return deps?.routeWorldPress?.('controller', button, 'controller:' + button, null, shift || null, true) === true;
   }
 
   function consumeControllerPress(actionId, down, previous, active = true) {
@@ -275,7 +301,7 @@
   function bindingConflict(device, button, actionId, modeShift = null) {
     if (!button) return '';
     if (modeShift && button === modeShift.button) return 'Shifted input cannot use its held mode-shift button.';
-    if (device === 'desktop' && RESERVED_DESKTOP_CODES[button]) return `Reserved for ${RESERVED_DESKTOP_CODES[button]}.`;
+    if (device === 'desktop' && RESERVED_DESKTOP_CODES[button] && actionContext(actionId) !== 'world') return `Reserved for ${RESERVED_DESKTOP_CODES[button]}.`;
     if (device === 'controller' && AUTOMATIC_SELECTION_ACTION_IDS.has(actionId) && String(button).startsWith('RightStick')) {
       return 'Stick directions are reserved for navigating this wheel or arch while its opener is held.';
     }
@@ -286,7 +312,7 @@
       if (otherAction === actionId || otherButton !== button) continue;
       const otherDefinition = actionDefinition(otherAction); // Used to ignore stale/saved bindings that are not applicable to this device.
       if (otherDefinition && !supportsDevice(otherDefinition, device)) continue;
-      if (contextsConflict(targetContext, actionContext(otherAction))) return `Already bound to ${actionLabel(otherAction)}.`;
+      if (targetContext !== 'world' && contextsConflict(targetContext, actionContext(otherAction))) return `Already bound to ${actionLabel(otherAction)}.`;
     }
     if (!modeShift) return '';
     for (const [otherButton, otherAction] of Object.entries(modeShift.bindings || {})) {
@@ -322,6 +348,6 @@
     init, loadInputBindings, getCurrentBindings, saveInputBindings,
     resetDeviceToDefaults, getDefaultBindings, getDefaultModeShifts,
     canonicalControllerDefaults: CANONICAL_CONTROLLER_DEFAULTS,
-    bindingConflict, actionLabel, buttonLabel, actionContext, getActionsForDevice, resolveActionForButton, consumeControllerPress,
+    bindingConflict, actionLabel, buttonLabel, actionContext, getActionsForDevice, resolveActionForButton, dungeonJumpOwnsButton, consumeControllerPress, routeControllerWorldPress,
   };
 })();

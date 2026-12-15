@@ -58,15 +58,16 @@ assert.match(source, /function _queueBabyBuild[\s\S]*?Promise\.resolve\(_buildBa
 assert.match(source, /baby build failed stage=\$\{stage\}/,
   'baby build failures are recorded with an explicit stage for in-game diagnostics');
 assert.match(source, /currentPlayerInteractionRay\?\.\(\) \|\| deps\.getPlayerInteractionRay\?\.\(\) \|\| deps\.getPlayerAimRay\?\.\(\)/,
-  'nest raycasts accept both the legacy and current interaction-ray dependency names');
+  'nest raycasts retain legacy dependency names for isolated previews');
+assert(source.includes('targeting.nearestMeshHit(state.records'), 'nest contents use shared nearest-hit selection');
 assert.match(source, /_activeNestContentStates\.add\(state\); \/\/ A previously disposed session state can be revisited/,
   'revisiting the same nest object re-registers its session state for rendering and cleanup');
 assert.match(source, /_activeNestContentHoldId !== contentId[\s\S]*?setNestHoldT\(0\)/,
   'moving the reticle to a different egg/baby resets the take hold');
-assert.match(source, /_removeContentRecord\(state, content\)[\s\S]*?nest\.remaining = Math\.max\(0, Number\(nest\.remaining\) - 1\)/,
-  'taking one focused clutch member removes that exact visual and decrements the existing clutch count once');
-assert.match(source, /window\.FarmAnimals\.queueItemGenotype\(nest\.itemKey, nest\.genotype\)/,
-  'existing genotype transfer into the collected inventory item remains intact');
+assert.match(source, /acquireNestItem\(itemKey, nest\.genotype[\s\S]*?_removeContentRecord\(state, content\)[\s\S]*?nest\.remaining = remainingAfterPickup/,
+  'taking one focused clutch member saves its exact bloodline before removing that visual and decrementing the clutch once');
+assert.match(source, /window\.LivestockItemGenotypePersistence\.acquireNestItem\(itemKey, nest\.genotype, deps\.inventory/,
+  'the collected inventory and inherited genotype are persisted in the same atomic save');
 assert.match(source, /function currentAimedNest\(\) \{\s*return _currentAimedNestContent\(\)\?\.nest \|\| null;/,
   'the public currentAimedNest compatibility API still returns the aggregate nest for existing XP wrappers');
 assert.match(source, /babyRecords\.push\([\s\S]*?stage: record\.buildStage[\s\S]*?hitPlanes: record\.hitPlanes\?\.length/,

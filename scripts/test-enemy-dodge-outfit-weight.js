@@ -53,6 +53,7 @@ const ClothingWeavingSystem = {
 
 const Combat = {
   currentPlayerMeleeThreat() { return activeThreat; },
+  isStaggered(entity) { return !!entity.staggered?.active && now < entity.staggered.endsAt; },
 };
 
 const ResourceSystem = {
@@ -81,6 +82,17 @@ assert.equal(originalInitDeps, deps, 'enemy dodge wrapper preserves BanditCombat
   assert.equal(enemy._usesOutfitWeight, true, 'enemy is opted into the same ResourceSystem armor hooks as the player');
   assert.equal(enemy.outfitArmorStats.dodgeEfficacy, 0.85);
 
+  const dodge = windowStub.EnemyDodge;
+  assert.equal(dodge.dodgeChance(enemy, player), .35, 'captain frontal chance is halved');
+  enemy.facing = Math.PI / 2;
+  assert(Math.abs(dodge.dodgeChance(enemy, player) - .0875) < 1e-12, 'side attack has one quarter of the frontal chance');
+  enemy.facing = 0;
+  assert.equal(dodge.dodgeChance(enemy, player), 0, 'rear attack cannot be anticipated');
+  enemy.facing = Math.PI;
+  windowStub.VeteranWildlife = {valid: v => v};
+  assert.equal(dodge.dodgeChance({ ...enemy, veteran: {rank:1}}, player), .275);
+  delete windowStub.VeteranWildlife;
+
   windowStub.EnemyDodge.applyConfig({
     chanceByRank: { grunt: 1, lieutenant: 1, captain: 1 },
     reactionDelayS: 0,
@@ -97,6 +109,12 @@ assert.equal(originalInitDeps, deps, 'enemy dodge wrapper preserves BanditCombat
     lungePx: 0, yaw: 0, timeToImpactS: 0.2, source: 'Forehand Swing',
   }; // A genuine player windup whose cone currently contains this enemy.
 
+  enemy.staggered = { active: true, endsAt: now + 75 };
+  windowStub.BanditCombat.updateCombatAI(enemy, .016, player, 70);
+  assert(!enemy.dodging && !enemy._enemyDodgePending, 'stagger cannot start or queue a dodge');
+  assert.equal(staminaSpent, 0);
+  assert.equal(enemy.staggered.endsAt, now + 75, 'dodge attempt cannot clear the stagger');
+  now += 75;
   const start = windowStub.BanditCombat.updateCombatAI(enemy, 0.016, player, 70); // First frame commits the rank-based reaction.
   assert.equal(start.moving, true);
   assert.equal(enemy.dodging, true);
@@ -111,6 +129,7 @@ assert.equal(originalInitDeps, deps, 'enemy dodge wrapper preserves BanditCombat
   assert(Math.abs(enemy.y - before.y) > 9.9, 'enemy dodge performs real swept movement');
 
   while (enemy.dodging) windowStub.BanditCombat.updateCombatAI(enemy, 0.1, player, 70);
+  assert(Math.abs(Math.hypot(enemy.x-before.x, enemy.y-before.y)-17)<1e-9, 'the final partial frame must not extend a dodge beyond its authored duration');
   assert.equal(dodgeVoices.length, 1, 'continued enemy dodge movement does not repeat its utterance');
   assert.equal(enemy.avatarRef.group.rotation.z, 0, 'roll presentation resets exactly when dodge movement ends');
   activeThreat = null;
@@ -121,9 +140,57 @@ assert.equal(originalInitDeps, deps, 'enemy dodge wrapper preserves BanditCombat
   assert.equal(enemy.def.moveSpeed, 100, 'authored movement speed is restored after the wrapped frame');
   assert.equal(enemy.def.chaseSpeed, 200, 'authored chase speed cannot compound across frames');
 
+  const priorDodgeVoices = dodgeVoices.length; // Held-charge preparation is an active melee pose, not a new opportunity for a dodge roll.
+  const priorStaminaSpent = staminaSpent;
+  enemy._banditPreparedCharge = { target: player, t: 0.25, duration: 0.6, action: { windupS: 0.6 } };
+  activeThreat = { id: 100, attacker: player, rangePx: 500, halfConeRad: Math.PI, lungePx: 0, yaw: 0, timeToImpactS: 0.2, source: 'charged-preview-test' };
+  windowStub.BanditCombat.updateCombatAI(enemy, 0.016, player, 70);
+  assert.equal(enemy.dodging, false, 'a readied heavy attack cannot be interrupted by an unrelated new dodge');
+  assert(enemy._enemyDodgePending == null, 'holding a charge cannot queue a delayed dodge that fires upon release'); // Null and undefined both mean no pending dodge.
+  assert.equal(dodgeVoices.length, priorDodgeVoices, 'preparation did not trigger another evasion vocal');
+  assert.equal(staminaSpent, priorStaminaSpent, 'preparation cannot secretly spend dodge stamina');
+  enemy._banditPreparedCharge = null;
+  activeThreat = null;
+
+  // Actual compositor owns the world-space dodge intent. A 90-degree
+  // hallucination turns the normal lateral escape into a horizontal one.
+  vm.runInContext(fs.readFileSync('docs/js/combat/resource-system.js', 'utf8'), context);
+  windowStub.FeyIllusions = { movementRotationRad: () => Math.PI/2 };
+  const confused = await windowStub.BanditCombat.makeEntity();
+  Object.assign(confused, { maxHealth:100, footing:100, maxFooting:100 });
+  windowStub.ResourceSystem.initEntity(confused);
+  activeThreat = { id: 1, attacker: player, rangePx: 100, halfConeRad: Math.PI/4, yaw: 0, timeToImpactS:.2 };
+  windowStub.BanditCombat.updateCombatAI(confused, .016, player, 70);
+  assert.equal(confused.dodging, true);
+  assert(Math.abs(confused.dodgeDirY)<1e-9 && Math.abs(confused.dodgeDirX)>0.99, 'Demented rotates the committed enemy dodge direction exactly once');
+  const confusedStart = { x:confused.x, y:confused.y };
+  windowStub.BanditCombat.updateCombatAI(confused, .1, player, 70);
+  assert(Math.abs(confused.y-confusedStart.y)<1e-9 && Math.abs(confused.x-confusedStart.x)>9.9, 'actual dodge follows the same rotated direction as its preview');
+  windowStub.EnemyDodge.cancel(confused);
+  activeThreat = null;
+  delete windowStub.FeyIllusions;
+
   const offAxis = windowStub.EnemyDodge.threatStatus(enemy, { id: 2, attacker: player, rangePx: 200, halfConeRad: 0.2, yaw: Math.PI, lungePx: 0 }); // Opposite-facing attack must not trigger psychic evasion.
   assert.equal(offAxis.exposed, false);
   assert.equal(windowStub.EnemyDodge.debugSnapshot().enemies[0].weightUnits, 6, 'mobile diagnostic exposes each enemy outfit and armor result');
+
+  // Ground animal rolls must restore their own Euler order and survive zero-delta frames.
+  const animal={id:'wolf',health:100,maxHealth:100,stamina:100,maxStamina:100,footing:100,maxFooting:100,x:70,y:0,facing:Math.PI,avatarRef:{group:{rotation:{x:0,z:0,order:'XYZ'}}}};
+  windowStub.ResourceSystem.initEntity(animal);
+  activeThreat={id:200,attacker:player,rangePx:100,halfConeRad:1,yaw:0,timeToImpactS:0};
+  assert(windowStub.EnemyDodge.update(animal,.016,player).handled);
+  assert.equal(animal.avatarRef.group.rotation.order,'YXZ');
+  assert(!animal._usesOutfitWeight);
+  windowStub.EnemyDodge.update(animal,0,player);
+  assert(animal.dodging,'zero-delta frames cannot prematurely finish a roll');
+  windowStub.EnemyDodge.update(animal,.05,player);
+  assert(animal.avatarRef.group.rotation.x>0);
+  animal.prone=true;
+  windowStub.EnemyDodge.update(animal,.01,player);
+  assert(!animal.dodging);
+  assert.equal(animal.avatarRef.group.rotation.x,0);
+  assert.equal(animal.avatarRef.group.rotation.order,'XYZ');
+  activeThreat=null;
 
   const core = fs.readFileSync('docs/js/combat/combat-core.js', 'utf8'); // Verifies the shared active-windup registry remains the authority.
   assert.match(core, /currentPlayerMeleeThreat/);

@@ -21,17 +21,17 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 const source = fs.readFileSync('docs/js/procedural-hand-frame-driver.js', 'utf8');
-assert(source.includes("global.RuntimeFrameScheduler.register('procedural-hand-attachment', attachmentSweep"), 'attachment/discovery must register with the scheduler when present');
-assert(source.includes("global.RuntimeFrameScheduler.register('procedural-hand-pose-sync', poseAndSyncUpdate"), 'the fallback gait/tool-sync update must register with the scheduler when present');
-assert(source.includes("phase: 'pre-render'"), 'the gait/tool-sync update must be on the pre-render phase');
-assert(source.includes('global.requestAnimationFrame(frame)'), 'the isolated-editor-context fallback loop must still exist for when the scheduler is absent');
-
+// The fixture below verifies the actual registrations, phases and isolated editor RAF.
 class Vector3 {
   constructor(x = 0, y = 0, z = 0) { this.set(x, y, z); }
   set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
   copy(other) { return this.set(other.x, other.y, other.z); }
 }
-class BufferGeometry { setAttribute() {} dispose() {} }
+class BufferGeometry {
+  setAttribute() {}
+  setDrawRange(start, count) { this.drawRange = { start, count }; }
+  dispose() {}
+}
 class Float32BufferAttribute {}
 class MeshBasicMaterial { constructor() { this.colorWrite = true; } dispose() {} }
 class Mesh { constructor(geometry, material) { this.geometry = geometry; this.material = material; this.parent = null; } }
@@ -140,6 +140,7 @@ function buildFixture({ withScheduler }) {
   registered.get('procedural-hand-pose-sync').fn();
   const sentinel = parent.children.find(child => typeof child.onBeforeRender === 'function');
   assert(sentinel, 'poseAndSyncUpdate must create the render-time sync sentinel');
+  assert.deepEqual(sentinel.geometry.drawRange, { start: 0, count: 0 }, 'the sync sentinel submits no triangles');
   const callsAfterPoseSync = getUseIdlePoseCalls();
 
   frameIdBox.value = 7;
@@ -189,4 +190,63 @@ function buildFixture({ withScheduler }) {
   assert.equal(debug().fallback.mode, 'idle', 'resumed gait sampling does not read the gap as movement');
 }
 
+// --- The render-time repeat is skipped when nothing it reads has moved ----
+// The sentinel re-solves so hands follow anything posed after the pre-render
+// checkpoint. With the same rig frame (and holder) as this frame's pre-render
+// solve the repeat would give the same pose, so it keeps the pre-render one.
+{
+  const { windowObject, avatarApi, registered, parent, frameIdBox, getUseIdlePoseCalls } = buildFixture({ withScheduler: true });
+  parent.matrixWorld = { elements: Array.from({ length: 16 }, (_, i) => (i % 5 === 0 ? 1 : 0)) };
+  let worldUpdates = 0;
+  parent.updateWorldMatrix = () => { worldUpdates++; };
+  avatarApi.buildSinglePlaneAvatarModel(windowObject.THREE, {}, { speciesId: 'mao-ao', gender: 'male', profile: {} });
+  registered.get('procedural-hand-attachment').fn();
+  const poseSync = registered.get('procedural-hand-pose-sync').fn;
+  poseSync();
+  const sentinel = parent.children.find(child => typeof child.onBeforeRender === 'function');
+
+  frameIdBox.value = 2;
+  poseSync();
+  let before = getUseIdlePoseCalls();
+  sentinel.onBeforeRender();
+  assert.equal(getUseIdlePoseCalls(), before, 'unmoved since this frame\'s pre-render solve: the repeat is skipped');
+  assert(worldUpdates > 0, 'the check reads a refreshed world matrix');
+
+  frameIdBox.value = 3;
+  poseSync();
+  parent.matrixWorld.elements[12] += 0.25; // Moved after the checkpoint (e.g. a late pose writer).
+  before = getUseIdlePoseCalls();
+  sentinel.onBeforeRender();
+  assert.equal(getUseIdlePoseCalls(), before + 1, 'a rig frame that moved after pre-render is re-solved');
+
+  frameIdBox.value = 4; // No pre-render solve this frame (e.g. the rig was skipped): never reuse an older one.
+  before = getUseIdlePoseCalls();
+  sentinel.onBeforeRender();
+  assert.equal(getUseIdlePoseCalls(), before + 1, 'a solve from an earlier frame is never reused');
+
+}
+
+// Solved-base publication uses the actual direct sockets, not a recursive
+// search through the GLB every time. Nested/legacy editor rigs still work.
+{
+  const start=source.indexOf('  function publishHandSolvedBases(');
+  const end=source.indexOf('  function updateManagedRigs(',start);
+  const calls=[];
+  const compositor={setSolvedBase:(node,key,value)=>calls.push([node,key,value])};
+  const publish=new Function('global',source.slice(start,end)+'\nreturn publishHandSolvedBases;')({ActorRigCompositor:compositor});
+  const group={children:[],getObjectByName(){throw Error('unnecessary recursive lookup');}};
+  const left={name:'left_hand_socket',parent:group,position:{},quaternion:{}};
+  const right={name:'right_hand_socket',parent:group,position:{},quaternion:{}};
+  group.children=[left,right];
+  publish({rig:{group}});
+  assert.deepEqual(calls.map(c=>[c[0].name,c[1]]),[
+    ['left_hand_socket','position'],['left_hand_socket','quaternion'],
+    ['right_hand_socket','position'],['right_hand_socket','quaternion']]);
+  const newLeft={...left}; group.children[0]=newLeft; calls.length=0;
+  publish({rig:{group}});
+  assert.equal(calls[0][0],newLeft,'replacing a socket is immediately observed');
+  group.children=[]; group.getObjectByName=name=>name===left.name?left:right;
+  calls.length=0; publish({rig:{group}});
+  assert.equal(calls[0][0],left,'legacy nested socket lookup remains supported');
+}
 console.log('procedural hand frame driver attachment/pose-sync split passed');

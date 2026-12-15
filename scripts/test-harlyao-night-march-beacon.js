@@ -39,6 +39,7 @@ class MeshBasicMaterial { constructor(options) { Object.assign(this, options); }
   target = { ...target, x: 105, z: 103 }; subscription.callback();
   assert.equal(marker.position.x, target.x); assert.equal(marker.position.z, target.z);
   assert.equal(api.debugSnapshot().marker.directional, false, 'nearby beacon sits on commander');
+  assert.equal(marker.visible,false,'nearby ghosts must not cast a formation beacon'); assert.equal(glow[0](),null);
   target = { ...target, id: 'commander-1', x: 100, z: 100 }; subscription.callback();
   assert.equal(marker.position.x, 100); assert.equal(marker.position.z, 100); assert.equal(api.debugSnapshot().marker.commanderId, 'commander-1');
   const oldScene = scene; scene = new Group(); subscription.callback(); // Re-entry/regeneration replaces the active scene.

@@ -4,14 +4,17 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const { expandClassicScriptGroups } = require('./classic-script-group-index.js'); // Checks the actual parser order after independently owned startup manifests expand.
 
 const read = path => fs.readFileSync(path, 'utf8');
 const controller = read('docs/js/controller-ui-nav.js');
 const game = read('docs/game.js');
 const pixelProbe = read('docs/js/pixel-probe.js');
 const heldRender = read('docs/js/held-object-render-order.js');
+const ruinEntryRuntime = read('docs/js/dev-random-ruin-interior-map.js'); // Checks the floor-zero V50 x-ray registration owner.
+const ruinNativeStories = read('docs/js/ruin-v50-native-floors.js'); // Checks the separate upper-story V50 floor registration owner.
 const surfaceComposerSource = read('docs/js/surface-occlusion-composer.js');
-const toolIconRender = read('docs/js/tool-icon-render.js'); // Existing synchronous bootstrap must load the shared policy before the renderer.
+const expandedStartup = expandClassicScriptGroups(read('docs/index.html')); // Surface compositor and held-overlay now load from the pre-game services manifest.
 const npcHeldEquipment = read('docs/js/npc-held-equipment-v4.js');
 const renderingContract = read('docs/architecture/held-object-water-depth-compositing.md');
 const readme = read('README.md');
@@ -60,9 +63,9 @@ assert.match(heldRender, /colorBuffer\.setMask\(false\)[\s\S]{0,100}colorBuffer\
 const heldDepthReplay = heldRender.slice(
   heldRender.indexOf('  function replaySelectiveHeldOverlay('),
   heldRender.indexOf('  function isShellOutlinePass(')); // The actual grouped depth replay, not unrelated shell/scene code.
-const hiddenParticipantsAt = heldDepthReplay.indexOf('overlayHidden = hideObjects('); // Visible depth candidates must be sampled after held participants are hidden.
-const pngCutoutsAt = heldDepthReplay.indexOf('collectVisible(pngDepthRegistry, scene)'); // One scan for PNG silhouette occluders per overlay replay.
-const protectedCoversAt = heldDepthReplay.indexOf('collectVisible(protectedCoverRegistry, scene)'); // One scan for water, snow, slush and vegetation covers.
+const hiddenParticipantsAt = heldDepthReplay.indexOf('suppressedOverlay = suppressDraws('); // Visible depth candidates must be sampled after held participants are hidden.
+const pngCutoutsAt = heldDepthReplay.indexOf('collectVisible(pngDepthRegistry, scene'); // One scan for PNG silhouette occluders per overlay replay.
+const protectedCoversAt = heldDepthReplay.indexOf('collectVisible(protectedCoverRegistry, scene'); // One scan for water, snow, slush and vegetation covers.
 const groupReplayAt = heldDepthReplay.indexOf('for (const group of groups)'); // All elevation groups reuse the two candidate lists.
 assert.ok(hiddenParticipantsAt >= 0 && hiddenParticipantsAt < pngCutoutsAt
   && pngCutoutsAt < groupReplayAt && protectedCoversAt < groupReplayAt,
@@ -75,8 +78,11 @@ assert.match(mergedWater, /transparent: true,\s*depthTest: true,[^\n]*\n\s*depth
   'translucent floodwater retains normal opaque-grass depth testing in its material');
 assert.match(mergedWater, /if \(uHobunjiSurfaceOcclusionDepthOnly > 0\.5\s*&& alpha < uHobunjiSurfaceOcclusionDepthAlphaThreshold\) discard/,
   'the water depth-only shader discards fragments below its visible-alpha threshold without changing normal color rendering');
-assert.match(toolIconRender, /surface-occlusion-composer\.js[\s\S]{0,260}held-object-render-order\.js/,
-  'the shared policy script is loaded before the held renderer');
+assert(expandedStartup.indexOf('js/surface-occlusion-composer.js?') >= 0
+  && expandedStartup.indexOf('js/surface-occlusion-composer.js?') < expandedStartup.indexOf('js/held-object-render-order.js?')
+  && expandedStartup.indexOf('js/held-object-render-order.js?') < expandedStartup.indexOf('js/tool-icon-render.js?')
+  && expandedStartup.indexOf('js/tool-icon-render.js?') < expandedStartup.indexOf('src="game.js?v='),
+  'parser-ordered pre-game services load surface policy, held overlay and HUD adapter before game.js');
 assert.equal(surfaceComposer.resolvePolicy('held-overlay', 'base-ground', { actorElevation: 0.42 }).groundXrayMode,
   'same-elevation-upward-faces', 'known actor elevations retain selective ground x-ray');
 assert.equal(surfaceComposer.resolvePolicy('held-overlay', 'base-ground', {}).groundXrayMode,
@@ -85,6 +91,22 @@ assert.equal(surfaceComposer.resolvePolicy('portrait-plane', 'water').tintableCo
   'future portrait consumers receive the same translucent-water decision');
 assert.equal(surfaceComposer.resolvePolicy('hat-plane', 'billboard-grass').protectedCover, true,
   'future headgear consumers retain the same solid-cover policy');
+// Cover-only questions cannot walk terrain ancestry, but must agree with full classification.
+const coverCases = [
+  coverMesh({waterSurfaceRole:'flood'}), coverMesh({environmentSurfaceMicroPlateau:true},null,{userData:{environmentSurfaceMicroPlateauMaterial:'slush'}}),
+  coverMesh({environmentSurfaceMicroPlateau:true}), coverMesh({isWildernessGrassChunk:true}),
+  coverMesh({isRichFoliageBillboard:true}), coverMesh({},null,{isShaderMaterial:true,uniforms:{uGrassTex:{},uDensity:{},uStrength:{}}}),
+  coverMesh({hobunjiGroundTopFacesOnly:true}), coverMesh({}, {userData:{hobunjiPathSurface:true}}), coverMesh({})
+];
+for (const object of coverCases) {
+  const full=surfaceComposer.classifySurface(object);
+  const cover=surfaceComposer.classifyCover(object);
+  assert.equal(surfaceComposer.isProtectedCover(cover),surfaceComposer.isProtectedCover(full));
+  assert.equal(surfaceComposer.isTintableCover(cover),surfaceComposer.isTintableCover(full));
+}
+const noAncestor=coverMesh({});
+Object.defineProperty(noAncestor,'parent',{get(){throw Error('cover-only query walked the scene');}});
+assert.equal(surfaceComposer.classifyCover(noAncestor),null);
 const baseGrass = coverMesh({ isWildernessGrassChunk: false }, null,
   { userData: { hobunjiBaseGrassTerrainMaterial: true } });
 assert.equal(surfaceComposer.classifySurface(baseGrass, { baseGround: true }), 'base-ground',
@@ -93,7 +115,7 @@ assert.equal(surfaceComposer.classifySurface(coverMesh({ waterSurfaceRole: 'floo
   'water tags override path ancestry before any ground x-ray policy is selected');
 assert.equal(surfaceComposer.classifySurface(coverMesh({ environmentSurfaceMicroPlateau: true }, null,
   { userData: { environmentSurfaceMicroPlateauMaterial: 'slush' } })), 'slush',
-  'slush is classified as a tintable translucent cover');
+  'slush keeps its own composer classification as a protected translucent tint cover');
 assert.equal(surfaceComposer.classifySurface(coverMesh({ environmentSurfaceMicroPlateau: true }, null,
   { userData: { environmentSurfaceMicroPlateauMaterial: 'snow' } })), 'snow',
   'snow remains a solid cover, not a tintable surface');
@@ -181,30 +203,257 @@ class TestBufferAttribute {
 class TestMesh {
   constructor(geometry, material) { this.geometry = geometry; this.material = material; this.userData = {}; }
 }
-const meshDataForWaterTest = {
-  positions: [0, 0, 0, 1, 0, 0, 0, 0, 1], uvs: [0, 0, 1, 0, 0, 1],
-  depths: [1, 1, 1], coverages: [1, 1, 1], flows: [0, 0, 0, 0, 0, 0],
-  indices: [0, 1, 2], tileCount: 1, representation: 'test-water',
-};
-const meshWaterStats = {};
-const meshBuilderStart = mergedWater.indexOf('  function createMesh('); // Extracts the exact production mesh factory.
-const meshBuilderEnd = mergedWater.indexOf('  function clearStats(', meshBuilderStart);
-assert.ok(meshBuilderStart >= 0 && meshBuilderEnd > meshBuilderStart,
-  'extract the merged-water mesh factory');
-const makeWaterMesh = new Function(
-  'buildMapWidePlaneSurfaceData', 'buildInvertedSurfaceData', 'buildSurfaceData',
-  'stats', 'lastLoggedCounts', 'DEFAULT_TEXTURE_TILE_SIZE', 'DEFAULT_WATER_DEPTH_ALPHA_THRESHOLD', 'TEXTURE_SCROLL_U', 'TEXTURE_SCROLL_V',
-  mergedWater.slice(meshBuilderStart, meshBuilderEnd) + '\nreturn createMesh;'
-)(() => meshDataForWaterTest, () => meshDataForWaterTest, () => meshDataForWaterTest,
-  meshWaterStats, new Map(), 4, 0.12, 0.012, 0.035);
+const waterRendererContext = { window: {} }; // Run the complete production geometry and mesh factories with Three stubs.
+vm.runInNewContext(mergedWater, waterRendererContext);
+const { createMesh: makeWaterMesh, stats: meshWaterStats } = waterRendererContext.window.MergedWaterRenderer;
 const testedWaterMesh = makeWaterMesh({
   BufferGeometry: TestBufferGeometry, Float32BufferAttribute: TestFloat32BufferAttribute,
   BufferAttribute: TestBufferAttribute, Mesh: TestMesh,
-}, testedWaterMaterial, [], { mapWidePlane: true, statKey: 'scope-regression' });
+}, testedWaterMaterial, [], { mapWidePlane: true, cols: 1, rows: 1, baseline: { surfaceY: 0.2, depth: 1 }, statKey: 'scope-regression' });
 assert.ok(testedWaterMesh, 'town water mesh creation completes without a scope ReferenceError');
 assert.equal(meshWaterStats['scope-regression'].depthAlphaThreshold,
   surfaceComposer.WATER_DEPTH_ALPHA_THRESHOLD,
   'water mesh diagnostics read the exact threshold configured on its material');
+
+const waterTiles = [ // Sparse wet tiles can be far apart within one huge merged water mesh.
+  { col: 4, row: 4, surfaceY: 0.2 },
+  { col: 35, row: 35, surfaceY: 0.2 },
+];
+const waterFixtureThree = {
+  BufferGeometry: TestBufferGeometry, Float32BufferAttribute: TestFloat32BufferAttribute,
+  BufferAttribute: TestBufferAttribute, Mesh: TestMesh,
+}; // Exercise the production water mesh builder without a GPU.
+const sparseWaterMesh = makeWaterMesh(waterFixtureThree, testedWaterMaterial, waterTiles,
+  { statKey: 'sparse-water-proximity' });
+assert.equal(sparseWaterMesh.userData.hobunjiWaterTileFootprint.tiles.size, 2,
+  'merged water caches the actual occupied tiles instead of filling its bounding rectangle');
+assert.deepEqual(Array.from(sparseWaterMesh.userData.hobunjiWaterTileFootprint.bounds), [4, 4, 36, 36],
+  'the merged water footprint also has cheap conservative world-tile bounds');
+const floodWaterMesh = makeWaterMesh(waterFixtureThree, testedWaterMaterial, [],
+  { statKey: 'flood-water-proximity', mapWidePlane: true, cols: 40, rows: 40, baseline: { surfaceY: 0.2, depth: 1 } });
+assert.equal(floodWaterMesh.userData.hobunjiWaterTileFootprint.tiles, null,
+  'full-map flood uses bounds rather than allocating one entry for every wet tile');
+assert.deepEqual(Array.from(floodWaterMesh.userData.hobunjiWaterTileFootprint.bounds), [0, 0, 40, 40]);
+assert.equal(testedWaterMaterial.uniforms.uHobunjiWaterReplayClipScopeCount.value, 0,
+  'ordinary water shading is never clipped');
+assert.match(testedWaterMaterial.vertexShader, /vWaterWorldXZ = \(modelMatrix \* vec4\(position, 1\.0\)\)\.xz/,
+  'water fragments use transformed world-space positions instead of merged bounds');
+assert.match(testedWaterMaterial.fragmentShader, /uHobunjiWaterReplayClipScopeCount > 0\.5[\s\S]*?if \(!nearOwner\) discard/,
+  'remote merged-water fragments are excluded only during held/foot replay');
+
+
+class TestWaterWorldBounds {
+  copy(source) { this.min = source.min; this.max = source.max; return this; }
+  applyMatrix4() { return this; }
+} // Covers the non-merged scenery/slush fallback without WebGL.
+const waterProximityStart = heldRender.indexOf('  const WATER_TINT_TILE_RADIUS =');
+const waterProximityEnd = heldRender.indexOf('  const footTintScreenRect =', waterProximityStart);
+assert.ok(waterProximityStart >= 0 && waterProximityEnd > waterProximityStart,
+  'extract the production per-actor water proximity guard');
+let lastWaterClipScopes = 0; // Tracks replay scope count when the production helper runs in this unit test.
+let lastWaterClipOverflow = 0; // Tracks the conservative crowded-scene fallback in this unit test.
+const { tintCoverNearActor, beginWaterReplayClip, endWaterReplayClip, waterCoverFootprint } = new Function(
+  'THREE', 'forEachMaterial', 'lastWaterClipScopes', 'lastWaterClipOverflow',
+  heldRender.slice(waterProximityStart, waterProximityEnd)
+  + '\nreturn { tintCoverNearActor, beginWaterReplayClip, endWaterReplayClip, waterCoverFootprint };'
+)({ Box3: TestWaterWorldBounds }, (material, fn) => (Array.isArray(material) ? material : [material]).forEach(fn),
+  lastWaterClipScopes, lastWaterClipOverflow);
+const actorRoot = {}; // Cached neighborhood keys are rebuilt when this holder crosses a tile.
+const scope = (col, row) => ({ col, row, root: actorRoot });
+assert.equal(tintCoverNearActor(sparseWaterMesh, [scope(18, 18)]), false,
+  'remote water does not tint the avatar merely because its mesh spans the screen');
+assert.equal(tintCoverNearActor(sparseWaterMesh, [scope(6, 6)]), true,
+  'water actually near the avatar still tints submerged hands, feet and tools');
+assert.equal(tintCoverNearActor(sparseWaterMesh, [scope(34, 34)]), true,
+  'moving near another wet patch refreshes the cached tile neighborhood');
+assert.equal(tintCoverNearActor(floodWaterMesh, [scope(18, 18)]), true,
+  'genuine map-wide flooding still tints the character');
+assert.equal(tintCoverNearActor(floodWaterMesh, [scope(60, 60)]), false,
+  'floodwater outside its map bounds cannot tint a distant character');
+const distantSceneryCover = { geometry: { boundingBox: {
+  min: { x: 40, z: 40 }, max: { x: 50, z: 50 },
+} }, matrixWorld: {} };
+assert.equal(tintCoverNearActor(distantSceneryCover, [scope(6, 6)]), false,
+  'untagged scenery water and slush also reject distant world bounds');
+assert.equal(tintCoverNearActor({ geometry: null }, [scope(6, 6)]), true,
+  'unknown cover geometry falls back conservatively rather than removing water tint');
+const originalClipCoords = testedWaterMaterial.uniforms.uHobunjiWaterReplayClipScopes.value.slice(); // Check shared water state is restored after replay.
+const clipStates = beginWaterReplayClip([sparseWaterMesh], [scope(6, 6), scope(18, 18), scope(34, 34)], false);
+assert.equal(clipStates.size, 1, 'sparse river shares one material transaction');
+assert.equal(testedWaterMaterial.uniforms.uHobunjiWaterReplayClipScopeCount.value, 2,
+  'a distant dry actor does not expand the clip to remote water');
+assert.deepEqual(Array.from(testedWaterMaterial.uniforms.uHobunjiWaterReplayClipScopes.value.slice(0, 4)),
+  [6, 6, 34, 34], 'wet river segments get physically separate actor neighborhoods');
+assert.equal(testedWaterMaterial.uniforms.uHobunjiWaterReplayClipRadius.value, 3.5,
+  'GPU fragment radius matches CPU tile-neighborhood radius');
+endWaterReplayClip(clipStates);
+assert.equal(testedWaterMaterial.uniforms.uHobunjiWaterReplayClipScopeCount.value, 0,
+  'shared water shader exits replay clip mode');
+assert.deepEqual(testedWaterMaterial.uniforms.uHobunjiWaterReplayClipScopes.value, originalClipCoords,
+  'shared water uniforms are fully restored for the next world draw');
+assert.equal(beginWaterReplayClip([sparseWaterMesh], [scope(6, 6)], true).size, 0,
+  'unknown owners preserve water tint conservatively');
+assert.equal(beginWaterReplayClip([floodWaterMesh], Array.from({ length: 13 }, (_, i) => scope(i, 4)), false).size, 0,
+  'crowded owner overflow preserves legitimate flood tint');
+
+assert.match(heldRender, /const nearby = new Set\(nearbyTintCovers\)/,
+  'distant water exclusion uses a set instead of quadratic nearest-cover searches');
+assert.match(heldRender, /tintCovers\.filter\(cover => !nearby\.has\(cover\)\)/,
+  'all distant covers remain excluded without accidentally filtering nearby water');
+assert.match(heldRender, /distantTintHidden = distantTintCovers\.length \? hideObjects\(distantTintCovers\) : null/,
+  'distant water is hidden from every selective depth and tint pass');
+assert.ok(heldRender.indexOf('distantTintHidden = distantTintCovers.length ? hideObjects(distantTintCovers) : null', heldRender.indexOf('  function replaySelectiveHeldOverlay('))
+  < heldRender.indexOf('const cutoutDepthMeshes =', heldRender.indexOf('  function replaySelectiveHeldOverlay(')),
+  'far water cannot leave irregular alpha depth in the held/foot mask');
+assert.match(heldRender, /if \(waterReplayClipStates\) endWaterReplayClip\(waterReplayClipStates\)/,
+  'water uniforms are restored on exceptional replay exits');
+assert.match(heldRender, /if \(distantTintHidden\) restoreVisibility\(distantTintHidden\)/,
+  'water visibility is restored on exceptional replay exits');
+assert.match(heldRender, /prepareOverlayCoverTintMaterials\(nearbyTintCovers, combineSlush\)/,
+  'only nearby covers may be selected for the translucent tint pass');
+
+const tintGroupStart = heldRender.indexOf('  function splitXrayGroupsForTint(');
+const tintGroupEnd = heldRender.indexOf('  // Ordinary parts need repaired cutout/cover depth', tintGroupStart);
+assert.ok(tintGroupStart >= 0 && tintGroupEnd > tintGroupStart,
+  'owner-aware wet/dry grouping is part of the production renderer');
+const splitTintGroups = new Function('tintCoverNearActor', 'gearOverlapsWaterVolume', 'forEachMaterial', 'isWaterBoundGear',
+  heldRender.slice(tintGroupStart, tintGroupEnd) + '\nreturn splitXrayGroupsForTint;'
+)(tintCoverNearActor, () => true, (material, fn) => fn(material), () => false);
+const sharedMaterial = {}; // Same material on dry/wet actors must not share a stencil transaction.
+const wetHeld = { material: sharedMaterial };
+const dryHeld = { material: sharedMaterial };
+const wetActor = scope(5, 5);
+const dryActor = scope(18, 18);
+const tintScopes = new Map([[wetHeld, wetActor], [dryHeld, dryActor]]);
+const mixedGroup = {
+  elevation: 0.2,
+  regions: [{ col: 5, row: 5, x: 5.5, z: 5.5, elevation: 0.2, meshes: [wetHeld] },
+    { col: 18, row: 18, x: 18.5, z: 18.5, elevation: 0.2, meshes: [dryHeld] }],
+  meshes: [wetHeld, dryHeld],
+};
+const separatedTintGroups = splitTintGroups([mixedGroup], tintScopes, [sparseWaterMesh]);
+assert.equal(separatedTintGroups.length, 2,
+  'mixed wet and dry holders are replayed separately even when they share a material');
+assert.equal(separatedTintGroups[0].tintStencilRef, 1,
+  'wet actor marks water-tint stencil');
+assert.equal(separatedTintGroups[1].tintStencilRef, 0,
+  'dry actor clears water-tint stencil');
+assert.deepEqual(separatedTintGroups.map(group => group.meshes[0]), [wetHeld, dryHeld],
+  'each holder still receives exactly one overlay draw');
+const ordinaryMixed = splitTintGroups([
+  { elevation: undefined, regions: [], meshes: [wetHeld, dryHeld] },
+], tintScopes, [sparseWaterMesh]);
+assert.deepEqual(ordinaryMixed.map(group => group.tintStencilRef), [1, 0],
+  'ordinary-depth equipment also separates wet/dry tint ownership');
+const gearBoundsStart = heldRender.indexOf('  const gearWaterBounds = ');
+const gearBoundsEnd = heldRender.indexOf('  function submergedPortraits(', gearBoundsStart);
+class WaterTestBox {
+  copy(box) { this.min = { ...box.min }; this.max = { ...box.max }; return this; }
+  applyMatrix4(matrix) {
+    for (const key of ['min', 'max']) for (const axis of ['x', 'y', 'z']) this[key][axis] += matrix[axis] || 0;
+    return this;
+  }
+}
+const waterVolume = new Function('THREE', 'waterTintWorldBounds', 'isPortraitMaskedGear', 'waterCoverFootprint',
+  heldRender.slice(gearBoundsStart, gearBoundsEnd) + '\nreturn { meshOverlapsWaterVolume, gearOverlapsWaterVolume };'
+)({ Box3: WaterTestBox }, new WaterTestBox(), mesh => mesh.isGear === true, waterCoverFootprint);
+const atWorld = (x, y, z) => ({ x, y, z, elements: [] });
+const bounds = (min, max) => ({ boundingBox: { min, max } });
+const bank = {
+  userData: { hobunjiWaterTileFootprint: { bounds: [0, 0, 3, 2], tiles: new Set(['0,0', '2,1']) } },
+  matrixWorld: atWorld(0, 0, 0),
+  geometry: bounds({ x: 0, y: .4, z: 0 }, { x: 3, y: .4, z: 2 })
+};
+const flailHead = {
+  isGear: true,
+  userData: { hobunjiHeldObjectPlane: true }, // Physical weapon marker, regardless of portrait-mask configuration.
+  geometry: bounds({ x: -.1, y: -.1, z: -.1 }, { x: .1, y: .1, z: .1 }),
+  matrixWorld: atWorld(1.5, .25, .5)
+};
+assert(!waterVolume.gearOverlapsWaterVolume(flailHead, bank), 'nearby water in the same merged river leaves a flail in a dry tile clear');
+assert(waterVolume.gearOverlapsWaterVolume({ ...flailHead, userData: { hobunjiProceduralHand: true } }, bank), 'hands retain their separate water policy');
+assert(!waterVolume.gearOverlapsWaterVolume({ ...flailHead, userData: { hobunjiWeaponAssemblyPart: true } }, bank), 'modular weapon pieces use physical bounds even when not marked as a held portrait mesh');
+flailHead.matrixWorld = atWorld(.5, .25, .5);
+assert(waterVolume.gearOverlapsWaterVolume(flailHead, bank), 'the moving offhand head receives tint when it reaches a wet tile below the surface');
+flailHead.matrixWorld = atWorld(.5, .7, .5);
+assert(!waterVolume.gearOverlapsWaterVolume(flailHead, bank), 'a raised weapon over a wet tile remains clear');
+assert(!waterVolume.meshOverlapsWaterVolume({ ...flailHead, isGear: false }, bank, false), 'the same world-surface check protects dry portraits');
+
+const steppedWaterCells = [ // One draw contains a shallow tile, a nearby high tile, and a dry gap.
+  { col: 0, row: 0, surfaceY: 0.2 },
+  { col: 2, row: 0, surfaceY: 0.8 },
+];
+for (const options of [{}, {
+  inverted: true, cols: 3, rows: 1, baseline: { surfaceY: 0.2, depth: 1 },
+}]) {
+  const steppedWater = makeWaterMesh(waterFixtureThree, testedWaterMaterial, steppedWaterCells, options);
+  steppedWater.geometry.boundingBox = bounds({ x: 0, y: .215, z: 0 }, { x: 3, y: .815, z: 1 }).boundingBox;
+  steppedWater.matrixWorld = { ...atWorld(0, 0, 0), elements: [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1] };
+  for (const isGear of [true, false]) {
+    const part = { ...flailHead, isGear, matrixWorld: atWorld(.5, .5, .5) };
+    assert(!waterVolume.meshOverlapsWaterVolume(part, steppedWater, false),
+      'a raised section of the same mesh cannot tint the flail or portrait above the low tile');
+    part.matrixWorld = atWorld(2.5, .5, .5);
+    assert(waterVolume.meshOverlapsWaterVolume(part, steppedWater, false),
+      'the same flail or portrait is submerged below the actually raised tile');
+    part.matrixWorld = atWorld(.5, .25, .5);
+    assert(waterVolume.meshOverlapsWaterVolume(part, steppedWater, false),
+      'the low tile still tints an actually submerged portrait or flail');
+    part.matrixWorld = atWorld(1.5, .1, .5);
+    assert(!waterVolume.meshOverlapsWaterVolume(part, steppedWater, false),
+      'the gap remains dry even when an inverted baseline is active');
+  }
+}
+// Slush uses the exact occupied-tile height rather than the tallest tile in its chunk.
+const indexedSlush = {
+  userData: { hobunjiWaterTileFootprint: { bounds: [0, 0, 3, 1],
+    slushTileHeights: new Float32Array([.073,NaN,1.4]), slushFull: false, staticSlush: true } },
+  matrixWorld: { ...atWorld(0,0,0), elements: [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1] },
+  geometry: bounds({x:0,y:0,z:0},{x:3,y:1.4,z:1})
+};
+const slushPart = { ...flailHead, matrixWorld: atWorld(.5,.5,.5) };
+assert(!waterVolume.meshOverlapsWaterVolume(slushPart,indexedSlush,false), 'shallow slush must not inherit a high nearby contour');
+slushPart.matrixWorld = atWorld(1.5,.05,.5);
+assert(!waterVolume.meshOverlapsWaterVolume(slushPart,indexedSlush,false), 'uncovered tile remains dry');
+slushPart.matrixWorld = atWorld(.5,.05,.5);
+const phaseCache = new WeakMap();
+assert(waterVolume.meshOverlapsWaterVolume(slushPart,indexedSlush,false,phaseCache), 'low wet slush remains eligible');
+assert(phaseCache.has(slushPart) && phaseCache.has(indexedSlush), 'phase caches retain both transformed boxes');
+const cachedBox = phaseCache.get(slushPart);
+assert(waterVolume.meshOverlapsWaterVolume(slushPart,indexedSlush,false,phaseCache));
+assert.equal(phaseCache.get(slushPart),cachedBox,'same-phase overlap reuses transformed box');
+slushPart.matrixWorld = atWorld(2.5,.8,.5);
+assert(waterVolume.meshOverlapsWaterVolume(slushPart,indexedSlush,false,new WeakMap()), 'raised contour remains wet after pose change');
+slushPart.matrixWorld = atWorld(.5,.8,.5);
+assert(!waterVolume.meshOverlapsWaterVolume(slushPart,indexedSlush,false,new WeakMap()), 'new phase does not reuse stale pose');
+// Signed sparse slush retains exact inclusive neighborhood boundaries without string keys.
+const sparseSlush = {
+  ...indexedSlush, userData: { hobunjiWaterTileFootprint: {
+    bounds: [-16,0,0,1], slushTileHeights: new Float32Array(16).fill(NaN), slushFull: false, staticSlush: true } }
+};
+sparseSlush.userData.hobunjiWaterTileFootprint.slushTileHeights[0] = .073;
+assert(tintCoverNearActor(sparseSlush,[scope(-12,0)]), 'tile touching the neighborhood edge stays eligible');
+assert(!tintCoverNearActor(sparseSlush,[scope(-11,0)]), 'remote sparse hole rejects');
+const translatedSlush = { ...indexedSlush, matrixWorld: { ...atWorld(10,0,0),
+  elements: [1,0,0,0,0,1,0,0,0,0,1,0,10,0,0,1] } };
+assert.equal(waterCoverFootprint(translatedSlush),null,'translated slush must not use stale absolute tile metadata');
+assert(waterVolume.meshOverlapsWaterVolume({ ...slushPart, matrixWorld: atWorld(10.5,.05,.5) },translatedSlush,false),
+  'transformed slush falls back to physical world bounds');
+const slushOnlyClip = beginWaterReplayClip([{material:{}}], [{get col(){throw Error('slush-only scope scan');}}], false);
+assert.equal(slushOnlyClip.size,0,'basic-material slush skips shader scope work');
+const stencilStart = heldRender.indexOf('  function prepareSubmergedOverlayStencilMaterials(');
+const stencilEnd = heldRender.indexOf('  function prepareOverlayCoverTintMaterials(', stencilStart);
+const stampStencil = new Function('THREE', 'saveMaterialState', 'forEachMaterial',
+  heldRender.slice(stencilStart, stencilEnd) + '\nreturn prepareSubmergedOverlayStencilMaterials;'
+)({ AlwaysStencilFunc: 1, KeepStencilOp: 2, ReplaceStencilOp: 3 },
+  (states, material) => states.set(material, material.stencilRef),
+  (material, fn) => (Array.isArray(material) ? material : [material]).forEach(fn));
+stampStencil([wetHeld], 1);
+assert.equal(sharedMaterial.stencilRef, 1, 'wet equipment stamps bit 0 with 1');
+stampStencil([dryHeld], 0);
+assert.equal(sharedMaterial.stencilRef, 0, 'dry equipment clears bit 0 rather than falsely acquiring water');
+assert.match(heldRender, /prepareSubmergedOverlayStencilMaterials\(group\.meshes, group\.tintStencilRef,\s*portraitGearIds\)/,
+  'each depth group actually uses its own water-tint stencil value');
 
 assert.match(testedWaterMaterial.fragmentShader,
   /uHobunjiSurfaceOcclusionDepthOnly > 0\.5[\s\S]*?alpha < uHobunjiSurfaceOcclusionDepthAlphaThreshold\) discard/,
@@ -212,31 +461,36 @@ assert.match(testedWaterMaterial.fragmentShader,
 assert.match(pixelProbe, /Water depth at probed pixel:[\s\S]*?BEHIND OPAQUE SURFACE/,
   'Pixel Probe continues diagnosing opaque foreground grass before the flood');
 
-assert.match(game, /stencilBuffer: needsStencil/,
-  'outline render targets explicitly opt into stencil only when requested');
-assert.match(game, /_mainRT\s*=\s*_makeSceneRT\(1, 1, true\)/,
-  'the offscreen main gameplay target carries stencil for held-vs-foot water compositing');
-assert.match(game, /THREE\.DepthStencilFormat[\s\S]{0,120}THREE\.UnsignedInt248Type/,
-  'the main target uses a packed sampleable depth-stencil texture');
+{ // Render targets are built by js/world-render-pipeline.js: check the live objects.
+  const { createWorldRenderPipelineHarness } = require('./lib/world-render-pipeline-harness.js');
+  const h = createWorldRenderPipelineHarness().init();
+  const { main, seamId } = h.pipeline.targets;
+  assert.equal(seamId.stencilBuffer, false, 'outline render targets explicitly opt into stencil only when requested');
+  assert.equal(main.stencilBuffer, true, 'the offscreen main gameplay target carries stencil for held-vs-foot water compositing');
+  assert.equal(main.depthTexture.format, h.THREE.DepthStencilFormat, 'the main target uses a packed sampleable depth-stencil texture');
+  assert.equal(main.depthTexture.type, h.THREE.UnsignedInt248Type);
+}
 assert.match(game, /window\.PixelProbe\?\.armed \|\| menuOpen/,
   'desktop viewport gameplay rejects a pointer while Pixel Probe owns it');
 assert.match(pixelProbe, /stopImmediatePropagation\?\.\(\)/,
   'Pixel Probe consumes its sampling pointer before gameplay handlers can attack');
 assert.match(pixelProbe, /setTimeout\(\(\) => \{ _pixelProbeArmed = false; \}, 0\)/,
   'Pixel Probe keeps the armed input guard alive through the current event dispatch');
-assert.match(heldRender, /const feet = collectVisible\(waterOccludedRegistry, scene\)/,
+assert.match(heldRender, /const feet = collectVisible\(waterOccludedRegistry, scene(?:, \w+)?\)/,
   'the active world pass collects visible procedural feet into the selective x-ray overlay');
-assert.match(heldRender, /if \(!ground.length && !topFaceGround.length && !\(tintCovers.length && \(held.length \|\| feet.length\)\)\)/,
-  'feet or held weapons with water/slush trigger the overlay even without grass/path ground');
+assert.match(heldRender, /if \(!ground\.length && !topFaceGround\.length && !tintCovers\.length\) \{[\s\S]{0,300}if \(!needsOwnerMask\)/,
+  'held/foot x-ray, water tint and an owner-front portrait mask each trigger the required selective overlay');
+assert.match(heldRender, /const needsOwnerMask = held\.some\(isPortraitMaskedGear\)/,
+  'the no-ground case still masks weapons behind their holder front portrait');
 assert.match(heldRender, /function materialLooksLikeGrassBillboard\(material\)/,
   'held x-ray recognizes the shared grass ShaderMaterial even when a runtime consumer uses a plain Mesh');
 assert.match(heldRender, /entry\.uniforms\?\.uGrassTex[\s\S]{0,180}entry\.uniforms\?\.uDensity[\s\S]{0,180}entry\.uniforms\?\.uStrength/,
   'grass fallback classification keys off the dedicated wind/grass shader uniforms rather than generic billboard tags');
 assert.match(heldRender, /return materialLooksLikeGrassBillboard\(object\.material\)/,
   'the protected-cover classifier recognizes billboard-grass ShaderMaterial, even on plain Mesh objects');
-assert.match(heldRender, /function isProtectedCover\(object\)[\s\S]{0,220}surfaceComposer\?\.isProtectedCover/,
+assert.match(heldRender, /function isProtectedCover\(object[^)]*\)[\s\S]{0,220}surfaceComposer\?\.isProtectedCover/,
   'held depth classification delegates protected-cover decisions to the shared composer');
-assert.match(heldRender, /surfaceClassificationHints\.baseGround = data\.hachutuGroundRoot === true/,
+assert.match(heldRender, /surfaceClassificationHints\.baseGround =[\s\S]{0,250}\|\| data\.hachutuGroundRoot === true/,
   'Hachutu floor-root meshes are passed into the shared ground-surface classifier');
 assert.match(heldRender, /surfaceComposer\?\.getGroundXrayKind/,
   "held and shell depth replays use the composer's ground policy rather than independent exceptions");
@@ -258,8 +512,15 @@ assert.equal(surfaceComposer.isProtectedCover(surfaceComposer.SURFACE.SNOW), tru
   'snow cannot inherit the ground x-ray exemption');
 assert.equal(surfaceComposer.classifySurface(slushSurfaceForComposerTest), surfaceComposer.SURFACE.SLUSH,
   'slush is classified by the shared composer separately from opaque snow');
+// A translucent cap must tint rather than erase submerged gear or leave it on top.
 assert.equal(surfaceComposer.isTintableCover(surfaceComposer.SURFACE.SLUSH), true,
-  'translucent slush participates in the shared tint policy');
+  'slush participates in the shared translucent tint policy');
+assert.equal(surfaceComposer.isProtectedCover(surfaceComposer.SURFACE.SLUSH), true,
+  'slush remains a protected cover with physical depth');
+assert.equal(surfaceComposer.resolvePolicy('held-overlay', surfaceComposer.SURFACE.SLUSH).tintableCover, true,
+  'resolved slush policy requests tint replay');
+assert.equal(surfaceComposer.resolvePolicy('held-overlay', surfaceComposer.SURFACE.SLUSH).restoreDepthAfterTint, true,
+  'resolved slush policy restores depth after tint');
 const waterSurfaceClassifierAt = surfaceComposerSource.indexOf('if (data.mergedWaterStatKey');
 const pathSurfaceClassifierAt = surfaceComposerSource.indexOf('const pathSurface = typeof hints.pathSurface');
 assert.ok(waterSurfaceClassifierAt >= 0 && pathSurfaceClassifierAt > waterSurfaceClassifierAt,
@@ -281,7 +542,7 @@ assert.match(zoneGrassBillboards, /group\.userData\.hobunjiPathSurface = true/,
   'the authored road builder stamps path-brick groups for the held overlay');
 assert.match(game, /_townPathFallbackMesh\.userData\.hobunjiPathSurface = true/,
   'the unpaved town fallback road remains x-rayable when paving assets fail to load');
-assert.match(borderTerrain, /pathMesh\.userData\.hobunjiPathSurface=true/,
+assert.match(borderTerrain, /mesh\.name='AuthoredCloudForestTownPath'[\s\S]{0,200}hobunjiPathSurface:true/,
   'Cloud Forest authored border road is treated as a path');
 assert.match(borderTerrain, /if\(pathSurface\)m\.userData\.hobunjiPathSurface=true/,
   'border-road ribbon generator tags only explicit path ribbons');
@@ -296,7 +557,7 @@ assert.match(borderTerrain, /fall\.userData\.waterSurfaceRole='scenery'/,
 // Classify actual mocked scene objects through the shipped helper functions
 // rather than relying solely on string-level regex assertions.
 const classifierStart = heldRender.indexOf('  function hasLayer('); // First helper used by groundKind's classification chain.
-const classifierEnd = heldRender.indexOf('  function isLegacyHeldPlane('); // End marker immediately after the relevant classifiers.
+const classifierEnd = heldRender.indexOf('  function isFrontPortraitMesh('); // End marker immediately after the relevant classifiers.
 assert.ok(classifierStart >= 0 && classifierEnd > classifierStart, 'extract the same classifier helpers used by the shipped renderer');
 const classifyGround = new Function('MATERIAL_ID_LAYER', 'surfaceComposer', 'surfaceClassificationHints',
   heldRender.slice(classifierStart, classifierEnd) + '\nreturn groundKind;')(3, surfaceComposer,
@@ -315,6 +576,12 @@ assert.equal(classifyGround(coverMesh({ wallBuilderRecipe: 'wallrecipe2.json', p
 assert.equal(classifyGround(coverMesh({ liveRootFloor: true, ruinPreviewRole: 'floor' })), 'interior-floor', 'stone-age instanced floor x-rays');
 assert.equal(classifyGround(coverMesh({ liveRootFloor: true, ruinPreviewRole: 'wall' })), null, 'rooted walls remain solid even when they share a floor material family');
 assert.equal(classifyGround(coverMesh({ wallBuilderRecipe: 'wallrecipe2.json' })), null, 'a V50 non-floor WallBuilder mesh cannot be removed');
+assert.equal(classifyGround(coverMesh({ wallBuilderRecipe: 'wallrecipe2.json', hobunjiRuinFloorSurface: true })), 'interior-floor',
+  'the V50 flat floor explicitly registered by the ruin runtime x-rays the held weapon');
+assert.match(ruinEntryRuntime,/floorMesh\.userData\.hobunjiRuinFloorSurface\s*=\s*true/,
+  'the actual V50 entrance floor is tagged when its collision support is registered');
+assert.match(ruinNativeStories,/nativeFloorMesh\.userData\.hobunjiRuinFloorSurface\s*=\s*true/,
+  'the actual V50 upper-story floors receive the same x-ray registration');
 assert.equal(classifyGround(coverMesh({ hobunjiGroundSurface: true })), null, 'an unqualified outdoor/raised mesh is never removed based only on generic ground tags');
 const classifyTintCover = new Function('MATERIAL_ID_LAYER', 'surfaceComposer', 'surfaceClassificationHints',
   heldRender.slice(classifierStart, classifierEnd) + '\nreturn isTintCover;')(3, surfaceComposer,
@@ -322,12 +589,12 @@ const classifyTintCover = new Function('MATERIAL_ID_LAYER', 'surfaceComposer', '
 const slushMaterial = { userData: { environmentSurfaceMicroPlateauMaterial: 'slush' } };
 const snowMaterial = { userData: { environmentSurfaceMicroPlateauMaterial: 'snow' } };
 assert.equal(classifyTintCover(coverMesh({ waterSurfaceRole: 'local' })), true, 'tagged water tints feet');
-assert.equal(classifyTintCover(coverMesh({ environmentSurfaceMicroPlateau: true }, null, slushMaterial)), true, 'translucent slush tints feet');
+assert.equal(classifyTintCover(coverMesh({ environmentSurfaceMicroPlateau: true }, null, slushMaterial)), true, 'translucent slush tints submerged feet');
 assert.equal(classifyTintCover(coverMesh({ environmentSurfaceMicroPlateau: true }, null, snowMaterial)), false, 'opaque snow hides feet instead of tinting');
 assert.equal(classifyTintCover(coverMesh({ isWildernessGrassChunk: true })), false, 'billboard grass occludes rather than tints feet');
 const elevationNewline = String.fromCharCode(10);
 const elevationHelperStart = heldRender.indexOf('  function isDescendantOf(');
-const elevationHelperEnd = heldRender.indexOf('  function rectsOverlap(', elevationHelperStart);
+const elevationHelperEnd = heldRender.indexOf("  // Resolves each visible held part's owner", elevationHelperStart);
 assert.ok(elevationHelperStart >= 0 && elevationHelperEnd > elevationHelperStart, 'holder scope resolver');
 const actorScene = { isScene: true, position: { y: 0 }, matrixWorld: { elements: Array(16).fill(0) } };
 const actorAt = (name, x, y, z) => ({ name, position: { x, y, z }, matrixWorld: { elements: Object.assign(Array(16).fill(0), { 12: x, 13: y, 14: z }) }, parent: actorScene, userData: {} });
@@ -335,209 +602,53 @@ const playerRoot = actorAt('player_mesh', -0.1, 1, 3.95);
 const playerHandRoot = actorAt('player_hand_external_root', 13, 0, 14);
 const elevationWindow = { PlayerBodyTransformComposer: { getPlayerMesh: () => playerRoot, getVisualRoots: () => [playerHandRoot], getDebug: () => ({ channels: [{ name: 'townSubtleElevation', enabled: true, translation: { y: 0.3 } }] }) } };
 const resolveScope = new Function('window', heldRender.slice(elevationHelperStart, elevationHelperEnd) + elevationNewline + 'return actorXrayScope;')(elevationWindow);
-const playerScope = { elevation: 1.3, col: -1, row: 3 };
+const playerScope = { elevation: 1.3, col: -1, row: 3, x: -0.1, z: 3.95, root: playerRoot };
 assert.deepEqual(resolveScope({ parent: playerRoot }, actorScene, new Map()), playerScope, 'world tile uses floor, including negative coordinates');
 assert.deepEqual(resolveScope({ parent: playerHandRoot }, actorScene, new Map()), playerScope, 'detached rig parts inherit the holder tile and standing elevation');
 elevationWindow.DevRandomRuin = { getPlayerGroundSupportY: () => 6 };
 assert.deepEqual(resolveScope({ parent: playerHandRoot }, actorScene, new Map()), { ...playerScope, elevation: 6 }, 'ruin support height remains authoritative');
 const npcRoot = actorAt('npc_walker_test', 4, 2.5, 6);
 const animalVisual = { name: 'animal_avatar_visual', position: { y: 8 }, matrixWorld: { elements: Object.assign(Array(16).fill(0), { 13: 8 }) }, parent: npcRoot, userData: { namedAnimalNpc: true } };
-assert.deepEqual(resolveScope({ parent: animalVisual }, actorScene, new Map()), { elevation: 2.5, col: 4, row: 6 },
+assert.deepEqual(resolveScope({ parent: animalVisual }, actorScene, new Map()), { elevation: 2.5, col: 4, row: 6, x: 4, z: 6, root: npcRoot },
   'named-animal visual offsets defer to the enclosing floor-level walker root');
 assert.ok(npcHeldEquipment.includes('walker.root.userData.hobunjiXrayActorRoot = true'),
   'NPC held-equipment registration exposes the actual walker root to the x-ray resolver');
 assert.equal(resolveScope({ parent: actorScene }, actorScene, new Map()), null, 'unknown actor fails closed');
 
-const groupEnd = heldRender.indexOf('  function installGroundElevationShader(', elevationHelperEnd);
-const groupMeshes = new Function('actorXrayScope', 'replayScissorRect', 'isReplayCullable', heldRender.slice(elevationHelperEnd, groupEnd).replace(
-  '  function rectsOverlap', `  const XRAY_TILE_RADIUS = 1, XRAY_TILE_EDGE_EPSILON = 0.0001, XRAY_MAX_BATCH_TILES = 8, XRAY_ELEVATION_GROUP_EPSILON = 0.05, XRAY_ELEVATION_TOLERANCE = 0.18;
-  let lastElevationReplayGroups, lastUnknownElevationMeshes, lastXrayTileRegions, lastXrayOrdinaryMeshes, scissorMinimumWorldY = 2;
-  const xrayGearRect = {}, xrayGroundRect = {};
-  const point = () => ({ set(x, y, z) { Object.assign(this, { x, y, z }); } });
-  const xrayGroundBox = { min: point(), max: point() };
-  function rectsOverlap`
-) + elevationNewline + 'return buildXrayGroups;')(
-  mesh => mesh.scope,
-  (renderer, camera, meshes, out, box) => {
-    if (meshes.some(mesh => mesh.uncertain)) return false;
-    if (box) Object.assign(out, { x: box.min.x, y: box.min.z, z: box.max.x - box.min.x, w: box.max.z - box.min.z });
-    else Object.assign(out, { x: meshes[0].x, y: meshes[0].z, z: 0.2, w: 0.2 });
-    return true;
-  },
-  () => true,
-);
-const part = (col, row, elevation = 0, x = col + 0.5, z = row + 0.5) => ({ scope: { col, row, elevation }, x, z });
-const a = part(0, 0), sameTile = part(0, 0), far = part(10, 0), nearby = part(1, 0), upper = part(0, 0, 6);
-const outside = part(30, 0, 0, 32.5), uncertain = { ...part(20, 0), uncertain: true }, noHolder = {};
-const grouped = groupMeshes({}, actorScene, {}, [a, sameTile, far, nearby, upper, outside, uncertain, noHolder]);
-assert.deepEqual(grouped.groups.map(group => group.meshes), [[a, sameTile, far], [nearby], [upper], [uncertain]],
-  'only screen-separated same-height holder neighborhoods share a depth rebuild');
-assert.deepEqual(grouped.ordinary, [noHolder, outside], 'unknown ownership and parts beyond their projected floor use ordinary depth');
-assert.deepEqual([...grouped.groups[0].tiles.slice(0, 4)], [0, 0, 10, 0], 'one batch carries both tile origins to the shader');
-const eyeAbove = { isPerspectiveCamera: true, matrixWorld: { elements: { 13: 4 } } };
-assert.deepEqual(groupMeshes({}, actorScene, eyeAbove, [a]).ordinary, [a], 'perspective eye and rigid gear above the floor need no floor exemption');
-assert.equal(groupMeshes({}, actorScene, eyeAbove, [a], 0.01).groups.length, 1, 'shell extrusion uses projection rather than the base-part height shortcut');
-
-const shaderStart = heldRender.indexOf('  function installGroundElevationShader(');
-const shaderEnd = heldRender.indexOf('  function collectGroundElevationMaterials(', shaderStart);
-const installElevationShader = new Function('XRAY_ELEVATION_TOLERANCE', 'XRAY_GROUND_NORMAL_MIN_Y', 'XRAY_MAX_BATCH_TILES', 'XRAY_TILE_RADIUS', 'XRAY_TILE_EDGE_EPSILON', heldRender.slice(shaderStart, shaderEnd) + elevationNewline + 'return installGroundElevationShader;')(0.18, 0.55, 8, 1, 0.0001);
-const groundMaterial = { userData: {}, needsUpdate: false };
-const groundShaderState = installElevationShader(groundMaterial);
-groundShaderState.geometryHasNormals = true; // setGroundElevationFilter records this before the first compile.
-const standardGroundShader = { uniforms: {}, vertexShader: ['#include <common>', 'void main() {', '#include <worldpos_vertex>', '#include <defaultnormal_vertex>', '}'].join(elevationNewline), fragmentShader: ['#include <common>', 'void main() {', '#include <clipping_planes_fragment>', '}'].join(elevationNewline) };
-groundMaterial.onBeforeCompile(standardGroundShader, {});
-assert.equal(groundShaderState.supported, true, 'standard terrain shader is supported');
-assert.ok(standardGroundShader.vertexShader.includes('#include <common>' + elevationNewline + 'varying float vHobunjiXrayWorldY;'),
-  'vertex varyings are injected as real GLSL lines, not literal backslash-n text');
-assert.ok(standardGroundShader.vertexShader.includes(elevationNewline + 'vHobunjiXrayWorldNormal ='),
-  'terrain normal assignment starts on a real GLSL line');
-assert.ok(standardGroundShader.vertexShader.indexOf('vHobunjiXrayWorldNormal =') > standardGroundShader.vertexShader.indexOf('#include <worldpos_vertex>'),
-  'the world normal is written with the always-compiled world position, not tied to <defaultnormal_vertex>');
-// three r128's real MeshBasicMaterial vertex shader only includes
-// <defaultnormal_vertex> inside #ifdef USE_ENVMAP; the normal must still be
-// written outside that block or unlit terrain is never x-rayed.
-const r128BasicMaterial = { userData: {}, needsUpdate: false };
-const r128BasicState = installElevationShader(r128BasicMaterial);
-r128BasicState.geometryHasNormals = true;
-const r128BasicShader = { uniforms: {}, vertexShader: ['#include <common>', 'void main() {', '#ifdef USE_ENVMAP', '#include <beginnormal_vertex>', '#include <defaultnormal_vertex>', '#endif', '#include <begin_vertex>', '#include <worldpos_vertex>', '}'].join(elevationNewline), fragmentShader: ['#include <common>', 'void main() {', '#include <clipping_planes_fragment>', '}'].join(elevationNewline) };
-r128BasicMaterial.onBeforeCompile(r128BasicShader, {});
-const r128NormalAt = r128BasicShader.vertexShader.indexOf('vHobunjiXrayWorldNormal =');
-assert.equal(r128BasicState.supported, true, 'r128 MeshBasic terrain is supported');
-assert.ok(r128NormalAt > r128BasicShader.vertexShader.indexOf('#endif'), 'r128 MeshBasic terrain writes its x-ray normal outside the USE_ENVMAP block');
-assert.equal(standardGroundShader.vertexShader.includes('\\\\nvarying float'), false,
-  'vertex shader contains no escaped newline token');
-
-assert.ok(standardGroundShader.vertexShader.includes('vHobunjiXrayWorldY = hobunjiXrayWorldPosition.y'));
-assert.ok(standardGroundShader.vertexShader.includes('#ifdef USE_INSTANCING') && standardGroundShader.vertexShader.includes('#ifdef USE_BATCHING'),
-  'world height includes instancing and batching transforms before comparison');
-assert.ok(standardGroundShader.vertexShader.indexOf('#ifdef USE_BATCHING') < standardGroundShader.vertexShader.indexOf('#ifdef USE_INSTANCING'),
-  'world position follows Three.js batching-then-instancing transform order');
-assert.ok(standardGroundShader.vertexShader.includes('mat3(modelMatrix) * hobunjiXrayObjectNormal') && standardGroundShader.vertexShader.includes('mat3(instanceMatrix) * hobunjiXrayObjectNormal'),
-  'world normals follow the model and instance rotations (instanced path bricks)');
-assert.ok(standardGroundShader.fragmentShader.includes('gl_FrontFacing') && standardGroundShader.fragmentShader.includes('vHobunjiXrayWorldNormal.y >= 0.55') && standardGroundShader.fragmentShader.includes('discard;'), 'only same-height top faces are discarded');
-assert.ok(standardGroundShader.fragmentShader.includes('uHobunjiXrayAnyFacing > 0.5 ||'), 'slab and path surfaces may opt out of the top-face-only rule');
-assert.equal(standardGroundShader.uniforms.uHobunjiXrayAnyFacing, groundShaderState.uniforms.anyFacing);
-assert.equal(standardGroundShader.uniforms.uHobunjiXrayActorElevation, groundShaderState.uniforms.elevation);
-const basicMaterial = { userData: {}, needsUpdate: false };
-const basicState = installElevationShader(basicMaterial);
-basicState.geometryHasNormals = true; // MeshBasic terrain uses geometry normals despite omitting the lighting normal chunk.
-const basicGroundShader = {
-  uniforms: {},
-  vertexShader: ['#include <common>', 'void main() {', '#include <worldpos_vertex>', '}'].join(elevationNewline),
-  fragmentShader: ['#include <common>', 'void main() {', '#include <clipping_planes_fragment>', '}'].join(elevationNewline),
-};
-basicMaterial.onBeforeCompile(basicGroundShader, {});
-assert.equal(basicState.supported, true, 'unlit MeshBasic grass supports elevation filtering when its geometry has normals');
-assert.ok(basicGroundShader.vertexShader.includes('hobunjiXrayObjectNormal = normal;'),
-  'unlit ground still rejects vertical walls using the geometry normal');
-const noNormalMaterial = { userData: {}, needsUpdate: false };
-const noNormalState = installElevationShader(noNormalMaterial);
-const noNormalShader = { uniforms: {}, vertexShader: ['#include <common>', 'void main() {', '#include <worldpos_vertex>', '}'].join(elevationNewline), fragmentShader: ['#include <common>', 'void main() {', '#include <clipping_planes_fragment>', '}'].join(elevationNewline) };
-noNormalMaterial.onBeforeCompile(noNormalShader, {});
-assert.equal(noNormalState.supported, false, 'unlit ground without a normal attribute remains a full-depth occluder');
-const missingLitMaterial = { userData: {}, needsUpdate: false };
-const missingLitState = installElevationShader(missingLitMaterial);
-missingLitState.geometryHasNormals = false;
-const missingLitShader = {
-  uniforms: {},
-  vertexShader: ['#include <common>', 'void main() {', '#include <worldpos_vertex>', '#include <defaultnormal_vertex>', '}'].join(elevationNewline),
-  fragmentShader: ['#include <common>', 'void main() {', '#include <clipping_planes_fragment>', '}'].join(elevationNewline),
-};
-missingLitMaterial.onBeforeCompile(missingLitShader, {});
-assert.equal(missingLitState.supported, false, 'lit ground without a normal attribute also retains full-depth occlusion');
-
-
-const filterStart = heldRender.indexOf('  function collectGroundElevationMaterials(');
-const filterEnd = heldRender.indexOf('  function replaySelectiveHeldOverlay(', filterStart);
-const { collect, setFilter } = new Function('forEachMaterial', 'installGroundElevationShader', 'isRoadXrayMesh',
-  'let lastElevationShaderMaterials, lastElevationShaderFallbacks;' + heldRender.slice(filterStart, filterEnd)
-  + elevationNewline + 'return { collect: collectGroundElevationMaterials, setFilter: setGroundElevationFilter };')(
-    (material, callback) => { if (Array.isArray(material)) material.forEach(callback); else if (material) callback(material); },
-    installElevationShader,
-    mesh => mesh.road === true);
-const drawable = (extra = {}) => ({ attributes: Object.assign({ position: { count: 3 } }, extra) });
-const filterMaterial = { userData: {} };
-const filterStates = collect([{ material: filterMaterial, geometry: drawable({ normal: {} }) }]);
-const tileBatch = grouped.groups[0];
-setFilter(filterStates, tileBatch);
-const uniforms = filterMaterial.userData.hobunjiXrayElevationShader.uniforms;
-assert.equal(uniforms.enabled.value, 1);
-assert.equal(uniforms.elevation.value, tileBatch.elevation);
-assert.equal(uniforms.tileCount.value, 2);
-assert.equal(uniforms.tiles.value, tileBatch.tiles);
-setFilter(filterStates, null);
-assert.equal(uniforms.enabled.value, 0, 'ordinary depth and subsequent lighting passes disable the tile filter');
-assert.match(standardGroundShader.fragmentShader, /lessThanEqual\(abs\(groundTile - uHobunjiXrayTiles\[i\]\), vec2\(1\.0\)\)/,
-  'shader accepts the holder tile and one tile on both world axes');
-assert.ok(standardGroundShader.vertexShader.includes('vHobunjiXrayWorldXZ = hobunjiXrayWorldPosition.xz;'));
-const sharedGroundMaterial = { userData: {}, needsUpdate: false };
-collect([
-  { material: sharedGroundMaterial, geometry: drawable({ normal: {} }) },
-  { material: sharedGroundMaterial, geometry: drawable() },
-]);
-assert.equal(sharedGroundMaterial.userData.hobunjiXrayElevationShader.geometryHasNormals, false,
-  'a shared unlit ground material fails closed if any registered mesh lacks normals');
-const chunkedGroundMaterial = { userData: {}, needsUpdate: false };
-collect([
-  { material: chunkedGroundMaterial, geometry: { attributes: {} } },
-  { material: chunkedGroundMaterial, geometry: drawable({ normal: {} }) },
-]);
-assert.equal(chunkedGroundMaterial.userData.hobunjiXrayElevationShader.geometryHasNormals, true,
-  'an empty chunk-source husk does not poison its chunks’ shared material');
-const instancedBrickMaterial = { userData: {}, needsUpdate: false };
-collect([{ material: instancedBrickMaterial, isInstancedMesh: true, road: true, geometry: drawable({ normal: {} }) }]);
-assert.equal(instancedBrickMaterial.userData.hobunjiXrayElevationShader.geometryHasNormals, true, 'instanced path bricks keep their normals');
-assert.equal(instancedBrickMaterial.userData.hobunjiXrayElevationShader.uniforms.anyFacing.value, 1, 'path bricks x-ray on every face in the holder’s floor neighborhood');
-const interiorSlabMaterial = { userData: { hobunjiInteriorFloorMaterial: true } }; // Shared material used by the gameplay interior tile builder.
-collect([{ material: interiorSlabMaterial, geometry: drawable({ normal: {} }) }]);
-assert.equal(interiorSlabMaterial.userData.hobunjiXrayElevationShader.uniforms.anyFacing.value, 1, 'interior tile sides must not clip the weapon at floor seams');
-assert.equal(sharedGroundMaterial.userData.hobunjiXrayElevationShader.uniforms.anyFacing.value, 0, 'terrain keeps its walls and cliff faces as occluders');
-assert.match(heldRender, /buildXrayGroups\(this, scene, camera, xrayMeshes, shellPadding\)/,
-  'shell outlines use the same holder tile scope as the visible overlay');
-
-const customMaterial = { userData: {}, needsUpdate: false };
-const customState = installElevationShader(customMaterial);
-customMaterial.onBeforeCompile({ uniforms: {}, vertexShader: 'void main() {}', fragmentShader: 'void main() {}' }, {});
-assert.equal(customState.supported, false, 'unsupported custom terrain shaders keep full depth occlusion');
-
-assert.match(heldRender, /materialMarksBaseGrass\(object\?\.material\) && isTerrainSurface\(object\)/,
-  'only surfaces carrying the base grass material can be removed from held-overlay depth');
+assert.match(heldRender, /data\.mapEditorTerrain != null && object\.material\?\.userData\?\.terrainKey !== 'rock'/,
+  'tagged wilderness floor buckets x-ray while solid stone-mound buckets stay as occluders');
+assert.match(heldRender, /materialMarksBaseGrass\(object\?\.material\)/,
+  'existing base grass x-ray remains available independently of the new floor-bucket tags');
 assert.match(terrainTileMaterials, /matKey === deps\.TileType\.GRASS[\s\S]{0,180}hobunjiBaseGrassTerrainMaterial = true/,
   'the live game tags the native base grass material');
-assert.match(terrainTileMaterials, /loadTerrainTileTexture[\s\S]{0,200}matKey === deps\.TileType\.GRASS[\s\S]{0,220}hobunjiBaseGrassTerrainMaterial = true/,
-  'authored texture overrides keep the exact same base grass tag');
-assert.match(heldRender, /if \(isTopFacesGroundSurface\(object\)\) markTopFaceGroundMesh\(object\)/,
+assert.match(terrainTileMaterials, /mat\.userData\.terrainKey = matKey[\s\S]{0,220}matKey === deps\.TileType\.GRASS[\s\S]{0,220}hobunjiBaseGrassTerrainMaterial = true/,
+  'authored PNG terrain keeps both its exact bucket identity and native grass depth tag');
+assert.match(heldRender, /if \(isTopFacesGroundSurface\(object\)\) markTopFaceGroundMesh\(object(?:,\s*knownScene)?\)/,
   'the cave shell participates in selective floor-face depth replay without hiding wall triangles');
 assert.match(heldRender, /const groundMeshes = \[\.\.\.ground, \.\.\.topFaceGround\]/,
   'cave shell floors stay in the depth buffer so elevation decides which top faces may be x-rayed');
 assert.doesNotMatch(heldRender, /swapToOccluderGeometry|restoreSwappedGeometry/,
   'the old blanket top-face removal cannot bypass the actor-elevation filter');
-assert.match(heldRender, /setGroundElevationFilter\(groundMaterials, group\)/,
-  'cave floor top faces are filtered by the owning actor elevation');
 assert.match(plateauMesa, /mesh\.userData\.hobunjiGroundSurface = true/,
   'raised wilderness mesa surfaces explicitly register as ground');
 assert.match(interiorBuilder, /cavernWalkableFloor: true,[\s\S]{0,120}hobunjiGroundSurface: true/,
   'cavern walkable surfaces still carry terrain semantics, independent of their x-ray exemption');
-assert.match(heldRender, /function markWaterOccludedMesh\(mesh\)[\s\S]{0,800}mesh.layers.enable\(HELD_OVERLAY_LAYER\)/,
-  'actual procedural foot mesh is enrolled in the same held/ground selective overlay layer');
+// Foot enrollment is checked by executing the actual registrar below, rather
+// than requiring its declaration to have a particular parameter list.
 assert.match(heldRender, /const overlayMeshes = \[\.\.\.held, \.\.\.feet\]/,
   'held gear and feet both participate in the selective overlay and screen scissor');
-assert.match(heldRender, /const heldVisibility = hideObjects\(\[\.\.\.held, \.\.\.feet\]\)/,
+assert.match(heldRender, /const heldDraws = suppressDraws\(\[\.\.\.held, \.\.\.feet\]\)/,
   'feet are absent from the original color pass so they cannot pop over transparent water');
-assert.match(heldRender, /overlayHidden = hideObjects\(\[\.\.\.overlayMeshes, \.\.\.\(tintOverlay \? tintCovers : \[\]\)\]\)/,
-  'the elevation rebuild retains ground while excluding held meshes and deferred translucent covers');
-assert.match(heldRender, /setGroundElevationFilter\(groundMaterials, group\)/,
-  'the ground shader receives the owning actor surface height for each replay group');
-assert.match(heldRender, /const tintOverlay = lastBaseStencilBits >= 1 && hasOverlappingHeldCover\(renderer, camera, overlayMeshes, tintCovers\)/,
+assert.match(heldRender, /suppressedOverlay = suppressDraws\(overlayMeshes\);\s*coversHidden = tintOverlay \? hideObjects\(nearbyTintCovers\) : null;/,
+  'the elevation rebuild excludes held meshes and near translucent covers while distant water remains hidden across every replay');
+assert.match(heldRender, /const tintOverlay = lastBaseStencilBits >= 1\s*&& hasOverlappingHeldCover\(renderer, camera, scissorMeshes, nearbyTintCovers\)/,
   'overlap checks cover both feet and held objects without tint when stencil is unavailable');
-assert.match(heldRender, /replaySelectiveHeldOverlay\(this, scene, camera, visibleHeld, visibleFeet, ground, topFaceGround, tintCovers, originalCameraMask\)/,
+assert.match(heldRender, /replaySelectiveHeldOverlay\(this, scene, camera, visibleHeld, visibleFeet, ground, topFaceGround, tintCovers, originalCameraMask, bodyTint, portraitOrder\)/,
   'the shared overlay receives registered water and slush covers as well as the actual feet');
 
-// Shell outlines inherit the same selective ground-x-ray policy as their
-// source meshes. Test the shell-pass discriminator and selective mesh filtering,
-// then guard the depth-rebuild -> shell -> depth-restore sequence.
+// The shell-pass discriminator that routes outline renders away from the held replay.
 const shellPassStart = heldRender.indexOf('  function isShellOutlinePass(');
-const shellPassEnd = heldRender.indexOf('  function hideNonXrayShellMeshes(', shellPassStart);
+const shellPassEnd = heldRender.indexOf('  function isStillVisibleInScene(', shellPassStart);
 assert.ok(shellPassStart >= 0 && shellPassEnd > shellPassStart,
   'the held renderer exposes a dedicated shell-outline pass discriminator');
 const isShellOutlinePass = new Function('THREE', 'SHELL_MASK',
@@ -551,47 +662,9 @@ assert.equal(isShellOutlinePass({ overrideMaterial: shellOverride }, { layers: {
 assert.equal(!!isShellOutlinePass({ overrideMaterial: null }, { layers: { mask: 2 } }), false,
   'depth-only layer renders are not mistaken for shell passes');
 
-const shellFilterStart = shellPassEnd;
-const shellFilterEnd = heldRender.indexOf('  // Replays shell outlines for the same meshes', shellFilterStart);
-const hideNonXrayShellMeshes = new Function('hasLayer', 'SHELL_LAYER',
-  heldRender.slice(shellFilterStart, shellFilterEnd) + '\nreturn hideNonXrayShellMeshes;')(
-  (object, layer) => !!(object.layers.mask & (1 << layer)), 1);
-const xrayShell = { isMesh: true, visible: true, layers: { mask: 2 } };
-const ordinaryShell = { isMesh: true, visible: true, layers: { mask: 2 } };
-const unrelatedMesh = { isMesh: true, visible: true, layers: { mask: 1 } };
-const shellScene = { traverseVisible(fn) { [xrayShell, ordinaryShell, unrelatedMesh].forEach(fn); } };
-const shellHidden = hideNonXrayShellMeshes(shellScene, new Set([xrayShell]));
-assert.equal(xrayShell.visible, true, 'the x-rayed object shell remains visible in its replay');
-assert.equal(ordinaryShell.visible, false, 'other shell objects are excluded from the selective replay');
-assert.equal(unrelatedMesh.visible, true, 'non-shell geometry is not hidden by shell filtering');
-for (const [object, visible] of shellHidden) object.visible = visible;
-assert.equal(ordinaryShell.visible, true, 'ordinary shell visibility is restored after the replay');
-
-const shellReplayStart = heldRender.indexOf('  function replayShellOutlineXray(');
-const shellReplayEnd = heldRender.indexOf('  function wrappedRender(', shellReplayStart);
-assert.ok(shellReplayStart >= 0 && shellReplayEnd > shellReplayStart,
-  'the renderer has a dedicated shell x-ray replay');
-const shellReplay = heldRender.slice(shellReplayStart, shellReplayEnd);
-const shellGroundFilterAt = shellReplay.indexOf('setGroundElevationFilter(groundMaterials, group)');
-const shellDepthAt = shellReplay.indexOf('prepareNonGroundDepthMaterials(scene, replayCandidates.depth)', shellGroundFilterAt);
-const shellDepthDrawAt = shellReplay.indexOf('rawRender.call(renderer, scene, camera)', shellDepthAt);
-const shellOnlyAt = shellReplay.indexOf('hideNonXrayShellMeshes(scene, groupSet, replayCandidates.shell)');
-const shellOutlineDrawAt = shellReplay.indexOf('rawRender.call(renderer, scene, camera)', shellOnlyAt);
-const shellRestoreAt = shellReplay.indexOf('renderer.clearDepth();', shellOutlineDrawAt);
-const shellDepthRestoreAt = shellReplay.indexOf('prepareNonGroundDepthMaterials(scene, replayCandidates.depth)', shellRestoreAt);
-assert.match(shellReplay, /material\.depthTest = true;\s*material\.depthWrite = true;/,
-  'source-mesh depth remains available to mask the expanded back-face shell');
-assert.ok(shellGroundFilterAt >= 0 && shellGroundFilterAt < shellDepthAt
-  && shellDepthAt < shellDepthDrawAt && shellDepthDrawAt < shellOnlyAt
-  && shellOnlyAt < shellOutlineDrawAt && shellOutlineDrawAt < shellRestoreAt && shellRestoreAt < shellDepthRestoreAt,
-  'shell replay filters only same-elevation ground, draws the matching shells, then restores full scene depth');
-assert.ok(heldRender.includes('const shellCandidates = [...new Set([...held, ...feet])].filter(mesh => hasLayer(mesh, SHELL_LAYER))')
-  && heldRender.includes('const xrayMeshes = filterOffscreenReplayMeshes(camera, shellCandidates)'),
-  'all held/foot ground-x-ray participants retain shell parity before conservative camera culling');
-assert.ok(pixelProbe.includes('shellXray=${heldRenderDebug.shellXrayPasses ?? 0}/${heldRenderDebug.shellXrayMeshes ?? 0}'),
-  'mobile Pixel Probe reports shell x-ray replay activity');
-assert.ok(heldRender.includes('replayShellOutlineXray(this, scene, camera, xrayMeshes, ground, topFaceGround, scissored, groups, shellPadding)'),
-  'the shell pass reuses the same classified ground and top-face floor geometry as object x-ray');
+// The shell pass no longer replays anything: every held part is ordinary-depth, so the ordinary shell pass is
+// returned untouched (the only held work left there is refreshing the live held matrices).
+assert.ok(!heldRender.includes('replayShellOutlineXray'), 'the shell x-ray replay is gone');
 
 // This hard-won ordering contract must stay discoverable to subsequent
 // rendering refactors, not live solely in one PR conversation.
@@ -618,10 +691,10 @@ for (const phrase of [
 const selectiveReplayStart = heldRender.indexOf('  function replaySelectiveHeldOverlay(');
 const depthClearAt = heldRender.indexOf('renderer.clearDepth();', selectiveReplayStart);
 const depthDrawAt = heldRender.indexOf('rawRender.call(renderer, scene, camera)', depthClearAt);
-const stencilAt = heldRender.indexOf('prepareSubmergedOverlayStencilMaterials(group.meshes)', depthDrawAt);
+const stencilAt = heldRender.indexOf('prepareSubmergedOverlayStencilMaterials(group.meshes, group.tintStencilRef, portraitGearIds)', depthDrawAt);
 const heldDrawAt = heldRender.indexOf("window.PerfProfiler?.begin('held-overlay: elevation overlay render')");
-const tintAt = heldRender.indexOf('const tintStates = prepareOverlayCoverTintMaterials(tintCovers);');
-const coverDepthAt = heldRender.indexOf('const coverDepthStates = prepareTintCoverDepthMaterials(tintCovers);');
+const tintAt = heldRender.indexOf('const tintStates = prepareOverlayCoverTintMaterials(nearbyTintCovers, combineSlush);');
+const coverDepthAt = heldRender.indexOf('const coverDepthStates = prepareTintCoverDepthMaterials(nearbyTintCovers);');
 const groundDepthRestoreAt = heldRender.indexOf('const groundMaterialStates =', heldDrawAt);
 assert.ok(depthClearAt >= 0 && depthClearAt < depthDrawAt && depthDrawAt < stencilAt && stencilAt < heldDrawAt && heldDrawAt < groundDepthRestoreAt && groundDepthRestoreAt < tintAt && tintAt < coverDepthAt,
   'reconstructed solid depth, gear/hand/foot draw, opaque grass-depth restore BEFORE tint, then translucent depth restore');
@@ -650,7 +723,7 @@ assert.match(heldRender, /function prepareGroundDepthMaterials\(ground\)[\s\S]*?
   'restoring ground cannot overwrite the already drawn visible held/hand/foot colors');
 assert.match(heldRender, /camera.layers.mask = WATER_REPLAY_MASK[\s\S]{0,160}rawRender.call\(renderer, scene, camera\)/,
   'translucent water and slush render through their dedicated private layer');
-assert.match(heldRender, /prepareSubmergedOverlayStencilMaterials\(group\.meshes\)/,
+assert.match(heldRender, /prepareSubmergedOverlayStencilMaterials\(group\.meshes, group\.tintStencilRef,\s*portraitGearIds\)/,
   'each actor-elevation group stamps its visible held/hand/foot silhouettes into the shared stencil bit');
 assert.match(heldRender, /material.depthTest = true;\s*material.depthWrite = true;\s*material.stencilWrite = true/,
   'temporary held depth writes ensure water behind a PNG cannot tint it');
@@ -659,7 +732,7 @@ assert.equal((heldRender.match(/window.PerfProfiler\?\.begin\('held-overlay: ele
 assert.doesNotMatch(heldRender, /requestedFootWaterComposite/,
   'the old patchy foot-water tint path is not used');
 const overlapStart = heldRender.indexOf('  function hasOverlappingHeldCover(');
-const overlapEnd = heldRender.indexOf('  const XRAY_ELEVATION_TOLERANCE', overlapStart);
+const overlapEnd = heldRender.indexOf('  function isDescendantOf(', overlapStart);
 assert.ok(overlapStart > 0 && overlapEnd > overlapStart, 'the live renderer exposes the conservative overlap check');
 const screenRect = { x: 0, y: 0, z: 48, w: 48 };
 const heldOverlap = new Function('replayScissorRect', 'footTintScreenRect', 'setReplayCullFrustum',
@@ -686,15 +759,54 @@ const footRegistrarStart = heldRender.indexOf('  function markWaterOccludedMesh(
 const footRegistrarEnd = heldRender.indexOf('  function enforceGroundMesh(', footRegistrarStart);
 assert.ok(footRegistrarStart >= 0 && footRegistrarEnd > footRegistrarStart);
 const footLayerSet = new Set([0]);
+const garmentLayerSet = new Set([0]); // Tracks the same registration layers for a pants garment.
 const mockFoot = { isMesh: true, userData: {}, layers: { enable(layer) { footLayerSet.add(layer); } } };
-const markFoot = new Function('waterOccludedMeshes', 'waterOccludedRegistry', 'FOOT_WATER_MASK_LAYER', 'HELD_OVERLAY_LAYER', 'hasLayer', 'waterOccludedMeshCount',
+const registeredFootScenes = new Map(); // Observes the production registrar's scene handoff as well as its layer effects.
+const registeredPngDepth = new Set(); // Browser depth registry mock for the isolated registrar test.
+const markFoot = new Function('window', 'waterOccludedMeshes', 'waterOccludedRegistry', 'FOOT_WATER_MASK_LAYER', 'HELD_OVERLAY_LAYER', 'hasLayer', 'waterOccludedMeshCount', 'pantsXrayRegistrations',
   heldRender.slice(footRegistrarStart, footRegistrarEnd) + '\nreturn markWaterOccludedMesh;')(
-    new WeakSet(), { add() {} }, 26, 29,
-    (mesh, layer) => footLayerSet.has(layer), 0);
-assert.equal(markFoot(mockFoot), true, 'newly registered foot is recognized');
+    { PngPlaneOutlineOccluder: { registerDepthMesh(mesh) { registeredPngDepth.add(mesh); } } },
+    new WeakSet(), { add(mesh, scene) { registeredFootScenes.set(mesh, scene); } }, 26, 29,
+    (mesh, layer) => (mesh === mockFoot ? footLayerSet : garmentLayerSet).has(layer), 0, 0);
+const footScene = { isScene: true }; // Full scene classifications supply this known root.
+assert.equal(markFoot(mockFoot, footScene), true, 'newly registered foot is recognized');
+assert.equal(registeredFootScenes.get(mockFoot), footScene, 'known scene is forwarded to the foot registry');
 assert.equal(footLayerSet.has(29), true, 'procedural foot belongs to the selective overlay');
 assert.equal(mockFoot.userData.hobunjiWaterOccludedBySurface, true, 'legacy semantic tagging is retained');
 assert.equal(markFoot(mockFoot), false, 'repeat registration does not duplicate the mesh');
+assert.equal(registeredFootScenes.get(mockFoot), null, 'ordinary callers retain deferred scene discovery');
+const mockPants = { isMesh: true, userData: { hobunjiPantsGarment: true },
+  layers: { enable(layer) { garmentLayerSet.add(layer); } } };
+assert.equal(markFoot(mockPants), true, 'production registrar accepts a garment like a procedural foot');
+assert.equal(garmentLayerSet.has(29) && garmentLayerSet.has(26), true,
+  'pants enter the selective color and water-mask layers');
+assert.equal(mockPants.userData.hobunjiWaterOccludedBySurface, true,
+  'semantic tag preserves scene-scan registration of pants');
+assert.equal(markFoot(mockPants), false, 'pants registration is idempotent');
+const oldTaggedPants = { isMesh: true, userData: {
+  hobunjiPantsGarment: true, hobunjiWaterOccludedBySurface: true },
+  layers: { enable(layer) { garmentLayerSet.add(layer); } } }; // Simulates garments attached before the composer exists.
+assert.equal(markFoot(oldTaggedPants), true,
+  'semantic fallback tags still receive their first real registry entry and counted registration');
+assert.equal(markFoot(oldTaggedPants), false, 'late-adopted pants stay idempotent');
+assert.equal(registeredPngDepth.size, 2, 'only the two garment meshes join the PNG depth registry');
+assert(registeredPngDepth.has(mockPants) && registeredPngDepth.has(oldTaggedPants) && !registeredPngDepth.has(mockFoot),
+  'late-adopted pants receive depth coverage without changing procedural foot registration');
+
+
+const participantStart = heldRender.indexOf('  function isReplayParticipant(');
+const participantEnd = heldRender.indexOf('  function splitReplayParticipants(', participantStart);
+assert(participantStart > 0 && participantEnd > participantStart, 'production actor and lower-body water-tint eligibility rule is available');
+const makeParticipantRule = (owner, withinDistance) => new Function('participantOwner', 'withinFeetWaterTintDistance',
+  "const replayParticipantPolicy = 'rule'; " + heldRender.slice(participantStart, participantEnd)
+    + '\nreturn isReplayParticipant;')(() => owner, () => withinDistance);
+assert.equal(makeParticipantRule('player', true)(mockPants, null, true), true,
+  'player pants have the same water-tint eligibility as player feet');
+assert.equal(makeParticipantRule('other', true)(mockPants, null, true), false,
+  'ordinary NPC pants outside the eligible species do not require a separate tint draw');
+assert.equal(makeParticipantRule('player', false)(mockPants, null, true), false,
+  'the camera fallback still bounds lower-body tint replay cost');
+
 
 
 // Execute production cover-material mutations against mocked materials to
@@ -736,7 +848,24 @@ assert.equal(coverMaterial.stencilFuncMask, 1, 'only visible held, hand or foot 
 const depthStates = coverFns.prepareTintCoverDepthMaterials([{material: coverMaterial}]);
 assert.equal(coverMaterial.colorWrite, false, 'cover depth is restored without double-applying the color');
 assert.equal(coverMaterial.depthWrite, true, 'cover depth protects held weapons');
-assert.equal(coverMaterial.stencilWrite, false, 'cover depth writes are not restricted to foot pixels');
+assert.equal(coverMaterial.stencilWrite, true, 'cover depth uses the same read-only actor stencil as tint');
+assert.equal(coverMaterial.stencilWriteMask, 0, 'depth restoration cannot alter actor or owner stencil bits');
+assert.equal(coverMaterial.stencilFunc, 514, 'depth restoration requires the wet actor bit');
+assert.equal(coverMaterial.stencilFuncMask, 1, 'owner bits must not qualify unrelated pixels for depth restoration');
+assert.equal(coverMaterial.stencilRef, 1, 'depth restoration requires the same bit as tint');
+assert.equal(coverMaterial.stencilZPass, 7680, 'depth restoration keeps existing stencil values');
+// Model three pixels inside the replay scissor and one just outside it.
+// The old unmasked depth restore changes unrelated terrain inside the box.
+const coverDepth = [0.8, 0.7, 0.8, 0.8]; // Existing scene depth.
+const coverStencil = [0, 1, 0xfc, 1]; // Dry, wet actor, unrelated owner bits, outside scissor.
+for (let pixel = 0; pixel < 3; pixel++) {
+  if (!coverMaterial.stencilWrite ||
+      (coverStencil[pixel] & coverMaterial.stencilFuncMask) === (coverMaterial.stencilRef & coverMaterial.stencilFuncMask)) {
+    coverDepth[pixel] = Math.min(coverDepth[pixel], 0.4);
+  }
+}
+assert.deepEqual(coverDepth, [0.8, 0.4, 0.8, 0.8],
+  'water/slush replay leaves unrelated scene depth intact on both sides of its artificial box boundary');
 assert.equal(handStates.size, 1, 'held/hand/foot material state can be restored');
 assert.equal(tintStates.size, 1, 'tint material state can be restored');
 assert.equal(depthStates.size, 1, 'depth replay material state can be restored');
@@ -792,7 +921,7 @@ const building = { gridX: 10, gridZ: 20, rotationDeg: 0 };
 const piece = {
   footprint: {
     cells: [{ x: 0, y: 0 }, { x: 1, y: 0 }],
-    extensions: { porches: [{ x: 0, y: 1 }], railings: [] },
+    extensions: { porches: [{ x: 0, y: 1 }], railings: [{ x: 0, y: 1 }] },
   },
 };
 context.window.GridTileAccessors.init({
@@ -808,14 +937,51 @@ assert.equal(context.window.GridTileAccessors.isTownBuildingCollisionTile(10, 20
 assert.equal(context.window.GridTileAccessors.isTownBuildingCollisionTile(11, 20), true,
   'a second query reuses the rotated-cell index');
 assert.equal(context.window.GridTileAccessors.isTownBuildingCollisionTile(10, 21), false,
-  'walkable footprint extensions remain excluded from collision');
+  'a railing mounted on a walkable porch is not a full-tile blocker; the narrow face collider handles it');
 let gridDebug = context.window.GridTileAccessors.debugSnapshot();
-assert.deepEqual(JSON.parse(JSON.stringify(gridDebug)), { buildingFootprintCacheBuilds: 1, buildingFootprintCacheHits: 2 },
+assert.deepEqual((({ buildingFootprintCacheBuilds, buildingFootprintCacheHits }) => ({ buildingFootprintCacheBuilds, buildingFootprintCacheHits }))(gridDebug), { buildingFootprintCacheBuilds: 1, buildingFootprintCacheHits: 2 },
   'unchanged building collision queries build once and hit thereafter');
 building.gridX = 12;
 assert.equal(context.window.GridTileAccessors.isTownBuildingCollisionTile(12, 20), true,
   'moving a building invalidates and rebuilds its collision index');
 gridDebug = context.window.GridTileAccessors.debugSnapshot();
 assert.equal(gridDebug.buildingFootprintCacheBuilds, 2, 'building transform changes invalidate the cache');
+
+// Building-entrance tiles stay walkable through a cached set that follows a replaced transition list at once.
+let townTransitions = [{ target: 'building', col: 12, row: 20 }];
+context.window.GridTileAccessors.init({
+  getCurrentArea: () => 'town',
+  getWorldTownTransitions: () => townTransitions,
+  getTownBuildingGroups: () => [{ bldg: building, piece }],
+  getTownBuildingDefs: () => [building],
+  _zoneBuildingGroups: new Map(),
+  _zoneLayouts: new Map(),
+});
+assert.equal(context.window.GridTileAccessors.isTownBuildingCollisionTile(12, 20), false, 'a building entrance tile is walkable');
+townTransitions = [];
+assert.equal(context.window.GridTileAccessors.isTownBuildingCollisionTile(12, 20), true, 'a replaced transition list is seen at once');
+
+// Execute the real overlay owner in a controlled frame harness. Empty and static rain frames must not touch canvas.
+const overlayStart=game.indexOf('      function drawOverlays() {');
+const overlayEnd=game.indexOf('      function markTileDirty',overlayStart);
+let clears=0, fills=0, debugOn=false;
+const overlayContext={
+  currentArea:'farm', actionParticles:[], weaponTrailEffects:[], actionTileEffects:[], lightningAlpha:0,
+  lastStaticActionOverlay:null, _threeRect:{width:100,height:100}, calendar:{isRaining:false,rainStrength:1},
+  octx:{clearRect(){clears++;},fillRect(){fills++;}},
+  window:{DebugHitboxes:{hasActiveOverlay:()=>debugOn,draw(){}}},
+  drawWeaponTrailEffects(){},drawActionTileEffects(){},drawActionParticles(){},
+};
+vm.runInNewContext(game.slice(overlayStart,overlayEnd),overlayContext);
+const overlay=overlayContext.drawOverlays;
+overlay();overlay();assert.equal(clears,1,'unchanged transparent overlay is not cleared repeatedly');
+overlayContext.calendar.isRaining=true;overlay();overlay();assert.equal(fills,1,'rain tint is cached');
+overlayContext.calendar.rainStrength=3;overlay();assert.equal(fills,2,'storm invalidates rain tint');
+overlayContext.actionParticles.push({});overlay();overlay();assert.equal(clears,5,'dynamic particles redraw each frame');
+overlayContext.actionParticles.length=0;overlay();overlay();assert.equal(clears,6,'last dynamic particles are cleared once');
+debugOn=true;overlay();overlay();assert.equal(clears,8,'debug guides redraw');
+debugOn=false;overlay();overlay();assert.equal(clears,9,'disabling debug clears previous guides');
+overlayContext.currentArea='interior';overlay();overlay();assert.equal(clears,10,'interior clears the outdoor rain tint once');
+overlayContext.lastStaticActionOverlay=null;overlay();assert.equal(clears,11,'resize invalidates cached pixels');
 
 console.log('Town render hot-path checks passed.');

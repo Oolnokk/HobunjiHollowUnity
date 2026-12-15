@@ -7,6 +7,7 @@
   const DEFAULTS = Object.freeze({
     fallback: Object.freeze({ footing: 6 }),
     stone: Object.freeze({ health: 4, footing: 10, shatteredStamina: 5, bruisedHealth: 4 }),
+    body: Object.freeze({ health: 4, footing: 7, bruisedHealth: 4 }), // Mutual living-body collision; same deficit units as stone/wood.
     wood: Object.freeze({ footing: 7, bleedingHealth: 4, woundedStamina: 4 }),
     bladed: Object.freeze({ health: 10, bleedingHealth: 11, woundedStamina: 7 }),
     fire: Object.freeze({ burningHealth: 9 }),
@@ -14,6 +15,8 @@
   });
 
   let lastImpact = null; // Copied by Pixel Probe so mobile testing does not need a console.
+  let lastCreditedImpact = null; // Unrelated NPC impacts must not overwrite the last player/pet collision report.
+  const creditedMotion = { begun: 0, cancelled: 0, resolved: 0 }; // Event-only counts expose shoves that never hit an obstacle.
 
   function finite(value, fallback = 0) {
     const number = Number(value);
@@ -26,6 +29,7 @@
     return {
       fallback: profile('fallback'),
       stone: profile('stone'),
+      body: profile('body'),
       wood: profile('wood'),
       bladed: profile('bladed'),
       fire: profile('fire'),
@@ -33,21 +37,25 @@
     };
   }
 
-  function begin(entity, speedPxS, durationS) {
+  function begin(entity, speedPxS, durationS, popupCredit = false) {
     if (!entity) return null;
     if (Math.abs(finite(speedPxS)) > 0 && entity.onPerch && !entity.onBranch) window.PerchSupport?.release?.(entity, 'knocked from perch'); // Branch-compatible perches are released by the game's authoritative branch knockback path, avoiding double ledge damage.
     const speed = Math.max(0, Math.abs(finite(speedPxS)));
     const duration = Math.max(0, finite(durationS));
+    if (entity._knockbackCollisionImpact?.popupCredit && !entity._knockbackCollisionImpact.resolved) creditedMotion.cancelled++; // A replacement ends the earlier shove.
     entity._knockbackCollisionImpact = { // Used only while this knockback is in flight to measure the actual lost travel at first collision.
       startX: finite(entity.x),
       startY: finite(entity.y),
       intendedPx: speed * duration,
       resolved: false,
+      popupCredit: popupCredit === true, // Captured at shove creation; never inherited by unrelated movement.
     };
+    if (popupCredit === true) creditedMotion.begun++;
     return entity._knockbackCollisionImpact;
   }
 
   function cancel(entity) {
+    if (entity?._knockbackCollisionImpact?.popupCredit && !entity._knockbackCollisionImpact.resolved) creditedMotion.cancelled++;
     if (entity) entity._knockbackCollisionImpact = null;
   }
 
@@ -76,6 +84,7 @@
 
     if (bladed) addScaledEffects(effects, cfg.bladed, strength);
     else if (fire) addScaledEffects(effects, cfg.fire, strength);
+    else if (descriptor.kind === 'body') addScaledEffects(effects,cfg.body,strength);
     else if (descriptor.kind === 'stone') addScaledEffects(effects, cfg.stone, strength);
     else if (descriptor.kind === 'wood') addScaledEffects(effects, cfg.wood, strength);
     else addScaledEffects(effects, cfg.fallback, strength);
@@ -83,19 +92,46 @@
     // A deliberately dual-tagged authored hazard gets both special hazards,
     // but never also receives the ordinary furniture profile underneath them.
     if (bladed && fire) addScaledEffects(effects, cfg.fire, strength);
+    if (descriptor.footingHazard === true && effects.footing == null) addScaledEffects(effects, {footing:cfg.fallback.footing}, strength); // Trap jaws also arrest momentum; other bladed surfaces retain their original profile.
     return effects;
+  }
+
+  function impactSoundSource(entity, descriptor, popupCredit) {
+    const combat = window.Combat?.deps; // Uses the existing enemy collection and player identity.
+    if (entity === combat?.player || (entity.isCompanion && !entity.banditCompanion)) return null;
+    const hostile = window.CombatHealthRecoveryPolicy?.isHostileEntity?.(entity)
+      || combat?.hostileObjects?.has?.(entity) || entity.hostile === true || entity.def?.hostile === true || entity.isBandit === true || entity.banditCompanion === true;
+    if (!hostile && popupCredit !== true) return null; // Credited hits can also strike otherwise passive quarry.
+    const areaId = entity.areaId || entity.area; // Never reinterpret an off-area actor as local.
+    if (!areaId || !Number.isFinite(entity.x) || !Number.isFinite(entity.y)) return null;
+    const cue = descriptor?.fireHazard === true ? 'fire'
+      : descriptor?.bladedHazard === true || descriptor?.kind === 'wood' ? 'sharp' : 'blunt'; // Fire wins for dual hazards; wood applies sharp afflictions.
+    return { cue, x: entity.x, y: entity.y, areaId, worldY: window.AudioSystem?.captureImpactHeight?.(entity) }; // Capture before lethal hooks can remove or move the target.
+  }
+
+  const recentObstacleImpacts = new WeakMap(); // Timestamp written by the actual horizontal knockback collision resolver.
+  function hasRecentObstacleImpact(entity, windowMs = 1500, at = performance.now()) {
+    const hitAt = recentObstacleImpacts.get(entity);
+    return Number.isFinite(hitAt) && hitAt <= at && at - hitAt <= windowMs;
   }
 
   function applyResolvedImpact(entity, descriptor, tilePx, hooks, strengthTiles, measure, meta = {}) {
     const strength = Math.max(0, finite(strengthTiles));
+    if (meta.mode === 'horizontal' && strength > 0) recentObstacleImpacts.set(entity, performance.now()); // Record real obstruction before callbacks can reset a lethal impact's victim.
     const effects = effectsFor(descriptor, strength);
+    if(effects.health!=null)effects.health*=Math.max(0,finite(meta.damageMultiplier,1));
+    if(effects.footing!=null)effects.footing*=Math.max(0,finite(meta.footingMultiplier,1));
+    if(meta.afflictionMultiplier!=null||meta.afflictionBonuses||meta.afflictionMultipliers){
+      for(const id of Object.keys(effects))if(id!=='health'&&id!=='footing')effects[id]*=Math.max(0,finite(meta.afflictionMultiplier,1))*Math.max(0,finite(meta.afflictionMultipliers?.[id],1))*Math.max(0,1+finite(meta.afflictionBonuses?.[id]));
+    } // Only statuses already present in the stopping surface profile receive bonuses.
     const appliedEffects = {}; // Pixel Probe reports what actually landed after resource caps/lethality, separate from the full scaled profile.
     const resource = window.ResourceSystem;
+    const soundSource = impactSoundSource(entity, descriptor, meta.popupCredit); // One potential cue for the whole resolved collision.
     let lethal = false;
 
     if (effects.health > 0) {
       const result = hooks.dealHealthDamage?.(entity, effects.health, descriptor) || null;
-      const applied = Math.max(0, finite(result?.applied, effects.health));
+      const applied = Math.max(0, finite(result?.applied)); // A rejected or missing damage hook must never report imaginary Health loss.
       if (applied > 0) appliedEffects.health = applied;
       lethal = result?.lethal === true;
     }
@@ -111,16 +147,36 @@
       }
       for (const id of ['shatteredStamina', 'bruisedHealth', 'bleedingHealth', 'woundedStamina', 'burningHealth']) {
         if (!(effects[id] > 0)) continue;
-        const added = resource?.addAffliction?.(entity, id, effects[id]) || 0;
+        const added = resource?.addAffliction?.(entity, id, effects[id] * (resource.exhaustionIncomingMultiplier?.(entity) ?? 1)) || 0; // Collision buildup is incoming too, without triggering a second hit or popup.
         if (added > 0) appliedEffects[id] = added;
       }
       resource?.enforceCaps?.(entity);
+    }
+
+    let impactSfx = null; // Requested cue in mobile impact diagnostics; null means no sound was requested.
+    if (soundSource && Object.keys(appliedEffects).length > 0 && window.AudioSystem?.playCollisionImpactSfx) {
+      try {
+        window.AudioSystem.playCollisionImpactSfx(soundSource.cue, soundSource.x, soundSource.y, soundSource.areaId, soundSource.worldY);
+        impactSfx = soundSource.cue;
+      } catch (_) { impactSfx = 'audio-error'; } // Audio failure cannot interrupt the completed gameplay collision.
+    }
+
+    let popupCount = 0; // Counts successfully spawned numbers, distinct from applied gameplay effects.
+    if (meta.popupCredit === true) {
+      for (const [id, amount] of Object.entries(appliedEffects)) {
+        if (window.WorldPopupText?.showCombatEffect?.(entity, id, amount, true, 'impact') != null) popupCount++;
+      }
+      if (popupCount > 0) window.WorldPopupText?.showImpactCallout?.(entity); // One callout for the complete applied collision payload.
     }
 
     const tile = Math.max(0.001, finite(tilePx, 1));
     lastImpact = {
       at: Date.now(),
       mode: meta.mode || 'horizontal',
+      popupCredit: meta.popupCredit === true, // Existing mobile impact diagnostics.
+      popupCount,
+      impactSfx,
+      target: String(entity.name || entity.id || entity.def?.label || 'actor'),
       label: descriptor?.label || descriptor?.kind || 'unspecified collision',
       kind: descriptor?.kind || 'fallback',
       bladedHazard: descriptor?.bladedHazard === true,
@@ -135,16 +191,17 @@
       effects: Object.fromEntries(Object.entries(effects).map(([key, value]) => [key, Math.round(value * 10) / 10])),
       appliedEffects: Object.fromEntries(Object.entries(appliedEffects).map(([key, value]) => [key, Math.round(value * 10) / 10])),
     };
+    if (meta.popupCredit === true) { creditedMotion.resolved++; lastCreditedImpact = lastImpact; }
     if (meta.clearState !== false) entity._knockbackCollisionImpact = null;
     return lastImpact;
   }
 
-  function resolve(entity, descriptor, tilePx, hooks = {}) {
+  function resolve(entity, descriptor, tilePx, hooks = {}, meta = {}) {
     const state = entity?._knockbackCollisionImpact;
     if (!state || state.resolved) return null;
     const measure = impactStrength(entity, tilePx);
     state.resolved = true;
-    return applyResolvedImpact(entity, descriptor, tilePx, hooks, measure.deficitTiles, measure, { mode: 'horizontal' });
+    return applyResolvedImpact(entity, descriptor, tilePx, hooks, measure.deficitTiles, measure, { ...meta, mode: 'horizontal', popupCredit: meta.popupCredit ?? state.popupCredit });
   }
 
   function resolveStrength(entity, descriptor, strengthTiles, tilePx, hooks = {}, meta = {}) {
@@ -160,7 +217,7 @@
   // An aerial attacker blocked by terrain takes the same collision payload as a
   // knocked-back target. Horizontal lunges and successful target contacts do not
   // call this; each committed movement owner reports its own *actual* travel.
-  function resolveAerialLunge(entity, state, descriptor, tilePx, hooks = {}) {
+  function resolveAerialLunge(entity, state, descriptor, tilePx, hooks = {}, strengthMultiplier = 1) {
     if (!entity || !state || state._aerialCollisionResolved) return null;
     const isAirborne = state.airborne === true || (Number(state.lungeProfile?.hopUnits) || 0) > 0.01
       || (Number(state.lungeProfile?.directFlightStrength) || 0) > 0.01;
@@ -169,10 +226,11 @@
     const traveledPx = Math.max(0, finite(state.lungeTraveledPx));
     const deficitPx = Math.max(0, intendedPx - traveledPx);
     state._aerialCollisionResolved = true; // Stops repeated wall damage during a multi-frame lunge.
-    if (!(deficitPx > 0.001)) return null;
+    const strengthScale = Math.max(0, finite(strengthMultiplier, 1)); // Player trinket copies add linearly; existing NPC callers retain 1×.
+    if (!(deficitPx > 0.001) || !(strengthScale > 0)) return null;
     const tile = Math.max(0.001, finite(tilePx, 1));
     return applyResolvedImpact(entity, descriptor || { kind: 'stone', label: 'Airborne lunge impact' },
-      tile, hooks, deficitPx / tile, { intendedPx, traveledPx },
+      tile, hooks, deficitPx / tile * strengthScale, { intendedPx, traveledPx },
       { mode: 'aerial-lunge', clearState: false });
   }
 
@@ -204,6 +262,8 @@
   }
 
   window.KnockbackCollisionImpact = {
+    hasRecentObstacleImpact,
+    clearRecentObstacleImpact: entity => recentObstacleImpacts.delete(entity), // Reset on actor life reuse, not on ordinary knockback cancellation.
     begin,
     cancel,
     impactStrength,
@@ -214,5 +274,6 @@
     coolBurningOnDodge,
     extinguishInWater,
     debugSnapshot,
+    debugCreditSnapshot: () => ({ ...creditedMotion, lastImpact: lastCreditedImpact ? { ...lastCreditedImpact, effects: { ...lastCreditedImpact.effects }, appliedEffects: { ...lastCreditedImpact.appliedEffects } } : null }),
   };
 })();

@@ -1,12 +1,13 @@
 (() => {
   'use strict';
 
-  const CONFIG_URL = '../../config/combat/weapon-idle-stances.json?v=20261027hcarryjson1';
+  const CONFIG_URL = '../../config/combat/weapon-idle-stances.json?v=20261115torchGripIdle2';
   const LOCAL_STORAGE_KEY = 'hobunji.weaponIdleStances.v1';
-  const STANCE_ORDER = ['tool', 'hoeTool', 'topHeavyTool', 'longHaftedTool', 'heavyWeapon', 'lightWeapon', 'dualWieldMain', 'dualWieldOffhand'];
+  const STANCE_ORDER = ['tool', 'hoeTool', 'torchHold', 'topHeavyTool', 'longHaftedTool', 'heavyWeapon', 'lightWeapon', 'dualWieldMain', 'dualWieldOffhand'];
   const STANCE_LABELS = Object.freeze({
     tool: 'Tool / Shovel-style',
     hoeTool: 'Hoe Tool (unused — Top-heavy Tool replaced it)',
+    torchHold: 'Adventuring Torch — World Upright Hold', // Editable, separate idle stance.
     topHeavyTool: 'Top-heavy Tool (hoe / hatchet / fishing mace)',
     longHaftedTool: 'Long-hafted Tool (fishing spear / pick-shovel)',
     heavyWeapon: 'Heavy Weapon',
@@ -22,6 +23,7 @@
     { key: 'yaw', label: 'Tool Y rotation°', min: -180, max: 180, step: 1, angle: true },
     { key: 'roll', label: 'Tool Z rotation°', min: -180, max: 180, step: 1, angle: true },
     { key: 'bodyYaw', label: 'Character Y rotation°', min: -180, max: 180, step: 1, angle: true },
+    { key: 'flailLengthScale', label: 'Flail connector length (1 = normal; flails only)', min: 0.1, max: 3, step: 0.01, angle: false }, // Saved per stance; ordinary weapons ignore it.
   ]);
 
   const FALLBACK_CONFIG = Object.freeze({
@@ -30,16 +32,18 @@
     stances: Object.freeze({
       tool: Object.freeze({ x: 0, y: 0, z: 0, pitch: 10.31, yaw: 0, bodyYaw: 0, roll: 0 }),
       hoeTool: Object.freeze({ x: 0, y: 0, z: 0, pitch: 10.31, yaw: 0, bodyYaw: 0, roll: -95 }),
+      torchHold: Object.freeze({"x":-0.15,"y":0.1472916715500817,"z":0.198510001727785,"pitch":-90,"yaw":0,"bodyYaw":0,"roll":-15,"scale":0.68,"headRelative":false,"bodySink":0,"flailLengthScale":1,"shoulderAim":{"grip":true,"palmNormal":true},"secondaryGrip":{"enabled":false,"percent":50,"primaryPercent":50},"dualWield":{"enabled":false},"offhandIdle":{"enabled":false},"elbows":{"left":{"x":0,"y":-0.10531282069027048,"z":0.04110563392716065},"right":{"x":0.002670316618150828,"y":-0.06015679313571905,"z":0.03473534109483975}},"worldUpright":true}), // Same as committed torch idle pose.
       topHeavyTool: Object.freeze({ x: 0.21, y: -0.12, z: -0.08, pitch: 17, yaw: -49, bodyYaw: -8, roll: -96 }),
       longHaftedTool: Object.freeze({ x: 0.21, y: -0.12, z: -0.08, pitch: 17, yaw: -49, bodyYaw: -8, roll: -96 }),
-      heavyWeapon: Object.freeze({ x: -0.03, y: 0.27, z: 0.02, pitch: -23, yaw: 104, bodyYaw: -15, roll: 89 }),
-      lightWeapon: Object.freeze({ x: -0.09, y: 0, z: -0.04, pitch: 37, yaw: -68, bodyYaw: -40, roll: -114 }),
-      dualWieldMain: Object.freeze({ x: -0.09, y: 0, z: -0.04, pitch: 37, yaw: -68, bodyYaw: -40, roll: -114 }),
-      dualWieldOffhand: Object.freeze({ x: 0.13, y: -0.04, z: 0.1, pitch: 40, yaw: 88, bodyYaw: -40, roll: -73 }),
+      heavyWeapon: Object.freeze({ x: -0.03, y: 0.27, z: 0.02, pitch: -23, yaw: 104, bodyYaw: -15, roll: 89, shoulderRested: true, shoulderPivotPercent: 70 }),
+      lightWeapon: Object.freeze({ x: -0.09, y: 0, z: -0.04, pitch: 37, yaw: -68, bodyYaw: -40, roll: -114, flailLengthScale: 0.6 }),
+      dualWieldMain: Object.freeze({ x: -0.09, y: 0, z: -0.04, pitch: 37, yaw: -68, bodyYaw: -40, roll: -114, flailLengthScale: 0.6 }),
+      dualWieldOffhand: Object.freeze({ x: 0.13, y: -0.04, z: 0.1, pitch: 37, yaw: 68, bodyYaw: -40, roll: 114 }),
     }),
   });
 
   const PREVIOUS_TOP_HEAVY_TOOL_STANCE = Object.freeze({ x: -0.14, y: -0.07, z: -0.18, pitch: -22, yaw: -21, bodyYaw: -8, roll: -99 }); // Recognizes untouched pre-copy browser overrides.
+  const PREVIOUS_TORCH_HOLD_STANCES = Object.freeze([0.16, 0].map(y => Object.freeze({ x: 0.13, y, z: 0.03, pitch: 10.31, yaw: 0, bodyYaw: 0, roll: 0 })).concat([Object.freeze({ x: -0.03, y: 0.08, z: 0.17, pitch: 10, yaw: 0, bodyYaw: 0, roll: 0 })])); // Both shipped torch defaults are obsolete; customized stances remain untouched.
   const PREVIOUS_LIGHT_WEAPON_STANCE = Object.freeze({ x: -0.09, y: -0.08, z: -0.04, pitch: 37, yaw: -68, bodyYaw: -40, roll: -114 });
   const clone = value => JSON.parse(JSON.stringify(value));
   const numberOr = (value, fallback = 0) => Number.isFinite(Number(value)) ? Number(value) : fallback;
@@ -47,7 +51,26 @@
   function normalizePose(raw, fallback) {
     const source = raw && typeof raw === 'object' ? raw : {};
     const out = {};
-    for (const field of FIELD_DEFS) out[field.key] = numberOr(source[field.key], fallback[field.key]);
+    for (const field of FIELD_DEFS) {
+      const fallbackValue = field.key === 'flailLengthScale' ? (fallback[field.key] ?? 1) : fallback[field.key]; // Older saved stance JSONs inherit natural reach, except Light's new 0.6 default.
+      const value = numberOr(source[field.key], fallbackValue);
+      out[field.key] = field.key === 'flailLengthScale' ? Math.max(0.1, Math.min(3, value)) : value;
+    }
+    if (typeof source.worldUpright === 'boolean' || typeof fallback.worldUpright === 'boolean')
+      out.worldUpright = typeof source.worldUpright === 'boolean' ? source.worldUpright : fallback.worldUpright; // Preserve authored world-space rotation in saved JSON.
+    for (const key of ['scale', 'bodySink']) {
+      if (source[key] != null || fallback[key] != null) out[key] = key === 'scale' ? Math.max(0.1, numberOr(source[key], fallback[key] ?? 1)) : numberOr(source[key], fallback[key] ?? 0); // Preserve authored Neutral size/sink through Local Override and export.
+    }
+    if (source.headRelative != null || fallback.headRelative != null) out.headRelative = source.headRelative === true;
+    if (source.shoulderRested != null || fallback.shoulderRested != null) {
+      out.shoulderRested = (source.shoulderRested ?? fallback.shoulderRested) === true;
+      out.shoulderLeadDeg = window.SharedAttackPose?.shoulderLeadDeg?.(source.shoulderLeadDeg ?? fallback.shoulderLeadDeg) ?? 5;
+      out.shoulderPivotPercent = window.SharedAttackPose?.shoulderPivotPercent?.(source.shoulderPivotPercent ?? fallback.shoulderPivotPercent) ?? 70;
+    }
+    for (const key of ['shoulderAim', 'secondaryGrip', 'dualWield', 'elbows']) {
+      const value = source[key] ?? fallback[key]; // Existing attack-pose metadata is not represented by the seven stance sliders.
+      if (value && typeof value === 'object') out[key] = clone(value);
+    }
     return out;
   }
 
@@ -57,12 +80,15 @@
       out.stances[key] = normalizePose(raw?.stances?.[key], fallback.stances[key]);
     }
     const incomingLight = raw?.stances?.lightWeapon;
-    const wasPreviousDefault = incomingLight && FIELD_DEFS.every(field =>
+    const wasPreviousDefault = incomingLight && FIELD_DEFS.filter(field => field.key !== 'flailLengthScale').every(field =>
       Math.abs(numberOr(incomingLight[field.key]) - PREVIOUS_LIGHT_WEAPON_STANCE[field.key]) < 1e-9
     );
-    if (wasPreviousDefault) out.stances.lightWeapon.y = 0; // Keep editor/runtime parity for exact old saved defaults without touching authored variants.
+    if (wasPreviousDefault) out.stances.lightWeapon.y = 0;
+    const oldTorch = raw?.stances?.torchHold; // Preserve custom heights, but migrate an untouched old browser override.
+    if (oldTorch && PREVIOUS_TORCH_HOLD_STANCES.some(old => ['x', 'y', 'z', 'pitch', 'yaw', 'bodyYaw', 'roll'].every(key =>
+      Math.abs(numberOr(oldTorch[key]) - old[key]) < 1e-9))) out.stances.torchHold = clone(fallback.stances.torchHold); // The new complete Neutral replaces only an untouched old default.
     const incomingTopHeavy = raw?.stances?.topHeavyTool; // An older browser's unedited Top-heavy saved pose should inherit the new Pick-Shovel copy.
-    if (incomingTopHeavy && FIELD_DEFS.every(field =>
+    if (incomingTopHeavy && FIELD_DEFS.filter(field => field.key !== 'flailLengthScale').every(field =>
       Math.abs(numberOr(incomingTopHeavy[field.key]) - PREVIOUS_TOP_HEAVY_TOOL_STANCE[field.key]) < 1e-9)) {
       out.stances.topHeavyTool = { ...fallback.stances.topHeavyTool }; // Preserve any user-customized pose instead of overwriting it.
     }
@@ -136,6 +162,27 @@
     const select = $('idleStanceSelect');
     const fieldsHost = $('idleStanceFields');
     const status = $('idleStanceStatus');
+    const torchSpritePicker = document.getElementById('toolSpriteSelect'); // Shared sprite selection determines quick torch idle control visibility.
+    const torchQuick = document.createElement('div'); // Same stance data as the full editor; no independent torch offset is stored.
+    torchQuick.id = 'torchIdleQuickControls';
+    torchQuick.className = 'field';
+    torchQuick.innerHTML = `
+      <label for="torchIdleYDirect">Torch idle height (Y)</label>
+      <div class="fieldRow">
+        <input id="torchIdleYDirect" type="range" min="-1" max="1" step="0.01" value="0">
+        <span id="torchIdleYDirectVal" class="val">0.00</span>
+        <button id="torchIdleEditPoseBtn" type="button" class="secondary">Edit full idle pose</button>
+      </div>
+      <div class="help">Uses the shared torch idle stance. Save as Local Override below to use it in the game, or download the stance JSON.</div>`;
+    torchSpritePicker?.parentElement?.insertAdjacentElement('afterend', torchQuick);
+    const torchQuickInput = torchQuick.querySelector('#torchIdleYDirect'); // Height slider writes workingConfig.stances.torchHold.y.
+    const torchQuickValue = torchQuick.querySelector('#torchIdleYDirectVal'); // Mirrors the exported value without rounding it in storage.
+    function syncTorchQuickHeight() {
+      const y = numberOr(workingConfig.stances.torchHold.y);
+      torchQuickInput.value = y;
+      torchQuickValue.textContent = y.toFixed(2);
+      torchQuick.hidden = torchSpritePicker?.value !== 'torch';
+    }
     select.innerHTML = STANCE_ORDER.map(key => `<option value="${key}">${STANCE_LABELS[key]}</option>`).join('');
     select.value = selectedKey;
 
@@ -147,6 +194,11 @@
           <span class="val" id="idle_${field.key}_val"></span>
         </div>
       </div>`).join('');
+
+    fieldsHost.insertAdjacentHTML('beforeend', '<label class="fieldRow"><input id="idle_worldUpright" type="checkbox" style="width:auto">World-up rotation (held sprite points vertically)</label>');
+    fieldsHost.insertAdjacentHTML('beforeend', '<label class="fieldRow" id="idle_shoulderRestedRow"><input id="idle_shoulderRested" type="checkbox" style="width:auto">Shoulder rested (head-plane limit)</label>');
+    const shoulderCheckbox = $('idle_shoulderRested'); // Heavy stance metadata, not an animation channel.
+    const uprightCheckbox = $('idle_worldUpright'); // Authorable world-space pose mode, persisted by normalizePose.
 
     function setStatus(message) {
       status.textContent = message;
@@ -197,6 +249,9 @@
     function syncFieldsFromPose() {
       const pose = currentPose();
       if (selectedKey === 'dualWieldOffhand') pose.bodyYaw = workingConfig.stances.dualWieldMain.bodyYaw;
+      uprightCheckbox.checked = pose.worldUpright === true;
+      $('idle_shoulderRestedRow').style.display = selectedKey === 'heavyWeapon' ? '' : 'none';
+      shoulderCheckbox.checked = pose.shoulderRested === true;
       for (const field of FIELD_DEFS) {
         const value = numberOr(pose[field.key]);
         const input = $(`idle_${field.key}`);
@@ -204,6 +259,7 @@
         input.disabled = selectedKey === 'dualWieldOffhand' && field.key === 'bodyYaw';
         $(`idle_${field.key}_val`).textContent = field.angle ? `${value.toFixed(0)}°` : value.toFixed(2);
       }
+      syncTorchQuickHeight();
     }
 
     function focusNeutralEditorPose() {
@@ -228,6 +284,8 @@
     }
 
     function writeNeutralPose(pose) {
+      const heavyPreview = pose === workingConfig.stances.heavyWeapon; // The actual Heavy stance owns the shoulder-rest solver.
+      if (heavyPreview) window.HobunjiAttackEditorToolContext?.activateHeavyIdlePreview?.();
       focusNeutralEditorPose();
       if (!neutralControlsReady()) {
         setStatus('Neutral pose controls are not ready yet.');
@@ -238,6 +296,11 @@
         const next = numberOr(pose[field.key]);
         input.value = next;
         input.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      if (heavyPreview) {
+        window.HobunjiAttackEditorToolContext?.setShoulderRested?.(pose.shoulderRested === true);
+        window.HobunjiAttackEditorToolContext?.setShoulderLead?.(pose.shoulderLeadDeg);
+        window.HobunjiAttackEditorToolContext?.setShoulderPivot?.(pose.shoulderPivotPercent);
       }
       lastNeutralSignature = JSON.stringify(readNeutralPose());
       return true;
@@ -386,6 +449,47 @@
       });
     }
 
+    torchQuickInput.addEventListener('input', () => {
+      const value = Math.round(Math.max(-1, Math.min(1, numberOr(torchQuickInput.value))) * 100) / 100;
+      workingConfig.stances.torchHold.y = value; // Changes the exact persisted/existing stance field.
+      syncTorchQuickHeight();
+      if (selectedKey === 'torchHold') {
+        syncFieldsFromPose();
+        if (editingNeutral) writeNeutralPose(currentPose());
+      }
+      if (!editingNeutral || selectedKey === 'torchHold')
+        window.HobunjiAttackEditorToolContext?.previewTorchIdlePose?.(workingConfig.stances.torchHold); // All idle phases update together; the swing action is never touched.
+      setStatus(`Torch idle height = ${value.toFixed(2)}. Save a Local Override or export the JSON to keep it.`);
+    });
+    torchQuick.querySelector('#torchIdleEditPoseBtn').addEventListener('click', () => {
+      const actionSelect = document.getElementById('actionSelect'); // The visible still-action must own these edits, not a previously selected melee attack.
+      if (actionSelect && Array.from(actionSelect.options).some(option => option.value === 'torch_idle')
+          && actionSelect.value !== 'torch_idle') {
+        actionSelect.value = 'torch_idle';
+        actionSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      select.value = 'torchHold';
+      select.dispatchEvent(new Event('change', { bubbles: true })); // Reuse the full neutral gizmo and undo-aware stance editor.
+      if (!editingNeutral) $('idleEditNeutralBtn').click();
+      else writeNeutralPose(currentPose());
+      window.HobunjiAttackEditorToolContext?.previewTorchIdlePose?.(currentPose()); // Restore locally edited height after loading the still-action template.
+      card.scrollIntoView?.({ block: 'start', behavior: 'smooth' }); // Direct navigation for touch/mobile users.
+    });
+    torchSpritePicker?.addEventListener('change', syncTorchQuickHeight);
+    document.getElementById('actionSelect')?.addEventListener('change', () => setTimeout(syncTorchQuickHeight, 0));
+
+    shoulderCheckbox.addEventListener('change', () => {
+      if (selectedKey !== 'heavyWeapon') return;
+      workingConfig.stances.heavyWeapon.shoulderRested = shoulderCheckbox.checked;
+      const ctx = window.HobunjiAttackEditorToolContext;
+      if (ctx?.setShoulderRested?.(shoulderCheckbox.checked) === false) writeNeutralPose(currentPose());
+      setStatus('Shoulder-rested Heavy Neutral ' + (shoulderCheckbox.checked ? 'enabled.' : 'disabled.'));
+    });
+    uprightCheckbox.addEventListener('change', () => {
+      currentPose().worldUpright = uprightCheckbox.checked; // Same JSON field the runtime uses to orient the torch vertically.
+      setStatus('World-up rotation ' + (uprightCheckbox.checked ? 'enabled' : 'disabled') + ' for ' + STANCE_LABELS[selectedKey] + '.');
+    });
+
     select.addEventListener('change', () => {
       selectedKey = select.value;
       syncFieldsFromPose();
@@ -417,7 +521,10 @@
     const leaveOffhandAuthoring = () => {
       if (editingNeutral && selectedKey === 'dualWieldOffhand') stopEditingNeutral('Stopped idle stance editing: moved on to attack authoring.');
     };
-    document.getElementById('actionSelect')?.addEventListener('change', leaveOffhandAuthoring);
+    document.getElementById('actionSelect')?.addEventListener('change', () => {
+      leaveOffhandAuthoring();
+      if (editingNeutral && selectedKey === 'heavyWeapon' && document.getElementById('actionSelect')?.value !== 'heavy_idle') stopEditingNeutral('Stopped Heavy stance editing: another action was selected.');
+    });
     document.querySelectorAll('[data-edit-phase]').forEach(button => {
       button.addEventListener('click', () => { if (button.dataset.editPhase !== 'neutral') leaveOffhandAuthoring(); });
     });
@@ -483,8 +590,9 @@
           if (!response.ok) throw new Error(`HTTP ${response.status}`);
           const parsed = await response.json();
           const complete = parsed?.kind === 'hobunji_weapon_idle_stances'
-            && parsed.stances && STANCE_ORDER.every(key => FIELD_DEFS.every(field =>
-              typeof parsed.stances[key]?.[field.key] === 'number' && Number.isFinite(parsed.stances[key][field.key]))); // Missing committed poses must retry, not silently fall back for this session.
+            && parsed.stances && STANCE_ORDER.every(key => FIELD_DEFS.filter(field => field.key !== 'flailLengthScale').every(field =>
+              typeof parsed.stances[key]?.[field.key] === 'number' && Number.isFinite(parsed.stances[key][field.key]))
+              && (parsed.stances[key]?.flailLengthScale == null || Number.isFinite(parsed.stances[key].flailLengthScale))); // Connector reach is optional for existing non-flail/older stance records. // Missing committed poses must retry, not silently fall back for this session.
           if (!complete) throw new Error('incomplete stance config');
           fileConfig = normalizeConfig(parsed, FALLBACK_CONFIG);
           if (JSON.stringify(workingConfig) === lastAutoAppliedConfig) {
@@ -521,8 +629,19 @@
 
     window.AttackIdleStanceEditor = {
       getConfig: () => clone(exportPayload()),
+      lightPoseForPreview: () => workingConfig.stances.lightWeapon, // Read-only hot-path view; avoids cloning the full stance export every preview frame.
       reloadCommittedConfig: refreshCommittedConfig,
       getSelected: () => selectedKey,
+      setShoulderRested(active) {
+        workingConfig.stances.heavyWeapon.shoulderRested = !!active;
+        if (selectedKey === 'heavyWeapon') syncFieldsFromPose();
+      },
+      setShoulderPivot(value) {
+        workingConfig.stances.heavyWeapon.shoulderPivotPercent=window.SharedAttackPose?.shoulderPivotPercent?.(value) ?? 70;
+      },
+      setShoulderLead(value) {
+        workingConfig.stances.heavyWeapon.shoulderLeadDeg=window.SharedAttackPose?.shoulderLeadDeg?.(value) ?? 5;
+      },
       previewSelected: () => writeNeutralPose(currentPose()),
       captureSelected: () => captureNeutralPose(),
       previewDualWieldMain,

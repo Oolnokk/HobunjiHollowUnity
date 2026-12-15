@@ -100,7 +100,22 @@ const hiddenObserver = actor(64, 192);
 const hiddenTarget = actor(192, 192);
 assert.equal(window.RangedWeapons.hasLineOfSight(hiddenObserver, hiddenTarget), true, 'invisible scene geometry does not block sight');
 
-sightObjects = [];
+// The ruin selector must use real occlusion, not only a target box hit.
+const interactionOwner={name:'nest'};
+const interactionRay={rayOrigin:new Vector3(1,1,1),rayDirection:new Vector3(1,0,0),distanceWorld:2};
+sightObjects=[];
+assert.equal(window.RangedWeapons.interactionSightClear(interactionRay,interactionOwner),true);
+sightObjects=[{name:'plinth',blocksSight:true,visible:true}];
+assert.equal(window.RangedWeapons.interactionSightClear(interactionRay,interactionOwner),false,'a wall before the selected interaction blocks it');
+sightObjects=[{name:'nest-own-mesh',blocksSight:true,visible:true,parent:interactionOwner}];
+assert.equal(window.RangedWeapons.interactionSightClear(interactionRay,interactionOwner),true,'the target’s own visible mesh is not an obstruction');
+sightObjects=[];
+window.DevRandomRuin={shaftSegmentHit:()=>.5};
+assert.equal(window.RangedWeapons.interactionSightClear(interactionRay,interactionOwner),false,'shaft masonry blocks even when not in the render occluder list');
+delete window.DevRandomRuin;
+window.DynamicSurfaces={sampleSupport:(_x,_z,range)=>range.minY<=2&&range.maxY>=2?{y:2}:null};
+assert.equal(window.RangedWeapons.interactionSightClear({...interactionRay,rayDirection:new Vector3(0,1,0)},interactionOwner),false,'an elevated slab blocks vertical interaction rays');
+delete window.DynamicSurfaces;
 closedDoor = true;
 const doorObserver = actor(64, 256);
 const doorTarget = actor(70, 256); // Less than one quarter tile apart: the midpoint still has to be sampled.

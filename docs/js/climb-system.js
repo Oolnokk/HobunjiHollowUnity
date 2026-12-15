@@ -41,8 +41,11 @@
   // (player.climbSurfaceY/branchSurfaceY convention).
   const branchesByArea = new Map();
   function resetAreaBranches(mapId) {
-    for (const branch of branchesByArea.get(mapId) || [])
-      if (branch) window.PerchSupport?.unregister?.(mapId, window.PerchSupport.fromBranch(branch).id);
+    for (const branch of branchesByArea.get(mapId) || []) {
+      if (!branch) continue;
+      branch._streamRetired = true; // Cached perch descriptors must not revive removed geometry.
+      window.PerchSupport?.unregister?.(mapId, window.PerchSupport.fromBranch(branch).id);
+    }
     branchesByArea.set(mapId, []); // Clears Shadewood only; independently registered rock perches survive a foliage rebuild.
   }
   function registerBranch(mapId, branch) {
@@ -50,22 +53,25 @@
     branchesByArea.get(mapId).push(branch);
     if (branch && !branch.felled) window.PerchSupport?.register?.(mapId, window.PerchSupport.fromBranch(branch));
   }
+  // Chunk ownership belongs to the authored trunk tile, not the elevated
+  // branch base (which can project across an adjacent tile after rotation).
+  function branchOwnedByBounds(branch, bounds) {
+    if (!branch || !bounds) return false;
+    const col = Number.isInteger(branch.col) ? branch.col : Math.floor(branch.baseX / deps?.TILE);
+    const row = Number.isInteger(branch.row) ? branch.row : Math.floor(branch.baseY / deps?.TILE);
+    return col >= bounds.colStart && col < bounds.colEnd && row >= bounds.rowStart && row < bounds.rowEnd;
+  }
   function removeBranchesInBounds(mapId, bounds) {
     const branches = branchesByArea.get(mapId);
-    if (!branches?.length || !bounds || !deps?.TILE) return 0;
-    const kept = branches.filter(branch => {
-      const col = Math.floor(branch.baseX / deps.TILE);
-      const row = Math.floor(branch.baseY / deps.TILE);
-      return col < bounds.colStart || col >= bounds.colEnd || row < bounds.rowStart || row >= bounds.rowEnd;
-    });
-    const removed = branches.length - kept.length;
-    if (removed && window.PerchSupport?.unregister) {
-      const live = new Set(kept);
-      for (const branch of branches) if (branch && !live.has(branch))
-        window.PerchSupport.unregister(mapId, window.PerchSupport.fromBranch(branch).id);
+    if (!branches?.length || !bounds) return 0;
+    const kept = [];
+    for (const branch of branches) {
+      if (!branchOwnedByBounds(branch, bounds)) { kept.push(branch); continue; }
+      branch._streamRetired = true; // Prevent stale cached references from being offered or attached.
+      window.PerchSupport?.unregister?.(mapId, window.PerchSupport.fromBranch(branch).id);
     }
     branchesByArea.set(mapId, kept);
-    return removed;
+    return branches.length - kept.length;
   }
 
   const CLIMB_MAX_WALL_TILES = 4;
@@ -82,14 +88,14 @@
   }
   function getWallClimbTarget() {
     const player = deps.player;
-    const mountHeading = window.Mounts?.rideState === 'mounted' ? Number(window.Mounts?.heading) : NaN; // Used below so cliff targeting follows the carrier while rider look remains independent.
-    const wallFacingAngle = Number.isFinite(mountHeading) ? mountHeading : player.angle; // Used by the shared cardinal wall scan for mounted and on-foot climbing.
+    const wallFacingAngle = player.angle; // Scripted wall targeting is exclusively on foot; mounted vaults use camera aim.
     const dir = deps.facingCardinal(wallFacingAngle);
-    climbSafetyDebug.lastWallFacingSource = Number.isFinite(mountHeading) ? 'mount' : 'player';
+    climbSafetyDebug.lastWallFacingSource = 'player';
     climbSafetyDebug.lastWallFacingAngle = wallFacingAngle;
     climbSafetyDebug.lastWallFacingCardinal = dir?.name || `${dir?.x ?? 0},${dir?.y ?? 0}`;
     const grid = deps.getActiveGrid();
     const aC = deps.getActiveCols(), aR = deps.getActiveRows();
+    const minCol = window.GridTileAccessors?.getActiveMinCol?.() ?? 0;
     const startCol = Math.floor(player.x / deps.TILE), startRow = Math.floor(player.y / deps.TILE);
     const startTile = grid[startRow]?.[startCol];
     if (!startTile || startTile.incline) return null;
@@ -97,8 +103,8 @@
     let col = startCol, row = startRow, wallTiles = 0;
     for (let steps = 0; steps < CLIMB_MAX_WALL_TILES; steps++) {
       col += dir.x; row += dir.y;
-      if (col < 0 || row < 0 || col >= aC || row >= aR) return null;
-      const t = grid[row][col];
+      if (col < minCol || row < 0 || col >= aC || row >= aR) return null;
+      const t = grid[row]?.[col];
       if (!t) return null;
       // Map-boundary escarpments (MapBoundaryGuard) are scenery, never a
       // route: neither their face nor their top can be climbed.
@@ -153,9 +159,9 @@
   }
 
   function focusedWorldCandidate(candidates, maxDistanceWorld = 12) {
-    const focus = window.RangedWeapons?.focusCandidates?.(candidates, maxDistanceWorld) || null;
+    const focus = (window.InteractionTargeting || window.RangedWeapons)?.focusCandidates?.(candidates, maxDistanceWorld) || null;
     if (!focus) return null;
-    const hostile = window.RangedWeapons?.focusedHostile?.(maxDistanceWorld) || null;
+    const hostile = (window.InteractionTargeting || window.RangedWeapons)?.focusedHostile?.(maxDistanceWorld) || null;
     return hostile && hostile.distanceWorld <= focus.distanceWorld + 0.05 ? null : focus;
   }
   function getBranchClimbTarget() {
@@ -165,7 +171,7 @@
     const proximityPx = deps.TILE * BRANCH_CLIMB_PROXIMITY_TILES;
     const nearby = branches.filter(branch => Math.hypot(branch.baseX - player.x, branch.baseY - player.y) <= proximityPx);
     const hasAimRay = !!getInteractionRay();
-    if (hasAimRay && window.RangedWeapons?.focusCandidates) {
+    if (hasAimRay && (window.InteractionTargeting || window.RangedWeapons)?.focusCandidates) {
       const focus = focusedWorldCandidate(nearby.map(branch => ({
         type: 'branch', id: branch.id || (branch.col + ',' + branch.row), data: branch, box: branchTrunkBox(branch),
       })));
@@ -218,7 +224,7 @@
     const nest = branch?.nest;
     if (!nest || nest.remaining <= 0 || nest.areaId !== deps.getCurrentArea()) return null;
     if (Math.hypot(player.x - nest.x, player.y - nest.y) > deps.TILE * 1.6) return null;
-    if (getInteractionRay() && window.RangedWeapons?.focusCandidates) {
+    if (getInteractionRay() && (window.InteractionTargeting || window.RangedWeapons)?.focusCandidates) {
       const focus = focusedWorldCandidate([{ type: 'nest', id: nest.id, data: nest, box: branchNestBox(branch, nest) }]);
       recordClimbFocusDebug(focus, 'nest');
       return focus?.candidate?.data || null;
@@ -243,6 +249,7 @@
   const BRANCH_JUMP_FACING_COS = 0.7; // ~45 degrees either side of dead-on outward.
   const BRANCH_JUMP_PERP_DOT_MAX = 0.42;
   function getClimbTarget() {
+    if ((deps.getMountRideState?.() || window.Mounts?.rideState || 'none') !== 'none') return null; // No scripted climb target or prompt during mount ownership.
     if (!deps._isZoneArea(deps.getCurrentArea())) return null;
     const player = deps.player;
     if (player.onCliffBalcony) {
@@ -255,7 +262,7 @@
       const branch = player.onBranch;
       // An enemy under the same centered ray keeps Action 1 in combat; jump
       // down only claims it when no hostile body volume is in front.
-      const hostileFocus = getInteractionRay() ? window.RangedWeapons?.focusedHostile?.(24) : null;
+      const hostileFocus = getInteractionRay() ? (window.InteractionTargeting || window.RangedWeapons)?.focusedHostile?.(24) : null;
       if (hostileFocus) {
         climbSafetyDebug.lastFocusType = 'hostile';
         climbSafetyDebug.lastFocusId = hostileFocus.candidate?.id || null;
@@ -326,7 +333,7 @@
   function startScriptedWorldClimb(config = {}) {
     const player = deps?.player;
     if (!player || player.climbing) return false;
-    const mountRideState = deps.getMountRideState?.() || 'none';
+    const mountRideState = deps.getMountRideState?.() || window.Mounts?.rideState || 'none';
     if (mountRideState !== 'none') {
       deps.showToast?.('Dismount before climbing.', false);
       return false;
@@ -414,18 +421,8 @@
   }
 
   function startClimb(climb) {
-    const mountRideState = deps.getMountRideState?.() || 'none'; // Used to keep scripted climbing mutually exclusive with every mount transition phase.
+    const mountRideState = deps.getMountRideState?.() || window.Mounts?.rideState || 'none'; // Used to keep scripted climbing mutually exclusive with every mount transition phase.
     if (mountRideState !== 'none') {
-      // A cliff (wall) climb while steadily mounted becomes a scripted mount
-      // leap instead of requiring a dismount — see Mounts.startClimbLeap,
-      // which carries the mount+rider from the same start/landing tiles a
-      // dismounted climb would use. Branch climbing still always requires
-      // dismounting first; a mount has no business up a tree.
-      if (climb.type === 'wall' && mountRideState === 'mounted' && window.Mounts?.startClimbLeap?.(climb)) {
-        climbSafetyDebug.lastBlockReason = null;
-        climbSafetyDebug.lastBlockRideState = 'none';
-        return true;
-      }
       climbSafetyDebug.lastBlockReason = 'mounted';
       climbSafetyDebug.lastBlockRideState = mountRideState;
       climbSafetyDebug.lastBlockAt = Date.now();
@@ -496,6 +493,7 @@
   // branch's base) is the "lerp sideways onto it" the branch feature asks
   // for — see updateClimb's completion, which hands off to beginOnBranch.
   function startBranchClimb(branch) {
+    if (!branch || branch.felled || branch._streamRetired) return false;
     const player = deps.player;
     const currentArea = deps.getCurrentArea();
     const grid = deps.getActiveGrid();
@@ -687,7 +685,7 @@
     return player._climbCancelHoldS >= CLIMB_CANCEL_HOLD_S;
   }
 
-  function dropFromClimb(player) {
+  function dropFromClimb(player, reason = 'cancelled by moving away from the wall') {
     const groundX = player.climbStartX, groundY = player.climbStartY;
     const groundSurfaceY = player.climbSurfaceStartY;
     player.climbStartX = player.x;
@@ -704,7 +702,14 @@
     resetClimbTiming(player, { activeS: CLIMB_DROP_ACTIVE_S, pauseS: 0, bounce: 0.12 });
     player._climbDropped = true;
     climbSafetyDebug.lastJumpMode = 'cancel-drop';
-    window.__farmLog?.('[climb] cancelled by moving away from the wall; dropping back down', 'wildlife');
+    window.__farmLog?.('[climb] ' + reason + '; dropping back down', 'wildlife');
+  }
+
+  function cancelBranchClimb(player, branch) {
+    if (player?._climbTargetBranch !== branch) return false;
+    if (player.climbing) dropFromClimb(player, 'target branch removed');
+    else player._climbTargetBranch = null;
+    return true;
   }
 
   // Only selected exterior handhold routes use the surface crawl. Dungeon
@@ -821,7 +826,7 @@
   const AUTO_GRAB_GRACE_S = 0.15, AUTO_GRAB_RADIUS_TILES = 0.75, AUTO_GRAB_REACH_Y = 0.7;
   function tryAutoGrab(player, dt) {
     const fall = player._climbFall;
-    if (!fall || player._cliffRouteSession || player.climbElapsed < AUTO_GRAB_GRACE_S) return false;
+    if (!fall || player.prone || player._cliffRouteSession || player.climbElapsed < AUTO_GRAB_GRACE_S) return false; // Prone characters cannot catch a handhold while tumbling.
     if (fall.noGrab) return false;
     const best = findAirRouteGrab({ x: player.x / deps.TILE, z: player.y / deps.TILE,
       y: player.climbSurfaceY }, null, AUTO_GRAB_RADIUS_TILES, AUTO_GRAB_REACH_Y); // Scripted falls share the free-jump handhold search.
@@ -832,6 +837,35 @@
     player._grip = Math.max(Number.isFinite(grip) ? grip : 1, 0.35); // A catch is a scramble: never a full reset, never an instant re-slip.
     deps.showToast?.('You catch a handhold!', false);
     climbSafetyDebug.lastJumpMode = 'auto-grab';
+    return true;
+  }
+
+  // Called when a real hit knocks a scripted climber prone. Reuse the
+  // existing scripted descent owner; don't strand its world-space height
+  // behind the prone movement gate or add a second, competing fall timer.
+  function knockProneOffClimb(player = deps?.player) {
+    if (!player?.climbing) return false;
+    if (player._climbFall) { player._climbFall.noGrab = true; return true; } // Already falling: do not restart the interpolation.
+    if (player._cliffRouteSession) return fallFromClimb(player, 'knocked prone');
+    const currentY = Number(player.climbSurfaceY);
+    const startY = Number(player.climbSurfaceStartY), endY = Number(player.climbSurfaceEndY);
+    if (![currentY, startY, endY].every(Number.isFinite)) return false;
+    const returnToStart = startY <= endY; // Fall to the lower existing endpoint, never teleport to a higher rim.
+    const landingX = returnToStart ? player.climbStartX : player.climbEndX;
+    const landingY = returnToStart ? player.climbStartY : player.climbEndY;
+    const landingHeight = Math.min(startY, endY);
+    const dropWorld = Math.max(0, currentY - landingHeight);
+    const tiers = window.FallSystem?.dropTiers?.(dropWorld) ?? dropWorld / 2.5;
+    player.climbStartX = player.x; player.climbStartY = player.y;
+    player.climbSurfaceStartY = currentY;
+    player.climbEndX = landingX; player.climbEndY = landingY;
+    player.climbSurfaceEndY = landingHeight;
+    player.climbHopCount = 1;
+    player.climbElapsed = 0;
+    player._climbLastHopIndex = -1;
+    player._climbTargetBranch = null; player._climbJumpDownAxis = null; player._cliffLandingShelf = null;
+    resetClimbTiming(player, { activeS: Math.max(0.2, Math.min(0.55, 0.18 + tiers * 0.07)), pauseS: 0, bounce: 0 });
+    player._climbFall = { dropWorld, deliberate: false, noGrab: true, source: 'knocked prone while climbing' };
     return true;
   }
 
@@ -860,7 +894,8 @@
     // normal gravelstep).
     if (hopIndex !== player._climbLastHopIndex) {
       player._climbLastHopIndex = hopIndex;
-      window.AudioSystem?.playObjectSfx(window.AudioSystem?.objectSfxConfig().climbStep);
+      window.AudioSystem?.playObjectSfx(window.AudioSystem?.objectSfxConfig().climbStep,1,1,null,
+        {x:player.x,y:player.y,areaId:deps?.getCurrentArea?.()}); // Local climber hop uses the shared positioned object path.
     }
     const withinCycle = player.climbElapsed - hopIndex * cycle;
     const hopActive = withinCycle < hopActiveS;
@@ -905,13 +940,20 @@
       player._climbDropped = false;
       const fall = player._climbFall;
       player._climbFall = null;
-      if (fall) window.FallSystem?.land?.(player, fall);
+      if (fall) {
+        const impact = player.prone ? window.HobunjiCliffFallImpact?.resolve?.(player, {
+          dropWorld: fall.dropWorld, dropTiers: window.FallSystem?.dropTiers?.(fall.dropWorld) ?? fall.dropWorld / 2.5,
+          dirX: fall.dirX || 0, dirY: fall.dirY || 0,
+        }) : null; // Knocked-off prone climbers use the same cliff collision profile, not the gentle grip-slip Footing cost.
+        if (!impact) window.FallSystem?.land?.(player, fall);
+      }
       if (player._climbTargetBranch) {
         const branch = player._climbTargetBranch;
         player._climbTargetBranch = null;
         beginOnBranch(player, branch, 0);
       }
-      if (player._climbJumpDownAxis) {
+      if (player.prone) player._climbJumpDownAxis = null; // Landing prone must not queue a free evasive roll after recovery.
+      if (player._climbJumpDownAxis && !player.prone) {
         // Reuses the same tumble/roll movement state an evasive combat
         // dodge uses (see game.js's performDodge), just without its
         // stamina cost, cooldown, or invulnerability window — this is a
@@ -930,6 +972,31 @@
     }
   }
 
+  function balconyTopAt(shelf, x, z) {
+    const stepUp = window.PlayerJump?.config?.maxStepUp ?? .25; // Same reachable height band as ordinary balcony walking.
+    return window.DynamicSurfaces?.samplePressurePlate?.(
+      deps.getCurrentArea(), x, z, shelf.y, shelf.y + stepUp,
+    )?.y ?? shelf.y;
+  }
+
+  // Airborne landings on a registered cliff cap or its plate must restore the
+  // same shelf owner used by climbing; the plate does not replace the shelf.
+  function acceptBalconyLanding(shelfId, topY) {
+    const player = deps?.player, net = currentCliffNetwork(); // Resolve only the live area's shelf.
+    const shelf = window.CliffRouteNetwork?.shelfAt?.(net, shelfId);
+    if (!player || !shelf || !Number.isFinite(topY) || Math.abs(topY - shelf.y) > (window.PlayerJump?.config?.maxStepUp ?? .25) + .01) return false;
+    const x = player.x / deps.TILE, z = player.y / deps.TILE; // Validate the real landing footprint before transferring movement ownership.
+    const supported = window.CliffElevatedSurfaces?.canStandOn
+      ? window.CliffElevatedSurfaces.canStandOn(net, shelf.id, x, z, -0.12)
+      : window.CliffRouteNetwork?.shelfContains?.(shelf, x, z, -0.12);
+    if (!supported) return false;
+    player.onCliffBalcony = shelf.id;
+    player._cliffBalconyY = shelf.y; // Store the structural elevation, never the live pressure plate height.
+    player.climbSurfaceY = topY;
+    player.vx = 0; player.vy = 0;
+    return true;
+  }
+
   // Balcony movement keeps the support elevation independent from whichever
   // ground, plateau, or second balcony occupies the exact same X/Z cells.
   function jumpFromBalcony(direction = null) {
@@ -941,6 +1008,7 @@
     const dir = length > 0.25 ? { x: raw.x / length, y: raw.y / length } : { x: shelf.normal.x, y: shelf.normal.z };
     const grid = deps.getActiveGrid();
     const takeoffX = player.x / deps.TILE, takeoffZ = player.y / deps.TILE; // Jump starts at the actual feet, not the authored balcony center.
+    const takeoffY = balconyTopAt(shelf, takeoffX, takeoffZ); // A pressure plate can raise the feet above the shelf.
     let destination = null;
     for (const distance of [0.7, 1.2, 1.8, 2.5, 3.2]) {
       const wx = takeoffX + dir.x * distance, wz = takeoffZ + dir.y * distance;
@@ -955,49 +1023,58 @@
       if ((!Number.isFinite(floor) || floor >= shelf.y - 0.1) && !lower) continue;
       if (validGround && floor >= shelf.y - 0.1) continue; // Do not jump through a plateau roof.
       destination = { x: wx * deps.TILE, y: wz * deps.TILE,
-        surfaceY: lower?.y ?? floor, balconyId: lower?.id || null };
+        surfaceY: lower ? balconyTopAt(lower, wx, wz) : floor, balconyId: lower?.id || null };
       break;
     }
     if (!destination) return false; // Never leap into an ungrounded/unreachable void.
     player.onCliffBalcony = null;
     if (!startScriptedWorldClimb({
       endX: destination.x, endY: destination.y,
-      startWorldY: shelf.y, endWorldY: destination.surfaceY,
+      startWorldY: takeoffY, endWorldY: destination.surfaceY,
       hopCount: 2, shortHops: true
     })) { player.onCliffBalcony = shelf.id; return false; }
     player.climbHopCount = 1;
     player._cliffLandingShelf = destination.balconyId;
     player._climbJumpDownAxis = dir;
     resetClimbTiming(player, { activeS: 0.42, pauseS: 0, bounce: 0.32 });
-    player._climbFall = { dropWorld: Math.max(0, shelf.y - destination.surfaceY), deliberate: true, rolled: true, source: 'ledge jump', dirX: dir.x, dirY: dir.y };
+    player._climbFall = { dropWorld: Math.max(0, takeoffY - destination.surfaceY), deliberate: true, rolled: true, source: 'ledge jump', dirX: dir.x, dirY: dir.y };
     return true;
   }
 
   // A committed directional step off a wilderness balcony is real airborne
   // movement, not a scripted teleport. This deliberately leaves manual
   // jumpFromBalcony alone for its existing authored jump-down/roll action.
-  function fallOffBalconyInAir(raw, outside) {
+  function fallOffBalconyInAir(raw, outside, windFall = null) {
     const player = deps?.player;
     const shelf = window.CliffRouteNetwork?.shelfAt?.(currentCliffNetwork(), player?.onCliffBalcony);
     if (!player || !shelf || player.climbing || !window.PlayerJump?.beginFlight || !outside) return false;
     const length = Math.hypot(Number(raw?.x) || 0, Number(raw?.y) || 0);
     if (length <= 0.01) return false;
     const nx = raw.x / length, nz = raw.y / length; // Normalized movement aimed across the shelf lip.
+    const takeoffY = balconyTopAt(shelf, player.x / deps.TILE, player.y / deps.TILE); // Sample the final standing point inside the lip.
+    if (windFall) { // Wind may request a much longer stride than a manual step: sweep from the real feet to the departure point.
+      const sx = player.x / deps.TILE, sz = player.y / deps.TILE;
+      const count = Math.max(1, Math.ceil(Math.hypot(outside.x - sx, outside.z - sz) / .08));
+      for (let i = 1; i <= count; i++) {
+        const t = i / count;
+        if (window.PlayerJump.canOccupyAir?.(sx + (outside.x - sx) * t, sz + (outside.z - sz) * t, takeoffY) === false) return false;
+      }
+    }
     let launchX = outside.x, launchZ = outside.z; // Actual physical edge is slightly beyond the walkability inset.
     for (let probe = 0; probe < 8; probe++) {
-      if (window.PlayerJump?.canOccupyAir?.(launchX, launchZ, shelf.y) === false) return false;
+      if (window.PlayerJump?.canOccupyAir?.(launchX, launchZ, takeoffY) === false) return false;
       if (!window.CliffRouteNetwork?.shelfContains?.(shelf, launchX, launchZ, 0.02)) break;
       launchX += nx * 0.04; launchZ += nz * 0.04; // Short collision-checked sweep across the final lip; no teleport to the landing tile.
     }
     if (window.CliffRouteNetwork?.shelfContains?.(shelf, launchX, launchZ, 0.02) ||
-        window.PlayerJump?.canOccupyAir?.(launchX, launchZ, shelf.y) === false) return false;
+        window.PlayerJump?.canOccupyAir?.(launchX, launchZ, takeoffY) === false) return false;
     const balconyId = player.onCliffBalcony; // Used only to restore the original support if flight creation fails.
     player.onCliffBalcony = null;
     const flight = window.PlayerJump.beginFlight({
-      x: launchX, y: shelf.y, z: launchZ,
+      x: launchX, y: takeoffY, z: launchZ,
       vx: nx * 0.6, vy: 0, vz: nz * 0.6,
       safeX: player.x / deps.TILE, safeZ: player.y / deps.TILE,
-    }, { source: 'cliff balcony fall', deliberate: true });
+    }, { source: windFall ? 'windblown balcony fall' : 'cliff balcony fall', deliberate: !windFall, windFall });
     if (!flight) { player.onCliffBalcony = balconyId; return false; }
     window.FallSystem?.clearEdgeIntent?.(player);
     player._edgeToe = 0;
@@ -1025,10 +1102,16 @@
     }
     const raw = deps.getMovementInput?.() || { x: 0, y: 0 };
     const length = Math.hypot(raw.x, raw.y);
-    if (length > 0.22) {
-      const distance = Math.min(1, length) * 2.1 * Math.max(0, dt); // Travel in tiles for both the destination and the blocker sweep.
-      const x = player.x / deps.TILE + raw.x / length * distance;
-      const z = player.y / deps.TILE + raw.y / length * distance;
+    const reference = 2.1 * Math.max(0, dt); // Native balcony walk budget, in tiles.
+    const intentX = length > .22 ? raw.x / length * Math.min(1, length) * reference : 0;
+    const intentZ = length > .22 ? raw.y / length * Math.min(1, length) * reference : 0;
+    const rs = window.ResourceSystem;
+    const motion = rs?.hasWindblown?.(player) ? rs.composeMovement?.(player, intentX, intentZ, { mode: 'walk', scalarApplied: true, reference, dt, voluntary: length > .22, airborne: false }) : null;
+    const dx = motion?.x ?? intentX, dz = motion?.y ?? intentZ;
+    const distance = Math.hypot(dx, dz); // Travel in tiles for both the destination and the blocker sweep.
+    if (distance > 1e-6) {
+      const x = player.x / deps.TILE + dx;
+      const z = player.y / deps.TILE + dz;
       const supported = window.CliffElevatedSurfaces?.canStandOn
         ? window.CliffElevatedSurfaces.canStandOn(net, shelf.id, x, z, -0.12)
         : window.CliffRouteNetwork.shelfContains(shelf, x, z, -0.12);
@@ -1046,6 +1129,13 @@
       }
       if(supported&&!blocked) {
         player.x = x * deps.TILE; player.y = z * deps.TILE;
+        if (motion?.wind) rs.commitMovement?.(player, motion, 1);
+      } else if(!blocked && motion?.wind && motion.windStrength > 0 && dx * motion.windX + dz * motion.windY > 1e-6) {
+        // Involuntary downwind movement skips the deliberate hold at the lip.
+        // Never use a scripted fallback if physical collision prevents release.
+        const fell = fallOffBalconyInAir({ x: dx, y: dz }, { x, z }, motion);
+        rs.commitMovement?.(player, motion, fell ? Math.min(1, Math.hypot(player.x / deps.TILE - fromX, player.y / deps.TILE - fromZ) / distance) : 0);
+        if (fell) return true; // Do not run any old shelf logic after physical flight owns the actor.
       } else if(!blocked) {
         // A locked gate stops movement. At a genuine ledge edge the player
         // stops at the lip and must hold outward briefly to step off, so
@@ -1061,6 +1151,7 @@
           }
         }
       }
+      if (motion?.wind && blocked) rs.commitMovement?.(player, motion, 0);
       if (supported && !blocked) { window.FallSystem?.clearEdgeIntent?.(player); player._edgeToe = 0; }
     } else if (player._edgeCommitS) { window.FallSystem?.edgeIntent?.(player, dt, false); player._edgeToe = 0; }
     player.vx = 0; player.vy = 0;
@@ -1080,6 +1171,15 @@
       return true; // Even an already-descending climb must not start a combat dodge.
     }
     if (player._cliffSideStep) return false;
+    if (deps?.getCurrentArea?.() === 'map_i_dev_random_ruin' && !player.dodging) {
+      const move = deps.getMovementInput?.() || { x: 0, y: 0 }; // Used to reserve authored dungeon climbing for a forward Dodge, not Jump.
+      const length = Math.hypot(Number(move.x) || 0, Number(move.y) || 0); // Used to distinguish forward climbing intent from sideways/backward evasive rolls.
+      const forward = length < 0.08 || ((Number(move.x) || 0) * Math.cos(player.angle) + (Number(move.y) || 0) * Math.sin(player.angle)) / length > 0.35;
+      if (forward && window.GameplayInputRouter?.isInCombat?.() !== true) {
+        const world = getWorldClimbTarget(); // Used only on a deliberate dungeon Dodge, preserving ledge/wall climbing without hijacking a jump.
+        if (world?.start?.()) return true;
+      }
+    }
     const net = currentCliffNetwork();
     const shelf = player.onCliffBalcony ? window.CliffRouteNetwork?.shelfAt?.(net, player.onCliffBalcony) : null;
     if (!shelf) return false;
@@ -1098,6 +1198,9 @@
   function jumpAction() {
     const player = deps?.player;
     if (!player) return false;
+    const rideState = deps.getMountRideState?.() || window.Mounts?.rideState || 'none'; // Mounted input bypasses all cliff scans and scripted crossings.
+    if (rideState === 'mounted') return window.Mounts?.rideEntity?._mountHop ? true : !!window.Mounts?.jumpMount?.();
+    if (rideState !== 'none') return false;
     const session = player._cliffRouteSession;
     if (session && player.climbing) {
       if (session.moving) return true;
@@ -1106,19 +1209,20 @@
       if (next) beginRouteHop(player, session, next);
       return true;
     }
-    if (player._freeJump) return window.PlayerJump?.start?.() || false; // No double-jump in air; a new press hops off raised furniture.
+    if (player._freeJump) return window.PlayerJump?.start?.() || false;
     if (player.climbing) return false;
     if (player.onCliffBalcony) return jumpFromBalcony();
     const climb = getClimbTarget();
     if (climb) return startClimb(climb);
+    if (deps?.getCurrentArea?.() === 'map_i_dev_random_ruin') return window.PlayerJump?.start?.() || false; // A dungeon Jump always starts physical jumping; nearby climbable world objects are handled by forward Dodge instead.
     const world = getWorldClimbTarget();
     if (world) { world.start(); return true; }
     return window.PlayerJump?.start?.() || false; // Empty ground still has a valid Jump action.
   }
 
   window.ClimbSystem = {
-    cliffDodge, jumpAction, tryAirGrab,
-    updateBalcony, jumpFromBalcony, fallFromClimb,
+    cliffDodge, jumpAction, tryAirGrab, knockProneOffClimb,
+    updateBalcony, jumpFromBalcony, fallFromClimb, acceptBalconyLanding,
     init,
     getClimbTarget,
     getAimedNest,
@@ -1138,6 +1242,8 @@
     resetAreaBranches,
     registerBranch,
     removeBranchesInBounds,
+    branchOwnedByBounds,
+    cancelBranchClimb,
     debugBranchesFor: (mapId) => (branchesByArea.get(mapId) || []).slice(),
     // Ground height at a world point, in the same THREE-unit convention as
     // branch.baseWorldY/tipWorldY — used by wildlife-cloud-forest-
@@ -1177,6 +1283,7 @@
   const originalGetAimedNest = system.getAimedNest;
   const originalResolveKnockback = system.resolveBranchKnockback;
   const originalRemoveBranchesInBounds = system.removeBranchesInBounds;
+  const originalResetAreaBranches = system.resetAreaBranches;
   const fallenNests = new Set();
   const branchList = area => system.debugBranchesFor?.(area) || [];
   const currentArea = () => deps?.getCurrentArea?.() || null;
@@ -1217,35 +1324,58 @@
     entity.branchSurfaceY = branch.baseWorldY + (branch.tipWorldY - branch.baseWorldY) * clamped;
   }
 
+  function branchRequestKind(entity, branch) {
+    if (entity._climbTargetBranch === branch) return 'climb';
+    if (entity._branchDefense?.branch === branch) return 'defense';
+    if (entity.onBranch === branch || entity.onBranch?.nativeBranch === branch) return 'perched';
+    return null;
+  }
+
+  function reattachBranchRequest(request, branch) {
+    const entity = request.entity; // The entity may have jumped or changed targets before a chunk finished rebuilding.
+    if (branchRequestKind(entity, request.branch) !== request.kind) return;
+    if (request.kind === 'climb') {
+      entity._climbTargetBranch = branch;
+      entity.climbEndX = branch.baseX;
+      entity.climbEndY = branch.baseY;
+      entity.climbSurfaceEndY = branch.baseWorldY;
+    } else if (request.kind === 'defense') {
+      const state = entity._branchDefense;
+      state.branch = branch;
+      state.endX = branch.baseX + (branch.tipX - branch.baseX) * state.targetT;
+      state.endY = branch.baseY + (branch.tipY - branch.baseY) * state.targetT;
+      state.endSurfaceY = branch.baseWorldY + (branch.tipWorldY - branch.baseWorldY) * state.targetT;
+    } else seatBranchAt(entity, branch, request.t);
+  }
+
   system.registerBranch = (area, branch) => {
     if (branch) {
       branch.id = branch.id || String(area) + ':' + String(branch.col) + ',' + String(branch.row);
       branch.felled = !!branch.felled;
+      branch._streamRetired = false;
     }
     originalRegister?.(area, branch);
-    const areaMap = branch && pendingReattach.get(area);
+    if (!branch || branch.felled) return;
+    const areaMap = pendingReattach.get(area);
     const waiting = areaMap?.get(reattachKey(branch));
     if (!waiting?.length) return;
-    for (const request of waiting) seatBranchAt(request.entity, branch, request.t);
+    for (const request of waiting) reattachBranchRequest(request, branch);
     areaMap.delete(reattachKey(branch));
   };
 
   system.removeBranchesInBounds = (area, bounds) => {
-    const tile = deps?.TILE || 1;
-    const doomed = bounds ? branchList(area).filter(branch => {
-      const col = Math.floor(branch.baseX / tile), row = Math.floor(branch.baseY / tile);
-      return col >= bounds.colStart && col < bounds.colEnd && row >= bounds.rowStart && row < bounds.rowEnd;
-    }) : [];
+    const doomed = bounds ? branchList(area).filter(branch => system.branchOwnedByBounds(branch, bounds)) : [];
     if (doomed.length) {
       const entities = [deps?.player, ...(deps?.hostileObjects || []), ...(deps?.companionObjects || [])].filter(Boolean);
       for (const branch of doomed) {
         for (const entity of entities) {
-          if (entity.onBranch !== branch && entity.onBranch?.nativeBranch !== branch) continue; // Includes wild animals perched via the global Shadewood adapter.
+          const kind = branchRequestKind(entity, branch);
+          if (!kind) continue; // Includes active climbs, defenders and wild animals using the global perch adapter.
           if (!pendingReattach.has(area)) pendingReattach.set(area, new Map());
           const key = reattachKey(branch);
           const areaMap = pendingReattach.get(area);
           const list = areaMap.get(key) || [];
-          list.push({ entity, t: entity.branchT, branch });
+          list.push({ entity, t: entity.branchT, branch, kind });
           areaMap.set(key, list);
         }
       }
@@ -1265,9 +1395,9 @@
             // the tile genuinely stopped growing a tree. Any other value
             // (a fresh branch, or null from an unrelated jump-down/knockback
             // in the meantime) means this request already resolved.
-            if (request.entity.onBranch !== request.branch
-                && request.entity.onBranch?.nativeBranch !== request.branch) continue;
-            releaseBranchEntity(request.entity, request.branch, 'branch no longer present after area rebuild');
+            if (branchRequestKind(request.entity, request.branch) !== request.kind) continue;
+            if (request.kind === 'climb') system.cancelBranchClimb(request.entity, request.branch);
+            else releaseBranchEntity(request.entity, request.branch, 'branch no longer present after area rebuild');
           }
           areaMap.delete(key);
         }
@@ -1276,7 +1406,14 @@
     return originalRemoveBranchesInBounds?.(area, bounds);
   };
 
+  system.resetAreaBranches = area => {
+    // Full scene rebuilds must invalidate the same active branch references as chunk unloads.
+    system.removeBranchesInBounds(area, { colStart: -Infinity, rowStart: -Infinity, colEnd: Infinity, rowEnd: Infinity });
+    originalResetAreaBranches?.(area);
+  };
+
   system.getClimbTarget = () => {
+    if ((deps?.getMountRideState?.() || window.Mounts?.rideState || 'none') !== 'none') return null;
     const player = deps?.player;
     if (player?.onBranch && !player.onBranch.felled) {
       const angle = Number(player.angle) || 0;
@@ -1285,7 +1422,7 @@
       return { type: 'branchJumpDown', mode: 'manual', dir: { x: Math.cos(angle), y: Math.sin(angle) } };
     }
     const target = originalGetClimbTarget?.();
-    return target?.branch?.felled ? null : target;
+    return target?.branch?.felled || target?.branch?._streamRetired ? null : target;
   };
 
   function nestBox(branch, nest) {
@@ -1310,12 +1447,12 @@
 
   function rayFocusedNest(branch, nest) {
     const ray = deps?.getPlayerInteractionRay?.() || deps?.getPlayerAimRay?.();
-    if (!ray || !window.RangedWeapons?.focusCandidates) return null;
-    const focus = window.RangedWeapons.focusCandidates([{
+    if (!ray || !(window.InteractionTargeting || window.RangedWeapons)?.focusCandidates) return null;
+    const focus = (window.InteractionTargeting || window.RangedWeapons).focusCandidates([{
       type: 'nest', id: nest.id, data: nest, box: nestBox(branch, nest),
     }], 24);
     if (!focus?.candidate?.data) return null;
-    const hostile = window.RangedWeapons.focusedHostile?.(24);
+    const hostile = (window.InteractionTargeting || window.RangedWeapons).focusedHostile?.(24);
     if (hostile && hostile.distanceWorld <= focus.distanceWorld + 0.05) return null;
     window.DebugHitboxes?.noteInteractionFocus?.(focus);
     return focus.candidate.data;
@@ -1338,10 +1475,10 @@
     }
     if (!candidates.length) return null;
     const ray = deps?.getPlayerInteractionRay?.() || deps?.getPlayerAimRay?.();
-    if (!ray || !window.RangedWeapons?.focusCandidates) return null;
-    const focus = window.RangedWeapons.focusCandidates(candidates, 24);
+    if (!ray || !(window.InteractionTargeting || window.RangedWeapons)?.focusCandidates) return null;
+    const focus = (window.InteractionTargeting || window.RangedWeapons).focusCandidates(candidates, 24);
     if (!focus?.candidate?.data) return null;
-    const hostile = window.RangedWeapons.focusedHostile?.(24);
+    const hostile = (window.InteractionTargeting || window.RangedWeapons).focusedHostile?.(24);
     if (hostile && hostile.distanceWorld <= focus.distanceWorld + 0.05) return null;
     window.DebugHitboxes?.noteInteractionFocus?.(focus);
     return focus.candidate.data;
@@ -1386,6 +1523,7 @@
       for (const entity of collection) if (entity && !entities.includes(entity)) entities.push(entity);
     }
     for (const entity of entities) {
+      if (system.cancelBranchClimb(entity, branch)) continue;
       const fall = releaseBranchEntity(entity, branch, 'tree fell beneath branch');
       if (fall) falls.push(fall);
     }

@@ -19,7 +19,7 @@ assert.match(portrait, /new URL\(configuredBase, baseHref\)\.href/,
   'portrait asset base must be resolved against the actual document URL before deriving fallbacks');
 assert.doesNotMatch(portrait, /Promise\.any\(uniqueCandidates/,
   'portrait loading must not race the fallback URL alongside a valid primary URL');
-assert.match(portrait, /chain\.catch\(\(\) => tryLoadUrl\(url\)\)/,
+assert.match(portrait, /uniqueCandidates\.reduce\(\s*\(chain, url\) => chain\.catch\(\(\) => \{[\s\S]*?return shared \|\| tryLoadUrl\(url\);\s*\}\),\s*Promise\.reject\(\)/,
   'portrait fallback should only be attempted after the primary URL fails');
 
 const docsPage = 'https://raw.githack.com/Oolnokk/HobunjiHollowUnity/commit/docs/index.html';

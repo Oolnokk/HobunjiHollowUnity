@@ -25,7 +25,13 @@
   // instead of waiting out a real (or simulated) day/night cycle — see
   // jumpTime/forceNpcToTestStation/forceNpcToRedirectedTestStation.
   let deps = null;
-  function init(injectedDeps) { deps = injectedDeps; }
+  function init(injectedDeps) {
+    deps = injectedDeps;
+    walkerIndexById.clear(); walkerIndexList = null; walkerIndexAtMs = -Infinity;
+    tothalShelterAssignments.clear(); // Do not retain a prior world's generated doorway references.
+    floodShelterAssignmentsByNpcId.clear(); floodShelterTownAreaCache.clear();
+    floodShelterTownBuildingLinks = null; floodShelterEmergencyWasActive = false;
+  }
 
   function shouldDeferCavernLoad(area) {
     // Cave residents keep their logical schedule while unseen; generating their heavy SDF interior belongs to player entry, not an ambient NPC station lookup.
@@ -72,15 +78,17 @@
   // someone nearby already leading to join instead).
   function listInstrumentPerformers() {
     const out = [];
+    const recitalOwnsTown = window.FestivalSystem?.storyStagePending?.() === true; // One check for both discovery paths, including stale ordinary-town schedule leases.
+    const muted = walker => recitalOwnsTown && (walker?.area === 'town' || walker?.area === 'map_hobunji_town'); // Other maps retain their independent musicians.
     for (const def of INSTRUMENT_NPC_DEFS) {
       const walker = deps.npcWalkers.find(w => w.rec?.id === def.npcId);
-      if (walker && isNpcOnDutyAtStation(walker, def.stationLabel)) {
+      if (walker && !muted(walker) && isNpcOnDutyAtStation(walker, def.stationLabel)) {
         out.push({ npcId: def.npcId, name: walker.rec?.name || def.npcId, area: walker.area, songId: def.songId });
       }
     }
     for (const walker of deps.npcWalkers) {
       const target = walker.currentScheduleTarget; // Any authored music station can host a performer, including temporary layouts.
-      if (out.some(entry => entry.npcId === walker.rec?.id) || target?.toolKey !== 'kurraya' || !target.roles?.includes('music-performance') || !isNpcOnDutyAtStation(walker, target.label)) continue;
+      if (muted(walker) || out.some(entry => entry.npcId === walker.rec?.id) || target?.toolKey !== 'kurraya' || !target.roles?.includes('music-performance') || !isNpcOnDutyAtStation(walker, target.label)) continue;
       const songId = INSTRUMENT_NPC_DEFS.find(def => def.npcId === walker.rec?.id)?.songId || 'when-the-kininjis-bloom';
       out.push({ npcId: walker.rec.id, name: walker.rec.name || walker.rec.id, area: walker.area, songId });
     }
@@ -150,11 +158,33 @@
   }
 
   const npcStationsById = new Map(); // stationId → { id, label, area, c, r, rotY, pose, toolKey, toolIntervalSec, ... }
+  const logicalStationsById = new Map(); // Authored station metadata, independent of any rendered building.
   const mapStationIds = new Map(); // Area-owned station IDs removed when its editable map/layout is replaced.
   const floodShelterAssignmentsByNpcId = new Map(); // Used to keep each NPC committed to one shelter/seat for the whole flood emergency instead of retargeting every planner tick.
   let floodShelterTownBuildingLinks = null; // Used to cache direct town-to-building doors for one emergency; cleared when schedules resume.
   let floodShelterEmergencyWasActive = false; // Used to clear cached shelter commitments once flood hysteresis releases.
   const floodShelterTownAreaCache = new Map(); // area -> bool; resolveNpcScheduleTarget runs per NPC per frame, so the town-exposure BFS is memoized for one emergency.
+  const WALKER_INDEX_TTL_MS = 100; // Refreshes the shared NPC id index at most ten times per second, including normal scheduling.
+  const walkerIndexById = new Map(); // NPC id -> live walker, shared by agenda presence checks and both shelter paths.
+  let walkerIndexList = null; // Array identity used to invalidate the shared index after scene/world reinitialization.
+  let walkerIndexLength = -1; // Array count used to invalidate additions/removals immediately.
+  let walkerIndexAtMs = -Infinity; // Time of last rebuild, preventing per-NPC linear scans at 6 Hz.
+  let walkerIndexBuilds = 0; // Mobile diagnostic counts roster index rebuilds.
+  function walkerForNpcId(id) {
+    if (id === null || id === undefined) return null;
+    const walkers = deps?.npcWalkers || [];
+    const at = typeof performance !== 'undefined' ? performance.now() : Date.now(); // Scheduler uses this same monotonic browser clock.
+    if (walkers !== walkerIndexList || walkers.length !== walkerIndexLength
+        || at < walkerIndexAtMs || at - walkerIndexAtMs >= WALKER_INDEX_TTL_MS) {
+      walkerIndexById.clear();
+      for (const walker of walkers) if (walker?.rec?.id !== undefined) walkerIndexById.set(walker.rec.id, walker);
+      walkerIndexList = walkers;
+      walkerIndexLength = walkers.length;
+      walkerIndexAtMs = at;
+      walkerIndexBuilds++;
+    }
+    return walkerIndexById.get(id) || null;
+  }
 
   // Optional ambient gaze target — see game.js's _applyNpcAmbientLook, which
   // reads this off whatever station an idling/seated NPC currently resolves
@@ -179,6 +209,7 @@
       c, r,
       rotY: Number.isFinite(station.rotY) ? station.rotY : 0,
       pose: station.pose || 'stand',
+      floorSeat: station.floorSeat === true, // Authored ground seats use the existing seated pose without a furniture instance.
       furnitureKey: (deps.decorativeFurnitureDefs?.[station.furnitureKey] ? station.furnitureKey : '')
         || deps.getDecorativeFurnitureKeyByItemKey?.(station.furnitureKey)
         || station.furnitureKey
@@ -227,8 +258,40 @@
     });
     if (changed) targetRevision++;
   }
-  function resolveNpcStationTarget(stationId) {
-    const station = npcStationsById.get(stationId);
+  // Agenda data names chairs by tile (furniture_chair_<area>_<col>_<row>),
+  // but a chair with a furniture instance id registers as
+  // furniture_chair_<area>_<furnitureId>. A tile-form id that is not
+  // registered resolves to the chair on that tile, under its real id, so
+  // occupancy and seating see one seat.
+  const TILE_CHAIR_ID = /^furniture_chair_(.+)_(\d+)_(\d+)$/;
+  function chairOnTile(stationId, stations = npcStationsById) {
+    const match = TILE_CHAIR_ID.exec(String(stationId || ''));
+    if (!match) return null;
+    const area = match[1], c = Number(match[2]), r = Number(match[3]);
+    for (const station of stations.values()) {
+      if (station.area === area && station.c === c && station.r === r && station.pose === 'sit'
+        && String(station.id).startsWith('furniture_chair_')) return station;
+    }
+    return null;
+  }
+  function replaceLogicalMapStations(entries) {
+    logicalStationsById.clear();
+    for (const { area, stations } of entries || []) for (const source of stations || []) {
+      const station = normalizeNpcStation(source, area);
+      if (station) logicalStationsById.set(station.id, station);
+    }
+    targetRevision++;
+  }
+  function logicalStationAvailable(station) {
+    return station && station.area !== deps.getCurrentArea?.() && !deps.buildingScenes?.get?.(station.area);
+  }
+  function shouldDeferUnoccupiedLoad(area) {
+    return !!area && area !== deps.getCurrentArea?.() && (window.ActorRegistry?.playerCount?.() || 1) <= 1;
+  }
+  function resolveNpcStationTarget(stationId, { deferUnoccupied = false } = {}) {
+    const candidate = deferUnoccupied ? logicalStationsById.get(stationId) || chairOnTile(stationId,logicalStationsById) : null;
+    const station = npcStationsById.get(stationId) || chairOnTile(stationId)
+      || (logicalStationAvailable(candidate) ? candidate : null);
     return station ? { ...station, stationId: station.id } : null;
   }
   function replaceMapNpcStations(stations, area) {
@@ -245,18 +308,24 @@
   // "any music-performance spot" instead of a literal station id (design
   // doc §15). Returned objects have the same shape resolveNpcStationTarget
   // produces (station data + `stationId`).
-  function findStationsByRole(role, { area } = {}) {
+  function findStationsByRole(role, { area, deferUnoccupied = false } = {}) {
     const out = [];
     for (const station of npcStationsById.values()) {
       if (!station.roles || !station.roles.includes(role)) continue;
       if (area && station.area !== area) continue;
       out.push({ ...station, stationId: station.id });
     }
+    if (deferUnoccupied) for (const station of logicalStationsById.values()) {
+      if (!logicalStationAvailable(station) || npcStationsById.has(station.id) || !station.roles?.includes(role)
+          || (area && station.area !== area)) continue;
+      out.push({ ...station, stationId: station.id });
+    }
     return out;
   }
 
   function _townFloodEmergencyActive() {
-    const active = !!window.WaterSystem?.isTownFloodEmergency?.(); // Used to gate the schedule override from WaterSystem's hysteretic town flood state.
+    const storm = (window.TothalBlizzard?.currentState?.()?.storm || 0) > 0.01; // Town residents seek real indoor stations while the entire wilderness is stormbound.
+    const active = !!window.WaterSystem?.isTownFloodEmergency?.() || storm; // Reuse the existing shelter assignment/seat reservation pipeline.
     if (!active && floodShelterEmergencyWasActive) {
       floodShelterAssignmentsByNpcId.clear();
       floodShelterTownBuildingLinks = null;
@@ -357,6 +426,9 @@
   }
 
   function _floodShelterTarget(rec, assignment) {
+    const storm = (window.TothalBlizzard?.currentState?.()?.storm || 0) > 0.01; // Only changes human-facing labels; uses identical real building/seat logic.
+    const seeking = storm ? 'Seeking blizzard shelter' : 'Seeking flood shelter';
+    const sheltered = storm ? 'Sheltering from Tothal blizzard' : 'Sheltering from flood';
     const scene = deps.buildingScenes?.get?.(assignment.buildingArea);
     if (!scene) {
       // buildingScenes holds a null sentinel while a load is in flight; loadBuildingScene
@@ -364,12 +436,12 @@
       if (!deps.buildingScenes?.has?.(assignment.buildingArea)) deps.loadBuildingScene?.(assignment.buildingArea);
       return {
         area: 'town', c: assignment.entranceC, r: assignment.entranceR, pose: 'stand',
-        activity: 'Seeking flood shelter', floodShelterWaitingForInterior: true,
+        activity: seeking, floodShelterWaitingForInterior: true,
       };
     }
 
     const seat = _pickShelterSeat(rec, assignment);
-    if (seat) return { ...seat, stationId: seat.stationId || seat.id, pose: 'sit', activity: 'Sheltering from flood' };
+    if (seat) return { ...seat, stationId: seat.stationId || seat.id, pose: 'sit', activity: sheltered };
 
     const fallback = assignment.scheduledArea === assignment.buildingArea
       && Number.isFinite(assignment.scheduledC) && Number.isFinite(assignment.scheduledR)
@@ -380,23 +452,34 @@
     if (!fallback) {
       return {
         area: 'town', c: assignment.entranceC, r: assignment.entranceR, pose: 'stand',
-        activity: 'Seeking flood shelter', floodShelterWaitingForInterior: true,
+        activity: seeking, floodShelterWaitingForInterior: true,
       };
     }
-    return { area: assignment.buildingArea, c: fallback.c, r: fallback.r, pose: 'stand', activity: 'Sheltering from flood' };
+    return { area: assignment.buildingArea, c: fallback.c, r: fallback.r, pose: 'stand', activity: sheltered };
   }
 
   function applyTownFloodShelter(rec, normalTarget) {
+    if (!normalTarget && (window.TothalBlizzard?.currentState?.()?.storm || 0) > 0.01) {
+      const walker = walkerForNpcId(rec?.id); // Shared indexed lookup also serves unscheduled residents.
+      if (walker?.area === 'town' && Number.isFinite(walker.root?.position?.x) && Number.isFinite(walker.root?.position?.z))
+        normalTarget = { area: 'town', c: walker.root.position.x - 0.5, r: walker.root.position.z - 0.5, activity: 'Seeking blizzard shelter' };
+    }
     if (!normalTarget || !_townFloodEmergencyActive()) return normalTarget;
     const shelterLinks = _townBuildingShelterLinks();
     if (!shelterLinks.length) return normalTarget;
-    const walker = (deps.npcWalkers || []).find(candidate => candidate.rec?.id === rec?.id) || null; // Used to include NPCs currently caught outdoors in town even when today's schedule points elsewhere.
+    const walker = walkerForNpcId(rec?.id); // Includes anyone actually outdoors without rescanning all NPCs.
+    const storm = (window.TothalBlizzard?.currentState?.()?.storm || 0) > 0.01; // Town shelter is not a destination for residents currently in another region.
+    if (storm && walker?.area && !_areaBelongsToTown(walker.area, shelterLinks)) {
+      floodShelterAssignmentsByNpcId.delete(rec?.id);
+      return normalTarget;
+    }
     let assignment = floodShelterAssignmentsByNpcId.get(rec?.id);
 
     if (!assignment) {
       const targetArea = deps.normalizeNpcArea(normalTarget.area || '');
-      const walkerArea = deps.normalizeNpcArea(walker?.area || '');
-      const townExposed = _areaBelongsToTown(targetArea, shelterLinks) || _areaBelongsToTown(walkerArea, shelterLinks);
+      const walkerArea = walker?.area ? deps.normalizeNpcArea(walker.area) : null;
+      const walkerInTown = !!walkerArea && _areaBelongsToTown(walkerArea, shelterLinks);
+      const townExposed = storm && walkerArea ? walkerInTown : _areaBelongsToTown(targetArea, shelterLinks) || walkerInTown;
       if (!townExposed) return normalTarget;
 
       // Already indoors in a town building → shelter in place. Routing them to
@@ -436,9 +519,10 @@
       ...shelter,
       semanticActivity: 'floodShelter',
       obligation: 'critical',
-      plannerSource: 'flood-emergency',
+      plannerSource: (window.TothalBlizzard?.currentState?.()?.storm || 0) > 0.01 ? 'tothal-blizzard' : 'flood-emergency',
       plannerStatus: 'READY',
       floodShelter: true,
+      tothalBlizzardShelter: (window.TothalBlizzard?.currentState?.()?.storm || 0) > 0.01,
       floodShelterBuildingArea: assignment.buildingArea,
       floodShelterScheduledArea: assignment.scheduledArea,
       floodShelterScheduledC: assignment.scheduledC,
@@ -450,6 +534,7 @@
     const assignment = npcId ? floodShelterAssignmentsByNpcId.get(String(npcId)) || null : null; // Used by mobile-friendly debug output for one NPC without dumping every schedule record.
     return {
       emergency: _townFloodEmergencyActive(),
+      tothalBlizzard: (window.TothalBlizzard?.currentState?.()?.storm || 0) > 0.01,
       water: window.WaterSystem?.debugFloodSnapshot?.()?.town || null,
       assignment: assignment ? { ...assignment } : null,
       assignmentCount: floodShelterAssignmentsByNpcId.size,
@@ -483,7 +568,7 @@
   // resolveNpcScheduleTarget) so that name could become the new
   // agenda/planner-aware bridge below without disturbing this function's
   // own logic at all.
-  function resolveLegacyNpcScheduleTarget(rec) {
+  function resolveLegacyNpcScheduleTarget(rec, options = {}) {
     const hooks = rec?.scheduleHooks || {};
     const now = currentGameMinutes();
     for (const rule of hooks.rules || []) {
@@ -493,18 +578,19 @@
       const ruleActive = isNowWithinNpcRuleWindow(now, start, end)
         && isNpcRuleActiveOnDay(rule, weekdayOfNpcRuleStart(now, start, end)); // Early-morning tail belongs to the preceding scheduled weekday.
       if (ruleActive && rule.stationId) {
-        const stationTarget = resolveNpcStationTarget(rule.stationId);
+        const stationTarget = resolveNpcStationTarget(rule.stationId, options);
         if (stationTarget) return { ...stationTarget, routeId: rule.routeId || null, activity: rule.activity || '' };
         // The station's building scene may simply not have been visited/loaded
         // yet this session (its npcStations only register once it loads) —
         // warm it up so the lookup succeeds on a later tick, and throttle the
         // warning instead of spamming it every tick until that load completes.
         const missingArea = deps.normalizeNpcArea(rule.area ?? rule.mapId ?? hooks.defaultMapId ?? 'town');
-        const deferredCavern = shouldDeferCavernLoad(missingArea); // Used to prevent remote den carving and to report why the station is still unregistered.
-        if (deps.isBuildingArea(missingArea) && !deferredCavern && !deps.buildingScenes.has(missingArea)) deps.loadBuildingScene(missingArea);
+        const deferredCavern = shouldDeferCavernLoad(missingArea);
+        const deferScene = deferredCavern || (options.deferUnoccupied && shouldDeferUnoccupiedLoad(missingArea)); // Used to prevent remote den carving and to report why the station is still unregistered.
+        if (deps.isBuildingArea(missingArea) && !deferScene && !deps.buildingScenes.has(missingArea)) deps.loadBuildingScene(missingArea);
         const warnKey = `${rec?.id || 'npc'}|${rule.stationId}`;
         if (logScheduleKeyOnce(warnKey)) {
-          window.__farmLog?.(`[schedule] ${rec?.id || 'npc'}: stationId "${rule.stationId}" not found (${deferredCavern ? 'cave scene deferred until player entry' : `warming up ${missingArea}`})`, 'warn');
+          window.__farmLog?.(`[schedule] ${rec?.id || 'npc'}: stationId "${rule.stationId}" not found (${deferredCavern ? 'cave scene deferred until player entry' : deferScene ? 'unoccupied scene deferred until player entry' : `warming up ${missingArea}`})`, 'warn');
         }
       }
       const c = rule.c ?? rule.position?.c;
@@ -538,11 +624,11 @@
       if ((shared.excludeNpcIds || []).includes(rec?.id)) continue;
       const ids = shared.stationIds || [];
       if (!ids.length) continue;
-      const target = resolveNpcStationTarget(ids[hashNpcIdToIndex(rec?.id, ids.length)]);
+      const target = resolveNpcStationTarget(ids[hashNpcIdToIndex(rec?.id, ids.length)], options);
       if (target) return { ...target, activity: shared.label || shared.id || 'Shared Event' };
     }
     if (hooks.defaultStationId) {
-      const stationTarget = resolveNpcStationTarget(hooks.defaultStationId);
+      const stationTarget = resolveNpcStationTarget(hooks.defaultStationId, options);
       if (stationTarget) return stationTarget;
       const missingDefaultKey = `${rec?.id || 'npc'}|default|${hooks.defaultStationId}`; // Warn once per missing default instead of once per rendered frame.
       if (logScheduleKeyOnce(missingDefaultKey)) window.__farmLog?.(`[schedule] ${rec?.id || 'npc'}: defaultStationId "${hooks.defaultStationId}" not found`, 'warn');
@@ -564,7 +650,7 @@
   }
 
   function hasExistingNpcWalker(rec) {
-    return (deps.npcWalkers || []).some(w => w.rec?.id === rec?.id);
+    return !!walkerForNpcId(rec?.id); // Normal agenda presence checks share the same O(N)-per-batch index.
   }
 
   // The real entry point every call site in game.js uses (spawnScheduledNpcs,
@@ -595,19 +681,22 @@
   let targetRevision = 0; // Invalidates all walker decision leases when a dynamic override changes.
   const NEAR_DECISION_MS = 160; // Active-area destination selection at ~6Hz instead of render cadence.
   const FAR_DECISION_MS = 500; // Off-area agendas need fewer polls; movement remains independently updated.
-  const targetOverrides = new Map(); // ownerId → provider, insertion-ordered.
-  function registerTargetOverride(ownerId, provider) {
+  const targetOverrides = new Map(); // ownerId → provider/priority; equal-priority providers retain their existing insertion order.
+  let orderedTargetOverrides = []; // Pre-sorted on registration, not in the per-NPC schedule decision path.
+  function registerTargetOverride(ownerId, provider, priority = 0) {
     const id = String(ownerId || '').trim();
     if (!id) return false;
-    if (typeof provider === 'function') targetOverrides.set(id, provider);
+    const rank = Number(priority); // Special scenes can temporarily override social/dining schedules without changing normal priorities.
+    if (typeof provider === 'function') targetOverrides.set(id, {provider,priority:Number.isFinite(rank) ? rank : 0});
     else targetOverrides.delete(id);
+    orderedTargetOverrides = [...targetOverrides.entries()].sort((a,b) => b[1].priority - a[1].priority);
     targetRevision++;
     return true;
   }
   function resolveTargetOverride(rec) {
-    if (!targetOverrides.size || !rec?.id) return null;
+    if (!orderedTargetOverrides.length || !rec?.id) return null;
     let hasWalker = null; // Resolved lazily; most providers bail out on npc id first.
-    for (const [ownerId, provider] of targetOverrides) {
+    for (const [ownerId, {provider}] of orderedTargetOverrides) {
       try {
         const target = provider(rec, { get hasExistingWalker() { if (hasWalker === null) hasWalker = hasExistingNpcWalker(rec); return hasWalker; } });
         if (target) return { ...target, area: deps.normalizeNpcArea(target.area), overrideOwner: ownerId };
@@ -618,9 +707,60 @@
     return null;
   }
 
-  function resolveNpcScheduleTarget(rec) {
+  const tothalShelterAssignments = new Map(); // Stable per-NPC nearest doorway; avoids retargeting every 160ms during the storm.
+  function applyTothalWildernessShelter(rec, target) {
+    const storm = window.TothalBlizzard?.currentState?.()?.storm || 0; // Shared calendar event, not the daily rain forecast.
+    if (storm <= 0.01) {
+      if (tothalShelterAssignments.size) tothalShelterAssignments.clear();
+      return target;
+    }
+    if (!rec?.id || target?.floodShelter || target?.tothalBlizzardShelter) return target;
+    const walker = walkerForNpcId(rec.id); // Existing resident in any area; indexed rather than an O(N²) search per decision batch.
+    if (!target && walker?.root && Number.isFinite(walker.root.position?.x) && Number.isFinite(walker.root.position?.z))
+      target = { area: walker.area, c: walker.root.position.x - 0.5, r: walker.root.position.z - 0.5, activity: 'Seeking blizzard shelter' };
+    if (!target) return null;
+    const walkerArea = walker?.area ? deps.normalizeNpcArea(walker.area) : null; // Missing actors use their scheduled area, not normalizeNpcArea's farm fallback.
+    if (walkerArea?.startsWith('map_i_') && Number.isFinite(walker?.root?.position?.x) && Number.isFinite(walker?.root?.position?.z)) {
+      return { area: walkerArea, c: walker.root.position.x - 0.5, r: walker.root.position.z - 0.5,
+        pose: 'stand', activity: 'Sheltering from Tothal blizzard', obligation: 'critical',
+        plannerSource: 'tothal-blizzard', tothalBlizzardShelter: true }; // Already inside: never send anyone back into the snow.
+    }
+    const area = walkerArea || deps.normalizeNpcArea(target.area || '');
+    if (area === 'town' || (area !== 'farm' && !window.TothalBlizzard?.wilderness?.(area))) return target;
+    let assignment = tothalShelterAssignments.get(rec.id);
+    if (!assignment || assignment.area !== area) {
+      const links = window.NpcPathfinding?.areaLinksFrom?.(area, { warmBuildings: false }) || []; // Reuse authored door graph without eagerly generating cave interiors.
+      const anchor = walkerArea === area && Number.isFinite(walker?.root?.position?.x)
+        ? { c: walker.root.position.x - 0.5, r: walker.root.position.z - 0.5 }
+        : { c: target.c, r: target.r }; // Choose the nearest real doorway to where this NPC actually is.
+      if (!Number.isFinite(anchor.c) || !Number.isFinite(anchor.r)) return target;
+      let closest = null, best = Infinity; // Single pass through the authored door graph; no sorting or intermediate array.
+      for (const link of links) {
+        if (!String(link.toArea || '').startsWith('map_i_') || !Number.isFinite(link.exit?.c) || !Number.isFinite(link.exit?.r)
+            || !Number.isFinite(link.spawn?.c) || !Number.isFinite(link.spawn?.r)) continue;
+        const dx = link.exit.c - anchor.c, dy = link.exit.r - anchor.r;
+        const distance = dx * dx + dy * dy;
+        if (distance < best) { best = distance; closest = link; }
+      }
+      if (!closest) return target;
+      assignment = { area, link: closest };
+      tothalShelterAssignments.set(rec.id, assignment);
+    }
+    const link = assignment.link; // NpcPathfinding owns transitions and routes to the indoor spawn.
+    return { area: link.toArea, c: link.spawn.c, r: link.spawn.r, pose: 'stand',
+      activity: 'Sheltering from Tothal blizzard', obligation: 'critical',
+      plannerSource: 'tothal-blizzard', tothalBlizzardShelter: true };
+  }
+
+  function resolveNpcScheduleTarget(rec, options = {}) {
+    const tribalStation = window.TribalGreatCamps?.fixedTarget?.(rec); // Chiefs and their attendants hold stable interior stations through migration.
+    if (tribalStation) return { ...tribalStation };
     const overrideTarget = resolveTargetOverride(rec);
-    if (overrideTarget) return overrideTarget;
+    if (overrideTarget) {
+      // Preserve main's normal override precedence outside the Tothal event.
+      if ((window.TothalBlizzard?.currentState?.()?.storm || 0) <= 0.01) return overrideTarget;
+      return applyTothalWildernessShelter(rec, applyTownFloodShelter(rec, overrideTarget));
+    }
     const visitor = getVisitorPresence(rec); // Used to make visitor absence override agenda/free-time fallbacks.
     if (visitor) {
       const hasWalker = hasExistingNpcWalker(rec); // Used to distinguish an arrival spawn from an existing visitor's departure walk.
@@ -631,20 +771,22 @@
       };
       if (!visitor.active) {
         const departureTarget = hasWalker ? { ...entrance, activity: 'departing town', visitorDeparture: true } : null; // Used as the normal visitor lifecycle target before flood sheltering gets a chance to suspend departure.
-        return applyTownFloodShelter(rec, departureTarget);
+        return applyTothalWildernessShelter(rec, applyTownFloodShelter(rec, departureTarget));
       }
       if (!hasWalker) {
         const arrivalTarget = { ...entrance, activity: 'arriving in town', visitorArrival: true }; // Used as the normal visitor arrival target before a severe flood redirects them indoors.
-        return applyTownFloodShelter(rec, arrivalTarget);
+        return applyTothalWildernessShelter(rec, applyTownFloodShelter(rec, arrivalTarget));
       }
     }
+    const resolveOptions = { deferUnoccupied: !!(options.logical || options.deferUnoccupied) && (window.ActorRegistry?.playerCount?.() || 1) <= 1 };
+    const legacyResolve = record => resolveLegacyNpcScheduleTarget(record, resolveOptions);
     const normalTarget = !window.NpcActivityPlanner
-      ? resolveLegacyNpcScheduleTarget(rec)
+      ? legacyResolve(rec)
       : window.NpcActivityPlanner.resolveNpcTarget(rec, {
-          legacyResolve: resolveLegacyNpcScheduleTarget,
-          hasExistingWalker: hasExistingNpcWalker(rec),
+          legacyResolve, deferUnoccupied: resolveOptions.deferUnoccupied,
+          hasExistingWalker: !options.logical && hasExistingNpcWalker(rec), // Unobserved residents use authored destinations without live reactive free-time decisions.
         }) || null; // Used to preserve the NPC's intended schedule location as the anchor for choosing the nearest flood shelter.
-    return applyTownFloodShelter(rec, normalTarget);
+    return applyTothalWildernessShelter(rec, applyTownFloodShelter(rec, normalTarget));
   }
 
   function resolveNpcScheduleTargetCached(walker, visibleArea = true) {
@@ -653,7 +795,7 @@
     const day = deps?.calendar?.day; // Day changes invalidate a cached agenda immediately.
     const time01 = deps?.calendar?.time01; // Clock jumps from dev tools or scenes invalidate without waiting for the lease.
     const record = walker.rec;
-    const floodEmergency = !!window.WaterSystem?.isTownFloodEmergency?.(); // Emergencies should interrupt cached ordinary station routines immediately.
+    const floodEmergency = !!window.WaterSystem?.isTownFloodEmergency?.() || (window.TothalBlizzard?.currentState?.()?.storm || 0) > 0.01; // Shelter transitions invalidate decision leases immediately. // Emergencies should interrupt cached ordinary station routines immediately.
     const cache = walker._npcScheduleDecision; // Walker-local cache avoids a global traversal and repeated planner allocation.
     const timeJumped = cache && Number.isFinite(time01) && Number.isFinite(cache.time01) &&
       (time01 < cache.time01 - 0.01 || time01 - cache.time01 > 0.02);
@@ -662,7 +804,7 @@
         cache.hooks === record.scheduleHooks && cache.rules === record.scheduleHooks?.rules &&
         cache.day === day && cache.floodEmergency === floodEmergency &&
         cache.revision === targetRevision) return cache.target;
-    const target = resolveNpcScheduleTarget(record);
+    const target = resolveNpcScheduleTarget(record, { deferUnoccupied: window.OffAreaNpcTick?.canPark?.(walker) === true });
     walker._npcScheduleDecision = {
       target, nextAt: nowMs + (visibleArea ? NEAR_DECISION_MS : FAR_DECISION_MS),
       area: walker.area, record, hooks: record.scheduleHooks,
@@ -684,10 +826,15 @@
   // instrument performance. Always-on, matching window.__farmLog's existing
   // always-available debug surface — not gated behind a dev-mode flag.
   window.__farmDebugTools = {
-    // Jumps the calendar directly rather than waiting real time out.
+    // Jumps the calendar directly rather than waiting real time out. A jump is a clock restore (the
+    // world clock's non-progressing write), so it runs no hour/day effects; use CalendarSystem.advanceClock
+    // or devAdvanceHours to have the skipped time actually pass.
     jumpTime(day, time01) {
-      if (Number.isFinite(day)) deps.calendar.day = Math.max(1, Math.round(day));
-      if (Number.isFinite(time01)) deps.calendar.time01 = Math.max(0, Math.min(0.999, time01));
+      window.CalendarSystem.restoreClock({
+        day: Number.isFinite(day) ? day : undefined,
+        time01: Number.isFinite(time01) ? Math.max(0, Math.min(0.999, time01)) : undefined,
+        source: 'debug-jump',
+      });
       targetRevision++;
       return { day: deps.calendar.day, time01: deps.calendar.time01, hour: window.CalendarSystem?.getHour?.() };
     },
@@ -749,6 +896,9 @@
       };
     },
     floodShelterSnapshot,
+    tothalShelterSnapshot: () => ({ storm: window.TothalBlizzard?.currentState?.()?.storm || 0,
+      walkerIndexEntries: walkerIndexById.size, walkerIndexBuilds, // Mobile profile without devtools.
+      wildernessAssignments: [...tothalShelterAssignments.entries()].map(([id, entry]) => ({ id, area: entry.area, inside: entry.link.toArea })) }),
     setTownFloodShelterDebug(value) {
       const normalized = value === null || value === undefined ? null : !!value; // Used to force/release flood shelter mode from the existing in-game debug surface.
       window.WaterSystem?.setTownFloodEmergencyDebugOverride?.(normalized);
@@ -772,6 +922,8 @@
     hasPresenceSchedule,
     resolveNpcScheduleTarget,
     resolveNpcScheduleTargetCached,
+    replaceLogicalMapStations, shouldDeferUnoccupiedLoad,
+    getTargetRevision: () => targetRevision, // Shared dormant-roster schedule invalidation.
     invalidateTargetDecisions: () => { targetRevision++; }, // External story/agenda owners can invalidate immediately.
     registerTargetOverride,
     applyTownFloodShelter,

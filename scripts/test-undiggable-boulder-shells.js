@@ -45,6 +45,7 @@ for (const [row, cells] of grid.entries()) for (const [col, tile] of cells.entri
   assert(Math.abs(tile.projectileCoverHeightTiles + (tile.elevTier || 0) * 0.5 - Math.max(...tops)) < 1e-6, 'projectile cover height matches the generated shell');
 }
 assert(Math.max(...shell.pos.filter((_, index) => index % 3 === 1)) > 0.5, 'the combined surface should rise into a visible summit');
+assert(Math.max(...shell.pos.filter((_, index) => index % 3 === 1)) <= 1.75 + 1e-9, 'varied heights never exceed the authored outdoor rock ceiling');
 assert.deepEqual(repeated, shell, 'cached reconstruction should remain deterministic');
 assert.equal(afterFirst.indexBuilds - before.indexBuilds, 1, 'the first request should index its grid exactly once');
 assert.equal(afterRepeat.indexBuilds, afterFirst.indexBuilds, 'later chunk requests must not rescan the whole grid');
@@ -67,6 +68,60 @@ assert(gameSource.includes('ZoneTerrainFeatures.buildUndiggableBoulderMeshes(gro
 assert(gameSource.includes('zGrid[r][c].boulderId = boulderId || null'), 'runtime grids must retain the exact generated boulder identity');
 assert(previewSource.includes("boulderId: type === 'rock' && t.generatedObjectType === 'undiggableBoulder'"), 'merged generated maps must preserve boulder IDs');
 
+
+assert(gameSource.includes('rockMesh.userData.retainNaturalSurfaceShellOutline = true'), 'mineable rock mounds must retain shell outlines');
+assert(gameSource.includes('mesh.userData.retainNaturalSurfaceShellOutline = true'), 'structural rock buckets must retain shell outlines');
+assert(gameSource.includes('markOutline: _markOutline,\n        markTerrainEdgeId: _markTerrainEdgeId'), 'streamed boulder meshes must receive the shared outline registrar');
+
+// Check the real mesh builder with Three.js when available (as in CI).
+const threePath = process.env.THREE_MIN_JS || 'three/build/three.min.js'; // Matches the runtime dependency used by the terrain batching tests.
+let THREE;
+try { THREE = require(threePath); } catch (error) {
+  if (error.code !== 'MODULE_NOT_FOUND' || process.env.THREE_MIN_JS) throw error;
+}
+if (THREE) {
+  const outlineSource = fs.readFileSync(path.join(repoRoot, 'docs/js/faceted-natural-surface-shell-reduction.js'), 'utf8'); // Live suppression hooks that run during chunk texturing.
+  const renderWindow = {
+    NaturalSurfaceMaterials: { naturalizeMesh(mesh, surface) { mesh.userData.naturalSurface = surface; return mesh; } },
+    HobunjiSurfaceStretchUV: { remapNaturalTerrainMesh() {} },
+  }; // Exercise policy and remapping without DOM-dependent PNG loading.
+  const renderContext = vm.createContext({ window: renderWindow, THREE, console }); // Shared runtime for the feature builder and natural surface hooks.
+  // Reuse the game's outline layer registration: game.js's _markOutline delegates to js/world-render-pipeline.js.
+  assert.match(gameSource, /function _markOutline\(obj\) \{ window\.WorldRenderPipeline\.markShellOutline\(obj\); \}/);
+  vm.runInContext(fs.readFileSync(path.join(repoRoot, 'docs/js/world-render-pipeline.js'), 'utf8'), renderContext);
+  renderContext._markOutline = renderWindow.WorldRenderPipeline.markShellOutline;
+  vm.runInContext(outlineSource, renderContext);
+  vm.runInContext(featureSource, renderContext);
+  renderWindow.ZoneTerrainFeatures.init({
+    TileType: { ROCK: 'rock' }, NORMAL_TOP: 0, PLATEAU_UNIT: 0.5,
+    displaceZoneGeometry() {}, resolveTileMat: () => new THREE.MeshLambertMaterial(),
+    markOutline: renderContext._markOutline,
+    markTerrainEdgeId(mesh) { mesh.layers.enable(3); }, terrainCategoryFor: type => type,
+  });
+  const chunk = new THREE.Group(); // Streamed wilderness terrain host.
+  const [roundedRock] = renderWindow.ZoneTerrainFeatures.buildUndiggableBoulderMeshes(chunk, grid, 6, 5, 'map:test'); // Real rounded geometry from the streamed builder.
+  const cliff = new THREE.Mesh(new THREE.BoxGeometry()); // A hard-edged face can share the same rock texture category.
+  renderContext._markOutline(cliff);
+  for (const mesh of [roundedRock, cliff]) {
+    renderWindow.NaturalSurfaceMaterials.naturalizeMesh(mesh, 'rocks');
+    renderWindow.HobunjiSurfaceStretchUV.remapNaturalTerrainMesh(mesh);
+  }
+  assert.equal(roundedRock.layers.mask, 0b1011, 'rounded boulder keeps its base, shell, and terrain-ID passes');
+  assert.equal(roundedRock.userData.noOutline, undefined, 'rock remapping must allow rounded outlines');
+  assert.equal(cliff.layers.mask, 0b0001, 'the faceted cliff skips the shell draw despite sharing the rock texture');
+  assert.equal(cliff.userData.noOutline, true, 'the cliff still uses the faceted outline policy');
+  // A second ZoneTerrainFeatures.init without markOutline must not break wilderness chunk streaming.
+  renderWindow.ZoneTerrainFeatures.init({
+    TileType: { ROCK: 'rock' }, NORMAL_TOP: 0, PLATEAU_UNIT: 0.5,
+    displaceZoneGeometry() {}, resolveTileMat: () => new THREE.MeshLambertMaterial(),
+    markTerrainEdgeId(mesh) { mesh.layers.enable(3); }, terrainCategoryFor: type => type,
+  });
+  const fallbackChunk = new THREE.Group(); // Regression host for a chunk built after an incomplete dependency re-init.
+  const [fallbackRock] = renderWindow.ZoneTerrainFeatures.buildUndiggableBoulderMeshes(fallbackChunk, grid, 6, 5, 'map:test');
+  assert(fallbackRock, 'missing outline callback must not prevent boulder mesh generation');
+  assert((fallbackRock.layers.mask & (1 << 1)) !== 0, 'fallback boulder must remain on the outline layer');
+  assert((fallbackRock.layers.mask & (1 << 3)) !== 0, 'fallback boulder must still register its terrain ID');
+}
 
 const TerrainPreview = require('../docs/js/terrain-preview.js'); // Actual generator-to-game tile fold, exercised without a WebGL renderer.
 const rootId = 'map_test_wide_boulder'; // Shared parent identity for rock spanning root plateau rings and child interior tiles.
@@ -111,7 +166,7 @@ const movementContext = {
   _isZoneArea: () => true, _isCavernBuildingArea: () => false,
   furnitureBlocksMovementAt: () => false, tileSurfaceYInArea: tile => (tile.elevTier || 0) * 0.5,
   window: { GridTileAccessors: {
-    getActiveCols: () => generatedMerge.cols, getActiveRows: () => generatedMerge.rows,
+    getActiveMinCol: () => 0, getActiveCols: () => generatedMerge.cols, getActiveRows: () => generatedMerge.rows,
     getActiveGrid: () => gameGrid, isHouseFootprint: () => false,
     isFarmBuildingCollisionTile: () => false, isTownBuildingCollisionTile: () => false,
   }, AreaFootprintBlockers: { blocksBox: () => false },

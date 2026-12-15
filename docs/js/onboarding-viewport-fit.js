@@ -166,6 +166,6 @@
 
   window[MODULE_ID] = { status, recheck: measureFit };
 
-  if (document.body) install();
+  if (document.body && !document.body.dataset?.hobunjiBootShell) install();
   else document.addEventListener('DOMContentLoaded', install, { once: true });
 })();

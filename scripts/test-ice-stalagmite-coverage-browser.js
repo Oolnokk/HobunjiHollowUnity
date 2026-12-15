@@ -70,7 +70,19 @@ const server = http.createServer((request, response) => {
       foliage.applySurfaceGrowth(furniture, [recipe]); // Existing editor/game runtime lifecycle owns this layer.
       const first = getLayer();
       const initialStats = { ...first.userData.surfaceGrowthStats };
+      const iceMesh=first.children[0],iceOutlined=iceMesh.layers.mask===3&&iceMesh.userData.shellOutline===true&&iceMesh.material.depthWrite&&!iceMesh.userData.bladedHazard; // Real geometry must remain visible and outline-eligible.
+      const iceUsesBakedColor = first.children[0].material.isMeshBasicMaterial && first.children[0].material.vertexColors && first.children[0].material.opacity === recipe.iceOpacity; // Must render without Three scene lights.
+      const stoneLayer = window.IceStalagmiteCoverage.build(T, furniture, {...recipe, kind:'stoneStalagmites'}); // Independent opaque stone path, using the same baked facet colors.
+      const stoneMesh = stoneLayer.children[0];
+      const stoneUsesBakedColor = !!stoneMesh?.material.isMeshBasicMaterial && stoneMesh.material.vertexColors && !stoneMesh.material.transparent && stoneMesh.material.opacity === 1 && stoneMesh.material.depthWrite;
+      stoneMesh?.geometry.dispose(); stoneMesh?.material.dispose();
       const firstPositions = first.children[0].geometry.attributes.position;
+      const anchorsForWinding=iceMesh.geometry.userData.iceGrowthAnchors; // Signed tetrahedral volumes about each root detect reversed winding, even on uncapped bases.
+      let signedVolume=0;
+      for(let i=0;i<firstPositions.array.length;i+=9){
+        const a=new T.Vector3().fromArray(firstPositions.array,i),b=new T.Vector3().fromArray(firstPositions.array,i+3),d=new T.Vector3().fromArray(firstPositions.array,i+6),root=new T.Vector3().fromArray(anchorsForWinding,i);
+        signedVolume+=a.sub(root).dot(b.sub(root).cross(d.sub(root)));
+      }
       let minY = Infinity, maxY = -Infinity, minX = Infinity, maxX = -Infinity;
       for (let i = 0; i < firstPositions.count; i++) {
         minY = Math.min(minY, firstPositions.getY(i));
@@ -157,10 +169,14 @@ const server = http.createServer((request, response) => {
       window.rebuildSurfaceFoliage = () => foliage.applySurfaceGrowth(window.root, window.state.surfaceGrowth);
       window.queueUndoHistory = () => { window.undoCalls = (window.undoCalls || 0) + 1; };
       window.log = () => {};
-      return {normalized: recipe, initialStats, minY, maxY, minX, maxX, stable, persisted, missingTargetEmpty, capped, cleaned, selfTest, initialGlbEmpty, glbAfterReady, glbReadyPreservesCallback, sourceDimensions, generatedDoorIce, midpointCorrect, fullyMelted, restoredDoorIce, scaledSmallDoor, coveringDoorFace,ceilingDown,ceilingRetract,ceilingRestore};
+      return {normalized: recipe, signedVolume, iceOutlined, iceUsesBakedColor, stoneUsesBakedColor, initialStats, minY, maxY, minX, maxX, stable, persisted, missingTargetEmpty, capped, cleaned, selfTest, initialGlbEmpty, glbAfterReady, glbReadyPreservesCallback, sourceDimensions, generatedDoorIce, midpointCorrect, fullyMelted, restoredDoorIce, scaledSmallDoor, coveringDoorFace,ceilingDown,ceilingRetract,ceilingRestore};
     });
     assert.equal(geometryResult.normalized.kind, 'iceStalagmites', 'Normalization must retain the ice kind');
     assert.equal(geometryResult.normalized.iceFacets, 6, 'Ice-only settings must survive the common JSON schema');
+    assert(geometryResult.signedVolume>0,'Shared crystal triangles must have outward winding');
+    assert(geometryResult.iceOutlined, 'Ice must be enrolled in the existing depth mask without becoming a stone hazard');
+    assert(geometryResult.iceUsesBakedColor, 'Ice must retain baked facet colors without depending on scene lights');
+    assert(geometryResult.stoneUsesBakedColor, 'Stone spikes must retain opaque baked colors without depending on scene lights');
     assert(geometryResult.initialStats.spikes > 0 && geometryResult.initialStats.triangles > 0, 'Expected real faceted Three geometry');
     assert(geometryResult.minY >= -.016 && geometryResult.maxY <= 1.301, 'Spikes should start at floor level and point upward');
     assert(geometryResult.minX > -3 && geometryResult.maxX < -1, 'Selected furniture target must exclude distant pieces');
@@ -178,6 +194,120 @@ const server = http.createServer((request, response) => {
       'Ceiling ice must grow downward from the ceiling using real authored Furniture Editor facets and reversible growth');
     assert(geometryResult.initialGlbEmpty && geometryResult.glbAfterReady && geometryResult.glbReadyPreservesCallback, 'Imported GLB should gain ice after load and retain source-ready callbacks');
 
+    await page.addScriptTag({url:'/docs/js/combat/combat-minion.js'});
+    await page.addScriptTag({url:'/docs/js/character-spine.js'});
+    await page.addScriptTag({url:'/docs/js/png-plane-avatar.js'});
+    await page.addScriptTag({url:'/docs/js/tool-metal-recolor.js'});
+    await page.evaluate(()=>{const base=document.createElement('base');base.href='/docs/';document.head.prepend(base);}); // Real authored oil texture resolves just as in gameplay.
+    await page.addScriptTag({url:'/docs/js/faceted-rocks.js'});
+    const skeletonResult=await page.evaluate(async()=>{
+      const T=THREE,canvas=document.createElement('canvas');canvas.width=canvas.height=100;
+      const ctx=canvas.getContext('2d');ctx.fillRect(20,5,60,55);ctx.fillRect(10,45,80,27);ctx.fillRect(39,60,22,34);
+      const head=document.createElement('canvas');head.width=head.height=100;head.getContext('2d').fillRect(20,5,60,55);
+      const torso=document.createElement('canvas');torso.width=torso.height=100;const tc=torso.getContext('2d');tc.fillRect(24,36,52,36);tc.fillRect(42,60,21,34);
+      const results=[];let referenceGrowth=null; // Same seed/mask must produce identical vertices, roots, skinning and material settings.
+      const garment=document.createElement('canvas');garment.width=48;garment.height=48;
+      const gc=garment.getContext('2d');gc.fillStyle='#ac885f';gc.fillRect(3,3,42,42);gc.fillStyle='#000';gc.fillRect(3,3,42,2);
+      const bytes=Array.from(gc.getImageData(0,0,48,48).data); // Shared garment source must remain byte-identical.
+      const oily=await window.MinionCombat.paintRuinPants({ruinSkeletonTheme:'kanthic',ruinSkeletonSeed:7},garment),oilBytes=oily.getContext('2d').getImageData(0,0,48,48).data;
+      const originalAfterOil=gc.getImageData(0,0,48,48).data;const kanthicPants=oily!==garment&&oilBytes.some((v,i)=>v!==bytes[i])&&bytes.every((v,i)=>v===originalAfterOil[i]);
+      for(const theme of ['hronal','tothal']){
+        const themed=await window.MinionCombat.paintRuinPants({ruinSkeletonTheme:theme,ruinSkeletonSeed:7},garment);
+        const after=themed.getContext('2d').getImageData(0,0,48,48).data;
+        const sourceAfter=gc.getImageData(0,0,48,48).data;const pants=themed!==garment&&bytes.every((v,i)=>v===sourceAfter[i]);
+        const inkIndex=(4*48+20)*4,bodyIndex=(20*48+20)*4;
+        const pantsInk=Array.from(after.slice(inkIndex,inkIndex+4)).every((v,i)=>v===bytes[inkIndex+i]);
+        const pantsEffect=theme==='hronal'?after[bodyIndex]<bytes[bodyIndex]:after[bodyIndex+2]>bytes[bodyIndex+2];
+        const group=new T.Group(),back=new T.Group(),hammer=new T.Group();
+        group.add(back,hammer);hammer.position.set(2,0,0);
+        const plain=new T.Mesh(new T.PlaneGeometry(1,1),new T.MeshBasicMaterial());plain.name='test-rear-portrait';
+        const rig=window.PNGPlaneAvatar.upgradePlaneToAutoNeckSkin(T,plain,{x:.5,y:.60},true,{width:1,height:1,sourceCanvas:canvas,headCanvas:head});
+        const portrait=rig.mesh;back.add(portrait);
+        rig.splineNodes[2].position.z+=.07;rig.splineNodes[3].position.y-=.025; // Genuine deformation before placement.
+        group.updateMatrixWorld(true);
+        const avatar={backPlane:back,backPortraitMesh:portrait,modelWidth:1,modelHeight:1,backCanvas:canvas,ruinRearTorsoCanvas:torso};
+        const dispose=window.MinionCombat.attachRuinBackSpikes(T,avatar,{ruinSkeletonTheme:theme,ruinSkeletonSeed:7});
+        group.updateMatrixWorld(true);const layer=group.getObjectByName('ruin-skeleton-back-stalagmites');
+        if(!layer){results.push({theme,missing:true});continue;}
+        const mesh=layer.children[0],positions=mesh.geometry.attributes.position,info=avatar.ruinBackSpikeInfo;
+        const sample=window.PNGPlaneAvatar.makePortraitSurfaceSampler(portrait);
+        let baseInside=mesh.isSkinnedMesh&&info.anchors.length>=8&&info.anchors.length<=18&&mesh.skeleton.bones.length===info.anchors.length;
+        for(let i=0;i<info.anchors.length;i++){const a=info.anchors[i],p=sample(a.u,a.v);baseInside&&=!!p&&p.distanceTo(mesh.skeleton.bones[i].position)<1e-5;}
+        const before=mesh.skeleton.bones.map(b=>({p:b.position.clone(),q:b.quaternion.clone()})),updates=info.poseUpdates;
+        hammer.position.x+=20;group.position.x+=3;group.updateMatrixWorld(true);
+        const unaffected=info.poseUpdates===updates&&before.every((b,i)=>b.p.distanceTo(mesh.skeleton.bones[i].position)<1e-7);
+        // A real spine bend changes both the root location and local normal while the weapon remains unrelated.
+        rig.splineNodes[2].rotation.x+=.55;rig.splineNodes[3].rotation.y+=.2;group.updateMatrixWorld(true);
+        const afterSample=window.PNGPlaneAvatar.makePortraitSurfaceSampler(portrait);let follows=info.poseUpdates>updates,turned=false,moved=false,aligned=true;
+        for(let i=0;i<info.anchors.length;i++){
+          const a=info.anchors[i],bone=mesh.skeleton.bones[i],p=afterSample(a.u,a.v);
+          follows&&=!!p&&p.distanceTo(bone.position)<1e-5;
+          moved||=before[i].p.distanceTo(bone.position)>.001;turned||=1-Math.abs(before[i].q.dot(bone.quaternion))>1e-5;
+          const tracker=window.PNGPlaneAvatar.makePortraitAnchorTracker(T,portrait,[a],window.PNGPlaneAvatar.getPortraitsFlipped());tracker.update();
+          aligned&&=new T.Vector3(0,0,1).applyQuaternion(bone.quaternion).dot(tracker.frames[0].normal)>.999;
+        }
+        const attached=layer.parent===portrait;
+        const growth={positions:Array.from(positions.array),normals:Array.from(mesh.geometry.attributes.normal.array),indices:Array.from(mesh.geometry.attributes.skinIndex.array),weights:Array.from(mesh.geometry.attributes.skinWeight.array),anchors:info.anchors,opacity:mesh.material.opacity,roughness:mesh.material.roughness,metalness:mesh.material.metalness,transparent:mesh.material.transparent,side:mesh.material.side,depthWrite:mesh.material.depthWrite,flatShading:mesh.material.flatShading,vertexColors:mesh.material.vertexColors};
+        const surface=!mesh.material.map&&!mesh.userData.facetedRock&&mesh.material.vertexColors===true&&mesh.layers.mask===3&&mesh.userData.shellOutline===true&&!mesh.userData.bladedHazard; // Both skinned variants inherit the world and outline layers.
+        const geometryParity=referenceGrowth===null||JSON.stringify(referenceGrowth)===JSON.stringify(growth);referenceGrowth=growth;
+        const dense=info.anchors.length>=8&&info.anchors.length<=18,poseUpdates=info.poseUpdates;
+        dispose();results.push({theme,baseInside,baseVertices:positions.count,attached,unaffected,surface,geometryParity,dense,follows,moved,turned,aligned,poseUpdates,pants,pantsInk,pantsEffect,kanthicPants,disposed:layer.parent===null});
+      }
+      return results;
+    });
+    for(const result of skeletonResult)assert(result.baseInside&&result.baseVertices>0&&result.attached&&result.unaffected&&result.surface&&result.geometryParity&&result.dense&&result.follows&&result.moved&&result.turned&&result.aligned&&result.pants&&result.pantsInk&&result.pantsEffect&&result.kanthicPants&&result.disposed,'Real torso geometry failed: '+JSON.stringify(result));
+    await page.addScriptTag({url:'/docs/js/world-render-pipeline.js'});
+    const legacyRig=await page.evaluate(()=>{
+      const T=THREE,renderer=new T.WebGLRenderer({antialias:false}),scene=new T.Scene(),camera=new T.OrthographicCamera(-2,2,2,-2,.1,10),target=new T.WebGLRenderTarget(80,80);
+      camera.position.z=4;camera.lookAt(0,0,0);renderer.setRenderTarget(target);renderer.setClearColor(0xffffff,1);
+      const geometry=new T.BoxGeometry(.5,.5,.5),n=geometry.attributes.position.count,indices=new Uint16Array(n*4),weights=new Float32Array(n*4);
+      for(let i=0;i<n;i++)weights[i*4]=1;
+      geometry.setAttribute('skinIndex',new T.BufferAttribute(indices,4));geometry.setAttribute('skinWeight',new T.BufferAttribute(weights,4));
+      const material=window.WorldRenderPipeline.createShellOutlineMaterial(T); // Actual shader, not a copied implementation.
+      const mesh=new T.SkinnedMesh(geometry,material),bone=new T.Bone();mesh.add(bone);mesh.bind(new T.Skeleton([bone]));scene.add(mesh);bone.position.x=1;
+      renderer.render(scene,camera);const pixels=new Uint8Array(80*80*4);renderer.readRenderTargetPixels(target,0,0,80,80,pixels);
+      let original=0,shifted=0;for(let y=30;y<50;y++)for(let x=0;x<80;x++){if(pixels[(y*80+x)*4]<40){if(x>=34&&x<=46)original++;if(x>=54&&x<=66)shifted++;}}
+      mesh.skeleton.dispose();material.dispose();geometry.dispose();target.dispose();renderer.dispose();return {original,shifted};
+    });
+    assert(legacyRig.shifted>20&&legacyRig.original===0,'Legacy shell must follow real bone deformation: '+JSON.stringify(legacyRig));
+    const ownerMask=await page.evaluate(()=>{
+      const T=THREE,renderer=new T.WebGLRenderer({stencil:true,antialias:false}),scene=new T.Scene();
+      const target=new T.WebGLRenderTarget(64,64,{stencilBuffer:true}),camera=new T.OrthographicCamera(-1,1,1,-1,.1,10);
+      camera.position.z=3;camera.lookAt(0,0,0);renderer.setRenderTarget(target);renderer.setClearColor(0,1);
+      const canvas=document.createElement('canvas');canvas.width=canvas.height=16;const ctx=canvas.getContext('2d');ctx.fillStyle='#0000ff';ctx.fillRect(0,0,8,16);
+      const texture=new T.CanvasTexture(canvas);texture.magFilter=texture.minFilter=T.NearestFilter;
+      const front=new T.Mesh(new T.PlaneGeometry(2,2),new T.MeshBasicMaterial({map:texture,alphaTest:.35,transparent:true}));scene.add(front);
+      const spike=new T.Mesh(new T.PlaneGeometry(2,2),new T.MeshBasicMaterial({color:0xff0000,side:T.DoubleSide}));spike.position.z=.2;scene.add(spike);
+      const unrelated=new T.Mesh(new T.PlaneGeometry(.25,.25),new T.MeshBasicMaterial({color:0x00ff00}));unrelated.position.set(-.5,.5,.3);unrelated.renderOrder=1;scene.add(unrelated);
+      const dispose=window.MinionCombat.installRuinFrontOcclusion(T,spike,front);
+      renderer.render(scene,camera);const read=(x,y)=>{const a=new Uint8Array(4);renderer.readRenderTargetPixels(target,x,y,1,1,a);return Array.from(a.slice(0,3));};
+      const masked=read(16,16),unmasked=read(48,16),other=read(16,48);
+      const depthMask=new T.MeshBasicMaterial({color:0xffffff,side:T.FrontSide});depthMask.userData.hobunjiScreenOutlineMask=true;
+      spike.layers.enable(1);camera.layers.set(1);scene.overrideMaterial=depthMask;
+      const stateKeys=['stencilWrite','stencilWriteMask','stencilFunc','stencilRef','stencilFuncMask','stencilFail','stencilZFail','stencilZPass'];
+      const beforeStencil=stateKeys.map(key=>depthMask[key]);
+      renderer.render(scene,camera);const maskHidden=read(16,16),maskVisible=read(48,16),maskRestored=stateKeys.every((key,i)=>depthMask[key]===beforeStencil[i]);
+      // Interrupt an actual renderer traversal after the stencil is armed. Calling the hook outside render() lacks Three's current render state, so its nested draw cannot arm the stencil.
+      const beforeRender=spike.onBeforeRender, abort=new Error('intentional outline draw interruption');
+      let interrupted=false,armed=false;
+      spike.onBeforeRender=function(...args){
+        beforeRender.apply(this,args);
+        armed=depthMask.stencilWrite&&depthMask.stencilRef===0x80&&depthMask.stencilFunc===T.NotEqualStencilFunc;
+        throw abort;
+      };
+      try{renderer.render(scene,camera);}
+      catch(error){if(error!==abort)throw error;interrupted=true;}
+      finally{
+        window.MinionCombat.finishRuinFrontOcclusion(); // Same recovery hook invoked by the real pass finally blocks.
+        spike.onBeforeRender=beforeRender;
+      }
+      const recovered=interrupted&&armed&&stateKeys.every((key,i)=>depthMask[key]===beforeStencil[i]);
+      scene.overrideMaterial=null;camera.layers.set(0);depthMask.dispose();
+      dispose();renderer.render(scene,camera);const restored=read(16,16);
+      const ok=masked[2]>200&&masked[0]<10&&unmasked[0]>200&&other[1]>200&&restored[0]>200&&maskHidden[0]<10&&maskVisible[0]>200&&maskRestored&&recovered;
+      for(const object of [front,spike,unrelated]){object.geometry.dispose();object.material.dispose();}texture.dispose();target.dispose();renderer.dispose();return {ok,masked,unmasked,other,restored,maskHidden,maskVisible,maskRestored,recovered};
+    });
+    assert(ownerMask.ok,'Owner-local front stencil failed: '+JSON.stringify(ownerMask));
     await page.evaluate(() => {
       window.__iceFireTargets = new Map(); // The real composer registers its fire targets through this minimal existing contract.
       window.__iceSolids = new Map(); // Collision callback truthiness is checked both frozen and melting.

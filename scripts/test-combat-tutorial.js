@@ -30,24 +30,24 @@ function harness() {
   const rangedSource = fs.readFileSync('docs/js/combat/ranged-weapons.js', 'utf8'); // Real ammo choices feed generated preview stages.
   vm.runInContext(rangedSource.slice(rangedSource.indexOf('  const BASIC_AMMO_EFFECTS'), rangedSource.indexOf('  const AUTHORED_FIRE_POSE')) + ';window.RangedWeapons = { BASIC_AMMO_EFFECTS, SPECIAL_AMMO_TYPES };', context);
   for (const path of ['combat-loadout', 'technique-scrolls', 'combat-progression', 'combat-tutorial-content', 'combat-tutorial-mastery', 'combat-tutorial']) vm.runInContext(fs.readFileSync(`docs/js/combat/${path}.js`, 'utf8'), context, { filename: path });
-  for (const [id, category] of Object.entries({ swingCombo: 'combo', pokeCombo: 'combo', exhaustCutter: 'quickAttack', mercySpike: 'quickAttack', backstabFlick: 'quickAttack', chargedBreaker: 'offensiveHold', acceleratingFlurry: 'offensiveHold', counterShield: 'defensiveHold', blinkDodge: 'defensiveHold' })) window.Combat.abilities.register(id, { category, slotFamily: category === 'combo' || category === 'quickAttack' ? 'tap' : 'hold', label: id });
+  for (const [id, category] of Object.entries({ swingCombo: 'combo', pokeCombo: 'combo', opportunistJab: 'quickAttack', exhaustCutter: 'quickAttack', mercySpike: 'quickAttack', backstabFlick: 'quickAttack', chargedBreaker: 'offensiveHold', acceleratingFlurry: 'offensiveHold', counterShield: 'defensiveHold', blinkDodge: 'defensiveHold' })) window.Combat.abilities.register(id, { category, slotFamily: category === 'combo' || category === 'quickAttack' ? 'tap' : 'hold', label: id });
   const api = window.CombatTutorial; // Actual controller under test.
   api.init({ getQuestProgress: () => progress, getArea: () => area, getGear: () => gear, equipment, toolDefs: { hatchet: { label: 'Test Hatchet', slots: ['weapon'], dmgType: 'sharp' }, crossbow: { label: 'Test Crossbow', slots: ['ranged'] } }, mastery: () => mastery, save: () => { saves++; }, getWalker: () => walker, closeDialogue: () => { dialogue = false; }, openDialogue: async () => { dialogue = true; dialogueCount++; }, dialogueOpen: () => dialogue, toast() {}, capture: () => ({ equipmentSlots: { ...equipment }, activeTool: 'weapon' }), restore: original => { Object.assign(equipment, original.equipmentSlots); restores++; }, enterArena: async practice => { if (failTravel) throw new Error('map unavailable'); area = practice?.area || window.CombatTutorialContent.ARENA; }, exitArena: async () => { area = 'map_i_watchhouse'; }, resetPractice() {}, equip: (key, slot) => { equipment[slot] = key; }, spawnTarget: lesson => { target = { lesson }; return spawnWait ? spawnWait.then(() => target) : target; }, removeTarget: () => { target = null; }, maintainTarget() {} });
-  return { loadProfile(profile) { Object.assign(window.__hobunjiPlayerProfile, profile); (listeners.hobunjiPlayerReady || []).forEach(fn => fn({ detail: window.__hobunjiPlayerProfile })); }, setSpawnWait(value) { spawnWait = value; }, advance(ms) { for (let remaining = ms; remaining > 0; remaining -= 100) { clock += Math.min(100, remaining); api.update(); } }, get dialogueCount() { return dialogueCount; }, closeDialogue() { dialogue = false; }, document, api, window, progress, gear, equipment, walker, body, setLevel: value => { combatLevel = value; }, setMastery: value => { mastery = value; }, setFailTravel: value => { failTravel = value; }, setArea: value => { area = value; }, get saves() { return saves; }, get restores() { return restores; }, get target() { return target; }, explain() { api.onNode({ combatTutorialPractice: true }, {}); dialogue = false; api.update(); }, finishStep() { const lesson = api.debugSnapshot().steps.find(s => s.id === api.debugSnapshot().step); this.explain(); for (let i = 0; i < (lesson.count || 1); i++) api.observe(lesson.check, { target, abilityId: lesson.ability, ammoId: lesson.preview?.kind === 'specialAmmo' ? lesson.preview.optionId : 'basic' }); return api.next(); } };
+  return { loadProfile(profile) { Object.assign(window.__hobunjiPlayerProfile, profile); (listeners.hobunjiPlayerReady || []).forEach(fn => fn({ detail: window.__hobunjiPlayerProfile })); }, setSpawnWait(value) { spawnWait = value; }, advance(ms) { for (let remaining = ms; remaining > 0; remaining -= 100) { clock += Math.min(100, remaining); api.update(); } }, get dialogueCount() { return dialogueCount; }, closeDialogue() { dialogue = false; }, document, api, window, progress, gear, equipment, walker, body, setLevel: value => { combatLevel = value; }, setMastery: value => { mastery = value; }, setFailTravel: value => { failTravel = value; }, setArea: value => { area = value; }, get saves() { return saves; }, get restores() { return restores; }, get target() { return target; }, explain() { api.onNode({ combatTutorialPractice: true }, {}); dialogue = false; api.update(); }, finishStep() { const lesson = api.debugSnapshot().steps.find(s => s.id === api.debugSnapshot().step); this.explain(); for (let i = 0; i < (lesson.count || 1); i++) api.observe(lesson.check, { target, abilityId: lesson.ability, ammoId: lesson.preview?.kind === 'specialAmmo' ? lesson.preview.optionId : 'basic', headshot: lesson.preview?.ability === 'rangedHeadshot' }); return api.next(); } };
 }
 (async () => {
   const migrated = harness(); // Existing Jab owners retain an unlocked, equipped quick attack.
   migrated.loadProfile({ combatTechniqueUnlocks: ['opportunistJab'], combatLoadout: { hatchet: { tap2: 'opportunistJab' } } });
-  assert.equal(migrated.window.Combat.loadout.getSlot('tap2'), 'exhaustCutter');
-  assert.equal(migrated.window.TechniqueScrolls.isUnlocked('exhaustCutter'), true);
-  assert.equal(migrated.window.Combat.loadout.setSlot('tap2', 'opportunistJab'), false);
-  assert.deepEqual([...migrated.window.__hobunjiPlayerProfile.combatTechniqueUnlocks], ['exhaustCutter']);
+  assert.equal(migrated.window.Combat.loadout.getSlot('tap2'), 'opportunistJab');
+  assert.equal(migrated.window.TechniqueScrolls.isUnlocked('opportunistJab'), true);
+  assert.equal(migrated.window.Combat.loadout.setSlot('tap2', 'opportunistJab'), true);
+  assert.deepEqual([...migrated.window.__hobunjiPlayerProfile.combatTechniqueUnlocks], ['opportunistJab']);
   assert.equal(migrated.window.CombatTutorialContent.quests.some(quest => quest.steps.some(step => step.ability === 'opportunistJab')), false);
-  const registry = new Map(); // Real Quick Attack registration must exclude the disabled technique, even after config reload.
+  const registry = new Map(); // Real Quick Attack registration must include the restored technique, even after config reload.
   const quickWindow = { Combat: { abilities: { register(id, def) { registry.set(id, def); } } } }; // Minimal production registration boundary.
   vm.runInNewContext(fs.readFileSync('docs/js/combat/combat-quickattacks.js', 'utf8'), { window: quickWindow, document: { addEventListener() {} }, performance: { now: () => 0 }, console });
   quickWindow.Combat.applyQuickAttackConfig(JSON.parse(fs.readFileSync('docs/config/combat/attack-values.json', 'utf8')).quickAttacks);
-  assert.equal(registry.has('opportunistJab'), false);
+  assert.equal(registry.has('opportunistJab'), true);
   assert.equal(registry.has('exhaustCutter'), true);
   const festival = harness(); // World-space sparring reuses the complete controller without adding a permanent quest.
   let festivalActive = true, festivalRewards = 0; // Simulate event rollover and verified completion.
@@ -131,7 +131,9 @@ function harness() {
   h.api.loanAmmo().specialAmmo = 0;
   assert.equal(h.gear.specialAmmo, 2, 'borrowed ammo never spends the real charges');
   await h.finishStep(); h.explain();
-  assert.equal(h.api.loanAmmo().rangedAmmoLoadouts.crossbow.basicEffects[1], 'bleedingHealth');
+  assert.equal(h.api.debugSnapshot().preview.ability, 'rangedAttack');
+  assert.ok(h.window.CombatProgression.getRangedEffects('crossbow', 'rangedAttack').afflictions.bleedingHealth > 0);
+  assert.equal(h.window.CombatProgression.getChosenOption('crossbow', 'rangedAttack', 1), null);
   assert.equal(h.gear.rangedAmmoLoadouts.crossbow, undefined, 'ammo preview leaves saved weapon configuration untouched');
   h.api.hit(h.target, { abilityId: 'swingCombo' });
   assert.equal(h.api.debugSnapshot().hits, 0);
@@ -171,13 +173,16 @@ function harness() {
   h.progress.spearhead_ranged_1.status = 'completed'; h.setMastery(2);
   assert.equal(await h.api.start(h.window.CombatTutorialContent.masteryQuestTemplate(2, { ranged: true }), h.walker), true);
   await h.finishStep(); h.explain();
-  assert.equal(h.api.loanAmmo().rangedAmmoLoadouts.crossbow.activeAmmo, 'shrapnel');
-  h.api.hit(h.target, { ranged: true, ammoId: 'basic' });
-  assert.equal(h.api.debugSnapshot().hits, 0, 'special-ammo trial requires the previewed ammunition');
-  h.api.hit(h.target, { ranged: true, ammoId: 'shrapnel' });
+  assert.equal(h.api.loanAmmo().rangedAmmoLoadouts.crossbow.activeAmmo, 'basic');
+  assert.equal(h.api.debugSnapshot().preview.ability, 'rangedAttack');
+  for (let i = 0; i < 20 && h.api.debugSnapshot().preview?.ability === 'rangedAttack'; i++) await h.finishStep();
+  h.explain();
+  assert.equal(h.api.debugSnapshot().preview.ability, 'rangedHeadshot');
+  h.api.hit(h.target, { ranged: true, ammoId: 'basic', headshot: false });
+  assert.equal(h.api.debugSnapshot().hits, 0, 'body shots cannot complete a Headshot mastery trial');
+  h.api.hit(h.target, { ranged: true, ammoId: 'basic', headshot: true });
   assert.equal(h.api.debugSnapshot().hits, 1);
-  await h.api.next();
-  assert.equal(h.api.loanAmmo().rangedAmmoLoadouts.crossbow.activeAmmo, 'concussive');
+  assert.equal(h.window.CombatProgression.getChosenOption('crossbow', 'rangedHeadshot', 2), null, 'preview never purchases ranks');
   await h.api.leave();
   assert.equal(h.gear.rangedAmmoLoadouts.crossbow, undefined);
 
@@ -258,19 +263,28 @@ function harness() {
   assert.equal(travelling.walker.area, 'map_i_watchhouse');
 
   const gameSource = fs.readFileSync('docs/game.js', 'utf8'); // Execute the production humanoid adapter with the rendering boundary stubbed.
-  const adapterStart = gameSource.search(/spawnTarget:\s*async\b/); // Limits the VM to the injected arena partner callbacks.
-  const adapterSource = gameSource.slice(adapterStart, gameSource.indexOf('\n      });', adapterStart)); // Keeps spawn, pause, reset, maintain and removal together.
+  const spawnStart = gameSource.indexOf('      async function spawnNamedSparringTarget('), spawnEnd=gameSource.indexOf('      window.NpcCombatProfiles?.init(',spawnStart);
+  const adapterStart = gameSource.indexOf('        spawnTarget: (practice, npcId)',spawnEnd);
+  const adapterSource = gameSource.slice(adapterStart,gameSource.indexOf('\n      });',adapterStart));
+  const cleanupStart=gameSource.indexOf('      function despawnCreature(c) {'),cleanupEnd=gameSource.indexOf('        if (c?.maskboundTroop',cleanupStart);
+  assert(spawnStart>=0&&spawnEnd>spawnStart&&adapterStart>spawnEnd&&cleanupStart>=0&&cleanupEnd>cleanupStart,'real extracted encounter adapter and civilian restore seam');
+  const lifecycleSource=gameSource.slice(spawnStart,spawnEnd)+gameSource.slice(cleanupStart,cleanupEnd)+'\nmarkDisposed(); }';
   const oddclaw = { rec: JSON.parse(fs.readFileSync('docs/config/npcs/hobunji-starter-npc-database.json')).npcs.find(npc => npc.id === 'oddclaw_unumanuk'), root: { visible: true } }; // Authored identity, appearance, and dyes must reach the shared combat renderer intact.
   const partnerWindow = {}; // The extracted partner module supplies pause/reset/maintain to the adapter.
   vm.runInNewContext(fs.readFileSync('docs/js/combat/combat-tutorial-partner.js', 'utf8'), { window: partnerWindow });
   const partnerModule = partnerWindow.CombatTutorialPartner;
   partnerModule.init({ TILE: 32 });
   const hostiles = new Set(); // Registration and cleanup use the ordinary combat collection.
+  const furunjiFixture={rec:JSON.parse(fs.readFileSync('docs/config/npcs/hobunji-starter-npc-database.json')).npcs.find(npc=>npc.id==='furunji_funji'),root:{visible:true}};
+  const actorWindow={Combat:{},CombatTutorialPartner:partnerModule};
+  vm.runInNewContext(fs.readFileSync('docs/js/combat/combat-progression.js','utf8'),{window:actorWindow,document:{addEventListener(){}},console});
+  vm.runInNewContext(fs.readFileSync('docs/js/combat/npc-combat-profiles.js','utf8'),{window:actorWindow});
   let spawnOptions, disposed = false, cancelled = 0; // Capture rendering/combat boundary effects without replacing adapter behavior.
-  const adapter = vm.runInNewContext('({' + adapterSource + '})', {
-    npcWalkers: [oddclaw], scheduledNpcRecords: new Map(), TILE: 32, structuredClone,
-    hostileObjects: hostiles, despawnCreature() { disposed = true; },
-    window: { CombatTutorialPartner: partnerModule, BanditCombat: { loadGangConfig: async () => ({}), makeEntity: async (config, rank, tier, x, y, options) => { spawnOptions = options; return { x, y, maxHealth: 10000, maxStamina: 100, ...options.extra }; } } },
+  const adapter = vm.runInNewContext('(()=>{'+lifecycleSource+'\nreturn ({'+adapterSource+'\nspawnNamedSparringTarget, removeSparringTarget});})()', {
+    npcWalkers: [oddclaw,furunjiFixture], scheduledNpcRecords: new Map(), TILE: 32, structuredClone,
+    TOOL_ITEM_DEFS:{daggerSword_nativeCopper:{slots:['weapon'],dmgType:'sharp'}},
+    hostileObjects: hostiles, markDisposed() { disposed = true; },
+    window: Object.assign(actorWindow,{BanditCombat:{loadGangConfig:async()=>({}),makeEntity:async(config,rank,tier,x,y,options)=>{spawnOptions=options;return {x,y,maxHealth:10000,maxStamina:100,...options.extra};}}}),
   }); // The live game supplies the actual bandit mesh, collision, animation, and combat executor.
   const sparring = await adapter.spawnTarget(); // Spawn exactly one named humanoid, not an animal with a renamed label.
   assert.equal(spawnOptions.rosterOverride.id, 'oddclaw_unumanuk');
@@ -297,25 +311,60 @@ function harness() {
   assert.equal(disposed, true);
   assert.equal(oddclaw.combatTutorialSuspended, false);
   assert.equal(oddclaw.root.visible, true, 'leaving restores the ordinary named NPC');
+  actorWindow.NpcCombatProfiles.init({spawnTarget:adapter.spawnNamedSparringTarget,removeTarget:adapter.removeSparringTarget,getArea:()=> 'town'});
+  const furunjiFighter=await adapter.spawnTarget({area:'town',c:10,r:11},'furunji_funji');
+  assert.equal(spawnOptions.npcCombatProfile.weaponKey,'daggerSword_nativeCopper');assert.equal(spawnOptions.npcCombatProfile.weaponMastery,5);
+  assert.equal(spawnOptions.rosterOverride.id,'furunji_funji');assert.equal(furunjiFixture.root.visible,false);assert.equal(oddclaw.root.visible,true);
+  assert.equal(await adapter.spawnTarget({area:'town',c:10,r:11},'furunji_funji'),null,'duplicate encounter refused');
+  assert.equal(actorWindow.NpcCombatProfiles.activate(furunjiFighter),true);assert.equal(furunjiFighter.combatTutorialHostile,true);
+  adapter.removeTarget(furunjiFighter);assert.equal(furunjiFixture.root.visible,true);assert.equal(hostiles.size,0);assert.equal(actorWindow.NpcCombatProfiles.diagnostics().active.length,0);
 
   const master = { x: 0, y: 0, angle: 0 }; // Player identity for the actual companion synchronization function.
   const companions = new Set([{ master, stableRole: 'companion' }, { master: {}, stableRole: 'companion' }]); // Other owners must retain their companions.
+  const perched = new Set(); // Presentation-only shoulder registry mirrors the production sync dependencies.
+  let companionId = 'pet'; // Explicit Stable selection can be cleared independently of the legacy whistle.
+  let shoulderId = 'perched-a'; // Exercise same-coat stable replacement and removal without touching combat companions.
   let training = true, attackCancels = 0; // Exercise suppression and automatic restoration with the stable selection unchanged.
-  const syncStart = gameSource.indexOf('      function syncCompanionFromWhistle('); // Extract the real synchronization boundary.
+  const syncStart = gameSource.indexOf('      function despawnCompanions('); // Exercise real teardown as well as synchronization.
+  const disposedCompanionActors = [], companionStagedCancels = [], companionTelegraphCancels = []; // Track each combat/visual cleanup on exactly the retired actor.
   const syncEnd = gameSource.indexOf('      // Mount ride logic', syncStart); // Next top-level section delimits the existing function.
   const sync = vm.runInNewContext(gameSource.slice(syncStart, syncEnd) + '\nsyncCompanionFromWhistle', {
-    player: master, companionObjects: companions, cutscenePreviewActive: false, TILE: 32, currentArea: 'arena',
-    stable: [{ id: 'pet', kind: 'gar-wolf', name: 'My Hound' }], CREATURE_DB: { 'gar-wolf': {} }, equipmentSlots: {}, gearInventory: {},
-    despawnCompanions(owner, role) { for (const entity of companions) if (entity.master === owner && entity.stableRole === role) companions.delete(entity); },
+    player: master, companionObjects: companions, shoulderPetObjects: perched, cutscenePreviewActive: false, TILE: 32, currentArea: 'arena',
+    _isCavernBuildingArea: () => false, // This isolated tutorial fixture is not a cavern; production supplies the actual area classifier.
+    stable: [{ id: 'pet', kind: 'gar-wolf', name: 'My Hound' }, { id: 'perched-a', kind: 'skeeri', name: 'First pet' }, { id: 'perched-b', kind: 'skeeri', name: 'Second pet' }], CREATURE_DB: { 'gar-wolf': {}, skeeri: {} }, equipmentSlots: { whistle: 'whistle_bingo' }, gearInventory: { whistles: [{ id: 'whistle_bingo', creatureKey: 'dabinggi-hound', name: 'Bingo' }] },
+    visualCompanionObjects: { *[Symbol.iterator]() { yield* companions; yield* perched; } },
+    despawnCreature(entity) { disposedCompanionActors.push(entity); },
     makeCreatureEntity(kind, x, y, extra) { return { creatureKey: kind, areaId: 'arena', ...extra }; },
-    window: { CombatTutorial: { originalEquipment: () => training ? {} : null }, FarmPanel: { activeStableIdForRole: role => role === 'companion' ? 'pet' : null }, Combat: { animalAttacks: { cancel() { attackCancels++; } } } },
+    window: { CombatTutorial: { originalEquipment: () => training ? {} : null }, FarmPanel: { activeStableIdForRole: role => role === 'companion' ? companionId : shoulderId }, Combat: { animalAttacks: { cancel() { attackCancels++; } }, telegraph: { cancel(entity) { companionTelegraphCancels.push(entity); } }, cancelStagedForAttacker(entity) { companionStagedCancels.push(entity); } } },
   });
   sync();
   assert.equal(companions.size, 1, 'only the player combat companion is suppressed');
   assert.equal(attackCancels, 1, 'pending animal attacks are cancelled');
+  assert.equal(perched.size, 1, 'training leaves the shoulder pet in its own presentation registry');
+  const firstPet = [...perched][0]; // Repeated synchronization must reuse the same selected attachment.
+  assert.equal(firstPet.stableId, 'perched-a');
+  assert(!companions.has(firstPet), 'perched pet is never inserted into the combat registry');
   sync(); assert.equal(companions.size, 1, 'stable/whistle sync cannot respawn the companion during training');
+  assert.equal([...perched][0], firstPet, 'unchanged shoulder selection is not respawned');
+  shoulderId = 'perched-b'; sync();
+  assert.equal(perched.size, 1);
+  assert.equal([...perched][0].stableId, 'perched-b', 'same-species identical-genotype selection still changes identity');
+  shoulderId = null; sync();
+  assert.equal(perched.size, 0, 'deselecting removes the presentation attachment');
   training = false; sync();
   assert.equal([...companions].find(entity => entity.master === master).name, 'My Hound', 'the original stable choice returns after training');
+
+  const selectedCompanionActor = [...companions].find(entity => entity.master === master); // Track the exact actor retired on deselect.
+  companionId = null; sync();
+  assert(disposedCompanionActors.includes(selectedCompanionActor) && companionStagedCancels.includes(selectedCompanionActor) && companionTelegraphCancels.includes(selectedCompanionActor), 'all pending actions and visuals are retired for the deselected actor');
+  assert(companionStagedCancels.every(entity => entity.master === master && entity.stableRole === 'companion'), 'cleanup never cancels another owner or shoulder pet');
+  assert.equal(companions.size, 1, 'deselecting removes the player companion without replacing it with the equipped whistle');
+  assert.equal(attackCancels, 2, 'deselecting cancels pending companion attacks');
+  sync(); assert.equal(companions.size, 1, 'empty selection remains empty on repeated frames');
+  companionId = 'missing'; sync();
+  assert.equal(companions.size, 1, 'stale Stable id does not fall back to the whistle');
+  companionId = 'pet'; sync();
+  assert.equal([...companions].find(entity => entity.master === master).stableId, 'pet', 'explicit selection still summons the chosen animal');
 
   const bountySource = fs.readFileSync('docs/js/bounty-board.js', 'utf8'); // Tests the naming wrapper that previously overwrote Oddclaw.
   const namingStart = bountySource.indexOf('  function _applyOrdinaryBanditCulturalName('); // Function is reused intact beneath a stub cultural-name forge.

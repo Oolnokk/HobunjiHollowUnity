@@ -58,6 +58,9 @@
     const surface = tile ? num(deps.tileSurfaceYInArea?.(tile, target.zoneId)) : 0; // Same terrain sampling as humanoids.
     const visual = makeMarker(); // Lazy creation after Three.js and gameplay are ready.
     if (!visual) return;
+    const fade = Math.max(0, Math.min(1, (position.distanceTiles - 8) / 6)); // No close-range glow; the actual marchers pierce darkness instead.
+    visual.visible = fade > 0;
+    for (let i = 0; i < visual.children.length; i++) visual.children[i].material.opacity = 0.24 / (i + 1) * fade;
     if (visual.parent !== scene) { visual.parent?.remove?.(visual); scene.add(visual); }
     visual.position.set(position.x, surface + 0.15, position.z);
     marker = { ...position, y: surface + 0.15, commanderId: target.id, targetX: target.x, targetZ: target.z };
@@ -133,8 +136,8 @@
   watchBanditCombat();
   loadConfig();
   install();
-  window.Ghostify?.registerGlowSource?.(() => marker && targetState() ? {
-    x: marker.x, y: marker.y + 5, z: marker.z, radiusTiles: 5, intensity: 0.85,
+  window.Ghostify?.registerGlowSource?.(() => marker && marker.distanceTiles > 8 && targetState() ? {
+    x: marker.x, y: marker.y + 5, z: marker.z, radiusTiles: 5, intensity: 0.85 * Math.min(1, (marker.distanceTiles - 8) / 6),
     keepVisibleAtDistance: true, // Deliberate directional beacon stays visible at long range; ordinary wilderness light sources do not.
     color: config?.visuals?.beaconGlowColor || '#b0f0ff',
   } : null); // Reuses the existing darkness-mask owner; the beacon itself is a real 3D object.

@@ -119,6 +119,30 @@
       box-shadow: 0 4px 18px rgba(0,0,0,0.32);
     }
 
+    /* Real pending network/asset work; text alone, directly below the top information bar.
+       No pill, backdrop or box is painted. Updated on load edges, not gameplay frames. */
+    #liveLoadingStatus {
+      position: fixed;
+      left: calc(var(--play-right) - 17 * var(--col));
+      top: calc(var(--oy) + 2 * var(--row) + 5px);
+      width: calc(17 * var(--col));
+      max-width: calc(100vw - 18px);
+      z-index: 19;
+      color: rgba(242, 234, 209, 0.87);
+      font: 11px/1.4 'DM Mono', monospace;
+      letter-spacing: 0.02em;
+      text-align: right;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95), 0 0 7px rgba(0, 0, 0, 0.75);
+      pointer-events: none;
+      user-select: none;
+    }
+    #liveLoadingStatus[hidden],
+    body.authored-cutscene #liveLoadingStatus,
+    body.introduction-loading #liveLoadingStatus { display: none !important; }
+
     /* Skyrim-style bearing strip. Marker glyphs move with player heading;
        their font size is supplied by navigation-compass.js from distance. */
     #navigationCompass {
@@ -214,7 +238,7 @@
     /* ── Player-only resource bars: viewport-relative dimensions.
        At 1440x720: 320px -> 400px wide; 11px -> 16.5px tall;
        2px -> 4px black border. On 400px-wide touch: 260px -> 325px. ── */
-    #vitalsBar {
+    #targetVitalsBar, #vitalsBar {
       position: fixed;
       left: var(--play-center);
       bottom: max(2.2dvh, env(safe-area-inset-bottom));
@@ -233,14 +257,14 @@
       opacity: 0;
       transition: opacity .2s ease, transform .2s ease, visibility .2s;
     }
-    #vitalsBar.is-active { visibility: visible; opacity: 1; transform: translate(-50%, 0); }
-    #vitalsBar .vb-row { display: none; width: 100%; position: relative; }
-    #vitalsBar .vb-row.is-active { display: block; }
+    #targetVitalsBar.is-active, #vitalsBar.is-active { visibility: visible; opacity: 1; transform: translate(-50%, 0); }
+    #targetVitalsBar .vb-row, #vitalsBar .vb-row { display: none; width: 100%; position: relative; }
+    #targetVitalsBar .vb-row.is-active, #vitalsBar .vb-row.is-active { display: block; }
     /* Higher rows paint LAST so drops visibly pass in front of lower bars. */
-    #vitalsBar #vbHealthRow { z-index: 30; }
-    #vitalsBar #vbStaminaRow { z-index: 20; }
-    #vitalsBar #vbFootingRow { z-index: 10; }
-    #vitalsBar .vb-track {
+    #targetVitalsBar #tvbHealthRow, #vitalsBar #vbHealthRow { z-index: 30; }
+    #targetVitalsBar #tvbStaminaRow, #vitalsBar #vbStaminaRow { z-index: 20; }
+    #targetVitalsBar #tvbFootingRow, #vitalsBar #vbFootingRow { z-index: 10; }
+    #targetVitalsBar .vb-track, #vitalsBar .vb-track {
       position: relative;
       width: 100%;
       height: 2.29dvh;
@@ -254,20 +278,20 @@
       background: rgba(0, 0, 0, .45);
       box-sizing: border-box;
     }
-    #vitalsBar .vb-fill {
+    #targetVitalsBar .vb-fill, #vitalsBar .vb-fill {
       position: absolute;
       top: 0; bottom: 0; left: 0;
       width: 100%;
       transition: width .15s ease-out;
       opacity: 0; /* Numeric width remains authoritative; split spans paint the fill. */
     }
-    #vitalsBar .vb-health { background-color: #55d76f; }
-    #vitalsBar .vb-stamina { background-color: #d9a441; }
-    #vitalsBar .vb-footing { background-color: #67b7ff; }
-    #vitalsBar .vb-normal-segments,
-    #vitalsBar .vb-segments { position: absolute; inset: 0; pointer-events: none; }
-    #vitalsBar .vb-normal-segment,
-    #vitalsBar .vb-affliction-segment {
+    #targetVitalsBar .vb-health, #vitalsBar .vb-health { background-color: #55d76f; }
+    #targetVitalsBar .vb-stamina, #vitalsBar .vb-stamina { background-color: #d9a441; }
+    #targetVitalsBar .vb-footing, #vitalsBar .vb-footing { background-color: #67b7ff; }
+    #targetVitalsBar .vb-normal-segments, #vitalsBar .vb-normal-segments,
+    #targetVitalsBar .vb-segments, #vitalsBar .vb-segments { position: absolute; inset: 0; pointer-events: none; }
+    #targetVitalsBar .vb-normal-segment, #vitalsBar .vb-normal-segment,
+    #targetVitalsBar .vb-affliction-segment, #vitalsBar .vb-affliction-segment {
       position: absolute;
       top: 0; bottom: 0;
       box-sizing: border-box;
@@ -278,19 +302,19 @@
       transition: left .15s ease-out, width .15s ease-out;
       pointer-events: none;
     }
-    #vitalsBar .vb-effect-drip,
-    #vitalsBar .vb-effect-brittle,
-    #vitalsBar .vb-effect-starved,
-    #vitalsBar .vb-effect-balloon,
-    #vitalsBar .vb-effect-crenellated {
+    #targetVitalsBar .vb-effect-drip, #vitalsBar .vb-effect-drip,
+    #targetVitalsBar .vb-effect-brittle, #vitalsBar .vb-effect-brittle,
+    #targetVitalsBar .vb-effect-starved, #vitalsBar .vb-effect-starved,
+    #targetVitalsBar .vb-effect-balloon, #vitalsBar .vb-effect-balloon,
+    #targetVitalsBar .vb-effect-crenellated, #vitalsBar .vb-effect-crenellated {
       border: 0;
       background: transparent;
     }
 
     /* Fast, continuously staggered droplets, synchronized with the 1.45s
        SVG bottom-edge morph; they fall across all lower resource bars. */
-    #vitalsBar .vb-effect-drip::before,
-    #vitalsBar .vb-effect-drip::after {
+    #targetVitalsBar .vb-effect-drip::before, #vitalsBar .vb-effect-drip::before,
+    #targetVitalsBar .vb-effect-drip::after, #vitalsBar .vb-effect-drip::after {
       content: '';
       position: absolute;
       z-index: 40;
@@ -305,12 +329,12 @@
       animation: vb-fluid-drop 1.45s linear infinite;
       pointer-events: none;
     }
-    #vitalsBar .vb-effect-drip::before { left: 28%; }
-    #vitalsBar .vb-effect-drip::after { left: 72%; animation-delay: -.725s; }
-    #vitalsBar .vb-effect-poison::before,
-    #vitalsBar .vb-effect-poison::after { border-radius: 60% 42% 70% 50%; }
-    #vitalsBar .vb-effect-wound::before,
-    #vitalsBar .vb-effect-wound::after { height: .7dvh; }
+    #targetVitalsBar .vb-effect-drip::before, #vitalsBar .vb-effect-drip::before { left: 28%; }
+    #targetVitalsBar .vb-effect-drip::after, #vitalsBar .vb-effect-drip::after { left: 72%; animation-delay: -.725s; }
+    #targetVitalsBar .vb-effect-poison::before, #vitalsBar .vb-effect-poison::before,
+    #targetVitalsBar .vb-effect-poison::after, #vitalsBar .vb-effect-poison::after { border-radius: 60% 42% 70% 50%; }
+    #targetVitalsBar .vb-effect-wound::before, #vitalsBar .vb-effect-wound::before,
+    #targetVitalsBar .vb-effect-wound::after, #vitalsBar .vb-effect-wound::after { height: .7dvh; }
     @keyframes vb-fluid-drop {
       0% { transform: translate3d(0, 0, 0) scaleY(.35); opacity: .2; }
       6% { transform: translate3d(0, .18dvh, 0) scaleY(1.8); opacity: 1; }
@@ -321,8 +345,8 @@
 
     /* Behavioral HUD language shared by future effects with the same tags
        or conversion mechanics. Static fills remain readable with reduced motion. */
-    #vitalsBar .vb-effect-mirror { overflow: hidden; }
-    #vitalsBar .vb-effect-mirror::after {
+    #targetVitalsBar .vb-effect-mirror, #vitalsBar .vb-effect-mirror { overflow: hidden; }
+    #targetVitalsBar .vb-effect-mirror::after, #vitalsBar .vb-effect-mirror::after {
       content: '';
       position: absolute; inset: 0;
       pointer-events: none;
@@ -336,7 +360,7 @@
     }
     /* Flickering tongues for active Burning: hotter and less regular than
        Kindling's largely stationary embers. Both use one pseudo-element. */
-    #vitalsBar .vb-effect-fire::after {
+    #targetVitalsBar .vb-effect-fire::after, #vitalsBar .vb-effect-fire::after {
       content: '';
       position: absolute;
       inset: -.38dvh 0 -.12dvh;
@@ -352,7 +376,7 @@
       from { transform: scaleY(.62); opacity: .36; }
       to { transform: scaleY(1.08); opacity: .85; }
     }
-    #vitalsBar .vb-effect-ember::after {
+    #targetVitalsBar .vb-effect-ember::after, #vitalsBar .vb-effect-ember::after {
       content: '';
       position: absolute; inset: 0; pointer-events: none;
       background-image: radial-gradient(circle, #ffea8c 0 17%, transparent 22%),
@@ -365,8 +389,8 @@
       from { opacity: .22; }
       to { opacity: .9; }
     }
-    #vitalsBar .vb-effect-entranced { overflow: hidden; }
-    #vitalsBar .vb-effect-entranced::after {
+    #targetVitalsBar .vb-effect-entranced, #vitalsBar .vb-effect-entranced { overflow: hidden; }
+    #targetVitalsBar .vb-effect-entranced::after, #vitalsBar .vb-effect-entranced::after {
       content: '';
       position: absolute; inset: 0; pointer-events: none;
       background: repeating-linear-gradient(120deg,
@@ -378,11 +402,55 @@
       to { transform: translate3d(24%, 0, 0); }
     }
 
+    /* Affliction animations are opt-in (Settings > Visual Effects, class set by player-vitals.js): they were the dominant
+       per-frame cost of an afflicted player in software-composited browsers. Without the class every effect keeps its
+       static look and droplets (base opacity 0) simply do not appear; SVG drip/balloon morphs are paused in JS. */
+    #targetVitalsBar:not(.vb-fx-animated) .vb-affliction-segment, #vitalsBar:not(.vb-fx-animated) .vb-affliction-segment,
+    #targetVitalsBar:not(.vb-fx-animated) .vb-affliction-segment::before, #vitalsBar:not(.vb-fx-animated) .vb-affliction-segment::before,
+    #targetVitalsBar:not(.vb-fx-animated) .vb-affliction-segment::after, #vitalsBar:not(.vb-fx-animated) .vb-affliction-segment::after { animation: none !important; }
+
+    /* Affliction name printed centrally on its segment. The label has its own overflow:hidden box over the segment,
+       so a long name is clipped by the segment's edges (and the bar's) without clipping droplets or shapes. */
+    #targetVitalsBar .vb-name, #vitalsBar .vb-name { display: none; }
+    #targetVitalsBar.vb-fx-names, #vitalsBar.vb-fx-names {
+      --vb-name-size: clamp(9px, 1.5dvh, 15px); /* Shared by label text and track height. */
+    }
+    #targetVitalsBar.vb-fx-names .vb-track, #vitalsBar.vb-fx-names .vb-track {
+      /* Reserve both .556dvh rims plus room for the size-adjusted font, bold glyphs and ink outline.
+         Keep all rows equally tall; disabling names restores the original compact tracks. */
+      height: max(2.29dvh, calc(1.112dvh + var(--vb-name-size) * 1.4));
+    }
+    #targetVitalsBar.vb-fx-names .vb-name, #vitalsBar.vb-fx-names .vb-name {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      justify-content: safe center; /* Keep the beginning of a name visible when the segment is too narrow. */
+      position: absolute;
+      inset: 0;
+      z-index: 41; /* Above the drop pseudo-elements (40) and the inline SVG shapes. */
+      overflow: hidden;
+      pointer-events: none;
+      white-space: nowrap;
+      font-family: 'KhymeryyanRomanLetters+Numbers', 'DM Mono', ui-monospace, monospace;
+      /* Larger, bold glyphs; tighter spacing helps short segments. */
+      font-size: var(--vb-name-size);
+      font-weight: 700;
+      line-height: 1;
+      letter-spacing: .01em;
+      color: #fff;
+      /* Thin black outline on the glyphs themselves, in the HUD's own ink, so the name reads on any affliction colour.
+         The stroke is painted beneath the fill (paint-order) so only its outer half shows and the letters keep their
+         weight; the small shadow is the fallback where paint-order is not applied to HTML text. */
+      -webkit-text-stroke: .16em #000;
+      paint-order: stroke fill;
+      text-shadow: 0 0 1px #000;
+    }
+
     /* The actual brittle/starved bars are single reusable inline-SVG meshes.
        SVG draws over the straight underlying rim, and its opaque black ground
        reveals genuine notches instead of green fill peeking through. */
-    #vitalsBar .vb-effect-brittle { box-shadow: none; background: transparent; }
-    #vitalsBar .vb-shape-svg {
+    #targetVitalsBar .vb-effect-brittle, #vitalsBar .vb-effect-brittle { box-shadow: none; background: transparent; }
+    #targetVitalsBar .vb-shape-svg, #vitalsBar .vb-shape-svg {
       display: block;
       position: absolute;
       left: 0;
@@ -393,8 +461,9 @@
       pointer-events: none;
     }
     /* Match the viewport-scaled 4px-equivalent outer rim, even in SVG. */
-    #vitalsBar .vb-shape-svg path { stroke-width: .556dvh; }
-    #vitalsBar .vb-cap {
+    #targetVitalsBar .vb-shape-svg path, #vitalsBar .vb-shape-svg path { stroke-width: .556dvh; }
+    #targetVitalsBar .vb-outline-svg, #vitalsBar .vb-outline-svg { z-index: 42; } /* Above the affliction name (41): the black outline occludes the text. */
+    #targetVitalsBar .vb-cap, #vitalsBar .vb-cap {
       position: absolute;
       top: 0;
       bottom: 0;
@@ -404,14 +473,82 @@
       border-left: .17dvh solid #000;
       pointer-events: none;
     }
-    #vitalsBar .vb-cap[hidden] { display: none; }
-    #vitalsBar .vb-cap.is-withered {
+    #targetVitalsBar .vb-cap[hidden], #vitalsBar .vb-cap[hidden] { display: none; }
+    #targetVitalsBar .vb-cap-piece, #vitalsBar .vb-cap-piece { position: absolute; top: 0; bottom: 0; pointer-events: none; } /* One lost-capacity piece per capacity reducer, sized in % of the cap. */
+    #targetVitalsBar .vb-cap.is-withered, #vitalsBar .vb-cap.is-withered {
       background: transparent;
       border: 0;
     }
     /* Static bell-shaped spline; shape itself, not just a mask, owns outline. */
-    #vitalsBar .vb-starved-svg { overflow: visible; }
-    #vitalsBar .vb-row.is-exhausted .vb-fill { border-right: .22dvh solid #000; }
+    #targetVitalsBar .vb-starved-svg, #vitalsBar .vb-starved-svg { overflow: visible; }
+    #targetVitalsBar .vb-row.is-exhausted .vb-fill, #vitalsBar .vb-row.is-exhausted .vb-fill { border-right: .22dvh solid #000; }
+
+    /* Current lock only. Same resource colors and silhouettes, with a smaller static HUD. */
+    #targetVitalsBar {
+      top: calc(var(--oy) + 2 * var(--row) + 40px);
+      bottom: auto;
+      width: clamp(270px, 34.5vw, 630px);
+      max-width: 78vw; /* Retain the narrow-screen safety cap. */
+      gap: .14dvh;
+      transition: none;
+    }
+    /* The name occupies its own row between the compass and the enemy pools. */
+    #tvbTargetHeading {
+      display: flex; justify-content: center; align-items: center; flex-wrap: wrap;
+      gap: 3px 6px; min-width: 0; margin-bottom: 2px;
+    }
+    #tvbTargetName {
+      max-width: 100%;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      text-align: center;
+      font-size: clamp(12px, 1.8dvh, 18px);
+      font-weight: 700;
+      line-height: 1.2;
+      color: #f3ead3;
+      text-shadow: 0 1px 3px #000, 0 0 6px #000;
+    }
+    #tvbTargetName:empty { display: none; }
+    #tvbTargetDebuffs { display: none; align-items: center; justify-content: center; flex-wrap: wrap; gap: 5px; max-width: 100%; min-width: 0; }
+    #tvbTargetDebuffs .buff-icon {
+      position: relative; width: 22px; padding: 2px 3px; gap: 1px; border-radius: 5px;
+      background: rgba(20, 16, 16, .8); backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none;
+    }
+    #tvbTargetDebuffs .buff-icon-glyph { font-size: 12px; }
+    #tvbTargetDebuffs .buff-icon-track { height: 3px; }
+    #tvbTargetDebuffs .buff-icon-fill { transition: none; } /* Switching between equal-status enemies must not animate from the previous timer. */
+    #tvbTargetDebuffs .buff-icon-stacks { top: 0; right: 0; margin: -4px -4px 0 0; min-width: 10px; padding: 0 2px; font-size: 8px; }
+    /* Each lower resource track is 90% as long as the one above it. */
+    #targetVitalsBar .vb-row { margin-inline: auto; }
+    #targetVitalsBar #tvbHealthRow { width: 100%; }
+    #targetVitalsBar #tvbStaminaRow { width: 90%; }
+    #targetVitalsBar #tvbFootingRow { width: 81%; }
+    #targetVitalsBar .vb-track {
+      height: max(8px, 1.38dvh);
+      min-height: 8px;
+      border-left-width: max(1px, .28dvh);
+      border-right-width: max(1px, .28dvh);
+    }
+    #targetVitalsBar.vb-fx-names { --vb-name-size: clamp(7px, 1.1dvh, 11px); }
+    #targetVitalsBar.vb-fx-names .vb-track {
+      height: max(1.38dvh, calc(.56dvh + var(--vb-name-size) * 1.3));
+    }
+    #targetVitalsBar .vb-normal-segment, #targetVitalsBar .vb-affliction-segment {
+      border-top-width: max(1px, .28dvh);
+      border-bottom-width: max(1px, .28dvh);
+      transition: none;
+    }
+    /* SVG silhouettes own their outline; do not draw a straight rim across them. */
+    #targetVitalsBar .vb-affliction-segment:is(.vb-effect-drip, .vb-effect-brittle, .vb-effect-starved, .vb-effect-balloon, .vb-effect-crenellated) { border: 0; }
+    #targetVitalsBar .vb-fill { transition: none; }
+    #targetVitalsBar .vb-shape-svg path { stroke-width: max(1px, .28dvh); }
+    #navigationCompass:not(.show) + #targetVitalsBar,
+    body.authored-cutscene #targetVitalsBar, body.introduction-loading #targetVitalsBar {
+      visibility: hidden !important;
+      opacity: 0 !important;
+    }
 
     /* Keep the bars at the bottom; move the desktop key guide out of the way. */
     @media (pointer: fine) {
@@ -991,7 +1128,17 @@
     }
     .shop-qty-btn:hover { background: rgba(255,255,255,0.14); }
     .shop-qty-btn:disabled { opacity: 0.3; pointer-events: none; }
+    .shop-bulk-qty .shop-qty-btn[aria-disabled="true"] { opacity: 0.3; cursor: default; }
     .shop-qty-val { font-size: 13px; color: var(--text); min-width: 18px; text-align: center; }
+    .shop-bulk-row .sh-info { min-width: 0; overflow-wrap: anywhere; }
+    .shop-bulk-qty { flex: 0 0 auto; }
+    .shop-bulk-row .shop-buy-btn { max-width: 42%; overflow-wrap: anywhere; }
+    @media (max-width: 440px) {
+      .shop-bulk-row { flex-wrap: wrap; }
+      .shop-bulk-row .sh-info { flex: 1 1 calc(100% - 52px); }
+      .shop-bulk-row .shop-bulk-qty { margin-left: auto; }
+      .shop-bulk-row .shop-qty-btn { width: 32px; height: 32px; }
+    }
     .shop-buy-btn {
       padding: 5px 12px; border-radius: 20px;
       background: rgba(240,200,60,0.14); border: 1px solid rgba(240,200,60,0.35);
@@ -1024,13 +1171,13 @@
     }
     #mpMetalCraftShop .foundry-section > h3,
     #mpMetalCraftShop .foundry-section > p { margin: 0; }
-    #mpMetalCraftShop .foundry-section label {
+    #mpMetalCraftShop .foundry-section label:not(.smithy-metal-select) {
       display: grid;
       grid-template-columns: minmax(50px, auto) minmax(0, 1fr);
       align-items: center;
       gap: 8px;
     }
-    #mpMetalCraftShop .foundry-section select {
+    #mpMetalCraftShop :is(.foundry-section, .smithy-tab-panel) select {
       min-width: 0;
       width: 100%;
       padding: 7px 9px;
@@ -1340,7 +1487,8 @@
     }
     .ts-icon { font-size: 0.85em; line-height: 1; pointer-events: none; }
     .ts-lbl  { display: none; }
-    #itemBtn {
+    #itemBtn { display:none!important; }
+    #btnCombatInput {
       position: absolute;
       right:  calc(-1*cos(135deg)*var(--ar2));
       bottom: calc(   sin(135deg)*var(--ar2));
@@ -1355,7 +1503,27 @@
       transition: transform 0.08s; overflow: hidden;
       box-shadow: 0 3px 10px rgba(0,0,0,0.28);
     }
-    #itemBtn:active { transform: translate(50%,50%) scale(0.92); }
+    #btnCombatInput:active { transform: translate(50%,50%) scale(0.92); }
+    #btnCombatInput .combat-tactic-icon {
+      position: relative; z-index: 2; font-size: 1.2em; line-height: 1; pointer-events: none;
+    }
+    #btnCombatInput .combat-tactic-level {
+      position: absolute; inset: 0; border-radius: 50%; overflow: hidden; pointer-events: none; z-index: 1;
+      --trap-recharge: 0%;
+    }
+    #btnCombatInput .combat-tactic-level::before {
+      content: ''; position: absolute; inset: auto 0 0; height: var(--trap-recharge);
+      box-sizing: border-box; background: rgba(98,182,221,.35);
+      border-top: 1.5px solid rgba(177,229,255,.95);
+    }
+    #btnCombatInput .combat-tactic-fraction {
+      position: absolute; inset: 0; display: grid; place-items: center; z-index: 3;
+      font: bold clamp(12px, calc(.34 * var(--col)), 19px)/1 sans-serif;
+      color: white; -webkit-text-stroke: 2px #000; paint-order: stroke fill;
+      text-shadow: 0 1px 2px #000; pointer-events: none;
+    }
+    #btnCombatInput .combat-tactic-fraction[hidden],
+    #btnCombatInput .combat-tactic-level[hidden] { display: none; }
     /* ── Weapon quick-switch: first (leftmost, 9:00) position on the outer
        ring now that put-away is gone. Enters melee from a normal tool, then
        swaps directly between the dedicated melee/ranged slots. Always
@@ -1738,11 +1906,12 @@
       backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
       color: var(--text); font-size: 12px;
       opacity: 0; pointer-events: none;
-      transition: opacity 0.2s, transform 0.2s;
+      visibility: hidden; /* Hidden = not painted (backdrop blur); see #menuBackdrop. */
+      transition: opacity 0.2s, transform 0.2s, visibility 0s linear 0.2s;
       white-space: nowrap; max-width: calc(100vw - 40px);
       overflow: hidden; text-overflow: ellipsis;
     }
-    #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); visibility: visible; transition: opacity 0.2s, transform 0.2s, visibility 0s; }
     #toast.nudge { transform: translateX(-50%) translateY(0); }
     #toast.ok   { border-color: rgba(127,232,154,0.4); }
     #toast.fail { border-color: rgba(255,128,96,0.4); }
@@ -1916,11 +2085,12 @@
       width: min(240px, 60vw);
       pointer-events: none;
       opacity: 0;
-      transition: opacity 0.15s;
+      visibility: hidden; /* Hidden = not painted; see #menuBackdrop. */
+      transition: opacity 0.15s, visibility 0s linear 0.15s;
     }
     #nestTakeHud.visible,
     #tentActionHud.visible,
-    #corpseLootHud.visible { opacity: 1; }
+    #corpseLootHud.visible { opacity: 1; visibility: visible; transition: opacity 0.15s, visibility 0s; }
     #nestTakeHud .nest-take-label,
     #tentActionHud .nest-take-label,
     #corpseLootHud .nest-take-label {
@@ -2033,11 +2203,14 @@
       text-align: center;
       opacity: 0; pointer-events: none;
       transform: translateY(6px);
-      transition: opacity 0.22s, transform 0.22s;
+      visibility: hidden; /* Hidden = not painted (backdrop blur); see #menuBackdrop. */
+      transition: opacity 0.22s, transform 0.22s, visibility 0s linear 0.22s;
     }
     #gameTextBox.visible {
       opacity: 1; pointer-events: auto;
       transform: translateY(0);
+      visibility: visible;
+      transition: opacity 0.22s, transform 0.22s, visibility 0s;
     }
 
     /* ── NPC Dialogue Window: grid x:0 y:12 w:32 h:6 (32×18) ──
@@ -2055,12 +2228,15 @@
       pointer-events: none;
       opacity: 0;
       transform: translateY(10px);
-      transition: opacity 0.2s, transform 0.2s;
+      visibility: hidden; /* Closed = not painted; see #menuBackdrop. */
+      transition: opacity 0.2s, transform 0.2s, visibility 0s linear 0.2s;
     }
     #npcDialogue.open {
       opacity: 1;
       pointer-events: auto;
       transform: translateY(0);
+      visibility: visible;
+      transition: opacity 0.2s, transform 0.2s, visibility 0s;
     }
 
     /* Inner panel: flex row (left content | right response panel) */
@@ -2242,15 +2418,18 @@
     /* Backdrop */
     #menuBackdrop {
       position: fixed;
-      left: var(--ox); top: var(--oy);
-      width: var(--gw); height: var(--gh);
+      inset: 0; /* Match the full-bleed game viewport, not the letterboxed UI grid. */
       z-index: 50;
       background: rgba(0,0,0,0.62);
       backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
       opacity: 0; pointer-events: none;
-      transition: opacity 0.22s;
+      /* Closed = not painted. An opacity-0 layer with a backdrop blur is still
+         painted and composited every frame; visibility flips only after the
+         fade-out finishes, and back at once when opening. */
+      visibility: hidden;
+      transition: opacity 0.22s, visibility 0s linear 0.22s;
     }
-    #menuBackdrop.open { opacity: 1; pointer-events: all; }
+    #menuBackdrop.open { opacity: 1; pointer-events: all; visibility: visible; transition: opacity 0.22s, visibility 0s; }
 
     /* Panel */
     #menuPanel {
@@ -2269,9 +2448,10 @@
       overflow: hidden;
       opacity: 0; pointer-events: none;
       transform: scale(0.97) translateY(6px);
-      transition: opacity 0.2s, transform 0.2s;
+      visibility: hidden; /* Closed = not painted (~6,600 elements); see #menuBackdrop. */
+      transition: opacity 0.2s, transform 0.2s, visibility 0s linear 0.2s;
     }
-    #menuPanel.open { opacity: 1; pointer-events: all; transform: scale(1) translateY(0); }
+    #menuPanel.open { opacity: 1; pointer-events: all; transform: scale(1) translateY(0); visibility: visible; transition: opacity 0.2s, transform 0.2s, visibility 0s; }
 
     /* Header */
     .mp-header {
@@ -2429,9 +2609,75 @@
     .ranged-loadout-select { width: 100%; min-width: 0; }
     .ranged-loadout-dev-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
 
+    /* Loadout tabs/pages + compact 2×2 slot grid (combat-loadout-ui.js). */
+    .loadout-subtabs, .loadout-pages { display: flex; gap: 4px; margin: 0 0 8px; }
+    .loadout-subtab-btn, .loadout-page-btn {
+      flex: 1 1 0; min-width: 0; padding: 5px 4px; border-radius: 7px; cursor: pointer;
+      font-size: 11px; color: var(--muted); background: rgba(255,255,255,0.03);
+      border: 1px solid var(--border); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .loadout-subtab-btn { font-size: 12px; padding: 6px 4px; }
+    .loadout-pages { border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+    .loadout-subtab-btn[aria-pressed="true"], .loadout-page-btn[aria-pressed="true"] {
+      color: var(--accent); border-color: var(--accent); background: rgba(249,226,138,0.12);
+    }
+    .loadout-subtab-btn:hover, .loadout-page-btn:hover { background: rgba(255,255,255,0.08); }
+    .loadout-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+    .loadout-header-summary { display: flex; flex-direction: column; min-width: 0; }
+    .loadout-header-weapon { font-size: 12px; color: var(--text); overflow-wrap: anywhere; }
+    .loadout-header-stats { font-size: 10px; color: var(--muted); }
+    .loadout-mode-toggle { display: flex; gap: 4px; }
+    .loadout-mode-toggle .loadout-page-btn { flex: 0 0 auto; padding: 4px 8px; font-size: 10px; }
+    .loadout-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+    .loadout-tile {
+      display: flex; align-items: stretch; gap: 6px; min-width: 0; padding: 6px; text-align: left; cursor: pointer;
+      color: var(--text); background: rgba(255,255,255,0.03); border: 1px solid var(--border); border-radius: 9px;
+    }
+    .loadout-tile:hover { background: rgba(255,255,255,0.07); }
+    .loadout-tile.selected { border-color: var(--accent); background: rgba(249,226,138,0.12); box-shadow: inset 0 0 0 1px rgba(249,226,138,0.35); }
+    .loadout-tile.empty .loadout-tile-name { color: var(--muted); font-style: italic; }
+    .loadout-input { flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 34px; }
+    .loadout-glyph {
+      --loadout-input-color: #B8C5C0;
+      display: block; min-width: 30px; padding: 2px 4px; border-radius: 6px; text-align: center;
+      font-size: 10px; color: var(--loadout-input-color); background: rgba(0,0,0,0.45);
+      border: 1px solid var(--loadout-input-color); text-shadow: none; white-space: nowrap;
+    }
+    .loadout-press { font-size: 8px; letter-spacing: .06em; padding: 1px 4px; border-radius: 4px; border: 1px dashed var(--border-bright); color: var(--muted); text-shadow: none; }
+    .loadout-input-hold .loadout-press { color: var(--text); border-style: solid; border-color: var(--text); background: rgba(255,255,255,0.08); }
+    .loadout-tile-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
+    .loadout-tile-cat { font-size: 9px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .loadout-tile-name { font-size: 12px; color: var(--accent); overflow-wrap: anywhere; line-height: 1.15; }
+    .loadout-pips { display: flex; align-items: center; gap: 3px; margin-top: 1px; }
+    .loadout-pip { width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--border-bright); background: transparent; }
+    .loadout-pip.on { background: var(--accent); border-color: var(--accent); }
+    .loadout-pip.open { border-color: #7fe89a; }
+    .loadout-upgrade-badge { font-size: 9px; color: #7fe89a; margin-left: 2px; }
+    .loadout-detail-hint { font-size: 11px; color: var(--muted); text-align: center; padding: 14px 8px; border: 1px dashed var(--border); border-radius: 9px; margin-top: 8px; }
+    .loadout-detail { margin-top: 8px; padding: 8px 10px; border: 1px solid var(--accent); border-radius: 10px; background: rgba(255,255,255,0.03); }
+    .loadout-detail-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+    .loadout-detail-titles { min-width: 0; }
+    .loadout-detail-name { font-size: 14px; color: var(--accent); }
+    .loadout-detail-section { font-size: 10px; text-transform: uppercase; letter-spacing: .05em; color: var(--text); margin: 10px 0 4px; padding-top: 6px; border-top: 1px solid var(--border); }
+    .loadout-choices { display: flex; flex-wrap: wrap; gap: 5px; }
+    .loadout-choice {
+      padding: 5px 9px; border-radius: 7px; cursor: pointer; font-size: 11px;
+      color: var(--text); background: rgba(255,255,255,0.05); border: 1px solid var(--border-bright);
+    }
+    .loadout-choice:hover { background: rgba(255,255,255,0.1); }
+    .loadout-choice.equipped { color: var(--accent); border-color: var(--accent); background: rgba(249,226,138,0.14); cursor: default; }
+    .loadout-stats { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; font-size: 11px; color: var(--muted); }
+    .loadout-stats-value { color: var(--text); text-align: right; }
+
     /* The Loadout owns its own split-pane scroll model; only its left list
        scrolls. The right-side three.js stage never moves with ability cards. */
     #mpLoadout.active { display: flex; overflow: hidden; align-items: stretch; }
+    #mpLoadout.instrument-subtab #combatLoadoutPane {
+      flex: 1 1 100%; width: 100%; /* Instrument patterns need a single readable column, not a weapon viewport. */
+    }
+    #mpLoadout.instrument-subtab #combatLoadoutPreview { display: none !important; }
+    #mpLoadout.companion-subtab #combatLoadoutPane { flex: 1 1 100%; width: 100%; }
+    #mpLoadout.companion-subtab #combatLoadoutPreview { display: none !important; }
     #mpLoadout #combatLoadoutPane {
       box-sizing: border-box;
       flex: 0 0 50%; width: 50%; max-width: none; min-width: 0; min-height: 0;
@@ -2545,7 +2791,7 @@
     .inv-equip-section {
       position: absolute;
       left: calc(1 * var(--inv-col));   top:    calc(6 * var(--inv-row));
-      width: calc(35 * var(--inv-col)); height: calc(21 * var(--inv-row));
+      width: calc(35 * var(--inv-col)); height: auto; bottom: 0; max-height: calc(21 * var(--inv-row)); /* cap, see .inv-grid-area */
       display: flex; flex-direction: column; gap: var(--inv-gap);
       padding: calc(0.3 * var(--inv-gap)) var(--inv-pad);
       box-sizing: border-box;
@@ -2624,12 +2870,15 @@
     .inv-grid-area {
       position: absolute;
       left: calc(1 * var(--inv-col));   top:    calc(13 * var(--inv-row));
-      width: calc(33 * var(--inv-col)); height: calc(14 * var(--inv-row));
+      /* Designed height is a CAP, not a fixed size: when the real pane is shorter than the 28-row model
+         (wrapped menu tabs, small screens) the box must end inside #mpInventory (overflow:hidden), otherwise
+         its own scroll range reaches below the clip edge and only controller scrollIntoView can reveal it. */
+      width: calc(33 * var(--inv-col)); height: auto; bottom: 0; max-height: calc(14 * var(--inv-row));
       overflow-y: auto; scrollbar-width: thin;
       min-width: 0;
     }
     /* Short variant matches the new position (alias kept for compat) */
-    .inv-grid-area--short { top: calc(13 * var(--inv-row)); height: calc(14 * var(--inv-row)); }
+    .inv-grid-area--short { top: calc(13 * var(--inv-row)); height: auto; bottom: 0; max-height: calc(14 * var(--inv-row)); }
     .inv-grid {
       display: grid;
       grid-template-columns: repeat(7, minmax(0, 1fr));
@@ -2693,12 +2942,12 @@
     .inv-pgscroll {
       position: absolute;
       left: calc(34 * var(--inv-col)); top:    calc(13 * var(--inv-row));
-      width: calc(2 * var(--inv-col)); height: calc(14 * var(--inv-row));
+      width: calc(2 * var(--inv-col)); height: auto; bottom: 0; max-height: calc(14 * var(--inv-row));
       display: flex; flex-direction: column; align-items: center;
       padding: var(--inv-pad) 0; gap: var(--inv-gap);
       border-left: 1px solid var(--border);
     }
-    .inv-pgscroll--short { top: calc(13 * var(--inv-row)); height: calc(14 * var(--inv-row)); }
+    .inv-pgscroll--short { top: calc(13 * var(--inv-row)); height: auto; bottom: 0; max-height: calc(14 * var(--inv-row)); }
     .ips-btn { font-size: var(--inv-font-xs); color: var(--muted); cursor: pointer; width: 100%; text-align: center; background: none; border: none; font-family: inherit; }
     .ips-btn:hover { color: var(--text); }
     .ips-fill { flex: 1; }
@@ -2750,9 +2999,10 @@
       display: flex; align-items: center; justify-content: center;
       background: rgba(0,0,0,0.55);
       opacity: 0; pointer-events: none;
-      transition: opacity 0.15s;
+      visibility: hidden; /* Closed = not painted; see #menuBackdrop. */
+      transition: opacity 0.15s, visibility 0s linear 0.15s;
     }
-    .dye-panel.open { opacity: 1; pointer-events: auto; }
+    .dye-panel.open { opacity: 1; pointer-events: auto; visibility: visible; transition: opacity 0.15s, visibility 0s; }
     .dye-panel-inner {
       width: min(560px, 92vw); max-height: 84vh;
       display: flex; flex-direction: column; gap: 10px;
@@ -2807,9 +3057,10 @@
       display: flex; flex-direction: column;
       background: #0b0f16;
       opacity: 0; pointer-events: none;
-      transition: opacity 0.15s;
+      visibility: hidden; /* Closed = not painted (full-screen); see #menuBackdrop. */
+      transition: opacity 0.15s, visibility 0s linear 0.15s;
     }
-    .house-layout-modal.open { opacity: 1; pointer-events: auto; }
+    .house-layout-modal.open { opacity: 1; pointer-events: auto; visibility: visible; transition: opacity 0.15s, visibility 0s; }
     .house-layout-header {
       flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between;
       padding: 10px 14px; background: var(--glass-2); border-bottom: 1px solid var(--border-bright);
@@ -3136,6 +3387,21 @@
       display: flex; flex-wrap: wrap; gap: var(--inv-gap); align-content: flex-start;
     }
     .inv-key-empty { font-size: var(--inv-font-xs); color: var(--muted); opacity: 0.45; padding: var(--inv-pad) 0; }
+    .inv-key-scope-heading { flex: 0 0 100%; font-size: var(--inv-font-xs); font-weight: 750; letter-spacing: .03em; color: var(--muted); padding: 2px 0 0; }
+    .inv-key-chip {
+      display: inline-flex; align-items: center; justify-content: flex-start; flex-wrap: wrap;
+      gap: calc(0.5 * var(--inv-gap)); max-width: 100%; height: fit-content;
+      min-height: 28px; padding: 3px 8px; box-sizing: border-box;
+      border: 1px solid var(--border); border-radius: var(--inv-radius);
+      background: rgba(255,255,255,0.045); color: var(--text);
+      font-size: var(--inv-font-xs); text-align: left; cursor: pointer;
+    }
+    .inv-key-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .inv-key-chip[aria-expanded="true"] { border-color: var(--accent); background: rgba(249,226,138,0.09); }
+    .inv-key-icon { flex-shrink: 0; }
+    .inv-key-name { font-weight: 650; }
+    .inv-key-desc { display: none; width: 100%; color: var(--muted); font-size: var(--inv-font-xs); line-height: 1.3; }
+    .inv-key-chip[aria-expanded="true"] .inv-key-desc { display: block; }
 
     /* ── Gear Extras (Gear mode): x:1/54 y:13/28 w:35 h:14 */
     .inv-gear-extras {
@@ -3170,7 +3436,7 @@
     #mpInventory.inv-mode-pack .inv-pack-clothing { display: flex; }
     #mpInventory.inv-mode-gear .inv-pack-clothing { display: none; }
     /* Pack mode: shrink grid to leave room for clothing section */
-    #mpInventory.inv-mode-pack .inv-grid-area--short { height: calc(9 * var(--inv-row)); }
+    #mpInventory.inv-mode-pack .inv-grid-area--short { max-height: calc(9 * var(--inv-row)); }
     /* Gear mode: equipment visible, item grid hidden */
     #mpInventory.inv-mode-gear .inv-equip-section { display: flex; }
     #mpInventory.inv-mode-gear .inv-cats          { display: none; }
@@ -3994,13 +4260,30 @@ body:not([data-dev-mode="true"]) [data-dev-only] { display: none !important; }
   width: 100%;
   box-sizing: border-box;
 }
-/* Inventory uses absolute coordinates; keep the selected page left of item details. */
+/* Inventory uses absolute coordinates; pages stay within the reduced menu body
+   and preserve the right-hand item detail panel. */
 #mpInventory.ctrl-nav-subtabs > .ctrl-nav-subtab-selected {
   left: calc(1 * var(--inv-col));
   top: calc(6 * var(--inv-row));
   width: calc(33 * var(--inv-col));
-  height: calc(21 * var(--inv-row));
+  height: auto;
+  bottom: 0;
+  max-height: none;
 }
+#mpInventory.ctrl-nav-subtabs > #invGridArea.ctrl-nav-subtab-selected {
+  max-height: none;
+}
+#mpInventory.ctrl-nav-subtabs:has(> #invGridArea.ctrl-nav-subtab-selected) > #invPgScroll {
+  top: calc(6 * var(--inv-row));
+  height: auto;
+  bottom: 0;
+  max-height: none;
+}
+#mpInventory.ctrl-nav-subtabs:has(> #invGridArea.ctrl-nav-subtab-hidden) > :is(#invPgScroll, .inv-cats, #invSearch) {
+  display: none !important;
+}
+#mpProgress .progress-section-header:has(+ .ctrl-nav-subtab-hidden) { display: none; }
+#mpFarm .farm-storage-col.ctrl-nav-subtab-selected { grid-column: 1 / -1; width: 100%; }
 
 .ctrl-nav-subtabs .farm-pane { max-width: none; }
 
@@ -4028,6 +4311,51 @@ body:not([data-dev-mode="true"]) [data-dev-only] { display: none !important; }
 }
 #menuPanel > .ctrl-nav-hint-bar .ctrl-nav-section-choices { max-width: 100%; }
 
+/* Permanent nested category bar below the major menu tabs. Each row scrolls
+   horizontally on small screens and reserves layout space instead of overlaying content. */
+#menuPanel > .mp-category-bar {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-height: 34%;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  box-sizing: border-box;
+  background: rgba(10, 14, 10, .35);
+}
+#menuPanel > .mp-category-bar[hidden] { display: none; }
+#menuPanel > .mp-category-bar .ctrl-nav-section-choices {
+  flex: 0 0 auto;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  touch-action: pan-x;
+  -webkit-overflow-scrolling: touch;
+  gap: 5px;
+}
+#menuPanel > .mp-category-bar .ctrl-nav-section-choices + .ctrl-nav-section-choices {
+  padding-left: 12px;
+  border-left: 2px solid var(--border-bright, var(--border));
+}
+#menuPanel > .mp-category-bar button {
+  min-height: clamp(25px, 5vmin, 34px);
+  padding: 3px 9px;
+  font-size: clamp(10px, 1.8vmin, 13px);
+  cursor: pointer;
+  white-space: nowrap;
+}
+#menuPanel > .mp-category-bar button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+#menuPanel > .mp-category-bar button:hover { border-color: var(--accent); }
+
+
 
 /* Five-note instrument puzzle replaces the old rhythmic lane and side panels only in puzzle mode. */
 #musicMinigameModeBtn {
@@ -4051,4 +4379,128 @@ body:not([data-dev-mode="true"]) [data-dev-only] { display: none !important; }
 #musicMinigameOverlay[data-instrument-mode="puzzle"] #musicMinigameCloseBtn {
   top: max(2dvh, env(safe-area-inset-top)); right: max(2vw, env(safe-area-inset-right));
   width: clamp(36px, 9vmin, 52px); height: clamp(36px, 9vmin, 52px);
+}
+
+/* Smith/foundry: independently scrolling controls, narrow persistent sprite preview. */
+#mpMetalCraftShop.active:has(> #smithyShopControls) {
+  display: flex; align-items: stretch; overflow: hidden;
+}
+#smithyShopControls {
+  flex: 1 1 72%; min-width: 0; min-height: 0; overflow-y: auto;
+  overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin;
+  padding: clamp(4px, 0.8vmin, 10px);
+  container-type: inline-size; /* Respond to the actual left column, not the physical display width. */
+}
+#smithyItemPreview {
+  flex: 0 0 28%; max-width: 230px; min-width: 0; min-height: 0;
+  display: flex; flex-direction: column; overflow-y: auto; overflow-x: hidden;
+  scrollbar-width: thin; overscroll-behavior: contain;
+  border-left: 1px solid var(--border-bright);
+  background: radial-gradient(ellipse at 50% 44%, rgba(110,136,137,.14), rgba(8,12,19,.35) 66%);
+}
+#smithyItemPreview .loadout-preview-title {
+  max-height: 36%; overflow-y: auto; overflow-x: hidden;
+  overflow-wrap: anywhere; scrollbar-width: thin; padding: 4px 3px;
+}
+#smithyPreviewStage {
+  position: relative; flex: 1 0 48px; min-height: 48px; min-width: 0;
+  padding: clamp(3px, 1vmin, 12px);
+}
+#smithyPreviewImage {
+  position: absolute; inset: 4px; width: calc(100% - 8px); height: calc(100% - 8px);
+  object-fit: contain; image-rendering: auto;
+}
+#smithyPreviewImage[hidden] { display: none; }
+#smithyPreviewStatus {
+  flex: 0 0 auto; font-size: clamp(9px, 1.5vmin, 12px); text-align: center;
+  color: var(--muted); padding: 4px; overflow-wrap: anywhere;
+  max-height: 24%; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin;
+}
+#mpMetalCraftShop .smithy-preview-selected { outline: 1px solid var(--accent); outline-offset: -1px; }
+/* The left column is the sole shop scroll owner: no nested list clipping. */
+#mpMetalCraftShop #smithyShopControls #metalCraftShopList { overflow: visible; padding-right: 0; }
+#smithyShopControls :is(.shop-row, .sh-info, .menu-section, .supply-top-row, .supply-tabs, .wallet-display) { min-width: 0; }
+#smithyShopControls :is(.sh-info, .shop-section-label, .menu-section-title, .foundry-section, .wallet-display) { overflow-wrap: anywhere; }
+#smithyShopControls .supply-top-row { grid-template-columns: minmax(0,1fr); }
+#smithyShopControls .wallet-display { flex-wrap: wrap; padding: 6px 8px; gap: 4px 8px; }
+#smithyShopControls .wallet-label { min-width: 0; }
+#smithyShopControls .wallet-amount { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+#smithyShopControls .supply-tabs { grid-template-columns: repeat(auto-fit,minmax(min(100%,90px),1fr)); }
+#smithyShopControls .supply-tab { white-space: normal; overflow-wrap: anywhere; min-height: 34px; padding: 4px; }
+#smithyShopControls .shop-row { flex-wrap: wrap; padding: 8px; }
+#smithyShopControls .shop-row .sh-info { flex: 1 1 100px; }
+#smithyShopControls :is(.mc-tool-row,.mc-metal-armor-treatment-row) { flex-direction: column; align-items: stretch; }
+#smithyShopControls :is(.mc-tool-row,.mc-metal-armor-treatment-row) .sh-info { flex: 1 1 auto; }
+#smithyShopControls :is(.mc-tool-row,.mc-metal-armor-treatment-row) .sh-icon { align-self: flex-start; }
+#smithyShopControls :is(.shop-buy-btn,.pattern-random-frame,summary) {
+  min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere;
+}
+#smithyShopControls :is(.shop-buy-btn,.pattern-random-frame) { min-height: 44px !important; }
+#smithyShopControls .mc-tool-controls { flex-wrap: wrap; }
+#smithyShopControls .mc-tool-controls select { flex: 1 1 145px; min-width: 0; max-width: 100%; min-height: 34px; }
+#smithyShopControls .pattern-quick-controls { min-width: 0; max-width: 100%; }
+#smithyShopControls .pattern-quick-controls > div > span {
+  min-width: 0; max-width: 100%; flex-wrap: wrap;
+}
+#smithyShopControls .pattern-quick-controls input { min-width: 0; max-width: 100%; }
+/* Smith pages: tab bar, picture pickers, compact recipe/detail cards (js/smithy-menu-ui.js). */
+#smithyShopControls .smithy-tabs { padding: 4px 0; margin-bottom: 6px; }
+#smithyShopControls .smithy-tab { font-size: clamp(10px, 1.6vmin, 13px); min-height: 40px; }
+#smithyShopControls .smithy-tab-panel { display: grid; gap: 8px; min-width: 0; }
+#smithyShopControls .smithy-picker-label,
+#smithyShopControls .smithy-subsection-title { font-weight: 650; font-size: 12px; color: var(--text); margin: 2px 0 4px; }
+#smithyShopControls .smithy-pick-grid {
+  display: grid; gap: 6px; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+}
+#smithyShopControls .smithy-pick {
+  display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0;
+  padding: 5px 3px; border: 1px solid var(--border); border-radius: 8px;
+  background: rgba(255,255,255,0.045); color: var(--muted); cursor: pointer;
+}
+#smithyShopControls .smithy-pick.selected { color: var(--accent); border-color: rgba(249,226,138,0.6); background: rgba(249,226,138,0.1); }
+#smithyShopControls .smithy-pick:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#smithyShopControls .smithy-pick-art { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; height: 52px; }
+#smithyShopControls .smithy-pick-art img { max-width: 100%; max-height: 52px; object-fit: contain; }
+#smithyShopControls .smithy-pick-art img[hidden] { display: none; }
+#smithyShopControls .smithy-pick-art img:not([hidden]) ~ .smithy-pick-icon,
+#smithyShopControls .smithy-pick-icon:has(~ img:not([hidden])) { display: none; }
+#smithyShopControls .smithy-pick-icon { font-size: 26px; }
+#smithyShopControls .smithy-pick-name { font-size: 11px; line-height: 1.15; text-align: center; overflow-wrap: anywhere; }
+#smithyShopControls .smithy-pick-note { font-size: 10px; opacity: .8; }
+#smithyShopControls .smithy-fields { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+#smithyShopControls .smithy-metal-select { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; flex: 1 1 180px; }
+#smithyShopControls .smithy-metal-select select { flex: 1 1 auto; min-width: 0; min-height: 34px; }
+#smithyShopControls .smithy-field-label { font-size: 12px; white-space: nowrap; }
+#smithyShopControls .smithy-swatch { flex: 0 0 auto; width: 16px; height: 16px; border-radius: 50%; border: 1px solid rgba(0,0,0,.5); box-shadow: 0 0 0 1px rgba(255,255,255,.25); }
+#smithyShopControls .smithy-subsection { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--border); }
+#smithyShopControls .smithy-current { font-size: 12px; color: var(--accent); margin-bottom: 4px; }
+#smithyShopControls .smithy-hint { font-size: 11px; color: var(--muted); margin: 2px 0; }
+#smithyShopControls .smithy-pattern-placement { margin-top: 6px; padding: 6px; border: 1px dashed var(--border); border-radius: 8px; }
+#smithyShopControls .smithy-detail .mc-reinforce-btn { margin-top: 4px; }
+@container (max-width: 330px) {
+  #smithyShopControls .shop-row > .shop-buy-btn { flex: 1 1 100%; }
+  #smithyShopControls .mc-tool-controls > * { flex: 1 1 100%; width: 100%; }
+  #smithyShopControls .foundry-section label { grid-template-columns: minmax(0,1fr); }
+  #smithyShopControls .pattern-quick-controls > div > span { width: 100%; }
+}
+
+
+/* All throwing-flask tiles read the same simulation-owned charge status.
+   Preserve the arch's separate category-colour ::before decoration. */
+/* Pack quantities and equipment badges remain readable above the water fill. */
+.inv-item-box:has(.iib-icon[data-item-sprite-request^="throwing_flask.png|"]) :is(.iib-count,.iib-equip-badge) { z-index:4; }
+.arc-slot > .flask-charge-overlay { display:none; }
+.arc-slot.flask-charge-tile > .flask-charge-overlay {
+  display:block; position:absolute; inset:0; border-radius:50%; overflow:hidden;
+  z-index:3; pointer-events:none;
+}
+:is(.flask-charge-overlay,.inv-item-box:has(.iib-icon[data-item-sprite-request^="throwing_flask.png|"]))::before {
+  content:''; position:absolute; inset:auto 0 0; height:var(--flask-charge-level,0%);
+  background:rgba(98,182,221,.35); border-top:1.5px solid rgba(177,229,255,.95);
+  opacity:var(--flask-charge-visible,0); pointer-events:none; z-index:2; box-sizing:border-box;
+}
+:is(.flask-charge-overlay,.inv-item-box:has(.iib-icon[data-item-sprite-request^="throwing_flask.png|"]))::after {
+  content:var(--flask-charge-fraction,"6/6"); position:absolute; inset:0; display:grid; place-items:center;
+  font:bold clamp(12px,1.8vmin,18px)/1 sans-serif; color:white; -webkit-text-stroke:2px #000;
+  paint-order:stroke fill; text-shadow:0 1px 2px #000; z-index:3; pointer-events:none;
 }

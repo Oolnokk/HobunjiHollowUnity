@@ -214,7 +214,7 @@
     const ref = stopReason === 'target' ? state.lungeContact : null; // First living target the moving cone caught.
     if (!ref) return false; // Ran out of travel or hit terrain; animalAttacks.update lowers the hop.
     const damageOpts = { tag: 'amphibiousFish', afflictionBonuses, amphibiousFish: true, attacker: c };
-    if (state.targets.some(target => target.isPlayer && target.ref === ref)) deps.damagePlayer(state.damage, c.x, c.y, FISH_LEAP_KNOCKBACK_PX_S, damageOpts);
+    if (state.targets.some(target => target.isPlayer && target.ref === ref)) (window.DamageAuthority ? window.DamageAuthority.hit(ref, state.damage, c.x, c.y, FISH_LEAP_KNOCKBACK_PX_S, damageOpts) : deps.damagePlayer(state.damage, c.x, c.y, FISH_LEAP_KNOCKBACK_PX_S, damageOpts));
     else deps.damageCreature(ref, state.damage, c.x, c.y, FISH_LEAP_KNOCKBACK_PX_S, damageOpts);
     deps.playCreatureClawHit?.(c);
     return false;
@@ -273,7 +273,7 @@
     RS.AFFLICTIONS.scentMarkedHealth ||= {
       name: 'Scent-marked Health', resource: 'health', extend: 'currentBack', priority: 61, recovers: false,
       family: 'offensiveDebuff', tags: ['scent', 'amphibious'],
-      desc: 'Animal attacks, including companion attacks, consume this mark for bonus damage (up to one normal hit). Wild animals and enemy animal companions prioritize marked opponents until the scent is spent. It fades slowly.'
+      desc: 'Animal attacks, including companion attacks, consume this mark for two bonus damage per point (up to twice normal damage as a bonus). Wild animals and animal companions prioritize marked opponents until the scent is spent. It fades slowly.'
     };
 
     const originalApplyDamage = RS.applyDamage.bind(RS);
@@ -285,7 +285,7 @@
       const originalAmount = Math.max(0, Number(amount) || 0); // Original incoming Health hit; used to cap scent spending and prevent bogus zero-hits.
       if (!isAnimalDamage(opts) || !(originalAmount > 0)) return originalApplyDamage(entity, amount, opts);
       const scent = Math.max(0, RS.getAffliction(entity, 'scentMarkedHealth') || 0);
-      const initialBonus = Math.min(scent, originalAmount); // One hit cannot spend more scent than its own base Health damage.
+      const initialBonus = 2 * Math.min(scent, originalAmount); // Same profitable two-for-one payout as other consumable vulnerabilities.
       if (!(initialBonus > 0) && !opts.amphibiousFish) return originalApplyDamage(entity, amount, opts);
       const skirmishFloor = Number(opts.wildlifeSkirmishFloor); // Optional nonlethal ecology boundary forwarded from WildlifeSpawn's ordinary bite path.
       const hasSkirmishFloor = opts.wildlifeSkirmishFloor != null && Number.isFinite(skirmishFloor) && skirmishFloor >= 0;
@@ -294,21 +294,17 @@
         ? skirmishBudget / (originalAmount + initialBonus) : 1; // Reserve room for BOTH the bite and its scent payout; cannot kill a wildlife skirmish opponent.
       const baseAmount = originalAmount * scale; // Proportionately capped ordinary Health damage; all other hits remain unchanged.
       const scentBonus = initialBonus * scale;
-      const spent = scentBonus > 0 ? RS.removeAffliction(entity, 'scentMarkedHealth', scentBonus) : 0;
+      const spent = scentBonus > 0 ? RS.spendVulnerability(entity, 'scentMarkedHealth', originalAmount, scentBonus) : 0; // Actual bonus after cap and tenths; diagnostics report consumed mark points.
       if (spent > 0) {
-        scentDamageDebug.consumed += spent;
+        scentDamageDebug.consumed += spent / 2;
         scentDamageDebug.hits++;
-        scentDamageDebug.last = { attacker: opts?.attacker?.id || opts?.attacker?.creatureKey || 'animal', spent };
+        scentDamageDebug.last = { attacker: opts?.attacker?.id || opts?.attacker?.creatureKey || 'animal', spent: spent / 2 };
       }
       if (!opts.amphibiousFish) {
-        // Keep ordinary affliction perks/flat buildup/heavy behavior in the central damage path;
-        // only scale coefficient-based buildup back to this attack's ORIGINAL damage.
-        const adjusted = opts.afflictionBonuses && spent > 0
-          ? Object.fromEntries(Object.entries(opts.afflictionBonuses).map(([id, multiplier]) =>
-            [id, multiplier * baseAmount / (baseAmount + spent)])) : opts.afflictionBonuses;
+        // The central ResourceSystem now bases status buildup on independent Attack Power.
+        // Do not divide coefficients by the scent damage increase: doing so would reduce unrelated status buildup.
         const combinedAmount = Math.min(baseAmount + spent, skirmishBudget); // Clamp again after 0.1-unit affliction rounding to maintain nonlethal wildlife Health.
-        return originalApplyDamage(entity, combinedAmount,
-          adjusted === opts.afflictionBonuses ? opts : { ...opts, afflictionBonuses: adjusted });
+        return originalApplyDamage(entity, combinedAmount, opts);
       }
       // Fish Leap retains its existing special Wounded Health cap/buildup semantics,
       // while sharing exactly the same scent payout with every other animal.

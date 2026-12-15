@@ -22,10 +22,6 @@
       "role": "stone"
     },
     {
-      "name": "cloud_forest_mist.png",
-      "role": "other"
-    },
-    {
       "name": "crate_side.png",
       "role": "other"
     },
@@ -132,6 +128,10 @@
       "path": "assets/toolsprites/hachutu_torch-staff.png"
     },
     {
+      "name": "hachutu_torch-staff_compact.png",
+      "path": "assets/toolsprites/hachutu_torch-staff_compact.png"
+    },
+    {
       "name": "harlyao_broadsword.png",
       "path": "assets/toolsprites/harlyao_broadsword.png"
     },
@@ -220,6 +220,14 @@
       "path": "assets/toolsprites/torch-flail_brazier-handle.png"
     },
     {
+      "name": "torch.png",
+      "path": "assets/toolsprites/torch.png"
+    },
+    {
+      "name": "torch_wall.png",
+      "path": "assets/toolsprites/torch_wall.png"
+    },
+    {
       "name": "war-cleaver.png",
       "path": "assets/toolsprites/war-cleaver.png"
     },
@@ -268,6 +276,109 @@
     ]
   },
   "animationPresets": [
+    {
+      "id": "torchIdle",
+      "label": "Torch — Upright Hold (Idle)",
+      "animation": {
+        "kind": "hobunji_held_action_animation",
+        "name": "Torch — Upright Hold (Idle)",
+        "style": "sweep",
+        "poses": {
+          "neutral": {
+            "x": -0.15,
+            "y": 0.1472916715500817,
+            "z": 0.198510001727785,
+            "pitch": -90,
+            "yaw": 0,
+            "bodyYaw": 0,
+            "roll": -15,
+            "scale": 0.68,
+            "headRelative": false,
+            "bodySink": 0,
+            "flailLengthScale": 1,
+            "shoulderAim": {
+              "grip": true,
+              "palmNormal": true
+            },
+            "secondaryGrip": {
+              "enabled": false,
+              "percent": 50,
+              "primaryPercent": 50
+            },
+            "dualWield": {
+              "enabled": false
+            },
+            "offhandIdle": {
+              "enabled": false
+            },
+            "elbows": {
+              "left": {
+                "x": 0,
+                "y": -0.10531282069027048,
+                "z": 0.04110563392716065
+              },
+              "right": {
+                "x": 0.002670316618150828,
+                "y": -0.06015679313571905,
+                "z": 0.03473534109483975
+              }
+            }
+          },
+          "windup": {
+            "x": 0.13,
+            "y": 0,
+            "z": 0.03,
+            "pitch": 10.31,
+            "yaw": 0,
+            "bodyYaw": 0,
+            "roll": 0,
+            "headRelative": false,
+            "flailLengthScale": 1,
+            "shoulderAim": {
+              "grip": true,
+              "palmNormal": true
+            },
+            "secondaryGrip": {
+              "enabled": false,
+              "percent": 50,
+              "primaryPercent": 50
+            },
+            "dualWield": {
+              "enabled": false
+            },
+            "offhandIdle": {
+              "enabled": false
+            }
+          },
+          "strike": {
+            "x": 0.13,
+            "y": 0,
+            "z": 0.03,
+            "pitch": 10.31,
+            "yaw": 0,
+            "bodyYaw": 0,
+            "roll": 0,
+            "headRelative": false,
+            "flailLengthScale": 1,
+            "shoulderAim": {
+              "grip": true,
+              "palmNormal": true
+            },
+            "secondaryGrip": {
+              "enabled": false,
+              "percent": 50,
+              "primaryPercent": 50
+            },
+            "dualWield": {
+              "enabled": false
+            },
+            "offhandIdle": {
+              "enabled": false
+            }
+          }
+        }
+      }
+    },
     {
       "id": "blowgunReady",
       "label": "B'shuakauitl — Loaded",

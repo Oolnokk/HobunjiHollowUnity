@@ -17,12 +17,14 @@ function childrenOf(parent) { // Flatten only this fixture's DOM, to verify the 
 const document = { createElement: element }; // The shipped Foundry code only needs these ordinary DOM interfaces.
 const window = {}; // Browser-module globals; no fake copy of the render() implementation.
 const context = vm.createContext({ window, document, console }); // Browser module is evaluated unchanged in this VM.
+vm.runInContext(fs.readFileSync('docs/js/metal-reinforcement.js', 'utf8'), context, { filename: 'docs/js/metal-reinforcement.js' }); // Real game loads the shared metal policy before its Foundry.
+vm.runInContext(fs.readFileSync('docs/js/smithy-menu-ui.js', 'utf8'), context, { filename: 'docs/js/smithy-menu-ui.js' }); // Shared picture pickers/metal dropdown used by the builder.
 vm.runInContext(fs.readFileSync('docs/js/foundry-shop.js', 'utf8'), context, { filename: 'docs/js/foundry-shop.js' });
 const key = 'modular:shaft:head:copper'; // Registered in the same form as the production item key.
 const definition = { label: 'Copper Custom Weapon', dmgType: 'blunt', animStyle: 'sweep', slots: ['weapon'], weaponAssembly: { flail: true } }; // Forces both verbose optional paragraphs.
 const cost = { gold: 40, bars: 5, wood: 5 }; // Matches the production module's resource authority without duplicating its crafting algorithm.
-const config = { shafts: { shaft: { label: 'Wood Haft', sourceShape: 'sourceShaft' } },
-  heads: { head: { label: 'Mace Head' } }, craftCost: cost };
+const config = { shafts: { shaft: { label: 'Wood Haft', sourceShape: 'sourceShaft', sprite: 'assets/haft.png' } },
+  heads: { head: { label: 'Mace Head', sprite: 'assets/head.png' } }, craftCost: cost };
 window.ModularWeapons = {
   unlockedParts: () => ({ shafts: ['shaft'], heads: ['head'] }),
   getConfig: () => config,
@@ -41,13 +43,15 @@ function setup(inventory, gear = { tools: {} }) {
   const toasts = []; // Gives a console-free assertion that crafting succeeded.
   window.FoundryShop.init({
     inventory, getGearInventory: () => gear, TOOL_ITEM_DEFS: { [key]: definition }, UNLOCKED_TOOL_SHAPES: ['shaft', 'head'],
-    VERDIGRIS_METAL_KEYS: ['copper'], METAL_DEFS: { copper: { label: 'Copper', hex: '#b87333' } },
+    VERDIGRIS_METAL_KEYS: ['copper'], METAL_DEFS: { copper: { tier: 1, label: 'Copper', hex: '#b87333' } },
     metalBarItemKey: metal => 'bar_' + metal, clampInventoryStack() {}, saveGearInventory() {},
+    setToolReinforcement(itemKey, rank) { assert.equal(itemKey, key); assert.equal(rank, 0); }, // New foundry items begin unreforged (rank 1).
     buildInventoryGrid() {}, buildEquipmentSlots() {}, saveMemberWorldData() {}, showToast: (...parts) => toasts.push(parts),
     rerender: () => { rerenders++; },
   });
   return { gear, toasts, get rerenders() { return rerenders; } };
 }
+let devMode = false; // Toggled below through the same localStorage key the game uses.
 function render() {
   const list = element('div'); // Real shop list is `#metalCraftShopList`.
   window.FoundryShop.render(list);
@@ -64,9 +68,16 @@ function render() {
   assert(section.children.indexOf(button) < section.children.findIndex(child => child.tagName === 'IMG'), 'Forge action precedes the tall preview');
   assert(section.children.indexOf(button) < section.children.findIndex(child => child.className === 'foundry-weapon-details'), 'optional long details cannot push Forge below the fold');
   assert(section.style.cssText.includes('grid-template-columns:minmax(0,1fr)'), 'Foundry grid can shrink even with long diagnostics');
-  assert(childrenOf(section).some(child => child.tagName === 'PRE'), 'mobile diagnostics stay available');
+  assert.equal(childrenOf(section).some(child => child.tagName === 'PRE'), devMode, 'assembly diagnostics appear only in dev mode');
+  const parts = childrenOf(section).filter(child => child.tagName === 'BUTTON' && /(^| )smithy-pick( |$)/.test(child.className));
+  assert.equal(parts.length, 2, 'shaft and head are chosen from picture buttons');
+  assert(parts.every(child => child.children.some(art => art.children?.some(node => node.tagName === 'IMG' && node.src))), 'every part button shows its artwork');
   return { section, button };
 }
+setup({ gold: 100, bar_copper: 10, pineLog: 10 });
+devMode = true; window.localStorage = { getItem: key => key === 'hobunjiDevMode' ? '1' : null };
+render();
+devMode = false; window.localStorage = { getItem: () => null };
 const ready = setup({ gold: 100, bar_copper: 10, pineLog: 10 });
 let rendered = render();
 assert.equal(rendered.button.disabled, false, 'affordable valid recipe can be forged');

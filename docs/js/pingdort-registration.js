@@ -12,10 +12,14 @@
     perched:'assets/creaturesprites/pingdort_perched.png',
     wings:'assets/creaturesprites/pingdort_wings.png',
   }); // Authored PNGs also provide the native farm, nursery and companion fallback silhouette.
+  const PRESENTATION=Object.freeze({
+    label:'Pingdort',hostile:false,diet:'carnivore',modelWidth:.48,spriteAspect:1000/1617,
+    sprites:Object.freeze({idle:SPRITES.perched,run:Object.freeze([SPRITES.flying,SPRITES.flying])}),
+  }); // Shared creature metadata for gameplay and the Animal Head Rig bestiary picker.
   const RIG_URL='config/creatures/pingdort-flying-rig.json'; // Authored shared two-bone flying rig with burden socket.
   const debug={registered:false,rigLoaded:false,failures:0,tintAssignments:0,lastTint:null,lastError:null}; // Mobile-readable registration, coat tint and asset diagnostics.
-  let rigPromise=null; // One image/config decode shared by all wild and pet Pingdorts.
-
+  let settingsPromise=null; // The native shoulder pet needs the authored curl without downloading wing textures.
+  let rigPromise=null; // One image decode shared by all articulated wild and companion rigs.
   function configureLivestock(){
     const game=window.SCRATCHBONES_CONFIG?.game;
     if(!game)return false;
@@ -31,12 +35,13 @@
     if(!db)return false;
     const baseline=db['gar-wolf']||db.grehlr||{};
     const previous=db[KIND]||{};
-    db[KIND]={...baseline,...previous,label:'Pingdort',hostile:false,diet:'carnivore',
-      defaultSizeClass:'small',modelWidth:.48,spriteAspect:1000/1617,
+    db[KIND]={...baseline,...previous,...PRESENTATION,
+      defaultSizeClass:'small',
       attackDamage:6,attackTag:'sharp',attackCooldownS:2.4,
       attackRangePx:(Number(injected.TILE)||64)*3.5,
       isFlyingSpecies:true,attacks:['pingdortBoulderBomb'],
-      sprites:{idle:SPRITES.perched,run:[SPRITES.flying,SPRITES.flying]}};
+      lootPool:'creature_pingdort', // Wild Pingdorts drop their own meat and skin, never inherited Gar-wolf loot.
+      sprites:{idle:PRESENTATION.sprites.idle,run:[...PRESENTATION.sprites.run]}};
     // Wild flocks override their own attack dispatch; personal companions use this special.
     if(render)render[KIND]={...(render[KIND]||{}),prefix:KIND,
       base:{idle:SPRITES.perched,run1:SPRITES.flying,run2:SPRITES.flying},patterns:[],
@@ -51,12 +56,20 @@
         icon:'🥚',cat:'ingredient',sellPrice:8,tags:['Egg','Pingdort','Unfertilized'],
         desc:'An ordinary edible egg laid by a housed Pingdort. Cannot hatch.'};
     }
-    const inventoryItems=injected.inventoryItems; // Inventory item wheel recognizes both egg kinds even with older item-index saves.
+    const products={ // Shared normal carcass products, awarded by the authored creature_pingdort loot pool.
+      pingdortMeat:{label:'Pingdort Meat',icon:'🥩',cat:'ingredient',sellPrice:12,tags:['Meat','Poultry','Pingdort']},
+      pingdortHide:{label:'Pingdort Hide',icon:'🟫',cat:'material',sellPrice:18,tags:['Material','Hide','Pingdort']},
+    };
+    if(items)for(const [key,spec] of Object.entries(products))items[key]={...spec,...(items[key]||{})};
+    const inventoryItems=injected.inventoryItems; // Inventory item wheel recognizes live offspring and all ordinary wild products.
+    if(Array.isArray(inventoryItems))for(const key of Object.keys(products))
+      if(!inventoryItems.some(item=>item?.key===key))inventoryItems.push({key,icon:products[key].icon,label:products[key].label.toUpperCase(),max:99});
     if(Array.isArray(inventoryItems))for(const key of [FERTILE_EGG,FARM_EGG])
       if(!inventoryItems.some(item=>item?.key===key))inventoryItems.push({
         key,icon:'🥚',label:key===FERTILE_EGG?'FERTILE PINGDORT EGG':'PINGDORT EGG',max:99,
       });
     debug.registered=true;
+    registerShoulderRest();
     return configureLivestock();
   }
   function loadImage(url){
@@ -67,15 +80,33 @@
       img.src=url;
     });
   }
+  function loadSettings(){
+    if(!settingsPromise)settingsPromise=fetch(RIG_URL)
+      .then(r=>{if(!r.ok)throw new Error('Pingdort rig HTTP '+r.status);return r.json();})
+      .then(raw=>window.FlyingAnimalRig.normalize(raw))
+      .catch(error=>{settingsPromise=null;throw error;});
+    return settingsPromise;
+  }
   async function loadRig(){
     if(!rigPromise)rigPromise=Promise.all([
-      fetch(RIG_URL).then(r=>{if(!r.ok)throw new Error('Pingdort rig HTTP '+r.status);return r.json();}),
+      loadSettings(),
       ...Object.values(SPRITES).map(loadImage),
-    ]).then(([raw,flying,perched,wings])=>{
+    ]).then(([settings,flying,perched,wings])=>{
       debug.rigLoaded=true;
-      return {settings:window.FlyingAnimalRig.normalize(raw),images:{flying,perched,wings}};
+      return {settings,images:{flying,perched,wings}};
     }).catch(error=>{rigPromise=null;debug.failures++;debug.lastError=String(error);throw error;});
     return rigPromise;
+  }
+  // The shoulder curl is shared with Skeeri; see js/flying-shoulder-rest.js.
+  function registerShoulderRest(){
+    return window.FlyingShoulderRest?.register?.(KIND,{loadPerchSpline:()=>loadSettings().then(settings=>settings.perchSpline)})||false;
+  }
+  function shoulderHeadRig(authored){
+    return window.FlyingShoulderRest?.headRig?.(authored)||authored;
+  }
+  async function attachShoulderRest(actor,avatar,headRig){
+    registerShoulderRest();
+    return window.FlyingShoulderRest?.attach?.(actor,avatar,headRig,KIND)||false;
   }
   const SOURCE_COAT_HEX='#9dc09c'; // Approximate native sage-green pigment used as the existing animal shade-fill's luminance anchor.
   function recoloredImages(images,hex){
@@ -107,7 +138,7 @@
     const initial=/^#[0-9a-f]{6}$/i.test(String(requested||''))?requested:null;
     let recolored=null; // A fallback to authored PNGs is safer than tinting the white eye when canvas compositing is unavailable.
     if(initial)try{recolored=recoloredImages(images,initial);}catch(error){debug.failures++;debug.lastError=String(error);}
-    const instance=window.FlyingAnimalRig.create(settings,recolored||images); // Retains the real wing bones, original silhouettes, and native cleanup owner.
+    const instance=window.FlyingAnimalRig.create(settings,recolored||images); // Wild perches use the authored curl. The live companion presenter flattens its own rig.
     let displayedColor=recolored?initial:null; // Tracks the exact color already baked into this rig's PNG textures, not a multiplied material tint.
     const poseMaterials=instance.bodyMaterials; // References the existing flying/perched/wings materials; gripping shares perched.
     instance.restoreTint=(nextHex=displayedColor)=>{
@@ -141,6 +172,7 @@
     return instance;
   }
   configureLivestock(); // Must run before game.js snapshots LIVESTOCK_ITEM_KINDS and resources.
-  window.PingdortRegistration=Object.freeze({KIND,FERTILE_EGG,FARM_EGG,ZONES,SPRITES,register,configureLivestock,loadRig,createRig,
+  registerShoulderRest(); // At load (js/flying-shoulder-rest.js precedes this file), so saved shoulder pets get the curl before wildlife init.
+  window.PingdortRegistration=Object.freeze({KIND,FERTILE_EGG,FARM_EGG,ZONES,SPRITES,PRESENTATION,register,configureLivestock,loadRig,createRig,shoulderHeadRig,attachShoulderRest,
     debugSnapshot:()=>({...debug})});
 })();

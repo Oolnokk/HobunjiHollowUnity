@@ -16,6 +16,15 @@
       },
       "goods": [
         {
+          "key": "battleTacticBeastTrap",
+          "icon": "🪤",
+          "name": "Beast Trap",
+          "desc": "Use once to permanently unlock the Beast Trap battle tactic.",
+          "price": 180,
+          "gives": { "battleTacticBeastTrap": 1 },
+          "conditions": {}
+        },
+        {
           "key": "workhammer_nativeCopper",
           "icon": "🔨",
           "name": "Copper Work Hammer",
@@ -262,6 +271,17 @@
       },
       "goods": [
         {
+          "key": "battleTacticFlaskHolster",
+          "icon": "🧪",
+          "name": "Flask Holster",
+          "desc": "Permanently teaches a tactic that throws a random loaded flask at your feet and dodges away.",
+          "price": 180,
+          "gives": {
+            "battleTacticFlaskHolster": 1
+          },
+          "conditions": {}
+        },
+        {
           "key": "basicHealingPotion",
           "icon": "🧪",
           "name": "Healing Potion",
@@ -400,24 +420,60 @@
           "key": "dabinggiHoundEgg",
           "icon": "🥚",
           "name": "Dabinggi-hound Egg",
-          "desc": "A rare, non-native find. One only, restocked daily.",
+          "desc": "Matches Jubmir's hounds. Two or three restocked daily.",
           "price": 200,
           "givesGenotype": "dabinggi-hound",
           "restockDays": 1,
-          "maxPerRestock": 1,
+          "maxPerRestock": 3,
           "conditions": {}
         },
         {
-          "key": "combatManualExhaustCutter", "abilityId": "exhaustCutter", "icon": "📕", "name": "Exhaust Cutter Combat Manual",
-          "desc": "A practical manual that permanently teaches Exhaust Cutter.", "price": 90, "restockDays": 1, "maxPerRestock": 1, "conditions": {}
+          "key": "combatManualExhaustCutter", "abilityId": "exhaustCutter", "icon": "📕", "name": "Exhaustion Strike Combat Manual",
+          "desc": "A practical manual that permanently teaches Exhaustion Strike.", "price": 90, "restockDays": 1, "maxPerRestock": 1, "conditions": {}
         },
         {
-          "key": "combatManualBackstabFlick", "abilityId": "backstabFlick", "icon": "📕", "name": "Backstab Flick Combat Manual",
-          "desc": "A practical manual that permanently teaches Backstab Flick.", "price": 90, "restockDays": 1, "maxPerRestock": 1, "conditions": {}
+          "key": "combatManualBackstabFlick", "abilityId": "backstabFlick", "icon": "📕", "name": "Blindside Strike Combat Manual",
+          "desc": "A practical manual that permanently teaches Blindside Strike.", "price": 90, "restockDays": 1, "maxPerRestock": 1, "conditions": {}
         },
         {
-          "key": "combatManualMercySpike", "abilityId": "mercySpike", "icon": "📕", "name": "Mercy Spike Combat Manual",
-          "desc": "A practical manual that permanently teaches Mercy Spike.", "price": 90, "restockDays": 1, "maxPerRestock": 1, "conditions": {}
+          "key": "combatManualMercySpike", "abilityId": "mercySpike", "icon": "📕", "name": "Mercy Strike Combat Manual",
+          "desc": "A practical manual that permanently teaches Mercy Strike.", "price": 90, "restockDays": 1, "maxPerRestock": 1, "conditions": {}
+        },
+        {
+          "key": "combatManualOpportunistJab", "abilityId": "opportunistJab", "icon": "📕", "name": "Opportunist Strike Combat Manual",
+          "desc": "A practical manual that permanently teaches Opportunist Strike.", "price": 90, "restockDays": 1, "maxPerRestock": 1, "conditions": {}
+        },
+        {
+          "key": "combatManualBalanceBreaker", "abilityId": "balanceBreaker", "icon": "📕", "name": "Balance Breaker Combat Manual",
+          "desc": "A practical manual that permanently teaches Balance Breaker.", "price": 90, "restockDays": 1, "maxPerRestock": 1, "conditions": {}
+        },
+        {
+          "key": "combatManualCrossStrike", "abilityId": "crossStrike", "icon": "📕", "name": "Cross Strike Combat Manual",
+          "desc": "A practical manual that permanently teaches Cross Strike.", "price": 90, "restockDays": 1, "maxPerRestock": 1, "conditions": {}
+        },
+        {
+          "key": "combatManualGroundingStrike", "abilityId": "groundingStrike", "icon": "📕", "name": "Grounding Strike Combat Manual",
+          "desc": "A practical manual that permanently teaches Grounding Strike.", "price": 90, "restockDays": 1, "maxPerRestock": 1, "conditions": {}
+        },
+        {
+          "key": "combatManualMomentumBreaker", "abilityId": "momentumBreaker", "icon": "📕", "name": "Momentum Breaker Combat Manual",
+          "desc": "A practical manual that permanently teaches Momentum Breaker.", "price": 90, "restockDays": 1, "maxPerRestock": 1, "conditions": {}
+        },
+        {
+          "key": "combatManualRetaliator", "abilityId": "retaliator", "icon": "📕", "name": "Retaliator Combat Manual",
+          "desc": "A practical manual that permanently teaches Retaliator.", "price": 90, "restockDays": 1, "maxPerRestock": 1, "conditions": {}
+        },
+        {
+          "key": "combatManualReelingStrike", "abilityId": "reelingStrike", "icon": "📕", "name": "Reeling Strike Combat Manual",
+          "desc": "A practical manual that permanently teaches Reeling Strike.", "price": 90, "restockDays": 1, "maxPerRestock": 1, "conditions": {}
+        },
+        {
+          "key": "combatManualCrushingCorner", "abilityId": "crushingCorner", "icon": "📕", "name": "Crushing Corner Combat Manual",
+          "desc": "A practical manual that permanently teaches Crushing Corner.", "price": 90, "restockDays": 1, "maxPerRestock": 1, "conditions": {}
+        },
+        {
+          "key": "combatManualBloodiedResolve", "abilityId": "bloodiedResolve", "icon": "📕", "name": "Bloodied Resolve Combat Manual",
+          "desc": "A practical manual that permanently teaches Bloodied Resolve.", "price": 90, "restockDays": 1, "maxPerRestock": 1, "conditions": {}
         },
         {
           "key": "combatManualCounterShield", "abilityId": "counterShield", "icon": "📕", "name": "Counter Shield Combat Manual",

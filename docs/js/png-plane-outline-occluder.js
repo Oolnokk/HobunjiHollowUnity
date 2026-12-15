@@ -16,7 +16,7 @@
   // Layer 4 is a depth-only replay of visible PNG silhouettes immediately
   // before outline rendering (layers 1-3 are the shell, target and furniture
   // material-ID passes in game.js).
-  const LAYER = 4;
+  const LAYER = globalThis.HobunjiRenderLayers?.PNG_OCCLUDER ?? 4; // Named in js/render-layers.js.
 
   let deps = null;
 
@@ -36,6 +36,8 @@
   // visible player/NPC/creature/mount mesh, so a per-frame Map plus a
   // per-mesh temp array here was pure steady-state GC churn.
   const materialStates = new Map();
+  let sharedAncestorRefreshesAvoided = 0; // Counts repeated native ancestor matrix work eliminated inside the PNG depth pass.
+  let bakedWeaponMatricesReused = 0; // Counts weapon depth draws that preserve the actual colour-pass stance/clearance transform.
 
   function init(injectedDeps) { deps = injectedDeps; }
 
@@ -60,7 +62,7 @@
       // already own volume-shell and visible-matrix hooks; tagging the whole
       // avatar as PNG must never disable their outlines or repaint their color.
       const materials = Array.isArray(child.material) ? child.material : [child.material];
-      if (child.userData.hobunjiProceduralHand || child.userData.hobunjiProceduralFoot
+      if (child.userData.npcOnlyBurden || child.userData.hobunjiProceduralHand || child.userData.hobunjiProceduralFoot
           || materials.some(material => material?.userData?.hobunjiHandRole || material?.userData?.hobunjiFootRole)) return;
       // PNG art supplies its own outline. Disable the shell layer on the
       // mesh itself, while retaining this layer for depth-only occlusion of
@@ -86,21 +88,65 @@
   // renderDepth() (which also compacts this registry) only runs while
   // outlines are on. With outlines off, despawned entries would never get
   // dropped and the registry would grow for the entire session.
+  // Match native updateWorldMatrix(true, false) using the ancestry already walked for
+  // scene ownership. Custom world/local transform hooks keep the old recursive path.
+  function refreshDepthWorldMatrix(object, chain, refreshed, nativeUpdate, nativeLocalUpdate) {
+    if (!refreshed || !nativeUpdate) { object.updateWorldMatrix?.(true, false); return; }
+    // Check the complete chain, even past cached parents: a custom local method can
+    // change another object's transform or have observable side effects.
+    for (const node of chain) {
+      if (node.updateWorldMatrix !== nativeUpdate
+          || (node.matrixAutoUpdate !== false && node.updateMatrix !== nativeLocalUpdate)) {
+        refreshed.clear();
+        object.updateWorldMatrix?.(true, false);
+        return;
+      }
+    }
+    let first = chain.length - 1; // Root-to-leaf order, omitting the already refreshed prefix.
+    while (first >= 0 && refreshed.has(chain[first])) first--;
+    if (first < chain.length - 1) sharedAncestorRefreshesAvoided++;
+    for (let i = first; i >= 0; i--) {
+      nativeUpdate.call(chain[i], false, false);
+      refreshed.add(chain[i]);
+    }
+  }
+
   function collectDepthMeshes(activeScene) {
+    const nativeUpdate = activeScene && THREE.Object3D?.prototype?.updateWorldMatrix;
+    const nativeLocalUpdate = THREE.Object3D?.prototype?.updateMatrix;
+    const refreshed = nativeUpdate ? new Set() : null; // Never share stale matrices between frames.
+    const chain = []; // Reuse one ancestry array for all registered meshes; pruning needs no transform path.
     let writeIdx = 0;
     let meshCount = 0; // Counts active-scene depth participants while pruning detached registrations in the same parent walk.
     for (let i = 0; i < meshes.length; i++) {
       const object = meshes[i];
       let root = object;
-      while (root.parent) root = root.parent;
+      chain.length = 0;
+      if (refreshed) chain.push(root);
+      let bakedWeaponPose = root.__weaponToolStanceMatrixHook === true; // This subtree's base traversal bakes a temporary pose, then restores its locals.
+      let hierarchyVisible = root.visible !== false; // NPC render-only culling hides roots, not every child plane.
+      while (root.parent) {
+        root = root.parent;
+        if (refreshed) chain.push(root);
+        if (root.__weaponToolStanceMatrixHook === true) bakedWeaponPose = true;
+        if (root.visible === false) hierarchyVisible = false;
+      }
       if (!root.isScene) { // Despawned -- drop from the registry.
         registered.delete(object);
         continue;
       }
       meshes[writeIdx++] = object;
       if (root !== activeScene) continue; // Retain inactive-area actors without modifying their materials.
-      if (!object.isMesh || !object.visible || !(object.layers.mask & (1 << LAYER))) continue;
+      if (!object.isMesh || !hierarchyVisible || !(object.layers.mask & (1 << LAYER))) continue;
       meshCount++;
+      // The stance hook writes the rendered world matrices, then restores its
+      // authored local position/quaternion and plane twist. updateWorldMatrix
+      // bypasses that hook and would put an uncorrected sword into the depth
+      // buffer, making an isolated screen-space outline. Preserve the entire
+      // baked subtree (including dual copies); other PNGs still refresh for
+      // legitimate late animation changes. No extra walk or per-mesh draw hook.
+      if (bakedWeaponPose) bakedWeaponMatricesReused++;
+      else refreshDepthWorldMatrix(object, chain, refreshed, nativeUpdate, nativeLocalUpdate);
       if (Array.isArray(object.material)) {
         for (const material of object.material) captureMaterial(material);
       } else {
@@ -141,15 +187,40 @@
     const renderer = deps?.renderer;
     const camera = deps?.camera;
     // Combines the former prune() and active-scene scan so each registered mesh climbs to its scene only once per outlined frame.
-    const meshCount = collectDepthMeshes(renderer && camera ? activeScene : null);
+    const profiler = window.PerfProfiler;
+    const collectPerf = profiler?.begin('png depth: registry, matrices and materials');
+    let meshCount;
+    try { meshCount = collectDepthMeshes(renderer && camera ? activeScene : null); }
+    finally { profiler?.end(collectPerf); }
     if (!renderer || !camera || meshCount === 0) return;
 
     const previousLayerMask = camera.layers.mask; // Restored even if the depth replay throws.
+    const previousSceneAutoUpdate = activeScene.autoUpdate; // Reinstated after this additional render pass.
+    // Depth-only has to hold for EVERY layer-4 mesh, not just the registered ones whose materials
+    // captureMaterial() silenced: a mesh that inherited the layer without being registered (e.g. a cloned
+    // dual-wield weapon copy) would otherwise paint itself in colour over the finished frame, outside the
+    // owner's portrait stencil and depth, so it showed through a shoulder pet's depth-write-free front card.
+    // Locking the GL colour mask is the same primitive the held-object compositor uses for its depth passes.
+    const colorBuffer = renderer.state?.buffers?.color;
+    const lockColor = !!colorBuffer?.setMask && !!colorBuffer?.setLocked;
     try {
+      if (lockColor) {
+        colorBuffer.setMask(false);
+        colorBuffer.setLocked(true);
+      }
       camera.layers.set(LAYER);
-      renderer.render(activeScene, camera);
+      activeScene.autoUpdate = false; // The colour pass resolved the world; only registered depth meshes need a fresh transform.
+      const drawPerf = profiler?.begin('png depth: renderer call');
+      try { renderer.render(activeScene, camera); }
+      finally { window.HobunjiOverwearHandOcclusion?.finish?.(); profiler?.end(drawPerf); } // Release the owner mask before restoring replay materials.
     } finally {
+      const restorePerf = profiler?.begin('png depth: material and layer restore');
+      if (lockColor) {
+        colorBuffer.setLocked(false);
+        colorBuffer.setMask(true);
+      }
       camera.layers.mask = previousLayerMask;
+      activeScene.autoUpdate = previousSceneAutoUpdate;
       for (const [material, state] of materialStates) {
         material.colorWrite = state.colorWrite;
         material.depthWrite = state.depthWrite;
@@ -158,6 +229,7 @@
         if (state.alphaTest !== undefined) material.alphaTest = state.alphaTest;
       }
       materialStates.clear();
+      profiler?.end(restorePerf);
     }
     if (meshCount !== lastOccluderCount) {
       lastOccluderCount = meshCount;
@@ -172,6 +244,6 @@
     registerDepthMesh, // Depth-only participants can retain their own 3D shell outlines.
     prune,
     renderDepth,
-    snapshot: () => ({ registered: meshes.length, lastOccluderCount }),
+    snapshot: () => ({ registered: meshes.length, lastOccluderCount, sharedAncestorRefreshesAvoided, bakedWeaponMatricesReused }),
   };
 })();

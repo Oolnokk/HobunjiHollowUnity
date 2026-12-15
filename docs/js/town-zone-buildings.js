@@ -111,6 +111,7 @@
   // ── Town building detection ──────────────────────────────────────
   // Reads explicit building entries from the town layout (placed by map editor).
   function entranceLabel(transition, building) {
+    if (transition?.roofAccess === true) return transition.label || 'Descend Ladder'; // Preserve rooftop route identity instead of renaming it to the regular front entrance.
     if (transition?.target !== 'building' && transition?.target !== 'interior') return transition?.label || '';
     const placed = building || (deps?.getTownZone?.()?.buildings || []).find(b => b.id === transition.buildingId || transition.id === 'bldg_entrance_' + b.id); // The placed building label is the Map Editor's name, independent of its house-piece template.
     const name = String(placed?.label || placed?.name || '').trim(); // Used by door prompts and auto-generated entrances.
@@ -165,6 +166,7 @@
   // Each entry: { group, bldg, piece, wbOpts, wbGableOpts }
   let _townSpawnGeneration = 0; // Invalidates async piece loads when live reflection replaces the town scene.
   let _townDecorFurnitureGroups = []; // Meshes/groups from the town map's own decor+furniture arrays; disposed and rebuilt on every call, same as _townBuildingGroups.
+  let _townDecorFurnitureGeneration = 0; // Cancels outdated authored bridge loads after a town-map refresh.
 
   // Mirrors spawnZoneDecorFurniture for the town map's own decor/furniture
   // arrays (map_hobunji_town's `decor`/`furniture`, authored via the Map
@@ -174,12 +176,14 @@
   // Unlike the zone version, this always disposes and rebuilds (no "already
   // spawned" guard) so it's safe to call again after a live reflection.
   function spawnTownDecorFurniture() {
+    const generation = ++_townDecorFurnitureGeneration; // Identifies the current town furniture render request.
     const townScene = deps.getTownScene();
     const townMap = deps.getTownZone();
     for (const mesh of _townDecorFurnitureGroups) {
+      window.HobunjiWalkableElevation?.unregisterFurnitureRails?.(mesh); // Remove old indexed rails before the geometry is disposed.
       townScene?.remove(mesh);
       window.FestivalProps?.dispose?.(mesh);
-      mesh.traverse(o => { if (o.geometry) o.geometry.dispose(); });
+      mesh.traverse(o => { if (o.geometry && !o.userData?.festivalSharedFoliage) o.geometry.dispose(); }); // Generated vase trees share cached foliage geometry across tables/festival rebuilds; only dispose their host furniture.
     }
     _townDecorFurnitureGroups = [];
     window.FurnitureTableSystem?.clearArea('town');
@@ -210,6 +214,11 @@
       window.FestivalProps?.decorate(result.mesh, d);
       const y = deps.NORMAL_TOP + _tileVisualHeight(townMap, d.col, d.row);
       applyPlacementTransform(result.mesh, d, y);
+      if (d.railingCollision === true) {
+        result.mesh.userData.townAuthoredRailCollision = true; // Late authored upgrades repeat the same precise rail registration.
+        if(d.key==='festivalDuelArena'&&d.walkableElevation===true)result.mesh.userData.townFestivalDeckId='festival-deck:town:'+d.id; // Independent of the base-map support scan.
+        window.FestivalProps?.onAuthoredFurnitureReady?.(result.mesh);
+      }
       // Map Editor keeps the source wall contact in wallAttachment; normalOffset
       // moves the sign/banner BODY, while its authored support grows back to
       // that contact when the zone rebuilds after loading a save.
@@ -240,6 +249,35 @@
       _townDecorFurnitureGroups.push(result.mesh);
     }
     for (const f of furnitureDefs) {
+      if (f.authoredFurnitureKey) {
+        // Static authored bridges are not processing stations or craftable furniture; load their exact authored geometry.
+        const key = f.authoredFurnitureKey; // Maps this placement to docs/config/furniture-authored/<key>.json.
+        if (!window.AuthoredFurniture?.load) {
+          deps.debugLog('Town authored furniture runtime not loaded: ' + key, 'warn');
+          continue;
+        }
+        window.AuthoredFurniture.load(key).then(data => {
+          if (generation !== _townDecorFurnitureGeneration || townScene !== deps.getTownScene()) return;
+          if (!data?.parts?.length) { deps.debugLog('Town authored furniture missing: ' + key, 'warn'); return; }
+          const group = window.AuthoredFurniture.buildGroup(data, f.color || 0x96714b);
+          if (f.tileSpanTiles != null) window.AuthoredFurniture.setTileSpan?.(group, f.tileSpanTiles);
+          const y = deps.NORMAL_TOP + _tileVisualHeight(townMap, f.col, f.row);
+          group.position.set(f.col + .5, y, f.row + .5);
+          applyPlacementTransform(group, f, y);
+          group.userData.mapEditorRef = { mapId: 'map_hobunji_town', kind: 'furniture', id: f.id || null,
+            key: f.key || key, col: f.col, row: f.row, postX: f.postX || 0, postY: f.postY || 0,
+            postZ: f.postZ || 0, rotY: f.rotY || 0, tileSpanTiles: f.tileSpanTiles || data.tileSpan?.totalTiles,
+            authoredFurnitureKey: key };
+          group.userData.townBridgeCrossing = !!f.bridgeCrossing; // Inspectable in the mobile Pixel Probe and dev furniture tools.
+          deps.markOutline(group); deps.markFurnitureEdgeId(group);
+          townScene.add(group);
+          _townDecorFurnitureGroups.push(group);
+          if (f.bridgeCrossing) window.HobunjiWalkableElevation?.registerFurnitureRails?.(group); // Final tile-span/yaw geometry supplies precise collision only once at spawn.
+          window.HobunjiWalkableElevation?.refreshFurniture?.(); // Update the walkable bridge support after async authored geometry arrives.
+          window.BuildingGrassSuppression?.refreshTown?.();
+        }).catch(error => deps.debugLog('Town authored furniture ' + key + ': ' + String(error?.message || error), 'warn'));
+        continue;
+      }
       const def = deps.PROCESSING_FURNITURE_DEFS[f.key];
       if (!def) continue;
       const group = deps.buildFurnitureVisual(f.key, def.color || 0x888888);
@@ -252,6 +290,7 @@
         postX: f.postX || 0, postY: f.postY || 0, postZ: f.postZ || 0, rotY: f.rotY || 0,
         postSX: f.postSX ?? f.postScale ?? 1, postSY: f.postSY ?? f.postScale ?? 1, postSZ: f.postSZ ?? f.postScale ?? 1 };
       townScene.add(group);
+      window.FurnitureTableSystem?.registerPlacement('town',f,group,def); // Processing stations previously rendered without joining the exterior furniture registry.
       _townDecorFurnitureGroups.push(group);
       const sfxSource = window.Music?.registerFurnitureSfxSource('map_hobunji_town', f.col + 0.5 + (f.postX || 0), f.row + 0.5 + (f.postZ || 0), window.Music?.resolveFurnitureSfx(def));
       group.userData.mapEditorAux = { sfxSource: sfxSource || null, sfxOffsetX: sfxSource ? sfxSource.x - group.position.x : 0, sfxOffsetZ: sfxSource ? sfxSource.z - group.position.z : 0 };
@@ -401,6 +440,45 @@
           ring.rotation.x = -Math.PI / 2;
           ring.position.set(eCol + 0.5, deps.tileSurfaceY(deps.TileType.GRASS) + _tileVisualHeight(townMap, eCol, eRow) + 0.02, eRow + 0.5);
           townScene2.add(ring);
+        }
+
+        // Roof access reuses the same building-transition action as ordinary doors,
+        // but its approach lives on an elevated authored deck, not the ground floor.
+        const sourcePiece=piece?.currentPiece||piece; // Authored shell and balcony markers for this placed building.
+        const roofCells=sourcePiece?.footprint?.cells||[]; // Structural shell cells establish the same full-footprint origin as HousePieceGen.
+        const roofExt=sourcePiece?.footprint?.extensions||{}; // Exterior porch cells affect the building's rotated placement pivot.
+        const allRoofCells=sourcePiece?.placementOrigin==='fullFootprint'
+          ? roofCells.concat(roofExt.entryTunnels||[],roofExt.tallEntryTunnels||[],
+            roofExt.chimneys||[],roofExt.porches||[],roofExt.porchStairs||[],roofExt.railings||[],
+            (sourcePiece.balconies||[]).flatMap(entry=>entry.cells||[]))
+          : roofCells; // Exactly mirror HousePieceGen's full-footprint/legacy anchor rule.
+        if(allRoofCells.length){
+          const minX=Math.min(...allRoofCells.map(c=>c.x)), minZ=Math.min(...allRoofCells.map(c=>c.y));
+          const width=Math.max(...allRoofCells.map(c=>c.x))-minX+1;
+          const depth=Math.max(...allRoofCells.map(c=>c.y))-minZ+1;
+          for(const balcony of sourcePiece?.balconies||[]){
+            const access=balcony.access, hatch=access?.openingTile; // Only explicitly linked interior ladders create roof entrances.
+            if(access?.type!=='interiorFurniture'||!hatch||!access.mapId)continue;
+            const local=BuildingDoor.rotateCell(hatch.x-minX,hatch.y-minZ,width,depth,rotDeg); // Same transform as porch deck supports.
+            const col=bldg.gridX+local.x,row=bldg.gridZ+local.y;
+            const roofId='bldg_roof_hatch_'+bldg.id+'_'+balcony.id;
+            if(!worldTownTransitions.some(t=>t.id===roofId))worldTownTransitions.push({
+              id:roofId,label:access.returnLabel||'Descend Ladder',col,row,area:'town',
+              target:'building',targetMapId:access.mapId,targetSpotId:'', // enterBuilding, never the unrelated farm 'interior' scene.
+              targetCol:access.interiorTile?.col??Math.floor(deps.INTERIOR_COLS/2),
+              targetRow:access.interiorTile?.row??Math.floor(deps.INTERIOR_ROWS/2),
+              buildingId:bldg.id,roofAccess:true,balconyId:balcony.id,
+            });
+            const roofY=elevationY+(balcony.heightMode==='wall'
+              ? Number(sourcePiece.base?.groundY||0)+Number(sourcePiece.base?.height||1.4)
+              : Number(balcony.height)||1.4); // Deck support height in the same world datum as the placed house.
+            const ring=new THREE.Mesh(_entranceRingGeo,_entranceMat);
+            ring.rotation.x=-Math.PI/2;
+            ring.position.set(col+.5,roofY+.035,row+.5); // Unlike a door/porch marker, this must NOT project to ground.
+            ring.userData.transitionId=roofId;
+            ring.userData.roofAccess=true;
+            townScene2.add(ring);
+          }
         }
       }
 
@@ -630,6 +708,7 @@
         postX: f.postX || 0, postY: f.postY || 0, postZ: f.postZ || 0, rotY: f.rotY || 0,
         postSX: f.postSX ?? f.postScale ?? 1, postSY: f.postSY ?? f.postScale ?? 1, postSZ: f.postSZ ?? f.postScale ?? 1 };
       scene.add(group);
+      window.FurnitureTableSystem?.registerPlacement(mapId,f,group,def); // Same footprint/height authority as ordinary decorative furniture.
       meshes.push(group);
       const sfxSource = window.Music?.registerFurnitureSfxSource(mapId, f.col + 0.5 + (f.postX || 0), f.row + 0.5 + (f.postZ || 0), window.Music?.resolveFurnitureSfx(def));
       group.userData.mapEditorAux = { sfxSource: sfxSource || null, sfxOffsetX: sfxSource ? sfxSource.x - group.position.x : 0, sfxOffsetZ: sfxSource ? sfxSource.z - group.position.z : 0 };

@@ -71,11 +71,12 @@
     return null; // Never silently mount the Great Door back inside the old V50 room.
   }
 
+  const CORRIDOR_HEIGHT=2.4; // Wall and ceiling height of the entrance hall to the shaft.
   function stoneMaterial(THREE){
     return root.ProceduralFurniture?.makePartMaterial?.({materialTexture:'carved_smooth.png',materialLighting:'unlit',materialFillMode:'never',color:'#7a746b'})
       ||new THREE.MeshBasicMaterial({color:0x7a746b}); // Shared V50 ruin stone, not untextured shaft gray.
   }
-  function visual(tiles,THREE,parent,baseY,allWalkable){
+  function visual(tiles,THREE,parent,baseY,allWalkable,kanthic=false,diagnostics=null){
     const group=new THREE.Group(); // Owns all corridor meshes for one ruin session.
     group.name='ruin-physical-shaft-connector';
     const floorMat=stoneMaterial(THREE),wallMat=floorMat.clone();
@@ -91,20 +92,74 @@
       if(!keys.has(key(c,r-1)))wallsX.push([c+.5,r]);
       if(!keys.has(key(c,r+1)))wallsX.push([c+.5,r+1]);
     }
+    // Where the hall meets a wider doorway (the V50 vestibule's 3-cell entrance; the hall narrows to one cell near
+    // it), the doorway's side cells opened onto empty pockets beside the hall: void seen straight through the arch.
+    // Wall off every empty cell beside the hall along its edges with the existing floor. Visual only: those cells
+    // were never walkable.
+    const hall=new Set(tiles.map(([c,r])=>key(c,r))),sealed=new Set();
+    for(const [c,r] of tiles)for(const [dc,dr] of [[1,0],[-1,0],[0,1],[0,-1]]){
+      const nc=c+dc,nr=r+dr;
+      if(keys.has(key(nc,nr)))continue; // Only empty pockets beside the hall.
+      for(const [ec,er] of [[1,0],[-1,0],[0,1],[0,-1]]){
+        const rc=nc+ec,rr=nr+er,edge=nc+','+nr+':'+ec+','+er;
+        if(!keys.has(key(rc,rr))||hall.has(key(rc,rr))||sealed.has(edge))continue;
+        sealed.add(edge);
+        if(er)wallsX.push([nc+.5,er>0?nr+1:nr]);else wallsZ.push([ec>0?nc+1:nc,nr+.5]);
+      }
+    }
     floors.name='ruin-corridor-carved-floor';
     floors.userData.hobunjiGroundTopFacesOnly=true; // Replay the floor's top while keeping its slab edges opaque.
     group.add(floors);
+    const HEIGHT=CORRIDOR_HEIGHT; // Clears the 2.35 V50 arch opening at the ruin end, so no void shows over the hall's ceiling.
     const buildWalls=(positions,geometry,name)=>{
       const mesh=new THREE.InstancedMesh(geometry,wallMat,positions.length);
-      positions.forEach(([x,z],i)=>mesh.setMatrixAt(i,mat.makeTranslation(x,baseY+1.15,z)));
+      positions.forEach(([x,z],i)=>mesh.setMatrixAt(i,mat.makeTranslation(x,baseY+HEIGHT/2,z)));
       mesh.name=name;group.add(mesh);
     };
-    buildWalls(wallsX,new THREE.BoxGeometry(1,2.3,.12),'ruin-corridor-north-south-walls');
-    buildWalls(wallsZ,new THREE.BoxGeometry(.12,2.3,1),'ruin-corridor-east-west-walls');
+    buildWalls(wallsX,new THREE.BoxGeometry(1,HEIGHT,.12),'ruin-corridor-north-south-walls');
+    buildWalls(wallsZ,new THREE.BoxGeometry(.12,HEIGHT,1),'ruin-corridor-east-west-walls');
+    // Ceiling: the hall used to be open to the black void above its walls. One downward-facing stretched
+    // tile per cell (like the V50 room ceiling), so the overhead camera still sees through it from above.
+    const roofMat=THREE.PlaneGeometry?floorMat.clone():null;
+    if(roofMat){ // (Minimal headless THREE fixtures have no PlaneGeometry.)
+      roofMat.side=THREE.FrontSide;
+      const Faces=root.RuinWallFaces; // A continuous planar atlas cannot decorate per-cell instances.
+      let roof;
+      if(kanthic&&Faces?.buildQuads&&Faces?.toGeometry){
+        const rects=tiles.map(([c,r])=>({axis:'y',side:-1,plane:0,a0:c,a1:c+1,b0:r,b1:r+1}));
+        roof=new THREE.Mesh(Faces.toGeometry(THREE,Faces.buildQuads(rects,{origin:{x:0,y:baseY+HEIGHT,z:0},size:{x:1,y:1,z:1}})),roofMat);
+      }else{
+        const roofGeometry=new THREE.PlaneGeometry(1,1);roofGeometry.rotateX(Math.PI/2); // Normal points down.
+        roof=new THREE.InstancedMesh(roofGeometry,roofMat,tiles.length);
+        tiles.forEach(([c,r],i)=>roof.setMatrixAt(i,mat.makeTranslation(c+.5,baseY+HEIGHT,r+.5)));
+      }
+      roof.name='ruin-corridor-ceiling';roof.layers?.disable?.(1); // Inked stone tile: no generated outline.
+      group.add(roof);
+    }
+    // The hall is a sibling of the V50 root, so the V50 material handoff never registers these batches.
+    // Their matrices are already in world-tile coordinates: culling the prototype at the origin hides the whole hall.
+    const bounds=root.InstancedMeshBounds; // Shared native/replay sphere authority; no extra per-frame registry.
+    const audit={batches:0,bounded:0,unculled:0}; // Mobile shaftConnection snapshot, computed once at construction.
+    for(const mesh of group.children){
+      if(!mesh.isInstancedMesh)continue; // Kanthic merged ceiling keeps ordinary mesh bounds and its engraving.
+      audit.batches++;
+      mesh.instanceMatrix.needsUpdate=true;
+      if(mesh.count>0&&bounds?.tag&&bounds?.localSphere){
+        bounds.tag(mesh,{track:false});
+        if(bounds.localSphere(mesh)){
+          mesh.frustumCulled=true;
+          audit.bounded++;
+          continue;
+        }
+      }
+      mesh.frustumCulled=false; // Empty batches or missing bounds authority must never cull by one prototype.
+      audit.unculled++;
+    }
+    if(diagnostics)diagnostics.corridorInstanceBounds=audit;
     parent.add(group);
     return ()=>{group.parent?.remove(group);group.traverse(node=>node.geometry?.dispose?.());
-      const textures=new Set([floorMat.map,wallMat.map].filter(Boolean)); // Shared clones must be released once after their owning corridor materials.
-      floorMat.dispose();wallMat.dispose();textures.forEach(texture=>texture.dispose?.());};
+      const textures=new Set([floorMat.map,wallMat.map,roofMat?.map].filter(Boolean)); // Shared clones must be released once after their owning corridor materials.
+      floorMat.dispose();wallMat.dispose();roofMat?.dispose();textures.forEach(texture=>texture.dispose?.());};
   }
   function connect({rec,ruin,seed,meta,pad=2,tileScale=2,THREE,makeTile,DynamicSurfaces:DS,ShaftHub,ClimbSurfaces,DevRandomRuin,TileOccupancy,RuinLayerPlan,RuinShaftCorridor,RuinLayerPlayable,RuinLayerChallenges,RuinLayerDefense,RuinV50NativeFloors,RuinReachingObelisks=root.RuinReachingObelisks,preplanned=null,nativeFloors=[],prepareMaterials=null,CellGrid3D,getPlayerPosition,getPlayerY,showToast,onStateChange}={}){
     if(!rec||!ruin||!meta||!THREE||!DS||!ShaftHub||!RuinLayerPlan||!RuinShaftCorridor||!RuinLayerPlayable||!RuinLayerChallenges||!RuinLayerDefense||!CellGrid3D||preplanned?.nativeFloorCount&&!RuinV50NativeFloors||!makeTile)
@@ -121,8 +176,8 @@
       throw new Error('Reserved native V50 shaft overlaps the original entry-floor V50 footprint');
     if(!plan.ok)throw new Error('Layer plan invalid: '+plan.checks.filter(c=>!c.ok).map(c=>c.name).join(', '));
     const portals=plan.floors.flatMap(f=>[
-      ...f.wings.map(w=>({floor:f.floor,side:w.side})),
-      ...(f.nativePort?[{floor:f.floor,side:f.nativePort.side}]:[]),
+      ...f.wings.map(w=>({floor:f.floor,side:w.side,width:plan.options.corridorWidth})), // Match each three-cell wing hall rather than carving a one-cell pinch point.
+      ...(f.nativePort?[{floor:f.floor,side:f.nativePort.side,width:1}]:[]), // Native V50 corridor deliberately narrows to its single-cell exterior threshold.
     ]); // All E-side native V50 entrances are reserved before V50 emits any floor scene. // Every generated room chain now receives a separate physical doorway.
     const shaftOptions={seed,floors:plan.floorCount,chambers:false,wall:plan.options.shaftWall,
       shaft:plan.options.shaftSize,spacing:plan.options.floorHeight,traversal:plan.options.shaftTraversal,
@@ -204,6 +259,18 @@
     for(let r=0;r<placed.rows;r++)for(let c=0;c<placed.cols;c++)
       if(inOctagon(c,r,0,placed.cols-1,cut)&&placed.grid.canStand(c,r,0))
         mark(Math.floor(placed.grid.colToX(c+.5)),Math.floor(placed.grid.rowToZ(r+.5)));
+    // Upper-story wing portals are open in CellGrid3D, but the ordinary 2D
+    // movement grid was only projected from level 0. Its ROCK shell tiles
+    // therefore stopped the player before F2/F3/F4 doorways, despite visible
+    // and voxel-clear passages. Project only the actual carved portals, never
+    // the whole upper-story shell (which still needs level-specific collision).
+    for(const portal of placed.wingPortals){
+      for(const {col,row} of portal.tunnel){
+        if(!placed.grid.canStand(col,row,portal.level))
+          throw new Error('Upper-story shaft portal has no standing clearance: '+portal.id);
+        mark(Math.floor(placed.grid.colToX(col+.5)),Math.floor(placed.grid.rowToZ(row+.5)));
+      }
+    }
     for(let r=0;r<rows;r++){
       const row=rec.grid[r]||(rec.grid[r]=[]);
       while(row.length<cols)row.push(makeTile(false)); // New 2D cells remain solid unless explicitly part of the shaft or hallway.
@@ -232,7 +299,7 @@
       bounds:{minX:bounds.minC,maxX:bounds.maxC+1,minZ:bounds.minR,maxZ:bounds.maxR+1},
       topY:placed.grid.baseY,priority:1}));
     ruin.shaftConnection.supportRects=corridorSupportRects.length;
-    const unmountVisual=visual(route.tiles.filter(([c,r])=>!oldFloor.has(key(c,r))),THREE,rec.scene,placed.grid.baseY,rec.floorSet);
+    const unmountVisual=visual(route.tiles.filter(([c,r])=>!oldFloor.has(key(c,r))),THREE,rec.scene,placed.grid.baseY,rec.floorSet,ruin.theme==='kanthic',ruin.shaftConnection);
     let layerRuntime=null,nativeRuntime=null,obeliskRuntime=null,styleCleanup=null,skeeriRuntime=null,checkpointRuntime=null; // Gameplay mechanisms and aerial enemies share the shaft session lifecycle.
     ruin.shaftConnectorCleanup=()=>{checkpointRuntime?.dispose?.();skeeriRuntime?.dispose?.();styleCleanup?.();nativeRuntime?.dispose();layerRuntime?.dispose();obeliskRuntime?.dispose();ruin.shaftObeliskRuntime=null;ruin.checkpointRuntime=null;unmountVisual();DS.clearScope(scope);};
     const registered=ShaftHub.mount(placed,{THREE,parent:rec.scene,ClimbSurfaces,DynamicSurfaces:DS,DevRandomRuin});
@@ -252,14 +319,20 @@
         tradition:ruin.theme,getPlayerPosition,getPlayerY,projectileBus:root.DevRandomRuinSimplePuzzles,onStateChange:onMechanismStateChange,
       });
     }
-    if(placed.jumpShaft){ // Free-jump platform staircase: same runtime surface as the obelisks, so the ruin's airborne/fall reconciler drives it unchanged.
-      const jump=root.RuinJumpShaft;
-      if(!jump?.mount)throw new Error('Selected jump-platform shaft module is not loaded.');
-      obeliskRuntime=jump.mount(placed.jumpShaft,{scope:'shaft-obelisks',THREE,parent:rec.scene,DynamicSurfaces:DS,tradition:ruin.theme});
+    if(placed.jumpShaft){ // Slab shafts (jump staircase or rope swings): same runtime surface as the obelisks, so the ruin's airborne/fall reconciler drives them unchanged.
+      const jump=placed.jumpShaft.method==='ropeSwings'?root.RuinRopeShaft:root.RuinJumpShaft;
+      if(!jump?.mount)throw new Error('Selected '+placed.jumpShaft.method+' shaft module is not loaded.');
+      obeliskRuntime=jump.mount(placed.jumpShaft,{scope:'shaft-obelisks',THREE,parent:rec.scene,DynamicSurfaces:DS,tradition:ruin.theme,getPlayerY});
     }
     ruin.shaftObeliskRuntime=obeliskRuntime; // Height-aware fall, switch updates and mobile badge all reuse this one runtime.
+    const initialRooms=root.RuinRoomSystem?.v50Rooms?.(meta,{
+      originX:Number(pad?.x??pad)||0,originZ:Number(pad?.z??pad)||0,
+      tileScale,y:Number(meta?.floorSurfaceY)||0,prefix:'v50-ground',theme:ruin.theme,
+    })||[]; // Ground-story authored V50 chambers share the same live room registry, without another scene.
+    ruin.shaftConnection.entranceRoomIds=initialRooms.map(room=>room.id); // In-game ruin diagnostics expose the entrance's enclosed room identities.
+    const skeeriPalette=root.SkeeriRuins?.dungeonPalette?.(ruin.theme,seed); // Compute the ruin's single immutable palette before either broods or adults mount.
     layerRuntime=RuinLayerPlayable.mount({
-      rec,ruin,plan,hub:placed,makeTile,THREE,DynamicSurfaces:DS,CellGrid3D,
+      rec,ruin,plan,hub:placed,makeTile,THREE,DynamicSurfaces:DS,CellGrid3D,initialRooms,skeeriPalette,nativeFloors,
       RuinShaftCorridor,RuinLayerChallenges,RuinLayerDefense,DevRandomRuin,getPlayerPosition,getPlayerY,showToast,onStateChange:onMechanismStateChange,onProgressChange:saveProgress
     }); // Mounts 1–4 stone puzzle wings and one interactive brazier per story-side.
     ruin.shaftLayerRuntime=layerRuntime;
@@ -270,7 +343,7 @@
       prepareMaterials,tileScale,onProgressChange:saveProgress,
     }):null; // Each real upper V50 graph gets its own collision, stage gates, brazier and render root.
     ruin.nativeV50Runtime=nativeRuntime;
-    try { skeeriRuntime=root.SkeeriRuins?.mount?.({rec,plan,seed,getPlayerY,theme:ruin.theme,difficulty:ruin.difficulty??plan.floorCount})||null; }
+    try { skeeriRuntime=root.SkeeriRuins?.mount?.({rec,plan,seed,getPlayerY,theme:ruin.theme,skeeriPalette,difficulty:ruin.difficulty??plan.floorCount})||null; }
     catch(error) {root.__farmLog?.('[skeeri] Ruin encounter initialization failed: '+error,'warn');} // A missing optional creature asset must never invalidate an otherwise playable ruin.
     if(plan.options.groundEntranceSide)
       styleCleanup=root.RuinMultifloorV50Style?.apply?.({rec,ruin,hub:placed,seed,THREE,getPlayerY,routeTiles:route.tiles,showToast,onStateChange:onMechanismStateChange})||null;
@@ -313,5 +386,5 @@
     }
     return {plan,hub:placed,route,registered,layerRuntime,nativeRuntime};
   }
-  return Object.freeze({entranceOutside,sanctumDoorSite,connect});
+  return Object.freeze({entranceOutside,sanctumDoorSite,connect,corridorVisual:visual,CORRIDOR_HEIGHT}); // corridorVisual: exercised by scripts/test-ruin-shaft-visual-holes.js.
 });

@@ -235,7 +235,10 @@
   const MAX_INHERITANCE_DEPTH = 3;
 
   function lookupManualEntry(key, instance) {
-    return traitsData.items[instance?.cosmeticId] || traitsData.items[key] || null;
+    const direct = traitsData.items[instance?.cosmeticId] || traitsData.items[key]; // Exact authored instance overrides still take precedence.
+    if (direct) return direct;
+    const baseId = instance?.baseCosmeticId || (typeof key === 'string' && key.includes('#loom:') ? key.split('#loom:', 1)[0] : null); // Woven clothing inherits the base article's authored traits, including hats.
+    return baseId ? traitsData.items[baseId] || null : null;
   }
 
   // The one function everything else in this module exists to support:

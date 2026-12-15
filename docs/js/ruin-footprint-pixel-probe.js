@@ -1,15 +1,10 @@
 (() => {
   'use strict';
 
-  const PATCH_KEY = '__ruinFootprintPixelProbePatchedV1';
-  const CANVAS_KEY = '__ruinFootprintPixelProbeCaptureV1';
-  const REPORT_KEY = '__ruinFootprintPixelProbeObserverV1';
   const SECTION = '=== Ruin exact-footprint ray hits ===';
   const MAX_PROBE_DISTANCE = 96; // One-shot diagnostics only; matches the semantic-cover Pixel Probe range.
   const SAMPLE_STEP = 0.08; // Fine enough to catch the ruin's smallest gameplay footprints without adding any per-frame work.
   const REFINE_STEPS = 8; // Binary refinement after the first occupied sample gives a stable near-face distance in the report.
-
-  let latestProbe = null; // Most recent armed Pixel Probe camera ray against DevRandomRuinTileOccupancy.solidAt().
 
   function finite(value, fallback = 0) {
     const number = Number(value);
@@ -112,7 +107,7 @@
       + (hit.meshId == null ? '' : ` meshId=${hit.meshId}`);
   }
 
-  function formatSection(snapshot = latestProbe) {
+  function formatSection(snapshot) {
     const lines = [SECTION];
     if (!snapshot) {
       lines.push('No exact-footprint probe ray captured.');
@@ -128,106 +123,14 @@
     return lines.join('\n');
   }
 
-  function appendOrReplace(report, snapshot = latestProbe) {
-    const text = String(report || '');
-    const section = formatSection(snapshot);
-    const lines = text.split('\n');
-    const start = lines.findIndex(line => line === SECTION);
-    if (start >= 0) {
-      let end = start + 1;
-      while (end < lines.length && !lines[end].startsWith('=== ')) end++;
-      lines.splice(start, end - start, ...section.split('\n'));
-      return lines.join('\n');
-    }
-    return `${text}${text.endsWith('\n') || !text ? '' : '\n\n'}${section}`;
-  }
-
-  function installReportObserver() {
-    const result = document.getElementById('debugProbeResult');
-    if (!result || result[REPORT_KEY] || typeof MutationObserver !== 'function') return false;
-    let writing = false;
-    const observer = new MutationObserver(() => {
-      if (writing) return;
-      const current = result.textContent || '';
-      if (!current || !/Pixel Probe report/i.test(current)) return;
-      const next = appendOrReplace(current);
-      if (next === current) return;
-      writing = true;
-      result.textContent = next;
-      writing = false;
-    });
-    observer.observe(result, { childList:true, characterData:true, subtree:true });
-    result[REPORT_KEY] = observer;
-    return true;
-  }
-
-  function installCapture(api, deps) {
-    const canvas = deps?.renderer?.domElement;
-    const camera = deps?.camera;
-    if (!canvas?.addEventListener || !camera || canvas[CANVAS_KEY]) return false;
-    canvas[CANVAS_KEY] = true;
-    const raycaster = new THREE.Raycaster(); // Dedicated one-shot diagnostic raycaster; no gameplay ray state is mutated.
-    canvas.addEventListener('pointerdown', event => {
-      if (!api.armed) return;
-      const rect = canvas.getBoundingClientRect?.();
-      if (!rect?.width || !rect?.height) return;
-      const ndc = {
-        x:((event.clientX - rect.left) / rect.width) * 2 - 1,
-        y:-((event.clientY - rect.top) / rect.height) * 2 + 1,
-      };
-      raycaster.setFromCamera(ndc, camera);
-      try {
-        latestProbe = {
-          maxDistance:MAX_PROBE_DISTANCE,
-          hits:debugRayHits(raycaster.ray.origin, raycaster.ray.direction, MAX_PROBE_DISTANCE),
-          capturedAt:performance.now(),
-          error:null,
-        };
-      } catch (error) {
-        latestProbe = { maxDistance:MAX_PROBE_DISTANCE, hits:[], capturedAt:performance.now(), error:String(error?.message || error) };
-      }
-    }, true); // Capture before the main Pixel Probe consumes/stops its once-only pointer event.
-    return true;
-  }
-
-  function patch(api) {
-    if (!api || api[PATCH_KEY] || typeof api.init !== 'function') return false;
-    const originalInit = api.init;
-    api.init = function ruinFootprintPixelProbeInit(...args) {
-      const value = originalInit.apply(this, args);
-      installCapture(api, args[0]);
-      installReportObserver();
-      return value;
-    };
-    api[PATCH_KEY] = true;
-    return true;
-  }
-
-  function installNowOrInterceptAssignment() {
-    if (patch(window.PixelProbe)) return;
-    const descriptor = Object.getOwnPropertyDescriptor(window, 'PixelProbe');
-    if (descriptor && descriptor.configurable === false) return;
-    const priorGet = descriptor?.get;
-    const priorSet = descriptor?.set;
-    let localValue = descriptor && 'value' in descriptor ? descriptor.value : undefined;
-    Object.defineProperty(window, 'PixelProbe', {
-      configurable:true,
-      enumerable:descriptor?.enumerable ?? true,
-      get() { return priorGet ? priorGet.call(window) : localValue; },
-      set(value) {
-        if (priorSet) priorSet.call(window, value);
-        else localValue = value;
-        const resolved = priorGet ? priorGet.call(window) : value;
-        patch(resolved);
-      },
+  function formatTap({ ray }) {
+    if (!ray) return formatSection();
+    return formatSection({
+      maxDistance: MAX_PROBE_DISTANCE,
+      hits: debugRayHits(ray.origin, ray.direction, MAX_PROBE_DISTANCE),
     });
   }
 
-  window.RuinFootprintPixelProbe = Object.freeze({
-    debugRayHits,
-    formatSection,
-    appendOrReplace,
-    get latest() { return latestProbe; },
-  });
-  installNowOrInterceptAssignment();
+  window.RuinFootprintPixelProbe = Object.freeze({ debugRayHits, formatSection });
+  window.PixelProbeReports?.register('Ruin exact-footprint', formatTap, { atClick: true });
 })();

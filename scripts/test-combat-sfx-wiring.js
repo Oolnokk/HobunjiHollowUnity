@@ -32,7 +32,7 @@ for (const file of expectedAssets) {
 }
 assert(fs.existsSync('docs/assets/audio/sfx/sfx_load_dart.m4a'), 'blowgun dart load asset must be committed');
 assert.match(config, /"blowgunLoad": \{ "url": "assets\/audio\/sfx\/sfx_load_dart\.m4a"/, 'blowguns must have their own dart loading cue');
-assert.match(ranged, /playRangedImpactSfx\?\.\(x, y, p\.areaId, p\.def\?\.rangedType === 'blowgun' \? 2 : 1\)/, 'only blowgun projectiles may double the arrow impact pitch');
+assert.match(ranged, /playRangedImpactSfx\?\.\(x, y, p\.areaId, p\.def\?\.rangedType === 'blowgun' \? 2 : 1, worldY\)/, 'only blowgun projectiles may double the arrow impact pitch');
 assert.match(config, /"bandageStart": \{[^\n]*"gainBoost": 2/, 'bandage start must use true 2x WebAudio gain');
 assert.match(config, /"bandageLoop": \{[^\n]*"preload": true, "overlapMs": 120/, 'bandage loop must preload and overlap each pass by 120 ms');
 
@@ -40,7 +40,7 @@ assert(core.includes('action.data?.comboStep'), 'staged swing playback must rece
 assert.equal(attackValues.combo.COMBO_RESET_S, 1.8, 'authored combo reset window must be doubled to 1.8 seconds');
 assert(combo.includes('let COMBO_RESET_S = 1.8'), 'runtime fallback combo reset window must match the authored value');
 assert(combo.includes('consumeHealthVulnerability: isFinisher'), 'combo finishers must explicitly consume Bruised/Corroded Health');
-assert(combo.includes("specialProc || (isFinisher && vulnerabilityBefore > 0) ? 'huge' : ['small', 'medium', 'large'][comboStep]"), 'combo finisher impacts should use huge only when vulnerability is available to consume');
+assert(combo.includes("specialOnce || (isFinisher && finalImpact && vulnerabilityBefore > 0) ? 'huge' : ['small', 'medium', 'large'][comboStep]"), 'huge impact requires a newly qualified special finisher or the physical impact that can consume vulnerability');
 assert(quick.includes('consumeHealthVulnerability: conditionBonusUsed'), 'condition-qualified quick attacks must consume Bruised/Corroded Health');
 assert(quick.includes("conditionBonusUsed ? 'huge' : 'small'"), 'only bonus-qualified quick attacks should use huge');
 assert(corroded.includes('opts?.heavy || opts?.consumeHealthVulnerability'), 'health vulnerability wrapper must accept explicit power-hit qualification');
@@ -50,7 +50,7 @@ assert(charged.includes("undefined, 'huge'"), 'charged heavy attacks should use 
 assert(counter.includes('playCounterShieldBlockSfx'), 'Counter Shield absorption should play its block cue');
 assert(flurry.includes("strikeIndex <= 2 ? 'small' : strikeIndex <= 5 ? 'medium' : 'large'"), 'flurry impacts should grow without using huge');
 assert(bandit.includes("['small', 'medium', 'large'][comboStep]"), 'bandit combos need the same ordinary impact sequence');
-assert(game.includes('playCounterShieldBlockSfx(c.x, c.y, c.areaId)'), 'guarding bandits should emit the block cue at their position');
+assert(game.includes('playCounterShieldBlockSfx(c.x, c.y, c.areaId, c)'), 'guarding bandits should emit the block cue at their position');
 
 class FakeAudio {
   static loads = 0;
@@ -78,6 +78,8 @@ const combatSfx = {
   weaponSwing2: { url: 'swing2.mp3', volume: 1, preload: true },
   weaponSwing3: { url: 'swing3.mp3', volume: 1, preload: true },
   quickAttackBonusSlash: { url: 'anime-slash.wav', volume: 0.9, preload: true }, // Shared source for unchanged Quick Attack and double finisher variants.
+  weaponHitSharpMedium: { url: 'sharp-medium.mp3', volume: 1, preload: true },
+  weaponHitBluntMedium: { url: 'blunt-medium.mp3', volume: 1, preload: true },
   weaponHitSharpHuge: { url: 'sharp-huge.mp3', volume: 1, preload: true },
   counterShieldBlock: { url: 'block.mp3', volume: 1, preload: true },
   rangedImpact: { url: 'arrow-hit.mp3', volume: 1, preload: true },
@@ -88,7 +90,7 @@ const context = {
   Audio: FakeAudio,
   performance: { now: () => 1000 },
   setTimeout: () => 0,
-  window: { SCRATCHBONES_CONFIG: { game: { audio: { enabled: true, sfxVolume: 1, combatSfx } } } },
+  window: { SCRATCHBONES_CONFIG: { game: { audio: { enabled: true, sfxVolume: 1, combatSfx, objectSfx: { igniteLarge: { url: 'ignite-large.m4a', volume: 1 } } } } } },
 };
 vm.runInNewContext(audio, context);
 context.window.AudioSystem.init({
@@ -136,6 +138,36 @@ assert.equal(context.window.AudioSystem.combatSfxDebugSnapshot().last.detail.pit
 assert(Math.abs(FakeAudio.lastPlayed.playbackRate - 2) < 0.1, 'blowgun dart impacts must actually play at roughly 2x pitch');
 assert.equal(debug.maxStartDelayMs, 140, 'stale mobile combat play requests need a strict deadline');
 assert.equal(FakeAudio.plays, 6, 'named bandage loop plus swing, melee impact, block, and two arrow impacts should each render exactly once');
+
+// Environmental impacts transpose the native fallback and restore the pooled voice afterwards.
+{
+  const api = context.window.AudioSystem; // Real audio owner with the native media fixture.
+  const before = FakeAudio.plays;
+  for (const cue of ['sharp','blunt']) {
+    api.playCollisionImpactSfx(cue,0,0,'farm');
+    const voice = FakeAudio.lastPlayed; // Collision and ordinary hit share this pooled recording.
+    assert.equal(voice.src,cue+'-medium.mp3');
+    assert.equal(voice.playbackRate,0.65);
+    assert.equal(voice.preservesPitch,false);
+    voice.pause();
+    api.playWeaponHitSfx(cue,0,0,'farm',1,'medium');
+    assert.equal(FakeAudio.lastPlayed,voice);
+    assert.equal(voice.preservesPitch,true);
+    assert.equal(voice.playbackRate,1);
+  }
+  api.playCollisionImpactSfx('sharp',0,0,'other-area');
+  api.playCollisionImpactSfx('sharp',10000,0,'farm');
+  assert.equal(FakeAudio.plays,before+4,'off-area and distant collisions remain silent');
+  api.playCollisionImpactSfx('fire',0,0,'farm');
+  assert.equal(FakeAudio.lastPlayed.src,'ignite-large.m4a');
+  assert.equal(FakeAudio.lastPlayed.playbackRate,0.65);
+  assert.equal(FakeAudio.lastPlayed.preservesPitch,false);
+  assert.equal(FakeAudio.plays,before+5,'fire uses the torch recording once');
+  combatSfx.enabled = false;
+  for (const cue of ['sharp','blunt','fire']) api.playCollisionImpactSfx(cue,0,0,'farm');
+  assert.equal(FakeAudio.plays,before+5,'combat mute suppresses all three environmental cues');
+  combatSfx.enabled = true;
+}
 
 // In headless/mobile native fallback, the first lowered-pitch slash must finish before the second begins.
 const beforeSlash = FakeAudio.plays; // Keeps existing ordinary weapon/arrow SFX counts independent of the new finisher.
@@ -221,13 +253,13 @@ assert(impactStart >= 0 && impactEnd > impactStart, 'projectile impact router mu
 const impactCalls = []; // Confirms per-projectile classification reaches the audio API with an unchanged location.
 const impactContext = {
   window: { AudioSystem: {
-    playRangedImpactSfx: (x, y, areaId, pitch) => impactCalls.push({ x, y, areaId, pitch }),
-    playWeaponHitSfx: () => impactCalls.push({ thrown: true }),
-    playThrownCoverChopSfx: (x, y, areaId) => impactCalls.push({ chop: true, x, y, areaId }),
+    playRangedImpactSfx: (x, y, areaId, pitch, worldY) => impactCalls.push({ x, y, areaId, pitch, worldY }),
+    playWeaponHitSfx: (_tag, x, y, areaId, _pitch, _size, _transpose, worldY) => impactCalls.push({ thrown: true, x, y, areaId, worldY }),
+    playThrownCoverChopSfx: (x, y, areaId, worldY) => impactCalls.push({ chop: true, x, y, areaId, worldY }),
   } },
 };
 vm.runInNewContext(ranged.slice(impactStart, impactEnd) + '\nglobalThis.playImpact = playProjectileImpactSfx;', impactContext);
-const dart = { prevX: 0, prevY: 0, x: 20, y: 10, areaId: 'farm', def: { rangedType: 'blowgun' } }; // Projectile impact at half-segment uses (10,5).
+const dart = { prevX: 0, prevY: 0, prevWorldY: 12, x: 20, y: 10, worldY: 14, areaId: 'farm', def: { rangedType: 'blowgun' } }; // Projectile impact at half-segment uses (10,5).
 impactContext.playImpact(dart, 0.5);
 impactContext.playImpact({ ...dart, def: { rangedType: 'crossbow' } }, 0.5);
 impactContext.playImpact({ ...dart, def: { rangedType: 'thrown', dmgType: 'sharp' } }, 0.5);
@@ -235,12 +267,12 @@ impactContext.playImpact({ ...dart, def: { rangedType: 'thrown', dmgType: 'sharp
 impactContext.playImpact({ ...dart, def: { rangedType: 'thrown', dmgType: 'blunt' } }, 0.5, true);
 impactContext.playImpact({ ...dart, def: { rangedType: 'crossbow' } }, 0.5, true);
 assert.deepStrictEqual(impactCalls, [
-  { x: 10, y: 5, areaId: 'farm', pitch: 2 },
-  { x: 10, y: 5, areaId: 'farm', pitch: 1 },
-  { thrown: true },
-  { chop: true, x: 10, y: 5, areaId: 'farm' },
-  { thrown: true },
-  { x: 10, y: 5, areaId: 'farm', pitch: 1 },
+  { x: 10, y: 5, areaId: 'farm', pitch: 2, worldY: 13 },
+  { x: 10, y: 5, areaId: 'farm', pitch: 1, worldY: 13 },
+  { thrown: true, x: 10, y: 5, areaId: 'farm', worldY: 13 },
+  { chop: true, x: 10, y: 5, areaId: 'farm', worldY: 13 },
+  { thrown: true, x: 10, y: 5, areaId: 'farm', worldY: 13 },
+  { x: 10, y: 5, areaId: 'farm', pitch: 1, worldY: 13 },
 ], 'only sharp thrown weapons striking cover use the wood-chop cue; blunt, creature hits, and arrows retain their impact sounds');
 assert(ranged.includes('playProjectileImpactSfx(p, coverHit.t, true);'), 'volume cover impacts must tag the sound as cover');
 assert(ranged.includes('playProjectileImpactSfx(p, terrainImpact.t, true);'), 'solid terrain impacts must tag the sound as cover');

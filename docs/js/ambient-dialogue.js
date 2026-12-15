@@ -16,6 +16,7 @@
     friendGroups: [],
     npcNicknames: {},
     npcGreetings: {},
+    weekdayGreetings: {}, // Optional shared, calendar-keyed proximity greeting lines.
     npcAlcoholOffers: {
       default: {
         acceptMode: 'always',
@@ -51,7 +52,10 @@
     renderQueue: Promise.resolve(),
     lastFacingDebug: null, // Used by AmbientDialogue.getDebug and Pixel Probe to report the most recent greeting head-turn decision on mobile.
     lastAddressDebug: null, // Used by mobile debugging to inspect the last spoken nickname without browser devtools.
+    lastBabySpeech: null, // Most recently rendered newborn babble, anchor and carry state, exposed to the existing mobile diagnostics.
   };
+
+  const runtimeGreetings = new Map(); // Runtime child greeting pools survive async authored config loads without mutating canonical JSON.
 
   function structuredCloneSafe(value) {
     return JSON.parse(JSON.stringify(value));
@@ -75,11 +79,12 @@
 
   async function loadSettings() {
     try {
-      const response = await fetch('config/dialogue/ambient-dialogue.json');
+      const response = await fetch('config/dialogue/ambient-dialogue.json', { cache: 'no-store' }); // Fresh authored NPC greetings on next launch; one startup request, never per bubble.
       state.settings = mergeSettings(response.ok ? await response.json() : null);
     } catch (_) {
       state.settings = mergeSettings(null);
     }
+    for (const [id, greetings] of runtimeGreetings) state.settings.npcGreetings[id] = greetings; // Newborn/toddler dynamic pools win even if their registration raced the async settings fetch.
     return structuredCloneSafe(state.settings);
   }
 
@@ -109,13 +114,45 @@
     return list[seededIndex(seed, list.length)];
   }
 
+  const WEEKDAY_EXCLUDED_TRIBES = new Set(['porakaneki', 'omgurku', 'baruhi', 'barbarian']); // Tribal identity markers, including the legacy Omgurku name.
+
+  function excludesWeekdayGreeting(walker) {
+    const rec = walker.rec; // Authored NPC roles/tags and generated walker flags both identify excluded speakers.
+    if (state.settings.weekdayGreetingExcludedNpcIds?.includes(rec.id)) return true; // Named speakers whose authored voice or routine does not fit the generic workweek pool.
+    if (rec.isChild || rec.role === 'child' || rec.tags?.includes('child')) return true;
+    return !!(walker.isBarbarian || rec.isBarbarian || walker.isTribeHunter || walker.isPorakanekiHunter
+      || WEEKDAY_EXCLUDED_TRIBES.has(walker.tribeId) || WEEKDAY_EXCLUDED_TRIBES.has(rec.tribeId)
+      || WEEKDAY_EXCLUDED_TRIBES.has(rec.role)
+      || WEEKDAY_EXCLUDED_TRIBES.has(String(rec.species || '').toLowerCase())
+      || WEEKDAY_EXCLUDED_TRIBES.has(rec.appearance?.speciesId)
+      || rec.tags?.some(tag => WEEKDAY_EXCLUDED_TRIBES.has(tag))
+      || /^(?:porakaneki|omgurku|baruhi)(?:[_:-]|$)/i.test(String(rec.id || ''))); // Stable tribal IDs also cover generated residents before all record flags arrive.
+  }
+
+  function weekdayGreetingFor(walker, targetId, day) {
+    const speakerId = walker?.rec?.id; // Stable speaker/day identity for the occasional weekday greeting.
+    if (!speakerId || targetId !== 'player' || excludesWeekdayGreeting(walker) || window.RomanceSystem?.spouseDialogueFor?.(speakerId)?.greetings?.length) return null;
+    const weekday = state.deps?.getWeekDay?.(day); // Uses the same authoritative in-game calendar as greeting placeholders.
+    const lines = state.settings.weekdayGreetings?.[weekday]; // Only the current day's authored pool is eligible.
+    if (!Array.isArray(lines) || !lines.length) return null;
+    const seed = `weekday:${speakerId}:${day}`; // One deterministic opportunity per NPC per in-game day.
+    if (seededIndex(seed, 4) !== 0) return null; // Roughly one quarter of ordinary player greetings; no extra scan or timer.
+    const line = pick(lines, seed + ':line'); // Separate seed for variation within the eligible weekday.
+    return typeof line === 'string' && line.trim() ? line : null;
+  }
+
+  function ambientVoiceFor(speakerId) {
+    const id = speakerId === 'leaf' ? 'leaf' : /^porakaneki(?:[_:-]|$)/i.test(String(speakerId || '')) ? 'porakaneki' : null; // Existing NPC IDs distinguish the two authored voices, including generated tribal hunters.
+    return id ? state.settings.voicePools?.[id] : null;
+  }
+
   function greetingLinesFor(speakerId, targetId) {
     const spouseLines = targetId === 'player' ? window.RomanceSystem?.spouseDialogueFor?.(speakerId)?.greetings : null; // Only the player's married partner receives the post-wedding pool.
     if (spouseLines?.length) return spouseLines;
     const authored = state.settings.npcGreetings?.[speakerId];
     if (targetId === 'player' && authored?.player?.length) return authored.player;
     if (targetId !== 'player' && authored?.friends?.[targetId]?.length) return authored.friends[targetId];
-    return state.settings.greetingTemplates;
+    return ambientVoiceFor(speakerId)?.greetings || state.settings.greetingTemplates;
   }
 
   const PLAYER_GREETING_NAME_EXCEPTIONS = new Set([
@@ -138,7 +175,7 @@
   function playerGreetingPolicy(walker) {
     const npcId = walker?.rec?.id; // Used to apply the two NPC-specific greeting thresholds and the four actual-name exceptions in one event-time lookup.
     const favor = playerGreetingFavor(walker); // Used for both greeting eligibility and actual-name eligibility so favor is not fetched twice.
-    if (window.RomanceSystem?.spouseDialogueFor?.(npcId)) return { allowed: true, mayUseActualName: true }; // Marriage outranks old acquaintance greeting gates, even on a restored low-favor save.
+    if (window.RomanceSystem?.spouseDialogueFor?.(npcId) || window.SpouseSocialLife?.relationshipFor?.(npcId)) return { allowed: true, mayUseActualName: true }; // Married-in relatives may address the player by name regardless of their old Favor.
     const playerSpeciesId = npcId === 'kinami_kunji' ? playerGreetingSpeciesId() : ''; // Used only for Kinami's Mao'ao exception, avoiding a species lookup for every other NPC.
     let allowed = true; // Used by tryGreeting to decide whether this already-dwelled proximity entry may actually fire.
     if (npcId === 'takua_ao_hakaru') allowed = favor >= 1;
@@ -182,15 +219,17 @@
       weekDay: String(state.deps?.getWeekDay?.(day) || 'day'),
       dayPart: String(state.deps?.getDayPart?.() || 'day'),
     }; // Used here and by diagnostics to resolve every supported greeting placeholder.
-    const pickedSource = pick(greetingLinesFor(speakerId, targetId), `${speakerId}:${targetId}:${day}`); // Used as the unchanged authored greeting before optional low-favor name removal.
+    const pickedSource = options.weekdayLine || pick(greetingLinesFor(speakerId, targetId), `${speakerId}:${targetId}:${day}`); // Used as the unchanged authored greeting before optional low-favor name removal.
     const source = options.omitTargetName ? omitGreetingTargetName(pickedSource) : pickedSource; // Used for placeholder diagnostics and final greeting interpolation.
     const unresolved = [...source.matchAll(/\{([A-Za-z][A-Za-z0-9_]*)\}/g)]
       .map(match => match[1]).filter(key => !(key in values));
     if (unresolved.length) state.deps?.debugLog?.(`[ambient-dialogue] Unknown placeholder(s) for ${speakerId}: ${[...new Set(unresolved)].join(', ')}`, 'warn');
     const standardGreeting = source.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g, (token, key) => key in values ? values[key] : token);
-    return targetId === 'player' && options.walker?.rec
+    const line = targetId === 'player' && options.walker?.rec
       ? window.DialogueContent?.contextGreeting?.(options.walker.rec, { standardGreeting, targetName: values.targetName, day, omitTargetName: !!options.omitTargetName }) || standardGreeting
-      : standardGreeting;
+      : standardGreeting; // Context providers still override weekday greetings.
+    if (options.selection) options.selection.weekday = !!options.weekdayLine && line === standardGreeting; // Tracks the source after interpolation.
+    return line;
   }
 
   function friendSetFor(npcId) {
@@ -459,25 +498,62 @@
     return texture;
   }
 
-  function textPlane(text) {
+  // Premeasure whole words once so syllable-by-syllable typewriter reveals
+  // keep their original layout instead of causing a reflow on every tick.
+  function wrappedTextRanges(context, text, maxWidthPx = 950, preserveLineBreaks = false) {
+    if (preserveLineBreaks && text.includes('\n')) {
+      let offset = 0; // Map each verse line's local word-wrap spans back into the original complete couplet.
+      return text.split('\n').flatMap(line => {
+        const spans = wrappedTextRanges(context, line, maxWidthPx).map(span=>({start:span.start+offset,end:span.end+offset}));
+        offset += line.length+1;
+        return spans;
+      });
+    }
+    const words = [...String(text).matchAll(/\S+/g)]; // Word offsets are retained for drawing each partial line.
+    if (!words.length) return [{ start: 0, end: 0 }];
+    const lines = []; // Original-text spans used by the canvas renderer during each reveal.
+    let start = words[0].index; // Index of the first word on the current line.
+    let end = start + words[0][0].length; // Last character of the last word that fits.
+    for (let index = 1; index < words.length; index++) {
+      const nextEnd = words[index].index + words[index][0].length; // Candidate width including the next word.
+      if (context.measureText(text.slice(start, nextEnd)).width > maxWidthPx) {
+        lines.push({ start, end });
+        start = words[index].index;
+      }
+      end = nextEnd;
+    }
+    lines.push({ start, end });
+    return lines;
+  }
+
+  function textPlane(text, preserveLineBreaks = false) {
     const THREE = state.deps.THREE;
     const canvas = document.createElement('canvas');
     const context = canvas.getContext('2d');
     const fontPx = 58;
+    const singleLineHeight = 92; // Keeps existing text size unchanged for both short and wrapped dialogue.
+    const lineAdvance = 76; // Adds space for additional lines without shrinking the font.
     context.font = `400 ${fontPx}px ${FONT}`;
-    canvas.width = Math.max(128, Math.ceil(context.measureText(text).width + 30));
-    canvas.height = 92;
+    const lines = wrappedTextRanges(context, text, 950, preserveLineBreaks); // Fixed wrap positions for the entire typewriter event.
+    const longest = Math.max(...lines.map(line => context.measureText(text.slice(line.start, line.end)).width)); // Canvas fits the longest wrapped line.
+    canvas.width = Math.max(128, Math.ceil(longest + 30));
+    canvas.height = singleLineHeight + (lines.length - 1) * lineAdvance;
     const texture = canvasTexture(canvas);
-    const geometry = new THREE.PlaneGeometry(canvas.width / canvas.height, 1);
+    const geometry = new THREE.PlaneGeometry(canvas.width / singleLineHeight, canvas.height / singleLineHeight);
     const material = new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthTest: false, depthWrite: false, fog: false, side: THREE.DoubleSide });
     const plane = new THREE.Mesh(geometry, material);
     plane.renderOrder = 1210;
     plane.frustumCulled = false;
-    return { canvas, context, texture, geometry, material, plane, fontPx };
+    return { canvas, context, texture, geometry, material, plane, fontPx, lines, lineAdvance };
+  }
+
+  function drawRevealedText(event, visibleText, completeText) {
+    drawText(event, visibleText);
+    if (event.directedAtPlayer && visibleText === completeText) window.CompendiumDiscovery?.dialogue?.(completeText);
   }
 
   function drawText(event, visibleText) {
-    const { canvas, context, fontPx, text } = event.textPart;
+    const { canvas, context, fontPx, text, lines, lineAdvance } = event.textPart;
     context.clearRect(0, 0, canvas.width, canvas.height);
     context.font = `400 ${fontPx}px ${FONT}`;
     context.textAlign = 'left';
@@ -485,9 +561,14 @@
     context.lineJoin = 'round';
     context.lineWidth = 8;
     context.strokeStyle = '#000';
-    context.strokeText(visibleText, 15, canvas.height / 2);
     context.fillStyle = event.tone === 'jeer' ? '#ffb4a8' : event.tone === 'cheer' ? '#ffe68b' : event.tone === 'quest' ? '#c9a0ff' : '#fff6be';
-    context.fillText(visibleText, 15, canvas.height / 2);
+    for (let index = 0; index < lines.length; index++) {
+      const line = lines[index]; // Span into the original text, not a reflowed partial string.
+      const shown = visibleText.slice(line.start, line.end); // Empty until the corresponding syllables are revealed.
+      const y = canvas.height / 2 + (index - (lines.length - 1) / 2) * lineAdvance; // Vertical center for every wrapped line.
+      context.strokeText(shown, 15, y);
+      context.fillText(shown, 15, y);
+    }
     event.textPart.texture.needsUpdate = true;
     event.visibleChars = visibleText.length;
     event.textPart.plane.visible = visibleText.length > 0;
@@ -565,7 +646,13 @@
   // _applyNpcAmbientLook) both own the NPC's neck while active; a greeting
   // glance must never fight them for it, nor zero it when it ends.
   function greetingMayOwnNeck(walker) {
-    return !state.deps?.isDialogueOpen?.() && !walker?._ambientLookActive;
+    const participant = 'npc:' + String(walker?.rec?.id || 'unknown'); // Shared actor identity for paired and scripted gaze locks.
+    const compositor = window.ActorRigCompositor;
+    return !state.deps?.isDialogueOpen?.() && !walker?._ambientLookActive
+      && !window.CharacterActionLocks?.isLocked?.(participant,'head')
+      && !window.CharacterActionLocks?.isLocked?.(participant,'pose')
+      && !walker?.neckJoint?.userData?.maskboundHeadtakerNeckControlled
+      && (!compositor || !walker?.neckJoint?.quaternion || compositor.canWriteSolvedTransform(walker.neckJoint,'quaternion'));
   }
 
   function applyGreetingHeadTurn(walker, targetPosition) {
@@ -579,8 +666,10 @@
     const bodyYaw = Number.isFinite(Number(walker.rot)) ? Number(walker.rot) : (Number(walker.root.rotation?.y) || 0); // Current locomotion/seat yaw stays authoritative while the head turns independently.
     const requestedYaw = shortestYawDelta(targetYaw, bodyYaw); // Unclamped local neck yaw is retained for diagnostics and the shared-limit decision.
     const maxYaw = playerHeadMaxYawRad(); // Same ±65° physical yaw limit currently used by the player's ordinary head turn.
-    const renderedYaw = window.PerpRotation?.clampedNeckYaw?.(neckJoint, walker.root.position, Math.max(-maxYaw, Math.min(maxYaw, requestedYaw)), maxYaw) ?? Math.max(-maxYaw, Math.min(maxYaw, requestedYaw)); // Prevents greeting glances from twisting farther than the player's head can.
-    neckJoint.rotation.y = renderedYaw;
+    const renderedYaw = Math.max(-maxYaw, Math.min(maxYaw, requestedYaw)); // Keep a directed greeting on its target through the camera deadzone.
+    const compositor = window.ActorRigCompositor;
+    if (compositor && neckJoint.quaternion) { if (!compositor.setSolvedEulerAxes(neckJoint,undefined,renderedYaw)) return false; }
+    else neckJoint.rotation.y = renderedYaw;
     state.lastFacingDebug = {
       speakerId: String(walker.rec?.id || ''),
       mode: 'head',
@@ -596,7 +685,11 @@
 
   function releaseGreetingHeadTurn(event) {
     const neckJoint = event?.faceMode === 'head' && event.ownsNeck ? event.faceWalker?.neckJoint : null; // Only a greeting that still owns the neck may clear the channel it authored.
-    if (neckJoint?.rotation) neckJoint.rotation.y = 0;
+    if (neckJoint?.rotation && greetingMayOwnNeck(event.faceWalker)) {
+      const compositor = window.ActorRigCompositor;
+      if (compositor && neckJoint.quaternion) compositor.setSolvedEulerAxes(neckJoint,undefined,0);
+      else neckJoint.rotation.y = 0;
+    }
   }
 
   function dispose(event) {
@@ -612,10 +705,10 @@
   // shared by the world chathead bubble (renderChathead, below) and any 2D
   // DOM chathead icon (renderChatheadImage, exported — see its own use in
   // js/relationships-panel.js). Returns the bounds actually used.
-  function compositeChatheadSquare(sourceCanvas, targetContext, size, padding = 7) {
+  function compositeChatheadSquare(sourceCanvas, targetContext, size, padding = 7, knownBounds = null) {
     targetContext.clearRect(0, 0, size, size);
     targetContext.imageSmoothingEnabled = false;
-    const bounds = portraitBounds(sourceCanvas);
+    const bounds = knownBounds || portraitBounds(sourceCanvas);
     const sourceSize = sourceCanvas.width;
     const sx = Math.max(0, bounds.x - padding), sy = Math.max(0, bounds.y - padding);
     const sw = Math.min(sourceSize - sx, bounds.width + padding * 2);
@@ -641,7 +734,13 @@
       if (!state.active.includes(event)) return;
       // Fit every visible head/head-cosmetic pixel into the square; torso, arms,
       // and body cosmetics were omitted from the render-only profile above.
-      const bounds = compositeChatheadSquare(source, event.headPart.canvas.getContext('2d'), 200);
+      // The crop box is rescanned (a full-canvas getImageData) only every couple
+      // of seconds: breathing/emote frames stay inside the padding, and a
+      // steady crop keeps the head from jittering in the square.
+      const scanNow = performance.now();
+      const reuse = event.headBounds && scanNow - (event.headBoundsAt || 0) < 2000 ? event.headBounds : null;
+      const bounds = compositeChatheadSquare(source, event.headPart.canvas.getContext('2d'), 200, 7, reuse);
+      if (!reuse) { event.headBounds = bounds; event.headBoundsAt = scanNow; }
       event.headPart.plane.userData.portraitBounds = { ...bounds }; // Mobile Pixel Probe/debug inspection hook.
       event.headPart.texture.needsUpdate = true;
     }).catch(error => state.deps?.debugLog?.(`[ambient-dialogue] chathead render failed: ${error?.message || error}`, 'warn'))
@@ -671,13 +770,31 @@
     if (window.NpcInteractionPolicy?.isPassiveGreatFey?.(options.speakerId)) return null; // Last-resort guard for ambient speech from the four Great Fey, including direct/queued pet callers; authored Talk/quest dialogue uses DialogueContent.
     const THREE = state.deps?.THREE;
     const scene = options.scene || state.deps?.getActiveScene?.();
-    const message = String(text || '').trim();
-    if (!THREE || !root || !scene || !message || state.settings.enabled === false) return null;
+    const originalMessage = String(text || '').trim(); // Preserve the authored source; only the ambient bubble is rephrased.
+    const isNewborn = !!options.speakerId && !!window.RomanceFamily?.isBasketBaby?.(options.speakerId); // Authoritative saved age, not an inferred baby-looking sprite.
+    const carriedBaby = options.speakerId ? window.FamilyBabyAmbientVoice?.anchorFor?.(options.speakerId) : null; // Reuse the visible baby burden in either parent's arms/back.
+    if (options.speakerId && window.FamilyBabyAmbientVoice?.isProxyActive?.(options.speakerId) && !carriedBaby) return null; // A thrown or temporarily hidden infant must never babble from the invisible basket walker.
+    const speechRoot = carriedBaby?.group || root; // A carried infant's NPC walker is deliberately hidden at the old basket spot.
+    let message = isNewborn
+      ? (options.babyAmbient === true && originalMessage ? originalMessage
+        : window.RomanceFamily?.babyAmbientSound?.(options.speakerId) || '')
+      : originalMessage; // Missing infant syllables must silence the bubble, never expose an adult line; ordinary Talk is separate.
+    if (!isNewborn && options.vocabulary !== false && options.speakerId) {
+      try {
+        message = window.AmbientVocabulary?.rewrite?.(originalMessage, options.speakerId, Math.random, undefined, undefined, options.vocabularyProtectedNames, options.greeting !== true) || originalMessage; // One substitution pass BEFORE cadence, textures, timing, tracing and the event payload.
+      } catch (error) {
+        message = originalMessage;
+        state.deps?.debugLog?.('[ambient-vocabulary] Using authored fallback: ' + (error?.message || error), 'warn'); // Mobile diagnostics, never a crashed dialogue bubble.
+      }
+    }
+    if (!THREE || !speechRoot || !scene || !message || state.settings.enabled === false) return null;
     const mode = options.mode === 'overhead' ? 'overhead' : 'chathead';
     if (window.DevCompanion?.isConnected?.()) { // Dev Companion "Now" tab: what was just said ambiently and which config it came from.
       window.DevCompanion.trace('ambient', {
         speakerId: options.speakerId || null,
         text: message,
+        originalText: originalMessage, // Mobile trace can compare displayed and authored variants.
+        vocabularyChanged: message !== originalMessage,
         mode,
         tone: options.tone || null,
         greeting: !!options.greeting,
@@ -685,7 +802,7 @@
         source: options.traceSource || 'config/dialogue/ambient-dialogue.json',
       });
     }
-    const textPart = textPlane(message);
+    const textPart = textPlane(message, options.preserveLineBreaks === true);
     textPart.text = message;
     textPart.plane.scale.setScalar(state.settings.textWorldHeight);
     const group = new THREE.Group();
@@ -696,7 +813,7 @@
       headPart.plane.scale.setScalar(state.settings.chatheadWorldSize);
       group.add(headPart.plane);
     }
-    const textWidth = (textPart.canvas.width / textPart.canvas.height) * state.settings.textWorldHeight;
+    const textWidth = textPart.geometry.parameters.width * state.settings.textWorldHeight; // Wrapped geometry keeps the original font scale.
     const headWidth = headPart ? state.settings.chatheadWorldSize : 0;
     const gap = headPart ? state.settings.chatheadWorldSize * 0.14 : 0; // Used below to reproduce the demo's 7–14 px gap relative to its 60–90 px head.
     const totalWidth = headWidth + gap + textWidth;
@@ -704,8 +821,11 @@
     if (headPart) headPart.plane.position.x = -totalWidth / 2 + headWidth / 2;
     scene.add(group);
     const now = performance.now();
+    const speechSchedule = options.instantText === true ? [] : revealSchedule(message); // Stage recitals display each complete couplet immediately; normal ambient speech keeps its syllable cadence.
+    const lastSyllableAtMs = speechSchedule.length ? speechSchedule[speechSchedule.length - 1].revealAtMs : 0; // Do not fade before the last syllable appears.
+    const minimumReadableMs = Math.max(message.length * 42 + 1800, lastSyllableAtMs / 0.75 + 1000); // Long sentences get a readable hold after their final speech tick.
     const event = {
-      root, group, textPart, headPart, profile: options.profile || null,
+      root: speechRoot, group, textPart, headPart, profile: options.profile || null,
       chatheadProfile: headPart ? buildChatheadProfile(options.profile) : null,
       faceWalker: options.faceWalker || null,
       faceTarget: options.faceTarget || null,
@@ -718,34 +838,36 @@
       // included), so the off-screen edge follow can inset by the bubble's
       // actual footprint instead of just its center pivot.
       bubbleHalfWidth: totalWidth / 2,
-      bubbleHalfHeight: Math.max(state.settings.textWorldHeight, headWidth) / 2,
+      bubbleHalfHeight: Math.max(textPart.geometry.parameters.height * state.settings.textWorldHeight, headWidth) / 2, // Clamp edge speech using the full wrapped height.
       displayPos: null,
       displayScale: 1,
       seatId: `ambient:${options.speakerId || 'speaker'}:${Math.round(now)}`,
       tone: options.tone || 'greeting', startedAt: now,
-      durationMs: Number(options.durationMs) || state.settings.durationMs,
-      revealSchedule: revealSchedule(message), // Shared syllable cadence keeps text and mouth pulses synchronized.
+      durationMs: Number(options.durationMs) || Math.max(state.settings.durationMs, minimumReadableMs), // Explicit scripted durations remain authoritative.
+      revealSchedule: speechSchedule, // Shared syllable cadence keeps text and mouth pulses synchronized.
       cadenceTimers: [],
       visibleChars: -1,
     };
     state.active.push(event);
-    window.HobunjiEmojiReactions?.reactToDialogue?.(root, { ...options, tone: event.tone }); // NPC greeting, acceptance/refusal and personality reactions reuse the one emoji owner.
+    if (isNewborn) state.lastBabySpeech = { speakerId: options.speakerId, text: message, carried: !!carriedBaby, root: speechRoot?.name || null }; // Updated only for a rendered bubble, never for unsupported render attempts.
+    window.HobunjiEmojiReactions?.reactToDialogue?.(speechRoot, { ...options, tone: event.tone }); // NPC greeting, acceptance/refusal and personality reactions reuse the one emoji owner.
     drawText(event, '');
     if (!event.revealSchedule.length) {
       drawText(event, message);
+      if (event.directedAtPlayer) window.CompendiumDiscovery?.dialogue?.(message);
     } else {
       let visibleText = '';
       for (const unit of event.revealSchedule) {
         event.cadenceTimers.push(setTimeout(() => {
           if (!state.active.includes(event)) return;
           visibleText += unit.text;
-          drawText(event, visibleText);
+          drawRevealedText(event, visibleText, message);
         }, unit.revealAtMs));
         for (let index = 0; index < unit.vowels.length; index++) {
           const pulseAtMs = unit.revealAtMs + (unit.pulseOffsetsMs[index] || 0);
           event.cadenceTimers.push(setTimeout(() => {
             if (!state.active.includes(event)) return;
-            window.DialogueContent?.playSpeechTick?.(unit.vowels[index], event.profile);
+            window.DialogueContent?.playSpeechTick?.(unit.vowels[index], event.profile, event.speakerId); // Family age uses the exact speaker ID, not the portrait display profile.
             if (event.headPart) window.portraitBreathingComposer?.triggerYap(event.seatId);
           }, pulseAtMs));
         }
@@ -845,20 +967,29 @@
     } catch (_) {}
   }
 
+  let babyGreetingWorldPosition = null; // Reused for carried baby world-space distance checks at the normal 5 Hz ambient greeting cadence.
   function tryGreeting(walker, target, now, day, override = null) {
     const speakerId = walker?.rec?.id;
     if (window.NpcInteractionPolicy?.isPassiveGreatFey?.(speakerId)) return false; // Great Fey use scripted conversations, not proximity greetings (player or NPC).
-    if (walker?.rec?.ambientGreetings === false) return false; // Runtime-spawned records (e.g. babies/toddlers from js/romance-family.js) can opt out entirely.
-    if (!speakerId || walker.area !== state.deps.getCurrentArea()) return false;
+    if (walker?.rec?.ambientGreetings === false) return false; // Dynamic family NPCs now use the normal greeting pipeline at each age.
+    const newborn = !!walker?.rec?.isChild && !!window.RomanceFamily?.isBasketBaby?.(speakerId); // Only saved basket-phase babies use this path.
+    const babyAnchor = walker?.rec?.isChild ? window.FamilyBabyAmbientVoice?.anchorFor?.(speakerId) : null; // When carried, the real walker can remain at the original cradle.
+    if (walker?.rec?.isChild && window.FamilyBabyAmbientVoice?.isProxyActive?.(speakerId) && !babyAnchor) return false; // The 5 Hz greeting scan must not fire while the newborn proxy is airborne or invisible.
+    if (!speakerId || (babyAnchor?.mapId || walker.area) !== state.deps.getCurrentArea()) return false;
     if (window.HobunjiDrunkGameplayBridge?.isNpcBlackedOut?.(speakerId)) return false;
     // The active event remains in this list through its final opacity fade,
     // so this releases the NPC only after the prior greeting is fully gone.
-    if (hasActiveGreetingFor(speakerId)) return false;
+    if (hasActiveGreetingFor(speakerId) || window.FestivalDialogue?.isStorytellingSpeaker?.(speakerId)) return false;
     const targetId = target.id;
     const proximityKey = `${speakerId}>${targetId}`; // Used by the existing dwell timer; relationship policy is intentionally deferred until a greeting is otherwise ready to fire.
     const key = greetPairKey(day, speakerId, targetId);
     if (state.greeted.has(key)) return false;
-    const distance = Math.hypot(walker.root.position.x - target.x, walker.root.position.z - target.z);
+    const three = state.deps?.THREE || window.THREE; // Reuses the active scene's Vector3 for correct world-space positions of parented baby burdens.
+    const location = babyAnchor?.group?.getWorldPosition && three?.Vector3
+      ? babyAnchor.group.getWorldPosition(babyGreetingWorldPosition || (babyGreetingWorldPosition = new three.Vector3()))
+      : walker.root?.position;
+    if (!location) return false;
+    const distance = Math.hypot(location.x - target.x, location.z - target.z);
     if (distance > state.settings.greetingRadiusTiles) {
       state.proximity.delete(proximityKey);
       return false;
@@ -866,15 +997,29 @@
     const enteredAt = state.proximity.get(proximityKey) ?? now;
     state.proximity.set(proximityKey, enteredAt);
     if (now - enteredAt < 300 || now - state.lastGreetingAt < state.settings.greetingCooldownMs) return false;
-    const playerPolicy = targetId === 'player' ? playerGreetingPolicy(walker) : null; // Used only after dwell/cooldown say a greeting is ready, never from updateActive/per-frame work.
+    const playerPolicy = targetId === 'player' && !newborn ? playerGreetingPolicy(walker) : null; // The player's newborn needn't pass adult rapport/name gates.
     if (playerPolicy && !playerPolicy.allowed) {
       state.proximity.set(proximityKey, Number.POSITIVE_INFINITY); // Blocks repeated policy evaluation until the player leaves this NPC's greeting radius and the existing distance path clears the entry.
       return false;
     }
+    const babyLine = newborn ? window.RomanceFamily?.babyAmbientSound?.(speakerId) : null; // Selected on the actual greeting, not on every proximity scan.
+    if (newborn) {
+      if (!babyLine) return false;
+      const renderedBaby = show(babyAnchor?.group || walker.root, babyLine, {
+        speakerId, profile: walker.profile, mode: 'chathead', greeting: true,
+        directedAtPlayer: targetId === 'player', babyAmbient: true,
+        traceSource: 'config/romance-config.js family.babyAmbientNoises',
+      }); // No borrowed adult greeting, nickname, or attempted head-turn of the hidden infant rig.
+      if (!renderedBaby) return false; // Missing/disabled scenes cannot consume this baby's only greeting opportunity for the day.
+      state.greeted.add(key);
+      saveGreetingLedger(day);
+      state.lastGreetingAt = now;
+      return true;
+    }
     state.greeted.add(key);
     saveGreetingLedger(day);
     state.lastGreetingAt = now;
-    applyGreetingHeadTurn(walker, target); // Every ambient greeting preserves locomotion/seat heading and turns only the speaker's head toward the player or NPC friend.
+    if (!babyAnchor) applyGreetingHeadTurn(walker, target); // Do not animate the hidden source walker of a carried toddler.
     // A pending-request override (see getPendingRequestGreeting) replaces the
     // ordinary nickname-templated line with the quest-giver's own purple
     // call-over line, so it can't be mistaken for a random ambient greeting.
@@ -885,11 +1030,16 @@
     state.lastAddressDebug = { speakerId, targetId, targetName, relation: targetId === 'player'
       ? (window.CharacterNicknames?.isAffectionateSpeaker?.(speakerId) ? 'affectionate' : (playerGreetingFavor(walker) >= 2 ? 'friend' : 'other'))
       : (window.CharacterNicknames?.npcBond?.(speakerId, targetId) || (friendSetFor(speakerId).has(targetId) ? 'friend' : 'other')) }; // Captured only for an actual greeting, not during the proximity scan.
+    const weekdayLine = override?.text ? null : weekdayGreetingFor(walker, targetId, day); // Quest call-outs keep priority over calendar chatter.
+    const selection = {}; // Used to distinguish rendered weekday templates from contextual overrides.
     const line = override?.text
       ? (mayUseActualPlayerName ? override.text : rewriteResolvedGreetingTargetName(override.text, configuredPlayerGreetingName(), lowFavorNickname))
-      : templateLine(targetName, speakerId, targetId, day, { omitTargetName, walker });
+      : templateLine(targetName, speakerId, targetId, day, { omitTargetName, walker, weekdayLine, selection });
+    const isWeekdayGreeting = selection.weekday === true;
     show(walker.root, line, {
       speakerId,
+      vocabulary: isWeekdayGreeting ? false : undefined, // Preserve recognizable weekday sayings exactly.
+      vocabularyProtectedNames: targetName ? [targetName] : [], // The resolved greeting addressee is a proper name, not a vocabulary source word.
       profile: walker.profile,
       mode: 'chathead',
       greeting: true,
@@ -899,7 +1049,7 @@
       faceWalker: walker,
       faceTarget: target.root ? { root: target.root } : { x: target.x, z: target.z },
       faceMode: 'head', // Walking and seated greetings to either the player or another NPC preserve body/seat heading and use only the neck.
-      traceSource: override ? 'pending-request call-over line (procedural task)' : (window.RomanceSystem?.spouseDialogueFor?.(speakerId) && targetId === 'player' ? 'config/romance-config.js married spouse greeting' : `config/dialogue/ambient-dialogue.json greeting template${lowFavorNickname ? ' + NPC "Nicknames" phrase pool (below +1 heart)' : ''}`),
+      traceSource: override ? 'pending-request call-over line (procedural task)' : isWeekdayGreeting ? 'config/dialogue/ambient-dialogue.json weekdayGreetings' : (window.RomanceSystem?.spouseDialogueFor?.(speakerId) && targetId === 'player' ? 'config/romance-config.js married spouse greeting' : `config/dialogue/ambient-dialogue.json greeting template${lowFavorNickname ? ' + NPC "Nicknames" phrase pool (below +1 heart)' : ''}`),
     });
     return true;
   }
@@ -929,24 +1079,36 @@
   }
 
   function updateGreetings(now) {
-    if (state.deps?.isDialogueOpen?.() || state.deps?.isPaused?.()) return;
-    if (window.AuthoredCutsceneRuntime?.isActive?.()) return; // Story scenes (e.g. the wedding's seated guests) stay quiet; scripted crowd() cheers still show.
+    const paused = !!(state.deps?.isDialogueOpen?.() || state.deps?.isPaused?.() || window.AuthoredCutsceneRuntime?.isActive?.()); // Story speech shares the normal ambient pause policy.
+    if (paused) {
+      window.FestivalDialogue?.updateStory?.(now, { area:state.deps?.getCurrentArea?.(), walkers:state.deps?.getNpcWalkers?.(), player:state.deps?.getPlayerPosition?.(), paused:true });
+      return;
+    }
     const day = Number(state.deps?.getDay?.()) || 1;
     ensureGreetingLedger(day);
     const area = state.deps.getCurrentArea();
-    const walkers = (state.deps.getNpcWalkers?.() || []).filter(walker => walker.area === area);
+    const walkers = (state.deps.getNpcWalkers?.() || []).filter(walker => walker.area === area
+      || (walker.rec?.isChild && window.FamilyBabyAmbientVoice?.anchorFor?.(walker.rec.id)?.mapId === area)); // Carried infants may be in a new zone while their hidden walker is still by the basket.
     const player = state.deps.getPlayerPosition?.();
+    window.FestivalDialogue?.updateStory?.(now, { area, walkers, player, paused:false }); // Reuse the 200ms ambient scan; no new frame loop.
+    window.JailSystem?.scan?.(now, area, player); // Shared custody enforcement runs at the existing 5 Hz cadence.
+    window.GuardSystem?.scan?.(now, area, walkers, player);
+    if (state.deps?.isDialogueOpen?.()) return; // Capture can open dialogue synchronously.
+    if (window.PublicIndecency?.scan?.(now, area, walkers, player)) return;
     if (player) {
       for (const walker of walkers) {
+        if (window.GuardSystem?.isPursuing?.(walker.rec?.id)) continue;
         const questLine = state.deps.getPendingRequestGreeting?.(walker.rec?.id);
         const override = questLine ? { text: questLine } : null;
         if (tryGreeting(walker, { id: 'player', name: state.deps.getPlayerName?.() || 'neighbor', ...player }, now, day, override)) return;
       }
     }
     for (const walker of walkers) {
+      if (window.GuardSystem?.isPursuing?.(walker.rec?.id)) continue;
       const friends = friendSetFor(walker.rec?.id);
       for (const other of walkers) {
-        if (walker === other || !friends.has(other.rec?.id)) continue;
+        if (walker === other || window.GuardSystem?.isPursuing?.(other.rec?.id) || !friends.has(other.rec?.id)
+          || (other.rec?.isChild && window.FamilyBabyAmbientVoice?.anchorFor?.(other.rec.id))) continue; // Do not aim another NPC's conversation at a hidden baby walker.
         if (tryGreeting(walker, { id: other.rec.id, name: other.rec.name, rec: other.rec, x: other.root.position.x, z: other.root.position.z, root: other.root }, now, day)) return;
       }
     }
@@ -966,7 +1128,7 @@
 
   function crowd(root, tone = 'cheer', options = {}) {
     const normalizedTone = tone === 'jeer' ? 'jeer' : 'cheer';
-    const lines = options.lines || state.settings.crowdLines[normalizedTone];
+    const lines = options.lines || ambientVoiceFor(options.speakerId)?.crowd?.[normalizedTone] || state.settings.crowdLines[normalizedTone]; // Scripted overrides remain authoritative; otherwise use the speaker's own crowd voice.
     return show(root, options.text || pick(lines), { ...options, mode: 'overhead', tone: normalizedTone });
   }
 
@@ -986,7 +1148,8 @@
   function resolveAlcoholOffer(walker) {
     const fallback = state.settings.npcAlcoholOffers?.default || DEFAULTS.npcAlcoholOffers.default;
     const authored = state.settings.npcAlcoholOffers?.[walker?.rec?.id] || {};
-    const cfg = { ...fallback, ...authored };
+    const voice = ambientVoiceFor(walker?.rec?.id)?.alcohol; // Only the spoken response changes, not acceptance mode or conditions.
+    const cfg = { ...fallback, ...voice, ...authored };
     const mode = cfg.acceptMode === 'never' ? 'never' : cfg.acceptMode === 'conditional' ? 'conditional' : 'always';
     const accepted = mode === 'always' || (mode === 'conditional'
       && (window.ConditionRegistry?.entryEligible?.({ conditions: cfg.acceptConditions || {} }, alcoholConditionWorld(walker)) ?? true));
@@ -1018,6 +1181,8 @@
       mode: 'chathead',
       durationMs: state.settings.durationMs,
       tone: response.accepted ? 'accept' : 'refuse',
+      vocabulary: response.vocabulary,
+      vocabularyProtectedNames: response.vocabularyProtectedNames,
       directedAtPlayer: true,
       faceWalker: walker,
       faceTarget: player || null,
@@ -1039,8 +1204,10 @@
   }
 
   function clear() {
+    window.FestivalDialogue?.resetStory?.();
     state.active.splice(0).forEach(dispose);
     state.proximity.clear();
+    state.lastBabySpeech = null; // Reset world-scoped baby-babble diagnostics alongside the active bubble list.
   }
 
   function init(deps) {
@@ -1053,6 +1220,13 @@
     init,
     update,
     show,
+    isActive: event => state.active.includes(event), // Scripted sequences wait for the actual fade, not a guessed duration.
+    hasSpeechFor: id => state.active.some(event => event.speakerId === id), // Prevent overlap with an incidental greeting.
+    dismiss(event) { // Only the owning sequence's bubble is removed; unrelated ambient speech survives.
+      const index = state.active.indexOf(event);
+      if (index < 0) return false;
+      state.active.splice(index, 1); dispose(event); return true;
+    },
     companionTreasure,
     crowd,
     cheer: (root, options) => crowd(root, 'cheer', options),
@@ -1065,8 +1239,8 @@
     setNpcGreetings(npcId, greetings) {
       const id = String(npcId || '');
       if (!id || !state.settings?.npcGreetings) return false;
-      if (greetings) state.settings.npcGreetings[id] = greetings;
-      else delete state.settings.npcGreetings[id];
+      if (greetings) { runtimeGreetings.set(id, greetings); state.settings.npcGreetings[id] = greetings; }
+      else { runtimeGreetings.delete(id); delete state.settings.npcGreetings[id]; } // Restoring a different family cannot leave old child voices registered.
       return true;
     },
     friendIdsFor: npcId => [...friendSetFor(npcId)], // Shared meal/group planning reuses authored friendship circles.
@@ -1080,6 +1254,9 @@
         active: state.active.map(event => ({ speakerId: event.speakerId, greeting: event.greeting, directedAtPlayer: event.directedAtPlayer, faceMode: event.faceMode })),
         lastFacing: state.lastFacingDebug ? { ...state.lastFacingDebug } : null,
         lastAddress: state.lastAddressDebug ? { ...state.lastAddressDebug } : null, // Current address choice exposed through existing mobile diagnostics.
+        publicIndecency: window.PublicIndecency?.getDebug?.() || null,
+        lastBabySpeech: state.lastBabySpeech ? { ...state.lastBabySpeech } : null, // Confirms the bubble used baby phonetics and followed the carried mesh.
+        vocabulary: window.AmbientVocabulary?.getDebug?.() || null, // Mobile readout includes loaded status and latest synonym selection.
         spouseId: window.RomanceSystem?.getSpouse?.()?.npcId || null, // Mobile debug shows whether the wedding state was restored.
       };
     },

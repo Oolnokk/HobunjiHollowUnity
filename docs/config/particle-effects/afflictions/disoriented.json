@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "id": "status-disoriented",
+  "name": "Disoriented",
+  "seed": 3407333761,
+  "layers": [
+    {
+      "name": "Slow pale dizziness loops around the head",
+      "type": "magic",
+      "magicId": "dead-light-orb",
+      "anchor": "head",
+      "anchors": [],
+      "distribution": "sphere",
+      "radius": 0.035,
+      "space": "attached",
+      "start": 0,
+      "duration": 2.8,
+      "burst": 0,
+      "rate": 1.2,
+      "life": 1.45,
+      "lifeRandom": 0.1,
+      "size": 0.085,
+      "sizeRandom": 0.15,
+      "speed": 0.18,
+      "spread": 0.35,
+      "gravity": 0,
+      "drag": 0.5,
+      "spin": 0,
+      "colorA": "#e0d4ef",
+      "colorB": "#b7a4c8",
+      "blend": "normal",
+      "glow": 0,
+      "opacity": 0.55,
+      "opacityCurve": [
+        0.2,
+        1,
+        0.85,
+        0.55,
+        0
+      ],
+      "sizeCurve": [
+        0.6,
+        1,
+        1,
+        0.75,
+        0.3
+      ],
+      "glowCurve": [
+        0.25,
+        1,
+        0.8,
+        0.4,
+        0
+      ],
+      "inheritRotation": false,
+      "inheritScale": true,
+      "offset": [
+        0,
+        0,
+        0.025
+      ],
+      "motion": "authored",
+      "orientation": "fixed",
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "orientationOffset": 0,
+      "stretch": 1,
+      "outline2D": false,
+      "outlineThickness": 6,
+      "occludesActor": true
+    }
+  ],
+  "effectMode": "cycle"
+}

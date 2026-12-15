@@ -50,6 +50,16 @@ const cdn={
       null,{timeout:120000});
     await page.evaluate(()=>window.HobunjiTitleScreen?.start?.());
     await page.waitForFunction(()=>!window.HobunjiTitleScreen?.isActive?.(),null,{timeout:15000});
+    // This harness injects an already-loaded profile; onboarding belongs to a separate UI flow.
+    // Use the same watched hidden attribute as the ruin walls/input browser smoke test.
+    await page.evaluate(()=>{
+      const overlay=document.getElementById('ob-overlay');
+      if(overlay){
+        overlay.hidden=true;
+        overlay.style.setProperty('display','none','important');
+      }
+    });
+    await page.waitForFunction(()=>window.ControllerUI?.activePanel?.()?.id!=='ob-overlay',null,{timeout:15000,polling:100});
     // The playthrough advances puzzle owners directly; software-WebGL redraws add minutes without coverage.
     const rendererPaused=await page.evaluate(()=>{
       const renderer=window.__hobunjiGameRenderer;
@@ -101,6 +111,37 @@ const cdn={
       const illegalTeleport=await page.evaluate(()=>window.DevRandomRuin.getInteractionControls()
         .some(control=>control.kind==='shaft-passage'||control.label==='Enter Shaft Hub'));
       assert.equal(illegalTeleport,false,'physical V50 shaft must not contain an escape teleport');
+      // Test a real generated upper-story seat, including its floor-relative posterior height.
+      const benchAudit=await page.evaluate(()=>{
+        const snapshot=window.RuinStoneBenches.snapshot(),api=window.DevRandomRuin;
+        const upper=snapshot.benches.filter(s=>s.id.startsWith('ruin-benches-native-'));
+        const controls=api.getInteractionControls().filter(c=>c.kind==='ruinStoneBench');
+        return {upper,controls:controls.length,rejected:snapshot.rejected,registered:upper.every(s=>!!window.FurnitureTableSystem.seatTransform('map_i_dev_random_ruin',{furnitureId:s.id,seatIndex:0}))};
+      });
+      assert(benchAudit.upper.length>0&&benchAudit.controls===benchAudit.upper.length*2&&benchAudit.registered,'Native floors must mount usable two-seat benches: '+JSON.stringify(benchAudit));
+      const bench=benchAudit.upper[0]; // Reserve a real front approach, and remember the entrance for the existing puzzle solver.
+      const approach=await page.evaluate(b=>{
+        const api=window.DevRandomRuin;
+        window.PlayerJump?.reset?.(); // A test teleport is not a jump landing: discard any previous flight owner before setting the new grounded point.
+        const moved=api.setPlayerWorldPoint({x:b.x,z:b.z+(b.yaw===0?1:-1)*.8,y:b.y},{grounded:true,snapCamera:false});
+        const control=api.getInteractionControls().find(c=>c.kind==='ruinStoneBench'&&c.object?.name===b.id);
+        return {moved,diagnostic:control?.seatDebug?.()};
+      },bench);
+      assert(approach.moved,'Could not set the grounded bench approach: '+JSON.stringify({bench,approach}));
+      await page.waitForFunction(id=>window.DevRandomRuin.getInteractionControls().find(c=>c.kind==='ruinStoneBench'&&c.object?.name===id)?.available?.(),bench.id,{timeout:15000,polling:100}).catch(async error=>{
+        const diagnostic=await page.evaluate(id=>window.DevRandomRuin.getInteractionControls().find(c=>c.kind==='ruinStoneBench'&&c.object?.name===id)?.seatDebug?.(),bench.id);
+        throw new Error('Generated bench never became available: '+JSON.stringify({bench,approach,diagnostic}),{cause:error});
+      });
+      const pose=await page.evaluate(id=>{
+        window.DevRandomRuin.getInteractionControls().find(c=>c.kind==='ruinStoneBench'&&c.object?.name===id).onPress();
+        const sit=window.__hobunjiFurnitureDebug.sitState;
+        return {id:sit?.furnitureId,relative:sit?.seatWorldY,absolute:sit?.seatAbsoluteWorldY};
+      },bench.id);
+      assert.equal(pose.id,bench.id);
+      assert(Math.abs(pose.relative-.234)<.015&&Math.abs(pose.absolute-bench.y-.234)<.015,'Upper-story seat must not add story height twice: '+JSON.stringify({pose,bench}));
+      await page.evaluate(()=>window.__hobunjiFurnitureDebug.endSit());
+      await page.waitForFunction(()=>!window.__hobunjiFurnitureDebug.sitState,null,{timeout:15000});
+      await page.evaluate(()=>{const api=window.DevRandomRuin,spawn=api.getRuntimeContext().spawn;api.setPlayerWorldPoint(spawn,{grounded:true,snapCamera:false});});
       const report=await autoplay(page);
       assert.equal(report.floors,report.braziers,'the game must light every authentic V50 floor brazier');
       assert(report.stages>=report.floors*2,'a puzzle-less multi-story ruin cannot satisfy this test');
@@ -111,11 +152,14 @@ const cdn={
           .filter(record=>String(record.scope).startsWith('ruin-native-v50-story-'));
         return {map:window.DevRandomRuin.getState(),leaked,
           controls:window.DevRandomRuin.getInteractionControls().filter(control=>String(control.kind).startsWith('v50Native')).length,
-          hitRoots:window.DevRandomRuinHitPuzzles?.getNativeRoots?.().length||0};
+          hitRoots:window.DevRandomRuinHitPuzzles?.getNativeRoots?.().length||0,
+          benches:window.RuinStoneBenches.snapshot().benches.length,
+          registeredSeats:window.FurnitureTableSystem.snapshot('map_i_dev_random_ruin').placements.filter(p=>p.id.startsWith('ruin-benches-')).length};
       });
       assert.equal(exit.map,null,'leaving V50 dungeon must free the generated native floor runtime');
       assert.equal(exit.controls,0,'no native V50 interaction controls may survive map exit');
       assert.equal(exit.hitRoots,0,'no stale original V50 glyph/torch roots may survive map exit');
+      assert.equal(exit.benches+exit.registeredSeats,0,'no generated seating or seat registration may survive map exit');
       assert.equal(exit.leaked.length,0,'all V50 native dynamic collision and support records must be released: '+JSON.stringify(exit.leaked));
       results.push({seed,ms:Date.now()-start,floors:report.floors,
         stages:report.stages,braziers:report.braziers,

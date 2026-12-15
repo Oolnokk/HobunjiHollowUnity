@@ -29,6 +29,37 @@ assert.equal(JSON.stringify(days),JSON.stringify(again),'saved year/roster rerol
 assert.equal(days.length,7,'all seven days generated');
 assert(days.every(row=>row.length===6),'six NPC cooks share the table with one player entry');
 const every = days.flat();
+assert(days.every(row=>new Set(row.map(meal=>meal.npcId)).size===6),'no same-day duplicate cooks');
+const realRecords=JSON.parse(fs.readFileSync('docs/config/npcs/hobunji-starter-npc-database.json','utf8')).npcs;
+const homes=new Set(['ginju_farmstead','little_swamp_house','general_store','smithy','inn','temple','potion_shop','carpenters','unumanuk_household']);
+const eligible=realRecords.filter(rec=>homes.has(rec.homeId)&&!rec.dead&&!rec.deceased&&!String(rec.role||'').includes('deceased'));
+for(let year=1150;year<1250;year++){
+  const roster=rules.buildDays(eligible,year,defs);
+  const counts=new Map(eligible.map(rec=>[rec.id,0]));
+  for(const row of roster){
+    assert.equal(new Set(row.map(meal=>meal.npcId)).size,6);
+    for(const meal of row){
+      counts.set(meal.npcId,counts.get(meal.npcId)+1);
+      assert.equal(meal.score,rules.scoreIngredients(meal.ingredients,defs));
+      assert(meal.score>=meal.minimum&&meal.score<=meal.cap,'achievable authored limits enforced for '+meal.npcId+' in '+year);
+    }
+  }
+  assert(Math.max(...counts.values())-Math.min(...counts.values())<=1,'annual appearances are balanced');
+}
+assert.equal(rules.profileFor({species:'Engh Sho'}),'engh-sho');
+assert.equal(rules.buildDays([npcs[0]],1156,defs)[0].length,1);
+assert(!rules.winner({score:100},Array.from({length:7},()=>[])),'empty roster cannot win');
+assert(!rules.winner({score:100},days.map((row,i)=>i===2?row.slice(1):row)),'partial roster cannot win');
+assert(!rules.winner({score:100},days.map((row,i)=>i===2?Array(6).fill(row[0]):row)),'duplicated opponents cannot substitute for missing competitors');
+assert(!rules.winner({score:100},days.map((row,i)=>i===2?Array(6):row)),'sparse rows cannot qualify as valid opponents');
+assert.equal(rules.ingredientPoints('root',5,{root:{cookingProcessingTier:'raw'}},2,4),40,'frozen processing and rarity survive definition edits');
+const calendarDef={month:6,day:2};
+window.FestivalCalendar={get:()=>calendarDef,ordinal:(m,d)=>(m-1)*28+d};
+const moved=rules.dates(1156);
+assert.equal(moved.startDay,1156*336+141);
+calendarDef.day=5;
+assert.equal(rules.dates(1156,moved).endDay,moved.endDay,'saved competition remains at its original dates');
+delete window.FestivalCalendar;
 for (const meal of every) {
  assert.equal(meal.score,rules.scoreIngredients(meal.ingredients,defs),'stars always agree with displayed ingredients');
  assert(meal.score >= meal.minimum && meal.score <= meal.cap,'every cook observes their minimum and maximum');
@@ -134,6 +165,8 @@ const prizeMetal=awardedHelm.metalKey;
 assert(window.MetalArmorSystem.prepareFestivalHelmPrize(),'rechecking an already-upgraded prize is harmless');
 assert.equal(awardedHelm.metalKey,prizeMetal,'rechecking the reward never rerolls its already-owned alloy');
 assert.equal(provider.next(),null,'reward cannot recur');
+assert.equal(provider.onComplete(visit),false,'replayed completion cannot grant another helm');
+assert.equal(granted.length,1);
 assert(grantMask('festivalmask_gar-wolf'),'ordinary Hachutukara masks still grant');
 assert.equal(awardedPack.at(-1).slot,'mask','festival animal masks use their independent mask slot');
 const cosmetic = JSON.parse(fs.readFileSync('docs/config/cosmetics/clothes/hat/replica_bzabag_helm.json','utf8'));

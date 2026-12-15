@@ -24,7 +24,10 @@ assert.match(flow, /event\.stopImmediatePropagation\(\);[^\n]*Prevents gameplay\
 assert.match(flow, /meta\.worlds = \(meta\.worlds \|\| \[\]\)\.filter\(world => world\?\.id !== worldId\)/, 'temporary world created by legacy completion must be removed while the new character remains');
 assert.match(flow, /localStorage\.removeItem\(PROFILE_KEY\)/, 'no active player/world profile may survive between character creation and required farm setup');
 assert.match(flow, /persistSetupMarker\(characterId\)/, 'new character must carry a reload-safe marker into farm setup');
-assert.match(flow, /resumePendingFarmSetup\(resumeMarker\)/, 'clean reload must resume the unfinished character at farm setup rather than ordinary gameplay');
+assert.match(flow, /const marker = resumeMarker = readSetupMarker\(\)/, 'clean reload must capture the unfinished character marker');
+assert.match(flow, /queueMicrotask\(\(\) => resumePendingFarmSetup\(marker\)\)/, 'clean reload must resume that character at farm setup rather than ordinary gameplay');
+assert.match(flow, /Promise\.resolve\(result\)\.then\(resume,/, 'asynchronous save reconciliation must finish before farm setup resumption');
+assert.match(flow, /if \(resumeMarker !== marker\) return;/, 'a cancelled or superseded resume must not change the selected character');
 
 assert.match(flow, /worldStep = 'name'/, 'new-world creation must begin at the dedicated Farm Name step');
 assert.match(flow, /nameInput\.value = ''[\s\S]{0,120}dispatchEvent\(new Event\('input'/, 'core automatic farm name must be cleared through its own input state when Farm Name begins');

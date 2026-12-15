@@ -129,6 +129,7 @@ let saveCount = 0;
 let growthCount = 0; // Counts native Stable growth requests delegated through AnimalGrowth.
 let writtenCoreScript = '';
 const stableList = new FakeElement('div');
+const stablePane = { scrollTop: 0 }; // Represents the Stable pane's shared scroll position.
 
 const document = {
   // This is the important part of the regression: in a real parser-inserted
@@ -137,7 +138,7 @@ const document = {
   readyState: 'loading',
   head: new FakeElement('head'),
   createElement: tagName => new FakeElement(tagName),
-  getElementById: id => id === 'stableList' ? stableList : null,
+  getElementById: id => id === 'stableList' ? stableList : id === 'mpStable' ? stablePane : null,
   write(html) { writtenCoreScript += String(html || ''); },
 };
 
@@ -200,6 +201,13 @@ const refinements = {
     loadout.className = 'stable-tactical-loadout';
     loadout.textContent = 'Tactical Loadout for ' + entry.id;
     panel.appendChild(loadout);
+  },
+  appendAttackMasteries(panel, entry) {
+    const editor = new FakeElement('div'); // Proves the real native Stable invokes the shared mastery editor for this animal.
+    editor.className = 'companion-attack-masteries';
+    editor.textContent = 'Attack masteries for ' + entry.id;
+    panel.appendChild(editor);
+    return true;
   },
   companionCombatModifiers() { return { damage: 1, cooldown: 1, range: 1, staminaCost: 1 }; },
 };
@@ -309,6 +317,7 @@ context.FarmPanel.init({
 });
 assert.equal(stableList.children.some, undefined, 'Stable DOM fixture models HTMLCollection without Array.some');
 context.FarmPanel.renderStablePanel();
+assert.match(allText(stableList), /2 in this category · Available: 2 · Optional storage: 0/, 'Companion availability summary excludes the Mount category');
 
 const roleButtons = descendantsByClass(stableList, 'stable-role-tab'); // Actual native page controls, shared with controller bumper actions.
 assert.equal(roleButtons.length, 3, 'Stable exposes Companion, Mount and Shoulder Pet pages');
@@ -352,6 +361,7 @@ mountRow = stableRowById(stableList, 'mount1');
 assert.equal(descendantsByClass(companionRow, 'stable-entry-perk-tree').length, 1, 'tapping an adult companion expands its tree');
 assert.equal(descendantsByClass(mountRow, 'stable-entry-perk-tree').length, 0, 'other adult animal remains collapsed');
 assert.equal(descendantsByClass(companionRow, 'stable-tactical-loadout').length, 1, 'native companion detail mounts the tactical loadout');
+assert.equal(descendantsByClass(companionRow, 'companion-attack-masteries').length, 1, 'native Stable renders exactly one mastery editor');
 assert.match(allText(companionRow), /General Companion Training/, 'expanded companion shows general training');
 assert.match(allText(companionRow), /Dabinggi Hound Combat/, 'expanded companion shows its species combat branch');
 assert.match(allText(companionRow), /Toxic Pounce/, 'species combat perk is rendered inside the actual card');
@@ -362,7 +372,7 @@ assert.equal(companionTree.getAttribute('data-ctrl-detail-panel'), '', 'tree use
 assert.equal(descendantsByClass(companionRow, 'stable-training-toggle')[0].getAttribute('aria-expanded'), 'true');
 const rapportSections = descendantsByClass(companionTree, 'stable-pet-rapport');
 assert.equal(rapportSections.length, 1, 'expanded Stable entry shows exactly one Pet Rapport section');
-assert.match(allText(rapportSections[0]), /Pet Rapport/, 'relationship block uses Pet Rapport terminology');
+assert.match(allText(rapportSections[0]), /Pet Bonding/, 'relationship block uses Pet Bonding terminology');
 assert.match(allText(rapportSections[0]), /12\.2\/400/, 'Pet Rapport block exposes point progress without calling it Favor');
 const rapportHeartRows = descendantsByClass(rapportSections[0], 'stable-pet-rapport-hearts');
 assert.equal(rapportHeartRows.length, 1, 'Pet Rapport section has one heart row');
@@ -383,8 +393,11 @@ assert.equal(progression.perkRank(stable.find(entry => entry.id === 'hound2'), s
 assert.equal(descendantsByClass(companionRow, 'stable-entry-perk-tree').length, 1, 'buying a perk keeps this animal tree expanded after rerender');
 assert.equal(descendantsByClass(companionRow, 'stable-training-toggle')[0].getAttribute('data-ctrl-detail'), 'stableTrainingDetail_hound2', 'purchase retains the exact controller return action');
 
+stablePane.scrollTop = 250;
 descendantsByClass(stableList, 'stable-role-tab').find(button => button.dataset.stableRole === 'mount').listeners.click(); // Same action used by touch and controller navigation.
 assert.equal(context.FarmPanel.stableTrainingDebug().selectedRole, 'mount', 'role page button changes the actual visible list');
+assert.match(allText(stableList), /1 in this category · Available: 1 · Optional storage: 0/, 'Mount availability summary excludes the Companion category');
+assert.equal(stablePane.scrollTop, 0, 'switching roles from deep in a roster reveals the top of the new page');
 assert.equal(stableRowById(stableList, 'mount1').hidden, false, 'mount becomes visible on its own page');
 assert.equal(stableRowById(stableList, 'hound2').hidden, true, 'companion is hidden without removing its entry');
 mountRow = stableRowById(stableList, 'mount1');
@@ -414,12 +427,12 @@ assert.equal(stable.find(entry => entry.id === 'hound1').lifeStage, 'adult', 'de
 assert.equal(context.FarmPanel.stableTrainingDebug().babyCount, 0, 'native age groups refresh after a baby grows up');
 assert.equal(context.FarmPanel.stableTrainingDebug().adultCount, 3, 'grown Stable baby immediately appears in the adult count');
 
-for (let index = 0; index < 6; index++) context.FarmAnimals.addToStable(`animal_${index}`); // Fills eight accessible places, then checks automatic stowage for the ninth.
+for (let index = 0; index < 6; index++) context.FarmAnimals.addToStable(`animal_${index}`); // Checks that a nine-animal roster remains accessible without forced storage.
 context.FarmPanel.renderStablePanel();
-assert.equal(context.FarmPanel.stableTrainingDebug().outsideStorageLimit, 8, 'Stable debug reports the requested eight-animal limit');
-assert.equal(context.FarmPanel.stableTrainingDebug().outsideStorageCount, 8, 'Stable never exposes more than eight animals outside storage');
-assert.equal(context.FarmPanel.stableTrainingDebug().stowedCount, 1, 'the ninth acquired animal is retained in indefinite stowage');
-assert.equal(stable.at(-1).stowed, true, 'a new animal is immediately saved as stowed when the accessible roster is full');
+assert.equal(context.FarmPanel.stableTrainingDebug().outsideStorageLimit, null, 'Stable debug reports no accessible-animal limit');
+assert.equal(context.FarmPanel.stableTrainingDebug().outsideStorageCount, 9, 'Stable keeps all nine acquired animals accessible by default');
+assert.equal(context.FarmPanel.stableTrainingDebug().stowedCount, 0, 'newly acquired animals are not forced into storage');
+assert.equal(stable.at(-1).stowed, false, 'a new animal remains available even when there are already eight');
 for (const id of ['mount1', 'incoming_3', 'incoming_4']) { // Exercise real favorite-button handlers on three Mounts.
   const row = stableRowById(stableList, id);
   assert.ok(row, id + ' has a Stable role row');
@@ -433,23 +446,24 @@ assert.equal(saveCount, beforeOverLimit, 'rejected favorite does not dirty the s
 assert.equal(stable.find(entry => entry.id === 'mount1').stableFavorite, true, 'pin uses the existing Stable animal record');
 const orderedMounts = descendantsByClass(stableList, 'stable-training-row').filter(row => row.dataset.stableRole === 'mount' && row.dataset.stableLifeStage === 'adult');
 assert.deepEqual(orderedMounts.slice(0, 3).map(row => row.dataset.stableTrainingId), ['mount1', 'incoming_3', 'incoming_4'], 'pinned Mounts sort first, then other Mounts by level');
-assert.match(source, /function installStableStorageAcquisitionGuard\(/, 'the item-to-Stable intake path applies the cap before another menu render');
+assert.doesNotMatch(source, /MAX_OUT_OF_STORAGE_STABLE_ANIMALS|installStableStorageAcquisitionGuard/, 'old capacity and auto-stow intake guard are fully removed');
 
 let mountRowForStowing = stableRowById(stableList, 'mount1'); // Used to prove the user can stow and later withdraw an existing animal.
 descendantsByClass(mountRowForStowing, 'stable-stow-btn')[0].listeners.click({ stopPropagation() {} });
 assert.equal(stable.find(entry => entry.id === 'mount1').stowed, true, 'the Stable action moves an animal into stowage');
-assert.equal(context.FarmPanel.stableTrainingDebug().outsideStorageCount, 7, 'stowing one animal opens one out-of-storage place');
+assert.equal(context.FarmPanel.stableTrainingDebug().outsideStorageCount, 8, 'stowing one animal only changes its availability');
+assert.match(allText(stableList), /7 in this category · Available: 6 · Optional storage: 1/, 'Mount summary reflects only accessible/stowed mounts after storage');
 let stowageToggle = descendantsByClass(stableList, 'stable-inventory-toggle').find(button => String(button.textContent).includes('Stowed Animals'));
 stowageToggle.listeners.click();
 let stowedMountRow = stableRowById(stableList, 'mount1');
 descendantsByClass(stowedMountRow, 'stable-stow-btn')[0].listeners.click({ stopPropagation() {} });
 assert.equal(stable.find(entry => entry.id === 'mount1').stowed, false, 'a stowed animal can be withdrawn again');
-assert.equal(context.FarmPanel.stableTrainingDebug().outsideStorageCount, 8, 'withdrawing respects the eight-animal accessible limit');
+assert.equal(context.FarmPanel.stableTrainingDebug().outsideStorageCount, 9, 'stowed animals can be withdrawn regardless of roster size');
 activeMountId = 'mount1'; // Simulates an older/corrupt save that marks a currently deployed animal as stowed.
 stable.find(entry => entry.id === 'mount1').stowed = true;
 context.FarmPanel.renderStablePanel();
 assert.equal(stable.find(entry => entry.id === 'mount1').stowed, false, 'normalization keeps a deployed animal outside storage');
-assert.equal(context.FarmPanel.stableTrainingDebug().outsideStorageCount, 8, 'preserving a deployed animal still respects the cap');
+assert.equal(context.FarmPanel.stableTrainingDebug().outsideStorageCount, 9, 'preserving a deployed animal does not enforce a cap');
 
 assert.doesNotMatch(source, /leveling coming soon/i, 'farm-panel.js itself contains no obsolete leveling placeholder');
 assert.match(source, /function renderStablePanelNative\(/, 'Stable UI is rendered directly by farm-panel.js, not by a post-render decorator');
@@ -472,4 +486,4 @@ context.FarmPanel.renderStablePanel();
 const visibleRole = context.FarmPanel.stableTrainingDebug().selectedRole;
 assert.equal(portraitCalls.length, stable.filter(entry => entry.role === visibleRole).length, 'only the selected Stable role composes animal portraits');
 
-console.log('Native Stable panel training, stowage, cap, and collapsible baby-inventory regression tests passed.');
+console.log('Native Stable panel training, unlimited roster, optional stowage, and collapsible baby-inventory regression tests passed.');

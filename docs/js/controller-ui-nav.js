@@ -80,7 +80,7 @@
   const SUBTAB_SELECTOR = '.menu-section, .farm-section, .farm-storage-col, .progress-skills, .perk-trees, .inv-grid-area, .inv-equip-section, .inv-key-section, .inv-pack-clothing, .inv-gear-extra-section, [data-ctrl-subtab]'; // Large authored sections qualify; individual cards, perk rows and tab bars do not.
   const MENU_SUBTAB_PRIORITY_BY_PANE = Object.freeze({ // Used by controller sub-tab cycling to put frequently checked pages before one-time configuration.
     mpInventory: ['invGridArea', 'invEquipSection', 'invKeySection', 'invPackClothing'],
-    mpFarm: ['farmSectionLayout', 'farmSectionLivestock', 'farmSectionStorage', 'farmSectionBuildings', 'farmSectionFoodProcessing', 'farmSectionDew', 'farmSectionFurniture', 'farmSectionCustomize', 'farmhandsSection'],
+    mpFarm: ['farmSectionLayout', 'farmSectionLivestock', 'farmSectionFamily', 'farmSectionStorage', 'farmSectionBuildings', 'farmSectionFoodProcessing', 'farmSectionDew', 'farmSectionFurniture', 'farmSectionCustomize', 'farmhandsSection'],
     mpTasks: ['tasksSectionQuestLog', 'tasksSectionRumors', 'tasksSectionWanted'],
     mpSettings: ['settingsSectionAudio', 'settingsSection7', 'settingsSection6', 'settingsSection0', 'settingsSection8', 'settingsSection1', 'settingsSection9', 'settingsSection10', 'settingsSection11', 'settingsSection2', 'settingsSection3', 'settingsSection4', 'settingsSection5'],
   });
@@ -126,17 +126,48 @@
   // each, walk the ancestor chain checking the actual rendered result, the
   // same technique ui-element-editor.js already uses to see through a
   // closed-but-still-laid-out modal.
-  function isVisible(el) {
-    if (!el || !el.isConnected || el.closest('.ctrl-nav-subtab-hidden')) return false;
-    const rect = el.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return false;
-    let node = el;
-    while (node && node.nodeType === 1) {
+  // Visibility is read hundreds of times per press (every candidate, every ancestor, again for each
+  // group/target projection). Within one synchronous run with no DOM writes in between the answers
+  // cannot change, so they are memoised and the memo is dropped at every write this module makes, at
+  // every external entry point, and at the end of the current microtask checkpoint.
+  const visMemo = new Map(); // element -> final isVisible answer
+  const ancMemo = new Map(); // element -> does this node (not its ancestors) hide its subtree?
+  let visMemoClearQueued = false;
+  function invalidateVisibility() {
+    if (visMemo.size) visMemo.clear();
+    if (ancMemo.size) ancMemo.clear();
+  }
+  function navClassAdd(node, name) { node.classList.add(name); invalidateVisibility(); } // Every class this module toggles can change layout/visibility of what the memo holds.
+  function navClassRemove(node, name) { node.classList.remove(name); invalidateVisibility(); }
+  function noteVisibilityMemoUse() {
+    if (visMemoClearQueued) return;
+    visMemoClearQueued = true;
+    queueMicrotask(() => { visMemoClearQueued = false; invalidateVisibility(); });
+  }
+  function nodeHidesSubtree(node) {
+    let hides = ancMemo.get(node);
+    if (hides === undefined) {
       const cs = getComputedStyle(node);
-      if (node.hidden || node.getAttribute('aria-hidden') === 'true' || cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') return false;
-      node = node.parentElement;
+      hides = !!(node.hidden || node.getAttribute('aria-hidden') === 'true' || cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0');
+      ancMemo.set(node, hides);
     }
-    return true;
+    return hides;
+  }
+  function isVisible(el) {
+    if (!el || !el.isConnected) return false;
+    const known = visMemo.get(el);
+    if (known !== undefined) return known;
+    noteVisibilityMemoUse();
+    if (el.closest('.ctrl-nav-subtab-hidden')) { visMemo.set(el, false); return false; }
+    const rect = el.getBoundingClientRect();
+    let visible = rect.width > 0 && rect.height > 0;
+    if (visible) {
+      for (let node = el; node && node.nodeType === 1; node = node.parentElement) {
+        if (nodeHidesSubtree(node)) { visible = false; break; }
+      }
+    }
+    visMemo.set(el, visible);
+    return visible;
   }
 
   function isDisabled(el) {
@@ -156,13 +187,15 @@
   const lastFocusedByPanel = new WeakMap();
   const groupsByPanel = new WeakMap(); // Retains entered nests while a modal temporarily owns focus.
   const releasedAutoGroup = new WeakMap(); // Prevents Back from immediately reentering the automatic content owner.
-  let automaticEntryEnabled = false; // Actual controller input enables automatic pages; pointer input restores the complete layout.
+  let automaticEntryEnabled = false; // Actual controller input enables automatic focus entry, not main-menu page visibility.
   const lastFocusedByGroup = new WeakMap(); // Remembers the control selected when leaving an entered section.
   const knownPanels = new Set(); // Reused by visibility reconciliation so gameplay never scans the entire DOM for panel roots.
   let currentTarget = null;
   let lastBlockedActivation = null; // Exposed by debugState() so a controller-only player can see why an off-screen Confirm was ignored.
+  let lastCancelRoute = null; // Mobile diagnostics show whether Back left a nest, clicked a close button or delegated Escape.
   let focusPath = null; // Remembers the active control through in-panel DOM rebuilds.
   let scrolledSelection = null; // Reanchors the next directional input to the right-stick scroll host's visible controls.
+  let passiveRecoveredTarget = null; // A rebuilt selection may be offscreen after layout; reanchor only on the next actual directional input.
   const navigationPerf = { targetCount: 0, rectReads: 0 }; // Used by ControllerUI.debugState() to expose the most recent spatial-navigation scan cost without browser devtools.
 
   // Reconciliation checks panel roots and their ancestors so nested menus
@@ -199,13 +232,16 @@
     return stack.length > 0;
   }
 
-  function reconcileStack() {
+  function reconcileStack() { invalidateVisibility();
     const current = visiblePanels();
     const currentSet = new Set(current);
     const prevTop = activePanel();
 
     for (const panel of stack) {
-      if (!currentSet.has(panel)) clearGroups(panel);
+      if (!currentSet.has(panel)) {
+        clearGroups(panel, true);
+        if (panel.id === 'menuPanel') resetMenuPages();
+      }
     }
     stack = stack.filter(p => currentSet.has(p));
     for (const p of current) {
@@ -218,6 +254,7 @@
 
     const newTop = activePanel();
     if (newTop !== prevTop) {
+      if (newTop?.id === 'menuPanel') menuPagesDirty = true; // Modal return may expose rebuilt underlying pages.
       if (prevTop) lastFocusedByPanel.set(prevTop, currentTarget);
       if (newTop) activatePanel(newTop);
       else deactivateAll();
@@ -239,7 +276,7 @@
     // player can do anything. Same reasoning as pickDefaultTarget's own
     // cancel-avoidance below, just needed here too since these two
     // fast-paths bypass it.
-    const notCancel = el => el && !el.hasAttribute('data-ctrl-cancel') && el;
+    const notCancel = el => el && !isPanelCloseControl(el) && el;
     const targets = navigationTargets(panel); // Projects remembered controls onto the currently entered nest.
     const remembered = lastFocusedByPanel.get(panel);
     const startFocus =
@@ -276,13 +313,27 @@
   }
 
 
-  function clearGroups(panel) {
+  function disclosureOpener(node) {
+    if (!node?.hasAttribute('data-ctrl-collapse-on-back')) return null;
+    // Find this group's own opener without depending on visibility; closed menus and hidden subtabs still need cleanup.
+    return Array.from(node.querySelectorAll('[data-ctrl-group-open]')).find(control => control.closest('[data-ctrl-collapse-on-back]') === node) || null;
+  }
+
+  function collapseDisclosure(node) {
+    const opener = disclosureOpener(node);
+    if (opener?.getAttribute('aria-expanded') === 'true') opener.click();
+  }
+
+  function clearGroups(panel, collapse = false) { invalidateVisibility();
     releasedAutoGroup.delete(panel);
-    for (const entry of groupsByPanel.get(panel) || []) {
-      restoreSubtabs(entry.node);
-      entry.node.classList.remove('ctrl-nav-group-active');
+    const entries = groupsByPanel.get(panel) || []; // Child-first cleanup leaves each parent valid until its own turn.
+    for (const entry of [...entries].reverse()) {
+      releaseGroupSubtabs(entry.node);
+      navClassRemove(entry.node, 'ctrl-nav-group-active');
+      if (collapse) collapseDisclosure(entry.node);
     }
     groupsByPanel.delete(panel);
+    invalidateVisibility();
   }
 
   function enteredGroups(panel) {
@@ -293,18 +344,19 @@
       const node = entry.node.isConnected ? entry.node : resolveFocusPath(entry.path, true).container; // Reuses stable ids/data-tree and sibling positions.
       const origin = entry.returnPath ? resolveFocusPath(entry.returnPath).container : null; // Associated siblings belong logically to the source item's current nest.
       const associated = origin && parent.contains(origin) && panel.contains(node) && node?.hasAttribute('data-ctrl-detail-panel');
-      if (!node || node === parent || (!parent.contains(node) && !associated) || !isGroup(node) || !isNavTarget(node) || !belongsToNavigation(node, panel)) {
-        for (const removed of entries.splice(index)) { restoreSubtabs(removed.node); removed.node.classList.remove('ctrl-nav-group-active'); }
+      const closedDisclosure = disclosureOpener(node)?.getAttribute('aria-expanded') === 'false'; // Pointer collapse or a filtered/rebuilt stack must not trap the controller inside a closed group.
+      if (!node || node === parent || closedDisclosure || (!parent.contains(node) && !associated) || !isGroup(node) || !isNavTarget(node) || !belongsToNavigation(node, panel)) {
+        for (const removed of entries.splice(index)) { releaseGroupSubtabs(removed.node); navClassRemove(removed.node, 'ctrl-nav-group-active'); }
         break;
       }
       if (entry.node !== node) {
         const selectedState = subtabsByGroup.get(entry.node); // Retains section identity or sibling index when its whole owner is rebuilt.
         restoreSubtabs(entry.node);
         if (selectedState) prepareSubtabsWithMemory(node, panel, selectedState.selected.id || null, selectedState.selected.id ? 0 : selectedState.sections.indexOf(selectedState.selected), false);
-        entry.node.classList.remove('ctrl-nav-group-active');
+        navClassRemove(entry.node, 'ctrl-nav-group-active');
         entry.node = node;
       }
-      if (!node.classList.contains('ctrl-nav-group-active')) node.classList.add('ctrl-nav-group-active');
+      if (!node.classList.contains('ctrl-nav-group-active')) navClassAdd(node, 'ctrl-nav-group-active');
       parent = node;
     }
     groupsByPanel.set(panel, entries);
@@ -330,6 +382,7 @@
 
   function projectSingleChild(target, panel) {
     if (!isGroup(target)) return target;
+    if (subtabsByGroup.has(target) && target.closest?.('#menuPanel')) return target; // Actual page owners remain enterable even with one visible action.
     const children = directTargets(target, panel); // A single route is transparent; read-only sections remain selectable for inspection.
     return children.length === 1 && !children[0].hasAttribute('data-ctrl-group-open') ? projectSingleChild(children[0], panel) : target;
   }
@@ -341,20 +394,20 @@
       if (automatic) {
         rememberFocusPath(automatic);
         groupsByPanel.set(panel, [{ node: automatic, path: focusPath, explicit: true }]);
-        automatic.classList.add('ctrl-nav-group-active');
-        prepareSubtabs(automatic, panel, automatic.getAttribute('data-ctrl-initial-subtab'));
+        navClassAdd(automatic, 'ctrl-nav-group-active');
+        if (!subtabsByGroup.has(automatic)) prepareSubtabs(automatic, panel, automatic.getAttribute('data-ctrl-initial-subtab')); // Persistent pages already own presentation.
         targets = directTargets(automatic, panel).map(target => projectSingleChild(target, panel));
       }
     }
     return targets;
   }
 
-  function restoreSubtabs(group) {
+  function restoreSubtabs(group) { invalidateVisibility();
     const state = subtabsByGroup.get(group); // All presentation changes are reversible, including detached/rebuilt nodes.
     if (!state) return;
-    for (const section of state.sections) section.classList.remove('ctrl-nav-subtab-hidden');
-    group.classList.remove('ctrl-nav-subtabs');
-    state.selected.classList.remove('ctrl-nav-subtab-selected');
+    for (const section of state.sections) navClassRemove(section, 'ctrl-nav-subtab-hidden');
+    navClassRemove(group, 'ctrl-nav-subtabs');
+    navClassRemove(state.selected, 'ctrl-nav-subtab-selected');
     subtabsByGroup.delete(group);
   }
 
@@ -372,10 +425,10 @@
     return sections.slice().sort((a, b) => (ranks.get(a.id) ?? Infinity) - (ranks.get(b.id) ?? Infinity));
   }
 
-  function prepareSubtabs(group, panel, selectedId = null, offset = 0) {
+  function prepareSubtabs(group, panel, selectedId = null, offset = 0) { invalidateVisibility();
     return prepareSubtabsWithMemory(group, panel, selectedId, offset, true); // Retain the existing entry point and regression-test extraction boundary.
   }
-  function prepareSubtabsWithMemory(group, panel, selectedId = null, offset = 0, restoreLast = true) {
+  function prepareSubtabsWithMemory(group, panel, selectedId = null, offset = 0, restoreLast = true, openSelected = true) { invalidateVisibility();
     restoreSubtabs(group);
     const sections = prioritizeMenuSubtabs(group, directTargets(group, panel).filter(target => isGroup(target) && target.matches(SUBTAB_SELECTOR))); // UI keeps its authored layout, while controller LB/RB use the frequency-first sequence.
     if (sections.length < 2) return false;
@@ -390,11 +443,13 @@
     const transparent = !nestedState && directTargets(selected, panel).filter(target => isGroup(target) && target.matches(SUBTAB_SELECTOR)).length < 2; // Nested multi-section pages remain enterable and can borrow the tab actions in turn.
     subtabsByGroup.set(group, { sections, selected, transparent });
     if (memoryKey) lastSubtabByGroupKey.set(memoryKey, { id: selected.id || null, index: sections.indexOf(selected) }); // Remember the actual selected section, not the opening default.
-    group.classList.add('ctrl-nav-subtabs');
-    selected.classList.add('ctrl-nav-subtab-selected');
-    for (const section of sections) if (section !== selected) section.classList.add('ctrl-nav-subtab-hidden');
-    const opener = Array.from(selected.querySelectorAll('[data-ctrl-group-open]')).find(control => isNavTarget(control) && groupTarget(control, selected, panel) === control && control.getAttribute('aria-expanded') === 'false'); // Open a collapsed baby inventory on selection without requiring another Confirm.
-    if (opener) clickOnScreen(opener, 'auto-open');
+    navClassAdd(group, 'ctrl-nav-subtabs');
+    navClassAdd(selected, 'ctrl-nav-subtab-selected');
+    for (const section of sections) if (section !== selected) navClassAdd(section, 'ctrl-nav-subtab-hidden');
+    if (openSelected) {
+      const opener = Array.from(selected.querySelectorAll('[data-ctrl-group-open]')).find(control => isNavTarget(control) && groupTarget(control, selected, panel) === control && control.getAttribute('aria-expanded') === 'false'); // Only deliberate selection opens a collapsed baby inventory.
+      if (opener) clickOnScreen(opener, 'auto-open');
+    }
     return true;
   }
 
@@ -402,16 +457,16 @@
     return [...enteredGroups(panel)].reverse().find(entry => subtabsByGroup.has(entry.node));
   }
 
-  function enterGroup(group, panel, returnPath = null, requestedSection = null) {
+  function enterGroup(group, panel, returnPath = null, requestedSection = null) { invalidateVisibility();
     releasedAutoGroup.delete(panel);
     const entries = enteredGroups(panel); // Nested groups unwind one level per Back press.
     rememberFocusPath(group);
     entries.push({ node: group, path: focusPath, returnPath, explicit: true }); // Entered by Confirm; focus-adopted scopes are not, so keyboard Escape/Tab keep closing/switching the menu.
     groupsByPanel.set(panel, entries);
-    group.classList.add('ctrl-nav-group-active');
+    navClassAdd(group, 'ctrl-nav-group-active');
     const opener = Array.from(group.querySelectorAll('[data-ctrl-group-open]')).find(control => isNavTarget(control) && groupTarget(control, group, panel) === control); // Only this group's own toggle may open it; entering a tree list must not open its first child tree.
     if (opener?.getAttribute('aria-expanded') === 'false') clickOnScreen(opener, 'auto-open');
-    prepareSubtabsWithMemory(group, panel, requestedSection || group.getAttribute('data-ctrl-initial-subtab'), 0, !requestedSection); // Direct page jumps skip remembered-page opener side effects.
+    if (requestedSection || !subtabsByGroup.has(group)) prepareSubtabsWithMemory(group, panel, requestedSection || group.getAttribute('data-ctrl-initial-subtab'), 0, !requestedSection); // Direct page jumps skip remembered-page opener side effects.
     updateHintBar(panel);
     const targets = navigationTargets(panel); // Includes subgroups as whole targets, never their unentered controls.
     const remembered = lastFocusedByGroup.get(group); // Re-entering a group returns to its last surviving control.
@@ -419,14 +474,16 @@
     setFocus(targets.includes(remembered) ? remembered : pickDefaultTarget(panel, contents.length ? contents : targets) || navigationRoot(panel), { scroll: false });
   }
 
-  function leaveGroup(panel) {
+  function leaveGroup(panel) { invalidateVisibility();
     const entries = enteredGroups(panel); // Recovers rebuilt groups before choosing the parent selection.
     const entry = entries.pop(); // Consumes Back before the panel's close button can run.
     if (!entry) return false;
     if (entry.node.hasAttribute('data-ctrl-auto-enter') || entry.node.matches('.mp-pane')) releasedAutoGroup.set(panel, entry.node);
     lastFocusedByGroup.set(entry.node, currentTarget);
-    restoreSubtabs(entry.node);
-    entry.node.classList.remove('ctrl-nav-group-active');
+    releaseGroupSubtabs(entry.node);
+    navClassRemove(entry.node, 'ctrl-nav-group-active');
+    collapseDisclosure(entry.node); // Back closes only this disclosure, retaining its parent.
+    invalidateVisibility();
     updateHintBar(panel);
     const targets = navigationTargets(panel); // Return to the original item or its nearest surviving neighbor after a consume/equip rebuild.
     const origin = entry.returnPath ? recoverFocusTarget(panel, targets, entry.returnPath) : projectSingleChild(entry.node, panel);
@@ -444,7 +501,7 @@
     const previousPath = focusPath; // Scope paths must not overwrite the selected control's recovery path.
     const entries = ancestors.map(node => {
       rememberFocusPath(node);
-      node.classList.add('ctrl-nav-group-active');
+      navClassAdd(node, 'ctrl-nav-group-active');
       return { node, path: focusPath };
     });
     focusPath = previousPath;
@@ -463,6 +520,10 @@
     return owner === panel;
   }
 
+  function isPanelCloseControl(el) {
+    return window.ControllerMenuDismissal?.isCloseControl(el) ?? Boolean(el?.hasAttribute?.('data-ctrl-cancel')); // Shared policy owns label inference; minimal fallback supports isolated owners.
+  }
+
   function pickDefaultTarget(panel, availableTargets = null) {
     const explicit = panel.querySelector('[data-ctrl-default]');
     if (explicit && isNavTarget(explicit) && belongsToNavigation(explicit, panel) && (!availableTargets || availableTargets.includes(explicit))) return explicit;
@@ -470,7 +531,7 @@
     // Never default-focus the panel's own close/cancel button — a stray A
     // press on first opening a panel shouldn't be able to instantly back
     // back out of it again.
-    const preferred = targets.filter(el => !el.hasAttribute('data-ctrl-cancel'));
+    const preferred = targets.filter(el => !isPanelCloseControl(el));
     const pool = preferred.length ? preferred : targets;
     if (!pool.length) return null;
     return pool.reduce((best, el) => {
@@ -523,12 +584,13 @@
   }
 
   // ── focus application ───────────────────────────────────────────────
-  function setFocus(el, opts = {}) {
-    if (currentTarget && currentTarget !== el) currentTarget.classList.remove('ctrl-nav-focus');
+  function setFocus(el, opts = {}) { invalidateVisibility();
+    passiveRecoveredTarget = null; // Explicit navigation and panel/category changes supersede a passive rebuild recovery.
+    if (currentTarget && currentTarget !== el) navClassRemove(currentTarget, 'ctrl-nav-focus');
     currentTarget = el || null;
     if (!currentTarget) { focusPath = null; return; }
     rememberFocusPath(currentTarget);
-    if (!currentTarget.classList.contains('ctrl-nav-focus')) currentTarget.classList.add('ctrl-nav-focus');
+    if (!currentTarget.classList.contains('ctrl-nav-focus')) navClassAdd(currentTarget, 'ctrl-nav-focus');
     if (!currentTarget.hasAttribute('tabindex') && currentTarget.tabIndex < 0) currentTarget.tabIndex = -1;
     try { currentTarget.focus({ preventScroll: true }); } catch { /* not every candidate supports real focus */ }
     if (typeof CustomEvent === 'function' && typeof currentTarget.dispatchEvent === 'function') {
@@ -540,15 +602,16 @@
     updateHintBar(activePanel());
   }
 
-  function refreshFocusIfStale(availableTargets = null) {
+  function refreshFocusIfStale(availableTargets = null, passive = false) { invalidateVisibility();
     const panel = activePanel();
     if (!panel) return;
     const targets = availableTargets || navigationTargets(panel); // Reconcile scope before accepting a stale control.
     if (currentTarget && (targets.includes(currentTarget) || (!targets.length && currentTarget === navigationRoot(panel)))) {
-      if (!currentTarget.classList.contains('ctrl-nav-focus')) currentTarget.classList.add('ctrl-nav-focus');
+      if (!currentTarget.classList.contains('ctrl-nav-focus')) navClassAdd(currentTarget, 'ctrl-nav-focus');
       return;
     }
-    setFocus(recoverFocusTarget(panel, targets) || pickDefaultTarget(panel, targets) || navigationRoot(panel), { scroll: !scrolledSelection });
+    setFocus(recoverFocusTarget(panel, targets) || pickDefaultTarget(panel, targets) || navigationRoot(panel), { scroll: !passive && !scrolledSelection });
+    if (passive) passiveRecoveredTarget = currentTarget; // Passive DOM repair must never drag a shop, inventory or other menu away from its reading position.
   }
 
   function visibleNavigationRect(el) {
@@ -589,7 +652,7 @@
     const candidates = navigationTargets(panel).map(el => ({ el, rect: visibleNavigationRect(el) })).filter(candidate => candidate.rect); // Manual scrolling reanchors inside the entered scope; only Back leaves it.
     if (!candidates.length) return true; // Keep the pending reanchor until more controls become visible; never jump offscreen.
     const current = candidates.find(candidate => candidate.el === currentTarget); // A still-visible selection keeps normal directional intent within visible candidates.
-    const hostRect = visibleNavigationRect(scrolledSelection.host) || panel.getBoundingClientRect(); // Anchors a lost selection in the region the player just scrolled.
+    const hostRect = (panel.contains(scrolledSelection.host) && visibleNavigationRect(scrolledSelection.host)) || panel.getBoundingClientRect(); // Anchors a lost selection in the region the player just scrolled.
     const origin = current?.rect || { left: hostRect.left + hostRect.width / 2, top: hostRect.top + hostRect.height / 2, width: 0, height: 0 };
     const best = bestVectorCandidate(candidates, origin, dir, CONE_HALF_ANGLE)
       || bestVectorCandidate(candidates, origin, dir, WIDE_CONE_HALF_ANGLE)
@@ -655,11 +718,23 @@
     return best;
   }
 
-  function moveVector(x, y) {
+  function moveVector(x, y) { invalidateVisibility();
     const panel = activePanel();
     if (!panel) return false;
     const direction = normalizedDirection(x, y); // Reanchor before stale-focus recovery can scroll to a rebuilt/offscreen control.
     if (!direction) return false;
+    if (passiveRecoveredTarget) {
+      const recovered = passiveRecoveredTarget; // Check only on input, after deferred layout/scroll restoration has settled.
+      passiveRecoveredTarget = null;
+      if (recovered === currentTarget && (!scrolledSelection || !panel.contains(scrolledSelection.host)) && !controlOnScreen(recovered)) {
+        let host = navigationRoot(panel); // Prefer the recovered control's own scrollable region if it still exists.
+        for (let node = recovered.parentElement; node && panel.contains(node); node = node.parentElement) {
+          const style = getComputedStyle(node);
+          if (/auto|scroll|overlay/.test(style.overflowY || style.overflow || '') && node.scrollHeight > node.clientHeight) { host = node; break; }
+        }
+        scrolledSelection = { panel, host };
+      }
+    }
     if (reanchorAfterScroll(panel, direction)) return true;
     const targets = navigationTargets(panel); // Built once for this gesture/repeat and shared by focus validation plus candidate scoring.
     navigationPerf.targetCount = targets.length;
@@ -682,7 +757,7 @@
     return true;
   }
 
-  function move(dir) {
+  function move(dir) { invalidateVisibility();
     switch (dir) {
       case 'left': return moveVector(-1, 0);
       case 'right': return moveVector(1, 0);
@@ -694,7 +769,7 @@
 
 
 
-  function moveOrAdjust(dir) {
+  function moveOrAdjust(dir) { invalidateVisibility();
     // Focused range controls consume horizontal input, so gamepad D-pad and stick can adjust pattern/size sliders without moving focus away.
     if (currentTarget?.tagName === 'INPUT' && currentTarget.type === 'range' && (dir === 'left' || dir === 'right')) {
       if (!controlOnScreen(currentTarget)) return true; // A scrolled-out selected slider must not change value either.
@@ -713,7 +788,7 @@
     return move(dir);
   }
 
-  function moveVectorOrAdjust(x, y) {
+  function moveVectorOrAdjust(x, y) { invalidateVisibility();
     // Horizontal stick movement adjusts a focused slider; vertical movement continues spatial navigation.
     if (currentTarget?.tagName === 'INPUT' && currentTarget.type === 'range' && Math.abs(x) > Math.abs(y) * 1.2) {
       return moveOrAdjust(x < 0 ? 'left' : 'right');
@@ -728,11 +803,11 @@
     return !panel.dispatchEvent(new CustomEvent('hobunji-controller-panel-action', { detail: { action }, cancelable: true }));
   }
 
-  function activate() {
+  function activate() { invalidateVisibility();
     const panel = activePanel();
     if (!panel || panelOwnsAction(panel, 'confirm')) return; // Opt-in reader panels own semantic Confirm; they do not click the focused DOM button.
     const intendedTarget = currentTarget; // Captures the user's selected button before dynamic panel updates can recover focus elsewhere.
-    refreshFocusIfStale();
+    refreshFocusIfStale(null, true); // Confirm on a stale control is blocked, not an instruction to scroll to its replacement.
     if (intendedTarget && currentTarget !== intendedTarget) {
       lastBlockedActivation = { action: 'confirm', id: intendedTarget.id || null, tag: intendedTarget.tagName || null, reason: 'focus-recovered' };
       return; // Never activate a different button on the press intended for a hidden, removed, or rebuilt selection.
@@ -756,7 +831,13 @@
     const tabGroup = currentTarget.closest(TABS_SELECTOR); // Tab selection releases its chooser nest so directional input can enter the selected page.
     if (tabGroup) {
       if (!clickOnScreen(currentTarget, 'confirm')) return;
-      clearGroups(panel);
+      if (tabGroup.id === 'invPackBroadTabs' || tabGroup.id === 'invPackFilterTabs') {
+        // Confirm releases just this row, keeping the Inventory pane entered for the next row/grid gesture.
+        if (navigationRoot(panel) === tabGroup) leaveGroup(panel);
+        else setFocus(projectSingleChild(tabGroup, panel), { scroll: false });
+        return;
+      }
+      clearGroups(panel, true);
       scrolledSelection = null;
       setFocus(groupTarget(tabGroup, panel, panel), { scroll: false });
       return;
@@ -769,16 +850,23 @@
     if (detail && isGroup(detail) && isNavTarget(detail) && belongsToNavigation(detail, panel)) enterGroup(detail, panel, returnPath);
   }
 
-  function cancel() {
+  function cancel() { invalidateVisibility();
     const panel = activePanel();
-    if (!panel || panelOwnsAction(panel, 'cancel')) return;
-    if (leaveGroup(panel)) return;
-    const btn = Array.from(panel.querySelectorAll('[data-ctrl-cancel]')).find(el => isNavTarget(el) && belongsToNavigation(el, panel) && controlOnScreen(el));
-    if (btn && clickOnScreen(btn, 'cancel')) return;
-    // Panels added later occasionally omit data-ctrl-cancel. Give B a safe,
-    // universal fallback through the same Escape path their keyboard close
-    // handlers already support rather than leaving controller users trapped.
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+    if (!panel) return;
+    if (panelOwnsAction(panel, 'cancel')) { lastCancelRoute = 'panel-action'; return; }
+    if (leaveGroup(panel)) { lastCancelRoute = 'nest'; return; }
+    const dismissal = window.ControllerMenuDismissal; // Shared policy owns root-level close recognition and Escape routing, not this navigator.
+    if (!dismissal?.dismiss) {
+      lastCancelRoute = 'dismissal-module-missing'; // On-device diagnostics distinguish a missing loader from a menu without a Close action.
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
+      return;
+    }
+    lastCancelRoute = dismissal.dismiss(panel, {
+      isEligible: el => !isDisabled(el) && isNavTarget(el) && belongsToNavigation(el, panel), // Prevent closing nested dialogs or disabled controls.
+      onScreen: controlOnScreen, // Prioritize visible Close but permit scroll-clipped Close through Back.
+      targetDocument: document,
+      KeyboardEventType: KeyboardEvent,
+    });
   }
 
   function findTabGroup(panel) {
@@ -812,13 +900,30 @@
 
   function selectLocalSection(group, panel, nextIndex) {
     if (activePanel() !== panel || !subtabsByGroup.has(group)) return;
-    const entries = enteredGroups(panel); // Switching sections drops only descendants of the local owner.
+    let entries = enteredGroups(panel); // Switching sections drops only descendants of the local owner.
     const state = subtabsByGroup.get(group); // Retains index even for authored sections without ids.
     const next = state.sections[nextIndex]; // Selected DOM identity is retained before restoring sibling visibility.
-    if (!next || !entries.some(entry => entry.node === group)) return;
-    for (const removed of entries.splice(entries.findIndex(entry => entry.node === group) + 1)) { restoreSubtabs(removed.node); removed.node.classList.remove('ctrl-nav-group-active'); }
+    if (!next || next === state.selected) return; // Reselecting an active category must not collapse its children or move its scroll.
+    if (!entries.some(entry => entry.node === group)) {
+      if (panel.id !== 'menuPanel' || !menuPageOwners.includes(group)) return;
+      // Direct category selection adopts the owner hierarchy without clicking its contents.
+      clearGroups(panel);
+      entries = menuPageOwners.slice(0, menuPageOwners.indexOf(group) + 1).map(node => {
+        rememberFocusPath(node);
+        navClassAdd(node, 'ctrl-nav-group-active');
+        return { node, path: focusPath, explicit: false };
+      });
+      groupsByPanel.set(panel, entries);
+    }
+    if (panel.id === 'menuPanel' && menuPageOwners.includes(group)) discardMenuPageDescendants(group);
+    for (const removed of entries.splice(entries.findIndex(entry => entry.node === group) + 1).reverse()) {
+      restoreSubtabs(removed.node);
+      navClassRemove(removed.node, 'ctrl-nav-group-active');
+      collapseDisclosure(removed.node); // Switching sections must not leave the previous clothing hierarchy open.
+    }
     saveSectionScroll(state.selected, panel);
     prepareSubtabsWithMemory(group, panel, next.id || null, next.id ? 0 : nextIndex, false);
+    if (panel.id === 'menuPanel') syncMenuPages(panel);
     restoreSectionScroll(next, panel);
     lastFocusedByGroup.set(state.selected, currentTarget);
     scrolledSelection = null;
@@ -828,10 +933,12 @@
     updateHintBar(panel);
   }
 
-  function cycleTabs(delta) {
+  function cycleTabs(delta) { invalidateVisibility();
     const panel = activePanel();
     if (!panel || panelOwnsAction(panel, delta < 0 ? 'previous' : 'next')) return;
-    const stableTabOpen = panel.id === 'menuPanel' && !!panel.querySelector('.mp-tab.active[data-mpanel="stable"]') && !!currentTarget?.closest?.('#mpStable'); // Only focus inside Stable borrows bumpers; focus on the top tab bar still switches main destinations.
+    const local = localSubtabs(panel); // Existing controller focus owns page scope, rather than the presence of a mouse bar.
+    const packFilterGroup = currentTarget?.closest?.('#invPackBroadTabs, #invPackFilterTabs'); // Focus on either Pack row borrows bumpers for that row only.
+    const stableTabOpen = panel.id === 'menuPanel' && !!panel.querySelector('.mp-tab.active[data-mpanel="stable"]') && !!currentTarget?.closest?.('#mpStable') && (!local || !!currentTarget.closest('#stableRoleTabs')); // Role strip cycles roles; inside an age page, bumpers cycle ages.
     if (stableTabOpen) {
       const pages = [...panel.querySelectorAll('#stableRoleTabs > .stable-role-tab')]; // Existing clickable/tappable buttons are the single role-page selection authority.
       if (pages.length > 1) {
@@ -845,21 +952,25 @@
         return;
       }
     }
-    const local = localSubtabs(panel); // The deepest entered section borrows configured tab actions until Back leaves it.
-    if (local) {
+    if (local && !packFilterGroup) {
       const state = subtabsByGroup.get(local.node); // The visible choice strip and bumpers share the same section owner.
       selectLocalSection(local.node, panel, (state.sections.indexOf(state.selected) + delta + state.sections.length) % state.sections.length);
       return;
     }
-    const group = findTabGroup(panel);
+    const group = packFilterGroup || findTabGroup(panel);
     if (!group) return;
-    const items = Array.from(group.children).filter(el => isNavTarget(el) || (el.matches?.(NAV_SELECTOR) && isVisible(el) && !isDisabled(el)));
-    if (!items.length) return;
+    const items = Array.from(group.children).filter(el => !el.hidden && (isNavTarget(el) || (el.matches?.(NAV_SELECTOR) && isVisible(el) && !isDisabled(el))));
+    if (!items.length || (packFilterGroup && items.length === 1)) return;
     let idx = items.findIndex(el => el === currentTarget || el.classList.contains('active'));
     if (idx < 0) idx = 0;
     const next = items[(idx + delta + items.length) % items.length];
     if (!clickOnScreen(next, 'tab')) return;
-    clearGroups(panel);
+    if (packFilterGroup) {
+      // Shoulder-button cycling stays in the focused row, including repeated presses.
+      setFocus(navigationRoot(panel) === group ? next : projectSingleChild(group, panel), { scroll: false });
+      return;
+    }
+    clearGroups(panel, true);
     scrolledSelection = null;
     setFocus(groupTarget(group, panel, panel), { scroll: false });
   }
@@ -905,6 +1016,7 @@
         const button = document.createElement('button'); // Pointer players can choose an otherwise hidden controller section directly.
         button.type = 'button';
         button.textContent = navigationLabel(section);
+        if (section.id) button.setAttribute('data-menu-section-id', section.id); // Stable section identity for unread mail highlighting, independent of localized labels.
         button.addEventListener('click', () => selectLocalSection(local.node, panel, index));
         host.appendChild(button);
       });
@@ -919,7 +1031,174 @@
     });
   }
 
+
+  // Main-menu presentation persists independently of the controller focus stack.
+  // The existing discovery, labels, selection and scroll memory remain authoritative.
+  let menuPageRoot = null; // Active major pane, or Stable's transparent roster owner.
+  let menuPageOwners = []; // Ordered ancestor-to-descendant owners of visible category rows.
+  let menuPageLeaf = null; // Avoids rediscovering a non-paginated leaf on every focus update.
+  let menuCategoryBar = null; // Fixed header-level bar, independent of optional gamepad hints.
+  let syncingMenuPages = false; // Prevents reentry from authored auto-open actions.
+  let menuPagesDirty = true; // Only section-boundary changes invalidate persistent page discovery.
+  const emptyMenuSections = new Set(); // Authored empty boundaries may acquire content without being replaced.
+
+  function releaseGroupSubtabs(group) {
+    if (!menuPageOwners.includes(group)) restoreSubtabs(group);
+  }
+
+  function resetMenuPages() {
+    for (const owner of menuPageOwners.slice().reverse()) restoreSubtabs(owner);
+    menuPageOwners = [];
+    menuPageRoot = menuPageLeaf = null;
+    menuPagesDirty = true;
+    emptyMenuSections.clear();
+    if (menuCategoryBar) menuCategoryBar.hidden = true;
+  }
+
+  function discardMenuPageDescendants(group) {
+    const index = menuPageOwners.indexOf(group);
+    if (index < 0) return;
+    for (const owner of menuPageOwners.splice(index + 1).reverse()) restoreSubtabs(owner);
+    menuPageLeaf = null;
+  }
+
+  function renderMenuCategoryBar(panel) {
+    const owners = menuPageOwners.filter(owner => subtabsByGroup.has(owner)); // Only real multi-page groups get rows.
+    if (!owners.length) {
+      if (menuCategoryBar) menuCategoryBar.hidden = true;
+      return;
+    }
+    if (menuCategoryBar?.parentElement !== panel) {
+      menuCategoryBar = document.createElement('div');
+      menuCategoryBar.className = 'mp-category-bar';
+      menuCategoryBar.setAttribute('role', 'group');
+      menuCategoryBar.setAttribute('aria-label', 'Menu categories');
+      menuCategoryBar.setAttribute('data-ctrl-skip', '');
+      menuCategoryBar.title = 'F6: focus categories; arrow keys: change category';
+      panel.insertBefore(menuCategoryBar, panel.querySelector('.mp-body'));
+    }
+    menuCategoryBar.hidden = false;
+    while (menuCategoryBar.children.length > owners.length) menuCategoryBar.lastElementChild.remove();
+    owners.forEach((owner, index) => {
+      let row = menuCategoryBar.children[index];
+      if (!row) {
+        row = document.createElement('div');
+        row.className = 'ctrl-nav-section-choices';
+        row.setAttribute('role', 'group');
+        menuCategoryBar.appendChild(row);
+      }
+      const label = (owner === menuPageRoot ? (owner.closest('.mp-pane')?.id || owner.id).replace(/^mp/, '').replace(/([a-z])([A-Z])/g, '$1 $2') : navigationLabel(owner)) + ' categories'; // Accessible names distinguish the hierarchy levels.
+      if (row.getAttribute('aria-label') !== label) row.setAttribute('aria-label', label);
+      updateSectionChoices(row, { node: owner }, subtabsByGroup.get(owner), panel);
+    });
+  }
+
+  function syncMenuPages(panel, refresh = false) {
+    if (panel?.id !== 'menuPanel' || syncingMenuPages) return;
+    syncingMenuPages = true;
+    try {
+      const pane = panel.querySelector('.mp-pane.active'); // Actual pane visibility, not last input device.
+      const root = pane?.hasAttribute('data-ctrl-transparent') ? pane.querySelector('[data-ctrl-auto-enter]') : pane;
+      if (root !== menuPageRoot) {
+        resetMenuPages();
+        menuPageRoot = root;
+        refresh = true;
+      }
+      if (!root || !isVisible(root)) { if (menuCategoryBar) menuCategoryBar.hidden = true; return; }
+      if (!refresh && !menuPagesDirty && menuPageLeaf) {
+        // A briefly hidden pane can become visible again without changing its identity.
+        if (menuCategoryBar?.hidden && menuPageOwners.length) renderMenuCategoryBar(panel);
+        return; // Ordinary focus updates do not query category labels or rebuild DOM.
+      }
+      refresh = refresh || menuPagesDirty;
+      if (refresh) watchMenuPanes(panel); // Register newly authored sections even if activation consumed the dirty flag first.
+      menuPagesDirty = false;
+      const previousOwners = menuPageOwners.slice(); // Obsolete branches are restored child-first.
+      const remembered = new Map(); // Retain selected identity/index through content rebuilds.
+      if (refresh) {
+        for (const owner of previousOwners.slice().reverse()) {
+          const state = subtabsByGroup.get(owner);
+          if (state) remembered.set(owner, { id: state.selected.id, index: state.sections.indexOf(state.selected) });
+          restoreSubtabs(owner);
+        }
+        menuPageLeaf = null;
+      }
+      const owners = [];
+      let owner = root;
+      while (owner && isVisible(owner)) {
+        if (!subtabsByGroup.has(owner)) {
+          if (owner === menuPageLeaf) break;
+          const prior = remembered.get(owner);
+          const prepared = prior
+            ? prepareSubtabsWithMemory(owner, panel, prior.id || null, prior.id ? 0 : Math.max(0, prior.index), false, false)
+            : prepareSubtabsWithMemory(owner, panel, owner.getAttribute('data-ctrl-initial-subtab') || (owner.id === 'farmLivestockList' ? 'livestockNurseryAdults' : null), 0, true, false); // Prefer the ordinary livestock page until the Nursery is chosen.
+          if (!prepared) { menuPageLeaf = owner; break; }
+        }
+        owners.push(owner);
+        const selected = subtabsByGroup.get(owner).selected; // Nested categories follow the selected parent only.
+        // The Nursery is authored inside a separate controller group, not a direct Farm section.
+        owner = selected.id === 'farmSectionLivestock' ? selected.querySelector('#farmLivestockList[data-ctrl-group]') || selected : selected;
+      }
+      for (const previous of previousOwners.reverse()) if (!owners.includes(previous)) restoreSubtabs(previous);
+      menuPageOwners = owners;
+      if (refresh) {
+        emptyMenuSections.clear();
+        for (const section of root.querySelectorAll(SUBTAB_SELECTOR)) {
+          if (!section.textContent?.trim() && !section.querySelector(NAV_SELECTOR) && !section.querySelector('canvas, img')) emptyMenuSections.add(section);
+        }
+      }
+      renderMenuCategoryBar(panel);
+    } finally {
+      syncingMenuPages = false;
+    }
+  }
+
+  function handleMenuCategoryKey(event, panel) {
+    if (panel?.id !== 'menuPanel' || !menuCategoryBar || menuCategoryBar.hidden) return false;
+    const focused = document.activeElement; // Native keyboard access without redundant controller stops.
+    const row = focused?.closest?.('.mp-category-bar .ctrl-nav-section-choices');
+    const rows = Array.from(menuCategoryBar.children);
+    if (event.key === 'F6') {
+      const index = rows.indexOf(row);
+      const nextIndex = index < 0 ? (event.shiftKey ? rows.length - 1 : 0) : index + (event.shiftKey ? -1 : 1);
+      if (nextIndex < 0 || nextIndex >= rows.length) {
+        // F6 traverses category rows and returns to a valid control in the current navigation scope.
+        const targets = navigationTargets(panel);
+        setFocus(targets.includes(currentTarget) ? currentTarget : pickDefaultTarget(panel, targets) || navigationRoot(panel), { scroll: false });
+      } else rows[nextIndex]?.querySelector('button[aria-pressed="true"]')?.focus({ preventScroll: true });
+      return true;
+    }
+    if (event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !row) {
+      const owner = localSubtabs(panel)?.node || menuPageOwners.at(-1);
+      const state = subtabsByGroup.get(owner);
+      if (!state) return false;
+      selectLocalSection(owner, panel, (state.sections.indexOf(state.selected) + (event.key === 'ArrowLeft' ? -1 : 1) + state.sections.length) % state.sections.length);
+      return true;
+    }
+    if (!row) return false;
+    if (event.key === 'Enter' || event.key === ' ') {
+      focused.click();
+      if (row.isConnected && focused.isConnected) focused.focus({ preventScroll: true });
+      return true;
+    }
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      const next = rows[rows.indexOf(row) + (event.key === 'ArrowUp' ? -1 : 1)];
+      next?.querySelector('button[aria-pressed="true"]')?.focus({ preventScroll: true });
+      return true;
+    }
+    const buttons = Array.from(row.children);
+    const index = buttons.indexOf(focused);
+    const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+      : event.key === 'ArrowLeft' ? (index - 1 + buttons.length) % buttons.length
+      : event.key === 'ArrowRight' ? (index + 1) % buttons.length : -1;
+    if (nextIndex < 0 || !buttons[nextIndex]) return false;
+    buttons[nextIndex].click(); // Same route as pointer choices and configured bumpers.
+    if (row.isConnected) row.children[nextIndex]?.focus({ preventScroll: true });
+    return true;
+  }
+
   function updateHintBar(panel) {
+    syncMenuPages(panel);
     if (!panel || !padEverSeen) { hideHintBar(); return; }
     const el = ensureHintEl();
     const host = panel.id === 'menuPanel' ? panel : document.body; // The main menu reserves footer space; other panels retain their existing floating hints.
@@ -936,7 +1215,7 @@
     glyphs.forEach((glyph, index) => { if (glyph.textContent !== labels[index]) glyph.textContent = labels[index]; });
     const tabHint = el.querySelector('.ctrl-nav-hint-tabs'); // Include section position/name so hidden siblings remain discoverable.
     const state = local && subtabsByGroup.get(local.node); // Used only while updating menu hints, never on idle gameplay frames.
-    updateSectionChoices(el.querySelector('.ctrl-nav-section-choices'), local, state, panel);
+    updateSectionChoices(el.querySelector('.ctrl-nav-section-choices'), local, panel.id === 'menuPanel' && menuPageOwners.includes(local?.node) ? null : state, panel);
     const sectionLabel = state && navigationLabel(state.selected); // Prefer authored human-facing labels.
     const hintText = state ? ` ${String(sectionLabel).trim()} (${state.sections.indexOf(state.selected) + 1}/${state.sections.length})` : ' Switch pages'; // Communicates the currently borrowed scope.
     if (tabHint.lastChild?.nodeType === 3 && tabHint.lastChild.textContent !== hintText) tabHint.lastChild.textContent = hintText;
@@ -952,7 +1231,7 @@
   }
 
   function hideHintBar() {
-    if (hintEl) hintEl.classList.remove('ctrl-nav-hint-bar-visible');
+    if (hintEl) navClassRemove(hintEl, 'ctrl-nav-hint-bar-visible');
   }
 
   // ── gamepad polling (shared authority; cheap when idle) ─────────────
@@ -1036,7 +1315,7 @@
 
   let lastGamepadPollAt = 0; // Used to keep analog right-stick menu scrolling independent of display refresh rate.
 
-  function pollGamepad(frame) {
+  function pollGamepad(frame) { invalidateVisibility();
     const now = frame.now;
     if (!frame.focused) return;
     const pad = frame.pad; // Resolved once per frame by the shared polling authority.
@@ -1060,7 +1339,10 @@
       resetActionEdges();
       actionEdgeState[UI_ACTIONS.open] = openDown; // Prevents the same held configured open press from immediately closing the menu on its next active frame.
       if (openDown && !menuOpenEdge) {
-        document.getElementById('menuBtn')?.click();
+        const binding = configuredControllerBinding(UI_ACTIONS.open, currentBindings); // A live shared world binding can claim this press while the menu is closed.
+        if (window.ControllerInput?.owner !== 'gameplay' || !window.InputBindings?.routeControllerWorldPress?.(binding)) {
+          document.getElementById('menuBtn')?.click();
+        }
       }
       menuOpenEdge = openDown;
       return;
@@ -1120,7 +1402,7 @@
   // — the same technique cooking-system.js already uses for its Escape
   // handling. Escape itself is deliberately left untouched: every panel in
   // this game already closes correctly on Escape via its own handler.
-  window.addEventListener('keydown', (event) => {
+  window.addEventListener('keydown', (event) => { invalidateVisibility();
     if (!isActive()) return;
     // The baby-name popup is a true form, not a game tab strip: allow native Tab/Shift+Tab
     // to move among its text field and buttons. Its own focus trap keeps focus inside.
@@ -1131,6 +1413,12 @@
       event.stopPropagation();
       return;
     }
+    if (handleMenuCategoryKey(event, activePanel())) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (document.activeElement?.closest?.('.mp-category-bar') && event.key === 'Tab') return; // Allow native keyboard traversal from the category bar.
     switch (event.key) {
       case 'ArrowUp': move('up'); break;
       case 'ArrowDown': move('down'); break;
@@ -1152,16 +1440,22 @@
   // Keep the tracked focus target in sync with real mouse/touch clicks too,
   // so switching input devices mid-session (controller ↔ mouse) never
   // leaves the highlighted target pointing somewhere stale.
-  document.addEventListener('pointerdown', event => { if (event.target?.closest?.('.ctrl-nav-section-choices')) return; automaticEntryEnabled = false; const panel = activePanel(); if (panel && subtabsByGroup.size) { clearGroups(panel); updateHintBar(panel); } }, true);
+  document.addEventListener('pointerdown', event => {
+    if (event.target?.closest?.('.ctrl-nav-section-choices')) return;
+    automaticEntryEnabled = false;
+    const panel = activePanel();
+    if (panel && subtabsByGroup.size) { clearGroups(panel); updateHintBar(panel); } // Persistent main-menu pages remain selected; temporary floating-menu scopes release normally.
+  }, true);
 
   document.addEventListener('focusin', (event) => {
     const panel = activePanel();
     if (panel && isNavTarget(event.target) && belongsToNavigation(event.target, panel)) {
       adoptFocusedGroups(event.target, panel);
-      if (currentTarget && currentTarget !== event.target) currentTarget.classList.remove('ctrl-nav-focus');
+      if (event.target !== currentTarget) passiveRecoveredTarget = null; // Native pointer/keyboard selection is deliberate, not a deferred rebuild.
+      if (currentTarget && currentTarget !== event.target) navClassRemove(currentTarget, 'ctrl-nav-focus');
       currentTarget = event.target;
       rememberFocusPath(currentTarget);
-      if (!currentTarget.classList.contains('ctrl-nav-focus')) currentTarget.classList.add('ctrl-nav-focus');
+      if (!currentTarget.classList.contains('ctrl-nav-focus')) navClassAdd(currentTarget, 'ctrl-nav-focus');
     }
   }, true);
 
@@ -1190,11 +1484,14 @@
       reconcileStack();
       const panel = activePanel(); // Refresh section pages only when menu content changed, not from controller idle polling.
       if (panel) {
+        syncMenuPages(panel, menuPagesDirty);
         for (const entry of enteredGroups(panel)) {
+          if (panel.id === 'menuPanel' && menuPageOwners.includes(entry.node)) continue; // Already refreshed by the persistent page presentation.
           const state = subtabsByGroup.get(entry.node); // Reapply presentation after dynamic section/list rebuilds.
           if (state) prepareSubtabsWithMemory(entry.node, panel, state.selected.id || null, state.selected.id ? 0 : state.sections.indexOf(state.selected), false);
         }
-        refreshFocusIfStale();
+        // A DOM update must not steal native keyboard focus from a still-connected category button.
+        if (!(panel.id === 'menuPanel' && menuCategoryBar?.contains(document.activeElement) && isVisible(document.activeElement))) refreshFocusIfStale(null, true);
         updateHintBar(panel);
       }
     });
@@ -1221,6 +1518,7 @@
     const added = !knownPanels.has(panel);
     knownPanels.add(panel);
     watchPanelAttributes(panel);
+    if (panel.id === 'menuPanel') watchMenuPanes(panel);
     return added;
   }
   function registerPanelsIn(node) {
@@ -1238,13 +1536,55 @@
       }
     }
     const panel = activePanel(); // A target-less panel retries only when its own content changes, not on every HUD text update.
-    const panelContentChanged = !!panel && (!currentTarget || subtabsByGroup.size > 0) && records.some(record => panel.contains(record.target) && record.target !== hintEl && !hintEl?.contains(record.target));
+    if (panel?.id === 'menuPanel') {
+      const sectionBoundary = node => node?.nodeType === 1 && (node.matches?.(SUBTAB_SELECTOR) || node.querySelector?.(SUBTAB_SELECTOR));
+      // An initially empty authored section can acquire its first real control without replacing its wrapper.
+      const fillsUndiscoveredSection = record => {
+        if (!emptyMenuSections.size || !record.addedNodes.length) return false;
+        const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+        const section = target?.closest?.(SUBTAB_SELECTOR);
+        return emptyMenuSections.has(section); // Previously populated sections do not invalidate discovery on ordinary row changes.
+      };
+      // Do not unhide every page and force layout for ordinary inventory rows, labels, or detail updates.
+      if (records.some(record => panel.contains(record.target) && !menuCategoryBar?.contains(record.target) && (Array.from(record.addedNodes || []).some(sectionBoundary) || Array.from(record.removedNodes || []).some(sectionBoundary) || fillsUndiscoveredSection(record) || (!menuPageRoot && record.target.closest?.('.mp-pane'))))) menuPagesDirty = true;
+    }
+    // Selecting an item rebuilds its detail panel (name, tags, action buttons). Those controls are read
+    // fresh by every directional press, and a vanished focus target still reconciles via isConnected
+    // below, so detail-only rebuilds must not re-run the whole subtab/focus/hint reconcile per press.
+    const focusOutsideDetail = !!currentTarget?.isConnected && !currentTarget.closest('[data-ctrl-detail-panel]');
+    const inOwnDetailPanel = target => focusOutsideDetail && !!target?.closest?.('[data-ctrl-detail-panel]');
+    const panelContentChanged = !!panel && (!currentTarget || subtabsByGroup.size > 0 || panel.id === 'menuPanel') && records.some(record => panel.contains(record.target) && record.target !== hintEl && !hintEl?.contains(record.target) && !menuCategoryBar?.contains(record.target) && !inOwnDetailPanel(record.target.nodeType === 1 ? record.target : record.target.parentElement));
     if (panelTreeChanged || (currentTarget && !currentTarget.isConnected) || panelContentChanged) scheduleReconcile();
   });
   const attrObserver = new MutationObserver(() => {
     scheduleReconcile();
     scheduleVisibilitySettle();
   });
+  const menuPaneWatcher = new MutationObserver(records => {
+    const relevant = value => String(value || '').split(/\s+/).filter(name => name === 'active' || name.startsWith('inv-mode-')).sort().join(' ');
+    if (records.some(record => record.type === 'attributes' && relevant(record.oldValue) !== relevant(record.target.className))) { menuPagesDirty = true; scheduleReconcile(); }
+  }); // Major-tab and Pack/Gear changes only; ignore focus/highlight class churn.
+  const menuSectionWatcher = new MutationObserver(records => {
+    if (activePanel()?.id !== 'menuPanel') return; // Hidden menus are refreshed when opened, never while gameplay is active.
+    if (records.some(record => record.type === 'attributes' && (record.attributeName !== 'data-dev-mode' || record.target === document.body))) { menuPagesDirty = true; scheduleReconcile(); }
+  }); // Hidden/permission changes can add or remove a category without replacing its DOM.
+  const watchedMenuSections = new WeakSet(); // Watch authored boundaries only, never per-item class/style changes.
+  const watchedMenuPanes = new WeakSet(); // Register each actual pane once without a document-wide class observer.
+  function watchMenuPanes(panel) {
+    for (const pane of panel.querySelectorAll('.mp-pane')) {
+      if (watchedMenuPanes.has(pane)) continue;
+      watchedMenuPanes.add(pane);
+      menuPaneWatcher.observe(pane, { attributes: true, attributeFilter: ['class'], attributeOldValue: true });
+    }
+    for (const section of panel.querySelectorAll(SUBTAB_SELECTOR)) {
+      // Some page visibility belongs to a structural ancestor (e.g. locked Farm Storage), not the page itself.
+      for (let node = section; node && node !== panel && !node.matches('.mp-pane'); node = node.parentElement) {
+        if (watchedMenuSections.has(node)) continue;
+        watchedMenuSections.add(node);
+        menuSectionWatcher.observe(node, { attributes: true, attributeFilter: ['hidden', 'aria-hidden', 'style', 'data-dev-only'] });
+      }
+    }
+  }
   const attrWatchedPanels = new WeakSet();
   function watchPanelAttributes(panel) {
     if (attrWatchedPanels.has(panel)) return;
@@ -1257,6 +1597,7 @@
   }
   function startObserving() {
     structuralObserver.observe(document.body, { childList: true, subtree: true });
+    menuSectionWatcher.observe(document.body, { attributes: true, attributeFilter: ['data-dev-mode'] }); // CSS gates developer-only Settings from this single attribute.
     document.body.addEventListener('transitionend', (event) => {
       if (event.target?.matches?.(PANEL_SELECTOR)) scheduleReconcile();
     }, true);
@@ -1272,7 +1613,7 @@
   window.ControllerUI = {
     isActive,
     activePanel,
-    focusPanel(panel) {
+    focusPanel(panel) { invalidateVisibility();
       registerPanel(panel);
       reconcileStack();
       if (!stack.includes(panel)) return false;
@@ -1285,10 +1626,10 @@
       return true;
     }, // Modal owners can synchronously claim focus before staged controls become visible.
     focusedElement: () => currentTarget,
-    navigateVector: (x, y) => moveVectorOrAdjust(Number(x) || 0, Number(y) || 0), // Mobile/headless diagnostic seam for reproducing exact diagonal intent without a physical pad.
+    navigateVector: (x, y) => { invalidateVisibility(); return moveVectorOrAdjust(Number(x) || 0, Number(y) || 0); }, // Mobile/headless diagnostic seam for reproducing exact diagonal intent without a physical pad.
     // Test/debug seams — let headless verification drive navigation without
     // faking the full Gamepad API.
-    press(action) {
+    press(action) { invalidateVisibility();
       automaticEntryEnabled = true;
       reconcileStack();
       switch (action) {
@@ -1300,11 +1641,13 @@
         case 'tabNext': cycleTabs(1); break;
       }
     },
-    showSection(groupId, sectionId) {
+    showSection(groupId, sectionId) { invalidateVisibility();
       const panel = activePanel(); // Explicit page jumps support legacy map-placement actions without leaving controls on the overview.
       const group = document.getElementById(groupId); // Existing pause-pane scope retains normal Back behavior.
-      if (!panel || !group || !panel.contains(group)) return false;
-      clearGroups(panel);
+      if (!panel || !group || !panel.contains(group) || !isVisible(group)) return false;
+      if (panel.id === 'menuPanel') syncMenuPages(panel);
+      clearGroups(panel, true);
+      if (panel.id === 'menuPanel' && menuPageOwners.includes(group)) discardMenuPageDescendants(group);
       automaticEntryEnabled = true;
       enterGroup(group, panel, null, sectionId); // Jump directly; do not activate the remembered page first.
       const selected = subtabsByGroup.get(group)?.selected; // Explicit placement-page jumps must also clear an unrelated page's scroll offset.
@@ -1328,7 +1671,8 @@
         navigationMode: 'nested-vector-cone',
         groupDepth: panel ? enteredGroups(panel).length : 0,
         groupId: panel ? navigationRoot(panel).id || navigationRoot(panel).getAttribute('data-tree') || null : null,
-        latestChange: 'Controller menu tabs restore the last chosen local section, including after closing or rebuilding a pane.',
+        latestChange: 'Persistent menu pages: boundary-only discovery, preserved keyboard focus, and passive refresh without auto-opening disclosures.',
+        menuCategories: menuPageOwners.filter(owner => subtabsByGroup.has(owner)).map(owner => ({ owner: owner.id || navigationLabel(owner), selected: subtabsByGroup.get(owner).selected.id || navigationLabel(subtabsByGroup.get(owner).selected), count: subtabsByGroup.get(owner).sections.length })),
         rememberedSubtabs: Object.fromEntries(lastSubtabByGroupKey), // Mobile debug can verify each pane independently.
         subtab: panel ? (() => { const state = subtabsByGroup.get(localSubtabs(panel)?.node); return state ? { id: state.selected.id, index: state.sections.indexOf(state.selected), count: state.sections.length } : null; })() : null,
         detailOriginId: panel ? enteredGroups(panel).at(-1)?.returnPath?.steps.at(-1)?.value || null : null,
@@ -1336,6 +1680,8 @@
         pendingScrollReanchor: scrolledSelection?.panel === panel,
         focusedControlOnScreen: currentTarget ? controlOnScreen(currentTarget) : null, // Read only when the in-game debug view is requested.
         lastBlockedActivation,
+        lastCancelRoute,
+        dismissalModuleReady: !!window.ControllerMenuDismissal?.dismiss, // In-game diagnostics expose missing script wiring.
         coneHalfAngleDeg: Math.round(CONE_HALF_ANGLE * 180 / Math.PI),
         navigationTargetCount: navigationPerf.targetCount,
         navigationRectReads: navigationPerf.rectReads,

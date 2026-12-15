@@ -12,7 +12,7 @@ const mixed = pools.mixedCrateTreasurePuzzle; // Same pool the Tzatzul victim-co
 assert(mixed && mixed.kind === 'mixed', 'mixed table is configured');
 assert.deepEqual(mixed.sourcePools.map(s => s.poolId), ['crateJunk', 'treasureChest', 'puzzleCave']);
 assert.equal(pools.puzzleCave.kind,'exclusive','puzzle source awards exactly one trinket');
-assert.equal(pools.puzzleCave.entries.length,13,'all double-edged trinkets are present in the exclusive cave reward table');
+assert.equal(pools.puzzleCave.entries.length,14,'all double-edged trinkets are present in the exclusive cave reward table');
 const w = {
   LocalDBOverrides: { loadDatabase: async id => id === 'lootPools' ? config : { shops: {} } },
   GameRandom: { random: () => 0 },
@@ -24,6 +24,7 @@ const w = {
 };
 const context = { window: w, console, Math, Date, Object, Array, Number, String };
 vm.runInNewContext(lootSource, context, { filename: 'loot-rolling.js' });
+w.WildernessPlacementRules=require('../docs/js/wilderness-placement-rules.js');
 vm.runInNewContext(treasureSource, context, { filename: 'wild-treasure.js' });
 w.LootRolling.init({
   applyLoadedShopStock() {}, getCurrentArea: () => 'test', getPlayerData: () => ({}),

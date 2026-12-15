@@ -27,6 +27,13 @@
   const zeroPosition = value => validPosition(value) && ['x', 'y', 'z'].every(axis => Math.abs(Number(value[axis])) <= 1e-12);
 
   const characterTransformAliases = Object.freeze({ rakakoan: 'kenkari', ghoul: 'mao-ao', mammakhbuur: 'mashtzarr' });
+  const creatureTransformAliases = Object.freeze({
+    'gar-wolf-alpha': 'gar-wolf', 'gar-wolf-den-mother': 'gar-wolf',
+    'dabinggi-hound-den-mother': 'dabinggi-hound',
+    'uumkaoii-wild': 'uumkaoii', 'uumkaoii-wild-den-mother': 'uumkaoii',
+    'grehlr-den-mother': 'grehlr', 'drenkirra-den-mother': 'drenkirra',
+    'voorg-ass-herd-mother': 'voorg-ass', 'moot-herd-mother': 'moot',
+  }); // Only fallbacks: a variant with its own authored profile remains independent.
   const transformSpeciesId = value => {
     const species = String(value || '').trim().toLowerCase().replace(/[’']/g, '').replace(/_/g, '-');
     return characterTransformAliases[species] || species;
@@ -47,19 +54,28 @@
     female: 'fightersprites/special_cases/head-behind_ghoul_f.png',
   };
 
+  // Each character perch stores x, y, z and a fixed authored uniform pet scale.
+  // Initial values were baked from adult world portrait width relative to male Mao-ao (1x).
+  // Subsequent portrait/body changes do not modify these independently editable coordinates.
   const characterRecords = [
-    ['tletingan::male', -17.000000000000004, -5.5, [-0.1769199293575374,0.3839625600994886,0], [0.22770354382724423,0.42663710735156957,0], [-0.2448354156580218,0.4465232083661127,0], [59.09264957264957,108.5], 0.85,0.645,0.85,0.9,1,6],
-    ['engh-sho::male', -52.49999999999999, 30.5, [-0.2115295187159422,0.6813045758748404,0], [0.2721813782445264,0.6838406837818225,0], [-0.28930388062923146,0.7000103424366998,0], [53.60656565656566,128.5], 0.95,1.005,0.95,1.15,1.275,0],
-    ['mao-ao::male', -47, 25, [-0.2006533796199832,0.6234902368619534,0], [0.19067248465844266,0.6947557240731601,0], [-0.28087406205430004,0.6455541403639915,0], [62.551070840197696,125.5], null,0.95,1,1.1,1.05,0],
-    ['mao-ao::female', -44.50000000000001, 22.5, [-0.14923510597360837,0.4721927183587378,0], [0.1771042396564939,0.6511546407522855,0], [-0.23898599170593354,0.646996571654354,0], [76.5545073375262,114.5], 1,0.925,0.8,1,1.025,0],
-    ['kenkari::male', -5.500000000000004, -19, [-0.18055321970300925,0.27150559815116515,0], [0.17819817802695415,0.27810760526210354,0], [-0.18055321970300925,0.37969897363327487,0], [79.65683229813665,77.5], 0.75,0.51,0.75,1,1,0],
-    ['kenkari::female', -4.0000000000000036, -19, [-0.12331214301269552,0.2212216457140902,0], [0.1629792650553279,0.29929878500014695,0], [-0.16564616738866406,0.25011972083640993,0], [87.90841750841751,82.5], 0.75,0.51,0.75,0.925,1,0],
-    ['tletingan::female', -23.00000000000001, -8, [-0.15767922666458786,0.36829341919016667,0], [0.19339659287777322,0.38426858848533485,0], [-0.19326419458235525,0.38220450093854685,0], [67.36241610738254,99.5], 0.85,0.62,0.85,0.925,1.025,5],
-    ['mashtzarr::male', -27.499999999999993, 5.5, [-0.3150161025604807,0.504441432761613,0], [0.2938287377558306,0.471474644548211,0], [-0.3481292844745114,0.5072329547240978,0], [63.960809102402024,87.5], 1,0.755,1.18,0.925,1.175,0],
-    ['mashtzarr::female', -31.000000000000007, 9, [-0.20671639379279255,0.5521654715130626,0], [0.30553153725919435,0.39823082948935073,0], [-0.2938000697183753,0.37168801102709437,0], [72.13592233009709,97.5], 1,0.79,1.18,0.9,1.125,0],
-    ['engh-sho::female', -49.500000000000014, 27.5, [-0.1857404318972175,0.5885050529830135,0], [0.20505349784094706,0.4967497459859368,0], [-0.24815066240089945,0.46042886220274515,0], [71.9398595258999,112.5], 0.95,0.975,0.95,1.225,1.325,0],
+    ['tletingan::male', -17.000000000000004, -5.5, [-0.2448354156580218,0.4465232083661127,0,1.105687], [0.22770354382724423,0.42663710735156957,0], [-0.2448354156580218,0.4465232083661127,0], [59.09264957264957,108.5], 0.85,0.645,0.85,0.9,1,6],
+    ['engh-sho::male', -52.49999999999999, 30.5, [-0.28930388062923146,0.7000103424366998,0,1.017691], [0.2721813782445264,0.6838406837818225,0], [-0.28930388062923146,0.7000103424366998,0], [53.60656565656566,128.5], 0.95,1.005,0.95,1.15,1.275,0],
+    ['mao-ao::male', -47, 25, [-0.28087406205430004,0.6455541403639915,0,1], [0.19067248465844266,0.6947557240731601,0], [-0.28087406205430004,0.6455541403639915,0], [62.551070840197696,125.5], null,0.95,1,1.1,1.05,0],
+    ['mao-ao::female', -44.50000000000001, 22.5, [-0.23898599170593354,0.646996571654354,0,1.095739], [0.1771042396564939,0.6511546407522855,0], [-0.23898599170593354,0.646996571654354,0], [76.5545073375262,114.5], 1,0.925,0.8,1,1.025,0],
+    ['kenkari::male', -5.500000000000004, -19, [-0.18055321970300925,0.37969897363327487,0,1.40602], [0.17819817802695415,0.27810760526210354,0], [-0.18055321970300925,0.37969897363327487,0], [79.65683229813665,77.5], 0.75,0.51,0.75,1,1,0],
+    ['kenkari::female', -4.0000000000000036, -19, [-0.16564616738866406,0.25011972083640993,0,1.262549], [0.1629792650553279,0.29929878500014695,0], [-0.16564616738866406,0.25011972083640993,0], [87.90841750841751,82.5], 0.75,0.51,0.75,0.925,1,0],
+    ['tletingan::female', -23.00000000000001, -8, [-0.19326419458235525,0.38220450093854685,0,1.190239], [0.19339659287777322,0.38426858848533485,0], [-0.19326419458235525,0.38220450093854685,0], [67.36241610738254,99.5], 0.85,0.62,0.85,0.925,1.025,5],
+    ['mashtzarr::male', -27.499999999999993, 5.5, [-0.3481292844745114,0.5072329547240978,0,1.173788], [0.2938287377558306,0.471474644548211,0], [-0.3481292844745114,0.5072329547240978,0], [63.960809102402024,87.5], 1,0.755,1.18,0.925,1.175,0],
+    ['mashtzarr::female', -31.000000000000007, 9, [-0.2938000697183753,0.37168801102709437,0,1.625245], [0.30553153725919435,0.39823082948935073,0], [-0.2938000697183753,0.37168801102709437,0], [72.13592233009709,97.5], 1,0.79,1.18,0.9,1.125,0],
+    ['engh-sho::female', -49.500000000000014, 27.5, [-0.24815066240089945,0.46042886220274515,0,1.083114], [0.20505349784094706,0.4967497459859368,0], [-0.24815066240089945,0.46042886220274515,0], [71.9398595258999,112.5], 0.95,0.975,0.95,1.225,1.325,0],
   ];
 
+  const staleCharacterPerchScales = Object.freeze({"tletingan::male":0.957582,"engh-sho::male":0.896974,"mao-ao::male":1,"mao-ao::female":0.972531,"kenkari::male":1.217687,"kenkari::female":1.093433,"tletingan::female":1.016629,"mashtzarr::male":1.412534,"mashtzarr::female":1.617147,"engh-sho::female":0.950541,"nohuknuk::male":1,
+    "nuhongan::male":0.667566,"nuhongan::female":0.708730,"longoran::male":1.776533,"longoran::female":1.996992,
+    "harlyao::male":1.242271,"harlyao::female":1.212465,"harlyao-skeleton::male":1.242271,"harlyao-skeleton::female":1.212465,
+    "mammakhbuur::male":1.992045,"mammakhbuur::female":1.819486,"omgurku::male":0.896974,"porakaneki::male":1.217687,
+    "boney-shinjimi-skeleton::male":1,"maskbound-guardian::male":1,"mao-ao-skeleton::male":1
+  }); // Superseded stock values; preserve explicitly authored rig edits on import.
   const staleCharacterPosteriorFloors = Object.freeze({ // Exact pre-preview posterior defaults; arbitrary later authoring remains untouched.
     'tletingan::male': 24.829594593937666,
     'engh-sho::male': 40.46344209891254,
@@ -92,17 +108,20 @@
     'engh-sho::female': [-0.18678622648700421,0.69825,0],
   });
 
+  const DRENKIRRA_SHOULDER_GRIP_YAW_DEG = 61; // The shoulder solver inverts grip yaw; Drenkirra needs the reverse signed full-plane offset.
   const creatureRecords = [
-    ['drenkirra',[0,0.030605877381859603,0.02],'built-in-approved-rig-json-v1524',null,null,null,[0.01,-0.11914729549653388,-0.001096892109713506],[[4,4],[2,2],[0.9,0.9]],null],
-    ['grehlr',[0,0.1224031140623686,0],'highest-opaque-pixel-along-idle-sprite-midline',-5,[1499.5,843.5],0,[0.01,-0.25802842155776196,0.09111564500894845],[[1,1],[0.5,0.5],[0.3,0.3]],2],
-    ['gar-wolf',[0,0.15973815894365057,0.3293044388176616],'built-in-approved-rig-json-v1524',null,null,null,[0.01,-0.26545210788556156,0.07486897921502367],[[1.5,1.5],[1,1],[0.35,0.35]],null],
-    ['dabinggi-hound',[0,0.17901245841201874,0.6091387381509006],'highest-opaque-pixel-along-idle-sprite-midline',-5,[687.5,210.5],0,[0.01,-0.20203700498816118,0.09104867302389968],[[2,2],[1,1],[0.35,0.35]],null],
-    ['uumkaoii',[0,0.2575246358178592,0.005623701988496838],'animation-author-export-2026-10-22',null,null,null,[0,-0.2057328849409156,-0.004605298975405354],[[1.5,1.5],[1,1],[0.2,0.2]],null],
-    ['puktuk',[0,0.1830394938019193,-0.012420318741466083],'animation-author-export-2026-09-15',null,null,null,[0.01,-0.29715994741785007,-0.0010889163404909086],[[1,1],[0.6,0.6],[0.3,0.3]],null],
-    ['voorg-ass',[-0.0016655977917167481,0.18328943170147868,0.043832914384796626],'animation-author-export-2026-09-15',null,null,null,[0.01,-0.33453636625016553,0.0181046276028018],[[1.1,1.1],[0.75,0.75],[0.27,0.27]],null], // Large scale 1.1 and Large ground offset 0.462 from the October 25 Rig Coordinates export.
+    ['drenkirra',[0,0.030605877381859603,0.02],'built-in-approved-rig-json-v1524',null,null,null,[-0.0036970156287619823,-0.11914729549653388,0.09707381568917758],[[2,2],[2,2],[0.9,0.9]],null],
+    ['grehlr',[0,0.1224031140623686,0],'highest-opaque-pixel-along-idle-sprite-midline',-5,[511.5,287.9],0,[0.01,-0.5689442626004149,0.09111564500894845],[[1,1],[0.5,0.5],[0.25,0.25]],2],
+    ['gar-wolf',[0,0.15973815894365057,0.3293044388176616],'built-in-approved-rig-json-v1524',null,null,null,[0.01,-0.14097888312228624,0.07486897921502367],[[1.5,1.5],[1,1],[0.28,0.34]],null],
+    ['dabinggi-hound',[0,0.17901245841201874,0.6091387381509006],'highest-opaque-pixel-along-idle-sprite-midline',-5,[687.5,210.5],0,[-0.16036566987282258,-0.12636677592420467,0.12410100452746164],[[2,2],[1,1],[0.35,0.35]],null],
+    ['uumkaoii',[0,0.2575246358178592,0.005623701988496838],'animation-author-export-2026-10-22',null,null,null,[0,-0.2057328849409156,-0.004605298975405354],[[1.5,1.5],[1,1],[0.24,0.24]],null],
+    ['puktuk',[0,0.1830394938019193,-0.012420318741466083],'animation-author-export-2026-09-15',null,null,null,[0,-0.257,0.034273761545456985],[[0.75,0.75],[0.45,0.45],[0.28,0.28]],null],
+    ['voorg-ass',[-0.0016655977917167481,0.18328943170147868,0.043832914384796626],'animation-author-export-2026-09-15',null,null,null,[0,-0.27834423457602814,0.051543592657975104],[[1,1],[0.75,0.75],[0.34,0.34]],null], // Shoulder grip only from Rig Coordinates export (31); sizes and saddle unchanged.
     // Recovered saddle and shoulder-grip authoring from the October 22 exports (19), (20), and (21).
-    ['nelk',[0,0.12365496943656872,0.09343178888117182],'animation-author-export-2026-10-22',null,null,null,[0.030176488041515424,-0.11264054358274966,0.028253979555520257],[[1.5,1.5],[1,1],[0.35,0.35]],null],
-    ['nazgraku',[0,0.07886458733711826,-0.0022188537422596633],'animation-author-export-2026-10-22',null,null,null,[0.011498553593554665,-0.14241261412989242,0.000946211786312177],[[1.5,1.5],[1,1],[0.35,0.35]],null],
+    ['nelk',[0,0.12365496943656872,0.09343178888117182],'animation-author-export-2026-10-22',null,null,null,[0.05838103969211583,-0.06616055534830413,0.05330590874914502],[[1.75,1.75],[1,1],[0.44,0.44]],null],
+    ['nazgraku',[0,0.07886458733711826,-0.0022188537422596633],'animation-author-export-2026-10-22',null,null,null,[-0.010120303229480966,-0.112,0.04704726667943677],[[1.5,1.5],[1,1],[0.5,0.5]],null],
+    // New November 16 authoring: independently maintained Moot creature shoulder and size profile.
+    ['moot',[0,0.1892393302917481,0.02],'animation-author-export-2026-11-16',null,null,null,[0,-0.09985368986154525,0.1],[[1,1],[0.75,0.75],[0.3,0.3]],null],
   ];
   const staleCreatureSaddles = Object.freeze({ // Used by reconcileProfiles and the Animation Author repair bridge to migrate only exact superseded defaults.
     drenkirra: Object.freeze([Object.freeze([0,0.09289353489875796,0.02])]),
@@ -116,24 +135,46 @@
     nazgraku: Object.freeze([Object.freeze([0,0,0])]),
   });
   const staleCreatureShoulderGrips = Object.freeze({
-    nelk: Object.freeze([Object.freeze([0,0,0]), Object.freeze([0.01,0,0])]),
-    nazgraku: Object.freeze([Object.freeze([0,0,0]), Object.freeze([0.01,0,0])]),
-    grehlr: Object.freeze([Object.freeze([0.01,-0.3719770036140037,0])]),
+    pingdort: Object.freeze([Object.freeze([0, -0.14842300556586271, 0])]), // Previous native-foot grip; replace this exact old default, not independently authored grip positions.
+    'skeeri-medium': Object.freeze([Object.freeze([0, -0.16357451915740964, 0])]), // Retired Medium Skeeri stock grip; never replace a separately authored socket.
+    'gar-wolf': Object.freeze([Object.freeze([0.01,-0.26545210788556156,0.07486897921502367])]), // Exact old master grip; user-authored positions remain untouched.
+    'dabinggi-hound': Object.freeze([Object.freeze([0.01,-0.20203700498816118,0.09104867302389968])]), // Exact old master grip; user-authored positions remain untouched.
+    'puktuk': Object.freeze([Object.freeze([0.01,-0.29715994741785007,-0.0010889163404909086])]), // Exact old master grip; user-authored positions remain untouched.
+    'voorg-ass': Object.freeze([Object.freeze([0.01,-0.33453636625016553,0.0181046276028018]), Object.freeze([0,-0.11122461401165312,0.05961047587703741]), Object.freeze([0,-0.29318061503235254,0.051543592657975104])]), // Exact old master grip; user-authored positions remain untouched.
+    nelk: Object.freeze([Object.freeze([0.030176488041515424,-0.11264054358274966,0.028253979555520257]), Object.freeze([0,0,0]), Object.freeze([0.01,0,0])]), // November 16 plus earlier exact stale defaults.
+    nazgraku: Object.freeze([Object.freeze([0.011498553593554665,-0.14241261412989242,0.000946211786312177]), Object.freeze([0,0,0]), Object.freeze([0.01,0,0])]), // November 16 plus earlier exact stale defaults.
+    grehlr: Object.freeze([Object.freeze([0.01,-0.3719770036140037,0]), Object.freeze([0,-0.5464073068073375,-0.04763226997964817]), Object.freeze([0.01,-0.25802842155776196,0.09111564500894845])]), // Retired stock Grehlr grip XYZ; preserve independent rotation/scale.
     drenkirra: Object.freeze([
+      Object.freeze([0.01,-0.11914729549653388,-0.001096892109713506]), // November 16: former canonical grip; migrate only its exact old XYZ.
       Object.freeze([0.01,-0.1636307385658067,0.0009131708735385657]),
       Object.freeze([0.01,-0.1636307385658067,0.003984738737597559]),
     ]),
     uumkaoii: Object.freeze([Object.freeze([0.01,-0.5363283597840667,-0.012886930890300352]), Object.freeze([0.01,-0.3636087789187775,-0.18395679109723])]),
   });
   const staleCreatureSizeScales = Object.freeze({
+    pingdort: Object.freeze({ large: Object.freeze({ x: 1, y: 1 }), medium: Object.freeze({ x: 1, y: 1 }) }), // November 16 Pingdort export replaces only the two older 1x size rows.
+    'gar-wolf': Object.freeze({ small: Object.freeze({ x: 0.35, y: 0.35 }) }), // Migrate only the previous default Small-scale tuple.
+    'uumkaoii': Object.freeze({ small: Object.freeze({ x: 0.2, y: 0.2 }) }), // Migrate only the previous default Small-scale tuple.
+    'puktuk': Object.freeze({ small: Object.freeze({ x: 0.3, y: 0.3 }) }), // Migrate only the previous default Small-scale tuple.
+    'voorg-ass': Object.freeze({ small: Object.freeze({ x: 0.27, y: 0.27 }) }), // Migrate only the previous default Small-scale tuple.
+    'nelk': Object.freeze({ small: Object.freeze({ x: 0.35, y: 0.35 }) }), // Migrate only the previous default Small-scale tuple.
+    'nazgraku': Object.freeze({ small: Object.freeze({ x: 0.35, y: 0.35 }) }), // Migrate only the previous default Small-scale tuple.
     grehlr: Object.freeze({ small: Object.freeze({ x: 0.2, y: 0.2 }) }),
+    moot: Object.freeze({ small: Object.freeze({ x: 0.35, y: 0.35 }) }), // Exact previous Moot Small default.
     drenkirra: Object.freeze({ small: Object.freeze({ x: 1, y: 1 }) }),
   });
   const staleCreatureGroundOffsets = Object.freeze({
+    pingdort: Object.freeze({ large: 0.14842300556586271, medium: 0.14842300556586271, small: 0.14842300556586271 }), // Exact previous floor table; the newly authored Small offset is 0.07.
+    skeeri: Object.freeze({ large: 0, medium: 0, small: 0 }), // Old automatic floor sentinel from uncalibrated domestic Skeeri editor data.
+    'skeeri-small': Object.freeze({ large: 0, medium: 0, small: 0 }), // Old automatic floor sentinel from the Small variant.
+    'skeeri-medium': Object.freeze({ large: 0, medium: 0, small: 0 }), // Exact previous Medium Skeeri export.
+    'skeeri-large': Object.freeze({ large: 0, medium: 0, small: 0 }), // Old automatic floor sentinel from the Large variant.
     uumkaoii: Object.freeze({ large: 0.69, medium: 0.48, small: 0.09 }), // Old master defaults; used for narrowly scoped autosave migration.
     nelk: Object.freeze({ large: 0, medium: 0, small: 0 }),
     nazgraku: Object.freeze({ large: 0, medium: 0, small: 0 }),
   });
+  const supersededCreatureSizeScales = Object.freeze({ "grehlr": Object.freeze({ small: Object.freeze({ x: 0.3, y: 0.3 }) }), "drenkirra": Object.freeze({ large: Object.freeze({"x":4,"y":4}) }), "puktuk": Object.freeze({ large: Object.freeze({"x":1,"y":1}), medium: Object.freeze({"x":0.6,"y":0.6}) }), "voorg-ass": Object.freeze({ large: Object.freeze({"x":1.1,"y":1.1}) }), "nelk": Object.freeze({ large: Object.freeze({"x":1.5,"y":1.5}) }), "moot": Object.freeze({ large: Object.freeze({"x":1.5,"y":1.5}), medium: Object.freeze({"x":1,"y":1}) }) }); // Old canonical class fingerprints only.
+  const supersededCreatureGroundOffsets = Object.freeze({ "drenkirra": Object.freeze({ large: 0.79, medium: 0.4, small: 0.17 }), "grehlr": Object.freeze({ large: 0.5, medium: 0.26, small: 0.13 }), "gar-wolf": Object.freeze({ large: 0.5, medium: 0.33, small: 0.11 }), "dabinggi-hound": Object.freeze({ large: 0.5, medium: 0.27, small: 0.09 }), "uumkaoii": Object.freeze({ large: 0.35, medium: 0.25, small: 0.05 }), "puktuk": Object.freeze({ large: 0.4, medium: 0.24, small: 0.12 }), "voorg-ass": Object.freeze({ large: 0.462, medium: 0.325, small: 0.11 }), "nelk": Object.freeze({ large: 0.28, medium: 0.18, small: 0.065 }), "moot": Object.freeze({ large: 0, medium: 0, small: 0 }), "pingdort": Object.freeze({ large: 0.14842300556586271, medium: 0.14842300556586271, small: 0.07 }) }); // Old canonical full-row fingerprints only.
   const staleCreatureChatheadFrames = Object.freeze({
     uumkaoii: Object.freeze({ x: 0.009564166583519832, y: 0.2923510947804583, width: 0.4656387672084861, height: 0.47038721094834346 }),
     nelk: Object.freeze({ x: 0, y: 0, width: 0.04, height: 0.04 }),
@@ -141,20 +182,25 @@
   }); // Exact obsolete crop fingerprints; changing animals must not resurrect an old editor crop.
   const isStaleCreatureFrame = (kind, frame) => !!frame && !!staleCreatureChatheadFrames[kind]
     && ['x','y','width','height'].every(key => sameNumber(frame[key], staleCreatureChatheadFrames[kind][key]));
-  const isStaleGroundOffsets = (kind, offsets) => !!offsets && !!staleCreatureGroundOffsets[kind]
-    && ['large','medium','small'].every(size => sameNumber(offsets[size], staleCreatureGroundOffsets[kind][size]));
+  const isStaleGroundOffsets = (kind, offsets) => !!offsets
+    && [staleCreatureGroundOffsets[kind], supersededCreatureGroundOffsets[kind]].some(row => row
+      && ['large','medium','small'].every(size => sameNumber(offsets[size], row[size])));
   const creatureGroundOffsets = Object.freeze({
-    drenkirra: Object.freeze({ large: 0.79, medium: 0.40, small: 0.17 }),
-    grehlr: Object.freeze({ large: 0.50, medium: 0.26, small: 0.13 }),
-    'gar-wolf': Object.freeze({ large: 0.50, medium: 0.33, small: 0.11 }),
-    'dabinggi-hound': Object.freeze({ large: 0.50, medium: 0.27, small: 0.09 }),
-    uumkaoii: Object.freeze({ large: 0.35, medium: 0.25, small: 0.05 }),
-    puktuk: Object.freeze({ large: 0.40, medium: 0.24, small: 0.12 }),
-    'voorg-ass': Object.freeze({ large: 0.462, medium: 0.325, small: 0.11 }), // October 25 Rig Coordinates export.
-    nelk: Object.freeze({ large: 0.28, medium: 0.18, small: 0.065 }),
+    drenkirra: Object.freeze({ large: 0.45, medium: 0.4, small: 0.17 }),
+    grehlr: Object.freeze({ large: 0.625, medium: 0.325, small: 0.13 }),
+    'gar-wolf': Object.freeze({ large: 0.525, medium: 0.35, small: 0.11 }),
+    'dabinggi-hound': Object.freeze({ large: 0.7, medium: 0.35, small: 0.09 }),
+    uumkaoii: Object.freeze({ large: 0.75, medium: 0.25, small: 0.05 }),
+    puktuk: Object.freeze({ large: 0.3, medium: 0.175, small: 0.12 }),
+    'voorg-ass': Object.freeze({ large: 0.39, medium: 0.3, small: 0.11 }), // October 25 Rig Coordinates export.
+    nelk: Object.freeze({ large: 0.45, medium: 0.25, small: 0.065 }),
     nazgraku: Object.freeze({ large: 0.31, medium: 0.2, small: 0.07 }),
+    moot: Object.freeze({ large: -300, medium: -0.3, small: 0 }), // Nonpositive authored values retain Auto-ground fallback.
   });
+  const skeeriChatheadFrame = Object.freeze({ x: 0.6611149088541667, y: 0.24899449865398673, width: 0.04, height: 0.04, coordinateSpace: 'sprite-normalized-top-left', version: 1 }); // Shared idle-sprite chathead crop for every Skeeri size variant.
   const creatureChatheadFrames = Object.freeze({
+    'skeeri-medium': skeeriChatheadFrame,
+    moot: Object.freeze({ x: 0.10526108108108108, y: 0.0923913043478261, width: 0.3246486486486486, height: 0.4021739130434782, coordinateSpace: 'sprite-normalized-top-left', version: 1 }),
     grehlr: Object.freeze({ x: 0.10721275741258315, y: 0.349719408702988, width: 0.2558259151491218, height: 0.35439898228896183, coordinateSpace: 'sprite-normalized-top-left', version: 1 }),
     'gar-wolf': Object.freeze({ x: 0, y: 0.2575, width: 0.25, height: 0.3575, coordinateSpace: 'sprite-normalized-top-left', version: 1 }),
     'dabinggi-hound': Object.freeze({ x: 0.05321196485715341, y: 0.2621006265961596, width: 0.17863723264419087, height: 0.350903183334192, coordinateSpace: 'sprite-normalized-top-left', version: 1 }),
@@ -187,7 +233,7 @@
       },
       anchors: {
         posterior: identityAnchor([0,0,0]),
-        shoulderPerch: { ...identityAnchor(perch), sourcePixel: { ...shoulderPerchRule.sourcePixel } },
+        shoulderPerch: { ...identityAnchor(perch), scale: { x: perch[3], y: perch[3], z: perch[3] }, sourcePixel: { ...shoulderPerchRule.sourcePixel } },
         leftHandShoulder: identityAnchor(left),
         rightHandShoulder: identityAnchor(right),
       },
@@ -211,8 +257,8 @@
   nohuknukCharacterRig.anchors.rightHandShoulder = identityAnchor([-0.35, 0.70, 0]); // Nohuknuk's right-hand socket, adjustable in Rig Coordinates.
   const nohuknukPerchPixel = { x: 100, y: 110 }; // Approximate shoulder reference in the 200px portrait preview; later Rig Coordinates authoring may refine it.
   nohuknukCharacterRig.anchors.shoulderPerch = {
-    ...identityAnchor([0, 0.77, 0]), sourcePixel: { ...nohuknukPerchPixel },
-  }; // Independently authored shoulder perch and matching preview pixel.
+    ...identityAnchor([-0.35, 0.70, 0]), scale: { x: 1.530362, y: 1.530362, z: 1.530362 }, sourcePixel: { ...nohuknukPerchPixel },
+  }; // Nohuknuk's own right-hand shoulder location; his bipedal monster's authored attack orbit is 1x, not the Engh-sho donor's 0.7x.
   nohuknukCharacterRig.posteriorRule = {
     ...nohuknukCharacterRig.posteriorRule,
     heightPercentOffset: 0, heightPercentFromFloor: 32,
@@ -229,8 +275,8 @@
 
   const masterCreatures = {};
   for (const [kind, saddle, saddleSource, saddleOffset, saddlePixel, midlineSearchRadiusPx, shoulderGrip, scales, grehlrSizeScaleDefaultVersion] of creatureRecords) {
-    const creatureAuthoredSource = kind === 'grehlr'
-      ? 'animation-author-export-2026-09-16'
+    const creatureAuthoredSource = kind === 'moot' ? 'animation-author-export-2026-11-16' : kind === 'grehlr'
+      ? 'animation-author-export-2026-12-15'
       : ((kind === 'puktuk' || kind === 'voorg-ass') ? 'animation-author-export-2026-09-15'
         : ((kind === 'nelk' || kind === 'nazgraku' || kind === 'uumkaoii') ? 'animation-author-export-2026-10-22' : 'authored-2026-08-28-attachpointsv1')); // New/current creature grip coordinates keep their actual authored pass instead of inheriting an older baseline label.
     const saddleRule = saddleSource === 'highest-opaque-pixel-along-idle-sprite-midline'
@@ -241,9 +287,9 @@
     };
     masterCreatures[kind] = {
       kind, chatheadFrame: creatureChatheadFrames[kind] ? { ...creatureChatheadFrames[kind] } : null,
-      anchors: { saddle: identityAnchor(saddle), shoulderGrip: identityAnchor(shoulderGrip, kind === 'uumkaoii' ? 0 : -61) }, // Uumkao'ii's Oct 22 grip has a neutral authored yaw.
+      anchors: { saddle: identityAnchor(saddle), shoulderGrip: identityAnchor(shoulderGrip, kind === 'drenkirra' ? DRENKIRRA_SHOULDER_GRIP_YAW_DEG : (kind === 'uumkaoii' ? 0 : -61)) }, // Reverse Drenkirra's whole-pet Y rotation; Uumkao'ii remains neutral and other authored grips remain unchanged.
       saddleRule,
-      shoulderGripRule: { source: creatureAuthoredSource, coordinateSpace: 'unscaled-idle-png-plane-local', defaultRuleVersion: 5, authoredDefaultVersion: 7, authoredFixed: true, recalculateOnPreview: false },
+      shoulderGripRule: { source: kind === 'voorg-ass' ? 'animation-author-export-2026-11-24' : creatureAuthoredSource, coordinateSpace: 'unscaled-idle-png-plane-local', defaultRuleVersion: 5, authoredDefaultVersion: 7, authoredFixed: true, recalculateOnPreview: false },
       sizeScales, groundOffsets: { ...(creatureGroundOffsets[kind] || { large:0, medium:0, small:0 }) },
       sizeScaleRule: { version:1, axes:'png-plane-local-x-y', zScale:1, applicationOrder:'before-outer-prism-and-world-bounds', authoredDefaultVersion:6, authoredFixed:true, ...((kind === 'puktuk' || kind === 'voorg-ass') ? { source: creatureAuthoredSource } : {}) },
       shoulderGripRotationDefaultVersion: 2, creatureShoulderGripDefaultVersion: 5,
@@ -256,16 +302,94 @@
     };
   }
 
+  const sizeScalePercentages = sizes => Object.fromEntries(['large','medium','small'].map(size => [
+    size, { x: sizes[size].x * 100, y: sizes[size].y * 100 },
+  ])); // Shared export/UI mirror derived from each species' canonical local PNG-plane scales.
+
+  // Pingdort's latest authored floor lifts keep the native flying-foot baseline for Large/Medium,
+  // while Medium uses 0.218 and Small uses 0.07; its shoulder grip is authored separately.
+  const pingdortFootLift = 0.14842300556586271; // Used to retain the exact Large/Medium ground offsets in the exported rig.
+  masterCreatures.pingdort = {
+    kind: 'pingdort',
+    chatheadFrame: null,
+    anchors: { saddle: identityAnchor([0, 0, 0]), shoulderGrip: identityAnchor([0, -0.05596633162050327, 0.06962064405051654]) },
+    shoulderGripRule: { source: 'native-flying-sprite-foot', coordinateSpace: 'unscaled-idle-png-plane-local', defaultRuleVersion: 5, authoredDefaultVersion: 7, authoredFixed: true, recalculateOnPreview: false },
+    sizeScales: { large: { x: 3.5, y: 3.5 }, medium: { x: 1.75, y: 1.75 }, small: { x: 1, y: 1 } },
+    groundOffsets: { large: pingdortFootLift, medium: 0.218, small: 0.07 },
+    sizeScalePercentages: sizeScalePercentages({ large: { x: 3.5, y: 3.5 }, medium: { x: 1.75, y: 1.75 }, small: { x: 1, y: 1 } }),
+    saddleRule: {},
+    sizeScaleRule: { version: 1, axes: 'png-plane-local-x-y', zScale: 1, applicationOrder: 'before-outer-prism-and-world-bounds', authoredDefaultVersion: 6, authoredFixed: true },
+    shoulderGripRotationDefaultVersion: 2, creatureShoulderGripDefaultVersion: 4,
+  };
+
+  const skeeriSmallGroundY = masterCreatures.pingdort.groundOffsets.small; // Pingdort's approved Small 0.07 floor calibration is the shared Skeeri baseline.
+  const skeeriGroundOffsets = { // Scale the source floor Y by the actual native Skeeri widths: Small .65, Medium 1.15, Large 2.2.
+    large: skeeriSmallGroundY * (2.2 / 0.65), medium: skeeriSmallGroundY * (1.15 / 0.65), small: skeeriSmallGroundY,
+  };
+  const skeeriShoulderGrip = clone(masterCreatures.pingdort.anchors.shoulderGrip); // All Skeeri variants inherit only Pingdort's approved grip, not its saddle or size scales.
+  const skeeriMediumGroundOffsets = { large: 0.375, medium: 0.26, small: 0.1 }; // Distinct, fully authored Medium Skeeri floors from November 22; the other variants retain their native-width-derived values.
+  const skeeriMediumRig = { // Preserve Medium Skeeri's independent saddle, size scales and floor rig.
+    kind: 'skeeri-medium',
+    anchors: { saddle: identityAnchor([0, 0.12801484107971195, 0.02]), shoulderGrip: clone(skeeriShoulderGrip) },
+    groundOffsets: { ...skeeriMediumGroundOffsets },
+    saddleRule: {},
+    shoulderGripRule: {},
+    sizeScales: { large: { x: 1.5, y: 1.5 }, medium: { x: 1, y: 1 }, small: { x: 0.35, y: 0.35 } },
+    sizeScaleRule: { version: 1, axes: 'png-plane-local-x-y', zScale: 1, applicationOrder: 'before-outer-prism-and-world-bounds' },
+    shoulderGripRotationDefaultVersion: 2, creatureShoulderGripDefaultVersion: 4,
+    sizeScalePercentages: sizeScalePercentages({ large: { x: 1.5, y: 1.5 }, medium: { x: 1, y: 1 }, small: { x: 0.35, y: 0.35 } }),
+  };
+  masterCreatures['skeeri-medium'] = { ...skeeriMediumRig, chatheadFrame: { ...creatureChatheadFrames['skeeri-medium'] } };
+  const skeeriUnscaledSizeClasses = { // Native-width ruin varieties must not also apply Medium Skeeri's unrelated size multipliers.
+    large: { x: 1, y: 1 }, medium: { x: 1, y: 1 }, small: { x: 1, y: 1 },
+  };
+  const skeeriDomesticSizeClasses = { // Domestic Skeeri use the Small native .65-width body, so inherited Medium/Large Size must grow with its ground lift.
+    large: { x: 2.2 / 0.65, y: 2.2 / 0.65 }, medium: { x: 1.15 / 0.65, y: 1.15 / 0.65 }, small: { x: 1, y: 1 },
+  };
+  for (const kind of ['skeeri', 'skeeri-small', 'skeeri-large']) {
+    masterCreatures[kind] = { // Domestic Skeeri and the other two ruin varieties get independent grip/floor data without borrowing Medium's saddle.
+      kind,
+      chatheadFrame: { ...creatureChatheadFrames['skeeri-medium'] },
+      anchors: { saddle: identityAnchor([0, 0, 0]), shoulderGrip: clone(skeeriShoulderGrip) },
+      groundOffsets: { ...skeeriGroundOffsets },
+      saddleRule: {}, shoulderGripRule: {},
+      sizeScales: clone(kind === 'skeeri' ? skeeriDomesticSizeClasses : skeeriUnscaledSizeClasses),
+      sizeScaleRule: { ...skeeriMediumRig.sizeScaleRule },
+      shoulderGripRotationDefaultVersion: 2, creatureShoulderGripDefaultVersion: 4,
+      sizeScalePercentages: sizeScalePercentages(kind === 'skeeri' ? skeeriDomesticSizeClasses : skeeriUnscaledSizeClasses),
+    };
+  }
+
   // One NPC lower half, not a wildlife species: standalone animal-style rig data.
+  const isStaleDrenkirraShoulderGripYaw = (kind, grip) => kind === 'drenkirra'
+    && sameNumber(grip?.rotationDeg?.y, -61)
+    && samePosition(grip?.position, masterCreatures.drenkirra.anchors.shoulderGrip.position); // Detects only the old stock Drenkirra yaw at its unchanged authored grip position.
+
   const omgurkuLowerRig = clone(masterCreatures['voorg-ass']); // Independent floor profile; preserve Voorg-ass genotypes and rig values.
   omgurkuLowerRig.kind = 'omgurku-lower';
   omgurkuLowerRig.groundOffsets = { large: 0, medium: 0.3, small: 0 }; // Fixed adult hybrid lower half sits 0.3 world units above its gameplay floor.
   omgurkuLowerRig.sizeScales = { large: { x: 1, y: 1 }, medium: { x: 1, y: 1 }, small: { x: 1, y: 1 } }; // Fixed size regardless of animal preview class.
   omgurkuLowerRig.sizeScalePercentages = { large: { x: 100, y: 100 }, medium: { x: 100, y: 100 }, small: { x: 100, y: 100 } }; // Mirrors fixed scales in exports.
   omgurkuLowerRig.anchors = { saddle: identityAnchor([0, 0, 0]), shoulderGrip: identityAnchor([0, 0, 0]) }; // The hybrid join remains owned by hybridPlacement.
+  omgurkuLowerRig.shoulderGripRule.source = 'animation-author-export-2026-09-15'; // Preserve the independent hybrid socket's existing provenance.
   masterCreatures['omgurku-lower'] = omgurkuLowerRig;
 
+
+  // Tzatzul hatchlings have separate authored sockets and a smaller native body; never mirror the adult rig.
+  for (const [kind, saddleY, gripY, mediumLift] of [
+    ['tzatzul', 0.24489795684814464, -0.3129251670837402, 0.5],
+    ['tzatzul-hatchling', 0.1530612230300904, -0.19557822942733763, 0.3],
+  ]) {
+    masterCreatures[kind] = {
+      kind, anchors: { saddle: identityAnchor([0, saddleY, 0.02]), shoulderGrip: identityAnchor([0, gripY, 0]) },
+      sizeScales: { large: { x: 1.5, y: 1.5 }, medium: { x: 1, y: 1 }, small: { x: 0.35, y: 0.35 } },
+      groundOffsets: { large: 0, medium: mediumLift, small: 0 }, saddleRule: {}, shoulderGripRule: {},
+      sizeScaleRule: { version: 1, axes: 'png-plane-local-x-y', zScale: 1, applicationOrder: 'before-outer-prism-and-world-bounds' },
+      sizeScalePercentages: { large: { x: 150, y: 150 }, medium: { x: 100, y: 100 }, small: { x: 35, y: 35 } },
+    };
+  }
   const MASTER_PROVENANCE = Object.freeze({
+    creatureTransforms: Object.freeze({ source: 'hobunji_attachment_rig_profiles (28).json', exportedAt: '2026-11-22T19:41:51.233Z' }),
     handShoulder: Object.freeze({ source: 'exact supplied v9 Rig Coordinates hand-shoulder tuples authored after Animation Author adopted gameplay width 0.9', authoredCommit: 'bbd8c0ed2934b8f76e0e85986cd191ab548f9945', exportedAt: V9_SHOULDERS_EXPORTED_AT, correction: 'v2 removes the v1 forensic master extra x0.9 scale; exact v9 values are already runtime-space values' }),
     posterior: Object.freeze({ source: 'preview calibration: posterior is 20% of portrait height below the live portrait-plane bottom edge', coordinateSpace: 'floor-relative portrait-height percent', authoredAt: '2026-10-17' }),
     portraitScale: Object.freeze({ source: 'latest authored species/gender anatomy portraitScale values, made authoritative for preview/runtime', authorityCommit: '79057667a678bde6d62c1ce929a354c18cd40f73' }),
@@ -274,7 +398,7 @@
     saddle: Object.freeze({ source: '2026-10-17 Rig Coordinates export', authoredAt: '2026-10-17T01:03:29.187Z', replacesBaselineCommit: 'bbd8c0ed2934b8f76e0e85986cd191ab548f9945' }),
   });
 
-  const masterProfiles = { characters: clone(masterCharacters), creatures: clone(masterCreatures) };
+  const masterProfiles = { characters: clone(masterCharacters), creatures: clone(masterCreatures), creatureTransformAliases };
   const master = { version: MASTER_VERSION, schema: MASTER_SCHEMA, assembledAt: '2026-09-03', provenance: MASTER_PROVENANCE, transformSpeciesAliases: characterTransformAliases, profiles: masterProfiles };
   window.HOBUNJI_ATTACHMENT_RIG_MASTER = deepFreeze(master);
 
@@ -290,7 +414,7 @@
     }
     const creatureShoulderGripDefaults = Object.fromEntries(Object.entries(creatures).map(([kind, profile]) => [kind, { ...profile.anchors.shoulderGrip.position }]));
     return {
-      characters, creatures, characterTransformAliases, masterConfigVersion: MASTER_VERSION,
+      characters, creatures, characterTransformAliases, creatureTransformAliases, masterConfigVersion: MASTER_VERSION,
       defaultRuleVersion: 3, posteriorFloorRuleVersion: 5, shoulderPerchDefaultRuleVersion: 4,
       creatureShoulderGripDefaults, creatureShoulderGripDefaultRuleVersion: 5,
       creatureGroundOffsetSemantics: { profileField: 'profiles.creatures.<kind>.groundOffsets.<small|medium|large>', coordinateSpace: 'absolute world/gameplay floor-to-creature-origin lift replacing automatic half-height terrain placement', runtimeUnit: 'world units' },
@@ -452,19 +576,30 @@
     return source;
   }
   function repairKnownCreatureSizeScale(kind, merged, canonical) {
-    const staleByClass = staleCreatureSizeScales[kind];
-    if (!staleByClass) return false;
+    const staleRows = [staleCreatureSizeScales[kind], supersededCreatureSizeScales[kind]].filter(Boolean); // Preserve custom class edits while upgrading old stock values.
+    if (!staleRows.length) return false;
     let repaired = false;
     merged.sizeScales ||= clone(canonical.sizeScales || {});
     merged.sizeScalePercentages ||= clone(canonical.sizeScalePercentages || {});
-    for (const [sizeClass, stale] of Object.entries(staleByClass)) {
+    for (const staleByClass of staleRows) for (const [sizeClass, stale] of Object.entries(staleByClass)) {
       const current = merged.sizeScales?.[sizeClass];
       if (!sameNumber(current?.x, stale.x) || !sameNumber(current?.y, stale.y)) continue;
       merged.sizeScales[sizeClass] = clone(canonical.sizeScales[sizeClass]);
       if (canonical.sizeScalePercentages?.[sizeClass]) merged.sizeScalePercentages[sizeClass] = clone(canonical.sizeScalePercentages[sizeClass]);
+      else delete merged.sizeScalePercentages[sizeClass]; // The new Pingdort master intentionally has no duplicate percent rows for reauthored classes.
       repaired = true;
     }
     return repaired;
+  }
+  function reconcileShoulderPerchScale(key, candidate, canonical) {
+    const scale = candidate?.anchors?.shoulderPerch?.scale; // Preserve the independent scale even if XYZ is migrated.
+    const old = staleCharacterPerchScales[key]; // Exact prior fixed-size defaults, not a live size formula.
+    const valid = ['x','y','z'].every(axis => Number.isFinite(Number(scale?.[axis])) && Number(scale[axis]) > 0);
+    const explicitlyEdited = candidate?.shoulderPerchRule?.authoredScaleVersion === 1;
+    if (!valid || (!explicitlyEdited && ['x','y','z'].every(axis => sameNumber(scale[axis], old)))) {
+      return clone(canonical?.anchors?.shoulderPerch?.scale || { x: 1, y: 1, z: 1 });
+    }
+    return { x: Number(scale.x), y: Number(scale.y), z: Number(scale.z) };
   }
   function reconcileProfiles(input = {}) {
     const source = input && typeof input === 'object' ? input : {};
@@ -481,12 +616,26 @@
       merged.anchors.leftHandShoulder = reconcileAnchor(merged.anchors.leftHandShoulder, canonical.anchors.leftHandShoulder, badV1?.left);
       merged.anchors.rightHandShoulder = reconcileAnchor(merged.anchors.rightHandShoulder, canonical.anchors.rightHandShoulder, badV1?.right);
       merged.anchors.shoulderPerch = reconcileAnchor(merged.anchors.shoulderPerch, canonical.anchors.shoulderPerch, v9StaleShoulderPerches[key]);
+      merged.anchors.shoulderPerch.scale = reconcileShoulderPerchScale(key, candidate, canonical); // Migrate stock sizes without losing custom scales when old XYZ is repaired.
       output.characters[key] = merged;
     }
     for (const [aliasSpecies, sourceSpecies] of Object.entries(characterTransformAliases)) {
       for (const gender of ['male','female']) {
         const sourceKey = `${sourceSpecies}::${gender}`;
         const aliasKey = `${aliasSpecies}::${gender}`;
+        // Mammakhbuur has its own authored runtime profile; it only shares the
+        // Mashtzarr transform as an early-boot fallback before its bridge installs.
+        if (aliasSpecies === 'mammakhbuur') {
+          const candidate = output.characters[aliasKey];
+          const live = window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters?.[aliasKey];
+          const canonical = live?.species === aliasSpecies ? live : null;
+          if (candidate?.species === aliasSpecies || canonical) {
+            const independent = clone(candidate?.species === aliasSpecies ? candidate : canonical);
+            if (canonical && independent.anchors?.shoulderPerch) independent.anchors.shoulderPerch.scale = reconcileShoulderPerchScale(aliasKey, candidate?.species === aliasSpecies ? candidate : null, canonical);
+            output.characters[aliasKey] = independent;
+            continue;
+          }
+        }
         if (output.characters[sourceKey]) output.characters[aliasKey] = output.characters[sourceKey];
       }
     }
@@ -494,22 +643,67 @@
       const canonical = masterCreature(kind);
       const candidate = output.creatures[kind] || {};
       const merged = { ...clone(canonical), ...candidate, anchors: { ...clone(canonical.anchors), ...(candidate.anchors || {}) } };
+      if (Object.keys(canonical.sizeScalePercentages || {}).length && !Object.keys(candidate.sizeScalePercentages || {}).length) {
+        merged.sizeScalePercentages = clone(canonical.sizeScalePercentages); // Migrate old no-percentage Pingdort/Skeeri exports without rewriting authored percentage controls.
+      }
       const oldGrip = merged.anchors.shoulderGrip;
+      const drenkirraOldPosition = kind === 'drenkirra' && normalizeStalePositions(staleCreatureShoulderGrips.drenkirra)
+        .some(position => samePosition(oldGrip?.position, position)); // Detects a known obsolete socket XYZ independently from any hand-authored rotation.
       merged.anchors.shoulderGrip = reconcileAnchor(oldGrip, canonical.anchors.shoulderGrip, staleCreatureShoulderGrips[kind]);
-      if (oldGrip && !samePosition(oldGrip.position, merged.anchors.shoulderGrip.position)) merged.shoulderGripRule = clone(canonical.shoulderGripRule);
+      if ((kind === 'voorg-ass' || kind === 'grehlr') && normalizeStalePositions(staleCreatureShoulderGrips[kind]).some(position => samePosition(oldGrip?.position, position))) {
+        // Only an exact retired stock position migrates; keep valid independent rotation and scale.
+        if (oldGrip.rotationDeg) for (const axis of ['x', 'y', 'z']) {
+          if (Number.isFinite(oldGrip.rotationDeg[axis])) merged.anchors.shoulderGrip.rotationDeg[axis] = oldGrip.rotationDeg[axis];
+        }
+        if (oldGrip.scale && ['x', 'y', 'z'].every(axis => Number.isFinite(oldGrip.scale[axis]) && oldGrip.scale[axis] > 0)) {
+          merged.anchors.shoulderGrip.scale = clone(oldGrip.scale);
+        }
+      }
+      if (drenkirraOldPosition && oldGrip?.rotationDeg) {
+        const canonicalRotation = canonical.anchors.shoulderGrip.rotationDeg; // Keeps unchanged components while correcting the known obsolete stock Y.
+        const authoredRotation = oldGrip.rotationDeg; // Preserves custom yaw/pitch/roll even when its old grip POSITION needs migrating.
+        const restoredRotation = { ...canonicalRotation };
+        for (const axis of ['x', 'y', 'z']) {
+          const value = Number(authoredRotation[axis]);
+          if (Number.isFinite(value)) restoredRotation[axis] = axis === 'y' && sameNumber(value, -61) ? canonicalRotation.y : value;
+        }
+        merged.anchors.shoulderGrip.rotationDeg = restoredRotation;
+        if (oldGrip.scale && ['x', 'y', 'z'].every(axis => Number.isFinite(Number(oldGrip.scale[axis])) && Number(oldGrip.scale[axis]) > 0)) {
+          merged.anchors.shoulderGrip.scale = { ...oldGrip.scale }; // A deliberately scaled old grip must not lose its independent user-authored scale.
+        }
+      }
+      if (isStaleDrenkirraShoulderGripYaw(kind, merged.anchors.shoulderGrip)) {
+        merged.anchors.shoulderGrip.rotationDeg = { ...merged.anchors.shoulderGrip.rotationDeg, y: canonical.anchors.shoulderGrip.rotationDeg.y }; // Migrate only obsolete stock Drenkirra Y; never rewrite grip position or custom pose.
+      }
+      if (oldGrip && !samePosition(oldGrip.position, merged.anchors.shoulderGrip.position)) {
+        merged.shoulderGripRule = clone(canonical.shoulderGripRule);
+        if (kind === 'pingdort' && Number(candidate.creatureShoulderGripDefaultVersion) === 5) {
+          merged.creatureShoulderGripDefaultVersion = canonical.creatureShoulderGripDefaultVersion; // Retire only the old stock Pingdort version when its native-foot anchor migrates.
+        }
+      }
       const oldSaddle = merged.anchors.saddle; // Used to restore canonical rule metadata only when an exact superseded default is migrated.
       merged.anchors.saddle = reconcileAnchor(oldSaddle, canonical.anchors.saddle, staleCreatureSaddles[kind]);
       if (oldSaddle && !samePosition(oldSaddle.position, merged.anchors.saddle.position)) merged.saddleRule = clone(canonical.saddleRule);
       if (repairKnownCreatureSizeScale(kind, merged, canonical)) merged.sizeScaleRule = clone(canonical.sizeScaleRule);
       if (isStaleGroundOffsets(kind, candidate.groundOffsets)) merged.groundOffsets = clone(canonical.groundOffsets); // Only known legacy rows are replaced; custom size classes remain untouched.
-      if (isStaleCreatureFrame(kind, candidate.chatheadFrame)) merged.chatheadFrame = clone(canonical.chatheadFrame);
+      if (isStaleCreatureFrame(kind, candidate.chatheadFrame)
+          || ((kind === 'moot' || kind === 'skeeri-medium') && candidate.chatheadFrame == null)) {
+        merged.chatheadFrame = clone(canonical.chatheadFrame); // Old Moot profiles exported a null frame; supply the newly authored crop on import.
+      }
       if ((kind === 'nelk' || kind === 'nazgraku') && merged.saddleRule?.source === 'uncalibrated-defaults'
           && samePosition(merged.anchors.saddle.position, canonical.anchors.saddle.position)) merged.saddleRule = clone(canonical.saddleRule);
       if ((kind === 'nelk' || kind === 'nazgraku' || kind === 'uumkaoii') && merged.shoulderGripRule?.source === 'authored-2026-08-28-attachpointsv1'
           && samePosition(merged.anchors.shoulderGrip.position, canonical.anchors.shoulderGrip.position)) merged.shoulderGripRule = clone(canonical.shoulderGripRule);
       output.creatures[kind] = merged;
     }
+    for (const kind of ['skeeri-small', 'skeeri-large']) {
+      const variant = output.creatures[kind]; // Do not manufacture an unrelated rig profile or override fixed-size creature geometry.
+      if (variant && variant.chatheadFrame == null) {
+        variant.chatheadFrame = clone(output.creatures['skeeri-medium']?.chatheadFrame || masterCreatures['skeeri-medium'].chatheadFrame); // Persist the same authored crop in any variant row that an editor already created.
+      }
+    }
     output.characterTransformAliases = characterTransformAliases;
+    output.creatureTransformAliases = creatureTransformAliases;
     output.masterConfigVersion = MASTER_VERSION;
     output.creatureShoulderGripDefaults = Object.fromEntries(Object.entries(output.creatures).filter(([kind]) => masterCreatures[kind]).map(([kind, profile]) => [kind, { ...profile.anchors.shoulderGrip.position }]));
     return output;
@@ -529,7 +723,7 @@
   const masterGuard = {
     version: 2, masterConfigVersion: MASTER_VERSION, legacyStorageKey: 'hobunjiAttachmentRigProfiles.v2',
     storageKey: `hobunjiAttachmentRigProfiles.master.${MASTER_VERSION}`,
-    reconcileProfiles, reconcileRigExport, getMasterProfiles: () => clone(masterProfiles), provenance: MASTER_PROVENANCE,
+    reconcileProfiles, reconcileShoulderPerchScale, reconcileRigExport, getMasterProfiles: () => clone(masterProfiles), provenance: MASTER_PROVENANCE,
   };
   window.HOBUNJI_ATTACHMENT_RIG_MASTER_GUARD = Object.freeze(masterGuard);
 
@@ -627,21 +821,26 @@
     const animationAuthorCreatureSyncStatus = window.HOBUNJI_ATTACHMENT_RIG_PROFILE_STATUS.animationAuthorCreatureSync;
     const staleCreatureFields = live => {
       const stale = [];
+      if (!live?.creatures?.['skeeri-medium']) stale.push('skeeri-medium.profile'); // Older Rig Coordinates autosaves predate this newly authored creature.
+      for (const kind of ['moot', 'skeeri-medium', 'skeeri-small', 'skeeri-large']) {
+        if (live?.creatures?.[kind] && live.creatures[kind].chatheadFrame == null) stale.push(`${kind}.chatheadFrame`); // Repair absent first-time shared frames without changing existing authored rectangles.
+      }
       for (const [kind, positions] of Object.entries(staleCreatureSaddles)) {
         const position = live?.creatures?.[kind]?.anchors?.saddle?.position; // Used to repair old stock saddle coordinates without overwriting later custom authoring.
         if (normalizeStalePositions(positions).some(candidate => samePosition(position, candidate))) stale.push(`${kind}.saddle`);
       }
       for (const [kind, positions] of Object.entries(staleCreatureShoulderGrips)) {
-        const position = live?.creatures?.[kind]?.anchors?.shoulderGrip?.position;
-        if (normalizeStalePositions(positions).some(candidate => samePosition(position, candidate))) stale.push(`${kind}.shoulderGrip`);
+        const grip = live?.creatures?.[kind]?.anchors?.shoulderGrip;
+        if (normalizeStalePositions(positions).some(candidate => samePosition(grip?.position, candidate))) stale.push(`${kind}.shoulderGrip`);
+        if (isStaleDrenkirraShoulderGripYaw(kind, grip)) stale.push(`${kind}.shoulderGrip.rotationDeg.y`); // Let Animation Author repair its cached stock Y direction on Rig open.
       }
-      for (const kind of Object.keys(staleCreatureGroundOffsets)) {
+      for (const kind of Object.keys({ ...staleCreatureGroundOffsets, ...supersededCreatureGroundOffsets })) {
         const candidate = live?.creatures?.[kind]; // Checks known old editor rows for exactly matching obsolete values.
         if (!candidate) continue;
         if (isStaleGroundOffsets(kind, candidate.groundOffsets)) stale.push(`${kind}.groundOffsets`);
         if (isStaleCreatureFrame(kind, candidate.chatheadFrame)) stale.push(`${kind}.chatheadFrame`);
       }
-      for (const [kind, staleByClass] of Object.entries(staleCreatureSizeScales)) {
+      for (const [kind, staleByClass] of [...Object.entries(staleCreatureSizeScales), ...Object.entries(supersededCreatureSizeScales)]) {
         for (const [sizeClass, staleScale] of Object.entries(staleByClass)) {
           const liveScale = live?.creatures?.[kind]?.sizeScales?.[sizeClass];
           if (sameNumber(liveScale?.x, staleScale.x) && sameNumber(liveScale?.y, staleScale.y)) stale.push(`${kind}.sizeScales.${sizeClass}`);
@@ -799,7 +998,7 @@
     formatDebug: () => {
       const d = window.ShoulderPetObservationFlip.getDebug();
       const pose = d.lastPose
-        ? `${d.lastPose.creatureKey}:${d.lastPose.facingInward ? 'inward/front-180deg' : 'outward/behind-0deg'}`
+        ? `${d.lastPose.creatureKey}:${d.lastPose.facingInward ? 'inward/front-foreground' : 'outward/back-foreground'}`
         : 'none';
       const chance = d.lastPose ? `${Math.round((Number(d.lastPose.inwardChance) || 0) * 100)}%inward` : 'none';
       const hold = Number.isFinite(d.lastPose?.holdSeconds) ? d.lastPose.holdSeconds.toFixed(1) + 's' : '-';

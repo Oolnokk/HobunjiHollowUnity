@@ -14,12 +14,13 @@ function run() {
     Combat: { deps: { toolMasteryLevel: () => 5, weaponDamageTypeForTool: () => 'blunt', spendMotesOfProwess: () => true } },
     __hobunjiPlayerProfile: { characterId: 'testHero' },
   }; // Shared browser global read by ResourceSystem and CombatProgression.
+  const listeners = {}; // Capture the production character-load callback for old-save compatibility.
   const owned = {}; // Owned mastery literature is consumed when a choice becomes unlocked.
   let saved = JSON.stringify({ characters: [{ id: 'testHero' }] }); // Persistent selection state read by CombatProgression.
   const context = {
     window,
     performance: { now: () => timeMs },
-    document: { addEventListener() {} },
+    document: { addEventListener(name, callback) { listeners[name] = callback; } },
     localStorage: { getItem: () => saved, setItem: (_key, value) => { saved = value; } },
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
   }; // Minimal window, without DOM rendering or console/devtools.
@@ -73,38 +74,38 @@ function run() {
   vm.runInNewContext(fs.readFileSync('docs/js/combat/combat-progression.js', 'utf8'), context);
   const progression = window.CombatProgression; // Actual mastery catalog and per-weapon selection API.
   const id = 'debuff_durationS_1_id_knockdown'; // Stable registered mastery effect ID, also used in the loot schema.
-  const catalogEntry = progression.getEffectCatalog().find(item => item.id === id);
-  assert.ok(catalogEntry);
-  assert.equal(catalogEntry.types.includes('blunt'), true);
-  assert.equal(catalogEntry.types.includes('sharp'), false, 'only blunt attacks unlock this option');
-  const learning = { ITEM_DEFS: {}, inventoryItems: [], inventory: owned, saveMemberWorldData() {} }; // Registration creates readable inventory items.
+  assert.equal(progression.getEffectCatalog().some(item=>item.id===id),false);
+  const learning = { ITEM_DEFS: {}, inventoryItems: [], inventory: owned, saveMemberWorldData() {} };
   progression.registerItems(learning);
-  for (const ability of ['opportunistJab', 'exhaustCutter', 'backstabFlick', 'mercySpike']) {
-    const legacyThirdRank = progression.getTree(ability, 'blunt')[2]; // Prior save indexes must retain their original meaning.
-    assert.equal(legacyThirdRank[3].quickBonusDebuff.id, 'exposed', ability + ' legacy Exposed index');
-    assert.equal(legacyThirdRank[4].quickBonusDebuff.id, 'sapped', ability + ' legacy Sapped index');
-    assert.equal(legacyThirdRank[5].quickBonusDebuff.id, 'unsteady', ability + ' legacy Unsteady index');
-    for (let rank = 1; rank <= 5; rank++) {
-      const row = progression.getTree(ability, 'blunt')[rank - 1];
-      assert.equal(row.filter(option => option.effectId === id).length, 1, ability + ' rank ' + rank);
-    }
-    assert.ok(!progression.getTree(ability, 'sharp').some(row => row.some(option => option.effectId === id)), 'sharp attacks must not gain knockdown');
+  for (const ability of ['opportunistJab', 'exhaustCutter', 'backstabFlick', 'mercySpike','swingComboFinisher','pokeComboFinisher']) {
+    const tree = progression.getTree(ability,'blunt');
+    assert.equal(tree[2][3].quickBonusDebuff.id,'exposed');
+    assert.equal(tree[2][4].quickBonusDebuff.id,'sapped');
+    assert.equal(tree[2][5].quickBonusDebuff.id,'unsteady');
+    assert.ok(tree.every(row=>row.every(option=>option.effectId!==id)));
   }
-  for (let rank = 1; rank <= 5; rank++) {
-    const key = progression.itemKey('blunt', rank, id, 'tablet');
-    owned[key] = 1;
-    assert.equal(progression.readMasteryItem(key), true, 'every rank is teachable');
-    const index = progression.getTree('opportunistJab', 'blunt')[rank - 1].findIndex(option => option.effectId === id);
-    assert.equal(progression.choose('club', 'opportunistJab', rank, index), true, 'knockdown may be assigned repeatedly');
+  for(let rank=1;rank<=5;rank++){
+    const key=progression.itemKey('blunt',rank,id,'tablet');
+    owned[key]=1;
+    assert.equal(progression.readMasteryItem(key),false);
+    assert.equal(owned[key],1);
   }
-  const effects = progression.getEffects('club', 'opportunistJab').quickBonusDebuffs.filter(effect => effect.id === 'knockdown');
-  assert.equal(effects.length, 5, 'five selected mastery ranks contribute five seconds per successful proc');
-  assert.equal(effects.reduce((total, entry) => total + entry.durationS, 0), 5);
-
-  const loot = JSON.parse(fs.readFileSync('docs/config/loot/loot-pools.json', 'utf8')).pools; // Checks real learnable sources for every rank.
-  for (const [rank, pool] of [[1, 'mastery_ghoul'], [2, 'mastery_ruin_hronal'], [3, 'mastery_ruin_hronal'], [4, 'mastery_final_hronal'], [5, 'mastery_lich_hronal']]) {
-    assert.ok(loot[pool].mastery.effects[rank].blunt.includes(id), 'missing rank ' + rank + ' loot source');
-  }
+  // Numeric slots 2/3 are pinned to the previous authored tree, not new visible indexes.
+  const legacy = { abilityProgression: { club: { opportunistJab: { 1: 2, 2: 3, 3: 0 } } }, masteryEffectUnlocks: ['blunt:1:'+id,'blunt:2:aff_scentMarkedHealth_0p55'] };
+  window.__hobunjiPlayerProfile = legacy;
+  listeners.hobunjiPlayerReady({detail:legacy});
+  assert.equal(progression.isRetiredSelection('club','opportunistJab',1),true);
+  assert.equal(progression.getUnlockedLevel('club','opportunistJab'),3);
+  assert.equal(progression.getEffects('club','opportunistJab').quickBonusAfflictions.scentMarkedHealth,.55);
+  assert.equal(progression.getEffects('club','opportunistJab').quickBonusDebuffs.some(d=>d.id==='knockdown'),false);
+  assert.equal(progression.hasEffectUnlock('blunt',1,id),false);
+  window.Combat.deps.spendMotesOfProwess=()=>{throw Error('Replacement must not spend motes');};
+  assert.equal(progression.selectionCost('club','opportunistJab',1),0);
+  assert.equal(progression.choose('club','opportunistJab',1,0),true);
+  assert.equal(progression.selectionCost('club','opportunistJab',1),1);
+  assert.equal(progression.getChosenOption('club','opportunistJab',2).effectId,'aff_scentMarkedHealth_0p55');
+  const loot = JSON.parse(fs.readFileSync('docs/config/loot/loot-pools.json','utf8'));
+  assert.ok(!JSON.stringify(loot).includes(id),'retired mastery not awarded by any authored source');
 
   const game = fs.readFileSync('docs/game.js', 'utf8'); // Structural checks for the existing authored ragdoll and shared damage entrypoints.
   assert.match(game, /window\.HobunjiKnockdown = \{ enter: enterTimedKnockdown \}/);
@@ -154,6 +155,6 @@ function run() {
   assert.equal(enter(recoverer), false, 'a target already lying down only extends debuff duration');
   assert.equal(events.length, 0, 'an extension never replays the launch');
 
-  console.log('Knockdown duration, mastery choices, loot rewards, prone multipliers and live ragdoll wiring: OK');
+  console.log('Knockdown runtime preserved; retired mastery and loot excluded: OK');
 }
 run();

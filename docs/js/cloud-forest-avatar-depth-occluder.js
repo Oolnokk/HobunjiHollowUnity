@@ -14,7 +14,7 @@
   // noticeably bigger than the character actually looks -- raise the floor
   // here so only meaningfully-opaque pixels count as "this is really there."
   const DEPTH_OCCLUDER_MIN_ALPHA_TEST = 0.5;
-  const records = new Map(); // Owns one reusable depth helper for the player and each attached shoulder-pet portrait face.
+  const records = new Map(); // One reusable depth helper per character portrait part (player, NPCs, enemies, creatures, pets).
   let mistGroup = null;
   let lastMistSearchScene = null;
 
@@ -76,7 +76,7 @@
   }
 
   function activeShoulderPet(activeScene) {
-    const companions = window.Combat?.deps?.companionObjects;
+    const companions = window.Combat?.deps?.shoulderPetObjects || window.Combat?.deps?.companionObjects;
     if (!companions || !activeScene) return null;
     for (const companion of companions) {
       const group = companion?.avatarRef?.group;
@@ -143,7 +143,14 @@
     helper.castShadow = false;
     helper.receiveShadow = false;
     helper.visible = false;
-    helper.layers.mask = source.layers.mask;
+    helper.layers.mask = source.layers.mask & 1; // Base world only; never duplicate the dedicated PNG-depth or shell replay.
+    if(source.userData?.shattercaskRearOverlay===true){
+      helper.onBeforeRender=()=>{
+        // The carried-burden rear card corrects its matrix on its own draw,
+        // after Three's scene matrix traversal. Match that actual drawn pose.
+        helper.matrixWorld.copy(source.matrixWorld);
+      };
+    }
     source.add(helper); // Identity child transform keeps the helper on the exact visible portrait carrier transform.
 
     const record = { source, sourceMaterials, depthMesh: helper }; // Reused on later frames until this avatar or its materials are rebuilt.
@@ -178,9 +185,14 @@
       // Raised, not simply copied: see DEPTH_OCCLUDER_MIN_ALPHA_TEST above.
       depth.alphaTest = Math.max(Number(original.alphaTest) || 0, DEPTH_OCCLUDER_MIN_ALPHA_TEST);
       depth.side = original.side;
+      depth.visible = original.visible !== false && !(Number(original.opacity)<=0); // Hidden source faces and fully faded art cannot punch mist depth.
     }
     // Normal avatars already write depth themselves. Submit the extra draw only while another layering mode intentionally disabled normal depth writes.
-    record.depthMesh.visible = source.visible !== false && originals.some(material => material.depthWrite === false);
+    record.depthMesh.layers.mask=source.layers.mask & 1; // Rebuilt visibility/layer flags may have changed since construction.
+    const pairedDepth=pairedSources.has(source);
+    pairedRemaining.delete(source); // A base character record already supplies this silhouette.
+    record.depthMesh.visible = source.visible !== false && originals.some(material=>material.visible!==false && !(Number(material.opacity)<=0)) &&
+      (pairedDepth || originals.some(material => material.depthWrite === false));
   }
 
   function activeMistScene() {
@@ -204,18 +216,85 @@
     for (const record of records.values()) if (record.depthMesh) record.depthMesh.visible = false;
   }
 
+  // Every character in the mist, not just the player and their pet
+  // (js/character-visuals.js enumerates player, NPCs, enemies, creatures,
+  // companions, mounts, shoulder pets, corpses). A helper is built per
+  // portrait part but only drawn while that portrait's own material skips
+  // depth writes, so characters that already write depth cost nothing.
+  const seenKeys = new Set(); // Reused per sync; records not seen are disposed.
+  const pairedSources=new Set(),pairedRemaining=new Set(); // Exact preflight membership and as-yet-unregistered auxiliary meshes.
+  const characterKeys = new WeakMap(); // root -> stable record keys for its portrait parts.
+  let syncScene = null;
+  function keysFor(kind, root) {
+    let keys = characterKeys.get(root);
+    if (!keys) {
+      // The player and its shoulder pet keep their historical keys (snapshot()/diagnostics).
+      const id = kind === 'player' ? 'player' : kind === 'shoulderPet' ? 'shoulder_pet' : `${kind}:${root.uuid || root.id}`;
+      keys = kind === 'player'
+        ? { portrait: 'player', front: 'player_front', back: 'player_back' }
+        : { portrait: id, front: id + '_front', back: id + '_back' };
+      characterKeys.set(root, keys);
+    }
+    return keys;
+  }
+  function syncKey(key, source) {
+    if (!source) return;
+    seenKeys.add(key);
+    syncRecord(key, source);
+  }
+  function visitCharacter(kind, root, entity) {
+    if (!belongsToScene(root, syncScene)) return;
+    if (kind === 'shoulderPet' && !(entity?.health > 0)) return;
+    const keys = keysFor(kind, root);
+    const front = entity?.avatarRef?.frontPlane || null; // Animal/pet art: separate front and back planes.
+    const back = entity?.avatarRef?.backPlane || null;
+    if (front || back) {
+      syncKey(keys.front, front);
+      syncKey(keys.back, back);
+      return;
+    }
+    syncKey(keys.portrait, kind === 'player' ? playerPortraitMesh() : window.CharacterVisuals.portraitMeshOf(root));
+  }
+
+  function syncPairedAuxiliaries(){
+    // Stable identity across texture frames, no scene traversal or duplicate
+    // helper for a base portrait already registered by CharacterVisuals.
+    for(const source of pairedRemaining)syncKey('paired_aux_'+(source.uuid||source.id),source);
+    pairedRemaining.clear();pairedSources.clear();
+  }
+
   function sync() {
     const activeScene = activeMistScene();
+    pairedSources.clear();pairedRemaining.clear();
     if (!activeScene) {
       hideAll();
       return;
     }
+    // World-color depth flags are scoped to the later draw. Use the actual
+    // pending pair now, then create helpers only for missing visible parts.
+    for(const mesh of window.HeldObjectRenderOrder?.pairedShoulderDepthSources?.(activeScene)||[]){
+      pairedSources.add(mesh);pairedRemaining.add(mesh);
+    }
 
+    const area = window.GridTileAccessors?.getCurrentArea?.();
+    if (window.CharacterVisuals?.forEachCharacter && area) {
+      seenKeys.clear();
+      syncScene = activeScene;
+      window.CharacterVisuals.forEachCharacter(area, visitCharacter);
+      syncScene = null;
+      syncPairedAuxiliaries();
+      for (const key of records.keys()) if (!seenKeys.has(key)) disposeRecord(key); // Despawned/left characters release their helpers (Map iteration tolerates deletion).
+      return;
+    }
+
+    // Fallback without the character registry (isolated pages): player + pet.
     syncRecord('player', playerPortraitMesh());
 
     const pet = activeShoulderPet(activeScene); // Combat exposes the same live companion collection already used by PNG-plane shoulder-pet facing code.
     syncRecord('shoulder_pet_front', pet?.avatarRef?.frontPlane || null);
     syncRecord('shoulder_pet_back', pet?.avatarRef?.backPlane || null);
+    seenKeys.clear();syncPairedAuxiliaries();
+    for(const key of records.keys())if(key.startsWith('paired_aux_')&&!seenKeys.has(key))disposeRecord(key);
   }
 
   function install() {

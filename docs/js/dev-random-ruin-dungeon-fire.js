@@ -24,8 +24,9 @@
   function material(color, options = {}) {
     const hex='#'+(Number(color)>>>0).toString(16).padStart(6,'0'); // Source tint for reused Furniture Editor PNG textures.
     const file=options.texture||(options.metalness>.4?'iridescent_sheen.png':'carved_smooth.png'); // Authored bronze sheen or carved stone; nets request boards.png.
+    const emissive = (options.emissiveIntensity ?? 0) > 0; // Preserve intentional ember emission; ordinary baked surfaces use compositor lighting.
     const authored=window.ProceduralFurniture?.makePartMaterial?.({
-      materialTexture:file,materialLighting:'lit',materialFillEnabled:true,
+      materialTexture:file,materialLighting:emissive?'lit':'unlit',materialFillEnabled:true,
       materialFillColor:hex,materialFillMode:'always',color:hex,
     }); // Avoid introducing a parallel untextured dungeon furniture material system.
     if(authored){
@@ -39,6 +40,10 @@
       authored.side=THREE.DoubleSide;
       return authored;
     }
+    if (!emissive) return new THREE.MeshBasicMaterial({
+      color,transparent:options.transparent===true,opacity:options.opacity??1,
+      depthWrite:options.depthWrite!==false,side:THREE.DoubleSide,
+    }); // Match the authored non-emissive fallback even when the furniture factory is unavailable.
     return new THREE.MeshStandardMaterial({
       color,metalness:options.metalness??0,roughness:options.roughness??.78,
       transparent:options.transparent===true,opacity:options.opacity??1,
@@ -47,11 +52,16 @@
     });
   }
 
+  function outlineRound(mesh) {
+    mesh.layers?.enable?.(window.HobunjiRenderLayers?.SHELL_OUTLINE ?? 1); // Real curved furniture surfaces use the existing outline pass.
+    mesh.userData.shellOutline=true;
+    return mesh;
+  }
   function addRod(group, from, to, radius, mat, name) {
     const a = new THREE.Vector3(from.x,from.y,from.z), b = new THREE.Vector3(to.x,to.y,to.z);
     const direction = b.clone().sub(a), length = direction.length();
     if (length < .001) return null;
-    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius,radius,length,6),mat);
+    const mesh = outlineRound(new THREE.Mesh(new THREE.CylinderGeometry(radius,radius,length,6),mat));
     mesh.name = name || 'dungeonFire_rod';
     mesh.position.copy(a).add(b).multiplyScalar(.5);
     mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),direction.normalize());
@@ -61,21 +71,35 @@
 
   function basketBrazier(x,y,z,kind='source') {
     const group = new THREE.Group();
-    group.name = kind==='cleansing'?'kanthic_cleansing_brazier':'dungeon_fire_basket_brazier';
+    group.name = kind==='cleansing'?'kanthic_cleansing_brazier':'dungeon_fire_regular_brazier';
     group.position.set(x,y,z);
-    group.userData.interactive3D = kind==='source';
+    if (kind === 'source') {
+      group.userData.fireHazard = true; // Permanent fire contact replaces projectile-arming interactions.
+      group.userData.devRuinFootprintIgnore = true; // A low stone brazier must not create an invisible floor blocker.
+      const stone = material(0x6a6965, {texture:'carved_smooth.png'}); // Shared regular carved-stone material for the short foot and bowl.
+      const ash = material(0x42372c, {texture:'carved_smooth.png'}); // Visible coal bed indicates an always-lit heat source.
+      const foot = outlineRound(new THREE.Mesh(new THREE.CylinderGeometry(.21,.29,.23,8), stone)); // Short foot just above the floor.
+      foot.name = 'regular_brazier_foot'; foot.position.y = .12; group.add(foot);
+      const bowl = outlineRound(new THREE.Mesh(new THREE.CylinderGeometry(.42,.30,.18,9), stone)); // Broad low bowl lets a swinging torch contact the flame.
+      bowl.name = 'regular_brazier_bowl'; bowl.position.y = .31; group.add(bowl);
+      const coals = new THREE.Mesh(new THREE.CylinderGeometry(.29,.28,.035,9), ash); // Flame particle base, below the torch-contact surface.
+      coals.name = 'regular_brazier_coals'; coals.position.y = .42; group.add(coals);
+      return group;
+    }
+    group.userData.interactive3D = false;
     group.userData.devRuinInteractionType = kind==='source'?'dungeonFireSource':'dungeonFireTarget';
+    group.userData.fireHazard = kind==='source'; // Only the permanently lit Dungeon Fire source may light an adventuring torch.
     const bronze = material(0x855326,{metalness:.78,roughness:.34});
     const darkBronze = material(0x4a2c19,{metalness:.7,roughness:.48});
     const coal = material(kind==='cleansing'?0x1b3432:0x241c18,{roughness:.92,emissive:kind==='cleansing'?0x174f47:0x842600,emissiveIntensity:.5});
     const amber = material(kind==='cleansing'?0x51c9a0:0xff7a1b,{emissive:kind==='cleansing'?0x19896b:0xb62c00,emissiveIntensity:1.6,roughness:.38});
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(.23,.27,.10,10),darkBronze);
+    const base = outlineRound(new THREE.Mesh(new THREE.CylinderGeometry(.23,.27,.10,10),darkBronze));
     base.position.y=.055;base.name='bronze_brazier_foot';group.add(base);
-    const bowl = new THREE.Mesh(new THREE.CylinderGeometry(.32,.205,.29,10,1,true),bronze);
+    const bowl = outlineRound(new THREE.Mesh(new THREE.CylinderGeometry(.32,.205,.29,10,1,true),bronze));
     bowl.position.y=.245;bowl.name='bronze_basket_bowl';group.add(bowl);
-    const lowerRing = new THREE.Mesh(new THREE.TorusGeometry(.22,.035,6,12),darkBronze);
+    const lowerRing = outlineRound(new THREE.Mesh(new THREE.TorusGeometry(.22,.035,6,12),darkBronze));
     lowerRing.rotation.x=Math.PI/2;lowerRing.position.y=.12;group.add(lowerRing);
-    const upperRing = new THREE.Mesh(new THREE.TorusGeometry(.315,.034,6,12),bronze);
+    const upperRing = outlineRound(new THREE.Mesh(new THREE.TorusGeometry(.315,.034,6,12),bronze));
     upperRing.rotation.x=Math.PI/2;upperRing.position.y=.39;group.add(upperRing);
     for(let i=0;i<9;i++){
       const angle=i*Math.PI*2/9;
@@ -100,7 +124,7 @@
     const anchor=new THREE.Group(); // Reuses the player's campfire_fire emitter, attached to the physical bronze bowl.
     anchor.name='dungeon_fire_authored_campfire';anchor.position.y=.48;anchor.visible=lit;group.add(anchor);
     const flame=window.PersistentGroundFire?.attachCampfireFlame?.(anchor,{
-      scale:.78,rateScale:.62,colorA,colorB,
+      scale:.78,rateScale:.62,colorA,colorB,kanthicPuzzleBrazier:true,
     }); // Theme recolors affect particles but never replace the campfire's authored speed, size or shape.
     if(flame)world?.flames?.push(flame);
     return anchor; // Cleansing braziers keep this hidden until their plasm is burned away.
@@ -150,20 +174,8 @@
     group.name='dungeon_fire_source_brazier_'+index;
     world.group.add(group);
     attachBrazierFire(group); // Every lit dungeon ignition source has real authored campfire particles.
-    const record=addMechanismRecord({id:'dungeon-fire-source-'+index,kind:'source',group,point,armed:false});
-    record.control={
-      kind:'dungeonFireSource',object:group,promptRoot:group,
-      range:1.55,priority:34,claimAction1:true,touchIcon:'🔥',
-      label:'Ignite Next Shot',
-      onPress:()=>{
-        const armed=window.DungeonFire?.armNextProjectile?.()===true;
-        if(!armed){kit.deps?.showToast?.('Equip a ranged weapon first.',false);return;}
-        record.armed=true;
-        kit.deps?.showToast?.('Next ranged projectile ignited.',true);
-        lastEvent='source armed';
-      },
-    };
-    return record;
+    return addMechanismRecord({id:'dungeon-fire-source-'+index,kind:'source',group,point});
+    // Swing a held torch into this permanent fire hazard, then throw it at the existing DungeonFire targets.
   }
 
   function buildNet(point,ceilingY,index) {
@@ -363,6 +375,13 @@
 
   function discoverIcedDoors(kit,context) {
     if(!world||world.theme!=='tothal')return 0;
+    // The initial room's persistent, reusable brazier must exist before any ice
+    // blockade may spawn. A missing source is more serious than a missing ice prop:
+    // without it a detonated one-use Shattercask could permanently seal the door.
+    if(!world.source){
+      lastEvent='Tothal ice skipped: no reachable entrance-room ignition brazier';
+      return 0;
+    }
     const candidates=iceDoorCandidates(kit,context); // Door-kind-neutral discovery is shared by authored, generated, and modular panels.
     world.iceEligibleCount=candidates.length; // Mobile diagnostics distinguish missing door assets from a broken ice builder.
     let added=0; // Mobile snapshot exposes how many real doors acquired visual ice.
@@ -386,9 +405,9 @@
     const targetMesh=group.userData.dungeonFireParts.collider;
     const record=addMechanismRecord({id:'dungeon-fire-cleansing-brazier-'+index,kind:'cleansingBrazier',group,hitObject:targetMesh,point,radius:CLEANSING_RADIUS,cleansed:0});
     registerFireTarget(record,brazier=>{
-      if(brazier.cleansed>0)return false;
+      if(brazier.activated)return false;
       brazier.cleansed=window.DevRandomRuinLichThemes?.clearPlasmRadius?.(point.x,point.z,brazier.radius)||0;
-      if(!brazier.cleansed){lastEvent='cleansing brazier burned but no plasm in radius';return false;}
+      brazier.activated=true; // Ordinary carried fire may already have cleared the tiles; a valid ignition must still complete the fixture.
       const parts=group.userData.dungeonFireParts;
       parts.ember.material.color.setHex(0x72ffbd);
       parts.pilot.visible=true;
@@ -447,9 +466,17 @@
     if(sourcePoint)world.source=buildSourceBrazier(kit,sourcePoint,0);
     const netRooms=[rooms[Math.min(rooms.length-1,1)]||rooms[0]];
     if(rooms.length>=4&&rooms[rooms.length-1]!==netRooms[0])netRooms.push(rooms[rooms.length-1]);
-    netRooms.forEach((room,index)=>{
-      const point=choosePoint(kit,context,room,index?'alternate':'edge')||sourcePoint;
-      if(point)buildNet(point,world.ceilingY,index);
+    const netPoints=[]; // Keep optional fire rewards separated from their fuel and one another.
+    if(sourcePoint)netRooms.forEach((room,index)=>{
+      const candidates=[room,...rooms.filter(candidate=>candidate!==room)];
+      let point=null; // If this room has no sufficiently distant supported site, try another room rather than spawning on the ignition source.
+      for(const candidate of candidates){
+        point=floorPoints(kit,context,candidate)
+          .filter(p=>distanceSq(p,sourcePoint)>=25&&netPoints.every(other=>distanceSq(p,other)>=4))
+          .sort((a,b)=>distanceSq(b,sourcePoint)-distanceSq(a,sourcePoint)||a.x-b.x||a.z-b.z)[0]||null;
+        if(point)break;
+      }
+      if(point){netPoints.push(point);buildNet(point,world.ceilingY,index);}
     });
     buildThemeMechanisms(kit,context);
     // Nets, braziers and icicle shells are intentionally non-blocking; only Tothal ice walls register a solid footprint.
@@ -500,7 +527,7 @@
       }
     }
     for(const record of world.records){
-      if(record.kind==='cleansingBrazier'&&record.cleansed>0){
+      if(record.kind==='cleansingBrazier'&&record.activated){
         const pilot=record.group.userData?.dungeonFireParts?.pilot;
         if(pilot)pilot.visible=true;
       }
@@ -508,15 +535,14 @@
   }
 
   function controls(kit) {
-    if(!world?.source||!window.RangedWeapons?.equippedRangedKey?.())return [];
-    return [world.source.control];
+    return []; // Ordinary fire hazards no longer intercept Action 1 to ignite the next ranged projectile.
   }
 
   function snapshot() {
     if(!world)return {active:false,lastEvent};
     return {
       active:true,theme:world.theme,
-      source:world.source?{id:world.source.id,armed:window.DungeonFire?.debugSnapshot?.().armed===true,at:world.source.point}:null,
+      source:world.source?{id:world.source.id,fireHazard:world.source.group?.userData?.fireHazard===true,height:.43,at:world.source.point}:null,
       iceWalls:world.walls.map(wall=>({id:wall.id,doorType:wall.doorType,phase:wall.phase,blocking:wall.blocking,elapsed:+wall.elapsed.toFixed(2),growth:+(wall.icePlacement.iceLayer.userData.iceGrowthProgress??1).toFixed(3),spikes:wall.icePlacement.iceLayer.userData.surfaceGrowthStats?.spikes||0})), // No devtools required to inspect melting or generated ice.
       iceDiscovery:{eligible:world.iceEligibleCount,attempts:world.iceScanTries,spawned:world.walls.length}, // Diagnoses scenes with no matching physical door.
       nets:world.records.filter(record=>record.kind==='net').map(record=>({id:record.id,phase:record.phase,payload:record.burden?.id||null,payloadPending:record.payloadPending,unavailable:!!record.payloadUnavailable,visual:record.group?.children?.some(mesh=>mesh.userData?.dungeonNetAtlas)?'sprite-frustum':'fallback-cords'})),
@@ -561,7 +587,7 @@
   SP.registerComposer({id:'dungeonFire',buildRooms,fixtureKinds:FIXTURE_KINDS,buildFixture,update,controls,snapshot,clear});
   window.DevRandomRuinDungeonFire=Object.freeze({
     snapshot,clear,
-    armNextProjectile:()=>window.DungeonFire?.armNextProjectile?.()===true,
+    litSourceObjects:()=>world?.source?.group?.parent ? [world.source.group] : [], // Live-only; cleared ruins never expose stale torch fuel.
     setPayloadKind:kind=>{const value=String(kind||'').trim();if(!value)return false;payloadKind=value;return true;}, // Applies to the next generated net/icicle set; custom kinds use Shattercasks.registerBurdenFactory/ImpactHandler.
     releaseBurden:recordId=>{
       const record=world?.records?.find(item=>item.id===recordId);

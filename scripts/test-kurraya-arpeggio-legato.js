@@ -142,7 +142,7 @@ assert.match(host,/lyre-performance\.html\?v=[A-Za-z0-9_-]+/,
 let tailNow = 300; // Controlled transport timestamp used to reproduce a lost pulse timer and later re-entry.
 const armedTailTimers = []; // Records the actual subdivision targets and deadlines without starting browser timers.
 const tailState = {
-  pluckInputMode:'arp-forward-8', pluckGeneration:6, pluckStep:7, pluckLegatoHandoffs:0,
+  game:{active:false}, pluckInputMode:'arp-forward-8', pluckGeneration:6, pluckStep:7, pluckLegatoHandoffs:0,
   pluckTimer:null, pluckNextPulseAt:0, autoReleaseTail:null
 };
 const tailHarness = {
@@ -150,7 +150,7 @@ const tailHarness = {
   nowMs:() => tailNow,
   PULSE_LOOKAHEAD_MS:90,
   pluckIntervalMs:() => 125,
-  sharedTransportData:()=>({performanceElapsedMs:tailNow}),
+  sharedTransportData:()=>({transportElapsedMs:tailNow,countInMs:0}),
   nextSharedBeatAt:()=>1000,
   canUseCompatibilitySampler:() => false, // AudioContext mode must not apply lookahead to silent end-of-beat cleanup.
   setTimeout:(callback,delay) => {armedTailTimers.push({callback,delay});return armedTailTimers.length;},
@@ -201,6 +201,7 @@ const primedChannels = []; // Records which mobile voices require their first us
 const compatibility = {
   state:compatibilityState, AUTO_PICK_COMPAT_VOICES:8,PULSE_LOOKAHEAD_MS:90,
   nowMs: () => 500,
+  nextSharedBeatAt: () => 1000,
   canUseCompatibilitySampler:() => compatibilityState.playbackEngine === 'compat',
   primeGestureMediaChannel:key => {
     primedChannels.push(key);
@@ -227,4 +228,122 @@ assert.match(pulseSource,/nextAutomaticMediaChannel\(\)/,
   'automated notes and strums must use the rotating mobile media channels rather than one shared voice');
 assert.match(engine,/primeAutomaticMediaChannels\(\); \/\/ The human note press authorizes the entire mobile polyphony pool/,
   'mobile notes should prepare polyphony within the next real human gesture');
+// Exercise actual tap timing and scheduling with a deterministic shared clock.
+let gridNow = 0; // Simulated monotonic transport time for taps, release and lookahead.
+const gridTimers = []; // Captures the callback deadline rather than using wall-clock timers.
+const gridState = {game:{active:false},pluckInputMode:'arp-forward-16',pluckGeneration:1,pluckStep:0,pluckTimer:null,pluckNextPulseAt:0,autoReleaseTail:null};
+const gridHarness = {
+  state:gridState, PULSE_LOOKAHEAD_MS:90,
+  FRETTED_PLUCK_MODES:{'arp-forward-8':{division:2},'arp-forward-16':{division:4}},
+  nowMs:()=>gridNow,
+  sharedTransportData:()=>({transportElapsedMs:gridNow,quarterBeatMs:500,countInMs:0}),
+  pluckIntervalMs:mode=>mode==='arp-forward-8'?250:125,
+  automaticPatternDefinition:()=>({kind:'arp'}),
+  canUseCompatibilitySampler:()=>false,
+  setTimeout:(callback,delay)=>{gridTimers.push({callback,delay});return gridTimers.length;},
+  clearTimeout:()=>{}, playFrettedPluckPulse:()=>{},
+  automaticPluckLabel:()=> 'Forward Roll', noteMidi:()=>60, midiName:()=> 'C4',
+  refs:{transportStatus:{}}, log:()=>{}
+};
+vm.runInNewContext([
+  extractFunction('automaticTapTiming'),extractFunction('nextSharedBeatAt'),
+  extractFunction('nextAutomaticSubdivisionAt'),extractFunction('automaticPulseTimerDelay'),
+  extractFunction('armAutomaticPulseAt'),extractFunction('scheduleFrettedPluckContinuation'),
+  extractFunction('beginAutoReleaseTail')
+].join('\n')+'\nthis.timing=automaticTapTiming; this.schedule=scheduleFrettedPluckContinuation; this.release=beginAutoReleaseTail; this.delay=automaticPulseTimerDelay;',gridHarness);
+for (const [mode,pressedAt,expectedAttacks,expectedNext] of [
+  ['arp-forward-8',30,2,250],
+  ['arp-forward-8',310,1,500],
+  ['arp-forward-16',30,4,125],
+  ['arp-forward-16',140,3,250],
+  ['arp-forward-16',310,2,375],
+  ['arp-forward-16',440,1,500]
+]) {
+  gridNow=pressedAt;
+  Object.assign(gridState,{pluckInputMode:mode,pluckTimer:null,pluckNextPulseAt:0,autoReleaseTail:null});
+  const timing=gridHarness.timing(gridNow); // Nearest-beat scoring is independent of the playback anchor.
+  assert.equal(timing.beatAnchorAt,0,'even a late tap belongs to the current beat');
+  assert.equal(timing.errorMs,pressedAt<=250?pressedAt:pressedAt-500,'retain nearest-beat scoring');
+  const fret={noteIndex:0,modeOffset:0,pressedAt,beatAnchorAt:timing.beatAnchorAt,beatMs:timing.beatMs,tapErrorMs:timing.errorMs};
+  const scheduled=gridHarness.schedule(gridState.pluckGeneration,fret);
+  assert.equal(scheduled.totalTapAttacks,expectedAttacks,mode+' at '+pressedAt+'ms');
+  assert.equal(gridState.pluckNextPulseAt,expectedNext);
+  gridNow+=5;
+  assert.ok(gridHarness.release(fret,'tap'));
+  assert.equal(gridState.autoReleaseTail.stopAt,500,'a quick release must not extend into the following beat');
+  assert.equal(gridState.pluckNextPulseAt,expectedNext,'release preserves the next unplayed subdivision or silent cleanup');
+  if(expectedNext===500)assert.equal(gridTimers.at(-1).delay,500-gridNow,'boundary cleanup is not scheduled early');
+}
+gridNow=440;
+gridState.autoReleaseTail=null;
+assert.equal(gridHarness.delay(500),60,'held roll must not queue a new-beat attack before release is known');
+assert.equal(gridHarness.delay(625),95,'interior subdivisions retain Web Audio lookahead');
+// Run the real continuation callbacks with fake time and audio, not just the initial scheduling calculation.
+const liveTimers = new Map(); // Owns pending timeout callbacks and supports actual cancellation.
+const liveAttacks = []; // Records every dispatched subdivision and its intended audio time.
+let liveNow = 0, liveTimerId = 0, compatibilityPlayback = false; // Fake transport and sampler state.
+const liveState = {game:{active:false},pluckInputMode:'arp-forward-16',pluckGeneration:1,pluckStep:0,pluckTimer:null,pluckNextPulseAt:0,pluckLastQueuedAt:0,autoReleaseTail:null,pluckLegatoHandoffs:0,previewCounter:0,paused:false};
+let liveFret = null; // Most recently held physical input; released tails use the actual engine fallback.
+const liveHarness = {
+  state:liveState,PULSE_LOOKAHEAD_MS:90,HOSTED_FLUTE_PERFORMANCE:false,
+  FRETTED_PLUCK_MODES:{'arp-forward-16':{division:4}},
+  nowMs:()=>liveNow,sharedTransportData:()=>({transportElapsedMs:liveNow,quarterBeatMs:500,countInMs:0}),
+  pluckIntervalMs:()=>125,automaticPatternDefinition:()=>({kind:'arp'}),
+  currentFretData:()=>liveFret,usesAutomaticPluckInput:()=>true,
+  canUseCompatibilitySampler:()=>compatibilityPlayback,nextAutomaticMediaChannel:()=> 'media',
+  setTimeout:(callback,delay)=>{const id=++liveTimerId;liveTimers.set(id,{callback,at:liveNow+delay});return id;},
+  clearTimeout:id=>liveTimers.delete(id),
+  automaticPatternSteps:midi=>({steps:[{type:'note',midi,velocity:1}],label:'roll'}),
+  playAuditoryOnlyMidi:(midi,key,gain,channel,count,target)=>{liveAttacks.push({midi,target,dispatched:liveNow});return null;},
+  automaticPluckLabel:()=> 'Forward Roll',noteMidi:index=>60+index,midiName:String,
+  refs:{transportStatus:{}},log:()=>{},updateLayoutControlUI:()=>{},updatePitchLabels:()=>{}
+};
+vm.runInNewContext([
+  extractFunction('automaticTapTiming'),extractFunction('nextSharedBeatAt'),
+  extractFunction('nextAutomaticSubdivisionAt'),extractFunction('automaticPulseTimerDelay'),
+  extractFunction('armAutomaticPulseAt'),extractFunction('scheduleFrettedPluckContinuation'),
+  extractFunction('beginAutoReleaseTail'),extractFunction('automaticPlaybackFretData'),
+  extractFunction('playFrettedPluckPulse',true),extractFunction('stopFrettedPluck'),
+  extractFunction('retainFrettedPluckPulse')
+].join('\n')+'\nthis.timing=automaticTapTiming; this.schedule=scheduleFrettedPluckContinuation; this.release=beginAutoReleaseTail; this.stop=stopFrettedPluck; this.handoff=retainFrettedPluckPulse;',liveHarness);
+function advanceLive(to) {
+  let iterations=0; // Guard against runaway rescheduling at the same timestamp.
+  while (true) {
+    const next=[...liveTimers].sort((a,b)=>a[1].at-b[1].at)[0];
+    if (!next || next[1].at>to) break;
+    assert.ok(++iterations<100,'pulse scheduler must make forward progress');
+    liveNow=next[1].at; liveTimers.delete(next[0]); next[1].callback();
+  }
+  liveNow=to;
+}
+function startLive(at) {
+  liveHarness.stop(false); liveTimers.clear(); liveAttacks.length=0; liveNow=at;
+  const timing=liveHarness.timing(at);
+  liveFret={noteIndex:0,modeOffset:0,pressedAt:at,beatAnchorAt:timing.beatAnchorAt,beatMs:timing.beatMs};
+  liveHarness.schedule(liveState.pluckGeneration,liveFret);
+}
+function releaseLive(at) {
+  advanceLive(at); const fret=liveFret;liveFret=null;assert.ok(liveHarness.release(fret,'tap'));
+}
+for (const compat of [false,true]) {
+  compatibilityPlayback=compat;
+  startLive(30);releaseLive(40);advanceLive(510);
+  assert.deepEqual(liveAttacks.map(a=>a.target),[125,250,375],'quick release plays all remaining subdivisions exactly once');
+  assert.equal(liveState.autoReleaseTail,null,'tail ends at the shared boundary');
+  assert.equal(liveTimers.size,0,'released tail leaves no pending pulse timers');
+  startLive(310);releaseLive(320);advanceLive(510);
+  assert.deepEqual(liveAttacks.map(a=>a.target),[375],'late tap still plays the last subdivision');
+  startLive(30);releaseLive(490);advanceLive(510);
+  assert.deepEqual(liveAttacks.map(a=>a.target),[125,250,375],'release inside Web Audio lookahead must not leak a new-beat note');
+  startLive(30);advanceLive(510);releaseLive(520);advanceLive(1010);
+  assert.deepEqual(liveAttacks.map(a=>a.target),[125,250,375,500,625,750,875],'held note continues into the beat in which it is released');
+}
+compatibilityPlayback=false;
+startLive(30);releaseLive(300); // 375ms attack was already submitted at 285ms.
+assert.equal(liveState.pluckLastQueuedAt,375);
+advanceLive(320);liveFret={noteIndex:1,modeOffset:0,pressedAt:320};
+assert.ok(liveHarness.handoff('new tap after queued last subdivision'));
+releaseLive(330);advanceLive(510);
+assert.deepEqual(liveAttacks.map(a=>a.target),[125,250,375],'rapid reentry must not duplicate a queued subdivision');
+assert.equal(liveTimers.size,0);
 console.log('Kurraya arpeggio legato regression checks passed.');

@@ -5,7 +5,9 @@
     "mao-ao": 40,
     "mashtzarr": 35,
     "engh-sho": 20,
-    "tletingan": 5
+    "tletingan": 3.9583333333333335,
+    "nuhongan": 0.7916666666666666,
+    "longoran": 0.25
   },
   "clothingPool": {
     "_comment": "Slots + item ids intersected against each rolled species' own docs/config/species/<id>.json allowedCosmetics/cosmeticWeights at generation time -- a species that doesn't whitelist an item here (e.g. mashtzarr and hats) just never rolls it, no per-species override needed here. Exception: banditExclusiveIds (see below) bypass that whitelist check entirely.",
@@ -80,6 +82,11 @@
       "chancePerGrunt": 0.06,
       "maxPerCamp": 1,
       "speciesId": "tletingan",
+      "speciesWeights": {
+        "tletingan": 79.16666666666667,
+        "nuhongan": 15.833333333333334,
+        "longoran": 5
+      },
       "label": "Slagothim Beastmaster",
       "companionCreatureKey": "dabinggi-hound",
       "companionHealthMultiplier": 0.6,
@@ -89,7 +96,7 @@
     }
   },
   "weaponMetalTierRangeByRank": {
-    "_comment": "A bandit's actual held weapon: a random TOOL_SHAPE_DEFS shape (the same hatchet/fishing-mace/fishing-spear/pick-shovel improvised-weapon pool the player fights with -- this game has no dedicated 'sword' item) crafted from a random METAL_DEFS verdigris metal whose tier falls in this [min,max] range for the bandit's rank, bumped by +1 per difficulty tier (clamped to the strongest verdigris metal tier) -- 'their weapons have mastery ranks too, with randomly chosen upgrades, tied to their rank within the gang.' Drives both the rendered weapon prop and an attackDamage bump via game.js's own metalDmgMultiplier, and the weapon shape's own dmgType (sharp/blunt) replaces the flat hardcoded attackTag.",
+    "_comment": "Actual rolled metal still controls weapon appearance and armor. Each two enemy danger tiers expand the available metal ceiling by one step (up to leaded bronze). Metal reinforcement grade rises at the same cadence, from I to IV, using the same multiplier as player weapons.",
     "grunt": [
       1,
       2
@@ -99,8 +106,8 @@
       4
     ],
     "captain": [
-      4,
-      7
+      3,
+      4
     ],
     "flasker": [
       1,
@@ -140,7 +147,7 @@
     "flasker": 0
   },
   "masteryBaseByRank": {
-    "_comment": "Added to the current difficulty tier (see difficultyTiers below) and clamped to the tool mastery system's real 0-5 range (game.js MASTERY_XP_THRESHOLDS) to get a bandit's weapon mastery level.",
+    "_comment": "Added to floor(dangerTier / 2), capped at 5, so mastery and held ability power advance across eight danger tiers without maxing out halfway through.",
     "grunt": 0,
     "lieutenant": 1,
     "captain": 2,
@@ -153,6 +160,36 @@
     "captain": 2,
     "flasker": 0
   },
+  "trinketLoadout": {
+    "_comment": "Enemy trinkets are rolled once per generated humanoid, from the same TrinketSystem catalog and base 8-point budget as players. Only effects supported by the shared ResourceSystem or bandit hit path are eligible. No new rigs, AI scans, guaranteed loot, or independent stat copies.",
+    "chanceByRank": {
+      "grunt": 0.1,
+      "flasker": 0.12,
+      "lieutenant": 0.38,
+      "captain": 0.65
+    },
+    "chancePerTier": 0.06,
+    "extraChancePerTier": 0.1,
+    "maxByRank": {
+      "grunt": 1,
+      "flasker": 1,
+      "lieutenant": 2,
+      "captain": 3
+    },
+    "pool": [
+      "wanderersAnklet",
+      "herbalistsPendant",
+      "guardiansBrooch",
+      "runnersCord",
+      "masonsRing",
+      "defendersBrooch",
+      "brawlersRing",
+      "unstableBalance",
+      "hollowLungs",
+      "falseCourage",
+      "glassFang"
+    ]
+  },
   "statWeakenMultiplierByRank": {
     "_comment": "Applied to attackDamage/maxHealth relative to the tier-scaled captain baseline -- 'their abilities are weakened for all except their camp's bandit captain'. Grunts in particular should read as genuinely weak fodder next to a captain, not just a smaller version of the same fighter.",
     "grunt": 0.35,
@@ -161,20 +198,98 @@
     "flasker": 0.5
   },
   "difficultyTiers": {
-    "_comment": "tier = floor(distanceFromWildernessEntrance / tierDistanceTiles), clamped to maxTier. Added to masteryBaseByRank per rank, and multiplies statWeakenMultiplierByRank's result by (1 + tier*tierStatBonus) so camps farther from town hit harder in both mastery-driven ability access and raw stats.",
-    "tierDistanceTiles": 14,
-    "maxTier": 3,
-    "tierStatBonusPerTier": 0.12
+    "_comment": "Eight danger tiers (0-7), one per 12 tiles from the wilderness entrance. Every tier adds modest stats; every TWO tiers improves the mastery and weapon-grade bands. Higher danger is driven primarily by better gear/abilities, not huge health inflation. Existing camp rank roles and loot tables stay unchanged.",
+    "tierDistanceTiles": 12,
+    "maxTier": 7,
+    "tierStatBonusPerTier": 0.06
+  },
+  "combatPursuit": {
+    "_comment": "Ordinary bandits pursue faster than the starting player's run, rather than standing on distant waiting rings. Movement still passes through the existing terrain/armor/debuff and player collision systems. Mine Ghouls/special non-bandit callers retain their own stat curves.",
+    "baseChaseSpeedPxS": 290,
+    "chaseBonusPerTierPxS": 6,
+    "aggroRangeTiles": 8.5,
+    "leashRangeTiles": 16,
+    "standoffMaxTiles": 3.6,
+    "standoffTierStepTiles": 0.2
+  },
+  "quickAttackTuning": {
+    "_comment": "Only an equipped Quick Attack's own bonus condition enables it. Exhaust Cutter / Mercy Spike select more often with difficulty tier; Backstab Flick instead attempts tactical flanking and fires when behind. Flank and pursuit behavior preserves the existing two active melee slots.",
+    "baseChance": 0.2,
+    "bonusPerTier": 0.09,
+    "backstabFlankMaxSeconds": 2,
+    "backstabRetrySeconds": 2.5
   },
   "campLifecycle": {
     "_comment": "How many simultaneous camps a wilderness zone with bandit_camp locales can host, and camp-clearing state used by docs/js/temporary-locales.js release()/re-stamp.",
     "maxCampsPerZone": 2,
     "tentsCountTowardClear": true,
     "tentBurnSeconds": 8,
+    "tentEscapeReserveFraction": 0.5,
+    "tentEscapeBurningFraction": 0.35,
+    "tentBurnRapport": 10,
+    "caveReplacementFraction": 0.5,
     "simpleHydraDelaySeconds": 5
   },
   "statMultiplierByRankAndTier": {
-    "_comment": "Rank multiplier for [1-star, 2-star, 3-star, 4-star] camps, applied before the ordinary per-tier bonus. The 1-star captain has about 4.5x a grunt's raw health/damage and 2.45x a lieutenant's, comparable to the effective boss-vs-fodder gap produced by Skyrim bandit chiefs' higher health, equipment and perks. The gap tapers at high stars so veteran lieutenants remain meaningful.",
+    "_comment": "Existing attack damage and Stamina scaling for each bandit rank and tier. Weak humanoids use separate healthMultiplierByRankAndTier for durability, so increasing their HP does not also increase their damage or attack budget.",
+    "grunt": [
+      0.24,
+      0.27,
+      0.31,
+      0.35,
+      0.39,
+      0.43,
+      0.47,
+      0.51
+    ],
+    "lieutenant": [
+      0.42,
+      0.47,
+      0.53,
+      0.59,
+      0.65,
+      0.7,
+      0.74,
+      0.78
+    ],
+    "captain": [
+      1.28,
+      1.27,
+      1.26,
+      1.245,
+      1.23,
+      1.215,
+      1.2,
+      1.18
+    ],
+    "flasker": [
+      0.45,
+      0.49,
+      0.52,
+      0.56,
+      0.59,
+      0.63,
+      0.66,
+      0.69
+    ]
+  },
+  "healthMultiplierByRankAndTier": {
+    "_comment": "Health-only rank curves for ordinary humanoids. Grunts survive a basic starting combo; lieutenants and flaskers remain tougher without raising their attack damage or Stamina. Captains fall back to statMultiplierByRankAndTier unchanged. The legacy Ghoul mine curves always take precedence.",
+    "grunt": [0.43,0.45,0.47,0.49,0.51,0.53,0.55,0.57],
+    "lieutenant": [0.72,0.74,0.76,0.78,0.81,0.83,0.85,0.87],
+    "flasker": [0.62,0.64,0.66,0.69,0.72,0.75,0.77,0.79]
+  },
+  "flasker": {
+    "_comment": "Flaskers roll two distinct authored throwable alchemy recipes once at spawn. AI throws do not consume this loadout; corpse loot guarantees several of the same two types.",
+    "loadoutSize": 2,
+    "minThrowRangeTiles": 2.25,
+    "maxThrowRangeTiles": 10,
+    "throwCooldownSeconds": 2.35,
+    "lootMinPerType": 2,
+    "lootMaxPerType": 4
+  },
+  "legacyMineRankMultipliersByRank": {
+    "_comment": "Original four wilderness danger rank curves, retained ONLY for Ghouls in the ten-band mine. The original tierStatBonus of 0.12 per floor band remains; eight new bandit tiers must not alter the deep mine's authored combat.",
     "grunt": [
       0.28,
       0.33,
@@ -199,14 +314,5 @@
       0.59,
       0.66
     ]
-  },
-  "flasker": {
-    "_comment": "Flaskers roll two distinct authored throwable alchemy recipes once at spawn. AI throws do not consume this loadout; corpse loot guarantees several of the same two types.",
-    "loadoutSize": 2,
-    "minThrowRangeTiles": 2.25,
-    "maxThrowRangeTiles": 10,
-    "throwCooldownSeconds": 2.35,
-    "lootMinPerType": 2,
-    "lootMaxPerType": 4
   }
 }

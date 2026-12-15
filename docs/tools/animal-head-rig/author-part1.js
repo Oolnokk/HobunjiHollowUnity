@@ -2,7 +2,7 @@
 const STORAGE_KEY='hobunji_animal_head_rigs_v1'; // Shared with the game's animal head-rig runtime for same-origin testing.
 const UNSET=256; // Influence: body fallback. Material channels: inherit the current Influence weight.
 const GRID_MAX=128; // Default longest paint-grid dimension; enough detail for heads while keeping exported JSON compact.
-const RUNTIME_RIGGER_SPECIES=Object.freeze({puktuk:Object.freeze({label:'Puktuk',baselineIds:Object.freeze(['gar-wolf']),hostile:false,diet:'predator',modelWidth:2.1,spriteAspect:0.43636}),'voorg-ass':Object.freeze({label:'Voorg-Ass',baselineIds:Object.freeze(['uumkaoii-wild','uumkaoii']),hostile:false,diet:'prey'})}); // Runtime-only species absent from the older static bestiary.
+const RUNTIME_RIGGER_SPECIES=Object.freeze({puktuk:Object.freeze({label:'Puktuk',baselineIds:Object.freeze(['gar-wolf']),hostile:false,diet:'predator',modelWidth:2.1,spriteAspect:0.43636}),'voorg-ass':Object.freeze({label:'Voorg-Ass',baselineIds:Object.freeze(['uumkaoii-wild','uumkaoii']),hostile:false,diet:'prey',modelWidth:1.5,spriteAspect:1,sprites:{idle:'assets/creaturesprites/voorg-ass_idle.png',run:['assets/creaturesprites/voorg-ass_run1.png','assets/creaturesprites/voorg-ass_run2.png']}}),moot:Object.freeze({label:'Moot',baselineIds:Object.freeze(['gar-wolf']),hostile:false,diet:'prey',modelWidth:1.7*(1295/1617),spriteAspect:920/1295,sprites:{idle:'assets/creaturesprites/moot_idle.png',run:['assets/creaturesprites/moot_run1.png','assets/creaturesprites/moot_run2.png']}})}); // Runtime-only species absent from the static bestiary; Voorg-Ass and Moot appear even if gameplay registers them later.
 const $=id=>document.getElementById(id); // Short DOM helper used throughout the author.
 const paintCanvas=$('paintCanvas'),paintCtx=paintCanvas.getContext('2d'); // Interactive undeformed authoring canvas.
 const previewCanvas=$('previewCanvas'),previewCtx=previewCanvas.getContext('2d'); // Read-only live deformation preview canvas.
@@ -13,6 +13,8 @@ const deepClone=v=>v==null?v:JSON.parse(JSON.stringify(v)); // Preserves arbitra
 const pretty=v=>JSON.stringify(v,null,2); // Canonical human-readable export formatting.
 const lerp=(a,b,t)=>a+(b-a)*t; // Brush-strength interpolation used by Influence and material reduction/restore.
 let drawScheduled=false; // Coalesces rapid brush pointer events so the always-live deformation preview redraws at most once per animation frame.
+let previewImageForAnimal = image => image; // Remains a no-op until the separate baby preview bridge is loaded after all existing author parts.
+let previewSplitLayerCanvases = () => splitLayerCanvases(); // Preview-only adapter; normal paint/composite splitting retains its unwarped source coordinates.
 
 function setStatus(message,ok=true){const n=$('status');n.textContent=message;n.className='status '+(ok?'ok':'error')}
 function sourceSize(){const i=state.image;return i?{width:i.naturalWidth||i.width,height:i.naturalHeight||i.height}:{width:0,height:0}}

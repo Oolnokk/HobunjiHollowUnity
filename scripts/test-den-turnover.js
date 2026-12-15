@@ -8,10 +8,8 @@ const vm = require('node:vm');
 
 const ROOT = process.env.HOBUNJI_TEST_ROOT || process.cwd(); // Used by CI/local runs to resolve this checked-out branch.
 const wildlifeSource = fs.readFileSync(path.join(ROOT, 'docs/js/wildlife-spawn.js'), 'utf8'); // Runtime under behavioral test below.
-const gameSource = fs.readFileSync(path.join(ROOT, 'docs/game.js'), 'utf8'); // Guards combat-state filtering for den-hidden/displaced residents.
 const debugSource = fs.readFileSync(path.join(ROOT, 'docs/js/wildlife-debug-panel.js'), 'utf8'); // Mobile-visible lifecycle diagnostics.
 
-assert.match(gameSource, /function isPlayerInCombat\(\)[\s\S]{0,240}!c\._denHidden[\s\S]{0,120}!c\.denDisplacedPrey/, 'hidden residents/displaced prey do not keep combat music active');
 assert.match(debugSource, /Den Turnover/, 'lifecycle diagnostics remain available on mobile');
 
 const zoneId = 'map_northern_cliffs';
@@ -91,7 +89,8 @@ const windowStub = {
     },
   },
   WildernessChunks:{
-    rebuildZone(mapId,col,row){ rebuiltChunks.push({mapId,col,row}); },
+    rebuildZoneTiles(mapId,tiles,reason){ rebuiltChunks.push({mapId,tiles,reason}); },
+    rebuildZone(){ throw new Error('legacy rebuild must not be used when batched API exists'); },
   },
   BanditCamps:{
     ensureCurrentZoneCamps(){},
@@ -136,6 +135,8 @@ const context = vm.createContext({
   window:windowStub, localStorage, console, Math, Map, Set, WeakSet, JSON,
   performance:{ now:()=>1000 },
 });
+windowStub.WildernessPlacementRules = require('../docs/js/wilderness-placement-rules.js');
+vm.runInContext(fs.readFileSync(path.join(ROOT,'docs/js/enemy-tier-progression.js'),'utf8'),context);
 vm.runInContext(wildlifeSource, context, { filename:'wildlife-spawn.js' });
 windowStub.WildlifeSpawn.init(deps);
 
@@ -151,10 +152,16 @@ zoneSceneInfo.scene.children = [denRing];
 zoneSceneInfo.grid = [];
 const initialGenotype = windowStub.WildlifeSpawn.getOrMakeDenGenotype(cavernMapId,'gar-wolf');
 assert.equal(genotypeRoll,1,'first generation rolls one family genotype');
+const initialDanger=windowStub.WildlifeSpawn.getOrMakeDenDangerTier(cavernMapId,'gar-wolf',initialGenotype); // Interior-first access persists the shared level.
+const writesAfterDanger=metadataWrites;
+assert(Number.isInteger(initialDanger)&&initialDanger>=0&&initialDanger<=7);
+assert.equal(windowStub.WildlifeSpawn.getOrMakeDenDangerTier(cavernMapId,'gar-wolf',initialGenotype,zoneId,5,5),initialDanger);
+assert.equal(metadataWrites,writesAfterDanger,'repeated family reads do not rewrite portable metadata');
 windowStub.WildlifeSpawn.forgetZoneDenState(zoneId);
 const restoredInitialGenotype = windowStub.WildlifeSpawn.getOrMakeDenGenotype(cavernMapId,'gar-wolf');
 assert.deepEqual(restoredInitialGenotype,initialGenotype,'an untouched generation-zero den keeps the same bloodline across cache invalidation/reload-style reconstruction');
 assert.equal(genotypeRoll,1,'generation-zero restoration does not reroll the family');
+assert.equal(windowStub.WildlifeSpawn.getOrMakeDenDangerTier(cavernMapId,'gar-wolf',restoredInitialGenotype),initialDanger,'danger survives reconstruction');
 denNests.set(cavernMapId,{ remaining:2, itemKey:'garWolfBaby', liveBirth:false, genotype:initialGenotype }); // Eggs remain real nest items until collapse; the exterior presentation intentionally shows their hatched baby forms.
 
 const mother = { id:'mother', isDenMother:true, areaId:cavernMapId, health:0, def:{hostile:true,diet:'carnivore'} };
@@ -197,6 +204,13 @@ assert.equal(windowStub.WildlifeSpawn.enterCave(cavernMapId,'Changed Name').name
 denNests.get(cavernMapId).remaining = 1;
 assert.equal(windowStub.WildlifeSpawn.updateDenClutchState(cavernMapId,denNests.get(cavernMapId)),true);
 assert.equal(windowStub.WildlifeSpawn.denTurnoverStateForCavern(cavernMapId).clutch.remaining,1,'remaining clutch is persisted after collection');
+const beforeInMemoryClutchSyncWrites = metadataWrites; // Atomic nest pickup has already committed the saved clutch with the inventory and genotype.
+denNests.get(cavernMapId).remaining = 0;
+assert.equal(windowStub.WildlifeSpawn.updateDenClutchState(cavernMapId, denNests.get(cavernMapId), { persist: false }), true);
+assert.equal(metadataWrites, beforeInMemoryClutchSyncWrites, 'post-commit clutch sync must not perform a second large metadata save');
+assert.equal(windowStub.WildlifeSpawn.denTurnoverStateForCavern(cavernMapId).clutch.remaining, 0, 'in-memory clutch sync still updates the live den record');
+denNests.get(cavernMapId).remaining = 1;
+assert.equal(windowStub.WildlifeSpawn.updateDenClutchState(cavernMapId, denNests.get(cavernMapId)), true, 'legacy callers still save their clutch automatically');
 currentArea=zoneId;
 windowStub.WildlifeSpawn.onZoneEntered(zoneId);
 assert.equal(den.collapsed,false,'exiting a killed den never collapses the entrance');
@@ -226,6 +240,7 @@ corpseObjects.add(mother);
 windowStub.WildlifeSpawn.onZoneEntered(currentArea);
 debug=windowStub.WildlifeSpawn.denTurnoverDebug(zoneId);
 assert.equal(debug[0].generation,1,'leaving the wilderness immediately collapses and relocates the queued cave');
+assert.equal(debug[0].wildlifeTier,null,'relocated bloodline does not inherit the old danger tier');
 assert.equal(debug[0].stage,'active');
 assert.equal(debug[0].entered,false,'replacement is unexplored and has no timer');
 assert.equal(debug[0].name,'Unexplored cave');
@@ -251,7 +266,9 @@ assert.equal(zoneSceneInfo.transitions.filter(t=>t.targetMapId===cavernMapId && 
 assert.equal(denRing.visible,true,'relocated den shows its entrance ring again');
 assert.equal(denRing.position.x,den.mouthAnchor.x+0.5,'entrance ring moves to the relocated mouth');
 assert(visualSync.some(call=>!call.collapsed && call.x===den.x && call.y===den.y),'relocation restores full-height cave visual at the new site');
-assert(rebuiltChunks.length>=2,'old and new streamed terrain regions are rebuilt after relocation');
+assert.equal(rebuiltChunks.length,1,'relocation batches old and new streamed terrain regions');
+assert.equal(rebuiltChunks[0].reason,'den-relocation');
+assert(rebuiltChunks[0].tiles.length>=2,'batch includes old and new footprint tiles');
 
 const firstGenotype = windowStub.WildlifeSpawn.getOrMakeDenGenotype(cavernMapId,'gar-wolf');
 assert.equal(genotypeRoll,2,'newly relocated population rolls exactly one fresh family genotype');

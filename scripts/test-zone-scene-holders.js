@@ -28,14 +28,18 @@ function slice(source, from, to) {
   const forgetFn = slice(source, 'function forgetScene(scene) {', 'window.HeldObjectRenderOrder = {');
   const context = vm.createContext({});
   vm.runInContext(`${registryClass}
-    const heldRegistry = new SceneRegistry(), groundRegistry = new SceneRegistry(), topFaceGroundRegistry = new SceneRegistry(), waterRegistry = new SceneRegistry(),
-      tintCoverRegistry = new SceneRegistry(), protectedCoverRegistry = new SceneRegistry(), waterOccludedRegistry = new SceneRegistry(), pngDepthRegistry = new SceneRegistry();
+    const heldRegistry = new SceneRegistry(), groundRegistry = new SceneRegistry(), topFaceGroundRegistry = new SceneRegistry(),
+      horizontalWaterRegistry = new SceneRegistry(), tintCoverRegistry = new SceneRegistry(), protectedCoverRegistry = new SceneRegistry(), waterOccludedRegistry = new SceneRegistry(), pngDepthRegistry = new SceneRegistry(), frontPortraitRegistry = new SceneRegistry(), waterPortraitRegistry = new SceneRegistry(), backgroundDepthRegistry = new SceneRegistry();
+    const actorXrayRoots = new Map(); // Used by the immediately preceding world frame.
+    let actorXrayScene = null;
     const lastSceneScan = new WeakMap();
+    const scanJobs = new WeakMap();
+
     const pendingClassification = new Set(); // The deferred add queue also holds scene members until the next flush.
     ${forgetFn}
-    this.api = { forgetScene, pendingClassification, registries: { heldRegistry, groundRegistry, topFaceGroundRegistry, waterRegistry, tintCoverRegistry, protectedCoverRegistry, waterOccludedRegistry, pngDepthRegistry } };`, context);
-  const { forgetScene, pendingClassification, registries } = context.api;
-  const scene = children => ({ children, traverse(fn) { children.forEach(fn); } });
+    this.api = { forgetScene, pendingClassification, actorXrayRoots, setActorXrayScene: scene => { actorXrayScene = scene; }, registries: { heldRegistry, groundRegistry, topFaceGroundRegistry, horizontalWaterRegistry, tintCoverRegistry, protectedCoverRegistry, waterOccludedRegistry, pngDepthRegistry, frontPortraitRegistry, waterPortraitRegistry, backgroundDepthRegistry } };`, context);
+  const { forgetScene, pendingClassification, actorXrayRoots, setActorXrayScene, registries } = context.api;
+  const scene = children => { const root = { isScene: true, children, traverse(fn) { children.forEach(fn); } }; children.forEach(c => { c.parent = root; }); return root; }; // Members must reach a real scene root, or the registry's detached sweep drops them.
   const meshesA = [{ id: 'a1' }, { id: 'a2' }, { id: 'a3' }], meshesB = [{ id: 'b1' }, { id: 'b2' }];
   const sceneA = scene(meshesA), sceneB = scene(meshesB);
 
@@ -46,7 +50,11 @@ function slice(source, from, to) {
   }
   pendingClassification.add(meshesA[2]);
   pendingClassification.add(meshesB[0]);
+  setActorXrayScene(sceneA);
+  actorXrayRoots.set(meshesA[0], 'animals');
   const removed = forgetScene(sceneA);
+  assert.equal(actorXrayRoots.size, 0, 'eviction releases the actor x-ray roots');
+
   assert.deepEqual([...pendingClassification], [meshesB[0]], 'only the discarded scene leaves the pending classification queue');
   assert.equal(removed, 3 * Object.keys(registries).length, 'every member of the scene leaves every registry');
   for (const [name, registry] of Object.entries(registries)) {
@@ -65,26 +73,39 @@ function slice(source, from, to) {
     assert.equal(registry.has(meshesA[2]), false, `${name}: a late add cannot retain an old mesh`);
   }
   assert.equal(forgetScene(sceneA), 0, 'forgetting twice is harmless');
+  { // A member whose ancestor chain no longer reaches a scene must not stay pinned by any registry.
+    const root = { isScene: true }, group = {}, attached = { parent: root }, orphan = { parent: group };
+    const registry = registries.groundRegistry;
+    registry.add(attached); registry.add(orphan);
+    assert.equal(registry.sweepDetached(), 1, 'sweep drops only the detached member');
+    assert.equal(registry.has(orphan), false);
+    assert.equal(registry.has(attached), true);
+    registry.delete(attached);
+  }
   assert.equal(forgetScene(null), 0, 'a missing scene is ignored');
 }
 
 // ---- CratePiles.releaseZone ------------------------------------------------
 {
   const source = read('docs/js/crate-piles.js');
+  const clearCollisionFn = slice(source, 'function clearPileCollision(pile) {', 'function refreshPileCollision(pile) {');
   const releaseFn = slice(source, 'function releaseZone(mapId) {', 'function nearestInteractable');
   const removedGroups = [];
+  const disposed = [];
   const drop = (mapId, id) => ({ mapId, group: { id, parent: { remove: g => removedGroups.push(g.id) } } });
-  const context = vm.createContext({});
+  const context = vm.createContext({ disposed });
   vm.runInContext(`
-    const piles = new Map([['zoneA::p1', {}], ['zoneA::p2', {}], ['zoneB::p1', {}]]);
+    const piles = new Map([['zoneA::p1', { collisionDisposers: [() => disposed.push('p1')] }], ['zoneA::p2', { collisionDisposers: [() => disposed.push('p2')] }], ['zoneB::p1', { collisionDisposers: [() => disposed.push('other')] }]]);
     const junk = new Map();
     const restoredScenes = new Map([['zoneA', 'sceneA'], ['zoneB', 'sceneB']]);
     const savedDrops = new Map([['zoneA::d1', { mapId: 'zoneA' }]]), savedCounts = new Map([['zoneA::p1', 4]]);
+    ${clearCollisionFn}
     ${releaseFn}
     this.api = { releaseZone, piles, junk, restoredScenes, savedDrops, savedCounts };`, context);
   const { api } = context;
   api.junk.set('zoneA::d1', drop('zoneA', 'dropA')); api.junk.set('zoneB::d1', drop('zoneB', 'dropB'));
   api.releaseZone('zoneA');
+  assert.deepEqual(disposed, ['p1', 'p2'], 'only the retired zone disposes its physical colliders');
   assert.deepEqual([...api.piles.keys()], ['zoneB::p1'], 'the zone\'s piles are released');
   assert.deepEqual([...api.junk.keys()], ['zoneB::d1'], 'its uncollected drops are released');
   assert.deepEqual(removedGroups, ['dropA'], 'and taken out of the old scene');

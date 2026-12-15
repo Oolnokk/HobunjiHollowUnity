@@ -237,14 +237,25 @@
     root.add(yaw);
     yaw.add(pitch);
 
+    const sharedTextures = images.sharedTextures || null; // Optional caller-owned (reference-counted) GPU textures keyed by image slot.
+    const sharedMaps = new Set(); // Maps this rig must never dispose: the caller releases them.
     function material(key, overrides) {
       const name = `flying-animal-${key}`; // Name visible in renderer diagnostics.
-      return png.makeMaterial(THREE, png.makeCanvasTexture(THREE, images[key], name), name, { side: THREE.DoubleSide, ...overrides });
+      const shared = sharedTextures?.[key] || null;
+      if (shared) sharedMaps.add(shared);
+      return png.makeMaterial(THREE, shared || png.makeCanvasTexture(THREE, images[key], name), name, { side: THREE.DoubleSide, ...overrides });
     }
+    const disposeMap = map => { if (map && !sharedMaps.has(map)) map.dispose(); }; // Shared genotype textures outlive one bird.
 
+    function perchGrid() {
+      const density = Number(window.PNGPlaneAvatar?.meshBudget?.portraitDensityPercent?.() ?? 40); // Shared production/developer density; flying silhouettes use the same per-axis percentage.
+      const percent = Number.isFinite(density) ? Math.max(20, Math.min(100, density)) : 40;
+      return { x: Math.max(4, Math.round(32 * percent / 100)), y: Math.max(4, Math.round(20 * percent / 100)) };
+    }
     function body(key) {
       const image = images[key]; // Keep the original sprite aspect ratio.
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(image.width / image.height, 1, key === 'perched' ? 32 : 1, key === 'perched' ? 20 : 1), material(key));
+      const grid = key === 'perched' ? perchGrid() : { x: 1, y: 1 }; // Flying side cards are already only two triangles.
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(image.width / image.height, 1, grid.x, grid.y), material(key));
       pitch.add(mesh);
       return mesh;
     }
@@ -299,6 +310,17 @@
     }
     const patternFlying = furPatternOverlay('patternFlying', flying.geometry); // Authored markings follow flying pose and preserve the same outline.
     const patternPerched = furPatternOverlay('patternPerched', perched.geometry); // Authored markings follow the deformed perch silhouette.
+    function detailOverlay(key, geometry) {
+      if (!images[key]) return null; // Only colored-accent species pay for an untinted detail material.
+      const mesh = new THREE.Mesh(geometry, material(key, { depthWrite: false, alphaTest: 0 }));
+      mesh.position.z = .005; // Above the fur pattern, below the colored eye glow.
+      mesh.visible = false;
+      mesh.userData.flyingAnimalDetailOverlay = true; // Protected source detail needs no per-bird recolor.
+      pitch.add(mesh);
+      return mesh;
+    }
+    const detailFlying = detailOverlay('detailFlying', flying.geometry); // Reuse native flying pose geometry.
+    const detailPerched = detailOverlay('detailPerched', perched.geometry); // Share the deformed perch pose.
     function setPalette(bodyHex, eyeHex, patternHex) {
       let changed = false; // Used by the live visual owner to restore per-creature colors after damage flashes.
       for (const [meshes, color] of [[[flying, perched, wings], bodyHex], [[glowFlying, glowPerched], eyeHex], [[patternFlying, patternPerched], patternHex]]) {
@@ -311,7 +333,12 @@
       }
       return changed;
     }
+    const tintedOverlays = [glowFlying,glowPerched,patternFlying,patternPerched,detailFlying,detailPerched].filter(Boolean); // Only masked sprites need camera-side depth correction.
+    const overlayOffsets = tintedOverlays.map(mesh => Math.abs(mesh.position.z)); // Authored separation, stored once per rig.
+    let overlaySide = 1; // Last camera-facing side; no material/geometry rebuild when the camera crosses the card.
+    let currentPerchSpline = rig.perchSpline; // Last applied seven-point pose, retained for geometry retessellation on the dev slider.
     function setPerchSpline(authored) {
+      currentPerchSpline = authored;
       const geometry = perched.geometry; // Deform the existing mesh without reloading any PNGs.
       const { position, uv } = geometry.attributes;
       const width = geometry.parameters.width;
@@ -328,6 +355,20 @@
       geometry.computeBoundingSphere();
     }
     if (rig.perchSpline) setPerchSpline(rig.perchSpline);
+    function refreshPerchedDensity() {
+      const grid = perchGrid(); // The deformed perched plane is shared by eyes, markings and glow layers.
+      const oldGeometry = perched.geometry;
+      if (oldGeometry.parameters?.widthSegments === grid.x && oldGeometry.parameters?.heightSegments === grid.y) return false;
+      const replacement = new THREE.PlaneGeometry(images.perched.width / images.perched.height, 1, grid.x, grid.y);
+      for (const mesh of [perched, eyePerched, rearEyePerched, glowPerched, patternPerched, detailPerched]) {
+        if (mesh) mesh.geometry = replacement; // No texture/material/pose replacement; every layer follows exactly the same vertices.
+      }
+      setPerchSpline(currentPerchSpline);
+      oldGeometry.dispose();
+      return true;
+    }
+    const onPortraitDensityChanged = () => refreshPerchedDensity(); // Live A/B testing also updates already-spawned flying-animal perches.
+    window.addEventListener?.('hobunji:portrait-density-changed', onPortraitDensityChanged);
 
     const image = images.wings; // Top-down art, head toward the image's top edge.
     const span = image.width / image.height * rig.wingScale; // Width along local Z.
@@ -364,6 +405,8 @@
     const view = new THREE.Vector3(); // Reused for camera position in each correction frame.
     const yawState = { localPerpsOnly: true }, pitchState = { localPerpsOnly: true }; // Independent clamp hysteresis.
     const perps = [0, 0]; // Scratch input to the shared deadzone solver.
+    let cameraYaw = 0; // Canonical camera yaw, independent of temporary effects.
+    const flightRotationNodes = [yaw, pitch, bones[0], bones[1]]; // Paired wing and body transforms are published together.
     function correct(state, bearing, radius) {
       if (radius === 0) return 0;
       perps[0] = bearing + Math.PI / 2;
@@ -371,7 +414,7 @@
       return window.PerpRotation.perpClamp(state, 0, perps, radius * DEG).effectiveTarget;
     }
 
-    function update(camera, pose, seconds, carrying = false, blinkShut = false) {
+    function update(camera, pose, seconds, carrying = false, blinkShut = false, footY = 0, rigidImpact = false) {
       const grounded = pose === 'perched' || pose === 'hatchling'; // Hatchlings display perched pixels without the adult's bent pose.
       wings.visible = !grounded;
       flying.visible = !grounded && !carrying;
@@ -381,6 +424,8 @@
       if (glowPerched) glowPerched.visible = grounded || carrying; // The talon-grip pose reuses the perched body silhouette.
       if (patternFlying) patternFlying.visible = !grounded && !carrying;
       if (patternPerched) patternPerched.visible = grounded || carrying; // No separate talon-grip markings: it shares the perched silhouette.
+      if (detailFlying) detailFlying.visible = !grounded && !carrying;
+      if (detailPerched) detailPerched.visible = grounded || carrying; // Match the exact fur pose.
       if (eyeMaterial) {
         eyeFlying.visible = rearEyeFlying.visible = !grounded && !carrying;
         eyePerched.visible = rearEyePerched.visible = grounded;
@@ -389,21 +434,47 @@
         if (eyeMaterial.map !== eyeTexture) { eyeMaterial.map = eyeTexture; eyeMaterial.needsUpdate = true; }
         if (rearEyeMaterial.map !== eyeTexture) { rearEyeMaterial.map = eyeTexture; rearEyeMaterial.needsUpdate = true; }
       }
+      const compositor = window.ActorRigCompositor;
+      if (compositor && (!flightRotationNodes.every(node => compositor.canWriteSolvedTransform(node, 'quaternion'))
+        || !compositor.canWriteSolvedTransform(pitch, 'position'))) return;
       camera.getWorldPosition(view);
       root.worldToLocal(view);
-      if (Math.hypot(view.x, view.z) > 1e-6) yaw.rotation.y = correct(yawState, Math.atan2(view.x, view.z), rig.yawDeadzone);
-      const depth = view.x * Math.sin(yaw.rotation.y) + view.z * Math.cos(yaw.rotation.y); // Camera Z after applying yaw.
-      pitch.rotation.x = pose === 'perched' ? 0 : correct(pitchState, Math.atan2(-view.y, depth), rig.pitchDeadzone); // Hatchling camera orientation matches flight.
+      if (rigidImpact) cameraYaw = 0; // Authored impact owns orientation; never counter-rotate its body with camera deadzone correction.
+      else if (Math.hypot(view.x, view.z) > 1e-6) cameraYaw = correct(yawState, Math.atan2(view.x, view.z), rig.yawDeadzone);
+      const depth = view.x * Math.sin(cameraYaw) + view.z * Math.cos(cameraYaw); // Camera Z after applying canonical yaw.
+      const pitchAngle = rigidImpact || pose === 'perched' ? 0 : correct(pitchState, Math.atan2(-view.y, depth), rig.pitchDeadzone); // Hatchlings retain their camera tilt.
+      if (compositor) {
+        compositor.setSolvedEuler(yaw, 0, cameraYaw, 0);
+        compositor.setSolvedEuler(pitch, pitchAngle, 0, 0);
+      } else { yaw.rotation.y = cameraYaw; pitch.rotation.x = pitchAngle; } // Standalone authoring fixture.
+      if (tintedOverlays.length) {
+        const facingDepth = depth * Math.cos(pitchAngle) - view.y * Math.sin(pitchAngle); // Camera Z in the final pitched card's local coordinates.
+        const side = Math.abs(facingDepth) > 1e-6 ? Math.sign(facingDepth) : overlaySide;
+        if (side !== overlaySide) {
+          overlaySide = side;
+          for (let i=0;i<tintedOverlays.length;i++) tintedOverlays[i].position.z = overlayOffsets[i]*side;
+        }
+      } // Keep the same eye/fur/detail layer order on either face of a double-sided card.
+      const pivotY = pose === 'hatchling' ? footY : 0; // Counter the movement caused by rotating the opaque foot edge about the sprite center.
+      const offsetY = pivotY ? pivotY * (1 - Math.cos(pitchAngle)) : 0;
+      const offsetZ = pivotY ? -pivotY * Math.sin(pitchAngle) : 0;
       const angle = flapAngle(rig, pose, seconds); // Mirrored stroke about the two fore-aft axes.
-      bones[0].rotation.x = angle;
-      bones[1].rotation.x = -angle;
+      if (compositor) {
+        compositor.setSolvedVector(pitch, 'position', 0, offsetY, offsetZ);
+        compositor.setSolvedEuler(bones[0], angle, 0, 0);
+        compositor.setSolvedEuler(bones[1], -angle, 0, 0);
+      } else {
+        pitch.position.y = offsetY; pitch.position.z = offsetZ;
+        bones[0].rotation.x = angle; bones[1].rotation.x = -angle;
+      }
     }
 
     function dispose() {
+      window.removeEventListener?.('hobunji:portrait-density-changed', onPortraitDensityChanged); // Unregister per-creature slider listener on despawn.
       root.parent?.remove(root);
       for (const mesh of [flying, perched, wings]) {
         mesh.geometry.dispose();
-        mesh.material.map.dispose();
+        disposeMap(mesh.material.map);
         mesh.material.dispose();
       }
       gripping.geometry.dispose(); // The perched mesh owns the shared material.
@@ -413,15 +484,17 @@
         eyeMaterial.dispose();
         rearEyeMaterial.dispose(); // Six eye meshes share body geometries and two textures; neither is disposed a second time.
       }
-      for (const overlay of [glowFlying, glowPerched, patternFlying, patternPerched]) {
+      for (const overlay of [glowFlying, glowPerched, patternFlying, patternPerched, detailFlying, detailPerched]) {
         if (!overlay) continue;
-        overlay.material.map.dispose();
+        disposeMap(overlay.material.map);
         overlay.material.dispose(); // Body owns reused geometry; dispose every individual overlay texture/material exactly once.
       }
       wings.skeleton.dispose();
+      images.onDispose?.(); // Release the caller's shared texture reference exactly once.
     }
 
-    return { root, update, dispose, pitch, yaw, setPerchSpline, setPalette, perched,
+    return { root, update, dispose, pitch, yaw, setPerchSpline, refreshPerchedDensity, setPalette, perched,
+      flapHz: rig.flapHz, // Runtime wingflap footsteps follow the same authored cycle as this wing pose.
       bodyMaterials: { flying: flying.material, perched: perched.material, wings: wings.material } }; // Live genotype recolors can replace the exact existing pose maps without disturbing the shared gripping mesh.
   }
 

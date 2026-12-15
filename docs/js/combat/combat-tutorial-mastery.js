@@ -30,10 +30,14 @@
     const { family, weapon, rank, def } = equipped(quest, deps); // Snapshot the exact weapon for every generated trial.
     const options = []; // Flattened live upgrade options become generated practice stages.
     if (family === 'ranged') {
-      const catalog = rank % 2 ? window.RangedWeapons?.BASIC_AMMO_EFFECTS : Object.values(window.RangedWeapons?.SPECIAL_AMMO_TYPES || {}); // Use the actual ammo catalog shown in Loadout.
-      for (const option of catalog || []) options.push({ id: `ammo_${option.id}`, label: option.label, desc: option.desc, abilityName: rank % 2 ? 'Basic ammunition' : 'Special ammunition', check: 'rangedHit', count: 1, hostile: rank % 2 === 0,
-        instruction: 'Use Weapon Action 1 to load and fire, and hit Oddclaw. The preview ammunition is already selected.',
-        preview: { kind: rank % 2 ? 'basicAmmo' : 'specialAmmo', rank, optionId: option.id } });
+      for (const [ability, abilityName] of [['rangedAttack', 'Attack'], ['rangedHeadshot', 'Headshot']]) {
+        const row = window.CombatProgression?.getTreeForTool(weapon, ability)?.[rank - 1] || [];
+        for (const [index, option] of row.entries()) if (window.CombatProgression.isOptionUnlocked(weapon, ability, rank, index)) options.push({
+          id: `${ability}_${option.effectId}`, label: option.label, desc: option.desc, abilityName, check: 'rangedHit', count: 1, hostile: false,
+          instruction: ability === 'rangedHeadshot' ? 'Load, fire and land a headshot on Oddclaw.' : 'Load, fire and hit Oddclaw.',
+          preview: { kind: 'rangedMastery', ability, rank, index },
+        });
+      }
     } else {
       const seen = new Set(); // The same technique in two held slots only needs one set of trials.
       for (const slot of ['tap1', 'tap2', 'hold1', 'hold2']) {
@@ -42,13 +46,13 @@
         seen.add(ability);
         const row = window.CombatProgression?.getTree(ability, def.dmgType || 'sharp')?.[rank - 1]; // Live trees include the weapon's sharp/blunt distinctions.
         const check = ability === 'counterShield' ? 'block' : ability === 'blinkDodge' ? 'blink' : ability === 'opportunistJab' ? 'quickBonus' : 'hit'; // Preview completion uses the same real combat events as ordinary lessons.
-        const instructions = { tap1: 'Tap Weapon Action 1 and land three hits on Oddclaw.', tap2: ability === 'opportunistJab' ? 'Tap Weapon Action 2 to catch Oddclaw during his windup or strike.' : 'Tap Weapon Action 2 and hit Oddclaw.', hold1: ability === 'acceleratingFlurry' ? 'Keep Weapon Action 1 held and land three hits.' : 'Hold Weapon Action 1 to wind up, then release and hit Oddclaw.', hold2: ability === 'blinkDodge' ? 'Hold Weapon Action 2 and move to perform a hop.' : ability === 'counterShield' ? 'Hold Weapon Action 2 and block Oddclaw’s attack.' : 'Hold Weapon Action 2 to use this technique and hit Oddclaw.' }; // Controls follow the player's actual slot assignment.
+        const instructions = { tap1: 'Tap Weapon Action 1 and land three hits on Oddclaw.', tap2: ability === 'opportunistJab' ? 'Evade Oddclaw’s attack, then tap Weapon Action 2 within two seconds after he misses.' : 'Tap Weapon Action 2 and hit Oddclaw.', hold1: ability === 'acceleratingFlurry' ? 'Keep Weapon Action 1 held and land three hits.' : 'Hold Weapon Action 1 to wind up, then release and hit Oddclaw.', hold2: ability === 'blinkDodge' ? 'Hold Weapon Action 2 and move to perform a hop.' : ability === 'counterShield' ? 'Hold Weapon Action 2 and block Oddclaw’s attack.' : 'Hold Weapon Action 2 to use this technique and hit Oddclaw.' }; // Controls follow the player's actual slot assignment.
         for (const [index, option] of (row || []).entries()) if (window.CombatProgression.isOptionUnlocked(weapon, ability, rank, index)) options.push({ id: `${ability}_${index}`, label: option.label, desc: option.desc, ability, abilityName: window.Combat.abilities.get(ability)?.label || ability, slot, check,
-          count: slot === 'tap1' || ability === 'acceleratingFlurry' ? 3 : 1, hostile: check === 'block' || check === 'quickBonus', instruction: instructions[slot], hint: ability === 'opportunistJab' ? 'Watch for his windup, then strike before his blow lands.' : undefined, preview: { kind: 'melee', rank, index, ability } });
+          count: slot === 'tap1' || ability === 'acceleratingFlurry' ? 3 : 1, hostile: check === 'block' || check === 'quickBonus', instruction: instructions[slot], hint: ability === 'opportunistJab' ? 'Wait for his attack to finish without hitting you, then punish the opening.' : undefined, preview: { kind: 'melee', rank, index, ability } });
       }
     }
     if (!options.length) throw new Error('The equipped weapon’s upgrade choices are not ready.');
-    const context = { weapon, weaponName: def.label || weapon, rank, options, scope: family === 'ranged' ? 'its ammunition' : 'your equipped techniques' }; // Reusable context placeholders keep the lesson template compact.
+    const context = { weapon, weaponName: def.label || weapon, rank, options, scope: family === 'ranged' ? 'its attacks and headshots' : 'your equipped techniques' }; // Reusable context placeholders keep the lesson template compact.
     const steps = window.DialogueTemplates.expand([intro, trials, { id: 'mastery_finish', title: 'Compare your choices', check: 'read', weapon: '{{context:weapon}}', text: 'You have tried the Mastery {{context:rank}} choices for your {{context:weaponName}}. Your permanent upgrades are unchanged. Open this weapon’s Loadout when you are ready to choose; normal prerequisites and costs still apply.' }], context); // One serial flow, independent of the NPC's permanent dialogue tree.
     for (const lesson of steps) lesson.equipSlot = family;
     return { ...quest, steps, weapon, family, context, signature: JSON.stringify([weapon, rank, options.map(option => [option.id, option.slot])]) };

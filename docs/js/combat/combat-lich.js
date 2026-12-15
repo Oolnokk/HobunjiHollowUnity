@@ -57,7 +57,7 @@
   const TYPE_DEFS = Object.freeze({
     tothal: Object.freeze({
       id: 'tothal', label: 'Tothal Lich',
-      hues: Object.freeze(['green_blue', 'blue', 'blue_indigo']),
+      hues: Object.freeze(['green_blue', 'blue']),
       castCooldownS: 2.45, preferredMinTiles: 4.25, preferredMaxTiles: 7,
       projectile: Object.freeze({
         speedPxS: 96, gravityWorldS2: 0, maxAgeS: 8.5, radiusWorld: 0.22,
@@ -76,7 +76,7 @@
     }),
     kanthic: Object.freeze({
       id: 'kanthic', label: 'Kanthic Lich',
-      hues: Object.freeze(['indigo', 'indigo_violet', 'violet']),
+      hues: Object.freeze(['blue_indigo', 'indigo', 'indigo_violet', 'violet']),
       neutralDyes: Object.freeze(['dye:CLOTH:white', 'dye:CLOTH:gray', 'dye:CLOTH:charcoal']),
       castCooldownS: 2.15, preferredMinTiles: 3.1, preferredMaxTiles: 5.8,
       projectile: Object.freeze({
@@ -304,8 +304,15 @@
     )));
     const handPosition = scratch.handPosition.copy(hand.position).applyQuaternion(socketQuaternion).add(socketPosition); // Final right-palm point after the species/model hand offset.
     const handQuaternion = scratch.handQuaternion.copy(socketQuaternion).multiply(hand.quaternion); // Final right-palm orientation after grip + model calibration.
+    const compositor = window.ActorRigCompositor;
+    const socket = rig.group?.getObjectByName?.('right_hand_socket'); // Same socket used by the procedural hand frame driver.
+    if (compositor && socket && (!compositor.canWriteSolvedTransform(socket, 'position') || !compositor.canWriteSolvedTransform(socket, 'quaternion'))) return false;
     rig.setSideVisible?.('right', true);
-    rig.placeHandWorld('right', handPosition, handQuaternion);
+    if (rig.placeHandWorld('right', handPosition, handQuaternion) === false) return false;
+    if (compositor && socket) {
+      compositor.setSolvedBase(socket, 'position', socket.position);
+      compositor.setSolvedBase(socket, 'quaternion', socket.quaternion);
+    }
     return true;
   }
 
@@ -323,7 +330,7 @@
       const patterns = window.SpecialHarlyaoLiches?.ordinaryLichPatterns?.(def.id, random, patternColorFor(def.id, roster.lichDyeId));
       if (patterns) roster.clothingPatterns = patterns;
     }
-    const tier = Math.max(0, Math.min(3, Math.round(Number(options.tier) || 0))); // Existing dev tier selector remains meaningful for lich base stats.
+    const tier = window.EnemyTierProgression?.clampTier(options.tier) ?? Math.max(0, Math.min(7, Math.round(Number(options.tier) || 0))); // Lich variants also accept the full eight-tier dev selection.
     const areaId = currentLichArea(); // Spawn area; every spell/summon below follows its owner's area.
     const generatedGivenName = !special && !options.roster && !options.nameOverride && /^[A-Z][a-z]{4,11}$/.test(roster.name || '') ? roster.name : null; // One Harlyao given name; custom rosters and authored liches retain their original identities.
     const surnameGenerator = window.SCRATCHBONES_NAME_GENERATOR?.generateHarlyaoSurname; // Use the same Harlyao family-name rules as seeded culture identities.
@@ -370,7 +377,7 @@
     entity._lichHoverOffsetWorld = 0; // Current presentation-only lift exposed through Pixel Probe/debug snapshots.
     entity.avatarRef?.legs?.setHoverMode?.(true); // Procedural legs immediately enter the dangling airborne solver instead of taking a first walking step.
     entity._lichPrimaryCooldownS = 0.7 + random() * 0.8; // Staggers first casts when several liches are spawned together.
-    entity._lichSummonCooldownS = 5.5 + random() * 3; // First summon comes later than first projectile so the core attack is easy to observe.
+    entity._lichSummonCooldownS = entity.lichType==='kanthic' ? 10 + random() * 5 : 5.5 + random() * 3; // First summon comes later than first projectile so the core attack is easy to observe.
     entity._lichCommand = 'approach'; // Referential command read live by every target currently Entranced by this lich.
     entity._lichCommandChangedAt = performance.now(); // Used by diagnostics and to avoid visually noisy rapid command flapping.
     entity._lichSummons = new Set(); // Tracks this lich's summoned Minion objects for the live-cap check.
@@ -537,6 +544,7 @@
       prevX: velocity.start.x * deps.TILE, prevY: velocity.start.z * deps.TILE, prevWorldY: velocity.start.y,
       vx: velocity.vx, vy: velocity.vz, vyWorld: velocity.vyWorld,
       ageS: 0, payload: def.projectile,
+      attackOutcome: window.ResourceSystem?.createAttackOutcome?.(lich), // Release is not impact; the projectile owns its final outcome.
     }; // Custom projectile record updated from RangedWeapons.update's normal gameplay cadence.
     projectiles.add(projectile);
     if (def.id === 'tothal') attachTothalWind(projectile);
@@ -593,7 +601,8 @@
     const hitX = projectile.prevX + (projectile.x - projectile.prevX) * t; // Pixel X impact origin passed to canonical knockback/damage.
     const hitY = projectile.prevY + (projectile.y - projectile.prevY) * t; // Pixel Z-plane impact origin passed to canonical knockback/damage.
     if(projectile.type==='kanthic'){
-      makeGasolinePuddle(projectile.owner,hitX,hitY); // All direct hits only leave plasm: no forced movement, slowing, knockback or immediate damage.
+      const deposited = makeGasolinePuddle(projectile.owner,hitX,hitY); // All direct hits only leave plasm: no forced movement, slowing, knockback or immediate damage.
+      if (deposited && projectile.attackOutcome) projectile.attackOutcome.contact = true; // A direct plasm impact lands even though its persistent hazard does not deal immediate Health damage.
       lastEvent='plasm:direct-impact';
       return;
     }
@@ -604,7 +613,8 @@
     else deps.damageCreature?.(actor, damage, hitX, hitY, knockback, { ...options, friendlyFire: true });
     const RS = window.ResourceSystem; // Central affliction authority for fixed lich payload buildup.
     if (projectile.type === 'tothal') {
-      RS?.addAffliction?.(actor, 'frostbittenStamina', (p.frostbittenStamina || 0) * power);
+      const added = RS?.addAffliction?.(actor, 'frostbittenStamina', (p.frostbittenStamina || 0) * power);
+      RS?.recordCombatImpact?.(actor, { attacker: projectile.owner, damageSource: 'tothalFog' }, added); // Initial frost buildup retains the caster, without modifying its existing strength.
     }
     lastEvent = `hit:${projectile.type}:${actor.id || actor.name || 'player'}:power=${power.toFixed(2)}`;
   }
@@ -621,6 +631,7 @@
 
   function disposeProjectile(projectile) {
     if (!projectiles.delete(projectile)) return;
+    window.ResourceSystem?.finishAttackOutcome?.(projectile.attackOutcome, true); // Natural impact/range already settled; owner death or exit cancels the still-pending spell.
     if (projectile.windSource) {
       window.Music?.unregisterFurnitureSfxSource?.(projectile.windSource); // Moving Tothal wind must stop immediately when the projectile hits/expires/leaves the arena.
       projectile.windSource = null;
@@ -677,8 +688,8 @@
   function ensureHronalStoneAssets() {
     if (typeof THREE === 'undefined') return false;
     buildHronalStoneGeometry();
-    if (!hronalStoneMaterial) hronalStoneMaterial = new THREE.MeshStandardMaterial({
-      color: 0x6a6460, roughness: 1, metalness: 0, flatShading: true,
+    if (!hronalStoneMaterial) hronalStoneMaterial = new THREE.MeshBasicMaterial({
+      color: 0x6a6460,
     }); // Shared fallback already matches the town cliff fill while its PNG loads.
     loadHronalStoneTexture();
     return !!hronalStoneGeometry && !!hronalStoneMaterial;
@@ -751,6 +762,7 @@
 
   function disposeHronalEruption(erupt) {
     if (!eruptions.delete(erupt)) return;
+    window.ResourceSystem?.finishAttackOutcome?.(erupt.attackOutcome, true);
     erupt.particles = [];
     erupt.freeStoneSlots = [];
     erupt.stoneBatch?.parent?.remove?.(erupt.stoneBatch); // Shared stone geometry/material remain cached; only this lightweight instance container is removed.
@@ -789,6 +801,7 @@
       ageS: 0, telegraphS: Math.max(0.12, Number(telegraphS) || 0.12),
       erupted: false, eruptionAgeS: 0, emitCarry: 0, particles: [], stoneBatch: null, freeStoneSlots: [],
       payload: typeDef('hronal').projectile,
+      attackOutcome: window.ResourceSystem?.createAttackOutcome?.(owner), // The warning circle is still pending until the actual burst.
     }; // Warning lifetime is independent of the lich's next-cast cooldown.
     eruptions.add(erupt);
     for (let i = 0; i < 18; i++) spawnHronalStone(erupt, i / 18 * Math.PI * 2, radiusWorld, true, false); // Immediate readable perimeter before continuous violent pops.
@@ -850,9 +863,12 @@
     for (const actor of actorsForHronalEruption(erupt.owner)) {
       const dist = Math.hypot((Number(actor.x) || 0) - erupt.x, (Number(actor.y) || 0) - erupt.y);
       if (dist > erupt.radiusPx) continue;
-      window.ResourceSystem?.addAffliction?.(actor, 'burningHealth', erupt.payload.burningHealth); // Lava is the attack: warning stones themselves cause no damage or affliction.
+      const added = window.ResourceSystem?.addAffliction?.(actor, 'burningHealth', erupt.payload.burningHealth); // Lava is the attack: warning stones themselves cause no damage or affliction.
+      window.ResourceSystem?.recordCombatImpact?.(actor, { attacker: erupt.owner, damageSource: 'eruptingEarth' }, added);
+      if (erupt.attackOutcome) erupt.attackOutcome.contact = true; // Accepted AOE overlap counts even when the affliction is already capped.
       lastEvent = `earth-erupt-hit:${actor.id || actor.name || 'player'}`;
     }
+    window.ResourceSystem?.finishAttackOutcome?.(erupt.attackOutcome); // Exactly once at burst, not after the visual particles fade.
     if (!lastEvent.startsWith('earth-erupt-hit:')) lastEvent = `earth-erupt:${erupt.owner.id || erupt.owner.name}`;
   }
 
@@ -924,46 +940,14 @@
     }
   }
 
+  // Shared tile geometry lets cleansing remove only the touched surface instead of deleting an entire spell.
   function buildPetroleumSurfaceGeometry() {
-    if (petroleumSurfaceGeometry || typeof THREE === 'undefined') return petroleumSurfaceGeometry;
-    const segments = 28; // Similar low-poly surface density to the snow micro-plateau while remaining cheap enough for many overlapping hazards.
-    const topRadius = 0.76; // Flat central cap before the shallow snow-like edge incline returns to ground.
-    const positions = [0, PETROLEUM_SURFACE_DEPTH, 0]; // Center vertex is the highest point, exactly one-quarter Western Slope snow depth.
-    const uvs = [0.5, 0.5];
-    const indices = [];
-    for (let i = 0; i < segments; i++) {
-      const angle = i / segments * Math.PI * 2;
-      const irregular = 1 + Math.sin(i * 2.17) * 0.055 + Math.cos(i * 1.31) * 0.035; // Deterministic uneven edge keeps the petroleum from reading as a perfect spell circle.
-      const tx = Math.cos(angle) * topRadius * irregular;
-      const tz = Math.sin(angle) * topRadius * irregular;
-      positions.push(tx, PETROLEUM_SURFACE_DEPTH, tz);
-      uvs.push((tx + 1) * 0.5, (tz + 1) * 0.5);
-    }
-    for (let i = 0; i < segments; i++) {
-      const angle = i / segments * Math.PI * 2;
-      const irregular = 1 + Math.sin(i * 2.17) * 0.055 + Math.cos(i * 1.31) * 0.035;
-      const ox = Math.cos(angle) * irregular;
-      const oz = Math.sin(angle) * irregular;
-      positions.push(ox, 0, oz); // Outer rim meets the real ground just like Western Slope snow's exposed micro-plateau edges.
-      uvs.push((ox + 1) * 0.5, (oz + 1) * 0.5);
-    }
-    for (let i = 0; i < segments; i++) {
-      const next = (i + 1) % segments;
-      const topA = 1 + i;
-      const topB = 1 + next;
-      const outerA = 1 + segments + i;
-      const outerB = 1 + segments + next;
-      indices.push(0, topA, topB); // Flat textured top cap.
-      indices.push(topA, outerA, outerB, topA, outerB, topB); // Shallow sloped side, snow-micro-plateau style.
-    }
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-    geometry.setIndex(indices);
-    geometry.computeVertexNormals?.();
-    geometry.computeBoundingSphere?.();
-    petroleumSurfaceGeometry = geometry;
-    return petroleumSurfaceGeometry;
+    if(petroleumSurfaceGeometry||typeof THREE==='undefined')return petroleumSurfaceGeometry;
+    const g=new THREE.BufferGeometry(),h=PETROLEUM_SURFACE_DEPTH;
+    g.setAttribute('position',new THREE.Float32BufferAttribute([-.5,h,-.5,-.5,h,.5,.5,h,.5,.5,h,-.5],3));
+    g.setAttribute('uv',new THREE.Float32BufferAttribute([0,0,0,1,1,1,1,0],2));
+    g.setIndex([0,1,2,0,2,3]);g.computeVertexNormals?.();g.computeBoundingSphere?.();
+    return petroleumSurfaceGeometry=g;
   }
 
   function loadPetroleumTexture() {
@@ -1014,6 +998,19 @@
     return petroleumSurfaceMaterial;
   }
 
+  const plasmCellKey=(x,z)=>Math.floor(x)+','+Math.floor(z); // Physical tile occupancy mirrors the visible surface.
+  function clearPlasmTile(t){
+    if(!t||![t.x,t.y,t.z].every(Number.isFinite))return 0;
+    let removed=0;
+    for(const patch of puddles){
+      if(patch.ruinPlasm||patch.areaId!==t.area||Math.abs(patch.groundY-t.y)>.2)continue;
+      const key=plasmCellKey(t.x,t.z),cell=patch.cells?.get(key);
+      if(!cell)continue;
+      patch.group.remove(cell);patch.cells.delete(key);removed++;
+      if(!patch.cells.size)disposePetroleumPuddle(patch);
+    }
+    return removed;
+  }
   function disposePetroleumPuddle(puddle) {
     if (!puddle) return;
     puddles.delete(puddle);
@@ -1031,9 +1028,11 @@
     }
     const ruinGroundY=areaId==='map_i_dev_random_ruin' ? window.DevRandomRuin?.getGroundSupportYAt?.(worldX,worldZ) : null; // Uses actual support for sunken ruin floors.
     const groundY=Number.isFinite(ruinGroundY) ? ruinGroundY : groundYAt(owner,xPx,yPx);
+    if(window.AdventuringJug?.isConsecrated?.({area:areaId,x:worldX,z:worldZ,y:groundY}))return null;
     for(const existing of puddles){
+      if(existing.ruinPlasm && existing.ruinPlasm.isActive?.()===false){disposePetroleumPuddle(existing);continue;}
       if(existing.areaId!==areaId||Math.abs(existing.groundY-groundY)>.01)continue;
-      if(!existing.ruinPlasm?.contains?.(worldX,worldZ,groundY)&&Math.hypot(existing.x-xPx,existing.y-yPx)>PUDDLE_RADIUS_TILES*(deps.TILE||64)*.55)continue;
+      if(existing.ruinPlasm ? !existing.ruinPlasm.contains?.(worldX,worldZ,groundY) : !existing.cells?.has(plasmCellKey(worldX,worldZ))||Math.hypot(existing.x-xPx,existing.y-yPx)>PUDDLE_RADIUS_TILES*(deps.TILE||64)*.55)continue;
       existing.ageS=0; // Nearby follow-up impacts refresh a patch instead of stacking draw calls on the same space.
       lastEvent='plasm:refresh';
       return existing;
@@ -1049,24 +1048,27 @@
       puddles.add(puddle);totalPuddles++;lastEvent='plasm:deposited';
       return puddle;
     }
-    const geometry = buildPetroleumSurfaceGeometry();
-    const material = petroleumMaterial();
-    if (!geometry || !material) return null;
-    if(puddles.size>=PUDDLE_MAX_ACTIVE)disposePetroleumPuddle(puddles.values().next().value); // Evict only after a valid new deposit.
-    const group = new THREE.Group(); // Keep the legacy public API name for the Testing Arena's existing controls.
-    group.name = 'kanthic_plasm_surface';
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.name = 'kanthic_plasm_spell_patch';
-    mesh.rotation.y = random() * Math.PI * 2;
-    mesh.scale.set(PUDDLE_RADIUS_TILES, 1, PUDDLE_RADIUS_TILES);
-    mesh.renderOrder = 3;
-    group.add(mesh);
-    group.position.set(worldX,groundY,worldZ);
+    const geometry=buildPetroleumSurfaceGeometry(),material=petroleumMaterial();
+    if(!geometry||!material)return null;
+    const cells=new Map(),group=new THREE.Group();group.name='kanthic_plasm_surface';
+    const cx=Math.floor(worldX),cz=Math.floor(worldZ);
+    for(let z=cz-1;z<=cz+1;z++)for(let x=cx-1;x<=cx+1;x++){
+      if((x!==cx||z!==cz)&&Math.hypot(x+.5-worldX,z+.5-worldZ)>PUDDLE_RADIUS_TILES)continue;
+      const inRuin=areaId==='map_i_dev_random_ruin';
+      if(inRuin){
+        if(!window.DevRandomRuin?.getRuntimeContext?.()?.floorSet?.has(plasmCellKey(x,z)))continue;
+        if(window.DevRandomRuinLichThemes?.isProtectedPlasmAt?.(x+.5,z+.5)||window.DevRandomRuinTileOccupancy?.solidAt?.(x+.5,z+.5,.27,groundY+.35))continue;
+      }else if(owner.areaGrid?.length&&!owner.areaGrid[z]?.[x])continue;
+      const supportY=inRuin?window.DevRandomRuin?.getGroundSupportYAt?.(x+.5,z+.5):groundYAt(owner,(x+.5)*tile,(z+.5)*tile);
+      if(!Number.isFinite(supportY)||Math.abs(supportY-groundY)>.2)continue; // Fallback ruin patches must use the actual sunken floor, not the arena grid.
+      if(window.AdventuringJug?.isConsecrated?.({area:areaId,x,z,y:groundY}))continue;
+      const mesh=new THREE.Mesh(geometry,material);mesh.name='kanthic_plasm_spell_patch';mesh.renderOrder=3;
+      mesh.position.set(x+.5,groundY,z+.5);group.add(mesh);cells.set(plasmCellKey(x,z),mesh);
+    }
+    if(!cells.size)return null;
+    if(puddles.size>=PUDDLE_MAX_ACTIVE)disposePetroleumPuddle(puddles.values().next().value);
     owner.scene.add(group);
-    const puddle = {
-      owner, areaId, x:xPx, y:yPx, group, mesh, groundY,
-      ageS:0, radiusPx:PUDDLE_RADIUS_TILES*(deps.TILE||64),
-    }; // Stable, shared mesh+material. Only its twelve-second lifetime changes, not its footprint.
+    const puddle={owner,areaId,x:xPx,y:yPx,group,cells,groundY,ageS:0,radiusPx:PUDDLE_RADIUS_TILES*tile};
     puddles.add(puddle);
     totalPuddles++;
     lastEvent = 'plasm:deposited';
@@ -1250,7 +1252,7 @@
       return;
     }
     const rate = (!moved || obeying) ? ENTRANCED_FAST_RECOVERY_PER_S : ENTRANCED_BASE_RECOVERY_PER_S;
-    RS?.removeAffliction?.(target, 'entrancedHealth', rate * dt);
+    RS?.recoverAfflictionNaturally?.(target, 'entrancedHealth', rate * dt);
   }
 
   function updateEntrancedTarget(target, dt) {
@@ -1267,7 +1269,7 @@
       return;
     }
     if (!state?.source || !isLiveActor(state.source)) {
-      RS?.removeAffliction?.(target, 'entrancedHealth', ENTRANCED_FAST_RECOVERY_PER_S * dt); // A dead former controller cannot command, but buildup may naturally clear while another Kanthic still exists.
+      RS?.recoverAfflictionNaturally?.(target, 'entrancedHealth', ENTRANCED_FAST_RECOVERY_PER_S * dt); // A dead former controller cannot command, but buildup may naturally clear while another Kanthic still exists.
       return;
     }
     const source = state.source;
@@ -1585,9 +1587,15 @@
   }
 
   function updatePuddles(dt) {
+    const areaId=currentLichArea(),tileSize=deps?.TILE||64;
+    const fireSources=puddles.size&&areaId!=='map_i_dev_random_ruin'
+      ? window.PersistentGroundFire?.plasmFireSources?.(areaId,deps?.getActiveScene?.()||puddles.values().next().value?.owner?.scene,deps?.player,tileSize,Number(deps?.player?.physicalFeetY??groundYAt(deps?.player,deps?.player?.x,deps?.player?.y)))||[] : [];
     for(const puddle of [...puddles]){
       puddle.ageS+=dt;
-      if(!isArena()||!isLiveActor(puddle.owner)||puddle.areaId!==currentLichArea()||puddle.ageS>=PUDDLE_LIFETIME_S)disposePetroleumPuddle(puddle);
+      if(!puddle.ruinPlasm&&fireSources.some(f=>Math.abs(f.y-puddle.groundY)<=1.2&&Math.hypot(f.x-puddle.x/tileSize,f.z-puddle.y/tileSize)<=f.radius)){
+        disposePetroleumPuddle(puddle);continue; // Ordinary fire extinguishes free-standing spell puddles outside the tile-based ruin composer.
+      }
+      if(puddle.ruinPlasm?.isActive?.()===false||!isArena()||!isLiveActor(puddle.owner)||puddle.areaId!==currentLichArea()||puddle.ageS>=PUDDLE_LIFETIME_S)disposePetroleumPuddle(puddle);
     }
     if(!puddles.size){
       for(const actor of puddleTouchedActors)clearPuddleSink(actor);
@@ -1597,7 +1605,7 @@
     const inRuin=area==='map_i_dev_random_ruin'; // Authored ruin uses its actual floor and collision footprint for pull checks.
     const floorSet=inRuin?window.DevRandomRuin?.getRuntimeContext?.()?.floorSet:null;
     for(const actor of [deps?.player,...(deps?.hostileObjects||[])]){
-      if(!isLiveActor(actor)||actor.isHarlyaoLich||actor.enemyClass===CLASS_ID){
+      if(!isLiveActor(actor)||actor.isHarlyaoLich||actor.enemyClass===CLASS_ID||actor.ruinSkeletonTheme==='kanthic'){ // Native Kanthic skeletons ignore plasm immersion.
         clearPuddleSink(actor);
         continue;
       }
@@ -1612,8 +1620,9 @@
       for(const puddle of puddles){
         if(puddle.owner===actor||puddle.areaId!==(actor.areaId||area))continue;
         if(puddle.ruinPlasm)continue; // Tile composer owns these patches; never run a second immersion clock.
+        if(!puddle.cells?.has(plasmCellKey(actor.x/tile,actor.y/tile))||actor.climbing||actor.onRope||actor._onRope)continue;
         const dist=Math.hypot(actor.x-puddle.x,actor.y-puddle.y);
-        if(dist>puddle.radiusPx||dist>=nearestDist||actor.climbing||actor.onRope||actor._onRope)continue;
+        if(dist>=nearestDist)continue; // Contact follows the remaining rendered tiles exactly.
         const support=inRuin
           ? (actor===deps.player
             ? (window.DevRandomRuin?.getPlayerGroundSupportY?.()??deps.playerMesh?.position?.y)
@@ -1626,7 +1635,9 @@
       const state=actor._kanthicPuddleSink||(actor._kanthicPuddleSink={elapsed:0});
       puddleTouchedActors.add(actor);
       state.elapsed=Math.min(PUDDLE_SINK_SECONDS,state.elapsed+dt); // Overlaps never speed up immersion.
-      const dx=nearest.x-actor.x,dy=nearest.y-actor.y,dist=Math.hypot(dx,dy);
+      const centerStillCovered=nearest.cells?.has(plasmCellKey(nearest.x/tile,nearest.y/tile));
+      const cell=nearest.cells?.get(plasmCellKey(actor.x/tile,actor.y/tile)); // Never pull into a cleansed central tile.
+      const dx=(centerStillCovered?nearest.x:cell.position.x*tile)-actor.x,dy=(centerStillCovered?nearest.y:cell.position.z*tile)-actor.y,dist=Math.hypot(dx,dy);
       const pullPx=Math.min(dist,PUDDLE_PULL_TILES_S*tile*dt*(1+state.elapsed/PUDDLE_SINK_SECONDS));
       if(dist>.001&&pullPx>0){
         const nx=actor.x+dx/dist*pullPx,ny=actor.y+dy/dist*pullPx;
@@ -1691,7 +1702,10 @@
       const actorHit = nearestActorHit(projectile, start, end); // Nearest player/enemy body hit this step.
       const coverHit = window.NearbyVolumeCollision?.segmentHit?.(start, end, projectile.payload.radiusWorld) || null; // Existing world-volume cover collision.
       if (actorHit && (!coverHit || actorHit.t < coverHit.t)) {
-        damageActor(actorHit.actor, projectile, actorHit.t);
+        const rs = window.ResourceSystem; // Resolve against the existing live damage/defense owner.
+        if (projectile.attackOutcome && rs?.withAttackOutcome) rs.withAttackOutcome(projectile.attackOutcome, () => damageActor(actorHit.actor, projectile, actorHit.t));
+        else damageActor(actorHit.actor, projectile, actorHit.t);
+        rs?.finishAttackOutcome?.(projectile.attackOutcome);
         disposeProjectile(projectile);
         continue;
       }
@@ -1699,17 +1713,20 @@
         const impactX = projectile.prevX + (projectile.x - projectile.prevX) * coverHit.t; // Cover impact X used as Kanthic puddle center.
         const impactY = projectile.prevY + (projectile.y - projectile.prevY) * coverHit.t; // Cover impact Z-plane coordinate used as Kanthic puddle center.
         if (projectile.type === 'kanthic') makeGasolinePuddle(projectile.owner, impactX, impactY);
+        window.ResourceSystem?.finishAttackOutcome?.(projectile.attackOutcome); // Cover, ground or natural expiry without actor contact is a miss.
         disposeProjectile(projectile);
         continue;
       }
       const groundY = groundYAt(projectile.owner, projectile.x, projectile.y); // Current arena surface height for ballistic miss detection.
       if (projectile.worldY <= groundY + 0.045) {
         if (projectile.type === 'kanthic') makeGasolinePuddle(projectile.owner, projectile.x, projectile.y);
+        window.ResourceSystem?.finishAttackOutcome?.(projectile.attackOutcome); // Cover, ground or natural expiry without actor contact is a miss.
         disposeProjectile(projectile);
         continue;
       }
       if (projectile.ageS >= projectile.payload.maxAgeS) {
         if (projectile.type === 'kanthic') makeGasolinePuddle(projectile.owner, projectile.x, projectile.y);
+        window.ResourceSystem?.finishAttackOutcome?.(projectile.attackOutcome); // Cover, ground or natural expiry without actor contact is a miss.
         disposeProjectile(projectile);
       }
     }
@@ -1729,7 +1746,7 @@
       const minion = await window.MinionCombat.makeEntity({
         speciesId: 'harlyao-skeleton', name: 'Harlyao Skeleton', tier: lich.banditTier || 0,
         x, y, zoneId: lich.areaId || currentLichArea() || ARENA_ID, weaponMetalKey: 'nativeCopper',
-        extra: { homeX: x, homeY: y, state: 'chase', summonedByLichId: lich.id },
+        extra: { homeX: x, homeY: y, state: 'chase', summonedByLichId: lich.id, lichMinionTheme:lich.lichType },
       });
       if (!minion) return;
       if (!isArena() || !isLiveActor(lich)) {
@@ -1852,7 +1869,10 @@
     const aimAngle = Math.atan2(dy, dx); // Body facing returned to the shared hostile loop.
     // Kanthic fights now deny space with plasm, never commanding the player's direction.
     const specialDecision = window.SpecialHarlyaoLiches?.handleAI?.(lich, dt, target, deps, aimAngle, dist); // Boss-exclusive phases are layered on top of the existing lich AI.
-    if (specialDecision) return specialDecision;
+    if (specialDecision) {
+      if(lich.lichType==='kanthic')lich._lichSummonCooldownS=Math.max(0,(lich._lichSummonCooldownS||0)-dt); // Charge phases count toward the resurrection cooldown, but never interrupt a charge.
+      return specialDecision;
+    }
 
     lich._lichPrimaryCooldownS = Math.max(0, (lich._lichPrimaryCooldownS || 0) - dt);
     lich._lichSummonCooldownS = Math.max(0, (lich._lichSummonCooldownS || 0) - dt);
@@ -1863,7 +1883,7 @@
 
     if (lich._lichSummonCooldownS <= 0 && (!lich.lichRaiseDead || lich.lichRaiseDead.canRaise?.(lich))) { // Raise-dead liches only cast when someone lies dead.
       if (beginLichCast(lich, target, 'summon')) {
-        lich._lichSummonCooldownS = 12 + random() * 5;
+        lich._lichSummonCooldownS = lich.lichType==='kanthic' ? 10 + random() * 5 : 12 + random() * 5; // Fragile Kanthic minions return at a 10–15 second recast cadence.
         return { aimAngle, moving: false, handled: true };
       }
     }
@@ -1874,7 +1894,7 @@
     let moving = false; // Returned to shared hostile locomotion/animation state.
     if (dist < minRange) {
       const away = aimAngle + Math.PI; // Retreat vector keeps ranged lich from face-tanking.
-      moving = !!deps.moveCreatureToward?.(lich, lich.x + Math.cos(away) * tile * 1.5, lich.y + Math.sin(away) * tile * 1.5, lich.def.chaseSpeed, dt);
+      moving = !!deps.moveCreatureToward?.(lich, lich.x + Math.cos(away) * tile * 1.5, lich.y + Math.sin(away) * tile * 1.5, lich.def.chaseSpeed, dt, { pursuit: false }); // Repositioning away from an approaching player is not a pursuit-speed-floor event.
     } else if (dist > maxRange) {
       moving = !!deps.moveCreatureToward?.(lich, target.x, target.y, lich.def.chaseSpeed, dt);
     } else if (lich._lichPrimaryCooldownS > 0.4) {
@@ -1914,7 +1934,7 @@
     const kneel = lich.lichType === 'tothal' && lich.isSpecialLich ? Math.max(0, Math.min(1, Number(lich._specialKneelBlend) || 0)) : 0; // Nanahi's head/torso descends toward the sanctum floor during the deadly barrage.
     const crouch = modelHeight * .20 * kneel; // Visual-only crouch; combat collision and damage hitbox retain their normal authoritative size.
     lich.groundLift = baseGroundLift + lich._lichHoverOffsetWorld - crouch; // Existing creature renderer applies this lift without changing X/Z simulation.
-    if (kneel > .12 && legs?.getRestStance && legs?.applyWorldFootTargets && window.THREE?.Vector3) {
+    if (kneel > .12 && !legs?.hasExternalFootTargets?.() && legs?.getRestStance && legs?.applyWorldFootTargets && window.THREE?.Vector3) {
       const stance = legs.getRestStance(); // Actual per-species knee/ankle rig, not an independent fake limb mesh.
       const root = legs.group; // Pose solver owns these same thigh/calf bones for normal walking and pants.
       if (root?.localToWorld && stance.left && stance.right) {
@@ -1972,6 +1992,22 @@
     }
     updateCommandBanner();
     updateEntrancerMarker(dt);
+  }
+
+  function clearBossEffects(owner) {
+    if (!owner) return;
+    // A sanctum retreat must remove only this lich's live spell objects, not unrelated ruin hazards.
+    for (const projectile of [...projectiles]) if (projectile.owner === owner) disposeProjectile(projectile);
+    for (const erupt of [...eruptions]) if (erupt.owner === owner) disposeHronalEruption(erupt);
+    for (const puddle of [...puddles]) if (puddle.owner === owner) disposePetroleumPuddle(puddle);
+    for (const actor of [deps?.player,...(deps?.hostileObjects||[])]) {
+      if (!actor || (owner.areaId && actor.areaId && owner.areaId !== actor.areaId)) continue;
+      if (actor._entrancedCommandState?.source === owner) clearEntrancedNow(actor); // Retiring the controlling lich must also release its affliction and command overlay.
+      if (actor._kanthicGooSlow) clearGooSlowNow(actor); // Restore movement immediately instead of retaining the boss's final slows outside the arena.
+      if (actor._kanthicPuddleSink) clearPuddleSink(actor); // The old oil surface no longer owns the player's render height after a retreat.
+    }
+    if (entrancerMarkerSource === owner) disposeEntrancerMarker(); // A vanished guardian cannot leave a world aura or camera-edge warning.
+    lastEvent='sanctum-boss-effects-cleared';
   }
 
   function installWrappers() {
@@ -2056,9 +2092,9 @@
     debugProjectileColliders: () => [...projectiles].map(p => ({ x: p.x / deps.TILE, y: p.worldY, z: p.y / deps.TILE, radius: p.payload.radiusWorld })),
     allowArea: areaId => { if (areaId) allowedAreas.add(String(areaId)); }, // Opt another area in (e.g. the Random Test Ruin's boss sanctum).
     disallowArea: areaId => { if (areaId && areaId !== ARENA_ID) allowedAreas.delete(String(areaId)); },
-    installWrappers, makeEntity, rosterFor, rollDye,
+    installWrappers, makeEntity, rosterFor, rollDye, clearBossEffects,
     lichCastStep, updateLichHoverPresentation, prepareEmptyCastWeapon, LICH_CAST_WEAPON_KEY, // Also used by unarmed shadow-wind Wyrm-witches (ghoul-special-variants.js). // Shared animation/presentation authority for isolated loadout previews.
-    updateLichAI, applyEntranced, addGooSlow, clearExpiredSlow, makeGasolinePuddle, makeEruptingEarth,
+    updateLichAI, applyEntranced, addGooSlow, clearExpiredSlow, makeGasolinePuddle, makeEruptingEarth, clearPlasmTile,
     debugSnapshot,
     formatDebug() {
       const d = debugSnapshot(); // Compact status line intended for Pixel Probe/mobile-copyable diagnostics.

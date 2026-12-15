@@ -153,15 +153,28 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
   }
 
   // ─── Tube mesh from spine ─────────────────────────────────────────────────
-  function buildMeshFromSpineWithRadiusFn({ seedU32, spine, radiusFn, radialSegments, twist, noiseAmt, noiseScale, noiseOctaves, stretchUv = false }) {
+  // Set only while buildConiferTreeGroup emits a far-distance twin of a shared
+  // tree variant (see liteTreeGeometry): the SAME spine, radius, twist and
+  // noise functions are sampled at a subset of the original rings and with
+  // fewer sides, so the low-detail tube follows the full-detail one exactly.
+  let _tubeLite = null; // { trunk|root|branch|vine: { ringStep, radial } } while a far twin is built
+  let _tubeKind = 'trunk'; // Which profile the next tube uses (set by buildConiferTreeGroupImpl).
+  function buildMeshFromSpineWithRadiusFn({ seedU32, spine, radiusFn, radialSegments, twist, noiseAmt, noiseScale, noiseOctaves, stretchUv = false, centerBaseRing = false }) {
     const { pts, tangents, normals, binormals } = spine;
     const rings = pts.length;
-    const radial = Math.max(3, Math.floor(radialSegments));
+    const lite = _tubeLite ? _tubeLite[_tubeKind] || null : null;
+    const radial = Math.max(3, Math.floor(lite ? Math.min(radialSegments, lite.radial) : radialSegments));
     const positions = [], indices = [], uvs = []; // Optional per-strand PNG coordinates are separate from ordinary tree geometry.
     const stride = radial + (stretchUv ? 1 : 0); // Duplicate the seam only for textured growth, keeping the existing tree topology intact.
     const TT = new T.Vector3(), N = new T.Vector3(), B = new T.Vector3();
+    // Original ring indices to emit: all of them, or every ringStep-th plus the tip ring.
+    const ringIndices = [];
+    for (let i = 0; i < rings; i += lite ? lite.ringStep : 1) ringIndices.push(i);
+    if (ringIndices[ringIndices.length - 1] !== rings - 1) ringIndices.push(rings - 1);
+    const emitted = ringIndices.length;
 
-    for (let i = 0; i < rings; i++) {
+    for (let k = 0; k < emitted; k++) {
+      const i = ringIndices[k]; // Radius, noise and twist read the ORIGINAL ring position.
       const t = rings <= 1 ? 0 : i / (rings - 1);
       TT.copy(tangents[i]).normalize();
       N.copy(normals[i]); B.copy(binormals[i]);
@@ -178,13 +191,13 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
                         center.y * 0.35 + ny * noiseScale -  31.7,
                         center.z * 0.35 + t * 7            +  72.4,
                         seedU32 ^ 0x91E10DA5, Math.max(1, Math.floor(noiseOctaves)), 2.1, 0.55);
-        const r = rBase * (1 + noiseAmt * 0.35 * (n - 0.5) * 2);
+        const r = rBase * (1 + (centerBaseRing ? clamp01(t / .18) : 1) * noiseAmt * 0.35 * (n - 0.5) * 2); // Symmetric first trunk ring; bark variation eases in above the tile center.
         positions.push(center.x + N.x * nx * r + B.x * ny * r,
                        center.y + N.y * nx * r + B.y * ny * r,
                        center.z + N.z * nx * r + B.z * ny * r);
       }
     }
-    for (let i = 0; i < rings - 1; i++) {
+    for (let i = 0; i < emitted - 1; i++) {
       const r0 = i * stride, r1 = (i + 1) * stride;
       for (let j = 0; j < radial; j++) {
         const next = stretchUv ? j + 1 : (j + 1) % radial; // Seam vertices sample opposite PNG edges without interpolating across its middle.
@@ -211,7 +224,7 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
     const geom = buildMeshFromSpineWithRadiusFn({
       seedU32: opts.seedU32, spine, radiusFn: opts.radiusFn,
       radialSegments: opts.radialSegments, twist: opts.twist,
-      noiseAmt: opts.noiseAmt, noiseScale: opts.noiseScale, noiseOctaves: opts.noiseOctaves
+      noiseAmt: opts.noiseAmt, noiseScale: opts.noiseScale, noiseOctaves: opts.noiseOctaves, centerBaseRing: opts.centerBaseRing
     });
     return { geom, spine };
   }
@@ -344,8 +357,11 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
   function getLeafCardMaterial(preset) {
     let mat = _leafMatCache.get(preset);
     if (!mat) {
-      const tex = getLeafTexture(preset.leafTexture);
-      const col = new T.Color().setHSL((preset.leafTintH ?? 115) / 360, preset.leafTintS ?? 0.55, preset.leafTintL ?? 0.35);
+      const tex = preset.pottedBlossomFinish && window.NaturalSurfaceMaterials?.naturalizeMesh
+        ? null : getLeafTexture(preset.leafTexture); // The baked festival PNG loads through NaturalSurfaceMaterials; skip a duplicate fetch (and nested-editor 404).
+      const col = preset.leafColorHex
+        ? new T.Color(preset.leafColorHex) // Material-only fallback until the body-filled PNG finish is installed.
+        : new T.Color().setHSL((preset.leafTintH ?? 115) / 360, preset.leafTintS ?? 0.55, preset.leafTintL ?? 0.35);
       // Opaque alphaTest cutout, NOT alpha-blended — matches the source
       // tool's getLeafMaterial() exactly, comment and all: "Leaf art is a
       // binary cutout, not blended glass. This avoids transparent-card
@@ -361,6 +377,7 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
       // own getLeafMaterial() hardcodes opacity to 1 regardless of that
       // param too (it only matters for asset types this port doesn't use).
       mat = new T.MeshBasicMaterial({
+        ...(preset.leafColorHex ? { userData:{hobunjiFixedBlossomColor:true} } : {}), // Seasonal vegetation must not wash out the exact temple-window blossom palette.
         map: tex, color: col, transparent: false,
         opacity: 1, side: T.DoubleSide,
         depthWrite: true, depthTest: true, alphaTest: preset.leafAlphaCutoff ?? 0.5
@@ -858,7 +875,7 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
 
     const trunk = buildWonkyChain({
       seedU32: seedU32 ^ 0xA11CE, length: trunkLen,
-      ringSegments: 10, radialSegments: RADIAL,
+      centerBaseRing: true, ringSegments: 10, radialSegments: RADIAL,
       origin: new T.Vector3(0, 0, 0), direction: UP,
       bend: 0.07 + rand() * 0.05, wonk: 0.08, wonkScale: 1.8,
       twist: 0.15, curl: 0, noiseAmt: 0.25, noiseScale: 1.8,
@@ -1100,7 +1117,112 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
     rootsEnabled: true, rootCount: 5, rootLength: 0.7, rootRadius: 0.13,
     rootTaper: 0.78, rootSpread: 0.8, rootCurl: 0.35, rootWonk: 0.45, variantCount: 4 };
 
-  function buildConiferTreeGroup(preset, seedU32) {
+  const POTTED_BLOSSOM_BASE = Object.freeze({ // Decorative tabletop sapling: exactly ONE tier (rung) of five branches.
+    ...TREE_PRESETS.bush,
+    radialSegments:6, ringSegments:8, variantCount:2,
+    trunkLength:0.68, trunkRadius:0.046, trunkBend:0.22, trunkWonk:0.25, trunkTwist:0.18,
+    trunkNoise:0.2, trunkNoiseOctaves:2,
+    rootsEnabled:false, knotEnabled:true, knotAt:0.68, knotTiers:1, knotTierSpacing:0,
+    knotCount:5, knotLength:0.34, knotRadius:0.024, knotTaper:0.86,
+    knotUpDownBias:0.48, knotCurl:0.3, knotWonk:0.18,
+    leavesPerBranch:4, leafWidth:0.24, leafLength:0.32,
+    leafRandYawDeg:115, leafRandPitchDeg:35, leafRandRollDeg:20, leafRadial:0.09,
+    leafSpread:0.72, leafJitterAlong:0.05, leafJitterSide:0.03, leafJitterNormal:0.035,
+    leafTexture:'assets/leaves/leaf_1.png', // Same transparent PNG card as wilderness bushes, tinted per pixel by the animal-body fill path.
+    barkColorHex:0x4b9a62, scaleMul:0.25, pottedBlossomFinish:true, // Quarter-scale flowers, original-size pottery.
+  });
+  const pottedBlossomPresets = new Map(); // One stable per-color preset; its geometry/material share the existing tree-variant cache.
+  function buildPottedBlossomTreeMesh(seed, leafColorHex) {
+    const hex = typeof leafColorHex === 'string' && /^#[0-9a-f]{6}$/i.test(leafColorHex)
+      ? leafColorHex.toLowerCase() : '#ffb3b3'; // Invalid or missing swatches never poison a shared variant key.
+    let preset = pottedBlossomPresets.get(hex);
+    if (!preset) {
+      preset = Object.freeze({ ...POTTED_BLOSSOM_BASE, leafColorHex:hex });
+      pottedBlossomPresets.set(hex, preset);
+    }
+    const tree = buildTreeInstance('pottedBlossom:' + hex, preset, xfnv1a('pottedBlossom:' + String(seed)));
+    tree.userData.pottedBlossom = { seed:String(seed), leafColor:hex, woodColor:'#4b9a62', branchTiers:1, branchesPerTier:5 };
+    return tree; // Instancing clones meshes only: variant BufferGeometries and materials remain cached.
+  }
+
+  const WILDERNESS_BLOSSOM_NATIVE = Object.freeze({ // The hunt grows on the same species already native to each generated region.
+    map_northern_cliffs: Object.freeze({ species:'crownedPine', blossomSize:0.30 }),
+    map_western_slope: Object.freeze({ species:'deadTree', blossomSize:0.29 }), // Winter-bare limbs develop only the small magical leaf bunches.
+    map_southern_cloud_forest: Object.freeze({ species:'shadewood', blossomSize:0.72 })
+  });
+  const wildernessBlossomPresets = new Map(); // Each zone/swatch pair reuses real native tree variant geometry.
+  function buildWildernessBlossomTreeMesh(seed, blossomColorHex, zoneId = 'map_southern_cloud_forest') {
+    const hex = typeof blossomColorHex === 'string' && /^#[0-9a-f]{6}$/i.test(blossomColorHex)
+      ? blossomColorHex.toLowerCase() : '#ffb3b3'; // Malformed colors cannot produce unbounded shader variants.
+    const native = WILDERNESS_BLOSSOM_NATIVE[zoneId] || WILDERNESS_BLOSSOM_NATIVE.map_southern_cloud_forest; // Preview/editor calls without a region retain a known species.
+    const key = native.species + ':' + hex; // Species and live festival tint independently determine the cached geometry/material.
+    let preset = wildernessBlossomPresets.get(key);
+    if (!preset) {
+      preset = Object.freeze({
+        ...TREE_PRESETS[native.species], blossomColorHex:hex,
+        blossomSprigsPerBranch:4, blossomSize:native.blossomSize,
+        climbBranchChance:0 // This is a permanent story locale, not a harvestable/climbable resource-tree registry entry.
+      });
+      wildernessBlossomPresets.set(key,preset);
+    }
+    const tree = buildTreeInstance('wildernessBlossom:' + key,preset,xfnv1a('wildernessBlossom:' + String(seed)));
+    tree.userData.wildernessBlossom = {
+      seed:String(seed),blossomColor:hex,foliageColor:native.species==='deadTree'?'bare':'native',
+      nativeSpecies:native.species,zoneId,branchTiers:preset.knotTiers,branchesPerTier:preset.knotCount,
+      blossomSprigsPerBranch:preset.blossomSprigsPerBranch,sharedGeometry:true,unfellable:true
+    }; // Existing native branch, bark and leaf materials remain intact; only the small sprigs acquire a blossom color.
+    tree.userData.unfellableStoryTree = true; // Quest foliage never enters the tile-resource tree/felling registry.
+    return tree;
+  }
+
+  function applyPottedBlossomFinish(mesh, preset, part) {
+    if (!preset.pottedBlossomFinish) return; // Normal trees and bushes retain their existing native finishes.
+    const materials = naturalSurfaces || window.NaturalSurfaceMaterials; // Reuses animal-body tint and the bounded natural-surface PNG cache.
+    const petals = part === 'petals'; // Differentiates foliage cutout cards from the merged trunk/branch stem.
+    const texture = petals ? 'assets/leaves/leaf_1.png' : 'assets/textures/carved_smooth.png'; // Authored source pixels retain their shading and alpha.
+    const tint = petals ? preset.leafColorHex : '#4b9a62'; // Window-palette petals; green stems.
+    if (!materials?.naturalizeMesh) {
+      _leafDebugLog('Five Blossoms PNG fill unavailable: NaturalSurfaceMaterials has not initialized.', 'error'); // Mobile game log captures missing dependencies.
+      return;
+    }
+    const original = mesh.material; // Stem material is newly allocated; leaf-card source material is preset-cached.
+    materials.naturalizeMesh(mesh, petals ? 'vines' : 'trunks', petals ? 'strand-stretch' : 'cylindrical-stretch', {
+      texture, tint, tintTreatment:'body-sprite-tint'
+    });
+    if (mesh.material === original) {
+      _leafDebugLog('Five Blossoms PNG fill was not installed on ' + part + '.', 'error');
+      return;
+    }
+    if (!petals) original.dispose?.(); // Free temporary Lambert stem material after installing the shared unlit PNG fill.
+    mesh.material.userData = { ...mesh.material.userData, ...(petals ? {hobunjiFixedBlossomColor:true} : {}) };
+    mesh.userData.festivalBlossomFinish = { part, texture, tint, tintTreatment:'body-sprite-tint' }; // Live inspection describes both surfaces.
+  }
+
+  // options.lite: emit the far-distance twin of this exact variant (same seed,
+  // same random sequence, so every spine, branch, root, vine and leaf position
+  // matches). Every part is kept; only tube tessellation drops, most where it
+  // is least visible: the trunk is unchanged; roots, canopy branches and
+  // vines use every other ring (roots 5 sides, branches 4, vines their own). Leaf cards and blossoms are not emitted: the full-detail ones are
+  // reused as they are. Parts come back tagged with the same
+  // userData.treePartRole as the full tree.
+  function buildConiferTreeGroup(preset, seedU32, options = null) {
+    if (options?.lite !== true) return buildConiferTreeGroupImpl(preset, seedU32, false);
+    const previous = _tubeLite, previousKind = _tubeKind;
+    const radial = Math.max(4, Math.floor(preset.radialSegments));
+    _tubeLite = {
+      // The trunk (~150 triangles) is not reduced: its noisy surface is what the
+      // vines wrap against, and resampling it at other angles buried them.
+      trunk: { ringStep: 1, radial },
+      root: { ringStep: 2, radial: 5 },
+      branch: { ringStep: 2, radial: 4 },
+      // Vines keep their sides: a thinner cross-section lets the generated
+      // shell outline swallow the green tube (measured: dark lines at 8 tiles).
+      vine: { ringStep: 2, radial: Math.max(3, Math.floor(preset.vineRadialSegments ?? 5)) },
+    };
+    try { return buildConiferTreeGroupImpl(preset, seedU32, true); }
+    finally { _tubeLite = previous; _tubeKind = previousKind; }
+  }
+  function buildConiferTreeGroupImpl(preset, seedU32, lite) {
     const rand = mulberry32(seedU32);
     const DOWN = new T.Vector3(0, -1, 0);
     const UP   = new T.Vector3(0,  1, 0);
@@ -1121,6 +1243,9 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
 
     const woodGeoms = [];
     const leafGeoms = [];
+    const blossomGeoms = []; // Bright flower clusters stay on real native branch tips, without replacing the green canopy.
+    const blossomSources = []; // A bounded set of real branch-bloom positions feeds the festival's pooled falling-petal emitter.
+    let blossomSourceCount = 0; // Reservoir samples spread emitters across the entire tree instead of only its first branch tier.
     const vineGeoms = [];
     let climbBranchLocal = null; // Populated below for presets that opt into climbBranchChance (shadewood).
     let climbBranchGeom = null; // Kept as its OWN mesh (not merged into woodGeoms) so buildTreeInstance can show/hide it per tile instance — see the climb-branch block below.
@@ -1129,9 +1254,10 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
     // Trunk
     const trunkLen = Math.max(1e-4, preset.trunkLength * trunkLenMul);
     const trunkRad = Math.max(1e-4, preset.trunkRadius * trunkRadMul);
+    _tubeKind = 'trunk';
     const trunk = buildWonkyChain({
       seedU32: seedU32 ^ 0xA11CE, length: trunkLen,
-      ringSegments: RINGS, radialSegments: RADIAL,
+      centerBaseRing: true, ringSegments: RINGS, radialSegments: RADIAL,
       origin: new T.Vector3(0, 0, 0), direction: UP,
       bend: clamp(preset.trunkBend, 0, 2), wonk: clamp(preset.trunkWonk, 0, 2),
       wonkScale: Math.max(0.05, preset.trunkWonkScale), twist: clamp(preset.trunkTwist, 0, 2),
@@ -1175,6 +1301,7 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
         const rootBaseRadius = Math.max(preset.rootRadius * (0.75 + 0.55 * rand()), attachR * 0.6);
         const rampRings = Math.max(1, Math.floor(rootRings * 0.22));
 
+        _tubeKind = 'root';
         const root = buildWonkyChain({
           seedU32: seedU32 ^ (0xB00B1E + i * 1337),
           length: preset.rootLength * (0.75 + 0.6 * rand()),
@@ -1263,6 +1390,7 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
           const branchRad = Math.max(1e-4, preset.knotRadius * tierRadScale * (0.75 + 0.5 * rand()));
           const branchRings = Math.max(4, Math.floor(RINGS * 0.75));
 
+          _tubeKind = 'branch';
           const knot = buildWonkyChain({
             seedU32: seedU32 ^ (0xC0FFEE + tier * 1009 + i * 271),
             length: branchLen, ringSegments: branchRings, radialSegments: RADIAL,
@@ -1315,6 +1443,12 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
         for (let si = 0; si < strandCount; si++) {
           const phi0 = rand() * Math.PI * 2;
           const wraps = wrapsBase * (0.8 + 0.5 * rand());
+          // Far twin only: its vine keeps every other sample, and each straight
+          // segment then cuts a chord into the trunk (green tube buried, only the
+          // black shell outline left showing). Lift the wrap so chord midpoints
+          // sit on the full-detail radius. Random draws are unchanged.
+          const vineStep = lite ? (_tubeLite?.vine?.ringStep || 1) : 1;
+          const wrapLift = vineStep > 1 ? 1 / Math.max(0.5, Math.cos(Math.PI * wraps * vineStep / Math.max(1, sampleCount))) : 1;
           const cps = [];
           for (let k = 0; k <= controlCount; k++) {
             const u = k / controlCount;
@@ -1323,7 +1457,7 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
             const N = trunk.spine.normals[idx], B = trunk.spine.binormals[idx];
             const phi = phi0 + Math.PI * 2 * wraps * u;
             const outward = new T.Vector3().copy(N).multiplyScalar(Math.cos(phi)).addScaledVector(B, Math.sin(phi)).normalize();
-            const r = trunkRadiusAt(idx) + surfaceOffset;
+            const r = (trunkRadiusAt(idx) + surfaceOffset) * wrapLift;
             const p = center.clone().addScaledVector(outward, r);
             const wob = tailWobble * 0.15;
             p.addScaledVector(outward, (rand() - 0.5) * wob);
@@ -1336,7 +1470,7 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
             const endN = trunk.spine.normals[endIdx], endB = trunk.spine.binormals[endIdx];
             const phiEnd = phi0 + Math.PI * 2 * wraps;
             const outwardEnd = new T.Vector3().copy(endN).multiplyScalar(Math.cos(phiEnd)).addScaledVector(endB, Math.sin(phiEnd)).normalize();
-            const baseP = endCenter.clone().addScaledVector(outwardEnd, trunkRadiusAt(endIdx) + surfaceOffset);
+            const baseP = endCenter.clone().addScaledVector(outwardEnd, (trunkRadiusAt(endIdx) + surfaceOffset) * wrapLift);
             const tailSteps = 4;
             for (let s = 1; s <= tailSteps; s++) {
               const tu = s / tailSteps;
@@ -1352,6 +1486,7 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
           const vineSpine = framesFromPoints(sampled);
           const baseR = Math.max(1e-4, preset.vineTubeRadius ?? 0.035);
           const taperEnd = clamp(preset.vineTubeTaper ?? 0.7, 0.05, 1);
+          _tubeKind = 'vine';
           const vgeo = buildMeshFromSpineWithRadiusFn({
             seedU32: seedU32 ^ (0xA57E1E + si * 113),
             spine: vineSpine,
@@ -1362,6 +1497,36 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
             noiseOctaves: Math.max(1, Math.floor(preset.vineNoiseOctaves ?? 2))
           });
           vineGeoms.push(vgeo);
+        }
+      }
+
+      if (preset.blossomColorHex && branchSegs.length) {
+        const perBranch = Math.max(1, Math.floor(preset.blossomSprigsPerBranch || 4));
+        for (const branch of branchSegs) {
+          const axis = branch.b.clone().sub(branch.a);
+          for (let i = 0; i < perBranch; i++) {
+            const along = 0.72 + 0.26 * (i + 0.5) / perBranch; // Edge-biased blooms leave the underlying branch silhouette recognizable.
+            const pos = branch.a.clone().addScaledVector(axis, along);
+            const bloomSize = (preset.blossomSize || 0.30) * (0.84 + rand() * 0.3);
+            const radial = new T.Vector3(pos.x,0,pos.z); // Push flowers out of opaque native leaf cards, not into the hidden canopy interior.
+            if(radial.lengthSq()>1e-6) pos.addScaledVector(radial.normalize(), bloomSize*(0.65+rand()*0.35));
+            pos.y += bloomSize * (0.6 + rand()*0.45) + 0.08;
+            blossomSourceCount++;
+            const source = [pos.x,pos.y,pos.z]; // Local coordinates are unchanged by per-instance yaw/scale and copied with the cached native variant.
+            if (blossomSources.length < 24) blossomSources.push(source);
+            else {
+              const replace = Math.floor(rand()*blossomSourceCount); // Deterministic reservoir sampling: at most 24 emit origins regardless of branch count.
+              if (replace < 24) blossomSources[replace] = source;
+            }
+            for (let face = 0; face < 3; face++) {
+              const petal = unitLeaf.clone(); // Three crossed petal cards preserve a flower silhouette from oblique gameplay angles.
+              const yaw = face * Math.PI/3 + rand()*0.35;
+              const tilt = (rand()-0.5)*0.65;
+              const matrix = new T.Matrix4().compose(pos,new T.Quaternion().setFromEuler(new T.Euler(tilt,yaw,0)),new T.Vector3(bloomSize,bloomSize*0.9,1));
+              petal.applyMatrix4(matrix);
+              blossomGeoms.push(petal);
+            }
+          }
         }
       }
 
@@ -1537,6 +1702,7 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
       const origin = anchor.clone().addScaledVector(right, attachR);
       const branchLen = Math.max(1e-4, (preset.climbBranchLength ?? 7) * (0.85 + 0.3 * rand()));
       const branchRad = Math.max(1e-4, preset.climbBranchRadius ?? 0.55);
+      _tubeKind = 'branch';
       const climbBranch = buildWonkyChain({
         seedU32: seedU32 ^ 0xC1113B,
         length: branchLen, ringSegments: Math.max(4, Math.floor(RINGS * 0.75)), radialSegments: RADIAL,
@@ -1560,7 +1726,10 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
     if (woodGeoms.length) {
       const merged = mergeGeoms(woodGeoms);
       merged.computeVertexNormals();
-      group.add(new T.Mesh(merged, hexBarkMat(preset.barkColorHex ?? 0x4a3b33)));
+      const stemMesh = new T.Mesh(merged, hexBarkMat(preset.barkColorHex ?? 0x4a3b33)); // Shared variant's trunk plus single branch rung.
+      stemMesh.userData.treePartRole = 'wood'; // Matches the full and lite twins (liteTreeGeometry).
+      applyPottedBlossomFinish(stemMesh, preset, 'wood');
+      group.add(stemMesh);
     }
     if (climbBranchGeom) {
       // Its own mesh, not merged into the wood mesh above — buildTreeInstance
@@ -1572,6 +1741,7 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
       climbBranchGeom.computeVertexNormals();
       const climbBranchMesh = new T.Mesh(climbBranchGeom, hexBarkMat(preset.barkColorHex ?? 0x4a3b33));
       climbBranchMesh.name = 'climbBranch';
+      climbBranchMesh.userData.treePartRole = 'climb';
       group.add(climbBranchMesh);
     }
     if (vineGeoms.length) {
@@ -1580,11 +1750,25 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
       // both assume that.
       const merged = mergeGeoms(vineGeoms);
       merged.computeVertexNormals();
-      group.add(new T.Mesh(merged, hexBarkMat(preset.vineColorHex ?? 0x3a5f3a)));
+      const vineMesh = new T.Mesh(merged, hexBarkMat(preset.vineColorHex ?? 0x3a5f3a));
+      vineMesh.userData.treePartRole = 'vines';
+      group.add(vineMesh);
     }
-    if (leafGeoms.length) {
+    if (blossomGeoms.length && !lite) {
+      const petals = new T.Mesh(mergeGeomsWithUV(blossomGeoms),new T.MeshBasicMaterial({
+        map:getLeafTexture('assets/leaves/leaf_1.png'),color:new T.Color(preset.blossomColorHex),
+        side:T.DoubleSide,transparent:false,depthWrite:true,alphaTest:0.5
+      }));
+      applyPottedBlossomFinish(petals,{pottedBlossomFinish:true,leafColorHex:preset.blossomColorHex},'petals');
+      petals.name='wilderness-blossom-sprigs';
+      petals.userData.noOutline=true;
+      group.add(petals); // Keep the actual leaf canopy last: other tree callers inspect the last mesh for canopy bounds.
+      petals.renderOrder = 2; // Draw the outer colored cluster after native cutout leaves without disabling world-depth occlusion.
+    }
+    if (leafGeoms.length && !lite) {
       const merged = mergeGeomsWithUV(leafGeoms);
       const leafMesh = new T.Mesh(merged, getLeafCardMaterial(preset));
+      applyPottedBlossomFinish(leafMesh, preset, 'petals'); // Preserve the bush plane UVs; fill each PNG pixel like the animal genotype renderer.
       // Flat, depthWrite:false, no-computed-normals alpha-cutout cards break
       // game.js's inverted-hull outline shell (see _markOutline's comment) —
       // opt this mesh out of the outline layer entirely rather than fight an
@@ -1594,6 +1778,8 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
     }
     unitLeaf.dispose();
 
+    group.userData.trunkBaseLocal = [0, 0, 0]; // The centered base-ring anchor survives GLB export and LOD simplification.
+    if(blossomSources.length) group.userData.wildernessBlossomPetalSources = blossomSources; // The particles use real colored branch sites, not guessed canopy-height boxes.
     group.rotation.y = instYaw;
     group.scale.setScalar(instScale * (preset.scaleMul ?? 1));
     if (climbBranchLocal) group.userData.climbBranchLocal = climbBranchLocal;
@@ -1616,6 +1802,91 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
   // underlying geometry/material by reference, so a clone costs a few small
   // JS objects, not a new vertex buffer.
   const TREE_VARIANT_COUNT = 3;
+
+  // Far-distance twins of shared variants (built lazily, cached for the session).
+  // liteTreeGeometry(fullGeometry) answers, for one full-detail part geometry:
+  //   a geometry -> draw this low-detail tube part in its place (same spines);
+  //   null       -> omit this part at distance (no current part does);
+  //   undefined  -> unknown part or one kept as is (leaf cards, blossoms).
+  // Only render-time owners use it (dense-forest-wall-batches.js); gameplay
+  // meshes, raycasts and collision keep the full geometry.
+  const _treePartInfo = new WeakMap(); // full part geometry -> { key, preset, seed, role }
+  const _liteVariantCache = new Map(); // key -> Map(role -> lite geometry)
+  const _liteStats = { variantsBuilt: 0, sourceTriangles: 0, liteTriangles: 0 };
+  function triangleCount(geometry) {
+    return Math.round((geometry?.index ? geometry.index.count : (geometry?.attributes?.position?.count || 0)) / 3);
+  }
+  function liteTreeGeometry(geometry) {
+    const info = geometry && _treePartInfo.get(geometry);
+    if (!info) return undefined;
+    if (info.role !== 'wood' && info.role !== 'climb' && info.role !== 'vines') return undefined;
+    let parts = _liteVariantCache.get(info.key);
+    if (!parts) {
+      parts = new Map();
+      const lite = buildConiferTreeGroup(info.preset, info.seed, { lite: true });
+      for (const child of lite.children) {
+        if (!child.isMesh) continue;
+        const role = child.userData?.treePartRole;
+        if (role) parts.set(role, child.geometry);
+        child.material?.dispose?.(); // Only the geometry is kept; renderers draw it with the full part's live material.
+      }
+      _liteVariantCache.set(info.key, parts);
+      _liteStats.variantsBuilt++;
+    }
+    const lite = parts.get(info.role);
+    if (lite && !lite.userData.liteTreeCounted) {
+      lite.userData.liteTreeCounted = true;
+      _liteStats.sourceTriangles += triangleCount(geometry);
+      _liteStats.liteTriangles += triangleCount(lite);
+    }
+    return lite || undefined;
+  }
+  // Generated tree parts have their geometry baked in the owning tree's
+  // local space. For an identity-local leaf, the native r128 world update
+  // composes an identity matrix and multiplies it into its parent anyway.
+  // Keep normal updateWorldMatrix(), updateMatrix(), and all dynamic nodes
+  // untouched; install this only on the generator's own direct mesh leaves.
+  let identityTreeMatrixFastPath = true; // A/B switch for the generated part world-matrix shortcut.
+  const treeMatrixStats = { enrolled: 0, copies: 0, fallbacks: 0 }; // Mobile counters; no scene scans.
+  // The factory is runtime-scoped: editors can inject newer Three builds,
+  // and headless metadata consumers may have no Object3D at all. Only the
+  // game's r128 matrix contract is verified for this arithmetic shortcut.
+  const treeMatrixPrototype = String(T?.REVISION) === '128' ? T.Object3D?.prototype : null;
+  const nativeTreeWorldUpdate = treeMatrixPrototype?.updateMatrixWorld;
+  const nativeTreeLocalUpdate = treeMatrixPrototype?.updateMatrix;
+  function hasIdentityTreeTRS(node) {
+    const p=node.position,q=node.quaternion,s=node.scale;
+    return p?.x===0 && p.y===0 && p.z===0
+      && q?.x===0 && q.y===0 && q.z===0 && q.w===1
+      && s?.x===1 && s.y===1 && s.z===1;
+  }
+  function updateIdentityTreePartWorld(force) {
+    if (!identityTreeMatrixFastPath || this.matrixAutoUpdate !== true
+      || this.children.length !== 0 || this.updateMatrix !== nativeTreeLocalUpdate
+      || !hasIdentityTreeTRS(this)) {
+      treeMatrixStats.fallbacks++;
+      return nativeTreeWorldUpdate.call(this,force);
+    }
+    // The auto-update path would replace any manually edited local matrix
+    // with identity and set matrixWorldNeedsUpdate, even when force is false.
+    this.matrix.identity();
+    this.matrixWorld.copy(this.parent ? this.parent.matrixWorld : this.matrix);
+    this.matrixWorldNeedsUpdate=false;
+    treeMatrixStats.copies++;
+  }
+  function installIdentityTreeParts(tree) {
+    if (typeof nativeTreeWorldUpdate !== 'function' || typeof nativeTreeLocalUpdate !== 'function') return;
+    for (const part of tree.children) {
+      if (!part.isMesh || part.isSkinnedMesh || part.isInstancedMesh
+        || part.children.length || part.matrixAutoUpdate !== true
+        || part.updateMatrixWorld !== nativeTreeWorldUpdate
+        || part.updateMatrix !== nativeTreeLocalUpdate || !hasIdentityTreeTRS(part)
+        || typeof part.matrix?.identity !== 'function' || typeof part.matrixWorld?.copy !== 'function') continue;
+      part.updateMatrixWorld=updateIdentityTreePartWorld;
+      treeMatrixStats.enrolled++;
+    }
+  }
+
   const _treeVariantCache = new Map(); // presetKey -> Group[]
 
   function getTreeVariants(presetKey, preset) {
@@ -1651,6 +1922,10 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
           undersideY: bb.min.y,
         };
       }
+      for (const child of group.children) { // Lets a far-distance renderer ask for this variant's lite twin by geometry.
+        const role = child.userData?.treePartRole;
+        if (child.isMesh && role) _treePartInfo.set(child.geometry, { key: presetKey + '|' + variantSeed, preset, seed: variantSeed, role });
+      }
       variants.push(group);
     }
     _treeVariantCache.set(presetKey, variants);
@@ -1670,6 +1945,7 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
     const instYaw = rand() * Math.PI * 2;
     inst.rotation.y = instYaw;
     inst.scale.setScalar(instScale * (preset.scaleMul ?? 1));
+    inst.userData.trunkBaseLocal = variant.userData.trunkBaseLocal; // Preserve the authoring anchor on exported instances.
     if (variant.userData.canopyLocal) inst.userData.canopyLocal = variant.userData.canopyLocal;
     // climbBranchChance is rolled HERE, per tile instance, not per shared
     // variant — every variant's geometry always includes a climb-branch
@@ -1701,12 +1977,13 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
         }
       }
     }
+    installIdentityTreeParts(inst); // Only fresh generated leaves; root placement/felling/editor transforms stay live.
     return inst;
   }
 
   // Converts a placed tree instance's cached local-space climb-branch
   // endpoints (see buildConiferTreeGroup's climbBranchLocal block) into
-  // world space, using the instance's own position/rotation.y/uniform scale
+  // world space, using the instance's own position/quaternion/uniform scale
   // — the only transforms buildTreeInstance/its caller ever apply. Called by
   // game.js once a shadewood instance has been positioned, to register the
   // branch (if this instance has one) with ClimbSystem. Returns null when
@@ -1714,14 +1991,16 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
   function getClimbBranchWorld(inst) {
     const local = inst.userData?.climbBranchLocal;
     if (!local) return null;
-    const yaw = inst.rotation.y, scale = inst.scale.x;
-    const cos = Math.cos(yaw), sin = Math.sin(yaw);
-    const toWorld = (p) => ({
-      x: inst.position.x + (p.x * cos + p.z * sin) * scale,
-      y: inst.position.y + p.y * scale,
-      z: inst.position.z + (-p.x * sin + p.z * cos) * scale,
-    });
-    return { a: toWorld(local.a), b: toWorld(local.b), radius: local.radius * scale };
+    // Use the same quaternion as the rendered tree. Copying a yaw quaternion
+    // onto a baked Group can produce an equivalent Euler with x/z = PI and
+    // a different y; reading only rotation.y then points the perch elsewhere.
+    // Registration happens before parenting to the identity zone scene.
+    const toWorld = p => {
+      const point = new T.Vector3(p.x, p.y, p.z)
+        .multiply(inst.scale).applyQuaternion(inst.quaternion).add(inst.position); // Same local-to-world transform as the branch mesh.
+      return { x: point.x, y: point.y, z: point.z };
+    };
+    return { a: toWorld(local.a), b: toWorld(local.b), radius: local.radius * inst.scale.x };
   }
 
 
@@ -2608,6 +2887,86 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
     return {strandRadiusMin:Number.isFinite(radiusMin)?radiusMin:settings.radius,strandRadiusMax:radiusMax||settings.radius};
   }
 
+  // Final pass, after radius variation and shrinkwrap: drop tube rings that a
+  // straight segment between their kept neighbours reproduces within a small
+  // fraction of the strand's radius (Douglas-Peucker on ring centres, also
+  // bounding the radius change). Tracing needs ~3x-radius steps to hug walls
+  // and corners, but on flat runs most rings are redundant: the town temple's
+  // roots were ~200k triangles. Ends, kept rings' exact (shrinkwrapped)
+  // positions and their PNG stretch UVs are unchanged, so the tube never moves
+  // more than the tolerance and its texture still runs 0..1 along it.
+  const STRAND_RING_TOLERANCE = 0.12; // Fraction of the strand radius.
+  const STRAND_MAX_SKIP = 12; // Never merge more than this many ring gaps into one segment.
+  function simplifySurfaceStrandRings(geometries, settings) {
+    let before = 0, after = 0;
+    for (let g = 0; g < geometries.length; g++) {
+      const geometry = geometries[g], position = geometry.getAttribute('position'), uv = geometry.getAttribute('uv');
+      const stride = 6; // Five sides plus the duplicated PNG seam vertex (radialSegments 5, stretchUv).
+      if (!position || !uv || position.count % stride) continue;
+      const rings = position.count / stride;
+      before += rings;
+      if (rings < 3) { after += rings; continue; }
+      const cx = new Float64Array(rings), cy = new Float64Array(rings), cz = new Float64Array(rings), rr = new Float64Array(rings);
+      for (let i = 0; i < rings; i++) {
+        let x = 0, y = 0, z = 0;
+        for (let j = 0; j < 5; j++) { x += position.getX(i * stride + j); y += position.getY(i * stride + j); z += position.getZ(i * stride + j); }
+        x /= 5; y /= 5; z /= 5;
+        let r = 0;
+        for (let j = 0; j < 5; j++) r += Math.hypot(position.getX(i * stride + j) - x, position.getY(i * stride + j) - y, position.getZ(i * stride + j) - z);
+        cx[i] = x; cy[i] = y; cz[i] = z; rr[i] = r / 5;
+      }
+      const tol = Math.max(1e-4, (geometry.userData?.surfaceGrowthRadius ?? settings.radius) * STRAND_RING_TOLERANCE);
+      const keep = new Uint8Array(rings); keep[0] = keep[rings - 1] = 1;
+      const stack = [0, rings - 1];
+      while (stack.length) {
+        const b = stack.pop(), a = stack.pop();
+        if (b - a < 2) continue;
+        const dx = cx[b] - cx[a], dy = cy[b] - cy[a], dz = cz[b] - cz[a], len2 = dx * dx + dy * dy + dz * dz;
+        let worst = -1, worstErr = 0;
+        for (let i = a + 1; i < b; i++) {
+          const t = len2 > 1e-12 ? Math.max(0, Math.min(1, ((cx[i] - cx[a]) * dx + (cy[i] - cy[a]) * dy + (cz[i] - cz[a]) * dz) / len2)) : 0;
+          const ex = cx[a] + dx * t - cx[i], ey = cy[a] + dy * t - cy[i], ez = cz[a] + dz * t - cz[i];
+          const along = (i - a) / (b - a); // Radius is interpolated by ring position, like the kept vertices will be.
+          const err = Math.max(Math.hypot(ex, ey, ez), Math.abs(rr[a] + (rr[b] - rr[a]) * along - rr[i]));
+          if (err > worstErr) { worstErr = err; worst = i; }
+        }
+        if (worstErr > tol || b - a > STRAND_MAX_SKIP) {
+          const split = worstErr > tol ? worst : (a + b) >> 1;
+          keep[split] = 1;
+          stack.push(a, split, split, b);
+        }
+      }
+      let kept = 0;
+      for (let i = 0; i < rings; i++) kept += keep[i];
+      after += kept;
+      if (kept === rings) continue;
+      const positions = new Float32Array(kept * stride * 3), uvs = new Float32Array(kept * stride * 2), indices = [];
+      let k = 0;
+      for (let i = 0; i < rings; i++) {
+        if (!keep[i]) continue;
+        for (let j = 0; j < stride; j++) {
+          const src = i * stride + j, dst = k * stride + j;
+          positions[dst * 3] = position.getX(src); positions[dst * 3 + 1] = position.getY(src); positions[dst * 3 + 2] = position.getZ(src);
+          uvs[dst * 2] = uv.getX(src); uvs[dst * 2 + 1] = uv.getY(src);
+        }
+        k++;
+      }
+      for (let i = 0; i < kept - 1; i++) {
+        const r0 = i * stride, r1 = (i + 1) * stride;
+        for (let j = 0; j < 5; j++) indices.push(r0 + j, r0 + j + 1, r1 + j, r1 + j, r0 + j + 1, r1 + j + 1); // Same winding as buildMeshFromSpineWithRadiusFn.
+      }
+      const simplified = new T.BufferGeometry();
+      simplified.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
+      simplified.setAttribute('uv', new T.Float32BufferAttribute(uvs, 2));
+      simplified.setIndex(indices);
+      simplified.userData = { ...(geometry.userData || {}) };
+      simplified.computeBoundingSphere();
+      geometry.dispose();
+      geometries[g] = simplified;
+    }
+    return { strandRingsBefore: before, strandRingsAfter: after };
+  }
+
   function shrinkwrapSurfaceStrands(geometries,parent,settings,triangles,cells,large,keyOf,cellSize) {
     if(!settings.shrinkwrapFinal||!geometries.length)return {rays:0,hits:0};
     parent.updateWorldMatrix(true,true);
@@ -2746,6 +3105,8 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
           stats.guideBoundaries+=metrics.guideBoundaries||0;
           stats.shrinkwrapRays+=metrics.shrinkwrapRays||0;
           stats.shrinkwrapHits+=metrics.shrinkwrapHits||0;
+          stats.strandRingsBefore=(stats.strandRingsBefore||0)+(metrics.strandRingsBefore||0);
+          stats.strandRingsAfter=(stats.strandRingsAfter||0)+(metrics.strandRingsAfter||0);
           stats.generatedStrands+=produced;
           details.push({id:region.userData.surfaceFoliageGuideId,region:idx+1,
             requested:each,actual:produced,triangles:metrics.triangles||0});
@@ -2900,6 +3261,7 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
       const shrinkReport=shrinkwrapSurfaceStrands(geometries,parent,settings,triangles,cells,large,keyOf,cellSize);
       group.userData.surfaceGrowthStats.shrinkwrapRays=shrinkReport.rays;
       group.userData.surfaceGrowthStats.shrinkwrapHits=shrinkReport.hits;
+      Object.assign(group.userData.surfaceGrowthStats,simplifySurfaceStrandRings(geometries,settings)); // After shrinkwrap: kept rings sit exactly where they were placed.
       const mesh=new T.Mesh(mergeGeomsWithUV(geometries),hexBarkMat(parseInt(settings.color.slice(1),16))); // Keep each strand's own 0..1 PNG wrap through the merge.
       const originalMaterial = mesh.material; // Release the temporary color source after the shared renderer has read it.
       const surfaces = naturalSurfaces || window.NaturalSurfaceMaterials; // Match the material/texture constructors to the geometry and renderer.
@@ -2961,6 +3323,11 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
     },
     surfaceGrowthDefaults, surfaceMaterialPalette, normalizeSurfaceGrowth, architecturalSurfaceSources, recognizeArchitecturalSurfaceRegions, replaceSemanticSurfaceGuides, buildSurfaceGrowth, applySurfaceGrowth, caveGrowthRecipes,
     getClimbBranchWorld,
+    simplifySurfaceStrandRings, // Final ring reduction of surface-growth tubes (exposed for tests and tools).
+    liteTreeGeometry, // Far-distance bark twin of a shared tree variant part (see its definition).
+    liteTreeStats: () => ({ ..._liteStats, cachedVariants: _liteVariantCache.size }),
+    setIdentityTreeMatrixFastPath: value => { identityTreeMatrixFastPath = value !== false; return identityTreeMatrixFastPath; },
+    identityTreeMatrixStats: () => ({ enabled: identityTreeMatrixFastPath, ...treeMatrixStats }),
     buildLogMesh(options) {
       return buildGeneratedLogMesh(options);
     },
@@ -2975,6 +3342,14 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
     buildWeedsMesh(col, row) {
       const seedU32 = xfnv1a(`wd_${col}_${row}`);
       return buildWeedsGroup(seedU32);
+    },
+    pottedBlossomRecipe:POTTED_BLOSSOM_BASE, // Table flowers retain their original single-rung green-stem/color-filled-petal design.
+    wildernessBlossomRecipe:WILDERNESS_BLOSSOM_NATIVE, // Separate three-tier short-tree specification, independent of festival pottery.
+    buildWildernessBlossomTreeMesh(seed, blossomColorHex, zoneId) {
+      return buildWildernessBlossomTreeMesh(seed,blossomColorHex,zoneId);
+    },
+    buildPottedBlossomTreeMesh(seed, leafColorHex) {
+      return buildPottedBlossomTreeMesh(seed, leafColorHex); // Public generator entry for festival vases, including editor previews.
     },
     buildShrubMesh(col, row) {
       const seedU32 = xfnv1a(`sh_${col}_${row}`);

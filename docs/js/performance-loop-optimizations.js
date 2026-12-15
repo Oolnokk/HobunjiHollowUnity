@@ -16,7 +16,6 @@
     farmAiTicks: 0,
     alcoholFrames: 0,
     alcoholIdleStops: 0,
-    profilerUnwraps: 0,
   };
 
   function functionSourceIncludes(fn, ...needles) {
@@ -277,49 +276,6 @@
 
   patchAlcoholBridge(window.HobunjiDrunkGameplayBridge);
 
-  // ── Optional profiler: don't leave its renderer wrapper installed while off ──
-  let renderWithoutProfiler = null;
-
-  function profilerPreferenceEnabled() {
-    try { return window.localStorage?.getItem('hobunji_perf_profiler_v1') === '1'; }
-    catch (_) { return false; }
-  }
-
-  function unwrapDisabledProfiler() {
-    if (profilerPreferenceEnabled()) return false;
-    const proto = window.THREE?.WebGLRenderer?.prototype;
-    if (!proto || !renderWithoutProfiler || !proto.__hobunjiPerfWrapped) return false;
-    const current = proto.render;
-    const isOwnProfilerWrapper = current?.name === 'hobunjiProfiledRender'
-      || functionSourceIncludes(current, 'perfState.renderCpuMs', 'profilerEnabled');
-    if (!isOwnProfilerWrapper) return false;
-    proto.render = renderWithoutProfiler;
-    try { delete proto.__hobunjiPerfWrapped; } catch (_) {}
-    stats.profilerUnwraps++;
-    return true;
-  }
-
-  document.addEventListener('DOMContentLoaded', () => {
-    const proto = window.THREE?.WebGLRenderer?.prototype;
-    if (proto && typeof proto.render === 'function') renderWithoutProfiler = proto.render;
-    const script = document.querySelector('script[data-hobunji-performance-debug]');
-    if (script) script.addEventListener('load', () => queueMicrotask(unwrapDisabledProfiler), { once: true });
-    else {
-      const observer = new MutationObserver(() => {
-        const found = document.querySelector('script[data-hobunji-performance-debug]');
-        if (!found) return;
-        observer.disconnect();
-        found.addEventListener('load', () => queueMicrotask(unwrapDisabledProfiler), { once: true });
-      });
-      observer.observe(document.head, { childList: true });
-    }
-  });
-
-  document.addEventListener('change', event => {
-    if (event.target?.id !== 'settingPerfProfiler' || event.target.checked) return;
-    queueMicrotask(unwrapDisabledProfiler);
-  }, true);
-
   window.HobunjiPerformanceLoopOptimizations = Object.freeze({
     FARM_AI_HZ: 1 / FARM_AI_INTERVAL_S,
     NPC_ALCOHOL_HZ: 1000 / NPC_ALCOHOL_INTERVAL_MS,
@@ -329,7 +285,6 @@
       farmAiHz: 1 / FARM_AI_INTERVAL_S,
       npcAlcoholHz: 1000 / NPC_ALCOHOL_INTERVAL_MS,
       alcoholCaptured: !!alcoholCallback,
-      profilerWrapperInstalled: !!window.THREE?.WebGLRenderer?.prototype?.__hobunjiPerfWrapped,
     }),
   });
 })();

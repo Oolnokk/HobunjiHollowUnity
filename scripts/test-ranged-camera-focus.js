@@ -8,7 +8,7 @@ const vm = require('node:vm');
 const source = fs.readFileSync('docs/js/combat/ranged-camera-focus.js', 'utf8');
 const loader = fs.readFileSync('docs/js/combat/combat-config-loader.js', 'utf8');
 
-assert.match(loader, /ranged-camera-focus\.js\?v=[A-Za-z0-9_.-]+[\s\S]*HobunjiRangedCameraFocus\?\.version\) >= 14/, 'loader requires camera-focus v14 with spyglass close-look zoom');
+assert.match(loader, /ranged-camera-focus\.js\?v=[A-Za-z0-9_.-]+[\s\S]*HobunjiRangedCameraFocus\?\.version\) >= (?:1[5-9]|[2-9]\d)/, 'loader requires camera-focus surface targeting API');
 assert.doesNotMatch(loader, /attack-camera-player-root/, 'obsolete player-root camera hook stays removed');
 assert.match(source, /change-driven-persistent-cache/, 'combat aim advertises persistent change-driven caching');
 assert.match(source, /intersectSurfaceCandidates\(root, ignoredRoots, localHits\)/, 'scene roots remain isolated so one bad root cannot abort the frame');
@@ -144,6 +144,7 @@ const windowStub = {
   CombatProgression: { getEffects: () => ({ stats: {} }) },
   RangedWeapons: {
     config: {
+      torch: { rangedType: 'thrown', rangeTiles: 7 },
       crossbow: { rangedType: 'crossbow', rangeTiles: 9 },
       scatterbow: { rangedType: 'scatterbow', rangeTiles: 6.5 },
       blowgun: { rangedType: 'blowgun', rangeTiles: 8 },
@@ -434,6 +435,29 @@ thrownCharge = null;
 windowStub.RangedWeapons.update(1 / 60);
 assert.equal(windowStub.HobunjiRangedCameraFocus.snapshot().active, false, 'releasing thrown weapon ends tight focus');
 
+// Real focus module must resolve a torch against the same surface with a different combat slot equipped.
+{
+  let torchHeld = true; // Controls the input owner independently of ranged equipment.
+  const muzzle = {x:2.5,y:1.5,z:3};
+  activeTool='adventuring'; equipped='crossbow'; loaded=true;
+  interactionDirection={x:1,y:0,z:0};
+  windowStub.AdventuringTools={isThrowAiming:()=>torchHeld,isHoldingTorch:()=>true,getThrowAimOrigin:()=>muzzle};
+  windowStub.HobunjiRangedCameraFocus.invalidateAimTarget('torch-test',true);
+  const scans=windowStub.HobunjiRangedCameraFocus.aimPerformance().surfaceRaycasts;
+  windowStub.RangedWeapons.update(1/60);
+  const focus=windowStub.HobunjiRangedCameraFocus.snapshot();
+  assert.equal(focus.itemKey,'torch'); assert.equal(focus.reason,'thrown-windup'); assert.equal(focus.active,true);
+  assert.equal(windowStub.HobunjiRangedCameraFocus.aimPerformance().surfaceRaycasts,scans,'focus tick itself does not raycast');
+  const target=windowStub.HobunjiRangedCameraFocus.interactionAimTarget();
+  assert.equal(target.itemKey,'torch'); assert.equal(target.surfaceName,'farm-wall'); assert.equal(target.attackOrigin.x,muzzle.x);
+  torchHeld=false; windowStub.RangedWeapons.update(1/60);
+  assert.equal(windowStub.HobunjiRangedCameraFocus.snapshot().active,false,'release ignores loaded stowed crossbow');
+  assert.equal(windowStub.HobunjiRangedCameraFocus.interactionAimTarget(),null);
+  const releaseTarget=windowStub.HobunjiRangedCameraFocus.rangedInteractionAimTarget('torch',muzzle);
+  assert.equal(releaseTarget.surfaceName,'farm-wall','actual strike resolves even after held input ends');
+  delete windowStub.AdventuringTools;
+}
+
 // The shoulder game also supplies a far perspective point for stable body/head/melee
 // facing. Ranged fire must deliberately ignore that horizon point when a real
 // camera-ray surface exists, while melee continues to use the shared point.
@@ -526,6 +550,21 @@ assert.equal(windowStub.HobunjiRangedCameraFocus.snapshot().aimAlignment, 'range
   windowStub.HobunjiRangedCameraFocus.invalidateAimTarget('test-prune-restore', true);
 }
 
+// A changed reticle must not receive a surface from the previous ray, even inside the ranged throttle.
+{
+  const savedHits=sceneHits;
+  const api=windowStub.HobunjiRangedCameraFocus;
+  const origin={x:2,y:1,z:3};
+  sceneHits=[{object:wallMesh,distance:6,point:new Vector3(6,1,3)}];
+  api.invalidateAimTarget('test-throw-surface',true);
+  assert.equal(api.firstSurfacePoint({origin:{x:0,y:1,z:3},direction:{x:1,y:0,z:0}},origin,14).y,1);
+  sceneHits=[{object:wallMesh,distance:7,point:new Vector3(6,5,3)}];
+  assert.equal(api.firstSurfacePoint({origin:{x:0,y:1,z:3},direction:{x:6,y:4,z:0}},origin,14).y,5);
+  sceneHits=[{object:wallMesh,distance:7,point:new Vector3(6,6,3)}];
+  assert.equal(api.firstSurfacePoint({origin:{x:0,y:1,z:3},direction:{x:6,y:4,z:0}},origin,14,true).y,6,'confirmation refreshes moving geometry');
+  assert.equal(api.firstSurfacePoint({origin:{x:0,y:1,z:3},direction:{x:6,y:4,z:0}},origin,2,true),null);
+  sceneHits=savedHits;api.invalidateAimTarget('test-throw-surface-restore',true);
+}
 activeTool = 'weapon';
 const meleePerspectiveTarget = windowStub.HobunjiRangedCameraFocus.interactionAimTarget();
 assert.equal(meleePerspectiveTarget.source, 'shared-perspective-point', 'melee keeps the stable shared horizon endpoint');

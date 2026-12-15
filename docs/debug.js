@@ -5,7 +5,7 @@
   // Seasonal vegetation must patch THREE's texture/material constructors before
   // terrain and foliage assets start loading. Keep it parser-synchronous.
   (function loadSeasonalVegetationTintEarly() {
-    const src = 'js/seasonal-vegetation-tint.js?v=20261107h7a87107';
+    const src = 'js/seasonal-vegetation-tint.js?v=20261211h965f3c5';
     if (window.SeasonalVegetationTint || document.querySelector('script[data-seasonal-vegetation-tint]')) return;
     if (document.readyState === 'loading') {
       document.write(`<script src="${src}" data-seasonal-vegetation-tint="1"><\/script>`);
@@ -17,29 +17,14 @@
     document.head.appendChild(script);
   })();
 
-  // Cloud Forest boundary options must arm their WildernessMapGenerator guard
-  // before wilderness-map-generator.js and border-terrain.js execute. Because
-  // debug.js is parser-loaded near the top of index.html, document.write keeps
-  // this small compatibility hook synchronous without changing the large HTML
-  // boot manifest. Outside initial parsing, fall back to a normal script tag.
-  (function loadCloudForestSceneryOptionsEarly() {
-    const src = 'js/cloud-forest-scenery-options.js?v=20260818b';
-    if (window.CloudForestSceneryOptions || document.querySelector('script[data-cloud-forest-scenery-options]')) return;
-    if (document.readyState === 'loading') {
-      document.write(`<script src="${src}" data-cloud-forest-scenery-options="1"><\/script>`);
-      return;
-    }
-    const script = document.createElement('script');
-    script.src = src;
-    script.dataset.cloudForestSceneryOptions = '1';
-    document.head.appendChild(script);
-  })();
+  // The Cloud Forest boundary options (tree wall vs original cliffs) now live in
+  // js/cloud-forest-runtime.js, loaded from js/temporary-locales.js.
 
   // The Cloud Forest tree batcher must load before cloud-forest-fog.js so it
   // can wrap that module's init() and capture the existing player/scene deps.
-  // Keep this parser-synchronous for the same reason as the scenery guard above.
+  // Keep this parser-synchronous (document.write while the page is still parsing).
   (function loadCloudForestTreeBatcherEarly() {
-    const src = 'js/cloud-forest-tree-batcher.js?v=20260824a';
+    const src = 'js/cloud-forest-tree-batcher.js?v=20261119shortCorridor1';
     if (window.CloudForestTreeBatcher || document.querySelector('script[data-cloud-forest-tree-batcher]')) return;
     if (document.readyState === 'loading') {
       document.write(`<script src="${src}" data-cloud-forest-tree-batcher="1"><\/script>`);
@@ -101,6 +86,37 @@
     return ['error', 'promise'].includes(String(level || '').toLowerCase());
   }
 
+  const DEBUG_LOG_LIMIT_PER_SEVERITY = 200; // Retention budget for each independent FIFO.
+  const debugLogQueues = new WeakMap(); // Per-array queue state; Clear can replace the public array safely.
+
+  function debugLogSeverity(level) {
+    if (isAlwaysVisibleErrorLevel(level)) return 'error';
+    if (String(level || '').toLowerCase() === 'warn') return 'warn';
+    return 'ordinary';
+  }
+
+  function appendDebugLogEntry(log, entry) {
+    let queues = debugLogQueues.get(log); // Used to evict only entries from the incoming severity.
+    if (!queues || queues.length !== log.length) {
+      // Rebuild after a legacy caller clears or replaces the public log array.
+      queues = { ordinary: [], warn: [], error: [], length: log.length };
+      for (const existing of log) queues[debugLogSeverity(existing.lvl)].push(existing);
+      for (const key of ['ordinary', 'warn', 'error']) {
+        while (queues[key].length > DEBUG_LOG_LIMIT_PER_SEVERITY) {
+          log.splice(log.indexOf(queues[key].shift()), 1);
+        }
+      }
+      debugLogQueues.set(log, queues);
+    }
+    const queue = queues[debugLogSeverity(entry.lvl)]; // FIFO for this severity only.
+    if (queue.length >= DEBUG_LOG_LIMIT_PER_SEVERITY) {
+      log.splice(log.indexOf(queue.shift()), 1);
+    }
+    queue.push(entry);
+    log.push(entry); // The shared chronological array still drives rendering and Copy.
+    queues.length = log.length;
+  }
+
   window.__farmDebugLog = window.__farmDebugLog || [];
   window.__farmLog = function farmLog(message, level, category) {
     const lvl = level || 'info';
@@ -109,8 +125,7 @@
     // Real runtime errors and unhandled promise rejections always survive category/master suppression.
     if (!isAlwaysVisibleErrorLevel(lvl) && !categoryEnabled(cat)) return false;
     const stamp = new Date().toLocaleTimeString();
-    window.__farmDebugLog.push({ t: stamp, lvl, cat, msg: String(message) });
-    if (window.__farmDebugLog.length > 200) window.__farmDebugLog.shift();
+    appendDebugLogEntry(window.__farmDebugLog, { t: stamp, lvl, cat, msg: String(message) });
     _renderDebugPanel();
     return true;
   };
@@ -123,8 +138,7 @@
   // growing forever because nothing ever evicted it) can be spotted
   // empirically — by snapshotting every registered cache's current size —
   // instead of only by reading through every module by hand looking for
-  // the next one. js/performance-debug.js's low-FPS watcher uses this to
-  // auto-capture a snapshot the moment the game gets close to unplayable.
+  // the next one. The performance diagnostics UI calls this only on manual request.
   const _cacheRegistry = new Map(); // name -> () => number
   window.HobunjiCacheAudit = {
     register(name, sizeFn) {
@@ -173,6 +187,7 @@
         heldOverlay: window.HeldObjectRenderOrder?.snapshot?.() || null,
         outlineRender: window.OutlineRenderPerformance?.snapshot?.() || null,
         wildernessLod: window.WildernessSimulationLOD?.snapshot?.() || null,
+        wildlifeFoodWeb: window.WildlifeFoodWeb?.getDebug?.() || null,
         mobileRendering: window.MobileRenderBudget?.snapshot?.() || null,
         localStorageBytes,
         caches,
@@ -245,7 +260,7 @@
     if (!panel) return;
     // debugLog() fires continuously during normal play (audio waits, NPC
     // schedule fallbacks, etc.), not just while a developer has the Debug
-    // tab open. Rebuilding this innerHTML from up to 200 entries on every
+    // tab open. Rebuilding this innerHTML from the retained entries on every
     // one of those calls — and the DOM mutation that rebuild causes — was
     // showing up as a steady background cost even with the menu fully
     // closed. Skip the rebuild while the tab isn't visible; switchMenuPanel
@@ -388,7 +403,7 @@
       return;
     }
     const script = document.createElement('script');
-    script.src = 'js/performance-debug.js?v=20261024h098d6a5';
+    script.src = 'js/performance-debug.js?v=20261213holsterAudit1';
     script.async = true;
     script.dataset.hobunjiPerformanceDebug = '1';
     script.onload = _installCloudForestDevModeGate;

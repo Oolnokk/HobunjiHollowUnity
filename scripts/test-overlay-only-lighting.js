@@ -179,6 +179,27 @@ function makeScene(initialChildren = []) {
   assert(refreshCalls > 0,
     'routing an authored building must request an immediate redraw from the shared 2D lighting compositor');
 
+  const arenaMap = JSON.parse(read('docs/config/maps/map_i_watchhouse_arena.json')); // Exercise the actual authored cavern's lighting opt-in.
+  assert(arenaMap.authoredCavern && arenaMap.wallStyle === 'mine');
+  assert.strictEqual(arenaMap.interiorLightingMode, 'overlay');
+  const arenaPoint = lightNode('isPointLight');
+  const arenaScene = makeScene([arenaPoint]);
+  const arenaRecord = { scene: arenaScene, wallStyle: arenaMap.wallStyle, interiorLightingMode: arenaMap.interiorLightingMode };
+  map.set(arenaMap.id, arenaRecord);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.strictEqual(arenaScene.userData.farmhouseFlatLighting, true, 'carved Watch House uses the ordinary neutral baseline');
+  assert.strictEqual(arenaPoint.layers.value, 31, 'arena fixture lights are overlay data, not duplicate physical lighting');
+  assert.strictEqual(arenaScene.getObjectByName('hobunji_overlay_flat_baseline').intensity, 1);
+  const lateLight = lightNode('isPointLight'); // A light added after scene construction must follow the same overlay-only rule.
+  arenaScene.add(lateLight);
+  assert.strictEqual(lateLight.layers.value, 31);
+  assert.strictEqual(flatWindow.FarmhouseFlatLighting.isOrdinaryBuilding('map_i_town_mine_safe', arenaRecord), false);
+  assert.strictEqual(flatWindow.FarmhouseFlatLighting.isOrdinaryBuilding('map_i_other_rock_room', {wallStyle:'mine'}), false);
+  const envSource = read('docs/js/interior-environment-runtime.js');
+  assert(envSource.includes("sceneRecord?.interiorLightingMode === 'overlay'"), 'environment light overrides respect the same opt-in');
+  const gameSource = read('docs/game.js');
+  assert(gameSource.includes("interiorLightingMode: mapData.interiorLightingMode || null"), 'scene publication preserves the lighting policy');
   const denDirectional = lightNode('isDirectionalLight');
   const denScene = makeScene([denDirectional]);
   map.set('map_i_den_test', { scene: denScene });
@@ -196,6 +217,95 @@ function makeScene(initialChildren = []) {
     /if \(ordinaryBuildingInterior\(currentArea\) && !ruinTradition\) drawWindowLightMasks\(\)/,
     'shared 2D lighting must apply daylight-window masks to authored buildings');
 
+  const caveSource = read('docs/js/cavern-entrance-light.js');
+  const caveWindow = {};
+  vm.runInNewContext(caveSource, { window: caveWindow }, { filename: 'cavern-entrance-light.js' });
+  const { mouthBounds, exitPlan } = caveWindow.CavernEntranceLight.__test;
+  const exitLocale = JSON.parse(read('docs/config/locales/locale_cavern_exit.json'));
+  assert(exitLocale.placement.runtimeBound && exitLocale.placement.terrainNeutral);
+  assert.equal(exitLocale.objects[0].key,'cave_small');
+  assert(!/new THREE\.(SphereGeometry|PlaneGeometry)/.test(caveSource),'daylight is not solid geometry');
+  assert.match(caveSource,/furniture\.createEmitterVisual\(scene,/);
+  assert.match(caveSource,/type:'glowingSphere'/);
+  for (const [side,x,z] of [['south',4.5,10],['north',4.5,7],['east',6,8.5],['west',3,8.5]]) {
+    const plan = exitPlan(new Set(['4,8']), {exits:[{tiles:[[4,8]],side}],floor:[[4,8]]},()=>.2);
+    assert(plan && plan.x===x && plan.z===z && plan.depth===2 && plan.width===1);
+  }
+  assert.equal(exitPlan(new Set(['4,8']),{exits:[{tiles:[[4,8]],targetMap:'map_i_other'}]},()=>0),null);
+  const lopsided = exitPlan(new Set(['4,8','5,8']),{exits:[{tiles:[[4,8],[5,8]]}],floor:[[4,8],[5,8]],mesh:{exteriorMouth:{
+    side:'south',tiles:[[4,8],[5,8]],footprint:[[4,9],[5,9],[4,10],[5,10],[6,10],[7,10]]
+  }}},()=>.2);
+  assert(lopsided.x===5 && lopsided.z===10 && lopsided.footprint.length===4,'exit center follows the throat, not an off-axis recess extension');
+  assert.equal(exitPlan(new Set(['4,8']),{exits:[{tiles:[[4,8]]}],floor:[[4,8]],mesh:{exteriorMouth:{side:'south',tiles:[[4,8]],footprint:[]}}},()=>0),null,'explicitly missing carve is not replaced by an invented visual recess');
+  // The exterior den and interior cave must share the canonical full-size scale calculation.
+  const denSource = read('docs/js/zone-den-totem-features.js');
+  assert.match(denSource,/denFacadeScale\(w, h, templateSpan, visual\)/);
+  assert.match(denSource,/WildernessMapGenerator\?\.generationTileScale/);
+  const denWindow = {};
+  vm.runInNewContext(denSource,{window:denWindow,console});
+  const denTemplate=JSON.parse(read('docs/config/locales/locale_animal_den_entrance.json')).objects.find(o=>o.key==='cave_small');
+  const density=require('../docs/js/wilderness-map-generator.js').generationTileScale;
+  assert.equal(density,2);
+  const glb=fs.readFileSync(path.join(root,'docs/assets/models/cave_small.glb'));
+  const jsonLength=glb.readUInt32LE(12),model=JSON.parse(glb.toString('utf8',20,20+jsonLength));
+  const prim=model.meshes[0].primitives[0],pa=model.accessors[prim.attributes.POSITION];
+  const span=Math.max(pa.max[0]-pa.min[0],pa.max[2]-pa.min[2]);
+  const actual=denWindow.ZoneDenTotemFeatures.denFacadeScale(denTemplate.w*density,denTemplate.h*density,span,denTemplate.visual);
+  assert(Math.abs(actual[0]*(pa.max[0]-pa.min[0])-6)<1e-6,'full-size exported den GLB spans six final tiles');
+  assert(Math.abs(actual[1]*(pa.max[1]-pa.min[1])-2.4267586)<1e-5,'den height matches real authored asset');
+  assert(Math.abs(actual[2]*(pa.max[2]-pa.min[2])-5.5904773)<1e-5,'den depth matches real authored asset');
+  // At the default height the centered mote must precede the actual GLB backing.
+  const ia=model.accessors[prim.indices],pv=model.bufferViews[pa.bufferView],iv=model.bufferViews[ia.bufferView],binaryStart=28+jsonLength;
+  const verts=Array.from({length:pa.count},(_,i)=>[0,1,2].map(k=>glb.readFloatLE(binaryStart+(pv.byteOffset||0)+(pa.byteOffset||0)+i*(pv.byteStride||12)+4*k)));
+  const ix=Array.from({length:ia.count},(_,i)=>glb.readUInt16LE(binaryStart+(iv.byteOffset||0)+(ia.byteOffset||0)+2*i));
+  const x=(pa.min[0]+pa.max[0])*.5,y=pa.min[1]+(1.15+.08)/actual[1];
+  let front=-Infinity;
+  for(let i=0;i<ix.length;i+=3){
+    const [a,b,c]=[verts[ix[i]],verts[ix[i+1]],verts[ix[i+2]]];
+    const d=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1]);
+    if(d<=1e-8)continue;
+    const u=((b[1]-c[1])*(x-c[0])+(c[0]-b[0])*(y-c[1]))/d;
+    const v=((c[1]-a[1])*(x-c[0])+(a[0]-c[0])*(y-c[1]))/d,w=1-u-v;
+    if(Math.min(u,v,w)>=-1e-6)front=Math.max(front,u*a[2]+v*b[2]+w*c[2]);
+  }
+  const backingDepth=.06+(pa.max[2]-front)*actual[2];
+  assert(Number.isFinite(backingDepth)&&backingDepth>1,'center mote at one tile depth precedes actual GLB backing');
+  assert.equal(exitLocale.objects[0].visual.scaleX,undefined,'exit must not override den scaling');
+  assert.equal(exitLocale.objects[0].visual.scaleY,undefined);
+  assert.equal(exitLocale.objects[0].visual.scaleZ,undefined);
+  const tiles = new Set(['4,8','5,8']);
+  const mapData = { exits: [{ tiles: [[4,8],[5,8]] }], mesh: { positions: [4,0.2,9,5,3,9,6,0.2,9] } };
+  const mouth = mouthBounds(tiles, mapData, () => .2);
+  assert(mouth.width > 2.3, 'the backing overlaps the rock at both edges');
+  assert.equal(mouth.x, 5);
+  assert(mouth.z > 9.2 && mouth.z < 9.4, 'mesh is recessed just into the carved nook, not at its far end');
+  assert.equal(mouth.yaw, Math.PI);
+  assert(mouth.height > 2.8, 'top follows the carved shell, including taller entrances');
+  const facadePlan = exitPlan(tiles, mapData, () => .2);
+  assert(facadePlan && !('facadeWidth' in facadePlan),'exit GLB no longer grows to fit the aperture');
+  for (const [side,x,z,yaw] of [['north',4.5,7.72,0],['east',5.28,8.5,-Math.PI/2],['west',3.72,8.5,Math.PI/2]]) {
+    const one = mouthBounds(new Set(['4,8']), {exits:[{tiles:[[4,8]],side}]}, () => 1.5);
+    assert(Math.abs(one.x-x)<1e-9 && Math.abs(one.z-z)<1e-9);
+    assert.equal(one.yaw,yaw);
+    assert(one.y > 1.5,'floor height is respected');
+  }
+  // An indexed facet can cut across the nook without a single vertex near its plane.
+  const angled = mouthBounds(tiles,{exits:[{tiles:[[4,8],[5,8]]}],mesh:{
+    positions:[3.6,0,8,3.6,4,10.56,6.4,4,10.56,6.4,0,8],
+    indices:[0,1,2,0,2,3],wallHeightScale:2
+  }},()=>0);
+  assert(angled.x-angled.width/2 < 3.6 && angled.x+angled.width/2 > 6.4, 'the backing overlaps diagonal wall/roof facets beyond both tile edges');
+  assert(angled.y+angled.height/2 > 4, 'cross-section intersections honor the renderer wall height scale');
+  assert(angled.y-angled.height/2 < 0, 'the backing overlaps the floor');
+  const recarved=mouthBounds(tiles,{exits:[{tiles:[[4,8],[5,8]]}],floor:[[4,8],[5,8],[5,9]],mesh:{exteriorMouth:{tiles:[[4,8]],side:'south'}}},()=>0);
+  assert(recarved.x+recarved.width/2<=5+1e-9,'one-tile recarve does not spill into the adjacent floor');
+  assert.equal(mouthBounds(tiles,{exits:[{tiles:[[4,8]]}],floor:[[4,8],[4,9]],mesh:{exteriorMouth:{tiles:[],side:'south'}}},()=>0),null,'an interior-facing connector cannot become a daylight plane across a room');
+  assert.equal(mouthBounds(tiles,{exits:[{tiles:[[4,8]],targetMap:'map_i_other_cave'}]},()=>0),null);
+  assert.equal(mouthBounds(tiles,{exits:[{tiles:[[4,8]],requiresKeyItem:'secret'}]},()=>0),null);
+  assert(!/CircleGeometry|new THREE\.PointLight/.test(caveSource),'old permanent floor glow and local light must be removed');
+  assert.match(windowsSource,/registerCavernEntrance/);
+  assert.match(overlaySource,/undergroundFog && window\.DaylightWindowRuntime\?\.getCavernEntrance\?\.\(activeScene\)\) drawWindowLightMasks/);
+  assert.match(overlaySource,/else if \(!ruinTradition && window\.DaylightWindowRuntime\?\.getCavernEntrance\?\.\(activeScene\)\) drawWindowLightMasks/);
   console.log('overlay-only local lights + authored-building farmhouse lighting regression checks: PASS');
 })().catch(error => {
   console.error(error);

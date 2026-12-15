@@ -26,6 +26,7 @@ const extractFunction=name=>{
   return js.slice(start,end+1);
 };
 const inputs={
+  jailFacing:{value:'south'}, // Author-facing selector used by both jail tools.
   exitDirection:{value:''},
   exitTileCol:{value:''},
   exitTileRow:{value:''},
@@ -37,6 +38,7 @@ const selected={id:'exit_room',label:'Bedroom',tiles:[[1,1]],direction:'east',ta
 const other={id:'exit_other',tiles:[[2,4]],direction:'east',targetMap:'map_i_elsewhere'};
 const state={interior:{cols:8,rows:8,exits:[selected,other]},floorSet:new Set(['3,3','3,4','4,4']),activeExitId:'exit_room',tool:'moveExit'};
 const listeners={};
+let layoutFurniture=[]; // All alternate-layout furniture is considered before painting permanent jail partitions.
 const $=id=>id==='moveExitToCoords'?{addEventListener:(event,callback)=>{listeners[event]=callback;}}:inputs[id];
 const context=vm.createContext({
   state,$,window:{__biaSelExit:function(id){state.activeExitId=id;inputs.exitDirection.value=state.interior.exits.find(e=>e.id===id).direction||'';}},log:(message,level)=>messages.push([message,level]),
@@ -44,8 +46,8 @@ const context=vm.createContext({
   drawGrid:()=>calls.draw++,rebuild3D:()=>calls.preview++,refreshExport:()=>calls.export++,
   renderExitList:()=>calls.lists++,pushUndo:()=>calls.undo++,
   gridCell:event=>({c:event.c,r:event.r}),
-  setActiveFurniture:()=>{},activeFurniture:()=>[],
-  furnitureOccupiesTile:()=>false,syncFloorFromSet:()=>{},
+  setActiveFurniture:()=>{},activeFurniture:()=>[],allFurnitureArrays:()=>[[],layoutFurniture],
+  furnitureOccupiesTile:(f,c,r)=>f.col===c&&f.row===r,syncFloorFromSet:()=>{},
 });
 const sources=[
   'const EXIT_INWARD={north:[0,-1],south:[0,1],west:[-1,0],east:[1,0]};',
@@ -118,6 +120,30 @@ invoke(4,5,'paintExit');
 assert.equal(state.activeExitId,selected.id,'Paint exit automatically selects the only available exit');
 assert.deepEqual(JSON.parse(JSON.stringify(selected.tiles)),[[2,2],[4,5]],
   'painting without a prior exit selection appends to the only existing exit on the chosen floor boundary');
+
+// Jail tools run through the real grid action, including overlap protection and no-op drag painting.
+state.interior.exits=[];state.interior.doorTiles=[];state.interior.colliders=[];
+state.floorSet=new Set(['1,1','2,1','3,1','4,1','5,1','6,1','1,2']);
+invoke(1,1,'jailBars');assert.deepEqual(JSON.parse(JSON.stringify(state.interior.jailBarTiles)),[[1,1,'south']]);
+const oldPreviewCount=calls.preview;
+invoke(1,1,'jailBars');invoke(7,7,'eraseJail');
+assert.equal(calls.preview,oldPreviewCount,'unchanged jail painting and empty erasure do not rebuild the preview');
+inputs.jailFacing.value='east';invoke(1,1,'jailDoor');
+assert.deepEqual(JSON.parse(JSON.stringify(state.interior.jailBarTiles)),[]);
+assert.deepEqual(JSON.parse(JSON.stringify(state.interior.jailDoorTiles)),[[1,1,'east']]);
+invoke(1,1,'paintCollider');invoke(1,1,'paintDoor');
+assert.equal(state.interior.colliders.length,0);assert.equal(state.interior.doorTiles.length,0);
+state.interior.exits=[selected];state.activeExitId=selected.id;
+const priorExit=JSON.stringify(selected.tiles);invoke(1,1,'moveExit');
+assert.equal(JSON.stringify(selected.tiles),priorExit,'an exit cannot overwrite a jail gate');
+state.interior.exits=[];state.interior.entryPoints=[{id:'spawn',col:2,row:1}];state.interior.npcStations=[{id:'guard',col:3,row:1}];
+state.interior.doorTiles=[[4,1]];state.interior.colliders=[[5,1]];layoutFurniture=[{col:6,row:1}];
+for(let c=2;c<=6;c++)invoke(c,1,'jailBars');
+invoke(7,7,'jailBars');
+assert.equal(state.interior.jailBarTiles.length,0,'jail painting rejects occupied, off-floor and alternate-layout tiles');
+invoke(1,2,'jailBars');assert.deepEqual(JSON.parse(JSON.stringify(state.interior.jailBarTiles)),[[1,2,'east']]);
+invoke(1,2,'eraseFloor');assert.equal(state.interior.jailBarTiles.length,0,'floor erasure deletes jail partition metadata');
+invoke(1,1,'eraseJail');assert.equal(state.interior.jailDoorTiles.length,0,'gate erasure removes the dynamic door record');
 
 assert(html.includes("moveExit:'toolMoveExit'"),'canvas tool must be selectable');
 assert(html.includes("'paintExit','moveExit','eraseExit'"),'drag painting must dispatch move-exit as well');

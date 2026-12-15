@@ -39,6 +39,7 @@ function createContext() {
     },
   };
   vm.createContext(context);
+  vm.runInContext(fs.readFileSync('docs/js/wilderness-placement-rules.js','utf8'),context);
   vm.runInContext(source, context, { filename: 'wild-treasure.js' });
   return context;
 }

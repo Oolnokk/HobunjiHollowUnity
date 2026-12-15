@@ -14,17 +14,21 @@ function surface() {
     classList: { contains: () => false, add() {}, remove() {} },
     addEventListener(type, fn, options) {
       const capture = options === true || options?.capture === true; // Native listener identity includes capture.
-      listeners.set(`${type}:${capture}`, fn);
+      const key=`${type}:${capture}`;
+      if(!listeners.has(key))listeners.set(key,new Set());
+      listeners.get(key).add(fn);
     },
     removeEventListener(type, fn, options) {
       const key = `${type}:${options === true || options?.capture === true}`; // Removal must match the active registration.
-      if (listeners.get(key) === fn) listeners.delete(key);
+      const group=listeners.get(key);
+      group?.delete(fn);
+      if(group?.size===0)listeners.delete(key);
     },
     emit(type, event = {}) {
       event.type = type;
-      for (const [key, fn] of [...listeners]) if (key.startsWith(type + ':')) fn(event);
+      for (const [key, group] of [...listeners]) if (key.startsWith(type + ':')) for(const fn of [...group]) if(group.has(fn))fn(event);
     },
-    listenerCount: () => listeners.size,
+    listenerCount: () => [...listeners.values()].reduce((sum,group)=>sum+group.size,0),
     getBoundingClientRect: () => ({ left: 100, top: 100, width: 60, height: 60 }),
     setPointerCapture() { throw new Error('capture unavailable'); },
     remove() {},
@@ -44,7 +48,10 @@ function setup(action = 'cut', tool = 'weapon', claimed = false) {
     AlchemyFlasks: { aiming: true, setTargetFromVector() {}, cancelAim: () => calls.push('flask-cancel'), confirmThrow: () => calls.push('flask-throw') },
   });
   const ctx = { // Dependencies read by the actual production arch setup.
+    areaLoadingGeneration: () => 0,
     el, window: win, document: doc, activeTool: tool, heldMode: 'tool', activeAction: null,
+    ridingRopeControl:()=>null, // This fixture exercises ordinary arch gestures.
+    sitInteraction:null,heldOverflowSelection:null,overflowButtonForTouch:()=>null,prepareWorldInput:()=>null,
     actionHeldDown: false, mobileArchDragPointerId: null, mobileArchDragAngle: null,
     mobileArchCombatAim: null, toolActions: { weapon: ['cut', 'slash'] }, toolSwingT: 0,
     facingAngle: 0, targetAimAngle: 0, lastMoveAngle: 0, player: { angle: 0 },
@@ -58,8 +65,10 @@ function setup(action = 'cut', tool = 'weapon', claimed = false) {
     npcDialogueAction: () => 'talk', smithyAction: () => 'smithy', generalStoreAction: () => 'shop', carpenterAction: () => 'carpenter',
   };
   vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync('docs/js/world-action-input-claims.js','utf8'),ctx);
+  const permanentListeners = win.listenerCount(); // Router lifecycle handlers persist; only gesture fallback listeners must be removed.
   vm.runInContext(handlers, ctx);
-  return { ctx, el, win, doc, calls };
+  return { ctx, el, win, doc, calls, permanentListeners };
 }
 function event(pointerId, x, y) {
   return { pointerId, clientX: x, clientY: y, prevented: false, stopped: false,
@@ -84,7 +93,7 @@ melee.win.emit('pointerup', event(7, 152, 180));
 assert.deepEqual(melee.calls.filter(c => c !== 'claim:press'), ['press', 'commit', 'release']);
 assert.equal(melee.ctx.mobileArchDragPointerId, null);
 assert.equal(melee.ctx.mobileArchDragAngle, null);
-assert.equal(melee.win.listenerCount(), 0, 'temporary fallback listeners are removed');
+assert.equal(melee.win.listenerCount(), melee.permanentListeners, 'temporary fallback listeners are removed');
 melee.el.emit('lostpointercapture', event(7, 152, 180));
 assert.equal(melee.calls.filter(c => c === 'release').length, 1);
 for (const loss of ['pointercancel', 'lostpointercapture', 'blur', 'visibilitychange']) {
@@ -138,7 +147,31 @@ failedRelease.win.emit('pointermove', event(41,170,130));
 assert.throws(()=>failedRelease.win.emit('pointerup',event(41,170,130)),/release callback failed/);
 assert.equal(failedRelease.ctx.mobileArchDragPointerId,null,'release exception clears global pointer ownership');
 assert.equal(failedRelease.ctx.mobileArchCombatAim,null,'release exception clears manual aim so autotarget can resume');
-assert.equal(failedRelease.win.listenerCount(),0,'release exception removes fallback handlers');
+assert.equal(failedRelease.win.listenerCount(),failedRelease.permanentListeners,'release exception removes fallback handlers');
 failedRelease.el.emit('pointerdown',event(42,130,130));
 assert.equal(failedRelease.ctx.mobileArchDragPointerId,42,'next touch can own the attack button');
 console.log('throwing mobile release recovery checks passed');
+
+const staleOverflow=setup('overflow_world','weapon');
+staleOverflow.el.emit('pointerdown',event(99,130,130));
+staleOverflow.el.dataset.action='cut'; // HUD refresh replaces the stale More row before release.
+staleOverflow.win.emit('pointerup',event(99,130,130));
+assert.deepEqual(staleOverflow.calls,[],'stale overflow release cannot fire newly rendered equipment');
+assert.equal(staleOverflow.ctx.mobileArchDragPointerId,null);
+
+// A relocated travel button owns the exact same semantic press as a controller.
+for(const slot of ['btnAction3','btnItemAction1']) {
+  const travel=setup('obj_exit_house','weapon',true);
+  travel.el.id=slot; travel.el.dataset.worldInput='enterTravel';
+  travel.ctx.prepareWorldInput=id=>id==='enterTravel';
+  travel.el.emit('pointerdown',event(101,130,130));
+  assert.equal(travel.win.GameplayInputRouter.snapshot().physicalPresses[0].actionId,'enterTravel');
+  travel.el.dataset.action='cut'; delete travel.el.dataset.worldInput;
+  travel.win.emit('pointerup',event(101,130,130));
+  assert.deepEqual(travel.calls,['claim:press','claim:release'],'travel keeps its original owner after HUD changes');
+  const stale=setup('obj_exit_house');stale.el.id=slot;stale.el.dataset.worldInput='enterTravel';
+  stale.el.emit('pointerdown',event(102,130,130));
+  stale.el.dataset.action='cut';delete stale.el.dataset.worldInput;
+  stale.win.emit('pointerup',event(102,130,130));
+  assert.deepEqual(stale.calls,[],'unavailable travel cannot release into a weapon action');
+}

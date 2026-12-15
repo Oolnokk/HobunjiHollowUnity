@@ -669,6 +669,7 @@ This is an isolated Wilderness Chunk Lab experiment. SPAWN_ARMED creates only ab
   function disposeHandoffEntity(entity) {
     if (!entity) return;
     deps.hostileObjects?.delete?.(entity);
+    if (window.CreaturePresentationDisposal?.release(entity)) return;
     entity.avatarRef?.group?.parent?.remove?.(entity.avatarRef.group);
     entity.groundShadow?.parent?.remove?.(entity.groundShadow);
     entity._banditToolHolder?.parent?.remove?.(entity._banditToolHolder);

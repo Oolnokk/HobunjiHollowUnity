@@ -1,16 +1,15 @@
-// Renders authored subtle terrain lift plus opt-in walkable porch/furniture
-// support surfaces without handing permanent ownership of actor Y to a second
-// movement system.
+// Registers authored subtle terrain and walkable porch/furniture supports.
+// Normal walking, jumping and NPC footing consume these surfaces as physical
+// ground; the visual composer must NOT reapply that lift after movement.
 //
 // Porches are derived from House Piece Author extension geometry. Furniture
 // uses a THREE.Box3 calculated from the rendered object (or explicitly marked
 // authored support parts) and is enabled per placed instance with
 // `walkableElevation: true` in the map JSON.
 //
-// The player receives the support lift through the existing
-// PlayerBodyTransformComposer channel. Other systems can use
-// HobunjiWalkableElevation.surfaceLiftAt/worldSurfaceTopAt so the same support
-// registry remains the single source of truth.
+// HobunjiWalkableElevation.surfaceLiftAt/worldSurfaceTopAt are the shared
+// support authority; player and NPC movement use absolute worldSurfaceTopAt,
+// while the existing terrain sampler owns smooth town ground displacement.
 (() => {
   'use strict';
 
@@ -139,10 +138,37 @@
       sourceId: options.sourceId || null,
       owner: options.owner || null,
       bounds: normalized,
+      bridgeFootprints: Array.isArray(options.bridgeFootprints) ? options.bridgeFootprints : null, // Exact angled walkable faces for the one authored town bridge.
+      bridgeBaseY: Number.isFinite(options.bridgeBaseY) ? options.bridgeBaseY : null, // Ground datum for each stair/deck surface height.
     };
     supports.set(id, entry);
     indexEntry(entry);
     return id;
+  }
+
+  function bridgeFootprintFromPart(mesh) {
+    const geometry = mesh.geometry; // Deformed geometry already includes the bridge's expanded middle.
+    if (!geometry) return null;
+    if (!geometry.boundingBox) geometry.computeBoundingBox?.();
+    const bounds = geometry.boundingBox; // Mesh-local top plane, before the bridge's world yaw.
+    if (!bounds || !mesh.matrixWorld) return null;
+    const corner = (x, z) => new THREE.Vector3(x, bounds.max.y, z).applyMatrix4(mesh.matrixWorld);
+    const a = corner(bounds.min.x, bounds.min.z); // First top corner anchors the oriented rectangle.
+    const b = corner(bounds.max.x, bounds.min.z); // Longitudinal top edge.
+    const c = corner(bounds.min.x, bounds.max.z); // Transverse top edge.
+    const d = corner(bounds.max.x, bounds.max.z); // Last corner supplies conservative deck-top height.
+    const ux = b.x - a.x, uz = b.z - a.z, vx = c.x - a.x, vz = c.z - a.z;
+    const det = ux * vz - uz * vx; // Nonzero projected area permits a cheap inverse 2D transform.
+    if (!Number.isFinite(det) || Math.abs(det) < 1e-6) return null;
+    return { ax: a.x, az: a.z, ux, uz, vx, vz, det, topY: Math.max(a.y, b.y, c.y, d.y) };
+  }
+
+  function containsBridgeFootprint(surface, x, z) {
+    const dx = x - surface.ax, dz = z - surface.az; // Offset from the authored top-plane corner.
+    const u = (dx * surface.vz - dz * surface.vx) / surface.det; // Position along the stair/deck.
+    const v = (surface.ux * dz - surface.uz * dx) / surface.det; // Position across the stair/deck.
+    const edge = SUPPORT_EDGE_EPSILON / Math.max(0.1, Math.min(Math.hypot(surface.ux, surface.uz), Math.hypot(surface.vx, surface.vz)));
+    return u >= -edge && u <= 1 + edge && v >= -edge && v <= 1 + edge;
   }
 
   function registerObject(object, options = {}) {
@@ -158,6 +184,10 @@
       if (box.isEmpty()) return null;
       const baseY = finite(box.min.y, NaN);
       const topY = finite(box.max.y, NaN);
+      const bridgeFootprints = object.userData?.townBridgeCrossing
+        ? supportParts.map(bridgeFootprintFromPart).filter(Boolean) : null; // Stairs keep individual heights; neither railings nor water beside the deck support a character.
+      if (object.userData?.townBridgeCrossing && !bridgeFootprints?.length) return null;
+      const bridgeBaseY = bridgeFootprints ? object.getWorldPosition(new THREE.Vector3()).y : null; // Terrain height below the bridge, not the first tread's bounding-box minimum.
       return registerBox({
         minX: box.min.x,
         maxX: box.max.x,
@@ -165,7 +195,7 @@
         maxZ: box.max.z,
         baseY,
         topY,
-      }, { ...options, owner: object });
+      }, { ...options, owner: object, bridgeFootprints, bridgeBaseY });
     } catch (error) {
       console.warn('[walkable-elevation] furniture bounds failed:', error);
       return null;
@@ -205,14 +235,46 @@
       const b = entry.bounds;
       if (x < b.minX - SUPPORT_EDGE_EPSILON || x > b.maxX + SUPPORT_EDGE_EPSILON
           || z < b.minZ - SUPPORT_EDGE_EPSILON || z > b.maxZ + SUPPORT_EDGE_EPSILON) continue;
-      matches.push(entry);
+      if (entry.bridgeFootprints?.length) {
+        const supported = entry.bridgeFootprints.filter(surface => containsBridgeFootprint(surface, x, z)); // Reject points in the rotated bridge's AABB but outside its true deck.
+        if (!supported.length) continue;
+        const topY = Math.max(...supported.map(surface => surface.topY)); // Neighboring tread edges favor the higher surface.
+        matches.push({ ...entry, bounds: { ...b, baseY: entry.bridgeBaseY, topY } });
+      } else matches.push(entry);
     }
     return matches;
   }
 
-  function supportAt(worldX, worldZ, area = activeArea()) {
-    const matches = matchingSupports(worldX, worldZ, area);
-    return matches.sort((a, b) => (b.bounds.topY - b.bounds.baseY) - (a.bounds.topY - a.bounds.baseY))[0] || null;
+  function supportAt(worldX, worldZ, area = activeArea(), maxTopY = Infinity) {
+    const ceiling = Number.isFinite(maxTopY) ? maxTopY + SUPPORT_EDGE_EPSILON : Infinity; // Optional vertical reach prevents a lower-floor actor from standing on a bridge overhead.
+    const matches = matchingSupports(worldX, worldZ, area); // Already indexed to the few supports touching this cell.
+    let highest = null; // NPC and player ground probes select the reachable deck without allocating a filtered/sorted copy.
+    for (const entry of matches) {
+      if (entry.bounds.topY <= ceiling && (!highest || entry.bounds.topY > highest.bounds.topY)) highest = entry;
+    }
+    return highest; // Among reachable, staggered treads prefer the highest real walking surface.
+  }
+
+  function roofHatchAt(worldX, worldZ, area = activeArea()) {
+    const col=Math.floor(worldX),row=Math.floor(worldZ);
+    // This map is tiny (typically one per building); checking only on a player's first unsupported town tick avoids per-frame scans.
+    for(const hatch of roofHatches.values()){
+      if(hatch.area!==area || hatch.col!==col || hatch.row!==row || !objectInActiveScene(hatch.owner))continue;
+      return hatch;
+    }
+    return null;
+  }
+
+  function isBalconyAt(worldX, worldZ, worldY, area = activeArea()) {
+    if (!Number.isFinite(worldY)) return false;
+    return matchingSupports(worldX,worldZ,area).some(entry=>entry.kind==='balcony' &&
+      Math.abs(entry.bounds.topY-worldY)<=.25); // Only actual rooftop footing authorizes hatch interaction and supported landings.
+  }
+
+  function isAboveBalconyAt(worldX, worldZ, worldY, area = activeArea()) {
+    if (!Number.isFinite(worldY)) return false;
+    return matchingSupports(worldX,worldZ,area).some(entry=>entry.kind==='balcony' &&
+      worldY>=entry.bounds.topY-.2); // Movement remains clear of the shell while airborne above the deck, but never authorizes the hatch.
   }
 
   function surfaceLiftAt(worldX, worldZ, area = activeArea()) {
@@ -220,9 +282,9 @@
     return entry ? Math.max(0, entry.bounds.topY - entry.bounds.baseY) : 0;
   }
 
-  function worldSurfaceTopAt(worldX, worldZ, fallbackY = 0, area = activeArea()) {
-    const entry = supportAt(worldX, worldZ, area);
-    return entry ? entry.bounds.topY : finite(fallbackY, 0);
+  function worldSurfaceTopAt(worldX, worldZ, fallbackY = 0, area = activeArea(), maxTopY = Infinity) {
+    const entry = supportAt(worldX, worldZ, area, maxTopY); // Normal walking and jump takeoff pass an approach ceiling; cameras can still inspect every overhead deck.
+    return entry ? Math.max(finite(fallbackY, 0), entry.bounds.topY) : finite(fallbackY, 0); // Never sink an actor below existing raised terrain.
   }
 
   function normalizePiece(pieceData) {
@@ -235,10 +297,12 @@
     return []
       .concat(piece?.footprint?.cells || [])
       .concat(piece?.footprint?.extensions?.entryTunnels || [])
+      .concat(piece?.footprint?.extensions?.tallEntryTunnels || [])
       .concat(piece?.footprint?.extensions?.chimneys || [])
       .concat(piece?.footprint?.extensions?.porches || [])
       .concat(piece?.footprint?.extensions?.porchStairs || [])
-      .concat(piece?.footprint?.extensions?.railings || []);
+      .concat(piece?.footprint?.extensions?.railings || [])
+      .concat((piece?.balconies || []).flatMap(b=>b.cells||[])); // Balcony cells share the building's unrotated full-footprint mapping.
   }
 
   function rotateCell(localX, localY, width, depth, rotationDeg) {
@@ -254,7 +318,8 @@
     const faces = piece?.base?.faces || [];
     let top = -Infinity;
     for (const face of faces) {
-      if (String(face?.extensionType || face?.tag || '') !== extensionType) continue;
+      if (String(face?.extensionType || face?.tag || '') !== extensionType
+          || face?.extensionFace !== 'top') continue; // Roofs/tunnel ceilings, railings and vertical skirting are NOT walkable porch treads.
       if (finite(face?.sourceTile?.x, NaN) !== finite(cell?.x, NaN)
           || finite(face?.sourceTile?.y, NaN) !== finite(cell?.y, NaN)) continue;
       for (const vertex of (face.v || [])) {
@@ -262,6 +327,7 @@
       }
     }
     if (Number.isFinite(top)) return top;
+    if (extensionType === 'balcony') return NaN; // A metadata-only rooftop is not a real walkable surface.
     const groundY = finite(piece?.base?.groundY, 0);
     if (extensionType === 'porch') {
       const tile = Math.max(0.001, finite(piece?.tileSize, 1));
@@ -274,8 +340,9 @@
     const piece = normalizePiece(pieceData);
     const porches = piece?.footprint?.extensions?.porches || [];
     const stairs = piece?.footprint?.extensions?.porchStairs || [];
-    if (!porches.length && !stairs.length) return [];
-    const allCells = allPieceCells(piece);
+    const balconies = (piece?.balconies || []).flatMap(b=>b.cells||[]); // Height-aware roof deck cells (never ground-level porches).
+    if (!porches.length && !stairs.length && !balconies.length) return [];
+    const allCells = piece?.placementOrigin === 'fullFootprint' ? allPieceCells(piece) : (piece?.footprint?.cells || []); // Keep support rotation rooted at precisely the same authored origin as HousePieceGen.
     if (!allCells.length) return [];
     const minX = Math.min(...allCells.map(cell => finite(cell.x, 0)));
     const minY = Math.min(...allCells.map(cell => finite(cell.y, 0)));
@@ -293,6 +360,7 @@
         const localY = finite(cell.y, 0) - minY;
         const rotated = rotateCell(localX, localY, width, depth, options.rotationDeg || 0);
         const topLocalY = topForExtensionCell(piece, cell, extensionType);
+        if (!Number.isFinite(topLocalY)) continue; // Never register an invisible balcony if its top faces were not exported.
         const id = registerBox({
           minX: finite(gridX, 0) + rotated.x,
           maxX: finite(gridX, 0) + rotated.x + 1,
@@ -311,7 +379,159 @@
     };
     addCells(porches, 'porch', 'porch');
     addCells(stairs, 'porchStair', 'porchStair');
+    addCells(balconies, 'balcony', 'balcony'); // Raised supports follow the existing approach-ceiling and fall/landing logic.
+    for(const balcony of piece?.balconies||[]){
+      const hatch=balcony?.access?.openingTile; // One interior ladder authorizes access without opening a ground-level route.
+      if(!hatch||balcony.access?.type!=='interiorFurniture')continue;
+      if(!balcony.cells?.some(c=>c.x===hatch.x&&c.y===hatch.y))continue; // The hatch must lie inside the authored deck.
+      const hatchDeckY=topForExtensionCell(piece,hatch,'balcony'); // Uses the actual serialized top face.
+      if(!Number.isFinite(hatchDeckY))continue;
+      const localX=finite(hatch.x,NaN)-minX, localY=finite(hatch.y,NaN)-minY;
+      if(!Number.isFinite(localX)||!Number.isFinite(localY))continue;
+      const rotated=rotateCell(localX,localY,width,depth,options.rotationDeg||0);
+      const col=finite(gridX,0)+rotated.x,row=finite(gridZ,0)+rotated.y;
+      const topY=elevationY+hatchDeckY; // Exact physical deck top; no inferred teleport height from metadata.
+      const id=piece.id+':'+gridX+','+gridZ+':'+balcony.id;
+      roofHatches.set(id,{col,row,topY,owner:group,area:options.area||'town',mapId:balcony.access.mapId,balconyId:balcony.id}); // Explicit interior exit must match both this room and its exact balcony.
+    }
     return ids;
+  }
+
+  const roofHatches = new Map(); // Rotated interior-ladder roof spawn tiles, indexed independently of their non-walkable building shell.
+  const railCollisionCells = new Map(); // Grid cell -> railing face boxes, so normal walking/NPC collision does not scan every placed building.
+  const railCollidersByPiece = new Map(); // Stable piece placement -> live railing boxes; replacing a house does not leave ghost blockers.
+  const furnitureRailCollidersByOwner = new Map(); // Registered authored bridge roots -> narrow rail colliders; cleared when town meshes rebuild.
+  let railCollisionProviderInstalled = false; // The shared AreaFootprintBlockers provider is registered once.
+  let railCollisionQuery = 0; // Deduplicates a face reached through multiple neighboring grid cells in a single query.
+
+  function indexRailCollider(collider, add) {
+    for (const key of cellsForBounds(collider.bounds)) {
+      let entries = railCollisionCells.get(key);
+      if (add) {
+        if (!entries) railCollisionCells.set(key, entries = new Set());
+        entries.add(collider);
+      } else if (entries) {
+        entries.delete(collider);
+        if (!entries.size) railCollisionCells.delete(key);
+      }
+    }
+  }
+
+
+  // Cached projected separating axes keep diagonal rail collision precise without mesh raycasts.
+  function orientedRailingFootprint(mesh) {
+    const geometry = mesh.geometry; // Final tile-span-deformed mesh geometry.
+    if (!geometry) return null;
+    if (!geometry.boundingBox) geometry.computeBoundingBox?.();
+    const b = geometry.boundingBox; // Mesh-local bounds, avoiding an overly broad rotated world AABB.
+    if (!b || !mesh.matrixWorld || !window.THREE?.Vector3) return null;
+    const y = (b.min.y + b.max.y) * 0.5; // Rail's representative horizontal cross-section.
+    const a = new window.THREE.Vector3(b.min.x, y, b.min.z).applyMatrix4(mesh.matrixWorld);
+    const endX = new window.THREE.Vector3(b.max.x, y, b.min.z).applyMatrix4(mesh.matrixWorld);
+    const endZ = new window.THREE.Vector3(b.min.x, y, b.max.z).applyMatrix4(mesh.matrixWorld);
+    const ux = endX.x - a.x, uz = endX.z - a.z, vx = endZ.x - a.x, vz = endZ.z - a.z;
+    const lenU = Math.hypot(ux, uz), lenV = Math.hypot(vx, vz); // One-time projected basis lengths.
+    if (lenU < 1e-6 || lenV < 1e-6) return null;
+    const n1x = -uz / lenU, n1z = ux / lenU, n2x = -vz / lenV, n2z = vx / lenV;
+    return {
+      cx: a.x + (ux + vx) * 0.5, cz: a.z + (uz + vz) * 0.5,
+      n1x, n1z, r1: Math.abs(vx * n1x + vz * n1z) * 0.5,
+      n2x, n2z, r2: Math.abs(ux * n2x + uz * n2z) * 0.5,
+    }; // SAT half-widths permit an actor-sized square to approach an angled rail accurately.
+  }
+
+  function railBlocksBox(x, z, half = 0, worldY = null, actorHeight = 0) {
+    if (!railCollisionCells.size) return false;
+    const query = ++railCollisionQuery; // A wide actor box can overlap a rail's indexed cells more than once.
+    const edge = Math.max(0, Number(half) || 0);
+    for (let row = Math.floor(z - edge); row <= Math.floor(z + edge); row++) {
+      for (let col = Math.floor(x - edge); col <= Math.floor(x + edge); col++) {
+        const colliders = railCollisionCells.get(cellKey(col, row));
+        if (!colliders) continue;
+        for (const collider of colliders) {
+          if (collider.lastQuery === query) continue;
+          collider.lastQuery = query;
+          if (!objectInActiveScene(collider.owner)) continue;
+          const b = collider.bounds;
+          if (x + edge < b.minX || x - edge > b.maxX || z + edge < b.minZ || z - edge > b.maxZ) continue;
+          const oriented = collider.oriented; // Authored rails alone need a rotated narrow-phase after tile-index/AABB rejection.
+          if (oriented) {
+            const dx = x - oriented.cx, dz = z - oriented.cz; // Actor center relative to the cached rail shape.
+            if (Math.abs(dx * oriented.n1x + dz * oriented.n1z) > oriented.r1 + edge * (Math.abs(oriented.n1x) + Math.abs(oriented.n1z))) continue;
+            if (Math.abs(dx * oriented.n2x + dz * oriented.n2z) > oriented.r2 + edge * (Math.abs(oriented.n2x) + Math.abs(oriented.n2z))) continue;
+          }
+          if (Number.isFinite(worldY) && (worldY + Math.max(0, Number(actorHeight) || 0) < b.minY - 0.05 || worldY > b.maxY + 0.05)) continue; // Supported walkers collide with beams above their feet; airborne probes pass no actor height.
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function ensureRailCollisionProvider() {
+    if (railCollisionProviderInstalled || !window.AreaFootprintBlockers?.register) return;
+    window.AreaFootprintBlockers.register('hobunji-porch-railing-faces', {
+      blocksBox: railBlocksBox, // Thin modeled railings block movement without claiming an entire walkable porch tile.
+    });
+    railCollisionProviderInstalled = true;
+  }
+
+  function registerPieceRails(group, pieceData, gridX, gridZ, options = {}) {
+    if (!group?.traverse || !window.THREE?.Box3) return 0;
+    const piece = normalizePiece(pieceData);
+    const id = `${piece?.id || piece?.name || 'house'}:${gridX},${gridZ}:${options.rotationDeg || 0}`; // Same authored placement always replaces its old railing boxes.
+    const previous = railCollidersByPiece.get(id);
+    if (previous) for (const entry of previous) indexRailCollider(entry, false);
+    const next = [];
+    group.traverse(mesh => {
+      if (!mesh?.isMesh || mesh.userData?.housePieceFaceTag !== 'railing') return;
+      const box = new window.THREE.Box3().setFromObject(mesh); // Rendered authored face geometry has already applied the house rotation/placement.
+      if (box.isEmpty?.() || !Number.isFinite(box.min.x) || !Number.isFinite(box.max.z)) return;
+      const bounds = {
+        minX: box.min.x, maxX: box.max.x, minZ: box.min.z, maxZ: box.max.z,
+        minY: box.min.y, maxY: box.max.y,
+      }; // Narrow physical railing boundary, not the full 1x1 source tile.
+      const entry = { owner: group, bounds, lastQuery: 0 }; // Reused by every subsequent movement probe until the piece is rebuilt.
+      next.push(entry);
+      indexRailCollider(entry, true);
+    });
+    if (next.length) railCollidersByPiece.set(id, next);
+    else railCollidersByPiece.delete(id);
+    ensureRailCollisionProvider();
+    return next.length;
+  }
+
+
+  function unregisterFurnitureRails(group) {
+    const previous = furnitureRailCollidersByOwner.get(group); // Live group identity is also used on removal.
+    if (!previous) return 0;
+    for (const entry of previous) indexRailCollider(entry, false);
+    furnitureRailCollidersByOwner.delete(group);
+    return previous.length;
+  }
+
+  function registerFurnitureRails(group) {
+    unregisterFurnitureRails(group); // Replacing a bridge or changing its span cannot leave ghost collision.
+    if (!group?.userData?.meshById || !window.THREE?.Box3) return 0;
+    group.updateWorldMatrix?.(true, true);
+    const next = []; // Only authored rail posts/beams with explicit railingCollision, never deck/stairs.
+    for (const mesh of group.userData.meshById.values()) {
+      if (mesh?.userData?.authoredPart?.railingCollision !== true || !mesh.isMesh) continue;
+      const oriented = orientedRailingFootprint(mesh); // Precompute once for this final bridge rotation/length.
+      if (!oriented) continue;
+      const box = new window.THREE.Box3().setFromObject(mesh); // Broad-phase bounding box.
+      if (box.isEmpty?.() || !Number.isFinite(box.min.x) || !Number.isFinite(box.max.z)) continue;
+      const bounds = {
+        minX: box.min.x, maxX: box.max.x, minZ: box.min.z, maxZ: box.max.z,
+        minY: box.min.y, maxY: box.max.y,
+      };
+      const entry = { owner: group, bounds, oriented, lastQuery: 0 }; // Reused by every movement probe.
+      next.push(entry);
+      indexRailCollider(entry, true);
+    }
+    if (next.length) furnitureRailCollidersByOwner.set(group, next);
+    ensureRailCollisionProvider();
+    return next.length;
   }
 
   function patchHousePieceGen() {
@@ -320,8 +540,10 @@
     const originalBuild = api.buildGroupFromPiece;
     const wrappedBuild = function walkablePorchAwareBuild(THREEArg, piece, gridX, gridZ, options) {
       const group = originalBuild.apply(this, arguments);
-      try { registerPiecePorches(group, piece, gridX, gridZ, options || {}); }
-      catch (error) { console.warn('[walkable-elevation] porch registration failed:', error); }
+      try {
+        registerPiecePorches(group, piece, gridX, gridZ, options || {});
+        registerPieceRails(group, piece, gridX, gridZ, options || {});
+      } catch (error) { console.warn('[walkable-elevation] porch/railing registration failed:', error); }
       return group;
     };
     wrappedBuild.__walkableElevationPatched = true;
@@ -489,15 +711,9 @@
     return activeFurnitureSync;
   }
 
-  // NPCs no longer get their support lift stomped onto root.position.y here.
-  // game.js's npcSurfaceY() folds surfaceLiftAt() straight into the height
-  // every NPC movement/idle branch already targets, so the existing
-  // absolute-set and lerp-toward-ground code paths track furniture "stages"
-  // correctly on their own — see npcSurfaceY's own comment. A separate
-  // post-hoc rewrite here couldn't tell an idle NPC's fresh absolute Y write
-  // apart from a walking NPC's incremental lerp toward its own last lifted
-  // Y, so it re-added lift on top of lift it had already baked in during the
-  // walking case, compounding every frame into runaway upward drift.
+  // NPCs use game.js npcSurfaceY(), which resolves an absolute floor through
+  // worldSurfaceTopAt(). Do not apply a separate post-render lift: it used
+  // to stack a second offset on walking NPCs' already-lifted root Y.
 
   function clearChannel(reason, playerMesh = null) {
     composer.clearChannel(CHANNEL);
@@ -540,27 +756,22 @@
     const supportLift = support ? Math.max(0, support.bounds.topY - support.bounds.baseY) : 0;
     const lift = terrainLift + supportLift;
 
-    if (Math.abs(lift) > EPSILON) {
-      composer.setChannel(CHANNEL, {
-        priority: CHANNEL_PRIORITY,
-        mode: 'additive',
-        translationMode: 'additive',
-        translation: { x: 0, y: lift, z: 0 },
-      });
-      lastDebug = {
-        active: true,
-        lift,
-        terrainLift,
-        supportLift,
-        supportId: support?.id || null,
-        x,
-        z,
-        movementOwnedBaseY: baseY,
-        reason: support ? `${support.kind}-support` : 'town-subtle-height',
-      };
-    } else {
-      clearChannel('zero-lift', playerMesh);
-    }
+    // Movement now owns the player's actual world Y, including town visual
+    // ground and registered walkable surfaces. The old extra composer lift
+    // made the avatar appear raised while its standing physics remained on the
+    // flat tile, and would now double-apply the actual floor displacement.
+    composer.clearChannel(CHANNEL);
+    lastDebug = {
+      active: Math.abs(lift) > EPSILON,
+      lift,
+      terrainLift,
+      supportLift,
+      supportId: support?.id || null,
+      x,
+      z,
+      movementOwnedBaseY: baseY,
+      reason: support ? `${support.kind}-physical-ground` : 'terrain-physical-ground',
+    };
   }
 
   function patchPixelProbe(api) {
@@ -575,6 +786,20 @@
 
       const result = compatibilityInit.call(this, injectedDeps);
       if (!renderer || typeof renderer.render !== 'function' || renderer.__hobunjiTownBodyElevationRenderHook) return result;
+      if (window.RenderHooks?.register) {
+        // Once per world frame, ahead of the player-body composer (js/render-hooks.js).
+        window.RenderHooks.register({
+          id: 'town-body-elevation',
+          owner: 'town-player-body-elevation-bridge.js',
+          order: window.RenderHooks.ORDER.TOWN_BODY_ELEVATION,
+          scope: 'frame',
+          appliesTo: ctx => ctx.renderer === renderer && (!ctx.frame || ctx.scene === ctx.frame.scene),
+          before: () => { syncChannel(injectedDeps); return true; },
+        });
+        renderer.__hobunjiTownBodyElevationRenderHook = true;
+        renderer.__hobunjiTransientTownHeightRepair = true;
+        return result;
+      }
 
       const baseRender = renderer.render;
       renderer.render = function townBodyElevationRender(...args) {
@@ -623,11 +848,14 @@
         sourceKey: entry.sourceKey,
         activeScene: !entry.owner || objectInActiveScene(entry.owner),
         bounds: { ...entry.bounds },
+        bridgeTreads: entry.bridgeFootprints?.length || 0, // Mobile diagnostics show whether oriented bridge support was installed.
       }));
     return {
       ...lastDebug,
       area,
       supportCount: entries.length,
+      railingFaceColliders: [...railCollidersByPiece.values()].reduce((total, faces) => total + faces.length, 0), // Mobile elevation debug shows whether narrow railing blockers were registered.
+      bridgeRailColliders: [...furnitureRailCollidersByOwner.values()].reduce((total, rails) => total + rails.length, 0), // Mobile count verifies exact bridge blockers registered.
       furnitureSyncArea: lastFurnitureSyncArea,
       furnitureSyncPending: !!activeFurnitureSync,
       supports: entries,
@@ -660,6 +888,13 @@
     registerBox,
     registerObject,
     registerPiecePorches,
+    registerPieceRails, // Test hooks and building reauthoring can refresh exact railing footprints without rescanning the world.
+    isBalconyAt, // Strict support-level permission for rooftop access and landing.
+    isAboveBalconyAt, // Airborne movement exemption, including upward jumps.
+    roofHatchAt, // Lets the native upstairs/exit arrival transfer onto the actual roof support.
+    registerFurnitureRails, // Authored town bridge reuses the existing railing collision grid.
+    unregisterFurnitureRails, // Remove bridge blockers before town mesh teardown.
+    railBlocksBox, // Mobile diagnostics can compare a failed move with the visual railing geometry.
     unregister,
     clearKind,
     matchingSupports,

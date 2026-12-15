@@ -78,9 +78,14 @@ const EquipmentPanel = {
   buildEquipmentSlots() {},
   clothingSpriteForCosmetic(id) { return `assets/${id}.png`; },
 };
+const statProviders = []; // Mimics the real resource-owner stat registration, not a second armor formula.
 const ResourceSystem = {
+  registerStatModifierProvider(provider) { statProviders.push(provider); },
   applyDamage(entity, amount) { damageSeen = amount; return amount; },
-  spendFooting(entity, amount) { footingSeen = amount; return amount; },
+  spendFooting(entity, amount, _reason, options = {}) {
+    footingSeen = options.effectiveCost ? amount : statProviders.reduce((v, provider) => v * provider(entity, 'incomingFootingDamage'), amount);
+    return footingSeen;
+  },
 };
 const Combat = {
   deps: { player },
@@ -136,6 +141,25 @@ vm.runInContext(fs.readFileSync('docs/js/clothing-weaving-system.js', 'utf8'), c
 
 const api = windowStub.ClothingWeavingSystem;
 assert(api, 'ClothingWeavingSystem exported');
+// Clothing icon compositor must follow the same species+gender fallback as world portraits,
+// including in authoring tools that load the compositor before portrait-utils.
+const bowlCfg = JSON.parse(fs.readFileSync('docs/config/cosmetics/kenk_bowlkasa.json', 'utf8')); // Actual authored Bowl-Kasa variants, not a second stock definition.
+const previewCfg = JSON.parse(JSON.stringify(bowlCfg)); // Independent test fixture for future authored gender-specific art.
+previewCfg.speciesVariants.kenkari_female.parts.head.layers.front.image.url = './assets/cosmetics/clothes/hat/kenkari-fallback-f.png';
+previewCfg.speciesVariants.kenkari_male.parts.head.layers.front.image.url = './assets/cosmetics/clothes/hat/kenkari-fallback-m.png';
+delete previewCfg.speciesVariants['mao-ao_male']; // Explicitly exercise fallback for an un-authored wearer.
+delete previewCfg.speciesVariants['tletingan_female'];
+previewCfg.speciesVariants['mao-ao_female'] = JSON.parse(JSON.stringify(previewCfg.speciesVariants.kenkari_female));
+previewCfg.speciesVariants['mao-ao_female'].parts.head.layers.front.image.url = './assets/cosmetics/clothes/hat/mao-ao-f-authored.png';
+for (const [species, gender, image] of [
+  ['mao-ao', 'female', 'mao-ao-f-authored.png'],
+  ['mao-ao', 'male', 'kenkari-fallback-m.png'],
+  ['tletingan', 'female', 'kenkari-fallback-f.png'],
+]) {
+  const layers = api.__test.resolveIconLayerUrls(previewCfg, species, gender); // Production icon-layer resolver, with no portrait-utils globals in this standalone editor fixture.
+  assert(layers.some(layer => layer.url.includes(image)), species + ' ' + gender + ' compositor uses the intended wearer artwork');
+}
+
 assert.equal(api.__test.docsRelativeUrl('config/cosmetics/index.json'), 'https://raw.githack.com/Oolnokk/HobunjiHollowUnity/testsha/docs/config/cosmetics/index.json', 'standalone tools resolve cosmetic config relative to docs/ instead of their own nested page');
 assert.equal(api.__test.standaloneAssetUrl('./assets/cosmetics/clothes/overwear/portrait/poncho1_mao_m.png'), 'https://raw.githack.com/Oolnokk/HobunjiHollowUnity/testsha/docs/assets/cosmetics/clothes/overwear/portrait/poncho1_mao_m.png', 'standalone clothing preview preserves authored ./assets sprite paths under docs/');
 assert.equal(api.__test.standaloneAssetUrl('cosmetics/clothes/overwear/portrait/poncho1_mao_m.png'), 'https://raw.githack.com/Oolnokk/HobunjiHollowUnity/testsha/docs/assets/cosmetics/clothes/overwear/portrait/poncho1_mao_m.png', 'standalone clothing preview reconstructs assets/ after game-path normalization');
@@ -162,6 +186,26 @@ assert.equal(sixUnitOutline[48 * outlineProbeSize + 8], 0, 'the doubled outline 
 assert.equal(api.__test.weavingSwapsPatternColorsForRole({ layers: { base: { pattern: {}, swapPatternColors: true }, trim: { pattern: {} } } }, 'base'), true, 'base layer can independently swap cloth and pattern colors');
 assert.equal(api.__test.weavingSwapsPatternColorsForRole({ layers: { base: { pattern: {}, swapPatternColors: true }, trim: { pattern: {} } } }, 'trim'), false, 'trim layer keeps its own independent swap state');
 assert.equal(api.__test.weavingSwapsPatternColorsForRole({ pattern: {} }, null), false, 'legacy single-pattern saves default to unswapped colors');
+const oppositeDyes = { crossDyePatterns: true, layers: { base: { pattern: {}, swapPatternColors: true }, trim: { pattern: {}, swapPatternColors: true } } }; // Exercise both authored cloth roles and precedence over stored swaps.
+assert.equal(api.__test.weavingUsesCrossDyePatterns(oppositeDyes), true, 'new cross-dye mode lives on the garment, not the library motif');
+assert.equal(api.__test.weavingUsesCrossDyePatterns({ layers: oppositeDyes.layers }), false, 'old layered garments retain the independent pattern dye by default');
+assert.equal(api.__test.weavingSwapsPatternColorsForRole(oppositeDyes, 'base'), false, 'cross-dye mode overrides the old base-layer swap without erasing its saved flag');
+assert.equal(api.__test.weavingSwapsPatternColorsForRole(oppositeDyes, 'trim'), false, 'cross-dye mode overrides the old trim-layer swap while active');
+assert.equal(api.__test.patternInkHexForLayer(oppositeDyes, 'base', 'A', '#123456', '#fedcba', '#111111'), '#fedcba', 'base motifs use Dye B even if Dye C was formerly set');
+assert.equal(api.__test.patternInkHexForLayer(oppositeDyes, 'trim', 'B', '#123456', '#fedcba', '#111111'), '#123456', 'trim motifs use Dye A even if Dye C was formerly set');
+assert.equal(api.__test.patternInkHexForLayer(oppositeDyes, 'wrap', 'B', '#123456', '#fedcba', '#111111'), '#123456', 'authored B-palette parts use Dye A even if their role is not literally trim');
+assert.equal(api.__test.patternInkHexForLayer(oppositeDyes, 'trim', null, '#123456', '#fedcba', '#111111'), '#123456', 'trim role remains a fallback for legacy sprites without palette metadata');
+assert.equal(api.__test.patternInkHexForLayer(oppositeDyes, 'base', null, '#123456', null, '#111111'), '#123456', 'missing optional Dye B falls back safely without breaking older dye data');
+assert.equal(api.__test.patternInkHexForLayer({ layers: oppositeDyes.layers }, 'base', 'A', '#123456', '#fedcba', '#111111'), '#111111', 'unchecked mode keeps Dye C as the pattern color');
+assert.notEqual(api.__test.wovenIconVisualKey({ cosmeticId: 'fine_hood', weaving: oppositeDyes }), api.__test.wovenIconVisualKey({ cosmeticId: 'fine_hood', weaving: { layers: oppositeDyes.layers } }), 'changing cross-dye mode invalidates previously cached inventory portraits');
+const customInkPattern = { motifDataUrl: 'data:image/png;base64,INK==', inkColorHex: '#ffff00' }; // Stand-in for an Advanced Loom overpass whose optional ink must yield to the new checkbox.
+const customInkStack = [customInkPattern, { ...customInkPattern, inkColorHex: '#ff00ff' }]; // Both pattern slots share the layer dye when crossed.
+const routedInkStack = api.__test.dyeRoutedPatterns(oppositeDyes, customInkStack);
+assert.equal(routedInkStack.length, 2, 'cross-dye routing keeps both advanced pattern layers');
+assert.equal(routedInkStack[0].inkColorHex, undefined, 'primary authored ink does not override Dye A/B when the box is checked');
+assert.equal(routedInkStack[1].inkColorHex, undefined, 'advanced overpass ink does not override Dye A/B when the box is checked');
+assert.equal(customInkStack[1].inkColorHex, '#ff00ff', 'routing never mutates the saved reusable overpass pattern');
+assert.equal(api.__test.dyeRoutedPatterns({}, customInkStack), customInkStack, 'unchecked mode continues to use authored ink overrides unchanged');
 assert.equal(api.__test.weavingHasOptionalTrim({ trim: { enabled: true, dyeSlot: 'C' } }), true, 'trim metadata is recognized without fabricating a reusable pattern');
 assert.equal(api.__test.weavingHasAnyDecoration({ trim: { enabled: true, dyeSlot: 'A' } }), true, 'trim-only garments enter the shared decorated render/save path');
 assert.equal(api.hasWovenPattern({ weaving: { trim: { enabled: true, dyeSlot: 'B' } } }), true, 'trim-only inventory icons are treated as fully composited so legacy tinting cannot wash them out');
@@ -187,6 +231,13 @@ assert.equal(api.__test.layersUseSecondaryDye(fineHoodLayers), true, 'Fine Hood 
 const anuriPonchoConfig = JSON.parse(fs.readFileSync('docs/config/cosmetics/anuri_poncho.json', 'utf8')); // Non-hood control protects positional back/front sandwich layers from hood-facing semantics.
 const anuriPonchoLayers = api.__test.resolveIconLayerUrls(anuriPonchoConfig, 'mao-ao', 'male'); // Falls back to the cosmetic's shared parts tree just like runtime resolution.
 assert.equal(api.__test.iconLayersForView(anuriPonchoLayers, 'front').length, anuriPonchoLayers.length, 'non-hood back/front layers remain composited together instead of becoming alternate facing views');
+const anuriTrimSprite = anuriPonchoLayers.find(layer => layer.role === 'layer1'); // This real garment's trim image uses B but the palette map calls its role 'overlay'.
+assert.equal(anuriTrimSprite?.paletteKey, 'B', 'loom preview recognizes sprite-level Dye B trim metadata even when the palette role map is incomplete');
+assert.equal(api.__test.paletteKeysForCosmeticSprites(anuriPonchoConfig).get(anuriTrimSprite.url), 'B', 'equipped portrait lookup recovers the same trim dye from that authored sprite URL');
+assert.strictEqual(api.__test.paletteKeysForCosmeticSprites(anuriPonchoConfig), api.__test.paletteKeysForCosmeticSprites(anuriPonchoConfig), 'repeated portrait renders reuse the loaded cosmetic palette lookup rather than rescanning all species sprites');
+assert.equal(api.__test.patternInkHexForLayer(oppositeDyes, anuriTrimSprite.role, anuriTrimSprite.paletteKey, '#123456', '#fedcba', '#111111'), '#123456', 'Anuri trim patterns use base dye A, not trim dye B');
+assert.equal(api.__test.spriteLayerPaletteKey({ layerRole: 'base', image: { colors: ['B'] } }, { base: 'A' }), 'A', 'authoritative palette map overrides conflicting image hints');
+assert.equal(api.__test.spriteLayerPaletteKey({ layerRole: 'unknown', image: { colors: ['A', 'B'] } }, {}), null, 'ambiguous multicolor images do not guess a trim dye');
 assert.equal(api.isCraftableCloth({ slot: 'hat', cosmeticId: 'appearance::hat::basic_headband' }), true, 'basic non-leather headband is cloth-craftable');
 assert.equal(api.isCraftableCloth({ slot: 'hat', cosmeticId: 'appearance::hat::leather_headband' }), false, 'other hats are excluded');
 assert.equal(api.isCraftableCloth({ slot: 'torso', cosmeticId: 'bandolier1' }), false, 'bandolier is excluded');
@@ -268,8 +319,85 @@ assert.equal(qualityResult.stars, 4, 'three consumed cloth qualities resolve to 
 assert.equal(equipmentDeps.inventory.lightWool, qualityInventoryBefore - 3, 'quality-aware cloth consumption removes exactly the recipe cost once');
 equipmentDeps.inventory.lightWool = qualityInventoryBefore;
 
+// The festival recipe is available only after collecting the actual mask in permanent Gear.
+{
+  const mask = {uid:'festival-recipe-probe',cosmeticId:'festivalmask_grehlr',slot:'mask',label:'Grehlr Festival Mask'};
+  const wool = {itemKey:'lightWool',label:'Light Wool'};
+  const heavy = {itemKey:'puktukWool',label:'Heavy Wool'};
+  const recipe = api.__test.festivalMaskRecipe(mask,wool);
+  assert.deepEqual(Array.from(recipe,row=>[row.key,row.count]),[['grehlrHide',1],['shadewoodLog',1],['shadewoodNutOil',1],['lightWool',2]]);
+  assert.equal(api.__test.festivalMaskRecipe(mask,heavy)[3].key,'puktukWool');
+  assert.deepEqual(Array.from(api.__test.festivalMaskRecipe(mask,wool,{layers:{base:{patterns:[{id:'one'},{id:'two'}]}}}),row=>row.count),[1,1,1,4],'advanced weaving doubles only wool');
+  assert.equal(api.__test.reweaveMaterialCost(mask),1,'reweaving an existing mask costs half its ordinary wool');
+  assert.equal(api.requiresExtendedMaskRedye(mask),true,'plain Grehlr masks expose authored third dye');
+  assert.equal(api.requiresExtendedMaskRedye({cosmeticId:'festivalmask_gar-wolf'}),false,'two-channel mask does not invent an accent');
+  const variants = [['festivalmask_gar-wolf','garWolfHide'],["festivalmask_uumkao'ii",'uumkaoiiShell'],['festivalmask_voorg-ass','voorgAssHide']];
+  for (const [cosmeticId,key] of variants) assert.equal(api.__test.festivalMaskRecipe({cosmeticId},wool)[0].key,key);
+  packClothing.push(mask);
+  assert(!api.learnOwnedBlueprints().some(bp=>bp.baseCosmeticId===mask.cosmeticId),'Pack alone cannot unlock mask');
+  packClothing.pop(); gear.clothingItems.push(mask);
+  assert(api.learnOwnedBlueprints().some(bp=>bp.baseCosmeticId===mask.cosmeticId),'collection unlocks mask');
+  gear.clothingItems.pop();
+  gear.knownClothingBlueprints = gear.knownClothingBlueprints.filter(bp=>bp.baseCosmeticId!==mask.cosmeticId);
+  const stock = equipmentDeps.inventory;
+  const prior = {...stock};
+  Object.assign(stock,{grehlrHide:1,shadewoodLog:1,shadewoodNutOil:0,lightWool:2});
+  const before = {...stock};
+  assert.equal(api.__test.consumeFestivalMaskMaterials(recipe),null,'missing oil refuses the complete recipe');
+  assert.deepEqual(stock,before,'failed preflight spends nothing');
+  stock.shadewoodNutOil=1;
+  const oldCooking=windowStub.CookingSystem;
+  delete windowStub.CookingSystem;
+  windowStub.AnimalHides = {isHide:key=>key==='grehlrHide',quote:()=>({ok:true}),consume:()=>({ok:true})}; // Actual coat details are irrelevant to the finished mask.
+  assert(api.__test.consumeFestivalMaskMaterials(recipe));
+  for (const row of recipe) assert.equal(stock[row.key],0,'exact cost spent: '+row.key);
+  // Exercise the real craft transaction (not only its cost calculator) for every animal and both wool choices.
+  const craftDye = windowStub.DyeSystem.getById('starter-red');
+  const selectedDyes = {dyeA:craftDye.id,dyeB:craftDye.id,dyeC:craftDye.id}; // All authored channels use an owned global dye.
+  const materialChoices = [{id:'light',itemKey:'lightWool',label:'Light Wool',weightMul:0.6},{id:'heavy',itemKey:'puktukWool',label:'Heavy Wool',weightMul:1.5}];
+  const motifs = {layers:{base:{pattern:{id:'one'},patterns:[{id:'one'},{id:'two'}]}}};
+  const baseMotif = {layers:{base:{pattern:{id:'one'}}}};
+  for (const [cosmeticId,animalKey] of [[mask.cosmeticId,'grehlrHide'],...variants]) {
+    const collected = {uid:'gear:'+cosmeticId,cosmeticId,slot:'mask',label:cosmeticId};
+    const bp = {baseCosmeticId:cosmeticId,slot:'mask',label:cosmeticId};
+    const light = materialChoices[0];
+    Object.assign(stock,{[animalKey]:1,shadewoodLog:1,shadewoodNutOil:1,lightWool:2});
+    assert.equal(api.__test.craftFromLoom(selectedDyes,bp,light,()=>craftDye,true,baseMotif),false,'uncollected mask cannot be crafted');
+    gear.clothingItems.push(collected);
+    for (const [index,material] of materialChoices.entries()) {
+      const weaving = index ? motifs : baseMotif;
+      const required = api.__test.festivalMaskRecipe(bp,material,weaving);
+      for (const row of required) stock[row.key]=row.count;
+      const beforeCraft = {...stock};
+      assert.equal(api.__test.craftFromLoom(selectedDyes,bp,material,()=>({...craftDye,id:'unowned'}),true,weaving,!!index),false,'unowned dye cannot be applied');
+      assert.deepEqual(stock,beforeCraft,'invalid dye spends nothing');
+      if (index) {
+        assert.equal(api.__test.craftFromLoom(selectedDyes,bp,material,()=>craftDye,true,weaving,false),false,'simple loom cannot create overpass');
+        assert.deepEqual(stock,beforeCraft,'invalid overpass spends nothing');
+      }
+      const priorPack = packClothing.length;
+      assert.equal(api.__test.craftFromLoom(selectedDyes,bp,material,()=>craftDye,true,weaving,!!index),true,'full mask craft succeeds');
+      assert.equal(packClothing.length,priorPack+1);
+      const created = packClothing.pop();
+      assert.equal(created.cosmeticId,cosmeticId,'new copy has canonical tradeable animal ID');
+      assert.equal(created.baseCosmeticId,cosmeticId);
+      assert.notEqual(created.uid,collected.uid);
+      assert.deepEqual(JSON.parse(JSON.stringify(created.weaving)),weaving,'crafted article snapshots the actual weave');
+      assert.equal(created.colorA.dyeId,craftDye.id);
+      assert.equal(created.colorB.dyeId,craftDye.id);
+      assert.equal(created.colorC.dyeId,craftDye.id);
+      for (const row of required) assert.equal(stock[row.key],0,'full craft spends exact '+row.key);
+      assert.equal(gear.clothingItems.at(-1),collected,'craft leaves permanent template untouched');
+    }
+    gear.clothingItems.pop();
+  }
+  windowStub.CookingSystem=oldCooking; delete windowStub.AnimalHides;
+  for (const key of Object.keys(stock)) delete stock[key];
+  Object.assign(stock,prior);
+}
+
 const craftSource = fs.readFileSync('docs/js/clothing-weaving-system.js', 'utf8'); // Used to guard the private loom path that stores the averaged result on the literal garment.
-assert.ok(craftSource.includes('const materialQuality = consumeWoolWithQuality(material.itemKey, cost)'), 'loom crafting resolves material quality before constructing the garment');
+assert.ok(craftSource.includes('consumeWoolWithQuality(material.itemKey, cost)'), 'loom crafting resolves material quality before constructing the garment');
 assert.ok(craftSource.includes('qualityStars: materialQuality.stars'), 'loom-crafted garments expose their averaged material quality while they remain Pack inventory items');
 assert.ok(craftSource.includes('sellPrice: baseClothingSellPrice(bp.baseCosmeticId, bp)'), 'loom-crafted garments retain a star-neutral resale base for Pack sale valuation');
 const equipmentPanelQualitySource = fs.readFileSync('docs/js/equipment-panel.js', 'utf8'); // Used to guard the Pack-visible/Gear-hidden quality boundary.
@@ -546,11 +674,21 @@ const banditRoster = {
 }; // Models a real rolled enemy outfit, including the deliberately weightless non-cloth bandolier.
 const banditItems = api.outfitItemsFromRoster(banditRoster); // Shared roster conversion used by enemy spawn-time profiling.
 assert.equal(api.totalOutfitWeight(banditItems), 6, 'enemy outfit totals use the same 4-unit overwear and 2-unit hood baselines as player gear');
+const lightClassItems=api.outfitItemsFromRoster({...banditRoster,classWoolMaterial:'light'});
+const heavyClassItems=api.outfitItemsFromRoster({...banditRoster,classWoolMaterial:'heavy'});
+assert(Math.abs(api.totalOutfitWeight(lightClassItems)-3.6)<1e-9,'assassin gear uses actual Light Wool mass');
+assert.equal(api.totalOutfitWeight(heavyClassItems),9,'heavy class gear uses actual Heavy Wool mass');
+assert.equal(heavyClassItems.find(item=>item.cosmeticId==='tankan_bodywrap').weaveMaterial,'heavy');
+assert.equal(heavyClassItems.find(item=>item.cosmeticId==='bandolier1').weaveMaterial,undefined,'leather bandolier is not turned into wool');
+assert(api.armorStats(9).damageTakenMul<api.armorStats(3.6).damageTakenMul,'Heavy Wool offers real defense');
+assert(api.armorStats(9).dodgeEfficacy<api.armorStats(3.6).dodgeEfficacy,'Heavy Wool imposes its real dodge drawback');
 const bandit = { isBandit: true, _usesOutfitWeight: true, outfitWeightUnits: 6, rosterRecord: banditRoster }; // Clothed combat NPC routed through shared armor hooks.
 windowStub.ResourceSystem.applyDamage(bandit, 100, {});
 assert(Math.abs(damageSeen - 85) < 1e-9, '6-unit enemy outfit reduces direct damage by the shared 15% defense');
 windowStub.ResourceSystem.spendFooting(bandit, 100, 'test');
 assert(Math.abs(footingSeen - 79) < 1e-9, '6-unit enemy outfit reduces Footing loss by the shared 21% resistance');
+windowStub.ResourceSystem.spendFooting(bandit, 79, 'already mitigated wind', { effectiveCost: true });
+assert.equal(footingSeen, 79, 'continuous effective Footing loss forwards the paid amount without reapplying cloth resistance');
 assert(Math.abs(api.armorStatsForEntity(bandit).combatMoveMul - 0.892) < 1e-9, 'enemy movement reads the same weight curve');
 
 player.dodging = true;
@@ -567,11 +705,11 @@ now = 10000;
 assert.equal(windowStub.Combat.getMovementSpeedMul(), 1, 'movement weight has no out-of-combat slowdown');
 
 const source = fs.readFileSync('docs/js/clothing-weaving-system.js', 'utf8');
-assert.match(source, /scaledOutlineWidth\(PATTERN_OUTLINE_WIDTH, active\[1\]\?\.pattern, debugLabel, width, height\)/, 'overpass clearance uses the same image-relative animal outline width');
-assert.match(source, /scaledOutlineWidth\(PATTERN_OUTLINE_WIDTH, active\[0\]\?\.pattern, debugLabel, width, height\)/, 'visible animal pattern outline receives the actual source image dimensions');
+assert.match(source, /scaledOutlineWidth\(PATTERN_OUTLINE_WIDTH,\s*active\[overpassIndex\]\?\.pattern,\s*debugLabel,\s*width,\s*height\)/, 'overpass clearance uses the same image-relative animal outline width');
+assert.match(source, /scaledOutlineWidth\(PATTERN_OUTLINE_WIDTH,\s*active\[0\]\?\.pattern,\s*debugLabel,\s*width,\s*height\)/, 'visible animal pattern outline receives the actual source image dimensions');
 const portraitSource = fs.readFileSync('docs/js/portrait-utils.js', 'utf8'); // Verifies woven portrait state is injected per render rather than shared across WorldPortraitLife's overlapping async NPC refreshes.
 const avatarPreviewSource = fs.readFileSync('docs/js/npc-avatar-preview-utils.js', 'utf8'); // Guards the live world-avatar adapter that survives later portrait-renderer replacement.
-const indexSource = fs.readFileSync('docs/index.html', 'utf8'); // Guards the outer cache key so a commit-pinned build cannot reuse an older combat loader that points at stale weaving code.
+const indexSource = require('./classic-script-group-index.js').expandClassicScriptGroups(); // Guards the real combat-loader cache key after parser-time manifests expand; old raw-index assertions miss it.
 const combatLoaderSource = fs.readFileSync('docs/js/combat/combat-config-loader.js', 'utf8'); // Guards the inner cache key for the weaving runtime itself.
 const colorFillSource = fs.readFileSync('docs/js/color-fill.js', 'utf8'); // Canonical source-art shading/value-fill math shared across rendered game assets.
 const spriteRecolorSource = fs.readFileSync('docs/js/sprite-recolor.js', 'utf8'); // Compatibility wrapper used by authored item sprites and existing callers.
@@ -737,11 +875,11 @@ assert.match(creatureRendererSource, /window\.ColorFill\?\.shadeFillPixels/,
   'animals use the same ColorFill shade-fill implementation as weaving');
 assert.match(metalPatternSource, /colorFillApi\(\)\.hsvValueFillPixels/,
   'tool metal and verdigris value-preserving fills use the same ColorFill module');
-assert.match(source, /sourceData: shadeSourceData,[\s\S]*?debugLabel,[\s\S]*?samplePredicate:[\s\S]*?garmentMask[\s\S]*?applyPredicate:/,
+assert.match(source, /sourceData: shadeSourceData,[\s\S]*?debugLabel,[\s\S]*?sampleMask: garmentMask,[\s\S]*?applyMask: primaryApply,/,
   'woven motif color samples the whole authored cloth/body region separately from the motif paint mask');
 assert.match(source, /applyPatternStackToTintedImage\((?:tinted|decorated), patterns, colorHex, prefix, img, 'woven-motif'\)/,
   'runtime woven portrait composition passes both optional pattern slots plus the original authored raster and clothing-only diagnostic label');
-assert.match(source, /overpassOutlineWidth \* clearanceMultiplier/,
+assert.match(source, /clearanceWidth:overpassIndex>=0\?scaledOutlineWidth\([^\n]+\)\*overpassClearanceMultiplier\(active\[overpassIndex\]\?\.pattern\)/,
   'shared compositor punches the primary with the authored overpass clearance multiplier');
 assert.equal(api.__test.overpassClearanceMultiplier({}), 3, 'missing overpass gap preserves the previous 3× behavior');
 assert.equal(api.__test.overpassClearanceMultiplier({ overpassClearanceMultiplier: 2 }), 3, 'overpass gap cannot go below the previous 3× behavior');
@@ -949,7 +1087,7 @@ assert.equal(api.__test.directTrimAuthoredOutlinePixel(255, 29), false, 'solid n
   assert.equal(filtered[1 * width + 3], 1, 'trim compositor preserves the interior black separation line away from the garment outline');
 }
 assert.match(source, /const directMaskPass = exactDirectMaskPass\(active\)[\s\S]*?const pad = patternWorkPad\(directMaskPass\)/, 'production compositor routes exact masks through the zero-padding helper');
-assert.match(source, /const off = patternCellOffset\(cellLabels\[p\], directMaskPass(?: \|\| anchored)?\)/, 'production sampling routes exact masks through zero per-cell offset');
+assert.match(source, /const off = patternCellOffset\(cellLabels\[p\], directMaskPass \|\| anchored\[patternIndex\] \|\| continuousSurface\)/, 'production sampling preserves exact-mask alignment and opts coat extensions into one atlas origin');
 assert.match(source, /patternGarmentPixelEligible\(shadeSourceData\[i \+ 3\], maxChannel, directMaskPass\)/, 'production trim eligibility uses alpha-only direct-mask semantics instead of the generic darkness gate');
 assert.match(source, /directTrimOutlineSurfacePixelEligible\(shadeSourceData\[i \+ 3\], maxChannel\)/, 'production direct trim builds a stricter solid non-near-black surface specifically for generated outline geometry');
 assert.match(source, /directTrimAuthoredOutlinePixel\(shadeSourceData\[i \+ 3\], maxChannel\)/, 'production direct trim identifies the sprite existing dark\/anti-aliased border separately from trim fill');
@@ -968,7 +1106,7 @@ assert.match(source, /Math\.ceil\(fullCost \/ 2\)/, 'reweaving charges half the 
 assert.match(source, /Reweave —/, 'loom operation selector exposes permanent Gear garments as reweave targets');
 assert.match(equipmentPanelSource, /compositeIncludesFinalDyes = [^;]*?window\.ClothingWeavingSystem\?\.hasWovenPattern\?\.\(item\)/, 'EquipmentPanel recognizes woven composites as already fully dyed');
 assert.match(equipmentPanelSource, /hasSecondaryDyeForItem/, 'inventory redye asks the shared cosmetic-palette resolver whether a real Trim channel exists');
-assert.match(source, /const hasSecondary = \(\) => !reweaveItem\?\.furTrimColorName && layersUseSecondaryDye\(state\.layers\)/, 'loom Trim controls follow authored palette-B usage instead of the broad hood/overwear slot');
+assert.match(source, /const hasSecondary = \(\) => .*layersUseSecondaryDye\(state\.layers\)/, 'loom Trim controls follow authored palette-B usage instead of the broad hood/overwear slot');
 assert.match(source, /for \(const \{ role, key \} of patternRoles\(\)\)/, 'loom pattern controls deduplicate multiple raster sprites that share one logical cloth role');
 assert.match(equipmentPanelSource, /if \(!compositeIncludesFinalDyes\) tintClothingIcon/, 'woven icon pixels are not washed out by the legacy single-color tint pass');
 assert.match(inventoryUiSource, /attributeFilter:\['src'\]/, 'Pack inventory observes the async icon src completion once instead of polling or compositing every frame');
@@ -993,8 +1131,8 @@ assert.match(creatureRendererSource, /'gar-wolf':[\s\S]*?baseShadeReferenceHex: 
   'Gar-wolf base recolor uses its authored #565047 full-strength coat anchor');
 assert.match(creatureRendererSource, /'dabinggi-hound':[\s\S]*?baseShadeReferenceHex: '#585E5D'/,
   'Dabingi-hound base recolor uses its authored #585E5D full-strength coat anchor');
-assert.match(creatureRendererSource, /grehlr:[\s\S]*?baseShadeReferenceHex: '#424242'/,
-  'Grehlr base recolor uses its authored #424242 full-strength coat anchor');
+assert.match(creatureRendererSource, /grehlr:[\s\S]*?baseShadeReferenceHex: '#99BF99'/,
+  'Grehlr base recolor uses the authored #99BF99 mint highlight anchor');
 assert.match(creatureRendererSource, /recoloredBase\(baseUrl, baseColor, mask, fullBaseRecolor, spec\.baseShadeReferenceHex \|\| null, kind[,)]/,
   'runtime base recolor passes the species-authored anchor instead of rediscovering a peak from sprite pixels');
 assert.match(creatureRendererSource, /shadeReference = \{[\s\S]*?baseValue: referenceValue,[\s\S]*?peakLuminance: referenceValue,[\s\S]*?referenceHex: sourceReferenceHex\.toUpperCase\(\)/,

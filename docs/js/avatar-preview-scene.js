@@ -56,8 +56,10 @@
       preserveDrawingBuffer: options.preserveDrawingBuffer ?? true,
     });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    if ('outputColorSpace' in renderer) renderer.outputColorSpace = THREE.SRGBColorSpace;
-    else if ('outputEncoding' in renderer) renderer.outputEncoding = THREE.sRGBEncoding;
+    // sRGB output, as under r128. The vendored build maps outputEncoding onto outputColorSpace and hides
+    // THREE.SRGBColorSpace from game code (see docs/architecture/webgpu-migration.md), so try encoding first.
+    if ('outputEncoding' in renderer && THREE.sRGBEncoding !== undefined) renderer.outputEncoding = THREE.sRGBEncoding;
+    else if ('outputColorSpace' in renderer) renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(options.backgroundColor ?? 0x060c14);

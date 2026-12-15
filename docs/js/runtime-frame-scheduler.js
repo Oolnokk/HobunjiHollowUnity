@@ -25,11 +25,22 @@
   const PHASE_SET = new Set(PHASES);
 
   const subscribers = new Map(); // Used to retain one stable, inspectable record per registered runtime.
-  const frameContext = { timestamp: 0, deltaMs: 0, frameId: 0 }; // Reused for every dispatch so the scheduler itself allocates no per-frame context object.
+  const pendingRegistrationUpdates = new Map(); // Existing subscriber changes during a frame apply only after its ordered dispatch finishes.
+  const frameContext = { timestamp: 0, deltaMs: 0, frameId: 0, sinceLastRunMs: 0 }; // Reused for every dispatch so the scheduler itself allocates no per-frame context object.
   let rafHandle = 0; // Used to guarantee that all subscribers share exactly one scheduled browser callback.
   let browserFrameId = 0; // Used by browser-frame-lifetime caches and mobile diagnostics.
   let previousTimestamp = null; // Used to derive an informational browser-frame delta without changing subscriber cadence.
   let profilingEnabled = false; // Used only when explicitly enabled because per-subscriber timers have their own cost.
+  let timingObserver = null, frameTimingObserver = null; // Optional diagnostic observer; never creates a scheduler subscriber or changes phase order.
+  function observe(observer, method, ...args) {
+    try { observer[method]?.(...args); }
+    catch (error) { console.warn('[RuntimeFrameScheduler] timing observer failed', error); }
+  }
+  function registerTimingObserver(observer) {
+    if (!observer || timingObserver) return null; // One bounded diagnostic owner; do not replace an existing session.
+    timingObserver = observer;
+    return () => { if (timingObserver === observer) timingObserver = null; };
+  }
   let dispatching = false; // True for the whole runFrame duration; used by diagnostics and to reveal accidental nested dispatch.
   let frameDriver = null; // The single gameplay simulation owner (gameLoop), invoked once between pre-game and post-game.
   let runningFrameDriver = false; // True only while frameDriver(frameContext) is executing; checkpoint() is only valid in this window.
@@ -37,7 +48,15 @@
   let driverErrorState = { errorCount: 0, lastError: null, lastReportedError: null, lastErrorReportAt: -Infinity }; // Mirrors a subscriber record's error bookkeeping for the one frame driver.
 
   function schedule() {
-    if (!rafHandle && subscribers.size) rafHandle = requestAnimationFrame(runFrame);
+    // The gameplay driver owns the browser cadence even with zero visual subscribers.
+    if (!rafHandle && (frameDriver || subscribers.size)) rafHandle = requestAnimationFrame(runFrame);
+  }
+
+  function cancelIfIdle() {
+    if ((frameDriver || subscribers.size) || !rafHandle) return;
+    cancelAnimationFrame(rafHandle);
+    rafHandle = 0;
+    previousTimestamp = null;
   }
 
   function reportError(record, error, timestamp) {
@@ -54,8 +73,20 @@
   }
 
   function dispatchOne(record, timestamp) {
-    if (!record.enabled || browserFrameId < record.firstFrameId) return;
-    const startedAt = profilingEnabled ? performance.now() : 0; // Sampled only during an explicit profiling session.
+    if (!record.enabled || browserFrameId < record.firstFrameId || record.lastFrameId === browserFrameId) return;
+    // Perception/cadence gating (opt-in): a subscriber that declares everyMs and/or when() is skipped
+    // without being called. A throwing when() fails open so a broken gate can never silence a runtime.
+    if (record.everyMs > 0 && record.lastRunAt !== null && timestamp - record.lastRunAt < record.everyMs) { record.skippedCalls++; return; }
+    if (record.when) {
+      let run = true;
+      try { run = !!record.when(frameContext); } catch (error) { reportError(record, error, timestamp); }
+      if (!run) { record.skippedCalls++; return; }
+    }
+    frameContext.sinceLastRunMs = record.lastRunAt === null ? frameContext.deltaMs : timestamp - record.lastRunAt; // Accumulated time, so a throttled subscriber can integrate correctly.
+    record.lastRunAt = timestamp;
+    const observer = frameTimingObserver; // Fixed for this browser frame, even if registration changes inside a callback.
+    const profile = profilingEnabled; // Preserve matching start/end even when the callback toggles the overlay.
+    const startedAt = profile || observer ? performance.now() : 0;
     record.callCount++;
     record.lastFrameId = browserFrameId;
     try {
@@ -63,10 +94,14 @@
     } catch (error) {
       reportError(record, error, timestamp);
     } finally {
-      if (profilingEnabled) {
-        record.lastDurationMs = Math.max(0, performance.now() - startedAt);
-        record.totalDurationMs += record.lastDurationMs;
-        record.profiledCalls++;
+      if (profile || observer) {
+        const elapsed = Math.max(0, performance.now() - startedAt); // Same measurement serves both diagnostics.
+        if (profile) {
+          record.lastDurationMs = elapsed;
+          record.totalDurationMs += elapsed;
+          record.profiledCalls++;
+        }
+        if (observer) observe(observer, 'subscriber', record.id, record.phase, elapsed);
       }
     }
   }
@@ -80,8 +115,12 @@
   function runFrameDriver(timestamp) {
     if (!frameDriver) return;
     runningFrameDriver = true;
+    const observer = frameTimingObserver; // Measures the actual full driver, independent of optional gameLoop brackets.
+    const startedAt = observer ? performance.now() : 0;
+    let completed = false;
     try {
       frameDriver(frameContext);
+      completed = true;
     } catch (error) {
       const message = String(error?.stack || error?.message || error);
       const signature = String(error?.message || error);
@@ -95,6 +134,7 @@
       }
     } finally {
       runningFrameDriver = false;
+      if (observer) observe(observer, 'driver', Math.max(0, performance.now()-startedAt), completed);
     }
   }
 
@@ -108,11 +148,25 @@
     previousTimestamp = timestamp;
     dispatching = true;
     preRenderFiredThisFrame = false;
-    dispatchPhase('input', timestamp);
-    dispatchPhase('pre-game', timestamp);
-    runFrameDriver(timestamp);
-    dispatchPhase('post-game', timestamp);
-    dispatching = false;
+    frameTimingObserver = timingObserver;
+    const observer = frameTimingObserver; // Keep a paired begin/end, even if the observer unregisters during dispatch.
+    if (observer) observe(observer, 'beginFrame', timestamp, browserFrameId);
+    try {
+      dispatchPhase('input', timestamp);
+      dispatchPhase('pre-game', timestamp);
+      runFrameDriver(timestamp);
+      dispatchPhase('post-game', timestamp);
+    } finally {
+      dispatching = false;
+      // Replacing an existing ID mid-frame must not replace callbacks already
+      // queued to execute later in this frame, or migrate it into another phase.
+      for (const [id, pending] of pendingRegistrationUpdates) {
+        if (subscribers.get(id) === pending.record) Object.assign(pending.record, pending.patch);
+      }
+      pendingRegistrationUpdates.clear();
+      frameTimingObserver = null;
+      if (observer) observe(observer, 'endFrame');
+    }
   }
 
   function register(id, callback, options = {}) {
@@ -123,11 +177,18 @@
     }
     const existing = subscribers.get(id); // Updated in place so development reloads cannot create duplicate permanent work.
     if (existing) {
-      existing.callback = callback;
-      existing.enabled = options.enabled ?? existing.enabled;
-      existing.phase = options.phase || existing.phase;
-      existing.owner = options.owner || existing.owner;
-      existing.description = options.description || existing.description;
+      const prior = pendingRegistrationUpdates.get(id)?.patch || existing; // Repeated same-frame updates compose without losing earlier options.
+      const patch = {
+        callback,
+        enabled: options.enabled ?? prior.enabled,
+        phase: options.phase || prior.phase,
+        owner: options.owner || prior.owner,
+        description: options.description || prior.description,
+        everyMs: options.everyMs ?? prior.everyMs,
+        when: options.when === undefined ? prior.when : options.when,
+      };
+      if (dispatching) pendingRegistrationUpdates.set(id, { record: existing, patch });
+      else Object.assign(existing, patch);
     } else {
       subscribers.set(id, {
         id,
@@ -136,6 +197,10 @@
         phase: options.phase || 'post-game', // Most existing subscribers are HUD/presentation work with no ordering dependency on gameplay simulation.
         owner: options.owner || id,
         description: options.description || '',
+        everyMs: Number(options.everyMs) > 0 ? Number(options.everyMs) : 0, // Minimum milliseconds between calls; 0 = every browser frame (default).
+        when: typeof options.when === 'function' ? options.when : null, // Optional predicate: return false when nothing a player can perceive depends on this callback this frame.
+        lastRunAt: null,
+        skippedCalls: 0,
         firstFrameId: browserFrameId + 1, // Prevents registration during dispatch from extending the active frame's participant set.
         callCount: 0,
         errorCount: 0,
@@ -156,17 +221,16 @@
     const record = subscribers.get(id); // Resolved by stable ID so feature modules never retain scheduler internals.
     if (!record) return false;
     record.enabled = !!enabled;
+    const pending = pendingRegistrationUpdates.get(id); // Explicit toggles take precedence over a staged re-registration.
+    if (pending) pending.patch.enabled = record.enabled;
     schedule();
     return true;
   }
 
   function unregister(id) {
     const removed = subscribers.delete(id); // Returned to let module dispose paths verify that they actually owned a subscription.
-    if (!subscribers.size && rafHandle) {
-      cancelAnimationFrame(rafHandle);
-      rafHandle = 0;
-      previousTimestamp = null;
-    }
+    pendingRegistrationUpdates.delete(id); // Never resurrect an unregistered record at the end of the frame.
+    cancelIfIdle();
     return removed;
   }
 
@@ -180,6 +244,15 @@
     if (frameDriver && frameDriver !== fn) throw new Error('RuntimeFrameScheduler.setFrameDriver: a frame driver is already set; only one gameplay RAF cadence owner is allowed');
     frameDriver = fn;
     schedule();
+  }
+
+  // Explicit teardown counterpart to setFrameDriver; prevents an idle page from
+  // retaining an RAF after gameplay and every subscriber have been disposed.
+  function clearFrameDriver(fn) {
+    if (!frameDriver || (fn !== undefined && frameDriver !== fn)) return false;
+    frameDriver = null;
+    cancelIfIdle();
+    return true;
   }
 
   // Called by the frame driver itself, synchronously, at the exact point
@@ -206,6 +279,8 @@
       description: record.description,
       enabled: record.enabled,
       callCount: record.callCount,
+      skippedCalls: record.skippedCalls,
+      everyMs: record.everyMs,
       errorCount: record.errorCount,
       lastFrameId: record.lastFrameId,
       lastDurationMs: record.lastDurationMs,
@@ -231,9 +306,11 @@
     setEnabled,
     unregister,
     setFrameDriver,
+    clearFrameDriver,
     checkpoint,
     frameId: () => browserFrameId,
     setProfilingEnabled: enabled => { profilingEnabled = !!enabled; },
+    registerTimingObserver,
     getDebug,
   };
 })();

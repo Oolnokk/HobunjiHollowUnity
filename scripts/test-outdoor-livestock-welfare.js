@@ -85,6 +85,7 @@ const context = {
 };
 context.window.window = context.window;
 vm.createContext(context);
+vm.runInContext(fs.readFileSync('docs/js/rig-transform-layers.js','utf8'), context);
 vm.runInContext(source, context, { filename: 'outdoor-livestock-welfare.js' });
 
 const deps = {
@@ -145,6 +146,26 @@ assert(Math.abs(material.userData.outdoorLivestockWelfare.desaturation - 0.5) < 
 assert(Math.abs(shader.uniforms.outdoorLivestockLighten.value - 0.25) < 0.01, 'compiled shader receives the eased lightening value');
 assert(Math.abs(shader.uniforms.outdoorLivestockDesaturation.value - 0.5) < 0.01, 'compiled shader receives the eased desaturation value');
 assert.equal(traverseCount, traversesAfterInit, 'repeated welfare updates reuse cached materials without per-frame hierarchy traversals');
+
+// A new rig must not be divided by the old rig's scale factor.
+const replacementMaterial=makeMaterial();
+const replacementGroup={...group,scale:{x:1,y:1,z:1},position:{x:0,y:1,z:0},children:[{material:replacementMaterial}]};
+animal.avatarRef={group:replacementGroup};
+animal.update(0);
+assert(Math.abs(group.scale.y-1)<1e-9,'old generation returns to its native scale');
+assert(Math.abs(replacementGroup.scale.y-.8)<.01,'replacement receives exactly one welfare contribution');
+assert(Math.abs(replacementMaterial.userData.outdoorLivestockWelfare.lighten-.25)<.01,'replacement material inherits the current stress');
+replacementGroup.matrixAutoUpdate=false;
+animal.update(0);
+assert.equal(replacementGroup.scale.y,1,'manual matrix pose receives no welfare scale mutation');
+assert.equal(animal._outdoorAppliedScaleY,1);
+replacementGroup.matrixAutoUpdate=true;
+animal.update(0);
+assert(Math.abs(replacementGroup.scale.y-.8)<.01,'welfare resumes after manual pose ends');
+animal.avatarRef={group};
+animal.update(0);
+assert.equal(replacementGroup.scale.y,1,'second handoff releases the original replacement');
+assert(Math.abs(group.scale.y-.8)<.01,'old rig can be reused without accumulating the pose');
 
 context.window.FarmAnimals.assignToBarn('u1', 'barn1');
 context.window.FarmAnimals.tickResources();

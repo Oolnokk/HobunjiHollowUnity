@@ -61,6 +61,43 @@ runtime.window.RangedWeapons.actorHitbox = actor => actor === attacker
   ? { center: new Vector3(0, 0.5, 0), box: makeBox(-0.2, 0.2) }
   : actor === target ? far : null;
 assert.equal(combat.meleeHit(attacker, target, { ...attack, debug: false }), false, 'far volume-grid target misses');
+const skippedBefore = runtime.window.__melee3DDebug.snapshot().meleeGridRejects;
+assert.equal(combat.meleeHit(attacker, target, attack), false, 'real strikes reject a box whose nearest edge is out of reach');
+assert.equal(runtime.window.__melee3DDebug.snapshot().meleeGridRejects, skippedBefore + 1, 'the real strike skips its detailed grid');
+assert.equal(runtime.window.__melee3DDebug.lastResult.bestDistanceWorld, 2.9, 'the broad-phase miss still reports the nearest distance');
+// Count geometry work across one real strike, rather than timing a noisy mock browser.
+const batchTargets = Array.from({length:100},(_,i)=>({id:'batch'+i,x:i%10===0?64:192,y:0}));
+let attackerReads=0;
+runtime.window.RangedWeapons.actorHitbox = actor => actor===attacker
+  ? (attackerReads++, {center:new Vector3(0,.5,0),box:makeBox(-.2,.2)})
+  : batchTargets.includes(actor) ? (actor.x===64?near:far) : null;
+const allocationsBeforeSingle=allocations;
+const oldResults=batchTargets.map(actor=>combat.meleeHit(attacker,actor,attack));
+const singleAllocations=allocations-allocationsBeforeSingle;
+assert.equal(attackerReads,100);
+attackerReads=0;
+const allocationsBeforeBatch=allocations;
+const probe=combat.createMeleeStrikeProbe(attacker,attack);
+assert.deepEqual(batchTargets.map(probe),oldResults,'one-strike snapshot preserves exact near/far geometry');
+const batchAllocations=allocations-allocationsBeforeBatch;
+assert.equal(attackerReads,1,'attacker Box3 resolved once per strike');
+assert(batchAllocations<singleAllocations/4,'large-strike collider allocations reduced by at least 75%');
+assert.equal(runtime.window.__melee3DDebug.lastResult.hit,true,'a connected hit stays visible in diagnostics');
+console.log('100-target strike: attacker hitbox reads 100 → '+attackerReads+', vector allocations '+singleAllocations+' → '+batchAllocations);
+// Movement uses the same exact collision but never writes diagnostic snapshots.
+const motionOpts={...attack,debug:false};
+const recorded=runtime.window.__melee3DDebug.lastResult;
+attackerReads=0;
+assert.equal(combat.anyMeleeTarget(attacker,motionOpts,batchTargets,()=>false),null);
+assert.equal(attackerReads,0,'no geometry for an empty eligible roster');
+assert.equal(combat.anyMeleeTarget(attacker,motionOpts,batchTargets,()=>true),batchTargets[0]);
+assert.equal(attackerReads,1,'one movement collider per query');
+assert.equal(runtime.window.__melee3DDebug.lastResult,recorded,'movement does not replace the strike diagnostic');
+const edgeBox = { box: makeBox(1.5, 2.5), center: new Vector3(2, .5, 0) }; // Its center is out of reach, but its near edge can be hit.
+runtime.window.RangedWeapons.actorHitbox = actor => actor === attacker
+  ? { center: new Vector3(0, .5, 0), box: makeBox(-.2, .2) }
+  : actor === target ? edgeBox : null;
+assert.equal(combat.meleeHit(attacker, target, { ...attack, debug: false }), true, 'broad phase respects the edge of a large actor');
 runtime.window.RangedWeapons.actorHitbox = actor => actor === attacker
   ? { center: new Vector3(0, 0.5, 0), box: makeBox(-0.2, 0.2) }
   : actor === target ? near : null;
@@ -77,6 +114,42 @@ assert.equal(combat.debugMeleeColliders()[0].halfConeRad, attack.halfConeRad, 'd
 millis += 900;
 combat.update(0);
 assert.equal(runtime.window.__melee3DDebug.retainedColliderCount, 0, 'normal update prunes stale actor references without reading the overlay');
+
+// Full-circle melee uses a solid flattened spheroid, not a pitched disk.
+const cookieOpts = { yaw: 1.2, pitch: 1.1, rangePx: 128, halfConeRad: Math.PI };
+const cookie = combat.meleeColliderVolume(attacker, cookieOpts);
+assert.equal(cookie.shape, 'oblate-spheroid');
+assert.equal(cookie.horizontalRangeWorld, 2);
+assert.equal(cookie.halfHeightWorld, 1);
+assert.equal(cookie.verticalRiseWorld, 0);
+const cookieHits = [
+  [makeBox(-1.6, -1.5, .45, .55, -.05, .05), true], // Behind.
+  [makeBox(-.05, .05, 1.35, 1.4, -.05, .05), true], // Above.
+  [makeBox(-.05, .05, -.4, -.35, -.05, .05), true], // Below.
+  [makeBox(-.05, .05, 1.6, 1.7, -.05, .05), false], // Above top.
+  [makeBox(1.8, 1.9, 1.3, 1.4, -.05, .05), false], // Rounded corner.
+  [makeBox(2, 2.1, .5, .5, 0, 0), true], // Tangent.
+  [makeBox(2.001, 2.1, .5, .5, 0, 0), false],
+];
+for (const [box, expected] of cookieHits) {
+  assert.equal(combat.oblateIntersectsBox(cookie, box), expected);
+  assert.equal(combat.meleeHit(attacker, target, {...cookieOpts,targetBox:box}), expected);
+  assert.equal(combat.meleeHit(attacker, target, {...cookieOpts,yaw:0,pitch:-1,targetBox:box,debug:false}), expected);
+  assert.equal(combat.createMeleeStrikeProbe(attacker,{...cookieOpts,targetBox:box})(target),expected);
+}
+assert.equal(combat.meleeHit(attacker,target,{...cookieOpts,targetBox:cookieHits[0][0],acceptPoint:()=>false}),false,'cover still rejects cookie contact');
+for (const [a,b] of combat.meleeColliderWireframe(cookie)) for (const p of [a,b])
+  assert(Math.abs(((p.x-cookie.origin.x)/2)**2+((p.z-cookie.origin.z)/2)**2+((p.y-cookie.origin.y)/1)**2-1)<1e-9,'debug wireframe is on the cookie surface');
+attacker.lungeFlightWorldY=3;
+combat.deps.getActorWorldY=()=>0;
+const airborneCookie=combat.meleeColliderVolume(attacker,cookieOpts);
+assert.equal(airborneCookie.origin.y,3.5,'flight height is authoritative even before mesh synchronization');
+assert.equal(combat.meleeHit(attacker,target,{...cookieOpts,targetBox:makeBox(-.05,.05,4.3,4.4,-.05,.05)}),true);
+assert.equal(combat.meleeHit(attacker,target,{...cookieOpts,targetBox:cookieHits[0][0]}),false);
+delete attacker.lungeFlightWorldY;
+delete combat.deps.getActorWorldY;
+const coneAgain=combat.meleeColliderVolume(attacker,attack);
+assert.equal(coneAgain.shape,'pie-prism','non-circular attacks retain their original geometry');
 
 // Exercise the actual spatial helper with a wide scene: the second lookup within
 // the same frame should touch the handful of local actors, not every hostile.
@@ -148,6 +221,19 @@ const aliasedSpacingPoint = { x: 100, y: 0 }; // Models the queue-ring path, whi
 assert.strictEqual(spaceContext.adjust(self, aliasedSpacingPoint, aliasedSpacingPoint), aliasedSpacingPoint);
 assert.equal(aliasedSpacingPoint.x, originalSpacing.x, 'aliased avoidance retains the original ordered x displacement');
 assert.equal(aliasedSpacingPoint.y, originalSpacing.y, 'aliased avoidance retains the original ordered y displacement');
+
+// The arena and wilderness share tile coordinates while keeping separate combatants.
+const arenaSelf = { ...self, areaId: 'map_dev_arena' }; // Test subject in the active arena.
+const offAreaBandit = { ...neighbor, areaId: 'map_wilderness_a' }; // Unloaded wilderness actor overlapping this arena tile.
+const arenaNeighbor = { ...neighbor, areaId: 'map_dev_arena' }; // Only same-area neighbors should repel our subject.
+spaceContext.deps.hostileObjects = [arenaSelf, offAreaBandit];
+pushed = spaceContext.adjust(arenaSelf, { x: 0, y: 0 });
+assert.equal(pushed.x, 0, 'a bandit from another zone must not repel the arena fighter');
+assert.equal(pushed.y, 0, 'cross-zone avoidance must not displace the arena fighter vertically');
+spaceContext.deps.hostileObjects = [arenaSelf, offAreaBandit, arenaNeighbor];
+pushed = spaceContext.adjust(arenaSelf, { x: 0, y: 0 });
+assert(pushed.x < 0, 'a same-area bandit still pushes the arena fighter despite an off-area neighbor');
+
 const ringStart = banditSource.indexOf('  function banditRingPoint(');
 const ringEnd = banditSource.indexOf('  // Bandits frequently request', ringStart);
 assert(ringStart > 0 && ringEnd > ringStart, 'the enemy queue-ring helper is found');
@@ -302,5 +388,23 @@ chargedCombat.weaponChargeGlow.clear('player');
 chargedCombat.counterShieldAuthoredVisuals.update();
 assert.equal(chargedCombat.counterShieldAuthoredVisuals.snapshot().activeMotionTrailGhosts, 0);
 assert(chargedCombat.counterShieldAuthoredVisuals.snapshot().pooledMotionTrailGhosts > 0, 'ended glow releases ghosts into the pool');
+
+ // A retiring holder must release borrowed visuals before its own resources are disposed.
+chargedCombat.weaponChargeGlow.set('player', 1, { color: 0xffaa33, motionTrail: true });
+for (let n = 0; n < 10; n++) {
+  motionMs += 20; weaponX += .2;
+  chargedCombat.counterShieldAuthoredVisuals.update();
+}
+assert(chargedCombat.counterShieldAuthoredVisuals.snapshot().activeMotionTrailGhosts > 0);
+const borrowedGeometry = motionSource.geometry; // Source resource must survive borrower release.
+const borrowedMap = motionSource.material.map; // Shared source texture must survive as well.
+chargedCombat.counterShieldAuthoredVisuals.releaseHolder(motionHolder);
+chargedCombat.counterShieldAuthoredVisuals.releaseHolder(motionHolder);
+assert.equal(chargedCombat.counterShieldAuthoredVisuals.snapshot().activeMotionTrailGhosts, 0);
+assert.equal(motionSource.children.length, 0, 'retirement removes silhouette meshes');
+assert.strictEqual(motionSource.geometry, borrowedGeometry);
+assert.strictEqual(motionSource.material.map, borrowedMap);
+chargedCombat.weaponChargeGlow.clear('player');
+chargedCombat.counterShieldAuthoredVisuals.update();
 
 console.log('combat performance/parity: scratch reuse, expiration, spatial neighbors and affliction trails passed');

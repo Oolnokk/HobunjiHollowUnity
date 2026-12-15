@@ -36,6 +36,46 @@
     }
   } catch (_) {}
 
+  let areaLoadingGeneration = 0; // Nonzero only during an opaque area arrival.
+  let resumeAreaMusic = null; // Music owns its transport restoration.
+  const loadingSuspendedContexts = new Set(); // Restore only contexts that had been running.
+  let suppressedLoadingPlays = 0; // Cumulative mobile-readable diagnostic.
+  function suspendForAreaLoading(ctx) {
+    if (!areaLoadingGeneration || ctx.state !== 'running') return;
+    loadingSuspendedContexts.add(ctx);
+    try { ctx.suspend?.().catch?.(() => {}); } catch (_) {}
+  }
+  function setAreaLoading(generation) {
+    const next = Number(generation) || 0;
+    if (next === areaLoadingGeneration) return;
+    const wasSleeping = !!areaLoadingGeneration;
+    areaLoadingGeneration = next;
+    if (next && !wasSleeping) {
+      resumeAreaMusic = window.Music?.beginQuietLoading?.({ areaLoad: true });
+      window.AudioSystem?.stopWorldAudioForLoading?.();
+      window.HobunjiAmbientBgs?.silence?.();
+      window.HoneyfuzzleAudio?.silence?.();
+      window.EnvironmentalReverb?.stopAll?.();
+      window.AnimalVoiceIndependentPlayback?.stopAll?.();
+      for (const ref of mediaRefs) {
+        const element = ref.deref();
+        if (element && !element.paused) element.pause?.();
+      }
+      for (const ctx of contexts) suspendForAreaLoading(ctx);
+    } else if (!next && wasSleeping) {
+      for (const ctx of loadingSuspendedContexts) {
+        if (ctx.state !== 'closed') {
+          try { ctx.resume?.().catch?.(() => {}); } catch (_) {}
+        }
+      }
+      loadingSuspendedContexts.clear();
+      const restore = resumeAreaMusic;
+      resumeAreaMusic = null;
+      restore?.();
+      // Biome/furniture loops rediscover the destination through their normal ticks.
+    }
+  }
+
   let backgrounded = false; // True while the tab is hidden or the window lost focus (only matters with muteUnfocused).
   const contexts = new Set(); // AudioContexts carrying a bus graph; contexts are long-lived singletons in this game.
   const mediaRefs = new Set(); // WeakRefs to media elements whose volume this module has scaled.
@@ -70,6 +110,8 @@
       ctx.__hobunjiMix = { master, music, effects, realDestination };
       Object.defineProperty(ctx, 'destination', { configurable: true, get: () => effects });
       contexts.add(ctx);
+      ctx.addEventListener?.('statechange', () => suspendForAreaLoading(ctx)); // Catch a pending browser resume racing the loading boundary.
+      suspendForAreaLoading(ctx);
     } catch (_) {
       // Leave the context untouched; it still plays at full mix.
     }
@@ -82,6 +124,10 @@
       constructor(...args) {
         super(...args);
         installBuses(this);
+      }
+      resume() {
+        if (areaLoadingGeneration) return Promise.resolve(); // Do not wake an audio graph underneath terrain preparation.
+        return super.resume();
       }
     }
     MixedAudioContext.__hobunjiMixWrapped = true;
@@ -144,6 +190,7 @@
     });
     const originalPlay = HTMLMediaElement.prototype.play;
     HTMLMediaElement.prototype.play = function (...args) {
+      if (areaLoadingGeneration) { suppressedLoadingPlays++; this.pause?.(); return Promise.resolve(); } // Do not start a native media transport.
       track(this);
       applyElementVolume(this);
       return originalPlay.apply(this, args);
@@ -238,6 +285,8 @@
     musicDestination,
     categoryLevel,
     bindSettingsUi,
-    debug: () => ({ contexts: contexts.size, trackedMedia: mediaRefs.size, backgrounded, ...settings }),
+    setAreaLoading,
+    isAreaLoading: () => !!areaLoadingGeneration,
+    debug: () => ({ contexts: contexts.size, trackedMedia: mediaRefs.size, backgrounded, areaLoadingGeneration, suppressedLoadingPlays, loadingSuspendedContexts: loadingSuspendedContexts.size, ...settings }),
   };
 })();

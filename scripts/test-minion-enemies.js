@@ -12,7 +12,7 @@ const trustSource = fs.readFileSync('docs/js/weapon-trust-bandit-loadouts.js', '
 const colorsSource = fs.readFileSync('docs/config/colors/config.js', 'utf8');
 const gameConfigSource = fs.readFileSync('docs/config/config.js', 'utf8');
 const devSource = fs.readFileSync('docs/js/dev-spawner.js', 'utf8');
-const indexSource = fs.readFileSync('docs/index.html', 'utf8');
+const indexSource = require('./classic-script-group-index.js').expandClassicScriptGroups();
 
 assert.match(resourceSource, /shamblingFooting:\s*\{[\s\S]*name: "Shambling Footing"[\s\S]*resource: "footing"[\s\S]*immutable: true/);
 assert.match(resourceSource, /function setImmutableAffliction\([\s\S]*_immutableAfflictions/);
@@ -21,7 +21,13 @@ assert.match(resourceSource, /fullFootingMax - getAffliction\(entity, "shambling
 assert.match(resourceSource, /def\.extend === "maxBack"/);
 assert.match(drunkProneSource, /RS\.getProneRecoveryFootingTarget\?\.\(entity\)/, 'prone recovery must ignore Drunken Footing while preserving permanent Shambling');
 assert.match(gameSource, /function proneRecoveryFootingTarget\(entity\)/, 'game must expose one unshambled prone recovery threshold');
-assert.equal((gameSource.match(/proneRecoveryReady\(c\)/g) || []).length, 2, 'hostiles and companions must share the authoritative prone get-up policy');
+const hostilesStart = gameSource.indexOf('function updateHostiles(');
+const companionsStart = gameSource.indexOf('function updateCompanions(');
+assert(hostilesStart >= 0 && companionsStart > hostilesStart);
+assert.match(gameSource.slice(hostilesStart, companionsStart), /if \(proneRecoveryReady\(c\)/, 'hostiles use the shared prone get-up policy');
+const companionsEnd = gameSource.indexOf('\n      function ', companionsStart + 1);
+assert(companionsEnd > companionsStart);
+assert.match(gameSource.slice(companionsStart, companionsEnd), /if \(proneRecoveryReady\(c\)/, 'companions use the shared prone get-up policy');
 assert.match(gameSource, /if \(!proneRecoveryReady\(player\)\)/, 'player prone recovery input must use the same policy');
 const pronePolicySource = gameSource.slice(gameSource.indexOf('function proneRecoveryReady(entity)'), gameSource.indexOf('// Called from updateHostiles once a prone creature', gameSource.indexOf('function proneRecoveryReady(entity)')));
 assert.match(pronePolicySource, /entity\.footing >= proneRecoveryFootingTarget\(entity\)/, 'the normal 0-Footing recovery path still demands the correct unshambled capacity');

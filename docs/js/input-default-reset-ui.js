@@ -44,8 +44,8 @@
   const DIAGNOSTIC_TOGGLES = ['settingUiEditMode', 'settingShowHitboxes', 'settingShowInteractionRaycast', 'settingShowShoulderPetAttachmentPoints', 'settingPerfProfiler', 'settingTraceLivestockCallers', 'settingDisableBackdropBlur', 'settingForceHiddenPanels', 'settingGpuSyncDiagnostic']; // Turned off through their existing change handlers when leaving Dev Mode.
   const COMPANION_SETTINGS = [
     { id: 'display', title: 'Developer display', controls: ['settingUiEditMode', 'settingShowHitboxes', 'settingShowInteractionRaycast', 'settingShowShoulderPetAttachmentPoints', 'settingFlipPngPortraits'] },
-    { id: 'world', title: 'World testing', controls: ['settingWeed3D', 'settingBanditCamps', 'devWildernessLabSize', 'devTeleportDenBtn', 'devTeleportArenaBtn', 'devTeleportWildernessLabBtn', 'devRegenerateWildernessLabBtn', 'devRandomTestRuinBtn', 'devRandomRuinDarknessEnabled', 'devRandomRuinDarknessSeverity', 'devRandomRuinDebugMarkers'] },
-    { id: 'cloud-forest', title: 'Cloud Forest tuning', controls: ['settingCloudForestFog', 'settingCloudForestWideCull', 'settingCloudForestCullRadius', 'settingCloudForestFadeStart', 'settingCloudForestOutlineRadius', 'settingCloudForestFogInnerRadius', 'settingCloudForestFogInnerOpacity', 'settingCloudForestFogMiddleRadius', 'settingCloudForestFogMiddleOpacity', 'settingCloudForestFogOuterRadius', 'settingCloudForestFogOuterOpacity', 'settingCloudForestBgForest', 'settingCloudForestResetDefaults'] },
+    { id: 'world', title: 'World testing', controls: ['settingWeed3D', 'settingBanditCamps', 'devWildernessLabSize', 'devTeleportDenBtn', 'devTeleportArenaBtn', 'devTeleportEmptyRoomBtn', 'devTeleportWildernessLabBtn', 'devRegenerateWildernessLabBtn', 'devRandomTestRuinBtn', 'devRandomRuinDarknessEnabled', 'devRandomRuinDarknessSeverity', 'devRandomRuinDebugMarkers'] },
+    { id: 'cloud-forest', title: 'Cloud Forest tuning', controls: ['settingCloudForestFog', 'settingCloudForestShortCull', 'settingCloudForestCullRadius', 'settingCloudForestFadeStart', 'settingCloudForestOutlineRadius', 'settingCloudForestFogInnerRadius', 'settingCloudForestFogInnerOpacity', 'settingCloudForestFogMiddleRadius', 'settingCloudForestFogMiddleOpacity', 'settingCloudForestFogOuterRadius', 'settingCloudForestFogOuterOpacity', 'settingCloudForestBgForest', 'settingCloudForestResetDefaults'] },
     { id: 'projectile-cover', title: 'Projectile cover testing', controls: ['settingVolumeCollisionMaster', 'settingVolumeCollisionProjectiles', 'settingVolumeCollisionAlpha'] },
     { id: 'audio-calibration', title: 'Audio calibration', controls: ['settingMusicTrackGainSong', 'settingMusicTrackGain', 'settingMusicTrackGainReset'] },
     { id: 'performance', title: 'Performance diagnostics', controls: [], rootId: 'hobunjiPerfDebugSettings' },
@@ -193,6 +193,9 @@
     const enabled = devModeEnabled(); // Uses the authoritative game checkbox, including its restored preference after boot.
     if (document.body?.dataset.devMode !== String(enabled)) document.body.dataset.devMode = String(enabled);
     if (enabled) return;
+    const portraitBudget = window.PNGPlaneAvatar?.meshBudget; // Shared production default ensures hiding Dev Mode does not restore the old 100% experimental topology.
+    portraitBudget?.setPortraitDensityPercent?.(portraitBudget.defaultPortraitDensityPercent); // Discard the developer override but preserve the 40%-per-axis game baseline.
+    window.PNGPlaneAvatar?.meshBudget?.setPortraitWireframeEnabled?.(false); // Restore painted portraits if Dev Mode is disabled.
     for (const id of DIAGNOSTIC_TOGGLES) {
       const control = document.getElementById(id); // Clearing hidden live diagnostics also stops their renderer/profiler overhead.
       if (!control?.checked) continue;

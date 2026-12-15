@@ -87,8 +87,8 @@ label{display:block;color:var(--muted);font-size:11px;margin-bottom:3px}
 #qhelpPopover .qhelp-close{position:absolute;top:5px;right:9px;cursor:pointer;color:#9fb4cf;font-weight:800;font-size:13px}
 #qhelpPopover .qhelp-close:hover{color:#edf5ff}
 </style>
-<script src="../../js/panel-ui.js?v=20261109htzizpanelentry1"></script>
-<script src="../../js/furniture-puzzle-properties.js?v=20261103hb35528e"></script>
+<script src="../../js/panel-ui.js?v=20261214rakakoanGroom3"></script>
+<script src="../../js/furniture-puzzle-properties.js?v=20261129jailAudit2"></script>
 <script src="../../js/table-chair-placement.js?v=20261102chairreview3"></script>
 <script src="../../js/map-live-preview.js?v=20261029maskSlots2"></script>
 </head>
@@ -446,32 +446,40 @@ label{display:block;color:var(--muted);font-size:11px;margin-bottom:3px}
 <!-- getShadeFillCanvas/parseHexColor/getPortraitTintingConfig — used by resolvePreviewMat
      below so the Materials tab's 3D preview matches the live game's recolor exactly
      (see loadTerrainTileTexture in game.js). No THREE dependency of its own. -->
-<script src="../../js/color-fill.js?v=20261110statueWhite8"></script>
-<script src="../../js/portrait-utils.js?v=20261107h7418f3e"></script>
+<script src="../../js/color-fill.js?v=20261215statueRevival1"></script>
+<script src="../../js/beard-hood-cutout.js?v=20261125pristineCloth1"></script>
+<script src="../../js/portrait-utils.js?v=20261214rakakoanGroom3"></script>
 <script src="../../js/local-db-overrides.js"></script>
 <script src="../../js/repo-picker.js"></script>
-<script src="../../js/interior-furniture-grid.js?v=20261012heb9cb96"></script>
-<script src="../../js/building-door.js"></script>
+<script src="../../js/interior-door-tiles.js?v=20261213guardCustodyMerge1"></script>
+<script src="../../js/interior-furniture-grid.js?v=20261210hb3fceb2"></script>
+<script src="../../js/building-door.js?v=20261114fullentry2"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://unpkg.com/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
 <script src="https://unpkg.com/three@0.128.0/examples/js/controls/TransformControls.js"></script>
 <script src="../../js/GLTFLoader.js"></script>
+<script src="../../js/instanced-mesh-bounds.js?v=20261206h0735ed9"></script>
 <script src="../../js/WallBuilder.js"></script>
-<script src="../../js/foliage-generator.js"></script>
-<script src="../../js/wood-cut-surfaces.js"></script>
-<script src="../../js/stacked-log-walls.js"></script>
-<script src="../../js/surface-stretch-uv-furniture.js?v=20261031h5856d5a"></script>
-<script src="../../js/house-wall-fixtures.js?v=20261027h412254d"></script>
-<script src="../../js/HousePieceGen.js?v=20261027h2377f08"></script>
-<script src="../../js/terrain-preview.js"></script>
+<script src="../../js/foliage-generator.js?v=20261213branchAudit3"></script>
+<!-- Feast petals/stems use the live game's animal-style PNG fill. The editor must load that same material bridge before rendering vases. -->
+<script src="../../config/natural-surface-materials.js?v=20261027h1fb8ced"></script>
+<script src="../../js/natural-surface-materials.js?v=20261027h1fb8ced"></script>
+<script src="../../js/wood-cut-surfaces.js?v=20261210ikmcWoodAudit3"></script>
+<script src="../../js/stacked-log-walls.js?v=20261210ikmcWoodAudit3"></script>
+<script src="../../js/surface-stretch-uv-furniture.js?v=20261212h8513859"></script>
+<script src="../../js/house-wall-fixtures.js?v=20261130wallTorchGrip2"></script>
+<script src="../../js/HousePieceGen.js?v=20261123hd654f3d"></script>
+<script src="../../js/terrain-preview.js?v=20261206haefe791"></script>
 <script>window.__hobunjiFurnitureConfigBase = "../../config/furniture-authored/"; window.__hobunjiFurnitureAssetBase = "../../assets/";</script>
-<script src="../../js/authored-furniture-runtime.js?v=20261104hf23bb18"></script>
-<script src="../../js/furniture-table-system.js?v=20261110cliffsideMerge1"></script>
-<script src="../../js/procedural-furniture.js?v=20261110statueTwoPass1"></script>
-<script src="../../js/runtime-frame-scheduler.js?v=organic-surfaces-1"></script>
-<script src="../../js/furniture-vessel-runtime.js?v=20261109htzizv1"></script>
-<script src="../../js/festival-calendar.js?v=20261110tzkFortune1"></script>
-<script src="../../js/festival-props.js?v=20261022hb972a07"></script>
+<script src="../../js/furniture-tile-span.js?v=20261113span1"></script>
+<script src="../../js/authored-furniture-runtime.js?v=20261215statueRevival1"></script>
+<script src="../../js/furniture-table-system.js?v=20261210h15fbfb7"></script>
+<script src="../../js/procedural-furniture.js?v=20261215statueRevival1"></script>
+<script src="../../js/runtime-frame-scheduler.js?v=20261125gating1"></script>
+<script src="../../js/live-root-growth.js?v=20261130wovenNests2"></script>
+<script src="../../js/furniture-vessel-runtime.js?v=20261207arenaAudit1"></script>
+<script src="../../js/festival-calendar.js?v=20261204hachutukaraStageAudit4"></script>
+<script src="../../js/festival-props.js?v=20261204duelAudit3"></script>
 <script>
 (() => {
 'use strict';
@@ -562,6 +570,7 @@ const OBJECTS = {
 };
 
 const PROCESSORS = {
+  townStairBridge: { icon:'🌉', label:'Town Stream Bridge', hidden:true }, // The fixed mapped crossing is selectable but not a processing-station palette item.
   pestle:     { icon:'🥣', label:'Pestle Station' },
   squeezer:   { icon:'🧃', label:'Hand Squeezer' },
   handMill:   { icon:'⚙️', label:'Hand Mill' },
@@ -574,10 +583,11 @@ const PROCESSORS = {
 const DECOR = {
   festivalStage:{icon:'🎵',label:'Festival Bandstand Stage',fw:2,fd:2,area:'any'},
   festivalDanceFloor:{icon:'💃',label:'Festival Dance Floor',fw:2,fd:2,area:'any'},
+  festivalDuelArena:{icon:'⚔️',label:'Festival Sparring Arena',fw:6,fd:5,area:'any'},
   festivalArch:{icon:'🎏',label:'Festival Road Arch',fw:1,fd:1,area:'any'},
   candleCluster:{icon:'🕯️',label:'Candle Cluster',fw:1,fd:1,area:'any'}, // Same authored 1×1 piece as the placed furniture item.
   basicBed:{icon:'🛏️',label:'Single Bed',fw:1,fd:2,area:'interior'}, doubleBed:{icon:'🛏️',label:'Double Bed',fw:2,fd:2,area:'interior'},
-  bedroll:{icon:'🛌',label:'Bedroll',fw:1,fd:1,area:'interior'}, bench:{icon:'🪑',label:'Short Bench',fw:2,fd:1,area:'interior'},
+  bedroll:{icon:'🛌',label:'Bedroll',fw:1,fd:2,area:'interior'}, bench:{icon:'🪑',label:'Short Bench',fw:2,fd:1,area:'interior'}, benchLong:{icon:'🪑',label:'Long Bench',fw:3,fd:1,area:'interior'},
   bookshelf:{icon:'📚',label:'Bookshelf',fw:2,fd:1,area:'interior'}, bucket:{icon:'🪣',label:'Tin Bucket',fw:1,fd:1,area:'any'},
   candleTable:{icon:'🕯️',label:'Candle Table',fw:1,fd:1,area:'interior'}, chairSimple:{icon:'🪑',label:'Simple Chair',fw:1,fd:1,area:'interior'},
   chairCushion:{icon:'🪑',label:'Cushioned Chair',fw:1,fd:1,area:'interior'}, chest:{icon:'📦',label:'Storage Chest',fw:1,fd:1,area:'interior'},
@@ -752,6 +762,19 @@ function buildBuildingInteriorMapV1(m) {
     generated.set(exitId, ex);
   });
   base.exits = Array.from(generated.values());
+  // Preserve authored jail metadata across the workspace round trip, but drop tiles erased or resized away.
+  const jailFloor = new Set(floor.map(tile=>tile.join(','))); // Interior floor membership after workspace edits.
+  const reservedJailTiles = new Set(colliders.concat(base.doorTiles||[],base.exits.flatMap(exit=>exit.tiles||[])).map(tile=>tile.join(','))); // Exit and solid collision markers take precedence.
+  for(const field of ['jailDoorTiles','jailBarTiles']) if(Array.isArray(base[field])) {
+    const seen = new Set(); // Deduplicate within each field; gates take precedence over bars.
+    base[field]=base[field].filter(tile=>{
+      if(!Array.isArray(tile)||!Number.isInteger(tile[0])||!Number.isInteger(tile[1])||!['north','south','east','west'].includes(tile[2]))return false;
+      const key=tile.slice(0,2).join(',');
+      if(!jailFloor.has(key)||reservedJailTiles.has(key)||seen.has(key))return false;
+      seen.add(key);return true;
+    });
+    for(const key of seen)reservedJailTiles.add(key);
+  }
   base.routes = (m.routes || []).map(p => ({ id: p.id, label: p.label, nodes: (p.nodes || []).map(n => [n[0], n[1]]) })).filter(p => p.nodes.length);
   base.npcStations = (m.npcStations || []).map(st => ({ id: st.id, label: st.label || st.id, col: st.col, row: st.row, rotY: st.rotY || 0, pose: st.pose || 'stand', toolKey: st.toolKey || '', toolIntervalSec: st.toolIntervalSec || 0, toolAnimStyle: st.toolAnimStyle || '', wanderRadiusTiles: st.wanderRadiusTiles || 0, wanderMode: st.wanderMode === 'shape' ? 'shape' : 'radius', wanderShapeTiles: Array.isArray(st.wanderShapeTiles) ? st.wanderShapeTiles : [] }));
   const furnitureRecord = decor => {
@@ -1126,6 +1149,9 @@ function loadWorkspace() {
         w.maps.forEach(m => {
           m.tiles = normalizeWorkspaceTiles(m.tiles);
           m.visualHeights = normalizeVisualHeights(m.visualHeights, m.cols, m.rows);
+          if (m.visualHeightBase && typeof m.visualHeightBase === 'object' && !Array.isArray(m.visualHeightBase)) {
+            m.visualHeightBase = normalizeVisualHeights(m.visualHeightBase, m.cols, m.rows); // Retain the hand-painted base beneath movable building stamps.
+          }
           m.routes = Array.isArray(m.routes) ? m.routes : (Array.isArray(m.npcPaths) ? m.npcPaths.map(p => ({ id:p.id, label:p.label, nodes:p.nodes||[] })) : []);
           m.rivers = Array.isArray(m.rivers) ? m.rivers : [];
           m.farmPlots = Array.isArray(m.farmPlots) ? m.farmPlots : [];
@@ -2504,7 +2530,7 @@ function renderPalette() {
       + '<p class="muted" style="margin-top:4px">One of each per map — clicking moves it.</p>';
   } else if (mode === 'furniture') {
     if (m.category !== 'exterior') html = '<p class="muted">Processing furniture is exterior-only.</p>';
-    else html = Object.keys(PROCESSORS).map(k =>
+    else html = Object.keys(PROCESSORS).filter(k => !PROCESSORS[k].hidden).map(k =>
       `<button class="sec palBtn ${brush.furniture===k?'act':''}" data-pal="furniture" data-val="${k}">${PROCESSORS[k].icon} ${PROCESSORS[k].label}</button>`).join('');
   } else if (mode === 'decor') {
     // Map authoring is not inventory placement: exterior town/zone scenes may
@@ -3212,9 +3238,19 @@ function draw() {
     const info = PROCESSORS[f.key]; if (!info) return;
     const p = w2s(f.col, f.row);
     const isSel = selectedPlacement?.kind === 'furniture' && selectedPlacement.id === f.id;
-    ctx.fillStyle = isSel ? 'rgba(250,204,21,.5)' : 'rgba(202,164,94,.4)'; ctx.fillRect(p.x+1, p.y+1, z-2, z-2);
-    if (isSel) { ctx.strokeStyle = '#facc15'; ctx.lineWidth = 2; ctx.strokeRect(p.x+1, p.y+1, z-2, z-2); ctx.lineWidth = 1; }
-    if (z > 9) ctx.fillText(info.icon, p.x + z/2, p.y + z/2);
+    ctx.fillStyle = isSel ? 'rgba(250,204,21,.5)' : 'rgba(202,164,94,.4)';
+    if (f.authoredFurnitureKey === 'townStairBridge') {
+      const center = w2s(f.col + .5 + (f.postX || 0), f.row + .5 + (f.postZ || 0));
+      ctx.save();ctx.translate(center.x, center.y);ctx.rotate(-(f.rotY || 0)*Math.PI/180);
+      // Three-wide bridge grows one tile west (+local Z), keeping its original eastern (-local Z) edge fixed.
+      ctx.fillRect(-4*z,-z,8*z,3*z);ctx.strokeStyle=isSel?'#facc15':'#96714b';ctx.lineWidth=isSel?2:1;
+      ctx.strokeRect(-4*z,-z,8*z,3*z);ctx.restore();
+      if(z>9)ctx.fillText(info.icon,center.x,center.y); // Rotated footprint shows the crossing, not just its anchor tile.
+    } else {
+      ctx.fillRect(p.x+1,p.y+1,z-2,z-2);
+      if (isSel) { ctx.strokeStyle='#facc15'; ctx.lineWidth=2;ctx.strokeRect(p.x+1,p.y+1,z-2,z-2);ctx.lineWidth=1; }
+      if(z>9)ctx.fillText(info.icon,p.x+z/2,p.y+z/2);
+    }
   });
   // Decor (with footprints) — from the currently-edited layout if one is
   // selected in the Alternate Layouts panel (see activeDecor), otherwise the
@@ -4471,8 +4507,9 @@ function spawnPreviewPlacements(group, merged) {
     const baseY = TerrainPreview.NORMAL_TOP + tier * TerrainPreview.PLATEAU_UNIT
       + TerrainPreview.sampleVisualHeight(merged.visualHeights, cx, cz, merged.cols, merged.rows);
     const color = kind === 'decor' ? 0x8b6540 : 0x888888;
-    const mesh = window.ProceduralFurniture.buildFurnitureGroup(key, color);
-    window.FestivalProps?.decorate(mesh, record);
+    const isAuthoredBridge = kind === 'furniture' && !!record.authoredFurnitureKey; // The town bridge uses the same authored runtime as the live town.
+    const mesh = isAuthoredBridge ? new THREE.Group() : window.ProceduralFurniture.buildFurnitureGroup(key, color);
+    if (!isAuthoredBridge) window.FestivalProps?.decorate(mesh, record); // Authored bridge is not processing furniture.
     const scale = record.postScale != null ? record.postScale : 1;
     mesh.position.set(cx + (record.postX || 0), baseY + (record.postY || 0), cz + (record.postZ || 0));
     mesh.rotation.y = (record.rotY || 0) * Math.PI / 180;
@@ -4482,8 +4519,16 @@ function spawnPreviewPlacements(group, merged) {
     mesh.userData.placementBase = { x: cx, y: baseY, z: cz };
     group.add(mesh);
     const previewRecord = { ...record, key, area: 'preview:' + map.id, mesh }; // Avoid mutating the authoring record when applying parent-relative geometry.
-    window.FurnitureTableSystem?.registerPlacement('preview:'+map.id, previewRecord, mesh, info); // Preview-only area never registers gameplay NPC stations.
+    if (!isAuthoredBridge) window.FurnitureTableSystem?.registerPlacement('preview:'+map.id, previewRecord, mesh, info); // Never register bridge as a crafting station.
     three3d.placementMeshes.set(`${kind}:${record.id}`, mesh);
+    if (isAuthoredBridge && window.AuthoredFurniture?.load) {
+      window.AuthoredFurniture.load(record.authoredFurnitureKey).then(data => {
+        if (three3d.placementMeshes.get(`${kind}:${record.id}`) !== mesh || !data?.parts?.length) return;
+        const authored = window.AuthoredFurniture.buildGroup(data, 0x96714b);
+        if (record.tileSpanTiles != null) window.AuthoredFurniture.setTileSpan?.(authored, record.tileSpanTiles);
+        mesh.add(authored); // Preserve the preview object's selection, rotation and placement gizmo.
+      }).catch(error=>setStatus('Bridge preview: '+String(error?.message||error)));
+    }
   };
   for (const record of map.furniture || []) add('furniture', record);
   for (const record of activeDecor(map)) add('decor', record);
@@ -4876,7 +4921,7 @@ function buildWorkspaceExport() {
     })),
   };
 }
-function importAny(obj) {
+function importAny(obj, options = {}) { // Options are used by explicit authoritative reloads; ordinary imports retain their existing behavior.
   if (obj && obj.version === 3 && Array.isArray(obj.tiles)) {
     // farm layout v3 → load into linked maps
     localStorage.setItem(GAME.layoutKey, JSON.stringify(obj));
@@ -4894,8 +4939,11 @@ function importAny(obj) {
   if (obj && obj.schema === 'hobunji_map.v1') {
     const m = makeMap(obj.name || 'Imported', obj.category === 'interior' ? 'interior' : 'exterior',
       clamp(Math.round(obj.cols||36),2,400), clamp(Math.round(obj.rows||26),2,400));
-    if (Array.isArray(obj.tiles)) obj.tiles.forEach(t => { if (t && Number.isFinite(t.c) && Number.isFinite(t.r)) m.tiles[`${t.c},${t.r}`] = { type: t.type || 'grass', crop: t.crop || '' }; });
-    else if (obj.tiles && typeof obj.tiles === 'object') m.tiles = obj.tiles;
+    m.tiles = normalizeWorkspaceTiles(obj.tiles); // Preserve per-tile extras such as ramps and plateau metadata in standalone imports.
+    m.visualHeights = normalizeVisualHeights(obj.visualHeights, m.cols, m.rows); // Standalone maps carry authored terrain heights.
+    if (obj.visualHeightBase && typeof obj.visualHeightBase === 'object' && !Array.isArray(obj.visualHeightBase)) {
+      m.visualHeightBase = normalizeVisualHeights(obj.visualHeightBase, m.cols, m.rows); // Avoid retaining moved building foundation stamps.
+    }
     m.objects = obj.objects || {}; m.furniture = obj.furniture || []; m.decor = obj.decor || [];
     m.routes = Array.isArray(obj.routes) ? obj.routes : (Array.isArray(obj.npcPaths) ? obj.npcPaths.map(p => ({ id:p.id, label:p.label, nodes:p.nodes||[] })) : []);
       m.npcPaths = Array.isArray(obj.npcPaths) ? obj.npcPaths : [];
@@ -4915,15 +4963,20 @@ function importAny(obj) {
   }
   // Workspace format {maps:[...], activeId, gameLink}
   if (obj && Array.isArray(obj.maps) && obj.maps.length) {
-    const merge = ws.maps.length > 1 || Object.keys(ws.maps[0]?.tiles||{}).length > 0;
-    const doMerge = merge && confirm(
-      `Merge ${obj.maps.length} maps into your current workspace?\n\nOK = merge (keep your maps)\nCancel = replace workspace`);
+    const merge = options.mergeIntoWorkspace === true || ws.maps.length > 1 || Object.keys(ws.maps[0]?.tiles||{}).length > 0;
+    const doMerge = options.mergeIntoWorkspace === true || (merge && confirm(
+      `Merge ${obj.maps.length} maps into your current workspace?\n\nOK = merge (keep your maps)\nCancel = replace workspace`));
+    const previousMapIds = new Set(ws.maps.map(map => map.id)); // Keep pre-import IDs to baseline only new/reloaded maps during an explicit Town refresh.
     // Sanitise incoming maps
     const incoming = obj.maps.map(src => {
       const m = makeMap(src.name || 'Imported', src.category === 'building_interior' ? 'building_interior' : (src.category === 'interior' ? 'interior' : 'exterior'),
         clamp(Math.round(src.cols||36),2,400), clamp(Math.round(src.rows||26),2,400));
       m.id = src.id || m.id;  // keep authored IDs so transitions link correctly
       m.tiles = normalizeWorkspaceTiles(src.tiles);
+      m.visualHeights = normalizeVisualHeights(src.visualHeights, m.cols, m.rows); // Workspace imports must preserve terrain heights alongside tiles.
+      if (src.visualHeightBase && typeof src.visualHeightBase === 'object' && !Array.isArray(src.visualHeightBase)) {
+        m.visualHeightBase = normalizeVisualHeights(src.visualHeightBase, m.cols, m.rows); // Preserve the empty/painted foundation base separately.
+      }
       m.objects = src.objects || {}; m.furniture = src.furniture || []; m.decor = src.decor || [];
       m.routes = Array.isArray(src.routes) ? src.routes : (Array.isArray(src.npcPaths) ? src.npcPaths.map(p => ({ id:p.id, label:p.label, nodes:p.nodes||[] })) : []);
       m.npcPaths = Array.isArray(src.npcPaths) ? src.npcPaths : [];
@@ -4946,9 +4999,15 @@ function importAny(obj) {
     const incomingGroups = Array.isArray(obj.plateauGroups) ? obj.plateauGroups : [];
     const incomingRamps = Array.isArray(obj.ramps) ? obj.ramps : [];
     if (doMerge) {
-      // Add only maps whose IDs aren't already present
+      // Merge normally preserves existing maps, but an explicitly confirmed Load Town must refresh its canonical town record.
       const existing = new Set(ws.maps.map(m => m.id));
-      incoming.forEach(m => { if (!existing.has(m.id)) ws.maps.push(m); });
+      const replaceMapIds = new Set(options.replaceMapIds || []); // Used only by Load Town to refresh its town record without losing unrelated editor maps.
+      incoming.forEach(m => {
+        const index = ws.maps.findIndex(current => current.id === m.id);
+        if (index < 0) ws.maps.push(m);
+        else if (replaceMapIds.has(m.id)) ws.maps[index] = m;
+      });
+      if (replaceMapIds.has('map_hobunji_town')) ws.activeId = 'map_hobunji_town';
       ws.plateauGroups = ws.plateauGroups || [];
       const existingGroups = new Set(ws.plateauGroups.map(g => g.id));
       incomingGroups.forEach(g => { if (!existingGroups.has(g.id)) ws.plateauGroups.push(g); });
@@ -4967,7 +5026,12 @@ function importAny(obj) {
     undoStack.length = 0; redoStack.length = 0;
     migrateSubmapAnchors();
     sanitizePlateauGaps();
-    ws.maps.forEach(captureBaseline);
+    if (options.replaceMapIds?.length) {
+      const replacedIds = new Set(options.replaceMapIds); // Only reloaded Town (plus newly imported maps) may establish new baselines.
+      for (const map of incoming) if (replacedIds.has(map.id) || !previousMapIds.has(map.id)) captureBaseline(map);
+    } else {
+      ws.maps.forEach(captureBaseline);
+    }
     updateAll(); fitView();
     return;
   }
@@ -5183,9 +5247,10 @@ $('importBtn').addEventListener('click', () => $('importFile').click());
 $('loadTownBtn').addEventListener('click', async () => {
   try {
     setStatus('Fetching town workspace…');
-    const res = await fetch('../../config/town-workspace-v1.json');
+    const res = await fetch('../../config/town-workspace-v1.json', { cache: 'no-store' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const obj = await res.json();
+    let canonicalTownLoaded = false; // Only a successfully fetched, indexed Town file can replace the user's locally saved Town.
     // Mirror game.js's _loadTownFromWorkspace: a per-map file registered in
     // config/maps/index.json takes priority over this map's inline data in
     // town-workspace-v1.json (e.g. buildings added straight to
@@ -5194,7 +5259,7 @@ $('loadTownBtn').addEventListener('click', async () => {
     // a stale/incomplete town that doesn't match what the game renders.
     if (Array.isArray(obj.maps)) {
       try {
-        const idxRes = await fetch('../../config/maps/index.json');
+        const idxRes = await fetch('../../config/maps/index.json', { cache: 'no-store' });
         if (idxRes.ok) {
           const idx = await idxRes.json();
           const mapFileIndex = {};
@@ -5203,9 +5268,10 @@ $('loadTownBtn').addEventListener('click', async () => {
             const file = mapFileIndex[m.id];
             if (!file) return m;
             try {
-              const r = await fetch('../../' + file);
+              const r = await fetch('../../' + file, { cache: 'no-store' });
               if (!r.ok) return m;
               const data = await r.json();
+              if (m.id === 'map_hobunji_town' && data?.id === m.id && data.schema === 'hobunji_map.v1') canonicalTownLoaded = true;
               if (data?.schema === 'hobunji_building_interior.v1' && m?.schema !== 'hobunji_building_interior.v1') {
                 return { ...m, buildingInteriorBase: data };
               }
@@ -5215,7 +5281,23 @@ $('loadTownBtn').addEventListener('click', async () => {
         }
       } catch(_) {}
     }
-    importAny(obj);
+    if (!canonicalTownLoaded) throw new Error('Cannot verify the indexed game Town map; your local editor workspace was not changed.');
+    const existingTown = ws.maps.find(map => map.id === 'map_hobunji_town'); // Guards locally authored town changes before reloading the bundled game map.
+    const incomingTown = obj.maps?.find(map => map.id === 'map_hobunji_town'); // Authoritative town data already resolved through the map index above.
+    if (existingTown && incomingTown && !confirm('Replace your editor’s existing Town map with the bundled game Town map?\n\nUnsaved and locally saved Town edits will be replaced. Export Map JSON first if you want a backup.\n\nCancel keeps your existing Town unchanged.')) {
+      setStatus('Load Town cancelled; your local Town map is unchanged.');
+      return;
+    }
+    const preloadedMapIds = new Set(ws.maps.map(map => String(map?.id || ''))); // Identifies canonical map additions without changing other map baselines.
+    const preloadedPlateauGroupIds = new Set((ws.plateauGroups || []).map(group => String(group?.id || ''))); // Safeguards locally authored group baselines.
+    const preloadedRampIds = new Set((ws.ramps || []).map(ramp => String(ramp?.id || ''))); // Safeguards locally authored ramp baselines.
+    importAny(obj, { mergeIntoWorkspace: true, replaceMapIds: incomingTown ? ['map_hobunji_town'] : [] });
+    const loadedMapIds = (obj.maps || []).map(map => String(map?.id || '')).filter(id => id && !preloadedMapIds.has(id)); // Imported indexed maps become baseline data, not user-added maps.
+    window.MapEditorExportFixes?.adoptBundledMapBaselines?.(loadedMapIds);
+    window.MapEditorExportFixes?.adoptBundledWorkspaceBaselines?.({
+      plateauGroupIds: (obj.plateauGroups || []).map(group => String(group?.id || '')).filter(id => id && !preloadedPlateauGroupIds.has(id)),
+      rampIds: (obj.ramps || []).map(ramp => String(ramp?.id || '')).filter(id => id && !preloadedRampIds.has(id)),
+    }); // Imported canonical geometry is baseline data, but pre-existing workspace edits still count as changes.
     // Auto-link: find the town map and set gameLink.townId
     const townM = ws.maps.find(m => m.id === 'map_hobunji_town');
     if (townM && !ws.gameLink.townId) {
@@ -5242,6 +5324,13 @@ $('loadTownBtn').addEventListener('click', async () => {
       }
       updateAll();
       setStatus('Town workspace loaded and linked to farm.');
+    }
+    if (townM) {
+      ws.activeId = townM.id;
+      editingLayoutId = null;
+      updateAll(); fitView();
+      window.MapEditorExportFixes?.captureMapBaseline?.(townM); // Only Town is rebaselined; unrelated editor edits must remain visible in workspace diffs.
+      setStatus('Bundled game Town loaded into the editor. Future diffs compare against this reloaded Town.');
     }
   } catch(e) { setStatus('Load Town failed: ' + e.message); }
 });
@@ -5647,5 +5736,6 @@ PanelUI.makeResizableBox(document.getElementById('diffBox'), {
   storageKey: 'hobunji_map_editor_diffbox_width_v1'
 });
 </script>
+<script src="../../js/map-editor-export-fixes.js?v=20261114townbaseline4"></script>
 </body>
 </html>

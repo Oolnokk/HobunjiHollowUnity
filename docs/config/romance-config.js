@@ -164,6 +164,12 @@
       },
       announceAfterDays: 3 * DAYS_PER_MONTH,
       birthAfterDays: 4 * DAYS_PER_MONTH, // Pregnancy/egg lasts one month after the three-month announcement.
+      babyAmbientNoises: [ // Player's newborn: short phonetic utterances only; no adult dialogue until the toddler stage.
+        'Agoo!', 'Guh-buh!', 'Baba-ba!', 'Ahh-oo!', 'Mmm? Buh!', 'Gah-gah!', 'Ooh-ah!', 'Brrr-buh!', 'Eeeh!', 'Nuh-nuh!'
+      ],
+      toddlerAmbientGreetings: [ // First intelligible fragments begin when the baby leaves the basket phase.
+        'Da! Da!', 'Up! Up!', 'Hiya!', 'Look!', 'Me too!', 'Ta-da!'
+      ],
       basketDays: 1 * DAYS_PER_MONTH,
       toddlingDays: 5 * DAYS_PER_MONTH, // Toddling Footing eases 99 → 0 over this span after leaving the basket.
       independentAfterDays: 6 * DAYS_PER_MONTH, // Basket month + five toddler months, then village-child phase.
@@ -175,16 +181,17 @@
       // (pngPlaneAvatar.childScaleMultiplier / childHeadScaleMultiplier) as
       // Gantami and every other authored child.
       phaseScales: {
-        basket: { body: 0.32, head: 0.58 },
-        toddler: { body: 0.4, head: 0.66 },
-        child: null,
+        basket: { body: 0.28, width: 0.59, height: 0.28, head: 0.65, hand: 1.66, foot: 1.62 }, // Fallback only; uploaded individual newborn profiles take precedence.
+        toddler: { body: 0.48, width: 0.59, height: 0.48, head: 0.65, hand: 1.66, foot: 1.62 }, // Same fallback proportions as newborns, plus 20 percentage points in height.
+        child: null, // Child body/head fall back to the shared pngPlaneAvatar defaults.
       },
+      childLimbModifiers: { hand: 1, foot: 1 }, // Family child GLB proportions; 1 preserves adult-authored species limb visuals.
       vatEfficacyMultiplier: 2, // Output quantity, not output star quality.
       usefulness: {
         maxLevel: 5, xpPerLevelFactor: 40, // Repeated family chores grow one general usefulness rank.
         adultStartLevel: 2, youngStartLevel: 1,
         intelligenceXpMultiplier: { adult: 1, child: 0.5, toddler: 0.25 },
-        jobXp: { till: 6, dig: 6, seed: 8, harvest: 12, squeeze: 12 },
+        jobXp: { till: 6, dig: 6, seed: 8, harvest: 12, squeeze: 12, livestockCollect: 12, livestockFeed: 4, livestockPet: 4, processingLoad: 8, processingCollect: 8 }, // Family chores use the same usefulness progression.
       },
     },
   };

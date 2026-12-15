@@ -26,7 +26,7 @@ let stagedCall = null;
 const player = { angle: 0, x: 0, y: 0, health: 100, maxHealth: 100, stamina: 100, maxStamina: 100 };
 const runtime = { performance: { now: () => 1000 }, console, Math };
 runtime.window = runtime;
-runtime.ResourceSystem = { spendStamina: () => ({ spent: 10, excess: 0 }), getExhaustionSpeed: () => 1 };
+runtime.ResourceSystem = { spendStamina: () => ({ spent: 10, excess: 0 }), getExhaustionSpeed: () => 1, afflictionBonusesForTag: () => ({}) };
 runtime.CombatProgression = { getEffects: () => ({ afflictions: {}, stats: {} }) };
 runtime.Combat = {
   abilities: { register(id, ability) { registered[id] = ability; } },
@@ -52,13 +52,14 @@ const Combat = runtime.Combat;
 
 // ── The enemy's real fire functions, sliced out of combat-bandit.js ──
 const banditSource = read('docs/js/combat/combat-bandit.js');
-const fireSlice = banditSource.slice(banditSource.indexOf('  function fireBanditComboStep('), banditSource.indexOf('  function updateBanditGuardWindow('));
+const fireSlice = banditSource.slice(banditSource.indexOf('  function namedMasteryScale('), banditSource.indexOf('  function updateBanditGuardWindow('));
 const banditScope = {
   window: runtime, performance: runtime.performance, Math,
   deps: { TILE: 32, rnd: () => 0.5 },
   banditAttackBaseline: () => ({ damage: 10, rangePx: 40, knockbackPxS: 300 }),
   banditQuickAttackConditions: () => ({}),
   beginBanditLunge() {}, finishBanditAction() {}, spawnBanditTrailArc() {}, damageBanditCombatTarget() {},
+  beginBanditMeleeStage(_actor, opts) { return Combat.beginStagedAction(opts); }, // Pose parity intentionally exercises the unchanged no-Hyped NPC path, while Fey regression covers accelerated double swings.
   banditRetreatDurationS: () => 0, BANDIT_COMBO_CHAIN_GAP_S: 0, BANDIT_HOLD1_COOLDOWN_S: 0,
 };
 vm.createContext(banditScope);
@@ -149,16 +150,32 @@ for (const comboId of ['swingCombo', 'pokeCombo']) {
 }
 
 // ── Quick attacks: player onTap vs fireBanditQuickAttack ──
+const visualTemplates = runtime.AttackPoseTemplates.QUICK_ATTACKS;
+assert.deepEqual(Object.keys(visualTemplates).sort(), Object.keys(Combat.quickAttackData.TECHNIQUES).sort(),
+  'every registered base technique owns its visual forms; secondary conditions do not add attacks');
+const paths = new Set();
 Combat.deps.weaponAbility = () => ({ damage: 14, rangePx: 34, knockbackPxS: 360 });
-for (const id of Object.keys(Combat.quickAttackData.TECHNIQUES)) {
+for (const combo of ['pokeCombo', 'swingCombo']) for (const id of Object.keys(Combat.quickAttackData.TECHNIQUES)) {
+  Combat.deps.currentComboAbilityId = () => combo;
   visualCall = null;
   try { registered[id].onTap(); } catch (error) { if (!visualCall) throw error; } // Only the swing visual is under test.
   assert.ok(visualCall, `${id} starts the player's swing visual`);
   stagedCall?.onComplete?.();
   const bandit = makeBandit();
-  assert.equal(banditScope.fireBanditQuickAttack(bandit, bandit.def, { tap2: id }, target), true);
+  assert.equal(banditScope.fireBanditQuickAttack(bandit, bandit.def, { tap1: combo, tap2: id }, target), true);
+  const expected = runtime.AttackPoseTemplates.poseFor(runtime.AttackPoseTemplates.quickTemplateId(id, combo));
+  assert.equal(JSON.stringify(visualCall.opts.pose), JSON.stringify(expected), id + ' selects the base technique pose');
+  assert.equal(JSON.stringify(bandit._banditSwingPose), JSON.stringify(expected), id + ' enemy selects the same base technique pose');
+  assert.equal(visualCall.opts.anim, expected.style, id + ' player uses the right sprite basis');
+  assert.equal(bandit._banditSwingAnim, expected.style, id + ' enemy uses the right sprite basis');
+  assert.equal(visualCall.opts.dirSign, expected.dirSign, id + ' player mirrors the correct forms');
+  assert.equal(bandit._banditSwingDirSign, expected.dirSign, id + ' enemy mirrors the correct forms');
+  const {windup, strike} = expected;
+  paths.add([windup.x, windup.y, windup.z, strike.x, strike.y, strike.z].join(','));
   assertSameSwing(`quick ${id}`, visualCall.opts, bandit);
 }
+
+assert.equal(paths.size, 2 * Object.keys(visualTemplates).length, 'each technique and form has a distinct holder trajectory');
 
 // ── sampleSwing picks the same arc the player's updateToolMesh branch would ──
 {

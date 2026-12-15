@@ -1,5 +1,16 @@
 # Held objects, ground x-ray, and translucent water: rendering contract
 
+> **Floor-exemption x-ray no longer exists.** Weapons, hands, held tools, feet and pants all draw with ordinary
+> solid-world depth, so the per-holder floor reveal (elevation-filtered ground shader, stencil floor punch,
+> near-only depth snapshot, shell-outline x-ray replay and the ground-zone debug circle) was deleted. The held
+> replay that remains is the **ordinary-depth replay**: held parts draw after the PNG cutout/protected-cover
+> depth supplement so billboards occlude them, with the owner-portrait mask and water tint applied in the same
+> pass. Passages below that mention those retired mechanisms are historical; the code is the authority.
+
+> **Slush tint restored (4 Dec 2026).** The earlier protected-cap-only optimization saved three native renders but erased submerged replayed feet in wilderness and allowed feet/portraits to cover slush on the farm. Slush again uses the shared depth-tested translucent tint path, with the original world-space opacity mask. Opaque snow remains non-tintable. The existing static slush footprints and scissor bounds limit replay candidates.
+
+> **Flat slush render experiment.** The opt-in **Combine flat slush tint and depth** setting writes cover depth in the existing stencil-tested blend. It saves one native cover submission when the replay sees a single horizontal sheet. Terrain generation supplies the tile height bounds and the held compositor checks only the active replay rectangle, with a 96-tile limit. Mixed water, slopes within that rectangle, transforms and unbounded views keep both cover draws. The portrait stencil and held-depth passes stay in the existing order.
+
 > **Regression warning (farm flood, October 19, 2026):** Do not move the
 > **colorless opaque-grass/path depth restore** after the water/slush tint
 > pass. Doing so reintroduces irregular teal floodwater patches over raised
@@ -54,35 +65,127 @@ Do not opt these physical parts into `markHeldPlane()` or the reserved 1.5
 marker. `scripts/test-shattercasks.js` executes the production classifier
 against the held parts and tests the filled, terrain-projected blast preview.
 
-## Elevation-aware ground x-ray
+## Front portrait cover of held weapons
 
-Ground is no longer removed wholesale from the held/foot depth rebuild.
-Each replay scopes visible tools, hands, feet and shell sources to the
-standing elevation and tile of their owning actor:
+The selective held-object compositor deliberately moves held PNG weapon color
+out of the base world pass. Reconstructing opaque world depth alone is not
+enough: a front-facing painted player/NPC portrait may have ordinary depth
+behind its weapon even when the artwork should cover the weapon pixels.
 
-- The player uses the movement root plus the active
-  `townSubtleElevation` composer channel, which is the same lift used for
-  town terrain and walkable furniture.
-- NPC equipment resolves to its `npc_walker_*` root (also explicitly tagged
-  by the NPC held-equipment runtime). NPC procedural body parts can resolve
-  through the existing `hobunjiCharacterRigScaleRoot` marker. Named-animal
-  body groups use their existing `namedAnimalNpc` marker.
-- The holder’s tile and its eight neighbors are eligible for the ground exemption. The holder’s world X/Z selects that area even when a weapon or rig part swings across a boundary.
-- Ground materials with standard Three.js world-position shaders discard only
-  front-facing, upward-facing fragments within 0.18 world units of the actor's standing
-  elevation. Lit materials use their transformed normal; unlit MeshBasic grass
-  uses its geometry normal. Any ground geometry without a normal attribute keeps
-  full-depth occlusion rather than guessing its surface orientation. World-space Y naturally includes map
-  tiers, trench bottoms, raised earth and continuous terrain surfaces.
-- Vertical cliff/wall faces and back-facing floors/ceilings remain depth occluders. Water, slush, snow,
-  billboard grass, props and other solid geometry retain their existing
-  material/depth behavior.
-- Unknown actor ownership, missing geometry normals, and custom ground shaders
-  without the required standard chunks fail closed: their ground remains fully opaque to the
-  held/foot overlay rather than guessing an elevation.
+`held-object-render-order.js` registers rigid front portraits and the
+front material of skinned front/back portraits on private camera layer **24**.
+Before any ground-exemption depth clear, it stamps visible front-art alpha
+cutouts into stencil **bits 2–7 (0xFC)** within the held overlay scissor rectangle.
+Each character with visible held PNG gear receives a unique per-frame stencil
+owner ID. A weapon skips only pixels marked by **its own character's** front
+art, rather than vanishing behind unrelated NPCs who are physically behind
+it. Procedural hands, feet, rear portraits and ordinary physical carryables
+keep their existing behavior. This reflects painted front layering rather
+than physical weapon depth, for both player and NPC rigs.
 
-Actors at effectively the same elevation can share a replay when their gear bounds cannot overlap each other’s projected floor neighborhoods. Uncertain projections use separate replays. The renderer prepares the ground material list once per pass and narrows each depth draw to its own screen bounds when it can prove them. Parts that cannot be covered by their neighborhood use ordinary ground depth. The shell-outline pass uses the same tile and elevation filter. The final colorless ground
-restore remains before translucent water/slush tinting.
+The mask writes no depth or color. It respects normal foreground world
+depth and the shared solid-pixel PNG alpha cutoff, and restores camera and
+material state even when a render fails. Stencil bit 0 remains reserved
+for water/slush tint and bit 1 belongs to the temporary floor reset; tinted held weapons both test the portrait bit and
+write the existing tint bit without changing water passes. With fewer than
+eight stencil bits available the extra mask is skipped, preserving the
+original overlay behavior rather than risking tint or ground corruption.
+Up to 63 distinct gear owners fit in one scissored mask draw per world frame;
+additional owners fall back to ordinary held depth rather than masking a
+different actor's weapon.
+The existing renderer debug snapshot and mobile log expose
+`frontPortraitMasks` and `frontPortraitMaskPasses`.
+
+Nearby player and NPC portrait planes can intersect at oblique camera angles.
+The base transparent draw sorts those actors by their root positions in camera
+space and keeps the existing front, back and shoulder draw order within an
+actor. **Pants wearers** retain their portrait's normal depth writes so their
+pants, rendered immediately afterward, cannot show through the owner's
+solid portrait pixels. Farther **pants-free** actors still temporarily defer
+portrait depth writes when their sprites cross a closer actor's view:
+otherwise a physically forward-leaning distant plane can suppress a nearer
+actor's portrait despite the root-based painter order. This is a deliberate
+tradeoff; a pants wearer whose sprite intersects another actor's plane may
+still need a dedicated per-actor depth composite. Opaque world geometry
+continues to depth-test normally; weapon stencils share the actor order.
+
+## Water coverage is independent of actor X-ray settings
+
+The all-off dry-frame fast path remains. Nearby wet hands, weapons, feet and pants
+use the existing ordinary-depth color and stencil transaction even with X-ray
+disabled: suppress base color, draw once against solid depth, then tint once
+with nearer water/slush. Standard animal front/back cards register for the
+portrait water stamp through their existing face tags; attached shoulder
+splits retain the paired stack. Animal face cards are frustum/cover-tested even
+outside the one-tile player gear ring, so a roaming companion cannot lose tint
+just by moving a few tiles from its owner. No floor exemption or shell replay
+is enabled by wet selection.
+
+## Feet and worn pants always use ordinary ground depth
+
+Feet and pants keep physical terrain and prop occlusion in the world and
+outline passes. The legacy ground X-ray switch is retired, including in saved
+developer presets. The normal outline pass still draws modeled feet; authored
+PNG pants never get a generated shell.
+
+The lower-body water registry still uses
+`HeldObjectRenderOrder.markWaterOccludedMesh()` to tint physically submerged
+nearby parts, with no floor exemption. Dry, distant, or unresolved parts do not
+enter the tint replay. GPU-deformed pants are admitted by the nearby cover check rather than requiring the owner to stand on a wet tile. The existing ordinary-depth GPU draw decides which actual leg pixels receive tint; the owner-portrait depth/alpha rules are unchanged.
+
+## Shoulder pets are part of the owner's portrait occlusion
+
+The observation pose selects the side of the owner where the animal draws.
+The shoulder attachment resolves the authored orientation against the owner's
+midline before picking the appropriate half-turn. The pet's two sprite cards
+share one draw stage, so exposing a different card during the turn cannot
+change who covers whom.
+
+| Shoulder pet orientation | Looking at owner's front | Looking at owner's back |
+| --- | --- | --- |
+| Facing the owner's midline | Pet draws in front | Pet peeks out from behind |
+| Facing away from the owner's midline | Pet peeks out from behind | Pet draws in front |
+
+The visible owner portrait and pet share a depth-tested, depth-write-free
+stack. Split pet and hat meshes follow their source stages, and opaque world
+geometry still occludes the stack by physical depth.
+
+The optional owner-front weapon stencil also includes the pet silhouette
+when the pet is in front of the owner in the current view. Both pet cards
+are eligible and the renderer culls the reverse side.
+
+When the front-art masking rule is enabled, a shoulder pet makes the
+owner's portrait stack depth-write-free, and the framebuffer has no usable
+8-bit stencil, the renderer uses a **colorless alpha-tested depth fallback**
+for the owner front and whichever pet face is foreground. It runs after held
+depth reconstruction and before the held weapon draw, preventing tools behind
+the portrait from appearing through it. Opposite-facing pet art and unrelated
+actors are excluded; the materials and pet-facing layers are restored
+immediately afterward. Diagnostics expose the fallback count and
+`depth-fallback-no-stencil` reason.
+
+Replacing or detaching a shoulder pet restores the previous pet's ordinary
+depth and draw order, cleans up its private stencil participation, and restores
+the owner's ordinary portrait orders and normal depth writes.
+The compositor reasserts this once more before each base world draw after other
+depth writers have run. Its transparent-sort transaction gives the owner's
+front/back cards, pet front/back cards, hat overlays and split helpers
+**one consistent set of three portrait-stage priorities**. The observation animation
+alone chooses which pet face is foreground. Individual pairwise overrides are
+not sufficient: with a nearby NPC, portrait-depth ranking can otherwise
+produce non-transitive ordering cycles involving a third transparent item.
+When that actor-depth rank is active, the owner's pet and hat layers inherit
+the player's rank. With manual category ordering enabled, one stable
+per-item key preserves far-to-near actor ordering before the owner's local
+front/back/pet stages. Unrelated world surfaces still use their own normal
+depth testing, and a shoulder pet's hat overlays temporarily defer depth
+writes until detachment.
+
+The mobile X-ray panel and Pixel Probe show which pet face is in front,
+the individual stage orders and the owner stencil coverage/candidate counts.
+Regression guards: `scripts/test-shoulder-pet-layering.js`,
+`scripts/test-held-front-portrait-mask.js`,
+`scripts/test-xray-hierarchy.js`, and `scripts/test-hat-xray-facing.js`.
 
 ## Ordinary-depth replay supplement
 
@@ -141,6 +244,103 @@ that mode, the shader discards fragments whose authored alpha is below the
 shared `WATER_DEPTH_ALPHA_THRESHOLD` (currently 0.12). The threshold affects
 depth coverage only; normal visible water alpha and tint are untouched. The
 uniform is restored with the material state after every replay.
+
+## Distant-water character tint guard
+
+Water surface meshes are often merged over many tiles or an entire river,
+so a mesh bounding sphere can overlap the character on screen even when the
+actual wet cells are nowhere near that character. `MergedWaterRenderer.createMesh`
+records a **wet-tile footprint** (sparse cells or one rectangular map-wide
+flood footprint). The held/foot compositor checks this footprint against the
+owning actor's tile neighborhood before considering the water for tint. Untagged
+scenery water/slush uses conservative world bounds, and unknown transforms
+remain eligible rather than incorrectly stripping valid submersion.
+
+This is **per owner**, not a scene-wide switch: when one NPC stands in a river,
+the dry player's held equipment and procedural feet clear the water-tint
+stencil instead of inheriting the NPC's tint. A depth batch mixing wet and dry
+owners is split into separate material transactions so shared sprite materials
+cannot carry another owner's stencil reference. The existing depth, ground
+restore, tint, then colorless water-depth order still applies. Each held mesh
+continues to receive a single color draw, and normal water shader/color passes
+are unchanged. A three-tile neighborhood conservatively includes long gear
+near a bank without allowing arbitrarily distant streams to trigger tint.
+
+Rigid gear and portrait art also check their world bounds against the cover
+height and wet tiles. The relief matters when an offhand flail head swings
+below a bank while its haft stays dry. The color pass submits each part on its
+own camera layer without hiding renderable parents from the scene graph.
+After ground depth is restored, eligible portrait silhouettes join the
+existing tint stencil with a colorless depth-tested draw. A foreground
+riverbank cannot tint a rigid portrait just because their screen pixels overlap. Bounds is the shipped default; the standing-tile restriction is now a diagnostic override. Skinned/draw-time-deformed art uses conservative nearby candidates so rest geometry cannot reject a valid animated pose. The live shoulder pair's split and auxiliary cards join this colorless stamp without changing their authored color order. Once any paired card qualifies, the complete visible pair contributes depth, including dry cards, even if the pet's scene-sibling root would fall outside the ordinary local-replay ring. The stamp describes the nearest physical surface of the pair, not a separately reconstructed painter-order depth buffer. Water and slush draw before portrait art, then use the same depth-tested actor stencil to avoid double tinting.
+
+The previous proximity guard excluded remote water only from the last tint
+pass. Earlier depth reconstruction still forced remote translucent water to
+write an irregular alpha mask, causing patchy visual gaps. Distant water
+meshes are now excluded before *every* held/foot depth reconstruction. A
+merged river with near and remote tiles is also clipped per fragment against
+owner world tiles inside the selective replay, rather than trusting a whole
+river's giant bounding volume. The normal animated water color shader is
+unmodified outside the replay, and clip/visibility state is restored after
+every render. The twelve-owner clip budget conservatively falls back in
+crowds and is visible in Pixel Probe as `clipOverflow`.
+
+Pixel Probe reports `nearWater` and `farWaterSkipped` under `Held x-ray`;
+these counters count eligible/excluded cover **meshes**, not individual water
+fragments. Verify both a dry actor with a distant river and an underwater actor
+while another dry NPC is on screen. Source-level regressions cover sparse merged
+water, broad floods, scenery bounds, and mixed wet/dry shared-material groups;
+a real GPU screenshot is still required to validate final pixels.
+
+## Central x-ray hierarchy config and the dev-companion tool
+
+Every layering rule in this document that is a *choice* (not a physical fact) is a named rule in
+`docs/js/xray-hierarchy.js` (`window.XrayHierarchy`): `actors.order`, `pants.sortWithActor`,
+`weapon.frontPlaneMask`, `hand.frontPlaneMask` and `portrait.waterTint`. Each has a shipped default and a fixed
+set of options, and the renderer reads it through `XrayHierarchy.get()` every frame, so a change applies on the
+next frame. Add new rules there (default + options + the read where the behaviour lives) instead of hard-coding
+another switch in the compositor.
+
+Dev Companion's **X-ray and layer compositing** card shows pass-specific controls, live stencil coverage,
+one dropdown per rule, *Export overrides and layer ranks* and a confirmed **Reset all to repo** button.
+Reset restores every rule and draw-order entry to the defaults in this repository version, removes the
+browser-local override record, and does not alter a world save. To make a tested setting the shipped
+default, edit `RULES[<key>].default` and run `scripts/test-xray-hierarchy.js`.
+
+`hand.frontPlaneMask` (default `behind`): a procedural hand whose centre sits behind its holder's front portrait
+plane, with the camera on the front side, joins the front-art stencil mask and loses its shell outline layer
+for that frame (`updateFrontPlaneHands`); a parrot hand's separate wing-continuation sub-mesh (the portrait-occluded wing layer, whose outline is the loops around a gripping kenkari hand) is hidden with it. "Behind" means any part of the hand's geometry box reaches more than 3 cm behind the plane (a gripping hand straddles the card, so its centre alone is not enough). Hands in front of the plane are untouched. `always` masks every hand
+like a weapon; `off` restores the old behaviour. `HeldObjectRenderOrder.snapshot().handsBehindFrontPlane` reports
+the live count.
+
+### Manual layer ranks are not physical renderer stages
+
+The Dev Companion's editable draw-order ranks affect color sorts only within a compatible renderer pass. In `held-object-render-order.js`, render-time pose sentinels (`renderOrder <= -10000`) remain before ordinary color geometry, while high-priority late art and depth masks (`renderOrder >= 900`) remain after it. Within either protected phase, Three.js's legacy group/render-order sort wins; manual ranks cannot move an animation sentinel behind its hand or move a late cloud depth mask ahead of foreground geometry. Group order is protected in all phases.
+
+`enforceHeldMesh()` intentionally normalizes ordinary held sprites' authored `renderOrder` to zero (multi-sprite assembly parts retain their authored local ordering) and ensures they participate in the dedicated held-overlay camera layer. That normalization is not a persistent user-editable global layer: the Dev Companion now reports the count of normalizations and the most recent affected mesh under **Held renderOrder overrides**, also included in the copyable diagnostic report. A nonzero count alone is not a bug; it identifies why editing a raw mesh's order is ineffective. The actual front-art occlusion remains a separate per-owner stencil rule requiring an 8-bit stencil target and a resolved portrait owner. See `scripts/test-xray-hierarchy.js` for guarded comparator ordering; real GPU pixels still need scene-specific verification.
+
+## Actor draw order: portraits and worn pants sort together
+
+`nearbyPortraitOrder()` orders every visible player/NPC portrait by its actor's camera depth (far to near) and
+`withPortraitDrawOrder()` installs that as the renderer's transparent sort. Worn pants are separate meshes at
+`renderOrder` 28, so they are ranked with the actor that wears them (`extras`) and draw right after that actor's
+portrait. Leaving them out meant they drew after *every* portrait and relied on depth alone, which fails for any
+portrait that does not write depth - far NPCs' pants then show through the player.
+The base pass suppresses depth writes only for close, non-nearest actors **without visible pants**;
+a pants wearer's alpha-tested portrait keeps depth. The nearest portrait and actors
+outside `PORTRAIT_SORT_DISTANCE` keep normal depth. The `pants.sortWithActor`
+rule must remain on for the intended default wearer-wise layering.
+Shoulder-pet portrait stacks still have a separate intentional depth-write-free mode. Other worn parts
+that draw after portraits (hats, overlays) need the same treatment if they show the same symptom.
+
+## Portrait water tint: the actor's own tile must be wet
+
+Front/rear portrait cards are wider than the actor, so their bounds overlap wet tiles whenever a character
+merely stands beside a pond, river or flood edge. `submergedPortraits()` therefore also requires
+`actorStandsInWater()`: the tile under the portrait's world origin must be in the water footprint (or inside a
+map-wide flood rectangle). Standing on the bank must leave the portrait untinted; standing on a wet tile tints it.
+Scenery water/slush without a tile footprint keeps the bounds test alone. `scripts/test-portrait-water-bank.js`
+executes the production predicate. The Testing Arena's "Stand on the bank" button reproduces the bank case.
 
 ## Head-relative tools
 
@@ -213,46 +413,13 @@ reconstruction. The elevation shader discards only same-height, front-facing
 upward floor fragments in an eligible holder neighborhood; different-height top faces, vertical walls and ceilings
 continue to write depth.
 The screen-space scissor, per-scene registries, and conservative cover/
-overlay overlap check limit the cost. Near-plane/uncertain geometry can
-fall back to the full tint path. Framebuffers with no usable stencil
+overlay overlap check limit the cost. Bounds that cross the camera near
+plane (the player's own gear with the shoulder camera pulled in) are clipped
+to that plane before projection, exactly as the GPU clips them, so they keep
+a scissor; only non-finite or otherwise uncertain geometry falls back to the
+full tint path. Framebuffers with no usable stencil
 keep conservative cover occlusion rather than painting unsupported
 partial tint.
-
-## Shell outlines inherit the source object's ground-x-ray visibility
-
-The inverted-hull shell pass is a separate render from the visible object draw.
-Without an explicit parity step, the base mesh can correctly x-ray through
-classified ground while its shell is still rejected by the ordinary ground
-depth left in the framebuffer.
-
-HeldObjectRenderOrder applies the same rule to both representations:
-
-1. The normal layer-1 shell pass temporarily omits registered held/foot x-ray
-   meshes, preventing a duplicate shell draw under ordinary ground depth.
-2. A scissored replay clears depth only around those meshes and reconstructs
-   solid depth while excluding the exact groundKind() set used by the
-   visible held/foot x-ray. The source meshes remain in the depth replay (with
-   depth writes temporarily enabled) so their front faces still mask the
-   expanded shell. Snow, water, slush, furniture, rocks, walls and other
-   non-ground occluders remain in this depth reconstruction. Carved
-   cavern shells retain their complete geometry; only same-height top faces are
-   discarded by the elevation filter, while different-height floors, walls and
-   ceilings continue to block outlines.
-3. Only the registered x-ray meshes' layer-1 shells are drawn against that
-   reconstructed depth. Their shell therefore follows the same ground
-   visibility exception as the underlying mesh without becoming visible
-   through unrelated solid objects.
-4. The ordinary scene depth is rebuilt colorlessly before later target and
-   outline consumers run. The replay restores the camera mask, override
-   material, visibility, geometry, scissor, shadow and renderer state.
-
-This is deliberately tied to the shared x-ray participant registries and
-ground classifier, rather than adding separate per-material or per-species
-shell exceptions. When another object type joins the selective ground-x-ray
-system, its registered shell automatically receives the same visibility
-policy. The shell replay is limited to the projected bounds of the affected
-objects when safe; skinned, instanced, morphed or near-plane-uncertain bounds
-fall back to a full-frame replay.
 
 ## The confirmed regression: teal patches in raised flooded grass
 
@@ -336,7 +503,9 @@ procedural hands/feet, depth textures or render-target setup:
 - After the depth replay, confirm water's
   `uHobunjiSurfaceOcclusionDepthOnly` uniform returns to 0. The alpha
   threshold is used only in colorless depth passes, never normal water color.
-- Run `node scripts/test-town-render-hotpaths.js` and the repository's
+- Run `node scripts/test-town-render-hotpaths.js`,
+  `node scripts/test-xray-shell-rig-bounds.js`,
+  `node scripts/test-outdoor-xray-pass-budget.js` and the repository's
   full Regression suite. These guard against ordering/source regressions
   but do **not** prove the actual GPU pixels; the above live flood/
   submersion cases remain required visual checks.
@@ -357,3 +526,208 @@ procedural hands/feet, depth textures or render-target setup:
   included in the overlap/stencil/tint ordering; a new opaque ground
   cover must remain an occluder unless it is specifically intended to be
   the game's x-rayed **base** grass/path.
+
+## Pass-aware X-ray controls and airborne horizon mask
+
+The Dev Companion now groups controls by their **actual render decisions**:
+front portrait stencil occlusion, world/airborne depth, water compositing,
+actor stacking and same-pass visual priority. These are independent render
+operations, **not** 18 competing depth hierarchies. The GPU draws an ordinary
+world scene, then a dedicated held-hand/weapon/foot overlay (with selective
+depth rebuild), then water and outline passes. Opaque and transparent materials
+also have distinct draw lists **inside** a render stage. A material's physical
+depth test remains authoritative over each color-list rank.
+
+The **Render stage** picker offers only components that participate in that
+stage: *Held overlay* (hands/tools and feet) or *World color*. Cross-stage
+moves are rejected instead of misleadingly appearing to work. The visual
+categories are kept in the existing `__drawOrder` export and storage format
+for backward compatibility; a linked `item.weapons` entry has no independent
+effective priority and is hidden in the editor. Selecting that identifier in
+the public movement API moves the actual `actor.hands` entry. Unlinking the
+tool exposes its separate slot. All of these priority edits still sort
+only within an appropriate opaque or transparent draw list.
+
+**Crucially, the weapon's front-art mask is not a sort position.**
+The direct `weapon.frontPlaneMask` switch decides whether the owner's opaque
+front-portrait pixels stencil out held gear in the later overlay pass. This
+switch now defaults to **off** because the stencil can obscure weapon pixels
+that should remain visible. Developers can opt back in via the Dev Companion
+for comparison; an explicitly stored browser override continues to apply.
+The independent `hand.frontPlaneMask` rule handles hands that straddle the
+front plane. The old assumption that moving a tool's color-list rank relative
+to `actor.front` could control the stencil was removed. Front masking requires
+8 stencil bits in the active framebuffer. For mobile investigations the card
+now displays stencil-bit availability and **actually assigned masked gear**
+versus eligible gear; zero assignments despite eligible parts means the
+owner/front portrait mapping or stencil framebuffer must be investigated.
+
+The *Reset all to repo* action discards all rule and ordering overrides stored
+in the browser and restores the currently shipped defaults. Changing priorities
+does not override the scene's physical depth, water tint, front mask or shell
+outline. Moving a layer activates `layers.manualOrder`.
+
+### Diagnostic hypothesis presets
+
+The X-ray Dev Companion also exposes a single **Possible explanation to test** selector
+and **Apply selected experiment**. Experiments are **temporary A/B tests**, not proposed
+production fixes. Each experiment discards the previous experiment's edits and derives a
+complete, validated setting set **from this repo's defaults**; no settings leak between
+experiments. The selectable scenarios are: repository baseline; owner-front stencil off;
+force all hands under their front art; legacy sky/background occlusion; jump-depth rebuild
+off; older near-only actor sorting; pants outside actor sorting; tool before hands in the
+held overlay; tool after hands; and portrait-water tint off. The latter affects portrait
+tint, **not** the weapon water compositor. Tool ordering cannot override the owner stencil.
+The panel spells out the hypothesis, what a visible change would suggest, and what lack
+of change would suggest; neither result proves a cause without comparing the **same
+scene and pose** against the baseline.
+
+On the **first** application, a complete copy of the user's prior rules, draw order, and
+editor selection is stored in `hobunji.xrayHierarchy.diagnostics.v1` in the browser.
+Subsequent experiments reuse that **original** backup, including across page reloads.
+**Restore my pre-test settings** applies that backup and deletes it. **Reset all to repo**
+also deletes the backup, deliberately discarding the old custom configuration. A user
+who edits settings while a preset is active sees **modified manually**, rather than a
+false claim that the selected experiment is still exact. **Copy mobile diagnostic report**
+contains the active hypothesis and comparison guidance, all rule values and drawing
+ranks, and the actual available stencil/airborne/overlay counters. This is useful on
+mobile without the browser console. These presets do not alter player/world saves.
+
+**Jumping regression:** a player airborne in `PlayerJump.debug` has
+physically raised gear. The compositor's ordinary-depth shortcut previously
+reused scene depth, including artificial far-plane sky/cloud-mask depth and
+visual-only distant plateau/ridge geometry. Those background masks can have
+irregular silhouettes and must not be treated as physical occluders of a
+nearby weapon. While physically airborne, the ordinary held group now
+rebuilds its depth (rather than supplementing cached base depth) and omits
+only registered visual background meshes during that depth submission.
+Actual terrain, nearby floors, walls, snow, foliage, water and NPC bodies
+remain occluders. Elevation-replay groups and hand/foot shell depth draws
+also exclude these visual-only backdrop meshes. Their ordinary color draw,
+final depth restoration and postprocess paths still see the original sky and
+distant scenery. On GPUs without scissor-depth snapshots, this requires
+a complete colorless world-depth rebuild followed by a held-object depth redraw,
+rather than leaving a cleared sky buffer for later water/postprocess passes.
+The default `background.gearDepth=ignore` and
+`airborne.rebuildDepth=on` options can be toggled independently in
+**World depth and airborne replay** to A/B-test the issue.
+
+`HeldObjectRenderOrder.snapshot()` reports
+`airborneDepthRebuilds`, `backgroundDepthMeshesExcluded` and
+`registeredBackgroundDepthMeshes` for mobile diagnostics.
+
+
+
+## Local participant distance policy
+
+Gameplay selects X-ray participants by their owner's tile relative to the
+player. `XRAY_TILE_RADIUS` is the single tile-reach constant for this
+square ring and for the existing holder-centered floor circle
+(`XRAY_CIRCLE_RADIUS = XRAY_TILE_RADIUS + 0.5`). These are distinct
+operations: participant eligibility is player-relative; the depth shader
+still exempts only same-height ground around the eligible holder.
+Feet and pants cannot participate in ground X-ray. Their separate water
+tint selection uses the local ring, or the six-unit camera sphere when
+the ring is unavailable or disabled. Existing category and species gates
+and ordinary weapon budget are unchanged. Frustum rejection and screen-space
+replay scissoring remain independent conservative bounds.
+
+
+### Optional selective traversal / registry sharing pilots
+
+`mixedWaterPrune` (default off) extends existing water-only branch pruning
+to mixed held-gear/water frames, strictly after ground/gear depth
+restoration and portrait stamping, for the two WATER_REPLAY submissions.
+It conservatively keeps the ancestor paths of relevant renderables,
+lights and cameras, and falls back on unknown nodes, LOD, unsafe hooks,
+pending shadow refresh or active scene matrix updates. Visibility is
+restored in finally. It replaces repeated native walks with one JS scan
+plus selective native walks; actual net cost must be measured.
+
+`replayRegistryMemo` (default off) shares ancestor root/visibility reads
+between adjacent pure registry collections, and shares the just-collected
+front list with the immediate stencil stamp. No cross-frame or cross-draw
+visibility cache. These switches are independent; the existing
+water-only pruner, ground restoration order, stencil rules and scissor
+policy are unchanged.
+
+
+### Classification repair cadence experiment
+
+The existing add-hook queue remains the immediate registration path.
+Writers introducing a late semantic tag, layer or material may call
+`HeldObjectRenderOrder.invalidateClassification(root)` to queue that
+subtree for the same deduplicated flush before the next render; this is
+additive classification, not an unregister API. Forced scene scans
+remain available. The optional `slowClassificationFallback` switch
+(default off) extends periodic full repairs from 750 ms to 3 seconds,
+with reseeding when toggled. No claim is made that all legacy semantic
+writers publish invalidation yet. Unannounced changes can be delayed,
+so test visually before promoting this experiment. Probe records full
+scans, forced scans, explicit invalidations and active/auxiliary costs.
+
+
+## Experimental ground pose (player only)
+
+X-ray Hierarchy → World depth and airborne replay → Held weapon ground clearance switches rotation / ordinary depth with no fit. The branch defaults to rotation. A rigid single-plane melee weapon is solved inside WeaponToolStances' temporary matrix bake, keeping the primary grip fixed. Explicit measured A/B item-space Z endpoints and heightFraction describe reference geometry without overriding base scale; optional disjoint segments contract by equal fractional strain down to minSegmentScale before grip-pivot rotation. Twisted planes may rotate but do not contract; independent multi-sprite, flail, dual-wield and NPC weapons retain legacy behavior. A failed clearance solve keeps normal terrain occlusion. Ground support is sampled by PlayerJump, not by visual body Y; ordinary free hands can lift within authored arm reach. The regular held-depth, owner mask, water tint, pants, feet, and combat collision remain independent. Mobile X-ray Hierarchy reports floor, original/final clearance, rotation, shortening and fallback reason. Authored profiles are opt-in; no existing weapon lengths were guessed or migrated.
+
+The Attack Animation Editor includes an explicit **Measure visible sprite A/B** action which scans the current PNG's alpha once to derive its source Z bounds (not transparent padding). Authoring still permits overriding those bounds and defining multiple disjoint shortening segments. Measured target scale uses the existing supported 0.1–3 scale range; the inspector reports the actual ratio if a requested extreme is capped. Profiles use the existing grip-shape metadata key, so exact modular-combination-specific measurements and multi-sprite deformation need separate follow-up.
+
+The Attack Animation Editor's Weapon geometry drawing panel replaces raw JSON entry. Drag A/B for longitudinal length, drag disjoint full-width shortening bands, and tap or trace the closed contact perimeter in source X/Z coordinates. Auto-trace computes a conservative convex hull of opaque pixel corners once, explicitly. Manual traces are the author's contact envelope: include both ends and all protrusions. The floor solver uses authored X/Z vertices plus polygon-edge intersections at every shortening boundary, rather than transparent quad corners. Invalid/out-of-bounds outlines retain rectangular fallback; no existing profiles are guessed. Layered/flipped previews are marked as runtime fallback. The renderer has no dependency on the editor canvas or alpha scanning.
+
+Flail pilot: the rigid single-plane haft can compress and rotate about its grip without hand translation. The compressed haft anchor follows the same strip deformation. For an authored flail profile, the rope has its own minimum scale (0/off in UI); draw the suspended head's contact edge separately on its anchor-layer image. Idle suspension uses the existing pendulum and reduces connector length before redirecting the minimum-length connector behind motion when the head would penetrate the local floor. It is a straight trailing connector approximation, not full slack-rope ground collision. Attacks, layered hafts, NPC and dual-wield assemblies remain legacy. Missing head edge uses conservative head bounds. Neither weapon collision nor attack timings are changed.
+
+### Permanent fitted length (experimental)
+Shortening is now a physical fit, not per-frame pose animation. The first eligible grounded Neutral computes and caches a single compression amount (including zero) for each player rig/item/profile; the same source-space anchor is used for subsequent grip remaps, swings, re-equipping and jumps. A failed clearance rotation keeps the fitted geometry and normal terrain occlusion. The rope independently fits once from a vertical hanging reference, then its contact response changes only suspension direction. Existing authored flail length animation can shorten the connector further, but cannot exceed the fitted length. The experimental fit cache is session/rig-scoped, not a serialized inventory mutation; a new rig or reload recomputes the fit at the next eligible grounded Neutral. The ground toggle still restores original geometry while disabled.
+
+A missing floor sample (e.g. above a pit) disables only the clearance rotation; the previously fitted strip is still applied. Fitting waits for a loaded sprite whose measured A/B endpoints fit its geometry. Rope fitting waits until the haft fit is established and respects the connector's minimum lateral span.
+
+
+### Light-stance fitting and haft-local bands (experimental)
+
+Physical shortening is sampled once from the shared authored Light weapon neutral, even if the live weapon uses Heavy neutral. The final loaded texture supplies its alpha contact envelope (threshold 21/255, cached by bitmap and geometry); no hand-painted outline is needed for every modular recipe. An unreadable bitmap cannot establish a permanent fit. A manual outline is only a rotation fallback. The separate suspended flail head is likewise traced, and the Light stance's authored rope-length channel participates in its physical fit.
+
+The Attack Animation Editor accepts rectangular shortening bands in canonical X/Z. In the Modular Weapon Editor, the new **Haft shortening bands (all heads)** source panel saves rectangles in the original 450×1204 haft coordinate system, plus a minimum remaining length percentage. The compositor's shaft-art transform maps these into the shared item frame. Modular recipes inherit only those haft bands; contact is traced from their final assembled texture, not their donor weapon's head. No head/metal-specific band setup is necessary.
+
+The experimental flat-sprite deformation preserves the grip and contracts each selected strip uniformly; off-width protrusions translate rigidly with its headward end. Choose a rectangle spanning the entire wooden shaft, not intersecting a rigid head's opaque connecting pixels. A flattened image cannot recover occluded material, so an ill-placed band can create seams or shift unrelated off-axis artwork. True per-layer overlap reconstruction is not implemented. Existing unsupported dual-wield, flipped and complex assemblies retain their legacy clearance. Compression remains visual only, cached during the actor/item lifetime and not serialized across reloads.
+
+### Standalone Attack Animation Editor parity
+
+The editor now loads the same clearance solver, supplies its ESM Three namespace and the displayed Y=0 floor, and computes a separate Light-neutral reference matrix without changing authored pose values. Applying geometry focuses Neutral; the editor's live status reports fitted band strain, rotation and lowest visible contact before/after correction. Raw preview can be toggled; active gizmos deliberately suspend correction to avoid recording fitted rotation into the source animation. The drawing panel always reads original uncompressed geometry, even while the visible sprite uses a private fitted mesh.
+
+The suspended assembly is identified by its actual decorated root. Its loaded opaque head and connector must be available before freezing Light-neutral haft shortening. The fit considers the hanging head as well as the rigid haft, then establishes the independent connector limit. A disabled rope shortening band preserves rope length but still permits ground-trailing correction. Raw editor mode disables both rigid and flexible clearance; diagnostic status distinguishes exact unsupported topology and reports the suspended head's clearance.
+
+The invisible offhand hand-placement subsystem intentionally creates child roots on ordinary weapon planes. The clearance topology check now exempts only the exact owned non-drawing copies; visible dual weapons and arbitrary layers still fall back. Duplicate meshes use the canonical source buffer so disposing a fitted strip cannot invalidate their geometry.
+
+### Authored weapon sizing and donor haft bands
+Rotation remains the default. The authored base tool scale determines unshortened size; the per-weapon species scale multiplier migrates to zero, with optional later authoring. Recorded A/B length percentages are reference metadata, not scale overrides. Ground fitting still shortens authored intervals and rotates about each grip. The fitted path intentionally has no legacy render-only 1.15 enlargement. Fifteen matching 450 × 1204 donor/shaft PNG pairs inherit their shipped shortening intervals and minimum strain, converted into original shaft pixel coordinates. Old empty Foundry drafts upgrade once; subsequently authored bands, including explicitly cleared bands, are retained.
+
+The rigid Torch-Staff has no solid overlay: its child group owns fire particles. Only exact assembly-owned emitter groups are ignored, allowing rigid clearance in runtime and preview. Solid overlays still require a separate layer-aware fit. The latest export updates all explicit length profiles and changed base sizes, retaining earlier workhammer geometry absent from the newer export. Light reference diagnostics belong to the current fit, never another weapon.
+
+### Dual-wield grip-pivot correction
+The canonical hidden weapon establishes the immutable Light fit even in dual poses. Both visible copies borrow its private fitted buffer (released before disposal), and the dual visual owner solves each separately after its idle/lag pose is baked. Corrections use the actual respective hand socket as world pivot, preserving its position with a compensating translation; orientation follows the corrected weapon. The original authored holder pose remains untouched during dual correction. Exact owned dual roots are the only additional visible children allowed by the canonical fit. The existing unsupported fallback remains for solid overlays and dual suspended assemblies. Clearance is evaluated per copy.
+
+### Weapon and hand ground X-ray retired
+Hands, weapons and held tools (including flail heads/ropes and both dual copies) always use ordinary solid-world depth in both color and shell grouping. Rotation mode remains the default geometric clearance; ordinary mode disables only the fit for comparison. Unsupported or failed solves can visually intersect and be occluded by the floor, never reveal art through it. Existing saved `xray` values migrate to rotation. The ordinary 3D hand outline, water tint, optional owner portrait mask and free-hand clearance remain; neither hand color nor its shell gets a floor exemption. Feet and pants also use normal solid-world depth. Wet lower-body water tint remains separate and does not exempt terrain.
+
+### Wet replay boundary and depth outlines
+The water/slush color replay is restricted to stencil bit 0 (visible eligible actor/gear pixels). The subsequent colorless cover depth restore now uses the same read-only stencil test, rather than writing across the whole replay scissor or clipped wet tile ring. This keeps unrelated scene depth unchanged at the artificial replay boundary, preventing a screen-depth outline from tracing that boundary. The original surface alpha threshold, physical depth test, pass order, and scissor optimization remain in place. `scripts/test-town-render-hotpaths.js` checks the stencil state and a synthetic inside/outside replay boundary.
+
+### Slush base ordering and physical depth
+Water and slush are actual 3D meshes, not screen rectangles. The scissor is only an optimization; stencil bit 0 limits the extra tint to eligible visible actor fragments and the GPU depth test rejects cover behind those fragments. Coldmuck slush now draws at the same early transparent order as local water, before actor portraits, rather than at 22.1. This avoids a late unmasked tint (especially on portraits with depth writes temporarily disabled) and avoids tinting submerged portraits twice. The existing shared stencil/depth replay and outline-box fix remain intact. Slush has a world-space opacity mask (about 50% mean) with a cap height of one third of the 0.22-unit snow baseline; snow geometry is unchanged.
+
+### Kenkari-family portrait priority over pants
+
+Kenkari, Rakako'an and Porakaneki garments use the same ordered, depth-tested color-stack idea as shoulder pets: pants draw at 1.9, beneath either owner face, and temporarily defer depth writes only during their own color submission. Their original depth flags are restored after each draw; colorless and private layer passes retain normal depth. The paired garment stays in the base color pass even near water and joins the existing portrait stencil/depth tint instead of receiving a later foot-color replay. Other species retain their ordinary pants stage. This uses the shared garment factory for runtime and tools; no new render pass or geometry calculation is required. Cross-actor sorting retains the shared actor depth ranks.
+
+### Owner-foot stencil submission cost (historical)
+The procedural foot draw now uses the existing owner-local stencil only when the eye is not looking up that shoe's animated shin. Compare the normalized ankle-to-knee and ankle-to-eye directions; a cosine below -0.15 (about 8.6 degrees below perpendicular) skips both stencil submissions. Orthographic cameras use their constant view direction. Hidden/unready garments, exact-contact grapples and unavailable stencil retain ordinary depth. No shoe or garment matrix is modified, so ground, wall and other actor occlusion remain depth-tested. Each shoe reports its visible angle, latest pass, mode and skips independently. Fresh outline/water parity snapshots reuse the angle from the same eye as the visible foot, and a changed eye recomputes the angle. The shared scratch-bit release and overwear/water integration remain unchanged. Normal-angle masking still costs two garment submissions per eligible foot draw; measure actual device cost and visual threshold behavior before merging.
+
+The owner-only pants mask still stamps and releases around each foot draw. Pants now compact the original index order once when their appearance resolves: only UV cells with nonzero alpha inside a conservative bilinear footprint enter the draw range. Full vertex IDs, weights, grid density and the unused index suffix remain intact for deformation and normal rebuilding. The same native geometry serves color, depth and stencil draws; there is no new pass or per-frame alpha scan. Unreadable, noncanonical or empty textures retain the original grid. Pixel Probe reports submitted and full-grid triangles. CI #2693 measured 146,654 empty-arena triangles versus 81,558 on main (eight extra draws, unchanged node count); the repeated 64×64 pants stamps are the leading explanation. The existing 115,000 ceiling remains unchanged; browser/device confirmation is required.
+
+The fixed garment grids now approximate one complete default two-sided portrait per leg: full 24×24 (1,152 total triangles, 576 per half vs. 616 portrait triangles); NPC 18×18 (648 total, 324 per half vs. 320 portrait triangles). Both remain even to preserve the original equal left/right cell partition. These are uncropped budgets, not a live dependency on the portrait developer density slider or wardrobe bounds; the alpha compaction can reduce actual submissions further. Full and NPC modes resolve through the same mesh-budget owner, with matching standalone editor fallbacks. Visual deformation at the reduced density still requires browser/device inspection.
+
+### Parrot hand / overwear depth
+Only the connected parrot body/wing GLB primitive (not talons, weapons, other species, or the whole portrait) receives an exceptional occlusion rule. Its ordinary color material writes and tests depth. The canonical portrait compositor bakes actual fitted overwear alpha on outfit changes using its existing front/rear layers; no color-difference threshold or per-frame canvas work is required. The mask uses the current owner's live portrait mesh and geometry groups, including its skin, cropping, mirrored UVs, and extracted hostile faces. A colorless, depth-independent stamp borrows bit 1 (0x02) for one wing draw; the paired release uses the identical mesh/alpha and zeroes just that bit. The legacy pants/foot helper shares the same sequential scratch bit and failed-release safety guard; live foot draws borrow that bit only at eligible shin-relative viewing angles. Stencil-less targets and incompatible concurrent stencil tests safely fall back to physical depth. Dressed rigs can incur up to two face stamps and two releases per affected wing draw; bare rigs do not submit masks. Actual browser/device overhead still requires measurement. The hand debug report exposes readiness, stamps, releases, masks and fallbacks.
+
+Audit: empty alpha masks are discarded before GPU allocation; changing hand-model identity creates/disposes the mask with that model. Deferred hand attachment consumes the latest committed wardrobe profile. All existing owner-foot cleanup boundaries also release the wing scratch bit, and the isolated attack editor explicitly requests stencil support. PNG-depth cleanup releases a pending wing draw before restoring replay materials.

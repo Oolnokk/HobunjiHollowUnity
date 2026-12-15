@@ -7,6 +7,9 @@
   const playerLoaded = new Map();
   let playerAction = null;
   let lastEvent = 'idle';
+  let lastHeadshot = null; // Mobile diagnostics record the last resolved actor impact.
+  const HEADSHOT_MULTIPLIER = 2; // Health, knockback, ammo effects and enchantment potency.
+  const PROJECTILE_COLLIDER_SCALE = .5; // Collision only; authored projectile visuals retain their original size.
   let lastAudioEvent = 'idle'; // Exposed through __rangedDebug so mobile testing can confirm cue type and chorus layer count.
   const SCATTERBOW_LOAD_CHORUS_MS = [0, 55, 110]; // Used by playRangedActionSfx() to layer the scatterbow's multiple loading mechanisms.
   const SCATTERBOW_FIRE_CHORUS_MS = [0, 28, 56, 84, 112, 140]; // Used by playRangedActionSfx() to stagger one shot sound per scatterbow projectile.
@@ -73,8 +76,11 @@
   let actorHitboxReuses = 0; // Counts avoided matrix/geometry work across reticle, melee and hostile LOS callers.
   let wouldHitCacheAt = -Infinity;
   let wouldHitCacheValue = false;
+  let wouldHitCacheKey = null; // Prevents a torch from reusing the previous equipped weapon's hit color.
+  let wouldHitCacheArea = null; // Area changes must not inherit a hit color from a different scene.
   let projectileSerial = 0; // Monotonic launch order used only to choose the oldest embedded copy when a per-weapon visual cap is exceeded.
   let lastTerrainImpact = null; // Recent blocked projectile and its world-space height; displayed in mobile ranged diagnostics.
+  let lastTorchThrow = null; // Mobile Pixel Probe can inspect the actual camera-ray direction, launch pose, and flight artwork size.
   let friendlyFireHits = 0;
   let losRepositions = 0;
   let wouldHitCacheHits = 0;
@@ -88,6 +94,8 @@
     { id: 'bruisedHealth', label: 'Bruised Health', desc: 'Each bolt applies a small amount of Bruised Health.', afflictionId: 'bruisedHealth' },
     { id: 'shatteredStamina', label: 'Shattered Stamina', desc: 'Each bolt applies a small amount of Shattered Stamina.', afflictionId: 'shatteredStamina' },
     { id: 'poisonedHealth', label: 'Poisoned Health', desc: 'Each bolt applies a small amount of Poisoned Health.', afflictionId: 'poisonedHealth' },
+    { id: 'poisonedStamina', label: 'Poisoned Stamina', desc: 'Each dart applies Poisoned Stamina.', afflictionId: 'poisonedStamina', onlyRangedType: 'blowgun' },
+    { id: 'poisonedFooting', label: 'Poisoned Footing', desc: 'Each dart applies Poisoned Footing.', afflictionId: 'poisonedFooting', onlyRangedType: 'blowgun' },
     { id: 'scentMarkedHealth', label: 'Scent-marked Health', desc: 'B\'shuakauitl darts scent-mark opponents for wild animals and enemy companions to hunt; their attacks consume the mark for bonus Health damage.', afflictionId: 'scentMarkedHealth', onlyRangedType: 'blowgun' },
     { id: 'knockback', label: 'Knockback Boost', desc: 'Bolts deal 25% more knockback.', knockbackMul: 0.25 },
   ]);
@@ -105,13 +113,15 @@
     }),
   });
 
+  // Fire starts loaded in the forward-facing aim stance; Load starts empty in the twisted resting stance.
+  // Only the neutral endpoints are paired; each action retains its own authored windup and strike.
   const AUTHORED_FIRE_POSE = {
-    neutral: { x: 0.23, y: 0.08, z: 0.14, pitch: 16, yaw: 65, bodyYaw: -52, roll: 11, scale: 1.77 },
+    neutral: { x: 0, y: 0.12, z: 0.18, pitch: -8, yaw: 0, bodyYaw: 0, roll: 0, scale: 1.77 },
     windup:  { x: 0.34, y: 0.14, z: 0.11, pitch: -9, yaw: 86, bodyYaw: -76, roll: 12 },
     strike:  { x: 0.33, y: 0.11, z: 0.12, pitch: -9, yaw: 84, bodyYaw: -109, roll: 9 },
   };
   const AUTHORED_LOAD_POSE = {
-    neutral: { x: 0, y: 0.12, z: 0.18, pitch: -8, yaw: 0, bodyYaw: 0, roll: 0, scale: 1.77 },
+    neutral: { x: 0.23, y: 0.08, z: 0.14, pitch: 16, yaw: 65, bodyYaw: -52, roll: 11, scale: 1.77 },
     windup:  { x: 0, y: -0.17, z: 0.09, pitch: 77, yaw: 0, bodyYaw: -10, roll: 0 },
     strike:  { x: 0, y: 0.18, z: 0.08, pitch: -11, yaw: 0, bodyYaw: 7, roll: 0 },
   };
@@ -132,8 +142,18 @@
   }
 
   const CONFIG = {
+    torch: { // The adventuring throw uses the ordinary swept projectile/ruin-fire route, not separate physics.
+      label:'Lit Torch',rangedType:'thrown',dmgType:'blunt',
+      projectileSprite:'assets/toolsprites/torch.png', projectileVisualStyle:'spinningWeapon', projectileVisualWidthWorld:.5, // Same 0.5-unit held-tool plane width; the decoded PNG aspect and authored Neutral multiplier determine the full flight size.
+      projectileCount:1,spreadDeg:0,damage:4,speedPxS:620,rangeTiles:7,
+      heldSpin:true,heldSpinRevolutions:2.5,gripMode:'palm-parallel', // Reuse the hatchet's in-hand spin/flourish and throwing grip; flight spin is independent.
+      projectileRadiusPx:8,knockbackPxS:35,projectileSpeedMultiplier:1,
+      projectileDropStartTiles:3,projectileGravityWorldS2:10,
+      projectileEmbedOnTerrain:false,toolEndFlip:false,
+    },
     crossbow: {
-      label: 'Crossbow', projectileSprite: 'assets/toolsprites/arrow_long.png',
+      label: 'Crossbow', switchReadyOnRecovery: true, // Fire/load recovery ends in the opposite authored idle stance.
+      projectileSprite: 'assets/toolsprites/arrow_long.png',
       projectileCount: 1, spreadDeg: 0, damage: 16, speedPxS: 720,
       projectileSpeedMultiplier: 1.15, projectileDropStartTiles: Infinity, projectileGravityWorldS2: 0,
       rangeTiles: 9, projectileRadiusPx: 7, knockbackPxS: 130,
@@ -144,7 +164,8 @@
       loadPose: clonePoseSet(AUTHORED_LOAD_POSE),
     },
     scatterbow: {
-      label: 'Scatterbow', projectileSprite: 'assets/toolsprites/arrow_short.png',
+      label: 'Scatterbow', switchReadyOnRecovery: true, // Uses the same paired ready/empty stance convention.
+      projectileSprite: 'assets/toolsprites/arrow_short.png',
       projectileCount: 6, spreadDeg: 28, damage: 5, speedPxS: 650,
       projectileSpeedMultiplier: 1.15, projectileDropStartTiles: Infinity, projectileGravityWorldS2: 0,
       rangeTiles: 6.5, projectileRadiusPx: 4, knockbackPxS: 55,
@@ -158,26 +179,39 @@
 
   function init(injectedDeps) {
     deps = injectedDeps;
+    window.InteractionTargeting?.configureGeometry({
+      getRay: () => typeof deps?.getPlayerInteractionRay === 'function' ? deps.getPlayerInteractionRay() : deps?.getPlayerAimRay?.(),
+      focusBoxes: focusBoxCandidates, focusedHostile, sightClear: interactionSightClear,
+    }); // Register existing world collision and actor geometry, without making interaction target discovery a combat action.
+    wouldHitCacheAt = -Infinity; wouldHitCacheKey = null; wouldHitCacheArea = null;
     ensureAmmoState();
     // Sticky and Disorient come from the existing ranged-ammo state; this
     // provider displays both without introducing a second status-effect owner.
-    window.EffectBuffBar?.registerProvider?.('rangedImpact', () => {
-      const state = deps?.player?._rangedAmmoDebuffs;
-      if (!state) return [];
-      const now = performance.now(); // Shared monotonic clock for status countdowns and movement effects.
-      const entries = []; // Player-only HUD entries; hostile debuffs stay on the actor.
-      if (state.stickyUntil > now) entries.push({
-        key:'sticky',label:'Sticky · 20% movement speed',icon:'🍈',kind:'bane',
-        sourceLabel:'Soursap Fruit',durationS:2.2,remainingS:(state.stickyUntil-now)/1000,
-      });
-      if (state.disorientUntil > now) entries.push({
-        key:'disorient',label:'Disoriented · reversed movement',icon:'💫',kind:'bane',
-        sourceLabel:'Concussive impact',durationS:DISORIENT_DURATION_MS/1000,
-        remainingS:(state.disorientUntil-now)/1000,
-      });
-      return entries;
+    window.EffectBuffBar?.registerProvider?.('rangedImpact', () => actorDebuffEntries(deps?.player));
+    deps.debugLog?.('Ranged update: shared Attack/Headshot mastery, accepted-hit statuses and HEADSHOT!!! callouts; blowgun retains both affliction pools.');
+  }
+
+  function actorDebuffEntries(actor) {
+    const state = actor?._rangedAmmoDebuffs;
+    if (!state) return [];
+    const now = performance.now(); // Shared monotonic clock for status countdowns and movement effects.
+    const entries = []; // Shared player and selected-enemy HUD entries.
+    const durationS = (key, fallback) => Math.max(.001, (Number(state[key + 'DurationMs']) || fallback) / 1000); // Legacy states retain the authored default.
+    if (state.shrapnelUntil > now) entries.push({
+      key:'shrapnel',label:'Shrapnel',icon:SPECIAL_AMMO_TYPES.shrapnel.icon,kind:'bane',
+      sourceLabel:'Shrapnel Ammo',description:SPECIAL_AMMO_TYPES.shrapnel.desc,timeBasis:'real',
+      durationS:durationS('shrapnel', SHRAPNEL_DURATION_MS),remainingS:(state.shrapnelUntil-now)/1000,
     });
-    deps.debugLog?.('Ranged update: friendly-fire actor cover, loaded-before-fire LOS repositioning, and same-frame hitbox/perp caches enabled.');
+    if (state.stickyUntil > now) entries.push({
+      key:'sticky',label:'Sticky · 20% movement speed',icon:'🍈',kind:'bane',
+      sourceLabel:'Soursap Fruit',description:'Movement speed is reduced to 20% while sticky.',timeBasis:'real',durationS:durationS('sticky', 2200),remainingS:(state.stickyUntil-now)/1000,
+    });
+    if (state.disorientUntil > now) entries.push({
+      key:'disorient',label:'Disoriented · reversed movement',icon:'💫',kind:'bane',
+      sourceLabel:'Concussive impact',description:'Movement controls are reversed while disoriented.',timeBasis:'real',durationS:durationS('disorient', DISORIENT_DURATION_MS),
+      remainingS:(state.disorientUntil-now)/1000,
+    });
+    return entries;
   }
 
   function gear() { return window.CombatTutorial?.loanAmmo?.() || deps?.getGearInventory?.() || null; }
@@ -297,20 +331,38 @@
   function playerAmmoPayload(itemKey) {
     const loadout = ammoLoadout(itemKey);
     const ammoId = activeAmmoId(itemKey);
+    const progression = window.CombatProgression;
+    // Snapshot once per volley, not per projectile frame or target. The
+    // headshot package is only consumed after the swept hit classifies a head.
+    const attackMastery = progression?.getRangedEffects?.(itemKey, 'rangedAttack');
+    const headshotMastery = progression?.getRangedEffects?.(itemKey, 'rangedHeadshot');
+    const hasAttackMastery = !!attackMastery;
+    const scale = Number(defFor(itemKey)?.basicAfflictionScale) || 1; // Retain the blowgun's authored affliction-heavy identity.
+    const afflictionBonusesFor = effects => Object.fromEntries(Object.entries(effects || {}).map(([id, amount]) => [id, amount * scale]));
+    const attackAfflictions = afflictionBonusesFor(attackMastery?.afflictions);
+    const masteryPayload = {
+      masteryDamageMultiplier: Math.max(0, 1 + (attackMastery?.stats?.damageMul || 0)), // Scalar used only on impact.
+      headshotMastery: headshotMastery && { ...headshotMastery, quickBonusAfflictions: afflictionBonusesFor(headshotMastery.quickBonusAfflictions) },
+    };
     if (ammoId !== 'basic') {
       const special = SPECIAL_AMMO_TYPES[ammoId];
-      return { ammoId, specialAmmoId: ammoId, afflictionBonuses: {}, knockbackMul: special.knockbackMul || 1, footingDamageMultiplier: special.footingDamageMultiplier || 0, trailColors: special.trailColors };
+      return { ...masteryPayload, ammoId, specialAmmoId: ammoId, afflictionBonuses: attackAfflictions, knockbackMul: (special.knockbackMul || 1) * Math.max(0, 1 + (attackMastery?.stats?.knockbackMul || 0)), footingDamageMultiplier: special.footingDamageMultiplier || 0, trailColors: special.trailColors };
     }
+    // Older saved free ammo choices remain effective until the new Attack
+    // track is first selected; they never stack with that track.
+    if (hasAttackMastery) return { ...masteryPayload, ammoId: 'basic', afflictionBonuses: attackAfflictions, knockbackMul: Math.max(0, 1 + (attackMastery?.stats?.knockbackMul || 0)), footingDamageMultiplier: 0 };
     const afflictionBonuses = {};
     let knockbackMul = 1;
     const mastery = rangedMastery(itemKey);
+    const es = window.EnchantmentSystem; // Independent ranged Immundanity reduces mastery bonuses, not the physical weapon's melee bonuses.
+    const masteryPower = es?.rangedKey ? es.getMasteryPowerMultiplier?.(es.rangedKey(itemKey)) ?? 1 : 1;
     for (const rank of [1, 3, 5]) {
       if (mastery < rank) continue;
       const effect = BASIC_AMMO_EFFECTS.find(entry => entry.id === loadout.basicEffects[rank]);
-      if (effect?.afflictionId && (!effect.onlyRangedType || defFor(itemKey)?.rangedType === effect.onlyRangedType)) afflictionBonuses[effect.afflictionId] = (afflictionBonuses[effect.afflictionId] || 0) + 0.15; // Invalid old loadouts cannot leak blowgun-only scent onto other weapon types.
-      knockbackMul += effect?.knockbackMul || 0;
+      if (effect?.afflictionId && (!effect.onlyRangedType || defFor(itemKey)?.rangedType === effect.onlyRangedType)) afflictionBonuses[effect.afflictionId] = (afflictionBonuses[effect.afflictionId] || 0) + 0.15 * masteryPower; // Invalid old loadouts cannot leak blowgun-only scent onto other weapon types.
+      knockbackMul += (effect?.knockbackMul || 0) * masteryPower;
     }
-    return { ammoId: 'basic', afflictionBonuses, knockbackMul, footingDamageMultiplier: 0 };
+    return { ...masteryPayload, ammoId: 'basic', afflictionBonuses, knockbackMul, footingDamageMultiplier: 0 };
   }
 
   function consumeSpecialAmmo(payload) {
@@ -348,9 +400,12 @@
     let cost = (maxStamina * fraction + enhancedCost) / timedCostMultiplier; // The enhanced pool is paid first by ResourceSystem, leaving the requested ordinary Stamina loss afterward.
     if (entity === deps?.player) {
       const alchemyMultiplier = Math.max(0.01, Number(window.AlchemySystem?.getStaminaSpendMultiplier?.()) || 1); // Compensates for player-only cost reductions so the effective loss still crosses the intended threshold.
-      const reductionRank = Math.max(0, Number(window.PerkSystem?.rank?.('combat', 'reduceStaminaUse')) || 0);
+      const reductionRank = Math.max(0, Number(window.PerkSystem?.purchasedRank?.('combat', 'reduceStaminaUse') ?? window.PerkSystem?.rank?.('combat', 'reduceStaminaUse')) || 0);
       const perkMultiplier = 1 - Math.min(0.6, reductionRank * 0.08);
+      // Only purchased perks are compensated: all equipment discounts and taxes must still apply together during reload payment.
       cost /= alchemyMultiplier * perkMultiplier;
+    } else {
+      cost /= Math.max(0.01, entity?.def?.combatPerkModifiers?.staminaCost ?? 1); // Like the player, reloading reserves the authored threshold, even with Stamina perks.
     }
     return cost;
   }
@@ -408,7 +463,7 @@
   }
   function isLoaded(itemKey, owner = null) {
     if (owner) return owner._rangedLoaded !== false;
-    if (!playerLoaded.has(itemKey)) playerLoaded.set(itemKey, true);
+    if (!playerLoaded.has(itemKey)) return defFor(itemKey)?.rangedType !== 'thrown'; // Registration defaults are lazy; explicit gameplay state always wins.
     return playerLoaded.get(itemKey);
   }
 
@@ -443,17 +498,18 @@
     const wf = kind === 'load' ? (def.reloadWindupFrac ?? 0.55) : fireWindupFrac(def);
     const sf = kind === 'load' ? (def.reloadStrikeFrac ?? 0.56) : fireStrikeFrac;
     const hf = kind === 'load' ? (def.reloadHoldFrac ?? sf) : (def.fireHoldFrac ?? sf);
+    const returnNeutral = (def.switchReadyOnRecovery ? poseForAction(def, kind === 'load' ? 'fire' : 'load')?.neutral : poses.neutral) || poses.neutral; // Recovery ends at the new loaded state, including the windup-only load sequence.
     if (sequence === 'attack') {
       if (t <= wf) return lerpPose(poses.neutral, poses.windup, t / Math.max(0.0001, wf));
       if (t <= sf) return lerpPose(poses.windup, poses.strike, (t - wf) / Math.max(0.0001, sf - wf));
     } else if (sequence === 'load') {
       if (t <= wf) return lerpPose(poses.neutral, poses.windup, t / Math.max(0.0001, wf));
-      return lerpPose(poses.windup, poses.neutral, (t - wf) / Math.max(0.0001, 1 - wf));
+      return lerpPose(poses.windup, returnNeutral, (t - wf) / Math.max(0.0001, 1 - wf));
     } else if (t <= sf) {
       return lerpPose(poses.neutral, poses.strike, t / Math.max(0.0001, sf));
     }
     if (t <= hf) return { ...poses.strike };
-    return lerpPose(poses.strike, poses.neutral, (t - hf) / Math.max(0.0001, 1 - hf));
+    return lerpPose(poses.strike, returnNeutral, (t - hf) / Math.max(0.0001, 1 - hf));
   }
 
   function playerActionLabel(itemKey) {
@@ -529,7 +585,14 @@
     return progress <= strikeBoundary;
   }
 
+  function playerAttackSpeed(itemKey) {
+    const definition = window.Combat?.deps?.getWeaponDefinition?.(itemKey); // Use the equipped ranged item, never the other melee slot.
+    const stats = window.WeaponShapeStats?.forKey?.(itemKey, definition);
+    const shapeSpeed = Number(stats?.speed) || 1;
+    return window.Combat?.playerAttackSpeed?.(shapeSpeed) ?? shapeSpeed * (window.ResourceSystem?.getExhaustionSpeed?.(deps?.player) ?? 1) * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1);
+  }
   function startPlayerAction(itemKey, options = {}) {
+    if (window.GameplayInputRouter?.isAttackBlocked?.()) return false; // Shared contextual Action 1/2 replaces ranged firing as well.
     window.BandageSystem?.cancel?.('attack');
     if (window.CharacterActionLocks?.isLocked?.('player', 'actions') || window.CharacterActionLocks?.isLocked?.('player', 'tools')) return false;
     const def = defFor(itemKey);
@@ -541,18 +604,28 @@
       spendRangedLoadStamina(deps.player, itemKey, def);
       setRangedLoadRegenBlocked(deps.player, true);
     }
-    const durationS = (kind === 'fire' ? def.fireDurationS : def.reloadDurationS) / (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1);
-    const pose = poseForAction(def, kind);
+    const requestedSpeed = Number(options.attackSpeed); // Charged throws retain their original tempo through release.
+    const attackSpeed = Number.isFinite(requestedSpeed) && requestedSpeed > 0 ? requestedSpeed
+      : (window.RangedWeapons?.playerAttackSpeed?.(itemKey) ?? (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1));
+    const durationS = Math.max(0.05, (kind === 'fire' ? def.fireDurationS : def.reloadDurationS) / attackSpeed);
+    const startedAtMs = Number.isFinite(options.startedAtMs) ? options.startedAtMs : (typeof performance !== 'undefined' ? performance.now() : 0);
+    const actionPose = poseForAction(def, kind);
+    const pose = def.switchReadyOnRecovery && actionPose ? {
+      ...actionPose,
+      returnNeutral: poseForAction(def, kind === 'load' ? 'fire' : 'load')?.neutral, // SharedAttackPose already interpolates this endpoint after Strike/Hold.
+      rangedReadyTransition: kind, // The player renderer blends reticle alignment with the same recovery progress.
+    } : actionPose;
     const rawDamageScale = Number(options?.damageScale);
     const damageScale = Number.isFinite(rawDamageScale) ? Math.max(0, Math.min(1, rawDamageScale)) : 1;
     playerAction = {
-      itemKey, def, kind, t: 0, durationS, fired: false,
+      itemKey, def, kind, t: 0, durationS, attackSpeed, startedAtMs, fired: false,
       damageScale,
       suppressVisual: options?.suppressVisual === true,
       heldHidden: false,
     };
     if (!playerAction.suppressVisual) {
       triggerPlayerVisual(durationS, {
+        startedAtMs,
         sequence: kind === 'fire' ? (def.fireSequence || 'fire') : (def.reloadSequence || 'attack'),
         pose,
         gripMode: def.gripMode || null,
@@ -582,6 +655,7 @@
     restoreHeldThrownWeapon(cancelled);
     if (cancelled?.kind === 'load') setRangedLoadRegenBlocked(deps?.player, false);
     if (cancelled?.def?.rangedType === 'thrown') window.ProceduralHandGripRuntime?.clear?.();
+    if (cancelled?.def?.switchReadyOnRecovery && !cancelled.suppressVisual) deps?.cancelRangedWeaponVisual?.(); // Interruptions must not finish a transition into a state the weapon never reached.
     playerAction = null;
     deps?.refreshActionBar?.();
   }
@@ -590,7 +664,11 @@
     if (!playerAction) return;
     if (window.CharacterActionLocks?.isLocked?.('player', 'actions') || window.CharacterActionLocks?.isLocked?.('player', 'tools')) { cancelPlayerAction(); return; }
     const action = playerAction;
-    action.t += dt;
+    if (action.kind === 'fire' && !action.fired && window.GameplayInputRouter?.isAttackBlocked?.()) {
+      cancelPlayerAction(); // A prompt arriving during windup must not release a projectile after its input was claimed.
+      return;
+    }
+    action.t += window.Combat?.getPlayerAttackFrameDelta?.(dt, action.startedAtMs) ?? dt;
     if (action.kind === 'fire' && !action.fired && action.t >= action.durationS * fireReleaseFrac(action.def)) {
       action.fired = true;
       setLoaded(action.itemKey, false);
@@ -616,6 +694,10 @@
         action.heldHidden = deps.setHeldRangedVisible?.(action.itemKey, false) === true;
       }
       consumeSpecialAmmo(ammoPayload);
+      // Living Gust can cancel the held action through knockdown; finish only after release/visibility/ammo settlement.
+      const enchantment = volley.find(projectile => projectile?.rangedEnchantment)?.rangedEnchantment;
+      if (enchantment) window.EnchantmentSystem?.finishLivingGustImpact?.(enchantment);
+      if (playerAction !== action) return;
     }
     if (action.t < action.durationS) return;
     if (action.kind === 'load') {
@@ -658,11 +740,11 @@
   }
 
   function opaqueProjectileRadiusWorld(def, plane, visualScaleX = 1) {
-    const original = Math.max(0, Number(def.projectileRadiusPx) || 0) / deps.TILE; // Non-thrown projectiles keep their unchanged authored hitbox.
+    const original = Math.max(0, Number(def.projectileRadiusPx) || 0) / deps.TILE * PROJECTILE_COLLIDER_SCALE; // Shared reduced radius for arrows, darts and throws.
     const bounds = plane?.userData?.opaqueBounds;
     if (def.rangedType !== 'thrown' || !bounds) return original;
     const widthWorld = (Number(plane.geometry?.parameters?.width) || 0) * Math.abs(Number(plane.scale?.x) || 1) * Math.abs(visualScaleX);
-    return Math.max(0.012, Math.min(original, (widthWorld * bounds.widthFraction) / 2)); // Thin visible metal pixels, not the mostly transparent sprite plane, determine cliff clearance.
+    return Math.min(original, Math.max(0.006, (widthWorld * bounds.widthFraction) / 2 * PROJECTILE_COLLIDER_SCALE)); // Thin visible metal pixels, not the mostly transparent sprite plane, determine cliff clearance.
   }
 
   function projectileCollisionRadiusWorld(p) {
@@ -670,15 +752,62 @@
   }
 
   function projectileAimRadiusWorld(def) {
-    return def?.rangedType === 'thrown' ? (thrownRadiusByDefinition.get(def) ?? Math.max(0, Number(def.projectileRadiusPx) || 0) / deps.TILE)
-      : Math.max(0, Number(def?.projectileRadiusPx) || 0) / deps.TILE; // Aim/LOS degrade safely before the image finishes decoding.
+    return def?.rangedType === 'thrown' ? (thrownRadiusByDefinition.get(def) ?? Math.max(0, Number(def.projectileRadiusPx) || 0) / deps.TILE * PROJECTILE_COLLIDER_SCALE)
+      : Math.max(0, Number(def?.projectileRadiusPx) || 0) / deps.TILE * PROJECTILE_COLLIDER_SCALE; // Aim/LOS degrade safely before the image finishes decoding.
+  }
+
+  // Retain bounded retired GPU resources without sharing mutable live shots.
+  const projectileMaterialPool = []; // Used by projectile sprite acquire/release.
+  const projectileGeometryPool = []; // Used by exact-dimension plane/collider acquire/release.
+  const projectileGeometryKeys = new WeakMap(); // Ownership and dimensions.
+  const pooledProjectileMaterials = new WeakSet(); // Ownership of sprite materials.
+  const projectileTrailPool = []; // Retired trail buffer/material pairs; mesh wrappers are never reused across scenes.
+  const PROJECTILE_POOL_LIMIT = 16;
+  const projectilePoolStats = { materialReuses: 0, geometryReuses: 0, trailReuses: 0, overflowDisposals: 0 };
+  function acquireProjectileMaterial(texture) {
+    const material = projectileMaterialPool.pop();
+    if (material) {
+      projectilePoolStats.materialReuses++;
+      material.map = texture;
+      material.opacity = 1;
+      material.visible = true;
+      material.transparent = true;
+      return material;
+    }
+    const fresh = new THREE.MeshBasicMaterial({ map: texture, transparent: true, alphaTest: 0.08, side: THREE.DoubleSide });
+    pooledProjectileMaterials.add(fresh);
+    return fresh;
+  }
+  function acquireProjectileGeometry(key, create) {
+    const index = projectileGeometryPool.findIndex(geometry => projectileGeometryKeys.get(geometry) === key);
+    if (index >= 0) {
+      projectilePoolStats.geometryReuses++;
+      return projectileGeometryPool.splice(index, 1)[0];
+    }
+    const geometry = create();
+    projectileGeometryKeys.set(geometry, key);
+    return geometry;
+  }
+  function releaseProjectileGeometry(geometry) {
+    if (!geometry) return;
+    if (projectileGeometryKeys.has(geometry) && projectileGeometryPool.length < PROJECTILE_POOL_LIMIT) {
+      projectileGeometryPool.push(geometry);
+    } else { geometry.dispose?.(); projectilePoolStats.overflowDisposals++; }
+  }
+  function releaseProjectileMaterial(material) {
+    if (!material) return;
+    material.map?.dispose?.();
+    if (pooledProjectileMaterials.has(material) && projectileMaterialPool.length < PROJECTILE_POOL_LIMIT) {
+      material.map = null; // Per-shot textures remain independently owned.
+      projectileMaterialPool.push(material);
+    } else { material.dispose?.(); projectilePoolStats.overflowDisposals++; }
   }
 
   function createProjectileMesh(def, radiusPx, textureSource = null, sourceTransform = null) {
     const root = new THREE.Group();
     root.name = 'rangedProjectile';
     const collider = new THREE.Mesh(
-      new THREE.SphereGeometry(radiusPx / deps.TILE, 8, 6),
+      acquireProjectileGeometry('collider:' + radiusPx / deps.TILE, () => new THREE.SphereGeometry(radiusPx / deps.TILE, 8, 6)),
       new THREE.MeshBasicMaterial({ visible: false })
     );
     collider.name = 'hiddenProjectileCollider';
@@ -704,7 +833,7 @@
     let pendingAspect = 1;
     let pendingOpaqueBounds = null; // Delayed image decode may precede the plane mesh constructor; applied as soon as it exists.
     const updateAspect = loadedTexture => {
-      if (!weaponSprite) return;
+      if (root.userData.projectileRetired || !weaponSprite) return; // Delayed image load cannot touch a retired shot.
       const imageW = Math.max(1, Number(loadedTexture?.image?.width) || Number(loadedTexture?.image?.naturalWidth) || 1);
       const imageH = Math.max(1, Number(loadedTexture?.image?.height) || Number(loadedTexture?.image?.naturalHeight) || 1);
       pendingAspect = imageH / imageW;
@@ -729,10 +858,11 @@
     const longArrow = def.projectileSprite.includes('arrow_long');
     const weaponWidth = Math.max(0.08, Number(def.projectileVisualWidthWorld) || 0.5);
     const projectilePlaneWidth = hasExactSourcePlane ? sourcePlaneWidth : (weaponSprite ? weaponWidth : (longArrow ? 0.09 : 0.065)); // Used by this projectile's one visual plane.
-    const projectilePlaneHeight = hasExactSourcePlane ? sourcePlaneHeight : (weaponSprite ? weaponWidth : (longArrow ? 0.72 : 0.38)); // Used with projectilePlaneWidth to preserve sampled held geometry exactly.
+    const projectilePlaneHeight = hasExactSourcePlane ? sourcePlaneHeight : (weaponSprite ? weaponWidth : (longArrow ? 0.72 : 0.38)); // Generic PNG aspect path now matches the stowed and held torch art without redundant scaling.
     plane = new THREE.Mesh(
-      new THREE.PlaneGeometry(projectilePlaneWidth, projectilePlaneHeight),
-      new THREE.MeshBasicMaterial({ map: texture, transparent: true, alphaTest: 0.08, side: THREE.DoubleSide })
+      acquireProjectileGeometry('plane:' + projectilePlaneWidth + ':' + projectilePlaneHeight,
+        () => new THREE.PlaneGeometry(projectilePlaneWidth, projectilePlaneHeight)),
+      acquireProjectileMaterial(texture)
     );
     if (weaponSprite && !hasExactSourcePlane) plane.scale.y = pendingAspect;
     plane.userData.opaqueBounds = pendingOpaqueBounds;
@@ -771,7 +901,7 @@
     if (_projectileFaceNormal.lengthSq() < AIM_EPSILON) {
       _projectileFaceNormal.copy(_projectileWorldUp).addScaledVector(forward, -_projectileWorldUp.dot(forward));
     }
-    if (_projectileFaceNormal.lengthSq() < AIM_EPSILON) _projectileFaceNormal.set(0, 0, 1);
+    if (_projectileFaceNormal.lengthSq() < AIM_EPSILON) _projectileFaceNormal.set(0, 0, 1).addScaledVector(forward, -forward.z); // Keep even nearly vertical shots exactly perpendicular.
     _projectileFaceNormal.normalize(); // local +Z = sprite face normal
     _projectileFrameRight.crossVectors(forward, _projectileFaceNormal).normalize(); // x × y = z when x = y × z
     _projectileBasisMatrix.makeBasis(_projectileFrameRight, forward, _projectileFaceNormal);
@@ -810,6 +940,17 @@
   function createProjectileTrails(scene, colorEntries, radiusPx) {
     const trailWidth = Math.max(0.012, radiusPx / deps.TILE * 0.32);
     return colorEntries.map((entry, laneIndex) => {
+      const recycled = projectileTrailPool.pop();
+      if (recycled) {
+        projectilePoolStats.trailReuses++;
+        const mesh = new THREE.Mesh(recycled.geometry, recycled.material);
+        mesh.name = `projectileCometTrail:${entry.id}`;
+        mesh.frustumCulled = false;
+        mesh.renderOrder = (deps.heldObjectRenderOrder || 1.5) - 0.01;
+        mesh.geometry.setDrawRange(0, 0);
+        scene.add(mesh);
+        return { mesh, color: new THREE.Color(entry.color), id: entry.id, laneIndex, laneCount: colorEntries.length, trailWidth };
+      }
       const geometry = new THREE.BufferGeometry();
       const positions = new Float32Array(PROJECTILE_TRAIL_MAX_POINTS * 2 * 3);
       const colors = new Float32Array(PROJECTILE_TRAIL_MAX_POINTS * 2 * 3);
@@ -910,8 +1051,15 @@
   function disposeProjectileTrails(p) {
     for (const lane of p.trailMeshes || []) {
       lane.mesh.parent?.remove(lane.mesh);
-      lane.mesh.geometry?.dispose?.();
-      lane.mesh.material?.dispose?.();
+      if (projectileTrailPool.length < PROJECTILE_POOL_LIMIT) {
+        lane.mesh.geometry.setDrawRange(0, 0);
+        lane.mesh.visible = false;
+        projectileTrailPool.push({ geometry: lane.mesh.geometry, material: lane.mesh.material });
+      } else {
+        lane.mesh.geometry?.dispose?.();
+        lane.mesh.material?.dispose?.();
+        projectilePoolStats.overflowDisposals++;
+      }
     }
     p.trailMeshes = [];
     p.trailPoints = [];
@@ -938,12 +1086,12 @@
   }
 
   function shaftCoverT(start, end, radius) {
-    return window.DevRandomRuin?.shaftSegmentHit?.(start, end, radius, segmentHitboxInterval) ?? null;
+    return window.WorldCollision ? window.WorldCollision.shaftSegmentHit(start, end, radius, segmentHitboxInterval) : window.DevRandomRuin?.shaftSegmentHit?.(start, end, radius, segmentHitboxInterval) ?? null;
   }
 
   // Elevated floors are DynamicSurfaces support planes, not necessarily voxel solids.
   function dynamicSupportHitT(start, end, radiusWorld) {
-    const sample = window.DynamicSurfaces?.sampleSupport;
+    const sample = (window.WorldCollision || window.DynamicSurfaces)?.sampleSupport;
     if (typeof sample !== 'function') return null;
     const dx = end.x - start.x, dy = end.y - start.y, dz = end.z - start.z;
     const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy, dz) / 0.2)); // Fine samples catch small ledges and steep shots.
@@ -966,29 +1114,74 @@
 
   // The same finite 3D terrain/door sweep is used by the live projectile and the
   // player's hit predictor. Both evaluate the actual shot altitude at every sample.
-  function steppedTerrainImpact(start, end, radiusWorld) {
+  function steppedTerrainImpact(start, end, radiusWorld, liquidSourceTile = null) {
     const dx = end.x - start.x, dy = end.y - start.y, dz = end.z - start.z;
     const samples = Math.max(1, Math.ceil(Math.hypot(dx, dy, dz) / 0.1)); // Conservative, sub-tile sweeps prevent tunnelling between frames.
     const projectileRadiusPx = radiusWorld * deps.TILE; // Converts the same shot radius for the original world-to-pixel occupancy interface.
+    // Solve ordinary ground once; retain native doors, furniture, displaced
+    // cliff cover, and custom ground overrides.
+    const groundY = liquidSourceTile && deps.liquidSourceGroundY ? deps.liquidSourceGroundY : deps.worldSurfaceY; // Exact ground only for explicit basin fills.
+    const groundT = !liquidSourceTile && deps.projectileGridGround === true
+      ? window.WorldCollision?.gridGroundSegmentHit?.(start,end,radiusWorld,deps.worldSurfaceY,deps.TILE,deps.getCurrentArea())
+      : undefined; // Preview adapters are not assumed tile-constant.
     const contact = t => {
       const x = THREE.MathUtils.lerp(start.x, end.x, t), z = THREE.MathUtils.lerp(start.z, end.z, t);
       const y = THREE.MathUtils.lerp(start.y, end.y, t);
       const xPx = x * deps.TILE, zPx = z * deps.TILE;
-      if (y - radiusWorld <= deps.worldSurfaceY(xPx, zPx) + 0.08) return 'ground';
+      // The projectile cushion is inappropriate for a precise refill just above an authored hill.
+      if (groundT === undefined && y - radiusWorld <= groundY(xPx, zPx) + (liquidSourceTile ? 0 : 0.08)) return 'ground';
       if (window.InteriorDoorTiles?.blocksBox?.(deps.getCurrentArea(), x, z, radiusWorld, y)) return 'door';
-      return !deps.canOccupyAt(xPx, zPx, projectileRadiusPx, y) ? 'solid-tile' : null;
+      return !deps.canOccupyAt(xPx, zPx, projectileRadiusPx, y, 'projectile', null, liquidSourceTile) ? 'solid-tile' : null;
     };
     for (let i = 1; i <= samples; i++) {
       const t = i / samples;
-      if (!contact(t)) continue;
-      let lo = (i - 1) / samples, hi = t;
+      // Known ground contact bounds the remaining native cover search.
+      const limit = groundT != null ? Math.min(t,groundT) : t; // Earliest possible ground impact.
+      if (!contact(limit)) {
+        if(groundT != null && groundT<=t)return {kind:'ground',t:groundT};
+        continue;
+      }
+      let lo = (i - 1) / samples, hi = limit;
       for (let k = 0; k < 8; k++) {
         const mid = (lo + hi) / 2;
         if (contact(mid)) hi = mid; else lo = mid;
       }
+      if(groundT != null && groundT<=hi)return {kind:'ground',t:groundT};
       return { kind: contact(hi) || 'solid-tile', t: hi };
     }
     return null;
+  }
+
+  // A descending finite projectile touches the top of a voxel at its radius
+  // before its center crosses a registered support plane. Reconcile those two
+  // reports only when the collision really lies on that support's top.
+  function liquidImpactSurfaceY(kind,point,radius,startY,endY,area) {
+    if(kind==='ground')return deps.worldSurfaceY(point.x*deps.TILE,point.z*deps.TILE);
+    if(kind!=='floor'&&kind!=='solid-tile')return null;
+    const support=(window.WorldCollision||window.DynamicSurfaces)?.sampleSupport?.(point.x,point.z,{area,minY:point.y-radius-.04,maxY:point.y+.04,pad:0});
+    const y=support?.y;
+    if(!Number.isFinite(y))return null;
+    if(kind==='floor')return endY<startY?y:null; // Upward contact is the underside, not a wettable top.
+    if(endY>=startY||startY<y+radius-.025||endY>y+radius+.025)return null;
+    return Math.abs(point.y-(y+radius))<=.04?y:null; // A lateral wall hit remains a wall hit.
+  }
+
+  // The jug uses the same finite terrain and support sweep as ranged projectiles.
+  function traceLiquidSegment(start,end,liquidSourceTile=null) {
+    if(!deps)return null;
+    const radius=.015;
+    const shaftT=shaftCoverT(start,end,radius),floorT=dynamicSupportHitT(start,end,radius);
+    let first=steppedTerrainImpact(start,end,radius,liquidSourceTile);
+    if(shaftT!==null&&(!first||shaftT<=first.t))first={kind:'solid-tile',t:shaftT};
+    if(floorT!==null&&(!first||floorT<first.t))first={kind:'floor',t:floorT};
+    if(!first)return null;
+    const x=THREE.MathUtils.lerp(start.x,end.x,first.t),z=THREE.MathUtils.lerp(start.z,end.z,first.t),y=THREE.MathUtils.lerp(start.y,end.y,first.t);
+    const surfaceY=first.kind==='ground'&&liquidSourceTile&&deps.liquidSourceGroundY
+      ? deps.liquidSourceGroundY(x*deps.TILE,z*deps.TILE) // Match the exact height actually used to obstruct this refill.
+      : liquidImpactSurfaceY(first.kind,{x,y,z},radius,start.y,end.y,deps.getCurrentArea());
+    if(Number.isFinite(surfaceY)){first.y=surfaceY;if(first.kind==='solid-tile')first.kind='floor';}
+    else if(first.kind==='floor')first.kind='solid-tile'; // Never wet the top of a ceiling hit from below.
+    return first;
   }
 
   function terrainImpactForStep(p) {
@@ -1046,25 +1239,31 @@
       Math.sin(pitch),
       Math.sin(angle) * Math.cos(pitch)
     ).normalize();
-    const baseVisualQuaternion = (shotOptions?.preserveSourceOrientation && sourceTransform?.quaternion?.isQuaternion)
+    const flightAlignedSpear = def.projectileWeaponShapeKey === 'fishingspear'; // Straight spears share the raw tip-down arrow basis, independent of the held animation.
+    const preserveSourceOrientation = !flightAlignedSpear && shotOptions?.preserveSourceOrientation && sourceTransform?.quaternion?.isQuaternion; // Only other throws inherit the sampled release facing.
+    const baseVisualQuaternion = preserveSourceOrientation
       ? sourceTransform.quaternion.clone()
       : flightVisualQuaternion(direction, mesh.position, new THREE.Quaternion());
-    const fallbackEndFlip = !sourceTransform && def.rangedType === 'thrown' && def.toolEndFlip === true;
+    const fallbackEndFlip = !flightAlignedSpear && !sourceTransform && def.rangedType === 'thrown' && def.toolEndFlip === true;
     if (fallbackEndFlip) {
       // Unsampled enemy/fallback throws have no held plane quaternion to copy.
       // Tool End Flip is now a visible in-plane 180° turn, so reproduce it on
       // the projectile's local PNG-plane normal—not around its length axis.
       baseVisualQuaternion.multiply(_projectileFallbackEndFlipQuaternion);
     }
-    const projectileBasisDeg = Number(def.projectileBasisDeg) || 0; // Projectile-only in-plane correction; does not modify the held throw spin or Tool End Flip.
+    const projectileBasisDeg = flightAlignedSpear ? 0 : (Number(def.projectileBasisDeg) || 0); // Projectile-only in-plane correction; does not modify the held throw spin or Tool End Flip.
     if (projectileBasisDeg) {
       _projectileBasisQuaternion.setFromAxisAngle(_projectileLocalPlaneZ, THREE.MathUtils.degToRad(projectileBasisDeg));
       baseVisualQuaternion.multiply(_projectileBasisQuaternion);
     }
-    const launchTransformMode = shotOptions?.preserveSourceOrientation && hasSourcePosition ? 'held-strike-plane' : 'flight-frame'; // Used by the mobile-safe ranged debug snapshot to identify exact held-transform launches.
+    const launchTransformMode = preserveSourceOrientation ? 'held-strike-plane' : 'flight-frame'; // Used by the mobile-safe ranged debug snapshot to identify exact held-transform launches.
     mesh.userData.visual.quaternion.copy(baseVisualQuaternion);
     if (shotOptions?.preserveSourceOrientation && sourceTransform?.scale?.isVector3) {
       mesh.userData.visual.scale.copy(sourceTransform.scale);
+      if (flightAlignedSpear) mesh.userData.visual.scale.y = Math.abs(mesh.userData.visual.scale.y); // A signed held scale must not reverse the tip-down flight axis.
+    }
+    if (Number.isFinite(shotOptions?.visualScale)) {
+      mesh.userData.visual.scale.setScalar(Math.min(3, Math.max(.1, shotOptions.visualScale))); // Explicit, bounded Neutral scale replaces an oversized held throw transform for the adventuring torch.
     }
 
     const afflictionBonuses = projectileAfflictionBonuses(def, team, ammoPayload);
@@ -1077,7 +1276,7 @@
       vx: Math.cos(angle) * horizSpeedPxS, vy: Math.sin(angle) * horizSpeedPxS,
       vyWorld: Math.sin(pitch) * (projectileSpeedPxS / deps.TILE),
       projectileSpeedPxS,
-      rangedTrinketDamageMultiplier: team === 'player' ? (window.DoubleEdgedCombatTrinkets?.modifier?.('rangedDamage') || 1) : 1, // Snapshots The Gambler's Eye on launch, when its velocity drawback was applied.
+      rangedTrinketDamageMultiplier: team === 'player' ? (window.TrinketSystem?.combatMultiplier?.('rangedDamage') ?? window.DoubleEdgedCombatTrinkets?.modifier?.('rangedDamage') ?? 1) : 1, // Snapshot equipment only; other sources remain independent at impact.
       projectileSpeedMultiplier: flightStats.speedMultiplier,
       dropStartPx: Number.isFinite(flightStats.dropStartTiles) ? flightStats.dropStartTiles * deps.TILE : Infinity,
       projectileDropStartTiles: flightStats.dropStartTiles,
@@ -1095,16 +1294,20 @@
       areaId: deps.getCurrentArea(), dead: false,
       baseVisualQuaternion,
       launchTransformMode,
-      lockLaunchAlignment: def.projectileLockLaunchAlignment === true,
+      lockLaunchAlignment: !flightAlignedSpear && def.projectileLockLaunchAlignment === true,
+      fallbackEndFlip, // Reports whether a legacy unsampled throw actually applied an end flip.
       faceTwistRad: 0,
       spinRad: 0,
       spinRateRad: mesh.userData.spinningWeapon ? fishingMaceSpinRateRad() : 0,
       afflictionBonuses, trailAfflictionIds: trailColors.map(entry => entry.id),
+      masteryDamageMultiplier: ammoPayload?.masteryDamageMultiplier ?? 1, headshotMastery: ammoPayload?.headshotMastery || null, // Release-time scalar and conditional package shared by the volley.
       ammoId: ammoPayload?.ammoId || 'enemy',
       specialAmmoId: ammoPayload?.specialAmmoId || null,
       knockbackMul: Number(ammoPayload?.knockbackMul) || 1,
       footingDamageMultiplier: Number(ammoPayload?.footingDamageMultiplier) || 0,
       damageScale: Number.isFinite(Number(shotOptions?.damageScale)) ? Math.max(0, Math.min(1, Number(shotOptions.damageScale))) : 1,
+      forceHeadshot: team==='player' && shotOptions?.forceHeadshot===true, // Quick-throw classifies only a physically accepted projectile impact as a headshot.
+      stagedTarget: shotOptions?.stagedTarget || null, // NPC-vs-NPC staged duel: only this actor (and the player) can be struck.
       trailPoints: [{ x: spawnX / deps.TILE, y: worldY, z: spawnY / deps.TILE }],
       trailMeshes: createProjectileTrails(scene, trailColors, def.projectileRadiusPx),
     };
@@ -1112,6 +1315,40 @@
     if (p.dungeonFire) window.DungeonFire?.attachProjectile?.(p); // Visual and collision zone are owned by this projectile until disposal.
     if (p.embedOnTerrain) enforceEmbeddedProjectileCap(p, true); // "More than three fired": reserve a visual slot at launch, fading the oldest embedded copy immediately when needed.
     return p;
+  }
+
+  function throwAdventuringTorch(visual = null) {
+    if (!deps?.player) return null;
+    const heldTransform = visual?.sourceTransform || null; // Release-frame hand position remains authoritative for spawn, not for projectile artwork size/orientation.
+    const sourceTransform = heldTransform?.position ? { position: heldTransform.position } : null; // Never copy the held throw's enlarged scale or world-space quaternion onto a flying torch.
+    const textureSource = visual?.textureSource || null; // Keep the precise colored torch PNG.
+    window.HobunjiRangedCameraFocus?.invalidateAimTarget?.('torch-release', true); // Same fresh surface resolution as ordinary ranged release.
+    const aim = playerAimSolution('torch',sourceTransform?.position); // Reuses the normal reticle/launch solver for fallback and valid muzzle coordinates.
+    if (!aim?.origin || !aim?.direction) return null;
+    const dir = aim.direction; // The shared reticle solver converges the camera ray on the held hand's release position, including close-up parallax.
+    const aimSource = aim.targetPoint ? (aim.reticleTarget ? 'camera-hitbox' : 'camera-reticle') : 'fallback-facing'; // Reports whether a valid camera ray or the ordinary facing fallback solved the shot.
+    const angle = Math.atan2(dir.z, dir.x);
+    const pitch = Math.atan2(dir.y, Math.hypot(dir.x, dir.z));
+    const authoredScale = Number(window.WeaponToolStances?.poses?.torchHold?.scale ?? window.HeldActionAnimations?.torchIdle?.poses?.neutral?.scale) || 1; // Same bounded neutral multiplier as the visible belt torch.
+    const projectile = spawnProjectile('torch', aim.origin.x * deps.TILE, aim.origin.z * deps.TILE,
+      angle, 'player', deps.player, null, pitch, {
+        textureSource, sourceTransform, visualScale: authoredScale, preserveSourceOrientation: false, dungeonFire: true,
+      }); // The flight-frame quaternion makes the PNG point along the actual world trajectory; the sampled hand frame cannot steer it.
+    if (projectile) {
+      const outcome = window.ResourceSystem?.createAttackOutcome?.(projectile.owner); // Single thrown torch uses the same terminal impact owner.
+      if (outcome) projectile.attackOutcomeGroup = { outcome, remaining: 1, cancelled: false };
+      lastTorchThrow = {
+        origin: { x: projectile.mesh.position.x, y: projectile.mesh.position.y, z: projectile.mesh.position.z },
+        direction: { x: dir.x, y: dir.y, z: dir.z },
+        visualScale: projectile.visual.scale.x, launchTransformMode: projectile.launchTransformMode,
+        planeWidth: projectile.mesh.userData.projectilePlane?.geometry?.parameters?.width || 0,
+        planeHeight: projectile.mesh.userData.projectilePlane?.geometry?.parameters?.height || 0,
+        aimSource, rayAuthority: aim.cameraRaySource, // On-device proof that the aim came from the live centered camera rather than a ranged-slot wrapper.
+        targetPoint: aim.targetPoint ? { x: aim.targetPoint.x, y: aim.targetPoint.y, z: aim.targetPoint.z } : null, // Grounded reticle convergence point for the mobile projectile diagnostic.
+      }; // Inspect trajectory and scale from Pixel Probe without a desktop console.
+      playRangedActionSfx('torch','fire'); // The hatchet's swing-3 at 2× pitch sounds on the actual strike.
+    }
+    return projectile;
   }
 
   function spawnVolley(itemKey, x, y, angle, team, owner, ammoPayload = null, pitch = 0, shotOptions = null) {
@@ -1126,6 +1363,16 @@
         ? { ...shotOptions, dungeonFire:false }
         : shotOptions; // A spread volley consumes one brazier charge, not one charge per arrow/dart.
       made.push(spawnProjectile(itemKey, x, y, angle + (u - 0.5) * spread, team, owner, ammoPayload, pitch, projectileOptions));
+    }
+    const outcome = window.ResourceSystem?.createAttackOutcome?.(owner); // A scatterbow volley is one attack, not one opportunity per pellet.
+    if (team === 'player' && itemKey !== 'torch' && made.some(Boolean)) {
+      const enchantment = window.EnchantmentSystem?.prepareRangedAttack?.(owner || deps.player, itemKey);
+      if (enchantment) for (const projectile of made) if (projectile) projectile.rangedEnchantment = enchantment; // One committed enchantment context per volley.
+    }
+    if (outcome) {
+      const active = made.filter(Boolean); // A failed spawn is not a committed attack.
+      const group = { outcome, remaining: active.length, cancelled: false };
+      for (const projectile of active) projectile.attackOutcomeGroup = group;
     }
     lastEvent = `${team}:${itemKey}:volley-${count}`;
     return made;
@@ -1183,10 +1430,13 @@
     const now = performance.now();
     const frame = deps.getFrameSerial?.(); // Game-owned frame identity survives slow frames where a 16 ms wall-clock cache expires mid-batch.
     const avatarNode = avatarNodeForActor(actor); // Direct avatar handles are cheap; live pose changes must invalidate even inside the same frame.
+    const rider = actor.avatarRef?.riderMount?.upper; // Compound upper-body collision follows its independently placed portrait.
+    const riderPlane = rider?.userData?.neckRig?.skinnedPlane;
+    const poseNode = riderPlane || avatarNode; // Includes the rider, saddle, and enclosing avatar transforms in the existing cache check.
     const cached = actorHitboxCache.get(actor);
     const sameFrame = Number.isFinite(frame) ? cached?.frame === frame : cached && now - cached.at < ACTOR_HITBOX_CACHE_MS; // Standalone tools keep the bounded time fallback.
     if (sameFrame && cached.x === actor.x && cached.y === actor.y && cached.node === avatarNode
-      && hitboxPoseMatches(avatarNode, cached.pose)) {
+      && hitboxPoseMatches(poseNode, cached.pose)) {
       actorHitboxReuses++;
       return cached.value;
     }
@@ -1238,18 +1488,46 @@
       new THREE.Vector3(worldPosition.x - halfWidth, worldPosition.y - halfHeight, worldPosition.z - halfDepth),
       new THREE.Vector3(worldPosition.x + halfWidth, worldPosition.y + halfHeight, worldPosition.z + halfDepth),
     );
+    // Preserve the original body bounds and extend them to the actual rider
+    // portrait. No per-projectile skin sampling: head precision is still
+    // resolved only after the actor wins the collision query.
+    let riderBox = null; // A separate component avoids a giant solid box between displaced body and rider.
+    if (riderPlane?.getWorldPosition && riderPlane?.getWorldScale) {
+      const riderWidth = positiveNumber(rider.userData.portraitModelWidth);
+      const riderHeight = positiveNumber(rider.userData.portraitModelHeight);
+      if (riderWidth && riderHeight) {
+        riderPlane.updateWorldMatrix?.(true, false);
+        const at = riderPlane.getWorldPosition(new THREE.Vector3());
+        const scale = riderPlane.getWorldScale(new THREE.Vector3());
+        const rw = riderWidth * Math.max(Math.abs(scale.x), Math.abs(scale.z), AIM_EPSILON) / 2;
+        const rh = riderHeight * Math.max(Math.abs(scale.y), AIM_EPSILON) / 2;
+        const rd = Math.max(HITBOX_MIN_DEPTH_TILES / 2, rw);
+        riderBox = new THREE.Box3(new THREE.Vector3(at.x-rw,at.y-rh,at.z-rd),new THREE.Vector3(at.x+rw,at.y+rh,at.z+rd));
+      }
+    }
+    const parts = riderBox ? [{box:box.clone()},{box:riderBox}] : null; // Used by swept queries; bounding union remains available for diagnostics.
+    if (riderBox) box.union(riderBox);
+    const size = riderBox ? box.getSize(new THREE.Vector3()) : null; // Overall extent bounds the incoming ray for compound headshot classification.
     const value = {
-      actor, box, center: worldPosition.clone(), width, height, depth,
+      actor, box, parts, center: riderBox ? box.getCenter(new THREE.Vector3()) : worldPosition.clone(), width:size?.x ?? width, height:size?.y ?? height, depth:size?.z ?? depth,
       portraitWidth, portraitHeight, verticalOffset,
       bodyScale: { x: bodyScale.x, y: bodyScale.y, z: bodyScale.z },
     };
     actorHitboxCache.set(actor, { at: now, frame, x: actor.x, y: actor.y, node: avatarNode,
-      pose: captureHitboxPose(avatarNode, cached?.pose), value });
+      pose: captureHitboxPose(poseNode, cached?.pose), value });
     return value;
   }
 
   function segmentHitboxInterval(start, end, hitbox, radius = 0) {
     if (!hitbox?.box) return null;
+    if (hitbox.parts) {
+      let nearest = null; // Return only the earliest real component, not empty space between them.
+      for (const part of hitbox.parts) {
+        const interval = segmentHitboxInterval(start,end,part,radius);
+        if (interval && (!nearest || interval.enter < nearest.enter)) nearest = interval;
+      }
+      return nearest;
+    }
     let enter = 0, exit = 1;
     for (const axis of ['x', 'y', 'z']) {
       const delta = end[axis] - start[axis];
@@ -1267,6 +1545,218 @@
       if (enter > exit) return null;
     }
     return exit >= 0 && enter <= 1 ? { enter: Math.max(0, enter), exit: Math.min(1, exit) } : null;
+  }
+
+  // Cache the five authored UV samples on each geometry, not each actor pose.
+  // The rig may retessellate or replace geometry for a baby/size warp.
+  const headSampleCache = new WeakMap();
+  function animalHeadSamples(plane, frame) {
+    const geo = plane.geometry;
+    const uv = geo?.attributes?.hobunjiRigSourceUv || geo?.attributes?.uv;
+    const pos = geo?.attributes?.position, index = geo?.index;
+    if (!uv || !pos || !index) return null;
+    const key = [frame.x, frame.y, frame.width, frame.height].join(',');
+    let cached = headSampleCache.get(geo);
+    if (!cached || cached.key !== key || cached.uv !== uv || cached.index !== index) {
+      const u = frame.x + frame.width / 2, v = frame.y + frame.height / 2;
+      const points = [[u,v],[frame.x,v],[frame.x+frame.width,v],[u,frame.y],[u,frame.y+frame.height]];
+      const sourceUV = !!geo.attributes.hobunjiRigSourceUv;
+      const topV = i => sourceUV ? uv.getY(i) : 1-uv.getY(i);
+      const specs = points.map(([x,y]) => {
+        for (let i=0;i<index.count;i+=3) {
+          const a=index.getX(i), b=index.getX(i+1), c=index.getX(i+2);
+          const ax=uv.getX(a), ay=topV(a), bx=uv.getX(b), by=topV(b), cx=uv.getX(c), cy=topV(c);
+          if (x<Math.min(ax,bx,cx)-1e-6 || x>Math.max(ax,bx,cx)+1e-6 || y<Math.min(ay,by,cy)-1e-6 || y>Math.max(ay,by,cy)+1e-6) continue;
+          const d=(by-cy)*(ax-cx)+(cx-bx)*(ay-cy);
+          if (Math.abs(d)<1e-12) continue;
+          const wa=((by-cy)*(x-cx)+(cx-bx)*(y-cy))/d, wb=((cy-ay)*(x-cx)+(ax-cx)*(y-cy))/d, wc=1-wa-wb;
+          if (Math.min(wa,wb,wc)>=-1e-5) return { vertices:[a,b,c], weights:[wa,wb,wc] };
+        }
+        return null;
+      });
+      cached={ key, uv, index, specs }; headSampleCache.set(geo,cached);
+    }
+    if (cached.specs.some(spec=>!spec)) return null;
+    plane.updateWorldMatrix?.(true,false);
+    plane.updateMatrixWorld?.(true);
+    plane.skeleton?.update?.();
+    const skin = plane.applyBoneTransform || plane.boneTransform;
+    if (plane.isSkinnedMesh && !skin) return null;
+    const scratch = new THREE.Vector3(); // Only allocated on an actual actor impact.
+    return cached.specs.map(spec=>{
+      const out=new THREE.Vector3();
+      for(let i=0;i<3;i++){
+        const vertex=spec.vertices[i];
+        scratch.fromBufferAttribute(pos,vertex);
+        if(plane.isSkinnedMesh) skin.call(plane,vertex,scratch);
+        out.addScaledVector(scratch,spec.weights[i]);
+      }
+      return plane.localToWorld(out);
+    });
+  }
+
+  // Only the winning actor contact resolves head geometry. No pixel reads or
+  // extra pose sampling during flight, broad-phase scans or ordinary melee.
+  function headshotZone(actor) {
+    if (!actor || actor.__targetableHitbox) return null;
+    const node = avatarNodeForActor(actor);
+    const api = window.PNGPlaneAvatar;
+    const headRoot = actor.avatarRef?.riderMount?.upper || node; // Resolve the real articulated rider, not the enclosing lower-body wrapper.
+    const root = headRoot && (api?.resolveSkinnedPortraitRoot?.(headRoot) || headRoot);
+    const rig = root?.userData?.neckRig;
+    if (rig?.available && rig.detectionMethod === 'head-sprite-alpha-centroid' && rig.headCentroidPx) {
+      const resolve = api?.resolveSkinnedPixelWorldPosition;
+      const center = resolve?.(root, rig.headCentroidPx);
+      const bounds = rig.headBoundsPx;
+      if (!center || !bounds) return null;
+      // Sample from the same live skinned surface as the visible centroid.
+      const x = rig.headCentroidPx.x, y = rig.headCentroidPx.y;
+      const dx = Math.max(1, (bounds.right - bounds.left) / 2);
+      const dy = Math.max(1, (bounds.bottom - bounds.top) / 2);
+      const horizontal = resolve(root, { x: Math.min(bounds.right,x+dx), y });
+      const vertical = resolve(root, { x, y: Math.min(bounds.bottom,y+dy) });
+      const left = resolve(root, { x: Math.max(bounds.left,x-dx), y });
+      const top = resolve(root, { x, y: Math.max(bounds.top,y-dy) });
+      if (!horizontal || !vertical || !left || !top) return null;
+      const radius = Math.min((center.distanceTo(horizontal)+center.distanceTo(left))/2, (center.distanceTo(vertical)+center.distanceTo(top))/2);
+      return Number.isFinite(radius) && radius > 0 ? { center, radius, source: 'head-sprite-alpha-centroid' } : null;
+    }
+    // A missing humanoid head mask is not permission to substitute a generic animal crop.
+    if (rig?.available || actor.isBandit || actor === deps.player || window.ActorRegistry?.isPlayer?.(actor)) return null;
+    const ref = actor.avatarRef;
+    const kind = actor.creatureKey || actor.animalKey || actor.speciesKey || node?.userData?.creatureKind || actor.def?.key || actor.def?.id;
+    const frame = kind && window.AnimalChatheadFrame?.frameForKind?.(kind)?.frame;
+    const plane = ref?.frontPlane;
+    if (!frame || !plane?.localToWorld || !plane?.worldToLocal) return null;
+    const width = positiveNumber(ref.modelWidth, actor.modelWidth, node?.userData?.portraitModelWidth, plane.geometry?.parameters?.width, actor.def?.modelWidth);
+    const height = positiveNumber(ref.modelHeight, actor.modelHeight, node?.userData?.portraitModelHeight, plane.geometry?.parameters?.height, actor.halfHeight && actor.halfHeight * 2);
+    if (!width || !height) return null;
+    // Sample the rendered head rectangle through its actual skin weights and
+    // mirrored-front convention. Warped baby geometry retains source UVs.
+    let samples = animalHeadSamples(plane, frame);
+    if (!samples) {
+      if (plane.isSkinnedMesh) return null; // Missing live skin data must not award a speculative headshot.
+      const point=(u,v)=>plane.localToWorld(new THREE.Vector3((u-.5)*width,(.5-v)*height,0));
+      plane.updateWorldMatrix?.(true,false);
+      const u=frame.x+frame.width/2,v=frame.y+frame.height/2;
+      samples=[point(u,v),point(frame.x,v),point(frame.x+frame.width,v),point(u,frame.y),point(u,frame.y+frame.height)];
+    }
+    const [center,left,right,top,bottom]=samples;
+    const horizontal=right.clone().sub(left), vertical=top.clone().sub(bottom);
+    const halfWidth=horizontal.length()/2;
+    if (!(halfWidth>AIM_EPSILON)) return null;
+    horizontal.normalize();
+    vertical.addScaledVector(horizontal,-vertical.dot(horizontal));
+    const halfHeight=vertical.length()/2;
+    if (!(halfHeight>AIM_EPSILON)) return null;
+    vertical.normalize();
+    const normal=horizontal.clone().cross(vertical).normalize();
+    return { center, axes:[horizontal,vertical,normal], halfWidth,halfHeight,source:'animal-chathead-box' };
+  }
+
+  // Body collision is a coarse AABB, so its near face can be well in front
+  // of the portrait. Classify the incoming ray across that actor volume,
+  // rather than demanding a tiny frame's sweep already reached the skull.
+  // This never selects a different actor or advances the real projectile.
+  // Quick-throw is a single native projectile, not a direct hit or a ranged-slot swap.
+  function launchQuickThrow(itemKey, offhand, preferredTarget=null) {
+    const def=defFor(itemKey), owner=deps?.player;
+    if(!owner||owner.health<=0||def?.rangedType!=='thrown'||!offhand||playerAction)return false;
+    const origin=offhand.getWorldPosition(new THREE.Vector3());
+    if(![origin.x,origin.y,origin.z].every(Number.isFinite))return false;
+    const range=def.rangeTiles, area=deps.getCurrentArea();
+    const aim=deps.getPlayerAimAngle();
+    if(!Number.isFinite(range)||range<=0||!Number.isFinite(aim))return false;
+    const pointFor=target=>{
+      if(!target||target.health<=0||target.areaId!==area||target._denHidden||target._downed||target.isCompanion||target.banditCompanion)return null;
+      // Cheap planar rejection before sampling the skinned head. The extra two tiles allow for large portraits.
+      if(Number.isFinite(target.x)&&Number.isFinite(target.y)&&Math.hypot(target.x/deps.TILE-origin.x,target.y/deps.TILE-origin.z)>range+2)return null;
+      const point=headshotZone(target)?.center||actorHitbox(target)?.center;
+      if(!point||point.distanceTo(origin)>range||point.distanceToSquared(origin)<AIM_EPSILON)return null;
+      return point;
+    };
+    let target=preferredTarget,point=pointFor(target);
+    if(!point||!hasLineOfSight(owner,target,true)){
+      target=null;point=null;
+      let best=Infinity;
+      for(const candidate of deps.hostileObjects){
+        const at=pointFor(candidate);
+        if(!at)continue;
+        const dx=at.x-origin.x,dz=at.z-origin.z;
+        const error=Math.abs(Math.atan2(Math.sin(Math.atan2(dz,dx)-aim),Math.cos(Math.atan2(dz,dx)-aim)));
+        if(error>Math.PI/2)continue;
+        const score=error+at.distanceTo(origin)/range*.25; // Prefer the aimed-at actor, with distance as a bounded tie-breaker.
+        if(score>=best||!hasLineOfSight(owner,candidate,true))continue;
+        best=score;target=candidate;point=at;
+      }
+    }
+    if(!target||!point)return false;
+    const direction=point.clone().sub(origin).normalize();
+    const geometry=offhand.geometry?.parameters||{};
+    const sourceTransform={position:origin,planeWidth:geometry.width,planeHeight:geometry.height}; // Use authored offhand plane dimensions without inheriting its mirrored idle rotation.
+    const payload=playerAmmoPayload(itemKey);
+    const volley=spawnVolley(itemKey,owner.x,owner.y,Math.atan2(direction.z,direction.x),'player',owner,payload,Math.asin(THREE.MathUtils.clamp(direction.y,-1,1)),{
+      sourceTransform,textureSource:offhand.material?.map||null,forceHeadshot:true,
+    });
+    if(!volley.some(Boolean))return false;
+    consumeSpecialAmmo(payload);
+    playRangedActionSfx(itemKey,'fire');
+    const enchantment=volley.find(p=>p?.rangedEnchantment)?.rangedEnchantment;
+    if(enchantment)window.EnchantmentSystem?.finishLivingGustImpact?.(enchantment);
+    lastEvent='player:'+itemKey+':quick-throw';
+    return true;
+  }
+
+  function headshotForImpact(actor, start, end, radius) {
+    const zone = headshotZone(actor);
+    const body = zone && actorHitbox(actor);
+    if (!body?.box) return false;
+    const direction = end.clone().sub(start);
+    const length = direction.length();
+    if (length <= AIM_EPSILON) return false;
+    direction.multiplyScalar(1 / length);
+    const far = end.clone().addScaledVector(direction, Math.hypot(body.width, body.height, body.depth) + radius * 2);
+    let crossing;
+    if (body.parts) {
+      // A projectile that first strikes the lower body must not be awarded a
+      // headshot by extending its trajectory through the rider behind it.
+      const lowerHit = segmentHitboxInterval(start,end,body.parts[0],radius);
+      const riderHit = segmentHitboxInterval(start,end,body.parts[1],radius);
+      if (!riderHit || (lowerHit && lowerHit.enter < riderHit.enter)) return false;
+      crossing = segmentHitboxInterval(start,far,body.parts[1],radius);
+    } else {
+      crossing = segmentHitboxInterval(start,far,body,radius);
+    }
+    if (!crossing) return false;
+    const a = start.clone().lerp(far, crossing.enter), b = start.clone().lerp(far, crossing.exit);
+    if (zone.axes) {
+      // Project the sweep into the live head frame, not the unposed body plane.
+      const project = p => {
+        const offset = p.clone().sub(zone.center);
+        return { x:offset.dot(zone.axes[0]), y:offset.dot(zone.axes[1]), z:offset.dot(zone.axes[2]) };
+      };
+      const depth = Math.min(zone.halfWidth,zone.halfHeight);
+      const box = { min:{x:-zone.halfWidth,y:-zone.halfHeight,z:-depth},
+        max:{x:zone.halfWidth,y:zone.halfHeight,z:depth} };
+      return !!segmentHitboxInterval(project(a),project(b),{box},radius);
+    }
+    const delta = b.clone().sub(a);
+    const t = Math.max(0, Math.min(1, zone.center.clone().sub(a).dot(delta) / Math.max(AIM_EPSILON, delta.lengthSq())));
+    return a.addScaledVector(delta, t).distanceToSquared(zone.center) <= (zone.radius + radius) ** 2;
+  }
+
+  function impactPower(p, actor, start, end, radius) {
+    const headshot = p.itemKey !== 'torch' && (p.forceHeadshot===true || headshotForImpact(actor, start, end, radius));
+    const multiplier = headshot ? HEADSHOT_MULTIPLIER : 1;
+    lastHeadshot = { itemKey: p.itemKey, target: actor?.id || actor?.name || actor?.creatureKey || null, headshot, multiplier, radius, conditionalMastery: headshot && !!p.headshotMastery };
+    const bonus = headshot && p.team === 'player' ? p.headshotMastery : null; // No body-shot or NPC headshot inherits the player's conditional build.
+    const afflictions = p.afflictionBonuses || {};
+    const enchantmentPower = p.rangedEnchantment?.modifiers?.affliction ?? 1;
+    const resolved = headshot || enchantmentPower !== 1
+      ? Object.fromEntries(Object.entries(afflictions).map(([id, value]) => [id, value * multiplier * enchantmentPower]))
+      : afflictions;
+    if (bonus) for (const [id, value] of Object.entries(bonus.quickBonusAfflictions || {})) resolved[id] = (resolved[id] || 0) + value * multiplier * enchantmentPower;
+    return { headshot, multiplier, afflictionBonuses: resolved, headshotMastery: bonus };
   }
 
   function actorDebugHitbox(label, actor) {
@@ -1303,7 +1793,7 @@
     const sampledOrigin = projectileOriginFromPosition(sourcePosition); // Reuses the exact release-frame position later handed to spawnProjectile.
     if (sampledOrigin) return sampledOrigin;
     try {
-      const heldPosition = deps?.getHeldRangedWorldTransform?.(itemKey)?.position; // Keeps non-release aim queries on the live held projectile origin when available.
+      const heldPosition = itemKey === 'torch' ? null : deps?.getHeldRangedWorldTransform?.(itemKey)?.position; // A missing torch mesh must not sample the still-equipped ranged slot.
       const heldOrigin = projectileOriginFromPosition(heldPosition); // Converts the held plane's world position into the Vector3 language used by trajectory math.
       if (heldOrigin) return heldOrigin;
     } catch (_) { /* Fall through to the legacy center-height origin when the held visual is unavailable. */ }
@@ -1328,14 +1818,23 @@
   }
 
   function interactionAimRay() {
-    return normalizedAimRay(deps?.getPlayerInteractionRay?.() || deps?.getPlayerAimRay?.());
+    const raw = window.InteractionTargeting?.geometryReady()
+      ? window.InteractionTargeting.getRay()
+      : (deps?.getPlayerInteractionRay?.() || deps?.getPlayerAimRay?.());
+    return normalizedAimRay(raw);
   }
   function focusCandidates(candidates, maxDistanceWorld = 24) {
+    return window.InteractionTargeting?.geometryReady()
+      ? window.InteractionTargeting.focusCandidates(candidates, maxDistanceWorld)
+      : focusBoxCandidates(candidates, maxDistanceWorld); // Standalone editor/test compatibility; one box-intersection implementation.
+  }
+  function focusBoxCandidates(candidates, maxDistanceWorld = 24, acceptHit = null) {
     const cameraRay = interactionAimRay();
     const distance = Math.max(0.01, Number(maxDistanceWorld) || 24);
     if (!cameraRay || !Array.isArray(candidates) || !candidates.length) return null;
     const rayEnd = cameraRay.origin.clone().addScaledVector(cameraRay.direction, distance);
     let nearest = null;
+    const filteredHits = acceptHit ? [] : null; // Only visibility-filtered queries need nearest-first sorting of actual intersections.
     for (const candidate of candidates) {
       const hitbox = candidate?.hitbox?.box ? candidate.hitbox
         : candidate?.box?.isBox3 ? { box: candidate.box }
@@ -1344,13 +1843,19 @@
       const interval = segmentHitboxInterval(cameraRay.origin, rayEnd, hitbox);
       if (!interval || (nearest && interval.enter >= nearest.interval.enter)) continue;
       const middle = (interval.enter + interval.exit) / 2;
-      nearest = {
+      const hit = {
         candidate, interval,
+        rayOrigin: cameraRay.origin, // Used by world interaction occlusion to test the actual reticle segment.
+        rayDirection: cameraRay.direction, // Reuse the actual interaction ray for player-relative reach/facing checks.
         distanceWorld: interval.enter * distance,
         point: cameraRay.origin.clone().lerp(rayEnd, middle),
       };
+      if (filteredHits) filteredHits.push(hit);
+      else nearest = hit;
     }
-    return nearest;
+    if (!filteredHits) return nearest;
+    filteredHits.sort((a,b) => a.interval.enter-b.interval.enter); // Stable sort preserves authored tie order.
+    return filteredHits.find(acceptHit) || null; // Expensive geometry sight only for nearest candidates until one is clear.
   }
 
   function focusedHostile(maxDistanceWorld = 24) {
@@ -1386,7 +1891,10 @@
     let direction = null;
     let targetPoint = null;
     let reticleTarget = null;
-    const cameraRay = normalizedAimRay(deps.getPlayerAimRay?.());
+    const centeredRay = itemKey === 'torch' ? normalizedAimRay(deps.getPlayerInteractionRay?.()) : null; // Torch never inherits a stale equipped-slot ray.
+    const focused = centeredRay && typeof window !== 'undefined' ? window.HobunjiRangedCameraFocus?.rangedInteractionAimTarget?.(itemKey, origin) : null; // Same first-surface resolver as a hatchet, with the actual torch launch origin.
+    const focusedRay = focused ? normalizedAimRay({ origin, direction: focused.direction }) : null; // Match the ordinary weapon's muzzle-converged ray before hostile-volume refinement.
+    const cameraRay = itemKey === 'torch' ? focusedRay || centeredRay : normalizedAimRay(deps.getPlayerAimRay?.());
     const aimRadius = projectileAimRadiusWorld(def); // Reticle prediction shares the decoded opaque hitbox once the projectile art has loaded.
     if (cameraRay) {
       const cameraToMuzzle = origin.clone().sub(cameraRay.origin);
@@ -1405,7 +1913,7 @@
         reticleTarget = nearest.hostile;
       } else {
         const alongMuzzle = cameraToMuzzle.dot(cameraRay.direction);
-        targetPoint = cameraRay.origin.clone().addScaledVector(cameraRay.direction, Math.max(1, alongMuzzle + def.rangeTiles));
+        targetPoint = focusedRay && focused.point ? focused.point.clone() : cameraRay.origin.clone().addScaledVector(cameraRay.direction, Math.max(1, alongMuzzle + def.rangeTiles));
       }
       direction = targetPoint.clone().sub(origin);
       if (direction.lengthSq() < AIM_EPSILON) direction = cameraRay.direction.clone();
@@ -1419,6 +1927,7 @@
     }
     return {
       itemKey, origin, direction, targetPoint, reticleTarget,
+      cameraRaySource: focusedRay ? 'shared-ranged-surface' : centeredRay ? 'camera-centered-interaction' : cameraRay ? 'ranged-aim-fallback' : 'facing-fallback', // Mobile torch diagnostics distinguish the actual input ray.
       angle: Math.atan2(direction.z, direction.x),
       pitch: Math.asin(THREE.MathUtils.clamp(direction.y, -1, 1)),
       aimRadiusPx: aimRadius * deps.TILE,
@@ -1436,16 +1945,16 @@
 
   const activeAmmoDebuffActors = new Set(); // Only afflicted actors need per-frame movement-sensitive shrapnel and expiry updates.
   let nextAmmoDebuffDiscoveryAt = 0; // Low-frequency recovery for effects loaded from saves/legacy writers.
-  function applySpecialAmmoDebuff(entity, ammoId) {
+  function applySpecialAmmoDebuff(entity, ammoId, multiplier = 1) {
     if (!entity || !ammoId) return;
     const now = performance.now();
     if (!entity._rangedAmmoDebuffs) entity._rangedAmmoDebuffs = {};
     if (ammoId === 'shrapnel') {
-      entity._rangedAmmoDebuffs.shrapnelUntil = Math.max(entity._rangedAmmoDebuffs.shrapnelUntil || 0, now + SHRAPNEL_DURATION_MS);
+      extendAmmoDebuff(entity._rangedAmmoDebuffs, 'shrapnel', now, SHRAPNEL_DURATION_MS * multiplier);
       entity._rangedAmmoDebuffs.shrapnelX = entity.x;
       entity._rangedAmmoDebuffs.shrapnelY = entity.y;
     } else if (ammoId === 'concussive') {
-      entity._rangedAmmoDebuffs.disorientUntil = Math.max(entity._rangedAmmoDebuffs.disorientUntil || 0, now + DISORIENT_DURATION_MS);
+      extendAmmoDebuff(entity._rangedAmmoDebuffs, 'disorient', now, DISORIENT_DURATION_MS * multiplier);
     }
     if (Object.keys(entity._rangedAmmoDebuffs).length) activeAmmoDebuffActors.add(entity); // Activation is event-driven.
   }
@@ -1454,8 +1963,16 @@
     if (!entity) return;
     if (!entity._rangedAmmoDebuffs) entity._rangedAmmoDebuffs = {};
     const duration = Math.max(0, Math.min(15000, Number(durationMs) || 0)); // Used to bound impact Sticky duration.
-    entity._rangedAmmoDebuffs.stickyUntil = Math.max(entity._rangedAmmoDebuffs.stickyUntil || 0, performance.now() + duration);
+    extendAmmoDebuff(entity._rangedAmmoDebuffs, 'sticky', performance.now(), duration);
     if (duration > 0) activeAmmoDebuffActors.add(entity); // Sticky cleanup runs only while the actor is affected.
+  }
+  function extendAmmoDebuff(state, key, now, durationMs) {
+    const untilKey = key + 'Until'; // Existing authoritative expiry field used by movement and cleanup.
+    const expiry = now + durationMs; // Only a longer application replaces the effective window.
+    if (expiry > (state[untilKey] || 0)) {
+      state[untilKey] = expiry;
+      state[key + 'DurationMs'] = durationMs; // HUD denominator for this actual application, including headshots.
+    }
   }
   function movementSpeedMultiplier(entity) {
     return entity?._rangedAmmoDebuffs?.stickyUntil > performance.now() ? .2 : 1;
@@ -1480,11 +1997,12 @@
       state.shrapnelY = entity.y;
     } else {
       delete state.shrapnelUntil;
+      delete state.shrapnelDurationMs;
       delete state.shrapnelX;
       delete state.shrapnelY;
     }
-    if (!(state.disorientUntil > now)) delete state.disorientUntil;
-    if (!(state.stickyUntil > now)) delete state.stickyUntil;
+    if (!(state.disorientUntil > now)) { delete state.disorientUntil; delete state.disorientDurationMs; }
+    if (!(state.stickyUntil > now)) { delete state.stickyUntil; delete state.stickyDurationMs; }
     if (!Object.keys(state).length) delete entity._rangedAmmoDebuffs;
   }
 
@@ -1501,10 +2019,35 @@
     }
   }
 
+  // A staged duel shot (js/combat/npc-duel-staging.js) tests its one intended
+  // target instead of sweeping every hostile in the area each flight frame.
+  function stagedTargetHit(target, start, end, projectileRadius, areaId) {
+    if (!target || target.health <= 0 || (target.areaId && target.areaId !== areaId) || target._denHidden) return null;
+    const interval = segmentHitboxInterval(start, end, actorHitbox(target), projectileRadius);
+    return interval ? { creature: target, interval } : null;
+  }
+
   function nearestHostileHit(start, end, projectileRadius, areaId, exclude = null) {
     let nearest = null;
     for (const c of deps.hostileObjects) {
       if (c === exclude || (exclude && c.id != null && c.id === exclude.id) || c.health <= 0 || (c.areaId && c.areaId !== areaId) || c._denHidden) continue;
+      const interval = segmentHitboxInterval(start, end, actorHitbox(c), projectileRadius);
+      if (!interval || (nearest && interval.enter >= nearest.interval.enter)) continue;
+      nearest = { creature: c, interval };
+    }
+    return nearest;
+  }
+
+  function nearestPlayerCompanionHit(start, end, projectileRadius, areaId) {
+    let nearest = null; // Finds the first player-owned ground companion crossed by this enemy projectile.
+    const combatDeps = window.Combat?.deps; // Shared combat state owns the player and his pets, even if ranged injection omitted them.
+    const companions = deps.companionObjects || combatDeps?.companionObjects; // Reuse the live roster instead of allocating a projectile-specific list.
+    const player = deps.player || combatDeps?.player; // Distinguishes player-owned ground companions from NPC-owned hounds.
+    for (const c of companions || []) {
+      if (c.stableRole !== 'companion' || c.isCompanion !== true || c.banditCompanion ||
+          (c.master && c.master !== player) ||
+          c._downed || c._deathTransitionStarted || c.health <= 0 ||
+          (c.areaId && c.areaId !== areaId)) continue; // Shoulder pets, mounts, NPC hounds, downed pets and enemy allies cannot intercept shots.
       const interval = segmentHitboxInterval(start, end, actorHitbox(c), projectileRadius);
       if (!interval || (nearest && interval.enter >= nearest.interval.enter)) continue;
       nearest = { creature: c, interval };
@@ -1528,16 +2071,17 @@
     const t = Math.max(0, Math.min(1, Number(segmentT) || 0));
     const x = p.prevX + (p.x - p.prevX) * t;
     const y = p.prevY + (p.y - p.prevY) * t;
+    const worldY = p.prevWorldY + (p.worldY - p.prevWorldY) * t; // Swept contact height, not the ground below the projectile.
     if (hitCover && p.def?.rangedType === 'thrown' && p.def?.dmgType === 'sharp') {
-      window.AudioSystem?.playThrownCoverChopSfx?.(x, y, p.areaId); // Sharp thrown blades striking cover use the wood-chop recording with world-space falloff.
+      window.AudioSystem?.playThrownCoverChopSfx?.(x, y, p.areaId, worldY); // Sharp thrown blades striking cover use the wood-chop recording with world-space falloff.
       return;
     }
     if (p.def?.rangedType === 'thrown') {
       // Thrown weapons reuse the melee impact family (sharp/blunt) of the same weapon instead of the arrow-hit cue.
-      window.AudioSystem?.playWeaponHitSfx?.(p.def.dmgType, x, y, p.areaId, undefined, 'medium');
+      window.AudioSystem?.playWeaponHitSfx?.(p.def.dmgType, x, y, p.areaId, undefined, 'medium', false, worldY);
       return;
     }
-    window.AudioSystem?.playRangedImpactSfx?.(x, y, p.areaId, p.def?.rangedType === 'blowgun' ? 2 : 1); // Same arrow hit, twice the pitch for darts only.
+    window.AudioSystem?.playRangedImpactSfx?.(x, y, p.areaId, p.def?.rangedType === 'blowgun' ? 2 : 1, worldY); // Same arrow hit, twice the pitch for darts only.
   }
 
   function projectileHit(p, maxSegmentT = 1) {
@@ -1549,33 +2093,46 @@
     const coverHit = rawCoverHit && rawCoverHit.t <= segmentLimit + AIM_EPSILON ? rawCoverHit : null;
     const shatterHit = window.Shattercasks?.projectileHit?.(start,end,projectileRadius,segmentLimit,p.areaId) || null; // Same swept-segment interval as actor/terrain impact: no tunneling or hitting a vase behind cover.
     const falloff = projectileFalloffMultiplier(p);
-    const scaledDamage = p.def.damage * falloff * (Number.isFinite(p.damageScale) ? p.damageScale : 1);
+    const scaledDamage = p.def.damage * falloff * (Number.isFinite(p.damageScale) ? p.damageScale : 1) * (p.rangedEnchantment?.modifiers?.damage ?? 1);
     const damage = p.team === 'player' && p.def.rangedType === 'thrown'
       ? Math.max(0, scaledDamage)
       : Math.max(1, scaledDamage);
-    const knockbackPxS = p.def.knockbackPxS * p.knockbackMul * falloff;
+    const knockbackPxS = p.def.knockbackPxS * p.knockbackMul * falloff * (p.rangedEnchantment?.modifiers?.knockback ?? 1);
     if (p.team === 'player') {
       let nearest = nearestHostileHit(start, end, projectileRadius, p.areaId);
       if (nearest && nearest.interval.enter > segmentLimit + AIM_EPSILON) nearest = null;
       const fireLimit = Math.min(segmentLimit, coverHit?.t ?? segmentLimit, shatterHit?.t ?? segmentLimit, nearest?.interval.enter ?? segmentLimit);
       window.DungeonFire?.contactProjectile?.(p, start, end, fireLimit, projectileRadius); // Fire-reactive mechanisms obey the same swept, occlusion-capped projectile path.
+      if (p.itemKey === 'torch' && p.dungeonFire) {
+        // Player projectiles return from this branch. Torch contacts must run here,
+        // before cover/actor early returns, and only up to the first physical hit.
+        window.BanditCamps?.igniteTorchSegment?.(p.areaId,start,end,fireLimit,projectileRadius);
+        window.TribeCamps?.igniteTorchSegment?.(p.areaId,start,end,fireLimit,projectileRadius);
+        window.DevRandomRuinHitPuzzles?.contactAdventuringTorchSegment?.(start,end,fireLimit,projectileRadius);
+      }
       if (coverHit && (!nearest || coverHit.t <= nearest.interval.enter) && (!shatterHit || coverHit.t <= shatterHit.t)) {
         playProjectileImpactSfx(p, coverHit.t, true);
         return { kind: 'cover', t: coverHit.t, coverHit };
       }
       if (shatterHit && (!nearest || shatterHit.t <= nearest.interval.enter)) {
-        window.Shattercasks.hitProjectile(shatterHit, true); // The player projectile branch proves wearer ownership for Flaskmaster; enemy projectiles never pass true.
+        window.Shattercasks.hitProjectile(shatterHit, true, p.owner || deps.player, {knockbackPxS,direction:{x:end.x-start.x,z:end.z-start.z}}); // The player projectile branch proves wearer ownership for Flaskmaster; enemy projectiles never pass true.
         playProjectileImpactSfx(p,shatterHit.t);
         return {kind:'actor',t:shatterHit.t,shattercask:true};
       }
       if (!nearest) return null;
       const c = nearest.creature;
+      const power = impactPower(p, c, start, end, projectileRadius); // Winning actor only, after all cover checks.
       const healthBefore = Math.max(0, Number(c?.health) || 0); // Used after damage to detect the exact lethal ranged transition even though RangedWeapons owns its own damageCreature reference.
       playProjectileImpactSfx(p, nearest.interval.enter);
       // RangedWeapons.init receives separate deps from Combat.init. Use the live Combat damage adapter for player shots so wearable combat modifiers, skill/mastery interceptors, and damage attribution see the same hit. Enemy friendly-fire remains on the original independent callback.
       const playerDamageCreature = window.Combat?.deps?.damageCreature || deps.damageCreature; // Live player-shot damage route; the bare callback is a safe fallback during isolated module tests.
-      playerDamageCreature(c, damage, p.prevX, p.prevY, knockbackPxS, { tag: 'sharp', ranged: true, rangedItemKey: p.itemKey, ammoId: p.ammoId, attacker: deps.player, rangedTrinketDamageMultiplier: p.rangedTrinketDamageMultiplier, afflictionBonuses: p.afflictionBonuses, attackPower: Number(p.def?.attackPower) || 12, footingDamageMultiplier: p.footingDamageMultiplier });
-      applySpecialAmmoDebuff(c, p.specialAmmoId);
+      const applyPlayerHit = () => playerDamageCreature(c, damage * (p.masteryDamageMultiplier ?? 1) * power.multiplier * Math.max(0, 1 + (power.headshotMastery?.stats?.damageMul || 0)), p.prevX, p.prevY, knockbackPxS * power.multiplier * Math.max(0, 1 + (power.headshotMastery?.stats?.knockbackMul || 0)), { tag: 'sharp', ranged: true, headshot: power.headshot, rangedHeadshotMastery: power.headshotMastery, rangedItemKey: p.itemKey, ammoId: p.ammoId, attacker: p.owner || deps.player, rangedTrinketDamageMultiplier: p.rangedTrinketDamageMultiplier, afflictionBonuses: power.afflictionBonuses, attackPower: Number(p.def?.attackPower) || 12, footingDamageMultiplier: p.footingDamageMultiplier });
+      if (p.attackOutcomeGroup && window.ResourceSystem?.withAttackOutcome) window.ResourceSystem.withAttackOutcome(p.attackOutcomeGroup.outcome, applyPlayerHit); else applyPlayerHit();
+      const actualDamage = Math.max(0, healthBefore - Math.max(0, Number(c?.health) || 0));
+      const es = window.EnchantmentSystem;
+      if (p.itemKey !== 'torch' && es?.applyRangedImpact) es.applyRangedImpact(p.owner || deps.player, c, p.itemKey, actualDamage, power.headshot, p.rangedEnchantment);
+      else if (p.itemKey !== 'torch') es?.applyRangedSpiritHeal?.(p.owner || deps.player, c, p.itemKey, actualDamage); // Compatibility with older standalone combat fixtures.
+      applySpecialAmmoDebuff(c, p.specialAmmoId, power.multiplier);
       const killed = healthBefore > 0 && Math.max(0, Number(c?.health) || 0) <= 0; // Used to route mastery only on kills, matching mastery-policy's combat progression contract.
       const masteryPolicy = window.HobunjiMasteryPolicy; // Used to bypass the absent production awardRangedMastery callback while retaining it as a compatibility fallback.
       if (killed && typeof masteryPolicy?.recordRangedKill === 'function') masteryPolicy.recordRangedKill(p.itemKey, c, healthBefore);
@@ -1583,11 +2140,25 @@
       return { kind: 'actor', t: nearest.interval.enter, actor: c };
     }
 
-    const rawPlayerInterval = segmentHitboxInterval(start, end, actorHitbox(deps.player), projectileRadius);
-    const playerInterval = rawPlayerInterval && rawPlayerInterval.enter <= segmentLimit + AIM_EPSILON ? rawPlayerInterval : null;
-    let friendly = nearestHostileHit(start, end, projectileRadius, p.areaId, p.owner);
+    // Any player the segment crosses can be struck, nearest first — not only the local avatar.
+    // Remote players are skipped when known to be in another area (the local one never is: single-player behaviour is unchanged).
+    let playerInterval = null, struckPlayer = deps.player;
+    for (const pl of deps.players || window.ActorRegistry?.getPlayers?.() || [deps.player]) {
+      if (!pl || pl === p.owner) continue;
+      if (pl !== deps.player && p.areaId != null && window.ActorRegistry?.areaOf?.(pl) != null && window.ActorRegistry.areaOf(pl) !== p.areaId) continue;
+      const iv = segmentHitboxInterval(start, end, actorHitbox(pl), projectileRadius);
+      if (iv && iv.enter <= segmentLimit + AIM_EPSILON && (!playerInterval || iv.enter < playerInterval.enter)) { playerInterval = iv; struckPlayer = pl; }
+    }
+    let friendly = p.stagedTarget
+      ? stagedTargetHit(p.stagedTarget, start, end, projectileRadius, p.areaId)
+      : nearestHostileHit(start, end, projectileRadius, p.areaId, p.owner);
     if (friendly && friendly.interval.enter > segmentLimit + AIM_EPSILON) friendly = null;
-    let nearest = playerInterval ? { kind: 'player', interval: playerInterval, actor: deps.player } : null;
+    let nearest = playerInterval ? { kind: 'player', interval: playerInterval, actor: struckPlayer } : null;
+    const petHit = nearestPlayerCompanionHit(start, end, projectileRadius, p.areaId); // Ground companions are separate actors, not part of the player hitbox.
+    if (petHit && petHit.interval.enter <= segmentLimit + AIM_EPSILON &&
+        (!nearest || petHit.interval.enter < nearest.interval.enter)) {
+      nearest = { kind: 'companion', interval: petHit.interval, actor: petHit.creature };
+    }
     if (friendly && (!nearest || friendly.interval.enter < nearest.interval.enter)) {
       nearest = { kind: 'hostile', interval: friendly.interval, actor: friendly.creature };
     }
@@ -1598,22 +2169,32 @@
       return { kind: 'cover', t: coverHit.t, coverHit };
     }
     if (shatterHit && (!nearest || shatterHit.t <= nearest.interval.enter)) {
-      window.Shattercasks.hitProjectile(shatterHit);
+      window.Shattercasks.hitProjectile(shatterHit, false, p.owner, {knockbackPxS,direction:{x:end.x-start.x,z:end.z-start.z}});
       playProjectileImpactSfx(p,shatterHit.t);
       return {kind:'actor',t:shatterHit.t,shattercask:true};
     }
     if (!nearest) return null;
+    const power = impactPower(p, nearest.actor, start, end, projectileRadius); // NPC and player targets use the same headshot classification.
     playProjectileImpactSfx(p, nearest.interval.enter);
-    if (nearest.kind === 'hostile') {
-      friendlyFireHits++;
-      deps.damageCreature(nearest.actor, damage, p.prevX, p.prevY, knockbackPxS, { tag: 'sharp', ranged: true, rangedItemKey: p.itemKey, ammoId: p.ammoId, friendlyFire: true, attacker: p.owner || undefined, afflictionBonuses: p.afflictionBonuses, attackPower: Number(p.def?.attackPower) || 12, footingDamageMultiplier: p.footingDamageMultiplier });
-      applySpecialAmmoDebuff(nearest.actor, p.specialAmmoId);
-      lastEvent = `friendly-fire:${p.owner?.id || 'enemy'}->${nearest.actor.id || nearest.actor.name || 'hostile'}`;
+    if (nearest.kind === 'hostile' || nearest.kind === 'companion') {
+      const friendlyFire = nearest.kind === 'hostile'; // A ground pet hit is hostile damage, not allied-projectile friendly fire.
+      if (friendlyFire) friendlyFireHits++;
+      const applyActorHit = () => deps.damageCreature(nearest.actor, damage * power.multiplier, p.prevX, p.prevY, knockbackPxS * power.multiplier, {
+        tag: 'sharp', ranged: true, headshot: power.headshot, rangedItemKey: p.itemKey, ammoId: p.ammoId,
+        friendlyFire, attacker: p.owner || undefined, afflictionBonuses: power.afflictionBonuses,
+        attackPower: Number(p.def?.attackPower) || 12, footingDamageMultiplier: p.footingDamageMultiplier,
+      });
+      if (p.attackOutcomeGroup && window.ResourceSystem?.withAttackOutcome) window.ResourceSystem.withAttackOutcome(p.attackOutcomeGroup.outcome, applyActorHit); else applyActorHit();
+      applySpecialAmmoDebuff(nearest.actor, p.specialAmmoId, power.multiplier);
+      if (friendlyFire) lastEvent = `friendly-fire:${p.owner?.id || 'enemy'}->${nearest.actor.id || nearest.actor.name || 'hostile'}`; // Preserve the established friendly-fire diagnostic format.
+      else lastEvent = `enemy-pet-hit:${p.owner?.id || 'enemy'}->${nearest.actor.id || nearest.actor.name || 'creature'}`; // Separate mobile-readable proof of hits on the player's ground pet.
       return { kind: 'actor', t: nearest.interval.enter, actor: nearest.actor };
     }
-    deps.damagePlayer(damage, p.prevX, p.prevY, knockbackPxS, { tag: 'sharp', ranged: true, afflictionBonuses: p.afflictionBonuses, attackPower: Number(p.def?.attackPower) || 12, footingDamageMultiplier: p.footingDamageMultiplier, attacker: p.owner || null });
-    applySpecialAmmoDebuff(deps.player, p.specialAmmoId);
-    return { kind: 'actor', t: nearest.interval.enter, actor: deps.player };
+    const playerHitOpts = { tag: 'sharp', ranged: true, headshot: power.headshot, afflictionBonuses: power.afflictionBonuses, attackPower: Number(p.def?.attackPower) || 12, footingDamageMultiplier: p.footingDamageMultiplier, attacker: p.owner || null };
+    const applyRangedPlayerHit = () => window.DamageAuthority ? window.DamageAuthority.hit(nearest.actor, damage * power.multiplier, p.prevX, p.prevY, knockbackPxS * power.multiplier, playerHitOpts) : deps.damagePlayer(damage * power.multiplier, p.prevX, p.prevY, knockbackPxS * power.multiplier, playerHitOpts); // Actual victim's damage authority.
+    if (p.attackOutcomeGroup && window.ResourceSystem?.withAttackOutcome) window.ResourceSystem.withAttackOutcome(p.attackOutcomeGroup.outcome, applyRangedPlayerHit); else applyRangedPlayerHit();
+    applySpecialAmmoDebuff(nearest.actor, p.specialAmmoId, power.multiplier);
+    return { kind: 'actor', t: nearest.interval.enter, actor: nearest.actor };
   }
 
   // Projectile orientation begins from the exact immutable launch frame.
@@ -1640,7 +2221,7 @@
     }
     p.facePivot.rotation.z = 0;
     if (p.lockLaunchAlignment) {
-      p.facePivot.rotation.y = 0; // Fishing Spear keeps the exact sampled held-plane release basis; only the whole launch frame bends with the physical ballistic arc above.
+      p.facePivot.rotation.y = 0; // Legacy authored locked projectiles keep their launch-frame facing.
       return;
     }
 
@@ -1665,15 +2246,24 @@
     p.facePivot.rotation.y = p.faceTwistRad;
   }
 
+  function settleProjectileAttack(p, cancelled = false) {
+    const group = p.attackOutcomeGroup; // Cleared once at the real terminal impact/range/retirement boundary.
+    if (!group) return;
+    p.attackOutcomeGroup = null;
+    group.cancelled ||= cancelled;
+    if (--group.remaining === 0) window.ResourceSystem?.finishAttackOutcome?.(group.outcome, group.cancelled && !group.outcome.contact);
+  }
+
   function disposeProjectile(p) {
     if (!p || p.dead) return;
+    settleProjectileAttack(p, true); // Area transfers and owner retirement are not misses.
     window.DungeonFire?.disposeProjectile?.(p); // Remove attached embers and detached flame zones before projectile geometry is released.
     p.dead = true;
+    p.mesh.userData.projectileRetired = true;
     p.mesh.parent?.remove(p.mesh);
     p.mesh.traverse(child => {
-      child.geometry?.dispose?.();
-      child.material?.map?.dispose?.();
-      child.material?.dispose?.();
+      releaseProjectileGeometry(child.geometry);
+      releaseProjectileMaterial(child.material);
     });
     disposeProjectileTrails(p);
   }
@@ -1722,23 +2312,35 @@
       const sweptTerrainImpact = terrainImpactForStep(p); // Uses the same height-aware collision for player and hostile shots.
       const hit = projectileHit(p, sweptTerrainImpact?.t ?? 1); // Ground/solid terrain caps the actor sweep so a curved shot cannot damage something behind the first terrain contact.
       if (hit?.kind === 'actor') {
+        if (hit.shattercask && p.attackOutcomeGroup) p.attackOutcomeGroup.outcome.contact = true; // A struck burden is not empty air.
+        settleProjectileAttack(p);
         disposeProjectile(p);
         continue;
       }
       const terrainImpact = hit?.kind === 'cover' ? hit : sweptTerrainImpact;
       if (terrainImpact) {
+        settleProjectileAttack(p);
+        hit?.coverHit?.onImpact?.(); // A cover target reacts only once the live sweep selects it as the impact.
         const fraction = THREE.MathUtils.clamp(Number(terrainImpact.t) || 0, 0, 1); // Collision fraction identifies the last real terrain impact in world coordinates.
         lastTerrainImpact = {
           team: p.team, kind: terrainImpact.kind, weapon: p.itemKey, area: p.areaId,
+          coverKind: terrainImpact.coverHit?.kind ?? null, coverKey: terrainImpact.coverHit?.key ?? null, // Mobile diagnostics identify which cover or dungeon target stopped the shot.
           x: THREE.MathUtils.lerp(p.prevX, p.x, fraction) / deps.TILE,
           y: THREE.MathUtils.lerp(p.prevWorldY, p.worldY, fraction),
           z: THREE.MathUtils.lerp(p.prevY, p.y, fraction) / deps.TILE,
         };
+        // Only a burning adventuring torch's real ground/support collision starts the 3x3 tile fire.
+        if(p.itemKey==='torch'&&p.dungeonFire&&p.team==='player'&&hit?.kind!=='cover'){
+          const point=lastTerrainImpact;
+          const floorY=liquidImpactSurfaceY(terrainImpact.kind,point,projectileCollisionRadiusWorld(p),p.prevWorldY,p.worldY,p.areaId);
+          if(Number.isFinite(floorY))window.PersistentGroundFire?.ignite?.({area:p.areaId,x:point.x,z:point.z,y:floorY,square3x3:true,source:'adventuringTorch',killCreditAttacker:p.owner||deps.player});
+        }
         if (hit?.kind !== 'cover') playProjectileImpactSfx(p, terrainImpact.t, true);
         if (!embedProjectile(p, terrainImpact)) disposeProjectile(p);
         continue;
       }
       if (p.flightDistancePx >= p.maxDistancePx) {
+        settleProjectileAttack(p);
         disposeProjectile(p);
         continue;
       }
@@ -1751,12 +2353,64 @@
   // alone can't tell a level shot from one that needs to climb toward a
   // player up a tree. Mirrors playerAimSolution's own pitch derivation and
   // reuses the same muzzle-height convention as spawnProjectile's origin.
+  // Staged duels aim from the two fighters' ground heights instead of building
+  // both portrait hitboxes every frame; the arc reads the same at a distance.
+  function stagedAimPitch(c, target) {
+    const fromY = Number(deps.worldSurfaceY?.(c.x, c.y)) || 0;
+    const toY = Number(deps.worldSurfaceY?.(target.x, target.y)) || 0;
+    return Math.atan2(toY - fromY, Math.max(Math.hypot(target.x - c.x, target.y - c.y) / deps.TILE, AIM_EPSILON));
+  }
+
+  // Staged sight refreshes on a timer: in a duel both fighters keep moving, so
+  // the movement-invalidated cache in banditLosStatus missed nearly every frame.
+  const STAGED_LOS_REFRESH_MS = 900;
+  function stagedLosStatus(c, target, def) {
+    const now = performance.now();
+    const area = deps.getCurrentArea?.();
+    const cached = c._rangedStagedLos;
+    if (cached && cached.target === target && cached.area === area && now - cached.at < STAGED_LOS_REFRESH_MS) return cached.result;
+    const result = computeBanditLos(c, target, def);
+    c._rangedStagedLos = { at: now, area, target, result };
+    c._rangedLosDebug = { ...result, staged: true, at: now };
+    return result;
+  }
+
+  // Both fighters offscreen: no load/fire animation or projectile, only the
+  // same cadence, stamina and a damage roll.
+  function abstractBanditVolley(c, target, itemKey, def, staging) {
+    const aimAngle = Math.atan2(target.y - c.y, target.x - c.x);
+    c.facing = aimAngle;
+    if (c._rangedCooldownT > 0) return { aimAngle, moving: false, handled: true };
+    if (def.rangedType !== 'thrown' && !isLoaded(itemKey, c)) {
+      spendRangedLoadStamina(c, itemKey, def);
+      setLoaded(itemKey, true, c);
+      c._rangedCooldownT = Math.max(0.18, Number(def.reloadDurationS) || 0);
+      return { aimAngle, moving: false, handled: true };
+    }
+    if (def.rangedType !== 'thrown') setLoaded(itemKey, false, c);
+    const chargeS = def.rangedType === 'thrown' ? Math.max(0, Number(def.chargeWindupS) || 0) : 0;
+    if (chargeS > 0) {
+      // Hidden throws commit the same full pose cost as visible throws; ResourceSystem applies the actor's own perk once.
+      window.ResourceSystem?.spendStamina?.(c, chargeStaminaCostForPose(1), `${def.label} charge`, {
+        actionKind: 'offensiveHeldCharge', abilityId: 'thrownWeapon',
+      });
+    }
+    c._rangedCooldownT = chargeS + Math.max(0.01, Number(def.fireDurationS) || 0.01) + 0.55; // Same cadence as a visible fire action plus its 0.55 s recovery.
+    if (staging.rollAbstractHit(target)) {
+      const count = Math.max(1, Math.round(def.projectileCount || 1));
+      deps.damageCreature(target, Math.max(1, def.damage * count), c.x, c.y, def.knockbackPxS, {
+        tag: 'sharp', ranged: true, rangedItemKey: itemKey, friendlyFire: true, attacker: c, stagedDuel: true, attackPower: Number(def.attackPower) || 12, footingDamageMultiplier: 0, // Ordinary NPC projectiles have zero Footing damage in the visible path too.
+      });
+    }
+    return { aimAngle, moving: false, handled: true };
+  }
+
   function banditAimPitch(c, targetPlayer) {
     const { start, end } = banditLosSegment(c, targetPlayer); // Shot pitch and NPC sight use the same world-space portrait centers.
     return Math.atan2(end.y - start.y, Math.max(Math.hypot(end.x - start.x, end.z - start.z), AIM_EPSILON));
   }
 
-  function beginBanditAction(c, kind, targetPlayer) {
+  function beginBanditAction(c, kind, targetPlayer, staged = false) {
     const itemKey = c.def.rangedWeaponKey;
     const def = defFor(itemKey);
     if (!def) return;
@@ -1771,8 +2425,9 @@
       spendRangedLoadStamina(c, itemKey, def);
       setRangedLoadRegenBlocked(c, true);
     }
-    c._rangedAimAngle = Math.atan2(targetPlayer.y - c.y, targetPlayer.x - c.x);
-    c._rangedAimPitch = banditAimPitch(c, targetPlayer);
+    // Reload starts at the current facing; the active action advances aim at the shared rate.
+    c._rangedAimAngle = kind === 'load' ? (c.facing || 0) : Math.atan2(targetPlayer.y - c.y, targetPlayer.x - c.x);
+    c._rangedAimPitch = kind === 'load' ? (c._rangedAimPitch || 0) : (staged ? stagedAimPitch(c, targetPlayer) : banditAimPitch(c, targetPlayer));
     if (kind === 'load') playRangedActionSfx(itemKey, 'load', c);
     lastEvent = `${c.id}:${itemKey}:${kind}-start`;
   }
@@ -1790,7 +2445,7 @@
     return true;
   }
 
-  function sceneGeometrySightBlock(segment) {
+  function sceneGeometrySightBlock(segment, ignoredOwner = null) {
     const obstacles = deps.getSightOccluders?.() || [];
     if (!obstacles.length) return null;
     _enemySightDirection.subVectors(segment.end, segment.start);
@@ -1802,8 +2457,30 @@
     _enemySightRaycaster.far = Math.max(0.02, distance - 0.03); // Ignore the observer and target's own surface volumes.
     _enemySightHits.length = 0;
     _enemySightRaycaster.intersectObjects(obstacles, true, _enemySightHits);
-    const hit = _enemySightHits.find(entry => entry?.object && sightObjectIsVisible(entry.object));
+    const hit = _enemySightHits.find(entry => entry?.object && sightObjectIsVisible(entry.object) && !belongsToInteractionOwner(entry.object,ignoredOwner));
     return hit ? { clear: false, kind: 'geometry', id: hit.object.name || 'opaque-geometry' } : null;
+  }
+
+  function belongsToInteractionOwner(object,owner) {
+    if(!owner)return false;
+    for(let node=object;node;node=node.parent)if(node===owner)return true;
+    return false;
+  }
+
+  // Opt-in for world mechanisms: ordinary social/hostile focus keeps its existing rules.
+  function interactionSightClear(hit,owner) {
+    if(!hit?.rayOrigin||!hit?.rayDirection||!Number.isFinite(hit.distanceWorld))return false;
+    const distance=Math.max(0,hit.distanceWorld-.035); // End just before the selected volume, not inside its own solid geometry.
+    if(distance<.04)return true;
+    const start=hit.rayOrigin,end=start.clone().addScaledVector(hit.rayDirection,distance);
+    const shaftT=shaftCoverT(start,end,0);
+    if(shaftT!==null&&shaftT<.985)return false;
+    if(sceneGeometrySightBlock({start,end},owner))return false;
+    const coverQuery=window.NearbyVolumeCollision?.segmentSightHit||window.NearbyVolumeCollision?.segmentHit;
+    const cover=coverQuery?.call(window.NearbyVolumeCollision,start,end,0,owner);
+    if(cover&&cover.t<.985&&!belongsToInteractionOwner(cover.object,owner))return false;
+    const floorT=dynamicSupportHitT(start,end,0);
+    return floorT===null||floorT>=.985;
   }
 
   function computeBanditLos(c, targetPlayer, def) {
@@ -1820,7 +2497,7 @@
     if (supportT !== null && supportT < 0.985) return { clear: false, kind: 'floor', id: 'elevated-floor' };
 
     let ally = null;
-    for (const other of (deps.hostileObjects || [])) {
+    for (const other of (def.ignoreActors ? [] : (deps.hostileObjects || []))) {
       if (other === c || other === targetPlayer || (c.id != null && other.id === c.id) || other.health <= 0 || (other.areaId && other.areaId !== deps.getCurrentArea())) continue; // The opposing tribe hunter is the intended target, not an allied blocker.
       const interval = segmentHitboxInterval(segment.start, segment.end, actorHitbox(other), radiusWorld);
       if (!interval || interval.enter <= 0.02 || interval.enter >= 0.985 || (ally && interval.enter >= ally.interval.enter)) continue;
@@ -1837,6 +2514,14 @@
     if (distancePx > 0.001) {
       const ux = dxPx / distancePx, uy = dyPx / distancePx;
       const sampleCount = Math.max(2, Math.ceil(distancePx / stepPx)); // Always inspect at least the midpoint, including very close doorways.
+      const firstT=1/sampleCount,lastT=(sampleCount-1)/sampleCount; // Preserve the original endpoint exclusions.
+      const groundT = deps.projectileGridGround === true
+        ? window.WorldCollision?.gridGroundSegmentHit?.(
+          {x:(c.x+dxPx*firstT)/deps.TILE,y:segment.start.y+dWorldY*firstT,z:(c.y+dyPx*firstT)/deps.TILE},
+          {x:(c.x+dxPx*lastT)/deps.TILE,y:segment.start.y+dWorldY*lastT,z:(c.y+dyPx*lastT)/deps.TILE},
+          radiusWorld,deps.worldSurfaceY,deps.TILE,deps.getCurrentArea())
+        : undefined; // Unproven or continuous floor adapters still sample.
+      const groundAtT=groundT==null?groundT:firstT+(lastT-firstT)*groundT; // Original sightline fraction.
       for (let i = 1; i < sampleCount; i++) {
         const travel = distancePx * i / sampleCount;
         const x = c.x + ux * travel;
@@ -1845,9 +2530,13 @@
         if (window.InteriorDoorTiles?.blocksBox?.(deps.getCurrentArea(), x / deps.TILE, y / deps.TILE, radiusWorld, rayWorldY)) {
           return { clear: false, kind: 'door', id: 'closed-interior-door' }; // Closed authored doors are separate from the terrain grid and need their own opaque test.
         }
-        const groundY = deps.worldSurfaceY?.(x, y); // Raised walkable terrain also occludes lower shot lines.
-        if (Number.isFinite(groundY) && rayWorldY - radiusWorld <= groundY + 0.08) return { clear: false, kind: 'ground', id: 'raised-terrain' };
-        if (typeof deps.canOccupyAt === 'function' && !deps.canOccupyAt(x, y, radiusWorld * deps.TILE, rayWorldY)) {
+        if(groundAtT!==undefined){
+          if(groundAtT!==null&&groundAtT<=i/sampleCount+1e-12)return {clear:false,kind:'ground',id:'raised-terrain'};
+        }else{
+          const groundY=deps.worldSurfaceY?.(x,y); // Continuous/native floor fallback.
+          if(Number.isFinite(groundY)&&rayWorldY-radiusWorld<=groundY+.08)return {clear:false,kind:'ground',id:'raised-terrain'};
+        }
+        if (typeof deps.canOccupyAt === 'function' && !deps.canOccupyAt(x, y, radiusWorld * deps.TILE, rayWorldY, 'projectile')) {
           return { clear: false, kind: 'tile', id: 'solid-tile' };
         }
       }
@@ -1873,6 +2562,14 @@
     return result;
   }
 
+  // Rare placement query: reuse real world occluders but not moving humanoids.
+  function hasTerrainLineOfSight(observer,x,y,height=.55){
+    if(!deps||!observer||!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(height)||!deps.worldSurfaceY)return true;
+    const surface=deps.worldSurfaceY(x,y);
+    if(!Number.isFinite(surface))return true;
+    const target={x,y,__targetableHitbox:()=>({center:new THREE.Vector3(x/deps.TILE,surface+height,y/deps.TILE)})};
+    return computeBanditLos(observer,target,{projectileRadiusPx:0,losTerrainStepTiles:.25,ignoreActors:true}).clear===true;
+  }
   function hasLineOfSight(observer, target, forceRefresh = false) {
     if (!deps || !observer || !target) return true; // Missing optional runtime dependencies must not make every hostile blind.
     const now = performance.now();
@@ -1895,7 +2592,7 @@
     return !!result.clear;
   }
 
-  function repositionBanditForLos(c, targetPlayer, def, dt, los) {
+  function repositionBanditForLos(c, targetPlayer, def, dt, los, staged = false) {
     const dx = targetPlayer.x - c.x, dy = targetPlayer.y - c.y;
     const distance = Math.hypot(dx, dy) || 1;
     const nx = dx / distance, ny = dy / distance;
@@ -1908,8 +2605,9 @@
     const moving = deps.moveCreatureToward(c, targetX, targetY, c.def.chaseSpeed, dt);
     if (Math.hypot(c.x - beforeX, c.y - beforeY) < 0.01) c._rangedLosSide = -side;
     c._rangedAimAngle = Math.atan2(targetPlayer.y - c.y, targetPlayer.x - c.x);
-    c._rangedAimPitch = banditAimPitch(c, targetPlayer);
+    c._rangedAimPitch = staged ? stagedAimPitch(c, targetPlayer) : banditAimPitch(c, targetPlayer);
     c.facing = c._rangedAimAngle;
+    if (staged) { losRepositions++; return moving; } // Skip the per-frame debug object copy as well.
     c._rangedLosDebug = { ...(c._rangedLosDebug || los), repositioning: true, side: c._rangedLosSide, at: performance.now() };
     losRepositions++;
     return moving;
@@ -1939,11 +2637,27 @@
     const def = defFor(itemKey);
     if (!def || !targetPlayer) return null;
     c._rangedCooldownT = Math.max(0, (c._rangedCooldownT || 0) - dt);
+    // NPC-vs-NPC fight the player is not part of (js/combat/npc-duel-staging.js).
+    const staging = window.NpcDuelStaging;
+    const staged = !!staging?.engage?.(c, targetPlayer);
     const action = c._rangedAction;
     if (action) {
+      const previousActionT = action.t; // Prevent aim from advancing beyond the actual release instant.
       action.t += dt;
-      c._rangedAimAngle = Math.atan2(targetPlayer.y - c.y, targetPlayer.x - c.x);
-      c._rangedAimPitch = banditAimPitch(c, targetPlayer);
+      if (action.kind !== 'fire' || ((c.rosterRecord?.mountSpecies || c.avatarRef?.riderMount) && !action.fired)) {
+        const yaw = Math.atan2(targetPlayer.y - c.y, targetPlayer.x - c.x); // Mounted shooters track until release; unmounted fire owns its initial aim.
+        const pitch = staged ? stagedAimPitch(c, targetPlayer) : banditAimPitch(c, targetPlayer); // Desired vertical aim.
+        const combat = window.Combat; // Shared tracking and recovery owner.
+        const distanceTiles = Math.hypot(targetPlayer.x - c.x, targetPlayer.y - c.y) / deps.TILE; // Tracking distance.
+        const recovery = combat?.postAttackTurnMultiplier?.(c) ?? 1; // Recovery speed.
+        const trackingDt = action.kind === 'fire' ? Math.min(dt, Math.max(0, (action.releaseAtS ?? action.durationS * fireReleaseFrac(def)) - previousActionT)) : dt; // Only the pre-release portion may track.
+        const currentYaw = c._rangedAimAngle ?? c.facing ?? 0; // Previous aim.
+        const yawDelta = Math.atan2(Math.sin(yaw - currentYaw), Math.cos(yaw - currentYaw)); // Shortest yaw error.
+        const pitchDelta = pitch - (c._rangedAimPitch || 0); // Pitch error.
+        c._rangedAimAngle = currentYaw + (combat?.alignmentTurnStep?.(yawDelta, trackingDt, distanceTiles, recovery) ?? yawDelta);
+        c._rangedAimPitch = (c._rangedAimPitch || 0) + (combat?.alignmentTurnStep?.(pitchDelta, trackingDt, distanceTiles, recovery) ?? pitchDelta);
+      }
+      c.facing = c._rangedAimAngle ?? c.facing ?? 0; // Rendered aim and projectile yaw share one owner.
       if (action.kind === 'fire' && action.chargeDurationS > 0) {
         const chargePose = Math.max(0, Math.min(1, action.t / action.chargeDurationS)); // NPC thrown holds spend against the same pose-based cost curve as player Charged Breaker.
         const targetPaid = chargeStaminaCostForPose(chargePose);
@@ -1960,7 +2674,8 @@
         action.fired = true;
         if (def.rangedType !== 'thrown') setLoaded(itemKey, false, c); // A thrown weapon never enters the reload state; a fresh throwable is available after recovery.
         playRangedActionSfx(itemKey, 'fire', c);
-        spawnVolley(itemKey, c.x, c.y, c._rangedAimAngle, 'bandit', c, null, c._rangedAimPitch || 0);
+        spawnVolley(itemKey, c.x, c.y, c._rangedAimAngle, 'bandit', c, null, c._rangedAimPitch || 0, staged ? { stagedTarget: targetPlayer } : null);
+        if (staged) staging.noteStagedShot();
       }
       if (action.t >= action.durationS) {
         if (action.kind === 'load') {
@@ -1978,27 +2693,55 @@
     // distToPlayer is horizontal-only, so a target hiding straight overhead
     // (up a tree) reads as "close" even though melee can't actually touch
     // them — only drop to melee once melee could really land the hit.
-    const ledgeSeparated = distToPlayer < minRange && ledgesBlockMeleeApproach(c, targetPlayer); // Don't switch to an impossible melee path just because two ledges are horizontally close.
+    const ledgeSeparated = !staged && distToPlayer < minRange && ledgesBlockMeleeApproach(c, targetPlayer); // Don't switch to an impossible melee path just because two ledges are horizontally close.
     c._rangedLedgeSeparation = ledgeSeparated; // Read by mobile NPC ranged diagnostics.
-    if (distToPlayer < minRange && canMeleeReach(c, targetPlayer) && !ledgeSeparated) { c._rangedMode = false; return null; }
+    if (distToPlayer < minRange && (staged || canMeleeReach(c, targetPlayer)) && !ledgeSeparated) { c._rangedMode = false; return null; } // A staged duel skips the ledge/reach probes.
     c._rangedMode = true;
     const aimAngle = Math.atan2(targetPlayer.y - c.y, targetPlayer.x - c.x);
+    const ordinaryBandit = c.enemyLoadoutKind?.startsWith('bandit:') === true; // Special archer/caster encounter variants retain their authored ranged standoff behavior.
     if (distToPlayer > maxRange) {
-      return { aimAngle, moving: false, handled: true, holdingRange: true }; // Keep ranged troops at their post instead of closing distance; their independent home leash still governs retreat/return behavior.
+      if (!ordinaryBandit) return { aimAngle, moving: false, handled: true, holdingRange: true };
+      const moving = deps.moveCreatureToward(c, targetPlayer.x, targetPlayer.y, c.def.chaseSpeed, dt); // Out-of-range bandits close ground rather than stand outside their shooting envelope.
+      c._banditTactic = 'ranged-pursuit';
+      return { aimAngle, moving, handled: true, holdingRange: !moving };
     }
 
+    if (staged && staging.bothHidden(c, targetPlayer)) return abstractBanditVolley(c, targetPlayer, itemKey, def, staging);
+    const closeRange = Math.max(minRange * 1.45, Math.min(maxRange * 0.65, deps.TILE * 4.75)); // Keep a firing standoff without allowing ranged troops to stand across the entire hostile aggro radius.
+    if (ordinaryBandit && !staged && distToPlayer > closeRange) {
+      const approachSeconds = c._rangedApproachS || 0; // Capped sprint between shots; ensures they still periodically fire at a fleeing opponent.
+      if (c._rangedCooldownT > 0 || approachSeconds < 1.15) {
+        const moving = deps.moveCreatureToward(c, targetPlayer.x, targetPlayer.y, c.def.chaseSpeed, dt);
+        c._rangedApproachS = approachSeconds + dt;
+        if (moving) {
+          c._banditTactic = 'ranged-pursuit';
+          return { aimAngle, moving, handled: true, chasingRange: true };
+        }
+      }
+    }
+    if (c._rangedCooldownT <= 0) c._rangedApproachS = 0; // Once a shot is available, an obstructed approach falls back to ordinary sight/reload/shot logic.
+
     if (def.rangedType !== 'thrown' && !isLoaded(itemKey, c)) {
-      if (c._rangedCooldownT <= 0) beginBanditAction(c, 'load', targetPlayer);
+      if (c._rangedCooldownT <= 0) beginBanditAction(c, 'load', targetPlayer, staged);
       return { aimAngle, moving: false, handled: true };
     }
 
-    const los = banditLosStatus(c, targetPlayer, def);
+    const los = staged ? stagedLosStatus(c, targetPlayer, def) : banditLosStatus(c, targetPlayer, def);
     if (!los.clear) {
-      const moving = repositionBanditForLos(c, targetPlayer, def, dt, los);
+      const moving = repositionBanditForLos(c, targetPlayer, def, dt, los, staged);
       return { aimAngle: c._rangedAimAngle, moving, handled: true, seekingLos: true };
     }
-    c._rangedLosDebug = { ...los, repositioning: false, at: performance.now() };
-    if (c._rangedCooldownT <= 0) beginBanditAction(c, 'fire', targetPlayer);
+    if (!staged) c._rangedLosDebug = { ...los, repositioning: false, at: performance.now() };
+    if (c._rangedCooldownT <= 0) {
+      const delta = Math.atan2(Math.sin(aimAngle - (c.facing || 0)), Math.cos(aimAngle - (c.facing || 0))); // Align before starting a shot.
+      const step = window.Combat?.alignmentTurnStep?.(delta, dt, distToPlayer / deps.TILE, window.Combat?.postAttackTurnMultiplier?.(c) ?? 1) ?? delta; // Rate-limited yaw.
+      c.facing = (c.facing || 0) + step;
+      if (Math.abs(delta - step) <= Math.PI / 90) {
+        c.facing = aimAngle;
+        beginBanditAction(c, 'fire', targetPlayer, staged);
+      }
+      return { aimAngle: c.facing, moving: false, handled: true };
+    }
     return { aimAngle, moving: false, handled: true };
   }
 
@@ -2027,7 +2770,9 @@
       }
     }
     const group = c.avatarRef.group;
-    const vθ = θ + THREE.MathUtils.degToRad(pose.bodyYaw || 0);
+    const bodyYawRad = THREE.MathUtils.degToRad(pose.bodyYaw || 0); // Shared idle head counter-turn follows the authored ranged stance.
+    window.BanditCombat?.setBanditBodyYaw?.(c, bodyYawRad);
+    const vθ = θ + bodyYawRad;
     group.rotation.y = vθ - (c.def.aimAngleOffset || 0);
     c.groupRot = group.rotation.y;
     const attach = window.SharedAttackPose;
@@ -2060,19 +2805,19 @@
     const scaler = window.HobunjiSpeciesPoseScale;
     const poseModelHeight = c.avatarRef.poseModelHeight || modelHeight;
     const rigScaleY = c.avatarRef.poseRigScaleY || 1;
-    const height = scaler?.heightMetrics?.(speciesId, gender, poseModelHeight, rigScaleY) || null; // Same raw-height plus rig-height stack as the player.
+    const poseFrame = c.avatarRef._poseFrameCache ||= {}; // Per-avatar sphere/height cache (species-pose-scaling.js), shared with the melee swing.
     if (scaler?.transformPosePoint) {
       scaler.transformPosePoint(holder.position, {
-        cx: group.position.x, cz: group.position.z, floorY, baseY,
+        cx: group.position.x, cy: floorY + Number(c.avatarRef?.poseCentroidY ?? group.userData?.poseCentroidY ?? poseModelHeight / 2), cz: group.position.z, floorY, baseY,
         speciesId, gender, modelHeight:poseModelHeight, rigScaleY,
         armLength, poseOrbitScale, yawRad: vθ,
         orbitOffset: window.HobunjiCharacterSpine?.orbitOffsetWorld(c.avatarRef?.spine, c.avatarRef?.rigScale?.x, rigScaleY) || null, // Same curled orbit centre as the melee swing.
-      });
+      }, poseFrame);
     } else {
       scaler?.scalePointAroundCentroid?.(holder.position, group.position.x, group.position.y, group.position.z, armLength, poseOrbitScale, vθ);
     }
     c._rangedPoseCentroidScale = scaler?.scaleForPose?.(poseOrbitScale, armLength) ?? 1; // Debug only; projectile/reticle orientation remains untouched.
-    c._rangedPoseHeightScale = height?.heightRatio ?? 1; // Debug proof that ranged bandits share player/editor authored-Y semantics.
+    c._rangedPoseHeightScale = poseFrame.heightRatio ?? scaler?.heightMetrics?.(speciesId, gender, poseModelHeight, rigScaleY)?.heightRatio ?? 1; // Debug proof that ranged bandits share player/editor authored-Y semantics.
     holder.rotation.set(THREE.MathUtils.degToRad(pose.pitch), vθ + THREE.MathUtils.degToRad(pose.yaw), THREE.MathUtils.degToRad(pose.roll), 'YXZ');
     if (attach && Math.abs(holder.scale.x - 1) > 1e-9) { // Hand-aligned: scale pivots on the main-hand grip, matching the player and the editor.
       const weaponKey = c.def.rangedWeaponKey, userData = group.userData || {};
@@ -2094,12 +2839,19 @@
       delete c._rangedLosDebug;
     }
   }
+  function retireOwnerProjectiles(owner) {
+    if(!owner)return 0;
+    let removed=0; // Explicit encounter teardown also retires airborne and embedded projectiles from these actors only.
+    for(const p of projectiles)if(!p.dead&&p.owner===owner){disposeProjectile(p);removed++;}
+    return removed;
+  }
   function disposeOwner(c) { cancelBanditAction(c); if (c?._banditRangedToolHolder) c._banditRangedToolHolder.parent?.remove(c._banditRangedToolHolder); }
 
-  function computeWouldHitTarget() {
-    const key = deps?.getEquippedRangedKey?.(), def = defFor(key);
-    if (!def || !isLoaded(key)) return null;
-    const solution = playerAimSolution(key);
+  function computeWouldHitTarget(key = deps?.getEquippedRangedKey?.()) {
+    const def = defFor(key); // The held torch is ready without a ranged magazine or load state.
+    if (!def || (key !== 'torch' && !isLoaded(key))) return null;
+    const origin = key === 'torch' ? window.AdventuringTools?.getThrowAimOrigin?.() : null; // Sample only at the existing throttled HUD cadence.
+    const solution = playerAimSolution(key, origin);
     if (!solution) return null;
     const { start, end } = shotSegment(solution, def);
     const radiusWorld = projectileAimRadiusWorld(def); // Same alpha-tight radius as live thrown projectiles after their PNG decodes.
@@ -2128,11 +2880,15 @@
   }
   function wouldHitTarget(){
     const now=performance.now();
-    if(now-wouldHitCacheAt<WOULD_HIT_CACHE_MS){
+    const key = window.AdventuringTools?.isThrowAiming?.() ? 'torch' : deps?.getEquippedRangedKey?.(); // Same active item as the HUD, independent of the combat slot.
+    const area = deps?.getCurrentArea?.(); // Same scene identity used by projectile collision.
+    if(key===wouldHitCacheKey && area===wouldHitCacheArea && now-wouldHitCacheAt<WOULD_HIT_CACHE_MS){
       wouldHitCacheHits++;return wouldHitCacheValue;
     }
     wouldHitCacheAt=now;
-    wouldHitCacheValue=computeWouldHitTarget();
+    wouldHitCacheKey=key;
+    wouldHitCacheArea=area;
+    wouldHitCacheValue=computeWouldHitTarget(key);
     return wouldHitCacheValue;
   }
   function wouldHitHostile(){return wouldHitTarget()==='hostile';}
@@ -2153,6 +2909,15 @@
       window.WorldPopupText?.clearAimLabel?.();
       return;
     }
+    // Shared combat AI does not imply bandit identity; keep non-bandit names alone.
+    if (bandit.rootledoot || bandit.rootledootBig || bandit.enemyClass === 'rootledoot') {
+      window.WorldPopupText?.setAimLabel?.(bandit.avatarRef.group, bandit.def?.label || bandit.name);
+      return;
+    }
+    if (bandit.isTribeHunter || bandit.isPorakanekiHunter || bandit.isOmgurkuHunter || bandit.isBarbarian) {
+      window.WorldPopupText?.setAimLabel?.(bandit.avatarRef.group, bandit.name || bandit.def?.label);
+      return;
+    }
     const rank = bandit.combatRoleLabel || window.BanditCombat?.RANK_LABEL?.[bandit.banditRank] ||
       String(bandit.banditRank || 'bandit').replace(/\b\w/g, letter => letter.toUpperCase());
     window.WorldPopupText?.setAimLabel?.(bandit.avatarRef.group, (bandit.name || 'Bandit') + (bandit.combatRoleLabel ? ' - ' : ' · ') + rank);
@@ -2162,21 +2927,43 @@
   function playerLockRangePx(itemKey) { return (defFor(itemKey)?.rangeTiles || 7) * (deps?.TILE || 64); }
 
   window.RangedWeapons = {
-    init, applyConfig, startPlayerAction, cancelPlayerAction, playerActionLabel,
-    triggerPlayerVisual, playerWindupPoseProgress, releasePlayerHold, cancelPlayerHold,
+    actorDebuffEntries,
+    init, applyConfig, traceLiquidSegment, throwAdventuringTorch, launchQuickThrow, startPlayerAction, cancelPlayerAction, playerActionLabel,
+    triggerPlayerVisual, playerWindupPoseProgress, releasePlayerHold, cancelPlayerHold, playerAttackSpeed,
     playerActionState: () => playerAction, // Borrowed read-only live state for animation consumers; unlike __rangedDebug this does not allocate/copy every frame.
     isPlayerThrownFireThroughStrike, fireReleaseFrac, fireWindupFrac, // Shared firing timeline for weapon animation and direct shoulder/hand drivers.
     isLoaded, setLoaded, update, updateBanditAI, updateBanditVisual,
     beginBanditAction, // Shared timing/charge setup for isolated loadout animation previews.
     rangedLoadStaminaCost, chargeStaminaCostForPose, // Shared balance helpers used by thrown-charge payment and regression coverage.
-    cancelBanditAction, disposeOwner, playerLockRangePx, playerIdlePose: itemKey => idlePose(itemKey),
+    cancelBanditAction, disposeOwner, retireOwnerProjectiles, playerLockRangePx, playerIdlePose: itemKey => idlePose(itemKey),
     isPlayerAttacking: () => playerAction?.kind === 'fire', // Lets shared body-facing logic distinguish firing from the visually similar reload action.
+    hitchContext(area) {
+      // Read only a bounded prefix on exceptional captures. Unlike the general
+      // debug snapshot, this cannot initialize or normalize player ammo state.
+      const limit = Math.min(projectiles.length, 128); // Maximum flight records examined per hitch.
+      let embedded = 0, flying = 0, trailMeshes = 0, inArea = 0;
+      const rows = []; // Up to 24 live local flights; primitive fields only.
+      for (let i = 0; i < limit; i++) {
+        const p = projectiles[i];
+        if (!p || p.dead || p.areaId !== area) continue;
+        inArea++;
+        trailMeshes += p.trailMeshes?.length || 0;
+        if (p.embedded) { embedded++; continue; }
+        flying++;
+        if (rows.length < 24) rows.push({ itemKey: typeof p.itemKey === 'string' ? p.itemKey.slice(0,120) : null,
+          team: typeof p.team === 'string' ? p.team.slice(0,40) : null,
+          x: Number.isFinite(p.x) ? p.x : null, y: Number.isFinite(p.y) ? p.y : null,
+          vx: Number.isFinite(p.vx) ? p.vx : null, vy: Number.isFinite(p.vy) ? p.vy : null });
+      }
+      return { trackedProjectiles: projectiles.length, inspected: limit, truncated: limit < projectiles.length,
+        inArea, embeddedProjectiles: embedded, flyingProjectiles: flying, trailMeshes, rows };
+    },
     debugProjectileColliders: () => projectiles.filter(p => !p.dead && !p.embedded && p.areaId === deps?.getCurrentArea()).map(p => ({
       x: p.x / deps.TILE, y: p.worldY, z: p.y / deps.TILE, radius: projectileCollisionRadiusWorld(p),
       previous: { x: p.prevX / deps.TILE, y: p.prevWorldY, z: p.prevY / deps.TILE },
     })),
-    wouldHitHostile,wouldHitShattercask, playerAimSolution, actorHitbox, hasLineOfSight,
-    focusCandidates, focusedHostile, meleeReachCheck, canMeleeReach,
+    wouldHitHostile,wouldHitShattercask, playerAimSolution, actorHitbox, segmentHitboxInterval, headshotForImpact, hasLineOfSight, hasTerrainLineOfSight,
+    focusCandidates, focusedHostile, interactionSightClear, meleeReachCheck, canMeleeReach,
     ammoChoices, activeAmmoId, setActiveAmmo, cycleAmmo, ammoActionLabel,
     engagementRangePx, rangedAttackRadiusPx,
     setBasicEffect, setSpecialSlot, specialAmmoCount, grantSpecialAmmo, rollSpecialAmmoLoot,
@@ -2185,15 +2972,18 @@
     devBumpMastery: itemKey => deps?.devBumpToolMasteryLevel?.(itemKey),
     getLoadoutView: itemKey => ({ itemKey, mastery: rangedMastery(itemKey), loadout: JSON.parse(JSON.stringify(ammoLoadout(itemKey))), unlockedSpecialAmmo: [...(ensureAmmoState()?.unlockedSpecialAmmo || [])], specialAmmo: specialAmmoCount(), specialAmmoMax: SPECIAL_AMMO_MAX }),
     BASIC_AMMO_EFFECTS, SPECIAL_AMMO_TYPES,
+    get lastTorchThrow() { return lastTorchThrow ? { ...lastTorchThrow } : null; }, // Public launch snapshot consumed by AdventuringTools' mobile debug report.
     get config() { return CONFIG; },
   };
   window.__rangedDebug = {
+    get projectilePool() { return { ...projectilePoolStats, materials: projectileMaterialPool.length, geometries: projectileGeometryPool.length, trails: projectileTrailPool.length }; }, // Read only when mobile diagnostics are opened.
     get hitboxWork() { return { builds: actorHitboxBuilds, reuses: actorHitboxReuses }; }, // Shared CPU-work evidence, available without browser devtools.
-    get projectiles() { return projectiles.map(p => ({ itemKey: p.itemKey, team: p.team, ammoId: p.ammoId, x: p.x, y: p.y, vx: p.vx, vy: p.vy, worldY: p.worldY, vyWorld: p.vyWorld, distancePx: p.distancePx, flightDistancePx: p.flightDistancePx, projectileSpeedPxS: p.projectileSpeedPxS, projectileSpeedMultiplier: p.projectileSpeedMultiplier, projectileDropStartTiles: p.projectileDropStartTiles, projectileGravityWorldS2: p.projectileGravityWorldS2, lockLaunchAlignment: p.lockLaunchAlignment, embedded: p.embedded, embeddedAgeS: p.embeddedAgeS, impactKind: p.impactKind, fading: p.fading, fadeReason: p.fadeReason, launchTransformMode: p.launchTransformMode, facingSource: p.launchTransformMode === 'held-strike-plane' ? 'sampled-held-plane' : (p.def?.toolEndFlip === true ? 'config-flip-fallback' : 'flight-frame'), spinAxis: p.spinRateRad ? 'png-local-z' : null, collisionRadiusWorld: projectileCollisionRadiusWorld(p), opaqueBounds: p.mesh?.userData?.projectilePlane?.userData?.opaqueBounds || null, trailAfflictionIds: [...p.trailAfflictionIds] })); },
+    get projectiles() { return projectiles.map(p => ({ itemKey: p.itemKey, team: p.team, ammoId: p.ammoId, x: p.x, y: p.y, vx: p.vx, vy: p.vy, worldY: p.worldY, vyWorld: p.vyWorld, distancePx: p.distancePx, flightDistancePx: p.flightDistancePx, projectileSpeedPxS: p.projectileSpeedPxS, projectileSpeedMultiplier: p.projectileSpeedMultiplier, projectileDropStartTiles: p.projectileDropStartTiles, projectileGravityWorldS2: p.projectileGravityWorldS2, lockLaunchAlignment: p.lockLaunchAlignment, embedded: p.embedded, embeddedAgeS: p.embeddedAgeS, impactKind: p.impactKind, fading: p.fading, fadeReason: p.fadeReason, launchTransformMode: p.launchTransformMode, facingSource: p.launchTransformMode === 'held-strike-plane' ? 'sampled-held-plane' : (p.fallbackEndFlip ? 'config-flip-fallback' : 'flight-frame'), spinAxis: p.spinRateRad ? 'png-local-z' : null, collisionRadiusWorld: projectileCollisionRadiusWorld(p), opaqueBounds: p.mesh?.userData?.projectilePlane?.userData?.opaqueBounds || null, trailAfflictionIds: [...p.trailAfflictionIds] })); },
     get playerAction() { return playerAction ? { ...playerAction, def: undefined, releaseAtS: playerAction.durationS * fireReleaseFrac(playerAction.def) } : null; },
     get lastEvent() { return lastEvent; },
     get lastAudioEvent() { return lastAudioEvent; },
     get lastTerrainImpact() { return lastTerrainImpact ? { ...lastTerrainImpact } : null; }, // Mobile debug: where and why the previous shot was blocked.
+    get lastTorchThrow() { return lastTorchThrow ? { ...lastTorchThrow } : null; }, // Actual launch vector, sprite size, and source shown in mobile diagnostics.
     get heldVisualState() { return deps?.getHeldRangedVisualState?.() || null; },
     get aimPitchDeg() { return THREE.MathUtils.radToDeg(playerAimSolution()?.pitch ?? deps?.getPlayerAimPitch?.() ?? 0); },
     get aimSolution() {
@@ -2232,9 +3022,10 @@
     firePlayer: (itemKey) => startPlayerAction(itemKey),
     idlePose: itemKey => ({ ...idlePose(itemKey) }),
     snapshot: () => ({
-      latestChange: 'Players and enemies can shoot between elevations where 3D sightlines clear terrain, supports and solid cover.',
+      latestChange: 'Crossbow/scatterbow use forward-facing loaded aim and twisted unloaded rest; firing and reload gestures unchanged.',
+      lastHeadshot,
       staminaCosts: { loadFraction: DEFAULT_RANGED_LOAD_STAMINA_FRACTION, thrownChargeReady: chargeStaminaCostForPose(window.Combat?.chargedBreakerData?.MIN_READY_POSE ?? HELD_CHARGE_MIN_READY_POSE), thrownChargeFull: chargeStaminaCostForPose(1), thrownChargeReadyPose: window.Combat?.chargedBreakerData?.MIN_READY_POSE ?? HELD_CHARGE_MIN_READY_POSE },
-      lastEvent, lastAudioEvent, lastTerrainImpact: lastTerrainImpact ? { ...lastTerrainImpact } : null, fireTriggerToProjectileMaxMs: MAX_FIRE_TRIGGER_TO_PROJECTILE_S * 1000, projectileDeadzoneDeg: PROJECTILE_PERP_DEAD_DEG, defaultProjectileSpeedMultiplier: DEFAULT_PROJECTILE_SPEED_MULTIPLIER,
+      lastEvent, lastAudioEvent, lastTerrainImpact: lastTerrainImpact ? { ...lastTerrainImpact } : null, lastTorchThrow, fireTriggerToProjectileMaxMs: MAX_FIRE_TRIGGER_TO_PROJECTILE_S * 1000, projectileDeadzoneDeg: PROJECTILE_PERP_DEAD_DEG, defaultProjectileSpeedMultiplier: DEFAULT_PROJECTILE_SPEED_MULTIPLIER,
       equippedRanged: deps?.getEquippedRangedKey?.() || null,
       activeAmmo: activeAmmoId(), specialAmmo: specialAmmoCount(), specialAmmoMax: SPECIAL_AMMO_MAX,
       playerDebuffs: { ...(deps?.player?._rangedAmmoDebuffs || {}) },
@@ -2243,6 +3034,7 @@
       embeddedProjectiles: projectiles.filter(p => p.embedded && !p.dead).length,
       fadingEmbeddedProjectiles: projectiles.filter(p => p.embedded && p.fading && !p.dead).length,
       activeTrailMeshes: projectiles.reduce((sum, p) => sum + (p.trailMeshes?.length || 0), 0),
+      projectilePool: { ...projectilePoolStats, materials: projectileMaterialPool.length, geometries: projectileGeometryPool.length, trails: projectileTrailPool.length },
       friendlyFireHits, losRepositions, wouldHitCacheHits,
       loaded: Object.fromEntries(playerLoaded),
     }),

@@ -210,15 +210,6 @@
     return true;
   }
 
-  function installWhenReady() {
-    if (install()) return;
-    let attempts = 0;
-    const timer = setInterval(() => {
-      attempts++;
-      if (install() || attempts >= 100) clearInterval(timer);
-    }, 0);
-  }
-
   window.WildernessTerrainCleanup = {
     installed: true,
     runtimeInstalled: false,
@@ -233,9 +224,7 @@
     },
   };
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', installWhenReady, { once: true });
-  } else {
-    installWhenReady();
+  if (!install() && document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', install, { once: true });
   }
 })();

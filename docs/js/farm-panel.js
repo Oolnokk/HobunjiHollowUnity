@@ -5,9 +5,8 @@
   // training is rendered here directly instead of post-processing whatever
   // markup the core renderer happened to create. During ordinary index.html
   // parsing this keeps the core synchronous, just like the former single file.
-  const CORE_SRC = 'js/farm-panel-core.js?v=20261110barnStableConflict1';
+  const CORE_SRC = 'js/farm-panel-core.js?v=20261213foodAtomicTransfer1';
 
-  const MAX_OUT_OF_STORAGE_STABLE_ANIMALS = 8; // Caps the Stable roster kept accessible outside indefinite stowage.
   let stableDeps = null; // Holds the live Stable save and UI dependencies.
   let expandedStableId = null; // Tracks the animal training row expanded in the Stable panel.
   let stableBabyInventoryCollapsed = true; // Keeps the dedicated baby inventory closed by default.
@@ -52,6 +51,7 @@
     puktuk: '🐑',
     honeyfuzzle: '🐝',
     pingdort: '🐦', // Wild eggs hatch into small shoulder pets or medium/large companions.
+    skeeri: '🐦', // Same role limits as Pingdort: Large Skeeri are companions, never mounts.
   };
 
   const STABLE_ROLE_META = {
@@ -103,7 +103,9 @@
     const style = document.createElement('style'); // Static CSS transitions/layout; no per-frame resizing or DOM animation work.
     style.id = STABLE_STYLE_ID;
     style.textContent = `
-      #stableList .stable-role-tabs { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; position:sticky; top:0; z-index:2; padding:4px 0; background:var(--glass-2, #1d1b1a); }
+      /* The Stable pane scrolls the full roster, including expanded age groups and stowage. */
+      #stableList, #stableList .farm-list { max-height:none; overflow:visible; }
+      #stableList .stable-role-tabs { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; padding:4px 0; }
       #stableList .stable-role-tab { flex:1 1 120px; min-width:0; min-height:38px; font-size:clamp(10px,2.2vw,13px); }
       #stableList .stable-role-tab[aria-pressed="true"] { border-color:var(--accent,#d9ad65); background:rgba(217,173,101,.18); font-weight:800; }
       #stableList .stable-training-row[hidden] { display:none !important; }
@@ -138,6 +140,8 @@
         selectedStableRole = role;
         expandedStableId = null;
         renderStablePanelNative();
+        const pane = document.getElementById('mpStable'); // Show the new category from its header even when a bumper changes it deep in the roster.
+        if (pane) pane.scrollTop = 0;
       });
       tabs.appendChild(button);
     }
@@ -259,7 +263,7 @@
     section.style.cssText = 'display:flex;flex-direction:column;gap:3px;padding:6px 8px;border-radius:7px;background:rgba(255,214,74,.07);border:1px solid rgba(255,214,74,.18);';
     const header = document.createElement('div');
     header.style.cssText = 'display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:11px;';
-    header.appendChild(makeText('strong', 'Pet Rapport'));
+    header.appendChild(makeText('strong', 'Pet Bonding'));
     header.appendChild(makeText('span', `${formatPetRapport(points)}/${formatPetRapport(maxPoints)}`, 'opacity:.72;font-size:10px;'));
     section.appendChild(header);
     const heartRow = document.createElement('div');
@@ -267,7 +271,7 @@
     heartRow.style.cssText = 'font-size:16px;line-height:1.15;letter-spacing:1px;white-space:nowrap;overflow:hidden;';
     heartRow.innerHTML = petRapportHeartsHtml(entry);
     heartRow.setAttribute('role', 'img');
-    heartRow.setAttribute('aria-label', `Pet Rapport ${formatPetRapport(hearts)} of ${maxHearts} hearts`);
+    heartRow.setAttribute('aria-label', `Pet Bonding ${formatPetRapport(hearts)} of ${maxHearts} hearts`);
     section.appendChild(heartRow);
     return section;
   }
@@ -318,6 +322,7 @@
       petRapportHearts: rapportApi?.getPetHearts?.(entry) ?? null,
       knownByTown: rapportApi?.isKnownByTown?.(entry) ?? null,
       availablePoints: availablePoints(entry),
+      trainingBudget: progression()?.trainingBudget?.(entry) || null, // Copyable mobile point entitlement and legacy over-budget diagnostics.
       perks: { ...(entry.animalPerks || {}) },
       perkIds: perkDefsForEntry(entry).map(def => def.id),
       tactics: role === 'companion' ? refinements()?.tacticsForEntry?.(entry) || null : null,
@@ -371,12 +376,12 @@
   }
 
   function activeStableIds() {
-    return new Set(['companion', 'mount', 'shoulderPet'].map(role => activeStableIdForRole(role)).filter(Boolean)); // Prioritizes currently deployed animals during old-save cap migration.
+    return new Set(['companion', 'mount', 'shoulderPet'].map(role => activeStableIdForRole(role)).filter(Boolean)); // Preserves deployed animals when normalizing legacy stowed flags.
   }
 
   function normalizeStableStorage(stable) {
     let changed = false; // Reports whether normalization should be persisted by the Stable panel.
-    const activeIds = activeStableIds(); // Keeps existing deployed animals out when migrating oversized legacy rosters.
+    const activeIds = activeStableIds(); // Deployed animals cannot remain stowed in legacy saves.
     stable.forEach(entry => {
       if (typeof entry.stowed !== 'boolean') {
         entry.stowed = false;
@@ -388,19 +393,6 @@
       }
     });
 
-    const accessible = stable.filter(entry => !entry.stowed);
-    if (accessible.length > MAX_OUT_OF_STORAGE_STABLE_ANIMALS) {
-      const keep = new Set(accessible.filter(entry => activeIds.has(entry.id)).slice(0, MAX_OUT_OF_STORAGE_STABLE_ANIMALS).map(entry => entry.id));
-      for (const entry of accessible) {
-        if (keep.size >= MAX_OUT_OF_STORAGE_STABLE_ANIMALS) break;
-        keep.add(entry.id);
-      }
-      for (const entry of accessible) {
-        if (keep.has(entry.id)) continue;
-        entry.stowed = true;
-        changed = true;
-      }
-    }
     return changed;
   }
 
@@ -408,11 +400,6 @@
     const stable = stableDeps?.getStable?.() || []; // Uses the canonical Stable array so storage state follows existing save/load.
     if (!stable.includes(entry)) return;
     if (entry.stowed) {
-      const outCount = stable.filter(candidate => !candidate.stowed).length;
-      if (outCount >= MAX_OUT_OF_STORAGE_STABLE_ANIMALS) {
-        stableDeps?.showToast?.(`Your Stable is full outside storage (${MAX_OUT_OF_STORAGE_STABLE_ANIMALS}). Stow an animal first.`, false);
-        return;
-      }
       entry.stowed = false;
     } else {
       const role = stableRole(entry);
@@ -421,30 +408,6 @@
     }
     stableDeps?.saveStable?.();
     renderStablePanelNative();
-  }
-
-  function installStableStorageAcquisitionGuard() {
-    const farmAnimals = window.FarmAnimals; // Wraps the canonical item-to-Stable action so a full accessible roster sends new animals straight to stowage.
-    if (!farmAnimals || typeof farmAnimals.addToStable !== 'function' || farmAnimals.__stableStorageAcquisitionGuard) return;
-    const originalAddToStable = farmAnimals.addToStable;
-    const guardedAddToStable = function stableStorageGuardedAdd(...args) {
-      const result = originalAddToStable.apply(this, args);
-      if (!result?.ok || !result.entry) return result;
-      const stable = stableDeps?.getStable?.() || [];
-      const otherOutCount = stable.filter(candidate => candidate !== result.entry && !candidate.stowed).length;
-      result.entry.stowed = otherOutCount >= MAX_OUT_OF_STORAGE_STABLE_ANIMALS;
-      if (result.entry.stowed) {
-        const role = stableRole(result.entry);
-        if (activeStableIdForRole(role) === result.entry.id) setActiveStableIdForRole(role, null);
-      }
-      stableDeps?.saveStable?.();
-      return result.entry.stowed
-        ? { ...result, message: `${result.message} All ${MAX_OUT_OF_STORAGE_STABLE_ANIMALS} accessible Stable places were occupied, so this animal was stowed.` }
-        : result;
-    };
-    guardedAddToStable.__stableStorageAcquisitionGuard = true;
-    farmAnimals.addToStable = guardedAddToStable;
-    farmAnimals.__stableStorageAcquisitionGuard = true;
   }
 
   function buildStablePerkTree(entry) {
@@ -463,17 +426,22 @@
       panel.appendChild(makeText('div', 'Animal training failed to load. Use Debug This Animal below and report the result.', 'font-size:11px;color:#ff9d8f;'));
     } else {
       const points = availablePoints(entry);
-      const nextXp = entry.level >= max ? 0 : Number(api.xpToNext?.(entry.level)) || 0;
+      const nextXp = entry.level >= max ? 0 : Number(api.xpToNext?.(entry.level, entry)) || 0;
       const xpText = entry.level >= max ? 'MAX LEVEL' : `${entry.stableXp || 0}/${nextXp} XP`;
       panel.appendChild(makeText('div', `Level ${entry.level}/${max} · ${xpText} · ${points} training point${points === 1 ? '' : 's'} available`, 'font-size:11px;font-weight:700;'));
 
+      const budget = api.trainingBudget?.(entry); // Display the current and final point budget, not just the unspent remainder.
+      if (budget) panel.appendChild(makeText('div', `${budget.spent}/${budget.earned} points spent · ${budget.maxPoints} at max level${budget.overBudget ? ` · ${budget.overBudget} legacy ranks over budget` : ''}`, 'font-size:11px;opacity:.78;'));
       const rapportSection = buildPetRapportSection(entry); // Relationship display belongs above all trainable perks so it reads as state, not as another perk.
       if (rapportSection) panel.appendChild(rapportSection);
 
       const defs = perkDefsForEntry(entry);
       const genericDefs = defs.filter(def => !String(def.id).startsWith('species_'));
       const speciesDefs = defs.filter(def => String(def.id).startsWith('species_'));
-      if (role === 'companion') refinements()?.appendTacticalLoadout?.(panel, entry);
+      if (role === 'companion') {
+        refinements()?.appendTacticalLoadout?.(panel, entry);
+        refinements()?.appendAttackMasteries?.(panel, entry); // Native Stable renderer must mount the same editor as the Loadout tab.
+      }
       appendPerkSection(panel, role === 'mount' ? 'Mount Training' : role === 'shoulderPet' ? 'Shoulder Pet Training' : 'General Companion Training', entry, genericDefs);
       if (role === 'companion') appendPerkSection(panel, `${speciesLabel(entry)} Combat`, entry, speciesDefs);
       if (!defs.length) panel.appendChild(makeText('div', 'No training perks are registered for this animal.', 'font-size:11px;opacity:.75;'));
@@ -488,7 +456,7 @@
       if (existing) { existing.remove(); return; }
       const pre = document.createElement('pre');
       pre.className = 'stable-entry-training-debug';
-      pre.style.cssText = 'margin:0;max-height:220px;overflow:auto;white-space:pre-wrap;font-size:10px;background:rgba(0,0,0,.35);padding:8px;border-radius:6px;';
+      pre.style.cssText = 'margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:10px;background:rgba(0,0,0,.35);padding:8px;border-radius:6px;';
       pre.textContent = JSON.stringify(stableDebugEntry(entry), null, 2);
       panel.appendChild(pre);
     });
@@ -501,8 +469,7 @@
     if (!list || !stableDeps) return;
     growth()?.normalizeStableLifeStages?.();
     const stable = stableDeps.getStable?.() || [];
-    if (normalizeStableStorage(stable)) stableDeps.saveStable?.(); // Migrates old saves and enforces the eight-animal accessible-roster limit.
-    const outCount = stable.filter(entry => !entry.stowed).length;
+    if (normalizeStableStorage(stable)) stableDeps.saveStable?.(); // Migrates the optional stowed flag without imposing any accessible-roster limit.
     if (expandedStableId && !stable.some(entry => entry?.id === expandedStableId && stableRole(entry) === selectedStableRole)) expandedStableId = null;
     list.innerHTML = '';
     ensureStableRosterStyles();
@@ -515,8 +482,10 @@
 
     const tonicLabel = growth()?.CONFIG?.item?.label || 'Growth Tonic'; // Used in baby-section guidance and growth controls.
     const tonicIcon = growth()?.CONFIG?.item?.icon || '🧪'; // Used to keep the native grow button consistent with AnimalGrowth.
-    const roleCount = stable.filter(entry => stableRole(entry) === selectedStableRole).length; // Summarizes only the selected role while retaining the global accessible-roster limit.
-    const roleSummary = makeText('div', `${roleCount} in this category · Outside storage: ${outCount}/${MAX_OUT_OF_STORAGE_STABLE_ANIMALS} · Up to ${MAX_FAVORITES_PER_ROLE} favorites per category.`);
+    const roleCount = stable.filter(entry => stableRole(entry) === selectedStableRole).length; // Summarizes the selected role including stored animals.
+    const availableRoleCount = stable.filter(entry => stableRole(entry) === selectedStableRole && !entry.stowed).length; // Only the selected category contributes to its own available count.
+    const stowedRoleCount = roleCount - availableRoleCount; // Summarizes optional storage without accidentally including other roles.
+    const roleSummary = makeText('div', `${roleCount} in this category · Available: ${availableRoleCount} · Optional storage: ${stowedRoleCount} · Up to ${MAX_FAVORITES_PER_ROLE} favorites per category.`);
     roleSummary.className = 'stable-role-summary';
     list.appendChild(roleSummary);
     const babies = stableAgeSection('🐣 Baby Animals', `Baby Stable animals cannot be mounts, companions, or shoulder pets until you use a ${tonicLabel}.`, {
@@ -600,7 +569,7 @@
       const stowButton = document.createElement('button'); // Moves this animal between the accessible roster and indefinite Stable storage.
       stowButton.className = 'settings-small-btn stable-stow-btn';
       stowButton.textContent = entry.stowed ? 'Take Out' : 'Stow';
-      stowButton.title = entry.stowed ? `Take this animal out of storage (${outCount}/${MAX_OUT_OF_STORAGE_STABLE_ANIMALS} currently out).` : 'Keep this animal in Stable storage indefinitely.';
+      stowButton.title = entry.stowed ? 'Return this animal to the available roster (no limit).' : 'Keep this animal in optional Stable storage indefinitely.';
       stowButton.addEventListener('click', event => { event.stopPropagation(); setStableStowed(entry); });
       row.appendChild(stowButton);
       if (baby) {
@@ -660,7 +629,6 @@
     panel.init = function nativeStablePanelInit(injectedDeps) {
       stableDeps = injectedDeps;
       const result = originalInit?.(injectedDeps);
-      installStableStorageAcquisitionGuard();
       progression()?.install?.();
       petRapport()?.install?.();
       refinements()?.install?.();
@@ -672,7 +640,7 @@
     panel.stableTrainingDebug = () => {
       const stable = stableDeps?.getStable?.() || []; // Used to expose age counts alongside per-animal Stable diagnostics.
       return {
-        mostRecentChange: 'Companions train to level 30. Training / Perks includes saved per-ability frequency, effect focus, and combat tempo.',
+        mostRecentChange: 'Accessible animals are unlimited; stowing is now solely optional organization.',
         expandedStableId,
         selectedRole: selectedStableRole,
         favoritesPerRole: Object.fromEntries(STABLE_PAGE_ORDER.map(role => [role, stable.filter(entry => stableRole(entry) === role && entry.stableFavorite).length])),
@@ -682,7 +650,7 @@
         adultCount: stable.filter(entry => !stableIsBaby(entry)).length,
         stowedCount: stable.filter(entry => entry.stowed).length,
         outsideStorageCount: stable.filter(entry => !entry.stowed).length,
-        outsideStorageLimit: MAX_OUT_OF_STORAGE_STABLE_ANIMALS,
+        outsideStorageLimit: null, // Null denotes no accessible-animal cap for mobile diagnostics.
         animals: stable.map(stableDebugEntry),
       };
     };

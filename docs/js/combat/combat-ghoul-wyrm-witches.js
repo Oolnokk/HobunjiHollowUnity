@@ -85,27 +85,29 @@
         if (target.health > 0 && (!target.areaId || target.areaId === c.areaId) && Math.hypot(target.x - nextX, target.y - nextY) <= api.TILE * 0.55) {
           state.hit = true;
           const randomPushAngle = random() * Math.PI * 2; // Random throw direction, independent of travel or initial aim.
-          api.damage(target, 2, target.x - Math.cos(randomPushAngle) * api.TILE, target.y - Math.sin(randomPushAngle) * api.TILE, WIND_KNOCKBACK_PX_S, { tag: 'blunt' });
+          const applyHit = () => api.damage(target, 2, target.x - Math.cos(randomPushAngle) * api.TILE, target.y - Math.sin(randomPushAngle) * api.TILE, WIND_KNOCKBACK_PX_S, { tag: 'blunt' });
+          if(state.attackOutcome&&window.ResourceSystem?.withAttackOutcome)window.ResourceSystem.withAttackOutcome(state.attackOutcome,applyHit);else applyHit();
           break;
         }
       }
-      if (state.hit) { removeEffect(action); return; }
+      if (state.hit) { window.ResourceSystem?.finishAttackOutcome?.(state.attackOutcome); removeEffect(action); return; }
       const visual = projectileGeometry.get(action);
       if (visual) visual.position.set(state.x / api.TILE, visual.position.y + Math.sin(elapsed * 19) * dt * 0.12, state.y / api.TILE);
     }
 
     const action = window.Combat.beginStagedAction({
       windupS: 0.43, strikeS: WIND_LIFETIME_S, recoverS: 0,
-      data: { isBandit: true, attacker: c, silentSfx: true, wyrmWitch: TYPE_WIND },
+      data: { isBandit: true, attacker: c, silentSfx: true, wyrmWitch: TYPE_WIND, deferredAttackOutcome: true },
       onStrike: () => {
         if (!stillInOwningArea(c, api)) { action.cancel?.(); return; }
         c.telegraphState = 'strike';
+        state.attackOutcome=window.ResourceSystem?.createAttackOutcome?.(c); // The cloud resolves on contact/obstruction/expiry, never at release.
         projectileGeometry.set(action, cloudVisual(c, api.TILE));
         advanceCloud(action); // The scheduler updates before firing strikes; sweep elapsed flight even if this frame also completes the entire cast.
       },
       onUpdate: advanceCloud,
-      onComplete: () => { removeEffect(action); c._banditAction = null; c.telegraphState = null; c._wyrmCooldown = WIND_COOLDOWN_S; },
-      onCancel: () => { removeEffect(action); c._banditAction = null; c.telegraphState = null; c._wyrmCooldown = 0.45; },
+      onComplete: () => { window.ResourceSystem?.finishAttackOutcome?.(state.attackOutcome); removeEffect(action); c._banditAction = null; c.telegraphState = null; c._wyrmCooldown = WIND_COOLDOWN_S; },
+      onCancel: () => { window.ResourceSystem?.finishAttackOutcome?.(state.attackOutcome,true); removeEffect(action); c._banditAction = null; c.telegraphState = null; c._wyrmCooldown = 0.45; },
     });
     c._banditAction = action;
   }

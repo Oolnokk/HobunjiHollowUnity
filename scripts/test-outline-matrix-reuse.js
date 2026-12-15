@@ -21,6 +21,7 @@ const source = fs.readFileSync(path.resolve(__dirname, '..', 'docs/js/outline-re
 class Layers {
   constructor(mask = 1) { this.mask = Number(mask) >>> 0; }
   set(channel) { this.mask = (1 << Number(channel)) >>> 0; }
+  test(other) { return (this.mask & other.mask) !== 0; }
   enableAll() { this.mask = 0xFFFFFFFF >>> 0; }
 }
 const records = [];
@@ -48,7 +49,10 @@ assert.ok(api?.installed && typeof api.markSceneMatricesCurrent === 'function', 
 
 const popup = { isMesh: true, renderOrder: 1200, visible: true, layers: new Layers(1), material: { map: { isCanvasTexture: true }, depthTest: false, depthWrite: false } };
 function makeWorld() {
-  return { name: 'world', isScene: true, overrideMaterial: null, background: { kind: 'bg' }, autoUpdate: true, children: [], traverse(cb) { cb(popup); } };
+  const scene = { name: 'world', isScene: true, overrideMaterial: null, background: { kind: 'bg' },
+    autoUpdate: true, children: [], traverse(cb) { cb(popup); } };
+  popup.parent = scene; // Match real Object3D ancestry for the world-text registry.
+  return scene;
 }
 const shellMaterial = new ShaderMaterial({ side: THREE.BackSide, uniforms: { uThickness: { value: 1 } } });
 const post = {
@@ -80,7 +84,8 @@ function runFrame({ rearmAfterReplays, scene, elapsedBeforeSecondaryPasses = 0 }
   clock += elapsedBeforeSecondaryPasses;
   camera.layers.set(4); renderer.render(scene, camera); // PNG occluder depth
   scene.overrideMaterial = shellMaterial; camera.layers.set(1); renderer.render(scene, camera); scene.overrideMaterial = null; // Shell outline
-  camera.layers.set(5); renderer.render(scene, camera); // Cloud-forest mist redraw
+  const mist = { ...makeOtherScene('mist'), name: 'mist-redraw', autoUpdate: false, userData: { cloudForestMistRedraw: true } };
+  camera.layers.set(5); renderer.render(mist, camera); // Isolated Cloud Forest mist redraw.
   camera.layers.enableAll();
   // The painterly post-process renders its own scenes inside the composite call. They end the global
   // adjacent-pass sequence but cannot change the world scene's matrices.
@@ -97,30 +102,30 @@ function runFrame({ rearmAfterReplays, scene, elapsedBeforeSecondaryPasses = 0 }
   const updated = worldRenders.filter(r => r.matricesUpdated);
   assert.equal(updated.length, 1, `only the base render may recompute matrices; got ${JSON.stringify(worldRenders)}`);
   assert.equal(worldRenders[0].matricesUpdated, true, 'the first world render is the base pass');
-  const afterReplays = worldRenders.slice(-4); // pngDepth, shell, mist, world-text overlay
-  assert.equal(afterReplays.length, 4);
-  assert.deepEqual(afterReplays.map(r => r.matricesUpdated), [false, false, false, false], `PNG-depth, shell, mist and world-text passes must reuse the base matrices: ${JSON.stringify(afterReplays)}`);
+  const afterReplays = worldRenders.slice(-3); // PNG depth, shell and world-text overlay.
+  assert.equal(afterReplays.length, 3);
+  assert.deepEqual(afterReplays.map(r => r.matricesUpdated), [false, false, false], `PNG-depth, shell and world-text passes must reuse the base matrices: ${JSON.stringify(afterReplays)}`);
   assert.equal(frame.filter(r => r.scene.startsWith('painterly-')).length, 3, 'unrelated scenes were rendered between the mist pass and the text overlay');
-  assert.ok(afterReplays[3].mask === (1 << api.worldTextOverlayLayer) >>> 0, 'the last world render is the layer-6 text overlay draw');
+  assert.ok(afterReplays[2].mask === (1 << api.worldTextOverlayLayer) >>> 0, 'the last world render is the layer-6 text overlay draw');
   assert.equal(scene.autoUpdate, true, 'scene.autoUpdate is restored after the frame');
-  assert.ok(api.snapshot().reusedSceneMatrixPasses >= 4, 'reuse counter reflects the four reused passes');
+  assert.ok(api.snapshot().reusedSceneMatrixPasses >= 3, 'reuse counter reflects the three reused passes');
 }
 
 // 2. Control: without the re-arm the replays end the sequence and every later pass walks the scene again.
 {
   const scene = makeWorld();
   const frame = runFrame({ rearmAfterReplays: false, scene });
-  const afterReplays = frame.filter(r => r.scene === 'world').slice(-4);
-  assert.deepEqual(afterReplays.slice(0, 3).map(r => r.matricesUpdated), [true, true, true], 'documents the original behavior the re-arm fixes: PNG-depth, shell and mist each re-walk the scene');
-  assert.equal(afterReplays[3].matricesUpdated, true, 'a pass that re-walked the scene since the base render means the overlay must not assume the base matrices');
+  const afterReplays = frame.filter(r => r.scene === 'world').slice(-3);
+  assert.deepEqual(afterReplays.slice(0, 2).map(r => r.matricesUpdated), [true, true], 'documents the original behavior the re-arm fixes: PNG-depth and shell each re-walk the scene');
+  assert.equal(afterReplays[2].matricesUpdated, true, 'a pass that re-walked the scene since the base render means the overlay must not assume the base matrices');
 }
 
 // 3. A stale base render is never reused (guards against an old frame's matrices).
 {
   const scene = makeWorld();
   const frame = runFrame({ rearmAfterReplays: true, scene, elapsedBeforeSecondaryPasses: api.snapshot().maxReuseAgeMs + 50 });
-  const afterReplays = frame.filter(r => r.scene === 'world').slice(-4);
-  assert.deepEqual(afterReplays.map(r => r.matricesUpdated), [true, true, true, true], 'past the reuse age limit every pass, including the text overlay, recomputes matrices');
+  const afterReplays = frame.filter(r => r.scene === 'world').slice(-3);
+  assert.deepEqual(afterReplays.map(r => r.matricesUpdated), [true, true, true], 'past the reuse age limit every pass, including the text overlay, recomputes matrices');
 }
 
 // 4. Re-arming refuses a non-scene and reuse is per-scene: another scene's passes are untouched.
@@ -153,4 +158,56 @@ function runFrame({ rearmAfterReplays, scene, elapsedBeforeSecondaryPasses = 0 }
   assert.equal(records[0].matricesUpdated, true, 're-arming with an old computedAt does not revive stale matrices');
 }
 
+// 6. An isolated probe scene (actor / distant-scenery occlusion proxies) renders between the PNG-depth and the outline
+// passes of every frame. It never touches the world scene's matrices, so when it opts in with
+// userData.hobunjiOutlineSequenceNeutral it must not end the reuse sequence; otherwise the next pass re-walks the
+// whole scene and the world-text overlay (which needs an unbroken sequence) re-walks it again.
+{
+  const run = probeUserData => {
+    const renderer = new Renderer(), world = makeWorld();
+    const camera = { layers: new Layers(1) };
+    camera.layers.enableAll(); renderer.setRenderTarget({}); // Every layer + offscreen target: what a base render (and the probe's own render) looks like.
+    records.length = 0;
+    renderer.render(world, camera); // Base render: walks the scene.
+    camera.layers.set(4); renderer.render(world, camera); // PNG occluder depth: reuses.
+    camera.layers.enableAll();
+    renderer.render({ ...makeOtherScene('probe'), userData: probeUserData }, camera); // Occlusion probe proxy scene.
+    world.overrideMaterial = shellMaterial; camera.layers.set(1); renderer.render(world, camera); world.overrideMaterial = null; // Outline pass.
+    return records.filter(r => r.scene === 'world').map(r => r.matricesUpdated);
+  };
+  assert.deepEqual(run({ hobunjiOutlineSequenceNeutral: true }), [true, false, false],
+    'a neutral probe scene leaves the base matrices valid for every later world pass');
+  assert.deepEqual(run({}), [true, false, true],
+    'control: an unflagged scene still ends the sequence, so the next world pass re-walks');
+  assert.deepEqual(run(undefined), run({}), 'scenes without userData behave exactly as before');
+}
+
 console.log('Outline matrix reuse checks passed.');
+
+ // Target preparation follows native Three visibility, but a later visible branch
+ // must still receive the real alpha-aware hook on its first rendered frame.
+{
+  const renderer=new Renderer(), world=makeOtherScene('target-world');
+  const camera={layers:new Layers(1<<2)};
+  renderer.setRenderTarget({});
+  const material=new ShaderMaterial({side:THREE.BackSide,uniforms:{uThickness:{value:.1},uColor:{value:{}}},vertexShader:'uniform float uThickness; void main() { }'});
+  world.overrideMaterial=material;
+  const leaf=()=>({isMesh:true,visible:true,layers:new Layers(1<<2),material:{map:{isTexture:true},alphaTest:.5},userData:{},children:[]});
+  const visible=leaf(), hidden=leaf(), hiddenParent={visible:false,children:[hidden]};
+  world.visible=true;world.children=[visible,hiddenParent];
+  let visited=0;
+  world.traverseVisible=function walkVisible(callback){
+    function walk(node){if(node.visible===false)return;visited++;callback(node);for(const child of node.children||[])walk(child);}
+    walk(this);
+  };
+  world.traverse=()=>{throw Error('target preparation must not scan hidden branches');};
+  renderer.render(world,camera);
+  assert.equal(visited,2);
+  assert.equal(visible.userData.hobunjiTargetAlphaCutoutHook,true);
+  assert.equal(hidden.userData.hobunjiTargetAlphaCutoutHook,undefined);
+  hiddenParent.visible=true;visited=0;
+  renderer.render(world,camera);
+  assert.equal(visited,4);
+  assert.equal(hidden.userData.hobunjiTargetAlphaCutoutHook,true,'newly visible target receives alpha handling immediately');
+}
+console.log('Target outline visible-branch preparation passed.');

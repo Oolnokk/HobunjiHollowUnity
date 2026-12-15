@@ -9,7 +9,7 @@ const THREE = {
   RepeatWrapping: 1, sRGBEncoding: 3001,
   TextureLoader: class { load(src) { return { src, repeat: { set(x, y) { this.x=x; this.y=y; } } }; } },
   CanvasTexture: class { constructor(canvas) { this.image=canvas; this.repeat={ set(x,y) { this.x=x; this.y=y; } }; } },
-  MeshStandardMaterial: class { constructor(opts) { Object.assign(this, opts); this.userData={}; } },
+  MeshBasicMaterial: class { constructor(opts) { Object.assign(this, opts); this.userData={}; } },
 };
 const logs = []; // Ensures the mobile debugging fallback stays quiet on success.
 const browser = {
@@ -28,13 +28,14 @@ async function flush() { for (let i=0; i<6; i++) await Promise.resolve(); }
   const game=fs.readFileSync('docs/game.js','utf8'); // Test the actual metal/ore palette, not a hand-copied mock.
   const definitions=game.slice(game.indexOf('      const METAL_DEFS = {'),game.indexOf('      const METAL_BAR_RECIPES = {'));
   assert(definitions.includes('const ORE_DEFS = {'), 'The real metal and ore definitions must be present');
-  const actual=vm.runInNewContext(definitions+'\n({ metals: METAL_DEFS, ores: ORE_DEFS })');
+  const reinforcementWindow={}; vm.runInNewContext(fs.readFileSync('docs/js/metal-reinforcement.js','utf8'),{window:reinforcementWindow}); // game.js registers reforge ores from this catalog.
+  const actual=vm.runInNewContext(definitions+'\n({ metals: METAL_DEFS, ores: ORE_DEFS })',{window:reinforcementWindow});
   const ores=actual.ores; // Every mineable ore, including newly introduced bronze types.
   for (const [ore,metal] of [['tinCopper','lowTinBronze'],['mushistonite','tinBronze'],['tin','tin']]) {
     assert.equal(ores[ore].rockMetalHex,actual.metals[metal].hex,ore+' rock must use its contained metal color');
   }
   const stone = browser.OreRockTextures.materialFor(THREE, 'stone', ores);
-  assert(stone instanceof THREE.MeshStandardMaterial, 'Restore the original lit rock material');
+  assert(stone instanceof THREE.MeshBasicMaterial, 'Baked rock texture must not require scene lighting');
   assert.equal(stone.map.src, 'assets/textures/carved_smooth.png');
   const authorBrowser = { OreRockTexturesAssetBase: '../../' }; // Nested scenery-author pages resolve the original shared texture from docs/.
   vm.runInNewContext(fs.readFileSync('docs/js/ore-rock-textures.js','utf8'), {window:authorBrowser});
@@ -46,6 +47,7 @@ async function flush() { for (let i=0; i<6; i++) await Promise.resolve(); }
   assert.strictEqual(browser.OreRockTextures.materialFor(THREE,null,ores),stone);
   for (const key of Object.keys(ores)) {
     const m = browser.OreRockTextures.materialFor(THREE,key,ores);
+    assert(m instanceof THREE.MeshBasicMaterial,key+' must use compositor lighting');
     assert.strictEqual(browser.OreRockTextures.materialFor(THREE,key,ores),m,'Material is shared across rocks');
     assert.equal(m.userData.sharedOreRockMaterial,true,'Individual mined rocks must not dispose shared maps');
     await flush();

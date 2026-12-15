@@ -72,7 +72,7 @@ assert.equal(solo.countInBeats,0,'a solo player does not inherit the NPC count-i
 assert.match(host,/syncPlayerWithNpc\(performers\)/,'existing ambient scheduler corrects drift without a second polling loop');
 assert.match(source,/type:'ambient-transport-changed'/,'each NPC song regeneration triggers an immediate event-driven sync');
 assert.match(source,/iteration < 10/,'audio lookahead uses the bounded sub-millisecond binary search optimization');
-assert.ok(source.includes('if (!jamLeaderSync || state.ambientOnly) {'),'following the NPC must skip duplicate player metronome scheduling');
+assert.ok(source.includes('else if (!jamLeaderSync) {'),'following the NPC must skip duplicate player metronome scheduling');
 assert.ok(source.includes('if (!state.rootPadEnabled || HOSTED_FLUTE_PERFORMANCE || jamLeaderSync) return;'),'flute and NPC-following Kurraya performances must skip duplicated pad scheduling');
 assert.ok(host.includes('data-perf="jam"'),'mobile performance HUD must show NPC synchronization status');
 assert.ok(host.includes('lastJamHudAt'),'mobile sync diagnostics must reuse the existing HUD cadence rather than spawning another timer');

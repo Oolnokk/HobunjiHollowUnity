@@ -109,6 +109,157 @@
     return { points: projected, hits, misses: points.length - hits };
   }
 
+  // Stretch the finished ankle-opening spans to match the November 14 mean-X/Y foot width.
+  // The real five-point curves are bilinearly sampled from the mesh; their endpoint weights can
+  // differ, so a raw (ratio - 1) multiplier does NOT produce the requested final opening width.
+  function stretchLegOpeningSpans(positions, segments, rings, splines, widthRatio = 1, maxAbs = Infinity) {
+    const absolute = widthRatio && typeof widthRatio === 'object'; // Runtime supplies independently measured X widths; old author exports may use a ratio.
+    const factor = absolute ? 1 : Number(widthRatio);
+    const stride = Number(segments) + 1; // Garment grid width, matching all skinning/debug-spline samples.
+    if (!Number.isInteger(stride) || stride < 2 || positions?.length !== stride * stride * 3
+        || !Number.isFinite(factor) || factor <= 0 || (!absolute && Math.abs(factor - 1) <= 1e-8)) return false;
+
+    const corners = sample => { // Bilinear interpolation has four neighbours, including the clamped last row/column.
+      if (!Number.isInteger(sample?.i) || sample.i < 0 || !(sample.fx >= 0 && sample.fx <= 1)
+          || !(sample.fy >= 0 && sample.fy <= 1) || (sample.i % stride) >= stride - 1
+          || sample.i + stride + 1 >= stride * stride) return null;
+      return [
+        [sample.i, (1 - sample.fx) * (1 - sample.fy)],
+        [sample.i + 1, sample.fx * (1 - sample.fy)],
+        [sample.i + stride, (1 - sample.fx) * sample.fy],
+        [sample.i + stride + 1, sample.fx * sample.fy],
+      ];
+    };
+    const sampleVector = weights => { // Read a 3D spline point from the untouched fitted rest grid.
+      const result = [0, 0, 0];
+      for (const [index, weight] of weights) for (let axis = 0; axis < 3; axis++) result[axis] += positions[index * 3 + axis] * weight;
+      return result;
+    };
+    const difference = (a, b) => a.map((v, i) => v - b[i]);
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+    const axes = []; // One fixed calf-pole centre, opening chord and deformation field per leg.
+    for (const side of ['left', 'right']) {
+      const ring = rings?.[side], samples = splines?.[`${side}Ankle`]?.samples;
+      if (!ring || ring.influence?.length !== stride * stride || !Array.isArray(samples) || samples.length < 2) continue;
+      let start = corners(samples[0]), end = corners(samples[samples.length - 1]);
+      const centre = corners(ring.anchor);
+      if (absolute) { // A curved or nonmonotonic authored cuff may have its X extremes at interior spline points.
+        let min = Infinity, max = -Infinity;
+        for (const sample of samples) {
+          const weights = corners(sample);
+          if (!weights) continue;
+          const x = sampleVector(weights)[0];
+          if (x < min) { min = x; start = weights; }
+          if (x > max) { max = x; end = weights; }
+        }
+      }
+      if (!start || !end || !centre) continue;
+      const center = sampleVector(centre), chord = difference(sampleVector(end), sampleVector(start));
+      if (absolute) { chord[1] = 0; chord[2] = 0; } // Fit the local X projection, not the slanted spline's length.
+      const length = Math.hypot(...chord);
+      const wanted = absolute ? Number(widthRatio[side]) : length * factor; // Target in the same local units as the rest grid.
+      if (!(length > 1e-9) || !center.every(Number.isFinite) || !(wanted > 0) || !Number.isFinite(wanted)) continue;
+      axes.push({ start, end, center, chord, length, wanted, direction: chord.map(v => v / length), influence: ring.influence });
+    }
+    if (!axes.length) return false;
+
+    // Each vertex has its authored calf-ring influence (zero at the belt, full near the hem).
+    // Compute how much a UNIT stretch of each leg changes each other leg's measured spline
+    // chord. Solving those coupled responses keeps both openings exact, even if the fades
+    // overlap near the seam or an authored spline doesn't land precisely on mesh vertices.
+    const chordResponse = axes.map(target => axes.map(source => {
+      const projected = samples => {
+        let amount = 0;
+        for (const [index, weight] of samples) {
+          if (!weight) continue;
+          const i = index * 3;
+          const along = (positions[i] - source.center[0]) * source.direction[0]
+            + (positions[i + 1] - source.center[1]) * source.direction[1]
+            + (positions[i + 2] - source.center[2]) * source.direction[2];
+          amount += along * source.influence[index] * weight;
+        }
+        return amount;
+      };
+      const response = projected(target.end) - projected(target.start);
+      return source.direction.map(v => v * response);
+    }));
+    const gains = axes.map(() => 0); // Applied once to each rest grid, recalculated from original art on every rebind.
+    for (let iteration = 0; iteration < 4; iteration++) {
+      const chords = axes.map((axis, j) => axis.chord.map((base, coord) =>
+        base + gains.reduce((total, gain, k) => total + gain * chordResponse[j][k][coord], 0)));
+      const length = chords.map(chord => Math.hypot(...chord));
+      if (length.some(value => !(value > 1e-9))) break;
+      const residual = length.map((value, j) => axes[j].wanted - value); // Zero means both real spline spans match the feet.
+      if (residual.every((value, j) => Math.abs(value) <= axes[j].length * 1e-6)) break;
+      const jacobian = axes.map((axis, j) => axes.map((source, k) => dot(chords[j], chordResponse[j][k]) / length[j]));
+      let correction;
+      if (axes.length === 1) {
+        correction = [Math.abs(jacobian[0][0]) > 1e-9 ? residual[0] / jacobian[0][0] : 0];
+      } else {
+        const a = jacobian[0][0], b = jacobian[0][1], c = jacobian[1][0], d = jacobian[1][1];
+        const determinant = a * d - b * c;
+        correction = Math.abs(determinant) > 1e-9
+          ? [(residual[0] * d - b * residual[1]) / determinant,
+            (a * residual[1] - residual[0] * c) / determinant]
+          : [Math.abs(a) > 1e-9 ? residual[0] / a : 0, Math.abs(d) > 1e-9 ? residual[1] / d : 0];
+      }
+      for (let k = 0; k < gains.length; k++) {
+        const next = gains[k] + correction[k];
+        if (!Number.isFinite(next)) return false;
+        gains[k] = Math.max(-0.999999, Math.min(32, next)); // Degenerate authored rings must not invert or explode their legs.
+      }
+    }
+
+    // Only a neutral refit uses this optional local envelope. Stage the result so
+    // a malformed cuff cannot partially overwrite a usable rest grid.
+    const bounded = Number.isFinite(maxAbs); // Runtime safety, not an animation-time vertex check.
+    const output = bounded ? positions.slice() : positions; // Temporary rest grid only on a real fit.
+    for (let index = 0; index < stride * stride; index++) {
+      const i = index * 3, x = positions[i], y = positions[i + 1], z = positions[i + 2];
+      for (let k = 0; k < axes.length; k++) {
+        const axis = axes[k], weight = axis.influence[index] * gains[k];
+        if (!(Math.abs(weight) > 1e-12)) continue;
+        const d = axis.direction, c = axis.center;
+        const along = ((x - c[0]) * d[0] + (y - c[1]) * d[1] + (z - c[2]) * d[2]) * weight;
+        output[i] += d[0] * along; output[i + 1] += d[1] * along; output[i + 2] += d[2] * along;
+      }
+      if (bounded && !(Math.abs(output[i]) <= maxAbs && Math.abs(output[i + 1]) <= maxAbs && Math.abs(output[i + 2]) <= maxAbs)) return false;
+    }
+    if (bounded) positions.set ? positions.set(output) : output.forEach((value, i) => { positions[i] = value; });
+    return true;
+  }
+
+  // Sample the actual grid, not the analytic spline: its points can fall between mesh vertices.
+  function sampleGridX(positions, segments, sample) {
+    const stride = segments + 1, i = sample.i * 3; // Four mesh neighbours for the authored spline point.
+    const top = positions[i] * (1 - sample.fx) + positions[i + 3] * sample.fx;
+    const bottom = positions[i + stride * 3] * (1 - sample.fx) + positions[i + stride * 3 + 3] * sample.fx;
+    return top * (1 - sample.fy) + bottom * sample.fy;
+  }
+
+  function fitWaistSpanX(positions, segments, samples, target, influence, maxAbs = Infinity) {
+    if (!samples || samples.length < 2 || !target || influence?.length !== positions.length / 3) return false;
+    const xs = samples.map(sample => sampleGridX(positions, segments, sample)); // Actual sampled waist extremes, including mirrored portraits.
+    const lo = Math.min(...xs), hi = Math.max(...xs);
+    if (!(hi - lo > 1e-9) || !(target.right > target.left) || !Number.isFinite(target.left + target.right)) return false;
+    const scale = (target.right - target.left) / (hi - lo); // Width only; Y and Z remain exactly as authored.
+    if (!Number.isFinite(scale)) return false;
+    // A tiny but nonzero source seam can amplify the entire upper grid. Check
+    // the exact fitted X values before touching any vertices; only runs on refit.
+    if (Number.isFinite(maxAbs)) {
+      for (let i = 0; i < influence.length; i++) {
+        const x = positions[i * 3];
+        if (!(Math.abs(x + (target.left + (x - lo) * scale - x) * influence[i]) <= maxAbs)) return false;
+      }
+    }
+    for (let i = 0; i < influence.length; i++) {
+      const x = positions[i * 3];
+      positions[i * 3] = x + (target.left + (x - lo) * scale - x) * influence[i];
+    }
+    return true;
+  }
+
   function buildLegOpeningFitControls(garment, thickness = 1) {
     const pantsBelt = normalizeSpline(garment?.pantsBeltSpline);
     const leftSource = normalizeSpline(garment?.legOpenings?.left);
@@ -234,8 +385,36 @@
   const MIN_VERTICAL_SCALE_RATIO = 0.7; // Vertical scale of the belt fit relative to its horizontal scale.
   const MAX_VERTICAL_SCALE_RATIO = 1.5;
 
+  const NEAR_HORIZONTAL_BELT_RATIO = 0.12; // Source belts this flat cannot reliably determine horizontal shear from their small y curvature.
+
+  // The belt is a horizontal-width constraint, not a 2D calibration target. Solving an unconstrained
+  // affine from a five-point nearly flat arc made pants_basic's x-vs-y shear ~0.48: at calf height
+  // this dragged the legs sideways by ~18% of the portrait width even though its waistband looked aligned.
+  // Resolve the waist span exactly and let the existing leg bind position the hems separately.
+  function solveNearHorizontalBeltFit(sourcePoints, targetPoints) {
+    const sourceXs = sourcePoints.map(point => point.x); // Garment belt x bounds determine its real span.
+    const sourceYs = sourcePoints.map(point => point.y); // Only the source's flatness chooses this stable fit.
+    const sourceMinX = Math.min(...sourceXs), sourceMaxX = Math.max(...sourceXs); // Input waistband limits.
+    const sourceSpanX = sourceMaxX - sourceMinX; // Guard against degenerate garment belts.
+    if (!(sourceSpanX > 1e-9) || Math.max(...sourceYs) - Math.min(...sourceYs) > NEAR_HORIZONTAL_BELT_RATIO * sourceSpanX) return null;
+    const targetXs = targetPoints.map(point => point.x); // Authored torso belt x bounds, independent of Full Character Scale.
+    const targetMinX = Math.min(...targetXs), targetMaxX = Math.max(...targetXs); // Desired exact waistband span.
+    const targetSpanX = targetMaxX - targetMinX; // A valid character belt has positive visible width.
+    if (!(targetSpanX > 1e-9)) return null;
+    const sourceCenter = centroid(sourcePoints), targetCenter = centroid(targetPoints); // Anchor the belt's vertical mean without shifting its torso centre.
+    const a = targetSpanX / sourceSpanX; // Width of the trousers relative to the authored body belt.
+    const varianceX = sourcePoints.reduce((sum, p) => sum + (p.x - sourceCenter.x) ** 2, 0); // Stable x axis for a possible torso tilt.
+    const b = varianceX > 1e-9 ? sourcePoints.reduce((sum, p, index) => sum + (p.x - sourceCenter.x) * (targetPoints[index].y - targetCenter.y), 0) / varianceX : 0; // Target belt tilt, without inventing x shear.
+    const d = a; // Keep leg height proportional until the existing 3D leg/rest bind aligns the actual ankles.
+    const tx = (targetMinX + targetMaxX) / 2 - a * (sourceMinX + sourceMaxX) / 2; // Precisely align the source and torso waistband centres.
+    const ty = targetCenter.y - b * sourceCenter.x - d * sourceCenter.y; // Preserve average authored belt height.
+    return { a, b, c: 0, d, tx, ty, kind: 'belt-width' };
+  }
+
   function solveAffine(sourcePoints, targetPoints) {
     if (!validateFivePointSpline(sourcePoints) || !validateFivePointSpline(targetPoints)) return null;
+    const widthConstrained = solveNearHorizontalBeltFit(sourcePoints, targetPoints); // Near-flat garment belts must not extrapolate curvature errors through the legs.
+    if (widthConstrained) return widthConstrained;
     const normal = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
     const bx = [0, 0, 0];
     const by = [0, 0, 0];
@@ -948,6 +1127,9 @@
     transformSpline,
     shrinkwrapSplineToAlpha,
     buildLegOpeningFitControls,
+    stretchLegOpeningSpans,
+    sampleGridX,
+    fitWaistSpanX,
     inverseDistanceDisplacement,
     warpRgbaNearest,
     solveBeltSimilarity,

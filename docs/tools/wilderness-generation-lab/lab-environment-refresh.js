@@ -15,16 +15,10 @@
     liveEasternMire: 'map_eastern_mire',
   }); // Live recipes resolve through the current main generator instead of preserving August-era copied overrides.
 
-  // CalendarSystem's current-main Deadgrass surface tint is HSL(45deg, 0.40, 0.34).
-  // Coldmuck slush uses that same underlying grass appearance with only a small
-  // additional saturation reduction, so it reads as cold/wet Deadgrass rather
-  // than an unrelated gray substrate.
-  const DEADGRASS_H = 45 / 360;
-  const DEADGRASS_S = 0.40;
-  const DEADGRASS_L = 0.34;
-  const COLDMUCK_DESATURATION = 0.15;
+  // Mirrors CalendarSystem's Coldmuck grassSurfaceColor in this standalone lab:
+  // Deadgrass hue +3 degrees, same saturation, lightness reduced by 0.03.
   const COLDMUCK_GROUND_TINT = THREE
-    ? new THREE.Color().setHSL(DEADGRASS_H, DEADGRASS_S * (1 - COLDMUCK_DESATURATION), DEADGRASS_L)
+    ? new THREE.Color().setHSL(48 / 360, 0.40, 0.31)
     : null;
   const DEFAULT_GRASS_GREEN = THREE ? new THREE.Color(0x2f711e) : null;
   const activeColdmuckGroundMeshes = new Map(); // Mesh -> previous onBeforeRender hook; only the generated grass surface is season-tinted.
@@ -34,7 +28,7 @@
     if (seasonal) seasonal.textContent = 'Environmental surface preview';
     const cardBody = seasonal?.parentElement?.querySelector('.card-body');
     const help = cardBody?.querySelector('.help');
-    if (help) help.innerHTML = '<b>Coldmuck is not winter.</b> Coldmuck slush is a low-opacity black wet layer over the <b>Deadgrass-season grass surface</b>, with that underlying surface slightly desaturated. The Western Slope instead carries persistent deep snow deposited by avalanches from extremely high altitude. Neither preview changes collision or exported workspace data.';
+    if (help) help.innerHTML = '<b>Coldmuck is not winter.</b> Coldmuck slush is a shallow, dirty snow layer with 20–85% textured coverage over the <b>Deadgrass-season grass surface</b>, with that underlying surface slightly darker and greener. The Western Slope instead carries persistent deep snow deposited by avalanches from extremely high altitude. Neither preview changes collision or exported workspace data.';
 
     const enabledLabel = document.querySelector('label[for="winterEnabled"]');
     if (enabledLabel) enabledLabel.textContent = 'Enable surface layer';
@@ -69,14 +63,14 @@
     const next = { ...settings };
     if (next.preset === 'slush') {
       const requestedOpacity = Number(next.opacity);
-      next.opacity = Number.isFinite(requestedOpacity) && requestedOpacity < 0.85 ? requestedOpacity : 0.22; // Low-opacity black reads as waterlogged slush over the Deadgrass base rather than pale ice.
-      next.height = Math.min(0.32, Math.max(0.06, Number(next.height) || 0.18)); // Slush is shallow, lumpy three-dimensional accumulation that the player visually wades through.
+      next.opacity = Number.isFinite(requestedOpacity) && requestedOpacity < 0.85 ? requestedOpacity : 0.50; // Legacy fallback mirrors the live Coldmuck preset.
+      next.height = Math.min(0.32, Math.max(0.06, Number(next.height) || 0.22 / 3)); // Slush is shallow, lumpy three-dimensional accumulation that the player visually wades through.
       next.noise = Number(next.noise) || 1.6;
       next.bulge = Math.min(0.78, Number(next.bulge) || 0.52);
       next.environmentKind = 'coldmuckSlush';
       next.localized = true;
       next.baseSeason = 'Deadgrass';
-      next.baseDesaturation = COLDMUCK_DESATURATION;
+      next.baseDesaturation = 0; // Retains Deadgrass saturation.
     } else if (next.preset === 'snow') {
       next.environmentKind = 'westernAvalancheSnowpack';
       next.localized = false;
@@ -139,8 +133,8 @@
     function ColdmuckAwareMeshPhongMaterial(parameters = {}) {
       const wet = {
         ...parameters,
-        color: 0x000000,
-        specular: new THREE.Color(0x70777c), // Small neutral glint keeps the black transparent mass looking wet without turning it silver/white.
+        color: 0x817c70,
+        specular: new THREE.Color(0x70777c), // Neutral glint for the legacy muddy fallback.
         shininess: 72,
         transparent: true,
         depthWrite: false,
@@ -164,7 +158,7 @@
       return rebuild(normalized);
     }
     const result = withColdmuckSlushMaterial(() => rebuild(normalized));
-    restoreGameTerrainUnderSlush(); // Old preview hid the terrain entirely; Coldmuck is real Deadgrass terrain plus translucent black slush.
+    restoreGameTerrainUnderSlush(); // Old preview hid the terrain entirely; Coldmuck is real Deadgrass terrain plus textured slush.
     applyColdmuckGroundLook();
     return result;
   }
@@ -227,10 +221,10 @@
     preset.value = kind;
     enabled.checked = true;
     if (kind === 'slush') {
-      if (opacity) opacity.value = '0.22';
-      if (opacityNum) opacityNum.value = '0.22';
-      if (height) height.value = '0.18';
-      if (heightNum) heightNum.value = '0.18';
+      if (opacity) opacity.value = '0.50';
+      if (opacityNum) opacityNum.value = '0.50';
+      if (height) height.value = String(0.22 / 3);
+      if (heightNum) heightNum.value = String(0.22 / 3);
       if (target) { target.value = 'grass'; target.disabled = false; }
     } else {
       if (opacity) opacity.value = '1';
@@ -305,5 +299,5 @@
   installEnvironmentUiBehavior();
   installCurrentMainLiveRecipeRouting();
   loadSharedEntryCorridor();
-  console.log(`[WildernessLab] Coldmuck preview: black slush at low opacity over Deadgrass HSL(45, 0.40, 0.34) with ${Math.round(COLDMUCK_DESATURATION * 100)}% extra desaturation.`);
+  console.log(`[WildernessLab] Coldmuck preview: textured dirty snow slush over slightly darker, greener Deadgrass HSL(48, 0.40, 0.31).`);
 })();

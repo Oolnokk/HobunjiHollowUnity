@@ -3,7 +3,7 @@
 
 // Honeyfuzzle: swarm wing cycle/pose math and instanced avatar, hive-stump
 // lifecycle (spawn, night return, hold harvest, collapse), the 1x1 Honeyfuzzle
-// House (FarmProduction building, egg -> swarm), the fixed Medium size, and the
+// House (FarmProduction building, queen -> swarm), the fixed Medium size, and the
 // "never a barn animal" gate. Every check runs the real modules.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -51,6 +51,9 @@ function fakeThree() {
   assert.equal(S.appearanceColors('#123456', { tailfeathers: { color: '#abcdef', enabled: true, copies: 1 } }).tailColor, '#abcdef', 'an expressed tail allele uses body color two');
   assert.equal(S.appearanceColors('#123456', { tailfeathers: { color: '#abcdef', enabled: false, copies: 2 } }).tailColor, '#123456', 'disabled tail allele shows the default primary tint');
   assert.equal(S.appearanceColors('#123456', { spectacles: { color: '#fedcba', enabled: true, copies: 1 } }).spectaclesColor, '#fedcba');
+  const shared = S.appearanceColors('#123456', {secondary:{color:'#abcdef'},tailfeathers:{enabled:true,copies:1},spectacles:{enabled:true,copies:1}});
+  assert.equal(shared.tailColor,'#abcdef','tail expression needs no independent color');
+  assert.equal(shared.spectaclesColor,'#abcdef','spectacles read the same shared B');
   for (let step = 0; step < 12; step++) {
     const frames = [0, 1, 2].map(member => S.memberFrame(member, step));
     assert.equal(new Set(frames).size >= 2, true, 'the three thirds are never all on the same frame');
@@ -163,7 +166,7 @@ function fakeThree() {
   assert.equal(tinted.swarm.material.userData.honeyfuzzle.uTailColor.value.value, '#ece8e0');
   tinted.setGenotype({ tailfeathers: { color: '#abcdef', enabled: true, copies: 1 }, spectacles: { color: '#123456', enabled: true, copies: 2 } });
   assert.equal(tinted.swarm.material.userData.honeyfuzzle.uTailColor.value.value, '#abcdef');
-  assert.equal(tinted.swarm.material.userData.honeyfuzzle.uSpectaclesColor.value.value, '#123456');
+  assert.equal(tinted.swarm.material.userData.honeyfuzzle.uSpectaclesColor.value.value, '#abcdef');
   assert.equal(tinted.swarm.material.userData.honeyfuzzle.uSpectaclesUse.value, 1);
   tinted.setGenotype(null);
   assert.equal(tinted.swarm.material.userData.honeyfuzzle.uTailColor.value.value, '#ece8e0');
@@ -333,6 +336,16 @@ function fakeThree() {
   const storedEgg = C.takeEggAppearance('genetic');
   assert.equal(storedEgg.color, '#ffeedd'); assert.equal(storedEgg.genotype.tailfeathers.color, '#008899', 'inherited markings survive the save-backed egg queue');
   assert.equal(C.takeEggAppearance('genetic'), null, 'one appearance consumed per placed egg');
+  // A legacy egg and a newly captured queen can be in the same bag without swapping coats.
+  C.queueEggAppearances('mixed', [{ color: '#112233', genotype: { base: { color: '#112233' } } }]);
+  C.queueQueenAppearances('mixed', [{ color: '#aabbcc', genotype: { tailfeathers: { color: '#99bb33', enabled: true, copies: 1 } } }]);
+  assert.equal(C.takeQueenAppearance('mixed').color, '#aabbcc', 'queen consumes its own lineage, not the older egg queue');
+  assert.equal(C.takeEggAppearance('mixed').color, '#112233', 'the legacy egg retains its original saved lineage');
+  assert.equal(C.takeQueenAppearance('mixed'), null, 'one queen consumes exactly one queen appearance');
+  assert.equal(C.takeEggAppearance('mixed'), null, 'legacy egg queue is separately exhausted');
+  C.queueQueenAppearances('other-world', [{ color: '#997755' }]);
+  assert.equal(C.takeQueenAppearance('mixed'), null, 'queen lineage does not bleed across worlds');
+  assert.equal(C.takeQueenAppearance('other-world').color, '#997755');
 }
 
 // ---- hive stumps ----------------------------------------------------------------------------
@@ -365,7 +378,7 @@ function hiveWorld({ night = false } = {}) {
   return { H: context.HoneyfuzzleHives, grid, state, player, context };
 }
 {
-  const { H, grid, state, context } = hiveWorld();
+  const { H, grid, state, player, context } = hiveWorld(); // Shared simulated player is used by the dusk attachment test below.
   assert.deepEqual(Array.from(H.hivesInLayout({ tiles: [{ c: 5, r: 4, floraKind: 'beehive' }, { c: 1, r: 1, floraKind: 'bush' }] }), h => `${h.col},${h.row}`), ['5,4'], 'only beehive stumps count');
   assert.equal(H.senseTargets({}).length, 1, 'a live hive stump is registered for Sense Mode even when no swarm is present');
   // A: by day, exactly one swarm comes out of the stump, near it, and it is not duplicated.
@@ -377,9 +390,16 @@ function hiveWorld({ night = false } = {}) {
   assert.equal(swarm.homeX, 5.5 * 40); assert.equal(swarm.homeY, 4.5 * 40);
   assert(Math.hypot(swarm.x - swarm.homeX, swarm.y - swarm.homeY) < 40 * 2);
   assert.equal(H.control(swarm, 0.1), false, 'by day the generic wildlife AI runs');
-  // Dusk: it flies home, then tucks inside the stump and is hidden.
+  // Dusk: live swarms attached to a victim are still combat-owned; a hive cannot steal their updates.
   state.night = true;
   swarm.x = swarm.homeX + 160; swarm.y = swarm.homeY;
+  swarm._attachment = { stage: 'approach', host: player }; // Attaching begins before an actual rider hits the player.
+  assert.equal(H.control(swarm, 0.1), false, 'a night hive cannot override a pending Swarm approach');
+  swarm._attachment.stage = 'attached';
+  assert.equal(H.control(swarm, 0.1), false, 'attached Swarm combat and player rescue continue even after dusk');
+  assert.equal(swarm._hiveTucked, undefined, 'an attached swarmer cannot be hidden in a stump');
+  swarm._attachment = null;
+  // Once it detaches, the ordinary overnight return resumes.
   let guard = 0;
   while (!swarm._hiveTucked && guard++ < 400) assert.equal(H.control(swarm, 0.1), true, 'hive-controlled while returning');
   assert.equal(swarm._hiveTucked, true); assert.equal(swarm.avatarRef.group.visible, false);
@@ -422,12 +442,12 @@ function hiveWorld({ night = false } = {}) {
   state.calendar.day = 3;
   const result = target.onAction('obj_loot_corpse');
   assert.equal(result.ok, true, result.message);
-  assert(result.eggs >= 1 && result.eggs <= 3, 'one to three fertile eggs');
-  assert.equal(state.inventory.fertileHoneyfuzzleEgg, result.eggs);
+  assert.equal(result.queens, 1, 'exactly one queen per harvested hive');
+  assert.equal(state.inventory.honeyfuzzleQueen, 1);
   const stumpColor = swarm.swarmColor;
-  for (let i = 0; i < result.eggs; i++) assert.equal(context.HoneyfuzzleColors.takeEggColor('w1'), stumpColor, 'each egg carries its stump\'s color');
-  assert.equal(context.HoneyfuzzleColors.takeEggColor('w1'), null, 'one queued color per egg');
-  assert(state.inventory.honey >= H.HONEY_MIN && state.inventory.honey <= H.HONEY_MAX, 'honey arrives with the eggs');
+  assert.equal(context.HoneyfuzzleColors.takeQueenAppearance('w1')?.color, stumpColor, 'the queen carries her hive color');
+  assert.equal(context.HoneyfuzzleColors.takeQueenAppearance('w1'), null, 'one queued appearance per queen');
+  assert(state.inventory.honey >= H.HONEY_MIN && state.inventory.honey <= H.HONEY_MAX, 'honey arrives with the queen');
   assert.equal(grid[4][5].type, TileType.GRASS, 'the stump collapses');
   assert.equal(grid[4][5].floraKind, 'beehive', 'the same stump is what regrows later');
   const entries = state.felled.get('map_test');
@@ -440,11 +460,16 @@ function hiveWorld({ night = false } = {}) {
   state.night = true; assert.equal(H.control(swarm, 0.1), false, 'a homeless swarm has no hive to return to');
 }
 {
-  // rollHarvest stays inside the 1-3 egg range for every roll.
+  // Every roll yields exactly one queen; only the honey quantity varies.
   const { H } = hiveWorld();
-  for (let i = 0; i <= 100; i++) { const r = H.rollHarvest(() => i / 100 * 0.999999); assert(r.eggs >= 1 && r.eggs <= 3 && r.honey >= H.HONEY_MIN && r.honey <= H.HONEY_MAX); }
-  // A full bag of eggs refuses rather than eating the stump.
-  const full = hiveWorld(); full.state.inventory.fertileHoneyfuzzleEgg = full.context.InventoryStacks.MAX_TOTAL;
+  for (let i = 0; i <= 100; i++) { const r = H.rollHarvest(() => i / 100 * 0.999999); assert(r.queens === 1 && r.honey >= H.HONEY_MIN && r.honey <= H.HONEY_MAX); }
+  // A full queen inventory refuses rather than eating the stump.
+  const stale = hiveWorld(); stale.state.area = 'map_other';
+  assert.equal(stale.H.harvest('map_test', 5, 4).ok, false, 'stale area cannot harvest the current grid');
+  stale.state.area = 'map_test'; stale.player.x = 9999;
+  assert.equal(stale.H.harvest('map_test', 5, 4).ok, false, 'out-of-reach hive cannot commit');
+  assert.equal(stale.grid[4][5].type, TileType.SHRUB);
+  const full = hiveWorld(); full.state.inventory.honeyfuzzleQueen = full.context.InventoryStacks.MAX_TOTAL;
   assert.equal(full.H.harvest('map_test', 5, 4).ok, false); assert.equal(full.grid[4][5].type, TileType.SHRUB, 'a refused harvest leaves the stump standing');
 }
 
@@ -473,6 +498,10 @@ function hiveWorld({ night = false } = {}) {
   assert.equal(state.created.length, 2, 'replaced after exactly 15 seconds while stump stands');
   H.ensureCurrentZone();
   assert.equal(state.created.length, 2, 'one replacement, no duplicates');
+  assert.equal(H.debugSnapshot().activeRespawns, 0, 'old corpse cannot restart a timer while a living replacement exists');
+  state.nowMs = 20000; H.ensureCurrentZone();
+  assert.equal(H.debugSnapshot().activeRespawns, 0, 'stale corpse remains harmless across later spawn checks');
+  assert.equal(H.recordDefeat(state.created[0]), false, 'a duplicate lethal event from an old corpse cannot reset the replacement clock');
   state.created[1].health = 0; H.recordDefeat(state.created[1]);
   H.harvest('map_test', 5, 4); // Removes the hive permanently until regrowth.
   state.nowMs = 31000; H.ensureCurrentZone();
@@ -487,10 +516,18 @@ function hiveWorld({ night = false } = {}) {
   const originalHoldStart = target.onHoldStart;
   target.onHoldStart = () => { holdStarts++; return originalHoldStart(); };
   load(context, 'docs/js/corpse-hold-loot.js');
+  load(context, 'docs/js/world-action-input-claims.js');
+  const router = context.GameplayInputRouter;
+  let held = true, aimed = target, action = 'hive_harvest';
   context.CorpseHoldLoot.init({
-    getActionHeldDown: () => true, getActiveAction: () => 'corpse_hold_loot',
-    getAimedHoldCorpse: () => target, showToast() {},
+    getActionHeldDown: () => held, getActiveAction: () => action,
+    getAimedHoldHive: () => aimed, getAimedHoldCorpse: () => { throw Error('Hive hold must not search corpses'); }, showToast() {},
   });
+  router.beginContextPress('wrong-input', 'action1', 'hive_harvest');
+  context.CorpseHoldLoot.update(6);
+  assert.equal(state.created.length, 0, 'ordinary Action 1 cannot start a hive hold even with stale activeAction');
+  router.endContextPress('wrong-input');
+  router.beginContextPress('world-input', 'interactA', 'hive_harvest', target.id);
   context.CorpseHoldLoot.update(0.1); context.CorpseHoldLoot.update(0.1);
   assert.equal(holdStarts, 1, 'night harvest provokes exactly once when the hold begins');
   assert.equal(state.created.length, 1, 'the night harvest attempt spawns a defending swarm before any honey is taken');
@@ -501,16 +538,57 @@ function hiveWorld({ night = false } = {}) {
   assert.equal(defender.avatarRef.group.visible, true, 'night defender remains visible');
   target.onHoldStart(); // Repeat attempts use the existing swarm.
   assert.equal(state.created.length, 1);
+  action = 'slash'; context.CorpseHoldLoot.update(0.1);
+  assert(context.CorpseHoldLoot.debugSnapshot().holdT > 0.2, 'HUD action changes cannot steal the routed hive hold');
+  aimed = null; context.CorpseHoldLoot.update(0.1);
+  aimed = target; context.CorpseHoldLoot.update(6);
+  assert.equal(state.inventory.honeyfuzzleQueen, undefined, 'losing aim cancels the hold until release');
+  router.endContextPress('world-input'); held = false; action = 'hive_harvest'; context.CorpseHoldLoot.update(0);
   defender.health = 0; H.recordDefeat(defender);
+  assert.equal(target.onHoldStart(), false, 'night retry cannot bypass a defeated defender cooldown');
+  assert.equal(state.created.length, 1);
   state.nowMs = 15000; H.ensureCurrentZone();
   assert.equal(state.created.length, 2, 'a defeated nighttime defender also respawns after 15 seconds');
   assert.equal(state.created[1]._hiveNightProvoked, true);
+}
+{
+  const { H, state, context, grid } = hiveWorld();
+  load(context, 'docs/js/world-action-input-claims.js'); load(context, 'docs/js/corpse-hold-loot.js');
+  const router = context.GameplayInputRouter, timer = context.CorpseHoldLoot;
+  const target = H.getHoldTarget(5, 4);
+  let aimed = target, combat = false;
+  router.configure({isInCombat: () => combat});
+  timer.init({getActiveAction: () => 'hive_harvest', getActionHeldDown: () => true, getAimedHoldHive: () => aimed});
+  const press = () => router.beginContextPress('same-source', 'interactA', 'hive_harvest', target.id);
+  const release = () => router.endContextPress('same-source');
+  press(); timer.update(4); release(); press(); timer.update(1);
+  assert.equal(timer.debugSnapshot().holdT, 1, 'release/repress between frames starts fresh');
+  assert.equal(state.inventory.honeyfuzzleQueen, undefined);
+  release(); press(); aimed = {...target,id:'other-stump'}; timer.update(5); aimed = target; timer.update(5);
+  assert.equal(state.inventory.honeyfuzzleQueen, undefined, 'target changed before first tick cannot harvest either stump');
+  release(); press(); timer.interrupt(); timer.update(5);
+  assert.equal(state.inventory.honeyfuzzleQueen, undefined, 'hit before first tick cancels the captured press');
+  release(); press(); timer.update(2); combat = true; timer.update(1); combat = false; timer.update(1.9);
+  assert.equal(state.inventory.honeyfuzzleQueen, undefined, 'combat transitions do not skip the hold duration');
+  combat = true; timer.update(0.2);
+  assert.equal(state.inventory.honeyfuzzleQueen, 1, 'valid routed press completes after five seconds');
+  assert.equal(grid[4][5].type, TileType.GRASS);
+  timer.update(10); assert.equal(state.inventory.honeyfuzzleQueen, 1, 'one harvest per press');
+}
+{
+  const { H, state, grid } = hiveWorld({night:true});
+  state.night = false; H.ensureCurrentZone(); state.night = true;
+  state.created[0].health = 0; // No event/scan has observed this death yet.
+  assert.equal(H.onHarvestAttempt('map_test',5,4), false, 'night wake checks unobserved lethal damage before replacement');
+  assert.equal(state.created.length,1);
+  grid[5][5] = {type:TileType.SHRUB, floraKind:'beehive'};
+  assert.equal(H.getAimedHive(5,4).row,4, 'exact aimed hive wins over a nearer adjacent hive');
 }
 
 // ---- Honeyfuzzle House (FarmProduction building) --------------------------------------------
 {
   const values = new Map();
-  const inventory = { fertileHoneyfuzzleEgg: 1, growthTonic: 1 };
+  const inventory = { honeyfuzzleQueen: 1, growthTonic: 1 };
   const calendar = { day: 1, time01: 0 };
   const objects = new Map();
   let livestock = [], saves = 0, allowed = true;
@@ -519,6 +597,7 @@ function hiveWorld({ night = false } = {}) {
   load(context, 'docs/config/farm-specializations.js');
   load(context, 'docs/js/item-processing.js');
   load(context, 'docs/js/farm-production.js');
+  load(context, 'docs/js/honeyfuzzle-colors.js'); // Both old egg and new queen queues are available in the same save.
   load(context, 'docs/js/honeyfuzzle-house.js');
   const def = context.FARM_SPECIALIZATIONS_CONFIG.buildings.honeyfuzzleHouse;
   assert.equal(def.w, 1); assert.equal(def.h, 1, 'a 1x1 building');
@@ -546,16 +625,130 @@ function hiveWorld({ night = false } = {}) {
   assert.equal(context.FarmProduction.placeAt(3, 3), null, 'placement mode ended');
   const entry = context.FarmProduction.entries()[0];
   assert.equal(house.phase(entry), 'empty');
-  // Placing an egg takes it from the bag; hatching is exercised on fresh houses below.
-  assert.equal(house.placeEgg(entry).ok, true);
+  // Placing a queen takes it from the bag; colony formation is exercised on fresh houses below.
+  assert.equal(house.placeQueen(entry).ok, true);
+  assert.equal(inventory.honeyfuzzleQueen, 0);
+  assert.equal(house.phase(entry), 'queen');
+  assert.equal(house.placeQueen(entry).ok, false, 'an occupied house takes no second queen');
+  const oldHouse = { id: 'legacy-house', key: 'honeyfuzzleHouse',
+    house: { egg: { placedAt: 1, hatchAt: 3, color: '#336633' }, livestockId: null } };
+  assert.equal(house.phase(oldHouse), 'queen', 'old saved in-house eggs migrate to queens');
+  assert.equal(oldHouse.house.queen.readyAt, 3, 'old saved colony countdown remains unchanged');
+  assert.equal('egg' in oldHouse.house, false, 'migrated saves no longer serialize an egg slot');
+  const legacyBagHouse = { id: 'legacy-bag', key: 'honeyfuzzleHouse' };
+  inventory.fertileHoneyfuzzleEgg = 1;
+  assert.equal(house.placeQueen(legacyBagHouse).ok, true, 'old bag eggs still found colonies');
+  assert.equal(inventory.fertileHoneyfuzzleEgg, 0, 'the legacy item is consumed, not duplicated');
+  const colors = context.HoneyfuzzleColors;
+  colors.queueEggAppearances('local', [{ color: '#112233', genotype: { base: { color: '#112233' } } }]);
+  colors.queueQueenAppearances('local', [{ color: '#ccddee', genotype: { tailfeathers: { color: '#aa9922' } } }]);
+  inventory.honeyfuzzleQueen = 1; inventory.fertileHoneyfuzzleEgg = 1; // Both types in one bag.
+  const mixedQueenHouse = { id: 'queen-mixed', key: 'honeyfuzzleHouse' };
+  const mixedEggHouse = { id: 'egg-mixed', key: 'honeyfuzzleHouse' };
+  assert.equal(house.placeQueen(mixedQueenHouse).ok, true);
+  assert.equal(mixedQueenHouse.house.queen.color, '#ccddee', 'new queen receives the queen-only genetics');
+  assert.equal(mixedQueenHouse.house.queen.genotype.tailfeathers.color, '#aa9922');
+  assert.equal(house.placeQueen(mixedEggHouse).ok, true);
+  assert.equal(mixedEggHouse.house.queen.color, '#112233', 'old egg keeps its legacy genetics');
+  assert.equal(mixedEggHouse.house.queen.genotype.base.color, '#112233');
+  colors.queueEggAppearances('local', [{ color: '#334455' }]);
+  colors.queueQueenAppearances('local', [{ color: '#eecc99' }]);
+  inventory.honeyfuzzleQueen = 0; inventory.fertileHoneyfuzzleEgg = 1;
+  const eggFirst = { id: 'egg-first', key: 'honeyfuzzleHouse' };
+  const queenSecond = { id: 'queen-second', key: 'honeyfuzzleHouse' };
+  assert.equal(house.placeQueen(eggFirst).ok, true);
+  assert.equal(eggFirst.house.queen.color, '#334455', 'legacy item consumes only legacy lineage even when placed first');
+  inventory.honeyfuzzleQueen = 1;
+  assert.equal(house.placeQueen(queenSecond).ok, true);
+  assert.equal(queenSecond.house.queen.color, '#eecc99', 'queen lineage survives earlier legacy placement');
+
+  colors.queueQueenAppearances('local', [{ color: '#111111' }, { color: '#222222', genotype: { base: { color: '#222222' } } }, { color: '#333333' }]);
+  colors.queueEggAppearances('local', [{ color: '#444444' }]);
+  inventory.honeyfuzzleQueen = 4; inventory.fertileHoneyfuzzleEgg = 1;
+  const choices = house.placementChoices();
+  assert.equal(choices.length, 5);
+  assert.equal(choices[3].appearance, null, 'untracked item can be selected separately');
+  const selectedEgg = { id: 'selected-egg', key: house.KEY };
+  assert.equal(house.placeQueen(selectedEgg, choices[4]).ok, true);
+  assert.equal(selectedEgg.house.queen.color, '#444444', 'legacy egg selectable while queens remain');
+  const selectedQueen = { id: 'selected-queen', key: house.KEY };
+  assert.equal(house.placeQueen(selectedQueen, choices[1]).ok, true);
+  assert.equal(selectedQueen.house.queen.color, '#222222', 'select non-FIFO queen');
+  assert.equal(selectedQueen.house.queen.genotype.base.color, '#222222');
+  assert.equal(inventory.honeyfuzzleQueen, 3);
+  const stale = { id: 'stale', key: house.KEY };
+  assert.equal(house.placeQueen(stale, choices[0]).ok, false, 'stale stack count rejects selection');
+  assert.equal(inventory.honeyfuzzleQueen, 3);
+  const unknown = { id: 'unknown', key: house.KEY };
+  assert.equal(house.placeQueen(unknown, house.placementChoices()[2]).ok, true);
+  assert.equal(colors.listQueenAppearances('local').map(a => a.color).join(','), '#111111,#333333', 'unknown queen leaves tracked lineages untouched');
+  assert.equal(inventory.honeyfuzzleQueen, 2);
+  const remaining = house.placementChoices();
+  allowed = false;
+  assert.equal(house.placeQueen(stale, remaining[0]).ok, false, 'permission remains enforced');
+  allowed = true;
+  assert.equal(house.placeQueen(stale, remaining[1]).ok, true);
+  assert.equal(stale.house.queen.color, '#333333');
+  assert.equal(colors.takeQueenAppearance('local').color, '#111111');
+
+  // The actual management menu uses the same controller detail contract as Pack/Nursery.
+  const nodes = []; // Minimal DOM that tracks modal replacement, focus and slot selection.
+  function element(tag) {
+    const classes = new Set(), listeners = {};
+    const node = { tag, children: [], style: {}, attributes: {},
+      get isConnected() { return !this.removed && (!this.parent || this.parent.isConnected); },
+      get firstElementChild() { return this.children[0]; },
+      classList: { add: key => classes.add(key), remove: key => classes.delete(key), contains: key => classes.has(key) },
+      append(...children) { for (const child of children) { child.parent = this; this.children.push(child); } },
+      replaceChildren() { for (const child of this.children) child.removed = true; this.children = []; },
+      setAttribute(key, value) { this.attributes[key] = value; },
+      addEventListener(key, fn) { listeners[key] = fn; },
+      focus() { listeners.focus?.(); },
+      fire(key) { listeners[key]?.(); },
+      remove() { this.removed = true; },
+    };
+    nodes.push(node);
+    return node;
+  }
+  const body = element('body');
+  context.document = { body, createElement: element, createTextNode: text => ({ textContent: text }),
+    getElementById: id => nodes.find(node => node.id === id && node.isConnected) };
+  inventory.honeyfuzzleQueen = 13;
+  inventory.fertileHoneyfuzzleEgg = 1;
+  colors.queueQueenAppearances('local', [{ color: '#123456' }]);
+  colors.queueEggAppearances('local', [{ color: '#abcdef' }]);
+  const uiHouse = { id: 'ui-picker', key: house.KEY };
+  house.open(uiHouse);
+  const walk = node => [node, ...(node.children || []).flatMap(walk)];
+  const buttons = () => walk(body.children.filter(node => !node.removed).at(-1)).filter(node => node.tag === 'button');
+  const cards = () => buttons().filter(node => node.className === 'inv-item-box');
+  assert.equal(cards().length, 12, 'portrait pages are bounded');
+  assert.equal(cards()[0].attributes['data-ctrl-default'], '');
+  assert.equal(cards()[0].attributes['data-ctrl-detail'], 'honeyfuzzlePlacementDetail');
+  cards()[1].fire('hobunji-controller-focus');
+  assert.equal(cards()[1].classList.contains('selected'), true);
+  cards()[2].onclick();
+  assert.equal(inventory.honeyfuzzleQueen, 13, 'focus and click only inspect');
+  assert.equal(uiHouse.house.queen, null);
+  buttons().find(node => node.textContent === '›').onclick();
+  assert.equal(cards().length, 2);
+  cards()[1].onclick();
+  assert.equal(uiHouse.house.queen, null, 'selecting a legacy egg is still not placement');
+  buttons().find(node => node.textContent === 'Place').onclick();
+  assert.equal(uiHouse.house.queen.color, '#abcdef');
   assert.equal(inventory.fertileHoneyfuzzleEgg, 0);
-  assert.equal(house.phase(entry), 'egg');
-  assert.equal(house.placeEgg(entry).ok, false, 'an occupied house takes no second egg');
+  assert.equal(inventory.honeyfuzzleQueen, 13);
+  const cancelHouse = { id: 'ui-cancel', key: house.KEY };
+  house.open(cancelHouse);
+  buttons().find(node => node.textContent === 'Close').onclick();
+  assert.equal(cancelHouse.house.queen, null);
+  assert.equal(inventory.honeyfuzzleQueen, 13, 'Back/Close never spends a selection');
+
 }
 {
-  const inventory = { fertileHoneyfuzzleEgg: 2, growthTonic: 1 };
+  const inventory = { honeyfuzzleQueen: 2, growthTonic: 1 };
   const calendar = { day: 1, time01: 0 };
-  let livestock = [], allowed = true;
+  let livestock = [], allowed = true, rosterUnavailable = false; // Simulates a temporary load failure without destroying an occupied house.
   const context = sandbox();
   context.AuthoredFurniture = { load: async () => ({ parts: [] }), buildGroup: () => ({ userData: {}, position: { set() {} }, traverse() {} }) };
   load(context, 'docs/config/farm-specializations.js');
@@ -584,24 +777,24 @@ function hiveWorld({ night = false } = {}) {
   context.ItemProcessing.init({ ITEM_DEFS: shared.ITEM_DEFS, cropData: {}, getActiveInventoryItem: () => null });
   context.FarmProduction.init(shared);
   const added = [];
-  context.HoneyfuzzleHouse.init({ ...shared, getWorldId: () => 'w1', THREE: fakeThree(), scene: { add: o => added.push(o), remove() {} }, getCamera: () => null, getCurrentArea: () => 'farm', loadWorldLivestock: () => livestock, saveWorldLivestock: list => { livestock = list; }, surfaceY: () => 0, refreshInventory() {} });
+  context.HoneyfuzzleHouse.init({ ...shared, getWorldId: () => 'w1', THREE: fakeThree(), scene: { add: o => added.push(o), remove() {} }, getCamera: () => null, getCurrentArea: () => 'farm', loadWorldLivestock: () => { if (rosterUnavailable) throw new Error('temporary test load failure'); return livestock; }, saveWorldLivestock: list => { livestock = list; }, surfaceY: () => 0, refreshInventory() {} });
   const house = context.HoneyfuzzleHouse;
   const save = [{ id: 'h1', key: 'honeyfuzzleHouse', col: 2, row: 2 }, { id: 'h2', key: 'honeyfuzzleHouse', col: 6, row: 2 }];
   context.FarmProduction.load(save);
   const [a, b] = context.FarmProduction.entries();
-  // Timed hatch. The egg's color comes from the queue filled when its stump was harvested.
+  // Timed queen settlement. The color comes from the queue filled when its stump was harvested.
   const sourceGenes = {
     base: { color: '#cccccc', copies: 2 },
     tailfeathers: { color: '#804400', copies: 1, enabled: true },
     spectacles: { color: '#55aaee', copies: 1, enabled: true },
-  }; // Hive egg color remains authoritative; secondary markings must not be rerolled on hatching.
-  context.HoneyfuzzleColors.queueEggAppearances('w1', [{ color: '#123a22', genotype: sourceGenes }]);
-  assert.equal(house.placeEgg(a).ok, true);
-  assert.equal(a.house.egg.genotype.tailfeathers.color, '#804400', 'a placed egg retains its source hive genes');
+  }; // The captured queen retains source-hive markings through colony establishment.
+  context.HoneyfuzzleColors.queueQueenAppearances('w1', [{ color: '#123a22', genotype: sourceGenes }]);
+  assert.equal(house.placeQueen(a).ok, true);
+  assert.equal(a.house.queen.genotype.tailfeathers.color, '#804400', 'a placed egg retains its source hive genes');
   calendar.day = 2; context.FarmProduction.tick();
-  assert.equal(house.phase(a), 'egg', 'not hatched before its time');
+  assert.equal(house.phase(a), 'queen', 'queen has not established her swarm yet');
   calendar.day = 3; calendar.time01 = 0.5; context.FarmProduction.tick();
-  assert.equal(house.phase(a), 'swarm', 'hatches after the wait');
+  assert.equal(house.phase(a), 'swarm', 'the queen establishes a swarm after the wait');
   assert.equal(house.visualCount(), 1, 'a swarm hovers over the occupied house'); assert.equal(added.length, 1);
   assert.equal(livestock.length, 1);
   assert.equal(livestock[0].kind, 'honeyfuzzle'); assert.equal(livestock[0].houseId, 'h1'); assert.equal(livestock[0].barnId, null);
@@ -611,18 +804,27 @@ function hiveWorld({ night = false } = {}) {
   assert.equal(livestock[0].genotype.tailfeathers.color, '#804400', 'secondary tail allele survives hatching');
   const houseMesh = added[0].children[0].children[0]; // Inspect the real swarm material attached by House.syncVisual.
   assert.equal(houseMesh.material.userData.honeyfuzzle.uTailColor.value.value, '#804400', 'house swarm displays inherited secondary tail pigment');
-  assert.equal(houseMesh.material.userData.honeyfuzzle.uSpectaclesColor.value.value, '#55aaee', 'house swarm displays inherited spectacles pigment');
-  assert.equal(house.placeEgg(a).ok, false, 'the swarm fills the house');
+  assert.equal(houseMesh.material.userData.honeyfuzzle.uSpectaclesColor.value.value, '#804400', 'house swarm displays inherited spectacles pigment');
+  assert.equal(house.placeQueen(a).ok, false, 'the swarm fills the house');
+  // A brief failed roster read must not throw, erase the house ID or remove its visible swarm.
+  rosterUnavailable = true;
+  assert.doesNotThrow(() => context.FarmProduction.tick(), 'transient roster failures must not crash the farm timer');
+  assert.equal(a.house.livestockId, livestock[0].id, 'the house keeps its occupant while the roster is unavailable');
+  assert.equal(house.visualCount(), 1, 'a temporary roster error cannot remove the active swarm visual');
+  assert.match(house.debugSnapshot().rosterReadError, /temporary test load failure/, 'mobile diagnostics surface roster failures');
+  rosterUnavailable = false;
+  context.FarmProduction.tick();
+  assert.equal(house.debugSnapshot().rosterReadError, null, 'mobile diagnostics clear after roster recovery');
   // The house survives a save/load round trip, keeping its swarm.
   const saved = JSON.parse(JSON.stringify(context.FarmProduction.serialize()));
   assert.equal(saved.find(r => r.id === 'h1').house.livestockId, livestock[0].id);
   context.FarmProduction.load(saved);
   const reloaded = context.FarmProduction.entries().find(e => e.id === 'h1');
   assert.equal(house.phase(reloaded), 'swarm');
-  // Growth Tonic hatches an egg at once; it needs a tonic.
+  // Growth Tonic establishes the queen's colony at once; it needs a tonic.
   assert.equal(house.useTonic(b).ok, false, 'nothing to hatch in an empty house');
-  assert.equal(house.placeEgg(b).ok, true);
-  assert(context.HoneyfuzzleColors.regionPalettes().temperate.concat(context.HoneyfuzzleColors.regionPalettes().tropical, context.HoneyfuzzleColors.regionPalettes().ominous).includes(b.house.egg.color), 'an egg with no queued color rolls one from the master palette');
+  assert.equal(house.placeQueen(b).ok, true);
+  assert(context.HoneyfuzzleColors.regionPalettes().temperate.concat(context.HoneyfuzzleColors.regionPalettes().tropical, context.HoneyfuzzleColors.regionPalettes().ominous).includes(b.house.queen.color), 'an egg with no queued color rolls one from the master palette');
   inventory.growthTonic = 0;
   assert.equal(house.useTonic(b).ok, false, 'no tonic, no instant hatch');
   inventory.growthTonic = 1;
@@ -635,8 +837,8 @@ function hiveWorld({ night = false } = {}) {
   context.FarmProduction.tick();
   assert.equal(house.visualCount(), 1, 'h1 keeps its swarm while h2 (hatched by tonic) lost its record'); // h2's swarm visual is dropped by the tick sync
   // Permission gate.
-  allowed = false; inventory.fertileHoneyfuzzleEgg = 1;
-  assert.equal(house.placeEgg(b).ok, false);
+  allowed = false; inventory.honeyfuzzleQueen = 1;
+  assert.equal(house.placeQueen(b).ok, false);
 }
 
 // ---- never a barn animal ---------------------------------------------------------------------------
@@ -646,7 +848,7 @@ function hiveWorld({ night = false } = {}) {
   vm.runInContext(config, context, { filename: 'scratchbones-config.js' });
   const livestockCfg = context.SCRATCHBONES_CONFIG.game.livestock;
   assert.equal(livestockCfg.housing.honeyfuzzle, 'honeyfuzzleHouse');
-  assert.equal(livestockCfg.itemKinds.fertileHoneyfuzzleEgg, undefined, 'the egg is not an incubator/barn livestock item');
+  assert.equal(livestockCfg.itemKinds.honeyfuzzleQueen, undefined, 'the egg is not an incubator/barn livestock item');
 
   const farm = sandbox({ SCRATCHBONES_CONFIG: context.SCRATCHBONES_CONFIG, __farmLog() {} });
   farm.CreatureGenetics = { defaultLivestockName: () => 'Honeyfuzzle Swarm' };

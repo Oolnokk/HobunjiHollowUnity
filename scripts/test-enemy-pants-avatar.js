@@ -15,6 +15,7 @@ class Group {
 }
 let attachment = null, ready = false, disposed = false; // Captures garment hierarchy, asynchronous completion and lifecycle.
 let legParent = null; // Captures the procedural rig's native coordinate frame before garment binding.
+let portraitRenders = 0, modelBuilds = 0; // Count work in the real baker/rig assembler, not the camp mock.
 const profile = { bodyColors: { PANTS: { hex: '#336699' } } }; // Profile produced after roster dye reconciliation.
 const legs = { dispose() { disposed = true; } }; // The existing leg lifecycle is the sole owner of pants teardown.
 const portrait = new Group(), assembly = new Group(); // Hostile builder extracts these source portrait meshes.
@@ -22,6 +23,7 @@ assembly.add(new Group()); assembly.add(new Group()); portrait.add(assembly);
 const renderer = {
   garmentForCosmetics: ids => ids?.find(id => id === 'draped_pants'),
   appearanceFromBodyColors: colors => ({ primaryHex: colors.PANTS.hex }),
+  resolvePresentation: ({ cosmetics, bodyColors }) => cosmetics?.includes('draped_pants') ? { garmentId: 'draped_pants', appearance: { primaryHex: bodyColors.PANTS.hex }, fallback: false } : null,
   buildOverlayMask: () => 'cloth-mask',
   attachToLegs(_THREE, handle, options) {
     assert.equal(options.avatarGroup.rotation.y, legParent.rotation.y, 'portrait and legs share a rest frame before pants bind');
@@ -32,17 +34,25 @@ const renderer = {
 }; // Rendering is stubbed only at the canonical garment API boundary.
 const context = {
   window: {
-    NpcAvatarPreview: { ensurePortraitCosmetics: async () => {}, buildProfileFromNpcExport: () => profile, renderProfileToCanvas: async () => {} },
-    PNGPlaneAvatar: { buildSinglePlaneAvatarModel: () => portrait, disposeAvatarModel() {} },
+    NpcAvatarPreview: { ensurePortraitCosmetics: async () => {}, buildProfileFromNpcExport: () => profile, renderProfileToCanvas: async () => { portraitRenders++; } },
+    PNGPlaneAvatar: { buildSinglePlaneAvatarModel: () => { modelBuilds++; return portrait; }, disposeAvatarModel() {} },
     ProceduralLegAnimation: { attach: (_THREE, parent) => { legParent = parent; return legs; } }, PantsGarmentRenderer: renderer,
   },
   document: { createElement: () => ({ getContext: () => ({ drawImage() {} }) }) },
   THREE: { Group }, COMBAT_FROWN_COMPOSER: {}, characterBuildStatus: {},
   ensureEnemyPants: () => 'draped_pants', applyRosterDyesToProfile: () => ({}), pantsAppearanceWithForcedPattern: (appearance) => appearance,
 }; // Minimal host retains all real factory assembly logic.
-vm.runInNewContext(factory + ';this.build = buildBanditAvatar;', context);
+vm.runInNewContext(factory + ';this.build = buildBanditAvatar;this.finish = finishBanditAvatar;', context);
 (async () => {
-  const ref = await context.build({ name: 'Ghoul', appearance: { speciesId: 'ghoul', gender: 'male' }, equippedCosmetics: ['draped_pants'] }); // Same path used by bandits, ghouls, skeletons, liches and ghosts.
+  const roster = { name: 'Ghoul', appearance: { speciesId: 'ghoul', gender: 'male' }, equippedCosmetics: ['draped_pants'] };
+  const baked = await context.build(roster, true); // Production prewarming path, no model or render-registry registration.
+  assert.equal(portraitRenders, 4, 'front, combat, back and head canvases baked once');
+  assert.equal(modelBuilds, 0, 'prepared reserves allocate no portrait meshes');
+  assert.equal(legParent, null, 'prepared reserves allocate no limb rig');
+  assert.equal(attachment, null, 'prepared reserves allocate no pants attachment');
+  const ref = await context.finish(roster, baked);
+  assert.equal(portraitRenders, 4, 'release reuses existing portrait pixels');
+  assert.equal(modelBuilds, 1, 'exactly one model created when released');
   assert.equal(attachment.options.avatarGroup, ref.frontPlane, 'pants follow the same facing/death pivot as the portrait');
   assert.equal(attachment.handle, ref.legs);
   assert.equal(legParent.parent, ref.legsPivot, 'native leg frame remains under the existing facing/death pivot');

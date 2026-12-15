@@ -154,7 +154,7 @@
     const options = [];
     const fullness = Math.pow(.62, Math.max(0, ctx.helpings - (ctx.arriving ? 0 : 1))); // Each plate dulls the appetite.
     const hunger = 1 + clamp((ctx.minutesSinceMeal - 60) / 120, 0, 1); // A long dance makes the buffet attractive again.
-    options.push({ action: 'seconds', weight: (ctx.arriving ? 2.4 : 1.2) * t.appetite * fullness * hunger });
+    options.push({ action: 'seconds', weight: ctx.mealsEnabled === false ? 0 : (ctx.arriving ? 2.4 : 1.2) * t.appetite * fullness * hunger });
     let dance = 0, solo = false;
     if (ctx.musicOn && ctx.floorOpen) {
       const tired = Math.pow(.8, ctx.songs / Math.max(.3, t.stamina));

@@ -22,6 +22,7 @@
   const pickedStorageLocks = Object.create(null); // Exact NPC/area/furniture lock victories, saved with each player's existing NPC wardrobe data.
   const wornClothingByNpc = {}; // npcId -> { slot: full clothing instance }; preserves weaving/colorC/player-origin metadata while an item is actually worn.
   const devClothingOverrides = new Map(); // NPC id -> slot -> visual-only preview fields, never included in wardrobe serialization.
+  const portraitRenderGenerations = new WeakMap(); // Walker -> latest generation; only its completed canvases may reach live textures.
   const defaultTraitSets = {}; // npcId -> Set(trait ids) snapshotted once so later gifted clothes never redefine taste.
   let activeWardrobeContext = null; // Only a physically assigned spouse wardrobe can grant the spouse-only clothing override.
   let activeWardrobeRender = null; // Lets pack-to-wardrobe transfers refresh the currently open panel.
@@ -80,15 +81,19 @@
     const [primaryKey, secondaryKey] = tintKeysForSlot(slot); // Resolves the currently worn article's actual dye channels instead of borrowing an unrelated appliedDyes entry.
     const dyes = rec?.appliedDyes || {}; // Read by default-outfit trait snapshots and when a worn garment is moved into storage.
     return {
-      colorA: primaryKey ? (dyes[primaryKey] || null) : null,
-      colorB: secondaryKey ? (dyes[secondaryKey] || null) : null,
+      colorA: primaryKey ? (dyes[primaryKey] || rec.appearance?.bodyColors?.[primaryKey] || null) : null,
+      colorB: secondaryKey ? (dyes[secondaryKey] || rec.appearance?.bodyColors?.[secondaryKey] || null) : null,
     };
   }
 
   function rawWornClothingItem(rec, cosmeticId, slot) {
     if (!rec || !cosmeticId || !slot) return null;
     const live = wornMapFor(rec.id)?.[slot];
-    if (live?.cosmeticId === cosmeticId) return clone(live); // Gifted/manual garment keeps complete weaving, colorC, material and player-return metadata.
+    if (live?.cosmeticId === cosmeticId) {
+      const item = clone(live); // Preserve all gifted/manual garment metadata.
+      window.ClothingDyeGroups?.normalizeItem?.(item, (rec.id || rec.appearance?.randomSeed || rec.name || '') + ':' + cosmeticId);
+      return item;
+    }
     const authored = clothingPatternPolicy(rec)?.defaultClothing?.[slot];
     const crafted = (Array.isArray(rec.metalArmorItems) ? rec.metalArmorItems : []).find(item =>
       [item?.baseCosmeticId, item?.cosmeticId, item?.blueprintId].includes(cosmeticId)); // Keep hostile smith records (Temper + verdigris motifs) when the cloth adapter decorates the same portrait.
@@ -97,7 +102,7 @@
       ...(crafted ? clone(crafted) : {}),
     };
     const colors = clothingColorsFromWorn(rec, slot);
-    return {
+    const item = {
       uid: base.uid || `npc_default_${rec.id}_${slot}`,
       ...base,
       cosmeticId,
@@ -106,6 +111,8 @@
       colorA: base.colorA ?? colors.colorA,
       colorB: base.colorB ?? colors.colorB,
     }; // Default NPC clothing can carry the same full weaving/colorC shape as player clothing.
+    window.ClothingDyeGroups?.normalizeItem?.(item, (rec.id || rec.appearance?.randomSeed || rec.name || '') + ':' + cosmeticId);
+    return item;
   }
 
   const HEAD_PATTERN_SLOTS = new Set(['hood', 'mask', 'hat', 'upperFace', 'facialHair']); // Head-weighted portrait pieces stretch by Head scale, everything else by body width/height.
@@ -516,12 +523,46 @@
       : baseExport;
     const profile = window.NpcAvatarPreview.buildProfileFromNpcExport(decorateAppearance(renderedExport));
     if (!profile) { if (strict) throw new Error('NPC portrait profile could not be built.'); return false; }
-    walker.profile = profile;
+    const generation = (portraitRenderGenerations.get(walker) || 0) + 1; // Current request's sole permission to commit portrait pixels.
+    portraitRenderGenerations.set(walker, generation);
+    const makeStagingCanvas = live => {
+      const canvas = document.createElement('canvas'); // Async renderer writes to private canvases so stale jobs cannot repaint live artwork.
+      canvas.width = live.width; canvas.height = live.height;
+      return canvas;
+    };
     try {
-      await window.NpcAvatarPreview.renderProfileToCanvas(walker.avatarFrontCanvas, profile, { forceEyesOpen: true });
-      if (walker.avatarBackCanvas) await window.NpcAvatarPreview.renderProfileToCanvas(walker.avatarBackCanvas, profile, { portraitView: 'behind', forceEyesOpen: true });
+      const front = makeStagingCanvas(walker.avatarFrontCanvas);
+      const back = walker.avatarBackCanvas ? makeStagingCanvas(walker.avatarBackCanvas) : null;
+      if (await window.NpcAvatarPreview.renderProfileToCanvas(front, profile, { forceEyesOpen: true }) === false)
+        throw new Error('NPC front portrait renderer declined the draw.');
+      if (back && await window.NpcAvatarPreview.renderProfileToCanvas(back, profile, { portraitView: 'behind', forceEyesOpen: true }) === false)
+        throw new Error('NPC back portrait renderer declined the draw.');
+      if (portraitRenderGenerations.get(walker) !== generation || walker.rec !== rec) return false; // Newer requests or replaced walkers win.
+      const commitCanvas = (live, staged) => {
+        live.width = staged.width; live.height = staged.height;
+        const context = live.getContext('2d');
+        if (!context) throw new Error('NPC portrait live canvas is unavailable.');
+        context.clearRect(0, 0, live.width, live.height);
+        context.drawImage(staged, 0, 0);
+      };
+      commitCanvas(walker.avatarFrontCanvas, front);
+      if (back) commitCanvas(walker.avatarBackCanvas, back);
+      walker.profile = profile;
       if (!window.PNGPlaneAvatar.refreshSinglePlaneAvatarModel(walker.avatarGroup, walker.avatarFrontCanvas, { backCanvas: walker.avatarBackCanvas }))
         throw new Error('NPC portrait texture upload failed.');
+      if (window.ProceduralHandFrameDriver?.refreshOverwearMask) window.ProceduralHandFrameDriver.refreshOverwearMask(walker.avatarGroup, profile);
+      else walker.avatarGroup?.userData?.proceduralHandRig?.refreshOverwearMask?.(profile); // Only after the winning wardrobe generation commits.
+      const pantsRenderer = window.PantsGarmentRenderer; // Resolve after the same generation guard as the portrait, never from stale wardrobe records.
+      if (walker.legs && pantsRenderer?.syncPresentation) {
+        const presentation = pantsRenderer.resolvePresentation({ speciesId: appearance.speciesId, gender: appearance.gender,
+          cosmetics: rec.equippedCosmetics, bodyColors: profile.bodyColors, noPants: rec.noPants === true });
+        const wornPants = effectiveClothing.find(item => item.slot === 'pants'); // Actual gifted pattern metadata belongs to the real article, not the fallback.
+        if (presentation && !presentation.fallback && wornPants?.weaving) presentation.appearance.weaving = wornPants.weaving;
+        pantsRenderer.syncPresentation(window.THREE, walker.legs, presentation, {
+          avatarGroup: walker.avatarGroup, speciesId: appearance.speciesId, gender: appearance.gender, name: rec.id || rec.name || 'npc', meshBudget: 'npc',
+          overlayMask: presentation ? pantsRenderer.buildOverlayMask(walker.avatarFrontCanvas, profile, { forceEyesOpen: true }) : null,
+        });
+      }
       return true;
     } catch (e) {
       if (strict) throw e; // Inspector needs a real error result instead of claiming a redraw succeeded.

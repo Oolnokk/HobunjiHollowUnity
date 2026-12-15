@@ -7,12 +7,12 @@
   let deps = null;
   let holderHookInstalled = false;
   let combatHooksInstalled = false;
-  let lastRelativeHolderQuaternion = null;
-  let holderMotionBusyUntil = 0;
+  let lastHolderPoseOwner = 'waiting'; // Current holder render owner, exposed to the mobile stance debugger.
   let combatHoldActive = false;
   let combatVisualState = null;
   let lastDebugSignature = '';
   let stanceApplied = false;
+  let worldUprightApplied = false; // Mobile stance diagnostics: confirms the actual sprite-plane upright correction ran.
   let stanceConfigRequest = null; // Shares the in-flight JSON fetch across repeated init/reload calls.
   let stanceConfigLoaded = false; // Prevents repeated fetches after a successful committed-config load.
   let stanceRetryTimer = null; // Retries transient fetch failures without requiring a page reload.
@@ -31,7 +31,7 @@
   // hand socket sync) can read it without triggering that recompute.
   let lastBakedHolderMatrixWorld = null;
 
-  const STANCE_CONFIG_URL = 'config/combat/weapon-idle-stances.json?v=20261027hcarryjson1';
+  const STANCE_CONFIG_URL = 'config/combat/weapon-idle-stances.json?v=20261212shoulderRest9';
   const STANCE_LOCAL_STORAGE_KEY = 'hobunji.weaponIdleStances.v1';
   // The pose schema, the legacy rest poses and the stance-baking policy (power,
   // spacing, Neutral handedness) are window.SharedAttackPose's, shared with
@@ -54,14 +54,16 @@
   const DEFAULT_IDLE_STANCES = Object.freeze({
     tool: Object.freeze({ x: 0, y: 0, z: 0, pitch: 10.31, yaw: 0, bodyYaw: 0, roll: 0 }),
     hoeTool: Object.freeze({ x: 0, y: 0, z: 0, pitch: 10.31, yaw: 0, bodyYaw: 0, roll: -95 }),
+    torchHold: Object.freeze({"x":-0.15,"y":0.1472916715500817,"z":0.198510001727785,"pitch":-90,"yaw":0,"bodyYaw":0,"roll":-15,"scale":0.68,"headRelative":false,"bodySink":0,"flailLengthScale":1,"shoulderAim":{"grip":true,"palmNormal":true},"secondaryGrip":{"enabled":false,"percent":50,"primaryPercent":50},"dualWield":{"enabled":false},"offhandIdle":{"enabled":false},"elbows":{"left":{"x":0,"y":-0.10531282069027048,"z":0.04110563392716065},"right":{"x":0.002670316618150828,"y":-0.06015679313571905,"z":0.03473534109483975}},"worldUpright":true}), // Upright artwork, regardless of player yaw.
     topHeavyTool: Object.freeze({ x: 0.21, y: -0.12, z: -0.08, pitch: 17, yaw: -49, bodyYaw: -8, roll: -96 }),
     longHaftedTool: Object.freeze({ x: 0.21, y: -0.12, z: -0.08, pitch: 17, yaw: -49, bodyYaw: -8, roll: -96 }),
-    heavyWeapon: Object.freeze({ x: -0.03, y: 0.27, z: 0.02, pitch: -23, yaw: 104, bodyYaw: -15, roll: 89 }),
-    lightWeapon: Object.freeze({ x: -0.09, y: 0, z: -0.04, pitch: 37, yaw: -68, bodyYaw: -40, roll: -114 }),
-    dualWieldMain: Object.freeze({ x: -0.09, y: 0, z: -0.04, pitch: 37, yaw: -68, bodyYaw: -40, roll: -114 }),
-    dualWieldOffhand: Object.freeze({ x: 0.13, y: -0.04, z: 0.1, pitch: 40, yaw: 88, bodyYaw: -40, roll: -73 }),
+    heavyWeapon: Object.freeze({ x: -0.03, y: 0.27, z: 0.02, pitch: -23, yaw: 104, bodyYaw: -15, roll: 89, shoulderRested: true, shoulderPivotPercent: 70 }),
+    lightWeapon: Object.freeze({ x: -0.09, y: 0, z: -0.04, pitch: 37, yaw: -68, bodyYaw: -40, roll: -114, flailLengthScale: 0.6 }),
+    dualWieldMain: Object.freeze({ x: -0.09, y: 0, z: -0.04, pitch: 37, yaw: -68, bodyYaw: -40, roll: -114, flailLengthScale: 0.6 }),
+    dualWieldOffhand: Object.freeze({ x: 0.13, y: -0.04, z: 0.1, pitch: 37, yaw: 68, bodyYaw: -40, roll: 114 }),
   });
   const PREVIOUS_TOP_HEAVY_TOOL_STANCE = Object.freeze({ x: -0.14, y: -0.07, z: -0.18, pitch: -22, yaw: -21, bodyYaw: -8, roll: -99 }); // Recognizes untouched pre-copy browser overrides.
+  const PREVIOUS_TORCH_HOLD_STANCES = Object.freeze([0.16, 0].map(y => Object.freeze({ x: 0.13, y, z: 0.03, pitch: 10.31, yaw: 0, bodyYaw: 0, roll: 0 })).concat([Object.freeze({ x: -0.03, y: 0.08, z: 0.17, pitch: 10, yaw: 0, bodyYaw: 0, roll: 0 })])); // The two previously shipped defaults; customized poses keep precedence.
   const PREVIOUS_LIGHT_WEAPON_STANCE = Object.freeze({ x: -0.09, y: -0.08, z: -0.04, pitch: 37, yaw: -68, bodyYaw: -40, roll: -114 });
 
   // Keep these objects stable so external debug/editor references do not go stale
@@ -69,6 +71,7 @@
   const idleStances = {
     tool: { ...DEFAULT_IDLE_STANCES.tool },
     hoeTool: { ...DEFAULT_IDLE_STANCES.hoeTool },
+    torchHold: { ...DEFAULT_IDLE_STANCES.torchHold }, // Stable editable tool-neutral reference.
     topHeavyTool: { ...DEFAULT_IDLE_STANCES.topHeavyTool },
     longHaftedTool: { ...DEFAULT_IDLE_STANCES.longHaftedTool },
     heavyWeapon: { ...DEFAULT_IDLE_STANCES.heavyWeapon },
@@ -91,13 +94,29 @@
       const incoming = raw.stances[key]; // Only explicit local overrides should replace a committed stance.
       if (sourceLabel === 'local-override' && (!incoming || typeof incoming !== 'object')) continue;
       const baseline = sourceLabel === 'local-override' ? idleStances[key] : DEFAULT_IDLE_STANCES[key]; // Missing local channels inherit the actual loaded stance.
-      const normalized = normalizePose(incoming, baseline);
+      const legacyTorch = key === 'torchHold' && sourceLabel === 'local-override' && PREVIOUS_TORCH_HOLD_STANCES.some(old =>
+        POSE_KEYS.every(field => Math.abs((Number(incoming?.[field]) || 0) - old[field]) < 1e-9)); // Only untouched old browser defaults adopt the new authored pose.
+      const authored = legacyTorch ? DEFAULT_IDLE_STANCES.torchHold : incoming;
+      const normalized = normalizePose(authored, baseline);
       if (key === 'lightWeapon' && isPreviousLightWeaponPose(raw.stances[key])) normalized.y = 0; // Migrate only the exact former committed default; authored local overrides remain intact.
       if (key === 'topHeavyTool' && sourceLabel === 'local-override' && POSE_KEYS.every(field =>
         Math.abs((Number(incoming?.[field]) || 0) - PREVIOUS_TOP_HEAVY_TOOL_STANCE[field]) < 1e-9)) {
         Object.assign(normalized, DEFAULT_IDLE_STANCES.topHeavyTool); // An untouched saved default should receive the working Pick-Shovel copy; user edits remain untouched.
       }
       Object.assign(idleStances[key], normalized);
+      idleStances[key].worldUpright = typeof authored?.worldUpright === 'boolean' ? authored.worldUpright : !!baseline?.worldUpright; // Preserve authored world-space rotation metadata lost by numeric pose normalization.
+      if (key === 'heavyWeapon') {
+        idleStances[key].shoulderRested = (authored?.shoulderRested ?? baseline?.shoulderRested) === true;
+        idleStances[key].shoulderLeadDeg = SAP.shoulderLeadDeg(authored?.shoulderLeadDeg ?? baseline?.shoulderLeadDeg);
+        idleStances[key].shoulderPivotPercent = SAP.shoulderPivotPercent(authored?.shoulderPivotPercent ?? baseline?.shoulderPivotPercent);
+      }
+      if (key === 'torchHold') {
+        const scale = Number(authored?.scale ?? baseline?.scale ?? 1); // Used by the holder matrix hook to match the current authored neutral size.
+        idleStances[key].scale = Number.isFinite(scale) && scale > 0 ? scale : 1;
+        idleStances[key].shoulderAim = { ...(authored?.shoulderAim || baseline?.shoulderAim || {}) }; // Live procedural hand weights for the resting torch.
+        const elbows = authored?.elbows || baseline?.elbows; // Both exported elbow hints remain active in Neutral.
+        idleStances[key].elbows = elbows ? { ...elbows, ...(elbows.right ? { right: { ...elbows.right } } : {}) } : {};
+      }
     }
     stanceConfigSource = sourceLabel;
     return true;
@@ -177,6 +196,7 @@
     const shape = shapeFor(itemKey, def);
     if (shape === 'hoe' || shape === 'hatchet') return 'heavy';
     if (shape === 'fishingmace' || shape === 'fishingspear' || shape === 'pickshovel') return 'light';
+    if (window.HobunjiWeaponSpriteAssemblies?.definitionFor?.(itemKey, def)?.flail) return 'light'; // Previously unclassified standalone flails need a Light Neutral for the authored 60% connector length; explicit Heavy classifications above still win.
     return null;
   }
 
@@ -204,9 +224,15 @@
     return { activeSlot, itemKey, def, mesh };
   }
 
+  const MODULAR_TOOL_IDLE_BY_SLOT = Object.freeze({ axe: 'topHeavyTool', hoe: 'topHeavyTool', shovel: 'longHaftedTool', pick: 'longHaftedTool', harpoon: 'longHaftedTool' }); // Tool-equipped modular weapons borrow the selected tool's Neutral, never their haft donor's weapon Neutral.
+
   function targetPoseFor(activeSlot, itemKey, def, { dualWield = null } = {}) {
     const shape = shapeFor(itemKey, def);
     if (activeSlot !== 'weapon') {
+      if (activeSlot === 'ranged') return null; // game.js/RangedWeapons own the loaded, unloaded, and aim-tracking ranged Neutral, even for dual-role melee shapes.
+      if (activeSlot === 'adventuring' && itemKey === 'jug') return null; // Dedicated upright carry and liquid gestures own the full holder transform.
+      if (activeSlot === 'adventuring' && itemKey === 'torch') return idleStances.torchHold; // Dedicated idle state only for a held torch.
+      if (def?.modular && MODULAR_TOOL_IDLE_BY_SLOT[activeSlot]) return idleStances[MODULAR_TOOL_IDLE_BY_SLOT[activeSlot]]; // An axe-head spear haft rests as an axe when equipped for woodcutting, for example.
       if (shape === 'hoe' || shape === 'hatchet' || shape === 'fishingmace') return idleStances.topHeavyTool; // Head-weighted tools share one carried stance.
       if (shape === 'fishingspear' || shape === 'pickshovel') return idleStances.longHaftedTool; // Same carry, pitched up 10° and gripped nearer the haft's middle.
       if (def?.animStyle === 'thrust') return idleStances.tool;
@@ -244,58 +270,12 @@
     return qYaw.multiply(qPitch).multiply(qRoll);
   }
 
-  // Compute world orientation from the quaternion hierarchy instead of matrix
-  // decomposition. The player rig contains mirrored sprite scales, so the
-  // quaternion chain is the safer basis for comparing attachment rotations.
-  function hierarchyWorldQuaternion(node) {
-    if (!node?.quaternion) return null;
-    const chain = [];
-    for (let current = node; current; current = current.parent) chain.push(current);
-    const worldQ = new THREE.Quaternion();
-    worldQ.identity();
-    for (let i = chain.length - 1; i >= 0; i -= 1) {
-      if (chain[i]?.quaternion) worldQ.multiply(chain[i].quaternion);
-    }
-    return worldQ.normalize();
-  }
-
-  // toolHolder is registered with PlayerBodyTransformComposer as an external
-  // root, so facing/composer rotations affect it together with playerMesh.
-  // Comparing holder orientation relative to the body cancels those shared
-  // rotations while preserving genuine tool-holder animation.
-  function relativeHolderQuaternion() {
-    const holder = deps?.toolHolder;
-    const playerMesh = window.PlayerBodyTransformComposer?.getPlayerMesh?.();
-    if (!holder?.quaternion || !playerMesh?.quaternion) return null;
-
-    const holderWorldQ = hierarchyWorldQuaternion(holder);
-    const bodyWorldQ = hierarchyWorldQuaternion(playerMesh);
-    if (!holderWorldQ || !bodyWorldQ) return null;
-    return bodyWorldQ.invert().multiply(holderWorldQ).normalize();
-  }
-
-  function holderIsMoving(now) {
-    const relativeQ = relativeHolderQuaternion();
-    if (!relativeQ) {
-      lastRelativeHolderQuaternion = null;
-      return false;
-    }
-    if (!lastRelativeHolderQuaternion) {
-      lastRelativeHolderQuaternion = relativeQ.clone();
-      return false;
-    }
-    const dot = Math.min(1, Math.abs(lastRelativeHolderQuaternion.dot(relativeQ)));
-    const angularStep = 2 * Math.acos(dot);
-    lastRelativeHolderQuaternion.copy(relativeQ);
-    if (angularStep > 0.004) holderMotionBusyUntil = Math.max(holderMotionBusyUntil, now + 650);
-    return now < holderMotionBusyUntil;
-  }
-
   function prepareCombatOptions(rawOpts = {}) {
     const state = activeState();
     const useDualWieldIdle = dualWieldIdleRequested(rawOpts);
-    const targetNeutral = currentCombatNeutral({ dualWield: useDualWieldIdle });
-    if (!targetNeutral || state.activeSlot !== 'weapon') return rawOpts || {};
+    const torchAttack = rawOpts.toolSlot === 'adventuring' && state.activeSlot === 'adventuring' && state.itemKey === 'torch';
+    const targetNeutral = torchAttack ? idleStances.lightWeapon : currentCombatNeutral({ dualWield: useDualWieldIdle });
+    if (!targetNeutral) return rawOpts;
 
     const anim = rawOpts.anim || state.def?.animStyle || 'thrust';
     const authoredPose = rawOpts.pose && typeof rawOpts.pose === 'object' ? rawOpts.pose : null;
@@ -342,6 +322,7 @@
     const neutralMirrorSign = Number(opts?.pose?.neutralMirrorSign) === -1 ? -1 : 1;
     const returnNeutralMirrorSign = Number(opts?.pose?.returnNeutralMirrorSign) === -1 ? -1 : 1;
     combatVisualState = {
+      slot: opts.toolSlot || 'weapon', // Only the slot that began this attack can draw its baked neutral.
       anim: opts?.anim || activeState().def?.animStyle || 'thrust',
       dirSign: activeMirrorSign,
       neutralMirrorSign,
@@ -356,11 +337,12 @@
       windupSlowdown: Math.max(0, Number(opts?.windupSlowdown) || 0),
       poseScale: 1, // Used after a partial held release so stance/shoulder compensation follows the same Neutral→Windup fraction as the weapon pose.
       progress: 0,
+      flailPose: opts?.pose || null, // Reused to sample connector reach from the exact baked swing (no extra per-frame pose allocations).
+      flailSequence: opts?.sequence || 'attack', // Used for the same load/fire timing as the existing pose blend.
       completedAt: 0,
       clearQueued: false,
     };
     combatHoldActive = !!held;
-    holderMotionBusyUntil = 0;
   }
 
   function advanceCombatVisual(now) {
@@ -369,10 +351,10 @@
     const dt = Math.max(0, (now - state.lastNow) / 1000);
     state.lastNow = now;
     const windupEndS = state.wf * state.totalS;
-    // game.js owns the swing clock and caps its frame dt, so on slow frames the body/tool fall
-    // behind wall time. Follow its timeline whenever it is live; a wall-clock step would run the
-    // hands, grips and Neutral blend ahead of the pose the editor shows for the same phase.
-    const gameRemainingS = Number(window.Combat?.deps?.getWeaponAttackTimeline?.()?.remainingS);
+    // game.js owns the swing clock, including hit-stop and bounded stall catch-up.
+    // Follow its live timeline; an independent wall-clock step could put the hands,
+    // grips and Neutral blend ahead of the authored weapon pose.
+    const gameRemainingS = Number(window.Combat?.deps?.getWeaponAttackTimeline?.(state.slot === 'adventuring')?.remainingS);
     if (Number.isFinite(gameRemainingS) && gameRemainingS > 0) {
       const gameElapsedS = Math.max(0, state.totalS - gameRemainingS);
       state.elapsedS = Math.min(state.held ? windupEndS : state.totalS, Math.max(state.elapsedS, gameElapsedS));
@@ -412,9 +394,8 @@
   // the Attack Editor cancels it at every sweep-style Neutral, so an axe at rest would otherwise sit turned 90° about
   // its own face while the hands keep the editor's grip frame. Their own swings suppress the stance and keep the twist.
   function sweepTwistCancelWeight(activeSlot, def, visual, stanceApplied) {
-    if (activeSlot !== 'weapon' && !stanceApplied) return 0;
-    if (activeSlot === 'weapon' && visual?.anim === 'sweep') return neutralWeightForVisual(visual);
-    return !visual && def?.animStyle === 'sweep' ? 1 : 0;
+    if (activeSlot === visual?.slot && visual.anim === 'sweep') return neutralWeightForVisual(visual);
+    return !visual && (stanceApplied || activeSlot === 'weapon') && def?.animStyle === 'sweep' ? 1 : 0;
   }
 
   function installCombatVisualHooks() {
@@ -460,7 +441,18 @@
           combatVisualState.lastNow = performance.now();
         }
         combatHoldActive = false;
-        return originalRelease.apply(this, args);
+        const result = originalRelease.apply(this, args);
+        const state = combatVisualState; // The authoritative remaining phase may have been rescaled at release.
+        const live = state && combatDeps.getWeaponAttackTimeline?.(state.slot === 'adventuring');
+        if (live && live.totalS > 0 && Number.isFinite(live.windupFrac) && Number.isFinite(live.strikeFrac) && Number.isFinite(live.holdEndFrac)) {
+          state.totalS = live.totalS;
+          state.wf = live.windupFrac;
+          state.sf = live.strikeFrac;
+          state.hf = live.holdEndFrac;
+          state.elapsedS = Math.max(0, state.totalS - live.remainingS);
+          state.progress = Math.max(0, Math.min(1, state.elapsedS / state.totalS));
+        }
+        return result;
       };
     }
 
@@ -469,7 +461,6 @@
       combatDeps.cancelWeaponSwingHold = function weaponToolStanceAwareCancel(...args) {
         combatVisualState = null;
         combatHoldActive = false;
-        holderMotionBusyUntil = 0;
         return originalCancel.apply(this, args);
       };
     }
@@ -505,6 +496,17 @@
     window.__farmLog?.(`[weapon-stance] ${signature}`, 'combat');
   }
 
+  // The stance owner decides whether a held object can be adjusted without
+  // stealing a work stroke, a ranged release, or a mouth-attached prop.
+  function groundPoseEligible(slot, itemKey, holder) {
+    if (!slot || !itemKey || !holder?.visible || (slot==='adventuring'&&itemKey==='jug')) return false; // The compact jug is not a ground-reaching weapon; do not rotate its tipped mouth.
+    if (slot === 'weapon') return true;
+    if (holder.userData?.headRelativeBackPlane) return false;
+    // Fitted tools retain their physical length through an authored stroke.
+    // The solver itself suppresses the idle pose correction during that stroke.
+    return true;
+  }
+
   function installHolderMatrixHook() {
     const holder = deps?.toolHolder;
     if (!holder || holderHookInstalled || holder.__weaponToolStanceMatrixHook) return;
@@ -514,32 +516,85 @@
     holder.updateMatrixWorld = function weaponToolStanceUpdateMatrixWorld(force) {
       installCombatVisualHooks();
       stanceApplied = false;
+      worldUprightApplied = false;
 
       const now = performance.now();
-      const visual = advanceCombatVisual(now);
       const { activeSlot, itemKey, def, mesh } = activeState();
-      const attackInProgress = activeSlot === 'weapon' && !!visual;
-      // Weapon attacks are explicitly tracked by the combat wrappers, so never let
-      // their real holder rotation poison the tool-motion idle suppression timer.
-      const holderMoving = activeSlot === 'weapon' ? false : holderIsMoving(now);
+      const visual = combatVisualState?.slot === activeSlot ? advanceCombatVisual(now) : null;
+      const authoredToolActionActive = activeSlot !== 'weapon' && holder.userData?.authoredToolActionActive === true; // game.js owns the full non-weapon swing lifetime, including legacy motions.
+      const attackInProgress = !!visual && (activeSlot === 'weapon' || authoredToolActionActive);
+      const torchIdle = activeSlot === 'adventuring' && itemKey === 'torch'; // Only an actual torch action overrides its authored upright hold.
       const idleDualState = !attackInProgress ? window.HobunjiHandToolGrips?.currentDualWieldAnimationState?.() : null;
       const idleDualWield = !!idleDualState && idleDualState.source === 'dual-wield-idle' && idleDualState.influence > 0.0001;
       const targetPose = targetPoseFor(activeSlot, itemKey, def, { dualWield: idleDualWield });
       const sourcePose = ENGINE_NEUTRAL_POSES[def?.animStyle] || ENGINE_NEUTRAL_POSES.thrust;
       let savedPosition = null;
       let savedQuaternion = null;
+      let savedScale = null; // Restored after each matrix bake so idle scaling never accumulates across frames.
       let savedPlaneRotationZ = null;
       const toolPlane = mesh?.userData?.toolPlane || null;
 
-      if (mesh && targetPose && !holderMoving && !attackInProgress) {
+      if (mesh && targetPose && !authoredToolActionActive && !attackInProgress) {
         savedPosition = this.position.clone();
         savedQuaternion = this.quaternion.clone();
         try {
           const stanceFrame = applyRelativeHolderPose(this, sourcePose, targetPose);
-          if (activeSlot === 'weapon') deps?.scaleToolWorldPointAroundPlayerCentroid?.(this.position, stanceFrame.yawRad); // Weapon idle uses the same finished-point centroid orbit as attacks.
+          if (activeSlot === 'weapon' || torchIdle) deps?.scaleToolWorldPointAroundPlayerCentroid?.(this.position, stanceFrame.yawRad); // Apply the shoulder-derived orbit before the torch's grip-pivot correction, just as game.js does for swings.
+          if (torchIdle && Number.isFinite(targetPose.scale) && targetPose.scale > 0) {
+            savedScale = this.scale.clone();
+            this.scale.multiplyScalar(targetPose.scale); // Scale the neutral torch without changing subsequent swing/throw frames.
+            const grip = window.HobunjiHandToolGrips?.primaryGripHolderPointForTool?.('torch', 'melee'); // Same grip-anchored scale pivot as the Attack Editor.
+            SAP.anchorScaleAtPoint?.(this, grip, targetPose.scale);
+          }
           stanceApplied = true;
         } catch (error) {
           window.__farmLog?.(`[weapon-stance] holder pose failed: ${error.message}`, 'warn');
+        }
+      }
+      if (mesh && torchIdle && !savedScale && (authoredToolActionActive || attackInProgress)
+          && window.AdventuringTools?.isThrowSequenceActive?.() === true
+          && Number.isFinite(targetPose?.scale) && targetPose.scale > 0) {
+        // The shared thrown-weapon animation has no torch-specific Neutral scale.
+        // Bake the exact idle size into the live Strike matrix, then restore the
+        // mutable holder so this never accumulates or resizes other weapon throws.
+        savedPosition = this.position.clone();
+        savedQuaternion = this.quaternion.clone();
+        savedScale = this.scale.clone();
+        this.scale.multiplyScalar(targetPose.scale);
+        const grip = window.HobunjiHandToolGrips?.primaryGripHolderPointForTool?.('torch', 'melee'); // Current handle pivot for the held throw before it releases.
+        SAP.anchorScaleAtPoint?.(this, grip, targetPose.scale);
+      }
+
+      const clearance = window.HeldGroundPose; // Use the very same raw grip basis as the hand driver, before transient child-plane twist.
+      const assembly=window.HobunjiWeaponSpriteAssemblies?.definitionFor?.(itemKey,def);
+      const clearanceContext = clearance?.enabled?.() && groundPoseEligible(activeSlot,itemKey,this)
+        // The solver checks exact topology, including emitter-only children.
+        ? window.ProceduralHandFrameDriver?.groundPoseContext?.(this,itemKey) : null;
+      if(clearanceContext) {
+        clearanceContext.flexibleHaft=window.HobunjiWeaponSpriteAssemblies?.assemblyKind?.(mesh)==='flail'||!!assembly?.flail; // Suspension is solved separately by its existing owner.
+        const scaleIdentity=clearanceContext.scaleIdentity; // Height readiness matters only for explicitly enabled species scaling.
+        const grips=window.HobunjiHandToolGrips;
+        clearanceContext.fitOnly=activeSlot!=='weapon'&&(attackInProgress||authoredToolActionActive||(activeSlot==='ranged'&&(!!window.RangedWeapons?.playerActionState?.()||!!window.HobunjiRangedWeaponArchetypes?.activeThrownChargeItemKey?.()))); // Preserve established length, never rotate a working stroke.
+        clearanceContext.preserveOrientation=!!targetPose?.worldUpright||(activeSlot==='ranged'&&window.RangedWeapons?.isLoaded?.(itemKey)!==false); // Flame up and loaded reticle bearing are authored constraints.
+        clearanceContext.allowFit=activeSlot!=='ranged'&&!torchIdle&&(stanceApplied||!targetPose)&&!attackInProgress&&!authoredToolActionActive&&(!grips?.heightMultiplierForTool?.(itemKey)||grips?.characterHeightReady?.(scaleIdentity?.speciesId,scaleIdentity?.gender)!==false);
+        if(clearanceContext.allowFit&&mesh&&clearance.needsFit(clearanceContext,mesh))grips?.applyHeldItemPlacement?.(mesh,itemKey,clearanceContext.gripContext||'melee',scaleIdentity);
+        // Size every weapon from the authored LIGHT neutral, regardless of
+        // which stance actually owns this frame. Restore the live pose before baking.
+        if(clearanceContext.allowFit&&window.PlayerJump?.heldPoseGrounded?.()===true&&mesh&&clearance.needsFit(clearanceContext,mesh)){
+          const livePosition=this.position.clone(),liveQuaternion=this.quaternion.clone();
+          try{
+            if(savedPosition&&savedQuaternion){this.position.copy(savedPosition);this.quaternion.copy(savedQuaternion);}
+            const fitPose=weaponIdleClass(itemKey,def)||activeSlot==='weapon'?idleStances.lightWeapon:targetPose; // Dual-role tools keep one physical fit; dedicated tools use their own Neutral.
+            if(fitPose){
+              const lightFrame=applyRelativeHolderPose(this,sourcePose,fitPose);
+              if(weaponIdleClass(itemKey,def)||activeSlot==='weapon'||torchIdle)deps?.scaleToolWorldPointAroundPlayerCentroid?.(this.position,lightFrame.yawRad);
+            }
+            this.updateMatrix();
+            clearanceContext.lightReference=this.matrix.clone(); // Local matrix; solver composes the same world/plane transforms.
+            clearanceContext.lightReferenceFlailScale=SAP.validFlailLength?.(idleStances.lightWeapon.flailLengthScale)??1;
+          }finally{
+            this.position.copy(livePosition);this.quaternion.copy(liveQuaternion);this.updateMatrix();
+          }
         }
       }
 
@@ -550,20 +605,44 @@
       // directly on the child plane's own local axis instead of guessing a
       // compensating holder/global Euler rotation.
       if (toolPlane) {
-        const neutralWeight = sweepTwistCancelWeight(activeSlot, def, visual, stanceApplied);
+        const neutralWeight = sweepTwistCancelWeight(activeSlot, def, attackInProgress ? visual : null, stanceApplied);
         if (neutralWeight > 0) {
           savedPlaneRotationZ = toolPlane.rotation.z;
           toolPlane.rotation.z += Math.PI / 2 * neutralWeight;
         }
       }
 
+      if (stanceApplied && targetPose?.worldUpright) worldUprightApplied = window.ToolWorldUpright?.apply?.(this, toolPlane, THREE, torchIdle ? -1 : 1) === true; // Torch's flame is authored at PNG -Y; correct that end only, without editing grip data.
       const stateLabel = attackInProgress
         ? `attack-neutral=${visual?.progress?.toFixed?.(2) ?? '0'}`
-        : stanceApplied ? 'idle-holder' : holderMoving ? 'tool-motion' : 'default';
+        : stanceApplied ? 'idle-holder' : authoredToolActionActive ? 'authored-tool-action' : 'default';
+      lastHolderPoseOwner = stateLabel;
       logState(activeSlot, itemKey, def, stateLabel);
 
       let result;
       try {
+        const shoulderNeutralFrame=stanceApplied&&targetPose===idleStances.heavyWeapon&&targetPose.shoulderRested
+          ? SAP.captureShoulderRestNeutralFrame?.(this):null; // Capture authored position before ground fitting.
+        if (clearanceContext) {
+          const beforePosition=this.position.clone(),beforeQuaternion=this.quaternion.clone();
+          let adjusted=clearance.constrainWeapon(this,mesh,clearanceContext);
+          // Crossed/rotated ranged art or other noncanonical rigid equipment
+          // still gets contact clearance, but never a fabricated shortening band.
+          if(!adjusted&&activeSlot!=='weapon'&&!clearanceContext.fitOnly&&!clearanceContext.flexibleHaft&&clearance.needsCarryFallback?.()){
+            adjusted=clearance.constrainCarry?.(this,mesh,{rig:clearanceContext.rig,itemKey,grip:clearanceContext.primary?.position,
+              preserveOrientation:true, // Unsupported sprite bases have no proven calibrated rotation pivot; translate both sockets instead.
+              otherGrips:clearanceContext.secondary?[clearanceContext.secondary.position]:null});
+          }
+          if(adjusted) {
+            savedPosition ||= beforePosition; savedQuaternion ||= beforeQuaternion;
+          }
+        } else clearance?.clear?.(); // Unequip, unsupported assemblies or A/B disable restore the original geometry.
+        // Only Heavy Neutral may use the one-sided head/haft pitch limit.
+        if (stanceApplied && targetPose === idleStances.heavyWeapon && targetPose.shoulderRested) {
+          const avatar = window.WorldPortraitLife?.getPlayerAvatar?.()?.group;
+          const body = window.PlayerBodyTransformComposer?.getPlayerMesh?.();
+          SAP.applyShoulderRest?.(THREE,this,mesh,avatar,body,targetPose,0,itemKey,null,shoulderNeutralFrame);
+        }
         result = originalUpdateMatrixWorld.call(this, force);
         lastBakedHolderMatrixWorld = this.matrixWorld.clone();
       } finally {
@@ -574,6 +653,7 @@
         if (savedPosition && savedQuaternion) {
           this.position.copy(savedPosition);
           this.quaternion.copy(savedQuaternion);
+          if (savedScale) this.scale.copy(savedScale);
           this.updateMatrix?.();
         }
       }
@@ -590,7 +670,7 @@
     const activeSlot = deps?.getActiveTool?.() || null; // Resolves the current equipment slot for the borrowed runtime view.
     const itemKey = activeSlot ? deps?.equipmentSlots?.[activeSlot] : null; // Resolves the current tool without allocating activeState().
     const def = itemKey ? deps?.TOOL_ITEM_DEFS?.[itemKey] : null; // Supplies the authored shape and animation style below.
-    const visual = combatVisualState; // Reads the same live animation state as debugSnapshot, without advancing its clock.
+    const visual = combatVisualState?.slot === activeSlot ? combatVisualState : null; // The hands read only their own slot's live animation.
     runtimeState.activeSlot = activeSlot;
     runtimeState.itemKey = itemKey;
     runtimeState.shape = shapeFor(itemKey, def);
@@ -602,6 +682,11 @@
     runtimeState.combatStrikeFrac = visual?.sf ?? null;
     runtimeState.combatHoldFrac = visual?.hf ?? null;
     runtimeState.combatPoseScale = visual?.poseScale ?? 1; // Used by hand/shoulder consumers to mirror partial held releases.
+    const idlePose = (activeSlot === 'weapon' || (activeSlot === 'adventuring' && itemKey === 'torch')) ? targetPoseFor(activeSlot, itemKey, def) : null; // Live weapon or torch neutral, never the torch swing pose.
+    runtimeState.idlePose = !visual && activeSlot === 'adventuring' && itemKey === 'torch' ? idlePose : null; // Procedural right elbow and palm targeting read this without another snapshot allocation.
+    runtimeState.flailLengthScale = visual?.flailPose
+      ? SAP.flailLengthScaleAt(visual.flailPose, visual.progress, visual.wf, visual.sf, visual.hf, visual.flailSequence, visual.poseScale)
+      : SAP.validFlailLength(idlePose?.flailLengthScale); // The flail renderer reads this only for the player's currently equipped cached handle.
     runtimeState.combatDirSign = visual?.dirSign ?? 1;
     runtimeState.combatNeutralMirrorSign = visual?.neutralMirrorSign ?? 1;
     runtimeState.combatReturnNeutralMirrorSign = visual?.returnNeutralMirrorSign ?? 1;
@@ -614,18 +699,22 @@
 
   function debugSnapshot() {
     const state = activeState();
-    const playerMesh = window.PlayerBodyTransformComposer?.getPlayerMesh?.();
-    const visual = combatVisualState;
+    const visual = combatVisualState?.slot === state.activeSlot ? combatVisualState : null;
     return {
       activeSlot: state.activeSlot,
       itemKey: state.itemKey,
       shape: shapeFor(state.itemKey, state.def),
       weaponIdleClass: weaponIdleClass(state.itemKey, state.def),
+      toolIdlePreset: state.def?.modular && state.activeSlot !== 'weapon' ? (MODULAR_TOOL_IDLE_BY_SLOT[state.activeSlot] || null) : null, // Visible in the existing mobile stance inspector.
+      toolWorkStyle: state.def?.modular ? window.ToolActivityStages?.workStyleFor?.(state.activeSlot) || state.def.animStyle : null, // Reports the live head/shaft work style without opening a console.
       sourceAnimStyle: state.def?.animStyle || null,
       stanceApplied,
+      shoulderRest: SAP.shoulderRestSnapshot?.(), // Live head/haft pitch and correction angles.
+      worldUprightApplied, // Existing mobile debug inspector can distinguish corrected torch art from an absent sprite plane.
       hook: holderHookInstalled ? 'toolHolder.updateMatrixWorld' : 'missing',
-      holderMotionBasis: playerMesh ? 'player-body-relative' : 'composer-body-missing',
-      holderMotionBusyMs: Math.max(0, Math.round(holderMotionBusyUntil - performance.now())),
+      holderMotionBasis: 'explicit-authored-tool-action', // Movement rotation is never treated as tool work.
+      holderMotionBusyMs: 0, // Retain the legacy mobile debug field without a misleading motion cooldown.
+      holderPoseOwner: lastHolderPoseOwner, // Shows the render owner in Pixel Probe diagnostics.
       combatHoldActive,
       combatNeutralInjected: !!visual,
       combatAnim: visual?.anim || null,
@@ -634,6 +723,8 @@
       combatStrikeFrac: visual?.sf ?? null,
       combatHoldFrac: visual?.hf ?? null,
       combatPoseScale: visual?.poseScale ?? 1,
+      flailLengthScale: getRuntimeState().flailLengthScale, // Existing debugSnapshot stays in parity with the allocation-free runtime view.
+      idlePose: getRuntimeState().idlePose, // Keep diagnostics in exact parity with the borrowed runtime view, including no-torch null.
       combatDirSign: visual?.dirSign ?? 1,
       combatNeutralMirrorSign: visual?.neutralMirrorSign ?? 1,
       combatReturnNeutralMirrorSign: visual?.returnNeutralMirrorSign ?? 1,
@@ -651,6 +742,7 @@
       poses: {
         tool: { ...idleStances.tool },
         hoeTool: { ...idleStances.hoeTool },
+        torchHold: { ...idleStances.torchHold }, // Expose the authored upright mode in mobile stance diagnostics.
         topHeavyTool: { ...idleStances.topHeavyTool },
         longHaftedTool: { ...idleStances.longHaftedTool },
         heavyWeapon: { ...idleStances.heavyWeapon },
@@ -660,6 +752,7 @@
   }
 
   function idleBodyYawSnapshot(target = {}) {
+    if (window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) { target.active = false; target.yawDeg = 0; target.reason = 'quick-potion-drink'; return target; }
     if (window.__hobunjiFurnitureDebug?.sitInteraction && window.__hobunjiFurnitureDebug.sitInteraction.phase !== 'out') { target.active = false; target.yawDeg = 0; target.reason = 'seated-body'; return target; }
     const heldMode = deps?.getHeldMode?.(); // EquipmentPanel/game inject this so holstered tools cannot leave an invisible weapon stance rotating the body.
     if (heldMode != null && heldMode !== 'tool') {
@@ -675,7 +768,7 @@
       target.reason = 'not-weapon-slot';
       return target;
     }
-    if (combatVisualState) {
+    if (combatVisualState?.slot === activeSlot) {
       target.active = false;
       target.yawDeg = 0;
       target.reason = 'attack-owns-body-yaw';
@@ -694,11 +787,14 @@
   // True while the player holds a weapon in its Light/Heavy idle stance or is mid-attack with it: the poses the stance-drop runtime
   // (weapon-stance-drop-runtime.js) lowers the whole body for. Allocation-free; same put-away/seated gates as idleBodyYawSnapshot.
   function stanceEngaged() {
+    if (window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) return false; // The held bottle, not the hidden weapon, owns the live pose.
     if (window.__hobunjiFurnitureDebug?.sitInteraction && window.__hobunjiFurnitureDebug.sitInteraction.phase !== 'out') return false;
     const heldMode = deps?.getHeldMode?.();
     if (heldMode != null && heldMode !== 'tool') return false;
-    if (deps?.getActiveTool?.() !== 'weapon') return false;
-    if (combatVisualState) return true;
+    const slot = deps?.getActiveTool?.();
+    if (slot === 'adventuring') return deps?.toolHolder?.userData?.authoredToolActionActive === true && combatVisualState?.slot === slot;
+    if (slot !== 'weapon') return false;
+    if (combatVisualState?.slot === slot) return true;
     const itemKey = deps?.equipmentSlots?.weapon || null;
     const idleClass = itemKey ? weaponIdleClass(itemKey, deps?.TOOL_ITEM_DEFS?.[itemKey]) : null;
     return idleClass === 'light' || idleClass === 'heavy';
@@ -725,10 +821,12 @@
       return loadStanceConfig({ force: true });
     },
     combatNeutralPose: currentCombatNeutral,
+    toolNeutralPose: (slot, itemKey, def) => slot === 'weapon' ? null : targetPoseFor(slot, itemKey, def), // Shared tool-neutral authority for modular work-stage Neutral→attack blending.
     prepareCombatOptions,
     sweepTwistCancelWeight,
     idleBodyYawSnapshot,
     stanceEngaged,
+    groundPoseEligible, // Shared with the hand driver so the visible holder is baked before either grip.
     // Borrowed read-only view: consume immediately; use debugSnapshot for retained diagnostics.
     getRuntimeState,
     debugSnapshot,

@@ -45,7 +45,7 @@
   const TRAIL_MIN_ANGULAR_SPEED = 3.4; // rad/s; rejects Charged Breaker's slow windup but catches actual swings.
   const TRAIL_MIN_LINEAR_SPEED = 1.1; // world units/s; catches fast translational weapon movement as a fallback.
 
-  function now() { return performance.now() / 1000; }
+  function now() { return window.Combat.playerAttackClockSeconds?.() ?? performance.now() / 1000; }
 
   function findPlayerToolHolder(deps) {
     const scene = deps?.getActiveScene?.();
@@ -177,7 +177,49 @@
     return null;
   }
 
+  // WebGPURenderer: the silhouette shader below in TSL, same uniform names.
+  // Every silhouette material shares ONE node graph whose values are read from
+  // the drawn material each draw (HobunjiNodePorts.fromDrawn). A graph per
+  // material made three build a fresh node graph + WGSL for every glow layer:
+  // 10 layers x each weapon part, about 48 builds (36 ms) in one combat frame.
+  let sharedSilhouetteFragment = null;
+  function silhouetteFragmentNode() {
+    if (sharedSilhouetteFragment) return sharedSilhouetteFragment;
+    const ports = window.HobunjiNodePorts;
+    const { Fn, If, Discard, uv, vec4, pow, sin, mix } = THREE.TSL;
+    const value = (key, fallback) => ({ material }) => material?.uniforms?.[key]?.value ?? fallback;
+    const map = ports.textureFromDrawn(({ material }) => material?.uniforms?.map?.value);
+    const glowColor = ports.fromDrawn(new THREE.Color(FIELD_COLOR), value('glowColor'));
+    const glowOpacity = ports.fromDrawn(0, value('glowOpacity', 0));
+    const flowTime = ports.fromDrawn(0, value('flowTime', 0));
+    const flowStrength = ports.fromDrawn(0, value('flowStrength', 0));
+    const flowSpeed = ports.fromDrawn(0, value('flowSpeed', 0));
+    sharedSilhouetteFragment = Fn(() => {
+      const vUv = uv();
+      const a = map.sample(vUv).a.toVar();
+      If(a.lessThan(0.01), () => { Discard(); });
+      const tongue = pow(sin(vUv.y.mul(15).sub(flowTime.mul(flowSpeed))).mul(0.5).add(0.5), 3);
+      const tipLift = mix(0.78, 1.16, vUv.y);
+      const flow = mix(1, tongue.mul(0.72).add(0.62).mul(tipLift), flowStrength).toVar();
+      return vec4(glowColor.mul(flow), a.mul(glowOpacity).mul(flow));
+    })();
+    return sharedSilhouetteFragment;
+  }
+  function makeNodeSilhouetteMaterial(texture, opacity) {
+    const material = new THREE.NodeMaterial();
+    Object.assign(material, { transparent: true, depthWrite: false, depthTest: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false, lights: false });
+    let boundMap = texture;
+    material.uniforms = {
+      map: { get value() { return boundMap; }, set value(v) { if (v) boundMap = v; } }, // Disposal writes null; keep the last real texture bound.
+      glowColor: { value: new THREE.Color(FIELD_COLOR) }, glowOpacity: { value: opacity },
+      flowTime: { value: 0 }, flowStrength: { value: 0 }, flowSpeed: { value: 0 },
+    };
+    material.fragmentNode = silhouetteFragmentNode();
+    return material;
+  }
+
   function makeSilhouetteMaterial(texture, opacity) {
+    if (texture && window.HobunjiNodePorts?.enabled()) return makeNodeSilhouetteMaterial(texture, opacity);
     if (texture) {
       return new THREE.ShaderMaterial({
         uniforms: {
@@ -294,6 +336,7 @@
     ghost.mesh.parent?.remove(ghost.mesh);
     ghost.mesh.visible = false;
     ghost.mesh.geometry = null; // Don't retain old actors' weapon geometries across zone unloads.
+    ghost.holder = null; // Drop the producer identity when the reusable ghost returns to the pool.
     if (ghost.mesh.material.uniforms?.map) ghost.mesh.material.uniforms.map.value = null;
     if (trailGhostPool.length < MAX_MOTION_TRAILS) trailGhostPool.push(ghost);
     else ghost.mesh.material?.dispose?.();
@@ -319,7 +362,7 @@
     }
   }
 
-  function maybeSpawnMotionTrail(source, style, timeS, color) {
+  function maybeSpawnMotionTrail(holder, source, style, timeS, color) {
     if (!style.motionTrail || !source?.parent) return;
     if (!trailScratch) trailScratch = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion(), scale: new THREE.Vector3() };
     source.updateWorldMatrix?.(true, false);
@@ -373,6 +416,7 @@
     mesh.renderOrder = Number(source.renderOrder || 0) + 1;
     mesh.visible = true;
     scene.add(mesh);
+    ghost.holder = holder; // Disposal retires active borrowers before releasing the held weapon.
     ghost.bornAt = timeS;
     ghost.baseOpacity = 0.20 + clamp01(style.intensity) * 0.16;
     trailGhosts.push(ghost);
@@ -403,7 +447,7 @@
     const expansionScale = isOffensive ? expansion : 1;
     const flare = clamp01(style.flare ?? 0);
 
-    for (const source of entry.sources) maybeSpawnMotionTrail(source, style, timeS, color);
+    for (const source of entry.sources) maybeSpawnMotionTrail(holder, source, style, timeS, color);
 
     for (const layer of entry.layers) {
       const { source, mesh } = layer;
@@ -539,6 +583,20 @@
     cleanupVisualsNextTick = false;
   }
 
+  function releaseHolder(holder) {
+    const entry = silhouetteByHolder.get(holder); // Explicit owner teardown, independent of the next combat update.
+    if (entry) {
+      disposeSilhouetteEntry(entry);
+      for (const source of entry.sources) trailSampleBySource.delete(source);
+      silhouetteByHolder.delete(holder);
+    }
+    for (let i = trailGhosts.length - 1; i >= 0; i--) {
+      if (trailGhosts[i].holder !== holder) continue;
+      recycleTrailGhost(trailGhosts[i]);
+      trailGhosts.splice(i, 1);
+    }
+  }
+
   function authoredVisualSnapshot() {
     const scene = window.Combat.deps?.getActiveScene?.();
     let fieldObjects = 0;
@@ -579,6 +637,7 @@
   }
   window.Combat.counterShieldAuthoredVisuals = {
     update: syncAuthoredCounterShieldVisuals,
+    releaseHolder,
     snapshot: authoredVisualSnapshot,
   };
   window.Combat.weaponChargeGlow = {
@@ -593,7 +652,8 @@
 
   function register() {
     let active = false;
-    let lastCounterAt = -99;
+    let counterReadyAt = -99; // Lockout snapshots the previous counter's committed speed rather than the next attempted speed.
+    let counterPending = false; // A second incoming hit cannot replace an unresolved counter's pose.
     let presentationSceneBackup = null;
     let presentationSceneHadOwn = false;
     let presentationSceneBridged = false;
@@ -666,12 +726,15 @@
 
     function raiseBlockPose(deps) {
       const shapeStats = (window.WeaponShapeStats?.current?.() || { power: 1, speed: 1, range: 1, efficiency: 1 }); // Defensive raise uses the weapon's real animation speed.
-      deps.triggerWeaponHoldVisual((BLOCK_WINDUP_S + BLOCK_STRIKE_S) / shapeStats.speed, {
-        anim: 'sweep',
-        pose: BLOCK_POSE,
+      const authored = window.HeldActionAnimations?.counterShield; // Read the shared editor-authored stance at the actual presentation boundary.
+      const hasAuthoredPose = !!authored?.poses; // Isolated combat fixtures may omit the held-action library.
+      const fallbackDuration = BLOCK_WINDUP_S + BLOCK_STRIKE_S;
+      deps.triggerWeaponHoldVisual((hasAuthoredPose && authored.durationS) || fallbackDuration / shapeStats.speed, {
+        anim: hasAuthoredPose ? authored.style || 'sweep' : 'sweep',
+        pose: hasAuthoredPose ? authored.poses : BLOCK_POSE,
         meleeSpacing: false, // Defensive raised-block stance is not an attack; the automatic thrust counter still receives normal melee spacing.
-        windupFrac: BLOCK_WINDUP_S / (BLOCK_WINDUP_S + BLOCK_STRIKE_S),
-        strikeFrac: 1,
+        windupFrac: (hasAuthoredPose ? authored.windupFrac : null) ?? BLOCK_WINDUP_S / fallbackDuration,
+        strikeFrac: (hasAuthoredPose ? authored.strikeFrac : null) ?? 1,
       });
     }
 
@@ -682,7 +745,7 @@
         || { afflictions: {}, stats: {} };
       const staminaCost = (Math.max(MIN_STAMINA_TO_RAISE, amount * 0.5) * (1 + (effects.stats.absorbMul || 0)) / (window.WeaponShapeStats?.current?.()?.efficiency || 1));
       window.ResourceSystem?.spendStamina(deps.player, staminaCost, 'Counter Shield block');
-      deps.playCounterShieldBlockSfx?.(deps.player.x, deps.player.y, deps.getCurrentArea());
+      deps.playCounterShieldBlockSfx?.(deps.player.x, deps.player.y, deps.getCurrentArea(), deps.player);
       deps.showToast(`Blocked! (-${Math.round(staminaCost)} stamina)`, true);
       window.CombatTutorial?.observe?.('block', { abilityId: 'counterShield' });
       window.CombatAttackEvents?.defensive?.({
@@ -700,16 +763,17 @@
 
     function triggerCounter(effects) {
       const t = now();
+      if (counterPending || t < counterReadyAt) return;
       const shapeStats = (window.WeaponShapeStats?.current?.() || { power: 1, speed: 1, range: 1, efficiency: 1 }); // Separate counter lockout must follow the visual attack tempo.
-      const cooldownS = COUNTER_COOLDOWN_S * (1 + (effects.stats.cooldownMul || 0)) / (shapeStats.speed * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1));
-      if (t - lastCounterAt < cooldownS) return;
+      const counterSpeed = (window.Combat.playerAttackSpeed?.(shapeStats.speed, 1) ?? ((window.ResourceSystem?.getExhaustionSpeed?.(window.Combat.deps?.player) ?? 1) * (shapeStats.speed) * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1) * (1))); // Snapshot the same tempo for counter cooldown, windup, strike and hold.
+      const cooldownS = COUNTER_COOLDOWN_S * (1 + (effects.stats.cooldownMul || 0)) / counterSpeed;
       const deps = window.Combat.deps;
       if (window.Combat.isStaggered(deps.player)) return;
-      lastCounterAt = t;
+      counterReadyAt = t + cooldownS;
       const baseAbil = deps.weaponAbility('cut')
         || { damage: 14, rangePx: deps.TILE * 1.05, knockbackPxS: 360 };
       const baseDamage = baseAbil.damage * COUNTER_DAMAGE_MUL * (1 + (effects.stats.damageMul || 0)); // Existing riposte payload before cross-cutting enchantment modifiers.
-      const rangePx = baseAbil.rangePx * COUNTER_RANGE_MUL * shapeStats.range;
+      const rangePx = window.Combat.playerAttackReach?.getAttack('counterShield',0,0,deps)?.rangePx ?? (baseAbil.rangePx * COUNTER_RANGE_MUL * shapeStats.range);
       const halfConeRad = Math.min(Math.PI, COUNTER_HALF_CONE_DEG * Math.PI / 180 * shapeStats.range * (1 + (effects.stats.coneWidthMul || 0)));
       const baseKnockbackPxS = baseAbil.knockbackPxS * COUNTER_KNOCKBACK_MUL;
       const attackContext = window.CombatAttackEvents?.prepare?.({
@@ -723,30 +787,41 @@
         halfConeRad,
         metadata: { attackAngle: deps.player.angle },
       }) || { modifiers: { damage: 1, footingDamage: 1, affliction: 1, knockback: 1 }, afflictionBonuses: effects.afflictions };
-      const damage = Math.round((attackContext.damage ?? baseDamage) * (attackContext.modifiers?.damage || 1));
-      const knockbackPxS = (attackContext.knockbackPxS ?? baseKnockbackPxS) * (attackContext.modifiers?.knockback || 1);
-      const attackAfflictions = window.CombatAttackEvents?.scaleAfflictions?.(attackContext.afflictionBonuses || effects.afflictions, attackContext.modifiers?.affliction || 1)
+      let damage = Math.round((attackContext.damage ?? baseDamage) * (attackContext.modifiers?.damage || 1));
+      let knockbackPxS = (attackContext.knockbackPxS ?? baseKnockbackPxS) * (attackContext.modifiers?.knockback || 1);
+      let attackAfflictions = window.CombatAttackEvents?.scaleAfflictions?.(attackContext.afflictionBonuses || effects.afflictions, attackContext.modifiers?.affliction || 1)
         || effects.afflictions;
-      const counterDurationS = (COUNTER_WINDUP_S + COUNTER_STRIKE_S) / (shapeStats.speed * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1));
+      const counterDurationS = (COUNTER_WINDUP_S + COUNTER_STRIKE_S) / counterSpeed;
 
       deps.triggerWeaponSwingVisual(counterDurationS, {
         anim: 'thrust',
         windupFrac: COUNTER_WINDUP_S / Math.max(0.001, COUNTER_WINDUP_S + COUNTER_STRIKE_S), // Preserve the authored windup fraction when Bloodrush shortens both phases equally.
         strikeFrac: 1,
-        holdS: COUNTER_HOLD_S / (shapeStats.speed * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1)),
+        holdS: COUNTER_HOLD_S / counterSpeed,
         afflictionIds: Object.keys(attackAfflictions),
         coneRangePx: rangePx,
         coneHalfConeRad: halfConeRad,
         coneAngle: deps.player.angle,
       });
       const counterReturnTailS = Math.max(0.12, counterDurationS * 0.35);
-      reassertBlockAt = now() + counterDurationS + counterReturnTailS + COUNTER_HOLD_S / (shapeStats.speed * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1));
+      reassertBlockAt = now() + counterDurationS + counterReturnTailS + COUNTER_HOLD_S / counterSpeed;
 
+      counterPending = true;
       window.Combat.beginStagedAction({
-        windupS: COUNTER_WINDUP_S / (shapeStats.speed * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1)),
-        strikeS: COUNTER_STRIKE_S / (shapeStats.speed * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1)),
+        playerAttackTiming: true,
+        onComplete: () => { counterPending = false; },
+        onCancel: () => { counterPending = false; },
+        windupS: COUNTER_WINDUP_S / counterSpeed,
+        strikeS: COUNTER_STRIKE_S / counterSpeed,
         recoverS: 0,
+        attackContext,
         onStrike: () => {
+          if (window.EnchantmentSystem?.beginLivingGustImpact?.(attackContext)) {
+            damage = Math.round((attackContext.damage ?? baseDamage) * (attackContext.modifiers?.damage || 1));
+            knockbackPxS = (attackContext.knockbackPxS ?? baseKnockbackPxS) * (attackContext.modifiers?.knockback || 1);
+            attackAfflictions = window.CombatAttackEvents?.scaleAfflictions?.(attackContext.afflictionBonuses || effects.afflictions, attackContext.modifiers?.affliction || 1)
+              || effects.afflictions;
+          }
           deps.clearVegetationInAttackCone?.(
             deps.player.x, deps.player.y, deps.player.angle, rangePx, halfConeRad
           );
@@ -762,7 +837,8 @@
             deps.damageCreature(
               c, damage, deps.player.x, deps.player.y, knockbackPxS,
               {
-                abilityId: 'counterShield',
+                attacker: deps.player, // Explicit source for Attack Power and Tempered Footing.
+              abilityId: 'counterShield',
                 tag: deps.currentWeaponDamageType(),
                 category: 'defensiveHold',
                 footingDamageMultiplier: attackContext.modifiers?.footingDamage || 1,
@@ -776,7 +852,7 @@
               afflictionBonuses: attackAfflictions,
             });
             deps.playWeaponHitSfx?.(
-              deps.currentWeaponDamageType(), c.x, c.y, c.areaId, undefined, 'large'
+              deps.currentWeaponDamageType(), c.x, c.y, c.areaId, undefined, 'large', false, c
             );
             hits++;
             lastName = c.def.label;
@@ -839,7 +915,7 @@
         deps.showToast('Counter Shield dropped: stamina empty.', false);
         return;
       }
-      if (reassertBlockAt > 0 && now() >= reassertBlockAt) {
+      if (reassertBlockAt > 0 && now() >= reassertBlockAt && !(window.Combat.deps?.getWeaponAttackTimeline?.()?.remainingS > 0)) {
         reassertBlockAt = -1;
         raiseBlockPose(deps);
       }
@@ -885,6 +961,7 @@
   };
 
   window.Combat.applyCounterShieldConfig = function (cfg) {
+    window.Combat?.playerAttackReach?.invalidate?.();
     if (!cfg) return;
     if (cfg.DRAIN_PER_S != null) DRAIN_PER_S = cfg.DRAIN_PER_S;
     if (cfg.MIN_STAMINA_TO_RAISE != null) MIN_STAMINA_TO_RAISE = cfg.MIN_STAMINA_TO_RAISE;

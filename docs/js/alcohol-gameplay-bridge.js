@@ -36,6 +36,7 @@
   let lastPlayerY = null;
   let lastPostAt = performance.now();
   let consumeLockUntil = 0;
+  let quickPotionActive = false; // Guards the visual-only potion session until recovery or interruption.
   let bottleSwigs = {}; // Persisted by game.js; stores { remaining, total, stars } for each stack's currently open bottle.
   let npcAlcoholState = {}; // Persisted by game.js; stores NPC sobriety and no-teleport blackout deadlines.
   let virtualDrink = null; // Optional temporary held drink with no inventory entry (the Gorkunash keg cup); see registerVirtualDrink.
@@ -45,7 +46,7 @@
   const lerp = (a, b, t) => a + (b - a) * t;
 
   function isAlcoholDef(def) {
-    if (!def) return false;
+    if (!def || def.isCookedFood || def.edible === false || def.requiresPreparation || (def.useMode && def.useMode !== 'drink')) return false; // A wine-flavored meal or gift bottle is not alcohol.
     const tags = (def.tags || []).map(tag => String(tag).toLowerCase());
     return /\b(alcohol|wine|sake|vodka|nectar|airag|liquor|spirits?|beer|ale|mead|cider)\b/
       .test(`${def.label || ''} ${tags.join(' ')}`.toLowerCase());
@@ -541,23 +542,25 @@
   }
 
   function isPotionOrDrink(key, def) {
-    if (!key || !def || recipeScrollIdForHeld(key, def)) return false;
-    const alchemyPayload = window.AlchemySystem?.POTION_ITEMS?.[key] || window.AlchemySystem?.getPotionEffectsFromKey?.(key); // Used to respect explicit alchemy use modes.
-    const alchemyRecipe = alchemyPayload?.recipeId && window.AlchemySystem?.RECIPE_DEFS?.[alchemyPayload.recipeId]; // Central recipe definition.
-    if (alchemyRecipe) return alchemyRecipe.useMode === 'drink';
-    if (alchemyPayload?.legacyEffects) return true;
-    const tags = (def.tags || []).map(tag => String(tag).toLowerCase());
-    return /\b(alcohol|wine|sake|vodka|nectar|airag|liquor|spirit|potion|drink|tea|juice|milk)\b/
-      .test(`${def.label || ''} ${tags.join(' ')}`.toLowerCase());
+    const kind = foodActionKind(key, def); // Preserve the wheel predicate without a second semantic classifier.
+    return kind === 'drink' || kind === 'foodDrink';
   }
 
   function isFood(def) {
-    if (!def) return false;
-    const tags = (def.tags || []).map(tag => String(tag).toLowerCase());
-    if (['crop', 'processed', 'food', 'meal'].includes(String(def.cat || '').toLowerCase())) return true;
-    return tags.some(tag => [
-      'food', 'meal', 'crop', 'berry', 'fruit', 'vegetable', 'meat', 'noodles', 'cheese', 'curd',
-    ].includes(tag));
+    if (!def || def.useMode === 'gift') return false; // Gift bottles never enter a generic food fallback.
+    return !!window.CookingSystem?.foodUseKind?.(def);
+  }
+
+  // Potion payloads and alcohol retain their owners; ordinary liquids share food consumption.
+  function foodActionKind(key, def) {
+    if (!key || !def || recipeScrollIdForHeld(key, def)) return null;
+    if (def.isCookedFood) return window.CookingSystem?.foodUseKind?.(def) || null; // Meals containing wine are not bottles.
+    if (def.useMode && !['eat', 'drink'].includes(def.useMode)) return null;
+    const alchemy = window.AlchemySystem; // Explicit potion modes win over broad food tags.
+    const payload = alchemy?.POTION_ITEMS?.[key] || alchemy?.parseBrewedItemKey?.(key) || alchemy?.getPotionEffectsFromKey?.(key);
+    if (payload?.recipeId) return alchemy?.RECIPE_DEFS?.[payload.recipeId]?.useMode === 'drink' ? 'drink' : null;
+    if (payload?.legacyEffects || isAlcoholDef(def)) return 'drink';
+    return window.CookingSystem?.foodUseKind?.(def) || null;
   }
 
   // Describes the selected held consumable without mutating inventory.
@@ -578,13 +581,11 @@
     const def = canonicalDef ? { ...active, ...canonicalDef, key } : active; // Used so canonical semantic fields win without losing item-wheel-only presentation/context fields.
     const inventory = itemDeps?.inventory;
     if (!key || !def || !inventory || (inventory[key] || 0) < 1) return false;
-    if (def.isCookedFood) return null; // CookingSystem owns generated meals and their stacked effects.
     if (window.AlchemySystem?.REAGENT_DEFS?.[key]) return { key, def, inventory, kind: 'rawReagent' };
     const recipeScrollId = recipeScrollIdForHeld(key, def); // Used to keep physical recipes out of drink/food fallbacks even if their wheel metadata is stale.
     if (recipeScrollId) return { key, def, inventory, kind: 'recipe', recipeScrollId };
-    if (isPotionOrDrink(key, def)) return { key, def, inventory, kind: 'drink' };
-    if (isFood(def)) return { key, def, inventory, kind: 'food' };
-    return null;
+    const kind = foodActionKind(key, def); // One semantic decision for inventory and held actions.
+    return kind ? { key, def, inventory, kind } : null;
   }
 
   function getHeldAlcohol() {
@@ -601,8 +602,8 @@
         ? getBottleSwigStatus(held.key, held.def, held.inventory)
         : null;
     return {
-      icon: held.def.icon || (held.kind === 'drink' ? '🥤' : '🍽️'),
-      label: `${held.kind === 'drink' ? 'Drink' : held.kind === 'recipe' ? 'Read' : 'Eat'} ${held.def.label || held.key}`,
+      icon: held.def.icon || (held.kind === 'drink' || held.kind === 'foodDrink' ? '🥤' : '🍽️'),
+      label: `${held.kind === 'drink' || held.kind === 'foodDrink' ? 'Drink' : held.kind === 'recipe' ? 'Read' : 'Eat'} ${held.def.label || held.key}`,
       action: 'consume_held_item',
       style: 'primary',
       allowed: true,
@@ -610,7 +611,7 @@
       // Food/drink use the shared press/hold/cancel/arm/release drink-style
       // windup (see held-item-action-input.js); raw reagents and recipe
       // scrolls stay immediate item actions.
-      holdToCommit: held.kind === 'drink' || held.kind === 'food',
+      holdToCommit: held.kind === 'drink' || held.kind === 'food' || held.kind === 'foodDrink',
     };
   }
 
@@ -692,13 +693,45 @@
   // Revalidates the held item/key fresh rather than trusting whatever was
   // true back when the press began — the player could have switched stacks,
   // spent the last one elsewhere, or lost the selection entirely mid-hold.
+  function commitDrinkByKey(key) {
+    const result = window.AlchemySystem?.drinkPotion?.(key);
+    if (!result) return null;
+    itemDeps.showToast?.(result.message, result.ok !== false);
+    itemDeps.refreshItemScroll?.();
+    itemDeps.buildInventoryGrid?.();
+    itemDeps.refreshActionBar?.();
+    itemDeps.saveMemberWorldData?.();
+    return result;
+  }
+
+  function queueQuickPotion(key, onFinish) {
+    if (quickPotionActive || performance.now() < consumeLockUntil || window.HeldItemActionInput?.isActive?.()
+        || !(itemDeps?.inventory?.[key] > 0)) return false;
+    const A = window.AlchemySystem;
+    const payload = A?.POTION_ITEMS?.[key] || A?.parseBrewedItemKey?.(key);
+    if (A?.RECIPE_DEFS?.[payload?.recipeId]?.useMode !== 'drink') return false;
+    let result = null;
+    let committed = false; // Ensures only one inventory mutation per animation, even on a repeated callback.
+    quickPotionActive = true;
+    const queued = itemDeps.queueQuickHeldDrinkAnimation?.(key, () => {
+      if (!quickPotionActive || committed) return;
+      committed = true;
+      result = commitDrinkByKey(key);
+    }, reason => {
+      quickPotionActive = false;
+      onFinish?.({ reason, ok: !!result?.ok });
+    });
+    if (!queued) quickPotionActive = false;
+    return !!queued;
+  }
+
   function commitHeldConsumable(expectedKey) {
     const held = getHeldConsumable();
-    if (!held || held.key !== expectedKey || (held.kind !== 'drink' && held.kind !== 'food')) {
+    if (!held || held.key !== expectedKey || (held.kind !== 'drink' && held.kind !== 'food' && held.kind !== 'foodDrink')) {
       itemDeps?.showToast?.('Nothing to consume.', false);
       return null;
     }
-    const { key, def, inventory } = held;
+    const { key } = held;
 
     if (held.kind === 'drink') {
       if (held.virtual) {
@@ -710,36 +743,18 @@
         itemDeps?.saveMemberWorldData?.();
         return result;
       }
-      const result = window.AlchemySystem?.drinkPotion?.(key);
-      if (!result) return null;
-      itemDeps.showToast?.(result.message, result.ok !== false);
+      return commitDrinkByKey(key);
+    }
+
+    const result = window.CookingSystem?.consumeFood?.(key, null, { refresh: false });
+    itemDeps.showToast?.(result?.message || 'Nothing to consume.', !!result?.ok);
+    if (result?.ok) {
       itemDeps.refreshItemScroll?.();
       itemDeps.buildInventoryGrid?.();
       itemDeps.refreshActionBar?.();
       itemDeps.saveMemberWorldData?.();
-      return result;
     }
-
-    inventory[key]--;
-    itemDeps.clampInventoryStack?.(key);
-
-    const player = window.Combat?.deps?.player;
-    const healthRestore = Number(def.healthRestore ?? def.restoreHealth ?? def.health) || 0;
-    const staminaRestore = Number(def.staminaRestore ?? def.restoreStamina ?? def.stamina) || 0;
-    if (player && healthRestore > 0) {
-      player.health = Math.min(Number(player.maxHealth) || 100,
-        (Number(player.health) || 0) + healthRestore);
-    }
-    if (player && staminaRestore > 0) {
-      window.ResourceSystem?.restoreStamina?.(player, staminaRestore);
-    }
-
-    itemDeps.showToast?.(`${def.icon || '🍽️'} Ate ${def.label || key}.`, true);
-    itemDeps.refreshItemScroll?.();
-    itemDeps.buildInventoryGrid?.();
-    itemDeps.refreshActionBar?.();
-    itemDeps.saveMemberWorldData?.();
-    return { ok: true };
+    return result;
   }
 
   // Locks out a fresh begin() until the drink animation's strike-to-neutral
@@ -778,7 +793,7 @@
   // held-item-action-input.js), committing once at its strike frame via
   // commitHeldConsumable above.
   function beginHeldItemAction() {
-    if (performance.now() < consumeLockUntil) return false;
+    if (quickPotionActive || performance.now() < consumeLockUntil) return false;
     const held = getHeldConsumable();
     if (!held) return false;
 
@@ -786,7 +801,10 @@
     if (immediate != null) return immediate;
 
     const key = held.key;
+    let committed = false; // A repeated animation callback cannot consume a second unit.
     const commit = () => {
+      if (committed) return;
+      committed = true;
       commitHeldConsumable(key);
       lockAfterHeldConsumeCommit();
     };
@@ -810,7 +828,7 @@
   // beginHeldItemAction's hold controller path first, so this can't
   // double-consume or leave an item stuck mid-hold with nothing to release it.
   function consumeHeldItemImmediate() {
-    if (performance.now() < consumeLockUntil) return false;
+    if (quickPotionActive || performance.now() < consumeLockUntil) return false;
     const held = getHeldConsumable();
     if (!held) return false;
     const immediate = commitImmediateIfReagentOrRecipe(held);
@@ -863,12 +881,15 @@
   window.HobunjiDrunkGameplayBridge = {
     beginHeldItemAction,
     consumeHeldItemImmediate,
+    queueQuickPotion,
+    isQuickPotionActive: () => quickPotionActive,
     consumeBottleSwig,
     getHeldItemAction,
     getBottleSwigStatus,
     getNpcSwigOfferAction,
     offerNpcSwig,
     isFood,
+    foodActionKind,
     isPotionOrDrink,
     isAlcoholDef,
     npcDrunkFraction,
@@ -898,6 +919,7 @@
         hasMountDeps: !!mountDeps,
         hasItemDeps: !!itemDeps,
         heldItemAction: heldItemActionDebug(),
+        quickPotionActive,
         playerAttached: !!composer?.playerAttached,
         bodyChannels: composer?.channels || [],
         bottleSwigs: serializeBottleSwigs(),

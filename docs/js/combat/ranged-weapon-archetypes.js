@@ -6,7 +6,7 @@
 (() => {
   'use strict';
 
-  const VERSION = 17;
+  const VERSION = 18;
   const PATCH_RETRY_MS = 50; // Used while game.js finishes constructing generated metal weapon definitions.
   const PATCH_RETRY_LIMIT = 160; // Used to stop the bootstrap poll after roughly eight seconds instead of polling forever.
   const THROWN_TYPE = 'thrown';
@@ -29,12 +29,11 @@
     maxEmbedded: 3,
     fadeS: 0.65,
   });
-  const BLOWGUN_RAW_DAMAGE = 2; // Used as the deliberately tiny direct dart hit; mastery afflictions are the blowgun's real damage identity.
   const BLOWGUN_FIRE_SPEED_MULTIPLIER = 2; // Scales only B'shuakauitl firing action time, preserving its authored strike/hold phase ratios and separate load time.
-  const BLOWGUN_AFFLICTION_SCALE = 10; // Independent 18-point Attack Power yields 27 buildup per rank while preserving only 2 Health damage per dart.
+  const BLOWGUN_AFFLICTION_SCALE = 4; // Reciprocal direct-damage divisor and affliction buildup multiplier; shared by all blowgun registrations.
   const BLOWGUN_AFFLICTION_EFFECT_IDS = Object.freeze([
     'bleedingHealth', 'woundedStamina', 'congealedHealth', 'infectedStamina',
-    'windedStamina', 'bruisedHealth', 'shatteredStamina', 'poisonedHealth', 'scentMarkedHealth',
+    'windedStamina', 'bruisedHealth', 'shatteredStamina', 'poisonedHealth', 'poisonedStamina', 'poisonedFooting', 'scentMarkedHealth',
   ]); // Used by Blowgun mastery to offer the full authored affliction set instead of a physical-damage-biased subset.
   const KYLIE_BLUNT_EFFECT_IDS = Object.freeze([
     'bruisedHealth', 'windedStamina', 'congealedHealth', 'shatteredStamina', 'knockback',
@@ -42,7 +41,9 @@
   const DUAL_ROLE_SHAPES = Object.freeze({ kylie: THROWN_TYPE, dagger: THROWN_TYPE, fishingspear: THROWN_TYPE, hatchet: THROWN_TYPE, bshuakauitl: BLOWGUN_TYPE });
   const END_FLIPPED_THROW_SHAPES = new Set(['dagger', 'fishingspear']); // Uses the shared visible 180° in-plane tip↔handle flip from game/editor; no pose-channel rewrite.
   const NON_RANGED_SHAPES = new Set(['daggerSword']); // Used by rangedTypeFor() to hard-block dagger-swords even if stale or external code tags one with rangedType.
-  const patchedItems = new Set(); // Used by diagnostics and idempotent definition patching.
+  const patchedItems = new Set(); // Registered ranged keys for diagnostics.
+  const registeredDefinitions = new Map(); // NPC ensure calls reuse identical definition/config objects; explicit rebuilds still honor in-place tuning.
+  let reusedNpcRegistrations = 0; // Mobile diagnostic counter for eliminated NPC registration work.
   const scaledAfflictionAliases = new Map(); // Used to carry per-shot buildup scaling through the existing projectile affliction map without changing raw damage.
   let thrownCharge = null; // Used to retain the active hold-release input until its matching release arrives.
   let pendingThrownHold = null; // Used to remember a thrown press that arrived (and is still held) while the previous throw was animating, so Neutral starts the next windup.
@@ -245,16 +246,18 @@
     const base = crossbowDefaults();
     const animation = window.HeldActionAnimations?.blowgunReady; // Uses the complete authored loaded/fire export, including timing and grip mode.
     const projectileStats = projectileStatsForTool(toolDef, STRAIGHT_PROJECTILE_DEFAULTS);
+    const afflictionScale = Math.max(1, finiteOr(toolDef?.rangedAfflictionScale, BLOWGUN_AFFLICTION_SCALE)); // One effective ratio drives both damage and buildup, including authored overrides.
+    const baseDamage = Math.max(0, finiteOr(toolDef?.rangedDamage, base.damage)); // Authored rangedDamage is the unscaled damage, defaulting to the ordinary crossbow.
     return {
       ...base,
       ...projectileStats,
       speedPxS: projectileStats.speedPxS || base.speedPxS,
-      damage: finiteOr(toolDef?.rangedDamage, BLOWGUN_RAW_DAMAGE),
+      damage: baseDamage / afflictionScale,
       label: toolDef?.label || 'Blowgun',
       rangedType: BLOWGUN_TYPE,
       attackPower: finiteOr(toolDef?.rangedAttackPower, 18), // B'shuakauitl is a status weapon, deliberately not a damaging dart.
       afflictionProfile: toolDef?.rangedAfflictionProfile || BLOWGUN_TYPE,
-      basicAfflictionScale: Math.max(1, finiteOr(toolDef?.rangedAfflictionScale, BLOWGUN_AFFLICTION_SCALE)),
+      basicAfflictionScale: afflictionScale,
       basicAmmoEffectIds: authoredEffectIds(toolDef, BLOWGUN_AFFLICTION_EFFECT_IDS),
       inputMode: 'load-fire',
       projectileSprite: toolDef?.rangedProjectileSprite || 'assets/toolsprites/arrow_short.png',
@@ -338,10 +341,10 @@
     if (!rs?.AFFLICTIONS || typeof rs.addAffliction !== 'function') return false;
     if (afflictionBridgeInstalled) return true;
     baseAddAffliction = rs.addAffliction.bind(rs);
-    rs.addAffliction = function rangedScaledAddAffliction(entity, id, amount) {
+    rs.addAffliction = function rangedScaledAddAffliction(entity, id, amount, options) {
       const alias = scaledAfflictionAliases.get(id);
-      if (!alias) return baseAddAffliction(entity, id, amount);
-      return baseAddAffliction(entity, alias.realId, amount * alias.scale);
+      if (!alias) return baseAddAffliction(entity, id, amount, options);
+      return baseAddAffliction(entity, alias.realId, amount * alias.scale, options);
     };
     afflictionBridgeInstalled = true;
     return true;
@@ -420,43 +423,46 @@
     return true;
   }
 
-  function patchItem(itemKey, def) {
+  function patchItem(itemKey, def, npcOnly = false) {
     const shapeKey = shapeKeyFor(itemKey, def);
     const type = rangedTypeFor(itemKey, def);
     if (!def || !type || (type !== THROWN_TYPE && type !== BLOWGUN_TYPE)) return false;
-    addSlot(def, 'ranged');
-    def.rangedType = type;
-    def.animStyle = def.animStyle || 'ranged';
     const ranged = window.RangedWeapons;
     if (!ranged?.config) return false;
-    if (type === THROWN_TYPE) {
-      ranged.config[itemKey] = thrownConfig(itemKey, def);
-      ranged.setLoaded?.(itemKey, false);
-    } else {
-      ranged.config[itemKey] = blowgunConfig(def);
-      // A blowgun begins ready-to-fire like existing crossbows; after firing,
-      // the normal ranged state machine exposes its explicit load stage.
-      ranged.setLoaded?.(itemKey, true);
+    const previous = registeredDefinitions.get(itemKey);
+    if (npcOnly && previous?.def === def && previous.config === ranged.config[itemKey] && previous.type === type) {
+      reusedNpcRegistrations++;
+      return false;
     }
-    sanitizeBasicLoadout(itemKey);
+    addSlot(def, 'ranged');
+    def.rangedType = type;
+    if (!def.animStyle) def.animStyle = 'ranged'; // Do not invoke the slot-aware setter on an already registered melee style.
+    const config = type === THROWN_TYPE ? thrownConfig(itemKey, def) : blowgunConfig(def);
+    ranged.config[itemKey] = config;
+    registeredDefinitions.set(itemKey, { def, config, type });
+    // Registration is not a gameplay reload/unload. Never overwrite an existing player's state.
+    if (!npcOnly) sanitizeBasicLoadout(itemKey);
     patchedItems.add(itemKey);
     return !!shapeKey;
   }
 
-  function patchGeneratedDefinitions() {
+  function patchGeneratedDefinitions({ npcOnly = false, keys = null } = {}) {
     const defs = toolDefinitions();
     if (!defs || !window.RangedWeapons?.config) return false;
     installAmmoProfiles();
     syncBlowgunStance();
     let changed = 0;
-    for (const [itemKey, def] of Object.entries(defs)) {
+    for (const [itemKey, def] of keys ? keys.map(key => [key, defs[key]]) : Object.entries(defs)) {
+      if (!def) continue;
       const type = rangedTypeFor(itemKey, def);
       if (!type) continue;
-      if (patchItem(itemKey, def)) changed++;
+      if (patchItem(itemKey, def, npcOnly)) changed++;
     }
     if (!patchedItems.size) return false;
-    window.WeaponToolStances?.refreshDefinitions?.();
-    window.Combat?.deps?.refreshActionBar?.();
+    if (changed && !npcOnly) {
+      window.WeaponToolStances?.refreshDefinitions?.();
+      window.Combat?.deps?.refreshActionBar?.();
+    }
     if (changed) window.__farmLog?.(`[ranged-archetypes] patched ${changed} dual-role generated weapon definition(s).`, 'combat');
     return true;
   }
@@ -466,6 +472,7 @@
   }
 
   function beginThrownCharge(itemKey, source = 'ranged-action', pointerId = null) {
+    if (window.GameplayInputRouter?.isAttackBlocked?.()) return false; // Prevent held throws starting under a contextual override.
     window.BandageSystem?.cancel?.('attack');
     if (!isThrown(itemKey)) return false;
     if (thrownCharge?.itemKey === itemKey) return true;
@@ -478,10 +485,12 @@
     }
     pendingThrownHold = null;
     const def = window.RangedWeapons.config[itemKey];
-    thrownCharge = { itemKey, source, pointerId, startedAt: performance.now(), paidChargeCost: 0, committedChargeCost: 0 }; // Tracks actual and pre-tax committed Stamina separately.
+    const attackSpeed = window.RangedWeapons.playerAttackSpeed?.(itemKey) || 1; // One tempo snapshot for the charge and its remaining release.
+    thrownCharge = { itemKey, source, pointerId, startedAt: performance.now(), attackSpeed, paidChargeCost: 0, committedChargeCost: 0 }; // Tracks actual and pre-tax committed Stamina separately.
     window.RangedWeapons.setLoaded?.(itemKey, false);
-    const totalS = Math.max(0.05, Number(def.throwDurationS) || ((def.chargeWindupS || 0.5096) + (def.fireDurationS || 0.5304)));
+    const totalS = Math.max(0.05, (Number(def.throwDurationS) || ((def.chargeWindupS || 0.5096) + (def.fireDurationS || 0.5304))) / attackSpeed);
     window.RangedWeapons.triggerPlayerVisual?.(totalS, {
+      startedAtMs: thrownCharge.startedAt,
       sequence: 'attack',
       pose: def.chargePose,
       gripMode: def.gripMode,
@@ -537,6 +546,10 @@
   }
 
   function releaseThrownCharge(source = 'release') {
+    if (window.GameplayInputRouter?.isAttackBlocked?.()) {
+      cancelThrownCharge('contextual-input'); // Cancellation must not commit a throw or carry charge into the next press.
+      return false;
+    }
     const charge = thrownCharge;
     if (!charge) {
       // Released before the previous throw reached Neutral: nothing to throw.
@@ -548,19 +561,20 @@
     if (!ranged?.config?.[charge.itemKey] || typeof baseStartPlayerAction !== 'function') return false;
     const heldMs = Math.max(0, performance.now() - charge.startedAt);
     const liveCharge = Number(ranged.playerWindupPoseProgress?.());
-    const timeFallback = Math.max(0, Math.min(1, heldMs / Math.max(1, (Number(ranged.config[charge.itemKey]?.chargeWindupS) || 0.5096) * 1000)));
+    const timeFallback = Math.max(0, Math.min(1, heldMs / Math.max(1, (Number(ranged.config[charge.itemKey]?.chargeWindupS) || 0.5096) * 1000 / (charge.attackSpeed || 1))));
     const poseCharge = Number.isFinite(liveCharge) ? Math.max(0, Math.min(1, liveCharge)) : timeFallback;
     payThrownChargeStamina(charge, poseCharge, 'Thrown weapon charge (release)'); // Catch up the final partial frame exactly once, matching Charged Breaker's release settlement.
 
     // Same release contract as current Charged Breaker: freeze the charge at
     // the exact visible Neutral→Windup percentage, slice Windup/Strike to that
     // amplitude, then start directly at the Windup→Strike boundary.
-    ranged.releasePlayerHold?.({ poseProgress: poseCharge });
+    const releasedAtMs = performance.now(); // Both the visual release and projectile state begin at this exact boundary.
+    ranged.releasePlayerHold?.({ poseProgress: poseCharge, startedAtMs: releasedAtMs });
 
     // Force the existing projectile state machine into fire without starting a
     // second animation. Raw projectile damage is scaled by the released pose percent.
     ranged.setLoaded?.(charge.itemKey, true);
-    const fired = baseStartPlayerAction(charge.itemKey, { damageScale: poseCharge, suppressVisual: true });
+    const fired = baseStartPlayerAction(charge.itemKey, { damageScale: poseCharge, suppressVisual: true, attackSpeed: charge.attackSpeed, startedAtMs: releasedAtMs });
     if (!fired) {
       ranged.setLoaded?.(charge.itemKey, false);
       ranged.cancelPlayerHold?.();
@@ -588,6 +602,7 @@
   function resumePendingThrownHold() {
     const pending = pendingThrownHold;
     if (!pending || window.RangedWeapons?.playerActionState?.()) return false;
+    if (window.GameplayInputRouter?.isAttackBlocked?.()) { pendingThrownHold = null; return false; }
     pendingThrownHold = null;
     if (window.RangedWeapons?.equippedRangedKey?.() !== pending.itemKey) return false;
     return beginThrownCharge(pending.itemKey, `${pending.source}-held-repeat`, pending.pointerId);
@@ -612,7 +627,8 @@
       const baseUpdate = ranged.update.bind(ranged);
       ranged.update = function archetypeAwareUpdate(dt) {
         const result = baseUpdate(dt);
-        updateThrownChargeStamina();
+        if (window.GameplayInputRouter?.isAttackBlocked?.() && thrownCharge) cancelThrownCharge('contextual-input');
+        else updateThrownChargeStamina();
         if (pendingThrownHold) resumePendingThrownHold();
         return result;
       };
@@ -625,24 +641,7 @@
     if (inputBridgeInstalled || typeof window === 'undefined') return;
     inputBridgeInstalled = true;
 
-    // Touch/mobile starts immediately on the visible Shoot button, even if the
-    // game's ordinary tap dispatcher would otherwise wait for its own gesture threshold.
-    window.addEventListener('pointerdown', event => {
-      const button = event.target?.closest?.('[data-action="shoot"]');
-      if (!button) return;
-      const itemKey = window.RangedWeapons?.equippedRangedKey?.();
-      if (isThrown(itemKey)) beginThrownCharge(itemKey, 'action-button', event.pointerId);
-    }, true);
-
-    window.addEventListener('pointerup', event => {
-      const owner = thrownCharge || pendingThrownHold;
-      if (!owner || owner.pointerId == null) return;
-      if (event.pointerId === owner.pointerId) releaseThrownCharge('action-button-pointerup');
-    }, true);
-    window.addEventListener('pointercancel', event => {
-      if ((thrownCharge || pendingThrownHold)?.pointerId === event.pointerId) cancelThrownCharge('pointer-cancel');
-    }, true);
-
+    // Native arch and semantic input own thrown presses and releases. This module only provides the charge API.
     // A lost release (alt-tab, app switch) must not leave the player parked in the
     // charging windup pose forever — same convention as combat-input.js's abortAllPresses.
     window.addEventListener('blur', () => { if (thrownCharge || pendingThrownHold) cancelThrownCharge('window-blur'); });
@@ -697,13 +696,19 @@
     debugSnapshot: () => ({
       version: VERSION,
       patchedItems: [...patchedItems],
+      reusedNpcRegistrations,
       equippedRanged: window.RangedWeapons?.equippedRangedKey?.() || null,
       equippedType: window.RangedWeapons?.config?.[window.RangedWeapons?.equippedRangedKey?.()]?.rangedType || null,
       equippedBasicEffects: basicAmmoEffectsFor().map(effect => effect.id),
       scaledAfflictionAliases: Object.fromEntries([...scaledAfflictionAliases].map(([id, value]) => [id, { ...value }])),
       thrownCharge: thrownCharge ? { ...thrownCharge, heldMs: Math.round(performance.now() - thrownCharge.startedAt) } : null,
       lastRelease,
-      blowgunRawDamage: BLOWGUN_RAW_DAMAGE,
+      blowgunBaseDamage: crossbowDefaults().damage, // Unscaled default used by blowgunConfig.
+      blowgunRawDamage: crossbowDefaults().damage / BLOWGUN_AFFLICTION_SCALE,
+      equippedBlowgunBalance: (() => {
+        const config = window.RangedWeapons?.config?.[window.RangedWeapons?.equippedRangedKey?.()]; // Effective values for the mobile debug report, not a per-frame query.
+        return config?.rangedType === BLOWGUN_TYPE ? { rawDamage: config.damage, attackPower: config.attackPower, afflictionScale: config.basicAfflictionScale, baseDamage: config.damage * config.basicAfflictionScale } : null;
+      })(),
       blowgunAfflictionScale: BLOWGUN_AFFLICTION_SCALE,
       blowgunFireSpeedMultiplier: BLOWGUN_FIRE_SPEED_MULTIPLIER, // Exposes the effective firing-time scale in mobile debug without changing editor-authored pose data.
       blowgunFireTiming: equippedBlowgunTiming(), // Reports actual trigger-to-shot delay plus load/recovery timing when a blowgun is equipped.

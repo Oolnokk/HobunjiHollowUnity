@@ -6,6 +6,8 @@
   const SAVE_META_KEY = 'hobunjiSaveMeta';
   const FARM_LAYOUT_KEY_PREFIX = 'hobunji_farm_layout_v3:';
   const SNAPSHOT_VERSION = 1;
+  let cachedBrowserMeta = null; // Cache world ids for lightweight cloud change polling between localStorage updates.
+  let cachedBrowserWorldIds = []; // Layout keys read by browserCacheParts without parsing full layouts.
 
   function farmLayoutKey(worldId) {
     return FARM_LAYOUT_KEY_PREFIX + worldId;
@@ -30,15 +32,17 @@
     return snapshot;
   }
 
-  function capture({ strict = true } = {}) {
+  function capture({ strict = true, includeBrowserBaseline = false } = {}) {
     const metaRaw = localStorage.getItem(SAVE_META_KEY);
     if (metaRaw == null) throw new Error('No browser save is available.');
     const meta = parseJson(metaRaw, 'Browser save metadata');
     const farmLayouts = {};
+    const layoutRaws = includeBrowserBaseline ? new Map() : null; // Exact original strings also guard the asynchronous browser mirror.
 
     for (const world of (meta?.worlds || [])) {
       if (!world?.id) continue;
       const raw = localStorage.getItem(farmLayoutKey(world.id));
+      layoutRaws?.set(String(world.id), raw || '');
       if (raw == null) continue;
       try {
         farmLayouts[world.id] = JSON.parse(raw);
@@ -49,11 +53,43 @@
       }
     }
 
-    return validate({
+    const snapshot = validate({
       snapshotVersion: SNAPSHOT_VERSION,
       meta,
       farmLayouts,
     });
+    cachedBrowserMeta = metaRaw; // Capture already parsed this metadata; the next poll need not parse it again.
+    cachedBrowserWorldIds = meta.worlds.map(world => String(world?.id || '')).filter(Boolean).sort();
+    if (layoutRaws) {
+      const parts = [metaRaw]; // Exact format of browserCacheParts(), without rereading or reparsing saves.
+      for (const id of cachedBrowserWorldIds) parts.push(id, layoutRaws.get(id) || '');
+      Object.defineProperty(snapshot, 'browserBaselineParts', { value: parts, configurable: true });
+    }
+    return snapshot;
+  }
+
+  function browserWorldIds(metaRaw) {
+    // Capture and the change guard already parsed this exact raw string in the common save path.
+    if (metaRaw !== cachedBrowserMeta) {
+      cachedBrowserMeta = metaRaw;
+      try {
+        const meta = JSON.parse(metaRaw);
+        cachedBrowserWorldIds = (meta?.worlds || []).map(world => String(world?.id || '')).filter(Boolean).sort();
+      } catch {
+        cachedBrowserWorldIds = []; // The full snapshot parser still reports corrupt saves when a sync is attempted.
+      }
+    }
+    return cachedBrowserWorldIds;
+  }
+
+  function browserCacheParts() {
+    const metaRaw = localStorage.getItem(SAVE_META_KEY) || '';
+    const worldIds = browserWorldIds(metaRaw);
+    const parts = [metaRaw]; // Raw strings avoid JSON.parse/JSON.stringify of every world and layout on each cloud poll.
+    for (const worldId of worldIds) {
+      parts.push(worldId, localStorage.getItem(farmLayoutKey(worldId)) || '');
+    }
+    return parts;
   }
 
   function fingerprint(snapshot = null) {
@@ -80,7 +116,14 @@
       .map(world => String(world?.id || ''))
       .filter(Boolean));
 
-    localStorage.setItem(SAVE_META_KEY, JSON.stringify(snapshot.meta));
+    const previousWorldIds = browserWorldIds(localStorage.getItem(SAVE_META_KEY) || ''); // Includes staged-only layouts without reparsing the captured baseline.
+    const nextMetaRaw = JSON.stringify(snapshot.meta); // Reuse the committed bytes for the next change poll.
+    localStorage.setItem(SAVE_META_KEY, nextMetaRaw);
+    cachedBrowserMeta = nextMetaRaw;
+    cachedBrowserWorldIds = [...validWorldIds].sort();
+    for (const worldId of previousWorldIds) {
+      if (!validWorldIds.has(worldId) || !Object.prototype.hasOwnProperty.call(snapshot.farmLayouts, worldId)) localStorage.removeItem(farmLayoutKey(worldId));
+    }
 
     // Cloud snapshots are full snapshots, so remove obsolete farm-layout entries
     // before restoring the layouts belonging to the imported worlds.
@@ -88,7 +131,7 @@
       const key = localStorage.key(i);
       if (!key?.startsWith(FARM_LAYOUT_KEY_PREFIX)) continue;
       const worldId = key.slice(FARM_LAYOUT_KEY_PREFIX.length);
-      if (!validWorldIds.has(worldId)) localStorage.removeItem(key);
+      if (!validWorldIds.has(worldId) || !Object.prototype.hasOwnProperty.call(snapshot.farmLayouts, worldId)) localStorage.removeItem(key);
     }
 
     for (const [worldId, layout] of Object.entries(snapshot.farmLayouts || {})) {
@@ -122,6 +165,7 @@
     validate,
     apply,
     fingerprint,
+    browserCacheParts,
     summary,
   };
 })();

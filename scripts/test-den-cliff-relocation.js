@@ -20,6 +20,7 @@ const layout = { cols: merged.cols, rows: merged.rows, tiles: [...merged.tiles.v
 const templateFor = den => (den.entranceTemplateId === small.id ? small : big);
 const context = { console, Math, DenCliffPlacement: Cliff, ZoneDenTotemFeatures: { denEntranceLocaleFor: templateFor } };
 context.window = context;
+context.WildernessPlacementRules = require('../docs/js/wilderness-placement-rules.js');
 vm.createContext(context);
 vm.runInContext(fs.readFileSync(path.join(root, 'docs/js/wildlife-spawn.js'), 'utf8'), context);
 const W = context.WildlifeSpawn;

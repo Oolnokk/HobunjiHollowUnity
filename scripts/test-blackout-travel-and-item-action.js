@@ -11,6 +11,7 @@ function source(relativePath) {
 }
 
 const game = source('docs/game.js');
+const actionPromptUi = source('docs/js/world-action-input-claims.js'); // Item-button classification is part of canonical input policy.
 const alcohol = source('docs/js/alcohol-gameplay-bridge.js');
 const inventoryMetadata = source('docs/js/inventory-action-metadata-bridge.js');
 const controls = source('docs/config/scratchbones-config.js');
@@ -38,11 +39,10 @@ assert.match(game, /getHeldItemAction\?\.\(\);\s*if \(!flaskActions\.length && c
   'a held consumable occupies item action slot 1');
 assert.match(game, /if \(item && item\.seedFor\)[\s\S]{0,500}?const plantAct\s*=\s*'plant_' \+ cropName;[\s\S]{0,500}?btns\.push\(/,
   'every selected seedFor entry routes through the generic numbered plant action');
-assert.match(game, /isCookedFood[\s\S]{0,300}?action: 'consume_food_item'/,
-  'generated cooked meals expose a numbered Eat action');
-assert.match(game, /activeAction === 'consume_food_item'[\s\S]{0,300}?CookingSystem\.eat\(/,
-  'generated cooked meals consume through CookingSystem from normal action dispatch');
-const itemButtonClassifier = game.match(/const isItemButton = b =>([\s\S]*?);/)?.[0]; // Executes the shipped action packing policy.
+assert.doesNotMatch(game, /action: 'consume_food_item'/, 'cooked meals never expose an independent immediate action that bypasses the shared held action');
+assert.match(game, /activeAction === 'consume_food_item'[\s\S]{0,500}?HobunjiDrunkGameplayBridge\?\.consumeHeldItemImmediate\?\.\(/,
+  'stale cooked-food action IDs still respect the shared held-consumption owner');
+const itemButtonClassifier = actionPromptUi.match(/const isItemButton = b =>([\s\S]*?);/)?.[0]; // Executes the shipped action packing policy.
 assert(itemButtonClassifier);
 const classifyItem = vm.runInNewContext(`(() => { ${itemButtonClassifier} return isItemButton; })()`); // Uses the actual predicate to cover contextual harvest versus held item actions.
 for (const action of ['consume_held_item', 'consume_food_item', 'plant_turnip', 'place_chair', 'spawn_chicken']) {
@@ -52,8 +52,8 @@ assert.equal(classifyItem({ action: 'harvest', inputAction: 'action1' }), false,
 
 assert.match(game, /window\.FarmCrates\?\.init\(\{[\s\S]*?getHeldMode: \(\) => heldMode/,
   'the consumable bridge receives the current semantic held mode');
-assert.match(game, /const actionButtonKey = btns\.map[\s\S]*?\|\$\{actionButtonKey\}`/,
-  'the action-bar cache invalidates when a dynamic item action appears');
+assert.match(game, /const actionButtonKey = btns\.map[\s\S]*?\|\$\{actionButtonKey\}\|\$\{window\.GameplayInputRouter\?\.getArchRevision\?\.\(\) \?\? 0\}`/,
+  'the action-bar cache invalidates for both dynamic item actions and visible contextual-arch claims');
 // Normal held-item input (touch/desktop-keyboard-via-router/controller/direct
 // mouse click) no longer mutates on the first dispatch edge — it is claimed
 // by the generic held-item hold controller on press and only commits once,
@@ -70,7 +70,10 @@ assert.match(game, /isHoldToCommitAction\(act\)[\s\S]*?_heldItemPress = beginHel
   'the mobile/desktop action-button pointer path claims a holdToCommit press before it can fall through to immediate dispatch');
 assert.match(game, /else if \(_heldItemPress\)\s*\{[\s\S]*?else window\.HeldItemActionInput\?\.release\(\);/,
   'releasing a claimed action-button press resolves through the hold controller instead of firing immediately');
-assert.match(game, /const actionSlot = \/\^action\(\\d\+\)\$\/\.exec\(actionId\);[\s\S]{0,50}if \(actionSlot\) \{[\s\S]{0,200}holdToCommit/,
+const numberedActionStart = game.indexOf('const actionSlot = '); // The real numbered physical-action dispatcher.
+assert(numberedActionStart >= 0);
+const numberedAction = game.slice(numberedActionStart, game.indexOf("if (actionId === 'dodge') { performContextAction(); return; }", numberedActionStart));
+assert.match(numberedAction, /if \(btn\?\.holdToCommit && btn\.allowed !== false\)[\s\S]*?beginHeldItemActionDescriptor\(btn\.action\)[\s\S]*?heldItemActionPresses\.add\(actionId\)/,
   'controller press/release for a holdToCommit slot routes through the hold controller too');
 assert.match(game, /heldItemActionPresses\.delete\(actionId\)[\s\S]{0,60}window\.HeldItemActionInput\?\.release\(\)/,
   'a controller release only resolves the hold controller for the exact action that began it');
@@ -87,9 +90,7 @@ assert.match(game, /if \(heldMode !== 'item'\) return \{ ok: false, message: def
   'the processor mutation gate itself re-checks held-not-merely-selected eligibility at commit time');
 assert.match(game, /beginHeldInsertion\(\) \{[\s\S]*?return \{ ok: true, itemKey: active\.key \};/,
   'the processor exposes a non-mutating precheck the hold controller can call on press');
-assert.match(game, /function runInteractAction\(\)[\s\S]*?action === 'consume_held_item'[\s\S]*?!isItemAction\(b\.action\)/,
-  'Interact excludes consume, plant, place, and harvest item actions');
-assert.match(game, /if \(key === 'e' && isDesktop\)[\s\S]*?if \(!wasHeld\) runInteractAction\(\);/,
+assert.match(game, /function routeDesktopHoldKey[\s\S]*?if \(!wasHeld && key !== 'c'\) tapGameplayInput\(key === 'e' \? 'interact'/,
   'a desktop E tap uses world Interact after the tool-wheel hold check');
 assert.match(pixelProbe, /Mobile action arch:/,
   'Pixel Probe reports all mobile action-arch slots without desktop devtools');
@@ -115,8 +116,8 @@ assert.match(inventoryMetadata, /Object\.assign\(entry, \{ \.\.\.definition, \.\
   'canonical metadata enriches selectable entries without overwriting scroll-owned context fields');
 assert.match(inventoryMetadata, /originalInit\(injectedDeps\);[\s\S]{0,120}?syncInventoryEntries\(injectedDeps\);/,
   'inventory metadata synchronizes immediately after cooking/item registration');
-assert.match(inventoryMetadata, /document\.addEventListener\('pointerup'[\s\S]*?syntheticPointerCleanup\(button, event\);[\s\S]*?finishCropContext\(context\);/,
-  'touch crop taps bypass the stale tool-swing gate while preserving the native pointer cleanup path');
+assert.doesNotMatch(inventoryMetadata, /addEventListener\(['"]pointer/, 'crop metadata does not dispatch physical inputs');
+assert.match(game, /HobunjiInventoryActionMetadataBridge\?\.tryCropAction\?\.\(activeAction\)/, 'touch and other devices share the immediate crop path');
 assert.match(inventoryMetadata, /scene\.onBeforeRender[\s\S]*?applyPlantReticleOverride\(scene\);/,
   'held seeds can override the stale active-tool reticle color immediately before rendering');
 assert.match(loader, /inventory-action-metadata-bridge\.js\?v=[A-Za-z0-9_.-]+/,
@@ -225,4 +226,12 @@ const alcoholBridge = loader.indexOf('alcohol-gameplay-bridge.js?v=');
 assert.ok(elevationBridge >= 0 && alcoholBridge > elevationBridge,
   'the latest town body-elevation bridge remains loaded before alcohol gameplay');
 
+assert.match(game, /_heldDrinkIdleStart\.position\.copy\(heldItemHolder\.position\)/,
+  'eating and processor insertion capture the visible idle hand position before switching to Drink');
+assert.match(game, /function applyHeldDrinkPose[\s\S]*?blendHeldDrinkFromIdle\(idleBlend\)/,
+  'drink windup begins at the existing hand position instead of teleporting to a low neutral pose');
+assert.match(game, /placeAtMouth\(heldItemHolder, _headFrame, _heldAttachJob\.pose[\s\S]{0,250}blendHeldDrinkFromIdle\(_heldAttachJob\.idleBlend\)/,
+  'render-time head adjustment cannot undo the idle-start animation blend');
+assert.match(game, /function beginHeldProcessorInsertion[\s\S]{0,1800}beginHeldDrinkAnimation\(itemKey, applyInsertion\)/,
+  'processor insertion shares the same corrected idle-to-drink presentation as food');
 console.log('blackout travel and standard item action routing tests passed');

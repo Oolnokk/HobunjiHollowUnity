@@ -12,8 +12,13 @@ assert.doesNotMatch(compositor, /HeadRelativeWeaponOcclusion|headGroups|headHidd
 const selectiveStart = compositor.indexOf('function replaySelectiveHeldOverlay(');
 const selectiveEnd = compositor.indexOf('function isShellOutlinePass(', selectiveStart);
 const selectiveReplay = compositor.slice(selectiveStart, selectiveEnd);
-assert.match(selectiveReplay, /for \(const group of groups\)[\s\S]*?const overlayStates = tintOverlay \? prepareSubmergedOverlayStencilMaterials\(group\.meshes\) : null;/, 'held tools share the overlay and water-tint path within each actor-elevation group');
-assert.match(compositor, /if \(!ground\.length && !topFaceGround\.length && !\(tintCovers\.length && \(held\.length \|\| feet\.length\)\)\) return originalRender/, 'interiors without replay requirements take the ordinary render path');
+assert.match(selectiveReplay, /for \(const group of groups\)[\s\S]*?const overlayStates = tintOverlay\s*\? prepareSubmergedOverlayStencilMaterials\(group\.meshes, group\.tintStencilRef, portraitGearIds\)/, 'held tools retain the shared water-tint path with per-owner portrait masking');
+assert.match(selectiveReplay, /lastBaseStencilBits >= 8 && portraitMask\?\.portraits\.length[\s\S]{0,180}stampFrontPortraitStencil\(renderer, scene, camera, portraitMask\.portraits, portraitMask\.ownerIds, portraitOrder(?:,[^)]*)?\)/, "8-bit stencil still masks held weapons with their owner's front art");
+assert.match(selectiveReplay, /stampFrontPortraitDepthFallback\(renderer, scene, camera, portraitMask\.portraits, portraitMask\.ownerIds, portraitOrder\)/, 'stencil-less targets retain a front portrait depth fallback');
+assert.match(compositor, /const needsOwnerMask = held\.some\(isPortraitMaskedGear\)/,
+  'the owner front art masks held tools even in interiors without ground or water');
+assert.match(compositor, /if \(!ground\.length && !topFaceGround\.length && !tintCovers\.length\) \{[\s\S]{0,300}if \(!needsOwnerMask\)/,
+  'interiors with neither ground/tint nor owner-front stencil needs keep the ordinary render path');
 assert.doesNotMatch(editor, /HeadRelativeWeaponOcclusion|headOcclusion|weapon\.visible = false/, 'the attack editor cannot mask or temporarily hide head-anchored tools');
 const animationStart = editor.indexOf('function animate()'); // Inspect the actual editor preview loop rather than assuming no weapon animation call can appear between controls and render.
 const animationBody = editor.slice(animationStart, editor.indexOf('\nanimate();', animationStart));

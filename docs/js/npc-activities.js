@@ -43,10 +43,11 @@
   // same warm-up-and-wait behavior npc-scheduling.js's own
   // resolveNpcScheduleTarget already used for missing stationIds, just
   // reusable for role lookups too.
-  function waitingOrUnavailable(area, reason) {
+  function waitingOrUnavailable(area, reason, ctx) {
     const a = area ? deps.normalizeNpcArea(area) : null;
     if (a && deps.isBuildingArea(a) && !deps.buildingScenes.has(a)) {
-      if (!window.NpcScheduling?.shouldDeferCavernLoad?.(a)) deps.loadBuildingScene(a); // Remote dens stay data-only until the player enters; ordinary interiors still warm for missing roles.
+      if (!window.NpcScheduling?.shouldDeferCavernLoad?.(a)
+          && !(ctx?.deferUnoccupied && window.NpcScheduling?.shouldDeferUnoccupiedLoad?.(a))) deps.loadBuildingScene(a); // Remote dens stay data-only until the player enters; ordinary interiors still warm for missing roles.
       return waitingForWorld(a, reason);
     }
     return unavailable(reason);
@@ -70,10 +71,10 @@
   function goToStation(ctx) {
     const stationId = ctx.beat.destinationStationId;
     if (!stationId) return invalidContent('goToStation activity requires beat.destinationStationId');
-    const station = deps.resolveNpcStationTarget(stationId);
-    if (station?.pose === 'sit' && isStationOccupied(station,ctx)) return waitingOrUnavailable(station.area, 'seat already reserved');
+    const station = deps.resolveNpcStationTarget(stationId, ctx);
+    if (station?.pose === 'sit' && isStationOccupied(station,ctx)) return waitingOrUnavailable(station.area, 'seat already reserved', ctx);
     if (station) return ready(stationTarget(station, ctx));
-    return waitingOrUnavailable(ctx.beat.destinationArea, `station "${stationId}" not found`);
+    return waitingOrUnavailable(ctx.beat.destinationArea, `station "${stationId}" not found`, ctx);
   }
 
   // Is some *other* NPC already resolved to this exact station? One-tick-
@@ -92,8 +93,8 @@
     const role = roleOverride || ctx.beat.destinationRole;
     if (!role) return invalidContent('activity requires beat.destinationRole (or destinationStationId)');
     const area = ctx.beat.destinationArea ? deps.normalizeNpcArea(ctx.beat.destinationArea) : null;
-    let candidates = deps.findStationsByRole(role, area ? { area } : {});
-    if (!candidates.length) return waitingOrUnavailable(area, `no station advertises role "${role}"${area ? ` in ${area}` : ''}`);
+    let candidates = deps.findStationsByRole(role, { area, deferUnoccupied: ctx.deferUnoccupied });
+    if (!candidates.length) return waitingOrUnavailable(area, `no station advertises role "${role}"${area ? ` in ${area}` : ''}`, ctx);
     if (!area && ctx.walker) {
       // No area pinned down by the beat — prefer staying in whichever area
       // this NPC is already in over teleport-y cross-map picks, but don't
@@ -111,7 +112,7 @@
     // work station is completely unaffected.
     const untaken = candidates.filter(c => !isStationOccupied(c, ctx));
     if (untaken.length) candidates = untaken;
-    else if (candidates.every(candidate=>candidate.pose==='sit')) return waitingOrUnavailable(area, 'all seats already reserved');
+    else if (candidates.every(candidate=>candidate.pose==='sit')) return waitingOrUnavailable(area, 'all seats already reserved', ctx);
     candidates = [...candidates].sort((a, b) => String(a.stationId || a.id).localeCompare(String(b.stationId || b.id)));
     const chosen = pickDeterministic(candidates, ctx.npcId, ctx.now?.day, `${ctx.beat.id}:role`);
     return ready(stationTarget(chosen, ctx));
@@ -271,7 +272,7 @@
     resolveDestination(ctx) {
       if (!ctx.walker) return invalidContent('sit requires an existing walker');
       if (ctx.opportunityStationId) {
-        const s = deps.resolveNpcStationTarget(ctx.opportunityStationId);
+        const s = deps.resolveNpcStationTarget(ctx.opportunityStationId, ctx);
         if (s) return ready(stationTarget(s, ctx), 'sitting');
       }
       return goToRole(ctx, 'sit');
@@ -333,6 +334,58 @@
   }
   register('watchPerformance', { resolveDestination: watchPerformanceImpl });
 
+  // "Spend time in this place" (the default for everything that isn't an
+  // official/professional post). The beat names only an AREA — never a tile.
+  // Until the NPC is in that area they head for an arrival spot there (an
+  // authored arrivalStationId/arrivalRole, else a free seat or role station
+  // the area actually has); once inside, npc-activity-planner.js's
+  // runZoneLife decides what they do from what that place offers (free
+  // seats, tables to eat/drink at, people to talk to, a performance, room to
+  // wander) and what this NPC wants (beat.wants + personality), and commits
+  // to it for a while. Fixed tiles stay for posts: counters, the altar during
+  // services, the communion fire, beds — use goToStation/work/sleep for those.
+  //   { activity: 'spendTime', destinationArea: 'map_i_inn',
+  //     wants: ['drink','sit','chat','music'],   // sit|eat|drink|chat|music|wander|visit
+  //     preferRoles: ['temple_service'],         // optional: stations of these roles in the area score higher
+  //     arrivalStationId / arrivalRole: '...' }  // optional: where to enter / first appear
+  function stationsInArea(area, roles, ctx) {
+    const out = new Map();
+    for (const role of roles) for (const s of deps.findStationsByRole(role, { area, deferUnoccupied: ctx?.deferUnoccupied })) out.set(s.stationId || s.id, s);
+    return [...out.values()].sort((a, b) => String(a.stationId || a.id).localeCompare(String(b.stationId || b.id)));
+  }
+  function spendTimeArrival(ctx, area) {
+    const beat = ctx.beat;
+    if (beat.arrivalStationId) {
+      const station = deps.resolveNpcStationTarget(beat.arrivalStationId, ctx);
+      if (station && !(station.pose === 'sit' && isStationOccupied(station, ctx))) return ready(stationTarget(station, ctx), 'heading to ' + area);
+      // A missing or taken arrival seat is only a preference: pick another spot in the area below.
+    }
+    const roles = [...(beat.arrivalRole ? [beat.arrivalRole] : []), ...(beat.preferRoles || []), 'sit'];
+    let candidates = stationsInArea(area, roles, ctx);
+    if (!candidates.length) return waitingOrUnavailable(area, `nothing registered in ${area} to arrive at yet`, ctx);
+    const free = candidates.filter(c => !isStationOccupied(c, ctx));
+    if (!free.length) {
+      // Every seat taken: stand at a non-seat spot if there is one, else wait.
+      const standing = candidates.filter(c => c.pose !== 'sit');
+      if (!standing.length) return waitingOrUnavailable(area, 'every seat in ' + area + ' is taken', ctx);
+      candidates = standing;
+    } else candidates = free;
+    if (beat.arrivalRole) {
+      const preferred = candidates.filter(c => c.roles?.includes(beat.arrivalRole));
+      if (preferred.length) candidates = preferred;
+    }
+    const chosen = pickDeterministic(candidates, ctx.npcId, ctx.now?.day, `${beat.id}:arrive`);
+    return ready(stationTarget(chosen, ctx), 'heading to ' + area);
+  }
+  register('spendTime', {
+    resolveDestination(ctx) {
+      if (!ctx.beat.destinationArea) return invalidContent('spendTime requires beat.destinationArea');
+      const area = deps.normalizeNpcArea(ctx.beat.destinationArea);
+      if (!ctx.walker || ctx.walker.area !== area || !ctx.planner?.runZoneLife) return spendTimeArrival(ctx, area);
+      return ctx.planner.runZoneLife(ctx, area);
+    },
+  });
+
   window.NpcActivities = {
     init,
     STATUS,
@@ -341,6 +394,6 @@
     resolveDestination,
     // Exposed for the planner's free-time scorer and for tests.
     ready, noPlan, invalidContent, unavailable, waitingForWorld,
-    pickDeterministic, isStationOccupied,
+    pickDeterministic, isStationOccupied, stationsInArea,
   };
 })();

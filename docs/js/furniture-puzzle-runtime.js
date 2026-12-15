@@ -21,10 +21,12 @@
   }
 
   function releaseStandingSurface(object) {
-    const id = object?.userData?.puzzleStandingSurfaceId; // Registered for this specific object's animated part, not the map's other furniture.
-    if (!id) return;
-    window.DynamicSurfaces?.remove?.(id);
-    object.userData.puzzleStandingSurfaceId = null;
+    const data = object?.userData; // Surface IDs belong to this particular instance and its animated parts.
+    if (!data) return;
+    if (data.puzzleStandingSurfaceId) window.DynamicSurfaces?.remove?.(data.puzzleStandingSurfaceId);
+    for (const id of data.puzzlePlateSurfaceIds || []) window.DynamicSurfaces?.remove?.(id);
+    data.puzzleStandingSurfaceId = null;
+    data.puzzlePlateSurfaceIds = null;
   }
 
   // Standable moving furniture uses its real rendered top. Raycasting from above also handles tilted/fallen parts
@@ -58,8 +60,11 @@
       box.setFromObject(part);
       return { minX:box.min.x, maxX:box.max.x, minZ:box.min.z, maxZ:box.max.z };
     };
+    const plateArea = object.userData.furniturePuzzle.behavior === 'pressurePlate' ? String(mapId) : null; // Grounded walking also sees explicitly authored plate supports.
+    if (plateArea) (part.userData ||= {}).walkableElevation = true;
     DS.registerSurface({
       id, scope:String(mapId), priority:12,
+      ...(plateArea ? { plateArea, walkableElevation:true } : {}),
       enabled:() => object.visible !== false && part.visible !== false && Number(object.userData?.puzzleProgress) >= config.minProgress,
       bounds,
       supports:(x,z) => {
@@ -79,6 +84,22 @@
     });
     object.userData.puzzleStandingSurfaceId = id;
     return true;
+  }
+
+  function registerPlateSurfaces(mapId, object) {
+    const DS = window.DynamicSurfaces;
+    const parts = object.userData.puzzlePartMeshes; // Only authored stone meshes participate, never payloads or glow graphics.
+    const marked = [...parts.values()].filter(part => part.userData?.authoredPart?.walkableElevation === true);
+    const plate = parts.get('plate') || (parts.size === 1 ? parts.values().next().value : null); // Legacy single-slab authoring.
+    for (const part of marked.length ? marked : [plate]) {
+      const support = DS?.pressurePlateSurface?.(part, {
+        id:'furniture-puzzle-plate-'+object.id+'-'+part?.id, scope:String(mapId), plateArea:String(mapId),
+        enabled:() => object.visible !== false && part.visible !== false,
+      });
+      if (!support) continue;
+      DS.registerSurface(support);
+      (object.userData.puzzlePlateSurfaceIds ||= []).push(support.id);
+    }
   }
 
   function initializeNode(mapId, record, object, options = {}) {
@@ -112,6 +133,7 @@
     });
     for (const entry of object.userData.puzzleEmitterVisuals || []) entry.visual.dispose?.();
     object.userData.puzzleEmitterVisuals = (object.userData.authoredParticleEmitters || [])
+      .filter(emitter => emitter.type !== 'glowingSphere') // These already exist on the ordinary authored furniture group.
       .map(emitter => ({ record:emitter, visual:window.AuthoredFurniture?.createEmitterVisual?.(object, emitter) }))
       .filter(entry => entry.visual);
     const linkedLight = object.userData.mapEditorAux?.light;
@@ -123,6 +145,12 @@
       object.userData.burdenPlatePayload ||= null;
       object.userData.burdenPlateAnchor ||= null;
       object.userData.burdenPlateComplete = false;
+      object.userData.encounterDrivenPress = record.encounterDrivenPress === true; // Only the encounter-owned defense plinth opts into simulation timing.
+      object.userData.encounterPress = null;
+    }
+    if(puzzle.behavior==='liquidVessel'){
+      object.userData.liquidVesselUnits=0; // Fresh puzzle instance owns its own received volume.
+      object.userData.puzzleActive=false;
     }
     if (puzzle.behavior === 'keyStatue') {
       object.userData.keyStatuePayload ||= null;
@@ -131,7 +159,9 @@
     window.FurnitureDecalRuntime?.setGlowState?.(object, object.userData.puzzleProgress);
     releaseStandingSurface(object);
     applyMechanism(object, object.userData.puzzleProgress);
-    registerStandingSurface(mapId, object);
+    if (!registerStandingSurface(mapId, object) && (puzzle.behavior === 'pressurePlate' || puzzle.behavior === 'burdenPlate')) {
+      registerPlateSurfaces(mapId, object); // An explicitly authored standing part and progress threshold take precedence.
+    }
     return id;
   }
 
@@ -312,7 +342,9 @@
       const part = object.userData.partById?.get?.(partId), base = part?.transform;
       if (!mesh || !base) continue;
       const a = states.off, b = states.on;
-      mesh.position.set(THREE.MathUtils.lerp(a.x,b.x,t), THREE.MathUtils.lerp(a.y,b.y,t), THREE.MathUtils.lerp(a.z,b.z,t));
+      const hinge = states.yawPivot ? api.hingedPartPosition(states,t) : null; // Only opt-in moving gate parts evaluate the arc.
+      if (hinge) mesh.position.set(hinge.x,hinge.y,hinge.z);
+      else mesh.position.set(THREE.MathUtils.lerp(a.x,b.x,t), THREE.MathUtils.lerp(a.y,b.y,t), THREE.MathUtils.lerp(a.z,b.z,t));
       mesh.rotation.set(THREE.MathUtils.lerp(a.rx,b.rx,t)*DEG, THREE.MathUtils.lerp(a.ry,b.ry,t)*DEG, THREE.MathUtils.lerp(a.rz,b.rz,t)*DEG, 'XYZ');
       mesh.scale.set(
         THREE.MathUtils.lerp(a.sx,b.sx,t)/Math.max(.001,Number(base.sx)||.001),
@@ -466,11 +498,11 @@
     return activate(mapId, activatorId, !node?.userData?.puzzleActive);
   }
 
-  function setMechanism(mapId, mechanismId, active) {
+  function setMechanism(mapId, mechanismId, active, durationSeconds = null) {
     const mechanism = maps.get(String(mapId))?.nodes.get(String(mechanismId));
     if (mechanism?.userData?.furniturePuzzle?.role !== 'mechanism') return false;
     mechanism.userData.puzzleActive = !!active;
-    animate(mechanism, active ? 1 : 0);
+    animate(mechanism, active ? 1 : 0, durationSeconds);
     return true;
   }
 
@@ -505,6 +537,7 @@
     const progress = Math.max(0, Math.min(1, Number(object.userData.puzzleProgress) || 0));
     setBurdenPlateOutputs(mapId, id, puzzle, false, false);
     object.userData.burdenPlatePayload = null;
+    object.userData.encounterPress = null; // Cancel the simulation-driven press as well as the ordinary animation.
     object.userData.burdenPlateComplete = false;
     object.userData.puzzleActive = false;
     const reverseSeconds = Math.max(0, Number(puzzle.motion.reversalSeconds) || 0) * progress;
@@ -546,14 +579,40 @@
     object.userData.burdenPlateComplete = false;
     object.userData.puzzleActive = true;
     setBurdenPlateOutputs(mapId, id, puzzle, true, false);
-    animate(object, 1, puzzle.motion.durationSeconds, () => {
+    const finishPress = () => {
       const stillAttached = object.userData.burdenPlatePayload === payload
         && !payload.exploded && payload.group?.parent === attachment;
       if (!stillAttached) { cancelBurdenPlate(mapId, id); return; }
       object.userData.burdenPlateComplete = true;
       setBurdenPlateOutputs(mapId, id, puzzle, true, true);
-    });
+    };
+    if (object.userData.encounterDrivenPress) {
+      object.userData.puzzleAnimationRevision = (object.userData.puzzleAnimationRevision || 0) + 1; // Invalidate a previous retrieval's reversal animation.
+      object.userData.encounterPress = { from:0, duration:puzzle.motion.durationSeconds, finish:finishPress }; // Always a fresh full defense, even after a quick retry.
+      applyMechanism(object, 0);
+    } else animate(object, 1, puzzle.motion.durationSeconds, finishPress);
     return { ok:true, message:(payload.displayName || 'The Burden') + ' is seated on the plinth.' };
+  }
+
+  // RuinEncounters owns elapsed simulation seconds for opted-in defense plinths.
+  // Keep the existing eased authored motion, payload validation and completion channel.
+  function advanceEncounterPress(mapId, id, elapsedSeconds) {
+    const object = maps.get(String(mapId))?.nodes.get(String(id));
+    const data = object?.userData, press = data?.encounterPress;
+    if (!press || !data.encounterDrivenPress || data.burdenPlateComplete) return false;
+    const payload = data.burdenPlatePayload;
+    if (!payload || payload.exploded || !payload.group || payload.group.parent !== data.burdenPlateAnchor) {
+      cancelBurdenPlate(mapId, id);
+      return false;
+    }
+    const t = press.duration > 0 ? Math.max(0, Math.min(1, (Number(elapsedSeconds) || 0) / press.duration)) : 1; // Absolute encounter time also supports a room-exit reset.
+    const progress = press.from + (1 - press.from) * (t * t * (3 - 2 * t));
+    if (data.puzzleProgress !== progress) applyMechanism(object, progress);
+    if (t >= 1) {
+      data.encounterPress = null;
+      press.finish();
+    }
+    return true;
   }
 
   function keyStatueButtons(mapId, id) {
@@ -598,6 +657,30 @@
     return animate(object, taken ? 1 : 0, puzzle.motion.durationSeconds);
   }
 
+  // Query the live graph on liquid release. No separate registration lifecycle or global retained puzzle meshes.
+  function liquidReceivers(mapId){
+    const graph=maps.get(String(mapId));if(!graph)return [];
+    const result=[];
+    for(const [id,object] of graph.nodes){
+      const d=object.userData,p=d.furniturePuzzle;
+      if(p?.role!=='activator'||p.behavior!=='liquidVessel')continue;
+      const opening=d.puzzlePartMeshes?.get?.(p.liquidPartId);
+      if(!opening)continue; // A solid vessel wall is not an intake; the authored opening must be identified.
+      const revision=d.puzzleRegistrationRevision;
+      result.push({area:String(mapId),root:opening,available:()=>maps.get(String(mapId))===graph&&graph.nodes.get(id)===object&&d.puzzleRegistrationRevision===revision,
+        accept(liquid,units){
+          if(maps.get(String(mapId))!==graph||graph.nodes.get(id)!==object||d.puzzleRegistrationRevision!==revision||liquid!==p.requiredLiquid||!Number.isFinite(units)||units<=0||d.puzzleActive)return 0;
+          const before=Number(d.liquidVesselUnits)||0,accepted=Math.min(Math.floor(units),p.requiredLiquidUnits-before);
+          if(accepted<=0)return 0;
+          d.liquidVesselUnits=before+accepted;
+          if(d.liquidVesselUnits>=p.requiredLiquidUnits){activate(mapId,id,true);window.RuinInteractionAudio?.puzzleComplete?.(object);}
+          else window.RuinInteractionAudio?.progress?.(d.liquidVesselUnits,p.requiredLiquidUnits);
+          return accepted;
+        },
+      });
+    }
+    return result;
+  }
   function debug() {
     return [...maps].map(([mapId, graph]) => ({
       mapId, wires:graph.wiring.length,
@@ -610,6 +693,7 @@
         payload:object.userData.burdenPlatePayload?.id || null,
         payloadComplete:!!object.userData.burdenPlateComplete,
         keyStatueTaken:!!object.userData.keyStatueTaken,
+        liquidVesselUnits:object.userData.furniturePuzzle?.behavior==='liquidVessel'?Number(object.userData.liquidVesselUnits)||0:null,
       })),
     }));
   }
@@ -617,7 +701,7 @@
   const getNode = (mapId, id) => maps.get(String(mapId))?.nodes.get(String(id)) || null;
 
   window.FurniturePuzzleRuntime = Object.freeze({
-    getNode, registerMap, registerNode, unregisterNode, clearMap, activate, toggle, setMechanism, toggleMechanism,
-    setChannelSource, burdenPlateButtons, interactBurdenPlate, cancelBurdenPlate, keyStatueButtons, interactKeyStatue, setKeyStatueTaken, applyMechanism, debug,
+    getNode, registerMap, registerNode, unregisterNode, clearMap, activate, toggle, setMechanism, toggleMechanism,liquidReceivers,
+    setChannelSource, burdenPlateButtons, interactBurdenPlate, cancelBurdenPlate, advanceEncounterPress, keyStatueButtons, interactKeyStatue, setKeyStatueTaken, applyMechanism, debug,
   });
 })();

@@ -56,11 +56,21 @@
     // merging into one continuous top ("blending curtains together").
     // Ring cells of another, still-sloping mesa don't count: only an
     // already-flat raised top at >= this tier reads as a seamless match.
-    const inMask = (c, r) => {
+    // Pure in (c, r) for this call, and the seed pass below asks about each tile up to ~8 times (4 vertices share a tile, each
+    // vertex checks up to 4 tiles), so the answer -- and its `${c},${r}` string key -- is computed once per tile.
+    const inMaskCache = new Map();
+    const inMaskUncached = (c, r) => {
       if (!mask) return true;
       if (mask.has(`${c},${r}`)) return true;
       const t = zGrid?.[r]?.[c];
       return !!(t && !t.incline && (t.elevTier || 0) >= bb.toTier);
+    };
+    const inMask = (c, r) => {
+      if (!mask) return true;
+      const key = (r + 4) * 1048576 + (c + 4); // c/r may be a tile or two outside the grid (negative); offsets keep the key unique.
+      let value = inMaskCache.get(key);
+      if (value === undefined) { value = inMaskUncached(c, r); inMaskCache.set(key, value); }
+      return value;
     };
     // Which tile(s) a vertex index borders along one axis — even gi sit on a
     // tile boundary (shared by the tile each side), odd gi sit at a single
@@ -92,7 +102,7 @@
       return (t && typeof t.elevTier === 'number') ? deps.NORMAL_TOP + t.elevTier * deps.PLATEAU_UNIT : BASE;
     };
     const vertSeedY = new Float32Array(GW * GH).fill(BASE);
-    const queue = [];
+    const queue = []; // Vertex indices (k = gj * GW + gi); no per-vertex [gi, gj] arrays.
     for (let gj = 0; gj < GH; gj++) {
       const trs = axisTiles(gj, D);
       for (let gi = 0; gi < GW; gi++) {
@@ -107,19 +117,19 @@
         }
         if (seedY !== Infinity) {
           const k = vIdx(gi, gj);
-          vertHops[k] = 0; vertSeedY[k] = seedY; queue.push([gi, gj]);
+          vertHops[k] = 0; vertSeedY[k] = seedY; queue.push(k);
         }
       }
     }
     for (let qi = 0; qi < queue.length; qi++) {
-      const [gi, gj] = queue[qi], k0 = vIdx(gi, gj), d0 = vertHops[k0];
+      const k0 = queue[qi], d0 = vertHops[k0];
       if (d0 >= CAP) continue;
-      for (const [dgi, dgj] of [[1,0],[-1,0],[0,1],[0,-1]]) {
-        const ngi = gi + dgi, ngj = gj + dgj;
-        if (ngi < 0 || ngi >= GW || ngj < 0 || ngj >= GH) continue;
-        const nk = vIdx(ngi, ngj);
-        if (d0 + 1 < vertHops[nk]) { vertHops[nk] = d0 + 1; vertSeedY[nk] = vertSeedY[k0]; queue.push([ngi, ngj]); }
-      }
+      const gi = k0 % GW, gj = (k0 - gi) / GW;
+      const relax = nk => { if (d0 + 1 < vertHops[nk]) { vertHops[nk] = d0 + 1; vertSeedY[nk] = vertSeedY[k0]; queue.push(nk); } };
+      if (gi + 1 < GW) relax(k0 + 1);       // +x
+      if (gi - 1 >= 0) relax(k0 - 1);       // -x
+      if (gj + 1 < GH) relax(k0 + GW);      // +z
+      if (gj - 1 >= 0) relax(k0 - GW);      // -z
     }
 
     const Y = new Float32Array(GW * GH);
@@ -187,7 +197,7 @@
     // Quads fully inside a ramp tile are left as holes — buildZoneRampMeshes
     // already renders that tile's own surface; doubling it here (even at a
     // matching height) just invites z-fighting.
-    const quadIsRamp = (gi, gj) => isRampTile(Math.floor(gi / 2), Math.floor(gj / 2));
+    const quadIsRamp = (gi, gj) => isRampTile(gi >> 1, gj >> 1);
     // The bbox is just this mesa's bounding rectangle, not its painted shape —
     // an irregular/concave brush stroke leaves bbox cells that were never
     // painted at all. Those still get a flat BFS-blended Y above (so the BFS
@@ -198,7 +208,14 @@
     // inMask() also accepts a tile a DIFFERENT mesa already raised to match,
     // which must still skip rendering here since that tile belongs to the
     // other mesa, not this one.
-    const quadInOwnMask = (gi, gj) => !mask || mask.has(`${bb.minC + Math.floor(gi/2)},${bb.minR + Math.floor(gj/2)}`);
+    const ownMaskByTile = mask ? new Uint8Array(W * D).fill(2) : null; // 2 = not looked up yet; one string key per tile, not per quad.
+    const quadInOwnMask = (gi, gj) => {
+      if (!mask) return true;
+      const slot = (gj >> 1) * W + (gi >> 1);
+      let value = ownMaskByTile[slot];
+      if (value === 2) { value = mask.has(`${bb.minC + (gi >> 1)},${bb.minR + (gj >> 1)}`) ? 1 : 0; ownMaskByTile[slot] = value; }
+      return value === 1;
+    };
     // A river/stream/waterfall/trench/raised cell carved INTO this mesa's own
     // footprint still gets a mask-passing, BFS-blended Y above (so neighboring
     // carved-tile geometry keeps blending against a sane height), but the flat
@@ -257,7 +274,10 @@
     // itself and the player — flagged so buildZoneScene can collect it
     // for the occlusion raycast.
     mesh.userData.cameraObstacle = true;
-    mesh.userData.hobunjiGroundSurface = true; // HeldObjectRenderOrder treats the entire raised mesa lid/skin as ground at every elevation.
+    mesh.userData.hobunjiGroundSurface = true; // Raised top and cliff skin are the genuine underlying terrain.
+    mesh.userData.hobunjiGroundXray = true; // Stable x-ray identity survives Jigsaw material replacement and render batch metadata copies.
+    mesh.userData.terrainJigsawShareMaterial = true; // A tier the cross-mesh cliff solve does not claim is Jigsaw-baked; one shared clone per source material keeps it batchable (terrain-render-chunks.js).
+    mesh.userData.terrainTileDebug = (c, r) => { const tile = zGrid?.[r]?.[c]; return tile ? { type: tile.type, elevTier: tile.elevTier || 0, skipFloor: !!tile.skipFloor, mesaGroundOwned: !!tile.mesaGroundOwned, incline: !!tile.incline, mesaCliffFace: !!tile.mesaCliffFace } : null; }; // Pixel Probe identifies missing floor ownership without DevTools.
 
     console.log(`%c[zone:${mapId}] plateau mesa built for group ${groupId}: ${W}x${D} tiles, top=${(BASE+elevOffset).toFixed(2)}, margin=${MARGIN_TILES} tile(s), stone faces=${stoneIdx.length / 6}`, 'color:#22c55e;font-weight:bold');
     return mesh;
@@ -346,9 +366,10 @@
         }
       }
     }
-    return (x, z) => {
+    function topAt(x, z, triangles) {
+      if (!triangles) return null;
       let top = null; // Highest actual shell surface at the movement probe.
-      for (const { a, b, c, determinant } of cells.get(Math.floor(x) + ',' + Math.floor(z)) || []) {
+      for (const { a, b, c, determinant } of triangles) {
         const dx = x - a[0], dz = z - a[2]; // Probe relative to the triangle origin.
         const u = (dx * (c[2] - a[2]) - dz * (c[0] - a[0])) / determinant; // First barycentric coordinate.
         const v = ((b[0] - a[0]) * dz - (b[2] - a[2]) * dx) / determinant; // Second barycentric coordinate.
@@ -357,11 +378,32 @@
         if (top == null || y > top) top = y;
       }
       return top;
+    }
+    const cellAt = (col, row) => cells.get(col + ',' + row); // Shares the spatial index with centered and footprint probes.
+    const sample = (x, z) => topAt(x, z, cellAt(Math.floor(x), Math.floor(z)));
+    sample.footprintTop = (x, z, radius) => {
+      const col = Math.floor(x), row = Math.floor(z); // Reuse the center bucket whenever an offset stays in the same cell.
+      const center = cellAt(col, row);
+      const leftCol = Math.floor(x - radius), rightCol = Math.floor(x + radius);
+      const nearRow = Math.floor(z - radius), farRow = Math.floor(z + radius);
+      const left = leftCol === col ? center : cellAt(leftCol, row);
+      const right = rightCol === col ? center : cellAt(rightCol, row);
+      const near = nearRow === row ? center : cellAt(col, nearRow);
+      const far = farRow === row ? center : cellAt(col, farRow);
+      if (!center && !left && !right && !near && !far) return null; // Open ground needs no triangle probes.
+      const top = Math.max(topAt(x, z, center) ?? -Infinity, topAt(x - radius, z, left) ?? -Infinity,
+        topAt(x + radius, z, right) ?? -Infinity, topAt(x, z - radius, near) ?? -Infinity, topAt(x, z + radius, far) ?? -Infinity);
+      return Number.isFinite(top) ? top : null;
     };
+    return sample;
   }
 
   function surfaceYAt(area, x, z) {
     return terrainSamplers.get(area)?.(x, z) ?? null;
+  }
+
+  function footprintTop(area, x, z, radius) {
+    return terrainSamplers.get(area)?.footprintTop(x, z, radius) ?? null;
   }
 
   function cliffObstacles(mapId) {
@@ -424,7 +466,7 @@
     // overlapping footprint tiles never overwrite the ground beneath them.
     const network = window.CliffRouteNetwork?.forGrid?.(zGrid, {
       area: mapId, rebuild: true, // Recompute after dug/changed tiles, not from a stale cached cliff graph.
-      blocked: t => !t || t.incline || deps.isSolid(t.type) || [deps.TileType.RIVER, deps.TileType.STREAM, deps.TileType.TRENCH].includes(t.type),
+      blocked: t => !t || t.incline || deps.isSolid(t.type) || t.type === deps.TileType.RIVER || t.type === deps.TileType.STREAM || t.type === deps.TileType.TRENCH,
       isBoundary: t => window.MapBoundaryGuard?.isBoundaryTile?.(t) || false,
       sampleFace: makeCliffFaceSampler(meshes), // Use the same final vertices as the visible cliff.
       obstacles: cliffObstacles(mapId),
@@ -463,11 +505,32 @@
   // enemy-sight raycasts, _zoneMesaMeshGroups, rebuildZoneMesaMeshes) keeps
   // working on exactly the same objects; only the GPU-facing copy changes.
   const BATCH_TILES = 24; // Used as the spatial bucket edge so batches stay frustum-cullable instead of one zone-wide mesh.
-  const BATCH_MAX_SOURCE_TRIANGLES = 6000; // Used to leave already-large mesas as their own (already efficient) draw.
+  const BATCH_MAX_SOURCE_TRIANGLES = 6000; // Largest mesa that is merged with its neighbors; bigger ones are split instead.
+  // A mesa above that size used to stay one draw. The largest tiers (up to
+  // ~37k triangles) and the zone's cliff-handhold decals (~25k) each span
+  // most of a zone, so neither the camera nor a scissored held/shell depth
+  // replay could ever drop them: they were submitted whole in every pass.
+  // They are now cut into the same BATCH_TILES cells as the merged batches,
+  // with the source hidden behind them exactly like a batched source.
+  let bakedTierBatchingEnabled = true; // Debug A/B switch: ZonePlateauMesa.setBakedTierBatchingEnabled(false), applied at the next (re)build.
+  let largeMesaSplitEnabled = true; // Debug A/B switch: ZonePlateauMesa.setLargeMesaSplitEnabled(false), applied at the next (re)build.
   const _mesaBatchesByMap = new Map(); // mapId -> render-only batch meshes, disposed when that zone's mesas are rebuilt.
-  const batchStats = { passes: 0, sourceMeshes: 0, batchedMeshes: 0, batches: 0, emptyHidden: 0, skipped: 0 }; // Read by snapshot() for headless/mobile verification.
+  const batchStats = { passes: 0, sourceMeshes: 0, batchedMeshes: 0, batches: 0, emptyHidden: 0, skipped: 0, splitMeshes: 0, splitParts: 0, earlyJigsawBakes: 0 }; // Read by snapshot() for headless/mobile verification.
 
+  const pendingMesaBatches = new Map(); // One cancellable render-only build per zone.
+  const MESA_BATCH_SLICE_MS = 6; // Cooperative CPU budget; individual bounds calculations remain atomic.
+  let mesaBatchSlices=0, mesaBatchCancelled=0, mesaBatchMaxSliceMs=0;
+  function cancelMesaBatch(mapId) {
+    const job=pendingMesaBatches.get(mapId);
+    if(!job)return;
+    pendingMesaBatches.delete(mapId);
+    if(typeof clearTimeout==='function')clearTimeout(job.timer);
+    job.iterator?.return?.();
+    for(const batch of job.staged)batch.geometry?.dispose?.();
+    mesaBatchCancelled++;
+  }
   function disposeMesaBatches(mapId) {
+    cancelMesaBatch(mapId);
     const old = _mesaBatchesByMap.get(mapId);
     if (!old) return;
     _mesaBatchesByMap.delete(mapId);
@@ -489,11 +552,29 @@
     // A macrotask runs after every microtask the wrapping natural-surface
     // modules queued around this call, so the meshes are in their final
     // material/UV state by then.
-    setTimeout(() => {
-      // Skip if the zone was rebuilt (or evicted) in the meantime.
-      if (deps?._zoneMesaMeshGroups?.get?.(mapId) !== meshes) return;
-      batchMesaMeshes(zScene, mapId, meshes);
-    }, 0);
+    const job={staged:[],iterator:null,timer:null}; // No scene objects are hidden until a complete replacement is ready.
+    pendingMesaBatches.set(mapId,job);
+    const run=()=>{
+      if(pendingMesaBatches.get(mapId)!==job)return;
+      if(deps?._zoneMesaMeshGroups?.get?.(mapId)!==meshes){cancelMesaBatch(mapId);return;}
+      const started=typeof performance!=='undefined'?performance.now():0;
+      const activity=window.GameplayHitchRecorder?.beginActivity?.('terrain: mesa render batch slice');
+      try{
+        job.iterator ||= batchMesaMeshes(zScene,mapId,meshes,job.staged);
+        let step;
+        do{step=job.iterator.next();}
+        while(!step.done&&(typeof performance==='undefined'||performance.now()-started<MESA_BATCH_SLICE_MS));
+        if(step.done){pendingMesaBatches.delete(mapId);job.staged.length=0;}
+        else job.timer=setTimeout(run,0);
+      }catch(error){
+        cancelMesaBatch(mapId);console.warn('[mesa batching] render-only batch failed; sources retained',error);
+      }finally{
+        mesaBatchSlices++;
+        if(typeof performance!=='undefined')mesaBatchMaxSliceMs=Math.max(mesaBatchMaxSliceMs,performance.now()-started);
+        window.GameplayHitchRecorder?.endActivity?.(activity);
+      }
+    };
+    job.timer=setTimeout(run,0);
   }
 
   function triangleVertexCount(geometry) {
@@ -517,7 +598,7 @@
     return JSON.stringify(out);
   }
 
-  function batchKeyFor(mesh) {
+  function batchKeyFor(mesh, allowTransparent = false) {
     const g = mesh.geometry;
     if (!g?.attributes?.position || mesh.children.length || mesh.isSkinnedMesh || mesh.isInstancedMesh) return null;
     if (mesh.parent?.isScene !== true || mesh.visible !== true) return null;
@@ -525,12 +606,13 @@
     // tagged terrainJigsawIgnore on a later render, giving it its own UVs and
     // material — such a mesh isn't final yet (and a batch of several would
     // be re-baked as one combined island layout). Only meshes whose UVs are
-    // already owned by the cross-mesh plateau solve are batched.
-    if (mesh.userData?.terrainJigsawIgnore !== true) return null;
+    // already owned by the cross-mesh plateau solve, or already baked, are
+    // batched (batchMesaMeshes bakes the remaining tiers first).
+    if (mesh.userData?.terrainJigsawIgnore !== true && (mesh.userData?.terrainJigsawBaked !== true || !bakedTierBatchingEnabled)) return null; // Baked meshes are final too: the scan never re-bakes them, and the batch copy keeps the flag.
     if (typeof mesh.onBeforeRender === 'function' && mesh.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender) return null;
     if (g.attributes.position.isInterleavedBufferAttribute || g.morphAttributes && Object.keys(g.morphAttributes).length) return null;
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-    if (materials.some(m => !m || m.transparent)) return null;
+    if (materials.some(m => !m || (m.transparent && !allowTransparent))) return null; // Merging would reorder blending between sources; splitting one source keeps its single sort position.
     const groups = g.groups || [];
     if (Array.isArray(mesh.material) && groups.length === 0) return null;
     return [
@@ -546,16 +628,8 @@
   // Concatenates same-key sources into one geometry, preserving material
   // slots as groups (one draw per slot). Positions/normals are baked into
   // world space so the batch can sit at the scene origin.
-  let _batchNormalMatrix = null; // Scratch, created on first batch (THREE may load after this module evaluates).
-  let _batchVec = null; // Scratch vector shared by bucket-center and vertex transforms.
-  let _identityMatrix = null; // Used to skip per-vertex transforms for scene-origin mesas (the normal case).
-  function ensureBatchScratch() {
-    if (_batchVec) return;
-    _batchNormalMatrix = new THREE.Matrix3();
-    _batchVec = new THREE.Vector3();
-    _identityMatrix = new THREE.Matrix4();
-  }
-  function mergeBatchGeometry(sources, multiMaterial) {
+  function* mergeBatchGeometry(sources, multiMaterial, scratch) {
+    const {vec,normal,identityMatrix}=scratch; // Independent scratch across suspended zone builds.
     const first = sources[0].geometry;
     const names = Object.keys(first.attributes);
     const slotRanges = new Map(); // materialIndex -> [{ source, start, count }] in index/vertex order.
@@ -587,18 +661,34 @@
       for (const { mesh, start, count } of slotRanges.get(slot)) {
         const g = mesh.geometry;
         mesh.updateMatrixWorld(true);
-        const identity = mesh.matrixWorld.equals(_identityMatrix);
-        if (!identity) _batchNormalMatrix.getNormalMatrix(mesh.matrixWorld);
+        const identity = mesh.matrixWorld.equals(identityMatrix);
+        if (!identity) normal.getNormalMatrix(mesh.matrixWorld);
+        // Most final mesa caps sit at the scene origin. A flat source can be
+        // copied by contiguous typed-array ranges instead of per-vertex/per-component JS.
+        if(identity&&!g.index&&names.every(name=>typeof g.attributes[name].array?.subarray==='function')){
+          for(const name of names){
+            const attribute=g.attributes[name],size=attribute.itemSize;
+            for(let i=0;i<count;i+=2048){
+              const from=(start+i)*size,to=(start+Math.min(count,i+2048))*size;
+              outAttrs[name].set(attribute.array.subarray(from,to),(cursor+i)*size);
+              if(i+2048<count)yield;
+            }
+          }
+          cursor+=count;
+          yield;
+          continue;
+        }
         for (let i = 0; i < count; i++) {
+          if(i && (i & 2047)===0)yield;
           const src = g.index ? g.index.getX(start + i) : start + i;
           const dst = cursor + i;
           for (const name of names) {
             const a = g.attributes[name], out = outAttrs[name], size = a.itemSize;
             if (!identity && (name === 'position' || name === 'normal')) {
-              _batchVec.fromBufferAttribute(a, src);
-              if (name === 'position') _batchVec.applyMatrix4(mesh.matrixWorld);
-              else _batchVec.applyMatrix3(_batchNormalMatrix).normalize();
-              out[dst * 3] = _batchVec.x; out[dst * 3 + 1] = _batchVec.y; out[dst * 3 + 2] = _batchVec.z;
+              vec.fromBufferAttribute(a, src);
+              if (name === 'position') vec.applyMatrix4(mesh.matrixWorld);
+              else vec.applyMatrix3(normal).normalize();
+              out[dst * 3] = vec.x; out[dst * 3 + 1] = vec.y; out[dst * 3 + 2] = vec.z;
             } else {
               for (let c = 0; c < size; c++) out[dst * size + c] = a.array[src * size + c];
             }
@@ -618,80 +708,203 @@
     return merged;
   }
 
-  function batchMesaMeshes(zScene, mapId, meshes) {
-    ensureBatchScratch();
+  // Cuts one large source into per-cell indexed geometries (triangles keep
+  // their material slot and their order within it). Positions/normals are
+  // baked into world space like a merged batch. Returns null when every
+  // triangle lands in one cell, i.e. there is nothing to gain.
+  function* splitMesaGeometry(mesh, multiMaterial, scratch) {
+    const {vec,normal,identityMatrix}=scratch;
+    const g = mesh.geometry, index = g.index, names = Object.keys(g.attributes), position = g.attributes.position;
+    const total = triangleVertexCount(g);
+    const groups = multiMaterial ? g.groups : [{ start: 0, count: total, materialIndex: 0 }];
+    mesh.updateMatrixWorld(true);
+    const identity = mesh.matrixWorld.equals(identityMatrix);
+    if (!identity) normal.getNormalMatrix(mesh.matrixWorld);
+    const cells = new Map(); // "bx_bz" -> Map<slot, source vertex ids (3 per triangle)>
+    for (const group of groups) {
+      const start = Math.max(0, group.start | 0);
+      const count = Math.min(total - start, Number.isFinite(group.count) ? group.count : total - start);
+      const slot = group.materialIndex | 0;
+      for (let i = start; i + 2 < start + count; i += 3) {
+        if(i!==start && (i-start)%3072===0)yield;
+        const a = index ? index.getX(i) : i, b = index ? index.getX(i + 1) : i + 1, c = index ? index.getX(i + 2) : i + 2;
+        vec.set(
+          (position.getX(a) + position.getX(b) + position.getX(c)) / 3,
+          (position.getY(a) + position.getY(b) + position.getY(c)) / 3,
+          (position.getZ(a) + position.getZ(b) + position.getZ(c)) / 3);
+        if (!identity) vec.applyMatrix4(mesh.matrixWorld);
+        const key = `${Math.floor(vec.x / BATCH_TILES)}_${Math.floor(vec.z / BATCH_TILES)}`;
+        let slots = cells.get(key);
+        if (!slots) cells.set(key, slots = new Map());
+        let ids = slots.get(slot);
+        if (!ids) slots.set(slot, ids = []);
+        ids.push(a, b, c);
+      }
+    }
+    if (cells.size < 2) return null;
+    const parts = [];
+    for (const [cell, slots] of cells) {
+      const remap = new Map(), sourceIds = [], outIndex = [], outGroups = [];
+      for (const slot of [...slots.keys()].sort((x, y) => x - y)) {
+        const startIndex = outIndex.length;
+        for (const id of slots.get(slot)) {
+          if(outIndex.length && (outIndex.length&2047)===0)yield;
+          let next = remap.get(id);
+          if (next === undefined) { next = sourceIds.length; remap.set(id, next); sourceIds.push(id); }
+          outIndex.push(next);
+        }
+        outGroups.push({ start: startIndex, count: outIndex.length - startIndex, slot });
+      }
+      const geometry = new THREE.BufferGeometry();
+      for (const name of names) {
+        const source = g.attributes[name], size = source.itemSize;
+        const out = new (source.array.constructor)(sourceIds.length * size);
+        const transform = !identity && (name === 'position' || name === 'normal');
+        for (let v = 0; v < sourceIds.length; v++) {
+          if(v && (v&2047)===0)yield;
+          const src = sourceIds[v];
+          if (transform) {
+            vec.fromBufferAttribute(source, src);
+            if (name === 'position') vec.applyMatrix4(mesh.matrixWorld);
+            else vec.applyMatrix3(normal).normalize();
+            out[v * 3] = vec.x; out[v * 3 + 1] = vec.y; out[v * 3 + 2] = vec.z;
+          } else {
+            for (let c = 0; c < size; c++) out[v * size + c] = source.array[src * size + c];
+          }
+        }
+        geometry.setAttribute(name, new THREE.BufferAttribute(out, size, source.normalized));
+      }
+      geometry.setIndex(new THREE.BufferAttribute(sourceIds.length > 65535 ? new Uint32Array(outIndex) : new Uint16Array(outIndex), 1));
+      if (multiMaterial) for (const group of outGroups) geometry.addGroup(group.start, group.count, group.slot);
+      geometry.userData = Object.assign({}, g.userData || {}, { plateauMesaRenderBatch: true, plateauMesaRenderSplit: true });
+      geometry.computeBoundingBox();
+      geometry.computeBoundingSphere();
+      parts.push({ cell, geometry });
+      yield;
+    }
+    return parts;
+  }
+
+  // The GPU-facing stand-in for one or more hidden sources: same layers,
+  // order, shadow flags and tags (ground-surface, outline, jigsaw-ignore,
+  // cross-mesh UV ownership — so runtime UV repair keeps the already solved
+  // UVs) minus cameraObstacle: the hidden sources remain the occlusion
+  // raycast targets.
+  function makeMesaRenderMesh(first, geometry, name, mapId) {
+    const batch = new THREE.Mesh(geometry, Array.isArray(first.material) ? first.material.slice() : first.material);
+    batch.name = name;
+    batch.layers.mask = first.layers.mask;
+    batch.renderOrder = first.renderOrder;
+    batch.castShadow = first.castShadow;
+    batch.receiveShadow = first.receiveShadow;
+    batch.frustumCulled = first.frustumCulled;
+    const userData = Object.assign({}, first.userData);
+    delete userData.cameraObstacle;
+    delete userData.plateauMesaRenderBatched;
+    userData.plateauMesaRenderBatch = true;
+    userData.plateauMesaRenderBatchMapId = mapId;
+    batch.userData = userData;
+    batch.matrixAutoUpdate = false;
+    batch.updateMatrix();
+    return batch;
+  }
+
+  function* batchMesaMeshes(zScene, mapId, meshes, batches) {
+    const scratch={vec:new THREE.Vector3(),normal:new THREE.Matrix3(),identityMatrix:new THREE.Matrix4()}; // Private to this suspended build.
     batchStats.passes++;
     const hidden = [];
+    const sourceStates=new Map(); // Verify source ownership before publishing a staged replacement.
     const buckets = new Map(); // batchKey|bx,bz -> source meshes
+    const large = []; // Sources too big to merge; split into per-cell render meshes below.
     for (const mesh of meshes) {
-      const g = mesh?.geometry;
-      if (!mesh?.isMesh || !g || mesh.parent !== zScene || mesh.userData?.cliffGenerated) continue; // Mini-cliff inverted silhouettes must retain their own mesh and raycast/occlusion tags.
+      if (!mesh?.isMesh || !mesh.geometry || mesh.parent !== zScene || mesh.userData?.cliffGenerated) continue; // Mini-cliff inverted silhouettes must retain their own mesh and raycast/occlusion tags.
       batchStats.sourceMeshes++;
+      if (bakedTierBatchingEnabled && mesh.visible && window.TerrainJigsawUV?.isAutoBakeCandidate?.(mesh)) {
+        // A tier the cross-mesh cliff solve left alone would be Jigsaw-baked by
+        // the render-time scan on a later frame, after this job had already
+        // skipped it as unfinished: ~120 single draws in the Southern Cloud
+        // Forest. Same baker and post-bake repair as the scan, done here so the
+        // final mesh (with its shared material) joins a batch.
+        if (window.TerrainJigsawUV.bakeMesh(mesh)) batchStats.earlyJigsawBakes++;
+        yield;
+        if (mesh.parent !== zScene) continue;
+      }
+      const g = mesh.geometry; // The bake replaces the geometry.
+      mesh.updateMatrixWorld(true);
+      sourceStates.set(mesh,{geometry:g,material:mesh.material,key:batchKeyFor(mesh,true),matrix:mesh.matrixWorld.clone(),
+        attributes:Object.entries(g.attributes).map(([name,attribute])=>[name,attribute,attribute.version]),index:g.index,indexVersion:g.index?.version});
+      if((batchStats.sourceMeshes&31)===0)yield;
       const verts = triangleVertexCount(g);
       if (verts === 0 && mesh.visible) {
         // Nothing to draw, but a draw call (program/material setup) is
         // still paid per pass. Still a valid (empty) raycast target.
-        mesh.visible = false;
-        mesh.userData.plateauMesaRenderBatched = true;
-        hidden.push(mesh);
+        hidden.push(mesh); // Defer visibility changes until publication.
         batchStats.emptyHidden++;
         continue;
       }
-      if (verts / 3 > BATCH_MAX_SOURCE_TRIANGLES) { batchStats.skipped++; continue; }
+      if (verts / 3 > BATCH_MAX_SOURCE_TRIANGLES) {
+        if (largeMesaSplitEnabled && batchKeyFor(mesh, true)) large.push(mesh); else batchStats.skipped++;
+        continue;
+      }
       const key = batchKeyFor(mesh);
       if (!key) { batchStats.skipped++; continue; }
       if (!g.boundingBox) g.computeBoundingBox();
-      const center = g.boundingBox.getCenter(_batchVec).applyMatrix4(mesh.matrixWorld);
+      const center = g.boundingBox.getCenter(scratch.vec).applyMatrix4(mesh.matrixWorld);
       const bucketKey = `${key}|${Math.floor(center.x / BATCH_TILES)},${Math.floor(center.z / BATCH_TILES)}`;
       if (!buckets.has(bucketKey)) buckets.set(bucketKey, []);
       buckets.get(bucketKey).push(mesh);
     }
-    const batches = [];
     let bucketIndex = 0;
     for (const [bucketKey, sources] of buckets) {
       bucketIndex++;
       if (sources.length < 2) continue;
       const first = sources[0];
       const multiMaterial = Array.isArray(first.material);
-      const geometry = mergeBatchGeometry(sources, multiMaterial);
-      const batch = new THREE.Mesh(geometry, multiMaterial ? first.material.slice() : first.material);
+      const geometry = yield* mergeBatchGeometry(sources, multiMaterial,scratch);
       const cell = bucketKey.slice(bucketKey.lastIndexOf('|') + 1).replace(',', '_');
-      batch.name = `${mapId}_mesa_render_batch_${cell}_${bucketIndex}`;
-      batch.layers.mask = first.layers.mask;
-      batch.renderOrder = first.renderOrder;
-      batch.castShadow = first.castShadow;
-      batch.receiveShadow = first.receiveShadow;
-      batch.frustumCulled = first.frustumCulled;
-      // Same tags as the sources (ground-surface, outline, jigsaw-ignore,
-      // cross-mesh UV ownership — so runtime UV repair keeps the already
-      // solved UVs) minus cameraObstacle: the hidden sources remain the
-      // occlusion raycast targets.
-      const userData = Object.assign({}, first.userData);
-      delete userData.cameraObstacle;
-      delete userData.plateauMesaRenderBatched;
-      userData.plateauMesaRenderBatch = true;
-      userData.plateauMesaRenderBatchMapId = mapId;
-      batch.userData = userData;
-      batch.matrixAutoUpdate = false;
-      batch.updateMatrix();
-      for (const source of sources) {
-        source.visible = false;
-        source.userData.plateauMesaRenderBatched = true;
-        hidden.push(source);
-      }
-      zScene.add(batch);
+      const batch = makeMesaRenderMesh(first, geometry, `${mapId}_mesa_render_batch_${cell}_${bucketIndex}`, mapId);
+      for (const source of sources) hidden.push(source);
       batches.push(batch);
+      yield;
       batchStats.batchedMeshes += sources.length;
     }
-    batchStats.batches += batches.length;
-    _mesaBatchesByMap.set(mapId, { batches, hidden });
+    let splitParts = 0;
+    for (const source of large) {
+      const parts = yield* splitMesaGeometry(source, Array.isArray(source.material),scratch);
+      if (!parts) { batchStats.skipped++; continue; } // Fits one cell: already as cullable as a part would be.
+      for (const { cell, geometry } of parts) {
+        const part = makeMesaRenderMesh(source, geometry, `${source.name || mapId + '_mesa'}__render_split_${cell}`, mapId);
+        part.userData.plateauMesaRenderSplit = true;
+        batches.push(part);
+      }
+      hidden.push(source);
+      yield;
+      batchStats.splitMeshes++;
+      splitParts += parts.length;
+    }
+    batchStats.splitParts += splitParts;
+    batchStats.batches += batches.length - splitParts;
+    // Revalidate the actual source objects; a zone edit/retirement cannot publish stale stand-ins.
+    if(hidden.some(source=>{
+      const state=sourceStates.get(source);
+      if(!state||source.parent!==zScene||source.geometry!==state.geometry||source.material!==state.material||!source.visible)return true;
+      source.updateMatrixWorld(true);
+      return !source.matrixWorld.equals(state.matrix)||batchKeyFor(source,true)!==state.key||source.geometry.index!==state.index||source.geometry.index?.version!==state.indexVersion
+        ||Object.keys(source.geometry.attributes).length!==state.attributes.length
+        ||state.attributes.some(([name,attribute,version])=>source.geometry.attributes[name]!==attribute||attribute.version!==version);
+    })){
+      for(const batch of batches)batch.geometry?.dispose?.();batches.length=0;return;
+    }
+    for(const source of hidden){source.visible=false;source.userData.plateauMesaRenderBatched=true;}
+    for(const batch of batches)zScene.add(batch);
+    _mesaBatchesByMap.set(mapId, { batches:batches.slice(), hidden });
     console.log(`%c[zone:${mapId}] plateau mesa render batching: ${hidden.length} source mesh(es) hidden behind ${batches.length} batch mesh(es)`, 'color:#22c55e');
   }
 
   function mesaBatchSnapshot() {
     const zones = {};
     for (const [mapId, entry] of _mesaBatchesByMap) zones[mapId] = { batches: entry.batches.length, hiddenSources: entry.hidden.length };
-    return Object.assign({}, batchStats, { zones });
+    return Object.assign({}, batchStats, { zones, pending:pendingMesaBatches.size, slices:mesaBatchSlices, cancelled:mesaBatchCancelled, maxSliceMs:mesaBatchMaxSliceMs });
   }
 
   // Rebuilds a zone's plateau mesa meshes from its current grid — used
@@ -700,14 +913,51 @@
   // (or a filled-back-in cell's restored solid lid) actually shows up
   // instead of the mesa staying frozen at whatever it looked like when
   // the zone first loaded. See refreshZoneGroundVisuals.
+  function refreshCliffPuzzleRewards(mapId) {
+    const zi = deps._zoneScenes.get(mapId), network = window.CliffRouteNetwork?.forArea?.(mapId); // Reuse the existing physical cliff.
+    const meshes = deps._zoneMesaMeshGroups.get(mapId); // Preserve terrain and collision mesh ownership.
+    if (!zi?.scene || !network || !meshes || !window.CliffRouteNetwork?.renderRewards) return false;
+    window.PuzzleCaveEntrances?.clear?.(mapId);
+    window.PuzzleCaveEntrances?.mount?.(mapId, network, zi.scene);
+    for (let i = meshes.length - 1; i >= 0; i--) {
+      const mesh = meshes[i]; // Only reward presentation is replaced.
+      if (!mesh.userData?.cliffRewardMesh) continue;
+      mesh.parent?.remove(mesh);
+      mesh.geometry?.dispose?.();
+      mesh.dispose?.(); // Release instance GPU buffers; shared materials remain owned by their builders.
+      meshes.splice(i, 1);
+    }
+    meshes.push(...window.CliffRouteNetwork.renderRewards(THREE, zi.scene, network, deps.resolveTileMat(mapId, deps.TileType.ROCK)));
+    return true;
+  }
+
+  function tryIsolatedGroundDig(mapId, col, row, previousType) {
+    if (previousType !== deps.TileType.GRASS || !Number.isInteger(col) || !Number.isInteger(row)) return false;
+    const zi = deps._zoneScenes.get(mapId), layout = deps._zoneLayouts.get(mapId);
+    if (!zi || !layout || !terrainSamplers.has(mapId) || zi.grid?.[row]?.[col]?.type !== deps.TileType.TRENCH) return false;
+    // Mesa geometry depends on its bounding-box seam and ramp neighbors, not only its painted mask.
+    if ((layout.mesas || []).some(m => col >= m.minC-16 && col <= m.maxC+16 && row >= m.minR-16 && row <= m.maxR+16)) return false;
+    const api = window.CliffRouteNetwork, network = api?.forArea?.(mapId);
+    if (!network || (network.balconies || []).some(s => Math.abs(s.x-col) <= 16 && Math.abs(s.z-row) <= 16)) return false;
+    return api.tryIsolatedDig?.(network, zi.grid, col, row, {
+      blocked: t => !t || t.incline || deps.isSolid(t.type) || t.type === deps.TileType.RIVER || t.type === deps.TileType.STREAM || t.type === deps.TileType.TRENCH,
+      isBoundary: t => window.MapBoundaryGuard?.isBoundaryTile?.(t) || false,
+      obstacles: cliffObstacles(mapId),
+      tileY: t => deps.tileSurfaceYInArea(t, mapId),
+    }) === true;
+  }
+
   function rebuildZoneMesaMeshes(mapId) {
     const zi = deps._zoneScenes.get(mapId);
     const zoneData = deps._zoneLayouts.get(mapId);
     if (!zi || !zoneData?.mesas?.length) return;
     const oldMeshes = deps._zoneMesaMeshGroups.get(mapId);
     disposeMesaBatches(mapId);
-    if (oldMeshes) for (const mesh of oldMeshes) { zi.scene.remove(mesh); if (mesh.geometry) mesh.geometry.dispose(); }
-    deps._zoneMesaMeshGroups.set(mapId, buildZoneMesaMeshes(zi.scene, mapId, zoneData.mesas, zi.grid));
+    if (oldMeshes) for (const mesh of oldMeshes) { zi.scene.remove(mesh); if (mesh.geometry) mesh.geometry.dispose(); window.TerrainRenderChunks?.releaseBakedMaterials?.(mesh); } // A baked mesa may own a jigsaw material clone and map (dropping the mesh alone leaked both); shared clones (terrainJigsawShareMaterial) are left alone by the release.
+    const activity=window.GameplayHitchRecorder?.beginActivity?.('terrain: physical mesa and cliff rebuild');
+    const perf=window.PerfProfiler?.begin('terrain: physical mesa and cliff rebuild');
+    try { deps._zoneMesaMeshGroups.set(mapId, buildZoneMesaMeshes(zi.scene, mapId, zoneData.mesas, zi.grid)); }
+    finally { window.PerfProfiler?.end(perf); window.GameplayHitchRecorder?.endActivity?.(activity); }
   }
 
   // Rounded boulder-mound bump field — the exact same BFS-grown-plateau
@@ -800,9 +1050,13 @@
     buildPlateauMesa,
     buildZoneMesaMeshes,
     rebuildZoneMesaMeshes,
+    tryIsolatedGroundDig,
+    refreshCliffPuzzleRewards,
     mesaBatchSnapshot,
+    setLargeMesaSplitEnabled: value => { largeMesaSplitEnabled = value !== false; return largeMesaSplitEnabled; }, // Takes effect when a zone's mesas are next built or rebuilt.
+    setBakedTierBatchingEnabled: value => { bakedTierBatchingEnabled = value !== false; return bakedTierBatchingEnabled; }, // Takes effect when a zone's mesas are next built or rebuilt.
     hasTerrain: area => terrainSamplers.has(area), // Distinguishes empty space from an area with no geometry index.
-    surfaceYAt, makeTerrainHeightSampler, // Shared physical airborne collision query and isolated geometry verification.
+    surfaceYAt, footprintTop, makeTerrainHeightSampler, // Shared physical airborne collision query and isolated geometry verification.
     releaseZone: mapId => { terrainSamplers.delete(mapId); disposeMesaBatches(mapId); }, // Called when a zone scene is torn down or evicted so _mesaBatchesByMap stops pinning it.
     buildRockMoundBumpField,
     sampleRockMoundBump,

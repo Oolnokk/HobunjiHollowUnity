@@ -6,6 +6,7 @@
 
   const STORAGE_KEY    = 'hobunjiPlayerProfile';
   const SAVE_META_KEY  = 'hobunjiSaveMeta';
+  const FIVE_BLOSSOM_CROWN_ID = 'appearance::hat::five_blossom_crown'; // Save-select portraits need the quest-only Gear hat, which deliberately has no shop entry.
 
   // ── Species / cosmetic slot definitions ──────────────────────────────────
   // Adapted from ScratchbonesGame BASE_SPECIES_DATA.
@@ -294,11 +295,11 @@
   function creatorSpeciesData(speciesId) {
     const configured = window.SCRATCHBONES_CONFIG?.game?.appearanceEditor?.species || {}; // Authoritative slots for species/genders missing from the original creator snapshot.
     const key = String(speciesId || '').trim().toLowerCase().replace(/_/g, '-'); // Lookup-only normalization keeps old saved identities unchanged.
-    if (key === 'rakakoan' && !SPECIES_DATA.rakakoan && configured.rakakoan?.male?.slots?.length) {
+    if (!SPECIES_DATA.rakakoan && configured.rakakoan?.male?.slots?.length && configured.rakakoan?.female?.slots?.length) {
       SPECIES_DATA.rakakoan = {
         ...configured.rakakoan,
         genders: [...(configured.rakakoan.genders || ['male', 'female'])],
-      }; // Preserve Rakako'an eyepatches and Kenkari beard options on an existing save, including the active species button for the 3D preview.
+      }; // Register both Rakako'an genders before any creator species list is rendered, including fresh saves.
     }
     window.hobunjiOnboardingMashtzarrFemale?.hydratePrivateSpeciesTable?.(SPECIES_DATA);
     for (const [key, spec] of Object.entries(SPECIES_DATA)) {
@@ -314,6 +315,7 @@
       }
     }
     window.HobunjiNuhonganSpecies?.hydrateOnboardingSpeciesTable?.(SPECIES_DATA);
+    window.HobunjiLongoranSpecies?.hydrateOnboardingSpeciesTable?.(SPECIES_DATA); // Returning saves reopen the Longoran creator/grooming controls.
     const spec = SPECIES_DATA[key];
     if (spec) return spec;
     const authored = configured[key];
@@ -322,6 +324,18 @@
       label: authored.label || key,
       genders: authored.genders || ['male', 'female'].filter(g => Array.isArray(authored[g]?.slots)),
     } : null;
+  }
+
+  // Authored defaults identify required creator slots. Match short portrait IDs only within this gender's allowed options.
+  function ensureRequiredCreatorCosmetics(appearance) {
+    const data = creatorGenderData(appearance.speciesId, appearance.gender);
+    for (const [slot, fallback] of Object.entries(data?.defaultCosmetics || {})) {
+      const options = data.slots?.find(entry => entry.slot === slot)?.options || []; // Authoritative gender-specific choices.
+      const saved = appearance.cosmetics[slot]; // Existing selection may be a short resolved portrait ID.
+      const match = options.find(option => option.id && (option.id === saved ||
+        (typeof saved === 'string' && !saved.includes('::') && option.id.split('::').pop() === saved)));
+      appearance.cosmetics[slot] = match?.id || fallback;
+    }
   }
 
   function creatorGenderData(speciesId, gender) {
@@ -337,6 +351,7 @@
     { key: 'pauldron', label: '🛡 Pauldrons', category: 'pauldron' },
     { key: 'torso',    label: '👘 Torso',    category: 'torso' },
     { key: 'overwear', label: '🧥 Overwear', category: 'overwear' },
+    { key: 'pants',    label: 'Pants',      category: 'pants' },
   ];
   const CLOTHING_USES_B = new Set(['rugged_poncho', 'fine_poncho', 'fine_hood']);
 
@@ -354,6 +369,7 @@
   // selectedClothDye) rather than defaulting to a body color at all.
   let _clothDyeAId = null;
   let _clothDyeBId = null;
+  let _pantsDyeId = null; // Independent primary dye for explicitly selected starter pants.
   let _el          = null;
   let _renderTimer = null;
   // In-game creator session (openCreator below): the same creator UI reused
@@ -394,6 +410,19 @@
     return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
   }
 
+  function hasEyepatchColor(speciesId) {
+    return /^rakako-?an$/.test(String(speciesId || '').trim().toLowerCase().replace(/[_’']/g, '-'));
+  }
+
+  function eyepatchColorOptions() {
+    return window.getRakakoanEyepatchPalette?.() || []; // Same Body C palette as generated Rakako'an portraits.
+  }
+
+  function initialBodyColorC(speciesId, base) {
+    if (!hasEyepatchColor(speciesId)) return deriveCFromA(base);
+    return { ...(eyepatchColorOptions()[0] || { hex: '#FFF0CC', label: 'Cream' }) }; // Cream is the initial independent eyepatch color.
+  }
+
   function deriveCFromA(a) {
     return {
       h: a.h,
@@ -429,7 +458,7 @@
   // handful of practical neutrals (see scratchbones-config.js's dyes.catalog
   // acquisition field; everything else is mystery-pool-gated).
   function starterClothDyes() {
-    return (window.SCRATCHBONES_CONFIG?.game?.dyes?.catalog || []).filter(d => d.acquisition === 'starter');
+    return (window.SCRATCHBONES_CONFIG?.game?.dyes?.catalog || []).filter(d => d.acquisition === 'starter' && (d.group || 'cloth') === 'cloth');
   }
 
   // Resolves the clothing dye actually chosen for tint slot 'A' or 'B' —
@@ -438,8 +467,8 @@
   function selectedClothDye(which) {
     if (_creatorSession?.cosmeticsOnly) return null; // Existing clothing dyes remain unchanged in grooming previews and results.
     const dyes = starterClothDyes();
-    const id = which === 'B' ? _clothDyeBId : _clothDyeAId;
-    return dyes.find(d => d.id === id) || dyes[0] || null;
+    const id = which === 'PANTS' ? _pantsDyeId : which === 'B' ? _clothDyeBId : _clothDyeAId;
+    return dyes.find(d => d.id === id) || (which === 'PANTS' ? dyes.find(d => d.id === 'dye:CLOTH:cream' || d.id === 'cream') : null) || dyes[0] || null;
   }
 
   function swatchStyle(h, s, v, speciesId) {
@@ -471,6 +500,152 @@
 
   function loadSaveMeta() {
     try { const r = localStorage.getItem(SAVE_META_KEY); return r ? JSON.parse(r) : null; } catch (_) { return null; }
+  }
+
+
+  // Inspect the working copy without writing, migrating or deleting any of its records.
+  function inspectSaveSelection(raw, readLayout = () => null) {
+    const record = value => !!value && typeof value === 'object' && !Array.isArray(value);
+    const validId = id => typeof id === 'string' && id.trim() !== '' && !['__proto__', 'constructor', 'prototype', 'new'].includes(id);
+    const textField = value => value == null || typeof value === 'string';
+    const numericField = value => value == null || ((typeof value === 'number' || typeof value === 'string') && Number.isFinite(Number(value)));
+    const optionalObject = value => value == null || record(value);
+    const optionalArray = value => value == null || Array.isArray(value);
+    const objects = value => value == null || (Array.isArray(value) && value.every(record));
+    const report = { raw, meta: makeSaveMeta(), damaged: [], rootInvalid: false }; // Read-only menu model; never persisted automatically.
+    if (raw == null) return report;
+    let meta;
+    try { meta = JSON.parse(raw); }
+    catch (_) { report.rootInvalid = true; report.damaged.push({ kind: 'Save metadata', label: 'Browser save', reason: 'Unreadable JSON' }); return report; }
+    if (!record(meta) || !Array.isArray(meta.characters) || !Array.isArray(meta.worlds)) {
+      report.rootInvalid = true;
+      report.damaged.push({ kind: 'Save metadata', label: 'Browser save', reason: 'Character or world list is missing or invalid' });
+      return report;
+    }
+    const validateFields = (item, fields, predicate) => fields.find(key => !predicate(item[key]));
+    function partition(items, kind, validate) {
+      const counts = new Map(); // Duplicate identities are ambiguous; neither copy may be selected.
+      for (const item of items) if (validId(item?.id)) counts.set(item.id, (counts.get(item.id) || 0) + 1);
+      return items.filter((item, i) => {
+        let reason = !record(item) || !validId(item.id) ? 'Invalid record or ID' : counts.get(item.id) > 1 ? 'Duplicate ID' : validate(item);
+        if (!reason) return true;
+        const name = kind === 'Farmer' ? item?.nickname : item?.label;
+        report.damaged.push({ kind, label: typeof name === 'string' && name ? name : validId(item?.id) ? item.id : '#' + (i + 1), reason });
+        return false;
+      });
+    }
+    const characters = partition(meta.characters, 'Farmer', c => {
+      const bad = validateFields(c, ['nickname'], textField)
+        || validateFields(c, ['lastPlayed'], numericField)
+        || validateFields(c, ['appearance','appliedDyes','stats','gearInventory','equipmentSlots','skillLevels','skillExperience'], optionalObject)
+        || validateFields(c, ['equippedCosmetics','combatTechniqueUnlocks'], optionalArray)
+        || validateFields(c, ['stable'], objects);
+      if (bad) return 'Invalid ' + bad;
+      if (c.gearInventory && (!optionalObject(c.gearInventory.tools) || !optionalObject(c.gearInventory.clothing))) return 'Invalid gear inventory';
+      if (c.appearance && (!textField(c.appearance.speciesId) || !textField(c.appearance.gender))) return 'Invalid appearance';
+      return null;
+    });
+    const healthyCharacterIds = new Set(characters.map(c => c.id)); // A world depending on a known damaged owner cannot safely be played.
+    const damagedCharacterIds = new Set(meta.characters.filter(c => validId(c?.id) && !healthyCharacterIds.has(c.id)).map(c => c.id));
+    const worlds = partition(meta.worlds, 'World', w => {
+      const bad = validateFields(w, ['label','lastSeason','ownerCharacterId','characterId'], textField)
+        || validateFields(w, ['lastPlayed','lastDay'], numericField)
+        || validateFields(w, ['farmhands','livestock','breedingPairs'], objects)
+        || validateFields(w, ['members','storage'], optionalObject);
+      if (bad) return 'Invalid ' + bad;
+      if ([w.ownerCharacterId,w.characterId].some(id => id != null && !validId(id))) return 'Invalid owner ID';
+      if (damagedCharacterIds.has(w.ownerCharacterId || w.characterId)) return 'Owner save is damaged';
+      if ((w.farmhands || []).some(f => !validId(f.characterId) || !optionalObject(f.permissions))) return 'Invalid farmhand grant';
+      if ((w.livestock || []).some(a => !textField(a.kind) || !textField(a.name) || !optionalObject(a.genotype))) return 'Invalid livestock record';
+      if (Object.entries(w.members || {}).some(([id,m]) => !validId(id) || !record(m)
+        || validateFields(m, ['packClothing','packRecent','alchemyKnownRecipes','alchemyActiveEffects','knownFurnitureBlueprints'], optionalArray))) return 'Invalid world membership';
+      try {
+        const layout = readLayout(w.id);
+        if (layout != null) { const value = JSON.parse(layout); if (!value || typeof value !== 'object') return 'Invalid farm layout'; }
+      } catch (_) { return 'Unreadable farm layout'; }
+      return null;
+    });
+    // Preserve all unrelated metadata fields and all healthy records, including legacy records.
+    report.meta = { ...meta, characters, worlds };
+    return report;
+  }
+
+  function showDamagedSaveSelection(report) {
+    _flowStep = 'save-damaged'; // Normal save-select callbacks must not write the filtered display model.
+    _saveMeta = null;
+    _selCharId = null; _selWorldId = null;
+    if (!_el?.isConnected) _el = mountOnboardingOverlay();
+    const healthy = [...report.meta.characters.map(c => ['Farmer', c.nickname || c.id]), ...report.meta.worlds.map(w => ['World', w.label || w.id])];
+    const rows = report.damaged.map(d => '<li><strong>' + esc(d.kind + ': ' + d.label) + '</strong> — ' + esc(d.reason) + '</li>').join('');
+    const available = healthy.map(([kind,label]) => '<li>' + esc(kind + ': ' + label) + '</li>').join('');
+    _el.innerHTML = '<div class="ob-card sl-card"><div class="ob-title">Hobunji Hollow</div>'
+      + '<div class="sl-section"><div class="sl-section-label">Damaged saves detected</div>'
+      + '<p>Nothing has been deleted or repaired. These entries cannot be loaded safely.</p><ul style="padding-left:22px;color:#ffd39a;overflow-wrap:anywhere">' + rows + '</ul></div>'
+      + '<div class="sl-section"><div class="sl-section-label">Available saves</div>'
+      + (available ? '<ul style="padding-left:22px;overflow-wrap:anywhere">' + available + '</ul>' : '<p>No independently validated saves found.</p>') + '</div>'
+      + '<div class="sl-section"><p>Open Save Recovery, or isolate damaged entries into a separate backup before continuing with the healthy browser saves. Isolation disconnects any primary folder without modifying its files.</p>'
+      + '<button type="button" class="ob-start-btn" id="slDamagedRecovery">Save Recovery</button>'
+      + (report.rootInvalid || !healthy.length ? '' : '<button type="button" class="ob-start-btn" id="slIsolateDamaged">Archive damaged saves &amp; continue</button>')
+      + '<button type="button" class="ob-tab" id="slDownloadDamaged">Download original browser save</button>'
+      + '<p id="slDamagedStatus" role="status" style="white-space:pre-wrap;overflow-wrap:anywhere"></p></div></div>';
+    const status = _el.querySelector('#slDamagedStatus');
+    const recovery = window.HobunjiSaveCheckpoints; // Existing recovery owner supplies archive and download tools.
+    _el.querySelector('#slDamagedRecovery')?.addEventListener('click', () => {
+      if (recovery?.openRecoveryModal) recovery.openRecoveryModal();
+      else status.textContent = 'Save Recovery is unavailable. Download the original data before retrying.';
+    });
+    _el.querySelector('#slDownloadDamaged')?.addEventListener('click', () => {
+      try { recovery.downloadDamagedBrowserSave(captureDamagedBrowserSave(report.raw)); }
+      catch (error) { status.textContent = String(error?.message || error); }
+    });
+    const isolate = _el.querySelector('#slIsolateDamaged');
+    isolate?.addEventListener('click', async () => {
+      if (!confirm('Archive the exact original browser save, disconnect the primary save folder (if any), and continue using only the healthy browser records? No folder files will be changed.')) return;
+      isolate.disabled = true;
+      status.textContent = 'Archiving original save in recovery storage…';
+      try {
+        await isolateDamagedSaveSelection(report);
+        status.textContent = 'Original saved in recovery storage. Reloading healthy browser saves…';
+        window.HobunjiSessionPersistenceStartupGuard?.suppressExitFlush?.('damaged-save-isolation');
+        location.reload();
+      } catch (error) {
+        status.textContent = 'Isolation stopped: ' + String(error?.message || error);
+        isolate.disabled = false;
+      }
+    });
+  }
+
+  function captureDamagedBrowserSave(raw) {
+    if (localStorage.getItem(SAVE_META_KEY) !== raw) throw new Error('Browser save changed. Reload and inspect it again.');
+    const layoutRaws = Object.create(null); // Preserve exact strings, even for malformed or orphaned layouts.
+    const prefix = 'hobunji_farm_layout_v3:';
+    const keys = new Set();
+    for (let i = 0; i < localStorage.length; i++) { const key = localStorage.key(i); if (key?.startsWith(prefix)) keys.add(key); }
+    try { for (const w of JSON.parse(raw)?.worlds || []) if (typeof w?.id === 'string') keys.add(prefix + w.id); } catch (_) {}
+    for (const key of keys) { const value = localStorage.getItem(key); if (value != null) layoutRaws[key] = value; }
+    return { format: 'hobunji-damaged-browser-save-v1', savedAt: Date.now(), metaRaw: raw, profileRaw: localStorage.getItem(STORAGE_KEY), layoutRaws };
+  }
+
+  async function isolateDamagedSaveSelection(report) {
+    if (report.rootInvalid || !report.damaged.length || !(report.meta.characters.length || report.meta.worlds.length)) throw new Error('No independently validated save can be isolated.');
+    const original = captureDamagedBrowserSave(report.raw);
+    const recovery = window.HobunjiSaveCheckpoints;
+    if (!recovery?.archiveDamagedBrowserSave) throw new Error('Recovery archive unavailable. Original browser save has not been changed.');
+    await recovery.archiveDamagedBrowserSave(original); // Resolve only after IndexedDB transaction commits.
+    if (localStorage.getItem(SAVE_META_KEY) !== report.raw) throw new Error('Browser save changed during archive. Reload before continuing.');
+    const folder = window.LocalSaveFolder;
+    const folderState = folder?.getStatus?.();
+    if (folderState?.folderName || folderState?.state === 'ready' || folderState?.autoSyncArmed) {
+      if (!folder.forget) throw new Error('Cannot safely disconnect the primary folder.');
+      const disconnected = await folder.forget();
+      if (disconnected?.folderName || disconnected?.state === 'ready' || disconnected?.autoSyncArmed) throw new Error('Primary folder is still connected.');
+    }
+    if (localStorage.getItem(SAVE_META_KEY) !== report.raw) throw new Error('Browser save changed during folder disconnect. Reload before continuing.');
+    const next = JSON.stringify(report.meta);
+    const write = () => localStorage.setItem(SAVE_META_KEY, next);
+    if (window.HobunjiStorageQuota?.requireBrowserPersistence) window.HobunjiStorageQuota.requireBrowserPersistence(write);
+    else write();
+    if (localStorage.getItem(SAVE_META_KEY) !== next) throw new Error('Healthy browser save could not be verified.');
   }
 
   function saveSaveMeta(m) {
@@ -519,7 +694,7 @@
       // same free "Dusty" hue + neutral set offered at character creation —
       // see starterClothDyes() — so freely redyeing clothing in-game never
       // has fewer options than the picker already shown here.
-      dyeCollection: starterClothDyes().map(d => d.id),
+      dyeCollection: [...starterClothDyes().map(d => d.id), ...(window.ClothingDyeGroups?.starterIds?.() || [])],
       // Mirrors game.js's own makeDefaultGear() — see combat-progression.js
       // for how toolMastery drives per-tool ability upgrades, and
       // toolPlating/toolReinforcement for Sloomi/Kzubug's cosmetic plating
@@ -528,7 +703,7 @@
       toolMastery: {},
       weaponFamilyProficiency: {}, // Stores character-wide kill-earned proficiency by polearms, blades, axes, bludgeons and improvised weapons.
       toolPlating: {},
-      toolReinforcement: {},
+      toolReinforcement: Object.fromEntries(['hoe_nativeCopper', 'hatchet_nativeCopper', 'fishingmace_nativeCopper', 'fishingspear_nativeCopper', 'pickshovel_nativeCopper'].map(itemKey => [itemKey, { version: 2, rank: 0 }])), // New-character tools begin unreforged (rank 1, the 0.75x minimum).
       motesOfProwess: 0,
     };
   }
@@ -545,8 +720,20 @@
     return true;
   }
 
+  function starterClothingAllowed(item, appearance = _state?.appearance) {
+    if (!item || item.smithOnly || item.craftOnly || item.starterAllowed === false || item.material === 'fur' || !(item.price > 0) || /(?:^|[^a-z])fur(?:[-_\s]|$)/i.test(`${item.id} ${item.label}`)) return false; // Excludes craft-only fur, forged armor and free reward entries, not plain leather.
+    return item.category !== 'pants' || !!window.PantsGarmentRenderer?.canWearPants?.(appearance?.speciesId, appearance?.gender, item.id);
+  }
+
+  function starterEquippedCosmetics() {
+    const catalog = window.SCRATCHBONES_CONFIG?.game?.account?.shopCatalog || []; // Revalidate stale selections when changing species or confirming a new character.
+    return _state.equippedCosmetics.filter(id => starterClothingAllowed(catalog.find(item => item.id === id)));
+  }
+
   function makeClothingItem(catalogItem, colorA, colorB) {
-    const usesB = CLOTHING_USES_B.has(catalogItem.id);
+    const materialGroup = window.ClothingDyeGroups?.groupFor(catalogItem) || 'cloth';
+    if (materialGroup !== 'cloth') colorA = window.ClothingDyeGroups.colorOf(window.ClothingDyeGroups.defaultFor(materialGroup)) || colorA; // Starter material finish does not borrow the shirt dye.
+    const usesB = catalogItem.usesB === true || CLOTHING_USES_B.has(catalogItem.id);
     const dyeLabel = usesB && colorB ? (colorA.label + ' & ' + colorB.label) : colorA.label;
     return {
       cosmeticId: catalogItem.id,
@@ -558,31 +745,32 @@
     };
   }
 
-  function makeDefaultSkills() {
-    return { foraging: 0, mining: 0, farming: 0, fishing: 0, combat: 0, crafting: 0 };
-  }
-
   // Character stats — plain persisted values with no gameplay effect yet.
   function makeDefaultStats() {
     return { deadliness: 0, control: 0, agility: 0, stamina: 0, intelligence: 0, resistance: 0 };
   }
 
   // Default per-character-in-this-world data. This is world-scoped: it stays
-  // behind when a character leaves the world, unlike gear/skills/stats which
+  // behind when a character leaves the world, unlike gear/perk plans/stats which
   // travel with the character between worlds.
   function makeDefaultMemberState() {
     return {
+      skillLevels:      {},           // Earned skill levels for this world member only.
+      skillExperience:  {},           // Cumulative XP for this world member only.
       nonGearInventory: {},           // general resource inventory (seeds/crops/gold/etc.)
       packClothing:     [],           // unequipped clothing sitting in this world's pack
+      packRecent:       [],           // recently acquired Pack identities, scoped to this member
       npcRelationships: {},           // { [npcId]: { favor, memory: [{event, day, ts}] } }
       questProgress:    {},           // { [questId]: { status, progress, completedAt } }
       alcoholBottleSwigs: {},         // { [itemKey]: remainingSwigs } for the currently open bottle in each stack
       npcAlcoholState: {},            // { [npcId]: { sobriety, blackoutUntilMinute, lastDrinkKey } }
       alchemyKnownEffects: {},        // { [reagentKey]: [effectIndex, ...] } — discovered reagent effects
       alchemyFavoriteRecipes: [],     // Exact saved reagent combinations for this member.
+      alchemyPotionBatches: { version: 1, stacks: {} }, // Provenance counts and majority tint for each potion inventory key.
       alchemyActiveEffects: [],       // [{ key, remainingS }] — still-active buffs/debuffs at last save
       alchemyReagentState: {},        // { [zoneMapId]: { day, placements: [{col,row,key}] } }
       cookingState: {},               // quality buckets, generated meals, and active food effects
+      rootledootState: null,           // Persistent wilderness locale attempt/clear ledger.
       animalHides: { version: 1, pack: {} }, // Exact coat/genotype records for the count-based world-member hide inventory.
       // A brand-new member has no legacy favor to fix, so it starts already
       // "migrated" — see game.js's DialogueContent.loadNpcRelationships/
@@ -689,6 +877,7 @@
 
   // ── Default state ─────────────────────────────────────────────────────
   function makeDefaultState(speciesId, gender) {
+    _clothDyeAId = null; _clothDyeBId = null; _pantsDyeId = null; // Fresh characters must not inherit the previous creator session's dyes.
     speciesId = speciesId || 'mao-ao';
     gender    = gender    || 'male';
     const spec = creatorSpeciesData(speciesId) || SPECIES_DATA['mao-ao'];
@@ -701,11 +890,11 @@
       appearance: {
         speciesId,
         gender,
-        cosmetics: {},
+        cosmetics: { ...(gData?.defaultCosmetics || {}) }, // Seed mandatory authored cosmetics for fresh appearances.
         bodyColors: {
           A: { h: base.h, s: base.s, v: base.v },
           B: { h: base.h, s: base.s, v: base.v },
-          C: deriveCFromA(base),
+          C: initialBodyColorC(speciesId, base),
         },
       },
       equippedCosmetics: [],
@@ -780,24 +969,25 @@
     const forcedSlots = new Set(Object.keys(forced));
     const mandatorySlots = new Set(mandatoryCosmeticSlotsByFighter?.[fighter.id] || []);
     const exclusiveBySlot = exclusiveCosmeticsByFighter?.[fighter.id] || {};
+    const lookup = id => id ? (optionCache?.get(id) ?? null) : null;
     const isAllowedSavedCosmetic = (slot, id) => {
-      const exclusive = exclusiveBySlot?.[slot];
-      return !Array.isArray(exclusive) || !exclusive.length || exclusive.includes(id);
+      const exclusive = exclusiveBySlot?.[slot]; // Portrait loader stores short IDs; creator saves use the registered full IDs.
+      return !Array.isArray(exclusive) || !exclusive.length || exclusive.includes(id) || exclusive.includes(lookup(id)?.id);
     };
-    const lookup      = id => id ? (optionCache?.get(id) ?? null) : null;
     for (const [slot, key] of Object.entries({
       hairFront: 'hairFront', hairBack: 'hairBack', hairSide: 'hairSide', hairSideL: 'hairSideL',
       eyes: 'eyes', upperFace: 'upperFace', facialHair: 'facialHair',
     })) {
       if (saved[slot] === undefined || forcedSlots.has(slot) || !isAllowedSavedCosmetic(slot, saved[slot])) continue;
-      if (slot === 'upperFace' && mandatorySlots.has(slot) && (!saved[slot] || saved[slot] === 'none')) continue;
-      profile[key] = lookup(saved[slot]);
+      const selected = lookup(saved[slot]); // Unknown or None cannot clear a mandatory portrait slot.
+      if (mandatorySlots.has(slot) && (!selected || selected.id === 'none')) continue;
+      profile[key] = selected;
     }
     if (bodyColors) profile.bodyColors = { ...(profile.bodyColors || {}), ...bodyColors };
 
     // Apply equipped clothing (collections tab)
     const catalog    = window.SCRATCHBONES_CONFIG?.game?.account?.shopCatalog || [];
-    const equipped   = _state.equippedCosmetics;
+    const equipped   = _state.equippedCosmetics.map(id => window.canonicalRiverlandKasaId?.(id) || id); // Render old Kenkari kasa saves with the canonical hat.
     const none       = { id: 'none', tintSlot: null, layers: [] };
     const resolveVar = (cat, eqId) => {
       if (!eqId) return null;
@@ -811,7 +1001,9 @@
       return [eqId, ...cands.map(i => i.id)].find(id => optionCache?.has(id)) ?? eqId;
     };
     const applyEquip = (cat, key, fallback) => {
-      const eqId = catalog.find(i => i.category === cat && !i.smithOnly && equipped.includes(i.id))?.id ?? null;
+      const prizeHat = cat === 'hat' && equipped.includes(FIVE_BLOSSOM_CROWN_ID) && optionCache?.has(FIVE_BLOSSOM_CROWN_ID)
+        ? FIVE_BLOSSOM_CROWN_ID : null; // A quest reward takes precedence over stale creator shop-hat selections in saved previews.
+      const eqId = prizeHat || catalog.find(i => i.category === cat && !i.smithOnly && equipped.includes(i.id))?.id || null;
       const rid  = resolveVar(cat, eqId);
       profile[key] = (rid && optionCache?.has(rid)) ? optionCache.get(rid) : (fallback ?? none);
     };
@@ -860,6 +1052,16 @@
         PAULDRON: clothDyeColor(clothDyeA), TORSO: clothDyeColor(clothDyeA), CLOTH: clothDyeColor(clothDyeA),
       };
     }
+    if (clothDyeA && !Object.hasOwn(_state, 'previewGearInventory') && window.ClothingDyeGroups) {
+      for (const id of starterEquippedCosmetics()) {
+        const group = window.ClothingDyeGroups.groupFor(id);
+        if (group !== 'cloth') {
+          const key = /mask/.test(id) ? 'MASK' : /bandolier/.test(id) ? 'TORSO' : 'HAT';
+          const dye = window.ClothingDyeGroups.defaultFor(group);
+          if (dye) profile.bodyColors = { ...(profile.bodyColors || {}), [key]: clothDyeColor(dye) };
+        }
+      }
+    }
     if (clothDyeB) {
       profile.bodyColors = {
         ...(profile.bodyColors || {}),
@@ -867,6 +1069,19 @@
       };
     }
 
+    const pantsRenderer = window.PantsGarmentRenderer; // The 3D preview uses the gameplay garment mesh, not a baked portrait layer.
+    if (pantsRenderer) {
+      const isSavedPreview = Object.hasOwn(_state, 'previewGearInventory'); // Saved gear is authoritative even when explicitly unequipped.
+      const pantsId = pantsRenderer.garmentForCosmetics(equipped);
+      const pantsDye = selectedClothDye('PANTS') || { hex: '#FFF0CC', dyeId: 'dye:CLOTH:cream', label: 'Cream' }; // Match the persisted starter garment when dye configuration is unavailable.
+      const pantsCatalogItem = catalog.find(item => item.id === pantsId); // Use the catalog's actual single/dual-dye rules in the preview as well as the save.
+      const creatorPants = !isSavedPreview && !_creatorSession?.cosmeticsOnly && pantsId && starterClothingAllowed(pantsCatalogItem)
+        ? makeClothingItem(pantsCatalogItem, pantsDye, clothDyeB || pantsDye) : null;
+      profile.pantsPresentation = pantsRenderer.resolvePresentation({ speciesId, gender,
+        item: isSavedPreview ? _state.previewGearInventory?.clothing?.pants : creatorPants,
+        cosmetics: !isSavedPreview && _creatorSession?.cosmeticsOnly ? equipped : null,
+        bodyColors: profile.bodyColors });
+    }
     return profile;
   }
 
@@ -891,12 +1106,14 @@
   }
 
   // Build a portrait profile for a given appearance object (used for save-select cards)
-  function buildPreviewProfileFromAppearance(appearance, equippedCosmetics, appliedDyes) {
+  function buildPreviewProfileFromAppearance(appearance, equippedCosmetics, appliedDyes, gearInventory = null) {
     const prev = _state;
-    _state = { appearance: appearance || {}, equippedCosmetics: equippedCosmetics || [], appliedDyes: appliedDyes || {} };
-    const profile = buildPreviewProfile();
-    _state = prev;
-    return profile;
+    const previewCosmetics = Array.isArray(equippedCosmetics) ? equippedCosmetics.filter(id => id !== FIVE_BLOSSOM_CROWN_ID) : []; // Keeps source metadata unchanged and rejects a stale unequipped crown.
+    const wornHat = gearInventory?.clothing?.hat; // Only the currently equipped physical reward belongs on the save-select portrait.
+    if (wornHat?.prizeCosmeticId === FIVE_BLOSSOM_CROWN_ID || wornHat?.cosmeticId === FIVE_BLOSSOM_CROWN_ID) previewCosmetics.push(FIVE_BLOSSOM_CROWN_ID);
+    _state = { appearance: appearance || {}, equippedCosmetics: previewCosmetics, appliedDyes: appliedDyes || {}, previewGearInventory: gearInventory };
+    try { return buildPreviewProfile(); }
+    finally { _state = prev; }
   }
 
   // ── Save Select Screen ─────────────────────────────────────────────────
@@ -1019,15 +1236,12 @@
         <div style="padding:4px 4px 8px;line-height:1.45;color:var(--ob-muted,#aeb9bd);">${
           chars.length ? `${chars.length} farmer${chars.length === 1 ? '' : 's'} saved in this browser.` : `No farmers saved in this browser yet.`
         }</div>
+        <a href="tools/preview-map/index.html" class="ob-tab" id="slOpenPreviewMap"
+          style="display:inline-flex;align-items:center;margin:2px 4px 6px;text-decoration:none;min-height:44px;">
+          🧪 Explore tiny preview map
+        </a>
       </div>
       ${_localSaveFolderSectionHtml()}
-      <div class="sl-section sl-local-save-section">
-        <div class="sl-section-label">Cloud</div>
-        <div class="sl-local-save-row">
-          <span class="sl-local-save-status">Sign in to sync saves across devices.</span>
-          <button type="button" class="sl-local-save-btn" id="slSourceCloud">☁ Cloud Save</button>
-        </div>
-      </div>
       ${_dbSourceSectionHtml()}
       <div class="sl-footer">
         <span></span>
@@ -1196,12 +1410,14 @@
   function _renderSaveSelectPortraits() {
     if (!_el || !_saveMeta || !_cosmetics) return;
     (_saveMeta.characters || []).forEach(char => {
-      const canvas = _el.querySelector(`[data-char-id="${esc(char.id)}"]`);
-      if (!canvas) return;
-      const profile = buildPreviewProfileFromAppearance(char.appearance, char.equippedCosmetics, char.appliedDyes);
-      if (!profile) return;
-      const renderFn = window.renderPortraitProfile || window.renderProfile;
-      if (renderFn) { try { renderFn(canvas, profile).catch(() => {}); } catch (_) {} }
+      try {
+        const canvas = Array.from(_el.querySelectorAll('[data-char-id]')).find(node => node.dataset.charId === char.id);
+        if (!canvas) return;
+        const profile = buildPreviewProfileFromAppearance(char.appearance, char.equippedCosmetics, char.appliedDyes, char.gearInventory);
+        if (!profile) return;
+        const renderFn = window.renderPortraitProfile || window.renderProfile;
+        if (renderFn) Promise.resolve(renderFn(canvas, profile)).catch(() => {});
+      } catch (_) { /* One damaged portrait must never block the remaining save cards. */ }
     });
   }
 
@@ -1214,14 +1430,6 @@
     _el.querySelector('#slSourceContinue')?.addEventListener('click', () => {
       _saveFlowStep = 'character';
       rerenderSaveSelect();
-    });
-
-    _el.querySelector('#slSourceCloud')?.addEventListener('click', () => {
-      if (window.NetlifyCloudSave?.openPanel) {
-        window.NetlifyCloudSave.openPanel();
-      } else {
-        alert('Cloud Save has not initialized yet. Reload the Netlify deployment and try again.');
-      }
     });
 
     // Local Save Folder controls — see _localSaveFolderSectionHtml above and
@@ -1460,13 +1668,15 @@
       appliedDyes:       { ...(char.appliedDyes || {}) },
       gearInventory:     { ...(char.gearInventory  || makeDefaultGear()) },
       combatLoadout:     { ...(char.combatLoadout  || {}) },
+      instrumentPatternLoadout: { ...(char.instrumentPatternLoadout || {}) }, // Restore character-owned pattern slots just like combat weapon loadouts.
       abilityProgression: { ...(char.abilityProgression || {}) },
       combatTechniqueUnlocks: [...(char.combatTechniqueUnlocks || [])],
       equipmentSlots:    { ...(char.equipmentSlots || {}) },
       activeTool:        char.activeTool || null,
-      skillLevels:       { ...(char.skillLevels    || makeDefaultSkills()) },
-      skillExperience:   { ...(char.skillExperience || {}) },
+      skillLevels:       { ...(memberState.skillLevels || {}) },
+      skillExperience:   { ...(memberState.skillExperience || {}) },
       perkRanks:         { ...(char.perkRanks || {}) },
+      perkPlan:          char.perkPlan || null, // Ordered character build, independent of the world's earned points.
       stats:             { ...char.stats },
       // Character-scoped personal livestock collection (companions) — travels
       // with the character between worlds, unlike farm livestock which
@@ -1485,21 +1695,25 @@
       farmhandPermissions: getFarmhandPermissions(world, char.id),
       nonGearInventory:  { ...(memberState.nonGearInventory || {}) },
       packClothing:      [...(memberState.packClothing || [])],
+      packRecent:        [...(memberState.packRecent || [])],
       npcRelationships:  { ...(memberState.npcRelationships || {}) },
       npcFavorRescaleApplied: !!memberState.npcFavorRescaleApplied,
       questProgress:     { ...(memberState.questProgress || {}) },
       alcoholBottleSwigs: { ...(memberState.alcoholBottleSwigs || {}) },
       npcAlcoholState: { ...(memberState.npcAlcoholState || {}) },
       npcWardrobeState: { ...(memberState.npcWardrobeState || {}) },
+      jailSentence: memberState.jailSentence || null, // World-member custody deadline.
       festivals:         { ...(memberState.festivals || {}) },
       npcDiscoveredGiftTraits: { ...(memberState.npcDiscoveredGiftTraits || {}) },
       alchemyKnownEffects: { ...(memberState.alchemyKnownEffects || {}) },
       alchemyKnownRecipes: [...(memberState.alchemyKnownRecipes || [])],
       alchemyFavoriteRecipes: Array.isArray(memberState.alchemyFavoriteRecipes) ? [...memberState.alchemyFavoriteRecipes] : [],
+      alchemyPotionBatches: memberState.alchemyPotionBatches || { version: 1, stacks: {} }, // Restore counted recipes in a world member's potion stacks.
       alchemyActiveEffects: [...(memberState.alchemyActiveEffects || [])],
       alchemyReagentState: { ...(memberState.alchemyReagentState || {}) },
       knownFurnitureBlueprints: [...(memberState.knownFurnitureBlueprints || [])],
       cookingState:      { ...(memberState.cookingState || {}) },
+      rootledootState: memberState.rootledootState || null,
       animalHides:       memberState.animalHides || { version: 1, pack: {} }, // Pass saved per-hide genetics from the world member into game.js restore.
       // These were being saved by game.js's saveMemberWorldData() but never
       // actually read back out here — every one of them silently reset on
@@ -1588,17 +1802,21 @@
         <div class="ob-swatches">${swatchRow(colorOpts, _colorAIdx, 'data-ob-a')}</div>
         <div class="ob-section-label" style="margin-top:8px;">Secondary Color</div>
         <div class="ob-swatches">${swatchRow(colorOpts, _colorBIdx, 'data-ob-b')}</div>
+        ${hasEyepatchColor(ap.speciesId) ? `<div class="ob-section-label" style="margin-top:8px;">Eyepatch Color</div>
+        <div class="ob-swatches">${eyepatchColorOptions().map((color, i) =>
+          `<button type="button" class="ob-swatch${color.hex.toLowerCase() === String(ap.bodyColors?.C?.hex || '').toLowerCase() ? ' ob-active' : ''}" data-ob-c="${i}" style="background:${esc(color.hex)}" title="${esc(color.label)}" aria-label="${esc(color.label)}"><span>${i + 1}</span></button>`
+        ).join('')}</div>` : ''}
       </div>`;
   }
 
   function renderCollectionsBody() {
     const catalog   = window.SCRATCHBONES_CONFIG?.game?.account?.shopCatalog || [];
-    const equipped  = _state.equippedCosmetics;
+    const equipped  = _state.equippedCosmetics.map(id => window.canonicalRiverlandKasaId?.(id) || id); // The Collections selector shows old purchases under Riverland Kasa.
     const ap        = _state.appearance;
 
     let slotsHtml = '';
     for (const slot of CLOTHING_SLOTS) {
-      const byCategory  = catalog.filter(i => i.category === slot.category && !i.smithOnly);
+      const byCategory  = catalog.filter(i => i.category === slot.category && starterClothingAllowed(i, ap));
       const equippedId  = catalog.find(i => i.category === slot.category && !i.smithOnly && equipped.includes(i.id))?.id ?? null;
       // Deduplicate by label+material, prefer species/gender match
       const deduped = new Map();
@@ -1611,7 +1829,7 @@
       }
       const items = [...deduped.values()];
       const opts  = [
-        `<option value="">None</option>`,
+        `<option value="">${slot.category === 'pants' && window.PantsGarmentRenderer?.allowsDefaultPants?.(ap.speciesId, ap.gender) ? 'Default (Cream Basic Pants)' : 'None'}</option>`,
         ...items.map(i => `<option value="${esc(i.id)}"${i.id === equippedId ? ' selected' : ''}>${esc(i.label)}</option>`),
       ].join('');
       slotsHtml += `<div class="ob-row">
@@ -1623,6 +1841,7 @@
     const dyes = starterClothDyes();
     const dyeA = selectedClothDye('A');
     const dyeB = selectedClothDye('B');
+    const pantsDye = selectedClothDye('PANTS'); // Separate swatches keep trouser dye independent of the upper garments.
     const dyeSwatchRow = (selected, attr) => dyes.map(d =>
       `<button class="ob-swatch${d.id === selected?.id ? ' ob-active' : ''}" ${attr}="${esc(d.id)}"
                style="background:${esc(d.hex)}" title="${esc(d.label)}"></button>`
@@ -1641,7 +1860,8 @@
         <div class="ob-swatches">${dyeSwatchRow(dyeA, 'data-ob-cloth-dye-a')}</div>
         <div class="ob-section-label" style="margin-top:8px;">Secondary Dye</div>
         <div class="ob-swatches">${dyeSwatchRow(dyeB, 'data-ob-cloth-dye-b')}</div>
-        <div class="ob-muted" style="font-size:10px;margin-top:6px;">Rugged Poncho, Fine Poncho &amp; Fine Hood use both dyes. Every hue's Dusty shade is free to pick — brighter/darker variants unlock later.</div>
+        ${window.PantsGarmentRenderer?.canWearPants?.(ap.speciesId, ap.gender) ? `<div class="ob-section-label" style="margin-top:8px;">Pants Dye</div><div class="ob-swatches">${dyeSwatchRow(pantsDye, 'data-ob-pants-dye')}</div>` : ''}
+        <div class="ob-muted" style="font-size:10px;margin-top:6px;">Rugged Poncho, Fine Poncho and Fine Hood use both dyes. Draped Pants use Pants Dye and Secondary Dye. Default pants stay Cream. Dusty shades are free; brighter/darker variants unlock later.</div>
       </div>`;
   }
 
@@ -1704,11 +1924,11 @@
       const base  = opts[0] || { h: 0, s: -0.70, v: -0.30 };
       _state.appearance.speciesId = sid;
       _state.appearance.gender    = newG;
-      _state.appearance.cosmetics = {};
+      _state.appearance.cosmetics = { ...(gData?.defaultCosmetics || {}) }; // Keep the mandatory eyepatch selected when changing species or gender.
       _state.appearance.bodyColors = {
         A: { h: base.h, s: base.s, v: base.v },
         B: { h: base.h, s: base.s, v: base.v },
-        C: deriveCFromA(base),
+        C: initialBodyColorC(_state.appearance.speciesId, base),
       };
       _colorAIdx = 0; _colorBIdx = 0;
       rerender();
@@ -1722,11 +1942,11 @@
       const opts  = gData?.colorOptions || [];
       const base  = opts[0] || { h: 0, s: -0.70, v: -0.30 };
       _state.appearance.gender    = g;
-      _state.appearance.cosmetics = {};
+      _state.appearance.cosmetics = { ...(gData?.defaultCosmetics || {}) }; // Keep the mandatory eyepatch selected when changing species or gender.
       _state.appearance.bodyColors = {
         A: { h: base.h, s: base.s, v: base.v },
         B: { h: base.h, s: base.s, v: base.v },
-        C: deriveCFromA(base),
+        C: initialBodyColorC(_state.appearance.speciesId, base),
       };
       _colorAIdx = 0; _colorBIdx = 0;
       rerender();
@@ -1747,7 +1967,7 @@
       _colorAIdx = i;
       const c = opts[i];
       _state.appearance.bodyColors.A = { h: c.h, s: c.s, v: c.v };
-      _state.appearance.bodyColors.C = deriveCFromA(c);
+      if (!hasEyepatchColor(_state.appearance.speciesId)) _state.appearance.bodyColors.C = deriveCFromA(c);
       _el.querySelectorAll('[data-ob-a]').forEach((b, bi) => b.classList.toggle('ob-active', bi === i));
       schedulePreviewRender();
     }));
@@ -1763,6 +1983,15 @@
       schedulePreviewRender();
     }));
 
+    _el.querySelectorAll('[data-ob-c]').forEach(btn => btn.addEventListener('click', () => {
+      if (!hasEyepatchColor(_state.appearance.speciesId)) return;
+      const color = eyepatchColorOptions()[Number(btn.dataset.obC)]; // Persist the exact selected hex in Body C.
+      if (!color) return;
+      _state.appearance.bodyColors.C = { ...color };
+      _el.querySelectorAll('[data-ob-c]').forEach(b => b.classList.toggle('ob-active', b === btn));
+      schedulePreviewRender();
+    }));
+
     _el.querySelectorAll('.ob-equip-sel').forEach(sel => sel.addEventListener('change', () => {
       const cat     = sel.dataset.obEquipCat;
       const val     = sel.value;
@@ -1771,7 +2000,12 @@
         const item = catalog.find(i => i.id === id);
         return item?.category !== cat;
       });
-      if (val) _state.equippedCosmetics.push(val);
+      if (val && starterClothingAllowed(catalog.find(i => i.id === val))) _state.equippedCosmetics.push(val);
+      if (cat === 'pants' && !val) {
+        _pantsDyeId = null;
+        const cream = selectedClothDye('PANTS'); // Keep the live swatch aligned with the fallback without replacing the randomizer's select elements.
+        _el.querySelectorAll('[data-ob-pants-dye]').forEach(btn => btn.classList.toggle('ob-active', btn.dataset.obPantsDye === cream?.id));
+      }
       schedulePreviewRender();
     }));
 
@@ -1789,6 +2023,17 @@
       rerender();
     }));
 
+    _el.querySelectorAll('[data-ob-pants-dye]').forEach(btn => btn.addEventListener('click', () => {
+      const id = btn.dataset.obPantsDye;
+      if (!starterClothDyes().some(d => d.id === id)) return;
+      _pantsDyeId = id;
+      // Dyeing the visible fallback makes it an explicitly selected starter garment.
+      if (!window.PantsGarmentRenderer?.garmentForCosmetics(_state.equippedCosmetics) && window.PantsGarmentRenderer?.canWearPants(_state.appearance.speciesId, _state.appearance.gender)) {
+        _state.equippedCosmetics.push('pants_basic');
+      }
+      rerender();
+    }));
+
     const nicknameEl = _el.querySelector('#ob-nickname');
     if (nicknameEl) nicknameEl.addEventListener('input', () => { _state.nickname = nicknameEl.value; });
 
@@ -1803,7 +2048,7 @@
     const playerData = {
       nickname:          (_state.nickname || '').trim() || 'Farmer',
       appearance:        { ..._state.appearance, cosmetics: { ..._state.appearance.cosmetics }, bodyColors: { ..._state.appearance.bodyColors } },
-      equippedCosmetics: [..._state.equippedCosmetics],
+      equippedCosmetics: starterEquippedCosmetics(),
       appliedDyes:       { ..._state.appliedDyes },
     };
 
@@ -1828,17 +2073,28 @@
           const dyeB   = selectedClothDye('B');
           const colorA = dyeA ? { ...dyeA.color, hex: dyeA.hex, dyeId: dyeA.id, label: dyeA.label } : { h: 0, s: -0.70, v: -0.30, label: 'Default' };
           const colorB = dyeB ? { ...dyeB.color, hex: dyeB.hex, dyeId: dyeB.id, label: dyeB.label } : colorA;
-          for (const slot of ['hat', 'hood', 'pauldron', 'torso', 'overwear']) {
+          const pantsDye = selectedClothDye('PANTS'); // The saved garment matches the creator's independent primary dye.
+          const pantsColor = pantsDye ? { ...pantsDye.color, hex: pantsDye.hex, dyeId: pantsDye.id, label: pantsDye.label } : { hex: '#FFF0CC', dyeId: 'dye:CLOTH:cream', label: 'Cream' };
+          for (const slot of ['hat', 'hood', 'pauldron', 'torso', 'overwear', 'pants']) {
             const catItem = catalog.find(i => i.category === slot && !i.smithOnly && playerData.equippedCosmetics.includes(i.id));
-            if (catItem) gear.clothing[slot] = makeClothingItem(catItem, colorA, colorB);
+            if (catItem) gear.clothing[slot] = makeClothingItem(catItem, slot === 'pants' ? pantsColor : colorA, colorB);
           }
           return gear;
         })(),
-        equipmentSlots:  { instrument: 'flute' }, // A fresh character starts with the owned flute already assigned.
-        skillLevels:      makeDefaultSkills(),
-        skillExperience:  {},
+        equipmentSlots:  { // Assign the owned starter kit before saving or emitting player-ready.
+          hoe: 'hoe_nativeCopper',
+          shovel: 'pickshovel_nativeCopper',
+          axe: 'hatchet_nativeCopper',
+          pick: 'pickshovel_nativeCopper',
+          harpoon: 'fishingspear_nativeCopper',
+          weapon: 'hatchet_nativeCopper', // Fallback; the creator's preview weapon selection may replace this.
+          // Leave ranged unassigned here; game boot grants and equips the existing starter Crossbow.
+          instrument: 'flute',
+        },
+        instrumentPatternLoadout: {}, // This character starts with independent instrument slots, filled lazily from legacy/default patterns.
         combatTechniqueUnlocks: [],
         perkRanks:        {},
+        perkPlan:         {},
         stats:            makeDefaultStats(),
         stable:           [],   // backfilled with the starter dabinggi-hound lazily in game.js
         activeCompanionId: null,
@@ -1860,10 +2116,13 @@
       playerData.isWorldOwner   = true;
       playerData.farmhandPermissions = getFarmhandPermissions(newWorld, charId);
       playerData.gearInventory  = newChar.gearInventory;
-      playerData.equipmentSlots = { ...newChar.equipmentSlots }; // Carry starter instrument assignment into the just-created live player.
+      playerData.equipmentSlots = { ...newChar.equipmentSlots }; // Carry all starter equipment assignments into the just-created live player.
+      playerData.instrumentPatternLoadout = { ...newChar.instrumentPatternLoadout }; // Match returning-character load state before the player-ready event.
       playerData.combatTechniqueUnlocks = [...(newChar.combatTechniqueUnlocks || [])];
-      playerData.skillLevels    = newChar.skillLevels;
-      playerData.skillExperience = newChar.skillExperience;
+      playerData.skillLevels    = { ...memberState.skillLevels };
+      playerData.skillExperience = { ...memberState.skillExperience };
+      playerData.perkRanks       = {};
+      playerData.perkPlan        = {};
       playerData.stats          = newChar.stats;
       playerData.stable         = newChar.stable;
       playerData.activeCompanionId = newChar.activeCompanionId;
@@ -1871,21 +2130,25 @@
       playerData.activeShoulderPetId = newChar.activeShoulderPetId;
       playerData.nonGearInventory = { ...memberState.nonGearInventory };
       playerData.packClothing   = [...memberState.packClothing];
+      playerData.packRecent     = [...(memberState.packRecent || [])];
       playerData.npcRelationships = { ...memberState.npcRelationships };
       playerData.npcFavorRescaleApplied = !!memberState.npcFavorRescaleApplied;
       playerData.questProgress  = { ...memberState.questProgress };
       playerData.alcoholBottleSwigs = { ...(memberState.alcoholBottleSwigs || {}) };
       playerData.npcAlcoholState = { ...(memberState.npcAlcoholState || {}) };
       playerData.npcWardrobeState = { ...(memberState.npcWardrobeState || {}) };
+      playerData.jailSentence = memberState.jailSentence || null;
       playerData.festivals = { ...(memberState.festivals || {}) };
       playerData.npcDiscoveredGiftTraits = { ...(memberState.npcDiscoveredGiftTraits || {}) };
       playerData.alchemyKnownEffects = { ...(memberState.alchemyKnownEffects || {}) };
       playerData.alchemyKnownRecipes = [...(memberState.alchemyKnownRecipes || [])];
       playerData.alchemyFavoriteRecipes = Array.isArray(memberState.alchemyFavoriteRecipes) ? [...memberState.alchemyFavoriteRecipes] : [];
+      playerData.alchemyPotionBatches = memberState.alchemyPotionBatches || { version: 1, stacks: {} }; // Preserve ingredient provenance when creating/switching worlds.
       playerData.alchemyActiveEffects = [...(memberState.alchemyActiveEffects || [])];
       playerData.alchemyReagentState = { ...(memberState.alchemyReagentState || {}) };
       playerData.knownFurnitureBlueprints = [...(memberState.knownFurnitureBlueprints || [])];
       playerData.cookingState = { ...(memberState.cookingState || {}) };
+      playerData.rootledootState = memberState.rootledootState || null;
       playerData.animalHides = memberState.animalHides || { version: 1, pack: {} }; // New characters use the same saved-hide payload shape.
       // Same fields as the returning-player branch above, for consistency —
       // memberState here is always freshly empty (a brand-new world/member),
@@ -1970,8 +2233,25 @@
         delete pair.parentAId;
         delete pair.parentBId;
       });
-      if (w.ownerCharacterId) ensureWorldMember(w, w.ownerCharacterId);
     });
+
+    // Migrate every legacy character before save-select can add memberships
+    // or create empty owner records. Existing world-scoped fields win.
+    for (const char of meta.characters || []) {
+      if (!char.skillLevels && !char.skillExperience) continue;
+      for (const world of meta.worlds || []) {
+        const previous = world.members?.[char.id]; // Old farmhand grants may predate member records too.
+        if (!previous && world.ownerCharacterId !== char.id && !world.farmhands.some(f => f.characterId === char.id)) continue;
+        const member = previous || ensureWorldMember(world, char.id);
+        if (!previous || !Object.hasOwn(member, 'skillLevels')) member.skillLevels = { ...(char.skillLevels || {}) };
+        if (!previous || !Object.hasOwn(member, 'skillExperience')) member.skillExperience = { ...(char.skillExperience || {}) };
+      }
+      delete char.skillLevels;
+      delete char.skillExperience;
+    }
+    for (const world of meta.worlds || []) {
+      if (world.ownerCharacterId) ensureWorldMember(world, world.ownerCharacterId);
+    }
     return meta;
   }
 
@@ -1981,7 +2261,7 @@
     // (runs before game.js) already synthesized window.__hobunjiPlayerProfile
     // for this session, so the save-select/character-creation overlay would
     // just be unnecessary UI sitting on top of the preview — skip it.
-    if (window.__hobunjiCutscenePreview) return;
+    if (window.__hobunjiCutscenePreview || window.__hobunjiPrecreatorArena) return;
 
     // Re-renders the save-select screen's Local Save Folder row whenever its
     // status changes (e.g. a folder picker resolving, or the periodic
@@ -1990,11 +2270,27 @@
     // rerenderSaveSelect and would otherwise stack a fresh subscription
     // each time).
     window.LocalSaveFolder?.onChange(() => { if (_flowStep === 'save-select') rerenderSaveSelect(); });
+    let existingEmptyMeta = null; // Preserve world-only/empty metadata instead of replacing its unrelated fields during creation.
     if (!options?.resetProfile) {
       // New multi-save system: show save select if any characters exist
-      const meta = loadSaveMeta();
-      if (meta && (meta.characters || []).length > 0) {
-        migrateSaveMeta(meta);
+      let raw;
+      try { raw = localStorage.getItem(SAVE_META_KEY); }
+      catch (error) {
+        window.FolderSaveOnboarding?.showStartupFailure?.('Browser save could not be read: ' + String(error?.message || error));
+        return;
+      }
+      const inspected = inspectSaveSelection(raw, id => localStorage.getItem('hobunji_farm_layout_v3:' + id));
+      if (inspected.damaged.length) { showDamagedSaveSelection(inspected); return; }
+      const meta = raw == null ? null : inspected.meta;
+      existingEmptyMeta = meta;
+      if (meta && (meta.characters.length || meta.worlds.length)) {
+        try { migrateSaveMeta(meta); }
+        catch (error) {
+          inspected.rootInvalid = true;
+          inspected.damaged.push({ kind: 'Save metadata', label: 'Browser save', reason: 'Migration failed: ' + String(error?.message || error) });
+          showDamagedSaveSelection(inspected);
+          return;
+        }
         _saveMeta   = meta;
         // Auto-select: most recently played character + their most recent world
         const sortedChars = [...(meta.characters || [])].sort((a, b) => (b.lastPlayed ?? 0) - (a.lastPlayed ?? 0));
@@ -2020,7 +2316,23 @@
       }
 
       // Legacy migration: old single-profile key exists, no save meta yet
-      const saved = loadProfile();
+      let saved = null;
+      if (raw == null) { // A present metadata save must never be replaced by legacy migration.
+        try {
+          const legacyRaw = localStorage.getItem(STORAGE_KEY);
+          if (legacyRaw != null) {
+            saved = JSON.parse(legacyRaw);
+            if (!saved || typeof saved !== 'object' || Array.isArray(saved)) throw new Error('Invalid legacy profile');
+            const legacy = inspectSaveSelection(JSON.stringify({ characters: [{ ...saved, id: 'legacy-profile' }], worlds: [] }));
+            if (legacy.damaged.length) throw new Error(legacy.damaged[0].reason);
+          }
+        } catch (error) {
+          inspected.rootInvalid = true;
+          inspected.damaged.push({ kind: 'Legacy profile', label: 'Browser save', reason: String(error?.message || error) });
+          showDamagedSaveSelection(inspected);
+          return;
+        }
+      }
       if (saved) {
         _saveMeta = makeSaveMeta();
         const charId = uid('char');
@@ -2032,14 +2344,18 @@
           equippedCosmetics: saved.equippedCosmetics || [],
           appliedDyes:      saved.appliedDyes || {},
           gearInventory:    makeDefaultGear(),
-          skillLevels:      makeDefaultSkills(),
-          skillExperience:  {},
+          perkRanks:        saved.perkRanks || {},
+          perkPlan:         saved.perkPlan || null,
           combatTechniqueUnlocks: Array.isArray(saved.combatTechniqueUnlocks) ? [...saved.combatTechniqueUnlocks] : [],
           stats:            makeDefaultStats(),
           createdAt:        Date.now(),
           lastPlayed:       Date.now(),
         });
         const newWorld = makeDefaultWorld(charId);
+        Object.assign(newWorld.members[charId], {
+          skillLevels: { ...(saved.skillLevels || {}) },
+          skillExperience: { ...(saved.skillExperience || {}) },
+        }); // Preserve any progression in the original single-profile save.
         _saveMeta.worlds.push(newWorld);
         saveSaveMeta(_saveMeta);
         _selCharId  = charId;
@@ -2051,7 +2367,7 @@
     }
 
     // Fresh start: no saves — go straight to character creation
-    _saveMeta  = makeSaveMeta();
+    _saveMeta  = existingEmptyMeta || makeSaveMeta();
     _flowStep  = 'char-create';
     _state     = makeDefaultState('mao-ao', 'male');
     _activeTab = 'appearance';
@@ -2098,12 +2414,14 @@
     }
     if (Array.isArray(options.equippedCosmetics)) _state.equippedCosmetics = [...options.equippedCosmetics];
     if (options.appliedDyes) _state.appliedDyes = JSON.parse(JSON.stringify(options.appliedDyes));
+    if (_creatorSession.cosmeticsOnly && options.gearInventory) _state.previewGearInventory = options.gearInventory; // Grooming previews literal worn pants including their weave, without modifying the item.
     if (_creatorSession.cosmeticsOnly && options.resolvedProfile) {
       for (const { slot } of currentGenderData()?.slots || []) {
         const cosmetic = options.resolvedProfile[slot]; // Freeze current visible defaults so editing one cosmetic cannot reroll untouched slots.
         _state.appearance.cosmetics[slot] = cosmetic?.id && cosmetic.id !== 'none' ? cosmetic.id : null;
       }
     }
+    ensureRequiredCreatorCosmetics(_state.appearance); // Restore or canonicalize required eyepatches after loading a saved or resolved appearance.
     _activeTab = 'appearance';
     const palette = currentGenderData()?.colorOptions || []; // Find active grooming swatches without replacing custom body colors.
     const colorIndex = key => palette.findIndex(color => ['h', 's', 'v'].every(component => color[component] === _state.appearance.bodyColors?.[key]?.[component])); // Custom colors remain unselected but preserved.
@@ -2111,6 +2429,7 @@
     _colorBIdx = options.appearance ? colorIndex('B') : 0;
     _clothDyeAId = null;
     _clothDyeBId = null;
+    _pantsDyeId = null;
     _el = mountOnboardingOverlay();
     _el.classList.add('ob-in-game-session');
     document.dispatchEvent(new CustomEvent('hobunji-creator-session', { detail: { phase: 'open', mode: _creatorSession.mode, child: _creatorSession.child } }));
@@ -2141,10 +2460,25 @@
     // NPC records carry clothing dyes as tint-slot → dye id (the same tint
     // namespace buildPreviewProfile previews them in).
     const clothDyes = dyeA ? { HAT: dyeA.id, HOOD: dyeA.id, MASK: dyeA.id, PAULDRON: dyeA.id, TORSO: dyeA.id, CLOTH: dyeA.id, HOOD_B: dyeB.id, MASK_B: dyeB.id, CLOTH_B: dyeB.id } : {};
+    if (dyeA && window.ClothingDyeGroups) {
+      for (const id of starterEquippedCosmetics()) {
+        const group = window.ClothingDyeGroups.groupFor(id);
+        if (group !== 'cloth') {
+          const key = /mask/.test(id) ? 'MASK' : /bandolier/.test(id) ? 'TORSO' : 'HAT';
+          const dye = window.ClothingDyeGroups.defaultFor(group);
+          if (dye) clothDyes[key] = dye.id;
+        }
+      }
+    }
+    const pantsDye = selectedClothDye('PANTS'); // NPC/dream-child sessions persist the same selected pants dyes.
+    if (pantsDye && window.PantsGarmentRenderer?.garmentForCosmetics(starterEquippedCosmetics())) {
+      clothDyes.PANTS = pantsDye.id;
+      clothDyes.PANTS_B = (dyeB || pantsDye).id;
+    }
     const result = {
       nickname: (_state.nickname || '').trim(),
       appearance: { ..._state.appearance, cosmetics: { ..._state.appearance.cosmetics }, bodyColors: { ..._state.appearance.bodyColors } },
-      equippedCosmetics: [..._state.equippedCosmetics],
+      equippedCosmetics: (_creatorSession?.cosmeticsOnly ? _state.equippedCosmetics : starterEquippedCosmetics()).map(id => window.canonicalRiverlandKasaId?.(id) || id),
       appliedDyes: { ...(_state.appliedDyes || {}), ...clothDyes },
     };
     _creatorSession = null;
@@ -2167,4 +2501,5 @@
   }
 
   window.HobunjiOnboarding = { init, reset, loadProfile, loadSaveMeta, openCreator, cancelCreator, creatorSessionInfo };
+  window.HobunjiOnboarding.hasDamagedSaveSelection = () => _flowStep === 'save-damaged'; // Folder writer must not publish a read-only damaged-save session.
 })();

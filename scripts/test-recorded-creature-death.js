@@ -218,4 +218,95 @@ assert.equal(windowStub.CreatureDeath.getDebug().activeDying, 0);
 for (let i = 0; i < 30; i++) windowStub.CreatureDeath.updateCorpses(0.04);
 assert.equal(windowStub.CreatureDeath.getDebug().activeSprays, 0);
 
+// A recorded pose can fail after begin succeeds. It must settle without blocking other deaths.
+windowStub.ImpactBlendLibrary.getClip = (id, direction) => id === 'breakThrow' ? bank[direction]?.clip : null; // Undo the missing-asset fixture above.
+const broken = makeActor('blunt'), healthy = makeActor('sharp');
+windowStub.CreatureDeath.begin(broken.actor);
+windowStub.CreatureDeath.begin(healthy.actor);
+assert.equal(broken.actor.deathRecorded, true);
+assert.equal(healthy.actor.deathRecorded, true);
+const sampleBeforeFailure = windowStub.ImpactRagdollPlayback.sampleCreatureDeath;
+windowStub.ImpactRagdollPlayback.sampleCreatureDeath = (actor, phase) => {
+  if (actor === broken.actor) throw new Error('injected playback failure');
+  return sampleBeforeFailure(actor, phase);
+};
+windowStub.BurningEntityHazards = { beginCorpse(actor) { if (actor === broken.actor) throw new Error('injected recovery hazard failure'); } };
+windowStub.CreatureDeath.updateCorpses(0.04);
+assert.equal(broken.actor.state, 'corpse');
+assert.ok(corpses.has(broken.actor));
+assert.ok(windowStub.CreatureDeath.getDebug().lastRecovery.reason.includes('injected playback failure'));
+assert.ok(windowStub.CreatureDeath.getDebug().lastRecovery.reason.includes('injected recovery hazard failure'));
+for (let i = 0; i < 40; i++) windowStub.CreatureDeath.updateCorpses(0.04);
+assert.equal(healthy.actor.state, 'corpse');
+assert.equal(windowStub.CreatureDeath.getDebug().activeDying, 0);
+windowStub.ImpactRagdollPlayback.sampleCreatureDeath = sampleBeforeFailure;
+delete windowStub.BurningEntityHazards;
+const invalidClock = makeActor('sharp');
+windowStub.CreatureDeath.begin(invalidClock.actor);
+invalidClock.actor.deathDurationS = NaN;
+windowStub.CreatureDeath.updateCorpses(0.04);
+assert.equal(invalidClock.actor.state, 'corpse');
+assert.ok(corpses.has(invalidClock.actor));
+assert.equal(windowStub.CreatureDeath.getDebug().activeDying, 0);
+
+
+// The death owner releases a tribal obstacle hop before it captures the
+// corpse start or rest point. The hop planner tests the actual safe recovery.
+const killedHopper=makeActor('sharp').actor;
+killedHopper._cliffClimb={obstacleHop:true};
+windowStub.CreatureCliffClimb={settleObstacleHop(actor){
+  if(!actor._cliffClimb?.obstacleHop)return false;
+  actor.x=64;actor.y=96;actor._cliffClimb=null;return true;
+}};
+assert.equal(windowStub.CreatureDeath.begin(killedHopper),true);
+assert.equal(killedHopper.deathStartX,64,'death captures the recovered ground position');
+assert.equal(killedHopper._cliffClimb,null,'dead actor retains no movement owner');
+for(let i=0;i<100;i++)windowStub.CreatureDeath.updateCorpses(.016);
+assert.equal(killedHopper.state,'corpse');
+assert(corpses.has(killedHopper));
+delete windowStub.CreatureCliffClimb;
+
+// High flying deaths preserve the actual airborne starting point and settle
+// with the same recorded tail and loot registry, not a ground teleport.
+const airborne = makeActor('sharp').actor;
+airborne.def = { isFlyingSpecies: true };
+airborne.avatarRef.group.position.y = 8.5;
+assert.equal(windowStub.CreatureDeath.begin(airborne, airborne.x, airborne.y), true);
+assert.equal(airborne.deathAirLift, 8);
+windowStub.CreatureDeath.updateCorpses(.016);
+assert(airborne.avatarRef.group.position.y > 8.4, 'first death sample begins at the actual flying height');
+let previousY = airborne.avatarRef.group.position.y;
+for (let i = 0; i < 100 && airborne.state === 'dying'; i++) {
+  windowStub.CreatureDeath.updateCorpses(.016);
+  assert(airborne.avatarRef.group.position.y <= previousY + 1e-6, 'death root descends continuously');
+  previousY = airborne.avatarRef.group.position.y;
+}
+assert.equal(airborne.state, 'corpse');
+assert(Math.abs(airborne.avatarRef.group.position.y - .41) < 1e-8, 'recorded corpse rests at the ordinary ground height');
+assert(corpses.has(airborne));
+const groundedFlyer = makeActor('sharp').actor;
+groundedFlyer.def = { isFlyingSpecies: true };
+windowStub.CreatureDeath.begin(groundedFlyer);
+assert.equal(groundedFlyer.deathAirLift, 0, 'grounded bird has no artificial fall');
+for (let i = 0; i < 100; i++) windowStub.CreatureDeath.updateCorpses(.016);
+
+// The folded and gripping meshes share a uniquely owned rig material.
+// Char that material once in place and leave its disposal to the rig.
+const wingedFire = makeActor('burningHealth');
+const wingMaterial = new Material();
+for (const mesh of wingedFire.pieces.slice(0, 2)) mesh.material = wingMaterial;
+windowStub.TzatzulLiveVisuals = { ownsRigMesh: (actor, mesh) => actor === wingedFire.actor && wingedFire.pieces.slice(0, 2).includes(mesh) };
+let wingDisposals = 0;
+wingMaterial.dispose = () => { wingDisposals++; };
+wingedFire.actor.avatarRef.dispose = () => {};
+windowStub.CreatureDeath.begin(wingedFire.actor);
+assert.equal(wingedFire.pieces[0].material, wingMaterial, 'retain owned wing material and shared grip binding');
+assert.equal(wingedFire.pieces[1].material, wingMaterial);
+assert.equal(wingedFire.actor._deathScorch.filter(entry => entry.material === wingMaterial).length, 1);
+for (let i = 0; i < 100; i++) windowStub.CreatureDeath.updateCorpses(.016);
+assert(wingMaterial.color.value <= .061);
+wingedFire.actor.avatarRef.dispose();
+assert.equal(wingDisposals, 0, 'native corpse disposal does not free a material owned by the flying rig');
+delete windowStub.TzatzulLiveVisuals;
+
 console.log('Recorded creature death: causes, recoil, spray, scorch, loot, fallback, offscreen and cleanup passed');

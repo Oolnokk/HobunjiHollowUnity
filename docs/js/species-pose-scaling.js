@@ -1,16 +1,16 @@
 // Shared species/gender weapon-pose orbit scaling.
 //
-// Attack poses remain authored in Mao'ao space. The finished weapon point is
-// orbited around the avatar's visual/body centroid. Orbit size is an explicit
-// species+gender authoring value; anatomical armLength remains a separate
-// measurement and is used only as a backwards-compatible fallback for
-// old/missing config.
+// Attack poses remain authored in Mao'ao space. When the attachment rig has
+// both shoulder targets, the weapon orbit is centred on their 3D midpoint.
+// Its final diameter is twice the rendered arm reach plus the 3D shoulder
+// separation. Older species-orbit multipliers remain only as fallback for
+// characters whose shoulder geometry is unavailable.
 //
-// An entry is either one number (X and Z scaled alike, Y untouched: the original
-// contract) or { x, y, z } so a species can set each axis independently:
+// An entry is either one number (the same X/Y/Z multiplier: spherical scaling)
+// or { x, y, z } for deliberately non-spherical, independently authored axes:
 //   x  lateral (side-to-side) distance of the weapon from the body centre
 //   z  forward/back distance
-//   y  EXTRA vertical multiplier layered on the rigger-derived body-height
+//   y  multiplier around the body centroid after rigger-derived body-height
 //      mapping (1 = exactly the rigger's height mapping)
 // A missing axis in an object is 1. X/Z are the pose's own axes, i.e. they turn
 // with the character's facing (pass `yawRad` when the point is in world space).
@@ -29,6 +29,8 @@
       rakakoan: Object.freeze({ male: 0.5, female: 0.4 }),
       mashtzarr: Object.freeze({ male: 0.8, female: 0.65 }),
       tletingan: Object.freeze({ male: 0.5, female: 0.47 }),
+      nuhongan: Object.freeze({ male: 0.5, female: 0.47 }), // Same startup orbit as the authored JSON, even before its asynchronous load.
+      longoran: Object.freeze({ male: 0.5, female: 0.47 }), // Avoid transient fallback to anatomy during avatar construction.
     }),
   });
   const ALIASES = Object.freeze({ ghoul: 'mao-ao' });
@@ -50,7 +52,7 @@
   // Accepts a number or { x, y, z }; returns the axes, or null when the value is not usable.
   function axesFromValue(value) {
     const uniform = validScale(value);
-    if (uniform != null) return { x: uniform, y: 1, z: uniform };
+    if (uniform != null) return { x: uniform, y: uniform, z: uniform };
     if (!value || typeof value !== 'object') return null;
     const x = validScale(value.x), y = validScale(value.y), z = validScale(value.z);
     if (x == null && y == null && z == null) return null;
@@ -93,9 +95,9 @@
   // Per-axis orbit for a poseOrbitScale value (number or { x, y, z }); null falls back to arm length.
   function axesForPose(poseOrbitScale, armLength) {
     const arm = scaleForArmLength(armLength);
-    return axesFromValue(poseOrbitScale) ?? { x: arm, y: 1, z: arm };
+    return axesFromValue(poseOrbitScale) ?? { x: arm, y: arm, z: arm };
   }
-  // Horizontal (X) orbit as one number: the original single-scale contract. Use axesForPose for Y/Z.
+  // Scalar compatibility view: a number now affects all three axes; an explicit object exposes X here.
   function scaleForPose(poseOrbitScale, armLength) {
     return axesForPose(poseOrbitScale, armLength).x;
   }
@@ -145,10 +147,9 @@
     return () => listeners.delete(listener);
   }
 
-  // Horizontal weapon distance and vertical body proportion are deliberately
-  // different ownership domains:
-  //   X/Z: the explicitly authored species+gender poseOrbitScale.
-  //   Y:   the character rigger's actual body-height stack.
+  // A numeric species orbit scale then scales the resulting X/Y/Z vector
+  // about the visual centroid isotropically, AFTER the rigger maps portrait
+  // height onto the character. Explicit axis scales can instead form an ellipsoid.
   //
   // PNGPlaneAvatar has already baked portraitScale + portraitVerticalPlacement
   // into modelHeight / handAttachY. HobunjiCharacterRigScale then scales the
@@ -213,10 +214,9 @@
     return [a * c + b * n, -a * n + b * c];
   }
 
-  // Compatibility surface retained for older callers. Y must never be derived from a plain-number poseOrbitScale:
-  // the orbit's own Y multiplier is 1 unless a species authors it, and Y is otherwise owned by the rigger-height mapping below.
-  // An authored Y multiplier pivots on the centroid here but on the hand anchor (baseY) in transformPosePoint, which is the
-  // authority: every shipped consumer calls it first and only falls back to this when it is missing.
+  // Compatibility surface retained for older callers. The uniform orbit
+  // multiplier uses this same X/Y/Z centroid; transformPosePoint additionally
+  // adjusts the vertical frame for actual portrait and body proportions.
   function scalePointAroundCentroid(point, cx, cy, cz, armLength, poseOrbitScale, yawRad = 0) {
     if (!point) return point;
     const axes = axesForPose(poseOrbitScale, armLength);
@@ -260,28 +260,212 @@
   }
   const orbitShiftScratch = { x: 0, y: 0, z: 0 };
 
+  // Resolve the exact shoulder targets used by ProceduralHandShoulderAim (the
+  // attachment-rig profile is its first-choice source). Read live: rig-author
+  // edits must affect the orbit without an avatar rebuild.
+  function shoulderTargetsFor(speciesId, gender) {
+    const characters = window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters;
+    const alias = window.hobunjiTransformSpeciesId?.(speciesId) || normalizeSpeciesId(speciesId);
+    let key = alias;
+    while (key) {
+      const profile = characters?.[`${key}::${normalizeGender(gender)}`];
+      const left = profile?.anchors?.leftHandShoulder?.position;
+      const right = profile?.anchors?.rightHandShoulder?.position;
+      if (left && right && [left.x, left.y, left.z, right.x, right.y, right.z]
+        .every(value => Number.isFinite(value))) return { profile, left, right };
+      key = ORBIT_PARENTS[key];
+    }
+    return null;
+  }
+
+  // Arm reach is solved in the portrait rig's Y/Z plane. When the character
+  // has a non-uniform final X/Y scale, depth (Z) follows X while arm height
+  // follows Y. Reproject the cached final rig reach by its actual components,
+  // instead of multiplying the entire diagonal arm by rigScaleY.
+  function renderedArmReach(reach, options, profile, rigX, rigY) {
+    const modelHeight = validScale(options.modelHeight);
+    const floorY = Number(options.floorY) || 0;
+    const rawHandY = Number(options.baseY) - floorY;
+    const posteriorY = modelHeight != null
+      ? window.HOBUNJI_ATTACHMENT_RIG_MATH?.characterPosteriorY?.(profile?.posteriorRule, modelHeight, rawHandY)
+      : null;
+    if (!Number.isFinite(posteriorY)) return reach * rigY;
+    const armOffset = Number(profile?.anatomy?.armLengthHeightPercentOffset);
+    const wristY = posteriorY - modelHeight * (Number.isFinite(armOffset) ? armOffset : 0) / 100;
+    const sourcePortraitScale = validScale(profile?.anatomy?.portraitScale);
+    const activePortraitScale = validScale(options.portraitScaleMultiplier);
+    const factor = sourcePortraitScale != null && activePortraitScale != null
+      ? activePortraitScale / sourcePortraitScale : 1;
+    const sourcePlacement = Number(profile?.anatomy?.portraitVerticalPlacementRatio);
+    const activePlacement = Number(options.portraitVerticalPlacementRatio);
+    const placementShift = Number.isFinite(sourcePlacement) && Number.isFinite(activePlacement)
+      ? modelHeight * (activePlacement - sourcePlacement) : 0;
+    let original = 0, rendered = 0, count = 0;
+    for (const side of ['left', 'right']) {
+      const shoulder = profile?.anchors?.[`${side}HandShoulder`]?.position;
+      if (!shoulder) continue;
+      const dy = wristY - (shoulder.y * factor + placementShift);
+      const dz = -shoulder.z * factor;
+      const length = Math.hypot(dy, dz);
+      if (!(length > 1e-6)) continue;
+      original += length;
+      rendered += Math.hypot(dy * rigY, dz * rigX);
+      count++;
+    }
+    return count && original > 0 ? reach * rendered / original : reach * rigY;
+  }
+
+  // Return the *rendered* sphere, not the old authored species scale. All
+  // positions use the same floor-relative, pose-facing frame as the shoulder
+  // targets; the optional spine shift is applied once, after this mapping.
+  // armLength is the completed rigger reach (PNGPlaneAvatar.userData.armLength),
+  // before the whole-character Y scale. The shoulder gap is a true 3D distance.
+  // The part of the sphere that does not depend on where the character stands
+  // or faces: shoulder midpoint (rig space), rig scales and the orbit scale.
+  function shoulderOrbitFrame(options = {}, reference = referenceOrbitRadius) {
+    const speciesId = options.speciesId, gender = options.gender;
+    const shoulders = shoulderTargetsFor(speciesId, gender);
+    const reach = validScale(options.armLength);
+    if (!shoulders || reach == null) return null;
+    const rigY = resolveRigScaleY(speciesId, gender, options.rigScaleY);
+    const authoredRig = window.HobunjiCharacterRigScale?.scaleFor?.(speciesId, gender);
+    const defaultRigY = resolveRigScaleY(speciesId, gender);
+    const explicitRigX = validScale(options.rigScaleX);
+    const rigX = explicitRigX ?? (
+      Math.abs(rigY - defaultRigY) < 1e-8 ? validScale(authoredRig?.x) ?? 1 : rigY
+    ); // If a caller supplies a different Y frame (e.g. world-space NPC), keep the two axes in that same frame.
+    const { left, right } = shoulders;
+    const midX = (left.x + right.x) / 2, midY = (left.y + right.y) / 2, midZ = (left.z + right.z) / 2;
+    const shoulderGap = Math.hypot((left.x - right.x) * rigX, (left.y - right.y) * rigY, (left.z - right.z) * rigX);
+    const finalArmLength = renderedArmReach(reach, options, shoulders.profile, rigX, rigY); // Complete 3D arm reach after X/Y rig scaling.
+    const diameter = 2 * finalArmLength + shoulderGap;
+    const referenceRadius = reference();
+    if (!(referenceRadius > 0) || !(diameter > 0)) return null;
+    return { midX, midY, midZ, rigX, rigY, diameter, shoulderGap, finalArmLength, referenceRadius, scale: diameter / (2 * referenceRadius) };
+  }
+
+  // Rendered orbit radius of the canonical Mao'ao male: the denominator of every character's orbit scale.
+  // It depends on no caller input, only on live config. null when that config is incomplete.
+  function referenceOrbitRadius() {
+    const reference = shoulderTargetsFor('mao-ao', 'male');
+    const referenceHeight = portraitModelHeightFor('mao-ao', 'male');
+    const referenceReach = validScale(window.HOBUNJI_ATTACHMENT_RIG_MATH?.characterArmLength?.(
+      reference?.profile, referenceHeight, referenceHeight / 2, null,
+      reference?.profile?.anatomy?.portraitScale, reference?.profile?.anatomy?.portraitVerticalPlacementRatio
+    ));
+    if (!reference || referenceReach == null) return null;
+    const refRigY = resolveRigScaleY('mao-ao', 'male');
+    const refRigX = validScale(window.HobunjiCharacterRigScale?.scaleFor?.('mao-ao', 'male')?.x) ?? 1;
+    const refGap = Math.hypot(
+      (reference.left.x - reference.right.x) * refRigX,
+      (reference.left.y - reference.right.y) * refRigY,
+      (reference.left.z - reference.right.z) * refRigX
+    );
+    const referenceArmLength = renderedArmReach(referenceReach, {
+      speciesId: 'mao-ao', gender: 'male', modelHeight: referenceHeight,
+      floorY: 0, baseY: referenceHeight / 2,
+      portraitScaleMultiplier: reference?.profile?.anatomy?.portraitScale,
+      portraitVerticalPlacementRatio: reference?.profile?.anatomy?.portraitVerticalPlacementRatio,
+    }, reference.profile, refRigX, refRigY); // Reference must undergo the exact same 3D arm projection.
+    return referenceArmLength + refGap / 2;
+  }
+
+  function shoulderOrbitGeometry(options = {}, frame = shoulderOrbitFrame(options)) {
+    if (!frame) return null;
+    const { midX, midY, midZ, rigX, rigY } = frame;
+    const yaw = Number(options.yawRad) || 0, cos = Math.cos(yaw), sin = Math.sin(yaw);
+    const cx = Number(options.cx) || 0, cz = Number(options.cz) || 0, floorY = Number(options.floorY) || 0;
+    const shift = orbitShift(options, orbitShiftScratch); // The finished 3D center follows the spine; do not shift the posed tool a second time.
+    const unshiftedX = cx + (midX * cos + midZ * sin) * rigX;
+    const unshiftedZ = cz + (-midX * sin + midZ * cos) * rigX;
+    const center = {
+      x: unshiftedX + shift.x,
+      y: floorY + midY * rigY + shift.y,
+      z: unshiftedZ + shift.z,
+    }; // Actual final sphere centre, including the hunched shoulders.
+    const rawCenter = {
+      x: unshiftedX,
+      y: floorY + midY,
+      z: unshiftedZ,
+    }; // X/Z input hand bases are already rig-scaled; input Y is still unscaled.
+    return {
+      center, rawCenter, diameter: frame.diameter, radius: frame.diameter / 2,
+      shoulderGap: frame.shoulderGap, finalArmLength: frame.finalArmLength, referenceRadius: frame.referenceRadius,
+      scale: frame.scale,
+    };
+  }
+
+  const POSE_FRAME_CACHE_MS = 1000;
+  const POSE_FRAME_KEYS = ['speciesId', 'gender', 'armLength', 'rigScaleY', 'rigScaleX', 'modelHeight', 'portraitScaleMultiplier', 'portraitVerticalPlacementRatio', 'poseOrbitScale'];
+  function sameInput(a, b) {
+    return Object.is(a, b) || (typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a))); // Object.is: an absent orbit scale arrives as NaN.
+  }
+  // The reference radius for cached callers: shared by every character, refreshed on the same window.
+  let referenceRadiusAt = -Infinity, referenceRadiusValue = null;
+  function sharedReferenceRadius() {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (now - referenceRadiusAt >= POSE_FRAME_CACHE_MS) { referenceRadiusValue = referenceOrbitRadius(); referenceRadiusAt = now; }
+    return referenceRadiusValue;
+  }
+  // Fills cache with { orbit, axes, metrics, heightRatio } for these options, reusing it while still valid.
+  function cachedPoseFrame(cache, options, rawHandY) {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    let valid = cache.inputs && now - cache.at < POSE_FRAME_CACHE_MS && sameInput(cache.rawHandY, rawHandY);
+    for (let i = 0; valid && i < POSE_FRAME_KEYS.length; i++) valid = sameInput(cache.inputs[i], options[POSE_FRAME_KEYS[i]]);
+    if (valid) return cache;
+    const inputs = cache.inputs ||= [];
+    for (let i = 0; i < POSE_FRAME_KEYS.length; i++) inputs[i] = options[POSE_FRAME_KEYS[i]];
+    cache.rawHandY = rawHandY;
+    cache.at = now;
+    cache.orbit = shoulderOrbitFrame(options, sharedReferenceRadius); // A drifting hand height rebuilds only the character's own reach.
+    cache.axes = axesForPose(options.poseOrbitScale, options.armLength);
+    cache.metrics = heightMetrics(options.speciesId, options.gender, options.modelHeight, options.rigScaleY);
+    cache.heightRatio = cache.metrics.heightRatio;
+    return cache;
+  }
+
   // Applies the complete weapon-position mapping. baseY is the UNSCALED
   // floor-relative hand/tool anchor produced by PNGPlaneAvatar. That anchor
   // already includes portrait scale, vertical placement, and real opaque-art
   // grounding. The rigger's whole-body Y scale is applied around floorY, then
-  // authored pose displacement from that hand anchor is scaled by the ratio of
-  // actual full character height to the canonical Mao'ao-male authoring height
-  // (times the orbit's own Y multiplier, 1 unless authored). options.yawRad: see
-  // scaleHorizontal.
-  function transformPosePoint(point, options = {}) {
+  // authored pose displacement from that hand anchor is mapped by the ratio
+  // of the character's real height to the canonical Mao'ao-male height. The
+  // orbit uses the midpoint of the two shoulder targets and a sphere radius
+  // of final arm reach plus half the shoulder gap. The old centroid/axes are
+  // retained for assets missing an attachment-rig shoulder pair.
+  //
+  // cache (optional): one plain object per character for callers that place a
+  // weapon every frame (bandits, NPC held equipment, the player). The facing- and position-independent part
+  // (shoulder sphere, rig scales, height metrics) is rebuilt only when the
+  // character's inputs change or POSE_FRAME_CACHE_MS has passed, so live config
+  // edits (rig author, orbit scales) still reach a fighter within that time.
+  // Callers that run once after an edit (editors, previews) pass no cache.
+  function transformPosePoint(point, options = {}, cache = null) {
     if (!point) return point;
     const x = Number(point.x), y = Number(point.y), z = Number(point.z);
-    const cx = Number(options.cx) || 0;
-    const cz = Number(options.cz) || 0;
-    const floorY = Number(options.floorY) || 0;
-    const baseY = Number(options.baseY);
+    const cx = Number(options.cx) || 0, cz = Number(options.cz) || 0;
+    const floorY = Number(options.floorY) || 0, baseY = Number(options.baseY);
     if (![x, y, z, cx, cz, floorY, baseY].every(Number.isFinite)) return point;
-    const axes = axesForPose(options.poseOrbitScale, options.armLength);
-    const metrics = heightMetrics(options.speciesId, options.gender, options.modelHeight, options.rigScaleY);
+    const frame = cache ? cachedPoseFrame(cache, options, baseY - floorY) : null;
+    const orbit = shoulderOrbitGeometry(options, frame ? frame.orbit : shoulderOrbitFrame(options)); // Geometry-led sphere replaces authored scale when both shoulders exist.
+    if (orbit) {
+      const factor = orbit.scale, center = orbit.center, source = orbit.rawCenter;
+      const nx = center.x + (x - source.x) * factor;
+      const ny = center.y + (y - source.y) * factor;
+      const nz = center.z + (z - source.z) * factor;
+      if (typeof point.set === 'function') point.set(nx, ny, nz);
+      else { point.x = nx; point.y = ny; point.z = nz; }
+      return point;
+    }
+    // Missing/incomplete shoulders: preserve the older config and height mapper.
+    const shift = orbitShift(options, orbitShiftScratch);
+    const cy = Number.isFinite(options.cy) ? options.cy : baseY;
+    const axes = frame ? frame.axes : axesForPose(options.poseOrbitScale, options.armLength);
+    const metrics = frame ? frame.metrics : heightMetrics(options.speciesId, options.gender, options.modelHeight, options.rigScaleY);
     const scaledBaseY = floorY + (baseY - floorY) * metrics.rigScaleY;
     const [dx, dz] = scaleHorizontal(x - cx, z - cz, axes.x, axes.z, options.yawRad);
-    const shift = orbitShift(options, orbitShiftScratch); // A hunched spine (HobunjiCharacterSpine) moves the whole orbit centre, not just the hand.
-    const nextY = scaledBaseY + shift.y + (y - baseY) * metrics.heightRatio * axes.y;
+    const scaledCentroidY = scaledBaseY + (cy - baseY) * metrics.heightRatio;
+    const nextY = scaledCentroidY + shift.y + (y - cy) * metrics.heightRatio * axes.y;
     if (typeof point.set === 'function') point.set(cx + dx + shift.x, nextY, cz + dz + shift.z);
     else { point.x = cx + dx + shift.x; point.y = nextY; point.z = cz + dz + shift.z; }
     return point;
@@ -290,18 +474,28 @@
   function untransformPosePoint(point, options = {}) {
     if (!point) return point;
     const x = Number(point.x), y = Number(point.y), z = Number(point.z);
-    const cx = Number(options.cx) || 0;
-    const cz = Number(options.cz) || 0;
-    const floorY = Number(options.floorY) || 0;
-    const baseY = Number(options.baseY);
+    const cx = Number(options.cx) || 0, cz = Number(options.cz) || 0;
+    const floorY = Number(options.floorY) || 0, baseY = Number(options.baseY);
     if (![x, y, z, cx, cz, floorY, baseY].every(Number.isFinite)) return point;
+    const orbit = shoulderOrbitGeometry(options); // Inverts the same measured sphere used by gameplay/editor.
+    if (orbit) {
+      const factor = orbit.scale, center = orbit.center, source = orbit.rawCenter;
+      const nx = source.x + (x - center.x) / factor;
+      const ny = source.y + (y - center.y) / factor;
+      const nz = source.z + (z - center.z) / factor;
+      if (typeof point.set === 'function') point.set(nx, ny, nz);
+      else { point.x = nx; point.y = ny; point.z = nz; }
+      return point;
+    }
+    const shift = orbitShift(options, orbitShiftScratch); // Legacy fallback retains the original spine-relative inverse.
+    const cy = Number.isFinite(options.cy) ? options.cy : baseY;
     const axes = axesForPose(options.poseOrbitScale, options.armLength);
     const metrics = heightMetrics(options.speciesId, options.gender, options.modelHeight, options.rigScaleY);
     if (!(axes.x > 0) || !(axes.y > 0) || !(axes.z > 0) || !(metrics.heightRatio > 0)) return point;
     const scaledBaseY = floorY + (baseY - floorY) * metrics.rigScaleY;
-    const shift = orbitShift(options, orbitShiftScratch); // The exact inverse of transformPosePoint's orbit shift.
     const [dx, dz] = scaleHorizontal(x - cx - shift.x, z - cz - shift.z, 1 / axes.x, 1 / axes.z, options.yawRad);
-    const nextY = baseY + (y - scaledBaseY - shift.y) / (metrics.heightRatio * axes.y);
+    const scaledCentroidY = scaledBaseY + (cy - baseY) * metrics.heightRatio;
+    const nextY = cy + (y - scaledCentroidY - shift.y) / (metrics.heightRatio * axes.y);
     if (typeof point.set === 'function') point.set(cx + dx, nextY, cz + dz);
     else { point.x = cx + dx; point.y = nextY; point.z = cz + dz; }
     return point;
@@ -356,6 +550,7 @@
     resolveRigScaleY,
     portraitModelHeightFor,
     heightMetrics,
+    shoulderOrbitGeometry, // Shared rig-derived sphere geometry for gameplay and editor diagnostics.
     setScale,
     replaceConfig,
     getConfig,

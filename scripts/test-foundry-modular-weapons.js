@@ -9,6 +9,7 @@ function plain(value) { return JSON.parse(JSON.stringify(value)); }
 load('docs/config/modular-weapons.js');
 load('docs/js/modular-weapons.js');
 load('docs/js/town-mine.js');
+load('docs/js/metal-reinforcement.js'); // Load the same shared pricing policy as the real smith before the foundry.
 load('docs/js/foundry-shop.js');
 load('docs/js/hand-tool-grips.js');
 const api = window.ModularWeapons, mine = window.TownMine; // Public feature APIs under test.
@@ -19,34 +20,39 @@ const torchShaft = api.getConfig().shafts.hachutuTorchStaff; // Entire live staf
 const blowgunShaft = api.getConfig().shafts.bshuakauitl; // Approved donor controls mount types, heads, exclusions and fitting.
 assert.equal(torchShaft.sourceShape, 'hachutuTorchStaff');
 assert.equal(torchShaft.fireAssembly, 'hachutuTorchStaff', 'both live flames belong to the complete modular shaft');
-assert.equal(torchShaft.sprite, 'assets/toolsprites/hachutu_torch-staff.png');
+assert.equal(torchShaft.sprite, 'assets/toolsprites/hachutu_torch-staff_compact.png'); // Dedicated art with half-length, slightly thinner branch clusters (the non-modular Torch-Staff keeps the original sprite).
 assert.equal(torchShaft.duplicateFrom, 'bshuakauitl');
-// Preserve the imported source lines while allowing the explicitly reauthored staff tang tips.
-assert.deepEqual(plain(torchShaft.mounts.map(m => ({ type: m.type, start: m.start }))),
-  plain(blowgunShaft.mounts.map(m => ({ type: m.type, start: m.start }))),
-  'Torch-Staff retains all donor mount types and starts');
-assert.deepEqual(plain(torchShaft.mounts.slice(0, 2)), plain(blowgunShaft.mounts.slice(0, 2)),
-  'Both inherited eye mounts retain their complete donor geometry');
-assert.deepEqual(plain(torchShaft.mounts.slice(2).map(m => m.end)), [
-  { x: 221.7599119115615, y: 941.6863824754939 },
-  { x: 158.12411992422858, y: 303.16373428761597 },
-], 'Independently calibrated Torch-Staff tang tips survive authored import');
+// The Torch-Staff haft is a deliberately lengthened copy of its donor: art and every mount stretch vertically about the sprite centre.
+const torchStretch = torchShaft.shaftArtTransform.scaleY; // Authored haft length multiplier.
+assert(torchShaft.shaftArtTransform.enabled === true && torchStretch > 1, 'Torch-Staff haft is lengthened');
+// Torch-Staff mounts keep the donor's types, x positions and arrow vectors (stretched with the haft) but are laid out
+// symmetrically about the sprite centre, just inside its shortened branch clusters.
+const stretchY = y => 602 + torchStretch * (y - 602);
+const near = (a, b, msg) => assert(Math.abs(a - b) < 1e-6, msg + ` (${a} vs ${b})`);
+blowgunShaft.mounts.forEach((m, i) => {
+  const t = torchShaft.mounts[i];
+  assert.equal(t.type, m.type, 'Torch-Staff retains donor mount types');
+  near(t.start.x, m.start.x, 'Torch-Staff retains donor mount x');
+  near(t.end.x - t.start.x, m.end.x - m.start.x, 'Torch-Staff retains donor arrow x');
+  near(t.end.y - t.start.y, torchStretch * (m.end.y - m.start.y), 'Torch-Staff retains donor arrow lengths, stretched with the haft');
+});
+const tm = type => torchShaft.mounts.filter(m => m.type === type);
+for (const type of ['eye', 'tang']) near(tm(type)[0].start.y + tm(type)[1].start.y, 1204, `${type} mounts mirror about the sprite centre`);
+const stretchedBottomEyeStart = torchShaft.mounts[0].start.y; // Donor index 0 is the lower eye.
 assert.notStrictEqual(torchShaft.mounts, blowgunShaft.mounts, 'duplicate mounts remain independent of their donor');
 assert.deepEqual(Object.keys(torchShaft.overrides).sort(), Object.keys(blowgunShaft.overrides).sort(),
   'all B\'shuakauitl pair fitting/exclusion rules are preserved');
 const originalCompatible = Object.keys(api.getConfig().heads).filter(key => !api.isDisallowed('bshuakauitl', key)); // One truth set, including retired-head restrictions.
 const staffCompatible = Object.keys(api.getConfig().heads).filter(key => !api.isDisallowed('hachutuTorchStaff', key));
-assert.deepEqual(staffCompatible, originalCompatible.filter(key => key !== 'pick-shovel-pick'),
-  'Torch-Staff retains the donor head choices except its authored pick-shovel-pick exclusion');
-assert.equal(api.isDisallowed('hachutuTorchStaff', 'pick-shovel-pick'), true,
-  'The committed Torch-Staff override intentionally excludes pick-shovel-pick');
+assert.deepEqual(staffCompatible, originalCompatible, 'Torch-Staff mirrors every donor B\'shuakauitl head choice');
+assert.equal(api.isDisallowed('hachutuTorchStaff', 'pick-shovel-pick'), false, 'Torch-Staff copies the donor pick-shovel-pick pairing');
 const copyDraft = plain(api.getConfig()); // Rig-only transform moves sleeve/tang points and attached head geometry while leaving shaft sprite and fire fixed.
 copyDraft.shafts.hachutuTorchStaff.attachmentRigTransform = { scaleX: 1.5, scaleY: 0.75, x: 25, y: -40 };
 api.replace(copyDraft);
 const shiftedMounts = api.shaftMounts(api.getConfig().shafts.hachutuTorchStaff);
 const originalMount = blowgunShaft.mounts[0];
 assert(Math.abs(shiftedMounts[0].start.x - ((originalMount.start.x - 225) * 1.5 + 250)) < 1e-6);
-assert(Math.abs(shiftedMounts[0].start.y - ((originalMount.start.y - 602) * 0.75 + 562)) < 1e-6);
+assert(Math.abs(shiftedMounts[0].start.y - ((stretchedBottomEyeStart - 602) * 0.75 + 562)) < 1e-6); // Donor mount, first stretched with the Torch-Staff haft.
 assert.equal(api.matchingMounts(api.getConfig().shafts.hachutuTorchStaff, api.getConfig().heads.warhammer).length, 2,
   'both sleeve mounts remain usable after shaft duplication transform');
 const extraCopy = plain(api.getConfig());
@@ -106,7 +112,8 @@ for (const head of ['hatchet', 'warhammer', 'work-hammer']) {
   assert.equal(api.settings('fishing-spear', head).animation, 'sweep', 'Older pair animation survives even when newly incompatible.');
 }
 assert.equal(api.isDisallowed('fishing-spear', 'war-cleaver'), false, 'A tang on the haft accepts another blade.');
-for (const head of ['dagger', 'harlyao-broadsword', 'harlyao-longsword', 'plains-blade']) assert.equal(api.isDisallowed('bshuakauitl', head), true);
+// These blade pairs were reauthored with fitted bridges after being excluded, so they are forgeable on both double-ended staffs.
+for (const head of ['dagger', 'harlyao-broadsword', 'harlyao-longsword', 'plains-blade']) for (const shaft of ['bshuakauitl', 'hachutuTorchStaff']) assert.equal(api.isDisallowed(shaft, head), false, `${shaft}/${head} has an authored fit and must be forgeable`);
 assert.equal(api.isDisallowed('bshuakauitl', 'dagger-sword'), false, 'Its authored tang mounts accept the dagger-sword (dressed by recipe boxes).');
 assert.equal(api.settings('fishing-spear', 'dagger').animation, 'thrust');
 const spearHammer = api.itemKey('fishing-spear', 'warhammer', 'nativeCopper'); // A sweeping head exception retains the spear's two-hand grip authority.
@@ -116,7 +123,8 @@ assert.equal(window.HobunjiHandToolGrips.toolKeyFor(spearHammer), 'fishingspear'
 assert.equal(api.isDisallowed('missing', 'dagger'), true);
 assert.equal(api.getConfig().shafts['dagger-sword'].mounts.length, 1);
 assert.equal(api.getConfig().shafts['dagger-sword'].crop, undefined);
-assert.equal(api.settings('warhammer', 'harlyao-longsword').scaleX, 1.65, 'Keep old calibration as per-pair correction');
+assert.equal(api.settings('warhammer', 'harlyao-longsword').scaleX, 1, 'New authored fit removes the redundant old head-width correction');
+assert.equal(api.settings('warhammer', 'harlyao-longsword').y, 15, 'Hammer haft uses the newly authored axial placement');
 assert.equal(api.settings('dagger', 'warhammer').y, 45, 'Keep original haft correction for each head pairing');
 const broadShaft = api.getConfig().shafts['harlyao-broadsword']; // Baseline Harlyao sword shaft used for the default longsword proportion.
 const longShaft = api.getConfig().shafts['harlyao-longsword']; // Explicit per-head overrides may intentionally diverge from this default relation.
@@ -126,7 +134,7 @@ assert.deepEqual(plain(broadShaft.mounts), [
 assert.deepEqual(plain(longShaft.mounts), [
   { type: 'tang', start: { x: 200.5, y: 655 }, end: { x: 200.5, y: 575 } },
 ], 'Longsword retains its separately imported tang instead of inheriting broadsword geometry');
-assert.equal(api.settings('harlyao-longsword', 'dagger').scaleX, 0.9);
+assert.equal(api.settings('harlyao-longsword', 'dagger').scaleX, 0.63); // Thinned toward a rapier (0.9 x 0.7).
 assert.equal(api.settings('harlyao-longsword', 'dagger').scaleY, 1.1);
 assert.equal(longShaft.defaults, undefined, 'No global shaft correction settings remain.');
 const draft = plain(api.getConfig()); // Sparse overrides, including explicit false/zero, must remain distinct from inheritance.
@@ -164,12 +172,12 @@ assert.equal(mine.hasImprovement('foundry'), false);
 assert.equal(mine.getTownValue(), 2);
 mine.restore(saved);
 const gear = { tools: {} }, unlocked = ['dagger']; // Live unlock authority may expand without reinitializing foundry.
-window.FoundryShop.init({ inventory, TOOL_ITEM_DEFS: defs, UNLOCKED_TOOL_SHAPES: unlocked, VERDIGRIS_METAL_KEYS: ['nativeCopper'], getGearInventory: () => gear,
-  metalBarItemKey: metal => `bar_${metal}`, clampInventoryStack() {}, saveGearInventory() {}, buildInventoryGrid() {}, buildEquipmentSlots() {}, saveMemberWorldData: () => saves++ });
+window.FoundryShop.init({ inventory, TOOL_ITEM_DEFS: defs, UNLOCKED_TOOL_SHAPES: unlocked, VERDIGRIS_METAL_KEYS: ['nativeCopper'], METAL_DEFS: { nativeCopper: { tier: 1, label: 'Native Copper' } }, getGearInventory: () => gear,
+  metalBarItemKey: metal => `bar_${metal}`, clampInventoryStack() {}, saveGearInventory() {}, setToolReinforcement(itemKey, rank) { assert.equal(rank, 0); }, buildInventoryGrid() {}, buildEquipmentSlots() {}, saveMemberWorldData: () => saves++ });
 assert.equal(window.FoundryShop.craft('dagger', 'warhammer', 'nativeCopper').ok, false);
 unlocked.push('warhammer', 'bshuakauitl', 'kylie');
 assert.equal(window.FoundryShop.craft('warhammer', 'kylie', 'nativeCopper').ok, false, 'direct crafting cannot bypass the retired Kylie head');
-assert.equal(window.FoundryShop.craft('bshuakauitl', 'dagger', 'nativeCopper').ok, false);
+assert.equal(window.FoundryShop.craft('bshuakauitl', 'bshuakauitl', 'nativeCopper').ok, false); // Its own matching head stays excluded.
 const blockedInventory = plain(inventory); // A direct call with both parts unlocked still must enforce the pair policy.
 assert.equal(window.FoundryShop.craft('dagger', 'warhammer', 'nativeCopper').ok, false);
 assert.deepEqual(inventory, blockedInventory);
@@ -221,12 +229,41 @@ const olderMotion = plain(api.getConfig()); // Older exports still receive the a
 api.replace(olderMotion);
 assert.equal(api.settings('fishing-spear', 'dagger').animation, 'thrust');
 assert.equal(api.settings('fishing-spear', 'warhammer').animation, 'sweep');
+const angledMotion = plain(api.getConfig()); // Emulate a saved pair override that selects thrust for a sideways-mounted thrusting blade.
+for (const shaft of ['fishing-mace', 'bshuakauitl', 'hachutuTorchStaff'])
+  angledMotion.shafts[shaft].overrides.dagger = { ...angledMotion.shafts[shaft].overrides.dagger, animation: 'thrust' };
+angledMotion.shafts['fishing-mace'].overrides.warhammer = { ...angledMotion.shafts['fishing-mace'].overrides.warhammer, animation: 'thrust' };
+api.replace(angledMotion); api.registerDefinitions(defs, shapes, metals, ['nativeCopper']);
+for (const shaft of ['fishing-mace', 'bshuakauitl', 'hachutuTorchStaff']) {
+  const assembled = api.itemKey(shaft, 'dagger', 'nativeCopper'); // The dagger is normally thrusting, but its blade points sideways from this sweeping haft.
+  assert.equal(api.isDisallowed(shaft, 'dagger'), false, 'Side-mounted blade test must be a forgeable pair');
+  assert.equal(api.settings(shaft, 'dagger').animation, 'thrust', 'Authoring data remains untouched by the effective attack choice');
+  assert.equal(defs[assembled].animStyle, 'sweep', shaft + ' must sweep with a sideways tang');
+  assert.equal(defs[assembled].comboStyle, 'sweep', shaft + ' must select the matching sweeping combo');
+}
+assert.equal(defs[api.itemKey('fishing-mace', 'warhammer', 'nativeCopper')].animStyle, 'thrust',
+  'Weighted heads on an eye mount do not inherit the sideways-tang restriction');
+assert.equal(defs[api.itemKey('fishing-spear', 'dagger', 'nativeCopper')].animStyle, 'thrust',
+  'Straight tangs retain their authored thrust, even on normally sweeping hafts');
+const straightened = plain(angledMotion); // Changing the effective tang direction must change the resulting animation.
+const maceTang = straightened.shafts['fishing-mace'].mounts.find(mount => mount.type === 'tang'); // Only this head attachment is straightened.
+maceTang.end = { x: maceTang.start.x, y: maceTang.start.y - 40 };
+api.replace(straightened); api.registerDefinitions(defs, shapes, metals, ['nativeCopper']);
+assert.equal(defs[api.itemKey('fishing-mace', 'dagger', 'nativeCopper')].animStyle, 'thrust',
+  'Straightening an angled tang restores its explicit thrust animation');
+const thrustHaft = plain(angledMotion); // Thrusting donors are intentionally exempt from the sweeping-haft policy.
+const daggerTang = thrustHaft.shafts.dagger.mounts.find(mount => mount.type === 'tang'); // Rotate this test-only dagger attachment sideways.
+daggerTang.end = { x: daggerTang.start.x + 40, y: daggerTang.start.y };
+api.replace(thrustHaft); api.registerDefinitions(defs, shapes, metals, ['nativeCopper']);
+assert.equal(defs[api.itemKey('dagger', 'dagger-sword', 'nativeCopper')].animStyle, 'thrust',
+  'A naturally thrusting haft remains thrusting even if its tang turns sideways');
+api.replace(olderMotion); api.registerDefinitions(defs, shapes, metals, ['nativeCopper']); // Restore the real catalog for the remaining Foundry transaction.
 const spearInventory = { gold: 100, pineLog: 20, bar_nativeCopper: 10 }, spearGear = { tools: {} }; // The allowed spear/hammer path must actually craft, not merely appear unlocked.
 const spearWithEye = plain(api.getConfig()); // Give this thrusting haft an additional sleeve for hammer heads.
 spearWithEye.shafts['fishing-spear'].mounts.push({ type: 'eye', start: { x: 199, y: 834 }, end: { x: 199, y: 754 } });
 api.replace(spearWithEye);
-window.FoundryShop.init({ inventory: spearInventory, TOOL_ITEM_DEFS: defs, UNLOCKED_TOOL_SHAPES: ['fishingspear', 'warhammer'], VERDIGRIS_METAL_KEYS: ['nativeCopper'], getGearInventory: () => spearGear,
-  metalBarItemKey: metal => `bar_${metal}`, clampInventoryStack() {}, saveGearInventory() {}, buildInventoryGrid() {}, buildEquipmentSlots() {}, saveMemberWorldData() {} });
+window.FoundryShop.init({ inventory: spearInventory, TOOL_ITEM_DEFS: defs, UNLOCKED_TOOL_SHAPES: ['fishingspear', 'warhammer'], VERDIGRIS_METAL_KEYS: ['nativeCopper'], METAL_DEFS: { nativeCopper: { tier: 1, label: 'Native Copper' } }, getGearInventory: () => spearGear,
+  metalBarItemKey: metal => `bar_${metal}`, clampInventoryStack() {}, saveGearInventory() {}, setToolReinforcement(itemKey, rank) { assert.equal(rank, 0); }, buildInventoryGrid() {}, buildEquipmentSlots() {}, saveMemberWorldData() {} });
 assert.equal(window.FoundryShop.craft('fishing-spear', 'warhammer', 'nativeCopper').ok, true);
 assert.equal(spearGear.tools[spearHammer], true); assert.equal(spearInventory.gold, 60);
 console.log('Foundry/modular weapons: transactions, unlocks, save/restore, damage, donor grips/scales and override inheritance passed.');

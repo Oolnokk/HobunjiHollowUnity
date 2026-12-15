@@ -58,11 +58,9 @@
     };
   }
 
-  function appendPixelProbeDiagnostics() {
-    const report = document.getElementById('debugProbeResult');
-    const text = report?.textContent || '';
-    if (!report || !text.startsWith('Pixel Probe report') || text.includes(SECTION) || !inRuin()) return;
-    const data = snapshot();
+  function formatReportLines() {
+    const data = snapshot(); // Occupancy diagnostics belong to the current ruin only.
+    if (!data.active) return [];
     const lines = ['', SECTION];
     if (!data.occupancy && data.revision == null) {
       lines.push('Shared occupancy snapshot: unavailable');
@@ -70,31 +68,13 @@
       const render = window.DevRandomRuinWallRenderProxy?.snapshot?.() || null; // Direct-source visibility counts make missing puzzle parts diagnosable on mobile without rebuilding geometry.
       lines.push(`Snapshot revision: ${data.revision} aggregateGameplayBlockers=${data.aggregateBlockers}`);
       lines.push(`Tiles: redBlocked=${data.counts.blocked} greenActivators=${data.counts.causes} blueMechanisms=${data.counts.effects}`);
-      if (render) lines.push(`Native puzzle render: doors=${render.visibleDoorSources}/${render.sourceDoorMeshes} arches=${render.visibleDoorArchSources}/${render.sourceDoorArchMeshes} normalized=${render.normalizedDoorAssemblies} activators=${render.visibleActivatorSources}/${render.sourceActivatorMeshes} culled=${render.frustumCulledSources}/${render.nativeSourceMeshCount} proxies=${render.totalProxyCount}`);
+      if (render) lines.push(`Native puzzle render: doors=${render.visibleDoorSources}/${render.sourceDoorMeshes} arches=${render.visibleDoorArchSources}/${render.sourceDoorArchMeshes} normalized=${render.normalizedDoorAssemblies} activators=${render.visibleActivatorSources}/${render.sourceActivatorMeshes} culled=${render.frustumCulledSources}/${render.nativeSourceMeshCount} wallExempt=${render.wallFrustumExemptSources}/${render.sourceWalls} instanceBounds=${render.nativeBoundedInstances}/${render.nativeInstanceMeshes} unsafeInstanceCull=${render.unsafeCulledInstances} proxies=${render.totalProxyCount}`);
       lines.push(`Player: ${data.player ? `${data.player.x.toFixed(3)},${data.player.z.toFixed(3)}` : 'unavailable'} tile=${data.playerTile || 'unknown'} sources=${data.blockedAtPlayer.join(',') || 'none'}`);
       try{lines.push('Voxel collision: '+JSON.stringify(window.DevRandomRuin?.debugPlayerCollision?.()||null));}catch(error){lines.push('Voxel collision: error '+error.message);}
       lines.push(`Nearby red tiles: ${data.nearby.length ? data.nearby.map(entry => `${entry.tile}[${entry.sources.join(',')}]`).join(' | ') : 'none within 2 tiles'}`);
     }
-    report.textContent = text + lines.join('\n');
+    return lines;
   }
 
-  let observer = null; // Watches the existing Pixel Probe report without adding another debug UI.
-  function installProbeObserver() {
-    const report = document.getElementById('debugProbeResult');
-    if (!report || observer) return false;
-    observer = new MutationObserver(appendPixelProbeDiagnostics);
-    observer.observe(report, { childList:true, subtree:true, characterData:true });
-    appendPixelProbeDiagnostics();
-    return true;
-  }
-
-  if (!installProbeObserver()) {
-    const timer = setInterval(() => { if (installProbeObserver()) clearInterval(timer); }, 250);
-    setTimeout(() => clearInterval(timer), 15000);
-  }
-
-  window.DevRandomRuinCollisionPrecision = Object.freeze({
-    snapshot,
-    appendPixelProbeDiagnostics,
-  });
+  window.DevRandomRuinCollisionPrecision = Object.freeze({ snapshot, formatReportLines });
 })();

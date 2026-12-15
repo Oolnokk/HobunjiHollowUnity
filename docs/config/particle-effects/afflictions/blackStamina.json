@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "id": "status-blackStamina",
+  "name": "Black Stamina",
+  "seed": 3703184385,
+  "layers": [
+    {
+      "name": "Short pale exhaustion breath puffs",
+      "type": "magic",
+      "magicId": "air-puff",
+      "anchor": "mouth",
+      "anchors": [],
+      "distribution": "point",
+      "radius": 0,
+      "space": "released",
+      "start": 0,
+      "duration": 3.6,
+      "burst": 0,
+      "rate": 2.2,
+      "life": 0.48,
+      "lifeRandom": 0.1,
+      "size": 0.17,
+      "sizeRandom": 0.14,
+      "speed": 0.28,
+      "spread": 0.3,
+      "gravity": -0.6,
+      "drag": 1.2,
+      "spin": 0,
+      "colorA": "#f3f5f4",
+      "colorB": "#c7d1d4",
+      "blend": "normal",
+      "glow": 0,
+      "opacity": 0.85,
+      "opacityCurve": [
+        0.25,
+        1,
+        0.8,
+        0.35,
+        0
+      ],
+      "sizeCurve": [
+        0.38,
+        0.8,
+        1,
+        1.28,
+        1.5
+      ],
+      "glowCurve": [
+        0.25,
+        1,
+        0.8,
+        0.4,
+        0
+      ],
+      "inheritRotation": false,
+      "inheritScale": true,
+      "offset": [
+        0,
+        0.015,
+        0.04
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "motion": "linear",
+      "orientation": "fixed",
+      "orientationOffset": 0,
+      "stretch": 1.15,
+      "outline2D": false,
+      "outlineThickness": 6,
+      "occludesActor": true
+    }
+  ],
+  "effectMode": "cycle"
+}

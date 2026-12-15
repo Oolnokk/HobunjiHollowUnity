@@ -86,8 +86,32 @@ assert(eyes.every(mesh => mesh.material.map.name === 'flying-animal-eyes-blink')
 rig.update(camera, 'flap', 0.4, false, false);
 assert(eyes.every(mesh => mesh.material.map.name === 'flying-animal-eyes'),
   'the eyes reopen on both faces together');
+// Deliberately nonzero deadzone correction must not counter-rotate the
+// authored impact pivot. This tests the actual wing renderer, not a stub.
+win.PerpRotation.perpClamp = () => ({ effectiveTarget: .3 });
+rig.update(camera, 'glide', .5, false, false, 0, false);
+assert.equal(rig.yaw.rotation.y, .3);
+assert.equal(rig.pitch.rotation.x, .3);
+rig.update(camera, 'glide', .5, false, false, 0, true);
+assert.equal(rig.yaw.rotation.y, 0);
+assert.equal(rig.pitch.rotation.x, 0);
+rig.update(camera, 'glide', .5, false, false, 0, false);
+assert.equal(rig.yaw.rotation.y, .3, 'camera deadzone correction resumes after impact');
+win.PerpRotation.perpClamp = () => ({ effectiveTarget: 0 });
 rig.dispose();
 assert(textures.every(texture => texture.disposed), 'all shared eye and body textures are released when the bird despawns');
+
+const maskedRig = win.FlyingAnimalRig.create({}, {flying:img,perched:img,wings:img,glowFlying:img,glowPerched:img,patternFlying:img,patternPerched:img,detailFlying:img,detailPerched:img}); // Exercise the real Skeeri optional-layer assembly.
+const masked = maskedRig.pitch.children.filter(mesh=>mesh.userData.flyingAnimalEyeOverlay || mesh.userData.flyingAnimalPatternOverlay || mesh.userData.flyingAnimalDetailOverlay);
+assert.equal(masked.length,6);
+const frontOffsets = masked.map(mesh=>mesh.position.z); // The six layers must maintain their authored separation on either camera side.
+maskedRig.update(camera,'perched',0,false);
+assert.deepEqual(masked.map(mesh=>mesh.position.z),frontOffsets);
+maskedRig.update({getWorldPosition(vec){vec.set(0,0,-3);}},'perched',0,false);
+assert.deepEqual(masked.map(mesh=>mesh.position.z),frontOffsets.map(z=>-z),'back view puts all tinted layers in front of the body');
+maskedRig.update(camera,'perched',0,false);
+assert.deepEqual(masked.map(mesh=>mesh.position.z),frontOffsets,'returning to the front restores the same layer order');
+maskedRig.dispose();
 
 const lightWindow = { THREE: { Vector3: Vec } }; // Cave policy code is evaluated without creating renderer resources.
 vm.runInNewContext(fs.readFileSync('docs/js/cloud-forest-fog.js', 'utf8'),

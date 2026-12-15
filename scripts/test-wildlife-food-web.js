@@ -51,11 +51,10 @@ const notPrey = creature('nazgraku', 25, 20);
 api.updateThreats(nelk, 1, [nelk, notPrey], [], [], ctx);
 assert.equal(nelk.state, 'idle', 'Nelk does not blindly chase all neutral grazing animals');
 
-// Being attacked triggers an active defensive counterattack, not hunting
-// other species or converting Puktuk into a new "predator" diet class.
+// Being attacked triggers a retreat, not a defensive counterattack.
 api.onSkirmishHit(nelk, puktuk);
-assert.equal(puktuk.state, 'patrol-chase');
-assert.equal(puktuk.targetCreature, nelk);
+assert.equal(puktuk.state, 'fleeing-low-health');
+assert.equal(puktuk.targetCreature, null);
 assert.equal(api.profile(puktuk).hunts, undefined);
 puktuk.state = 'idle'; puktuk.targetCreature = null;
 let moved = false, dug = false, chewed = false, completed = false;
@@ -108,10 +107,38 @@ assert(game.includes('WildlifeFoodWeb?.updateThreats'), 'Normal hostile AI calls
 assert(game.includes('WildlifeFoodWeb?.tickForage'), 'Normal hostile AI delegates foraging animation and movement');
 assert(game.includes("roamingForagerSpecies: ['nazgraku']"), 'Nazgraku occupies an independent Northern Cliffs forager slot');
 assert(game.includes("packSpecies: ['nelk']"), 'Western Slope explicitly registers Nelk as a hunter');
-assert(wildlife.includes('window.WildlifeFoodWeb?.onSkirmishHit'), 'Animal skirmishes allow defensive retaliation');
+assert(wildlife.includes('window.WildlifeFoodWeb?.onSkirmishHit'), 'Animal skirmishes delegate species-specific hit reactions');
 assert(wildlife.includes('roamingForagerSpecies'), 'Extra foragers do not replace Voorg-Ass herds');
 assert.match(wildlife, /const wildPackGenotype = denGenotype/, 'wild Nelk share exact inherited alleles with the guardian and offspring');
 assert.match(wildlife, /denKey, genotype: wildPackGenotype, visualSizeClass: speciesKey === 'nelk' \? 'large' : null/, 'wild Nelk adults keep Large presentation without changing genes');
 assert.match(game, /const visualGenotype = opts\.visualSizeClass && opts\.genotype/, 'the creature constructor separates adult display size from inheritable Size');
 assert.match(wildlife, /if \(herdGenotype\) herdGenotype\.sizeClass = 'large'/, 'wild Nazgraku continue spawning as Large foragers');
+// Run the real wildlife damage authority, not a duplicate implementation.
+vm.runInContext(wildlife,context,{filename:'wildlife-spawn.js'});
+const impacts=[]; // Exact requested damage and metadata at the native combat boundary.
+win.WildlifeSpawn.init({HOSTILE_BITE_KNOCKBACK_PX_S:15,damageCreature:(...args)=>impacts.push(args)});
+win.SharedHerdCombat={opposing:(a,b)=>!!a.herdKey&&!!b.herdKey&&a.herdKey!==b.herdKey,fighting:()=>false,eligible:()=>false,controlled:()=>false};
+const predator={x:1,y:2,def:{attackTag:'sharp'},herdKey:'a'};
+const neutral={health:22,maxHealth:100};
+const rival={...neutral,herdKey:'b'};
+const damageApi=win.WildlifeSpawn;
+assert(!damageApi.isLethalWildlifeEncounter(predator,neutral),'ordinary wildlife remains nonlethal');
+assert(damageApi.isLethalWildlifeEncounter(predator,rival),'opposing herds use lethal combat');
+assert(damageApi.isLethalWildlifeEncounter(predator,{isCompanion:true}));
+assert(damageApi.isLethalWildlifeEncounter(predator,{isBandit:true}));
+assert(!damageApi.isLethalWildlifeEncounter(predator,{isNpcWalker:true}));
+const namedImpact={knockback:222,options:{tag:'blunt',afflictionBonuses:{test:1},footingDamageMultiplier:80}};
+damageApi.applyWildlifeSkirmishDamage(predator,neutral,99,namedImpact);
+assert.equal(impacts[0][1],10,'ordinary named impact still obeys the preexisting 12% skirmish floor');
+assert.equal(impacts[0][4],222);
+assert.equal(impacts[0][5].tag,'blunt');
+assert.equal(impacts[0][5].footingDamageMultiplier,80);
+assert.equal(impacts[0][5].wildlifeSkirmishFloor,12);
+damageApi.applyWildlifeSkirmishDamage(predator,rival,99,namedImpact);
+assert.equal(impacts[1][1],99,'lethal herd impact is not clamped');
+assert.equal(impacts[1][5].factionCombat,true);
+assert.equal(impacts[1][5].attacker,predator);
+let wrapped=0; // Hyped echoes retain their own actor-local damage wrapper.
+damageApi.applyWildlifeSkirmishDamage(predator,rival,99,{...namedImpact,damageCreature:()=>wrapped++});
+assert.equal(wrapped,1);assert.equal(impacts.length,2);
 console.log('Wildlife food-web relationships and dig/defense regression passed');

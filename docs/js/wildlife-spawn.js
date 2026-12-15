@@ -129,14 +129,17 @@
     window.MootRegistration?.register?.(injectedDeps); // Independent Northern Cliffs grazing groups and usable Ranch starter; no den insertion.
     window.TzatzulRegistration?.register?.(injectedDeps); // Species registration is synchronous, like Voorg-Ass; actual nesting is separate.
     window.SkeeriRuins?.register?.(injectedDeps); // The shared wildlife creature factory also recognizes ruin-only Skeeri species.
+    window.SkeeriLivestockRegistration?.register?.(injectedDeps); // Independent tame Skeeri and their fertile egg inventory items.
     window.PingdortRegistration?.register?.(injectedDeps); // Native Pingdort sprites, fertile eggs, farm livestock and companion sizes.
     window.TzatzulLiveVisuals?.init?.(injectedDeps);
     window.TzatzulRegistration?.registerPeck?.(); // Ensure the authored hatchling attack exists after Combat initialization.
     window.TzatzulFlightRuntime?.init?.(injectedDeps); // Shared wildlife population and movement owner.
     window.SkeeriRuins?.init?.(injectedDeps); // No extra RAF: the existing wildlife tick owns Skeeri flight.
+    window.SkeeriLivestockRegistration?.init?.(injectedDeps); // Reuse the wildlife inventory/save seam for ruin nest eggs.
     window.PingdortFlocks?.init?.(injectedDeps); // Native wild flock and companion attack owners use the shared combat/world clock.
     window.TzatzulNestEncounter?.init?.(injectedDeps); // Indoor boss encounter uses the same hostile roster and wildlife tick. // The canonical wildlife update tick will own bird-rig promotion, animation and disposal.
     deps = injectedDeps;
+    if(deps.herdMigrationEnabled)window.HerdMigration?.init(deps); // Production opts into the fixed population; isolated legacy tools retain their explicit fixtures.
     installDenTurnoverDeathHook();
   }
 
@@ -164,6 +167,20 @@
   const VOORG_ASS_SPECIES = 'voorg-ass'; // Exterior-only herd species; deliberately excluded from cavern den population selection.
   const VOORG_ASS_HERD_MOTHER_SPECIES = 'voorg-ass-herd-mother'; // Uses Voorg-Ass art/genetics but carries the herd's recoverable babies.
   const VOORG_ASS_BABY_ITEM_KEY = 'voorgAssBaby'; // Added to the Herd-Mother corpse only after she has been killed.
+  const MOOT_SPECIES = 'moot'; // Shares the Northern Cliffs' daily rotating herd slots with Voorg-Ass.
+  const MOOT_HERD_MOTHER_SPECIES = 'moot-herd-mother'; // Exterior mother variant with Moot art, genes, and corpse products.
+  const MOOT_BABY_ITEM_KEY = 'mootBaby'; // The same deployable farm baby item already registered by MootRegistration.
+  const ROAMING_HERD_MOTHERS = Object.freeze({ // Single species-specific mapping used by wild mothers, their carried babies, and the nursery audit.
+    [VOORG_ASS_SPECIES]: Object.freeze({ kind: VOORG_ASS_HERD_MOTHER_SPECIES, babyItemKey: VOORG_ASS_BABY_ITEM_KEY }),
+    [MOOT_SPECIES]: Object.freeze({ kind: MOOT_HERD_MOTHER_SPECIES, babyItemKey: MOOT_BABY_ITEM_KEY }),
+    puktuk: Object.freeze({kind:'puktuk',babyItemKey:'puktukBaby'}),
+    'uumkaoii-wild': Object.freeze({kind:'uumkaoii-wild-den-mother',babyItemKey:'uumkaoiiEgg'}), // Reuse the authored mother rig and fertile egg type.
+  });
+  function roamingSpeciesFor(creature) { // Normalizes the variant only for renderer/rig lookup and herd census; keeps its corpse identity intact.
+    const kind = creature?.creatureKey;
+    if(kind==='uumkaoii-wild-den-mother')return 'uumkaoii-wild';
+    return kind === VOORG_ASS_HERD_MOTHER_SPECIES ? VOORG_ASS_SPECIES : kind === MOOT_HERD_MOTHER_SPECIES ? MOOT_SPECIES : kind;
+  }
   const ROAMING_HERD_SIZE_MIN = 8;
   const ROAMING_HERD_SIZE_MAX = 12;
   const ROAMING_HERD_WANDER_TILES = 7; // Passed onto each member so game.js's ordinary wanderTick keeps the herd mobile over a broad cliff territory.
@@ -185,37 +202,43 @@
   // WILDLIFE_HP_FLOOR_FRACTION, and forces the target into
   // 'fleeing-low-health' once it's hurt enough, even if it was already
   // below threshold before this hit.
-  function applyWildlifeSkirmishDamage(attacker, target, amount) {
+  function isLethalWildlifeEncounter(attacker,target) {
+    return !!target && !target.isNpcWalker && (
+      target.isCompanion && !target.banditCompanion ||
+      window.SharedHerdCombat?.opposing(attacker,target) ||
+      window.SharedHerdCombat?.fighting(attacker) && window.SharedHerdCombat?.eligible(attacker) ||
+      target.isBandit === true || target.isTribeHunter === true || target.isPorakanekiHunter === true || target.banditCompanion === true
+    );
+  }
+
+  function skirmishHealthFloor(target){return Math.max(0,Number(target?.maxHealth)||0)*WILDLIFE_HP_FLOOR_FRACTION;} // One authored floor for bite, grip and release damage.
+
+  function applyWildlifeSkirmishDamage(attacker, target, amount, impact = null) {
+    const damage = impact?.damageCreature || deps.damageCreature; // Native special may provide its actor-local Hyped damage owner.
+    const knockback = impact?.knockback ?? deps.HOSTILE_BITE_KNOCKBACK_PX_S;
+    const sourceX=impact?.sourceX??attacker.x,sourceY=impact?.sourceY??attacker.y; // Projectile and burrow impacts preserve their actual knockback origin.
+    const opts = { ...impact?.options, tag: impact?.options?.tag || attacker.def?.attackTag || 'sharp', attacker }; // Named hit retains its authored type and buildup.
     if (target?.isNpcWalker) return window.WildlifeFoodWeb?.npcWalkerStrike?.(attacker, target) || false; // Named scheduling walkers lack Combat Health; defend/scare without inflicting fabricated damage.
     // Player-owned animal companions are real hostile targets of predator bites, not wildlife sparring prey.
     if (target?.isCompanion && !target.banditCompanion) {
-      deps.damageCreature(target, Math.max(0, amount), attacker.x, attacker.y, deps.HOSTILE_BITE_KNOCKBACK_PX_S, {
-        tag: attacker.def?.attackTag || 'sharp', attacker,
-      });
+      damage(target, Math.max(0, amount), sourceX, sourceY, knockback, opts);
       return;
     }
-    const factionTarget = target?.isBandit === true || target?.isTribeHunter === true || target?.isPorakanekiHunter === true || target?.banditCompanion === true;
-    if (factionTarget) {
-      // Predator-vs-humanoid encounters are real observed combat, not the
-      // abstract non-lethal wildlife sparring model. They can kill either
-      // faction, but remain tagged actor-vs-actor so Porakaneki reputation
-      // never mistakes a predator hit for player aggression.
-      deps.damageCreature(target, Math.max(0, amount), attacker.x, attacker.y, deps.HOSTILE_BITE_KNOCKBACK_PX_S, {
-        tag: attacker.def?.attackTag || 'sharp',
-        friendlyFire: true,
-        factionCombat: true,
-        attacker,
-      });
+    if (isLethalWildlifeEncounter(attacker,target)) {
+      // Real herd/faction combat uses ordinary death authority, not the skirmish floor.
+      damage(target,Math.max(0,amount),sourceX,sourceY,knockback,{...opts,friendlyFire:true,factionCombat:true});
       return;
     }
-    const floor = target.maxHealth * WILDLIFE_HP_FLOOR_FRACTION;
+    const floor = skirmishHealthFloor(target);
     const clamped = Math.max(0, Math.min(amount, target.health - floor));
-    if (clamped > 0) deps.damageCreature(target, clamped, attacker.x, attacker.y, deps.HOSTILE_BITE_KNOCKBACK_PX_S, { tag: attacker.def?.attackTag || 'sharp', attacker, wildlifeSkirmishFloor: floor }); // Scent damage obeys the existing nonlethal wildlife floor.
+    if (clamped > 0) damage(target, clamped, sourceX, sourceY, knockback, {...opts, wildlifeSkirmishFloor: floor }); // Scent damage obeys the existing nonlethal wildlife floor.
+    if (window.SharedHerdCombat?.controlled(target)) return; // A group decision cannot be overridden by an individual skirmish.
     if (target.health > 0 && target.health / target.maxHealth <= WILDLIFE_FLEE_HP_THRESHOLD) {
+      if (target.state === 'herd-panic' || window.WildlifeThreatResponse?.fleeAttacker?.(target, attacker)) return;
       target.state = 'fleeing-low-health';
       target.targetCreature = null;
     } else {
-      window.WildlifeFoodWeb?.onSkirmishHit?.(attacker, target); // A Puktuk fights its Nelk hunter back unless genuinely wounded enough to flee.
+      window.WildlifeFoodWeb?.onSkirmishHit?.(attacker, target); // Passive Puktuk flees its Nelk hunter instead of starting a counterattack.
     }
   }
 
@@ -323,6 +346,10 @@
   const roamingHerdEverSpawned = new Set(); // Used to avoid refilling a partially/wiped herd immediately during the same day.
   const roamingHerdLastKnownAlive = new Map(); // Herd-key -> prior alive state, mirroring denLastKnownAlive.
   const pendingRoamingHerdRespawn = new Set(); // Cleared with the other wildlife respawn gates when a new day begins.
+  const herdSpeciesBySlot = new Map(); // Keeps each herd slot's species stable within a single day, even if a herd is defeated.
+  const deferredHerdTurnover = new Map(); // Herd key -> zone id for herds too close to the player to vanish at midnight.
+  const ROAMING_HERD_VISIBILITY_TILES = 24; // Midnight preserves a whole herd if any living member is within this conservative player radius.
+  let lastRoamingHerdMidnight = null; // World-aware civil-midnight identity; ignores repeated midnight-review callbacks.
 
   function denKeyFor(zoneId, den) { return `${zoneId}:${den.id}`; }
 
@@ -396,11 +423,11 @@
     return record ? { stage:record.stage, daysRemaining:record.daysRemaining, generation:Number(record.generation)||0, motherDefeated:!!record.motherDefeated, name:record.name || null, clutch:record.clutch ? JSON.parse(JSON.stringify(record.clutch)) : null } : null;
   }
 
-  function updateDenClutchState(cavernMapId, nest) {
+  function updateDenClutchState(cavernMapId, nest, { persist = true } = {}) {
     const record = ensureActiveDenTurnoverRecord(cavernMapId, { persist: false }); // Clutch contents survive revisits/reloads until this cave expires.
     if (!record || !nest) return false;
     record.clutch = { remaining:Math.max(0, Math.floor(Number(nest.remaining) || 0)), itemKey:String(nest.itemKey || ''), liveBirth:!!nest.liveBirth, genotype:nest.genotype || null };
-    persistDenTurnover();
+    if (persist) persistDenTurnover(); // Transactional nest pickups already wrote this clutch together with bag and genes; other callers retain immediate persistence.
     return true;
   }
 
@@ -574,16 +601,14 @@
     }
   }
 
-  function rectsOverlap(a, b, margin = 0) {
-    return a.x - margin < b.x + b.w && a.x + a.w + margin > b.x
-      && a.y - margin < b.y + b.h && a.y + a.h + margin > b.y;
+  function rectsOverlap(a,b,margin=0) {
+    return window.WildernessPlacementRules.rectsOverlap(a,b,margin);
   }
 
   function largestWalkableDenComponent(layout, tileMap) {
     const walkable = new Set(); // Runtime movement-equivalent terrain used to reject isolated relocation pockets without rebuilding generator navigation.
     for (const [key, tile] of tileMap) {
-      const type = String(tile?.type || '').toLowerCase();
-      if (type === 'rock' || type === 'shrub' || tile?.incline || tile?.mapBoundary || tile?._banditTentCollisionId) continue;
+      if (!window.WildernessPlacementRules.denConnectivityAllowed(tile)) continue;
       walkable.add(key);
     }
     let largest = new Set();
@@ -677,8 +702,7 @@
     cells.push({ col: mouth.x, row: mouth.y });
     for (const cell of cells) {
       const tile = tiles.get(`${cell.col},${cell.row}`);
-      if (!tile || String(tile.type || '').toLowerCase() !== 'grass') return false;
-      if (tile.mapBoundary || tile.generatedObjectId || tile.generatedObjectType || tile.water || tile.waterfall || tile.incline || tile.ramp || tile.path || tile.invisiblePath || tile.bridge || tile.navBridge) return false;
+      if (!window.WildernessPlacementRules.runtimeDenTerrainAllowed(tile)) return false;
       const elev = Number(tile.elevTier ?? tile.elevation ?? tile.height ?? 0);
       minElev = Math.min(minElev, elev);
       maxElev = Math.max(maxElev, elev);
@@ -798,7 +822,21 @@
   }
 
   function rebuildDenTerrainChunks(zoneId, oldDen, den) {
-    const rebuild = window.WildernessChunks?.rebuildZone;
+    const chunks = window.WildernessChunks;
+    if (typeof chunks?.rebuildZoneTiles === 'function') {
+      const tiles = []; // Union the entire old and new edited footprints, not just their centers.
+      for (const site of [oldDen, den]) {
+        if (!site) continue;
+        const x = Number(site.x), y = Number(site.y);
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        const w = Math.max(1, Number(site.w)||1), h = Math.max(1, Number(site.h)||1);
+        for (let row = y; row < y+h; row++) for (let col = x; col < x+w; col++) tiles.push({ col, row });
+      }
+      chunks.rebuildZoneTiles(zoneId, tiles, 'den-relocation');
+      return;
+    }
+    // Compatibility with older cached streaming modules.
+    const rebuild = chunks?.rebuildZone;
     if (typeof rebuild !== 'function') return;
     if (oldDen) rebuild(zoneId, Number(oldDen.x) + (Number(oldDen.w)||1) * .5, Number(oldDen.y) + (Number(oldDen.h)||1) * .5);
     if (den) rebuild(zoneId, Number(den.x) + (Number(den.w)||1) * .5, Number(den.y) + (Number(den.h)||1) * .5);
@@ -869,6 +907,7 @@
     record.collapseMidnight = null;
     record.generation = Math.max(0, Number(record.generation)||0) + 1;
     record.genotypes = {};
+    delete record.wildlifeTier; // A relocated bloodline rolls its own danger at the next generation.
     delete record.collapseEscapeVisual; // Removes legacy collapse presentation metadata from migrated saves.
     record.x = Number(den.x); record.y = Number(den.y);
     record.mouthAnchor = { ...den.mouthAnchor };
@@ -903,6 +942,8 @@
     ensureDenTurnoverLoaded();
     const ordinal = Math.floor(Number(midnight)); // Civil midnight ordinal supplied by the shared day-review clock for natural and sleep/wait passage.
     if (!Number.isFinite(ordinal)) return [];
+    if(deps.herdMigrationEnabled&&window.HerdMigration)window.HerdMigration.sync(currentDenTurnoverIdentity().key,ordinal);
+    else rotateRoamingHerdsAtMidnight(ordinal); // Daily herd species reroll is driven by real civil midnight, not the 06:00 den replenishment gate.
     for (const record of denTurnoverByKey.values()) {
       if (record.reviewMidnight === ordinal) continue; // Repeated gate calls and reloads cannot charge another day.
       if (record.enteredCivilDay != null && ordinal >= record.firstMidnight) {
@@ -1064,7 +1105,7 @@
       .map(record => ({
         denKey:record.denKey, zoneId:record.zoneId, denId:record.denId,
         stage:record.stage, daysRemaining:record.daysRemaining,
-        generation:Number(record.generation)||0, x:record.x, y:record.y,
+        generation:Number(record.generation)||0, wildlifeTier:record.wildlifeTier ?? null, x:record.x, y:record.y,
         name:record.name || 'Unexplored cave', entered:record.enteredCivilDay != null, motherDefeated:!!record.motherDefeated, collapseMidnight:record.collapseMidnight ?? null, queued:record.stage === 'ready', protected:caveZoneOccupied(record.zoneId), latestChange:'Cave timers begin at the first midnight after entry; collapse and relocation wait until the entire wilderness zone is unoccupied.',
       }));
   }
@@ -1153,6 +1194,32 @@
     return _denGenotypes.get(key);
   }
 
+  function wildlifeTierAt(zoneId, x, y, kind, genotype, random) {
+    const layout = deps?.zoneLayouts?.get?.(zoneId), zdef = deps?.EXTERIOR_ZONES?.[zoneId];
+    const entryX = layout?.toTownExit?.col ?? zdef?.entryCol;
+    const entryY = layout?.toTownExit?.row ?? zdef?.entryRow;
+    const geographicTier = Number.isFinite(entryX) && Number.isFinite(entryY) && Number.isFinite(x) && Number.isFinite(y)
+      ? Math.floor(Math.hypot(x - entryX, y - entryY) / 12) : 0; // Same distance step as bandit camps.
+    return window.EnemyTierProgression?.wildlifeTier?.(kind, genotype, geographicTier, random) ?? 0;
+  }
+  function getOrMakeDenDangerTier(cavernMapId, kind, genotype, zoneId, x, y) {
+    const record = turnoverRecordForCavern(cavernMapId) || ensureActiveDenTurnoverRecord(cavernMapId, { persist: false });
+    if (Number.isInteger(record?.wildlifeTier)) return window.EnemyTierProgression?.clampTier?.(record.wildlifeTier) ?? record.wildlifeTier;
+    const rng = window.WildernessMapGenerator?.makeRng?.(cavernMapId + '|danger|' + (record?.generation || 0)) || deps.rnd;
+    const resolvedZone = record?.zoneId ?? zoneId ?? _denCavernZoneOf.get(cavernMapId); // Interior-first entry still uses its exterior distance.
+    const denId = _denCavernDenIdOf.get(cavernMapId);
+    const layout = deps?.zoneLayouts?.get?.(resolvedZone);
+    const site = record || (layout?.caveAnchors || layout?.dens)?.find(d => String(d.id) === String(denId));
+    const siteX = site ? Number(site.x) + (Number(site.w) || 1) * .5 : x;
+    const siteY = site ? Number(site.y) + (Number(site.h) || 1) * .5 : y;
+    const tier = wildlifeTierAt(resolvedZone, siteX, siteY, kind, genotype, rng);
+    if (record) {
+      record.wildlifeTier = tier; // Stored alongside family genotype; exterior and interior share one immutable level.
+      persistDenTurnover();
+    }
+    return tier;
+  }
+
   // Forgets all pack/respawn bookkeeping for a zone whose terrain (and
   // therefore den ids) just got regenerated (see game.js's
   // performTothalShift) — otherwise stale keys from the previous
@@ -1176,6 +1243,8 @@
     for (const key of roamingHerdEverSpawned) if (key.startsWith(herdPrefix)) roamingHerdEverSpawned.delete(key);
     for (const key of pendingRoamingHerdRespawn) if (key.startsWith(herdPrefix)) pendingRoamingHerdRespawn.delete(key);
     for (const key of [...roamingHerdLastKnownAlive.keys()]) if (key.startsWith(herdPrefix)) roamingHerdLastKnownAlive.delete(key);
+    for (const key of [...herdSpeciesBySlot.keys()]) if (key.startsWith(herdPrefix)) herdSpeciesBySlot.delete(key);
+    for (const key of [...deferredHerdTurnover.keys()]) if (key.startsWith(herdPrefix)) deferredHerdTurnover.delete(key);
     // Den ids (e.g. "animalDen_3") are assigned sequentially per zone
     // generation, so a fresh Tothal Shift very likely reuses an old
     // den's exact id — without this, that den's cavern would keep
@@ -1192,13 +1261,68 @@
   }
 
   function isDenPackAlive(denKey) {
-    for (const c of deps.hostileObjects) if (c.denKey === denKey && c.health > 0) return true;
+    if (window.HarlyaoNightMarch?.hasShelteredNativePack?.(denKey)) return true;
+    for (const c of deps.hostileObjects) if ((c.denKey === denKey || c.veteranSourceDenKey === denKey) && c.health > 0) return true;
     return false;
   }
 
 
+  function removeRoamingHerdSlot(herdKey) {
+    let removed = 0; // Count used by midnight diagnostics; not required for the ordinary spawn loop.
+    for (const creature of [...deps.hostileObjects]) {
+      if (creature.herdKey !== herdKey || creature.health <= 0) continue; // Solitary veterans and lootable corpses survive herd rotation.
+      deps.hostileObjects.delete(creature);
+      deps.despawnCreature?.(creature); // Use the existing full scene/rig cleanup, never only remove an actor from the Set.
+      removed++;
+    }
+    roamingHerdEverSpawned.delete(herdKey);
+    roamingHerdLastKnownAlive.delete(herdKey);
+    pendingRoamingHerdRespawn.delete(herdKey);
+    herdSpeciesBySlot.delete(herdKey);
+    return removed;
+  }
+
+  function finishDeferredHerdTurnovers(activeZone) {
+    for (const [key, zoneId] of deferredHerdTurnover) {
+      if (zoneId === activeZone || window.HarlyaoNightMarch?.suppressesExterior?.(zoneId)) continue; // A sheltered herd must not be deleted when the player enters its den.
+      removeRoamingHerdSlot(key);
+      deferredHerdTurnover.delete(key);
+    }
+  }
+
+  function rotateRoamingHerdsAtMidnight(ordinal) {
+    if (!deps?.EXTERIOR_ZONES || !Number.isFinite(ordinal)) return;
+    const midnightKey = `${currentDenTurnoverIdentity().key}:${ordinal}`; // Includes save identity so switching worlds never inherits an old day's turnover gate.
+    if (lastRoamingHerdMidnight === midnightKey) return;
+    lastRoamingHerdMidnight = midnightKey;
+    let distant = 0, nearby = 0; // Mobile debug log summarizes the two different turnover outcomes without exposing every actor.
+    const activeZone = deps.getCurrentArea?.(); // Map where proximity can protect living herds from instant removal.
+    const player = deps.player; // World-space player position provided by the existing WildlifeSpawn init dependencies.
+    const limitSq = (deps.TILE * ROAMING_HERD_VISIBILITY_TILES) ** 2; // Squared threshold avoids unnecessary square roots.
+    for (const [zoneId, zone] of Object.entries(deps.EXTERIOR_ZONES)) {
+      if (!zone?.roamingHerdSpecies?.length) continue;
+      const herdCount = Math.max(1, Math.floor(Number(zone.roamingHerdCount) || 1)); // Matches the real slot allocation, for all authored herd maps.
+      for (let i = 0; i < herdCount; i++) {
+        const key = roamingHerdKeyFor(zoneId, i); // Identifies only the rotating herd, never Nazgraku's reserved forager group.
+        let close = false; // Any living herd member close to the player preserves the entire herd.
+        if (zoneId === activeZone && player && Number.isFinite(player.x) && Number.isFinite(player.y)) {
+          for (const creature of deps.hostileObjects) {
+            if (creature.herdKey !== key || creature.health <= 0) continue;
+            const dx = creature.x - player.x, dy = creature.y - player.y; // Actor's actual position matters more than its original foliage anchor.
+            if (dx * dx + dy * dy <= limitSq) { close = true; break; }
+          }
+        } else if (zoneId === activeZone && (!player || !Number.isFinite(player.x) || !Number.isFinite(player.y))) {
+          close = isRoamingHerdAlive(key); // Missing player coordinates should never cause visible despawns in a partially initialized scene.
+        }
+        if (close) { deferredHerdTurnover.set(key, zoneId); nearby++; }
+        else { removeRoamingHerdSlot(key); deferredHerdTurnover.delete(key); distant++; }
+      }
+    }
+    window.__farmLog?.(`[herds] midnight=${ordinal} distantSlots=${distant} deferredNearby=${nearby} (nearby herds rotate on map exit)`, 'wildlife');
+  }
+
   function isRoamingHerdAlive(herdKey) {
-    for (const c of deps.hostileObjects) if (c.herdKey === herdKey && c.health > 0) return true;
+    for (const c of deps.hostileObjects) if ((c.herdKey === herdKey || c.veteranSourceHerdKey === herdKey) && c.health > 0) return true;
     return false;
   }
 
@@ -1213,6 +1337,7 @@
         x: (Number(centroid.x) + 0.5) * deps.TILE,
         y: (Number(centroid.y) + 0.5) * deps.TILE,
         tiles: patch.tiles,
+        patchId: patch.id, // Stable grazing footprint identity for shared herd encounters.
       };
     }
     const zdef = deps.EXTERIOR_ZONES?.[zoneId] || {};
@@ -1225,16 +1350,19 @@
     };
   }
 
-  function attachVoorgBabiesToMother(mother, babyCount) {
+  function attachRoamingHerdBabiesToMother(mother, babyCount) {
+    const speciesKey = roamingSpeciesFor(mother); // Controls the carrier's own saddle position, size ratios and genotype-tinted artwork.
+    if (!ROAMING_HERD_MOTHERS[speciesKey]) return 0;
+    for (const prior of mother?._carriedBabyVisuals || []) prior?.parent?.remove?.(prior); // Prevent duplicate babies on stream-out/stream-in or repeated visual promotion.
     const parent = mother?.avatarRef?.group;
     const front = mother?.avatarRef?.frontPlane;
     const back = mother?.avatarRef?.backPlane;
     const THREE_NS = window.THREE;
     if (!parent || !front || !back || !THREE_NS?.Group) return 0;
 
-    const saddle = window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.creatures?.[VOORG_ASS_SPECIES]?.anchors?.saddle?.position || { x: 0, y: 0.12, z: 0 };
-    const largeScale = window.CreatureGenetics?.creatureSizeScale?.(VOORG_ASS_SPECIES, 'large') || { x: 1, y: 1 };
-    const smallScale = window.CreatureGenetics?.creatureSizeScale?.(VOORG_ASS_SPECIES, 'small') || { x: 0.28, y: 0.28 };
+    const saddle = window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.creatures?.[speciesKey]?.anchors?.saddle?.position || { x: 0, y: 0.12, z: 0 };
+    const largeScale = window.CreatureGenetics?.creatureSizeScale?.(speciesKey, 'large') || { x: 1, y: 1 };
+    const smallScale = window.CreatureGenetics?.creatureSizeScale?.(speciesKey, 'small') || { x: 0.28, y: 0.28 };
     const ratioX = (Number(smallScale.x) || 0.28) / Math.max(0.001, Number(largeScale.x) || 1); // Converts the adult parent scale into the authored small-class visual size.
     const ratioY = (Number(smallScale.y) || 0.28) / Math.max(0.001, Number(largeScale.y) || 1); // Used independently because creature size profiles can be non-uniform.
     const offsets = [
@@ -1248,8 +1376,9 @@
     for (let i = 0; i < Math.max(0, Math.min(offsets.length, babyCount)); i++) {
       const [ox, oy, oz, yaw] = offsets[i];
       const baby = new THREE_NS.Group();
-      baby.name = `voorg_ass_carried_baby_${i + 1}`;
-      baby.userData.voorgAssCarriedBaby = true;
+      baby.name = `${speciesKey.replace(/-/g, '_')}_carried_baby_${i + 1}`;
+      baby.userData.herdCarriedBaby = true; // Both herd species use this generic marker for inspection.
+      if (speciesKey === VOORG_ASS_SPECIES) baby.userData.voorgAssCarriedBaby = true; // Preserve the original Voorg-Ass diagnostic marker.
       baby.add(front.clone(), back.clone()); // Shares the mother's geometry/material maps, so genotype tint/animation updates cost no new texture composites.
       baby.position.set((Number(saddle.x) || 0) + ox, (Number(saddle.y) || 0.12) + oy, (Number(saddle.z) || 0) + oz);
       baby.rotation.y = yaw;
@@ -1258,44 +1387,175 @@
       visuals.push(baby);
     }
     mother._carriedBabyVisuals = visuals;
+    // The initial idle-sprite opacity scan may finish *after* the babies are cloned.
+    // Match the parent's corrected plane offsets without starting another image scan
+    // (CreatureGroundAnchor shares the cached ratio and queued callbacks by URL).
+    const syncBabyGroundAnchors = () => { // Runs when the mother's plane offsets are ready; guards against retired/replaced rigs.
+      if (mother.avatarRef?.group !== parent || mother._carriedBabyVisuals !== visuals) return;
+      for (const baby of visuals) {
+        if (front.position && baby.children[0]?.position) baby.children[0].position.y = front.position.y;
+        if (back.position && baby.children[1]?.position) baby.children[1].position.y = back.position.y;
+      }
+    };
+    if (mother.def?.sprites?.idle && window.CreatureGroundAnchor?.resolveRatio) {
+      window.CreatureGroundAnchor.resolveRatio(mother.def.sprites.idle, syncBabyGroundAnchors);
+    }
     return visuals.length;
   }
 
-  function spawnRoamingHerd(zoneId, herdIndex, herdKey, speciesOverride = null, totalSlotsOverride = null) {
+  // Shared ground-wildlife placement: use the same terrain and actual mesa-shell
+  // footprint check as grounded creature knockback. The default covers the largest
+  // ordinary ground collision half-width; elevated nest owners bypass this helper.
+  function herdSpawnPosition(x, y, radius = deps.TILE * 0.45) {
+    const tile = deps.TILE; // Used for the bounded nearest-tile fallback.
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !(tile > 0)) return null;
+    const grid = window.GridTileAccessors?.getActiveGrid?.(); // Native boundary escape is for the player, never new wildlife.
+    const valid = (sx, sy) => {
+      const t = grid?.[Math.floor(sy/tile)]?.[Math.floor(sx/tile)];
+      return (!grid || (t && !t.incline && !t.mapBoundary)) && (!deps.canSpawnHerdAt || deps.canSpawnHerdAt(sx, sy, radius));
+    };
+    if (valid(x, y)) return { x, y };
+    const col = Math.floor(x / tile), row = Math.floor(y / tile);
+    let best = null, bestDistance = Infinity; // Compare actual distances, not the iteration order of square rings.
+    for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
+      const sx = (col + dx + 0.5) * tile, sy = (row + dy + 0.5) * tile;
+      const distance = (sx - x) ** 2 + (sy - y) ** 2;
+      if (distance >= bestDistance || !valid(sx, sy)) continue;
+      best = {x:sx,y:sy}; bestDistance = distance;
+    }
+    return best;
+  }
+
+  // Shared classification for ordinary ground wildlife movement and recovery.
+  // Ignore legitimate plateau caps: their gameplay ground is at the shell height.
+  function isEmbeddedPlateauCenter(zoneId, wx, wy, grid) {
+    if (!deps || !Number.isFinite(wx) || !Number.isFinite(wy)) return false;
+    const x = wx / deps.TILE, z = wy / deps.TILE; // Spatial index coordinates, not pixels.
+    const here = grid?.[Math.floor(z)]?.[Math.floor(x)];
+    if (!here) return false;
+    if (here.incline || here.mapBoundary) return true;
+    const shellY = window.ZonePlateauMesa?.surfaceYAt?.(zoneId, x, z);
+    const groundY = Number.isFinite(shellY) ? deps.worldSurfaceY?.(wx, wy) : null;
+    return Number.isFinite(groundY) && shellY > groundY + 0.08;
+  }
+
+  function isOrdinaryGroundWildlife(c) {
+    return !!c && !c.isBandit && !c.isCompanion && !c.banditCompanion && !c.def?.isFlyingSpecies &&
+      !!(c.denKey || c.herdKey || c.nestTreeKey || c.festivalReleased || c.veteran); // Denless veterans still need the same embedded-terrain recovery.
+  }
+
+  // Recover only confirmed embedded ordinary ground animals, at the existing
+  // two-second wildlife population cadence. No new frame loop or mesh raycasts.
+  function recoverEmbeddedGroundWildlife(zoneId) {
+    const grid = window.GridTileAccessors?.getActiveGrid?.();
+    if (!deps.canSpawnHerdAt || !grid || zoneId !== deps.getCurrentArea()) return 0;
+    let recovered = 0;
+    for (const c of deps.hostileObjects) {
+      if (c.areaId !== zoneId || !(c.health > 0) || !isOrdinaryGroundWildlife(c) ||
+          c._denHidden || c.onBranch || c.onPerch || c._cliffClimb || c._cliffRouteTravel || c._climbLeap ||
+          c._grehlrBurrowProtected || c.tzatzulCapturedBy || c.prone || c.dodging || c._enemyDodge ||
+          c._knockbackLedgeFall || c._knockbackLedgeAir || c.knockbackT > 0 || c._downed || c._deathTransitionStarted ||
+          !Number.isFinite(c.x) || !Number.isFinite(c.y)) continue;
+      if (!isEmbeddedPlateauCenter(zoneId,c.x,c.y,grid)) continue;
+      if (window.Combat?.telegraph?.isBusy?.(c) || window.Combat?.animalAttacks?.isBusy?.(c)) continue; // Let committed attacks finish before repairing a position.
+      const position = herdSpawnPosition(c.x, c.y);
+      if (!position || (position.x === c.x && position.y === c.y)) continue;
+      c.x = position.x; c.y = position.y; c.vx = 0; c.vy = 0;
+      c._travelPath = null; c._travelPathFailure = null; c._travelStuckT = 0; c._travelWaypointStuckT = 0;
+      c._cliffEntryPath = null; c._cliffEntryKey = null; c.wanderTarget = null;
+      c._wildlifeVisualLodJustWoke = true; // Snap the existing rig to the validated landing on its next presentation tick.
+      c._collisionRepositionDebug = {active:true,mode:'wildlife-plateau-recovery',atMs:performance.now()};
+      window.__farmLog?.(`[wildlife] Recovered ${c.creatureKey} from embedded plateau in ${zoneId}`, 'wildlife');
+      recovered++;
+    }
+    return recovered;
+  }
+
+  function fixedHerdDefinition(speciesKey,isMother,creatureKey) {
+    const def=deps.CREATURE_DB[creatureKey]; // One definition owner for fresh and restored herd actors.
+    if(!def)return null;
+    if(isMother)return {...def,label:'Herd-Mother',hostile:false};
+    if(speciesKey==='uumkaoii-wild')return {...def,attackDamage:8,attackRangePx:deps.TILE*.85,attackStaminaCost:6,attackCooldownS:1.1,attackTag:'blunt',attackHalfConeRad:Math.PI/4,aggroRangePx:deps.TILE*6,leashRangePx:deps.TILE*9};
+    return def;
+  }
+  function offlineHerdOptions(zoneId){
+    const info=deps.zoneScenes?.get(zoneId),layout=deps.zoneLayouts.get(zoneId); // Bind a cached scene only if one already exists.
+    return {logicalOffArea:true,areaId:zoneId,scene:info?.scene||null,grid:info?.grid||null,cols:layout?.cols,rows:layout?.rows};
+  }
+  function restoreRoamingHerdMember(zoneId,herdKey,speciesKey,saved,position,offline=false) {
+    const isMother=saved.isHerdMother===true,motherConfig=ROAMING_HERD_MOTHERS[speciesKey]; // Use authored mother/offspring mapping instead of trusting an arbitrary saved item key.
+    const creatureKey=isMother?motherConfig?.kind:speciesKey;
+    if(creatureKey!==saved.creatureKey)return null;
+    const def=fixedHerdDefinition(speciesKey,isMother,creatureKey);if(!def)return null;
+    const num=(key,fallback)=>Number.isFinite(saved[key])?saved[key]:fallback;
+    const point=value=>Number.isFinite(value?.x)&&Number.isFinite(value?.y)?{x:value.x,y:value.y}:null;
+    const x=position.x,y=position.y,homeX=num('homeX',x),homeY=num('homeY',y);
+    const opts={id:saved.id,def,areaId:zoneId,streamVisuals:true,wildlifeRole:'prey',herdKey,state:'idle',
+      genotype:saved.genotype&&typeof saved.genotype==='object'&&!Array.isArray(saved.genotype)?JSON.parse(JSON.stringify(saved.genotype)):null,
+      wildlifeTier:Math.max(0,Math.min(7,Math.floor(num('wildlifeTier',0)))),facing:num('facing',0),
+      homeX,homeY,herdHomeX:num('herdHomeX',homeX),herdHomeY:num('herdHomeY',homeY),herdSleepX:num('herdSleepX',homeX),herdSleepY:num('herdSleepY',homeY),
+      herdSleepOffsetX:num('herdSleepOffsetX',0),herdSleepOffsetY:num('herdSleepOffsetY',0),wanderRadiusPx:deps.TILE*ROAMING_HERD_WANDER_TILES,
+      grazingTile:point(saved.grazingTile),grazingPatchId:typeof saved.grazingPatchId==='string'||Number.isFinite(saved.grazingPatchId)?saved.grazingPatchId:null,waterTile:point(saved.waterTile),
+      ...(isMother?{isHerdMother:true,herdMotherLabel:'Herd-Mother',carriedBabyItemKey:motherConfig.babyItemKey,carriedBabyCount:Math.max(0,Math.min(4,Math.floor(num('carriedBabyCount',0))))}:{}),
+      ...(Number.isInteger(saved.masteryRank)&&saved.masteryRank>=0&&saved.masteryRank<=3?{_restoreHerdMasteries:true,_animalMasteryRank:saved.masteryRank,_animalMasteries:saved.masteries&&typeof saved.masteries==='object'?JSON.parse(JSON.stringify(saved.masteries)):{} }:{})};
+    const c=deps.makeCreatureEntity(creatureKey,x,y,offline?{...opts,...offlineHerdOptions(zoneId)}:opts);if(!c)return null;
+    c.health=Math.min(c.maxHealth,Math.max(.001,num('health',c.maxHealth))); // Restore after resource initialization, respecting current authored caps.
+    c.stamina=Math.min(c.maxStamina,Math.max(0,num('stamina',c.maxStamina)));
+    return c; // HerdMigration inserts all restored members atomically.
+  }
+
+  function spawnRoamingHerd(zoneId, herdIndex, herdKey, speciesOverride = null, totalSlotsOverride = null, fixedHerd = false, offlineResolve=null) {
     const zdef = deps.EXTERIOR_ZONES?.[zoneId];
     const pool = zdef?.roamingHerdSpecies || [];
     if (!pool.length && !speciesOverride) return 0; // Explicit Moot/Nazgraku forager slots need not depend on an unrelated herd pool.
-    const speciesKey = speciesOverride || pool[Math.floor(deps.rnd() * pool.length)]; // Explicit species for each independent surface-forager slot.
+    const speciesKey = speciesOverride || herdSpeciesBySlot.get(herdKey) || pool[Math.floor(deps.rnd() * pool.length)]; // One species per day/slot; foragers retain fixed authored identities.
+    if (!speciesOverride) herdSpeciesBySlot.set(herdKey, speciesKey); // A wiped herd never silently changes species before the next midnight.
     const herdCount = Math.max(1, Math.floor(Number(totalSlotsOverride ?? zdef.roamingHerdCount) || 1));
     const anchor = roamingHerdAnchor(zoneId, herdIndex, herdCount);
-    const count = speciesOverride ? (3 + Math.floor(deps.rnd() * 3)) : (ROAMING_HERD_SIZE_MIN + Math.floor(deps.rnd() * (ROAMING_HERD_SIZE_MAX - ROAMING_HERD_SIZE_MIN + 1))); // Moots and Nazgraku use small groups, not Voorg-ass-sized herds.
+    const count = speciesOverride && !fixedHerd ? (3 + Math.floor(deps.rnd() * 3)) : (ROAMING_HERD_SIZE_MIN + Math.floor(deps.rnd() * (ROAMING_HERD_SIZE_MAX - ROAMING_HERD_SIZE_MIN + 1))); // Large Moot/Voorg-Ass herds; only dedicated foragers (Nazgraku) use 3-5 actors.
     const zoneData = deps.zoneLayouts.get(zoneId);
     const waterTile = nearestWaterTile(zoneData, anchor.x, anchor.y);
-    const motherIndex = speciesKey === VOORG_ASS_SPECIES ? Math.floor(deps.rnd() * count) : -1; // Exactly one Herd-Mother per Voorg-Ass herd.
+    // Allocate nearby drinking slots once per herd. Keep the original nearest water body/locality rather than sending animals to distant rivers.
+    const drinkSlots = waterTile ? (zoneData?.tiles || []).filter(t =>
+      (t.type === deps.TileType.RIVER || t.type === deps.TileType.STREAM) &&
+      (t.c - waterTile.x) ** 2 + (t.r - waterTile.y) ** 2 <= 25
+    ).sort((a, b) => ((a.c - waterTile.x) ** 2 + (a.r - waterTile.y) ** 2) -
+      ((b.c - waterTile.x) ** 2 + (b.r - waterTile.y) ** 2)) : []; // Reused for every adult; no runtime neighbor scans.
+    const motherConfig = ROAMING_HERD_MOTHERS[speciesKey] || null; // Only supported large roaming species receive a carrier.
+    const motherIndex = motherConfig ? Math.floor(deps.rnd() * count) : -1; // Exactly one Herd-Mother per Moot or Voorg-Ass herd.
     const motherBabyCount = motherIndex >= 0 ? 2 + Math.floor(deps.rnd() * 3) : 0;
     const herdGenotype = window.CreatureGenetics?.makeDefaultGenotype?.(speciesKey) || null; // One random bloodline per herd also shares the renderer's genotype/frame cache.
     if (herdGenotype) herdGenotype.sizeClass = 'large'; // Wild herd adults retain their authored Large size.
+    const wildlifeTier = wildlifeTierAt(zoneId, anchor.x / deps.TILE, anchor.y / deps.TILE, speciesKey, herdGenotype, deps.rnd); // One roll for the entire roaming herd.
     let spawned = 0;
 
     for (let i = 0; i < count; i++) {
       const formationAngle = (i / Math.max(1, count)) * Math.PI * 2 + herdIndex * 0.47;
       const formationRadius = deps.TILE * (0.55 + (i % 3) * 0.35);
-      const tile = anchor.tiles?.length ? anchor.tiles[(i * 5 + herdIndex * 3) % anchor.tiles.length] : null;
-      const x = tile ? (tile.x + 0.5) * deps.TILE : anchor.x + Math.cos(formationAngle) * formationRadius;
-      const y = tile ? (tile.y + 0.5) * deps.TILE : anchor.y + Math.sin(formationAngle) * formationRadius;
+      const patchSize = anchor.tiles?.length || 0; // Spread spawn indices across the patch rather than cycling with a stride that can hit the same tile.
+      const tile = patchSize ? anchor.tiles[(Math.floor(i * patchSize / count) + herdIndex * 3) % patchSize] : null;
+      const subTileOffset = patchSize < count ? 0.22 : 0; // If there are fewer foliage tiles than adults, offset repeated positions within the tile.
+      const x = tile ? (tile.x + 0.5 + Math.cos(formationAngle) * subTileOffset) * deps.TILE : anchor.x + Math.cos(formationAngle) * formationRadius;
+      const y = tile ? (tile.y + 0.5 + Math.sin(formationAngle) * subTileOffset) * deps.TILE : anchor.y + Math.sin(formationAngle) * formationRadius;
+      const position = offlineResolve?offlineResolve(x,y):herdSpawnPosition(x, y);
+      if (!position) continue;
+      const drinkSlot = drinkSlots.length ? drinkSlots[i % drinkSlots.length] : null; // Adjacent members use different nearby water tiles when available.
       const homeOffset = deps.TILE * (0.4 + (i % 4) * 0.18);
       const sleepAngle = formationAngle + 0.31;
       const sleepRadius = deps.TILE * (0.25 + (i % 4) / 4 * ROAMING_HERD_SLEEP_RADIUS_TILES);
       const genotype = herdGenotype ? JSON.parse(JSON.stringify(herdGenotype)) : null; // Independent instance data preserves the shared genes without cross-animal mutation.
       const isMother = i === motherIndex;
-      const creatureKey = isMother ? VOORG_ASS_HERD_MOTHER_SPECIES : speciesKey;
+      const creatureKey = isMother ? motherConfig.kind : speciesKey;
       const opts = {
+        ...(fixedHerd?{def:fixedHerdDefinition(speciesKey,isMother,creatureKey)}:{}), // Shared by the restore factory.
         homeX: anchor.x + Math.cos(formationAngle) * homeOffset,
         homeY: anchor.y + Math.sin(formationAngle) * homeOffset,
         state: 'idle',
         streamVisuals: true, // Logical herd adults are promoted by distance instead of allocating every rig at zone entry.
         wildlifeRole: 'prey', // Used by chunk-local faction ecology; roaming herds are valid Porakaneki hunting targets.
         herdKey,
+        ...(tile && anchor.patchId != null && (speciesKey === MOOT_SPECIES || speciesKey === VOORG_ASS_SPECIES || speciesKey === 'puktuk' || speciesKey === 'uumkaoii-wild') ? { grazingTile:{x:tile.x,y:tile.y}, grazingPatchId:anchor.patchId } : {}), // Real station pathing, not just a random wander radius.
+        wildlifeTier, // Shared by ordinary members and the Herd-Mother.
         herdHomeX: anchor.x,
         herdHomeY: anchor.y,
         herdSleepX: anchor.x,
@@ -1304,24 +1564,25 @@
         herdSleepOffsetY: Math.sin(sleepAngle) * sleepRadius,
         wanderRadiusPx: deps.TILE * ROAMING_HERD_WANDER_TILES,
         genotype,
-        ...(waterTile ? { waterTile } : {}),
+        ...(drinkSlot ? { waterTile: { x: drinkSlot.c, y: drinkSlot.r } } : waterTile ? { waterTile } : {}),
         ...(isMother ? {
           isHerdMother: true,
           herdMotherLabel: 'Herd-Mother',
-          carriedBabyItemKey: VOORG_ASS_BABY_ITEM_KEY,
+          carriedBabyItemKey: motherConfig.babyItemKey,
           carriedBabyCount: motherBabyCount,
         } : {}),
       };
-      const creature = deps.makeCreatureEntity(creatureKey, x, y, opts);
+      if(offlineResolve)Object.assign(opts,offlineHerdOptions(zoneId)); // Same factory/genetics/tier/masteries, no remote scene construction.
+      const creature = deps.makeCreatureEntity(creatureKey, position.x, position.y, window.VeteranWildlife?.spawnOptions(creatureKey,opts,deps.CREATURE_DB,deps.rnd) || opts);
       if (!creature) continue;
-      if (isMother) attachVoorgBabiesToMother(creature, motherBabyCount);
+      if (isMother && speciesKey!=='uumkaoii-wild') attachRoamingHerdBabiesToMother(creature, motherBabyCount); // Egg-bearing Uumkao'ii do not display miniature adults as eggs.
       deps.hostileObjects.add(creature);
       spawned++;
     }
 
     if (spawned > 0) {
       window.__farmLog?.(`[${speciesKey}] spawned roaming herd key=${herdKey} size=${spawned} mother=${motherIndex >= 0 ? 1 : 0} babies=${motherBabyCount} anchor=(${Math.round(anchor.x / deps.TILE)},${Math.round(anchor.y / deps.TILE)})`, 'wildlife');
-      if (zoneId === deps.getCurrentArea() && speciesKey === VOORG_ASS_SPECIES) deps.showToast('A large Voorg-Ass herd is roaming the cliffs.', false);
+      if (isLocalListenerZone(zoneId) && speciesKey === VOORG_ASS_SPECIES && !window.HarlyaoNightMarch?.suppressesExterior?.(zoneId)) deps.showToast('A large Voorg-Ass herd is roaming the cliffs.', false);
     }
     return spawned;
   }
@@ -1350,8 +1611,10 @@
       const genotype=offer.genotype && typeof offer.genotype==='object'
         ? JSON.parse(JSON.stringify(offer.genotype)) : window.CreatureGenetics?.makeDefaultGenotype?.(offer.species)||null; // Release the actually chosen bloodline, not a new random animal.
       if(genotype && !offer.genotype)genotype.sizeClass='small'; // Generic untracked babies keep the prior juvenile presentation; inherited size genes are never rewritten.
-      const creature=deps.makeCreatureEntity(offer.species,anchor.x,anchor.y,{
-        genotype,streamVisuals:true,wildlifeRole:'prey',homeX:anchor.x,homeY:anchor.y,
+      const position=herdSpawnPosition(anchor.x,anchor.y); // A failed placement leaves the offer pending instead of releasing into stone.
+      if(!position)continue;
+      const creature=deps.makeCreatureEntity(offer.species,position.x,position.y,{
+        genotype,streamVisuals:true,wildlifeRole:'prey',homeX:position.x,homeY:position.y,
         wanderRadiusPx:deps.TILE*6,festivalReleased:true,festivalReleaseId:offer.id,
       }); // Normal wildlife AI, combat, pathfinding and cleanup own the animal after liberation.
       if(!creature)continue;
@@ -1367,12 +1630,14 @@
     return completed;
   }
 
-  function ensureCurrentZoneRoamingHerds() {
+  function ensureCurrentZoneRoamingHerds(shelterOnly = false) {
     const zoneId = deps.getCurrentArea(); // Used to keep exterior roaming populations tied to the active zone.
     const zdef = deps.EXTERIOR_ZONES?.[zoneId];
     if (!zdef) return;
-    deliverFestivalAnimalReleases(zoneId); // Release rescued young into a native generated wilderness area only.
-    const normalSpecies = zdef.roamingHerdSpecies || []; // Existing Voorg-Ass slots remain unchanged.
+    if (!shelterOnly) deliverFestivalAnimalReleases(zoneId); // No festival release event during the march.
+    const migration=deps.herdMigrationEnabled?window.HerdMigration:null;
+    if(migration){migration.sync(currentDenTurnoverIdentity().key,caveCivilDay());migration.tick(zoneId,spawnRoamingHerd,herdSpawnPosition,shelterOnly,restoreRoamingHerdMember);}
+    const normalSpecies = migration?[]:(zdef.roamingHerdSpecies || []); // Moots and Voorg-Asses use the same daily rotating slots.
     const normalCount = normalSpecies.length ? Math.max(1, Math.floor(Number(zdef.roamingHerdCount) || 1)) : 0;
     const foragers = Array.isArray(zdef.roamingForagerSpecies) ? zdef.roamingForagerSpecies : []; // Separate authored slots so Nazgraku never crowds out Voorg-Ass.
     const foragerCount = foragers.length ? Math.max(1, Math.floor(Number(zdef.roamingForagerCount) || 1)) : 0;
@@ -1380,6 +1645,7 @@
     function ensureSlot(key, index, species = null) {
       const alive = isRoamingHerdAlive(key); // Existing day-scoped dead-herd handling applies equally to food gatherers.
       if (alive) { roamingHerdLastKnownAlive.set(key, true); return; }
+      if (deferredHerdTurnover.has(key)) return; // A protected herd that died after midnight still waits until map exit to rotate.
       if (!roamingHerdEverSpawned.has(key)) {
         roamingHerdEverSpawned.add(key);
         roamingHerdLastKnownAlive.set(key, false);
@@ -1471,7 +1737,7 @@
     const mothers = deps?.DEN_MOTHER_DEFS || cfg.wildlife?.denMothers || {};
     const itemKinds = cfg.livestock?.itemKinds || {};
     const otherOffspring = { // Surface nests, hive swarms and open-air herds use their own existing fertility owners.
-      pingdort: 'fertilePingdortEgg', honeyfuzzle: 'fertileHoneyfuzzleEgg',
+      pingdort: 'fertilePingdortEgg', honeyfuzzle: 'honeyfuzzleQueen',
       moot: 'mootBaby', 'voorg-ass': 'voorgAssBaby',
     };
     const nesting = new Set([...Object.keys(mothers), ...Object.keys(otherOffspring), 'drenkirra',
@@ -1484,16 +1750,18 @@
       const exempt = kind === 'tzatzul' || kind.startsWith('skeeri');
       const family = window.CreatureGenetics?.SPECIES_ALIAS?.[kind] || kind;
       const mother = mothers[kind];
-      const guardianKey = mother?.creatureKey || (kind === 'voorg-ass' ? 'voorg-ass-herd-mother'
-        : ((otherOffspring[kind] || exempt) ? kind : null)); // Herd-Mothers are a separate live creature; nest/hive guardians use their own species.
+      const guardianKey = mother?.creatureKey || ROAMING_HERD_MOTHERS[kind]?.kind
+        || ((otherOffspring[kind] || exempt) ? kind : null); // Both roaming-herd species audit their real mother variant; den/nest guardians remain unchanged.
       const itemKey = otherOffspring[kind] || mother?.nestItemKey || null;
       const registered = !!deps?.CREATURE_DB?.[kind];
       const guardianRegistered = exempt ? true : !!(guardianKey && deps?.CREATURE_DB?.[guardianKey]);
       const itemDef = itemKey && deps?.ITEM_DEFS?.[itemKey]; // A stale itemKinds mapping alone cannot create a usable egg or baby.
       const tags = Array.isArray(itemDef?.tags) ? itemDef.tags : []; // Authored fertility tags distinguish hatchable eggs from ordinary food eggs.
-      const hatchable = tags.includes('Baby') || (tags.includes('Egg') && tags.includes('Fertile')); // Every non-exempt species must yield a live offspring.
+      const hatchable = kind === 'honeyfuzzle'
+        ? tags.includes('Queen') // A fertile egg alone cannot masquerade as a captured queen.
+        : tags.includes('Baby') || (tags.includes('Egg') && tags.includes('Fertile')); // Other species still require real offspring.
       const offspringMapped = exempt || !!(itemDef?.cat === 'livestock' && hatchable
-        && (kind === 'honeyfuzzle' || itemKinds[itemKey] === family)); // Hive eggs hatch in a Honeyfuzzle House instead of the ordinary Stable.
+        && (kind === 'honeyfuzzle' || itemKinds[itemKey] === family)); // Honeyfuzzle queens found colonies in a House instead of a Stable.
       const hasGenetics = exempt || !!window.CreatureGeneticsRender?.SPECIES?.[family];
       const ok = registered && guardianRegistered && offspringMapped && hasGenetics;
       return { kind, family, guardianKey, itemKey, registered, guardianRegistered,
@@ -1541,6 +1809,7 @@
     const denFamily = denGenotypeFamily(speciesKey);
     const denGenotype = denFamily ? getOrMakeDenGenotype(cavernMapId, denFamily) : null;
     const wildPackGenotype = denGenotype; // Never alter inherited Size (or any other allele) between this den's guardians and clutch.
+    const wildlifeTier = getOrMakeDenDangerTier(cavernMapId, denFamily || speciesKey, denGenotype, zoneId, den.x + (den.w || 1) * .5, den.y + (den.h || 1) * .5);
     // den.x/den.y are the footprint's top-left tile (see workspace.animalDens
     // in wilderness-map-generator.js) — spawn/home anchor is the footprint center.
     const homeX = (den.x + (den.w || 1) * 0.5) * deps.TILE, homeY = (den.y + (den.h || 1) * 0.5) * deps.TILE;
@@ -1579,13 +1848,15 @@
         memberHomeX = homeX + Math.cos(spreadAngle) * spreadDist;
         memberHomeY = homeY + Math.sin(spreadAngle) * spreadDist;
       }
-      const opts = { streamVisuals: true, homeX: memberHomeX, homeY: memberHomeY, denEntranceX, denEntranceY, state: 'idle', denKey, genotype: wildPackGenotype, visualSizeClass: speciesKey === 'nelk' ? 'large' : null, wildlifeRole: speciesIsHerbivore ? 'prey' : 'predator' }; // Physical adult size is presentation-only: eggs, mother and exterior retain identical inheritable Size. // Explicit ecology role avoids guessing from hostility/diet overlays later.
+      const opts = { streamVisuals: true, homeX: memberHomeX, homeY: memberHomeY, denEntranceX, denEntranceY, state: 'idle', denKey, genotype: wildPackGenotype, visualSizeClass: speciesKey === 'nelk' ? 'large' : null, wildlifeRole: speciesIsHerbivore ? 'prey' : 'predator', wildlifeTier }; // Physical adult size is presentation-only: eggs, mother and exterior retain identical inheritable Size. // Explicit ecology role avoids guessing from hostility/diet overlays later.
       assignWildlifeStation(opts, zoneData, memberHomeX, memberHomeY, speciesIsHerbivore);
-      const creature = deps.makeCreatureEntity(speciesKey, x, y, opts);
+      const position = herdSpawnPosition(x, y) || herdSpawnPosition(denEntranceX, denEntranceY); // Scatter can cross a cliff-backed den's actual mesa shell.
+      if (!position) { window.__farmLog?.(`[wildlife] ${denKey}: no clear ground for ${speciesKey} member ${i + 1}/${count}`, 'wildlife'); continue; }
+      const creature = deps.makeCreatureEntity(speciesKey, position.x, position.y, window.VeteranWildlife?.spawnOptions(speciesKey,opts,deps.CREATURE_DB,deps.rnd) || opts);
       if (creature) { deps.hostileObjects.add(creature); spawned++; }
       else window.__farmLog?.(`[wildlife] ${denKey}: makeCreatureEntity("${speciesKey}") returned null (attempt ${i + 1}/${count}) — bad/missing CREATURE_DB entry?`, 'wildlife');
     }
-    if (spawned > 0 && zoneId === deps.getCurrentArea()) {
+    if (spawned > 0 && isLocalListenerZone(zoneId) && !window.HarlyaoNightMarch?.suppressesExterior?.(zoneId)) {
       deps.showToast(`${deps.CREATURE_DB[speciesKey]?.label || speciesKey} pack moved into a den nearby.`, false);
     } else if (spawned === 0) {
       window.__farmLog?.(`[wildlife] ${denKey}: pack spawn for "${speciesKey}" placed 0/${count} creatures (fallback: den left empty).`, 'wildlife');
@@ -1787,6 +2058,7 @@
     const midT = 0.5;
     const motherFamily = denGenotypeFamily(motherKey);
     const nestGenotype = motherFamily ? getOrMakeDenGenotype(key, motherFamily) : null;
+    const wildlifeTier = getOrMakeDenDangerTier(key, motherFamily || motherKey, nestGenotype, zoneId, branch.baseX / deps.TILE, branch.baseY / deps.TILE);
     const nestRng = window.WildernessMapGenerator?.makeRng?.(key + '_nestcount') || deps.rnd;
     const clutchCfg = window.SCRATCHBONES_CONFIG?.game?.wildlife?.nestClutch || {};
     const clutchMin = Math.max(1, Math.floor(Number(clutchCfg.min) || 1));
@@ -1800,7 +2072,7 @@
     // plug her into the same 1D-movement/fall-to-ground-knockback rules a
     // climbed-up player gets (see climb-system.js/game.js's applyKnockback).
     const mother = deps.makeCreatureEntity(motherKey, midX, midY, {
-      homeX: midX, homeY: midY, state: 'idle', isDenMother: true, nestTreeKey: key,
+      homeX: midX, homeY: midY, state: 'idle', isDenMother: true, nestTreeKey: key, wildlifeTier,
       genotype: nestGenotype,
       wildlifeRole: 'prey', // Drenkirra Nestmothers remain prey ecology even though they defend their nest.
     });
@@ -1828,9 +2100,11 @@
       // Same nestGenotype the Nestmother above got — guards should carry
       // her colors/patterns, not spawn plain (makeCreatureEntity only
       // recolors a creature when opts.genotype is present).
-      const opts = { homeX: branch.baseX, homeY: branch.baseY, state: 'idle', nestTreeKey: key, genotype: nestGenotype, wildlifeRole: 'prey' };
+      const opts = { homeX: branch.baseX, homeY: branch.baseY, state: 'idle', nestTreeKey: key, wildlifeTier, genotype: nestGenotype, wildlifeRole: 'prey' };
       assignWildlifeStation(opts, zoneData, branch.baseX, branch.baseY, true);
-      const creature = deps.makeCreatureEntity('drenkirra', x, y, opts);
+      const position = herdSpawnPosition(x, y); // Ground guards cannot inherit the Nestmother's elevated placement exemption.
+      if (!position) continue;
+      const creature = deps.makeCreatureEntity('drenkirra', position.x, position.y, opts);
       if (creature) { deps.hostileObjects.add(creature); spawned++; }
     }
 
@@ -1858,7 +2132,40 @@
       }
     }
 
-    if (zoneId === deps.getCurrentArea()) deps.showToast(`${motherDef.label || 'A drenkirra Nestmother'} is nesting nearby.`, false);
+    if (isLocalListenerZone(zoneId)) deps.showToast(`${motherDef.label || 'A drenkirra Nestmother'} is nesting nearby.`, false);
+  }
+
+  // Nest trees are chosen on the zone's first frame; bandit camps stamp later and clear the trees under their
+  // footprint. Camps stay clear of chosen nest trees (nestTreeAvoidPoints), and a camp that still clears one, such as
+  // a saved camp restamped on its old footprint, retires the nest and its family here so nothing is left hanging in
+  // the air; the next nest pass picks a standing tree and spawns a new family there.
+  function nestTreeAvoidPoints(zoneId, minDistance) {
+    if (!(minDistance > 0)) return [];
+    return (_nestTreeSelectionCache.get(zoneId) || []).map(entry => ({ col: entry.col + 0.5, row: entry.row + 0.5, minDistance }));
+  }
+  function onFloraCleared(zoneId, tiles) {
+    const selected = _nestTreeSelectionCache.get(zoneId);
+    if (!selected?.length || !tiles?.length) return 0;
+    const cleared = new Set(tiles.map(t => `${t.x},${t.y}`));
+    let retired = 0;
+    for (let i = selected.length - 1; i >= 0; i--) {
+      const entry = selected[i];
+      if (!cleared.has(entry.key)) continue;
+      selected.splice(i, 1); // The next ensureCurrentZoneNestTrees pass selects a standing tree in its place.
+      const key = `${zoneId}:nesttree:${entry.key}`;
+      const nest = entry.branch?.nest;
+      if (nest?.mesh) { nest.mesh.parent?.remove(nest.mesh); nest.mesh = null; }
+      if (entry.branch) entry.branch.nest = null;
+      for (const creature of [...deps.hostileObjects]) {
+        if (creature.nestTreeKey !== key || creature.health <= 0) continue; // Corpses stay lootable.
+        deps.hostileObjects.delete(creature);
+        deps.despawnCreature?.(creature); // The replacement nest brings its own family; never two packs for one nest slot.
+      }
+      nestTreeEverSpawned.delete(key); pendingNestTreeRespawn.delete(key); nestTreeLastKnownAlive.delete(key);
+      retired++;
+      window.__farmLog?.(`[wildlife] Drenkirra nest at (${entry.col},${entry.row}) retired: its tree was cleared for a camp.`, 'wildlife');
+    }
+    return retired;
   }
 
   function ensureCurrentZoneNestTrees() {
@@ -1889,32 +2196,153 @@
     }
   }
 
-  function updateHostileSpawning(dt) {
+  // Player-facing toasts are for the zone the LOCAL player is in. During a co-op remote-area tick `getCurrentArea()` is
+  // swapped to the guest's zone, so compare with the listener's real area instead (js/remote-area-tick.js).
+  const isLocalListenerZone = zoneId => zoneId === (window.AreaScope?.listenerArea?.() ?? deps.getCurrentArea());
+
+  const tothalWildlifeShelterZones = new Set(); // Wilderness zones holding temporary roaming-animal shelter assignments.
+  function updateTothalWildlifeShelter(zoneId) {
+    if (!deps._isZoneArea(zoneId)) return false; // Only the four generated wilderness zones participate.
+    const storm = !!window.TothalBlizzard?.isShelteringFor?.(zoneId);
+    if (!storm && !tothalWildlifeShelterZones.has(zoneId)) return false; // No actor scan during the other 27 days of ordinary weather.
+    let dens = null; // Resolve viable den entrances only when a roaming animal needs a new shelter.
+    for (const c of deps.hostileObjects) {
+      const prior = c?._tothalStormShelter; // Temporary den metadata belongs to the specific zone and only this storm.
+      if (!storm) {
+        if (!prior || prior.zoneId !== zoneId) continue;
+        // Only undo a den key that still belongs to our temporary blizzard assignment.
+        // A moved animal may legitimately acquire another zone's native den while away.
+        if (c.denKey === prior.temporaryDenKey) {
+          c.denKey = prior.denKey; c.denEntranceX = prior.denEntranceX; c.denEntranceY = prior.denEntranceY;
+        }
+        if (c.areaId === zoneId) {
+          if (c.health > 0) {
+            if (c.state === 'return' || c.state === 'idle') c.state = prior.state || 'idle';
+            if (c._denHidden) {
+              c._denHidden = !!prior.denHidden; // Don't undo pre-existing den visibility or force a distant LOD portrait on-screen.
+              if (c.avatarRef?.group) c.avatarRef.group.visible = prior.avatarVisible ?? true;
+              if (c.groundShadow && typeof prior.shadowVisible === 'boolean') c.groundShadow.visible = prior.shadowVisible;
+            }
+          }
+        }
+        delete c._tothalStormShelter; // Dead and moved animals must not retain an orphaned snapshot after the one-time clear pass.
+        continue;
+      }
+      if (c.areaId !== zoneId || c.health <= 0 || c.isCompanion || c.isBandit || c.banditCompanion
+        || c.isTribeHunter || c.isPorakanekiHunter || c.tzatzulCapturedBy
+        || c.isWildPingdort || c.tzatzulRoostId || c.hiveKey) continue; // Native nest/hive owners handle flyers; do not steal their perch state with a temporary den.
+      if (prior) {
+        if (!c._denHidden && c.state !== 'return') { // Ordinary daytime AI must not resume a hunt before the blizzard subsides.
+          c.targetCreature = null; c.targetPlayer = false; c.state = 'return';
+        }
+        continue;
+      }
+      if (c.denKey) {
+        if (c._denHidden) continue; // Already indoors; do not disturb an existing den resident.
+        c._tothalStormShelter = {
+          zoneId, nativeDen: true, temporaryDenKey: c.denKey, denKey: c.denKey,
+          denEntranceX: c.denEntranceX, denEntranceY: c.denEntranceY, state: c.state,
+          denHidden: !!c._denHidden, avatarVisible: c.avatarRef?.group?.visible,
+          shadowVisible: c.groundShadow?.visible,
+        }; // Native residents already have the correct cave: issue a return order without borrowing another den.
+        tothalWildlifeShelterZones.add(zoneId);
+        c.targetCreature = null; c.targetPlayer = false; c.state = 'return';
+        continue;
+      }
+      if (dens === null) {
+        // Cache entrance coordinates for this scan, not across map regeneration or den collapse.
+        dens = [];
+        for (const den of deps.zoneLayouts.get(zoneId)?.dens || []) {
+          if (den.collapsed || den.turnoverStage === 'collapsed') continue;
+          const x = den.mouthAnchor ? (den.mouthAnchor.x + 0.5) * deps.TILE : (den.x + (den.w || 1) * 0.5) * deps.TILE;
+          const y = den.mouthAnchor ? (den.mouthAnchor.y + 0.5) * deps.TILE : (den.y + (den.h || 1) * 0.5) * deps.TILE;
+          dens.push({ den, x, y });
+        }
+      }
+      if (!dens.length) continue; // Roaming animals need a real den entrance; never invent a map transition.
+      let nearest = null, best = Infinity;
+      for (const entrance of dens) {
+        const dx = c.x - entrance.x, dy = c.y - entrance.y; // Squared world-space distance preserves nearest-den ordering.
+        const distance = dx * dx + dy * dy;
+        if (distance < best) { best = distance; nearest = entrance; }
+      }
+      if (!nearest) continue;
+      const temporaryDenKey = denKeyFor(zoneId, nearest.den); // Distinguishes this storm's borrowed den from a later legitimate reassignment.
+      c._tothalStormShelter = {
+        zoneId, denKey: c.denKey, denEntranceX: c.denEntranceX, denEntranceY: c.denEntranceY, state: c.state,
+        temporaryDenKey, denHidden: !!c._denHidden, avatarVisible: c.avatarRef?.group?.visible,
+        shadowVisible: c.groundShadow?.visible,
+      }; // A one-time snapshot restores genuine actor/LOD visibility instead of overriding the existing renderer.
+      tothalWildlifeShelterZones.add(zoneId);
+      c.denKey = temporaryDenKey;
+      c.denEntranceX = nearest.x;
+      c.denEntranceY = nearest.y;
+      c.targetCreature = null; c.targetPlayer = false;
+      c.state = 'return'; // Ordinary den-return path handles terrain, obstacles and the final doorway disappear.
+    }
+    if (!storm) tothalWildlifeShelterZones.delete(zoneId); // Restore once and retire the off-storm scan.
+    return storm; // Reuse the same event decision to gate outdoor population spawning below.
+  }
+
+  function restoreTothalSheltersAfterTravel() {
+    if (!tothalWildlifeShelterZones.size) return; // No allocation, scan, or calendar query on ordinary days.
+    for (const shelteredZone of tothalWildlifeShelterZones) { // Prior wilderness zones must recover even when the player ends the storm elsewhere.
+      if (!window.TothalBlizzard?.isShelteringFor?.(shelteredZone)) updateTothalWildlifeShelter(shelteredZone);
+    }
+  }
+
+  let lastMarchSeedArea = null, lastMarchSeedLayout = null; // Cold-load population seeding runs once per loaded march region, not per frame.
+  function herdWorldClock(){return {key:currentDenTurnoverIdentity().key,day:caveCivilDay()};} // The scheduler reads this only when advancing.
+  function updateUnloadedHerds(dt){
+    if(!deps?.herdOffAreaEnabled||!deps.herdWorldReady?.()||deps.getCutscenePreviewActive?.()||window.DevInspectTools?.enemiesFrozen?.()===true||window.CalendarSystem?.getClockAuthority?.()==='guest')return;
+    window.HerdMigration?.tickUnloaded(dt,herdWorldClock,null,spawnRoamingHerd,restoreRoamingHerdMember);
+  }
+  function updateHostileSpawning(dt, arrivalOnly = false) {
     // Ambient wildlife spawning has no business intruding on an
     // authored cutscene once this scene finally lives on a real
     // wilderness zone map — the combat card's own wolves are added to
     // hostileObjects explicitly (see game.js's runCombat).
     const currentArea = deps.getCurrentArea();
-    if (currentArea !== lastTurnoverArea) { lastTurnoverArea = currentArea; processDueCaves(); }
+    if (currentArea !== lastTurnoverArea) { lastTurnoverArea = currentArea; finishDeferredHerdTurnovers(currentArea); processDueCaves(); }
     if (deps.getCutscenePreviewActive()) return;
+    if (window.HarlyaoNightMarch?.suppressesExterior?.(currentArea)) {
+      // On a cold first visit only, establish the usual logical packs/herds; no rigs or exterior AI run.
+      // The march immediately parks them so entering a den can expose its real sheltering population.
+      if (lastMarchSeedArea !== currentArea || lastMarchSeedLayout !== deps.zoneLayouts.get(currentArea)) {
+        if (deps.buildZoneScene(currentArea)) {
+          lastMarchSeedArea = currentArea; lastMarchSeedLayout = deps.zoneLayouts.get(currentArea);
+          ensureCurrentZoneDenPacks(); ensureCurrentZoneRoamingHerds(true);
+          window.HarlyaoNightMarch.syncExteriorPopulation();
+        }
+      }
+      return;
+    }
+    lastMarchSeedArea = null; lastMarchSeedLayout = null;
+    if (!arrivalOnly) {
+    window.SkeeriRuins?.update?.(dt); // Advance ruin flight before its shared pose/audio tick so stops and starts use this frame's flight state.
     window.TzatzulLiveVisuals?.tick?.(dt, currentArea);
-    window.SkeeriRuins?.update?.(dt); // Advances only mounted ruin Skeeri; ordinary zones remain untouched.
     window.PingdortFlocks?.update?.(dt); // Wild Pingdorts use the existing updateHostileSpawning step.
     window.TzatzulFlightRuntime?.update?.(dt); // Reuses the same tick, not an additional RAF or scan.
     window.TzatzulNestEncounter?.update?.(dt); // Only the active authored nest cave is evaluated; no second RAF. // Actual dev-spawned Tzatzul get their authored body/wing rig in the existing update loop, even outside wilderness zones.
+    }
     denCheckTimer -= dt;
     if (denCheckTimer > 0) return;
     denCheckTimer = DEN_CHECK_INTERVAL_S;
     processDueCaves();
+    restoreTothalSheltersAfterTravel(); // One-time storm-end cleanup of any previous wilderness regions, not just the active map.
+    const blizzardShelter = updateTothalWildlifeShelter(currentArea); // Reuse the existing two-second storm/shelter decision instead of checking the calendar twice.
     if (!deps._isZoneArea(currentArea)) return;
     if (!deps.buildZoneScene(currentArea)) return;
-    ensureCurrentZoneDenPacks();
-    ensureCurrentZoneRoamingHerds();
-    ensureCurrentZoneNestTrees();
-    window.TzatzulFlightRuntime?.ensureZone?.(currentArea); // Cliff birds spawn only where elevated natural ledge geometry exists.
-    window.PingdortFlocks?.ensureZone?.(currentArea); // Exactly three birds per fertile nest in Cloud Forest and Eastern Mire.
-    window.HoneyfuzzleHives?.ensureCurrentZone(); // Swarms come out of their hive stumps by day (js/honeyfuzzle-hives.js).
-    window.BanditCamps.ensureCurrentZoneCamps();
+    if (!blizzardShelter) {
+      ensureCurrentZoneDenPacks();
+      ensureCurrentZoneRoamingHerds();
+      ensureCurrentZoneNestTrees();
+      recoverEmbeddedGroundWildlife(currentArea); // Same cadence as population, never during storm shelter.
+      window.TzatzulFlightRuntime?.ensureZone?.(currentArea); // Cliff birds spawn only where elevated natural ledge geometry exists.
+      window.PingdortFlocks?.ensureZone?.(currentArea); // Exactly three birds per fertile nest in Cloud Forest and Eastern Mire.
+      window.HoneyfuzzleHives?.ensureCurrentZone(); // Swarms come out of their hive stumps by day (js/honeyfuzzle-hives.js).
+    } // Existing animals can reach shelter; no new exterior populations appear after that pass while it is snowing.
+    window.BanditCamps.ensureCurrentZoneCamps(); // Still stamp tent camps; their initial guards now emerge after the storm.
     if (_zoneEntryAnimalLogPending === currentArea) {
       _zoneEntryAnimalLogPending = null;
       window.MobileRenderBudget?.checkpoint?.('zone-populated'); // Captures the entry spike before a later page-process crash can discard diagnostics.
@@ -1926,6 +2354,7 @@
 
   // Leaving a protected wilderness region releases already-queued cave renewals; entry alone never starts a timer.
   function onZoneEntered(mapId) {
+    finishDeferredHerdTurnovers(mapId); // Handles zone exits even when entry happens before the next wildlife update.
     processDueCaves();
     denCheckTimer = 0;
     _zoneEntryAnimalLogPending = mapId;
@@ -2008,9 +2437,27 @@
       caution:'Wildlife population alive right now is not the same as world-wide encounter or capture success'};
   }
 
+  // Co-op remote-area tick (js/remote-area-tick.js): populate `currentArea` (an AreaScope-swapped guest zone) the way the
+  // den check does, minus camps/ticking UI. Callers must already have the zone's scene built.
+  function populateZone() {
+    const currentArea = deps.getCurrentArea();
+    if (window.HarlyaoNightMarch?.suppressesExterior?.(currentArea)) return false; // Remote co-op population uses the same policy.
+    if (!deps._isZoneArea(currentArea) || !deps.buildZoneScene(currentArea)) return false;
+    ensureCurrentZoneDenPacks();
+    ensureCurrentZoneRoamingHerds();
+    ensureCurrentZoneNestTrees();
+    if (!window.TothalBlizzard?.isShelteringFor?.(currentArea)) recoverEmbeddedGroundWildlife(currentArea); // Arrival population also runs in a guest's scoped area.
+    window.TzatzulFlightRuntime?.ensureZone?.(currentArea);
+    window.PingdortFlocks?.ensureZone?.(currentArea);
+    return true;
+  }
+
   window.WildlifeSpawn = {
     init,
+    populateZone,
     applyWildlifeSkirmishDamage,
+    isLethalWildlifeEncounter,
+    skirmishHealthFloor,
     denKeyFor,
     denCavernMapId,
     denCavernZoneOf: (mapId) => _denCavernZoneOf.get(mapId),
@@ -2022,8 +2469,10 @@
     deliverFestivalAnimalReleases, // Explicitly callable from on-device wildlife debug/tests.
     get lastFestivalRelease() { return lastFestivalRelease && {...lastFestivalRelease}; },
     denKeyForCavern,
+    marchShelterScene: area => denKeyForCavern(area) ? deps?.buildingScenes?.get(area) : null, // Published, fully built den only.
     denGenotypeFamily,
     getOrMakeDenGenotype,
+    getOrMakeDenDangerTier,
     getDenGenotypes: () => _denGenotypes,
     denTurnoverDebug,
     denTurnoverStateForCavern,
@@ -2035,28 +2484,43 @@
     forgetZoneDenState,
     isDenPackAlive,
     updateHostileSpawning,
+    updateUnloadedHerds, // Called from the existing authoritative world simulation loop.
+    prepareArrival: () => { if (_zoneEntryAnimalLogPending === deps.getCurrentArea()) updateHostileSpawning(0,true); }, // Due entry population, no flight simulation or extra clock.
     onZoneEntered,
-    restoreHerdMotherVisuals: c => c?.isHerdMother ? attachVoorgBabiesToMother(c, c.carriedBabyCount) : 0, // Used by the canonical creature visual promotion path.
+    isEmbeddedPlateauCenter,
+    isOrdinaryGroundWildlife,
+    resolveGroundSpawnPosition: herdSpawnPosition, // Used by den emergence and exceptional ground recovery, not airborne wildlife.
+    updateTothalWildlifeShelter, // Mobile/manual diagnostic and regression hook for the shared return-to-den policy.
+    restoreHerdMotherVisuals: c => c?.isHerdMother && roamingSpeciesFor(c)!=='uumkaoii-wild' ? attachRoamingHerdBabiesToMother(c, c.carriedBabyCount) : 0, // Rebuilds either species' babies after streamed visual promotion.
     denNestCensus,
     roamingHerdCensus: (zoneId = deps.getCurrentArea()) => {
+      if(deps.herdMigrationEnabled&&window.HerdMigration)return window.HerdMigration.census(zoneId);
       const zdef = deps.EXTERIOR_ZONES?.[zoneId] || {};
       const herdCount = Math.max(0, Math.floor(Number(zdef.roamingHerdCount) || 0));
       const herds = [];
       for (let index = 0; index < herdCount; index++) {
         const herdKey = roamingHerdKeyFor(zoneId, index);
-        let adults = 0, mothers = 0, babies = 0, sleeping = 0;
+        let adults = 0, mothers = 0, babies = 0, sleeping = 0, wildlifeTier = null; // Exposed in the on-device census.
+        const liveSpecies = new Set(); // Makes the mobile debug census show whether a slot actually contains Moots or Voorg-Asses.
         for (const c of deps.hostileObjects) {
           if (c.herdKey !== herdKey || c.health <= 0) continue;
           adults++;
+          wildlifeTier = c.wildlifeTier ?? wildlifeTier;
+          liveSpecies.add(roamingSpeciesFor(c)); // Moot Herd-Mothers count as Moots, not as Voorg-Asses.
           if (c.isHerdMother) { mothers++; babies += Math.max(0, Number(c.carriedBabyCount) || 0); }
           if (c._animalSleeping) sleeping++;
         }
-        herds.push({ herdKey, adults, mothers, carriedBabies: babies, sleeping });
+        herds.push({ herdKey, adults, mothers, carriedBabies: babies, sleeping, wildlifeTier,
+          species: [...liveSpecies].join(', ') || herdSpeciesBySlot.get(herdKey) || 'not yet spawned',
+          pendingTurnover: deferredHerdTurnover.has(herdKey) });
       }
       return { zoneId, configuredHerds: herdCount, species: [...(zdef.roamingHerdSpecies || [])], herds };
     },
+    nestTreeAvoidPoints, // Bandit camps keep their footprints off chosen Drenkirra nest trees.
+    onFloraCleared, // Camps report the tree tiles they clear; nests on them are retired and re-picked.
     __test: Object.freeze({
       findCliffDenRelocationSite,
+      recoverEmbeddedGroundWildlife,
       sourceScaleTileView,
       setDenFootprintOverlay,
       extendScatteredNestSelection,

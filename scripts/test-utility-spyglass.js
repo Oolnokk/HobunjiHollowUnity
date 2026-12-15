@@ -7,7 +7,7 @@ const vm = require('node:vm'); // Executes browser-owned modules inside isolated
 const spyglassScript = fs.readFileSync('docs/js/utility-spyglass.js', 'utf8'); // The feature and input-claim owner.
 const focusScript = fs.readFileSync('docs/js/combat/ranged-camera-focus.js', 'utf8'); // Existing shared camera FOV owner.
 const arcScript = fs.readFileSync('docs/js/action-arc-ui.js', 'utf8'); // Utility-wheel integration point.
-const perceptionScript = fs.readFileSync('docs/js/perception-mode.js', 'utf8'); // Shared perception and enemy-name list owner.
+const perceptionScript = fs.readFileSync('docs/js/perception-info-lists.js', 'utf8'); // Shared enemy-name list presentation owner.
 const css = fs.readFileSync('docs/utility-spyglass.css', 'utf8'); // Ensures the old standalone footer is gone.
 const indexHtml = fs.readFileSync('docs/index.html', 'utf8'); // Verifies load order and cache-busted assets.
 
@@ -153,6 +153,15 @@ function environment({ deferredArch = false } = {}) {
     constructor(callback) { this.callback = callback; }
     observe(target) { if (target === stack) actionObserver = this; }
   }
+  const physicalWindow = {}; // Actual physical lifecycle, with the fixture's existing claim semantics injected as its executor.
+  vm.runInNewContext(fs.readFileSync('docs/js/world-action-input-claims.js','utf8'), {window:physicalWindow,console});
+  const physical = physicalWindow.GameplayInputRouter;
+  window.GameplayInputRouter = {
+    ...physical,
+    routeClaimInput(id,phase,detail) {
+      return physical.routePhysical(id,phase,detail,(action,edge,info)=>window.WorldActionInputClaims.dispatch(action,edge,info));
+    },
+  };
   vm.runInNewContext(spyglassScript, { window, document, MutationObserver: FakeMutationObserver, performance: { now: () => clock } });
   fishing.init(cameraDeps);
   actionArc.init(viewDeps);
@@ -313,6 +322,7 @@ const ptr = (pointerId, button, target = mouseGame.canvas) =>
   ({ pointerId, pointerType: 'mouse', button, target, preventDefault() {}, stopImmediatePropagation() {} });
 mouseGame.emitDocument('pointerdown', ptr(31, 2));
 assert.equal(mouseGame.api.isAiming(), true, 'right mouse Action 2 raises');
+mouseGame.emitDocument('pointerup', ptr(31, 2));
 mouseGame.emitDocument('pointerdown', ptr(32, 0));
 assert.equal(mouseGame.api.isLookingCloser(), true, 'left mouse Action 1 zooms closer');
 mouseGame.emitDocument('pointerup', ptr(32, 0));
@@ -360,9 +370,8 @@ const padFrame = (down, pressed = down, move = 0) => ({
 });
 padGame.controllerFrame(padFrame(['LeftTrigger']));
 assert.equal(padGame.api.isAiming(), true, 'left trigger Action 2 raises lens');
-padGame.window.WorldActionInputClaims.dispatch('action2', 'press');
+padGame.window.GameplayInputRouter.routeClaimInput('action2','press',{source:'controller:LeftTrigger'});
 assert.equal(padGame.api.isAiming(), true, 'shared claim and controller frame cannot double-toggle');
-padGame.window.WorldActionInputClaims.dispatch('action2', 'release');
 padGame.controllerFrame(padFrame(['LeftTrigger', 'RightTrigger'], ['RightTrigger']));
 assert.equal(padGame.api.isLookingCloser(), true, 'right trigger Action 1 zooms closer');
 padGame.controllerFrame(padFrame(['LeftTrigger'], []));

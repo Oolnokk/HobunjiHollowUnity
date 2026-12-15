@@ -13,6 +13,8 @@ const variant = config.gruntVariants?.slagothimBeastmaster; // Used by every ass
 assert(variant, 'Slagothim Beastmaster grunt variant must be configured');
 assert(variant.chancePerGrunt > 0 && variant.chancePerGrunt <= 0.1, 'Beastmaster must remain a rare grunt roll');
 assert.equal(variant.maxPerCamp, 1, 'a camp must be capped at one Beastmaster');
+assert.equal(variant.speciesWeights.longoran, 5, '5% of Slagothim Beastmasters are Longoran');
+assert(Math.abs(variant.speciesWeights.nuhongan / variant.speciesWeights.tletingan - 0.2) < 1e-9, 'Nuhongan Beastmaster odds are one fifth of Tletingan');
 assert.equal(variant.speciesId, 'tletingan', 'Beastmaster must use the Tletingan/Slagothim avatar and naming data');
 assert.equal(variant.companionCreatureKey, 'dabinggi-hound', 'Beastmaster must bring a Dabinggi-hound');
 assert(variant.companionHealthMultiplier < 1, 'enemy hound must be less durable than a full companion');
@@ -20,15 +22,16 @@ assert(variant.companionDamageMultiplier <= 0.5, 'enemy hound damage must stay m
 assert(variant.companionAttackCooldownMultiplier > 1, 'enemy hound must attack more slowly than a full companion');
 
 assert.match(campSource, /rank !== 'grunt'/, 'only a normal grunt slot can become a Beastmaster');
-assert.match(campSource, /speciesWeights: \{ \[speciesId\]: 1 \}/, 'Beastmaster species must be forced without changing ordinary bandit weights');
+assert.match(campSource, /variant\?\.speciesWeights/, 'Beastmaster species must roll within the Slagothim family without changing ordinary bandit weights');
 assert.match(campSource, /banditVariant: variant \? 'slagothimBeastmaster' : null/, 'spawned Beastmaster must carry a debug-visible variant marker');
 assert.match(campSource, /deps\.hostileObjects\.add\(hound\)[\s\S]{0,180}deps\.companionObjects\.add\(hound\)/, 'hound must be targetable as hostile while companion AI drives it');
 assert.match(campSource, /banditCampInstanceId: rec\.instance\.id/, 'hound must count toward clearing its source camp');
 assert.match(campSource, /hound\.def = tunedDef[\s\S]{0,180}hound\.stamina = hound\.maxStamina = tunedDef\.maxStamina/, 'per-instance tuning must update both definition and live resources');
 
 assert.match(gameSource, /if \(c\.banditCompanion\) continue;/, 'hostile AI must not double-tick a hound owned by companion AI');
-assert.match(gameSource, /isBanditCompanion && player\.health > 0 && playerNearBanditMaster \? player : null/, "enemy companion must select the player within its master's normal alert radius");
-assert.match(gameSource, /if \(target === player\) damagePlayer/, 'fallback companion bites must use the player damage path');
+assert.match(gameSource, /EnemyPetTargeting\?\.chooseBeastmasterTarget/, 'Beastmaster pets use player-and-ground-companion targeting');
+assert.match(gameSource, /Math\.hypot\(player\.x - master\.x, player\.y - master\.y\) <= ALERT_RANGE_PX/, "Beastmaster's player-only fallback preserves the master's normal alert radius");
+assert.match(gameSource, /if \(window\.ActorRegistry\.isPlayer\(target\)\) window\.DamageAuthority\.hit\(target, def\.attackDamage/, 'fallback companion bites must use the player damage path');
 assert.match(gameSource, /window\.BanditCamps\?\.init\(\{[\s\S]{0,900}makeCreatureEntity,/, 'BanditCamps must receive the shared creature factory');
 
 const renderSource = fs.readFileSync('docs/js/creature-genetics-render.js', 'utf8'); // Checks the existing species compositor already has the eye art that the spawn genotype enables.

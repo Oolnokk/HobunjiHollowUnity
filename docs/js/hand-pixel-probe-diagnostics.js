@@ -1,23 +1,18 @@
-// Appends procedural-hand render diagnostics to mobile Pixel Probe reports.
-// PixelProbe keeps its report builder private, so observe the existing report DOM
-// instead of coupling the hand system back into that large diagnostic module.
+// Formats procedural-hand diagnostics on demand for the shared Pixel Probe.
+// The report owner invokes this provider once per capture, before publishing text.
 (() => {
   'use strict';
 
   const SECTION = '=== Procedural hand diagnostics ===';
-  let observer = null; // MutationObserver used below to extend each freshly-captured probe report exactly once.
-
-  function appendHandDiagnostics() {
-    const report = document.getElementById('debugProbeResult');
-    const text = report?.textContent || '';
-    if (!report || !text.startsWith('Pixel Probe report') || text.includes(SECTION)) return;
-
+  function formatReportLines() {
     const parity = window.HobunjiHandOutlineParity?.getDebug?.() || null;
     const frame = window.ProceduralHandFrameDriver?.getDebug?.() || [];
     const handPerf = window.ProceduralHandFrameDriver?.getPerfStats?.() || null; // Captured only when a mobile Pixel Probe report is requested.
+    const stance = window.WeaponToolStances?.debugSnapshot?.() || null; // On-demand active-tool pose ownership, not a new per-frame diagnostic cost.
     const xray = window.HeldObjectRenderOrder?.snapshot?.() || null;
     const mist = window.CloudForestAvatarDepthOccluder?.snapshot?.() || null;
     const lines = ['', SECTION];
+    if (stance) lines.push(`Equipped stance: slot=${stance.activeSlot || '-'} item=${stance.itemKey || '-'} owner=${stance.holderPoseOwner || '-'} idleApplied=${stance.stanceApplied ? 1 : 0} config=${stance.stanceConfigSource || '-'}`); // Copyable ownership trace makes walking/action conflicts inspectable on mobile.
     if (handPerf) lines.push(`Hand sync budget: skippedNonSweep=${handPerf.nonSweepSearchesAvoided || 0} visualPlaneSearches=${handPerf.visualPlaneSearches || 0} sharedSocketUses=${handPerf.sharedSocketUses || 0}`); // Lets mobile players compare the fast-path savings without DevTools.
     const authoredGrips = window.HobunjiAuthoredGripOverrides?.debugSnapshot?.(); // Reports the loaded migration and fixed spear grip in mobile-copyable Pixel Probe output.
     lines.push(authoredGrips
@@ -25,7 +20,7 @@
       : 'Authored grips: migration module missing');
     const dual = window.HobunjiDualWieldWeaponVisuals?.debugSnapshot?.(); // Exposes whether the duplicate renderer found the weapon when hands claim dual-wield ownership.
     lines.push(dual
-      ? `Dual wield: active=${dual.active} source=${dual.source || '-'} plane=${dual.originalPlaneName || '-'} idleBlend=${dual.idleBlend} latest="Attached dual weapons survive temporary plane hiding during held-object render passes."`
+      ? `Dual wield: active=${dual.active} source=${dual.source || '-'} plane=${dual.originalPlaneName || '-'} idleBlend=${dual.idleBlend} reflectYawDeg=${dual.reflectionFrameYawDeg ?? '-'} bodyRootEulerDeg=${dual.bodyRootEulerDeg ? dual.bodyRootEulerDeg.join('/') : '-'} rootEulerFlipped=${dual.bodyRootEulerFlipped ? 1 : 0} latest="Attached dual weapons survive temporary plane hiding during held-object render passes."`
       : 'Dual wield: visual module missing');
 
     if (parity) {
@@ -46,7 +41,9 @@
     if (xray) {
       lines.push(
         `Held x-ray: mode=${xray.mode || '-'} heldMeshes=${xray.heldMeshes ?? '-'} groundMeshes=${xray.groundMeshes ?? '-'} `
-        + `overlays=${xray.selectiveOverlays ?? '-'} depthReplays=${xray.nonGroundDepthReplays ?? '-'}/${xray.groundDepthRestores ?? '-'}`
+        + `overlays=${xray.selectiveOverlays ?? '-'} depthReplays=${xray.nonGroundDepthReplays ?? '-'}/${xray.groundDepthRestores ?? '-'} `
+        + `rankedActors=${xray.rankedPortraitActors ?? '-'} wetPortraits=${xray.waterPortraits ?? '-'} dryGear=${xray.dryGearWaterSkips ?? '-'} nearWater=${xray.nearbyTintCovers ?? '-'} farWaterSkipped=${xray.distantTintCoversSkipped ?? '-'} `
+        + `waterClipTiles=${xray.waterClipScopes ?? '-'} clipOverflow=${xray.waterClipOverflow ?? '-'}`
       );
     } else {
       lines.push('Held x-ray: module missing');
@@ -81,27 +78,8 @@
       lines.push('Hand frame driver: no managed hand rigs');
     }
 
-    report.textContent = text + lines.join('\n');
+    return lines;
   }
 
-  function install() {
-    const report = document.getElementById('debugProbeResult');
-    if (!report || observer) return false;
-    observer = new MutationObserver(() => appendHandDiagnostics());
-    observer.observe(report, { childList: true, subtree: true, characterData: true });
-    appendHandDiagnostics();
-    return true;
-  }
-
-  if (!install()) {
-    const timer = setInterval(() => {
-      if (install()) clearInterval(timer);
-    }, 250);
-    setTimeout(() => clearInterval(timer), 15000);
-  }
-
-  window.HobunjiHandPixelProbeDiagnostics = Object.freeze({
-    appendNow: appendHandDiagnostics,
-    get installed() { return !!observer; },
-  });
+  window.HobunjiHandPixelProbeDiagnostics = Object.freeze({ formatReportLines });
 })();

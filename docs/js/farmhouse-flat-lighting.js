@@ -13,7 +13,7 @@
 
   if (window.FarmhouseFlatLighting) return;
 
-  const OVERLAY_ONLY_LIGHT_LAYER = 31; // Used below to keep legacy/local Three.js lights available as overlay data while excluding them from WebGL lighting.
+  const OVERLAY_ONLY_LIGHT_LAYER = globalThis.HobunjiRenderLayers?.OVERLAY_ONLY_LIGHT ?? 31; // Used below to keep legacy/local Three.js lights available as overlay data while excluding them from WebGL lighting.
   const BASELINE_LIGHT_NAME = 'hobunji_overlay_flat_baseline'; // Used below to identify the one neutral render-only ambient baseline that must remain visible to Lambert materials.
   const stats = { installed: false, installs: 0, authoredBuildingInstalls: 0, overlayOnlyLights: 0, lastMapId: null, lastError: null }; // Exposed below for mobile-friendly lighting diagnostics.
   let buildingSceneMap = null; // Captured from GridTileAccessors.init so authored building scene creation can be routed through the same flat-lighting path as the farmhouse.
@@ -91,8 +91,9 @@
   // floors and other cavern-walled maps whose own dim lights are the darkness.
   function isOrdinaryBuilding(mapId, sceneRecord) {
     if (!isBuildingArea(mapId)) return false;
-    if (sceneRecord?.wallStyle === 'cavern' || sceneRecord?.wallStyle === 'mine') return false;
-    return !/^map_i_(?:den_|town_mine_)/i.test(String(mapId || ''));
+    if (/^map_i_(?:den_|town_mine_)/i.test(String(mapId || ''))) return false;
+    if (sceneRecord?.interiorLightingMode === 'overlay') return true; // Authored rock rooms can opt into ordinary building lighting without changing wall or combat metadata.
+    return sceneRecord?.wallStyle !== 'cavern' && sceneRecord?.wallStyle !== 'mine';
   }
 
   function applyAuthoredBuildingFlatLighting(mapId, sceneRecord) {
@@ -155,6 +156,7 @@
 
   window.FarmhouseFlatLighting = {
     install,
+    isOrdinaryBuilding,
     applyAuthoredBuildingFlatLighting,
     queueAuthoredBuildingFlatLighting,
     makeOverlayOnly,

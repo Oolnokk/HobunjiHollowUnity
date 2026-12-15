@@ -38,7 +38,58 @@ assert.doesNotMatch(editor, /id="gizmoPhase"|\$\('gizmoPhase'\)/, 'separate gizm
 assert.doesNotMatch(editor, /id="panelNeutral"|id="panelWindup"|id="panelStrike"/, 'three always-open pose panels must not return');
 assert.doesNotMatch(editor, /scrubNeutralBtn|scrubWindupBtn|scrubStrikeBtn/, 'separate scrub-to-pose buttons must not return');
 assert.match(editor, /js\/combat\/melee-pose-spacing\.js/, 'Attack Editor must load the exact shared melee spacing math used by gameplay');
-assert.match(editor, /actionUsesMeleeSpacing\(action\)[\s\S]*MeleePoseSpacing\?\.adjustEndpoint[\s\S]*if \(action\.mirror\)/, 'editor must apply shared spacing before Backhand mirroring so each attack keeps its own ray');
+// Execute the real preparation function rather than pinning its mirror
+// predicate to one syntax: legacy Backhand and authored Quick Attack signs
+// must both calibrate the original ray before reflecting the poses.
+{
+  const extract = name => {
+    const start = editor.indexOf('function ' + name + '(');
+    const end = editor.indexOf('\n}\n', start);
+    assert(start >= 0 && end > start, name + ' must exist');
+    return editor.slice(start, end + 2);
+  };
+  const spacingWindow = {}; // Real shared calibration, with a call-order probe.
+  new Function('window', meleeSpacing)(spacingWindow);
+  const spacing = spacingWindow.MeleePoseSpacing;
+  const calls = [];
+  const raw = {
+    style: 'sweep', neutral: { x: 0, y: 0, z: .16 },
+    windup: { x: -.1, y: .1, z: .16, bodyYaw: -70 },
+    strike: { x: -.05, y: .05, z: .2, bodyYaw: 80 },
+  };
+  const prepare = new Function('templateForAction', 'window', 'flipPose', 'safeNum',
+    extract('actionUsesMeleeSpacing') + '\n' +
+    extract('prepareTemplateForAction') + '\nreturn prepareTemplateForAction;')(
+    action => ({ ...raw, dirSign: action.authoredSign, neutral: { ...raw.neutral },
+      windup: { ...raw.windup }, strike: { ...raw.strike } }),
+    { MeleePoseSpacing: { adjustEndpoint(pose, phase) {
+      calls.push('space:' + phase);
+      return spacing.adjustEndpoint(pose, phase);
+    } } },
+    pose => { calls.push('mirror'); return { ...pose, x: -pose.x }; },
+    (value, fallback) => Number.isFinite(value) ? value : fallback
+  );
+  for (const action of [
+    { id: 'swing_backhand', group: 'Melee attacks', mirror: true },
+    { id: 'quick_crossStrike', group: 'Quick / held attacks', authoredSign: -1 },
+    { id: 'quick_crossStrike_alt', group: 'Quick / held attacks', authoredSign: 1 },
+    { id: 'swing_forehand', group: 'Melee attacks' },
+  ]) {
+    calls.length = 0;
+    const mirrored = action.mirror === true || action.authoredSign === -1;
+    const pose = prepare(action, {});
+    assert.deepStrictEqual(calls, ['space:windup', 'space:strike',
+      ...(mirrored ? ['mirror', 'mirror', 'mirror'] : [])],
+      action.id + ': spacing precedes any mirroring');
+    for (const phase of ['windup', 'strike']) {
+      const expected = spacing.adjustEndpoint(raw[phase], phase);
+      assert.strictEqual(pose[phase].x, expected.x * (mirrored ? -1 : 1),
+        action.id + ': reflect the calibrated ray, not the raw endpoint');
+      assert.strictEqual(pose[phase].y, expected.y);
+      assert.strictEqual(pose[phase].z, expected.z);
+    }
+  }
+}
 assert.match(meleeSpacing, /const Y_LIFT = 0\.17/, 'shared melee spacing must retain the uploaded +0.17 Y calibration');
 assert.match(meleeSpacing, /targetRange = Math\.max\(0, originalRange \+ delta\)/, 'shared spacing must add the measured Forehand horizontal range delta instead of copying Forehand X');
 assert.match(meleeSpacing, /y: numberOrZero\(raw\.y\) \+ Y_LIFT/, 'shared spacing must preserve the +0.17 authored Y as an independent vertical lift');
@@ -54,6 +105,39 @@ assert.match(editor, /id="holdFrac"[^>]*max="1"/, 'exact 100% hold endpoints mus
 
 // Shared held actions are consumed directly; old DOM injection bridge is retired.
 assert.doesNotMatch(heldActions, /presetSelect|loadPresetBtn|statSlotSelect|installCounterShieldEditorPreset/, 'held-action library must not mutate Attack Editor DOM state');
-assert.match(heldActions, /Attack Animation Editor now reads HeldActionAnimations directly/, 'shared held-action ownership should be explicit');
+assert.match(editor, /window\.HeldActionAnimations\?\.\[action\.heldAnimationKey\]/, 'editor resolves authored held actions directly');
+assert.match(heldActions, /window\.HeldActionAnimations = Object\.freeze\(/, 'shared library publishes the authored registry');
+assert.doesNotMatch(heldActions, /_sharedHeldActionPoseBridge|installCounterShieldRuntimePoseBridge/, 'runtime must not replace the combat callback');
 
 console.log('attack animation editor unified workflow regression: ok');
+
+
+// The first neck-control sync renders debug text before constructing animation
+// state. Execute the real debug function in that startup state, then in Heavy
+// and non-Heavy modes. Parse checks alone cannot catch temporal dead zones.
+{
+  const declarations = editor.match(/let anim = null;[^\n]*\nlet currentActionId = null;[^\n]*/);
+  assert(declarations, 'startup diagnostics have initialized nullable state');
+  const firstSync = editor.indexOf('\nsyncNeckPreviewControls();');
+  assert(firstSync > declarations.index && firstSync < editor.indexOf('\nanim = {'), 'fixture exercises the actual early startup order');
+  const start = editor.indexOf('function shoulderRestPreviewSnapshot()');
+  const end = editor.indexOf('function syncNeckPreviewControls()', start);
+  assert(start >= 0 && end > start, 'production debug functions exist');
+  const debugSource = editor.slice(start,end);
+  const run = new Function('assert', declarations[0] + '\n' + debugSource + '\n' + [
+    'let output = "";',
+    'const window = {SharedAttackPose:{shoulderRestSnapshot:()=>({bakes:1,lastOffset:.2})}};',
+    'const $ = () => ({checked:false,textContent:"idle"});',
+    'const setDebug = value => {output=value;};',
+    'const neckPreviewWeightStrength=1,neckPreviewRadiusFrac=.3,neckWeightSummary="pending",headSkinVertexCount=0;',
+    'const currentSpeciesId="mao-ao",currentGender="male",currentAvatarModelHeight=.9,currentArmLength=.558;',
+    'const lastAuthoredPose={x:0,y:0,z:0},lastRawRigPose=lastAuthoredPose,lastScaledRigPose=lastAuthoredPose,lastScaledWorldPose=lastAuthoredPose;',
+    'refreshPreviewDebug(); assert.match(output,/Shoulder rest: off/);',
+    'currentActionId="heavy_idle"; refreshPreviewDebug(); assert.match(output,/Shoulder rest: off/);',
+    'anim={poses:{neutral:{shoulderRested:true}},headRelative:false}; refreshPreviewDebug(); assert.match(output,/"bakes":1/);',
+    'anim.headRelative=true; refreshPreviewDebug(); assert.match(output,/Shoulder rest: off/);',
+    'anim.headRelative=false;currentActionId="light_idle";refreshPreviewDebug();assert.match(output,/Shoulder rest: off/);',
+    'const SharedAttackPose=window.SharedAttackPose; // Still in its TDZ during all previous calls.'
+  ].join('\n'));
+  run(assert);
+}

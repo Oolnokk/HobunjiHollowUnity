@@ -21,6 +21,7 @@ const npcWalker = { rec: { id: 'test_npc' }, area: 'town', root: root(1.5) };
 
 let observed = null;
 let observedPlayerRoot = null;
+let observedFollowerRoot = null, renderFailure = false;
 const renderer = {
   render() {
     observed = {
@@ -37,7 +38,9 @@ const renderer = {
       farmShadow: farmAnimal.groundShadow.position.y,
       npc: npcWalker.root.position.y,
       player: observedPlayerRoot?.position?.y ?? null,
+      follower: observedFollowerRoot?.position?.y ?? null,
     };
+    if (renderFailure) throw Error('synthetic draw failure');
   },
 };
 
@@ -120,6 +123,28 @@ assert.equal(debug.reason, 'temporary-render-lift');
 assert.equal(context.window.HobunjiAnimalSubtleElevation.totalLiftAt(4.5, 7.5, 'town'), 0.35, 'public sampler matches player terrain + support composition');
 assert.equal(context.window.HobunjiAnimalSubtleElevation.totalLiftAt(4.5, 7.5, 'farm'), 0.1, 'non-town areas do not incorrectly reuse town terrain map');
 
+// A physically grounded ridden mount already received its absolute bridge
+// height in updateCreatureMesh. Reproduce the renderer's late lift pass and
+// ensure it does not put that carrier ABOVE the seated rider a second time.
+context.window.Mounts = { rideEntity: mount }; // Exact live mount identity, not every ordinary stable companion.
+mount._mountedTownSurfaceActive = true; // Set by Mounts' production town support sampler before renderer.render.
+renderer.render();
+assert.equal(observed.mount, 2, 'ridden town mount keeps its physically grounded Y during final render');
+assert.equal(observed.companion, 1.35, 'ordinary town companions continue receiving terrain/support lift');
+assert.equal(mount.avatarRef.group.position.y, 2, 'physically grounded mount remains unchanged after render restoration');
+debug = context.window.HobunjiAnimalSubtleElevation.getDebug();
+assert.equal(debug.skippedMountedPhysicalGround, 1, 'mobile animal diagnostics report the mounted physical-ground skip');
+mount._mountedTownSurfaceActive = false; // The airborne vault owns absolute height even without town bridge support.
+mount._mountHop = { manual: true, feetY: 1.5 };
+renderer.render();
+assert.equal(observed.mount, 2, 'manual mounted flight must not receive a second terrain/support lift');
+assert.equal(context.window.HobunjiAnimalSubtleElevation.getDebug().skippedMountedPhysicalGround, 1);
+mount._mountHop = null;
+renderer.render();
+assert.equal(observed.mount, 2.35, 'ordinary grounded animal lift resumes after the vault');
+delete context.window.Mounts;
+
+
 // Centroid diagnostics: visible held equipment must not influence the player's
 // body-rig centroid. The helper remains available for diagnostics even though
 // water no longer applies a centroid-based Y correction.
@@ -187,8 +212,7 @@ npcHeldRoot.children.push(stanceWrapper, npcFeetMesh, npcToolMesh);
 assert.equal(context.window.HobunjiAnimalSubtleElevation.rigCentroidWorldY(npcHeldRoot), 1,
   'held-stance wrapper keeps the NPC body in the centroid while toolPlane geometry is excluded');
 
-// Water regression: water detection remains available for hazards, but entering
-// a river/stream must not add any water-specific render-Y translation.
+// Tile-water detection still drives hazards, but only visible indexed water can shift a portrait.
 normalCompanion.x = 4.5;
 normalCompanion.y = 7.5;
 normalCompanion.def = { canSwim: true };
@@ -215,6 +239,121 @@ assert.equal(context.window.HobunjiAnimalSubtleElevation.isInSwimWater(normalCom
 debug = context.window.HobunjiAnimalSubtleElevation.getDebug();
 assert.equal(debug.waterActors, 0, 'water diagnostics confirm no actor received a water Y correction');
 assert.equal(debug.lastWaterSurfaceY, null, 'no water-surface Y correction is recorded when render shifting is disabled');
+
+// Global swimming presentation is independent of material opacity.
+let opaqueMode = false;
+const follower = root(3); // A scene-sibling held tool receives the same render-only delta.
+observedFollowerRoot = follower;
+context.window.PlayerBodyTransformComposer.getVisualRoots = () => [playerRoot, follower];
+context.window.HeldObjectRenderOrder = { isOpaqueWaterNoReplays: () => opaqueMode, createWaterSurfaceSampler: () => (x,z) =>
+  x === 4.5 && z === 7.5 ? 0.75 : null };
+for (const opaque of [false,true,false]) {
+  opaqueMode = opaque;
+  renderer.render();
+  assert.ok(Math.abs(observed.player - (0.75 - 1 - 0.35)) < 1e-9, 'player centroid accounts for the later composer lift');
+  assert.equal(observed.companion,1.35,'above-water animal does not snap down to water');
+  assert.equal(observed.npc,1.5,'above-water NPC does not snap down to water');
+  assert.equal(playerRoot.position.y,0,'player movement position restores');
+  assert.ok(Math.abs(observed.follower - (3 + observed.player)) < 1e-9,'scene-sibling equipment moves by the same render delta');
+  assert.equal(follower.position.y,3,'external equipment position restores');
+  assert.equal(context.window.HobunjiAnimalSubtleElevation.getDebug().waterActors,1);
+}
+// The weather-water filter uses the drawn tile, even if the sim target is already elsewhere.
+const normalTileAccessor = context.window.GridTileAccessors; // Restored before the remaining ordinary-water and hazard tests.
+let weatherTileType = 'grass'; // Used to change terrain under the same visible flood.
+let weatherTileSeen = null; // Captures the sampled grid cell for the shoreline regression.
+context.window.GridTileAccessors = {getActiveTileAt(col,row) {
+  weatherTileSeen ||= [col,row];
+  return {type:weatherTileType,water:3};
+}};
+const originalWaterSampler = context.window.HeldObjectRenderOrder.createWaterSurfaceSampler; // Restored after flood cases.
+context.window.HeldObjectRenderOrder.createWaterSurfaceSampler = (_scene, allowWeatherWaterAt) => (x,z) =>
+  allowWeatherWaterAt(Math.floor(x),Math.floor(z)) ? .75 : null;
+combatDeps.player.x = 99.5;
+Object.assign(playerRoot.position,{x:4.5,z:7.5});
+playerRoot.isObject3D = true;
+for (const type of ['grass','tilled','raised','path','trench','paddy','weeds']) {
+  weatherTileType = type;
+  weatherTileSeen = null;
+  renderer.render();
+  assert.equal(observed.player,0,'flooded '+type+' keeps the grounded pose');
+  assert.equal(observed.follower,3,'held equipment is not lowered on flooded '+type);
+  assert.equal(context.window.HobunjiAnimalSubtleElevation.getDebug().waterActors,0);
+  assert.ok(context.window.HobunjiAnimalSubtleElevation.getDebug().weatherWaterRejectedSamples > 0);
+  assert.equal(context.window.HobunjiAnimalSubtleElevation.getDebug().lastWeatherWaterRejectedType,type);
+}
+assert.deepEqual(weatherTileSeen,[4,7],'flood eligibility follows the visible root tile');
+for (const type of ['river','stream','waterfall']) {
+  weatherTileType = type;
+  renderer.render();
+  assert.ok(Math.abs(observed.player - (.75-1-.35))<1e-9,'flood still floats actors on '+type);
+}
+// Keep all shared actor paths on the same flood fixture, including the carrier.
+weatherTileType = 'grass';
+normalCompanion.halfHeight = .8;
+npcWalker.root.position.y = .5;
+renderer.render();
+assert.equal(observed.companion,1.35,'submerged companion feet do not trigger swimming on grass');
+assert.equal(observed.npc,.5,'NPC remains grounded even with feet below the flood surface');
+context.window.Mounts = {rideState:'mounted',rideEntity:normalCompanion};
+renderer.render();
+assert.equal(observed.player,0,'rider stays at ordinary height over flooded ground');
+assert.equal(observed.companion,1.35,'carrier stays at ordinary height over flooded ground');
+assert.equal(observed.follower,3,'mounted equipment does not shift over flooded ground');
+weatherTileType = 'river';
+renderer.render();
+assert.equal(observed.companion,.75,'carrier still floats on native river terrain during flooding');
+assert.ok(Math.abs(observed.player - (.75-1.35))<1e-9,'rider inherits the carrier water shift');
+assert.equal(observed.npc,.75,'NPC still receives normal water presentation on river terrain');
+assert.equal(normalCompanion.avatarRef.group.position.y,1,'carrier height restores after drawing');
+assert.equal(npcWalker.root.position.y,.5,'NPC height restores after drawing');
+delete context.window.Mounts;
+delete normalCompanion.halfHeight;
+npcWalker.root.position.y = 1.5;
+combatDeps.player.x = 4.5;
+Object.assign(playerRoot.position,{x:0,z:0});
+delete playerRoot.isObject3D;
+context.window.GridTileAccessors = normalTileAccessor;
+context.window.HeldObjectRenderOrder.createWaterSurfaceSampler = originalWaterSampler;
+
+// Use the actual painted centroid metadata in a transformed portrait, not the whole rig bounds.
+bodyMesh.userData={visualCentroidLocalX:.1,visualCentroidLocalY:.2,visualCentroidLocalZ:.3};
+bodyMesh.matrixWorld.elements=[1,2,0,0,0,2,0,0,0,3,1,0,0,.4,0,1];
+context.window.WorldPortraitLife={getPlayerAvatar:()=>({group:bodyMesh})};
+renderer.render();
+assert.ok(Math.abs(observed.player - (.75-1.9-.35))<1e-9,'painted centroid uses its transformed local point');
+renderFailure=true;
+assert.throws(()=>renderer.render(),/synthetic draw failure/);
+renderFailure=false;
+assert.equal(playerRoot.position.y,0,'draw failure restores player');
+assert.equal(follower.position.y,3,'draw failure restores equipment');
+delete context.window.WorldPortraitLife;delete bodyMesh.userData;delete bodyMesh.matrixWorld.elements;
+normalCompanion.halfHeight = 0.8;
+renderer.render();
+assert.equal(observed.companion,.75,'center-origin animal with submerged feet floats even if its root was above water');
+assert.equal(normalCompanion.avatarRef.group.position.y,1,'animal Y restores');
+normalCompanion._freeJump = {phase:'air'};
+renderer.render();
+assert.equal(observed.companion,1.35,'airborne animal keeps its pose even while over wet tiles');
+delete normalCompanion._freeJump;
+delete normalCompanion.halfHeight;
+combatDeps.player._freeJump = {phase:'air'};
+renderer.render();
+assert.equal(observed.player,0,'airborne player is not pulled down');
+delete combatDeps.player._freeJump;
+context.window.Mounts = {rideState:'mounted',rideEntity:normalCompanion};
+normalCompanion.halfHeight = .8;
+renderer.render();
+assert.ok(Math.abs(observed.player - (.75-1.35)) < 1e-9,'mounted rider inherits carrier shift, not independent swim height');
+assert.equal(observed.companion,.75);
+assert.equal(playerRoot.position.y,0);
+context.window.Mounts.rideState='mountingUp';
+renderer.render();
+assert.equal(observed.companion,1.35,'mounting transition does not independently move the carrier');
+assert.equal(observed.player,0);
+delete context.window.Mounts;
+delete normalCompanion.halfHeight;
+delete context.window.HeldObjectRenderOrder;
 
 // Prone-water regression: ResourceSystem.tick stays authoritative for normal
 // maintenance, then the shared bridge adds environmental Health damage and
@@ -243,3 +382,69 @@ assert.equal(normalCompanion.health, 96.5, 'non-prone swimmers take no water haz
 assert.equal(normalCompanion.afflictions.windedStamina, 8, 'non-prone swimmers gain no extra Winded Stamina');
 
 console.log('animal subtle elevation + water-Y revert/prone-water regression checks passed');
+// ── With js/render-hooks.js loaded (the game page): the lift is a 'frame'
+// hook on the game renderer — applied once for every pass of a world frame and
+// restored only when the frame ends.
+{
+  function WebGLRenderer() {}
+  const hooksWindow = { THREE: { WebGLRenderer } };
+  hooksWindow.window = hooksWindow;
+  const hookContext = { ...context, window: hooksWindow, console, performance: { now: () => 0 } };
+  vm.runInNewContext(fs.readFileSync('docs/js/render-hooks.js', 'utf8'), hookContext, { filename: 'render-hooks.js' });
+  vm.runInNewContext(fs.readFileSync('docs/js/tzatzul-live-visuals.js', 'utf8'), hookContext, { filename: 'tzatzul-live-visuals.js' });
+  const companion2 = { id: 'companion2', areaId: 'town', isCompanion: true, avatarRef: { group: root(1) }, groundShadow: root(0.01) };
+  const seenDuringPasses = [];
+  const gameRenderer = Object.create(WebGLRenderer.prototype);
+  gameRenderer.__hobunjiR128NativeRender = () => { seenDuringPasses.push(companion2.avatarRef.group.position.y); };
+  Object.assign(hooksWindow, {
+    HobunjiTownSubtleElevation: { sampleHeightAt() { return 0.25; } },
+    HobunjiWalkableElevation: { surfaceLiftAt() { return 0.1; } },
+    Combat: { _deps: null, init(deps) { this._deps = deps; }, get deps() { return this._deps; } },
+    FarmAnimals: { init() {} },
+    PixelProbe: { init() {} },
+  });
+  vm.runInNewContext(source, hookContext, { filename: 'animal-subtle-elevation-bridge.js' });
+  hooksWindow.Combat.init({ TILE:1, getCurrentArea: () => 'town', hostileObjects: new Set(), companionObjects: new Set([companion2]), corpseObjects: new Set() });
+  hooksWindow.FarmAnimals.init({ getCurrentArea: () => 'town', animalObjects: new Set() });
+  hooksWindow.PixelProbe.init({ getCurrentArea: () => 'town', renderer: gameRenderer, npcWalkers: [] });
+  assert.ok(hooksWindow.RenderHooks.list().includes('animal-subtle-elevation'), 'the bridge registers a render hook instead of wrapping render()');
+  const scene = { isScene: true };
+  hooksWindow.RenderHooks.beginWorldFrame({ renderer: gameRenderer, scene });
+  for (let i = 0; i < 4; i++) gameRenderer.render(scene, {});
+  assert.deepEqual([...seenDuringPasses], [1.35, 1.35, 1.35, 1.35], 'every pass of the frame sees the same lifted companion');
+  assert.equal(companion2.avatarRef.group.position.y, 1.35, 'still lifted between passes of the frame');
+  hooksWindow.RenderHooks.endWorldFrame();
+  assert.equal(companion2.avatarRef.group.position.y, 1, 'restored once the world frame ends');
+  const hook = hooksWindow.RenderHooks.getDebug().hooks.find(entry => entry.id === 'animal-subtle-elevation');
+  assert.equal(hook.applies, 1, 'lift computed once for four passes');
+  assert.ok(hooksWindow.RenderHooks.list().includes('water-centroid'));
+  companion2.halfHeight = 1;
+  hooksWindow.HeldObjectRenderOrder = {createWaterSurfaceSampler: () => () => .75};
+  hooksWindow.RenderHooks.beginWorldFrame({renderer:gameRenderer,scene});
+  for (let i=0;i<4;i++) gameRenderer.render(scene,{});
+  assert.deepEqual(seenDuringPasses.slice(-4),[.75,.75,.75,.75],'all passes see the same floating pose');
+  hooksWindow.RenderHooks.endWorldFrame();
+  assert.equal(companion2.avatarRef.group.position.y,1,'late float restores before early terrain lift');
+  delete hooksWindow.HeldObjectRenderOrder;
+  delete companion2.halfHeight;
+  const otherRenderer = Object.create(WebGLRenderer.prototype);
+  otherRenderer.__hobunjiR128NativeRender = () => { seenDuringPasses.push(companion2.avatarRef.group.position.y); };
+  otherRenderer.render({ isScene: true }, {});
+  assert.equal(seenDuringPasses.at(-1), 1, 'preview renderers never lift world animals');
+
+  Object.assign(companion2, { stableRole: 'companion', health: 20, def: { isFlyingSpecies: true } });
+  const birds = hooksWindow.TzatzulLiveVisuals; // Drive both test phases through the same locomotion owner as the game.
+  const hop = birds.updateCompanionLocomotion(companion2, .05, 2, false).lift;
+  hooksWindow.RenderHooks.beginWorldFrame({ renderer: gameRenderer, scene });
+  gameRenderer.render(scene, {});
+  assert(Math.abs(companion2.avatarRef.group.position.y - (1.35 + hop)) < 1e-9, 'the body gets the complete hop above the raised terrain');
+  assert(Math.abs(companion2.groundShadow.position.y - .36) < 1e-9, 'the shadow remains on the raised terrain');
+  hooksWindow.RenderHooks.endWorldFrame();
+  assert.equal(companion2.avatarRef.group.position.y, 1, 'draw-only hops do not enter the next frame terrain interpolator');
+  birds.updateCompanionLocomotion(companion2, .1, 2, false);
+  hooksWindow.RenderHooks.beginWorldFrame({ renderer: gameRenderer, scene });
+  gameRenderer.render(scene, {});
+  assert.equal(companion2.avatarRef.group.position.y, 1.35, 'touchdown reaches the terrain while continuing to move');
+  hooksWindow.RenderHooks.endWorldFrame();
+}
+console.log('animal subtle elevation: render-hooks frame scope ok');

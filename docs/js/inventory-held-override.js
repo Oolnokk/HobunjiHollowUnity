@@ -112,7 +112,8 @@
     const key = liveManualBagKey();
     if (!key) {
       const hadOverride = Boolean(state.manualKey);
-      if (hadOverride) finishClear({ clearManual: false, restorePriorMode: restorePriorModeOnClear, reason: restorePriorModeOnClear ? 'hold-stop' : 'external-clear' });
+      const selectedGarment = rawManualHeldItem()?.kind === 'clothing'; // A new garment Hold cannot restore the old tool mode.
+      if (hadOverride) finishClear({ clearManual: false, restorePriorMode: restorePriorModeOnClear && !selectedGarment, reason: selectedGarment ? 'switch-to-clothing' : restorePriorModeOnClear ? 'hold-stop' : 'external-clear' });
       state.pendingSnapshot = null;
       return false;
     }
@@ -143,7 +144,17 @@
   }
 
   function releaseForNormalSelection(reason = 'normal-selection') {
-    return finishClear({ clearManual: true, restorePriorMode: false, reason });
+    const bagReleased = finishClear({ clearManual: true, restorePriorMode: false, reason }); // Clear any prior off-wheel Hold still pending synchronization.
+    const garmentReleased = rawManualHeldItem()?.kind === 'clothing'; // Selecting an item/tool must release a manually held garment.
+    if (garmentReleased) {
+      equipmentDeps?.setManualHeldItem?.(null); // Game owns the actual held-garment presentation cache.
+      state.lastEvent = { type: 'clear-clothing', reason, at: Date.now() };
+      refreshHeldUi();
+    }
+    return bagReleased || garmentReleased;
+  }
+  function hasManualSelection() {
+    return !!liveManualBagKey() || rawManualHeldItem()?.kind === 'clothing'; // Both Pack Hold types share the normal-selection release policy.
   }
 
   function clearExhaustedBagHold(key) {
@@ -176,6 +187,23 @@
     return scroll ? Number(scroll[0]) || 0 : 0;
   }
 
+  function hasUnlearnedLesson(key) {
+    const def = canonicalDef(key); // Canonical inventory metadata, including dynamically registered lessons.
+    if (!def) return false;
+    const blueprint = window.CraftingPanel?.blueprintForItem?.(key); // Plans use the crafting owner's permanent knowledge.
+    if (blueprint) return window.CraftingPanel.ownsBlueprint?.(blueprint) === false && !blueprint.moteOnly && !blueprint.masteryUnlockId;
+    if (def.masteryUnlock) {
+      const lesson = def.masteryUnlock; // Exact damage family, rank and mastery effect.
+      return window.CombatProgression?.hasEffectUnlock?.(lesson.type, lesson.rank, lesson.effectId) === false;
+    }
+    if (def.battleTacticUnlock) return window.TechniqueScrolls?.isBattleTacticUnlocked?.(def.battleTacticUnlock) === false;
+    if (def.combatManualAbilityId) return window.TechniqueScrolls?.isUnlocked?.(def.combatManualAbilityId) === false;
+    const tier = techniqueScrollTier(key, def); // Randomized scrolls glow only if their roll can still teach something.
+    if (tier > 0) return window.TechniqueScrolls?.hasUnlearnedTechniqueForTier?.(tier) === true;
+    const recipe = recipeScrollId(key, def); // A known recipe can still be read but should not advertise new knowledge.
+    return !!recipe && window.AlchemySystem?.isRecipeKnown?.(recipe) === false;
+  }
+
   function inventoryUseAction(key) {
     const inventory = itemDeps?.inventory || equipmentDeps?.inventory;
     if (!key || !(Number(inventory?.[key]) > 0)) return null;
@@ -192,26 +220,38 @@
       const learned = !!window.CombatProgression?.hasEffectUnlock?.(lesson.type, lesson.rank, lesson.effectId); // The learned bonus persists, but reading consumes one copy.
       return { key, kind: 'masteryUnlock', verb: learned ? 'Already learned' : 'Read', icon: def.icon, itemLabel: def.label || key, allowed: !learned };
     }
+    if (def.battleTacticUnlock) {
+      const learned=window.TechniqueScrolls?.isBattleTacticUnlocked?.(def.battleTacticUnlock); // Preserve known duplicate lessons like mastery scrolls.
+      const item=window.BattleTactics?.UNLOCK_ITEMS?.[def.battleTacticUnlock];
+      return {key,kind:'battleTactic',verb:learned?'Already learned':item?.verb||'Read',icon:def.icon,itemLabel:def.label||key,allowed:learned===false&&!!window.TechniqueScrolls?.consumeBattleTacticItem};
+    }
     if (def.combatManualAbilityId) {
       const learned = !!window.TechniqueScrolls?.isUnlocked?.(def.combatManualAbilityId); // Used to disable a manual whose exact technique is already known.
       return { key, kind: 'combatManual', verb: learned ? 'Already learned' : 'Read', icon: def.icon || '📕', itemLabel: def.label || key, allowed: !learned };
     }
     if (techniqueScrollTier(key, def) > 0) return { key, kind: 'techniqueScroll', verb: 'Read', icon: def.icon || '📜', itemLabel: def.label || key, allowed: true };
     if (def.mysteryDyePoolId) return { key, kind: 'mysteryDye', verb: 'Use', icon: def.icon || '🎨', itemLabel: def.label || key, allowed: true };
-    if (def.isCookedFood) return { key, kind: 'cookedFood', verb: 'Eat', icon: def.icon || '🍲', itemLabel: def.label || key, allowed: true };
+    if (def.isCookedFood) {
+      const kind = window.CookingSystem?.foodUseKind?.(def); // Cooked tea shares the food owner but displays Drink.
+      if (!kind) return null; // Match held classification, including preparation and use-mode restrictions.
+      return { key, kind: 'cookedFood', verb: kind === 'foodDrink' ? 'Drink' : 'Eat', icon: def.icon || '🍲', itemLabel: def.label || key, allowed: true };
+    }
     if (window.AlchemySystem?.REAGENT_DEFS?.[key]) return { key, kind: 'rawReagent', verb: 'Eat', icon: def.icon || '🌿', itemLabel: def.label || key, allowed: true };
     if (recipeScrollId(key, def)) return { key, kind: 'recipe', verb: 'Read', icon: def.icon || '📜', itemLabel: def.label || key, allowed: true };
 
     const potionPayload = window.AlchemySystem?.POTION_ITEMS?.[key] || window.AlchemySystem?.parseBrewedItemKey?.(key); // Used to reject target-dependent flask/livestock recipes before generic drink detection.
     const potionRecipe = potionPayload?.recipeId && window.AlchemySystem?.RECIPE_DEFS?.[potionPayload.recipeId];
     const explicitUseMode = potionRecipe?.useMode || def.useMode || null; // Used so throw/livestock items never gain a misleading direct Inventory button.
-    if (explicitUseMode === 'throw' || explicitUseMode === 'livestock') return null;
+    if (explicitUseMode === 'throw' || explicitUseMode === 'livestock' || explicitUseMode === 'gift') return null; // A perfume has Hold/Gift, never Drink or Eat.
 
     const bridge = window.HobunjiDrunkGameplayBridge;
-    if (explicitUseMode === 'drink' || potionPayload?.legacyEffects || bridge?.isPotionOrDrink?.(key, def)) {
+    const foodKind = bridge?.foodActionKind?.(key, def); // Canonical classification separates culinary liquids from potions.
+    if (foodKind === 'foodDrink') return { key, kind: 'foodDrink', verb: 'Drink', icon: def.icon || '🥤', itemLabel: def.label || key, allowed: true };
+    if (foodKind === 'food') return { key, kind: 'food', verb: 'Eat', icon: def.icon || '🍽️', itemLabel: def.label || key, allowed: true };
+    if (foodKind === 'drink' || (!bridge?.foodActionKind && (explicitUseMode === 'drink' || potionPayload?.legacyEffects || bridge?.isPotionOrDrink?.(key, def)))) {
       return { key, kind: 'drink', verb: 'Drink', icon: def.icon || '🥤', itemLabel: def.label || key, allowed: true };
     }
-    if (bridge?.isFood?.(def)) return { key, kind: 'food', verb: 'Eat', icon: def.icon || '🍽️', itemLabel: def.label || key, allowed: true };
+    if (!bridge?.foodActionKind && bridge?.isFood?.(def)) return { key, kind: 'food', verb: 'Eat', icon: def.icon || '🍽️', itemLabel: def.label || key, allowed: true };
     return null;
   }
 
@@ -225,19 +265,6 @@
       const safePrevious = previousKey && !(Number(equipmentDeps?.inventory?.[previousKey]) > 0) ? null : previous;
       equipmentDeps?.setManualHeldItem?.(safePrevious || null);
     }
-  }
-
-  function consumeOrdinaryFood(key, def) {
-    const inventory = itemDeps?.inventory || equipmentDeps?.inventory;
-    if (!def || !(Number(inventory?.[key]) > 0)) return { ok: false, message: 'Nothing edible is selected.' };
-    inventory[key] = Math.max(0, Number(inventory[key]) - 1);
-    itemDeps?.clampInventoryStack?.(key);
-    const player = window.Combat?.deps?.player; // Used to mirror alcohol-gameplay-bridge's ordinary held-food restoration path.
-    const healthRestore = Number(def.healthRestore ?? def.restoreHealth ?? def.health) || 0;
-    const staminaRestore = Number(def.staminaRestore ?? def.restoreStamina ?? def.stamina) || 0;
-    if (player && healthRestore > 0) player.health = Math.min(Number(player.maxHealth) || 100, (Number(player.health) || 0) + healthRestore);
-    if (player && staminaRestore > 0) window.ResourceSystem?.restoreStamina?.(player, staminaRestore);
-    return { ok: true, message: `${def.icon || '🍽️'} Ate ${def.label || key}.` };
   }
 
   function refreshAfterInventoryUse(key) {
@@ -258,7 +285,7 @@
     scheduleDirectUseUi();
   }
 
-  function useInventoryItem(key) {
+  function useInventoryItem(key, selectedStars = null) {
     const action = inventoryUseAction(key);
     if (!action || action.allowed === false) {
       lastDirectUse = { key: key || null, kind: action?.kind || null, ok: false, reason: action ? 'not-allowed' : 'not-direct-usable', at: Date.now() };
@@ -272,6 +299,9 @@
     } else if (action.kind === 'masteryUnlock') {
       ownerHandlesFeedback = true;
       result = { ok: !!window.CombatProgression?.readMasteryItem?.(key), message: '' };
+    } else if (action.kind === 'battleTactic') {
+      ownerHandlesFeedback = true;
+      result = {ok:!!window.TechniqueScrolls?.consumeBattleTacticItem?.(key),message:''};
     } else if (action.kind === 'combatManual') {
       ownerHandlesFeedback = true;
       result = { ok: !!withTemporaryManualBagItem(key, () => window.TechniqueScrolls?.consumeManual?.()), message: '' };
@@ -281,15 +311,15 @@
     } else if (action.kind === 'mysteryDye') {
       result = window.DyeSystem?.useMysteryDye?.(key) || { ok: false, message: 'That dye cannot be used.' };
     } else if (action.kind === 'cookedFood') {
-      result = window.CookingSystem?.eat?.(key) || { ok: false, message: 'That meal cannot be eaten.' };
+      result = window.CookingSystem?.consumeFood?.(key, selectedStars, { refresh: false }) || { ok: false, message: 'That meal cannot be eaten.' };
     } else if (action.kind === 'rawReagent') {
       result = window.AlchemySystem?.consumeRawReagent?.(key) || { ok: false, message: 'That reagent cannot be eaten.' };
     } else if (action.kind === 'recipe') {
       result = window.AlchemySystem?.readRecipeItem?.(key) || { ok: false, message: 'That recipe cannot be read.' };
     } else if (action.kind === 'drink') {
       result = window.AlchemySystem?.drinkPotion?.(key) || { ok: false, message: 'That drink cannot be consumed.' };
-    } else if (action.kind === 'food') {
-      result = consumeOrdinaryFood(key, canonicalDef(key));
+    } else if (action.kind === 'food' || action.kind === 'foodDrink') {
+      result = window.CookingSystem?.consumeFood?.(key, selectedStars, { refresh: false }) || { ok: false, message: 'That food cannot be consumed.' };
     }
 
     const ok = !!result?.ok;
@@ -381,7 +411,11 @@
     }
     const tooltip = `${action.verb} ${action.itemLabel} directly from Inventory`; // Used only when the readable action text changes.
     if (button.title !== tooltip) button.title = tooltip;
-    if (!existing || changedKey) button.onclick = () => useInventoryItem(key);
+    if (!existing || changedKey) button.onclick = () => {
+      const detail = document.getElementById('iiDetail'); // Read the current selected quality, even when the item key has not changed.
+      const stars = Number(detail?.dataset?.itemStars) || null;
+      return useInventoryItem(key, stars);
+    };
     if (!existing) actionsEl?.prepend?.(button);
   }
 
@@ -486,8 +520,7 @@
         return previousIndex >= 0 ? previousIndex : Math.max(0, Math.min(stacks.length - 1, Number(actionRaw.getActiveItemIndex()) || 0));
       };
       deps.setActiveItemIndex = index => {
-        const heldKey = liveManualBagKey();
-        if (!heldKey) return actionRaw.setActiveItemIndex(index);
+        if (!hasManualSelection()) return actionRaw.setActiveItemIndex(index);
         const selectedKey = archStacks()[index]?.key || null; // Used to translate the arch's filtered index back into the normal stack after releasing Hold.
         releaseForNormalSelection('arch-item-select');
         const normal = rawStacks();
@@ -495,15 +528,15 @@
         return actionRaw.setActiveItemIndex(realIndex >= 0 ? realIndex : Math.max(0, Number(index) || 0));
       };
       deps.cycleActiveInventoryItem = dir => {
-        if (liveManualBagKey()) releaseForNormalSelection('arch-item-cycle');
+        if (hasManualSelection()) releaseForNormalSelection('arch-item-cycle');
         return actionRaw.cycleActiveInventoryItem(dir);
       };
       deps.setHeldMode = mode => {
-        if (mode !== 'item' && liveManualBagKey()) releaseForNormalSelection('switch-held-mode');
+        if (mode !== 'item' && hasManualSelection()) releaseForNormalSelection('switch-held-mode');
         return actionRaw.setHeldMode(mode);
       };
       deps.putAwayHeldEquipment = (...args) => {
-        if (liveManualBagKey()) releaseForNormalSelection('put-away');
+        if (hasManualSelection()) releaseForNormalSelection('put-away');
         return actionRaw.putAwayHeldEquipment(...args);
       };
       return init(deps, ...rest);
@@ -518,7 +551,7 @@
       if (typeof deps.cycleActiveInventoryItem === 'function') {
         hudRawCycle = deps.cycleActiveInventoryItem; // Used by the prev/next item-scroll buttons after a manual override is relinquished.
         deps.cycleActiveInventoryItem = dir => {
-          if (liveManualBagKey()) releaseForNormalSelection('hud-item-cycle');
+          if (hasManualSelection()) releaseForNormalSelection('hud-item-cycle');
           return hudRawCycle(dir);
         };
       }
@@ -573,6 +606,7 @@
     releaseForNormalSelection,
     clearExhaustedBagHold,
     getInventoryUseAction: inventoryUseAction,
+    hasUnlearnedLesson,
     useInventoryItem,
     refreshInventoryUseButton: scheduleDirectUseUi,
     getDebug() {

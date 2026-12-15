@@ -10,6 +10,7 @@
   'use strict';
 
   const ID = 'omgurku'; // Distinct NPC species key used by portraits, wardrobe, saves and gameplay.
+  const COLOR_SPECIES = 'mao-ao'; // Standard mammalian body swatches; independent of the borrowed Engh-sho anatomy.
   const BODY = 'engh-sho'; // Existing shoulder/hand/weapon/wardrobe rig donor for the humanoid half.
   const LOWER_RIG = 'voorg-ass'; // Existing animal plane/shoulder rig donor; never creates a Voorg-ass actor.
   const FRAMES = Object.freeze(['idle', 'run1', 'run2']); // Authored lower PNGs, decoded by the shared animal-plane texture cache.
@@ -37,13 +38,14 @@
   const LOCAL_PLACEMENT_KEY = 'hobunji.omgurku.hybridPlacement.v1';
   const placement = { ...DEFAULT_PLACEMENT }; // Applied to every live composite by applyPlacement().
   const live = new Set(); // Tracks currently attached Omgurku roots for one low-frequency shared gait update.
+  const movingLowerBodies = new Set(); // Only moving composites need the lightweight pre-render pose selection.
   const LOWER_TINT_KIND = 'omgurku-lower';
   let coatTextureCache = null; // Shared generated native animal-coat textures; refcounted through CreatureTextureCache.
   let mountCoatTextureCache = null; // Genotype-composited mount coats (base recolour, patterns, eyes), keyed like the wild-creature cache.
   const status = { // Surfaced by the in-page mobile debugger and debugSnapshot().
     registered: false, rigProfiles: 0, handInherited: false, wardrobeInherited: false,
     paletteInherited: false, lowerRig: LOWER_RIG, lastError: null, builds: 0, disposals: 0,
-    tintedFrames: 0, coatColor: null, facingUpdates: 0,
+    tintedFrames: 0, coatColor: null, facingUpdates: 0, facingReuses: 0,
   };
   const normalize = value => String(value || '').trim().toLowerCase().replace(/_/g, '-');
   const clone = value => value == null ? value : JSON.parse(JSON.stringify(value));
@@ -56,7 +58,9 @@
     const config = window.SCRATCHBONES_CONFIG?.game; // Read the canonical mutable appearance config only after parser bootstrap.
     const species = config?.appearanceEditor?.species;
     if (species) {
-      species[ID] = { label: 'Omgurku', parentSpecies: BODY, genders: ['male'], npcOnly: true, playerSelectable: false };
+      species[ID] = { ...species[ID], label: 'Omgurku', parentSpecies: BODY, genders: ['male'], npcOnly: true, playerSelectable: false, swatchBase: species[COLOR_SPECIES]?.swatchBase || '#7dc89a' };
+      const palette = config.appearanceEditor.bodyPalettes; // Exposes the same finite mammalian swatches to NPC appearance tools.
+      if (palette?.[COLOR_SPECIES]?.male) palette[ID] = { male: palette[COLOR_SPECIES].male };
       status.registered = true;
     }
     const source = window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters?.[`${BODY}::male`];
@@ -65,6 +69,7 @@
       const next = clone(source); // Independent authored anchors; never rewrite Engh-sho.
       next.species = ID;
       next.gender = 'male';
+      if (next.anchors?.shoulderPerch) next.anchors.shoulderPerch.scale = { x: 1.453844, y: 1.453844, z: 1.453844 }; // Independent authored perch size.
       if (next.shoulderPerchRule) next.shoulderPerchRule.appearanceSpeciesId = ID;
       if (next.posteriorRule) next.posteriorRule.appearanceSpeciesId = ID;
       if (next.anatomy) {
@@ -117,7 +122,7 @@
       const cosmetics = await previous.apply(this, arguments);
       const map = cosmetics?.bodyColorRangesByGender;
       const fighters = window.getPortraitFighters?.() || [];
-      const donor = fighters.find(f => normalize(f.speciesId) === BODY && f.gender === 'male');
+      const donor = fighters.find(f => normalize(f.speciesId) === COLOR_SPECIES && f.gender === 'male');
       const ours = fighters.find(f => normalize(f.speciesId) === ID && f.gender === 'male');
       if (map && donor && ours && map[donor.id]) map[ours.id] = map[donor.id];
       return cosmetics;
@@ -126,6 +131,17 @@
     wrapped.__omgurkuPaletteOriginal = previous;
     window.loadPortraitCosmetics = wrapped;
     status.paletteInherited = true;
+  }
+
+  // A stable resident seed selects one existing authored swatch, bounding generated coat texture variants.
+  function bodyColorsForSeed(seed) {
+    const palettes = window.SCRATCHBONES_CONFIG?.game?.appearanceEditor?.bodyPalettes || window.HOBUNJI_COLOR_CONFIG?.bodyPalettes;
+    const palette = palettes?.[COLOR_SPECIES]?.male; // Canonical mammalian palette shared with Mao-ao.
+    if (!palette?.length) return null;
+    let hash = 2166136261; // FNV-1a index; a resident keeps its coat through rig rebuilds.
+    for (const ch of String(seed ?? ID)) hash = Math.imul(hash ^ ch.charCodeAt(0), 16777619);
+    const { h, s, v } = palette[(hash >>> 0) % palette.length];
+    return { A: { h, s, v }, B: { h, s, v }, C: { h, s: Math.min(1, s + .05), v: Math.min(1, v + .18) } };
   }
 
   // Same body-color A descriptor normalization used by the procedural hands.
@@ -236,7 +252,7 @@
       const cached = coatTextureCache.get(key);
       if (cached) { attach(cached); continue; }
       if (!coatJobs.has(key)) {
-        const job = renderer.composeFrame(LOWER_TINT_KIND, frame, { base: { color: c.tintColor } })
+        const job = renderer.composeFrame(LOWER_TINT_KIND, frame, { base: { color: c.tintColor } }, false, c.appearancePriority)
           .then(canvas => {
             if (!canvas) return null;
             const display = window.CreatureTextureCache.fitGeneratedCanvas(canvas);
@@ -250,6 +266,11 @@
           })
           .finally(() => coatJobs.delete(key));
         coatJobs.set(key, job);
+      }
+      else if (c.appearancePriority) {
+        // A nearby copy may share artwork originally queued by a distant actor.
+        const signature = renderer.genotypeSignature?.(LOWER_TINT_KIND, { base: { color: c.tintColor } });
+        if (signature != null) renderer.promoteFrame?.(LOWER_TINT_KIND, frame, signature, false, c.appearancePriority);
       }
       coatJobs.get(key).then(pair => { if (pair) attach(pair); });
     }
@@ -270,6 +291,7 @@
 
   function releaseRecord(record) {
     live.delete(record);
+    movingLowerBodies.delete(record);
     record.walker = null;
   }
 
@@ -278,7 +300,12 @@
     const c = record.root.userData.omgurkuComposite;
     if (!c || !camera?.getWorldPosition) return;
     const now = performance.now();
+    // Both halves' planes call this from every render pass. On a slow frame those passes span far more than the 4 ms
+    // window, so also reuse the solve for the rest of this frame's passes through the same camera.
+    const frameId = window.RuntimeFrameScheduler?.frameId?.();
+    if (frameId != null && c.lastFaceFrameId === frameId && c.lastFaceCamera === camera) { status.facingReuses++; return; }
     if (now - c.lastFaceSample < 4) return;
+    c.lastFaceFrameId = frameId; c.lastFaceCamera = camera;
     const dt = c.lastFaceSample ? Math.min(.1,(now - c.lastFaceSample) / 1000) : 1/60;
     c.lastFaceSample = now;
     const perp = window.PerpRotation;
@@ -312,10 +339,10 @@
     let target = rawYaw, snap = false;
     const dead = c.placement.lowerDeadzoneDegrees * Math.PI / 180; // Independent authored lower-half exclusion angle.
     if (perp.CREATURE_PLANE_ROT_MODE === 'snap' && perp.creatureSnapSwayTarget) {
-      const result = perp.creatureSnapSwayTarget(c.animalFacing,rawYaw,animalPerps,dead,dt,c.frame !== 'idle');
+      const result = perp.creatureSnapSwayTarget(c.animalFacing,rawYaw,animalPerps,dead,dt,!c.seatedMode && c.frame !== 'idle');
       target = result.target; snap = result.snap;
     } else if (perp.CREATURE_PLANE_ROT_MODE === 'sway' && perp.creatureDeadzoneTarget) {
-      target = perp.creatureDeadzoneTarget(c.animalFacing,rawYaw,animalPerps,dead,dt,c.frame !== 'idle');
+      target = perp.creatureDeadzoneTarget(c.animalFacing,rawYaw,animalPerps,dead,dt,!c.seatedMode && c.frame !== 'idle');
     } else if (perp.perpClamp) {
       const result = perp.perpClamp(c.animalFacing,rawYaw,animalPerps,dead); // Priority edge changes must cut across the excluded angles, matching creature cards.
       target = result.effectiveTarget; snap = result.snapTo !== null;
@@ -323,7 +350,7 @@
     c.animalYaw = snap || !Number.isFinite(c.animalYaw) ? target
       : c.animalYaw + diffAngle(target,c.animalYaw) * Math.min(1,dt*10);
     for (const ref of c.lowerRefs) {
-      ref.group.rotation.y = diffAngle(c.animalYaw,rootYaw);
+      ref.group.rotation.y = c.seatedMode === 'chief' ? Math.PI / 2 : diffAngle(c.animalYaw,rootYaw); // Chief's animal half turns exactly sideways without turning his upper portrait.
       // pivotLowerAroundJoin propagates the final position/yaw into both cards once.
     }
     // Reposition the lower card around its fixed attachment before either half renders.
@@ -363,14 +390,16 @@
     if (!c) return;
     const p = c.placement;
     const saddleZ = (0.5 - p.saddleU) * p.lowerWidth; // Radius from lower card center to its fixed attachment.
+    const joinZ = c.seatedMode === 'chief' ? 0 : p.lowerOffsetZ + saddleZ; // The chief's upper portrait and saddle join remain centered on the actor root.
+    const joinX = c.seatedMode === 'chief' ? 0 : p.lowerOffsetX;
     for (const ref of c.lowerRefs) {
       const yaw = Number(ref.group.rotation?.y) || 0; // Each gait card shares the animal's deadzone rotation.
-      ref.group.position.x = p.lowerOffsetX - Math.sin(yaw) * saddleZ;
-      ref.group.position.z = p.lowerOffsetZ + saddleZ * (1 - Math.cos(yaw));
+      ref.group.position.x = joinX - Math.sin(yaw) * saddleZ;
+      ref.group.position.z = joinZ - Math.cos(yaw) * saddleZ;
       ref.group.updateMatrixWorld?.(true);
     }
     const join = record.root.userData.omgurkuJoin; // Debug marker remains at the fixed saddle.
-    if (join) { join.x = p.lowerOffsetX; join.z = p.lowerOffsetZ + saddleZ; }
+    if (join) { join.x = joinX; join.z = joinZ; }
   }
 
   function applyPlacement(record) {
@@ -381,18 +410,20 @@
     const rigOffset = c.mount ? NaN : Number(window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.creatures?.['omgurku-lower']?.groundOffsets?.medium); // Mounts already encode their own authored lift in visibleFloorCorrection.
     const autoCenterY = h / 2 - p.visibleFloorCorrection; // Preserves current placement for Auto/0.
     const lowerFloorY = Number.isFinite(rigOffset) && Math.abs(rigOffset) > 1e-8 ? rigOffset : autoCenterY; // Nonzero is absolute floor-to-plane-center height.
-    const centerY = lowerFloorY + p.lowerOffsetY; // Both joined halves move together; existing local calibration remains independent.
-    const joinY = centerY + (0.5 - p.saddleV) * h;
-    const joinZ = (0.5 - p.saddleU) * w + p.lowerOffsetZ;
-    c.upper.position.set(p.lowerOffsetX + p.upperOffsetX,
-      joinY + p.upperOffsetY, joinZ + p.joinDepth + p.upperOffsetZ);
+    const sleepRatio = c.seatedMode ? (window.AnimalSleepPresentation?.SLEEP_SCALE_Y ?? .75) : 1; // Same grounded lower-body compression as livestock; the upper stays unscaled/upright.
+    const centerY = lowerFloorY * sleepRatio + p.lowerOffsetY;
+    const joinY = centerY + (0.5 - p.saddleV) * h * sleepRatio;
+    const joinZ = c.seatedMode === 'chief' ? 0 : (0.5 - p.saddleU) * w + p.lowerOffsetZ;
+    c.upper.position.set(c.seatedMode === 'chief' ? 0 : p.lowerOffsetX + p.upperOffsetX,
+      joinY + p.upperOffsetY, c.seatedMode === 'chief' ? 0 : joinZ + p.joinDepth + p.upperOffsetZ);
     c.upper.scale.setScalar(p.riderScale);
     // Rebuilding the animal models is necessary to change their plane dimensions;
     // changing a composite scale here avoids GPU texture churn while dragging sliders.
-    const lowerScaleX = w / c.builtLowerWidth, lowerScaleY = h / c.builtLowerHeight;
+    const lowerScaleX = w / c.builtLowerWidth, lowerScaleY = h / c.builtLowerHeight * sleepRatio;
     for (const ref of c.lowerRefs) {
       ref.group.position.set(p.lowerOffsetX, centerY, p.lowerOffsetZ);
       ref.group.scale.set(lowerScaleX, lowerScaleY, lowerScaleX);
+      if (c.seatedMode === 'chief') ref.group.rotation.y = Math.PI / 2;
     }
     // Canonical hand anchors are floor-relative, while the portrait is centered.
     // Mount the rider floor beneath its portrait; saddle translation, yaw and
@@ -413,6 +444,21 @@
     c.frame = frame;
   }
 
+  function lowerRunFrame(now) {
+    const progress = now * 0.006; // Keep the previous 3 Hz full-cycle cadence for hybrids and mounted NPCs.
+    return FRAMES[1 + (window.CreatureRunTiming?.frameIndex(progress, 2) ?? (Math.floor(progress) % 2))];
+  }
+
+  function renderMovingLowerBodies(frameContext) {
+    for (const record of movingLowerBodies) {
+      if (!record.root.parent || !record.root.visible || !record.root.userData.omgurkuComposite) {
+        movingLowerBodies.delete(record);
+        continue;
+      }
+      setFrame(record, lowerRunFrame(frameContext.timestamp));
+    }
+  }
+
   function gaitTick() {
     if (typeof document !== 'undefined' && document.hidden) return;
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -420,9 +466,9 @@
       bindNpcFacing(record); // Reads the walker's raw facing only; no second AI.
       if (!record.coatInitialized) record.coatInitialized = prepareLowerCoat(record.THREE, record);
       const root = record.root;
-      if (!root.parent || !root.visible) continue;
+      if (!root.parent || !root.visible) { movingLowerBodies.delete(record); continue; }
       const c = root.userData.omgurkuComposite;
-      if (!c) { live.delete(record); continue; }
+      if (!c) { releaseRecord(record); continue; }
       // Position comes exclusively from the existing NPC walker path/schedule/AI.
       // Do not independently translate the animal, and do not run another AI tick.
       const position = root.getWorldPosition(c.positionScratch);
@@ -431,7 +477,11 @@
         && Math.hypot(position.x - c.lastPosition.x, position.z - c.lastPosition.z) > 0.005;
       if (!c.lastPosition) c.lastPosition = position.clone();
       else c.lastPosition.copy(position);
-      setFrame(record, moved ? FRAMES[1 + (Math.floor(now * 0.006) % 2)] : FRAMES[0]);
+      const seatedMode = !c.mount ? window.TribalGreatCamps?.hybridSeat?.(record.walker) || null : null; // Existing walker identity selects the half-body pose.
+      if (c.seatedMode !== seatedMode) { c.seatedMode = seatedMode; c.animalYaw = null; applyPlacement(record); } // Solve only when the state changes.
+      if (moved && !seatedMode) movingLowerBodies.add(record);
+      else movingLowerBodies.delete(record);
+      setFrame(record, seatedMode ? 'run2' : moved ? lowerRunFrame(now) : FRAMES[0]); // Seated hybrids retain the authored crouch; the movement phase is shared with animals.
     }
   }
 
@@ -509,6 +559,7 @@
           cameraScratch: new THREE.Vector3(), directionScratch: new THREE.Vector3(), cameraWorld: { x: 0, z: 0 },
           rawNpcYaw: null, npcFacing: null, animalFacing: {}, animalYaw: null, lastFaceSample: 0,
           lastAnimalFacingAt: 0, tintColor: mount ? null : resolveBodyColorA(options),
+          appearancePriority: options.appearancePriority || null, // Enqueue-time player proximity for the three canonical lower-body frames.
         };
         root.userData.omgurkuComposite = c;
         record = { root, THREE, npcId: options.npcRecord?.id || null, coatInitialized: false }; // Same record owns facing and genotype visuals.
@@ -640,7 +691,7 @@
 
   function debugSnapshot() {
     return {
-      ...status, liveCount: live.size, placement: { ...placement }, sprites: { ...SPRITES },
+      ...status, liveCount: live.size, run1CycleRatio: window.CreatureRunTiming?.RUN1_CYCLE_RATIO ?? null, placement: { ...placement }, sprites: { ...SPRITES },
       liveFrames: [...live].map(({ root }) => {
         const c = root.userData.omgurkuComposite;
         return {
@@ -703,11 +754,17 @@
   window.HobunjiOmgurkuSpecies = Object.freeze({
     ready,
     id: ID, bodySpecies: BODY, lowerRigSpecies: LOWER_RIG, sprites: SPRITES, mounts: MOUNTS, mountPlacement,
-    install, setPlacement, setConnector, setPreviewFacing,
+    install, bodyColorsForSeed, setPlacement, setConnector, setPreviewFacing,
     setPreviewMotion(root,speed) { if(root?.userData?.omgurkuComposite)root.userData.omgurkuPreviewSpeed=Number.isFinite(speed)?Math.max(0,speed):undefined; }, saveLocalPlacement, clearLocalPlacement, defaultPlacement: DEFAULT_PLACEMENT,
     localPlacementKey: LOCAL_PLACEMENT_KEY, debugSnapshot,
   });
   install();
   installMobileDebug();
-  setInterval(gaitTick, 100); // One shared, bounded-frequency visual gait tick; no parallel NPC simulation.
+  // Keep expensive movement/facing discovery at 10 Hz. Sample the short
+  // kickoff pose at display cadence without extra world-position or coat work.
+  window.RuntimeFrameScheduler?.register('omgurku-lower-run-poses', renderMovingLowerBodies, {
+    phase: 'pre-render', owner: 'OmgurkuSpecies', when: () => movingLowerBodies.size > 0,
+    description: 'Moving hybrid lower-body run poses only',
+  });
+  setInterval(gaitTick, 100); // Existing bounded movement discovery, not a second simulation.
 })();

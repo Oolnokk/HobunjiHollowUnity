@@ -63,6 +63,7 @@
       radialSegments: Math.max(5, Math.min(32, Math.round(finite(value.radialSegments, DEFAULTS.radialSegments)))),
       ringSegments: Math.max(4, Math.min(64, Math.round(finite(value.ringSegments, DEFAULTS.ringSegments)))),
       barkColor: normalizeHex(value.barkColor || value.woodColorHex, DEFAULTS.barkColor),
+      finish: value.finish === 'entranceWood' ? 'entranceWood' : 'tree', // Opt-in porch-compatible finish.
       overhang: Math.max(0, finite(value.overhang, DEFAULTS.overhang)),
       courseGap: finite(value.courseGap, DEFAULTS.courseGap),
       rowRollDeg: Math.max(0, finite(value.rowRollDeg, DEFAULTS.rowRollDeg)),
@@ -272,17 +273,18 @@
     if (!wood?.makeLogAtlasMaterial) return null;
     let byColor = materialCaches.get(THREE); // Per-THREE material cache prevents cross-realm Three.js objects from mixing.
     if (!byColor) { byColor = new Map(); materialCaches.set(THREE, byColor); }
-    if (byColor.has(meta.barkColor)) {
-      const cached = byColor.get(meta.barkColor); // Keep actively reused colors near the end of the bounded cache.
-      byColor.delete(meta.barkColor);
-      byColor.set(meta.barkColor, cached);
+    const materialKey = `${meta.barkColor}|${meta.finish}`; // Distinct lighting/tint contracts must not share an atlas.
+    if (byColor.has(materialKey)) {
+      const cached = byColor.get(materialKey); // Keep actively reused colors near the end of the bounded cache.
+      byColor.delete(materialKey);
+      byColor.set(materialKey, cached);
     } else {
-      byColor.set(meta.barkColor, wood.makeLogAtlasMaterial(THREE, meta.barkColor));
+      byColor.set(materialKey, wood.makeLogAtlasMaterial(THREE, meta.barkColor, meta.finish));
       // Visible/cached meshes keep their material alive after this reference
       // is evicted; disposing it here would invalidate those shared textures.
       if (byColor.size > MATERIAL_CACHE_LIMIT) byColor.delete(byColor.keys().next().value);
     }
-    return byColor.get(meta.barkColor);
+    return byColor.get(materialKey);
   }
 
   function prototypeFor(THREE, length, meta, seed) {
@@ -291,7 +293,7 @@
     let cache = prototypeCaches.get(THREE); // Per-THREE exact-length prototype cache shared by every structure/interior rebuild in this page.
     if (!cache) { cache = new Map(); prototypeCaches.set(THREE, cache); }
     const lengthKey = Math.round(length * 10000) / 10000; // 0.1 mm quantization dedupes numerically-identical spans without visibly rescaling anything.
-    const key = [lengthKey, seed, meta.logDiameter, meta.trunkTaper, meta.trunkWonk, meta.trunkWonkScale, meta.trunkTwist, meta.trunkNoise, meta.trunkNoiseScale, meta.trunkNoiseOctaves, meta.radialSegments, meta.ringSegments, meta.barkColor].join('|'); // Exact generated geometry/material identity.
+    const key = [lengthKey, seed, meta.logDiameter, meta.trunkTaper, meta.trunkWonk, meta.trunkWonkScale, meta.trunkTwist, meta.trunkNoise, meta.trunkNoiseScale, meta.trunkNoiseOctaves, meta.radialSegments, meta.ringSegments, meta.barkColor, meta.finish].join('|'); // Exact generated geometry/material identity.
     if (cache.has(key)) {
       const cached = cache.get(key); // Refresh recency without regenerating an unchanged wall course.
       cache.delete(key);
@@ -474,6 +476,7 @@
       courseCount,
       uniqueSpanCount,
       logWall: meta,
+      logWallTextureStatus: group.children[0]?.material?.userData?.logWallTextureStatus || null, // Shared status updates when PNGs arrive.
       source: 'FoliageGenerator.buildLogMesh',
       noGlbLengthScaling: true,
       openingCutCount: exclusionQuads.length,

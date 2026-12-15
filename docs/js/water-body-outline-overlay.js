@@ -353,6 +353,76 @@
     return Number.isFinite(best) ? best : 0;
   }
 
+  // Exact nearest-boundary-distance index. applyProtectedBand asks for the distance from EVERY mapped vertex to the whole
+  // boundary; brute force is O(vertices x segments) and was ~half of a wilderness zone's first build (profiled: ~1.8 s of
+  // 3.6 s, one third of it in pointSegmentDistance). Segments go into a uniform grid and a query searches outward in rings,
+  // stopping once no unseen segment can be closer, so the result equals the brute-force minimum (same math, squared
+  // distances, one sqrt per query).
+  function buildBoundaryDistanceIndex(segments) {
+    const list = [];
+    let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+    for (const segment of segments || []) {
+      if (!segment?.[0] || !segment?.[1]) continue;
+      const ax = segment[0][0], az = segment[0][1], bx = segment[1][0], bz = segment[1][1];
+      list.push(ax, az, bx, bz);
+      minX = Math.min(minX, ax, bx); maxX = Math.max(maxX, ax, bx);
+      minZ = Math.min(minZ, az, bz); maxZ = Math.max(maxZ, az, bz);
+    }
+    const count = list.length / 4;
+    if (!count) return { query: () => 0, segmentCount: 0 };
+    const span = Math.max(maxX - minX, maxZ - minZ, 1e-6);
+    const cell = Math.max(span / Math.max(1, Math.ceil(Math.sqrt(count))), 1e-6); // ~1 segment per cell on average
+    const cols = Math.floor((maxX - minX) / cell) + 1, rows = Math.floor((maxZ - minZ) / cell) + 1;
+    const buckets = new Array(cols * rows);
+    const cellOf = (v, lo, n) => Math.max(0, Math.min(n - 1, Math.floor((v - lo) / cell)));
+    for (let i = 0; i < count; i++) {
+      const ax = list[i * 4], az = list[i * 4 + 1], bx = list[i * 4 + 2], bz = list[i * 4 + 3];
+      const c0 = cellOf(Math.min(ax, bx), minX, cols), c1 = cellOf(Math.max(ax, bx), minX, cols);
+      const r0 = cellOf(Math.min(az, bz), minZ, rows), r1 = cellOf(Math.max(az, bz), minZ, rows);
+      for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) (buckets[r * cols + c] ||= []).push(i);
+    }
+    const stamp = new Int32Array(count);
+    let query_id = 0;
+    function segmentDistSq(x, z, i) {
+      const ax = list[i * 4], az = list[i * 4 + 1], dx = list[i * 4 + 2] - ax, dz = list[i * 4 + 3] - az;
+      const denom = dx * dx + dz * dz;
+      if (denom <= 1e-12) { const ex = x - ax, ez = z - az; return ex * ex + ez * ez; }
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / denom));
+      const ex = x - (ax + dx * t), ez = z - (az + dz * t);
+      return ex * ex + ez * ez;
+    }
+    function query(x, z) {
+      query_id++;
+      const pc = Math.floor((x - minX) / cell), pr = Math.floor((z - minZ) / cell);
+      const maxRing = Math.max(cols, rows, Math.abs(pc) + cols, Math.abs(pr) + rows);
+      let best = Infinity;
+      const visit = (c, r) => {
+        if (c < 0 || r < 0 || c >= cols || r >= rows) return;
+        const bucket = buckets[r * cols + c];
+        if (!bucket) return;
+        for (let k = 0; k < bucket.length; k++) {
+          const i = bucket[k];
+          if (stamp[i] === query_id) continue;
+          stamp[i] = query_id;
+          const d = segmentDistSq(x, z, i);
+          if (d < best) best = d;
+        }
+      };
+      for (let ring = 0; ring <= maxRing; ring++) {
+        // Every unseen segment lies outside the (2*ring-1)-cell block, i.e. at least (ring-1)*cell away (the point may
+        // sit anywhere inside its own cell; a query point outside the grid only makes the true bound larger).
+        if (ring >= 2) { const lower = (ring - 1) * cell; if (best <= lower * lower) break; }
+        if (ring === 0) visit(pc, pr);
+        else {
+          for (let c = pc - ring; c <= pc + ring; c++) { visit(c, pr - ring); visit(c, pr + ring); }
+          for (let r = pr - ring + 1; r <= pr + ring - 1; r++) { visit(pc - ring, r); visit(pc + ring, r); }
+        }
+      }
+      return Number.isFinite(best) ? Math.sqrt(best) : 0;
+    }
+    return { query, segmentCount: count };
+  }
+
   function setSquareDepth(u, v, targetDepth) {
     const du = Number(u) - 0.5;
     const dv = Number(v) - 0.5;
@@ -418,8 +488,9 @@
 
     const distances = new Float32Array(position.count);
     let maxDistance = TILE_RING_WORLD_WIDTH;
+    const boundaryIndex = buildBoundaryDistanceIndex(boundarySegments);
     for (let index = 0; index < position.count; index++) {
-      const distance = distanceToBoundary(position.getX(index), position.getZ(index), boundarySegments);
+      const distance = boundaryIndex.query(position.getX(index), position.getZ(index));
       distances[index] = distance;
       maxDistance = Math.max(maxDistance, distance);
     }
@@ -841,7 +912,32 @@
     return text.replace(needle, replacement);
   }
 
+  // WebGPURenderer: the same overlay blend as a surface-colour step on the TSL
+  // water/waterfall materials (merged-water-renderer.js, zone-terrain-features.js).
+  function patchNodeWaterMaterial(material, flag) {
+    if (material.userData?.[flag]) return material;
+    const ports = window.HobunjiNodePorts;
+    if (!ports?.enabled()) return material;
+    const { attribute, clamp, vec2, vec3, mix } = THREE.TSL;
+    (material.hobunjiSurfaceColorHooks ||= []).push(surfaceColor => {
+      const overlay = ports.textureFromDrawn(({ material: drawn }) => drawn.uniforms?.uWaterBodyOverlayTexture?.value);
+      const sample = overlay.sample(clamp(attribute('aWaterBodyOverlayUv', 'vec2'), vec2(0), vec2(1)));
+      const alpha = clamp(sample.a.mul(attribute('aWaterBodyOverlayFlag', 'float')), 0, 1);
+      return mix(surfaceColor, vec3(0), alpha);
+    });
+    bindSharedOutlineTexture(material, 'uWaterBodyOverlayTexture');
+    material.userData = Object.assign({}, material.userData || {}, {
+      [flag]: true,
+      waterBodyOverlayTextureUrl: OVERLAY_TEXTURE_URL,
+      waterBodyOverlayDoesNotReplaceBaseTexture: true,
+    });
+    material.needsUpdate = true;
+    state.materialPatches++;
+    return material;
+  }
+
   function patchWaterMaterial(material) {
+    if (material?.isNodeMaterial) return patchNodeWaterMaterial(material, 'waterBodyOverlayPatched');
     if (!material?.isShaderMaterial || material.userData?.waterBodyOverlayPatched) return material;
     try {
       material.vertexShader = replaceRequired(
@@ -898,6 +994,7 @@
   }
 
   function patchWaterfallMaterial(material) {
+    if (material?.isNodeMaterial) return patchNodeWaterMaterial(material, 'waterBodyOverlayWaterfallPatched');
     if (!material?.isShaderMaterial || material.userData?.waterBodyOverlayWaterfallPatched) return material;
     try {
       material.vertexShader = replaceRequired(
@@ -1137,13 +1234,11 @@
     }
   }
 
-  const PIXEL_PROBE_RESULT_KEY = '__waterBodyOverlayProbeObserverV1';
   const PIXEL_PROBE_LINE_PREFIX = 'Water body overlay:';
 
-  function formatPixelProbeLine(reportText = '') {
+  function formatPixelProbeLine(hits = []) {
     const snapshot = Object.assign({}, state);
-    const text = String(reportText || '');
-    const waterHit = text.match(/^\d+\. "([^"]*(?:water|river|waterfall)[^"]*)"/mi)?.[1] || 'none';
+    const waterHit = hits.slice(0, 25).find(hit => /water|river/i.test(hit.object?.name || ''))?.object.name || 'none';
     let hitScope = 'unknown';
     if (/^town_.*(?:river|stream|waterway).*water/i.test(waterHit) && !/dynamic|apron/i.test(waterHit)) hitScope = 'town-river-overlay';
     else if (/^(?:town_|farm_|dynamic_)/i.test(waterHit)) hitScope = 'shared-material/default-off';
@@ -1153,73 +1248,14 @@
     return `${PIXEL_PROBE_LINE_PREFIX} installed=1 sourceEdge=${Math.round(SOURCE_EDGE_FRACTION * 100)}% domains=${snapshot.mappedDomains} components=${snapshot.mappedComponents} curtains=${recent?.curtains ?? '-'} mappedMeshes=${snapshot.mappedWaterMeshes} mappedVertices=${snapshot.mappedVertices} waterfallSheets=${snapshot.waterfallSheetsTagged} materialPatches=${snapshot.materialPatches} failures=${snapshot.failures} hit=${waterHit} hitScope=${hitScope} recentMap=${recent?.mapId || '-'} unfoldConflicts=${recent?.unfoldConflicts ?? '-'}`;
   }
 
-  function appendOrReplacePixelProbeLine(reportText) {
-    const text = String(reportText || '');
-    const lines = text.split('\n');
-    const line = formatPixelProbeLine(text);
-    const index = lines.findIndex(entry => entry.startsWith(PIXEL_PROBE_LINE_PREFIX));
-    if (index >= 0) lines[index] = line;
-    else lines.push(line);
-    return lines.join('\n');
-  }
-
-  function installPixelProbeObserver() {
-    const result = document.getElementById('debugProbeResult');
-    if (!result || result[PIXEL_PROBE_RESULT_KEY] || typeof MutationObserver !== 'function') return false;
-    let writing = false;
-    const observer = new MutationObserver(() => {
-      if (writing) return;
-      const current = result.textContent || '';
-      if (!current || !/Pixel Probe report/i.test(current)) return;
-      const next = appendOrReplacePixelProbeLine(current);
-      if (next === current) return;
-      writing = true;
-      result.textContent = next;
-      writing = false;
-    });
-    observer.observe(result, { childList: true, characterData: true, subtree: true });
-    result[PIXEL_PROBE_RESULT_KEY] = observer;
-    return true;
-  }
-
-  function patchPixelProbeForDiagnostics(api) {
-    if (!api || api.__waterBodyOverlayProbePatched || typeof api.init !== 'function') return false;
-    const originalInit = api.init;
-    api.init = function waterBodyOverlayPixelProbeInit(...args) {
-      const value = originalInit.apply(this, args);
-      installPixelProbeObserver();
-      return value;
-    };
-    api.__waterBodyOverlayProbePatched = true;
-    return true;
-  }
-
-  function installPixelProbeHook() {
-    if (patchPixelProbeForDiagnostics(window.PixelProbe)) return;
-    const descriptor = Object.getOwnPropertyDescriptor(window, 'PixelProbe');
-    if (descriptor && descriptor.configurable === false) return;
-    const oldGet = descriptor?.get;
-    const oldSet = descriptor?.set;
-    let value = descriptor && 'value' in descriptor ? descriptor.value : undefined;
-    Object.defineProperty(window, 'PixelProbe', {
-      configurable: true,
-      enumerable: descriptor?.enumerable !== false,
-      get() { return oldGet ? oldGet.call(window) : value; },
-      set(next) {
-        if (oldSet) oldSet.call(window, next);
-        else value = next;
-        const prepared = oldGet ? oldGet.call(window) : next;
-        patchPixelProbeForDiagnostics(prepared);
-      },
-    });
-  }
-
   window.WaterBodyOutlineOverlay = {
     installed: true,
     textureUrl: OVERLAY_TEXTURE_URL,
     sourceEdgeFraction: SOURCE_EDGE_FRACTION,
     tileRingWorldWidth: TILE_RING_WORLD_WIDTH,
     buildConnectivity,
+    buildBoundaryDistanceIndex, // Exposed for the equivalence test (scripts/test-water-body-boundary-index.js).
+    distanceToBoundary,
     buildFoldedSurfaceTopology,
     unfoldComponent,
     buildDomain,
@@ -1230,13 +1266,11 @@
     patchWaterfallMaterial,
     applyDomainToWaterfallMesh,
     formatPixelProbeLine,
-    appendOrReplacePixelProbeLine,
-    installPixelProbeObserver,
     snapshot() { return Object.assign({}, state, { recent: state.recent.slice() }); },
   };
 
   chainGlobal('MergedWaterRenderer', patchMergedWaterRenderer);
   chainGlobal('ZoneTerrainFeatures', patchZoneTerrainFeatures);
-  installPixelProbeHook();
+  window.PixelProbeReports?.register('Water body overlay', ({ hits }) => formatPixelProbeLine(hits));
   debugLog('installed: wilderness water and every grid-locked waterfall curtain are unfolded as one contiguous protected-band surface.');
 })();

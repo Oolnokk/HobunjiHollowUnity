@@ -14,7 +14,7 @@
     // RangedHudReticle is parser-loaded by index.html; do not reload it here or a stale unversioned cache can replace the live module.
     'js/fullscreen-toggle.js',
     'js/mobile-combat-zoom.js',
-    'js/ambient-biome-audio.js?v=20261026cavebgslayer1',
+    'js/ambient-biome-audio.js?v=20261210quietSurface1',
   ];
 
   function ensureRuntimeHelpers() {
@@ -29,8 +29,8 @@
     }
   }
 
-  function installPixelProbeArmGuard() {
-    const button = document.getElementById('debugProbeArmBtn');
+  function installPixelProbeArmGuard(id = 'debugProbeArmBtn') {
+    const button = document.getElementById(id);
     if (!button || button.dataset.manualArmGuard === '1') return;
     button.dataset.manualArmGuard = '1';
 
@@ -73,20 +73,20 @@
 
   function resetSkillLevelsAndPerks() {
     if (!document.getElementById('settingDevMode')?.checked) return;
-    const skillSystem = window.SkillSystem; // Used to clear every persisted skill XP value through the existing character-save adapter.
+    const skillSystem = window.SkillSystem; // Used to clear every current-world skill XP value through the world-member save adapter.
     const perkSystem = window.PerkSystem; // Used to refund/remove every purchased perk rank through the existing character-save adapter.
     if (!skillSystem?.SKILLS || !skillSystem?.restore || !skillSystem?.snapshot || !perkSystem?.TREES || !perkSystem?.resetTree) {
       setProgressionResetStatus('Skill/perk reset is unavailable because progression did not finish loading.', true);
       return;
     }
-    if (window.confirm && !window.confirm('Reset every skill to level 0 and remove all purchased perk ranks? This cannot be undone.')) return;
+    if (window.confirm && !window.confirm("Reset this world's skill levels to 0 and erase this character's remembered perk builds in every world? This cannot be undone.")) return;
 
     const zeroProgress = Object.fromEntries(Object.keys(skillSystem.SKILLS).map(skillKey => [skillKey, 0])); // Used as the complete zero-XP/zero-level snapshot for every current and future registered skill.
     for (const skillKey of Object.keys(perkSystem.TREES)) perkSystem.resetTree(skillKey);
     skillSystem.restore({ skillExperience: zeroProgress, skillLevels: zeroProgress });
     skillSystem.snapshot();
     perkSystem.render?.();
-    setProgressionResetStatus('Reset complete: all skill levels, skill XP, and purchased perk ranks are now 0.');
+    setProgressionResetStatus("Reset complete: this world's skill progress and the character's remembered perk builds are cleared.");
   }
 
   function resetMotesOfProwess() {
@@ -107,6 +107,18 @@
       return;
     }
     setProgressionResetStatus('Reset complete: Motes of Prowess are now 0.');
+  }
+
+  function resetMineTierPermissions() {
+    if (!document.getElementById('settingDevMode')?.checked) return;
+    const mine = window.TownMine; // Existing world-member mine progression and save authority.
+    if (window.__hobunjiGameStarted !== true || typeof mine?.resetTierPermissions !== 'function') {
+      setProgressionResetStatus('Load a world before resetting mine permissions.', true);
+      return;
+    }
+    if (typeof window.confirm !== 'function' || !window.confirm('Reset this character’s mine tier permissions in the current world to Floors 1–10? This relocks Great Doors, including any already opened with keystones. Your ladders, deepest floor, recipes and items remain. Leave numbered mine floors first.')) return;
+    const result = mine.resetTierPermissions(); // The mine owns validation, persistence and rollback.
+    setProgressionResetStatus(result.message, !result.ok);
   }
 
   function installProgressionResetControls() {
@@ -130,6 +142,10 @@
     moteRow.className = 'settings-row';
     moteRow.innerHTML = '<div class="settings-label"><div class="settings-name">Reset Motes of Prowess</div><div class="settings-desc">Clears your current character\'s Motes of Prowess back to 0.</div></div><button type="button" class="settings-small-btn" id="resetMotesOfProwessBtn">Reset</button>';
 
+    const mineRow = document.createElement('div'); // Used for the opt-in, current-world mine permission reset.
+    mineRow.className = 'settings-row';
+    mineRow.innerHTML = '<div class="settings-label"><div class="settings-name">Reset Mine Tier Permissions</div><div class="settings-desc">Relocks Great Doors; preserves ladders, deepest floor, recipes and items. Leave numbered mine floors first.</div></div><button type="button" class="settings-small-btn" id="resetMineTierPermissionsBtn">Reset</button>';
+
     const status = document.createElement('div'); // Used as an in-game debug/result readout so resets can be verified on mobile.
     status.id = 'progressionResetStatus';
     status.className = 'settings-desc';
@@ -138,10 +154,11 @@
     status.style.margin = '4px 0 8px';
     status.hidden = true;
 
-    for (const node of [skillRow, moteRow, status]) node.setAttribute('data-dev-only', '');
-    anchorRow.after(title, skillRow, moteRow, status);
+    for (const node of [skillRow, moteRow, mineRow, status]) node.setAttribute('data-dev-only', '');
+    anchorRow.after(title, skillRow, moteRow, mineRow, status);
     document.getElementById('resetSkillProgressBtn')?.addEventListener('click', resetSkillLevelsAndPerks);
     document.getElementById('resetMotesOfProwessBtn')?.addEventListener('click', resetMotesOfProwess);
+    document.getElementById('resetMineTierPermissionsBtn')?.addEventListener('click', resetMineTierPermissions);
   }
 
   function init(injectedDeps) {
@@ -151,6 +168,7 @@
     // parser-serialized startup path and prevents helpers from running against
     // half-initialized game closures if an earlier boot dependency fails.
     installPixelProbeArmGuard();
+    installPixelProbeArmGuard('debugProbeRecordBtn');
     ensureRuntimeHelpers();
     installProgressionResetControls();
   }
@@ -186,7 +204,7 @@
 
   function listenForControllerInput(button, onInput, onError) {
     stopControllerCapture();
-    if (!window.ControllerInput?.getPressedBindingCodes || typeof navigator.getGamepads !== 'function') {
+    if (!window.ControllerInput?.getPressedBindingCodes || !window.ControllerInput.isAvailable?.()) {
       onError?.('Controller input listening is unavailable in this browser.');
       return;
     }
@@ -198,7 +216,7 @@
 
     const snapshot = () => {
       const activeInputs = new Set(); // Used to distinguish newly pressed controls from controls that were already held when listening began.
-      const pads = Array.from(navigator.getGamepads?.() || []).filter(Boolean); // Used to support whichever connected controller the player actually presses.
+      const pads = window.ControllerInput.frame().pads; // Shared snapshot includes non-active connected pads.
       for (const pad of pads) {
         for (const code of window.ControllerInput.getPressedBindingCodes(pad)) activeInputs.add(`${pad.index}:${code}`);
       }

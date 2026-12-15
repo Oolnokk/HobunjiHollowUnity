@@ -48,7 +48,9 @@ assert.equal(stable[0].level, 11, 'a previously capped companion immediately res
 assert.equal(stable[0].animalPerks.rapportBond, 2, 'existing perks survive migration');
 assert.equal(progression.awardXp('hound', 1e6).levels, 19, 'large XP awards stop at 30');
 assert.equal(stable[0].stableXp, 0);
-assert.equal(progression.availablePoints(stable[0]), 28, 'extra levels grant ordinary perk points');
+assert.equal(progression.totalRankCapacity(stable[0]), 22, 'isolated fixture includes the original base tree and this species’s six combat ranks');
+assert.equal(progression.maxPointsForEntry(stable[0]), 11, 'maximum level grants half of this fixture tree’s purchasable ranks');
+assert.equal(progression.availablePoints(stable[0]), 9, 'extra levels unlock the remaining tree-derived budget without losing the two purchased ranks');
 for (const id of ['mount', 'pet']) {
   progression.awardXp(id, 1e6);
   assert.equal(progression.findStableEntry(id).level, 10);
@@ -63,6 +65,7 @@ const beforeCombatSaves = saves; // Selection is entirely in memory until an exp
 const counts = {}; // Smooth weighted rotation yields the exact configured action share without random streaks.
 for (let i = 0; i < 40; i++) { const id = tactics.chooseAttack(actor).id; counts[id] = (counts[id] || 0) + 1; }
 assert.deepEqual(counts, { guardCharge: 30, pounce: 10 });
+assert(!('basic' in tactics.tacticsForEntry(stable[0]).abilities), 'Guard Charge is the basic option in companion tactics');
 assert.equal(saves, beforeCombatSaves);
 assert.equal(tactics.setTactics('baby', {}).ok, false);
 assert.equal(tactics.setTactics('mount', {}).ok, false);
@@ -74,10 +77,10 @@ assert.equal(tactics.chooseAttack(actor).id, 'pounce');
 assert.equal(tactics.combatTempo(actor).stamina, 1.3);
 const hit = context.CompanionOffense.scaleHit(actor, {}, 10, { footingDamageMultiplier: 2, afflictionBonuses: { poison: 10 } }); // Shared hit path must keep Footing independent of Health scaling.
 assert.equal(hit.amount, 13.5);
-assert(Math.abs(hit.amount * hit.opts.afflictionBonuses.poison - 75) < 1e-9, 'damage and affliction focus scale independent channels');
+assert(Math.abs(hit.opts.afflictionBonuses.poison - 7.5) < 1e-9, 'independent Attack Power coefficients receive the full affliction focus');
 assert(Math.abs(hit.amount * hit.opts.footingDamageMultiplier - 15) < 1e-9);
 assert.equal(definitions['dabinggi-hound'].attackDamage, 10, 'shared species definition remains untouched');
-// Test final buildup through ResourceSystem, whose affliction coefficients multiply the actual hit damage.
+// Test final buildup through ResourceSystem, whose affliction coefficients multiply independent Attack Power.
 context.performance = performance;
 context.dispatchEvent = () => {};
 context.CustomEvent = class { constructor(type, options) { this.type = type; this.detail = options.detail; } };
@@ -87,12 +90,12 @@ const victim = { health: 1000, maxHealth: 1000, stamina: 100, maxStamina: 100, f
 resources.initEntity(victim);
 context.CompanionOffense.damageCreature((target, amount, x, y, kb, opts) => resources.applyDamage(target, amount, opts), actor, victim, 10, 0, 0, 0, { afflictionBonuses: { bleedingHealth: 1 } });
 const tacticBuildup = resources.getAffliction(victim, 'bleedingHealth'); // Independent Attack Power replaces the previous final-Health-damage status formula.
-assert.ok(tacticBuildup > 0 && tacticBuildup < resources.attackPowerForAttack({}), 'Power focus reduces status buildup without using its damage boost');
+assert.ok(Math.abs(tacticBuildup - resources.attackPowerForAttack({}) * 0.75) < 0.11, 'Power focus reduces status buildup by precisely its configured factor');
 const removeStackedProvider = context.CompanionOffense.registerProvider('stacked-test', () => ({ damage: 1.3, affliction: 1.4 })); // Simulates existing Whistle/training bonuses alongside a tactical focus.
 resources.removeAffliction(victim, 'bleedingHealth', 1000);
 context.CompanionOffense.damageCreature((target, amount, x, y, kb, opts) => resources.applyDamage(target, amount, opts), actor, victim, 10, 0, 0, 0, { afflictionBonuses: { bleedingHealth: 1 } });
 assert.ok(resources.getAffliction(victim, 'bleedingHealth') > tacticBuildup, 'stacked affliction providers increase status buildup even after separating Attack Power from Health damage');
-assert.ok(resources.getAffliction(victim, 'bleedingHealth') < resources.attackPowerForAttack({}) * 1.4, 'stacked status buildup stays below a full 140% neutral Attack Power hit');
+assert.ok(Math.abs(resources.getAffliction(victim, 'bleedingHealth') - resources.attackPowerForAttack({}) * 0.75 * 1.4) < 0.11, 'stacked status buildup uses both factors exactly once');
 removeStackedProvider();
 
 const enemy = { ...actor, banditCompanion: true }; // Enemy pets must retain baseline species behavior and hit strength.
@@ -122,6 +125,20 @@ for (const [id, kind, effect] of [['guardCharge', 'dabinggi-hound', 'affliction'
   const normalized = tactics.tacticsForEntry(entry, { def: { attacks: [id] } }); // Uses the same species-move normalization as the live AI.
   assert.equal(normalized.abilities[id].effect, 'balanced', id + ' rejects ineffective ' + effect + ' focus');
 }
+// Size, not species ID, controls flying combat; old saved bomber preferences become dive preferences.
+for(const kind of ['pingdort','skeeri','tzatzul']){
+  definitions[kind]={isFlyingSpecies:true,attacks:['pingdortBoulderBomb']};
+  const entry={kind,role:'companion',genotype:{sizeClass:'medium'},companionTactics:{abilities:{pingdortBoulderBomb:{frequency:3,effect:'drive'}}}};
+  const mid=tactics.tacticsForEntry(entry);
+  assert(!('pingdortBoulderBomb' in mid.abilities));
+  assert.equal(mid.abilities.flyingCompanionDive.frequency,3);
+  assert.equal(mid.abilities.flyingCompanionDive.effect,'drive');
+  const large=tactics.tacticsForEntry({...entry,genotype:{sizeClass:'large'}});
+  assert(!('flyingCompanionDive' in large.abilities));
+  assert.equal(large.abilities.pingdortBoulderBomb.frequency,3);
+  const fresh=tactics.tacticsForEntry({...entry,companionTactics:null});
+  assert(fresh.abilities.flyingCompanionDive.frequency>fresh.abilities.guardCharge.frequency);
+}
 const swarmEntry = { id: 'swarm', role: 'companion', kind: 'honeyfuzzle', lifeStage: 'adult', animalPerks: {} }; // Drives every advertised Swarm effect through actual controller/touch button listeners.
 stable.push(swarmEntry);
 definitions.honeyfuzzle = { attacks: ['swarm'], realAttackEvery: 1 };
@@ -150,17 +167,27 @@ tactics.setTactics('hound', { tempo: 'relentless', abilities: { guardCharge: { f
 // Execute the real production action block, not a mirrored implementation.
 const game = fs.readFileSync('docs/game.js', 'utf8'); // Extracts the existing companion AI seam to execute its payment and dispatch rules.
 const start = game.indexOf('              const st = c._stage ||', game.indexOf('function updateCompanions(dt)')); // One behavior decision with movement/telegraph dependencies supplied below.
-const end = game.indexOf('\n            }\n          } else if (rescueActive)', start); // Rescue is now a separate post-combat branch; extract only the actual attack decision. // The complete active/backing-up state block.
+const end = game.indexOf('\n            }\n          } else if (c.treasureCue)', start); // Extract the active/backing-up block, ending before treasure behavior; rescue executes before combat.
 assert(start >= 0 && end > start);
 let dispatch = null; // Records the actual selected action reaching the modular creature attack dispatcher.
-context.Combat.animalAttacks = { start(c, id) { dispatch = id; return true; } };
-context.ResourceSystem = { spendStamina(c, amount) { c.stamina -= amount; } };
+// Load the production funding helper; stub only the animation dispatch and debit boundary.
+vm.runInContext(fs.readFileSync('docs/js/combat/combat-animal-attacks.js', 'utf8'), context, { filename: 'combat-animal-attacks.js' });
+let fundingOptions = null; // Captures the full-action Hyped threshold passed to ResourceSystem.
+let dispatchedContext = null; // Confirms the funded plan reaches the selected special.
+context.Combat.animalAttacks.start = (c, id, ctx) => { dispatch = id; dispatchedContext = ctx; return true; };
+context.ResourceSystem = { spendStamina(c, amount, reason, opts) { fundingOptions = opts; c.stamina -= amount; } };
 Object.assign(context, { c: actor, def: actor.def, dt: 0.1, target: { x: 0, y: 0 }, dist: 0, aimAngle: 0, moving: false,
   TILE: 32, STAGE_BACKUP_S: 2, rnd: () => 0, isCreatureSwimming: () => false, moveCreatureToward: () => false,
   companionTempo: tactics.combatTempo(actor), BITE_TELEGRAPH_WINDUP_S: 0.1, BITE_TELEGRAPH_STRIKE_S: 0.1 });
 actor._stage = null; actor.stamina = 100; actor.attackCooldownT = 0;
 vm.runInContext('{ ' + game.slice(start, end) + ' }', context);
 assert.equal(dispatch, 'pounce');
+assert.equal(dispatchedContext.target, context.target, 'the committed target survives the funding step');
+assert.equal(dispatchedContext.specialPayment.id, 'pounce');
+assert.equal(dispatchedContext.specialPayment.baseCost, 13);
+assert.equal(dispatchedContext.specialPayment.additionalCost, 8, 'Pounce adds its authored minimum cost beyond the species base');
+assert.equal(fundingOptions.hypedMinimumCost, 21, 'Hyped eligibility uses the tempo-adjusted base plus the named extra cost');
+assert.equal(fundingOptions.actionKind, 'combatCreatureSpecial');
 assert.equal(actor.stamina, 87, 'relentless cost is paid through the real Stamina route');
 assert.equal(actor.attackCooldownT, 1.5, 'relentless shortens the actual cooldown');
 assert.equal(actor._stage.mode, 'backingUp');

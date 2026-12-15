@@ -34,7 +34,7 @@ jobs:
       - name: Syntax check shipped scripts
         run: |
           set -e
-          for f in docs/game.js docs/js/*.js; do node --check "$f"; done
+          for f in docs/game.js docs/js/*.js scripts/test-five-blossom-petals.js scripts/test-wilderness-object-footprints.js; do node --check "$f"; done # Catch syntax errors in the amended blossom/landmark tests before the full suite.
       - name: Validate JSON manifests
         run: |
           node -e "JSON.parse(require('fs').readFileSync('scripts/runtime-frame-ownership-exceptions.json', 'utf8'))"
@@ -53,6 +53,35 @@ jobs:
         if: steps.select.outputs.needs_deps == 'true'
         run: |
           npm install --no-save --package-lock=false playwright@1.55.1 three@0.128.0
+      - name: Held weapon clearance and exact grip pivots against real Three.js r128
+        if: steps.select.outputs.needs_deps == 'true'
+        env:
+          REQUIRE_THREE: '1'
+        run: node scripts/test-held-ground-pose.js
+      - name: Wilderness prop batching and distance culling against real Three.js r128
+        # The fast suite has no optional Three dependency; audit P3/P4 must run
+        # against the actual r128 geometry and transform APIs after install.
+        if: steps.select.outputs.needs_deps == 'true'
+        run: |
+          node scripts/test-zone-prop-render-batches.js
+          node scripts/test-wilderness-distance-cull.js
+          node scripts/test-wilderness-tree-instancer.js
+          node scripts/test-foliage-lite-tree-twin.js # Branch transforms must run against real Three, not the dependency-free skip.
+          node scripts/test-held-skinned-scissor-bounds.js
+      - name: Berry bush geometry and fruit colors against real Three.js r128
+        if: steps.select.outputs.needs_deps == 'true'
+        run: node scripts/test-berry-bush-three-runtime.js
+      - name: Five wilderness blossom trees against real Three.js r128
+        if: steps.select.outputs.needs_deps == 'true'
+        run: |
+          node scripts/test-five-blossom-wilderness-three.js
+          node scripts/test-five-blossom-petals.js # Exercise the actual hunt's native outlines, trunk blockers, and temporary fade-material cleanup.
+      - name: Rounded wilderness stone shell layers against real Three.js r128
+        # The fast regression suite runs before optional dependencies install; recheck real mesh behavior now that Three.js is present.
+        if: steps.select.outputs.needs_deps == 'true'
+        env:
+          THREE_MIN_JS: three/build/three.min.js
+        run: node scripts/test-undiggable-boulder-shells.js
       - name: Substance Cover Shell against real Three.js r128
         if: steps.select.outputs.substance == 'true'
         run: node scripts/test-substance-cover-shell.js
@@ -62,6 +91,18 @@ jobs:
       - name: Install Chromium for browser regressions
         if: steps.select.outputs.needs_browser == 'true'
         run: npx playwright install --with-deps chromium
+      - name: Particle compositor real browser regression
+        if: steps.select.outputs.particle_compositor == 'true'
+        run: node scripts/test-particle-compositor-browser.js
+      - name: Pants GPU/CPU skinning and Nuhongan torso-to-cuff fit in real Three.js r128
+        if: steps.select.outputs.needs_deps == 'true'
+        run: node scripts/test-pants-gpu-skin-parity.js
+      - name: Experimental depth outline pixel regression in real WebGL r128
+        if: steps.select.outputs.depth_ink == 'true'
+        run: node scripts/test-depth-outline-experiments-browser.js
+      - name: Pants front/rear portrait pixel occlusion in real WebGL r128
+        if: steps.select.outputs.needs_browser == 'true'
+        run: node scripts/test-pants-portrait-depth-browser.js
       - name: Selector arc idle DOM and legacy scroll browser regression
         if: steps.select.outputs.needs_browser == 'true'
         run: node scripts/test-selection-arc-browser.js
@@ -98,9 +139,15 @@ jobs:
       - name: Controller mastery inventory browser regression
         if: steps.select.outputs.mastery == 'true'
         run: node scripts/test-controller-mastery-inventory-browser.js
+      - name: Compact Pack inventory geometry browser regression
+        if: steps.select.outputs.compact_pack == 'true'
+        run: node scripts/test-compact-pack-geometry-browser.js
       - name: Modular weapon editor Kylie cleanup mobile browser regression
         if: steps.select.outputs.modular == 'true'
         run: node scripts/test-modular-editor-ui-browser.js
+      - name: Animal hat rigger touch and preview browser regression
+        if: steps.select.outputs.needs_browser == 'true'
+        run: node scripts/smoke-animal-hat-workbench-browser.js
       - name: Foundry Forge button viewport and touch regression
         if: steps.select.outputs.needs_browser == 'true'
         run: node scripts/test-foundry-forge-button-browser.js
@@ -113,12 +160,22 @@ jobs:
 
       - name: Omgurku hybrid calibration browser smoke
         if: steps.select.outputs.omgurku_cal == 'true'
+        env:
+          HOBUNJI_THREE_TEST_ROOT: ${{ github.workspace }}/node_modules/three
         run: node scripts/test-omgurku-calibration-browser.js
 
       - name: Omgurku NPC gameplay browser smoke
         if: steps.select.outputs.omgurku_game == 'true'
+        env:
+          HOBUNJI_THREE_TEST_ROOT: ${{ github.workspace }}/node_modules/three
         run: node scripts/test-omgurku-gameplay-browser.js
 
       - name: Omgurku enemy tribe browser smoke
         if: steps.select.outputs.omgurku_tribe == 'true'
+        env:
+          HOBUNJI_THREE_TEST_ROOT: ${{ github.workspace }}/node_modules/three
         run: node scripts/test-omgurku-tribe-browser.js
+
+      - name: Render pass budget (native renders, draws, triangles and nodes per frame)
+        if: steps.select.outputs.render_budget == 'true'
+        run: node scripts/test-render-pass-budget-browser.js

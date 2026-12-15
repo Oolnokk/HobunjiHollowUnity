@@ -5,9 +5,19 @@
   let deps = null;
   let group = null;
   let rainSourceTexture = null;
-  const blizzardSourceTextures = [];
+  let sleetSourceTexture = null; // One lazily generated shared ice-pellet/streak texture.
+  const blizzardSourceTextures = []; // One texture per depth family, created only when snow uses it.
   let attachedScene = null;
   const layers = [];
+  const rowAssignments = []; // Reused row descriptors populated during updateRowLayers, avoiding per-frame temporary arrays and Sets.
+  let rowAssignmentCount = 0; // Number of populated descriptors in the current update; consumed by assignRowLayers and rendering.
+  let rowAssignmentStamp = 0; // Marks claimed pooled layers without allocating a per-frame Set.
+  let rowLayout = null; // Cached row identities and mesh assignments for the current lattice interval.
+  let rowAssignmentPasses = 0; // Counts pool searches in the existing weather diagnostic.
+  let rowReassignments = 0; // Exposed in getDebugState to diagnose row churn while walking.
+  let activeContentKind = 'rain'; // Keeps layer-content changes event-driven instead of visiting every plane each frame.
+  let wasPrecipitating = false; // Avoids resetting all pooled layers on every dry/interior frame.
+  let sharedPlaneGeometry = null; // One immutable unit quad shared by rain and blizzard planes.
   let cameraForward = null; // Reused by update() to avoid per-frame allocation.
   let cameraEuler = null; // Supplies independently-toggleable camera X/Y/Z rotation.
   let rowTravelCoordinate = 0; // Player travel projected onto the current precipitation-row axis; preserves walking-through-row parallax while yaw rotates around the player.
@@ -68,24 +78,24 @@
     };
   }
 
-  function createRainSourceTexture() {
+  function createRainSourceTexture(sleet = false) {
     const THREE = deps.THREE;
-    cameraForward = new THREE.Vector3(0, 0, -1);
+    if (!cameraForward) cameraForward = new THREE.Vector3(0, 0, -1);
     const canvas = document.createElement('canvas');
     canvas.width = 256;
     canvas.height = 256;
     const ctx = canvas.getContext('2d');
     const random = mulberry32(0x484f4255);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.strokeStyle = '#d8efff';
+    ctx.strokeStyle = sleet ? '#f0f8ff' : '#d8efff';
     ctx.lineCap = 'round';
     for (let i = 0; i < 74; i++) {
       const x = random() * canvas.width;
       const y = random() * canvas.height;
-      const length = 9 + random() * 27;
+      const length = sleet ? 2 + random() * 8 : 9 + random() * 27; // Sleet reads as short bright ice pellets rather than long rain streaks.
       const correctedAngle = (RAW_SPRITE_LEAN_DEG + SPRITE_PRE_ROTATION_DEG) * Math.PI / 180;
       ctx.globalAlpha = 0.28 + random() * 0.58;
-      ctx.lineWidth = 0.65 + random() * 1.15;
+      ctx.lineWidth = sleet ? 1.15 + random() * 1.5 : 0.65 + random() * 1.15;
       ctx.beginPath();
       ctx.moveTo(x, y);
       ctx.lineTo(x + Math.sin(correctedAngle) * length, y + Math.cos(correctedAngle) * length);
@@ -166,28 +176,37 @@
     return texture;
   }
 
-  function cloneConfiguredTexture(source, config, index) {
-    const THREE = deps.THREE;
-    const texture = source.clone();
-    texture.image = source.image;
-    texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-    texture.repeat.set(config.repeatX, config.repeatY);
-    texture.offset.set(index * 0.173, index * 0.317);
-    texture.minFilter = source.minFilter;
-    texture.magFilter = source.magFilter;
-    texture.generateMipmaps = false;
-    texture.needsUpdate = true;
-    return texture;
+  function bindLayerTextureTransform(THREE, material, transform) {
+    // Three r128 derives uvTransform from the shared map. Give each sheet a
+    // material uniform so its UVs stay independent without an object draw
+    // hook that would keep it in the held-object depth replays.
+    material.onBeforeCompile = shader => {
+      shader.uniforms.hobunjiPrecipitationUvTransform = { value: transform };
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <uv_pars_vertex>', THREE.ShaderChunk.uv_pars_vertex
+          .replace('uvTransform', 'hobunjiPrecipitationUvTransform'))
+        .replace('#include <uv_vertex>', THREE.ShaderChunk.uv_vertex
+          .replace('uvTransform', 'hobunjiPrecipitationUvTransform'));
+    };
+    // WebGPURenderer: the same per-sheet transform on the map lookup (js/node-material-ports.js).
+    precipitationTransforms.set(material, transform);
+    const ports = window.HobunjiNodePorts;
+    ports?.extend(material, 'setupDiffuseColor', 'precipitation-uv', function precipitationUvNode(builder, base) {
+      if (this.map) {
+        const { materialReference } = THREE.TSL;
+        this.colorNode = materialReference('color', 'color').mul(ports.drawnMapSample(null, ({ material: drawn }) => ports.lookup(precipitationTransforms, drawn)));
+      }
+      return base();
+    });
   }
+  const precipitationTransforms = new WeakMap(); // Material -> its sheet's uv transform, read per draw by the node port.
 
   function makeLayer(index) {
     const THREE = deps.THREE;
-    const configIndex = index % CAMERA_CONFIG.length;
+    const configIndex = index % CAMERA_CONFIG.length; // Selects the same depth family for UV motion and snow artwork.
     const config = CAMERA_CONFIG[configIndex];
-    const rainTexture = cloneConfiguredTexture(rainSourceTexture, config, index);
-    const blizzardTexture = cloneConfiguredTexture(blizzardSourceTextures[configIndex], config, index);
     const material = new THREE.MeshBasicMaterial({
-      map: rainTexture,
+      map: rainSourceTexture,
       color: 0xcce8ff,
       transparent: true,
       opacity: 0,
@@ -196,41 +215,55 @@
       depthWrite: false,
       fog: true,
     });
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);
+    const uvTransform = new THREE.Matrix3(); // Keeps this sheet's repeat and scroll independent of the shared artwork.
+    uvTransform.setUvTransform(index * 0.173, index * 0.317, config.repeatX, config.repeatY, 0, 0, 0);
+    bindLayerTextureTransform(THREE, material, uvTransform);
+    const mesh = new THREE.Mesh(sharedPlaneGeometry, material);
     mesh.name = `world_rain_plane_${index + 1}`;
-    mesh.frustumCulled = false;
+    mesh.frustumCulled = true; // Cull off-camera transparent sheets before they consume fill rate.
     mesh.renderOrder = 900;
     mesh.userData.isBillboard = true;
     mesh.visible = false;
-    group.add(mesh);
-    return {
+    const layer = { // Retains independent UV phases even though the source textures are shared.
       mesh,
       material,
-      texture: rainTexture,
-      rainTexture,
-      blizzardTexture,
+      uvTransform,
+      offsetY: { rain: index * 0.317, blizzard: index * 0.317, sleet: index * 0.317 },
+      configIndex,
       contentKind: 'rain',
       config,
       rowKey: null,
+      rowCoordinate: null, // Original row identity is side + exact coordinate, including when Testing Arena spacing changes.
+      rowSide: null, // Distinguishes forward and behind rows for the row pool.
+      assignmentStamp: 0, // Used only by assignRowLayers to mark each claimed mesh.
       currentOpacity: 0,
     };
+    group.add(mesh);
+    return layer;
   }
 
   function ensureLayerCount(count) {
-    while (layers.length < count) layers.push(makeLayer(layers.length));
+    while (layers.length < count) {
+      const layer = makeLayer(layers.length);
+      if (activeContentKind !== 'rain') setLayerContent(layer, activeContentKind);
+      layers.push(layer);
+    }
   }
 
   function setLayerContent(layer, kind) {
     if (layer.contentKind === kind) return;
-    const texture = kind === 'blizzard' ? layer.blizzardTexture : layer.rainTexture;
-    layer.texture = texture;
+    const texture = kind === 'blizzard'
+      ? (blizzardSourceTextures[layer.configIndex] ??= createBlizzardSourceTexture(layer.configIndex))
+      : kind === 'sleet' ? (sleetSourceTexture ??= createRainSourceTexture(true)) : rainSourceTexture; // Reuse one texture per precipitation family.
     layer.material.map = texture;
-    layer.material.color.set(kind === 'blizzard' ? 0xffffff : 0xcce8ff);
+    layer.material.color.set(kind === 'rain' ? 0xcce8ff : 0xffffff);
     layer.material.needsUpdate = true;
     layer.contentKind = kind;
   }
 
   function setAllLayerContent(kind) {
+    if (activeContentKind === kind) return;
+    activeContentKind = kind;
     layers.forEach(layer => setLayerContent(layer, kind));
   }
 
@@ -251,8 +284,7 @@
     }
     const THREE = deps.THREE;
     rainSourceTexture = createRainSourceTexture();
-    blizzardSourceTextures.length = 0;
-    for (let i = 0; i < CAMERA_CONFIG.length; i++) blizzardSourceTextures.push(createBlizzardSourceTexture(i));
+    sharedPlaneGeometry = new THREE.PlaneGeometry(1, 1);
     cameraEuler = new THREE.Euler(0, 0, 0, 'YXZ');
     group = new THREE.Group();
     group.name = 'world_rain_planes';
@@ -262,7 +294,9 @@
 
   function advanceTexture(layer, dt, speedMultiplier) {
     // The same UV movement drives both rain and snow; Western Slope only swaps plane content.
-    layer.texture.offset.y = (layer.texture.offset.y + dt * layer.config.speed * speedMultiplier) % 1;
+    const offsetY = (layer.offsetY[layer.contentKind] + dt * layer.config.speed * speedMultiplier) % 1; // Scroll phase of the active weather on this sheet.
+    layer.offsetY[layer.contentKind] = offsetY;
+    layer.uvTransform.elements[7] = offsetY; // Matrix3 stores the V translation in column 3, row 2.
   }
 
   function applyPlaneRotation(mesh, yawOverride = null) {
@@ -275,7 +309,7 @@
   }
 
   function updateCameraLayers(dt, context) {
-    ensureLayerCount(3);
+    rowLayout = null;
     layers.forEach((layer, index) => {
       if (index >= 3) { layer.mesh.visible = false; return; }
       const { mesh, material, config } = layer;
@@ -291,53 +325,83 @@
       material.opacity = config.opacity * context.opacityMultiplier;
       layer.currentOpacity = material.opacity;
       layer.rowKey = null;
+      layer.rowCoordinate = null;
+      layer.rowSide = null;
       mesh.visible = true;
       advanceTexture(layer, dt, context.speedMultiplier * settings.speedMultiplier);
     });
   }
 
-  function desiredRows(playerRowCoordinate) {
-    const spacing = settings.rowSpacingTiles;
-    const rows = [];
-    const gridPosition = playerRowCoordinate / spacing;
-    const addDirection = (sign, count, side) => {
-      const firstIndex = sign > 0 ? Math.floor(gridPosition) + 1 : Math.ceil(gridPosition) - 1;
+  function updateRowAssignments(playerRowCoordinate) {
+    const { rowSpacingTiles: spacing, frontCount, behindCount } = settings; // Settings that determine row identities.
+    const gridPosition = playerRowCoordinate / spacing; // Continuous player position on the row lattice.
+    const firstFront = Math.floor(gridPosition) + 1; // Nearest strictly forward band.
+    const firstBehind = Math.ceil(gridPosition) - 1; // Nearest strictly rear band.
+    if (rowLayout?.spacing === spacing && rowLayout.frontCount === frontCount
+        && rowLayout.behindCount === behindCount && rowLayout.firstFront === firstFront
+        && rowLayout.firstBehind === firstBehind) return;
+
+    rowLayout = { spacing, frontCount, behindCount, firstFront, firstBehind };
+    rowAssignmentCount = 0;
+    for (let sideIndex = 0; sideIndex < 2; sideIndex++) {
+      const front = sideIndex === 0; // Forward and rear rows have separate identities and fade limits.
+      const sign = front ? 1 : -1;
+      const count = front ? frontCount : behindCount;
+      const side = front ? 'front' : 'behind';
+      const firstIndex = front ? firstFront : firstBehind;
       const maxDistance = Math.max(spacing, spacing * count);
       for (let i = 0; i < count; i++) {
         const rowCoordinate = (firstIndex + sign * i) * spacing;
-        rows.push({
-          rowCoordinate,
-          side,
-          distance: Math.abs(rowCoordinate - playerRowCoordinate),
-          maxDistance,
-          order: i,
-        });
+        let assignment = rowAssignments[rowAssignmentCount];
+        if (!assignment) {
+          assignment = { rowCoordinate: 0, side: null, maxDistance: 0, layer: null };
+          rowAssignments.push(assignment);
+        }
+        assignment.rowCoordinate = rowCoordinate;
+        assignment.side = side;
+        assignment.maxDistance = maxDistance;
+        assignment.layer = null;
+        rowAssignmentCount++;
       }
-    };
-    // Local +Z is defined as the camera-facing direction, so "front" is always positive in this frame.
-    addDirection(1, settings.frontCount, 'front');
-    addDirection(-1, settings.behindCount, 'behind');
-    return rows;
+    }
+    assignRowLayers(rowAssignmentCount);
   }
 
-  function assignRowLayers(assignments) {
-    ensureLayerCount(Math.max(3, assignments.length));
-    const unused = new Set(layers);
-    const claimed = assignments.map(assignment => {
-      const key = `${assignment.side}:${assignment.rowCoordinate}`;
-      const layer = [...unused].find(candidate => candidate.rowKey === key) || null;
-      if (layer) unused.delete(layer);
-      return { assignment, key, layer };
-    });
-    for (const entry of claimed) {
-      if (entry.layer) continue;
-      entry.layer = unused.values().next().value;
-      unused.delete(entry.layer);
-      entry.layer.rowKey = entry.key;
-      entry.layer.currentOpacity = 0;
-      entry.layer.material.opacity = 0;
+  function assignRowLayers(count) {
+    rowAssignmentPasses++;
+    const stamp = ++rowAssignmentStamp; // Current-update claim marker; no Set or array expansion is needed.
+    // First claim all existing matching rows before recycling any spare layer.
+    for (let i = 0; i < count; i++) {
+      const assignment = rowAssignments[i];
+      for (let j = 0; j < layers.length; j++) {
+        const candidate = layers[j];
+        if (candidate.assignmentStamp === stamp
+            || candidate.rowCoordinate !== assignment.rowCoordinate
+            || candidate.rowSide !== assignment.side) continue;
+        candidate.assignmentStamp = stamp;
+        assignment.layer = candidate;
+        break;
+      }
     }
-    return claimed;
+    let nextUnused = 0; // Advances through the unused pool once when bands enter the visible row window.
+    for (let i = 0; i < count; i++) {
+      const assignment = rowAssignments[i];
+      if (assignment.layer) continue;
+      while (layers[nextUnused].assignmentStamp === stamp) nextUnused++;
+      const layer = layers[nextUnused++];
+      layer.assignmentStamp = stamp;
+      layer.rowCoordinate = assignment.rowCoordinate;
+      layer.rowSide = assignment.side;
+      layer.rowKey = `${assignment.side}:${assignment.rowCoordinate}`;
+      layer.currentOpacity = 0;
+      layer.material.opacity = 0;
+      assignment.layer = layer;
+      rowReassignments++;
+    }
+    // Hide unused pool members without allocating the old activeLayers Set.
+    for (const layer of layers) {
+      if (layer.assignmentStamp !== stamp) layer.mesh.visible = false;
+    }
   }
 
   function updateRowLayers(dt, context) {
@@ -375,15 +439,17 @@
     const localForwardX = cameraForward.x * cosYaw - cameraForward.z * sinYaw;
     const localForwardZ = cameraForward.x * sinYaw + cameraForward.z * cosYaw;
 
-    const active = assignRowLayers(desiredRows(rowTravelCoordinate));
-    const activeLayers = new Set(active.map(entry => entry.layer));
-    layers.forEach(layer => { if (!activeLayers.has(layer)) layer.mesh.visible = false; });
-
-    for (const { assignment, layer } of active) {
+    updateRowAssignments(rowTravelCoordinate);
+    const fadeLerp = 1 - Math.exp(-dt / 0.32); // One shared fade coefficient for all active sheets this frame.
+    const groundY = settings.followCameraY ? 0 : deps.getPlayerGroundY(); // Reused if row placement follows terrain rather than the camera.
+    for (let i = 0; i < rowAssignmentCount; i++) {
+      const assignment = rowAssignments[i];
+      const layer = assignment.layer;
       const { mesh, material, config } = layer;
       const cameraRelativeDistance = config.distance;
+      const rowOffset = assignment.rowCoordinate - rowTravelCoordinate; // Drives fading even while mesh assignments stay cached.
       const localZ = settings.lockRowZ
-        ? assignment.rowCoordinate - rowTravelCoordinate
+        ? rowOffset
         : localCameraZ + localForwardZ * cameraRelativeDistance;
       let rayDistance = Math.abs(cameraRelativeDistance);
       if (settings.lockRowZ && Math.abs(localForwardZ) > 0.001) {
@@ -399,10 +465,9 @@
       const z = playerZ - localX * sinYaw + localZ * cosYaw;
       const y = settings.followCameraY
         ? context.camera.position.y + cameraForward.y * rayDistance
-        : deps.getPlayerGroundY() + viewHeight * 0.5;
-      const distanceFade = Math.max(0, Math.min(1, 1 - assignment.distance / assignment.maxDistance));
+        : groundY + viewHeight * 0.5;
+      const distanceFade = Math.max(0, Math.min(1, 1 - Math.abs(rowOffset) / assignment.maxDistance));
       const targetOpacity = config.opacity * context.opacityMultiplier * distanceFade;
-      const fadeLerp = 1 - Math.exp(-dt / 0.32);
       layer.currentOpacity += (targetOpacity - layer.currentOpacity) * fadeLerp;
       material.opacity = layer.currentOpacity;
       mesh.position.set(x, y, z);
@@ -415,11 +480,14 @@
   }
 
   function hideLayers() {
+    rowLayout = null;
     layers.forEach(layer => {
       layer.mesh.visible = false;
       layer.currentOpacity = 0;
       layer.material.opacity = 0;
       layer.rowKey = null;
+      layer.rowCoordinate = null;
+      layer.rowSide = null;
     });
     resetRowFrameTracking();
   }
@@ -428,8 +496,10 @@
     if (!deps || !group) return;
     const activeScene = deps.getActiveScene();
     const area = deps.getCurrentArea?.() ?? null;
-    const precipitating = deps.isOutdoorArea() && deps.calendar.isRaining;
-    const contentKind = area === WESTERN_SLOPE_ID ? 'blizzard' : 'rain';
+    const shiftBlizzard = window.TothalBlizzard?.stormIntensityFor?.(area) || 0; // Independent of rain: snow must not trigger town flooding or crop watering.
+    const precipitating = deps.isOutdoorArea() && (deps.calendar.isRaining || shiftBlizzard > 0);
+    const contentKind = area === WESTERN_SLOPE_ID || shiftBlizzard > 0 ? 'blizzard'
+      : window.WeatherFX?.getSleetStrength?.() > 0 ? 'sleet' : 'rain'; // Reuse the rain pool and storm intensity; Tothal snow keeps priority.
 
     if (activeScene !== attachedScene) {
       attachedScene?.remove(group);
@@ -440,9 +510,11 @@
 
     group.visible = precipitating;
     if (!precipitating) {
-      hideLayers();
+      if (wasPrecipitating) hideLayers();
+      wasPrecipitating = false;
       return;
     }
+    wasPrecipitating = true;
 
     ensureLayerCount(settings.mode === 'rows' ? Math.max(3, settings.frontCount + settings.behindCount) : 3);
     setAllLayerContent(contentKind);
@@ -452,7 +524,7 @@
     camera.getWorldDirection(cameraForward);
     cameraEuler.setFromQuaternion(camera.quaternion, 'YXZ');
     // Both rain and Western Slope snow use this exact precipitation-rate path.
-    const precipitationRate = clampNumber(deps.calendar.rainStrength, 0.1, 6, 2);
+    const precipitationRate = clampNumber(Math.max(deps.calendar.isRaining ? deps.calendar.rainStrength : 0, shiftBlizzard * 6), 0.1, 6, 2); // Shift peak doubles normal storm precipitation.
     const precipitationRatio = precipitationRate / 2;
     const context = {
       camera,
@@ -489,7 +561,7 @@
   function getDebugState() {
     const area = deps?.getCurrentArea?.() ?? null;
     const activeScene = deps?.getActiveScene?.() ?? null;
-    const blizzardActive = Boolean(group?.visible && area === WESTERN_SLOPE_ID && deps?.calendar?.isRaining);
+    const blizzardActive = Boolean(group?.visible && (area === WESTERN_SLOPE_ID || window.TothalBlizzard?.stormIntensityFor?.(area) > 0));
     const horizontalForwardLength = cameraForward ? Math.hypot(cameraForward.x, cameraForward.z) : 0;
     const rowYaw = horizontalForwardLength > 0.0001
       ? Math.atan2(-cameraForward.x, -cameraForward.z)
@@ -507,15 +579,22 @@
       attachedScene: attachedScene?.name || attachedScene?.uuid || null,
       groupParent: group?.parent?.name || group?.parent?.uuid || null,
       precipitationGroupCount,
-      strength: deps?.calendar?.rainStrength ?? 0,
-      precipitationRenderer: blizzardActive ? 'rain-logic+blizzard-content' : 'rain',
+      strength: Math.max(deps?.calendar?.rainStrength || 0, (window.TothalBlizzard?.stormIntensityFor?.(area) || 0) * 6),
+      tothalStorm: window.TothalBlizzard?.stormIntensityFor?.(area) || 0,
+      precipitationRenderer: blizzardActive ? 'rain-logic+blizzard-content' : group?.visible && activeContentKind === 'sleet' ? 'rain-logic+sleet-content' : 'rain',
       precipitationLayout: settings.mode === 'rows' ? 'player-centered-camera-yaw-rows' : 'camera-sheets',
       rowYawRadians: rowYaw,
       rowTravelCoordinate,
       layerPoolSize: layers.length,
       layerCount: layers.filter(layer => layer.mesh.visible).length,
+      sharedPlaneGeometry: !!sharedPlaneGeometry, // Confirms all layers reuse the single cached quad.
+      frustumCulling: true, // Offscreen sheet rejection is handled by Three.js during rendering.
+      rowAssignmentScratchSize: rowAssignments.length,
+      rowReassignments,
+      rowAssignmentPasses,
+      precipitationTextureCount: Number(!!rainSourceTexture) + Number(!!sleetSourceTexture) + blizzardSourceTextures.filter(Boolean).length,
       blizzardPreset: { ...BLIZZARD_PRESET },
-      activeContent: blizzardActive ? 'blizzard' : 'rain',
+      activeContent: group?.visible ? activeContentKind : 'rain',
       blizzardAudioRouting: typeof window.Music?.weatherRegionForArea === 'function',
       blizzardAudioOwner: 'Music',
       blizzardAudioRainStrength: BLIZZARD_AUDIO_RAIN_STRENGTH,
@@ -524,17 +603,24 @@
     };
   }
 
-  window.RainPlanes = { init, update, setSettings, getSettings, getDebugState };
+  // Unlike getDebugState(), this bounded read never traverses the scene.
+  function hitchContext() {
+    return { area: deps?.getCurrentArea?.() ?? null, raining: !!deps?.calendar?.isRaining,
+      rainStrength: Number(deps?.calendar?.rainStrength) || 0, visible: !!group?.visible,
+      content: group?.visible ? activeContentKind : null, layout: settings.mode,
+      pooledLayers: layers.length, rowReassignments, rowAssignmentPasses };
+  }
+  window.RainPlanes = { init, update, setSettings, getSettings, getDebugState, hitchContext };
 })();
 
 // sky-dome.js must wrap CalendarSystem/WeatherFX/RainPlanes before game.js initializes them.
 // rain-planes.js is already parser-blocking in index.html immediately before game boot, so this
 // synchronous include keeps that ordering without adding another bootstrap path to the huge game.js.
 if (!window.HobunjiSkyDome) {
-  if (document.readyState === 'loading') document.write('<script src="js/sky-dome.js?v=20261026h0a42e0d"></scr' + 'ipt>');
+  if (document.readyState === 'loading') document.write('<script src="js/sky-dome.js?v=20261213h12e71ee"></scr' + 'ipt>');
   else {
     const skyScript = document.createElement('script'); // Used only as a late-load fallback outside the normal parser boot path.
-    skyScript.src = 'js/sky-dome.js?v=20261026h0a42e0d';
+    skyScript.src = 'js/sky-dome.js?v=20261213h12e71ee';
     skyScript.async = false;
     document.head.appendChild(skyScript);
   }
@@ -579,10 +665,10 @@ if (window.HobunjiSkyDome && window.RainPlanes) {
 // blocking avoids another game.js integration point while still giving snow/slush the
 // live scene, current-area, season, and outdoor-state getters it needs.
 if (!window.EnvironmentSurfaceRuntime) {
-  if (document.readyState === 'loading') document.write('<script src="js/environment-surface-runtime.js?v=20261107depthSnow1"></scr' + 'ipt>');
+  if (document.readyState === 'loading') document.write('<script src="js/environment-surface-runtime.js?v=20261206occlusion1"></scr' + 'ipt>');
   else {
     const surfaceScript = document.createElement('script'); // Late-load fallback used only when rain-planes.js is evaluated after initial parsing.
-    surfaceScript.src = 'js/environment-surface-runtime.js?v=20261107depthSnow1';
+    surfaceScript.src = 'js/environment-surface-runtime.js?v=20261206occlusion1';
     surfaceScript.async = false;
     document.head.appendChild(surfaceScript);
   }

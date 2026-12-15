@@ -43,14 +43,21 @@
     const animalValue = Number.isFinite(Number(value?.amount)) && Number(value.amount) >= 100 ? Number(value.amount) : 100;
     const rarityTier = RARITY_STARS[value?.tier] ? value.tier : 'Common';
     const traits = genotype ? window.CreatureGenetics?.genotypeTraits?.(kind, genotype) : null;
+    const skeeriCoat = /^skeeri-(?:small|medium|large)$/.test(String(rawKind)) ? creature?.skeeriPalette : null; // Encounter palettes replace breeding genotypes for Skeeri.
+    const tzatzulTint = /^tzatzul(?:-hatchling)?$/.test(String(rawKind)) && /^#[0-9a-f]{6}$/i.test(creature?.tzatzulIdentity?.tintHex || '')
+      ? creature.tzatzulIdentity.tintHex : null; // Tzatzul keep their own unique body hue even without a breedable genotype.
+    const coatColors = skeeriCoat && /^#[0-9a-f]{6}$/i.test(skeeriCoat.body || '')
+      ? [{id:'base',label:'Fur',color:skeeriCoat.body}, ...(/^#[0-9a-f]{6}$/i.test(skeeriCoat.pattern || '') ? [{id:'markings',label:'Markings',color:skeeriCoat.pattern}] : [])]
+      : []; // Individually dyed fur and markings survive butchering and shipping.
     const appearance = {
-      baseColor: genotype?.base?.color || null,
-      colors: clone(traits?.colors || []) || [],
+      baseColor: coatColors[0]?.color || tzatzulTint || genotype?.base?.color || null,
+      colors: clone(coatColors.length ? coatColors : (tzatzulTint ? [{id:'base',label:'Fur',color:tzatzulTint}] : (traits?.colors || []))) || [],
       patterns: clone((traits?.patterns || []).filter(layer => layer.enabled)) || [],
       colorPoolPaint: clone(genotype?.colorPoolPaint || null),
     }; // Display-ready visible coat summary; complete genetic/paint data also stays in genotype.
     return {
       schema: 1, itemKey: key, sourceKind: rawKind, kind, genotype, appearance,
+      ...(window.VeteranWildlife?.valid(creature?.veteran) ? {veteran:window.VeteranWildlife.valid(creature.veteran), veteranAdjective:window.VeteranWildlife.tier(creature.veteran).label} : {}),
       rarity: { tier: rarityTier, animalValue, comparison: value?.comparison || 'Plain specimen', contrastScore: Number(value?.contrastScore) || 0 },
       stars: RARITY_STARS[rarityTier],
       sellPrice: price(price(baselinePrice) * animalValue / 100),
@@ -116,6 +123,22 @@
       pendingConsumed: units.filter(unit => unit.index >= 0 && unit.index < pendingFirst).length,
     };
   }
+  // Merchant previews need two numbers, not cloned specimens or sorted unit lists.
+  function packSaleSummary(key, baselinePrice, availableCount) {
+    const available = count(availableCount); // The count inventory remains authoritative for legacy and tracked hides.
+    if (!isHide(key) || !Number.isFinite(available) || !available) return { ok: false, total: 0, lowest: 0, count: 0 };
+    const list = pack[key] || [];
+    const tracked = Math.min(list.length, available); // Ignore any metadata beyond the actual owned count.
+    const genericPrice = price(baselinePrice);
+    let total = (available - tracked) * genericPrice; // Price implicit legacy slots in constant time.
+    let lowest = available > tracked ? genericPrice : Infinity;
+    for (let i = 0; i < tracked; i++) {
+      const value = price(list[i]?.sellPrice, baselinePrice);
+      total += value;
+      lowest = Math.min(lowest, value);
+    }
+    return { ok: true, total, lowest, count: available };
+  }
   function quote(key, quantity, scope = 'pack', baselinePrice = 1, availableCount = quantity, variant = null, options = {}) {
     const result = selectUnits(key, quantity, scope, baselinePrice, availableCount, variant, options); // Read-only price preview for Pack, Store and Shipping.
     return { ok: result.ok, total: result.total, count: result.count || 0 };
@@ -169,11 +192,11 @@
     const colors = (appearance.colors || []).map(color => (color.label || color.id || 'Coat') + ' ' + (color.colorName || color.color || ''));
     const patterns = (appearance.patterns || []).map(layer => (layer.label || layer.id) + ' ' + (layer.colorName || layer.color || ''));
     const paint = appearance.colorPoolPaint ? ['custom coat paint preserved'] : [];
-    return [record.rarity?.tier || 'Common', record.rarity?.comparison, ...colors, ...patterns, ...paint].filter(Boolean).join(' · ');
+    return [record.veteranAdjective, record.rarity?.tier || 'Common', record.rarity?.comparison, ...colors, ...patterns, ...paint].filter(Boolean).join(' · ');
   }
   function getDebug() {
     const totals = state => Object.fromEntries(Object.entries(state).map(([key, list]) => [key, list.length]));
     return { ...debug, pack: totals(pack), shipping: totals(shipping), errors: debug.errors.slice(-8) };
   }
-  window.AnimalHides = Object.freeze({ isHide, makeRecord, recordFromCreature, groupsFor, quote, consume, transfer, clearShipping, serialize, restore, describe, getDebug });
+  window.AnimalHides = Object.freeze({ isHide, makeRecord, recordFromCreature, groupsFor, packSaleSummary, quote, consume, transfer, clearShipping, serialize, restore, describe, getDebug });
 })();

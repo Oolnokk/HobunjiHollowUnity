@@ -413,10 +413,13 @@
   function buildMeshState(mesh, normalizedRig, rest, mirrorX) {
     const geometry = mesh?.geometry, position = geometry?.getAttribute?.('position'), uv = geometry?.getAttribute?.('uv');
     if (!position || !uv || position.count !== uv.count) return null;
+    const sourceUv = geometry.getAttribute('hobunjiRigSourceUv'); // Original paint coordinates corresponding to the rendered baby vertices.
     const dimensions = dimensionsForGeometry(geometry), basePositions = new Float32Array(position.array), headInfluences = new Float32Array(position.count), canonicalPoints = new Float32Array(position.count * 2);
     for (let i = 0; i < position.count; i++) {
       const sourceU = mirrorX ? 1 - uv.getX(i) : uv.getX(i), sourceTopV = 1 - uv.getY(i);
-      canonicalPoints[i * 2] = sourceU; canonicalPoints[i * 2 + 1] = sourceTopV; headInfluences[i] = sampleHeadInfluence(normalizedRig, sourceU, sourceTopV);
+      const paintU = sourceUv?.getX(i) ?? sourceU, paintV = sourceUv?.getY(i) ?? sourceTopV;
+      canonicalPoints[i * 2] = paintU; canonicalPoints[i * 2 + 1] = paintV;
+      headInfluences[i] = sampleHeadInfluence(normalizedRig, paintU, paintV);
     }
     return { mesh, position, basePositions, headInfluences, canonicalPoints, dimensions, rest, mirrorX };
   }
@@ -427,8 +430,11 @@
       const offset = i * position.itemSize, baseX = basePositions[offset], baseY = basePositions[offset + 1];
       let x = baseX, y = baseY;
       if (enabled && rest.useSpline) {
-        const source = { x: canonicalPoints[i * 2], y: canonicalPoints[i * 2 + 1] }, target = deformWeightedPoint(source, headInfluences[i], rest), targetLocalU = mirrorX ? 1 - target.x : target.x;
-        x = (targetLocalU - 0.5) * dimensions.width; y = (0.5 - target.y) * dimensions.height;
+        const source = { x: canonicalPoints[i * 2], y: canonicalPoints[i * 2 + 1] };
+        const target = rest.fullSprite ? deformNormalizedPoint(source, rest)
+          : deformWeightedPoint(source, headInfluences[i], rest); // Birds can use the same full-sprite curl as their articulated perch.
+        x += (target.x - source.x) * dimensions.width * (mirrorX ? -1 : 1);
+        y -= (target.y - source.y) * dimensions.height;
       }
       position.array[offset] = x; position.array[offset + 1] = y; if (position.itemSize > 2) position.array[offset + 2] = basePositions[offset + 2];
     }
@@ -444,29 +450,62 @@
     if (!source?.geometry || !source?.skeleton || !source?.parent) return null;
     const geometry = source.geometry.clone(), sharedSkinWeight = source.geometry.getAttribute?.('skinWeight'), sharedSkinIndex = source.geometry.getAttribute?.('skinIndex');
     if (sharedSkinWeight) geometry.setAttribute('skinWeight', sharedSkinWeight); if (sharedSkinIndex) geometry.setAttribute('skinIndex', sharedSkinIndex);
-    const material = Array.isArray(source.material) ? source.material.map(cloneMaterialForOverlay) : cloneMaterialForOverlay(source.material), overlay = new THREE.SkinnedMesh(geometry, material);
+    const originalMaterial = window.PNGPlaneAvatar?.meshBudget?.originalPortraitMaterial?.(source) || source.material; // A new pet can spawn while dev wireframe is active; never permanently clone its temporary cyan diagnostic material.
+    const material = Array.isArray(originalMaterial) ? originalMaterial.map(cloneMaterialForOverlay) : cloneMaterialForOverlay(originalMaterial), overlay = new THREE.SkinnedMesh(geometry, material);
     overlay.name = `${source.name || 'animal'}_${suffix}`; overlay.position.copy(source.position); overlay.quaternion.copy(source.quaternion); overlay.scale.copy(source.scale); overlay.renderOrder = source.renderOrder || 0; overlay.frustumCulled = source.frustumCulled;
     overlay.userData = { ...source.userData, hobunjiShoulderSplitOverlay: true }; overlay.onBeforeRender = source.onBeforeRender; overlay.bindMode = source.bindMode; overlay.bind(source.skeleton, source.bindMatrix?.clone?.() || source.bindMatrix); overlay.visible = false; source.parent.add(overlay);
     return { mesh: overlay, geometry, material, textures: [] };
+  }
+  function refreshOverlayGeometry(layer, source) {
+    if (!layer?.mesh || !source?.geometry) return false;
+    const replacement = source.geometry.clone(); // Clone the NEW bind pose before the shoulder spline moves the source face.
+    for (const key of ['skinWeight', 'skinIndex']) {
+      const attribute = source.geometry.getAttribute?.(key);
+      if (attribute) replacement.setAttribute(key, attribute); // Preserve the skinned overlay's two-bone weighting and face UV parity.
+    }
+    const previous = layer.geometry; // Old overlay GPU buffer is no longer referenced after the live density change.
+    layer.mesh.geometry = replacement;
+    layer.geometry = replacement;
+    previous?.dispose?.();
+    return true;
   }
   function materialsFor(layer) { if (!layer?.material) return []; return Array.isArray(layer.material) ? layer.material : [layer.material]; }
   function copyTextureTransform(texture, template) {
     if (!texture || !template) return texture;
     texture.wrapS = template.wrapS; texture.wrapT = template.wrapT; texture.magFilter = template.magFilter; texture.minFilter = template.minFilter; texture.flipY = template.flipY; texture.premultiplyAlpha = template.premultiplyAlpha; texture.generateMipmaps = template.generateMipmaps; texture.anisotropy = template.anisotropy; texture.rotation = template.rotation || 0; texture.repeat?.copy?.(template.repeat); texture.offset?.copy?.(template.offset); texture.center?.copy?.(template.center); if ('colorSpace' in template) texture.colorSpace = template.colorSpace; if ('encoding' in template) texture.encoding = template.encoding; texture.needsUpdate = true; return texture;
   }
-  function setLayerCanvas(THREE, layer, canvas) {
+  function setLayerCanvas(THREE, layer, canvas, mirrored = false) {
     if (!layer || !canvas) return false;
+    const materials = materialsFor(layer);
+    if (layer.canvas === canvas && layer.textures.length === materials.length) return true; // Never dispose/recreate/upload textures for an unchanged split sprite every render pass.
     for (const old of layer.textures) old?.dispose?.(); layer.textures.length = 0;
-    for (const material of materialsFor(layer)) { const texture = copyTextureTransform(new THREE.CanvasTexture(canvas), material?.map); material.map = texture; material.needsUpdate = true; layer.textures.push(texture); }
+    for (const material of materials) {
+      const texture = copyTextureTransform(new THREE.CanvasTexture(canvas), material?.map);
+      if (mirrored) {
+        // A cloned back material keeps the mirror shader, but a fresh CanvasTexture must be registered with it.
+        texture.repeat?.set?.(1, 1);
+        texture.offset?.set?.(0, 0);
+        if (!window.PNGPlaneAvatar?.backMapFor?.(material, { front: texture })) {
+          texture.wrapS = THREE.RepeatWrapping;
+          texture.repeat?.set?.(-1, 1);
+          texture.offset?.set?.(1, 0);
+        }
+      }
+      material.map = texture;
+      material.needsUpdate = true;
+      layer.textures.push(texture);
+    }
+    layer.canvas = canvas; // Cached canvas identity is shared by both front and back overlay instances.
     return true;
   }
   function disposeLayer(layer) { if (!layer) return; layer.mesh?.parent?.remove?.(layer.mesh); for (const texture of layer.textures || []) texture?.dispose?.(); for (const material of materialsFor(layer)) material?.dispose?.(); layer.geometry?.dispose?.(); }
 
-  function decorateAvatar(THREE, avatarRef, rawRig) {
+  function decorateAvatar(THREE, avatarRef, rawRig, { fullSprite = false } = {}) {
     const rest = normalizeRest(rawRig);
     if (!rest || !avatarRef?.headRig || Number(avatarRef.shoulderRest?.version) >= 10) return avatarRef;
     const normalizedRig = window.AnimalHeadRigRuntime?.normalizeRig?.(rawRig) || null;
     if (!normalizedRig) return avatarRef;
+    rest.fullSprite = fullSprite;
     const rigState = avatarRef.headRig, frontMesh = rest.useSpline || rest.splitFrame ? findRiggedMeshForBone(avatarRef.group, rigState.frontHeadBone) : null, backMesh = rest.useSpline || rest.splitFrame ? findRiggedMeshForBone(avatarRef.group, rigState.backHeadBone) : null;
     // Runtime mesh proportions are authoritative for sprite-plane geometry.
     // This repairs older authored shoulder records that predate separatorAspect
@@ -475,22 +514,43 @@
       const runtimeDimensions = dimensionsForGeometry(frontMesh.geometry);
       if (runtimeDimensions.width > 0 && runtimeDimensions.height > 0) rest.separatorAspect = runtimeDimensions.width / runtimeDimensions.height;
     }
-    const front = rest.useSpline ? buildMeshState(frontMesh, normalizedRig, rest, false) : null, back = rest.useSpline ? buildMeshState(backMesh, normalizedRig, rest, true) : null;
+    let front = rest.useSpline ? buildMeshState(frontMesh, normalizedRig, rest, false) : null, back = rest.useSpline ? buildMeshState(backMesh, normalizedRig, rest, true) : null; // Refreshed after live animal geometry swaps.
     const frontOverlay = rest.splitFrame ? cloneOverlayMesh(THREE, frontMesh, 'split_left_front') : null, backOverlay = rest.splitFrame ? cloneOverlayMesh(THREE, backMesh, 'split_left_back') : null;
     const debug = { version: 10, authored: true, enabled: false, useSpline: rest.useSpline, useRun1: rest.useRun1, splitFrame: rest.splitFrame, splitRightUsesIdle: rest.splitRightUsesIdle, frameShiftX: rest.frameShiftX, separatorRotationDeg: rest.separatorRotationDeg, separatorAspect: rest.separatorAspect, followFrameShiftX: rest.followFrameShiftX, beforePoints: rest.beforePoints, afterPoints: rest.afterPoints, shoulderMaps: { influence: !!rest._shoulderMaps?.influence, compressibility: !!rest._shoulderMaps?.compressibility, stretchability: !!rest._shoulderMaps?.stretchability }, migratedFromLegacy: rest.migratedFromLegacy, fullRectangularStrip: true, layeredSplitFrame: !!(frontOverlay && backOverlay), frontVertices: front?.position?.count || 0, backVertices: back?.position?.count || 0 };
 
+    avatarRef.refreshShoulderRestGeometry = () => {
+      front = rest.useSpline ? buildMeshState(frontMesh, normalizedRig, rest, false) : null;
+      back = rest.useSpline ? buildMeshState(backMesh, normalizedRig, rest, true) : null;
+      // Split layers keep their current textures and skeletons while replacing their old vertex layout.
+      refreshOverlayGeometry(frontOverlay, frontMesh);
+      refreshOverlayGeometry(backOverlay, backMesh);
+      if (debug.enabled) { applyMeshState(front, true); applyMeshState(back, true); } // Reapply the authored shoulder pose to the new vertex arrays.
+      debug.frontVertices = front?.position?.count || 0;
+      debug.backVertices = back?.position?.count || 0;
+      return true;
+    };
+    avatarRef.refreshAnimalWireframe = enabled => {
+      // Split-frame overlays use cloned materials outside the central wireframe registry.
+      // Hide only their rendered layers; retain requested visibility for restoration.
+      if (frontOverlay?.mesh) frontOverlay.mesh.visible = !enabled && !!debug.splitOverlayVisible;
+      if (backOverlay?.mesh) backOverlay.mesh.visible = !enabled && !!debug.splitOverlayVisible;
+    };
     avatarRef.setShoulderRestEnabled = enabled => {
       const next = !!enabled && rest.useSpline && !!front && !!back;
       if (debug.enabled !== next) { applyMeshState(front, next); applyMeshState(back, next); debug.enabled = next; avatarRef.group.userData.hobunjiShoulderRest = debug; }
       if (!enabled) avatarRef.setShoulderSplitOverlayEnabled?.(false); return next;
     };
     avatarRef.setShoulderSplitOverlayCanvas = (canvas, visible = true) => {
-      const appliedFront = setLayerCanvas(THREE, frontOverlay, canvas), appliedBack = setLayerCanvas(THREE, backOverlay, canvas), next = !!visible && !!canvas && appliedFront && appliedBack;
-      if (frontOverlay?.mesh) frontOverlay.mesh.visible = next; if (backOverlay?.mesh) backOverlay.mesh.visible = next; debug.splitOverlayVisible = next; return next;
+      const appliedFront = setLayerCanvas(THREE, frontOverlay, canvas), appliedBack = setLayerCanvas(THREE, backOverlay, canvas, true), next = !!visible && !!canvas && appliedFront && appliedBack;
+      debug.splitOverlayVisible = next;
+      avatarRef.refreshAnimalWireframe?.(window.PNGPlaneAvatar?.meshBudget?.wireframeEnabled?.() === true);
+      return next;
     };
     avatarRef.setShoulderSplitOverlayEnabled = enabled => {
       const next = !!enabled && !!frontOverlay && !!backOverlay;
-      if (frontOverlay?.mesh) frontOverlay.mesh.visible = next; if (backOverlay?.mesh) backOverlay.mesh.visible = next; debug.splitOverlayVisible = next; return next;
+      debug.splitOverlayVisible = next;
+      avatarRef.refreshAnimalWireframe?.(window.PNGPlaneAvatar?.meshBudget?.wireframeEnabled?.() === true);
+      return next;
     };
     const previousDispose = typeof avatarRef.dispose === 'function' ? avatarRef.dispose.bind(avatarRef) : null;
     avatarRef.dispose = () => { disposeLayer(frontOverlay); disposeLayer(backOverlay); if (previousDispose) previousDispose(); };
@@ -532,6 +592,7 @@
     separatorPointIsRight,
     separatorPolygon,
     sampleHeadInfluence,
+    decorateAvatar,
     install,
   };
   window.AnimalShoulderRest = window.AnimalShoulderSpline;

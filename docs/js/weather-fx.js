@@ -132,10 +132,53 @@
     }
   }
 
+  let _deviceLost = false; // WebGPURenderer: true from a device loss until it is rebuilt.
+  let _deviceFailed = false; // WebGPURenderer gave up rebuilding (status 'failed').
+  function _queueSurfaceRepair() {
+    if (_contextRepairQueued) return;
+    _contextRepairQueued = true;
+    const run = () => {
+      _contextRepairQueued = false;
+      ensurePresentationSurface({
+        forceRenderer: true,
+        refreshScene: true,
+        dispatchResize: true,
+        reason: 'context-restored',
+      });
+    };
+    setTimeout(run, 0); // One-shot post-restore defer; no animation-frame ownership is needed for this recovery task.
+  }
+
   function _bindRendererContextRecovery(renderer = window.__hobunjiGameRenderer) {
     const canvas = renderer?.domElement;
     if (!canvas?.addEventListener || canvas === _boundRendererCanvas) return;
     _boundRendererCanvas = canvas;
+    if (renderer.isWebGPURenderer && renderer.hobunjiDeviceListeners) {
+      // WebGPURenderer rebuilds itself after a device loss (WebGPU) or once
+      // the browser restores its WebGL2 context (fallback backend); see
+      // scripts/three-vendor/entry-webgpu.js. Its events replace the canvas
+      // events here, so a fallback-backend loss is not counted twice.
+      renderer.hobunjiDeviceListeners.add(event => {
+        const at = Math.round(performance.now());
+        if (event.type === 'lost') {
+          _contextLossCount++;
+          _deviceLost = true;
+          _lastContextEvent = `device-lost@${at}ms${event.info?.reason ? ` (${event.info.reason})` : ''}`;
+        } else if (event.type === 'restored') {
+          _contextRestoreCount++;
+          _deviceLost = false;
+          _lastContextEvent = `device-restored@${at}ms (attempt ${event.attempt})`;
+          _queueSurfaceRepair();
+        } else if (event.type === 'failed') {
+          _deviceFailed = true;
+          _lastContextEvent = `device-restore-failed@${at}ms`;
+          const message = 'Graphics device lost and could not be restored. Reload the page to keep playing.';
+          window.__farmLog?.(message, 'error');
+          try { window.ToastNotifications?.showToast?.(message, false); } catch (_) {}
+        }
+      });
+      return;
+    }
     canvas.addEventListener('webglcontextlost', event => {
       _contextLossCount++;
       _lastContextEvent = `lost@${Math.round(performance.now())}ms`;
@@ -146,18 +189,7 @@
     canvas.addEventListener('webglcontextrestored', () => {
       _contextRestoreCount++;
       _lastContextEvent = `restored@${Math.round(performance.now())}ms`;
-      if (_contextRepairQueued) return;
-      _contextRepairQueued = true;
-      const run = () => {
-        _contextRepairQueued = false;
-        ensurePresentationSurface({
-          forceRenderer: true,
-          refreshScene: true,
-          dispatchResize: true,
-          reason: 'context-restored',
-        });
-      };
-      setTimeout(run, 0); // One-shot post-restore defer; no animation-frame ownership is needed for this recovery task.
+      _queueSurfaceRepair();
     });
   }
 
@@ -304,7 +336,7 @@
         rendererBuffer = `${Math.round(_presentationBufferSize.x)}x${Math.round(_presentationBufferSize.y)}`;
       }
       if (rect) expectedFramebuffer = `${Math.round(rect.width * pixelRatio)}x${Math.round(rect.height * pixelRatio)}`;
-      try { contextLost = !!renderer.getContext?.()?.isContextLost?.(); } catch (_) {}
+      try { contextLost = _deviceLost || !!renderer.getContext?.()?.isContextLost?.(); } catch (_) {}
     }
     const overlayPixelRatio = _overlayPixelRatio();
     const expectedOverlay = rect ? `${Math.round(rect.width * overlayPixelRatio)}x${Math.round(rect.height * overlayPixelRatio)}` : 'unknown';
@@ -316,6 +348,8 @@
       sourceTextureRebuilds: _sourceTextureRebuilds,
       sourceTextureFailures: _sourceTextureFailures,
       contextLost,
+      deviceStatus: renderer?.hobunjiDeviceState?.status || null,
+      deviceRestoreFailed: _deviceFailed,
       repairs: _presentationRepairCount,
       css: rect ? `${rect.width}x${rect.height}` : 'unknown',
       framebuffer,
@@ -336,6 +370,8 @@
   let thunderPreload = null;
   function init(injectedDeps) {
     deps = injectedDeps;
+    sleetForecastDay = null; // Reinitialize cached weather when a preview/world supplies new dependencies.
+    sleetDebugAnchor = null;
     _bindRendererContextRecovery();
     ensurePresentationSurface({ reason: 'weather-init' });
     // Warm the real thunder recording once so a strike does not have to begin
@@ -382,9 +418,11 @@
 
     const grid = deps.getGrid();
     let trenchesHit = 0, raisedHit = 0;
-    for (let row = 0; row < deps.ROWS; row++) {
-      for (let col = 0; col < deps.COLS; col++) {
-        const tile = grid[row][col];
+    const { minCol = 0, cols = deps.COLS, rows = deps.ROWS } = window.FarmExpansion?.bounds || {};
+    for (let row = 0; row < rows; row++) {
+      for (let col = minCol; col < cols; col++) {
+        const tile = grid[row]?.[col];
+        if (!tile) continue;
         const hitRoll = deps.seededRandom(col * 17 + row * 31 + calendar.day * 7);
         if (tile.type === deps.TileType.TRENCH && hitRoll < 0.22) {
           tile.type = deps.TileType.GRASS; tile.water = 0.6; tile.flow = false;
@@ -722,9 +760,8 @@
       // Kill if out of life or off a flowing trench
       const pc = Math.floor(p.wx / deps.TILE);
       const pr = Math.floor(p.wy / deps.TILE);
-      const aGrid = deps.getActiveGrid(), aC = deps.getActiveCols(), aR = deps.getActiveRows();
-      const onFlow = pc >= 0 && pc < aC && pr >= 0 && pr < aR
-        && aGrid[pr][pc].type === deps.TileType.TRENCH && aGrid[pr][pc].flow;
+      const tile = deps.getActiveGrid()[pr]?.[pc]; // Works for signed columns and stepped farm edges.
+      const onFlow = tile?.type === deps.TileType.TRENCH && tile.flow;
       if (p.life >= p.maxLife || !onFlow) waterParticles.splice(i, 1);
     }
   }
@@ -739,9 +776,11 @@
 
   function spawnRipples() {
     const aGrid = deps.getActiveGrid(), aC = deps.getActiveCols(), aR = deps.getActiveRows();
+    const minCol = window.GridTileAccessors?.getActiveMinCol?.() ?? 0;
     for (let row = 0; row < aR; row++) {
-      for (let col = 0; col < aC; col++) {
-        const tile = aGrid[row][col];
+      for (let col = minCol; col < aC; col++) {
+        const tile = aGrid[row]?.[col];
+        if (!tile) continue;
         const isWet = (tile.type === deps.TileType.PADDY && tile.water >= 0.5)
           || (tile.type !== deps.TileType.TRENCH && tile.water >= 0.7);
         if (!isWet) continue;
@@ -807,21 +846,120 @@
     }
   }
 
+  // Share the natural storm schedule between rain, sleet artwork and slush depth.
+  const STORM_WINDOWS = Object.freeze([Object.freeze({start:11,end:17,strength:3}), Object.freeze({start:19,end:21,strength:2})]);
+  const SLEET_MELT_HOURS = 5; // Clear daylight hours needed to melt a full extra cap.
+  const SLEET_ACCUMULATION_HOURS = 6; // Full-strength sleet hours needed to double baseline depth.
+  let sleetForecastDay = null; // Cache the deterministic forecast once per raw day, not per frame.
+  let sleetWindowsSource = null; // Identity of the authoritative saved rain schedule.
+  let sleetWindows = STORM_WINDOWS; // Cached current sleet spans; empty on ordinary rain days.
+  const NO_SLEET_WINDOWS = Object.freeze([]); // Reuse the dry forecast without per-frame allocations.
+  let sleetMorningAmount = 0; // Previous natural evening survives the night.
+  let cachedPreviousSleetWindows = NO_SLEET_WINDOWS; // Preserve the observed schedule across the next raw-day boundary.
+  let sleetDebugAnchor = null; // Debug-only override starts from the actual depth at the selected clock time.
+  const clampSleet = value => Math.max(0, Math.min(1, value));
+
+  function isStormDay(day, season) {
+    return deps.seededRandom(day * 373 + 11) < season.stormChance;
+  }
+
+  function refreshSleetForecast(day) {
+    const source = deps?.calendar?.nextRainWindows; // Save/load already preserves this schedule.
+    if (sleetForecastDay === day && sleetWindowsSource === source) return;
+    const clock = window.CalendarSystem;
+    const storm = raw => {
+      const season = clock?.seasonForDay?.(raw);
+      return raw >= 1 && season?.name === 'Coldmuck' && typeof deps?.seededRandom === 'function' && isStormDay(raw, season);
+    };
+    // The live schedule takes precedence over re-rolling a saved day's weather.
+    // Preview fixtures may lack it; use the same deterministic fallback as the previous day.
+    const windows = Array.isArray(source) ? source : storm(day) ? STORM_WINDOWS : NO_SLEET_WINDOWS;
+    sleetWindows = windows.some(span => Number(span?.strength) >= 3)
+      ? windows.filter(span => Number.isFinite(span?.start) && Number.isFinite(span?.end) &&
+          span.start >= 6 && span.end <= 30 && span.end > span.start && Number(span.strength) > 0)
+        .sort((a,b) => a.start-b.start) : NO_SLEET_WINDOWS;
+    // Previous natural storms can be reconstructed on load; no new save timer.
+    // When we observed the immediately previous schedule, use that actual schedule instead.
+    const previousWindows = sleetForecastDay === day - 1 && clock?.seasonForDay?.(day - 1)?.name === 'Coldmuck'
+      ? cachedPreviousSleetWindows : storm(day - 1) ? STORM_WINDOWS : NO_SLEET_WINDOWS;
+    if (sleetForecastDay !== day) sleetMorningAmount = naturalSleetAt(5.999, previousWindows, 0);
+    cachedPreviousSleetWindows = sleetWindows;
+    sleetForecastDay = day;
+    sleetWindowsSource = source;
+  }
+
+  function daylightHours(start, end) {
+    return Math.max(0, Math.min(18, end) - Math.max(6, start)); // Civil daylight, excluding dusk/night.
+  }
+
+  function naturalSleetAt(hour, windows, initial) {
+    const end = hour < 6 ? hour + 24 : hour;
+    let value = initial, cursor = 6; // Integrate only forecast boundaries; no hourly or frame loop.
+    for (const span of windows) {
+      if (end <= cursor) break;
+      value = clampSleet(value - daylightHours(cursor, Math.min(end, span.start)) / SLEET_MELT_HOURS);
+      if (end <= span.start) return value;
+      value = clampSleet(value + Math.max(0, Math.min(end, span.end) - Math.max(cursor, span.start)) * span.strength / (3 * SLEET_ACCUMULATION_HOURS));
+      cursor = Math.max(cursor, span.end);
+    }
+    return clampSleet(value - daylightHours(cursor, end) / SLEET_MELT_HOURS);
+  }
+
+  function naturalSlushFraction(day, hour) {
+    refreshSleetForecast(day);
+    // The five daylight hours before the 11:00 storm clear any previous maximum;
+    // therefore yesterday's final depth does not depend on any older forecast.
+    return naturalSleetAt(hour, sleetWindows, sleetMorningAmount);
+  }
+
+  function absoluteSleetHour(day, hour) {
+    return day * 24 + ((hour - 6 + 24) % 24); // Same 06:00 raw-day rollover as CalendarSystem.
+  }
+
+  function cumulativeDaylight(absolute) {
+    const day = Math.floor(absolute / 24), within = absolute - day * 24;
+    return day * 12 + Math.min(12, within); // 06:00–18:00 in represented time.
+  }
+
+  function getSlushAccumulation() {
+    const day = Number(deps?.calendar?.day), clock = window.CalendarSystem;
+    if (!Number.isInteger(day) || day < 1 || clock?.currentSeason?.()?.name !== 'Coldmuck') {
+      sleetDebugAnchor = null; // Forced weather cannot carry an old winter's accumulated cap into a new one.
+      return 0;
+    }
+    const hour = Number(clock.getHour());
+    if (!Number.isFinite(hour)) return 0;
+    const natural = naturalSlushFraction(day, hour);
+    if (!debugWeatherOverride) return natural;
+    const absolute = absoluteSleetHour(day, hour);
+    if (!sleetDebugAnchor || absolute < sleetDebugAnchor.absolute || absolute - sleetDebugAnchor.absolute >= 56 * 24) sleetDebugAnchor = {absolute, amount:natural};
+    const anchor = sleetDebugAnchor;
+    return clampSleet(debugWeatherOverride === 'storm'
+      ? anchor.amount + (absolute - anchor.absolute) / SLEET_ACCUMULATION_HOURS
+      : anchor.amount - (cumulativeDaylight(absolute) - cumulativeDaylight(anchor.absolute)) / SLEET_MELT_HOURS);
+  }
+
+  function getSleetStrength() {
+    const calendar = deps?.calendar;
+    if (!calendar?.isRaining || window.CalendarSystem?.currentSeason?.()?.name !== 'Coldmuck') return 0;
+    refreshSleetForecast(calendar.day);
+    return (debugWeatherOverride ? debugWeatherOverride === 'storm' : sleetWindows.length > 0)
+      ? Math.max(0, Number(calendar.rainStrength) || 0) : 0;
+  }
+
   function chooseWeatherForDay() {
     const calendar = deps.calendar;
     const season = window.CalendarSystem.currentSeason();
     deps.applySeasonalGrassAppearance();
     const seed = deps.seededRandom(calendar.day * 991 + season.name.length * 37);
-    const stormRoll = deps.seededRandom(calendar.day * 373 + 11);
-    const hasStorm = stormRoll < season.stormChance;
+    const hasStorm = isStormDay(calendar.day, season);
     const droughtDays = calendar.day - calendar.lastRainDay;
     const hasRain = hasStorm || seed < season.rainChance || droughtDays >= deps.RAIN_PITY_DAYS;
     calendar.weather = hasStorm ? 'storm' : hasRain ? 'rain' : 'clear';
     calendar.nextRainWindows = [];
 
     if (hasStorm) {
-      calendar.nextRainWindows.push({ start: 11, end: 17, strength: 3 });
-      calendar.nextRainWindows.push({ start: 19, end: 21, strength: 2 });
+      calendar.nextRainWindows.push(...STORM_WINDOWS.map(span => ({...span})));
     } else if (hasRain) {
       // A fixed 5-hour window meant even a 'rain' day in the wettest season
       // (Longpour, 70% daily chance) only actually had it raining ~5/24 =
@@ -859,7 +997,17 @@
   // override that owner set.
   let debugWeatherOwner = null;
   function setDebugWeather(mode = null, owner = 'arena') {
-    debugWeatherOverride = ['clear', 'rain', 'storm'].includes(mode) ? mode : null;
+    const next = ['clear', 'rain', 'storm'].includes(mode) ? mode : null; // Existing weather buttons also test sleet in Coldmuck.
+    if (next !== debugWeatherOverride) {
+      const amount = getSlushAccumulation(), day = Number(deps?.calendar?.day), hour = Number(window.CalendarSystem?.getHour?.());
+      sleetDebugAnchor = next && window.CalendarSystem?.currentSeason?.()?.name === 'Coldmuck' && Number.isFinite(day) && Number.isFinite(hour)
+        ? {absolute:absoluteSleetHour(day,hour), amount} : null;
+    }
+    if (!next && debugWeatherOverride && Array.isArray(deps?.calendar?.nextRainWindows)) {
+      const windows = deps.calendar.nextRainWindows; // Restore the forecast label as well as precipitation strength.
+      deps.calendar.weather = windows.some(span => Number(span?.strength) >= 3) ? 'storm' : windows.length ? 'rain' : 'clear';
+    }
+    debugWeatherOverride = next;
     debugWeatherOwner = debugWeatherOverride ? String(owner || 'arena') : null;
     updateRainState();
   }
@@ -896,6 +1044,8 @@
     getDebugWeather,
     getDebugWeatherOwner,
     isRaining: () => !!deps?.calendar?.isRaining, // Shared actual forecast/debug weather state for outdoor festival flame emitters.
+    getSlushAccumulation, getSleetStrength, // Shared clock-derived surface depth and pooled precipitation artwork.
+    getPrecipitationStrength: () => deps?.calendar?.isRaining ? Math.max(0, Number(deps.calendar.rainStrength) || 0) : 0, // Shared active precipitation intensity for Western Slope windblown snow, zero when the weather is clear.
     ensurePresentationSurface,
     getProjection: () => deps, // Camera/worldToOverlay/rect provider for layers drawn above the lighting canvas (js/emissive-light-orbs.js).
     getRenderRecoveryState,

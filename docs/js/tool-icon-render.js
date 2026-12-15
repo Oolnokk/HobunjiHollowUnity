@@ -21,81 +21,12 @@
   };
 })();
 
-// This file already loads synchronously before game.js. Use that existing
-// bootstrap point to load the shared surface policy before the renderer that
-// consumes it; keep both modules outside game.js and index.html.
-(() => {
-  'use strict';
-  if (window.HeldObjectRenderOrder?.installed
-      || document.querySelector('script[data-hobunji-held-render-order]')) return;
-
-  const composerSrc = 'js/surface-occlusion-composer.js?v=20261102composer2';
-  const heldSrc = 'js/held-object-render-order.js?v=20261110h1c65a5a';
-
-  function loadHeldRenderer() {
-    if (window.HeldObjectRenderOrder?.installed
-        || document.querySelector('script[data-hobunji-held-render-order]')) return;
-    const script = document.createElement('script');
-    script.dataset.hobunjiHeldRenderOrder = '1';
-    script.src = heldSrc;
-    script.async = false;
-    script.onerror = () => window.__farmLog?.('[held-layer] render-order module failed to load', 'error');
-    document.head.appendChild(script);
-  }
-
-  if (document.readyState === 'loading' && document.currentScript) {
-    if (window.SurfaceOcclusionComposer?.installed) {
-      document.write(`<script data-hobunji-held-render-order="1" src="${heldSrc}"><\/script>`);
-    } else {
-      document.write(
-        `<script data-hobunji-surface-occlusion-composer="1" src="${composerSrc}"><\/script>` +
-        `<script data-hobunji-held-render-order="1" src="${heldSrc}"><\/script>`
-      );
-    }
-    return;
-  }
-
-  if (window.SurfaceOcclusionComposer?.installed) {
-    loadHeldRenderer();
-    return;
-  }
-
-  const existingComposerScript = document.querySelector('script[data-hobunji-surface-occlusion-composer]');
-  if (existingComposerScript) {
-    // If this loader encounters a script whose load event has already fired,
-    // don't wait forever for an event that cannot fire again.
-    if (existingComposerScript.dataset.loadFailed === 'true'
-        || existingComposerScript.dataset.loadComplete === 'true') {
-      loadHeldRenderer();
-    } else {
-      existingComposerScript.addEventListener('load', loadHeldRenderer, { once: true });
-      existingComposerScript.addEventListener('error', loadHeldRenderer, { once: true });
-    }
-    return;
-  }
-
-  const composerScript = document.createElement('script');
-  composerScript.dataset.hobunjiSurfaceOcclusionComposer = '1';
-  composerScript.src = composerSrc;
-  composerScript.async = false;
-  composerScript.onload = () => {
-    composerScript.dataset.loadComplete = 'true';
-    loadHeldRenderer();
-  };
-  composerScript.onerror = () => {
-    composerScript.dataset.loadFailed = 'true';
-    window.__farmLog?.('[surface-occlusion] composer failed to load; using held renderer fallback policy', 'error');
-    loadHeldRenderer();
-  };
-  document.head.appendChild(composerScript);
-})();
-
 // Dedicated action-arch artwork/bootstrap. It owns only HUD presentation;
 // game.js and Combat.input remain authoritative for action behavior/timing.
 (() => {
   'use strict';
   if (window.ActionArchIcons?.installed || document.querySelector('script[data-action-arch-icons]')) return;
-  const src = 'js/action-arch-icons.js?v=20261009h9c4cd25';
+  const src = 'js/action-arch-icons.js?v=20261125materializationAudit1';
   if (document.readyState === 'loading' && document.currentScript) {
     document.write(`<script data-action-arch-icons="1" src="${src}"><\/script>`);
     return;
@@ -114,7 +45,7 @@
 (() => {
   'use strict';
   if (window.ActionArchIconFixes?.installed || document.querySelector('script[data-action-arch-icon-fixes]')) return;
-  const src = 'js/action-arch-icons-fixes.js?v=20260915perf1';
+  const src = 'js/action-arch-icons-fixes.js?v=20261125deepHotpaths1';
   if (document.readyState === 'loading' && document.currentScript) {
     document.write(`<script data-action-arch-icon-fixes="1" src="${src}"><\/script>`);
     return;
@@ -133,7 +64,7 @@
 (() => {
   'use strict';
   if (window.ActionArchSlotColors?.installed || document.querySelector('script[data-action-arch-slot-colors]')) return;
-  const src = 'js/action-arch-slot-colors.js?v=20261107h7345c84';
+  const src = 'js/action-arch-slot-colors.js?v=20261204h86b0d03';
   if (document.readyState === 'loading' && document.currentScript) {
     document.write(`<script data-action-arch-slot-colors="1" src="${src}"><\/script>`);
     return;
@@ -146,14 +77,13 @@
   document.head.appendChild(script);
 })();
 
-// Item-selector grouping/category presentation is a separate HUD layer. It
-// classifies existing ITEM_DEFS metadata, keeps same-type items adjacent in the
-// canonical selectable order, and decorates the item arc + curved category
-// heading; selection/consumption behavior remains authoritative in game.js.
+// Item-selector grouping and ALL item-only presentation now share one owner.
+// It groups canonical ITEM_DEFS, colors item slots, preserves edge-scroll labels,
+// and draws one fixed category heading/inset. game.js still owns item actions.
 (() => {
   'use strict';
   if (window.ItemArchCategoryColors?.installed || document.querySelector('script[data-item-arch-category-colors]')) return;
-  const src = 'js/item-arch-category-colors.js?v=20261024h1ebee67'; // Used to cache-bust grouping/category presentation independently.
+  const src = 'js/item-arch-category-colors.js?v=20261215livestockPotionAudit1'; // Used to cache-bust grouping/category presentation independently.
   if (document.readyState === 'loading' && document.currentScript) {
     document.write(`<script data-item-arch-category-colors="1" src="${src}"><\/script>`);
     return;
@@ -163,45 +93,6 @@
   script.src = src;
   script.async = false;
   script.onerror = () => window.__farmLog?.('[item-arch-category-colors] module failed to load', 'error');
-  document.head.appendChild(script);
-})();
-
-// Mobile edge-scroll continuity is layered after the base item-category module:
-// while a scroll sentinel is active, keep the last real item's curved category
-// heading visible until the thumb reaches another real item slot. This adapter
-// also keeps item/category geometry aligned with Potion Select.
-(() => {
-  'use strict';
-  if (window.ItemArchStickyCategoryHeading?.installed || document.querySelector('script[data-item-arch-sticky-category-heading]')) return;
-  const src = 'js/item-arch-sticky-category-heading.js?v=20261101flaskiconreview2'; // Used to cache-bust the mobile continuity + geometry adapter independently.
-  if (document.readyState === 'loading' && document.currentScript) {
-    document.write(`<script data-item-arch-sticky-category-heading="1" src="${src}"><\/script>`);
-    return;
-  }
-  const script = document.createElement('script'); // Used to load after the base category module when parsing has already completed.
-  script.dataset.itemArchStickyCategoryHeading = '1';
-  script.src = src;
-  script.async = false;
-  script.onerror = () => window.__farmLog?.('[item-arch-sticky-category-heading] module failed to load', 'error');
-  document.head.appendChild(script);
-})();
-
-// Final item presentation pass: preserve original icon sizing, keep the
-// category heading fixed in screen space, and pull Item Select a few pixels
-// inward without changing Potion Select's shared geometry.
-(() => {
-  'use strict';
-  if (window.ItemArchOriginalPresentation?.installed || document.querySelector('script[data-item-arch-original-presentation]')) return;
-  const src = 'js/item-arch-original-presentation.js?v=20261101flaskiconreview2'; // Cache-bust fixed heading + tiny item-radius inset independently.
-  if (document.readyState === 'loading' && document.currentScript) {
-    document.write(`<script data-item-arch-original-presentation="1" src="${src}"><\/script>`);
-    return;
-  }
-  const script = document.createElement('script'); // Used to load after every item-category presentation layer when parsing has completed.
-  script.dataset.itemArchOriginalPresentation = '1';
-  script.src = src;
-  script.async = false;
-  script.onerror = () => window.__farmLog?.('[item-arch-original-presentation] module failed to load', 'error');
   document.head.appendChild(script);
 })();
 

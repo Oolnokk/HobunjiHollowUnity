@@ -13,16 +13,20 @@ class Group{constructor(){this.children=[];this.parent=null;this.position=new Ve
   remove(child){this.children=this.children.filter(c=>c!==child);if(child.parent===this)child.parent=null;return this;}}
 const upper=new Group();upper.position.set(.1,.31,.4);upper.scale.setScalar(.885);
 upper.userData={portraitModelHeight:.9,portraitModelWidth:.9,handAttachX:-.3,handAttachY:.5,armLength:.4};
+const neck=new Group(), mesh=new Group(); mesh.isSkinnedMesh=true; // Represents the one double-sided neck rig returned by the canonical avatar builder.
+upper.userData.neckRig={available:true,neckJoint:neck,skinnedPlane:mesh,detectionMethod:'head-sprite-alpha-centroid'};
 const riderFrame=new Group();riderFrame.position.y=-.45;upper.add(riderFrame);
 const portrait=new Group();portrait.add(upper);
 portrait.userData={proceduralBodyRoot:upper,proceduralHandParent:riderFrame,omgurkuComposite:{},speciesId:'omgurku',gender:'male'};
-let disposed=[];
+let disposed=[], avatarOptions; // Capture the real requested neck and head-canvas configuration.
 const profile={fighter:{speciesId:'omgurku',gender:'male'},bodyColors:{}};
 const context={window:{NpcAvatarPreview:{ensurePortraitCosmetics:async()=>{},buildProfileFromNpcExport:()=>profile,renderProfileToCanvas:async()=>{}},
-  PNGPlaneAvatar:{buildSinglePlaneAvatarModel:()=>portrait,disposeAvatarModel:value=>disposed.push(value)}},
+  PNGPlaneAvatar:{buildSinglePlaneAvatarModel:(_three,_canvas,options)=>{avatarOptions=options;return portrait;},disposeAvatarModel:value=>disposed.push(value)}},
   document:{createElement:()=>({getContext:()=>({drawImage(){}})})},THREE:{Group},COMBAT_FROWN_COMPOSER:{},
   characterBuildStatus:{},ensureEnemyPants:()=>null,applyRosterDyesToProfile:()=>({})};
-vm.createContext(context);vm.runInContext(factory+';this.build=buildBanditAvatar;this.mount=applyRiderMount;',context);
+const gazeStart=source.indexOf('  function syncBanditForwardHead('),gazeEnd=source.indexOf('  function setBanditBodyYaw(',gazeStart);
+assert(gazeStart>=0&&gazeEnd>gazeStart);
+vm.createContext(context);vm.runInContext(factory+source.slice(gazeStart,gazeEnd)+';const BANDIT_NECK_LOOK_RAD=Math.PI/180;this.build=buildBanditAvatar;this.mount=applyRiderMount;this.syncHead=syncBanditForwardHead;',context);
 (async()=>{
   const ref=await context.build({appearance:{speciesId:'omgurku',gender:'male'}});
   assert.equal(portrait.parent,ref.frontPlane,'the whole compound rides the front pivot that facing/death rotate');
@@ -32,6 +36,13 @@ vm.createContext(context);vm.runInContext(factory+';this.build=buildBanditAvatar
   assert.equal(ref.handRigAvatarRoot,portrait,'procedural hands keep driving through the compound root');
   assert.equal(portrait.userData.proceduralHandParent,riderFrame,'hands stay parented to the mounted rider frame');
   assert.equal(ref.legs,null,'no humanoid feet are attached to the quadruped');
+  assert.equal(avatarOptions.neckRig,true,'compound hostile requests the canonical articulated rig');
+  assert(avatarOptions.headCanvas,'base-head-only canvas is forwarded');
+  assert.equal(ref.neckJoint.front,neck,'hostile look controller owns the real rider neck');
+  assert.equal(ref.neckJoint.back,null,'single double-sided rig is not scaled or rotated twice');
+  assert.equal(ref.frontPortraitMesh,mesh);
+  context.syncHead({avatarRef:ref,_banditNeckYaw:{currentDeg:30},_banditBodyYawRad:.2});
+  assert(Math.abs(neck.rotation.y-(Math.PI/6-.2))<1e-9,'single rider neck follows the same glance and body-yaw counterturn');
   // Facing 0: no yaw, so rider X/Z offsets add directly; pose offsets scale by the rider scale about the floor.
   const c={avatarRef:ref,halfHeight:.45};ref.group.position.set(10,.45,20);
   const holder=new Group();holder.position.set(10+.2,.5,20+.1);

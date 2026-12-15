@@ -154,9 +154,9 @@
 
   function gatherTargets(creature, deps) {
     const targets = []; // Used as the opposing actors this pellet can physically intersect while flying.
-    if (creature.isCompanion) {
+    if (creature.isCompanion && !creature.banditCompanion) {
       for (const hostile of deps.hostileObjects || []) {
-        if (hostile.health > 0 && hostile.areaId === creature.areaId) targets.push({ kind: 'creature', ref: hostile });
+        if (hostile !== creature && hostile.health > 0 && hostile.areaId === creature.areaId && !hostile._downed && !hostile._denHidden && !hostile._deathTransitionStarted) targets.push({ kind: 'creature', ref: hostile });
       }
       return targets;
     }
@@ -169,7 +169,7 @@
       // a shot aimed at the player, so exclude it here the same way the
       // rest of the game treats it as part of the player's silhouette
       // (see game.js's updatePetLayering/_avatarDepthParticipants).
-      if (companion.stableRole === 'shoulderPet') continue;
+      if (companion === creature || companion.stableRole === 'shoulderPet' || (creature.banditCompanion && companion.banditCompanion)) continue;
       if (companion.health > 0 && companion.areaId === creature.areaId) targets.push({ kind: 'creature', ref: companion });
     }
     return targets;
@@ -230,7 +230,7 @@
   }
 
   function aimVectorFor(creature, target, deps) {
-    if (!target || !Number.isFinite(target.x) || !Number.isFinite(target.y)) return null;
+    if (!target || target._downed || target._denHidden || target._deathTransitionStarted || !Number.isFinite(target.x) || !Number.isFinite(target.y)) return null;
     if (Number.isFinite(target.health) && target.health <= 0) return null;
 
     const targetDxPx = target.x - creature.x, targetDzPx = target.y - creature.y; // Used to choose the horizontal mouth bearing before converting into world units.
@@ -354,9 +354,15 @@
       ranged: true,
       footingDamageMultiplier: 0,
       afflictionBonuses: { corrodedHealth: tuning.CORRODED_HEALTH_MULTIPLIER },
-      attacker: creature,
+      attacker: creature, animalAttackId: 'causticPellet', // Delayed projectile keeps its own mastery identity.
     }; // Used to make the projectile affliction-heavy while explicitly preserving zero default ranged Footing damage.
-    if (targetEntry.kind === 'player') deps.damagePlayer?.(damage, projectile.prevX, projectile.prevY, tuning.KNOCKBACK_PX_S, options);
+    if(state.wildlifeTarget&&window.WildlifeSpawn?.applyWildlifeSkirmishDamage)window.WildlifeSpawn.applyWildlifeSkirmishDamage(creature,target,damage,{
+      sourceX:projectile.prevX,sourceY:projectile.prevY,knockback:tuning.KNOCKBACK_PX_S,options,damageCreature:deps.damageCreature,
+    });
+    else if (targetEntry.kind === 'player') { // The player the pellet struck takes it: a guest through the remote-player route, never the local player's damagePlayer.
+      if (window.DamageAuthority) window.DamageAuthority.hit(target, damage, projectile.prevX, projectile.prevY, tuning.KNOCKBACK_PX_S, options);
+      else deps.damagePlayer?.(damage, projectile.prevX, projectile.prevY, tuning.KNOCKBACK_PX_S, options); // Workshop/legacy deps without the authority.
+    }
     else if (window.CompanionOffense && deps.damageCreature) window.CompanionOffense.damageCreature(deps.damageCreature, creature, target, damage, projectile.prevX, projectile.prevY, tuning.KNOCKBACK_PX_S, options); // Companion drenkirra share Whistle/Sicced scaling.
     else deps.damageCreature?.(target, damage, projectile.prevX, projectile.prevY, tuning.KNOCKBACK_PX_S, options);
     state.lastResult = `HIT ${targetEntry.kind}`;
@@ -385,7 +391,7 @@
       distancePx: 0,
       maxDistancePx: tuning.PROJECTILE_RANGE_TILES * deps.TILE,
       mesh,
-      targets: gatherTargets(creature, deps),
+      targets: state.wildlifeTarget?[{kind:'creature',ref:state.target}]:gatherTargets(creature, deps), // No unintended player-party interception.
       dead: false,
     }; // Used for the complete in-flight pellet state during this animal attack.
     if (mesh) {
@@ -407,7 +413,7 @@
       const dx = projectile.vx * dt, dy = projectile.vy * dt; // Used as this frame's crossbow-style straight-line flight step.
       const nextX = projectile.x + dx, nextY = projectile.y + dy;
       const nextWorldY = projectile.worldY + projectile.vyWorld * dt; // Shared tile cover must see the pellet height at the proposed endpoint.
-      if (deps.canOccupyAt && !deps.canOccupyAt(nextX, nextY, tuning.PROJECTILE_RADIUS_PX, nextWorldY)) {
+      if (deps.canOccupyAt && !deps.canOccupyAt(nextX, nextY, tuning.PROJECTILE_RADIUS_PX, nextWorldY, 'projectile')) {
         if (state.lastResult === 'IN FLIGHT') state.lastResult = 'BLOCKED';
         playPelletImpactSfx(projectile, creature, deps, state, false, nextX, nextY); // Cover collision: wet splat only, from the obstruction point.
         disposeProjectile(projectile);
@@ -434,8 +440,9 @@
       let hit = false; // Used to stop this pellet on the first opposing actor its swept segment intersects.
       for (const targetEntry of projectile.targets) {
         const target = targetEntry.ref;
-        if (!target || (Number.isFinite(target.health) && target.health <= 0)) continue;
+        if (!target || target._downed || target._denHidden || target._deathTransitionStarted || (Number.isFinite(target.health) && target.health <= 0)) continue;
         if (targetEntry.kind === 'creature' && target.areaId != null && creature.areaId != null && target.areaId !== creature.areaId) continue;
+        if (targetEntry.kind === 'player' && window.ActorRegistry?.isElsewhere?.(target, creature.areaId)) continue; // A guest on another map is not on this map's line of fire, whatever their x/y are.
         const hitRadius = hitRadiusFor(target, targetEntry.kind, deps); // Used as the target-plus-projectile swept collision radius.
         const horizontalHit = pointSegmentDistanceSqT(target.x, target.y, projectile.prevX, projectile.prevY, projectile.x, projectile.y);
         if (horizontalHit.distSq > hitRadius * hitRadius) continue;
@@ -489,7 +496,8 @@
     state.stage = 'charge';
     state.t = 0;
     state.target = context?.target || null;
-    state.targetKind = targetKindFor(creature, state.target, deps); // Used as debug/route metadata for the intended actor.
+    state.wildlifeTarget=context?.wildlifeTarget===true; // Animal fights retain the committed opponent.
+    state.targetKind = state.wildlifeTarget?'creature':targetKindFor(creature, state.target, deps); // Used as debug/route metadata for the intended actor.
     state.fired = false;
     state.projectiles = [];
     state.lastResult = 'CHARGING';
@@ -535,6 +543,7 @@
 
     if (!state.fired && progress >= tuning.FIRE_STRIKE_FRAC) spawnProjectile(creature, state, deps);
     updateProjectiles(creature, state, dt, deps);
+    if (state.fired && state.projectiles.every(projectile => projectile.dead)) attacks.finishAnimalStrike?.(creature); // Terminal hit, cover stop, or range expiry; the fire pose can still be playing.
     updateDebug(creature, state, state.stage, progress);
 
     if (progress < 1) return true;
@@ -558,7 +567,7 @@
     }
   }
 
-  attacks.register('causticPellet', { start, update, cancel, ownsApproach: true }); // Ranged projectile attack aims and fires in place, never prepend a melee lunge.
+  attacks.register('causticPellet', { start, update, cancel, ownsApproach: true, trackAttackOutcome: true }); // Ranged projectile attack aims and fires in place, never prepend a melee lunge.
 
   // Compatibility: Drenkirra CREATURE_DB defaults still say pounce until the
   // asynchronous authored creature config arrives. Redirect stale pounce data

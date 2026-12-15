@@ -1,6 +1,6 @@
 // Hold-Action-1 NPC command wheel.
 //
-// Facing an NPC, Action 1 is "Talk". A tap still talks exactly as before; a
+// Facing an NPC, Interact A is "Talk". A tap still talks exactly as before; a
 // hold opens a radial wheel of commands for that NPC (Ask on a Date, and on
 // a date: Follow / Wait / Dismiss / Propose — options come from
 // RomanceSystem.commandOptionsFor). The physical press is owned through
@@ -35,6 +35,7 @@
 
   // ── Claims ────────────────────────────────────────────────────────────
   function optionsFor(walker) {
+    if(window.FamilyBabyBurdens?.isProxyActive?.(walker?.rec?.id))return []; // Hidden infant NPCs are interacted with as physical Burdens, not as ordinary adults.
     try {
       const options=[...(window.NpcFollowing?.commandOptionsFor?.(walker)||[]),...(window.RomanceSystem?.commandOptionsFor?.(walker)||[]),...(window.FestivalSystem?.socialOptionsFor?.(walker)||[]),...(window.NpcSeatRequest?.optionsFor?.(walker)||[])];
       if(!options.length)return [];
@@ -70,8 +71,8 @@
     const registry = window.WorldActionInputClaims;
     if (!registry) return;
     if (!walker) { registry.clearClaims(OWNER_ID); return; }
-    const claim = actionId => ({ actionId, label: `Talk / Commands: ${walker.rec?.name || 'NPC'}`, priority: 500, onPress: detail => onPress(detail), onRelease: detail => onRelease(detail) });
-    registry.setClaims(OWNER_ID, [claim('action1'), claim('interact')]);
+    const claim = actionId => ({ actionId, label: `Talk / Commands: ${walker.rec?.name || 'NPC'}`, priorityClass: 'npcCommand', onPress: detail => onPress(detail), onRelease: detail => onRelease(detail) });
+    registry.setClaims(OWNER_ID, [claim('interactA')]);
   }
 
   function onPress() {
@@ -81,7 +82,7 @@
     const walker = claimedWalker;
     if (!walker) return;
     clearTimeout(press?.timer);
-    press = { walker, at: nowMs(), timer: setTimeout(() => { if (press?.walker === walker) openWheel(walker, false); }, HOLD_MS) };
+    press = { walker, at: nowMs(), timer: setTimeout(() => { if (press?.walker === walker) openWheel(walker, false); }, window.InputHoldTiming?.thresholdMs?.(HOLD_MS) ?? HOLD_MS) };
   }
   function onRelease(detail) {
     if (deps?.isCombatActive?.()) { if (press) clearTimeout(press.timer); press = null; closeWheel(); return; }
@@ -283,6 +284,7 @@
       selected: wheelState?.selected ?? -1,
       ...debug,
     }),
+    refreshInputClaims: syncClaims, // Input edges recheck the currently aimed NPC.
     _test: { syncClaims, onPress, onRelease, HOLD_MS },
   };
   window.NpcCommandWheel = api;

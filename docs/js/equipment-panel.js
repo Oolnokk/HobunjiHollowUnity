@@ -14,13 +14,28 @@
   let inventoryUiLoadStarted = false;
   // This guard keeps the capture-phase selection reset from being registered twice.
   let inventorySelectionBridgeInstalled = false;
+  let playerReadyListenerInstalled = false; // Ensures a repeated EquipmentPanel.init() cannot accumulate character-load handlers.
+  let archivedToolsCollapsed = true; // Controls the optional long-term tool drawer in Gear.
+  let archivedClothingCollapsed = true; // Controls the optional long-term clothing drawer in Gear.
   const CLOTHING_SLOTS = ['hat', 'hood', 'mask', 'pauldron', 'torso', 'overwear', 'pants']; // Used anywhere gear clothing must be normalized or rendered by slot; pauldrons persist independently from torso/overwear.
   const clothingIconTintUrlCache = new Map(); // Used to reuse SpriteRecolor output instead of re-encoding the same dyed icon every panel rebuild.
 
   const toolIconFrames = new Map(); // Reuses one opaque-pixel scan and square thumbnail per resolved metal/pattern source.
-  const toolIconDebug = { ready: 0, failed: 0, lastFrame: null, latestChange: 'Tool icons trim transparent margins and square from the bottom edge.' }; // Readable through EquipmentPanel on mobile.
+  const toolIconDebug = { ready: 0, failed: 0, lastFrame: null, lastTrimMs: 0, slowestTrimMs: 0, latestChange: 'Tool icons trim transparent margins and square from the bottom edge.' }; // Readable through EquipmentPanel on mobile.
 
   function squareToolIcon(source, options = {}) {
+    // This function is also extracted standalone by framing tests and tools;
+    // keep profiling self-contained without depending on global performance.
+    const now = () => (typeof performance !== 'undefined' && typeof performance.now === 'function')
+      ? performance.now() : Date.now();
+    const startedAt = now(); // Cold-path timing only, never a per-frame profiler.
+    function finishToolIcon(output) {
+      const url = output.toDataURL('image/png');
+      const elapsedMs = Math.round((now() - startedAt) * 10) / 10; // Includes PNG encoding.
+      toolIconDebug.lastTrimMs = elapsedMs;
+      toolIconDebug.slowestTrimMs = Math.max(toolIconDebug.slowestTrimMs || 0, elapsedMs);
+      return url;
+    }
     const image = options.flute ? (window.KurrayaInstrument?.prepareFluteCanvas?.(source) || source) : source; // Nonmetal flute art uses the same matte-free pixels as its world mesh.
     const width = image.width; // Source dimensions bound the alpha scan.
     const height = image.height; // Source dimensions bound the alpha scan.
@@ -32,11 +47,18 @@
     const pixels = context.getImageData(0, 0, width, height).data; // Alpha bytes identify the visible frame.
     let left = width, right = -1, top = height, bottom = -1; // Inclusive bounds of all nontransparent pixels.
     for (let y = 0; y < height; y++) {
+      let rowLeft = width, rowRight = -1; // Track bounds once per occupied row, not with four Math.min/max calls per opaque pixel.
+      const alphaStart = y * width * 4 + 3; // Alpha-byte offset into this row of the existing 4-channel image buffer.
       for (let x = 0; x < width; x++) {
-        if (!pixels[(y * width + x) * 4 + 3]) continue;
-        left = Math.min(left, x); right = Math.max(right, x);
-        top = Math.min(top, y); bottom = Math.max(bottom, y);
+        if (!pixels[alphaStart + x * 4]) continue;
+        if (x < rowLeft) rowLeft = x;
+        rowRight = x;
       }
+      if (rowRight < 0) continue;
+      if (rowLeft < left) left = rowLeft;
+      if (rowRight > right) right = rowRight;
+      if (y < top) top = y;
+      bottom = y;
     }
     if (right < left) throw new Error('Tool sprite contains no opaque pixels');
     const side = right - left + 1; // Opaque width determines the square; tall sprites crop above its bottom edge.
@@ -49,12 +71,12 @@
       const scale = 112 / Math.max(inkWidth, inkHeight); // Leave eight transparent pixels around the long instrument on every side.
       const drawWidth = inkWidth * scale, drawHeight = inkHeight * scale;
       outputContext.drawImage(canvas, left, top, inkWidth, inkHeight, (128-drawWidth)/2, (128-drawHeight)/2, drawWidth, drawHeight);
-      return output.toDataURL('image/png');
+      return finishToolIcon(output);
     }
     outputContext.drawImage(canvas, left, bottom - visibleHeight + 1, side, visibleHeight,
       0, (side - visibleHeight) * 128 / side, 128, visibleHeight * 128 / side);
     toolIconDebug.lastFrame = { left, top, right, bottom, side };
-    return output.toDataURL('image/png');
+    return finishToolIcon(output);
   }
 
   function renderToolIcon(parent, def) {
@@ -89,8 +111,12 @@
   function init(injectedDeps) {
     deps = injectedDeps;
     registerFluteDefinition();
-    // Existing characters receive the same starter instrument after their saved character data is loaded.
-    document?.addEventListener?.('hobunjiPlayerReady', () => ensureStarterFlute());
+    // Existing characters receive the starter instrument only after saved
+    // character data loads. Repeated init must not multiply load reconciliations.
+    if (!playerReadyListenerInstalled && typeof document !== 'undefined' && document.addEventListener) {
+      document.addEventListener('hobunjiPlayerReady', onPlayerReady);
+      playerReadyListenerInstalled = true;
+    }
     window.DevCompanion?.registerCheatPanel?.({
       id: 'tool-mastery', title: 'Tool mastery', order: 31,
       render: () => ({ actions: Object.keys(deps.getGearInventory()?.tools || {})
@@ -106,6 +132,12 @@
     });
     installInventorySelectionBridge();
     loadInventoryUi();
+  }
+
+  function onPlayerReady() {
+    closeClothingNests(); // Never carry an expanded inventory path across character sessions.
+    ensureStarterFlute();
+    reconcileArchivedGear();
   }
 
   function registerFluteDefinition() {
@@ -142,6 +174,7 @@
     // click so the post-click presentation pass resolves the current detail item instead of reusing an old tool.
     document.addEventListener('click', (event) => {
       if (!event.target?.closest?.('#mpInventory')) return;
+      if (!event.target.closest('.clothing-nest') && event.target.closest('.inv-cat, #invTabPack, #invTabGear, .inv-item-box, .inv-equip-slot, [data-ctrl-group-open]')) closeClothingNests(); // Unrelated selection closes the previous clothing branch.
       const masteryPanel = document.getElementById('iiToolMastery');
       if (masteryPanel) delete masteryPanel.dataset.toolKey;
     }, true);
@@ -188,7 +221,7 @@
     inventoryUiLoadStarted = true;
     // Versioned source is loaded here so Pack presentation can be decoupled without editing game.js or index.html.
     const script = document.createElement('script');
-    script.src = 'js/inventory-ui.js?v=20261108attackpower1';
+    script.src = 'js/inventory-ui.js?v=20261213flaskHolster2';
     script.async = false;
     script.onload = () => window.InventoryUI?.init?.(inventoryUiDeps());
     script.onerror = () => {
@@ -199,9 +232,105 @@
   }
 
   function setEquipmentSlot(slot, itemKeyOrNull) {
-    if (slot === 'instrument' && deps.equipmentSlots[slot] !== itemKeyOrNull) window.MusicMinigame?.close?.();
+    const instrumentChanged = slot === 'instrument' && deps.equipmentSlots[slot] !== itemKeyOrNull; // Signals the loadout picker when its authoritative equipped instrument changes.
+    if (instrumentChanged) window.MusicMinigame?.close?.();
     deps.equipmentSlots[slot] = itemKeyOrNull;
     deps.saveEquipmentSlots();
+    if (instrumentChanged && typeof window.dispatchEvent === 'function' && typeof Event === 'function') window.dispatchEvent(new Event('hobunji-instrument-equipped')); // Browser-only notification; headless equipment tests still persist normally.
+  }
+
+  function isToolArchived(key, gear = deps?.getGearInventory?.()) {
+    return gear?.archivedTools?.[key] === true; // The character-owned Gear record tracks tool storage without losing mastery or ownership.
+  }
+
+  function isClothingArchived(item) {
+    return item?.archived === true; // Each physical garment carries its own optional storage state.
+  }
+
+  function refreshToolAssignments() {
+    deps.rebuildToolMeshes?.(); // Reload the currently equipped tool after archiving an assigned one.
+    for (const mesh of Object.values(deps.toolMeshMap || {})) if (mesh) deps.toolHolder?.remove?.(mesh);
+    const activeMesh = deps.toolMeshMap?.[deps.getActiveTool?.()]; // Restores only the still-equipped active slot's mesh.
+    if (activeMesh) deps.toolHolder?.add?.(activeMesh);
+    deps.refreshActionBar?.();
+    deps.buildInventoryGrid?.();
+  }
+
+  function clearArchivedToolAssignments(shouldClear) {
+    let changed = false; // Multiple slots may hold the same tool; persist one coherent slot update instead of N full saves.
+    for (const [slot, key] of Object.entries(deps.equipmentSlots || {})) {
+      if (!key || !shouldClear(key)) continue;
+      if (slot === 'instrument') window.MusicMinigame?.close?.(); // Preserve the existing instrument slot's performance cleanup.
+      deps.equipmentSlots[slot] = null;
+      changed = true;
+    }
+    if (changed) deps.saveEquipmentSlots?.();
+    return changed;
+  }
+
+  function reconcileArchivedGear() {
+    const gear = deps?.getGearInventory?.();
+    if (!gear) return false;
+    const toolsChanged = clearArchivedToolAssignments(key => isToolArchived(key, gear)); // One save reconciles all invalid tool assignments.
+    let clothingChanged = false; // Tracks worn garments that should have been removed when they were stowed.
+    for (const slot of CLOTHING_SLOTS) {
+      if (!isClothingArchived(gear.clothing?.[slot])) continue;
+      gear.clothing[slot] = null;
+      clothingChanged = true;
+    }
+    if (toolsChanged) refreshToolAssignments();
+    if (clothingChanged) { deps.saveGearInventory?.(); deps.refreshPlayerAvatar?.(); }
+    return toolsChanged || clothingChanged;
+  }
+
+  function setToolArchived(key, archived) {
+    const gear = deps?.getGearInventory?.();
+    if (!gear?.tools?.[key] || !deps.TOOL_ITEM_DEFS?.[key]) return false;
+    if (isToolArchived(key, gear) === !!archived) return false;
+    gear.archivedTools ||= {}; // Lives beside tools in the existing character-scoped Gear save.
+    if (archived) {
+      gear.archivedTools[key] = true;
+      if (clearArchivedToolAssignments(equippedKey => equippedKey === key)) refreshToolAssignments();
+      archivedToolsCollapsed = false;
+    } else delete gear.archivedTools[key];
+    deps.saveGearInventory?.();
+    deps.showToast?.(`${deps.TOOL_ITEM_DEFS[key].label} ${archived ? 'stowed' : 'returned to available Gear'}.`, true);
+    buildEquipmentSlots();
+    deps.clearInventoryDetail?.();
+    return true;
+  }
+
+  function setClothingArchived(uid, archived) {
+    ensureGearClothingCollection();
+    const gear = deps?.getGearInventory?.();
+    const item = gear?.clothingItems?.find(entry => entry?.uid === uid); // UID preserves independent storage of patterned pieces.
+    if (!item || isClothingArchived(item) === !!archived) return false;
+    if (archived) {
+      item.archived = true;
+      archivedClothingCollapsed = false;
+    } else delete item.archived;
+    let wasWorn = false; // Triggers one avatar rebuild only if a worn garment was just stowed.
+    if (archived) for (const slot of CLOTHING_SLOTS) {
+      if (gear.clothing?.[slot]?.uid !== uid) continue;
+      gear.clothing[slot] = null;
+      wasWorn = true;
+    }
+    deps.saveGearInventory?.();
+    if (wasWorn) deps.refreshPlayerAvatar?.();
+    deps.showToast?.(`${clothingArticleLabel(item)} ${archived ? 'stowed' : 'returned to available Gear'}.`, true);
+    buildEquipmentSlots();
+    deps.clearInventoryDetail?.();
+    return true;
+  }
+
+  function appendArchiveToggle(sec, label, count, collapsed, onToggle) {
+    const toggle = document.createElement('button'); // Touch/controller-accessible drawer instead of adding archived items to the ordinary Pack.
+    toggle.type = 'button';
+    toggle.className = 'settings-small-btn gear-archive-toggle';
+    toggle.textContent = `${collapsed ? '▸' : '▾'} ${label} · ${count}`;
+    toggle.setAttribute('aria-expanded', String(!collapsed));
+    toggle.addEventListener('click', onToggle);
+    sec.appendChild(toggle);
   }
 
   // Assign a tool item to a slot (tool must be in gear inventory)
@@ -210,6 +339,7 @@
     if (!toolDef || !toolDef.slots.includes(slot)) { deps.showToast('Cannot assign that item to that slot.', false); return; }
     const gearInventory = deps.getGearInventory();
     if (!gearInventory?.tools?.[itemKey]) { deps.showToast((deps.TOOL_ITEM_DEFS[itemKey]?.label || itemKey) + ' is not in your gear. Transfer it first.', false); return; }
+    if (isToolArchived(itemKey, gearInventory)) { deps.showToast('Take this tool out of Gear storage before assigning it.', false); return; }
     setEquipmentSlot(slot, itemKey);
     deps.rebuildToolMeshes();
     Object.values(deps.toolMeshMap).forEach(m => { if (m) deps.toolHolder.remove(m); });
@@ -238,7 +368,7 @@
     const toolDef = deps.TOOL_ITEM_DEFS[itemKey];
     if (!toolDef) return;
     const gearInventory = deps.getGearInventory();
-    if (gearInventory.tools[itemKey]) { deps.showToast(toolDef.label + ' is already in your gear.', false); return; }
+    if (gearInventory.tools[itemKey]) { deps.showToast(toolDef.label + (isToolArchived(itemKey, gearInventory) ? ' is stowed in your Gear archive.' : ' is already in your gear.'), false); return; }
     if ((deps.inventory[itemKey] || 0) < 1) { deps.showToast('No ' + toolDef.label + ' in pack.', false); return; }
     deps.inventory[itemKey]--;
     deps.clampInventoryStack(itemKey);
@@ -351,12 +481,139 @@
     return groups;
   }
 
+  // Display hierarchy only: never combine the actual UID, dye, quality or saved pattern records.
+  function clothingNameGroups(items) {
+    const groups = new Map(); // Stable first-occurrence order; item order within each group follows acquisition order.
+    for (const item of items || []) {
+      if (!item || !item.uid) continue;
+      const label = clothingArticleLabel(item);
+      const key = label.toLowerCase();
+      let group = groups.get(key);
+      if (!group) groups.set(key, group = { key, label, items: [], plain: [], patterned: [] });
+      group.items.push(item);
+      const patterned = hasIndividualClothingPattern(item);
+      (patterned ? group.patterned : group.plain).push(item);
+    }
+    return [...groups.values()];
+  }
+
+  let openClothingPath = []; // At most one name nest and its plain child stay open across grid rebuilds.
+  let packClothingRevision = 0; // Incremented by the existing Pack build; the visible UI uses it to avoid rerender loops.
+
+  function closeClothingNests() {
+    if (!openClothingPath.length) return;
+    openClothingPath = [];
+    if (typeof document !== 'undefined') for (const nest of document.querySelectorAll('.clothing-nest')) nest.refreshClothingNest?.();
+  }
+
+  function clothingPathOpen(path) {
+    return path.every((key, index) => openClothingPath[index] === key);
+  }
+
+  function renderClothingStackIcon(parent, items, limit, iconClass) {
+    const stack = document.createElement('span'); // Each thumbnail is independently tinted/composited by the existing icon renderer.
+    stack.className = 'clothing-stack-art';
+    const recent = items.slice(-limit); // Acquisition order is the owning inventory's append order; newest appears on top.
+    recent.forEach((item, index) => {
+      const icon = renderClothingIcon(stack, item, iconClass);
+      const offset = index - (recent.length - 1) / 2;
+      icon.style.setProperty('--clothing-stack-x', (offset * 8) + '%');
+      icon.style.setProperty('--clothing-stack-y', (offset * 5) + '%');
+    });
+    parent.appendChild(stack);
+  }
+
+  function buildClothingNest(path, label, items, limit, createChildren, gear = false) {
+    const node = document.createElement('div'); // A real controller group, with a compact opener and lazily rendered children.
+    node.className = 'clothing-nest' + (gear ? ' clothing-nest-gear' : ' clothing-nest-pack');
+    node.setAttribute('data-ctrl-group', '');
+    node.setAttribute('data-ctrl-collapse-on-back', '');
+    node.setAttribute('data-key', JSON.stringify(path));
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = gear ? 'inv-equip-slot occupied clothing-nest-toggle' : 'inv-item-box pack-clothing-tile clothing-nest-toggle';
+    button.setAttribute('data-ctrl-group-open', '');
+    button.setAttribute('aria-label', label + ', ' + items.length + ' articles');
+    button.title = label;
+    renderClothingStackIcon(button, items, limit, gear ? 'ies-cloth-sprite' : 'ipc-sprite');
+    const name = document.createElement('span');
+    name.className = 'clothing-stack-name';
+    name.textContent = label;
+    button.appendChild(name);
+    const count = document.createElement('span');
+    count.className = 'iib-count ipc-stack-count';
+    count.textContent = '×' + items.length;
+    button.appendChild(count);
+    const body = document.createElement('div'); // Transparent so the controller enters the actual child stack or individual article.
+    body.className = 'clothing-nest-body';
+    body.setAttribute('data-ctrl-transparent', '');
+    node.append(button, body);
+    let populated = false;
+    node.refreshClothingNest = () => {
+      const opened = clothingPathOpen(path);
+      node.classList.toggle('clothing-nest-open', opened);
+      button.setAttribute('aria-expanded', String(opened));
+      body.hidden = !opened;
+      if (opened && !populated) {
+        populated = true;
+        createChildren(body);
+      }
+    };
+    button.addEventListener('click', () => {
+      openClothingPath = clothingPathOpen(path) ? path.slice(0, -1) : path.slice();
+      deps?.clearInvSelection?.();
+      deps?.clearInventoryDetail?.();
+      // Ancestors remain open, all sibling and unrelated nests close. No item action fires on a stack.
+      for (const nest of document.querySelectorAll('.clothing-nest')) nest.refreshClothingNest?.();
+    });
+    node.refreshClothingNest();
+    return node;
+  }
+
+  function buildClothingNameNests(items, scope, renderLeaf, gear = false) {
+    const groups = clothingNameGroups(items); // Prune stale paths when the last article in an expanded stack is removed.
+    if (openClothingPath[0]?.startsWith(scope + ':')) {
+      const openGroup = groups.find(group => scope + ':' + group.key === openClothingPath[0]);
+      if (!openGroup) openClothingPath = [];
+      else if (!openGroup.plain.length && openClothingPath[1] === 'plain') openClothingPath = openClothingPath.slice(0, 1);
+    }
+    return groups.map(group => {
+      const path = [scope + ':' + group.key];
+      const root = buildClothingNest(path, group.label, group.items, 5, body => {
+        if (group.plain.length) body.appendChild(buildClothingNest([...path, 'plain'], 'Unpatterned', group.plain, 3, plainBody => {
+          for (const item of group.plain.slice().reverse()) plainBody.appendChild(renderLeaf(item));
+        }, gear));
+        for (const item of group.patterned.slice().reverse()) body.appendChild(renderLeaf(item));
+      }, gear);
+      root.clothingItemUids = group.items.map(item => item.uid); // Recent merges garment nests with the ordinary stack order.
+      root.clothingSearchLabels = [group.label, ...group.items.map(item => item.label || group.label)]; // Used by Pack search without expanding every nest.
+      return root;
+    });
+  }
+
+  function renderPackClothingLeaf(item) {
+    const tile = document.createElement('button'); // Only a concrete UID enters the existing detail/action panel.
+    tile.type = 'button';
+    tile.className = 'inv-item-box pack-clothing-tile';
+    tile.setAttribute('data-key', item.uid);
+    tile.setAttribute('data-ctrl-detail', 'invInfo');
+    tile.title = [packClothingStarText(item), item.label].filter(Boolean).join(' ');
+    renderClothingIcon(tile, item, 'ipc-sprite');
+    tile.addEventListener('click', () => {
+      selectPackClothingItem(item.uid, false, true);
+      for (const other of document.querySelectorAll('#invGrid .pack-clothing-tile.selected')) other.classList.remove('selected');
+      tile.classList.add('selected');
+    });
+    return tile;
+  }
+
   function ensureUniquePackClothingUids(items) {
     const seen = new Set(); // Protects single-item actions and manually held references in legacy saves with repeated shop UIDs.
     let changed = false; // Caller persists the repaired list only once when needed.
     let nextId = 0; // Additional monotonic component ensures uniqueness even when two random/time values collide.
     for (const item of (items || [])) {
       if (!item || typeof item !== 'object') continue;
+      if (window.ClothingDyeGroups?.normalizeItem?.(item)) changed = true; // Existing Pack articles share the existing one-time migration save.
       if (typeof item.uid === 'string' && item.uid && !seen.has(item.uid)) {
         seen.add(item.uid);
         continue;
@@ -442,15 +699,17 @@
     for (const dyeId of (Array.isArray(item?.articleDyeIds) ? item.articleDyeIds : [])) addDyeId(dyeId);
     addDyeId(item?.colorA?.dyeId);
     addDyeId(item?.colorB?.dyeId);
+    addDyeId(item?.colorC?.dyeId); // Preserve a looted or traded mask's authored accent.
     return articleDyeIds;
   }
 
   function ensureArticleDyeIds(item) {
     if (!item) return false;
+    const materialChanged = window.ClothingDyeGroups?.normalizeItem?.(item) || false; // Migrate primary finishes before collecting article-local shades.
     const nextDyeIds = clothingDyeIds(item); // Used as the normalized per-article dye list persisted on the clothing entry.
     const previousDyeIds = Array.isArray(item.articleDyeIds) ? item.articleDyeIds : []; // Used to avoid unnecessary save writes when already normalized.
     const unchanged = previousDyeIds.length === nextDyeIds.length && previousDyeIds.every((dyeId, index) => dyeId === nextDyeIds[index]); // Used to detect one-time migration work.
-    if (unchanged) return false;
+    if (unchanged) return materialChanged;
     item.articleDyeIds = nextDyeIds;
     return true;
   }
@@ -472,6 +731,7 @@
   // A patterned or decorated garment is a physical collectible, not just another dye swatch of its base clothing.
   // Plain dyed copies still intentionally merge and teach the owned garment additional dye colors.
   function hasIndividualClothingPattern(item) {
+    if (item?.smithTreatment?.mode === 'pattern' || item?.smithTreatment?.pattern) return true; // Smithy patterns are physical collectibles too, including library-backed snapshots.
     if (item?.furTrimColorName) return true; // Each naturally trimmed garment remains a distinct physical article across Pack → Gear.
     if (item?.furHood) return true; // A crafted hide is always a unique physical garment even with no optional dyed weaving.
     const weaving = item?.weaving; // Reads saved visual state without relying on when the renderer initializes.
@@ -485,6 +745,7 @@
   function clothingGearCollectionKey(item) {
     const cosmeticId = item?.cosmeticId; // The original cosmetic type remains the grouping key for unpatterned dyes.
     if (!cosmeticId) return null;
+    if (item?.prizeCosmeticId === FIVE_BLOSSOM_CROWN_ID && item?.uid) return 'annual-prize:' + item.uid; // Each year's earned crown must survive clothing save migration independently.
     return hasIndividualClothingPattern(item) && item.uid
       ? 'woven:' + item.uid : 'cosmetic:' + cosmeticId; // Bandit pattern frames are individual collectibles across saves and equip swaps.
   }
@@ -497,6 +758,7 @@
     const wornUidByCollectionKey = new Map(); // Keeps each retained article's equipped copy when migrating saves.
 
     for (const item of sourceItems) {
+      if (normalizeFiveBlossomCrownArt(item)) changed = true; // Migrate saved headband placeholders before grouping by cosmetic identity.
       if (migrateGearClothingQuality(item)) changed = true;
       if (window.MetalArmorSystem?.normalizeItem?.(item)) changed = true;
       const articleLabel = clothingArticleLabel(item); // Used to clean stale dye prefixes from legacy baseLabel fields while migrating.
@@ -572,10 +834,24 @@
 
   function applyGearClothingToPlayerData(playerData) {
     const gearInventory = deps.getGearInventory();
+    const wornHat = gearInventory?.clothing?.hat; // First avatar rebuild can precede opening Gear; old earned crowns must resolve now.
+    if (normalizeFiveBlossomCrownArt(wornHat)) {
+      const ownedCrown = gearInventory?.clothingItems?.find(item => wornHat.uid && item?.uid === wornHat.uid); // Saves can deserialize worn and owned snapshots into different objects.
+      if (ownedCrown && ownedCrown !== wornHat) normalizeFiveBlossomCrownArt(ownedCrown);
+      deps.saveGearInventory?.(); // One migration write, never on subsequent portrait refreshes.
+    }
     const shopCatalog = window.SCRATCHBONES_CONFIG?.game?.account?.shopCatalog || [];
     const equippedCosmetics = new Set(Array.isArray(playerData?.equippedCosmetics) ? playerData.equippedCosmetics : []);
     const bodyColors = { ...(playerData?.appearance?.bodyColors || {}) };
     for (const slot of CLOTHING_SLOTS) {
+      if (slot === 'hat') {
+        equippedCosmetics.delete(FIVE_BLOSSOM_CROWN_ID);
+        if (window.canonicalRiverlandKasaId) {
+          for (const id of [...equippedCosmetics]) {
+            if (window.canonicalRiverlandKasaId(id) !== id) equippedCosmetics.delete(id); // Clear retired hat aliases before the worn item is reapplied.
+          }
+        }
+      } // Quest-only hats aren't in the shop catalog; remove an old equipped crown on hat swaps.
       // Clear out whatever cosmetic previously occupied this category
       // (character-creation's own pick, or a since-unequipped item)
       // before considering the current gearInventory item — this used to
@@ -587,14 +863,15 @@
         if (catItem.category === slot) equippedCosmetics.delete(catItem.id);
       }
       const item = gearInventory?.clothing?.[slot];
-      if (!item) continue;
-      const portraitCosmeticId = item.baseCosmeticId || item.cosmeticId; // Loom/smith instances have unique ids; portrait config is keyed by their authored base id.
+      if (!item || isClothingArchived(item)) continue;
+      const originalCosmeticId = item.baseCosmeticId || item.cosmeticId; // Loom/smith instances have unique ids; portrait config is keyed by their authored base id.
+      const portraitCosmeticId = window.canonicalRiverlandKasaId?.(originalCosmeticId) || originalCosmeticId; // Retain old purchases while using the normal Riverland art resolver.
       if (portraitCosmeticId) equippedCosmetics.add(portraitCosmeticId);
       const [primaryTintKey, secondaryTintKey] = clothingTintKeysForSlot(slot);
       if (primaryTintKey && item.colorA) bodyColors[primaryTintKey] = { ...item.colorA };
       if (secondaryTintKey && item.colorB) bodyColors[secondaryTintKey] = { ...item.colorB };
     }
-    const equippedArticles = Object.values(gearInventory?.clothing || {}).filter(Boolean); // Used by the generic metal-armor portrait bridge; any slot may contain metal or non-metal clothing.
+    const equippedArticles = Object.values(gearInventory?.clothing || {}).filter(item => item && !isClothingArchived(item)); // Used by the generic metal-armor portrait bridge; any slot may contain metal or non-metal clothing.
     const decoratedBodyColors = window.MetalArmorSystem?.decorateBodyColorsWithMetalArmor
       ? window.MetalArmorSystem.decorateBodyColorsWithMetalArmor(bodyColors, equippedArticles)
       : bodyColors;
@@ -707,26 +984,7 @@
     renderClothingIcon(iconEl, item, 'ii-cloth-sprite');
   }
 
-  // Every character gets one free pair of Basic Pants, exactly once (new characters and existing saves alike). The flag
-  // lives on the gear record so selling or unequipping the pants never grants a second pair.
-  function ensureStarterPants(gearInventory) {
-    if (gearInventory.starterPantsGranted) return false;
-    const catalogEntry = (window.SCRATCHBONES_CONFIG?.game?.account?.shopCatalog || []).find(entry => entry?.id === 'pants_basic');
-    if (!catalogEntry) return false; // Config not loaded yet: try again next time instead of burning the one-time grant.
-    gearInventory.starterPantsGranted = true;
-    if (gearInventory.clothing?.pants || gearInventory.clothingItems.some(item => item?.cosmeticId === 'pants_basic')) return true;
-    // The starter pants match the player's overwear dye (the one picked in character creation, or the worn overwear's colour);
-    // with no overwear they are brown.
-    const dyeSystem = window.DyeSystem;
-    const overwearDye = gearInventory.clothing?.overwear?.colorA || dyeSystem?.toClothingColor?.(dyeSystem.getById?.(window.__hobunjiPlayerProfile?.appliedDyes?.CLOTH)) || null;
-    const brown = dyeSystem?.toClothingColor?.(dyeSystem.getById?.('dye:CLOTH:brown'));
-    const colorA = overwearDye ? { ...overwearDye } : brown || { h: -113, s: -0.45, v: -0.45, label: 'Brown' };
-    const entry = makeClothingGearEntry({ cosmeticId: 'pants_basic', slot: 'pants', label: `${colorA.label} ${catalogEntry.label}`, baseLabel: catalogEntry.label, description: catalogEntry.description, colorA, colorB: null });
-    gearInventory.clothing.pants = entry;
-    gearInventory.clothingItems.push(entry);
-    return true;
-  }
-
+  // Unequipped pants now have a render-only fallback; previously granted physical items remain owned.
   function ensureGearClothingCollection() {
     const gearInventory = deps.getGearInventory();
     if (!gearInventory) return false;
@@ -749,10 +1007,10 @@
       gearInventory.clothing.hood=null;
       changed=true;
     }
-    if (ensureStarterPants(gearInventory)) changed = true;
     for (const slot of CLOTHING_SLOTS) {
       const worn = gearInventory.clothing[slot];
       if (!worn) continue;
+      if (normalizeFiveBlossomCrownArt(worn)) changed = true; // Worn-only legacy crown saves also need the actual crown cosmetic.
       if (migrateGearClothingQuality(worn)) changed = true;
       const wornEntry = makeClothingGearEntry({ ...worn, slot });
       if (!worn.uid) {
@@ -796,6 +1054,52 @@
     return true;
   }
 
+  // Grant a physical quest/NPC garment through the Pack collection used by
+  // treasure, merchants, and Gear transfer; cosmetic: keys are editor metadata.
+  function grantPackClothing(article, options = {}) {
+    const pack = deps?.getPackClothing?.(); // One authoritative world-scoped clothing list.
+    const cosmeticId = typeof article?.cosmeticId === 'string' ? article.cosmeticId.trim() : '';
+    const slot = typeof article?.slot === 'string' ? article.slot.trim() : '';
+    if (!Array.isArray(pack) || !cosmeticId || !CLOTHING_SLOTS.includes(slot)) return null;
+    const uid = String(article.uid || ('citem_reward_' + Date.now().toString(36)
+      + '_' + Math.random().toString(36).slice(2, 10))); // Stable instance identity for persistence.
+    if (pack.some(item => item?.uid === uid)) return null; // Reentrant grants cannot duplicate a UID.
+    const item = { ...article, uid, cosmeticId, slot,
+      label: String(article.label || cosmeticId),
+      baseLabel: String(article.baseLabel || article.label || cosmeticId),
+      sprite: article.sprite || clothingSpriteForCosmetic(cosmeticId) };
+    window.ClothingDyeGroups?.normalizeItem?.(item); // Normalize grants before Pack rendering or persistence.
+    pack.push(item);
+    if (!options.deferCommit) { deps.saveMemberWorldData?.(); deps.buildInventoryGrid?.(); } // Festival claims and Pack award commit together.
+    return item;
+  }
+
+  function isTradeableFestivalMask(item) {
+    return !!item?.uid && !item.cursed && item.slot === 'mask' && window.FestivalSystem?.MASKS?.some(mask => item.cosmeticId === `festivalmask_${mask}`); // Only physical, authored festival masks.
+  }
+  function festivalMaskIsPermanent(uid, gear) {
+    return !!(gear?.clothingItems?.some(item=>item?.uid===uid) || Object.values(gear?.clothing || {}).some(item=>item?.uid===uid));
+  }
+  function festivalMaskForTrade() {
+    const pack = deps?.getPackClothing?.() || []; // Live Pack ownership; Gear articles are never tradeable.
+    const held = deps?.getManualHeldItem?.(); // Holding a specific mask disambiguates multiple copies.
+    const gear = deps?.getGearInventory?.(); // Shared guard used by both the prompt and transaction.
+    const eligible = item => isTradeableFestivalMask(item) && !festivalMaskIsPermanent(item.uid,gear);
+    if (held?.kind === 'clothing') return pack.find(item => item.uid === held.uid && eligible(item)) || null;
+    let only = null; // Stop as soon as selection is ambiguous instead of allocating a filtered array on each wheel poll.
+    for (const item of pack) if (eligible(item)) { if (only) return null; only = item; }
+    return only;
+  }
+  function exchangeFestivalMask(uid, article) {
+    const pack = deps?.getPackClothing?.(); // Recheck actual ownership immediately before the atomic replacement.
+    const index = pack?.findIndex(item => item.uid === uid && isTradeableFestivalMask(item)) ?? -1;
+    const gear = deps?.getGearInventory?.(); // Reject stale duplicate UIDs in permanent Gear too.
+    if (index < 0 || !isTradeableFestivalMask({...article,uid}) || festivalMaskIsPermanent(uid,gear)) return false;
+    pack[index] = { ...article, uid, sprite:clothingSpriteForCosmetic(article.cosmeticId) }; // Keep the physical Pack slot/UID; update the actual mask and all dyes.
+    if (deps.getManualHeldItem?.()?.uid === uid) deps.setManualHeldItem?.(null); // Clear the old held sprite.
+    return true; // FestivalSystem saves both sides in a single world commit.
+  }
+
   function transferClothingToGear(uid) {
     const packClothing = deps.getPackClothing();
     const idx = packClothing.findIndex(c => c.uid === uid);
@@ -814,6 +1118,7 @@
     } else {
       gearInventory.clothingItems.push(item);
     }
+    delete equippedItem.archived; // Explicit Pack-to-Gear transfer makes an already collected archived article available again.
     gearInventory.clothing[equippedItem.slot] = equippedItem;
     packClothing.splice(idx, 1);
     if (deps.getManualHeldItem?.()?.kind === 'clothing' && deps.getManualHeldItem().uid === uid) deps.setManualHeldItem?.(null);
@@ -835,33 +1140,35 @@
 
   function selectGearTool(key) {
     const def = deps.TOOL_ITEM_DEFS[key];
-    if (!def) return;
+    if (!def || !deps.getGearInventory()?.tools?.[key]) return;
+    const archived = isToolArchived(key); // The same detail panel manages available and long-term stored tools.
     deps.clearInvSelection();
     const emptyEl  = document.getElementById('iiEmpty');
     const detailEl = document.getElementById('iiDetail');
     if (emptyEl)  emptyEl.style.display  = 'none';
-    if (detailEl) detailEl.style.display  = '';
+    if (detailEl) { detailEl.style.display = ''; detailEl.dataset.gearToolKey = key; } // Canonical selected tool survives duplicate visible labels in the mastery panel.
     const set = (id, val) => { const el = document.getElementById(id); if (el) el[typeof val === 'string' ? 'textContent' : 'innerHTML'] = val; };
     set('iiIcon',  def.icon);
     const iiIconEl2 = document.getElementById('iiIcon');
     if (iiIconEl2) { iiIconEl2.style.backgroundImage = ''; iiIconEl2.classList.remove('sprited-icon'); }
-    set('iiName',  def.label + ' — Mastery ' + deps.toolMasteryLevel(key) + '/5 (Gear)');
+    set('iiName',  def.label + ' — Mastery ' + deps.toolMasteryLevel(key) + '/5 (Gear' + (archived ? ' Storage' : '') + ')');
     set('iiPrice', 'Permanent — not sellable');
     set('iiTags',  '');
-    set('iiDesc',  'This tool is in your gear inventory. Assign it to an equipment slot to use it.');
+    set('iiDesc',  archived ? 'Stowed for long-term storage. Take it out to assign it; mastery and ownership are preserved.' : 'This tool is in your gear inventory. Assign it to an equipment slot to use it.');
     const actEl = document.getElementById('iiActions');
     if (actEl) {
       actEl.innerHTML = '';
       const mkBtn = (label, cls, fn) => {
         const b = document.createElement('button'); b.className = 'ii-btn' + (cls ? ' ' + cls : ''); b.textContent = label; b.onclick = fn; actEl.appendChild(b);
       };
-      for (const slot of def.slots) {
+      for (const slot of (archived ? [] : def.slots)) {
         const isAssigned = deps.equipmentSlots[slot] === key;
         mkBtn(isAssigned ? 'Unassign from ' + slot : 'Assign as ' + slot, 'equip', () => {
           if (isAssigned) unequipItem(slot); else equipItem(key, slot);
           buildEquipmentSlots(); selectGearTool(key);
         });
       }
+      mkBtn(archived ? 'Take Out of Storage' : 'Stow Tool', 'equip', () => setToolArchived(key, !archived));
     }
   }
 
@@ -889,7 +1196,7 @@
     actEl.innerHTML = '';
     const gearInventory = deps.getGearInventory();
     const eligible = Object.keys(gearInventory?.tools || {})
-      .filter(k => gearInventory.tools[k] && deps.TOOL_ITEM_DEFS[k]?.slots.includes(slot));
+      .filter(k => gearInventory.tools[k] && !isToolArchived(k, gearInventory) && deps.TOOL_ITEM_DEFS[k]?.slots.includes(slot));
     if (!eligible.length) {
       const none = document.createElement('div');
       none.className = 'ii-tag';
@@ -911,12 +1218,12 @@
     }
   }
 
-  function selectPackClothingItem(uid, previewOnly = false) {
+  function selectPackClothingItem(uid, previewOnly = false, individual = false) {
     const packClothing = deps.getPackClothing();
     const item = packClothing.find(c => c.uid === uid);
     if (!item) return;
-    const displayGroup = groupClothingForDisplay(packClothing).find(group => group.uids.includes(uid)); // Detail quantity reflects the same stack selected in the grid.
-    const stackCount = displayGroup?.count || 1; // Used for quantity labeling without changing single-item action targets.
+    const displayGroup = individual ? null : groupClothingForDisplay(packClothing).find(group => group.uids.includes(uid)); // Detail quantity reflects the same stack selected in the grid.
+    const stackCount = individual ? 1 : displayGroup?.count || 1; // Used for quantity labeling without changing single-item action targets.
     const starText = packClothingStarText(item); // Used to keep quality visible while this garment is still a Pack/inventory item.
     const salePrice = packClothingSalePrice(item); // Used by both the displayed value and the actual sale transaction.
     if (!previewOnly) deps.clearInvSelection(); // Controller highlight inspects clothing without clearing the active selected stack.
@@ -974,12 +1281,58 @@
     }
   }
 
+  // Stage an ordinary catalog article; custody commits both changes atomically.
+  function issueIndecencyClothing() {
+    const gear = deps?.getGearInventory?.();
+    if (!gear?.clothing || Object.values(gear.clothing).some(item => item?.cosmeticId && !isClothingArchived(item))) return null;
+    const choices = ['pants_basic', 'appearance::hat::basic_headband', 'tankan_bodywrap']; // Equally likely garments.
+    const id = choices[Math.floor(Math.random() * choices.length)];
+    const def = (window.SCRATCHBONES_CONFIG?.game?.account?.shopCatalog || []).find(item => item.id === id);
+    if (!def || !CLOTHING_SLOTS.includes(def.category)) return null;
+    const oldCollection = gear.clothingItems; // Roll back the exact prior collection on failure.
+    const collection = Array.isArray(oldCollection) ? oldCollection : [];
+    let article = collection.find(item => !item?.cursed && item.slot === def.category && (item.baseCosmeticId || item.cosmeticId) === id);
+    const created = !article; // Only remove a new article on rollback.
+    if (created) {
+      const dye = { hex: '#FFF0CC', dyeId: 'dye:CLOTH:cream', label: 'Cream' };
+      article = makeClothingGearEntry({ cosmeticId: id, slot: def.category, label: def.label, description: def.description, colorA: dye, colorB: { ...dye } });
+    }
+    if (!article) return null;
+    const previous = gear.clothing[article.slot], hadSlot = Object.prototype.hasOwnProperty.call(gear.clothing, article.slot);
+    const archived = article.archived, hadArchived = Object.prototype.hasOwnProperty.call(article, 'archived');
+    let settled = false; // Commit presentation or rollback exactly once.
+    gear.clothingItems = collection;
+    if (created) collection.push(article);
+    delete article.archived;
+    gear.clothing[article.slot] = article;
+    return {
+      article,
+      rollback() {
+        if (settled) return;
+        settled = true;
+        if (hadSlot) gear.clothing[article.slot] = previous;
+        else delete gear.clothing[article.slot];
+        if (hadArchived) article.archived = archived;
+        else delete article.archived;
+        if (created) { const at = collection.indexOf(article); if (at >= 0) collection.splice(at, 1); }
+        gear.clothingItems = oldCollection;
+      },
+      finish() {
+        if (settled) return;
+        settled = true;
+        deps.refreshPlayerAvatar?.();
+        buildEquipmentSlots();
+      },
+    };
+  }
+
   function equipGearClothing(uid) {
     ensureGearClothingCollection();
     const gearInventory = deps.getGearInventory();
     const item = gearInventory.clothingItems.find(c => c.uid === uid);
     if (!item) return;
     if (item.cursed) { deps.showToast(cursedMessage(item), false); return; } // Defends old saves or other routes that put a cursed piece in gear.
+    if (isClothingArchived(item)) { deps.showToast('Take this garment out of Gear storage before equipping it.', false); return; }
     gearInventory.clothing[item.slot] = item;
     deps.saveGearInventory();
     deps.refreshPlayerAvatar();
@@ -1003,11 +1356,17 @@
     const isWorn = gearInventory?.clothing?.[slot]?.uid === item.uid;
     const metalArmorDetail = window.MetalArmorSystem?.detailText?.(item) || ''; // Mobile-visible material/Temper/weight diagnostics for any smith-crafted metal clothing.
     const weaveDetail = hasIndividualClothingPattern(item) ? 'Patterned garment — its unique woven design is saved with this article.' : ''; // Mobile-visible confirmation for inspected bandit loot.
-    set('iiDesc',  [item.description, metalArmorDetail, weaveDetail, isWorn ? 'Currently worn. Select another collected piece below to swap.' : 'Collected clothing in gear. Equip it to wear it.'].filter(Boolean).join(' '));
+    set('iiDesc',  [item.description, metalArmorDetail, weaveDetail, isClothingArchived(item) ? 'Stowed for long-term storage; take it out to wear or redye it.' : isWorn ? 'Currently worn. Select another collected piece below to swap.' : 'Collected clothing in gear. Equip it to wear it.'].filter(Boolean).join(' '));
     const actEl = document.getElementById('iiActions');
     if (actEl) {
       actEl.innerHTML = '';
-      if (!isWorn) {
+      if (isClothingArchived(item)) {
+        const takeOutBtn = document.createElement('button'); // Archived clothing cannot be accidentally equipped through its detail panel.
+        takeOutBtn.className = 'ii-btn equip';
+        takeOutBtn.textContent = 'Take Out of Storage';
+        takeOutBtn.onclick = () => setClothingArchived(item.uid, false);
+        actEl.appendChild(takeOutBtn);
+      } else if (!isWorn) {
         const equipBtn = document.createElement('button');
         equipBtn.className = 'ii-btn equip';
         equipBtn.textContent = 'Equip';
@@ -1027,14 +1386,20 @@
         actEl.appendChild(btn);
       }
       const canRedye = item?.dyeable !== false && !window.MetalArmorSystem?.isMetalArmor?.(item); // Dyeability follows the literal item; the slot itself can still contain ordinary dyeable clothing.
-      if (canRedye) {
+      if (canRedye && !isClothingArchived(item)) {
         const redyeBtn = document.createElement('button');
         redyeBtn.className = 'ii-btn redye';
         redyeBtn.textContent = '🎨 Redye';
         redyeBtn.onclick = () => openRedyePanel(slot, item);
         actEl.appendChild(redyeBtn);
       }
-
+      if (!isClothingArchived(item)) {
+        const stowBtn = document.createElement('button'); // One-click indefinite storage even for presently worn clothing.
+        stowBtn.className = 'ii-btn';
+        stowBtn.textContent = 'Stow Clothing';
+        stowBtn.onclick = () => setClothingArchived(item.uid, true);
+        actEl.appendChild(stowBtn);
+      }
     }
   }
 
@@ -1059,7 +1424,7 @@
     window.DyeSystem.ensureCollection();
     ensureArticleDyeIds(item);
     const weaving = window.ClothingWeavingSystem;
-    if (await weaving?.hasPixelDyeForItem?.(item)) {
+    if (weaving?.requiresExtendedMaskRedye?.(item) || await weaving?.hasPixelDyeForItem?.(item)) {
       return weaving.openExtendedRedyePanel(item); // Reuse the existing persisted colorC dye editor.
     }
     const panel = document.getElementById('dyePanel');
@@ -1130,7 +1495,7 @@
 
     function renderGroups() {
       groupsEl.innerHTML = '';
-      const groups = window.DyeSystem.ownedByHue(item.articleDyeIds);
+      const groups = window.DyeSystem.ownedByHue(item.articleDyeIds, window.ClothingDyeGroups?.groupFor(item, activeSubslot) || 'cloth');
       if (!groups.length) {
         groupsEl.innerHTML = '<div class="dye-panel-empty">No dyes available for this article yet.</div>';
         return;
@@ -1176,6 +1541,8 @@
       if (!pendingDyeIdA) { deps.showToast('Pick a dye first.', false); return; }
       const dyeA = window.DyeSystem.getById(pendingDyeIdA);
       const dyeB = hasSecondary && pendingDyeIdB ? window.DyeSystem.getById(pendingDyeIdB) : null;
+      const policy = window.ClothingDyeGroups; // Reject invalid state even if a stale panel was open during migration.
+      if (!dyeA || (policy && (!policy.accepts(item, 'A', dyeA) || (dyeB && !policy.accepts(item, 'B', dyeB))))) { deps.showToast('Choose compatible shades.', false); return; }
       const dyeLbl = hasSecondary && dyeB ? (dyeA.label + ' & ' + dyeB.label) : dyeA.label;
       item.label = dyeLbl + ' ' + articleLabel;
       item.baseLabel = articleLabel;
@@ -1193,6 +1560,12 @@
     if (!sec) return;
     const packClothing = deps.getPackClothing();
     if (ensureUniquePackClothingUids(packClothing)) deps.saveMemberWorldData?.(); // One-time save migration prevents one sale from deleting same-UID copies.
+    packClothingRevision++; // Existing hidden source is retained for compatibility; visible rendering uses the individual record list.
+    if (window.InventoryUI?.usesClothingNests) {
+      if (sec.innerHTML) sec.innerHTML = ''; // Modern grid renders directly from records, including when the last article is removed.
+      window.InventoryUI.refreshPackClothing?.();
+      return;
+    }
     if (!packClothing.length) {
       sec.innerHTML = '<div class="inv-pcloth-empty">No clothing in pack.</div>';
       return;
@@ -1227,6 +1600,7 @@
   function buildEquipmentSlots() {
     const sec = document.getElementById('invEquipSection'); // Rendering must never grant gear or write a save; migration happens at character load.
     if (!sec) return;
+    window.InventoryGearCompactEffects?.captureScrollBeforeRebuild?.(sec); // Save both visible Gear rails before their DOM nodes are removed.
     sec.innerHTML = '';
     const gearInventory = deps.getGearInventory();
     const activeTool = deps.getActiveTool();
@@ -1242,7 +1616,7 @@
     const TOOL_SLOTS = ['hoe', 'shovel', 'axe', 'pick', 'harpoon', 'weapon', 'ranged', 'instrument']; // Instrument uses the permanent gear collection and saved slot assignments.
     for (const slot of TOOL_SLOTS) {
       const itemKey = deps.equipmentSlots[slot];
-      const def = itemKey ? deps.TOOL_ITEM_DEFS[itemKey] : null;
+      const def = itemKey && !isToolArchived(itemKey, gearInventory) ? deps.TOOL_ITEM_DEFS[itemKey] : null;
       const cell = document.createElement('div');
       cell.className = 'inv-equip-slot' + (activeTool === slot ? ' active-slot' : '') + (def ? ' occupied' : '');
       cell.setAttribute('title', slot + (def ? ': ' + def.label : ' (empty)'));
@@ -1276,15 +1650,18 @@
     ownedHdr.textContent = 'Owned Tools';
     sec.appendChild(ownedHdr);
 
-    const gearTools = Object.keys(gearInventory?.tools || {}).filter(k => gearInventory.tools[k] && deps.TOOL_ITEM_DEFS[k]);
-    if (gearTools.length) {
-      const gearRow = document.createElement('div');
+    const allGearTools = Object.keys(gearInventory?.tools || {}).filter(k => gearInventory.tools[k] && deps.TOOL_ITEM_DEFS[k]); // Existing owned flags remain authoritative for both drawers.
+    const gearTools = allGearTools.filter(key => !isToolArchived(key, gearInventory)); // Available tools alone appear in ordinary Gear assignment UI.
+    const archivedGearTools = allGearTools.filter(key => isToolArchived(key, gearInventory)); // Stowed tools retain individual mastery and ownership.
+
+    const renderOwnedToolRow = (keys, archived) => {
+      const gearRow = document.createElement('div'); // Reused by the available and archived tool lists.
       gearRow.className = 'inv-equip-row';
-      for (const key of gearTools) {
+      for (const key of keys) {
         const def = deps.TOOL_ITEM_DEFS[key];
         const cell = document.createElement('div');
-        cell.className = 'inv-equip-slot';
-        cell.setAttribute('title', def.label + ' (Mastery ' + deps.toolMasteryLevel(key) + '/5) — click to assign');
+        cell.className = 'inv-equip-slot gear-archiveable-cell';
+        cell.setAttribute('title', def.label + ' (Mastery ' + deps.toolMasteryLevel(key) + '/5)' + (archived ? ' — stored' : ' — click to assign'));
         cell.setAttribute('role', 'button');
         cell.setAttribute('data-ctrl-detail', 'invInfo');
         cell.tabIndex = 0;
@@ -1294,15 +1671,32 @@
         lbl.className = 'ies-label';
         lbl.textContent = def.label.split(' ')[0] + ' Lv' + deps.toolMasteryLevel(key);
         cell.appendChild(lbl);
+        const stowBtn = document.createElement('button'); // Direct mobile/controller storage action in addition to item details.
+        stowBtn.className = 'settings-small-btn gear-archive-action';
+        stowBtn.textContent = archived ? 'Take Out' : 'Stow';
+        stowBtn.addEventListener('click', event => { event.stopPropagation(); setToolArchived(key, !archived); });
+        cell.appendChild(stowBtn);
         cell.addEventListener('click', () => selectGearTool(key));
         gearRow.appendChild(cell);
       }
-      sec.appendChild(gearRow);
-    } else {
+      return gearRow;
+    };
+    if (gearTools.length) sec.appendChild(renderOwnedToolRow(gearTools, false));
+    else {
       const empty = document.createElement('div');
       empty.className = 'inv-equip-empty';
-      empty.textContent = 'No tools in gear.';
+      empty.textContent = 'No available tools in gear.';
       sec.appendChild(empty);
+    }
+    if (archivedGearTools.length) {
+      const archiveSection = document.createElement('div'); // InventoryUI moves this whole drawer into the Owned Tools group.
+      archiveSection.className = 'gear-archive-section gear-tools-archive';
+      appendArchiveToggle(archiveSection, 'Stowed Tools', archivedGearTools.length, archivedToolsCollapsed, () => {
+        archivedToolsCollapsed = !archivedToolsCollapsed;
+        buildEquipmentSlots();
+      });
+      if (!archivedToolsCollapsed) archiveSection.appendChild(renderOwnedToolRow(archivedGearTools, true));
+      sec.appendChild(archiveSection);
     }
 
     ensureGearClothingCollection();
@@ -1316,7 +1710,8 @@
     const clothRow = document.createElement('div');
     clothRow.className = 'inv-equip-row';
     for (const slot of CLOTHING_SLOTS) {
-      const item = gearInventory?.clothing?.[slot];
+      const selected = gearInventory?.clothing?.[slot]; // A stored article is never shown as equipped, including older saved snapshots.
+      const item = isClothingArchived(selected) ? null : selected;
       const cell = document.createElement('div');
       cell.className = 'inv-equip-slot clothing-slot' + (item ? ' occupied' : '');
       cell.dataset.clothingSlot = slot; // ClothingWeavingSystem maps worn cells back to items by slot.
@@ -1343,26 +1738,26 @@
     }
     sec.appendChild(clothRow);
 
-    const ownedClothing = (gearInventory?.clothingItems || []).filter(Boolean);
+    const ownedClothing = (gearInventory?.clothingItems || []).filter(item => item && !isClothingArchived(item)); // Only available garments appear in ordinary Gear.
+    const archivedClothing = (gearInventory?.clothingItems || []).filter(isClothingArchived); // Individual physical garments retain all crafting and dye metadata.
     const ownedClothHdr = document.createElement('div');
     ownedClothHdr.className = 'inv-equip-label';
     ownedClothHdr.textContent = 'Owned Clothing';
     sec.appendChild(ownedClothHdr);
-    if (ownedClothing.length) {
-      const ownedClothRow = document.createElement('div');
+    const renderOwnedClothingRow = (items, archived) => {
+      const ownedClothRow = document.createElement('div'); // Shared renderer preserves thumbnails, dyes and labels in both lists.
       ownedClothRow.className = 'inv-equip-row inv-owned-clothing-row';
-      for (const item of ownedClothing) {
-        const worn = gearInventory?.clothing?.[item.slot]?.uid === item.uid;
+      const renderLeaf = item => {
+        const worn = !archived && gearInventory?.clothing?.[item.slot]?.uid === item.uid;
         const articleLabel = clothingArticleLabel(item);
         const cell = document.createElement('div');
-        cell.className = 'inv-equip-slot clothing-owned-slot occupied' + (worn ? ' active-slot' : '');
-        cell.setAttribute('title', articleLabel + (worn ? ' — currently worn' : ' — click to equip'));
+        cell.className = 'inv-equip-slot clothing-owned-slot gear-archiveable-cell occupied' + (worn ? ' active-slot' : '');
+        cell.setAttribute('title', articleLabel + (archived ? ' — stored' : worn ? ' — currently worn' : ' — click to equip'));
         cell.setAttribute('role', 'button');
         cell.setAttribute('data-ctrl-detail', 'invInfo');
         cell.tabIndex = 0;
         cell.setAttribute('data-key', item.uid);
         const ownedIcon = renderClothingIcon(cell, item);
-        // Owned clothing art should dominate the tile; the normal clothing sprite is too conservative here.
         ownedIcon.style.width = 'calc(2.3 * var(--inv-row))';
         ownedIcon.style.height = 'calc(2.3 * var(--inv-row))';
         ownedIcon.style.maxWidth = '82%';
@@ -1381,17 +1776,36 @@
         lbl.className = 'ies-label';
         lbl.textContent = item.slot.charAt(0).toUpperCase() + item.slot.slice(1);
         cell.appendChild(lbl);
+        const stowBtn = document.createElement('button'); // A single click archives or restores one specific garment.
+        stowBtn.className = 'settings-small-btn gear-archive-action';
+        stowBtn.textContent = archived ? 'Take Out' : 'Stow';
+        stowBtn.addEventListener('click', event => { event.stopPropagation(); setClothingArchived(item.uid, !archived); });
+        cell.appendChild(stowBtn);
         cell.addEventListener('click', () => selectGearClothing(item.slot, item));
-        ownedClothRow.appendChild(cell);
-      }
-      sec.appendChild(ownedClothRow);
-    } else {
+        return cell;
+      };
+      for (const nest of buildClothingNameNests(items, archived ? 'stowed-gear' : 'gear', renderLeaf, true)) ownedClothRow.appendChild(nest);
+      return ownedClothRow;
+    };
+    if (ownedClothing.length) sec.appendChild(renderOwnedClothingRow(ownedClothing, false));
+    else {
       const empty = document.createElement('div');
       empty.className = 'inv-equip-empty';
-      empty.textContent = 'No collected clothing in gear.';
+      empty.textContent = 'No available clothing in gear.';
       sec.appendChild(empty);
     }
+    if (archivedClothing.length) {
+      const archiveSection = document.createElement('div'); // Owns all garments kept away from the regular worn/available collection.
+      archiveSection.className = 'gear-archive-section gear-clothing-archive';
+      appendArchiveToggle(archiveSection, 'Stowed Clothing', archivedClothing.length, archivedClothingCollapsed, () => {
+        archivedClothingCollapsed = !archivedClothingCollapsed;
+        buildEquipmentSlots();
+      });
+      if (!archivedClothingCollapsed) archiveSection.appendChild(renderOwnedClothingRow(archivedClothing, true));
+      sec.appendChild(archiveSection);
+    }
     window.WhistleEquip.build();
+    window.AlchemyFlasks?.renderRangedFlaskLoadout?.(sec); // Character-scoped four-slot ranged flask equipment.
     window.TrinketSystem?.renderEquipmentSection?.(sec); // Attunement-budget trinkets (js/trinket-system.js).
   }
 
@@ -1435,6 +1849,88 @@
     return mesh?.userData?.itemKey === itemKey ? mesh.userData.toolPlane || null : null;
   }
 
+  const FIVE_BLOSSOM_CROWN_ID = 'appearance::hat::five_blossom_crown'; // Non-shop quest cosmetic distinct from any purchased headband.
+  const FIVE_BLOSSOM_CROWN_ART = Object.freeze({
+    defaultMale:'assets/cosmetics/clothes/hat/flowercrown_m.png',
+    defaultFemale:'assets/cosmetics/clothes/hat/flowercrown_f.png',
+    kenkari:'assets/cosmetics/clothes/hat/kenk_flowercrown_m.png',
+    mashtzarr:'assets/cosmetics/clothes/hat/mashtz_flowercrown_m.png',
+    tletingan:'assets/cosmetics/clothes/hat/tl_flowercrown_m.png'
+  }); // Canonical authored assets; config/cosmetics/five_blossom_crown.json chooses the appropriate head shape.
+  function normalizeFiveBlossomCrownArt(item) {
+    if (!item || (item.prizeCosmeticId !== FIVE_BLOSSOM_CROWN_ID && item.cosmeticId !== FIVE_BLOSSOM_CROWN_ID)) return false;
+    let changed = false; // Persist migration only when an older saved crown still points to headband/unfinished art.
+    for (const [key,value] of [['cosmeticId',FIVE_BLOSSOM_CROWN_ID],['baseCosmeticId',FIVE_BLOSSOM_CROWN_ID],
+      ['slot','hat'],['sprite',FIVE_BLOSSOM_CROWN_ART.defaultMale],['dyeable',false]]) {
+      if (item[key] !== value) { item[key] = value; changed = true; }
+    }
+    for (const oldKey of ['artCandidates','fallbackSprite']) {
+      if (Object.prototype.hasOwnProperty.call(item,oldKey)) {
+        delete item[oldKey]; // These obsolete paths never drove portrait rendering and needn't bloat saved rewards.
+        changed = true;
+      }
+    }
+    return changed;
+  }
+  function beginFiveBlossomCrowning() {
+    const gear = deps?.getGearInventory?.();
+    if (!gear) return null;
+    gear.clothing ||= {};
+    gear.clothingItems ||= [];
+    let oldHat = gear.clothing.hat || null;
+    const oldHood = gear.clothing.hood || null;
+    if (oldHat && !gear.clothingItems.some(item => item === oldHat || (oldHat.uid && item?.uid === oldHat.uid))) {
+      oldHat = oldHat.uid ? oldHat : makeClothingGearEntry({...oldHat,slot:'hat'});
+      if (oldHat) gear.clothingItems.push(oldHat); // Even legacy worn-only hats remain owned when the crown replaces them.
+    }
+    const facewrap = /(?:^|::|_)facewrap(?:$|_)/i.test(String(oldHood?.baseCosmeticId || oldHood?.cosmeticId || ''));
+    gear.clothing.hat = null; // Cosmetic visibility only; the old physical hat remains in the character's gear collection.
+    if (!facewrap) gear.clothing.hood = null; // A facewrap is part of the character's face and stays on.
+    deps.refreshPlayerAvatar?.();
+    return {gear,oldHat,oldHood,facewrap,crowned:false}; // The ceremony completes this transient outfit transaction or rolls it back.
+  }
+  function ownsFiveBlossomCrown(civilYear) {
+    const owned = deps?.getGearInventory?.()?.clothingItems || []; // The persisted Gear collection determines whether a failed quest-save retry needs to replay the stage scene.
+    return Number.isSafeInteger(Number(civilYear)) && owned.some(item =>
+      item?.prizeCosmeticId === FIVE_BLOSSOM_CROWN_ID && item?.awardYear === Number(civilYear));
+  }
+  function awardFiveBlossomCrown(civilYear, ceremony = null) {
+    const gear = deps?.getGearInventory?.();
+    if (!gear || !Number.isSafeInteger(Number(civilYear))) return null;
+    gear.clothing ||= {}; gear.clothingItems ||= [];
+    const oldHat = gear.clothing.hat; // Quiet awards also replace a hat, so protect legacy worn-only clothing just as the stage ceremony does.
+    if (oldHat && !gear.clothingItems.some(item => item === oldHat || (oldHat.uid && item?.uid === oldHat.uid))) {
+      const savedHat = oldHat.uid ? oldHat : makeClothingGearEntry({...oldHat,slot:'hat'}); // Preserve a stable physical garment before the replacement occurs.
+      if (savedHat) gear.clothingItems.push(savedHat);
+    }
+    const uid = 'five_blossom_crown:' + String(civilYear); // Stable per-character/per-year award identity prevents duplicate gear on retries.
+    let item = gear.clothingItems.find(entry => entry?.uid === uid || (entry?.prizeCosmeticId === FIVE_BLOSSOM_CROWN_ID && entry?.awardYear === Number(civilYear)));
+    if (!item) {
+      item = {
+        uid,slot:'hat',cosmeticId:FIVE_BLOSSOM_CROWN_ID,baseCosmeticId:FIVE_BLOSSOM_CROWN_ID,
+        prizeCosmeticId:FIVE_BLOSSOM_CROWN_ID,awardYear:Number(civilYear),label:'Five Blossom Crown',
+        description:'The crown bestowed by Father Hunundi upon a Finder of the Five Blossoms.',
+        sprite:FIVE_BLOSSOM_CROWN_ART.defaultMale,dyeable:false,sellPrice:0
+      }; // The portrait and species-aware Gear icon resolve the five authored variants from the crown's cosmetic config.
+      gear.clothingItems.push(item);
+    }
+    normalizeFiveBlossomCrownArt(item); // A resumed/previously saved award must use the new crown sprites too.
+    gear.clothing.hat = item; // Instant on-stage replacement; the previous hat remains owned in the wardrobe.
+    if (ceremony) ceremony.crowned = true;
+    else deps.saveGearInventory?.(); // During the ceremony, finishFiveBlossomCrowning first restores the temporarily hidden hood before saving.
+    deps.refreshPlayerAvatar?.();
+    if (typeof document !== 'undefined') buildEquipmentSlots();
+    return item;
+  }
+  function finishFiveBlossomCrowning(ceremony, crowned = false) {
+    if (!ceremony?.gear) return;
+    if (!crowned && !ceremony.crowned) ceremony.gear.clothing.hat = ceremony.oldHat; // Failed/skipped scenes cannot steal the original hat.
+    if (!ceremony.facewrap) ceremony.gear.clothing.hood = ceremony.oldHood; // Original non-facewrap hood returns after the announcement.
+    deps.refreshPlayerAvatar?.();
+    if (crowned || ceremony.crowned) deps.saveGearInventory?.(); // Persist the crown and normal hood once, never a temporary bare-headed wardrobe.
+    if (typeof document !== 'undefined') buildEquipmentSlots();
+  }
+
   window.EquipmentPanel = {
     init,
     ensureStarterFlute,
@@ -1449,19 +1945,48 @@
     equipItem,
     unequipItem,
     transferToolToGear,
+    isToolArchived, // Read-only hook for other gear/loadout views to respect long-term storage.
+    isClothingArchived,
+    setToolArchived,
+    setClothingArchived,
+    reconcileArchivedGear,
+    getArchiveDebug: () => { // Mobile-visible state for the saved character without devtools.
+      const gear = deps?.getGearInventory?.() || {};
+      const tools = Object.keys(gear.tools || {}).filter(key => gear.tools[key] && deps?.TOOL_ITEM_DEFS?.[key]);
+      const clothing = (gear.clothingItems || []).filter(Boolean);
+      return { availableTools: tools.filter(key => !isToolArchived(key, gear)).length,
+        stowedTools: tools.filter(key => isToolArchived(key, gear)).length,
+        availableClothing: clothing.filter(item => !isClothingArchived(item)).length,
+        stowedClothing: clothing.filter(isClothingArchived).length,
+        assignedStowedTools: Object.values(deps?.equipmentSlots || {}).filter(key => key && isToolArchived(key, gear)).length,
+        wornStowedClothing: Object.values(gear.clothing || {}).filter(isClothingArchived).length };
+    },
     applyGearClothingToPlayerData,
     clothingSpriteForCosmetic,
     ensureGearClothingCollection,
     buildPackClothingSection,
     getPackClothingForWardrobe,
+    festivalMaskForTrade, exchangeFestivalMask,
+    grantPackClothing, // Quest clothing uses the canonical Pack-to-Gear lifecycle.
+    issueIndecencyClothing,
+    beginFiveBlossomCrowning, awardFiveBlossomCrown, finishFiveBlossomCrowning, ownsFiveBlossomCrown, FIVE_BLOSSOM_CROWN_ART, FIVE_BLOSSOM_CROWN_ID,
     transferPackClothingToNpcWardrobe,
-    previewPackClothingItem: uid => selectPackClothingItem(uid, true), // Clothing detail-only path used by controller focus.
+    ensureUniquePackClothingUids, // Save hydration uses the existing migration before Recent records the baseline.
+    getPackClothingRevision: () => packClothingRevision,
+    closeClothingNests, // The visible Pack filter closes any expanded path that becomes hidden.
+    buildPackClothingNests: filter => {
+      const items = deps?.getPackClothing?.() || []; // Only the requested view is filtered; ownership remains unchanged.
+      return buildClothingNameNests(typeof filter === 'function' ? items.filter(filter) : items, 'pack', renderPackClothingLeaf);
+    },
+    previewPackClothingItem: (uid, individual = false) => selectPackClothingItem(uid, true, individual), // Clothing detail-only path used by controller focus.
     buildEquipmentSlots,
     getClothingStackDebug: () => { // Compact diagnostic usable on mobile without developer tools.
       const items = deps?.getPackClothing?.() || []; // Current saved pack entries are the authority.
       const groups = groupClothingForDisplay(items); // Reports only display counts, not private UID metadata.
       return { articles: items.length, visibleTiles: groups.length, stackedTiles: groups.filter(g => g.count > 1).length };
     },
-    __test: { clothingStackSignature, groupClothingForDisplay, ensureUniquePackClothingUids, hasIndividualClothingPattern, clothingGearCollectionKey },
+    getClothingNestDebug: () => ({ nameNests: clothingNameGroups(deps?.getPackClothing?.() || []).length, openClothingPath: openClothingPath.slice(), revision: packClothingRevision, latestChange: 'Name stacks with five recent icons; plain stacks with three; individual UID actions.' }),
+    __test: { clothingNameGroups, clothingStackSignature,groupClothingForDisplay,ensureUniquePackClothingUids,hasIndividualClothingPattern,clothingGearCollectionKey,normalizeGearClothingItems,
+      setCrownTestDeps: value => { deps = value; } }, // Headless annual award tests use the actual equipment owner without installing a second UI runtime.
   };
 })();

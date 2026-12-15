@@ -70,6 +70,15 @@ assert.equal(context.window.HobunjiCurrencyLore.meaning, 'bronze money', 'ganang
 assert.equal(context.window.HobunjiCurrencyLore.kind, 'currency', 'ganang must be classified as currency, never as a metal or ore');
 assert.equal(context.window.HobunjiCurrencyLore.suffix, 'g', 'the Tankan-script g glyph remains the currency suffix');
 
+const glyphRuns = context.window.HobunjiCurrencyLore.glyphRuns; // Exercises the shared suffix classifier used by DOM and popup renderers.
+for (const value of ['+24g', 'Cost: 1,250g / 2.5 g', '-8g, 10g', '0g']) {
+  const runs = glyphRuns(value);
+  assert(runs && runs.some(run => run.currency), value);
+  assert.equal(runs.map(run => run.text).join(''), value, 'glyph styling must preserve plain text exactly');
+  assert(runs.filter(run => run.currency).every(run => run.text === 'g'), 'only the suffix uses TankanScript');
+}
+for (const value of ['Gold Ore', 'ganang', 'g', '10 goats', '10 Gold Bars', 'v2g', 'v1.2g', '10goblins']) assert.equal(glyphRuns(value), null, value);
+assert.equal(glyphRuns('Gain 10g for going').filter(run => run.currency).length, 1);
 const formatCurrencyText = context.window.HobunjiCurrencyLore.formatText; // Uses the same conservative renderer installed in the browser for legacy UI copy.
 assert.equal(formatCurrencyText('Not enough gold.'), 'Not enough ganang.', 'legacy insufficient-funds copy must call the currency ganang');
 assert.equal(formatCurrencyText("Not enough gold for the smith's labor."), "Not enough ganang for the smith's labor.", 'smith labor copy must call the currency ganang');

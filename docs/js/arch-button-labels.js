@@ -23,21 +23,23 @@
     jumpBtn: 'jump',
     btnWeaponSwitch: 'weaponSwitch',
     toolBtn: 'toolSelect',
-    itemBtn: 'itemSelect',
+    btnCombatInput: 'combatInput',
     btnCallMount: 'toggleMount',
     btnPerceptionMode: 'perceptionMode',
     btnUtilityMenu: 'utilityMenu',
+    btnSocialActions: 'socialWheel',
     btnSwapTarget: 'swapTarget',
   }); // Maps permanent arch controls to the same semantic actions exposed in Settings.
   const FIXED_MEANING_BY_BUTTON_ID = Object.freeze({
     dodgeBtn: 'DODGE',
     jumpBtn: 'JUMP',
     btnWeaponSwitch: 'SWAP',
-    toolBtn: 'TOOLS',
-    itemBtn: 'ITEMS',
+    toolBtn: 'EQUIP',
+    btnCombatInput: '', // The tactic HUD owns the centered icon/fraction.
     btnCallMount: 'MOUNT',
     btnPerceptionMode: 'SENSE',
     btnUtilityMenu: 'UTILITY',
+    btnSocialActions: 'SOCIAL',
     btnSwapTarget: 'TARGET',
     btnAmmoSelect: 'AMMO',
     potionBtn: 'POTION',
@@ -218,6 +220,7 @@
   }
 
   function bindingActionForButton(button) {
+    if (button?.dataset?.worldInput) return button.dataset.worldInput;
     if (!button?.id) return null;
     return FIXED_BINDING_ACTION_BY_BUTTON_ID[button.id]
       || ACTION_SLOT_BY_BUTTON_ID[button.id]
@@ -260,7 +263,7 @@
   }
 
   function meaningForButton(button) {
-    if (!button || isAttackButton(button)) return '';
+    if (!button || button.id==='btnCombatInput' || isAttackButton(button)) return '';
     if(button.id==='toolBtn'&&window.Shattercasks?.toolArchAction?.()==='pickup')return window.Shattercasks?.heldBurdenInfo?.()?'STOW':'PICK UP';
     const fixed = FIXED_MEANING_BY_BUTTON_ID[button.id];
     if (fixed) return fixed;
@@ -289,8 +292,12 @@
     const meaning = meaningForButton(button); // Centered only for non-attack actions per the player's request.
     const meaningOverlay = ensureTextOverlay(button, 'arch-meaning-label', meaning);
     if (meaningOverlay) {
-      meaningOverlay.classList.toggle('long', meaning.length > 8 && meaning.length <= 12);
-      meaningOverlay.classList.toggle('very-long', meaning.length > 12);
+      const long = meaning.length > 8 && meaning.length <= 12; // Controls the intermediate font size without redundant class mutations.
+      const veryLong = meaning.length > 12; // Controls the smallest label font size.
+      // DOMTokenList.toggle can enqueue a class mutation even when the token is unchanged.
+      // Our own observer watches class, so only write when the desired state differs.
+      if (meaningOverlay.classList.contains('long') !== long) meaningOverlay.classList.toggle('long', long);
+      if (meaningOverlay.classList.contains('very-long') !== veryLong) meaningOverlay.classList.toggle('very-long', veryLong);
     }
 
     const bindingAction = bindingActionForButton(button); // Used independently of meaning text so attack buttons can still show their configured physical input.
@@ -364,7 +371,7 @@
       childList: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ['data-action', 'data-combat-slot', 'aria-label', 'class', 'title'],
+      attributeFilter: ['data-action', 'data-world-input', 'data-combat-slot', 'aria-label', 'class', 'title'],
     });
     startInputDeviceWatcher();
     queueRefresh();

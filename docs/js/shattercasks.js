@@ -8,7 +8,13 @@
   const DEBRIS_COUNT = 72; // One instanced draw call for pottery shards.
   const POLL_S = .14; // Limits interaction/area scans on mobile.
   const records = new Map(); // Area -> {scene, vases:Map, piles:Map}, reused until its rendered scene is destroyed.
-  const burstEffects = []; // Short-lived instanced pottery shards and flashes ticked by Combat.update.
+  const burstEffects = []; // Active shrapnel sprays; reused after their animation ends.
+  const burstPool = {pottery:[],fruit:[]}; // Retired GPU instance buffers/materials reused by the next blast of each kind.
+  const BURST_POOL_LIMIT = 6; // Bound retained effects per kind instead of retaining every historical chain blast.
+  let burstPoolHits=0,burstPoolMisses=0; // Mobile debug counters for effect reuse versus GPU allocations.
+  let explosionBatchDepth=0,explosionBatchDirty=false; // Coalesce persistence across recursively chained charges.
+  const pendingRubbleVisuals=new Set(); // Scene records needing a single rubble instance-buffer rebuild after the chain.
+  let blastPersistenceWrites=0,blastRubbleRebuilds=0; // Mobile debug counters for synchronous blast side effects.
   let sharedBurstArt = null; // Source textures/materials/geometries cached across all explosions to avoid GPU uploads during combat.
   let sharedPileArt = null; // Rock/wood pile geometry and material shared by per-area instanced render batches.
   const spawnPromises = new Set(); // Suppresses duplicate async furniture loads per area.
@@ -16,6 +22,7 @@
   let devArenaSpawnPending = false; // Avoid overlapping model loads and accidental repeated taps.
   const placementCache = new Map(); // Area -> per-scene static placements; never regenerate the ruin's sorted occupancy on each frame.
   let resolvedWorldId = null; // World ID memoized after authoritative save metadata first becomes available.
+  let campPlacementSearches=0,campPlacementSkips=0; // Lifetime counters for the recurring camp charge placement poll.
   let ruinSnapshotReads = 0; // Diagnostic count confirms that expensive ruin occupancy is sampled once per scene.
   let textureBatchesCreated = 0; // Diagnostic count of GPU-backed instanced debris effects allocated since boot.
   const persisted = new Set(); // Already shattered/looted IDs, saved per player world.
@@ -26,7 +33,11 @@
   // All physical carryables share this record and Shattercask's pickup/drop/throw state machine.
   // 'kind' chooses the impact payload, not a different input or animation system.
   class Burden {
-    constructor(props) { Object.assign(this, props); this.kind = props.kind || 'shattercask'; }
+    constructor(props) {
+      Object.assign(this, props);
+      this.kind = props.kind || 'shattercask';
+      if(isSolidShattercask(this)) prepareSolidShattercaskDepth(this);
+    }
     get displayName() { return this.displayNameOverride || (this.kind === 'soursap' ? 'Soursap Fruit' : this.kind === 'shattercask' ? 'Shattercask' : this.kind === 'flameShattercask' ? 'Flame Shattercask' : String(this.kind).replace(/[-_]/g,' ').replace(/\b\w/g,letter=>letter.toUpperCase())); }
   }
   const fallingFruits = new Map(); // Active airborne tree fruit; separate from the player's one thrown burden.
@@ -80,6 +91,8 @@
   // Blast rubble pays out more than breaking the same tile by hand (2-3 stone / 2-3 logs).
   const RUBBLE_YIELD = Object.freeze({ rockStone:[4,5], pebble:2, oreMultiplier:2, treeLogs:[4,5], mulch:2 });
   let storeIdentity = null; // Per-world persistence partition; regenerated sites have distinct vase IDs.
+  let pileSaveQueued = false; // Coalesces collected rubble's pile-only save outside the pickup frame.
+  let lastPilePickupMs = 0; // Measured rubble collection cost, shown in debugSnapshot().
   const THREE = window.THREE;
   if (!THREE) return;
   const emitterFrustum = THREE.Frustum && new THREE.Frustum();
@@ -127,6 +140,7 @@
   function loadPersistence() {
     const identity=worldId();
     if (storeIdentity===identity) return;
+    flushQueuedPileSave(); // Preserve old-world collections before replacing their persistence maps.
     // World/cycle identity changes retire both physical carries. Restore the
     // avatar's materials and detach their actual groups, not just the state
     // pointers, or a charge could remain visibly stuck on the next avatar.
@@ -147,7 +161,9 @@
     }catch(error){window.__farmLog?.('[shattercask] partial persistence recovery: '+error.message,'warn');}
   }
   function persistWorld() {
+    if(explosionBatchDepth){explosionBatchDirty=true;return;} // Chained detonations write one complete snapshot on exit.
     if(!storeIdentity || storeIdentity.startsWith('session|'))return;
+    blastPersistenceWrites++;
     try{
       localStorage.setItem('hobunji.shattercasks.v1:'+storeIdentity,JSON.stringify([...persisted]));
       localStorage.setItem('hobunji.shattercasks.terrain.v1:'+storeIdentity,
@@ -156,8 +172,29 @@
         JSON.stringify(Object.fromEntries([...pileHistory].map(([area,piles])=>[area,Object.fromEntries(piles)]))));
       localStorage.setItem('hobunji.burdens.looseFruit.v1:'+storeIdentity,
         JSON.stringify(Object.fromEntries([...looseFruitHistory].map(([area,fruits])=>[area,Object.fromEntries(fruits)]))));
+      pileSaveQueued = false; // The full world write includes any waiting rubble changes.
     }catch(error){window.__farmLog?.('[shattercask] failed to persist blast/loot history: '+error.message,'warn');}
   }
+  function flushQueuedPileSave() {
+    if (!pileSaveQueued) return;
+    pileSaveQueued = false;
+    if (!storeIdentity || storeIdentity.startsWith('session|')) return;
+    try {
+      localStorage.setItem('hobunji.shattercasks.piles.v1:' + storeIdentity,
+        JSON.stringify(Object.fromEntries([...pileHistory].map(([mapId,piles]) => [mapId,Object.fromEntries(piles)]))));
+    } catch(error) { window.__farmLog?.('[shattercask] failed to save rubble: ' + error.message,'warn'); }
+  }
+  function queuePileSave() {
+    if (pileSaveQueued || !storeIdentity || storeIdentity.startsWith('session|')) return;
+    pileSaveQueued = true;
+    if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(flushQueuedPileSave, { timeout: 1500 });
+    else if (typeof setTimeout === 'function') setTimeout(flushQueuedPileSave, 100);
+    else flushQueuedPileSave(); // Tests without a browser timer keep immediate persistence semantics.
+  }
+  window.addEventListener?.('pagehide', flushQueuedPileSave);
+  if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', () => {
+    if (document.hidden) flushQueuedPileSave();
+  });
   function saveConsumed(id) {
     loadPersistence();persisted.add(id);persistWorld();
   }
@@ -182,21 +219,26 @@
     restoreSceneHistory(mapId,rec); // Scene reconstruction must retain both opened cave barriers and unlooted rubble.
     return rec;
   }
-  function validTile(g,c,r) {
+  function validTile(g,c,r,mapId=null) {
     const t=g?.[r]?.[c], type=String(t?.type||'').toLowerCase();
+    if(mapId==='map_i_dev_random_ruin'&&t){
+      const ds=window.DynamicSurfaces,y=baseHeight(c,r); // Same height createVase uses; a 2D floorSet alone is not support.
+      if(ds?.pointInPit?.(c+.5,r+.5,0,y))return false;
+      if(ds?.sampleSupport&&!ds.sampleSupport(c+.5,r+.5,{minY:y-.5,maxY:y+.5,pad:0}))return false;
+    }
     return !!t && type!=='rock' && type!=='tree' && type!=='river' && type!=='stream'
       && type!=='water' && !t.caveSeparator && !t.building;
   }
-  function nearestOpen(g,col,row,radius=3) {
+  function nearestOpen(g,col,row,radius=3,mapId=null) {
     let best=null,bestSq=Infinity;
     for(let dz=-radius;dz<=radius;dz++)for(let dx=-radius;dx<=radius;dx++) {
       const x=col+dx,z=row+dz,d=dx*dx+dz*dz;
-      if(d>=bestSq || !validTile(g,x,z))continue;
+      if(d>=bestSq || !validTile(g,x,z,mapId))continue;
       best={col:x,row:z}; bestSq=d;
     }
     return best;
   }
-  function eligiblePlacements(mapId,g,targetScene) {
+  function eligiblePlacements(mapId,g,targetScene,existing) {
     let cached=placementCache.get(mapId);
     if(cached?.scene!==targetScene) {
       cached={scene:targetScene,static:[],ready:false};
@@ -207,9 +249,12 @@
     const result=[];
     const camps=window.BanditCamps?.campInstances?.get?.(mapId)||[];
     camps.forEach((camp,index)=>{
+      const id='bandit_'+(camp.discoveryKey||index); // Same persistent identity used by ensureArea's final eligibility filter.
+      if(persisted.has(mapId+':'+id)||existing?.has(id)){campPlacementSkips++;return;}
+      campPlacementSearches++;
       const x=Math.floor(Number(camp.homeX)/tileSize()),z=Math.floor(Number(camp.homeY)/tileSize());
       const spot=nearestOpen(g,x,z,4);
-      if(spot)result.push({id:'bandit_'+(camp.discoveryKey||index),...spot});
+      if(spot)result.push({id,...spot});
     });
     if(!cached.ready) {
       const cave=window.CaveSiteSystem?.__test?.plansByMapId?.get?.(mapId);
@@ -226,7 +271,7 @@
           for(let i=0;i<Math.min(2,Math.floor(floor.length/24));i++) {
             const value=floor[Math.floor((i+.3)*floor.length/2)];
             const pair=Array.isArray(value)?value:String(value).split(',').map(Number);
-            const spot=nearestOpen(g,Number(pair[0]),Number(pair[1]),2);
+            const spot=nearestOpen(g,Number(pair[0]),Number(pair[1]),2,mapId);
             if(spot)cached.static.push({id:'ruin_'+i,...spot});
           }
         } else return result; // Ruin still building; retry once layout is available.
@@ -303,11 +348,14 @@
     vase.emitters=null;
   }
   const backXray=new Map(),heldRenderOrders=new Map();
+  const stowedDepthMeshes=new Set(); // Modeled parts that keep depth even when sorted with the shoulder pet.
   const frontXray=new Map(); // Restores the rigid front PNG draw order when the back slot is emptied.
   const skinnedRearOverlays=new Map(); // One back-only skinned draw per currently held player's neck-rigged portrait.
   const rearHeadwearXray=new Map(); // Separate skinned rear HEAD and its headwear pass were missing from the vessel x-ray.
   const CARRIED_VESSEL_RENDER_ORDER=1.4; // Used by held parts; 1.5 is reserved for weapon/tool PNG overlay classification.
   const CARRIED_REAR_RENDER_ORDER=2.4; // Held-only rear PNG remains above the hand-carried Burden.
+  const heldBabyLimbs=new Set(); // Child limb meshes, refreshed at existing carry-state polls.
+  let lastHeldBabyRearView=false; // Existing mobile debug reports the rear-face exception.
   const STOWED_REAR_RENDER_ORDER=2.05; // Behind a back-stowed Burden while still above ordinary opaque world meshes.
   const STOWED_REAR_HAT_RENDER_ORDER=2.08; // Headwear belongs to the same back-PNG occlusion side while stowed.
   const STOWED_BURDEN_RENDER_ORDER=2.15; // The actual stowed furniture draws between the two portrait PNG faces.
@@ -353,6 +401,8 @@
         headwearSeen.add(mesh);
         if(!rearHeadwearXray.has(mesh)){
           const materials=(Array.isArray(mesh.material)?mesh.material:[mesh.material]).filter(Boolean);
+          window.PngPlaneOutlineOccluder?.registerDepthMesh?.(mesh); // Rear headwear may disable visible depth writes during stow.
+          window.HobunjiPortraitOutlineParity?.installMeshHook?.(mesh);
           rearHeadwearXray.set(mesh,{order:mesh.renderOrder,materials:materials.map(material=>
             [material,{depthTest:material.depthTest,depthWrite:material.depthWrite}])});
         }
@@ -374,8 +424,11 @@
         rigidSeen.add(mesh);
         const material=Array.isArray(mesh.material)?mesh.material[0]:mesh.material;
         if(!material)return;
-        if(!backXray.has(mesh))backXray.set(mesh,{
-          material,depthTest:material.depthTest,depthWrite:material.depthWrite,order:mesh.renderOrder});
+        if(!backXray.has(mesh)){
+          window.PngPlaneOutlineOccluder?.registerDepthMesh?.(mesh);
+          window.HobunjiPortraitOutlineParity?.installMeshHook?.(mesh); // Idempotent for already registered rigid portraits.
+          backXray.set(mesh,{material,depthTest:material.depthTest,depthWrite:material.depthWrite,order:mesh.renderOrder});
+        }
         mesh.renderOrder=stowed?STOWED_REAR_RENDER_ORDER:CARRIED_REAR_RENDER_ORDER;
         // Keep world depth tests, but never let the rear PNG write depth over
         // a stowed Burden that must render in front of it.
@@ -418,6 +471,17 @@
         overlay.matrixWorld.copy(mesh.matrixWorld); // Follow live body/neck motion, not a frozen pickup pose.
       };
       mesh.parent.add(overlay);
+      // The visible rear-only replacement supplies depth at its actual color-pass pose, not the hidden original rear material.
+      window.PngPlaneOutlineOccluder?.registerDepthMesh?.(overlay);
+      window.HobunjiPortraitOutlineParity?.installMeshHook?.(overlay);
+      // The copy above (and the parity lock wrapped around it) only ever draws the
+      // overlay at its own matrixWorld or its source portrait's. Publish that pair
+      // so the held replay can bound it (js/held-object-render-order.js) instead of
+      // redrawing the whole screen on every held-item frame ("skinned-draw-hook").
+      Object.defineProperty(overlay,'__hobunjiXrayBoundParity',{
+        configurable:true,
+        value:{hook:overlay.onBeforeRender,visibleMatrixWorld:mesh.matrixWorld,isFresh:()=>true},
+      });
       skinnedRearOverlays.set(mesh,{overlay,backMaterial,wasVisible:backMaterial.visible,order:mesh.renderOrder});
       mesh.renderOrder=stowed?STOWED_FRONT_RENDER_ORDER:mesh.renderOrder;
       backMaterial.visible=false; // Original rear pass must not double-blend under the overlaid rear.
@@ -472,7 +536,11 @@
     burden?.group?.traverse?.(node=>{
       if(!node?.isMesh||node.visible===false)return;
       const materials=Array.isArray(node.material)?node.material:[node.material];
-      if(materials.some(material=>material&&material.visible!==false))meshes.add(node);
+      if(!materials.some(material=>material&&material.visible!==false))return;
+      if(node.userData?.shattercaskKeepsOwnDepth){
+        stowedDepthMeshes.add(node); // The compositor can order these parts without taking over their materials.
+        meshes.delete(node);
+      }else meshes.add(node);
     });
     return meshes;
   }
@@ -487,8 +555,42 @@
           depthWrite:material.depthWrite,depthTest:material.depthTest,transparent:material.transparent
         }]);
   }
+  function isSolidShattercask(burden) {
+    return burden?.kind==='shattercask'||burden?.kind==='flameShattercask';
+  }
+  function prepareSolidShattercaskDepth(burden) {
+    // The authored barrel/cup textures use alpha blending despite full surface
+    // opacity. Draw solid model parts in the opaque queue, preserving texture
+    // cutouts, so a later PNG cannot paint through their unwritten pixels.
+    // Only authored modeled parts are changed; decals, particles and truly
+    // translucent surfaces keep their existing rules.
+    const parts=burden.group?.userData?.meshById; // Construction-time model registry, not a frame traversal.
+    if(!parts?.values)return;
+    for(const mesh of parts.values()){
+      const part=mesh.userData?.authoredPart;
+      if(!mesh.isMesh||mesh.visible===false||part?.depthWrite===false
+        ||(part&&Number(part.surfaceOpacity??1)<.999))continue;
+      for(const material of (Array.isArray(mesh.material)?mesh.material:[mesh.material])){
+        if(!material||material.visible===false||material.colorWrite===false
+          ||Number(material.opacity??1)<.999||material.depthWrite===false)continue;
+        if(material.transparent&&material.map)material.alphaTest=Math.max(Number(material.alphaTest)||0,.1);
+        material.transparent=false;
+        material.depthTest=true;
+        material.depthWrite=true;
+        material.needsUpdate=true;
+      }
+    }
+  }
+  function usesCarrierXray(burden) {
+    // Keep the specialized portrait sandwich for other Burden types.
+    return !!burden&&!isSolidShattercask(burden);
+  }
   function setHeldRearXray(cask) {
-    if(!cask) {
+    stowedDepthMeshes.clear();
+    heldBabyLimbs.clear();
+    const heldXray=cask&&usesCarrierXray(held); // Only legacy carryables enter the depthless hand layer.
+    const backXrayActive=cask&&usesCarrierXray(backCarried); // Only legacy back burdens need split portrait ordering.
+    if(!heldXray&&!backXrayActive) {
       for(const [mesh,v] of backXray) {
         mesh.renderOrder=v.order;
         if(mesh.material===v.material) {
@@ -510,10 +612,14 @@
     // every time, including after transitions, rather than leaving stale x-ray
     // state on whichever object was last selected.
     const activeMeshes=new Map(); // Associates each currently carried geometry with its held/back rendering rule.
-    for(const mesh of held?.meshColliders||[])activeMeshes.set(mesh,'held');
+    const heldBaby=held?.kind==='familyBaby'; // Infants and toddlers share the physical carry kind.
+    if(heldXray)for(const mesh of held.meshColliders||[])activeMeshes.set(mesh,heldBaby?'heldBaby':'held');
+    if(heldXray&&heldBaby)held.group?.traverse?.(node=>{
+      if(node.isMesh&&node.userData?.familyBabyLimbPart)heldBabyLimbs.add(node);
+    });
     // The render pass applies to every visible part of the back Burden,
     // including non-colliding decals and newly loaded furniture detail.
-    for(const mesh of carriedVisualMeshes(backCarried))activeMeshes.set(mesh,'stowed');
+    if(backXrayActive)for(const mesh of carriedVisualMeshes(backCarried))activeMeshes.set(mesh,'stowed');
     for(const [mesh,snapshot] of [...heldRenderOrders])
       if(!activeMeshes.has(mesh)){
         restoreCarriedMesh(mesh,snapshot);
@@ -526,27 +632,90 @@
           .map(material=>[material,{depthWrite:material.depthWrite,depthTest:material.depthTest,transparent:material.transparent}])
       });
       const snapshot=heldRenderOrders.get(mesh);
+      snapshot.mode=mode; // The portrait sorter reads the live carry mode independently of raw draw order.
       syncCarriedMaterials(mesh,snapshot);
       // 1.5 is reserved for the weapon replay. A stowed Burden instead enters
       // the PNG transparent draw queue so renderOrder can place it between the
       // owner's rear and front faces, even when the furniture is normally opaque.
       mesh.renderOrder=mode==='stowed'?STOWED_BURDEN_RENDER_ORDER:CARRIED_VESSEL_RENDER_ORDER;
       for(const [material,original] of snapshot.materials){
-        const transparent=mode==='stowed'?true:original.transparent;
-        const depthTest=mode==='stowed'?true:original.depthTest;
-        if(material.depthWrite!==false||material.transparent!==transparent||material.depthTest!==depthTest){
-          material.depthWrite=false;
+        const transparent=mode==='stowed'||mode==='heldBaby'?true:original.transparent;
+        const depthTest=mode==='stowed'||mode==='heldBaby'?true:original.depthTest;
+        const depthWrite=mode==='heldBaby'; // Physical child depth except during the scoped rear-facing color draw.
+        if(material.depthWrite!==depthWrite||material.transparent!==transparent||material.depthTest!==depthTest){
+          material.depthWrite=depthWrite;
           material.transparent=transparent;
           material.depthTest=depthTest;
           material.needsUpdate=true;
         }
       }
     }
-    syncCarrierRearPortrait(backCarried?backCarryRoot():carryDeps()?.playerMesh,!!backCarried);
+    syncCarrierRearPortrait(backXrayActive?backCarryRoot():carryDeps()?.playerMesh,!!backXrayActive);
+  }
+  // The rear portrait exception is scoped to the live in-arms child's color
+  // draw. World depth tests remain active and all material state is restored
+  // before outline/depth replays. No new draw or scene traversal is required.
+  function withHeldBabyDepth(camera,draw){
+    lastHeldBabyRearView=false;
+    const playerChild=held?.kind==='familyBaby'&&held.group?.visible?held:null; // Player's actual hand slot.
+    const npcEntries=window.FamilyBabyBurdens?.heldNpcVisuals?.(); // Only active spouse-held entries, no scan of family or NPC registries.
+    if((!playerChild&&!npcEntries)||!camera?.matrixWorld)return draw();
+    if(camera.updateWorldMatrix)camera.updateWorldMatrix(true,false);
+    else camera.updateMatrixWorld?.();
+    const c=camera.matrixWorld.elements; // Shared current camera transform.
+    let materials,orders; // Allocate only if at least one rear-facing carried child needs an override.
+    function visible(node){
+      for(;node;node=node.parent)if(node.visible===false)return false;
+      return true;
+    }
+    function isRear(group,portrait){
+      if(!group?.visible||!visible(group)||!portrait?.matrixWorld||!visible(portrait))return false;
+      portrait.updateWorldMatrix?.(true,false);
+      const p=portrait.matrixWorld.elements; // Actual portrait forward axis, not logical movement heading.
+      return camera.isOrthographicCamera
+        ? c[8]*p[8]+c[9]*p[9]+c[10]*p[10]<0
+        : (c[12]-p[12])*p[8]+(c[13]-p[13])*p[9]+(c[14]-p[14])*p[10]<0;
+    }
+    function defer(mesh,order){
+      if(!mesh?.parent||mesh.visible===false)return;
+      if(order!==undefined){
+        (orders||=new Map()).set(mesh,mesh.renderOrder);
+        mesh.renderOrder=order;
+      }
+      for(const material of (Array.isArray(mesh.material)?mesh.material:[mesh.material])){
+        if(!material)continue;
+        materials||=new Map();
+        if(materials.has(material))continue;
+        materials.set(material,[material.depthWrite,material.depthTest,material.transparent]);
+        material.depthTest=true;material.depthWrite=false;material.transparent=true;
+      }
+    }
+    try{
+      if(playerChild&&isRear(playerChild.group,backCarryPortrait(carryDeps()?.playerMesh))){
+        lastHeldBabyRearView=true;
+        for(const [mesh,snapshot] of heldRenderOrders)if(snapshot.mode==='heldBaby')defer(mesh);
+        for(const mesh of heldBabyLimbs)defer(mesh,CARRIED_VESSEL_RENDER_ORDER-.01);
+      }
+      if(npcEntries)for(const entry of npcEntries){
+        if(entry.child?.carryBy!=='spouse'||entry.child.carryPose!=='arms'||entry.burden?.flying)continue;
+        const root=entry.npcGripRoot,group=entry.burden?.group; // Exact carrier avatar, not the player or child's hidden walker.
+        const portrait=root?.userData?.neckRig?.skinnedPlane||root?.getObjectByName?.('npc_avatar_front_plane');
+        if(!isRear(group,portrait))continue;
+        for(const mesh of entry.npcHeldMeshes||[])
+          defer(mesh,CARRIED_VESSEL_RENDER_ORDER-(mesh.userData?.familyBabyLimbPart ? .01 : 0));
+      }
+      return draw();
+    }finally{
+      if(orders)for(const [mesh,order] of orders)mesh.renderOrder=order;
+      if(materials)for(const [material,[write,test,transparent]] of materials){
+        material.depthWrite=write;material.depthTest=test;material.transparent=transparent;
+      }
+    }
   }
   function carryDeps() { return window.ProceduralHandAttachments?.gameDeps || deps() || {}; }
   // Held and stowed Burdens share the species/gender-adjusted posterior frame.
-  // Stowed geometry follows the live portrait's facing after its body-frame pose is solved.
+  // Ordinary stowed furniture follows the live portrait; family babies remain on the
+  // carrier's body instead, preventing orbiting when the portrait turns independently.
   function backCarryRoot(){
     const composer=window.PlayerBodyTransformComposer; // Authoritative character root, used to locate the live portrait and resolve authored offsets.
     return typeof composer?.getPlayerMesh==='function'?composer.getPlayerMesh():carryDeps()?.playerMesh;
@@ -592,25 +761,60 @@
     for(const part of chain)quaternion.multiply(part.quaternion);
     return quaternion;
   }
-  function moveBackBurdenToPortrait(vase,body,portrait){
+  // Re-parent ordinary stowed furniture onto the player's portrait so it follows the
+  // portrait's own facing/deadzone yaw. Family babies deliberately skip this attachment.
+  function mountCarryOnPortrait(group,body,portrait){
     body.updateWorldMatrix?.(true,false);
     portrait.updateWorldMatrix?.(true,false);
-    const worldPosition=body.localToWorld(vase.group.position.clone()); // Solve once at mount; repeated solving would cancel the portrait's own deadzone yaw.
-    const worldRotation=worldRigQuaternion(body).multiply(vase.group.quaternion);
+    const worldPosition=body.localToWorld(group.position.clone()); // Solve once at mount; repeated solving would cancel the portrait's own deadzone yaw.
+    const worldRotation=worldRigQuaternion(body).multiply(group.quaternion);
     const bodyScale=body.getWorldScale(new THREE.Vector3());
     const portraitScale=portrait.getWorldScale(new THREE.Vector3());
     const localScale=new THREE.Vector3(
-      vase.group.scale.x*bodyScale.x/(portraitScale.x||1),
-      vase.group.scale.y*bodyScale.y/(portraitScale.y||1),
-      vase.group.scale.z*bodyScale.z/(portraitScale.z||1));
+      group.scale.x*bodyScale.x/(portraitScale.x||1),
+      group.scale.y*bodyScale.y/(portraitScale.y||1),
+      group.scale.z*bodyScale.z/(portraitScale.z||1));
     const inversePortraitRotation=worldRigQuaternion(portrait).invert();
-    portrait.add(vase.group); // Real physical Burden is parented directly to the portrait mesh, not a proxy or the carrier root.
-    vase.group.position.copy(portrait.worldToLocal(worldPosition));
-    vase.group.quaternion.copy(inversePortraitRotation.multiply(worldRotation));
-    vase.group.scale.copy(localScale);
-    // Preserve the posterior-based world pose calculated by alignHeldVase.
+    portrait.add(group); // Real physical Burden is parented directly to the portrait mesh, not a proxy or the carrier root.
+    group.position.copy(portrait.worldToLocal(worldPosition));
+    group.quaternion.copy(inversePortraitRotation.multiply(worldRotation));
+    group.scale.copy(localScale);
+    // Preserve the posterior-based world pose calculated by solveCarryMount.
     // Replacing it with the portrait center floated Nuhongan Burdens at the
     // wrong height. One-time reparenting retains independent portrait yaw.
+  }
+  function moveBackBurdenToPortrait(vase,body,portrait){ mountCarryOnPortrait(vase.group,body,portrait); }
+  // Carrier posterior in its body frame from the species/gender rig profile. A live value
+  // (player composer, NPC leg rig) wins; the profile is the safe fallback while rigs load.
+  function carrierPosteriorLocal(out,{speciesId,gender,modelHeight,handAttachY,liveY}={}){
+    const key=`${String(speciesId||'mao-ao').toLowerCase()}::${String(gender||'male').toLowerCase()}`;
+    const profile=window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters?.[key]
+      ||window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters?.['mao-ao::male'];
+    const height=finite(modelHeight,.9);
+    const computed=window.HOBUNJI_ATTACHMENT_RIG_MATH?.characterPosteriorY?.(
+      profile?.posteriorRule,height,finite(handAttachY,height/2));
+    const y=Number.isFinite(liveY)&&liveY!==0?liveY:Number.isFinite(computed)?computed:defaultPosteriorY;
+    const origin=profile?.anchors?.posterior?.position||{};
+    return out.set(finite(origin.x),y,finite(origin.z));
+  }
+  // THE carry pose: the authored anchor (held billboardAnchor or backCarry) is the point of the
+  // carried object that sits at the carrier's posterior + posteriorOffset; the object turns by the
+  // inverse anchor rotation and scales by 1/size. Player (alignHeldVase) and NPC carriers share it.
+  function solveCarryMount(group,carryable={},isBack=false,posterior){
+    const cfg=(isBack&&carryable.backCarry)||carryable.billboardAnchor||{},a=cfg.position||{},r=cfg.rotation||{},o=cfg.posteriorOffset||{};
+    heldAnchorEuler.set(finite(r.x)*Math.PI/180,(finite(r.y)+(isBack&&!carryable.backCarry?180:0))*Math.PI/180,finite(r.z)*Math.PI/180);
+    authoredAnchorQuat.setFromEuler(heldAnchorEuler).invert();
+    group.quaternion.copy(authoredAnchorQuat);
+    group.scale.setScalar(1/Math.max(.1,finite(cfg.size,1)));
+    // Both poses share the anatomical posterior. Old backCarry.portraitAnchor
+    // values are additive fine offsets in the same frame, never an absolute
+    // portrait-center attachment that ignores species/gender dimensions.
+    const fine=isBack?cfg.portraitAnchor||{}:{}; // Back-only compatibility adjustment for existing authored furniture.
+    posteriorOffset.set(finite(o.x)+finite(fine.x),finite(o.y)+finite(fine.y),finite(o.z)+finite(fine.z));
+    heldAnchorOffset.set(finite(a.x),finite(a.y),finite(a.z))
+      .multiplyScalar(group.scale.x).applyQuaternion(group.quaternion);
+    group.position.copy(posterior).add(posteriorOffset).sub(heldAnchorOffset);
+    return group;
   }
   function heldItemHolder(){
     const d=carryDeps();
@@ -643,43 +847,29 @@
     const isBack=backCarried===vase;
     const body=isBack?backCarryRoot():carryDeps()?.playerMesh;
     if(!body||!vase?.group?.quaternion||!posteriorLocal)return false;
-    const portrait=isBack?backCarryPortrait(body):null; // Stowed-only artwork parent; held retains its original rig parent and pose.
-    if(portrait&&vase.group.parent===portrait)return true; // Preserve independent portrait rotation between animation frames.
-    if(vase.group.parent!==body)body.add(vase.group);
+    const bodyMountedBaby=isBack&&vase.kind==='familyBaby'; // Infant remains on the carrier's posterior, not the separately rotating head/portrait plane.
+    const portrait=isBack&&!bodyMountedBaby?backCarryPortrait(body):null; // Ordinary back-stowed furniture keeps its established portrait-facing behavior.
+    if(portrait&&vase.group.parent===portrait)return true; // Preserve the existing fast path: ordinary furniture never runs the baby-specific posture checks.
     const carryable=vase.data?.carryable||{}; // The back pose uses authored transforms, with an inverted held pose as its fallback.
-    const cfg=(isBack&&carryable.backCarry)||carryable.billboardAnchor||{},a=cfg.position||{},r=cfg.rotation||{},o=cfg.posteriorOffset||{};
-    const playerSpecies=String(body.userData?.speciesId||body.userData?.species||'mao-ao').toLowerCase();
-    const playerGender=String(body.userData?.gender||'male').toLowerCase();
-    const profile=window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters?.[`${playerSpecies}::${playerGender}`]
-      ||window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters?.['mao-ao::male'];
-    const posteriorY=window.PlayerBodyTransformComposer?.getPosteriorY?.();
-    // A live composer value is authoritative; the profile is a safe startup
-    // fallback while player avatar/hand meshes load asynchronously.
-    const modelHeight=finite(body?.userData?.portraitModelHeight,.9);
-    const computed=window.HOBUNJI_ATTACHMENT_RIG_MATH?.characterPosteriorY?.(
-      profile?.posteriorRule,modelHeight,finite(body?.userData?.handAttachY,modelHeight/2));
-    const y=Number.isFinite(posteriorY)&&posteriorY!==0?posteriorY
-      :Number.isFinite(computed)?computed:defaultPosteriorY;
-    const origin=profile?.anchors?.posterior?.position||{};
-    posteriorLocal.set(finite(origin.x),y,finite(origin.z));
+    const livePosterior=window.PlayerBodyTransformComposer?.getPosteriorY?.(); // One cheap height read; dynamically standing/sitting babies remain at the real posterior.
+    const liveY=Number.isFinite(livePosterior)?livePosterior:null;
+    const ud=body.userData||{};
+    const speciesId=ud.speciesId||ud.species,gender=ud.gender,modelHeight=ud.portraitModelHeight,handAttachY=ud.handAttachY;
+    const revision=Number(carryable._backCarryRevision)||0; // FamilyBabyCarryPose only advances this when its authored back transform changes.
+    const mounted=vase._backBodyMount; // Cached posterior mount inputs, avoiding expensive per-frame quaternion and species profile solves.
+    if(bodyMountedBaby&&vase.group.parent===body&&mounted?.body===body&&mounted.revision===revision
+      &&mounted.liveY===liveY&&mounted.modelHeight===modelHeight&&mounted.handAttachY===handAttachY
+      &&mounted.speciesId===speciesId&&mounted.gender===gender)return true;
+    if(vase.group.parent!==body)body.add(vase.group);
     // The playerMesh is the actual character/posterior frame. The renderer
     // already applies body yaw and camera deadzone to that whole hierarchy.
     // Never inherit the *generic held-item holder's* extra bottle/tool rotation
     // or its world position: doing so rotates authored Z clearance into a
     // different axis and makes authoring disagree with gameplay.
-    heldAnchorEuler.set(finite(r.x)*Math.PI/180,(finite(r.y)+(isBack&&!carryable.backCarry?180:0))*Math.PI/180,finite(r.z)*Math.PI/180);
-    authoredAnchorQuat.setFromEuler(heldAnchorEuler).invert();
-    vase.group.quaternion.copy(authoredAnchorQuat);
-    const size=Math.max(.1,finite(cfg.size,1));
-    vase.group.scale.setScalar(1/size);
-    // Both poses share the anatomical posterior. Old backCarry.portraitAnchor
-    // values are additive fine offsets in the same frame, never an absolute
-    // portrait-center attachment that ignores species/gender dimensions.
-    const fine=isBack?cfg.portraitAnchor||{}:{}; // Back-only compatibility adjustment for existing authored furniture.
-    posteriorOffset.set(finite(o.x)+finite(fine.x),finite(o.y)+finite(fine.y),finite(o.z)+finite(fine.z));
-    heldAnchorOffset.set(finite(a.x),finite(a.y),finite(a.z))
-      .multiplyScalar(vase.group.scale.x).applyQuaternion(vase.group.quaternion);
-    vase.group.position.copy(posteriorLocal).add(posteriorOffset).sub(heldAnchorOffset);
+    carrierPosteriorLocal(posteriorLocal,{
+      speciesId,gender,modelHeight,handAttachY,liveY}); // Live composer posterior is authoritative; changing it re-anchors the baby.
+    solveCarryMount(vase.group,carryable,isBack,posteriorLocal);
+    vase._backBodyMount=bodyMountedBaby?{body,revision,liveY,modelHeight,handAttachY,speciesId,gender}:null; // Retrieval and avatar changes invalidate the cached body pose.
     if(isBack&&portrait)moveBackBurdenToPortrait(vase,body,portrait);
     const base=aimingThrow?.socketBase;
     if(aimingThrow?.vase===vase&&base){
@@ -697,7 +887,23 @@
   }
   function heldHandTarget(){
     return held?.group?.parent&&held.group.parent===carryDeps()?.playerMesh
-      ?{holder:held.group,mode:'authored-world',handTargets:held.data?.carryable?.handTargets||{}}:null;
+      ?{holder:held.group,mode:'authored-world',handTargets:held.data?.carryable?.handTargets||{},itemKey:held.kind,groundPoseIdle:!aimingThrow&&held.kind!=='familyBaby'}:null; // Static burdens can lift with both grips; the living infant and committed throw own their own pose.
+  }
+  function createBurdenEmitters(vase) {
+    const authored=window.AuthoredFurniture; // Existing renderer and per-emitter particle budget.
+    let colors=null; // Flame charges alone borrow the canonical found-flask palette.
+    if(vase.kind==='flameShattercask'){
+      const alchemy=window.AlchemySystem; // Read standard recipe colors, never the player's current brewed stack.
+      if(!alchemy?.standardRecipeFor||!alchemy?.throwingFlaskColors)return null; // Retry lazy creation if alchemy has not loaded yet.
+      const palette=alchemy.throwingFlaskColors(alchemy.standardRecipeFor('fireFlask'));
+      colors=[palette.primaryColor,palette.afflictColor].map(color=>'#'+color.toString(16).padStart(6,'0'));
+      vase.flameBubbleColors=colors; // Mobile diagnostics report the exact two opening colors.
+    }
+    let bubbleIndex=0; // Each enabled bubble opening gets its own solid flask color.
+    return (vase.data?.particleEmitters||[]).filter(e=>e.enabled!==false).map(e=>{
+      const color=colors&&e.type==='bubbles'?colors[bubbleIndex++]:null; // Preserve other emitter types and any extra authored openings.
+      return authored.createEmitterVisual(vase.group,color?{...e,colorA:color,colorB:color}:e,24);
+    });
   }
   function updateEmitters(dt,mapId,targetScene){
     const rec=records.get(mapId);
@@ -724,8 +930,7 @@
     for(const vase of rec.vases.values()){
       if(vase.exploded||!vase._emitterVisible)continue;
       if(!vase.emitters&&window.AuthoredFurniture?.createEmitterVisual)
-        vase.emitters=(vase.data?.particleEmitters||[]).filter(e=>e.enabled!==false)
-          .map(e=>window.AuthoredFurniture.createEmitterVisual(vase.group,e,24));
+        vase.emitters=createBurdenEmitters(vase);
       for(const fx of vase.emitters||[])fx.update(dt,true);
     }
   }
@@ -792,12 +997,6 @@
     const vase=new Burden({...p,group,data,meshColliders:collectMeshColliders(group),
       meshBounds:THREE.Box3?new THREE.Box3():null,
       emitters:null,exploded:false,carried:false});
-    if(vase.kind==='flameShattercask'){
-      const flame=new THREE.Mesh(new THREE.ConeGeometry(.11,.27,6),
-        new THREE.MeshBasicMaterial({color:0xff8a2a,transparent:true,opacity:.75,depthWrite:false}));
-      flame.name='flame_shattercask_indicator';
-      flame.position.y=.88;group.add(flame); // Visually distinguishes the volatile fire variant without modifying shared pottery textures.
-    }
     if(vase.meshBounds)refreshMeshBounds(vase);
     rec.vases.set(p.id,vase);
     return vase;
@@ -908,6 +1107,9 @@
       meshColliders:collectMeshColliders(group),meshBounds:THREE.Box3?new THREE.Box3():null,
       emitters:null,exploded:false,carried:false,hanging:options.hanging!==false,flying:false,
       impactHandler:typeof options.onImpact==='function'?options.onImpact:null,
+      invulnerable:options.invulnerable===true, // Family babies never inherit pottery damage or destruction.
+      noHang:options.noHang===true, // Living carryables cannot be hung from puzzle ropes.
+      onThrow:typeof options.onThrow==='function'?options.onThrow:null,
       onPickup:typeof options.onPickup==='function'?options.onPickup:null,
       onDrop:typeof options.onDrop==='function'?options.onDrop:null,
       onLost:typeof options.onLost==='function'?options.onLost:null,
@@ -972,6 +1174,9 @@
       displayName:built?.displayName||options.displayName||kind,
       mechanismId:options.mechanismId,
       onImpact:built?.onImpact||options.onImpact,
+      invulnerable:options.invulnerable??built?.invulnerable,
+      noHang:options.noHang??built?.noHang,
+      onThrow:built?.onThrow||options.onThrow,
       onPickup:built?.onPickup||options.onPickup,
       onDrop:built?.onDrop||options.onDrop,
       onLost:built?.onLost||options.onLost,
@@ -990,6 +1195,7 @@
     if(!burden||burden.exploded)return false;
     if(held===burden){held=null;cancelShatterAim();setHeldRearXray(null);if(backCarried)setHeldRearXray(backCarried);prompt();deps()?.refreshActionBar?.();}
     if(backCarried===burden){backCarried=null;setHeldRearXray(null);if(held)setHeldRearXray(held);deps()?.refreshActionBar?.();}
+    if(flight?.vase===burden)flight=null; // Growing/restored infants cannot leave a disposed proxy in the live flight integrator.
     downwardFalls.delete(burden.id);fallingFruits.delete(burden.id);
     const rec=records.get(burden.mapId);
     if(rec?.vases.get(burden.id)===burden)rec.vases.delete(burden.id);
@@ -1040,6 +1246,8 @@
     if(!burden||burden.exploded)return false;
     burden.hanging=false;
     if(Number.isFinite(groundY))burden.group.position.y=groundY;
+    // Intact physical burdens must be interactable at the landing tile, not at their release/pickup tile.
+    burden.col=Math.floor(burden.group.position.x);burden.row=Math.floor(burden.group.position.z);
     const handler=burden.impactHandler||BURDEN_IMPACT_HANDLERS.get(burden.kind)||burden.data?.carryable?.impactHandler;
     if(typeof handler==='function'){
       const accepted=handler(burden,cause); // Keep flying=true through the callback so existing impact resolvers use the live world-space collision height.
@@ -1070,11 +1278,18 @@
       }
       const end=new THREE.Vector3(endX,Math.max(state.groundY,nextY),endZ);
       const radius=Math.max(.08,Number(burden.impactRadius)||.2);
-      const otherHit=projectileHit(from,end,radius,1,burden.mapId);
-      const volumeHit=window.NearbyVolumeCollision?.segmentHit?.(from,end,radius)||null;
+      const otherHit=state.settlingAfterWeaponImpact?null:projectileHit(from,end,radius,1,burden.mapId);
+      const volumeHit=state.settlingAfterWeaponImpact?null:(window.NearbyVolumeCollision?.segmentHit?.(from,end,radius)||null); // After a horizontal bomb impact, settle vertically at the last clear point using the support sampler.
       if(otherHit||volumeHit){
         const burdenHitFirst=!!otherHit&&(!volumeHit||otherHit.t<=volumeHit.t); // Never impact a farther Burden through a nearer environmental blocker.
         const t=Math.max(0,Math.min(1,burdenHitFirst?Number(otherHit.t):Number(volumeHit.t)));
+        if(state.cause==='witch-bomb-weapon-knockback') {
+          const segmentLength=Math.hypot(end.x-from.x,end.y-from.y,end.z-from.z); // Back away from the contact surface slightly before the vertical settle.
+          burden.group.position.lerpVectors(from,end,Math.max(0,t-.02/Math.max(.02,segmentLength)));
+          if(burdenHitFirst)hitProjectile(otherHit);
+          state.vx=0;state.vz=0;state.velocity=Math.min(0,state.velocity);state.settlingAfterWeaponImpact=true;
+          continue;
+        }
         burden.group.position.lerpVectors(from,end,t);
         if(burdenHitFirst)hitProjectile(otherHit);
         downwardFalls.delete(id);
@@ -1187,15 +1402,16 @@
   async function ensureArea(mapId,targetScene,g) {
     if(!mapId||!targetScene||!g)return;
     const rec=recordFor(mapId,targetScene);
-    const placements=eligiblePlacements(mapId,g,targetScene).filter(p=>Number.isInteger(p.col)&&Number.isInteger(p.row)
-      &&!persisted.has(mapId+':'+p.id)&&!rec.vases.has(p.id)&&validTile(g,p.col,p.row));
-    if(!placements.length||spawnPromises.has(mapId))return;
+    if(spawnPromises.has(mapId))return; // The pending owner will revalidate its placements when the model resolves.
+    const placements=eligiblePlacements(mapId,g,targetScene,rec.vases).filter(p=>Number.isInteger(p.col)&&Number.isInteger(p.row)
+      &&!persisted.has(mapId+':'+p.id)&&!rec.vases.has(p.id)&&validTile(g,p.col,p.row,mapId));
+    if(!placements.length)return;
     spawnPromises.add(mapId);
     try {
       const data=await window.AuthoredFurniture?.load?.('shattercaskBlasting');
       if(!data || records.get(mapId)!==rec || scene()!==targetScene)return; // No scene creation or history replay in a stale async load callback.
       for(const p of placements) {
-        if(persisted.has(mapId+':'+p.id)||rec.vases.has(p.id))continue;
+        if(persisted.has(mapId+':'+p.id)||rec.vases.has(p.id)||!validTile(g,p.col,p.row,mapId))continue;
         createVase(rec,{...p,mapId},data);
       }
       lastEvent='placed '+placements.length+' in '+mapId;
@@ -1217,10 +1433,14 @@
       item:d?.getActiveInventoryItem?.()?.key ?? null,
     };
   }
+  function stowEquipmentForCarry() {
+    if (window.MusicMinigame?.state?.active) window.MusicMinigame.close?.(); // Release instrument grips and the music action lock before claiming both hands.
+    window.ActionArcUI?.stowForCarry?.();
+  }
   function pickUp(cask) {
     if(!cask||cask.exploded||cask.flying||held||cask.mapId!==area())return false;
     // The contextual Tool Select press stows whatever is held automatically.
-    window.ActionArcUI?.stowForCarry?.();
+    stowEquipmentForCarry();
     held=cask;cask.carried=true;
     alignHeldVase(cask);
     setHeldRearXray(cask);
@@ -1261,7 +1481,7 @@
   }
   function takeFromBack(){
     if(held||!backCarried||backCarried.exploded||backCarried.mapId!==area())return false;
-    window.ActionArcUI?.stowForCarry?.();
+    stowEquipmentForCarry();
     const burden=backCarried;
     backCarried=null;held=burden;
     alignHeldVase(burden);
@@ -1272,13 +1492,13 @@
     deps()?.showToast?.('Carrying '+burden.displayName+' — Action 1: throw; Action 2: drop.',false);
     return true;
   }
-  function impactBackOnCarrierHit(cause='carrier-hit'){
+  function impactBackOnCarrierHit(cause='carrier-hit',actor=null){
     const burden=backCarried;
     if(!burden||burden.exploded)return false;
     const explosive=burden.kind==='shattercask'||burden.kind==='flameShattercask'||burden.kind==='soursap'
       ||burden.explodeOnCarrierHit===true||burden.data?.carryable?.explodeOnHit===true;
     if(!explosive)return false; // A witch-bomb's fuse continues, but an ordinary hit does not trigger it.
-    return detonate(burden,cause);
+    return detonate(burden,cause,actor);
   }
   function trackCarrierDamage(){
     const player=deps()?.player||null,receivedAt=Number(player?.lastAttackReceivedAt);
@@ -1291,11 +1511,11 @@
     // when enhanced Health absorbs the impact. Affliction ticks never write it.
     if(Number.isFinite(receivedAt)&&Number.isFinite(observedAttackAt)&&receivedAt>observedAttackAt){
       observedAttackAt=receivedAt;
-      impactBackOnCarrierHit('carrier-direct-hit');
+      if(window.ResourceSystem?.isLastReceivedDirectImpact?.(player)!==false) impactBackOnCarrierHit('carrier-direct-hit',window.ResourceSystem?.getLastDirectImpactActor?.(player));
     }else if(Number.isFinite(receivedAt))observedAttackAt=receivedAt;
   }
-  function transferBackToArea(mapId){
-    const burden=backCarried,targetScene=scene();
+  function transferBackToArea(mapId,burden=backCarried){
+    const targetScene=scene(); // Both hand-carried and back-stowed babies share the ordinary burden migration.
     if(!burden||burden.mapId===mapId||!mapId||!targetScene)return;
     const oldMapId=burden.mapId,oldId=burden.id; // Used to retire the original static spawn before changing the physical object's identity.
     const oldRecord=records.get(oldMapId);
@@ -1323,7 +1543,28 @@
     burden.mapId=mapId;
     burden.group.userData.shattercaskId=nextId;
     burden.group.userData.shattercaskMap=mapId;
+    try{burden.onTransfer?.(burden,oldMapId,mapId);}catch(error){console.warn('[burden] transfer callback failed',error);}
     lastEvent='carried '+nextId+' into '+mapId;
+  }
+  // Reuse the back-burden map migration for an NPC parent carrying a real infant burden.
+  function transferCarriedBurdenToArea(mapId, burden) {
+    if (!burden?.carried || !mapId || mapId !== area()) return false;
+    transferBackToArea(mapId, burden);
+    return burden.mapId === mapId;
+  }
+  // A zone scene may be rebuilt while a nonpersistent physical Burden lives on a family NPC.
+  // Repair only the registry entry; never create a duplicate Burden, move a held object, or reset its grip.
+  function rebindRegisteredBurden(burden) {
+    const mapId=area(),targetScene=scene();
+    if(!burden||burden.exploded||burden.mapId!==mapId||!targetScene)return false;
+    const existing=records.get(mapId);
+    if(existing?.scene===targetScene&&existing.vases.get(burden.id)===burden)return true;
+    const rec=recordFor(mapId,targetScene); // Shared scene identity already handles old-zone record invalidation.
+    const conflicting=rec.vases.get(burden.id);
+    if(conflicting&&conflicting!==burden&&!conflicting.exploded)return false;
+    rec.vases.set(burden.id,burden);
+    lastEvent='rebound Burden '+burden.id+' after scene rebuild';
+    return true;
   }
   // Takes the carried burden out of the player's hands without placing it anywhere; the caller owns
   // positioning it next (hanging it on a rope). Mirrors the hand-off in placeHeldBurdenOnSurface.
@@ -1375,7 +1616,7 @@
   }
   function retrievePlacedBurden(burden, anchor) {
     if (!burden || burden.exploded || !burden.plinthAttached || burden.group?.parent !== anchor || held || burden.mapId !== area()) return false;
-    window.ActionArcUI?.stowForCarry?.();
+    stowEquipmentForCarry();
     held = burden;
     burden.carried = true;
     burden.plinthAttached = false;
@@ -1449,32 +1690,53 @@
     const angle=Number(d?.getAimAngle?.()??p?.angle??0);
     return {x:Math.cos(angle),z:Math.sin(angle),source:'player-aim'};
   }
-  function resolveShatterCover(target,origin=null){
+  function throwSurfaceProfile(burden,fromY){
+    const bombs=window.HronalWitchBombs; // All three traditions use the same physical sphere landing profile.
+    if(!bombs?.isWitchBombKind?.(burden?.kind)||!burden.fallGroundY)return null;
+    const centerHeight=bombs.LANDING_CENTER_HEIGHT; // Ground preview and trajectory endpoint intentionally differ by this amount.
+    const landingAt=(x,z)=>{
+      const y=burden.fallGroundY({x,y:fromY,z,mapId:burden.mapId,cause:'player-throw'});
+      return Number.isFinite(y)?y:thrownGround(x,z)+centerHeight;
+    };
+    return {landingAt,groundAt:(x,z)=>landingAt(x,z)-centerHeight,centerHeight,radius:Number(burden.impactRadius)||.22};
+  }
+  function resolveShatterCover(target,origin=null,profile=null){
     if(!target)return null;
     const p=playerPosition(),d=deps();
     const hand=origin||held?.group?.getWorldPosition?.(new THREE.Vector3())
       ||(p?{x:p.x,y:thrownGround(p.x,p.z)+1.05,z:p.z}:null);
-    const requested={x:target.x,y:thrownGround(target.x,target.z),z:target.z}; // Shared world-height landing representation.
+    profile=profile||throwSurfaceProfile(held,hand?.y); // Resolve the same physical landing profile during preview and at release.
+    const groundAt=profile?.groundAt||thrownGround;
+    const landingAt=profile?.landingAt||groundAt;
+    const landingY=landingAt(target.x,target.z); // Fuse bombs retain their authored center height on a real floor.
+    const floorHit=profile&&target.surfaceHit&&Math.abs(target.y-(landingY-profile.centerHeight))<=.08;
+    const requested={x:target.x,y:target.surfaceHit&&!floorHit?target.y:landingY,z:target.z};
     const result=window.ThrowCoverTrajectory?.resolve?.(hand,requested,{
-      deps:d,tile:tileSize(),groundAt:thrownGround,
+      deps:d,tile:tileSize(),groundAt,landingAt,radius:profile?.radius,preserveContact:!!target.surfaceHit,
       flightPosition:window.AlchemyFlasks?.flightPosition,
     });
     if(aimingThrow){aimingThrow.coverBlocked=!!result?.blocked;aimingThrow.coverKind=result?.kind||null;}
-    return result?.target||requested;
+    return {...(result?.target||requested),surfaceHit:!!target.surfaceHit,requested};
   }
-  function throwTarget(){
+  function throwTarget(exact=false){
     const p=playerPosition(),d=deps();
     if(!p)return null;
-    if(aimingThrow?.manualTarget)return resolveShatterCover(aimingThrow.manualTarget);
+    const hand=held?.group?.getWorldPosition?.(new THREE.Vector3())||{x:p.x,y:thrownGround(p.x,p.z)+1.05,z:p.z}; // One socket sample per aim update.
+    const profile=throwSurfaceProfile(held,hand.y);
+    const groundAt=profile?.groundAt||thrownGround;
     const heading=throwHeading();
     let x=p.x+heading.x*3,z=p.z+heading.z*3;
     const ray=d?.getPlayerInteractionRay?.()||carryDeps()?.getPlayerInteractionRay?.()
       ||window.__hitboxDebug?.interactionRay;
+    const hasBlast=held?.kind==='shattercask'||held?.kind==='flameShattercask'||held?.kind==='soursap'||!!profile; // Only area-effect payloads use the new 3D targeting; ordinary carried objects keep their ground landing contract.
+    const hit=hasBlast?window.ThrowCoverTrajectory?.surfaceTarget?.(ray,hand,MAX_THROW_RADIUS,exact):null;
+    if(hit)return resolveShatterCover({...hit,surfaceHit:true},hand,profile);
+    if(aimingThrow?.manualTarget)return resolveShatterCover(aimingThrow.manualTarget);
     if(ray?.origin&&ray?.direction){
       let prev=null,found=false;
       for(let t=0;t<=36;t+=.22){
         const px=ray.origin.x+ray.direction.x*t,pz=ray.origin.z+ray.direction.z*t;
-        const gap=ray.origin.y+ray.direction.y*t-thrownGround(px,pz);
+        const gap=ray.origin.y+ray.direction.y*t-groundAt(px,pz);
         if(gap<=.035&&prev?.gap>.035){
           const ratio=prev.gap/(prev.gap-gap||1);
           x=prev.x+(px-prev.x)*ratio;z=prev.z+(pz-prev.z)*ratio;
@@ -1497,10 +1759,11 @@
       dx=x-p.x;dz=z-p.z;len=Math.hypot(dx,dz);
     }
     if(len>MAX_THROW_RADIUS){x=p.x+dx*MAX_THROW_RADIUS/len;z=p.z+dz*MAX_THROW_RADIUS/len;}
-    return resolveShatterCover({x,y:thrownGround(x,z),z});
+    return resolveShatterCover({x,y:groundAt(x,z),z},null,profile);
   }
   function showThrowRing(target){
-    if(!target||!THREE.RingGeometry||!THREE.MeshBasicMaterial)return;
+    if(!target||!THREE.MeshBasicMaterial)return;
+    if(!throwRing)throwRing=window.ThrowCoverTrajectory?.makeSpherePreview?.(THREE,0xffb45e);
     if(!throwRing){
       // Match the flask's filled, radially subdivided ground preview so the
       // entire blast footprint follows terrain rather than cutting into it.
@@ -1515,8 +1778,15 @@
     }
     const active=scene();if(!active)return;
     if(throwRing.parent!==active)active.add(throwRing);
-    const groundY=thrownGround(target.x,target.z); // Same landing surface used by the physical throw.
-    const previewRadius=held?.kind==='soursap'?FRUIT_RADIUS:held?.kind==='looseCrate'?1:RADIUS;
+    const isFuseBomb=window.HronalWitchBombs?.isWitchBombKind?.(held?.kind)&&held?.fallGroundY;
+    const previewRadius=isFuseBomb?window.HronalWitchBombs.BLAST_RADIUS:held?.kind==='soursap'?FRUIT_RADIUS:held?.kind==='looseCrate'?1:RADIUS;
+    if(throwRing.name==='throw_reticle_spherical_preview'){
+      const factor=held?.kind==='shattercask'||held?.kind==='flameShattercask'?flaskmasterFactor('shatterRadius'):1;
+      throwRing.position.set(target.x,target.y,target.z);throwRing.scale.setScalar(previewRadius*factor);throwRing.userData.radius=previewRadius*factor;throwRing.visible=true;return;
+    }
+    const profile=throwSurfaceProfile(held,held?.group?.getWorldPosition?.(new THREE.Vector3())?.y); // Legacy isolated preview fallback only.
+    const groundAt=profile?.groundAt||thrownGround;
+    const groundY=profile?target.y-profile.centerHeight:groundAt(target.x,target.z);
     const changed=throwRing.userData.targetX!==target.x||throwRing.userData.targetZ!==target.z
       ||throwRing.userData.groundY!==groundY
       ||throwRing.userData.radius!==previewRadius; // Resample only when the target or its terrain height changes.
@@ -1526,13 +1796,13 @@
       const positions=throwRing.geometry.attributes?.position; // Local Z becomes height after the ground-plane rotation.
       if(positions){
         for(let index=0;index<positions.count;index++){
-          positions.setZ(index,(thrownGround(target.x+positions.getX(index)*previewRadius,
+          positions.setZ(index,(groundAt(target.x+positions.getX(index)*previewRadius,
             target.z-positions.getY(index)*previewRadius)-groundY)/previewRadius);
         }
         positions.needsUpdate=true;
         throwRing.geometry.computeBoundingSphere?.();
       }
-      window.ThrowCoverTrajectory?.projectOutline?.(throwRing,previewRadius,groundY,thrownGround); // Both rings drape over elevated terrain.
+      window.ThrowCoverTrajectory?.projectOutline?.(throwRing,previewRadius,groundY,groundAt); // Both rings drape over elevated terrain.
       Object.assign(throwRing.userData,{targetX:target.x,targetZ:target.z,groundY,radius:previewRadius});
     }
     throwRing.visible=true;
@@ -1552,8 +1822,10 @@
     const length=Math.hypot(vx,vz)||1;
     const x=p.x+vx/length*range,z=p.z+vz/length*range;
     aimingThrow.manualTarget={x,y:thrownGround(x,z),z}; // Store raw drag aim; cover can change before release.
-    aimingThrow.target=resolveShatterCover(aimingThrow.manualTarget);
-    showThrowRing(aimingThrow.target);
+    if (!aimingThrow.target?.surfaceHit) {
+      aimingThrow.target=resolveShatterCover(aimingThrow.manualTarget);
+      showThrowRing(aimingThrow.target);
+    } // Manual drag is only the no-surface fallback.
   }
   function startShatterAim(){
     if(!held||aimingThrow)return false;
@@ -1567,7 +1839,7 @@
   }
   function releaseShatterAim(){
     if(!held||aimingThrow?.phase!=='aim')return false;
-    aimingThrow.target=throwTarget()||aimingThrow.target;
+    aimingThrow.target=throwTarget(true)||aimingThrow.target;
     showThrowRing(aimingThrow.target); // Release can land between the 75ms aim samples.
     if(aimingThrow.sharedPose)releaseSharedThrowVisual();
     aimingThrow.phase='releasing';aimingThrow.elapsed=0;
@@ -1587,15 +1859,17 @@
     // travel from the physical release position, not only from player center.
     const heading=throwHeading();
     const deltaX=target.x-origin.x,deltaZ=target.z-origin.z;
-    if(deltaX*heading.x+deltaZ*heading.z<.4){
+    if(!target.surfaceHit&&deltaX*heading.x+deltaZ*heading.z<.4){
       const distance=Math.min(MAX_THROW_RADIUS,Math.max(3,Math.hypot(deltaX,deltaZ)));
       target={x:origin.x+heading.x*distance,z:origin.z+heading.z*distance};
       target.y=thrownGround(target.x,target.z);
     }
-    target=resolveShatterCover(target,origin); // Live release socket and current cover own the final physical impact point.
+    const profile=throwSurfaceProfile(c,origin.y); // Freeze the story reference at release; live cover still follows the ballistic arc.
+    const raw=target.surfaceHit?{...target.requested,surfaceHit:true}:target;
+    target=raw.surfaceHit?raw:resolveShatterCover(raw,origin,profile); // Live sweep resolves exact surface contact; avoid duplicating the entire arc at launch.
     const active=records.get(c.mapId)?.scene||scene();
     if(!active)return false;
-    if(c.kind==='shattercask') c._flaskmasterSource = {power:flaskmasterFactor('shatterPower'),radius:flaskmasterFactor('shatterRadius'),rootId:c.id,origin:'player-throw'}; // Capture launch-time bonus before the equipment can change in flight.
+    if(c.kind==='shattercask'||c.kind==='flameShattercask') c._flaskmasterSource = {power:flaskmasterFactor('shatterPower'),radius:flaskmasterFactor('shatterRadius'),rootId:c.id,origin:'player-throw',responsibleActor:deps()?.player}; // Capture launch-time bonus before the equipment can change in flight.
     setHeldRearXray(null);
     active.add(c.group);c.group.position.copy(origin);
     c.group.quaternion.copy(quat);c.group.scale.copy(scale);
@@ -1603,9 +1877,10 @@
     if(backCarried)setHeldRearXray(backCarried);
     prompt();deps()?.refreshActionBar?.(); // Return the ordinary actions when the thrown cask leaves the hand.
     const distanceTiles=Math.hypot(target.x-origin.x,target.z-origin.z);
-    flight={vase:c,origin,target,distanceTiles,
+    flight={vase:c,origin,target,distanceTiles,profile,surfaceHit:!!raw.surfaceHit,
       duration:window.AlchemyFlasks?.flightDuration?.(distanceTiles)
         ??Math.min(.9,Math.max(.42,.42+distanceTiles*.034)),t:0};
+    try{c.onThrow?.(c,active);}catch(error){console.warn('[burden] throw callback failed',error);}
     lastEvent='launched ' + c.displayName + ' ' + c.id;
     return true;
   }
@@ -1635,12 +1910,21 @@
           f.origin.z+(f.target.z-f.origin.z)*ratio);
       }
       const coverHit=window.ThrowCoverTrajectory?.sweepFlight?.(f.origin,f.target,before,ratio,{
-        deps:deps(),tile:tileSize(),groundAt:thrownGround,
+        deps:deps(),tile:tileSize(),groundAt:f.profile?.groundAt||thrownGround,radius:f.profile?.radius,
         flightPosition:window.AlchemyFlasks?.flightPosition,
       }); // Same ballistic arc as the ground preview, even after a long frame.
       c.group.rotation.set(f.t*8,0,f.t*5);
       if(coverHit){
-        c.group.position.set(coverHit.x,thrownGround(coverHit.x,coverHit.z)+.12,coverHit.z); // Impact on the near side, never on the far side of cover.
+        if(f.profile){
+          // A live fuse survives a wall hit. Drop from the real contact height on the near side instead of teleporting to the ground story.
+          const dx=coverHit.x-f.origin.x,dz=coverHit.z-f.origin.z,distance=Math.hypot(dx,dz);
+          const backoff=distance>1e-6?Math.min(1,(f.profile.radius+.04)/distance):0;
+          c.group.position.set(coverHit.x-dx*backoff,coverHit.y,coverHit.z-dz*backoff);
+          flight=null;c.flying=false;
+          if(!releaseBurdenDownward(c,'throw-cover'))resolveDownwardImpact(c,'throw-cover-impact',c.group.position.y);
+          return;
+        }
+        c.group.position.set(coverHit.x,coverHit.y,coverHit.z); // Impact on the near side, never on the far side of cover.
         flight=null;
         detonate(c,'throw-cover-impact');
         if(!c.exploded){c.flying=false;refreshMeshBounds(c);}
@@ -1649,8 +1933,14 @@
       // There is no heldHandTarget after launch: hands stay on the player.
       if(ratio>=1) {
         flight=null;
-        detonate(c,'throw-impact'); // Custom Burdens resolve their own impact and may remain intact on ordinary ground.
-        if(!c.exploded){c.flying=false;refreshMeshBounds(c);}
+        if(f.profile&&f.surfaceHit&&Math.abs(f.target.y-f.profile.landingAt(f.target.x,f.target.z))>.08){
+          c.flying=false;
+          if(!releaseBurdenDownward(c,'throw-surface'))resolveDownwardImpact(c,'throw-ground-impact',f.target.y);
+        }else if(f.profile)resolveDownwardImpact(c,'throw-ground-impact',f.target.y); // Intact fuse bombs use their normal landing sound and hazard checks.
+        else {
+          detonate(c,'throw-impact'); // Other custom Burdens may also remain intact on ordinary ground.
+          if(!c.exploded){c.flying=false;c.col=Math.floor(c.group.position.x);c.row=Math.floor(c.group.position.z);refreshMeshBounds(c);}
+        }
       }
     }
   }
@@ -1668,13 +1958,18 @@
     Object.freeze({icon:'↗',label:'Throw Soursap Fruit',action:'shattercask_throw',inputAction:'action1',style:'primary',allowed:true}),
     Object.freeze({icon:'⬇',label:'Drop Soursap Fruit',action:'shattercask_drop',inputAction:'action2',style:'secondary',allowed:true}),
   ]); // Shares action IDs; only burden-specific labels and impact payload change.
+  const CARRIED_BABY_ACTION_BUTTONS=Object.freeze([
+    Object.freeze({icon:'↗',label:'Throw Baby',action:'shattercask_throw',inputAction:'action1',style:'primary',allowed:true}),
+    Object.freeze({icon:'⬇',label:'Put Baby Down',action:'shattercask_drop',inputAction:'action2',style:'secondary',allowed:true}),
+  ]); // Baby-specific labels; the same burden input IDs and motions do all the work.
   const HANG_ACTION_BUTTON=Object.freeze({icon:'↟',label:'Hang on Rope',action:'shattercask_drop',inputAction:'action2',style:'secondary',allowed:true});
   const CARRIED_HANG_ACTION_BUTTONS=Object.freeze([CARRIED_ACTION_BUTTONS[0],HANG_ACTION_BUTTON]);
   const CARRIED_FRUIT_HANG_ACTION_BUTTONS=Object.freeze([CARRIED_FRUIT_ACTION_BUTTONS[0],HANG_ACTION_BUTTON]);
   const CARRIED_CRATE_HANG_ACTION_BUTTONS=Object.freeze([CARRIED_CRATE_ACTION_BUTTONS[0],HANG_ACTION_BUTTON]);
   function actionButtons(){
     if(!held)return null;
-    const canHang=window.HangingRopes?.findHook?.(held); // The release action and its label share the same hook search.
+    const canHang=!held.noHang&&window.HangingRopes?.findHook?.(held); // Living burdens never become hanging puzzle payloads.
+    if(held.kind==='familyBaby')return CARRIED_BABY_ACTION_BUTTONS;
     if(held.kind==='soursap')return canHang?CARRIED_FRUIT_HANG_ACTION_BUTTONS:CARRIED_FRUIT_ACTION_BUTTONS;
     if(held.kind==='looseCrate')return canHang?CARRIED_CRATE_HANG_ACTION_BUTTONS:CARRIED_CRATE_ACTION_BUTTONS;
     return canHang?CARRIED_HANG_ACTION_BUTTONS:CARRIED_ACTION_BUTTONS;
@@ -1706,13 +2001,14 @@
   }
   function collectPile(pile) {
     if(!pile||!records.get(pile.mapId)?.piles.has(pile.id))return false;
+    const started=window.performance?.now?.() ?? Date.now(); // Used for the in-game pickup-duration diagnostic.
     const items=rubbleLoot(pile); // Canonical inventory keys, not descriptive stick/wood pseudo-items.
     grantLoot(items);
     records.get(pile.mapId).piles.delete(pile.id);
     pileHistory.get(pile.mapId)?.delete(pile.id);
     if(offeredPileId===pile.id)offeredPileId=null;
-    persistWorld();
-    syncPileVisuals(records.get(pile.mapId)); // Rebuild one instanced matrix batch on looting, never remove four separate meshes.
+    queuePileSave(); // The items are already awarded; storage waits for browser idle.
+    removePileVisual(records.get(pile.mapId),pile); // Touch four instance slots instead of the entire batch.
     lastEvent='looted '+pile.id;
     // Each blasted mine rock becomes exactly one rock pile, so collecting it
     // stands in for breaking that rock: it counts down the floor's remaining
@@ -1721,6 +2017,7 @@
     const summary=Object.entries(items).map(([item,count])=>count+' '+(gameDeps?.itemLabel?.(item)||item)).join(', ');
     deps()?.showToast?.('Collected '+summary+'.'+(revealed?' A hole leading deeper has been revealed!':''),true);
     deps()?.refreshActionBar?.();
+    lastPilePickupMs=Math.round((window.performance?.now?.() ?? Date.now())-started);
     return true;
   }
   // Aimed rubble is an ordinary action-arch context button (touch arch,
@@ -1762,7 +2059,7 @@
     return pile?collectPile(pile):false;
   }
   function interact() {
-    if(held)return window.HangingRopes?.tryHang?.(held)===true||drop(); // Near a rope with a free hook, the carry-release action hangs the burden on it.
+    if(held)return (!held.noHang&&window.HangingRopes?.tryHang?.(held)===true)||drop(); // Near a rope with a free hook, the carry-release action hangs the burden on it.
     const target=nearInteraction();
     if(target?.type==='vase')return pickUp(target.obj);
     if(target?.type==='cratePile')return !!window.CratePiles?.takeCrate?.(target.obj);
@@ -1831,7 +2128,7 @@
     const target=held?null:nearInteraction();
     const vase=target?.type==='vase'?target.obj:null;
     const crate=target?.type==='cratePile'?target.obj:null;
-    const hang=held&&window.HangingRopes?.findHook?.(held); // Refresh the input label when a hook enters or leaves reach.
+    const hang=held&&!held.noHang&&window.HangingRopes?.findHook?.(held); // Do not offer rope hooks for living carryables.
     const claim=held?'carried:'+held.id+(hang?':hang':''):vase?'vase:'+vase.id:crate?'crate:'+crate.id:'';
     if(claim!==promptClaim){
       if(held)window.WorldActionInputClaims?.setClaims?.('shattercask',[
@@ -1860,27 +2157,61 @@
   // per-frame sync cleared ~120ms later: the visible prompt flicker.
   function promptButtons() {
     if(held||!promptClaim)return null;
-    if(window.WorldActionInputClaims?.claimFor?.('interact')?.ownerId!=='shattercask')return null;
+    const device=window.ActionPromptUI?.getLastInputDevice?.()||'desktop'; // The displayed Shattercask pickup binding follows the active keyboard, controller, or touch input.
+    const toolSelectPickup=window.ActionPromptUI.requiresInteractFallback(device); // Shared controller Jump and touch input policy.
+    if(!toolSelectPickup&&window.WorldActionInputClaims?.claimFor?.('interact')?.ownerId!=='shattercask')return null;
     if(promptClaim.startsWith('crate:')){
       const p=playerPosition(),crate=p&&window.CratePiles?.nearestInteractable?.(area(),p.x,p.z);
-      return crate?.id===promptClaim.slice(6)?crate.promptButtons||null:null;
+      return !toolSelectPickup&&crate?.id===promptClaim.slice(6)?crate.promptButtons||null:null; // Crate piles do not support Tool Select, so never suggest that nonexistent shortcut.
     }
     const vase=promptClaim.startsWith('vase:')?records.get(area())?.vases.get(promptClaim.slice(5)):null;
-    return vase&&!vase.exploded&&!vase.carried?vase.promptButtons||null:null;
+    if(!vase||vase.exploded||vase.carried)return null;
+    if(!toolSelectPickup)return vase.promptButtons||null;
+    if(device==='controller'&&!window.ActionPromptUI.controllerActionAvailable('toolSelect',true))return null; // Require real Tool Select dispatch, not just a labeled controller binding.
+    if(facedShattercask()!==vase)return null; // The tool selector only picks up the faced target, not any nearby vase.
+    if(!vase.toolSelectPromptButtons)vase.toolSelectPromptButtons=Object.freeze([Object.freeze({
+      ...vase.promptButtons[0],inputAction:'toolSelect',touchInputLabel:'Tool Select',
+    })]); // Cached real pickup hint for touch and for controllers whose Interact is reserved by Jump.
+    return vase.toolSelectPromptButtons;
   }
   function baseHeight(col,row) {
     const d=deps(),t=tileSize();
     return Number(d?.worldSurfaceY?.((col+.5)*t,(row+.5)*t)) || 0;
   }
+  function takeBurst(kind) {
+    const fx=burstPool[kind].pop();
+    if(fx)burstPoolHits++;else burstPoolMisses++;
+    return fx||null;
+  }
+  function recycleBurst(fx) {
+    fx.group.parent?.remove(fx.group);fx.flash.parent?.remove(fx.flash);
+    const pool=burstPool[fx.kind];
+    if(pool.length<BURST_POOL_LIMIT){pool.push(fx);return;}
+    for(const mesh of fx.shardMeshes)mesh.dispose?.(); // Release retired instance buffers, never the shared source art.
+    fx.flash.material.dispose();
+  }
+  function resetBurstMatrices(fx) {
+    // Pool reuse must never display transforms from the previous blast on its first frame.
+    for(const part of fx.parts) {
+      fx.dummy.position.set(part.x,part.y,part.z);
+      fx.dummy.rotation.set(0,0,0);
+      fx.dummy.scale.setScalar(1);
+      fx.dummy.updateMatrix();
+      fx.shardMeshes[part.batch].setMatrixAt(part.index,fx.dummy.matrix);
+    }
+    for(const mesh of fx.shardMeshes) {
+      mesh.instanceMatrix.needsUpdate=true;
+      mesh.computeBoundingSphere?.(); // Reused instances may be attached at another world position.
+    }
+  }
   function shatterVisual(targetScene,x,z,y) {
-    // Hronal pillar's gold-angle instancing and gravity-driven shard spray,
-    // remapped to the vase's own pottery textures and colors, not fire colors.
-    const bodyCount=54,neckCount=DEBRIS_COUNT-bodyCount; // Separate textured shard batches preserve BOTH supplied material treatments.
+    // Reuse the cached textures AND the actual GPU instance buffers between pottery explosions.
+    const bodyCount=54,neckCount=DEBRIS_COUNT-bodyCount;
     if(!sharedBurstArt) {
       const loader=new THREE.TextureLoader(); // One texture upload per source material per page, never per explosion.
-      const bodyTexture=loader.load('assets/textures/boards.png'); // The user's original brown pottery surface.
-      const neckTexture=loader.load('assets/textures/carved_smooth.png'); // Separate lighter neck material.
-      textureBatchesCreated++; // Asset creation, not explosion count; stays at one during repeated blasts.
+      const bodyTexture=loader.load('assets/textures/boards.png');
+      const neckTexture=loader.load('assets/textures/carved_smooth.png');
+      textureBatchesCreated++;
       sharedBurstArt={
         geometries:[new THREE.TetrahedronGeometry(.11),new THREE.TetrahedronGeometry(.08)],
         materials:[
@@ -1888,40 +2219,66 @@
           new THREE.MeshBasicMaterial({color:0x8a6a3a,map:neckTexture,side:THREE.DoubleSide,transparent:true}),
         ],
         flashGeometry:new THREE.SphereGeometry(1,16,12),
-      }; // Shared draw assets are intentionally retained for subsequent charge blasts.
+      }; // Shared textures, source geometry and materials are intentionally retained.
     }
-    const shardMeshes=[
-      new THREE.InstancedMesh(sharedBurstArt.geometries[0],sharedBurstArt.materials[0],bodyCount),
-      new THREE.InstancedMesh(sharedBurstArt.geometries[1],sharedBurstArt.materials[1],neckCount),
-    ];
-    const group=new THREE.Group();group.position.set(x,y,z);
-    for(const mesh of shardMeshes){mesh.frustumCulled=false;group.add(mesh);}
-    targetScene.add(group);
-    const parts=[];
-    for(let i=0;i<DEBRIS_COUNT;i++) {
-      const angle=i*2.399963, speed=RADIUS*(.45+(i%8)/13);
-      parts.push({x:(i%7/6-.5)*.68,y:((i%17)/17)*.6,z:(Math.floor(i/7)%7/6-.5)*.63,
-        vx:Math.cos(angle)*speed,vz:Math.sin(angle)*speed,vy:2+(i%7)*.32,
-        batch:i<bodyCount?0:1,index:i<bodyCount?i:i-bodyCount});
+    let fx=takeBurst('pottery');
+    if(!fx){
+      const shardMeshes=[
+        new THREE.InstancedMesh(sharedBurstArt.geometries[0],sharedBurstArt.materials[0],bodyCount),
+        new THREE.InstancedMesh(sharedBurstArt.geometries[1],sharedBurstArt.materials[1],neckCount),
+      ];
+      const group=new THREE.Group();
+      for(const mesh of shardMeshes){mesh.frustumCulled=false;group.add(mesh);}
+      const flash=new THREE.Mesh(sharedBurstArt.flashGeometry,
+        new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.82,depthWrite:false,blending:THREE.AdditiveBlending}));
+      const parts=Array.from({length:DEBRIS_COUNT},(_,i)=>({x:0,y:0,z:0,vx:0,vy:0,vz:0,
+        batch:i<bodyCount?0:1,index:i<bodyCount?i:i-bodyCount}));
+      fx={kind:'pottery',group,shardMeshes,parts,flash,age:0,duration:1.25,dummy:new THREE.Object3D()};
     }
-    const flash=new THREE.Mesh(sharedBurstArt.flashGeometry,
-      new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.82,depthWrite:false,blending:THREE.AdditiveBlending}));
-    flash.position.set(x,y,z);flash.scale.setScalar(.15);targetScene.add(flash);
-    burstEffects.push({group,shardMeshes,parts,flash,age:0,duration:1.25,scene:targetScene,
-      dummy:new THREE.Object3D()}); // Two instanced meshes share the cached original body and neck surface textures.
-    window.AudioSystem?.playWeaponHitSfx?.('blunt',x*tileSize(),z*tileSize(),area(),undefined,'heavy');
+    fx.group.position.set(x,y,z);fx.flash.position.set(x,y,z);
+    fx.flash.scale.setScalar(.15);fx.flash.material.opacity=.82;fx.flash.visible=true;
+    fx.age=0;
+    for(let i=0;i<DEBRIS_COUNT;i++){
+      const part=fx.parts[i],angle=i*2.399963,speed=RADIUS*(.45+(i%8)/13);
+      part.x=(i%7/6-.5)*.68;part.y=((i%17)/17)*.6;part.z=(Math.floor(i/7)%7/6-.5)*.63;
+      part.vx=Math.cos(angle)*speed;part.vz=Math.sin(angle)*speed;part.vy=2+(i%7)*.32;
+    }
+    resetBurstMatrices(fx); // Initial pose must be valid before the renderer sees a recycled mesh.
+    targetScene.add(fx.group);targetScene.add(fx.flash);
+    burstEffects.push(fx);
+  }
+  // Offsets and dimensions of the fragments, laid low around a larger central chunk.
+  const ROCK_FRAGMENTS=[
+    [0,0,.42,.24,.36],[-.19,-.12,.28,.15,.24],[.16,-.15,.23,.13,.21],[.12,.18,.31,.17,.25],
+  ];
+  function writePileInstances(mesh,index,pile,transform) {
+    const x=pile.x??pile.col+.5,z=pile.z??pile.row+.5; // Preserve actual fruit impact positions.
+    const yaw=(pile.col*1.7+pile.row*2.3)%(Math.PI*2); // Vary stone layout by tile through blasts and save restores.
+    const cos=Math.cos(yaw),sin=Math.sin(yaw); // Rotate the whole rock pile as well as its individual pieces.
+    for(let i=0;i<4;i++){
+      if(pile.kind==='rock'){
+        const [dx,dz,width,height,depth]=ROCK_FRAGMENTS[i]; // Scaled stone blanks always extend a little into the ground.
+        transform.position.set(x+dx*cos-dz*sin,pile.y+height/2-.025,z+dx*sin+dz*cos);
+        transform.rotation.set(0,-yaw+i*1.8,0);
+        transform.scale.set(width,height,depth);
+      }else{
+        transform.position.set(x+Math.cos(i*1.8)*.15,pile.y+.09,z+Math.sin(i*1.8)*.15);
+        transform.rotation.set(0,0,pile.kind==='tree'?1.2+i*.08:0);
+        transform.scale.set(1,1,1);
+      }
+      transform.updateMatrix();
+      mesh.setMatrixAt(index*4+i,transform.matrix);
+    }
   }
   function syncPileVisuals(rec) {
     if(!rec)return;
-    if(!sharedPileArt?.rock)sharedPileArt={...sharedPileArt,
-      rock:{geometry:new THREE.DodecahedronGeometry(.18,0),
-        material:new THREE.MeshLambertMaterial({color:0x817b74})},
+    if(!sharedPileArt?.tree)sharedPileArt={...sharedPileArt,
       tree:{geometry:new THREE.CylinderGeometry(.045,.065,.55,5),
         material:new THREE.MeshLambertMaterial({color:0x7b5936})},
       fruit:{geometry:new THREE.DodecahedronGeometry(.10,0),
         material:new THREE.MeshLambertMaterial({color:0xd98e3b})},
     }; // Shared geometries/materials are never disposed with an individual pile.
-    const transform=new THREE.Object3D(); // Reused scratch for the complete rebuild, two GPU instance buffers maximum per area.
+    const transform=new THREE.Object3D(); // Reused scratch for the complete rebuild of the per-type instance buffers.
     for(const kind of ['rock','tree','fruit']){
       const piles=[];
       for(const pile of rec.piles.values())if(pile.kind===kind)piles.push(pile);
@@ -1930,29 +2287,41 @@
       if(!state&&needed===0)continue;
       if(!state||needed>state.capacity){
         const capacity=Math.max(16,needed,state?.capacity*2||0); // Doubles only on rare high-count blasts.
-        const mesh=new THREE.InstancedMesh(sharedPileArt[kind].geometry,sharedPileArt[kind].material,capacity);
+        const art=kind==='rock'?window.OreRockTextures.smallStoneArt(THREE):sharedPileArt[kind]; // Use the same textured stone as wilderness cairns.
+        const mesh=new THREE.InstancedMesh(art.geometry,art.material,capacity);
+        mesh.frustumCulled=false; // Area-wide debris batches have world-space instance offsets; r128 compatibility bounds cover only the source geometry.
+        if(kind==='rock')mesh.userData.terrainJigsawIgnore=true; // Keep the rock's own UVs.
         mesh.count=0;
         mesh.name='shattercask_'+kind+'_piles_instanced';
-        if(state)state.mesh.parent?.remove(state.mesh);
+        if(state){
+          state.mesh.parent?.remove(state.mesh);
+          state.mesh.dispose?.();
+        }
         rec.scene.add(mesh);
         state={mesh,capacity}; // One persistent mesh per debris type instead of four meshes per destroyed tile.
         rec.pileVisuals.set(kind,state);
       }
-      for(let p=0;p<piles.length;p++){
-        const pile=piles[p];
-        for(let i=0;i<4;i++){
-          transform.position.set((pile.x??pile.col+.5)+Math.cos(i*1.8)*.15,
-            pile.y+.09,(pile.z??pile.row+.5)+Math.sin(i*1.8)*.15);
-          transform.rotation.set(0,0,kind==='tree'?1.2+i*.08:0);
-          transform.scale.set(1,1,1);
-          transform.updateMatrix();
-          state.mesh.setMatrixAt(p*4+i,transform.matrix);
-        }
-      }
+      for(let p=0;p<piles.length;p++)writePileInstances(state.mesh,p,piles[p],transform);
       state.mesh.count=needed;
+      state.piles=piles; // Per-type dense visual order enables O(1) swap-removal.
+      state.indices=new Map(piles.map((pile,index)=>[pile.id,index])); // Instance-block index lookup for a collected pile.
       state.mesh.instanceMatrix.needsUpdate=true;
-      state.mesh.computeBoundingSphere?.(); // Keep normal camera frustum culling after matrix changes.
     }
+  }
+  function removePileVisual(rec,pile) {
+    const state=rec?.pileVisuals?.get(pile.kind);
+    const index=state?.indices?.get(pile.id);
+    if(index==null){syncPileVisuals(rec);return;} // Defensive compatibility with an older/reconstructed visual batch.
+    const tail=state.piles.pop();
+    state.indices.delete(pile.id);
+    if(tail && tail.id!==pile.id){
+      state.piles[index]=tail;
+      state.indices.set(tail.id,index);
+      writePileInstances(state.mesh,index,tail,new THREE.Object3D());
+    }
+    state.mesh.count=state.piles.length*4;
+    state.mesh.instanceMatrix.needsUpdate=true;
+    // Area-wide batches bypass frustum culling, so pickup needs no all-pile bounds scan.
   }
   function spawnPile(mapId,rec,col,row,kind,y,woodKey='pineLog',oreKey=null,sourceId=null,restoredId=null,impact=null) {
     const baseId=kind+'_'+col+'_'+row+(sourceId?'_'+sourceId:''); // Unique source keeps nearby fruit piles distinct.
@@ -1966,20 +2335,20 @@
     if(!pileHistory.has(mapId))pileHistory.set(mapId,new Map());
     pileHistory.get(mapId).set(id,{col,row,kind,woodKey,oreKey,x,z}); // Persist once after the full blast, not once per pile.
   }
-  function destroyTerrain(mapId,rec,x,z) {
+  function destroyTerrain(mapId,rec,x,z,height=null,radius=RADIUS) {
     // A blast may remove dozens of adjacent cave-wall tiles: regenerate their fused
     // geometry once after the complete destruction pass, not after every tile.
     const batch=window.CavernOreRocks?.withBatchedCuts;
-    return batch ? batch(()=>destroyTerrainTiles(mapId,rec,x,z)) : destroyTerrainTiles(mapId,rec,x,z);
+    return batch ? batch(()=>destroyTerrainTiles(mapId,rec,x,z,height,radius)) : destroyTerrainTiles(mapId,rec,x,z,height,radius);
   }
-  function destroyTerrainTiles(mapId,rec,x,z) {
+  function destroyTerrainTiles(mapId,rec,x,z,height=null,radius=RADIUS) {
     const g=grid(),types=deps()?.TileType || {};
-    if(!g)return 0;
+    if(!g||String(mapId)!==area()||rec?.scene!==scene())return 0; // Never mutate a new area's active grid after a lethal blast or transition.
     let count=0;
     const changedChunks=new Map(); // One zone visual refresh per affected 16x16 chunk rather than rebuilding 81 cells independently.
-    for(let row=Math.floor(z-RADIUS);row<=Math.ceil(z+RADIUS);row++)
-    for(let col=Math.floor(x-RADIUS);col<=Math.ceil(x+RADIUS);col++) {
-      if(Math.hypot(col+.5-x,row+.5-z)>RADIUS)continue;
+    for(let row=Math.floor(z-radius);row<=Math.ceil(z+radius);row++)
+    for(let col=Math.floor(x-radius);col<=Math.ceil(x+radius);col++) {
+      if(Math.hypot(col+.5-x,row+.5-z)>radius)continue;
       const tile=g[row]?.[col];
       if(!tile)continue;
       const kind=tile.rockKind==='diggableRockOre'||tile.caveSeparator||String(tile.type).toLowerCase()==='rock'
@@ -1989,6 +2358,9 @@
       // nodes, explodable separators, and harvestable trees may be destroyed.
       if(kind==='rock'&&tile.rockKind!=='diggableRockOre'&&!tile.caveSeparator)continue;
       const floor=baseHeight(col,row);
+      const top=window.ProjectileTileCover?.coverTop?.(tile,col,row); // Test the terrain feature's vertical extent, not an infinite column.
+      const dy=Number.isFinite(height)?Math.max(floor-height,height-(Number.isFinite(top)?Math.max(floor,top):floor+1),0):0;
+      if(Math.hypot(col+.5-x,dy,row+.5-z)>radius)continue;
       const priorType=tile.type;
       const oreKey=kind==='rock'?tile.oreKey||null:null; // Mine/zone ore nodes keep their ore in the rubble instead of vanishing.
       tile.type=types.GRASS||'grass';
@@ -2012,7 +2384,10 @@
       if(chunked) for(const cell of changedChunks.values())window.ZoneRegrowth?.refreshZoneGroundVisuals?.(mapId,cell.col,cell.row);
       else window.ZoneRegrowth?.refreshZoneGroundVisuals?.(mapId,Math.floor(x),Math.floor(z));
     }
-    if(count){syncPileVisuals(rec);persistWorld();} // Two debris draw calls, one batched persistence write per explosion.
+    if(count){
+      if(explosionBatchDepth){pendingRubbleVisuals.add(rec);explosionBatchDirty=true;}
+      else {syncPileVisuals(rec);persistWorld();}
+    } // Rebuild the instance matrices once per full recursive explosion chain.
     return count;
   }
   function restoreLooseFruit(mapId, rec) {
@@ -2072,40 +2447,101 @@
       else window.ZoneRegrowth?.refreshZoneGroundVisuals?.(mapId);
     }
   }
+  // Everyone a blast can hurt among the players: the local avatar and every co-op guest (ActorRegistry), or just
+  // deps.player where the registry is not loaded. A guest in the radius takes the blast like the host does.
+  function blastPlayers(d) {
+    const registered=window.ActorRegistry?.getPlayers?.();
+    return registered&&registered.length?registered:(d?.player?[d.player]:[]);
+  }
+  const isBlastPlayer=(d,actor)=>actor===d?.player||!!window.ActorRegistry?.isPlayer?.(actor);
+  // The victim is hurt through DamageAuthority (a guest through the remote-player route, never the local damagePlayer).
+  function hurtBlastPlayer(d,actor,damage,x,y,knockback,opts) {
+    if(window.DamageAuthority?.hit&&window.ActorRegistry?.isPlayer?.(actor))return window.DamageAuthority.hit(actor,damage,x,y,knockback,opts);
+    return d?.damagePlayer?.(damage,x,y,knockback,opts);
+  }
   function applyBlast(mapId,x,z,options={}) {
     const radius=Math.max(.1,Number(options.radius)||RADIUS);
     window.WorldEvents?.emit('blast',{scope:String(mapId),x,z,y:Number.isFinite(Number(options.y))?Number(options.y):undefined,radius,tag:options.tag||'blunt',sourceId:options.sourceId||null}); // Every explosion passes here, so subscribers (cracked props, mechanisms) see them all.
     const blastDamage=Math.max(0,Number(options.damage??DAMAGE)||0);
     const minimumDamage=Math.max(0,Number(options.minimumDamage??8)||0);
     const knockback=Math.max(0,Number(options.knockbackPxS??220)||0);
-    const d=deps(),t=tileSize(),players=d?.player,targets=[];
-    if(players)targets.push(players);
+    const d=deps(),t=tileSize(),targets=[];
+    for(const player of blastPlayers(d))targets.push(player);
     for(const actor of d?.hostileObjects||[])targets.push(actor);
     for(const actor of d?.npcWalkers||[])targets.push(actor);
+    for(const actor of options.extraTargets||[])targets.push(actor); // Ordinary flask query also supplies nearby companions.
     const seen=new Set();
+    const height=Number.isFinite(options.y)?options.y:thrownGround(x,z)+.3; // Compute the same blast center only once.
+    let affected=0; // Number of eligible actors hit, returned to flask impact diagnostics.
     for(const actor of targets) {
-      if(!actor||actor===options.excludeActor||seen.has(actor)||actor.health<=0||actor.areaId && actor.areaId!==mapId||actor.area&&actor.area!==mapId)continue;
+      if(!actor||actor===options.excludeActor||seen.has(actor)||actor.health<=0||(options.flaskBlast&&actor._denHidden)||actor.areaId && actor.areaId!==mapId||actor.area&&actor.area!==mapId||window.ActorRegistry?.isElsewhere?.(actor,mapId))continue;
       seen.add(actor);
       const ax=Number(actor.x)/t, az=Number(actor.y)/t;
       if(!Number.isFinite(ax)||!Number.isFinite(az))continue;
-      const dist=Math.hypot(ax-x,az-z);
-      if(dist>radius)continue;
+      const dist=window.ThrowCoverTrajectory?.actorDistance?.(actor,{x,y:height,z},t,d)??Math.hypot(ax-x,az-z);
+      if(!Number.isFinite(dist)||dist>radius)continue;
+      affected++;
       const damage=Math.max(minimumDamage,blastDamage*(1-.55*dist/radius));
-      const effects=options.afflictionBonuses||{bleedingHealth:.24,bruisedHealth:.18,woundedStamina:.22,shatteredStamina:.20};
+      const baseEffects=options.afflictionBonuses||{bleedingHealth:.24,bruisedHealth:.18,woundedStamina:.22,shatteredStamina:.20};
+      const scale=Number(options.afflictionScale)||1; // Initial shard buildup follows blast power, never a periodic tick.
+      const effects=scale===1?baseEffects:Object.fromEntries(Object.entries(baseEffects).map(([id,value])=>[id,value*scale]));
       const reason=String(options.reason||'Shattercask blast');
-      const opts={tag:options.tag||'blunt',environmental:true,reason,afflictionBonuses:effects,footingDamageMultiplier:Number(options.footingDamageMultiplier??1.5)};
-      if(actor===players)d?.damagePlayer?.(damage,x*t,z*t,knockback,opts);
-      else if(d?.hostileObjects?.has?.(actor))d?.damageCreature?.(actor,damage,x*t,z*t,knockback,opts);
+      const opts={tag:options.tag||'blunt',environmental:true,responsibleActor:Object.hasOwn(options,'responsibleActor')?options.responsibleActor:options.killCreditAttacker??null,damageSource:'blast',killCreditAttacker:options.killCreditAttacker||null,reason,afflictionBonuses:effects,footingDamageMultiplier:Number(options.footingDamageMultiplier??1.5),...(options.flaskBlast?{attacker:options.responsibleActor??null,ranged:true}: {})}; // Attribution is reward-only; blast combat modifiers stay environmental.
+      if(isBlastPlayer(d,actor))hurtBlastPlayer(d,actor,damage,x*t,z*t,knockback,opts);
+      else if(d?.hostileObjects?.has?.(actor)||(options.flaskBlast&&actor.isCompanion))d?.damageCreature?.(actor,damage,x*t,z*t,knockback,opts);
       else window.ResourceSystem?.applyDamage?.(actor,damage,opts);
-      if(Number(options.burningHealth)>0)window.ResourceSystem?.addAffliction?.(actor,'burningHealth',Number(options.burningHealth));
+      if(Number(options.burningHealth)>0){
+        const added=window.ResourceSystem?.addAffliction?.(actor,'burningHealth',Number(options.burningHealth)); // Actual successful buildup, not requested fire strength.
+        window.ResourceSystem?.recordCombatImpact?.(actor,opts,added);
+        window.PlayerDowned?.recordDamageContribution?.(actor,opts,added);
+      }
       const footingLoss=options.footingDamage!==undefined
         ?Math.max(0,Number(options.footingDamage)*(1-dist/radius))
         :Math.max(8,24*(1-dist/radius)); // Preserve Shattercask's original minimum Footing loss unless a new blast explicitly overrides it.
       const footingScale=Math.max(0,Number(options.footingDamageScale)||1); // Flaskmaster boosts combat Footing impacts, never terrain destruction.
-      window.ResourceSystem?.spendFooting?.(actor,footingLoss*footingScale,reason);
+      const footingLost=window.ResourceSystem?.spendFooting?.(actor,footingLoss*footingScale,reason); // Actual extra blast Footing loss after mitigation.
+      if(options.flaskBlast&&footingLost>0){
+        const popup=window.WorldPopupText; // Reuse local combat ownership and target anchor; direct Health and attack afflictions already report themselves.
+        if(popup?.isLocalCombatSource?.(opts.attacker))popup.showCombatEffect?.(actor,'footing',footingLost,true,'flask');
+      }
+    }
+    return affected;
+  }
+  function finishExplosionBatch() {
+    explosionBatchDepth--;
+    if(explosionBatchDepth===0) {
+      try {
+        for(const record of pendingRubbleVisuals){syncPileVisuals(record);blastRubbleRebuilds++;}
+      } finally {
+        // Even an out-of-memory visual rebuild must not skip saving destroyed terrain.
+        pendingRubbleVisuals.clear();
+        if(explosionBatchDirty){explosionBatchDirty=false;persistWorld();}
+      }
     }
   }
-  function triggerBurdenBlastAt(mapId,x,z,radius,ignoreId='',source=null) { // Preserve the initial player-owned flask bonus along each physical Shattercask chain.
+
+  function blastFromFlask(mapId,x,z,options={}) {
+    // The active grid belongs to the current area only; never cut a departed map's tiles.
+    if(String(mapId)!==area()||![x,z,options.y,options.radius,options.terrainRadius,options.damage].every(Number.isFinite)||options.radius<=0||options.terrainRadius<=0||options.damage<0)return 0;
+    // The shared flask shatter cue has already fired; request the blast layer before terrain work.
+    if(window.AudioSystem?.playObjectSfxKeyAt)window.AudioSystem.playObjectSfxKeyAt('shattercaskBlast',x,z,mapId,options.y,{earshotTiles:12,volumeScale:.65,pitch:1.2});
+    else window.AudioSystem?.playObjectSfxKey?.('shattercaskBlast',.65,1.2);
+    loadPersistence(); // A first impact can precede the ordinary 140ms area poll.
+    const targetScene=scene(); // Never reuse an evicted scene's rubble record.
+    const rec=targetScene?recordFor(String(mapId),targetScene):null;
+    explosionBatchDepth++;
+    try {
+      const cleared=rec?destroyTerrain(String(mapId),rec,x,z,options.y,Math.min(RADIUS,options.terrainRadius)):0;
+      // Clear and register terrain before damage can synchronously respawn the player in another area.
+      const affected=applyBlast(mapId,x,z,{...options,flaskBlast:true});
+      if(String(mapId)===area()&&scene()===targetScene)triggerBurdenBlastAt(mapId,x,z,options.radius,'',options.responsibleActor,options.y);
+      lastEvent='Blasting Flask: terrain='+cleared+', actors='+affected;
+      window.__farmLog?.('[shattercask] '+lastEvent,'world');
+      return affected;
+    } finally {finishExplosionBatch();}
+  }
+
+  function triggerBurdenBlastAt(mapId,x,z,radius,ignoreId='',source=null,height=null) { // Preserve the initial player-owned flask bonus along each physical Shattercask chain.
     const rec=records.get(String(mapId));
     if(!rec?.vases)return 0;
     const limit=Math.max(0,Number(radius)||0),hit=[];
@@ -2113,31 +2549,28 @@
       if(!burden||burden.id===ignoreId||burden.exploded||burden.carried||burden.flying||!burden.group?.parent)continue;
       burden.group.updateWorldMatrix?.(true,true);
       const world=burden.group.getWorldPosition?.(new THREE.Vector3())||burden.group.position; // Provisional Burdens without a stable world matrix still remain valid chain targets.
-      if(world&&Math.hypot(world.x-x,world.z-z)<=limit)hit.push(burden);
+      if(world&&Math.hypot(world.x-x,Number.isFinite(height)?world.y-height:0,world.z-z)<=limit)hit.push(burden);
     }
     let count=0;
     for(const burden of hit) {
       if(burden.kind==='shattercask'||burden.kind==='flameShattercask'){if(detonate(burden,'chain-blast',source))count++;} // Witch-bomb and other non-Shattercask secondary effects never inherit the trinket.
-      else if(window.HronalWitchBombs?.isWitchBombKind?.(burden.kind)||burden.kind==='hronalWitchBomb') {
-        const handler=burden.impactHandler||BURDEN_IMPACT_HANDLERS.get(burden.kind);
-        if(typeof handler==='function'&&handler(burden,'witch-bomb-chain')!==false)count++;
-      }
+      // Witch-bombs are fuse-only; neighboring blasts do not trigger them.
     }
     return count;
   }
 
-  function applyFruitBlast(mapId,x,z) {
-    const d=deps(),tile=tileSize(),player=d?.player;
-    const targets=[player,...(d?.hostileObjects||[]),...(d?.npcWalkers||[])];
+  function applyFruitBlast(mapId,x,z,y) {
+    const d=deps(),tile=tileSize();
+    const targets=[...blastPlayers(d),...(d?.hostileObjects||[]),...(d?.npcWalkers||[])];
     const seen=new Set();
     for(const actor of targets) {
-      if(!actor||seen.has(actor)||actor.health<=0||(actor.areaId&&actor.areaId!==mapId)||(actor.area&&actor.area!==mapId))continue;
+      if(!actor||seen.has(actor)||actor.health<=0||(actor.areaId&&actor.areaId!==mapId)||(actor.area&&actor.area!==mapId)||window.ActorRegistry?.isElsewhere?.(actor,mapId))continue;
       seen.add(actor);
-      const dist=Math.hypot(Number(actor.x)/tile-x,Number(actor.y)/tile-z);
+      const dist=window.ThrowCoverTrajectory?.actorDistance?.(actor,{x,y,z},tile,d)??Math.hypot(Number(actor.x)/tile-x,Number(actor.y)/tile-z);
       if(!Number.isFinite(dist)||dist>FRUIT_RADIUS)continue;
       const damage=Math.max(2,FRUIT_DAMAGE*(1-.65*dist/FRUIT_RADIUS));
       const opts={tag:'blunt',environmental:true,reason:'Soursap Fruit impact'};
-      if(actor===player)d?.damagePlayer?.(damage,x*tile,z*tile,125,opts);
+      if(isBlastPlayer(d,actor))hurtBlastPlayer(d,actor,damage,x*tile,z*tile,125,opts);
       else if(d?.hostileObjects?.has?.(actor))d?.damageCreature?.(actor,damage,x*tile,z*tile,125,opts);
       else window.ResourceSystem?.applyDamage?.(actor,damage,opts);
       window.ResourceSystem?.spendFooting?.(actor,Math.max(5,15*(1-dist/FRUIT_RADIUS)),'Soursap impact');
@@ -2147,34 +2580,42 @@
   }
   function fruitBurstVisual(targetScene,x,z,y) {
     if(!targetScene)return;
-    // Same cheap instanced spray update as Shattercask debris, but amber flesh rather than pottery.
+    // Fruit uses the same bounded effect pool as pottery, with its own material and smaller spray.
     if(!sharedPileArt)sharedPileArt={};
     if(!sharedPileArt.fruitBurst)sharedPileArt.fruitBurst={
       geometry:new THREE.DodecahedronGeometry(.10,0),
       material:new THREE.MeshLambertMaterial({color:0xd98e3b}),
       flashGeometry:new THREE.SphereGeometry(1,12,8),
     };
-    const count=24,art=sharedPileArt.fruitBurst;
-    const spray=new THREE.InstancedMesh(art.geometry,art.material,count);
-    const group=new THREE.Group();group.position.set(x,y,z);group.add(spray);targetScene.add(group);
-    const flash=new THREE.Mesh(art.flashGeometry,new THREE.MeshBasicMaterial({
-      color:0xd4d96b,transparent:true,opacity:.7,depthWrite:false,blending:THREE.AdditiveBlending}));
-    flash.position.set(x,y,z);flash.scale.setScalar(.15);targetScene.add(flash);
-    const parts=[];
-    for(let i=0;i<count;i++){
-      const angle=i*2.399963;
-      parts.push({x:0,y:0,z:0,vx:Math.cos(angle)*(1.5+i%5*.28),
-        vz:Math.sin(angle)*(1.5+i%5*.28),vy:1.4+(i%7)*.18,batch:0,index:i});
+    let fx=takeBurst('fruit');
+    if(!fx){
+      const art=sharedPileArt.fruitBurst,count=24;
+      const spray=new THREE.InstancedMesh(art.geometry,art.material,count);
+      const group=new THREE.Group();group.add(spray);
+      const flash=new THREE.Mesh(art.flashGeometry,new THREE.MeshBasicMaterial({
+        color:0xd4d96b,transparent:true,opacity:.7,depthWrite:false,blending:THREE.AdditiveBlending}));
+      const parts=Array.from({length:count},(_,i)=>({x:0,y:0,z:0,vx:0,vy:0,vz:0,batch:0,index:i}));
+      fx={kind:'fruit',group,shardMeshes:[spray],parts,flash,age:0,duration:.90,radius:FRUIT_RADIUS,
+        dummy:new THREE.Object3D()};
     }
-    burstEffects.push({group,shardMeshes:[spray],parts,flash,age:0,duration:.90,radius:FRUIT_RADIUS,
-      dummy:new THREE.Object3D()});
+    fx.group.position.set(x,y,z);fx.flash.position.set(x,y,z);
+    fx.flash.scale.setScalar(.15);fx.flash.material.opacity=.7;fx.flash.visible=true;
+    fx.age=0;
+    for(let i=0;i<fx.parts.length;i++){
+      const part=fx.parts[i],angle=i*2.399963,speed=1.5+(i%5)*.28;
+      part.x=0;part.y=0;part.z=0;
+      part.vx=Math.cos(angle)*speed;part.vz=Math.sin(angle)*speed;part.vy=1.4+(i%7)*.18;
+    }
+    resetBurstMatrices(fx);
+    targetScene.add(fx.group);targetScene.add(fx.flash);
+    burstEffects.push(fx);
   }
   function detonateFruit(fruit,cause) {
     if(!fruit||fruit.exploded)return false;
     fruit.group.updateWorldMatrix?.(true,true);
     const world=fruit.group.getWorldPosition(new THREE.Vector3());
     const carrierImpact=backCarrierPosition(fruit);
-    if(carrierImpact){world.x=carrierImpact.x;world.z=carrierImpact.z;backCarried=null;setHeldRearXray(null);if(held)setHeldRearXray(held);deps()?.refreshActionBar?.();}
+    if(carrierImpact){world.x=carrierImpact.x;world.y=carrierImpact.y;world.z=carrierImpact.z;backCarried=null;setHeldRearXray(null);if(held)setHeldRearXray(held);deps()?.refreshActionBar?.();}
     if(held===fruit){held=null;cancelShatterAim();setHeldRearXray(null);if(backCarried)setHeldRearXray(backCarried);prompt();deps()?.refreshActionBar?.();}
     fallingFruits.delete(fruit.id);
     looseFruitHistory.get(fruit.mapId)?.delete(fruit.id);
@@ -2183,10 +2624,10 @@
     markFruitHarvested(fruit);
     fruit.group.parent?.remove(fruit.group);
     rec?.vases.delete(fruit.id);
-    const x=world.x,z=world.z,y=thrownGround(x,z)+.16;
+    const x=world.x,z=world.z,y=world.y;
     fruitBurstVisual(rec?.scene||scene(),x,z,y);
-    window.AudioSystem?.playSoursapBurstSfx?.(x*tileSize(),z*tileSize(),fruit.mapId); // Every explosion, including off-scene visual fallback, uses the actual fruit's area for positional audio.
-    applyFruitBlast(fruit.mapId,x,z);
+    window.AudioSystem?.playSoursapBurstSfx?.(x*tileSize(),z*tileSize(),fruit.mapId,y); // Every explosion, including off-scene visual fallback, uses the actual fruit's area for positional audio.
+    applyFruitBlast(fruit.mapId,x,z,y);
     if(rec){
       const col=Math.floor(x),row=Math.floor(z);
       spawnPile(fruit.mapId,rec,col,row,'fruit',thrownGround(x,z),'pineLog',null,fruit.id,null,{x,z});
@@ -2198,46 +2639,67 @@
   }
   function detonate(cask,cause='weapon',attacker=null) {
     if(!cask||cask.exploded)return false;
+    if(cask.invulnerable && !String(cause).startsWith('throw-')) return false; // Impacts may land, but attacks and chain blasts never hurt a baby.
     if(cask.kind!=='soursap'&&cask.kind!=='shattercask'&&cask.kind!=='flameShattercask') {
       const handler=cask.impactHandler||BURDEN_IMPACT_HANDLERS.get(cask.kind)||cask.data?.carryable?.impactHandler;
       return typeof handler==='function'?handler(cask,cause,attacker)!==false:false; // Future physical Burdens own their impact; they are never mistaken for explosive pottery.
     }
     if(cask.kind==='soursap')return detonateFruit(cask,cause);
-    const attribution=(attacker&&typeof attacker==='object'&&attacker.rootId?attacker:null)||(cause==='throw-impact'?cask._flaskmasterSource:null); // Actor references and environmental hits cannot claim player equipment.
+    const incomingRoot=attacker&&typeof attacker==='object'&&attacker.rootId&&Number.isFinite(attacker.power)&&Number.isFinite(attacker.radius)?attacker:null; // A chain carries the root snapshot unchanged.
+    const throwRoot=String(cause).startsWith('throw-')?cask._flaskmasterSource:null; // Ground, cover and area-exit impacts share launch ownership.
+    const attribution=incomingRoot||throwRoot||(attacker?{rootId:cask.id,origin:cause,responsibleActor:attacker,
+      power:window.TrinketSystem?.statMultiplier?.(attacker,'shatterPower')||1,
+      radius:window.TrinketSystem?.statMultiplier?.(attacker,'shatterRadius')||1}:null); // NPCs use only their own cached stats.
     const flaskmasterPower=Math.max(1,Number(attribution?.power)||1); // Composed once at the root and snapshotted for a blast chain.
     const flaskmasterRadius=Math.max(1,Number(attribution?.radius)||1); // A subsequent gear swap cannot boost or weaken a fired Shattercask.
     cask.exploded=true;
-    window.AudioSystem?.playObjectSfxKey?.('shattercaskBlast'); // Central detonation gate covers thrown impacts and weapon-triggered blasts exactly once.
+    explosionBatchDepth++; // Includes recursive chain reactions until the outermost charge returns.
+    try {
     if(held===cask){cancelShatterAim();held=null;setHeldRearXray(null);if(backCarried)setHeldRearXray(backCarried);prompt();deps()?.refreshActionBar?.();}
     if(flight?.vase===cask)flight=null;
     const rec=records.get(cask.mapId);
     const carrierImpact=backCarrierPosition(cask); // Hit-triggered charges explode at the carrier's exact tile position.
     const impact={x:cask.group.position.x,y:cask.group.position.y,z:cask.group.position.z};
-    if((cask.carried||cask.flying||cask.plinthAttached)&&cask.group.getWorldPosition&&carriedWorldPosition){
+    if((cask.carried||cask.flying||cask.plinthAttached||cask.hanging)&&cask.group.getWorldPosition&&carriedWorldPosition){
+      cask.group.updateWorldMatrix?.(true,false);
       const world=cask.group.getWorldPosition(carriedWorldPosition);
       impact.x=world.x;impact.y=world.y;impact.z=world.z;
     }
     if(carrierImpact){impact.x=carrierImpact.x;impact.y=carrierImpact.y;impact.z=carrierImpact.z;
       backCarried=null;setHeldRearXray(null);if(held)setHeldRearXray(held);deps()?.refreshActionBar?.();}
+    const x=impact.x,z=impact.z;
+    const y=(carrierImpact||cask.carried||cask.flying||cask.plinthAttached||cask.hanging)?impact.y:baseHeight(cask.col,cask.row)+.30; // An attached charge explodes at its live surface position.
+    // Only genuine thrown contacts share the flask's initial shatter cue; weapon, chain and area-exit detonations retain their own sound.
+    if(cause==='throw-impact'||cause==='throw-cover-impact') {
+      if(window.AudioSystem?.playObjectSfxKeyAt) window.AudioSystem.playObjectSfxKeyAt('flaskImpact',x,z,cask.mapId,y,{earshotTiles:18});
+      else window.AudioSystem?.playObjectSfxKey?.('flaskImpact');
+    }
+    if (window.AudioSystem?.playObjectSfxKeyAt) window.AudioSystem.playObjectSfxKeyAt('shattercaskBlast',x,z,cask.mapId,y,{earshotTiles:18}); // Shared positional HRTF and environmental wet bus, with no extra echo copy.
+    else window.AudioSystem?.playObjectSfxKey?.('shattercaskBlast'); // Mock/old-audio fallback keeps one blast cue.
+    window.AudioSystem?.playWeaponHitSfx?.('blunt',x*tileSize(),z*tileSize(),cask.mapId,undefined,'medium',false,y); // The actual blast owns the impact cue, not the visible area's renderer.
     cask.group.parent?.remove(cask.group);
     disposeEmitters(cask);
     rec?.vases.delete(cask.id);
     saveConsumed(cask.mapId+':'+cask.id);
-    const x=impact.x,z=impact.z;
-    const y=(cask.carried||cask.flying||cask.plinthAttached)?impact.y:baseHeight(cask.col,cask.row)+.30; // An attached charge explodes at its live surface position.
     shatterVisual(rec?.scene||scene(),x,z,y);
     const isFlame=cask.kind==='flameShattercask'; // Same blast/throw/pickup lifecycle; only the payload changes.
-    applyBlast(cask.mapId,x,z,{radius:RADIUS*flaskmasterRadius,damage:DAMAGE*flaskmasterPower,
+    const responsibleActor=attribution&&Object.hasOwn(attribution,'responsibleActor')?attribution.responsibleActor:attribution?.rootId&&String(attribution.origin).startsWith('player-')?deps()?.player:attacker&&!incomingRoot?attacker:null; // Legacy player snapshots remain compatible.
+    const killCreditAttacker=responsibleActor; // Reward authority determines eligibility; no enemy is converted into the local player.
+    applyBlast(cask.mapId,x,z,{y,radius:RADIUS*flaskmasterRadius,damage:DAMAGE*flaskmasterPower,
       minimumDamage:8*flaskmasterPower,footingDamageScale:flaskmasterPower,
-      ...(isFlame?{tag:'fire',reason:'Flame Shattercask',burningHealth:26}:{})});
-    if(isFlame)window.PersistentGroundFire?.ignite?.({area:cask.mapId,x,z,y:baseHeight(Math.floor(x),Math.floor(z)),
-      radius:2.3,seconds:12,source:'flameShattercask'});
-    lastBlastAttribution={id:cask.id,cause,rootId:attribution?.rootId||null,origin:attribution?.origin||'unattributed',power:flaskmasterPower,radius:flaskmasterRadius}; // Exposes player-only chain origin in the game's mobile diagnostics.
-    const cleared=destroyTerrain(cask.mapId,rec,x,z); // The environmental terrain-clearing radius remains at its unmodified setting.
-    triggerBurdenBlastAt(cask.mapId,x,z,RADIUS*flaskmasterRadius,cask.id,attribution); // A marked-exploded root cannot recursively detonate twice.
+      killCreditAttacker,responsibleActor,sourceId:cask.id,afflictionScale:flaskmasterPower,
+      ...(isFlame?{tag:'fire',reason:'Flame Shattercask',burningHealth:26*flaskmasterPower}:{})});
+    if(isFlame)window.PersistentGroundFire?.ignite?.({area:cask.mapId,x,z,y,
+      radius:2.3,ignitionRadius:RADIUS*flaskmasterRadius,seconds:12,projectDown:true,source:'flameShattercask',killCreditAttacker});
+    lastBlastAttribution={id:cask.id,cause,rootId:attribution?.rootId||null,origin:attribution?.origin||'unattributed',actorId:responsibleActor?.id||null,power:flaskmasterPower,radius:flaskmasterRadius}; // Exposes player-only chain origin in the game's mobile diagnostics.
+    const cleared=destroyTerrain(cask.mapId,rec,x,z,y); // The environmental terrain-clearing radius remains at its unmodified setting.
+    triggerBurdenBlastAt(cask.mapId,x,z,RADIUS*flaskmasterRadius,cask.id,attribution||killCreditAttacker,y); // A marked-exploded root cannot recursively detonate twice.
     lastEvent='blast '+cask.id+' via '+cause+', terrain='+cleared;
     window.__farmLog?.('[shattercask] '+lastEvent,'world');
     return true;
+    } finally {
+      finishExplosionBatch();
+    }
   }
   function sweepMelee(opts={}) {
     if(!opts.actor||!(opts.rangePx>0))return;
@@ -2245,31 +2707,55 @@
     const collider=window.Combat?.meleeColliderVolume?.(opts.actor,opts);
     if(!collider)return;
     window.CratePiles?.sweepMelee?.(collider,opts);
+    const stamp=Number(opts.actor?.lungeOriginMs); // Shared attack identity for suppressing a repeated lunge/strike on the same burden.
     for(const vase of allActive().values()) {
       // Hanging Soursap must be plucked from its branch or knocked down by a
       // ranged projectile; a melee swing through the canopy cannot bypass the fall.
-      if(vase.exploded||vase.carried||vase.hanging)continue;
+      if(vase.exploded||vase.carried||vase.invulnerable||(vase.hanging&&vase.kind==='soursap'))continue; // Rope and ceiling burdens are strikeable; hanging Soursap still requires a fall.
+      if(Number.isFinite(stamp) && stamp>0
+        && vase.lastLungeContactStamp===stamp
+        && typeof performance!=='undefined' && performance.now()-stamp<800)continue;
+      const directLungeContact=!!(opts.lungeContact && opts.targetBurden===vase); // Exact Targetables collision takes precedence over the older radius approximation.
       const box=worldHitbox(vase);
       const cx=box?(box.min.x+box.max.x)/2:vase.col+.5;
       const cz=box?(box.min.z+box.max.z)/2:vase.row+.5;
       const centerY=box?(box.min.y+box.max.y)/2:baseHeight(vase.col,vase.row)+.35;
-      const radius=box?Math.hypot(box.max.x-box.min.x,box.max.z-box.min.z)/2:.3;
-      const height=box?(box.max.y-box.min.y)/2:.40;
-      const dx=cx-collider.origin.x,dz=cz-collider.origin.z;
-      const radial=Math.hypot(dx,dz);
-      if(radial>collider.horizontalRangeWorld+radius)continue;
-      const delta=Math.abs(Math.atan2(Math.sin(Math.atan2(dz,dx)-collider.yaw),Math.cos(Math.atan2(dz,dx)-collider.yaw)));
-      if(delta>(collider.halfConeRad||.5)+.10)continue;
-      const expectedY=collider.origin.y+collider.verticalRiseWorld*radial/Math.max(.1,collider.horizontalRangeWorld);
-      if(Math.abs(expectedY-centerY)>collider.halfHeightWorld+height)continue;
+      if(!directLungeContact && opts.lungeContact && typeof window.Combat?.meleeHit==='function'
+        && typeof window.Targetables?.makeActor==='function') {
+        const candidate=targetableFor(vase).toActor(); // Cached actor uses the same Box3 melee test as the lunge-stop probe.
+        if(!window.Combat.meleeHit(opts.actor,candidate,{...opts,debug:false}))continue;
+      } else if(!directLungeContact && collider.shape==='oblate-spheroid') {
+        const bounds=box||{min:{x:cx-.3,y:centerY-.40,z:cz-.3},max:{x:cx+.3,y:centerY+.40,z:cz+.3}};
+        if(!window.Combat.oblateIntersectsBox(collider,bounds))continue;
+      } else if(!directLungeContact) {
+        const radius=box?Math.hypot(box.max.x-box.min.x,box.max.z-box.min.z)/2:.3;
+        const height=box?(box.max.y-box.min.y)/2:.40;
+        const dx=cx-collider.origin.x,dz=cz-collider.origin.z;
+        const radial=Math.hypot(dx,dz);
+        if(radial>collider.horizontalRangeWorld+radius)continue;
+        const delta=Math.abs(Math.atan2(Math.sin(Math.atan2(dz,dx)-collider.yaw),Math.cos(Math.atan2(dz,dx)-collider.yaw)));
+        if(delta>(collider.halfConeRad||.5)+.10)continue;
+        const expectedY=collider.origin.y+collider.verticalRiseWorld*radial/Math.max(.1,collider.horizontalRangeWorld);
+        if(Math.abs(expectedY-centerY)>collider.halfHeightWorld+height)continue;
+      }
+      const witchBomb=window.HronalWitchBombs?.isWitchBombKind?.(vase.kind); // Loose bombs halt the lunge, but only the committed strike applies its actual knockback.
+      if(witchBomb&&!vase.hanging&&(vase.flying||vase.plinthAttached||opts.lungeContact||opts.skipWitchBombs))continue;
+      if(opts.lungeContact && Number.isFinite(stamp) && stamp>0)vase.lastLungeContactStamp=stamp;
       window.WorldEvents?.emit('struck',{scope:vase.mapId,targetId:vase.id,targetKind:'burden',burdenKind:vase.kind,source:'melee',attackerId:opts.actor?.id||null,x:cx,y:centerY,z:cz});
       if(typeof vase.strikeHandler==='function') { // A burden that handles its own strikes (hanging on a rope: it swings) is not detonated by them.
         let handled=false;
         try{handled=vase.strikeHandler(vase,{attacker:opts.actor,source:'melee'})===true;}catch(error){console.warn('[burden] strike handler failed',error);}
-        if(handled)break;
+        if(handled){if(!opts.lungeContact)break;continue;} // One lunge AOE can swing more than one rope burden.
       }
-      const source=opts.actor===deps()?.player?{power:flaskmasterFactor('shatterPower'),radius:flaskmasterFactor('shatterRadius'),rootId:vase.id,origin:'player-melee'}:opts.actor; // Existing non-player strike ownership is passed through without equipment bonuses.
-      detonate(vase,'melee',source);break;
+      if(witchBomb) {
+        const strength=opts.knockbackPxS ?? (opts.actor===deps()?.player?deps()?.weaponAbility?.('cut')?.knockbackPxS:opts.actor?.def?.knockbackPxS); // Legacy strike callers fall back to the equipped weapon's normal knockback.
+        const moved=window.HronalWitchBombs.knockFromWeapon?.(vase,strength,collider.direction||{x:Math.cos(collider.yaw),z:Math.sin(collider.yaw)});
+        if(moved&&!opts.lungeContact)break;
+        continue;
+      }
+      const source=opts.actor===deps()?.player?{power:flaskmasterFactor('shatterPower'),radius:flaskmasterFactor('shatterRadius'),rootId:vase.id,origin:'player-melee',responsibleActor:opts.actor}:opts.actor; // Existing non-player strike ownership is passed through without equipment bonuses.
+      detonate(vase,'melee',source);
+      if(!opts.lungeContact)break; // Ordinary melee still strikes one burden; lunge contact is a multi-target AOE.
     }
   }
   function projectileHit(start,end,radius,limit,mapId) {
@@ -2295,7 +2781,7 @@
     let result=null;
     meshRaycastQueries++;
     for(const vase of rec.vases.values()){
-      if(vase.exploded || vase===backCarried || vase.flying || (vase.hanging&&vase.hangingMechanismId) || !vase.meshColliders?.length)continue; // A back-stowed Burden is hit only when its carrier is hit, not via its own projectile mesh.
+      if(vase.exploded || vase.invulnerable || vase===backCarried || vase.flying || (vase.hanging&&vase.hangingMechanismId) || !vase.meshColliders?.length)continue; // A back-stowed Burden is hit only when its carrier is hit, not via its own projectile mesh.
       if(vase.carried)refreshMeshBounds(vase);
       else vase.group.updateWorldMatrix?.(true,true);
       if(vase.meshBounds && shatterRayBox && shatterRayBoxPoint) {
@@ -2338,23 +2824,24 @@
     }
     return result;
   }
-  function hitProjectile(candidate,playerProjectile=false) { // RangedWeapons reports real projectile ownership after its own collision routing.
-    if(!candidate?.vase||candidate.vase===backCarried)return false; // An old raycast result must not independently hit a Burden after it is stowed.
+  function hitProjectile(candidate,playerProjectile=false,sourceActor=null,weaponImpact=null) { // RangedWeapons reports real projectile ownership after its own collision routing.
+    if(!candidate?.vase||candidate.vase===backCarried||candidate.vase.invulnerable)return false; // An old raycast result must not independently hit a Burden after it is stowed.
     const burden=candidate.vase;
+    if(window.HronalWitchBombs?.isWitchBombKind?.(burden.kind)) {
+      if(weaponImpact)window.HronalWitchBombs.knockFromWeapon?.(burden,weaponImpact.knockbackPxS,weaponImpact.direction);
+      return true; // A projectile or another flying Burden cannot detonate a fuse bomb.
+    }
     if(burden.kind==='soursap'&&burden.hanging)return startFruitFall(burden,'projectile'); // Shot branch fruit falls before exploding at terrain contact.
     const handler=burden.impactHandler||BURDEN_IMPACT_HANDLERS.get(burden.kind)||burden.data?.carryable?.impactHandler;
     if(typeof handler==='function')return handler(burden,'projectile')!==false; // New Burden types keep their own throw-impact effect, regardless of the source mechanism.
-    const source=playerProjectile?{power:flaskmasterFactor('shatterPower'),radius:flaskmasterFactor('shatterRadius'),rootId:burden.id,origin:'player-projectile'}:null; // Neutral for wild, enemy and environmental projectiles.
+    const source=playerProjectile?{power:flaskmasterFactor('shatterPower'),radius:flaskmasterFactor('shatterRadius'),rootId:burden.id,origin:'player-projectile',responsibleActor:sourceActor||deps()?.player}:sourceActor; // Neutral for wild, enemy and environmental projectiles.
     return detonate(burden,'projectile',source);
   }
   function updateBursts(dt) {
     for(let i=burstEffects.length-1;i>=0;i--) {
       const fx=burstEffects[i];fx.age+=dt;
       if(fx.age>=fx.duration) {
-        fx.group.parent?.remove(fx.group);fx.flash.parent?.remove(fx.flash);
-        // Geometry, materials and texture maps belong to sharedBurstArt, not to one burst.
-        // Disposing them here would force a GPU texture rebuild on every blast.
-        fx.flash.material.dispose();burstEffects.splice(i,1);continue;
+        recycleBurst(fx);burstEffects.splice(i,1);continue;
       }
       const f=fx.age/fx.duration;
       fx.flash.scale.setScalar(.15+(fx.radius||RADIUS)*Math.min(1,fx.age/.16));
@@ -2374,18 +2861,42 @@
   }
   function tick(dt=0) {
     const mapId=area();
-    if(held && held.mapId!==mapId)drop();
+    // Babies can visit the four wilderness zones; unsupported maps retain the safe basket fallback.
+    for(const baby of [held,backCarried]){
+      if(baby?.kind==='familyBaby' && baby.mapId!==mapId
+          && !window.FamilyBabyBurdens?.isAllowedArea?.(mapId)){
+        discardBurden(baby); // onLost returns the real family child safely to their basket.
+        deps()?.showToast?.('The baby cannot enter this area. You leave them safely in their basket.',false);
+      }
+    }
+    if(held && held.mapId!==mapId){
+      if(held.kind==='familyBaby')transferBackToArea(mapId,held); // Allow farm ↔ town ↔ farmhouse without dropping the child.
+      else drop();
+    }
     if(backCarried&&backCarried.mapId!==mapId)transferBackToArea(mapId);
     if(backCarried)alignHeldVase(backCarried); // Reattach after avatar and area rebuilds.
-    if(flight&&flight.vase.mapId!==mapId){flight.vase.flying=false;flight=null;}
+    if(flight&&flight.vase.mapId!==mapId){
+      const interrupted=flight;flight=null;interrupted.vase.flying=false;
+      if(interrupted.vase.kind==='familyBaby'){
+        // Resolve the infant's original-map landing even when the player crosses a portal mid-throw.
+        interrupted.vase.group.position.copy(interrupted.origin);
+        detonate(interrupted.vase,'throw-area-exit'); // Use the registered impactHandler, not the constructor option name.
+      }
+    }
+    const perf=window.PerfProfiler; // Reuse the opt-in hitch/probe timing owner, independent of the live overlay.
+    const flightTiming=perf?.begin?.('combat: burden flight and physics');
     updateShatterThrow(dt);
     updateFruitFalls(Math.min(.1,Math.max(0,Number(dt)||0)));
     updateBurdenFalls(dt); // Net/icicle payloads share the same timed tick and live collision helpers as player-thrown Burdens.
+    perf?.end?.(flightTiming);
+    const objectTiming=perf?.begin?.('combat: burden world objects');
     window.CratePiles?.tick?.(dt); // Wood shards and walk-over supply drops share the Burden combat frame.
     window.HronalWitchBombs?.tick?.(dt); // Spawn-time fuse and carrier-drop state share the normal Burden combat frame.
     trackCarrierDamage(); // Catches direct game.js health hits as well as Combat delegates.
     window.KeyStatues?.tick?.(dt); // Detached Key Statues are restored through their original dispenser.
     window.HangingRopes?.tick?.(dt); // Ropes carrying burdens swing and release them (js/hanging-ropes.js).
+    perf?.end?.(objectTiming);
+    const visualTiming=perf?.begin?.('combat: burden presentation');
     updateBursts(Math.min(.1,Math.max(0,Number(dt)||0)));
     // Held objects must track the player every rendered frame, not every 140ms.
     if(held&&!alignHeldVase(held)) {
@@ -2394,9 +2905,11 @@
         baseHeight(Math.floor(p.x),Math.floor(p.z))+.75,p.z+Math.sin(p.angle)*.60);
     }
     updateEmitters(Math.min(.1,Math.max(0,Number(dt)||0)),mapId,records.get(mapId)?.scene);
+    perf?.end?.(visualTiming);
     elapsed+=Math.min(.2,Math.max(0,Number(dt)||0));
     if(elapsed<POLL_S)return;
     elapsed=0;
+    const pollTiming=perf?.begin?.('combat: burden placement and prompts');
     loadPersistence();
     const targetScene=scene(); // Resolve lazy zone scenes at most 7 times/second, not every rendered frame.
     if(mapId!==lastArea) {
@@ -2405,7 +2918,7 @@
       promptClaim='';
     }
     if(targetScene)ensureArea(mapId,targetScene,grid());
-    if(backCarried)setHeldRearXray(backCarried); // Restore back-render depth after an asynchronous avatar rebuild.
+    if(backCarried&&!held)setHeldRearXray(backCarried); // Restore back-render depth after an asynchronous avatar rebuild.
     if(held) {
       setHeldRearXray(held); // Recheck both rigid/skinned rear portraits after async avatar rebuilds (7 Hz).
       const p=playerPosition(),equipment=switchEquipment();
@@ -2414,8 +2927,10 @@
     }
     prompt();
     syncToolArchPickup();
+    perf?.end?.(pollTiming);
 
   }
+  let committedBurdenStrikeDepth=0; // Suppress duplicate bomb impulses from vegetation/trail hooks inside the same staged strike.
   function attachRuntime() {
     const combat=window.Combat;
     if(combat?.init&&!combat.init.__shattercaskMeleeSetup) {
@@ -2430,7 +2945,11 @@
             if(Number.isFinite(before)&&Number.isFinite(after)&&after<before){
               observedCarrier=player;
               observedAttackAt=Number.isFinite(Number(player?.lastAttackReceivedAt))?Number(player.lastAttackReceivedAt):null;
-              impactBackOnCarrierHit('carrier-combat-hit');
+              const opts=args[4]||{}; // Direct hit options win over older timestamp-based attribution.
+              if(opts.source!=='afflictionTick'&&opts.attachTick!==true&&window.ResourceSystem?.isLastReceivedDirectImpact?.(player)!==false){
+                const actor=opts.environmentalImpact?null:Object.hasOwn(opts,'responsibleActor')?opts.responsibleActor:Object.hasOwn(opts,'attacker')?opts.attacker:window.ResourceSystem?.getLastDirectImpactActor?.(player);
+                impactBackOnCarrierHit('carrier-combat-hit',actor);
+              }
             }
             return result;
           };
@@ -2446,7 +2965,7 @@
             // quick attacks, and charged breakers, calls this shared vegetation
             // hit pass even when there are no enemies in the cone.
             sweepMelee({actor:injected.player,yaw,rangePx,halfConeRad,
-              pitch:injected.getPlayerMeleeAimPitch?.()||0});
+              pitch:injected.getPlayerMeleeAimPitch?.()||0,skipWitchBombs:committedBurdenStrikeDepth>0});
             return clear(x,y,yaw,rangePx,halfConeRad,...rest);
           };
           strike.__shattercaskStrike=true;
@@ -2469,16 +2988,19 @@
         const onStrike=options.onStrike;
         return original({...options,onStrike:function shattercaskCommittedStrike(...args){
           const actor=deps()?.player;
+          const context=options.attackContext; // Prepared attack payload already contains combo/charged/flurry knockback.
+          const strength=Number.isFinite(context?.knockbackPxS)?context.knockbackPxS*(context.modifiers?.knockback??1)*(threat.burdenKnockbackMultiplier??1):undefined;
           if(actor)sweepMelee({actor,rangePx:threat.rangePx,halfConeRad:threat.halfConeRad,
-            yaw:threat.yaw??actor.angle,pitch:deps()?.getPlayerMeleeAimPitch?.()||0});
-          return onStrike?.(...args);
+            yaw:threat.yaw??actor.angle,pitch:deps()?.getPlayerMeleeAimPitch?.()||0,knockbackPxS:strength});
+          committedBurdenStrikeDepth++;
+          try{return onStrike?.(...args);}finally{committedBurdenStrikeDepth--;}
         }});
       };
       wrapped.__shattercaskStrike=true;combat.beginStagedAction=wrapped;
     }
     if(combat?.spawnMeleeTrail&&!combat.spawnMeleeTrail.__shattercaskStrike) {
       const original=combat.spawnMeleeTrail.bind(combat);
-      const wrapped=function shattercaskStrike(opts){const result=original(opts);sweepMelee(opts);return result;};
+      const wrapped=function shattercaskStrike(opts){const result=original(opts);sweepMelee(committedBurdenStrikeDepth?{...opts,skipWitchBombs:true}:opts);return result;};
       wrapped.__shattercaskStrike=true;combat.spawnMeleeTrail=wrapped;
     }
     const spawner=window.DevSpawner;
@@ -2489,7 +3011,7 @@
     }
   }
   if(typeof window.addEventListener==='function') {
-    const throwPointers=new Map(),dropPointers=new Set(),capturedToolKeys=new Set();
+    const throwPointers=new Map(); // Drag origins only; the router owns the physical lifetime.
     const actionButton=event=>event.target?.closest?.('button')?.id||'';
     // Native action-arch buttons are also targeted by desktop synthetic input
     // and controller bridges. Capture them before ordinary held-item handlers.
@@ -2498,9 +3020,16 @@
       const id=actionButton(event);
       if(id!=='btnAction1'&&id!=='btnAction2')return;
       event.preventDefault?.();event.stopImmediatePropagation?.();
-      if(id==='btnAction2'){dropPointers.add(event.pointerId);interact();return;}
-      throwPointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
-      startShatterAim();
+      const router=window.GameplayInputRouter,source='shattercask-pointer:'+event.pointerId;
+      const actionId=id==='btnAction2'?'action2':'action1';
+      prompt(); // Ensure the held burden's claims are current even between simulation ticks.
+      router.routePhysical(actionId,'press',{source,event},(action,phase,detail)=>{
+        if(phase==='press'&&action==='action1')throwPointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
+        if(phase!=='press')throwPointers.delete(event.pointerId);
+        const handled=router.route(action,phase,detail);
+        if(!handled)throwPointers.delete(event.pointerId);
+        return handled;
+      });
     },true);
     window.addEventListener('pointermove',event=>{
       const origin=throwPointers.get(event.pointerId);
@@ -2508,38 +3037,14 @@
       pointThrowFromDrag(event.clientX-origin.x,event.clientY-origin.y);
       event.preventDefault?.();event.stopImmediatePropagation?.();
     },true);
-    window.addEventListener('pointerup',event=>{
-      if(dropPointers.delete(event.pointerId)){
-        event.preventDefault?.();event.stopImmediatePropagation?.();return;
-      }
-      if(!throwPointers.delete(event.pointerId))return;
+    const finishPointer=(event,phase)=>{
+      if(!window.GameplayInputRouter.routePhysical(null,phase,{source:'shattercask-pointer:'+event.pointerId,event}))return;
       event.preventDefault?.();event.stopImmediatePropagation?.();
-      releaseShatterAim();
-    },true);
-    window.addEventListener('pointercancel',event=>{
-      if(dropPointers.delete(event.pointerId)){
-        event.preventDefault?.();event.stopImmediatePropagation?.();return;
-      }
-      if(!throwPointers.delete(event.pointerId))return;
-      event.preventDefault?.();event.stopImmediatePropagation?.();
-      cancelShatterAim();
-    },true);
-    const toolBinding=()=>window.InputBindings?.getCurrentBindings?.()?.desktop?.toolSelect
-      ||window.InputBindings?.getDefaultBindings?.('desktop')?.toolSelect;
-    window.addEventListener('keydown',event=>{
-      const binding=toolBinding();
-      if(event.repeat||toolArchAction()!=='pickup'||!binding
-        ||![event.code,event.key].includes(binding))return;
-      event.preventDefault();event.stopImmediatePropagation?.();
-      capturedToolKeys.add(event.code);toolArchTap();
-    },true);
-    window.addEventListener('keyup',event=>{
-      if(!capturedToolKeys.delete(event.code))return;
-      event.preventDefault();event.stopImmediatePropagation?.();
-    },true);
-    window.addEventListener('blur',()=>{
-      throwPointers.clear();dropPointers.clear();capturedToolKeys.clear();cancelShatterAim();
-    });
+    };
+    window.addEventListener('pointerup',event=>finishPointer(event,'release'),true);
+    window.addEventListener('pointercancel',event=>finishPointer(event,'cancel'),true);
+    // Tool Select pickup is handled by game.js's existing semantic action path.
+    window.addEventListener('blur',()=>{throwPointers.clear();cancelShatterAim();});
     window.addEventListener('pointerdown',event=>{
       if(!held)return;
       const id=event.target?.closest?.('button')?.id||'';
@@ -2555,7 +3060,7 @@
   // dispatcher and accidentally recall equipment after pickup.
   // Burdens as Targetables (js/targetables.js). The registry reads our records on demand, so burdens
   // are not tracked twice. Capabilities are derived from live burden state; 'lungeStop' is opt-in
-  // (burden.lungeStop === true), so nothing changes for existing burdens until a system sets it.
+  // (burden.lungeStop === true), hanging non-fruit burdens or loose Witch-bombs, so a strike cannot overshoot them.
   const TARGETABLE_EXPLOSIVE_KINDS=new Set(['shattercask','hronalWitchBomb','tothalWitchBomb','kanthicWitchBomb']);
   const targetableEntries=new WeakMap(),targetableCenter=THREE.Vector3&&new THREE.Vector3();
   function targetableFor(burden) {
@@ -2564,7 +3069,7 @@
     entry={
       id:burden.id,scope:burden.mapId,owner:burden,_actor:null,
       position:()=>({x:burden.col+.5,z:burden.row+.5}),
-      hasCap:cap=>cap==='burden'||(cap==='hangable'&&!!burden.hanging)||(cap==='explosive'&&TARGETABLE_EXPLOSIVE_KINDS.has(burden.kind))||(cap==='lungeStop'&&burden.lungeStop===true),
+      hasCap:cap=>cap==='burden'||(cap==='hangable'&&!!burden.hanging)||(cap==='explosive'&&TARGETABLE_EXPLOSIVE_KINDS.has(burden.kind))||(cap==='lungeStop'&&(!burden.flying&&(burden.lungeStop===true||(burden.hanging&&burden.kind!=='soursap')||(!burden.plinthAttached&&window.HronalWitchBombs?.isWitchBombKind?.(burden.kind))))),
       hitbox:()=>{
         if(burden===backCarried)return null; // Invalidate even previously cached Targetables wrappers while stowed.
         const box=worldHitbox(burden)||(burden.meshBounds&&!burden.meshBounds.isEmpty()?burden.meshBounds:null);
@@ -2580,7 +3085,7 @@
   window.Targetables?.addSource?.('shattercasks',scope=>{
     const out=[];
     for(const burden of records.get(String(scope))?.vases?.values()||[]){
-      if(!burden||burden.exploded||burden.carried||!burden.group?.parent)continue; // Exploded or held burdens are not targets.
+      if(!burden||burden.exploded||burden.invulnerable||burden.carried||!burden.group?.parent)continue; // Babies are not combat targets.
       out.push(targetableFor(burden));
     }
     return out;
@@ -2588,18 +3093,29 @@
 
   window.Shattercasks=Object.freeze({
     init,releaseZone,RADIUS,FRUIT_RADIUS,Burden,registerFruit,rebindFruitBranch,pickUpFruit,discardFruit,releaseFruitFromTree,
-    backCarriedInfo,backCarrierPosition,stowOnBack,takeFromBack,impactBackOnCarrierHit,
+    backCarriedInfo,backCarrierPosition,stowOnBack,takeFromBack,impactBackOnCarrierHit,transferCarriedBurdenToArea,rebindRegisteredBurden,
     spawn:ensureArea,spawnRandomInDevArena,pickUp,drop,interact,toolArchAction,toolArchTap,actionButtons,
     heldBurdenInfo,placeHeldBurdenOnSurface,retrievePlacedBurden,
+    // The player's held/stowed Burden meshes and the rear-portrait passes that sandwich them.
+    // The actor-depth sorter ranks these WITH the carrier so their renderOrder stays meaningful
+    // (otherwise every portrait sorts at order 2 and a stowed Burden at 2.15 paints over the front face).
+    // Shared carry pose for non-player carriers (FamilyBabyBurdens.spouseCarry): same math as the player.
+    solveCarryMount,carrierPosteriorLocal,mountCarryOnPortrait,
+    withHeldBabyDepth,
+    refreshFamilyCarryRendering:burden=>{if(burden&&(held===burden||backCarried===burden))setHeldRearXray(burden);}, // Immediate proxy rebuild reconciliation, not a render-loop scan.
+    isHeldBabySortMesh:mesh=>heldRenderOrders.get(mesh)?.mode==='heldBaby'||heldBabyLimbs.has(mesh), // Only the live hand slot.
+    isStowedSortMesh:mesh=>stowedDepthMeshes.has(mesh)||heldRenderOrders.get(mesh)?.mode==='stowed',
+    stowedDepthParts:()=>stowedDepthMeshes.values(),
+    carrierSortMeshes:()=>[...heldRenderOrders.keys(),...heldBabyLimbs,...[...skinnedRearOverlays.values()].map(record=>record.overlay),...rearHeadwearXray.keys()],
     registerHangingBurden,registerBurden:registerHangingBurden,createHangingBurden,createHangingShattercask,releaseBurdenDownward,releaseBurdenWithVelocity,detachHeldBurden,refreshBurdenBounds,discardBurden,registerBurdenFactory,registerBurdenImpactHandler,
     getBurden:(id,mapId=area())=>records.get(String(mapId))?.vases.get(String(id))||null,
     activeBurdenRecords:(mapId=area())=>[...(records.get(String(mapId))?.vases.values()||[])],
-    applyBlast,triggerBurdenBlastAt,grantBurdenLoot:grantLoot,
+    applyBlast,blastFromFlask,triggerBurdenBlastAt,grantBurdenLoot:grantLoot,
     contextButtons,collectAimedPile,promptButtons,RUBBLE_YIELD,
     startShatterAim,releaseShatterAim,cancelShatterAim,detonate,heldHandTarget,
     projectileHit,hitProjectile,senseTargets,sweepMelee,tick,attachRuntime,
-    debugSnapshot:()=>({lastEvent,lastBlastAttribution,latestChange:'Stowed Burdens use the held pose species-adjusted posterior frame before following portrait facing.',backCarryMount:backCarried?{parent:backCarried.group?.parent?.name||backCarried.group?.parent?.type||null,portraitAttached:!!backCarryPortrait(backCarryRoot())&&backCarried.group?.parent===backCarryPortrait(backCarryRoot()),rootFallback:backCarried.group?.parent===backCarryRoot(),collision:'carrier-hitbox'}:null,crates:window.CratePiles?.debugSnapshot?.()||null,backCarried:backCarriedInfo(),fruitCarryProfile:fruitCarryTemplate===FRUIT_CARRY_FALLBACK?'fallback':'authored',area:area(),held:held?.id||null,emittingVases:[...allActive().values()].filter(v=>v.emitters?.length).length,
-      vases:[...allActive().values()].map(v=>({id:v.id,kind:v.kind,col:v.col,row:v.row,carried:v.carried,hanging:!!v.hanging,flying:!!v.flying,plinthAttached:!!v.plinthAttached,hangingMechanismId:v.hangingMechanismId||null})),
+    debugSnapshot:()=>({lastEvent,lastBlastAttribution,latestChange:'Held children use physical depth, with rear-portrait priority for their carrier.',backCarryMount:backCarried?{parent:backCarried.group?.parent?.name||backCarried.group?.parent?.type||null,portraitAttached:backCarried.kind==='familyBaby'?false:!!backCarryPortrait(backCarryRoot())&&backCarried.group?.parent===backCarryPortrait(backCarryRoot()),rootFallback:backCarried.kind==='familyBaby'?false:backCarried.group?.parent===backCarryRoot(),bodyAttached:backCarried.kind==='familyBaby'&&backCarried.group?.parent===backCarryRoot(),frame:backCarried.kind==='familyBaby'?'carrier-posterior':'portrait-facing',collision:'carrier-hitbox'}:null,crates:window.CratePiles?.debugSnapshot?.()||null,backCarried:backCarriedInfo(),fruitCarryProfile:fruitCarryTemplate===FRUIT_CARRY_FALLBACK?'fallback':'authored',area:area(),held:held?.id||null,heldBabyDepth:{active:held?.kind==='familyBaby',rearView:lastHeldBabyRearView,limbs:heldBabyLimbs.size,renderOrder:held?.kind==='familyBaby'?CARRIED_VESSEL_RENDER_ORDER:null},heldBabyMount:held?.kind==='familyBaby'?{carrierPosteriorY:window.PlayerBodyTransformComposer?.getPosteriorY?.(),bodyHeight:carryDeps()?.playerMesh?.userData?.portraitModelHeight,position:held.group?.position?.toArray?.()||null,anchor:held.data?.carryable?.billboardAnchor}:null,emittingVases:[...allActive().values()].filter(v=>v.emitters?.length).length,
+      vases:[...allActive().values()].map(v=>({id:v.id,kind:v.kind,col:v.col,row:v.row,carried:v.carried,hanging:!!v.hanging,flying:!!v.flying,plinthAttached:!!v.plinthAttached,hangingMechanismId:v.hangingMechanismId||null,flameBubbleColors:v.flameBubbleColors||null})),
       fruitFalls:[...fallingFruits.values()].map(f=>({id:f.fruit.id,y:f.fruit.group.position.y,cause:f.cause})),
       downwardBurdenFalls:[...downwardFalls.values()].map(f=>({id:f.burden.id,y:f.burden.group.position.y,velocity:+f.velocity.toFixed(2),cause:f.cause})),
       savedLooseFruit:[...(looseFruitHistory.get(area())?.keys()||[])],
@@ -2607,16 +3123,20 @@
       effects:burstEffects.length,loadedWorld:storeIdentity,devArenaSpawnPending,
       rearPortraitXray:{rigidPlanes:backXray.size,frontOverlays:frontXray.size,skinnedBackOnlyPasses:skinnedRearOverlays.size,
         rearHeadwearOverlays:rearHeadwearXray.size,
-        heldPartsWithoutDepthWrite:heldRenderOrders.size,
+        heldPartsWithoutDepthWrite:[...heldRenderOrders.keys()].filter(mesh=>(Array.isArray(mesh.material)?mesh.material:[mesh.material]).some(material=>material?.depthWrite===false)).length,
+        solidShattercaskHands:!!held&&!usesCarrierXray(held),
+        solidShattercaskBack:!!backCarried&&!usesCarrierXray(backCarried),
         stowedParts:[...heldRenderOrders.keys()].filter(mesh=>mesh.renderOrder===STOWED_BURDEN_RENDER_ORDER).length,
         heldPartsInWeaponReplay:[...heldRenderOrders.keys()].filter(mesh=>mesh.userData?.hobunjiHeldObjectPlane===true).length,
         skinnedNames:[...skinnedRearOverlays.keys()].map(mesh=>mesh.name)},
-      performance:{ruinSnapshotReads,textureBatchesCreated,
+      performance:{ruinSnapshotReads,campPlacementSearches,campPlacementSkips,textureBatchesCreated,lastPilePickupMs,pileSaveQueued,
+        burstPoolHits,burstPoolMisses,pooledPotteryBursts:burstPool.pottery.length,pooledFruitBursts:burstPool.fruit.length,
+        activeBursts:burstEffects.length,explosionBatchDepth,blastPersistenceWrites,blastRubbleRebuilds,
         meshRaycastQueries,meshRaycastBroadphaseRejects,meshRaycastTriangleQueries,
         activePileDrawCalls:records.get(area())?.pileVisuals.size||0,
         activeDebrisInstances:[...(records.get(area())?.pileVisuals.values()||[])].reduce((sum,state)=>sum+state.mesh.count,0),
         cachedPlacementAreas:placementCache.size},
-      throwPreview:{visible:!!throwRing?.visible,radius:RADIUS,terrainProjected:!!throwRing?.userData.environmentGroundProjection,blackOutline:!!throwRing?.userData?.throwCoverOutline},
+      throwPreview:{visible:!!throwRing?.visible,spherical:throwRing?.name==='throw_reticle_spherical_preview',radius:throwRing?.userData?.radius??RADIUS,terrainProjected:!!throwRing?.userData.environmentGroundProjection,blackOutline:!!throwRing?.userData?.throwCoverOutline},
       throwAim:aimingThrow?{phase:aimingThrow.phase,target:aimingThrow.target,manual:!!aimingThrow.manualTarget,
         heading:throwHeading(),sharedPose:aimingThrow.sharedPose,coverBlocked:!!aimingThrow.coverBlocked,coverKind:aimingThrow.coverKind||null}:null,
       throwFlight:flight?{origin:{x:flight.origin.x,y:flight.origin.y,z:flight.origin.z},target:flight.target,

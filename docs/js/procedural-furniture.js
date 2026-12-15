@@ -615,6 +615,48 @@
     return ensureUvs(geometry);
   }
 
+  let billboardCameraQuaternion = null; // Allocated on first billboard draw, not while non-rendering test harnesses load this module.
+  let billboardParentQuaternion = null; // Shared camera-space scratch thereafter; no per-frame quaternion allocations.
+  function configureBillboardSurface(mesh, part) {
+    mesh.userData.billboardSurface = true; // Decal renderer identifies a camera-facing transparent parent.
+    mesh.castShadow = false; mesh.receiveShadow = false;
+    mesh.frustumCulled = false; // A transparent surface can carry a visible child even while edge-on.
+    mesh.renderOrder = -1; // Run the billboard orientation hook before its sorted transparent decal children.
+    mesh.onBeforeRender = (_renderer, _scene, camera) => {
+      billboardCameraQuaternion ||= new THREE.Quaternion();
+      billboardParentQuaternion ||= new THREE.Quaternion();
+      camera.getWorldQuaternion(billboardCameraQuaternion);
+      if (mesh.parent) mesh.parent.getWorldQuaternion(billboardParentQuaternion);
+      else billboardParentQuaternion.identity();
+      mesh.quaternion.copy(billboardParentQuaternion.invert().multiply(billboardCameraQuaternion));
+      mesh.rotateZ((Number(part.transform?.rz) || 0) * DEG); // Preserve authorable screen-space decal roll.
+      mesh.updateMatrixWorld(true); // Child decal meshes inherit the new camera-facing frame immediately.
+    };
+    return mesh;
+  }
+
+  // Shared with the furniture editor; opt-in only, so existing sphere assets retain their geometry.
+  function createRoundedSphereGeometry(part) {
+    const t = part.transform; // Full authored dimensions for each independent axis.
+    const radius = [t.sx, t.sy, t.sz].map(v => Math.max(.001, Number(v) || 1) * .5);
+    const exponent = Math.max(.1, Math.min(2, Number(part.sphereExponent) || 1));
+    const geometry = new THREE.SphereGeometry(.5, 16, 10);
+    const positions = geometry.getAttribute('position'), normals = geometry.getAttribute('normal');
+    const puff = v => Math.sign(v) * Math.pow(Math.min(1, Math.abs(v * 2)), exponent);
+    const gradient = (v, r) => Math.sign(v) * Math.pow(Math.abs(v / r), 2 / exponent - 1) / r;
+    for (let i = 0; i < positions.count; i++) {
+      const x = puff(positions.getX(i)) * radius[0], y = puff(positions.getY(i)) * radius[1], z = puff(positions.getZ(i)) * radius[2];
+      positions.setXYZ(i, x, y, z);
+      const nx = gradient(x, radius[0]), ny = gradient(y, radius[1]), nz = gradient(z, radius[2]);
+      const length = Math.hypot(nx, ny, nz) || 1;
+      normals.setXYZ(i, nx / length, ny / length, nz / length);
+    }
+    positions.needsUpdate = normals.needsUpdate = true;
+    geometry.computeBoundingBox();
+    geometry.computeBoundingSphere();
+    return geometry;
+  }
+
   // Statue authors preserve the NPC's alpha silhouette as a reusable furniture sprite.
   // The chosen furniture finish is shared with its GLB hands, feet and weapons;
   // individual pieces can be edited without baking the finish into their image.
@@ -934,10 +976,21 @@
       mesh.position.set(t.x || 0, t.y || 0, t.z || 0); mesh.rotation.set((t.rx || 0) * DEG, (t.ry || 0) * DEG, (t.rz || 0) * DEG);
       mesh.userData.furnitureGlbPart = true; attachGlb(mesh, part, baseColor); return mesh;
     }
+    if (part.kind === 'transparentBillboardSurface' && !part.rockShape?.enabled) {
+      const plane = new THREE.Mesh(
+        new THREE.PlaneGeometry(Math.max(.001, Number(t.sx) || .6), Math.max(.001, Number(t.sy) || .6)).toNonIndexed(),
+        new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide })
+      ); // Invisible selectable geometry supplies the recognized surface and decal attachment.
+      plane.position.set(Number(t.x) || 0, Number(t.y) || 0, Number(t.z) || 0);
+      plane.rotation.set((Number(t.rx) || 0) * DEG, (Number(t.ry) || 0) * DEG, (Number(t.rz) || 0) * DEG);
+      plane.name = part.name || part.kind;
+      plane.userData.authoredPart = part;
+      return configureBillboardSurface(plane, part);
+    }
     if (part.kind === 'banner') {
-      geo = new THREE.PlaneGeometry(Math.max(.01, t.sx || 1), Math.max(.01, t.sy || 1), 12, 16);
+      geo = new THREE.PlaneGeometry(Math.max(.01, t.sx || 1), Math.max(.01, t.sy || 1), part.visiblePaperPlane?1:12, part.visiblePaperPlane?1:16); // Static paper needs only two triangles; cloth guides retain their subdivided topology.
     } else if (part.kind === 'sphere') {
-      geo = new THREE.SphereGeometry(0.5 * Math.max(t.sx, t.sy, t.sz), 16, 10);
+      geo = part.sphereExponent != null ? createRoundedSphereGeometry(part) : new THREE.SphereGeometry(0.5 * Math.max(t.sx, t.sy, t.sz), 16, 10);
     } else if (part.kind === 'hoop') {
       geo = createHoopGeometry(part);
     } else if (part.kind === 'barrel' || part.kind === 'cup') {
@@ -968,7 +1021,11 @@
     mesh.userData.authoredPart = part; // Pattern placement/instance edits use the same immutable authored definition.
     mesh.userData.rockShape=rock;
     window.FurniturePatternSurfaces?.applyPart?.(mesh, renderPart);
-    if (part.kind === 'banner'&&!rock) { mat.visible = false; mesh.castShadow = false; } // Converted banners are visible stone rather than hidden fabric guides.
+    if (part.kind === 'banner'&&!rock) {
+      mat.visible = part.visiblePaperPlane === true; // Opt-in static authored paper; ordinary cloth guides remain invisible.
+      if (part.visiblePaperPlane === true) mat.side=THREE.DoubleSide;
+      mesh.castShadow = false;
+    } // Converted banners are visible stone rather than hidden fabric guides.
     return mesh;
   }
 
@@ -1004,6 +1061,40 @@
     _texCache.set(filename, entry);
     return entry;
   }
+  // Authored mastery-level patina uses the existing weapon mask and outline rasterizer.
+  // Rank 3 starts at 150/300 XP = 50% coverage; cache per source image and rank.
+  const verdigrisCoverage = [0,40,90,150,220,300].map(x=>x/300);
+  const verdigrisCanvases = new WeakMap(); // Reuses painted pixel art, independent of instance placement and A/B pose.
+  function verdigrisRank(value) { return Math.max(0,Math.min(5,Math.round(Number(value)||0))); }
+  function applyVerdigrisCanvas(image, rank) {
+    rank=verdigrisRank(rank);
+    if (!rank || !image) return image;
+    const metal=window.ToolMetalRecolor, fill=window.ColorFill;
+    if (!metal?.buildOxidationMask || !fill?.hsvValueFillPixels) return image;
+    let variants=verdigrisCanvases.get(image);
+    if (!variants) { variants=new Map();verdigrisCanvases.set(image,variants); }
+    if (variants.has(rank)) return variants.get(rank);
+    const canvas=document.createElement('canvas');
+    const w=image.naturalWidth||image.width,h=image.naturalHeight||image.height;
+    if (!w||!h) return image;
+    // Limit only the new patina raster; the authored texture is still reused for every trap.
+    const scale=Math.min(1,512/Math.max(w,h));
+    canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
+    const ctx=canvas.getContext('2d',{willReadFrequently:true});
+    if (!ctx) return image;
+    ctx.drawImage(image,0,0,canvas.width,canvas.height);
+    let pixels;try{pixels=ctx.getImageData(0,0,canvas.width,canvas.height);}catch(error){console.warn('[FurnitureVerdigris] Unreadable texture; preserving original:',error);return image;}
+    const data=pixels.data;
+    const mask=new Uint8Array(canvas.width*canvas.height);
+    for(let i=0;i<mask.length;i++) if(data[i*4+3]>=4) mask[i]=1;
+    const patina=metal.buildOxidationMask(mask,canvas.width,canvas.height,verdigrisCoverage[rank],{seed:28480,blotchCount:14});
+    const outline=metal.buildOxidationOutlineMask(patina,mask,canvas.width,canvas.height,2,false);
+    fill.hsvValueFillPixels(data,[0x57,0xB3,0x8B],{sourceData:new Uint8ClampedArray(data),applyPredicate:i=>!!patina[i>>2],saturationMode:'target'});
+    for(let i=0;i<outline.length;i++) if(outline[i]) { data[i*4]=0;data[i*4+1]=0;data[i*4+2]=0; }
+    ctx.putImageData(pixels,0,0);
+    variants.set(rank,canvas);
+    return canvas;
+  }
   function finishPartTexture(texture, image) {
     const fill = texture.userData?.furnitureFill; // Authored fill settings retained while the PNG loads.
     if (fill && typeof window.getShadeFillCanvas === 'function') {
@@ -1013,7 +1104,8 @@
         options: window.getPortraitTintingConfig?.(),
       });
     }
-    if (THREE.Source && texture.source) texture.source = new THREE.Source(image);
+    image=applyVerdigrisCanvas(image,texture.userData?.furnitureVerdigrisMastery);
+    if ((THREE.TextureSource || THREE.Source) && texture.source) texture.source = new (THREE.TextureSource || THREE.Source)(image);
     else texture.image = image;
     texture.needsUpdate = true;
   }
@@ -1032,12 +1124,14 @@
   // rotation, repeat and fill all match now share one clone. Nothing mutates a
   // part texture after this point (the rope animation owns a separate loader),
   // and dispose() is a no-op because the cache owns these for the session.
-  const _sharedPartTextures = new Map(); // `${file}|${rotation}|${repeatU}|${repeatV}|${fill}` -> THREE.Texture
+  const _sharedPartTextures = new Map(); // `${file}|${rotation}|${repeatU}|${repeatV}|${fill}|${colorSpace}` -> THREE.Texture
   function applyPartTexture(mat, part) {
     const rotation = (part.materialRotationDeg || 0) * DEG;
     const repeatU = Math.max(.01, Number(part.materialRepeatU) || 1), repeatV = Math.max(.01, Number(part.materialRepeatV) || 1);
     const fill = part.materialFillMode !== 'never' && part.materialFillEnabled && /^#[0-9a-f]{6}$/i.test(part.materialFillColor || '') ? part.materialFillColor : null;
-    const key = [part.materialTexture, rotation.toFixed(5), repeatU, repeatV, fill || '-'].join('|');
+    const srgb = part.materialTextureColorSpace === 'srgb'; // Explicit authored color texture; keep legacy furniture encodings isolated.
+    const rank=verdigrisRank(part.materialVerdigrisMastery); // Cache identity includes the authored oxidation stage.
+    const key = [part.materialTexture, rotation.toFixed(5), repeatU, repeatV, fill || '-', srgb ? 'srgb' : 'legacy',rank].join('|');
     let tex = _sharedPartTextures.get(key);
     if (!tex) {
       const entry = texEntry(part.materialTexture);
@@ -1047,7 +1141,9 @@
       tex.userData = Object.assign({}, tex.userData); // three.js r128 Textures have no userData field; give each clone its own.
       tex.userData.furnitureTexture = part.materialTexture;
       tex.userData.furnitureFill = fill;
+      tex.userData.furnitureVerdigrisMastery = rank;
       tex.userData.furnitureShared = true;
+      if (srgb && THREE.SRGBColorSpace !== undefined) tex.colorSpace = THREE.SRGBColorSpace; // Recolored canvas bytes use the same sRGB interpretation as the sprite palette.
       if (!entry.loaded) entry.pendingClones.add(tex);
       else finishPartTexture(tex, entry.base.image);
       tex.repeat.set(repeatU, repeatV);
@@ -1155,9 +1251,10 @@
   CATALOG.basicBed = bedRecipe(1, 2);
   CATALOG.doubleBed = bedRecipe(2, 2);
 
+  // Match the authored 1×2 bedroll, including the crosswise roll at its head.
   CATALOG.bedroll = [
-    box(0, .05, .05, .8, .1, 1.55, 1),
-    cyl(0, .13, -.78, .24, .8, .24, 1.15, { rx: 90, segments: 14 }),
+    box(0, .05, .06, .8, .1, 1.76, 1),
+    cyl(0, .13, -.82, .24, .8, .24, 1.15, { rz: 90, segments: 14 }),
   ];
 
   CATALOG.bench = [
@@ -1166,6 +1263,14 @@
     box(0, .11, -.22, 1.5, .12, .1, .85),
     leg(-.68, -.18, .27, .12, .75), leg(.68, -.18, .27, .12, .75),
     leg(-.68, .18, .27, .12, .75), leg(.68, .18, .27, .12, .75),
+  ];
+
+  // Authored long pew uses the same wood and seat/back proportions as the short bench.
+  CATALOG.benchLong = [
+    box(0, .182, 0, 2.19375, .06, .4164, 1),
+    box(0, .431, -.192585, 2.169375, .458, .03123, 1),
+    leg(-1.0684325, -.1899825, .152, .056875, .85), leg(1.0684325, -.1899825, .152, .056875, .85),
+    leg(-1.0684325, .1899825, .152, .056875, .85), leg(1.0684325, .1899825, .152, .056875, .85),
   ];
 
   CATALOG.bookshelf = cabinetRecipe(2, 1, 1.5, 3);
@@ -1188,12 +1293,12 @@
       disc(0, bodyH * 0.97, 0, diameter + .04, .03, diameter + .04, 1.3, { segments: 16 }),
     ];
   }
-  // Baby basket (js/romance-family.js): a low oval woven basket with a soft
-  // folded blanket, wide enough to read as a crib for a newborn.
+  // Baby basket: same compact dimensions as before, using the animal trough's OPEN cup geometry.
   CATALOG.babyBasket = [
-    cyl(0, .13, 0, .8, .26, .56, 1, { topScaleX: 1.1, topScaleZ: 1.12, bottomScaleX: .84, bottomScaleZ: .84, segments: 20 }),
-    disc(0, .255, 0, .9, .035, .64, 1.3, { segments: 20 }),
-    box(0, .215, .1, .62, .07, .3, 1, { color: '#e8c9d6' }),
+    { kind: 'cup', tint: 1, segments: 20, innerScale: .78, basinDepth: .19,
+      topScaleX: 1.1, topScaleZ: 1.12, bottomScaleX: .84, bottomScaleZ: .84,
+      transform: { x: 0, y: .13, z: 0, sx: .8, sy: .26, sz: .56 } },
+    box(0, .13, 0, .62, .045, .38, 1, { color: '#e8c9d6' }), // Soft bedding below the open rim; never a lid.
   ];
   CATALOG.nestBranch = nestRecipe(.84); // 1x1 tile footprint, same scale as the bucket.
   CATALOG.nest = nestRecipe(1.7); // 2x2 tile footprint — matches the den nest marker's existing w:2,h:2 size.
@@ -1323,6 +1428,11 @@ function campfireRecipe() {
   // The real geometry is docs/config/furniture-authored/stonePedestal.json;
   // this exact five-stage silhouette prevents a placeholder cube if authored
   // furniture finishes loading a frame after the cave scene.
+  // Color Pools fixtures share the normal hollow cup primitive; only the liquid pigment differs.
+  CATALOG.colorPoolRed = [{"id":"stone_basin","kind":"cup","name":"Wide stone basin","transform":{"x":0,"y":0.28,"z":0,"rx":0,"ry":0,"rz":0,"sx":1.76,"sy":0.56,"sz":1.76},"color":"#808080","materialRole":"stone","materialTexture":"carved_smooth.png","materialLighting":"unlit","materialUvMapping":"connected-surface-stretch","materialUvMaxPatchWorldSize":6,"segments":24,"innerScale":0.82,"basinDepth":0.19,"bottomScaleX":0.86,"bottomScaleZ":0.86},{"id":"colored_liquid","kind":"disc","name":"Red liquid","transform":{"x":0,"y":0.44,"z":0,"rx":0,"ry":0,"rz":0,"sx":1.41,"sy":0.018,"sz":1.41},"color":"#a62f38","materialLighting":"unlit","segments":24}];
+  CATALOG.colorPoolGreen = [{"id":"stone_basin","kind":"cup","name":"Wide stone basin","transform":{"x":0,"y":0.28,"z":0,"rx":0,"ry":0,"rz":0,"sx":1.76,"sy":0.56,"sz":1.76},"color":"#808080","materialRole":"stone","materialTexture":"carved_smooth.png","materialLighting":"unlit","materialUvMapping":"connected-surface-stretch","materialUvMaxPatchWorldSize":6,"segments":24,"innerScale":0.82,"basinDepth":0.19,"bottomScaleX":0.86,"bottomScaleZ":0.86},{"id":"colored_liquid","kind":"disc","name":"Green liquid","transform":{"x":0,"y":0.44,"z":0,"rx":0,"ry":0,"rz":0,"sx":1.41,"sy":0.018,"sz":1.41},"color":"#2e8b57","materialLighting":"unlit","segments":24}];
+  CATALOG.colorPoolBlue = [{"id":"stone_basin","kind":"cup","name":"Wide stone basin","transform":{"x":0,"y":0.28,"z":0,"rx":0,"ry":0,"rz":0,"sx":1.76,"sy":0.56,"sz":1.76},"color":"#808080","materialRole":"stone","materialTexture":"carved_smooth.png","materialLighting":"unlit","materialUvMapping":"connected-surface-stretch","materialUvMaxPatchWorldSize":6,"segments":24,"innerScale":0.82,"basinDepth":0.19,"bottomScaleX":0.86,"bottomScaleZ":0.86},{"id":"colored_liquid","kind":"disc","name":"Blue liquid","transform":{"x":0,"y":0.44,"z":0,"rx":0,"ry":0,"rz":0,"sx":1.41,"sy":0.018,"sz":1.41},"color":"#173f8f","materialLighting":"unlit","segments":24}];
+
   CATALOG.stonePedestal = [
     box(0, .05, 0, .78, .10, .78, 1, { color: 0x625c52, materialTexture: 'carved_smooth.png', materialLighting: 'unlit', materialUvMapping: 'connected-surface-stretch', materialUvMaxPatchWorldSize: 6 }),
     box(0, .14, 0, .64, .08, .64, 1, { color: 0x7b7466, topScaleX: .94, topScaleZ: .94, materialTexture: 'carved_smooth.png', materialLighting: 'unlit', materialUvMapping: 'connected-surface-stretch', materialUvMaxPatchWorldSize: 6 }),
@@ -1463,6 +1573,11 @@ function campfireRecipe() {
   CATALOG.mineLadder = [
     box(0, .65, 0, .6, 1.3, .12, .85),
   ];
+  CATALOG.ikmcBalconyLadder = [
+    box(-.33, .87, .08, .095, 1.65, .095, .85),
+    box(.33, .87, .08, .095, 1.65, .095, .85),
+    box(0, 1.727, 0, .92, .018, .92, .02), // Visible ceiling hatch while rich JSON loads; geometry upgrades automatically.
+  ];
 
   function hangingSignSupportPart(id = 'hanging_sign_post') {
     return {id,kind:'beam',name:'Horizontal Sign Post',color:'#60452c',materialRole:'wood',materialTexture:'carved_smooth.png',transform:{x:0,y:1.72,z:0,rx:0,ry:0,rz:0,sx:1.25,sy:.14,sz:.14},topScaleX:1,topScaleZ:1,bottomScaleX:1,bottomScaleZ:1,wonkiness:.01}; // Shared by the animation-tab sign and banner preset, returning an independent recipe.
@@ -1477,10 +1592,13 @@ function campfireRecipe() {
     hangingSignSupportPart,
     buildFurnitureGroup,
     buildPartMesh,
+    createRoundedSphereGeometry,
+    configureBillboardSurface,
     createRockGeometry,
     applyRockContacts,
     getRockContactArea,
     makePartMaterial,
+    applyVerdigrisCanvas,verdigrisRank,
     latestChange: 'Contact area now controls shared attachment patches before roughening: small patches preserve more rock detail; large patches hold broader joints together.',
     shade,
     CATALOG,

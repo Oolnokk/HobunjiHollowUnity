@@ -23,8 +23,6 @@
   const PLATE_FIRING_COLOR = 0xff5b2b;
   const ROPE_DESTINATION_RISE = .78; // Keeps ordinary rope landings clearly above the 0.42u ruin step limit so the rope is visibly required.
   const ROPE_GRAB_ABOVE_LAUNCH = .86; // Places the idle grip at reachable head/hand height over the launch platform instead of inheriting the destination height.
-  const LAVA_TEXTURE_TILE = 4; // World units per lava texture repeat; matches MergedWaterRenderer's default water tiling.
-  const LAVA_SURFACE_DEPTH = .82; // Shader depth mix: bright molten orange with visible flow pattern.
   const AMBIENT_LIFT_SIZE = 2.2;
   const cfg = (path, fallback) => window.DevRandomRuinConfig?.get?.(path, fallback) ?? fallback; // docs/config/random-ruin/ruin-config.json // Standalone pit lift footprint; the rest of the pit floor stays open for its chest.
   const COMPOUND_ELEVATOR_TOP_RISE = .88; // Balcony→rope→elevator compositions begin as a visibly elevated landing before the glyph starts the descent cycle.
@@ -214,6 +212,9 @@
     const dx=Number(to.x)-Number(from.x),dz=Number(to.z)-Number(from.z),distance=Math.hypot(dx,dz);
     const steps=Math.max(1,Math.ceil(distance/.18));
     let last={x:Number(from.x),y:Number(from.y),z:Number(from.z)};
+    const shaftMotion=state?.activeRope?.shaftRopeId||state?.flight?.shaftRopeId; // Shaft ropes sweep the same solid voxels as other player movement.
+    const layeredMotion=state?.activeRope?.externalRopeChain||state?.flight?.layerRopeChain; // Layered wing ropes also sweep across narrow progression gates.
+    const ruin=window.DevRandomRuin; // Voxel collision authority for both layered routes.
     for(let step=1;step<=steps;step++){
       const t=step/steps;
       const point={x:Number(from.x)+dx*t,y:Number(from.y)+(Number(to.y)-Number(from.y))*t,z:Number(from.z)+dz*t};
@@ -221,12 +222,11 @@
       // stacked wing must also respect this floor's real SOLID voxel gates,
       // or ballistic release could bypass an unsolved challenge while
       // reconcilePlayer deliberately yields movement ownership to the rope.
-      const layeredMotion=!!state?.activeRope?.externalRopeChain||!!state?.flight?.layerRopeChain;
-      const shaftHit=layeredMotion?window.DevRandomRuin?.shaftSegmentHit?.(
+      const shaftHit=layeredMotion?ruin?.shaftSegmentHit?.(
         {x:last.x,y:last.y+.8,z:last.z},{x:point.x,y:point.y+.8,z:point.z},
         radius,(start,end,hitbox,hitRadius)=>segmentBoxInterval(start,end,hitbox.box,hitRadius)):null;
-      if(ropeBlockedAt(point.x,point.z,radius,point.y)||shaftHit!==null&&shaftHit!==undefined)
-        return{blocked:true,last,point};
+      if(ropeBlockedAt(point.x,point.z,radius,point.y)||shaftHit!=null
+        ||(shaftMotion&&ruin?.shaftBodyBlocksAtFeet?.(point.x,point.z,radius,point.y)))return{blocked:true,last,point};
       last=point;
     }
     return{blocked:false,last:to,point:null};
@@ -332,14 +332,19 @@
       if(modularProjectileUpdateDepth<=0||!state||!inRuin())return ordinary;
       const modular=modularProjectileHit(start,end,radiusWorld);
       if(!modular||(ordinary&&Number.isFinite(Number(ordinary.t))&&Number(ordinary.t)<=modular.t))return ordinary;
-      if(modular.kind==='glyph')activateCeilingGlyph(modular.record);
-      if(modular.kind==='target'){try{modular.record.onHit?.(modular.record);}catch(error){console.warn('[Random Test Ruin] projectile target hit failed',error);}}
       return {
         t:modular.t,
         distanceWorld:start.distanceTo?.(end)*modular.t||0,
         object:modular.object,
         kind:modular.kind==='glyph'?'ruinModularGlyph':modular.kind==='target'?'ruinProjectileTarget':'ruinStoneCanopy',
         key:modular.record?.id||null,
+        onImpact:modular.record?()=>{
+          if(modular.kind==='glyph')activateCeilingGlyph(modular.record);
+          else{
+            try{modular.record.onHit?.(modular.record);}
+            catch(error){console.warn('[Random Test Ruin] projectile target hit failed',error);}
+          }
+        }:null, // Combat invokes this only if the target wins the sweep against physical cover.
         point:start.clone?.().lerp?start.clone().lerp(end,modular.t):null,
       };
     };
@@ -401,6 +406,7 @@
   function disposeSpawnedMinion(entity) {
     if(!entity)return;
     deps?.hostileObjects?.delete?.(entity);
+    if (window.CreaturePresentationDisposal?.release(entity)) return;
     entity.avatarRef?.group?.parent?.remove?.(entity.avatarRef.group);
     entity.groundShadow?.parent?.remove?.(entity.groundShadow);
     entity._banditToolHolder?.parent?.remove?.(entity._banditToolHolder);
@@ -414,7 +420,15 @@
     for (const composer of composers) { try { composer.clear?.(); } catch (error) { console.warn('[Random Test Ruin] composer clear failed', error); } }
     state.singleRoomChallenge?.dispose?.(); // Release all projectile hooks, rope mounts, flute listeners and statue encounter state before disposing the room.
     restoreRopeEquipment();
-    for (const set of state.chordPlateSets) set.inscription?.dispose?.(); // Every timed inscription retires with its room; no player instrument session is owned here.
+    for (const rope of state.ropes) {
+      window.HangingRopes?.removeRope?.(rope); // Release shared burden-hook registrations before a reroll destroys their scene.
+      if(rope.externalRopeChain)disposeRopeObject(rope); // Wing ropes were reparented outside state.group; retire them explicitly.
+      else window.RuinRopeTorch?.dispose?.(rope.torch); // Retire flames and cloned head textures before removing the whole scene.
+    }
+    for (const set of state.chordPlateSets) {
+      set.releaseMelodyCamera?.(); // The retiring room cannot keep its note-focused shot active.
+      set.inscription?.dispose?.(); // Every timed inscription retires with its room; no player instrument session is owned here.
+    }
     for (const entity of state.spawnedMinions) disposeSpawnedMinion(entity); // Session/reroll ownership matches ordinary camp teardown; no sarcophagus enemy can leak into the next generated ruin.
     state.spawnedMinions.clear();
     for (const id of state.surfaceIds) DS.remove?.(id);
@@ -554,6 +568,11 @@
         disposeObject(root);
         continue;
       }
+      // A completed hallway grid has stable instance positions. Tag it for the existing
+      // renderer-only InstancedMeshViewCull instead of enabling r128's incorrect geometry-only culling.
+      // Both slabs and emissive runes share the same tight hallway bounds, not an entire ruin floor.
+      window.InstancedMeshBounds?.tag?.(plateBatch);
+      if (runeBatch) window.InstancedMeshBounds?.tag?.(runeBatch);
 
       const entryDoorRaw=(context.meta?.doorways||[]).find(door=>String(door?.to)===String(hall.id))
         ||(context.meta?.doorways||[]).find(door=>String(door?.from)===String(hall.id)||String(door?.to)===String(hall.id));
@@ -604,6 +623,25 @@
         approachAtMin,entryDoorId:entryDoor?.id||null,buttonPoint:{x:buttonX,z:buttonZ},
         revealUntil:0, lastPlayerKey:null, triggerCount:0,
       };
+      plateBatch.userData.walkableElevation = true;
+      const halfPlate = plateSize * .5; // One queryable footprint for the batch, with individual live slab heights.
+      const supportId = 'safe-path-plates-'+hall.id;
+      DS.registerSurface({
+        id:supportId,scope:SCOPE,walkableElevation:true,priority:15,
+        bounds:{
+          minX:Math.min(cells[0].x,cells.at(-1).x)-halfPlate,maxX:Math.max(cells[0].x,cells.at(-1).x)+halfPlate,
+          minZ:Math.min(cells[0].z,cells.at(-1).z)-halfPlate,maxZ:Math.max(cells[0].z,cells.at(-1).z)+halfPlate,
+        },
+        sampleTopY:(x,z)=>{
+          const col=Math.round(((axis==='x'?z:x)-originCross)/crossSpacing);
+          const row=Math.round(((axis==='x'?x:z)-originAlong)/alongSpacing);
+          if(col<0||col>=cols||row<0||row>=rows)return null;
+          const cell=cells[row*cols+col];
+          if(Math.abs(x-cell.x)>halfPlate||Math.abs(z-cell.z)>halfPlate)return null;
+          return cell.y+.028+.055*.5-(cell.renderDown?.032:0);
+        },
+      });
+      state.surfaceIds.add(supportId);
       state.safeGrids.push(grid);
       state.controls.push({
         kind:'safePathReveal', object:button, promptRoot:button, range:1.9, priority:20, touchIcon:'✦',
@@ -724,7 +762,7 @@
     mesh.position.set((bounds.minX+bounds.maxX)*.5,floorY+.16,(bounds.minZ+bounds.maxZ)*.5);
     mesh.userData.devRuinFootprintIgnore=true;mesh.userData.devRandomRuinBottomlessFog=true;
     state.group.add(mesh);
-    state.ropes.push(...ropes);
+    ropes.forEach(registerRuinRope); // Generated hallway ropes are also legal burden hooks.
     const doorIds=new Set((context.meta?.doorways||[]).flatMap((door,index)=>
       String(door.from)===String(hall.id)||String(door.to)===String(hall.id)?[doorwayWorld(context.meta,door,index).id]:[]));
     const chain={id:String(hall.id),axis,bounds,entry,exit,ropes,doorIds,floorY,checkpointIds:{
@@ -735,13 +773,26 @@
     return chain;
   }
 
+  function insideRopeChain(chain,x,z) {
+    return x>=chain.bounds.minX&&x<=chain.bounds.maxX&&z>=chain.bounds.minZ&&z<=chain.bounds.maxZ;
+  }
+
   function ropeChainPitAt(x,z,feetY=null) {
-    // A vertical ruin can contain the same X/Z location at multiple story
-    // heights. A pit on one floor must never kill somebody walking below it.
-    const y=Number(feetY); // Player feet elevation for vertically stacked shaft wings.
-    return state?.ropeChains?.find(chain=>x>chain.bounds.minX+.015&&x<chain.bounds.maxX-.015
-      &&z>chain.bounds.minZ+.015&&z<chain.bounds.maxZ-.015
-      &&(!chain.external||!Number.isFinite(y)||(y>=chain.floorY-3.4&&y<=chain.floorY+1.35)))||null;
+    // Ground ownership is story-specific even for native hallways.
+    if(!inRuin()||!Number.isFinite(feetY))return null;
+    return state?.ropeChains?.find(chain=>Math.abs(feetY-chain.floorY)<=.5&&insideRopeChain(chain,x,z))||null;
+  }
+
+  function crossedRopeChainDeathPlane(x,z,previousY,feetY,previousX=x,previousZ=z) {
+    if(!inRuin()||!state||!Number.isFinite(previousY)||!Number.isFinite(feetY)||feetY>=previousY)return false;
+    if(DS.crossedStoryPit?.(x,z,previousY,feetY,previousX,previousZ))return true;
+    for(const chain of state.ropeChains){
+      const plane=chain.floorY-.5; // Test each actual story rather than a first matching X/Z band.
+      if(previousY<plane||feetY>=plane)continue;
+      const t=(previousY-plane)/(previousY-feetY);
+      if(insideRopeChain(chain,previousX+(x-previousX)*t,previousZ+(z-previousZ)*t))return true;
+    }
+    return false;
   }
 
   function instantRopeChainDeath() {
@@ -754,23 +805,23 @@
 
   function updateRopeChainCheckpoints() {
     if(globalThis.RuinCheckpointTravel?.isActive?.())return; // White fire takes precedence; rope banks no longer silently overwrite a discovered checkpoint.
-    if(!state?.ropeChains?.length||state.activeRope||state.flight)return;
+    if(!state?.ropeChains?.length||state.activeRope||state.flight||deps.player?._freeJump)return;
     const player=playerWorld();
     if(!player)return;
+    player.y=window.DevRandomRuin?.getPlayerGroundSupportY?.()??player.y;
     for(const chain of state.ropeChains)for(const side of ['start','end']){
-      if(chain.external&&Math.abs(player.y-chain.floorY)>.85)continue; // Different stacked story at the same X/Z must not overwrite this wing's fatal-void checkpoint.
+      if(Math.abs(player.y-chain.floorY)>.85)continue; // Different stacked story at the same X/Z must not overwrite this wing's fatal-void checkpoint.
       const point=side==='start'?chain.entry:chain.exit,id=chain.checkpointIds[side];
       if(state.checkpoints.active?.id===id)continue;
       const along=chain.axis==='x'?player.x:player.z,cross=chain.axis==='x'?player.z:player.x;
       const pointAlong=chain.axis==='x'?point.x:point.z;
       const minCross=chain.axis==='x'?chain.bounds.minZ:chain.bounds.minX;
       const maxCross=chain.axis==='x'?chain.bounds.maxZ:chain.bounds.maxX;
-      const support=chain.external?DS.sampleSupport?.(player.x,player.z,{
-        minY:chain.floorY-.32,maxY:chain.floorY+.32,pad:.02,
-      }):sampleSupport(player.x,player.z);
+      const support=DS.sampleSupport?.(player.x,player.z,{
+        minY:player.y-.32,maxY:player.y+.32,pad:.02,
+      });
       if(Math.abs(along-pointAlong)>1.1||cross<minCross+.45||cross>maxCross-.45||!support)continue;
-      activateCheckpoint(id,point,true,chain.external?chain.floorY:null); // Entering either side replaces the other side, including after a reverse traversal.
-      return;
+      if(activateCheckpoint(id,point,true,point.y))return; // Only a supported bank replaces the previous checkpoint.
     }
   }
 
@@ -838,27 +889,19 @@
       window.DungeonRopeArt.updateRopePlane(rope.mesh,rope.anchor,bob,deps?.getActiveCamera?.());
     else { rope.mesh.position.copy(ropeMidpoint);rope.mesh.quaternion.setFromUnitVectors(ropeAxis,ropeDirection);rope.mesh.scale.set(1,visibleLength,1); }
     rope.marker.position.set(bob.x,bob.y,bob.z);
+    if(rope.torchEndOffset&&rope.torch?.root)
+      rope.torch.root.position.copy(ropeDirection).multiplyScalar(rope.torchEndOffset);
     return bob;
   }
 
-  function attachRope(rope) {
-    if (!rope || state.flight || rope.attached) return false;
-    const intent=ropeIntent(rope,true); // Preserve the approach impulse on auto-grab; attached pumping switches to the game's published movement intent.
-    rope.omega=Math.sign(rope.omega||1)*Math.max(Math.abs(rope.omega),.28)+intent.forward*.35; // Catch the rope where it actually is instead of snapping it back to the authored launch angle.
-    rope.attached = true;
-    rope.braking = false;
-    state.activeRope = rope;
-    holsterRopeEquipment();
-    updateRopeVisual(rope);
-    deps?.showToast?.('Caught the rope — move to pump; Dodge to jump off.', true);
-    return true;
-  }
+  // Rope entry has a single owner: PlayerJump and released-rope flights call
+  // catchAirborneRope while physically airborne. No nearby Action 1 shortcut.
 
   function releaseRope(rope) {
     if (!rope?.attached) return false;
     const bob = updateRopeVisual(rope);
     const flight = { ...RopeCore.releaseFlight(rope, bob), ropeId:rope.id,
-      layerRopeChain:rope.externalRopeChain===true }; // Preserve 3D gate collision authority after rope release.
+      layerRopeChain:rope.externalRopeChain===true,shaftRopeId:rope.shaftRopeId }; // Preserve 3D gate collision authority after rope release.
     state.flight = window.PlayerJump?.beginFlight?.(flight, { external:true, source:'ruin rope swing', ropeId:rope.id }) || flight; // Shared physical airborne state; the ruin retains the layered collision integrator.
     rope.attached = false;
     rope.braking = false;
@@ -906,14 +949,14 @@
       if(ropeBlockedAt(point.x,point.z,ROPE_COLLISION_RADIUS,point.y)){disposeRopeObject(rope);return null;}
     }
     rope.hazard=options.externalHazard?null:createVisibleRopeLavaHazard(cx,cz,hazardY,hazardLength,hazardWidth,axis);
-    rope.lastSafeBob=clonePoint(updateRopeVisual(rope));state.ropes.push(rope);return rope;
+    rope.lastSafeBob=clonePoint(updateRopeVisual(rope));return registerRuinRope(rope);
   }
 
   // Ceiling mount, thick rope mesh and grip marker for one pendulum. Not yet
   // in state.ropes: callers validate the route first, then push it (or call
-  // disposeRopeObject). grabPoint null = only catchable mid-air from another
-  // rope (no ground 'Grab Rope' prompt).
-  function createRopeObject({room,idSuffix='',anchor,yaw,length,maxLength=length,minBobY,angle=0,startPlatform=null,endPlatform=null,grabPoint=null,mountObject=null}) {
+  // disposeRopeObject). grabPoint is retained as layout metadata; all ropes
+  // are catchable only by a physical airborne player, not by a ground prompt.
+  function createRopeObject({room,idSuffix='',anchor,yaw,length,maxLength=length,minBobY,angle=0,startPlatform=null,endPlatform=null,grabPoint=null,mountObject=null,shaftRopeId=null,launchPad=null}) {
     const suffix=idSuffix?'_'+idSuffix:'';
     let mount=mountObject; // A furniture rope hangs from its own authored mount, which this runtime must not create, move or dispose.
     if(!mount){
@@ -932,18 +975,27 @@
     const marker=new THREE.Mesh(sharedSphereGeometry(gripRadius,10,8),makeBasic(0xd1b682));
     marker.name='dev_ruin_swing_rope_grip_'+room.id+suffix;
     marker.material.colorWrite=false;marker.material.depthWrite=false; // Invisible raycast/prompt target: the PNG brush tip is the only visible rope end.
-    marker.userData.interactive3D=true;marker.userData.devRuinInteractionType='ropeSwing';state.group.add(marker);
+    marker.userData.interactive3D=false;state.group.add(marker); // Visible brush tip and attached brazier are not an Action 1 interaction target.
+    const torch=window.RuinRopeTorch?.attach?.(marker)||null; // Keep the brazier as decoration on the moving rope.
+    const torchEndOffset=shaftRopeId&&ropeMesh.ropeBrushTip?gripRadius:0; // Hang its chain contact at the brush tip's far edge, below the grip.
     return {
       id:'rope-'+room.id+(idSuffix?'-'+idSuffix:''),
-      roomId:room.id,mesh:ropeMesh,line:ropeMesh,marker,mount,anchor:{x:anchor.x,y:anchor.y,z:anchor.z},ceilingY:anchor.y, // line alias remains for older diagnostics, but it now references the thick cylindrical mesh.
-      yaw,length,maxLength:Math.max(length,maxLength),minBobY,angle,launchAngle:angle,omega:0,
+      roomId:room.id,mesh:ropeMesh,line:ropeMesh,marker,mount,torch,torchEndOffset,anchor:{x:anchor.x,y:anchor.y,z:anchor.z},ceilingY:anchor.y, // line alias remains for older diagnostics, but it now references the thick cylindrical mesh.
+      yaw,length,restYaw:yaw,restLength:length,maxLength:Math.max(length,maxLength),minBobY,angle,launchAngle:angle,omega:0, // Authored retry geometry.
       attached:false,braking:false,startPlatform,endPlatform,externalMount:!!mountObject,
-      hazard:null,airOnly:!grabPoint,
-      grabPoint,bob:null,lastSafeBob:null,collisionStops:0,autoGrabCount:0,airCatchCount:0,
+      hazard:null,
+      grabPoint,shaftRopeId,launchPad,bob:null,lastSafeBob:null,collisionStops:0,autoGrabCount:0,airCatchCount:0,
     };
   }
 
+  function registerRuinRope(rope) {
+    state.ropes.push(rope);
+    window.HangingRopes?.adoptRope?.(rope,{mapId:MAP_ID,scene:state.context.scene}); // One rope instance serves player swings and Shattercask burden hooks.
+    return rope;
+  }
+
   function disposeRopeObject(rope) {
+    window.RuinRopeTorch?.dispose?.(rope?.torch); // Removes live/pooled fire and cloned layer textures when a candidate rope is rejected.
     for(const mesh of [rope?.mesh,rope?.marker,rope?.externalMount?null:rope?.mount])disposeObject(mesh);
   }
 
@@ -987,21 +1039,16 @@
   // Where a flying player would take hold of `rope`: anywhere on its lower
   // hanging length, never above the shortest grip length or below its end.
   function ropeCatchPoint(rope,point) {
-    const bob=rope.bob||ropeBobAt(rope);
-    const ax=rope.anchor.x,ay=rope.anchor.y,az=rope.anchor.z;
-    const sx=bob.x-ax,sy=bob.y-ay,sz=bob.z-az,len2=sx*sx+sy*sy+sz*sz;
-    if(len2<1e-6)return false;
-    const t=Math.max(0,Math.min(1,((point.x-ax)*sx+(point.y-ay)*sy+(point.z-az)*sz)/len2));
-    if(t*Math.sqrt(len2)<ROPE_MIN_LENGTH-.05)return false;
-    const cx=ax+sx*t,cy=ay+sy*t,cz=az+sz*t;
-    return Math.hypot(point.x-cx,point.y-cy,point.z-cz)<=ROPE_AIR_CATCH_RADIUS;
+    return RopeCore.catchesAirborne(rope,point,{endOnly:!!rope.shaftRopeId}); // Shared collision rule; the shaft rope catches at its authored visible end.
   }
 
   // Mid-air catch: the rope takes the flyer at the grip height they reached,
   // with their velocity turned into swing so rope-to-rope chains keep momentum.
   function catchRopeInFlight(rope,f) {
-    RopeCore.catchFromFlight(rope,f);
+    const contact=rope.shaftRopeId?{...f,...rope.bob}:f; // Keep the proven shaft rope at its full deployed length.
+    RopeCore.catchFromFlight(rope,contact);
     rope.attached=true;rope.braking=false;rope.airCatchCount++;
+    rope.rideEpoch=(rope.rideEpoch||0)+1; // A fresh attachment invalidates brake presses from the previous ride.
     state.flight=null;
     window.PlayerJump?.reset?.(); // A successful catch transfers airborne movement ownership to the pendulum.
     state.activeRope=rope;
@@ -1032,37 +1079,9 @@
     return false;
   }
 
-  function createLavaMaterial() {
-    const water=window.MergedWaterRenderer;
-    if(typeof water?.createMaterial==='function'){
-      const material=water.createMaterial(THREE,{
-        textureUrl:'assets/textures/wibbly_surface.png',
-        deepColor:0xb72b0b,
-        shallowColor:0xff9a24,
-        opacity:1, // Molten rock is opaque: floor tiles must not show through a lava strip.
-      });
-      material.name='dev_ruin_lava_water_material';
-      return material;
-    }
-    return makeBasic(0xe34b16,{transparent:true,opacity:.82,depthWrite:false});
-  }
-
-  // Flat lava surface (laid with rotation.x=-PI/2 at cx,cz). UVs are in world
-  // units like ordinary water (one texture repeat per LAVA_TEXTURE_TILE), so
-  // a large basin shows the same moving liquid as a narrow strip instead of
-  // one stretched copy of the texture that reads as flat orange.
-  function lavaSurfaceGeometry(sizeX,sizeZ,cx,cz,flowX,flowZ) {
-    const geometry=new THREE.PlaneGeometry(sizeX,sizeZ,1,1);
-    const position=geometry.attributes.position,uv=geometry.attributes.uv,count=position.count;
-    for(let index=0;index<count;index++)uv.setXY(index,(cx+position.getX(index))/LAVA_TEXTURE_TILE,(cz-position.getY(index))/LAVA_TEXTURE_TILE);
-    uv.needsUpdate=true;
-    geometry.setAttribute('aDepth',new THREE.Float32BufferAttribute(new Array(count).fill(LAVA_SURFACE_DEPTH),1));
-    geometry.setAttribute('aCoverage',new THREE.Float32BufferAttribute(new Array(count).fill(1),1));
-    const flow=[];
-    for(let index=0;index<count;index++)flow.push(flowX,flowZ);
-    geometry.setAttribute('aFlow',new THREE.Float32BufferAttribute(flow,2));
-    return geometry;
-  }
+  // Lava material and world-UV lava geometry now live in js/planar-surfaces.js (shared with Hronium mine streams).
+  const createLavaMaterial = () => window.PlanarSurfaces.createLavaMaterial(THREE, () => makeBasic(0xe34b16,{transparent:true,opacity:.82,depthWrite:false}));
+  const lavaSurfaceGeometry = (sizeX,sizeZ,cx,cz,flowX,flowZ) => window.PlanarSurfaces.lavaSurfaceGeometry(THREE,sizeX,sizeZ,cx,cz,flowX,flowZ);
 
   function createVisibleRopeLavaHazard(cx,cz,y,length,width,axis) {
     if (state?.context?.theme !== 'hronal') return null; // Rope crossings in Tothal/Kanthic ruins are dry: all lava is Hronal-only.
@@ -1078,17 +1097,7 @@
     return{mesh,cx,cz,y,length,width,axis,lastBurnAt:-Infinity};
   }
 
-  function playLavaSizzle() {
-    const cfg=window.HobunjiDrenkirraPellet?.sfx?.acidSizzle,audioCfg=window.AudioSystem?.gameAudioConfig?.()||{};
-    if(audioCfg.enabled===false||window.AudioSystem?.combatSfxConfig?.()?.enabled===false)return;
-    const url=cfg?.url||'assets/audio/sfx/combat/sfx_acid_sizzle.mp3';
-    try{
-      const audio=new Audio(url);
-      const gameVolume=Math.max(0,Math.min(1,Number(audioCfg.sfxVolume ?? 1)));
-      audio.volume=Math.max(0,Math.min(1,(Number(cfg?.volume)||.9)*gameVolume));
-      audio.play().catch(()=>{});
-    }catch(_){}
-  }
+  const playLavaSizzle = () => window.PlanarSurfaces.playLavaSizzle(); // Shared lava-contact cue now lives in js/planar-surfaces.js.
 
   function startPlatformForTarget(context,room,target,rng) {
     const bounds=roomBounds(context.meta,room),margin=1.45;
@@ -1236,18 +1245,23 @@
       }); // Glowing glyph replaces all per-interaction stone recoloring.
       plates.push({index:i,x:p.x,z:p.z,y:Number(support.y),mesh,material,signal,down:false,played:false,pressCount:0});
     }
-    const song=composer.generate('ruin:'+String(state.buildSeed)+':'+id,{difficulty:2}); // Stable per-seed rhythm, rather than a random untimed 4-note suffix.
+    for(const plate of plates){
+      const support=DS.pressurePlateSurface?.(plate.mesh,{id:'chord-plate-'+plate.mesh.id,scope:SCOPE});
+      if(support){DS.registerSurface(support);state.surfaceIds.add(support.id);}
+    }
+    const scoreId='ruin:'+String(state.buildSeed)+':'+id; // The world seed and module ID fix both difficulty and tune across reloads.
+    const song=composer.generate(scoreId,{difficulty:composer.ruinDifficulty?.(state.context?.tier)??3}); // Stable cave-style score with difficulty determined by this ruin's rarity tier.
     const melody=song.notes.map(note=>note.index); // The existing Scratchbone decal displays the actual beat-ordered score.
     const inscription=window.RuinMelodyGlyphDecal?.create?.({
-      root,plate:plates[0],notes:melody,surfaceRoot:context.scene,seed:melody.reduce((sum,n)=>sum*8+n,0),
+      root,plate:plates[0],notes:melody,backingMode:'carved',surfaceRoot:context.scene,seed:melody.reduce((sum,n)=>sum*8+n,0),
       bounds:slot.bounds||roomBounds(context.meta,owner),
       hallway:isHallway,hallAxis:owner?.axis,
       sampleSupport,
       blockedAt:(x,z,radius)=>Boolean(window.DevRandomRuinTileOccupancy?.blocksAt?.(x,z,radius) ||
         window.DevRandomRuinTileOccupancy?.solidAt?.(x,z,radius)),
       makeStoneMaterial:()=>window.ProceduralFurniture.makePartMaterial({
-        materialTexture:'carved_smooth.png',materialLighting:'unlit',color:'#c2b39b',
-        materialFillEnabled:true,materialFillColor:'#c2b39b',materialFillMode:'always',
+        materialTexture:'carved_smooth.png',materialLighting:'unlit',color:'#514b43',
+        materialFillEnabled:true,materialFillColor:'#514b43',materialFillMode:'always',
       }),
     }); // Visible stone faces reveal the generated phrase only while its trigger is occupied.
     const glyphs=inscription?.group?.children?.filter(node=>node.userData?.melodyNoteIndex!==undefined)||[]; // Ordered ink planes drive the same white/yellow/green/red glows as cave scores.
@@ -1257,8 +1271,9 @@
     set.session=composer.createSession(song,{
       lookaheadMs:window.AudioSystem?.metronomeLookaheadMs||0, // Uses the performance transport's 90 ms lookahead when the game's Web Audio adapter is installed.
       clockMs:window.AudioSystem?.metronomeLookaheadMs?()=>window.performance?.now?.()??Date.now():null, // Audio and score glyphs share the same monotonic clock.
-      onStop:()=>window.RuinInteractionAudio?.metronomeStop?.(), // Stop queued future beats on plate exit or solve.
-      onBeat:beat=>window.RuinInteractionAudio?.metronomeTick?.(beat),
+      onStop:()=>{window.RuinInteractionAudio?.metronomeStop?.();window.MusicMinigame?.clearPuzzleBeatClock?.();}, // No stale flute clock after the score resets.
+      onBeat:beat=>{if(beat.absoluteBeat===0)window.MusicMinigame?.setPuzzleBeatClock?.(song.bpm,beat.whenMs);window.RuinInteractionAudio?.metronomeTick?.(beat);},
+       onNote:note=>window.RuinInteractionAudio?.melodyPercussionTick?.(note), // The same note transport drives the high stonebeat percussion; no note pitches are demonstrated.
       onSolved:()=>completeEchoSet(set),
       onChanged:snapshot=>{
         if(snapshot.mistakes>set.mistakes){
@@ -1273,6 +1288,10 @@
           composer.advanceGlyphGlow?.(set.glyphs[set.flashGlyphIndex],{rejected:true,dt:0});
       }
     });
+    set.releaseMelodyCamera=window.MelodyCameraFraming?.register?.({
+      area:MAP_ID,plate:plates[0],glyphs,
+      isActive:()=>!set.solved&&plates[0].down&&!!set.inscription?.group?.visible,
+    }); // Native room, hallway and compound scores use their own live placed glyphs.
     state.chordPlateSets.push(set); // Retain the established composer reference while replacing its internal musical challenge.
     if(isHallway)usedHallways?.add?.(owner.id);
     recordModulePlacement('timedMelodyTrigger',set.slotKind,id,{triggerCount:1,noteCount:melody.length,bpm:song.bpm,hasGlyphDecal:!!inscription});
@@ -1796,14 +1815,21 @@
     return {x:crossX,z:door.z,side:Math.sign(b)||1};
   }
 
+  function safeCheckpointPoint(point) {
+    if(!point||![point.x,point.y,point.z].every(Number.isFinite))return null;
+    for(const offset of [[0,0],[.35,0],[-.35,0],[0,.35],[0,-.35],[.7,0],[-.7,0],[0,.7],[0,-.7]]){
+      const x=point.x+offset[0],z=point.z+offset[1];
+      const support=DS.sampleSupport?.(x,z,{minY:point.y-.45,maxY:point.y+.45,pad:.02});
+      if(support&&!ropeChainPitAt(x,z,support.y)&&!ropeBlockedAt(x,z,ROPE_COLLISION_RADIUS,support.y))return {x,z,y:support.y};
+    }
+    return null;
+  }
+
   function activateCheckpoint(id, point, announce = true, fixedStoryY = null) {
     if (!state || !point) return false;
-    const storyY=fixedStoryY===null?null:Number(fixedStoryY); // External stacked checkpoints must never snap to a higher story sharing X/Z.
-    const support=Number.isFinite(storyY)?DS.sampleSupport?.(point.x,point.z,{
-      minY:storyY-.32,maxY:storyY+.32,pad:.02,
-    }):sampleSupport(point.x,point.z);
-    const final={x:point.x,z:point.z,
-      y:Number.isFinite(storyY)?storyY:Number(support?.y ?? point.y ?? 0)};
+    const storyY=Number.isFinite(fixedStoryY)?fixedStoryY:point.y;
+    const final=safeCheckpointPoint({...point,y:storyY})||(id==='ruin-entry'?clonePoint(point):null);
+    if(!final)return false; // Never replace a good checkpoint with an unsupported doorway or another story.
     state.checkpoints.active={id,point:final,at:performance.now()};
     state.checkpoints.triggered.add(id);
     state.checkpoints.activationCount++;
@@ -1823,7 +1849,8 @@
   function updateDoorwayCheckpoints() {
     if(globalThis.RuinCheckpointTravel?.isActive?.()){state.lastPlayerWorld=playerWorld();return;} // Legacy doorway saves cannot beat a white brazier.
     const nowPoint=playerWorld();
-    if(!nowPoint||state.activeRope||state.flight){state.lastPlayerWorld=nowPoint;return;}
+    if(!nowPoint||state.activeRope||state.flight||deps.player?._freeJump){state.lastPlayerWorld=null;return;}
+    nowPoint.y=window.DevRandomRuin?.getPlayerGroundSupportY?.()??nowPoint.y;
     const previous=state.lastPlayerWorld;
     if(previous){
       const jumped=Math.hypot(nowPoint.x-previous.x,nowPoint.z-previous.z)>.75;
@@ -1840,9 +1867,10 @@
         const point=door.axis==='x'
           ? {x:door.x+side*inset,z:trigger.z,y:nowPoint.y}
           : {x:trigger.x,z:door.z+side*inset,y:nowPoint.y};
-        activateCheckpoint(door.id,point,true);
-        state.checkpoints.lastDoorSide.set(door.id,side);
-        break;
+        if(activateCheckpoint(door.id,point,true,nowPoint.y)){
+          state.checkpoints.lastDoorSide.set(door.id,side);
+          break;
+        }
       }
     }
     state.lastPlayerWorld=nowPoint;
@@ -1871,7 +1899,7 @@
   function respawnAtCheckpoint(reason='death') {
     if(!inRuin()||!state?.checkpoints?.active||!deps?.player)return false; // Canonical game respawn calls this for every death source; never hijack deaths after leaving the test ruin.
     const whitePoint=globalThis.RuinCheckpointTravel?.activeRespawnPoint?.();
-    const checkpoint=whitePoint?{id:'white-fire',point:whitePoint}:state.checkpoints.active; // Death, rope falls and other resets use the same saved white flame.
+    let checkpoint=whitePoint?{id:'white-fire',point:whitePoint}:state.checkpoints.active; // Death, rope falls and other resets use the same saved white flame.
     const context=state.context;
     for(const composer of composers){
       try{composer.onPlayerDeath?.(state.kit,reason);}catch(error){console.warn('[Random Test Ruin] composer death reset failed',error);}
@@ -1887,11 +1915,24 @@
     deps.player.prone=false;
     if(deps.player.staggered)deps.player.staggered={active:false,direction:null,endsAt:0};
     deps.player.invulnUntil=performance.now()+CHECKPOINT_INVULN_MS;
+    window.PlayerJump?.reset?.(); // A raised landing or rope flight must release its height before the checkpoint takes over.
+    // Checkpoint activation and respawn use the same physical support validation.
+    const landing=safeCheckpointPoint(checkpoint.point)||safeCheckpointPoint(state.checkpoints.active.point)||safeCheckpointPoint(state.entryCheckpointPoint);
+    if(landing)checkpoint={...checkpoint,point:landing};
+    if(!landing){
+      state.flight=null;
+      if(state.activeRope){state.activeRope.attached=false;state.activeRope.braking=false;}
+      state.activeRope=null;
+      for(const rope of state.ropes)restoreRopeGeometry(rope);
+      restoreRopeEquipment();
+      state.checkpoints.lastReason='no-supported-checkpoint';
+      return false; // Let canonical recovery run rather than report an unsupported spawn as successful.
+    }
     setPlayerWorld(checkpoint.point,true,true);
-    if (deps.player._freeJump?.external) window.PlayerJump?.reset?.();
     state.flight=null;
     if(state.activeRope){state.activeRope.attached=false;state.activeRope.braking=false;}
     state.activeRope=null;
+    for(const rope of state.ropes)restoreRopeGeometry(rope); // Restore unoccupied traversal ropes on death.
     restoreRopeEquipment();
     state.lastPlayerWorld=clonePoint(checkpoint.point);
     deps._snapCameraTarget?.();
@@ -1904,6 +1945,7 @@
 
   function buildCheckpoints(context) {
     const entry=supportPoint(context.spawn.x,context.spawn.z,0);
+    state.entryCheckpointPoint=clonePoint(entry); // Entrance fallback for invalid saved landings.
     state.checkpoints={
       active:null,
       doorwayCount:(context.meta?.doorways||[]).length,
@@ -2000,7 +2042,9 @@
         const doorway={x:center.x,z:center.z,axis:'x',width:2.2}; // Freestanding doorway leaves the arena exit clear.
         fixture=buildLockableDoorModule(context,source,{doorway,startOpen:false,standalone:true});
         if(fixture){
-          const control={kind:'labStoneDoor',object:fixture.panel,promptRoot:fixture.panel,point:{...center,y:Number(context.meta.floorSurfaceY)||0},range:2,priority:30,claimAction1:true,touchIcon:'🚪',
+          fixture.panel.updateWorldMatrix?.(true,true);
+          const focusBox=new THREE.Box3().setFromObject(fixture.panel); // Preserve the lab door's closed position even after opening.
+          const control={kind:'labStoneDoor',object:fixture.panel,promptRoot:fixture.panel,focusBox,floorY:fixture.baseY-fixture.height*.5,point:{...center,y:Number(context.meta.floorSurfaceY)||0},range:2,priority:30,claimAction1:true,touchIcon:'🚪',
             label:'Toggle Stone Door',onPress:()=>{setLockDoorOpen(fixture,!fixture.targetOpen);complete();}};
           state.controls.push(control);
         }
@@ -2126,7 +2170,7 @@
     const removeControl=control=>{const i=owner.controls.indexOf(control);if(i>=0)owner.controls.splice(i,1);};
     state.singleRoomChallenge=Challenge.compose({
       THREE,parent:state.group,room,y:floorY,id:'single-room-'+context.seed,kind:selection.kind,side,
-      mapId:MAP_ID,standaloneRoom:true,noLoot:context.noLoot===true,
+      mapId:MAP_ID,standaloneRoom:true,noLoot:context.noLoot===true,ruinTier:context.tier??null, // Puzzle Lab uses its explicitly selected ruin tier when present.
       isActive:()=>state===owner&&inRuin(),
       onSolved:()=>{owner.singleRoomSolved=true;deps?.showToast?.('Puzzle complete! The test room awards no loot.',true);},
       getPlayerPosition:playerWorld,
@@ -2421,7 +2465,7 @@
     const note=event.detail?.noteIndex; // Only player-entered single notes may advance a ruin melody; the plate's automatic example never emits them.
     if (!Number.isInteger(note) || note<0 || note>=(window.KurrayaPuzzle?.NOTE_CODES?.length ?? 8)) return;
     for (const set of state.chordPlateSets) {
-      if(!set.solved)set.session?.note(note); // The shared judge rejects off-plate, early, late and incorrect notes.
+      if(!set.solved)set.session?.note(note,event.detail.pressedAtMs); // Judge physical input time, not the next render frame.
     }
   });
 
@@ -2461,9 +2505,25 @@
       allowVelocityFallback?{vx:(Number(player?.vx)||0)/tile,vz:(Number(player?.vy)||0)/tile}:null);
   }
 
+  const fixedBrakeIntent=Object.freeze({forward:0,side:0}); // The shaft brake stops the swing without moving it out of the generated route.
   const ropeSweepBlocked=(from,to)=>sweptRopePoint(from,to).blocked;
+  function adjustmentIntent(rope) {
+    const camera=deps?.getActiveCamera?.()||window.Combat?.deps?.getActiveCamera?.();
+    if(!camera?.getWorldDirection)return ropeIntent(rope);
+    const dir=camera.getWorldDirection(ropeDirection); // Reuse visual scratch vector only during adjustment.
+    if(!dir||Math.hypot(dir.x,dir.z)<1e-5)return ropeIntent(rope);
+    const yaw=Math.atan2(dir.z,dir.x); // Camera forward in player.angle's world X/Z convention.
+    deps.player.angle=yaw;
+    const facing=deps.setFacingAngle?deps:window.Combat?.deps; // Drive the renderer's actual facing owner as well as the entity angle.
+    facing?.setFacingAngle?.(yaw);
+    if(rope.shaftRopeId)return fixedBrakeIntent;
+    const move=RopeCore.intent({yaw},{strength:deps.player.inputStrength,x:deps.player.inputX,z:deps.player.inputY});
+    move.cameraYaw=yaw;
+    return move;
+  }
   function updateAttachedRope(rope,dt) {
-    const step=RopeCore.stepAttached(rope,ropeIntent(rope),dt,ropeSweepBlocked);
+    const intent=rope.braking?adjustmentIntent(rope):ropeIntent(rope);
+    const step=RopeCore.stepAttached(rope,rope.shaftRopeId&&rope.braking?fixedBrakeIntent:intent,dt,ropeSweepBlocked);
     const bob=updateRopeVisual(rope); // Blocked or not, the rider sits at the (safe) bob.
     rope.lastSafeBob=clonePoint(bob);
     setPlayerWorld(bob,true,false);
@@ -2490,30 +2550,37 @@
     }else if(platformBlocksAt(next.x,next.z,next.y)){
       f.y=next.y;f.vx=0;f.vz=0; // Hit a rope platform's side below its top: drop down its face instead of passing into it.
     }else{f.x=next.x;f.z=next.z;f.y=next.y;}
-    if(catchAirborneRope(f,previous))return; // The swept release arc can catch ordinary and air-only ropes without skipping between frames.
-    const chain=ropeChainPitAt(f.x,f.z,f.y);
+    if(!deps?.player?.prone&&catchAirborneRope(f,previous))return; // Prone victims cannot re-grab another rope while descending.
+    const fatalCrossing=crossedRopeChainDeathPlane(f.x,f.z,previous.y,f.y,previous.x,previous.z);
     // The player must die BEFORE sampling floors lower down the same X/Z:
     // a missed upper-story catch could otherwise land on a lower deck and
     // evade the instant-death abyss. Likewise never mistake an overhead
     // support at another level for the intended landing bank.
-    if(chain&&f.y<chain.floorY-.5){instantRopeChainDeath();return;}
-    const support=state.flight?.layerRopeChain
-      ?DS.sampleSupport?.(f.x,f.z,{minY:f.y-.2,maxY:f.y+.25,pad:.02})
-      :sampleSupport(f.x,f.z,f.y+.25);
+    if(fatalCrossing){instantRopeChainDeath();return;}
+    const support=f.shaftRopeId&&f.vy<=0
+      ?DS.sampleSupport?.(f.x,f.z,{minY:f.y-.08,maxY:previous.y+.03,pad:.02}) // A fast fall can cross a full slab between two frames.
+      :f.layerRopeChain
+        ?DS.sampleSupport?.(f.x,f.z,{minY:f.y-.2,maxY:f.y+.25,pad:.02})
+        :sampleSupport(f.x,f.z,f.y+.25);
     if(support&&f.vy<=0&&f.y<=Number(support.y)+.08){
       f.y=Number(support.y);
       setPlayerWorld(f,true,true);
       state.flight=null;
       if (deps?.player?._freeJump === f) {
-        window.FallSystem?.land?.(deps.player, { dropWorld:Math.max(0,f.launchGround-f.y), deliberate:true, source:'ruin rope landing' });
+        const dropWorld=Math.max(0,(f.proneFall?f.proneFallStartY:f.launchGround)-f.y);
+        const cliffImpact=f.proneFall?window.HobunjiCliffFallImpact?.resolve?.(deps.player,{
+          dropWorld,dropTiers:window.FallSystem?.dropTiers?.(dropWorld)??dropWorld/2.5,
+          dirX:0,dirY:0,
+        }):null; // Ruin rope flights own external gravity but share the same prone cliff-impact authority.
+        if(!cliffImpact)window.FallSystem?.land?.(deps.player,{dropWorld,deliberate:!f.proneFall,source:'ruin rope landing'});
         window.PlayerJump?.reset?.();
-        window.DevRandomRuin?.acceptFreeJumpLanding?.(f.y);
+        if(!cliffImpact?.lethal)window.DevRandomRuin?.acceptFreeJumpLanding?.(f.y);
       }
       state.lastPlayerWorld=clonePoint(f);
       return;
     }
     if(f.y<-2.5&&!DS.sampleSupport?.(f.x,f.z,{minY:-60,maxY:f.y+.25,pad:.02})){ // Only a fall out of the world returns to the checkpoint; deep pits and lava are fallen into, not teleported out of.
-      respawnAtCheckpoint('rope-fall');
+      if(!respawnAtCheckpoint('rope-fall'))window.PlayerDowned?.dieImmediately?.('rope-fall');
       return;
     }
     setPlayerWorld(f,true,false);
@@ -2539,15 +2606,47 @@
     }
   }
 
+  function restoreRopeGeometry(rope) {
+    if(rope.attached||rope.burden||!Number.isFinite(rope.restLength))return;
+    rope.length=rope.restLength;rope.yaw=rope.restYaw;rope.angle=rope.launchAngle||0;rope.omega=0;rope.braking=false;
+    rope.lastSafeBob=clonePoint(updateRopeVisual(rope)); // Synchronize the grip and collision origin.
+  }
+  function resetDepartedRopes() {
+    if(state.activeRope||state.flight||deps.player?._freeJump)return;
+    const p=playerWorld();
+    if(!p)return;
+    const meta=state.context.meta;
+    for(const rope of state.ropes){
+      if(rope.attached||rope.burden||!Number.isFinite(rope.restLength)||
+        (rope.length===rope.restLength&&rope.yaw===rope.restYaw))continue;
+      if(!rope.resetBounds){
+        const chain=state.ropeChains.find(c=>c.id===rope.ropeChainHallId);
+        const room=(meta?.rooms||[]).find(r=>String(r.id)===String(rope.roomId));
+        const rooms=window.RuinRoomSystem; // Resolve upper-story furniture through its actual room owner.
+        const region=rooms?.glyphRegionAt?.(rope.anchor.x,rope.anchor.y-rope.restLength,rope.anchor.z);
+        const regionBounds=region&&region!=='shaft'?rooms.glyphRegionBounds?.(region):null;
+        rope.resetBounds=chain?.bounds||regionBounds||(room?roomBounds(meta,room):null);
+      }
+      const b=rope.resetBounds;
+      const y=window.DevRandomRuin?.getPlayerGroundSupportY?.()??p.y;
+      if((b&&(p.x<b.minX-.15||p.x>b.maxX+.15||p.z<b.minZ-.15||p.z>b.maxZ+.15||
+        (Number.isFinite(b.minY)&&y<b.minY)||(Number.isFinite(b.maxY)&&y>b.maxY)))||
+        y>rope.anchor.y+.4||y<rope.anchor.y-rope.maxLength-2)restoreRopeGeometry(rope);
+    }
+  }
   function updateRopes(now,dt) {
     if(state.lavaMaterial?.uniforms?.uTime)state.lavaMaterial.uniforms.uTime.value=now/1000; // Same animated water shader as ordinary water, recolored for lava.
     updateFlight(dt);
-    if(state.flight)return;
-    for(const rope of state.ropes){
-      if(rope.attached)updateAttachedRope(rope,dt);
-      else updateIdleRope(rope,dt);
+    resetDepartedRopes();
+    if(!state.flight){
+      for(const rope of state.ropes){
+        if(rope.attached)updateAttachedRope(rope,dt);
+        else updateIdleRope(rope,dt);
+      }
+      updateRopeHazards(now); // Ground proximity never grabs; only PlayerJump or a release flight calls catchAirborneRope.
     }
-    updateRopeHazards(now); // Ground proximity still uses a prompt; PlayerJump invokes catchAirborneRope only while airborne.
+    const ropeCamera=deps?.getActiveCamera?.()||null; // One camera lookup updates fire while airborne without affecting rope flight ownership.
+    for(const rope of state.ropes)window.RuinRopeTorch?.tick?.(rope.torch,dt,ropeCamera);
   }
 
   function updateBadge(force=false) {
@@ -2556,7 +2655,8 @@
     if(!force&&now-lastBadgeAt<250)return; // Diagnostics are human-readable, not simulation state; 4 Hz is plenty and avoids a layout-affecting DOM mutation every frame.
     lastBadgeAt=now;
     const cp=state.checkpoints;
-    const segment=' · simple G'+state.safeGrids.length+' R'+state.ropes.length+' CP '+cp.triggered.size+'/'+(cp.doorwayCount+1);
+    const torches=window.RuinRopeTorch?.debugSnapshot?.(); // In-game diagnostics expose loaded torch heads and any missing asset on mobile.
+    const segment=' · simple G'+state.safeGrids.length+' R'+state.ropes.length+' CP '+cp.triggered.size+'/'+(cp.doorwayCount+1)+(torches?' T'+torches.ready+'/'+torches.total+(torches.lastError?' !torch':''):'');
     window.DevRandomRuin?.setDebugBadgePart?.('simple',segment); // Never compose from a previous badge string.
   }
 
@@ -2573,6 +2673,7 @@
     const context=window.DevRandomRuin?.getRuntimeContext?.()||null;
     if(!context?.root||!context?.scene)return;
     if(!state||state.root!==context.root)buildForContext(context);
+    window.RopeFurniture?.flushPending?.(); // Resolve early-loaded authored mounts through this same ruin rope owner once its scene is live.
 
     updateSafeGrids(now);
     updateChordPlateSets(melodyDt);
@@ -2598,53 +2699,23 @@
     updateBadge();
   }
 
+  function getRidingRope() {
+    return state?.activeRope?.attached && inRuin() ? state.activeRope : null; // Stable identity while the pendulum owns the player.
+  }
+  function setRiderBrake(rope, held, canceled = false) {
+    if (getRidingRope()!==rope || !rope) return false;
+    if (!held && !canceled && rope.braking && !rope.shaftRopeId) updateAttachedRope(rope,0); // Capture final aim between frames.
+    rope.braking=!!held;
+    return true;
+  }
+
   function getInteractionControls() {
     if(!state||!inRuin())return [];
     const controls=state.controls.slice();
     for(const control of state.singleRoomComposer?.controls?.(state.kit)||[])controls.push(control);
     for(const control of (window.DevRandomRuinDungeonChests?.controlsFor?.(state.elevatorChests)||[]))controls.push(control);
     if(!state.context.singleRoomTrial)for(const composer of composers){if(state.context.hachutu===true&&composer.id!=='hachutuTemple')continue;for(const control of (composer.controls?.(state.kit)||[]))controls.push(control);} // No stale composer prompts in isolated mode.
-    for(const candidate of state.ropes){
-      if(candidate.attached||state.flight||candidate.airOnly||candidate.burden)continue; // Air-only ropes in a rope-to-rope chain are caught mid-swing, never from the floor; a rope with a burden hanging on it is not a rider's.
-      controls.push({
-        kind:'ropeGrab',
-        object:candidate.marker,
-        promptRoot:candidate.marker,
-        point:candidate.grabPoint, // Interaction range is measured from the authored launch-side grab point while the floating popup remains visually anchored to the live swinging rope bob.
-        range:1.25,
-        priority:32,
-        claimAction1:true, // Nearby rope grab intentionally replaces weapon Action 1; WorldActionInputClaims suppresses the attack until this interaction leaves range.
-        touchIcon:'🪢',
-        label:'Grab Rope',
-        onPress:()=>attachRope(candidate),
-      });
-    }
-    const rope=state.activeRope;
-    if(rope){
-      controls.push({
-        kind:'ropeRelease',
-        object:rope.marker,
-        promptRoot:rope.marker,
-        range:99,
-        priority:100,
-        inputAction:'dodge', // Prompt only: the game's native Dodge input owns the release on keyboard/controller/touch.
-        nativeInput:true,
-        touchIcon:'↗',
-        label:'Jump Off Rope',
-        onPress:()=>releaseRope(rope),
-      });
-      controls.push({
-        kind:'ropeBrake',
-        object:rope.marker,
-        promptRoot:rope.marker,
-        range:99,
-        priority:99,
-        touchIcon:'✋',
-        label:'Hold to Stop / Adjust Rope',
-        onHoldStart:()=>{rope.braking=true;},
-        onHoldEnd:()=>{rope.braking=false;},
-      });
-    }
+    // Rider controls are projected exclusively through the gameplay action arch.
     return controls;
   }
 
@@ -2672,7 +2743,7 @@
       })),
       ropes:state.ropes.map(rope=>({
         id:rope.id,roomId:rope.roomId,attached:rope.attached,braking:rope.braking,
-        length:+rope.length.toFixed(3),angle:+rope.angle.toFixed(3),omega:+rope.omega.toFixed(3),yaw:+rope.yaw.toFixed(3), // Mobile/browser diagnostics prove movement input changes the live pendulum rather than a canned traversal.
+        length:+rope.length.toFixed(3),restLength:rope.restLength,restYaw:rope.restYaw,angle:+rope.angle.toFixed(3),omega:+rope.omega.toFixed(3),yaw:+rope.yaw.toFixed(3), // Mobile/browser diagnostics prove movement input changes the live pendulum rather than a canned traversal.
         ceilingY:+rope.ceilingY.toFixed(3),ceilingMounted:rope.mount?.parent===state.group,weaponStowed:!!state.ropeHeldToolSnapshot,
         anchor:clonePoint(rope.anchor),bob:clonePoint(rope.bob),grabPoint:clonePoint(rope.grabPoint),
         bottomY:+(rope.anchor.y-rope.length).toFixed(3),minBobY:+(rope.minBobY||0).toFixed(3),
@@ -2716,7 +2787,7 @@
   DS.addBeforeRenderClient(update);
 
   // A rope built from placed furniture (see js/rope-furniture.js): the piece is the ceiling mount; the swinging rope,
-  // grip, 'Grab Rope' / 'Jump Off' / brake prompts, pumping, collision and release flight are this runtime's own, so
+  // grip, automatic mid-air catching, jump-off / brake controls, pumping, collision and release flight are this runtime's own, so
   // it rides exactly like a generated rope. spec: { id, anchor:{x,y,z}, yaw, length, maxLength?, angle? }.
   function addFurnitureRope(spec,mountObject) {
     if(!state||!inRuin()||!spec?.anchor)return null;
@@ -2724,12 +2795,12 @@
     const rope=createRopeObject({
       room:{id:'furniture_'+String(spec.id)},anchor:spec.anchor,yaw:Number(spec.yaw)||0,length,maxLength,
       minBobY:spec.anchor.y-maxLength-.05,angle:Number(spec.angle)||0,mountObject,
-      grabPoint:{x:spec.anchor.x,z:spec.anchor.z,y:spec.anchor.y-length}, // the rope's resting grip, at the foot of the rope, is where the 'Grab Rope' prompt is measured
+      shaftRopeId:spec.shaftRopeId,launchPad:spec.launchPad,
+      grabPoint:{x:spec.anchor.x,z:spec.anchor.z,y:spec.anchor.y-length}, // Saved rest-end datum for geometry/diagnostics; grabbing is airborne-only.
     });
     rope.furnitureId=String(spec.id);
     rope.lastSafeBob=clonePoint(updateRopeVisual(rope));
-    state.ropes.push(rope);
-    return rope;
+    return registerRuinRope(rope);
   }
   function removeFurnitureRope(rope) {
     if(!state||!rope)return false;
@@ -2737,6 +2808,7 @@
     if(index<0)return false;
     if(rope.attached)releaseRope(rope);
     state.ropes.splice(index,1);
+    window.HangingRopes?.removeRope?.(rope);
     disposeRopeObject(rope);
     return true;
   }
@@ -2771,13 +2843,14 @@
           angle:i===0?-.12:i===spec.anchors.length-1?.12:0,
           grabPoint:bank?{...bank,y:Number(spec.floorY)+.92}:null,
         });
+        ropes.push(rope); // Own the candidate before visual updates or adoption can fail.
         rope.ropeChainHallId=id; // Enables both-way aerial catching through the canonical V50 release-flight loop.
         rope.externalRopeChain=true;
         rope.lastSafeBob=clonePoint(updateRopeVisual(rope));
         // Upper-story rope visuals disappear along with their owning story's
         // room meshes, instead of hanging visibly above the camera.
         for(const object of [rope.mesh,rope.marker,rope.mount])spec.parent?.add?.(object);
-        state.ropes.push(rope);ropes.push(rope);
+        registerRuinRope(rope);
       }
       const chain={id,external:true,scopeRoot:state.root,ropes,doorIds:new Set(),
         axis:spec.bounds.axis||'x',
@@ -2792,6 +2865,7 @@
       for(const rope of ropes){
         const index=state.ropes.indexOf(rope);
         if(index>=0)state.ropes.splice(index,1);
+        window.HangingRopes?.removeRope?.(rope);
         disposeRopeObject(rope);
       }
       lastExternalRopeError=String(error?.stack||error?.message||error).slice(0,500); // Mobile badge and isolated browser checks expose the original rope constructor failure.
@@ -2809,6 +2883,7 @@
       if(rope.attached)releaseRope(rope);
       const n=state.ropes.indexOf(rope);
       if(n>=0)state.ropes.splice(n,1);
+      window.HangingRopes?.removeRope?.(rope);
       disposeRopeObject(rope);
     }
     return true;
@@ -2832,17 +2907,27 @@
   window.DevRandomRuinSimplePuzzles=Object.freeze({
     getInteractionControls,
     addFurnitureRope,removeFurnitureRope,registerExternalProjectileTarget,
+    externalRopeSession:()=>state&&inRuin()?state.group:null, // Allocation-free identity; registration itself validates the active scene root.
     lastExternalRopeError:()=>lastExternalRopeError, // Dev-mobile diagnostic access for failed rope registrations.
     registerExternalRopeChain,removeExternalRopeChain,
     hasActiveRuinState:()=>!!state&&inRuin()&&state.root===window.DevRandomRuin?.getRuntimeContext?.()?.root, // External fire/ranged challenges must not bind to an old generation.
     isNoClimbSurface:id=>!!state?.noClimbSurfaceIds?.has(String(id)),
     ownsPlayerMotion:()=>!!(state?.activeRope||state?.flight),
+    getRidingRope, setRiderBrake,
+    isRidingRope:()=>!!state?.activeRope&&inRuin(), // Ground locomotion still publishes camera-resolved stick input before yielding to the swing.
+    debugShaftRide:()=>{
+      const rope=state?.activeRope;
+      if(rope?.shaftRopeId)return {id:rope.shaftRopeId,bob:clonePoint(rope.bob),brazierOffset:clonePoint(rope.torch?.root?.position),angle:rope.angle,
+        speed:rope.omega,braking:rope.braking,input:ropeIntent(rope),collisionStops:rope.collisionStops};
+      const flight=state?.flight;
+      return flight?.shaftRopeId?{id:flight.shaftRopeId,flight:clonePoint(flight),verticalSpeed:flight.vy}:null;
+    },
     releaseActiveRope:()=>state?.activeRope?releaseRope(state.activeRope):window.HangingRopes?.releaseActiveRope?.()===true, // The native Dodge action also dismounts outdoor ropes.
     catchAirborneRope, // Called by PlayerJump after a physical airborne approach, including jumps into generated ruin ropes.
     respawnAtCheckpoint,
     getIlluminableRopes:()=>state&&inRuin()?state.ropes:[], // Kanthic lantern lighting can project onto the actual hanging rope endpoints without creating a light per mesh.
-    isInstantDeathPit:(x,z)=>!!ropeChainPitAt(Number(x),Number(z),playerWorld()?.y), // Consumed by the canonical ruin floor reconciliation before its ordinary footing-fall path.
-    instantRopeChainDeath,
+    isInstantDeathPit:(x,z)=>!!ropeChainPitAt(Number(x),Number(z),deps?.player?._freeJump?.feetY??window.DevRandomRuin?.getPlayerGroundSupportY?.()??playerWorld()?.y), // Consumed by the canonical ruin floor reconciliation before its ordinary footing-fall path.
+    crossedRopeChainDeathPlane,instantRopeChainDeath,
     // Every unsolved projectile target this runtime owns (ceiling glyphs and
     // composer targets), for the proximity hum; [] outside the ruin.
     listProjectileTargets:()=>!state||!inRuin()?[]:[

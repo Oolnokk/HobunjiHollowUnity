@@ -25,7 +25,7 @@
 
   const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
   const round1 = value => Math.round(value * 10) / 10;
-  const nowMs = () => performance.now();
+  const nowMs = () => (window.SimClock ? window.SimClock.now() : performance.now()); // Shared sim clock (js/sim-clock.js).
   const STAMINA_RECOVERY_MULTIPLIER = 1.25; // Used by every time-based Stamina recovery path: ordinary regen, Exhausted debt, and Stamina-affliction recovery.
   const ACTION_PUNISHMENT_RECOVERY_MULTIPLIER = 4; // Used by action-punishing afflictions after the entity deliberately avoids their punished action.
   const ACTION_PUNISHMENT_RECOVERY_GRACE_MS = 750; // Used to require a short pause after the punished action before the accelerated recovery engages.
@@ -139,7 +139,7 @@
     bruisedHealth: {
       name: "Bruised Health", resource: "health", extend: "currentBack", priority: 60, recovers: true,
       family: "offensiveDebuff", tags: ["physical"],
-      desc: "A subsequent received heavy attack deals bonus damage up to the attack's normal damage, then consumes it."
+      desc: "Power hits spend Bruising for two bonus damage per point, up to twice normal damage as a bonus; remaining old Bruising can add twice its value to newly applied damaging Health afflictions."
     },
     shatteredStamina: {
       name: "Shattered Stamina", resource: "stamina", extend: "zero", priority: 62, recovers: true, punishedAction: "staminaSpend",
@@ -147,9 +147,19 @@
       desc: "Application only converts Stamina into Shattered buildup; spending through it later applies Bleeding Health rather than immediate Health damage. Avoiding Stamina spend makes it recover much faster."
     },
     poisonedHealth: {
-      name: "Poisoned Health", resource: "health", extend: "currentBack", priority: 80, recovers: false,
-      family: "damage", tags: ["toxin"],
-      desc: "Converts Health into Poisoned buildup without damaging on application; ticks consume that buildup as lethal Health damage over time."
+      name: "Poisoned Health", resource: "health", extend: "currentBack", priority: 80, recovers: true,
+      family: "offensiveDebuff", tags: ["toxin", "poison"],
+      desc: "Weakens constitution. Subsequent harmful Health afflictions spend Poison at four bonus buildup per point, up to twice the normal application in extra buildup. Naturally recovers and does not directly damage resources."
+    },
+    poisonedStamina: {
+      name: "Poisoned Stamina", resource: "stamina", extend: "currentBack", priority: 80, recovers: true,
+      family: "offensiveDebuff", tags: ["toxin", "poison"],
+      desc: "Weakens constitution. Subsequent harmful Stamina afflictions spend Poison at four bonus buildup per point, up to twice the normal application in extra buildup. Naturally recovers and does not directly damage resources."
+    },
+    poisonedFooting: {
+      name: "Poisoned Footing", resource: "footing", extend: "currentBack", priority: 80, recovers: true,
+      family: "offensiveDebuff", tags: ["toxin", "poison"],
+      desc: "Weakens constitution. Subsequent harmful Footing afflictions spend Poison at four bonus buildup per point, up to twice the normal application in extra buildup. Naturally recovers and does not directly damage resources."
     },
     burningHealth: {
       name: "Burning Health", resource: "health", extend: "currentBack", priority: 90, recovers: false,
@@ -164,7 +174,17 @@
     furiousStamina: {
       name: "Furious Stamina", resource: "stamina", extend: "currentBack", priority: 36, recovers: false, enhanced: true,
       family: "enhanced", tags: ["enhanced", "fury"],
-      desc: "Enhanced Stamina. When it pays for an offensive Held attack, the portion it funds progresses at three times normal speed."
+      desc: "Offensive Held attacks snapshot Furious Stamina before spending; +2% speed per point, up to +200%. Pays Held attack costs one for one."
+    },
+    unshackledStamina: {
+      name: "Unshackled Stamina", resource: "stamina", extend: "currentBack", priority: 37, recovers: false, enhanced: true,
+      family: "enhanced", tags: ["enhanced", "ohthic", "tempo"],
+      desc: "Combo attacks snapshot Unshackled Stamina before spending; +2% speed per point, up to +200%. Pays Combo attack costs one for one."
+    },
+    weightlessStamina: {
+      name: "Weightless Stamina", resource: "stamina", extend: "zero", priority: 32, recovers: true, enhanced: true,
+      family: "enhanced", tags: ["enhanced", "ohthic"],
+      desc: "Each point grants +2% movement and dodge speed and attack lunge distance, up to +200%. Occupies the last Stamina spent and naturally fades."
     },
     moralizedStamina: {
       name: "Moralized Stamina", resource: "stamina", extend: "currentBack", priority: 35, recovers: false, enhanced: true,
@@ -185,73 +205,199 @@
       name: "Mirrored Health", resource: "health", extend: "currentBack", priority: 34, recovers: false, enhanced: true,
       family: "enhanced", tags: ["enhanced", "mirror"],
       desc: "Enhanced Health generated from actual damage dealt; it absorbs incoming Health loss before ordinary Health."
+    },
+    windblownStamina: {
+      name: "Windblown Stamina", resource: "stamina", extend: "currentBack", priority: 91, recovers: true,
+      family: "control", tags: ["tothal", "wind"],
+      desc: "Each application changes the world-space wind direction. Additive movement reaches 133.3% of available speed on the ground and 200% in midair at 100 points; direct full-speed movement against the wind stops at 50 points in midair or 75 on the ground; voluntary movement with the wind rapidly costs Footing (also 50% stronger in midair); any knockdown while Windblown spins the victim downwind until recovery. Tothal storms build it in gusts; fire and interiors accelerate recovery."
+    },
+    leadboundStamina: {
+      name: "Leadbound Stamina", resource: "stamina", extend: "currentBack", priority: 96, recovers: true,
+      family: "control", tags: ["hronal", "earth"],
+      desc: "Each point reduces movement speed, dodge speed and lunge distance by 0.75%, up to 75%. Ordinary Stamina expenditure clears it first; it also naturally recovers."
+    },
+    soulweightedHealth: {
+      name: "Soulweighted Health", resource: "health", extend: "currentBack", priority: 84, recovers: true,
+      family: "control", tags: ["kanthic", "soul"],
+      desc: "Ordinary direct Health loss discharges up to an equal amount of Soulweight, draining that much ordinary Stamina without triggering Exhaustion."
+    },
+    veilmarkedHealth: {
+      name: "Veilmarked Health", resource: "health", extend: "currentBack", priority: 85, recovers: true,
+      family: "offensiveDebuff", tags: ["ohthic", "spirit"],
+      desc: "Direct damage consumes up to an equal amount of Veilmark and that portion bypasses enhanced Health protection."
+    },
+    currentStamina: {
+      name: "Current Stamina", resource: "stamina", extend: "currentBack", priority: 38, recovers: false, enhanced: true,
+      family: "enhanced", tags: ["enhanced", "tothal"],
+      desc: "A reserve only dodges may spend. Each point pays for two ordinary Stamina."
+    },
+    temperedFooting: {
+      name: "Tempered Footing", resource: "footing", extend: "currentBack", priority: 38, recovers: false, enhanced: true,
+      family: "enhanced", tags: ["enhanced", "hronal"],
+      desc: "Each point grants +2% Attack Power (affliction buildup), up to +100% at 50 points. Absorbs Footing loss one for one and does not naturally decay."
+    },
+    pactHealth: {
+      name: "Pact Health", resource: "health", extend: "currentBack", priority: 38, recovers: false, enhanced: true,
+      family: "enhanced", tags: ["enhanced", "kanthic"],
+      desc: "Absorbs direct Health damage at two for one. Each point consumed adds one Soulweighted Health to its owner; the debt takes effect on subsequent hits."
+    },
+    guardianHealth: {
+      name: "Guardian Health", resource: "health", extend: "currentBack", priority: 39, recovers: false, enhanced: true,
+      family: "enhanced", tags: ["enhanced", "ohthic"],
+      desc: "Absorbs damage dealt through the Health-affliction damage channel at two for one. Direct weapon damage cannot spend it."
+    },
+    dementedStamina: {
+      name: "Demented Stamina", resource: "stamina", extend: "currentBack", priority: 32, recovers: true,
+      family: "control", tags: ["fey", "illusion", "vertigo"],
+      desc: "Each point of Stamina spent rotates perceived movement/facing eight degrees in a random direction, eased across the action."
+    },
+    panickedStamina: {
+      name: "Panicked Stamina", resource: "stamina", extend: "currentBack", priority: 33, recovers: true,
+      family: "control", tags: ["fey", "illusion", "panic"],
+      desc: "Spared during normal exertion. The next dodge spends all of it on top of its normal cost, gaining 35% reach per point (up to 12× travel) and potentially colliding with allies or walls."
+    },
+    hypedStamina: {
+      name: "Hyped Stamina", resource: "stamina", extend: "currentBack", priority: 37, recovers: false, enhanced: true,
+      family: "enhanced", tags: ["enhanced", "fey", "illusion", "hype"],
+      desc: "An attack can spend this reserve only if it covers the full cost, or no other usable Stamina remains. Triggers a rapid second strike at 2% power per point spent."
     }
   };
 
   const ENHANCED_RESOURCE_DEFS = Object.freeze({
     furiousStamina: Object.freeze({
-      resource: "stamina", conversionRate: 1, normalPriority: 5, beneficialPriority: 100, tempoMultiplier: 3,
-      benefitsTransaction: tx => tx?.actionKind === "offensiveHeldCharge" || tx?.actionKind === "offensiveHeldFlurry",
+      resource: "stamina", conversionRate: 1, normalPriority: 5, beneficialPriority: 130, tempoMultiplier: 3,
+      requiresBeneficialTransaction: true, benefitsTransaction: tx => (tx?.tempoActionKind || tx?.actionKind) === "offensiveHeldCharge" || (tx?.tempoActionKind || tx?.actionKind) === "offensiveHeldFlurry",
+    }),
+    unshackledStamina: Object.freeze({
+      resource: "stamina", conversionRate: 1, normalPriority: 5, beneficialPriority: 130, tempoMultiplier: 3,
+      requiresBeneficialTransaction: true, benefitsTransaction: tx => (tx?.tempoActionKind || tx?.actionKind) === "combatCombo",
     }),
     moralizedStamina: Object.freeze({ resource: "stamina", conversionRate: 3, normalPriority: 50 }),
+    hypedStamina: Object.freeze({
+      resource: "stamina", conversionRate: 1, normalPriority: 10, beneficialPriority: 110,
+      requiresBeneficialTransaction: true, // Hyped is NEVER burned by walking, loading, dodging or other unrelated Stamina actions.
+      benefitsTransaction: tx => /^(combatCombo|combatQuickAttack|offensiveHeldCharge|offensiveHeldFlurry|combatWeaponAttack|combatNpcMelee|combatCreatureSpecial)$/.test(String(tx?.actionKind || ''))
+        && String(tx?.abilityId || '') !== 'thrownWeapon', // Thrown/ranged shots use a separate ammo/projectile pipeline and cannot perform a physical second melee swing.
+    }),
     resoluteFooting: Object.freeze({ resource: "footing", conversionRate: 3, normalPriority: 50 }),
     resoluteHealth: Object.freeze({ resource: "health", conversionRate: 3, normalPriority: 50 }),
     mirroredHealth: Object.freeze({ resource: "health", conversionRate: 1, normalPriority: 30 }),
+    currentStamina: Object.freeze({
+      resource: "stamina", conversionRate: 2, normalPriority: 5, beneficialPriority: 120,
+      requiresBeneficialTransaction: true, benefitsTransaction: isDodgeTransaction,
+    }),
+    temperedFooting: Object.freeze({ resource: "footing", conversionRate: 1, normalPriority: 60 }),
+    pactHealth: Object.freeze({
+      resource: "health", conversionRate: 2, normalPriority: 5, beneficialPriority: 90,
+      requiresBeneficialTransaction: true, benefitsTransaction: tx => tx?.source === "directDamage",
+    }),
+    guardianHealth: Object.freeze({
+      resource: "health", conversionRate: 2, normalPriority: 5, beneficialPriority: 100,
+      requiresBeneficialTransaction: true, benefitsTransaction: tx => tx?.source === "afflictionTick",
+    }),
   });
+  const enhancedByResource = Object.create(null); // Immutable definition groups used by resource transactions; never cache live amounts.
+  for (const entry of Object.entries(ENHANCED_RESOURCE_DEFS)) (enhancedByResource[entry[1].resource] ||= []).push(entry);
   // Short-lived combat debuffs are deliberately separate from resource-ring
   // afflictions: they change combat math for a duration without occupying
   // Health/Stamina/Footing bar segments. Quick Attack mastery choices are the
   // first author, but the API is generic so later systems can reuse it.
+  // Fine-grained severity stacks: eight new stacks equal one former stack; caps and modifier clamps preserve maximum strength.
   const TIMED_DEBUFFS = Object.freeze({
     exposed: Object.freeze({
-      name: "Exposed", maxStacks: 5, maxModifier: 2,
-      modifiers: Object.freeze({ incomingDamage: 1.075 }),
+      name: "Exposed", maxStacks: 40, maxModifier: 2,
+      modifiers: Object.freeze({ incomingDamage: 1.009375 }),
       desc: "Takes more direct Health damage per stack."
     }),
     sapped: Object.freeze({
-      name: "Sapped", maxStacks: 5, minModifier: 0.2,
-      modifiers: Object.freeze({ staminaRegen: 0.90 }),
+      name: "Sapped", maxStacks: 40, minModifier: 0.2,
+      modifiers: Object.freeze({ staminaRegen: 0.9875 }),
       desc: "Recovers Stamina more slowly per stack."
     }),
     unsteady: Object.freeze({
-      name: "Unsteady", maxStacks: 5, minModifier: 0.2,
-      modifiers: Object.freeze({ footingRegen: 0.90 }),
+      name: "Unsteady", maxStacks: 40, minModifier: 0.2,
+      modifiers: Object.freeze({ footingRegen: 0.9875 }),
       desc: "Recovers Footing more slowly per stack."
     }),
     reeling: Object.freeze({
-      name: "Reeling", maxStacks: 5, maxModifier: 3,
-      modifiers: Object.freeze({ knockbackTaken: 1.15 }),
+      name: "Reeling", maxStacks: 40, maxModifier: 3,
+      modifiers: Object.freeze({ knockbackTaken: 1.01875 }),
       desc: "Receives more knockback per stack."
     }),
     heavy: Object.freeze({
-      name: "Heavy", maxStacks: 5, minModifier: 0.25,
-      modifiers: Object.freeze({ moveSpeed: 0.925, dodgeLungeDistance: 0.925 }),
+      name: "Heavy", maxStacks: 40, minModifier: 0.25,
+      modifiers: Object.freeze({ moveSpeed: 0.990625, dodgeLungeDistance: 0.990625 }),
       desc: "Moves more slowly and covers less distance with dodges and lunges per stack."
     }),
     sluggish: Object.freeze({
-      name: "Sluggish", maxStacks: 5, minModifier: 0.25,
-      modifiers: Object.freeze({ attackSpeed: 0.925 }),
+      name: "Sluggish", maxStacks: 40, minModifier: 0.25,
+      modifiers: Object.freeze({ attackSpeed: 0.990625 }),
       desc: "Attacks more slowly per stack."
     }),
     brittle: Object.freeze({
-      name: "Brittle", maxStacks: 5, maxModifier: 2.5,
-      modifiers: Object.freeze({ footingDamageTaken: 1.10 }),
+      name: "Brittle", maxStacks: 40, maxModifier: 2.5,
+      modifiers: Object.freeze({ footingDamageTaken: 1.0125 }),
       desc: "Receives more Footing damage per stack."
     }),
     taxed: Object.freeze({
-      name: "Taxed", maxStacks: 5, maxModifier: 2,
-      modifiers: Object.freeze({ staminaCost: 1.075 }),
+      name: "Taxed", maxStacks: 40, maxModifier: 2,
+      modifiers: Object.freeze({ staminaCost: 1.009375 }),
       desc: "Pays more Stamina for actions per stack."
     }),
     enfeebled: Object.freeze({
-      name: "Enfeebled", maxStacks: 5, minModifier: 0.25,
-      modifiers: Object.freeze({ outgoingDamage: 0.925 }),
+      name: "Enfeebled", maxStacks: 40, minModifier: 0.25,
+      modifiers: Object.freeze({ outgoingDamage: 0.990625 }),
       desc: "Deals less direct damage per stack."
     }),
     inhibited: Object.freeze({
-      name: "Inhibited", maxStacks: 5, minModifier: 0.2,
-      modifiers: Object.freeze({ healingReceived: 0.90 }),
+      name: "Inhibited", maxStacks: 40, minModifier: 0.2,
+      modifiers: Object.freeze({ healingReceived: 0.9875 }),
       desc: "Receives less Health recovery per stack."
+    }),
+    sicced: Object.freeze({
+      name: "Sicced", maxStacks: 40, maxModifier: 2,
+      modifiers: Object.freeze({ companionOffenseTaken: 1.025 }),
+      desc: "Marked for a companion; receives 2.5% more companion offensive power per stack, up to +100%."
+    }),
+    falseBearing: Object.freeze({
+      name: "False Bearing", maxStacks: 40, maxModifier: 2,
+      modifiers: Object.freeze({ bearingDistortion: 1.025 }),
+      desc: "Steering twists 1.5 degrees per stack, up to 60 degrees. Hits at 32 stacks or more can briefly reverse steering, once per 3 seconds."
+    }),
+    dread: Object.freeze({
+      name: "Dread", maxStacks: 40, minModifier: 0.5,
+      modifiers: Object.freeze({ outgoingAfflictionPower: 0.9875 }),
+      desc: "Attack-power-derived affliction buildup falls 1.25% per stack, up to 50%."
+    }),
+    lingering: Object.freeze({
+      name: "Lingering", maxStacks: 40, minModifier: 0.5,
+      modifiers: Object.freeze({ afflictionRecoveryRate: 0.9875 }),
+      desc: "Harmful non-DoT afflictions naturally recover 1.25% more slowly per stack. Does not impede enhanced reserves, active cleansing or damage conversion."
+    }),
+    aggravated: Object.freeze({
+      name: "Aggravated", maxStacks: 40, maxModifier: 2,
+      modifiers: Object.freeze({ dotDepletionRate: 1.025 }),
+      desc: "Existing damaging Health afflictions convert into Health loss 2.5% faster per stack. Does not create extra buildup or accelerate rested Bleeding healing."
+    }),
+    disoriented: Object.freeze({
+      name: "Disoriented", maxStacks: 32, minModifier: 0.45,
+      modifiers: Object.freeze({ moveSpeed: 0.99125, dodgeLungeDistance: 0.98625 }),
+      desc: "Fey vertigo makes distances and direction feel wrong, reducing walking and evasive travel without physical injury."
+    }),
+    trembling: Object.freeze({
+      name: "Trembling", maxStacks: 32, minModifier: 0.50,
+      modifiers: Object.freeze({ attackSpeed: 0.99, dodgeLungeDistance: 0.9925 }),
+      desc: "Phantom pain causes involuntary hesitation and shorter evasive movement, without real trauma."
+    }),
+    startled: Object.freeze({
+      name: "Startled", maxStacks: 32, minModifier: 0.50, maxModifier: 1.9,
+      modifiers: Object.freeze({ outgoingDamage: 0.99, staminaCost: 1.0125 }),
+      desc: "Illusory fear weakens committed strikes and makes exertion feel more costly."
+    }),
+    potionTolerance: Object.freeze({
+      name: "Potion Tolerance", unlimitedStacks: true, multiplicativeStacks: true,
+      modifiers: Object.freeze({ potionEfficacy: 0.8 }),
+      desc: "Every potion drunk adds a stack and refreshes a 30-second timer. Each existing stack multiplies the next potion’s effect by 80%. All stacks expire together."
     }),
     knockdown: Object.freeze({
       name: "Knockdown", maxStacks: 1, durationStacksInstead: true,
@@ -275,9 +421,10 @@
     return clamp(unclamped, Number.isFinite(Number(minModifier)) ? Number(minModifier) : 0.05, Number.isFinite(Number(maxModifier)) ? Number(maxModifier) : Infinity);
   }
 
-  function cleanupTimedDebuffs(entity, atMs = nowMs()) {
+  function cleanupTimedDebuffs(entity, atMs) {
     const store = timedDebuffStore(entity); // Existing runtime store; null is the steady-state path for almost every actor.
     if (!store) return null;
+    if (atMs === undefined) atMs = nowMs(); // No clock read for actors without timed statuses.
     let hasLive = false; // Tracks whether the object can stay attached without allocating Object.keys/Object.entries every frame.
     for (const id in store) {
       const entry = store[id]; // Current timed status checked against the shared monotonic combat clock.
@@ -292,24 +439,25 @@
   }
 
   function applyTimedDebuff(entity, id, durationS, options = {}) {
+    if (entity?.stableRole === 'shoulderPet') return null; // Presentation-only attachments do not own combat resources.
     const def = TIMED_DEBUFFS[id]; // Registry controls normal stack-bearing effects and duration-only knockdown.
     const duration = Math.max(0, Number(durationS) || 0); // Base seconds contributed by each application or stack-granting perk.
     if (!entity || !def || !(duration > 0)) return null;
     if (id === 'knockdown' && (!(Number(entity.health) > 0) || entity._downed)) return null;
     const incomingPower = Math.max(0, Number.isFinite(Number(options.power)) ? Number(options.power) : 1); // For knockdown, mastery power scales duration.
     const durationOnly = def.durationStacksInstead === true; // Repeated knockdown applies additional seconds, not increased severity.
-    if (durationOnly && !(incomingPower > 0)) return null;
+    if (!(incomingPower > 0) && (durationOnly || !def.multiplicativeStacks)) return null; // Zero-power status grants must not borrow a previous application's stronger potency or refresh its duration.
     const appliedAtMs = nowMs(); // Statuses use one monotonic runtime clock.
     cleanupTimedDebuffs(entity, appliedAtMs);
     const store = timedDebuffStore(entity, true); // Existing runtime-only status store.
     const previous = store[id]; // Captures active remaining duration or normal stacks.
     const addedStacks = Math.max(1, Math.floor(Number(options.stacks) || 1)); // Stack-granting perks count as extra duration units for knockdown.
-    const maxStacks = Math.max(1, Math.floor(Number(def.maxStacks) || 1)); // Normal stack cap; knockdown displays just one.
+    const maxStacks = def.unlimitedStacks ? Number.MAX_SAFE_INTEGER : Math.max(1, Math.floor(Number(def.maxStacks) || 1)); // Normal stack cap; knockdown displays just one.
     const stacks = durationOnly ? 1 : Math.min(maxStacks, Math.max(0, Number(previous?.stacks) || 0) + addedStacks);
     const power = durationOnly ? 1 : Math.max(incomingPower, Number(previous?.power) || 0); // A weaker refresh never downgrades normal debuffs.
     const modifiers = Object.fromEntries(Object.entries(def.modifiers || {}).map(([key, value]) => [
       key,
-      scaledTimedDebuffModifier(value, power, stacks, def.minModifier, def.maxModifier),
+      def.multiplicativeStacks ? Math.max(Number.MIN_VALUE, value ** stacks) : scaledTimedDebuffModifier(value, power, stacks, def.minModifier, def.maxModifier),
     ])); // Every runtime consumer can read cheap materialized modifiers.
     const expiresAtMs = durationOnly
       ? Math.max(appliedAtMs, Number(previous?.expiresAtMs) || 0) + duration * addedStacks * incomingPower * 1000
@@ -321,8 +469,25 @@
       source: options.source || previous?.source || null,
     };
     store[id] = entry;
+    window.CompendiumDiscovery?.playerEffect?.(entity, id);
     if (id === 'knockdown' && !previous) window.HobunjiKnockdown?.enter?.(entity, options); // First application alone throws, cancels, and enters faux-ragdoll.
     return { ...entry, remainingS: Math.max(0, (expiresAtMs - appliedAtMs) / 1000) };
+  }
+
+  // Read one materialized modifier without scanning, allocating or changing state.
+  // Movement prediction supplies a future offset; normal combat reads use zero.
+  function sampleTimedDebuffModifier(entity, id, key, offsetS = 0) {
+    const entry = entity?._timedCombatDebuffs?.[id]; // A missing named status is the hot-path fast exit.
+    if (!entry || !(entry.expiresAtMs > nowMs() + Math.max(0, Number(offsetS) || 0) * 1000)) return 1;
+    const value = entry.modifiers?.[key]; // The registry already capped the materialized value on application.
+    return Number.isFinite(value) && value > 0 ? value : 1;
+  }
+
+  function getTimedDebuff(entity, id) {
+    if (!timedDebuffStore(entity)?.[id]) return null; // HUD reads one status without allocating a full status list or reading the clock when absent.
+    const atMs = nowMs(); // Use the same clock for expiry and the returned countdown.
+    const entry = cleanupTimedDebuffs(entity, atMs)?.[id]; // The existing store remains the sole authority.
+    return entry ? { ...entry, modifiers: { ...entry.modifiers }, remainingS: (entry.expiresAtMs - atMs) / 1000 } : null;
   }
 
   function getTimedDebuffs(entity) {
@@ -353,7 +518,283 @@
     return entity._temporaryKnockdownProne === true ? 1.75 : 2.5; // Footing-break prone stays stronger while Footing refills.
   }
 
+  function planarAmountMultiplier(entity, id) {
+    return 1 + Math.min(id === 'temperedFooting' ? 50 : 100, Math.max(0, getAffliction(entity, id))) * 0.02; // Tempered caps at 2×; other planar reserves retain 3×.
+  }
+
+  function attackTempoMultiplier(entity, actionKind) {
+    if (actionKind === "combatCombo") return planarAmountMultiplier(entity, "unshackledStamina");
+    if (actionKind === "offensiveHeldCharge" || actionKind === "offensiveHeldFlurry") return planarAmountMultiplier(entity, "furiousStamina");
+    return 1;
+  }
+
+  // Single scalar movement compositor for all resource-driven mobility effects.
+  // Existing locomotion and swept collision owners apply this once to their
+  // native speed/distance budgets; attack timing and forced knockback stay separate.
+  function movementMultiplier(entity, mode = "walk") {
+    const key = mode === "walk" ? "moveSpeed" : "dodgeLungeDistance"; // Walking versus committed dodge/lunge travel.
+    const weightless = planarAmountMultiplier(entity, "weightlessStamina"); // Ohthic positive mobility.
+    const leadbound = 1 - Math.min(100, Math.max(0, getAffliction(entity, "leadboundStamina"))) * 0.0075; // Hronal opposing mobility.
+    return weightless * leadbound * timedStatusMultiplier(entity, key) * (window.HipGrip?.movementMultiplier(entity)??1); // Grip slowdown joins the native movement compositor.
+  }
+
+  // Directional and scalar movement effects share this owner. Callers supply
+  // an authored displacement/velocity and let their original collision owner
+  // resolve the composed vector; no status writes actor coordinates itself.
+  const windMotionFrames = new WeakSet(); // Used to suppress an idle drift pass when a native movement path already handled wind.
+  const windProneStates = new WeakMap(); // Windblown knockdowns retain their last gust until normal prone recovery.
+  const windFootingRemainders = new WeakMap(); // Sub-tenth Footing costs accumulate across frames, never round up every frame.
+  const windDirections = new WeakMap(); // Runtime direction; loaded afflictions receive one seeded direction on first use.
+  const windDirectionEntries = new Set(); // Weak entry references let rendering skip the entire roster in calm weather.
+  const stormWindExposure = new WeakMap(); // Per-actor gust phase and fractional buildup, never serialized.
+  const windFireSnapshots = new WeakMap(); // One short-lived fire-source sample per active scene, shared across actors.
+  const STORM_WIND = Object.freeze({ gustS: 4, lullS: .5, pointsPerS: 8, warmRecovery: 3, fireSampleMs: 150 }); // Real simulation seconds; peak storm builds 8 points/s.
+
+  let movementClockS = 0; // Advanced once by the native world update; shared by all movement and camera samples.
+  function advanceMovementClock(dt) { if (Number.isFinite(dt) && dt > 0) movementClockS += dt; }
+  function movementClockSeconds() { return movementClockS; }
+  function movementRotationRad(entity, sampleTime) { return Number(window.FeyIllusions?.movementRotationRad?.(entity, sampleTime)) || 0; }
+
+  function movementIntent(entity, x, y, alreadyRotated = false, rotationBaseline, sampleTime) {
+    const yaw = Number.isFinite(rotationBaseline) ? movementRotationRad(entity, sampleTime) - rotationBaseline
+      : alreadyRotated ? 0 : movementRotationRad(entity, sampleTime); // Captured steering receives only subsequent changes.
+    if (Math.abs(yaw) <= 1e-8) return { x, y, rotated: false };
+    const cos = Math.cos(yaw), sin = Math.sin(yaw);
+    return { x: x * cos - y * sin, y: x * sin + y * cos, rotated: true };
+  }
+
+  // Integrate curved steering in native distance-space; two Gaussian nodes
+  // avoid assigning the frame's entire distance to its final heading.
+  function composedSteering(entity, x, y, options) {
+    const baseline = options.rotationBaseline;
+    const applied = options.rotationApplied === true;
+    const interval = Math.max(0, Number(options.rotationIntervalS) || 0);
+    if ((!x && !y) || !interval || (applied && !Number.isFinite(baseline)) ||
+        !window.FeyIllusions?.hasRotationEnvelope?.(entity)) return movementIntent(entity, x, y, applied, baseline);
+    const start = movementClockS + Math.max(0, Number(options.rotationStartOffsetS) || 0); // Native substeps may begin later in the frame.
+    const remaining = Number(options.rotationEaseRemainingS); // Invert the cubic distance curve for time samples.
+    const ease = Number.isFinite(remaining) && remaining + 1e-9 >= interval && remaining > 0;
+    const timeAt = q => {
+      if (!ease) return start + interval * q;
+      const end = Math.max(0, remaining - interval);
+      return start + remaining - Math.cbrt((1 - q) * remaining ** 3 + q * end ** 3);
+    };
+    movementRotationRad(entity); // Cleanup against the actual clock, not future samples.
+    if (!window.FeyIllusions.hasRotationEnvelope(entity)) return movementIntent(entity, x, y, applied, baseline);
+    const first = movementIntent(entity, x, y, applied, baseline, timeAt(.21132486540518713));
+    const second = movementIntent(entity, x, y, applied, baseline, timeAt(.7886751345948129));
+    return { x: (first.x + second.x) * .5, y: (first.y + second.y) * .5, rotated: first.rotated || second.rotated };
+  }
+
+  function windblownDirection(entity, refresh = false) {
+    let direction = windDirections.get(entity); // Gameplay and render gating share the same direction entry.
+    if (!direction) {
+      direction = { ref: typeof WeakRef === "function" ? new WeakRef(entity) : null };
+      windDirections.set(entity, direction);
+      if (direction.ref) windDirectionEntries.add(direction);
+      refresh = true;
+    }
+    if (refresh) {
+      const angle = (window.GameRandom?.random?.() ?? Math.random()) * Math.PI * 2;
+      direction.x = Math.cos(angle);
+      direction.y = Math.sin(angle);
+      direction.angle = angle;
+    }
+    return direction;
+  }
+
+  function clearWindblownDirection(entity) {
+    const direction = windDirections.get(entity);
+    if (!direction) return;
+    windDirectionEntries.delete(direction);
+    windDirections.delete(entity);
+  }
+
+  function hasOtherWindblown(area) {
+    if (typeof WeakRef !== "function") return true; // Older hosts keep the original enumeration without retaining actors.
+    const localPlayer = window.Combat?.deps?.player;
+    let present = false; // Prune retired weak entries even when another affected actor is still visible.
+    for (const direction of windDirectionEntries) {
+      const entity = direction.ref.deref();
+      if (!entity) { windDirectionEntries.delete(direction); continue; }
+      if (entity === localPlayer || entity.health <= 0 || !hasWindblown(entity)) continue;
+      const actorArea = window.ActorRegistry?.areaOf?.(entity) || entity.areaId || entity.zoneId || entity.area;
+      if (!actorArea || actorArea === area) present = true;
+    }
+    return present;
+  }
+
+  function hasWindblown(entity) { return getAffliction(entity, "windblownStamina") > 0; }
+
+  function windblownAmount(entity) {
+    return Math.min(100, Math.max(0, getAffliction(entity, "windblownStamina"))); // One severity cap for movement and presentation.
+  }
+
+  // Read the movement compositor's actual wind, without selecting a new random
+  // direction during drawing. Initialization and affliction writes own RNG.
+  function sampleWindblown(entity, out) {
+    const amount = windblownAmount(entity);
+    if (!(amount > 0) || !entity || !out) return false;
+    const direction = windDirections.get(entity);
+    if (!direction) return false;
+    out.x = direction.x;
+    out.y = direction.y;
+    out.amount = amount;
+    return true;
+  }
+
+  function beginWindblownProne(entity) {
+    if (!entity?.prone || !(entity.health > 0) || entity._downed || entity.somersaultRecovering) return false;
+    if (windProneStates.has(entity)) return true; // Preserve the collision run-up if the movement depletion callback also reports this fall.
+    const amount = windblownAmount(entity); // Only a live gust at prone entry can start a spin.
+    if (!(amount > 0)) return false;
+    const direction = windblownDirection(entity); // Use the existing world-space gust; initialize only if missing.
+    windProneStates.set(entity, { direction, amount, travel: 0, blocked: false });
+    windFootingRemainders.delete(entity);
+    return true;
+  }
+
+  function isWindblownProne(entity) {
+    if (!entity?.prone || !(entity.health > 0) || entity._downed || entity.somersaultRecovering || !windProneStates.has(entity)) return false;
+    if (hasTimedDebuff(entity, 'knockdown')) return true; // A timed knockdown can keep a victim prone even at full Footing.
+    return entity._temporaryKnockdownProne === true
+      ? !(entity.footing > 0)
+      : entity.footing < getProneRecoveryFootingTarget(entity);
+  }
+
+  function sampleWindblownProne(entity, out) {
+    if (!out || !isWindblownProne(entity)) return false;
+    const state = windProneStates.get(entity); // Last gust survives a cleanse during the knockdown.
+    const direction = windDirections.get(entity) || state.direction;
+    const current = windblownAmount(entity); // Remember the last live gust, including a reapplication after a cleanse.
+    if (current > 0) { state.direction = direction; state.amount = current; }
+    out.x = direction.x;
+    out.y = direction.y;
+    out.amount = current || state.amount;
+    return true;
+  }
+
+  function recordWindblownProneTravel(entity, startX, startY, traveled, blocked, tile, area) {
+    const state = windProneStates.get(entity); // The same lifetime as the windblown knockdown.
+    if (!state || !(tile > 0)) return false;
+    if (state.area !== area || state.endX !== startX || state.endY !== startY) {
+      state.travel = 0; state.blocked = false; // Teleports, ledge landings and area transitions cannot bank a previous run-up.
+    }
+    state.area = area; state.endX = entity.x; state.endY = entity.y;
+    state.travel = (state.travel || 0) + Math.max(0, Number(traveled) || 0);
+    const impact = !!blocked && !state.blocked && state.travel >= tile - 1e-6;
+    state.blocked = !!blocked;
+    if (blocked) state.travel = 0; // Every contact resets run-up, including harmless grazes.
+    return impact;
+  }
+
+  const WINDBLOWN_FOOTING_COST = .4; // Four times the previous aligned movement cost; resistance and actual travel still apply.
+  const WINDBLOWN_AIR_MULTIPLIER = 1.5; // Shared tuning for airborne horizontal drift and associated assisted-travel Footing cost.
+
+  function windAirMultiplier(entity, airborne) {
+    // Explicit native solver state wins; the fallback covers player dodges and
+    // committed lunges that already expose their active flight state.
+    const inAir = typeof airborne === "boolean" ? airborne : !!(
+      entity?._freeJump?.phase === "air" ||
+      entity?._mountHop ||
+      (entity === window.Combat?.deps?.player && window.Mounts?.rideState === "mounted" && window.Mounts?.rideEntity?._mountHop) ||
+      (entity?.lunging && (entity.lungeHopUnits > .01 || entity.lungeDirectFlightStrength > .01)) ||
+      (entity?._banditLunging && entity._banditLungeAirborne)
+    );
+    return inAir ? WINDBLOWN_AIR_MULTIPLIER : 1;
+  }
+
+  function composeMovement(entity, x, y, options = {}) {
+    const mode = options.mode || "walk"; // Used to select the existing scalar mobility budget.
+    const scalar = options.scalarApplied ? 1 : movementMultiplier(entity, mode);
+    const intended = composedSteering(entity, Number(x) || 0, Number(y) || 0, options);
+    const baseX = intended.x * scalar, baseY = intended.y * scalar;
+    const amount = windblownAmount(entity);
+    if (!amount || !entity || options.wind === false) return { x: baseX, y: baseY, footingCost: 0, wind: false, rotated: intended.rotated };
+    const direction = windblownDirection(entity); // Shared world-space wind, never camera-relative.
+    const suppliedReference = Number(options.reference); // An explicitly halted action has a zero budget, not an implicit replacement speed.
+    const reference = Math.max(0, Number.isFinite(suppliedReference) ? suppliedReference : Math.hypot(baseX, baseY)); // In the same units as the caller's vector (velocity or displacement).
+    const airMultiplier = windAirMultiplier(entity, options.airborne); // Only wind changes, never authored steering or vertical physics.
+    const strength = reference * (amount * airMultiplier / 75); // Opposing full-speed movement cancels at 75 on the ground or 50 in midair; Footing cost is independent.
+    const voluntary = options.voluntary === false ? 0 : Math.hypot(baseX, baseY);
+    const dot = voluntary > 1e-8 ? (baseX * direction.x + baseY * direction.y) / voluntary : 0;
+    const alignment = Math.max(0, Math.min(1, dot));
+    const duration = Math.max(0, Number(options.dt) || 0);
+    return { x: baseX + direction.x * strength, y: baseY + direction.y * strength,
+      footingCost: amount * WINDBLOWN_FOOTING_COST * alignment * duration * airMultiplier, wind: true, rotated: intended.rotated, windX: direction.x, windY: direction.y, windStrength: strength }; // Actual additive displacement in caller units; zero budget must not authorize a fall.
+  }
+
+  // A mounted pair shares one physical trajectory, not two successive moves.
+  // Both afflictions evaluate the same already-scaled native heading so one
+  // actor's wind cannot masquerade as the other's voluntary movement.
+  function composeMountedMovement(rider, carrier, x, y, options = {}) {
+    const opts = { ...options, airborne: typeof options.airborne === "boolean" ? options.airborne : !!carrier?._mountHop, mode: "walk", scalarApplied: true, rotationApplied: true }; // Rider and carrier share the same airborne state.
+    const riderMotion = hasWindblown(rider) ? composeMovement(rider, x, y, opts) : null;
+    const carrierMotion = carrier !== rider && hasWindblown(carrier) ? composeMovement(carrier, x, y, opts) : null;
+    return {
+      x: (riderMotion?.x ?? x) + (carrierMotion ? carrierMotion.x - x : 0),
+      y: (riderMotion?.y ?? y) + (carrierMotion ? carrierMotion.y - y : 0),
+      riderMotion, carrierMotion,
+    };
+  }
+
+  function commitMountedMovement(rider, carrier, motion, fraction, onDepleted) {
+    if (!motion) return;
+    commitMovement(rider, motion.riderMotion, fraction, onDepleted);
+    if (carrier !== rider) commitMovement(carrier, motion.carrierMotion, fraction, onDepleted);
+  }
+
+  function beginMovementFrame(entity) { if (entity) windMotionFrames.delete(entity); }
+  function windMovementHandled(entity) { return !!entity && windMotionFrames.has(entity); }
+
+  function commitMovement(entity, motion, fraction = 1, onDepleted) {
+    if (!entity || !motion?.wind) return;
+    windMotionFrames.add(entity);
+    const cost = Math.max(0, Number(motion.footingCost) || 0) * Math.max(0, Math.min(1, Number(fraction) || 0));
+    if (!cost || entity.prone || !Number.isFinite(entity.footing)) return;
+    // Accumulate effective cost AFTER resistance. Quantize against the next
+    // enhanced pool's conversion rate, so 0.1-point updates cannot bypass a
+    // 3:1 shield or round resistance away at high frame rates.
+    const total = (windFootingRemainders.get(entity) || 0) + cost * footingLossMultiplier(entity);
+    const spend = quantizedWindFootingCost(entity, total);
+    windFootingRemainders.set(entity, Math.max(0, total - spend));
+    if (spend > 0) {
+      const lost = (window.ResourceSystem?.spendFooting || spendFooting)(entity, spend, "Windblown movement", { effectiveCost: true }); // Preserve recovery-delay and any later transaction observers.
+      if (lost > 0) window.CombatVocalizations?.playAfflictionPunishment?.(entity, lost, "windblownStamina"); // Only committed, unabsorbed movement Footing loss can vocalize.
+      if (lost > 0 && entity.footing <= 0 && !entity.prone) {
+        windFootingRemainders.delete(entity); // A prior fall never lends a fractional charge to the next recovery.
+        (onDepleted || window.Combat?.deps?.movementFootingDepleted)?.(entity, motion.windX, motion.windY);
+        beginWindblownProne(entity); // Idempotent fallback for movement owners that enter prone outside game.js.
+      }
+    }
+  }
+
+  function quantizedWindFootingCost(entity, total) {
+    // Only consult the enhanced priority table when an enhanced reserve is
+    // actually present; ordinary Windblown movement stays allocation-free.
+    const pools = getAffliction(entity, "temperedFooting") > 0 || getAffliction(entity, "resoluteFooting") > 0
+      ? getEnhancedResources(entity, "footing", { kind: "loss", reason: "Windblown movement" }) : [];
+    let remaining = total;
+    for (const entry of pools) {
+      const rate = entry.def.conversionRate;
+      const capacity = entry.amount * rate;
+      if (remaining + 1e-9 < capacity) {
+        return round1(total - remaining + Math.floor((remaining + 1e-9) * 10 / rate) * rate / 10);
+      }
+      remaining = Math.max(0, remaining - capacity);
+    }
+    return round1(total - remaining + Math.floor((remaining + 1e-9) * 10) / 10);
+  }
+
   function timedDebuffModifier(entity, key) {
+    // Preserve the established game.js, NPC and diagnostics callers without
+    // allowing a second formula or a second application of the resource effects.
+    if (key === "moveSpeed") return movementMultiplier(entity, "walk");
+    if (key === "dodgeLungeDistance") return movementMultiplier(entity, "dodge");
+    return timedStatusMultiplier(entity, key);
+  }
+
+  function timedStatusMultiplier(entity, key) {
     const store = timedDebuffStore(entity); // Fast no-status path used by per-frame movement/combat loops.
     if (!store) return 1;
     const liveStore = cleanupTimedDebuffs(entity); // Expiration cleanup stays allocation-free and only scans actors that actually have timed statuses.
@@ -371,17 +812,34 @@
   // modules; DoTs deliberately retain their original damage/tick semantics.
   const PASSIVE_RECOVERY_SCALES = Object.freeze({
     bruisedHealth: .25, corrodedHealth: .25,
+    poisonedHealth: .25, poisonedStamina: .25, poisonedFooting: .25, // Constitution vulnerability fades rather than turning into damage.
     woundedStamina: .25, infectedStamina: .25,
     frostbittenStamina: .25, shatteredStamina: .25,
+    windblownStamina: .25, // Shared passive recovery scale for combat Windblown, storm lulls and warmth.
     scentMarkedHealth: .25, drunkenHealth: .25,
     congealedHealth: .8, woundedHealth: .8,
     windedStamina: .8, drunkenFooting: .8,
     shamblingFooting: .8, // Immutable; it cannot naturally recover.
   });
   const getAfflictionNaturalRecoveryScale = id => PASSIVE_RECOVERY_SCALES[id] ?? 1;
-  const recoveryRemainders = new WeakMap();
-  function recoverAfflictionNaturally(entity, id, amount) {
+  const recoveryRemainders = new WeakMap(); // Fractional tenths carried by time-based affliction removal, including damage-over-time.
+  const proneFootingRemainders = new WeakMap(); // Carry fractional Footing tenths only during prone recovery so refill timing does not vary with FPS.
+  const nonlethalWildlifeDots = new WeakMap(); // Only the bleeding amount from an explicitly nonlethal wildlife hit; independent lethal buildup stays lethal.
+  const dotDamageRemainders = new WeakMap(); // Already-incurred ordinary Health damage below the displayed tenth, after equipment and shield effects.
+  const preciseHealthShield = value => Math.round(value * 1e9) / 1e9; // Keeps two-/three-for-one Health shield payments accurate without floating-point dust.
+  function harmfulRecoveryModifier(entity, id) {
+    if (!entity?._timedCombatDebuffs?.lingering) return 1; // No status lookup, clock read or definition read for the usual actor.
+    const def = AFFLICTIONS[id]; // Used to keep enhanced reserves, permanent afflictions and DoTs out of Lingering.
+    if (!def || def.enhanced || def.immutable || BRUISED_DOT_IDS.has(id)) return 1;
+    return timedDebuffModifier(entity, "afflictionRecoveryRate");
+  }
+
+  function recoverAfflictionNaturally(entity, id, amount, mode = "recovery") {
     if (!(amount > 0) || !entity || !(getAffliction(entity, id) > 0)) return 0;
+    // Modify the existing fractional clock, never the subsequent Health transaction.
+    if (mode === "damage") {
+      if (entity._timedCombatDebuffs?.aggravated) amount *= timedDebuffModifier(entity, "dotDepletionRate");
+    } else if (mode === "recovery") amount *= harmfulRecoveryModifier(entity, id);
     let balances = recoveryRemainders.get(entity);
     if (!balances) { balances = new Map(); recoveryRemainders.set(entity, balances); }
     const total = (balances.get(id) || 0) + amount;
@@ -393,7 +851,7 @@
     return actual;
   }
   const RECOVERING_AFFLICTIONS = Object.entries(AFFLICTIONS)
-    .filter(([id, def]) => def.recovers && id !== "bleedingHealth" && id !== "poisonedHealth" && id !== "congealedHealth")
+    .filter(([id, def]) => def.recovers && id !== "bleedingHealth" && id !== "congealedHealth")
     .map(([id]) => id);
   // Wounded Health is registered later by amphibious-fishing.js.
   RECOVERING_AFFLICTIONS.push('woundedHealth');
@@ -433,24 +891,32 @@
       afflictionRecoveryPerSec: Number(cfg.afflictionRecoveryPerSec) || 3.6,
       bleedTickPerSec: Number(cfg.bleedTickPerSec) || 5,
       burnTickPerSec: Number(cfg.burnTickPerSec) || 18,
-      poisonTickPerSec: Number(cfg.poisonTickPerSec) || 1.8,
       exhaustionRegenPerSec: Number(cfg.exhaustionRegenPerSec) || 24,
       pukeChancePerSec: cfg.pukeChancePerSec ?? 0.16,
       footingMax: Number(cfg.footingMax) || 100,
       footingRegenPerSec: Number(cfg.footingRegenPerSec) || 6,
-      // How long a prone entity holds at 0 Footing (ragdoll settle + stun
-      // hold, see impact-ragdoll-playback.js) before Footing starts
-      // regenerating again — mirrors the authored impact clips' own
-      // recoveryDelay (~1.35s) so the number reads as intentional rather
-      // than arbitrary. Regen resuming is what eventually lets game.js's
-      // updateProneState trigger the automatic in-place somersault recovery;
-      // prone itself only clears when that recovery arc completes.
-      proneRecoveryDelayS: Number(cfg.proneRecoveryDelayS) || 1.5,
+      // Prone-only delay; standing post-hit recovery is owned by the Footing bridge.
+      // Full refill still gates the normal get-up arc in game.js.
+      proneRecoveryDelayS: Number(cfg.proneRecoveryDelayS) || 1,
     };
   }
 
   function initEntity(entity) {
+    nonlethalWildlifeDots.delete(entity); // A fresh actor life must not inherit another encounter's transient buildup provenance.
+    if (entity?.stableRole === 'shoulderPet') return entity; // Presentation-only attachments do not own combat resources.
+    window.PlayerDowned?.clearTeamParticipation?.(entity); // Fresh/reused spawn state cannot inherit a previous life’s kill eligibility.
+    proneFootingRemainders.delete(entity); // A new life must not inherit a prior prone refill fraction.
+    recoveryRemainders.delete(entity); // Reused actors must not inherit fractional recovery or damage from a previous life.
+    dotDamageRemainders.delete(entity); // Already-incurred sub-tenth damage is also life-local.
+    clearCombatHistory(entity); // Reused spawn/player objects must not inherit an opportunity from the previous life.
+    window.FeyIllusions?.clearRuntime?.(entity); // Reused actors must not inherit a prior life’s steering or pending Hyped payment.
+    stormWindExposure.delete(entity); window.Music?.clearWindblownSource?.(entity);
+    windProneStates.delete(entity);
+    clearWindblownDirection(entity); windFootingRemainders.delete(entity); windMotionFrames.delete(entity); // Reused player/spawn objects cannot carry a prior member's motion runtime.
     entity.afflictions = { ...defaultAfflictions(), ...(entity.afflictions || {}) };
+    if (hasWindblown(entity)) windblownDirection(entity); // Restored stacks are ready before an idle movement solver runs.
+    // Old sensory-only Fey segments are not carried over into the new exertion-based afflictions.
+    for (const obsolete of ["phantomWoundsHealth", "phantomBloodHealth", "phantomPainFooting", "undertowStamina", "calcifiedFooting", "hearthstoneFooting"]) delete entity.afflictions[obsolete];
     if (Object.prototype.hasOwnProperty.call(entity, "_timedCombatDebuffs")) delete entity._timedCombatDebuffs; // Timed combat statuses are runtime-only and must never survive a fresh spawn/profile initialization.
     entity.exhaustion = { active: false, blackStamina: 100, ...(entity.exhaustion || {}) };
     if (entity.exhaustion.active) entity.stamina = 0; // Normalize stale saves/spawns before any action can observe regular Stamina during Black-Stamina debt.
@@ -467,21 +933,25 @@
     if (entity.prone === undefined) entity.prone = false;
     entity._temporaryKnockdownProne = false; // Spawn/profile initialization resets session-only prone-source metadata.
     entity.staggered = { active: false, direction: null, endsAt: 0, ...(entity.staggered || {}) };
+    window.StatusVfx?.initialize?.(entity);
     return entity;
   }
 
   function getAffliction(entity, id) {
+    if (entity?.stableRole === 'shoulderPet') return 0; // Presentation-only attachments do not own combat resources.
     const locked = entity?._immutableAfflictions?.[id]; // Permanent afflictions stay gameplay-fixed even if outside code writes their display field.
-    return Number.isFinite(locked) ? locked : (entity.afflictions?.[id] ?? 0);
+    return Number.isFinite(locked) ? locked : (entity?.afflictions?.[id] ?? 0);
   }
 
   function maxAfflictionAmount(entity, def) {
+    if (def === AFFLICTIONS.leadboundStamina) return Math.max(0, Math.min(entity?.maxStamina || 0, Number(entity?.stamina) || 0)); // Current-anchored burden never hides beyond the spendable ordinary pool.
     if (def?.resource === "health") return entity?.maxHealth || 0; // Health afflictions clamp against Health.
     if (def?.resource === "footing") return entity?.maxFooting || 0; // Footing afflictions clamp against Footing.
     return entity?.maxStamina || 0; // Existing non-Health afflictions default to Stamina.
   }
 
-  function setAffliction(entity, id, amount) {
+  function setAffliction(entity, id, amount, precise = false, refreshWindDirection = false) {
+    if (entity?.stableRole === 'shoulderPet') return; // Presentation-only attachments do not own combat resources.
     const def = AFFLICTIONS[id];
     if (!def) return;
     const locked = entity?._immutableAfflictions?.[id]; // Makes ordinary add/remove/cleanse calls no-ops after an immutable amount is installed.
@@ -490,10 +960,29 @@
       entity.afflictions[id] = locked;
       return;
     }
-    entity.afflictions[id] = round1(clamp(amount, 0, maxAfflictionAmount(entity, def)));
+    const previousAmount = entity.afflictions[id] || 0; // Only a genuine increase can discover a status.
+    const cap = maxAfflictionAmount(entity, def); // Shared authored cap for rounded and exact shield transactions.
+    if (ENHANCED_RESOURCE_DEFS[id]?.resource === 'health') {
+      // Preserve an existing fractional shield balance across ordinary grants/cleanses; only exact payment opts into finer decrements.
+      const next = precise || amount <= 0 ? amount : previousAmount + round1(amount - previousAmount);
+      entity.afflictions[id] = preciseHealthShield(clamp(next, 0, cap));
+    } else entity.afflictions[id] = round1(clamp(amount, 0, cap));
+    if (entity.afflictions[id]<previousAmount&&(id==='bleedingHealth'))reduceWildlifeDot(entity,id,previousAmount-entity.afflictions[id]);
+    if (id === 'bleedingHealth' && (previousAmount > 0) !== (entity.afflictions[id] > 0)) window.StatusVfx?.changed?.(entity,id,entity.afflictions[id]); // Only presentation start/stop, not every bleed tick.
+    if (id === "dementedStamina" && (previousAmount > 0) !== (entity.afflictions[id] > 0)) window.FeyIllusions?.onDementedChanged?.(entity, previousAmount, entity.afflictions[id]); // Record the transition only.
+    if (previousAmount > 0 && entity.afflictions[id] <= 0) recoveryRemainders.get(entity)?.delete(id); // Cleanses, ignition and depletion end this affliction's fractional clock.
+    if (entity.afflictions[id] > previousAmount && entity === window.Combat?.deps?.player) window.CompendiumDiscovery?.playerEffect?.(entity, id);
+    if (id === "windblownStamina") {
+      if (entity.afflictions[id] <= 0) { clearWindblownDirection(entity); windFootingRemainders.delete(entity); window.Music?.clearWindblownSource?.(entity); } // All depletion paths reset the same state.
+      else {
+        windblownDirection(entity, refreshWindDirection); // Direct grants and recovery reuse a direction; a new gust renews it even at cap.
+        if (refreshWindDirection || previousAmount <= 0) window.Music?.restartWindblownSource?.(entity); // One restart per application, not per buildup increment.
+      }
+    }
   }
 
   function setImmutableAffliction(entity, id, amount) {
+    if (entity?.stableRole === 'shoulderPet') return 0; // Presentation-only attachments do not own combat resources.
     const def = AFFLICTIONS[id]; // Only explicitly immutable definitions may use this permanent-lock path.
     if (!entity || !def?.immutable) return 0;
     const locked = round1(clamp(amount, 0, maxAfflictionAmount(entity, def)));
@@ -501,6 +990,7 @@
     entity._immutableAfflictions ||= {}; // Runtime lock table used by get/set/add/remove and cap enforcement.
     entity._immutableAfflictions[id] = locked;
     entity.afflictions[id] = locked;
+    if (locked > 0 && entity === window.Combat?.deps?.player) window.CompendiumDiscovery?.playerEffect?.(entity, id);
     return locked;
   }
 
@@ -527,40 +1017,90 @@
     return converted;
   }
 
-  function addAffliction(entity, id, amount) {
+  function quantizeCombatGrant(ledger, entity, id, amount, quantum = .1) {
+    if (!ledger || !entity || !(amount > 0)) return amount;
+    let residual = ledger.get(entity); // Per-recipient residuals belong only to the current paid maneuver.
+    if (!residual) { residual = new Map(); ledger.set(entity, residual); }
+    const total = amount + (residual.get(id) || 0);
+    const grant = Math.max(0, Math.round((total + 1e-9) / quantum) * quantum);
+    residual.set(id, total - grant); // Signed remainder compensates for both upward and downward rounding.
+    return grant;
+  }
+  function addAffliction(entity, id, amount, options) {
+    return applyAfflictionAmount(entity, id, amount, true, false, options); // Preserve the existing public three-argument contract and hit wrappers.
+  }
+
+  const VULNERABILITY_CONVERSION_RATE = 2; // Shared setup payoff: every spent point yields two bonus points, capped by the exploiting application.
+  const POISON_CONVERSION_RATE = 4; // Weaker authored poison applications still beat a second ordinary affliction application.
+  const POISON_BY_RESOURCE = Object.freeze({ health: "poisonedHealth", stamina: "poisonedStamina", footing: "poisonedFooting" }); // Used only on accepted harmful affliction grants.
+
+  function spendVulnerability(entity, id, normalAmount, bonusHeadroom = Infinity, rate = VULNERABILITY_CONVERSION_RATE) {
+    if (!(normalAmount > 0) || !(bonusHeadroom > 0)) return 0;
+    const available = getAffliction(entity, id); // No extra work on a clean target.
+    if (!(available > 0)) return 0;
+    const spend = Math.floor(Math.min(available, normalAmount, bonusHeadroom / rate, normalAmount * VULNERABILITY_CONVERSION_RATE / rate) * 10 + 1e-7) / 10; // Never overspend or grant more than the target can accept.
+    return round1(removeAffliction(entity, id, spend) * rate);
+  }
+
+  function consumePoisonForBuildup(entity, id, accepted, grantBonus) {
+    const def = AFFLICTIONS[id]; // Permanent reservations, enhancements and poison itself cannot exploit poison.
+    if (!(accepted > 0) || !def || def.enhanced || def.immutable || id === "rentHealth" || def.tags?.includes("poison") || !(entity?.health > 0)) return 0;
+    const poisonId = POISON_BY_RESOURCE[def.resource]; // Match the afflicted resource, never another poison pool.
+    if (!poisonId || !(getAffliction(entity, poisonId) > 0)) return 0;
+    const before = getAffliction(entity, id); // Bonus is bounded by accepted buildup and free segment capacity.
+    const bonus = spendVulnerability(entity, poisonId, accepted, Math.max(0, maxAfflictionAmount(entity, def) - before), POISON_CONVERSION_RATE);
+    if (!(bonus > 0)) return 0;
+    if (grantBonus) return grantBonus(bonus);
+    setAffliction(entity, id, before + bonus);
+    return round1(getAffliction(entity, id) - before);
+  }
+
+  function applyAfflictionAmount(entity, id, amount, refreshWind, alreadyScaled = false, options = null) {
+    if (entity?.stableRole === 'shoulderPet') return 0; // Presentation-only attachments do not own combat resources.
     if (!(amount > 0)) return 0;
     const family = AFFLICTIONS[id]?.family; // Used to apply Thickblood once at the central buildup path.
     const player = window.Combat?.deps?.player; // Used to restrict the player's active potion modifier to the player.
-    if (family === "damage" && entity === player) amount *= window.AlchemySystem?.getIncomingDamageAfflictionMultiplier?.() || 1;
-    if (entity === player && !AFFLICTIONS[id]?.immutable && ['damage', 'control', 'offensiveDebuff', 'defensiveDebuff'].includes(family)) amount *= statModifier(entity, 'incomingAffliction'); // Venomous Blood magnifies harmful buildup only, never enhancements or immutable Shambling Footing.
+    if (!alreadyScaled) {
+      if (family === "damage" && entity === player) amount *= window.AlchemySystem?.getIncomingDamageAfflictionMultiplier?.() || 1;
+      if (entity === player && !AFFLICTIONS[id]?.immutable && ['damage', 'control', 'offensiveDebuff', 'defensiveDebuff'].includes(family)) amount *= statModifier(entity, 'incomingAffliction'); // Existing incoming hit modifiers.
+    } // Venomous Blood magnifies harmful buildup only, never enhancements or immutable Shambling Footing.
+    if (options?.roundingLedger) amount = quantizeCombatGrant(options.roundingLedger, entity, id, amount);
+    if (!(amount > 0)) return 0;
     const before = getAffliction(entity, id);
-    setAffliction(entity, id, before + amount);
-    const added = round1(getAffliction(entity, id) - before);
+    setAffliction(entity, id, before + amount, false, id === "windblownStamina" && refreshWind);
+    let added = round1(getAffliction(entity, id) - before); // Base amount after resistance and quantization.
+    added = round1(added + consumePoisonForBuildup(entity, id, added)); // Transfer constitution vulnerability once, without applying resistance twice.
 
     if (id === "burningHealth" && added > 0 && getAffliction(entity, "kindlingHealth") > 0) {
       convertKindlingToBurning(entity, "ordinary Burning applied");
     } else if (id === "kindlingHealth" && added > 0) {
-      const chance = clamp(Number(window.EnchantmentSystem?.TUNING?.LIVING_FLAME_KINDLING_CONVERSION_CHANCE) || 0.12, 0, 1);
-      if (getAffliction(entity, "kindlingHealth") > added && window.GameRandom.random() < chance) {
+      const baseChance = clamp(Number(window.EnchantmentSystem?.TUNING?.LIVING_FLAME_KINDLING_CONVERSION_CHANCE ?? .12), 0, 1);
+      const weight = options?.kindlingChanceScale ?? 1; // Fractional hazards compose to the authored single-hit probability.
+      const chance = weight === 1 ? baseChance : 1 - Math.pow(1 - baseChance, Math.max(0, weight));
+      const receipt = options?.ignitionReceipt; // A paid multi-impact action cannot spontaneously ignite itself twice.
+      if (!receipt?.ignited && chance > 0 && getAffliction(entity, "kindlingHealth") > added && window.GameRandom.random() < chance) {
+        if (receipt) receipt.ignited = true;
         convertKindlingToBurning(entity, "spontaneous ignition");
       }
     }
     return added;
   }
 
-  function removeAffliction(entity, id, amount) {
+  function removeAffliction(entity, id, amount, precise = false) {
     if (!(amount > 0)) return 0;
     if (id === 'rentHealth' && !window.HobunjiSacredGround?.contains?.(entity)) return 0; // Generic cleanses and passive recovery cannot remove a sacred-only wound.
     const before = getAffliction(entity, id);
-    setAffliction(entity, id, before - amount);
-    return round1(before - getAffliction(entity, id));
+    setAffliction(entity, id, before - amount, precise);
+    const remaining = getAffliction(entity, id);
+    return precise ? preciseHealthShield(before - remaining) : round1(before - remaining);
   }
 
   function bleedOut(entity, amount, options = {}) {
     const requested = Math.max(0, Number(amount) || 0); // Requested Bleeding Health conversion shown in Quick Attack diagnostics.
     const available = getAffliction(entity, "bleedingHealth"); // Existing buildup is the only legal source; Bleedout never invents Bleeding.
+    const safe=wildlifeDotRecord(entity,'bleedingHealth'),safeBefore=safe?.amount||0,safeFloor=safe?.floor||0;
     const consumed = removeAffliction(entity, "bleedingHealth", Math.min(requested, available)); // Exact buildup removed before its normal gradual tick can resolve it.
-    const damage = consumed > 0 ? applyHealthAfflictionDamage(entity, consumed, 'bleedingHealth') : 0; // Realizes consumed Bleeding immediately through the same enhanced-Health-aware damage path as normal Bleeding ticks.
+    const damage = consumed > 0 ? applySplitWildlifeDot(entity,'bleedingHealth',consumed,safeBefore,safeFloor,false) : 0; // Realizes consumed Bleeding immediately through the same enhanced-Health-aware damage path as normal Bleeding ticks.
     return { requested: round1(requested), available: round1(available), consumed: round1(consumed), damage: round1(damage), source: options.source || null };
   }
 
@@ -605,10 +1145,15 @@
   // healthRegen, healthRegenInCombat, staminaRegen, footingRegen.
   const statModifierProviders = new Set(); // Used by getEffectiveMax/tick to compose every registered stat source multiplicatively.
 
-  function registerStatModifierProvider(provider) {
+  const groupedStatProviders = new Map(); // Opt-in grouping for sources whose overlapping channels add internally.
+  function registerStatModifierProvider(provider, groupedProvider) {
     if (typeof provider !== "function") return () => {};
     statModifierProviders.add(provider);
-    return () => statModifierProviders.delete(provider);
+    if (typeof groupedProvider === "function") groupedStatProviders.set(provider, groupedProvider);
+    return () => {
+      groupedStatProviders.delete(provider);
+      return statModifierProviders.delete(provider);
+    };
   }
 
   function statModifier(entity, key) {
@@ -621,6 +1166,39 @@
     return mul;
   }
 
+  // Group conditional trinket channels additively, but preserve multiplication
+  // between distinct systems (clothing, spouse buffs, companion training, etc.).
+  function combinedStatModifier(entity, keys, sampled) {
+    let mul = 1; // Product of the independent stat sources.
+    for (const provider of statModifierProviders) {
+      const group = groupedStatProviders.get(provider);
+      try {
+        if (group) {
+          const value = Number(group(entity, keys, sampled));
+          if (Number.isFinite(value) && value > 0) mul *= value;
+        } else {
+          for (const key of keys) {
+            if (key.startsWith('perk:')) continue; // Synthetic equipment-only channels are not external stat keys.
+            let value = 1;
+            try { value = Number(provider(entity, key)); } catch (_) {} // One unsupported channel must not hide the provider's other valid effects.
+            if (Number.isFinite(value) && value > 0) mul *= value; // The launch snapshot replaces only the grouped equipment source.
+          }
+        }
+      } catch (_) {}
+    }
+    return mul;
+  }
+
+  function purchasedCombatRank(id) {
+    const perks = window.PerkSystem; // Rank() remains a UI/legacy effective-rank read; runtime formulas use purchased points only.
+    return perks?.purchasedRank?.('combat', id) ?? perks?.rank?.('combat', id) ?? 0;
+  }
+
+  function playerStaminaCostMultiplier(entity, keys = []) {
+    const purchased = 1 - Math.min(0.6, purchasedCombatRank('reduceStaminaUse') * .08);
+    return purchased * combinedStatModifier(entity, ['perk:reduceStaminaUse', ...keys]); // All eligible equipment discounts and taxes add first.
+  }
+
   function getProneRecoveryFootingTarget(entity) {
     const player = window.Combat?.deps?.player; // Player-only Poise capacity participates in the same unshambled recovery target as ordinary Footing capacity.
     const footingMul = (entity === player ? window.AlchemySystem?.getMaxFootingMultiplier?.() || 1 : 1) * statModifier(entity, "maxFooting"); // Full capacity before permanent Shambling Footing is reserved.
@@ -631,10 +1209,13 @@
   function getEffectiveMax(entity, key) {
     const player = window.Combat?.deps?.player; // Used to apply maximum-resource potion/perk buffs only to their consumer.
     const isPlayer = entity === player;
-    const staminaMul = (isPlayer ? (window.AlchemySystem?.getMaxStaminaMultiplier?.() || 1) * (1 + (window.PerkSystem?.rank('combat', 'increaseStamina') || 0) * 0.08) : 1) * statModifier(entity, "maxStamina"); // Used by Endurance / Increase Stamina / trinkets.
-    const healthMul = (isPlayer ? 1 + (window.PerkSystem?.rank('combat', 'increaseHealth') || 0) * 0.08 : 1) * statModifier(entity, "maxHealth"); // Increase Health perk / trinkets.
-    if (key === "stamina") return clamp((entity.maxStamina || 0) * staminaMul - getAffliction(entity, "windedStamina"), 0, (entity.maxStamina || 0) * staminaMul);
+    if (key === "stamina") {
+      const staminaMul = (isPlayer ? (window.AlchemySystem?.getMaxStaminaMultiplier?.() || 1) * (1 + purchasedCombatRank('increaseStamina') * 0.08) : 1) * (isPlayer ? combinedStatModifier(entity, ["maxStamina", "perk:increaseStamina"]) : statModifier(entity, "maxStamina")); // Only Stamina queries need Endurance / Increase Stamina / trinkets.
+      const full = (entity.maxStamina || 0) * staminaMul; // Shared capacity and clamp ceiling.
+      return clamp(full - getAffliction(entity, "windedStamina"), 0, full);
+    }
     if (key === "health") {
+      const healthMul = (isPlayer ? 1 + purchasedCombatRank('increaseHealth') * 0.08 : 1) * (isPlayer ? combinedStatModifier(entity, ["maxHealth", "perk:increaseHealth"]) : statModifier(entity, "maxHealth")); // Only Health queries need Increase Health / trinkets.
       const fullHealthMax = Math.max(0, (entity.maxHealth || 0) * healthMul); // Used to keep capacity afflictions nonlethal without inventing Health on entities whose authored maximum is zero.
       const rentHealth = Math.max(0, getAffliction(entity, "rentHealth")); // Persistent Wyrm-witch capacity loss; cleared only by shared sacred-ground detection.
       const afflictedHealthMax = clamp(fullHealthMax - getAffliction(entity, "congealedHealth") - rentHealth, 0, fullHealthMax); // Used as the raw Congealed-Health-reduced capacity before the living-target floor.
@@ -687,40 +1268,85 @@
       : getEffectiveMax(entity, "health")) || 0);
   }
 
-  function applyHealthRecovery(entity, amount) {
+  function applyHealthRecovery(entity, amount, regenerationKeys) {
+    if (entity?.stableRole === 'shoulderPet') return 0; // Presentation-only attachments do not own combat resources.
     if (!(entity?.health > 0)) return 0;
     const before = Number(entity.health) || 0; // Used to keep resource-tick recovery from resurrecting dead actors or rounding tiny living Health to zero.
     const effectiveMax = getLiveEffectiveHealthMax(entity); // Used so recovery and cap maintenance honor every installed maximum-Health reducer.
     const livingFloor = Math.min(before, effectiveMax); // Used to allow a lowered max-Health cap to reduce current Health while never reducing it further merely because recovery is rounded to tenths.
-    const lowHealthThreshold = Math.max(0, getLiveEffectiveHealthMax(entity)) * 0.35; // Berserker's Bargain tests current Health before healing, preventing a potion from dodging its penalty when it crosses the threshold.
-    const lowHealthHealMultiplier = before < lowHealthThreshold ? statModifier(entity, 'lowHealthHealing') : 1; // Multiplies the existing Inhibited healing penalty without changing Health capacity.
+    const lowHealthThreshold = effectiveMax * 0.35; // Berserker's Bargain tests current Health before healing, preventing a potion from dodging its penalty when it crosses the threshold.
+    const lowHealth = before < lowHealthThreshold; // Evaluated before the recovery transaction.
+    const lowHealthHealMultiplier = regenerationKeys
+      ? combinedStatModifier(entity, lowHealth ? [...regenerationKeys, 'lowHealthHealing'] : regenerationKeys)
+      : (lowHealth ? statModifier(entity, 'lowHealthHealing') : 1); // Passive healing groups its applicable equipment deltas; direct healing has only the low-Health channel.
     const recoveryAmount = Math.max(0, Number(amount) || 0) * timedDebuffModifier(entity, "healingReceived") * lowHealthHealMultiplier; // Inhibited scales recovery percentage without altering Health-affliction state.
     const target = clamp(before + recoveryAmount, 0, effectiveMax); // Used as the unrounded recovery target before the living floor is reapplied.
     entity.health = clamp(round1(target), livingFloor, effectiveMax);
     return round1(entity.health - before);
   }
 
-  function applyHealthAfflictionDamage(entity, amount, cause = 'affliction') {
+  function wildlifeHealthFloor(entity, floor, upper) {
+    return Number.isFinite(floor) && floor > 0 ? Math.max(0, Math.min(Number(entity.health)||0, upper, Math.ceil(floor*10-1e-7)/10)) : 0;
+  }
+
+  function wildlifeDotRecord(entity,id) { return nonlethalWildlifeDots.get(entity)?.[id]; }
+  function rememberWildlifeDot(entity,id,amount,floor) {
+    if (id!=='bleedingHealth' || !(amount>0) || !(floor>0)) return;
+    let records=nonlethalWildlifeDots.get(entity); // No allocation on ordinary combat.
+    if(!records){records={};nonlethalWildlifeDots.set(entity,records);}
+    const old=records[id];
+    records[id]={amount:Math.min(getAffliction(entity,id),round1((old?.amount||0)+amount)),floor:Math.max(floor,old?.floor||0)};
+  }
+  function reduceWildlifeDot(entity,id,removed) {
+    const records=nonlethalWildlifeDots.get(entity), entry=records?.[id];
+    if(!entry||!(removed>0))return;
+    entry.amount=Math.max(0,round1(entry.amount-removed)); // Cleanses and ticks consume the nonlethal portion first.
+    if(!entry.amount){delete records[id];if(!records.bleedingHealth)nonlethalWildlifeDots.delete(entity);}
+  }
+  function applySplitWildlifeDot(entity,id,amount,nonlethalBefore,floor,periodic) {
+    const safe=Math.min(amount,Math.max(0,round1(nonlethalBefore-(wildlifeDotRecord(entity,id)?.amount||0))));
+    const lethal=round1(amount-safe); // A separate player/faction wound must never inherit an ambient skirmish floor.
+    let lost=lethal>0?applyHealthAfflictionDamage(entity,lethal,id,periodic):0;
+    if(safe>0)lost+=applyHealthAfflictionDamage(entity,safe,id,false,floor);
+    return round1(lost);
+  }
+
+  function applyHealthAfflictionDamage(entity, amount, cause = 'affliction', periodic = false, nonlethalFloor = 0) {
+    if (entity?.stableRole === 'shoulderPet') return 0; // Presentation-only attachments do not own combat resources.
+    if ((window.RomanceFamily?.isProtectedFamilyChild?.(entity?.rec?.id || entity?.id) ?? window.RomanceFamily?.isBasketBaby?.(entity?.rec?.id || entity?.id))) return 0; // No bleed/poison can hurt a newborn hidden under its physical carry proxy.
     if (!(amount > 0) || !(entity?.health > 0)) return 0;
     const enhanced = resolveEnhancedResourceTransaction(entity, "health", amount * statModifier(entity, 'incomingHealthDamage'), { kind: "damage", source: "afflictionTick" }); // Glass Fang / False Courage change actual DoT Health loss without creating extra affliction buildup. // Enhanced Health absorbs DoT through the same transaction path as direct damage.
-    const remaining = enhanced.ordinaryRemaining;
+    let remaining = enhanced.ordinaryRemaining; // Actual unshielded, equipment-adjusted loss before display rounding.
     if (!(remaining > 0)) return 0;
+    if (periodic) {
+      const total = remaining + (dotDamageRemainders.get(entity) || 0); // Preserve fractional damage already incurred, even across different active DoTs.
+      remaining = Math.max(0, round1(total + 1e-9));
+      const remainder = total - remaining; // Signed residual corrects both rounding up and rounding down on the next tick.
+      if (Math.abs(remainder) > 1e-8) dotDamageRemainders.set(entity, remainder);
+      else dotDamageRemainders.delete(entity);
+      if (!(remaining > 0)) return 0;
+    }
     const before = Number(entity.health) || 0; // Used to report actual Health lost when an already-applied DoT buildup ticks.
     const effectiveMax = getLiveEffectiveHealthMax(entity); // Used only as the current upper cap; DoT damage itself remains fully lethal down to zero.
-    entity.health = round1(clamp(before - remaining, 0, effectiveMax));
+    entity.health = round1(clamp(before - remaining, wildlifeHealthFloor(entity,nonlethalFloor,effectiveMax), effectiveMax));
     // Only the transaction that actually exhausted ordinary Health owns the death visual.
     // A second DoT later in the same tick must not overwrite the first lethal cause.
-    if (before > 0 && entity.health <= 0) entity._lethalDamageCause = cause;
+    if (before > 0 && entity.health <= 0) {
+      entity._lethalDamageCause = cause;
+      dotDamageRemainders.delete(entity);
+    }
     return round1(before - entity.health);
   }
 
   function enforceCaps(entity) {
+    if (entity?.stableRole === 'shoulderPet') return; // Presentation-only attachments do not own combat resources.
     reassertImmutableAfflictions(entity); // Keeps permanent-affliction storage identical to its locked gameplay amount.
     if (entity.health > 0) applyHealthRecovery(entity, 0);
     else entity.health = round1(clamp(Number(entity.health) || 0, 0, getLiveEffectiveHealthMax(entity)));
     entity.stamina = entity.exhaustion.active
       ? 0
       : round1(clamp(entity.stamina, 0, getEffectiveMax(entity, "stamina"))); // While Exhausted, black Stamina is the only live stamina pool.
+    if (getAffliction(entity, "leadboundStamina") > entity.stamina) setAffliction(entity, "leadboundStamina", entity.stamina); // Direct drains and capacity changes cannot leave an invisible burden.
     entity.exhaustion.blackStamina = round1(clamp(entity.exhaustion.blackStamina, 0, 100));
     if (Number.isFinite(entity.footing)) entity.footing = round1(clamp(entity.footing, 0, getEffectiveMax(entity, "footing")));
   }
@@ -737,13 +1363,20 @@
   // feel without that runaway tail.
   const EXHAUSTION_SPEED_FLOOR = 0.2;
 
+  // Black Stamina stores remaining recovery capacity, not debt. No debt means no penalty.
+  function exhaustionStatMultiplier(entity) {
+    if (!entity?.exhaustion?.active || entity.exhaustion.blackStamina >= 100) return 1;
+    return 0.75 * clamp(Number(entity.exhaustion.blackStamina) || 0, 0, 100) / 100;
+  }
+
+  function exhaustionIncomingMultiplier(entity) {
+    return 2 - exhaustionStatMultiplier(entity); // 1 normally, 1.25–2 while Exhausted.
+  }
+
   function getExhaustionSpeed(entity) {
     const alchemySpeed = entity === window.Combat?.deps?.player ? window.AlchemySystem?.getAttackSpeedMultiplier?.() || 1 : 1; // Central Quickness/Frenzy timing hook.
     const debuffSpeed = timedDebuffModifier(entity, "attackSpeed"); // Sluggish composes with exhaustion/alchemy instead of replacing either timing system.
-    if (!entity.exhaustion.active) return alchemySpeed * debuffSpeed;
-    const black = clamp(entity.exhaustion.blackStamina, 0, 100); // Existing Exhausted timing still supplies the resource-driven portion.
-    if (black >= 100) return alchemySpeed * debuffSpeed;
-    return clamp(black / 100, EXHAUSTION_SPEED_FLOOR, 1) * alchemySpeed * debuffSpeed;
+    return Math.max(EXHAUSTION_SPEED_FLOOR, exhaustionStatMultiplier(entity)) * alchemySpeed * debuffSpeed; // Finite attack playback even at zero remaining Black Stamina.
   }
 
   // A tiny overspend (e.g. just barely tipping over your last sliver of
@@ -762,12 +1395,14 @@
     const debt = Math.max(excessCost, MIN_EXHAUSTION_DEBT);
     entity.exhaustion.blackStamina = round1(clamp(100 - debt, 0, 100));
     entity.stamina = 0;
+    window.StatusVfx?.changed?.(entity,'exhausted',99);
   }
 
   function clearExhaustedIfFull(entity) {
     if (!entity.exhaustion.active || entity.exhaustion.blackStamina < 100) return false;
     entity.exhaustion.active = false;
     entity.exhaustion.blackStamina = 100;
+    window.StatusVfx?.changed?.(entity,'exhausted',0);
     entity.stamina = 0; // Clearing black-Stamina debt re-enables ordinary Stamina recovery from empty instead of refilling the bar.
     return true;
   }
@@ -777,7 +1412,7 @@
   // debt pass exhaustionAmount; if that reaches 100, Exhausted clears with
   // ordinary Stamina still at exactly 0. No same-call spillover is allowed.
   function restoreStamina(entity, amount, options = {}) {
-    if (!entity) return { stamina: 0, blackStamina: 0, exhaustionCleared: false };
+    if (!entity || entity.stableRole === 'shoulderPet') return { stamina: 0, blackStamina: 0, exhaustionCleared: false };
     const normalAmount = Math.max(0, Number(amount) || 0);
     const exhaustionAmount = Math.max(0, Number(options.exhaustionAmount) || 0);
     let restoredStamina = 0;
@@ -823,41 +1458,44 @@
     return Number.isFinite(last) ? Math.max(0, nowMs() - last) : Infinity;
   }
 
-  function enhancedResourcePriority(def, transaction) {
-    const beneficial = typeof def?.benefitsTransaction === "function" && def.benefitsTransaction(transaction); // Action-specific benefit may outrank general enhanced resources without any one-off Furious check.
-    return beneficial ? Number(def.beneficialPriority ?? def.normalPriority) || 0 : Number(def?.normalPriority) || 0;
-  }
-
   function getEnhancedResources(entity, resourceKey, transaction = {}) {
-    return Object.entries(ENHANCED_RESOURCE_DEFS)
-      .filter(([id, def]) => def.resource === resourceKey && getAffliction(entity, id) > 0)
-      .map(([id, def]) => ({
-        id,
-        def,
-        amount: getAffliction(entity, id),
-        priority: enhancedResourcePriority(def, transaction),
-        benefitsTransaction: typeof def.benefitsTransaction === "function" && def.benefitsTransaction(transaction),
-      }))
-      .sort((a, b) => b.priority - a.priority || b.def.conversionRate - a.def.conversionRate);
+    const pools = []; // Only positive reserves of the requested resource enter the priority sort.
+    const definitions = enhancedByResource[resourceKey];
+    if (!definitions) return pools;
+    for (const [id, def] of definitions) {
+      const amount = getAffliction(entity, id); // Current balance, sampled once per eligible pool.
+      if (!(amount > 0)) continue;
+      const benefitsTransaction = typeof def.benefitsTransaction === "function" && def.benefitsTransaction(transaction); // Same predicate controls priority and eligibility.
+      const priority = benefitsTransaction ? Number(def.beneficialPriority ?? def.normalPriority) || 0 : Number(def.normalPriority) || 0;
+      pools.push({ id, def, amount, priority, benefitsTransaction });
+    }
+    if (pools.length > 1) pools.sort((a, b) => b.priority - a.priority || b.def.conversionRate - a.def.conversionRate);
+    return pools;
   }
 
   function resolveEnhancedResourceTransaction(entity, resourceKey, amount, transaction = {}) {
     const requested = Math.max(0, Number(amount) || 0); // Effective ordinary-resource points the transaction wants to pay/absorb.
     let remaining = requested; // Effective amount left after each enhanced pool contributes through its conversion rate.
     const consumed = []; // Detailed raw/effective contributions used by debug and offensive-Held tempo calculations.
-    let weightedTempo = 0; // Effective points multiplied by their own action tempo; ordinary remainder contributes at 1× below.
+    const tempoSnapshot = resourceKey === "stamina" ? attackTempoMultiplier(entity, transaction.tempoActionKind || transaction.actionKind) : 1; // Read before any payment mutates the reserve.
 
-    for (const entry of getEnhancedResources(entity, resourceKey, transaction)) {
+    const pools = getEnhancedResources(entity, resourceKey, transaction); // Snapshot usable reserves before any payment mutates them.
+    const hypedRequired = round1(Math.max(requested, Number(transaction.hypedMinimumCost) || 0)); // Held charge supplies its full funding threshold rather than its tiny frame debit.
+    const otherStamina = resourceKey === "stamina" && (!entity?.exhaustion?.active && (Number(entity?.stamina) || 0) > 0 || pools.some(pool => pool.id !== "hypedStamina" && (!pool.def.requiresBeneficialTransaction || pool.benefitsTransaction))); // Only eligible reserves count as other Stamina.
+    for (const entry of pools) {
       if (!(remaining > 0)) break;
+      if (entry.def.requiresBeneficialTransaction && !entry.benefitsTransaction) continue; // Protects authored action-conditional enhancements until their eligible action.
+      if (entry.id === "hypedStamina" && (transaction.hypedDisabled === true || (otherStamina && entry.amount + 1e-8 < hypedRequired))) continue; // Never chip away at an underfunded Hyped reserve while other Stamina is available.
       const rate = Math.max(0.0001, Number(entry.def.conversionRate) || 1);
       const effectiveAvailable = entry.amount * rate;
       const effectivePaid = Math.min(remaining, effectiveAvailable);
-      const rawConsumed = round1(effectivePaid / rate);
+      const exactHealthPayment = resourceKey === 'health' && (transaction.source === 'afflictionTick' || Math.abs(entry.amount - round1(entry.amount)) > 1e-8); // DoTs and direct hits against a partially spent Health shield must not bypass or overpay tiny shield debits.
+      const rawConsumed = exactHealthPayment ? preciseHealthShield(effectivePaid / rate) : round1(effectivePaid / rate);
       if (!(rawConsumed > 0)) continue;
-      const removed = removeAffliction(entity, entry.id, rawConsumed);
+      const removed = removeAffliction(entity, entry.id, rawConsumed, exactHealthPayment);
       const actualEffectivePaid = Math.min(remaining, removed * rate);
       if (!(actualEffectivePaid > 0)) continue;
-      const tempo = entry.benefitsTransaction ? Math.max(1, Number(entry.def.tempoMultiplier) || 1) : 1;
+      const tempo = entry.benefitsTransaction && entry.def.tempoMultiplier ? tempoSnapshot : 1;
       consumed.push({
         id: entry.id,
         rawConsumed: removed,
@@ -867,8 +1505,11 @@
         benefitsTransaction: entry.benefitsTransaction,
       });
       remaining = Math.max(0, remaining - actualEffectivePaid);
-      weightedTempo += actualEffectivePaid * tempo;
 
+
+      if (entry.id === "pactHealth") {
+        addAffliction(entity, "soulweightedHealth", removed); // The borrowed shield's debt is charged only when it is actually consumed.
+      }
       if (entry.id === "moralizedStamina") {
         window.EnchantmentSystem?.logEvent?.(`${removed} Moralized Stamina paid ${round1(actualEffectivePaid)} Stamina`);
       } else if (entry.id === "furiousStamina" && tempo > 1) {
@@ -876,62 +1517,84 @@
       }
     }
 
-    weightedTempo += remaining;
     const enhancedPaid = round1(requested - remaining);
-    const tempoMultiplier = requested > 0 ? Math.max(1, weightedTempo / requested) : 1;
+    const tempoMultiplier = tempoSnapshot;
     return {
       resourceKey,
       requested: round1(requested),
       enhancedPaid,
-      ordinaryRemaining: round1(remaining),
+      ordinaryRemaining: resourceKey === 'health' && transaction.source === 'afflictionTick' ? remaining : round1(remaining),
       consumed,
       tempoMultiplier,
     };
   }
 
-  function addEnhancedResource(entity, id, amount, _options = {}) {
+  function addEnhancedResource(entity, id, amount, options = {}) {
     if (!ENHANCED_RESOURCE_DEFS[id]) return 0;
-    return addAffliction(entity, id, amount);
+    return addAffliction(entity, id, amount, options);
+  }
+
+  function isDodgeTransaction(tx = {}) {
+    const kind = String(tx.actionKind || ""); // Explicit action classifications take precedence over legacy reason labels.
+    const reason = String(tx.reason || "");
+    return kind === "combatDodge" || (!kind && /\bdodge\b/i.test(reason) && !/\bpassive\b/i.test(reason));
   }
 
   function spendStamina(entity, amount, reason = "action", transaction = {}) {
+    if (!entity || entity.stableRole === 'shoulderPet') return { spent: 0, excess: 0, enhancedPaid: 0, consumed: [], tempoMultiplier: 1, panicSpent: 0 };
     entity.lastAttackAttemptAt = nowMs();
-    amount *= timedDebuffModifier(entity, "staminaCost"); // Taxed raises the price of the action itself without altering the Stamina resource/affliction bands.
+    const actionKind = String(transaction?.actionKind || ''); // Structured action kind shared by resource-specific stamina spending.
+    const label = String(reason || ''); // Legacy reason labels preserve dodge detection for untyped actions.
+    const dodge = isDodgeTransaction({ actionKind, reason: label }); // Legacy somersaults still qualify; passive Blink upkeep does not.
+    const baseAmount = Math.max(0, Number(amount) || 0); // Pre-modifier cost used to scale the full held-charge funding threshold consistently.
+    const dementedBefore = getAffliction(entity, "dementedStamina"); // A spend that clears the final affliction still triggers its direction change.
+    amount = baseAmount * timedDebuffModifier(entity, "staminaCost");
     if (entity === window.Combat?.deps?.player) {
-      const actionKind = String(transaction?.actionKind || ''); // Structured action type is authoritative when callers provide one.
-      const label = String(reason || ''); // Legacy combat actions that don't yet supply a type still retain their costs.
-      const dodge = actionKind === 'combatDodge' || /\bdodge\b/i.test(label); // Fractured Guard taxes dodges, not movement or weapon attacks.
       const attacking = !dodge && (/^(combatCombo|combatQuickAttack|offensiveHeldCharge|offensiveHeldFlurry|rangedWeaponLoad|rangedWeaponFire|combatWeaponAttack)$/.test(actionKind) || (!actionKind && /attack|swing|strike|breaker|flurry|quick|jab|stab|shot|reload|heavy/i.test(label)));
-      const heavy = transaction?.heavy === true || (actionKind === 'offensiveHeldCharge' && transaction?.abilityId === 'chargedBreaker') || (actionKind === 'offensiveHeldFlurry' && transaction?.abilityId === 'acceleratingFlurry'); // Heavy melee abilities pay Lead Knuckles tax; a charged thrown/ranged projectile is not a knuckle attack.
-      if (dodge) amount *= statModifier(entity, 'dodgeStaminaCost');
-      if (attacking) amount *= statModifier(entity, 'attackStaminaCost') * (heavy ? statModifier(entity, 'heavyAttackStaminaCost') : 1);
-    }
-    if (entity === window.Combat?.deps?.player) {
+      const heavy = transaction?.heavy === true || (actionKind === 'offensiveHeldCharge' && transaction?.abilityId === 'chargedBreaker') || (actionKind === 'offensiveHeldFlurry' && transaction?.abilityId === 'acceleratingFlurry');
+      const keys = dodge ? ['dodgeStaminaCost'] : attacking ? (heavy ? ['attackStaminaCost', 'heavyAttackStaminaCost'] : ['attackStaminaCost']) : [];
+      amount *= playerStaminaCostMultiplier(entity, keys);
       amount *= window.AlchemySystem?.getStaminaSpendMultiplier?.() || 1;
-      amount *= 1 - Math.min(0.6, (window.PerkSystem?.rank('combat', 'reduceStaminaUse') || 0) * 0.08); // Reduce Stamina Use perk.
+    } else if (actionKind !== 'combatNpcMelee') {
+      amount *= entity?.def?.combatPerkModifiers?.staminaCost ?? 1; // Melee's definition already includes this discount; dodge/throws and other actions do not.
     }
-    if (!(amount > 0)) return { spent: 0, excess: 0, enhancedPaid: 0, consumed: [], tempoMultiplier: 1 };
-    recordPunishedAction(entity, "staminaSpend"); // Resets the avoidance bonus for Wounded/Infected/Shattered Stamina whenever the punished action is actually taken.
-    const enhanced = resolveEnhancedResourceTransaction(entity, "stamina", amount, { ...transaction, reason }); // Moralized/Furious participate before ordinary/black Stamina through one reusable transaction API.
-    const ordinaryCost = enhanced.ordinaryRemaining;
-
+    // Panicked Stamina is a reserved affliction, not an ordinary enhanced
+    // resource. Other Stamina pays for ordinary actions first. A dodge draws
+    // the ENTIRE panic reserve as an additional cost, never a substitute.
+    const panicSpent = dodge ? removeAffliction(entity, "panickedStamina", getAffliction(entity, "panickedStamina")) : 0;
+    const finish = result => {
+      const payment = { ...result, panicSpent, dementedBefore }; // Shared with FeyIllusions's direction, roll and ally-impact reactions.
+      if ((payment.spent>0||payment.enhancedPaid>0||payment.excess>0)&&getAffliction(entity,'woundedHealth')>0) window.StatusVfx?.trigger?.(entity,'woundedHealth');
+      window.FeyIllusions?.onStaminaSpent?.(entity, payment, { ...transaction, actionKind, reason, dodge });
+      return payment;
+    };
+    if (!(amount > 0) && !(panicSpent > 0)) return finish({ spent: 0, excess: 0, enhancedPaid: 0, consumed: [], tempoMultiplier: 1 });
+    recordPunishedAction(entity, "staminaSpend");
+    const hypedMinimumCost = baseAmount > 0 ? Math.max(0, Number(transaction.hypedMinimumCost) || 0) * amount / baseAmount : 0; // Same effective discounts/taxes as the actual debit.
+    const enhanced = resolveEnhancedResourceTransaction(entity, "stamina", amount, { ...transaction, hypedMinimumCost, reason });
+    const ordinaryCost = enhanced.ordinaryRemaining + panicSpent; // Enhanced points do not cover the panic surcharge.
     if (entity.exhaustion.active) {
-      entity.stamina = 0; // Reassert the invariant even if an external/load path injected stale regular Stamina since the previous tick.
+      entity.stamina = 0;
       entity.exhaustion.blackStamina = round1(clamp(entity.exhaustion.blackStamina - ordinaryCost, 0, 100));
-      return { spent: 0, excess: ordinaryCost, enhancedPaid: enhanced.enhancedPaid, consumed: enhanced.consumed, tempoMultiplier: enhanced.tempoMultiplier };
+      return finish({ spent: 0, excess: ordinaryCost, enhancedPaid: enhanced.enhancedPaid, consumed: enhanced.consumed, tempoMultiplier: enhanced.tempoMultiplier });
     }
-
     const before = entity.stamina;
     const after = clamp(before - ordinaryCost, 0, entity.maxStamina || 0);
     const normalSpent = round1(before - after);
     const excess = round1(ordinaryCost - normalSpent);
+    // Unlike the dodge surcharge, ordinary exertion spends the unpanicked
+    // remainder first. Only an overdraw past that remainder consumes panic.
+    if (!dodge && normalSpent > 0) {
+      const panicReserved = Math.min(before, getAffliction(entity, "panickedStamina")); // Anchored to current Stamina until actual expenditure crosses its segment.
+      const consumedPanic = Math.max(0, normalSpent - Math.max(0, before - panicReserved)); // Remaining portion after non-panic Stamina paid.
+      if (consumedPanic > 0) removeAffliction(entity, "panickedStamina", consumedPanic);
+    }
+    const leadboundSpent = normalSpent > 0 ? removeAffliction(entity, "leadboundStamina", normalSpent) : 0; // Current-anchored burden is paid before overlapping lower bands, never by enhanced reserves.
     entity.stamina = after;
-
-    if (normalSpent > 0) resolveSpentAfflictions(entity, after, before);
+    if (normalSpent > leadboundSpent) resolveSpentAfflictions(entity, after, before - leadboundSpent);
     if (excess > 0) enterExhausted(entity, excess, reason);
-
     enforceCaps(entity);
-    return { spent: normalSpent, excess, enhancedPaid: enhanced.enhancedPaid, consumed: enhanced.consumed, tempoMultiplier: enhanced.tempoMultiplier };
+    return finish({ spent: normalSpent, excess, enhancedPaid: enhanced.enhancedPaid, consumed: enhanced.consumed, tempoMultiplier: enhanced.tempoMultiplier });
   }
 
   // Balance loss from being hit (see game.js's damagePlayer/damageCreature,
@@ -941,11 +1604,24 @@
   // 0 is what the caller uses as its signal to enter prone (see initEntity's
   // comment) rather than anything tracked in here. A prone entity is immune
   // to further loss until it recovers, per the feature's own rule.
-  function spendFooting(entity, amount, reason = "hit") {
+  function footingLossMultiplier(entity) {
+    const isPlayer = entity === window.Combat?.deps?.player;
+    const resistance = isPlayer ? 1 - Math.min(0.6, purchasedCombatRank('increaseFootingResistance') * 0.08) : (entity?.def?.combatPerkModifiers?.footingResistance ?? 1); // Purchased perk or the enemy's own profile is a separate source.
+    const gear = isPlayer ? combinedStatModifier(entity, ['incomingFootingDamage', 'perk:increaseFootingResistance']) : statModifier(entity, 'incomingFootingDamage');
+    return timedDebuffModifier(entity, "footingDamageTaken") * gear * resistance;
+  }
+
+  function spendFooting(entity, amount, reason = "hit", options = {}) {
+    if (entity?.stableRole === 'shoulderPet') return 0; // Presentation-only attachments do not own combat resources.
+    if ((window.RomanceFamily?.isProtectedFamilyChild?.(entity?.rec?.id || entity?.id) ?? window.RomanceFamily?.isBasketBaby?.(entity?.rec?.id || entity?.id))) return 0; // Newborns do not enter prone/footing damage from combat.
     if (entity.prone) return 0;
     if (!(amount > 0) || !Number.isFinite(entity.footing)) return 0;
-    amount *= timedDebuffModifier(entity, "footingDamageTaken") * statModifier(entity, 'incomingFootingDamage'); // Double-edged balance trinkets adjust only received Footing damage, before existing resistance and enhanced Footing.
-    if (entity === window.Combat?.deps?.player) amount *= 1 - Math.min(0.6, (window.PerkSystem?.rank('combat', 'increaseFootingResistance') || 0) * 0.08); // Increase Footing Resistance perk.
+    if (!options.effectiveCost) {
+      amount *= footingLossMultiplier(entity); // Wind's accumulator already contains the mitigated cost; never apply resistance twice.
+      if (reason === 'hit' || /impact|collision/i.test(reason)) amount *= exhaustionIncomingMultiplier(entity);
+    }
+    if (options.roundingLedger) amount = quantizeCombatGrant(options.roundingLedger, entity, 'footing:livingGust', amount);
+    if (!(amount > 0)) return 0;
     const enhanced = resolveEnhancedResourceTransaction(entity, "footing", amount, { kind: "loss", reason }); // Resolute Footing absorbs at its authored 3:1 effective value.
     const ordinaryLoss = enhanced.ordinaryRemaining;
     const before = entity.footing;
@@ -958,21 +1634,29 @@
   // docs above) proportional to how much of the band the spend crossed.
   function resolveSpentAfflictions(entity, spendEnd, spendStart) {
     const woundedOverlap = consumeZeroBasedSpend(entity, "woundedStamina", spendEnd, spendStart);
-    if (woundedOverlap > 0) applyDamage(entity, woundedOverlap, { reason: "spent Wounded Stamina" });
+    const woundedLoss = woundedOverlap > 0 ? applyDamage(entity, woundedOverlap, { reason: "spent Wounded Stamina", source: "afflictionTick", actionPunishment: true }) : 0; // Actual Health damage after protection.
+    if (woundedLoss > 0) window.StatusVfx?.trigger?.(entity,'woundedStamina');
 
     const infectedOverlap = consumeZeroBasedSpend(entity, "infectedStamina", spendEnd, spendStart);
-    if (infectedOverlap > 0) applyDamage(entity, infectedOverlap, { reason: "spent Infected Stamina" });
+    const infectedLoss = infectedOverlap > 0 ? applyDamage(entity, infectedOverlap, { reason: "spent Infected Stamina", source: "afflictionTick", actionPunishment: true }) : 0; // Actual Health damage after protection.
+    if (infectedLoss > 0) window.StatusVfx?.trigger?.(entity,'infectedStamina');
 
     const shatteredOverlap = consumeZeroBasedSpend(entity, "shatteredStamina", spendEnd, spendStart);
-    if (shatteredOverlap > 0) addAffliction(entity, "bleedingHealth", shatteredOverlap * 1.6);
+    const bleedingAdded = shatteredOverlap > 0 ? addAffliction(entity, "bleedingHealth", shatteredOverlap * 1.6) : 0; // Actual new Bleeding, excluding already capped buildup.
+    if (bleedingAdded > 0) window.StatusVfx?.trigger?.(entity,'shatteredStamina');
 
     const frostbittenOverlap = consumeZeroBasedSpend(entity, "frostbittenStamina", spendEnd, spendStart); // Frostbitten Stamina converts only the spent overlap into equal Footing damage.
-    if (frostbittenOverlap > 0) spendFooting(entity, frostbittenOverlap, "spent Frostbitten Stamina");
+    const footingLost = frostbittenOverlap > 0 ? spendFooting(entity, frostbittenOverlap, "spent Frostbitten Stamina") : 0; // Actual unabsorbed Footing damage.
+    if (footingLost > 0) window.StatusVfx?.trigger?.(entity,'frostbittenStamina');
+    consumeZeroBasedSpend(entity, "weightlessStamina", spendEnd, spendStart); // Last ordinary Stamina band, after all expenditure punishments.
+    const punishedAmount = Math.max(0, woundedLoss) + Math.max(0, infectedLoss) + Math.max(0, bleedingAdded) + Math.max(0, footingLost); // One cry per expenditure even when several afflicted bands overlap.
+    if (punishedAmount > 0) window.CombatVocalizations?.playAfflictionPunishment?.(entity, punishedAmount, 'staminaSpend');
   }
 
   function consumeZeroBasedSpend(entity, id, spendEnd, spendStart) {
     const amount = getAffliction(entity, id);
-    const overlap = getRangeOverlap(spendEnd, spendStart, 0, amount);
+    const offset = id === "weightlessStamina" ? 0 : getAffliction(entity, "weightlessStamina"); // Punishing zero-based bands sit immediately above Weightless.
+    const overlap = getRangeOverlap(spendEnd, spendStart, offset, offset + amount);
     if (overlap <= 0) return 0;
     removeAffliction(entity, id, overlap);
     return round1(overlap);
@@ -995,57 +1679,315 @@
   // SFX, UI labels) — it no longer implies any specific affliction. Returns
   // the actual Health lost.
   function attackPowerForAttack(opts = {}) {
-    const raw = Number(opts.attackPower ?? opts.attacker?.def?.attackPower ?? opts.attacker?.def?.weaponShapeStats?.attackPower ?? (opts.attacker === window.Combat?.deps?.player ? window.WeaponShapeStats?.current?.().attackPower : null) ?? DEFAULT_ATTACK_POWER); // Player shape, NPC shape, or ranged weapon declares offensive status strength.
-    return Number.isFinite(raw) ? Math.max(0, Math.min(500, raw)) : DEFAULT_ATTACK_POWER; // Only gameplay's authored Attack Power affects on-hit buildup, not post-defense Health damage.
+    const raw = Number(opts.attackPower ?? opts.attacker?.def?.attackPower ?? opts.attacker?.def?.weaponShapeStats?.attackPower ?? (opts.attacker === window.Combat?.deps?.player ? window.WeaponShapeStats?.current?.()?.attackPower : null) ?? DEFAULT_ATTACK_POWER); // Player shape, NPC shape, or ranged weapon declares offensive status strength.
+    const basePower = Number.isFinite(raw) ? Math.max(0, Math.min(500, raw)) : DEFAULT_ATTACK_POWER; // Retain the authored base limit, then apply the enhanced reserve.
+    return basePower * planarAmountMultiplier(opts.attacker, "temperedFooting") * (opts.attacker?._timedCombatDebuffs?.dread ? timedDebuffModifier(opts.attacker, "outgoingAfflictionPower") : 1); // Buildup only: never changes direct Health or Footing damage.
   }
 
-  function applyDamage(entity, amount, opts = {}) {
-    if (!(amount > 0)) return 0;
-    entity.lastAttackReceivedAt = nowMs();
+  // Both the core damage path and the Drunken Health compatibility adapter use this single owner.
+  function resolvePlanarHealthTransaction(entity, amount, opts = {}) {
+    const damage = Math.max(0, Number(amount) || 0); // Damage remaining after ordinary attack modifiers / Drunken Health conversion.
+    const direct = opts.source !== "afflictionTick"; // Wounded/Infected expenditure is affliction damage, not a weapon strike.
+    const soulweightBefore = direct ? getAffliction(entity, "soulweightedHealth") : 0; // Snapshot old debt before Pact consumption adds new debt.
+    const bypass = direct ? removeAffliction(entity, "veilmarkedHealth", Math.min(damage, Math.max(0, entity.health), getAffliction(entity, "veilmarkedHealth"))) : 0;
+    const enhanced = resolveEnhancedResourceTransaction(entity, "health", Math.max(0, damage - bypass), {
+      kind: "damage", source: direct ? "directDamage" : "afflictionTick", reason: opts.reason || "damage",
+    });
+    return { ordinaryRemaining: round1(enhanced.ordinaryRemaining + bypass), soulweightBefore, enhancedPaid: enhanced.enhancedPaid };
+  }
 
-    let finalDamage = amount * timedDebuffModifier(entity, "incomingDamage"); // Exposed and future timed vulnerability effects amplify the actual incoming direct-damage transaction.
-    if (opts.heavy) {
-      const bonus = Math.min(getAffliction(entity, "bruisedHealth"), amount);
-      if (bonus > 0) {
-        removeAffliction(entity, "bruisedHealth", bonus);
-        finalDamage += bonus;
+  function settleSoulweight(entity, lost, transaction) {
+    const oldDebt = transaction?.soulweightBefore || 0; // Only the debt present before the hit may discharge.
+    if (!(lost > 0 && oldDebt > 0 && !entity.exhaustion?.active && entity.stamina > 0)) return;
+    const drained = removeAffliction(entity, "soulweightedHealth", Math.min(lost, oldDebt, entity.stamina));
+    entity.stamina = round1(Math.max(0, entity.stamina - drained)); // A drain, not a paid action: no action triggers or Black-Stamina debt.
+  }
+
+  function showAttackEffect(entity, id, amount, opts = {}) {
+    if (!opts.attacker || opts.environmentalImpact || !(amount > 0)) return;
+    const popup = window.WorldPopupText; // Reuses authored damage animation and ownership filter.
+    popup?.showCombatEffect?.(entity, id, amount, popup.isLocalCombatSource?.(opts.attacker));
+  }
+
+  // Only buildup that actually ticks into lethal Health damage is eligible.
+  const BRUISED_DOT_IDS = new Set(["bleedingHealth", "burningHealth", "kindlingHealth"]); // Shared damaging Health classification for Bruising conversion and Lingering exclusion.
+
+  function recordBruisedDotBuildup(entity, id, added, beforeFire, buildup) {
+    if (!BRUISED_DOT_IDS.has(id) || !(added > 0)) return;
+    // Burning can ignite old Kindling; only count new buildup from this hit.
+    if (beforeFire !== null) {
+      const kindling = getAffliction(entity, "kindlingHealth");
+      const burning = getAffliction(entity, "burningHealth");
+      added = Math.max(0, Math.min(added, round1(kindling + burning - beforeFire)));
+      if (kindling === 0) {
+        const earlierKindling = buildup.get("kindlingHealth") || 0;
+        if (earlierKindling > 0) {
+          buildup.delete("kindlingHealth");
+          buildup.set("burningHealth", round1((buildup.get("burningHealth") || 0) + earlierKindling));
+        }
+        id = "burningHealth";
       }
     }
+    if (added > 0) buildup.set(id, round1((buildup.get(id) || 0) + added));
+  }
 
-    const buildupAttackPower = attackPowerForAttack(opts); // One shared source for ordinary and Drunken Health damage adapters.
-    finalDamage *= statModifier(entity, 'incomingHealthDamage'); // Player trade-offs apply to actual direct Health damage (including heavy Bruised consumption), not raw affliction chances.
-    const enhanced = resolveEnhancedResourceTransaction(entity, "health", finalDamage, { kind: "damage", reason: opts.reason || "damage" }); // Resolute/Mirrored Health absorb before ordinary Health through the shared enhanced transaction.
-    const before = entity.health;
-    entity.health = round1(clamp(entity.health - enhanced.ordinaryRemaining, 0, getEffectiveMax(entity, "health")));
-    const lost = round1(before - entity.health);
-    // Shared player/NPC damage path: retain the real lethal weapon type, not a
-    // currently-active bleed/poison buildup that may have come from an older hit.
-    if (before > 0 && entity.health <= 0) entity._lethalDamageCause = String(opts.tag || opts.damageType || opts.reason || 'impact').toLowerCase();
+  function convertBruisedDotBuildup(entity, availableBruising, buildup, opts) {
+    if (!(entity?.health > 0) || !buildup?.size) return 0;
+    // Allocate in tenths, matching ResourceSystem storage, to conserve buildup.
+    const entries = [...buildup].filter(([id]) => BRUISED_DOT_IDS.has(id)).map(([id, amount]) => {
+      const weight = Math.max(0, Math.round(amount * 10)); // Actual accepted buildup determines the ratio.
+      const capacity = Math.max(0, Math.floor((maxAfflictionAmount(entity, AFFLICTIONS[id]) - getAffliction(entity, id)) * 10 / VULNERABILITY_CONVERSION_RATE + 1e-7)); // Available DoT space measured in spendable Bruising tenths.
+      return { id, weight, cap: Math.min(weight, capacity), units: 0, remainder: 0 };
+    }).filter(entry => entry.cap > 0);
+    let remaining = Math.min(
+      Math.max(0, Math.round(Math.min(availableBruising, getAffliction(entity, "bruisedHealth")) * 10)),
+      entries.reduce((sum, entry) => sum + entry.cap, 0)
+    ); // Pre-hit Bruising budget, limited by accepted DoT capacity.
+    let active = entries;
+    while (remaining > 0 && active.length) {
+      const totalWeight = active.reduce((sum, entry) => sum + entry.weight, 0);
+      const saturated = active.filter(entry => remaining * entry.weight / totalWeight >= entry.cap);
+      if (saturated.length) {
+        for (const entry of saturated) { entry.units = entry.cap; remaining -= entry.cap; }
+        active = active.filter(entry => !saturated.includes(entry));
+        continue;
+      }
+      const budget = remaining;
+      for (const entry of active) {
+        const ideal = budget * entry.weight / totalWeight;
+        entry.units = Math.floor(ideal);
+        entry.remainder = ideal - entry.units;
+        remaining -= entry.units;
+      }
+      // Largest remainder and stable ID tie break make input order irrelevant.
+      active.sort((a, b) => b.remainder - a.remainder || a.id.localeCompare(b.id));
+      for (const entry of active) {
+        if (remaining <= 0) break;
+        if (entry.units < entry.cap) { entry.units++; remaining--; }
+      }
+      break;
+    }
+    let converted = 0;
+    for (const { id, units } of entries) {
+      if (!units) continue;
+      const before = getAffliction(entity, id);
+      // Transfer existing accepted buildup, not another incoming attack.
+      // Do not apply resistance, exhaustion, or ignition RNG a second time.
+      setAffliction(entity, id, before + units / 10 * VULNERABILITY_CONVERSION_RATE);
+      const added = round1(getAffliction(entity, id) - before);
+      if (!(added > 0)) continue;
+      removeAffliction(entity, "bruisedHealth", units / 10);
+      converted = round1(converted + added);
+      window.PlayerDowned?.recordDamageContribution?.(entity, opts, added);
+      showAttackEffect(entity, id, added, opts);
+    }
+    return converted;
+  }
 
+  function addAttackAffliction(entity, id, amount, opts) {
+    const vulnerability = AFFLICTIONS[id]?.family === 'enhanced' || AFFLICTIONS[id]?.immutable ? 1 : exhaustionIncomingMultiplier(entity); // Beneficial and immutable reserves are not incoming harmful buildup.
+    const buildup = opts?.bruisedDotBuildup; // Per-hit collector supplied only when old Bruising remains after direct consumption.
+    const beforeFire = buildup && (id === 'kindlingHealth' || id === 'burningHealth') ? getAffliction(entity, 'kindlingHealth') + getAffliction(entity, 'burningHealth') : null; // Exclude preexisting fire from new buildup.
+    const gripVulnerability=AFFLICTIONS[id]?.family==='enhanced'||AFFLICTIONS[id]?.immutable?1:(window.HipGrip?.incomingMultiplier(entity,opts)??1);
+    const added = window.ResourceSystem.addAffliction(entity, id, amount * vulnerability * gripVulnerability, opts?.roundingLedger ? opts : undefined); // Incoming hit buildup only; do not amplify self-inflicted or beneficial resource grants.
+    if(opts?.wildlifeSkirmishFloor>0)rememberWildlifeDot(entity,id,added,opts.wildlifeSkirmishFloor);
+    if (buildup) recordBruisedDotBuildup(entity, id, added, beforeFire, buildup);
+    if (AFFLICTIONS[id]?.family && AFFLICTIONS[id].family !== 'enhanced') recordCombatImpact(entity, opts, added); // Initial harmful buildup only; DoT ticks use other APIs.
+    if (added > 0 && (AFFLICTIONS[id]?.family === 'damage' || AFFLICTIONS[id]?.tags?.includes('poison') || id === 'entrancedHealth' || id === 'bruisedHealth' || id === 'frostbittenStamina')) {
+      window.PlayerDowned?.recordDamageContribution?.(entity, opts, added); // Damaging buildup and constitution setup both count as participation; later exploitation need not guess who helped.
+    }
+    showAttackEffect(entity, id, added, opts);
+    return added;
+  }
+
+  function applyAttackAfflictions(entity, opts = {}) {
+    if (entity?.stableRole === 'shoulderPet') return; // Presentation-only attachments do not own combat resources.
     if (opts.afflictionBonuses) {
-      const FAMILY_PERK = { damage: 'empowerDamageEffects', control: 'empowerControlEffects', offensiveDebuff: 'empowerOffensiveDebuffs', defensiveDebuff: 'empowerDefensiveDebuffs' }; // Only the player currently inflicts afflictionBonuses (see damageCreature) — safe to apply these perks unconditionally.
+      const buildupAttackPower = attackPowerForAttack(opts); // One shared attack-power basis for all live hit adapters.
+      const FAMILY_PERK = { damage: 'empowerDamageEffects', control: 'empowerControlEffects', offensiveDebuff: 'empowerOffensiveDebuffs', defensiveDebuff: 'empowerDefensiveDebuffs' }; // Shared affliction family vocabulary for player and NPC attackers.
       for (const [id, mul] of Object.entries(opts.afflictionBonuses)) {
         const definition = AFFLICTIONS[id]; // Ranged weapon archetypes may register a 40× buildup alias for B'shuakauitl darts.
         if (!definition || !(mul > 0)) continue;
         const actualId = definition.rangedAliasFor && AFFLICTIONS[definition.rangedAliasFor] ? definition.rangedAliasFor : id; // Never store an internal alias as a separate, unspendable status.
         const aliasScale = actualId !== id ? Math.max(1, Number(definition.rangedScale) || 1) : 1; // Converts authored alias into the real affliction exactly once.
         const perkId = FAMILY_PERK[AFFLICTIONS[actualId].family];
-        const familyMul = perkId ? 1 + (window.PerkSystem?.rank('combat', perkId) || 0) * 0.12 : 1;
-        addAffliction(entity, actualId, buildupAttackPower * mul * aliasScale * familyMul); // Status buildup follows Attack Power, not the dart/club's Health damage.
+        const player = window.Combat?.deps?.player; // Legacy anonymous player hits on creatures retain their old behavior; known NPCs use their own ranks.
+        const playerSource = opts.attacker ? opts.attacker === player : !Object.hasOwn(opts, 'attacker') && entity !== player; // Preserve explicit NPC/null source isolation.
+        const attackerRank = playerSource ? purchasedCombatRank(perkId) : opts.attacker?.def?.combatPerks?.[perkId] || 0;
+        let familyMul = perkId ? 1 + attackerRank * 0.12 : 1;
+        if (perkId && playerSource) {
+          const trinkets = window.TrinketSystem;
+          const direct = Number(opts.trinketAfflictionMultiplier); // Already applied by the weapon adapter, so only apply the incremental grouped factor.
+          const hasDirect = Number.isFinite(direct) && direct > 0;
+          const keys = hasDirect ? ['outgoingAffliction', 'perk:' + perkId] : ['perk:' + perkId];
+          const gear = trinkets?.combinedStatMultiplier?.(player, keys, hasDirect ? { outgoingAffliction: direct } : undefined) ?? 1;
+          familyMul *= gear / (hasDirect ? direct : 1);
+        }
+        addAttackAffliction(entity, actualId, buildupAttackPower * mul * aliasScale * familyMul, opts); // Status buildup follows Attack Power, not the dart/club's Health damage.
       }
     }
+  }
+
+  // Runtime-only attribution; no saved actor references, timers or per-frame scans.
+  const recentCombatImpacts = new WeakMap(); // Two distinct sources are enough for Cross Strike even after a self-authored follow-up.
+  const impactTimesBySource = new WeakMap(); // Retaliator queries any recent source without scanning combatants.
+  const directImpactSources = new WeakMap(); // Physical carrier-hit triggers use the source of this exact impact, not older affliction history.
+  function periodicImpact(opts = {}) {
+    return opts.source === 'afflictionTick' || opts.attachTick === true || opts.environmentalImpact === true;
+  }
+  function responsibleActor(opts = {}) {
+    if (Object.hasOwn(opts, 'responsibleActor')) return opts.responsibleActor;
+    if (Object.hasOwn(opts, 'attacker')) return opts.attacker;
+    if (opts.killCreditLegacyAttack === true) return window.Combat?.deps?.player || null;
+    return !opts.environmental && !periodicImpact(opts) ? activeStrike?.actor || null : null;
+  }
+  function sameCombatActor(a, b) {
+    return a === b || !!(a && b && a.id != null && b.id != null && a.id === b.id);
+  }
+  const lastAttackOutcome = new WeakMap(); // Latest completed tracked strike per actor.
+  const lifeVersions = new WeakMap(); // Pending attacks cannot publish outcomes into a reused actor's new life.
+  function clearCombatHistory(entity) {
+    recentCombatImpacts.delete(entity);
+    impactTimesBySource.delete(entity);
+    directImpactSources.delete(entity);
+    lastAttackOutcome.delete(entity);
+    window.KnockbackCollisionImpact?.clearRecentObstacleImpact?.(entity); // A respawned actor cannot inherit Crushing Corner from its previous life.
+    lifeVersions.set(entity, (lifeVersions.get(entity) || 0) + 1);
+  }
+  let activeStrike = null; // Synchronous damage callbacks report contact without scanning actors.
+  function noteStrikeContact(actor = null) {
+    if (activeStrike && (!actor || sameCombatActor(actor, activeStrike.actor))) activeStrike.contact = true;
+  }
+  function createAttackOutcome(actor) {
+    return actor && typeof actor === 'object' ? { actor, contact: false, finished: false, life: lifeVersions.get(actor) || 0 } : null; // One record per committed attack or volley.
+  }
+  function withAttackOutcome(strike, callback) {
+    if (!strike || strike.finished) return callback();
+    const previous = activeStrike; // Nested counterattacks restore the enclosing attack context.
+    activeStrike = strike;
+    try { return callback(); }
+    finally { activeStrike = previous; }
+  }
+  function finishAttackOutcome(strike, cancelled = false) {
+    if (!strike || strike.finished) return;
+    strike.finished = true;
+    if (!cancelled && strike.life === (lifeVersions.get(strike.actor) || 0)) lastAttackOutcome.set(strike.actor, { missed: !strike.contact, at: performance.now() }); // Local-only clocks never jump on co-op resync.
+  }
+  function resolveTrackedStrike(actor, callback, cancelled = null) {
+    const strike = createAttackOutcome(actor);
+    const result = withAttackOutcome(strike, callback);
+    finishAttackOutcome(strike, !!cancelled?.() && !strike?.contact);
+    return result;
+  }
+  function hasRecentAttackMiss(actor, windowMs = 1500, at = performance.now()) {
+    const outcome = actor && lastAttackOutcome.get(actor);
+    return !!outcome?.missed && outcome.at <= at && at - outcome.at <= windowMs;
+  }
+  function recordCombatImpact(entity, opts = {}, amount = 0, at = performance.now()) {
+    if (periodicImpact(opts)) return; // Initial application only, not attachment ticks or environmental rebounds.
+    const actor = responsibleActor(opts); // Environmental reward ownership is intentionally not a fallback.
+    if (!(amount > 0) || !entity || !actor || sameCombatActor(actor, entity) || !Number.isFinite(at)) return;
+    noteStrikeContact(actor);
+    const entry = { actor, at, source: opts.damageSource || opts.reason || opts.tag || 'attack' }; // Accepted incoming impact, not periodic damage.
+    let bySource = impactTimesBySource.get(entity); // Weak keys avoid retaining departed combatants.
+    if (!bySource) { bySource = new WeakMap(); impactTimesBySource.set(entity, bySource); }
+    if (typeof actor === 'object') bySource.set(actor, at);
+    const previous = recentCombatImpacts.get(entity);
+    const other = previous?.[0] && !sameCombatActor(previous[0].actor, actor) ? previous[0] : previous?.[1];
+    recentCombatImpacts.set(entity, other && !sameCombatActor(other.actor, actor) ? [entry, other] : [entry]);
+  }
+  function recordDirectImpactSource(entity, opts = {}) {
+    const direct = opts.source !== 'afflictionTick' && opts.attachTick !== true; // A damage-over-time transaction may write the old recovery clock but must not trigger a carried cask.
+    const actor = direct && !opts.environmentalImpact ? responsibleActor(opts) : null;
+    if (actor && !sameCombatActor(actor, entity)) noteStrikeContact(actor);
+    directImpactSources.set(entity, { actor, direct, at: entity.lastAttackReceivedAt }); // An anonymous direct hit also invalidates stale ownership.
+  }
+  function getLastDirectImpactActor(entity) {
+    const entry = entity && directImpactSources.get(entity);
+    return entry && entry.direct && entry.at === entity.lastAttackReceivedAt ? entry.actor : null;
+  }
+  function isLastReceivedDirectImpact(entity) {
+    const entry = entity && directImpactSources.get(entity);
+    return entry && entry.at === entity.lastAttackReceivedAt ? entry.direct : null; // Null lets preexisting callers with legacy clocks retain normal impact behavior.
+  }
+  function hasRecentOtherCombatImpact(entity, attacker, windowMs = 1000, at = performance.now()) {
+    return !!attacker && (recentCombatImpacts.get(entity) || []).some(hit =>
+      hit.at <= at && at - hit.at <= windowMs && !sameCombatActor(hit.actor, attacker));
+  }
+  function hasRecentCombatImpactFrom(entity, attacker, windowMs = 2000, at = performance.now()) {
+    if (!attacker) return false;
+    const hitAt = impactTimesBySource.get(entity)?.get(attacker); // Exact actor lookup; two-source history is a stable-ID fallback.
+    return Number.isFinite(hitAt) && hitAt <= at && at - hitAt <= windowMs || !!recentCombatImpacts.get(entity)?.some(hit =>
+      hit.at <= at && at - hit.at <= windowMs && sameCombatActor(hit.actor, attacker));
+  }
+  function recentCombatImpactSnapshot(entity) {
+    return (recentCombatImpacts.get(entity) || []).map(hit => ({ actorId: hit.actor.id ?? hit.actor.name ?? null, at: hit.at, source: hit.source }));
+  }
+
+  // Only an accepted direct hit reaches this helper. Bleedout consumes
+  // existing buildup before this projectile's own afflictions are applied.
+  function applyRangedHeadshotMastery(entity, opts, phase) {
+    const mastery = opts.ranged === true && opts.headshot === true && !opts.environmentalImpact && opts.rangedHeadshotMastery;
+    if (!mastery || !(entity.health > 0)) return;
+    const pronePower = getProneAttackMultiplier(entity);
+    if (phase === 'before') {
+      for (const effect of mastery.quickBonusInstantEffects || []) if (effect.id === 'bleedout') {
+        bleedOut(entity, Math.max(0, (Number(effect.amount) || 0) * (effect.power ?? 1) * 2 * pronePower), { source: 'Ranged: Headshot' });
+      }
+    } else {
+      for (const debuff of mastery.quickBonusDebuffs || []) applyTimedDebuff(entity, debuff.id, debuff.durationS, {
+        stacks: window.Combat?.quickAttackData?.STANDARD_MASTERY_STACKS ?? 16,
+        power: (debuff.power ?? 1) * pronePower,
+        fromX: opts.attacker?.x, fromY: opts.attacker?.y, source: 'Ranged: Headshot',
+      });
+    }
+  }
+
+  function applyDamage(entity, amount, opts = {}) {
+    if (entity?.stableRole === 'shoulderPet') return 0; // Presentation-only attachments do not own combat resources.
+    if ((window.RomanceFamily?.isProtectedFamilyChild?.(entity?.rec?.id || entity?.id) ?? window.RomanceFamily?.isBasketBaby?.(entity?.rec?.id || entity?.id))) return 0; // Preserve the saved family member through every shared NPC damage path.
+    if (!(amount > 0)) { const actor = responsibleActor(opts); if (actor && !sameCombatActor(actor, entity) && !periodicImpact(opts)) noteStrikeContact(actor); window.AnimalAttackMastery?.applyAccepted(entity, opts, 0); return 0; } // Guard Charge can land without direct Health damage.
+    entity.lastAttackReceivedAt = nowMs();
+    recordDirectImpactSource(entity, opts); // Retain the actual source before a carrier-hit explosion can run.
+
+    let finalDamage = amount * timedDebuffModifier(entity, "incomingDamage") * (window.HipGrip?.incomingMultiplier(entity,opts)??1); // Exposed and future timed vulnerability effects amplify the actual incoming direct-damage transaction.
+    if (opts.heavy) {
+      finalDamage += spendVulnerability(entity, "bruisedHealth", amount);
+    }
+
+    finalDamage *= exhaustionIncomingMultiplier(entity) * statModifier(entity, 'incomingHealthDamage'); // Player trade-offs apply to actual direct Health damage (including heavy Bruised consumption), not raw affliction chances.
+    const transaction = resolvePlanarHealthTransaction(entity, finalDamage, opts);
+    const before = entity.health;
+    const healthMax=getEffectiveMax(entity,"health"); // The floor is applied AFTER every incoming multiplier, shield and direct-damage conversion.
+    entity.health = round1(clamp(entity.health - transaction.ordinaryRemaining, wildlifeHealthFloor(entity,opts.wildlifeSkirmishFloor,healthMax), healthMax));
+    const lost = round1(before - entity.health);
+    recordCombatImpact(entity, opts, Math.max(0, lost) + transaction.enhancedPaid); // Only real Health/reserve loss qualifies.
+    window.PlayerDowned?.recordDamageContribution?.(entity, opts, Math.max(0, lost) + transaction.enhancedPaid); // Only actual Health/reserve loss qualifies.
+    settleSoulweight(entity, lost, transaction);
+    // Shared player/NPC damage path: retain the real lethal weapon type, not a
+    // currently-active bleed/poison buildup that may have come from an older hit.
+    if (before > 0 && entity.health <= 0) entity._lethalDamageCause = String(opts.tag || opts.damageType || opts.reason || 'impact').toLowerCase();
+
+    if (opts.rangedHeadshotMastery) applyRangedHeadshotMastery(entity, opts, 'before');
+    applyAttackAfflictions(entity, opts);
+    const gripBuildup=window.HipGrip?.buildupForLoss(entity,opts,lost); // Based on actual health lost, not requested damage or Attack Power.
+    if(gripBuildup)addAttackAffliction(entity,gripBuildup.id,gripBuildup.amount,opts);
+    if (opts.rangedHeadshotMastery) applyRangedHeadshotMastery(entity, opts, 'after');
+    window.AnimalAttackMastery?.applyAccepted(entity, opts, amount); // Only accepted resource hits can grant mastery statuses.
     if (opts.fixedAfflictionBuildup) {
       // On-hit flat buildup belongs inside the authoritative damage transaction: invulnerability,
       // blocked attacks and intercepted damage never call applyDamage. Unlike percentage-based
       // afflictions, flat buildup cannot inherit prone vulnerability from the scaled hit amount.
       const flatProneMul = opts.environmentalImpact === true ? 1 : getProneAttackMultiplier(entity); // Applies 1.75x/2.5x to authored flat attack effects only, never ambient collision damage.
       for (const [id, amount] of Object.entries(opts.fixedAfflictionBuildup)) {
-        if (AFFLICTIONS[id] && Number.isFinite(amount) && amount > 0) addAffliction(entity, id, amount * flatProneMul);
+        if (AFFLICTIONS[id] && Number.isFinite(amount) && amount > 0) addAttackAffliction(entity, id, amount * flatProneMul, opts);
       }
     }
 
     enforceCaps(entity);
-    if (lost > 0) window.dispatchEvent(new CustomEvent('hobunji-resource-change', { detail: { entity, delta: -lost, reason: opts.reason || 'damage', immediate: true } }));
+    showAttackEffect(entity, 'health', lost, opts);
+    if (opts.ranged === true && opts.headshot === true && !opts.environmentalImpact) window.WorldPopupText?.showHeadshotCallout?.(entity, opts.attacker); // Accepted direct hit, once even if Health was absorbed or converted.
+    if (lost > 0) window.dispatchEvent(new CustomEvent('hobunji-resource-change', { detail: { entity, delta: -lost, reason: opts.reason || 'damage', immediate: true, actionPunishment: opts.actionPunishment === true } }));
     return lost;
   }
 
@@ -1066,43 +2008,58 @@
   // surface a "you feel queasy" cue for the player without this module
   // needing to know about toasts/VFX.
   function tick(entity, dt, opts = {}) {
+    if (entity?.stableRole === 'shoulderPet') return { puked: false }; // Presentation-only attachments do not own combat resources.
+    if (hasWindblown(entity) && !windDirections.has(entity)) windblownDirection(entity); // Handles save hydration that replaces afflictions after initEntity.
     const healthBeforeTick = entity.health; // Used below to aggregate passive healing and DoT popup text.
     const cfg = resourceSystemConfig();
     const rest = getRestInfo(entity, cfg);
     const mul = rest.rested ? 2 : 1;
     const isPlayer = entity === window.Combat?.deps?.player; // Used to apply the consumer's central regeneration modifiers.
-    const staminaRegenMultiplier = statModifier(entity, "staminaRegen") * timedDebuffModifier(entity, "staminaRegen"); // Used by both ordinary and Exhausted Stamina recovery so Sapped cannot be bypassed by entering black Stamina.
-    const staminaRate = (opts.staminaRegenPerSec ?? cfg.staminaRegenPerSec) * STAMINA_RECOVERY_MULTIPLIER * (isPlayer ? window.AlchemySystem?.getStaminaRegenMultiplier?.() || 1 : 1) * staminaRegenMultiplier * statModifier(entity, 'ordinaryStaminaRegen'); // Death's Momentum reduces ordinary Stamina regen only, without unintentionally slowing black-Stamina debt recovery.
+    const staminaRegenMultiplier = timedDebuffModifier(entity, "staminaRegen"); // Sapped remains an independent multiplier for both ordinary and Exhausted Stamina.
     const healthRecoveryBlocked = opts.healthRecoveryBlocked === true; // Used by the shared combat-recovery policy to suppress automatic current-Health gains without disabling the rest of ResourceSystem maintenance.
     const healthRate = healthRecoveryBlocked ? 0 : (opts.healthRegenPerSec ?? cfg.healthRegenPerSec) * (isPlayer ? window.AlchemySystem?.getHealthRegenMultiplier?.() || 1 : 1)
-      * statModifier(entity, "healthRegen") * timedDebuffModifier(entity, "healthRegen") * (rest.rested ? 1 : statModifier(entity, "healthRegenInCombat")); // In-combat = not yet rested (the same quietSeconds rule that doubles out-of-combat regen).
+      * timedDebuffModifier(entity, "healthRegen"); // In-combat = not yet rested (the same quietSeconds rule that doubles out-of-combat regen).
     const staminaRegenBlocked = isStaminaRegenBlocked(entity); // Used to pause both ordinary and Exhausted Stamina regeneration while any held-action blocker is active.
 
     if (entity.exhaustion.active) {
       entity.stamina = 0; // Black Stamina recovery owns the stamina channel until the debt is completely cleared.
       if (!staminaRegenBlocked) {
-        entity.exhaustion.blackStamina = round1(clamp(entity.exhaustion.blackStamina + cfg.exhaustionRegenPerSec * STAMINA_RECOVERY_MULTIPLIER * staminaRegenMultiplier * statModifier(entity, 'exhaustionRecovery') * mul * dt, 0, 100));
+        entity.exhaustion.blackStamina = round1(clamp(entity.exhaustion.blackStamina + cfg.exhaustionRegenPerSec * STAMINA_RECOVERY_MULTIPLIER * staminaRegenMultiplier * combinedStatModifier(entity, ['staminaRegen', 'exhaustionRecovery']) * mul * dt, 0, 100));
       }
       clearExhaustedIfFull(entity);
     } else if (!staminaRegenBlocked) {
+      const staminaRate = (opts.staminaRegenPerSec ?? cfg.staminaRegenPerSec) * STAMINA_RECOVERY_MULTIPLIER * (isPlayer ? window.AlchemySystem?.getStaminaRegenMultiplier?.() || 1 : 1) * staminaRegenMultiplier * combinedStatModifier(entity, ['staminaRegen', 'ordinaryStaminaRegen']); // Only ordinary recovery uses Death's Momentum.
       entity.stamina = round1(clamp(entity.stamina + staminaRate * mul * dt, 0, getEffectiveMax(entity, "stamina")));
     }
 
-    if (entity.health > 0) applyHealthRecovery(entity, healthRate * mul * dt);
+    if (entity.health > 0) applyHealthRecovery(entity, healthRate * mul * dt, rest.rested ? ["healthRegen"] : ["healthRegen", "healthRegenInCombat"]);
 
-    entity.proneT = entity.prone ? (entity.proneT || 0) + dt : 0;
-    const footingRegenGated = entity.prone && entity.proneT < cfg.proneRecoveryDelayS;
-    if (!footingRegenGated && Number.isFinite(entity.footing)) {
+    if (!entity.prone || entity.health <= 0 || entity._downed) windProneStates.delete(entity); // Retire the break lease before a later unrelated knockdown.
+    const previousProneT = entity.proneT || 0; // Used to integrate only the part of the current tick after the prone recovery delay.
+    entity.proneT = entity.prone ? previousProneT + dt : 0;
+    if (!entity.prone && previousProneT > 0) proneFootingRemainders.delete(entity);
+    const footingRegenDt = entity.prone ? clamp(entity.proneT - cfg.proneRecoveryDelayS, 0, dt) : dt;
+    if (footingRegenDt > 0 && Number.isFinite(entity.footing)) {
       const footingRate = (opts.footingRegenPerSec ?? cfg.footingRegenPerSec) * statModifier(entity, "footingRegen") * timedDebuffModifier(entity, "footingRegen");
-      entity.footing = round1(clamp(entity.footing + footingRate * mul * dt, 0, getEffectiveMax(entity, "footing")));
+      const footingMax = getEffectiveMax(entity, "footing");
+      if (entity.prone) {
+        const accrued = (proneFootingRemainders.get(entity) || 0) + footingRate * mul * footingRegenDt; // Keep the sub-tenth remainder between prone ticks.
+        const whole = Math.floor(accrued * 10 + 1e-7) / 10;
+        entity.footing = round1(clamp(entity.footing + whole, 0, footingMax));
+        if (entity.footing >= footingMax) proneFootingRemainders.delete(entity);
+        else proneFootingRemainders.set(entity, Math.max(0, accrued - whole));
+      } else {
+        entity.footing = round1(clamp(entity.footing + footingRate * mul * dt, 0, footingMax)); // Preserve existing standing recovery.
+      }
     }
 
     resolveBleedingTick(entity, dt, rest, cfg, healthRecoveryBlocked);
     resolveBurningTick(entity, dt, cfg);
     resolveKindlingTick(entity, dt);
-    resolvePoisonTick(entity, dt, cfg);
     resolveCongealedTick(entity, dt, rest, cfg, healthRecoveryBlocked);
-    resolveGenericRecovery(entity, dt, rest, cfg);
+    const windHandled = resolveWindblownEnvironment(entity, dt, rest, cfg); // Same resource tick owns storm grants and accelerated recovery.
+    resolveGenericRecovery(entity, dt, rest, cfg, windHandled);
+    if (hasWindblown(entity)) window.Music?.syncWindblownSource?.(entity);
     if (getAffliction(entity, 'rentHealth') > 0) window.HobunjiSacredGround?.cleanseRentHealth?.(entity); // All gameplay healing reads the reusable location registry.
     const puked = maybeTriggerPuke(entity, dt, cfg);
 
@@ -1115,46 +2072,39 @@
   function resolveBleedingTick(entity, dt, rest, cfg, healthRecoveryBlocked = false) {
     const bleed = getAffliction(entity, "bleedingHealth");
     if (bleed <= 0) return;
-    const amount = Math.min(bleed, cfg.bleedTickPerSec * dt);
-    removeAffliction(entity, "bleedingHealth", amount);
+    const safe=wildlifeDotRecord(entity,'bleedingHealth'),safeBefore=safe?.amount||0,safeFloor=safe?.floor||0;
+    const amount = recoverAfflictionNaturally(entity, "bleedingHealth", cfg.bleedTickPerSec * dt, rest.rested && !healthRecoveryBlocked ? "neutral" : "damage"); // Resolve only the actual tenths removed; retain sub-tenth progress between frames.
+    if (!(amount > 0)) return;
     if (rest.rested && !healthRecoveryBlocked) applyHealthRecovery(entity, amount);
-    else applyHealthAfflictionDamage(entity, amount, 'bleedingHealth');
+    else applySplitWildlifeDot(entity,'bleedingHealth',amount,safeBefore,safeFloor,true);
   }
 
   function resolveBurningTick(entity, dt, cfg) {
     const burning = getAffliction(entity, "burningHealth");
     if (burning <= 0) return;
-    const amount = Math.min(burning, cfg.burnTickPerSec * dt);
-    removeAffliction(entity, "burningHealth", amount);
-    applyHealthAfflictionDamage(entity, amount, 'burningHealth');
+    const amount = recoverAfflictionNaturally(entity, "burningHealth", cfg.burnTickPerSec * dt, "damage"); // Resolve only the actual tenths removed; retain sub-tenth progress between frames.
+    if (!(amount > 0)) return;
+    applyHealthAfflictionDamage(entity, amount, 'burningHealth', true);
   }
 
   function resolveKindlingTick(entity, dt) {
     const kindling = getAffliction(entity, "kindlingHealth");
     if (kindling <= 0) return;
     const rate = Math.max(0, Number(window.EnchantmentSystem?.TUNING?.LIVING_FLAME_KINDLING_TICK_PER_SEC) || 0.75); // Living Flame owns the balance constant; ResourceSystem owns the actual Health-loss transaction.
-    const amount = Math.min(kindling, rate * Math.max(0, Number(dt) || 0));
-    removeAffliction(entity, "kindlingHealth", amount);
-    applyHealthAfflictionDamage(entity, amount, 'kindlingHealth');
-  }
-
-  function resolvePoisonTick(entity, dt, cfg) {
-    const poison = getAffliction(entity, "poisonedHealth");
-    if (poison <= 0) return;
-    const amount = Math.min(poison, cfg.poisonTickPerSec * dt);
-    removeAffliction(entity, "poisonedHealth", amount);
-    applyHealthAfflictionDamage(entity, amount, 'poisonedHealth');
+    const amount = recoverAfflictionNaturally(entity, "kindlingHealth", rate * Math.max(0, Number(dt) || 0), "damage"); // Resolve only the actual tenths removed; retain sub-tenth progress between frames.
+    if (!(amount > 0)) return;
+    applyHealthAfflictionDamage(entity, amount, 'kindlingHealth', true);
   }
 
   function resolveCongealedTick(entity, dt, rest, cfg, healthRecoveryBlocked = false) {
     const congealed = getAffliction(entity, "congealedHealth");
     if (congealed <= 0) return;
-    const amount = Math.min(congealed, cfg.afflictionRecoveryPerSec * getAfflictionNaturalRecoveryScale('congealedHealth') * statModifier(entity, 'afflictionRecovery') * (rest.rested ? 2 : 1) * dt);
+    const amount = cfg.afflictionRecoveryPerSec * getAfflictionNaturalRecoveryScale('congealedHealth') * statModifier(entity, 'afflictionRecovery') * (rest.rested ? 2 : 1) * dt;
     const recovered = recoverAfflictionNaturally(entity, "congealedHealth", amount);
     if (!healthRecoveryBlocked && recovered > 0) applyHealthRecovery(entity, recovered);
   }
 
-  function getAfflictionRecoveryMultiplier(entity, id, rested = false) {
+  function getAfflictionRecoveryMultiplier(entity, id, rested = false, includeTimed = true) {
     const def = AFFLICTIONS[id];
     if (!def?.recovers) return 0;
     let multiplier = rested ? 2 : 1; // Used by diagnostics/tests and the real recovery loop so displayed tuning cannot drift from gameplay.
@@ -1164,13 +2114,95 @@
       const elapsedSinceActionMs = getPunishedActionElapsedMs(entity, def.punishedAction); // Used after prone ends to reward refraining from whichever action this affliction explicitly punishes.
       if (forcedAvoidanceRecovery || elapsedSinceActionMs >= ACTION_PUNISHMENT_RECOVERY_GRACE_MS) multiplier *= ACTION_PUNISHMENT_RECOVERY_MULTIPLIER;
     }
-    return multiplier * getAfflictionNaturalRecoveryScale(id) * statModifier(entity, 'afflictionRecovery');
+    return multiplier * getAfflictionNaturalRecoveryScale(id) * statModifier(entity, 'afflictionRecovery') * (includeTimed ? harmfulRecoveryModifier(entity, id) : 1);
   }
 
-  function resolveGenericRecovery(entity, dt, rest, cfg) {
+  function nearWindClearingFire(entity, deps, area) {
+    const scene = deps.getActiveScene?.(); // Cache by live scene, not by actor or a global area that remote ticks can swap.
+    const sourceReader = window.PersistentGroundFire?.plasmFireSources;
+    if (!scene || !sourceReader) return false;
+    const tile = Number(deps.TILE) || 64;
+    const now = performance.now();
+    let sample = windFireSnapshots.get(scene);
+    if (!sample || sample.area !== area || now - sample.at >= STORM_WIND.fireSampleMs) {
+      const player = deps.player;
+      const torchOwner = player && (window.ActorRegistry?.areaOf?.(player) || deps.getCurrentArea?.()) === area ? player : null;
+      const feet = torchOwner ? (torchOwner.physicalFeetY ?? deps.worldSurfaceY?.(torchOwner.x, torchOwner.y)) : null;
+      sample = { area, at: now, sources: sourceReader(area, scene, torchOwner, tile, feet) || [] };
+      windFireSnapshots.set(scene, sample);
+    }
+    if (!sample.sources.length) return false;
+    const x = entity.x / tile, z = entity.y / tile;
+    if (!Number.isFinite(x + z)) return false;
+    let feet; // Resolve terrain height only if the actor is horizontally inside a fire radius.
+    for (const fire of sample.sources) {
+      const dx = x - fire.x, dz = z - fire.z;
+      if (dx * dx + dz * dz > fire.radius * fire.radius) continue;
+      feet ??= entity.physicalFeetY ?? entity.shaftSupportY ?? entity.surfaceYOverride?.() ?? entity.surfaceY ?? deps.worldSurfaceY?.(entity.x, entity.y);
+      if (!Number.isFinite(feet)) return false;
+      if (Math.abs(feet - fire.y) <= 1.2) return true;
+    }
+    return false;
+  }
+
+  function resolveWindblownEnvironment(entity, dt, rest, cfg) {
+    const deps = window.Combat?.deps; // Live area scope and terrain adapter, including multiplayer area ticks.
+    const current = deps?.getCurrentArea?.();
+    if (!current || !(dt > 0) || !Number.isFinite(dt) || !(entity.health > 0)) { stormWindExposure.delete(entity); return false; }
+    const indoor = current === 'interior' || current.startsWith('map_i_'); // Matches game.js's authoritative building classification without allocating an acoustics object.
+    const intensity = indoor ? 0 : clamp(Number(window.TothalBlizzard?.stormIntensityFor?.(current)) || 0, 0, 1);
+    const wind = hasWindblown(entity);
+    if (!wind && !intensity) { stormWindExposure.delete(entity); return false; } // Clear weather/unafflicted fast path, before actor or fire queries.
+    const area = entity === deps.player ? (window.ActorRegistry?.areaOf?.(entity) || current)
+      : (window.ActorRegistry?.areaOf?.(entity) || entity.areaId || entity.zoneId || entity.area);
+    if (area !== current) { stormWindExposure.delete(entity); return false; } // Never apply the listener's weather to an off-area actor.
+    if (indoor || nearWindClearingFire(entity, deps, area)) {
+      stormWindExposure.delete(entity); // Leaving shelter starts a new gust, never inherits its old direction.
+      recoverWindblown(entity, dt * STORM_WIND.warmRecovery, rest, cfg);
+      return true;
+    }
+    if (!intensity) { stormWindExposure.delete(entity); return false; }
+    let state = stormWindExposure.get(entity);
+    if (!state || state.area !== area) {
+      state = { area, phase: 0, carry: 0, applied: false }; // Fractional tenths and direction lease persist for one gust.
+      stormWindExposure.set(entity, state);
+    }
+    const cycle = STORM_WIND.gustS + STORM_WIND.lullS;
+    const windCap = round1(maxAfflictionAmount(entity, AFFLICTIONS.windblownStamina)); // Matches the rounded resource balance.
+    const rate = STORM_WIND.pointsPerS * intensity * (entity === deps.player ? statModifier(entity, "incomingAffliction") : 1); // Scale before fractional accumulation, independent of actor tick frequency.
+    let left = Math.min(dt, 60); // Native ticks already bound catch-up; defensive cap prevents pathological caller deltas from looping indefinitely.
+    while (left > 1e-8) {
+      const gust = state.phase < STORM_WIND.gustS;
+      const span = Math.min(left, (gust ? STORM_WIND.gustS : cycle) - state.phase);
+      if (gust) {
+        const accrued = state.carry + rate * span;
+        const amount = Math.floor(accrued * 10 + 1e-7) / 10;
+        state.carry = Math.max(0, accrued - amount);
+        if (amount > 0 && (!state.applied || getAffliction(entity, "windblownStamina") !== windCap)) {
+          // Renew each new gust and reclamp after capacity changes. Skip only identical writes at the current cap.
+          applyAfflictionAmount(entity, "windblownStamina", amount, !state.applied, true);
+          state.applied = hasWindblown(entity); // A rounded/blocked grant must not consume the gust application.
+        }
+      } else recoverWindblown(entity, span, rest, cfg);
+      state.phase += span;
+      left -= span;
+      if (state.phase >= cycle - 1e-8) {
+        state.phase = 0; state.applied = false;
+      } else if (gust && state.phase >= STORM_WIND.gustS - 1e-8) state.phase = STORM_WIND.gustS;
+    }
+    return true; // Active gust suspends ordinary Windblown recovery; brief lulls resume it.
+  }
+
+  function recoverWindblown(entity, seconds, rest, cfg) {
+    if (!hasWindblown(entity)) return;
+    recoverAfflictionNaturally(entity, "windblownStamina", cfg.afflictionRecoveryPerSec * getAfflictionRecoveryMultiplier(entity, "windblownStamina", rest.rested, false) * seconds);
+  }
+
+  function resolveGenericRecovery(entity, dt, rest, cfg, windHandled = false) {
     for (const id of RECOVERING_AFFLICTIONS) {
+      if (windHandled && id === "windblownStamina") continue;
       if (getAffliction(entity, id) <= 0) continue;
-      const recoveryMultiplier = getAfflictionRecoveryMultiplier(entity, id, rest.rested); // Keeps ordinary recovery unchanged while action-punishing afflictions accelerate after their punished action is avoided.
+      const recoveryMultiplier = getAfflictionRecoveryMultiplier(entity, id, rest.rested, false); // Fractional recovery applies Lingering once. Keeps ordinary recovery unchanged while action-punishing afflictions accelerate after their punished action is avoided.
       recoverAfflictionNaturally(entity, id, cfg.afflictionRecoveryPerSec * recoveryMultiplier * dt);
     }
   }
@@ -1211,6 +2243,9 @@
     if (def.extend === "maxBack") {
       leftPoints = clamp((max || 0) - amount, 0, max || 0); // Footing reservations occupy the unavailable end of the ring.
       widthPoints = clamp(amount, 0, max || 0);
+    } else if (resourceKey === "stamina" && ["woundedStamina", "infectedStamina", "shatteredStamina", "frostbittenStamina"].includes(id)) {
+      leftPoints = clamp(getAffliction(entity, "weightlessStamina"), 0, max || 0);
+      widthPoints = clamp(amount, 0, Math.max(0, max - leftPoints));
     } else if (def.extend === "currentBack") {
       const right = clamp(current, 0, max || 0);
       leftPoints = clamp(right - amount, 0, max || 0);
@@ -1225,18 +2260,49 @@
     ENHANCED_RESOURCE_DEFS,
     TIMED_DEBUFFS,
     applyTimedDebuff,
+    getTimedDebuff,
+    sampleTimedDebuffModifier,
     getTimedDebuffs,
     hasTimedDebuff,
     clearTimedDebuff,
     getProneAttackMultiplier,
     timedDebuffModifier,
+    movementMultiplier,
+    advanceMovementClock, movementClockSeconds, movementRotationRad,
+    movementIntent,
+    composeMovement,
+    commitMovement,
+    composeMountedMovement,
+    commitMountedMovement,
+    beginMovementFrame,
+    windMovementHandled,
+    hasWindblown,
+    sampleWindblown, hasOtherWindblown, beginWindblownProne, isWindblownProne, sampleWindblownProne, recordWindblownProneTravel,
+    clearWindblownProne: entity => windProneStates.delete(entity), // Native get-up transitions retire the unique prone state.
+    movementDebug: entity => ({ // Mobile diagnostics; no per-frame DOM work.
+      walk: movementMultiplier(entity, 'walk'), dodgeLunge: movementMultiplier(entity, 'dodge'),
+      windblown: getAffliction(entity, 'windblownStamina'),
+      windblownProne: isWindblownProne(entity),
+      windProneTravelPx: windProneStates.get(entity)?.travel || 0, // Actual accepted distance toward the next collision.
+      stormWindPhaseS: stormWindExposure.get(entity)?.phase ?? null, // Mobile movement diagnostics expose the current gust/lull.
+      windAirMultiplier: windAirMultiplier(entity), // Mobile diagnostics show the active flight modifier.
+      windYawDeg: hasWindblown(entity) && windDirections.has(entity) ? windDirections.get(entity).angle * 180 / Math.PI : null, // Debug sampling must not consume gameplay RNG.
+      dementedYawDeg: (Number(window.FeyIllusions?.movementRotationRad?.(entity)) || 0) * 180 / Math.PI,
+    }),
+    attackTempoMultiplier,
+    planarAmountMultiplier,
     registerStatModifierProvider,
     statModifier,
+    combinedStatModifier,
+    playerStaminaCostMultiplier,
     afflictionBonusesForTag,
     config: resourceSystemConfig,
     initEntity,
     getAffliction,
     addAffliction,
+    spendVulnerability, consumePoisonForBuildup, // Shared setup payout and late resource adapters.
+    vulnerabilityDebug: entity => ({ rate: VULNERABILITY_CONVERSION_RATE, poisonRate: POISON_CONVERSION_RATE, poison: Object.fromEntries(Object.entries(POISON_BY_RESOURCE).map(([key,id]) => [key,getAffliction(entity,id)])) }), // On-demand mobile-readable diagnostics.
+    quantizeCombatGrant,
     removeAffliction,
     bleedOut,
     applyHealthRecovery,
@@ -1253,6 +2319,7 @@
     getProneRecoveryFootingTarget,
     applyHealthAfflictionDamage,
     getExhaustionSpeed,
+    exhaustionStatMultiplier, exhaustionIncomingMultiplier,
     getAfflictionRecoveryMultiplier,
     getAfflictionNaturalRecoveryScale,
     recoverAfflictionNaturally,
@@ -1263,11 +2330,18 @@
     restoreStamina,
     getEnhancedResources,
     resolveEnhancedResourceTransaction,
+    resolvePlanarHealthTransaction,
+    settleSoulweight,
     addEnhancedResource,
     convertKindlingToBurning,
     spendStamina,
     spendFooting,
     applyDamage,
+    combatLifeVersion: actor => lifeVersions.get(actor) || 0, // Shared life token for pending combat opportunities.
+    createAttackOutcome, withAttackOutcome, finishAttackOutcome, resolveTrackedStrike, noteStrikeContact, hasRecentAttackMiss,
+    recordCombatImpact, recordDirectImpactSource, getLastDirectImpactActor, isLastReceivedDirectImpact, hasRecentOtherCombatImpact, hasRecentCombatImpactFrom, recentCombatImpactSnapshot,
+    applyAttackAfflictions, addAttackAffliction, showAttackEffect, applyRangedHeadshotMastery, // Shared with the Drunken Health live damage adapter.
+    convertBruisedDotBuildup, // Power-hit vulnerability owner transfers old Bruising using actual applied DoT buildup.
     attackPowerForAttack, // Shared by the Drunken Health adapter and mobile combat diagnostics.
     tick,
     getRestInfo,

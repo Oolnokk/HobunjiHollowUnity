@@ -23,7 +23,11 @@
     { dx: -1, dy: 0, facing: 'west' },
   ]);
 
-  const WATER_TYPES = new Set(['river', 'stream', 'waterfall']);
+  const footprintPolicy = typeof module === 'object' && module.exports
+    ? require('./wilderness-object-footprints.js')
+    : globalThis.WildernessObjectFootprints; // Shared generated-object ownership removes every plateau/root overlay together.
+  const placementRules = typeof module === 'object' && module.exports
+    ? require('./wilderness-placement-rules.js') : (typeof window!=='undefined'?window:globalThis).WildernessPlacementRules; // Shared exported terrain compatibility.
   const CLEARABLE_GENERATED_TYPES = new Set([
     'copse', 'tree', 'fallenLog', 'stump', 'bush', 'fruitBush', 'mushroomPatch',
     'beehive', 'foragePlant', 'shrub', 'vegetation', 'diggableRockOre',
@@ -40,7 +44,7 @@
     // Den-entrance templates carry terrain anchors too, but they are rules for
     // wilderness-map-generator's den placement (js/den-cliff-placement.js),
     // not locales to stamp — they always go to the base generator.
-    if (locale?.category === 'den_entrance') return false;
+    if (locale?.category === 'den_entrance' || locale?.category === 'life_totem') return false;
     return !!locale && (
       Object.keys(locale.terrainAnchors || {}).length > 0 ||
       Object.keys(locale.embeddedTiles || {}).length > 0
@@ -193,8 +197,7 @@
   function tileGeneratedId(tile) { return tile?.generatedObjectId || null; }
 
   function waterKind(tile) {
-    const type = tile?.type;
-    return WATER_TYPES.has(type) ? type : null;
+    return placementRules.waterwayKind(tile);
   }
 
   function isBoundaryCliffTile(tile) {
@@ -326,19 +329,12 @@
   function objectBlockingReason(tile) {
     const type = tileGeneratedType(tile); // Generated object type decides whether terrain-aware placement may clear the occupant.
     if (!type) return null;
-    if (CLEARABLE_GENERATED_TYPES.has(type)) return null;
+    if (CLEARABLE_GENERATED_TYPES.has(type)) return tileGeneratedId(tile) ? null : `unidentified generated ${type}`; // Never cover part of an object whose remaining footprint cannot be removed.
     if (HARD_BLOCKING_TYPES.has(type)) return `occupied by ${type}`;
     return `occupied by generated ${type}`;
   }
 
-  function localTileCanCoverHost(localType, hostTile) {
-    if (!hostTile) return false;
-    const hostType = hostTile.type || 'grass'; // Existing exported terrain protects routes/water/ramps from accidental grass stamping.
-    if (hostType === 'ramp' && localType !== 'ramp') return false;
-    if (WATER_TYPES.has(hostType) && !WATER_TYPES.has(localType)) return false;
-    if (hostType === 'path' && localType !== 'path') return false;
-    return true;
-  }
+  const localTileCanCoverHost=placementRules.canCoverExportedTerrain; // Shared path/ramp/water protection.
 
   function inSameEntrySector(context, anchorC, anchorR, compiled) {
     const entry = context.workspace?.entry; // Generated entry defines the 3x3 sector used by sameSectorAsEntry.
@@ -456,10 +452,111 @@
     return hashText(`${seed}|${localeId}|${c}|${r}`) / 4294967296; // Stable fractional noise keeps equally valid placements distributed between Tothal Shift seeds.
   }
 
+
+  function isolationField(context) {
+    const root = context.root; // Exported final-grid tiles and objects supply the one-time population scan.
+    const stride = root.cols + 1; // Summed-area stride makes neighborhood density queries constant-time during cliff search.
+    const density = new Float64Array(stride * (root.rows + 1)); // Weighted occupied-cell prefix sums used to rank equally remote legal cave sites.
+    const priority = []; // Entry, Garanki's home, and any camps already stamped are the primary separation targets.
+    const landmarks = []; // Other major sites break ties away from populated portions of the map.
+    const addPoint = (target, c, r) => {
+      if (Number.isFinite(Number(c)) && Number.isFinite(Number(r)) && c != null && r != null)
+        target.push({ c: Number(c), r: Number(r) });
+    };
+    addPoint(priority, context.workspace?.entry?.col ?? context.workspace?.entry?.x, context.workspace?.entry?.row ?? context.workspace?.entry?.y);
+    for (const inst of context.workspace?.localeInstances || []) {
+      const c = inst.x ?? inst.col, r = inst.y ?? inst.row; // Generated locale coordinates, including the Researcher's Tent, are already final-grid.
+      if (inst.localeId === 'locale_researchers_tent' || /garanki/i.test(String(inst.name || ''))) addPoint(priority, c, r);
+      else addPoint(landmarks, c, r);
+    }
+    const significant = new Set(['structure', 'caveOpening', 'secretCaveOpening', 'animalDen', 'rootTotem', 'ruinEntrance', 'statue']); // Distinctive generated landmarks, not flora, matter to overall seclusion.
+    for (const obj of context.workspace?.objects || []) {
+      const c = Number(obj?.x) + (Number(obj?.w) || 0) * 0.5;
+      const r = Number(obj?.y) + (Number(obj?.h) || 0) * 0.5; // Site center, rather than its corner, is the distance reference.
+      if (!Number.isFinite(c) || !Number.isFinite(r)) continue;
+      if (/camp/i.test(String(obj?.type || '') + String(obj?.localeMeta?.name || '') + String(obj?.label || ''))) addPoint(priority, c, r);
+      else if (significant.has(obj.type)) addPoint(landmarks, c, r);
+    }
+    for (let row = 0; row < root.rows; row++) {
+      let rowSum = 0; // Incremental horizontal sum for the O(cols*rows) integral-image build.
+      for (let col = 0; col < root.cols; col++) {
+        const tile = root.tiles?.[sourceKey(col, row)];
+        const type = tile?.generatedObjectType;
+        rowSum += type ? (significant.has(type) ? 4 : 1) : 0;
+        density[(row + 1) * stride + col + 1] = density[row * stride + col + 1] + rowSum;
+      }
+    }
+    return { priority, landmarks, density, stride, cols: root.cols, rows: root.rows };
+  }
+
+  function isolationRank(field, compiled, anchorC, anchorR) {
+    const c = anchorC + (compiled.footprint.minC + compiled.footprint.maxC + 1) * 0.5;
+    const r = anchorR + (compiled.footprint.minR + compiled.footprint.maxR + 1) * 0.5; // Cave footprint center, including its cliff face.
+    const nearestDistance = sources => sources.length
+      ? Math.min(...sources.map(point => Math.hypot(c - point.c, r - point.r)))
+      : Math.hypot(field.cols, field.rows);
+    const radius = 16; // One wilderness chunk on each side defines local population density.
+    const x0 = Math.max(0, Math.floor(c - radius)), y0 = Math.max(0, Math.floor(r - radius));
+    const x1 = Math.min(field.cols, Math.ceil(c + radius)), y1 = Math.min(field.rows, Math.ceil(r + radius));
+    const d = field.density, stride = field.stride;
+    const occupiedWeight = d[y1 * stride + x1] - d[y0 * stride + x1] - d[y1 * stride + x0] + d[y0 * stride + x0];
+    return {
+      priorityDistance: nearestDistance(field.priority),
+      occupiedWeight,
+      landmarkDistance: nearestDistance(field.landmarks),
+    };
+  }
+
+  function preferIsolatedSite(candidate, best) {
+    if (!best) return true;
+    const left = candidate.isolation, right = best.isolation; // Lexicographic ranking guarantees strongest separation before population tie-breaks.
+    if (Math.abs(left.priorityDistance - right.priorityDistance) > 0.001) return left.priorityDistance > right.priorityDistance;
+    if (left.occupiedWeight !== right.occupiedWeight) return left.occupiedWeight < right.occupiedWeight;
+    if (Math.abs(left.landmarkDistance - right.landmarkDistance) > 0.001) return left.landmarkDistance > right.landmarkDistance;
+    return candidate.score > best.score + 1e-9 || (Math.abs(candidate.score - best.score) <= 1e-9 && candidate.tie > best.tie);
+  }
+
+  function seclusionScorer() {
+    // The browser loads the shared scorer before locale placement; Node tests
+    // use the same module instead of duplicating the LOS rules.
+    if (typeof globalThis !== 'undefined' && globalThis.WildernessSeclusion) return globalThis.WildernessSeclusion;
+    if (typeof require === 'function') return require('./wilderness-seclusion.js');
+    return null;
+  }
+
+  function localeSeclusionOptions(context) {
+    const root = context.root; // The exported Shift terrain is authoritative for every probe.
+    return {
+      cols: root.cols, rows: root.rows,
+      getTile: (c, r) => tileRecord(root, c, r),
+      canStand: tile => !!tile && !placementRules.waterwayKind(tile)
+        && !['rock', 'wall', 'ramp'].includes(tile.type)
+        && !tile.incline && !isBoundaryCliffTile(tile)
+        && !HARD_BLOCKING_TYPES.has(tileGeneratedType(tile)),
+      blocksSight: tile => !!tile && (tile.incline || isBoundaryCliffTile(tile)
+        || ['rock', 'wall'].includes(tile.type)
+        || HARD_BLOCKING_TYPES.has(tileGeneratedType(tile))
+        || tileGeneratedType(tile) === 'copse'),
+      elevation: tile => {
+        const ramp = Number(tile?.rampElevation); // Explicit sloped surface height, if authored.
+        if (Number.isFinite(ramp)) return ramp;
+        return Number(context.plateauElev.get(tile?.plateau)) || 0; // Actual raised plateau tiers occlude sight.
+      },
+    };
+  }
+
   function findCandidate(context, compiled, options = {}) {
     const rejected = []; // Small capped sample is exported for preview diagnostics without bloating workspaces.
     const maxRejected = Math.max(0, Number(options.maxRejectedDiagnostics) || 48);
-    let best = null; // Highest preferred-probe score wins; deterministic tie noise breaks equal scores.
+    let best = null; // Highest authored-probe score wins normally; isolated locales instead use the least-populated remoteness rank.
+    const placement = compiled.locale.placement || {}; // Opt-outs preserve authored landmarks and entry-adjacent story stages.
+    const secret = (placement.preferSeclusion === true || ['ruin_entrance', 'great_fey_shrine', 'story_poi'].includes(compiled.locale.category))
+      && !placement.sameSectorAsEntry && !placement.alwaysVisibleOnMap && !placement.preferIsolation
+      && placement.preferSeclusion !== false;
+    const scorer = secret ? seclusionScorer() : null; // Bounded LOS is generation-only, never a per-frame calculation.
+    const sightCandidates = []; // Seed-spread legal anchors from which a bounded LOS pass chooses hidden destinations.
+    const MAX_SIGHT_CANDIDATES = 40; // Per-locale ray budget, even on large or many-cliff maps.
+    const isolation = compiled.locale.placement?.preferIsolation ? (context.isolation || (context.isolation = isolationField(context))) : null; // Built once for the late cave search, never per candidate.
     let tested = 0;
     let valid = 0;
     const step = Math.max(1, compiled.scale); // Source-tile alignment preserves the same grid phase as legacy pre-density locale stamping.
@@ -478,21 +575,127 @@
         valid++;
         const tie = candidateTie(context.seed, compiled.locale.id, anchorC, anchorR);
         const ranked = { anchorC, anchorR, tie, ...result };
-        if (!best || ranked.score > best.score + 1e-9 || (Math.abs(ranked.score - best.score) <= 1e-9 && ranked.tie > best.tie)) best = ranked;
+        if (isolation) ranked.isolation = isolationRank(isolation, compiled, anchorC, anchorR);
+        if (scorer) {
+          // Keep the 40 largest seeded tie values, not the first 40 scan-order
+          // hits. Every legal region gets a chance without computing LOS per cell.
+          if (sightCandidates.length < MAX_SIGHT_CANDIDATES) sightCandidates.push(ranked);
+          else {
+            let lowest = 0; // Index of the least-preferred deterministic sample.
+            for (let index = 1; index < sightCandidates.length; index++)
+              if (sightCandidates[index].tie < sightCandidates[lowest].tie) lowest = index;
+            if (ranked.tie > sightCandidates[lowest].tie) sightCandidates[lowest] = ranked;
+          }
+        }
+        if (isolation ? preferIsolatedSite(ranked, best) : (!best || ranked.score > best.score + 1e-9 || (Math.abs(ranked.score - best.score) <= 1e-9 && ranked.tie > best.tie))) best = ranked;
       }
+    }
+    if (scorer && sightCandidates.length) {
+      // The strongest terrain-rule match is always considered, so adding
+      // seclusion can never discard the only excellent legal footprint.
+      if (best && !sightCandidates.includes(best)) sightCandidates.push(best);
+      const sightOptions = localeSeclusionOptions(context); // One shared probe adapter for all finalists.
+      let selected = null; // Highest visibility-adjusted score among valid authored-site candidates.
+      for (const candidate of sightCandidates) {
+        const connector = compiled.locale.connectors?.[0]; // Sample the discoverable entrance rather than an embedded cliff's solid center.
+        const c = candidate.anchorC + (connector?.col != null ? Number(connector.col) : (compiled.footprint.minC + compiled.footprint.maxC) * .5) * compiled.scale;
+        const r = candidate.anchorR + (connector?.row != null ? Number(connector.row) : (compiled.footprint.minR + compiled.footprint.maxR) * .5) * compiled.scale;
+        candidate.visibility = scorer.sampleVisibility(sightOptions, c, r);
+        candidate.discoveryScore = candidate.score + candidate.visibility.concealmentScore * 12
+          + Math.min(candidate.visibility.nearbyObserverCount, 3) * .1 + candidate.tie * .15;
+        if (!selected || candidate.discoveryScore > selected.discoveryScore) selected = candidate;
+      }
+      best = selected;
     }
     return { best, rejected, tested, valid };
   }
 
   function clearGeneratedObject(context, objectId) {
     if (!objectId) return;
-    for (const tile of Object.values(context.root.tiles || {})) {
-      if (tileGeneratedId(tile) !== objectId) continue;
-      delete tile.generatedObjectId;
-      delete tile.generatedObjectType;
+    footprintPolicy.clearExportedObjects(context.workspace, [objectId]); // One identity clears all root/plateau tiles, visual metadata, and exported object records.
+  }
+
+  function clearNativeTreeCircle(context, col, row, radius) {
+    const removedIds = new Set(); // Used to remove a native tree's generated object and all of its footprint tiles together.
+    let cleared = 0;
+    for (let r = Math.floor(row - radius); r <= Math.ceil(row + radius); r++) {
+      for (let c = Math.floor(col - radius); c <= Math.ceil(col + radius); c++) {
+        if (Math.hypot(c - col, r - row) > radius || context.claimed?.has(sourceKey(c, r))) continue;
+        const tile = tileRecord(context.root, c, r);
+        if (!tile) continue;
+        const kind = tileGeneratedType(tile);
+        if (!(kind === 'copse' || kind === 'tree' || (tile.type === 'shrub' && tile.floraKind === 'copse'))) continue;
+        if (tileGeneratedId(tile)) removedIds.add(tileGeneratedId(tile));
+        tile.type = 'grass';
+        delete tile.floraKind; delete tile.generatedObjectId; delete tile.generatedObjectType;
+        cleared++;
+      }
     }
-    if (Array.isArray(context.workspace.objects)) context.workspace.objects = context.workspace.objects.filter(object => object?.id !== objectId);
-    if (Array.isArray(context.workspace.furniture)) context.workspace.furniture = context.workspace.furniture.filter(object => object?.generatedObjectId !== objectId && object?.id !== objectId);
+    if (removedIds.size) footprintPolicy.clearExportedObjects(context.workspace, removedIds); // Restore every tile of each canopy, including plateau copies outside the radius.
+    return cleared;
+  }
+
+  function blossomTreeCenter(compiled, selected) {
+    const object = compiled.locale?.objects?.find(entry => entry.key === 'blossom-tree'); // The stamped trunk, not the authored locale origin, owns the clue-distance constraint.
+    return object ? {
+      col: selected.anchorC + (Number(object.col) || 0) * compiled.scale,
+      row: selected.anchorR + (Number(object.row) || 0) * compiled.scale
+    } : null;
+  }
+
+  function clearBlossomOverlappingTrees(context, compiled, selected) {
+    if (!compiled.locale?.festivalBlossom) return 0;
+    const center = blossomTreeCenter(compiled, selected);
+    return center ? clearNativeTreeCircle(context, center.col, center.row, 6) : 0; // No ordinary canopy may grow through the permanent story tree.
+  }
+
+  function chooseBlossomStartLandmark(context, compiled, selected) {
+    if (!compiled.locale?.festivalBlossom) return null;
+    const center = blossomTreeCenter(compiled, selected);
+    if (!center) return null;
+    const targetTier = tileTier(context, Math.round(center.col), Math.round(center.row)); // The first landmark should be on the blossom's reachable elevation.
+    const ownFloor = { footprint: { x: selected.anchorC + compiled.footprint.minC, y: selected.anchorR + compiled.footprint.minR,
+      w: compiled.footprint.maxC - compiled.footprint.minC + 1, h: compiled.footprint.maxR - compiled.footprint.minR + 1 } }; // Patterned clue boulders must not appear inside their own large authored festival clearing.
+    let best = null; // One bounded generation-time search replaces an existing tree when available.
+    for (let r = Math.floor(center.row - 18); r <= Math.ceil(center.row + 18); r++) {
+      for (let c = Math.floor(center.col - 18); c <= Math.ceil(center.col + 18); c++) {
+        const distance = Math.hypot(c - center.col, r - center.row);
+        if (distance < 7 || distance > 18 || context.claimed?.has(sourceKey(c, r))) continue;
+        if (footprintPolicy.localeBlocksSite(ownFloor, c, r, 1)) continue; // Only reachable ground outside the painted festival footprint can hold the permanent stone.
+        const tile = tileRecord(context.root, c, r);
+        if (!tile || tile.water || tile.path || tile.incline || tile.ramp || tile.mapBoundary || tile.skipFloor
+            || tile.borderEscarpment || tile.distantBoundaryLandscape) continue;
+        const kind = tileGeneratedType(tile);
+        const nativeTree = kind === 'copse' || kind === 'tree' || (tile.type === 'shrub' && tile.floraKind === 'copse');
+        if (!nativeTree && (!['grass', 'weeds'].includes(tile.type) || kind)) continue;
+        if (Math.abs(tileTier(context, c, r) - targetTier) > 0.05) continue;
+        if ((context.workspace.localeInstances || []).some(other =>
+          Math.hypot(c - Number(other.x ?? other.col), r - Number(other.y ?? other.row)) < 7
+          || footprintPolicy.localeBlocksSite(other, c, r, 1))) continue; // Other locales' full painted footprints are reserved, even far from their anchors.
+        if ((context.workspace.rootTotems || []).some(other => Math.hypot(c - Number(other.x ?? other.col), r - Number(other.y ?? other.row)) < 4)) continue;
+        if ((context.workspace.localeInstances || []).some(other => other.blossomStartLandmark &&
+          Math.hypot(c - other.blossomStartLandmark.col, r - other.blossomStartLandmark.row) < 5)) continue; // Distinct patterned debris cannot overlap another blossom's reserved physical marker.
+        const steps = Math.ceil(distance); // Reject a direct opening leg cut by a river, canyon, cliff, or unwalkable boundary.
+        let connected = true;
+        for (let step = 1; step < steps; step++) {
+          const from = tileRecord(context.root,
+            Math.round(center.col + (c - center.col) * step / steps),
+            Math.round(center.row + (r - center.row) * step / steps));
+          if (!from || placementRules.waterwayKind(from) || from.water || from.skipFloor || from.borderEscarpment
+              || from.distantBoundaryLandscape || from.mapBoundary
+              || Math.abs(tileTier(context,
+                Math.round(center.col + (c - center.col) * step / steps),
+                Math.round(center.row + (r - center.row) * step / steps)) - targetTier) > 0.05) {
+            connected = false; break;
+          }
+        }
+        if (!connected) continue;
+        const score = (nativeTree ? 0 : 100) + Math.abs(distance - 11) * 3
+          + candidateTie(context.seed, compiled.locale.id, c, r) * 2; // Native-tree replacement wins over a clear-ground fallback.
+        if (!best || score < best.score) best = { col: c, row: r, replacedTree: nativeTree, score };
+      }
+    }
+    return best ? { col: best.col, row: best.row, replacedTree: best.replacedTree } : null;
   }
 
   function clearClearableObjectsUnderFootprint(context, compiled, anchorC, anchorR) {
@@ -502,7 +705,7 @@
       const type = tileGeneratedType(tile);
       if (type && CLEARABLE_GENERATED_TYPES.has(type) && tileGeneratedId(tile)) ids.add(tileGeneratedId(tile));
     }
-    for (const id of ids) clearGeneratedObject(context, id);
+    if (ids.size) footprintPolicy.clearExportedObjects(context.workspace, ids); // Batch the root and child submap scan once per locale, not once per tree or rock.
     return [...ids];
   }
 
@@ -584,12 +787,18 @@
       localeId: locale.id,
       name: locale.name,
       category: locale.category,
+      subtleElevation: locale.placement?.subtleElevation ? JSON.parse(JSON.stringify(locale.placement.subtleElevation)) : undefined,
       x: selected.anchorC,
       y: selected.anchorR,
       col: selected.anchorC,
       row: selected.anchorR,
       fixed: false,
       terrainAware: true,
+      footprint: { x: selected.anchorC + compiled.footprint.minC, y: selected.anchorR + compiled.footprint.minR, w: compiled.footprint.maxC - compiled.footprint.minC + 1, h: compiled.footprint.maxR - compiled.footprint.minR + 1 }, // Real authored floor bounds protect the whole locale from later scenery, not just its anchor.
+      shiftGeneratedSecret: locale.placement?.shiftGeneratedSecret === true || (!locale.placement?.alwaysVisibleOnMap && locale.placement?.preferSeclusion !== false
+        && (locale.placement?.preferSeclusion === true || ['ruin_entrance','great_fey_shrine'].includes(locale.category))
+        && locale.id !== 'locale_banubu_shrine'), // A named event locale can opt into yearly map-marker rediscovery without requiring distant or secluded placement.
+      seclusion: selected.visibility || null, // Mobile map diagnostics can inspect the selected Shift site's measured exposure.
       floorTier: selected.floorTier,
       alwaysVisible: !!locale.placement?.alwaysVisibleOnMap,
       interior: locale.interior ? JSON.parse(JSON.stringify(locale.interior)) : null, // Used by runtime diagnostics and the terrain-aware transition exporter without mutating authored locale data.
@@ -676,10 +885,20 @@
       return { placed: false, diagnostic: { localeId: locale.id, name: locale.name, status: 'skipped', reason: 'no terrain-aware placement matched', scale, tested: search.tested, valid: search.valid, rejected: search.rejected } };
     }
     const clearedObjectIds = clearClearableObjectsUnderFootprint(context, compiled, search.best.anchorC, search.best.anchorR); // Clearable clutter is removed before tile metadata is overwritten.
+    clearBlossomOverlappingTrees(context, compiled, search.best); // A permanent quest canopy cannot spawn inside the ordinary forest canopy.
+    const blossomStartLandmark = chooseBlossomStartLandmark(context, compiled, search.best); // Saved beside the stamped tree; no waypoint or extra full-map pass.
+    if (blossomStartLandmark?.replacedTree) clearNativeTreeCircle(context, blossomStartLandmark.col, blossomStartLandmark.row, 0); // Debris replaces, never overlaps, its original tree.
+    context.claimed = context.claimed || new Set(); // Footprints and claimed clue sites prevent later terrain-aware locales from overwriting earlier placements.
+    if (blossomStartLandmark) {
+      for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+        const c = blossomStartLandmark.col + dc, r = blossomStartLandmark.row + dr; // One-tile clearance around each persistent boulder or authored pillar.
+        if (tileRecord(context.root, c, r)) context.claimed.add(sourceKey(c, r)); // Later locale footprints cannot stamp over visible engraving.
+      }
+    }
     for (const cell of compiled.tiles.values()) paintLocaleTile(context, compiled, search.best, cell);
-    context.claimed = context.claimed || new Set(); // Footprints placed earlier in this pass; evaluateCandidate rejects any overlap.
     for (const cell of compiled.tiles.values()) context.claimed.add(sourceKey(search.best.anchorC + cell.c, search.best.anchorR + cell.r));
     const instance = localeInstance(compiled, search.best); // Runtime consumes the same localeInstances shape used by legacy stamped locales.
+    if (blossomStartLandmark) instance.blossomStartLandmark = blossomStartLandmark; // TothalZoneCache already persists complete locale instances.
     context.workspace.localeInstances = Array.isArray(context.workspace.localeInstances) ? context.workspace.localeInstances : [];
     context.workspace.localeInstances.push(instance);
     const interiorTransition = appendInteriorTransition(context, locale, instance); // Used to add the interior link after the base exporter has already finalized root.transitions.
@@ -700,6 +919,8 @@
           floorTier: search.best.floorTier,
           floorGroupId: search.best.floorGroupId || null,
           score: search.best.score,
+          isolation: search.best.isolation || null, // Mobile/Wilderness Lab diagnostics reveal why the cave chose this site.
+          seclusion: search.best.visibility || null, // Bounded LOS report for hidden Shift-generated locales.
           probes: search.best.probes || [],
           embedded: search.best.embedded || [],
           footprint: search.best.footprint || [],
@@ -707,6 +928,7 @@
         rejected: search.rejected,
         fallback: fallbackDiagnostic,
         clearedObjectIds,
+        ...(blossomStartLandmark ? { blossomStartLandmark } : {}), // Wilderness Lab and mobile placement diagnostics show the short, reachable opening anchor.
       },
     };
   }
@@ -722,13 +944,23 @@
       seed: String(options.seed || root.generatedFrom?.seed || workspace.generatedAt || 'terrain-locale'),
     }; // Shared placement context avoids rebuilding plateau lookup maps for every locale.
     const diagnostics = []; // Workspace diagnostics power the Wilderness Lab overlay and mobile-visible debugging.
-    for (const locale of locales || []) {
-      if (!hasTerrainRules(locale)) continue;
+    const ordered = (locales || []).filter(hasTerrainRules).slice().sort((a, b) => Number(!!a.placement?.placeLast) - Number(!!b.placement?.placeLast)); // Banubu claims the last valid cliff after every other generated landmark.
+    for (const locale of ordered) {
       const result = placeOne(context, locale, options);
       diagnostics.push(result.diagnostic);
     }
     workspace.localeTerrainDiagnostics = diagnostics;
     return workspace;
+  }
+
+  function isolatedLocaleAvoidPoints(layout, localeId = 'locale_banubu_shrine') {
+    const instance = layout?.localeInstances?.find(item => item.localeId === localeId); // Late-spawned camps must avoid the same live cave site selected by the terrain generator.
+    if (!instance) return [];
+    const anchor = instance.connectors?.[0] || instance.objects?.[0] || instance; // Prefer the actual walkable mouth over the stamped locale origin.
+    const col = Number(anchor.x ?? anchor.col), row = Number(anchor.y ?? anchor.row);
+    if (!Number.isFinite(col) || !Number.isFinite(row)) return [];
+    const size = Math.min(Number(layout.cols) || 0, Number(layout.rows) || 0); // Final-grid dimensions yield a scale-appropriate separation buffer.
+    return [{ col, row, minDistance: Math.max(16, size * 0.25) }];
   }
 
   function allowedInZone(locale, zoneMapId) {
@@ -772,6 +1004,7 @@
     inferGenerationScale,
     appendInteriorTransition,
     placeTerrainAwareLocales,
+    isolatedLocaleAvoidPoints, // Shared camp-distance policy; tribe and bandit generators must not duplicate the cave locator.
     evaluateCandidateForTest(workspace, locale, anchorC, anchorR, options = {}) {
       const scale = Math.max(1, Number(options.scale) || inferGenerationScale(workspace, options.sourceWidth)); // Test hook uses the same compiler/context as production placement.
       const compiled = compileLocale(locale, scale);

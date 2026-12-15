@@ -93,7 +93,7 @@
   // the farm's playable grid — tracks each column's south-edge tile so a
   // player-made gap in the water reaching the bottom row continues into
   // the far terrain beyond the map instead of stopping dead at the seam.
-  let farSouthLevel = null; // sized to COLS on first use (deps.COLS is stable)
+  let farSouthLevel = null; // Sized to the currently purchased farm width.
   // The town's average water level (0..1), refreshed every time the town's
   // water sim ticks. The farm's far terrain (and its west/east edge inflow)
   // tracks this, so the town's own water state shows up out past the farm's
@@ -105,7 +105,9 @@
   let _townFloodEmergencyDebugOverride = null; // Used by in-game/mobile diagnostics to force shelter behavior without waiting for a natural flood.
 
   function _farSouthLevel() {
-    if (!farSouthLevel) farSouthLevel = new Float32Array(deps.COLS).fill(0.5);
+    const bounds = window.FarmExpansion?.bounds; // Compact array indexed from the farm's current west edge.
+    const width = bounds ? bounds.cols - bounds.minCol : deps.COLS;
+    if (farSouthLevel?.length !== width) farSouthLevel = new Float32Array(width).fill(0.5);
     return farSouthLevel;
   }
 
@@ -151,7 +153,11 @@
   let _waterSimDirty = true;
   let _townWaterSimDirty = true;
 
-  function recomputeWater(decayOnly, targetGrid = deps.getGrid(), rows = deps.ROWS, cols = deps.COLS) {
+  function recomputeWater(decayOnly, targetGrid = deps.getGrid(), rows, cols) {
+    const bounds = rows == null && cols == null ? window.FarmExpansion?.bounds : null; // Other grids use their explicitly supplied dimensions.
+    const minCol = bounds?.minCol ?? 0;
+    rows ??= bounds?.rows ?? deps.ROWS;
+    cols ??= bounds?.cols ?? deps.COLS;
     const TileType = deps.TileType, clamp = deps.clamp;
     const calendar = deps.calendar;
     const str = calendar.rainStrength || 1;
@@ -168,9 +174,9 @@
 
     // Pass 1: rain + absorption + evaporation + edge exchange
     for (let row = 0; row < rows; row++) {
-      for (let col = 0; col < cols; col++) {
-        const t = targetGrid[row][col];
-        if (deps.isSolid(t.type)) continue;
+      for (let col = minCol; col < cols; col++) {
+        const t = targetGrid[row]?.[col];
+        if (!t || deps.isSolid(t.type)) continue;
         t.flow = false;
 
         // Rivers/streams are a permanent water body, not part of the
@@ -211,15 +217,15 @@
         t.water = Math.max(0, t.water - EVAP_RATE);
 
         // South-edge runoff — bottom 2 rows drain aggressively (gravity outlet)
-        if (row >= rows - 2) {
-          const runoffRate = row === rows - 1 ? 0.08 : 0.03;
+        if (!targetGrid[row + 2]?.[col]) {
+          const runoffRate = !targetGrid[row + 1]?.[col] ? 0.08 : 0.03;
           t.water = Math.max(0, t.water - runoffRate);
         }
 
         // West/east edge inflow — the far terrain seeps water into the
         // side columns toward its own level, entering the map from the
         // sides instead of only ever draining out the south.
-        if (col === 0 || col === cols - 1) {
+        if (!targetGrid[row][col - 1] || !targetGrid[row][col + 1]) {
           const target = farLevel * deps.MAX_WATER;
           if (t.water < target) t.water += (target - t.water) * SIDE_INFLOW_RATE;
         }
@@ -251,18 +257,18 @@
     ];
 
     for (let row = rows - 1; row >= 0; row--) {
-      for (let col = 0; col < cols; col++) {
-        const t = targetGrid[row][col];
+      for (let col = minCol; col < cols; col++) {
+        const t = targetGrid[row]?.[col];
         // Rivers/streams donate no water to neighbours — contained body, no spillover.
-        if (deps.isSolid(t.type) || t.water <= 0 || t.type === TileType.RIVER || t.type === TileType.STREAM) continue;
+        if (!t || deps.isSolid(t.type) || t.water <= 0 || t.type === TileType.RIVER || t.type === TileType.STREAM) continue;
 
         let surfA = floorZ(t.type, t.depth) + t.water;
 
         for (const { dc, dr } of dirs) {
           const nc = col + dc, nr = row + dr;
-          if (nc < 0 || nc >= cols || nr < 0 || nr >= rows) continue;
-          const n = targetGrid[nr][nc];
-          if (deps.isSolid(n.type)) continue;
+          if (nc < minCol || nc >= cols || nr < 0 || nr >= rows) continue;
+          const n = targetGrid[nr]?.[nc];
+          if (!n || deps.isSolid(n.type)) continue;
 
           const surfB = floorZ(n.type, n.depth) + n.water;
           const head  = surfA - surfB;
@@ -286,9 +292,9 @@
 
     // Pass 3: clamp
     for (let row = 0; row < rows; row++) {
-      for (let col = 0; col < cols; col++) {
-        const t = targetGrid[row][col];
-        t.water = clamp(t.water, 0, tileWaterCapacity(t));
+      for (let col = minCol; col < cols; col++) {
+        const t = targetGrid[row]?.[col];
+        if (t) t.water = clamp(t.water, 0, tileWaterCapacity(t));
       }
     }
 
@@ -299,10 +305,11 @@
     // level toward 0 too, so the dry gap keeps going past the map edge.
     {
       const southLevel = isTown ? deps.getTownSouthLevel() : _farSouthLevel();
-      const southRow = targetGrid[rows - 1];
-      for (let col = 0; col < cols; col++) {
-        const edgeFrac = clamp(southRow[col].water / deps.MAX_WATER, 0, 1);
-        southLevel[col] += (edgeFrac - southLevel[col]) * FAR_SOUTH_TRACK_RATE;
+      for (let col = minCol; col < cols; col++) {
+        const southTile = targetGrid[rows - 1]?.[col] ?? targetGrid[deps.ROWS - 1]?.[col]; // Follow stepped farm edges.
+        const edgeFrac = clamp((southTile?.water ?? 0) / deps.MAX_WATER, 0, 1);
+        const slot = col - minCol;
+        southLevel[slot] += (edgeFrac - southLevel[slot]) * FAR_SOUTH_TRACK_RATE;
       }
     }
 
@@ -493,15 +500,16 @@
   // of the map is wet, we return immediately and never analyze a global baseline.
   // Dense wet states get a second, lightweight baseline-analysis pass because
   // those are the states where large rectangle compression can pay for itself.
-  function _collectDynamicWaterCells(targetGrid, rows, cols, skipPermanentWater) {
+  function _collectDynamicWaterCells(targetGrid, rows, cols, skipPermanentWater, minCol = 0, tileCount = rows * (cols - minCol)) {
     const TileType = deps.TileType;
     const WATER_UNIT = deps.getWaterUnit();
     const cells = []; // Used by buildMergedWaterMesh; contains only visible dynamic-water cells.
     const flowingTrenches = []; // Used by WeatherFX's trench particle emitter.
 
     for (let row = 0; row < rows; row++) {
-      for (let col = 0; col < cols; col++) {
-        const tile = targetGrid[row][col];
+      for (let col = minCol; col < cols; col++) {
+        const tile = targetGrid[row]?.[col];
+        if (!tile) continue;
         if (deps.isSolid(tile.type) || tile.water < 0.003
             || (skipPermanentWater && (tile.type === TileType.RIVER || tile.type === TileType.STREAM))) {
           tile._wCached = false;
@@ -519,9 +527,9 @@
           { dc: -1, dr: 0, ax: -1, az: 0 },
         ]) {
           const nc = col + dc, nr = row + dr;
-          if (nc < 0 || nc >= cols || nr < 0 || nr >= rows) continue;
-          const neighbor = targetGrid[nr][nc];
-          if (deps.isSolid(neighbor.type)) continue;
+          if (nc < minCol || nc >= cols || nr < 0 || nr >= rows) continue;
+          const neighbor = targetGrid[nr]?.[nc];
+          if (!neighbor || deps.isSolid(neighbor.type)) continue;
           const surfaceB = deps.tileSurfaceY(neighbor.type) + neighbor.water * WATER_UNIT;
           const head = surfaceA - surfaceB;
           if (head > 0.01) { fx += ax * head; fz += az * head; }
@@ -538,7 +546,7 @@
       }
     }
 
-    const minimumFloodWetCells = Math.ceil(rows * cols * FLOOD_PLANE_MIN_WET_FRACTION); // Used to avoid map-wide flood analysis while water is still sparse/local.
+    const minimumFloodWetCells = Math.ceil(tileCount * FLOOD_PLANE_MIN_WET_FRACTION); // Used to avoid map-wide flood analysis while water is still sparse/local.
     if (cells.length < minimumFloodWetCells) {
       return { cells, flowingTrenches, baseline: _dryRenderBaseline() };
     }
@@ -547,8 +555,9 @@
     const preferredBaselineSamples = _newBaselineSamples(); // Grass/weeds: used first for the weather-driven global plane.
     const fallbackBaselineSamples = _newBaselineSamples(); // Non-grass ordinary ground used only if no grass/weeds samples exist.
     for (let row = 0; row < rows; row++) {
-      for (let col = 0; col < cols; col++) {
-        const tile = targetGrid[row][col];
+      for (let col = minCol; col < cols; col++) {
+        const tile = targetGrid[row]?.[col];
+        if (!tile) continue;
         const isSolid = deps.isSolid(tile.type);
         const isPermanent = tile.type === TileType.RIVER || tile.type === TileType.STREAM;
         if (isSolid || isPermanent || tile.type === TileType.TRENCH || tile.type === TileType.PADDY) continue;
@@ -598,7 +607,7 @@
     return cells;
   }
 
-  function _buildFloodPlane(sceneObj, baseline, cols, rows, statKey) {
+  function _buildFloodPlane(sceneObj, baseline, cols, rows, statKey, rectangles) {
     if (!baseline?.visible) return null;
     return buildMergedWaterMesh(sceneObj, [], {
       name: statKey.replace(/\s+/g, '_') + '_mesh',
@@ -606,6 +615,7 @@
       mapWidePlane: true,
       cols,
       rows,
+      rectangles,
       baseline,
     });
   }
@@ -623,16 +633,17 @@
   // The shallow decorative puddle apron is also one merged draw call. Its
   // World-space UVs keep the tiled PNG continuous across the playable-grid
   // seam without making a separate texture instance for the apron.
-  function _buildFarAquiferApron(cols, seamRow, southLevel, sceneObj, statKey) {
+  function _buildFarAquiferApron(cols, seamRow, southLevel, sceneObj, statKey, minCol = 0, grid = null) {
     const WATER_UNIT = deps.getWaterUnit(), NORMAL_TOP = deps.getNormalTop();
     const cells = []; // Used by the shared merged-water geometry builder below.
-    for (let col = 0; col < cols; col++) {
-      const level = southLevel[col];
+    for (let col = minCol; col < cols; col++) {
+      const level = southLevel[col - minCol];
+      const apronRow = grid && !grid[seamRow - 1]?.[col] ? deps.ROWS : seamRow;
       for (let d = 0; d < FAR_APRON_ROWS; d++) {
         const depthFrac = level * Math.pow(FAR_APRON_FALLOFF, d);
         if (depthFrac < 0.02) continue;
         const surfaceA = NORMAL_TOP + depthFrac * WATER_UNIT;
-        cells.push({ col, row: seamRow + d, surfaceY: surfaceA, depth: depthFrac, flowX: 0, flowZ: 1 });
+        cells.push({ col, row: apronRow + d, surfaceY: surfaceA, depth: depthFrac, flowX: 0, flowZ: 1 });
       }
     }
     return buildMergedWaterMesh(sceneObj, cells, {
@@ -655,7 +666,10 @@
 
     if (_waterSimDirty) {
       _waterSimDirty = false;
-      const snapshot = _collectDynamicWaterCells(deps.getGrid(), deps.ROWS, deps.COLS, false);
+      const bounds = window.FarmExpansion?.bounds;
+      const { minCol = 0, cols = deps.COLS, rows = deps.ROWS } = bounds || {};
+      const grid = deps.getGrid();
+      const snapshot = _collectDynamicWaterCells(grid, rows, cols, false, minCol, bounds?.tileCount);
       _flowingTrenchTiles = snapshot.flowingTrenches;
       _farmFloodBaseline = snapshot.baseline;
       const localCells = _filterLocalWaterCellsForFlood(snapshot.cells, snapshot.baseline); // Global flood owns all dynamic water rendering; local puddle/trench quads return only after the flood sheet disappears.
@@ -664,10 +678,13 @@
         name: 'farm_merged_dynamic_water', statKey: 'farm dynamic',
       });
       farmFloodMesh = _disposeMergedWaterMesh(scene, farmFloodMesh, 'farm flood');
-      farmFloodMesh = _buildFloodPlane(scene, snapshot.baseline, deps.COLS, deps.ROWS, 'farm flood');
+      const rectangles = snapshot.baseline.visible && bounds?.sections.length > 1
+        ? bounds.sections.map(section => ({ col: section.col, row: section.row, width: deps.COLS, height: deps.ROWS }))
+        : undefined; // One shared flood surface across all open ground.
+      farmFloodMesh = _buildFloodPlane(scene, snapshot.baseline, cols - minCol, rows, 'farm flood', rectangles);
       _syncPermanentWaterVisibility(scene, snapshot.baseline);
       farmFarAquiferMesh = _disposeMergedWaterMesh(scene, farmFarAquiferMesh, 'farm south apron');
-      farmFarAquiferMesh = _buildFarAquiferApron(deps.COLS, deps.ROWS, _farSouthLevel(), scene, 'farm south apron');
+      farmFarAquiferMesh = _buildFarAquiferApron(cols, rows, _farSouthLevel(), scene, 'farm south apron', minCol, grid);
     }
     _material().uniforms.uTime.value = waterTime;
   }

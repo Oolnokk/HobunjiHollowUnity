@@ -3083,7 +3083,7 @@
             "meshRotationDeg": 0,
             "overpassClearanceMultiplier": 3,
             "repoPatternId": "winding_roots",
-            "motifUrl": "https://raw.githack.com/Oolnokk/HobunjiHollowUnity/43c50dfe61f6bed501329a9b317c334cfab31d55/docs/assets/patterns/motif_winding_roots.png"
+            "motifUrl": "assets/patterns/motif_winding_roots.png"
           },
           {
             "motifScale": 1,
@@ -3100,7 +3100,7 @@
             "meshRotationDeg": 0,
             "overpassClearanceMultiplier": 3,
             "repoPatternId": "blessed_blossom_potential",
-            "motifUrl": "https://raw.githack.com/Oolnokk/HobunjiHollowUnity/43c50dfe61f6bed501329a9b317c334cfab31d55/docs/assets/patterns/motif_blessed_blossom_potential.png"
+            "motifUrl": "assets/patterns/motif_blessed_blossom_potential.png"
           }
         ],
         "overpassPatternId": "blessed_blossom_potential",
@@ -3173,7 +3173,7 @@
             "meshRotationDeg": 0,
             "overpassClearanceMultiplier": 3,
             "repoPatternId": "winding_roots",
-            "motifUrl": "https://raw.githack.com/Oolnokk/HobunjiHollowUnity/43c50dfe61f6bed501329a9b317c334cfab31d55/docs/assets/patterns/motif_winding_roots.png"
+            "motifUrl": "assets/patterns/motif_winding_roots.png"
           },
           {
             "motifScale": 1,
@@ -3190,7 +3190,7 @@
             "meshRotationDeg": 0,
             "overpassClearanceMultiplier": 3,
             "repoPatternId": "blessed_blossom_windswept",
-            "motifUrl": "https://raw.githack.com/Oolnokk/HobunjiHollowUnity/43c50dfe61f6bed501329a9b317c334cfab31d55/docs/assets/patterns/motif_blessed_blossom_windswept.png"
+            "motifUrl": "assets/patterns/motif_blessed_blossom_windswept.png"
           }
         ],
         "overpassPatternId": "blessed_blossom_windswept",
@@ -3263,7 +3263,7 @@
             "meshRotationDeg": 0,
             "overpassClearanceMultiplier": 3,
             "repoPatternId": "winding_roots",
-            "motifUrl": "https://raw.githack.com/Oolnokk/HobunjiHollowUnity/43c50dfe61f6bed501329a9b317c334cfab31d55/docs/assets/patterns/motif_winding_roots.png"
+            "motifUrl": "assets/patterns/motif_winding_roots.png"
           },
           {
             "motifScale": 1,
@@ -3280,7 +3280,7 @@
             "meshRotationDeg": 0,
             "overpassClearanceMultiplier": 3,
             "repoPatternId": "blessed_blossom_rebirth",
-            "motifUrl": "https://raw.githack.com/Oolnokk/HobunjiHollowUnity/43c50dfe61f6bed501329a9b317c334cfab31d55/docs/assets/patterns/motif_blessed_blossom_rebirth.png"
+            "motifUrl": "assets/patterns/motif_blessed_blossom_rebirth.png"
           }
         ],
         "overpassPatternId": "blessed_blossom_rebirth",
@@ -3353,7 +3353,7 @@
             "meshRotationDeg": 0,
             "overpassClearanceMultiplier": 3,
             "repoPatternId": "winding_roots",
-            "motifUrl": "https://raw.githack.com/Oolnokk/HobunjiHollowUnity/43c50dfe61f6bed501329a9b317c334cfab31d55/docs/assets/patterns/motif_winding_roots.png"
+            "motifUrl": "assets/patterns/motif_winding_roots.png"
           },
           {
             "motifScale": 1,
@@ -3370,7 +3370,7 @@
             "meshRotationDeg": 0,
             "overpassClearanceMultiplier": 3,
             "repoPatternId": "blessed_blossom_balance",
-            "motifUrl": "https://raw.githack.com/Oolnokk/HobunjiHollowUnity/43c50dfe61f6bed501329a9b317c334cfab31d55/docs/assets/patterns/motif_blessed_blossom_balance.png"
+            "motifUrl": "assets/patterns/motif_blessed_blossom_balance.png"
           }
         ],
         "overpassPatternId": "blessed_blossom_balance",

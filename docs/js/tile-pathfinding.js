@@ -15,7 +15,7 @@
   // orthogonal corner (both adjacent orthogonal tiles blocked), so a
   // returned path never visually clips through a wall corner.
 
-  function _key(c, r) { return c + ',' + r; }
+  function stringKey(c, r) { return c + ',' + r; }
 
   // Small binary min-heap keyed by priority (f-score) — plain array-based
   // open sets go quadratic on anything but tiny searches, and this runs
@@ -63,16 +63,18 @@
   ];
   const ALL_DIRS = CARDINAL_DIRS.concat(DIAGONAL_DIRS);
 
-  function _reconstructPath(cameFrom, startKey, endKey) {
+  function _reconstructPath(cameFrom, startKey, endKey, stride, minCol, minRow) {
     const path = [];
     let k = endKey;
     while (k !== startKey) {
-      const prev = cameFrom.get(k);
-      const [c, r] = k.split(',').map(Number);
-      path.unshift({ col: c, row: r });
-      k = prev;
+      if (stride) path.push({ col: minCol + Math.floor(k / stride), row: minRow + (k % stride) });
+      else {
+        const separator = k.indexOf(',');
+        path.push({ col: Number(k.slice(0, separator)), row: Number(k.slice(separator + 1)) });
+      }
+      k = cameFrom.get(k);
     }
-    return path;
+    return path.reverse(); // push + one reverse instead of unshift per waypoint.
   }
 
   // Returns an array of {col,row} waypoints from (startCol,startRow) to
@@ -85,6 +87,9 @@
   //   allowDiagonal (default true)
   //   maxNodes (default 4000) — search budget; bounds worst-case cost for
   //     an unreachable/far target instead of scanning the whole map.
+  //   canStep(fromCol,fromRow,toCol,toRow) — optional edge-specific terrain constraint.
+  //   cacheWalkability — reuse tile checks within this search when the
+  //     caller's collision predicate is stable for its duration.
   //   bounds ({minCol,maxCol,minRow,maxRow}, optional) — restricts the
   //     search to a sub-rectangle (e.g. a padded box around start/target)
   //     so a bounded local detour search can't wander off across the
@@ -93,14 +98,38 @@
     const allowDiagonal = opts.allowDiagonal !== false;
     const maxNodes = opts.maxNodes || 4000;
     const bounds = opts.bounds || null;
+    const canStep = typeof opts.canStep === 'function' ? opts.canStep : null; // Optional slope/edge rule for generated-layout navigation.
     const dirs = allowDiagonal ? ALL_DIRS : CARDINAL_DIRS;
     const inBounds = (c, r) => !bounds || (c >= bounds.minCol && c <= bounds.maxCol && r >= bounds.minRow && r <= bounds.maxRow);
 
     if (startCol === targetCol && startRow === targetRow) return [];
     if (!isWalkable(targetCol, targetRow)) return null;
 
-    const startKey = _key(startCol, startRow);
-    const targetKey = _key(targetCol, targetRow);
+    // Each expanded node can extend the reachable box by at most one tile
+    // per axis. Pack that local box, not absolute coordinates: the ordinary
+    // budget produces small numeric keys even for far-from-origin maps.
+    // Very large or unbounded searches retain the exact legacy string keys.
+    const radius = Math.ceil(maxNodes);
+    const minCol = startCol - radius, minRow = startRow - radius;
+    const maxCol = startCol + radius, maxRow = startRow + radius;
+    const side = 2 * radius + 1;
+    const stride = radius > 0 && Number.isSafeInteger(side * side) &&
+      Number.isSafeInteger(minCol) && Number.isSafeInteger(minRow) &&
+      Number.isSafeInteger(maxCol) && Number.isSafeInteger(maxRow) &&
+      Number.isSafeInteger(targetCol) && Number.isSafeInteger(targetRow) &&
+      targetCol >= minCol && targetCol <= maxCol && targetRow >= minRow && targetRow <= maxRow ? side : 0;
+    const keyFor = stride ? (c, r) => (c - minCol) * stride + (r - minRow) : stringKey;
+    const startKey = keyFor(startCol, startRow);
+    const targetKey = keyFor(targetCol, targetRow);
+    const walkability = opts.cacheWalkability ? new Map([[targetKey, true]]) : null; // Scoped to one actor's synchronous search.
+    function walkable(c, r, key) {
+      if (!walkability) return isWalkable(c, r);
+      const cached = walkability.get(key); // Both open and blocked tiles are revisited from several directions.
+      if (cached !== undefined) return cached;
+      const allowed = !!isWalkable(c, r); // Normalizes the predicate's existing truthy/falsy contract.
+      walkability.set(key, allowed);
+      return allowed;
+    }
     const gScore = new Map([[startKey, 0]]);
     const cameFrom = new Map();
     const closed = new Set();
@@ -114,17 +143,19 @@
       if (closed.has(cur.key)) continue;
       closed.add(cur.key);
       expanded++;
-      if (cur.key === targetKey) return _reconstructPath(cameFrom, startKey, targetKey);
+      if (cur.key === targetKey) return _reconstructPath(cameFrom, startKey, targetKey, stride, minCol, minRow);
 
       for (const d of dirs) {
         const nc = cur.c + d.dc, nr = cur.r + d.dr;
         if (!inBounds(nc, nr)) continue;
-        const nk = _key(nc, nr);
+        const nk = keyFor(nc, nr);
         if (closed.has(nk)) continue;
-        if (!isWalkable(nc, nr)) continue;
+        if (!walkable(nc, nr, nk) || (canStep && !canStep(cur.c, cur.r, nc, nr))) continue;
         // Prevent cutting a diagonal through a blocked orthogonal corner.
         if (d.dc !== 0 && d.dr !== 0) {
-          if (!isWalkable(cur.c + d.dc, cur.r) || !isWalkable(cur.c, cur.r + d.dr)) continue;
+          if (!walkable(nc, cur.r, walkability && keyFor(nc, cur.r)) ||
+              !walkable(cur.c, nr, walkability && keyFor(cur.c, nr))) continue;
+          if (canStep && (!canStep(cur.c,cur.r,nc,cur.r)||!canStep(cur.c,cur.r,cur.c,nr)||!canStep(nc,cur.r,nc,nr)||!canStep(cur.c,nr,nc,nr))) continue; // Diagonal transitions require legal edges as well as legal tiles.
         }
         const tentativeG = (gScore.get(cur.key) ?? Infinity) + d.cost;
         if (tentativeG < (gScore.get(nk) ?? Infinity)) {

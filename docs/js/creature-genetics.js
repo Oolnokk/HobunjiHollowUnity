@@ -137,7 +137,7 @@
   function _furPaletteEntry(color, kind) {
     const palette = _livestockPalette(kind);
     const normalized = _furNormalizeHex(color) || palette[0].hex;
-    const exact = Object.values(LIVESTOCK_FUR_PALETTES).flat().find(x => x.hex.toLowerCase() === normalized);
+    const exact = Object.values(LIVESTOCK_FUR_PALETTES).flat().find(x => x?.hex?.toLowerCase() === normalized);
     if (exact) return exact;
     const [h, s] = _furRgbToHsv(..._furHexToRgb(normalized));
     let best = palette[0], score = Infinity;
@@ -158,12 +158,13 @@
     let dh = hb[0] - ha[0]; if (dh > 0.5) dh -= 1; if (dh < -0.5) dh += 1;
     const h = (ha[0] + dh * 0.5 + 1) % 1, s = (ha[1] + hb[1]) / 2, v = 0.72;
     const [r, g, b] = _furHsvToRgb(h, s, v);
-    return _furPaletteColor('#' + [r, g, b].map(x => x.toString(16).padStart(2, '0')).join(''), kind);
+    const blended = '#' + [r, g, b].map(x => x.toString(16).padStart(2, '0')).join(''); // Resolve blended Skeeri pigment against the selected palette, not an exact match in another species.
+    return kind === 'skeeri' || kind === 'skeeri-planebent' ? normalizePatternColor(blended, kind, 'secondary') : _furPaletteColor(blended, kind);
   }
   function mutateFurColor(hex, kind) {
     const palette = _livestockPalette(kind);
     const current = _furPaletteEntry(hex, kind), choices = palette.filter(x => x.id !== current.id);
-    return _pickWeightedFurEntry(choices).hex;
+    return _pickWeightedFurEntry(choices.length ? choices : palette).hex; // Single-color palettes cannot mutate to a different entry.
   }
 
   // Perceptual color contrast (CIE Lab deltaE76), used to reward
@@ -212,17 +213,22 @@
   const LIVESTOCK_PATTERN_DEFS = {
     'gar-wolf': ['colorpoint', 'foxtail', 'mitts'],
     'dabinggi-hound': ['mitts', 'spectacles', 'stripes'],
-    grehlr: ['mitts', 'spectacles', 'coloredstripe'],
+    grehlr: ['mitts', 'coloredstripe', 'beard', 'spectacles'], // Beard presence is inherited, but its tint always follows the base coat.
     drenkirra: ['bodystripes', 'spectacles'],
     puktuk: ['belly', 'foxtail'],
     'voorg-ass': ['belly'],
-    moot: [], // Moot inherits its single coat color and Size without requiring unauthored pattern sprites.
+    moot: ['overcoat', 'mitts'], // Both authored patterns inherit independently; older coloredneck maps to overcoat on read.
     pingdort: [], // Wild fertile eggs and farm breeding inherit coat color and Size; no invented Pingdort pattern overlays.
+    skeeri: [], // Fertile ruin eggs and breeding inherit coat color and Size via the existing system.
     uumkaoii: ['shell'], // Permanent shell over a recolorable base; replaces the old fur/plates pair.
-    nelk: ['brushtail', 'cape', 'spectacles'],
+    nelk: ['cape', 'brushtail', 'spectacles'], // Follow the renderer's cape-under-brushtail order in genotype tools.
     nazgraku: ['spectacles'],
     honeyfuzzle: ['tailfeathers', 'spectacles'], // Tail art is always rendered; only the differently colored secondary tail is an expressed allele.
   };
+  const LIVESTOCK_BASE_COAT_COLOR_PATTERNS = { grehlr: new Set(['beard']), drenkirra: new Set(['bodystripes']), moot: new Set(['overcoat']) }; // Primary pigment overlays share body color A in breeding, gifting, trait UI and valuation.
+  function _patternUsesBaseCoatColor(kind, id) {
+    return !!LIVESTOCK_BASE_COAT_COLOR_PATTERNS[kind]?.has(id);
+  }
   const LIVESTOCK_ALWAYS_PRESENT_PATTERNS = {
     puktuk: new Set(['belly']),
     'voorg-ass': new Set(['belly']),
@@ -242,7 +248,7 @@
   }
   function _patternPalette(kind, patternId) {
     const palette = _livestockPalette(kind);
-    const rule = _patternColorRule(kind, patternId);
+    const rule = _patternColorRule(kind, patternId === 'secondary' && kind === 'grehlr' ? 'coloredstripe' : patternId); // Existing bright-stripe restriction applies to the shared B palette.
     if (!rule?.minLightnessColorId) return palette;
     const thresholdEntry = palette.find(entry => entry.id === rule.minLightnessColorId);
     if (!thresholdEntry) return palette;
@@ -292,7 +298,9 @@
     'uumkaoii-wild-den-mother': 'uumkaoii',
     'grehlr-den-mother': 'grehlr',
     'drenkirra-den-mother': 'drenkirra',
+    'dabinggi-hound-den-mother': 'dabinggi-hound',
     'voorg-ass-herd-mother': 'voorg-ass',
+    'moot-herd-mother': 'moot', // Herd-Mother borrows Moot genotype art, eye overlays, and authored rig scales.
   };
   const CREATURE_SIZE_PROFILE_ALIAS = {
     puktuk: 'gar-wolf',
@@ -316,6 +324,17 @@
 
   // Old Uumkao'ii saves stored permanent fur/plates regions; translate them to base/shell at read time.
   function normalizeLegacyGenotype(kind, genotype) {
+    kind = GENOTYPE_SPECIES_ALIAS[kind] || kind;
+    return synchronizeBodyColors(kind, normalizeOldLayers(kind, genotype));
+  }
+  function normalizeOldLayers(kind, genotype) {
+    if ((kind === 'grehlr' || kind === 'grehlr-den-mother') && genotype?.beard && genotype?.base?.color && genotype.beard.color !== genotype.base.color) {
+      genotype = { ...genotype, beard: { ...genotype.beard, color: genotype.base.color } }; // Older independently colored beard saves retain expression/copies but use the current base tint.
+    }
+    if ((kind === 'moot' || kind === 'moot-herd-mother') && genotype?.coloredneck) {
+      const { coloredneck, ...rest } = genotype; // Deprecated colored-neck allele is superseded by the full overcoat, without altering saved data.
+      genotype = rest.overcoat ? rest : { ...rest, overcoat: { ...coloredneck } }; // Existing overcoat wins if both alleles are present.
+    }
     if (kind !== 'uumkaoii' || !genotype || (genotype.base && genotype.shell) || !(genotype.fur || genotype.plates)) return genotype;
     const base = genotype.base || genotype.fur, shell = genotype.shell || genotype.plates;
     const { fur, plates, ...rest } = genotype;
@@ -323,6 +342,38 @@
       base: { copies: 2, inheritance: 'dominant', ...base },
       shell: { ...(shell || base), copies: 2, inheritance: 'dominant', enabled: true },
     };
+  }
+
+  // Body color A is base.color; B is secondary.color. The first authored
+  // pattern supplies B for older data. Pattern color fields are derived
+  // compatibility mirrors, never independently inherited.
+  function secondaryColor(kind, genotype) {
+    kind = GENOTYPE_SPECIES_ALIAS[kind] || kind;
+    if (genotype?.secondary?.color) return genotype.secondary.color; // Fast path for new genotypes; no pattern scanning.
+    if (kind === 'skeeri' && genotype?.skeeriPattern) return genotype.skeeriPattern;
+    const ids = LIVESTOCK_PATTERN_DEFS[kind] || []; // Stable authored order, independent of expression.
+    const first = ids[0];
+    if (genotype?.[first]?.color) return genotype[first].color;
+    const fallback = ids.find(id => !_patternUsesBaseCoatColor(kind, id) && genotype?.[id]?.color); // Sparse authored data may omit its first pattern.
+    return genotype?.[fallback]?.color || genotype?.base?.color || null;
+  }
+  function patternColor(kind, id, genotype) {
+    kind = GENOTYPE_SPECIES_ALIAS[kind] || kind;
+    return _patternUsesBaseCoatColor(kind, id) ? genotype?.base?.color : secondaryColor(kind, genotype);
+  }
+  function synchronizeBodyColors(kind, genotype) {
+    if (!genotype || !LIVESTOCK_PATTERN_DEFS[kind]) return genotype;
+    const secondary = secondaryColor(kind, genotype); // Resolved once for all masks.
+    if (!secondary) return genotype;
+    let out = genotype.secondary?.color ? genotype : { ...genotype, secondary: { color: secondary, copies: 2, inheritance: 'dominant' } };
+    for (const id of LIVESTOCK_PATTERN_DEFS[kind]) {
+      const layer = out[id];
+      const color = _patternUsesBaseCoatColor(kind, id) ? out.base?.color : secondary;
+      if (!layer || layer.color === color) continue;
+      if (out === genotype) out = { ...genotype };
+      out[id] = { ...layer, color };
+    }
+    return out;
   }
 
   // A creature's Size (small/medium/large, carried on genotype.sizeClass)
@@ -350,7 +401,7 @@
       ? normalizeCreatureSizeClass(genotypeOrSizeClass)
       : creatureSizeClass(kind, genotypeOrSizeClass); // Selects the authored class used by renderer/anchors.
     const ownProfile = window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.creatures?.[kind]; // Newly authored species own their calibration directly; aliases are only a legacy fallback.
-    const profileKind = ownProfile ? kind : (CREATURE_SIZE_PROFILE_ALIAS[kind] || GENOTYPE_SPECIES_ALIAS[kind] || kind);
+    const profileKind = ownProfile ? kind : (window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.creatureTransformAliases?.[kind] || CREATURE_SIZE_PROFILE_ALIAS[kind] || GENOTYPE_SPECIES_ALIAS[kind] || kind); // Shared authored family aliases, without overriding explicit variant profiles.
     const authored = window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.creatures?.[profileKind]?.sizeScales?.[sizeClass]; // Canonical Animation Author export.
     const x = Number(authored?.x); // Applied to the creature plane's local width.
     const y = Number(authored?.y); // Applied to the creature plane's local height and ground lift.
@@ -366,7 +417,7 @@
       ? normalizeCreatureSizeClass(genotypeOrSizeClass)
       : creatureSizeClass(kind, genotypeOrSizeClass); // Selects the same authored size row used by creatureSizeScale().
     const ownProfile = window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.creatures?.[kind]; // Uses each species' authored floor calibration whenever it exists.
-    const profileKind = ownProfile ? kind : (CREATURE_SIZE_PROFILE_ALIAS[kind] || GENOTYPE_SPECIES_ALIAS[kind] || kind);
+    const profileKind = ownProfile ? kind : (window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.creatureTransformAliases?.[kind] || CREATURE_SIZE_PROFILE_ALIAS[kind] || GENOTYPE_SPECIES_ALIAS[kind] || kind); // Shared authored family aliases, without overriding explicit variant profiles.
     const authored = Number(window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.creatures?.[profileKind]?.groundOffsets?.[sizeClass]); // Absolute floor-to-creature-origin lift measured by moving the preview ground under a fixed animal.
     const speciesScale = kind === PUKTUK_KIND && profileKind !== kind ? PUKTUK_VISUAL_SCALE : 1; // Applies 75% only to the old Gar-wolf fallback, never to Puktuk's authored ground offsets.
     return Number.isFinite(authored) && authored > 0 ? authored * speciesScale : null; // Zero is the Rigging "Auto" sentinel; callers fall back to their existing half-height terrain baseline.
@@ -378,11 +429,12 @@
     const visibleHeightScale = Number(sizeScale?.y); // Used on group Y and optionally multiplied by an attack squash.
     const depthScale = Number(sizeScale?.z); // Optional group X (the plane's depth axis); humanoid hostiles use it to match the player's z-tracks-x body scale. Animals omit it and stay at 1.
     const resolvedHeightMultiplier = Number(heightMultiplier); // Used to preserve temporary pounce/burrow squash independently from genotype size.
-    group.scale.set(
-      Number.isFinite(depthScale) && depthScale > 0 ? depthScale : 1,
-      (Number.isFinite(visibleHeightScale) && visibleHeightScale > 0 ? visibleHeightScale : 1) * (Number.isFinite(resolvedHeightMultiplier) ? Math.max(0, resolvedHeightMultiplier) : 1),
-      Number.isFinite(visibleWidthScale) && visibleWidthScale > 0 ? visibleWidthScale : 1,
-    );
+    const x = Number.isFinite(depthScale) && depthScale > 0 ? depthScale : 1; // Depth axis of the rotated billboard.
+    const y = (Number.isFinite(visibleHeightScale) && visibleHeightScale > 0 ? visibleHeightScale : 1) * (Number.isFinite(resolvedHeightMultiplier) ? Math.max(0, resolvedHeightMultiplier) : 1);
+    const z = Number.isFinite(visibleWidthScale) && visibleWidthScale > 0 ? visibleWidthScale : 1;
+    const compositor = window.ActorRigCompositor; // Growth, breathing and squash publish a fresh native baseline.
+    if (compositor) return compositor.setSolvedVector(group, 'scale', x, y, z);
+    group.scale.set(x, y, z);
     return true;
   }
   // Subtle idle breathing — a small extra Y-scale multiplier layered on
@@ -403,7 +455,7 @@
   function creatureSizeTrait(kind, genotype) {
     const sizeScale = creatureSizeScale(kind, genotype); // Supplies UI labels and the same percentages used in-world.
     const defaultSizeClass = normalizeCreatureSizeClass(deps.CREATURE_DB[kind]?.defaultSizeClass || 'medium'); // Flags inherited non-default sizes.
-    const role = kind === 'pingdort' && sizeScale.sizeClass === 'large' ? 'companion' : CREATURE_SIZE_ROLE[sizeScale.sizeClass]; // Even a large Pingdort is a bombing companion, never a rideable mount.
+    const role = (kind === 'pingdort' || kind === 'skeeri') && sizeScale.sizeClass === 'large' ? 'companion' : CREATURE_SIZE_ROLE[sizeScale.sizeClass]; // Even a large Pingdort is a bombing companion, never a rideable mount.
     return {
       ...sizeScale,
       label: CREATURE_SIZE_LABEL[sizeScale.sizeClass],
@@ -422,7 +474,8 @@
     const colors = []; // Rendered as named color chips in Farm and Stable.
     const patterns = []; // Rendered as visible-pattern or carrier chips in Farm and Stable.
     if (genotype?.base) {
-      colors.push({ id: 'base', label: 'Base coat', color: genotype.base.color, colorName: _furPaletteName(genotype.base.color) });
+      colors.push({ id: 'base', label: 'Primary body color', color: genotype.base.color, colorName: _furPaletteName(genotype.base.color) });
+      if (genotype.secondary?.color) colors.push({ id: 'secondary', label: 'Secondary body color', color: genotype.secondary.color, colorName: _furPaletteName(genotype.secondary.color) });
       for (const id of LIVESTOCK_PATTERN_DEFS[kind] || []) {
         const layer = genotype?.[id] || {}; // Supplies expressed/carried allele details for one authored mask.
         const copies = deps.clamp(Number(layer.copies) || 0, 0, 2); // Displayed as the inherited allele count.
@@ -430,11 +483,12 @@
         const enabled = !!layer.enabled && copies > 0; // Separates visible traits from hidden carriers.
         const carrier = !enabled && (layer.carrier || (inheritance === 'recessive' && copies === 1)); // Surfaces hidden recessive traits.
         if (!enabled && !carrier) continue;
+        const displayedColor = patternColor(kind, id, genotype) || genotype.base.color; // Farm/Stable chips reflect the rendered beard rather than an obsolete saved pigment.
         patterns.push({
           id,
           label: _traitLabel(id),
-          color: layer.color || genotype.base.color,
-          colorName: _furPaletteName(layer.color || genotype.base.color),
+          color: displayedColor,
+          colorName: _furPaletteName(displayedColor),
           copies,
           inheritance,
           enabled,
@@ -454,22 +508,22 @@
       return _pickWeightedFurEntry(entries.filter(entry => (Number(entry.weight) || 1) === minWeight))?.hex;
     };
     if (genotype.base && palette.length) genotype.base.color = rareColor(palette);
-    if (rank >= 2 && genotype.shell && palette.length) genotype.shell.color = rareColor(palette); // Permanent shell takes a rare color from the second tier.
     const chances = window.SCRATCHBONES_CONFIG?.game?.creatureGenetics?.patternChances?.[kind] || {}; // Prefer the rarest optional authored masks when fewer patterns are earned.
     const patterns = (LIVESTOCK_PATTERN_DEFS[kind] || []).filter(id => !_patternAlwaysPresent(kind, id))
       .sort((a, b) => (Number(chances[a]) || 1 / 3) - (Number(chances[b]) || 1 / 3)); // Rank controls the count, including guaranteed expressed rare patterns.
+    if (rank >= 2 || patterns.length) genotype.secondary.color = rareColor(_patternPalette(kind, 'secondary')); // One rare B roll for the entire animal.
     for (const [index, id] of patterns.entries()) {
       genotype[id].enabled = index < rank;
       genotype[id].copies = index < rank ? 2 : 0;
       genotype[id].carrier = false;
-      if (index < rank && _patternPalette(kind, id).length) genotype[id].color = rareColor(_patternPalette(kind, id));
     }
     if (rank >= 3 && !deps.CREATURE_DB[kind]?.fixedSizeClass) genotype.sizeClass = mutateSizeClassStep(genotype.sizeClass); // Top ordinary animal rewards also have an unusual inherited size.
-    return genotype;
+    return synchronizeBodyColors(kind, genotype);
   }
   function stableEntryRole(entry) {
     const sizeClass=creatureSizeClass(entry?.kind,entry?.genotype); // Shared size calculation remains authoritative for breedable Pingdorts.
-    return entry?.kind==='pingdort'&&sizeClass==='large'?'companion':CREATURE_SIZE_ROLE[sizeClass]; // Never equip a large Pingdort as a mount.
+    const flyer=deps.CREATURE_DB[entry?.kind]?.isFlyingSpecies===true||entry?.kind==='pingdort'||entry?.kind==='skeeri'; // Large flying pets are fighting companions, not mounts.
+    return flyer&&sizeClass==='large'?'companion':CREATURE_SIZE_ROLE[sizeClass];
   }
   // Steps a Size one notch up or down with no wraparound. Endpoint classes
   // always step inward so a successful rare mutation can never silently
@@ -495,9 +549,8 @@
   // Fresh (non-bred) livestock gets two independently random fur colors —
   // mirrors the HTML tool's randomizeSpecimen(). Uumkao'ii's fur+plates
   // are both permanent (copies:2, dominant). Pattern-bearing species get
-  // one base fur color plus optional inherited pattern layers; most share
-  // one pattern color, while authored color rules can constrain a specific
-  // layer (Grehlr coloredstripe) to a subset of the same fur palette.
+  // two shared body colors plus independent pattern-expression loci. Grehlr's
+  // existing bright-stripe restriction applies to the shared B palette.
   // The exact same odds are used for wild-den pack genotypes (see
   // spawnPackAtDen/pickDenGenotype), so a farm-bought crate and a wild
   // pack member are statistically the same roll. Palette selection is
@@ -512,7 +565,7 @@
       const [first, second] = pickTwoLivestockFurColors(kind);
       // Each pattern layer gets an independently configured chance of showing
       // up (rather than rolling "how many, then which").
-      const genotype = { base: { color: first.hex, copies: 2, inheritance: 'dominant' } };
+      const genotype = { base: { color: first.hex, copies: 2, inheritance: 'dominant' }, secondary: { color: normalizePatternColor(second.hex, kind, 'secondary'), copies: 2, inheritance: 'dominant' } };
       const geneticsCfg = window.SCRATCHBONES_CONFIG?.game?.creatureGenetics || {};
       for (const id of patterns) {
         const configuredChance = geneticsCfg.patternChances?.[kind]?.[id];
@@ -523,10 +576,11 @@
             : (1 / 3);
         const alwaysPresent = _patternAlwaysPresent(kind, id); // Keeps authored anatomical regions (Puktuk/Voorg-Ass belly) from being treated as optional genes.
         const enabled = alwaysPresent || Math.random() < chance;
-        const patternColor = _patternColorRule(kind, id) ? randomPatternColor(kind, id) : second.hex; // Restricted patterns get their own valid palette roll.
-        genotype[id] = { color: patternColor, copies: alwaysPresent ? 2 : (enabled ? 1 : 0), inheritance: 'dominant', enabled };
+        const color = patternColor(kind, id, genotype); // Shared A/B pigment, independent pattern expression.
+        genotype[id] = { color, copies: alwaysPresent ? 2 : (enabled ? 1 : 0), inheritance: 'dominant', enabled };
       }
       genotype.sizeClass = sizeClass;
+      if (kind === 'skeeri') genotype.skeeriTradition = 'natural'; // Fresh non-planebent Skeeri use ordinary coat genetics and undyed eyes.
       const enabledIds = patterns.filter(id => genotype[id].enabled);
       const enabledSummary = enabledIds.map(id => `${id}:${_furPaletteName(genotype[id].color)}`).join(','); // Shown in mobile-accessible farm debug logs.
       window.__farmLog?.(`[genotype] makeDefaultGenotype(${kind}): base=${first.name}(${first.hex}) enabled=[${enabledSummary || 'none'}]`, 'wildlife');
@@ -558,7 +612,8 @@
     if (!baseColor || !enabledIds.length) {
       return { amount: LIVESTOCK_SELL_RULES.baseValue, tier: 'Common', contrastScore: 0, comparison: baseColor ? `Plain ${_furPaletteName(baseColor)} coat` : 'Plain specimen' };
     }
-    const patternColor = genotype[enabledIds[0]].color;
+    const contrastPatternId = enabledIds.find(id => !_patternUsesBaseCoatColor(kind, id) || (kind === 'moot' && id === 'overcoat') || (kind === 'drenkirra' && id === 'bodystripes')); // Inversion overlays expose both A and B; ordinary base-colored beards do not.
+    const patternColor = contrastPatternId ? (secondaryColor(kind, genotype) || baseColor) : baseColor; // Contrast between A and B is symmetric even when the visible body uses B.
     const contrast = _furColorContrastScore(baseColor, patternColor);
     const contrastBonus = Math.round(contrast.score * (0.9 + 0.45 * enabledIds.length));
     const patternBonus = LIVESTOCK_PATTERN_BONUSES[Math.min(enabledIds.length, LIVESTOCK_PATTERN_BONUSES.length - 1)];
@@ -579,7 +634,7 @@
   const LIVESTOCK_MUTATION_CHANCE = 0.05;
   function _livestockAlleleContribution(layer) {
     const copies = deps.clamp(Number(layer?.copies) || 0, 0, 2);
-    return Math.random() < copies / 2 ? { color: layer.color } : null;
+    return Math.random() < copies / 2; // Only pattern expression segregates; pigment is inherited at A/B.
   }
   // mutationChance overrides the flat LIVESTOCK_MUTATION_CHANCE de-novo-
   // trait roll used throughout this function (rarer colors, new pattern
@@ -593,32 +648,34 @@
     const patterns = LIVESTOCK_PATTERN_DEFS[kind];
     if (!patterns) return makeDefaultGenotype(kind);
     const child = {};
-    const baseA = genotypeA?.base || { color: randomFurColor(kind) }, baseB = genotypeB?.base || { color: randomFurColor(kind) };
-    let baseColor = blendFurHex(baseA.color, baseB.color, kind);
-    if (Math.random() < mutationChance) baseColor = mutateFurColor(baseColor, kind);
+    if (kind === 'skeeri') {
+      window.SkeeriLivestockRegistration?.inheritAppearance?.(child, genotypeA, genotypeB); // Select the inherited tradition before resolving pigment.
+      if (!child.skeeriTradition) child.skeeriTradition = genotypeA?.skeeriTradition === 'natural' && genotypeB?.skeeriTradition === 'natural' ? 'natural' : 'hronal'; // Standalone genetics tools may not load registration.
+    }
+    const pigmentKind = kind === 'skeeri' && child.skeeriTradition !== 'natural' ? 'skeeri-planebent' : kind; // Legacy untyped Skeeri retain the planar palette.
+    const baseA = genotypeA?.base || { color: randomFurColor(pigmentKind) }, baseB = genotypeB?.base || { color: randomFurColor(pigmentKind) };
+    let baseColor = blendFurHex(baseA.color, baseB.color, pigmentKind);
+    if (Math.random() < mutationChance) baseColor = mutateFurColor(baseColor, pigmentKind);
     child.base = { color: baseColor, copies: 2, inheritance: 'dominant' };
+    let secondary = normalizePatternColor(blendFurHex(secondaryColor(kind, genotypeA) || randomFurColor(pigmentKind), secondaryColor(kind, genotypeB) || randomFurColor(pigmentKind), pigmentKind), pigmentKind, 'secondary'); // B is inherited even when no pattern is expressed.
+    if (Math.random() < mutationChance) secondary = mutatePatternColor(secondary, pigmentKind, 'secondary');
+    child.secondary = { color: secondary, copies: 2, inheritance: 'dominant' };
     for (const id of patterns) {
       if (_patternAlwaysPresent(kind, id)) {
-        const la = genotypeA?.[id] || { color: randomPatternColor(kind, id) }; // Supplies one parent's permanent-region color for blending.
-        const lb = genotypeB?.[id] || { color: randomPatternColor(kind, id) }; // Supplies the other parent's permanent-region color for blending.
-        let color = normalizePatternColor(blendFurHex(la.color, lb.color, kind), kind, id); // Permanent regions still inherit/mix their color normally.
-        if (Math.random() < mutationChance) color = mutatePatternColor(color, kind, id);
-        child[id] = { color, copies: 2, inheritance: 'dominant', enabled: true };
+        child[id] = { color: patternColor(kind, id, child), copies: 2, inheritance: 'dominant', enabled: true };
         continue;
       }
-      const la = genotypeA?.[id] || { copies: 0, color: randomPatternColor(kind, id), inheritance: 'dominant' };
-      const lb = genotypeB?.[id] || { copies: 0, color: randomPatternColor(kind, id), inheritance: 'dominant' };
+      const la = genotypeA?.[id] || { copies: 0, inheritance: 'dominant' };
+      const lb = genotypeB?.[id] || { copies: 0, inheritance: 'dominant' };
       const alleleA = _livestockAlleleContribution(la), alleleB = _livestockAlleleContribution(lb);
-      let copies = (alleleA ? 1 : 0) + (alleleB ? 1 : 0), mutated = false;
-      if (copies === 0 && Math.random() < mutationChance) { copies = 1; mutated = true; }
+      let copies = (alleleA ? 1 : 0) + (alleleB ? 1 : 0);
+      if (copies === 0 && Math.random() < mutationChance) { copies = 1; }
       const inheritance = (la.copies ? la.inheritance : lb.copies ? lb.inheritance : la.inheritance) || 'dominant';
       const enabled = inheritance === 'recessive' ? copies === 2 : copies >= 1;
-      let color = alleleA && alleleB ? blendFurHex(alleleA.color, alleleB.color, kind) : (alleleA?.color || alleleB?.color || randomPatternColor(kind, id));
-      color = normalizePatternColor(color, kind, id); // Re-applies authored palette limits after blending inherited colors.
-      if (mutated) color = mutatePatternColor(color, kind, id);
-      child[id] = { color, copies, inheritance, enabled, carrier: inheritance === 'recessive' && copies === 1 };
+      child[id] = { color: patternColor(kind, id, child), copies, inheritance, enabled, carrier: inheritance === 'recessive' && copies === 1 };
     }
     child.sizeClass = inheritedSizeClass(genotypeA, genotypeB, kind, mutationChance);
+    if (kind === 'skeeri') child.skeeriPattern = child.secondary.color; // Compatibility mirror of the inherited B pigment, not an additional allele.
     const childEnabledIds = patterns.filter(id => child[id].enabled);
     const childEnabledSummary = childEnabledIds.map(id => `${id}:${_furPaletteName(child[id].color)}`).join(','); // Helps validate restricted/permanent pattern colors without desktop devtools.
     window.__farmLog?.(`[genotype] crossOffspring(${kind}): base=${_furPaletteName(child.base.color)} enabled=[${childEnabledSummary || 'none'}]`, 'wildlife');
@@ -771,6 +828,8 @@
     creatureSizeTrait,
     genotypeTraits,
     normalizeLegacyGenotype,
+    secondaryColor,
+    patternColor,
     paletteName: _furPaletteName,
     PATTERN_DEFS: LIVESTOCK_PATTERN_DEFS,
     SPECIES_ALIAS: GENOTYPE_SPECIES_ALIAS,

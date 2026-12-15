@@ -728,7 +728,7 @@
                               "hairSide": null,
                               "hairSideL": null,
                               "eyes": null,
-                              "facialHair": "appearance::Mao-ao_M::mao-ao_wildbeard"
+                              "facialHair": "appearance::Mao-ao_M::mao-ao_grandbeard"
                         },
                         "bodyColors": {
                               "A": {
@@ -778,7 +778,7 @@
                                           "hairSide": null,
                                           "hairSideL": null,
                                           "eyes": null,
-                                          "facialHair": "appearance::Mao-ao_M::mao-ao_wildbeard"
+                                          "facialHair": "appearance::Mao-ao_M::mao-ao_grandbeard"
                                     },
                                     "bodyColors": {
                                           "A": {
@@ -956,12 +956,13 @@
                         },
                         {
                               "id": "rest",
-                              "activity": "idle",
+                              "activity": "spendTime",
                               "obligation": "leisure",
                               "daysExcept": ["Tothu"],
                               "window": ["12:00", "14:00"],
-                              "destinationStationId": "furniture_chair_map_i_ginju_farmstead_9_3",
                               "destinationArea": "map_i_ginju_farmstead",
+                              "wants": ["eat", "sit", "chat"],
+                              "arrivalStationId": "furniture_chair_map_i_ginju_farmstead_9_3",
                               "activityLabel": "resting"
                         },
                         {
@@ -975,10 +976,19 @@
                               "activityLabel": "farming"
                         },
                         {
+                              "id": "home",
+                              "activity": "spendTime",
+                              "obligation": "plan",
+                              "window": ["19:00", "21:00"],
+                              "destinationArea": "map_i_ginju_farmstead",
+                              "wants": ["sit", "chat"],
+                              "activityLabel": "at home"
+                        },
+                        {
                               "id": "sleep",
                               "activity": "sleep",
                               "obligation": "plan",
-                              "window": ["19:00", "06:00"],
+                              "window": ["21:00", "06:00"],
                               "destinationStationId": "station_ginju_bed_parents",
                               "destinationArea": "map_i_ginju_farmstead_F2_R1",
                               "activityLabel": "sleeping"
@@ -1522,10 +1532,19 @@
                               "activityLabel": "farming"
                         },
                         {
+                              "id": "home",
+                              "activity": "spendTime",
+                              "obligation": "plan",
+                              "window": ["18:00", "21:00"],
+                              "destinationArea": "map_i_ginju_farmstead",
+                              "wants": ["sit", "chat"],
+                              "activityLabel": "at home"
+                        },
+                        {
                               "id": "sleep",
                               "activity": "sleep",
                               "obligation": "plan",
-                              "window": ["18:00", "07:00"],
+                              "window": ["21:00", "07:00"],
                               "destinationStationId": "station_ginju_bed_gikali",
                               "destinationArea": "map_i_ginju_farmstead_F2_R1",
                               "activityLabel": "sleeping"
@@ -2036,21 +2055,31 @@
                         },
                         {
                               "id": "inn",
-                              "activity": "drink",
+                              "activity": "spendTime",
                               "obligation": "plan",
                               "window": ["12:00", "17:00"],
-                              "destinationStationId": "furniture_chair_map_i_inn_14_9",
                               "destinationArea": "map_i_inn",
+                              "wants": ["drink", "sit", "chat", "music"],
+                              "arrivalStationId": "furniture_chair_map_i_inn_14_9",
                               "activityLabel": "having a drink at the inn"
                         },
                         {
                               "id": "home",
+                              "activity": "spendTime",
+                              "obligation": "plan",
+                              "window": ["17:00", "21:00"],
+                              "destinationArea": "map_i_ginju_farmstead",
+                              "wants": ["sit", "chat"],
+                              "activityLabel": "at home"
+                        },
+                        {
+                              "id": "sleep",
                               "activity": "sleep",
                               "obligation": "plan",
-                              "window": ["17:00", "07:00"],
+                              "window": ["21:00", "07:00"],
                               "destinationStationId": "station_ginju_bed_aliri",
                               "destinationArea": "map_i_ginju_farmstead_F2_R2",
-                              "activityLabel": "home"
+                              "activityLabel": "sleeping"
                         }
                   ],
                   "phrasePools": [
@@ -2546,11 +2575,13 @@
                   "agenda": [
                         {
                               "id": "play",
-                              "activity": "goToRole",
+                              "activity": "spendTime",
                               "obligation": "leisure",
                               "window": ["08:00", "19:00"],
-                              "destinationRole": "town-square",
                               "destinationArea": "map_hobunji_town",
+                              "wants": ["wander", "visit", "chat", "music"],
+                              "preferRoles": ["town-square"],
+                              "arrivalRole": "town-square",
                               "activityLabel": "playing around the square"
                         },
                         {
@@ -2835,7 +2866,7 @@
                         "gender": "male",
                         "cosmetics": {
                               "eyes": "appearance::Engh-sho_M::engh_snowgoggles",
-                              "facialHair": "appearance::Mao-ao_M::mao-ao_wildbeard",
+                              "facialHair": "appearance::Mao-ao_M::mao-ao_grandbeard",
                               "hairBack": "appearance::Mao-ao_M::mao-ao_long_ponytail",
                               "hairFront": "appearance::Mao-ao_M::mao-ao_forwardtuft_short",
                               "hairSide": "appearance::Mao-ao_M::mao-ao_shoulder_length_drape",
@@ -2843,14 +2874,14 @@
                         },
                         "bodyColors": {
                               "A": {
-                                    "h": 0,
-                                    "s": -0.7,
-                                    "v": -0.3
+                                    "h": 37,
+                                    "s": -0.6,
+                                    "v": -0.123
                               },
                               "B": {
-                                    "h": -85,
-                                    "s": -0.9,
-                                    "v": 0.35
+                                    "h": 37,
+                                    "s": -0.6,
+                                    "v": -0.123
                               },
                               "C": {
                                     "h": -85,
@@ -2900,7 +2931,7 @@
                                     "gender": "male",
                                     "cosmetics": {
                                           "eyes": "appearance::Engh-sho_M::engh_snowgoggles",
-                                          "facialHair": "appearance::Mao-ao_M::mao-ao_wildbeard",
+                                          "facialHair": "appearance::Mao-ao_M::mao-ao_grandbeard",
                                           "hairBack": "appearance::Mao-ao_M::mao-ao_long_ponytail",
                                           "hairFront": "appearance::Mao-ao_M::mao-ao_forwardtuft_short",
                                           "hairSide": "appearance::Mao-ao_M::mao-ao_shoulder_length_drape",
@@ -2908,14 +2939,14 @@
                                     },
                                     "bodyColors": {
                                           "A": {
-                                                "h": 0,
-                                                "s": -0.7,
-                                                "v": -0.3
+                                                "h": 37,
+                                                "s": -0.6,
+                                                "v": -0.123
                                           },
                                           "B": {
-                                                "h": -85,
-                                                "s": -0.9,
-                                                "v": 0.35
+                                                "h": 37,
+                                                "s": -0.6,
+                                                "v": -0.123
                                           },
                                           "C": {
                                                 "h": -85,
@@ -3045,11 +3076,12 @@
                   "agenda": [
                         {
                               "id": "inn",
-                              "activity": "goToStation",
+                              "activity": "spendTime",
                               "obligation": "plan",
                               "window": ["10:00", "18:00"],
-                              "destinationStationId": "furniture_chair_map_i_inn_15_11",
                               "destinationArea": "map_i_inn",
+                              "wants": ["sit", "drink", "chat", "music"],
+                              "arrivalStationId": "furniture_chair_map_i_inn_15_11",
                               "activityLabel": "relaxing at the inn"
                         },
                         {
@@ -3588,20 +3620,22 @@
                   "agenda": [
                         {
                               "id": "morning-social",
-                              "activity": "goToStation",
+                              "activity": "spendTime",
                               "obligation": "plan",
                               "window": ["08:00", "14:00"],
-                              "destinationStationId": "furniture_chair_map_i_inn_4_8",
                               "destinationArea": "map_i_inn",
+                              "wants": ["chat", "sit", "drink", "music"],
+                              "arrivalStationId": "furniture_chair_map_i_inn_4_8",
                               "activityLabel": "socializing at the inn"
                         },
                         {
                               "id": "afternoon-inn",
-                              "activity": "goToStation",
+                              "activity": "spendTime",
                               "obligation": "plan",
                               "window": ["14:00", "20:00"],
-                              "destinationStationId": "furniture_chair_map_i_inn_3_11",
                               "destinationArea": "map_i_inn",
+                              "wants": ["sit", "drink", "chat", "music"],
+                              "arrivalStationId": "furniture_chair_map_i_inn_3_11",
                               "activityLabel": "enjoying the inn"
                         },
                         {
@@ -4322,12 +4356,14 @@
                   "agenda": [
                         {
                               "id": "dayoff",
-                              "activity": "goToRole",
+                              "activity": "spendTime",
                               "obligation": "leisure",
                               "days": ["Naru"],
                               "window": ["06:00", "18:00"],
-                              "destinationRole": "town-square",
                               "destinationArea": "map_hobunji_town",
+                              "wants": ["visit", "chat", "sit", "music"],
+                              "preferRoles": ["town-square"],
+                              "arrivalRole": "town-square",
                               "activityLabel": "enjoying a day off in the square"
                         },
                         {
@@ -5626,21 +5662,25 @@
                         },
                         {
                               "id": "home",
-                              "activity": "goToRole",
+                              "activity": "spendTime",
                               "obligation": "plan",
                               "window": ["18:00", "07:00"],
-                              "destinationRole": "smithy-home",
                               "destinationArea": "map_i_smithy",
+                              "wants": ["visit", "chat", "wander"],
+                              "preferRoles": ["smithy-home"],
+                              "arrivalRole": "smithy-home",
                               "activityLabel": "home"
                         },
                         {
                               "id": "day-off",
-                              "activity": "idle",
+                              "activity": "spendTime",
                               "obligation": "plan",
                               "days": ["Tothu"],
                               "window": ["07:00", "18:00"],
-                              "destinationRole": "smithy-home",
                               "destinationArea": "map_i_smithy",
+                              "wants": ["visit", "chat", "wander"],
+                              "preferRoles": ["smithy-home"],
+                              "arrivalRole": "smithy-home",
                               "activityLabel": "resting at home, forge cold"
                         }
                   ],
@@ -6141,11 +6181,13 @@
                         },
                         {
                               "id": "home",
-                              "activity": "goToRole",
+                              "activity": "spendTime",
                               "obligation": "plan",
                               "window": ["17:30", "07:30"],
-                              "destinationRole": "smithy-home",
                               "destinationArea": "map_i_smithy",
+                              "wants": ["visit", "chat", "wander"],
+                              "preferRoles": ["smithy-home"],
+                              "arrivalRole": "smithy-home",
                               "activityLabel": "home"
                         }
                   ],
@@ -6465,7 +6507,7 @@
                               "hairBack": "appearance::Mao-ao_M::mao-ao_long_ponytail",
                               "hairSide": "appearance::Mao-ao_M::mao-ao_braidcluster-R",
                               "hairSideL": "appearance::Mao-ao_M::mao-ao_braid-L",
-                              "facialHair": "appearance::Mashtzarr_M::mashtz_wildbeard"
+                              "facialHair": "appearance::Mashtzarr_M::mashtz_grandbeard"
                         },
                         "bodyColors": {
                               "A": {
@@ -6514,7 +6556,7 @@
                                           "hairBack": "appearance::Mao-ao_M::mao-ao_long_ponytail",
                                           "hairSide": "appearance::Mao-ao_M::mao-ao_braidcluster-R",
                                           "hairSideL": "appearance::Mao-ao_M::mao-ao_braid-L",
-                                          "facialHair": "appearance::Mashtzarr_M::mashtz_wildbeard"
+                                          "facialHair": "appearance::Mashtzarr_M::mashtz_grandbeard"
                                     },
                                     "bodyColors": {
                                           "A": {
@@ -7185,11 +7227,13 @@
                   "agenda": [
                         {
                               "id": "explore",
-                              "activity": "goToRole",
+                              "activity": "spendTime",
                               "obligation": "leisure",
                               "window": ["09:00", "17:00"],
-                              "destinationRole": "town-square",
                               "destinationArea": "map_hobunji_town",
+                              "wants": ["visit", "wander", "chat", "music"],
+                              "preferRoles": ["town-square"],
+                              "arrivalRole": "town-square",
                               "activityLabel": "exploring the square"
                         },
                         {
@@ -7451,7 +7495,7 @@
                               "hairBack": "appearance::Mao-ao_M::mao-ao_long_ponytail",
                               "hairSide": "appearance::Mao-ao_M::mao-ao_braidcluster-R",
                               "hairSideL": "appearance::Mao-ao_M::mao-ao_braid-L",
-                              "facialHair": "appearance::Mao-ao_M::mao-ao_wildbeard",
+                              "facialHair": "appearance::Mao-ao_M::mao-ao_grandbeard",
                               "eyes": "appearance::Mao-ao_M::mao-ao_circled_eyes",
                               "hairFront": "appearance::Mao-ao_M::mao-ao_forwardtuft_short"
                         },
@@ -7518,7 +7562,7 @@
                                           "hairBack": "appearance::Mao-ao_M::mao-ao_long_ponytail",
                                           "hairSide": "appearance::Mao-ao_M::mao-ao_braidcluster-R",
                                           "hairSideL": "appearance::Mao-ao_M::mao-ao_braid-L",
-                                          "facialHair": "appearance::Mao-ao_M::mao-ao_wildbeard",
+                                          "facialHair": "appearance::Mao-ao_M::mao-ao_grandbeard",
                                           "eyes": "appearance::Mao-ao_M::mao-ao_circled_eyes",
                                           "hairFront": "appearance::Mao-ao_M::mao-ao_forwardtuft_short"
                                     },
@@ -7733,20 +7777,22 @@
                         },
                         {
                               "id": "in-town",
-                              "activity": "goToRole",
+                              "activity": "spendTime",
                               "obligation": "plan",
                               "window": ["10:00", "14:00"],
-                              "destinationRole": "temple-grounds",
                               "destinationArea": "map_hobunji_town",
+                              "wants": ["visit", "chat"],
+                              "preferRoles": ["temple-grounds"],
+                              "arrivalRole": "temple-grounds",
                               "activityLabel": "in town"
                         },
                         {
                               "id": "temple-duties",
-                              "activity": "work",
+                              "activity": "spendTime",
                               "obligation": "duty",
                               "window": ["14:00", "19:00"],
-                              "destinationStationId": "station_temple_altar",
                               "destinationArea": "map_i_temple",
+                              "wants": ["sit", "chat", "wander"],
                               "activityLabel": "temple duties"
                         },
                         {
@@ -8752,7 +8798,7 @@
                         }
                   },
                   "gifts": {
-                        "loved": ["food"],
+                        "loved": ["food","hat"],
                         "liked": ["hueGreen","hueBlue","muted","dark"],
                         "neutral": [],
                         "disliked": ["hueRed","hueViolet","hueOrange"],
@@ -8853,29 +8899,33 @@
                   "agenda": [
                         {
                               "id": "morning-service",
-                              "activity": "goToStation",
+                              "activity": "spendTime",
                               "obligation": "duty",
                               "window": ["09:00", "13:00"],
-                              "destinationStationId": "furniture_chair_map_i_temple_6_7",
                               "destinationArea": "map_i_temple",
+                              "wants": ["sit"],
+                              "preferRoles": ["temple_service", "wedding_pew"],
                               "activityLabel": "at temple"
                         },
                         {
                               "id": "wander",
-                              "activity": "goToRole",
+                              "activity": "spendTime",
                               "obligation": "leisure",
                               "window": ["13:00", "18:00"],
-                              "destinationRole": "temple-grounds",
                               "destinationArea": "map_hobunji_town",
+                              "wants": ["wander", "visit", "chat"],
+                              "preferRoles": ["temple-grounds"],
+                              "arrivalRole": "temple-grounds",
                               "activityLabel": "wandering the temple grounds"
                         },
                         {
                               "id": "evening-service",
-                              "activity": "goToStation",
+                              "activity": "spendTime",
                               "obligation": "duty",
                               "window": ["18:00", "21:00"],
-                              "destinationStationId": "furniture_chair_map_i_temple_6_7",
                               "destinationArea": "map_i_temple",
+                              "wants": ["sit"],
+                              "preferRoles": ["temple_service", "wedding_pew"],
                               "activityLabel": "at temple"
                         },
                         {
@@ -9032,6 +9082,8 @@
                                                 }
                                           }
                                     },
+                                    {"id":"pe_takua_fey_and_hats","text":"I hear that trader Jubmir has you looking for the Great Fey. You know Fey aren't real, right? Come on, a Drenkirra wearing a hat? Whats he need a hat for? I don't even wear a hat. [color=#8bd5ff]Not that I wouldn't appreciate one as a gift, though.[/color]"},
+                                    {"id":"pe_takua_the_shift","text":"I heard you have amnesia, so just so you know, this \"shift\" that happens every so often out here is NOT normal. Then again, I lived my whole life in the city. Maybe there's other places like this."},
                                     {"id":"pe_takua_ao_hakaru_gift_hint_1","text":"<Something that indicates that I love receiving food as gifts.>"},
                                     {"id":"pe_takua_ao_hakaru_gift_hint_2","text":"<Something that indicates that I like gifts in green, blue colors.>"},
                                     {"id":"pe_takua_ao_hakaru_gift_hint_3","text":"<Something that indicates that I like fish dishes as gifts.>"},
@@ -9200,7 +9252,7 @@
                         "speciesId": "mao-ao",
                         "gender": "male",
                         "cosmetics": {
-                              "facialHair": "appearance::Mao-ao_M::mao-ao_wildbeard",
+                              "facialHair": "appearance::Mao-ao_M::mao-ao_grandbeard",
                               "hairFront": "appearance::Mao-ao_M::mao-ao_tuft",
                               "hairBack": "appearance::Mao-ao_M::mao-ao_splayedknot_medium",
                               "hairSide": null,
@@ -9251,7 +9303,7 @@
                                     "speciesId": "mao-ao",
                                     "gender": "male",
                                     "cosmetics": {
-                                          "facialHair": "appearance::Mao-ao_M::mao-ao_wildbeard",
+                                          "facialHair": "appearance::Mao-ao_M::mao-ao_grandbeard",
                                           "hairFront": "appearance::Mao-ao_M::mao-ao_tuft",
                                           "hairBack": "appearance::Mao-ao_M::mao-ao_splayedknot_medium",
                                           "hairSide": null,
@@ -9460,12 +9512,14 @@
                   "agenda": [
                         {
                               "id": "dayoff",
-                              "activity": "idle",
+                              "activity": "spendTime",
                               "obligation": "leisure",
                               "days": ["Muunu"],
                               "window": ["06:00", "19:00"],
-                              "destinationStationId": "station_kaboku_dayoff",
-                              "destinationArea": "map_i_kunjis_potions_F1",
+                              "destinationArea": "map_hobunji_town",
+                              "wants": ["visit", "chat", "sit", "music"],
+                              "preferRoles": ["town-square"],
+                              "arrivalRole": "town-square",
                               "activityLabel": "enjoying a rare day off"
                         },
                         {
@@ -9494,23 +9548,17 @@
                               "obligation": "plan",
                               "daysExcept": ["Muunu"],
                               "window": ["12:00", "19:00"],
-                              "preferences": {
-                                    "preferNpcIds": ["dzahiri_khibu", "nashka_khibu"],
-                                    "preferArea": "map_i_carpenters",
-                                    "preferRole": "khibu-living-room",
-                                    "avoidNpcIds": ["kinami_kunji"],
-                                    "fallbackStationId": "furniture_chair_map_i_inn_16_8",
-                                    "fallbackArea": "map_i_inn"
-                              },
+                              "preferences": {"preferNpcIds": ["dzahiri_khibu", "nashka_khibu"], "preferArea": "map_i_carpenters", "preferRole": "khibu-living-room", "avoidNpcIds": ["kinami_kunji"], "fallbackStationId": "furniture_chair_map_i_inn_16_8", "fallbackArea": "map_i_inn"},
                               "activityLabel": "visiting family / staying out of Kinami's way"
                         },
                         {
                               "id": "dinner",
-                              "activity": "eat",
+                              "activity": "spendTime",
                               "obligation": "plan",
                               "window": ["19:00", "22:00"],
-                              "destinationStationId": "station_jayis",
                               "destinationArea": "map_i_kunjis_potions_F2",
+                              "wants": ["eat", "sit", "chat"],
+                              "arrivalStationId": "station_jayis",
                               "activityLabel": "dinner upstairs"
                         },
                         {
@@ -10109,22 +10157,26 @@
                   "agenda": [
                         {
                               "id": "dayoff",
-                              "activity": "idle",
+                              "activity": "spendTime",
                               "obligation": "leisure",
                               "days": ["Muunu"],
                               "window": ["06:00", "19:00"],
-                              "destinationStationId": "station_kinami_dayoff",
-                              "destinationArea": "map_i_kunjis_potions_F1",
+                              "destinationArea": "map_hobunji_town",
+                              "wants": ["visit", "chat", "sit", "music"],
+                              "preferRoles": ["town-square"],
+                              "arrivalRole": "town-square",
                               "activityLabel": "enjoying a rare day off"
                         },
                         {
                               "id": "errand",
-                              "activity": "goToStation",
+                              "activity": "spendTime",
                               "obligation": "plan",
                               "daysExcept": ["Muunu"],
                               "window": ["06:00", "12:00"],
-                              "destinationStationId": "station_kinami_errand",
                               "destinationArea": "map_hobunji_town",
+                              "wants": ["visit", "wander"],
+                              "preferRoles": ["town-square"],
+                              "arrivalStationId": "station_kinami_errand",
                               "activityLabel": "morning errands away from Kaboku"
                         },
                         {
@@ -10139,11 +10191,12 @@
                         },
                         {
                               "id": "dinner",
-                              "activity": "eat",
+                              "activity": "spendTime",
                               "obligation": "plan",
                               "window": ["19:00", "22:00"],
-                              "destinationStationId": "station_njyek",
                               "destinationArea": "map_i_kunjis_potions_F2",
+                              "wants": ["eat", "sit", "chat"],
+                              "arrivalStationId": "station_njyek",
                               "activityLabel": "dinner upstairs"
                         },
                         {
@@ -10709,12 +10762,14 @@
                   "agenda": [
                         {
                               "id": "dayoff",
-                              "activity": "goToRole",
+                              "activity": "spendTime",
                               "obligation": "leisure",
                               "days": ["Uung"],
                               "window": ["07:00", "17:00"],
-                              "destinationRole": "khibu-living-room",
                               "destinationArea": "map_i_carpenters",
+                              "wants": ["sit", "chat"],
+                              "preferRoles": ["khibu-living-room"],
+                              "arrivalRole": "khibu-living-room",
                               "activityLabel": "day off, at home"
                         },
                         {
@@ -10729,12 +10784,13 @@
                         },
                         {
                               "id": "lunch",
-                              "activity": "eat",
+                              "activity": "spendTime",
                               "obligation": "plan",
                               "daysExcept": ["Uung"],
                               "window": ["12:00", "13:00"],
-                              "destinationStationId": "station_dzibim_lunch",
                               "destinationArea": "map_hobunji_town",
+                              "wants": ["eat", "sit", "visit"],
+                              "arrivalStationId": "station_dzibim_lunch",
                               "activityLabel": "lunch"
                         },
                         {
@@ -10749,11 +10805,13 @@
                         },
                         {
                               "id": "home",
-                              "activity": "goToRole",
+                              "activity": "spendTime",
                               "obligation": "plan",
                               "window": ["17:00", "22:00"],
-                              "destinationRole": "khibu-living-room",
                               "destinationArea": "map_i_carpenters",
+                              "wants": ["sit", "chat"],
+                              "preferRoles": ["khibu-living-room"],
+                              "arrivalRole": "khibu-living-room",
                               "activityLabel": "home"
                         },
                         {
@@ -11255,12 +11313,14 @@
                   "agenda": [
                         {
                               "id": "dayoff",
-                              "activity": "goToRole",
+                              "activity": "spendTime",
                               "obligation": "leisure",
                               "days": ["Uung"],
                               "window": ["08:00", "17:00"],
-                              "destinationRole": "khibu-living-room",
                               "destinationArea": "map_i_carpenters",
+                              "wants": ["sit", "chat"],
+                              "preferRoles": ["khibu-living-room"],
+                              "arrivalRole": "khibu-living-room",
                               "activityLabel": "day off, at home"
                         },
                         {
@@ -11275,11 +11335,13 @@
                         },
                         {
                               "id": "home",
-                              "activity": "goToRole",
+                              "activity": "spendTime",
                               "obligation": "plan",
                               "window": ["17:00", "22:00"],
-                              "destinationRole": "khibu-living-room",
                               "destinationArea": "map_i_carpenters",
+                              "wants": ["sit", "chat"],
+                              "preferRoles": ["khibu-living-room"],
+                              "arrivalRole": "khibu-living-room",
                               "activityLabel": "home"
                         },
                         {
@@ -11778,12 +11840,14 @@
                   "agenda": [
                         {
                               "id": "dayoff",
-                              "activity": "goToRole",
+                              "activity": "spendTime",
                               "obligation": "leisure",
                               "days": ["Uung"],
                               "window": ["08:00", "17:00"],
-                              "destinationRole": "khibu-living-room",
                               "destinationArea": "map_i_carpenters",
+                              "wants": ["sit", "chat"],
+                              "preferRoles": ["khibu-living-room"],
+                              "arrivalRole": "khibu-living-room",
                               "activityLabel": "day off, at home"
                         },
                         {
@@ -11798,11 +11862,13 @@
                         },
                         {
                               "id": "home",
-                              "activity": "goToRole",
+                              "activity": "spendTime",
                               "obligation": "plan",
                               "window": ["17:00", "22:00"],
-                              "destinationRole": "khibu-living-room",
                               "destinationArea": "map_i_carpenters",
+                              "wants": ["sit", "chat"],
+                              "preferRoles": ["khibu-living-room"],
+                              "arrivalRole": "khibu-living-room",
                               "activityLabel": "home"
                         },
                         {
@@ -12312,21 +12378,32 @@
                         },
                         {
                               "id": "elder-duties",
-                              "activity": "goToRole",
+                              "activity": "spendTime",
                               "obligation": "duty",
                               "window": ["09:00", "18:00"],
-                              "destinationRole": "temple-grounds",
                               "destinationArea": "map_hobunji_town",
+                              "wants": ["visit", "chat", "sit"],
+                              "preferRoles": ["temple-grounds"],
+                              "arrivalRole": "temple-grounds",
                               "activityLabel": "elder duties"
                         },
                         {
                               "id": "home",
+                              "activity": "spendTime",
+                              "obligation": "plan",
+                              "window": ["18:00", "21:00"],
+                              "destinationArea": "map_i_unumanuk_household",
+                              "wants": ["sit", "chat"],
+                              "activityLabel": "at home"
+                        },
+                        {
+                              "id": "sleep",
                               "activity": "sleep",
                               "obligation": "plan",
-                              "window": ["18:00", "09:00"],
+                              "window": ["21:00", "09:00"],
                               "destinationStationId": "station_unmh_teacup_bed",
                               "destinationArea": "map_i_unumanuk_household_teacup",
-                              "activityLabel": "home"
+                              "activityLabel": "sleeping"
                         }
                   ],
                   "loreBackground": "Father Hunundi attends her nightly services without leading them, mostly to keep the other villagers at ease and to be present in case 'something goes awry.' <suggestion: backstory — what spirit communion actually involves mechanically, and what 'going awry' has historically meant> The Unumanuk household is crammed well past what it was built for — three generations of Unumanuks plus <suggestion: household detail — which other displaced/immigrant families share the house, and why they ended up here> share the single building, with most of the floor given over to bedrolls rather than beds.",
@@ -12860,12 +12937,21 @@
                         },
                         {
                               "id": "home",
+                              "activity": "spendTime",
+                              "obligation": "plan",
+                              "window": ["19:00", "22:00"],
+                              "destinationArea": "map_i_unumanuk_household",
+                              "wants": ["sit", "chat"],
+                              "activityLabel": "at home"
+                        },
+                        {
+                              "id": "sleep",
                               "activity": "sleep",
                               "obligation": "plan",
-                              "window": ["19:00", "07:00"],
+                              "window": ["22:00", "07:00"],
                               "destinationStationId": "station_unmh_binding_bed",
                               "destinationArea": "map_i_unumanuk_household_bedroom",
-                              "activityLabel": "resting at home"
+                              "activityLabel": "sleeping"
                         }
                   ],
                   "loreBackground": "Binding's husband died fighting off the wyrm.",
@@ -13009,6 +13095,7 @@
                                                 }
                                           }
                                     },
+                                    {"id":"pe_binding_soil_and_trust","text":"Before we had to leave the mountains I had never once seen soil. I had heard of it, of course, but had never seen it.\n\nMistress Ginju was so gracious in giving me a chance as a farmer. Early on I struggled with the work, In fact I had all but ruined the crop the first season I was here.\n\nAnd even so, she forgave me and continued to let me work for her. And now I feel I've finally gotten a grasp of it. I finally understand the nature of this strange substance we stand on.\n\nMistress Ginju made a sacrifice in trusting me with her land, but by doing so let me learn through experience. And as a result she now has a loyal, skilled worker who she can always depend on."},
                                     {"id":"pe_binding_hatayap_gift_hint_1","text":"<Something that indicates that I love receiving crops as gifts.>"},
                                     {"id":"pe_binding_hatayap_gift_hint_2","text":"<Something that indicates that I like gifts in blue, green colors.>"},
                                     {"id":"pe_binding_hatayap_gift_hint_3","text":"<Something that indicates that I like meat dishes as gifts.>"}
@@ -13410,12 +13497,12 @@
                   "agenda": [
                         {
                               "id": "dayoff",
-                              "activity": "idle",
+                              "activity": "spendTime",
                               "obligation": "leisure",
                               "day": "Hronu",
                               "window": ["07:00", "20:00"],
-                              "destinationStationId": "station_unmh_spearhead_bed",
-                              "destinationArea": "map_i_unumanuk_household_bedroom",
+                              "destinationArea": "map_i_unumanuk_household",
+                              "wants": ["sit", "chat", "wander"],
                               "activityLabel": "resting at home, off duty"
                         },
                         {
@@ -13450,12 +13537,21 @@
                         },
                         {
                               "id": "home",
+                              "activity": "spendTime",
+                              "obligation": "plan",
+                              "window": ["20:00", "22:00"],
+                              "destinationArea": "map_i_unumanuk_household",
+                              "wants": ["sit", "chat"],
+                              "activityLabel": "at home"
+                        },
+                        {
+                              "id": "sleep",
                               "activity": "sleep",
                               "obligation": "plan",
-                              "window": ["20:00", "07:00"],
+                              "window": ["22:00", "07:00"],
                               "destinationStationId": "station_unmh_spearhead_bed",
                               "destinationArea": "map_i_unumanuk_household_bedroom",
-                              "activityLabel": "home"
+                              "activityLabel": "sleeping"
                         }
                   ],
                   "loreBackground": "The Unumanuk household is crammed well past what it was built for — three generations of Unumanuks plus <suggestion: household detail — which other displaced/immigrant families share the house, and why they ended up here> share the single building, with most of the floor given over to bedrolls rather than beds.",
@@ -13997,12 +14093,12 @@
                   "agenda": [
                         {
                               "id": "dayoff",
-                              "activity": "idle",
+                              "activity": "spendTime",
                               "obligation": "leisure",
                               "day": "Naru",
                               "window": ["08:00", "20:00"],
-                              "destinationStationId": "station_unmh_oddclaw_bed",
-                              "destinationArea": "map_i_unumanuk_household_bedroom",
+                              "destinationArea": "map_i_unumanuk_household",
+                              "wants": ["sit", "chat", "wander"],
                               "activityLabel": "resting at home, off duty"
                         },
                         {
@@ -14045,12 +14141,21 @@
                         },
                         {
                               "id": "home",
+                              "activity": "spendTime",
+                              "obligation": "plan",
+                              "window": ["20:00", "22:00"],
+                              "destinationArea": "map_i_unumanuk_household",
+                              "wants": ["sit", "chat"],
+                              "activityLabel": "at home"
+                        },
+                        {
+                              "id": "sleep",
                               "activity": "sleep",
                               "obligation": "plan",
-                              "window": ["20:00", "08:00"],
+                              "window": ["22:00", "08:00"],
                               "destinationStationId": "station_unmh_oddclaw_bed",
                               "destinationArea": "map_i_unumanuk_household_bedroom",
-                              "activityLabel": "home"
+                              "activityLabel": "sleeping"
                         }
                   ],
                   "loreBackground": "The Unumanuk household is crammed well past what it was built for — three generations of Unumanuks plus <suggestion: household detail — which other displaced/immigrant families share the house, and why they ended up here> share the single building, with most of the floor given over to bedrolls rather than beds.\n\nOddclaw's found claw came from an invasive Nazgraku, one of the escaped mounts of the thwarted Cleaver's Edge horde.",
@@ -14584,12 +14689,14 @@
                   "agenda": [
                         {
                               "id": "dayoff",
-                              "activity": "goToRole",
+                              "activity": "spendTime",
                               "obligation": "leisure",
                               "day": "Kruru",
                               "window": ["07:00", "22:00"],
-                              "destinationRole": "town-square",
                               "destinationArea": "map_hobunji_town",
+                              "wants": ["visit", "chat", "sit", "music"],
+                              "preferRoles": ["town-square"],
+                              "arrivalRole": "town-square",
                               "activityLabel": "day off, relaxing"
                         },
                         {
@@ -19325,7 +19432,7 @@
                               "entries": [
                                     {
                                           "id": "pe_porakaneki_leader_greeting_1",
-                                          "text": "Morning, {{pool:Porakaneki Leader Nicknames}}. Choose your words before you cross our fire.",
+                                          "text": "Morning, {{pool:Porakaneki Leader Nicknames}}. Choose words before you cross our fire.",
                                           "conditions": {
                                                 "weekdays": [],
                                                 "seasons": [],
@@ -19359,7 +19466,7 @@
                                     },
                                     {
                                           "id": "pe_porakaneki_leader_greeting_2",
-                                          "text": "You stand before the Porakaneki, {{pool:Porakaneki Leader Nicknames}}. Speak plainly.",
+                                          "text": "You stand before Porakaneki, {{pool:Porakaneki Leader Nicknames}}. Speak plain.",
                                           "conditions": {
                                                 "weekdays": [],
                                                 "seasons": [],
@@ -19393,7 +19500,7 @@
                                     },
                                     {
                                           "id": "pe_porakaneki_leader_greeting_3",
-                                          "text": "Evening, {{pool:Porakaneki Leader Nicknames}}. Our watch does not sleep.",
+                                          "text": "Evening, {{pool:Porakaneki Leader Nicknames}}. Our watch no sleep.",
                                           "conditions": {
                                                 "weekdays": [],
                                                 "seasons": [],
@@ -19428,7 +19535,7 @@
                                     },
                                     {
                                           "id": "pe_porakaneki_leader_greeting_4",
-                                          "text": "{{playerName}}. Do you bring truth, or another tribe's version of it?",
+                                          "text": "{{playerName}}. You bring truth, or what other tribe say?",
                                           "conditions": {
                                                 "weekdays": [],
                                                 "seasons": [],
@@ -19718,7 +19825,7 @@
                                     "HAT": "dye:CLOTH:smoky_orange",
                                     "PANTS": "dye:CLOTH:deep_green_blue"
                               },
-                              "restingExpression": "frown",
+                              "restingExpression": "smile",
                               "clothingPatterns": {
                                     "defaultClothing": {
                                           "overwear": {
@@ -20248,7 +20355,7 @@
                               ]
                         }
                   ],
-                  "restingExpression": "frown",
+                  "restingExpression": "smile",
                   "clothingPatterns": {
                         "defaultClothing": {
                               "overwear": {

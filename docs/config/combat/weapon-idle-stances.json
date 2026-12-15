@@ -27,7 +27,10 @@
       "pitch": -23,
       "yaw": 104,
       "bodyYaw": -15,
-      "roll": 89
+      "roll": 89,
+      "shoulderRested": true,
+      "shoulderLeadDeg": 5,
+      "shoulderPivotPercent": 70
     },
     "lightWeapon": {
       "x": -0.09,
@@ -36,7 +39,8 @@
       "pitch": 37,
       "yaw": -68,
       "bodyYaw": -40,
-      "roll": -114
+      "roll": -114,
+      "flailLengthScale": 0.6
     },
     "dualWieldMain": {
       "x": -0.09,
@@ -45,15 +49,16 @@
       "pitch": 37,
       "yaw": -68,
       "bodyYaw": -40,
-      "roll": -114
+      "roll": -114,
+      "flailLengthScale": 0.6
     },
     "dualWieldOffhand": {
       "x": 0.13,
       "y": -0.04,
       "z": 0.1,
-      "pitch": 40,
-      "yaw": 88,
-      "roll": -73,
+      "pitch": 37,
+      "yaw": 68,
+      "roll": 114,
       "bodyYaw": -40
     },
     "topHeavyTool": {
@@ -73,6 +78,47 @@
       "yaw": -49,
       "bodyYaw": -8,
       "roll": -96
+    },
+    "torchHold": {
+      "x": -0.15,
+      "y": 0.1472916715500817,
+      "z": 0.198510001727785,
+      "pitch": -90,
+      "yaw": 0,
+      "bodyYaw": 0,
+      "roll": -15,
+      "scale": 0.68,
+      "headRelative": false,
+      "bodySink": 0,
+      "flailLengthScale": 1,
+      "shoulderAim": {
+        "grip": true,
+        "palmNormal": true
+      },
+      "secondaryGrip": {
+        "enabled": false,
+        "percent": 50,
+        "primaryPercent": 50
+      },
+      "dualWield": {
+        "enabled": false
+      },
+      "offhandIdle": {
+        "enabled": false
+      },
+      "elbows": {
+        "left": {
+          "x": 0,
+          "y": -0.10531282069027048,
+          "z": 0.04110563392716065
+        },
+        "right": {
+          "x": 0.002670316618150828,
+          "y": -0.06015679313571905,
+          "z": 0.03473534109483975
+        }
+      },
+      "worldUpright": true
     }
   }
 }

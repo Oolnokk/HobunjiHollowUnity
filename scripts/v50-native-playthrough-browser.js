@@ -12,6 +12,7 @@ module.exports=async function runNativeV50Playthrough(page){
     if(!owner?.records?.length)throw new Error('No playable native V50 story records after successful game generation');
     const THREE=window.THREE,DS=window.DynamicSurfaces;
     const hit=window.DevRandomRuinHitPuzzles,controls=()=>game.getInteractionControls();
+    const xray=window.HeldObjectRenderOrder; // Browser playthrough checks the real rendered V50 floor against the held-weapon x-ray registry.
     const steps=[],sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)); // Brief yields allow browser input callbacks to settle without assuming a software-WebGL frame rate.
     let activeScoreClock=null; // Gives V50's existing 50 ms simulated stage ticks a matching monotonic note-judgment clock.
     const advance=async(frames=30)=>{
@@ -178,28 +179,34 @@ module.exports=async function runNativeV50Playthrough(page){
     };
     const lightBrazier=async (actor,record,stage)=>{
       const sources=hit.debugTorchSources?.()||[];
-      if(!sources.length)fail('V50 braziers need a real lit-torch source',record,stage);
+      if(!sources.length)fail('V50 braziers need a stationary lit fire hazard',record,stage);
       const target=point(actor);
       const ordered=sources.map(object=>({object,p:point(object)}))
         .filter(row=>row.p&&Math.abs(row.p.y-target.y)<2)
         .sort((a,b)=>Math.hypot(a.p.x-target.x,a.p.z-target.z)-Math.hypot(b.p.x-target.x,b.p.z-target.z));
-      if(!ordered.length)fail('no same-story lit-torch source for V50 brazier',record,stage,{target});
-      if(hit.isCarryingTorch())hit.dropTorch();
+      if(!ordered.length)fail('no same-story ignition source for V50 brazier',record,stage,{target});
+      const adventuring=window.AdventuringTools;
+      const torch=adventuring?.entries?.().find(entry=>entry.id==='torch');
+      if(!torch)fail('permanent adventuring torch is unavailable',record,stage);
+      torch.onSelect(); // Equip through the actual tool registry, not a fabricated carried-weapon record.
       await put({...ordered[0].p,y:floorY(record)},record,stage);
-      if(!hit.debugPickupTorch())fail('actual torch pickup callback failed',record,stage,{source:ordered[0].p});
+      // A stowed torch keeps burning. Top it up at the registered same-story source
+      // so a nearly expired flame cannot go out during the scripted move to the target.
+      if(!adventuring.isHoldingTorch()||!hit.debugLightAdventuringTorchAtSource?.(ordered[0].object))
+        fail('could not ready a lit permanent torch',record,stage,{source:ordered[0].p,torch:adventuring.debug});
       await put({...target,y:floorY(record)},record,stage);
       if(!hit.debugIgniteTarget(actor)){
-        const status=hit.snapshot?.()||{}; // Precise CI evidence without a desktop console: distinguish actor mismatch, range and torch expiry.
-        fail('authored brazier rejected actual fire-transfer callback',record,stage,{
+        const status=hit.snapshot?.()||{};
+        fail('authored brazier rejected permanent-torch fire transfer',record,stage,{
           target,actorId:actor.id,
           registered:status.ignitionTargets?.some(entry=>entry.id==='ignite-'+actor.id)||false,
           range:hit.distanceToWorldObject?.(actor),
-          carriedTorch:status.temporaryTorches?.find(torch=>torch.id===status.carryingTorch)||null,
+          permanentTorch:adventuring?.debug,
           ignitionTargets:status.ignitionTargets?.filter(entry=>entry.kind==='brazier').slice(0,20),
         });
       }
-      hit.dropTorch();
-      steps.push({floor:record.floor,stage:stage.id,event:'torch-pickup-and-contact-callback'});
+      adventuring.stow();
+      steps.push({floor:record.floor,stage:stage.id,event:'permanent-torch-fire-hazard-and-contact'});
       await advance(32);
     };
     const solveNative=async(state,record,stage,depth=0)=>{
@@ -257,7 +264,15 @@ module.exports=async function runNativeV50Playthrough(page){
         steps.push({floor:record.floor,stage:stage.id,event:'native-pressure-plate-pushes',count:path.length-1});
       }else fail('unsupported authored V50 activator family',record,stage,{state:state.id,type:actor.userData.activatorType});
       await advance(42);
-      if(!state.solved)fail('authored V50 mechanism did not signal completion',record,stage,{mechanismId:state.id,progress:state.progress,target:state.target});
+      if(!state.solved){
+        const cube=state.object.userData?.linkedCubePuzzleRoot?.userData; // CI distinguishes successful cube input from a sleeping room's mechanism tick.
+        fail('authored V50 mechanism did not signal completion',record,stage,{
+          mechanismId:state.id,progress:state.progress,target:state.target,
+          activeRoom:window.RuinRoomSystem?.debugSnapshot?.().activeRoomId??null,
+          expectedRoom:'v50-f'+record.floor+':'+record.analysis.stages?.[record.solved]?.id,
+          cube:cube?{states:cube.states?.slice(),solved:cube.solved,solveTarget:cube.solveTarget,solveProgress:cube.solveProgress}:null,
+        });
+      }
     };
     const solveFallback=async(stage,record)=>{
       await put({x:stage.x,z:stage.z,y:stage.floorY},record,stage);
@@ -310,6 +325,22 @@ module.exports=async function runNativeV50Playthrough(page){
       }else fail('unknown fallback puzzle type',record,stage,stage.kind);
     };
     for(const record of owner.records){
+      const floorCandidates=[]; // Source recipe-2 meshes are examined from the real generated story, not a test fixture.
+      record.nativeRoot?.traverse?.(mesh=>{
+        if(mesh.isMesh&&mesh.userData?.wallBuilderRecipe==='wallrecipe2.json')floorCandidates.push(mesh);
+      });
+      const registeredFloors=floorCandidates.filter(mesh=>mesh.userData?.hobunjiRuinFloorSurface===true); // Only the authoritative walkable mesh receives floor replay.
+      if(registeredFloors.length!==1)fail('native upper-story floor x-ray registration is absent or ambiguous',record,null,{
+        recipe2Count:floorCandidates.length,registered:registeredFloors.length});
+      const registeredFloor=registeredFloors[0]; // Used by the same compositor and depth registry that held weapons use during gameplay.
+      if(registeredFloor.userData?.hobunjiHeldGroundReplay!==true||xray?.classify?.(registeredFloor)?.ground!==true)
+        fail('actual V50 story floor was not registered for held-weapon ground depth replay',record,null,{
+          registered:registeredFloor.userData?.hobunjiHeldGroundReplay,
+          classification:xray?.classify?.(registeredFloor)});
+      if(!registeredFloor.geometry?.getAttribute?.('normal'))
+        fail('actual V50 story floor has no vertex normals for the elevation-aware x-ray shader',record,null,{
+          geometry:registeredFloor.geometry?.type||null});
+      steps.push({floor:record.floor,event:'actual-native-floor-xray-registered',recipe2Meshes:floorCandidates.length});
       const walk=layout(record);
       const entry=record.route.tiles[0],floorStart={x:entry?.[0]+.5,z:entry?.[1]+.5};
       const first=record.analysis.stages[0],startRoom=window.RuinV50NativeFloors.nativeRoom(first,record.place);

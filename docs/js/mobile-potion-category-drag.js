@@ -7,17 +7,16 @@
   const ROOT_MODE = 'potion-contextual-root'; // Used to bypass the legacy Medicine/Utility branch rules in game.js.
   const BUFF_MODE = 'potion-contextual-buffs'; // Used by the shared arch while browsing buff bottles.
   const FLASK_MODE = 'potion-contextual-flasks'; // Used by the shared arch while browsing throwable flasks.
-  const MAX_ITEM_SCAN = 512; // Safety cap used only for contextual restoratives absent from the legacy potion hierarchy.
-  const DRINK_RESTORE_PAD_MS = 40; // Keeps the bottle visible through the last authored drink-animation frames.
+  const FLASK_RECALL_DRAG_PX = 6; // Ignore small pointer jitter at a recalled flask gateway, matching the tool selector's movement tolerance.
   const TAP_BANDAGE_MAX_MS = 300; // Used to distinguish a deliberate quick tap from a held Potion Select browse.
 
   let installed = false; // Guards the proxy against duplicate installation from load-order retries.
   let stage = null; // Tracks which custom potion view owns the shared arch for release/navigation handling.
   let selectionOriginSlot = null; // Combat slot that was out when the current Potion Select hold began.
-  let temporarySelection = null; // Bottle temporarily replacing the remembered combat slot until it is consumed/thrown.
-  let restoreTimer = null; // Delayed drink restore so the weapon does not reappear before the swig animation finishes.
   let selectHeldPotion = () => false; // Assigned during install; wheel entries call this shared exact-stack commit bridge.
   let lastRootOrder = []; // Exposed through diagnostics so mobile testing can verify clockwise ordering without DevTools.
+  let flaskRecallPointerOrigin = null; // Suppresses incidental motion only until deliberate post-gateway movement or a scroll.
+  let lastFlaskRecipeId = null; // Independent flask recall by recipe, surviving potency changes and later drinks.
   let lastSelection = null; // Exposed through diagnostics to report the most recent committed bottle and commit path.
   let lastRestore = null; // Exposed through diagnostics to verify temporary potion handoff and exact combat-slot restoration.
   let lastError = null; // Exposed through diagnostics when a displayed potion cannot be resolved/restored.
@@ -60,53 +59,6 @@
     if (actions.includes('shoot') || actions.includes('ammo_select')) return 'ranged';
     if (actions.includes('cut') || actions.includes('slash')) return 'weapon';
     return null;
-  }
-
-  function drinkRestoreDelayMs() {
-    const animation = window.HeldActionAnimations?.drink;
-    if (!animation) return 0;
-    const durationS = Math.max(0.1, Number(animation.durationS) || 0.95);
-    const strikeFrac = Math.max(0, Math.min(1, Number(animation.strikeFrac) || 0.62));
-    return Math.max(0, Math.round(durationS * (1 - strikeFrac) * 1000) + DRINK_RESTORE_PAD_MS);
-  }
-
-  function restorePreviousEquipment(reason, itemKey) {
-    if (!temporarySelection || (itemKey && temporarySelection.itemKey !== itemKey)) return false;
-    if (restoreTimer) { clearTimeout(restoreTimer); restoreTimer = null; }
-    const pending = temporarySelection;
-    temporarySelection = null;
-    const switchButton = document.getElementById('btnWeaponSwitch');
-    if (!pending.priorSlot || !switchButton?.click) {
-      lastError = `Potion Select consumed ${pending.label}, but could not restore the previous combat slot.`;
-      lastRestore = { ok:false, reason, itemKey:pending.itemKey, priorSlot:pending.priorSlot, restoredSlot:currentCombatSlot(), at:Date.now() };
-      return false;
-    }
-
-    // From item mode the existing combat quick-switch first re-enters a combat
-    // slot. If that is the opposite slot, one additional click returns to the
-    // exact melee/ranged slot that was active before Potion Select.
-    switchButton.click();
-    let restoredSlot = currentCombatSlot();
-    if (restoredSlot !== pending.priorSlot) {
-      switchButton.click();
-      restoredSlot = currentCombatSlot();
-    }
-    const ok = restoredSlot === pending.priorSlot;
-    lastRestore = { ok, reason, itemKey:pending.itemKey, priorSlot:pending.priorSlot, restoredSlot, at:Date.now() };
-    lastError = ok ? null : `Potion Select could not return to ${pending.priorSlot} after ${reason}.`;
-    return ok;
-  }
-
-  function scheduleDrinkRestore(itemKey) {
-    if (!temporarySelection || temporarySelection.itemKey !== itemKey) return false;
-    const delayMs = drinkRestoreDelayMs();
-    if (!(delayMs > 0)) return restorePreviousEquipment('drink', itemKey);
-    if (restoreTimer) clearTimeout(restoreTimer);
-    restoreTimer = setTimeout(() => {
-      restoreTimer = null;
-      restorePreviousEquipment('drink', itemKey);
-    }, delayMs);
-    return true;
   }
 
   function wheelEntry(entry, className = 'potion-contextual') {
@@ -155,12 +107,9 @@
 
     installed = true;
     const baseOpenEntries = arc.openEntries.bind(arc); // Used to render every custom potion view on the existing shared arch.
-    const baseOpenPotions = arc.openPotions.bind(arc); // Used invisibly to reach game.js's authoritative exact-item-key potion callbacks.
-    const baseOpenItem = arc.openItem.bind(arc); // Fallback for contextual Stamina/Footing restoratives absent from the legacy hierarchy.
-    const baseScrollItem = arc.scrollItem.bind(arc); // Fallback navigation verified against the actual active item-arc slot.
-    const baseScrollEntries = arc.scrollEntries.bind(arc); // Used for custom movement and invisible legacy exact-key routing.
+    const baseScrollEntries = arc.scrollEntries.bind(arc); // Used for custom movement.
     const baseMovePointer = arc.movePointer.bind(arc); // Used by mobile drag and pointer-held Potion Select.
-    const baseCommit = arc.commit.bind(arc); // Commits either our custom entry or game.js's legacy exact-key item callback.
+    const baseCommit = arc.commit.bind(arc); // Commits the highlighted custom entry.
     const baseClose = arc.close.bind(arc); // Used to close custom roots/categories and hidden commit bridges.
 
     const spacerStyle = document.createElement?.('style'); // Keeps balance-only root slots in layout while making them invisible/non-interactive.
@@ -182,6 +131,7 @@
     }
 
     function closeSelector() {
+      flaskRecallPointerOrigin = null;
       stage = null;
       selectionOriginSlot = null;
       rootOpenedAt = 0;
@@ -189,16 +139,34 @@
       baseClose();
     }
 
+    function strongestOwnedFlasks(entries) {
+      const byRecipe = new Map(); // Keeps one visible throwable per recipe without changing actual inventory stacks or the legacy exact-key selector.
+      for (const entry of entries || []) {
+        const payload = entryPayload(entry); // Reads either registered or dynamically brewed flask potency metadata.
+        const recipeId = payload?.recipeId; // Identifies a flask type across its different potency item keys.
+        const tier = Number(payload?.potencyTier) || 0; // Higher numeric potency wins within the same flask type.
+        if (!recipeId || !(Number(entry?.count) > 0)) continue;
+        const previous = byRecipe.get(recipeId); // Used to replace a weaker displayed entry with its strongest owned counterpart.
+        if (!previous || tier > (Number(entryPayload(previous)?.potencyTier) || 0)) byRecipe.set(recipeId, entry);
+      }
+      return [...byRecipe.values()];
+    }
+
     function currentCategoryEntries(kind) {
       const state = A.potionCategoryState() || {};
       if (kind === 'buffs') return state.buffs?.items || [];
-      return state.flasks?.items || [];
+      return strongestOwnedFlasks(state.flasks?.items || []); // Flasks show only the strongest owned potency for each recipe type.
     }
 
     function openCategory(kind) {
+      flaskRecallPointerOrigin = null; // Every category transition gets a fresh pointer gesture anchor.
       const raw = currentCategoryEntries(kind);
       const itemEntries = raw.map(entry => wheelEntry(entry, `potion-contextual potion-${kind}-item`)).filter(Boolean);
-      const cancel = { id:'cancel', icon:'✕', label:'Cancel', className:'potion-cancel', active:true, disabled:false, onSelect:closeSelector };
+      const remembered = kind === 'flasks' && lastFlaskRecipeId
+        ? raw.find(entry => entryPayload(entry)?.recipeId === lastFlaskRecipeId) : null; // Resolve the strongest currently owned stack.
+      const recalledEntry = remembered && itemEntries.find(entry => entry.id === remembered.itemKey); // Only a visible entry may override Cancel.
+      if (recalledEntry) recalledEntry.active = true;
+      const cancel = { id:'cancel', icon:'✕', label:'Cancel', className:'potion-cancel', active:!recalledEntry, disabled:false, onSelect:closeSelector };
       // Buffs extend farther counterclockwise from their left gateway; flasks
       // extend farther clockwise from their right gateway. Cancel occupies the
       // gateway edge so the same continued scroll direction enters the items.
@@ -206,7 +174,7 @@
       stage = kind;
       baseOpenEntries(kind === 'buffs' ? BUFF_MODE : FLASK_MODE, entries);
       markEntryIds();
-      return true;
+      return !!recalledEntry; // Tell pointer navigation not to overwrite a remembered highlight on the gateway event.
     }
 
     function contextualRootEntries() {
@@ -214,9 +182,7 @@
       const categoryState = A.potionCategoryState() || {};
       const contextual = context.reverse().map(entry => wheelEntry(entry)).filter(Boolean); // Highest-scored restorative ends nearest Cancel.
       const buffs = categoryState.buffs?.items || [];
-      const flasks = categoryState.flasks?.items || [];
       const buffGateway = buffs.length ? { id:'buffs', icon:'✨', label:'Buffs', className:'potion-category potion-buff-gateway', disabled:false, onSelect:() => openCategory('buffs') } : null;
-      const flaskGateway = flasks.length ? { id:'flasks', icon:'🫙', label:'Flasks', className:'potion-category potion-flask-gateway', disabled:false, onSelect:() => openCategory('flasks') } : null;
       const cancel = { id:'cancel', icon:'✕', label:'Cancel', className:'potion-cancel', active:true, disabled:false, onSelect:closeSelector };
 
       // With no currently useful medicine, keep Cancel physically at the same
@@ -227,14 +193,19 @@
             ...(buffGateway ? [buffGateway] : []),
             ...contextual,
             cancel,
-            ...(flaskGateway ? [flaskGateway] : []),
+
           ]
-        : [buffGateway || rootSpacer('left'), cancel, flaskGateway || rootSpacer('right')];
+        : [buffGateway || rootSpacer('left'), cancel, rootSpacer('right')];
       lastRootOrder = entries.filter(entry => !String(entry.id).startsWith('spacer-')).map(entry => entry.label);
       return entries;
     }
 
     function openRoot() {
+      if (window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.() || window.AlchemyFlasks?.isQuickFlaskActive?.()) {
+        closeSelector(); // A second potion gesture cannot start bandaging or replace the active drink.
+        return false;
+      }
+      flaskRecallPointerOrigin = null;
       stage = 'root';
       selectionOriginSlot = currentCombatSlot();
       rootOpenedAt = performance.now();
@@ -257,65 +228,14 @@
     function maybeEnterGateway(pointerX = null, pointerY = null) {
       if (stage !== 'root') return false;
       const id = activeId();
-      if (id !== 'buffs' && id !== 'flasks') return false;
+      if (id !== 'buffs') return false;
       const slot = activeSlot();
       if (slot?.classList.contains('blocked')) return false;
-      openCategory(id);
-      if (Number.isFinite(pointerX) && Number.isFinite(pointerY)) baseMovePointer(pointerX, pointerY);
-      return true;
-    }
-
-    function legacyRouteForItem(itemKey) {
-      const state = A.potionCategoryState() || {};
-      const routes = [
-        { category:'healing', items:state.healing?.usefulItems || [], branchDir:-1, categoryDir:-1, cancelAtStart:true },
-        { category:'cures', items:state.cures?.usefulItems || [], branchDir:-1, categoryDir:1, cancelAtStart:false },
-        { category:'buffs', items:state.buffs?.items || [], branchDir:1, categoryDir:-1, cancelAtStart:true },
-        { category:'flasks', items:state.flasks?.items || [], branchDir:1, categoryDir:1, cancelAtStart:false },
-      ];
-      return routes.find(route => route.items.some(item => item.itemKey === itemKey)) || null;
-    }
-
-    function commitViaLegacyExactKey(itemKey) {
-      const route = legacyRouteForItem(itemKey);
-      if (!route) return false;
-      const itemIndex = route.items.findIndex(item => item.itemKey === itemKey);
-      if (itemIndex < 0) return false;
-
-      // game.js's legacy potion item entries call its private
-      // _selectHeldInventoryKey(entry.itemKey). Traverse that hierarchy in one
-      // synchronous turn, then commit the exact authored key before the browser
-      // can paint the temporary legacy nodes.
-      baseOpenPotions();
-      baseScrollEntries(route.branchDir);
-      baseScrollEntries(route.categoryDir);
-      const direction = route.cancelAtStart ? 1 : -1;
-      const steps = route.cancelAtStart ? itemIndex + 1 : route.items.length - itemIndex;
-      for (let step = 0; step < steps; step++) baseScrollEntries(direction);
-      baseCommit();
-      return true;
-    }
-
-    function activeItemArcLabel() {
-      // Unlike #itemName, this node is rebuilt synchronously from the same
-      // activeItemIndex that commit() will use, so it cannot verify one stack
-      // while another stack is actually selected underneath it.
-      const slot = document.querySelector('.arc-slot.arc-active:not(.arc-arrow):not(.shared-selection-exit-ghost)');
-      return normalized(slot?.querySelector?.('.arc-label')?.textContent || slot?.getAttribute?.('aria-label') || slot?.title || slot?.textContent);
-    }
-
-    function commitViaItemArc(targetLabel) {
-      baseOpenItem();
-      let found = activeItemArcLabel() === targetLabel;
-      for (let scans = 0; !found && scans < MAX_ITEM_SCAN; scans++) {
-        baseScrollItem(1);
-        found = activeItemArcLabel() === targetLabel;
+      const recalled = openCategory(id); // The gateway event is not a new choice inside the sub-arch.
+      if (Number.isFinite(pointerX) && Number.isFinite(pointerY)) {
+        if (recalled) flaskRecallPointerOrigin = {x:pointerX,y:pointerY};
+        else baseMovePointer(pointerX, pointerY);
       }
-      if (!found) {
-        baseClose();
-        return false;
-      }
-      baseCommit();
       return true;
     }
 
@@ -328,49 +248,57 @@
       }
 
       const priorSlot = selectionOriginSlot || currentCombatSlot();
+      flaskRecallPointerOrigin = null;
       stage = null;
       baseClose();
 
-      // Buffs, flasks, Healing potions, and Cures use game.js's authoritative
-      // exact-key callback. Stamina/Footing restoratives are not represented in
-      // that old hierarchy, so only those use the ordinary item arc fallback.
-      let commitPath = 'legacy-exact';
-      let committed = commitViaLegacyExactKey(entry.itemKey);
-      if (!committed) {
-        commitPath = 'item-arc';
-        committed = commitViaItemArc(targetLabel);
-      }
-      if (!committed) {
+      const bridge = window.HobunjiDrunkGameplayBridge;
+      if (bridge?.isQuickPotionActive?.()) {
         selectionOriginSlot = null;
-        lastError = `Potion Select displayed ${targetLabel}, but could not resolve its exact inventory stack.`;
+        lastError = 'A quick potion is already being consumed.';
         return false;
       }
+      if (entryDefinition(entry)?.useMode === 'drink') {
+        const itemKey = entry.itemKey;
+        selectionOriginSlot = null;
+        const queued = bridge?.queueQuickPotion?.(itemKey, outcome => {
+          lastRestore = { itemKey, priorSlot, restoredSlot: currentCombatSlot(),
+            reason: outcome.reason, ok: outcome.ok, at: Date.now() };
+          lastError = outcome.ok ? null : 'Quick potion did not consume: ' + outcome.reason;
+        });
+        if (!queued) {
+          lastError = 'Quick potion unavailable: ' + targetLabel;
+          return false;
+        }
+        lastSelection = { itemKey, label: targetLabel, priorSlot, commitPath: 'animated-quick-drink', at: Date.now() };
+        lastRestore = null;
+        lastError = null;
+        return true;
+      }
 
-      lastSelection = { itemKey:entry.itemKey, label:targetLabel, priorSlot, commitPath, at:Date.now() };
-      temporarySelection = { itemKey:entry.itemKey, label:targetLabel, priorSlot, selectedAt:Date.now() };
+      // Throwable flasks use the normal item-mode aim/throw controls, with native exact-slot restoration.
+      const itemKey = entry.itemKey;
       selectionOriginSlot = null;
+      if (entryDefinition(entry)?.useMode !== 'throw' || !window.AlchemyFlasks?.selectQuickFlask?.(itemKey, outcome => {
+        lastRestore = { itemKey, priorSlot: outcome.priorSlot, restoredSlot: outcome.restored ? outcome.priorSlot : null,
+          reason: outcome.reason, ok: outcome.ok, restored: outcome.restored, at: Date.now() };
+        lastError = outcome.ok && !outcome.restored ? 'Flask thrown but previous weapon was not restored.' : null;
+      })) {
+        lastError = 'Quick flask unavailable: ' + targetLabel;
+        return false;
+      }
+      lastFlaskRecipeId = entryPayload(entry)?.recipeId || null; // Only successful native flask selection changes recall.
+      lastSelection = { itemKey, label: targetLabel, priorSlot, commitPath: 'quick-flask', at: Date.now() };
+      lastRestore = null;
       lastError = null;
       return true;
     };
-
-    if (!A.__contextualPotionRestoreHooked && typeof A.drinkPotion === 'function') {
-      const originalDrinkPotion = A.drinkPotion;
-      A.drinkPotion = function contextualPotionRestoreDrink(itemKey, ...args) {
-        const result = originalDrinkPotion.call(this, itemKey, ...args);
-        if (result?.ok) scheduleDrinkRestore(itemKey);
-        return result;
-      };
-      Object.defineProperty(A, '__contextualPotionRestoreHooked', { value:true, configurable:true });
-    }
-
-    document.addEventListener?.('hobunji-alchemy-change', event => {
-      if (event?.detail?.type === 'flask-release') restorePreviousEquipment('flask-release', event.detail.itemKey);
-    });
 
     const overrides = {
       openPotions() { return openRoot(); },
       scrollEntries(dir) {
         if (!stage) return baseScrollEntries(dir);
+        if (Number(dir)) flaskRecallPointerOrigin = null; // A real wheel/key/controller step must take precedence over pointer recall.
         if (stage === 'root' && Number(dir)) rootNavigated = true;
         const moved = baseScrollEntries(dir);
         markEntryIds();
@@ -379,6 +307,10 @@
         return moved;
       },
       movePointer(x, y) {
+        if (stage === 'flasks' && flaskRecallPointerOrigin) {
+          if (Math.hypot(x - flaskRecallPointerOrigin.x, y - flaskRecallPointerOrigin.y) <= FLASK_RECALL_DRAG_PX) return true;
+          flaskRecallPointerOrigin = null; // Deliberate motion resumes normal absolute-angle browsing.
+        }
         const rootGesture = stage === 'root';
         const result = baseMovePointer(x, y);
         markEntryIds();
@@ -432,11 +364,13 @@
       stage,
       active:activeLabel(),
       selectionOriginSlot,
-      temporarySelection:temporarySelection && { ...temporarySelection },
+      temporarySelection:window.AlchemyFlasks?.quickSelectionSnapshot?.() || null,
       rootOrder:lastRootOrder.slice(),
       contextual:(A.contextualRestoratives() || []).map(entry => ({ itemKey:entry.itemKey, label:inventoryLabel(entry), score:entry.score, count:entry.count })),
       buffs:currentCategoryEntries('buffs').map(entry => ({ itemKey:entry.itemKey, label:inventoryLabel(entry), count:entry.count })),
       flasks:currentCategoryEntries('flasks').map(entry => ({ itemKey:entry.itemKey, label:inventoryLabel(entry), count:entry.count })),
+      flaskCandidates:(A.potionCategoryState()?.flasks?.items || []).length, // Lets mobile diagnostics verify that hidden weaker potencies were not deleted.
+      lastFlaskRecipeId,
       lastSelection:lastSelection && { ...lastSelection },
       lastRestore:lastRestore && { ...lastRestore },
       tapBandageMaxMs:TAP_BANDAGE_MAX_MS,
@@ -445,13 +379,19 @@
     });
     const isTapBandageWindowOpen = () => stage === 'root' && rootOpenedAt > 0 && !rootNavigated
       && Math.max(0, performance.now() - rootOpenedAt) <= TAP_BANDAGE_MAX_MS; // Lets controller gameplay preserve pre-existing movement/look until a Potion Select gesture becomes a deliberate hold.
-    window.ContextualPotionSelector = Object.freeze({ diagnostics, open:openRoot, restorePreviousEquipment, isTapBandageWindowOpen });
+    window.ContextualPotionSelector = Object.freeze({ diagnostics, open:openRoot, isTapBandageWindowOpen });
     window.MobilePotionTapNavigation = window.ContextualPotionSelector; // Compatibility alias for existing mobile debug probes.
     window.MobilePotionCategoryDrag = window.ContextualPotionSelector; // Compatibility alias for the legacy script name.
     return true;
   }
 
-  // Handles script-order races via the shared SceneReadyPoller (see its own
-  // header comment) rather than another one-off setInterval.
-  if (!install() && window.SceneReadyPoller) window.SceneReadyPoller.pollUntilReady(install, 10000, 50);
+  function ensureReady() {
+    if (!window.SceneReadyPoller?.ensureInstalled) return install();
+    return window.SceneReadyPoller.ensureInstalled('contextual-potion-selector', install, {timeoutMs:10000,intervalMs:50});
+  }
+  if (!ensureReady()) {
+    // The arc owner publishes after its game-init dependency injection, even after a startup timeout.
+    const onArcReady = () => ensureReady();
+    document.addEventListener?.('hobunji-action-arc-ready', onArcReady, {once:true});
+  }
 })();

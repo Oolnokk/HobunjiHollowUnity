@@ -430,8 +430,9 @@
     mesh.castShadow = false;
     mesh.receiveShadow = false;
     mesh.raycast = () => {};
+    const glyphInk = window.FurnitureDecalInk?.decorate?.(mesh, record.glyphInk); // Static recolored glyph takes precedence over state-driven puzzle glow.
     const glow = normalizeGlow(record.glow);
-    if (glow) {
+    if (glow && !glyphInk) {
       mesh.userData.decalGlow = glow;
       mesh.userData.decalGlowOverlay = true; // Pixel Probe and in-game reports can distinguish a live glow from an ordinary opaque decal.
       material.color.set(glow.off[0]);
@@ -445,6 +446,7 @@
           #endif
         `); // PNG alpha forms the luminous glyph; dark image RGB cannot extinguish it.
       };
+      window.HobunjiNodePorts?.mapAlphaOnly(material); // WebGPURenderer twin.
       mesh.renderOrder = 2; // Bright markings draw over the textured stone without changing its pixels or tint.
       (group.userData.glowDecalMeshes ||= []).push(mesh);
     }
@@ -458,6 +460,7 @@
     const basis = new THREE.Matrix4().makeBasis(basisU, basisV, normal);
     mesh.quaternion.setFromRotationMatrix(basis);
     mesh.rotateZ(transform.rotationDeg * DEG);
+    if (partMesh.userData?.billboardSurface) mesh.frustumCulled = false; // Camera-facing transparent decals must not disappear when the parent geometry is edge-on.
     partMesh.add(mesh);
     return mesh;
   }

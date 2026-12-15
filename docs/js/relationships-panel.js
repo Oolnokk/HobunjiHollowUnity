@@ -555,13 +555,50 @@
     return report;
   }
 
+  // Dialogue memory also belongs to temporary visitors and quest actors.
+  // Only canonical NPCs and relationship-capable generated walkers qualify.
+  function relationshipRoster() {
+    const dialogue = window.DialogueContent;
+    const records = new Map((deps?.getNpcRecords?.() || []).filter(rec => rec?.id && rec.relationship !== false).map(rec => [rec.id, rec])); // Canonical roster independent of the active area.
+    const walkers = new Map(); // Live profiles and generated family members, indexed once per render.
+    for (const walker of deps?.npcWalkers || []) {
+      const rec = walker?.rec;
+      if (!rec?.id || walker._doorstepVisitor || rec.relationship === false) continue;
+      walkers.set(rec.id, walker);
+      if (rec.relationship && !records.has(rec.id)) records.set(rec.id, rec);
+    }
+    const ids = new Set(window.SpouseSocialLife?.relatedNpcIds?.() || []); // Married relatives appear even before meeting.
+    for (const [id, state] of dialogue?.npcDlgState || []) {
+      if (!state?.memory?.length) continue;
+      if (!records.has(id)) {
+        // A carried infant or temporarily unloaded child may have no live walker.
+        const child = window.RomanceFamily?.wardrobeRecordFor?.(id);
+        if (child?.id === id && child.isChild && child.relationship) records.set(id, child);
+      }
+      if (records.has(id)) ids.add(id);
+    }
+    return [...ids].map(npcId => {
+      const walker = walkers.get(npcId);
+      return { npcId, rec: walker?.rec || records.get(npcId), profile: walker?.profile };
+    });
+  }
+
+  function debugRoster() {
+    const shown = relationshipRoster().map(entry => entry.npcId); // Used to diagnose admitted and excluded dialogue IDs.
+    const shownSet = new Set(shown);
+    const hidden = [...(window.DialogueContent?.npcDlgState || [])]
+      .filter(([id, state]) => state?.memory?.length && !shownSet.has(id)).map(([id]) => id);
+    const report = { shown, hidden };
+    window.__farmLog?.(`[Relationships] Roster ${JSON.stringify(report)}`, 'info', 'ui');
+    return report;
+  }
+
   function renderRelationshipsPanel() {
     const list = document.getElementById('relationshipsList');
     if (!list) return;
     ensureKeepsakeStyles();
     list.innerHTML = '';
-    const dlgState = window.DialogueContent?.npcDlgState;
-    const knownIds = dlgState ? [...dlgState.keys()].filter(id => (dlgState.get(id).memory || []).length > 0) : [];
+    const roster = relationshipRoster(); // Used for both the empty state and personal relationship rows.
     const factions = window.NpcFavorBalance?.factionStandings?.() || []; // Group standings have their own rank; individual friendship is never copied to other members.
     if (factions.length) {
       const section = document.createElement('div'); // Renders standing in the existing Relationships tab for mobile/controller players.
@@ -580,26 +617,23 @@
       }
       list.appendChild(section);
     }
-    if (!knownIds.length) {
+    if (!roster.length) {
       if (!factions.length) list.innerHTML = '<div class="delivery-row"><span class="dr-icon">💬</span><span class="dr-name">You haven\'t talked to anyone yet.</span><span class="dr-eta">—</span></div>';
       return;
     }
-    knownIds
-      .map(npcId => {
-        const walker = deps.npcWalkers.find(w => w.rec?.id === npcId);
-        return { npcId, rec: walker?.rec, profile: walker?.profile, ...window.ProceduralTasks.friendshipTierProgress(npcId) };
-      })
-      .sort((a, b) => b.favor - a.favor)
-      .forEach(({ npcId, rec, profile, tier, favor, next }) => {
+    roster
+      .map(entry => ({ ...entry, relation: window.SpouseSocialLife?.relationshipFor?.(entry.npcId) || null, ...window.ProceduralTasks.friendshipTierProgress(entry.npcId) }))
+      .sort((a, b) => Number(b.relation === 'Spouse') - Number(a.relation === 'Spouse') || b.favor - a.favor)
+      .forEach(({ npcId, rec, profile, tier, favor, next, relation }) => {
         ensureChathead(npcId, profile);
-        const name = rec?.name || npcId;
+        const name = rec?.name || npcId.split('_').map(part => part.charAt(0).toUpperCase() + part.slice(1)).join(' '); // Missing remote walker records still render readable family names.
         const favorDisplay = Math.round(favor * 10) / 10;
         const progressNote = next != null ? `${Math.round((next - favor) * 10) / 10} favor to Tier ${tier + 1}` : 'max tier';
         // Same renderer the dialogue box's heart readout uses (see
         // dialogue-content.js's renderRelationshipHearts) — the Friendship
         // Tier label and this heart row are two views of the identical
         // favor number/scale, not separate trackers.
-        const heartsHtml = window.DialogueContent?.renderRelationshipHearts?.(rec) || '';
+        const heartsHtml = rec ? window.DialogueContent?.renderRelationshipHearts?.(rec) || '' : ''; // An absent visitor may not have an active NPC walker.
         const rapport = Math.max(0, Math.min(100, Number(window.NpcRapport?.get?.(npcId) || 0))); // Used to render the NPC's temporary daily social affinity without altering permanent friendship sorting.
         const rapportPct = Number.isFinite(rapport) ? rapport : 0; // Used as the clamped width/value for the 0–100 rapport bar.
         const row = document.createElement('div');
@@ -610,10 +644,11 @@
             ${chatheadIconHtml(npcId)}
             <div class="sh-info">
               <div class="sh-name">${deps.esc(name)} — Friendship Tier ${tier}${heartsHtml ? ` ${heartsHtml}` : ''}</div>
+              ${relation ? `<div class="sh-desc" style="font-weight:700;margin:3px 0">${relation === 'Spouse' ? '💍' : '🏡'} ${deps.esc(relation)}</div>` : ''}
               <div class="sh-desc">${favorDisplay} favor (${progressNote})</div>
               <div class="sh-desc" style="margin-top:5px;display:flex;align-items:center;gap:7px">
-                <span style="min-width:78px">Rapport ${Math.round(rapportPct)}/100</span>
-                <span role="progressbar" aria-label="Daily rapport" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(rapportPct)}" style="display:inline-block;flex:1;min-width:72px;max-width:190px;height:7px;border:1px solid rgba(255,255,255,.2);border-radius:999px;overflow:hidden;background:rgba(0,0,0,.2)">
+                <span style="min-width:78px">Bonding ${Math.round(rapportPct)}/100</span>
+                <span role="progressbar" aria-label="Daily bonding" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(rapportPct)}" style="display:inline-block;flex:1;min-width:72px;max-width:190px;height:7px;border:1px solid rgba(255,255,255,.2);border-radius:999px;overflow:hidden;background:rgba(0,0,0,.2)">
                   <span style="display:block;height:100%;width:${rapportPct}%;background:currentColor;opacity:.72"></span>
                 </span>
               </div>
@@ -657,5 +692,6 @@
     registerKeepsakeProvider,
     getKeepsakesForNpc,
     debugKeepsakes,
+    debugRoster,
   };
 })();

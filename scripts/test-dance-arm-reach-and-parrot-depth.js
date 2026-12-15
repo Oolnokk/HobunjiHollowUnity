@@ -46,12 +46,13 @@ function near(actual, expected, message) { assert(Math.abs(actual - expected) < 
 for (const beat of [0, 0.25, 0.5, 0.75, -0.5]) {
   const left = socket('left'), right = socket('right'); // Each trial starts at the ordinary resting wrist pose.
   const rig = { armLengthForSide, group: { getObjectByName: name => name === left.name ? left : right } }; // Supplies identical anatomy to the player and NPC adapters.
+  left.parent = right.parent = rig.group; // The real hand sockets are children of this rig, which the new compositor checks before reusing a pose.
   const walker = { root: {}, state: 'idle', avatarHeight: 1.062, avatarGroup: { userData: { proceduralHandRig: rig } }, rec: { id: 'mashtzarr' } }; // A large portrait must not enlarge the arm lift.
   const target = { socialDance: { armStyle: 'overhead-punch' } }; // Exercises the reported dance arm style.
   const entry = { walker, left, right, session: null, handPoseState: {} }; // Mirrors the NPC sentinel's per-dancer record.
   const state = { handBaseRefreshes: 0, handBaseReuses: 0, handApplications: 0 }; // Tracks idempotent repeated draw behavior.
   const npcSource = read('npc-dance-presentation-runtime'); // Tests the final NPC presentation owner.
-  const helpers = ['arrivedForSocialPose', 'walkerDimensions', 'socketsFor', 'socketMatchesAppliedPose', 'baselineForSide', 'rememberAppliedPose', 'lateHandPose']; // Dependencies needed for a real late NPC hand update.
+  const helpers = ['arrivedForSocialPose', 'walkerDimensions', 'socketsFor', 'socketMatchesAppliedPose', 'baselineForSide', 'rememberAppliedPose', 'releaseHandPose', 'lateHandPose']; // Dependencies needed for a real late NPC hand update.
   const context = { state, global: { SocialRhythmClock: { dancerBeatAt: () => beat } }, nowMs: () => 0, entry, target }; // Keeps rhythm deterministic across repeated passes.
   vm.runInNewContext(helpers.map(name => functionSource(npcSource, name)).join('\n') + '\nlateHandPose(entry, target); lateHandPose(entry, target);', context);
   const expected = {}; // Reused below to compare both live adapters against the same envelope.
@@ -64,13 +65,26 @@ for (const beat of [0, 0.25, 0.5, 0.75, -0.5]) {
   }
   near(left.position.y - 0.3, expected.left - 0.3, 'Mashtzarr lift is independent of portrait padding');
   left.position.y = right.position.y = 0.3;
-  const playerState = { handRig: rig, handBase: null, handApplications: 0 }; // Uses the same rig with the player dance layer.
-  const playerSource = read('social-action-dance-runtime'); // Tests the player sentinel's real pose function too.
-  vm.runInNewContext(['captureHandBase', 'applyHandLayer'].map(name => functionSource(playerSource, name)).join('\n') + '\napplyHandLayer(); applyHandLayer();', {
-    state: playerState, now: () => 0, clock: () => ({ beat, info: target.socialDance }), dimensions: () => ({ width: 0.9, height: 1.062 }),
+  const playerState = { handApplications: 0, poseConflicts: 0 }; // Player's live render transaction, not a private baseline cache.
+  const playerSource = read('social-action-dance-runtime');
+  const playerGlobal = {};
+  vm.runInNewContext(read('rig-transform-layers'), { window: playerGlobal });
+  const compositor = playerGlobal.ActorRigCompositor;
+  const apply = vm.runInNewContext(functionSource(playerSource, 'applyHandLayer') + '\napplyHandLayer;', {
+    state: playerState, global: playerGlobal, POSE_OWNER: 'player-social-dance', discoverHandRig: () => rig,
+    dimensions: () => ({ width: 0.9, height: 1.062 }),
   });
-  near(left.position.y, expected.left, 'player left punch matches NPC reach');
-  near(right.position.y, expected.right, 'player right punch matches NPC reach');
+  for (let pass = 0; pass < 2; pass++) {
+    const undo = [];
+    assert(apply({ beat, info: target.socialDance }, undo));
+    assert.equal(compositor.getDebug().activeRenderPoses, 2);
+    near(left.position.y, expected.left, 'player left punch matches NPC reach');
+    near(right.position.y, expected.right, 'player right punch matches NPC reach');
+    while (undo.length) undo.pop()();
+    near(left.position.y, 0.3, 'player left wrist restores before next pass');
+    near(right.position.y, 0.3, 'player right wrist restores before next pass');
+    assert.equal(compositor.getDebug().activeRenderPoses, 0);
+  }
 }
 
 const windowObject = {}; // Hosts the real outline-occluder registry for a fake renderer.

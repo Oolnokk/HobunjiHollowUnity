@@ -80,6 +80,26 @@ for (const [key, def] of Object.entries(AC.ARTIFACTS)) {
   for (const other of Object.values(AC.ARTIFACTS)) if (def.weight < other.weight) assert(def.sellPrice > other.sellPrice, 'rarer artifacts always sell for more');
 }
 assert.equal(Object.entries(frequencies).filter(([key]) => key.endsWith('Coin')).reduce((sum, [, qty]) => sum + qty, 0), 156, 'coins account for 78% of top-tier draws');
+// Deterministic probability sweep: both cultures' rarest eligible artifact gets a larger share of bonus draws.
+for (const culture of ['harlyao', 'hachutu']) for (const tier of [1, 2, 3, 4]) {
+  const eligible = Object.entries(AC.ARTIFACTS).filter(([key, def]) => key.startsWith(culture) && def.tier <= tier);
+  if (eligible.length < 2 || eligible.every(([, def]) => def.weight === eligible[0][1].weight)) continue;
+  const rareKey = eligible.slice().sort((a, b) => a[1].weight - b[1].weight)[0][0];
+  const fractions = [false, true].map(bonus => {
+    let total = 0, rare = 0;
+    for (let percentile = 0; percentile < 1000; percentile++) {
+      let calls = 0;
+      context.GameRandom.random = () => calls++ === 0 ? 0 : (percentile + .5) / 1000;
+      for (const [key, qty] of Object.entries(AC.rollArtifacts(tier, culture, bonus))) {
+        assert(eligible.some(([id]) => id === key), 'bonus artifacts preserve culture and tier gates');
+        total += qty;
+        if (key === rareKey) rare += qty;
+      }
+    }
+    return rare / total;
+  });
+  assert(fractions[1] > fractions[0], culture + ' tier ' + tier + ': rarest artifact probability increases');
+}
 for (const tier of [undefined, null, 0, -5, 'bad', Infinity, 100, 2.4]) {
   context.GameRandom.random = () => 1; // An inclusive/invalid RNG boundary still produces bounded, nonempty loot.
   const loot = AC.rollArtifacts(tier);
@@ -122,7 +142,40 @@ context.DevSpawner.init({ grantLoot: loot => { grants.push(plain(loot)); return 
   const instance = workspace.localeInstances.find(locale => locale.localeId === camp.id);
   assert.equal(instance.objects.filter(object => object.key === 'artifactPedestal').length, 3);
   const structure = instance.objects.find(object => object.id === 'obj_structure');
+  const tentPiece = JSON.parse(fs.readFileSync('docs/config/pieces/researchers-tent.json', 'utf8')); // Source for the visible tent shell dimensions.
+  const tentCells = tentPiece.footprint.cells; // The mesh uses authored cells, not the enlarged generated clearing.
+  const tentWidth = Math.max(...tentCells.map(cell => cell.x)) - Math.min(...tentCells.map(cell => cell.x)) + 1; // Width used by the runtime door calculation.
+  const tentHeight = Math.max(...tentCells.map(cell => cell.y)) - Math.min(...tentCells.map(cell => cell.y)) + 1; // Depth used by the runtime door calculation.
+  assert.equal(structure.w, tentWidth * generator.generationTileScale, 'generator keeps the full scaled footprint for terrain cleanup');
+  assert.equal(structure.h, tentHeight * generator.generationTileScale, 'generator keeps the full scaled footprint for terrain cleanup');
+  assert.equal(instance.connectors[0].side, 'east', 'the tent flap faces east toward the locale path');
+
+  // Exercise the actual game.js offset expression for every possible tent rotation.
+  const runtimeSource = fs.readFileSync('docs/game.js', 'utf8'); // Uses the production transition logic rather than copying its math.
+  const offsetStart = runtimeSource.indexOf('const tentEntranceFootprint = tentBuilding[0] || null;'); // Beginning of the runtime door calculation.
+  const offsetEnd = runtimeSource.indexOf('const tentTransitions =', offsetStart); // Ends immediately before the transition record.
+  assert(offsetStart >= 0 && offsetEnd > offsetStart, 'tent entrance calculation must be present in game.js');
+  const calculateDoorOffset = new Function('tentBuilding', 'tentDoorSide', runtimeSource.slice(offsetStart, offsetEnd) + '\nreturn TENT_DOOR_TILE_OFFSET_BY_SIDE;'); // Executes the original, unmodified runtime expression.
+  const renderedTent = [{ footprintW: tentWidth, footprintD: tentHeight }]; // Exactly the 3x3 building footprint that game.js renders.
+  const expectedOffsets = { // Each trigger is one tile outside the correct gable, centered on its opening.
+    south: { dx: Math.floor(tentWidth / 2), dz: tentHeight },
+    east: { dx: tentWidth, dz: Math.floor(tentHeight / 2) },
+    north: { dx: Math.floor(tentWidth / 2), dz: -1 },
+    west: { dx: -1, dz: Math.floor(tentHeight / 2) }
+  };
+  for (const [side, expected] of Object.entries(expectedOffsets))
+    assert.deepEqual(calculateDoorOffset(renderedTent, side), expected, `tent entrance must match the rendered ${side} gable`);
+
+  const eastOffset = calculateDoorOffset(renderedTent, instance.connectors[0].side); // Active east-facing tent entry tile.
+  const entranceCol = structure.x + eastOffset.dx; // Exterior tile immediately in front of the east flap.
+  const entranceRow = structure.y + eastOffset.dz; // Center row, not the back corner of the tent.
+  assert.equal(entranceCol, structure.x + tentWidth, 'east entrance must be next to the visible tent rather than the far edge of the generated clearing');
+  assert.equal(entranceRow, structure.y + Math.floor(tentHeight / 2), 'east entrance must be centered on the flap');
   const merged = terrain.buildMergedZoneGrid(workspace, workspace.maps[0].id);
-  for (let row = structure.y; row < structure.y + structure.h; row++) for (let col = structure.x; col < structure.x + structure.w; col++) assert.notEqual(merged.tiles.get(`${col},${row}`).type, 'rock', 'tent metadata does not export as random rock terrain');
+  const entranceGround = merged.tiles.get(`${entranceCol},${entranceRow}`); // Validate entry tile terrain after the plateau/locale fold.
+  assert(entranceGround && entranceGround.type !== 'rock', 'entrance must remain on walkable-looking ground');
+  for (let row = structure.y; row < structure.y + structure.h; row++)
+    for (let col = structure.x; col < structure.x + structure.w; col++)
+      assert.notEqual(merged.tiles.get(`${col},${row}`).type, 'rock', 'tent metadata does not export as random rock terrain');
   console.log('Artifact collection: donations, world persistence, milestones, dialogue, tier loot and guaranteed chest fallback passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

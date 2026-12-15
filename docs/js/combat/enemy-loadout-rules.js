@@ -11,8 +11,8 @@
   let error = null;
   const attackChoices = Object.freeze({
     tap1: ['none', 'swingCombo', 'pokeCombo'],
-    tap2: ['none', 'exhaustCutter', 'backstabFlick', 'mercySpike'],
-    hold1: ['none', 'chargedBreaker'],
+    tap2: ['none', 'exhaustCutter', 'backstabFlick', 'mercySpike', 'opportunistJab', 'balanceBreaker', 'crossStrike', 'groundingStrike', 'momentumBreaker', 'retaliator', 'reelingStrike', 'crushingCorner', 'bloodiedResolve'],
+    hold1: ['none', 'chargedBreaker', 'acceleratingFlurry'],
     hold2: ['none', 'counterShield'],
   });
   const rigScaleRanges = Object.freeze({ x: [0.1, 4], y: [0.1, 4], head: [0.1, 4], offsetY: [-0.5, 0.5] }); // Mirrors HobunjiCharacterRigScale's clamps.
@@ -282,6 +282,8 @@
     if (opts.enemyLoadoutKind || opts.extra?.enemyLoadoutKind)
       return opts.enemyLoadoutKind || opts.extra.enemyLoadoutKind;
     const extra = opts.extra || {};
+    if (extra.ruinSkeletonTheme && !extra.isHarlyaoDemolitionist) return 'harlyao-skeleton:'+extra.ruinSkeletonTheme+(extra.ruinWallCoffin?':coffin':'');
+    if (extra.rootledoot) return 'rootledoot:'+rank;
     if (extra.isGhoulShadowknight) return 'ghoul:shadowknight'; // Special mine ghouls have their own Workshop rule; with none, they inherit the base Ghoul rule (see ruleFor).
     if (extra.mineWyrmWitchType) return 'ghoul:wyrm-witch:' + extra.mineWyrmWitchType;
     if (extra.maskboundTroop) return 'maskbound:' + extra.maskboundTroop;
@@ -326,7 +328,9 @@
   const ruleFor = (kind) => {
     const own = documentData.rules[kind];
     if (own) return own.enabled === false ? {} : own;
-    const base = String(kind).startsWith('ghoul:') ? documentData.rules.ghoul : null; // Special ghoul variants inherit the base Ghoul rule until they get their own.
+    const base = String(kind).startsWith('ghoul:') ? documentData.rules.ghoul
+      : String(kind).startsWith('harlyao-skeleton:') ? documentData.rules['harlyao-skeleton']
+      : String(kind).startsWith('rootledoot:') ? documentData.rules['bandit:'+String(kind).split(':')[1]] : null; // Special ghoul variants inherit the base Ghoul rule until they get their own.
     return base && base.enabled !== false ? base : {};
   };
   function configFor(kind, config, rank, random) {
@@ -360,7 +364,7 @@
   }
   function applyRoster(kind, source, random, config = {}) {
     const rule = ruleFor(kind);
-    if (!Object.keys(rule).length) return source;
+    if (!Object.keys(rule).length) return window.ClothingDyeGroups?.normalizeRoster?.(source) || source;
     const roster = clone(source);
     roster.appearance ||= {};
     roster.appearance.cosmetics ||= {};
@@ -452,7 +456,7 @@
       } else if (id) roster.appliedDyes[slot] = id;
     }
     roster.enemyLoadoutKind = kind;
-    return roster;
+    return window.ClothingDyeGroups?.normalizeRoster?.(roster) || roster;
   }
   function applyDefinition(kind, source, random) {
     const attacks = ruleFor(kind).attacks;

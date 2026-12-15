@@ -21,3 +21,71 @@ assert.equal(api.getEffects('axe', 'swingCombo').stats.rangeMul, 0.12, 'only the
 api.endPreview(handle);
 assert.equal(JSON.stringify(api.getEffects('axe', 'swingCombo')), savedEffects);
 console.log('Mastery preview: actual effects, earlier-row baseline, persistence isolation, validity and owned cleanup passed.');
+
+let rank = 4; // Secondary condition unlocks independently of purchased mastery rows.
+window.Combat.deps.toolMasteryLevel = () => rank;
+window.Combat.quickAttackData = { TECHNIQUES: {
+  backstabFlick: { label: 'Backstab Flick', condKey: 'behind' },
+  exhaustCutter: { label: 'Exhaust Cutter', condKey: 'exhausted' },
+  mercySpike: { label: 'Mercy Spike', condKey: 'lowHealth' },
+  duplicate: { label: 'Duplicate', condKey: 'behind' },
+} };
+const learned = new Set(['backstabFlick', 'exhaustCutter', 'duplicate']);
+window.TechniqueScrolls = { isUnlocked: id => learned.has(id) };
+assert.equal(api.chooseSecondaryCondition('axe', 'backstabFlick', 'exhaustCutter'), false);
+rank = 5;
+assert.deepEqual(Array.from(api.secondaryConditionOptions('backstabFlick'), choice => choice.id), ['exhaustCutter']);
+assert.equal(api.chooseSecondaryCondition('axe', 'backstabFlick', 'mercySpike'), false);
+assert.equal(api.chooseSecondaryCondition('axe', 'backstabFlick', 'duplicate'), false);
+assert.equal(api.chooseSecondaryCondition('axe', 'backstabFlick', 'backstabFlick'), false);
+assert.equal(api.chooseSecondaryCondition('axe', 'backstabFlick', 'exhaustCutter'), true);
+assert.equal(api.getSecondaryCondition('axe', 'backstabFlick'), 'exhausted');
+assert.equal(api.getSecondaryCondition('otherAxe', 'backstabFlick'), null);
+assert.equal(window.__hobunjiPlayerProfile.abilityProgression.axe.backstabFlick.secondaryQuickAttack, 'exhaustCutter');
+assert.equal(api.getUnlockedLevel('axe', 'backstabFlick'), 0);
+assert.equal(Object.keys(api.getEffects('axe', 'backstabFlick').quickBonusAfflictions).length, 0);
+vm.runInNewContext(fs.readFileSync('docs/js/combat/combat-progression.js', 'utf8'), { window, document: { addEventListener() {} }, localStorage: { getItem: () => null } });
+const reloaded = window.CombatProgression; // Reload the saved character through the production migration.
+assert.equal(reloaded.getSecondaryCondition('axe', 'backstabFlick'), 'exhausted');
+learned.delete('exhaustCutter');
+assert.equal(reloaded.getSecondaryCondition('axe', 'backstabFlick'), null);
+learned.add('exhaustCutter');
+assert.equal(reloaded.chooseSecondaryCondition('axe', 'backstabFlick', null), true);
+assert.equal(reloaded.getSecondaryCondition('axe', 'backstabFlick'), null);
+assert.equal(spent, 0, 'optional condition selection does not spend motes');
+assert(reloaded.chooseSecondaryCondition('axe', 'backstabFlick', 'exhaustCutter'));
+assert.equal(reloaded.chooseSecondaryMastery('axe', 'backstabFlick', 2, 0), false);
+assert.equal(reloaded.secondaryRows('axe', 'backstabFlick', 2).some(e => e.option.stat), false);
+assert(reloaded.chooseSecondaryMastery('axe', 'backstabFlick', 1, 0));
+assert.equal(spent, 1);
+assert.equal(reloaded.getEffects('axe', 'backstabFlick').secondaryEffects.quickBonusAfflictions.bleedingHealth, 0.5);
+assert.equal(Object.keys(reloaded.getEffects('axe', 'backstabFlick').quickBonusAfflictions).length, 0);
+assert(reloaded.chooseSecondaryCondition('axe', 'backstabFlick', null));
+assert.equal(reloaded.getEffects('axe', 'backstabFlick').secondaryEffects, null);
+vm.runInNewContext(fs.readFileSync('docs/js/combat/combat-progression.js', 'utf8'), { window, document: { addEventListener() {} }, localStorage: { getItem: () => null } });
+assert(window.CombatProgression.chooseSecondaryCondition('axe', 'backstabFlick', 'exhaustCutter'));
+assert.equal(window.CombatProgression.getEffects('axe', 'backstabFlick').secondaryEffects.quickBonusAfflictions.bleedingHealth, 0.5);
+assert.equal(window.CombatProgression.secondaryLevelState('axe', 'backstabFlick', 2), 'available');
+const audit = window.CombatProgression;
+learned.add('mercySpike');
+assert(audit.chooseSecondaryCondition('axe', 'backstabFlick', 'mercySpike'));
+assert.equal(audit.getEffects('axe', 'backstabFlick').secondaryEffects, null, 'donor switch does not inherit another track');
+assert(audit.chooseSecondaryMastery('axe', 'backstabFlick', 1, 1));
+assert(audit.chooseSecondaryCondition('axe', 'backstabFlick', 'exhaustCutter'));
+assert.equal(audit.getEffects('axe', 'backstabFlick').secondaryEffects.quickBonusAfflictions.bleedingHealth, 0.5);
+assert.equal(audit.getEffects('otherAxe', 'backstabFlick').secondaryEffects, null);
+assert.equal(audit.getEffects('axe', 'mercySpike').secondaryEffects, null);
+learned.delete('backstabFlick');
+assert.equal(audit.getEffects('axe', 'backstabFlick').secondaryEffects, null, 'unlearned recipient cannot activate a donor track');
+learned.add('backstabFlick');
+rank = 4;
+assert.equal(audit.getEffects('axe', 'backstabFlick').secondaryEffects, null);
+rank = 5;
+window.EnchantmentSystem = { getMasteryPowerMultiplier: () => 0 };
+assert.equal(audit.getEffects('axe', 'backstabFlick').secondaryEffects, null, 'fully immundane mastery cannot trigger secondary-only procs');
+delete window.EnchantmentSystem;
+const trial2 = audit.beginPreview('axe', 'swingCombo', 5, 0, { demonstration: true });
+assert(trial2);
+assert.equal(audit.chooseSecondaryMastery('axe', 'backstabFlick', 2, 0), false, 'preview cannot mutate secondary purchases');
+audit.endPreview(trial2);
+console.log('Secondary mastery selection: rank gate, donor unlock, persistence, weapon isolation and removal passed.');

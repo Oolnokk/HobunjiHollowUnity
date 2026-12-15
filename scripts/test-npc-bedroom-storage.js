@@ -17,7 +17,7 @@ for (const entry of mapIndex.maps || []) {
 }
 
 const FOOTPRINTS = {
-  basicBedFurniture:[1,2], doubleBedFurniture:[2,2], bedrollFurniture:[1,1],
+  basicBedFurniture:[1,2], doubleBedFurniture:[2,2], bedrollFurniture:[1,2],
   wardrobeFurniture:[2,1], chestFurniture:[1,1], nightstandFurniture:[1,1],
   dresserFurniture:[2,1], bookshelfFurniture:[2,1], crateStackFurniture:[1,1],
 };

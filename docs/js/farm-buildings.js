@@ -17,6 +17,33 @@
 
   function _pieceDef(tier) { return BARN_PIECES[tier] || BARN_PIECES.small; }
 
+  // All rotations use the same clockwise quarter-turn in farm-grid coordinates.
+  function rotationOf(entry) { return Number.isInteger(entry?.rot) ? ((entry.rot % 4) + 4) % 4 : 0; }
+  const cardinalSides = ['north', 'east', 'south', 'west']; // Used for walls, doorways and incubator attachments.
+  function rotateSide(side, turns = 1) {
+    const i = cardinalSides.indexOf(side); // Preserve non-cardinal metadata.
+    return i < 0 ? side : cardinalSides[(i + turns + 4) % 4];
+  }
+  function rotateRect(rect, origin) {
+    return { col: origin.col + origin.h - (rect.row - origin.row) - rect.h,
+      row: origin.row + rect.col - origin.col, w: rect.h, h: rect.w };
+  }
+  function localJoin(entry, join) {
+    // Shared edges are found in world coordinates, but authored walls are cut before rendering rotates them.
+    let side = join.side, w = entry.w, h = entry.h; // Current dimensions during inverse rotation.
+    let rect = side === 'north' || side === 'south'
+      ? { col: join.start, row: side === 'north' ? 0 : h - 1, w: join.end - join.start, h: 1 }
+      : { col: side === 'west' ? 0 : w - 1, row: join.start, w: 1, h: join.end - join.start };
+    for (let i = 0; i < (4 - rotationOf(entry)) % 4; i++) {
+      rect = rotateRect(rect, { col: 0, row: 0, w, h });
+      [w, h] = [h, w];
+      side = rotateSide(side);
+    }
+    const horizontal = side === 'north' || side === 'south'; // Authored interval axis.
+    const start = horizontal ? rect.col : rect.row;
+    return { side, start, end: start + (horizontal ? rect.w : rect.h) };
+  }
+
   function _applySharedFarmStructureTints() {
     if (!deps?.houseWallBuilder || typeof HousePieceGen === 'undefined') return;
     deps.houseWallBuilder.tintDefaultGlb?.('assets/textures/carved_smooth.png', '#4d4d4d');
@@ -59,6 +86,14 @@
     _ensureSharedFarmStructureAssets();
   }
 
+  // The shared farm occupancy map is maintained by each structure's own
+  // placement/load/move/rotation/removal code. Query it directly rather than
+  // building a second collision index or depending on asynchronously loaded meshes.
+  function isRegisteredCollisionTile(col, row) {
+    const object = deps?.worldObjects?.get(col + ',' + row); // Used by the common farm movement/projectile tile query.
+    return object?.type === 'farm_production' || object?.type === 'barn_addition' || object?.blocksMovement === true;
+  }
+
   function rectsOverlap(aCol, aRow, aW, aH, bCol, bRow, bW, bH) {
     return aCol < bCol + bW && aCol + aW > bCol && aRow < bRow + bH && aRow + aH > bRow;
   }
@@ -67,7 +102,8 @@
   function canPlaceAt(col, row, w, h, excludeId) {
     if (!Number.isFinite(col) || !Number.isFinite(row)) return false;
     const excluded = id => excludeId instanceof Set ? excludeId.has(id) : id === excludeId;
-    if (col < 0 || row < 0 || col + w > deps.COLS || row + h > deps.ROWS) return false;
+    const { minCol = 0, cols = deps.COLS, rows = deps.ROWS } = window.FarmExpansion?.bounds || {};
+    if (col < minCol || row < 0 || col + w > cols || row + h > rows) return false;
     const grid = deps.getGrid();
     for (let r = row; r < row + h; r++) {
       for (let c = col; c < col + w; c++) {
@@ -320,11 +356,12 @@
   function cutAttachedBarnWalls(piece, entry) {
     if (!entry) return piece;
     const faces = piece.base.faces, sides = _wallSideMap(faces); // Existing authored wall-side authority, reused for precise shared-edge cuts.
-    const joins = deps.getFarmBuildings().map(other => sharedEdge(entry, other)).filter(Boolean); // Only actual built touching rooms remove brick walls.
+    const joins = deps.getFarmBuildings().map(other => sharedEdge(entry, other)).filter(Boolean).map(join => localJoin(entry, join)); // Only actual built touching rooms remove brick walls.
     const result = faces.flatMap(face => { // Cut every neighboring interval against the original face, including multiple rooms on one side.
       const side = sides.get(face); // Existing wall-side classification remains valid for the original authored face.
       if (face.tag !== 'wall' || !side) return [face];
-      const dimension = side === 'north' || side === 'south' ? entry.w : entry.h; // Farm frontage converted to authored coordinates.
+      const authored = _pieceDef(entry.tier); // Wall cuts use the unrotated template dimensions.
+       const dimension = side === 'north' || side === 'south' ? authored.w : authored.h; // Farm frontage converted to authored coordinates.
       const axis = side === 'north' || side === 'south' ? 0 : 2; // Supports either winding direction.
       const forward = face.v[3][axis] >= face.v[0][axis]; // Preserve the original wall normal.
       const intervals = joins.filter(join => join.side === side).map(join => forward
@@ -383,7 +420,11 @@
   function _disposeMesh(mesh) {
     if (!mesh) return;
     deps.scene.remove(mesh);
-    mesh.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+    mesh.traverse(o => {
+      o.geometry?.dispose?.();
+      if (Array.isArray(o.material)) o.material.forEach(material => material?.dispose?.());
+      else o.material?.dispose?.();
+    }); // Rotated authored structures can contain multi-material meshes.
   }
 
   function _buildStructureMesh(entry) {
@@ -394,6 +435,7 @@
       entry._mesh = HousePieceGen.buildGroupFromPiece(THREE, _prepareBarnPiece(piece, entry), entry.col, entry.row, {
         wallBuilder: deps.houseWallBuilder, wbUsePlaceholder: true, wbOpts: _barnWbDefaults, farmNaturalColors: window.FarmWorldSettings?.current(),
         ..._barnFaceMats(),
+        rotationDeg: ((4 - rotationOf(entry)) % 4) * 90, // HousePieceGen's signed planar transform is opposite farm-grid clockwise turns.
       });
       deps.scene.add(entry._mesh);
     });
@@ -462,7 +504,8 @@
 
   function spawnEntry(entry) {
     const def = _pieceDef(entry.tier);
-    entry.w = def.w; entry.h = def.h; // Migrates old saves from the retired universal 7x3 barn footprint.
+    entry.rot = rotationOf(entry); // Old saves default to the original south-facing barn.
+    entry.w = entry.rot % 2 ? def.h : def.w; entry.h = entry.rot % 2 ? def.w : def.h; // Restore orientation and migrate retired footprints.
     entry._worldObj = _makeWorldObject(entry);
     entry._mesh = entry.stage === 'built' ? null : _buildFoundationMesh(entry.col, entry.row, entry.w, entry.h);
     if (entry.stage === 'built') _buildStructureMesh(entry);
@@ -588,6 +631,38 @@
     return { ok: true, message: entries.length > 1 ? 'Moved the barn.' : `Moved the ${label(entries[0])}.` };
   }
 
+  function rotateGroup(id) {
+    if (!deps.hasFarmPermission('alterFarm')) return { ok: false, message: 'Building permission required.' };
+    if (deps.canRotateBarn?.() === false) return { ok: false, message: 'Leave the barn before rotating it.' };
+    const entries = connectedBarnRooms(id); // Re-read connectivity at commit time, not from a stale editor selection.
+    if (!entries.length) return { ok: false, message: 'Barn not found.' };
+    const additions = window.BarnIncubator?.rotationParts?.(entries.map(entry => entry.id)) || []; // Attached incubators travel as part of the rigid group.
+    const parts = [...entries, ...additions];
+    const col = Math.min(...parts.map(part => part.col)), row = Math.min(...parts.map(part => part.row)); // Stable top-left pivot avoids half-tile drift over four turns.
+    const origin = { col, row, w: Math.max(...parts.map(part => part.col + part.w)) - col, h: Math.max(...parts.map(part => part.row + part.h)) - row };
+    const excluded = new Set(parts.map(part => part.id)); // Ignore only the group's old occupancy.
+    const plans = parts.map(part => ({ id: part.id, barnId: part.barnId, ...rotateRect(part, origin) }));
+    if (!plans.every(plan => window.FarmBuildings.canPlaceAt(plan.col, plan.row, plan.w, plan.h, excluded))) {
+      return { ok: false, message: 'Not enough clear ground to rotate the entire barn and its additions.' };
+    }
+    entries.forEach(_unregisterFootprint);
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i], plan = plans[i]; // One plan per room, with incubator plans following.
+      Object.assign(entry, { col: plan.col, row: plan.row, w: plan.w, h: plan.h, rot: (rotationOf(entry) + 1) % 4 });
+      _disposeMesh(entry._mesh);
+      entry._mesh = entry.stage === 'built' ? null : _buildFoundationMesh(entry.col, entry.row, entry.w, entry.h);
+      _registerFootprint(entry);
+    }
+    window.BarnIncubator?.applyRotatedParts?.(plans.slice(entries.length));
+    for (const plan of plans) clearFootprint(plan.col, plan.row, plan.w, plan.h);
+    window.FarmBuildings.refreshConnections();
+    deps.invalidateBarnInteriors?.(); // Connected topology and door direction may have changed for neighboring barns as well.
+    deps.saveFarmLayout();
+    deps.saveMemberWorldData();
+    deps.debugLog?.('Farm layout: rotated barn group ' + id + ' (rooms: ' + entries.length + ', additions: ' + additions.length + ').');
+    return { ok: true, message: 'Rotated the barn 90°.' };
+  }
+
   function clearAll() {
     window.FarmProduction?.clear?.();
     const farmBuildings = deps.getFarmBuildings();
@@ -602,7 +677,7 @@
       for (let r = rMin; r <= rMax; r++) {
         for (let c = cMin; c <= cMax; c++) {
           const onRing = r === rMin || r === rMax || c === cMin || c === cMax;
-          if (!onRing || c < 0 || r < 0 || c >= deps.COLS || r >= deps.ROWS) continue;
+          if (!onRing || !deps.getGrid()[r]?.[c]) continue;
           if (window.FarmAnimals.canSpawnAt(c, r)) return { col: c, row: r };
         }
       }
@@ -622,6 +697,7 @@
   window.FarmBuildings = {
     init,
     canPlaceAt,
+    isRegisteredCollisionTile,
     sharedEdge, connectedBarnRooms,
     clearFootprint,
     label,
@@ -631,6 +707,7 @@
     demolish,
     move,
     moveGroup,
+    rotateGroup, rotationOf, rotateRect, rotateSide, localJoin,
     clearAll,
     findOpenTileNear,
     debugFarmMenuDemolish,

@@ -185,16 +185,22 @@ assert.equal(rarity.lootPoolItem('rare','puzzleCave',{puzzleCave:{kind:'exclusiv
   'without reward tier, trinket-gated cave odds remain unknown');
 const festivalSource = fs.readFileSync('docs/js/festival-system.js','utf8');
 const ingredientStart = festivalSource.indexOf('  function contestIngredients(');
-const ingredientEnd = festivalSource.indexOf('  function contestData()',ingredientStart);
+const ingredientEnd = festivalSource.indexOf('\n  function ',ingredientStart+1); // Locate the next declaration, not a particular helper signature.
 assert(ingredientStart >= 0 && ingredientEnd > ingredientStart,'real festival source exposes source-preserving contestIngredients');
 const contestIngredients = vm.runInNewContext('(function(){'+festivalSource.slice(ingredientStart,ingredientEnd)+
-  '; return contestIngredients; })()', {window:{HobunjiCookingData:{recipes:[]}}});
+  '; return contestIngredients; })()', {window:{HobunjiCookingData:{recipes:[]},FestivalPotluckContest:contest},deps:{getItemDefs:()=>foodDefs}});
 const snap=contestIngredients({festivalIngredientQuality:[{key:'cv_heftroot_333333',stars:4,rarityMultiplier:1.234,
   slotId:'main',contributesEffects:true}]},4);
 assert.equal(snap.ingredients[0].rarityMultiplier,1.234,'festival recovery retains a cooked ingredient\'s exact historical rarity factor');
 assert.equal(contest.scoreIngredients(snap.ingredients,foodDefs),4.94,'judge scores the exact retained source multiplier');
 assert.equal(contestIngredients({festivalIngredientQuality:[{key:'plain',stars:4}]},4).ingredients[0].rarityMultiplier,undefined,
   'legacy ingredient without a snapshot is not fabricated into a saved certainty');
+const frozen=contestIngredients({festivalIngredientQuality:[{key:'flour',stars:4,rarityMultiplier:1.234,processingMultiplier:4}]},4,true);
+assert.equal(frozen.ingredients[0].processingMultiplier,4,'historical processing depth survives snapshot creation');
+assert.equal(contest.scoreIngredients(frozen.ingredients,foodDefs),19.74,'frozen rarity and processing are used together');
+const inferred=contestIngredients({ingredientKeys:['flour']},4,true);
+assert.equal(inferred.ingredients[0].processingMultiplier,contest.processingMultiplier('flour',foodDefs),'newly judged legacy foods freeze their current processing estimate');
+assert.equal(inferred.ingredients[0].rarityMultiplier,contest.ingredientRarity('flour',foodDefs),'newly judged legacy foods freeze their current source estimate');
 const cookingSource = fs.readFileSync('docs/js/cooking-system.js','utf8');
 assert(cookingSource.includes('festivalIngredientQuality:contestIngredients') &&
   cookingSource.includes('scoreIngredients?.(contestIngredients,deps.ITEM_DEFS)'),
@@ -203,7 +209,7 @@ const bootstrapSource = fs.readFileSync('docs/js/dev-random-ruin-bootstrap.js','
 const chestsSource = fs.readFileSync('docs/js/dev-random-ruin-dungeon-chests.js','utf8');
 assert(bootstrapSource.match(/dev-random-ruin-dungeon-chests\.js\?v=[A-Za-z0-9_-]+/) &&
   chestsSource.includes('culture:chest.culture'),'actual browser ruin chest loader and snapshot both include culture-aware rarity');
-const indexSource = fs.readFileSync('docs/index.html','utf8');
+const indexSource = require('./classic-script-group-index.js').expandClassicScriptGroups();
 for (const name of ['item-acquisition-rarity','crop-varieties','cooking-system','festival-potluck-contest','festival-system','festival-ui'])
   assert(indexSource.includes('js/'+name+'.js?v='),'all modified critical browser scripts carry a versioned loader entry');
 const childPrice = rarity.item('cv_heftroot_333333Seeds',{itemDefs:nativeDefs});
@@ -471,7 +477,7 @@ const alchemySource={REAGENT_DEFS:reagentDefs,reagentsForZone:()=>Object.keys(re
 const reagentHost={window:{AlchemySystem:alchemySource}};
 vm.runInNewContext(fs.readFileSync('docs/js/reagent-plants.js','utf8'),reagentHost);
 const reagents=reagentHost.window.ReagentPlants;
-const currentReagentState={version:2,day:10,placements:[
+const currentReagentState={version:reagents.HABITAT_VERSION,day:10,placements:[ // Fixture must use the actual current herb generator schema.
   {col:1,row:2,key:'frostcapMoss',harvested:false},
   {col:2,row:3,key:'frostcapMoss',harvested:true},
   {col:3,row:3,key:'graniteThistle',harvested:false},
@@ -558,7 +564,7 @@ const nestFrequency=rarity.itemSourceFrequency('nelkBaby',{zoneId:sourceZone});
 assert.equal(nestFrequency.denSites,1,'baby acquisition knows actual matching resident den count');
 assert.equal(nestFrequency.chancePerGeneratedDen,.5,'specific den species share is measured rather than treated as a default guess');
 const simulatedPingdort={debugSnapshot:()=>({habitats:[{area:sourceZone,nests:[{remaining:3},{remaining:1}]}]})};
-const simulatedHives={EGG_ITEM:'fertileHoneyfuzzleEgg',EGG_MIN:1,EGG_MAX:3,
+const simulatedHives={QUEEN_ITEM:'honeyfuzzleQueen',QUEEN_COUNT:1,
   census:()=>({zoneId:sourceZone,hives:[{standing:true},{standing:false}]})};
 wildlifeHost.window.PingdortFlocks=simulatedPingdort;
 wildlifeHost.window.HoneyfuzzleHives=simulatedHives;
@@ -573,12 +579,12 @@ assert.equal(completeNestCensus.surfaceNestSources.pingdortNests.remainingEggs,4
 assert.equal(completeNestCensus.surfaceNestSources.tzatzulRoosts.sites,2,
   'Tzatzul roost sites are enumerated without assigning them fertile egg items');
 assert.equal(completeNestCensus.surfaceNestSources.honeyfuzzleHives.standing,1,
-  'collapsed Honeyfuzzle hives do not count as harvestable egg sources');
+  'collapsed Honeyfuzzle hives do not count as harvestable queen sources');
 const pingSource=rarity.itemSourceFrequency('fertilePingdortEgg',{zoneId:sourceZone});
 assert.equal(pingSource.currentlyRemainingEggs,4,'fertile Pingdort egg item reads actual live remaining nest contents');
 assert.equal(pingSource.observedNests,2,'per-species wild nest frequency is measured from selected shelves');
-assert.equal(rarity.itemSourceFrequency('fertileHoneyfuzzleEgg',{zoneId:sourceZone}).eggYieldPerSuccessfulHarvest.max,3,
-  'fertile Honeyfuzzle egg source uses real authored 1–3 egg harvest range');
+assert.equal(rarity.itemSourceFrequency('honeyfuzzleQueen',{zoneId:sourceZone}).queenYieldPerSuccessfulHarvest,1,
+  'Honeyfuzzle hives yield exactly one queen per harvest');
 assert(rarity.acquisitionSources('fertilePingdortEgg',{zoneId:sourceZone,shopStock:{},lootPools:{}}).some(s=>s.kind==='surface-nest'),
   'wild nest eggs appear in first-class acquisition routes');
 const across=rarity.wildernessSourceCensus({zoneIds:[sourceZone,'map_not_generated']});
@@ -667,7 +673,7 @@ assert.equal(farm.offspringProvenanceFor('mother'),null,
 
 const farmPanelText=fs.readFileSync('docs/js/farm-panel-core.js','utf8');
 const farmPanelLoaderText=fs.readFileSync('docs/js/farm-panel.js','utf8');
-const browserIndex=fs.readFileSync('docs/index.html','utf8');
+const browserIndex=indexSource; // Verify the effective parser-ordered script registrations, including feature manifests.
 assert(farmPanelText.includes('cropGenealogy:') && farmPanelText.includes('lastChildRoutes:'),
   'existing mobile Farm layout Debug report includes canonical saved cultivar ancestry');
 assert(farmPanelText.includes('livestockBirths:') && farmPanelText.includes('offspringProvenance'),

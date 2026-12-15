@@ -76,6 +76,9 @@ function exitWithResult(){setImmediate(()=>process.exit(process.exitCode||0));}
     await page.waitForFunction(()=>window.GridTileAccessors.getCurrentArea()==='interior',null,{timeout:120000});
     const baseline=errors.length;
     logStage('Game started');
+    // Keep the real frame loop running without saturating software WebGL in the wilderness.
+    // Restore rendering before the optional visual screenshot below.
+    await page.evaluate(()=>{const renderer=window.__hobunjiGameRenderer;window.__tribeRestoreRender=renderer.render;renderer.render=function(){};});
     console.log('Omgurku tribe: checking generated wilderness camps');
     // One real wilderness entry waits for the startup Tothal Shift, including its
     // final hostile wipe. Both networks place camps from layouts for all four
@@ -89,10 +92,38 @@ function exitWithResult(){setImmediate(()=>process.exit(process.exitCode||0));}
     },entryZone);
     assert.equal(await page.evaluate(()=>window.GridTileAccessors.getCurrentArea()),entryZone,
       'zone transition completes after startup wilderness generation');
-    await page.waitForFunction(()=>[window.PorakanekiCamps,window.OmgurkuCamps].every(api=>{
-      const snapshot=api?.debugSnapshot(); // Camp initialization requires both locale definitions as well as config.
-      return snapshot?.configReady&&snapshot.localesReady&&snapshot.combatDepsReady;
-    }),null,{timeout:60000,polling:250});
+    const campReadiness=()=>page.evaluate(()=>{ // Mobile/CI-safe snapshot isolates a stuck config load from a missed combat initialization hook.
+      const describe=api=>{
+        if(!api)return{exists:false};
+        try {
+          const s=api.debugSnapshot();
+          return{exists:true,configReady:s.configReady,localesReady:s.localesReady,
+            combatDepsReady:s.combatDepsReady,schedulingDepsReady:s.schedulingDepsReady,
+            updateTicks:s.updateTicks,lastReason:s.lastReason,zoneCount:Object.keys(s.zones||{}).length};
+        }catch(error){return{exists:true,error:String(error)};}
+      };
+      return{area:window.GridTileAccessors?.getCurrentArea?.(),
+        porakaneki:describe(window.PorakanekiCamps),omgurku:describe(window.OmgurkuCamps),
+        registeredTribes:window.TribeCamps?.list?.().map(tribe=>tribe.tribeId)||[],
+        failedScriptGroups:window.HobunjiClassicScriptGroups?.failedGroups||[]};
+    });
+    const campsAreReady=snapshot=>[snapshot.porakaneki,snapshot.omgurku].every(
+      camp=>camp.exists&&camp.configReady&&camp.localesReady&&camp.combatDepsReady
+    ); // Validate the actual network snapshots on Node's clock; software WebGL can starve page-side polling.
+    let readiness=await campReadiness(); // Reuse this first snapshot for both diagnostics and the readiness assertion.
+    console.log('Omgurku camp readiness on entry:',JSON.stringify(readiness));
+    const readyDeadline=Date.now()+60000; // Bound a genuinely missing or still-loading camp network.
+    try {
+      while(!campsAreReady(readiness)&&Date.now()<readyDeadline){
+        await new Promise(resolve=>setTimeout(resolve,1000));
+        readiness=await campReadiness();
+      }
+      assert(campsAreReady(readiness),'both real camp networks must load config, locales and combat dependencies');
+    }catch(error){
+      console.error('Omgurku camp readiness timeout:',JSON.stringify(readiness));
+      console.error('Browser page errors:',JSON.stringify(errors.slice(-12)));
+      throw error; // Never turn an actual missing network into a green test.
+    }
     const camps=await page.evaluate(zones=>{
       const pora=window.PorakanekiCamps,omg=window.OmgurkuCamps; // Read the real networks against generated layouts.
       pora.ensureWorldCamps();
@@ -120,8 +151,6 @@ function exitWithResult(){setImmediate(()=>process.exit(process.exitCode||0));}
     console.log('Omgurku tribe: building the arena fighters');
     await page.evaluate(()=>window.DevSpawner.teleportToDevArena());
     await page.waitForFunction(()=>window.GridTileAccessors.getCurrentArea()==='map_dev_arena',null,{timeout:60000});
-    // Keep the real frame loop running while avoiding software rasterization.
-    await page.evaluate(()=>{const renderer=window.__hobunjiGameRenderer;window.__tribeRestoreRender=renderer.render;renderer.render=function(){};});
     await page.evaluate(()=>{window.__spawnTribeQa=async()=>{
       const deps=window.Combat.deps,cfg=await window.BanditCombat.loadGangConfig();
       const chunkSize=window.PorakanekiCamps.__test.streamChunkSizeTiles();
@@ -138,25 +167,122 @@ function exitWithResult(){setImmediate(()=>process.exit(process.exitCode||0));}
         entity.def.aggroRangePx=0;deps.hostileObjects.add(entity);return entity;
       };
       const omg=await spawn('omgurku',-0.4),pora=await spawn('porakaneki',0.4); // Start within hatchet reach so the smoke tests attack dispatch, not arena navigation.
-      window.__tribeQa={omg,pora,sawMutualTargets:false}; // Remember engagement even if a hit breaks targeting.
+      window.__tribeQa={omg,pora,sawMutualTargets:false,aiCalls:{omg:0,pora:0},toolCalls:{omg:0,pora:0},lastAi:{},aiErrors:[]}; // A game-loop catch must not turn an actual AI ReferenceError into a silent 12s visual-wait timeout. // Live counters distinguish a skipped hostile frame from a blocked melee decision.
+      if (!window.__tribeQaObserverInstalled) {
+        const originalAi=window.BanditCombat.updateCombatAI,originalToolMesh=window.BanditCombat.updateToolMesh; // Production implementations stay untouched; the browser QA only observes their dispatches.
+        window.BanditCombat.updateCombatAI=function(actor,dt,target,...rest){
+          const qa=window.__tribeQa;
+          if(actor===qa?.omg||actor===qa?.pora) {
+            const id=actor===qa.omg?'omg':'pora';
+            qa.aiCalls[id]++;
+            qa.lastAi[id]={dt,lastTargetIsRival:target===(id==='omg'?qa.pora:qa.omg),lastTargetIsPlayer:target===window.Combat?.deps?.player,atMs:performance.now()};
+          }
+          try { return originalAi.call(this,actor,dt,target,...rest); }
+          catch(error) {
+            if(actor===qa?.omg||actor===qa?.pora) {
+              const id=actor===qa.omg?'omg':'pora';
+              qa.aiErrors.push({actor:id,message:String(error),stack:String(error?.stack||'').slice(0,1800)}); // The failing actor, not a generic idle snapshot, now identifies the broken production helper.
+            }
+            throw error; // Preserve real game-loop exception semantics; the test observes without suppressing failures.
+          }
+        };
+        window.BanditCombat.updateToolMesh=function(actor,...rest) {
+          const qa=window.__tribeQa;
+          if(actor===qa?.omg)qa.toolCalls.omg++;
+          else if(actor===qa?.pora)qa.toolCalls.pora++;
+          return originalToolMesh.call(this,actor,...rest);
+        };
+        window.__tribeQaObserverInstalled=true;
+      }
       const ref=omg.avatarRef;
-      for(let i=0;i<3;i++)await new Promise(resolve=>requestAnimationFrame(resolve)); // Let the hostile loop pose the weapon once.
-      const rider=new THREE.Vector3();ref.riderMount.riderFrame.getWorldPosition(rider);
+      const rider=new THREE.Vector3(); // Reused during an observational wait for the real hostile tool-pose update.
+      const toolPoseReady=()=>{
+        ref.riderMount.riderFrame.updateWorldMatrix?.(true,false);
+        ref.riderMount.riderFrame.getWorldPosition(rider);
+        const holder=omg._banditToolHolder?.position;
+        return !!holder && window.__tribeQa.toolCalls.omg>0
+          && Math.hypot(holder.x-rider.x,holder.z-rider.z)<0.9;
+      }; // The three-RAF heuristic was nondeterministic on software WebGL; accept the pose only after gameplay really updated it.
+      const poseDeadline=performance.now()+12000; // Bounded browser wait; failures remain failures and report the real missing hostile update.
+      while(!toolPoseReady()&&performance.now()<poseDeadline) {
+        if(window.__tribeQa.aiErrors.length) throw new Error('Rival fighter AI failed before its tool pose was updated: '+JSON.stringify(window.__tribeQa.aiErrors.slice(0,3)));
+        await new Promise(resolve=>requestAnimationFrame(resolve));
+      }
       const holder=omg._banditToolHolder?.position;
       const floorY=ref.group.position.y-omg.halfHeight;
+      const poseY=Number(omg._banditMountedPoseY); // Actual last authored Y, including an elevated Heavy Neutral or active windup; a weapon is not required to sit at its unanimated hand anchor.
+      const sinkWorld=Number(omg._banditMountedSinkWorld)||0; // Real weapon body sink is applied after the orbit and before mounting.
+      const poseScale=window.HobunjiSpeciesPoseScale; // Reconstruct the mounted pose with the same species, body-height and orbit settings, without using the final tool position.
+      const height=poseScale.heightMetrics(ref.speciesId,ref.gender,ref.poseModelHeight||ref.modelHeight,ref.poseRigScaleY||1);
+      const axes=poseScale.axesForPose(ref.poseOrbitAxes??ref.poseOrbitScale,ref.armLength);
+      const handY=Number(ref.handAttachY)||0;
+      const centroidY=Number(ref.poseCentroidY??ref.modelHeight/2);
+      const riderScale=Number(ref.riderMount.upper.scale.x)||1;
+      const orbitOffset=window.HobunjiCharacterSpine?.orbitOffsetWorld?.(ref.spine,ref.rigScale?.x,height.rigScaleY)||null; // Mounted shoulders include their spine shift in the final sphere centre.
+      const shiftY=orbitOffset?.y||0;
+      const orbit=poseScale.shoulderOrbitGeometry({ // Same live shoulder pair and arm reach as the shared enemy pose mapper.
+        speciesId:ref.speciesId,gender:ref.gender,modelHeight:ref.poseModelHeight||ref.modelHeight,
+        rigScaleY:height.rigScaleY,armLength:ref.armLength,floorY:0,baseY:handY,orbitOffset,
+      });
+      const mappedCentroidY=handY*height.rigScaleY+(centroidY-handY)*height.heightRatio; // Backwards-compatible path for species lacking shoulder anchors.
+      const mappedPoseY=orbit
+        ? orbit.center.y+(handY+poseY-orbit.rawCenter.y)*orbit.scale-sinkWorld
+        : mappedCentroidY+(handY+poseY-centroidY)*height.heightRatio*axes.y+shiftY-sinkWorld; // The mounted height follows the actual 3D shoulder sphere whenever available.
+      const expectedAboveFloor=rider.y-floorY+riderScale*mappedPoseY; // The mount re-expresses a floor-relative pose from the actual saddle, scaling its height only once.
       return {omg:!!omg,pora:!!pora,species:omg.rosterRecord?.appearance?.speciesId,compound:!!ref.riderMount,
+        areaIds:[omg.areaId,pora.areaId],activeArea:window.GridTileAccessors.getCurrentArea(),
+        aiCalls:window.__tribeQa.aiCalls,toolCalls:window.__tribeQa.toolCalls,
+        aiFrozen:window.DevTestingSwitchbox?.flags?.noNpcBehavior===true||window.DevInspectTools?.enemiesFrozen?.()===true,
+        isProne:[!!omg.prone,!!pora.prone],knockback:[omg.knockbackT,pora.knockbackT],
+        poseReady:toolPoseReady(),lastAi:window.__tribeQa.lastAi,
         enemyClass:omg.enemyClass,backChildren:ref.backPlane.children.length,
         holderToRider:holder?Math.hypot(holder.x-rider.x,holder.z-rider.z):null,
         holderAboveFloor:holder?holder.y-floorY:null,riderFloorY:rider.y-floorY,
-        riderHandY:rider.y-floorY+(ref.riderMount.upper.scale.x||1)*(Number(ref.handAttachY)||0),groundHandY:Number(ref.handAttachY)||0,
+        riderHandY:rider.y-floorY+riderScale*handY,groundHandY:handY,
+        expectedAboveFloor,poseY,sinkWorld,orbitY:axes.y,orbitDiameter:orbit?.diameter??null,orbitScale:orbit?.scale??null,heightRatio:height.heightRatio,riderScale, // Mobile/CI diagnostics expose WHY the raised weapon is correctly mounted.
+        openingBudgets:[omg,pora].map(c=>({max:c.def.maxStamina,cost:c.def.attackStaminaCost})), // Capture the real spawn-time budget before combat; diagnostics catch impossible attack costs immediately.
         live:window.HobunjiOmgurkuSpecies.debugSnapshot().liveCount};
     };});
     // Retry if a world reset removes the fighters while the smoke is running.
     const explainStall=async(stage,error)=>{ // A bare "Timeout exceeded" says nothing about WHY the fighters never fought.
       const state=await page.evaluate(()=>{const {omg,pora}=window.__tribeQa||{},live=window.Combat.deps.hostileObjects,T=window.Combat.deps.TILE;
-        const pick=e=>e?{state:e.state,hp:e.health+'/'+e.maxHealth,inHostileSet:live.has(e),avatarAttached:!!e.avatarRef?.group?.parent,hasWeaponHolder:!!e._banditToolHolder,targetsRival:!!e._chunkCombatTarget,attackBusy:!!e._enemyAttackBusyLastFrame,x:+(e.x/T).toFixed(2),y:+(e.y/T).toFixed(2)}:null;
-        return {omg:pick(omg),pora:pick(pora),area:window.GridTileAccessors.getCurrentArea(),hostiles:live.size};}).catch(()=>null);
+        const pick=(e,rival)=>{if(!e)return null;
+          const slot=window.BanditCombat?.attackSlots?.find?.(s=>s.bandit===e);
+          const queued=window.BanditCombat?.queueRings?.find?.(s=>s.bandit===e);
+          const alignment=rival?window.Combat?.attackAlignmentStep?.(e,rival,0):null; // Read-only probe: zero dt cannot rotate the actor during a diagnostic snapshot.
+          const rivalSlots=window.BanditCombat?.attackSlots?.filter?.(s=>s.target===rival)||[];
+          const qa=window.__tribeQa,id=e===qa?.omg?'omg':'pora';
+          return {state:e.state,hp:e.health+'/'+e.maxHealth,inHostileSet:live.has(e),avatarAttached:!!e.avatarRef?.group?.parent,
+            areaId:e.areaId,isBandit:e.isBandit,prone:!!e.prone,knockbackT:e.knockbackT,ledgeFall:!!e._knockbackLedgeFall,
+            isPlayerTarget:e.targetPlayer===window.Combat?.deps?.player,hasPlayerLock:!!e.targetPlayer,aiCalls:qa?.aiCalls?.[id],
+            toolCalls:qa?.toolCalls?.[id],lastAi:qa?.lastAi?.[id],
+            hasWeaponHolder:!!e._banditToolHolder,targetsRival:e._chunkCombatTarget===rival,attackBusy:!!e._enemyAttackBusyLastFrame,
+            stamina:e.stamina,staminaCost:e.def?.attackStaminaCost,cooldown:e.attackCooldownT,retreat:e.retreatT,comboStep:e._banditComboIndex,
+            stagedAction:!!e._banditAction,rangeTiles:+(Number(e.def?.attackRangePx||0)/T).toFixed(2),
+            distanceToRival:rival?+(Math.hypot(e.x-rival.x,e.y-rival.y)/T).toFixed(2):null,x:+(e.x/T).toFixed(2),y:+(e.y/T).toFixed(2),
+            tactic:e._banditTactic,enemyLoadoutKind:e.enemyLoadoutKind,standoffTiles:e.def?.banditStandoffMaxTiles,
+            loadout:e.def?.banditAbilityLoadout,hasMeleeSlot:!!slot,sector:slot?.sector??null,queueRing:queued?.ringIndex??null,
+            competingSlots:rivalSlots.map(s=>s.bandit?.id||s.bandit?.name||'?'),npcDuel:!!e._npcDuel,
+            facing:Number(e.facing?.toFixed?.(3)),toward:rival?Number(Math.atan2(rival.y-e.y,rival.x-e.x).toFixed(3)):null,
+            alignment:alignment?{eligible:alignment.eligible,aligned:alignment.aligned,desiredFacing:alignment.desiredFacing,deltaRad:alignment.deltaRad}:null,
+            otherCombatTarget:e.targetPlayer===rival};};
+        return {omg:pick(omg,pora),pora:pick(pora,omg),area:window.GridTileAccessors.getCurrentArea(),hostiles:live.size,
+          noNpcBehavior:window.DevTestingSwitchbox?.flags?.noNpcBehavior===true,
+          devEnemiesFrozen:window.DevInspectTools?.enemiesFrozen?.()===true,
+          gameStarted:window.__hobunjiGameStarted===true};}).catch(()=>null);
       return new Error(`${error.message}\n[${stage}] fighter state at timeout: ${JSON.stringify(state)}`); // New Error: a mutated message would not show in the already-captured stack that console.error prints.
+    };
+    const discardStalledPair=async()=>{ // A timed-out pair must not crowd or consume attack slots during a retry.
+      await page.evaluate(()=>{
+        const qa=window.__tribeQa;
+        if(!qa)return;
+        for(const entity of [qa.omg,qa.pora]){
+          if(!entity)continue;
+          window.Combat.deps.hostileObjects.delete(entity);
+          window.BanditCombat.discardEntity(entity);
+        }
+        delete window.__tribeQa;
+      });
     };
     let fought=false,spawned=null,fight=null;
     try{
@@ -164,12 +290,20 @@ function exitWithResult(){setImmediate(()=>process.exit(process.exitCode||0));}
         spawned=await page.evaluate(()=>window.__spawnTribeQa());
         if(spawned.holderToRider==null)continue; // Wiped between spawn and measurement.
         assert(spawned.omg&&spawned.pora,'both tribe hunters build through BanditCombat');
+        assert(spawned.areaIds.every(id=>id===spawned.activeArea),'arena actors must be registered in the same area as updateHostiles: '+JSON.stringify(spawned.areaIds)+' vs '+spawned.activeArea);
+        assert(!spawned.aiFrozen,'tribe duel cannot run while a dev AI-freeze setting is enabled');
+        assert(spawned.openingBudgets.every(({max,cost})=>Number.isFinite(max)&&Number.isFinite(cost)&&cost>0&&max>=cost*2),
+          'tribe duelists must spawn with capacity for two opening attacks: '+JSON.stringify(spawned.openingBudgets)); // Fail before three 30s timeouts when stamina scaled below a weapon cost.
         assert.equal(spawned.species,'omgurku');
         assert(spawned.compound,'Omgurku hostile keeps a compound rider+quadruped avatar');
         assert.equal(spawned.enemyClass,'omgurku-hunter');
         assert.equal(spawned.backChildren,0,'no rigid back plane is extracted from the compound');
+        assert(spawned.poseReady,`Omgurku must receive a real hostile-frame tool update before its rider weapon is validated (tool ticks ${JSON.stringify(spawned.toolCalls)}, AI ticks ${JSON.stringify(spawned.aiCalls)}, distance ${spawned.holderToRider})`);
         assert(spawned.holderToRider<0.9,`Omgurku weapon stays at the mounted rider (${spawned.holderToRider})`);
-        assert(Math.abs(spawned.holderAboveFloor-spawned.riderHandY)<0.3,`weapon sits at the mounted rider's hand height (hand ${spawned.riderHandY}, weapon ${spawned.holderAboveFloor})`);
+        assert(Number.isFinite(spawned.poseY)&&Number.isFinite(spawned.expectedAboveFloor),'mounted rider pose and expected height must be finite');
+        assert(Number.isFinite(spawned.orbitDiameter)&&spawned.orbitDiameter>0,'mounted Omgurku must derive an orbit from the two shoulder targets');
+        assert(Math.abs(spawned.holderAboveFloor-spawned.expectedAboveFloor)<0.02,
+          `mounted weapon must follow the authored 3D orbit (expected ${spawned.expectedAboveFloor}, actual ${spawned.holderAboveFloor}, neutral hand ${spawned.riderHandY}, poseY ${spawned.poseY}, shoulder sphere diameter ${spawned.orbitDiameter}, sphere scale ${spawned.orbitScale}, height ratio ${spawned.heightRatio}, rider scale ${spawned.riderScale})`);
         let outcome;
         try{
           const result=await page.waitForFunction(()=>{
@@ -181,8 +315,14 @@ function exitWithResult(){setImmediate(()=>process.exit(process.exitCode||0));}
             return qa.sawMutualTargets&&hit&&{neutral:[omg._porakanekiPlannerControlled,pora._porakanekiPlannerControlled],health:[omg.health,pora.health]};
           },null,{timeout:30000}); // Sample every frame so short-lived targeting still counts.
           outcome=await result.jsonValue();
-        }catch(error){throw await explainStall('waiting for rival targeting and damage',error);}
-        if(outcome.wiped)continue;
+        }catch(error){
+          const stall=await explainStall('waiting for rival targeting and damage (attempt '+(attempt+1)+'/3)',error);
+          if(attempt===2)throw stall; // A reproducible no-hit duel is still a genuine regression.
+          console.warn(stall.message); // Retain the full combat readiness snapshot for CI debugging.
+          await discardStalledPair(); // Rebuild only the duel; leave the generated world and real combat system intact.
+          continue;
+        }
+        if(outcome.wiped){await discardStalledPair();continue;}
         fought=true;
         fight=outcome;
       }

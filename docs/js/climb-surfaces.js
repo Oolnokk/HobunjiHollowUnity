@@ -247,6 +247,7 @@
         #endif
       `);
     };
+    window.HobunjiNodePorts?.mapAlphaOnly(runeMaterial); // WebGPURenderer twin of the patch above.
     const marks = new THREE.Group(), halfGap = Math.min(1.2,width)*.43+.11;
     for (const side of [-1,1]) {
       const geometry = new THREE.PlaneGeometry(.20,Math.max(.15,height-.12));

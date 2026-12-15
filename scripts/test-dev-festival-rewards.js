@@ -93,6 +93,16 @@ context.mergeFestivalRewards(repeatMaskOriginal, repeatMaskTest,
 assert.equal(repeatMaskOriginal.meta.worlds[0].members.farmer.packClothing.length, 3,
   'a second annual mask prize must be added alongside the ordinary hat and previously owned mask');
 assert.equal(repeatMaskOriginal.meta.worlds[0].members.farmer.packClothing.at(-1).uid, 'new-mask');
+const trackedOriginal = fixture(); // Only the exact journaled physical award can cross from the disposable timeline.
+const trackedTest = clone(trackedOriginal);
+trackedTest.meta.worlds[0].members.farmer.packClothing.push({uid:'trade-reward',cosmeticId:'festivalmask_voorg-ass',slot:'mask',weaving:{layers:{base:{pattern:{id:'motif'}}}}});
+trackedTest.meta.worlds[0].members.farmer.festivals.claims['1154:hachutukara'] = {mask:true,'maskTrade:pahu':{cosmeticId:'festivalmask_grehlr'}};
+const trackedSession = {...session,journal:{favor:{},items:[],masks:[],maskInstances:{'trade-reward':'festivalmask_voorg-ass'}}};
+context.mergeFestivalRewards(trackedOriginal,trackedTest,trackedSession);
+assert.equal(trackedOriginal.meta.worlds[0].members.farmer.packClothing.at(-1).uid,'trade-reward');
+assert.equal(trackedOriginal.meta.worlds[0].members.farmer.packClothing.at(-1).weaving.layers.base.pattern.id,'motif');
+assert.equal(trackedOriginal.meta.worlds[0].members.farmer.festivals.claims['1154:hachutukara']['maskTrade:pahu'],undefined,'sandbox wardrobe exchanges do not leak into real NPC costumes');
+assert.throws(()=>context.mergeFestivalRewards(fixture(),trackedTest,{...trackedSession,journal:{favor:{},items:[],masks:[],maskInstances:{'missing':'festivalmask_voorg-ass'}}}),/missing from test save/,'an unrelated article cannot replace the missing tracked award');
 
 const overflowing = fixture();
 overflowing.meta.worlds[0].members.farmer.nonGearInventory.festivalSweet = 998;
@@ -109,7 +119,7 @@ assert.throws(() => context.mergeFestivalRewards(beforeMissing, tested,
 const blessed = clone(baseline);
 const blessedTest = clone(tested);
 blessedTest.meta.worlds[0].calendar.day = 130; // Buff was active for ten days of the disposable festival timeline.
-blessedTest.meta.worlds[0].members.farmer.festivals.claims['1154:tzizkhanash'] = { offering: true };
+blessedTest.meta.worlds[0].members.farmer.festivals.claims['1154:tzizkhanash'] = { offering: {stat:'speed',level:3,expiresDay:1154*336+260} };
 blessedTest.meta.worlds[0].members.farmer.festivals.blessing = {
   stat: 'speed', level: 3, expiresDay: 1154 * 336 + 260,
 };
@@ -118,6 +128,8 @@ context.mergeFestivalRewards(blessed, blessedTest, {
 });
 assert.equal(blessed.meta.worlds[0].members.farmer.festivals.blessing.expiresDay,
   1154 * 336 + 240, 'ancestor blessing must lose the ten elapsed festival test days');
+assert.equal(blessed.meta.worlds[0].members.farmer.festivals.claims['1154:tzizkhanash'].offering.expiresDay,1154*336+240,'recovery receipt must use the same translated expiry');
+assert.equal(blessed.meta.worlds[0].members.farmer.festivals.activeOfferingEvent,'1154:tzizkhanash');
 
 const companion = read('docs/tools/dev-companion/dev-companion.js');
 assert.match(companion, /action\.checkbox/);
@@ -132,8 +144,8 @@ assert.match(read('docs/js/festival-potluck-contest.js'), /recordFestivalMask\?\
   'post-Gorkunash helm prize is journaled by its actual doorstep reward handler');
 assert.match(read('docs/js/folder-save-primary.js'), /startupMode = 'festival-test-browser'/,
   'normal refresh cannot pull the primary folder over the active sandbox');
-assert.match(read('docs/js/netlify-cloud-save.js'), /function festivalCloudWriteBlocked\(/,
-  'Netlify sync must not upload temporary festival worlds');
+assert.match(read('docs/js/local-save-folder-core.js'), /save-blocked-festival-test/,
+  'all canonical folder transports must block temporary festival worlds, including internal autosync');
 assert.match(read('docs/js/save-checkpoint-manager.js'), /function festivalCheckpointBlocked\(/,
   'manual and recovery checkpoints must not overwrite canonical saves during a test');
 assert.match(read('docs/js/folder-save-primary.js'), /const guarded = festivalTestSaveGuard\(\)/,

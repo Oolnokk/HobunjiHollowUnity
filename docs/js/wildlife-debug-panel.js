@@ -86,7 +86,7 @@
       const days = record.entered ? (record.queued ? ' · collapse queued until you leave the wilderness' : ` · collapses in <b>${record.daysRemaining}</b> day(s)`) : ' · no timer';
       const clutch = record.motherDefeated ? ' · Den-Mother defeated' : '';
       const site = Number.isFinite(Number(record.x)) && Number.isFinite(Number(record.y)) ? `(${record.x},${record.y})` : '(generated site)';
-      return `<div><b>${deps.esc(record.name || record.denId)}</b>: ${deps.esc(record.stage)} · generation ${record.generation} · site ${deps.esc(site)}${days}${clutch}</div>`;
+      return `<div><b>${deps.esc(record.name || record.denId)}</b>: ${deps.esc(record.stage)} · generation ${record.generation}${Number.isInteger(record.wildlifeTier) ? ' · level '+(record.wildlifeTier+1) : ''} · site ${deps.esc(site)}${days}${clutch}</div>`;
     }).join('');
     return `<div style="padding:8px 10px;margin-bottom:8px;background:rgba(196,151,84,.08);border:1px solid rgba(196,151,84,.3);border-radius:6px;font-size:12px">
       <div style="font-weight:600;color:#e5e7eb;margin-bottom:2px">Den Turnover — ${deps.esc(zoneId)}</div>
@@ -96,16 +96,40 @@
 
   function renderRoamingHerdCensus() {
     const zoneId = deps.getCurrentArea?.();
-    if (!zoneId || !deps._isZoneArea?.(zoneId)) return '';
-    const census = window.WildlifeSpawn.roamingHerdCensus?.(zoneId);
-    if (!census?.configuredHerds) return '';
+    if (!zoneId) return '';
+    const isZone=deps._isZoneArea?.(zoneId);
+    if(!isZone&&!window.HerdMigration)return '';
+    const census = isZone?window.WildlifeSpawn.roamingHerdCensus?.(zoneId):{configuredHerds:0,species:[],herds:[]};
+    if (!census || (!census.configuredHerds && !window.HerdMigration)) return '';
+    const off=window.HerdOffAreaSimulation?.snapshot?.(); // Report distant world populations in mobile debug.
+    const globalRows=(window.HerdMigration?.snapshot?.()||[]).map(h=>'<div>'+deps.esc(h.key)+' · '+deps.esc(h.zone)+' → '+deps.esc(h.desired)+' · '+h.living+' alive'+(h.parked?' · transit':h.saved?' · pending restore':'')+'</div>').join('');
+    const shared=new Map((window.SharedHerdCombat?.snapshot?.()||[]).map(g=>[g.key,g])); // Shared combat and travel status in the existing mobile herd census.
     const rows = census.herds.map(herd =>
-      `<div><b>${deps.esc(herd.herdKey)}</b>: ${herd.adults} adults · ${herd.mothers} Herd-Mother · ${herd.carriedBabies} carried babies · ${herd.sleeping} sleeping</div>`
+      `<div><b>${deps.esc(herd.herdKey)}</b>: ${deps.esc(herd.species || 'unknown')}${Number.isInteger(herd.wildlifeTier) ? ' · level '+(herd.wildlifeTier+1) : ''} · ${herd.adults} adults · ${herd.mothers} Herd-Mother · ${herd.carriedBabies} carried babies · ${herd.sleeping} sleeping${herd.pendingTurnover ? ' · <b>rotates on map exit</b>' : ''}${herd.migration?' · '+deps.esc(herd.migration):''}${shared.has(zoneId+'|'+herd.herdKey)?' · '+deps.esc(shared.get(zoneId+'|'+herd.herdKey).mode)+' · patch '+deps.esc(String(shared.get(zoneId+'|'+herd.herdKey).patchId??'none'))+' · '+shared.get(zoneId+'|'+herd.herdKey).living+'/'+shared.get(zoneId+'|'+herd.herdKey).initial:''}</div>`
     ).join('');
     return `<div style="padding:8px 10px;margin-bottom:8px;background:rgba(133,190,120,.08);border:1px solid rgba(133,190,120,.28);border-radius:6px;font-size:12px">
       <div style="font-weight:600;color:#e5e7eb;margin-bottom:2px">Roaming Herd Census — ${deps.esc(zoneId)}</div>
       <div>Configured: <b>${census.configuredHerds}</b> herd(s) · species: ${census.species.map(deps.esc).join(', ') || 'none'}</div>
-      ${rows || '<div style="opacity:.72">No living herd members spawned yet.</div>'}
+      ${window.HerdMigration?'<label><input type="checkbox" class="herd-mire-toggle" '+(window.HerdMigration.getMire()?'checked':'')+'> Include Eastern Mire in Uumkao’ii migration</label>':''}
+      ${rows || '<div style="opacity:.72">No local herd members.</div>'}
+      ${off?'<div style="margin-top:6px"><b>Unobserved world herds</b> · '+off.steps+' steps · '+off.searches+' A* paths · '+(off.directMoves||0)+' direct moves · '+off.blocked+' blocked · '+off.strikes+' strikes · '+off.deaths+' losses</div><div>CPU ms: last herd pass '+(off.lastPassMs||0).toFixed(2)+' · peak '+(off.peakPassMs||0).toFixed(2)+' · peak A* '+(off.peakSearchMs||0).toFixed(2)+' · terrain builds '+(off.terrainBuilds||0)+' (peak '+(off.peakTerrainMs||0).toFixed(2)+' ms)</div>'+globalRows:''}
+    </div>`;
+  }
+
+  function renderCloudForestHummingbirdCensus() {
+    if (deps.getCurrentArea?.() !== 'map_southern_cloud_forest') return '';
+    const census = window.HoneyfuzzleHives?.census?.(); // Existing hive owner reports the actual generated stumps and active hummingbird-like Honeyfuzzle swarms.
+    const hives = census?.hives || []; // Each generated stump is a possible Honeyfuzzle colony, not an assumed guaranteed spawn.
+    const standing = hives.filter(hive => hive.standing).length; // Standing stump count lets mobile users tell absent habitat from sleeping/distant swarms.
+    const visible = hives.filter(hive => hive.swarm).length; // Active logical swarms, even when a GPU rig is streamed out.
+    const note = !census ? 'Hive runtime unavailable'
+      : !hives.length ? 'No hive stumps in this generated Cloud Forest layout — check wilderness generation.'
+      : census.night ? 'Honeyfuzzles normally tuck into stumps at night.'
+      : 'Daytime swarms emerge within ' + deps.esc(census.spawnRadiusTiles) + ' tiles of the player.';
+    return `<div style="padding:8px 10px;margin-bottom:8px;border:1px solid rgba(145,179,222,.3);border-radius:6px;font-size:12px">
+      <div style="font-weight:600">Cloud Forest Honeyfuzzle swarms</div>
+      <div>Hive stumps: <b>${hives.length}</b> · standing: <b>${standing}</b> · active swarms: <b>${visible}</b></div>
+      <div style="opacity:.8">${note}</div>
     </div>`;
   }
 
@@ -134,14 +158,22 @@
     const live = inhabitants.map(bird =>
       '<div>' + fmt(bird.id) + ' · ' + fmt(bird.phase) + ' · ' + fmt(bird.pose)
       + (bird.target ? ' · target ' + fmt(bird.target) : '')
+       + (bird.readyingActivity ? ' · readying ' + fmt(bird.readyingActivity) : '')
+       + (bird.releaseChord ? ' · release warning' : '')
       + (bird.nestMinutesLeft != null ? ' · emerges in ' + fmt(bird.nestMinutesLeft) + ' game min' : '') + '</div>').join('');
     return '<div style="padding:8px 10px;margin-bottom:8px;border:1px solid rgba(145,179,222,.3);border-radius:6px;font-size:12px">'
       + '<div style="font-weight:600">Tzatzul flight / cliff roosts</div>'
       + '<div>Living: <b>' + flight.active + '</b> · launched: ' + flight.flights
       + ' · swoops: ' + flight.swoops + ' · hits/misses: ' + flight.hits + '/' + flight.misses + '</div>'
-      + '<div>Scout legs: ' + (flight.scouts || 0) + ' · nest stays: ' + (flight.nestStays || 0)
-      + ' · flee drops: ' + (flight.fleeDrops || 0) + '</div>'
+      + '<div>Scout legs: ' + (flight.scouts || 0) + ' · all orbits: ' + (flight.orbits || 0)
+       + ' · readying legs: ' + (flight.readiedLegs || 0)
+      + ' · nest stays: ' + (flight.nestStays || 0) + ' · flee drops: ' + (flight.fleeDrops || 0) + '</div>'
+      + (flight.nestExitProtected ? '<div>Tzatzul nest exit protection active</div>' : '')
       + '<div>Live wing rigs: ' + (wings?.liveRigs ?? 0) + ' · failed loads: ' + (wings?.loadFailures ?? 0) + '</div>'
+      + '<div>Carry poses drawn: ' + (wings?.captivePoseFrames ?? 0)
+      + ' · waiting for rig: ' + (wings?.captivePoseUnavailable ?? 0)
+      + ' · root conflicts: ' + (wings?.captivePoseConflicts ?? 0)
+      + ' · last: ' + fmt(wings?.lastCaptivePose) + '</div>'
       + '<div>Inaccessible nest spires: ' + (flight.roosts?.find(record => record.area === area)?.count || 0) + '</div>'
       + '<div>Nest arenas: ' + (arena?.arenas?.length || 0) + ' · rock perches: ' + (arena?.rockMeshes || 0)
       + ' · stone spike layers: ' + (arena?.spikeMeshes || 0) + '</div>'
@@ -159,6 +191,35 @@
       + (live || '<div style="opacity:.72">No adult Tzatzul encountered here yet.</div>')
       + (wings?.lastError ? '<div style="color:#f3b98c">Rig: ' + fmt(wings.lastError) + '</div>' : '')
       + '</div>';
+  }
+
+  function renderSkeeriFlightCensus() {
+    const encounter = window.SkeeriRuins?.debugSnapshot?.(); // Reuses current owner records for mobile without opening DevTools.
+    if (!encounter?.active) return '';
+    const escape = value => deps.esc(String(value ?? 'none')); // Reuse the existing escaped mobile debug formatter.
+    const visuals = window.TzatzulLiveVisuals?.snapshot?.(); // Existing presenter records distinguish immediate mounts from asynchronous fallback.
+    const shared = window.FlyingAnimalFlight?.debugSnapshot?.(); // Launch counts only sampled when this mobile panel is open.
+    const actors = (encounter.actors || []).map(bird =>
+      '<div>' + escape(bird.id) + ' · ' + escape(bird.size) + ' · ' + escape(bird.phase)
+      + ' · pose ' + escape(bird.pose) + ' · rest timer ' + escape(Number.isFinite(bird.cooldown) ? bird.cooldown.toFixed(2) : 'invalid')
+      + ' · yaw ' + escape(Number.isFinite(bird.facingRad) ? (bird.facingRad*180/Math.PI).toFixed(0)+'°' : 'n/a')
+      + ' · pitch ' + escape(Number.isFinite(bird.divePitchRad) ? (bird.divePitchRad*180/Math.PI).toFixed(0)+'°' : 'n/a')
+      + ' · body ' + escape(bird.palette?.body) + ' · pattern ' + escape(bird.palette?.pattern)
+      + ' · eyes ' + escape(bird.palette?.eyes) + '</div>').join('');
+    return '<div style="padding:8px 10px;margin-bottom:8px;border:1px solid rgba(145,179,222,.3);border-radius:6px;font-size:12px">'
+      + '<div style="font-weight:600">Skeeri aerial combat</div>'
+      + '<div>Shared flight controller: ' + (shared ? 'active · '+(shared.skeeriFlightPose||0)+' Skeeri legs' : 'missing') + '</div>'
+      + '<div>Living flight actors: ' + (encounter.actors?.length || 0)
+      + ' · no-perch orbits: ' + (encounter.orbits || 0) + '</div>'
+      + '<div>Flight collisions: ' + (encounter.flightCollisions || 0) + ' · interrupted: ' + (encounter.interruptedFlights || 0) + '</div>'
+      + '<div>Appearance preload: ' + (encounter.prewarmReady ? 'ready' : 'not ready')
+      + ' · ruin entries requested: ' + (encounter.prewarmRequests || 0)
+      + ' · failures: ' + (encounter.prewarmFailures || 0)
+      + ' · immediate rig mounts: ' + (visuals?.readySkeeriMounts || 0) + '</div>'
+      + '<div>Separated original sprite pixels: eyes ' + (encounter.eyeMarkerPixels || 0)
+      + ' · fur markings ' + (encounter.furPatternPixels || 0)
+      + ' · wing markings ' + (encounter.wingPatternPixels || 0)
+      + ' · palette bakes ' + (encounter.bakedPalettes || 0) + '</div>' + actors + '</div>';
   }
 
   function renderPingdortCensus() {
@@ -191,11 +252,26 @@
       + '</div>';
   }
 
+  function renderHipGripDiagnostics(){
+    const pose=window.HipGripPose?.snapshot?.(); // Existing solver telemetry, no actor scan or canvas readback.
+    if(!pose)return '';
+    const fmt=n=>Number.isFinite(n)?n.toFixed(3):'n/a';
+    const who=pose.actor?deps.esc(String(pose.actor))+' → '+deps.esc(String(pose.host)):'none yet';
+    return `<div style="padding:8px 0;border-bottom:1px solid #374151">
+      <div style="font-weight:600">Hip grip neck IK</div>
+      <div>Live solves: ${pose.active} · awaiting rig/anchor: ${pose.pending}</div>
+      <div>Last sample: ${who}${pose.limited?' · stretch limited':''}</div>
+      <div>Mouth-to-hip error (tiles): front ${fmt(pose.residual)} · back ${fmt(pose.backResidual)}</div>
+      <div>CPU ms (pose only): last ${fmt(pose.lastMs)} · mean ${fmt(pose.meanMs)} · peak ${fmt(pose.peakMs)}</div>
+    </div>`;
+  }
+
   function renderWildlifeDebugPanel() {
     syncWildlifeTabVisibility();
     const container = document.getElementById('wildlifeDenList');
     if (!container) return;
-    const censusHtml = renderDenNestCensus() + renderNestingSpeciesAudit() + renderDenTurnoverCensus() + renderRoamingHerdCensus() + renderCaveGeometryCensus() + renderTzatzulCensus() + renderPingdortCensus();
+    if(!container._herdMireBound&&typeof container.addEventListener==='function'){container.addEventListener('change',event=>{if(event.target?.classList?.contains('herd-mire-toggle'))window.HerdMigration?.setMire(event.target.checked);});container._herdMireBound=true;} // Delegation survives census DOM refreshes.
+    const censusHtml = renderDenNestCensus() + renderNestingSpeciesAudit() + renderDenTurnoverCensus() + renderRoamingHerdCensus() + renderHipGripDiagnostics() + renderCloudForestHummingbirdCensus() + renderCaveGeometryCensus() + renderTzatzulCensus() + renderSkeeriFlightCensus() + renderPingdortCensus();
     if (!window.WildlifeSpawn.getDenGenotypes().size) {
       container.innerHTML = censusHtml + '<div style="opacity:.6;padding:8px 0">No den-family genotypes generated yet this session. Roaming herds are reported separately above because they do not belong to caverns.</div>';
       return;

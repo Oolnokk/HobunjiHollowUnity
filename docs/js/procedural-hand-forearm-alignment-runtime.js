@@ -117,6 +117,11 @@
 
     const delta = new THREE.Quaternion().setFromUnitVectors(base.direction, currentDirection).normalize();
     socket.quaternion.copy(delta.multiply(base.quaternion)).normalize();
+    const compositor = global.ActorRigCompositor; // The final forearm correction belongs to the active hand pose owner, not a new additive layer.
+    const stamped = compositor?.stampPoseOverlay?.(socket, 'quaternion'); // NPC dance includes this final visible wrist orientation in its release baseline.
+    if (!stamped && !compositor?.absoluteOwner?.(socket, 'quaternion')) {
+      compositor?.setSolvedBase?.(socket, 'quaternion', socket.quaternion); // Otherwise this is the ordinary procedural IK baseline.
+    }
     socket.updateMatrix?.();
     socket.updateMatrixWorld?.(true);
     record.alignments[side]++;
@@ -141,15 +146,19 @@
       0.0001, 0, 0,
       0, 0.0001, 0,
     ], 3));
+    geometry.setDrawRange(0, 0); // Keep the alignment callback in render order without a GPU draw.
     const material = new THREE.MeshBasicMaterial({ depthTest: false, depthWrite: false });
     material.colorWrite = false;
     const sentinel = new THREE.Mesh(geometry, material);
     sentinel.name = `${record.options.name || record.rig?.speciesId || 'avatar'}_free_hand_forearm_align`;
+    (sentinel.userData ||= {}).hobunjiDrawHookOnly = true; // Hook only: the renderer runs onBeforeRender and skips the draw (js/renderer-backend.js).
     sentinel.frustumCulled = false;
     // Normal hand sync: -100000. Dance translation: -99990. Forearm orientation
     // must happen after both and before the visible hand is drawn.
     sentinel.renderOrder = cfgNumber('freeHandForearmAlignmentRenderOrder', -99980, -99989, -1000);
-    sentinel.onBeforeRender = (_renderer, renderScene) => alignFree(record, renderScene);
+    sentinel.onBeforeRender = (_renderer, renderScene) => {
+      if (!global.ActorRigCompositor?.renderPoseOwner?.(sentinel)) alignFree(record, renderScene);
+    };
     parent.add(sentinel);
     record.sentinel = sentinel;
   }

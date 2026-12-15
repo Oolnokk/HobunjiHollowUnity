@@ -11,7 +11,7 @@ const sandbox = {
   performance: { now: () => 1000 }, Math: math, console,
 }; // Only browser IO is stubbed; movement and timer decisions remain production code.
 vm.createContext(sandbox);
-vm.runInContext(fs.readFileSync('docs/js/fishing-events.js', 'utf8').replace('  hookWildTreasureInit();', '  window.testGullet = { state: gulletState, updateGullet, updateSurfaceSpritePosition };\n  hookWildTreasureInit();'), sandbox);
+vm.runInContext(fs.readFileSync('docs/js/fishing-events.js', 'utf8').replace('  hookFishingAssignment();', '  window.testGullet = { state: gulletState, updateGullet, updateSurfaceSpritePosition };\n  hookFishingAssignment();'), sandbox);
 vm.runInContext(fs.readFileSync('docs/js/fishing-minigame.js', 'utf8').replace('  window.Fishing = {', '  window.testFish = { fishingWaterSurfaceY, fishRarityFactor, fishStepMotion, fishMaybeStartDive, fishUpdateDiveOverlay, respawnNextFish };\n  window.Fishing = {'), sandbox);
 const { window: game } = sandbox; // Public game-facing APIs share the same load order as index.html.
 const fish = game.testFish; // Test-only references to closure owners avoid adding a second production API.

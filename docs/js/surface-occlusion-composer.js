@@ -30,6 +30,8 @@
     SURFACE.SNOW,
     SURFACE.BILLBOARD_GRASS,
   ]);
+  // Slush is physically translucent, so it must blend over submerged actor pixels
+  // just like water. Opaque snow alone can hide those pixels outright.
   const TINTABLE_COVERS = new Set([SURFACE.WATER, SURFACE.SLUSH]);
   const consumers = new Set();
 
@@ -51,8 +53,8 @@
     return false;
   }
 
-  function classifySurface(object, hints = {}) {
-    if (!object?.isMesh || object.isSkinnedMesh) return SURFACE.SOLID;
+  function classifyCover(object) {
+    if (!object?.isMesh || object.isSkinnedMesh) return null;
 
     const data = object.userData || {};
     // Explicit translucent/solid cover tags take priority over path/ground
@@ -73,13 +75,21 @@
       || data.isRichFoliageBillboard === true
       || (object.isInstancedMesh && data.isBillboard === true)
       || someMaterial(object.material, material => !!(
-        material?.isShaderMaterial
+        (material?.isShaderMaterial || material?.isNodeMaterial)
         && material.uniforms?.uGrassTex
         && material.uniforms?.uDensity
         && material.uniforms?.uStrength
       ));
     if (grassBillboard) return SURFACE.BILLBOARD_GRASS;
 
+    return null;
+  }
+
+  function classifySurface(object, hints = {}) {
+    if (!object?.isMesh || object.isSkinnedMesh) return SURFACE.SOLID;
+    const cover = classifyCover(object); // Cover classification never requires path/floor ancestry.
+    if (cover) return cover;
+    const data = object.userData || {};
     if (hints.topFaceGround === true || data.hobunjiGroundTopFacesOnly === true) {
       return SURFACE.TOP_FACE_GROUND;
     }
@@ -96,6 +106,7 @@
     const interiorFloorMaterial = someMaterial(object.material, material =>
       material?.userData?.hobunjiInteriorFloorMaterial === true);
     const authoredWalkableFloor = data.cavernWalkableFloor === true
+      || data.hobunjiRuinFloorSurface === true // Authoritative flat ruin floor tag applied by registerFloor.
       || (data.wallBuilderRecipe === 'wallrecipe2.json' && !!data.plateauModel?.levelByCell)
       || (data.liveRootFloor === true && data.ruinPreviewRole === 'floor');
     if (hints.walkableFloor === true || interiorFloorMaterial || authoredWalkableFloor) {
@@ -170,6 +181,7 @@
     SURFACE,
     WATER_DEPTH_ALPHA_THRESHOLD,
     classifySurface,
+    classifyCover,
     resolvePolicy,
     getGroundXrayKind,
     isProtectedCover,

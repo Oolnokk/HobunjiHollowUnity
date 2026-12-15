@@ -266,6 +266,23 @@
     return target.normalize();
   }
 
+  // Hand sockets are built once per rig and never re-parented; a recursive getObjectByName per call
+  // (several per rig per frame) showed up in large-fight profiles. Cache per rig group, re-validated.
+  const handSocketCache = new WeakMap();
+  function cachedHandSocket(group, side) {
+    if (!group) return null;
+    let sides = handSocketCache.get(group);
+    const hit = sides?.[side];
+    if (hit) {
+      let node = hit.parent;
+      while (node && node !== group) node = node.parent;
+      if (node === group) return hit;
+    }
+    const found = group.getObjectByName?.(`${side}_hand_socket`) || null;
+    if (found) { if (!sides) handSocketCache.set(group, sides = {}); sides[side] = found; }
+    return found;
+  }
+
   function installScaleFreePlacement(THREE, rig) {
     const parent = rig?.parent;
     if (!parent?.isObject3D || rig.__hobunjiScaleFreeWorldPlacement) return rig;
@@ -273,7 +290,7 @@
     const localQuaternion = new THREE.Quaternion();
 
     rig.placeHandWorld = function scaleFreePlaceHandWorld(side, worldPosition, worldQuaternion, modelCalibration = null) {
-      const socket = rig.group?.getObjectByName?.(`${side}_hand_socket`);
+      const socket = cachedHandSocket(rig.group, side);
       if (!socket || !worldPosition || !worldQuaternion) return false;
       rig.applyToolCalibration?.(side, modelCalibration); // Preserve the frame driver's fourth calibration argument while this wrapper owns only world→local socket conversion.
       parent.updateWorldMatrix?.(true, false);
@@ -389,6 +406,16 @@
           return withResolvedCharacterProfile(rig, () => original(...args));
         };
       }
+      // Read the same effective species/age/portrait-placement anchor without
+      // temporarily editing the global rig profile. Used only when binding a
+      // weapon's fixed shoulder source pixel, never for each live skin sample.
+      rig.resolvePortraitBoundShoulder = (side, out) => {
+        const profile=characterProfileForRig(rig);
+        const name=side==='left'?'leftHandShoulder':'rightHandShoulder';
+        if(!profile?.anchors?.[name])return null;
+        const p=resolveAnchor(profile,name,metricsForAvatarRoot(rig.avatarRoot,profile));
+        return out.set(p.x,p.y,p.z);
+      };
       const originalDebug = rig.getDebug?.bind(rig);
       rig.getDebug = function portraitBoundShoulderDebug() {
         return { ...(originalDebug?.() || {}), characterPortraitAnchorSpace: effectiveAnchorDebug(rig) };

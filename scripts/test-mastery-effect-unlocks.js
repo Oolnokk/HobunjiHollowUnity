@@ -25,6 +25,15 @@ async function main() {
   assert.equal(processorWindow.ItemProcessing.isWheelEligible(scrollKey), false, 'mastery scrolls are read from their detail, not the wheel');
   assert.equal(processorWindow.ItemProcessing.isWheelEligible(api.itemKey('sharp', 1, 'stat_rangeMul_0p12', 'tablet')), false, 'mastery tablets are not processor inputs');
   assert.equal(processorProbes, 0, 'mastery selection bypasses every material/processor discovery path');
+  for (const type of ['sharp', 'blunt']) for (const ability of ['opportunistJab', 'swingComboFinisher']) {
+    for (const [rankIndex, row] of api.getTree(ability, type).entries()) {
+      for (const id of ['lingering', 'aggravated']) {
+        const option = row.find(entry => entry.quickBonusDebuff?.id === id);
+        assert(option && row.indexOf(option) >= row.length - (type === 'sharp' ? 4 : 2), 'new masteries append without shifting saved indexes');
+        assert(items.ITEM_DEFS[api.itemKey(type, rankIndex + 1, option.effectId, 'scroll')], 'new mastery lesson registered');
+      }
+    }
+  }
   const itemCount = items.inventoryItems.length; // Repeated initialization must not duplicate item rows.
   assert.equal(items.ITEM_DEFS[api.itemKey('sharp', 1, 'stat_rangeMul_0p12')].sellPrice, 140, 'entry-level mastery literature has meaningful resale value');
   api.registerItems(items);
@@ -182,7 +191,9 @@ async function main() {
     assert.equal(definition.masteryUnlock.rank, Number(rank));
     assert.equal(definition.masteryUnlock.type, type);
     assert.equal(Object.values(gained)[0], 1);
-    assert.deepEqual(Object.keys(loot.rollLootPool(id, { random: () => pool.mastery.chance })), [], 'drop chance boundary must fail');
+    const boundaryDrops = loot.rollLootPool(id, { random: () => pool.mastery.chance }); // The unattainable 1.0 RNG endpoint cannot defeat guaranteed mastery sources.
+    if (pool.mastery.chance < 1) assert.deepEqual(Object.keys(boundaryDrops), [], 'optional drop chance boundary must fail');
+    else assert.equal(Object.keys(boundaryDrops).length, 1, '100% mastery sources must never fail');
   }
   const skeleton = { enemyClass: 'minion', rosterRecord: { appearance: { speciesId: 'harlyao-skeleton' } }, def: { weaponKey: 'mace' } }; // Inherited bandit tables must not misclassify non-bandit humanoids.
   assert.equal(loot.masteryPoolForLoot('bandit_grunt', { entity: skeleton }), 'mastery_skeleton');
@@ -190,12 +201,62 @@ async function main() {
   assert.equal(loot.masteryPoolForLoot('bandit_lieutenant', { entity: { isHarlyaoLich: true, lichType: 'tothal' } }), 'mastery_lich_tothal');
   assert.equal(loot.masteryPoolForLoot('caveSkeletonBody', { entity: { ...skeleton, areaId: 'cavern' } }), 'mastery_cave_map_eastern_mire');
   assert.equal(loot.masteryPoolForLoot('dungeonChest_tier2', { masterySource: 'caveCache', zoneId: 'map_eastern_mire' }), 'mastery_cave_map_eastern_mire');
+  // Catacomb bodies retain their regional lesson, with one fallback ghoul roll only on a miss.
+  const catacombBody = { ...skeleton, areaId: 'cavern', rosterRecord: { appearance: { speciesId: 'mao-ao-skeleton' } }, def: { weaponKey: 'sword', lootPool: 'caveSkeletonBody' } };
+  function catacombRoll(poolId, context, values) {
+    const rolls = values.slice(); // Fail if any unexpected additional mastery RNG draw occurs.
+    const drops = loot.rollLootPool(poolId, { ...context, random: () => {
+      assert.ok(rolls.length, 'unexpected mastery RNG draw');
+      return rolls.shift();
+    } });
+    assert.equal(rolls.length, 0, 'all expected mastery RNG draws consumed');
+    return Object.keys(drops);
+  }
+  const retiredId='debuff_durationS_1_id_knockdown';
+  assert.equal(pools.mastery_ghoul.mastery.effectBiasBySource?.caveSkeletonBody,undefined);
+  const rankMidpoints=[0.225,0.625,0.9];
+  for(const [index,rankRoll] of rankMidpoints.entries()){
+    const rank=index+1;
+    const last=pools.mastery_ghoul.mastery.effects[rank].blunt.at(-1);
+    assert.notEqual(last,retiredId);
+    const key=api.itemKey('blunt',rank,last,'tablet');
+    assert.ok(items.ITEM_DEFS[key]?.masteryUnlock);
+    assert.deepEqual(catacombRoll('caveSkeletonBody',{entity:catacombBody},[0.31,0.39,rankRoll,0.75,0.99]),[key]);
+    assert.deepEqual(catacombRoll('mastery_ghoul',{damageType:'blunt'},[0,rankRoll,0.99]),[key]);
+  }
+  assert.deepEqual(catacombRoll('caveSkeletonBody', { entity: catacombBody }, [0.31, 0.39, 0, 0.25, 0]), [api.itemKey('sharp', 1, 'aff_poisonedHealth_0p378', 'tablet')], 'sharp ghoul tablets remain possible');
+  assert.deepEqual(catacombRoll('caveSkeletonBody', { entity: catacombBody }, [0, 0, 0]), [api.itemKey('sharp', 1, pools.mastery_cave_map_eastern_mire.mastery.effects[1].sharp[0], 'tablet')], 'successful regional loot does not roll or add a second tablet');
+  assert.deepEqual(catacombRoll('caveSkeletonBody', { entity: catacombBody }, [0.3, 0.4]), [], 'both optional rolls can fail at their configured boundaries');
+  assert.deepEqual(catacombRoll('dungeonChest_tier2', { masterySource: 'caveCache', zoneId: 'map_eastern_mire' }, [0.21]), [], 'ordinary cave caches do not gain the ghoul fallback');
+  assert.deepEqual(catacombRoll('bandit_grunt', { entity: skeleton }, [0.999]), [], 'other skeleton corpses retain their normal mastery pool');
+
   assert.equal(loot.masteryPoolForLoot(null, { entity: { isDenMother: true, areaId: 'cavern' } }), 'mastery_den_map_eastern_mire');
   assert.equal(loot.masteryPoolForLoot('dungeonChest_tier1'), 'mastery_ruin_kanthic');
   assert.equal(loot.masteryPoolForLoot('dungeonChest_tier4', { boss: true, theme: 'hronal' }), 'mastery_final_hronal');
   assert.equal(loot.masteryPoolForLoot('bandit_captain', { entity: { enemyClass: 'bandit' } }), 'mastery_captain');
   assert.ok(Object.keys(loot.rollLootPool('bandit_grunt', { entity: skeleton }))[0].includes(':blunt:'), 'enemy weapon determines the damage type');
   assert.ok(Object.keys(loot.rollLootPool('bandit_captain', { entity: { enemyClass: 'bandit', def: { weaponKey: 'sword' } } }))[0].includes(':sharp:'));
+  const bandit = { enemyClass: 'bandit', def: { weaponKey: 'mace' } }; // Real bandit corpse context is required to distinguish lieutenants from inherited skeleton and ghoul loot.
+  assert.equal(pools.mastery_tent.mastery.chance, 1, 'every tent is guaranteed a mastery scroll');
+  assert.equal(pools.mastery_captain.mastery.chance, 1, 'captains remain guaranteed');
+  assert.equal(pools.mastery_bandit.mastery.chance, 0.05, 'grunt and flasker mastery chance remains 5%');
+  assert.equal(pools.mastery_bandit.mastery.chanceBySource.bandit_lieutenant, 1, 'lieutenants guarantee the same bandit-exclusive effect pool');
+  window.FestivalSystem = { fortuneMultiplier: () => 0.1 }; // Regression: reduced fortune must never defeat any guaranteed drop.
+  for (const source of ['banditTent', 'bandit_lieutenant', 'bandit_captain']) {
+    const context = source === 'banditTent' ? { zoneId: 'map_eastern_mire' } : { entity: bandit }; // Tent looting passes only a zone; corpse looting passes the defeated bandit.
+    const drops = loot.rollLootPool(source, { ...context, random: () => 0.999999 }); // Worst-case valid random roll still returns exactly one readable scroll.
+    const scrolls = Object.entries(drops).filter(([key, qty]) => key.startsWith('masteryScroll:') && qty >= 1); // Detect actual readable scroll keys, not unrelated corpse items.
+    assert.equal(scrolls.length, 1, `${source} must always yield at least one mastery scroll`);
+    assert.ok(items.ITEM_DEFS[scrolls[0][0]]?.masteryUnlock, `${source} must produce an actual registered lesson`);
+  }
+  const gruntDrops = loot.rollLootPool('bandit_grunt', { entity: bandit, random: () => 0.5 }); // Ordinary bandits still fail their optional mastery roll.
+  assert.ok(!Object.keys(gruntDrops).some(key => key.startsWith('masteryScroll:')), 'ordinary bandits are not made guaranteed');
+  const skeletonLieutenantDrops = loot.rollLootPool('bandit_lieutenant', { entity: skeleton, random: () => 0.999999 }); // Inherited skeleton loot must not receive bandit-specific guarantees.
+  assert.ok(!Object.keys(skeletonLieutenantDrops).some(key => key.startsWith('masteryScroll:')), 'skeletons do not inherit the lieutenant guarantee');
+  const tabletDrops = loot.rollLootPool('mastery_ruin_kanthic', { random: () => 0.5, damageType: 'sharp' }); // Preserve existing festival modifiers for mastery tablets.
+  assert.equal(Object.keys(tabletDrops).length, 0, 'guaranteed scrolls must not make every tablet immune to reduced fortune');
+  delete window.FestivalSystem;
+
   const kylieBandit = { enemyClass: 'bandit', def: { weaponKey: 'kylie_nativeCopper', attackTag: 'blunt' } }; // A real generated Kylie on a bandit must route to the existing blunt scroll pool.
   const kylieDrops = loot.rollLootPool('bandit_captain', { entity: kylieBandit });
   const kylieScroll = Object.keys(kylieDrops)[0];

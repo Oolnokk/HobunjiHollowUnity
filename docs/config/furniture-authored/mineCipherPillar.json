@@ -1,0 +1,480 @@
+{
+  "schema": "hobunji_furniture_authored_runtime.v1",
+  "key": "mineCipherPillar",
+  "id": "mineCipherPillar",
+  "name": "Mine Cipher Pillar",
+  "sourceSchema": "hobunji_furniture_surface_author.v58",
+  "notes": "Variant of ruinTargetPillar for the mine keystone chambers. Dark grey stone. The front face carries a glowing Tankan cipher; MineKeystoneChamber replaces the placeholder text with each tier's seeded cipher.",
+  "footprint": {
+    "w": 1,
+    "d": 1
+  },
+  "tileBase": {
+    "visible": true,
+    "tileSize": 1,
+    "footprintW": 1,
+    "footprintD": 1,
+    "y": 0,
+    "gridOpacity": 0.55
+  },
+  "parts": [
+    {
+      "id": "base",
+      "kind": "box",
+      "name": "Base",
+      "transform": {
+        "x": 0,
+        "y": 0.14,
+        "z": 0,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.86,
+        "sy": 0.28,
+        "sz": 0.86
+      },
+      "color": "#38383b",
+      "segments": 1,
+      "taperAxis": "y",
+      "topScaleX": 1,
+      "topScaleZ": 1,
+      "bottomScaleX": 1,
+      "bottomScaleZ": 1,
+      "topSkewX": 0,
+      "topSkewZ": 0,
+      "innerScale": 0.68,
+      "basinDepth": 0.18,
+      "liquidContainerId": null,
+      "liquidLevel": 0.5,
+      "wonkiness": 0,
+      "materialRole": "stone",
+      "materialTexture": "carved_smooth.png",
+      "materialRotationDeg": 0,
+      "materialCapTexture": null,
+      "materialCapRotationDeg": 0,
+      "materialFillEnabled": true,
+      "materialFillColor": "#38383b",
+      "surfaceOpacity": 1,
+      "substanceColor": "#38383b",
+      "substanceFillOpacity": 0,
+      "timelineUseSubstanceColor": false,
+      "textureDataUrl": null,
+      "textureName": "",
+      "textureTransparent": true,
+      "textureTileSize": 1,
+      "materialLighting": "unlit",
+      "materialFillMode": "always",
+      "materialUvMapping": "connected-surface-stretch",
+      "materialUvMaxPatchWorldSize": 6
+    },
+    {
+      "id": "shaft",
+      "kind": "box",
+      "name": "Shaft",
+      "transform": {
+        "x": 0,
+        "y": 1.3,
+        "z": 0,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.62,
+        "sy": 2.1,
+        "sz": 0.62
+      },
+      "color": "#4a4a4d",
+      "segments": 1,
+      "taperAxis": "y",
+      "topScaleX": 1,
+      "topScaleZ": 1,
+      "bottomScaleX": 1,
+      "bottomScaleZ": 1,
+      "topSkewX": 0,
+      "topSkewZ": 0,
+      "innerScale": 0.68,
+      "basinDepth": 0.18,
+      "liquidContainerId": null,
+      "liquidLevel": 0.5,
+      "wonkiness": 0,
+      "materialRole": "stone",
+      "materialTexture": "carved_smooth.png",
+      "materialRotationDeg": 0,
+      "materialCapTexture": null,
+      "materialCapRotationDeg": 0,
+      "materialFillEnabled": true,
+      "materialFillColor": "#4a4a4d",
+      "surfaceOpacity": 1,
+      "substanceColor": "#4a4a4d",
+      "substanceFillOpacity": 0,
+      "timelineUseSubstanceColor": false,
+      "textureDataUrl": null,
+      "textureName": "",
+      "textureTransparent": true,
+      "textureTileSize": 1,
+      "materialLighting": "unlit",
+      "materialFillMode": "always",
+      "materialUvMapping": "connected-surface-stretch",
+      "materialUvMaxPatchWorldSize": 6
+    },
+    {
+      "id": "cap",
+      "kind": "box",
+      "name": "Cap",
+      "transform": {
+        "x": 0,
+        "y": 2.46,
+        "z": 0,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.84,
+        "sy": 0.22,
+        "sz": 0.84
+      },
+      "color": "#57575a",
+      "segments": 1,
+      "taperAxis": "y",
+      "topScaleX": 1,
+      "topScaleZ": 1,
+      "bottomScaleX": 1,
+      "bottomScaleZ": 1,
+      "topSkewX": 0,
+      "topSkewZ": 0,
+      "innerScale": 0.68,
+      "basinDepth": 0.18,
+      "liquidContainerId": null,
+      "liquidLevel": 0.5,
+      "wonkiness": 0,
+      "materialRole": "stone",
+      "materialTexture": "carved_smooth.png",
+      "materialRotationDeg": 0,
+      "materialCapTexture": null,
+      "materialCapRotationDeg": 0,
+      "materialFillEnabled": true,
+      "materialFillColor": "#57575a",
+      "surfaceOpacity": 1,
+      "substanceColor": "#57575a",
+      "substanceFillOpacity": 0,
+      "timelineUseSubstanceColor": false,
+      "textureDataUrl": null,
+      "textureName": "",
+      "textureTransparent": true,
+      "textureTileSize": 1,
+      "materialLighting": "unlit",
+      "materialFillMode": "always",
+      "materialUvMapping": "connected-surface-stretch",
+      "materialUvMaxPatchWorldSize": 6
+    }
+  ],
+  "recognizedSurfaces": [
+    {
+      "id": "shaft:surface:front",
+      "partId": "shaft",
+      "recognizedType": "vertical side",
+      "faceIndices": [
+        8,
+        9
+      ],
+      "area": 1.302,
+      "localCentroid": [
+        0,
+        0,
+        0.31
+      ],
+      "localNormal": [
+        0,
+        0,
+        1
+      ],
+      "basisU": [
+        1,
+        0,
+        0
+      ],
+      "basisV": [
+        0,
+        1,
+        0
+      ],
+      "bounds": {
+        "minU": -0.31,
+        "maxU": 0.31,
+        "minV": -1.05,
+        "maxV": 1.05
+      },
+      "label": "Front",
+      "role": "none"
+    },
+    {
+      "id": "shaft:surface:back",
+      "partId": "shaft",
+      "recognizedType": "vertical side",
+      "faceIndices": [
+        10,
+        11
+      ],
+      "area": 1.302,
+      "localCentroid": [
+        0,
+        0,
+        -0.31
+      ],
+      "localNormal": [
+        0,
+        0,
+        -1
+      ],
+      "basisU": [
+        -1,
+        0,
+        0
+      ],
+      "basisV": [
+        0,
+        1,
+        0
+      ],
+      "bounds": {
+        "minU": -0.31,
+        "maxU": 0.31,
+        "minV": -1.05,
+        "maxV": 1.05
+      },
+      "label": "Back",
+      "role": "none"
+    },
+    {
+      "id": "shaft:surface:east",
+      "partId": "shaft",
+      "recognizedType": "vertical side",
+      "faceIndices": [
+        0,
+        1
+      ],
+      "area": 1.302,
+      "localCentroid": [
+        0.31,
+        0,
+        0
+      ],
+      "localNormal": [
+        1,
+        0,
+        0
+      ],
+      "basisU": [
+        0,
+        0,
+        -1
+      ],
+      "basisV": [
+        0,
+        1,
+        0
+      ],
+      "bounds": {
+        "minU": -0.31,
+        "maxU": 0.31,
+        "minV": -1.05,
+        "maxV": 1.05
+      },
+      "label": "East",
+      "role": "none"
+    },
+    {
+      "id": "shaft:surface:west",
+      "partId": "shaft",
+      "recognizedType": "vertical side",
+      "faceIndices": [
+        2,
+        3
+      ],
+      "area": 1.302,
+      "localCentroid": [
+        -0.31,
+        0,
+        0
+      ],
+      "localNormal": [
+        -1,
+        0,
+        0
+      ],
+      "basisU": [
+        0,
+        0,
+        1
+      ],
+      "basisV": [
+        0,
+        1,
+        0
+      ],
+      "bounds": {
+        "minU": -0.31,
+        "maxU": 0.31,
+        "minV": -1.05,
+        "maxV": 1.05
+      },
+      "label": "West",
+      "role": "none"
+    }
+  ],
+  "decals": [
+    {
+      "id": "cipher",
+      "name": "Cipher Inscription Front",
+      "sourceType": "tankanText",
+      "surfaceId": "shaft:surface:front",
+      "surfacePartId": "shaft",
+      "surfaceType": "vertical side",
+      "surfaceFaces": [
+        8,
+        9
+      ],
+      "imageSource": null,
+      "imageName": "",
+      "tankanText": "Cipher placeholder replaced per tier at runtime",
+      "tankanSettingsVersion": 3,
+      "tankanColumnSpacing": 0,
+      "tankanGlyphAdvance": 1,
+      "tankanGlyphSizeX": 1,
+      "tankanGlyphSizeY": 1,
+      "tankanColor": "#ffffff",
+      "offsetU": 0,
+      "offsetV": 0,
+      "rotationDeg": 0,
+      "normalOffset": 0.004,
+      "opacity": 1,
+      "visible": true,
+      "glow": {
+        "off": [
+          "#6fe3ff"
+        ],
+        "on": [
+          "#6fe3ff"
+        ],
+        "cycleSeconds": 2
+      },
+      "width": 0.86,
+      "height": 0.9
+    },
+    {
+      "id": "cipher_back",
+      "name": "Cipher Inscription Back",
+      "sourceType": "tankanText",
+      "surfaceId": "shaft:surface:back",
+      "surfacePartId": "shaft",
+      "surfaceType": "vertical side",
+      "surfaceFaces": [
+        10,
+        11
+      ],
+      "imageSource": null,
+      "imageName": "",
+      "tankanText": "Cipher placeholder replaced per tier at runtime",
+      "tankanSettingsVersion": 3,
+      "tankanColumnSpacing": 0,
+      "tankanGlyphAdvance": 1,
+      "tankanGlyphSizeX": 1,
+      "tankanGlyphSizeY": 1,
+      "tankanColor": "#ffffff",
+      "offsetU": 0,
+      "offsetV": 0,
+      "rotationDeg": 0,
+      "normalOffset": 0.004,
+      "opacity": 1,
+      "visible": true,
+      "glow": {
+        "off": [
+          "#6fe3ff"
+        ],
+        "on": [
+          "#6fe3ff"
+        ],
+        "cycleSeconds": 2
+      },
+      "width": 0.86,
+      "height": 0.9
+    },
+    {
+      "id": "cipher_east",
+      "name": "Cipher Inscription East",
+      "sourceType": "tankanText",
+      "surfaceId": "shaft:surface:east",
+      "surfacePartId": "shaft",
+      "surfaceType": "vertical side",
+      "surfaceFaces": [
+        0,
+        1
+      ],
+      "imageSource": null,
+      "imageName": "",
+      "tankanText": "Cipher placeholder replaced per tier at runtime",
+      "tankanSettingsVersion": 3,
+      "tankanColumnSpacing": 0,
+      "tankanGlyphAdvance": 1,
+      "tankanGlyphSizeX": 1,
+      "tankanGlyphSizeY": 1,
+      "tankanColor": "#ffffff",
+      "offsetU": 0,
+      "offsetV": 0,
+      "rotationDeg": 0,
+      "normalOffset": 0.004,
+      "opacity": 1,
+      "visible": true,
+      "glow": {
+        "off": [
+          "#6fe3ff"
+        ],
+        "on": [
+          "#6fe3ff"
+        ],
+        "cycleSeconds": 2
+      },
+      "width": 0.86,
+      "height": 0.9
+    },
+    {
+      "id": "cipher_west",
+      "name": "Cipher Inscription West",
+      "sourceType": "tankanText",
+      "surfaceId": "shaft:surface:west",
+      "surfacePartId": "shaft",
+      "surfaceType": "vertical side",
+      "surfaceFaces": [
+        2,
+        3
+      ],
+      "imageSource": null,
+      "imageName": "",
+      "tankanText": "Cipher placeholder replaced per tier at runtime",
+      "tankanSettingsVersion": 3,
+      "tankanColumnSpacing": 0,
+      "tankanGlyphAdvance": 1,
+      "tankanGlyphSizeX": 1,
+      "tankanGlyphSizeY": 1,
+      "tankanColor": "#ffffff",
+      "offsetU": 0,
+      "offsetV": 0,
+      "rotationDeg": 0,
+      "normalOffset": 0.004,
+      "opacity": 1,
+      "visible": true,
+      "glow": {
+        "off": [
+          "#6fe3ff"
+        ],
+        "on": [
+          "#6fe3ff"
+        ],
+        "cycleSeconds": 2
+      },
+      "width": 0.86,
+      "height": 0.9
+    }
+  ],
+  "decalAuthoring": {
+    "version": 4
+  }
+}

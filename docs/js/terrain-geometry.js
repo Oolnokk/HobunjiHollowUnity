@@ -28,8 +28,9 @@
   // Per-tile floor: 2×2 top subdivisions with seam-free vertex displacement.
   // Displacement key is (round(worldX*2), round(worldZ*2)) so shared edge
   // vertices between adjacent tiles always hash to the same value.
-  function makeFloorGeo(col, row) {
-    const geo = new THREE.BoxGeometry(1.0, deps.SLAB_H, 1.0, 2, 1, 2);
+  function makeFloorGeo(col, row, localeElevation = null, forMergedFloor = false) {
+    const subdivisions = localeElevation?.height ? 4 : 2; // Only elevated locale floors need extra summit vertices.
+    const geo = new THREE.BoxGeometry(1.0, deps.SLAB_H, 1.0, subdivisions, 1, subdivisions);
     const pa  = geo.attributes.position;
     const ua  = geo.attributes.uv;
     const topY = deps.SLAB_H / 2;
@@ -42,11 +43,11 @@
         const disp = (h / 4294967296 - 0.5) * 0.03;
         pa.setY(vi, topY + disp);
       }
-      ua.setXY(vi, col + 0.5 + pa.getX(vi), row + 0.5 + pa.getZ(vi));
+      if(!forMergedFloor)ua.setXY(vi, col + 0.5 + pa.getX(vi), row + 0.5 + pa.getZ(vi));
     }
     pa.needsUpdate = true;
-    ua.needsUpdate = true;
-    geo.computeVertexNormals();
+    // The zone merge generates world UVs and recomputes normals after displacement.
+    if(!forMergedFloor){ua.needsUpdate=true;geo.computeVertexNormals();}
     return geo;
   }
 
@@ -298,7 +299,7 @@
     // owned by the low neighboring tile can otherwise inherit one raised
     // mesa vertex and form a grass flap up the cliff. Ordinary per-tile
     // floor fills that seam; paved path bricks remain independent.
-    const ownsMesaSurface = tile => !!tile?.skipFloor || !!tile?.incline || !!tile?.mesaCliffFace; // Used by the route exclusion halo to identify mesa/cliff geometry owners.
+    const ownsMesaSurface = tile => !!tile?.skipFloor || !!tile?.mesaGroundOwned || !!tile?.incline || !!tile?.mesaCliffFace; // Used by the route exclusion halo to identify mesa/cliff geometry owners.
     const isExcludedCell = (ci, cj) => {
       const tile = cellAt(ci, cj);
       if (ownsMesaSurface(tile) || EXCLUDED.has(tile?.type)) return true;
@@ -312,23 +313,21 @@
     // Vertices on a tile boundary touch 2 (edge) or 4 (corner) cells —
     // average their path-membership so the mask starts as a clean 0 /
     // 0.25 / 0.5 / 0.75 / 1 step instead of guessing a single owner cell.
-    const touching = (g, n) => {
-      if (g % CELLS === 0) {
-        const a = g / CELLS - 1, b = g / CELLS, arr = [];
-        if (a >= 0 && a < n) arr.push(a);
-        if (b >= 0 && b < n) arr.push(b);
-        return arr;
-      }
-      return [Math.floor(g / CELLS)];
-    };
+    // Path membership is looked up once per tile (not once per vertex x touching cell), and the touched cell range is
+    // computed inline: no per-vertex arrays. Counts are integers, so sum / n is exactly what the array version produced.
+    const pathCell = new Uint8Array(bw * bh);
+    for (let cj = 0; cj < bh; cj++) for (let ci = 0; ci < bw; ci++) if (isPathCell(ci, cj)) pathCell[cj * bw + ci] = 1;
+    // Touched cells along one axis for vertex index g: [lo, hi] inclusive, clipped to [0, n).
+    const touchLo = g => { const a = g % CELLS === 0 ? g / CELLS - 1 : Math.floor(g / CELLS); return a < 0 ? 0 : a; };
+    const touchHi = (g, n) => { const b = g % CELLS === 0 ? g / CELLS : Math.floor(g / CELLS); return b > n - 1 ? n - 1 : b; };
 
     let mask = new Float32Array(GW * GH);
     for (let gj = 0; gj < GH; gj++) {
-      const rows = touching(gj, bh);
+      const rLo = touchLo(gj), rHi = touchHi(gj, bh);
       for (let gi = 0; gi < GW; gi++) {
-        const cols = touching(gi, bw);
+        const cLo = touchLo(gi), cHi = touchHi(gi, bw);
         let sum = 0, n = 0;
-        for (const cj of rows) for (const ci of cols) { n++; if (isPathCell(ci, cj)) sum++; }
+        for (let cj = rLo; cj <= rHi; cj++) for (let ci = cLo; ci <= cHi; ci++) { n++; sum += pathCell[cj * bw + ci]; }
         mask[gj * GW + gi] = n ? sum / n : 0;
       }
     }
@@ -336,19 +335,33 @@
     // Box-blur the mask a few times to round it into an organic, non-grid
     // boundary — this is what gives the rim its "more complex/defineable"
     // character instead of a tile-square hole.
+    // Two buffers ping-pong (every cell is overwritten each pass) and interior vertices skip the per-neighbour bounds checks;
+    // the nine terms are still added in the same dj-then-di order, so every float result is bit-identical to the checked loop.
+    let blurSpare = new Float32Array(GW * GH);
     for (let pass = 0; pass < 3; pass++) {
-      const next = new Float32Array(GW * GH);
-      for (let gj = 0; gj < GH; gj++)
+      const next = blurSpare;
+      for (let gj = 0; gj < GH; gj++) {
+        const interiorRow = gj > 0 && gj < GH - 1;
         for (let gi = 0; gi < GW; gi++) {
           let sum = 0, n = 0;
-          for (let dj = -1; dj <= 1; dj++)
-            for (let di = -1; di <= 1; di++) {
-              const ni = gi+di, nj = gj+dj;
-              if (ni<0||ni>=GW||nj<0||nj>=GH) continue;
-              sum += mask[nj*GW+ni]; n++;
-            }
+          if (interiorRow && gi > 0 && gi < GW - 1) {
+            const k = gj * GW + gi;
+            sum = mask[k - GW - 1]; sum += mask[k - GW]; sum += mask[k - GW + 1];
+            sum += mask[k - 1]; sum += mask[k]; sum += mask[k + 1];
+            sum += mask[k + GW - 1]; sum += mask[k + GW]; sum += mask[k + GW + 1];
+            n = 9;
+          } else {
+            for (let dj = -1; dj <= 1; dj++)
+              for (let di = -1; di <= 1; di++) {
+                const ni = gi+di, nj = gj+dj;
+                if (ni<0||ni>=GW||nj<0||nj>=GH) continue;
+                sum += mask[nj*GW+ni]; n++;
+              }
+          }
           next[gj*GW+gi] = sum / n;
         }
+      }
+      blurSpare = mask;
       mask = next;
     }
 
@@ -400,14 +413,30 @@
     const Y = new Float32Array(RW * RH);
     const positions = new Float32Array(RW * RH * 3);
     const grooveTile = new Uint8Array(bw * bh); // 1 = the groove reaches this tile, so it needs the 4x4 grid.
+    // Far from the route the blurred mask is exactly 0, and so is the bilinear sample. A render vertex owned by tile (tci, tcj)
+    // reads fine-mask columns [CELLS*tci, CELLS*tci + CELLS + 1] and rows [CELLS*tcj, CELLS*tcj + CELLS + 1] (vx - minC is exactly
+    // gi / RC and RC * CELLS / RC lands on whole cells). Mark every tile whose window contains a non-zero cell once, then skip the
+    // sample (m = +0, exactly what it returns) for the rest, and skip roughDisp where blend is +0 (it contributes +/-0).
+    const windowSpan = CELLS + 1;
+    const tileHasMask = new Uint8Array(bw * bh);
+    for (let y = 0; y < GH; y++) {
+      const tjLo = Math.max(0, Math.ceil((y - windowSpan) / CELLS)), tjHi = Math.min(bh - 1, Math.floor(y / CELLS));
+      for (let x = 0; x < GW; x++) {
+        if (mask[y * GW + x] === 0) continue;
+        const tiLo = Math.max(0, Math.ceil((x - windowSpan) / CELLS)), tiHi = Math.min(bw - 1, Math.floor(x / CELLS));
+        for (let tj = tjLo; tj <= tjHi; tj++) for (let ti = tiLo; ti <= tiHi; ti++) tileHasMask[tj * bw + ti] = 1;
+      }
+    }
     for (let gj = 0; gj < RH; gj++)
       for (let gi = 0; gi < RW; gi++) {
         const vx = minC + gi * RSTEP, vz = minR + gj * RSTEP;
-        const m = maskAt(vx, vz);
-        const blend = smooth(Math.min(1, Math.max(0, m)));
-        const localY = seamDisp(vx, vz) + blend * PATH_DY + blend * roughDisp(vx, vz);
         const tci = Math.min(bw - 1, Math.floor(gi / RC));
         const tcj = Math.min(bh - 1, Math.floor(gj / RC));
+        const m = tileHasMask[tcj * bw + tci] ? maskAt(vx, vz) : 0;
+        const blend = smooth(Math.min(1, Math.max(0, m)));
+        const localY = blend === 0
+          ? seamDisp(vx, vz) + blend * PATH_DY
+          : seamDisp(vx, vz) + blend * PATH_DY + blend * roughDisp(vx, vz);
         const ownerTile = srcGrid[minR + tcj]?.[minC + tci]; // Supplies the absolute terrain tier for this route vertex.
         const tierY = (ownerTile?.elevTier || 0) * deps.PLATEAU_UNIT;
         const k = gj*RW+gi;
@@ -483,6 +512,7 @@
         // buffer the GPU-facing child meshes actually share.
         mesh.userData.onTerrainGeometryReady = geometry => this.bindRenderedGroundGeometry(geometry);
         if (!window.TerrainRenderChunks?.installed) this.bindRenderedGroundGeometry(mesh.geometry);
+        else window.TerrainRenderChunks.noteGeometryOwner?.(mesh); // Publish late callback assignment to the existing scene-local owner roster.
       },
       bindRenderedGroundGeometry(geometry) {
         const position = geometry?.getAttribute?.('position');
@@ -611,6 +641,8 @@
     // underground/off in the air the moment the route crosses onto a
     // raised tier. Snapped per-instance in buildPathBrickChunkAt below.
     const elevTierAt = (x, z) => srcGrid[Math.floor(z)]?.[Math.floor(x)]?.elevTier || 0;
+    const isPermanentWaterAt = (x, z) => deps.WATERWAY_TYPES.has(srcGrid[Math.floor(z)]?.[Math.floor(x)]?.type);
+    // A static tile lookup for rivers, streams and waterfalls; rain/wetness and bridgeCrossing do not paint over permanent water.
     if (!pathTiles.size) {
       // Not necessarily a bug — plenty of zones legitimately have no
       // TileType.PATH tiles at all — but worth a trace-level note since
@@ -650,12 +682,13 @@
 
       const rr = (width / 2 + tol) * (width / 2 + tol);
       function containsPoint(x, z) {
+        if (isPermanentWaterAt(x, z)) return false; // Never pave water even when a road's centerline crosses the stream.
         for (const arr of samples) for (let i = 0; i < arr.length - 1; i++)
           if (_segDistSq(x, z, arr[i], arr[i + 1]) <= rr) return true;
         return false;
       }
       deps.debugLog(`Path brick surface (${mapId}): spline mode, ${selected.length} route(s), ${pathTiles.size} PATH tile(s).`);
-      return { samples, containsPoint, elevTierAt, bounds: { minX, maxX, minZ, maxZ } };
+      return { samples, containsPoint, isPermanentWaterAt, elevTierAt, bounds: { minX, maxX, minZ, maxZ } };
     }
 
     // No authored route data overlaps this map's painted path tiles at
@@ -668,7 +701,8 @@
     deps.debugLog(`Path brick surface (${mapId}): no route matched ${pathTiles.size} painted PATH tile(s) (${candidates.length} candidate route(s) checked) — falling back to tile-locked mode.`, candidates.length ? 'warn' : 'info');
     return {
       samples: null,
-      containsPoint: (x, z) => pathTiles.has(Math.floor(x) + ',' + Math.floor(z)),
+      containsPoint: (x, z) => !isPermanentWaterAt(x, z) && pathTiles.has(Math.floor(x) + ',' + Math.floor(z)),
+      isPermanentWaterAt, // Tile-locked paving obeys the same permanent-water exclusion.
       elevTierAt,
       bounds: { minX: tileMinC, maxX: tileMaxC + 1, minZ: tileMinR, maxZ: tileMaxR + 1 },
     };
@@ -679,6 +713,54 @@
   // single-panel version did (see preparePathSplineData.containsPoint).
   // Returns null if that cell has no corridor overlap at all — the
   // caller uses that to skip empty cells rather than keep an empty group.
+
+  // Reject bricks that would partly overhang a water tile, not just those
+  // whose centers lie in one. Runs during chunk construction, never per frame.
+  function pathBrickTouchesPermanentWater(matrix, bounds, isPermanentWaterAt) {
+    if (!bounds || !matrix?.elements || typeof isPermanentWaterAt !== 'function') return false;
+    const e = matrix.elements; // WallBuilder projects its local XY brick face onto the world XZ road.
+    const localX = (bounds.min.x + bounds.max.x) * 0.5;
+    const localY = (bounds.min.y + bounds.max.y) * 0.5;
+    const localZ = (bounds.min.z + bounds.max.z) * 0.5; // The full 3D source box may rotate into the paving plane.
+    const hx = (bounds.max.x - bounds.min.x) * 0.5;
+    const hy = (bounds.max.y - bounds.min.y) * 0.5;
+    const hz = (bounds.max.z - bounds.min.z) * 0.5; // Three local half-extents supply the exact projected footprint.
+    const centerX = e[0] * localX + e[4] * localY + e[8] * localZ + e[12];
+    const centerZ = e[2] * localX + e[6] * localY + e[10] * localZ + e[14];
+    const ux = e[0] * hx, uz = e[2] * hx;
+    const vx = e[4] * hy, vz = e[6] * hy;
+    const wx = e[8] * hz, wz = e[10] * hz; // Three transformed half-edges; all can contribute to ground coverage.
+    const reachX = Math.abs(ux) + Math.abs(vx) + Math.abs(wx);
+    const reachZ = Math.abs(uz) + Math.abs(vz) + Math.abs(wz); // Exact projected axis-aligned envelope for cheap tile candidate lookup.
+    const minX = centerX - reachX, maxX = centerX + reachX;
+    const minZ = centerZ - reachZ, maxZ = centerZ + reachZ;
+
+    // The projected 3D bounding box is a convex zonotope. Besides world X/Z,
+    // its only possible separating axes are normals to these three projected
+    // edges. This handles flat WallBuilder bricks (local XY), ordinary horizontal
+    // local XZ furniture, rotated jitter, and the original model's thickness.
+    const separatedOn = (dx, dz, ex, ez) => {
+      const length = Math.hypot(ex, ez); // Degenerate projected edge adds no separating axis.
+      if (length < 1e-10) return false;
+      const nx = -ez / length, nz = ex / length; // Unit outward normal of this projected edge.
+      const brickRadius = Math.abs(nx * ux + nz * uz)
+        + Math.abs(nx * vx + nz * vz) + Math.abs(nx * wx + nz * wz);
+      const tileRadius = 0.5 * (Math.abs(nx) + Math.abs(nz)); // Permanent-water tile is a unit square.
+      return Math.abs(nx * dx + nz * dz) >= brickRadius + tileRadius - 1e-8;
+    };
+
+    for (let row = Math.floor(minZ); row <= Math.floor(maxZ); row++) {
+      for (let col = Math.floor(minX); col <= Math.floor(maxX); col++) {
+        if (!isPermanentWaterAt(col + 0.5, row + 0.5)) continue;
+        if (maxX <= col || minX >= col + 1 || maxZ <= row || minZ >= row + 1) continue;
+        const dx = centerX - (col + 0.5), dz = centerZ - (row + 0.5); // Relative projected centers for narrow-phase SAT.
+        if (separatedOn(dx, dz, ux, uz) || separatedOn(dx, dz, vx, vz) || separatedOn(dx, dz, wx, wz)) continue;
+        return true; // The complete transformed brick footprint actually overlaps permanent water.
+      }
+    }
+    return false;
+  }
+
   function buildPathBrickChunkAt(splineData, chunkMinX, chunkMinZ, size) {
     const minX = chunkMinX, maxX = chunkMinX + size, minZ = chunkMinZ, maxZ = chunkMinZ + size;
     const y = deps.NORMAL_TOP + 0.01; // small lift above the flat path/grass mesh beneath, avoids z-fighting
@@ -694,24 +776,28 @@
     const group = deps.pathWallBuilder.build([panel], opts);
     group.name = 'PathBrickSurfaceChunk';
 
-    const m = new THREE.Matrix4(), p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
+    const matrix = new THREE.Matrix4(); // Reused for clipping, raising, and compacting each brick instance.
+    const elements = matrix.elements; // Column-major translation occupies indices 12 through 14.
     let anyKept = false;
     group.traverse(o => {
       if (!o.isInstancedMesh) return;
       const n = o.count;
+      if (!o.geometry?.boundingBox) o.geometry?.computeBoundingBox?.(); // Built once for edge-aware water rejection, not per brick.
+      const brickBounds = o.geometry?.boundingBox; // Local authored brick shape shared by this instanced mesh.
       let kept = 0;
       for (let i = 0; i < n; i++) {
-        o.getMatrixAt(i, m);
-        m.decompose(p, q, s);
-        if (!splineData.containsPoint(p.x, p.z)) continue;
+        o.getMatrixAt(i, matrix);
+        const x = elements[12], z = elements[14]; // World-space center used for corridor clipping and the plateau lookup.
+        if (!splineData.containsPoint(x, z)) continue;
+        if (pathBrickTouchesPermanentWater(matrix, brickBounds, splineData.isPermanentWaterAt)) continue; // Reject brick edges reaching river/stream/waterfall tiles.
         // Re-lift this one instance onto its own tile's elevation tier —
         // see elevTierAt's comment in preparePathSplineData. The panel
         // itself was built flat at the zone's base Y, so every brick
         // needs its own per-instance correction rather than one offset
         // for the whole chunk.
-        const tier = splineData.elevTierAt ? splineData.elevTierAt(p.x, p.z) : 0;
-        if (tier) { p.y += tier * deps.PLATEAU_UNIT; m.compose(p, q, s); }
-        if (kept !== i) o.setMatrixAt(kept, m);
+        const tier = splineData.elevTierAt?.(x, z) || 0; // Raises the brick even when it stays at its original index.
+        if (tier) elements[13] += tier * deps.PLATEAU_UNIT;
+        if (tier || kept !== i) o.setMatrixAt(kept, matrix);
         kept++;
       }
       o.count = kept;
@@ -1073,6 +1159,6 @@
     init,
     makeFloorGeo, _mergeTileGeos, buildPathTileGeo, buildPathNetworkGeo,
     preparePathSplineData, buildAllPathBrickChunks, registerPathBrickChunks,
-    updatePathBrickCulling, buildRockTileGeo, buildTerrainTileGeo,
+    updatePathBrickCulling, pathBrickTouchesPermanentWater, buildRockTileGeo, buildTerrainTileGeo,
   };
 })();

@@ -8,6 +8,7 @@ const vm = require('node:vm');
 const source = fs.readFileSync('docs/js/temporary-locales.js', 'utf8');
 const sandbox = {};
 sandbox.window = sandbox;
+sandbox.WildernessPlacementRules = require('../docs/js/wilderness-placement-rules.js');
 vm.runInNewContext(source, sandbox);
 const { findSite, DEFAULT_CLEARABLE_TYPES } = sandbox.TemporaryLocales;
 

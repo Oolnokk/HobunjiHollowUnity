@@ -134,9 +134,14 @@
     return true;
   }
 
-  function discoverPlanes() {
+  let lastDiscoveryPlayer = null, lastDiscoveryAt = -Infinity; // Planes only matter while dancing; rescan on a new player root or at most every 500 ms.
+  function discoverPlanes({ timestamp } = {}) {
     const player = currentPlayerMesh();
-    player?.traverse?.(node => { if (isPortraitPlane(node)) hookPlane(node); });
+    if (!player) return;
+    const now = Number.isFinite(timestamp) ? timestamp : performance.now();
+    if (player === lastDiscoveryPlayer && now - lastDiscoveryAt < 500) return; // Was a full subtree traverse on every browser frame.
+    lastDiscoveryPlayer = player; lastDiscoveryAt = now;
+    player.traverse?.(node => { if (isPortraitPlane(node)) hookPlane(node); });
   }
 
   function submitBodyChannel(t) {
@@ -167,6 +172,7 @@
 
     composer.setChannel(CHANNEL, {
       priority: 60,
+      leaseMs: 500, // Dance sway is frame-authored and expires after an interrupted social action.
       rotation: { pitch: 0, yaw: global.SocialActionWheel?.spinRotation?.(t) ?? 0, roll: motion.bodySway },
       translation: { x: motion.tangentShift * sizeScale, y: motion.bounce * sizeScale, z: 0 },
     });

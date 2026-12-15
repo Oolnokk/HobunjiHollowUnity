@@ -14,23 +14,23 @@
   function reasonsAt(wx,wz,half,feetY,ctx){
     const out=[],T=ctx.TILE,area=ctx.area;
     if(root.InteriorDoorTiles?.blocksBox?.(area,wx,wz,half))out.push('closed interior door');
-    const ids=root.AreaFootprintBlockers?.explain?.(area,wx,wz,half,null)||[];
-    for(const id of ids)out.push('footprint:'+id);
-    if(root.FurnitureTableSystem?.blocksBox?.(area,wx,wz,half,null))out.push('furniture table');
+    if(root.WorldCollision)out.push(...root.WorldCollision.explain(area,wx,wz,half,null,'player',feetY));
+    else {
+      const ids=root.AreaFootprintBlockers?.explain?.(area,wx,wz,half,null)||[];
+      for(const id of ids)out.push('footprint:'+id);
+      if(root.FurnitureTableSystem?.blocksBox?.(area,wx,wz,half,null))out.push('furniture table');
+    }
     if(ctx.tileSpeedAt){
       for(const [dx,dz] of [[-half,-half],[half,-half],[-half,half],[half,half]]){
-        if(ctx.tileSpeedAt((wx+dx)*T,(wz+dz)*T,null)===null){out.push('tile not walkable at '+Math.floor(wx+dx)+','+Math.floor(wz+dz));break;}
+        if(ctx.tileSpeedAt((wx+dx)*T,(wz+dz)*T,null,'player')===null){out.push('tile not walkable at '+Math.floor(wx+dx)+','+Math.floor(wz+dz));break;}
       }
     }
     const b=root.DynamicSurfaces?.blockerAt?.(wx,wz,{worldY:feetY,radius:half,actorHeight:1.25});
     if(b)out.push('dynamic blocker:'+b.id);
-    const floors=root.DevRandomRuin?.getShaftCollisionMap;
-    if(floors&&area==='map_i_dev_random_ruin'){
-      for(let f=0;f<8;f++){
-        const m=floors(f);if(!m)break;
-        if(Math.abs((Number(m.y)||0)-feetY)>1.5)continue;
-        if(m.blocked?.has?.(Math.floor(wx)+','+Math.floor(wz))||(Array.isArray(m.blocked)&&m.blocked.includes(Math.floor(wx)+','+Math.floor(wz))))out.push('ruin shaft wall cell (floor '+f+') at '+Math.floor(wx)+','+Math.floor(wz));
-      }
+    if(area==='map_i_dev_random_ruin'){
+      const physical=root.DevRandomRuin?.shaftBodyBlocksAtFeet; // Probe the same selectable, full-height voxel volume as ordinary ruin movement.
+      if(typeof physical==='function'&&physical(wx,wz,half,feetY))
+        out.push('ruin shaft wall at '+Math.floor(wx)+','+Math.floor(wz)+' (feet '+Number(feetY).toFixed(2)+')');
     }
     return out;
   }

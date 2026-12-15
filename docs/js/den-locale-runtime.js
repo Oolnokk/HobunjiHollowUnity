@@ -23,7 +23,7 @@
   let lastSyncContext = null;
 
   const rootState = new WeakMap();
-  const motherState = new WeakMap();
+  const appliedMotherSpawns = new WeakSet(); // Entity identities with initialized authored spawn anchors.
   const nestSequences = new WeakMap();
   const cavernFurnitureState = new WeakMap();
 
@@ -120,9 +120,11 @@
     for (const nest of map.values()) decorateNest(nest);
   }
 
+  let contentSceneScans = 0, contentSceneReuses = 0; // Mobile counters for authored nest scene discovery.
   function contentRoots(scene, nestId = null) {
     if (!scene) return [];
     const idText = nestId == null ? null : String(nestId);
+    contentSceneScans++;
     return (scene.children || []).filter(child => {
       const name = String(child?.name || '');
       const isNestContent = /^nest_.+_egg$/.test(name) || /^nest_sleep_/.test(name);
@@ -218,24 +220,21 @@
     const hostiles = wildlifeDeps?.hostileObjects;
     if (!hostiles) return null;
     for (const creature of hostiles) {
-      if (creature?.isDenMother && creature?.areaId === area && creature?.health !== 0) return creature;
+      if (creature?.isDenMother && creature?.areaId === area && creature?.health > 0) return creature;
     }
     return null;
   }
 
   function applyMotherTransform(mother, nest) {
-    if (!mother || !nest?.denMotherSpawnTransform || !denDeps?.TILE) return false;
+    if (!mother || !nest?.denMotherSpawnTransform || !denDeps?.TILE || appliedMotherSpawns.has(mother)) return false;
     const t = normalizedTransform(nest.denMotherSpawnTransform);
     const center = cavernNestBase(nest);
-    let state = motherState.get(mother);
     const group = mother.avatarRef?.group;
-    if (!state) {
-      state = {
-        groundLift: Number(mother.groundLift ?? mother.halfHeight) || 0,
-        scale: group?.scale?.clone?.() || null,
-      };
-      motherState.set(mother, state);
-    }
+    if (!group) return false; // Wait until the avatar is ready for spawn initialization.
+    const state = {
+      groundLift: Number(mother.groundLift ?? mother.halfHeight) || 0,
+      scale: group.scale?.clone?.() || null,
+    }; // Original dimensions used once by the authored spawn transform.
 
     // Creature simulation positions are pixels; locale authoring is in Three
     // world units. Convert only X/Z here. Vertical lift remains a world unit.
@@ -256,12 +255,16 @@
       if (state.scale) group.scale.set(state.scale.x * t.sx, state.scale.y * t.sy, state.scale.z * t.sz);
       group.updateMatrixWorld?.(true);
     }
+    // The spawn anchor is not a movement constraint; subsequent pose and
+    // position changes belong to the creature simulation.
+    appliedMotherSpawns.add(mother);
     lastMotherApplied = { areaId: mother.areaId || null, x: t.x, y: t.y, z: t.z, ry: t.ry };
     return true;
   }
 
   function disposeObject(root) {
     if (!root) return;
+    if (root.userData) root.userData.authoredFurnitureDisposed = true; // Cancel pending cold furniture upgrades when the branch nest is replaced.
     root.parent?.remove?.(root);
     root.traverse?.(child => {
       child.geometry?.dispose?.();
@@ -401,14 +404,21 @@
 
   function syncBranchNests(area) {
     const branches = window.ClimbSystem?.debugBranchesFor?.(area) || [];
+    let rootsByScene = null; // At most one traversal of each scene's direct children per branch sync.
     for (const branch of branches) {
       const nest = branch?.nest;
       const scene = nest?.mesh?.parent || null;
       if (!nest || !scene) continue;
       decorateNest(nest, { branch: true });
       syncBranchNestFurnitureHeight(nest);
-      const roots = contentRoots(scene, nest.id);
-      applyAuthoredClutch(nest, roots, branchNestBase(nest, branch));
+      if (!nest.clutchSpawnTransforms?.length) continue;
+      rootsByScene ||= new Map();
+      let sceneRoots = rootsByScene.get(scene);
+      if (!sceneRoots) { sceneRoots = contentRoots(scene); rootsByScene.set(scene, sceneRoots); }
+      else contentSceneReuses++;
+      const idText = nest.id == null ? null : String(nest.id); // Preserve legacy substring matching and unnamed nest behavior.
+      const roots = idText ? sceneRoots.filter(root => String(root?.name || '').includes(idText)) : sceneRoots;
+      if (roots.length) applyAuthoredClutch(nest, roots, branchNestBase(nest, branch));
     }
   }
 
@@ -544,7 +554,7 @@
       api.updateNestInteraction = function denLocaleUpdate(dt) {
         const result = originalUpdate(dt);
         // DenNestSystem lays out its fallback positions first. Authored locale
-        // transforms then win for the final rendered frame, while old/unconverted
+        // clutch transforms then win for the final rendered frame, while old/unconverted
         // nests continue to use the fallback path unchanged. The den adapter is
         // isolated so an authored-data error cannot stop later frame systems.
         safeSyncCurrentDen('nest-interaction');
@@ -558,7 +568,7 @@
   installDenNestBridge();
 
   window.DenLocaleRuntime = {
-    version: 4,
+    version: 5,
     ready,
     locale: () => locale,
     encounter: () => encounter,
@@ -579,6 +589,7 @@
       lastMotherApplied,
       lastFurnitureUpgrade,
       lastBranchNestMotion,
+      contentSceneScans, contentSceneReuses,
       lastAppliedArea,
       syncFailureCount,
       lastSyncContext,

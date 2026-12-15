@@ -34,7 +34,7 @@
   }
 
   function isTerritorial(creature) {
-    return !!creature && !creature.isCompanion && territorialSpecies.has(creature.creatureKey);
+    return !!creature && !creature.isCompanion && !creature.veteran && (territorialSpecies.has(creature.creatureKey) || creature.creatureKey==='moot'||creature.creatureKey==='moot-herd-mother'); // Solitary veteran AI owns aggression instead of warning-first den defense.
   }
 
   function ensurePerCreatureDef(creature) {
@@ -51,6 +51,7 @@
     const baseDef = creature.def; // Stored so this animal can return to the shared species definition when despawn/debug code inspects it.
     const state = {
       phase: 'idle',
+      hasFought: false, // Retains Second Wind eligibility if a combatant retreats before dying.
       elapsedS: 0,
       nextUtteranceS: 0,
       anchorX: creature.x,
@@ -143,6 +144,7 @@
     // rather than assuming beginWarning already ran first.
     window.HobunjiCloudForestWildlife?.interruptForFlee?.(creature);
     state.phase = 'fight';
+    state.hasFought = true;
     state.elapsedS = 0;
     restoreTransientOverrides(creature);
     creature.def.leashRangePx = tuning.FIGHT_LEASH_TILES * deps.TILE; // Used as the short territory-centered chase leash instead of ordinary predator pursuit distance.
@@ -166,7 +168,7 @@
     // directly, skipping their own warning phase. isNestAlert marks a
     // sibling woken this way so it doesn't re-broadcast to the same group
     // a second time.
-    if (!isNestAlert) alertNestSiblings(creature, player);
+    if (!isNestAlert) { alertNestSiblings(creature, player); if(creature.herdKey)window.SharedHerdCombat?.onHit(creature,player); }
   }
 
   function alertNestSiblings(creature, player) {
@@ -213,6 +215,7 @@
 
   function updateCreature(creature, dt, player, currentArea) {
     if (!isTerritorial(creature) || creature.health <= 0 || creature.areaId !== currentArea) return;
+    if(window.SharedHerdCombat?.controlled(creature))return; // Group combat and retreat supersede individual warning phases.
     const state = ensureState(creature); // Used to drive this individual's warning-first encounter state.
     const dx = player.x - creature.x, dy = player.y - creature.y; // Used for current player proximity without changing game.js's own nearest-player math.
     const distance = Math.hypot(dx, dy); // Used for warning, proximity escalation, fight leash, and rearm hysteresis.
@@ -327,6 +330,14 @@
     if (behaviorAccumS < BEHAVIOR_STEP_S && debugAccumS < DEBUG_STEP_S && rosterAccumS < ROSTER_STEP_S) return; // Near-zero idle-frame cost: three adds + one branch.
 
     const currentArea = deps.getCurrentArea(); // Resolved once per throttled tick, never once per creature.
+    if (window.HarlyaoNightMarch?.suppressesExterior?.(currentArea)) {
+      const hadRoster = rosterArea !== null; // Clear stale diagnostic rows once and force a fresh roster on return.
+      territorialRoster.length = 0;
+      rosterArea = null;
+      behaviorAccumS = debugAccumS = rosterAccumS = 0;
+      if (hadRoster) updateDebug(currentArea);
+      return; // No native territorial warning, targeting or offscreen roster work in the sheltered region.
+    }
     if (rosterArea !== currentArea || rosterAccumS >= ROSTER_STEP_S) refreshTerritorialRoster(currentArea);
 
     if (behaviorAccumS >= BEHAVIOR_STEP_S) {
@@ -419,6 +430,12 @@
 
   window.HobunjiTerritorialWildlife = {
     applyConfig, provoke,
+    yieldToHerd(creature) {
+      const state=creature?._territorialBehavior; // Shared herd owns combat now, not the warning's frozen movement/attack overrides.
+      if(!state||state.phase==='idle')return;
+      restoreTransientOverrides(creature);
+      state.phase='idle';state.elapsedS=0;state.rearmBlocked=true;
+    },
     tuning,
     get species() { return [...territorialSpecies]; },
     get patchedApi() { return patchedApi; },

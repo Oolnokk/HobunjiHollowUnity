@@ -4,7 +4,9 @@ const fs = require('node:fs'); // Reads the shipped owners rather than duplicate
 const vm = require('node:vm'); // Executes owner functions with lightweight dependencies.
 const game = fs.readFileSync('docs/game.js', 'utf8'); // Contains the common mobile/keyboard/controller dispatcher.
 const fishing = fs.readFileSync('docs/js/fishing-minigame.js', 'utf8'); // Contains camera cleanup and catch reward presentation.
+const dismissalSource = fs.readFileSync('docs/js/controller-menu-dismissal.js', 'utf8'); // Reuse the real extracted close policy in the focus-handoff harness.
 const nav = fs.readFileSync('docs/js/controller-ui-nav.js', 'utf8'); // Contains focus ownership across menu transitions.
+const NAV_VISIBILITY_SHIM = 'function invalidateVisibility() {}\nfunction navClassAdd(node, name) { node.classList.add(name); }\nfunction navClassRemove(node, name) { node.classList.remove(name); }\n'; // Helpers the production nav functions call (visibility memo invalidation).
 function ownerFunction(source, name, indent = '  ') {
   const start = source.indexOf(`${indent}function ${name}(`); // Locates the real function declaration.
   assert(start >= 0, `missing owner ${name}`);
@@ -12,7 +14,12 @@ function ownerFunction(source, name, indent = '  ') {
   return source.slice(start, end + indent.length + 2);
 }
 const calls = []; // Captures fishing exits without activating combat or placement systems.
-const input = { window: { Fishing: { state: null, close: () => calls.push('close') } } }; // Every other gameplay dependency is intentionally absent to prove early ownership.
+const input = { areaLoadingGeneration: () => 0, window: { Fishing: { state: null, close: () => calls.push('close') } },
+  heldOverflowSelection:null, dispatchWorldInputClaim: () => false, heldChargeInputId: null, heldWorldInputSource: null, actionHeldDown: false,
+  campfireActionPresses: new Set(), flaskActionPresses: new Set(), visibleWeaponContextPresses: new Set(),
+  heldItemActionPresses: new Set(), torchThrowActionPresses: new Set(), furniturePlacementActionPresses: new Set(),
+  ordinaryThrownPresses: new Set(), toolSelectPress: {down:false}, potionAction3Press: {down:false}, rangedAmmoAction2Press: {down:false}
+}; // No other owner has an outstanding press; exercise the real terminal-edge path.
 vm.runInNewContext(ownerFunction(game, 'performContextAction', '      ') + ownerFunction(game, 'runInputAction', '      '), input);
 for (const phase of ['cast', 'waiting', 'bite', 'active', 'caught']) {
   input.window.Fishing.state = { active: true, phase };
@@ -44,6 +51,9 @@ const rewards = { fishingMinigame: { gulletRewards: ['12 Gold', '1 Bronze Circle
 vm.runInNewContext(ownerFunction(fishing, 'refreshCatchRewards'), rewards);
 rewards.refreshCatchRewards();
 assert.equal(rewards.fishCatchViewEls.rewards.textContent, 'Gullet Fish treasure:\n12 Gold\n1 Bronze Circlet');
+rewards.fishingMinigame.gulletTierLabel = 'Tier 4 Gullet Fish (Ancient treasure)';
+rewards.refreshCatchRewards();
+assert.match(rewards.fishCatchViewEls.rewards.textContent, /^Tier 4 Gullet Fish \(Ancient treasure\):/);
 assert.equal(rewards.fishCatchViewEls.rewards.hidden, false);
 rewards.fishingMinigame = {};
 rewards.refreshCatchRewards();
@@ -53,7 +63,7 @@ const main = { name: 'main' }, child = { name: 'submenu' }; // Represents a subm
 const mainButton = { closest: () => main, hasAttribute: () => false }, childButton = { closest: () => child, hasAttribute: () => false }; // Each target resolves to its registered owner.
 const panels = { PANEL_SELECTOR: 'panel', knownPanels: new Set([main, child]), targetsInPanel: panel => panel === main ? [mainButton, childButton] : [childButton] }; // Main descendants include the nested submenu for exclusion coverage.
 Object.assign(panels, { automaticEntryEnabled: false, navigationRoot: panel => panel, groupTarget: element => element, isGroup: () => false, subtabsByGroup: new Map(), clearGroups() {} }); // This ownership-only fixture has no controller input or entered groups; nested confinement is exercised by test-controller-nested-groups.
-vm.runInNewContext(['owningRegisteredPanel', 'belongsToNavigation', 'directTargets', 'projectSingleChild', 'navigationTargets'].map(name => ownerFunction(nav, name)).join('\n'), panels);
+vm.runInNewContext(['owningRegisteredPanel', 'belongsToNavigation', 'directTargets', 'projectSingleChild', 'navigationTargets'].map(name => ownerFunction(nav, name)).join('\n') + NAV_VISIBILITY_SHIM, panels);
 assert.equal(panels.belongsToNavigation(mainButton, child), false, 'submenu rejects underlying main menu focus');
 assert.equal(panels.navigationTargets(child).length, 1);
 assert.equal(panels.navigationTargets(child)[0], childButton);
@@ -63,7 +73,7 @@ console.log('Fishing cancellation, camera restoration, treasure captions and men
 
 const directions = []; // Captures directional navigation while a numeric input has focus.
 const navigate = { currentTarget: { tagName: 'INPUT', type: 'number', value: '17' }, move: dir => directions.push(dir), moveVector: (x, y) => directions.push([x, y]) };
-vm.runInNewContext(ownerFunction(nav, 'moveOrAdjust') + ownerFunction(nav, 'moveVectorOrAdjust'), navigate);
+vm.runInNewContext(NAV_VISIBILITY_SHIM + ownerFunction(nav, 'moveOrAdjust') + ownerFunction(nav, 'moveVectorOrAdjust'), navigate);
 navigate.moveOrAdjust('left');
 navigate.moveVectorOrAdjust(1, 0.1);
 assert.equal(navigate.currentTarget.value, '17', 'directional browsing never changes a focused numeric value');
@@ -71,19 +81,21 @@ assert.equal(directions.length, 2, 'both digital and analog input continue navig
 for (const panel of [main, child]) panel.querySelector = () => null;
 for (const button of [mainButton, childButton]) {
   button.hasAttribute = () => false;
+  button.matches = () => false; // Isolated plain focus targets are not buttons; the real close-control classifier owns its own DOM selector logic.
   button.getBoundingClientRect = () => ({ top: 0, left: 0 });
 }
 panels.stack = [main];
 panels.currentTarget = mainButton;
 panels.lastFocusedByPanel = new WeakMap();
 panels.document = { activeElement: mainButton };
-panels.window = {};
+panels.window = {}; // Native close policy in the isolated focus-handoff VM, matching the browser load order.
+vm.runInNewContext(dismissalSource, panels);
 panels.isNavTarget = panels.isVisible = () => true;
 panels.isDisabled = () => false;
 panels.updateHintBar = () => {};
 panels.setFocus = target => { panels.currentTarget = target; };
 panels.visiblePanels = () => [main, child];
-vm.runInNewContext(['activePanel', 'reconcileStack', 'activatePanel', 'pickDefaultTarget'].map(name => ownerFunction(nav, name)).join('\n'), panels);
+vm.runInNewContext(['activePanel', 'reconcileStack', 'activatePanel', 'isPanelCloseControl', 'pickDefaultTarget'].map(name => ownerFunction(nav, name)).join('\n') + NAV_VISIBILITY_SHIM, panels);
 panels.reconcileStack();
 assert.equal(panels.currentTarget, childButton, 'opening a submenu immediately transfers focus');
 panels.visiblePanels = () => [main];

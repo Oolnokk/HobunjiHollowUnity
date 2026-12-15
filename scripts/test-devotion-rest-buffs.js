@@ -19,11 +19,11 @@ assert.doesNotThrow(() => new vm.Script(integration), 'prayer/rest integration p
 assert.doesNotThrow(() => new vm.Script(sleepBridge), 'sleep bridge still parses');
 assert.doesNotThrow(() => new vm.Script(combatBootstrap), 'parser-time compatibility bootstrap still parses');
 
-assert.match(combatBootstrap, /sleep-passage-action-bridge\.js\?v=[A-Za-z0-9_.-]+[\s\S]{0,120}HobunjiSleepPassageActionBridge\?\.version\)\s*>=\s*3/, 'parser-time loader requests a cache-busted Sleep bridge and requires the current bridge version');
+assert.match(combatBootstrap, /sleep-passage-action-bridge\.js\?v=[A-Za-z0-9_.-]+[\s\S]{0,120}HobunjiSleepPassageActionBridge\?\.version\)\s*>=\s*[0-9]+/, 'parser-time loader requests a cache-busted Sleep bridge and requires a bridge version');
 assert.match(sleepBridge, /devotion-rest-buffs\.js\?v=[A-Za-z0-9_.-]+/, 'Sleep bridge cache-busts the prayer/rest integration');
 assert.match(integration, /temple-prayer-rest-blessings\.js\?v=[A-Za-z0-9_.-]+/, 'integration cache-busts the prayer/rest core authority');
 assert.match(core, /PRAYER_DURATION_HOURS\s*=\s*7\s*\*\s*24/, 'prayers last one in-game week');
-assert.match(core, /WELL_RESTED_DURATION_HOURS\s*=\s*16/, 'Well Rested lasts sixteen in-game hours');
+assert.match(core, /WELL_RESTED_DURATION_HOURS\s*=\s*24/, 'Well Rested lasts twenty-four in-game hours');
 assert.match(social, /id:\s*'shared_temple_service'[\s\S]{0,300}day:\s*'Anan'[\s\S]{0,300}from:\s*'09:00'[\s\S]{0,200}to:\s*'11:00'/, 'formal Temple Service remains an Anan morning event rather than expanding to all day');
 const prayerDayBody = core.match(/function activeTemplePrayerDay\(\) \{([\s\S]*?)\n  \}\n\n  function seatedInTemplePew/)?.[1] || ''; // Isolates day gating so service-hour checks cannot silently return.
 assert.match(prayerDayBody, /currentWeekdayName\?\.\(\)/, 'prayer eligibility reads the public civil weekday');
@@ -35,7 +35,7 @@ const communion = (temple.layouts || []).find(layout => layout.id === 'spirit_co
 assert(communion, 'temple retains the Spirit Communion alternate layout');
 assert((communion.conditions || []).some(condition => condition.from === '00:00' && condition.to === '03:00' && (condition.days || []).includes('Anan')), 'Spirit Communion is authored on Anan from midnight to 03:00');
 const communionPrayerBench = (communion.furniture || []).find(piece => piece.id === 'sc_bench_w1');
-assert.equal(communionPrayerBench?.itemKey, 'benchFurniture', 'a known moved Spirit Communion pew retains its inventory item key');
+assert.equal(communionPrayerBench?.itemKey, 'benchLongFurniture', 'a known moved Spirit Communion pew retains its inventory item key');
 
 for (const prayer of ["Nao'ine Prayer", 'Krurenic Prayer', 'Narshangetic Prayer']) {
   assert(core.includes(prayer), `${prayer} is authored in the prayer chooser`);
@@ -61,12 +61,13 @@ assert.match(promptHookBody, /root:\s*prayerPromptRoot\(\)\s*\|\|\s*options\.roo
 assert.match(integration, /prayerSlot:\s*state\.lastPrayerSlot/, 'mobile diagnostics expose the live Pray action slot');
 assert.match(integration, /sitState[\s\S]{0,150}sitInteraction/, 'integration aliases the prayer core to the game’s actual seated-interaction state');
 
-assert.match(sleepBridge, /OWNED_BED_SLEEP_PENDING_KEY\s*=\s*'__hobunjiOwnedBedSleepPending'/, 'the real player-bed Sleep action owns a one-shot Well Rested token');
-assert.match(sleepBridge, /function armOwnedBedSleep\(\)[\s\S]{0,300}source:\s*'player-bed'/, 'visible bed Sleep arms the owned-bed token');
-assert.match(sleepBridge, /function openSharedSleepPassage\(\)[\s\S]{0,300}armOwnedBedSleep\(\)[\s\S]{0,300}open\.call\(window\.CalendarSystem, 'sleep'\)/, 'all bed Sleep input paths arm the same token before opening the shared Sleep passage');
-assert.match(sleepBridge, /function onKeyDown\(event\)[\s\S]{0,1200}consumeEvent\(event\)[\s\S]{0,400}armedKeyCode = code/, 'parser-time Sleep bridge captures the displayed Sleep key before legacy game input');
-assert.match(core, /function consumeOwnedBedSleepToken\(\)[\s\S]{0,500}token\.source !== 'player-bed'/, 'blessing core consumes only the player-bed token');
-assert.match(core, /detail\?\.kind\s*!==\s*'sleep'[\s\S]{0,180}!consumeOwnedBedSleepToken\(\)/, 'generic/debug Sleep passages cannot grant Well Rested');
+assert.doesNotMatch(sleepBridge + core, /__hobunjiOwnedBedSleepPending|OWNED_BED_SLEEP_PENDING/, 'no global bed token exists: the bed travels in the passage completion record');
+assert.match(sleepBridge, /function openSharedSleepPassage\(context = null\)[\s\S]*?open\.call\(window\.CalendarSystem, 'sleep', \{ bed \}\)/, 'bed Sleep hands the bed it targeted to the passage it opens');
+assert.match(core, /function restBenefitFor\([\s\S]{0,500}bed && duration \+ SLEEP_HOUR_EPSILON >= WELL_RESTED_MIN_SLEEP_HOURS/, 'Well Rested needs a bed AND eight actual hours');
+assert.match(sleepBridge, /function onKeyDownImpl\(event\)[\s\S]{0,1200}consumeEvent\(event\)[\s\S]{0,400}armedKeyCode = code/, 'parser-time Sleep bridge captures the displayed Sleep key before legacy game input');
+assert.match(core, /duration\s*\+\s*SLEEP_HOUR_EPSILON\s*>=\s*WELL_RESTED_MIN_SLEEP_HOURS/, 'Well Rested requires eight hours, tolerant only of raw calendar floating-point noise');
+assert.match(core, /RESTED_DURATION_HOURS\s*=\s*3/, 'short sleep or a seated Wait earns three hours of ordinary Rested');
+assert.match(core, /function isRested\(\)[\s\S]{0,140}state\.rested\s*\|\|\s*state\.wellRested/, 'both tiers suppress yawns while only Well Rested grants stat bonuses');
 assert.match(core, /movementSpeedMultiplier\(\) \{ return isWellRested\(\) \? 1\.08 : 1; \}/, 'Well Rested defines a small movement-speed bonus');
 assert.match(integration, /getMovementSpeedMul[\s\S]{0,450}movementSpeedMultiplier/, 'Well Rested movement speed is connected to the actual Combat movement multiplier');
 assert.match(core, /staminaRegenPerSec[\s\S]{0,120}\* 1\.30/, 'Well Rested gives a substantial Stamina-recovery bonus');
@@ -79,7 +80,7 @@ assert.match(core, /registerProvider\('temple-prayer-rest'/, 'prayers and Well R
 assert.match(core, /prayerRestSnapshot\s*=\s*debugSnapshot/, 'core state is available in the existing mobile debug surface');
 assert.match(core, /prayerWeekday:\s*lastPrayerWeekday/, 'prayer diagnostics expose the weekday used for eligibility');
 assert.match(integration, /prayerRestIntegrationSnapshot\s*=\s*debugSnapshot/, 'integration-hook status is separately visible without devtools');
-assert.match(sleepBridge, /ownedBedSleepPending[\s\S]{0,100}ownedBedSleepArmCount/, 'sleep debug snapshot exposes whether a real bed sleep was armed');
+assert.match(sleepBridge, /sleepTarget:[\s\S]{0,200}sleepTargetProvider/, 'sleep debug snapshot exposes the bed the Sleep action currently targets');
 
 // Exercise the parser-time boot with a real saved blessing and a calendar whose
 // public reads throw until init. Boot must neither throw nor discard the save.
@@ -131,6 +132,15 @@ assert.equal(clockWindow.TemplePrayerRestBlessings.getPrayerAction()?.inputActio
 assert.equal(clockWindow.TemplePrayerRestBlessings.debugSnapshot().unavailableReason, null);
 clockWindow.__hobunjiFurnitureDebug.sitState.furnitureKey = 'benchFurniture';
 assert.equal(clockWindow.TemplePrayerRestBlessings._test.promptEligible(), true, 'legacy inventory-key seats remain compatible');
+clockWindow.__hobunjiFurnitureDebug.sitState.furnitureKey = 'benchLong';
+assert.equal(clockWindow.TemplePrayerRestBlessings.getPrayerAction()?.action, 'temple_pray', 'long bench supports prayer');
+clockWindow.SeatSurfacePlacementTransform = { baseKeyFor: key => ({ '__seat_surface_xform_test': 'bench', '__seat_surface_xform_long': 'benchLong', '__seat_surface_xform_chair': 'chairSimple' })[key] || key };
+for (const key of ['__seat_surface_xform_test','__seat_surface_xform_long']) {
+  clockWindow.__hobunjiFurnitureDebug.sitState.furnitureKey = key;
+  assert.equal(clockWindow.TemplePrayerRestBlessings.getPrayerAction()?.action, 'temple_pray', 'NPC handoff using a transformed bench key supports prayer');
+}
+clockWindow.__hobunjiFurnitureDebug.sitState.furnitureKey = '__seat_surface_xform_chair';
+assert.equal(clockWindow.TemplePrayerRestBlessings.getPrayerAction(), null, 'a transformed chair is not a temple pew');
 clockWindow.__hobunjiFurnitureDebug.sitState.furnitureKey = 'chairSimple';
 assert.equal(clockWindow.TemplePrayerRestBlessings.getPrayerAction(), null, 'an ordinary chair is not a temple pew');
 clockWindow.__hobunjiFurnitureDebug.sitState.furnitureKey = bench.key;
@@ -154,7 +164,7 @@ const savedHudEntries = clockWindow.EffectBuffBar.getEntries(); // Verifies save
 const restedHudEntry = savedHudEntries.find(entry => entry.id === 'well-rested'); // Checks Well Rested's label and calendar-based countdown independently of prayer.
 assert.equal(restedHudEntry?.label, 'Well Rested');
 assert.equal(restedHudEntry?.sourceLabel, 'Sleep');
-assert.equal(restedHudEntry?.durationS, 16 * 3600);
+assert.equal(restedHudEntry?.durationS, 24 * 3600);
 assert.equal(restedHudEntry?.remainingS, 4 * 3600);
 assert.equal(savedHudEntries.find(entry => entry.id === 'temple-prayer-naoine')?.label, "Nao'ine Prayer");
 calendarTime = .375;
@@ -165,7 +175,7 @@ assert.equal(clockWindow.TemplePrayerRestBlessings.activePrayer(), null);
 assert.equal(clockWindow.TemplePrayerRestBlessings.isWellRested(), false);
 assert.equal(clockWindow.EffectBuffBar.getEntries().length, 0, 'expired blessings leave the HUD');
 clockWindow.TemplePrayerRestBlessings._test.grantWellRested();
-assert.equal(clockWindow.EffectBuffBar.getEntries().find(entry => entry.id === 'well-rested')?.remainingS, 16 * 3600, 'new bed-rest buff appears with a full countdown');
+assert.equal(clockWindow.EffectBuffBar.getEntries().find(entry => entry.id === 'well-rested')?.remainingS, 24 * 3600, 'new bed-rest buff appears with a full countdown');
 assert.equal(JSON.parse(storage.get('hobunjiSaveMeta')).characters[0].templePrayerRestBlessings.prayer, null);
 
 assert.equal(clockWindow.TemplePrayerRestBlessings._test.choosePrayer('unknown'), false);

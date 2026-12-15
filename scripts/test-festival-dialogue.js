@@ -124,4 +124,99 @@ hour=1;
 dialogue.testChoices({choices:[{label:'Shop',actions:[{type:'openShop'}]}]});
 option.onclick();
 assert.deepEqual(shopMenus,['generalStore'],'dialogue restriction releases when gathering ends');
-console.log('Festival dialogue: authored branches, Oliphanti ancestry, nickname tokens, choices, greeting hooks, quest priority, exact hours, home and departure/return passed.');
+
+// End-to-end NPC resolver: the real FestivalSystem override must win over an old Hunundi presence return.
+window.CalendarSystem.__civilMidnightBridgeInstalled = true; // This test's stub already supplies civil days; it lacks the full raw-calendar helpers that the live bridge wraps.
+load('map-layout-system'); // Provide the authored live Five Blossoms layout instead of a hand-written bandstand coordinate.
+let fiveBlossomsReady = true; // Simulates the five saved Key Item checks after the real quest has completed.
+window.FestivalBlossomHunt = {menuStatus:()=>({ready:fiveBlossomsReady})};
+civilDay = window.FestivalCalendar.ordinal(9,21); hour = 8; // Uung morning, before the evening gathering.
+assert.equal(festival.festival()?.id,'five_blossoms');
+const readyHost = scheduling.resolveNpcScheduleTarget(hunundi); // The real priority resolver, not FestivalSystem's provider in isolation.
+assert.equal(readyHost?.overrideOwner,'festivals','the ready hunt owns Hunundi despite the older contextual presence provider');
+assert.equal(readyHost?.area,'town','Hunundi is called out of his temple before gathering hours');
+assert.equal(readyHost?.activity,'receiving the Five Blossoms');
+fiveBlossomsReady = false;
+assert.notEqual(scheduling.resolveNpcScheduleTarget(hunundi)?.overrideOwner,'festivals',
+  'when no blossoms await delivery Hunundi returns to his regular schedule');
+civilDay = window.FestivalCalendar.ordinal(9,22);
+fiveBlossomsReady = true;
+assert.notEqual(scheduling.resolveNpcScheduleTarget(hunundi)?.overrideOwner,'festivals',
+  'the host override releases outside the Feast without trapping Hunundi in town');
+window.FestivalBlossomHunt = null;
+console.log('Festival dialogue: authored branches, Oliphanti ancestry, nickname tokens, choices, greeting hooks, quest priority, exact hours, home, departure/return and Uung host integration passed.');
+
+// Hachutukara's nightly stage program runs even when the player isn't listening.
+civilDay = window.FestivalCalendar.ordinal(1,22); hour = 14.5;
+assert.equal(festival.festival()?.id,'hachutukara');
+assert(festival.STORY.length > 50);
+assert.match(festival.STORY.join(' '), /young Tanjiki/);
+assert.match(festival.STORY.at(-1), /White Bronze City/);
+const storytellerTarget = festival.storyTarget();
+assert.equal(storytellerTarget?.area,'town');
+assert.equal(storytellerTarget?.activity,'telling the Hachutukara story');
+const stageLayout = window.MapLayoutSystem.getEffectiveMapData(town);
+const stageSlot = stageLayout.npcStations.find(st=>st.festivalNpcId==='foroji_funji' && st.festivalLocaleKind==='bandstand');
+assert.equal(storytellerTarget.c,stageSlot.col);
+assert.equal(storytellerTarget.r,stageSlot.row);
+assert(!storytellerTarget.toolKey);
+assert.equal(scheduling.resolveNpcScheduleTarget(hunundi)?.activity,'telling the Hachutukara story','real schedule resolver grants Hunundi the stage during the advance call');
+assert.equal(festival.storyPhase(),null,'advance call does not begin the speech');
+hour=15;
+assert.equal(festival.storyPhase().index,0);
+// Exercise the real performer registry, including stale ordinary and authored festival duty.
+const staleForoji = {rec:npc('foroji_funji'),area:'town',state:'idle',currentScheduleTarget:{label:'Playing Music in the Square',c:10,r:10},root:{position:{x:10.5,z:10.5}}};
+const staleKaboku = {rec:npc('kaboku_kunji'),area:'town',state:'idle',currentScheduleTarget:{label:'Hachutukara bandstand music',c:12,r:10,toolKey:'kurraya',roles:['music-performance']},root:{position:{x:12.5,z:10.5}}};
+const indoorPerformer = {rec:{id:'test_indoor_musician'},area:'inn',state:'idle',currentScheduleTarget:{label:'Indoor concert',c:1,r:1,toolKey:'kurraya',roles:['music-performance']},root:{position:{x:1.5,z:1.5}}};
+walkers.push(staleForoji,staleKaboku,indoorPerformer);
+assert.deepEqual(Array.from(scheduling.listInstrumentPerformers(),p=>p.npcId),['test_indoor_musician'],'both town music discovery paths are muted, other maps unaffected');
+assert.equal(festival.musicPlaying(),false,'recital overrides stale music presentation');
+scheduling.replaceMapNpcStations(stageLayout.npcStations,'town');
+assert(!scheduling.resolveNpcScheduleTarget(staleKaboku.rec)?.toolKey,'fallback gathering does not assign an instrument during the recital');
+// At the new 60-second hour, the same recital finishes before Kaboku's ordinary shift.
+const recitalSeconds = festival.STORY.reduce((total, line) => total + Math.max(2.5, line.trim().split(/\s+/).length * 60 / 250 + .25), 0); // Authored pacing contract.
+const recitalEnd = 15 + recitalSeconds / 60; // Expected civil-time handoff at 1×.
+hour = recitalEnd - .001;
+assert.equal(festival.storyPhase()?.index, festival.STORY.length - 1, 'last verse lasts until the authored real-time duration');
+assert.equal(festival.musicPlaying(), false, 'band remains muted until the last verse ends');
+hour = recitalEnd + .001;
+assert.equal(festival.storyPhase(), null, 'handoff follows the 60-second hour');
+assert.equal(festival.storyTarget(), null, 'stage is released immediately after the recital');
+assert.equal(scheduling.resolveNpcScheduleTarget(staleForoji.rec)?.toolKey, 'kurraya', 'opening musician takes the stage after the earlier handoff');
+hour = 19.5;
+assert.equal(scheduling.resolveNpcScheduleTarget(staleKaboku.rec)?.toolKey, 'kurraya', 'Kaboku retains the ordinary 19:30 music call');
+hour=15;
+const storyteller = {rec:hunundi,area:'town',currentScheduleTarget:storytellerTarget,root:{position:{x:storytellerTarget.c+.5,z:storytellerTarget.r+.5}}};
+const nearby = {x:storyteller.root.position.x+2,z:storyteller.root.position.z};
+const realAmbient = window.AmbientDialogue;
+let bubble=null, beats=[];
+window.AmbientDialogue = {show(root,line,opts){assert.equal(root,storyteller.root);assert.equal(opts.vocabulary,false);assert.equal(opts.mode,'overhead');assert.equal(opts.instantText,true);assert.equal(opts.preserveLineBreaks,true);assert(!opts.directedAtPlayer);beats.push(line);return bubble={};},
+  isActive:event=>!!event && bubble===event,hasSpeechFor:()=>!!bubble,dismiss:event=>{if(bubble===event)bubble=null;}};
+const tick=(player=nearby,paused=false,area='town')=>window.FestivalDialogue.updateStory(0,{area,walkers:[storyteller],player,paused});
+tick(); assert.equal(beats[0],festival.STORY[0]);
+tick(); assert.equal(beats.length,1,'same beat is not repeated each scan');
+bubble=null; tick(); assert.equal(beats.at(-1),festival.STORY[0],'expired bubble at slower time rate re-presents current beat');
+beats.pop();
+hour=festival.storyPhase().endHour+.00001;
+tick({x:nearby.x+100,z:nearby.z}); assert.equal(bubble,null,'leave hearing range');
+tick(); assert.equal(beats[1],festival.STORY[1],'return joins the current beat, not the beginning');
+tick(nearby,true); assert.equal(bubble,null);
+tick(); assert.equal(beats[2],festival.STORY[1],'resume the current civil-time beat');
+window.FestivalDialogue.resetStory(); // Scene reset/reload must not rewind the program.
+tick(); assert.equal(beats[3],festival.STORY[1]);
+let seen = new Set(); // All beats have one contiguous civil-time slot, with time remaining for music.
+for(hour=15;hour<22;hour+=.001) { const p=festival.storyPhase(); if(p) seen.add(p.index); }
+assert.equal(seen.size,festival.STORY.length);
+hour=21; tick(); assert.equal(bubble,null); assert.equal(festival.storyTarget(),null);
+assert.equal(festival.storyStagePending(),false,'release the bandstand before closing');
+assert.equal(festival.musicPlaying(),true,'music resumes after the final beat');
+assert(scheduling.listInstrumentPerformers().some(p=>p.npcId==='foroji_funji'),'ordinary town music registry is released');
+assert(scheduling.listInstrumentPerformers().some(p=>p.npcId==='kaboku_kunji'),'authored stage music registry is released');
+assert.equal(scheduling.resolveNpcScheduleTarget(staleKaboku.rec)?.toolKey,'kurraya','real scheduler assigns the instrument immediately at handoff');
+hour=22; tick(); assert.equal(bubble,null);
+assert.equal(festival.storyPhase(),null,'closing cancels presentation');
+civilDay++; hour=15; tick(); assert.equal(beats.at(-1),festival.STORY[0],'next night starts a new program');
+hour=21; tick();
+window.AmbientDialogue=realAmbient;
+walkers.length=0;
+console.log('Hachutukara nightly ballad: authored stage, civil-time pacing, no proximity replay, nightly reset and handoff passed.');

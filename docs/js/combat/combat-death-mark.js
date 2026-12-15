@@ -194,7 +194,18 @@
   // camera (see game.js's _postScene/_postCamera composite), and recomputing per pass
   // wastes a full visuals-Map iteration only to be overwritten again next frame anyway.
   function installRenderHook() {
-    const prototype = THREE.WebGLRenderer?.prototype;
+    // js/render-hooks.js runs this once per world frame with the world camera.
+    if (window.RenderHooks?.register) {
+      window.RenderHooks.register({
+        id: 'death-mark-billboards',
+        owner: 'combat/combat-death-mark.js',
+        order: window.RenderHooks.ORDER.DEATH_MARK,
+        scope: 'frame',
+        before: ctx => updateTransforms(ctx.camera),
+      });
+      return;
+    }
+    const prototype = THREE.WebGLRenderer?.prototype; // Fallback for pages without render-hooks.js.
     if (!prototype || prototype.__hobunjiDeathMarkHooked || typeof prototype.render !== 'function') return;
     const previousRender = prototype.render;
     prototype.render = function deathMarkBillboardRender(scene, camera, ...rest) {
@@ -231,8 +242,9 @@
   // existing ones itself, which is what lets stacks climb past 1. Any other
   // heavy attack (Charged Breaker) is the one that pops accumulated stacks.
   function resolveHeavyMultiplier(entity, isMarkGrantingHit) {
+    if (isMarkGrantingHit) return 1; // Setup strikes must neither consume marks nor borrow an active held-attack empowerment.
     const stacks = entity._deathMarkStacks || 0;
-    if (stacks > 0 && !isMarkGrantingHit) {
+    if (stacks > 0) {
       const mul = multiplierForStacksConsumed(stacks);
       clearMarks(entity);
       entity._deathMarkEmpowerMul = mul;
@@ -245,11 +257,13 @@
 
   const originalApplyDamage = RS.applyDamage.bind(RS); // Captures whatever applyDamage chain already exists (e.g. combat-corroded-health.js's wrap) so this layers on top of it rather than replacing it.
   RS.applyDamage = function applyDamageWithDeathMark(entity, amount, opts = {}) {
-    if (opts?.heavy && entity && amount > 0) {
+    if (!opts?.heavy && !opts?.appliesDeathMark) return originalApplyDamage(entity, amount, opts); // Ordinary hits never need Death Mark protection checks.
+    const protectedTarget = entity?.stableRole === 'shoulderPet' || (window.RomanceFamily?.isProtectedFamilyChild?.(entity?.rec?.id || entity?.id) ?? window.RomanceFamily?.isBasketBaby?.(entity?.rec?.id || entity?.id));
+    if (!protectedTarget && opts?.heavy && entity && amount > 0 && !opts.deathMarkSetupReplay) {
       amount = amount * resolveHeavyMultiplier(entity, !!opts.appliesDeathMark);
     }
     const result = originalApplyDamage(entity, amount, opts);
-    if (opts?.appliesDeathMark && entity) applyMark(entity);
+    if (!protectedTarget && amount > 0 && result !== false && opts?.appliesDeathMark && !opts.feyHypedReplay && entity?.health > 0) applyMark(entity);
     return result;
   };
 

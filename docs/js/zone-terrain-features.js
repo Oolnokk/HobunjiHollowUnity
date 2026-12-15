@@ -164,7 +164,7 @@
 
   function isUndiggableBoulderTile(zGrid, c, r, terrainDeps = deps) {
     const tile = zGrid?.[r]?.[c]; // Tile inspected by component collection and perimeter tests.
-    return tile?.type === terrainDeps.TileType.ROCK && (tile.rockKind === 'undiggableBoulder' || !!tile.boulderId);
+    return tile?.type === terrainDeps.TileType.ROCK && (globalThis.WildernessObjectFootprints?.isBoulder?.(tile) ?? (tile.rockKind === 'undiggableBoulder' || !!tile.boulderId)); // The renderer and placement adapters share boulder identity; standalone geometry previews retain the existing fallback.
   }
 
   function collectUndiggableBoulderComponents(zGrid, zcols, zrows, terrainDeps = deps) {
@@ -284,7 +284,10 @@
         Math.hypot(edge.x0 - peakX, edge.z0 - peakZ),
         Math.hypot(edge.x1 - peakX, edge.z1 - peakZ),
       ])); // Radial normalization lets elongated clusters still flow toward the one summit.
-      const peakHeight = Math.min(1.45, 0.58 + Math.sqrt(cells.length) * 0.14); // Combined footprint size controls summit height without becoming a cliff.
+      const variation = hashNoise(peakX * .43 + 13.1, peakZ * .43 + 9.7) + .5; // Different rock objects receive stable silhouette rolls, unchanged across chunk boundaries.
+      const peakHeight = options?.floorProfile === true ? Math.min(1.45, 0.58 + Math.sqrt(cells.length) * .14) : Math.max(.6, Math.min(1.75, (0.58 + Math.sqrt(cells.length) * .14) * (.75 + variation * .75))); // Flat-profile ruin floors retain the old relief; wilderness rocks keep varied stable heights.
+      const xStretch = options?.floorProfile === true ? 1 : .77 + (hashNoise(peakX * .58 + 7.9, peakZ) + .5) * .58; // Reuse the original floor silhouette when asked explicitly. // Per-object asymmetric crown width; the actual solid tile footprint never changes.
+      const zStretch = options?.floorProfile === true ? 1 : .77 + (hashNoise(peakX, peakZ * .58 + 3.7) + .5) * .58;
       const pointSegmentDistance = (x, z, edge) => {
         const dx = edge.x1 - edge.x0, dz = edge.z1 - edge.z0; // Segment direction used to project a surface sample onto the perimeter.
         const lengthSq = dx * dx + dz * dz; // Squared edge length avoids a square root during projection.
@@ -309,7 +312,7 @@
       const topYAt = (x, z, fallbackTile) => {
         const edgeDistance = Math.min(...boundaryEdges.map(edge => pointSegmentDistance(x, z, edge))); // Nearest outer edge makes every silhouette vertex meet the ground.
         const edgeBlend = smooth01(edgeDistance * 2); // Half a tile of inward travel reaches full shell height.
-        const radial = Math.max(0, 1 - Math.hypot(x - peakX, z - peakZ) / farthest); // Monotonic rise toward the one selected peak.
+        const radial = Math.max(0, 1 - Math.hypot((x - peakX) / xStretch, (z - peakZ) / zStretch) / farthest); // Taller/wider variants still taper into identical true collision boundaries.
         const crown = 0.18 + 0.82 * Math.pow(radial, 0.72); // Broad lower shoulders blend all source boulders into one mass.
         const roughness = hashNoise(x, z) * 0.04 * edgeBlend * radial * (1 - radial); // Roughness vanishes at the summit so no secondary point can overtake the one peak.
         return baseYAt(x, z, fallbackTile) + peakHeight * edgeBlend * crown + roughness;
@@ -355,6 +358,11 @@
     deps.displaceZoneGeometry(geo, mapId);
     geo.computeVertexNormals();
     const mesh = new THREE.Mesh(geo, deps.resolveTileMat(mapId, deps.TileType.ROCK)); // Shared natural-rock material used by every terrain rock surface.
+    mesh.userData.retainNaturalSurfaceShellOutline = true; // Preserve the rounded shell through PNG material and UV remapping.
+    // Use the game's outline registrar when provided. Some zone preview/re-init paths omit it;
+    // keep natural shell meshes on outline layer 1 rather than failing the entire streamed chunk.
+    if (typeof deps.markOutline === 'function') deps.markOutline(mesh);
+    else if (mesh.userData.noOutline !== true) mesh.layers.enable(1);
     mesh.name = 'undiggable_boulder_shell_' + rangeKey(bounds); // Pixel Probe label makes the new combined renderer visible on mobile.
     mesh.castShadow = mesh.receiveShadow = true;
     mesh.userData.wildernessChunkOwnsGeometry = true;
@@ -489,15 +497,17 @@
     const fallbackPixel = new Uint8Array([172, 190, 184, 255]); // Supplies a valid sampler while the shared river PNG is still loading.
     const fallbackTexture = new THREE.DataTexture(fallbackPixel, 1, 1, THREE.RGBAFormat); // Prevents a black/unbound waterfall sheet during asynchronous texture loading.
     fallbackTexture.needsUpdate = true;
+    const nodeWaterfall = !!(THREE.TSL && window.HobunjiRenderer?.nodeMaterials); // WebGPURenderer: TSL twin below.
+    const U = nodeWaterfall ? (key, value) => key === 'uWaterTexture' ? THREE.TSL.texture(value) : THREE.TSL.uniform(value) : (key, value) => ({ value });
     const uniforms = { // Shared by every persistent waterfall mesh so animation/material state never scales with chunk count.
-      uTime: { value: 0 },
-      uWaterTexture: { value: fallbackTexture },
-      uDeepColor: { value: new THREE.Color(0x14658e) },
-      uShallowColor: { value: new THREE.Color(0x75d5df) },
-      uOpacity: { value: 0.82 },
-      uScrollSpeed: { value: WATERFALL_SCROLL_UV_PER_SECOND },
+      uTime: U('uTime', 0),
+      uWaterTexture: U('uWaterTexture', fallbackTexture),
+      uDeepColor: U('uDeepColor', new THREE.Color(0x14658e)),
+      uShallowColor: U('uShallowColor', new THREE.Color(0x75d5df)),
+      uOpacity: U('uOpacity', 0.82),
+      uScrollSpeed: U('uScrollSpeed', WATERFALL_SCROLL_UV_PER_SECOND),
     };
-    sharedWaterfallMaterial = new THREE.ShaderMaterial({
+    sharedWaterfallMaterial = nodeWaterfall ? nodeWaterfallMaterial(uniforms) : new THREE.ShaderMaterial({
       name: 'persistent_textured_waterfall_material',
       uniforms,
       vertexShader: `
@@ -540,6 +550,23 @@
       console.warn(`[waterfall-render] texture load failed (${WATERFALL_TEXTURE_URL})`, error);
     });
     return sharedWaterfallMaterial;
+  }
+
+  // The waterfall fragment shader above, in TSL, for WebGPURenderer.
+  function nodeWaterfallMaterial(u) {
+    const { Fn, uv, vec2, vec3, vec4, fract, dot, mix } = THREE.TSL;
+    const material = new THREE.NodeMaterial();
+    Object.assign(material, { name: 'persistent_textured_waterfall_material', transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false, lights: false });
+    material.uniforms = u;
+    material.fragmentNode = Fn(() => {
+      const textureUv = fract(vec2(uv().x, uv().y.add(u.uTime.mul(u.uScrollSpeed))));
+      const pattern = dot(u.uWaterTexture.sample(textureUv).rgb, vec3(0.299, 0.587, 0.114));
+      const baseColor = mix(u.uShallowColor, u.uDeepColor, 0.72).toVar();
+      const surfaceColor = mix(baseColor.mul(0.72), baseColor.mul(1.22), pattern);
+      // js/water-body-outline-overlay.js adds colour steps here, as its GLSL patch does.
+      return vec4((material.hobunjiSurfaceColorHooks || []).reduce((c, hook) => hook(c), surfaceColor), u.uOpacity);
+    })();
+    return material;
   }
 
   function disposePersistentWaterfallRecord(record) {
@@ -650,6 +677,7 @@
     mesh.onBeforeRender = () => {
       mat.uniforms.uTime.value = performance.now() * 0.001;
     };
+    mesh.onBeforeRender.__hobunjiReplaySafeHook = true; // Uniform-only clock: held-object water replays may prune around this sheet (held-object-render-order.js).
     hostScene.add(mesh);
     deps.markTerrainEdgeId(mesh, 'water');
 

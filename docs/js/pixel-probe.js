@@ -19,6 +19,9 @@
   function init(injectedDeps) { deps = injectedDeps; }
 
   let _pixelProbeArmed = false;
+  let _pixelProbeRecording = false; // Free-control mode: gameplay owns all canvas pointers.
+  let _pixelProbeReading = false; // Prevent overlapping asynchronous pixel reports.
+  let _pixelProbePreviousRenderCapture = null; // Reject old captures on a tap before the next frame.
   const _pixelProbeRaycaster = new THREE.Raycaster();
 
   function _pixelProbeAngleDeg(radians) {
@@ -50,41 +53,48 @@
     return delta;
   }
 
-  function _pixelProbeShoulderPetTransformDebug() {
-    const pet = [...(deps?.companionObjects || [])].find(c =>
-      c?.health > 0 && c.areaId === currentArea && (c.master || player) === player && c.stableRole === 'shoulderPet');
-    if (!pet?.avatarRef?.group) return null;
-    const group = pet.avatarRef.group;
-    group.updateMatrixWorld?.(true);
-    const groupQuat = group.getWorldQuaternion?.(new THREE.Quaternion());
-    const groupEuler = group.getWorldRotation?.(new THREE.Euler(0, 0, 0, 'YXZ'));
-    const planes = {};
-    for (const [label, plane] of [['front', pet.avatarRef.frontPlane], ['back', pet.avatarRef.backPlane]]) {
-      if (!plane) continue;
-      plane.updateMatrixWorld?.(true);
-      const elements = plane.matrixWorld.elements;
-      const worldQuat = plane.getWorldQuaternion?.(new THREE.Quaternion());
-      const up = new THREE.Vector3(elements[4], elements[5], elements[6]).normalize();
-      const normal = new THREE.Vector3(elements[8], elements[9], elements[10]).normalize();
-      planes[label] = {
-        localEuler: [plane.rotation.x, plane.rotation.y, plane.rotation.z],
-        localQuat: [plane.quaternion.x, plane.quaternion.y, plane.quaternion.z, plane.quaternion.w],
-        worldQuat: worldQuat ? [worldQuat.x, worldQuat.y, worldQuat.z, worldQuat.w] : null,
-        worldYaw: Math.atan2(normal.x, normal.z),
-        upY: up.y,
-        normal: [normal.x, normal.y, normal.z],
-        renderDebug: plane.userData?.hobunjiShoulderPetRenderDebug || null,
-      };
+  function _pixelProbeLocalShoulderPet() {
+    const player = deps?.player; // Shared selection for the tap details and the temporal facing trace.
+    if (!player) return null;
+    const area = deps.getCurrentArea(); // Only sample a pet in the local player's current scene.
+    for (const pet of deps.companionObjects || []) {
+      if (pet?.health > 0 && pet.areaId === area && (pet.master || player) === player
+        && pet.stableRole === 'shoulderPet' && pet.avatarRef?.group) return pet;
     }
+    return null;
+  }
+
+  // Probe-only snapshot: compare the live leg frame against logical facing and
+  // travel, without a per-frame gameplay hook or mirrored-scale decomposition.
+  function _pixelProbeLegFacingDebug() {
+    const root = window.PlayerBodyTransformComposer?.getPlayerLegHandle?.()?.group;
+    if (!root?.quaternion) return null;
+    function worldYaw(node) {
+      if (!node?.quaternion) return null;
+      const orientation = node.quaternion.clone(); // Parent-first rotational chain, independent of reflected scale.
+      for (let parent = node.parent; parent; parent = parent.parent) orientation.premultiply(parent.quaternion);
+      const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(orientation);
+      return Math.hypot(forward.x, forward.z) > 1e-6 ? Math.atan2(forward.x, forward.z) : null;
+    }
+    const vx = Number(deps.player?.vx) || 0, vy = Number(deps.player?.vy) || 0; // Actual movement heading, not camera aim.
+    const left = root.getObjectByName('left_foot'), right = root.getObjectByName('right_foot'); // Existing procedural feet.
     return {
-      time: performance.now(),
-      movementSpeed: Math.hypot(pet.vx || 0, pet.vy || 0),
-      groupYaw: groupEuler?.y ?? group.rotation.y,
-      groupWorldQuaternion: groupQuat ? [groupQuat.x, groupQuat.y, groupQuat.z, groupQuat.w] : null,
-      pngRot: pet.pngRot,
-      groupRot: pet.groupRot,
-      planes,
+      localYaw: root.rotation.y,
+      rootYaw: worldYaw(root),
+      bodyYaw: worldYaw(deps.playerMesh),
+      leftYaw: worldYaw(left),
+      rightYaw: worldYaw(right),
+      travelYaw: Math.hypot(vx, vy) > 5 ? Math.atan2(vx, vy) : null,
+      parent: root.parent?.name || root.parent?.type || '-',
+      poseLocked: !!window.CharacterActionLocks?.isLocked?.('player', 'pose'),
+      impactActive: !!window.ImpactRagdollPlayback?.isActive?.(),
+      externalContact: !!window.PlayerBodyTransformComposer?.getPlayerLegHandle?.()?.hasExternalFootTargets?.(),
     };
+  }
+
+  function _pixelProbeLegFacingLine(legs) {
+    if (!legs) return 'legs=unavailable';
+    return `legsLocal=${_pixelProbeFmtAngle(legs.localYaw)} legsWorld=${_pixelProbeFmtAngle(legs.rootYaw)} bodyWorld=${_pixelProbeFmtAngle(legs.bodyYaw)} feetWorld=${_pixelProbeFmtAngle(legs.leftYaw)}/${_pixelProbeFmtAngle(legs.rightYaw)} travel=${_pixelProbeFmtAngle(legs.travelYaw)} parent=${legs.parent} poseLock=${+legs.poseLocked} impact=${+legs.impactActive} contact=${+legs.externalContact}`;
   }
 
   function _pixelProbeCurrentFacingDebug() {
@@ -94,6 +104,7 @@
       ...clamp,
       mode: clamp.timestampMs == null ? 'no-clamp-state' : 'perp-clamp',
       logicalFacingRad: deps.player?.angle,
+      legFacing: _pixelProbeLegFacingDebug(), // Only evaluated while a Pixel Probe is collecting its diagnostic trace.
       renderYawRad,
       renderVsEffectiveDeltaRad: _pixelProbeAngleDeltaRad(renderYawRad, clamp.effectiveTargetRotY),
     };
@@ -138,7 +149,8 @@
       + `raw=${_pixelProbeFmtAngle(facing.rawTargetRotY)} effective=${_pixelProbeFmtAngle(facing.effectiveTargetRotY)} snap=${_pixelProbeFmtAngle(facing.snapToRotY)} `
       + `render=${_pixelProbeFmtAngle(facing.renderYawRad)} step=${renderStep.toFixed(2)}° renderΔeff=${_pixelProbeFmtAngle(facing.renderVsEffectiveDeltaRad)} `
       + `nearest=${nearestClamp} perpSides=${clampSides} locks=${clampLocks} drunkPR=${Number(drunk.pitchDeg || 0).toFixed(2)}°/${Number(drunk.rollDeg || 0).toFixed(2)}° `
-      + `composerPYR=${eulerLabel(baseEuler)}→${eulerLabel(composedEuler)} portrait=${portraitLabel} render#=${composer.sequence ?? '-'}`;
+      + `composerPYR=${eulerLabel(baseEuler)}→${eulerLabel(composedEuler)} portrait=${portraitLabel} render#=${composer.sequence ?? '-'} `
+       + _pixelProbeLegFacingLine(facing.legFacing);
   }
 
   function _pixelProbeMatSummary(mat) {
@@ -211,86 +223,8 @@
     return { unique, mins, maxs, samples: colors.length };
   }
 
-  // Walks up from a raycast hit to find which avatar (if any) owns it —
-  // the player, an NPC walker, or a companion/mount/livestock creature —
-  // and reports that owner's own current body colors alongside whatever
-  // material the probe hit. Lets a tap on a procedural foot (or any
-  // other body-color-tinted part) directly answer "does this material's
-  // resolved color actually match this character's chosen body color"
-  // without a separate headless pixel-sampling pass.
   function _pixelProbeOwnerInfo(object) {
-    let node = object;
-    while (node) {
-      if (node === deps.playerMesh) {
-        const appearance = deps.getPlayerData()?.appearance || {};
-        return { kind: 'player', label: 'player', speciesId: appearance.speciesId, gender: appearance.gender, bodyColors: appearance.bodyColors, root: deps.playerMesh };
-      }
-      for (const w of deps.npcWalkers) {
-        if (node === w.root) {
-          const appearance = w.rec?.appearance || {};
-          return { kind: 'npc', label: w.rec?.name || w.rec?.id || 'npc', speciesId: appearance.speciesId, gender: appearance.gender, bodyColors: w.profile?.bodyColors || appearance.bodyColors, walker: w, perpState: w.perpState, root: w.root };
-        }
-      }
-      for (const c of new Set([...(deps.companionObjects || []), ...(deps.hostileObjects || []), ...(deps.animalObjects || [])])) {
-        if (node === c.avatarRef?.group) {
-          const sizeClass = c.genotype?.sizeClass || c.def?.defaultSizeClass || 'medium'; // Makes size mutations visible in copied mobile probe reports.
-          const scaleLabel = `${Math.round((c.visualScaleX || 1) * 100)}%×${Math.round((c.visualScaleY || 1) * 100)}%`; // Confirms the authored class scale reached this live mesh.
-          const renderedScaleLabel = `${Math.round((c.avatarRef.group.scale.z || 1) * 100)}%w×${Math.round((c.avatarRef.group.scale.y || 1) * 100)}%h`; // Reports the rotated billboard's actual visible width/height axes.
-          return { kind: 'creature', label: `${c.creatureKey || 'creature'}${c.stableRole ? ` (${c.stableRole})` : ''} · ${sizeClass} configured ${scaleLabel} · rendered ${renderedScaleLabel}`, speciesId: c.creatureKey, gender: null, bodyColors: c.genotype?.base ? { A: c.genotype.base.color ? { hex: c.genotype.base.color } : null } : null, perpState: c.perpState, root: c.avatarRef.group };
-        }
-      }
-      node = node.parent;
-    }
-    return null;
-  }
-
-  // Node-by-node local position/rotation for every part of the hit character's
-  // rig (avatar body, head/neck bone, hand sockets, and — for the player only,
-  // since that's the one live tool-tracking case — the tool holder, which the
-  // combat/weapon system parents as a SIBLING of playerMesh rather than a
-  // child of it). Shares window.HobunjiTransformDump with the Attack Animation
-  // Editor's own "Dump preview transforms" button so the two reports are
-  // directly diffable field-for-field.
-  function _pixelProbeTransformDumpLines(hits) {
-    const dumpApi = window.HobunjiTransformDump;
-    if (!dumpApi) return Promise.resolve(null);
-    const owner = hits.map(h => _pixelProbeOwnerInfo(h.object)).find(o => o?.root);
-    if (!owner) return Promise.resolve(null);
-
-    function buildLines() {
-      const lines = ['', `=== Local transform dump: ${owner.kind} "${owner.label}" (compare against the same dump taken in the Attack Animation Editor) ===`];
-      lines.push(dumpApi.formatReport(dumpApi.dumpSubtree(owner.root), { title: `${owner.kind} rig` }));
-      if (owner.kind === 'player' && deps.toolHolder) {
-        lines.push('');
-        lines.push(dumpApi.formatReport(dumpApi.dumpSubtree(deps.toolHolder), { title: 'player tool holder (parented as a sibling of playerMesh, not a child)' }));
-      }
-      return lines;
-    }
-
-    const composer = window.PlayerBodyTransformComposer;
-    if (owner.kind !== 'player' || !composer?.captureNextRenderTransforms) return Promise.resolve(buildLines());
-
-    // PlayerBodyTransformComposer applies body-tilt channels (e.g. the idle
-    // weapon-drawn bodyYaw) as a TEMPORARY delta to playerMesh/toolHolder only
-    // during the actual WebGLRenderer.render() call, then undoes it immediately
-    // after. Dumping between frames (the plain buildLines() path above) would
-    // read playerMesh/toolHolder back in their resting, untilted state while
-    // the hand sockets — synced during that same render, against the
-    // momentarily-tilted toolHolder — are left in their tilted state, an
-    // internally inconsistent snapshot that looks like a bogus editor/game
-    // desync. Wait for one real frame and dump from inside it instead, so
-    // every part of the report reflects the exact same as-rendered state.
-    return new Promise(resolve => {
-      let settled = false;
-      const finish = () => {
-        if (settled) return;
-        settled = true;
-        resolve(buildLines());
-      };
-      const scheduled = composer.captureNextRenderTransforms(finish);
-      if (!scheduled) { finish(); return; }
-      setTimeout(finish, 500); // Fallback if the game loop is paused/stalled — a resting-state report beats none.
-    });
+    return window.HobunjiCharacterRigPixelProbe?.ownerInfo(object, deps);
   }
 
   function _runtimeVirtualRigTransform(label, transform, parent, source) {
@@ -373,49 +307,15 @@
       gender: appearance.gender || '-',
       coordinateSpace: 'player-root local + live world',
     });
-    if (facingSamples.length) {
-      const petSamples = facingSamples.map(sample => sample.shoulderPetTransform).filter(Boolean);
-      if (petSamples.length > 1) {
-        const angleDelta = (a, b) => {
-          let d = a - b;
-          while (d > Math.PI) d -= Math.PI * 2;
-          while (d < -Math.PI) d += Math.PI * 2;
-          return d;
-        };
-        const summarizePlane = label => {
-          const entries = petSamples.map(sample => sample.planes?.[label]).filter(Boolean);
-          let maxYawStep = 0, maxQuatStep = 0, minUpY = 1, downFrames = 0;
-          for (let i = 0; i < entries.length; i++) {
-            minUpY = Math.min(minUpY, Number(entries[i].upY));
-            if (entries[i].upY < 0) downFrames++;
-            if (i) {
-              maxYawStep = Math.max(maxYawStep, Math.abs(angleDelta(entries[i].worldYaw, entries[i - 1].worldYaw)) * 180 / Math.PI);
-              const qa = entries[i].worldQuat, qb = entries[i - 1].worldQuat;
-              if (qa && qb) {
-                const dot = Math.min(1, Math.abs(qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3]));
-                maxQuatStep = Math.max(maxQuatStep, 2 * Math.acos(dot) * 180 / Math.PI);
-              }
-            }
-          }
-          return { label, count: entries.length, maxYawStep, maxQuatStep, minUpY, downFrames };
-        };
-        const front = summarizePlane('front'), back = summarizePlane('back');
-        lines.push('');
-        lines.push('=== Shoulder-pet motion transform trace ===');
-        const pausedCount = facingSamples.filter(sample => sample.paused).length;
-        lines.push('Samples=' + petSamples.length + ' movementSpeed=' + Math.max(...petSamples.map(sample => sample.movementSpeed || 0)).toFixed(3) + ' paused=' + pausedCount + '/' + facingSamples.length + ' maxGroupYawStep=' + Math.max(...petSamples.slice(1).map((sample, i) => Math.abs(angleDelta(sample.groupYaw, petSamples[i].groupYaw)) * 180 / Math.PI), 0).toFixed(2) + '°');
-        for (const info of [front, back]) lines.push('Plane ' + info.label + ': maxWorldYawStep=' + info.maxYawStep.toFixed(2) + '° maxQuaternionStep=' + info.maxQuatStep.toFixed(2) + '° minWorldUpY=' + info.minUpY.toFixed(4) + ' downFrames=' + info.downFrames + '/' + info.count);
-        if (front.downFrames || back.downFrames || front.maxQuatStep > 90 || back.maxQuatStep > 90) lines.push('>>> TRANSFORM FLIP DETECTED — a plane pointed downward or made a >90° world-orientation jump during the sampled motion window.');
-      }
-    }
-
+    const shoulderLines = _pixelProbeLocalShoulderPet() ? _pixelProbeShoulderPetLines() : [];
     const resultEl = document.getElementById('debugProbeResult');
-    if (resultEl) resultEl.textContent = report;
+    const fullReport = [report, ...shoulderLines].join('\n'); // Detailed pet diagnostics belong to the explicit rig dump.
+    if (resultEl) resultEl.textContent = fullReport;
     const screenshotEl = document.getElementById('debugProbeScreenshot');
     if (screenshotEl) screenshotEl.style.display = 'none';
     _setDebugView('probe');
     deps.showToast?.('Runtime rig transforms dumped — Copy exports this report.', true);
-    return report;
+    return fullReport;
   }
 
   // bodyColors slots are almost never stored as absolute color — they're
@@ -512,65 +412,67 @@
     ];
   }
 
-  // A shoulder pet visibly clipping through the player has exactly two
-  // possible mechanisms: a depthWrite/renderOrder mismatch (see
-  // updatePetLayering — its overrides only get (re)applied when the
-  // (active,pet) pair actually changes, so anything that left it out of
-  // sync would keep drawing with the wrong depthWrite/renderOrder every
-  // frame after) or a positional mismatch (the shoulderPerch/
-  // shoulderGrip anchor math in updateCompanions landing the pet mesh
-  // somewhere other than where the rig actually intends, e.g. a stale
-  // cached anchor — see playerAttachmentAnchor/creatureAttachmentAnchor).
-  // This recomputes both live and diffs them against actual live state,
-  // so a probe click can confirm or rule out each directly instead of a
-  // human cross-referencing several unrelated numbers by hand. Only
-  // meaningful when the probe actually landed on the player's own
-  // avatar or a creature currently (or, per _petLayeringPet, previously)
-  // in the shoulder-pet role — gated the same way
-  // _pixelProbeSeatedLegReadoutLines gates on sitInteraction, so an
-  // unrelated click doesn't pad the report with a "no shoulder pet"
-  // section nobody asked about.
-  function _pixelProbeShoulderPetLines(hits) {
-    const isDescendant = (obj, ancestor) => {
-      if (!ancestor) return false;
-      let n = obj;
-      while (n) { if (n === ancestor) return true; n = n.parent; }
-      return false;
-    };
-    const currentArea = deps.getCurrentArea();
-    const player = deps.player;
-    let liveActivePet = null;
-    for (const c of deps.companionObjects) {
-      if (c.health > 0 && c.areaId === currentArea && (c.master || player) === player && c.stableRole === 'shoulderPet') { liveActivePet = c; break; }
+  // The same compositor now owns shoulder-pet pose ordering, temporary portrait
+  // depth writes and owner front-art weapon stencil. The probe checks its
+  // selected preset and actual material state alongside the physical attachment.
+  // Shared raycast ownership check for both shoulder pets and ground companions.
+  function _pixelProbeIsDescendant(object, ancestor) {
+    if (!ancestor) return false;
+    let node = object; // Walk the selected 3D object toward the creature's avatar group.
+    while (node) { if (node === ancestor) return true; node = node.parent; }
+    return false;
+  }
+
+  // Mobile tap diagnostics for the real ground companion head rig.
+  function _pixelProbeCompanionYawLines(hits) {
+    const objects = hits.map(hit => hit.object); // Use the probe's existing raycast, never a new scene scan.
+    for (const companion of deps.companionObjects || []) {
+      if (companion?.stableRole !== 'companion' || !companion.avatarRef?.group
+        || !objects.some(object => _pixelProbeIsDescendant(object, companion.avatarRef.group))) continue;
+      const avatar = companion.avatarRef; // Runtime rendered Nelk/animal rather than a species preview.
+      const head = avatar.headRig; // Current yaw and pitch state.
+      const geometry = avatar.frontPlane?.geometry?.userData || {}; // Existing neck hinge diagnostic.
+      const material = avatar.headMaterialResponse?.dump?.(); // Existing paint-independent yaw flag.
+      const hinge = geometry.hobunjiAnimalYawFoldPivotX; // Rendered X for baby and adult variants.
+      return [
+        '', '=== Animal companion head yaw ===',
+        `Companion: ${companion.creatureKey || 'unknown'} id=${companion.id || '-'} headRig=${head ? 'active' : 'missing'}`,
+        `Head: pitch=${Number(head?.appliedDeg || 0).toFixed(2)}° yaw=${Number(head?.currentYawDeg || 0).toFixed(2)}° target=${Number(head?.targetYawDeg || 0).toFixed(2)}°`,
+        `Yaw: mode=${head?.yawMode || 'legacy'} mask=${geometry.hobunjiAnimalYawMask || head?.yawMask || 'unknown'} neckX=${Number.isFinite(hinge) ? (hinge*100).toFixed(1)+'%' : '-'} materialYaw=${material?.maps?.yawUsesMaterialMaps === false ? 'off' : 'unknown'}`,
+      ];
     }
+    return null;
+  }
+
+  function _pixelProbeShoulderPetLines() {
+    const liveActivePet = _pixelProbeLocalShoulderPet(); // Inspect the local player's currently attached pet.
     const _petLayeringPet = deps.getPetLayeringPet();
     const _petLayeringActive = deps.getPetLayeringActive();
-    const hitObjects = hits.map(h => h.object);
-    const hitPlayer = hitObjects.some(o => isDescendant(o, deps.playerMesh));
-    const hitTrackedPet = hitObjects.some(o => isDescendant(o, _petLayeringPet?.avatarRef?.group));
-    const hitLivePet = hitObjects.some(o => isDescendant(o, liveActivePet?.avatarRef?.group));
-    if (!hitPlayer && !hitTrackedPet && !hitLivePet) return null;
-
     const lines = ['', '=== Shoulder-pet diagnostics ==='];
+    const compositor = window.HeldObjectRenderOrder?.snapshot?.() || {};
+    const petPolicy = compositor.shoulderPetCompositor || {};
+    const expectedDepth = !liveActivePet; // Attached pet cards and the owner's portrait share one depth-write-free stack.
     lines.push(`Live active shoulder pet this frame: ${liveActivePet ? `${liveActivePet.creatureKey} (id ${liveActivePet.id})` : '(none)'}`);
-    lines.push(`updatePetLayering's last-applied state: active=${_petLayeringActive} pet=${_petLayeringPet ? `${_petLayeringPet.creatureKey} (id ${_petLayeringPet.id})` : '(none)'}`);
-    if (!!liveActivePet !== _petLayeringActive || liveActivePet !== _petLayeringPet) {
-      lines.push(`>>> MISMATCH — updatePetLayering hasn't caught up to this frame's live shoulder-pet state. Its depthWrite/renderOrder overrides only get (re)applied when (active,pet) actually changes (see its own early-return), so the checks below may be comparing against a stale layering pass.`);
+    lines.push(`Gameplay attachment state: active=${_petLayeringActive} pet=${_petLayeringPet ? `${_petLayeringPet.creatureKey} (id ${_petLayeringPet.id})` : '(none)'}`);
+    lines.push(`Compositor: mode=${petPolicy.mode || '(not available)'} active=${!!petPolicy.active} petFromFront=${petPolicy.frontForeground ? 'ABOVE' : 'behind'} petFromRear=${petPolicy.backForeground ? 'ABOVE' : 'behind'} frontMask=${compositor.frontPortraitMaskedGear ?? '-'}/${compositor.frontPortraitGearCandidates ?? '-'} reason=${compositor.frontPortraitMaskReason || '-'} stencilBits=${compositor.stencilBits ?? '-'}`);
+    if (!!liveActivePet !== _petLayeringActive || liveActivePet !== _petLayeringPet || !!liveActivePet !== !!petPolicy.active) {
+      lines.push('>>> MISMATCH — gameplay and shared compositor have different active shoulder pets; inspect the game render/attachment frame.');
     }
 
     const checks = [];
-    const _playerAvatarFrontMaterial = deps.getPlayerAvatarFrontMaterial();
-    if (_playerAvatarFrontMaterial) checks.push(['player front plane', 'depthWrite', !liveActivePet, _playerAvatarFrontMaterial.depthWrite]);
+    const frontMaterial = deps.getPlayerAvatarFrontMaterial();
+    if (frontMaterial) checks.push(['player front plane', 'depthWrite', expectedDepth, frontMaterial.depthWrite]);
     if (liveActivePet) {
       for (const [label, mesh] of [['active pet front plane', liveActivePet.avatarRef?.frontPlane], ['active pet back plane', liveActivePet.avatarRef?.backPlane]]) {
         if (!mesh?.material) continue;
         checks.push([label, 'depthWrite', false, mesh.material.depthWrite]);
-        checks.push([label, 'renderOrder', deps.SHOULDER_PET_PLANE_RENDER_ORDER, mesh.renderOrder]);
+        const expectedOrder = petPolicy.petFrontOrder; // Both pet cards occupy the same stage regardless of which faces the camera.
+        if (expectedOrder !== undefined) checks.push([label, 'renderOrder', expectedOrder, mesh.renderOrder]);
       }
     }
     const mismatches = checks.filter(([, , expected, actual]) => expected !== actual);
-    if (mismatches.length) mismatches.forEach(([label, prop, expected, actual]) => lines.push(`>>> "${label}" ${prop}=${actual}, expected ${expected} given the live shoulder-pet state above.`));
-    else if (checks.length) lines.push('depthWrite/renderOrder on the player front plane and active pet planes all match what updatePetLayering should have set.');
+    if (mismatches.length) mismatches.forEach(([label, prop, expected, actual]) => lines.push(`>>> "${label}" ${prop}=${actual}, expected ${expected} under the paired portrait compositor.`));
+    else if (checks.length) lines.push('Player and pet materials match the selected compositor policy.');
 
     if (liveActivePet) {
       const sizeClass = liveActivePet.genotype?.sizeClass || liveActivePet.def?.defaultSizeClass || 'medium'; // Used in the mobile report to identify the stable role's authored size class.
@@ -580,8 +482,14 @@
       const curiosity = liveActivePet.shoulderCuriosity; // Used below to report the sustained shoulder pose, remaining hold, and unbiased pose chance.
       lines.push(`Size class: ${sizeClass}   expected group scale=(1.0000, ${expectedScaleY.toFixed(4)}, ${expectedScaleZ.toFixed(4)})   actual=(${actualScale.x.toFixed(4)}, ${actualScale.y.toFixed(4)}, ${actualScale.z.toFixed(4)})`);
       lines.push(`Shoulder pose: ${curiosity?.phase || 'not-started'} hold=${Math.max(0, Number(curiosity?.timer) || 0).toFixed(1)}s inwardChance=${Math.round((Number(curiosity?.inwardChance) || 0) * 100)}% bodyLean=${Number(curiosity?.currentLeanDeg || 0).toFixed(2)}° headPitch=${Number(curiosity?.currentPitchDeg || 0).toFixed(2)}° headYaw=${Number(curiosity?.currentYawDeg || 0).toFixed(2)}°`);
+      const headRig = liveActivePet.avatarRef.headRig; // Mobile Pixel Probe identifies the live head yaw solver without devtools.
+      if (headRig) {
+        const hinge = liveActivePet.avatarRef.frontPlane?.geometry?.userData?.hobunjiAnimalYawFoldPivotX; // Current vertical neck hinge, including baby head warp.
+        const response = liveActivePet.avatarRef.headMaterialResponse?.dump?.(); // Shared material diagnostic exposes whether yaw is independent of paint.
+        lines.push(`Head yaw rig: ${headRig.yawMode || 'legacy'} mask=${headRig.yawMask || 'legacy'} hinge=${Number.isFinite(hinge) ? (hinge * 100).toFixed(1) + '% from sprite left' : '-'} materialYaw=${response?.maps?.yawUsesMaterialMaps === false ? 'off' : 'unknown'}`);
+      }
       const layerDecision = liveActivePet.avatarRef.group.userData?.hobunjiShoulderPetLayering;
-      if (layerDecision) lines.push(`Shoulder occlusion: ${layerDecision.depthMode || 'ordinary-depth'} xray=${layerDecision.xrayEnabled === true ? 'ON' : 'off'}`);
+      if (layerDecision) lines.push(`Shoulder occlusion: ${layerDecision.depthMode || 'ordinary-depth'} pairedOnly=${!!layerDecision.pairedOnly} xray=${layerDecision.xrayEnabled === true ? 'ON' : 'off'} frontForeground=${!!layerDecision.frontForeground} backForeground=${!!layerDecision.backForeground}`);
       if (Math.abs(actualScale.x - 1) > 0.001 || Math.abs(actualScale.y - expectedScaleY) > 0.001 || Math.abs(actualScale.z - expectedScaleZ) > 0.001) {
         lines.push('>>> MISMATCH — the live shoulder-pet group scale no longer matches its genotype-derived scale.');
       }
@@ -634,8 +542,11 @@
         const drift = Number.isFinite(expectedX) && Number.isFinite(expectedY) && Number.isFinite(expectedZ)
           ? Math.hypot(actual.x - expectedX, actual.y - expectedY, actual.z - expectedZ)
           : NaN; // Only reports positional drift once the final pin has produced a complete transform snapshot.
+        lines.push(`Pet shoulder grip: ${attachmentDebug?.gripSource || grip.source || 'authored-shoulder-grip'}; native-grip height=${Number(grip.y).toFixed(5)}u (foot socket to live player perch).`);
         lines.push(`Attachment rotation source: ${attachmentDebug?.rotationSource || '(awaiting final pin)'} — authored shoulderPerch rotation is relative to the live face.`);
-        lines.push(`Shoulder local facing transform: facing=${attachmentDebug?.facingTowardPlayerCenter ? 'inward/front' : 'outward/behind'} localYTurn=${Number(attachmentDebug?.shoulderFacingTurnDeg) || 0}° spriteMirrored=${attachmentDebug?.spriteMirrored === true}`);
+        lines.push(`Shoulder local facing transform: facing=${attachmentDebug?.facingTowardPlayerCenter ? 'inward' : 'outward'} xrayForeground=${petPolicy.active ? (petPolicy.frontForeground ? 'front' : petPolicy.backForeground ? 'back' : 'none') : 'unavailable'} localYTurn=${Number(attachmentDebug?.shoulderFacingTurnDeg) || 0}° localXLean=${Number(attachmentDebug?.shoulderLeanDeg) || 0}° spriteMirrored=${attachmentDebug?.spriteMirrored === true}`);
+        const renderPin = attachmentDebug?.renderPin; // Report the actual composed heading and grip before rollback.
+        if (renderPin) lines.push(`Rendered shoulder pin: ${renderPin.source}; before=${renderPin.beforeError.toFixed(6)}u after=${renderPin.afterError.toFixed(6)}u corrected=${renderPin.corrected}; follow=${renderPin.finalFollowSource || '-'} heading=${renderPin.finalFollowYawDeg.toFixed(2)}°; PERCH=(${renderPin.perch.map(v => v.toFixed(5)).join(', ')}) GRIP=(${renderPin.grip.map(v => v.toFixed(5)).join(', ')})`);
         const perchWorld = attachmentDebug?.authoredPerchWorldPosition;
         const gripWorld = attachmentDebug?.alignedGripWorldPosition;
         const perchWorldValid = Array.isArray(perchWorld) && perchWorld.length >= 3 && perchWorld.slice(0, 3).every(Number.isFinite);
@@ -688,10 +599,10 @@
     const entries = debug.entries || [];
     const lines = [`Frame scheduler: registered=${debug.registered} enabled=${debug.enabled} scheduled=${debug.scheduled ? 1 : 0} frameDriver=${debug.hasFrameDriver ? 'attached' : 'MISSING'}${debug.frameDriverErrorCount ? ` driverErrors=${debug.frameDriverErrorCount} lastDriverError=${String(debug.frameDriverLastError || '').split('\n')[0]}` : ''}`];
     if (debug.frameDriverLastError) lines.push(`Gameplay error trace: ${String(debug.frameDriverLastError).split('\n').slice(0, 6).join(' | ')}`);
-    const portraitLife = window.WorldPortraitLife?.snapshot?.(); // On-demand mobile report verifies the one-tile breathing limit and crowd render pressure.
+    const portraitLife = window.WorldPortraitLife?.snapshot?.(); // On-demand mobile report verifies the nearby expression radius, live uploads and stale async guards.
     if (portraitLife) {
-      lines.push(`World breathing: player + NPCs within ${portraitLife.config.farTiles} tile; NPC refreshes=${portraitLife.npcRefreshes} distance skips=${portraitLife.npcDistanceSkips} busy skips=${portraitLife.npcBudgetSkips} pending=${portraitLife.npcLifePending ? 1 : 0}`);
-      lines.push('Latest breathing change: one-tile NPC radius; one NPC portrait composite at a time; player animation remains independent.');
+      lines.push(`World breathing: player + NPCs within ${portraitLife.config.farTiles} tiles (full speed to ${portraitLife.config.nearTiles}); NPC composites=${portraitLife.npcRefreshes} uploads=${portraitLife.npcUploads} stale skips=${portraitLife.npcStaleSkips} distance skips=${portraitLife.npcDistanceSkips} busy skips=${portraitLife.npcBudgetSkips} queued=${portraitLife.npcQueueLength} pending=${portraitLife.npcLifePending ? 1 : 0}`);
+      lines.push('Latest breathing change: nearby NPC expression sprites update their own live portrait plane; farther NPCs use a slower cadence, and only one NPC composite runs at once.');
     }
     for (const walker of window._npcWalkers || []) {
       if (walker._npcUpdateError) lines.push(`NPC update error (${walker.rec?.id || 'npc'}): ${walker._npcUpdateError.stack.split('\n').slice(0, 6).join(' | ')}`);
@@ -700,10 +611,11 @@
     if (tables) lines.push(`Furniture tables: ${JSON.stringify(tables)}`);
     const rugPlacement = window.__hobunjiFurnitureDebug?.furniturePlacementSnapshot?.(); // Mobile Pixel Probe exposes every current rug's size, stack level and pending move corner.
     if (rugPlacement?.rugs?.length || rugPlacement?.rugFirstCorner) lines.push(`Rug placement: ${JSON.stringify({ firstCorner: rugPlacement.rugFirstCorner, movedId: rugPlacement.moveId, rugs: rugPlacement.rugs })}`);
-    const sleeping = window.BedLiePose?.debug?.(); // Check mattress contact height, flattened pose fraction, and how many front meshes actually received bed x-ray.
-    if (sleeping?.begins) lines.push(`Bed lie-down: ${JSON.stringify(sleeping)}`);
+    if (window.CalendarSystem?.isTimePassageActive?.()) lines.push(`Time passage: ${JSON.stringify(window.CalendarSystem.timeDebugSnapshot?.())}`); // Report the authoritative player Sleep/Wait state.
     const npcBedPoses = window.BedLiePose?.npcDebug?.(window._npcWalkers || []) || []; // Real NPC mattress height, full-body blend and x-ray are inspectable on mobile.
     if (npcBedPoses.length) lines.push(`NPC bed poses: ${JSON.stringify(npcBedPoses)}`);
+    const npcYawns = window.NpcYawnRest?.debugSnapshot?.(); // Copyable yawns, voice fallback and daily Koma status for mobile.
+    if (npcYawns) lines.push(`NPC yawns: ${JSON.stringify(npcYawns)}`);
     const pairedDance = window.FestivalWheelDanceRuntime?.diagnostics?.(); // On-demand mobile report includes the latest repair, rig failures, camera mode and garment depth.
     if (pairedDance) lines.push(`Paired dance: ${JSON.stringify(pairedDance)}`);
     const spouseKiss = window.SpouseKissMotion?.diagnostics?.(); // Mobile-visible contact, reach, cancellation and height-solver readout.
@@ -712,19 +624,44 @@
     if (Number.isFinite(belovedHours)) lines.push(`Beloved buff: ${belovedHours.toFixed(2)} in-game hours remaining`);
     const npcPathing = window.NpcPathfinding?.debugSnapshot?.(); // Search/blocked-move counters help distinguish a stuck sleeper from a scheduling issue.
     if (npcPathing) lines.push(`NPC pathfinding: ${JSON.stringify(npcPathing)}`);
+    const creatureCliffs = window.CreatureCliffClimb?.debug; // Includes failed entry searches and skipped retries for mobile reports.
+    if (creatureCliffs) lines.push(`Creature cliff navigation: ${JSON.stringify(creatureCliffs)}`);
     const following = window.NpcFollowing?.snapshot?.(); // On-demand diagnostics keep mobile reports useful without adding per-frame serialization.
     if (following) lines.push(`NPC company: ${JSON.stringify(following)}`);
     const music = window.MusicMinigame?.diagnostics?.();
     if (music) lines.push(`NPC music: ${JSON.stringify(music)}`);
     const stoneAudio=window.RuinInteractionAudio?.debugSnapshot?.(); // The Debug tab exposes the latest recorded cue/pitch on mobile without a console.
     if(stoneAudio)lines.push(`Ruin stone/fire audio: ${JSON.stringify(stoneAudio)}`);
+    const ruinMusic = window.GameFeel?.debugSnapshot?.(); // Inspect the actual sample/fallback backend from a phone after a Zelda-style cue.
+    if (ruinMusic) lines.push(`Ruin Kurraya cues: ${JSON.stringify({
+      status: ruinMusic.ruinPluckStatus || 'not-requested', lastSource: ruinMusic.lastRuinNoteSource || null,
+      error: ruinMusic.ruinPluckError || ruinMusic.ruinAudioError || null,
+      chimes: ruinMusic.chimes || 0, progressNotes: ruinMusic.progressNotes || 0, fanfares: ruinMusic.fanfares || 0,
+    })}`);
     const stoneBeatTransport=window.AudioSystem?.stoneBeatDebugSnapshot?.(); // Mobile-readable Web Audio vs native fallback, decoded buffers, queued voices, and decode failures.
     if(stoneBeatTransport) lines.push(`Stonebeat transport: ${JSON.stringify(stoneBeatTransport)}`);
     const cachedFlails=window.HobunjiWeaponSpriteAssemblies?.debugSnapshot?.().filter(entry=>entry.connector); // Only flails matter for detached rope/head ownership; omit ordinary weapons.
     if(cachedFlails?.length) lines.push(`Flail retained roots: ${JSON.stringify(cachedFlails.slice(0,6).map(entry=>({
       itemKey:entry.itemKey,attached:entry.attached,loaded:entry.loaded,cachedPlayerOwned:entry.cachedPlayerOwned,
-      detachedForMs:entry.detachedForMs,connector:entry.connector,
+      detachedForMs:entry.detachedForMs,connector:entry.connector,performance:entry.performance,poseLength:entry.scale?.poseLength ?? 1, // Mobile Debug tab shows the actual sampled connector multiplier (0.6 = 40% shorter).
     })))}`);
+    const portraitCpu=window.__portraitPixelCacheDebug?.()?.beardHood; // On-demand CPU-readback counters.
+    if(portraitCpu) lines.push(`Beard/hood CPU cache: ${JSON.stringify(portraitCpu)}`);
+    const pixelJobs=window.PixelWorkYield?.getDebug?.();
+    if(pixelJobs) lines.push(`Pixel asset jobs: ${JSON.stringify(pixelJobs)}`);
+    { // States which opt-in/gated performance features were active for this recording, so a report is self-explaining.
+      const off=window.OffAreaNpcTick?.getDebug?.();
+      if(off?.lazyBatch) { const b=off.lazyBatch; lines.push(`Lazy NPC batches: area=${b.area??'none'} minute=${b.minute??'none'} | batches=${b.batches} decisions=${b.decisions} parked=${b.parked} skipped ticks=${b.skippedTicks} covered placements=${b.coveredPlacements} door arrivals=${b.arrivals} fallbacks=${b.fallbacks}`); }
+      if(off) lines.push(`Logical off-map NPC scheduling: ${off.logicalEnabled&&!off.enabled?'ON':'off'} | skipped movement=${off.skippedMovement||0} decisions=${off.decisions||0} logical relocations=${off.relocated||0} fallbacks=${off.fallback||0}`);
+      const gated=(window.RuntimeFrameScheduler?.getDebug?.()?.entries||[]).filter(e=>e.everyMs>0||e.skippedCalls>0).map(e=>`${e.id}(every ${e.everyMs||0}ms, skipped ${e.skippedCalls}/${e.callCount+e.skippedCalls})`);
+      if(off||gated.length) lines.push(`Opt-in performance features: offAreaNpcTick=${off?(off.enabled?'ON':'off')+` (coarse updates=${off.coarseUpdates}, skipped=${off.skippedUpdates})`:'module missing'} | gated scheduler subscribers=${gated.length?gated.join(', '):'none'} | enable with ?offAreaNpcTick=1 or OffAreaNpcTick.setEnabled(true)`);
+    }
+    const fishProfiles=window.FishCatalog?.getPixelDebug?.();
+    if(fishProfiles) lines.push(`Fish pixel profiles (local): ${JSON.stringify(fishProfiles)}`);
+    const lodCpu=window.GeometryAutoLOD?.snapshot?.();
+    if(lodCpu) lines.push(`Geometry AutoLOD CPU: ${JSON.stringify({visits:lodCpu.candidateVisits,hiddenSkips:lodCpu.hiddenAncestorSkips,geometryChecks:lodCpu.renderGeometryChecks})}`);
+    const keyHudCpu=window.__keyHudWriteDebug?.();
+    if(keyHudCpu) lines.push(`Key HUD writes: ${JSON.stringify(keyHudCpu)}`);
     const erroring = entries.filter(entry => entry.errorCount > 0);
     if (erroring.length) {
       lines.push(`>>> Frame scheduler subscriber errors: ${erroring.map(entry => `${entry.id}(${entry.owner}) x${entry.errorCount}: ${String(entry.lastError || '').split('\n')[0]}`).join(' | ')}`);
@@ -790,6 +727,8 @@
     const walker = owner.walker;
     const target = walker.currentScheduleTarget;
     const lines = ['', '=== NPC scheduling diagnostics ==='];
+    if(target?.weekendClique) lines.push(`Weekend clique: ${target.weekendClique} venue=${target.weekendVenue} day=${target.weekendDay} afternoon block=${target.weekendSlot+1} floorSeat=${!!target.floorSeat} table=${target.tableId||'-'}`);
+    if(walker.rec?.personality) lines.push(`Personality: sociability=${walker.rec.personality.sociability??'-'} shyness=${walker.rec.personality.shyness??'-'} inhibition=${walker.rec.personality.inhibition??'-'}`);
     lines.push(`NPC: ${walker.rec?.name || walker.rec?.id || '?'} (id ${walker.rec?.id || '?'})   area=${walker.area}   walker.state=${walker.state}`);
     if (target) {
       lines.push(`Schedule target: "${target.label || target.stationId || '(unlabeled)'}" area=${target.area} c=${target.c} r=${target.r} pose=${target.pose || '-'} toolKey=${target.toolKey || '(none)'}`);
@@ -851,30 +790,97 @@
     if (filterTabs) filterTabs.style.display = isLog ? '' : 'none';
   }
 
+  // Keep the existing hint controls alive across recordings and reports.
+  function setProbeHint(text, controls = true) {
+    const hint = document.getElementById('pixelProbeHint');
+    if (!hint) return;
+    const label = hint.querySelector('span');
+    if (label) label.textContent = text;
+    const action = document.getElementById('pixelProbeRecordBtn');
+    if (action) {
+      action.textContent = _pixelProbeRecording ? 'Finish recording' : 'Free controls';
+      action.style.display = controls ? '' : 'none';
+    }
+    const cancel = document.getElementById('pixelProbeCancelBtn');
+    if (cancel) cancel.style.display = controls ? '' : 'none';
+    hint.style.display = 'flex';
+    const menuButton = document.getElementById('debugProbeRecordBtn');
+    if (menuButton) menuButton.textContent = _pixelProbeRecording ? '⏱ Finish recording' : '⏱ Record performance';
+  }
+
+  function toggleFreeRecording() {
+    if (_pixelProbeRecording) {
+      _pixelProbeRecording = false;
+      deps.closeMenu(); // Also supports finishing through the Debug menu if reopened.
+      void _pixelProbeHandler(null).catch(() => {}); // Explicit finish samples the center of the canvas, not the HUD button.
+      return;
+    }
+    if (!deps || _pixelProbeReading) return;
+    deps.renderer.domElement.removeEventListener('pointerdown', _pixelProbeHandler, { capture: true });
+    _pixelProbeArmed = false; // The normal gameplay pointer guard must no longer suppress camera drags or combat.
+    _pixelProbeRecording = true;
+    deps.closeMenu();
+    _pixelProbePreviousRenderCapture = window.WorldRenderPipeline?.lastCapture?.() || null;
+    window.WorldRenderPipeline?.captureFrame?.();
+    window.ProbePerformanceCapture?.start?.(deps.getCurrentArea()); // Fresh full capture window after the mode switch.
+    setProbeHint('Recording performance: play normally for 15 seconds, then Finish recording.');
+  }
+
   function disarmPixelProbe() {
     _pixelProbeArmed = false;
+    _pixelProbeRecording = false;
+    _pixelProbePreviousRenderCapture = null;
+    window.ProbePerformanceCapture?.cancel?.();
+    const menuButton = document.getElementById('debugProbeRecordBtn');
+    if (menuButton) menuButton.textContent = '⏱ Record performance';
     const hint = document.getElementById('pixelProbeHint');
     if (hint) hint.style.display = 'none';
     deps.renderer.domElement.removeEventListener('pointerdown', _pixelProbeHandler, { capture: true });
   }
 
   function armPixelProbe() {
-    if (_pixelProbeArmed) { disarmPixelProbe(); return; }
+    if (_pixelProbeReading) return;
+    if (_pixelProbeArmed || _pixelProbeRecording) { disarmPixelProbe(); return; }
     _pixelProbeArmed = true;
+    _pixelProbePreviousRenderCapture = window.WorldRenderPipeline?.lastCapture?.() || null;
+    window.WorldRenderPipeline?.captureFrame?.(); // One draw-state census; separate from the timing window.
     deps.closeMenu();
-    const hint = document.getElementById('pixelProbeHint');
-    if (hint) hint.style.display = 'flex';
+    if (window.PerfProfiler) window.ProbePerformanceCapture?.start?.(deps.getCurrentArea());
+    setProbeHint('Pixel Probe: tap a world pixel, or select Free controls to record normal gameplay.');
     deps.renderer.domElement.addEventListener('pointerdown', _pixelProbeHandler, { capture: true, once: true });
   }
 
+  // A throwing optional diagnostic used to leave the hint on "Reading pixel..." forever with no clue why; surface the error instead.
   async function _pixelProbeHandler(ev) {
-    ev.preventDefault(); ev.stopImmediatePropagation?.(); ev.stopPropagation();
+    if (_pixelProbeReading) return;
+    _pixelProbeReading = true;
+    try { return await _pixelProbeHandlerInner(ev); }
+    catch (error) {
+      console.error('[PixelProbe] report failed', error);
+      const hint = document.getElementById('pixelProbeHint');
+      if (hint) {
+        setProbeHint('Pixel Probe failed: ' + String(error?.message || error).slice(0, 200) + ' (details in the console)', false);
+        const cancel = document.getElementById('pixelProbeCancelBtn');
+        if (cancel) cancel.style.display = '';
+      }
+      throw error;
+    } finally { _pixelProbeReading = false; }
+  }
+
+  async function _pixelProbeHandlerInner(ev) {
+    if (ev) { ev.preventDefault(); ev.stopImmediatePropagation?.(); ev.stopPropagation(); }
     setTimeout(() => { _pixelProbeArmed = false; }, 0); // Keep the armed input guard alive through this event so the parent gameplay pointer handler cannot attack.
     const hint = document.getElementById('pixelProbeHint');
-    if (hint) hint.innerHTML = '<span>🎯 Reading pixel...</span>';
+    setProbeHint('🎯 Reading pixel...', false);
 
     const renderer = deps.renderer, camera = deps.camera, playerMesh = deps.playerMesh;
     const currentArea = deps.getCurrentArea();
+    const performanceWindow = window.ProbePerformanceCapture?.finish?.('tap') || null; // Stop before readPixels, raycasts, screenshots, and forced renders.
+    const wallAtClick = window.DenseForestWallBatches?.staticMatrixSnapshot?.() || null;
+    const latestWorldCapture = window.WorldRenderPipeline?.lastCapture?.(); // Snapshot before probe-only re-renders.
+    const worldCaptureAtClick = latestWorldCapture && latestWorldCapture !== _pixelProbePreviousRenderCapture
+      && latestWorldCapture.area === currentArea ? latestWorldCapture : null;
+    _pixelProbePreviousRenderCapture = null;
     const facingAtClick = _pixelProbeCurrentFacingDebug(); // Preserves the state of the visibly bad frame before probe re-renders run.
     const drunkAtClick = window.HobunjiDrunkWalk?.getDebug?.() || null; // Captures the gait contribution at the clicked frame.
     const composerAtClick = window.PlayerBodyTransformComposer?.getDebug?.() || null; // Captures the last normal render's temporary transform choice.
@@ -882,8 +888,8 @@
 
     const canvas = renderer.domElement;
     const rect = canvas.getBoundingClientRect();
-    const clientX = ev.clientX ?? ev.touches?.[0]?.clientX ?? rect.left;
-    const clientY = ev.clientY ?? ev.touches?.[0]?.clientY ?? rect.top;
+    const clientX = ev?.clientX ?? ev?.touches?.[0]?.clientX ?? (rect.left + rect.width / 2);
+    const clientY = ev?.clientY ?? ev?.touches?.[0]?.clientY ?? (rect.top + rect.height / 2);
     const cssX = clientX - rect.left, cssY = clientY - rect.top;
     const ndcX = (cssX / rect.width) * 2 - 1;
     const ndcY = -(cssY / rect.height) * 2 + 1;
@@ -892,17 +898,33 @@
     // spot — WebGL readPixels origin is bottom-left, unlike DOM CSS Y.
     const scaleX = canvas.width / rect.width, scaleY = canvas.height / rect.height;
     const fbX = Math.round(cssX * scaleX), fbY = Math.round(canvas.height - cssY * scaleY);
-    let pxBuf = null;
-    try {
-      const gl = renderer.getContext();
-      pxBuf = new Uint8Array(4);
-      gl.readPixels(fbX, fbY, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pxBuf);
-    } catch (e) { /* readback can fail on some GPUs/contexts — still report the raycast hits below */ }
+    // fbX/fbY (bottom-left origin) -> Promise of RGBA bytes. Issued right
+    // after the render it samples. HobunjiRenderer.readPixels also covers
+    // WebGPURenderer, which has no gl.readPixels (js/renderer-backend.js).
+    const backend = window.HobunjiRenderer;
+    const readFramebufferPixel = (px, py) => {
+      if (backend?.readPixels) return backend.readPixels(renderer, px, canvas.height - 1 - py, 1, 1);
+      const gl = renderer.getContext(), b = new Uint8Array(4);
+      gl.readPixels(px, py, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, b);
+      return Promise.resolve(b);
+    };
+    // WebGPU cannot read a frame after it is presented: sample the next frame
+    // instead, from inside it. The screenshot below comes from that same frame.
+    if (renderer.isWebGPURenderer && backend?.afterNextFrame) await backend.afterNextFrame();
+    const pxRead = readFramebufferPixel(fbX, fbY).catch(() => null);
+    const screenshotSource = backend?.captureCanvas ? backend.captureCanvas(renderer).catch(() => canvas) : Promise.resolve(canvas);
+    let pxBuf = await pxRead; // null: readback can fail on some GPUs/contexts — still report the raycast hits below
 
     // Every mesh along this screen ray, nearest first — not just the winner.
     _pixelProbeRaycaster.setFromCamera({ x: ndcX, y: ndcY }, camera);
     const activeScene = deps.getActiveScene();
     const hits = _pixelProbeRaycaster.intersectObjects(activeScene.children, true);
+    const rigDiagnostics = window.HobunjiCharacterRigPixelProbe; // One owner for hit ownership and transform text.
+    const rigOwner = rigDiagnostics?.selectOwnedHit(hits, deps)?.owner; // Select before probe-only renders or any asynchronous work.
+    const finishDomainReports = window.PixelProbeReports?.begin({
+      ray: _pixelProbeRaycaster.ray.clone(),
+      hits, area: currentArea, // Identify the tapped floor even if publication follows an area transition.
+    }); // Sample collision on this exact click before any probe-only renders.
 
     // Screenshot of the exact moment of the click/tap, BEFORE any of the
     // isolation checks below mutate visibility — lets a probe that finds
@@ -919,7 +941,7 @@
     // forced its own render) consistently did not.
     let screenshotDataUrl = null;
     try {
-      const rawDataUrl = canvas.toDataURL('image/png');
+      const rawDataUrl = (await screenshotSource).toDataURL('image/png');
       // Mark exactly where the click/tap landed — canvas.toDataURL's
       // pixel space is top-left-origin like any normal image (unlike
       // WebGL readPixels' bottom-left fbX/fbY above), so the marker
@@ -952,10 +974,12 @@
     let blendCheck = null;
     if (pxBuf) {
       try {
-        const gl3 = renderer.getContext();
         const savedVis2 = [];
         activeScene.traverse(o => { if (o.visible !== undefined) savedVis2.push([o, o.visible]); });
-        const sample2 = (px, py) => { const b = new Uint8Array(4); gl3.readPixels(px, py, 1, 1, gl3.RGBA, gl3.UNSIGNED_BYTE, b); return Array.from(b); };
+        // Each read is issued right after its isolated render; all are awaited
+        // only once the scene is restored, so the game never draws a frame with
+        // the isolation visibility applied.
+        const sample2 = (px, py) => readFramebufferPixel(px, py).then(b => Array.from(b || [0, 0, 0, 0]), () => [0, 0, 0, 0]);
         const hideAll = () => { for (const [obj] of savedVis2) obj.visible = false; };
         const restoreAll = () => { for (const [obj, vis] of savedVis2) obj.visible = vis; };
 
@@ -982,9 +1006,11 @@
         if (playerAvatarGroup) playerAvatarGroup.visible = true;
         for (const c of activeCreatures) c.avatarRef.group.visible = true;
         _pixelProbeRenderScene(renderer, activeScene, camera);
-        const normal = sample2(fbX, fbY);
+        const normalRead = sample2(fbX, fbY);
 
         restoreAll(); _pixelProbeRenderScene(renderer, activeScene, camera);
+        const normal = await normalRead;
+        for (const cand of candidates) cand.color = await cand.color;
 
         const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
         let bestMatch = null, bestDist = Infinity;
@@ -995,21 +1021,71 @@
 
     const lines = [];
     lines.push('Pixel Probe report');
+    const liveLoadingState = window.HobunjiLiveLoadingStatus?.snapshot?.(); // Reports outstanding assets/requests without DevTools.
+    if (liveLoadingState) lines.push('Background loading: ' + JSON.stringify(liveLoadingState));
+    const caveOverlayState = window.PuzzleCaveEntrances?.debugSnapshot?.().areas?.find(zone => zone.area === currentArea); // One-shot mobile check for the active cliff-score glyph compositor, never a per-frame scan.
+    if (caveOverlayState?.portals?.length) {
+      const visibleScores = caveOverlayState.portals.filter(portal => portal.scoreVisible); // Plate-gated inscriptions whose note planes should appear after the cliff/outline composite.
+      const readyScores = visibleScores.filter(portal => portal.scoreOverlayReady); // Identifies missing CanvasTexture/depth options from a phone Pixel Probe report.
+      const scoreActorMask = window.OutlineRenderPerformance?.snapshot?.(); // Mobile-only check that final note rendering reconstructed character silhouettes (not a permanent on-screen diagnostic).
+      lines.push(`Puzzle Cave note overlay: portals=${caveOverlayState.portals.length} active=${visibleScores.length} finalPassReady=${readyScores.length}/${visibleScores.length} outlineOverlay=${window.OutlineRenderPerformance?.worldTextAboveShell === true ? 'installed' : 'missing'} characterMask=${scoreActorMask?.scoreActorDepthReady ? 'ready' : 'missing'} actorDepthPasses=${scoreActorMask?.scoreActorDepthPasses ?? 0} lastActorMeshes=${scoreActorMask?.scoreActorDepthMeshes ?? 0} scoreMask=${scoreActorMask?.lastScoreMaskStatus || 'unknown'} maskedScoreFrames=${scoreActorMask?.scoreFramesWithActorMask ?? 0} hiddenNoMask=${scoreActorMask?.scoreFramesWithMissingActorMask ?? 0} auxBasePreserved=${scoreActorMask?.auxiliaryWorldBasePassesPreserved ?? 0} abandonedOverlays=${scoreActorMask?.abandonedWorldTextOverlays ?? 0}; modes=${visibleScores.map(portal => portal.scoreOcclusion || '-').join(',') || '-'}; ${scoreActorMask?.latestScoreChange || ''}`);
+    }
+    const skyLightingDebug = window.HobunjiSkyDome?.getDebugState?.(); // On-demand mobile report confirms active rain darkness without sampling or allocating during every frame.
+    if (skyLightingDebug) lines.push(`Weather lighting: rain=${window.WeatherFX?.getPrecipitationStrength?.() ?? 0} overcast=${Number(skyLightingDebug.overcast || 0).toFixed(2)} darkness=${Number(skyLightingDebug.overcastDarkness || 0).toFixed(2)} addedAlpha=${Number(skyLightingDebug.weatherDarknessAddedAlpha || 0).toFixed(2)} overlayAlpha=${Number(skyLightingDebug.ambientOverlayAlpha || 0).toFixed(2)} cloudBucket=${skyLightingDebug.cloudBucket ?? 'none'}`); // Enables phone-only comparisons across rain windows and confirms heavy weather did not rebuild the atlas.
     const interiorLightingDebug = window.CloudForestFog?.getDebugState?.(); // Copies darkness and light-profile changes into the existing mobile report.
-    if (interiorLightingDebug) lines.push(`Interior lighting: darkness=${interiorLightingDebug.undergroundDarknessOverlayAlpha} lastMask=${interiorLightingDebug.lastInteriorDarknessDraw?.alpha ?? 'none'} activeFarmhouse=${interiorLightingDebug.lastInteriorDarknessDraw?.farmhouseSceneActive === true} radius=x${interiorLightingDebug.interiorLightRadiusMultiplier} falloff=${interiorLightingDebug.interiorLightFalloff} windows=${interiorLightingDebug.daylightWindowMasks?.sources || 0} daylight=${(interiorLightingDebug.daylightWindowMasks?.daylight ?? 0).toFixed(2)} stained-glass auras=${interiorLightingDebug.daylightWindowMasks?.colorAuras || 0}; outdoor lights=${interiorLightingDebug.outdoorLightVisibility?.drawn ?? 0}/${interiorLightingDebug.outdoorLightVisibility?.considered ?? 0} culled=${interiorLightingDebug.outdoorLightVisibility?.culled ?? 0} fading=${interiorLightingDebug.outdoorLightVisibility?.fading ?? 0}; ${interiorLightingDebug.latestChange}`); // Existing mobile Pixel Probe now reports real outdoor distance culling alongside interior mask diagnostics.
+    if (interiorLightingDebug) lines.push(`Interior lighting: darkness=${interiorLightingDebug.undergroundDarknessOverlayAlpha} lastMask=${interiorLightingDebug.lastInteriorDarknessDraw?.alpha ?? 'none'} activeFarmhouse=${interiorLightingDebug.lastInteriorDarknessDraw?.farmhouseSceneActive === true} radius=x${interiorLightingDebug.interiorLightRadiusMultiplier} falloff=${interiorLightingDebug.interiorLightFalloff} windows=${interiorLightingDebug.daylightWindowMasks?.sources || 0} cave mouth=${window.DaylightWindowRuntime?.getCavernEntrance?.(activeScene) ? 'mesh' : 'none'} daylight=${(interiorLightingDebug.daylightWindowMasks?.daylight ?? 0).toFixed(2)} stained-glass auras=${interiorLightingDebug.daylightWindowMasks?.colorAuras || 0}; outdoor lights=${interiorLightingDebug.outdoorLightVisibility?.drawn ?? 0}/${interiorLightingDebug.outdoorLightVisibility?.considered ?? 0} culled=${interiorLightingDebug.outdoorLightVisibility?.culled ?? 0} fading=${interiorLightingDebug.outdoorLightVisibility?.fading ?? 0}; ${interiorLightingDebug.latestChange}`); // Existing mobile Pixel Probe now reports real outdoor distance culling alongside interior mask diagnostics.
+    if(interiorLightingDebug?.dungeonMistProfile)lines.push(`Dungeon mist: profile=${JSON.stringify(interiorLightingDebug.dungeonMistProfile)}; redraw=${interiorLightingDebug.outlineMistRedrawLayers}; layers=${JSON.stringify(interiorLightingDebug.effectiveMistLayers)}; glyphs=${JSON.stringify(interiorLightingDebug.ruinEngravingGlowMasks)}`);
+    if (interiorLightingDebug?.kanthicMistMode) lines.push(`Kanthic mist: ${interiorLightingDebug.kanthicMistMode}; redraw=${interiorLightingDebug.outlineMistRedrawLayers}; layers=${JSON.stringify(interiorLightingDebug.effectiveMistLayers)}; camera=${JSON.stringify(interiorLightingDebug.kanthicCameraAtmosphere)}`); // Report actual radius, color and opacity without devtools.
     const portraitSpeciesDebug = window.portraitSpeciesLoadSnapshot?.(); // Identifies incomplete data loads directly in copied mobile reports.
     if (portraitSpeciesDebug) lines.push('Portrait species loading: ' + JSON.stringify(portraitSpeciesDebug));
     const playerAppearanceDebug = window.__playerAvatarRefreshDebug?.(); // Shows saved versus rendered identity and the latest rebuild failure.
     if (playerAppearanceDebug) lines.push('Player appearance: ' + JSON.stringify(playerAppearanceDebug));
+    const wornPants = window.PantsGarmentRenderer?.liveHandles?.() || []; // Probe-only inventory; never iterate every garment in the game loop.
+    const playerPants = wornPants.find(handle => { // A garment may be nested under the player's portrait or body-scale pivots.
+      for (let node = handle?.model; node; node = node.parent) if (node === playerMesh) return true;
+      return false;
+    });
+    const pantsDepth = playerPants?.getFootDepthBiasDebug?.(); // Owner mask counters, per-foot view decisions and paired-animation scopes.
+    if (window.PantsGarmentRenderer) lines.push(`Pants/feet depth: physicalOffset=0 player=${playerPants ? 'attached' : 'none'} live=${wornPants.length} camera=${camera?.isPerspectiveCamera ? 'perspective' : 'other'} base=${Number(pantsDepth?.base || 0).toFixed(4)}u legacyBias=${Number(pantsDepth?.applied || 0).toFixed(4)}u anatomyRevision=${pantsDepth?.anatomyRevision ?? '-'} scopes=${pantsDepth?.scopes?.join(',') || 'none'} mask=${pantsDepth?.footOcclusion?.lastMode || '-'} draws=${pantsDepth?.footOcclusion?.maskedDraws || 0} releases=${pantsDepth?.footOcclusion?.releases || 0} fallback=${pantsDepth?.footOcclusion?.fallbacks || 0} errors=${pantsDepth?.footOcclusion?.failures || 0}`);
+    if (window.PantsGarmentRenderer) {
+      const footMaskReport = side => { // Probe-only formatting; each foot's actual draw-time decision is retained.
+        const foot = pantsDepth?.footOcclusion?.[side];
+        return foot ? `color=${foot.colorMode || '-'} dot=${Number.isFinite(foot.colorDot) ? foot.colorDot.toFixed(3) : '-'} latest=${foot.pass || '-'}:${foot.mode} skips=${foot.angleSkips}` : 'not drawn';
+      };
+      lines.push(`Pants/feet angle: left=[${footMaskReport('left')}] right=[${footMaskReport('right')}]`);
+    }
+    // Probe-only scan: include affected enemies even when they are not the player or among the first twelve garments.
+    const rejectedPants = wornPants.filter(h => h.invalidPoseFrames || h.invalidRestSamples || h.invalidWaistSamples || h.invalidCuffSamples);
+    if (rejectedPants.length) lines.push('Pants rejected deformation samples: ' + JSON.stringify({ affected: rejectedPants.length, garments: rejectedPants.slice(0, 20).map(h => ({ name: h.name, pose: h.invalidPoseFrames, rest: h.invalidRestSamples, waist: h.invalidWaistSamples, cuff: h.invalidCuffSamples })) }));
+    if (pantsDepth?.measuredFit) lines.push('Pants seam fit (neutral local units): ' + JSON.stringify(pantsDepth.measuredFit)); // On-demand actual vs target widths, no animation overhead.
     const nuhonganDebug = window.HobunjiNuhonganSpecies?.debugSnapshot?.(); // Verifies the Tletingan anatomy inheritance used by this player's saved species.
     if (nuhonganDebug) lines.push('Nuhongan: ' + JSON.stringify(nuhonganDebug));
     const shingleSurfaces = window.HousePieceGen?.shingleSurfaceSnapshot?.(); // Copies roof-side UV recognition and the latest change for mobile debugging.
     if (shingleSurfaces) lines.push('Shingle surfaces: ' + JSON.stringify(shingleSurfaces));
+    const rigOwners = window.ActorRigCompositor?.getDebug?.(); // Shared pose diagnostics show unknown transform writes and expired layers on mobile.
+    if (rigOwners) lines.push('Rig transform ownership: ' + JSON.stringify(rigOwners));
+    const wildlifeThreatDebug = window.WildlifeThreatResponse?.getDebug?.(); // On-demand counters reveal nest alarms, predator sprints and herd reactions in the mobile Pixel Probe.
+    if (wildlifeThreatDebug) lines.push('Wildlife threat reactions: ' + JSON.stringify(wildlifeThreatDebug));
+    const honeyfuzzleAudio = window.HoneyfuzzleAudio?.debugSnapshot?.(); // On-demand voice budget and automation counters; no frame sampling.
+    if (honeyfuzzleAudio) lines.push('Honeyfuzzle audio: ' + JSON.stringify(honeyfuzzleAudio));
+    const attachRescue = window.Combat?.attach; // Existing attach owner provides rescue evidence without sampling companions on every frame.
+    if (attachRescue) lines.push('Honeyfuzzle ally rescues: ' + attachRescue.rescueCount +
+      '  current player swarmers: ' + (attachRescue.attachersOf?.(window.Combat?.deps?.player)?.length || 0));
     lines.push('Performance cleanup v1: unchanged frame cadence/targeting; reticle writes deduplicated; hand diagnostics on demand.');
     try {
       const nestDebug = window.DenNestSystem?.debugSnapshot?.(); // Makes missing records, empty saved clutches and baby build failures visible in the user's copied report.
       lines.push('Den nests: ' + JSON.stringify(nestDebug || { missingRuntime: true }));
+      const lineage = window.LivestockItemGenotypePersistence?.getDebug?.(); // Read-only saved-offspring audit; never restores animals automatically.
+      if (lineage) lines.push('Carried animal lineage custody: ' + JSON.stringify({
+        installed: lineage.installed, queuedNow: lineage.queuedNow, lastItemKey: lineage.lastItemKey,
+        lastAction: lineage.lastAction, lastNestOwner: lineage.lastNestOwner, unbackedLineages: lineage.unbackedLineages,
+        queueCounts: Object.fromEntries(Object.entries(lineage.queues || {}).map(([key, genes]) => [key, genes.length])),
+        recentErrors: (lineage.errors || []).slice(-3),
+      })); // Counts and shortfalls are copyable on mobile without dumping every genotype.
+
       lines.push('Den locale: ' + JSON.stringify(window.DenLocaleRuntime?.debugSnapshot?.() || { missingRuntime: true }));
+      const denCollision = window.ZoneDenTotemFeatures?.denCollisionDebugSnapshot?.(); // Read cache hits/rebuilds only during a Pixel Probe; no gameplay-frame string work.
+      if (denCollision) lines.push(`Den collision cache: hits=${denCollision.hits} builds=${denCollision.builds} invalidations=${denCollision.invalidations}`);
     } catch (error) {
       lines.push('Den nest diagnostics failed: ' + String(error?.message || error));
     }
@@ -1030,11 +1106,30 @@
     if (maoAoSkeletonDebugLine) lines.push(maoAoSkeletonDebugLine);
     const harlyaoLichDebugLine = window.HarlyaoLichCombat?.formatDebug?.(); // Keeps live lich type/projectile/puddle/summon/Entranced state copyable on mobile without DevTools.
     if (harlyaoLichDebugLine) lines.push(harlyaoLichDebugLine);
+    const inkDebug = window.WorldRenderPipeline?.snapshot?.(); // On-demand, not per-frame, mobile-readable experiment state.
+    if (inkDebug?.lastFrame) {
+      const ink = inkDebug.lastFrame;
+      lines.push(`Depth outlines: mode=${ink.generatedOutlineMode}; taper=${ink.depthOutlineDistanceTaper ? 'active' : inkDebug.depthOutlineDistanceTaper ? 'requested/inactive' : 'off'}; wobble=${ink.depthOutlineWobble ? 'active' : inkDebug.depthOutlineWobble ? 'requested/inactive' : 'off'}; beforeAtmosphere=${!!ink.screenInkBeforeAtmosphere}`);
+    }
     const painterlyDebug = window.PainterlyPostprocess?.snapshot?.(); // Makes the live painterly stage/tier state copyable from mobile without a console.
-    if (painterlyDebug) lines.push(`Paint filter: mode=${painterlyDebug.mode} effectiveSamples≈${painterlyDebug.sampleCount} internal=${painterlyDebug.internalSize || 'waiting'} pipeline=${painterlyDebug.pipelineMode || 'off'}/${painterlyDebug.pipelineFrames || 0}f renderer=${painterlyDebug.rendererAttached ? 'attached' : 'MISSING'} composite=${painterlyDebug.compositePatched ? 'patched' : 'waiting'} outlines=${painterlyDebug.outlinesEnabled == null ? '?' : (painterlyDebug.outlinesEnabled ? 'on' : 'OFF')} error=${painterlyDebug.lastError || 'none'} latest="${painterlyDebug.latestChange || 'n/a'}"`);
+    if (painterlyDebug) lines.push(`Paint filter: mode=${painterlyDebug.mode} effectiveSamples≈${painterlyDebug.sampleCount} internal=${painterlyDebug.internalSize || 'waiting'} pipeline=${painterlyDebug.pipelineMode || 'off'}/${painterlyDebug.pipelineFrames || 0}f order=${painterlyDebug.outlineFirst == null ? '?' : painterlyDebug.outlineFirst ? 'outline-first' : 'paint-first'} outlinedFrames=${painterlyDebug.outlinedFrames ?? 0} renderer=${painterlyDebug.rendererAttached ? 'attached' : 'MISSING'} composite=${painterlyDebug.compositePatched ? 'patched' : 'waiting'} outlines=${painterlyDebug.outlinesEnabled == null ? '?' : (painterlyDebug.outlinesEnabled ? 'on' : 'OFF')} error=${painterlyDebug.lastError || 'none'} latest="${painterlyDebug.latestChange || 'n/a'}"`);
+    if (painterlyDebug?.gpuTiming) { // Real GPU cost of the three full-screen painterly passes (not CPU submission time).
+      const g = painterlyDebug.gpuTiming, f = n => (Number(n) || 0).toFixed(2);
+      lines.push(g.supported
+        ? `Paint filter GPU ms (avg/max over ${g.samples} samples${g.disjoint ? `, ${g.disjoint} discarded` : ''}): oil=${f(g.emaMs.oil)}/${f(g.maxMs.oil)} washH=${f(g.emaMs.washH)}/${f(g.maxMs.washH)} washV+tone=${f(g.emaMs.tone)}/${f(g.maxMs.tone)} sum=${f(g.emaMs.oil + g.emaMs.washH + g.emaMs.tone)}`
+        : g.supported === null ? 'Paint filter GPU ms: not sampled yet (filter off or no frames rendered)' : 'Paint filter GPU ms: unavailable (browser does not expose EXT_disjoint_timer_query_webgl2)');
+    }
     lines.push(`Livestock caller stack tracing: ${window.PerfProfiler?.traceLivestockCallers === true ? 'ON (expensive)' : 'off'}`);
+    const feyIllusionDebug = window.FeyIllusions?.debugSnapshot?.(); // Copyable mobile proof for player perception, panic impacts and Hyped follow-ups.
+    if (feyIllusionDebug && (feyIllusionDebug.lastEffect || feyIllusionDebug.hype?.lastPlayerPayment || feyIllusionDebug.hype?.lastEcho || feyIllusionDebug.hype?.lastNpcEcho || feyIllusionDebug.hype?.lastCreatureEcho || feyIllusionDebug.activePanicRoll || feyIllusionDebug.playerTurnRadiansRemaining || feyIllusionDebug.cameraMovementYawDeg)) {
+      lines.push('Fey illusions: ' + JSON.stringify(feyIllusionDebug));
+    }
     const playerVitalsDebug = window.PlayerVitals?.getDebug?.(); // Confirms lethal resource ticks reached the shared death handler on mobile.
     if (playerVitalsDebug) lines.push(`Player vitals: hp=${playerVitalsDebug.health}/${playerVitalsDebug.maxHealth} deathHandled=${playerVitalsDebug.deathHandled ? 1 : 0}`);
+    const targetVitalsDebug = playerVitalsDebug?.targetHud; // Copyable mobile report for the selected enemy's actual resources.
+    if (targetVitalsDebug) lines.push(targetVitalsDebug.visible
+      ? 'Locked enemy vitals: ' + (targetVitalsDebug.name || targetVitalsDebug.target || 'unknown') + ' | debuffs=' + (targetVitalsDebug.debuffs || []).map(effect => `${effect.label}×${effect.stacks}${effect.remainingS == null ? '' : ' '+Number(effect.remainingS).toFixed(1)+'s'}`).join(', ') + ' | ' + Object.values(targetVitalsDebug.rows).map(row => row.replace(/\n/g, '; ')).join(' | ')
+      : 'Locked enemy vitals: hidden');
     const dialogueCameraDebug = window.CinematicCameraRuntime?.debugSnapshot?.(); // Mobile-verifiable live camera/face target after removing the screen-space portrait.
     if (dialogueCameraDebug?.activeCameraId) {
       const cp = dialogueCameraDebug.cameraPosition || {};
@@ -1054,28 +1149,70 @@
     if (banubuClouds?.length && window.Combat?.deps?.getCurrentArea?.() === 'map_i_den_banubu') {
       lines.push(`Banubu clouds: ${banubuClouds.map(cloud => `${cloud.name} floorY=${cloud.floorY.toFixed(3)} cloudY=${cloud.y.toFixed(3)}`).join(' | ')}`);
     }
+    const tacticDebug=window.BattleTactics?.debugSnapshot?.(); // Mobile-safe tactic state and last collision outcome.
+    if(tacticDebug)lines.push('Battle tactic: '+JSON.stringify(tacticDebug));
     const knockbackImpactDebug = window.KnockbackCollisionImpact?.debugSnapshot?.(); // Latest forced-movement collision so mobile testing can verify collider type, scaling, and lethal suppression without a console.
+    const creditedKnockback = window.KnockbackCollisionImpact?.debugCreditSnapshot?.(); // Last local shove/impact, independent of unrelated world combat.
+    if (creditedKnockback) {
+      const hit = creditedKnockback.lastImpact;
+      lines.push(`Player/pet knockback: begun=${creditedKnockback.begun} ended/replaced=${creditedKnockback.cancelled} resolved=${creditedKnockback.resolved}${hit ? ` last=${hit.target} / ${hit.label} (${hit.mode}) age=${Math.max(0, Date.now() - hit.at)}ms deficit=${hit.deficitTiles.toFixed(2)}t popups=${hit.popupCount} applied=[${Object.entries(hit.appliedEffects).map(([id, amount]) => `${id}=${amount}`).join(', ') || 'none'}]` : ' no credited collision yet'}`);
+    }
     if (knockbackImpactDebug) {
       const effectText = Object.entries(knockbackImpactDebug.effects || {}).map(([key, value]) => `${key}=${value}`).join(', '); // Full scaled profile before caps/lethality.
       const appliedText = Object.entries(knockbackImpactDebug.appliedEffects || {}).map(([key, value]) => `${key}=${value}`).join(', '); // Effects that actually landed before any lethal cutoff.
-      lines.push(`Knockback collision: ${knockbackImpactDebug.label} mode=${knockbackImpactDebug.mode || 'horizontal'} kind=${knockbackImpactDebug.kind} deficit=${Number(knockbackImpactDebug.deficitTiles || 0).toFixed(2)}t strength=${Number(knockbackImpactDebug.strengthPercent || 0).toFixed(0)}% travel=${Number(knockbackImpactDebug.traveledTiles || 0).toFixed(2)}/${Number(knockbackImpactDebug.intendedTiles || 0).toFixed(2)}t drop=${Number(knockbackImpactDebug.dropTiers || 0).toFixed(2)}tier/${Number(knockbackImpactDebug.dropWorld || 0).toFixed(2)}y lethal=${knockbackImpactDebug.lethal ? 1 : 0} hazards=blade:${knockbackImpactDebug.bladedHazard ? 1 : 0},fire:${knockbackImpactDebug.fireHazard ? 1 : 0} profile=[${effectText || 'none'}] applied=[${appliedText || 'none'}]`);
+      lines.push(`Knockback collision: ${knockbackImpactDebug.label} mode=${knockbackImpactDebug.mode || 'horizontal'} kind=${knockbackImpactDebug.kind} deficit=${Number(knockbackImpactDebug.deficitTiles || 0).toFixed(2)}t strength=${Number(knockbackImpactDebug.strengthPercent || 0).toFixed(0)}% travel=${Number(knockbackImpactDebug.traveledTiles || 0).toFixed(2)}/${Number(knockbackImpactDebug.intendedTiles || 0).toFixed(2)}t drop=${Number(knockbackImpactDebug.dropTiers || 0).toFixed(2)}tier/${Number(knockbackImpactDebug.dropWorld || 0).toFixed(2)}y lethal=${knockbackImpactDebug.lethal ? 1 : 0} hazards=blade:${knockbackImpactDebug.bladedHazard ? 1 : 0},fire:${knockbackImpactDebug.fireHazard ? 1 : 0} audio=${knockbackImpactDebug.impactSfx || 'none'} profile=[${effectText || 'none'}] applied=[${appliedText || 'none'}]`);
     }
     const knockbackLedgeDebug = window.__knockbackLedgeDebug; // Latest cliff-edge decision/fall state written by game.js for mobile-only validation.
     if (knockbackLedgeDebug) {
       lines.push(`Knockback ledge: entity=${knockbackLedgeDebug.entity || '-'} phase=${knockbackLedgeDebug.phase || '-'} originY=${Number(knockbackLedgeDebug.originSurfaceY || 0).toFixed(2)} landingY=${Number(knockbackLedgeDebug.landingSurfaceY || 0).toFixed(2)} drop=${Number(knockbackLedgeDebug.dropTiers || 0).toFixed(2)}tier reason=${knockbackLedgeDebug.reason || '-'}`);
     }
+    const resourceRingsDebug = window.ResourceRings?.debugSnapshot?.(); // Shows dashed ring batching during combat on mobile.
+    if (resourceRingsDebug) lines.push(`Resource rings: ${resourceRingsDebug.dashedArcsBuilt} dash batches, ${resourceRingsDebug.dashMeshesAvoided} dash meshes avoided; arcs rebuilt=${resourceRingsDebug.resourceArcRebuilds || 0}, reused=${resourceRingsDebug.resourceArcReuses || 0}, target halos=${resourceRingsDebug.targetHaloRebuilds || 0}, cap checks=${resourceRingsDebug.capacityChecks || 0}, cap changes=${resourceRingsDebug.capacityInvalidations || 0}`);
     const burningVfxDebug = window.BurningAfflictionVfx?.debugSnapshot?.(); // Confirms authored furniture fire emitters are attached without requiring a console.
     if (burningVfxDebug) {
       lines.push(`Burning VFX: active=${burningVfxDebug.activeEntities || 0} template=${burningVfxDebug.templateReady ? 'ready' : (burningVfxDebug.loading ? 'loading' : 'missing')} last=${burningVfxDebug.lastEvent?.phase || '-'} entity=${burningVfxDebug.lastEvent?.entity || '-'}`);
       for (const fire of burningVfxDebug.entities || []) lines.push(`  Fire ${fire.entity}: Burning=${fire.burning} Kindling=${fire.kindling} particles=${fire.visible == null ? '?' : (fire.visible ? 'visible' : 'hidden')}`);
       if (burningVfxDebug.latestChange) lines.push(`  Latest change: ${burningVfxDebug.latestChange}`);
     }
+    const burningHazardDebug = window.BurningEntityHazards?.debugSnapshot?.(); // Mobile-only snapshot of temporary corpse fire and actual torch/knockback contact.
+    if (burningHazardDebug) lines.push('Burning hazards: ' + JSON.stringify(burningHazardDebug));
+    const adventuringDebug = window.AdventuringTools?.debug; // On-demand mobile inspection: torch lit, held, unlocks and last action.
+    if (adventuringDebug) lines.push('Adventuring Tools: ' + JSON.stringify(adventuringDebug));
     const dungeonFireDebug = window.DungeonFire?.debugSnapshot?.(); // Mobile-readable status for player-held charges and live world-upright projectile particles.
     if (dungeonFireDebug) {
       lines.push(`Dungeon Fire: armed=${dungeonFireDebug.armed ? 'yes' : 'no'} held=${dungeonFireDebug.heldFire ? dungeonFireDebug.heldWeaponKey : 'none'} source=${dungeonFireDebug.heldAnchorKind || '-'} projectiles=${dungeonFireDebug.activeVisuals} targets=${dungeonFireDebug.reactiveTargets}`);
       if (dungeonFireDebug.armed || dungeonFireDebug.activeVisuals) {
         lines.push(`  Palette: ${(dungeonFireDebug.fireStreams || []).map(stream => stream.color + ':' + stream.rate).join(', ')} | Last: ${dungeonFireDebug.lastEvent || '-'}`);
       }
+    }
+    const shaftRide=window.DevRandomRuinSimplePuzzles?.debugShaftRide?.(); // On-demand stick, pendulum and release diagnostics.
+    if(shaftRide)lines.push('Shaft rope: '+JSON.stringify(shaftRide));
+    const ruinNetwork=window.DevRandomRuin?.getShaftNetworkState?.(); // On-demand census, even when the reticle is nowhere near a hidden nest.
+    if(Array.isArray(ruinNetwork?.hiddenDiscoveries)){
+      const broods=ruinNetwork.hiddenDiscoveries.filter(entry=>entry.babies>0);
+      const nativeBroods=(window.RuinHiddenSecretsNative?.snapshot?.()?.rooms||[]).filter(entry=>entry?.babies>0);
+      const concise=entry=>({room:entry.roomId,y:entry.floorY,position:entry.nestPosition,babies:entry.babies,loaded:entry.nestLoaded,eggs:entry.eggsRemaining,palette:entry.nestPalette,guaranteed:entry.guaranteedBrood,course:entry.broodReservation,blocks:entry.broodBlocks});
+      lines.push('Skeeri broods: '+JSON.stringify({seed:window.DevRandomRuin?.getSeed?.(),count:broods.length+nativeBroods.length,wingBroods:broods.map(concise),nativeBroods:nativeBroods.map(concise),adultPalette:window.SkeeriRuins?.active?.palette||null}));
+    }
+    const checkpointPlacement=window.DevRandomRuin?.getCheckpointState?.()?.checkpointPlacement; // On-demand fixture placement audit, not an extra gameplay loop.
+    if(checkpointPlacement?.length)lines.push('Ruin checkpoint placement: '+JSON.stringify(checkpointPlacement));
+    const shaftTravel=window.DevRandomRuin?.getCheckpointState?.()?.shaftTravel; // Read only on probe capture.
+    if(shaftTravel)lines.push('Ruin shaft travel: '+JSON.stringify(shaftTravel));
+    if(window.PlayerJump?.debug)lines.push('Player jump: '+JSON.stringify(window.PlayerJump.debug));
+    for(const hit of hits){
+      let owner=hit.object; // Resolve the clicked brazier, partition, or chest to its optional puzzle.
+      while(owner&&!owner.userData?.ruinSecretSnapshot)owner=owner.parent;
+      if(!owner)continue;
+      lines.push('Hidden ruin alcove: '+JSON.stringify(owner.userData.ruinSecretSnapshot()));
+      break;
+    }
+    const shattercaskDebug = window.Shattercasks?.debugSnapshot?.(); // One on-demand snapshot for both particle colors and pickup timing.
+    const rubblePickupPerf = shattercaskDebug?.performance;
+    const flameCharges = shattercaskDebug?.vases?.filter(vase=>vase.kind==='flameShattercask'); // Include only current-area fire charges in the copyable mobile probe.
+    if(flameCharges?.length)lines.push('Flame Shattercask bubbles: '+JSON.stringify(flameCharges.map(vase=>({id:vase.id,colors:vase.flameBubbleColors,carried:vase.carried,flying:vase.flying}))));
+    const junkPickupPerf = window.CratePiles?.debugSnapshot?.(); // Mobile-only loot hitch timing and save diagnostics.
+    if (rubblePickupPerf || junkPickupPerf || window.BanditCamps) {
+      lines.push(`Loot pickup CPU (last): rubble=${rubblePickupPerf?.lastPilePickupMs ?? '-'}ms junk=${junkPickupPerf?.lastJunkPickupMs ?? '-'}ms enemy=${window.BanditCamps?.lastEnemyLootMs ?? '-'}ms; queued saves rubble=${!!rubblePickupPerf?.pileSaveQueued} junk=${!!junkPickupPerf?.supplySaveQueued}`);
     }
     const tentDebug = window.BanditCamps?.tentInteractionDebug; // Identifies missing ray/focus/nearby state without requiring a console.
     if (tentDebug?.focus) lines.push(`Bandit tent focus: ${tentDebug.focus.result} nearby=${tentDebug.focus.nearby} ray=${tentDebug.focus.hasRay ? 1 : 0} api=${tentDebug.focus.hasFocusApi ? 1 : 0}`);
@@ -1084,13 +1221,24 @@
     // classic source of z-fighting between close, overlapping geometry
     // that never reproduces on a desktop/software-renderer test.
     try {
-      const gl3 = renderer.getContext();
-      const dbg = gl3.getExtension('WEBGL_debug_renderer_info');
-      const gpu = dbg ? gl3.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : '(unavailable — extension not exposed)';
-      lines.push(`GPU: ${gpu}`);
-      lines.push(`Context: ${gl3 instanceof WebGL2RenderingContext ? 'WebGL2' : 'WebGL1'}  DEPTH_BITS=${gl3.getParameter(gl3.DEPTH_BITS)}  STENCIL_BITS=${gl3.getParameter(gl3.STENCIL_BITS)}  devicePixelRatio=${window.devicePixelRatio}`);
+      const described = window.HobunjiRenderer?.describeContext?.(renderer);
+      if (described) {
+        lines.push(`GPU: ${described.gpu}`);
+        lines.push(`Context: ${described.context}  devicePixelRatio=${window.devicePixelRatio}`);
+      } else {
+        const gl3 = renderer.getContext();
+        const dbg = gl3.getExtension('WEBGL_debug_renderer_info');
+        const gpu = dbg ? gl3.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : '(unavailable — extension not exposed)';
+        lines.push(`GPU: ${gpu}`);
+        lines.push(`Context: ${gl3 instanceof WebGL2RenderingContext ? 'WebGL2' : 'WebGL1'}  DEPTH_BITS=${gl3.getParameter(gl3.DEPTH_BITS)}  STENCIL_BITS=${gl3.getParameter(gl3.STENCIL_BITS)}  devicePixelRatio=${window.devicePixelRatio}`);
+      }
     } catch (e) { lines.push('GPU/context info: (read failed)'); }
     lines.push(`Area: ${currentArea}   CSS(${cssX.toFixed(0)},${cssY.toFixed(0)}) framebuffer(${fbX},${fbY})`);
+    const feetY = window.DevRandomRuin?.getPlayerGroundSupportY?.() ?? deps.player?.physicalFeetY ?? playerMesh.position.y; // Inspect the physical surface during a tap, outside the render loop.
+    const footSupport = window.DynamicSurfaces?.sampleSupport?.(playerMesh.position.x, playerMesh.position.z, {
+      area:currentArea, minY:feetY-.25, maxY:feetY+.25,
+    });
+    if (footSupport?.record.walkableElevation) lines.push(`Pressure plate support: ${footSupport.id} top=${footSupport.y.toFixed(3)} feet=${feetY.toFixed(3)}`);
     const renderRecovery = window.WeatherFX?.getRenderRecoveryState?.(); // Makes WebGL context loss and CSS/backing-buffer desync diagnosable from the in-game report without desktop devtools.
     if (renderRecovery) {
       const lastRepair = renderRecovery.lastRepair;
@@ -1098,7 +1246,7 @@
     }
     const cacheAudit = window.HobunjiCacheAudit?.snapshot?.(); // Gives mobile reports the same resource-pressure evidence previously available only through the desktop console.
     if (cacheAudit?.gpu) {
-      lines.push(`Render resources: geometries=${cacheAudit.gpu.geometries} textures=${cacheAudit.gpu.textures} drawCalls=${cacheAudit.gpu.calls} triangles=${cacheAudit.gpu.triangles}`);
+      lines.push(`Render resources: geometries=${cacheAudit.gpu.geometries} textures=${cacheAudit.gpu.textures} drawsPerFrame=${cacheAudit.gpu.calls} renderCallsPerFrame=${cacheAudit.gpu.renderCalls ?? '-'} trianglesPerFrame=${cacheAudit.gpu.triangles}`);
       const interiorCache = cacheAudit.caches?.find(entry => entry.name === 'game.buildingScenes (loaded interiors)'); // Used to compare before/inside/after-store reports directly.
       if (interiorCache) lines.push(`Loaded interior scenes: ${interiorCache.size}`);
     }
@@ -1108,17 +1256,71 @@
     if (animalSleepLines) lines.push(...animalSleepLines);
     const controllerUiDebug = window.ControllerUI?.debugState?.(); // Confirms that ordinary gameplay reads the cached closed-panel state instead of forcing layout.
     if (controllerUiDebug) lines.push(`Controller UI cache: panels=${controllerUiDebug.knownPanels} active=${controllerUiDebug.stackDepth} top=${controllerUiDebug.panelId || 'none'} nest=${controllerUiDebug.groupDepth || 0}:${controllerUiDebug.groupId || 'root'} target=${controllerUiDebug.targetId || controllerUiDebug.targetText || 'none'}`);
+    const farmExpansion = window.FarmExpansion?.debugSnapshot?.(); // Mobile-readable world deadline and work tiles.
+    if (farmExpansion) lines.push('Farm expansion: ' + JSON.stringify(farmExpansion));
     const gridDebug = window.GridTileAccessors?.debugSnapshot?.(); // Makes building-footprint cache effectiveness visible during movement without a console.
     if (gridDebug) lines.push(`Building footprint cache: builds=${gridDebug.buildingFootprintCacheBuilds} hits=${gridDebug.buildingFootprintCacheHits}`);
     const farmhouseLightingDebug = window.FarmhouseFlatLighting?.debugSnapshot?.(); // Player farmhouse scene tagging and flat-overlay installation diagnostics for mobile testers.
     if (farmhouseLightingDebug) lines.push(`Farmhouse lighting: installed=${farmhouseLightingDebug.installed} playerScenes=${farmhouseLightingDebug.playerFarmhouseSceneCount} overlay=${farmhouseLightingDebug.overlayLightingAuthority} activePlayerHouse=${activeScene?.userData?.hobunjiPlayerFarmhouseInterior === true}`);
     const heldRenderDebug = window.HeldObjectRenderOrder?.snapshot?.(); // Exposes the retained selective-x-ray render mode and pass counters on mobile.
-    if (heldRenderDebug) lines.push(`Held x-ray: mode=${heldRenderDebug.mode} ground=${heldRenderDebug.groundMeshes} interiorFloor=${heldRenderDebug.interiorFloorMeshes ?? 0} cavernShell=${heldRenderDebug.topFaceGroundMeshes ?? 0} farmhouseFloor=${heldRenderDebug.farmhouseFloorMeshes ?? 0} held=${heldRenderDebug.heldMeshes} footWater=${heldRenderDebug.waterOccludedMeshes ?? '-'}/${heldRenderDebug.waterReplayMeshes ?? '-'}/${heldRenderDebug.waterReplays ?? '-'} stencil=${heldRenderDebug.stencilBits ?? '-'} skips=${heldRenderDebug.missingStencilFootReplaySkips ?? '-'} passes=${heldRenderDebug.baseWorldRenders}/${heldRenderDebug.selectiveOverlays}/${heldRenderDebug.nonGroundDepthReplays}/${heldRenderDebug.groundDepthRestores} shellXray=${heldRenderDebug.shellXrayPasses ?? 0}/${heldRenderDebug.shellXrayMeshes ?? 0} elevationGroups=${heldRenderDebug.elevationReplayGroups ?? 0} unknownElevation=${heldRenderDebug.unknownElevationMeshes ?? 0} elevationShaders=${heldRenderDebug.elevationShaderMaterials ?? 0}/${heldRenderDebug.elevationShaderFallbacks ?? 0} surfaceComposer=${heldRenderDebug.surfaceOcclusionComposer?.version ?? '-'}:${heldRenderDebug.surfaceOcclusionComposer?.consumers?.join(',') ?? '-'} waterDepthAlpha=${heldRenderDebug.surfaceOcclusionComposer?.waterDepthAlphaThreshold ?? '-'}`);
-    if (heldRenderDebug) lines.push(`Held replay budget: offscreen=${heldRenderDebug.baseOffscreenFiltered ?? '-'}/${heldRenderDebug.baseReplayCandidates ?? '-'} shellOffscreen=${heldRenderDebug.shellOffscreenFiltered ?? '-'}/${heldRenderDebug.shellReplayCandidates ?? '-'} tileRegions=${heldRenderDebug.xrayTileRegions ?? '-'} ordinaryDepth=${heldRenderDebug.xrayOrdinaryMeshes ?? '-'} groupScissors=${heldRenderDebug.groupScissors ?? '-'} fullscreenReasons=${heldRenderDebug.lastHeldFullscreenReason ?? '-'}/${heldRenderDebug.lastShellFullscreenReason ?? '-'} scissorCoverage=${heldRenderDebug.lastReplayScissorCoverage ?? '-'}`); // Mobile A/B proof that expensive outdoor depth passes are filtered and individually bounded.
+    if (heldRenderDebug) lines.push(`Held replay: mode=${heldRenderDebug.mode} ground=${heldRenderDebug.groundMeshes} interiorFloor=${heldRenderDebug.interiorFloorMeshes ?? 0} cavernShell=${heldRenderDebug.topFaceGroundMeshes ?? 0} farmhouseFloor=${heldRenderDebug.farmhouseFloorMeshes ?? 0} held=${heldRenderDebug.heldMeshes} footWater=${heldRenderDebug.waterOccludedMeshes ?? '-'}/${heldRenderDebug.waterReplayMeshes ?? '-'}/${heldRenderDebug.waterReplays ?? '-'} stencil=${heldRenderDebug.stencilBits ?? '-'} skips=${heldRenderDebug.missingStencilFootReplaySkips ?? '-'} passes=${heldRenderDebug.baseWorldRenders}/${heldRenderDebug.selectiveOverlays}/${heldRenderDebug.nonGroundDepthReplays}/${heldRenderDebug.groundDepthRestores} surfaceComposer=${heldRenderDebug.surfaceOcclusionComposer?.version ?? '-'}:${heldRenderDebug.surfaceOcclusionComposer?.consumers?.join(',') ?? '-'} waterDepthAlpha=${heldRenderDebug.surfaceOcclusionComposer?.waterDepthAlphaThreshold ?? '-'}`);
+    if (heldRenderDebug) lines.push(`Opaque water/slush (no replays): ${heldRenderDebug.opaqueWaterNoReplays ? 'ON' : 'off'} | bypass frames=${heldRenderDebug.opaqueNoReplayFrames ?? 0} | opaque materials=${heldRenderDebug.opaqueSurfaceMaterials ?? 0}`);
+    if (heldRenderDebug) lines.push(`Actor x-ray: ${heldRenderDebug.allActorXrayDisabled ? 'ALL OFF (fast path)' : 'enabled categories'} | bypass frames=${heldRenderDebug.actorXrayBypassFrames ?? 0} | wet portrait-only frames=${heldRenderDebug.actorXrayWaterOnlyFrames ?? 0}`); // Distinguishes genuine disabled mode from the ordinary presentation work.
+    if (heldRenderDebug?.slushSinglePassEnabled) lines.push(`Flat slush tint + depth: combined draws=${heldRenderDebug.slushSinglePassDraws} | fallback wet frames=${heldRenderDebug.slushSinglePassFallbacks} | last=${heldRenderDebug.slushSinglePassLastResult}`);
+    if (heldRenderDebug) lines.push(`Water-only traversal pruning: ${heldRenderDebug.waterOnlyBranchPruneEnabled ? 'on' : 'off'} | frames=${heldRenderDebug.waterOnlyPrunedFrames ?? 0} | branches=${heldRenderDebug.waterOnlyPrunedBranches ?? 0} | conservative fallbacks=${heldRenderDebug.waterOnlyPruneFallbacks ?? 0}`);
+    if (heldRenderDebug) lines.push(`Mixed water traversal: ${heldRenderDebug.mixedWaterBranchPruneEnabled ? 'on' : 'off'} frames=${heldRenderDebug.mixedWaterPrunedFrames ?? 0} branches=${heldRenderDebug.mixedWaterPrunedBranches ?? 0} visited=${heldRenderDebug.mixedWaterVisited ?? 0} fallbacks=${heldRenderDebug.mixedWaterPruneFallbacks ?? 0}; shared registry ancestry: ${heldRenderDebug.replayRegistryMemoEnabled ? 'on' : 'off'} reads=${heldRenderDebug.registryAncestorReads ?? 0} hits=${heldRenderDebug.registryAncestorHits ?? 0} front lists reused=${heldRenderDebug.frontRegistryReuses ?? 0}`);
+    if (heldRenderDebug) lines.push(`Held classification fallback: ${heldRenderDebug.slowClassificationFallbackEnabled ? '3s pilot' : '750ms'} scans=${heldRenderDebug.classificationFullScans ?? 0} forced=${heldRenderDebug.classificationForcedScans ?? 0} explicit invalidations=${heldRenderDebug.classificationExplicitInvalidations ?? 0} auxiliary scene bypasses=${heldRenderDebug.auxiliarySceneBypassRenders ?? 0}`);
+    if (heldRenderDebug) lines.push(`Local X-ray ring: ${heldRenderDebug.localReplayRingEnabled ? `${2 * (heldRenderDebug.localReplayTileRadius ?? 1) + 1}x${2 * (heldRenderDebug.localReplayTileRadius ?? 1) + 1} player tiles` : 'legacy camera range'} | distant parts kept in ordinary depth=${heldRenderDebug.localReplayRingSkips ?? 0}`);
+    const shadowPolicy = window.ShadowMapRefreshThrottle?.snapshot?.(); // Mobile report distinguishes requested policy from the actual renderer flag.
+    if (shadowPolicy) lines.push(`Real-time shadows: ${shadowPolicy.shadowRenderingEnabled ? 'on' : 'off'} | active map=${shadowPolicy.activeShadowMap} | refreshes=${shadowPolicy.refreshes}`);
+    if (heldRenderDebug) lines.push(`Conditional replay savings: empty replay transactions=${heldRenderDebug.emptyHeldReplayTransactionsAvoided ?? 0} | empty depth=${heldRenderDebug.emptyOrdinaryDepthPassesAvoided ?? 0} | shared scene walks=${heldRenderDebug.ordinaryDepthSceneWalksAvoided ?? 0}`); // Lifetime counts, no per-frame logging.
+    if (heldRenderDebug) lines.push(`Held replay budget: offscreen=${heldRenderDebug.baseOffscreenFiltered ?? '-'}/${heldRenderDebug.baseReplayCandidates ?? '-'} groupScissors=${heldRenderDebug.groupScissors ?? '-'} replays scissored/fullscreen=${heldRenderDebug.scissoredReplays ?? '-'}/${heldRenderDebug.fullscreenReplays ?? '-'} lastReplay=${heldRenderDebug.lastReplayDecision ?? '-'} fullscreenReasons=${Object.entries(heldRenderDebug.fullscreenReasons || {}).map(([k, v]) => k + ':' + v).join(',') || 'none'} fullscreenMeshes=${Object.entries(heldRenderDebug.fullscreenMeshes || {}).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, v]) => k + ':' + v).join(',') || 'none'} lastPassReason=${heldRenderDebug.lastHeldFullscreenReason ?? '-'} nearPlaneClipped=${heldRenderDebug.nearPlaneClippedBoxes ?? '-'} scissorCoverage=${heldRenderDebug.lastReplayScissorCoverage ?? '-'}`); // Mobile A/B proof that the ordinary-depth replay is filtered and individually bounded.
+    if (heldRenderDebug) lines.push(`Held shell depth mask: draws=${heldRenderDebug.shellMaskedDepthDraws ?? 0} opaqueMaterialWritesAvoided=${heldRenderDebug.shellOpaqueMaterialWritesAvoided ?? 0}`); // Mobile counters distinguish the fast GPU-masked shell path from the fallback material transaction.
     if (heldRenderDebug) lines.push(`Ordinary held depth: clears avoided=${heldRenderDebug.ordinaryDepthClearsAvoided ?? 0} redundant leaves skipped=${heldRenderDebug.ordinaryDepthLeavesSkipped ?? 0}; floor x-ray scope=holder tile + 8 neighbors`); // Explains the bounded floor exception and actual saved replay work.
     const sightWork = window.EnemySearchAI?.debugSnapshot?.(); // Copyable hostile-perception cadence and query counts.
     const hitboxWork = window.__rangedDebug?.hitboxWork; // Counts reticle/AI reuse against the same game frame.
     if (sightWork || hitboxWork) lines.push(`Combat CPU work: sight=${JSON.stringify(sightWork || null)} hitboxes=${JSON.stringify(hitboxWork || null)}`);
+    const rangedSight = window.RangedHudReticle; // Explicit report only; never adds work to ordinary gameplay frames.
+    lines.push('Ranged HUD reticle: ' + JSON.stringify(rangedSight ? { ...rangedSight.snapshot?.(), ...rangedSight.diagnostics?.() } : { moduleLoaded: false }));
+    // Capture on demand so the melee orbit comparison can be diagnosed on mobile without console access.
+    try {
+      const attackOrbit = window.HobunjiAttackArmReachDebug?.snapshot?.(); // Current authored tool orbit, including the experimental melee setting.
+      if (attackOrbit) lines.push('Attack pose orbit: ' + JSON.stringify(attackOrbit));
+    } catch (error) { lines.push('Attack pose orbit: unavailable (' + String(error?.message || error) + ')'); }
+    const comboPursuit = window.Combat?.comboData?.lastPursuit; // Explicit capture only; no extra combat-frame work.
+    const comboImpact = window.Combat?.comboData?.lastManeuver;
+    if (comboPursuit || comboImpact) lines.push(`Combo pursuit: ${JSON.stringify({lastCompleted:comboPursuit || null,lastImpact:comboImpact || null})}`);
+    const lungeSweepDebug = window.HobunjiCombatCameraAlignment?.debugSnapshot?.(); // Capture on request, not in the combat hot path.
+    if (lungeSweepDebug) lines.push('Melee lunge sweep: ' + JSON.stringify({ version: lungeSweepDebug.version, earlyStops: lungeSweepDebug.lungeEarlyStopCount, latestWork: lungeSweepDebug.lastLungeSweepWork, lastStop: lungeSweepDebug.lastLungeSweep, lastLunge: lungeSweepDebug.lastLunge, attackReach: lungeSweepDebug.attackReach, error: lungeSweepDebug.lastError }));
+    const projectilePool = window.__rangedDebug?.projectilePool; // Inspect resource reuse without devtools.
+    const matrixCensus = window.WorldRenderPipeline?.sceneMatrixCensus?.(activeScene); // Explicit user capture only; no diagnostic traversal during gameplay.
+    if (matrixCensus) lines.push(`Scene matrix census (outside render scopes): ${JSON.stringify(matrixCensus)}`);
+    if (performanceWindow) {
+      const p = performanceWindow; // Human-readable summary plus machine-readable timing buckets.
+      lines.push(`Performance window: ${p.completeFrames} frames, ${p.fps ?? '-'} FPS, driver mean/p90 ${p.gameLoop?.meanMs ?? '-'}/${p.gameLoop?.p90Ms ?? '-'}ms, frame interval mean/p90 ${p.frameIntervals?.meanMs ?? '-'}/${p.frameIntervals?.p90Ms ?? '-'}ms, ${p.reason}`);
+      lines.push(`Gameplay performance window (before probe renders): ${JSON.stringify(p)}`);
+    }
+    else lines.push('Gameplay performance window: unavailable; re-arm after the performance runtime loads.');
+    if (worldCaptureAtClick) lines.push(`World frame capture (one-shot, before probe renders): ${JSON.stringify(worldCaptureAtClick)}`);
+    else lines.push('World frame capture: unavailable for this arm/area; allow a gameplay frame after arming Pixel Probe before tapping.');
+    const propBatches = window.ZonePropRenderBatches?.snapshot?.(); // Inspect draw savings and alpha-proof backlog.
+    if (projectilePool) lines.push(`Projectile pools: ${JSON.stringify(projectilePool)}`);
+    if (propBatches) lines.push(`Wilderness prop batches: ${JSON.stringify(propBatches)}`);
+    const treeMatrices = window.FoliageGenerator?.identityTreeMatrixStats?.(); // Counts actual matrix shortcut executions, not just visible draws.
+    if (treeMatrices) lines.push(`Static tree matrices: ${JSON.stringify(treeMatrices)}`);
+    const treeBatches = window.WildernessTreeInstancer?.snapshot?.(); // On-demand mobile A/B: spatial cells, key hits, uploads and retired buffers.
+    if (treeBatches) lines.push(`Wilderness tree instances: ${JSON.stringify(treeBatches)}`);
+    const instanceRegistry = window.InstancedMeshBounds?.snapshot?.(); // On-demand stats for active-map index and fallback behavior.
+    if (instanceRegistry) lines.push(`Instanced scene registry: ${JSON.stringify(instanceRegistry)}`);
+    const actionCoins = window.ActionArchIcons?.debugSnapshot?.(); // Only explicit diagnostic capture reads the combat UI.
+    if (actionCoins) lines.push(`Combat coins: builds=${actionCoins.coinBuilds ?? 0} reuses=${actionCoins.coinReuses ?? 0}`);
+    const brickLod = window.InstancedBrickLod?.snapshot?.(); // Far brick meshes drawn with the octant hull and triangles avoided.
+    if (brickLod?.frames) lines.push(`Brick LOD: ${JSON.stringify(brickLod)}`);
+    if (wallAtClick?.enrolled) {
+      lines.push(`Static wall matrix subtrees (at click): ${JSON.stringify({ ...wallAtClick, audit: worldCaptureAtClick?.mainStaticWallAudit?.audit ?? null })}`);
+    }
+    const wallBatches = window.DenseForestWallBatches?.snapshot?.(); // Cloud Forest wall merge + distance LOD split (far/near trees, triangles avoided).
+    if (wallBatches?.frames) lines.push(`Dense wall batches: ${JSON.stringify({ ...wallBatches, liteTwins: window.FoliageGenerator?.liteTreeStats?.() || null })}`);
 
     const waterFootLines = _pixelProbeWaterFootContactLines(activeScene, currentArea, playerMesh); // Used to distinguish real foot/water intersection from camera-perspective illusions on mobile.
     if (waterFootLines) lines.push(...waterFootLines);
@@ -1129,11 +1331,19 @@
         ? `Controller: #${controllerDebug.index} ${controllerDebug.id} mapping=${controllerDebug.mapping} owner=${controllerDebug.owner} LS=${axis(controllerDebug.move)} RS=${axis(controllerDebug.look)}`
         : 'Controller: not detected');
     }
+    const controllerAuthority=window.ControllerInput?.getDebug?.(); // On-demand mobile diagnostics; never polls hardware.
+    if(controllerAuthority)lines.push(`Controller authority: cadence=${controllerAuthority.cadenceOwner} pads=${controllerAuthority.padCount}/${controllerAuthority.rawPadCount??controllerAuthority.padCount} filters=${controllerAuthority.padFilters?.map(f=>f.name+':'+f.errors).join(',')||'none'}`);
+    lines.push(...(window.SceneReadyPoller?.debugReportLines?.()||[])); // Shared readiness owner formats its own report.
     const inputClaimDebug=window.WorldActionInputClaims?.snapshot?.(); // Makes contextual suppression of weapon/tool inputs visible in mobile Pixel Probe reports.
     if(inputClaimDebug){
       const claims=inputClaimDebug.claims?.map?.(claim=>`${claim.actionId}→${claim.label}@${claim.ownerId}`).join(', ')||'none';
       const pressed=inputClaimDebug.pressed?.map?.(claim=>`${claim.actionId}@${claim.ownerId}`).join(', ')||'none';
       lines.push(`World input claims: ${claims} · pressed=${pressed} · rev=${inputClaimDebug.revision}`);
+      const physical = inputClaimDebug.lastPhysical; // Shows the chosen world or equipment binding after collision arbitration.
+      if (physical) lines.push(`Last physical input: ${physical.source} → ${physical.actionId} (${physical.phase})`);
+      const route = inputClaimDebug.lastRoute; // Latest device-neutral owner decision is included in the copyable mobile diagnostic report.
+      const contextualPresses = inputClaimDebug.contextPresses?.map?.(press => `${press.pressId}:${press.actionId}→${press.label}`).join(', ') || 'none'; // Physical device owners remain visible even after their prompt disappears.
+      lines.push(`Gameplay input: attackBlocked=${!!inputClaimDebug.attackBlocked} · contextPresses=${contextualPresses} · interruptedHolds=${inputClaimDebug.interruptedHolds?.join(', ') || 'none'} · last=${route ? `${route.actionId}/${route.phase}→${route.ownerId} (${route.source})` : 'none'}`);
     }
     const boulderShellDebug = window.ZoneTerrainFeatures?.boulderShellSnapshot?.(); // Copyable proof that streamed chunks reuse one map-wide boulder index instead of rescanning the map.
     if (boulderShellDebug) {
@@ -1146,12 +1356,22 @@
       const lastCueAgeMs = lastCue ? Math.max(0, Math.round(performance.now() - lastCue.atMs)) : null; // Distinguishes a recent tool cue from unrelated companion footsteps.
       lines.push(`Tool SFX: preload ready=${ready}/${objectSfxDebug.preloads.length} last=${lastCue ? `${lastCue.key}/${lastCueAgeMs}ms ago found=${lastCue.found} preloaded=${lastCue.preloaded} readyState=${lastCue.readyState}` : 'none'}`);
     }
+    const wingflapDebug = window.AudioSystem?.wingflapSfxDebugSnapshot?.(); // Low-cost flight-footstep readout in the mobile copyable Pixel Probe.
+    if (wingflapDebug) {
+      const last = wingflapDebug.last;
+      const ageMs = last ? Math.max(0, Math.round(performance.now() - last.atMs)) : null;
+      const rejected = wingflapDebug.lastRejection; // Exposes silent attempts and their range even if no sample could start.
+      lines.push(`Flying wing SFX: attempts=${wingflapDebug.attempts ?? '-'} played=${wingflapDebug.requests} active=${wingflapDebug.active ?? '-'} suppressed=${wingflapDebug.suppressed} last=${last ? `${last.actor}/${last.size} ${last.url.split('/').pop()} pitch=+${last.pitchSemitones}st rate=${last.playbackRate}x gain=${last.volume} distance=${last.distanceTiles ?? '-'}/${last.earshotTiles ?? '-'}tiles falloff=${last.attenuationPower === 1 ? 'linear' : last.attenuationPower ?? '-'} route=${last.backend ?? '-'} echo=${last.wetRoute ?? '-'}:${last.wetPreset ?? '-'} wet=${last.wetGain ?? '-'} age=${ageMs}ms` : 'none'}`);
+      if (rejected) lines.push(`Flying wing SFX rejected: ${rejected.actor} ${rejected.reason} distance=${rejected.distanceTiles ?? '-'}/${rejected.earshotTiles ?? '-'}tiles age=${Math.max(0, Math.round(performance.now() - rejected.atMs))}ms`);
+    }
     const combatSfxDebug = window.AudioSystem?.combatSfxDebugSnapshot?.(); // Copyable proof of the chosen swing/impact/block cue on mobile.
     if (combatSfxDebug) {
       const lastCue = combatSfxDebug.last;
       const ready = combatSfxDebug.preloads.filter(entry => entry.readyState >= 2).length;
       const ageMs = lastCue ? Math.max(0, Math.round(performance.now() - lastCue.atMs)) : null;
       lines.push(`Combat SFX: preload ready=${ready}/${combatSfxDebug.preloads.length} last=${lastCue ? `${lastCue.key}/${ageMs}ms ago detail=${JSON.stringify(lastCue.detail)} preloaded=${lastCue.preloaded} readyState=${lastCue.readyState}` : 'none'}`);
+      const impact = combatSfxDebug.lastWeaponImpact; // Preserve the last impact even when a subsequent swing overwrites the ordinary cue report.
+      if (impact) lines.push(`Weapon impact: ${impact.key} ${impact.status} area=${impact.areaId || '-'} listener=${impact.listenerArea || '-'} height=${impact.worldY ?? '-'} vertical=${impact.verticalTiles ?? '-'} gain=${impact.gain ?? '-'} age=${Math.max(0, Math.round(performance.now() - impact.atMs))}ms`);
       const spatial = combatSfxDebug.spatial; // Copyable world-origin evidence for mobile testing at cliffs/ravines.
       if (spatial) lines.push(`Combat origin: ${spatial.source} area=${spatial.area || '-'} horizontal=${Number(spatial.horizontalTiles).toFixed(1)} tiles vertical=${Number(spatial.verticalTiles).toFixed(1)} tiles 3D=${Number(spatial.distanceTiles).toFixed(1)} tiles gain=${spatial.gain} pan=${spatial.panX} HRTFxyz=${spatial.position3d ? `(${Object.values(spatial.position3d).map(v => Number(v).toFixed(2)).join(',')})` : 'none'}`);
       lines.push(`Combat direction: backend=${combatSfxDebug.backend || 'unknown'} HRTF starts=${combatSfxDebug.spatialStarts || 0} native fallbacks=${combatSfxDebug.nativeFallbacks || 0} active HRTF=${combatSfxDebug.activeRoutes || 0} decoded=${combatSfxDebug.decoded || 0} decoding=${combatSfxDebug.decoding || 0} queued=${combatSfxDebug.queued || 0} decode errors=${combatSfxDebug.decodeFailures || 0} lastError=${combatSfxDebug.spatialError || '-'}`);
@@ -1173,6 +1393,11 @@
     if (chargeRenderDebug) lines.push(`Charge audio: cached=${chargeRenderDebug.cachedVariants} hits=${chargeRenderDebug.cacheHits} yields=${chargeRenderDebug.yields} maxSlice=${Number(chargeRenderDebug.maxSliceMs || 0).toFixed(1)}ms · ${chargeRenderDebug.latestChange}`);
     const furnitureCraftingDebug = window.CraftingPanel?.debugSnapshot?.(); // Copyable mobile evidence for material requirements and the world mastery gate.
     if (furnitureCraftingDebug) lines.push(`Furniture crafting: ${JSON.stringify({ latestChange: furnitureCraftingDebug.latestChange, recipes: furnitureCraftingDebug.recipes.length, advancedLoom: furnitureCraftingDebug.recipes.find(recipe => recipe.key === 'advancedLoomFurnitureBlueprint') })}`);
+    const attackTiming = window.Combat?.attackTimingSnapshot?.(); // On-demand report independent of voice startup or mute state.
+    if (attackTiming) {
+      const controller = attackTiming.controller;
+      lines.push(`Attack timing: ${JSON.stringify({ ...attackTiming, controller: controller ? { cadenceOwner: controller.cadenceOwner, lastPollGapMs: controller.lastPollGapMs, maxPollGapMs: controller.maxPollGapMs, longPollGaps: controller.longPollGaps } : null })}`);
+    }
     const combatVoiceDebug = window.CombatVocalizations?.debugSnapshot?.(); // Reports retained winded NPCs after leaving an area.
     if (combatVoiceDebug) {
       lines.push(`Combat voices: tracked NPC breathers=${combatVoiceDebug.trackedNpcBreathers}; attack delay=${Number(combatVoiceDebug.attackStartDelayS || 0).toFixed(3)}s; queued inputs=${(combatVoiceDebug.queuedAttacks || []).join(',') || 'none'}`);
@@ -1185,15 +1410,45 @@
       const last = animalVoiceDebug.last;
       lines.push(`Animal voices: requested=${animalVoiceDebug.requested} rendered=${animalVoiceDebug.rendered} nods=${animalVoiceDebug.pulsed} nodding=${animalVoiceDebug.pulsing} maxNod=${animalVoiceDebug.maxHeadNodDeg}° startLag=${animalVoiceDebug.lastStartLatencyMs ?? 'none'}ms suppressed=${animalVoiceDebug.suppressed} active=${animalVoiceDebug.active} last=${last ? `${last.kind}/${last.reason || 'none'}/${last.species}` : 'none'}`);
     }
+    // The collision owner formats its own mobile report; the probe is the shell.
+    lines.push(...(window.WorldCollision?.debugReportLines?.(currentArea, performanceWindow?.worldCollision)||[]));
     const volumeDebug = window.NearbyVolumeCollision?.debugSnapshot?.(); // Makes local precise-cover state copyable on mobile without developer tools.
     if (volumeDebug) {
       const blocked = volumeDebug.lastBlock ? `${volumeDebug.lastBlock.kind}:${volumeDebug.lastBlock.object}@${volumeDebug.lastBlock.distanceWorld}u/${volumeDebug.lastBlock.ageMs}ms` : 'none';
       const flags = volumeDebug.options || {};
       lines.push(`Nearby cover: enabled=${flags.enabled} projectiles=${flags.projectiles} alpha=${flags.textureAlpha} mode=${volumeDebug.mode} radius=${volumeDebug.radiusTiles}t cached=${volumeDebug.candidates} segment=${volumeDebug.lastSegmentCandidateCount}/${volumeDebug.maxSegmentCandidateCount} refreshes=${volumeDebug.refreshCount} rebuild=${volumeDebug.lastRebuildMs}ms rays=${volumeDebug.testedRayCount} rayWork=${volumeDebug.lastSegmentMs}/${volumeDebug.maxSegmentMs}ms tileTrees=${volumeDebug.skippedTileCoverCount} leafCards=${volumeDebug.skippedLeafCardCount} lastBlock=${blocked}`);
     }
+    const obstacleRoutes = window.GroundObstacleAvoidance?.debugSnapshot?.(); // Bounded route status is copyable on mobile, including failed or stale plans.
+    if (obstacleRoutes) {
+      const footRoute = obstacleRoutes.foot || {};
+      const mountRoute = obstacleRoutes.mounted || {};
+      const shared = obstacleRoutes.shared; // Copyable counters distinguish cache amortization from local search spikes.
+      if (shared) lines.push(`Shared ground navigation: chunks=${shared.cachedChunks} builds=${shared.fieldBuilds} cells=${shared.fieldCellsScanned ?? '-'} hits=${shared.fieldHits} rayProbesSaved=${shared.rayProbesSaved} nativeRaySamples=${shared.nativeRaySamples} nativeSegmentChecks=${shared.nativeSegmentChecks ?? '-'} searches=${shared.searches} nodes=${shared.nodes} npcSearches=${shared.npcSearches} npcBudgetSkips=${shared.npcBudgetSkips} gradientRoutes=${shared.gradientRoutes}; ${shared.latestChange}`);
+      const footSide = footRoute.side > 0 ? 'right' : footRoute.side < 0 ? 'left' : 'none'; // Exposes the contact slide direction on phones.
+      lines.push(`Ground steering: foot=${footRoute.status || '-'} blocked=${!!footRoute.blocked} side=${footSide} contact=${Number(footRoute.contactTiles || 0).toFixed(3)}t plans=${footRoute.plans ?? 0} mount=${mountRoute.status || '-'} blocked=${!!mountRoute.blocked} waypoint=${mountRoute.waypoint ? mountRoute.waypoint.col + ',' + mountRoute.waypoint.row : '-'} plans=${mountRoute.plans ?? 0}`);
+    }
+    const mountedRide = window.Mounts?.ridingDebug; // Mount speed, wheat, jump state and voice cadence are copyable on phones.
+    if (mountedRide && window.Mounts?.rideState !== 'none') {
+      lines.push(`Mount riding: state=${window.Mounts.rideState} cruise=${mountedRide.cruise} speed=${Number(mountedRide.speedPxS || 0).toFixed(1)}px/s coasting=${!!mountedRide.coasting} brake=${!!mountedRide.braking} throttle=${!!mountedRide.throttle} vaultBodyPitch=${Number(mountedRide.vaultBodyPitchDeg || 0).toFixed(1)}deg wheat=${mountedRide.wheatRemaining}/6 boost=${Number(mountedRide.boostSeconds || 0).toFixed(2)}s combatBurst=${Number(mountedRide.combatBoostSeconds || 0).toFixed(2)}s/x${Number(mountedRide.combatBoostMultiplier || 1).toFixed(2)} windup=${mountedRide.windupOwner || '-'} paid=${Math.round((mountedRide.windupSpentFraction || 0)*100)}% x${Number(mountedRide.windupMultiplier || 1).toFixed(2)} momentumDamage=x${Number(mountedRide.meleeDamageMultiplier || 1).toFixed(2)} orbit=${mountedRide.orbitActive ? (mountedRide.orbitTarget || '-') : '-'} radius=${Number(mountedRide.orbitRadiusPx || 0).toFixed(0)}px recharge=${Number(mountedRide.rechargeSeconds || 0).toFixed(1)}s hops=${mountedRide.autoRockJumps}/${mountedRide.manualJumps} jumping=${mountedRide.jumping} boosts=${mountedRide.boosts} whistle=${mountedRide.lastWhistle || '-'} breath=${mountedRide.lastBreath ?? '-'} input=${mountedRide.claimed}`);
+    }
+    if (mountedRide && window.Mounts?.rideState !== 'none') {
+      const mountActor = window.Mounts.rideEntity; // Distinguish physical heading from camera-relative sprite rotation.
+      const mountDeg = value => Number.isFinite(value) ? (value * 180 / Math.PI).toFixed(1) : '-';
+      lines.push(`Mount steering: owner=${mountedRide.steeringOwner || '-'} cameraAlign=${!!mountedRide.cameraAlignForward} ignoredDiagonal=${!!mountedRide.ignoredForwardDiagonal} cruiseEnabled=${!!mountedRide.cruiseEnabled} intended=${Number(mountedRide.cruiseHeadingDeg || 0).toFixed(1)}deg heading=${mountDeg(window.Mounts.heading)}deg facing=${mountDeg(mountActor?.facing)}deg rootYaw=${mountDeg(mountActor?.groupRot)}deg spriteYaw=${mountDeg(mountActor?.pngRot)}deg correction=${mountActor?.perpState?.pixelProbeDebug?.correctiveSource || '-'}`);
+      if (mountedRide.lastVault) lines.push(`Mount vault: ${JSON.stringify(mountedRide.lastVault)}`); // Phone-readable committed pitch, earned speed, travel and actual landing elevation.
+      lines.push(`Mount speed sources: playerRun=${Number(mountedRide.playerRunSpeedPxS || 0).toFixed(1)}px/s unboostedRiding=${Number(mountedRide.topSpeedPxS || 0).toFixed(1)}px/s wheatPeak=${Number(mountedRide.wheatPeakPxS || 0).toFixed(1)}px/s (live player run x1.1 x training x1.42 for wheat)`); // Phone-visible proof of current speed inheritance independent of actual coasting velocity.
+    }
+    const lastEnemyPursuit = window.__enemyPursuitSpeedDebug; // Shared hostile mover publishes the latest ordinary chase, without a frame-level console.
+    if (lastEnemyPursuit?.lastEnemyId) {
+      lines.push(`Enemy pursuit: last=${lastEnemyPursuit.lastEnemyId} requested=${Number(lastEnemyPursuit.lastRequestedPxS || 0).toFixed(1)}px/s resolved=${Number(lastEnemyPursuit.lastResolvedPxS || 0).toFixed(1)}px/s floor=${Number(lastEnemyPursuit.targetPxS || 0).toFixed(1)}px/s`);
+    }
+    const mountedMelee = window.Combat?.mountedCombat?.debug; // Mobile diagnostics for fixed one-off strikes and their combo-mastery momentum.
+    if (mountedMelee && window.Mounts?.rideState === 'mounted') {
+      lines.push(`Mounted melee: attempted=${mountedMelee.attempts} strikes=${mountedMelee.strikes} last=${JSON.stringify(mountedMelee.lastHit || null)}`);
+    }
     const mountSync = window.Mounts?.renderSync; // Used to make rider/carrier drift inspectable from the mobile Debug tab.
     if (mountSync?.active) {
-      lines.push(`Mount render sync: pre-pin XZ drift=${mountSync.beforeXzDriftTiles.toFixed(4)} tiles post-pin=${mountSync.afterXzDriftTiles.toFixed(4)} vertical correction=${mountSync.verticalCorrectionTiles.toFixed(4)} tiles`);
+      lines.push(`Mount render sync: pre-pin XZ drift=${mountSync.beforeXzDriftTiles.toFixed(4)} tiles post-pin=${mountSync.afterXzDriftTiles.toFixed(4)} vertical correction=${mountSync.verticalCorrectionTiles.toFixed(4)} tiles; physical support Y=${Number.isFinite(mountSync.surfaceGroundY) ? mountSync.surfaceGroundY.toFixed(4) : 'none'}; late animal render lift=${Number(mountSync.visualLiftY || 0).toFixed(4)}`); // Mobile snapshot distinguishes a bridge's true physical deck from animal-only render offset.
     }
     const climbSafety = window.ClimbSystem?.debug; // Used to diagnose mounted-climb rejection without desktop developer tools.
     if (climbSafety) {
@@ -1217,6 +1472,11 @@
     } else if (creatureDeathDebug?.lastBegin) {
       lines.push(`Creature death: last began ${creatureDeathDebug.lastBegin.creature} in ${creatureDeathDebug.lastBegin.areaId || 'unknown area'}; no recovery needed`);
     }
+    const buffDom = window.EffectBuffBar?.getDebug?.(); // Mobile report of real writes versus identical-value skips in buff icons.
+    const promptDom = window.ActionPromptUI?.getDebug?.(); // Mobile report of real writes versus identical-value skips in contextual action prompts.
+    if (buffDom || promptDom) {
+      lines.push(`HUD DOM styles: buffs=${buffDom?.appliedWrites ?? 0} writes/${buffDom?.skippedWrites ?? 0} skips, ${buffDom?.rebuilds ?? 0} rebuilds/${buffDom?.refreshes ?? 0} refreshes; prompts=${promptDom?.appliedWrites ?? 0} writes/${promptDom?.skippedWrites ?? 0} skips over ${promptDom?.refreshes ?? 0} refreshes (${promptDom?.visible ? 'visible' : 'hidden'})`);
+    }
     const compassDebug = window.NavigationCompass?.getDebug?.(); // Used to verify quest/threat marker bearings and distance scaling on mobile.
     if (compassDebug) {
       const markerText = compassDebug.markers.map(marker => `${marker.source}:${marker.label}@${marker.distanceTiles}t/${marker.sizePx}px/${marker.bearingDeg}°`).join(' ');
@@ -1231,10 +1491,18 @@
     const wildernessMapDebug = window.WildernessMap?.getDebug?.(); // Exposes the saved waypoint and active Map-tab region without requiring desktop devtools.
     if (wildernessMapDebug) {
       const waypoint = wildernessMapDebug.waypoint;
+      if (wildernessMapDebug.localeCompassReads != null) {
+        lines.push(`Compass locale metadata: ${wildernessMapDebug.localeCompassReads} storage reads, ${wildernessMapDebug.localeCompassHits} cache hits`);
+      }
       lines.push(`Map: zone=${wildernessMapDebug.activeZone || 'none'} landmarks=${wildernessMapDebug.visibleLandmarks} rememberedThreats=${wildernessMapDebug.rememberedThreats || 0} waypoint=${waypoint ? `${waypoint.label}@${waypoint.zoneId}:${Number(waypoint.col).toFixed(1)},${Number(waypoint.row).toFixed(1)}` : 'none'}`);
     }
-    const chunkAudit = window.WildernessChunks?.snapshot?.()?.lastResidencyAudit; // Used to carry the latest button-driven chunk leak result into copied probe reports.
+    const chunkSnapshot = window.WildernessChunks?.snapshot?.(); // Reused for mobile chunk-rebuild budget diagnostics and residency reporting.
+    const chunkAudit = chunkSnapshot?.lastResidencyAudit;
     if (chunkAudit) lines.push(`Chunk residency audit: ${chunkAudit.ok ? 'PASS' : `FAIL ${chunkAudit.issues.length}`} active=${chunkAudit.activeArea || '(none)'}`);
+    const activeChunk = chunkSnapshot?.zones?.find(zone => zone.mapId === currentArea); // Read only the active area, not every unloaded wilderness scene.
+    if (activeChunk) lines.push(`Wilderness edit rebuilds: chunks=${activeChunk.rebuilds ?? '-'} neighborChunksAvoided=${activeChunk.neighborRebuildsAvoided ?? '-'} seamMargin=${activeChunk.editSeamMarginTiles ?? '-'} tiles`);
+    const texturePool = window.TerrainTileMaterials?.debugSnapshot?.(); // Exposes shared PNG source and GPU sampler reuse on mobile.
+    if (texturePool) lines.push(`Terrain texture pool: unique=${texturePool.sharedTextures} savedLoads=${texturePool.savedLoads} sourceLoads=${texturePool.sourceLoadsStarted} pending=${texturePool.pending} failed=${texturePool.failed} mapMaterials=${texturePool.mapMaterials}`);
     const hitboxDebug = window.__hitboxDebug?.snapshot?.(); // Mobile-readable elevation proof for the Show Hitboxes overlay.
     if (hitboxDebug?.actors?.length) {
       // AI-state suffixes (state/passive/territorial/cfMode/...) — see
@@ -1259,6 +1527,8 @@
         ? `${actor.label}=missing${aiSuffix(actor)}`
         : `${actor.label}=Y${Number(actor.min.y).toFixed(2)}..${Number(actor.max.y).toFixed(2)}${actor.onBranch ? '/branch' : ''}${actor.climbing ? '/climbing' : ''}${aiSuffix(actor)}`).join(' ');
       lines.push(`3D hitboxes: ${actorState}`);
+      try { const sceneLoadLine = window.SceneLoadSummary?.format?.(); if (sceneLoadLine) lines.push(sceneLoadLine); } catch (_) { /* Never block a probe report on an optional summary. */ }
+      try { const glTrap = window.GlErrorTrap?.format?.(); if (glTrap) lines.push(glTrap); } catch (_) { /* Optional GL error trap (?glErrorTrap=1). */ }
     }
     const interactionRay = hitboxDebug?.interactionRay;
     if (interactionRay) {
@@ -1266,6 +1536,8 @@
         ? `Interaction ray: ${interactionRay.targetType || 'target'}${interactionRay.targetId ? ':' + interactionRay.targetId : ''} at ${Number(interactionRay.distanceWorld).toFixed(2)}u${interactionRay.hostile ? ' (attack precedence)' : ''}`
         : `Interaction ray: no 3D hit in ${Number(interactionRay.distanceWorld).toFixed(0)}u`);
     }
+    const targeting = window.InteractionTargeting?.snapshot?.(); // Copyable on-demand diagnostics, never a frame-loop report.
+    if (targeting) lines.push(`Interaction targeting: geometry=${targeting.geometryReady?'ready':'missing'} camera samples=${targeting.cameraSamples} reused=${targeting.cameraCacheHits} box queries=${targeting.boxQueries} mesh queries=${targeting.meshQueries} sight queries=${targeting.sightQueries}`);
     const movementAlignment = hitboxDebug?.movementAlignment; // Toggle-gated camera/body/head ray snapshot rendered as copyable mobile text below.
     if (movementAlignment) {
       if (movementAlignment.error) {
@@ -1283,12 +1555,17 @@
         ? `3D melee ${result.shape || 'collider'}: hit=${result.hit ? 'YES' : 'no'} range=${Number(result.bestDistanceWorld).toFixed(2)}/${Number(result.rangeWorld).toFixed(2)} angle=${Number(result.bestAngleDeg).toFixed(1)}°/${Number(result.halfConeDeg).toFixed(1)}° pitch=${Number(result.pitchDeg).toFixed(1)}° height=${Number(result.halfHeightWorld || 0).toFixed(2)} trails=${meleeDebug.activeTrailCount}`
         : `3D melee: no resolved swing yet; trails=${meleeDebug.activeTrailCount}`);
       lines.push(`Melee trail pool: free=${meleeDebug.pooledTrailCount || 0} created=${meleeDebug.trailMeshesCreated || 0} reused=${meleeDebug.trailMeshesReused || 0} freed=${meleeDebug.trailMeshesDisposed || 0}`); // Mobile-visible proof that successive strikes reuse GPU buffers.
+      const swipeUploads = window.__climbDebug?.coneTrailUploads?.();
+      if (swipeUploads) lines.push(`Swing work: ribbon position writes=${swipeUploads.positions} highlight writes=${swipeUploads.colors} melee grids skipped=${meleeDebug.meleeGridRejects || 0}`);
       const strikeTimes = meleeDebug.strikeCpuMs; // Combat's small snapshot avoids collecting all profiler buckets during live debugging.
       if ((strikeTimes?.enemy?.samples || 0) + (strikeTimes?.player?.samples || 0) > 0)
         lines.push(`Strike CPU peak/last: enemy=${Number(strikeTimes.enemy.max).toFixed(1)}/${Number(strikeTimes.enemy.last).toFixed(1)}ms player=${Number(strikeTimes.player.max).toFixed(1)}/${Number(strikeTimes.player.last).toFixed(1)}ms (Performance Profiler)`);
       const swingPose = window.BanditCombat?.swingPoseCpuMs; // Per-enemy animation cost, also captured on completely missed attacks.
       if (swingPose?.samples) lines.push(`Bandit swing pose CPU peak/last: ${Number(swingPose.peakMs).toFixed(1)}/${Number(swingPose.lastMs).toFixed(1)}ms per bandit (Profiler)`);
     }
+    const combatAfterimageDebug = window.HobunjiDodgeFeedback?.getDebug?.()?.blink?.afterimages; // Manual Pixel Probe only; no diagnostic allocations on combat frames.
+    if (combatAfterimageDebug)
+      lines.push(`Combat afterimages: ${combatAfterimageDebug.enabled ? 'ON' : 'off (default)'} active=${combatAfterimageDebug.active || 0} cached=${combatAfterimageDebug.pooled || 0} created=${combatAfterimageDebug.entriesCreated || 0} reused=${combatAfterimageDebug.entriesReused || 0}`);
     const held = deps.getHeldObjectDebug?.();
     if (held) lines.push(`Held objects: mode=${held.mode} tool=${held.toolVisible ? 'visible' : 'hidden'}/${held.toolParent} item=${held.heldItemVisible ? 'visible' : 'hidden'}/${held.heldItemParent} key=${held.heldItemKey || '-'} drink=${held.drinkAnimating ? `${held.drinkPhase}@${Math.round(held.drinkProgress * 100)}%` : 'idle'}`);
     if (held?.heldItemActionInput?.active) {
@@ -1314,6 +1591,16 @@
       lines.push(`Bandage: ${bandageDebug.active ? 'ACTIVE' : 'idle'} elapsed=${(Number(bandageDebug.elapsedMs || 0) / 1000).toFixed(2)}s/${(Number(bandageDebug.durationMs || 8000) / 1000).toFixed(2)}s hp=${healthNow}/${healthMax} curve=${Math.round(Number(bandageDebug.curveProgress || 0) * 100)}% hands=${bandageDebug.playerHandCaptured ? 'yes' : 'no'} lock=${bandageDebug.actionLocked ? 'yes' : 'no'} last=${bandageEnd} error=${bandageDebug.lastError || '-'}`);
     }
     const selectorDebug = window.ContextualPotionSelector?.diagnostics?.(); // Lets a phone report prove whether the quick Potion Select gesture was classified as a bandage tap.
+    lines.push(`Selector recall: flask=${selectorDebug?.lastFlaskRecipeId || '-'} adventuring=${window.ActionArcUI?.rememberedAdventuringTool?.() || '-'} recentChange=last confirmed selection restored on reopen`);
+    const quickDrink = selectorDebug?.lastSelection; // Existing selector diagnostics expose the exact key and completed outcome.
+    if (quickDrink?.commitPath === 'quick-flask') {
+      const result = selectorDebug.lastRestore;
+      lines.push(`Quick flask: key=${quickDrink.itemKey} active=${window.AlchemyFlasks?.isQuickFlaskActive?.() ? 'yes' : 'no'} prior=${quickDrink.priorSlot || '-'} result=${result ? result.reason : 'readied'} restored=${result?.restored === true ? 'yes' : 'no'} error=${selectorDebug.lastError || '-'}`);
+    }
+    if (quickDrink?.commitPath === 'animated-quick-drink') {
+      const result = selectorDebug.lastRestore;
+      lines.push(`Quick potion: key=${quickDrink.itemKey} active=${window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.() ? 'yes' : 'no'} prior=${quickDrink.priorSlot || '-'} result=${result ? (result.ok ? 'consumed' : 'not-consumed') + '/' + result.reason : 'pending'} returned=${result?.restoredSlot || '-'} error=${selectorDebug.lastError || '-'}`);
+    }
     const tapBandage = selectorDebug?.lastTapBandage; // Most recent tap-routing result, separate from the longer-lived bandage runtime state.
     if (tapBandage) lines.push(`Potion Select bandage tap: started=${tapBandage.started ? 'yes' : 'no'} downFor=${(Number(tapBandage.elapsedMs || 0) / 1000).toFixed(3)}s prior=${tapBandage.priorSlot || '-'} reason=${tapBandage.reason || '-'}`);
     if (held?.npcDrinkInteractions?.length) {
@@ -1391,7 +1678,19 @@
       const mats = Array.isArray(o.material) ? o.material : [o.material];
       const hitPointText = hit.point ? ` world=(${hit.point.x.toFixed(3)},${hit.point.y.toFixed(3)},${hit.point.z.toFixed(3)})` : ''; // Used to compare exact foot and water intersections along this screen ray.
       lines.push(`${i}. "${o.name || '(unnamed)'}" dist=${hit.distance.toFixed(3)}${hitPointText} visible=${o.visible} renderOrder=${o.renderOrder}`);
-      if (hit.point && (o.userData?.terrainRenderChunk || o.userData?.wildernessGlobalPathGround || o.userData?.cameraObstacle)) {
+      if (o.userData?.retainNaturalSurfaceShellOutline || o.userData?.facetedSurfaceTextureOutline) {
+        lines.push(`     natural surface outline: shell=${(o.layers.mask & (1 << 1)) !== 0} policy=${o.userData.retainNaturalSurfaceShellOutline ? 'rounded stone' : 'faceted texture'}`);
+      }
+      if (o.userData?.hobunjiGroundXray) {
+        const xray = window.HeldObjectRenderOrder?.classify?.(o); // Diagnostic uses the same semantic classification as the actual replay.
+        lines.push(`     mesa ground: batched=${!!o.userData?.plateauMesaRenderBatch} xray=${xray?.ground === true} registered=${o.userData?.hobunjiHeldGroundReplay === true} materialSlots=${mats.length}`);
+      }
+      if (o.userData?.mapEditorTerrain) {
+        const terrainMaterial = mats.find(m => m?.userData?.terrainKey) || mats[0]; // Exact material bucket from TerrainTileMaterials, not a guessed color.
+        const xray = window.HeldObjectRenderOrder?.classify?.(o); // The same ground predicate used by actual held-object replay.
+        lines.push(`     terrain floor: bucket=${terrainMaterial?.userData?.terrainKey || '-'} PNG=${!!terrainMaterial?.map} texture=${terrainMaterial?.userData?.hobunjiTerrainTextureStatus || 'default'} xray=${xray?.ground === true} registered=${o.userData?.hobunjiHeldGroundReplay === true}`);
+      }
+      if (hit.point && (o.userData?.terrainRenderChunk || o.userData?.wildernessGlobalPathGround || o.userData?.cameraObstacle || o.userData?.plateauMesaRenderBatch)) {
         const tileC = Math.floor(hit.point.x), tileR = Math.floor(hit.point.z); // Used to correlate a mobile terrain hit with its live tile metadata.
         const tileDebug = o.userData?.terrainTileDebug?.(tileC, tileR); // Used to expose route exclusion state without requiring desktop devtools.
         lines.push(`     terrain hit: world=(${hit.point.x.toFixed(3)},${hit.point.y.toFixed(3)},${hit.point.z.toFixed(3)}) tile=(${tileC},${tileR}) face=${hit.faceIndex ?? '-'} materialSlot=${hit.face?.materialIndex ?? '-'}${tileDebug ? ` tileState=${JSON.stringify(tileDebug)}` : ''}`);
@@ -1473,14 +1772,31 @@
       if (framing) lines.push(`Shoulder framing: species=${framing.speciesId || '-'} center=${framing.targetSource || '-'} headY=${Number(framing.headHeightTiles || 0).toFixed(3)} neckY=${Number(framing.neckHeightTiles || 0).toFixed(3)} targetOffset=${Number(framing.resolvedTargetYOffsetTiles || 0).toFixed(3)}; ${framing.latestChange || ''}`);
     }
 
-    const shoulderPetLines = _pixelProbeShoulderPetLines(hits);
-    if (shoulderPetLines) lines.push(...shoulderPetLines);
+    const melodyCamera=window.MelodyCameraFraming?.debugSnapshot?.(); // Mobile-only readout; gameplay samples only the active plate's owned glyphs.
+    if(melodyCamera?.registered){
+      const f=melodyCamera.framing||{};
+      lines.push('Melody camera: '+(melodyCamera.active?'found note '+(melodyCamera.triggerNote+1):'searching')
+        +' groups='+melodyCamera.registered+' shown='+melodyCamera.notes
+        +' zoom='+Number(f.distanceScale||1).toFixed(2)+' fov+'+Number(f.fovExtra||0).toFixed(1)
+        +' lift='+Number(f.offsetY||0).toFixed(2)+' fitLimited='+(melodyCamera.fitLimited?'yes':'no')
+        +' status='+melodyCamera.reason);
+    }
+
+    const companionYawLines = _pixelProbeCompanionYawLines(hits); // Tap a ground Nelk to inspect its actual paper-fold state on mobile.
+    if (companionYawLines) lines.push(...companionYawLines);
 
     const npcSchedulingLines = _pixelProbeNpcSchedulingLines(hits);
     if (npcSchedulingLines) lines.push(...npcSchedulingLines);
 
-    const transformDumpLines = await _pixelProbeTransformDumpLines(hits);
-    if (transformDumpLines) lines.push(...transformDumpLines);
+    try {
+      const rigLines = await rigDiagnostics?.captureTransformLines(rigOwner, {
+        toolHolder: deps.toolHolder,
+        readLegLine: () => _pixelProbeLegFacingLine(_pixelProbeLegFacingDebug()),
+      });
+      if (rigLines) lines.push(...rigLines);
+    } catch (error) {
+      lines.push('Character rig diagnostics unavailable: ' + String(error?.message || error));
+    }
 
     if (blendCheck) {
       lines.push('');
@@ -1508,8 +1824,7 @@
     const flickerSamples = [];
     const facingSamples = []; // Parallel 45-frame transform trace correlated one-to-one with flickerSamples.
     try {
-      const glF = renderer.getContext();
-      const bufF = new Uint8Array(4);
+
       // Races requestAnimationFrame against a plain timer so a tab where
       // rAF is throttled or never fires (some headless/backgrounded
       // contexts) can't hang this diagnostic indefinitely — it just
@@ -1523,8 +1838,8 @@
       const captureStart = Date.now();
       for (let i = 0; i < 45 && (Date.now() - captureStart) < 8000; i++) {
         await nextTick();
-        glF.readPixels(fbX, fbY, 1, 1, glF.RGBA, glF.UNSIGNED_BYTE, bufF);
-        const color = [bufF[0], bufF[1], bufF[2], bufF[3]]; // Frozen before the reused readPixels buffer changes next frame.
+        const bufF = (await readFramebufferPixel(fbX, fbY).catch(() => null)) || [0, 0, 0, 0];
+        const color = [bufF[0], bufF[1], bufF[2], bufF[3]];
         flickerSamples.push(color);
         facingSamples.push({
           color,
@@ -1532,7 +1847,6 @@
           facing: _pixelProbeCurrentFacingDebug(),
           drunk: window.HobunjiDrunkWalk?.getDebug?.() || null,
           composer: window.PlayerBodyTransformComposer?.getDebug?.() || null,
-          shoulderPetTransform: _pixelProbeShoulderPetTransformDebug(),
         });
       }
     } catch (e) { /* best-effort — the rest of the report still stands without it */ }
@@ -1583,6 +1897,26 @@
       }
     }
 
+    // The hand domain owns formatting; Pixel Probe owns the only report publication.
+    try {
+      const handLines = window.HobunjiHandPixelProbeDiagnostics?.formatReportLines?.();
+      if (Array.isArray(handLines)) lines.push(...handLines);
+    } catch (error) {
+      lines.push('Procedural hand diagnostics unavailable: ' + String(error?.message || error));
+    }
+    try {
+      const terrainLines = window.NaturalSurfaceStretchPostJigsaw?.formatReportLines?.(); // Terrain owns formatting for the copyable report.
+      if (Array.isArray(terrainLines)) lines.push(...terrainLines);
+    } catch (error) {
+      lines.push('Terrain surface diagnostics unavailable: ' + String(error?.message || error));
+    }
+    try {
+      const ruinLines = window.DevRandomRuinCollisionPrecision?.formatReportLines?.(); // Ruin collision owns the occupancy report.
+      if (Array.isArray(ruinLines)) lines.push(...ruinLines);
+    } catch (error) {
+      lines.push('Ruin occupancy diagnostics unavailable: ' + String(error?.message || error));
+    }
+    if (finishDomainReports) lines.push(...finishDomainReports());
     const resultEl = document.getElementById('debugProbeResult');
     if (resultEl) resultEl.textContent = lines.join('\n');
     const screenshotEl = document.getElementById('debugProbeScreenshot');
@@ -1603,13 +1937,15 @@
   }
 
   document.getElementById('debugProbeArmBtn')?.addEventListener('click', () => armPixelProbe());
+  document.getElementById('debugProbeRecordBtn')?.addEventListener('click', () => toggleFreeRecording());
   document.getElementById('debugRigTransformDumpBtn')?.addEventListener('click', () => dumpRuntimeRigTransforms());
   // Full root-relative rig dump (js/rig-transform-dump.js): text for reading plus a JSON block the Attack Animation Editor's diff box accepts.
   document.getElementById('debugFullRigDumpBtn')?.addEventListener('click', async () => {
     const api = window.HobunjiRigDump;
     if (!api) { deps.showToast?.('Rig dump module not loaded.', false); return; }
     const { dumps, text } = await api.dumpGame(2);
-    const report = `${text}\n\n--- JSON (paste into the Attack Animation Editor "Compare with game dump" box) ---\n${JSON.stringify(dumps)}`;
+    const ownership = window.ActorRigCompositor?.getDebug?.() || null; // Snapshot shared pose owners at the same visible rig-dump boundary.
+    const report = `${text}\n\n--- Rig transform ownership / possible leaks ---\n${JSON.stringify(ownership)}\n\n--- JSON (paste into the Attack Animation Editor "Compare with game dump" box) ---\n${JSON.stringify(dumps)}`;
     const resultEl = document.getElementById('debugProbeResult');
     if (resultEl) resultEl.textContent = report;
     const screenshotEl = document.getElementById('debugProbeScreenshot');
@@ -1617,7 +1953,24 @@
     _setDebugView('probe');
     deps.showToast?.(`Full rig dumped for ${dumps.length} character(s) — Copy exports it.`, true);
   });
-  document.getElementById('pixelProbeCancelBtn')?.addEventListener('click', () => disarmPixelProbe());
+  const probeCancel = document.getElementById('pixelProbeCancelBtn'); // Reuse the existing HUD button styling and placement.
+  if (probeCancel) {
+    const recordButton = probeCancel.cloneNode(false);
+    recordButton.id = 'pixelProbeRecordBtn';
+    recordButton.type = 'button';
+    recordButton.textContent = 'Free controls';
+    recordButton.style.color = '#a3e635';
+    recordButton.style.background = 'rgba(163,230,53,.15)';
+    recordButton.style.borderColor = 'rgba(163,230,53,.4)';
+    probeCancel.before(recordButton);
+    for (const button of [recordButton, probeCancel]) {
+      for (const type of ['pointerdown', 'pointerup', 'touchstart', 'touchend']) {
+        button.addEventListener(type, event => event.stopPropagation());
+      }
+    }
+    recordButton.addEventListener('click', event => { event.stopPropagation(); toggleFreeRecording(); });
+    probeCancel.addEventListener('click', event => { event.stopPropagation(); disarmPixelProbe(); });
+  }
   document.getElementById('debugViewLogBtn')?.addEventListener('click', () => _setDebugView('log'));
   document.getElementById('debugViewProbeBtn')?.addEventListener('click', () => _setDebugView('probe'));
 
@@ -1626,5 +1979,6 @@
     copyPixelProbeResult,
     dumpRuntimeRigTransforms,
     get armed() { return _pixelProbeArmed; },
+    get recording() { return _pixelProbeRecording; }, // Quality governors stand down without blocking gameplay input.
   };
 })();

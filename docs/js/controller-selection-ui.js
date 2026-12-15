@@ -3,7 +3,8 @@
 // Tool Select and Item Select distinguish a tap from a hold: tapping recalls
 // the last-selected tool/item, while holding opens the selector. Utility Menu
 // and Social Actions keep their existing held-selector behavior. Once a selector
-// is open, either analog stick can navigate it and release commits.
+// is open, its physical opener determines the arch navigation stick; release commits.
+// The centered Social Actions wheel retains its existing dual-stick navigation.
 (() => {
   'use strict';
 
@@ -21,12 +22,14 @@
     utilityMenu: Object.freeze({ kind: 'utilities', open: 'openUtilities', step: 'scrollEntries' }),
     socialWheel: Object.freeze({ kind: 'social' }),
   }); // Maps bindable opener actions to the existing selector APIs they own while held.
-  const SELECTOR_ACTION_IDS = Object.freeze(Object.keys(SELECTORS)); // Used each frame to find the first configured selector opener currently held.
+  const SELECTOR_ACTION_IDS = Object.freeze(Object.keys(SELECTORS).filter(id=>id!=='itemSelect')); // Used each frame to find the first configured selector opener currently held.
 
   const state = {
+    inputSource: null, // Original physical controller opener; router owns its terminal edge.
     activeAction: null,
     kind: null,
     openerCode: null,
+    selectionStick: null, // Captured at open so remapping mid-hold cannot switch the navigation hand.
     padIndex: null,
     lock: null,
     pendingAction: null,
@@ -149,6 +152,7 @@
     state.activeAction = actionId;
     state.kind = selector.kind;
     state.openerCode = openerCode;
+    state.selectionStick = selector.kind === 'social' ? 'either' : stickForOpener(openerCode);
     state.padIndex = pad.index;
     state.lastArchDirection = 0;
     state.nextRepeatAt = 0;
@@ -161,6 +165,7 @@
 
   function finishSelection(commit = true, reason = 'release') {
     if (!state.activeAction) return false;
+    const selectionOwner = `selection:${state.kind}`; // Restore gameplay only if this selector still owns the controller.
     if (state.kind === 'social') {
       window.SocialActionWheel?.close?.(commit);
     } else {
@@ -172,12 +177,17 @@
     state.activeAction = null;
     state.kind = null;
     state.openerCode = null;
+    state.selectionStick = null;
     state.padIndex = null;
     state.lastArchDirection = 0;
     state.nextRepeatAt = 0;
     state.lastStickSource = 'none';
     releaseGameplayLock();
-    window.ControllerInput?.setOwner?.(menuIsActive() ? 'menu' : 'gameplay'); // Hands the pad back to whichever consumer should own it next.
+    // Committing Play instrument synchronously hands the pad to MusicMinigame.
+    // Do not overwrite that owner with gameplay on the very same release frame.
+    if (!musicOwnsController() && (window.ControllerInput?.owner ?? selectionOwner) === selectionOwner) {
+      window.ControllerInput?.setOwner?.(menuIsActive() ? 'menu' : 'gameplay');
+    }
     return true;
   }
 
@@ -195,18 +205,20 @@
     return picked;
   }
 
-  function strongestHorizontalDirection(pad) {
-    const leftX = axis(pad, 0); // Used by arch navigation so the left stick can step the same selector as the right stick.
-    const rightX = axis(pad, 2); // Used by arch navigation so the right stick remains equally valid without an authored mode shift.
-    const picked = Math.abs(rightX) > Math.abs(leftX)
-      ? { value: rightX, source: 'right' }
-      : { value: leftX, source: 'left' }; // Chooses one direction when both sticks are moved, avoiding double-steps in a single frame.
-    if (Math.abs(picked.value) < STICK_PRESS) {
+  function stickForOpener(code) {
+    // Face buttons, Start/Menu and right-stick presses/directions occupy the right thumb.
+    // Shoulder/trigger controls retain their established right-stick navigation convention.
+    return /^(?:controller:)?(?:Button(?:[0-3]|9|11)|RightStick(?:Left|Right|Up|Down))$/.test(code || '') ? 'left' : 'right';
+  }
+
+  function selectedHorizontalDirection(pad) {
+    const value = axis(pad, state.selectionStick === 'left' ? 0 : 2); // Only the opener-selected hand can step an arch.
+    if (Math.abs(value) < STICK_PRESS) {
       state.lastStickSource = 'none';
       return 0;
     }
-    state.lastStickSource = picked.source;
-    return picked.value < 0 ? -1 : 1;
+    state.lastStickSource = state.selectionStick;
+    return value < 0 ? -1 : 1;
   }
 
   function stepArch(direction) {
@@ -218,8 +230,21 @@
     return result !== false;
   }
 
+  function stepItemCategoryButtons(frame) {
+    const mode = sharedArch()?.currentMode?.(); // Both portions of the combined tool/item selector share the original opener.
+    if (!((state.kind === 'tool' && (mode === 'tool' || mode === 'item')) || (state.kind === 'item' && mode === 'item'))) return false;
+    const previousPressed = state.openerCode !== 'Button0' && frame.pressed?.has?.('Button0'); // A jumps to the preceding owned category while Item Select remains held.
+    const nextPressed = state.openerCode !== 'Button3' && frame.pressed?.has?.('Button3'); // Y jumps to the following owned category without swapping weapons.
+    if (Boolean(previousPressed) === Boolean(nextPressed)) return false; // Ignore simultaneous A+Y and ordinary frames.
+    const direction = previousPressed ? -1 : 1; // Shared with desktop clicks and the stacked touch arrows.
+    const moved = sharedArch()?.jumpItemCategory?.(direction);
+    state.lastInput = moved ? `itemSelect ${previousPressed ? 'A previous' : 'Y next'} category` : 'itemSelect category unchanged';
+    state.lastArchDirection = 0; state.nextRepeatAt = 0; // A face-button jump must not inherit a held stick's auto-repeat.
+    return true;
+  }
+
   function updateArch(frame, pad, now) {
-    const direction = strongestHorizontalDirection(pad); // Used as a digital left/right channel for every corner arch regardless of which stick supplied it.
+    const direction = selectedHorizontalDirection(pad); // Digital left/right from the one stick assigned to this hold.
     if (!direction) {
       state.lastArchDirection = 0;
       state.nextRepeatAt = 0;
@@ -266,27 +291,50 @@
     return null;
   }
 
+  function endRoutedSelection(commit, reason) {
+    const source=state.inputSource;
+    if(!source)return false;
+    return window.GameplayInputRouter.routePhysical(null,commit?'release':'cancel',{source,reason});
+  }
+
+  function beginRoutedSelection(pressed,pad,now) {
+    const source='controller-selector:'+pad.index+':'+pressed.code; // Distinguishes the selector's modal owner from ordinary gameplay.
+    return window.GameplayInputRouter.routePhysical(pressed.actionId,'press',{source},(actionId,phase,detail)=>{
+      if(phase==='press'){
+        state.inputSource=source;
+        const started=TAP_RECALL_ACTION_IDS.has(actionId)?beginPendingTapHold(actionId,pad,pressed.code,now):beginSelection(actionId,pad,pressed.code);
+        if(!started)state.inputSource=null;
+        return started;
+      }
+      state.inputSource=null;
+      if(state.pendingAction){
+        const pending=state.pendingAction;
+        clearPending(detail.reason||phase);
+        if(phase==='release')recallTappedSelection(pending);
+      }else if(state.activeAction)finishSelection(phase==='release',detail.reason||phase);
+      return true;
+    });
+  }
+
   function updatePendingTapHold(frame, pad) {
     if (!state.pendingAction) return false;
     if (state.pendingPadIndex !== null && pad.index !== state.pendingPadIndex) {
-      clearPending('cancelled (controller changed)');
+      endRoutedSelection(false,'controller changed');
       return true;
     }
     if (menuIsActive() || musicOwnsController()) {
-      clearPending(`cancelled (${menuIsActive() ? 'menu opened' : 'music opened'})`);
+      endRoutedSelection(false,menuIsActive()?'menu opened':'music opened');
       return true;
     }
     if (!isDown(frame, state.pendingCode)) {
-      const actionId = state.pendingAction; // Used after clearPending() so a release can still execute the intended recall action.
-      clearPending('released as tap');
-      recallTappedSelection(actionId);
+      endRoutedSelection(true,'released as tap');
       return true;
     }
-    if (frame.now - state.pendingStartedAt >= TAP_HOLD_THRESHOLD_MS) {
+    if (frame.now - state.pendingStartedAt >= (window.InputHoldTiming?.thresholdMs?.(TAP_HOLD_THRESHOLD_MS) ?? TAP_HOLD_THRESHOLD_MS)) {
       const actionId = state.pendingAction; // Used to transfer the exact pending action into the existing held-selector path.
       const openerCode = state.pendingCode; // Used to keep release paired with the physical binding that began this gesture.
       clearPending('promoted to hold');
-      if (!beginSelection(actionId, pad, openerCode)) state.lastInput = `${actionId} hold failed to open`;
+      if (!beginSelection(actionId, pad, openerCode)) { endRoutedSelection(false,'hold failed to open'); state.lastInput = `${actionId} hold failed to open`; }
       return true;
     }
     return true;
@@ -297,12 +345,26 @@
   // resolved once for this frame before we were called.
   function onControllerFrame(frame) {
     const pad = frame.pad;
-    if (!pad) {
-      if (state.activeAction) finishSelection(false, 'controller disconnected');
-      if (state.pendingAction) clearPending('cancelled (controller disconnected)');
+    if (!pad || frame.focused===false) {
+      endRoutedSelection(false,pad?'controller focus lost':'controller disconnected');
       state.suppressedCarryToolSelectCode = null;
       state.suppressedCarryPadIndex = null;
       return; // Nothing below can do anything without a pad.
+    }
+
+    // A modal owner (lockpicking, music, loading, etc.) has exclusive input.
+    // Pending taps still belong to gameplay; held wheels own only their own selection mode.
+    if(window._desktopSelectionArc?.currentMode?.()==='entries:action-overflow'||window._desktopSelectionArc?.entryControllerStick?.()){
+      if(state.pendingAction)endRoutedSelection(false,'world wheel opened');
+      return; // A second controller selector must never steal an already opened held world wheel.
+    }
+    const expectedOwner = state.activeAction ? `selection:${state.kind}` : 'gameplay'; // Controller registry owner allowed to drive this selector.
+    const actualOwner = window.ControllerInput?.owner ?? expectedOwner; // Read live ownership, not a frame-start snapshot.
+    if (actualOwner !== expectedOwner) {
+      endRoutedSelection(false, `controller owned by ${actualOwner}`);
+      state.suppressedCarryToolSelectCode = null;
+      state.suppressedCarryPadIndex = null;
+      return;
     }
 
     if (state.suppressedCarryToolSelectCode) {
@@ -322,14 +384,14 @@
     if (state.activeAction) {
       // A held gesture stays pinned to the pad that started it.
       if (state.padIndex !== null && pad.index !== state.padIndex) {
-        finishSelection(false, 'controller changed');
+        endRoutedSelection(false,'controller changed');
       } else if (menuIsActive() || musicOwnsController()) {
-        finishSelection(false, menuIsActive() ? 'menu opened' : 'music opened');
+        endRoutedSelection(false,menuIsActive()?'menu opened':'music opened');
       } else if (!isDown(frame, state.openerCode)) {
-        finishSelection(true, 'opener released');
+        endRoutedSelection(true,'opener released');
       } else if (state.kind === 'social') {
         updateSocial(pad);
-      } else {
+      } else if (!stepItemCategoryButtons(frame)) {
         updateArch(frame, pad, frame.now);
       }
       return;
@@ -344,6 +406,7 @@
       state.preferredPadIndex = pad.index;
       const pressed = firstPressedSelector(frame); // Resolves semantic selector ownership from the player's current configured binding.
       if (pressed) {
+        if (frame.pressed?.has?.(pressed.code) && window.InputBindings?.routeControllerWorldPress?.(pressed.code)) return;
         // Both this selector and game.js inspect the same physical Tool Select
         // key; reserve a new Shattercask pickup for the gameplay dispatcher.
         if (pressed.actionId === 'toolSelect' && frame.pressed?.has?.(pressed.code)
@@ -353,8 +416,7 @@
           state.lastInput = 'Shattercask pickup reserved Tool Select';
           return;
         }
-        if (TAP_RECALL_ACTION_IDS.has(pressed.actionId)) beginPendingTapHold(pressed.actionId, pad, pressed.code, frame.now);
-        else beginSelection(pressed.actionId, pad, pressed.code);
+        if(frame.pressed?.has?.(pressed.code))beginRoutedSelection(pressed,pad,frame.now);
       }
     }
   }
@@ -364,6 +426,7 @@
       activeAction: state.activeAction,
       kind: state.kind,
       openerCode: state.openerCode,
+      selectionStick: state.selectionStick, // In-page diagnostics show the assigned hand even while centered.
       padIndex: state.padIndex,
       pendingAction: state.pendingAction,
       pendingCode: state.pendingCode,
@@ -375,6 +438,7 @@
       suppressedCarryToolSelectCode: state.suppressedCarryToolSelectCode, // Mobile debug report distinguishes contextual pickup from a stuck selector.
       sharedFrameSubscribed: !!unsubscribe,
       menuActive: menuIsActive(),
+      controllerOwner: window.ControllerInput?.owner ?? null, // Mobile diagnostics show why gameplay selectors are suspended.
       bindings: Object.fromEntries(SELECTOR_ACTION_IDS.map(actionId => [actionId, bindingFor(actionId)])),
     };
   }
@@ -382,7 +446,7 @@
   function showDebug() {
     const snapshot = debugSnapshot(); // Used to provide an in-page/mobile-friendly diagnostic without requiring the browser console.
     const selectorState = snapshot.activeAction || (snapshot.pendingAction ? `${snapshot.pendingAction}:pending` : 'idle'); // Used to expose tap-vs-hold state in the existing one-line debug toast.
-    const text = `Controller selector: ${selectorState} | pad=${snapshot.padIndex ?? snapshot.pendingPadIndex ?? '-'} | stick=${snapshot.lastStickSource} | ${snapshot.lastInput}`;
+    const text = `Controller selector: ${selectorState} | pad=${snapshot.padIndex ?? snapshot.pendingPadIndex ?? '-'} | stick=${snapshot.selectionStick || '-'} (input=${snapshot.lastStickSource}) | ${snapshot.lastInput}`;
     const existing = document.getElementById('controllerSelectionDebugToast'); // Reused between taps so debug output never accumulates DOM nodes.
     const output = existing || document.createElement('output');
     output.id = 'controllerSelectionDebugToast';
@@ -395,8 +459,7 @@
   }
 
   function cancelSelection(reason = 'external cancel') {
-    if (state.pendingAction) return clearPending(reason);
-    return finishSelection(false, reason);
+    return endRoutedSelection(false,reason);
   }
 
   window.addEventListener('blur', () => { cancelSelection('window blur'); });
@@ -407,6 +470,7 @@
 
   window.ControllerSelectionUI = {
     installed: true,
+    stickForOpener,
     get active() { return Boolean(state.activeAction || state.pendingAction); },
     cancel: () => cancelSelection('external cancel'),
     getDebug: debugSnapshot,

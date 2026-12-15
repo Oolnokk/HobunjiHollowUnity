@@ -111,6 +111,7 @@ async function main() {
     itemIconForKey: () => '🟫',
     corpseObjects: new Set(),
     despawnCreature() {},
+    scheduleLootMemberSave() {}, // Stub the game-owned idle member-save scheduler in the extracted production corpse function.
   });
   const corpseSource = gameSource.slice(corpseStart, corpseEnd); // Keep the extracted production implementation available for failure diagnostics.
   vm.runInContext(corpseSource, corpseContext, { filename: 'game-corpse-interaction.js' });
@@ -134,7 +135,9 @@ async function main() {
       genotype: { base: { color: '#776655' }, belly: { enabled: true, copies: 2, color: '#aabbcc' } },
     }; // The corpse action should snapshot this particular wild animal's coat without rerolling it.
     const corpse = corpseContext.makeCorpseWorldObject(creature);
-    assert.equal(lootCorpseWithSourceDiagnostics(corpse).ok, true, creatureKey + ' corpse must be lootable');
+    const result = lootCorpseWithSourceDiagnostics(corpse);
+    assert.equal(result.ok, true, creatureKey + ' corpse must be lootable');
+    assert.equal(result.deferMemberSave, true, 'butchering skips the generic immediate world-save');
     assert.equal(corpseInventory[hideKey], beforeCount + 1, creatureKey + ' corpse must award one hide into Pack');
     const record = windowStub.AnimalHides.groupsFor(hideKey, corpseInventory[hideKey])
       .map(group => group.hideRecord).find(hide => hide?.sourceKind === creatureKey);
@@ -152,6 +155,47 @@ async function main() {
     assert((corpseInventory.uumkaoiiShell || 0) > before, creatureKey + ' corpse must award shell to Pack');
   }
   assert.equal(windowStub.AnimalHides.getDebug().pack.uumkaoiiShell, undefined, 'Shell loot does not create hide metadata');
+
+  // Actual corpse interaction must bridge new wild creature definitions into both the
+  // inventory and AnimalHides provenance, not just have populated JSON loot pools.
+  for (const [kind, poolId, meatKey, hideKey, bonusLootPool] of [
+    ['nazgraku', 'creature_nazgraku', 'nazgrakuMeat', 'nazgrakuHide', null],
+    ['pingdort', 'creature_pingdort', 'pingdortMeat', 'pingdortHide', null],
+    ['tzatzul', 'mixedCrateTreasurePuzzle', 'tzatzulMeat', 'tzatzulHide', 'creature_tzatzul'],
+    ['tzatzul-hatchling', 'creature_tzatzul_hatchling', 'tzatzulMeat', 'tzatzulHide', null],
+  ]) {
+    const meatBefore = corpseInventory[meatKey] || 0, hideBefore = corpseInventory[hideKey] || 0;
+    const creature = {
+      id: 'test-' + kind, creatureKey: kind,
+      def: { label: kind, lootPool: poolId, ...(bonusLootPool ? { bonusLootPool } : {}) },
+      genotype: { base: { color: '#776655' } },
+      tzatzulIdentity: { tintHex: '#718bc2' },
+    }; // The adult alone has its two-source hoard+butcher roll.
+    const corpse = corpseContext.makeCorpseWorldObject(creature);
+    assert.equal(lootCorpseWithSourceDiagnostics(corpse).ok, true, kind + ' corpse is lootable');
+    assert((corpseInventory[meatKey] || 0) > meatBefore, kind + ' awards meat through the real corpse action');
+    assert((corpseInventory[hideKey] || 0) > hideBefore, kind + ' awards hide through the real corpse action');
+    const record = windowStub.AnimalHides.groupsFor(hideKey, corpseInventory[hideKey])
+      .map(group => group.hideRecord).find(hide => hide?.sourceKind === kind);
+    assert(record, kind + ' hide retains species provenance');
+    if (kind.startsWith('tzatzul'))
+      assert.equal(record.appearance.baseColor, '#718bc2', kind + ' skin retains this exact bird tint');
+  }
+
+  const skeeriPalette = {body:'#695168',pattern:'#8f718f',eyes:'#da31ff'}; // Individual encounter dyes persist on butchering.
+  const skeeriCorpse = {id:'test-skeeri',creatureKey:'skeeri-medium',
+    skeeriPalette,def:{label:'Skeeri',lootPool:'creature_skeeri-medium'}};
+  const skeeriLoot = lootCorpseWithSourceDiagnostics(corpseContext.makeCorpseWorldObject(skeeriCorpse));
+  assert.equal(skeeriLoot.ok,true,'Skeeri retain the existing corpse interaction');
+  assert((corpseInventory.skeeriMeat||0)>=2,'Skeeri meat enters Pack');
+  assert.equal(corpseInventory.skeeriHide,1,'Skeeri hide enters Pack');
+  const skeeriHide = windowStub.AnimalHides.groupsFor('skeeriHide',corpseInventory.skeeriHide)[0].hideRecord;
+  assert.equal(skeeriHide.appearance.baseColor,skeeriPalette.body,'hide remembers the bird\'s fur');
+  assert.equal(skeeriHide.appearance.colors[1].color,skeeriPalette.pattern,'hide remembers its markings');
+  const skeeriWithLegacyGenes={...skeeriCorpse,genotype:{base:{color:'#112233'}}};
+  const dyedHide=windowStub.AnimalHides.makeRecord('skeeriHide',skeeriWithLegacyGenes,26); // Palette wins over any incidental genotype attached by a generic factory.
+  assert.equal(dyedHide.appearance.baseColor,skeeriPalette.body,'the live Skeeri fur, not a generic genotype, determines hide appearance');
+  assert.equal(dyedHide.appearance.colors[1].color,skeeriPalette.pattern,'Skeeri markings survive a preexisting genotype record');
 
   console.log('Wildlife shell, genotype hides and fur-hood crafting integration regression passed.');
 }

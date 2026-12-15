@@ -160,17 +160,22 @@ assert.equal(selectStance('weapon', 'hatchet', {}), lightPose);
 // Run the production sync ordering with a matrix owner that marks its bake.
 assert.match(visualSource, /function syncAssemblyLayers\(/, 'the shared flail/layer duplicate renderer remains installed');
 const syncStart = visualSource.indexOf('  function syncNow(');
-const syncEnd = visualSource.indexOf('  function transformSocketForHand(', syncStart);
+const syncEnd = visualSource.indexOf('\n  }', syncStart) + '\n  }'.length;
+const gestureStart = visualSource.indexOf('  function applyQuickThrowGesture('); // Include the real idle-fast-path helper, not a stub.
+const gestureEnd = visualSource.indexOf('\n  }', gestureStart) + '\n  }'.length;
+const syncAndGesture = visualSource.slice(gestureStart, gestureEnd) + '\n(' + visualSource.slice(syncStart, syncEnd).trim() + ')'; // Stop at syncNow itself; adjacent wrist helpers are not part of this function.
 for (const editor of [true, false]) {
   const operations = [];
   class Vector { clone() { return new Vector(); } copy() { return this; } set() { return this; } multiplyScalar() { return this; } }
   class Quaternion { identity() { return this; } slerp() { return this; } }
   const plane = { position: new Vector(), quaternion: new Quaternion(), updateWorldMatrix() { operations.push('editor-bake'); } };
-  const holder = { updateMatrixWorld() { operations.push('game-bake'); } };
+  const leanFlags = []; // holderPassSkipsCopies as the holder bake saw it (lean sync: the copy roots are re-posed and updated after it).
+  const holder = { updateMatrixWorld() { operations.push('game-bake'); leanFlags.push(syncScope.holderPassSkipsCopies); } };
   const root = () => ({ updateMatrixWorld() { operations.push('root-world'); } });
   const context = { visual: {}, plane, holder };
   const current = { ...context, mainRoot: root(), offRoot: root() };
-  const sync = vm.runInNewContext(`(${visualSource.slice(syncStart, syncEnd).trim()})`, {
+  const syncScope = {
+    stats: { syncs: 0, solveReuses: 0 }, leanSync: true, holderPassSkipsCopies: false,
     states: new Map([['player', current]]), PLAYER_KEY: 'player', keyFor: () => 'player', teardown() {}, buildState() { throw new Error('the player state already exists'); }, editorOffhandAuthoring: false, currentContext: () => context, currentDualState: () => ({ influence: 1, idleBlend: 1 }), ACTIVE_EPSILON: 0.0001,
     inAttackEditor: () => editor, clamp01: value => value, hideOriginalMaterial() {}, syncAssemblyLayers() {}, // Only stance order is under test; layered sprite copies need real meshes.
     global: { HobunjiWeaponSpriteAssemblies: { syncDualWield: () => false } }, // The isolated sync must supply the new flail-assembly service even with no weapon art.
@@ -180,9 +185,17 @@ for (const editor of [true, false]) {
     },
     setRootToward() {}, applyMainLag() { operations.push('main-pose'); },
     frameScratch: () => ({ offTargetPosition: new Vector(), offTargetQuaternion: new Quaternion() }), // Per-state scratch reused by the every-frame sync.
-  });
+  };
+  const sync = vm.runInNewContext(syncAndGesture, syncScope);
   sync();
   assert.deepEqual(operations, [editor ? 'editor-bake' : 'game-bake', 'idle-pose', 'main-pose', 'root-world', 'root-world']);
+  if (!editor) {
+    assert.deepEqual(leanFlags, [true], 'lean sync: the holder bake skips the copy roots (they are re-posed and updated right after)');
+    assert.equal(syncScope.holderPassSkipsCopies, false, 'and the skip ends with the bake');
+    syncScope.leanSync = false; operations.length = 0; leanFlags.length = 0;
+    sync();
+    assert.deepEqual(leanFlags, [false], 'full sync (Settings off): the holder bake descends into the copies as before');
+  }
 }
 // Authoring the offhand idle stance in the editor: the holder IS the offhand weapon, so the offhand copy is not derived
 // from it any more; the main-hand copy is derived from the holder instead (roles swapped), with no attack lag.
@@ -195,7 +208,8 @@ for (const editor of [true, false]) {
   const context = { visual: {}, plane, holder: {} };
   const current = { ...context, mainRoot: root(), offRoot: root() };
   const poses = { main: { id: 'main' }, offhand: { id: 'offhand' } };
-  const sync = vm.runInNewContext(`(${visualSource.slice(syncStart, syncEnd).trim()})`, {
+  const sync = vm.runInNewContext(syncAndGesture, {
+    stats: { syncs: 0, solveReuses: 0 }, leanSync: true, holderPassSkipsCopies: false,
     states: new Map([['player', current]]), PLAYER_KEY: 'player', keyFor: () => 'player', teardown() {}, buildState() { throw new Error('the player state already exists'); }, editorOffhandAuthoring: true, currentContext: () => context, currentDualState: () => ({ influence: 1, idleBlend: 1 }), ACTIVE_EPSILON: 0.0001,
     inAttackEditor: () => true, clamp01: value => value, hideOriginalMaterial() {}, syncAssemblyLayers() {}, // The authored offhand pose is independent of sprite-copy synchronization.
     global: { HobunjiWeaponSpriteAssemblies: { syncDualWield: () => false } }, // Editor pose fixture has no loaded flail root, but keeps the real dependency boundary.
@@ -300,12 +314,15 @@ for (const name of ['weaponThrowSpin', 'weaponThrowSpearSpin', 'throwFlask', 'co
 assert.equal(heldWindow.animations.drink.poses.windup.dualWield, undefined, 'drink action is unchanged');
 const html = fs.readFileSync('docs/tools/attack-animation-editor/index.html', 'utf8');
 const presetStart = html.indexOf('const TOOL_PRESETS = ['), presetEnd = html.indexOf('\n];', presetStart) + '\n];'.length;
+const poseWindow = {};
+vm.runInNewContext(fs.readFileSync('docs/js/combat/shared-attack-pose.js', 'utf8'), { window: poseWindow });
 const presets = vm.runInNewContext(html.slice(presetStart, presetEnd) + '\nTOOL_PRESETS;', {
   window: {}, defaultPose: () => ({}), neutralPoseFor: () => ({}),
+  SharedAttackPose: poseWindow.SharedAttackPose,
   sharedAttackPoses: id => templateWindow.AttackPoseTemplates.poseFor(id),
 });
 const meleePresets = presets.filter(preset => preset.id.endsWith('_swing'));
-assert.equal(meleePresets.length, 5);
+assert.equal(meleePresets.length, 6); // Torch swing adds an authored melee-sweep preset.
 for (const preset of meleePresets) assertAuthoredFlags(preset, preset.id);
 for (const preset of presets.filter(preset => preset.style === 'ranged')) assert.equal(preset.windup.dualWield, undefined, 'ranged preset flags are unchanged');
 console.log('Independent hand flags, round-trip data, weapon selection, fishing-mace exclusion, and explicitly authored attack poses PASS');

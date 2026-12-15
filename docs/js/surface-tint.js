@@ -112,6 +112,19 @@
       const prior = previousProgramCacheKey ? previousProgramCacheKey() : '';
       return `${prior}|hobunji-${treatment}`;
     };
+    // WebGPURenderer: the same map replacement as a colorNode (js/node-material-ports.js).
+    const ports = window.HobunjiNodePorts;
+    ports?.extend(material, 'setupDiffuseColor', treatment, function surfaceTintNode(builder, base) {
+      if (this.map) {
+        const { vec3, vec4, dot, mix, min, smoothstep } = window.THREE.TSL;
+        const texel = ports.drawnMapSample().toVar();
+        const tint = ports.fromDrawn(new THREE.Color(1, 1, 1), ({ material: drawn }) => drawn.userData?.surfaceTintColor);
+        const lum = dot(texel.rgb, vec3(0.299, 0.587, 0.114));
+        const shade = preserveTintValue ? min(1, lum.mul(0.8).add(0.7)) : lum.mul(0.8).add(0.7);
+        this.colorNode = vec4(mix(vec3(0), tint.mul(shade), smoothstep(0, 0.15, lum)), texel.a);
+      }
+      return base();
+    });
 
     material.needsUpdate = true;
     stats.materialsPatched++;

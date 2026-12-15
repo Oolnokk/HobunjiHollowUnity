@@ -31,7 +31,7 @@
     const species = entity?.rosterRecord?.appearance?.speciesId || entity?.avatarRef?.speciesId || entity?.speciesId; // Shared humanoid combat shells retain species on their roster.
     if (species === 'ghoul') return 'mastery_ghoul';
     if (species?.includes('skeleton')) return 'mastery_skeleton';
-    if (poolId === 'banditTent') return 'mastery_tent';
+    if (poolId === 'banditTent' || poolId === 'banditChest') return 'mastery_tent';
     if (poolId?.startsWith('dungeonChest_tier')) {
       const theme = context.theme || window.DevRandomRuin?.getState?.()?.theme; // Every ruin chest reads the same theme that selected the lich.
       return theme ? `mastery_${context.boss ? 'final' : 'ruin'}_${theme}` : null;
@@ -47,20 +47,38 @@
     const random = context.random || (() => window.GameRandom?.random?.() ?? Math.random()); // Seeded callers can supply the same event RNG as their other loot.
     const cacheSource = context.masterySource === 'caveCache' || /^mastery_(ruin|final)_/.test(poolId); // Treasure and defeated-foe fortunes never bleed into each other's mastery sources.
     const fortuneId = cacheSource ? 'treasureFortune' : 'battleFortune';
-    const chance = Math.min(1,Math.max(0,Number(config.chance)||0) * (window.FestivalSystem?.fortuneMultiplier?.(fortuneId) || 1)); // The authored base drop chance remains the only source of the probability.
-    if (random() >= chance) { lastMasteryRoll = { poolId, dropped: false, chance, fortuneId }; return {}; }
-    const ranks = Object.entries(config.rankWeights).filter(([, weight]) => Number(weight) > 0); // Weighted rank is rolled only after the single per-source drop chance succeeds.
+    const sourceChance = Number(config.chanceBySource?.[context.sourcePoolId] ?? config.chance) || 0; // A specific source can guarantee its scroll without raising the drop rate for other sources sharing this mastery pool.
+    const guaranteedScroll = config.form === 'scroll' && sourceChance >= 1; // Only the requested scroll sources bypass fortune penalties; tablet drop rules keep their existing behavior.
+    const baseChance = guaranteedScroll ? 1 : Math.min(1, Math.max(0, sourceChance * (window.FestivalSystem?.fortuneMultiplier?.(fortuneId) || 1))); // Ordinary loot retains its authored fortune odds.
+    const chance = context.bonusReward ? Math.sqrt(baseChance) : baseChance; // Chance remains a source-specific configurable probability.
+    if (random() >= chance && chance < 1) { lastMasteryRoll = { poolId, dropped: false, chance, fortuneId }; return {}; }
+    const authoredRanks = Object.entries(config.rankWeights).filter(([, weight]) => Number(weight) > 0); // Keep each source's exclusive rank and lesson availability.
+    const combatSource = /^mastery_(bandit|captain|tent|ruin_|final_|lich_)/.test(poolId); // Leave mine, den, and unrelated lesson progression intact.
+    const progress = combatSource ? (window.EnemyTierProgression?.rewardProgress?.(context.encounterTier ?? context.entity?.banditTier) ?? 0) : 0;
+    const minRank = Math.min(...authoredRanks.map(([rank]) => Number(rank))); // Used to bias ranks within, never outside, the authored pool.
+    const ranks = authoredRanks.map(([rank, weight]) => [rank, (context.bonusReward ? Math.sqrt(Number(weight)) : Number(weight)) * (1 + progress * Math.max(0, Number(rank) - minRank) * 2)]); // Higher available ranks become more common as threat/prosperity increases.
     let roll = random() * ranks.reduce((sum, [, weight]) => sum + Number(weight), 0); // Unnormalized weights preserve the captain's stated 66:33 ratio.
     let rank = Number(ranks.at(-1)?.[0]); // Rounding-safe fallback for the final weighted bucket.
     for (const [value, weight] of ranks) { roll -= Number(weight); if (roll < 0) { rank = Number(value); break; } }
     const entity = context.entity; // A character enemy's melee weapon controls blunt versus sharp; liches instead use their theme family.
     const weaponType = context.damageType || (entity && !entity.isHarlyaoLich ? deps?.weaponDamageTypeForTool?.(entity.def?.weaponKey) || entity.def?.attackTag : null); // Reuse the canonical tool definition lookup, with the combat definition as a fallback.
     const type = ['sharp', 'blunt'].includes(weaponType) ? weaponType : random() < 0.5 ? 'sharp' : 'blunt'; // Containers and non-weapon creatures can supply either damage type.
-    const options = config.effects?.[rank]?.[type] || []; // No cross-pool fallback: a source never silently awards another activity's exclusive effect.
-    const effectId = options[Math.min(options.length - 1, Math.floor(random() * options.length))]; // One concrete effect+rank+damage-type item, never a generic random-unlock scroll.
+    const options = (config.effects?.[rank]?.[type] || []).filter(id => !window.CombatProgression?.isRetiredMasteryEffect?.(id)); // No cross-pool fallback: a source never silently awards another activity's exclusive effect.
+    const bias = config.effectBiasBySource?.[context.sourcePoolId]; // Optional source-specific access to an existing registered lesson without changing its canonical pool.
+    const effectRoll = random(); // Reuse the existing effect draw so seeded rolls and other loot remain stable.
+    let effectId;
+    if (bias?.type === type && bias.ranks?.includes(rank) && bias.effectId && !window.CombatProgression?.isRetiredMasteryEffect?.(bias.effectId) && Number(bias.chance) > 0) {
+      const chance = Math.min(1, Number(bias.chance)); // Used to split the effect draw between the favored lesson and the ordinary options.
+      const others = options.filter(id => id !== bias.effectId); // Keep every other lesson at equal weight within the remaining probability.
+      effectId = effectRoll >= 1 - chance || !others.length
+        ? bias.effectId
+        : others[Math.min(others.length - 1, Math.floor(effectRoll / (1 - chance) * others.length))];
+    } else {
+      effectId = options[Math.min(options.length - 1, Math.floor(effectRoll * options.length))];
+    } // One concrete effect+rank+damage-type item, never a generic random-unlock scroll.
     if (!effectId) { lastMasteryRoll = { poolId, rank, type, error: 'Empty authored mastery pool' }; return {}; }
     const key = window.CombatProgression?.itemKey?.(type, rank, effectId, config.form); // Ordinary inventory persistence stores all lesson metadata in the stable item key.
-    lastMasteryRoll = { poolId, rank, type, effectId, theme: config.theme || null, key, dropped: !!key };
+    lastMasteryRoll = { poolId, rank, type, effectId, theme: config.theme || null, key, dropped: !!key, rewardProgress: progress }; // Included in existing mobile-readable combat diagnostics.
     window.__farmLog?.(`[mastery loot] ${JSON.stringify(lastMasteryRoll)}`, 'combat');
     return key ? { [key]: 1 } : {};
   }
@@ -109,7 +127,7 @@
       weekdays: window.CalendarSystem.currentWeekdayName(),
       seasons: window.CalendarSystem.currentSeason().name,
       weather: deps.calendar.weather,
-      timesOfDay: window.Fishing.timeOfDay(),
+      timesOfDay: window.Fishing?.timeOfDay?.() || null, // A failed fishing-minigame.js download must not abort zone entry (treasure scatter rolls this).
       maps: deps.getCurrentArea(),
       playerSpecies: deps.getPlayerData()?.appearance?.speciesId || '',
     };
@@ -134,12 +152,14 @@
         (desiredTier == null || entry.tier == null || Number(entry.tier) === desiredTier) &&
         Number(entry.weight ?? 1) > 0 && (poolId !== 'puzzleCave' || !!definitions[String(entry.itemKey).replace(/^trinket_/, '')]));
       if (!entries.length) return {};
-      const totalWeight = entries.reduce((sum,entry) => sum+Number(entry.weight ?? 1),0); // Stable configured probability mass.
+      const preference = window.TrinketSystem?.lootWeights?.() || (id => window.TrinketSystem?.lootWeight?.(id) ?? 1); // Snapshot the collection once per exclusive draw.
+      const weight = entry => Number(entry.weight ?? 1) * (String(entry.itemKey).startsWith('trinket_') ? preference(entry.itemKey.slice(8)) : 1); // Collection preference within authored tiers.
+      const totalWeight = entries.reduce((sum,entry) => sum+weight(entry),0);
       const random = typeof context.random === 'function' ? context.random :
         () => window.GameRandom?.random?.() ?? Math.random();
       let pick = Math.max(0,Math.min(.999999999,Number(random()) || 0))*totalWeight;
       for(const entry of entries){
-        pick-=Number(entry.weight ?? 1);
+        pick-=weight(entry);
         if(pick<0)return {[entry.itemKey]:1};
       }
       return {[entries[entries.length-1].itemKey]:1};
@@ -174,6 +194,13 @@
           if (Number.isFinite(Number(amount)) && Number(amount) > 0)
             gained[itemKey] = (gained[itemKey] || 0) + Number(amount);
       }
+      // A creature may carry a separately authored carcass pool in addition to its mixed hoard.
+      // Only the outermost roll grants it: the mixed pool recursively visits its source pools.
+      const bonusId = !parentIds.length ? context.entity?.def?.bonusLootPool : null; // Optional per-corpse pool, currently Tzatzul.
+      if (typeof bonusId === 'string' && bonusId !== poolId && _lootPools[bonusId]) {
+        const bonus = rollLootPool(bonusId, context, [poolId]); // Never recursively reward the hoard as an ordinary corpse product.
+        for (const [key, qty] of Object.entries(bonus)) gained[key] = (gained[key] || 0) + qty;
+      }
       lastMixedRoll = { poolId, selected, availableSources: sources.map(source => source.poolId),
         deferredSources: (Array.isArray(pool.sourcePools) ? pool.sourcePools : []).map(source => source?.poolId)
           .filter(id => id && !sources.some(source => source.poolId === id)),
@@ -186,18 +213,45 @@
     } // Pre-bootstrap and isolated dungeon callers retain the original flat-entry fallback.
     if (pool?.mastery) return rollMasteryPool(poolId, context);
     const masteryPool = masteryPoolForLoot(poolId, context); // Select the semantic source before ordinary pool inheritance obscures its identity.
-    if (!pool) return masteryPool ? rollMasteryPool(masteryPool, context) : {};
+    if (!pool) return masteryPool ? rollMasteryPool(masteryPool, { ...context, sourcePoolId: poolId }) : {}; // Preserve the original loot source for its authored mastery chance override.
     const world = _lootShopWorldState();
-    const eligible = window.ConditionRegistry.rollIndependentEligible(pool.entries || [], world);
+    const entries = pool.entries || [];
+    const candidates = context.excludeTrinkets ? entries.filter(entry => !String(entry.itemKey || '').startsWith('trinket_')) : entries; // Retain equipment exclusivity for bonus rolls.
+    const banditChestProgress = poolId === 'banditChest' ? (window.EnemyTierProgression?.rewardProgress?.(context.encounterTier) ?? 0) : 0; // Shared gold and trinket progression; no unrelated loot tables are modified.
+    const adjustedCandidates = banditChestProgress > 0 ? candidates.map(entry => {
+      const key = String(entry.itemKey || ''); // Lookup only authored trinkets, never change a generic item chance.
+      if (!key.startsWith('trinket_')) return entry;
+      const cost = Number(window.TrinketSystem?.DEFINITIONS?.[key.slice(8)]?.attunementCost) || 1; // Existing combat-curio tier proxy: 1 basic, 2 intermediate, 3 high-end.
+      if (cost <= 1) return entry;
+      const chance = Math.max(0, Math.min(1, Number(entry.chance ?? 1) || 0)); // Preserve disabled drops and guarantees.
+      return { ...entry, chance: Math.min(1, chance * (1 + banditChestProgress * Math.min(2, cost - 1))) };
+    }) : candidates;
+    const bonusCandidates = context.bonusReward ? adjustedCandidates.map(entry => ({ ...entry, chance: Math.sqrt(Math.max(0, Math.min(1, Number(entry.chance ?? 1) || 0))) })) : adjustedCandidates;
+    const trinketCandidates = bonusCandidates.filter(entry => String(entry.itemKey || '').startsWith('trinket_') && Number(entry.chance ?? 1) > 0 && Number(entry.chance ?? 1) < 1 && window.ConditionRegistry?.entryEligible?.(entry, world) !== false); // Eligible non-guaranteed trinkets only.
+    const preference = trinketCandidates.length ? window.TrinketSystem?.lootWeights?.() || (id => window.TrinketSystem?.lootWeight?.(id) ?? 1) : () => 1; // No collection scan for ordinary non-trinket loot.
+    const weights = new Map(trinketCandidates.map(entry => [entry, preference(entry.itemKey.slice(8))]));
+    const originalMass = trinketCandidates.reduce((sum, entry) => sum + Number(entry.chance), 0);
+    const weightedMass = trinketCandidates.reduce((sum, entry) => sum + Number(entry.chance) * weights.get(entry), 0);
+    // Saturated chances cannot absorb further mass. Redistribute the remainder among unsaturated candidates so the expected number of drops is conserved.
+    const probabilities = new Map(); // Used only by independent trinket loot rolls.
+    let remaining = originalMass, mass = weightedMass, pending = trinketCandidates.slice();
+    while (pending.length && mass > 0) {
+      const saturated = pending.filter(entry => Number(entry.chance) * weights.get(entry) * remaining / mass >= 1);
+      if (!saturated.length) { for (const entry of pending) probabilities.set(entry, Number(entry.chance) * weights.get(entry) * remaining / mass); break; }
+      for (const entry of saturated) { probabilities.set(entry, 1); remaining -= 1; mass -= Number(entry.chance) * weights.get(entry); }
+      pending = pending.filter(entry => !probabilities.has(entry));
+    }
+    const biased = probabilities.size ? bonusCandidates.map(entry => probabilities.has(entry) ? { ...entry, chance: Math.max(0, Math.min(1, probabilities.get(entry))) } : entry) : bonusCandidates; // Reallocate expected drops, preserving non-trinket and guaranteed entries.
+    const eligible = window.ConditionRegistry.rollIndependentEligible(biased, world); // Ruin chests select their single equipment reward separately.
     const gained = {};
     for (const entry of eligible) {
       if (entry.kind === 'generator' && entry.generatorKey === 'harlyaoArtifact') {
-        const artifacts = window.ArtifactCollection?.rollArtifacts?.(entry.tier) || {}; // Configured guaranteed batch of weighted Harlyao artifacts, alongside existing optional loot.
+        const artifacts = window.ArtifactCollection?.rollArtifacts?.(entry.tier, 'harlyao', context.bonusReward === true) || {}; // Configured guaranteed batch of weighted Harlyao artifacts, alongside existing optional loot.
         for (const [key, qty] of Object.entries(artifacts)) gained[key] = (gained[key] || 0) + qty;
         continue;
       }
       if (entry.kind === 'generator' && entry.generatorKey === 'dungeonMetalBars' && poolId.startsWith('dungeonChest_tier')) {
-        const bars = window.WildTreasure?.rollTreasureMetalBarLoot?.() || {}; // Shared buried-treasure picker respects Town Value and prefers lower-tier metals.
+        const bars = window.WildTreasure?.rollTreasureMetalBarLoot?.(context.bonusReward === true) || {}; // Shared buried-treasure picker respects Town Value and prefers lower-tier metals.
         for (const [key, qty] of Object.entries(bars)) if (qty > 0) gained[key] = (gained[key] || 0) + qty;
         continue;
       }
@@ -210,9 +264,19 @@
       } else {
         qty = min + Math.floor(window.GameRandom.random() * (max - min + 1));
       }
+      if (entry.itemKey === 'gold' && banditChestProgress > 0) qty = Math.round(qty * (1 + 2 * banditChestProgress)); // At full progression, up to triple the small baseline chest gold.
       if (qty > 0) gained[entry.itemKey] = (gained[entry.itemKey] || 0) + qty;
     }
-    if (masteryPool) Object.assign(gained, rollMasteryPool(masteryPool, context));
+    if (masteryPool) {
+      const masteryContext = { ...context, sourcePoolId: poolId }; // Preserve source-specific chances and fortune for both mastery rolls.
+      let masteryDrops = rollMasteryPool(masteryPool, masteryContext);
+      if (poolId === 'caveSkeletonBody' && !Object.keys(masteryDrops).length) {
+        // Only Mao'ao catacomb grave goods get a second chance at the existing ghoul lessons.
+        // The buried lesson need not match the corpse's weapon; both sharp and blunt tablets are possible.
+        masteryDrops = rollMasteryPool('mastery_ghoul', { ...masteryContext, entity: null });
+      }
+      Object.assign(gained, masteryDrops); // At most one mastery item; ordinary grave goods and other sources remain unchanged.
+    }
     return gained;
   }
 

@@ -18,13 +18,15 @@
 
   // Root Totem config first; shared natural-surface config stays authoritative
   // for Shadewood PNG textures/shading.
-  ensureCompanionScript('HOBUNJI_ROOT_TOTEM_CONFIG', '../config/root-totem-config.js');
+  ensureCompanionScript('HOBUNJI_ROOT_TOTEM_CONFIG', '../config/root-totem-config.js?v=20261204rootTotemHill4');
   ensureCompanionScript('NaturalSurfaceMaterialConfig', '../config/natural-surface-materials.js');
   ensureCompanionScript('NaturalSurfaceMaterials', 'natural-surface-materials.js');
-  ensureCompanionScript('FurnitureVesselRuntime', 'furniture-vessel-runtime.js?v=20261109htzizv1');
-  ensureCompanionScript('FurnitureDecalRuntime', 'furniture-decal-runtime.js?v=20261110tankanring1');
+  ensureCompanionScript('LiveRootGrowth', 'live-root-growth.js?v=20261130wovenNests2');
+  ensureCompanionScript('FurnitureVesselRuntime', 'furniture-vessel-runtime.js?v=20261207arenaLighting1');
+  ensureCompanionScript('FurnitureDecalInk', 'furniture-decal-ink.js?v=20261206h62071f9');
+  ensureCompanionScript('FurnitureDecalRuntime', 'furniture-decal-runtime.js?v=20261205h0064a6a');
   ensureCompanionScript('StructuralWrap', 'structural-wrap.js');
-  ensureCompanionScript('DeadzoneBillboard', 'deadzone-billboard.js?v=20260926a');
+  ensureCompanionScript('DeadzoneBillboard', 'deadzone-billboard.js?v=20261205h9d15550');
   ensureCompanionScript('LocaleCaveRuntime', 'locale-cave-runtime.js');
   // Generic rigid piece animation reuses the Root Totem wind helpers and
   // patches AuthoredFurniture.buildGroup before any live furniture is built.
@@ -55,6 +57,41 @@
     catch (_) { return path; }
   }
   const CAVE_SMALL_GLB_PATH = zoneFeatureAssetUrl('assets/models/cave_small.glb');
+  const BANUBU_LOCALE_ID = 'locale_banubu_shrine'; // Selects only Banubu's authored cave facade for twilight fading.
+  const _banubuCaveMeshes = new Map(); // Map id -> live scene mesh, used by the existing Banubu audio frame task to fade night-only entrances.
+
+  function banubuCaveAlpha(hour = window.CalendarSystem?.getHour?.()) {
+    const h = hour == null ? NaN : Number(hour); // Shared calendar hour drives smooth 3-hour dawn/dusk transitions, independent of fishing's broad time bands.
+    if (!Number.isFinite(h)) return window.Fishing?.timeOfDay?.() === 'night' ? 1 : 0;
+    const t = ((h % 24) + 24) % 24; // Wrapped game hour avoids a visible jump at midnight.
+    if (t >= 20 || t < 5) return 1;
+    if (t < 8) return (8 - t) / 3;
+    if (t < 17) return 0;
+    return (t - 17) / 3;
+  }
+
+  function updateBanubuVisibility(hour) {
+    const alpha = banubuCaveAlpha(hour); // One shared opacity for every mounted instance; no mesh searches or new materials per frame.
+    for (const mesh of _banubuCaveMeshes.values()) {
+      if (!mesh?.parent) continue;
+      mesh.visible = alpha > 0.001;
+      mesh.castShadow = alpha >= 0.999;
+      mesh.userData.cameraObstacle = alpha > 0.05;
+      if (Math.abs((mesh.userData.banubuOpacity ?? -1) - alpha) < 0.001) continue;
+      mesh.userData.banubuOpacity = alpha;
+      for (const material of (Array.isArray(mesh.material) ? mesh.material : [mesh.material])) {
+        if (!material) continue;
+        material.opacity = alpha;
+        const fadeTransparent = alpha < 0.999; // Avoid needless shader recompilation while an existing twilight fade is progressing.
+        if (material.transparent !== fadeTransparent || material.depthWrite === fadeTransparent) {
+          material.transparent = fadeTransparent;
+          material.depthWrite = !fadeTransparent;
+          material.needsUpdate = true;
+        }
+      }
+    }
+    return alpha;
+  }
   const ANIMAL_DEN_ENTRANCE_LOCALE_ID = 'locale_animal_den_entrance'; // Shared Locale Editor document cloned by every procedural den.
   // Cliff-backed dens record which den_entrance template the generator fitted
   // them with (den.entranceTemplateId, see js/den-cliff-placement.js); the
@@ -64,6 +101,10 @@
   const _animalDenEntranceLocalePromises = new Map(); // Template id -> repo-backed request shared across all zone builds.
   const _animalDenEntranceLocales = new Map(); // Template id -> synchronous full template used by den rendering and movement collision after loading.
   const _denFurnitureDataCache = new Map(); // Furniture key -> authored JSON promise reused by every generated den instance.
+  const _denEntranceCollisionCache = new WeakMap(); // Den identity -> translated rectangles, reused by tile queries and rebuilt when geometry/template changes.
+  const _denCollisionStats = { hits: 0, builds: 0, invalidations: 0 }; // On-demand Pixel Probe counters, not per-frame formatting.
+  // Bumped whenever a den's collision state is (re)computed; grid-tile-accessors.js keeps its per-task memo of
+  // den states only while this is unchanged, so any recompute (locale edit, source switch) reaches movement at once.
 
   function denEntranceLocaleId(den) {
     const id = String(den?.entranceTemplateId || ''); // Generator-chosen template; unknown/legacy ids fall back to the shared full-size template.
@@ -73,7 +114,8 @@
   function localAnimalDenEntranceLocale(id = ANIMAL_DEN_ENTRANCE_LOCALE_ID) {
     try {
       if (window.LocalDBOverrides?.getSourceMode?.() !== 'local') return null;
-      const override = window.LocalDBOverrides.getOverride?.('locales');
+      const database = window.LocalDBOverrides; // Runtime cached read avoids JSON.parse for every animal-den collision test.
+      const override = database.getRuntimeOverride ? database.getRuntimeOverride('locales') : database.getOverride?.('locales');
       const locales = Array.isArray(override) ? override : override?.locales;
       return Array.isArray(locales) ? locales.find(locale => locale?.id === id) || null : null;
     } catch (_) { return null; }
@@ -92,13 +134,11 @@
   }
 
   function loadAnimalDenEntranceLocale(id = ANIMAL_DEN_ENTRANCE_LOCALE_ID) {
-    const local = localAnimalDenEntranceLocale(id); // Live Locale Editor override supplies the complete den template during local-db testing.
-    if (local) {
-      _animalDenEntranceLocales.set(id, local);
-      return Promise.resolve(local);
-    }
-    if (_animalDenEntranceLocalePromises.has(id)) return _animalDenEntranceLocalePromises.get(id);
-    if (typeof fetch !== 'function') return Promise.resolve(null); // Headless/unit-test runtimes keep the legacy facade without browser fetch.
+    const local = localAnimalDenEntranceLocale(id); // Live editor data must not replace the repository fallback cache.
+    if (_animalDenEntranceLocalePromises.has(id)) return local ? Promise.resolve(local) : _animalDenEntranceLocalePromises.get(id);
+    if (typeof fetch !== 'function') return Promise.resolve(local); // Headless tests can still read local overrides.
+    // Always preload the repo fallback, including in local mode, so a source
+    // switch cannot accidentally reuse the editor's colliders as repo data.
     const promise = fetch(zoneFeatureAssetUrl(`config/locales/${id}.json`), { cache:'no-store' })
       .then(response => response.ok ? response.json() : null)
       .then(locale => {
@@ -110,7 +150,7 @@
         return null;
       });
     _animalDenEntranceLocalePromises.set(id, promise);
-    return promise;
+    return local ? Promise.resolve(local) : promise;
   }
 
   function loadAllAnimalDenEntranceLocales() {
@@ -187,24 +227,59 @@
   }
 
   function denEntranceCollisionState(den) {
-    const locale = activeAnimalDenEntranceLocale(den); // This den's template supplies cave + furniture collider policies.
-    const transform = denTemplateTransform(den, locale); // Shared placement transform keeps collision aligned with rendered template objects.
-    if (!locale || !transform) return null;
-    const rects = []; // Explicit collider rectangles for all authored den-template objects.
-    let useLegacyCave = true; // Auto/missing cave collision preserves the historical doorway-gap rock collider.
+    if (!den || typeof den !== 'object') return null;
+    const locale = activeAnimalDenEntranceLocale(den); // Runtime override identity changes only after a saved locale edit or source-mode switch.
+    if (!locale) return null;
+    const x = Number(den.x) || 0; // Cache key: den position; relocation must recompute world-space rectangles.
+    const y = Number(den.y) || 0; // Cache key: row position used by denTemplateTransform.
+    const w = Math.max(.1, Number(den.w) || 1); // Cache key: final footprint width affects collider scale.
+    const h = Math.max(.1, Number(den.h) || 1); // Cache key: final footprint height affects collider scale.
+    const templateId = den.entranceTemplateId || null; // Cache key: distinguishes legacy cave shells from authored entrance templates.
+    const mouthX = den.mouthAnchor?.x ?? null; // Cache key: relocation can update the entrance anchor independently of the den footprint.
+    const mouthY = den.mouthAnchor?.y ?? null; // Cache key: same for the entrance row.
+    const cached = _denEntranceCollisionCache.get(den); // Weak ownership means removed zone dens do not remain resident.
+    if (cached && cached.locale === locale && cached.x === x && cached.y === y && cached.w === w && cached.h === h
+      && cached.templateId === templateId && cached.mouthX === mouthX && cached.mouthY === mouthY) {
+      _denCollisionStats.hits++;
+      return cached.state;
+    }
+
+    const transform = denTemplateTransform(den, locale); // Expensive locale-object translation runs only on a cache miss.
+    if (!transform) return null;
+    const rects = []; // Explicit authored cave and furniture colliders, translated to world tiles once per den revision.
+    let useLegacyCave = true; // Historical doorway-gap rock collision is retained for unassigned/auto caves.
+    let minX = x, minY = y, maxX = x + w, maxY = y + h; // Union covers the legacy footprint AND authored furniture outside it.
     for (const object of (locale.objects || [])) {
       const collision = object?.collision;
       const isCave = object === transform.cave;
       if (isCave) {
-        if (!den?.entranceTemplateId || !collision || collision.mode === 'auto') continue; // Only explicitly assigned Locale Editor entrance templates replace the legacy cave collider.
+        if (!den.entranceTemplateId || !collision || collision.mode === 'auto') continue;
         useLegacyCave = false;
       }
       if (!collision || collision.mode === 'auto' || collision.mode === 'none') continue;
       if (collision.mode !== 'footprint' && collision.mode !== 'custom') continue;
-      const rect = denTemplateRect(den, object, collision, transform); // World-space rectangle consumed by movement collision.
-      if (rect) rects.push(rect);
+      const rect = denTemplateRect(den, object, collision, transform); // Uses the same authored shapes as the uncached path.
+      if (rect) {
+        rects.push(rect);
+        minX = Math.min(minX, rect.x);
+        minY = Math.min(minY, rect.y);
+        maxX = Math.max(maxX, rect.x + rect.w);
+        maxY = Math.max(maxY, rect.y + rect.h);
+      }
     }
-    return { useLegacyCave, rects };
+    const state = { useLegacyCave, rects, bounds: { x:minX, y:minY, w:maxX-minX, h:maxY-minY } }; // Conservative broad-phase for GridTileAccessors.
+    _denEntranceCollisionCache.set(den, { locale, x, y, w, h, templateId, mouthX, mouthY, state });
+    _denCollisionStats.builds++;
+    _denCollisionGeneration++;
+    if (cached) _denCollisionStats.invalidations++;
+    return state;
+  }
+
+  let _denCollisionGeneration = 0;
+  function denCollisionGeneration() { return _denCollisionGeneration; }
+
+  function denCollisionDebugSnapshot() {
+    return { ..._denCollisionStats }; // Requested only by Pixel Probe, never allocated during steady-state collision checks.
   }
 
   function denEntranceCollisionFor(den) {
@@ -267,6 +342,11 @@
   // caves multiply this by visual.scale, so visual.scale:2 fills the complete
   // authored footprint while still using the exact den-rendering geometry path.
   const DEN_SIZE_SCALE = 0.5;
+  // Shared by exterior animal dens and the interior exit's full-size den reference.
+  function denFacadeScale(w, h, templateSpan, visual = {}) {
+    const base = (Math.min(w, h) / templateSpan) * DEN_SIZE_SCALE * Math.max(.05, Number(visual.scale) || 1);
+    return ['scaleX','scaleY','scaleZ'].map(key => base * Math.max(.05, Number(visual[key]) || 1));
+  }
   const DEN_SINK = 0.35; // Settles the model's base slightly below ground level so it doesn't look like it's floating on top of the terrain.
   const DEN_CAVE_VARIANTS = {
     grehlr: { textureUrl: zoneFeatureAssetUrl('assets/textures/canvas.png'), color: 0x423d35 },
@@ -405,11 +485,7 @@
         const variant = visual.surface === 'grehlr' ? DEN_CAVE_VARIANTS.grehlr
           : visual.surface === 'default' ? DEN_CAVE_VARIANTS.default
           : familyVariant;
-        const authoredScale = Math.max(.05, Number(visual.scale) || 1);
-        const baseScale = (Math.min(w, h) / templateSpan) * DEN_SIZE_SCALE * authoredScale;
-        const scaleX = baseScale * Math.max(.05, Number(visual.scaleX) || 1);
-        const scaleY = baseScale * Math.max(.05, Number(visual.scaleY) || 1);
-        const scaleZ = baseScale * Math.max(.05, Number(visual.scaleZ) || 1);
+        const [scaleX, scaleY, scaleZ] = denFacadeScale(w, h, templateSpan, visual);
         const sink = Number.isFinite(Number(visual.sink)) ? Number(visual.sink) : DEN_SINK;
         const mesh = template.clone();
         applyCaveSurface(mesh, template, visual.surface, variant);
@@ -467,10 +543,15 @@
         mesh.userData.localeCave = true;
         mesh.userData.localeId = cave.localeId || null;
         mesh.userData.localeObjectId = cave.sourceObjectId || cave.id || null;
+        if (cave.localeId === BANUBU_LOCALE_ID) {
+          mesh.material = Array.isArray(mesh.material) ? mesh.material.map(material => material.clone()) : mesh.material.clone(); // Banubu's alpha must never affect shared den or locale materials.
+          _banubuCaveMeshes.set(mapId, mesh); // Rebuilding the same zone replaces its stale facade reference.
+        }
         deps.markOutline(mesh);
         group.add(mesh);
       }
       zScene.add(group);
+      updateBanubuVisibility(); // Apply daytime invisibility before the first visible frame, not after the next audio tick.
       console.log(`%c[zone:${mapId}] cave entrances built: ${denList.length} animal dens + ${localeCaves.length} locale caves`, 'color:#22c55e;font-weight:bold');
     });
   }
@@ -537,8 +618,9 @@
     group.name = 'rootTotemWorldVisuals';
     for (const totem of totems) {
       const elevTier = zGrid?.[totem.y]?.[totem.x]?.elevTier || 0;
-      const groundY = deps.NORMAL_TOP + elevTier * deps.PLATEAU_UNIT;
       const cx = totem.x + 0.5, cz = totem.y + 0.5;
+      const hill = window.TerrainPreview?.sampleLocaleElevationTile(zGrid?.[totem.y]?.[totem.x]?.localeElevation, cx, cz) || 0; // Same contour as the terrain and physical support.
+      const groundY = deps.surfaceYAtWorld && mapId !== 'farm-mine-respawn' ? deps.surfaceYAtWorld(mapId, cx, cz, zGrid) : deps.NORMAL_TOP + elevTier * deps.PLATEAU_UNIT + hill;
       const worldTotem = window.LifeTotemFurniture.build({ rootTotemPlant: canonicalRecipe, worldRootTotem: true });
       worldTotem.name = 'rootTotemWorldVisual';
       worldTotem.position.set(cx, groundY, cz);
@@ -556,7 +638,36 @@
     return group;
   }
 
-  const api = { init, canonicalRootTotemRecipe, denEntranceLocaleFor: den => activeAnimalDenEntranceLocale(den), denCaveVariantFor, denEntranceCollisionFor, denEntranceCollisionState, loadAnimalDenEntranceLocale, loadAnimalDenEntranceLocaleObject, buildAnimalDenMeshes, syncAnimalDenVisual, buildRootTotemMeshes };
+  // Reuse the exterior GLB and natural cliff finish, but give the room its own
+  // geometry because building teardown disposes every geometry it owns.
+  async function buildInteriorCaveFacade(plan, locale) {
+    const [template, denLocale] = await Promise.all([loadCaveSmallTemplate(), loadAnimalDenEntranceLocale()]);
+    if (!template) return null;
+    const reference = denEntranceObjectFromLocale(denLocale); // Standard full-size Gar-wolf den, not the smaller cliff fallback.
+    if (!reference) return null;
+    const visual = reference.visual || {};
+    const exitVisual = locale?.objects?.find(o => o.key === 'cave_small')?.visual || {};
+    const box = template.geometry.boundingBox;
+    if (!box) return null;
+    const templateSpan = Math.max(.0001, box.max.x-box.min.x, box.max.z-box.min.z);
+    const density = Number(window.WildernessMapGenerator?.generationTileScale) || 2; // Authored source tiles expand before the exterior den is rendered.
+    const [sx,sy,sz] = denFacadeScale((Number(reference.w)||3)*density, (Number(reference.h)||3)*density, templateSpan, visual);
+    const mesh = template.clone();
+    applyCaveSurface(mesh, template, exitVisual.surface || visual.surface || 'cliff', denCaveVariantFor('gar-wolf'));
+    mesh.geometry = mesh.geometry.clone();
+    mesh.scale.set(sx,sy,sz);
+    mesh.rotation.set(0,plan.yaw,0);
+    const x = (box.min.x+box.max.x)*.5*sx, z = box.max.z*sz; // Align the inward-facing front, burying all extra depth behind it.
+    const cos = Math.cos(plan.yaw), sin = Math.sin(plan.yaw);
+    mesh.position.set(plan.frontX-cos*x-sin*z, plan.floor-box.min.y*sy-(Number(exitVisual.sink)||.08), plan.frontZ+sin*x-cos*z);
+    mesh.name = 'CavernExitFacade';
+    mesh.userData = { cavernExitFacade: true, localeId: 'locale_cavern_exit' };
+    mesh.raycast = () => {}; // No new collision or interaction authority.
+    return mesh;
+  }
+
+  const api = { init, canonicalRootTotemRecipe, loadCavernExitLocale: () => loadAnimalDenEntranceLocale('locale_cavern_exit'), buildInteriorCaveFacade, denFacadeScale, denEntranceLocaleFor: den => activeAnimalDenEntranceLocale(den), denCaveVariantFor, denEntranceCollisionFor, denEntranceCollisionState, denCollisionGeneration, denCollisionDebugSnapshot, loadAnimalDenEntranceLocale, loadAnimalDenEntranceLocaleObject, buildAnimalDenMeshes, syncAnimalDenVisual, buildRootTotemMeshes, updateBanubuVisibility, banubuCaveAlpha };
   Object.defineProperty(api, 'CANONICAL_ROOT_TOTEM_RECIPE', { enumerable: true, get: canonicalRootTotemRecipe });
   window.ZoneDenTotemFeatures = api;
+  window.WildernessTerrainCleanup?.install?.(); // The terrain provider already loaded, so cleanup can compose both published APIs now.
 })();

@@ -8,6 +8,7 @@ const vm = require('node:vm');
 const source = fs.readFileSync('docs/js/wild-treasure.js', 'utf8'); // Runtime source exercised by this regression harness.
 const context = { window: {}, console, Math };
 vm.createContext(context);
+vm.runInContext(fs.readFileSync('docs/js/wilderness-placement-rules.js','utf8'),context);
 vm.runInContext(source, context, { filename: 'wild-treasure.js' });
 
 const TILE = 100; // Pixel scale used to verify placement-to-world coordinate conversion.

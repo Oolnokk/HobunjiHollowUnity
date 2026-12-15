@@ -122,7 +122,7 @@
   function selectedHatIsKasa(overlay) {
     const option = overlay?.querySelector('.ob-equip-sel[data-ob-equip-cat="hat"]')?.selectedOptions?.[0];
     const text = `${option?.value || ''} ${option?.textContent || ''}`.toLowerCase();
-    return text.includes('kasa'); // Deliberately includes ordinary Kasas and Kenkari Bowl-Kasa.
+    return text.includes('kasa') && (window.ClothingDyeGroups?.groupFor(option?.value) || 'cloth') === 'cloth'; // Only legacy cloth kasas need the old shared-dye restriction.
   }
 
   function enforceGeneratedKasaDyes() {
@@ -293,7 +293,7 @@
       // affects both avatar and weapon afterward, so keep helper rigScaleY at 1
       // to avoid applying an ancestor scale twice.
       poseScale.transformPosePoint(finalPoint, {
-        cx: 0, cz: 0, floorY: 0, baseY: toolBase.position.y,
+        cx: 0, cy: Number(model.userData?.poseCentroidY ?? modelHeight / 2), cz: 0, floorY: 0, baseY: toolBase.position.y,
         speciesId: identity.speciesId, gender: identity.gender,
         modelHeight, rigScaleY: 1,
         armLength, poseOrbitScale,
@@ -421,7 +421,7 @@
       attachOverlayObserver();
       scheduleCreatorSync();
     };
-    if (document.body) start();
+    if (document.body && !document.body.dataset?.hobunjiBootShell) start();
     else document.addEventListener('DOMContentLoaded', start, { once: true });
   }
 

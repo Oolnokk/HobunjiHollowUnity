@@ -27,6 +27,10 @@
 
   let forcedLoss = null;
   let activePlayerState = null;
+  function poseTimestampMs() {
+    return typeof performance !== 'undefined' && typeof performance.now === 'function'
+      ? performance.now() : Date.now(); // Monotonic browser time, shared with the render compositor's pose lease clock.
+  }
 
   function clamp01(value) {
     return Math.max(0, Math.min(1, Number(value) || 0));
@@ -156,17 +160,20 @@
     return scratchEuler;
   }
 
-  function applyTrackedFootTwist(THREE, foot, yaw, roll, trackedQuaternion) {
+  function applyTrackedFootTwist(THREE, foot, side, yaw, roll, trackedQuaternion) {
     if (!foot?.quaternion || !trackedQuaternion?.isQuaternion) return;
     const safeYaw = Math.max(-FOOT_TWIST_LIMIT, Math.min(FOOT_TWIST_LIMIT, Number(yaw) || 0));
     const safeRoll = Math.max(-FOOT_TWIST_LIMIT, Math.min(FOOT_TWIST_LIMIT, Number(roll) || 0));
     trackedQuaternion.setFromEuler(reuseEuler(THREE, 0, safeYaw, safeRoll));
-    foot.quaternion.multiply(trackedQuaternion);
+    const compositor = window.ActorRigCompositor || window.RigTransformLayers; // Quaternion layers must share the same ownership and lease clock as the thigh offsets.
+    if (compositor?.setQuaternion?.(foot, 'drunk-foot-' + side, trackedQuaternion, { leaseMs: 500 })) return;
+    foot.quaternion.multiply(trackedQuaternion); // Standalone editor fallback when the shared layer has not loaded.
   }
 
   function publishBodyChannel(state) {
     window.PlayerBodyTransformComposer?.setChannel(BODY_CHANNEL, {
       priority: BODY_PRIORITY,
+      leaseMs: 500, // Unsteady body sway is updated continuously and should not survive a lost animation owner.
       mode: 'additive',
       // Facing/dead-zone code owns Y rotation, so drunk sway contributes only
       // pitch/roll. The compositor no longer freezes a pre-tilt portrait side:
@@ -204,16 +211,29 @@
       blend: 0,
       speed: 0,
       disposed: false,
+      lastUpdatedAtMs: null, // The renderer uses this timestamp to reject gait samples abandoned by a stopped animation tick.
     };
 
     function clearPreviousFootTwist() {
-      removeTrackedFootTwist(legPart(handle.group, 'left_foot'), state.footTwist.left);
-      removeTrackedFootTwist(legPart(handle.group, 'right_foot'), state.footTwist.right);
+      const compositor = window.ActorRigCompositor || window.RigTransformLayers; // Release only this gait's twist before the authoritative IK solver.
+      for (const side of ['left', 'right']) {
+        const foot = legPart(handle.group, side + '_foot');
+        if (compositor?.setQuaternion && compositor?.clear) {
+          compositor.clear(foot, 'drunk-foot-' + side);
+          state.footTwist[side].identity();
+        } else removeTrackedFootTwist(foot, state.footTwist[side]);
+      }
     }
 
     function clearPreviousBodyTilt() {
       const bodyRoot = options.drunkBodyRoot;
       if (!bodyRoot?.quaternion || !state.bodyTilt?.isQuaternion) return;
+      const compositor = window.ActorRigCompositor || window.RigTransformLayers; // Body tilt is a removable quaternion layer, not an inverse multiply.
+      if (compositor?.setQuaternion && compositor?.clear) {
+        compositor.clear(bodyRoot, 'drunk-npc-body');
+        state.bodyTilt.identity();
+        return;
+      }
       const hasDelta = Math.abs(state.bodyTilt.x) + Math.abs(state.bodyTilt.y) + Math.abs(state.bodyTilt.z) > 1e-10
         || Math.abs(state.bodyTilt.w - 1) > 1e-10;
       if (hasDelta) bodyRoot.quaternion.multiply(state.bodyTilt.clone().invert());
@@ -228,7 +248,10 @@
       const bodyRoot = options.drunkBodyRoot;
       if (!bodyRoot?.quaternion) return;
       state.bodyTilt.setFromEuler(reuseEuler(THREE, state.pitch, 0, state.roll));
-      bodyRoot.quaternion.multiply(state.bodyTilt);
+      const compositor = window.ActorRigCompositor || window.RigTransformLayers;
+      if (!compositor?.setQuaternion?.(bodyRoot, 'drunk-npc-body', state.bodyTilt, { leaseMs: 500 })) {
+        bodyRoot.quaternion.multiply(state.bodyTilt);
+      }
     }
 
     function applyDrunkenLayer(dt, speedWorldUnitsPerSecond, suppressed, seatedPose) {
@@ -286,17 +309,21 @@
         sideState.x = damp(sideState.x, xTarget, 8.5, dt);
         sideState.y = damp(sideState.y, yTarget, 10.5, dt);
         sideState.z = damp(sideState.z, zTarget, 8.0, dt);
-        entry.thigh.position.x += sideState.x;
-        entry.thigh.position.y += sideState.y;
-        entry.thigh.position.z += sideState.z;
+        if (window.RigTransformLayers?.setPosition) {
+          window.RigTransformLayers.setPosition(entry.thigh, 'drunk-thigh-' + entry.key, sideState); // Named contribution survives seated/paired IK mode changes without being compounded.
+        } else {
+          entry.thigh.position.x += sideState.x;
+          entry.thigh.position.y += sideState.y;
+          entry.thigh.position.z += sideState.z;
+        }
       }
 
       const toeStrength = DRUNK_LEG_SWAY_SCALE * extreme * (0.35 + 0.65 * Math.sqrt(movement));
-      applyTrackedFootTwist(THREE, legPart(handle.group, 'left_foot'),
+      applyTrackedFootTwist(THREE, legPart(handle.group, 'left_foot'), 'left',
         toeStrength * DEG * (25 * Math.sin(p * 0.83 + 0.4) + 14 * Math.sin(p * 0.29 - 0.5)),
         toeStrength * DEG * (12 * Math.sin(p * 0.67 - 0.2)),
         state.footTwist.left);
-      applyTrackedFootTwist(THREE, legPart(handle.group, 'right_foot'),
+      applyTrackedFootTwist(THREE, legPart(handle.group, 'right_foot'), 'right',
         toeStrength * DEG * (-27 * Math.sin(p * 0.79 + 1.1) + 13 * Math.sin(p * 0.33 + 0.8)),
         toeStrength * DEG * (-13 * Math.sin(p * 0.71 + 0.6)),
         state.footTwist.right);
@@ -307,7 +334,14 @@
       publishOrApplyBodyTilt();
     }
 
+    function clearPreviousThighSway() {
+      const layers = window.RigTransformLayers; // The shared ledger owns this handle's optional thigh XYZ offsets across all solver modes.
+      if (!layers?.clear) return;
+      for (const side of ['left', 'right']) layers.clear(legPart(handle.group, side + '_thigh'), 'drunk-thigh-' + side);
+    }
+
     handle.update = function footingDrunkWalkUpdate(dt, speedWorldUnitsPerSecond, suppressed, seatedPose, motion) {
+      clearPreviousThighSway(); // Seated and external IK return early from the ordinary thigh reset: clear before invoking their solver.
       // Remove only the delta we added last frame. The normal procedural,
       // ragdoll, seat, and future foot-pose writers then resolve a clean base
       // quaternion before the current drunk twist is composed exactly once.
@@ -315,6 +349,7 @@
       clearPreviousBodyTilt();
       originalUpdate(dt, speedWorldUnitsPerSecond, suppressed, seatedPose, motion);
       applyDrunkenLayer(dt, speedWorldUnitsPerSecond, suppressed, seatedPose);
+      if (isPlayer) state.lastUpdatedAtMs = poseTimestampMs(); // A draw pass cannot renew a pose without a real solver update.
     };
 
     handle.dispose = function footingDrunkWalkDispose() {
@@ -323,6 +358,7 @@
       syncToothAmbientBottle(false);
       clearPreviousFootTwist();
       clearPreviousBodyTilt();
+      clearPreviousThighSway(); // Dispose must not leave the last seated/drunk offset in an outgoing rig.
       state.pitch = state.roll = 0;
       if (isPlayer && activePlayerState?.handle === handle) activePlayerState = null;
       if (isPlayer) window.PlayerBodyTransformComposer?.clearChannel(BODY_CHANNEL);
@@ -351,6 +387,7 @@
   api.__footingDrunkWalkInstalled = true;
 
   window.HobunjiDrunkWalk = {
+    currentPlayerPoseSample() { return activePlayerState?.state || null; }, // Allocation-free read-only snapshot reference for the render hook; never mutate it.
     getDebug() {
       const state = activePlayerState?.state;
       const player = window.Combat?.deps?.player;
@@ -363,6 +400,7 @@
         speed: state?.speed ?? 0,
         pitchDeg: (state?.pitch || 0) / DEG,
         rollDeg: (state?.roll || 0) / DEG,
+        lastUpdatedAtMs: state?.lastUpdatedAtMs ?? null, // Guards against stale render-only re-publication after an interrupted gait.
         yawDeg: 0,
         bodyYawOwnedByFacing: true,
         forcedLoss,

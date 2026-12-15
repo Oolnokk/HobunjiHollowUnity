@@ -86,9 +86,12 @@ async function testGameAvatarRecovery() {
   const start = game.indexOf('      async function ensureScheduledNpcWalker(npcId)');
   const end = game.indexOf('\n      // NPC scheduling (resolveNpcScheduleTarget', start);
   assert(start >= 0 && end > start, 'game exports a single recovery function before scheduler startup');
-  const helper = game.slice(start, end); // Evaluates the real helper in isolation without WebGL initialization.
+  const spawnStart = game.indexOf('      function garankiCampReady()');
+  const spawnEnd = game.indexOf('      async function spawnScheduledNpcs', spawnStart);
+  assert(spawnStart >= 0 && spawnEnd > spawnStart, 'recovery shares the real spawn readiness policy');
+  const helper = game.slice(spawnStart, spawnEnd) + game.slice(start, end); // Include the production dependency, not a bypass stub.
   const walkers = []; // Receives recovered world NPC actors.
-  const records = new Map([['pahu', {id: 'pahu'}], ['leaf', {id: 'leaf'}], ['missing', {id: 'missing'}]]);
+  const records = new Map([['pahu', {id: 'pahu'}], ['leaf', {id: 'leaf'}], ['missing', {id: 'missing'}], ['garanki_gabu', {id: 'garanki_gabu'}]]);
   const inFlight = new Map(); // Proves simultaneous recovery calls share the same pending build.
   const cooldowns = new Map(); // Holds retry cooldowns for unresolved targets.
   const diagnostics = new Map(); // Confirms recovery stages remain available to the mobile companion.
@@ -96,14 +99,16 @@ async function testGameAvatarRecovery() {
   let builds = 0; // Counts avatar builds to detect duplicates.
   const build = async rec => {builds++; await Promise.resolve(); return {rec, root: object3D(rec.id)};};
   const target = rec => rec.id === 'missing' ? null : {area: 'map_i_inn', c: 2, r: 3};
+  const zones = new Map(); // Real camp readiness is exercised through the production helper.
+  let now = 100; // Clock for the shared recovery cooldown.
   const recovery = new Function(
     'npcWalkers', 'scheduledNpcRecords', 'npcSpawnPromises', 'npcRecoveryRetryAfter',
     'npcSpawnDiagnostics', 'visitorSpawnPending', 'resolveNpcScheduleTarget',
-    'makeNpcWalker', 'window', 'performance', helper + '\nreturn ensureScheduledNpcWalker;'
+    'makeNpcWalker', 'window', 'performance', '_zoneLayouts', '_tothalShiftInFlight', helper + '\nreturn ensureScheduledNpcWalker;'
   )(
     walkers, records, inFlight, cooldowns, diagnostics, visitorPending, target, build,
     {NpcScheduling: {hasPresenceSchedule: () => false}, __farmLog() {}},
-    {now: () => 100}
+    {now: () => now}, zones, false
   );
 
   assert.deepEqual(await Promise.all([recovery('pahu'), recovery('pahu'), recovery('pahu')]), [true, true, true]);
@@ -115,6 +120,16 @@ async function testGameAvatarRecovery() {
   assert.equal(await recovery('leaf'), true, 'Leaf can be independently recovered');
   assert.equal(walkers.length, 2);
   assert.equal(diagnostics.get('leaf').stage, 'Walker recovered for event');
+  assert.equal(await recovery('garanki_gabu'), false, 'Garanki cannot recover before his camp is ready');
+  assert.equal(builds, 2, 'missing camp must not construct an avatar');
+  zones.set('map_northern_cliffs', {buildings: [{id: 'bldg_researchers_tent'}], transitions: [{id: 'sp_ncl_tent'}]});
+  now += 2001;
+  diagnostics.set('garanki_gabu', {stage: 'Queued for avatar build'});
+  assert.equal(await recovery('garanki_gabu'), false, 'startup owns the queued Garanki build');
+  diagnostics.delete('garanki_gabu');
+  assert.deepEqual(await Promise.all([recovery('garanki_gabu'), recovery('garanki_gabu')]), [true, true]);
+  assert.equal(builds, 3, 'a ready camp allows exactly one Garanki build');
+  assert.equal(walkers.filter(w => w.rec.id === 'garanki_gabu').length, 1);
 }
 
 async function testFestivalRecovery() {
@@ -139,12 +154,12 @@ async function testFestivalRecovery() {
     getVisitorPresence: rec => contextAbsent.has(rec.id) ? {active: false} : null,
   };
   const recover = new Function(
-    'deps', 'residents', 'festivalHours', 'window', 'Promise',
+    'deps', 'residents', 'festivalHours', 'blossomHostReady', 'storyStagePending', 'window', 'Promise',
     'let lastMissingGuestCheckAt = -Infinity;\nlet guestRecoveryCursor = 0;\n' +
     'const guestRecoveryInFlight = new Set();\nconst MAX_PARALLEL_GUEST_RECOVERIES = 3;\n' +
     festivalSource.slice(start, end) +
     '\nreturn recoverMissingFestivalGuests;'
-  )(deps, () => residents, () => true, {NpcScheduling: scheduling, __farmLog() {}}, Promise);
+  )(deps, () => residents, () => true, () => false, () => false, {NpcScheduling: scheduling, __farmLog() {}}, Promise);
   const settle = async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); }; // Allows the rejection handler and cleanup microtasks to finish.
   recover(4000);
   await settle();
@@ -168,11 +183,11 @@ async function testFestivalRecovery() {
     ensureNpcWalker(id) {limited.push(id); return new Promise(resolve => pending.push(resolve));},
   };
   const crowded = new Function(
-    'deps', 'residents', 'festivalHours', 'window', 'Promise',
+    'deps', 'residents', 'festivalHours', 'blossomHostReady', 'storyStagePending', 'window', 'Promise',
     'let lastMissingGuestCheckAt = -Infinity;\nlet guestRecoveryCursor = 0;\n' +
     'const guestRecoveryInFlight = new Set();\nconst MAX_PARALLEL_GUEST_RECOVERIES = 3;\n' +
     festivalSource.slice(start, end) + '\nreturn recoverMissingFestivalGuests;'
-  )(crowdedDeps, () => crowd, () => true, {NpcScheduling: {getVisitorPresence: () => null}}, Promise);
+  )(crowdedDeps, () => crowd, () => true, () => false, () => false, {NpcScheduling: {getVisitorPresence: () => null}}, Promise);
   crowded(4000);
   assert.equal(limited.length, 3, 'festival recovery must start at most three slow avatar builds');
   crowded(7500);
@@ -181,6 +196,30 @@ async function testFestivalRecovery() {
   await settle();
   crowded(11000);
   assert.equal(limited.length, 4, 'once a build frees capacity, a different waiting resident gets a turn');
+
+  const daylightRequests = []; // Only an expected host is recoverable outside the gathering window.
+  let blossomReady = true, storyPending = false; // Exercise both independent reasons to prepare Hunundi early.
+  const daylight = new Function(
+    'deps', 'residents', 'festivalHours', 'blossomHostReady', 'storyStagePending', 'window', 'Promise',
+    'let lastMissingGuestCheckAt = -Infinity;\nlet guestRecoveryCursor = 0;\n' +
+    'const guestRecoveryInFlight = new Set();\nconst MAX_PARALLEL_GUEST_RECOVERIES = 3;\n' +
+    festivalSource.slice(start, end) + '\nreturn recoverMissingFestivalGuests;'
+  )({
+    getWalkers: () => [], isFestivalSuspended: () => false,
+    ensureNpcWalker: async id => { daylightRequests.push(id); return true; },
+  }, () => [{id:'father_hunundi_hodu'},{id:'pahu'},{id:'leaf'}], () => false, () => blossomReady, () => storyPending,
+  {NpcScheduling:{getVisitorPresence:()=>null}}, Promise);
+  daylight(14000);
+  await settle();
+  assert.deepEqual(daylightRequests, ['father_hunundi_hodu'], 'ready Uung daytime hunt recovers only the host, not all sleeping festival guests');
+  blossomReady = false;
+  daylight(18000);
+  await settle();
+  assert.equal(daylightRequests.length, 1, 'no recovery outside gathering hours when neither event needs the host');
+  storyPending = true;
+  daylight(22000);
+  await settle();
+  assert.deepEqual(daylightRequests, ['father_hunundi_hodu', 'father_hunundi_hodu'], 'the recital advance call recovers only Hunundi before the festival opens');
 }
 
 function testWildernessHomeRoutes() {
@@ -223,6 +262,29 @@ function testWildernessHomeRoutes() {
   assert.equal(homeExit.find(link => link.toArea === 'map_eastern_mire')?.spawn.r, 29);
   assert.equal(win.NpcPathfinding.findNpcAreaLink('map_i_swamp_house_leaf', 'map_i_inn')?.toArea, 'map_i_swamp_house');
   assert.equal(win.NpcPathfinding.findNpcAreaLink('town', 'map_i_swamp_house_leaf')?.toArea, 'map_eastern_mire');
+
+  // A blossom host recovered inside his real bedroom must be able to reach town through every authored door.
+  const templeMaps = ['map_i_temple_basement_hunundi','map_i_temple_basement','map_i_temple']; // Actual three-level return path from Hunundi's bedroom.
+  for(const id of templeMaps){
+    const map = JSON.parse(read('docs/config/maps/'+id+'.json')); // Source-authored exits, not a fabricated connected graph.
+    interiors.set(id,{cols:map.cols||20,rows:map.rows||20,transitions:map.exits.map(exit=>{
+      const [c,r] = exit.tiles[0]; // The real entrance tile handed to the NPC graph.
+      return {target:exit.targetMap?'building':'exit_building',targetMapId:exit.targetMap||undefined,
+        col:c,row:r,targetCol:exit.spawnCol,targetRow:exit.spawnRow};
+    })});
+  }
+  const townMap = JSON.parse(read('docs/config/maps/hobunji_hollow_town.map.json')); // The town temple entrance actually authored on the player map.
+  const templeDoor = townMap.transitions.find(t=>t.targetMapId==='map_i_temple');
+  assert(templeDoor,'Hunundi needs a real temple door to return to the festival');
+  town.push({target:'building',targetMapId:'map_i_temple',col:templeDoor.col,row:templeDoor.row});
+  assert.equal(win.NpcPathfinding.findNpcAreaLink('map_i_temple_basement_hunundi','town')?.toArea,
+    'map_i_temple_basement','the real bedroom door leads toward the town, not an off-map fallback');
+  assert.equal(win.NpcPathfinding.findNpcAreaLink('map_i_temple_basement','town')?.toArea,
+    'map_i_temple','Hunundi can climb from the basement to the temple');
+  assert.equal(win.NpcPathfinding.findNpcAreaLink('map_i_temple','town')?.toArea,
+    'town','the authored temple exit connects his walk to the blossom gathering');
+  assert.equal(win.NpcPathfinding.findNpcAreaLink('town','map_i_temple_basement_hunundi')?.toArea,
+    'map_i_temple','ordinary visits back home remain possible after the Feast');
 }
 
 function testUnloadedWildernessTravel() {
@@ -232,7 +294,7 @@ function testUnloadedWildernessTravel() {
   assert(start >= 0 && end > start, 'unloaded zone transfers are handled before ordinary tile pathfinding');
   const code = game.slice(start, end); // Evaluates the production branch using a minimal real walker interface.
   const advance = new Function(
-    'targetArea', '_isZoneArea', 'npcGridForArea', 'findNpcAreaLink', 'target',
+    'targetArea', '_isZoneArea', 'npcGridForArea', 'findNpcAreaLink', 'target', 'window',
     code + '\nreturn false;'
   );
   const hops = []; // Captures offscreen walker transfers.
@@ -242,11 +304,11 @@ function testUnloadedWildernessTravel() {
   };
   const zone = area => area === 'map_eastern_mire';
   const nextHop = () => ({toArea: 'town', spawn: {c: 58, r: 25}});
-  advance.call(walker, 'map_i_inn', zone, () => null, nextHop, {area: 'map_i_inn', c: 3, r: 11});
+  advance.call(walker, 'map_i_inn', zone, () => null, nextHop, {area: 'map_i_inn', c: 3, r: 11}, {});
   assert.deepEqual(hops, [{area: 'town', spawn: {c: 58, r: 25}}], 'an unloaded Mire scene advances its NPC toward the town gate');
   assert.equal(walker._exitSpot, null, 'old local paths are discarded after the virtual offscreen hop');
   walker.area = 'map_eastern_mire';
-  advance.call(walker, 'map_i_inn', zone, () => [[{type: 'grass'}]], nextHop, {area: 'map_i_inn', c: 3, r: 11});
+  advance.call(walker, 'map_i_inn', zone, () => [[{type: 'grass'}]], nextHop, {area: 'map_i_inn', c: 3, r: 11}, {});
   assert.equal(hops.length, 1, 'loaded wilderness keeps normal physical walking rather than using a virtual hop');
 }
 

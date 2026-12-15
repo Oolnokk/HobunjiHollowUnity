@@ -20,6 +20,14 @@
   // clicks, day-tick) caller still always gets a fresh read.
   let livestockFrameCache = null;
 
+  // Both camp ledgers depend on the same Tothal/calendar identity as their destruction receipts.
+  function captureCampClock(worldId,world) {
+    const clock=window.CalendarSystem;
+    if(window.__hobunjiPlayerProfile?.worldId!==worldId || clock?.isInitialized?.()===false || clock?.getClockAuthority?.()==='guest')return;
+    const day=clock?.getRawDay?.(),time01=clock?.getRawTime01?.();
+    if(Number.isFinite(day)&&Number.isFinite(time01))world.calendar={...world.calendar,day,time01};
+  }
+
   function readWorld(worldId) {
     const meta = JSON.parse(localStorage.getItem(META_KEY) || 'null');
     return { meta, world: (meta?.worlds || []).find(w => w.id === worldId) || null };
@@ -32,11 +40,20 @@
   // copy of just the field they asked for. The cached object itself is never
   // exposed, so callers can keep mutating what they receive exactly as they
   // could with a fresh parse. Writers keep using the uncached readWorld.
-  let parsedMetaCache = { raw: null, meta: null };
+  let parsedMetaCache = { raw: null, meta: null, revision: undefined, storage: null }; // The guarded revision skips synchronous getItem when no save metadata changed.
 
   function readWorldCached(worldId) {
-    const raw = localStorage.getItem(META_KEY) || 'null';
-    if (parsedMetaCache.raw !== raw) parsedMetaCache = { raw, meta: JSON.parse(raw) };
+    const revision = window.HobunjiStorageQuota?.getSaveMetaRevision?.(); // Covers same-tab writes, folder staging, cross-tab events and browser reset.
+    if (revision !== undefined && parsedMetaCache.revision === revision
+        && parsedMetaCache.storage === localStorage && parsedMetaCache.raw !== null) {
+      return (parsedMetaCache.meta?.worlds || []).find(w => w.id === worldId) || null; // No synchronous storage read on repeated HUD/tick calls.
+    }
+    const raw = localStorage.getItem(META_KEY) || 'null'; // Unguarded tests/previews retain the original per-call freshness check.
+    if (parsedMetaCache.raw !== raw || parsedMetaCache.storage !== localStorage) {
+      parsedMetaCache = { raw, meta: JSON.parse(raw), revision, storage: localStorage };
+    } else {
+      parsedMetaCache.revision = revision; // Unchanged metadata needs no parse after a revision-only transition.
+    }
     return (parsedMetaCache.meta?.worlds || []).find(w => w.id === worldId) || null;
   }
 
@@ -136,10 +153,123 @@
     } catch { return false; }
   }
 
+  // Collect livestock and credit the correct seller in one world-metadata
+  // write. Separate roster/gold saves could lose an animal without payment
+  // after a crash (or credit a second time after a partial retry).
+  function completeAnimalSales(worldId, currentCharacterId, currentGold, day, candidateIds) {
+    if (!worldId || !currentCharacterId || !Array.isArray(candidateIds)
+        || !Number.isSafeInteger(day) || day < 1
+        || !Number.isSafeInteger(currentGold) || currentGold < 0) {
+      return { ok: false, error: 'Invalid animal collection context.' };
+    }
+    const wanted = new Set(candidateIds.map(id => String(id))); // Used only within this single collection transaction.
+    if (!wanted.size) return { ok: true, sold: [], earned: 0, currentGold };
+    try {
+      const { meta, world } = readWorld(worldId);
+      if (!world || !Array.isArray(world.livestock) || !world.members?.[currentCharacterId]) {
+        return { ok: false, error: 'World or active farm member is unavailable.' };
+      }
+      const savedCurrentGold = Number(world.members[currentCharacterId].nonGearInventory?.gold ?? 0); // Verifies the caller's member flush really persisted the live wallet.
+      if (savedCurrentGold !== currentGold) {
+        return { ok: false, error: 'Active wallet has not been saved; animal collection deferred.' };
+      }
+
+      const sold = []; // Exact persisted animals collected, returned for scene/UI cleanup.
+      const remaining = []; // Persisted farm roster after removing only eligible IDs.
+      const earnedBySeller = new Map(); // Individual wallets receive their own queued sales, even after character switching.
+      for (const animal of world.livestock) {
+        const sale = animal?.pendingAnimalSale;
+        const price = sale?.price;
+        const eligibleDay = sale?.eligibleDay;
+        if (!wanted.has(String(animal?.id)) || !Number.isSafeInteger(price) || price < 1
+            || !Number.isSafeInteger(eligibleDay) || eligibleDay > day) {
+          remaining.push(animal);
+          continue;
+        }
+        const sellerId = String(sale.sellerCharacterId || currentCharacterId); // Older pending records are attributed to the active member.
+        if (!world.members[sellerId]) return { ok: false, error: 'Animal seller no longer exists in this world.' };
+        const subtotal = (earnedBySeller.get(sellerId) || 0) + price;
+        if (!Number.isSafeInteger(subtotal)) return { ok: false, error: 'Animal sale total exceeds safe gold limits.' };
+        earnedBySeller.set(sellerId, subtotal);
+        sold.push(animal);
+      }
+      if (!sold.length) return { ok: true, sold: [], earned: 0, currentGold };
+
+      let earned = 0;
+      for (const [sellerId, subtotal] of earnedBySeller) {
+        const member = world.members[sellerId];
+        const savedGold = Number(member.nonGearInventory?.gold ?? 0);
+        const base = sellerId === currentCharacterId ? currentGold : savedGold;
+        if (!Number.isSafeInteger(base) || base < 0 || !Number.isSafeInteger(base + subtotal)) {
+          return { ok: false, error: 'A seller wallet cannot accept the sale proceeds.' };
+        }
+        member.nonGearInventory ||= {};
+        member.nonGearInventory.gold = base + subtotal;
+        earned += subtotal;
+      }
+      if (!Number.isSafeInteger(earned)) return { ok: false, error: 'Animal sale total exceeds safe gold limits.' };
+
+      const removedIds = new Set(sold.map(animal => String(animal.id))); // Also drops pair references in this same atomic commit.
+      world.livestock = remaining;
+      if (Array.isArray(world.breedingPairs)) {
+        world.breedingPairs = world.breedingPairs.filter(pair =>
+          ![pair?.parentA, pair?.parentB].some(ref => ref?.source === 'world' && removedIds.has(String(ref.id))));
+      }
+      localStorage.setItem(META_KEY, JSON.stringify(meta)); // Animal removal and seller payment commit together.
+      return {
+        ok: true, sold: cloneValue(sold), earned,
+        currentGold: world.members[currentCharacterId].nonGearInventory.gold,
+      };
+    } catch (error) {
+      return { ok: false, error: String(error?.message || error) };
+    }
+  }
+
+  function fiveBlossomsFinder(worldId, civilYear) {
+    const yearKey = String(civilYear); // Normalizes the festival year shared by all farmhands of one world.
+    if (!worldId || !Number.isSafeInteger(Number(civilYear))) return null;
+    const record = readWorldField(worldId, 'fiveBlossomsFinders')?.[yearKey];
+    return record && typeof record.characterId === 'string' ? record : null;
+  }
+  function claimFiveBlossomsFinder(worldId, civilYear, characterId, characterName) {
+    if (!worldId || !characterId || !Number.isSafeInteger(Number(civilYear))) return {ok:false,reason:'Missing world, character, or festival year'};
+    const yearKey = String(civilYear); // The shared annual award is first-writer-wins and never guessed from an NPC's schedule.
+    try {
+      const {meta,world} = readWorld(worldId);
+      if (!meta || !world) return {ok:false,reason:'World save unavailable'};
+      const saved = world.fiveBlossomsFinders?.[yearKey]; // A later farmhand can never displace the first submitted player.
+      if (saved) return {ok:true,first:String(saved.characterId)===String(characterId),winner:cloneValue(saved),claimed:false};
+      const winner = {characterId:String(characterId),name:String(characterName || 'Farmer'),year:Number(civilYear)};
+      world.fiveBlossomsFinders ||= {};
+      world.fiveBlossomsFinders[yearKey] = winner;
+      localStorage.setItem(META_KEY, JSON.stringify(meta)); // One synchronous world transaction prevents two same-device submissions from both winning.
+      return {ok:true,first:true,winner:cloneValue(winner),claimed:true};
+    } catch (error) { return {ok:false,reason:String(error?.message || error)}; }
+  }
+
+  function releaseFiveBlossomsFinder(worldId, civilYear, characterId) {
+    if (!worldId || !characterId || !Number.isSafeInteger(Number(civilYear))) return false;
+    try {
+      const {meta,world} = readWorld(worldId); // Failed ceremonies release only their own world-year reservation, never another player's win.
+      const yearKey = String(civilYear); // Mirrors the persisted civil-year identity in the claim function.
+      if (!world?.fiveBlossomsFinders?.[yearKey] ||
+          String(world.fiveBlossomsFinders[yearKey].characterId) !== String(characterId)) return false;
+      delete world.fiveBlossomsFinders[yearKey];
+      localStorage.setItem(META_KEY,JSON.stringify(meta));
+      return true;
+    } catch { return false; }
+  }
+
   window.WorldMetaStore = Object.freeze({
     loadLivestock,
     saveLivestock: (worldId, list) => writeField(worldId, 'livestock', list),
     setLivestockFrameCache: (list) => { livestockFrameCache = list || null; },
+    // Tothal year and world calendar (day, time, weather), moved from game.js's
+    // _loadTothalYear/_saveTothalYear/_loadWorldCalendar/_saveWorldCalendar.
+    loadTothalYear(worldId) { if (!worldId) return null; try { return readWorldField(worldId, 'lastTothalYear') ?? null; } catch { return null; } },
+    saveTothalYear: (worldId, year) => writeField(worldId, 'lastTothalYear', year),
+    loadCalendar(worldId) { if (!worldId) return null; try { return readWorldField(worldId, 'calendar') ?? null; } catch { return null; } },
+    saveCalendar: (worldId, calendar) => writeField(worldId, 'calendar', calendar),
     loadBreedingPairs,
     saveBreedingPairs: (worldId, list) => writeField(worldId, 'breedingPairs', list),
     loadIncubators: worldId => readWorldField(worldId, 'incubators'), // Incubation travels with the canonical world and every recovery snapshot.
@@ -163,17 +293,54 @@
         return true;
       } catch { return false; }
     },
+    loadHerdMigration(worldId) { // World/cycle-scoped animal identities travel with portable world snapshots.
+      try { return readWorldField(worldId,'herdMigration') || null; } catch { return null; }
+    },
     loadRuinProgress(worldId) { // Ruin checkpoint/wing state belongs to the shared world and to folder/cloud saves.
       try { return readWorldField(worldId, 'ruinProgress') || null; } catch { return null; }
     },
     saveRuinProgress: (worldId, value) => writeField(worldId, 'ruinProgress', value),
+    loadTribalTentBurns(worldId) {
+      try { return readWorldField(worldId,'tribalTentBurns') || null; } catch { return null; }
+    },
+    saveTribalTentBurns(worldId,value,captureMember=null) {
+      if (!worldId) return false;
+      try {
+        const {meta,world}=readWorld(worldId);
+        if(!world)return false;
+        if(typeof captureMember==='function')captureMember(meta); // Capture both Favor changes with the consumed tent.
+        world.tribalTentBurns=value;
+        captureCampClock(worldId,world);
+        localStorage.setItem(META_KEY,JSON.stringify(meta));
+        return true;
+      } catch {return false;}
+    },
+    loadBanditRetirements(worldId) { // Defeated outdoor camps are shared world state, not per-character progress.
+      try { return readWorldField(worldId, 'banditRetirements') || null; } catch { return null; }
+    },
+    saveBanditRetirements(worldId, value, captureMember = null) {
+      if (!worldId) return false;
+      try {
+        const { meta, world } = readWorld(worldId);
+        if (!world) return false;
+        if (typeof captureMember === 'function') captureMember(meta); // Atomically capture the live member reward and consumed prop.
+        world.banditRetirements = value;
+        // The deadline and the clock which established it must survive the same write.
+        // Do not overwrite another world's clock or take ownership of a guest clock.
+        captureCampClock(worldId,world);
+        localStorage.setItem(META_KEY, JSON.stringify(meta));
+        return true;
+      } catch { return false; }
+    },
     loadCropProvenance(worldId) { // Corrupt or partially restored world metadata must not crash crop setup or world switching.
       try { return readWorldField(worldId, 'cropProvenance') || null; } catch { return null; }
     },
     saveCropProvenance: (worldId, ledger) => writeField(worldId, 'cropProvenance', ledger), // Same atomic world-field save path used by barn breeding and incubators.
+    fiveBlossomsFinder, claimFiveBlossomsFinder, releaseFiveBlossomsFinder,
     loadStorage,
     saveStorage: (worldId, store) => writeField(worldId, 'storage', store),
     loadPendingSupplyOrders,
     completeSeedSupplyOrder,
+    completeAnimalSales, // Single-write settlement; preserve both the livestock and the credited wallet on interruption.
   });
 })();

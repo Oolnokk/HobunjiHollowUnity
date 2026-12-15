@@ -77,7 +77,12 @@
     if (!target) return { valid: false, reason: 'missing target' };
     if (!Number.isFinite(target.x) || !Number.isFinite(target.y)) return { valid: false, reason: 'missing position' };
     if (Number.isFinite(target.health) && target.health <= 0) return { valid: false, reason: 'dead' };
-    if (state.targetKind === 'player') return { valid: true, reason: 'player' };
+    if (state.targetKind === 'player') {
+      // A co-op guest who left for another area while the Grehlr was underground is out of reach, whatever
+      // their x/y coincide with here.
+      if (window.ActorRegistry?.isElsewhere?.(target, creature.areaId)) return { valid: false, reason: 'different area' };
+      return { valid: true, reason: 'player' };
+    }
 
     // Creature targets still need to be in the Grehlr's area. Missing area
     // metadata is treated as valid instead of manufacturing a false miss;
@@ -141,7 +146,7 @@
     // triangles. Each face gets independent UVs so the whole dirt PNG is
     // stretched to fit each triangle rather than wrapped around the clod.
     if (!dirtGeometry) dirtGeometry = buildDirtGeometry(THREE);
-    if (!dirtMaterial) dirtMaterial = new THREE.MeshStandardMaterial({ color: 0x654127, roughness: 1, metalness: 0, flatShading: true });
+    if (!dirtMaterial) dirtMaterial = new THREE.MeshBasicMaterial({ color: 0x654127 });
     loadDirtTexture(THREE);
     return THREE;
   }
@@ -367,6 +372,7 @@
   }
 
   function applySelfExhaustion(creature) {
+    if (creature?._animalAttack?.hyped?.phase === 1) return; // The paid Hyped replay repeats the burrow attack, not its 80% Footing and 90% Stamina self-cost.
     const maxFooting = Number.isFinite(creature.maxFooting) ? creature.maxFooting : 100; // Used to convert the 80% self-footing cost into points.
     const currentFooting = Number.isFinite(creature.footing) ? creature.footing : maxFooting; // Used as the starting footing value for the raw self-drain.
     creature.footing = Math.max(0, currentFooting - maxFooting * tuning.SELF_FOOTING_DRAIN_FRACTION);
@@ -391,12 +397,18 @@
       const biteAngle = distance > 1 ? Math.atan2(target.y - state.centerY, target.x - state.centerX) : creature.facing; // Used to give knockback a stable outward direction at/near circle center.
       const sourceX = state.centerX - Math.cos(biteAngle) * deps.TILE * 0.35; // Used as the bite's knockback source X.
       const sourceY = state.centerY - Math.sin(biteAngle) * deps.TILE * 0.35; // Used as the bite's knockback source Y.
-      const damageTag = creature.def.attackTag || 'sharp'; // Used to preserve the Grehlr's authored sharp affliction identity.
+      const damageTag = 'sharp'; // Burrow Ambush uses sharp buildup independently of the basic attack.
       const afflictionBonuses = window.ResourceSystem?.afflictionBonusesForTag?.(damageTag); // Used by the shared damage path to apply the species-consistent affliction.
       const damage = creature.def.attackDamage * tuning.DAMAGE_MULTIPLIER; // Used as the heavy emergence bite health/footing pressure.
-      const damageOptions = { tag: damageTag, afflictionBonuses, attacker: creature }; // Used to route affliction and damage-type footing behavior through existing combat code.
+      const damageOptions = { tag: damageTag, afflictionBonuses, attacker: creature, animalAttackId: 'grehlrBurrow' }; // Used to route affliction and damage-type footing behavior through existing combat code.
 
-      if (state.targetKind === 'player') deps.damagePlayer?.(damage, sourceX, sourceY, tuning.KNOCKBACK_PX_S, damageOptions);
+      if(state.wildlifeTarget&&window.WildlifeSpawn?.applyWildlifeSkirmishDamage)window.WildlifeSpawn.applyWildlifeSkirmishDamage(creature,target,damage,{
+        sourceX,sourceY,knockback:tuning.KNOCKBACK_PX_S,options:damageOptions,damageCreature:deps.damageCreature,
+      });
+      else if (state.targetKind === 'player') { // The player the bite was aimed at takes it: a guest through the remote-player route, never the local player's damagePlayer.
+        if (window.DamageAuthority) window.DamageAuthority.hit(target, damage, sourceX, sourceY, tuning.KNOCKBACK_PX_S, damageOptions);
+        else deps.damagePlayer?.(damage, sourceX, sourceY, tuning.KNOCKBACK_PX_S, damageOptions); // Workshop/legacy deps without the authority.
+      }
       else if (creature.isCompanion && window.CompanionOffense) window.CompanionOffense.damageCreature(deps.damageCreature, creature, target, damage, sourceX, sourceY, tuning.KNOCKBACK_PX_S, damageOptions);
       else deps.damageCreature?.(target, damage, sourceX, sourceY, tuning.KNOCKBACK_PX_S, damageOptions);
       state.damageAttempted = true;
@@ -458,7 +470,8 @@
     state.stage = 'dive';
     state.t = 0;
     state.target = context?.target || null;
-    state.targetKind = targetKindFor(creature, state.target, deps); // Used to keep the player-vs-creature damage route stable for the whole multi-second attack.
+    state.wildlifeTarget=context?.wildlifeTarget===true; // Preserve animal-vs-animal ownership throughout underground travel.
+    state.targetKind = state.wildlifeTarget?'creature':targetKindFor(creature, state.target, deps); // Used to keep the player-vs-creature damage route stable for the whole multi-second attack.
     state.burrowDurationS = tuning.BURROW_MIN_S + gameplayRandom() * randomSpan;
     state.collideRadiusPx = deps.TILE * 0.32;
     state.telegraphRadiusPx = radiusTiles * deps.TILE;
@@ -534,6 +547,7 @@
       if (state.telegraphVisualRadiusPx <= 0) {
         state.telegraphVisualRadiusPx = 0;
         resolveBite(creature, state, deps);
+        attacks.finishAnimalStrike?.(creature, !state.lastTargetStatus?.valid); // A vanished target cancels; a valid target outside the circle is a whiff.
         setUnderground(creature, state, false);
         state.stage = 'emerge';
         state.t = 0;
@@ -569,7 +583,7 @@
     }
   }
 
-  attacks.register('grehlrBurrow', { start, update, cancel, ownsApproach: true }); // The underground pursuit is this attack's approach; never prepend a visible lunge.
+  attacks.register('grehlrBurrow', { start, update, cancel, ownsApproach: true, trackAttackOutcome: true }); // The underground pursuit is this attack's approach; never prepend a visible lunge.
 
   // Compatibility: Grehlr CREATURE_DB defaults still say pounce until the
   // asynchronous authored creature config arrives. Route only those two

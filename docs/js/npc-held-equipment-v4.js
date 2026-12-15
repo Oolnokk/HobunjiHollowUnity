@@ -3,7 +3,7 @@
   'use strict';
 
   const VERSION = 4; // Loader/debug gate for the player-parity implementation.
-  const SCAN_MS = 100; // Finds newly spawned/rebuilt walkers; pose work itself stays on each walker's update.
+  const SCAN_MS = 1000; // Exceptional roster reconciliation; ordinary insertion/removal uses immediate notifications.
   const TOOL_W = 0.5; // Player/Attack Editor fallback width when the shared factory is unavailable.
   const HOE_SWING_S = 0.42; // Player chop/hoe presentation duration.
   const WF = 0.16, SF = 0.28, HF = SF + (1 - SF) * 0.3; // Player four-phase chop timing.
@@ -28,6 +28,20 @@
   const grips = () => window.HobunjiHandToolGrips || null;
   const profiles = () => window.HobunjiHandModelProfiles || null;
   const rad = value => (Number(value) || 0) * Math.PI / 180;
+  // Per-frame scratch (AGENTS.md "Per-frame waste"): setHolderPose/attachPrimaryHand/attachOffhandIdle run for every tool-holding NPC every frame
+  // and used to allocate ~25 THREE objects each. Nothing here is retained past its call; values handed to rig.placeHandWorld stay fresh clones.
+  let scratchBag = null;
+  function scratch() {
+    if (scratchBag) return scratchBag;
+    const three = T();
+    if (!three) return null;
+    return scratchBag = {
+      euler: new three.Euler(), poseQ: new three.Quaternion(), srcQ: new three.Quaternion(), parQ: new three.Quaternion(), gripQ: new three.Quaternion(),
+      p: new three.Vector3(), worldP: new three.Vector3(), centroid: new three.Vector3(), baseWorld: new three.Vector3(), floorWorld: new three.Vector3(), target: new three.Vector3(),
+      unitX: new three.Vector3(), unitY: new three.Vector3(),
+      hand: { position: new three.Vector3(), quaternion: new three.Quaternion() }, socket: { position: new three.Vector3(), quaternion: new three.Quaternion() },
+    };
+  }
   const normalizeToolKey = value => grips()?.toolKeyFor?.(value) || String(value || '').trim().toLowerCase();
 
   function installBanditDepsCapture() {
@@ -54,13 +68,39 @@
     return [];
   }
 
+  // True while node still hangs (directly or deeper) under root.
+  function isUnder(node, root) {
+    for (let n = node; n; n = n.parent) if (n === root) return true;
+    return false;
+  }
+
   function avatarRootFor(walker) {
     if (walker?.avatarGroup?.userData?.proceduralHandRig) return walker.avatarGroup;
+    const cached = walker?._heldAvatarRoot; // Runs several times per NPC per frame: skip the subtree walk while the last hit is still attached.
+    if (cached?.userData?.proceduralHandRig && isUnder(cached, walker.root)) return cached;
     let found = null;
     walker?.root?.traverse?.(node => {
       if (!found && node?.userData?.proceduralHandRig) found = node;
     });
+    if (walker) walker._heldAvatarRoot = found;
     return found || walker?.avatarGroup || null;
+  }
+
+  // needsPoseMap inputs only change on an avatar rebuild or a live config edit; re-check them
+  // when they change or once a second (the same window as the pose-frame cache) instead of every frame.
+  const NEEDS_MAP_MS = 1000;
+  function poseMapNeeded(frame, scaler, poseOrbitScale, armLength, speciesId, gender, modelHeight) {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const memo = frame.needsMap ||= { inputs: [] }, inputs = memo.inputs;
+    if (memo.at !== undefined && now - memo.at < NEEDS_MAP_MS && Object.is(inputs[0], poseOrbitScale) && Object.is(inputs[1], armLength)
+      && inputs[2] === speciesId && inputs[3] === gender && Object.is(inputs[4], modelHeight)) return memo.value;
+    inputs[0] = poseOrbitScale; inputs[1] = armLength; inputs[2] = speciesId; inputs[3] = gender; inputs[4] = modelHeight;
+    memo.at = now;
+    const orbitAxes = scaler?.axesForPose?.(poseOrbitScale, armLength) ?? { x: 1, y: 1, z: 1 };
+    // sourceParent already contains any CharacterRigScale parent scale, so heights use rigScaleY=1 (see setHolderPose).
+    const height = scaler?.heightMetrics?.(speciesId, gender, modelHeight, 1) || null;
+    memo.value = Math.abs(orbitAxes.x - 1) > 1e-9 || Math.abs(orbitAxes.y - 1) > 1e-9 || Math.abs(orbitAxes.z - 1) > 1e-9 || Math.abs((height?.heightRatio ?? 1) - 1) > 1e-9;
+    return memo.value;
   }
 
   function rigFor(walker) {
@@ -68,6 +108,8 @@
   }
 
   function watchmanLoadoutFor(walker) {
+    const guard = window.TribalGreatCamps?.guardLoadout?.(walker); // The two indoor ceremonial guards are the explicit exception to town watchmen holstering.
+    if (guard) return guard;
     if (walker?.area === 'interior' || String(walker?.area || '').startsWith('map_i_')) return null; // Town watchmen holster their normal patrol weapons indoors, including cinematic office stand-ins.
     const id = String(walker?.rec?.id || '').trim().toLowerCase();
     if (WATCHMEN[id]) return { ...WATCHMEN[id], matchedBy: 'id' };
@@ -123,10 +165,19 @@
     const rec = ensureBodyYawWrapper(state);
     if (!rec) return false;
     rec.yawDeg = state.walker?._cinematicPose === 'sit' ? 0 : Number(yawDeg) || 0; // A resting weapon stance cannot turn the seated body/feet away from its chair.
-    rec.wrapper.rotation.y = rad(rec.yawDeg);
+    setWrapperYaw(rec, rad(rec.yawDeg));
     state.walker._heldBodyYawRad = rec.wrapper.rotation.y; // Facing clamps consume the final stance yaw, not only the walker root.
-    rec.wrapper.updateWorldMatrix?.(true, true);
     return true;
+  }
+
+  // Refreshes the upper-body subtree's world matrices only when the stance yaw actually changes (it was every
+  // frame: ~70% of setHolderPose). An unchanged yaw leaves nothing new to propagate that the readers miss:
+  // setHolderPose and rig.placeHandWorld refresh their own parent chains, and the main render pass
+  // recomputes every scene matrix, as it does for unarmed NPCs, which never had this refresh.
+  function setWrapperYaw(rec, yawRad) {
+    if (rec.wrapper.rotation.y === yawRad) return;
+    rec.wrapper.rotation.y = yawRad;
+    rec.wrapper.updateWorldMatrix?.(true, true);
   }
 
   function clearBodyYaw(state) {
@@ -134,15 +185,15 @@
     if (!rec) return;
     rec.yawDeg = 0;
     state.walker._heldBodyYawRad = 0;
-    rec.wrapper.rotation.y = 0;
-    rec.wrapper.updateWorldMatrix?.(true, true);
+    setWrapperYaw(rec, 0);
   }
 
   function poseQuaternion(pose, foldBodyYaw = false) {
     const three = T();
     if (!three) return null;
     const yaw = (Number(pose?.yaw) || 0) + (foldBodyYaw ? (Number(pose?.bodyYaw) || 0) : 0);
-    return new three.Quaternion().setFromEuler(new three.Euler(rad(pose?.pitch), rad(yaw), rad(pose?.roll), 'YXZ'));
+    const bag = scratch();
+    return bag.poseQ.setFromEuler(bag.euler.set(rad(pose?.pitch), rad(yaw), rad(pose?.roll), 'YXZ')); // Scratch result: consumed inside setHolderPose only.
   }
 
   function setHolderPose(state, holder, pose) {
@@ -156,7 +207,7 @@
     const holderParent = holder?.parent || walker?.root;
     if (!three || !sourceParent || !holderParent || !pose) return false;
     const anchor = anchorFor(walker);
-    const p = new three.Vector3(anchor.x + (Number(pose.x) || 0), anchor.y + (Number(pose.y) || 0), Number(pose.z) || 0);
+    const bag = scratch(), p = bag.p.set(anchor.x + (Number(pose.x) || 0), anchor.y + (Number(pose.y) || 0), Number(pose.z) || 0);
     const q = poseQuaternion(pose, !separatedBodyYaw); // Fallback only: if no body wrapper exists yet, preserve the old combined orientation temporarily.
     if (!q) return false;
     sourceParent.updateWorldMatrix?.(true, false);
@@ -168,45 +219,44 @@
     const gender = avatar?.userData?.gender || walker?.rec?.appearance?.gender || walker?.rec?.gender || 'male';
     const modelHeight = Number(avatar?.userData?.portraitModelHeight) || Number(walker?.avatarHeight) || .9;
     const scaler = window.HobunjiSpeciesPoseScale;
-    const orbitAxes = scaler?.axesForPose?.(poseOrbitScale, armLength) ?? { x: 1, y: 1, z: 1 };
     // sourceParent already contains any CharacterRigScale parent scale. Passing
     // rigScaleY=1 below avoids applying that body scale twice; the world-space
     // authored delta already carries the target rigScaleY once through the hierarchy.
-    const height = scaler?.heightMetrics?.(speciesId, gender, modelHeight, 1) || null;
+    const poseFrame = avatar ? (avatar._poseFrameCache ||= {}) : {}; // Same per-character frame cache bandits use (species-pose-scaling.js).
     const spine = avatar?.userData?.hobunjiSpine || null; // Hunched elders swing about lowered shoulders (js/character-spine.js).
-    const needsPoseMap = !!spine || Math.abs(orbitAxes.x - 1) > 1e-9 || Math.abs(orbitAxes.y - 1) > 1e-9 || Math.abs(orbitAxes.z - 1) > 1e-9 || Math.abs((height?.heightRatio ?? 1) - 1) > 1e-9;
+    const needsPoseMap = !!spine || poseMapNeeded(poseFrame, scaler, poseOrbitScale, armLength, speciesId, gender, modelHeight);
     if (sourceParent === holderParent && !needsPoseMap) {
       holder.position.copy(p); // Preserve the exact identity path without unnecessary world/local round-trips.
       holder.quaternion.copy(q);
     } else {
-      const sourceWorldQ = sourceParent.getWorldQuaternion(new three.Quaternion()); // Rig parent's world rotation: orients the pose and gives the orbit frame's yaw.
-      const worldP = sourceParent.localToWorld(p.clone()); // Finished point after the character hierarchy has contributed its real body scale once.
+      const sourceWorldQ = sourceParent.getWorldQuaternion(bag.srcQ); // Rig parent's world rotation: orients the pose and gives the orbit frame's yaw.
+      const worldP = sourceParent.localToWorld(bag.worldP.copy(p)); // Finished point after the character hierarchy has contributed its real body scale once.
       if (avatar && needsPoseMap) {
         avatar.updateWorldMatrix?.(true, false);
-        const centroidLocal = new three.Vector3(
+        const centroidLocal = bag.centroid.set(
           Number(avatar.userData?.visualCentroidLocalX) || 0,
           Number(avatar.userData?.visualCentroidLocalY) || 0,
           Number(avatar.userData?.visualCentroidLocalZ) || 0,
         );
-        const centroid = avatar.localToWorld(centroidLocal); // Horizontal X/Z orbit center in world space.
+        const centroid = avatar.localToWorld(centroidLocal); // Shared X/Y/Z orbit center in world space.
         // The pose is authored in the rig parent's frame; per-axis orbits scale its lateral/forward axes. Yaw of the
         // frame's +Z axis, read straight off the quaternion so no extra vector is allocated.
         const poseYawRad = Math.atan2(2 * (sourceWorldQ.x * sourceWorldQ.z + sourceWorldQ.w * sourceWorldQ.y), 1 - 2 * (sourceWorldQ.x * sourceWorldQ.x + sourceWorldQ.y * sourceWorldQ.y));
-        const baseWorld = sourceParent.localToWorld(new three.Vector3(anchor.x, anchor.y, 0)); // Actual already-scaled raw hand base.
-        const floorWorld = sourceParent.localToWorld(new three.Vector3(0, 0, 0)); // Actual already-scaled character floor.
+        const baseWorld = sourceParent.localToWorld(bag.baseWorld.set(anchor.x, anchor.y, 0)); // Actual already-scaled raw hand base.
+        const floorWorld = sourceParent.localToWorld(bag.floorWorld.set(0, 0, 0)); // Actual already-scaled character floor.
         if (scaler?.transformPosePoint) {
           scaler.transformPosePoint(worldP, {
-            cx: centroid.x, cz: centroid.z, floorY: floorWorld.y, baseY: baseWorld.y,
+            cx: centroid.x, cy: centroid.y, cz: centroid.z, floorY: floorWorld.y, baseY: baseWorld.y,
             speciesId, gender, modelHeight, rigScaleY: 1,
             armLength, poseOrbitScale, yawRad: poseYawRad,
-            orbitOffset: spine ? window.HobunjiCharacterSpine?.orbitOffsetWorld(spine, sourceParent.localToWorld(new three.Vector3(1, 0, 0)).sub(floorWorld).length(), sourceParent.localToWorld(new three.Vector3(0, 1, 0)).y - floorWorld.y) || null : null, // sourceParent already carries the body scale, so measure its world X and Y units.
-          });
+            orbitOffset: spine ? window.HobunjiCharacterSpine?.orbitOffsetWorld(spine, sourceParent.localToWorld(bag.unitX.set(1, 0, 0)).sub(floorWorld).length(), sourceParent.localToWorld(bag.unitY.set(0, 1, 0)).y - floorWorld.y) || null : null, // sourceParent already carries the body scale, so measure its world X and Y units.
+          }, poseFrame);
         } else {
           scaler?.scalePointAroundCentroid?.(worldP, centroid.x, centroid.y, centroid.z, armLength, poseOrbitScale, poseYawRad);
         }
       }
       const worldQ = sourceWorldQ.multiply(q); // After the orbit's yaw above has been read from it.
-      const parentQ = holderParent.getWorldQuaternion(new three.Quaternion()).invert();
+      const parentQ = holderParent.getWorldQuaternion(bag.parQ).invert();
       holder.position.copy(holderParent.worldToLocal(worldP));
       holder.quaternion.copy(parentQ.multiply(worldQ));
     }
@@ -229,7 +279,16 @@
     return out;
   }
 
+  let tribalGuardWindup = null, tribalGuardPower = null; // Cache shared Charged Breaker pose by the actual configured power.
   function watchmanPose(loadout) {
+    if (loadout.tribalGuard) {
+      const power = window.Combat?.chargedBreakerData?.POWER ?? 1.70;
+      if (!tribalGuardWindup || power !== tribalGuardPower) {
+        tribalGuardWindup = window.AttackPoseTemplates?.poseFor?.('hatchet_swing', power)?.windup;
+        tribalGuardPower = power;
+      }
+      return tribalGuardWindup;
+    }
     const poses = window.WeaponToolStances?.poses;
     if (!poses) return null;
     return loadout.stance === 'heavy' ? poses.heavyWeapon : poses.lightWeapon;
@@ -249,7 +308,8 @@
 
   function gripQuaternion(frame) {
     const three = T(), r = frame?.rotationDeg || {};
-    return three ? new three.Quaternion().setFromEuler(new three.Euler(rad(r.pitch), rad(r.yaw), rad(r.roll), 'YXZ')) : null;
+    const bag = three && scratch();
+    return bag ? bag.gripQ.setFromEuler(bag.euler.set(rad(r.pitch), rad(r.yaw), rad(r.roll), 'YXZ')) : null; // Scratch: callers multiply it in immediately.
   }
 
   function gripIdentity(walker) {
@@ -297,17 +357,20 @@
     const modelH = Number(avatar?.userData?.portraitModelHeight) || Number(walker?.avatarHeight) || .9;
     const speciesScale = Number(profileApi.effectiveScaleFor?.(species, gender)) || 1;
     const unit = modelH * (Number(profileApi.data?.handHeightFraction) || .12) * speciesScale;
-    const rotation = q && [q.x, q.y, q.z, q.w].every(v => Number.isFinite(Number(v)))
-      ? new three.Quaternion(Number(q.x), Number(q.y), Number(q.z), Number(q.w)).normalize()
-      : new three.Quaternion().setFromEuler(new three.Euler(rad(r.pitch), rad(r.yaw), rad(r.roll), 'YXZ'));
-    return { position: new three.Vector3((Number(p.x) || 0) * unit, (Number(p.y) || 0) * unit, (Number(p.z) || 0) * unit), quaternion: rotation };
+    const bag = scratch(), frame = bag.hand; // Scratch frame: both callers finish with it before the next handFrame call.
+    if (q && [q.x, q.y, q.z, q.w].every(v => Number.isFinite(Number(v)))) frame.quaternion.set(Number(q.x), Number(q.y), Number(q.z), Number(q.w)).normalize();
+    else frame.quaternion.setFromEuler(bag.euler.set(rad(r.pitch), rad(r.yaw), rad(r.roll), 'YXZ'));
+    frame.position.set((Number(p.x) || 0) * unit, (Number(p.y) || 0) * unit, (Number(p.z) || 0) * unit);
+    return frame;
   }
 
   function worldFrame(holder) {
     const three = T();
     if (!three || !holder) return null;
     holder.updateWorldMatrix?.(true, true);
-    return { position: holder.getWorldPosition(new three.Vector3()), quaternion: holder.getWorldQuaternion(new three.Quaternion()) };
+    const frame = scratch().socket; // Scratch frame: consumed (and mutated) inside one attach call.
+    holder.getWorldPosition(frame.position); holder.getWorldQuaternion(frame.quaternion);
+    return frame;
   }
 
   function ensureClaims(rig) {
@@ -348,7 +411,7 @@
     const scale = gripScale(key, walker);
     const target = grips()?.itemPointToHolder?.(key, gripP, 'melee', gripIdentity(walker))
       || { x: (Number(gripP.x) || 0) * scale, y: (Number(gripP.y) || 0) * scale, z: (Number(gripP.z) || 0) * scale }; // Grip-anchored: the hand lands on base * grip for every body height.
-    socket.position.add(new (T().Vector3)(target.x, target.y, target.z).applyQuaternion(socket.quaternion));
+    socket.position.add(scratch().target.set(target.x, target.y, target.z).applyQuaternion(socket.quaternion));
     if (gripQ) socket.quaternion.multiply(gripQ);
 
     const rightP = socket.position.clone().add(hand.position.clone().applyQuaternion(socket.quaternion));
@@ -371,7 +434,7 @@
     const gripP = grip.position || {}, gripQ = gripQuaternion(grip), scale = gripScale(key, walker);
     const target = grips()?.itemPointToHolder?.(key, gripP, 'melee', gripIdentity(walker))
       || { x: (Number(gripP.x) || 0) * scale, y: (Number(gripP.y) || 0) * scale, z: (Number(gripP.z) || 0) * scale };
-    socket.position.add(new (T().Vector3)(target.x, target.y, target.z).applyQuaternion(socket.quaternion));
+    socket.position.add(scratch().target.set(target.x, target.y, target.z).applyQuaternion(socket.quaternion));
     if (gripQ) socket.quaternion.multiply(gripQ);
     const ctx = state.offhandCtx || (state.offhandCtx = {});
     ctx.plane = plane; ctx.holder = holder; ctx.bodyRoot = body; ctx.carriedPose = pose; ctx.offhandPose = null; // The watchman's carried pose IS its stance pose.
@@ -465,7 +528,10 @@
       const factory = sharedToolFactory();
       if (factory) {
         try {
-          const root = factory(loadout.toolKey); // Exact same plane/material/texture construction used by player and bandits.
+          const npcMetal = { targetHex: BRONZE.hex, verdigrisHex: BRONZE.verdigrisHex, oxidationAmount: loadout.verdigris };
+          // Exact same plane/material/texture construction used by player and bandits; this NPC is the
+          // holder, so layered decorations use its own verdigris and no mastery (js/character-held-tools.js).
+          const root = factory(loadout.toolKey, { holder: { weaponMetalOptions: () => npcMetal, weaponMasteryLevel: 0 } });
           const plane = findToolPlane(root);
           if (root && plane) {
             if (canvas) applyRecoloredCanvasToSharedPlane(state, plane, canvas);
@@ -485,7 +551,8 @@
       applyGripScale(visual, loadout.toolKey, state.walker); // Primary grip is hand-owned now; watchman weapon keeps the authored holder transform and inherits base + calculated-height scale.
       const holder = new three.Group();
       holder.name = `${state.walker.rec.id}_${loadout.toolKey}_holder`;
-      holder.userData = { toolPlane: built.plane, npcWatchmanWeapon: true, toolKey: loadout.toolKey, npcGripVisualV4: visual };
+      holder.userData = { toolPlane: built.plane, npcWatchmanWeapon: true, toolKey: loadout.toolKey, npcGripVisualV4: visual,
+        hobunjiHeldPortraitOwner: state.walker.root }; // Watchman holder is a scene sibling, not a child of the walker whose front portrait masks it.
       holder.add(visual);
       parent.add(holder);
       if (built.plane) built.plane.name = `${state.walker.rec.id}_${loadout.toolKey}_plane`;
@@ -540,6 +607,65 @@
     sink.apply(state.sinkActor, window.SharedAttackPose?.idleBodySinkPct?.() ?? 0, Number(pose?.bodyYaw) || 0, false);
   }
 
+  function releaseKurrayaStation(state) {
+    const holder = state.kurrayaHolder; // The particular stage prop whose hand claims belong to this walker.
+    if (!holder) return;
+    const data = avatarRootFor(state.walker)?.userData; // Never clear another actor's held equipment.
+    if (data?.proceduralHandToolHolder === holder) {
+      delete data.proceduralHandToolHolder;
+      delete data.proceduralHandToolKey;
+      delete data.proceduralHandGripContext;
+      delete data.proceduralHandFreeRightPose;
+    }
+    state.walker?.legs?.setStanceDrop?.(0, false); // Stop applying the transient Kurraya body sink after performance ends.
+    state.kurrayaHolder = null;
+  }
+
+  function updateKurrayaStation(state, walker) {
+    const action = window.HeldActionAnimations?.kurrayaPlayNote; // Shared Attack Editor animation owns the instrument, free hand, arms and knees.
+    const instrument = window.KurrayaInstrument; // Its clock is started by sounded-note from this NPC's audio iframe.
+    const three = T();
+    if (!action?.poses?.neutral || !instrument?.npcNotePose || !three || !walker?.stationToolMesh?.userData?.kurrayaAssembly) return false;
+    let holder = walker.stationToolMesh; // The two-plane assembly already contains its baked resting tilt.
+    if (!holder.userData.npcKurrayaHolder) {
+      const parent = holder.parent; // Same parent/child split as player heldItemHolder + its Kurraya sprite assembly.
+      if (!parent) return false;
+      const wrapper = new three.Group(); // Authoring moves the holder, never overwrites the sprite's own tilt.
+      wrapper.name = 'npc_kurraya_authored_holder';
+      wrapper.userData.kurrayaAssembly = true;
+      wrapper.userData.npcKurrayaHolder = true;
+      parent.add(wrapper);
+      wrapper.add(holder);
+      holder.position.set(0, 0, 0); // The former station offset belongs to the new authored holder, not to its baked-tilt visual child.
+      holder.scale.setScalar(1); // The game previously applied 0.85 to the naked assembly; retaining it would double-scale the authored holder.
+      walker.stationToolMesh = holder = wrapper; // Existing per-NPC sound-note relay keeps working.
+    }
+    const noteAt = performance.now(); // One frame's note timestamp is shared by holder, free right hand and body.
+    const noteProgress = instrument.npcNoteProgress(walker.stationKurrayaTwitch, noteAt); // Never sample the plucking hand at a later moment than the instrument.
+    const pose = instrument.npcNotePose(walker.stationKurrayaTwitch, noteAt); // Same Neutral/Windup/Strike interpolation as the player.
+    if (!pose || !setHolderPose(state, holder, pose)) return false;
+    holder.scale.setScalar(Math.max(0.01, Number(action.poses.neutral.scale) || 0.85)); // Neutral owns the visual scale across the whole note.
+    const avatar = avatarRootFor(walker); // The existing procedural hand driver handles grip, elbow and free plucking hand at render time.
+    if (avatar) {
+      avatar.userData ||= {};
+      avatar.userData.proceduralHandToolKey = 'kurraya';
+      avatar.userData.proceduralHandToolHolder = holder;
+      avatar.userData.proceduralHandGripContext = 'melee';
+      avatar.userData.proceduralHandFreeRightPose = grips()?.sampleFreeRightHand?.(
+        action.poses, action, noteProgress, action.sequence
+      ) || null;
+    }
+    walker.legs?.setStanceYawDeg?.(Number(pose.bodyYaw) || 0); // The same authored torso direction as player performance.
+    walker.legs?.setStanceDrop?.(Math.max(0, Number(pose.bodySink) || 0) / 100 * (walker.legs.modelHeight || 0), true); // Same 3% strike bend.
+    releaseClaims(walker); // Final hand poses belong to the common render-time hand driver.
+    state.kurrayaHolder = holder;
+    state.mode = 'station-kurraya-authored';
+    state.key = 'kurraya';
+    state.activity = null;
+    state.handsAttached = !!rigFor(walker);
+    return true;
+  }
+
   function updateState(state) {
     const walker = state.walker;
     state.lastUpdateAt = performance.now();
@@ -551,9 +677,11 @@
     state.offscreen = false;
     const loadout = watchmanLoadoutFor(walker);
     if (loadout) {
+      releaseKurrayaStation(state); // Duty changes restore the watchman's original grip and body stance.
       const parent = walker?.root?.parent;
       if (!state.holder) { buildWatchman(state, loadout); releaseClaims(walker); state.mode = 'watchman-loading'; return; }
       if (parent && state.holder.parent !== parent) parent.add(state.holder);
+      if (loadout.tribalGuard) window.TribalGreatCamps?.guardAim?.(walker);
       const pose = watchmanPose(loadout);
       if (pose) setHolderPose(state, state.holder, pose);
       applyWatchmanSink(state, walker, pose);
@@ -570,11 +698,17 @@
     if (state.holder) state.holder.visible = false; // An existing outdoor holder must disappear immediately on interior entry.
     const target = walker?.currentScheduleTarget || null;
     const key = normalizeToolKey(target?.toolKey || walker?.stationToolKey);
+    if (key === 'kurraya' && updateKurrayaStation(state, walker)) return; // The authored note path takes priority over generic station swings.
+    releaseKurrayaStation(state); // Leaving the stage relinquishes only the Kurraya's pose ownership.
     if (!key || key === 'kurraya' || !walker?.stationToolMesh) {
       clearBodyYaw(state);
       releaseClaims(walker);
       state.mode = null; state.key = null; state.handsAttached = false;
       return;
+    }
+    if (walker.stationToolMesh.userData?.hobunjiHeldPortraitOwner !== walker.root) {
+      walker.stationToolMesh.userData ||= {};
+      walker.stationToolMesh.userData.hobunjiHeldPortraitOwner = walker.root; // Station tools also live outside the portrait hierarchy on some maps.
     }
     stationVisual(walker.stationToolMesh, key, walker);
     const activity = target?.toolActivity && window.ToolActivityStages?.ACTIVITIES?.[target.toolActivity] ? target.toolActivity : null;
@@ -625,11 +759,11 @@
     const state = {
       walker, original, wrapped: null, holder: null, buildPromise: null, buildGeneration: 0,
       mode: null, key: null, loadout: null, handsAttached: false, lastUpdateAt: null,
-      bodyYaw: null, visualSource: null, ownedTextures: new Set(), disposed: false,
+      bodyYaw: null, kurrayaHolder: null, visualSource: null, ownedTextures: new Set(), disposed: false,
     };
     state.wrapped = function npcHeldV4WalkerUpdate(...args) {
       const result = original.apply(this, args);
-      updateState(state);
+      if (!state.disposed) updateState(state); // The original update may retire this walker from the roster before returning.
       return result;
     };
     walker.update = state.wrapped;
@@ -643,20 +777,21 @@
   function disposeState(state) {
     if (!state || state.disposed) return;
     state.disposed = true;
+    releaseKurrayaStation(state); // Despawning and rig replacement must not leave a Kurraya claiming the NPC's hands.
     state.buildGeneration++;
     releaseClaims(state.walker);
     disposeBodyYawWrapper(state);
     if (state.walker?.update === state.wrapped) state.walker.update = state.original;
     if (state.holder) { state.holder.parent?.remove?.(state.holder); disposeObject(state, state.holder); state.holder = null; }
     states.delete(state);
+    if (stateByWalker.get(state.walker) === state) stateByWalker.delete(state.walker); // Allow a removed walker to be readopted.
   }
 
   const cinematicWalkers = new Set(); // Temporary director actors share town loadouts and cadence, but survive normal schedule rescans until detached.
   function scan() {
     installDebug();
     const walkers = [...liveWalkers(), ...cinematicWalkers];
-    if (!walkers.length) return;
-    const live = new Set(walkers);
+    const live = new Set(walkers); // Empty rosters must release former equipment owners too.
     for (const walker of live) wrapWalker(walker);
     for (const state of [...states]) if (!live.has(state.walker)) disposeState(state);
   }
@@ -680,6 +815,8 @@
         holderVisible: state.holder?.visible ?? null,
         rigReady: !!rig,
         handsAttached: !!state.handsAttached,
+        npcKurrayaAuthored: state.mode === 'station-kurraya-authored', // Mobile inspector reports the full authored note path.
+        npcKurrayaNoteProgress: state.kurrayaHolder ? (window.KurrayaInstrument?.npcNoteProgress?.(walker.stationKurrayaTwitch) ?? null) : null,
         rightHandOwner: claims?.right || null,
         leftHandOwner: claims?.left || null,
         secondaryGripActive: false,
@@ -711,6 +848,9 @@
   window.NpcHeldEquipment = {
     version: VERSION,
     liveWalkers,
+    registerWalker: wrapWalker, // Called by the existing collision-aware roster owner.
+    unregisterWalker(walker) { if (!cinematicWalkers.has(walker)) disposeState(stateByWalker.get(walker)); },
+    getWorldHolder: walker => stateByWalker.get(walker)?.holder || null, // Swim presentation follows the live scene-sibling watchman weapon.
     async attachCutsceneWalker(walker) { cinematicWalkers.add(walker); const state = wrapWalker(walker); const loadout = watchmanLoadoutFor(walker); if (state && loadout) await buildWatchman(state, loadout); },
     updateCutsceneWalker(walker) { const state = stateByWalker.get(walker); if (state) updateState(state); },
     detachCutsceneWalker(walker) { cinematicWalkers.delete(walker); const state = stateByWalker.get(walker); if (state) { disposeState(state); stateByWalker.delete(walker); } },

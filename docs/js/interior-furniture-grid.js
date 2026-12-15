@@ -9,8 +9,9 @@
     incubatorLargeFurniture: [8, 4],
     basicBedFurniture: [1, 2],
     doubleBedFurniture: [2, 2],
-    bedrollFurniture: [1, 1],
+    bedrollFurniture: [1, 2],
     benchFurniture: [2, 1],
+    benchLongFurniture: [3, 1],
     bookshelfFurniture: [2, 1],
     bucketFurniture: [1, 1],
     candleTableFurniture: [1, 1],
@@ -33,6 +34,10 @@
     wardrobeFurniture: [2, 1],
     washTubFurniture: [1, 1],
     statueFurniture: [1, 1],
+    // The three authored stone basins occupy a 2x2 furniture footprint.
+    colorPoolRedFurniture: [2, 2],
+    colorPoolGreenFurniture: [2, 2],
+    colorPoolBlueFurniture: [2, 2],
     counterFurniture: [3, 1],
     alchemyTableFurniture: [1, 1],
     bulletinBoardFurniture: [1, 1],
@@ -45,6 +50,7 @@
     agingVaseFurniture: [1, 1],
     doorFurniture: [1, 1],
     woodenDoorFurniture: [1, 1],
+    doubleWoodenDoorFurniture: [2, 1], // Used by the two-tile authored doorway's collision/placement footprint.
   });
 
   const state = { // Used by debugSnapshot() so mobile diagnostics can inspect the last runtime adaptation without developer tools.
@@ -167,7 +173,15 @@
       seen.add(key);
       out.push([col, row]);
     }
-    const manualCount = out.length;
+    const manualCount = out.length; // Count generated bars as added colliders in the mobile diagnostic.
+    // Rendering, coarse occupancy and exact tile ownership accept the same markers.
+    if (mapData?.jailBarTiles?.length) {
+      for (const {col,row} of window.InteriorDoorTiles.jailRecordsOf(mapData,'jailBarTiles')) {
+        const key = `${col},${row}`; // An overlapping manual wall stays solid.
+        if (seen.has(key)) continue;
+        seen.add(key); out.push([col,row]);
+      }
+    }
     for (const piece of (Array.isArray(furniture) ? furniture : [])) {
       if (!providesCollision(piece) || isDynamicMechanism(piece)) continue; // Dynamic furniture owns these exact tiles through FurniturePuzzleRuntime instead of baking permanent colliders.
       for (const [col, row] of occupiedTiles(piece, furniture)) { // Broken links regain their physical grid collider instead of creating ghost walk-through chairs.
@@ -185,8 +199,8 @@
   }
 
   function adaptEffectiveMap(mapData) {
-    if (!isBuildingInterior(mapData) || !Array.isArray(mapData.furniture) || !mapData.furniture.length) return mapData;
-    const sourceFurniture = mapData.furniture;
+    if (!isBuildingInterior(mapData) || (!mapData.furniture?.length && !mapData.jailBarTiles?.length)) return mapData;
+    const sourceFurniture = Array.isArray(mapData.furniture) ? mapData.furniture : [];
     const transformedById = new Map(); // Used to shift sourceFurnitureId-bound NPC stations by the same grid-center delta as their furniture.
     let transformedCount = 0;
     let nonCollidingCount = 0;

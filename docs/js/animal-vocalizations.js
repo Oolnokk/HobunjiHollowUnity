@@ -10,7 +10,7 @@
   const resolvedProfileCache = new Map(); // Reuses authored species profiles across per-creature chatter checks and request playback.
   const states = new WeakMap();
   const tracked = new Set();
-  const PRIORITY = Object.freeze({ chatter: 1, growl: 2, warning: 3 });
+  const PRIORITY = Object.freeze({ chatter: 1, exertion: 1.5, growl: 2, warning: 3 });
   const PULSE_DURATION_S = 0.18;
   const PULSE_ADD_SCALE = 0.025;
   const VOCAL_NOD_UP_DEG = -10;
@@ -69,6 +69,11 @@
       textEachUtterance: false,
       textLines: Object.freeze([]),
     }),
+    exertion: Object.freeze({
+      intervalMs: 0, volume: 0.70, earshotTiles: 12, tailMs: 700,
+      utterances: Object.freeze([Object.freeze({ tempo: 1, pitchSemitones: 0 })]), // A mount uses one sound per fatigue breath, not the whole aggression sequence.
+      textEachUtterance: false, textLines: Object.freeze([]),
+    }),
     discoveryText: Object.freeze({ 'animal-den': Object.freeze([]), 'bandit-camp': Object.freeze([]), 'bandit-camp-tracks': Object.freeze([]) }),
   });
 
@@ -88,10 +93,10 @@
     ? document.currentScript.src
     : null;
   const REVERB_MODULE_SRC = MODULE_BASE_SRC
-    ? new URL('environmental-reverb.js?v=20261002hadfec51', MODULE_BASE_SRC).href
+    ? new URL('environmental-reverb.js?v=20261210h8a288de', MODULE_BASE_SRC).href
     : null;
   const PLAYBACK_MODULE_SRC = MODULE_BASE_SRC
-    ? new URL('animal-voice-independent-playback.js?v=20261110fastSkeletonCombo1', MODULE_BASE_SRC).href
+    ? new URL('animal-voice-independent-playback.js?v=20261213rootledootVoice2', MODULE_BASE_SRC).href
     : null;
 
   function requestEnvironmentalReverbModule() {
@@ -139,7 +144,7 @@
 
   function speciesProfileKey(c) {
     const raw = String(c?.creatureKey || c?.animalKey || c?.speciesKey || c?.species || c?.def?.key || '').toLowerCase();
-    if (/^skeeri-(?:small|medium|large)$/.test(raw)) return 'skeeri-small'; // Three ruin Skeeri sizes share the Small Skeeri's authored vocal repertoire.
+    if (raw === 'skeeri' || /^skeeri-(?:small|medium|large)$/.test(raw)) return 'skeeri-small'; // Domestic and three ruin Skeeri sizes share their authored species voice.
     return raw
       .replace(/-hatchling$/, '') // Young Tzatzul reuse the adult's sounds with Small size pitch.
       .replace(/-herd-mother$/, '') // Herd-mother Voorg-Ass use their species' voice, not a silent variant identity.
@@ -230,6 +235,9 @@
       chatter: mergeKind(PROFILE_DEFAULTS.chatter, common.chatter, species.chatter),
       warning: mergeKind(PROFILE_DEFAULTS.warning, common.warning, species.warning),
       growl: mergeKind(PROFILE_DEFAULTS.growl, common.growl, species.growl),
+      exertion: mergeKind(PROFILE_DEFAULTS.exertion,
+        common.exertion || { allowedClips: common.growl?.allowedClips },
+        species.exertion || { allowedClips: species.growl?.allowedClips }), // Legacy profiles inherit the aggression recording pool, NOT its multi-utterance playback sequence.
       dialogueLines: Array.isArray(species.dialogueLines)
         ? [...species.dialogueLines]
         : Array.isArray(common.dialogueLines) ? [...common.dialogueLines] : [],
@@ -251,6 +259,12 @@
     return finite(profile?.sizePitchSemitones?.[creatureSizeClass(c)], 0);
   }
 
+  function sizePitchDifferenceFromLarge(c) {
+    const pitch = profileFor(c).sizePitchSemitones; // Shared authored voice size steps also tune the same species' wingflap recording.
+    const baseline = finite(pitch.large, DEFAULT_SIZE_PITCH.large); // Large birds preserve the source recording's original pitch.
+    return Math.max(0, sizePitchOffsetSemitones(c, { sizePitchSemitones: pitch }) - baseline);
+  }
+
   function authoredAllowedClips(cfg, opts) {
     if (Array.isArray(opts?.allowedClips)) return [...opts.allowedClips];
     if (Array.isArray(cfg?.allowedClips)) return [...cfg.allowedClips];
@@ -266,7 +280,7 @@
   async function loadAuthoredProfiles() {
     if (typeof fetch !== 'function') return;
     try {
-      const response = await fetch('config/dialogue/ambient-dialogue.json?v=20261109voiceimport37'); // Revisioned authored voices prevent cached pre-import animal calls on mobile.
+      const response = await fetch('config/dialogue/ambient-dialogue.json?v=20261115mountExertion01'); // Revisioned authored voices prevent cached pre-import animal calls on mobile.
       if (!response.ok) return;
       const config = await response.json();
       setAuthoredProfiles(config?.animalVocalizations || {});
@@ -290,7 +304,8 @@
 
   function buildSequence(c, kind, opts, profile) {
     const cfg = profile[kind];
-    const utterances = normalizeUtterances(cfg.utterances, PROFILE_DEFAULTS[kind].utterances);
+    const authoredUtterances = normalizeUtterances(cfg.utterances, PROFILE_DEFAULTS[kind].utterances);
+    const utterances = kind === 'exertion' ? (authoredUtterances.length ? authoredUtterances.slice(0, 1) : PROFILE_DEFAULTS.exertion.utterances) : authoredUtterances; // Exertion is always exactly one randomly selected recording, even from imported configs.
     const intervalS = Math.max(0, finite(opts.intervalMs, cfg.intervalMs) / 1000);
     const sizePitch = sizePitchOffsetSemitones(c, profile);
     return utterances.map((utterance, index) => ({
@@ -385,8 +400,8 @@
         debug.pulsed++;
         debug.lastStartLatencyMs = Math.max(0, Date.now() - playbackRequestedAtMs);
         showUtteranceText(c, active, utteranceIndex);
-        if (utteranceIndex === 0 && active.kind !== 'chatter') {
-          window.HobunjiEmojiReactions?.trigger?.(c.avatarRef?.group, active.kind === 'warning' ? 'alarmed' : 'disgust', { height: c.modelHeight }); // Only the first real warning/growl utterance, never passive chatter, gets an emoji.
+        if (utteranceIndex === 0 && active.kind !== 'chatter' && active.kind !== 'exertion') {
+          window.HobunjiEmojiReactions?.trigger?.(c.avatarRef?.group, active.kind === 'warning' ? 'alarmed' : 'disgust', { avatarRef: c.avatarRef, height: c.modelHeight, width: c.modelWidth, creatureKind: speciesProfileKey(c) }); // Only the first real warning/growl utterance, never passive chatter, gets an emoji.
         }
       };
       if (deps.renderUtterance(c, {
@@ -442,6 +457,7 @@
   function companionDiscovery(c, reason, opts = {}) { return request(c, 'warning', { ...opts, reason }); }
   function threatGrowl(c, reason, opts = {}) { return request(c, 'growl', { ...opts, reason }); }
   function warning(c, reason, opts = {}) { return request(c, 'warning', { ...opts, reason }); }
+  function mountExertion(c) { return request(c, 'exertion', { reason: 'mount-exertion' }); } // Single randomly pooled exertion clip; shares the normal species pitch/tuning/spatial renderer.
 
   function pulseEnvelope(c) {
     const remainingS = states.get(c)?.pulseRemainingS || 0;
@@ -482,6 +498,7 @@
     companionDiscovery,
     threatGrowl,
     warning,
+    mountExertion,
     pulseEnvelope,
     scalePulse,
     headNodOffsetDeg,
@@ -490,5 +507,6 @@
     setAuthoredProfiles,
     profileForDebug: profileFor,
     creatureSizeClass,
+    sizePitchDifferenceFromLarge, // Reuse authored relative Small/Medium/Large intervals for flying footsteps.
   };
 })();

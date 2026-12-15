@@ -41,17 +41,17 @@ window.MapLayoutSystem.setFlag('templeWedding', false);
 vm.runInNewContext(read('docs/js/npc-scheduling.js'), { window });
 window.NpcScheduling.init({
   normalizeNpcArea: area => area,
-  getDecorativeFurnitureKeyByItemKey: key => ({ benchFurniture: 'bench', stoolFurniture: 'stool' })[key] || '',
-  decorativeFurnitureDefs: { bench: { sit: true }, stool: { sit: true } },
+  getDecorativeFurnitureKeyByItemKey: key => ({ benchLongFurniture: 'benchLong', stoolFurniture: 'stool' })[key] || '',
+  decorativeFurnitureDefs: { benchLong: { sit: true }, stool: { sit: true } },
 });
 const ordinary = window.MapLayoutSystem.getEffectiveMapData(temple, { minutes: 570, weekday: 'Anan', dateOrdinal: 1 }); // Morning service uses the regular pews.
 window.NpcScheduling.registerNpcStations(ordinary.npcStations, 'map_i_temple');
-for (let i = 1; i <= 11; i++) {
+for (let i = 1; i <= 24; i++) {
   const station = window.NpcScheduling.resolveNpcStationTarget(`station_temple_pew_${i}`); // Must bind to a real bench, not an inventory key.
   const authored = ordinary.npcStations.find(piece => piece.id === station.id); // Source binding after effective layout resolution.
   const bench = ordinary.furniture.find(piece => piece.id === authored.sourceFurnitureId); // Actual pew instance.
   assert(bench, `pew ${i} has a real bench`);
-  assert.equal(station.furnitureKey, 'bench');
+  assert.equal(station.furnitureKey, 'benchLong');
   assert.equal(station.c, bench.col + (bench.postX || 0));
   assert.equal(station.rotY, bench.rotY);
 }
@@ -160,6 +160,20 @@ cameraAngle = Math.PI / 2;
 draw();
 assert.equal(gradients.filter(entry => Math.abs(entry.radius - 7.5) < 0.001).length, 3, 'both farmhouse lights remain active after a 90-degree camera turn');
 assert(gradients.some(entry => Math.abs(entry.radius - 0.55) < 0.001), 'window pane glow also survives the 90-degree camera turn');
+// At the farmhouse range edge the existing player-relative mask must fade,
+// not pop to full brightness as the player crosses the range boundary.
+cameraAngle = 0;
+sources = [];
+localLights = [{ x: 3, y: 0, z: 0, distance: 3, intensity: 1, color: { r: 255, g: 180, b: 80 } }];
+draw();
+const nearAlpha = Number(gradients[0].stops[0][1].match(/,([0-9.eE+-]+)\)$/)[1]);
+localLights[0].x = 6.5625; // Halfway through the final quarter of the 7.5-tile radius.
+draw();
+const fadeAlpha = Number(gradients[0].stops[0][1].match(/,([0-9.eE+-]+)\)$/)[1]);
+assert(Math.abs(fadeAlpha - nearAlpha * 0.5) < 0.00001, 'farmhouse light smoothly fades near the existing range limit');
+localLights[0].x = 7.5;
+draw();
+assert.equal(gradients.length, 0, 'farmhouse light reaches zero at the authored range');
 localLights = [{ x: 0, y: 1, z: -20, distance: 3, intensity: 1, color: { r: 255, g: 180, b: 80 } }];
 sources = [];
 draw();
@@ -245,6 +259,7 @@ assert.equal(gradients[0].radius, 2.4, 'outdoor lantern radius is preserved');
 assert.equal(gradients[0].stops.length, 4, 'outdoor lantern profile remains unchanged');
 console.log('Communion structure, pew bindings and interior linear lighting tests passed');
 
+vm.runInNewContext(read('docs/js/interior-door-tiles.js'), { window });
 vm.runInNewContext(read('docs/js/interior-furniture-grid.js'), { window });
 const gameSource = read('docs/game.js'); // Execute the actual scene grid-construction block against a collision fixture.
 const gridBuild = gameSource.slice(gameSource.indexOf('          const bGrid = Array.from({ length: rows }'), gameSource.indexOf('          // Build transitions from exits array', gameSource.indexOf('          const bGrid = Array.from({ length: rows }'))); // Keeps furniture tagging wired to gameplay, not just a synthetic tile property.
@@ -252,16 +267,27 @@ const fixture = window.InteriorFurnitureGrid.adaptEffectiveMap({ // Solid chair 
   schema: 'hobunji_building_interior.v1', cols: 8, rows: 8,
   floor: Array.from({ length: 64 }, (_, i) => [i % 8, Math.floor(i / 8)]),
   colliders: [[5, 4]],
+  jailBarTiles: [[6, 4, 'north'], [3, 4, 'invalid'], [2, 4, 'east'], [1, 4, 'south']],
+  jailDoorTiles: [[2, 4, 'east']], doorTiles: [[1, 4]],
   furniture: [
     { id: 'seat', itemKey: 'stoolFurniture', col: 4, row: 4 },
     { id: 'wall-seat', itemKey: 'stoolFurniture', col: 5, row: 4 },
+    { id: 'bar-seat', itemKey: 'stoolFurniture', col: 6, row: 4 },
+    { id: 'invalid-bar-seat', itemKey: 'stoolFurniture', col: 3, row: 4 },
   ],
 });
-const gridContext = { mapData: fixture, cols: 8, rows: 8, TileType: { ROCK: 1, GRASS: 0 }, CropType: { NONE: 0 } }; // Same inputs used by loadBuildingScene.
+const gridContext = { window, mapData: fixture, cols: 8, rows: 8, TileType: { ROCK: 1, GRASS: 0 }, CropType: { NONE: 0 } }; // Same inputs used by loadBuildingScene.
 vm.runInNewContext(gridBuild + '\nglobalThis.result = bGrid;', gridContext);
 const grid = gridContext.result; // Real game-generated fixture grid.
 assert.equal(grid[4][4].npcFurnitureCollider, true, 'furniture occupancy remains distinguishable from a wall');
 assert.equal(grid[4][5].npcFurnitureCollider, false, 'manual wall under furniture remains structural');
+assert.equal(JSON.stringify(grid[4][4].playerFurnitureTileOwners), '["seat"]', 'player bypass requires the actual furniture owner');
+assert.equal(grid[4][5].playerFurnitureTileOwners, undefined, 'manual wall never receives a player bypass');
+assert.equal(grid[4][6].type, 1, 'jail bar remains solid');
+assert.equal(JSON.stringify(grid[4][6].playerFurnitureTileOwners), '["bar-seat","interior_jail_bars_6_4"]', 'both the jail panel and overlapping furniture must own live precision geometry');
+assert.equal(JSON.stringify(grid[4][3].playerFurnitureTileOwners), '["invalid-bar-seat"]', 'invalid panel cannot create a phantom exact owner');
+assert.equal(grid[4][2].type, 0, 'valid gate wins over a conflicting static marker');
+assert.equal(grid[4][1].type, 0, 'ordinary door wins over a conflicting static marker');
 vm.runInNewContext(read('docs/js/npc-pathfinding.js'), { window, console });
 window.NpcPathfinding.init({
   isBuildingArea: () => true,

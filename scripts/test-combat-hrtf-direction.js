@@ -115,6 +115,20 @@ const rear = { x: 0, y: 4 * TILE, height: 0, areaId: area }; // Enemy behind.
   p = events.panners.at(-1);
   assert.equal(p.positionY.value, -3, 'point-based weapon hit takes height from terrain');
   assert.equal(p.positionZ.value, 6, 'point-based hit also respects camera orientation');
+  // Real decoded playback on a high ruin floor: the underlying terrain must not mute the cue.
+  player.height = 12;
+  const elevated = { x: 2 * TILE, y: 0, height: 12.5, areaId: area };
+  const beforeElevated = events.starts.length; // Verify a source actually starts.
+  audio.playWeaponHitSfx('sharp', elevated.x, elevated.y, area, 1, 'medium', false, elevated);
+  assert.equal(events.starts.length, beforeElevated + 1);
+  assert.equal(events.panners.at(-1).positionY.value, 0.5);
+  assert.equal(audio.combatSfxDebugSnapshot().lastWeaponImpact.status, 'decoded-start');
+  elevated.height = 0;
+  audioTick({ timestamp: 1200 });
+  assert.equal(events.panners.at(-1).positionY.value, 0.5, 'impact stays at its original contact after target moves');
+  audio.playWeaponHitSfx('sharp', elevated.x, elevated.y, area, 1, 'medium', false, elevated);
+  assert.equal(events.starts.length, beforeElevated + 1, 'lower-floor impact remains silent');
+  player.height = 0;
   audio.playCounterShieldBlockSfx(right.x, right.y, area);
   audio.playCreatureSfxAt(right, cues.creatureClawHit, 1);
   assert.equal(audio.combatSfxDebugSnapshot().nativeFallbacks, 0, 'no weapon or claw HRTF fallbacks after preloading');

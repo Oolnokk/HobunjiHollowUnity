@@ -126,11 +126,14 @@
       if (!window.RomanceSystem?.spouseTownVisitNow?.(npcId)) return true;
     }
     if (window.NpcFollowing?.isCompanion?.(npcId)) return true;
+    if (plot?.family && window.RomanceFamily?.isFamilyWorkUnavailable?.(npcId)) return true; // Held or following young children cannot execute claims.
     if (plot?.family && window.RomanceFamily?.isAssignedToVat?.(npcId)) return true; // Vat work takes priority over a farm-plot claim.
+    if (plot?.family && window.RomanceSystem?.activeSpouseOuting?.()?.npcId === npcId) return true; // Release live farm claims while the spouse accompanies a player-accepted outing.
+    if (plot?.family && window.RomanceSystem?.getSpouse?.()?.npcId === npcId && window.RomanceFamily?.spouseHoldingEgg?.()) return true; // Egg care in bed also suspends in-flight fieldwork.
     return false;
   }
   function activeWorker(plot, role) {
-    return lineupOf(plot, role).find(id => !unavailable(id, plot)) || null;
+    return lineupOf(plot, role).find(id => !unavailable(id, plot) && (!plot.family || !familyClaims.has(id))) || null; // A backup may cover a primary worker's other assigned chore.
   }
   function inHours(plot) {
     const hour = num(window.CalendarSystem?.getHour?.(), 12);
@@ -202,6 +205,84 @@
   }
 
   const JOB_PRIORITY = { harvest: 0, seed: 1, till: 2, dig: 0 };
+  const familyClaims = new Map(); // One additional chore claim per worker, shared by the existing scheduler tick.
+  const choreOwners = new Map(); // Stable resource/station key -> worker id; prevents simultaneous collection.
+  const choreCache = new Map(); // Per-worker job scan cached for half a second.
+  const CHORE_HOURS = [8, 17]; // Same default as player farm plots.
+  const CHORE_PRIORITY = { livestockCollect: 0, livestockFeed: 1, livestockPet: 2, processingCollect: 0, processingLoad: 1 };
+  function releaseFamilyClaim(id) {
+    const claim = familyClaims.get(id);
+    if (claim && choreOwners.get(claim.key) === id) choreOwners.delete(claim.key);
+    familyClaims.delete(id);
+  }
+  function invalidateFamilyChores() { familyClaims.clear(); choreOwners.clear(); choreCache.clear(); }
+  function familyChoreAssignments(id) {
+    const config = window.RomanceFamily?.familyChores?.();
+    if (!config) return null;
+    const livestock = config.livestock === id;
+    const processing = Object.entries(config.processing || {}).filter(([, assignment]) => assignment?.workerId === id);
+    return (livestock || processing.length) && window.RomanceFamily?.usefulnessInfo?.(id) ? { livestock, processing } : null;
+  }
+  function familyChoreJobs(id, assignments) {
+    const now = Date.now(), cached = choreCache.get(id);
+    if (cached && now - cached.at < TICK_MS) return cached.jobs;
+    const jobs = assignments.livestock ? (window.FarmAnimals?.familyJobs?.() || []) : [];
+    for (const [stationId, assignment] of assignments.processing) {
+      const job = window.FarmProduction?.familyJob?.(stationId, assignment.inputKey);
+      if (job) jobs.push(job);
+    }
+    choreCache.set(id, { at: now, jobs });
+    return jobs;
+  }
+  function familyChoreHours() { const hour = num(window.CalendarSystem?.getHour?.(), 12); return hour >= CHORE_HOURS[0] && hour < CHORE_HOURS[1]; }
+  function familyChoreTarget(rec, walker) {
+    const id = rec.id, assignments = familyChoreAssignments(id);
+    if (!assignments || !familyChoreHours() || walker?._doorstepVisitor || unavailable(id, { family: true })) { releaseFamilyClaim(id); return null; }
+    const jobs = familyChoreJobs(id, assignments);
+    let claim = familyClaims.get(id);
+    let job = claim && jobs.find(candidate => candidate.key === claim.key && candidate.job === claim.job && candidate.itemKey === claim.itemKey && candidate.inputKey === claim.inputKey);
+    if (!job) {
+      releaseFamilyClaim(id); claim = null;
+      let score = Infinity;
+      const here = walker?.root?.position;
+      for (const candidate of jobs) {
+        if (choreOwners.has(candidate.key)) continue;
+        const dist = walker?.area === 'farm' && here ? Math.hypot(here.x - candidate.c - .5, here.z - candidate.r - .5) : 1000;
+        const next = (CHORE_PRIORITY[candidate.job] ?? 9) * 100 + dist;
+        if (next < score) { score = next; job = candidate; }
+      }
+      if (!job) return null;
+    }
+    if (!claim || claim.c !== job.c || claim.r !== job.r) {
+      const spot = standSpot({ area: 'farm', tiles: [] }, job, walker);
+      claim = { ...job, standC: spot.c, standR: spot.r, workedS: 0, ageS: 0 };
+      familyClaims.set(id, claim); choreOwners.set(job.key, id);
+    }
+    return { area: 'farm', c: claim.standC, r: claim.standR, pose: 'stand', id: 'family-chore:' + claim.key,
+      activity: claim.activity, rotY: (-Math.atan2(claim.r - claim.standR, claim.c - claim.standC) + Math.PI / 2) * 180 / Math.PI };
+  }
+  function tickFamilyChores(dt) {
+    for (const [id, previous] of [...familyClaims]) { // Snapshot iteration: a moving target may replace its claim.
+      const walker = deps.findWalker?.(id);
+      const target = familyChoreTarget({ id }, walker), claim = familyClaims.get(id);
+      if (!target || !claim || previous !== claim) continue;
+      claim.ageS += dt;
+      // A claim made during schedule planning is not proof that this NPC actually chose farmwork (newborn care, bed, outings can override it).
+      const active = walker && (!('currentScheduleTarget' in walker) || walker.currentScheduleTarget?.id === target.id);
+      const at = active && walker.area === 'farm' && walker.root && Math.hypot(walker.root.position.x - (claim.standC + .5), walker.root.position.z - (claim.standR + .5)) <= .8;
+      if (at) claim.workedS += dt;
+      else claim.workedS = 0; // Require continuous actual attendance; never complete phantom jobs from another map.
+      if (claim.workedS >= 3) {
+        releaseFamilyClaim(id);
+        const assignments = familyChoreAssignments(id); // Revalidate actual assignment immediately before mutation.
+        const assignment = assignments?.processing.find(([stationId]) => stationId === claim.stationId)?.[1];
+        const ok = claim.source === 'livestock' ? assignments?.livestock && window.FarmAnimals?.applyFamilyJob?.(claim, id)
+          : assignment && window.FarmProduction?.applyFamilyJob?.(claim, assignment.inputKey, id);
+        choreCache.clear(); // Fresh stock/resource state for the next claim.
+        if (ok) { window.RomanceFamily?.awardWork?.(id, claim.job); debug.jobsDone++; debug.lastJob = { worker: id, job: claim.job, key: claim.key, at: Date.now() }; }
+      } else if (claim.ageS > 180) releaseFamilyClaim(id);
+    }
+  }
   function pickJob(npcId, walker, { familyOnly = false } = {}) {
     const here = walker?.root?.position;
     let best = null;
@@ -259,7 +340,14 @@
 
   // ── Schedule override ─────────────────────────────────────────────────
   function targetFor(rec, { familyOnly = false } = {}) {
-    if (!rec?.id || !workerIds.has(rec.id)) return null;
+    if (!rec?.id) return null;
+    if (familyOnly) {
+      const walker = deps?.findWalker?.(rec.id) || null;
+      if (walker?._doorstepVisitor || unavailable(rec.id, { family: true })) { releaseClaim(rec.id); releaseFamilyClaim(rec.id); return null; }
+      const chore = familyChoreTarget(rec, walker);
+      if (chore) { releaseClaim(rec.id); return chore; } // A worker can never own two jobs at once.
+    }
+    if (!workerIds.has(rec.id)) return null;
     // This provider is registered before the festival and flood-shelter providers.
     // Town chores must release their workers so those higher-priority social/safety
     // schedules can take over. Family plots remain governed by the family routine.
@@ -309,12 +397,17 @@
     debug.jobsDone += 1;
     debug.lastJob = { plot: plot.id, job: claim.job, c: claim.c, r: claim.r, at: Date.now() };
     refreshTile(plot, claim.c, claim.r);
+    if (claim.job === 'dig') for (const [dc, dr] of [[0,-1],[1,0],[0,1],[-1,0]]) {
+      if (plotTileAt(plot, claim.c + dc, claim.r + dr)) refreshTile(plot, claim.c + dc, claim.r + dr);
+    } // Open a newly dug trench into its neighbours without retaining an old internal bank.
     scheduleSave();
   }
 
   function tick() {
-    if (!deps || !plotsById.size) return;
+    if (!deps) return;
     const dt = TICK_MS / 1000;
+    if (familyClaims.size) tickFamilyChores(dt);
+    if (!plotsById.size) return; // Family chores also work without a crop plot.
     const raining = !!deps.isRaining?.();
     if (raining) rainShower();
     const townInterrupted = !!(window.WaterSystem?.isTownFloodEmergency?.() || window.FestivalSystem?.festivalHours?.());
@@ -350,11 +443,12 @@
   function onNewDay() {
     for (const plot of plotsById.values()) {
       if (!plot.managed || plot.grid) continue; // The farm's own grid grows, waters and silts itself.
+      let silted = false; // A later cell's silting can change the neighbouring tile's bank geometry.
       for (const t of plot.tiles) {
         const s = stateOf(plot, t.c, t.r);
         if (!s) continue;
         if (plot.kind === 'dig') {
-          if (s.dug && rainedToday && Math.random() < SILT_CHANCE) { s.dug = false; s.water = 0; }
+          if (s.dug && rainedToday && Math.random() < SILT_CHANCE) { s.dug = false; s.water = 0; silted = true; }
         } else if (s.tilled && s.crop) {
           const def = cropDef(s.crop);
           s.age = num(s.age, 0) + 1;
@@ -365,23 +459,74 @@
         }
         refreshTile(plot, t.c, t.r);
       }
+      if (silted) for (const t of plot.tiles) refreshTile(plot, t.c, t.r); // Re-evaluate seams after every affected tile has completed its day transition.
     }
     rainedToday = false;
     scheduleSave();
   }
 
   // ── Drawing ───────────────────────────────────────────────────────────
-  const shared = {};
+  const shared = {}; // One set of soil geometries/material fallbacks for every NPC field tile.
   function sharedAssets() {
     const THREE = window.THREE;
     if (shared.patch || !THREE) return shared;
-    shared.patch = new THREE.BoxGeometry(0.94, 0.05, 0.94);
-    shared.pit = new THREE.BoxGeometry(0.94, 0.04, 0.94);
+    const makeSoilSurface = trench => {
+      const geometry = new THREE.PlaneGeometry(1, 1, 8, 8); // Full tile coverage avoids green seams between contiguous cultivated beds.
+      geometry.rotateX(-Math.PI / 2);
+      const position = geometry.getAttribute('position');
+      for (let i = 0; i < position.count; i++) {
+        const x = position.getX(i), z = position.getZ(i);
+        const edge = Math.max(Math.abs(x), Math.abs(z));
+        // The original grass floor remains intact under an NPC trench: a
+        // raised, sloping lip makes the recessed basin visible without
+        // cutting a hole in the merged town heightfield.
+        const height = trench
+          ? 0.016 + 0.075 * Math.max(0, Math.min(1, (edge - 0.23) / 0.25))
+          : 0.043 + 0.012 * (0.5 + 0.5 * Math.cos(x * Math.PI * 6.25));
+        position.setY(i, height);
+      }
+      position.needsUpdate = true;
+      geometry.computeVertexNormals();
+      return geometry;
+    };
+    shared.patch = makeSoilSurface(false); // Subtle hoe furrows on the planted beds.
+    shared.pit = makeSoilSurface(true); // Recessed-looking irrigation channel with raised banks.
     shared.water = new THREE.PlaneGeometry(0.8, 0.8);
-    shared.tilledMat = new THREE.MeshLambertMaterial({ color: 0x6b4a30 });
-    shared.pitMat = new THREE.MeshLambertMaterial({ color: 0x2d1d10 });
+    shared.tilledMat = new THREE.MeshLambertMaterial({ color: 0x6b4a30 }); // Fallback until shared terrain textures are available.
+    shared.pitMat = new THREE.MeshLambertMaterial({ color: 0x2d1d10 }); // Fallback for trench soil.
     shared.waterMat = new THREE.MeshBasicMaterial({ color: 0x3b6f9a, transparent: true, opacity: 0.85 });
     return shared;
+  }
+
+  // Cardinal connections to other *dug* cells in this plot; unfinished/silted
+  // cells have banks rather than an open water channel. North/East/South/West.
+  function connectedDigMask(plot, c, r) {
+    let mask = 0; // Shared by the trench rim, water coverage, and draw signature.
+    for (const [dc, dr, bit] of [[0,-1,1],[1,0,2],[0,1,4],[-1,0,8]]) {
+      if (plotTileAt(plot, c + dc, r + dr) && tileOf(plot, c + dc, r + dr).dug) mask |= bit;
+    }
+    return mask;
+  }
+
+  function worldUvSoilGeometry(base, c, r, trenchMask = null) {
+    const geometry = base.clone(); // Tile-owned UVs and (for trenches) border-specific banks.
+    const positions = geometry.getAttribute('position'); // Local X/Z after the ground-plane rotation.
+    const uvs = geometry.getAttribute('uv'); // Absolute world UVs preserve the game's multi-tile soil texture.
+    const bank = d => Math.max(0, Math.min(1, (d - 0.23) / 0.27)); // Outer lip reaches soil height at the tile boundary.
+    for (let i = 0; i < uvs.count; i++) {
+      const x = positions.getX(i), z = positions.getZ(i);
+      uvs.setXY(i, c + 0.5 + x, r + 0.5 + z);
+      if (trenchMask !== null) {
+        const lip = Math.max(
+          trenchMask & 1 ? 0 : bank(-z), trenchMask & 2 ? 0 : bank(x),
+          trenchMask & 4 ? 0 : bank(z), trenchMask & 8 ? 0 : bank(-x),
+        );
+        positions.setY(i, 0.016 + 0.075 * lip); // Adjacent dug cells form one continuous basin instead of separate raised rectangles.
+      }
+    }
+    uvs.needsUpdate = true;
+    if (trenchMask !== null) { positions.needsUpdate = true; geometry.computeVertexNormals(); }
+    return geometry; // disposeTile releases its position/UV buffer after a job changes state.
   }
 
   function visualFor(areaId) {
@@ -391,6 +536,7 @@
     if (!scene || !window.THREE) return null;
     if (!v) v = { group: new window.THREE.Group(), tiles: new Map() };
     v.group.name = 'npc_farm_plots';
+    (v.group.userData ||= {}).hobunjiStaticBatchGroup = true; // FarmTileRenderBatches merges its tagged soil/trench/water tiles per 8x8 cell for the world render only.
     scene.add(v.group);
     visuals.set(areaId, v);
     for (const o of v.tiles.values()) o.sig = null; // Re-add everything into the (possibly rebuilt) scene.
@@ -415,7 +561,8 @@
     const s = tileOf(plot, c, r);
     const growth = s.crop && cropDef(s.crop) ? Math.min(1, num(s.age, 0) / cropDef(s.crop).growDays) : 0;
     const bucket = growth < 0.15 ? 0 : growth < 0.45 ? 1 : growth < 0.8 ? 2 : 3;
-    const sig = `${s.tilled ? 1 : 0}${s.dug ? 1 : 0}${s.water ? 1 : 0}|${s.crop || ''}|${bucket}${s.ready ? 'r' : ''}`;
+    const trenchMask = s.dug ? connectedDigMask(plot, c, r) : 0; // Rebuild when a connecting trench is dug or silts in.
+    const sig = `${s.tilled ? 1 : 0}${s.dug ? 1 : 0}${s.water ? 1 : 0}|${s.crop || ''}|${bucket}${s.ready ? 'r' : ''}|${trenchMask}`;
     const existing = v.tiles.get(key);
     if (existing && existing.sig === sig) return;
     disposeTile(v, key);
@@ -424,18 +571,29 @@
     const y = num(deps.surfaceY?.(plot.area, c, r), 0);
     const objects = [];
     if (s.dug) {
-      const pit = new THREE.Mesh(assets.pit, assets.pitMat);
-      pit.position.set(c + 0.5, y + 0.02, r + 0.5);
+      const material = window.TerrainTileMaterials?.resolveTileMat?.(plot.mapId, 'trench') || assets.pitMat; // Same PNG shade-fill as the player's trenches.
+      const pit = new THREE.Mesh(worldUvSoilGeometry(assets.pit, c, r, trenchMask), material);
+      pit.userData.ownGeometry = true; // disposeTile releases this tile's offset UV buffer.
+      pit.userData.hobunjiStaticBatchable = true; // Static tile: drawn merged by FarmTileRenderBatches (js/farm-tile-render-batches.js).
+      pit.position.set(c + 0.5, y, r + 0.5);
       objects.push(pit);
       if (s.water) {
         const water = new THREE.Mesh(assets.water, assets.waterMat);
         water.rotation.x = -Math.PI / 2;
-        water.position.set(c + 0.5, y + 0.046, r + 0.5);
+        const x0 = trenchMask & 8 ? -0.5 : -0.4, x1 = trenchMask & 2 ? 0.5 : 0.4; // Extend water to any open west/east channel edge.
+        const z0 = trenchMask & 1 ? -0.5 : -0.4, z1 = trenchMask & 4 ? 0.5 : 0.4; // Extend water to any open north/south edge.
+        water.scale.set((x1 - x0) / 0.8, (z1 - z0) / 0.8, 1); // Shared 0.8 plane spans a continuous channel, not isolated puddles.
+        water.position.set(c + 0.5 + (x0 + x1) / 2, y + 0.046, r + 0.5 + (z0 + z1) / 2);
+        water.userData.hobunjiStaticBatchable = true; // Merged per cell by FarmTileRenderBatches (js/farm-tile-render-batches.js).
+        water.userData.hobunjiStaticBatchFlat = true; // Transparent but never overlaps another plot's water: safe to draw as one.
         objects.push(water);
       }
     } else {
-      const patch = new THREE.Mesh(assets.patch, assets.tilledMat);
-      patch.position.set(c + 0.5, y + 0.025, r + 0.5);
+      const material = window.TerrainTileMaterials?.resolveTileMat?.(plot.mapId, 'tilled') || assets.tilledMat; // Reuse the authored canvas soil material, not a flat brown box.
+      const patch = new THREE.Mesh(worldUvSoilGeometry(assets.patch, c, r), material);
+      patch.userData.ownGeometry = true; // Always free this tile's own shifted UV geometry.
+      patch.userData.hobunjiStaticBatchable = true; // Static tile: drawn merged by FarmTileRenderBatches (js/farm-tile-render-batches.js).
+      patch.position.set(c + 0.5, y, r + 0.5);
       objects.push(patch);
       if (s.crop) {
         const built = deps.buildCropMesh?.(s.crop, growth, !!s.ready, c, r);
@@ -446,7 +604,10 @@
         }
       }
     }
-    for (const object of objects) v.group.add(object);
+    for (const object of objects) {
+      v.group.add(object);
+      window.HobunjiCropSpriteArt?.registerPlaceholder?.(object); // Only authored billboard crop anchors are accepted.
+    }
     v.tiles.set(key, { objects, sig });
   }
 
@@ -471,28 +632,42 @@
   }
 
   // ── Persistence ───────────────────────────────────────────────────────
+  // NPC plot work changes state every few seconds in the background, and each
+  // member save rewrites the whole hobunjiSaveMeta blob (tens of ms on a large
+  // save). Changes coalesce for a minute; every other full save serializes these
+  // plots too, and a hidden or closing page flushes immediately.
+  const PLOT_SAVE_COALESCE_MS = 60000;
+  function flushPendingSave() {
+    if (!saveTimer) return;
+    clearTimeout(saveTimer); saveTimer = 0;
+    try { deps?.saveMemberWorldData?.(); } catch (_) {}
+  }
   function scheduleSave() {
     if (saveTimer) return;
-    saveTimer = setTimeout(() => { saveTimer = 0; try { deps?.saveMemberWorldData?.(); } catch (_) {} }, 4000);
+    saveTimer = setTimeout(() => { saveTimer = 0; try { deps?.saveMemberWorldData?.(); } catch (_) {} }, PLOT_SAVE_COALESCE_MS);
   }
+  window.addEventListener?.('pagehide', flushPendingSave);
+  globalThis.document?.addEventListener?.('visibilitychange', () => { if (globalThis.document.hidden) flushPendingSave(); });
   function serialize() { return JSON.parse(JSON.stringify({ version: 1, states, rainedToday })); }
   function restore(saved) {
     states = saved && typeof saved === 'object' && saved.states && typeof saved.states === 'object' ? JSON.parse(JSON.stringify(saved.states)) : {};
     rainedToday = saved?.rainedToday === true;
-    claims.clear(); claimedKeys.clear();
+    claims.clear(); claimedKeys.clear(); invalidateFamilyChores();
     for (const v of visuals.values()) for (const key of [...v.tiles.keys()]) disposeTile(v, key);
     syncedVersion = 0;
   }
 
   const api = {
+    registersCropSpritePlaceholders: true, // Both gameplay crop producers now notify the sprite bridge.
     init, registerMap, registerFarmPlots, isManagedTile, onNewDay, serialize, restore,
-    targetFor, tick,
+    targetFor, tick, invalidateFamilyChores, invalidateFamilyChoreJobs: () => choreCache.clear(), // A completed production queue invalidates cached job discovery without dropping active claims.
     plots: () => [...plotsById.values()],
     snapshot: () => ({
       plots: [...plotsById.values()].map(p => ({ id: p.id, area: p.area, kind: p.kind, managed: p.managed, tiles: p.tiles.length, hours: p.hours })),
       claims: [...claims].map(([npc, c]) => ({ npc, ...c })),
       drawn: Object.fromEntries([...visuals].map(([areaId, v]) => [areaId, { tiles: v.tiles.size, meshes: v.group.children.length, attached: !!v.group.parent }])),
-      debug: { ...debug },
+      familyChores: [...familyClaims].map(([worker, claim]) => ({ worker, ...claim })), // Existing Dev Companion plot diagnostics include new chores.
+      debug: { ...debug, latestChange: 'Assigned livestock and production chores share the family scheduler' },
     }),
     _test: { states: () => states, applyJob, jobsFor, pickJob, seedForTile, onNewDay, tick, rainShower },
   };

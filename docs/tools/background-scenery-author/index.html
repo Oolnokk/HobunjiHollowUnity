@@ -8,21 +8,11 @@
 <link rel="stylesheet" href="author.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
-<script>
-(function installBoundaryR128JigsawApiBridge(){
-  var proto=window.THREE&&THREE.WebGLRenderer&&THREE.WebGLRenderer.prototype;
-  if(!proto||typeof proto.render==='function')return;
-  var shim=function hobunjiBoundaryR128ApiOnlyRenderShim(){};
-  shim.__hobunjiR128TerrainApiCompatibilityShim=true;
-  proto.render=shim;
-  window.__hobunjiTerrainJigsawCompat={attempted:true,installedPrototypeShim:true,threeRevision:String(THREE.REVISION||'')};
-})();
-</script>
-<script src="../../js/terrain-geometry.js?v=20261026orefacets2"></script>
+<script src="../../js/terrain-geometry.js?v=20261209smoothstride02a1"></script>
 <script>window.OreRockTexturesAssetBase='../../';</script>
-<script src="../../js/ore-rock-textures.js?v=20261102authorAssetBase1"></script>
-<script src="../../js/terrain-render-chunks.js?v=20261017hbbea562"></script>
-<script src="../../js/border-terrain.js"></script>
+<script src="../../js/ore-rock-textures.js?v=20261128compositorMaterials1"></script>
+<script src="../../js/terrain-render-chunks.js?v=20261212h93802ee"></script>
+<script src="../../js/border-terrain.js?v=20261209smoothstride02b2"></script>
 <style>
 #preview3d{position:absolute;inset:0;display:none;background:#08111a;overflow:hidden}
 #preview3dCanvas{display:block;width:100%;height:100%;touch-action:none}
@@ -131,7 +121,7 @@
   </div>
 </div>
 <script src="protected-edge-stretch.js?v=20260914boundary-visualrestore1"></script>
-<script src="../../js/western-slope-mountain-backdrops.js?v=20261107depthSnow1"></script>
+<script src="../../js/western-slope-mountain-backdrops.js?v=20261205heb9a846"></script>
 <script src="mountain-backdrop-author.js?v=20261103hiddenEditor2"></script>
 <script src="scenery-3d-preview.js?v=20261029maskSlots2"></script>
 <script src="author.js"></script>

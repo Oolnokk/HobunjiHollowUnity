@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "id": "status-potionTolerance",
+  "name": "Potion Tolerance",
+  "seed": 2966558601,
+  "layers": [
+    {
+      "name": "Occasional dull alchemical bubbles from stomach",
+      "type": "magic",
+      "magicId": "blizzard-orb",
+      "anchor": "abdomen",
+      "anchors": [],
+      "distribution": "point",
+      "radius": 0,
+      "space": "released",
+      "start": 0,
+      "duration": 2.8,
+      "burst": 0,
+      "rate": 0.85,
+      "life": 0.65,
+      "lifeRandom": 0.1,
+      "size": 0.065,
+      "sizeRandom": 0.15,
+      "speed": 0.1,
+      "spread": 0.35,
+      "gravity": -0.35,
+      "drag": 0.5,
+      "spin": 0,
+      "colorA": "#c3ae84",
+      "colorB": "#aa9a82",
+      "blend": "normal",
+      "glow": 0,
+      "opacity": 0.55,
+      "opacityCurve": [
+        0.2,
+        1,
+        0.85,
+        0.55,
+        0
+      ],
+      "sizeCurve": [
+        0.6,
+        1,
+        1,
+        0.75,
+        0.3
+      ],
+      "glowCurve": [
+        0.25,
+        1,
+        0.8,
+        0.4,
+        0
+      ],
+      "inheritRotation": false,
+      "inheritScale": true,
+      "offset": [
+        0,
+        0,
+        0.025
+      ],
+      "motion": "linear",
+      "orientation": "velocity",
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "orientationOffset": 0,
+      "stretch": 1,
+      "outline2D": false,
+      "outlineThickness": 6,
+      "occludesActor": true
+    }
+  ],
+  "effectMode": "cycle"
+}

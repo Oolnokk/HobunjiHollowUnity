@@ -13,7 +13,7 @@
   // slot between the farm-editor pencil button and the dev-spawner paw
   // button and has to toggle both.
   let deps = null;
-  function init(injectedDeps) { deps = injectedDeps; }
+  function init(injectedDeps) { deps = injectedDeps; window.DevArenaPondDummy?.init?.(injectedDeps); } // Pond + dummy NPC section now lives in js/dev-arena-pond-dummy.js.
 
   const DEV_ARENA_ZONE_ID = 'map_dev_arena';
   // Remembers where the player was standing before warping into the arena
@@ -63,6 +63,7 @@
       deps.player.vx = 0; deps.player.vy = 0;
       deps._snapCameraTarget();
       _addPlayerToScene(deps.buildZoneScene(DEV_ARENA_ZONE_ID)?.scene);
+      window.DevArenaPondDummy?.ensurePond?.(); // Arena pond for standing in front of / wading into (js/dev-arena-pond-dummy.js).
       deps.refreshActionBar();
       deps.showToast('Teleported to the Testing Arena — creature spawner unlocked.', true);
       deps.closeMenu();
@@ -81,6 +82,40 @@
           .then(() => deps.showToast('Creature art ready — spawn away.', true))
           .catch(() => {});
       }
+    });
+  }
+
+  // Empty Test Room: a bare authored interior (docs/config/maps/map_i_dev_empty_room.json: a 10x10 floor, four walls, no
+  // furniture, NPCs, vegetation or props). It exists to answer "can this machine reach 30 fps at all": every outdoor-only cost
+  // (sky, terrain, grass, weather) is absent, so what the frame still costs is the renderer's fixed per-frame work.
+  // Pressing the Settings button again warps back to where the player was.
+  const EMPTY_ROOM_MAP_ID = 'map_i_dev_empty_room';
+  let _emptyRoomReturnAnchor = null;
+  function teleportToEmptyRoom() {
+    if (deps.getCurrentArea() === EMPTY_ROOM_MAP_ID) {
+      const back = _emptyRoomReturnAnchor || { area: 'farm', x: (deps.COLS / 2) * deps.TILE, y: (deps.ROWS / 2) * deps.TILE };
+      _emptyRoomReturnAnchor = null;
+      deps.startSceneTransition(() => {
+        const fromScene = deps.getActiveScene();
+        if (fromScene) { fromScene.remove(deps.playerMesh); fromScene.remove(deps.playerGroundShadow); fromScene.remove(deps.toolHolder); }
+        deps.setCurrentBuildingMapId(deps._isBuildingArea(back.area) ? back.area : null);
+        deps.setCurrentArea(back.area);
+        deps.player.x = back.x; deps.player.y = back.y;
+        deps.player.vx = 0; deps.player.vy = 0;
+        deps._snapCameraTarget();
+        _addPlayerToScene(deps.getActiveScene());
+        deps.refreshActionBar();
+        deps.showToast('Left the Empty Test Room.', true);
+        deps.closeMenu();
+      });
+      return;
+    }
+    _emptyRoomReturnAnchor = { area: deps.getCurrentArea(), x: deps.player.x, y: deps.player.y };
+    deps.startSceneTransition(() => {
+      deps.enterBuilding(EMPTY_ROOM_MAP_ID, 5, 5); // Ordinary interior entry; the cached scene is kept for repeat visits.
+      deps.refreshActionBar();
+      deps.showToast('Empty Test Room: nothing in here. Check the frame rate; press the same Settings button to leave.', true);
+      deps.closeMenu();
     });
   }
 
@@ -259,7 +294,7 @@
     }
     const tierGrid = document.getElementById('devSpawnBanditTierGrid');
     if (tierGrid) {
-      tierGrid.innerHTML = [0, 1, 2, 3].map(t => {
+      tierGrid.innerHTML = Array.from({ length: (window.EnemyTierProgression?.MAX_TIER ?? 7) + 1 }, (_, index) => index).map(t => {
         const active = t === devSpawnBanditTier ? ' fed-active' : '';
         return `<button type="button" class="fed-btn${active}" data-tier="${t}">Tier ${t}</button>`;
       }).join('');
@@ -365,7 +400,7 @@
     if (deps.getCurrentArea() !== DEV_ARENA_ZONE_ID) { window.BanditCombat?.discardEntity?.(creature); return; } // Portrait build is async too; drop it if the player left meanwhile.
     deps.hostileObjects.add(creature);
     _arenaSpawnedCreatures.add(creature);
-    const msg = `[dev-arena] spawned bandit ${rank} tier ${tier} #${creature.id} (species=${creature.rosterRecord?.appearance?.speciesId}, mastery=${creature.banditMastery}, maxHealth=${creature.maxHealth}, attackDamage=${creature.def.attackDamage})`;
+    const msg = `[dev-arena] spawned bandit ${rank} tier ${tier} #${creature.id} (species=${creature.rosterRecord?.appearance?.speciesId}, mastery=${creature.banditMastery}, maxHealth=${creature.maxHealth}, attackDamage=${creature.def.attackDamage}, metalPower=${creature.def.weaponMetalPowerMultiplier ?? 'n/a'})`; // In-game copyable tuning proof, no console needed.
     window.__farmLog?.(msg, 'wildlife');
     console.log(msg);
     renderDevSpawnPanel();
@@ -401,7 +436,7 @@
       zoneId: DEV_ARENA_ZONE_ID,
       nameOverride: title,
       mountSpecies,
-      bodyColorsOverride: tribeId === 'porakaneki' ? window.HobunjiPorakanekiSpecies?.bodyColorsForSeed?.(`dev-porakaneki:${x.toFixed(3)}:${y.toFixed(3)}`, 'male') || null : null,
+      bodyColorsOverride: tribeId === 'porakaneki' ? window.HobunjiPorakanekiSpecies?.bodyColorsForSeed?.(`dev-porakaneki:${x.toFixed(3)}:${y.toFixed(3)}`, 'male') || null : window.HobunjiOmgurkuSpecies?.bodyColorsForSeed?.(`dev-omgurku:${x.toFixed(3)}:${y.toFixed(3)}`) || null,
       extra: { homeX: x, homeY: y, state: 'idle', isTribeHunter: true, tribeId, isPorakanekiHunter: tribeId === 'porakaneki', isTribeAvenger: !!mountSpecies },
     });
     if (!creature) { throw new Error(`Could not spawn ${title} — see console/log for details.`); }
@@ -550,7 +585,7 @@
     const toRemove = [..._arenaSpawnedFoliage];
     for (const vegGroup of toRemove) {
       _arenaSpawnedFoliage.delete(vegGroup);
-      deps.treeFadeActive.delete(vegGroup);
+      window.ZoneTreeFade.forget(vegGroup);
       vegGroup.parent?.remove(vegGroup);
       if (zi?.cullables) {
         const idx = zi.cullables.indexOf(vegGroup);
@@ -600,8 +635,9 @@
     if (!spawnPanelAvailable) window.WeatherFX?.clearDebugWeather?.('arena'); // Only the arena's own forced weather; a Dev Companion override stays.
     const farmBtn = document.getElementById('farmEditBtn');
     const spawnBtn = document.getElementById('devSpawnBtn');
-    if (farmBtn) farmBtn.style.display = showFarmEdit ? '' : 'none';
-    if (spawnBtn) spawnBtn.style.display = showDevSpawn ? '' : 'none';
+    const farmDisplay=showFarmEdit?'':'none', spawnDisplay=showDevSpawn?'':'none';
+    if (farmBtn && farmBtn.style.display!==farmDisplay) farmBtn.style.display=farmDisplay;
+    if (spawnBtn && spawnBtn.style.display!==spawnDisplay) spawnBtn.style.display=spawnDisplay;
     if (!showFarmEdit && deps.getFarmEditMode()) deps.toggleFarmEditMode();
     if (!spawnPanelAvailable) {
       const panel = document.getElementById('devSpawnPanel');
@@ -683,6 +719,7 @@
   }
   function _bindListeners() {
     document.getElementById('devTeleportArenaBtn')?.addEventListener('click', teleportToDevArena);
+    document.getElementById('devTeleportEmptyRoomBtn')?.addEventListener('click', teleportToEmptyRoom);
     document.getElementById('devTeleportWildernessLabBtn')?.addEventListener('click', teleportToWildernessLab);
     document.getElementById('devRegenerateWildernessLabBtn')?.addEventListener('click', regenerateWildernessLabInPlace);
     document.getElementById('devSpawnSpeciesGrid')?.addEventListener('click', (e) => {
@@ -700,7 +737,7 @@
     document.getElementById('devSpawnBanditTierGrid')?.addEventListener('click', (e) => {
       const btn = e.target.closest('.fed-btn');
       if (!btn) return;
-      devSpawnBanditTier = deps.clamp(Math.round(Number(btn.dataset.tier)) || 0, 0, 3);
+      devSpawnBanditTier = deps.clamp(Math.round(Number(btn.dataset.tier)) || 0, 0, window.EnemyTierProgression?.MAX_TIER ?? 7);
       renderDevSpawnPanel();
     });
     document.getElementById('devSpawnBtnAction')?.addEventListener('click', spawnSelectedDevArenaCreature);
@@ -752,6 +789,8 @@
     WILDERNESS_LAB_ZONE_ID,
     getArenaSpawnedCreatures: () => _arenaSpawnedCreatures,
     teleportToDevArena,
+    teleportToEmptyRoom,
+    EMPTY_ROOM_MAP_ID,
     teleportToWildernessLab,
     regenerateWildernessLabInPlace,
     toggle,

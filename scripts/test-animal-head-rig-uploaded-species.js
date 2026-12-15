@@ -1,78 +1,85 @@
 'use strict';
+const assert = require('node:assert/strict'); // The production renderer/painter integration must preserve complete uploaded rigs.
+const fs = require('node:fs'); // Loads the shipped modules and creature bestiary.
+const vm = require('node:vm'); // Runs browser-only installers without devtools.
+const ids = ["moot","voorg-ass","puktuk","gar-wolf","grehlr","dabinggi-hound","uumkaoii","nelk","nazgraku","pingdort"]; // Ten independently authored species.
+const bestiary = JSON.parse(fs.readFileSync('docs/config/creatures/hobunji-creature-bestiary.json','utf8'));
+const originalDrenkirra = { pivot:{x:.4375,y:.51}, weightMap:{ marker:'unchanged-head-paint' } }; // Non-upload regression fixture.
+const renderer = { ANIMAL_HEAD_RIGS: {drenkirra:originalDrenkirra}, HEAD_RIG_VARIANT_ALIASES:{} };
+const species = {ANIMAL_HEAD_RIGS:renderer.ANIMAL_HEAD_RIGS, baseSpeciesFor:kind=>kind==='grehlr-den-mother'?'grehlr':kind,resolveForOptions:()=>null};
+const avatars = { buildAnimalPlaneAvatarModel(_THREE,_url,options={}){ return {options}; } };
+let preview = '{}'; // Simulates the browser's locally edited rig preview.
+const localStorage = { getItem:key=>key==='hobunji_animal_head_rigs_v1'?preview:null };
+const win = {CreatureGeneticsRender:renderer, HobunjiAnimalHeadRigSpecies:species, PNGPlaneAvatar:avatars,
+  CreatureGenetics:{SPECIES_ALIAS:{}}, AnimalHeadRigRuntime:{STORAGE_KEY:'hobunji_animal_head_rigs_v1'},
+  __farmLog(){},localStorage};
+const context = vm.createContext({window:win, localStorage,console,JSON,Object,String,Array,Number});
+vm.runInContext(fs.readFileSync('docs/js/animal-head-rig-authored.js','utf8'),context,{filename:'animal-head-rig-authored.js'});
+const api = win.HobunjiAuthoredAnimalHeadRigs;
+assert.equal(api?.version,'2026-11-26-ten-authored-rigs1','latest defaults must load on desktop and mobile');
+const plain = value=>JSON.parse(JSON.stringify(value)); // Normalizes the vm realm before deep-equality comparisons.
+for(const id of ids){
+  const records=bestiary.creatures.filter(c=>c.id===id);
+  assert.equal(records.length,1,id+': editor needs exactly one full creature record');
+  const expected=records[0].headRig;
+  if(id==='pingdort') assert.equal(expected?.shoulderRest,undefined,'Pingdort curl remains owned by the flying rig');
+  else assert(expected?.shoulderRest?.enabled,id+': full painted shoulder export is required');
+  assert.deepEqual(plain(api.get(id)),expected,id+': uploaded full rig equals painter source');
+  assert.deepEqual(plain(renderer.ANIMAL_HEAD_RIGS[id]),expected,id+': renderer contains new default');
+  assert.deepEqual(plain(species.ANIMAL_HEAD_RIGS[id]),expected,id+': species lookup contains new default');
+  assert.deepEqual(plain(avatars.buildAnimalPlaneAvatarModel(null,id+'_idle.png',{creatureId:id}).options.headRig),expected,
+    id+': runtime avatar builder receives whole authored rig including growth controls');
+}
+assert.deepEqual(plain(api.get('drenkirra').weightMap),originalDrenkirra.weightMap,
+ 'Drenkirra keeps previous painted head when no uploaded replacement exists');
+assert(api.get('drenkirra').shoulderRest?.enabled,'Drenkirra keeps a shoulder pose');
+assert.deepEqual(plain(api.get('grehlr-den-mother')),plain(api.get('grehlr')),
+ 'Grehlr Den-Mother shares the authored base species rig');
+const explicit={enabled:true,pivot:{x:0.125,y:0.875},local:true}; // Editor-supplied rigs always outrank committed species.
+preview=JSON.stringify({'gar-wolf':explicit});
+assert.deepEqual(plain(avatars.buildAnimalPlaneAvatarModel(null,'',{creatureId:'gar-wolf'}).options.headRig),explicit,
+ 'locally painted preview wins over built-in defaults');
+assert.deepEqual(plain(avatars.buildAnimalPlaneAvatarModel(null,'',{creatureId:'moot',headRig:explicit}).options.headRig),explicit,
+ 'explicit animation/editor option always wins');
+preview='{}';
+assert.equal(avatars.buildAnimalPlaneAvatarModel(null,'',{creatureId:'gar-wolf'}).options.headRig.babyHeadScale,1.3,
+ 'clearing a preview reverts to new committed baby head without a reload');
 
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const vm = require('node:vm');
-
-const source = fs.readFileSync('docs/js/animal-head-rig-authored.js', 'utf8');
-const localStorage = { getItem() { return null; } };
-const dabinggiBase = {
-  enabled: true,
-  pivot: { x: 0.2578125, y: 0.4107142857142857 },
-  weightMap: { width: 1, height: 1, encoding: 'rle-u9', unsetValue: 256, data: [1, 255] },
-  ownHeadMarker: 'dabinggi-head-stays-dabinggi',
-};
-const baseMap = {
-  grehlr: { legacy: true },
-  puktuk: { legacy: true },
-  'gar-wolf': { legacy: true },
-  'dabinggi-hound': dabinggiBase,
-};
-const renderer = {
-  ANIMAL_HEAD_RIGS: baseMap,
-  HEAD_RIG_VARIANT_ALIASES: {},
-};
-const speciesApi = {
-  ANIMAL_HEAD_RIGS: baseMap,
-  baseSpeciesFor(kind) { return kind; },
-  resolveForOptions() { return null; },
-};
-const avatarApi = {
-  buildAnimalPlaneAvatarModel(_THREE, _spriteUrl, options) { return { options }; },
-};
-const windowStub = {
-  CreatureGeneticsRender: renderer,
-  HobunjiAnimalHeadRigSpecies: speciesApi,
-  PNGPlaneAvatar: avatarApi,
-  CreatureGenetics: { SPECIES_ALIAS: {} },
-  AnimalHeadRigRuntime: { STORAGE_KEY: 'hobunji_animal_head_rigs_v1' },
-  __farmLog() {},
-  localStorage,
-};
-windowStub.window = windowStub;
-const context = vm.createContext({ window: windowStub, localStorage, console, JSON, Object, String, Array, Number });
-vm.runInContext(source, context, { filename: 'animal-head-rig-authored.js' });
-
-const api = windowStub.HobunjiAuthoredAnimalHeadRigs;
-assert(api, 'uploaded rig layer exposes a debug-visible API');
-assert.match(String(api.version), /uploads/, 'uploaded rig layer reports its data version');
-
-const puktuk = renderer.ANIMAL_HEAD_RIGS.puktuk;
-assert.equal(puktuk.pivot.x, 0.484375);
-assert.equal(puktuk.pivot.y, 0.5);
-assert.equal(puktuk.shoulderRest.enabled, true);
-assert.equal(puktuk.shoulderRest.useSpline, false, 'Puktuk keeps the exported initial spline-off state while remaining spline-capable');
-assert.equal(puktuk.shoulderRest.frameShiftX, 0.52);
-
-const gar = renderer.ANIMAL_HEAD_RIGS['gar-wolf'];
-assert.equal(gar.pivot.x, 0.328125);
-assert.equal(gar.shoulderRest.useSpline, true);
-assert.equal(gar.shoulderRest.frameShiftX, 0.46);
-assert.equal(gar.shoulderRest.separatorRotationDeg, -35);
-assert.equal(gar.shoulderRest.beforePoints.length, 7);
-assert.equal(gar.shoulderRest.afterPoints.length, 7);
-assert(gar.shoulderRest.weightMap, 'Gar-wolf uploaded shoulder Influence paint is retained');
-
-const grehlr = renderer.ANIMAL_HEAD_RIGS.grehlr;
-assert.equal(grehlr.pivot.x, 0.3615050095996143);
-assert.equal(grehlr.pivot.y, 0.4662322932868983);
-assert.equal(grehlr.shoulderRest.useSpline, true);
-assert.equal(grehlr.shoulderRest.frameShiftX, 0.54);
-
-const dabinggi = renderer.ANIMAL_HEAD_RIGS['dabinggi-hound'];
-assert.equal(dabinggi.ownHeadMarker, 'dabinggi-head-stays-dabinggi', 'Dabinggi keeps its own head rig');
-assert.deepEqual(JSON.parse(JSON.stringify(dabinggi.shoulderRest)), JSON.parse(JSON.stringify(gar.shoulderRest)),
-  'Dabinggi receives Gar-wolf shoulder paint, separator and vertex placement exactly');
-assert.notEqual(dabinggi.shoulderRest, gar.shoulderRest, 'Dabinggi shoulder data is deep-cloned, not shared by reference');
-
-console.log('uploaded animal head rigs + Dabinggi shoulder mirror passed');
+const outputCanvases=[]; // Detect whether baby deformation incorrectly mutates an adult's original pixels.
+context.document={createElement(tag){
+  assert.equal(tag,'canvas');
+  const canvas={width:0,height:0,data:null};
+  canvas.getContext=()=>({createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4)}),
+    putImageData:image=>{canvas.data=image.data;}});
+  outputCanvases.push(canvas);
+  return canvas;
+}};
+vm.runInContext(fs.readFileSync('docs/js/baby-animal-head-warp.js','utf8'),context,
+  {filename:'baby-animal-head-warp.js'});
+const warp=win.BabyAnimalHeadWarp;
+const growth={moot:1.35,'voorg-ass':1.41,puktuk:1.23,'gar-wolf':1.3,grehlr:1.28,
+ 'dabinggi-hound':1.12,uumkaoii:1.23,nelk:1.19,nazgraku:1.23,pingdort:1}; // Exact uploaded or inherited 123% scales.
+for(const [id,scale] of Object.entries(growth)){
+  assert.equal(warp.scaleForKind(id),scale,id+': uploaded baby scale must reach production warp');
+  assert.equal(warp.shorteningForKind(id),api.get(id).babyHeadShortening??warp.getShortening(),
+    id+': brachycephaly uses uploaded or global setting');
+  assert.equal(warp.maskModeForKind(id),api.get(id).babyHeadUsePaintedFrame===false?'idle-alpha':'legacy-frame',
+    id+': authored alpha versus painted choice survives');
+}
+for(const [id,width,height] of [['gar-wolf',128,56],['grehlr',128,96]]){
+  const pixels=new Uint8ClampedArray(width*height*4); // Synthetic nonuniform opaque idle image.
+  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+    const i=(y*width+x)*4;
+    pixels[i]=x*2;pixels[i+1]=y*3;pixels[i+2]=x+y;pixels[i+3]=255;
+  }
+  const original={width,height,data:pixels,getContext:()=>({getImageData:()=>({data:pixels})})};
+  assert.equal(warp.abdomenForKind(id).enabled,api.get(id).babyAbdomenEnabled,id+': uploaded abdomen toggle survives runtime');
+  const rig=api.get(id); // Prefer the explicitly enabled custom growth rectangle; retain the authored fallback frame.
+  const expectedFrame=rig.babyHeadUseCustomFrame===true ? rig.babyHeadCustomFrame : rig.babyHeadFrame;
+  assert.deepEqual(plain(warp.frameForKind(id)),plain(expectedFrame),id+': selected authored head rectangle is active');
+  assert(warp.primeIdleMask(id,original)?.opaquePixels>0,id+': valid idle-head opacity mask');
+  const grown=warp.applyToCanvas(original,id);
+  assert(grown!==original&&grown.data.some((v,i)=>v!==pixels[i]),id+': output head pixels grow');
+  assert.equal(original.data,pixels,id+': original adult artwork is not modified');
+}
+console.log('uploaded animal head rigs: ten default head sizes and real baby-pixel warp checks passed');

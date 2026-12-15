@@ -10,6 +10,7 @@
   const DIRS = Object.freeze([{ x: 1, z: 0 }, { x: -1, z: 0 }, { x: 0, z: 1 }, { x: 0, z: -1 }]);
   const cache = new WeakMap(); // Grid identity -> the immutable-in-practice climb/navigation network.
   const activeByArea = new Map(); // Area -> latest network, used for mobile debug and landing queries.
+  const topologyByNetwork = new WeakMap(); // Original terrain signatures used to prove a localized edit safe.
   const debug = { builds: 0, lastArea: null, lastError: null };
   const rewardStateByArea = new Map(); // Save-restorable per-balcony dig, mining and chest-claim progress.
   const rewardMeshesByArea = new Map(); // Scene-only reward meshes toggled as stages change, never serialized.
@@ -142,17 +143,32 @@
     return null;
   }
 
+  function topologyFlags(t, opts, blocked) {
+    if (!t) return 0;
+    const boundary = !!opts.isBoundary?.(t);
+    const walkable = !defaultBlocked(t) && !blocked(t) && !boundary;
+    return 1 | (walkable ? 2 : 0) | (boundary ? 4 : 0) | (t.incline ? 8 : 0);
+  }
+
   function build(grid, opts = {}) {
     if (!Array.isArray(grid)) throw new TypeError('CliffRouteNetwork.build requires a row-major grid');
     const rows = grid.length, cols = Math.max(0, ...grid.map(r => r?.length || 0));
     const get = (c, r) => (c >= 0 && c < cols && r >= 0 && r < rows ? grid[r]?.[c] : null);
     const blocked = opts.blocked || defaultBlocked;
-    const walkable = (c, r) => {
-      const t = get(c, r);
-      // A caller can add exclusions but cannot accidentally override the
-      // graph's baseline solid-wall/boundary exclusions.
-      return !!t && !defaultBlocked(t) && !blocked(t) && !opts.isBoundary?.(t);
-    };
+    const flags = new Uint8Array(cols * rows); // Compute predicates once rather than repeatedly during flood fill and candidate scans.
+    const heights = new Float64Array(cols * rows); // Exact terrain heights, retained to prove localized updates.
+    const types = new Array(cols * rows), tiers = new Array(cols * rows); // Original tile type/tier; shared strings, not copied tile objects.
+    const ramps = new Map(); // Only ramp cells retain their authored elevation.
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      const i = r * cols + c, t = get(c, r);
+      flags[i] = topologyFlags(t, opts, blocked);
+      heights[i] = t ? surface(t, opts) : NaN;
+      types[i] = t?.type;
+      tiers[i] = t?.elevTier;
+      if (t?.type === 'ramp') ramps.set(i, t.rampElevation || 0);
+    }
+    const walkable = (c, r) => c >= 0 && c < cols && r >= 0 && r < rows && !!(flags[r*cols+c] & 2);
+    const heightAt = (c, r) => heights[r*cols+c]; // Avoid repeated callbacks for neighboring flood-fill edges.
     const component = new Int32Array(cols * rows).fill(-1); // Walkable ground component for route-graph flood fill.
     const components = [];
     const tileId = (c, r) => r * cols + c;
@@ -167,14 +183,14 @@
           const nx = x + d.x, nz = z + d.z, nt = get(nx, nz);
           if (!walkable(nx, nz) || component[tileId(nx, nz)] !== -1) continue;
           // A height discontinuity is not a walking edge. Authored ramps are already real walkable tiles.
-          if (Math.abs(surface(t, opts) - surface(nt, opts)) > 0.55 && !(t.type === 'ramp' || nt.type === 'ramp')) continue;
+          if (Math.abs(heightAt(x, z) - heightAt(nx, nz)) > 0.55 && !(t.type === 'ramp' || nt.type === 'ramp')) continue;
           component[tileId(nx, nz)] = id;
           todo.push([nx, nz]);
         }
       }
       components.push({ id, cells, tier: Number(get(c, r)?.elevTier) || 0 });
     }
-    const groundY = components.reduce((lo, group) => Math.min(lo, surface(get(group.cells[0][0], group.cells[0][1]), opts)), Infinity); // Zone's real ground level, shared by every mini-plateau root.
+    const groundY = components.reduce((lo, group) => Math.min(lo, heightAt(group.cells[0][0], group.cells[0][1])), Infinity); // Zone's real ground level, shared by every mini-plateau root.
     const candidates = [];
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
       if (!walkable(c, r)) continue;
@@ -189,13 +205,13 @@
           // Some authored cliffs are direct tier discontinuities without a
           // painted incline strip. The shaft-style reachability proof found
           // that ignoring these could strand an entire upper plateau.
-          if (walkable(x, z) && surface(t, opts) > surface(lower, opts) + 0.5) {
+          if (walkable(x, z) && heightAt(x, z) > heightAt(c, r) + 0.5) {
             const toComp = component[tileId(x, z)];
             if (toComp !== fromComp) {
               const edgeDistance = Math.min(c, r, x, z, cols - 1 - c, rows - 1 - r, cols - 1 - x, rows - 1 - z);
               const boundaryPenalty = Math.max(0, 4 - edgeDistance) * 25; // Prefer interior routes with room for real balcony footprints.
               candidates.push({ a: { c, r }, b: { c: x, r: z }, aComp: fromComp, bComp: toComp, dir, walls,
-                y0: surface(lower, opts), y1: surface(t, opts),
+                y0: heightAt(c, r), y1: heightAt(x, z),
                 weight: walls * 12 + hash(c, r, x * 71 + z) % 12 + boundaryPenalty });
             }
           }
@@ -345,6 +361,7 @@
     // Adapt ShaftHub.reachable(): walking components, legal climbing links,
     // and every balcony node must be reachable from some ground entrance.
     network.verification = verifyReachability(network);
+    topologyByNetwork.set(network, { flags, heights, types, tiers, ramps, obstacles: JSON.stringify(opts.obstacles || []) }); // Prior inputs for conservative local edits.
     debug.builds++; debug.lastArea = network.area;
     return network;
   }
@@ -474,6 +491,50 @@
     };
   }
 
+  // A single grass excavation away from cliffs cannot split a walking
+  // component if the entire surrounding ring remains connected. Verify
+  // all cached inputs first so unrelated edits cannot be missed.
+  function tryIsolatedDig(network, grid, c, r, opts = {}) {
+    const snapshot = topologyByNetwork.get(network);
+    if (!snapshot || network.grid !== grid || !Array.isArray(grid) || !Number.isInteger(c) || !Number.isInteger(r)) return false;
+    const radius = 16; // Conservative halo for cliff candidates and embedded mini-cliff footprints.
+    const {cols, rows, component, components} = network;
+    if (grid.length !== rows || grid.some(row => (row?.length || 0) > cols)) return false;
+    if (c < radius || r < radius || c + radius >= cols || r + radius >= rows) return false;
+    const tile = grid[r]?.[c], index = r*cols+c;
+    if (tile?.type !== 'trench' || snapshot.types[index] !== 'grass' || tile.incline || tile.mesaCliffFace || tile.mesaGroundOwned || tile.skipFloor) return false;
+    if (snapshot.obstacles !== JSON.stringify(opts.obstacles || [])) return false;
+    const id = component[index], group = components[id];
+    if (!group || group.cells.length < 9 || !(snapshot.flags[index] & 2)) return false;
+    if (group.cells[0][0] === c && group.cells[0][1] === r) return false; // Preserve flood-fill seed and component numbering.
+    const blocked = opts.blocked || defaultBlocked;
+    const flags = topologyFlags(tile, opts, blocked), editedHeight = surface(tile, opts);
+    if (flags & 14 || snapshot.tiers[index] !== tile.elevTier || !Number.isFinite(editedHeight)) return false;
+    const y = snapshot.heights[index], tier = Number(tile.elevTier) || 0;
+    if (!Number.isFinite(y)) return false;
+    for (let rr=0; rr<rows; rr++) for (let cc=0; cc<cols; cc++) {
+      const i = rr*cols+cc;
+      if (i === index) continue;
+      const t = grid[rr]?.[cc], currentFlags = topologyFlags(t, opts, blocked);
+      const h = t ? surface(t, opts) : NaN;
+      if (snapshot.types[i] !== t?.type || snapshot.tiers[i] !== t?.elevTier ||
+          snapshot.flags[i] !== currentFlags || !Object.is(snapshot.heights[i], h) ||
+          (t?.type === 'ramp' && snapshot.ramps.get(i) !== (t.rampElevation || 0))) return false;
+      const dx = Math.abs(cc-c), dz = Math.abs(rr-r);
+      if (dx > radius || dz > radius) continue;
+      if (!t || t.type === 'ramp' || (currentFlags & 12) || (Number(t.elevTier)||0) !== tier) return false;
+      if ((currentFlags & 2) && (!Number.isFinite(h) || Math.abs(h-y) > 0.24)) return false;
+      if (dx <= 1 && dz <= 1 && (!(currentFlags & 2) || component[i] !== id)) return false;
+    }
+    const at = group.cells.findIndex(cell => cell[0] === c && cell[1] === r);
+    if (at <= 0) return false;
+    component[index] = -1; // Navigation immediately sees the excavated cell.
+    group.cells.splice(at, 1); // Keep the original seed and relative ordering.
+    snapshot.flags[index] = flags; snapshot.types[index] = tile.type; snapshot.heights[index] = editedHeight;
+    debug.isolatedDigs = (debug.isolatedDigs || 0) + 1;
+    return true;
+  }
+
   function forGrid(grid, opts = {}) {
     if (!grid) return null;
     if (opts.rebuild) cache.delete(grid); // Terrain edits rebuild the authoritative climb topology.
@@ -488,6 +549,56 @@
   function componentAt(network, c, r) {
     return network && c >= 0 && r >= 0 && c < network.cols && r < network.rows ? network.component[r * network.cols + c] : -1;
   }
+  // Shared downhill-only shortcut for creature and NPC navigation. Input positions are in
+  // tile units (not creature pixels). Never crosses upward, jumps through a second
+  // floor, or lands in water/terrain without a valid walkable component.
+  function findIntentionalDrop(network, grid, x, z, goalX, goalZ, opts = {}) {
+    if (!network || !grid || ![x, z, goalX, goalZ].every(Number.isFinite)) return null;
+    const fromC = Math.floor(x), fromR = Math.floor(z);
+    const fromTile = grid[fromR]?.[fromC];
+    const fromComponent = componentAt(network, fromC, fromR);
+    if (!fromTile || fromTile.incline || fromComponent < 0 || opts.isBoundary?.(fromTile)) return null;
+    const goalC = Math.floor(goalX), goalR = Math.floor(goalZ);
+    const goalTile = grid[goalR]?.[goalC];
+    const goalComponent = componentAt(network, goalC, goalR);
+    const startTier = Number(fromTile.elevTier) || 0;
+    const goalTier = Number(goalTile?.elevTier) || 0;
+    const lowerGoal = !!goalTile && !goalTile.incline && goalComponent >= 0 &&
+      goalComponent !== fromComponent && goalTier < startTier;
+    if (!lowerGoal && !opts.escape) return null; // Normal travel takes a direct drop only toward a lower goal.
+    const dx = goalX - x, dz = goalZ - z, distance = Math.hypot(dx, dz);
+    if (distance < 0.5 || (Number.isFinite(opts.maxGoalDistance) && distance > opts.maxGoalDistance)) return null;
+    const directions = [{ x: 1, z: 0 }, { x: -1, z: 0 }, { x: 0, z: 1 }, { x: 0, z: -1 }]
+      .sort((a, b) => (b.x - a.x) * dx + (b.z - a.z) * dz);
+    const isHazard = tile => /^(river|stream|trench|water|lava|void|pit|chasm|abyss)$/i.test(String(tile.type || '')) ||
+      (Number(tile.water) || 0) >= 0.003;
+    const maxFaceTiles = Math.max(1, Math.min(4, Number(opts.maxFaceTiles) || 4));
+    for (const dir of directions) {
+      if (dir.x * dx + dir.z * dz < distance * 0.55) continue; // Never dive sideways or toward a pursuer.
+      for (let step = 1; step <= maxFaceTiles; step++) {
+        const col = fromC + dir.x * step, row = fromR + dir.z * step;
+        const tile = grid[row]?.[col];
+        if (!tile || opts.isBoundary?.(tile)) break;
+        if (tile.incline) continue; // The wall face is crossed in the air, not walked through.
+        const landTier = Number(tile.elevTier) || 0;
+        if (landTier >= startTier || opts.isSolid?.(tile.type) || isHazard(tile)) break;
+        const destinationComponent = componentAt(network, col, row);
+        if (destinationComponent < 0 || destinationComponent === fromComponent ||
+            (lowerGoal && destinationComponent !== goalComponent)) break;
+        const landingX = col + 0.5, landingZ = row + 0.5;
+        if (Math.hypot(goalX - landingX, goalZ - landingZ) >= distance &&
+            !opts.escape) break; // A shortcut must actually shorten the planned trip.
+        if (Number.isFinite(opts.maxLandingDistance) &&
+            Math.hypot(goalX - landingX, goalZ - landingZ) > opts.maxLandingDistance) break;
+        if (opts.canLand && !opts.canLand(col, row, landingX, landingZ)) break;
+        return { dir: { x: dir.x, y: dir.z }, landCol: col, landRow: row,
+          startTier, landTier, wallTiles: step - 1, startTile: fromTile, landTile: tile,
+          startX: x, startZ: z, landingX, landingZ, destinationComponent };
+      }
+    }
+    return null;
+  }
+
   function crossing(network, fromCol, fromRow, toCol, toRow) {
     if (!network) return null;
     for (const route of network.routes) {
@@ -557,6 +668,20 @@
     return Math.abs(along) <= shelf.width / 2 + pad &&
       across >= rear - pad && across <= rear + overhangDepthAt(shelf, u) + pad;
   }
+  function shelfClearanceAt(shelf, x, z) {
+    if (!shelfContains(shelf, x, z)) return 0;
+    // The cap outline is piecewise linear at u=-1, 0, 1; these are the same
+    // vertices used by the rendered lid, including curved-front offsets.
+    const corners = [[-1,-1],[0,-1],[1,-1],[1,1],[0,1],[-1,1]].map(([u,v]) => miniCliffTopPoint(shelf,u,v));
+    let clearance = Infinity; // Minimum distance to any cap boundary segment.
+    for (let i=0;i<corners.length;i++) {
+      const a=corners[i], b=corners[(i+1)%corners.length];
+      const dx=b[0]-a[0], dz=b[2]-a[2], len2=dx*dx+dz*dz;
+      const t=len2?Math.max(0,Math.min(1,((x-a[0])*dx+(z-a[2])*dz)/len2)):0;
+      clearance=Math.min(clearance,Math.hypot(x-a[0]-t*dx,z-a[2]-t*dz));
+    }
+    return clearance;
+  }
   function miniCliffTouchesCell(shelf, outline, col, row) {
     // A cap can touch a cell only at a thin triangular corner; five-point
     // sampling missed these cells and made real rendered ledges non-walkable.
@@ -606,6 +731,10 @@
     return roots;
   }
 
+  function resetReward(area,id){
+    rewardStateByArea.get(area)?.delete(id); // A rerolled shelf does not inherit previously mined or claimed rewards.
+    syncRewardMeshes(area,id,{revealed:false,claimed:false});
+  }
   function setRewardStage(area, id, stage) {
     const state = getRewardState(area, id);
     if (stage === 'revealed') state.revealed = true;
@@ -771,8 +900,6 @@
       }
     }
     const meshes = [];
-    const rewardMeshes = new Map(); // Area-local visibility registry for ore and diggable treasure.
-    rewardMeshesByArea.set(network.area, rewardMeshes);
     if (vertices.length) {
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
@@ -786,10 +913,18 @@
     }
     // A single instanced cap/ore/chest draw per zone replaces hundreds of
     // separate mesh draw calls on cliff-heavy maps (particularly mobile).
+    const cap = makeMiniCliffRockMesh(THREE, scene, network, rockMaterial || _stoneMaterial, topMaterial);
+    if (cap) meshes.push(cap); // Already generated as one fused mesh across all inverted profiles.
+    return meshes.concat(renderRewards(THREE, scene, network, rockMaterial));
+  }
+  function renderRewards(THREE, scene, network, rockMaterial) {
+    const meshes = []; // Only reward roots are replaced during a shelf reroll.
+    const rewardMeshes = new Map(); // Live reward visibility registry for this zone.
+    rewardMeshesByArea.set(network.area, rewardMeshes);
     const shelves = network.balconies;
     const hidden = new THREE.Matrix4().makeScale(0, 0, 0); // Invisible claimed/unrevealed reward matrix, with no instance list reallocation.
     const makeInstanced = (geometry, material, count, name) => {
-      if (!count) return null;
+      if (!count) { geometry.dispose?.(); return null; }
       const inst = new THREE.InstancedMesh(geometry, material, count);
       inst.name = network.area + '-' + name;
       inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -798,8 +933,6 @@
       scene.add(inst); meshes.push(inst);
       return inst;
     };
-    const cap = makeMiniCliffRockMesh(THREE, scene, network, rockMaterial || _stoneMaterial, topMaterial);
-    if (cap) meshes.push(cap); // Already generated as one fused mesh across all inverted profiles.
     const ores = shelves.filter(s => s.reward === 'oreRock' && !s.puzzleCavePortal); // Keep ore away from puzzle-cave entrances.
     const chests = shelves.filter(s => s.reward === 'buriedTreasure' && !s.puzzleCavePortal); // Herbs must not turn into buried chests.
     const naturalRock = ores.length ? globalThis.TerrainGeometry?.buildRockTileGeo?.(0, 0)?.stoneGeo : null; // Same modeled mound as farm/zone loose rocks.
@@ -835,7 +968,7 @@
           yaw, visible, s.reward, s.id);
       } else if (s.reward === 'herbCluster') {
         const pool = (globalThis.AlchemySystem?.reagentsForZone?.(network.area) || [])
-          .filter(key => globalThis.AlchemySystem?.REAGENT_DEFS?.[key] && !/mushroom/i.test(key)); // Only plants native to this zone, never cave fungi.
+          .filter(key => { const def = globalThis.AlchemySystem?.REAGENT_DEFS?.[key]; return !!def && def.form !== 'mushroom'; }); // Mini-cliff herb bundles only use plant species; fungi keep their own cross-billboard art.
         const builder = globalThis.ReagentPlants?.buildReagentPlantMesh;
         if (!pool.length || !builder) continue;
         s.reagentKey = pool[hash(Math.floor(s.x * 100), Math.floor(s.z * 100), 197) % pool.length]; // Shared with mini-cliff forage interaction.
@@ -884,11 +1017,12 @@
       mesh.instanceMatrix.needsUpdate = true;
       mesh.computeBoundingSphere?.(); // Correct frustum culling across discontiguous balcony instances.
     }
+    for (const mesh of meshes) mesh.userData.cliffRewardMesh = true; // Preserve terrain and holds during renewal.
     return meshes;
   }
   return Object.freeze({
-    build, forGrid, verifyReachability, componentAt, crossing, toward, nextHop, shelfContains, shelfAt, highestBelow, render, overlapsClimb,
-    getRewardState, herbRewardMesh, senseTargets, setRewardStage, serializeRewards, restoreRewards, releaseArea,
+    build, forGrid, tryIsolatedDig, verifyReachability, componentAt, crossing, toward, findIntentionalDrop, nextHop, shelfContains, shelfClearanceAt, shelfAt, highestBelow, render, renderRewards, overlapsClimb,
+    getRewardState, herbRewardMesh, senseTargets, setRewardStage, resetReward, serializeRewards, restoreRewards, releaseArea,
     forArea: area => activeByArea.get(area) || null,
     debugSnapshot: () => ({ ...debug, areas: [...activeByArea.entries()].map(([area,n]) => ({
       area, routes: n.routes.length, balconies: n.balconies.length,

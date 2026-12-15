@@ -2,6 +2,7 @@
   'use strict';
 
   const MAX_LEVEL = 30; // Companion progression cap; other Stable roles retain level 10.
+  const TARGET_TRAINING_FRACTION = 0.5; // Match skill perks: max-level entitlement is half of purchasable ranks, rounded up.
   const OTHER_ROLE_MAX_LEVEL = 10; // Used by maxLevelForEntry for mounts and shoulder pets.
   const SERVICE_TICK_MS = 10000;
   const SERVICE_XP = 2;
@@ -21,16 +22,16 @@
   const TREES = {
     companion: [
       { id: 'ruinTracking', name: 'Ruin Tracker', maxRank: 1, desc: 'Finds nearby uncleared ruin entrances within 18 tiles and marks them on your wilderness map.' },
-      { id: 'rapportBond', name: 'Trusted Company', maxRank: 5, desc: '+6% positive NPC rapport per rank while this companion is out with you.' },
+      { id: 'rapportBond', name: 'Trusted Company', maxRank: 5, desc: '+6% positive NPC bonding per rank while this companion is out with you.' },
       { id: 'keenSenses', name: 'Keen Senses', maxRank: 5, desc: '+10% camp/den discovery range per rank. Companion-only.' },
       { id: 'fieldLessons', name: 'Field Lessons', maxRank: 5, desc: '+10% service XP per rank while this companion is active.' },
     ],
     mount: [
-      { id: 'rapportBond', name: 'Gentle Rider', maxRank: 5, desc: '+5% positive NPC rapport per rank while this mount is present.' },
+      { id: 'rapportBond', name: 'Gentle Rider', maxRank: 5, desc: '+5% positive NPC bonding per rank while this mount is present.' },
       { id: 'roadLessons', name: 'Road Lessons', maxRank: 5, desc: '+10% service XP per rank while this mount is active.' },
     ],
     shoulderPet: [
-      { id: 'rapportBond', name: 'Social Perch', maxRank: 5, desc: '+4% positive NPC rapport per rank while this pet is perched.' },
+      { id: 'rapportBond', name: 'Social Perch', maxRank: 5, desc: '+4% positive NPC bonding per rank while this pet is perched.' },
       { id: 'heavyWindupAlert', name: 'Heavy Warning', maxRank: 1, desc: 'Warns when a nearby enemy is winding up a heavy attack. Red aura.' },
       { id: 'quickOpportunityAlert', name: 'Opening Call', maxRank: 1, desc: 'Warns when a nearby melee enemy fulfills your equipped Quick Attack bonus. Green aura.' },
       { id: 'rangedFocusAlert', name: 'Marksman Warning', maxRank: 1, desc: 'Warns when a nearby enemy is focusing you with a ranged weapon. Blue aura.' },
@@ -72,8 +73,26 @@
     return currentDeps()?.getStable?.() || [];
   }
 
+  // The scheduler's synchronous XP batch used to run a full-character save on the frame that
+  // earned XP (measured ~64 ms each). Those saves are now coalesced into one trailing save;
+  // any other full save cancels the pending one because it already writes the same state.
+  const DEFERRED_XP_SAVE_MS = 30000; // Each full save measured ~135 ms of hitching on a real device (save, folder write, menu relayout), so passive XP coalesces for 30 s. Flushed on page hide.
+  let deferredXpSave = null;
+  function cancelDeferredXpSave() {
+    if (deferredXpSave === null) return;
+    clearTimeout(deferredXpSave);
+    deferredXpSave = null;
+  }
   function saveStable() {
+    cancelDeferredXpSave();
     currentDeps()?.saveStable?.();
+  }
+  function deferXpSave() {
+    if (deferredXpSave !== null) return;
+    deferredXpSave = setTimeout(() => { deferredXpSave = null; saveStable(); }, DEFERRED_XP_SAVE_MS);
+  }
+  function flushDeferredXpSave() {
+    if (deferredXpSave !== null) saveStable();
   }
 
   function roleForEntry(entry) {
@@ -89,13 +108,14 @@
 
   function normalizeEntry(entry) {
     if (!entry) return entry;
-    entry.level = clampInt(entry.level, 0, maxLevelForEntry(entry));
-    entry.stableXp = entry.level >= maxLevelForEntry(entry) ? 0 : clampInt(entry.stableXp, 0, Number.MAX_SAFE_INTEGER);
+    const role = roleForEntry(entry); // Resolve once; later modules can extend the live perk tree.
+    const cap = role === 'companion' ? MAX_LEVEL : OTHER_ROLE_MAX_LEVEL;
+    entry.level = clampInt(entry.level, 0, cap);
+    entry.stableXp = entry.level >= cap ? 0 : clampInt(entry.stableXp, 0, Number.MAX_SAFE_INTEGER);
     if (!entry.animalPerks || typeof entry.animalPerks !== 'object' || Array.isArray(entry.animalPerks)) entry.animalPerks = {};
-    const role = roleForEntry(entry);
-    const allowed = new Map((TREES[role] || []).map(def => [def.id, def]));
+    const allowed = TREES[role] || []; // Inspect the current definitions, not a stale map of mutable trees.
     for (const [perkId, rawRank] of Object.entries(entry.animalPerks)) {
-      const def = allowed.get(perkId);
+      const def = allowed.find(item => item.id === perkId);
       if (!def) { delete entry.animalPerks[perkId]; continue; }
       entry.animalPerks[perkId] = clampInt(rawRank, 0, def.maxRank);
     }
@@ -119,14 +139,56 @@
     return clampInt(entry?.animalPerks?.[perkId], 0, 99);
   }
 
-  function spentPoints(entry) {
-    normalizeEntry(entry);
-    return Object.values(entry?.animalPerks || {}).reduce((sum, rank) => sum + clampInt(rank, 0, 99), 0);
+  function eligiblePerkDefs(entry) {
+    return api.perkDefsForEntry?.(entry) || (TREES[roleForEntry(entry)] || []); // Reuse the live species-specific purchase tree, not every registered species.
   }
 
-  function availablePoints(entry) {
+  function summarizeTrainingTree(entry, includeSpent = false) {
+    const totals = { rankCapacity: 0, spent: 0 }; // Used by both entitlement and the Stable ledger.
+    if (!entry) return totals;
+    const seen = new Set(); // A perk ID is one purchasable slot even if a future extension registers it twice.
+    for (const def of eligiblePerkDefs(entry)) {
+      if (!def?.id || seen.has(def.id)) continue;
+      seen.add(def.id);
+      const maxRank = Number(def.maxRank); // Ignore malformed/unpurchasable definitions rather than inflating entitlement.
+      if (!Number.isFinite(maxRank) || maxRank <= 0) continue;
+      totals.rankCapacity += Math.floor(maxRank);
+      if (includeSpent) totals.spent += clampInt(entry.animalPerks?.[def.id], 0, Math.floor(maxRank));
+    }
+    return totals; // Ineligible old species ranks remain saved but do not consume this animal's legal budget.
+  }
+
+  function totalRankCapacity(entry) {
+    return summarizeTrainingTree(entry).rankCapacity;
+  }
+
+  function maxPointsForCapacity(rankCapacity) {
+    return Math.ceil(rankCapacity * TARGET_TRAINING_FRACTION);
+  }
+
+  function maxPointsForEntry(entry) {
+    return maxPointsForCapacity(totalRankCapacity(entry));
+  }
+
+  function pointEntitlementAtLevel(entry, level, maxPoints = maxPointsForEntry(entry)) {
+    if (!entry) return 0;
+    const cap = maxLevelForEntry(entry); // Preserve the distinct companion and mount/shoulder level caps.
+    return Math.round(clampInt(level, 0, cap) / cap * maxPoints);
+  }
+
+  function trainingBudget(entry) {
     normalizeEntry(entry);
-    return Math.max(0, entry.level - spentPoints(entry));
+    const { rankCapacity, spent } = summarizeTrainingTree(entry, true); // One eligible-tree traversal per budget query, never per movement frame.
+    const maxPoints = maxPointsForCapacity(rankCapacity);
+    const earned = pointEntitlementAtLevel(entry, entry?.level, maxPoints);
+    return { rankCapacity, maxPoints, earned, spent, available: Math.max(0, earned - spent), overBudget: Math.max(0, spent - earned) };
+  }
+
+  function spentPoints(entry) { return trainingBudget(entry).spent; }
+
+  function availablePoints(entry) {
+    // Valid legacy overspent ranks are retained; no further purchases until entitlement exceeds spending.
+    return trainingBudget(entry).available;
   }
 
   function xpToNext(level, entry) {
@@ -164,7 +226,7 @@
     const player = deps?.player;
     if (!player) return null;
     const area = deps.getCurrentArea?.();
-    for (const actor of deps.companionObjects || []) {
+    for (const actor of (role === 'shoulderPet' ? deps.shoulderPetObjects || deps.companionObjects : deps.companionObjects) || []) {
       if (!actor || actor.health <= 0 || actor.stableRole !== role) continue;
       if ((actor.master || player) !== player) continue;
       if (area && actor.areaId && actor.areaId !== area) continue;
@@ -196,12 +258,19 @@
   }
 
   function awardXp(entryOrId, rawAmount, source = 'service') {
+    return applyXp(entryOrId, rawAmount, source, saveStable);
+  }
+
+  // Only the scheduler's synchronous XP batch uses a different persistence callback.
+  // Public awards still persist immediately, including combat and training events.
+  function applyXp(entryOrId, rawAmount, source, persist) {
     const entry = typeof entryOrId === 'string' ? findStableEntry(entryOrId) : entryOrId;
     if (!entry) return { ok: false, levels: 0, amount: 0 };
     normalizeEntry(entry);
     if (entry.level >= maxLevelForEntry(entry)) return { ok: true, levels: 0, amount: 0 };
     const amount = Math.max(0, Math.round((Number.isFinite(Number(rawAmount)) ? Number(rawAmount) : 0) * xpGainMultiplier(entry)));
     if (!amount) return { ok: false, levels: 0, amount: 0 };
+    const previousLevel = entry.level; // Compare entitlement only when this XP award actually gains a level.
     entry.stableXp += amount;
     let levels = 0;
     while (entry.level < maxLevelForEntry(entry)) {
@@ -212,9 +281,10 @@
       levels++;
     }
     if (entry.level >= maxLevelForEntry(entry)) entry.stableXp = 0;
-    saveStable();
+    persist();
     if (levels) {
-      currentDeps()?.showToast?.(`🐾 ${entry.name || entry.kind || 'Animal'} reached level ${entry.level}! +${levels} training point${levels === 1 ? '' : 's'}.`, true);
+      const granted = pointEntitlementAtLevel(entry, entry.level) - pointEntitlementAtLevel(entry, previousLevel); // Exact newly earned points across all levels gained, including zero-point levels.
+      currentDeps()?.showToast?.(`🐾 ${entry.name || entry.kind || 'Animal'} reached level ${entry.level}!${granted ? ` +${granted} training point${granted === 1 ? '' : 's'}.` : ''}`, true);
       window.__farmLog?.(`[stable-level] ${entry.id} +${levels} level(s) from ${source}; now ${entry.level}.`, 'farm');
     }
     return { ok: true, levels, amount };
@@ -225,8 +295,7 @@
     if (!entry) return { ok: false, message: 'Animal not found.' };
     normalizeEntry(entry);
     if (entry.lifeStage === 'baby') return { ok: false, message: 'Baby animals cannot train yet.' };
-    const role = roleForEntry(entry);
-    const def = (TREES[role] || []).find(item => item.id === perkId);
+    const def = eligiblePerkDefs(entry).find(item => item.id === perkId);
     if (!def) return { ok: false, message: 'That perk does not belong to this animal role.' };
     const rank = perkRank(entry, perkId);
     if (rank >= def.maxRank) return { ok: false, message: `${def.name} is already maxed.` };
@@ -244,13 +313,13 @@
     return 1 + perkRank(entry, 'keenSenses') * 0.10;
   }
 
-  function serviceXpTick(now) {
+  function serviceXpTick(now, award) {
     if (now - lastServiceXpAt < SERVICE_TICK_MS) return;
     lastServiceXpAt = now;
     for (const role of ['companion', 'mount', 'shoulderPet']) {
       const entry = activeEntryForRole(role);
-      if (!entry || !roleIsPresent(role)) continue;
-      awardXp(entry, SERVICE_XP, `${role}-active`);
+      if (!entry || !liveRoleActor(role)) continue; // The entry was already resolved above.
+      award(entry, SERVICE_XP, `${role}-active`);
     }
   }
 
@@ -292,12 +361,23 @@
     return !!(enemy?._rangedMode && enemy?.def?.rangedWeaponKey);
   }
 
+  function alertPerks(entry) {
+    normalizeEntry(entry);
+    const perks = entry?.animalPerks;
+    return {
+      heavyWindup: !!perks?.[ALERTS.heavyWindup.perk],
+      quickOpportunity: !!perks?.[ALERTS.quickOpportunity.perk],
+      rangedFocus: !!perks?.[ALERTS.rangedFocus.perk],
+    };
+  }
+
   function alertKindsForTarget(enemy, shoulderEntry = activeEntryForRole('shoulderPet')) {
     if (!enemy || !shoulderEntry) return [];
+    const perks = alertPerks(shoulderEntry);
     const out = [];
-    if (perkRank(shoulderEntry, ALERTS.heavyWindup.perk) && heavyWindupActive(enemy)) out.push('heavyWindup');
-    if (perkRank(shoulderEntry, ALERTS.quickOpportunity.perk) && quickOpportunityActive(enemy)) out.push('quickOpportunity');
-    if (perkRank(shoulderEntry, ALERTS.rangedFocus.perk) && rangedFocusActive(enemy)) out.push('rangedFocus');
+    if (perks.heavyWindup && heavyWindupActive(enemy)) out.push('heavyWindup');
+    if (perks.quickOpportunity && quickOpportunityActive(enemy)) out.push('quickOpportunity');
+    if (perks.rangedFocus && rangedFocusActive(enemy)) out.push('rangedFocus');
     return out;
   }
 
@@ -385,25 +465,22 @@
     vocals.warning(pet, cfg.reason, opts);
   }
 
-  function syncAlertAura(enemy, kind, active, now) {
-    const map = auraMapFor(enemy);
-    let bundle = map.get(kind) || null;
+  function syncAlertAura(enemy, kind, active, now, scene, anchor, pet, petEntry, award) {
+    const existing = alertAuras.get(enemy); // Do not allocate a map for an inactive warning.
+    let bundle = existing?.get(kind) || null;
     if (!active) {
-      if (bundle) { disposeAura(bundle); map.delete(kind); }
-      if (!map.size) alertAuras.delete(enemy);
+      if (bundle) { disposeAura(bundle); existing.delete(kind); }
+      if (existing && !existing.size) alertAuras.delete(enemy);
       return false;
     }
-    const root = targetRoot(enemy);
-    const scene = root && targetScene(root);
-    const anchor = root && window.WorldPopupText?.avatarCentroidWorld?.(root);
-    if (!root || !scene || !anchor) return false;
+    if (!scene || !anchor) return false;
     if (!bundle) {
       bundle = makeAura(enemy, kind);
       if (!bundle) return false;
-      map.set(kind, bundle);
+      auraMapFor(enemy).set(kind, bundle);
       scene.add(bundle.sprite);
-      alertVocalization(liveRoleActor('shoulderPet'), kind);
-      awardXp(activeEntryForRole('shoulderPet'), 3, `alert:${kind}`);
+      alertVocalization(pet, kind);
+      award(petEntry, 3, `alert:${kind}`);
     } else if (bundle.sprite.parent !== scene) {
       bundle.sprite.parent?.remove?.(bundle.sprite);
       scene.add(bundle.sprite);
@@ -417,12 +494,14 @@
     return true;
   }
 
-  function updateShoulderAlerts(now) {
+  function updateShoulderAlerts(now, award) {
     const combat = window.Combat;
     const deps = combat?.deps;
     const petEntry = activeEntryForRole('shoulderPet');
     const pet = liveRoleActor('shoulderPet');
     if (!deps?.player || !petEntry || !pet) { clearAllAuras(); return; }
+    const perks = alertPerks(petEntry); // One live normalization per callback, not three per enemy.
+    if (!perks.heavyWindup && !perks.quickOpportunity && !perks.rangedFocus) { clearAllAuras(); return; }
     const tile = Math.max(1, Number(deps.TILE) || 64);
     const maxRange = tile * ALERT_RANGE_TILES;
     const area = deps.getCurrentArea?.();
@@ -432,8 +511,20 @@
       if (area && enemy.areaId && enemy.areaId !== area) continue;
       if (Math.hypot(enemy.x - deps.player.x, enemy.y - deps.player.y) > maxRange) continue;
       liveEnemies.add(enemy);
-      const kinds = new Set(alertKindsForTarget(enemy, petEntry));
-      for (const kind of Object.keys(ALERTS)) syncAlertAura(enemy, kind, kinds.has(kind), now);
+      const heavy = perks.heavyWindup && heavyWindupActive(enemy);
+      const quick = perks.quickOpportunity && quickOpportunityActive(enemy);
+      const ranged = perks.rangedFocus && rangedFocusActive(enemy);
+      if (!heavy && !quick && !ranged && !alertAuras.has(enemy)) continue;
+      const root = heavy || quick || ranged ? targetRoot(enemy) : null;
+      const scene = root && targetScene(root);
+      // All three warnings use the same actor centroid; resolve it once, only when needed.
+      const anchorPerf = window.PerfProfiler?.begin('stable animals: warning anchor');
+      let anchor;
+      try { anchor = scene && window.WorldPopupText?.avatarCentroidWorld?.(root); }
+      finally { window.PerfProfiler?.end(anchorPerf); }
+      syncAlertAura(enemy, 'heavyWindup', heavy, now, scene, anchor, pet, petEntry, award);
+      syncAlertAura(enemy, 'quickOpportunity', quick, now, scene, anchor, pet, petEntry, award);
+      syncAlertAura(enemy, 'rangedFocus', ranged, now, scene, anchor, pet, petEntry, award);
     }
     for (const enemy of [...alertAuras.keys()]) {
       if (liveEnemies.has(enemy)) continue;
@@ -444,13 +535,28 @@
   }
 
   function alertFrame(now) {
-    serviceXpTick(now);
-    updateShoulderAlerts(now);
+    let dirty = false; // All service/alert XP from this synchronous callback shares one save.
+    const award = (entry, amount, source) => applyXp(entry, amount, source, () => { dirty = true; });
+    const profiler = window.PerfProfiler;
+    try {
+      const service = profiler?.begin('stable animals: service XP');
+      try { serviceXpTick(now, award); }
+      finally { profiler?.end(service); }
+      const alerts = profiler?.begin('stable animals: shoulder alerts');
+      try { updateShoulderAlerts(now, award); }
+      finally { profiler?.end(alerts); }
+    } finally {
+      if (dirty) {
+        deferXpSave(); // Trailing coalesced save; flushed on page hide (see ensureAlertFrame).
+      }
+    }
   }
 
   function ensureAlertFrame() {
     if (alertFrameStarted || !window.RuntimeFrameScheduler?.register) return;
     alertFrameStarted = true;
+    window.addEventListener?.('pagehide', flushDeferredXpSave);
+    window.addEventListener?.('visibilitychange', () => { if (document.visibilityState === 'hidden') flushDeferredXpSave(); });
     window.RuntimeFrameScheduler.register('stable-animal-progression-alert', frameContext => {
       alertFrame(Number(frameContext?.timestamp) || performance.now());
     }, {
@@ -762,7 +868,7 @@
     section.id = 'stableAnimalProgression';
     section.style.cssText = 'margin-top:14px;padding-top:12px;border-top:1px solid rgba(255,255,255,.14);display:flex;flex-direction:column;gap:10px;';
     section.appendChild(makeText('div', 'Animal Training', 'font-weight:800;font-size:14px;'));
-    section.appendChild(makeText('div', 'Active stabled animals gain XP while traveling with you. Each level grants one point for that animal’s role tree.', 'font-size:11px;opacity:.78;line-height:1.35;'));
+    section.appendChild(makeText('div', 'Active stabled animals gain XP while traveling with you. Maximum training points equal half of the animal’s purchasable perk ranks, rounded up.', 'font-size:11px;opacity:.78;line-height:1.35;'));
 
     for (const entry of stable) {
       normalizeEntry(entry);
@@ -775,7 +881,7 @@
       card.appendChild(makeText('div', `${entry.name || entry.kind || 'Animal'} · ${ROLE_LABELS[role] || role} · Lv ${entry.level}${entry.level >= maxLevelForEntry(entry) ? ' MAX' : ` · ${entry.stableXp}/${next} XP`} · ${points} point${points === 1 ? '' : 's'}`, 'font-weight:700;'));
       const tree = document.createElement('div');
       tree.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:6px;';
-      for (const def of TREES[role] || []) {
+      for (const def of eligiblePerkDefs(entry)) {
         const rank = perkRank(entry, def.id);
         const button = document.createElement('button');
         button.className = 'settings-small-btn';
@@ -783,7 +889,7 @@
         button.style.cssText = 'white-space:normal;text-align:left;min-height:54px;line-height:1.25;';
         button.textContent = `${def.name} ${rank}/${def.maxRank}\n${def.desc}`;
         button.addEventListener('click', () => {
-          const result = spendPoint(entry.id, def.id);
+          const result = api.spendPoint(entry.id, def.id);
           currentDeps()?.showToast?.(result.message, result.ok);
           window.FarmPanel?.renderStablePanel?.();
         });
@@ -827,8 +933,7 @@
         level: normalizeEntry(entry).level,
         xp: entry.stableXp,
         nextXp: xpToNext(entry.level, entry),
-        spent: spentPoints(entry),
-        available: availablePoints(entry),
+        ...trainingBudget(entry),
         perks: { ...entry.animalPerks },
       })),
       shoulderAlerts: [...alertAuras.entries()].map(([enemy, map]) => ({
@@ -867,6 +972,7 @@
     stableEntries, // Shared live Stable collection; Color Pools edits the existing genotype objects rather than introducing a parallel save.
     findStableEntry,
     saveStable,
+    flushDeferredXpSave, // Writes any pending coalesced XP save now (page hide, tests).
     roleForEntry,
     normalizeEntry,
     xpToNext,
@@ -874,6 +980,7 @@
     spendPoint,
     perkRank,
     spentPoints,
+    totalRankCapacity, maxPointsForEntry, pointEntitlementAtLevel, trainingBudget,
     availablePoints,
     activeEntryForRole,
     rapportMultiplierDetails,

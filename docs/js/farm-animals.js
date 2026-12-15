@@ -35,6 +35,7 @@
   let interactionRaycaster = null; // Lazy Three.js raycaster reused by the farm action-arch and press dispatch.
   const interactionRayHits = []; // Reused mesh-hit buffer for all visible animals within reach.
   let aimedAnimalFrame = NaN; // Last game frame for which the camera ray was tested.
+  let aimedAnimalRay = null, aimedPlayerX = NaN, aimedPlayerZ = NaN; // Revalidate if camera or player changes between HUD and press.
   let aimedAnimalCache = null; // Selection shared by action buttons, prompts, and the press handler in that frame.
   const livestockAlphaMasks = new WeakMap(); // Cached, reduced-resolution opacity data per decoded sprite image; shared across the entire herd.
   let livestockUvScratch = null; // Reused UV coordinate for checking the actual alpha at each Three.js mesh hit.
@@ -92,61 +93,48 @@
 
   function aimedAnimal() {
     if (!deps || deps.getCurrentArea?.() !== 'farm') {
-      window.DebugHitboxes?.clearInteractionFocus?.('livestock'); // Prevent a stale farm hit from lingering after leaving the farm.
-      return null;
-    }
-    const frame = Number(deps.getInteractionFrameTime?.()); // Reuses game.js's frame clock to avoid repeatedly raycasting for each action-bar query.
-    if (Number.isFinite(frame) && frame > 0 && frame === aimedAnimalFrame) return aimedAnimalCache;
-    aimedAnimalFrame = frame;
-    aimedAnimalCache = null;
-    const ray = deps.getPlayerInteractionRay?.(); // Authoritative cursor/center camera ray, identical to Show Interaction Raycast.
-    const ox = Number(ray?.origin?.x), oy = Number(ray?.origin?.y), oz = Number(ray?.origin?.z); // Camera-space origin, in Three.js world units.
-    const dx = Number(ray?.direction?.x), dy = Number(ray?.direction?.y), dz = Number(ray?.direction?.z); // Camera-space direction, normalized below.
-    const directionLength = Math.hypot(dx, dy, dz); // Guard against missing/zero vectors rather than guessing a ground tile.
-    if (![ox, oy, oz, dx, dy, dz, directionLength].every(Number.isFinite) || directionLength < 1e-8 || !THREE?.Raycaster) {
+      aimedAnimalFrame = NaN; aimedAnimalRay = null; aimedAnimalCache = null;
       window.DebugHitboxes?.clearInteractionFocus?.('livestock');
       return null;
     }
-    if (!interactionRaycaster) interactionRaycaster = new THREE.Raycaster();
-    interactionRaycaster.ray.origin.set(ox, oy, oz);
-    interactionRaycaster.ray.direction.set(dx / directionLength, dy / directionLength, dz / directionLength);
-    interactionRaycaster.near = 0;
-    interactionRaycaster.far = Infinity;
-    const playerX = Number(deps.player?.x) / Number(deps.TILE), playerZ = Number(deps.player?.y) / Number(deps.TILE); // Player location converted from gameplay pixels to Three.js tile units.
-    if (![playerX, playerZ].every(Number.isFinite)) return null;
-    let nearestDistance = Infinity; // Chooses the frontmost rendered animal when sprites overlap in the camera view.
-    let nearestPoint = null; // Exact mesh hit used by the existing in-game raycast diagnostic overlay.
-    for (const animal of deps.animalObjects || []) {
-      const avatar = animal?.avatarRef; // Uses the same live plane model that the game actually draws.
-      const root = avatar?.group; // World transform changes continuously even while the animal's reserved tile stays fixed.
-      if (!root?.visible || !root.parent || animal._barnHome || animal._vatWorkPose || animal._harvestFrozen) continue;
-      const scale = Math.max(Math.abs(Number(root.scale?.x) || 1), Math.abs(Number(root.scale?.y) || 1), Math.abs(Number(root.scale?.z) || 1)); // Coarse rejection includes authored large animals.
-      const visualExtent = Math.hypot(Number(animal.modelWidth) || 1, Number(animal.modelHeight) || 1) * scale * 0.5; // A full rectangle's half-diagonal (not merely half its longest side) bounds visible corners during rotation.
-      if (Math.hypot((Number(root.position?.x) || 0) - playerX, (Number(root.position?.z) || 0) - playerZ) > LIVESTOCK_INTERACTION_REACH + visualExtent) continue;
-      root.updateMatrixWorld?.(true); // Refresh after the animal's moving/rotating/squashing animation before evaluating its visible planes.
+    const targeting = window.InteractionTargeting; // The neutral world-ray authority owns normalization and hit ordering.
+    const frame = Number(deps.getInteractionFrameTime?.());
+    const ray = deps.getPlayerInteractionRay?.(); // Same immutable camera ray as other providers.
+    const playerX = Number(deps.player?.x) / Number(deps.TILE), playerZ = Number(deps.player?.y) / Number(deps.TILE);
+    if (Number.isFinite(frame) && frame > 0 && frame === aimedAnimalFrame
+        && targeting.sameRay(ray, aimedAnimalRay) && playerX === aimedPlayerX && playerZ === aimedPlayerZ
+        && (!aimedAnimalCache || (aimedAnimalCache.avatarRef?.group?.visible && aimedAnimalCache.avatarRef.group.parent
+          && !aimedAnimalCache._barnHome && !aimedAnimalCache._vatWorkPose && !aimedAnimalCache._harvestFrozen))) return aimedAnimalCache;
+    aimedAnimalFrame = frame;
+    aimedAnimalRay = ray; aimedPlayerX = playerX; aimedPlayerZ = playerZ;
+    aimedAnimalCache = null;
+    interactionRaycaster = targeting.raycasterFor(ray, Infinity, interactionRaycaster);
+    if (!interactionRaycaster || !Number.isFinite(playerX) || !Number.isFinite(playerZ)) {
+      window.DebugHitboxes?.clearInteractionFocus?.('livestock');
+      return null;
+    }
+    const focus = targeting.nearestMeshHit(deps.animalObjects, animal => {
+      const avatar = animal?.avatarRef;
+      const root = avatar?.group;
+      if (!root?.visible || !root.parent || animal._barnHome || animal._vatWorkPose || animal._harvestFrozen) return null;
+      const scale = Math.max(Math.abs(Number(root.scale?.x) || 1), Math.abs(Number(root.scale?.y) || 1), Math.abs(Number(root.scale?.z) || 1));
+      const visualExtent = Math.hypot(Number(animal.modelWidth) || 1, Number(animal.modelHeight) || 1) * scale * 0.5;
+      if (Math.hypot((Number(root.position?.x) || 0) - playerX, (Number(root.position?.z) || 0) - playerZ) > LIVESTOCK_INTERACTION_REACH + visualExtent) return null;
+      root.updateMatrixWorld?.(true); // Live rig transform, not the logical reservation tile.
       interactionRayHits.length = 0;
       if (avatar.frontPlane?.isMesh && avatar.frontPlane.visible) interactionRaycaster.intersectObject(avatar.frontPlane, false, interactionRayHits);
       if (avatar.backPlane?.isMesh && avatar.backPlane.visible) interactionRaycaster.intersectObject(avatar.backPlane, false, interactionRayHits);
-      for (const hit of interactionRayHits) {
-        if (!hit?.point || !Number.isFinite(hit.distance) || hit.distance >= nearestDistance) continue;
-        if (!_livestockHitOpaque(hit, avatar)) continue; // THREE.Raycaster tests triangles, not the PNG's visible alpha silhouette.
-        // Only the part of the sprite inside interaction reach may be selected;
-        // giant creatures cannot be activated from across the farm.
-        if (Math.hypot(hit.point.x - playerX, hit.point.z - playerZ) > LIVESTOCK_INTERACTION_REACH) continue;
-        nearestDistance = hit.distance;
-        aimedAnimalCache = animal;
-        nearestPoint = hit.point;
-      }
-    }
-    if (aimedAnimalCache && nearestPoint) {
+      return interactionRayHits; // Reused by the next candidate only after the shared picker has consumed it.
+    }, (hit, animal) => hit?.point && _livestockHitOpaque(hit, animal.avatarRef)
+      && Math.hypot(hit.point.x-playerX,hit.point.z-playerZ) <= LIVESTOCK_INTERACTION_REACH,
+    (hit,animal)=>targeting.meshSightClear(interactionRaycaster,hit,animal.avatarRef.group)); // Transparent margins and solid obstructions cannot claim input.
+    if (focus) {
+      aimedAnimalCache = focus.candidate;
       window.DebugHitboxes?.noteInteractionFocus?.({
         candidate: { type: 'livestock', id: aimedAnimalCache.livestockId },
-        point: nearestPoint,
-        distanceWorld: nearestDistance,
-      }); // Show Interaction Raycast marks the actual selected plane, usable on mobile without devtools.
-    } else {
-      window.DebugHitboxes?.clearInteractionFocus?.('livestock');
-    }
+        point: focus.point, distanceWorld: focus.distanceWorld,
+      });
+    } else window.DebugHitboxes?.clearInteractionFocus?.('livestock');
     return aimedAnimalCache;
   }
 
@@ -202,7 +190,7 @@
   // Deposits up to `amount` held Plant/Meat Fodder into a specific barn
   // trough's empty slots (one unit per slot, never stacked) — called from
   // the trough's in-world panel (see game.js's openTroughPanel).
-  function depositFeedToTrough(barnId, troughIndex, itemKey, amount = 1) {
+  function depositFeedToTrough(barnId, troughIndex, itemKey, amount = 1, source = 'bag') {
     if (!deps.hasFarmPermission('livestock')) return { ok: false, message: "Only the farm's owner (or a granted farmhand) can manage livestock." };
     if (itemKey !== 'plantFodder' && itemKey !== 'meatFodder') return { ok: false, message: 'Troughs only hold Plant Fodder or Meat Fodder.' };
     const farmBuildings = deps.getFarmBuildings();
@@ -211,15 +199,24 @@
     const troughs = _ensureBarnTroughs(barn);
     const trough = troughs[troughIndex];
     if (!trough) return { ok: false, message: 'No trough there.' };
-    const held = deps.inventory[itemKey] || 0;
-    let moved = 0;
-    for (let i = 0; i < trough.slots.length && moved < amount && moved < held; i++) {
-      if (trough.slots[i] == null) { trough.slots[i] = itemKey; moved++; }
-    }
+    const storage = source === 'storage' ? window.FarmProduction?.familyStorageAccess?.() : null; // Family workers use farm fodder, never the player's held stack.
+    if (source === 'storage' && !storage) return { ok: false, message: 'Storage permission required.' };
+    const stock = storage ? storage.load() : deps.inventory;
+    const held = stock[itemKey] || 0;
+    const empty = []; // Reserve slots without mutating the trough until storage commits.
+    for (let i = 0; i < trough.slots.length && empty.length < amount && empty.length < held; i++) if (trough.slots[i] == null) empty.push(i);
+    const moved = empty.length;
     if (moved <= 0) return { ok: false, message: troughTotal(trough) >= TROUGH_CAPACITY ? 'That trough is full.' : `No ${deps.ITEM_DEFS[itemKey]?.label || itemKey} to add.` };
-    deps.inventory[itemKey] -= moved;
-    deps.clampInventoryStack(itemKey);
-    deps.saveFarmLayout();
+    const originalStock = storage ? { ...stock } : null; // Retain original feed stock for a failed layout write.
+    if (storage) {
+      if (storage.save({ ...stock, [itemKey]: held - moved }) === false) return { ok: false, message: 'Could not save fodder withdrawal.' };
+    } else { stock[itemKey] -= moved; deps.clampInventoryStack(itemKey); }
+    for (const index of empty) trough.slots[index] = itemKey;
+    if (deps.saveFarmLayout() === false && storage) {
+      for (const index of empty) trough.slots[index] = null;
+      if (storage.save(originalStock) === false) deps.debugLog?.('Family fodder rollback could not restore storage; check saved farm data.','error');
+      return { ok: false, message: 'Could not save trough refill.' };
+    }
     deps.refreshTroughVisual?.(barnId, troughIndex);
     return { ok: true, message: `Added ${moved} ${deps.ITEM_DEFS[itemKey]?.label || itemKey} to the trough (${troughTotal(trough)}/${TROUGH_CAPACITY}).` };
   }
@@ -309,7 +306,10 @@
     const cached = _farmTextureResidency.get(key);
     if (cached) return Promise.resolve(applyCached(cached));
     if (_farmGenotypeTexPending.has(key)) return _farmGenotypeTexPending.get(key).then(tex => tex ? applyCached(tex) : false);
-    const pending = window.CreatureGeneticsRender.composeFrame(kind, frame, genotype, blinkShut).then(canvas => { // One GPU texture pair per key even when multiple animals blink together.
+    const p = window.Combat?.deps?.player, tile = window.Combat?.deps?.TILE; // World-space tile position converted to the same pixels used by wildlife.
+    const pos = avatarRef.group?.position;
+    const distanceSquared = Number.isFinite(tile) && tile > 0 && pos && avatarRef.group.parent === window.GridTileAccessors?.getActiveScene?.() ? (pos.x*tile-p?.x)**2+(pos.z*tile-p?.y)**2 : Infinity;
+    const pending = window.CreatureGeneticsRender.composeFrame(kind, frame, genotype, blinkShut, { priority: 'farm', distanceSquared }).then(canvas => { // One GPU texture pair per key even when multiple animals blink together.
       if (!canvas) return null;
       canvas = window.CreatureTextureCache.fitGeneratedCanvas?.(canvas) || canvas; // Cached at display size, not native sprite size.
       const frontTex = new THREE.CanvasTexture(canvas); frontTex.colorSpace = THREE.SRGBColorSpace;
@@ -326,8 +326,8 @@
   // Wild creatures swap between their idle and run sprites as they move
   // (game.js updateCreatureAnimFrame). Farm livestock use the same species
   // art, so they cycle the same frames while a station-wander / barn-homing
-  // hop is actually moving them, advancing one frame per RUN_FRAME_STRIDE_PX
-  // (30px of a 55px tile) of ground covered, like the wild path.
+  // hop is actually moving them, using RUN_FRAME_STRIDE_PX as the equal-frame distance unit
+  // (30px of a 55px tile), weighted by the shared run pose ratio.
   const FARM_ANIMAL_RUN_STRIDE_TILES = 30 / 55;
   const FARM_ANIMAL_IDLE_SETTLE_SEC = 0.12; // Holds the walk frame through a one-frame stall so hop-to-hop hand-offs don't flicker to idle.
   const FARM_ANIMAL_TELEPORT_TILES = 2; // A bigger single-frame jump (barn wake-up, re-spawn) is a reposition, not a walk.
@@ -390,9 +390,11 @@
     const sprites = _farmAnimalSprites(animal.animalKey);
     const frames = sprites?.run?.length || 0;
     if (!frames) return;
-    while (animal._locoDist >= FARM_ANIMAL_RUN_STRIDE_TILES) {
-      animal._locoDist -= FARM_ANIMAL_RUN_STRIDE_TILES;
+    let stride = FARM_ANIMAL_RUN_STRIDE_TILES * (window.CreatureGait?.frameSpan(animal._locoRunFrame || 0, frames) ?? 1); // Share the 70:30 poses while preserving the farm's full cycle distance.
+    while (animal._locoDist >= stride) {
+      animal._locoDist -= stride;
       animal._locoRunFrame = ((animal._locoRunFrame || 0) + 1) % frames;
+      stride = FARM_ANIMAL_RUN_STRIDE_TILES * (window.CreatureGait?.frameSpan(animal._locoRunFrame, frames) ?? 1);
     }
   }
 
@@ -403,7 +405,7 @@
   // out of order; the previous frame stays on screen until the next is ready.
   function _tickFarmAnimalFrame(animal, dt, forceIdle) {
     _updateFarmAnimalLocomotion(animal, dt, forceIdle);
-    if (animal._frameComposePending) return;
+    if (animal._frameComposePending || (animal._frameRetryAt && performance.now() < animal._frameRetryAt)) return; // Avoid a failed asset retry becoming a per-frame load/log storm.
     const sprites = _farmAnimalSprites(animal.animalKey);
     const walking = !!animal._locoWalking && !!sprites?.run?.length;
     const runIdx = walking ? (animal._locoRunFrame || 0) % sprites.run.length : 0;
@@ -415,7 +417,16 @@
       animal._frameComposePending = true;
       _applyGenotypeCompositeTexture(animal.avatarRef, animal.animalKey, frameKey, animal.genotype, blinkShut).then(applied => {
         animal._frameComposePending = false;
-        if (applied) { animal._frameAppliedKey = frameKey; animal._blinkAppliedShut = blinkShut; }
+        if (applied) {
+          animal._frameAppliedKey = frameKey; animal._blinkAppliedShut = blinkShut;
+          animal._frameRetryAt = 0; // Successful complete art resumes normal animated frame changes immediately.
+        } else {
+          animal._frameRetryAt = performance.now() + 2000; // Missing art or a failed compose can recover after a short cooldown.
+        }
+      }, error => {
+        animal._frameComposePending = false;
+        animal._frameRetryAt = performance.now() + 2000;
+        window.__farmLog?.('[genotype-render] livestock frame application retry: ' + (error?.message || error), 'warn');
       });
       return;
     }
@@ -447,7 +458,7 @@
   // beside the barn. Unassigned (stasis) livestock never spawn at all
   // (see addFromItem), so this only ever runs for housed ones.
   function _farmAnimalBarnTick(animal) {
-    const night = window.Music?.isNightTime();
+    const night = window.Music?.isNightTime() || (window.TothalBlizzard?.currentState?.()?.storm || 0) > 0.01; // Housed livestock reuse their existing barn-home path during the extreme storm.
     if (animal._barnHome) {
       if (!night) _farmAnimalWakeUp(animal);
       return true;
@@ -480,7 +491,7 @@
       .filter(d => d.dc || d.dr);
     for (const d of dirs) {
       const nc = animal.col + d.dc, nr = animal.row + d.dr;
-      if (nc < 0 || nc >= deps.COLS || nr < 0 || nr >= deps.ROWS) continue;
+      if (!deps.getGrid()[nr]?.[nc]) continue;
       if (!canSpawnAt(nc, nr)) continue;
       if (isBlocked?.(nc, nr)) continue;
       const oldCol = animal.col, oldRow = animal.row;
@@ -672,7 +683,7 @@
       const dr = Math.round((deps.rnd() * 2 - 1) * FARM_ANIMAL_WANDER_RADIUS_TILES);
       if (!dc && !dr) continue;
       const nc = animal.homeCol + dc, nr = animal.homeRow + dr;
-      if (nc < 0 || nc >= deps.COLS || nr < 0 || nr >= deps.ROWS) continue;
+      if (!deps.getGrid()[nr]?.[nc]) continue;
       const travelTiles = Math.hypot(nc - animal.col, nr - animal.row); // Used to reject tiny one-tile shuffles that made livestock look indecisive.
       if (travelTiles < FARM_ANIMAL_WANDER_MIN_TRAVEL_TILES) continue;
       if (!canSpawnAt(nc, nr) || _tileTouchesAnyBarn(nc, nr)) continue;
@@ -687,7 +698,125 @@
     animal.wanderWaitT = 0.5 + deps.rnd() * 0.5;
   }
 
+  // Followers use existing tile reservations and farm pathfinding; one refresh
+  // per 0.75 s keeps save-backed breeding pairs out of the per-frame loop.
+  const BREEDING_MATE_GAP_TILES = 1.75; // Minimum rendered separation used by follower movement below.
+  const BREEDING_MATE_CACHE_MS = 750; // Limits pair/animal lookup work during AI ticks.
+  const BREEDING_MATE_PATH_RETRY_MS = 1200; // Prevents pathfinding every AI tick when a pen is blocked.
+  let breedingFollowerById = new Map(); // Live world-only parentB -> parentA map used by the daytime wander override.
+  let breedingWorldParentIds = new Set(); // Shared timed cache for held Fertility contextual prompts, including mixed Stable/world pairs.
+  let breedingFollowerRefreshAt = 0; // Next allowed breeding-map rebuild in milliseconds.
+
+  function invalidateBreedingFollowCache() {
+    breedingFollowerRefreshAt = 0; // Newly paired, sold, or respawned livestock is discovered on its next AI tick.
+    breedingFollowerById.clear();
+    breedingWorldParentIds.clear();
+  }
+
+  function breedingFollowerMap() {
+    const now = performance.now(); // Stable real-time cache clock; breeding progress itself remains game-hour based.
+    if (now < breedingFollowerRefreshAt) return breedingFollowerById;
+    breedingFollowerRefreshAt = now + BREEDING_MATE_CACHE_MS;
+    const liveById = new Map(); // Indexed once per refresh, instead of scanning live animals per follower.
+    for (const animal of deps.animalObjects) if (animal?.livestockId) liveById.set(animal.livestockId, animal);
+    const followers = new Map(); // Only live farm/world parents can pair-follow; personal Stable companions never do.
+    const worldParentIds = new Set(); // Allows prompt filtering without loading breeding pairs on every render frame.
+    for (const pair of deps._loadWorldBreedingPairs?.() || []) {
+      if (pair?.parentA?.source === 'world') worldParentIds.add(pair.parentA.id);
+      if (pair?.parentB?.source === 'world') worldParentIds.add(pair.parentB.id);
+      if (pair?.parentA?.source !== 'world' || pair?.parentB?.source !== 'world') continue;
+      const leader = liveById.get(pair.parentA.id), follower = liveById.get(pair.parentB.id);
+      if (!leader || !follower || leader === follower || followers.has(follower.livestockId)) continue;
+      followers.set(follower.livestockId, leader);
+    }
+    breedingFollowerById = followers;
+    breedingWorldParentIds = worldParentIds;
+    return followers;
+  }
+
+  function isActiveWorldBreedingParent(livestockId) {
+    breedingFollowerMap(); // Shares the 750 ms save parse/map refresh already used by daytime partner following.
+    return breedingWorldParentIds.has(livestockId);
+  }
+
+  function _farmAnimalFollowMateTick(animal, onStep) {
+    const mate = breedingFollowerMap().get(animal.livestockId); // Parent A leads; parent B follows only while both are visible on the farm.
+    if (!mate) {
+      if (animal._breedingMateId) {
+        animal._breedingMateId = null;
+        animal._mateFollowPath = null;
+        animal._wanderPath = null; // A stale station detour must not resume when the breeding pair expires.
+        animal.wanderTargetCol = null; animal.wanderTargetRow = null;
+        animal.wanderWaitT = 0; animal.wanderPhase = 'pick';
+      }
+      return false;
+    }
+    if (animal._breedingMateId !== mate.livestockId) {
+      animal._breedingMateId = mate.livestockId;
+      animal._mateFollowPath = null;
+      animal._wanderPath = null; // Discard a pre-pair station detour before allowing the mate to lead.
+      animal.wanderTargetCol = null; animal.wanderTargetRow = null;
+      animal.wanderWaitT = 0; animal.wanderPhase = 'following';
+      animal._mateFollowRetryAt = 0;
+    }
+    if (mate._barnHome || mate._vatWorkPose || mate._harvestFrozen || mate._dialogueFrozen || !mate.avatarRef?.group?.visible) {
+      animal._mateFollowPath = null; // The mate is temporarily busy/hidden: stay nearby, do not revert to random wandering.
+      return true;
+    }
+    if (animal._facingPlayer) return true; // Retain existing focused-head pause instead of overriding it.
+    const mateHopBlocked = (col, row) => _tileTouchesAnyBarn(col, row) // Existing barn personal-space rule.
+      || (col !== animal.col && row !== animal.row
+        && (!canSpawnAt(col, animal.row) || !canSpawnAt(animal.col, row)
+          || _tileTouchesAnyBarn(col, animal.row) || _tileTouchesAnyBarn(animal.col, row))); // Prevent diagonal corner clipping, as the shared A* planner already does.
+    const takePlannedHop = hop => _farmAnimalStepToward(animal, hop.col, hop.row, onStep,
+      (col, row) => col !== hop.col || row !== hop.row || mateHopBlocked(col, row), false); // Never silently substitute an axis hop for a blocked diagonal A* waypoint.
+    if (Math.hypot(animal.wx - mate.wx, animal.wz - mate.wz) <= BREEDING_MATE_GAP_TILES) {
+      animal._mateFollowPath = null; // Close enough: wait beside the moving mate instead of entering their occupied tile.
+      return true;
+    }
+    if (!_farmAnimalNearTargetTile(animal, FARM_ANIMAL_HOP_CHAIN_TILES)) return true;
+    const leaderTile = mate.col + ',' + mate.row; // Detours must be replanned if the leader moves.
+    if (animal._mateFollowLeaderTile !== leaderTile) animal._mateFollowPath = null;
+    animal._mateFollowLeaderTile = leaderTile;
+    if (animal._mateFollowPath?.length) {
+      const hop = animal._mateFollowPath[0];
+      if (takePlannedHop(hop)) {
+        animal._mateFollowPath.shift();
+        return true;
+      }
+      animal._mateFollowPath = null;
+    }
+    if (_farmAnimalStepToward(animal, mate.col, mate.row, onStep, mateHopBlocked, false)) return true;
+    const now = performance.now(); // Blocked paths are retried at most once per throttle interval.
+    if (now < (animal._mateFollowRetryAt || 0)) return true;
+    animal._mateFollowRetryAt = now + BREEDING_MATE_PATH_RETRY_MS;
+    const isWalkable = (col, row) => canSpawnAt(col, row) && !_tileTouchesAnyBarn(col, row); // Reuses ordinary farm tile legality.
+    const candidates = []; // Open neighboring tiles keep the destination beside, not inside, the leader.
+    for (let dc = -1; dc <= 1; dc++) for (let dr = -1; dr <= 1; dr++) {
+      if (!dc && !dr) continue;
+      const col = mate.col + dc, row = mate.row + dr;
+      if (isWalkable(col, row)) {
+        candidates.push({ col, row, distance: Math.hypot(col - animal.col, row - animal.row) });
+      }
+    }
+    candidates.sort((a, b) => a.distance - b.distance);
+    for (const candidate of candidates) { // Try all nearby sides of the mate; the three closest Euclidean tiles may all be unreachable behind a barn.
+      const path = window.TilePathfinding?.findPath?.(animal.col, animal.row, candidate.col, candidate.row, isWalkable, {
+        bounds: window.TilePathfinding.boxAround(animal.col, animal.row, candidate.col, candidate.row, 5),
+        maxNodes: 200, // A bounded local search keeps even blocked pens safe on lower-end phones.
+      });
+      if (!path?.length) continue;
+      if (takePlannedHop(path[0])) {
+        path.shift();
+        animal._mateFollowPath = path;
+        break;
+      }
+    }
+    return true; // Paired animals never drift away to an independent random station while the mate is outdoors.
+  }
+
   function _farmAnimalWanderTick(animal, dt, onStep) {
+    if (_farmAnimalFollowMateTick(animal, onStep)) return;
     if (animal._facingPlayer) return; // Stopped to look at the player: no new hops and the rest timer holds until they look away.
     if (animal.wanderWaitT > 0) {
       animal.wanderPhase = 'rest';
@@ -773,29 +902,44 @@
     animal._barnHome = false;
   }
 
+  function additionalResourceDefs(kind) {
+    const defs = window.SCRATCHBONES_CONFIG?.game?.livestock?.additionalResources?.[kind]; // Authored independent resource definitions, currently Nazgraku milk alongside eggs.
+    return Array.isArray(defs) ? defs : [];
+  }
+
   function _farmAnimalGetButtons(animal, label, icon) {
     if (animal._vatWorkPose) return []; // Used to prevent interacting with an animal while its rendered body is working at a vat.
     const rec = deps.loadWorldLivestock().find(l => l.id === animal.livestockId);
     const resDef = rec ? deps.LIVESTOCK_RESOURCE_DEFS[rec.kind] : null;
     const buttons = [];
-    const resourceReady = !!(rec?.resourceReady && resDef);
+    let resourceReady = !!(rec?.resourceReady && resDef); // Includes any independently ready dairy product for the Talk action priority.
 
-    // Harvest is Action 1 while a good is ready. Talk follows as Action 2;
-    // as soon as the good is collected, Talk naturally slides into Action 1.
+    // A ready product is Interact A and Talk is Interact B.
+    // When the product is collected, Talk takes Interact A.
     if (resourceReady) {
       const itemLabel = deps.ITEM_DEFS[resDef.itemKey]?.label || resDef.itemKey;
-      const verb = deps.LIVESTOCK_RESOURCE_VERB[rec.kind] || 'Collect';
+      const verb = resDef.verb || deps.LIVESTOCK_RESOURCE_VERB[rec.kind] || 'Collect';
       buttons.push({ icon: deps.ITEM_DEFS[resDef.itemKey]?.icon || icon, label: `${verb} ${itemLabel}`, action: 'obj_collect_' + animal.id, style: 'primary', allowed: true });
+    }
+    if (rec) for (const extraDef of additionalResourceDefs(rec.kind)) {
+      if (!rec.additionalResources?.[extraDef.itemKey]?.ready) continue;
+      const itemLabel = deps.ITEM_DEFS[extraDef.itemKey]?.label || extraDef.itemKey;
+      buttons.push({ icon: deps.ITEM_DEFS[extraDef.itemKey]?.icon || icon, label: `${extraDef.verb || 'Collect'} ${itemLabel}`,
+        action: 'obj_collect_' + animal.id + ':' + extraDef.itemKey, style: resourceReady ? 'secondary' : 'primary', allowed: true });
+      resourceReady = true;
     }
     const talkName = rec?.name || label;
     buttons.push({ icon: '💬', label: `Talk to ${talkName}`, action: 'obj_talk_' + animal.id, style: resourceReady ? 'secondary' : 'primary', allowed: true });
     buttons.push({ icon: '🤚', label: `Pet ${talkName}`, action: 'obj_pet_' + animal.id, style: 'secondary', allowed: true });
 
-    const heldKey = deps.getHeldItemKey?.(); // Ordinary held-item selection is the only administration source.
+    const heldKey = deps.getHeldItemKey?.(); // Actual held Pack or wheel item; re-read at administration time.
     const heldPayload = heldKey && (window.AlchemySystem?.POTION_ITEMS?.[heldKey] || window.AlchemySystem?.parseBrewedItemKey?.(heldKey)); // Stored recipe/tier payload.
     const heldRecipe = heldPayload?.recipeId && window.AlchemySystem?.RECIPE_DEFS?.[heldPayload.recipeId]; // Explicit use-mode definition.
-    if (heldRecipe?.useMode === 'livestock' && (deps.inventory[heldKey] || 0) > 0) {
-      buttons.push({ icon: heldRecipe.icon, label: `Administer ${heldRecipe.label}`, action: `obj_alchemy_${animal.id}`, style: 'secondary', allowed: true });
+    if (rec && heldRecipe?.useMode === 'livestock' && (deps.inventory[heldKey] || 0) > 0) {
+      const canFertilize = heldRecipe.application !== 'reduceBreedingDays' || isActiveWorldBreedingParent(animal.livestockId); // Only active breeding parents expose Fertility; the 750 ms lookup cache avoids per-frame save parsing.
+      if (canFertilize && deps.hasFarmPermission?.('livestock') !== false) {
+        buttons.unshift({ icon: heldRecipe.icon, label: `Administer ${heldRecipe.label}`, action: `obj_alchemy_${animal.id}`, worldInteraction: true, style: 'primary', allowed: true }); // Holding a livestock potion prioritizes Interact A; other animal actions remain in the world overflow.
+      }
     }
     return buttons;
   }
@@ -807,7 +951,7 @@
       const lines = window.AnimalVocalizations?.dialogueLinesFor?.(animal) || [];
       const line = lines.length ? lines[Math.floor(deps.rnd() * lines.length)] : '...';
       const opened = deps.openLivestockDialogue?.(animal, rec, [line]); // Only a successfully started livestock conversation triggers curiosity.
-      if (opened) window.HobunjiEmojiReactions?.trigger?.(animal.avatarRef?.group, 'curious', { height: animal.modelHeight });
+      if (opened) window.HobunjiEmojiReactions?.trigger?.(animal.avatarRef?.group, 'curious', { avatarRef: animal.avatarRef, height: animal.modelHeight, width: animal.modelWidth, creatureKind: animal.animalKey });
       return { ok: true }; // Preserve the preexisting contextual action result contract.
     }
     if (action === 'obj_alchemy_' + animal.id) return administerBreedingPotion(animal.livestockId, deps.getHeldItemKey?.());
@@ -819,7 +963,7 @@
         deps.saveWorldLivestock(list);
       }
       window.HobunjiActivityEvents?.emit('animal_petted', { farm: true, kind: rec?.kind || null, livestockId: animal.livestockId });
-      window.HobunjiEmojiReactions?.trigger?.(animal.avatarRef?.group, 'love', { height: animal.modelHeight }); // Petting animates the animal rather than an unrelated HUD icon.
+      window.HobunjiEmojiReactions?.trigger?.(animal.avatarRef?.group, 'love', { avatarRef: animal.avatarRef, height: animal.modelHeight, width: animal.modelWidth, creatureKind: animal.animalKey }); // Petting animates the animal rather than an unrelated HUD icon.
       return { ok: true, message: `🤚 You give ${rec?.name || 'them'} a good scratch. They lean right into it.` };
     }
     if (action === 'obj_collect_' + animal.id) {
@@ -828,13 +972,30 @@
       if (resDef?.interactive) { beginHarvestInteraction(animal); return { ok: true }; }
       return collectResource(animal.livestockId);
     }
+    const collectPrefix = 'obj_collect_' + animal.id + ':'; // Distinguishes a secondary product without changing old action identifiers.
+    if (typeof action === 'string' && action.startsWith(collectPrefix)) { // Ignore malformed/controller-canceled inputs safely.
+      const rec = deps.loadWorldLivestock().find(l => l.id === animal.livestockId);
+      const itemKey = action.slice(collectPrefix.length); // Only exact authored secondary resource keys may be harvested.
+      const extraDef = additionalResourceDefs(rec?.kind).find(def => def.itemKey === itemKey);
+      if (!extraDef) return { ok: false, message: 'Unknown livestock resource.' };
+      if (extraDef.interactive) { beginHarvestInteraction(animal, itemKey); return { ok: true }; }
+      return collectResource(animal.livestockId, itemKey);
+    }
     return { ok: false, message: fallbackMessage };
   }
 
   function administerBreedingPotion(livestockId, itemKey) {
     const payload = window.AlchemySystem?.POTION_ITEMS?.[itemKey] || window.AlchemySystem?.parseBrewedItemKey?.(itemKey); // Permanent brewed potency payload.
     const definition = payload?.recipeId && window.AlchemySystem?.RECIPE_DEFS?.[payload.recipeId]; // Authoritative administration mode.
-    if (definition?.useMode !== 'livestock' || !Number.isFinite(definition.sizeShift)) return { ok: false, message: 'That item cannot be administered to livestock.' };
+    if (definition?.useMode !== 'livestock') return { ok: false, message: 'That item cannot be administered to livestock.' };
+    if (deps.hasFarmPermission?.('livestock') === false) return { ok: false, message: 'You cannot manage breeding livestock on this farm.' };
+    if (definition.application === 'reduceBreedingDays') {
+      const ref = { source: 'world', id: livestockId }; // Farm-world parent reference used by existing breeding-pair identity checks.
+      const pair = deps._loadWorldBreedingPairs().find(entry => refsEqual(entry.parentA, ref) || refsEqual(entry.parentB, ref));
+      if (!pair) return { ok: false, message: 'That animal is not in an active breeding pair.' };
+      return administerFertilityPotion(pair.id, itemKey);
+    }
+    if (definition.application !== 'nextOffspringSize' || !Number.isFinite(definition.sizeShift)) return { ok: false, message: 'That item cannot be administered to livestock.' };
     if ((deps.inventory[itemKey] || 0) < 1) return { ok: false, message: 'That potion is no longer in your bag.' };
     const list = deps.loadWorldLivestock();
     const rec = list.find(entry => entry.id === livestockId);
@@ -845,7 +1006,40 @@
     deps.saveWorldLivestock(list);
     deps.saveMemberWorldData?.();
     deps.refreshItemScroll?.();
+    window.InventoryHeldOverride?.clearExhaustedBagHold?.(itemKey); // Release a spent Pack Hold immediately; do not disturb a remaining stack or ordinary wheel selection.
+    deps.refreshActionBar?.();
     return { ok: true, message: `${definition.icon} ${definition.label} will affect ${rec.name || 'this animal'}'s next offspring.` };
+  }
+
+  function administerFertilityPotion(pairId, itemKey) {
+    const payload = window.AlchemySystem?.POTION_ITEMS?.[itemKey] || window.AlchemySystem?.parseBrewedItemKey?.(itemKey); // Stored recipe identity, not the bottle's display label.
+    const definition = payload?.recipeId && window.AlchemySystem?.RECIPE_DEFS?.[payload.recipeId]; // Authored one-day effect shared by Farm UI and animal interaction.
+    if (definition?.useMode !== 'livestock' || definition.application !== 'reduceBreedingDays' || !(definition.daysReduced > 0)) return { ok: false, message: 'Select a Potion of Fertility.' };
+    if (deps.hasFarmPermission?.('livestock') === false) return { ok: false, message: 'You cannot manage breeding livestock on this farm.' };
+    if ((deps.inventory[itemKey] || 0) < 1) return { ok: false, message: 'That potion is no longer in your bag.' };
+    const pairs = deps._loadWorldBreedingPairs();
+    const pair = pairs.find(entry => entry.id === pairId);
+    if (!pair) return { ok: false, message: 'That breeding pair is no longer active.' };
+    const livestock = deps.loadWorldLivestock();
+    const stableCache = new Map(); // Resolves mixed and Stable parents under the same ownership rules as hourly gestation.
+    const resolveParent = window.FarmAnimals?.resolveBreedingParent || resolveBreedingParent; // Use the Nursery's installed adulthood guard, not the unwrapped private resolver.
+    const parentA = resolveParent(pair.parentA, livestock, stableCache);
+    const parentB = resolveParent(pair.parentB, livestock, stableCache);
+    if (!parentA || !parentB) return { ok: false, message: 'A parent in that breeding pair is unavailable or too young.' };
+    const progress = normalizeBreedingProgress(pair); // Migrates older readyDay/startDay pairs without discarding their elapsed time.
+    if (progress >= 1) return { ok: false, message: 'That pair is already ready to give birth.' };
+    const avgHeart = (parentHeartLevel(parentA) + parentHeartLevel(parentB)) / 2;
+    const dayProgress = (definition.daysReduced / LIVESTOCK_GESTATION_DAYS) * breedingSpeedMultiplier(avgHeart); // Equivalent to one full day of current heart-adjusted hourly ticks.
+    pair.progress = Math.min(1, progress + dayProgress);
+    deps._saveWorldBreedingPairs(pairs);
+    deps.inventory[itemKey]--;
+    deps.clampInventoryStack(itemKey);
+    deps.saveMemberWorldData?.();
+    deps.refreshItemScroll?.();
+    if (pair.progress >= 1) window.FarmAnimals.tickBreedingProgress(0); // Immediate birth goes through Nursery's existing wrapper and baby registration.
+    window.InventoryHeldOverride?.clearExhaustedBagHold?.(itemKey); // Farm tab and world administration share last-bottle cleanup.
+    deps.refreshActionBar?.();
+    return { ok: true, message: pair.progress >= 1 ? '🥚 The breeding pair is ready!' : '🥚 Breeding time shortened by one in-game day.' };
   }
 
   function makeUumkaoiiAnimal(col, row, livestockId, genotype) {
@@ -942,7 +1136,6 @@
         const sp = Math.min(1, dt * 4);
         if (!this._facingPlayer) _farmAnimalMoveTowardTarget(this, dt); // Holds still mid-hop too while turned toward the player.
         this.wy += (ty - this.wy) * sp;
-        this.wy += Math.sin(performance.now() / 420 + this.targetCol * 1.3) * 0.006;
         this.avatarRef.group.position.set(this.wx, this.wy, this.wz);
         window.CreatureGenetics.applyCreatureBillboardScale(this.avatarRef.group, sizeScale, window.CreatureGenetics.creatureBreathScaleY(this.avatarRef, performance.now()));
         _tickFarmAnimalFrame(this, dt); // Idle/run frame + blink; js header 'Locomotion frames'.
@@ -953,6 +1146,7 @@
         _updateFarmAnimalFacing(this, dt, idle);
       },
       reset() {
+        releaseAnimalVatPose(this); // A sale/despawn cannot leave a manual matrix claim live.
         if (this._voiceActor) window.AnimalVocalizations?.releaseCreature?.(this._voiceActor); // Removes the stable actor from the scheduler's strong tracking set on sale/despawn.
         deps.scene.remove(avatarRef.group);
         avatarRef.dispose();
@@ -1053,7 +1247,6 @@
         const sp = Math.min(1, dt * 4);
         if (!this._facingPlayer) _farmAnimalMoveTowardTarget(this, dt); // Holds still mid-hop too while turned toward the player.
         this.wy += (ty - this.wy) * sp;
-        this.wy += Math.sin(performance.now() / 420 + this.targetCol * 1.3) * 0.006;
         this.avatarRef.group.position.set(this.wx, this.wy, this.wz);
         window.CreatureGenetics.applyCreatureBillboardScale(this.avatarRef.group, sizeScale, window.CreatureGenetics.creatureBreathScaleY(this.avatarRef, performance.now()));
         _tickFarmAnimalFrame(this, dt); // Idle/run frame + blink; js header 'Locomotion frames'.
@@ -1062,6 +1255,7 @@
         _updateFarmAnimalFacing(this, dt, idle);
       },
       reset() {
+        releaseAnimalVatPose(this); // A sale/despawn cannot leave a manual matrix claim live.
         if (this._voiceActor) window.AnimalVocalizations?.releaseCreature?.(this._voiceActor); // Removes the stable actor from the scheduler's strong tracking set on sale/despawn.
         deps.scene.remove(avatarRef.group);
         avatarRef.dispose();
@@ -1099,11 +1293,14 @@
   function makePingdortAnimal(col, row, livestockId, genotype) {
     return makePatternLivestockAnimal('pingdort', 'Pingdort', '🐦', col, row, livestockId, genotype); // Reuses farm housing, breeding, size genetics and egg production without a second farm model.
   }
+  function makeSkeeriAnimal(col, row, livestockId, genotype) {
+    return makePatternLivestockAnimal('skeeri', 'Skeeri', '🐦', col, row, livestockId, genotype); // Exactly the same barn wander/housing and resource rules as Pingdort.
+  }
 
   // Livestock kind → factory, so restoring saved livestock on world load
   // can dispatch by kind without hardcoding uumkao'ii — the array this
   // reads is meant to grow into other livestock types later.
-  const LIVESTOCK_FACTORIES = { uumkaoii: makeUumkaoiiAnimal, 'gar-wolf': makeGarWolfAnimal, 'dabinggi-hound': makeDabinggiHoundAnimal, grehlr: makeGrehlrAnimal, drenkirra: makeDrenkirraAnimal, puktuk: makePuktukAnimal, 'voorg-ass': makeVoorgAssAnimal, nelk: makeNelkAnimal, nazgraku: makeNazgrakuAnimal, moot: makeMootAnimal, pingdort: makePingdortAnimal };
+  const LIVESTOCK_FACTORIES = { uumkaoii: makeUumkaoiiAnimal, 'gar-wolf': makeGarWolfAnimal, 'dabinggi-hound': makeDabinggiHoundAnimal, grehlr: makeGrehlrAnimal, drenkirra: makeDrenkirraAnimal, puktuk: makePuktukAnimal, 'voorg-ass': makeVoorgAssAnimal, nelk: makeNelkAnimal, nazgraku: makeNazgrakuAnimal, moot: makeMootAnimal, pingdort: makePingdortAnimal, skeeri: makeSkeeriAnimal };
 
   // itemKey -> FIFO queue of genotypes carried by not-yet-hatched units of
   // that item — populated when a Den-Mother's nest grants an egg/baby
@@ -1237,13 +1434,19 @@
 
   // Gives the ready resource item and resets the cooldown — called from
   // the animal's own "Collect" action button (see _farmAnimalOnAction).
-  function collectResource(livestockId) {
+  function collectResource(livestockId, itemKey = null, workerId = null) {
     const list = deps.loadWorldLivestock();
     const rec = list.find(l => l.id === livestockId);
     if (!rec) return { ok: false, message: 'Livestock not found.' };
-    const resDef = deps.LIVESTOCK_RESOURCE_DEFS[rec.kind];
-    if (!resDef || !rec.resourceReady) return { ok: false, message: 'Nothing to collect yet.' };
-    deps.inventory[resDef.itemKey] = Math.min(window.InventoryStacks.MAX_TOTAL, (deps.inventory[resDef.itemKey] || 0) + 1);
+    const primary = deps.LIVESTOCK_RESOURCE_DEFS[rec.kind]; // Legacy primary product (Nazgraku eggs) keeps its save fields.
+    const extra = itemKey && itemKey !== primary?.itemKey
+      ? additionalResourceDefs(rec.kind).find(def => def.itemKey === itemKey) : null; // Secondary product (Nazgraku milk) has an independent saved cooldown.
+    if (itemKey && itemKey !== primary?.itemKey && !extra) return { ok: false, message: 'Unknown livestock resource.' };
+    const resDef = extra || primary;
+    const extraState = extra ? rec.additionalResources?.[extra.itemKey] : null;
+    if (!resDef || !(extra ? extraState?.ready : rec.resourceReady)) return { ok: false, message: 'Nothing to collect yet.' };
+    if ((deps.inventory[resDef.itemKey] || 0) >= window.InventoryStacks.MAX_TOTAL) return { ok: false, message: 'Your bag is full.' };
+    deps.inventory[resDef.itemKey] = (deps.inventory[resDef.itemKey] || 0) + 1;
     const hearts = Number.isFinite(rec.heartLevel) ? rec.heartLevel : HEART_DEFAULT;
     // A well-cared-for (well-fed, high-heart) animal nudges its own
     // product quality up on top of whatever Farming rolls — every full
@@ -1253,15 +1456,69 @@
     // without replacing it — hearts stay relevant at every rank.
     const husbandryRank = window.PerkSystem?.rank('farming', 'husbandry') || 0; // 0-5
     const heartStars = Math.round((hearts - 2.5) / (HEART_MAX / 2) * (1 + husbandryRank * 0.15));
-    const stars = Math.max(1, Math.min(5, (deps.rollItemStars?.('farming') || 3) + heartStars));
+    const baseStars = workerId ? (window.RomanceFamily?.rollWorkQuality?.(workerId) ?? 1) : (deps.rollItemStars?.('farming') || 3);
+    const stars = Math.max(1, Math.min(5, baseStars + (workerId ? Math.round((hearts - 2.5) / (HEART_MAX / 2)) : heartStars))); // Family quality excludes player perks.
     deps.recordItemQuality?.(resDef.itemKey, stars, 1);
-    deps.awardFarmingXp?.();
-    rec.resourceReady = false;
+    if (!workerId) deps.awardFarmingXp?.(); // Family usefulness is awarded only by the chore scheduler.
     // Higher hearts also shorten the regen cooldown — up to 40% faster at
     // a full 5 hearts, never below 1 day.
-    rec.daysUntilResource = Math.max(1, Math.round(resDef.cooldownDays * (1 - hearts * 0.08)));
+    const nextDays = Math.max(1, Math.round(resDef.cooldownDays * (1 - hearts * 0.08))); // Shared husbandry timing for both resource channels.
+    if (extraState) { extraState.ready = false; extraState.daysUntilResource = nextDays; }
+    else { rec.resourceReady = false; rec.daysUntilResource = nextDays; }
     deps.saveWorldLivestock(list);
     return { ok: true, message: `Collected ${deps.starRatingText?.(stars) || ''} 1 ${deps.ITEM_DEFS[resDef.itemKey]?.label || resDef.itemKey}.` };
+  }
+
+  // Enumerate actionable jobs only on the existing half-second family planner, never the animal frame loop.
+  function familyJobs() {
+    if (!deps?.hasFarmPermission?.('livestock')) return [];
+    const jobs = [], list = deps.loadWorldLivestock();
+    const barns = new Map((deps.getFarmBuildings() || []).filter(b => b.kind === 'barn' && b.stage === 'built' && !b.nursery && b.tier !== 'nursery').map(b => [b.id, b]));
+    const live = new Map(); // Avoid temporary arrays while reading the live herd.
+    for (const animal of deps.animalObjects || []) if (animal?.livestockId) live.set(animal.livestockId, animal);
+    const stock = window.FarmProduction?.familyStorageAccess?.()?.load() || {};
+    const farmVisible = deps.getCurrentArea?.() === 'farm'; // Visible work must target an actual spawned animal.
+    const seenTroughs = new Set(); // A shared trough receives a single claim regardless of herd size.
+    for (const rec of list) {
+      if (!rec?.id || rec.lifeStage === 'baby' || !rec.barnId) continue; // Stored/stabled animals cannot produce phantom farm jobs.
+      const animal = live.get(rec.id), barn = barns.get(rec.barnId);
+      const canHandle = !!barn && !animal?._harvestFrozen && !animal?._vatWorkPose && !rec.assignedVatId && (!farmVisible || !!animal);
+      const c = Math.floor(animal?.col ?? barn?.col ?? rec.col), r = Math.floor(animal?.row ?? barn?.row ?? rec.row);
+      if (!Number.isFinite(c) || !Number.isFinite(r)) continue;
+      const common = { source: 'livestock', livestockId: rec.id, c, r };
+      if (canHandle && !rec.outdoorProductionLocked && !isHarvesting()) {
+        const products = [deps.LIVESTOCK_RESOURCE_DEFS[rec.kind], ...additionalResourceDefs(rec.kind)].filter(Boolean);
+        for (const product of products) {
+          const primary = product === deps.LIVESTOCK_RESOURCE_DEFS[rec.kind];
+          if ((primary ? rec.resourceReady : rec.additionalResources?.[product.itemKey]?.ready)
+              && (deps.inventory[product.itemKey] || 0) < window.InventoryStacks.MAX_TOTAL)
+            jobs.push({ ...common, key: 'livestock:' + rec.id + ':' + product.itemKey, job: 'livestockCollect', itemKey: product.itemKey, activity: 'collecting livestock goods' });
+        }
+      }
+      if (canHandle && Number.isFinite(deps.calendar?.day) && rec.lastPettedDay !== deps.calendar.day)
+        jobs.push({ ...common, key: 'livestock:' + rec.id + ':pet', job: 'livestockPet', activity: 'petting livestock' });
+      if (barn && rec.troughIndex != null) {
+        const key = 'trough:' + barn.id + ':' + rec.troughIndex;
+        const trough = _ensureBarnTroughs(barn)[rec.troughIndex];
+        const itemKey = feedKeysForDiet(dietFor(rec.kind)).find(item => stock[item] > 0);
+        if (!seenTroughs.has(key) && itemKey && trough?.slots?.some(slot => slot == null)) {
+          seenTroughs.add(key);
+          jobs.push({ ...common, key, job: 'livestockFeed', barnId: barn.id, troughIndex: rec.troughIndex, itemKey, c: barn.col + Math.floor((barn.w || 1) / 2), r: barn.row + (barn.h || 1) - 1, activity: 'refilling livestock troughs' });
+        }
+      }
+    }
+    return jobs;
+  }
+  function applyFamilyJob(job, workerId) {
+    if (!workerId) return false;
+    const current = familyJobs().find(candidate => candidate.key === job.key && candidate.job === job.job && candidate.itemKey === job.itemKey);
+    if (!current || current.c !== job.c || current.r !== job.r) return false; // Moving animals and edited buildings invalidate the old claim.
+    if (job.job === 'livestockCollect') return collectResource(job.livestockId, job.itemKey, workerId).ok === true;
+    if (job.job === 'livestockFeed') return depositFeedToTrough(job.barnId, job.troughIndex, job.itemKey, 1, 'storage').ok === true;
+    if (job.job !== 'livestockPet') return false;
+    const list = deps.loadWorldLivestock(), rec = list.find(entry => entry.id === job.livestockId);
+    if (!rec || rec.lastPettedDay === deps.calendar.day) return false;
+    rec.lastPettedDay = deps.calendar.day; deps.saveWorldLivestock(list); return true;
   }
 
   // Advances every housed animal's resource cooldown by one day — called
@@ -1277,6 +1534,15 @@
         if (l.daysUntilResource == null) l.daysUntilResource = resDef.cooldownDays;
         l.daysUntilResource--;
         if (l.daysUntilResource <= 0) l.resourceReady = true;
+        changed = true;
+      }
+      if (l.barnId) for (const extraDef of additionalResourceDefs(l.kind)) {
+        const saved = l.additionalResources || (l.additionalResources = {}); // Persist independent readiness alongside existing egg/resource fields.
+        const state = saved[extraDef.itemKey] || (saved[extraDef.itemKey] = { ready: false, daysUntilResource: extraDef.cooldownDays }); // Old saves initialize lazily on the first housed-day tick.
+        if (state.ready) continue;
+        if (!Number.isFinite(state.daysUntilResource)) state.daysUntilResource = extraDef.cooldownDays;
+        state.daysUntilResource--;
+        if (state.daysUntilResource <= 0) state.ready = true;
         changed = true;
       }
       // Uumkao'ii dew cooldown — separate from the egg resource above;
@@ -1409,6 +1675,12 @@
         resourceLabel: resDef ? (deps.ITEM_DEFS[resDef.itemKey]?.label || resDef.itemKey) : null,
         resourceReady: !!(resDef && rec.resourceReady),
         daysUntilResource: resDef && !rec.resourceReady && Number.isFinite(rec.daysUntilResource) ? Math.max(0, rec.daysUntilResource) : null,
+        additionalResources: additionalResourceDefs(rec.kind).map(def => ({
+          itemKey: def.itemKey, label: deps.ITEM_DEFS[def.itemKey]?.label || def.itemKey,
+          ready: !!rec.additionalResources?.[def.itemKey]?.ready,
+          daysUntilResource: Number.isFinite(rec.additionalResources?.[def.itemKey]?.daysUntilResource)
+            ? Math.max(0, rec.additionalResources[def.itemKey].daysUntilResource) : def.cooldownDays,
+        })), // Perception consumers can inspect every independently ready animal product.
         housed: !!rec.barnId,
         dewReady: rec.kind === 'uumkaoii' ? !!rec.dewReady : null,
         dewDaysUntil: rec.kind === 'uumkaoii' && !rec.dewReady && Number.isFinite(rec.dewDaysUntil) ? Math.max(0, rec.dewDaysUntil) : null,
@@ -1447,6 +1719,8 @@
   // instead just faces the animal directly once in position.
   const HARVEST_HANDLER_OFFSET = {
     'gar-wolf': { x: -0.243, z: 0.249 },
+    'moot': { x: -0.243, z: 0.249 }, // Reuse the authored milk-harvest handler approach until a species-specific clip exists.
+    'nazgraku': { x: -0.243, z: 0.249 }, // Ditto, without changing the independent egg collection action.
     'dabinggi-hound': { x: -0.493, z: 0.429 },
     'grehlr': { x: 0.064, z: -0.86 },
   };
@@ -1455,10 +1729,10 @@
     return !!harvestInteraction;
   }
 
-  function beginHarvestInteraction(animal) {
+  function beginHarvestInteraction(animal, itemKey = null) {
     if (harvestInteraction || !animal) return;
     const offset = HARVEST_HANDLER_OFFSET[animal.animalKey];
-    if (!offset) { collectResource(animal.livestockId); return; } // no authored spot — just collect instantly
+    if (!offset) { collectResource(animal.livestockId, itemKey); return; } // no authored spot — just collect instantly
     const theta = animal.groupRot;
     const dx = offset.x * Math.cos(theta) + offset.z * Math.sin(theta);
     const dz = -offset.x * Math.sin(theta) + offset.z * Math.cos(theta);
@@ -1467,7 +1741,7 @@
     const targetAngle = Math.atan2(animalPxY - targetY, animalPxX - targetX);
     animal._harvestFrozen = true;
     harvestInteraction = {
-      animal, livestockId: animal.livestockId,
+      animal, livestockId: animal.livestockId, itemKey, // The player finishes harvesting the same good they selected, even if another becomes ready.
       phase: 'in', t: 0,
       startX: deps.player.x, startY: deps.player.y, startAngle: deps.getFacingAngle(),
       targetX, targetY, targetAngle,
@@ -1490,7 +1764,7 @@
       deps.setFacingAngle(h.targetAngle); deps.player.angle = deps.getFacingAngle();
       h.t += dt;
       if (h.t >= HARVEST_ACTIVE_DURATION_S) {
-        const result = collectResource(h.livestockId);
+        const result = collectResource(h.livestockId, h.itemKey);
         if (result?.message) deps.showToast(result.message, !!result.ok);
         h.phase = 'out'; h.t = 0;
       }
@@ -1657,9 +1931,17 @@
   // heart-boosted toward rarer traits), spawns the offspring on an open
   // tile, and appends it to world.livestock. Pairs are consumed on
   // resolution — a farmhand must re-pair to breed again.
+  function normalizeBreedingProgress(pair) {
+    if (pair.progress != null && Number.isFinite(Number(pair.progress))) return Math.max(0, Number(pair.progress));
+    const rawDays = Number(pair.readyDay) - Number(pair.startedDay); // Old saves used a fixed readyDay rather than hourly progress.
+    const totalDays = Number.isFinite(rawDays) ? Math.max(1, rawDays) : LIVESTOCK_GESTATION_DAYS;
+    const elapsed = Number(deps.calendar?.day) - Number(pair.startedDay);
+    return Math.min(0.999, (Number.isFinite(elapsed) ? Math.max(0, elapsed) : 0) / totalDays);
+  }
+
   function tickBreedingProgress(dayFraction = 1 / GESTATION_HOURS_PER_DAY) {
     const pairs = deps._loadWorldBreedingPairs();
-    if (!pairs.length || dayFraction <= 0) return;
+    if (!pairs.length || !Number.isFinite(dayFraction) || dayFraction < 0) return;
     const livestock = deps.loadWorldLivestock();
     const stableCache = new Map(); // Persists pending modifiers for stable parents too.
     const remainingPairs = [];
@@ -1670,11 +1952,7 @@
       if (!parentA || !parentB) { changed = true; continue; } // a parent was sold/removed/stable-emptied — pair quietly lapses
       // Migrate a pre-heart-level pair (readyDay, no progress field yet)
       // to an equivalent starting progress instead of losing its head start.
-      if (pair.progress == null) {
-        const totalDays = Math.max(1, Number(pair.readyDay) - Number(pair.startedDay));
-        const elapsedDays = Math.max(0, Number(deps.calendar.day) - Number(pair.startedDay));
-        pair.progress = Math.min(0.999, elapsedDays / totalDays);
-      }
+      pair.progress = normalizeBreedingProgress(pair);
       const avgHeart = (parentHeartLevel(parentA) + parentHeartLevel(parentB)) / 2;
       pair.progress += (dayFraction / LIVESTOCK_GESTATION_DAYS) * breedingSpeedMultiplier(avgHeart);
       changed = true;
@@ -1713,10 +1991,12 @@
       deps.saveWorldLivestock(livestock);
       stableCache.forEach((entries, characterId) => _saveCharacterStable(characterId, entries));
       deps._saveWorldBreedingPairs(remainingPairs);
+      invalidateBreedingFollowCache(); // Completed/expired pair bindings must not follow for another 750 ms.
     }
   }
 
   function clearAnimalObjects() {
+    invalidateBreedingFollowCache(); // Farm swaps must never retain references to disposed animal avatars.
     deps.animalObjects.forEach(obj => {
       deps.worldObjects.delete(obj.col + ',' + obj.row);
       obj.reset && obj.reset();
@@ -1728,10 +2008,15 @@
     const pose = animal._vatWorkPose;
     if (!pose) return false;
     const group = animal.avatarRef.group; // Used to apply the editor-equivalent world matrix without decomposing away warp scale/shear.
+    if (pose.group !== group) { releaseAnimalVatPose(animal); return false; }
+    if (pose.session) {
+      if (!pose.session.apply(pose.matrix)) { releaseAnimalVatPose(animal); return false; }
+    } else {
+      group.matrixAutoUpdate = false;
+      group.matrix.copy(pose.matrix);
+      group.matrixWorldNeedsUpdate = true;
+    }
     group.visible = true;
-    group.matrixAutoUpdate = false;
-    group.matrix.copy(pose.matrix);
-    group.matrixWorldNeedsUpdate = true;
     return true;
   }
 
@@ -1752,7 +2037,15 @@
     let animal = findAnimal(item => item._vatWorkPose?.vatId === vatId);
     let rec = animal?._vatWorkRecord;
     if (!animal) {
-      rec = deps.loadWorldLivestock().find(item => item.assignedVatId === vatId);
+      const livestock = deps.loadWorldLivestock(); // Reuse the existing worker lookup; family and livestock share precedence.
+      const worker = window.DewVats?.assignedWorkerForVat?.(vatId, livestock);
+      if (worker?.external) {
+        if (worker.familyWorker) return window.RomanceFamily?.setVatWorkerPose?.(vatId, targetMatrix, worker) || null;
+        window.RomanceFamily?.clearVatWorkerPose?.(vatId);
+        return null;
+      }
+      window.RomanceFamily?.clearVatWorkerPose?.(vatId);
+      rec = worker || livestock.find(item => item.assignedVatId === vatId);
       animal = rec && findAnimal(item => item.livestockId === rec.id);
     }
     if (!rec || !animal) return null;
@@ -1781,29 +2074,45 @@
       staticPose = { anchorName, gripMatrix, sizeMatrix };
       animal._vatWorkStatic = staticPose;
     }
-    const poseMatrix = targetMatrix.clone().multiply(staticPose.gripMatrix).multiply(staticPose.sizeMatrix); // Used directly by _applyVatWorkPose so no target scale/shear is discarded.
-    if (!animal._vatWorkPose) {
-      animal._vatWorkPreviousVisible = animal.avatarRef.group.visible; // Used to restore barn-hidden animals after a completed job.
-      animal._vatWorkPreviousMatrixAutoUpdate = animal.avatarRef.group.matrixAutoUpdate; // Used to restore the avatar's ordinary TRS-driven update mode after vat work.
-    }
-    animal._vatWorkPose = { vatId, matrix: poseMatrix };
+    const group = animal.avatarRef.group;
+    let pose = animal._vatWorkPose; // Reuse the full authored matrix and claim across a batch.
+    if (pose && (pose.group !== group || pose.vatId !== vatId)) { releaseAnimalVatPose(animal); pose = null; }
+    if (!pose) {
+      const compositor = window.ActorRigCompositor;
+      const session = compositor?.createMatrixSession(group, 'livestock-vat');
+      if (compositor && !session) { delete animal._vatWorkStatic; return null; }
+      const poseMatrix = targetMatrix.clone().multiply(staticPose.gripMatrix).multiply(staticPose.sizeMatrix);
+      pose = animal._vatWorkPose = { vatId, group, session, matrix: poseMatrix,
+        previousVisible: group.visible, previousMatrixAutoUpdate: group.matrixAutoUpdate,
+        release: () => releaseAnimalVatPose(animal) };
+      group.addEventListener?.('removed', pose.release);
+    } else pose.matrix.copy(targetMatrix).multiply(staticPose.gripMatrix).multiply(staticPose.sizeMatrix);
+    if (!_applyVatWorkPose(animal)) return null;
     animal._vatWorkRecord = rec; // Used to avoid reparsing livestock storage on every animation frame.
     return rec;
   }
 
-  function clearVatWorkerPose(vatId) {
-    for (const animal of deps.animalObjects) {
-      if (animal._vatWorkPose?.vatId !== vatId) continue;
-      const group = animal.avatarRef.group; // Used to restore ordinary farm-animal transform updates after a vat batch ends.
-      group.visible = animal._vatWorkPreviousVisible !== false;
-      group.matrixAutoUpdate = animal._vatWorkPreviousMatrixAutoUpdate !== false;
+  function releaseAnimalVatPose(animal) {
+    const pose = animal._vatWorkPose;
+    if (!pose) return;
+    const group = pose.group; // Release the original group, not a replacement avatar.
+    delete animal._vatWorkPose;
+    group.removeEventListener?.('removed', pose.release);
+    group.visible = pose.previousVisible !== false;
+    if (pose.session) pose.session.release();
+    else {
+      group.matrixAutoUpdate = pose.previousMatrixAutoUpdate !== false;
       if (group.matrixAutoUpdate) group.updateMatrix();
       group.matrixWorldNeedsUpdate = true;
-      delete animal._vatWorkPose;
-      delete animal._vatWorkPreviousVisible;
-      delete animal._vatWorkPreviousMatrixAutoUpdate;
-      delete animal._vatWorkRecord;
-      delete animal._vatWorkStatic;
+    }
+    delete animal._vatWorkRecord;
+    delete animal._vatWorkStatic;
+  }
+
+  function clearVatWorkerPose(vatId) {
+    window.RomanceFamily?.clearVatWorkerPose?.(vatId);
+    for (const animal of deps.animalObjects) {
+      if (animal._vatWorkPose?.vatId === vatId) releaseAnimalVatPose(animal);
     }
   }
 
@@ -1872,11 +2181,14 @@
     feedKeysForDiet,
     tickResources,
     tickHearts,
-    livestockStatus,
+    livestockStatus, familyJobs, applyFamilyJob,
     isHarvesting,
     updateHarvestInteraction,
     addToStable,
     administerBreedingPotion,
+    administerFertilityPotion,
+    invalidateBreedingFollowCache,
+    breedingFollowDebug: () => ({ followers: [...breedingFollowerMap()].map(([followerId, leader]) => ({ followerId, leaderId: leader.livestockId })) }), // Mobile farm-layout debug reads pair movement bindings without DevTools.
     respawnWorldLivestock,
     refsEqual,
     currentCharacterId,

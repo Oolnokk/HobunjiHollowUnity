@@ -23,6 +23,7 @@
   let activeWalker = null; // The sole materialized Nohuknuk; no duplicate actor/renderer.
   let buriedVisual = null; // Child wrapper for applying the existing Grehlr dive to the entire NPC rig.
   let snowProxy = null; // World-coordinate actor adapter for WildlifeFoodWeb.emitDig.
+  let inactiveTicksSkipped=0; // Count avoided native and named roaming updates in unoccupied Western Slope.
   let refreshClock = 0; // Throttles lookup of a walker that is still being built asynchronously.
   let sightClock = 0; // Bounds expensive bidirectional geometry LOS tests.
   let lastDebugAt = 0; // Bounds DOM diagnostics to mobile-friendly update rates.
@@ -127,7 +128,7 @@
       && walker.rec?.appearance?.avatarType !== 'animal';
   }
   function isPeopleHostile(actor) {
-    return !!actor && actor.areaId === ZONE && actor.health > 0 &&
+    return !!actor && actor.areaId === ZONE && actor._tribeSleepingInTent !== true && actor.health > 0 &&
       (actor.isBandit === true || actor.isTribeHunter === true || actor.isBarbarian === true ||
        actor.rosterRecord?.appearance?.speciesId && actor.avatarRef?.group && !actor.creatureKey);
   }
@@ -422,7 +423,20 @@
     }
     const original = walker.update; // Wrapping only this named NPC leaves every ordinary NPC's walking/scheduling untouched.
     walker.update = function nohulknukWalkerUpdate(dt) {
-      if (deps?.getCurrentArea?.() === ZONE && status.phase === 'roam') {
+      // Snowfield roaming/relocation writes Western Slope tile coordinates; never apply them while the
+      // walker is materialized in another area (it would teleport him to slope coords in that scene).
+      if (this.area && this.area !== ZONE) return original.call(this, dt);
+      const localArea=area(); // Missing area metadata fails open, including standalone tools.
+      const occupied=localArea===ZONE||window.ActorRegistry?.isAnyPlayerInArea?.(ZONE)===true;
+      if(this.area===ZONE&&localArea&&!occupied){
+        // The named schedule always belongs to the Slope. Residency alone is
+        // not observation: retain the exact saved activity/pose until return.
+        // Explicit external movement owners retain their native update.
+        if(this.pause===Infinity||this._familyBabyFollowing||this._npcCliffClimb||window.CharacterActionLocks?.isLocked?.('npc:'+NPC_ID,'movement'))return original.call(this,dt);
+        inactiveTicksSkipped++;
+        return;
+      }
+      if (localArea === ZONE && status.phase === 'roam') {
         sightClock += dt;
         if (sightClock >= settings().scanIntervalSeconds) {
           sightClock = 0;
@@ -511,7 +525,7 @@
     return true;
   }
   function debugSnapshot() {
-    return { id: NPC_ID, zone: ZONE, loaded: !!activeWalker,
+    return { id: NPC_ID, zone: ZONE, loaded: !!activeWalker, inactiveTicksSkipped,
       x: activeWalker ? Number(activeWalker.root.position.x.toFixed(2)) : null,
       z: activeWalker ? Number(activeWalker.root.position.z.toFixed(2)) : null,
       phase: status.phase, activity: status.activity, target: { ...status.target },

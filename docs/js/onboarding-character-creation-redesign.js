@@ -19,6 +19,10 @@
       label: 'Nuhongan',
       text: 'A smaller Slagothim subspecies using the same authored Tletingan appearance and anatomy: 75% of Tletingan height and 80% of Tletingan width.',
     }),
+    longoran: Object.freeze({
+      label: 'Longoran',
+      text: 'Towering Slagothim, 50% taller and 25% wider than Tletingans, whose forward-curled backs give them a heavy, lurching gait.',
+    }),
     mashtzarr: Object.freeze({
       label: 'Mashtzarr',
       text: 'Oliphanti of the Eastern Highplains. Though smaller and rounder-headed than their western cousins, the Mammakhbuur, but still tower over most other peoples of Khymeryya. Their homeland is a harsh, elevated grassland rich with deep copper mines. Most live their whole lives in isolated communities, working as miners or herders.',
@@ -34,6 +38,10 @@
     kenkari: Object.freeze({
       label: 'Kenkari',
       text: 'Round parrotfolk of the Southern Archipelago. From their people have come renowned musicians amd playwrights, deadly bounty hunters and whistling warriors. For them an ideal life is not one of wealth, wholeness or wellbeing. For a kenkari, an great life is one interesting enough to outlive them.',
+    }),
+    rakakoan: Object.freeze({
+      label: "Rakako'an",
+      text: '', // No new culture lore is invented; the shared Kenkari description remains visible.
     }),
   });
 
@@ -71,7 +79,7 @@
 
   function normalizeSpecies(value) {
     const raw = String(value || '').trim().toLowerCase().replace(/[’']/g, '').replace(/_/g, '-');
-    return raw === 'rakakoan' ? 'kenkari' : raw === 'ghoul' ? 'mao-ao' : raw;
+    return raw === 'ghoul' ? 'mao-ao' : raw === 'rakako-an' ? 'rakakoan' : raw; // Keep culture identity; shared anatomy aliases belong to the rig.
   }
 
   function normalizeGender(value) {
@@ -118,6 +126,9 @@
 #ob-overlay .ob-3d-shell{position:relative;width:220px;height:300px;border:1px solid rgba(249,226,138,.18);border-radius:13px;overflow:hidden;background:radial-gradient(circle at 50% 28%,rgba(249,226,138,.07),rgba(3,9,7,.86) 70%);touch-action:none}
 #ob-overlay .ob-3d-canvas{display:block;width:100%;height:100%;touch-action:none}
 #ob-overlay .ob-3d-scale-label{position:absolute;left:8px;top:8px;z-index:2;padding:4px 6px;border-radius:6px;background:rgba(0,0,0,.62);border:1px solid rgba(255,255,255,.1);font-size:8px;letter-spacing:.08em;text-transform:uppercase;color:#b7ceb9;pointer-events:none}
+#ob-overlay .ob-3d-zoom-controls{position:absolute;right:8px;top:8px;z-index:4;display:flex;flex-direction:column;gap:5px}
+#ob-overlay .ob-3d-zoom-controls button{width:28px;height:28px;padding:0;cursor:pointer;color:#f9e28a;background:#14201f;border:1px solid #647b65;border-radius:6px;font:20px/1 'DM Mono',monospace}
+#ob-overlay .ob-3d-zoom-controls button:focus-visible{outline:2px solid #f9e28a;outline-offset:2px}
 #ob-overlay .ob-3d-loading{position:absolute;inset:0;z-index:3;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;padding:24px;box-sizing:border-box;background:rgba(3,9,7,.76);color:#d8ead8;text-align:center;font:10px/1.4 'DM Mono',ui-monospace,monospace;pointer-events:none;transition:opacity .16s ease}
 #ob-overlay .ob-3d-loading.ob-ready{opacity:0;visibility:hidden}
 #ob-overlay .ob-3d-loading.ob-error{color:#ffb59e;background:rgba(20,5,3,.82)}
@@ -154,41 +165,55 @@
     const currentSpecies = activeCoreSpecies(overlay);
     const tletinganActive = currentSpecies === 'tletingan' || !!tletinganButton?.classList.contains('ob-active');
     const nuhonganButton = group.querySelector('[data-ob-species="nuhongan"]'); // Existing core button owns the saved Nuhongan identity.
-    const nuhonganActive = currentSpecies === 'nuhongan'; // Keeps the family panel open while its second subspecies is selected.
-    if (tletinganActive || nuhonganActive) familyOpen = true;
+    const nuhonganActive = currentSpecies === 'nuhongan'; // Keeps the family panel open for smaller Slagothim.
+    const longoranButton = group.querySelector('[data-ob-species="longoran"]'); // Core save selection for the larger Slagothim.
+    const longoranActive = currentSpecies === 'longoran'; // Keeps Longoran highlighted after rebuild.
+    familyOpen = tletinganActive || nuhonganActive || longoranActive; // Derive from core selection on every rebuild, not a previous session.
 
     const familyButton = group.querySelector('[data-ob-family="slagothim"]');
-    const showFamily = familyOpen || tletinganActive || nuhonganActive;
+    const kenkariActive = currentSpecies === 'kenkari' || currentSpecies === 'rakakoan'; // Either culture highlights the parent family.
+    const showFamily = !kenkariActive && (familyOpen || tletinganActive || nuhonganActive || longoranActive);
     familyButton?.classList.toggle('ob-active', showFamily);
+    group.querySelector('[data-ob-family="kenkari"]')?.classList.toggle('ob-active', kenkariActive);
 
     const details = document.createElement('div');
     details.dataset.obRedesignDetails = '1';
 
-    if (!showFamily) {
+    if (!showFamily && !kenkariActive) {
       details.innerHTML = speciesDescriptionHtml(LORE[currentSpecies]);
       group.after(details);
       return;
     }
 
-    details.innerHTML = speciesDescriptionHtml(LORE.slagothim);
+    details.innerHTML = speciesDescriptionHtml(kenkariActive ? LORE.kenkari : LORE.slagothim);
     const subspecies = document.createElement('div');
     subspecies.className = 'ob-subspecies-wrap';
-    subspecies.innerHTML = `
+    const islanderButton = group.querySelector('[data-ob-species="kenkari"]'); // Real core identity behind the Islander label.
+    const rakakoanButton = group.querySelector('[data-ob-species="rakakoan"]'); // Real core identity behind the Rakako'an label.
+    const unavailable = button => !button || button.disabled ? ' disabled' : ''; // Never bypass disabled grooming controls or missing species.
+    subspecies.innerHTML = kenkariActive ? `
+      <div class="ob-subspecies-title">Culture</div>
+      <div class="ob-subspecies-group">
+        <button type="button" class="ob-sel-btn${currentSpecies === 'kenkari' ? ' ob-active' : ''}" data-ob-subspecies="kenkari"${unavailable(islanderButton)}>Islander</button>
+        <button type="button" class="ob-sel-btn${currentSpecies === 'rakakoan' ? ' ob-active' : ''}" data-ob-subspecies="rakakoan"${unavailable(rakakoanButton)}>Rakako'an</button>
+      </div>
+      ` : `
       <div class="ob-subspecies-title">Slagothim subspecies</div>
       <div class="ob-subspecies-group">
-        <button type="button" class="ob-sel-btn${tletinganActive ? ' ob-active' : ''}" data-ob-subspecies="tletingan">Tletingan</button>
-        <button type="button" class="ob-sel-btn${nuhonganActive ? ' ob-active' : ''}" data-ob-subspecies="nuhongan"${nuhonganButton ? '' : ' disabled'}>Nuhongan</button>
-        <button type="button" class="ob-sel-btn ob-disabled ob-subspecies-unavailable" data-ob-subspecies="longoran" disabled>Longoran</button>
+        <button type="button" class="ob-sel-btn${tletinganActive ? ' ob-active' : ''}" data-ob-subspecies="tletingan"${unavailable(tletinganButton)}>Tletingan</button>
+        <button type="button" class="ob-sel-btn${nuhonganActive ? ' ob-active' : ''}" data-ob-subspecies="nuhongan"${unavailable(nuhonganButton)}>Nuhongan</button>
+        <button type="button" class="ob-sel-btn${longoranActive ? ' ob-active' : ''}" data-ob-subspecies="longoran"${unavailable(longoranButton)}>Longoran</button>
       </div>
-      <div class="ob-subspecies-description"><strong>${(nuhonganActive ? LORE.nuhongan : LORE.tletingan).label}:</strong> ${(nuhonganActive ? LORE.nuhongan : LORE.tletingan).text}</div>`;
+      <div class="ob-subspecies-description"><strong>${(LORE[currentSpecies] || LORE.tletingan).label}:</strong> ${(LORE[currentSpecies] || LORE.tletingan).text}</div>`;
     details.appendChild(subspecies);
     group.after(details);
 
     for (const button of subspecies.querySelectorAll('[data-ob-subspecies]')) {
       const coreButton = group.querySelector(`[data-ob-species="${button.dataset.obSubspecies}"]`); // Routes each supported subspecies through the core identity/randomization handler.
-      if (!coreButton) continue;
+      if (!coreButton || coreButton.disabled) continue;
       button.addEventListener('click', () => {
-        familyOpen = true;
+        if (currentSpecies === button.dataset.obSubspecies) return; // Re-clicking the active choice must preserve custom appearance.
+        familyOpen = !kenkariActive;
         coreButton.click();
       });
     }
@@ -203,6 +228,8 @@
     tletinganButton.hidden = true;
     const nuhonganButton = group.querySelector('[data-ob-species="nuhongan"]'); // Nuhongan shares the Slagothim family row instead of a separate top-level choice.
     if (nuhonganButton) nuhonganButton.hidden = true;
+    const longoranButton = group.querySelector('[data-ob-species="longoran"]'); // Only the subspecies picker should show the button.
+    if (longoranButton) longoranButton.hidden = true;
     if (tletinganButton.classList.contains('ob-active')) familyOpen = true;
 
     const maoButton = group.querySelector('[data-ob-species="mao-ao"]');
@@ -217,16 +244,39 @@
       familyButton.textContent = 'Slagothim';
       tletinganButton.before(familyButton);
       familyButton.addEventListener('click', () => {
+        if (['tletingan', 'nuhongan', 'longoran'].includes(activeCoreSpecies(overlay))) return; // Preserve the chosen Slagothim variant and custom appearance.
         familyOpen = true;
         tletinganButton.click(); // Slagothim's first/current available subspecies is Tletingan; core owns the real state change.
       });
+    }
+
+    familyButton.disabled = tletinganButton.disabled; // Grooming must not allow species changes through a proxy.
+    const islanderButton = group.querySelector('[data-ob-species="kenkari"]'); // Parent family's default core choice.
+    const rakakoanButton = group.querySelector('[data-ob-species="rakakoan"]'); // Child choice belongs only in the culture panel.
+    if (islanderButton) {
+      islanderButton.hidden = true;
+      if (rakakoanButton) rakakoanButton.hidden = true;
+      let kenkariFamilyButton = group.querySelector('[data-ob-family="kenkari"]'); // Reuse the existing parent button on enhancement reruns.
+      if (!kenkariFamilyButton) {
+        kenkariFamilyButton = document.createElement('button');
+        kenkariFamilyButton.type = 'button';
+        kenkariFamilyButton.className = 'ob-sel-btn ob-family-btn';
+        kenkariFamilyButton.dataset.obFamily = 'kenkari';
+        kenkariFamilyButton.textContent = 'Kenkari';
+        islanderButton.before(kenkariFamilyButton);
+        kenkariFamilyButton.addEventListener('click', () => {
+          const current = activeCoreSpecies(overlay); // Avoid rerolling the selected culture when already in this family.
+          if (current !== 'kenkari' && current !== 'rakakoan') islanderButton.click();
+        });
+      }
+      kenkariFamilyButton.disabled = islanderButton.disabled;
     }
 
     group.querySelectorAll('[data-ob-species]').forEach(button => {
       if (button.dataset.obRedesignBound === '1') return;
       button.dataset.obRedesignBound = '1';
       button.addEventListener('click', () => {
-        if (button.dataset.obSpecies !== 'tletingan' && button.dataset.obSpecies !== 'nuhongan') familyOpen = false;
+        if (button.dataset.obSpecies !== 'tletingan' && button.dataset.obSpecies !== 'nuhongan' && button.dataset.obSpecies !== 'longoran') familyOpen = false;
       }, true);
     });
 
@@ -251,6 +301,7 @@
     if (secondary.length > 1 && secondaryIndex === primaryIndex) secondaryIndex = (secondaryIndex + 1) % secondary.length;
     primary[primaryIndex]?.click();
     secondary[secondaryIndex]?.click();
+    chooseRandom([...overlay.querySelectorAll('[data-ob-c]')])?.click(); // Randomize the independent Rakako'an eyepatch too.
   }
 
   function randomizeAppearanceCosmetics(overlay) {
@@ -274,8 +325,9 @@
     const kind = kasaKindForOption(option);
     if (!kind) return true;
     if (gender !== 'male') return false;
+    if (speciesId === 'rakakoan') speciesId = 'kenkari'; // Preserve the shared Kenkari clothing randomization rule, not the saved identity.
     if (kind === 'kenkari-bowl-kasa') return speciesId === 'kenkari';
-    return speciesId === 'tletingan' || speciesId === 'nuhongan' || speciesId === 'mao-ao';
+    return speciesId === 'tletingan' || speciesId === 'nuhongan' || speciesId === 'longoran' || speciesId === 'mao-ao';
   }
 
   function randomizeVisibleClothing(overlay, speciesId, gender) {
@@ -307,7 +359,7 @@
 
     const selectedHat = overlay.querySelector('.ob-equip-sel[data-ob-equip-cat="hat"]')?.selectedOptions?.[0] || null;
     const kasaKind = kasaKindForOption(selectedHat);
-    return { kasaSelected: !!kasaKind, kasaKind };
+    return { kasaSelected: !!kasaKind && (window.ClothingDyeGroups?.groupFor(selectedHat?.value) || 'cloth') === 'cloth', kasaKind }; // Material hats no longer constrain ordinary cloth dyes.
   }
 
   function kasaRandomDyeButtonAllowed(button) {
@@ -341,10 +393,11 @@
       collectionsTab?.click(); // Core rerenders synchronously; all following queries intentionally reacquire the current DOM.
       let current = creatorOverlay();
       const clothingRoll = current ? randomizeVisibleClothing(current, speciesId, gender) : { kasaSelected: false, kasaKind: null };
-      const restrictOrdinaryKasaDyes = clothingRoll.kasaKind === 'ordinary-kasa' && (speciesId === 'tletingan' || speciesId === 'nuhongan' || speciesId === 'mao-ao');
+      const restrictOrdinaryKasaDyes = clothingRoll.kasaKind === 'ordinary-kasa' && clothingRoll.kasaSelected && (speciesId === 'tletingan' || speciesId === 'nuhongan' || speciesId === 'longoran' || speciesId === 'mao-ao');
 
       clickRandomDye('data-ob-cloth-dye-a', restrictOrdinaryKasaDyes);
       clickRandomDye('data-ob-cloth-dye-b', restrictOrdinaryKasaDyes);
+      if (creatorOverlay()?.querySelector('[data-ob-equip-cat="pants"]')?.value) clickRandomDye('data-ob-pants-dye');
 
       current = creatorOverlay();
       current?.querySelector('[data-ob-tab="appearance"]')?.click();
@@ -370,6 +423,8 @@
   }
 
   function makeRuntimeShellOutlineMaterial(THREE) {
+    // Node-material renderers (WebGPU) draw the same inverted-hull shell in TSL.
+    if (window.OutlineNodeMaterials?.enabled?.(THREE)) return window.OutlineNodeMaterials.shell(THREE);
     return new THREE.ShaderMaterial({
       side: THREE.BackSide,
       fog: true,
@@ -522,32 +577,62 @@
   }
 
   function renderPreviewFrame(sceneState) {
-    const { renderer, scene, camera, shellOutlineMaterial } = sceneState;
-    const baseMask = camera.layers.mask;
-    renderer.render(scene, camera);
-
-    const previousOverride = scene.overrideMaterial;
-    const previousAutoClearColor = renderer.autoClearColor;
-    const previousAutoClearDepth = renderer.autoClearDepth;
+    const { renderer, scene, camera, shellOutlineMaterial, root } = sceneState;
+    // One composition transaction covers base and outline. Gameplay renderers never see it.
+    const restoreComposition = window.hobunjiOnboardingCharacterCreationCameraComposition?.beginPreviewPose?.(root, camera);
     try {
-      renderer.autoClearColor = false;
-      renderer.autoClearDepth = false;
-      scene.overrideMaterial = shellOutlineMaterial;
-      camera.layers.set(1);
+      const baseMask = camera.layers.mask;
       renderer.render(scene, camera);
+
+      const previousOverride = scene.overrideMaterial;
+      const previousAutoClearColor = renderer.autoClearColor;
+      const previousAutoClearDepth = renderer.autoClearDepth;
+      try {
+        renderer.autoClearColor = false;
+        renderer.autoClearDepth = false;
+        scene.overrideMaterial = shellOutlineMaterial;
+        camera.layers.set(1);
+        renderer.render(scene, camera);
+      } finally {
+        camera.layers.mask = baseMask;
+        scene.overrideMaterial = previousOverride;
+        renderer.autoClearColor = previousAutoClearColor;
+        renderer.autoClearDepth = previousAutoClearDepth;
+      }
     } finally {
-      camera.layers.mask = baseMask;
-      scene.overrideMaterial = previousOverride;
-      renderer.autoClearColor = previousAutoClearColor;
-      renderer.autoClearDepth = previousAutoClearDepth;
+      restoreComposition?.();
     }
+  }
+
+  // Reframe on avatar builds and viewport resize, never on each animation frame.
+  function updatePreviewCamera(state) {
+    const { THREE, camera, cameraTarget } = state;
+    const distance = Math.max(0.6, state.frameDistance / state.zoom);
+    camera.position.copy(cameraTarget).add(new THREE.Vector3(0.43, 0.20, 0.88).normalize().multiplyScalar(distance));
+    camera.lookAt(cameraTarget);
+  }
+
+  function fitPreviewCamera(state, avatarGroup) {
+    avatarGroup.updateWorldMatrix(true, true);
+    const bounds = new state.THREE.Box3().setFromObject(avatarGroup); // Fit the actual scaled avatar and feet, excluding the scene grid.
+    if (bounds.isEmpty()) return;
+    const size = bounds.getSize(new state.THREE.Vector3());
+    if (![size.x, size.y, size.z].every(Number.isFinite)) return;
+    const aspect = Math.max(0.35, state.canvas.clientWidth / Math.max(1, state.canvas.clientHeight));
+    const halfFovTangent = Math.tan(state.camera.fov * Math.PI / 360);
+    const fitDistance = Math.max(size.y / (2 * halfFovTangent), Math.max(size.x, size.z) / (2 * halfFovTangent * aspect));
+    state.frameDistance = Math.max(0.75, Math.min(5.5, fitDistance * 1.18)); // Breathing room for the silhouette.
+    state.cameraTarget.copy(bounds.getCenter(new state.THREE.Vector3()));
+    updatePreviewCamera(state);
   }
 
   function makePreviewScene(canvas) {
     const THREE = window.THREE;
-    if (!THREE?.WebGLRenderer) throw new Error('Three.js runtime is unavailable.');
+    if (!THREE?.WebGLRenderer && !window.HobunjiRenderer) throw new Error('Three.js runtime is unavailable.');
 
-    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: false });
+    // The game's renderer kind (js/renderer-backend.js): the avatar factories build node materials under WebGPU.
+    const params = { canvas, antialias: true, alpha: true, preserveDrawingBuffer: false };
+    const renderer = window.HobunjiRenderer ? window.HobunjiRenderer.create(params) : new THREE.WebGLRenderer(params);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     if ('outputEncoding' in renderer && THREE.LinearEncoding !== undefined) renderer.outputEncoding = THREE.LinearEncoding; // Runtime r128 leaves outputEncoding at its LinearEncoding default; the old sRGB override gamma-washed the unlit PNG planes.
 
@@ -574,6 +659,7 @@
       shellOutlineMaterial: makeRuntimeShellOutlineMaterial(THREE),
       avatarGroup: null, model: null, feet: null,
       running: true, yaw: -0.18, pointer: null,
+      cameraTarget: new THREE.Vector3(0, 0.53, 0), frameDistance: 3.15, zoom: 1, // Used by auto-framing and zoom buttons.
       lastWidth: 0, lastHeight: 0,
     };
 
@@ -607,6 +693,7 @@
         renderer.setSize(width, height, false);
         camera.aspect = width / height;
         camera.updateProjectionMatrix();
+        if (sceneState.avatarGroup) fitPreviewCamera(sceneState, sceneState.avatarGroup); // Refit on orientation changes.
       }
       root.rotation.y = sceneState.yaw;
       renderPreviewFrame(sceneState);
@@ -628,6 +715,7 @@
       shell.innerHTML = `
         <canvas class="ob-3d-canvas" aria-label="To-scale 3D preview of your in-game character"></canvas>
         <div class="ob-3d-scale-label">Runtime scale · drag to rotate</div>
+        <div class="ob-3d-zoom-controls" data-ctrl-transparent><button type="button" data-ob-zoom="in" aria-label="Zoom preview in">+</button><button type="button" data-ob-zoom="out" aria-label="Zoom preview out">−</button></div>
         <div class="ob-3d-loading"><div class="ob-3d-loading-spinner" aria-hidden="true"></div><div class="ob-3d-loading-text">Loading character preview…</div></div>`;
       sourceCanvas.after(shell);
       const oldHint = left.querySelector('.ob-preview-hint');
@@ -639,6 +727,15 @@
     }
 
     const canvas = shell.querySelector('.ob-3d-canvas');
+    if (!shell.dataset.zoomBound) {
+      shell.dataset.zoomBound = 'true'; // One listener per preview shell, shared by pointer and ControllerUI clicks.
+      shell.addEventListener('click', event => {
+        const control = event.target.closest('[data-ob-zoom]');
+        if (!control || previewScene?.canvas !== canvas) return;
+        previewScene.zoom = Math.max(0.75, Math.min(2.5, previewScene.zoom * (control.dataset.obZoom === 'in' ? 1.25 : 0.8)));
+        updatePreviewCamera(previewScene);
+      });
+    }
     if (!shell.querySelector('.ob-facing-debug-button')) {
       const button = document.createElement('button'); // Explicit on-demand diagnostic capture; never adds per-frame serialization.
       button.type = 'button';
@@ -751,7 +848,6 @@
       portraitSize,
     }) || null;
     feet?.update?.(0, 0, false, null);
-
     sceneState.root.add(group);
     const scale = runtimeScaleFor(identity.speciesId, identity.gender);
     if (window.HobunjiCharacterRigScale?.applyToParent) {
@@ -763,14 +859,24 @@
 
     sceneState.avatarGroup = group;
     sceneState.model = model;
-    sceneState.feet = feet;
+    sceneState.feet = feet; // Publish ownership before any await so a newer build or close disposes the pending mesh.
+    const pants = profile?.pantsPresentation; // Shared renderer selects explicit gear or the Cream visual fallback.
+    const pantsHandle = feet && pants ? window.PantsGarmentRenderer?.attachToLegs(THREE, feet, {
+      avatarGroup: model, speciesId: identity.speciesId, gender: identity.gender, name: `${group.name}_pants`,
+      garmentId: pants.garmentId, appearance: pants.appearance,
+      overlayMask: window.PantsGarmentRenderer.buildOverlayMask(frontCanvas, profile, { forceEyesOpen: true }),
+    }) : null;
+    const pantsReady = pantsHandle ? await pantsHandle.readyPromise : false; // Report real texture readiness, not just a handle allocation.
+    if (buildGeneration !== previewBuildGeneration || previewScene !== sceneState || sceneState.model !== model || !sceneState.canvas.isConnected) return;
+    feet?.update?.(0, 0, false, null);
+    fitPreviewCamera(sceneState, group); // Fit after child/species scaling and the pants mesh is visible.
     installFacingDiagnostics(sceneState, model, profile);
     status.preview = 'ready';
     status.speciesId = identity.speciesId;
     status.gender = identity.gender;
     status.scale = { x: Number(scale.x) || 1, y: Number(scale.y) || 1 };
     status.lastError = null;
-    setPreviewStatus(`3D preview: ready · ${LORE[identity.speciesId]?.label || identity.speciesId} ${identity.gender} · scale ${status.scale.x.toFixed(3)}×${status.scale.y.toFixed(3)} · runtime shell`);
+    setPreviewStatus(`3D preview: ready · ${LORE[identity.speciesId]?.label || identity.speciesId} ${identity.gender} · scale ${status.scale.x.toFixed(3)}×${status.scale.y.toFixed(3)} · pants ${pantsReady ? pants.garmentId + (pants.fallback ? ' (default)' : '') : pants ? 'not attached or texture failed' : 'none'} · runtime shell`);
     setPreviewLoading('Preview ready', 'ready');
   }
 
@@ -873,7 +979,7 @@
   }
 
   function installObservers() {
-    if (document.body) startObservers();
+    if (document.body && !document.body.dataset?.hobunjiBootShell) startObservers();
     else document.addEventListener('DOMContentLoaded', startObservers, { once: true });
 
     // In-game creator sessions (HobunjiOnboarding.openCreator, e.g. the

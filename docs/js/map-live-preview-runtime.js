@@ -202,11 +202,16 @@
 
   function refreshVisibility() {
     const button = document.getElementById('mapEditBtn');
-    if (!deps) { if (button) button.style.display = 'none'; return; }
-    const descriptor = currentDescriptor({ includeSnapshot: false });
-    const show = !!deps?.isDevMode?.() && descriptor.editable && deps.getCurrentArea() !== 'farm';
-    if (button) button.style.display = show ? '' : 'none';
-    if (!show) closePanel();
+    if (!deps) { if (button && button.style.display!=='none') button.style.display = 'none'; return; }
+    const eligible=!!deps.isDevMode?.() && deps.getCurrentArea()!=='farm'; // Ordinary gameplay needs no map-authoring descriptor at all.
+    const show=eligible && currentDescriptor({includeSnapshot:false}).editable;
+    const display=show?'':'none';
+    if(button&&button.style.display!==display)button.style.display=display;
+    // This runs every frame (refreshActionBar -> DevSpawner). A closed session's
+    // panel is hidden and setSessionOpen(true) refreshes it on open, so skip the
+    // DOM reads/writes then (a Pixel/trace capture showed ~5 ms/frame here).
+    if (!window.__mapEditorPanelOpen) return;
+    if (!show) { closePanel(); return; }
     refreshPanel();
   }
 
@@ -281,8 +286,10 @@
     if ((!['decor', 'furniture'].includes(ref?.kind) && !isCamera) || !node) { detachPlacement(); return; }
     const control = ensureTransformControl();
     if (!control) { setStatus('Transform gizmo unavailable: TransformControls did not load.', false); return; }
-    control.parent?.remove(control);
-    deps.getActiveScene()?.add(control);
+    // Newer three.js TransformControls is not an Object3D; its gizmo is getHelper(). Older builds add the control itself.
+    const gizmo = typeof control.getHelper === 'function' ? control.getHelper() : control;
+    gizmo.parent?.remove(gizmo);
+    deps.getActiveScene()?.add(gizmo);
     const basePosition = node.position.clone();
     if (!isCamera) {
       basePosition.x -= ref.postX || 0; basePosition.y -= ref.postY || 0; basePosition.z -= ref.postZ || 0;

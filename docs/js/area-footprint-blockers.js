@@ -13,8 +13,9 @@
 
   function register(id, provider) {
     if (!id || typeof provider?.blocksBox !== 'function') return () => {};
-    providers.set(String(id), provider);
-    return () => remove(id);
+    const key = String(id); // Stale cleanup must not remove a replacement provider.
+    providers.set(key, provider);
+    return () => { if (providers.get(key) === provider) providers.delete(key); };
   }
 
   function remove(id) {
@@ -40,9 +41,19 @@
   const surfaceProviders = new Map(); // id -> { area, surfaceYAt(x, z), enabled() }
   function registerSurface(id, provider) {
     if (!id || typeof provider?.surfaceYAt !== 'function') return () => {};
-    surfaceProviders.set(String(id), provider);
-    return () => surfaceProviders.delete(String(id));
+    const key = String(id); // Same identity-safe lifecycle as blockers.
+    surfaceProviders.set(key, provider);
+    return () => { if (surfaceProviders.get(key) === provider) surfaceProviders.delete(key); };
   }
+  // Continuous floor overrides cannot be represented by one height per tile.
+  function hasSurfaceProvider(area) {
+    for (const provider of surfaceProviders.values()) {
+      if (provider.area != null && provider.area !== area) continue;
+      if (!provider.enabled || provider.enabled()) return true;
+    }
+    return false;
+  }
+
   function surfaceYAt(area, x, z) {
     for (const provider of surfaceProviders.values()) {
       if (provider.area != null && provider.area !== area) continue;
@@ -51,6 +62,24 @@
       if (Number.isFinite(y)) return y;
     }
     return null;
+  }
+
+  // Raised cover uses the same registered geometry as movement, with no per-frame
+  // scene traversal or independent landing approximation. Providers may expose
+  // supportAt(x, z, maxY) -> {y, kind, id}; a footprint too narrow to stand on
+  // should return null. This is intentionally separate from ground surfaceYAt.
+  function supportAt(area, x, z, maxY = Infinity) {
+    if (!Number.isFinite(x) || !Number.isFinite(z) || Number.isNaN(maxY)) return null;
+    let best = null; // Highest actual standable top reached by the descending feet.
+    for (const provider of providers.values()) {
+      if (typeof provider.supportAt !== 'function') continue;
+      if (provider.area != null && provider.area !== area) continue;
+      if (provider.enabled && !provider.enabled()) continue;
+      const support = provider.supportAt(x, z, maxY);
+      if (!support || !Number.isFinite(support.y) || support.y > maxY) continue;
+      if (!best || support.y > best.y) best = support;
+    }
+    return best;
   }
 
   // Debug: ids of every enabled provider that blocks this box (blocksBox only says yes/no).
@@ -70,6 +99,8 @@
     remove,
     registerSurface,
     surfaceYAt,
+    hasSurfaceProvider,
+    supportAt,
     blocksBox,
     blocksPoint:(area, x, z) => blocksBox(area, x, z, 0),
     providerIds:() => [...providers.keys()],

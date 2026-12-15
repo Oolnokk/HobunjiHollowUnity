@@ -25,7 +25,7 @@ function makeZoneLayout() {
   return { cols, rows, tiles, toTownExit: { col: 20, row: 0 }, tradeExit: { col: 20, row: 59, side: 'south' }, buildings: [], dens: [], localeInstances: [] };
 }
 
-function makeHarness({ townValue = 3, season = 'Stormtide', townBuildings = [], marketStations = [] } = {}) {
+function makeHarness({ townValue = 3, season = 'Stormtide', townBuildings = [], marketStations = [], tactics = false } = {}) {
   const toasts = [];
   const townZone = { buildings: townBuildings, npcStations: marketStations }; // Active authoring layout queried by caravan pathfinding.
   const window = {
@@ -43,11 +43,23 @@ function makeHarness({ townValue = 3, season = 'Stormtide', townBuildings = [], 
     DevCompanion: { panels: new Map(), registerPanel(spec) { this.panels.set(spec.id, spec); return true; } },
     TrinketSystem: { DEFINITIONS: { harlyaoA: { id: 'harlyaoA', source: 'harlyaoRuin', attunementCost: 2, displayName: 'A' } }, grant: () => 'uid' },
   };
+  const packClothing = []; // Tracks physical clothing grants made by the fake equipment owner in trade tests.
+  window.EquipmentPanel = {
+    grantPackClothing(article) {
+      const item = { ...article, uid: `test-caravan-clothing-${packClothing.length}` }; // Distinct Pack instance for each successful purchase.
+      packClothing.push(item);
+      saves++; // Mirrors EquipmentPanel.grantPackClothing's immediate world-member save after the Pack insertion.
+      return item;
+    },
+    buildPackClothingSection() {},
+  };
   window.window = window;
   const context = vm.createContext(window);
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'docs/js/building-subtle-elevation.js'), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'docs/js/town-mine.js'), 'utf8'), context);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'docs/js/metal-rarity.js'), 'utf8'), context); // Shared structural-metal rarity authority.
   window.TownMine.restore({ townValue });
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'docs/js/shop-quantity.js'), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'docs/js/slagothim-traders.js'), 'utf8'), context);
   const zone = makeZoneLayout();
   const townGrid = Array.from({ length: 30 }, (_, r) => Array.from({ length: 30 }, (_, c) => ({ type: r === 15 || c === 15 ? 'path' : 'grass' })));
@@ -57,6 +69,7 @@ function makeHarness({ townValue = 3, season = 'Stormtide', townBuildings = [], 
     fish_winter: { label: 'Winter Fish', sellPrice: 30 }, fish_any: { label: 'Any Fish', sellPrice: 10 },
     yellowDew: { label: 'Yellow Dew', sellPrice: 9, tags: ['Dry Season'] }, greenDew: { label: 'Green Dew', sellPrice: 9, tags: ['Wet Season'] },
   };
+  if(tactics){window.BattleTactics={UNLOCK_ITEMS:{vault:{key:'battleTacticVaultScroll'}}};ITEM_DEFS.battleTacticVaultScroll={label:'Monastic Technique: Vault',sellPrice:120};}
   const metals = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6'];
   metals.forEach((m, i) => { ITEM_DEFS[`bar_${m}`] = { label: `Bar ${i + 1}`, sellPrice: 4 + (i + 1) * 3 }; });
   const inventory = { gold: 10000 };
@@ -81,7 +94,18 @@ function makeHarness({ townValue = 3, season = 'Stormtide', townBuildings = [], 
     while (calendar.time01 >= 1) { calendar.time01 -= 1; calendar.day += 1; }
     T.update(0.016);
   };
-  return { window, T, calendar, toasts, inventory, zone, step, saves: () => saves };
+  return { window, T, calendar, toasts, inventory, packClothing, zone, step, saves: () => saves };
+}
+
+// ── Calendar-rate integration ────────────────────────────────────────
+{
+  const { T, window } = makeHarness();
+  const rate = T.TUNING.WALK_TILES_PER_SECOND; // Fixed real-time caravan walking speed.
+  assert.ok(Math.abs(T.__test.tilesPerHour() - rate * 28) < 1e-9, 'alternate calendar rate is respected');
+  window.CalendarSystem.constants.TARGET_DAY_LENGTH_SECONDS = 1440;
+  assert.ok(Math.abs(T.__test.tilesPerHour() - rate * 60) < 1e-9, 'normal clock allows 60 real seconds of travel per game hour');
+  delete window.CalendarSystem.constants.TARGET_DAY_LENGTH_SECONDS;
+  assert.ok(Math.abs(T.__test.tilesPerHour() - rate * 60) < 1e-9, 'bootstrap fallback agrees with the normal calendar');
 }
 
 // ── Town Value gates ─────────────────────────────────────────────────
@@ -230,19 +254,31 @@ function makeHarness({ townValue = 3, season = 'Stormtide', townBuildings = [], 
   let mulberry = 7;
   const rng = () => { mulberry = (mulberry * 1103515245 + 12345) % 2147483648; return mulberry / 2147483648; };
   const counts = [0, 0, 0];
+  const kasaVariants = new Set(); // All caravans must sell the same Bowl-Kasa identity regardless of wearer's gender.
+  let kasaCount = 0; // Counts seeded caravans offering a physical imported bowl-kasa.
   for (let i = 0; i < 2000; i++) {
     const stock = T.__test.rollStock(rng, 2);
-    const ceilingTier = 3; // Town Value 2 => metals up to tier 3.
-    const high = stock.filter(e => e.kind === 'item' && /^bar_m(\d)$/.test(e.key) && Number(e.key.slice(5)) > ceilingTier).reduce((s, e) => s + e.qty, 0);
+    const high = stock.filter(e => e.kind === 'item' && /^bar_m(\d)$/.test(e.key) && e.rare).reduce((s, e) => s + e.qty, 0); // Rarity-biased caravan imports (MetalRarity; no Town Value ceiling).
     counts[Math.min(2, high)]++;
-    for (const entry of stock) assert.ok(entry.price > 0 && entry.qty > 0);
+    for (const entry of stock) {
+      assert.ok(entry.price > 0 && entry.qty > 0);
+      if (entry.kind === 'clothing') {
+        kasaCount++;
+        kasaVariants.add(entry.cosmeticId);
+        assert.equal(entry.slot, 'hat');
+        assert.equal(entry.qty, 1);
+        assert.equal(entry.price, 121, 'caravan markup applies to the authored 55g Bowl-Kasa price');
+      }
+    }
   }
   assert.ok(counts[0] > counts[1] && counts[1] > counts[2] && counts[2] > 0, `high-tier bars: usually 0, sometimes 1, rarely 2 (${counts})`);
+  assert.ok(kasaCount > 300 && kasaCount < 700, `bowl-kasas appear sometimes, not on every caravan (${kasaCount}/2000)`);
+  assert.deepEqual([...kasaVariants], ['appearance::hat::bowlkasa'], 'there is only one physical Bowl-Kasa item');
 }
 
 // ── Buying + save/restore ────────────────────────────────────────────
 {
-  const { T, inventory, calendar } = makeHarness();
+  const { T, inventory, calendar, saves, window } = makeHarness();
   const caravan = T.spawnCaravan(calendar.day, null);
   caravan.stock = [{ id: 'item:fish_winter', kind: 'item', key: 'fish_winter', qty: 1, price: 66, label: 'Winter Fish' }];
   const result = T.buy(caravan.id, 'item:fish_winter');
@@ -250,21 +286,141 @@ function makeHarness({ townValue = 3, season = 'Stormtide', townBuildings = [], 
   assert.equal(inventory.fish_winter, 1);
   assert.equal(inventory.gold, 10000 - 66);
   assert.equal(T.buy(caravan.id, 'item:fish_winter').ok, false, 'limited stock');
+  caravan.stock[0].qty = 5;
+  const savesBeforeBulk = saves(); // A bulk order is one persisted transaction.
+  assert.equal(T.buy(caravan.id, 'item:fish_winter', 3).ok, true);
+  assert.equal(saves(), savesBeforeBulk + 1);
+  assert.equal(inventory.fish_winter, 4);
+  assert.equal(inventory.gold, 10000 - 66 * 4);
+  assert.equal(caravan.stock[0].qty, 2);
+  for (const invalid of [0, -1, 1.5, NaN, Infinity, 3]) assert.equal(T.buy(caravan.id, 'item:fish_winter', invalid).ok, false);
+  assert.equal(caravan.stock[0].qty, 2);
+  assert.equal(inventory.gold, 10000 - 66 * 4);
+  const savesAfterBulk = saves();
+  inventory.gold = 100;
+  assert.equal(T.buy(caravan.id, 'item:fish_winter', 2).reason, 'gold');
+  assert.equal(inventory.gold, 100);
+  assert.equal(caravan.stock[0].qty, 2);
+  inventory.gold = 10000 - 66 * 4;
+  window.InventoryStacks = { MAX_TOTAL: 9999 };
+  inventory.fish_winter = 9998;
+  assert.equal(T.buy(caravan.id, 'item:fish_winter', 2).reason, 'full');
+  assert.equal(inventory.fish_winter, 9998);
+  assert.equal(inventory.gold, 10000 - 66 * 4);
+  assert.equal(caravan.stock[0].qty, 2);
+  assert.equal(saves(), savesAfterBulk, 'failed purchases do not save or change stock');
+  inventory.fish_winter = 4;
   caravan.dist = 12.5;
+  caravan.members[0].speciesId = 'longoran';
+  caravan.members[0].roster = null;
+  caravan.members[1].speciesId = 'nuhongan';
+  caravan.members[1].roster = { appearance: { speciesId: 'nuhongan', gender: 'male' } };
   const saved = JSON.parse(JSON.stringify(T.serialize()));
+  assert.equal(saved.caravans[0].members[0].speciesId, 'longoran');
   T.restore(null);
   assert.equal(T.debugSnapshot().caravans.length, 0);
   T.restore(saved);
   const restored = T.debugSnapshot().caravans[0];
+  assert.equal(T.__test.state.caravans[0].members[0].speciesId, 'longoran');
+  assert.equal(T.__test.state.caravans[0].members[1].roster.appearance.speciesId, 'nuhongan');
   assert.equal(restored.id, caravan.id);
   assert.equal(restored.dist, 12.5);
-  assert.deepEqual([...restored.stock], ['Winter Fish×0@66g']);
+  assert.deepEqual([...restored.stock], ['Winter Fish×2@66g'], 'remaining bulk-purchase stock persists across reload');
   saved.caravans[0].members[0] = { index: 0, gender: 'female', name: 'Old Female', roster: { appearance: { speciesId: 'tletingan', gender: 'female' } } };
   T.restore(saved);
   const migrated = T.__test.state.caravans[0].members[0];
   assert.equal(migrated.gender, 'male', 'female traders in existing saves migrate to male');
   assert.notEqual(migrated.name, 'Old Female', 'migrated trader name matches male naming');
   assert.equal(migrated.roster, null, 'female cosmetics are re-rolled for male anatomy');
+}
+
+// ── Hound lineage stock ─────────────────────────────────────────────
+{
+  const { T, window, calendar, inventory } = makeHarness();
+  const caravan = T.spawnCaravan(calendar.day, null);
+  const black = { base: { color: '#111111' }, sizeClass: 'medium' };
+  const brown = { base: { color: '#443322' }, sizeClass: 'medium' };
+  let rolls = 0;
+  const queued = [];
+  window.JubmirDabinggiHounds = { escortCount: () => 2 };
+  window.CreatureGenetics = { makeDefaultGenotype: () => JSON.parse(JSON.stringify(++rolls === 1 ? brown : black)) };
+  window.InventoryStacks = { MAX_TOTAL: 9999, genotypeKey: JSON.stringify };
+  window.LivestockItemGenotypePersistence = { commitAcquisition: (key, genotype, save) => { save(); queued.push({ key, genotype }); return true; } };
+  const walker = { _slagothimTrader: true, _slagothimCaravanId: caravan.id, rec: { id: `slagothim_trader:${caravan.id}:0` } };
+  const genes = T.getHoundGenotypes(walker);
+  assert.equal(genes.length, 2);
+  const eggs = caravan.stock.filter(entry => entry.key === 'dabinggiHoundEgg');
+  assert.equal(eggs.length, 2, 'shared genes are deduplicated across all escorts');
+  assert.ok(eggs.every(entry => entry.qty === 2 || entry.qty === 3));
+  assert.equal(rolls, caravan.members.length * 2);
+  const egg = eggs.find(entry => entry.genotype.base.color === brown.base.color);
+  assert.equal(egg.genotype.base.color, genes[0].base.color);
+  const original = egg.qty;
+  assert.equal(T.buy(caravan.id, egg.id, 2).ok, false, 'one lineage transaction at a time');
+  const gold = inventory.gold;
+  window.LivestockItemGenotypePersistence.commitAcquisition = (key, genotype, save) => { assert.equal(inventory.gold, gold - egg.price); assert.equal(egg.qty, original - 1); return false; };
+  assert.equal(T.buy(caravan.id, egg.id).ok, false);
+  assert.equal(inventory.gold, gold);
+  assert.equal(egg.qty, original);
+  assert.equal(inventory.dabinggiHoundEgg, 0);
+  window.LivestockItemGenotypePersistence.commitAcquisition = (key, genotype, save) => { save(); queued.push({ key, genotype }); return true; };
+  for (let n = 0; n < original; n++) assert.equal(T.buy(caravan.id, egg.id).ok, true);
+  assert.equal(queued.length, original);
+  assert.ok(queued.every(record => record.genotype.base.color === brown.base.color));
+  const saved = JSON.parse(JSON.stringify(T.serialize()));
+  T.restore(saved);
+  const restored = T.__test.state.caravans[0];
+  assert.equal(T.getHoundGenotypes(walker)[0].base.color, brown.base.color);
+  assert.equal(restored.stock.find(entry => entry.id === egg.id).qty, 0);
+  assert.equal(T.buy(caravan.id, egg.id).ok, false);
+  assert.equal(rolls, caravan.members.length * 2, 'reload does not regenerate hounds or restock sold eggs');
+}
+
+// ── Imported clothing purchases ─────────────────────────────────────
+{
+  const { T, calendar, inventory, packClothing, window, saves } = makeHarness();
+  const caravan = T.spawnCaravan(calendar.day, null); // Purchase against a real saved caravan's stock.
+  const cosmeticId = 'appearance::hat::bowlkasa'; // Single reusable item; recipient determines the sprite.
+  const catalogue = JSON.parse(fs.readFileSync(path.join(ROOT, 'docs/config/cosmetics/index.json'), 'utf8')); // Shipped headwear registration authority.
+  assert.ok(catalogue.entries.some(article => article.id === cosmeticId), 'canonical Bowl-Kasa is registered');
+  for (const legacyId of ['appearance::Kenkari_M::kenk_bowlkasa', 'appearance::Kenkari_F::kenk_bowlkasa']) {
+    assert.ok(catalogue.entries.some(article => article.id === legacyId), 'older gendered cosmetic IDs remain loadable');
+  }
+  const entry = { id: `clothing:${cosmeticId}`, kind: 'clothing', cosmeticId, slot: 'hat', qty: 1,
+    price: 121, sellPrice: 22, label: 'Bowl-Kasa', desc: 'Carved wooden headwear' }; // Single caravan garment listing.
+  caravan.stock = [entry];
+  const goldBefore = inventory.gold; // Purchase debit must be part of the Pack grant's own save.
+  const savesBefore = saves(); // Used to prove the caravan does not write a second expensive full-member save.
+  entry.qty = 2; // Even malformed or legacy stock must not enable a bulk clothing grant.
+  assert.equal(T.buy(caravan.id, entry.id, 2).reason, 'quantity');
+  assert.equal(inventory.gold, goldBefore);
+  assert.equal(entry.qty, 2);
+  assert.equal(packClothing.length, 0);
+  assert.equal(saves(), savesBefore);
+  entry.qty = 1;
+  assert.equal(T.buy(caravan.id, entry.id).ok, true);
+  assert.equal(inventory.gold, goldBefore - 121);
+  assert.equal(entry.qty, 0);
+  assert.equal(packClothing.length, 1);
+  assert.equal(packClothing[0].cosmeticId, cosmeticId);
+  assert.equal(packClothing[0].slot, 'hat');
+  assert.equal(packClothing[0].sellPrice, 22);
+  assert.equal(packClothing[0].sprite, 'assets/cosmetics/clothes/hat/bowlkasa-front.png',
+    'the imported hat uses its real authored front PNG as the Pack icon fallback');
+  assert.equal(saves(), savesBefore + 1, 'a clothing purchase performs one world-member save, not two');
+  const persisted = JSON.parse(JSON.stringify(T.serialize())); // Simulates the snapshot the Pack grant just saved.
+  assert.equal(persisted.caravans.find(c => c.id === caravan.id).stock[0].qty, 0,
+    'the clothing grant saves sold-out stock and money as one transaction');
+  assert.equal(inventory[`cosmetic:${cosmeticId}`], undefined, 'clothing must never be a numeric bag item');
+  assert.equal(T.buy(caravan.id, entry.id).ok, false, 'sold-out hats cannot be duplicated');
+  entry.qty = 1;
+  window.EquipmentPanel.grantPackClothing = () => null;
+  const refused = T.buy(caravan.id, entry.id); // VM results belong to a different JS realm; compare public fields rather than object prototypes.
+  assert.equal(refused.ok, false, 'unavailable Pack refuses the purchase');
+  assert.equal(refused.reason, 'clothing', 'failed grant returns the expected reason');
+  assert.equal(inventory.gold, goldBefore - 121, 'failed clothing grants never charge the player');
+  assert.equal(entry.qty, 1, 'failed clothing grants retain caravan stock');
+  assert.equal(saves(), savesBefore + 1, 'rejected clothing grants never save a false purchase');
 }
 
 // ── Dev Companion panel ──────────────────────────────────────────────
@@ -301,5 +457,41 @@ function makeHarness({ townValue = 3, season = 'Stormtide', townBuildings = [], 
   await traders.__test.rollMemberRoster(member);
   assert.equal(genderOverride, 'male', 'shared bandit clothing generator receives a male-only override');
   assert.equal(member.roster.appearance.gender, 'male', 'roster never switches a trader to female');
+  // Use the real garment policy: every trader is clothed, even a saved or fallback roster.
+  for (const file of ['docs/config/pants-rigs.js', 'docs/js/pants-rig-core.js', 'docs/js/pants-garment-renderer.js']) {
+    vm.runInContext(fs.readFileSync(path.join(ROOT, file), 'utf8'), traderWindow, { filename: file });
+  }
+  const caravanForPants = traders.__test.createCaravan(3); // Synthetic caravan for wardrobe-only checks.
+  const renderer = traderWindow.PantsGarmentRenderer; // Production garment owner, not a stub.
+  for (const speciesId of ['tletingan', 'nuhongan', 'longoran']) {
+    const cached = { index: 0, speciesId, gender: 'male', name: 'Trader', roster: {
+      appearance: { speciesId, gender: 'male' }, equippedCosmetics: ['tankan_tunic'], appliedDyes: { CLOTH: 'dye:CLOTH:teal' },
+    } }; // Simulates an older saved caravan without real pants.
+    const rec = traders.__test.memberRecord(caravanForPants, cached);
+    assert.equal(renderer.garmentForCosmetics(rec.equippedCosmetics), 'pants_basic', speciesId);
+    assert.equal(rec.appliedDyes.PANTS, 'dye:CLOTH:teal');
+    assert.ok(rec.equippedCosmetics.includes('tankan_tunic'));
+    assert.equal(renderer.resolvePresentation({ speciesId, gender: 'male', cosmetics: rec.equippedCosmetics }).fallback, false);
+    assert.equal(traders.__test.memberRecord(caravanForPants, cached).equippedCosmetics.filter(id => id === 'pants_basic').length, 1);
+    assert.ok(cached.roster.equippedCosmetics.includes('pants_basic'), 'cached roster retains the garment');
+    cached.roster.equippedCosmetics = ['draped_pants'];
+    cached.roster.appliedDyes.PANTS = 'dye:CLOTH:brown';
+    const dressed = traders.__test.memberRecord(caravanForPants, cached);
+    assert.equal(renderer.garmentForCosmetics(dressed.equippedCosmetics), 'draped_pants');
+    assert.equal(dressed.appliedDyes.PANTS, 'dye:CLOTH:brown');
+    const fallback = traders.__test.memberRecord(caravanForPants, { ...cached, roster: null });
+    assert.equal(renderer.garmentForCosmetics(fallback.equippedCosmetics), 'pants_basic', 'fallback roster has real pants');
+  }
   console.log('slagothim traders: ok');
 })().catch(error => { console.error(error); process.exit(1); });
+
+{
+  const {T}=makeHarness({tactics:true});
+  let seed=7,seen=0;const rng=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
+  for(let n=0;n<1000;n++){
+    const offers=T.__test.rollStock(rng,2).filter(e=>String(e.key).startsWith('battleTactic'));
+    assert.ok(offers.length<=1);
+    if(offers.length){seen++;assert.equal(offers[0].key,'battleTacticVaultScroll');assert.equal(offers[0].qty,1);assert.equal(offers[0].rare,true);}
+  }
+  assert.ok(seen>30&&seen<140,'Vault has rare, nonzero caravan stock');
+}

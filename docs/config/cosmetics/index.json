@@ -11,6 +11,10 @@
       "path": "./leather_headband.json"
     },
     {
+      "id": "appearance::hat::five_blossom_crown",
+      "path": "./five_blossom_crown.json"
+    },
+    {
       "id": "citywatch_helmet",
       "path": "./citywatch_helmet.json"
     },
@@ -25,6 +29,10 @@
     {
       "id": "appearance::hat::riverlandskasa_wide",
       "path": "./riverlandskasa_wide.json"
+    },
+    {
+      "id": "appearance::hat::old_highlands_kasa",
+      "path": "./oldhighlandskasa.json"
     },
     {
       "id": "layered_travel_cloak",
@@ -375,12 +383,18 @@
       "path": "./kenk_riverlandskasa_wide.json"
     },
     {
-      "id": "appearance::Kenkari_M::kenk_bowlkasa",
+      "id": "appearance::hat::bowlkasa",
       "path": "./kenk_bowlkasa.json"
     },
     {
+      "id": "appearance::Kenkari_M::kenk_bowlkasa",
+      "path": "./kenk_bowlkasa.json",
+      "legacyOnly": true
+    },
+    {
       "id": "appearance::Kenkari_F::kenk_bowlkasa",
-      "path": "./kenk_bowlkasa.json"
+      "path": "./kenk_bowlkasa.json",
+      "legacyOnly": true
     },
     {
       "id": "fine_hood",

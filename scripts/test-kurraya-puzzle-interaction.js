@@ -30,6 +30,7 @@ function makeHost() {
   let pointerReleases = 0; // The HUD needs mouse input even when opened from a locked camera.
   let bookToggles = 0; // Count real keyboard and controller shortcut dispatches.
   const notes = []; // Actual indices routed through the hosted instrument's public API.
+  const judgedNotes = []; // Host events reach the timed puzzle judge before the iframe's audio UI.
   const listeners = new Map(); // Captures the host's capture-phase input events.
   const subscribers = new Map(); // Captures ControllerInput's music-priority subscriber.
   const overlay = makeElement(),frame = makeElement(),menu = makeElement(),mode = makeElement();
@@ -41,6 +42,7 @@ function makeHost() {
     KurrayaInstrument:{playFluteNote:()=>playerNotes++,playPlayerKurrayaNote:()=>playerNotes++},
     CharacterActionLocks:{acquire:()=>{instrumentLockCount++;let released=false;return {release:()=>{if(!released){released=true;instrumentLockReleases++;}}};}},
     addEventListener(name,callback){if(!listeners.has(name))listeners.set(name,new Set());listeners.get(name).add(callback);},
+    dispatchEvent(event){if(event.type==='hobunji-kurraya-puzzle-note')judgedNotes.push(event.detail.noteIndex);},
     removeEventListener(name,callback){listeners.get(name)?.delete(callback);},
     InputBindings:{getCurrentBindings:()=>({controller:controllerBindings}),getDefaultBindings:()=>({musicNote1:'X',musicNote2:'A',musicNote3:'B',musicNote4:'Y',musicBank1:'LT',musicBank3:'LB',musicPause:'START',musicModeToggle:'RS'})},
     ControllerInput:{owner:'gameplay',PRIORITY:{music:40},frame:()=>({pad:{},isDown:code=>initialKeys.includes(code)}),
@@ -72,8 +74,9 @@ function makeHost() {
     HobunjiMusicControlBridge:{enterJamMode:noop,followJamLeader:snapshot=>{jamSyncSnapshots.push(snapshot);return true;},
       stopJamFollow:()=>{jamStopCount++;return true;},jamFollowState:()=>({active:jamSyncSnapshots.length>0})}
   }; // The visible frame owns its playable instrument and receives audio-free NPC transport updates.
+  class CustomEvent {constructor(type,options){this.type=type;this.detail=options.detail;}} // Browser event constructor used by the new synchronous host score path.
   vm.runInNewContext(read('docs/js/music-minigame.js'),{
-    window,document,localStorage:{getItem:()=>null,setItem:noop},
+    window,document,CustomEvent,localStorage:{getItem:()=>null,setItem:noop},
     setTimeout:noop,clearTimeout:noop,setInterval:noop,clearInterval:noop
   });
   let performers = []; // Switches simulated NPC schedules while testing ambient resume.
@@ -93,7 +96,7 @@ function makeHost() {
     subscribers.get('music-puzzle')?.(frame);
   };
   return {
-    window,frame,mode,notes,key,controller,subscribers,hints,setInitialKeys:keys=>{initialKeys=keys;},setControllerBindings:bindings=>{controllerBindings=bindings;},getBookToggles:()=>bookToggles,getPointerReleases:()=>pointerReleases,
+    window,frame,mode,notes,judgedNotes,key,controller,subscribers,hints,setInitialKeys:keys=>{initialKeys=keys;},setControllerBindings:bindings=>{controllerBindings=bindings;},getBookToggles:()=>bookToggles,getPointerReleases:()=>pointerReleases,
     setInstrument:value=>{equippedInstrument=value;},setPerformers:value=>{performers=value;},
     ambientCounts:()=>({created:ambientCreated,removed:ambientRemoved}),ambientFrames:()=>ambientElements,
     sendNote:(source,performer='lead')=>{for(const handler of listeners.get('message')||[])handler({source,data:{source:'hobunji-music-minigame',type:'sounded-note',performer}});},
@@ -104,7 +107,64 @@ function makeHost() {
 }
 
 (async()=>{
+  // Exercise the real selector release with the real music host. The menu callback
+  // is the only stub: each menu's concrete request is covered by its own UI test.
+  for (const [action,initialMode] of [['socialWheel','performance'],['toolSelect','puzzle']]) {
+    const handoff = makeHost(); // Independent controller/music ownership for each route.
+    const w = handoff.window;
+    let released = 0; // The selection lock must still be released after the music lock is acquired.
+    const acquire = w.CharacterActionLocks.acquire;
+    w.CharacterActionLocks.acquire = options => options.owner.startsWith('controller-selection:')
+      ? {release:()=>released++} : acquire(options);
+    w.ControllerInput.PRIORITY.selection = 20;
+    handoff.setControllerBindings({[action]:'Button5'});
+    const commit = selected => { if(selected) w.MusicMinigame.beginPlayerSession({initialMode}); };
+    w.SocialActionWheel = {open:()=>true,close:commit};
+    w.SharedSelectionArch = {openTool:noop,releaseSelection:()=>commit(true),close:noop};
+    vm.runInNewContext(read('docs/js/world-action-input-claims.js'),{window:w,console});
+    vm.runInNewContext(read('docs/js/controller-selection-ui.js'),{window:w,performance:{now:()=>1000}});
+    const select = handoff.subscribers.get('controller-selection-ui'); // Actual shared-frame subscriber.
+    const frame = (down,now) => ({pad:{index:0,axes:[0,0,0,0]},now,pressed:new Set(down?['Button5']:[]),isDown:code=>down&&code==='Button5'});
+    select(frame(true,1000));
+    if(action==='toolSelect') select(frame(true,1400)); // Promote the pending tool press to the held arch.
+    assert.equal(w.ControllerInput.owner,action==='toolSelect'?'selection:tool':'selection:social');
+    select(frame(false,1500));
+    assert.equal(w.MusicMinigame.state.instrumentMode,initialMode);
+    assert.equal(w.ControllerInput.owner,'music-'+initialMode,'selector release must preserve the newly opened music owner');
+    assert.equal(w.ControllerInput.gameplaySuspended(),true);
+    assert.equal(released,1,'selector lock is released exactly once');
+    assert.equal(w.ControllerSelectionUI.active,false,'the selector no longer owns the gesture');
+    w.MusicMinigame.close();
+    assert.equal(w.ControllerInput.owner,'gameplay','closing music restores gameplay');
+  }
+
+  const directJam=makeHost(); // Opening Performance must not pause and recreate an already playing NPC.
+  directJam.setPerformers([{npcId:'foroji',name:'Foroji',area:'town',songId:'when-the-kininjis-bloom'}]);
+  directJam.window.MusicMinigame.tick(1.1);
+  directJam.setInstrument('flute');
+  assert.equal(directJam.window.MusicMinigame.beginPlayerSession({initialMode:'performance'}),true);
+  assert.equal(directJam.window.MusicMinigame.state.mode,'jam');
+  assert.equal(directJam.window.ControllerInput.owner,'music-performance');
+  assert.deepEqual(directJam.ambientCounts(),{created:1,removed:0},'opening Performance preserves independent NPC audio');
+  assert.equal(directJam.getPointerReleases(),0,'Performance never passes through Puzzle cursor handling');
+  directJam.frame.handlers.get('load')();
+  assert.equal(directJam.sync().count,1);
+  directJam.window.MusicMinigame.close();
+  assert.deepEqual(directJam.ambientCounts(),{created:1,removed:0});
+
+  const loadingGame=makeHost(); // Note judging must not block on the iframe completing its first load.
+  assert.equal(loadingGame.window.MusicMinigame.beginPlayerSession(),true);
+  delete loadingGame.frame.contentWindow.HobunjiPuzzleInstrument.playNote;
+  loadingGame.key('KeyA');
+  assert.deepEqual(loadingGame.judgedNotes,[0],'host judges a physical note before the audio iframe loads');
+  assert.deepEqual(loadingGame.notes,[],'the missing iframe audio function must not manufacture a played sample');
+  loadingGame.window.MusicMinigame.close();
+
   const game=makeHost();
+  game.window.Shattercasks = { heldBurdenInfo: () => ({ kind: 'familyBaby' }) };
+  assert.equal(game.window.MusicMinigame.beginPlayerSession(), false, 'music cannot take over the hands during toddler carry');
+  assert.equal(game.actions().instrumentLockCount, 0, 'a blocked start leaves gameplay controls alone');
+  game.window.Shattercasks = { heldBurdenInfo: () => null, backCarriedInfo: () => ({ kind: 'familyBaby' }) };
   assert.equal(game.window.MusicMinigame.beginPlayerSession(),true);
   assert.equal(game.window.MusicMinigame.state.instrumentMode,'puzzle');
   assert.equal(game.window.ControllerInput.owner,'music-puzzle','puzzle claims gameplay action inputs before the iframe loads');
@@ -121,10 +181,12 @@ function makeHost() {
   game.key('KeyA');game.key('KeyG');game.key('KeyG',{repeat:true});
   game.key('KeyA',{altKey:true});
   assert.deepEqual(game.notes,[0,4],'keyboard notes are single edges with repeats/modifiers ignored');
+  assert.deepEqual(game.judgedNotes,[0,4],'each keyboard press reaches the host judge as soon as it occurs');
   game.key('KeyK');game.key('KeyB');
   game.controller('LT');game.controller('LT','A');game.controller('LT','A');game.controller('A');
   game.controller();game.controller('Y');game.controller();game.controller('LT','Y');game.controller('LB');
   assert.deepEqual(game.notes,[0,4,7,5,3,7],'LT changes new face presses only and supports the upper octave');
+  assert.deepEqual(game.judgedNotes,game.notes,'controller note edges dispatch the same physical inputs exactly once');
   assert.deepEqual(Array.from(game.hints.at(-1)[1]),['X','A','B','Y','LT + X','LT + A','LT + B','LT + Y']);
   assert.equal(game.getBookToggles(),2,'keyboard and controller can each toggle the songbook');
   game.controller('START');

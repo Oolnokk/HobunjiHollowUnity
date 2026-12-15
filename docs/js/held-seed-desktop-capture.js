@@ -29,6 +29,8 @@
   }
 
   function desktopCodeForAction(actionId) {
+    const live = window.InputBindings?.getCurrentBindings?.()?.desktop;
+    if (live && Object.prototype.hasOwnProperty.call(live, actionId)) return live[actionId];
     const config = inputConfig();
     const authored = Array.isArray(config.actions)
       ? config.actions.find(action => action?.id === actionId)?.desktop
@@ -37,6 +39,8 @@
   }
 
   function actionIdForDesktopCode(code) {
+    const live = window.InputBindings?.getCurrentBindings?.();
+    if (live) return window.InputBindings.resolveActionForButton('desktop', code);
     const actions = inputConfig().actions;
     if (!Array.isArray(actions)) return null;
     const saved = savedBindings(); // Used once per event to honor the same persistent remaps as game.js.
@@ -144,8 +148,7 @@
       return true;
     }
 
-    const actionId = actionIdForDesktopCode('KeyQ'); // Used so a Q tap follows its current player binding while Q is still assigned to Action Button 2.
-    const slot = actionSlotFromId(actionId);
+    const slot = 2; // The original Q hold was captured specifically as Action 2; remaps cancel it rather than reinterpreting release.
     if (!slot) return true;
     const started = startRenderedPress('KeyQ', slot, event);
     if (started) finishRenderedPress('KeyQ', event);
@@ -158,7 +161,7 @@
     event.stopImmediatePropagation?.();
   }
 
-  function onKeyDown(event) {
+  function onKeyDownImpl(event) {
     if (gameplayBlocked(event)) return;
 
     const actionId = actionIdForDesktopCode(event.code); // Used to resolve configured desktop action-slot keys, including player remaps.
@@ -177,7 +180,7 @@
     claim(event);
   }
 
-  function onKeyUp(event) {
+  function onKeyUpImpl(event) {
     if (event.code === 'KeyQ' && qHoldState.down) {
       finishQHold(event);
       claim(event);
@@ -187,6 +190,22 @@
     const finished = finishRenderedPress(event.code, event);
     if (!owned && !finished) return;
     claim(event);
+  }
+
+  function onKeyDown(event) {
+    if (gameplayBlocked(event) || event.repeat) return;
+    const actionId = actionIdForDesktopCode(event.code);
+    if (!actionSlotFromId(actionId)) return;
+    const source = 'keyboard-arch:' + event.code; // Captured before any native synthetic pointer.
+    const router = window.GameplayInputRouter;
+    if (router.routePhysical(actionId,'press',{source,event},(_id,phase,detail) => {
+      if (phase === 'press') onKeyDownImpl(detail.event);
+      else if (phase === 'release') onKeyUpImpl(detail.event);
+      else resetPressedState();
+    })) claim(event);
+  }
+  function onKeyUp(event) {
+    if (window.GameplayInputRouter.routePhysical(null,'release',{source:'keyboard-arch:' + event.code,event})) claim(event);
   }
 
   function onWheel(event) {
@@ -256,7 +275,8 @@
 
   function onBindingsChanged(event) {
     if (event?.detail?.device && event.detail.device !== 'desktop') return;
-    resetPressedState(); // Used to prevent an old key held during a remap from staying paired to a stale button after Settings changes it.
+    window.GameplayInputRouter.cancelPhysical('keyboard-arch:'); // Remapping cancels the captured original gesture, never commits it.
+    resetPressedState();
     scheduleBadgeSync();
   }
 

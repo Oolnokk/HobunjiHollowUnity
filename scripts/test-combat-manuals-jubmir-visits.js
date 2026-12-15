@@ -6,9 +6,18 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 const abilityDefs = [
-  ['exhaustCutter', 'Exhaust Cutter', 'quickAttack'],
-  ['backstabFlick', 'Backstab Flick', 'quickAttack'],
-  ['mercySpike', 'Mercy Spike', 'quickAttack'],
+  ['exhaustCutter', 'Exhaustion Strike', 'quickAttack'],
+  ['backstabFlick', 'Blindside Strike', 'quickAttack'],
+  ['mercySpike', 'Mercy Strike', 'quickAttack'],
+  ['opportunistJab', 'Opportunist Strike', 'quickAttack'],
+  ['balanceBreaker', 'Balance Breaker', 'quickAttack'],
+  ['crossStrike', 'Cross Strike', 'quickAttack'],
+  ['groundingStrike', 'Grounding Strike', 'quickAttack'],
+  ['momentumBreaker', 'Momentum Breaker', 'quickAttack'],
+  ['retaliator', 'Retaliator', 'quickAttack'],
+  ['reelingStrike', 'Reeling Strike', 'quickAttack'],
+  ['crushingCorner', 'Crushing Corner', 'quickAttack'],
+  ['bloodiedResolve', 'Bloodied Resolve', 'quickAttack'],
   ['counterShield', 'Counter Shield', 'defensiveHold'],
   ['blinkDodge', 'Blink Dodge', 'defensiveHold'],
   ['chargedBreaker', 'Charged Breaker', 'offensiveHold'],
@@ -24,8 +33,12 @@ const itemDefs = {};
 const inventoryItems = [];
 const loadoutState = {};
 const noop = () => {};
-const documentStub = { addEventListener: noop, querySelector: () => null, getElementById: () => null };
+let playerReady=null; // Capture the real character switch/load event.
+const documentStub = { addEventListener: (name,fn)=>{if(name==='hobunjiPlayerReady')playerReady=fn;}, querySelector: () => null, getElementById: () => null };
+const profile={characterId:'a',combatTechniqueUnlocks:[]};
+let savedMeta=JSON.stringify({characters:[{id:'a'},{id:'b'}]}); // Simulated persistent storage across character switches.
 const windowStub = {
+  __hobunjiPlayerProfile:profile,
   Combat: {
     abilities: {
       get: id => abilities.get(id),
@@ -45,10 +58,11 @@ const windowStub = {
 };
 const techniqueContext = vm.createContext({
   window: windowStub, document: documentStub, console,
-  localStorage: { getItem: () => null, setItem: noop },
+  localStorage: { getItem: () => savedMeta, setItem: (_key,value)=>{savedMeta=value;} },
   requestAnimationFrame: fn => fn(), CustomEvent: function CustomEvent() {},
   Event: function Event() {}, MutationObserver: function MutationObserver() { this.observe = noop; },
 });
+vm.runInContext(fs.readFileSync('docs/js/combat/battle-tactics.js', 'utf8'), techniqueContext, { filename: 'battle-tactics.js' });
 vm.runInContext(fs.readFileSync('docs/js/combat/technique-scrolls.js', 'utf8'), techniqueContext, { filename: 'technique-scrolls.js' });
 windowStub.CookingSystem.init({
   inventory, ITEM_DEFS: itemDefs, inventoryItems,
@@ -68,6 +82,9 @@ assert.equal(new Set(manuals.map(manual => manual.key)).size, manuals.length, 'm
 for (const manual of manuals) {
   assert.equal(itemDefs[manual.key].combatManualAbilityId, manual.abilityId, `${manual.label} targets its exact ability`);
 }
+const scrollApi = windowStub.TechniqueScrolls; // Real scroll registry and weighted outcome eligibility, not a stub.
+for (const tier of [1, 2, 3]) assert.equal(scrollApi.hasUnlearnedTechniqueForTier(tier), true);
+assert.equal(scrollApi.hasUnlearnedTechniqueForTier(99), false);
 const targetManual = windowStub.TechniqueScrolls.manualForAbility('blinkDodge');
 inventory[targetManual.key] = 1;
 activeItem = itemDefs[targetManual.key];
@@ -99,11 +116,53 @@ const scrollAction = windowStub.HobunjiDrunkGameplayBridge.getHeldItemAction();
 assert.match(scrollAction?.label || '', /^Read Tier 1 Technique Scroll$/, 'a held technique scroll exposes Read on the action arch');
 assert.equal(windowStub.HobunjiDrunkGameplayBridge.consumeHeldItemImmediate(), true, 'the action arch immediate dispatcher reads a technique scroll');
 assert.equal(inventory[scroll.key], 0, 'reading through the immediate dispatcher consumes the technique scroll');
+for (const [id] of abilityDefs) scrollApi.unlockAbility(id, 'test');
+for (const tier of [1, 2, 3]) assert.equal(scrollApi.hasUnlearnedTechniqueForTier(tier), false, 'fully learned tiers stop glowing');
 
+// Real Item Action bridge and persisted, character-specific tactic unlocks.
+const tacticItems=windowStub.BattleTactics.UNLOCK_ITEMS;
+const gear={};
+windowStub.BattleTactics.init({getGearInventory:()=>gear});
+for(const [id,item] of Object.entries(tacticItems)){
+  assert.equal(scrollApi.isBattleTacticUnlocked(id),false);
+  assert.equal(windowStub.BattleTactics.assign(id),false,'unlearned tactic cannot be equipped');
+  assert.equal(itemDefs[item.key].battleTacticUnlock,id);
+  assert.equal(itemDefs[item.key].cat,'scroll');
+  inventory[item.key]=2;activeItem={key:item.key};
+  const action=windowStub.HobunjiDrunkGameplayBridge.getHeldItemAction();
+  assert.equal(action.label,item.verb+' '+item.label);
+  if(id==='flaskHolster'){
+    activeItem=null;
+    assert.equal(scrollApi.consumeBattleTacticItem(item.key),true,'direct inventory use does not require a held item');
+    activeItem={key:item.key};
+  }else assert.equal(windowStub.HobunjiDrunkGameplayBridge.consumeHeldItemImmediate(),true);
+  assert.equal(inventory[item.key],1);
+  assert.equal(scrollApi.isBattleTacticUnlocked(id),true);
+  assert.equal(windowStub.BattleTactics.assign(id),true);
+  assert.equal(windowStub.HobunjiDrunkGameplayBridge.consumeHeldItemImmediate(),false,'duplicate item is not wasted');
+  assert.equal(inventory[item.key],1);
+}
+assert.equal(scrollApi.allManuals().length,abilityDefs.length,'unique tactics do not enter manual pool');
+const learnedA=JSON.parse(savedMeta).characters.find(ch=>ch.id==='a').combatTechniqueUnlocks;
+assert.ok(Object.keys(tacticItems).every(id=>learnedA.includes('battleTactic:'+id)));
+windowStub.__hobunjiPlayerProfile={characterId:'b'};playerReady({detail:windowStub.__hobunjiPlayerProfile});
+assert.equal(scrollApi.isBattleTacticUnlocked('vault'),false);
+assert.equal(windowStub.BattleTactics.selected(),null);
+windowStub.__hobunjiPlayerProfile={characterId:'a',combatTechniqueUnlocks:learnedA};playerReady({detail:windowStub.__hobunjiPlayerProfile});
+assert.equal(scrollApi.isBattleTacticUnlocked('vault'),true);
+assert.equal(windowStub.BattleTactics.assign('hook'),true,'Hook unlock restores with the original character');
+activeItem=null;
+assert.equal(windowStub.HobunjiDrunkGameplayBridge.getHeldItemAction(),null,'empty held stack falls through');
 const lootConfig = JSON.parse(fs.readFileSync('docs/config/loot/loot-pools.json', 'utf8'));
 const manualLoot = lootConfig.pools.treasureChest.entries.find(entry => entry.id === 'combatManual');
 assert(manualLoot && manualLoot.chance > 0 && manualLoot.chance <= 0.1, 'treasure/Gullet manual chance is rare');
 const shopConfig = JSON.parse(fs.readFileSync('docs/config/shops/shop-stock.json', 'utf8'));
+const trapGoods=shopConfig.shops.generalStoreWares.goods.find(entry=>entry.key===tacticItems.beastTrap.key);
+assert.equal(trapGoods.gives[tacticItems.beastTrap.key],1);
+const holsterGoods=shopConfig.shops.kunjiPotionWares.goods.find(entry=>entry.key===tacticItems.flaskHolster.key);
+assert.equal(holsterGoods.gives[tacticItems.flaskHolster.key],1);
+assert.ok(!shopConfig.shops.generalStoreWares.goods.some(entry=>entry.key===tacticItems.flaskHolster.key));
+assert.ok(!shopConfig.shops.jubmirWares.goods.some(entry=>Object.values(tacticItems).some(item=>entry.key===item.key)));
 const shopManuals = shopConfig.shops.jubmirWares.goods.filter(entry => entry.abilityId);
 assert.deepEqual(new Set(shopManuals.map(entry => entry.abilityId)), new Set(abilityDefs.map(([id]) => id)), 'Jubmir commonly stocks every specific manual');
 
@@ -158,6 +217,7 @@ assert.equal(schedulingWindow.NpcScheduling.getVisitorPresence(jubmir).active, f
 const wildTreasure = fs.readFileSync('docs/js/wild-treasure.js', 'utf8');
 const fishingEvents = fs.readFileSync('docs/js/fishing-events.js', 'utf8');
 assert.match(wildTreasure, /combatManualKey[\s\S]*?rollManualKey/, 'buried chests roll and carry combat manuals');
-assert.match(fishingEvents, /combatManualKey[\s\S]*?rollManualKey/, 'Gullet Fish treasure rolls and carries combat manuals');
+assert.match(fishingEvents, /rollTreasureBundle\?\.\(gulletState\.tier \|\| 1, 'gulletFish'\)/, 'live fishing explicitly identifies the Gullet-only reward source');
+assert.match(fishingEvents, /rollTreasureBundle[\s\S]*?grantTreasureBundle/, 'Gullet Fish uses the shared treasure bundle and grant authority, including combat manuals');
 
 console.log('combat manual, technique-scroll action, and Jubmir visit tests passed');

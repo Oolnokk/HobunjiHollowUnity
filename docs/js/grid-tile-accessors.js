@@ -26,13 +26,16 @@
     return !!deps?._isBuildingArea?.(area);
   }
 
+  function getActiveMinCol(area = getCurrentArea()) {
+    return area === 'farm' ? (window.FarmExpansion?.bounds.minCol ?? 0) : 0;
+  }
   function getActiveCols() {
     const currentArea = deps.getCurrentArea();
     return currentArea === 'interior' ? deps.INTERIOR_COLS
       : currentArea === 'town' ? (deps.getTownZone()?.cols || 60)
       : deps._isBuildingArea(currentArea) ? (deps._buildingScenes.get(currentArea)?.cols || 20)
       : deps._isZoneArea(currentArea) ? (deps._zoneScenes.get(currentArea)?.cols || deps.EXTERIOR_ZONES[currentArea]?.cols || deps._zoneLayouts.get(currentArea)?.cols)
-      : deps.COLS;
+      : (window.FarmExpansion?.bounds.cols ?? deps.COLS);
   }
   function getActiveRows() {
     const currentArea = deps.getCurrentArea();
@@ -40,7 +43,7 @@
       : currentArea === 'town' ? (deps.getTownZone()?.rows || 50)
       : deps._isBuildingArea(currentArea) ? (deps._buildingScenes.get(currentArea)?.rows || 20)
       : deps._isZoneArea(currentArea) ? (deps._zoneScenes.get(currentArea)?.rows || deps.EXTERIOR_ZONES[currentArea]?.rows || deps._zoneLayouts.get(currentArea)?.rows)
-      : deps.ROWS;
+      : (window.FarmExpansion?.bounds.rows ?? deps.ROWS);
   }
   function getActiveGrid() {
     const currentArea = deps.getCurrentArea();
@@ -67,13 +70,12 @@
   function isHouseFootprint(col, row) {
     return deps.getHousePieces().some(p => col >= p.col && col < p.col + p.w && row >= p.row && row < p.row + p.h);
   }
-  // Barns (any tier, foundation or built) block movement over their
-  // whole registered footprint — stable.json's own footprint.cells is
-  // already a solid rectangle matching w×h, so the piece-less bbox
-  // fallback in _buildingFootprintBlocks (below) gives the identical
-  // result without needing the async-loaded piece JSON on hand here.
+  // Barns retain their existing whole-footprint blocker, including
+  // foundations. Specialty buildings and incubator attachments live in
+  // the farm occupancy map instead of the barn array; reuse that map.
   function isFarmBuildingCollisionTile(col, row) {
-    return deps.getFarmBuildings().some(b => _buildingFootprintBlocks(b, null, col, row));
+    return window.FarmBuildings?.isRegisteredCollisionTile?.(col, row) === true
+      || deps.getFarmBuildings().some(b => _buildingFootprintBlocks(b, null, col, row));
   }
   // Rotation math lives once in js/building-door.js (shared with the Map
   // Editor and House Piece Author's door tooling) — this is just the
@@ -127,8 +129,11 @@
       return previous.blocked.has(col * 65536 + row);
     }
 
-    const collisionCells = structuralCells.concat(fencePostCells);
-    const allBuildingCells = structuralCells.concat(entryTunnelCells, chimneyCells, porchCells, porchStairCells, fencePostCells);
+    const walkableDeckKeys = new Set(porchCells.concat(porchStairCells).map(cell => cell.x + ',' + cell.y)); // A rail mounted on a deck must not claim the entire walking tile.
+    const collisionCells = structuralCells.concat(fencePostCells.filter(cell =>
+      !walkableDeckKeys.has(cell.x + ',' + cell.y))); // Rail geometry on deck cells is handled by the precise AreaFootprintBlockers railing provider.
+    const balconies = piece.placementOrigin==='fullFootprint' ? (piece.balconies||[]).flatMap(b=>b.cells||[]) : []; // Roof footprints may extend beyond the shell while retaining the author's full-envelope pivot.
+    const allBuildingCells = structuralCells.concat(entryTunnelCells, chimneyCells, porchCells, porchStairCells, fencePostCells, balconies);
     if (!allBuildingCells.length) return _buildingFootprintBbox(bldg, originX, originZ, col, row);
     const minX = Math.min(...allBuildingCells.map(cell => cell.x));
     const minY = Math.min(...allBuildingCells.map(cell => cell.y));
@@ -166,11 +171,32 @@
   // `area` defaults to 'town'; any zone mapId with its own merged buildings
   // (see _spawnZoneBuildings / _zoneBuildingGroups) is also accepted, so the
   // same collision rules apply to a building placed on a plateau zone map.
-  function isTownBuildingCollisionTile(col, row, area) {
+  // Building-entrance tiles as a set. NPC path searches ask this for every
+  // node they expand, and scanning the transition list each time was the
+  // single largest self cost inside updateNpcWalkers. Transitions are
+  // replaced as a list on town load but door coordinates are also snapped in
+  // place when a piece loads (town-zone-buildings.js), so the set is rebuilt
+  // when the list changes and at most every ENTRANCE_TILES_TTL_MS otherwise.
+  const ENTRANCE_TILES_TTL_MS = 500;
+  let entranceTilesSource = null, entranceTilesLength = -1, entranceTilesAt = -Infinity;
+  const entranceTiles = new Set();
+  function townEntranceTiles() {
+    const list = deps.getWorldTownTransitions() || [];
+    const now = Date.now();
+    if (list !== entranceTilesSource || list.length !== entranceTilesLength || now - entranceTilesAt > ENTRANCE_TILES_TTL_MS) {
+      entranceTiles.clear();
+      for (const t of list) if (t.target === 'building') entranceTiles.add(t.col * 65536 + t.row);
+      entranceTilesSource = list; entranceTilesLength = list.length; entranceTilesAt = now;
+    }
+    return entranceTiles;
+  }
+  function isTownBuildingCollisionTile(col, row, area, worldY = null) {
     area = area || 'town';
+    if (Number.isFinite(worldY) && window.HobunjiWalkableElevation?.isAboveBalconyAt?.(col+.5,row+.5,worldY,area))
+      return false; // Movement at or above a walkable deck never collides with its building shell.
     if (area === 'town') {
       // Building-entrance transition tiles are always walkable (they ARE the door approach)
-      if (deps.getWorldTownTransitions().some(t => t.target === 'building' && t.col === col && t.row === row)) return false;
+      if (townEntranceTiles().has(col * 65536 + row)) return false;
       // Every building must be checked regardless of whether ITS OWN piece
       // has finished loading — _buildingFootprintBlocks already falls back
       // to a bbox check per-entry when `piece` is null. Previously this
@@ -213,11 +239,107 @@
     return false;
   }
 
+  // Den collision states for the current task. Creature pathfinding asks isAnimalDenCollisionTile for
+  // every tile it expands, and each call walked every den through ZoneDenTotemFeatures.denEntranceCollisionState,
+  // which resolves the den's entrance locale (local editor overrides included) before its own cache check:
+  // ~2 ms a frame in the user's wilderness trace. A den's state is now looked up once per task: the memo is
+  // dropped when the current task ends (edits arrive in their own task), whenever the den module recomputes any
+  // state (denCollisionGeneration), and per den when its position, size, template or mouth changed.
+  // The whole game loop runs in one task, so in practice a den is looked up once per game-loop tick.
+  // setDenStateMemoEnabled(false) (Settings → Render optimizations → "Reuse den collision within a game-loop tick") is the A/B.
+  let denStateMemo = null; // den -> { state, x, y, w, h, templateId, mouthX, mouthY } for the current task.
+  let denStateMemoGeneration = -1;
+  let denStateMemoEnabled = true;
+  const denMemoStats = { lookups: 0, computed: 0 };
+  const afterTask = typeof queueMicrotask === 'function' ? queueMicrotask : fn => Promise.resolve().then(fn);
+  function denCollisionState(den) {
+    const api = window.ZoneDenTotemFeatures;
+    if (typeof api?.denEntranceCollisionState !== 'function') return null;
+    if (!denStateMemoEnabled) return api.denEntranceCollisionState(den) || null;
+    const generation = api.denCollisionGeneration?.() ?? 0;
+    if (!denStateMemo || denStateMemoGeneration !== generation) {
+      if (!denStateMemo) afterTask(() => { denStateMemo = null; });
+      denStateMemo = new Map();
+      denStateMemoGeneration = generation;
+    }
+    denMemoStats.lookups++;
+    const memo = denStateMemo.get(den);
+    if (memo && memo.x === den.x && memo.y === den.y && memo.w === den.w && memo.h === den.h
+      && memo.templateId === den.entranceTemplateId && memo.mouthX === den.mouthAnchor?.x && memo.mouthY === den.mouthAnchor?.y) return memo.state;
+    const state = api.denEntranceCollisionState(den) || null;
+    denMemoStats.computed++;
+    denStateMemoGeneration = api.denCollisionGeneration?.() ?? 0; // This lookup's own recompute must not discard the memo.
+    denStateMemo.set(den, { state, x: den.x, y: den.y, w: den.w, h: den.h, templateId: den.entranceTemplateId, mouthX: den.mouthAnchor?.x, mouthY: den.mouthAnchor?.y });
+    return state;
+  }
+
   // Animal dens are a solid rock volume (see buildAnimalDenMeshes) except
   // their south-facing mouth tile, which stays walkable — it's both the
   // doorway gap in the mesh and the cavern-entrance transition tile.
+  // Spatial index of dens. A large save's Cloud Forest trace spent ~10 ms of every moving frame inside
+  // ONE isAnimalDenCollisionTile call (the player's tile-speed lookup), walking every den in the zone; a
+  // fresh world answers the same query in 0.5 µs. Dens are bucketed by DEN_INDEX_CELL-tile cells over the
+  // union of their footprint, authored collision bounds and rects, so a query only runs the unchanged
+  // per-den test below on dens that could contain the tile. The index is rebuilt when the den list (or
+  // CaveSiteSystem's filtered view of it) changes identity or length, when the den module's collision
+  // generation changes, and at most DEN_INDEX_TTL_MS apart otherwise (den relocation edits fields in place).
+  // setDenIndexEnabled(false) restores the full scan (Settings → Render optimizations).
+  const DEN_INDEX_CELL = 16;
+  const DEN_INDEX_TTL_MS = 1000;
+  const DEN_INDEX_MAX_CELLS = 64; // A den wider than this many cells is checked on every query instead.
+  let denIndexEnabled = true;
+  const denIndexes = new WeakMap(); // dens array -> { length, generation, builtAt, cells: Map, always: [] }
+  const denIndexStats = { builds: 0, queries: 0, candidates: 0, lastDenCount: 0 };
+  const NO_DENS = [];
+  function buildDenIndex(dens) {
+    const cells = new Map(), always = [];
+    for (const den of dens) {
+      const w = den.w || 1, h = den.h || 1;
+      let x0 = den.x, y0 = den.y, x1 = den.x + w, y1 = den.y + h; // Exclusive max, like the tests below.
+      if (!den.collapsed) {
+        const state = denCollisionState(den);
+        const b = state?.bounds;
+        if (b) { x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h); }
+        for (const r of (state?.rects || [])) { x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y); x1 = Math.max(x1, r.x + r.w); y1 = Math.max(y1, r.y + r.h); }
+      }
+      if (![x0, y0, x1, y1].every(Number.isFinite)) { always.push(den); continue; }
+      const cx0 = Math.floor(x0 / DEN_INDEX_CELL), cy0 = Math.floor(y0 / DEN_INDEX_CELL);
+      const cx1 = Math.floor((x1 - 1e-9) / DEN_INDEX_CELL), cy1 = Math.floor((y1 - 1e-9) / DEN_INDEX_CELL);
+      if ((cx1 - cx0 + 1) * (cy1 - cy0 + 1) > DEN_INDEX_MAX_CELLS) { always.push(den); continue; }
+      for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
+        const key = cx * 65536 + cy;
+        let list = cells.get(key);
+        if (!list) cells.set(key, list = []);
+        list.push(den);
+      }
+    }
+    denIndexStats.builds++;
+    denIndexStats.lastDenCount = dens.length;
+    return { cells, always };
+  }
+  function denCandidates(dens, col, row) {
+    if (!denIndexEnabled || dens.length < 8) return dens; // A handful of dens is cheaper to scan directly.
+    const api = window.ZoneDenTotemFeatures;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    let index = denIndexes.get(dens);
+    if (!index || index.length !== dens.length || index.generation !== (api?.denCollisionGeneration?.() ?? 0)
+      || now - index.builtAt > DEN_INDEX_TTL_MS) {
+      index = buildDenIndex(dens);
+      index.length = dens.length;
+      index.generation = api?.denCollisionGeneration?.() ?? 0; // Read after the build: its own state lookups may advance it.
+      index.builtAt = now;
+      denIndexes.set(dens, index);
+    }
+    denIndexStats.queries++;
+    const cell = index.cells.get(Math.floor(col / DEN_INDEX_CELL) * 65536 + Math.floor(row / DEN_INDEX_CELL)) || NO_DENS;
+    if (!index.always.length) { denIndexStats.candidates += cell.length; return cell; }
+    const both = cell.length ? cell.concat(index.always) : index.always;
+    denIndexStats.candidates += both.length;
+    return both;
+  }
+
   function isAnimalDenCollisionTile(col, row, area) {
-    for (const den of (deps._zoneLayouts.get(area)?.dens || [])) {
+    for (const den of denCandidates(deps._zoneLayouts.get(area)?.dens || NO_DENS, col, row)) {
       const w = den.w || 1, h = den.h || 1;
       if (den.collapsed) {
         // A cleared den loses its usable entrance after the player leaves:
@@ -226,7 +348,10 @@
         if (col >= den.x && col < den.x + w && row >= den.y && row < den.y + h) return true;
         continue;
       }
-      const authoredState = window.ZoneDenTotemFeatures?.denEntranceCollisionState?.(den) || null; // Full den-template collision state includes furniture/custom colliders plus whether to retain the legacy cave shell.
+      const authoredState = denCollisionState(den); // Cached world-space den colliders and outer bounds; never rebuild locale geometry per A* tile.
+      const bounds = authoredState?.bounds; // Conservative union includes furniture colliders extending beyond the den footprint.
+      if (bounds && (col < bounds.x || col >= bounds.x + bounds.w || row < bounds.y || row >= bounds.y + bounds.h)) continue;
+      if (!authoredState && (col < den.x || col >= den.x + w || row < den.y || row >= den.y + h)) continue; // No authored rectangles: legacy shell cannot block outside its footprint.
       if (authoredState) {
         for (const rect of (authoredState.rects || [])) {
           if (col >= rect.x && col < rect.x + rect.w && row >= rect.y && row < rect.y + rect.h) return true;
@@ -256,10 +381,13 @@
     init,
     getCurrentArea,
     isBuildingArea,
-    getActiveCols,
+    isZoneArea(area = getCurrentArea()) { return !!deps?._isZoneArea?.(area); }, // Classifies a zone without constructing its scene.
+    getBuildingWallStyle(area = getCurrentArea()) { return deps?._buildingScenes?.get?.(area)?.wallStyle ?? null; }, // Read-only interior danger/lighting metadata.
+    getActiveMinCol, getActiveCols,
     getActiveRows,
     getActiveGrid,
     getActiveScene,
+    getZoneSceneInfo(areaId) { return deps?._zoneScenes?.get?.(areaId) || null; }, // Exposes the canonical cullables owner without forcing a zone rebuild.
     getActiveTileAt,
     isHouseFootprint,
     isFarmBuildingCollisionTile,
@@ -271,7 +399,13 @@
       return {
         buildingFootprintCacheBuilds,
         buildingFootprintCacheHits,
+        denStateMemo: { enabled: denStateMemoEnabled, ...denMemoStats },
+        denIndex: { enabled: denIndexEnabled, cellTiles: DEN_INDEX_CELL, ...denIndexStats },
       };
     },
+    denStateMemoEnabled: () => denStateMemoEnabled,
+    setDenStateMemoEnabled(value) { denStateMemoEnabled = value !== false; denStateMemo = null; return denStateMemoEnabled; },
+    denIndexEnabled: () => denIndexEnabled,
+    setDenIndexEnabled(value) { denIndexEnabled = value !== false; return denIndexEnabled; },
   };
 })();

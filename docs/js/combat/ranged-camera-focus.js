@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const VERSION = 14;
+  const VERSION = 15;
   const SHOULDER_MODE = 'shoulderSurf';
   const TIGHT_FOV_DEG = 34; // Optical zoom around the camera-center reticle ray; unlike changing shoulder distance this introduces no aim-point parallax.
   const SPYGLASS_FOV_DEG = 14; // Base optical zoom while the spyglass is raised.
@@ -165,7 +165,7 @@
     const tile = Number(deps?.TILE) || 64;
     if (!THREE?.Vector3 || !player) return null;
     try {
-      const heldPosition = deps?.getHeldRangedWorldTransform?.(itemKey)?.position; // Uses the same live held-plane origin that the real projectile spawn samples at release.
+      const heldPosition = itemKey === 'torch' ? null : deps?.getHeldRangedWorldTransform?.(itemKey)?.position; // Never use the stowed ranged mesh for an adventuring torch.
       const x = Number(heldPosition?.x), y = Number(heldPosition?.y), z = Number(heldPosition?.z);
       if ([x, y, z].every(Number.isFinite)) return new THREE.Vector3(x, y, z);
     } catch (error) {
@@ -303,24 +303,25 @@
     }
   }
 
-  function cachedSurfaceHits(ray, scene = activeScene()) {
+  function cachedSurfaceHits(ray, scene = activeScene(), exact = false, strict = false) {
     const THREE = three();
     if (!THREE?.Raycaster || !scene?.children || !ray) return [];
-    const raySignature = interactionRaySignature(ray);
+    const raySignature = exact || strict ? `${ray.origin.x},${ray.origin.y},${ray.origin.z}|${ray.direction.x},${ray.direction.y},${ray.direction.z}` : interactionRaySignature(ray);
     const rootCount = scene.children.length;
     lastSurfaceHitsDeferred = false;
     if (
-      surfaceRayCache
+      !exact && surfaceRayCache
       && surfaceRayCache.scene === scene
       && surfaceRayCache.raySignature === raySignature
       && surfaceRayCache.rootCount === rootCount
       && surfaceRayCache.serial === surfaceInvalidationSerial
+      && (!strict || nowMs() - surfaceRayCache.at < 120) // Moving world surfaces must refresh even while the reticle is still.
     ) {
       surfaceCacheHitCount++;
       return surfaceRayCache.hits;
     }
     if (
-      surfaceRayCache
+      !exact && !strict && surfaceRayCache
       && surfaceRayCache.scene === scene
       && surfaceRayCache.serial === surfaceInvalidationSerial
       && nowMs() - surfaceRayCache.at < SURFACE_RESCAN_MIN_INTERVAL_MS
@@ -367,6 +368,23 @@
     hits.sort((a, b) => Number(a.distance) - Number(b.distance));
     surfaceRayCache = { scene, raySignature, rootCount, serial: surfaceInvalidationSerial, hits, at: nowMs() };
     return hits;
+  }
+
+  // Explicit camera ray, never the muzzle-convergence ray. Share the existing
+  // filtered surface cache; confirmation can request an exact, unthrottled ray.
+  function firstSurfacePoint(raw, origin, range, exact = false) {
+    const rayOrigin = vectorFrom(raw?.origin), direction = vectorFrom(raw?.direction);
+    if (!rayOrigin || !direction || direction.lengthSq() < 1e-8 || !origin || !(range > 0)) return null;
+    direction.normalize();
+    const ray = { origin:rayOrigin, direction };
+    const along = (origin.x-rayOrigin.x)*direction.x + (origin.y-rayOrigin.y)*direction.y + (origin.z-rayOrigin.z)*direction.z;
+    const hits = cachedSurfaceHits(ray, activeScene(), exact, true);
+    // Ignore camera-side geometry behind the thrower, not surfaces above them.
+    const hit = hits.find(h => h.distance >= Math.max(0, along - 0.12));
+    if (!hit) return null;
+    const distance = Math.hypot(hit.point.x-origin.x, hit.point.y-origin.y, hit.point.z-origin.z);
+    if (distance > range) return null; // Do not silently select a farther surface through a nearer one.
+    return plainVector(hit.point);
   }
 
   function surfaceLabel(object) {
@@ -510,19 +528,15 @@
     }
   }
 
-  function rangedInteractionAimTarget(itemKey = window.RangedWeapons?.equippedRangedKey?.()) {
+  function rangedInteractionAimTarget(itemKey = window.RangedWeapons?.equippedRangedKey?.(), launchOrigin = null) {
     try {
-      if (!heldState().rangedOut) return null;
+      if (itemKey !== 'torch' && !heldState().rangedOut) return null;
+      if (itemKey === 'torch' && !launchOrigin && !window.AdventuringTools?.isThrowAiming?.()) return null;
       const def = itemKey ? window.RangedWeapons?.config?.[itemKey] : null;
       const rangeTiles = Number(def?.rangeTiles);
-      const origin = playerProjectileOrigin(rangedAimDeps || combatDeps(), itemKey);
+      const origin = vectorFrom(launchOrigin) || (itemKey === 'torch' ? window.RangedWeapons?.actorHitbox?.((rangedAimDeps || combatDeps())?.player)?.center : null) || playerProjectileOrigin(rangedAimDeps || combatDeps(), itemKey); // Prefer actual torch or actor center.
       if (!itemKey || !origin || !Number.isFinite(rangeTiles) || rangeTiles <= 0) return null;
-      // Ranged shots must hit the first real surface under the center reticle,
-      // not merely converge toward the far perspective point used for stable
-      // head/body/lunge facing. Re-root that camera-ray surface point at the
-      // exact held projectile origin; if scene targeting is unavailable, fall
-      // back to the shared horizon point so non-world/bootstrap callers still
-      // receive a deterministic aim ray.
+      // Both hatchets and torches converge from their own hand to the first reticle surface; use the shared horizon only when surface resolution fails.
       const reticleTarget = resolveInteractionAimTarget(rangeTiles, origin, { mode: 'ranged', itemKey, rangeTiles });
       if (reticleTarget) return reticleTarget;
       return sharedPerspectiveAimTarget(origin, { mode: 'ranged', itemKey, rangeTiles });
@@ -759,19 +773,20 @@
   function focusState() {
     const ranged = window.RangedWeapons;
     const held = heldState();
-    const itemKey = ranged?.equippedRangedKey?.() || null;
+    const torchAiming = window.AdventuringTools?.isThrowAiming?.() === true; // Uses the same FOV easing as a charged thrown weapon.
+    const itemKey = torchAiming ? 'torch' : ranged?.equippedRangedKey?.() || null;
     const def = itemKey ? ranged?.config?.[itemKey] : null;
     const rangedType = def?.rangedType || 'load-fire';
-    const charging = rangedType === 'thrown' && !!thrownCharge(itemKey);
-    const loaded = rangedType !== 'thrown' && !!itemKey && ranged?.isLoaded?.(itemKey) === true;
+    const charging = torchAiming || (rangedType === 'thrown' && !!thrownCharge(itemKey));
+    const loaded = !torchAiming && rangedType !== 'thrown' && !!itemKey && ranged?.isLoaded?.(itemKey) === true;
     const spyglass = window.Spyglass?.isAiming?.() === true; // Used to arbitrate the exclusive spyglass and weapon-focus camera targets.
     const spyglassCloser = window.Spyglass?.isLookingCloser?.() === true; // Adds the small secondary zoom only during the Look Closer state.
-    const active = spyglass || (held.rangedOut && !!itemKey && (charging || loaded));
+    const active = spyglass || ((torchAiming || held.rangedOut) && !!itemKey && (charging || loaded));
     return {
       active,
       spyglass,
       spyglassCloser,
-      reason: spyglass ? (spyglassCloser ? 'spyglass-look-closer' : 'spyglass-lens') : !held.rangedOut ? 'ranged-not-out' : !itemKey ? 'no-ranged-item' : charging ? 'thrown-windup' : loaded ? 'loaded' : 'not-ready',
+      reason: spyglass ? (spyglassCloser ? 'spyglass-look-closer' : 'spyglass-lens') : !torchAiming && !held.rangedOut ? 'ranged-not-out' : !itemKey ? 'no-ranged-item' : charging ? 'thrown-windup' : loaded ? 'loaded' : 'not-ready',
       itemKey,
       rangedType,
       charging,
@@ -909,6 +924,8 @@
 
   function currentInteractionAimTarget() {
     const state = heldState();
+    if (window.AdventuringTools?.isThrowAiming?.()) return plainAimTarget(rangedInteractionAimTarget('torch', window.AdventuringTools.getThrowAimOrigin?.()));
+    if (window.AdventuringTools?.isHoldingTorch?.()) return null; // A stowed combat slot cannot supply a torch's aim after release.
     if (state.rangedOut) return plainAimTarget(rangedInteractionAimTarget());
     if (state.meleeOut) return plainAimTarget(meleeInteractionAimTarget());
     return null;
@@ -920,7 +937,9 @@
     updateCameraFocus,
     restoreAuthoredCamera,
     invalidateAimTarget,
+    firstSurfacePoint,
     rangedInteractionAimRay,
+    rangedInteractionAimTarget, // Explicit item and launch origin for adventuring throws; uses the same cached world-surface resolver.
     interactionAimTarget: currentInteractionAimTarget,
     attackCameraTarget: currentInteractionAimTarget,
     captureMeleeRange,

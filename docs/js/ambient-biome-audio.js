@@ -277,7 +277,7 @@
   }
 
   function updateNow() {
-    if (disposed) return;
+    if (disposed || window.HobunjiAudioMix?.isAreaLoading?.()) return;
     const deps = gameDeps(); // Reads the initialized runtime only at the low-frequency update boundary.
     if (!deps?.player) return;
     const now = performance.now(); // Drives all four layer fades from one timestamp.
@@ -315,7 +315,7 @@
   }
 
   function retryBlockedAudio() {
-    if (disposed) return;
+    if (disposed || window.HobunjiAudioMix?.isAreaLoading?.()) return;
     updateNow();
     for (const layer of layers.values()) {
       const audio = layer.audio; // Retries only loops that currently want audible output after a user gesture.

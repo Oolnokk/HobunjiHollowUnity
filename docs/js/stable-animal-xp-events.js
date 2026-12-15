@@ -27,6 +27,7 @@
   const DEBUG_HISTORY_LIMIT = 24;
 
   let installed = false;
+  let nestActivitySubscribed = false; // Prevent duplicate XP listeners if the nest API is replaced.
   let pollTimer = null;
   let wildTreasureDeps = null;
   let lastMountTravelSample = null;
@@ -54,7 +55,7 @@
     const player = deps?.player;
     if (!player) return null;
     const area = deps.getCurrentArea?.();
-    for (const actor of deps.companionObjects || []) {
+    for (const actor of (role === 'shoulderPet' ? deps.shoulderPetObjects || deps.companionObjects : deps.companionObjects) || []) {
       if (!actor || actor.health <= 0 || actor.stableRole !== role) continue;
       if ((actor.master || player) !== player) continue;
       if (area && actor.areaId && actor.areaId !== area) continue;
@@ -124,10 +125,12 @@
       || target.isBandit === true
       || target.hostile === true
       || target.isHostile === true
+      || target.def?.hostile === true // Central death removes ordinary wildlife from the live roster first.
       || denMotherTarget(target);
   }
 
   function handleEnemyDefeat(target) {
+    if (window.PlayerDowned?.isTeamKill && !window.PlayerDowned.isTeamKill(target)) return false; // NPC-only kills cannot train the player's animals.
     if (!enemyTarget(target)) return false;
     const denMother = denMotherTarget(target);
     awardRole('companion', XP.enemyDefeat + (denMother ? XP.denMotherBonus : 0), denMother ? 'defeated den-mother' : 'defeated enemy');
@@ -140,7 +143,7 @@
     if (!api || api.__stableAnimalXpEventsWrapped || typeof api.begin !== 'function') return api;
     const original = api.begin;
     api.begin = function stableAnimalXpDeath(target, ...args) {
-      handleEnemyDefeat(target);
+      if (!window.PlayerDowned?.recordDamageContribution) handleEnemyDefeat(target); // Legacy isolated contexts only; live game awards at the authoritative death transition.
       return original.call(this, target, ...args);
     };
     api.__stableAnimalXpEventsWrapped = true;
@@ -221,10 +224,30 @@
     if (!api || api.__stableAnimalXpEventsWrapped) return api;
     if (typeof api.updateFogAroundPlayer === 'function') {
       const originalFog = api.updateFogAroundPlayer;
+      let localeCache = null; // { revision, keys } for the guarded locale-only save revision.
       api.updateFogAroundPlayer = function stableAnimalXpFog(...args) {
-        // Runs every frame in the wilderness. The full save meta is only
-        // parsed when the fog update actually rewrote it -- identical stored
-        // strings mean identical discovered-locale sets (nothing added).
+        // Runs every frame in the wilderness. Reading the save string itself
+        // (localStorage.getItem) twice a frame cost ~5.7 ms per frame on a
+        // 3 MB save. The storage guard's locale revision only advances when
+        // a write changes some discoveredLocales section, so the save is read
+        // and parsed only at the first call and after such a change.
+        const localeRevision = () => window.HobunjiStorageQuota?.getSaveMetaLocaleRevision?.();
+        const revisionBefore = localeRevision();
+        if (revisionBefore !== undefined) {
+          if (!localeCache || localeCache.revision !== revisionBefore) localeCache = { revision: revisionBefore, keys: discoveredLocaleKeys() };
+          const result = originalFog.apply(this, args);
+          const revisionAfter = localeRevision();
+          if (revisionAfter === revisionBefore || revisionAfter === undefined) return result;
+          const before = localeCache.keys;
+          const after = discoveredLocaleKeys();
+          localeCache = { revision: revisionAfter, keys: after };
+          let added = 0;
+          for (const key of after) if (!before.has(key)) added++;
+          if (added) awardRole('mount', XP.locationDiscovery * added, `discovered ${added} location${added === 1 ? '' : 's'}`);
+          return result;
+        }
+        // Unguarded storage (tests, previews): compare the stored strings.
+        // Identical strings mean identical discovered-locale sets.
         const beforeRaw = readSaveMetaRaw();
         const result = originalFog.apply(this, args);
         const afterRaw = readSaveMetaRaw();
@@ -301,7 +324,20 @@
 
   function patchDenNestSystem(api) {
     if (!api || api.__stableAnimalXpEventsWrapped || typeof api.updateNestInteraction !== 'function') return api;
-    const originalUpdate = api.updateNestInteraction;
+    // Production already emits nest_stolen after the durable pickup commits.
+    // Subscribe once instead of running a second nest layout + aim query every frame.
+    if (typeof window.HobunjiActivityEvents?.on === 'function') {
+      if (!nestActivitySubscribed) {
+        window.HobunjiActivityEvents.on(event => {
+          if (event?.type === 'nest_stolen') awardRole('companion', XP.nestTheft, event.liveBirth ? 'stole den baby' : 'stole den egg');
+        });
+        nestActivitySubscribed = true;
+      }
+      api.__stableAnimalXpEventsWrapped = true;
+      debug.hooks.nestTheft = true;
+      return api;
+    }
+    const originalUpdate = api.updateNestInteraction; // Compatibility for isolated tools without the activity bus.
     api.updateNestInteraction = function stableAnimalXpNestUpdate(...args) {
       const nest = api.currentAimedNest?.() || null;
       const before = Number(nest?.remaining);

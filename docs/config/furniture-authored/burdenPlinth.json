@@ -20,6 +20,8 @@
   "parts": [
     {
       "id": "burden_plinth_base",
+      "materialLighting": "unlit",
+      "walkableElevation": true,
       "kind": "box",
       "name": "Heavy Footing",
       "transform": {
@@ -65,6 +67,8 @@
     },
     {
       "id": "burden_plinth_lower",
+      "materialLighting": "unlit",
+      "walkableElevation": true,
       "kind": "box",
       "name": "Heavy Lower Block",
       "transform": {

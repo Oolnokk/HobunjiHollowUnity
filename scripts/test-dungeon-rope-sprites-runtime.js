@@ -81,9 +81,11 @@ vm.runInContext(read('docs/js/furniture-surface-png-runtime.js'),context);
   art.updateRopePlane(plane,anchor,bob,null);
   assert(Math.abs(plane.geometry.parameters.width-imageW/imageH)<1e-8);
   assert.equal(plane.material.transparent,true);
+  assert.equal(plane.userData.noOutline,true,'rope PNG must not be covered by a solid shell');
   assert.equal(plane.scale.y,2);
   const tip=plane.ropeBrushTip; // The textured child replaces the visible sphere, but the ruin can keep its original raycast proxy.
   assert(tip && plane.children.includes(tip),'brush end is parented directly to the rope plane');
+  assert.equal(tip.userData.noOutline,true,'brush PNG must also skip generated outlines');
   assert.equal(tip.material.map,plane.material.map,'both planes reuse the identical rope PNG texture');
   assert.equal(tip.frustumCulled,true,'off-screen rope ends are culled instead of drawing for every rope');
   assert.equal(tip.renderOrder,plane.renderOrder,'rope tip does not overpaint nearer sprites via a global render-order override');
@@ -135,8 +137,23 @@ vm.runInContext(read('docs/js/furniture-surface-png-runtime.js'),context);
   assert.equal(plane.matrixRefreshes,2,'renderer matrix refreshed after billboard turn');
   assert.equal(tip.matrixRefreshes,2,'brush child inherits the refreshed camera-facing transform');
   const net=art.createNetFrustum();
+  assert.equal(net.userData.noOutline,true,'net gaps must not receive solid shell ink');
   assert.equal(net.geometry.getAttribute('position').count,24,'four faces, two triangles each');
   assert.equal(net.geometry.getAttribute('uv').count,24);
+  assert.equal(net.userData.dungeonNetBottomScale,.28,'hanging nets retain their tapered payload cradle');
+  const prizeNet=art.createNetFrustum(1.36,1.36,1.75,1);
+  const prizeVerts=prizeNet.geometry.getAttribute('position');
+  const topX=[],bottomX=[],topZ=[],bottomZ=[];
+  for(let i=0;i<prizeVerts.count;i++){
+    if(Math.abs(prizeVerts.getY(i))<1e-6){topX.push(prizeVerts.getX(i));topZ.push(prizeVerts.getZ(i));}
+    if(Math.abs(prizeVerts.getY(i)+1.75)<1e-6){bottomX.push(prizeVerts.getX(i));bottomZ.push(prizeVerts.getZ(i));}
+  }
+  assert.equal(prizeNet.userData.dungeonNetBottomScale,1,'the optional treasure uses a vertical enclosure');
+  assert(Math.abs(Math.max(...topX)-Math.min(...topX)-(Math.max(...bottomX)-Math.min(...bottomX)))<1e-5,
+    'rope art holds full width at the physical room floor, preventing chest clipping');
+  assert(Math.abs(Math.max(...topZ)-Math.min(...topZ)-(Math.max(...bottomZ)-Math.min(...bottomZ)))<1e-5,
+    'rope art also holds full depth at the physical room floor');
+  assert.equal(prizeNet.material.map,net.material.map,'standing and hanging net panels share the original rope atlas');
   assert.equal(net.material.map.wrapS,THREE.ClampToEdgeWrapping);
   assert.equal(net.material.map.wrapT,THREE.ClampToEdgeWrapping);
   assert.equal(drawCalls.length,8,'five lengthwise and three cross-rope sprite draws');

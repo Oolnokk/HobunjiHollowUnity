@@ -27,6 +27,7 @@
     loads: 0,
     lastItemKey: null,
     lastAction: null,
+    lastNestOwner: null, // Reports the persistence route selected by the latest nest acquisition.
     errors: [],
   }; // Used by mobile-safe diagnostics when console access is unavailable.
 
@@ -149,16 +150,123 @@
   }
 
   function queuePersistedGenotype(itemKey, genotype) {
-    if (!itemKey || !genotype || !ensureLoaded()) return;
-    const copy = clonePlain(genotype);
-    if (!copy) return;
-    (queues[itemKey] || (queues[itemKey] = [])).push(copy);
+    if (!itemKey || !genotype) return; // A generic item without inherited genes has no lineage record to commit.
+    if (!ensureLoaded()) return false; // A wild offspring must not be removed from its nest without a valid saved character identity.
+    const copy = clonePlain(genotype); // The persisted copy is the only lineage state saved into the member record.
+    if (!copy) return false;
+    const list = queues[itemKey] || (queues[itemKey] = []); // Pending wild offspring remain ordered by acquisition for legacy Farm consumers.
+    list.push(copy);
     groupCache.delete(itemKey);
+    if (!saveQueues()) {
+      list.pop(); // Undo a failed durable write so the next pickup does not acquire a phantom genetic unit.
+      if (!list.length) delete queues[itemKey];
+      groupCache.delete(itemKey);
+      debug.errors.push('queue: failed to persist ' + itemKey + '; nest pickup may retry safely');
+      debug.lastAction = 'queue-failed';
+      return false;
+    }
     debug.queued++;
     debug.lastItemKey = itemKey;
     debug.lastAction = 'queue';
-    saveQueues();
-    window.__farmLog?.(`[genotype] persisted carried lineage for ${itemKey} (${queues[itemKey].length} queued)`, 'wildlife');
+    window.CompendiumDiscovery?.offspring?.(itemKey, copy); // Only after the lineage write succeeded.
+    window.__farmLog?.('[genotype] persisted carried lineage for ' + itemKey + ' (' + list.length + ' queued)', 'wildlife');
+    return true;
+  }
+
+  function ruinBroodRemaining(key) {
+    const ids=currentIds(); // Same world identity as the atomic nest transaction.
+    const world=(loadMeta()?.worlds||[]).find(entry=>entry.id===ids.worldId);
+    const value=world?.skeeriBroods?.[key];
+    return Number.isSafeInteger(value)&&value>=0?value:null;
+  }
+
+  function acquireNestItem(itemKey, genotype, inventory, { areaId = '', liveBirth = false, remaining = 0, ruinBroodKey = null } = {}) {
+    // One saved metadata write owns the new bag unit, its inherited bloodline, and the cave's reduced clutch.
+    // Independent writes can leave a phantom baby, or duplicate an already collected one, after a quota failure.
+    const liveCount = inventory?.[itemKey] ?? 0; // The live bag can change between saves, including when livestock is moved out of the Pack.
+    if (!debug.installed || !ensureLoaded() || !itemKey || !inventory || typeof inventory !== 'object' ||
+        !Number.isSafeInteger(liveCount) || liveCount < 0 ||
+        liveCount >= (window.InventoryStacks?.MAX_TOTAL ?? Number.MAX_SAFE_INTEGER) || !Number.isSafeInteger(remaining) || remaining < 0) {
+      debug.errors.push('nest-acquire: identity, installation, reward, live bag or clutch count invalid');
+      return false;
+    }
+    const ids = currentIds(); // The active world/member identity must match the same character that owns the live bag.
+    const meta = loadMeta(); // Fresh canonical save; never base this transaction on a stale cached copy.
+    const world = (meta?.worlds || []).find(entry => entry.id === ids.worldId);
+    const member = world?.members?.[ids.characterId];
+    if (!world || !member) {
+      debug.errors.push('nest-acquire: active world/member record missing');
+      return false;
+    }
+    const copy = genotype == null ? null : clonePlain(genotype); // The exact den-family genes, if present.
+    if (genotype != null && (!copy || typeof copy !== 'object')) {
+      debug.errors.push('nest-acquire: invalid inherited genotype for ' + itemKey);
+      return false;
+    }
+    const saved = serializedQueues(); // Candidate lineage queue; the live queue remains unchanged until storage succeeds.
+    if (copy) (saved[itemKey] || (saved[itemKey] = [])).push(copy);
+    if (Object.keys(saved).length) member[MEMBER_FIELD] = saved;
+    else delete member[MEMBER_FIELD];
+    member.nonGearInventory = member.nonGearInventory && typeof member.nonGearInventory === 'object'
+      ? member.nonGearInventory : {};
+    const nextCount = liveCount + 1; // The cave clutch comparison below guards against collecting the same baby twice.
+    member.nonGearInventory[itemKey] = nextCount; // Commit the exact live bag count in the SAME metadata write as its genes.
+    const isCavern = typeof areaId === 'string' && areaId.startsWith('map_i_den_'); // Ordinary cave clutch records live on the world.
+    const isTzatzulNest = window.TzatzulNestInterior?.isNestMap?.(areaId) === true; // Authored nests have an independent member-scoped persistence owner.
+    debug.lastNestOwner = ruinBroodKey ? 'skeeri-brood' : isTzatzulNest ? 'tzatzul-encounter' : isCavern ? 'den-turnover' : 'other';
+    if (ruinBroodKey) {
+      if(!liveBirth||areaId!=='map_i_dev_random_ruin'||itemKey!==window.SkeeriLivestockRegistration?.BABY_ITEM||
+         typeof ruinBroodKey!=='string'||!ruinBroodKey.startsWith('skeeri:ruin-eggs:'+ids.worldId+':'))return false;
+      const broods=world.skeeriBroods||(world.skeeriBroods={}); // World-owned count, committed together with member inventory and genes.
+      if(!copy||remaining>2)return false;
+      let previous=broods[ruinBroodKey];
+      if(previous==null){ // Honor old per-room counts before the first atomic save migrates the brood.
+        try{const legacy=localStorage.getItem(ruinBroodKey);if(legacy?.startsWith('n:'))previous=Number(legacy.slice(2));}catch{return false;}
+      }
+      if(previous!=null&&previous!==remaining+1)return false;
+      broods[ruinBroodKey]=remaining;
+    } else if (isTzatzulNest) {
+      if (copy || liveBirth || window.TzatzulNestEncounter?.stageEggCollection?.(member, areaId, itemKey, remaining) !== true) {
+        debug.errors.push('nest-acquire: Tzatzul clutch transaction rejected for ' + areaId);
+        return false;
+      }
+    } else if (isCavern) {
+      const record = world.denTurnover?.records?.find(entry => entry?.cavernMapId === areaId); // Existing cave identity is required to prevent a collected baby respawning after reload.
+      if (!record) {
+        debug.errors.push('nest-acquire: saved cave turnover record missing for ' + areaId);
+        return false;
+      }
+      if (record.clutch?.itemKey && record.clutch.itemKey !== itemKey) {
+        debug.errors.push('nest-acquire: saved clutch species/item does not match ' + itemKey + ' in ' + areaId);
+        return false;
+      }
+      if (record.clutch?.remaining != null && Number(record.clutch.remaining) !== remaining + 1) {
+        debug.errors.push('nest-acquire: saved clutch count mismatch in ' + areaId + ': saved=' + record.clutch.remaining + ', expected=' + (remaining + 1));
+        return false;
+      }
+      record.clutch = {
+        remaining,
+        itemKey, liveBirth: !!liveBirth, genotype: copy || genotype || null,
+      }; // The cave can no longer regenerate a baby whose count and lineage were committed.
+    }
+    try {
+      localStorage.setItem(SAVE_META_KEY, JSON.stringify(meta)); // localStorage.setItem replaces the entire record or throws without replacing it.
+    } catch (error) {
+      debug.errors.push('nest-acquire: ' + (error?.message || String(error)));
+      debug.lastAction = 'nest-acquire-failed';
+      return false;
+    }
+    inventory[itemKey] = nextCount;
+    if (copy) (queues[itemKey] || (queues[itemKey] = [])).push(copy); // Only update same-session grouping after the durable write is confirmed.
+    groupCache.delete(itemKey);
+    debug.queued += copy ? 1 : 0;
+    debug.saves++;
+    debug.lastItemKey = itemKey;
+    debug.lastAction = 'nest-acquire';
+    window.CompendiumDiscovery?.offspring?.(itemKey, copy); // Atomic pickup committed, not a failed or previewed nest.
+    try { window.__farmLog?.('[genotype] committed den pickup for ' + itemKey + ', saved count=' + nextCount + ', cave=' + (isCavern ? areaId : 'other'), 'wildlife'); }
+    catch (_) { /* A diagnostic sink must never turn an already-committed pickup into a retry. */ }
+    return true;
   }
 
   function seedOriginalQueueIfNeeded(itemKey) {
@@ -209,8 +317,48 @@
     return groups;
   }
 
-  function consumeVariant(itemKey, variant, availableTotal, consumeUnit) {
-    if (!ensureLoaded() || typeof consumeUnit !== 'function' || typeof variant !== 'string') return { ok:false };
+  let stagedOffering = null; // Only live during the synchronous, shared member-save transaction.
+  function captureStagedOffering(member) {
+    if (!stagedOffering) return;
+    if (currentIds().identity !== stagedOffering.identity) throw new Error('Staged lineage identity changed');
+    const saved = serializedQueues();
+    if (Object.keys(saved).length) member[MEMBER_FIELD] = saved;
+    else delete member[MEMBER_FIELD];
+  }
+
+  // Stage a purchased lineage in the same canonical member snapshot as the wallet,
+  // bag and merchant stock. The merchant owns rolling back its live count and gold.
+  function commitAcquisition(itemKey, genotype, finalizePurchase) {
+    if (!itemKey || !genotype || typeof finalizePurchase !== 'function' || stagedOffering ||
+        !ensureLoaded() || injectedIntoFarmAnimals.has(itemKey)) return false;
+    const copy = clonePlain(genotype); // Separate immutable carried genes from the merchant/escort object.
+    if (!copy) return false;
+    const list = queues[itemKey] || (queues[itemKey] = []);
+    list.push(copy);
+    groupCache.delete(itemKey);
+    let persisted = false;
+    try {
+      stagedOffering = { identity: activeIdentity };
+      persisted = finalizePurchase() === true;
+    } catch (error) { debug.errors.push('purchase: ' + String(error?.message || error)); }
+    finally { stagedOffering = null; }
+    if (!persisted) {
+      list.pop();
+      if (!list.length) delete queues[itemKey];
+      groupCache.delete(itemKey);
+      debug.lastAction = 'purchase-save-failed';
+      return false;
+    }
+    debug.queued++;
+    debug.lastItemKey = itemKey;
+    debug.lastAction = 'purchase';
+    try { window.CompendiumDiscovery?.offspring?.(itemKey, copy); }
+    catch (error) { debug.errors.push('purchase-discovery: ' + String(error?.message || error)); }
+    return true;
+  }
+
+  function consumeVariant(itemKey, variant, availableTotal, consumeUnit, finalizeOffering) {
+    if (typeof finalizeOffering !== 'function' || stagedOffering || !ensureLoaded() || typeof consumeUnit !== 'function' || typeof variant !== 'string') return { ok:false };
     const groups = groupsFor(itemKey, availableTotal); // Offerings and Farm use the same exact-genotype grouping authority.
     if (!groups?.some(group => group.variant === variant && group.count > 0) || injectedIntoFarmAnimals.has(itemKey)) return { ok:false };
     const list = queues[itemKey] || []; // Used to remove only the chosen genotype after the exact quality unit has been debited.
@@ -218,13 +366,25 @@
     if (variant !== 'generic' && index < 0) return { ok:false };
     if (variant === 'generic' && Math.max(0,Math.floor(Number(availableTotal)||0)) <= list.length) return { ok:false };
     if (consumeUnit() !== true) return { ok:false }; // No trait metadata is lost when the inventory/quality debit fails.
-    const genotype = index >= 0 ? clonePlain(list.splice(index,1)[0]) : null; // Retain the released animal's actual inherited traits for wildlife placement.
+    const removedGene = index >= 0 ? list.splice(index,1)[0] : null; // Retain exact FIFO position for a failed transaction.
+    const genotype = clonePlain(removedGene);
     if (!list.length) delete queues[itemKey];
     groupCache.delete(itemKey);
+    let persisted = false;
+    try {
+      stagedOffering = { identity:activeIdentity };
+      persisted = finalizeOffering(genotype) === true; // The canonical member serializer includes captureStagedOffering in this write.
+    } catch (error) { debug.errors.push('offering: '+String(error?.message || error)); }
+    finally { stagedOffering = null; }
+    if (!persisted) {
+      if (removedGene) { list.splice(index,0,removedGene); queues[itemKey] = list; }
+      groupCache.delete(itemKey);
+      debug.lastAction = 'festival-offering-save-failed';
+      return { ok:false,saveFailed:true }; // The caller owns refunding the quality/count debit.
+    }
     debug.consumed++;
     debug.lastItemKey = itemKey;
     debug.lastAction = 'festival-offering';
-    saveQueues({ consumedItemKey:itemKey }); // Saves lineage and bag count together, as existing Farm deployment does.
     return { ok:true,genotype };
   }
 
@@ -253,32 +413,6 @@
     return result;
   }
 
-  function patchCompendiumPersistenceNote(root = document) {
-    const nodes = root.querySelectorAll?.('.compendium-notes li') || [];
-    for (const node of nodes) {
-      if (!node.textContent?.startsWith('Important: the exact stolen genotype is currently carried in a same-session queue')) continue;
-      node.textContent = 'The exact stolen genotype is saved with your character in this world, so saving/reloading before deploying the egg or baby preserves that bloodline.';
-    }
-  }
-
-  function installCompendiumCorrection() {
-    patchCompendiumPersistenceNote();
-    const observer = new MutationObserver(records => {
-      for (const record of records) {
-        for (const node of record.addedNodes) {
-          if (node.nodeType !== Node.ELEMENT_NODE) continue;
-          patchCompendiumPersistenceNote(node);
-          if (node.matches?.('#mpCompendium, .compendium-content')) patchCompendiumPersistenceNote(node);
-        }
-      }
-    });
-    // #mpCompendium/.compendium-content only ever get inserted inside
-    // #menuPanel (static markup, present from load), so watching
-    // document.documentElement's entire page meant any unrelated DOM
-    // insertion anywhere queued this scan for no reason.
-    observer.observe(document.getElementById('menuPanel') || document.documentElement, { childList: true, subtree: true });
-  }
-
   function install() {
     debug.installAttempts++;
     const farmAnimals = window.FarmAnimals;
@@ -304,18 +438,33 @@
     return true;
   }
 
+  function ensureReady() {
+    if (!window.SceneReadyPoller?.ensureInstalled) return install();
+    return window.SceneReadyPoller.ensureInstalled('livestock-genotype-persistence', install, {timeoutMs:INSTALL_RETRY_TIMEOUT_MS,intervalMs:INSTALL_RETRY_MS});
+  }
+
   window.LivestockItemGenotypePersistence = {
-    install,
+    install: ensureReady,
     groupsFor,
-    consumeVariant,
+    consumeVariant, captureStagedOffering, commitAcquisition,
+    acquireNestItem, ruinBroodRemaining,
     flush: saveQueues,
     reload() { activeIdentity = null; return ensureLoaded(); },
     getDebug() {
       ensureLoaded();
+      const ids = currentIds(); // Identifies the saved character whose Pack count should back each retained bloodline.
+      const member = (loadMeta()?.worlds || []).find(world => world.id === ids.worldId)?.members?.[ids.characterId];
+      const savedBag = member?.nonGearInventory || {}; // Read-only forensic check: never mint missing babies automatically.
+      const unbackedLineages = Object.fromEntries(Object.entries(queues).flatMap(([itemKey, list]) => {
+        const backed = Math.max(0, Math.floor(Number(savedBag[itemKey]) || 0));
+        const excess = Math.max(0, list.length - backed);
+        return excess ? [[itemKey, { queuedGenes: list.length, savedInventory: backed, missingBagUnits: excess }]] : [];
+      })); // Mobile Pixel Probe can identify old vanished offspring if their genotype FIFO survived.
       return {
         ...debug,
         queuedNow: queuedCount(),
         queues: serializedQueues(),
+        unbackedLineages,
         errors: [...debug.errors],
       };
     },
@@ -333,13 +482,5 @@
     },
   };
 
-  installCompendiumCorrection();
-
-  if (!install()) {
-    // Same script-order race every other late-loaded module hits (FarmAnimals
-    // may not be installed yet) -- retried via the shared SceneReadyPoller
-    // (see its own header comment) rather than another one-off setInterval.
-    window.SceneReadyPoller.pollUntilReady(install, INSTALL_RETRY_TIMEOUT_MS, INSTALL_RETRY_MS);
-    document.addEventListener('DOMContentLoaded', install, { once: true });
-  }
+  if (!ensureReady()) document.addEventListener('DOMContentLoaded', ensureReady, { once: true });
 })();

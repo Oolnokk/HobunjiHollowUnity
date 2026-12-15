@@ -1,0 +1,240 @@
+{
+  "schema": "hobunji_furniture_authored_runtime.v1",
+  "key": "mineKeystoneTerminal",
+  "id": "mineKeystoneTerminal",
+  "name": "Mine Keystone Terminal",
+  "sourceSchema": "hobunji_furniture_surface_author.v58",
+  "notes": "Variant of stonePedestal for the mine keystone chambers. Dark grey stone. The display slab's top carries a glowing Tankan cipher (replaced per tier at runtime by MineKeystoneChamber).",
+  "footprint": {
+    "w": 1,
+    "d": 1
+  },
+  "parts": [
+    {
+      "id": "pedestal_base0",
+      "kind": "box",
+      "name": "Pedestal Plinth",
+      "transform": {
+        "x": 0,
+        "y": 0.05,
+        "z": 0,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.78,
+        "sy": 0.1,
+        "sz": 0.78
+      },
+      "color": "#38383b",
+      "wonkiness": 0.008,
+      "materialRole": "stone",
+      "materialTexture": "carved_smooth.png",
+      "materialLighting": "unlit",
+      "materialUvMapping": "connected-surface-stretch",
+      "materialUvMaxPatchWorldSize": 6,
+      "materialFillEnabled": true,
+      "materialFillMode": "always",
+      "materialFillColor": "#38383b"
+    },
+    {
+      "id": "pedestal_base1",
+      "kind": "box",
+      "name": "Pedestal Step",
+      "transform": {
+        "x": 0,
+        "y": 0.14,
+        "z": 0,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.64,
+        "sy": 0.08,
+        "sz": 0.64
+      },
+      "color": "#454548",
+      "topScaleX": 0.94,
+      "topScaleZ": 0.94,
+      "wonkiness": 0.008,
+      "materialRole": "stone",
+      "materialTexture": "carved_smooth.png",
+      "materialLighting": "unlit",
+      "materialUvMapping": "connected-surface-stretch",
+      "materialUvMaxPatchWorldSize": 6,
+      "materialFillEnabled": true,
+      "materialFillMode": "always",
+      "materialFillColor": "#454548"
+    },
+    {
+      "id": "pedestal_body",
+      "kind": "legSquare",
+      "name": "Pedestal Body",
+      "transform": {
+        "x": 0,
+        "y": 0.43,
+        "z": 0,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.46,
+        "sy": 0.5,
+        "sz": 0.46
+      },
+      "color": "#454548",
+      "topScaleX": 0.88,
+      "topScaleZ": 0.88,
+      "bottomScaleX": 1.04,
+      "bottomScaleZ": 1.04,
+      "wonkiness": 0.013,
+      "materialRole": "stone",
+      "materialTexture": "carved_smooth.png",
+      "materialLighting": "unlit",
+      "materialUvMapping": "connected-surface-stretch",
+      "materialUvMaxPatchWorldSize": 6,
+      "materialFillEnabled": true,
+      "materialFillMode": "always",
+      "materialFillColor": "#454548"
+    },
+    {
+      "id": "pedestal_neck",
+      "kind": "box",
+      "name": "Pedestal Neck",
+      "transform": {
+        "x": 0,
+        "y": 0.71,
+        "z": 0,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.56,
+        "sy": 0.08,
+        "sz": 0.56
+      },
+      "color": "#525255",
+      "wonkiness": 0.008,
+      "materialRole": "stone",
+      "materialTexture": "carved_smooth.png",
+      "materialLighting": "unlit",
+      "materialUvMapping": "connected-surface-stretch",
+      "materialUvMaxPatchWorldSize": 6,
+      "materialFillEnabled": true,
+      "materialFillMode": "always",
+      "materialFillColor": "#525255"
+    },
+    {
+      "id": "pedestal_top",
+      "kind": "box",
+      "name": "Display Slab",
+      "transform": {
+        "x": 0,
+        "y": 0.8,
+        "z": 0,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.76,
+        "sy": 0.1,
+        "sz": 0.76
+      },
+      "color": "#525255",
+      "topScaleX": 0.96,
+      "topScaleZ": 0.96,
+      "wonkiness": 0.008,
+      "materialRole": "stone",
+      "materialTexture": "carved_smooth.png",
+      "materialLighting": "unlit",
+      "materialUvMapping": "connected-surface-stretch",
+      "materialUvMaxPatchWorldSize": 6,
+      "materialFillEnabled": true,
+      "materialFillMode": "always",
+      "materialFillColor": "#525255"
+    }
+  ],
+  "recognizedSurfaces": [
+    {
+      "id": "pedestal_top:surface:top",
+      "partId": "pedestal_top",
+      "recognizedType": "upward top",
+      "faceIndices": [
+        4,
+        5
+      ],
+      "area": 0.5776,
+      "localCentroid": [
+        0,
+        0.05,
+        0
+      ],
+      "localNormal": [
+        0,
+        1,
+        0
+      ],
+      "basisU": [
+        1,
+        0,
+        0
+      ],
+      "basisV": [
+        0,
+        0,
+        -1
+      ],
+      "bounds": {
+        "minU": -0.38,
+        "maxU": 0.38,
+        "minV": -0.38,
+        "maxV": 0.38
+      },
+      "label": "Display Top",
+      "role": "none"
+    }
+  ],
+  "decals": [
+    {
+      "id": "cipher",
+      "name": "Terminal Cipher",
+      "sourceType": "tankanText",
+      "surfaceId": "pedestal_top:surface:top",
+      "surfacePartId": "pedestal_top",
+      "surfaceType": "upward top",
+      "surfaceFaces": [
+        4,
+        5
+      ],
+      "imageSource": null,
+      "imageName": "",
+      "tankanText": "Cipher placeholder replaced per tier at runtime",
+      "tankanSettingsVersion": 3,
+      "tankanColumnSpacing": 0,
+      "tankanGlyphAdvance": 1,
+      "tankanGlyphSizeX": 1,
+      "tankanGlyphSizeY": 1,
+      "tankanColor": "#ffffff",
+      "offsetU": 0,
+      "offsetV": 0,
+      "rotationDeg": 0,
+      "normalOffset": 0.004,
+      "opacity": 1,
+      "visible": true,
+      "glow": {
+        "off": [
+          "#6fe3ff"
+        ],
+        "on": [
+          "#6fe3ff"
+        ],
+        "cycleSeconds": 2
+      },
+      "width": 0.9,
+      "height": 0.9
+    }
+  ],
+  "decalAuthoring": {
+    "version": 4
+  },
+  "seatAnchors": [],
+  "particleEmitters": [],
+  "processingWarps": [],
+  "processTimelines": [],
+  "stompAttachPoints": []
+}

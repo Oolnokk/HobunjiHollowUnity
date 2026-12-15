@@ -1,17 +1,25 @@
 (() => {
   'use strict';
 
-  if (Number(window.TemplePrayerRestBlessings?.version) >= 3) return;
+  if (Number(window.TemplePrayerRestBlessings?.version) >= 4) return;
 
-  const VERSION = 3;
+  const VERSION = 4;
   const SAVE_FIELD = 'templePrayerRestBlessings'; // Stored on the active character so prayer/rest timers survive reloads with that character.
   const PRAYER_DURATION_HOURS = 7 * 24; // Used by all three temple prayers: one full in-game week.
-  const WELL_RESTED_DURATION_HOURS = 16; // Used after a completed farmhouse-bed Sleep passage.
+  const WELL_RESTED_DURATION_HOURS = 24; // One full in-game day of stronger player buffs, awarded only after eight actual sleep hours.
+  const RESTED_DURATION_HOURS = 3; // Short sleep or seated Wait postpones yawns for three game hours without granting Well Rested stat bonuses.
+  const WELL_RESTED_MIN_SLEEP_HOURS = 8; // Enforces real eight-hour sleep, including the legacy animated-bed path.
+  const SLEEP_HOUR_EPSILON = 1e-6; // Absorbs raw calendar-fraction rounding at exact 8h, not genuine short sleep.
+  const RESTED_DESCRIPTION = 'Prevents hourly fatigue yawns. Does not grant the additional Well Rested stat bonuses.'; // The Rested preview and HUD use one explanation.
+  const WELL_RESTED_DESCRIPTION = '+8% movement speed; +30% Stamina recovery; food and potion strength gains 1 extra stack per 3 stacks (rounded down); prevents hourly fatigue yawns.'; // The Well Rested preview and HUD use one explanation.
+  const RESTED_PREVIEW_DESCRIPTION = 'Prevents hourly fatigue yawns.'; // Short UI wording; the HUD retains its complete tooltip.
+  const WELL_RESTED_PREVIEW_DESCRIPTION = 'Prevents fatigue yawns; +8% movement speed; +30% stamina recovery; +1/3 food and potion buff strength (whole stacks round down).'; // All effects fit below the hour count without displacing the slider.
+  const RESTED_BENEFIT = Object.freeze({ label: 'Rested', durationHours: RESTED_DURATION_HOURS, description: RESTED_DESCRIPTION, previewDescription: RESTED_PREVIEW_DESCRIPTION }); // Both the UI and HUD read one source of rest-tier values.
+  const WELL_RESTED_BENEFIT = Object.freeze({ label: 'Well Rested', durationHours: WELL_RESTED_DURATION_HOURS, description: WELL_RESTED_DESCRIPTION, previewDescription: WELL_RESTED_PREVIEW_DESCRIPTION }); // Bed-exclusive buff details stay with their gameplay owner.
   const ACTION_ID = 'temple_pray'; // Used by Action 3 while the player is seated in a temple pew on Anan.
   const ACTION_BUTTON_ID = 'btnAction3'; // Leaves Action 1 Stand and Action 2 Wait untouched while seated.
-  const OWNED_BED_SLEEP_PENDING_KEY = '__hobunjiOwnedBedSleepPending'; // One-shot token armed only by the player's real bed Sleep interaction.
-  const DOT_AFFLICTIONS = new Set(['bleedingHealth', 'poisonedHealth', 'burningHealth', 'kindlingHealth', 'corrodedHealth']); // Narshangetic resistance applies only to Health DoT buildup, not every Damage-family affliction.
-  const CHANGE_SUMMARY = 'Temple prayer recognizes live benches, restores blessings after character selection, and supports controller Back and Escape; copied diagnostics show eligibility and saved character.'; // Shown in mobile-readable diagnostics.
+  const DOT_AFFLICTIONS = new Set(['bleedingHealth', 'burningHealth', 'kindlingHealth', 'corrodedHealth']); // Narshangetic resistance applies only to Health DoT buildup, not every Damage-family affliction.
+  const CHANGE_SUMMARY = 'Anan prayer recognizes long pews and transformed seat handoffs. Rested: three in-game hours without yawning after any positive Sleep or seated Wait; Well Rested: 24h bonuses only after eight hours of sleep.'; // Shown in mobile-readable diagnostics.
 
   const PRAYERS = Object.freeze({
     naoine: Object.freeze({ id: 'naoine', name: "Nao'ine Prayer", icon: '🌿', healingMultiplier: 1.20, skillStacks: Object.freeze({ foraging: 3, farming: 3 }), description: '+20% healing; +3 Foraging and Farming.' }),
@@ -19,13 +27,14 @@
     narshangetic: Object.freeze({ id: 'narshangetic', name: 'Narshangetic Prayer', icon: '🐟', afflictionRecoveryMultiplier: 1.35, dotApplicationMultiplier: 0.70, skillStacks: Object.freeze({ fishing: 3 }), description: '+35% affliction recovery; 30% less DoT buildup; +3 Fishing.' }),
   });
 
-  let state = { prayer: null, wellRested: null }; // Current character-scoped blessing state read by every runtime modifier below.
+  let state = { prayer: null, rested: null, wellRested: null }; // Character-scoped prayer, light fatigue relief and full Well Rested bonus.
   let stateCharacterId = null; // Hydrates late-selected characters once and prevents saving a previous character's blessings into another record.
   let actionSnapshot = null; // Original Action 3 presentation restored when the Pray prompt is no longer valid.
   let actionInjected = false; // Prevents repeated snapshots while the prompt sync loop is active.
   let lastPromptEligible = false; // Exposed in diagnostics to make mobile day/seat failures visible.
   let lastPrayerWeekday = null; // Exposed in diagnostics to show the calendar weekday used for prayer eligibility.
-  let lastRestSource = null; // Exposed in diagnostics to prove Well Rested came from the player-bed token.
+  let lastRestSource = null; // Exposed in diagnostics to prove Well Rested came from the participant's bed.
+  let lastRestCompletionId = 0; // Highest passage completion this player was AWARDED for (a zero-hour passage awards nothing and is not recorded): a repeated delivery of one passage cannot award twice.
   let lastError = null; // Captures nonfatal hook/storage errors for the in-game debug report.
   let resourceHooksInstalled = false; // Ensures ResourceSystem wrappers install once after late game boot.
   let cookingHookInstalled = false; // Ensures food/skill stack wrapping installs once.
@@ -38,7 +47,7 @@
 
   function currentGameHour() {
     if (!window.CalendarSystem || window.CalendarSystem.isInitialized?.() === false) return NaN; // Parser-time loading precedes game.js calendar injection; preserve saved timers until the clock is ready.
-    const snap = window.CalendarSystem?.timeDebugSnapshot?.(); // Uses the calendar's monotonic raw day/time so timers survive month/season boundaries.
+    const snap = window.CalendarSystem.getRawClock?.() ?? window.CalendarSystem.timeDebugSnapshot?.(); // Same raw time origin, without constructing the UI/debug report.
     const rawDay = finite(snap?.rawDay, NaN);
     const rawTime01 = finite(snap?.time01 ?? snap?.rawTime01, NaN);
     if (Number.isFinite(rawDay) && Number.isFinite(rawTime01)) return rawDay * 24 + rawTime01 * 24;
@@ -62,6 +71,7 @@
     const next = raw && typeof raw === 'object' ? raw : {};
     return {
       prayer: next.prayer && PRAYERS[next.prayer.id] ? { id: next.prayer.id, startedAtGameHour: finite(next.prayer.startedAtGameHour), expiresAtGameHour: finite(next.prayer.expiresAtGameHour) } : null,
+      rested: next.rested && Number.isFinite(Number(next.rested.expiresAtGameHour)) ? { startedAtGameHour: finite(next.rested.startedAtGameHour), expiresAtGameHour: finite(next.rested.expiresAtGameHour) } : null, // Legacy character saves simply have no Rested entry.
       wellRested: next.wellRested ? { startedAtGameHour: finite(next.wellRested.startedAtGameHour), expiresAtGameHour: finite(next.wellRested.expiresAtGameHour) } : null,
     };
   }
@@ -97,6 +107,7 @@
     if (!Number.isFinite(now)) return false;
     let changed = false;
     if (state.prayer && !(state.prayer.expiresAtGameHour > now)) { state.prayer = null; changed = true; }
+    if (state.rested && !(state.rested.expiresAtGameHour > now)) { state.rested = null; changed = true; }
     if (state.wellRested && !(state.wellRested.expiresAtGameHour > now)) { state.wellRested = null; changed = true; }
     if (changed && persist) persistState();
     if (changed) window.EffectBuffBar?.refresh?.(true);
@@ -112,6 +123,10 @@
     expireState();
     return !!state.wellRested;
   }
+  function isRested() {
+    expireState();
+    return !!(state.rested || state.wellRested); // Full Well Rested also suppresses yawns for its entire 24-hour span.
+  }
 
   function activeTemplePrayerDay() {
     if (window.__hobunjiFurnitureDebug?.getCurrentArea?.() !== 'map_i_temple') return null;
@@ -121,7 +136,8 @@
 
   function seatedInTemplePew() {
     const sit = window.__hobunjiFurnitureDebug?.sitState; // Shared player seat state includes the exact furniture key and sit phase.
-    return !!sit && sit.phase !== 'out' && (sit.furnitureKey === 'bench' || sit.furnitureKey === 'benchFurniture') && window.__hobunjiFurnitureDebug?.getCurrentArea?.() === 'map_i_temple';
+    const key = window.SeatSurfacePlacementTransform?.baseKeyFor?.(sit?.furnitureKey) || sit?.furnitureKey; // NPC seat handoffs may use a transformed runtime alias rather than the visual bench key.
+    return !!sit && sit.phase !== 'out' && (key === 'bench' || key === 'benchFurniture' || key === 'benchLong' || key === 'benchLongFurniture') && window.__hobunjiFurnitureDebug?.getCurrentArea?.() === 'map_i_temple';
   }
 
   function promptEligible() {
@@ -249,15 +265,25 @@
     return true;
   }
 
+  function grantRested() {
+    expireState();
+    const now = currentGameHour(); // A positive Sleep or seated Wait refreshes, rather than stacks, the three-hour fatigue grace.
+    if (!Number.isFinite(now)) return false;
+    state.rested = { startedAtGameHour: now, expiresAtGameHour: now + RESTED_DURATION_HOURS };
+    persistState();
+    window.EffectBuffBar?.refresh?.(true);
+    window.__farmLog?.('[rest] Rested for 3h: yawns suppressed, no extra Well Rested stat bonuses.', 'info');
+    return true;
+  }
   function grantWellRested() {
     expireState();
-    const now = currentGameHour(); // Every qualifying player-bed Sleep refreshes the full 16-hour timer rather than stacking copies.
+    const now = currentGameHour(); // Every qualifying player-bed Sleep refreshes the full 24-hour timer rather than stacking copies.
     if (!Number.isFinite(now)) return false;
     state.wellRested = { startedAtGameHour: now, expiresAtGameHour: now + WELL_RESTED_DURATION_HOURS };
     persistState();
     window.EffectBuffBar?.refresh?.(true);
     window.InventoryCharacterEffects?.refresh?.();
-    window.__farmLog?.('[rest] Well Rested active for 16h: +8% speed, +30% Stamina recovery, +1/3 food/potion buff strength.', 'info');
+    window.__farmLog?.(`[rest] Well Rested active for ${WELL_RESTED_DURATION_HOURS}h: +8% speed, +30% Stamina recovery, +1/3 food/potion buff strength.`, 'info');
     return true;
   }
 
@@ -383,9 +409,10 @@
       const entries = [];
       if (state.prayer) {
         const prayer = PRAYERS[state.prayer.id];
-        if (prayer) entries.push({ id: `temple-prayer-${prayer.id}`, icon: prayer.icon, label: prayer.name, sourceLabel: 'Temple Prayer', durationS: PRAYER_DURATION_HOURS * 3600, remainingS: (state.prayer.expiresAtGameHour - now) * 3600 });
+        if (prayer) entries.push({ id: `temple-prayer-${prayer.id}`, icon: prayer.icon, label: prayer.name, sourceLabel: 'Temple Prayer', description: prayer.description, durationS: PRAYER_DURATION_HOURS * 3600, remainingS: (state.prayer.expiresAtGameHour - now) * 3600 });
       }
-      if (state.wellRested) entries.push({ id: 'well-rested', icon: '🛏️', label: 'Well Rested', sourceLabel: 'Sleep', durationS: WELL_RESTED_DURATION_HOURS * 3600, remainingS: (state.wellRested.expiresAtGameHour - now) * 3600 });
+      if (state.rested) entries.push({ id: 'rested', icon: '💤', label: RESTED_BENEFIT.label, sourceLabel: 'Sleep or seated Wait', description: RESTED_BENEFIT.description, durationS: RESTED_DURATION_HOURS * 3600, remainingS: (state.rested.expiresAtGameHour - now) * 3600 });
+      if (state.wellRested) entries.push({ id: 'well-rested', icon: '🛏️', label: WELL_RESTED_BENEFIT.label, sourceLabel: 'Sleep', description: WELL_RESTED_BENEFIT.description, durationS: WELL_RESTED_DURATION_HOURS * 3600, remainingS: (state.wellRested.expiresAtGameHour - now) * 3600 });
       return entries;
     });
     hudProviderInstalled = true;
@@ -403,11 +430,13 @@
   }
 
   function syncPrompt() {
+    if (window.GameplayInputRouter?.seatedControlsOwned) { restorePrayAction(); promptEligible(); return; }
     if (promptEligible()) injectPrayAction();
     else restorePrayAction();
   }
 
   function onActionClick(event) {
+    if (window.GameplayInputRouter?.seatedControlsOwned) return;
     const button = event.target?.closest?.(`#${ACTION_BUTTON_ID}`);
     if (!button || button.dataset.action !== ACTION_ID) return;
     event.preventDefault();
@@ -424,7 +453,7 @@
       }
       return;
     }
-    if (event.repeat || !promptEligible()) return;
+    if (window.GameplayInputRouter?.seatedControlsOwned || event.repeat || !promptEligible()) return;
     const button = document.getElementById(ACTION_BUTTON_ID);
     if (!button || button.dataset.action !== ACTION_ID) return;
     const badge = String(button.querySelector('.abt-key')?.textContent || '').replace(/[\[\]\s]/g, '').toUpperCase(); // Reuses whichever desktop key the action bar currently displays for Action 3.
@@ -435,19 +464,34 @@
     openMenu();
   }
 
-  function consumeOwnedBedSleepToken() {
-    const token = window[OWNED_BED_SLEEP_PENDING_KEY]; // Token exists only when the visible player-bed Sleep interaction was activated.
-    window[OWNED_BED_SLEEP_PENDING_KEY] = null;
-    if (!token || token.source !== 'player-bed') return false;
-    lastRestSource = token.source;
-    return true;
+  // What a passage earns: the one rule, shared by the menu preview and the real award. Rested for any real rest (a seated Wait or
+  // any Sleep); Well Rested only for Sleep in a bed for at least eight ACTUAL hours.
+  function restBenefitFor(kind, hours, { bed = null, seat = null } = {}) {
+    const duration = Number(hours);
+    if ((kind !== 'sleep' && kind !== 'wait') || !Number.isFinite(duration) || duration <= 0) return null;
+    if (kind === 'wait') return seat ? RESTED_BENEFIT : null; // Seat ownership, not generic time passage, earns Rested.
+    return bed && duration + SLEEP_HOUR_EPSILON >= WELL_RESTED_MIN_SLEEP_HOURS ? WELL_RESTED_BENEFIT : RESTED_BENEFIT;
   }
 
+  // The menu preview: the bed the open passage captured. The Wait menu only opens while seated, so a preview assumes the seat;
+  // the award itself re-checks the seat captured at confirmation.
+  const PREVIEW_SEAT = Object.freeze({ preview: true });
+  function previewTimePassageRest(kind, hours, context = null) {
+    return restBenefitFor(kind, hours, { bed: context?.bed || null, seat: kind === 'wait' ? (context?.seat || PREVIEW_SEAT) : null });
+  }
+
+  // Applies the passage completion record (CalendarSystem "Passage completion") to THIS player only: their own participant
+  // entry says whether they slept or waited, in which bed or seat, and for how many hours actually elapsed.
   function onTimePassage(event) {
-    if (event?.detail?.kind !== 'sleep') return;
-    if (!consumeOwnedBedSleepToken()) return; // Debug or other generic Sleep passages must not grant Well Rested.
-    if (event.detail.hours === 0) return; // Cancelling before the first hour consumes the token without granting sleep benefits.
-    grantWellRested();
+    const detail = event?.detail || {};
+    const me = Array.isArray(detail.participants) ? detail.participants.find(participant => participant.local) : null;
+    if (!me || (me.kind !== 'sleep' && me.kind !== 'wait')) return; // Not a passage this player took part in (or a dev skip).
+    const benefit = restBenefitFor(me.kind, detail.actualHours, { bed: me.bed, seat: me.seat }); // Hours actually elapsed, never the selector's request: a cancelled-before-the-first-hour passage earns nothing.
+    if (!benefit) return;
+    if (Number.isFinite(detail.id)) { if (detail.id <= lastRestCompletionId) return; lastRestCompletionId = detail.id; } // One award per passage: this id is now applied.
+    lastRestSource = me.kind === 'wait' ? 'seated-wait' : (me.bed ? 'player-bed' : 'sleep');
+    grantRested();
+    if (benefit === WELL_RESTED_BENEFIT) grantWellRested();
   }
 
   function installDebugHook() {
@@ -474,8 +518,9 @@
       unavailableReason,
       actionButton: button ? { action: button.dataset.action || null, hidden: button.classList.contains('abt-hidden') } : null,
       prayer: state.prayer ? { ...state.prayer, name: PRAYERS[state.prayer.id]?.name || state.prayer.id, remainingHours: Math.max(0, state.prayer.expiresAtGameHour - currentGameHour()) } : null,
+      rested: state.rested ? { ...state.rested, remainingHours: Math.max(0, state.rested.expiresAtGameHour - currentGameHour()) } : null,
       wellRested: state.wellRested ? { ...state.wellRested, remainingHours: Math.max(0, state.wellRested.expiresAtGameHour - currentGameHour()) } : null,
-      ownedBedSleepPending: !!window[OWNED_BED_SLEEP_PENDING_KEY], lastRestSource,
+      lastRestSource, lastRestCompletionId,
       hooks: { resourceHooksInstalled, cookingHookInstalled, alchemyHooksInstalled, hudProviderInstalled },
       currentBonuses: {
         healingMultiplier: activePrayer()?.healingMultiplier || 1,
@@ -517,6 +562,8 @@
     PRAYERS,
     activePrayer,
     isWellRested,
+    isRested,
+    previewTimePassageRest,
     skillStackBonus,
     foodBonusStacks,
     movementSpeedMultiplier,
@@ -524,6 +571,6 @@
     debugSnapshot,
     openMenu,
     getPrayerAction,
-    _test: Object.freeze({ choosePrayer, grantWellRested, activeTemplePrayerDay, activeTempleService: activeTemplePrayerDay, seatedInTemplePew, promptEligible, expireState, strengthenPotionMultiplier, consumeOwnedBedSleepToken, sync }),
+    _test: Object.freeze({ choosePrayer, grantRested, grantWellRested, onTimePassage, currentGameHour, activeTemplePrayerDay, activeTempleService: activeTemplePrayerDay, seatedInTemplePew, promptEligible, expireState, strengthenPotionMultiplier, restBenefitFor, sync }),
   });
 })();

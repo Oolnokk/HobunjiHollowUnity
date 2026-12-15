@@ -94,7 +94,7 @@ const enemyQuick = fs.readFileSync('docs/js/combat/combat-bandit.js', 'utf8');
 const audio = fs.readFileSync('docs/js/audio-system.js', 'utf8');
 const objects = fs.readFileSync('docs/js/shattercasks.js', 'utf8');
 const config = fs.readFileSync('docs/config/scratchbones-config.js', 'utf8');
-assert.match(playerQuick, /if \(conditionBonusUsed\) window\.AudioSystem\?\.playQuickAttackBonusSfx/, 'player slash only plays for an actual bonus proc');
+assert.match(playerQuick, /if \(masteryProc\) window\.AudioSystem\?\.playQuickAttackBonusSfx/, 'player slash only plays for a native or independently qualifying mastery proc');
 assert.match(enemyQuick, /impactTech\.bonusActive[\s\S]{0,350}playQuickAttackBonusSfx/, 'NPC quick attack bonus is re-evaluated and played at target contact');
 assert.match(audio, /function playQuickAttackBonusSfx\(/);
 assert.match(audio, /function playSoursapBurstSfx\(/);
@@ -103,7 +103,7 @@ assert.match(audio, /renderer\(entry\.buffer, combatPositionalContext/, 'decoded
 assert.match(audio, /tempo: 0\.8, pitchSemitones: -12/, 'the independent WSOLA request uses precisely the requested sound transformation');
 assert.match(config, /"quickAttackBonusSlash"[^\n]+sfx_anime_slash\.wav/);
 assert.match(config, /"soursapSplat"[^\n]+sfx_splat_1\.mp3/, 'Soursap references the Drenkirra pellet splat file');
-assert.match(objects, /playSoursapBurstSfx\?\.\(x\*tileSize\(\),z\*tileSize\(\),fruit\.mapId\)/, 'the actual explosion location and mapId own the splat, even when visual scene setup fails');
+assert.match(objects, /playSoursapBurstSfx\?\.\(x\*tileSize\(\),z\*tileSize\(\),fruit\.mapId,y\)/, 'the actual explosion location and mapId own the splat, even when visual scene setup fails');
 assert.match(audio, /const approximateRate = Math\.sqrt\(pitchRatio \* tempoRatio\)/, 'native first-hit fallback avoids a double application of the 80%-tempo and -12 st factors');
 const burrowCode = fs.readFileSync('docs/js/combat/combat-grehlr-burrow.js', 'utf8'); // Uses the real Burrow exhaustion implementation rather than reimplementing that penalty.
 const startBurrowCost = burrowCode.indexOf('  function applySelfExhaustion(creature) {'); // Isolates the genuine Burrow resource transaction in a lightweight VM.

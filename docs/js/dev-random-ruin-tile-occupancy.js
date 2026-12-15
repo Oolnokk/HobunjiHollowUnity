@@ -311,8 +311,14 @@
   function pushBlocksBox(model, x, z, half, worldY, ignoreSource) {
     for (const block of model.slidingPushBlocks.keys()) {
       if (block.userData.__devRuinOccupancySource === ignoreSource) continue;
+      // Like a closing conditional door, a landing stone grants escape until the player clears it.
+      // Explicit block-to-block sweeps must still reject the occupied stone so two stones cannot stack on one tile.
+      if (!ignoreSource && block.userData.findBlocksFalling===true && block.userData.findBlocksLandingOccupied===true) continue;
       const box = pushBlockBox(model, block);
-      if (!box || (worldY != null && (worldY + half < box.min.y || worldY - half > box.max.y))) continue;
+      if (!box) continue;
+      const brood=block.userData?.broodStep===true; // For ordinary movement, use physical feet rather than treating a block on another story as infinite height.
+      const probeY=worldY??(brood?window.DevRandomRuin?.getPlayerGroundSupportY?.():null);
+      if (Number.isFinite(probeY) && (probeY + half < box.min.y || (brood?probeY>=box.max.y-.04:probeY - half > box.max.y))) continue;
       if (x + half > box.min.x && x - half < box.max.x && z + half > box.min.z && z - half < box.max.z) return true;
     }
     return false;
@@ -582,7 +588,12 @@
         model.slidingPushBlocks.set(block, {});
       } else model.tilePushBlocks.push(block);
     }
-    for (const wall of config.walls || []) for (const tileKey of wallTiles(wall, model)) addSource(model.staticSources, tileKey, `wall:${wall.id}`);
+    for (const wall of config.walls || []) {
+      for (const tileKey of wallTiles(wall, model)) addSource(model.staticSources, tileKey, `wall:${wall.id}`);
+      // A wall separating two walkable V50 tiles has no non-floor tile to stamp.
+      // Height-aware wall-plane collision is independent of the coarse tile map.
+      model.footprints.scan(wall, 'v50-structural-wall', {force:true,onlyRoot:true,allowLongWalls:true,allowInstances:true,deferVisibility:true});
+    }
     for (const root of config.solidRoots || []) model.footprints.scan(root, 'static');
     // Door panels collide exactly while closed; the rest of the door assembly
     // (frame/arch parts) is ordinary static geometry.
@@ -613,7 +624,9 @@
     FootprintBlockers?.register(BLOCKER_ID, {
       area:model.mapId,
       enabled:() => activeModel === model,
-      blocksBox:(x, z, half, worldY) => !!model.footprints.blocksBox(x, z, half, worldY) || pushBlocksBox(model, x, z, half, worldY),
+      blocksBox:(x, z, half, worldY) => !!model.footprints.blocksBox(x, z, half, worldY)
+        || pushBlocksBox(model, x, z, half, worldY)
+        || window.DevRandomRuin?.shaftBodyBlocksAt?.(x, z, half, worldY) === true, // One shared collision authority for walking, dodging, lunging and AI: live voxel solids at the actor's story.
     });
     return model;
   }

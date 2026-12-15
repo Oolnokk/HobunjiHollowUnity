@@ -5,6 +5,7 @@
 
   const SPRITES = 'assets/creaturesprites/'; // Resolves each authored PNG against the repository selected in the Animation Author.
   const FLYING_ASPECT = 1000 / 1617; // Shared authored canvas aspect used by the three native flying species.
+  const MOOT_MODEL_WIDTH = 1.7 * (1295 / 1617); // Keep the original art scale in standalone Moot previews.
   const entries = Object.freeze({ // Rig picker metadata and compositor configuration; not gameplay creature definitions.
     puktuk: {
       label: 'Puktuk', modelWidth: 2.1, spriteAspect: 0.43636,
@@ -22,13 +23,17 @@
     },
     'voorg-ass-herd-mother': { label: 'Voorg-ass Herd-Mother', mirrorOf: 'voorg-ass', modelWidth: 1.5 },
     moot: {
-      label: 'Moot', modelWidth: 1.7,
+      label: 'Moot', modelWidth: MOOT_MODEL_WIDTH, spriteAspect: 920 / 1295,
       prefix: 'moot', baseColor: '#9CBD9E', baseShadeReferenceHex: '#9CBD9E',
       baseRecolorKeyHex: '#9CBD9E', baseRecolorHueTolerance: 20,
       baseRecolorMinSaturationRatio: 0.45, fullBaseRecolor: false,
       base: { idle: 'moot_idle.png', run1: 'moot_run1.png', run2: 'moot_run2.png' },
-      patterns: [], eyes: { open: 'moot_eyes.png', blink: 'moot_blink.png' },
+      patterns: ['overcoat', 'mitts'], eyes: { open: 'moot_eyes.png', blink: 'moot_blink.png' }, // Mirror the runtime inheritance/render order in the standalone Animation Author.
+      primaryColorPatterns: ['overcoat'], // Match the runtime A/B color routing in standalone previews.
+      patternRecolorKeys: { overcoat: { hex: '#9CBD9E', hueTolerance: 20, minSaturationRatio: 0.45 } }, // Preserve authored black/grey/ivory regions when tinting the coat.
+      clipPatternsToBase: ['overcoat'], // The standalone preview must not draw overcoat's oversized black background over the scene.
     },
+    'moot-herd-mother': { label: 'Moot Herd-Mother', mirrorOf: 'moot' }, // Runtime variant shares Moot animation assets and genotype preview.
     tzatzul: {
       label: 'Tzatzul', modelWidth: 2.2, spriteAspect: FLYING_ASPECT, defaultFrame: 'perched',
       prefix: 'tzatzul', base: {
@@ -64,6 +69,8 @@
         flying: 'skeeri_planebent_flying.png',
         run1: 'skeeri_planebent_flying.png', run2: 'skeeri_planebent_flying.png',
       }, patterns: [],
+      // Bodies are eyeless; the authored eye is its own layer (in game it is dyed per genotype).
+      eyes: { open: 'skeeri_planebent_eye.png', blink: 'skeeri_planebent_eye.png' },
     },
     'skeeri-medium': { label: 'Skeeri', mirrorOf: 'skeeri-small', modelWidth: 1.15, spriteAspect: FLYING_ASPECT, defaultFrame: 'perched' },
     'skeeri-large': { label: 'Large Skeeri', mirrorOf: 'skeeri-small', modelWidth: 2.2, spriteAspect: FLYING_ASPECT, defaultFrame: 'perched' },
@@ -102,6 +109,9 @@
         ...(definition.eyes ? { eyes: Object.fromEntries(Object.entries(definition.eyes)
           .map(([state, filename]) => [state, resolveAsset(SPRITES + filename)])) } : {}),
         ...(definition.defaultCoatPatterns ? { defaultCoatPatterns: definition.defaultCoatPatterns.map(item => ({ ...item })) } : {}),
+        ...(definition.primaryColorPatterns ? { primaryColorPatterns: [...definition.primaryColorPatterns] } : {}), // Preserve primary pigment overlays when installing preview-only species.
+        ...(definition.patternRecolorKeys ? { patternRecolorKeys: definition.patternRecolorKeys } : {}), // Standalone author previews use the same keyed overlay paint policy as gameplay.
+        ...(definition.clipPatternsToBase ? { clipPatternsToBase: [...definition.clipPatternsToBase] } : {}), // Keep silhouette clipping consistent with the game's compositor.
         ...Object.fromEntries(['baseShadeReferenceHex', 'baseRecolorKeyHex', 'baseRecolorHueTolerance',
           'baseRecolorMinSaturationRatio', 'fullBaseRecolor'].filter(key => definition[key] !== undefined)
           .map(key => [key, definition[key]])),

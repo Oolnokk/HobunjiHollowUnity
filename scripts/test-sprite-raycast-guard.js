@@ -27,7 +27,7 @@ assert.strictEqual(calls.length, 1, 'setFromCamera rays still use the original s
 assert.strictEqual(hits.length, 1);
 
 const index = fs.readFileSync('docs/index.html', 'utf8');
-const threeAt = index.indexOf('three.js/r128/three.min.js');
+const threeAt = index.search(/vendor\/three\/three\.global\.min\.js\?v=[A-Za-z0-9_-]+/);
 const guardAt = index.search(/js\/sprite-raycast-guard\.js\?v=[A-Za-z0-9_-]+/);
 assert(threeAt >= 0 && guardAt > threeAt, 'guard loads after three.js');
 assert(guardAt < index.indexOf('game.js?v='), 'guard loads before game.js');

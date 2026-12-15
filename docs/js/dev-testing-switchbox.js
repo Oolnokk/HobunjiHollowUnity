@@ -29,6 +29,7 @@
   'use strict';
 
   const STORAGE_KEY = 'hobunji_dev_switchbox_v1';
+  const KENKARI_URL_FLAG = 'noKenkariSpecials'; // Explicit developer preview URL; read on each boot.
 
   // Order here is also the on-screen checkbox order.
   const SWITCHES = Object.freeze({
@@ -72,6 +73,10 @@
       label: '✏️ Shell Outlines',
       hint: "Disables the black shell-outline render pass (and the other outline passes gated by the same Settings switch).",
     },
+    noKenkariSpecials: {
+      label: 'Kenkari Special Hand Rig',
+      hint: 'Bypasses parrot-hand shoulder targeting, camera-relative tilt/wing pushing and special wing-overwear masking and forced hiding of the wing when the hand is masked. Uses the ordinary elbow solve and depth instead.',
+    },
     noVerdigris: {
       label: '🟢 Verdigris',
       hint: 'Skips tool oxidation/aging recoloring; base metal tinting still applies.',
@@ -85,6 +90,8 @@
       const parsed = raw ? JSON.parse(raw) : null;
       if (parsed) for (const key of Object.keys(SWITCHES)) if (typeof parsed[key] === 'boolean') flags[key] = parsed[key];
     } catch (_) {}
+    // A tagged test link wins over saved settings, but opening it never writes storage.
+    try { if (new URLSearchParams(window.location.search).get(KENKARI_URL_FLAG) === '1') flags.noKenkariSpecials = true; } catch (_) {}
     return flags;
   }
 
@@ -104,6 +111,16 @@
     if (!changed) return false;
     for (const key of Object.keys(SWITCHES)) flags[key] = !!nextFlags[key];
     saveFlags();
+    // Unchecking the tagged switch must actually re-enable the rig after reload.
+    if (!flags.noKenkariSpecials) {
+      try {
+        const url = new URL(window.location.href); // Preserve unrelated query parameters and hash.
+        if (url.searchParams.has(KENKARI_URL_FLAG)) {
+          url.searchParams.delete(KENKARI_URL_FLAG);
+          window.history.replaceState(window.history.state, '', url.href);
+        }
+      } catch (_) {}
+    }
     location.reload();
     return true;
   }
@@ -224,44 +241,23 @@
   }
 
   // ── 🌌 Sky Sphere ─────────────────────────────────────────────────────
-  // The sky dome (js/sky-dome.js) is a single THREE.Group named
-  // 'hobunji_dynamic_skydome' that at least two other modules (rain-planes.js,
-  // cloud-forest-fog.js) independently flip .visible on every frame for
-  // their own area-transition reasons, so a one-time root.visible = false
-  // would just get overwritten a moment later by whichever of them runs
-  // next. sky-dome.js also doubles as this game's ambient-lighting-state
-  // source (getLightingState/fullDayLightingState — other systems read sun/
-  // moon position for lighting, not just for drawing the dome) so disabling
-  // its update() outright is not safe. Instead, wrap the renderer itself:
-  // forcing the dome invisible immediately before each render() call is
-  // guaranteed to be the last word for that frame, regardless of what any
-  // other module did to it earlier in the same tick, while leaving every
-  // other part of the sky-dome module (lighting math included) untouched.
-  // Note for this exact three.js r128 build: WebGLRenderer.prototype.render
-  // is undefined — render() is an own instance property set inside the
-  // constructor closure — so the constructor itself has to be wrapped
-  // rather than its prototype.
-  if (flags.noSkySphere) {
-    try {
-      const OriginalRenderer = window.THREE?.WebGLRenderer;
-      if (OriginalRenderer && !OriginalRenderer.__devSwitchboxSkyWrapped) {
-        const WrappedRenderer = function (...args) {
-          const instance = new OriginalRenderer(...args);
-          const originalRender = instance.render.bind(instance);
-          instance.render = function (scene, camera) {
-            const sky = scene?.getObjectByName?.('hobunji_dynamic_skydome');
-            if (sky) sky.visible = false;
-            return originalRender(scene, camera);
-          };
-          return instance;
-        };
-        WrappedRenderer.prototype = OriginalRenderer.prototype;
-        WrappedRenderer.__devSwitchboxSkyWrapped = true;
-        window.THREE.WebGLRenderer = WrappedRenderer;
-      }
-    } catch (err) {
-      console.warn('[Testing Switchbox] sky sphere patch failed', err);
-    }
+  // Hide the sky only during drawing so lighting still reads the sky owner's state.
+  if (flags.noSkySphere && window.RenderHooks) {
+    window.RenderHooks.register({
+      id: 'dev-switchbox-hide-sky',
+      owner: 'dev-testing-switchbox.js',
+      scope: 'frame',
+      appliesTo: ctx => !ctx.frame || ctx.worldScene,
+      before({ scene }) {
+        const sky = window.HobunjiSkyDome?.getSceneRoot?.(scene); // The sky owner already tracks its attached scene.
+        if (!sky?.visible) return null;
+        sky.visible = false;
+        return sky;
+      },
+      after(_ctx, sky) {
+        if (sky) sky.visible = true;
+      },
+    });
   }
 
   // ── 🧱 Brick Wall Generation ──────────────────────────────────────────

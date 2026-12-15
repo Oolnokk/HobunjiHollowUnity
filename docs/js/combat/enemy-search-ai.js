@@ -37,7 +37,7 @@
     const rangedRadiusPx = window.RangedWeapons?.rangedAttackRadiusPx?.(c) || 0; // Ranged actors may acquire targets across their weapon's true projectile reach, independently of their home leash.
     const acquisitionRadiusPx = Math.max(maxDistancePx, rangedRadiusPx);
     if (!target || target.health <= 0 || Math.hypot(target.x - c.x, target.y - c.y) > acquisitionRadiusPx) return false;
-    const insideFacingCone = window.Combat?.targetInsideAttackCone?.(c, target, c.facing || 0) ?? true;
+    const insideFacingCone = c.ruinWaveAwareness === true || (window.Combat?.targetInsideAttackCone?.(c, target, c.facing || 0) ?? true); // Wave-only awareness; still requires range and line of sight.
     if (!insideFacingCone) return false;
     const now = performance.now(); // Only geometry perception is leased; the cheap range and cone checks above run on every call.
     const cached = sightDecisions.get(c); // A different opponent or area always receives an immediate fresh query.

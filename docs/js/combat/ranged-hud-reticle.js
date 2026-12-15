@@ -6,6 +6,11 @@
   const RETICLE_URL = 'assets/hud/hud_reticle.png';
   const RETICLE_SCALE = 0.5;
   const RETICLE_OPACITY = 0.5;
+  // Utility tools share the existing HUD element and camera center. A hollow
+  // ring leaves small basin openings visible; the dark rim reads on snow.
+  const UTILITY_RETICLE_URL = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="75" height="71" viewBox="0 0 75 71"><circle cx="37.5" cy="35.5" r="15" fill="none" stroke="#222" stroke-width="6"/><circle cx="37.5" cy="35.5" r="15" fill="none" stroke="white" stroke-width="3"/></svg>'); // Used only for the non-combat sight.
+  const UTILITY_RETICLE_OPACITY = 0.8; // Keeps the small ring readable without obscuring the target.
+  const UTILITY_SLOTS = new Set(['shovel', 'hoe', 'axe', 'pick', 'harpoon', 'machete']); // Existing non-combat tool roles, not weapon shape names.
   const RETICLE_WIDTH_PX = 75 * RETICLE_SCALE;
   const RETICLE_HEIGHT_PX = 71 * RETICLE_SCALE;
   const SCHEDULER_ID = 'ranged-hud-reticle'; // Used for shared frame ownership, disposal, tests, and Pixel Probe diagnostics.
@@ -19,6 +24,7 @@
 
   let reticleEl = null;
   let lastVisible = false;
+  let lastUtilityVisible = false; // Tracks the displayed art so equipment changes are the only source/style writes.
   let lastWouldHit = false;
   let lastWouldHitShattercask = false;
 
@@ -28,12 +34,31 @@
 
   function rangedWeaponDrawn() {
     const itemKey = equippedRangedKey();
-    if (!itemKey) return false;
+    if (!itemKey || window.AdventuringTools?.isHoldingTorch?.()) return false; // Ignore a stale combat-switch indicator while the torch is equipped.
 
+    // Read the same live equipment state as the melee sight; mounted movement,
+    // jumps and other early returns can leave the switch button's CSS stale.
+    const deps = window.Combat?.deps; // Combat owns the drawn/stowed and selected-tool getters.
+    if (typeof deps?.getHeldMode === 'function' && typeof deps?.getActiveTool === 'function') {
+      return deps.getHeldMode() === 'tool' && deps.getActiveTool() === 'ranged';
+    }
+
+    // Compatibility fallback for initialization before Combat supplies its getters.
     const switchButton = document.getElementById('btnWeaponSwitch');
     const combatWeaponOut = !!switchButton?.classList.contains('active');
     const rangedIsCurrentCombatTool = switchButton?.getAttribute('aria-label') === 'Switch to melee weapon';
     return combatWeaponOut && rangedIsCurrentCombatTool;
+  }
+
+  function utilityToolDrawn() {
+    // Jug's own predicate validates the actual selected adventuring item.
+    if (window.AdventuringJug?.held?.() === true) return true;
+    const deps = window.Combat?.deps; // Same live equipment authority as the weapon sights.
+    if (deps?.getHeldMode?.() !== 'tool') return false;
+    const slot = deps.getActiveTool?.(); // Live role, not the weapon's underlying shape.
+    // EquipmentPanel exposes its live equipmentSlots map on Combat.deps at init.
+    // An empty or archived assignment cannot own a tool sight.
+    return UTILITY_SLOTS.has(slot) && !!deps.equipmentSlots?.[slot];
   }
 
   function gameplayReticleSuppressed() {
@@ -44,6 +69,8 @@
       || !!document.getElementById('introductionLoadingScreen')
       || !!combatDeps?.isDialogueOpen?.()
       || !!dialogueEl?.classList.contains('open')
+      || !!window.MusicMinigame?.state?.active // A player-owned instrument puzzle or performance must never display a combat sight.
+      || !!window.MelodyCameraFraming?.isPlateActive?.(combatDeps?.getCurrentArea?.()) // The score starts on the plate even before the player opens an instrument.
       || !!window.HOBUNJI_CHARACTER_VIEW_STATUS?.enabled
       || (!!sitInteraction && sitInteraction.phase !== 'out');
   }
@@ -77,10 +104,15 @@
       opacity: String(RETICLE_OPACITY),
       filter: FILTER_WHITE,
     });
-    image.addEventListener('error', () => console.error(`Ranged HUD reticle failed to load: ${RETICLE_URL}`));
+    image.addEventListener('error', () => console.error(`HUD reticle failed to load: ${lastUtilityVisible ? 'utility circle' : RETICLE_URL}`));
 
     host.appendChild(image);
     reticleEl = image;
+    // The new image starts white: reset the cached filter state so a retained
+    // hostile/cask hit reapplies its color on this very refresh.
+    lastWouldHit = false;
+    lastWouldHitShattercask = false;
+    lastUtilityVisible = false;
     return image;
   }
 
@@ -88,17 +120,27 @@
     const image = ensureReticle();
     if (!image) return false;
 
-    const visible = rangedWeaponDrawn() && !gameplayReticleSuppressed();
-    const display = visible ? 'block' : 'none'; // Compare the live node so replacement roots retain the original refresh behavior.
+    const torchAiming = window.AdventuringTools?.isThrowAiming?.() === true; // Only the held windup owns the torch's HUD sight.
+    const combatAiming = torchAiming || rangedWeaponDrawn(); // Combat aiming always wins, even if its sight is suppressed.
+    const utilityAiming = !combatAiming && utilityToolDrawn() && !window.FarmworkUI?.isPlanning?.(); // Farm planning retains its own ground-tile selector.
+    const suppressed = (combatAiming || utilityAiming) && gameplayReticleSuppressed(); // Evaluate shared HUD suppression at most once per frame.
+    const visible = combatAiming && !suppressed; // Only combat aim may query hit prediction.
+    const utilityVisible = utilityAiming && !suppressed; // Neutral center cue, not a replacement for farm tile targeting.
+    if (utilityVisible !== lastUtilityVisible) {
+      image.src = utilityVisible ? UTILITY_RETICLE_URL : RETICLE_URL;
+      image.style.opacity = String(utilityVisible ? UTILITY_RETICLE_OPACITY : RETICLE_OPACITY);
+    }
+    const display = visible || utilityVisible ? 'block' : 'none'; // Compare the live node so replacement roots retain the original refresh behavior.
     if (image.style.display !== display) image.style.display = display;
     const wouldHit = visible && !!window.RangedWeapons?.wouldHitHostile?.();
     const wouldHitShattercask = visible && !wouldHit && !!window.RangedWeapons?.wouldHitShattercask?.();
-    if (wouldHit !== lastWouldHit || wouldHitShattercask !== lastWouldHitShattercask)
-      image.style.filter = wouldHit ? FILTER_RED : wouldHitShattercask ? FILTER_ORANGE : FILTER_WHITE;
+    if (utilityVisible !== lastUtilityVisible || wouldHit !== lastWouldHit || wouldHitShattercask !== lastWouldHitShattercask)
+      image.style.filter = utilityVisible ? 'none' : wouldHit ? FILTER_RED : wouldHitShattercask ? FILTER_ORANGE : FILTER_WHITE;
     lastWouldHit = wouldHit;
     lastWouldHitShattercask = wouldHitShattercask;
-    lastVisible = visible;
-    return visible;
+    lastUtilityVisible = utilityVisible;
+    lastVisible = visible || utilityVisible;
+    return lastVisible;
   }
 
   function tick() {
@@ -111,7 +153,7 @@
     window.RuntimeFrameScheduler.register(SCHEDULER_ID, tick, {
       phase: 'post-game',
       owner: 'RangedHudReticle',
-      description: 'Updates ranged reticle visibility and hit coloring.',
+      description: 'Updates ranged and utility reticle visibility and combat hit coloring.',
     });
   }
 
@@ -120,6 +162,7 @@
     reticleEl?.remove?.();
     reticleEl = null;
     lastVisible = false;
+    lastUtilityVisible = false;
     lastWouldHit = false;
     lastWouldHitShattercask = false;
   }
@@ -127,19 +170,35 @@
   window.RangedHudReticle = {
     refresh,
     dispose,
+    diagnostics: () => {
+      const deps = window.Combat?.deps; // Read only during explicit mobile diagnostics.
+      return {
+        heldMode: deps?.getHeldMode?.() ?? null,
+        activeTool: deps?.getActiveTool?.() ?? null,
+        utilityVisible: lastUtilityVisible,
+        jugHeld: window.AdventuringJug?.held?.() === true,
+        suppressed: gameplayReticleSuppressed(),
+        connected: !!reticleEl?.isConnected,
+        assetComplete: reticleEl?.complete ?? null,
+        assetWidth: reticleEl?.naturalWidth ?? null,
+        display: reticleEl && typeof getComputedStyle === 'function' ? getComputedStyle(reticleEl).display : reticleEl?.style?.display ?? null,
+      };
+    },
     snapshot: () => ({
-      asset: RETICLE_URL,
+      asset: lastUtilityVisible ? 'inline utility circle' : RETICLE_URL,
+      ...(lastUtilityVisible ? { utilityVisible: true } : {}),
       equippedRanged: equippedRangedKey(),
       drawn: rangedWeaponDrawn(),
+      torchAiming: window.AdventuringTools?.isThrowAiming?.() === true,
       visible: lastVisible,
       wouldHit: lastWouldHit,
       wouldHitShattercask: lastWouldHitShattercask,
       screenSpace: true,
       scaleFactor: RETICLE_SCALE,
-      opacity: RETICLE_OPACITY,
+      opacity: lastUtilityVisible ? UTILITY_RETICLE_OPACITY : RETICLE_OPACITY,
       sizePx: [RETICLE_WIDTH_PX, RETICLE_HEIGHT_PX],
       centeredOn: '#canvasWrap',
-      latestChange: 'Reticle now hides during dialogue, Character View, and seated states while preserving existing draw/hit behavior.',
+      latestChange: 'Hollow utility sight follows equipped tools and jug; empty slots and farm planning hide it; combat prediction remains separate.',
     }),
   };
 

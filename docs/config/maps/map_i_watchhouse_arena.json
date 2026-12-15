@@ -5,6 +5,22 @@
   "cols": 22,
   "rows": 22,
   "wallStyle": "mine",
+  "interiorLightingMode": "overlay",
+  "authoredCavern": {
+    "seed": "watchhouse-basement-v1",
+    "surfaceMaterial": "farm-cliff",
+    "primaryEntranceConnectorId": "training_stairs_up",
+    "entranceSide": "south",
+    "generation": {
+      "tileSize": 1,
+      "gridN": 64,
+      "probeRadius": 0.82,
+      "brushRadius": 0.42,
+      "organicJitter": 0,
+      "enforceWalkableClearance": true,
+      "sizeY": 3
+    }
+  },
   "floor": [
     [
       3,
@@ -1032,6 +1048,7 @@
     ]
   ],
   "furniture": [
+    {"id":"fight_club_schedule","itemKey":"duelScheduleBoardFurniture","col":6,"row":16,"rotY":180,"gridW":1,"gridD":1},
     {
       "id": "training_bench_west",
       "itemKey": "benchFurniture",

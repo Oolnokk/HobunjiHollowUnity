@@ -85,6 +85,7 @@ for (const cached of [true, false]) {
     buildingSpawnFromExit: Spawn.fromExit,
     setPlayerFacingInstant: (angle, options) => calls.push(['face', angle, options]),
     _snapCameraTarget() {}, refreshActionBar() {}, logMapSwap() {},
+    sceneTransAlpha: 1, reconcileNpcAreaSchedules(covered) { assert.equal(covered,true,'fresh placement happens under opaque transition'); },
   };
   vm.createContext(runtime);
   vm.runInContext(entrySource + "\nenterBuilding('map_i_room', 6, 4);", runtime);

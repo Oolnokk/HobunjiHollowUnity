@@ -91,6 +91,8 @@
     const old = entity?.[field];
     const holder = makeHolder(entity?.scene, itemKey, name, visible);
     if (!holder) return false;
+    holder.userData ||= {};
+    holder.userData.hobunjiHeldPortraitOwner = entity?.avatarRef?.group || null; // A culturally replaced holder must retain the avatar's front-portrait masking owner.
     old?.parent?.remove?.(old);
     entity[field] = holder;
     return true;
@@ -103,7 +105,7 @@
       || [...configuredBanditShapes].find(shapeKey => originalKey?.startsWith?.(`${shapeKey}_`))
       || null;
 
-    if (global.EnemyLoadoutRules?.ruleFor(entity.enemyLoadoutKind)?.weapons || (opts?.defOverride && Object.prototype.hasOwnProperty.call(opts.defOverride, 'weaponKey'))) {
+    if (entity._banditCaptainArmament || global.EnemyLoadoutRules?.ruleFor(entity.enemyLoadoutKind)?.weapons || (opts?.defOverride && Object.prototype.hasOwnProperty.call(opts.defOverride, 'weaponKey'))) { // A captain already carrying a unique modular weapon must not have it replaced by this later cultural wrapper.
       return { originalKey, finalKey: originalKey, originalShape, finalShape: originalShape, allowed, overridden: true };
     }
     if (!allowed.length || !metalKey || !entity?.def) {
@@ -140,13 +142,12 @@
       ?? weights.scatterbow
       ?? 1);
 
-    // Generated dual-role item definitions are patched into RangedWeapons.config.
-    // Calling the existing patcher here makes the capability check resilient to
-    // script timing and means this bridge never needs a second Kylie/B'shuakauitl list.
-    global.HobunjiRangedWeaponArchetypes?.patchGeneratedDefinitions?.();
-    for (const shapeKey of culturalShapesForSpecies(speciesId)) {
-      if (!metalKey) continue;
-      const itemKey = banditDeps?.craftedToolItemKey?.(shapeKey, metalKey) || `${shapeKey}_${metalKey}`;
+    // Only this species/material's cultural candidates need registration.
+    // The shared archetype owner still decides which shapes support ranged use.
+    const keys = metalKey ? culturalShapesForSpecies(speciesId).map(shapeKey =>
+      banditDeps?.craftedToolItemKey?.(shapeKey, metalKey) || `${shapeKey}_${metalKey}`) : [];
+    if (keys.length) global.HobunjiRangedWeaponArchetypes?.patchGeneratedDefinitions?.({ npcOnly: true, keys });
+    for (const itemKey of keys) {
       if (!global.RangedWeapons?.config?.[itemKey]) continue;
       weights[itemKey] = Math.max(0, Number.isFinite(baseCulturalWeight) ? baseCulturalWeight : 1);
     }
@@ -177,9 +178,9 @@
   }
 
   function applyCulturalLoadout(entity, gangCfg, rank, opts) {
-    if (!entity?.isBandit || !entity?.def || entity?.isMinion || entity?.enemyClass === 'minion') return entity; // Minions own their melee/no-ranged loadout and skip bandit cultural substitutions.
+    if (!entity?.isBandit || !entity?.def || entity?.rootledoot || opts?.extra?.rootledoot || entity?.isMinion || entity?.enemyClass === 'minion') return entity; // Minions own their melee/no-ranged loadout and skip bandit cultural substitutions.
     const speciesId = entity.rosterRecord?.appearance?.speciesId || null;
-    const metalKey = metalKeyFromWeaponKey(entity.def.weaponKey);
+    const metalKey = entity._banditCaptainArmament?.metal || metalKeyFromWeaponKey(entity.def.weaponKey); // Unique modular captain keys retain their original metal for the cultural ranged roll.
     const melee = applyMeleeRoll(entity, speciesId, metalKey, opts);
     const ranged = applyRangedRoll(entity, gangCfg, rank, speciesId, metalKey, opts);
     const speciesByShape = culturalSpeciesByShape();
@@ -198,6 +199,7 @@
       ranged,
     };
     entity._weaponTrustCulturalLoadout = lastRoll;
+    global.BanditCombat?.refreshEnemyCombatBuild?.(entity); // Final melee/ranged equipment may enable a different affliction family.
 
     const finalMeleeCultural = culturalShapeKeys.has(melee.finalShape);
     const finalRangedCultural = !!ranged.finalKey && !['crossbow', 'scatterbow'].includes(ranged.finalKey);

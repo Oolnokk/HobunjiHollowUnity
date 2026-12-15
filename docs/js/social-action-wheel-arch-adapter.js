@@ -31,7 +31,11 @@
   }
 
   function desktopBinding() {
-    return currentBindings()?.desktop?.socialWheel || socialConfig().desktopOpen || 'Shift+KeyQ';
+    const live = currentBindings()?.desktop; // Explicit null means unbound, just as it does in the arch badge.
+    if (live && Object.prototype.hasOwnProperty.call(live, 'socialWheel')) return live.socialWheel;
+    const defaults = window.InputBindings?.getDefaultBindings?.('desktop'); // Keeps boot-time fallback aligned with the shared binding registry.
+    if (defaults && Object.prototype.hasOwnProperty.call(defaults, 'socialWheel')) return defaults.socialWheel;
+    return socialConfig().desktopOpen || 'Shift+KeyQ';
   }
 
   function parseDesktopChord(raw) {
@@ -170,13 +174,16 @@
 
   function onKeyDown(event) {
     if (!matchesDesktopBinding(event, desktopBinding())) return;
-    beginDesktopHold(event);
+    window.GameplayInputRouter.routePhysical('socialWheel','press',{source:'social-key:'+event.code,event},(_id,phase,detail)=>{
+      if(phase==='press')beginDesktopHold(detail.event);
+      else finishDesktopHold(detail.event || {code:event.code},phase==='cancel');
+    });
     claim(event); // Registered before SocialActionWheel.boot(), so this replaces its immediate-open desktop path.
   }
 
   function onKeyUp(event) {
     if (!desktopHold.down || event.code !== desktopHold.code) return;
-    finishDesktopHold(event, false);
+    window.GameplayInputRouter.routePhysical(null,'release',{source:'social-key:'+event.code,event});
     claim(event);
   }
 
@@ -209,7 +216,7 @@
     updateAdapterDebug();
   }
 
-  function onPointerDown(event) {
+  function onPointerDownImpl(event) {
     if (!socialButtonFromEvent(event) || mobileHold.pointerId !== null) return;
     mobileHold.pointerId = event.pointerId;
     mobileHold.opened = false;
@@ -236,7 +243,7 @@
     claim(event);
   }
 
-  function onPointerUp(event) {
+  function onPointerUpImpl(event) {
     if (event.pointerId !== mobileHold.pointerId) return;
     clearMobileTimer();
     if (mobileHold.opened) {
@@ -253,13 +260,27 @@
     claim(event);
   }
 
-  function onPointerCancel(event) {
+  function onPointerCancelImpl(event) {
     if (event.pointerId !== mobileHold.pointerId) return;
     debug.lastInput = 'mobile hold cancelled';
     resetMobileHold(true);
     claim(event);
   }
 
+  function onPointerDown(event) {
+    if(!socialButtonFromEvent(event)||mobileHold.pointerId!==null)return;
+    if(window.GameplayInputRouter.routePhysical('socialWheel','press',{source:'social-pointer:'+event.pointerId,event},(_id,phase,detail)=>{
+      if(phase==='press')onPointerDownImpl(detail.event);
+      else if(phase==='release')onPointerUpImpl(detail.event);
+      else onPointerCancelImpl(detail.event||{pointerId:event.pointerId});
+    }))claim(event);
+  }
+  function onPointerUp(event) {
+    if(window.GameplayInputRouter.routePhysical(null,'release',{source:'social-pointer:'+event.pointerId,event}))claim(event);
+  }
+  function onPointerCancel(event) {
+    if(window.GameplayInputRouter.routePhysical(null,'cancel',{source:'social-pointer:'+event.pointerId,event}))claim(event);
+  }
   function onBlur() {
     if (desktopHold.down) {
       const fakeRelease = { code: desktopHold.code };

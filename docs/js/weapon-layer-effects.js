@@ -13,6 +13,13 @@
   const pixelsByImage = new WeakMap(); // Read-only source RGBA scans cached once per PNG.
   const ragCanvases = new WeakMap(); // Source image -> palette-keyed recoloring canvases.
   const sourceMaskCache = new WeakMap(); // Marker/metal pixel matches are read once per PNG+hex, including the editor's animated preview.
+  const torchLights=new Set(),torchLightScratch=[]; // Weak emitter registry avoids retaining cached/dropped weapon roots; reused list for the Kanthic compositor.
+  const weakTorchLights=typeof WeakRef==='function';
+  function lightSources(){
+    torchLightScratch.length=0;
+    for(const entry of torchLights){const light=weakTorchLights?entry.deref():entry;if(!light){torchLights.delete(entry);continue;}if(light.active)torchLightScratch.push(light);}
+    return torchLightScratch;
+  }
   let fireTexture = null; // Shared transparent emitter texture, created only for a head that emits fire.
 
   function hexRgb(hex) {
@@ -82,6 +89,24 @@
     return hits;
   }
 
+  function fallbackTipPixels(image, end) {
+    const source = rgba(image); // Examine the original PNG only when an authored torch fuel-color marker is absent.
+    if (!source || (end !== 'bottom' && end !== 'top')) return [];
+    const matches = []; // Original image pixel indices near the opaque business end, consumed by the regular fire emitter.
+    const first = end === 'bottom' ? source.height - 1 : 0;
+    const direction = end === 'bottom' ? -1 : 1;
+    let opaqueRows = 0; // Bound the fallback to four occupied rows so a torch's handle never starts burning.
+    for (let y = first; y >= 0 && y < source.height; y += direction) {
+      const prior = matches.length;
+      for (let x = 0; x < source.width; x++) {
+        const index = y * source.width + x;
+        if (source.data[index * 4 + 3] >= OPAQUE) matches.push(index);
+      }
+      if (matches.length > prior && ++opaqueRows === 4) break;
+    }
+    return matches;
+  }
+
   function offsetOf(layer) {
     return { x: Number(layer?.offsetPx?.x) || 0, y: Number(layer?.offsetPx?.y) || 0 };
   }
@@ -138,10 +163,10 @@
     return targets;
   }
 
-  function recolorMarker(image, sourceHex, targetHex) {
+  function recolorMarker(image, sourceHex, targetHex, referenceValue = 255) {
     const source = rgba(image);
     if (!source) return null;
-    const key = String(sourceHex || '#7F00FF') + '|' + String(targetHex || RAG_HEX);
+    const key = String(sourceHex || '#7F00FF') + '|' + String(targetHex || RAG_HEX) + '|' + referenceValue;
     let cache = ragCanvases.get(image);
     if (cache?.has(key)) return cache.get(key);
     if (!cache) { cache = new Map(); ragCanvases.set(image, cache); }
@@ -155,7 +180,7 @@
       if (source.data[p + 3] < 4) continue;
       const [r, g, b] = [source.data[p], source.data[p + 1], source.data[p + 2]];
       if (!pixelMaskMatches(r, g, b, sourceHex || '#7F00FF', 'marker')) continue;
-      const shade = Math.max(0.24, Math.min(1.08, Math.max(r, g, b) / 255));
+      const shade = Math.max(0.24, Math.min(1.08, Math.max(r, g, b) / referenceValue));
       output.data[p] = Math.round(rgb[0] * shade);
       output.data[p + 1] = Math.round(rgb[1] * shade);
       output.data[p + 2] = Math.round(rgb[2] * shade);
@@ -165,11 +190,60 @@
     return canvas;
   }
 
+  function makeIgnitionCloth(mesh, sourceImage, fuelPixels) {
+    // An individual torch owns this canvas; the cached PNG/marker tint stays untouched.
+    const texture = mesh?.material?.map; // This weapon instance's cloned map receives the once-only wick brightness lerp.
+    if (!texture) return null;
+    const neutral = rgba(texture.image);
+    if (!neutral || neutral.width !== sourceImage.width || neutral.height !== sourceImage.height) return null;
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = neutral.width; canvas.height = neutral.height;
+      const ctx = canvas.getContext('2d');
+      const imageData = ctx.createImageData(canvas.width, canvas.height);
+      imageData.data.set(neutral.data);
+      ctx.putImageData(imageData, 0, 0);
+      texture.image = canvas; texture.needsUpdate = true;
+      // Memory: a torch sprite is ~2 MB of RGBA and every torch/emitter used to retain TWO more private full copies (an ImageData and a
+      // neutral duplicate) for the whole life of the weapon (~520 MB across a populated farm). `neutral` now references the read-only
+      // per-PNG scan from rgba() (never mutated), and the working ImageData exists only while the short ignition fade is running.
+      return { texture, ctx, imageData: null, neutral: neutral.data, width: canvas.width, height: canvas.height, indices: fuelPixels, progress: 0 };
+    } catch (error) {
+      global.__farmLog?.('[weapon effects] Torch cloth unavailable: ' + (error?.message || error), 'warn');
+      return null;
+    }
+  }
+
+  function updateIgnitionCloth(fx, lit, dt) {
+    const cloth = fx.cloth; // Only lit-only torch fuel pixels change; fire staffs and flail heads keep their authored look.
+    if (!cloth) return;
+    const duration = Math.max(0.01, Number(fx.config.clothDarkenS) || 0.18);
+    const next = lit ? Math.min(1, cloth.progress + Math.max(0, dt) / duration) : 0;
+    if (next === cloth.progress) return; // Upload only during initial ignition; no looping brightness updates.
+    cloth.progress = next;
+    const eased = next * next * (3 - 2 * next);
+    const targetBrightness = Math.max(0, Math.min(1, Number(fx.config.clothLitBrightness) || 0.52));
+    const brightness = 1 - (1 - targetBrightness) * eased;
+    if (!cloth.imageData) { // Rebuilt from the untouched art only for the duration of a fade.
+      cloth.imageData = cloth.ctx.createImageData(cloth.width, cloth.height);
+      cloth.imageData.data.set(cloth.neutral);
+    }
+    const colors = cloth.imageData.data;
+    for (const index of cloth.indices) {
+      const offset = index * 4;
+      for (let channel = 0; channel < 3; channel++)
+        colors[offset + channel] = Math.round(cloth.neutral[offset + channel] * brightness);
+    }
+    cloth.ctx.putImageData(cloth.imageData, 0, 0);
+    cloth.texture.needsUpdate = true;
+    if (next === 0 || next === 1) cloth.imageData = null; // Fade finished: drop the 2 MB working copy until the next transition.
+  }
+
   function registerLayer(state, mesh, layer, image) {
     if (!state.materialLayers) state.materialLayers = []; // Layer metadata drives per-weapon color refresh and montage masks.
     state.materialLayers.push({ mesh, config: layer, image });
     if (layer.material === 'marker') {
-      const canvas = recolorMarker(image, layer.sourceHex, layer.targetHex);
+      const canvas = recolorMarker(image, layer.sourceHex, layer.targetHex, layer.markerReferenceValue);
       if (canvas && mesh.material?.map) {
         mesh.material.map.image = canvas;
         mesh.material.map.needsUpdate = true;
@@ -217,8 +291,13 @@
 
   function fireClusters(pixels, width, count) {
     // Source-PNG pixels determine stable, per-end ignition sites; never cluster recolored images.
-    if (count !== 2 || pixels.length < 2) return null;
+    if (![1, 2].includes(count) || pixels.length < 2) return null;
     const coords = pixels.map(index => ({ index, x: index % width, y: Math.floor(index / width) }));
+    if (count === 1) return [{
+      pixels,
+      x: coords.reduce((sum, point) => sum + point.x, 0) / coords.length,
+      y: coords.reduce((sum, point) => sum + point.y, 0) / coords.length,
+    }];
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity; // Single pass avoids massive spread-argument lists on large source PNGs.
     for (const point of coords) {
       minX = Math.min(minX, point.x); maxX = Math.max(maxX, point.x);
@@ -242,7 +321,7 @@
 
   function fireRank(state, spec) {
     if (!spec.masteryClusters) return 5; // Classic torch-flail fire is not mastery-dependent.
-    const level = Number(state.masteryLevel?.());
+    const level = Number(spec.fixedMasteryRank ?? state.masteryLevel?.());
     return Number.isFinite(level) ? Math.max(0, Math.min(5, level)) : 0;
   }
 
@@ -255,8 +334,9 @@
       if (!spec || spec.type !== 'fire') return;
       const pix = rgba(layer.image);
       if (!pix) return;
-      const sources = sourcePixels(layer.image, spec.sourceHex || layer.config.sourceHex || '#7F00FF', 'marker');
-      if (!sources.length) return;
+      const markedSources = sourcePixels(layer.image, spec.sourceHex || layer.config.sourceHex || '#7F00FF', 'marker');
+      const sources = markedSources.length ? markedSources : fallbackTipPixels(layer.image, spec.fallbackTip);
+      if (!sources.length) return; // Ordinary flails/staffs still require their exact authored marker colors.
       const THREE = state.THREE;
       const group = new THREE.Group(); // Local to rotating head or rigid weapon; maintains ordered depth with source artwork.
       group.name = 'weapon_interleaved_fire_' + layer.config.id;
@@ -279,16 +359,28 @@
         return { group: pivot, x, y };
       });
       const above = layers[index + 1]?.mesh;
-      const renderOrder = layer.mesh.renderOrder + ((above?.renderOrder || layer.mesh.renderOrder + 0.001) - layer.mesh.renderOrder) / 2;
-      emitters.push({
-        config: spec, sourceLayer: layer.config, image: pix, sources,
+      const renderOrder = spec.frontOfSource === true ? layer.mesh.renderOrder + 0.01
+        : layer.mesh.renderOrder + ((above?.renderOrder || layer.mesh.renderOrder + 0.001) - layer.mesh.renderOrder) / 2; // Torch flame over the sprite; flail fire stays behind front hardware.
+      const fx={
+        config: spec, sourceLayer: layer.config, sourceMesh: layer.mesh, image: pix, sources,
+        sourceFallback: !markedSources.length, // Mobile diagnostics distinguish a rescued torch emitter from its marker-driven staff counterpart.
         clusters, anchors, visualScale, // Geometric per-tip parent scaling matches the flail-head transform.
         group, renderOrder, unit, particles: [], pool: [], accumulation: 0,
+        cloth: spec.litOnly ? makeIgnitionCloth(layer.mesh, pix, sources) : null, // Per-torch mask, not an effect on shared art.
         worldRise: spec.worldRise === true, // Opt in: torch-staff and brazier particles travel along world-up even as their weapons rotate.
         worldTarget: spec.worldRise === true ? new THREE.Vector3() : null, // Shared scratch vector avoids per-frame GC for world-space positions.
+        inverseWorld: spec.worldRise === true ? new THREE.Matrix4() : null, // Reprojects motes through the rendered, stance-corrected matrix.
         worldScale: spec.worldRise === true ? new THREE.Vector3() : null, // Capture parent/visual scale at emission, without changing world-up direction.
         texture: createFireTexture(THREE),
-      });
+      };
+      if(state.itemKey==='torch'||spec.litOnly){
+        const tip=new THREE.Group(); // Real authored wick centroid, not the grip or actor center.
+        tip.position.set((sources.reduce((sum,p)=>sum+p%pix.width,0)/sources.length+.5-pix.width/2+off.x)*unit,(pix.height/2-sources.reduce((sum,p)=>sum+Math.floor(p/pix.width),0)/sources.length-.5-off.y)*unit,0);
+        group.add(tip);
+        fx.kanthicLight={flameAnchor:tip,particles:fx.particles,radius:.95,strength:.72,color:[255,155,73],active:false,requireScene:true};
+        fx.kanthicLightRef=weakTorchLights?new WeakRef(fx.kanthicLight):fx.kanthicLight;torchLights.add(fx.kanthicLightRef);
+      }
+      emitters.push(fx);
     });
     state.fireEmitters = [...(state.fireEmitters || []), ...emitters]; // Keep emitters belonging to earlier rigid-weapon or flail-head stacks alive until shared teardown.
   }
@@ -319,6 +411,18 @@
     if (!state.fireEmitters?.length) return;
     const THREE = state.THREE;
     for (const fx of state.fireEmitters) {
+      const torchLit = !fx.config.litOnly || (typeof state.originalOptions?.isTorchLit==='function'?state.originalOptions.isTorchLit()===true:window.AdventuringTools?.isLit?.() === true); // Actor-specific providers can supply their own ignition state.
+      if(fx.kanthicLight)fx.kanthicLight.active=torchLit;
+      if (fx.config.litOnly) updateIgnitionCloth(fx, torchLit, dt);
+      if (!torchLit) {
+        for (const particle of fx.particles) {
+          particle.sprite.visible=false;
+          particle.sprite.parent?.remove(particle.sprite);
+          fx.pool.push(particle.sprite);
+        }
+        fx.particles.length=0; fx.accumulation=0; // Extinguish immediately, including pooled motes from before a throw or stow.
+        continue;
+      }
       for (let p = fx.particles.length - 1; p >= 0; p--) {
         const particle = fx.particles[p];
         particle.age += dt;
@@ -336,7 +440,8 @@
           fx.worldTarget.copy(particle.spawnWorld);
           fx.worldTarget.x += Math.sin(particle.age * 13 + particle.phase) * particle.worldDrift * t;
           fx.worldTarget.y += particle.worldSpeed * particle.age; // World +Y is up, regardless of the head/staff pitch.
-          particle.sprite.position.copy(particle.sprite.parent.worldToLocal(fx.worldTarget));
+          const matrix = particle.sprite.parent.matrixWorld;
+          particle.sprite.position.copy(fx.worldTarget).applyMatrix4(fx.inverseWorld.copy(matrix).invert());
         } else {
           particle.sprite.position.x = particle.x + Math.sin(particle.age * 13 + particle.phase) * fx.unit * 6 * t;
           particle.sprite.position.y = particle.y + particle.speed * particle.age;
@@ -381,9 +486,10 @@
         }
         sprite.material.color.set(color);
         sprite.renderOrder = fx.renderOrder; // Interleaved between fuel and later metal silhouettes (front).
-        const overlayLayer = global.HeldObjectRenderOrder?.HELD_OVERLAY_LAYER; // Shared x-ray held-object replay draws fire with the assembled metal, never through world geometry.
-        if (Number.isInteger(overlayLayer) && ((fx.group.parent?.children?.[0]?.layers?.mask >>> overlayLayer) & 1)) sprite.layers.set(overlayLayer);
-        else sprite.layers.set(0);
+        const overlayLayer = global.HeldObjectRenderOrder?.HELD_OVERLAY_LAYER; // Fire follows its actual fuel mesh through held-object/X-ray passes.
+        sprite.layers.set(0); // Keep world rendering even when the fuel is also visible in the held overlay.
+        if (Number.isInteger(overlayLayer) && overlayLayer >= 0 && overlayLayer < 31
+          && ((Number(fx.sourceMesh?.layers?.mask ?? 0) >>> overlayLayer) & 1)) sprite.layers.enable(overlayLayer);
         const localX = anchor ? px - anchor.x : px;
         const localY = anchor ? py - anchor.y : py;
         sprite.position.set(localX, localY, FIRE_DEPTH_OFFSET / fx.visualScale);
@@ -392,8 +498,9 @@
         const speed = (Number.isFinite(fx.config.speed) ? Math.max(0, fx.config.speed) : 0.12) * (0.5 + Math.random()); // Local rise rate reused for world-up emission.
         let spawnWorld = null, worldSpeed = 0, worldDrift = 0; // Per-particle ignition origin and parent-scale-adjusted world velocity.
         if (fx.worldRise) {
-          spawnWorld = sprite.getWorldPosition(new THREE.Vector3()); // Capture actual tip position, after holder and flail motion.
-          sprite.parent.getWorldScale(fx.worldScale); // Head scale 2.5 or tip scale 4 changes distance, never world-up direction.
+          const matrix = sprite.parent.matrixWorld;
+          spawnWorld = sprite.position.clone().applyMatrix4(matrix); // Sample the visible tip, including the temporary upright/sweep adjustment.
+          fx.worldScale.setFromMatrixScale(matrix);
           worldSpeed = speed * Math.abs(fx.worldScale.y);
           worldDrift = fx.unit * 6 * Math.abs(fx.worldScale.x);
         }
@@ -410,6 +517,7 @@
   function dispose(state) {
     if (!state.fireEmitters) return;
     for (const fx of state.fireEmitters) {
+      if(fx.kanthicLight){fx.kanthicLight.active=false;torchLights.delete(fx.kanthicLightRef);} // Explicit teardown also works on browsers without WeakRef.
       for (const particle of fx.particles) particle.sprite.material?.dispose?.(); // Per-tip child groups must not hide materials from teardown.
       for (const sprite of fx.pool) sprite.material?.dispose?.();
       fx.group.parent?.remove?.(fx.group);
@@ -420,7 +528,7 @@
   }
 
   global.HobunjiLayeredWeaponEffects = Object.freeze({
-    registerLayer, activateHead, activateStatic, refreshMetal, stepFire, dispose,
+    registerLayer, activateHead, activateStatic, refreshMetal, stepFire, dispose, lightSources,
     visibleMetalTargets, sourcePixels, recolorMarker, coveredByUpperLayers, fireClusters,
   });
 })(window);

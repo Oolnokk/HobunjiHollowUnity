@@ -11,6 +11,7 @@ let timerId = 0; // Test timer handles ensure time advances without waiting nine
 const timers = new Map(); // Timer callbacks keyed by id with their due timestamps.
 const listeners = new Map(); // Visibility listeners used to test tab-background reading pauses.
 const microtasks = []; // Deferred world popup batches under explicit test control.
+const drawnText = []; // Capture actual canvas fill operations and their shadow state.
 
 class Element {
   constructor(tag) {
@@ -24,7 +25,7 @@ class Element {
     this.isConnected = false;
     if (tag === 'canvas') this.getContext = () => ({
       measureText: text => ({ width: String(text).length * 10 }),
-      strokeText() {}, fillText() {},
+      strokeText() {}, fillText(text) { drawnText.push({ text, shadowColor: this.shadowColor, shadowBlur: this.shadowBlur }); },
     }); // Mimics only the text metrics and drawing needed to create actual popup planes.
   }
   setAttribute(key, value) { this.attributes[key] = value; }
@@ -54,7 +55,8 @@ const clearTimeoutFake = id => timers.delete(id); // Allows the readout to resch
 
 class Vector3 {
   constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
-  setFromMatrixColumn() { return this; }
+  setFromMatrixColumn(matrix, axis) { this.x = axis === 0 ? 1 : 0; this.y = axis === 1 ? 1 : 0; this.z = axis === 2 ? 1 : 0; return this; }
+  copy(v) { this.x = v.x; this.y = v.y; this.z = v.z; return this; }
   normalize() { return this; }
   clone() { return new Vector3(this.x, this.y, this.z); }
   add(v) { this.x += v.x; this.y += v.y; this.z += v.z; return this; }
@@ -65,7 +67,7 @@ class Plane {
   constructor(geometry, material) {
     this.geometry = geometry;
     this.material = material;
-    this.position = { copy() {} };
+    this.position = new Vector3();
     this.quaternion = { copy() {} };
     this.scale = { setScalar() {} };
     this.userData = {};
@@ -139,6 +141,40 @@ advance(1);
 assert.equal(snapshot().visible.length, 0);
 assert.equal(body.children[0].hidden, true, 'empty HUD never covers the gameplay view');
 
+// The discovery feed must not consume an item row or require any item gains.
+hud.enqueueDiscovery('Great Fey');
+hud.enqueueDiscovery('Great Fey');
+hud.enqueueDiscovery('Burning Health');
+for (let i = 0; i < 5; i++) hud.enqueue('loot', '+1 item ' + i);
+assert.equal(snapshot().visible.length, 5);
+assert.equal(snapshot().discovery.text, 'Great Fey');
+assert.equal(snapshot().discoveriesWaiting, 1);
+assert.equal(body.children[0].children[2].children.length, 1, 'only one discovery row beneath Found');
+assert.match(body.children[0].children[2].children[0].textContent, /Compendium updated: Great Fey/);
+advance(9000);
+assert.equal(snapshot().visible.length, 0);
+assert.equal(snapshot().discovery.text, 'Burning Health');
+assert.equal(body.children[0].hidden, false, 'discovery remains visible when Found is empty');
+assert.equal(body.children[0].children[0].style.display, 'none');
+document.hidden = true;
+listeners.get('visibilitychange')();
+advance(20000);
+document.hidden = false;
+listeners.get('visibilitychange')();
+advance(8999);
+assert.equal(snapshot().discovery.text, 'Burning Health', 'background time is excluded');
+advance(1);
+assert.equal(snapshot().discovery, null);
+assert.equal(body.children[0].hidden, true);
+hud.enqueue('loot', '+1 leaf');
+hud.enqueueDiscovery('Northern Cliffs');
+hud.enqueueDiscovery('Tothal');
+hud.clearDiscoveries();
+assert.equal(snapshot().discoveriesWaiting, 0);
+assert.equal(snapshot().discovery, null);
+assert.equal(snapshot().visible.length, 1, 'clearing discoveries does not clear Found');
+hud.clear();
+
 execute('docs/js/world-popup-text.js');
 const world = window.WorldPopupText; // Real five-row world list being integrated with the readout.
 world.init({ THREE, playerRoot, camera: { matrixWorld: {}, quaternion: {} }, getActiveScene: () => scene });
@@ -193,9 +229,125 @@ listeners.get('DOMContentLoaded')();
 assert.deepEqual(Array.from(snapshot().visible, entry => entry.text), ['+3 Willow Leaf', '+5 Foraging XP']);
 hud.clear();
 
+// Popup text materials are pooled, not disposed: disposing the last one let three.js
+// delete their shared shader program, so the next damage number recompiled it.
+{
+  const added = [];
+  const realAdd = scene.add;
+  scene.add = function (plane) { added.push(plane); return realAdd.call(this, plane); };
+  world.clear();
+  const pooledBefore = world.debugSnapshot().popupMaterials;
+  world.showChange('damage', -7, { text: '-7', mode: 'floatPlus', root: playerRoot });
+  flushMicrotasks();
+  const first = added.at(-1);
+  assert.ok(first?.material, 'a damage popup plane was added');
+  const firstMap = first.material.map;
+  world.update(now + 60000); // Long past its lifetime: disposed.
+  world.showChange('damage', -9, { text: '-9', mode: 'floatPlus', root: playerRoot });
+  flushMicrotasks();
+  const second = added.at(-1);
+  assert.notEqual(second, first, 'a new popup plane');
+  assert.equal(second.material, first.material, 'the faded popup\'s material (and its compiled program) is reused');
+  assert.ok(second.material.map && second.material.map !== firstMap, 'with the new popup\'s own texture');
+  assert.equal(second.material.opacity, 1, 'opacity reset for the new popup');
+  const pooled = world.debugSnapshot().popupMaterials;
+  assert.ok(pooled.reused > pooledBefore.reused, 'reuse counted');
+  assert.equal(pooled.disposed, 0, 'pooled materials are never disposed while the pool has room');
+  world.clear();
+  scene.add = realAdd;
+}
+
+// Earned and normal copies of the same item retain independent presentation through the world-to-HUD handoff.
+world.clear();
+hud.clear();
+const earnedPlanes = []; // Actual planes added for this mixed reward burst.
+const oldSceneAdd = scene.add;
+scene.add = function (plane) { earnedPlanes.push(plane); return oldSceneAdd.call(this, plane); };
+drawnText.length = 0;
+world.queueReward('loot', '+1 Bronze Coin');
+world.withBonusReward(() => world.queueReward('loot', '+1 Bronze Coin'));
+assert.throws(() => world.withBonusReward(() => { throw Error('grant failed'); }));
+world.queueReward('loot', '+1 Bronze Coin');
+flushMicrotasks();
+scene.add = oldSceneAdd;
+assert.equal(drawnText.length, 3);
+assert.deepEqual(drawnText.map(entry => entry.shadowColor), [undefined, '#ffcf58', undefined], 'only earned text is painted with a glow');
+assert(drawnText[1].shadowBlur > 0);
+world.update(now + 1);
+const [firstY, bonusY, lastY] = earnedPlanes.map(plane => plane.position.y);
+assert(firstY > bonusY && bonusY > lastY, 'bonus text stays in its intended row');
+assert(Math.abs((firstY - bonusY) - (bonusY - lastY)) < 1e-9, 'bonus halo does not distort row spacing');
+assert(Math.abs(earnedPlanes[0].position.x - earnedPlanes[1].position.x) < 1e-9, 'same-length glyphs retain the original left alignment');
+world.update(now + 3201);
+assert.deepEqual(Array.from(snapshot().visible, entry => entry.bonusReward), [false, true, false]);
+const rewardRows = body.children[0].children[1].children; // The actual readout rows, not only their metadata.
+assert.ok(rewardRows[1].style.textShadow.includes('#ffcf58'));
+assert.ok(!rewardRows[0].style.textShadow && !rewardRows[2].style.textShadow);
+hud.clear();
+for (let i = 0; i < 5; i++) hud.enqueue('loot', '+1 item');
+hud.enqueue('loot', '+1 Bronze Coin');
+hud.enqueue('loot', '+1 Bronze Coin', { bonusReward: true });
+hud.enqueue('loot', '+1 Bronze Coin', { bonusReward: true });
+assert.equal(snapshot().waitingGroups, 2, 'bonus and ordinary items cannot share an overflow group');
+advance(9000);
+assert.deepEqual(Array.from(snapshot().visible, entry => [entry.bonusReward, entry.count]), [[false, 1], [true, 2]]);
+hud.clear();
+
 const html = fs.readFileSync('docs/index.html', 'utf8'); // Ensures the browser loads the HUD before the world popup calls it.
 assert(html.indexOf('js/reward-readout.js?') < html.indexOf('js/world-popup-text.js?'));
 const css = fs.readFileSync('docs/style.css', 'utf8'); // Ensures missing HUD styling cannot silently ship.
 assert(css.includes('#rewardReadout[hidden]'));
 assert(css.includes('pointer-events: none; /* Never steals mobile movement'));
-console.log('Timed five-row loot/XP readout, FIFO overflow, background pause, world expiry, and zone release: ok');
+// Connect actual discoveries to the actual HUD, including persistence and character isolation.
+const discoveryNotices = []; // Captures character save patches and allows rehydration checks.
+const player = {}; // The local actor is the only valid recipient of experience-based effects.
+Object.assign(window, {
+  __hobunjiPlayerProfile: { characterId: 'compendium-test-a' },
+  __hobunjiGameStarted: true,
+  Combat: { deps: { player } },
+  ResourceSystem: { AFFLICTIONS: { burningHealth: { name: 'Burning Health' }, frostbittenStamina: {name:'Frostbitten Stamina'} }, TIMED_DEBUFFS: { heavy: { name: 'Heavy' } } },
+  CharacterMetaSave: { schedule: patch => discoveryNotices.push(patch) },
+  CreatureGenetics: {
+    PATTERN_DEFS: { wolf: [] },
+    genotypeTraits: () => ({ colors:[{id:'base',color:'#AABBCC'},{id:'secondary',color:'#112233'}], patterns:[{enabled:true,label:'Stripe',color:'#112233'},{enabled:false,label:'Carrier only',color:'#998877'}] }),
+  },
+  EnchantmentSystem: { DEFINITIONS: { burning: {}, frostbitten:{} } },
+});
+execute('docs/js/compendium-discovery.js');
+const discoveries = window.CompendiumDiscovery;
+discoveries.playerEffect({}, 'burningHealth');
+assert.equal(discoveries.hasEffect('burningHealth'),false,'an enemy application does not unlock player knowledge');
+discoveries.playerEffect(player,'burningHealth');
+discoveries.playerEffect(player,'burningHealth');
+assert.equal(snapshot().discovery.text,'Burning Health');
+assert.equal(snapshot().discoveriesWaiting,0,'reapplication does not announce a discovery');
+discoveries.gearChanged({ tools:{sword:true}, weaponEnchantments:{sword:{base:['frostbitten']}, enemy:{base:['burning']}} });
+assert.equal(discoveries.hasEffect('frostbittenStamina'),true,'owned enchantments teach the produced status');
+discoveries.dialogue('My tooth hurts in this hollow.');
+assert.equal(discoveries.loreEntries().length,0,'common lowercase words do not reveal proper names');
+discoveries.dialogue('Hobunji Hollow and the Great Fey.');
+assert.ok(discoveries.loreEntries().some(row=>row.title==='Hobunji Hollow'));
+assert.ok(discoveries.loreEntries().every(row=>row.description===''));
+const wolf = {creatureKey:'wolf',def:{label:'Wolf',diet:'carnivore'},genotype:{},areaId:'here',health:1,x:1,y:1,avatarRef:{group:{visible:true}}};
+discoveries.wildlifeCombat(wolf, {});
+assert.equal(discoveries.wildlifeEntries().length,0,'unrelated AI combat does not teach wildlife');
+discoveries.wildlifeCombat(wolf, player);
+assert.equal(discoveries.wildlifeEntries().length,1);
+assert.deepEqual(Array.from(discoveries.wildlifeEntries()[0].patterns),['Stripe'],'unexpressed carrier genes remain unknown');
+assert.deepEqual(Array.from(discoveries.wildlifeEntries()[0].primary),['#aabbcc']);
+assert.deepEqual(Array.from(discoveries.wildlifeEntries()[0].secondary),['#112233']);
+const before = snapshot().discoveriesWaiting;
+discoveries.wildlifeCombat(player,wolf);
+discoveries.wildlifeLoot(wolf);
+assert.equal(snapshot().discoveriesWaiting,before,'repeated interaction cannot fill the HUD queue');
+const savedDiscoveryProfile = window.__hobunjiPlayerProfile;
+assert.ok(discoveryNotices.length>0);
+window.__hobunjiPlayerProfile = {characterId:'compendium-test-b'};
+assert.equal(discoveries.hasEffect('burningHealth'),false);
+assert.equal(discoveries.wildlifeEntries().length,0);
+assert.equal(snapshot().discovery,null,'previous character notifications are cleared');
+window.__hobunjiPlayerProfile = savedDiscoveryProfile;
+assert.equal(discoveries.hasEffect('burningHealth'),true,'discovered knowledge is restored from the character save');
+assert.equal(snapshot().discovery,null,'rehydration does not replay notifications');
+hud.clear();
+console.log('Timed five-row loot/XP readout, single-row Compendium discoveries, character persistence and isolation, FIFO overflow, background pause, world expiry, and zone release: ok');

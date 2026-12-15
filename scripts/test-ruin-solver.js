@@ -23,14 +23,14 @@ assert.equal(r.plan.subplans[0].goal.type, 'blast'); assert.equal(r.plan.subplan
 assert(S.validate(r.plan).ok, 'every check in the whole tree passed');
 assert(S.describe(r.plan).join('\n').includes('connect → pillarBridge'), 'a readable explanation');
 const pillar = S.flatten(r.plan).find(p => p.piece === 'crackedPillar');
-assert.deepEqual(pillar.params.input, { event: 'blast', withinTiles: 2.5, once: true }, 'the pillar carries the event input the puzzle runtime understands');
+assert.deepEqual(pillar.params.input, { event: 'blast', withinTiles: S.BOMB.blastRadius, once: true }, 'the pillar carries the event input the puzzle runtime understands');
 near(pillar.x, 12.9); assert(pillar.facing.x < 0, 'it topples toward the near side');
 
 // the plan is not a promise on paper: replay it with the game's physics and the bomb lands on the pillar
 const mount = S.flatten(r.plan).find(p => p.piece === 'ropeMount'), stand = S.flatten(r.plan).find(p => p.piece === 'strikeStand');
 const ropePlan = r.plan.subplans[0];
 const replay = RL.predict({ anchor: { x: mount.x, y: 3.5 - 0.035, z: mount.z }, length: mount.params.length, dirX: mount.params.strikeDir.x, dirZ: mount.params.strikeDir.z, speed: RL.strikeSpeedForFraction((ropePlan.window.range[0] + ropePlan.window.range[1]) / 2), groundAt: 0, restHeight: S.BOMB.restHeight });
-assert(Math.hypot(replay.landing.x - pillar.x, replay.landing.z - pillar.z) <= 2.5, 'replayed with RopeLaunch, a mid-range strike lands within the pillar trigger');
+assert(Math.hypot(replay.landing.x - pillar.x, replay.landing.z - pillar.z) <= S.BOMB.blastRadius, 'replayed with RopeLaunch, a mid-range strike lands within the pillar trigger');
 assert(Math.hypot(stand.x - replay.landing.x, stand.z - replay.landing.z) > S.BOMB.blastRadius, 'and the player is outside the blast');
 assert(ropePlan.window.width >= 0.12, 'with a real skill window: ' + ropePlan.window.width);
 assert(stand.params.lungeRange[0] < stand.params.lungeRange[1], 'the stand records which lunge strengths work');
@@ -82,7 +82,7 @@ const dp = S.flatten(r.plan);
 assert.equal(dp.filter(p => p.piece === 'spawnerPillar').length, 5, 'difficulty 3 places five spawner pillars'); assert(dp.some(p => p.piece === 'plinth') && dp.some(p => p.piece === 'statueDispenser'));
 assert(r.plan.schedule.some(w => w.kind === 'demolitionist') && r.plan.schedule.some(w => w.kind === 'skeleton'), 'skeletons to distract, demolitionists to threaten the statue');
 assert(r.plan.schedule.every(w => w.t < 45 && w.spawner < 5), 'every wave is inside the press and uses a real spawner');
-assert(r.plan.schedule.filter(w => w.kind === 'demolitionist').every(w => w.plantFuseSeconds >= 2.5 && w.plantFuseSeconds <= 5), 'plant fuses are readable');
+assert(r.plan.schedule.filter(w => w.kind === 'demolitionist').every(w => w.t + S.BOMB.enemyFuseSeconds + 1 <= defend.pressSeconds && w.plantFuseSeconds === undefined), 'live fuse fits before the press completes without a plant reset');
 assert(dp.filter(p => p.piece === 'spawnerPillar').every(p => Math.hypot(p.x - 12, p.z - 12) >= 5), 'spawners start far enough away to give the player time');
 assert(S.solve({ ...defend, difficulty: 1 }, arena(), { seed: 5 }).plan.schedule.every(w => w.kind === 'skeleton'), 'an easy defence has no demolitionists');
 assert(S.solve({ ...defend, difficulty: 3 }, arena(), { seed: 5 }).plan.schedule.length > S.solve({ ...defend, difficulty: 1 }, arena(), { seed: 5 }).plan.schedule.length, 'and harder ones have more pressure');

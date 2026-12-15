@@ -12,6 +12,13 @@
     ['porakaneki:avenger', 'Porakaneki Avenger', 'Tribes'],
     ['mao-ao-skeleton', 'Mao’ao Skeleton', 'Undead'],
     ['harlyao-skeleton', 'Harlyao Skeleton', 'Undead'],
+    ...['hronal','tothal','kanthic'].flatMap(theme=>{
+      const name=theme[0].toUpperCase()+theme.slice(1);
+      return [['harlyao-skeleton:'+theme,name+' Skeleton','Ruin Skeletons'],['harlyao-skeleton:'+theme+':coffin',name+' Coffin Guard','Ruin Skeletons']];
+    }),
+    ['rootledoot:grunt','Rootledoot','Rootledoots'],
+    ['rootledoot:lieutenant','Mighty Rootledoot','Rootledoots'],
+    ['rootledoot:captain','Grand Rootledoot','Rootledoots'],
     ['harlyao-demolitionist', 'Harlyao Demolitionist', 'Undead'], // Ruin-only bomb carrier; future challenge encounters opt in through MinionCombat.makeDemolitionist.
     ['ghoul', 'Ghoul', 'Undead'],
     ['ghoul:shadowknight', 'Ghoul Shadowknight', 'Special Ghouls'], // Mine variants share the ghoul wardrobe/species; each can carry its own rule on top of the base Ghoul's.
@@ -41,11 +48,17 @@
       throw Error('Game catalog declaration missing: ' + name);
     return Function('"use strict";return (' + expression + ');')();
   }
-  function renderingFromGame(game) {
-    const shellSource =
-      /const shellOutlineMat = (new THREE\.ShaderMaterial\([\s\S]*?\n      \}\));/.exec(
-        game,
-      )?.[1];
+  // The shell outline material comes from the shipped
+  // js/world-render-pipeline.js, evaluated in an isolated scope (it only
+  // publishes globals onto the object it is given), via its own factory.
+  function shellFactoryFromPipeline(pipelineSource) {
+    const isolated = {};
+    Function('window', 'globalThis', pipelineSource)(isolated, isolated);
+    const factory = isolated.WorldRenderPipeline?.createShellOutlineMaterial;
+    return typeof factory === 'function' ? factory : null;
+  }
+  function renderingFromGame(game, pipelineSource) {
+    const makeShellMaterial = pipelineSource ? shellFactoryFromPipeline(pipelineSource) : null;
     const lightingSource =
       /const ambientLight = new THREE\.AmbientLight[\s\S]*?scene\.add\(hemiLight\);/.exec(
         game,
@@ -54,14 +67,10 @@
       /ambientLight\.intensity = 0\.3[\s\S]*?scene\.fog\.color\.copy\(scene\.background\);/.exec(
         game,
       )?.[0];
-    if (!shellSource || !lightingSource || !lightingUpdate)
+    if (!makeShellMaterial || !lightingSource || !lightingUpdate)
       throw Error(
         'Game rendering source unavailable; preview cannot claim rendering parity',
       );
-    const makeShellMaterial = Function(
-      'THREE',
-      'return (' + shellSource + ');',
-    );
     const makeLighting = Function(
       'THREE',
       'scene',
@@ -77,10 +86,19 @@
     );
     return { makeShellMaterial, makeLighting, applyLighting };
   }
-  async function load() {
-    const [gang, porakaneki, omgurku, game, attackValues, index, npcDb] =
-      await Promise.all([
-        read('config/bandits/bandit-gang-config.json'),
+  let inputsPromise = null; // Shared per page; preload and load consume the same requests.
+  function prefetch() {
+    if (inputsPromise) return inputsPromise;
+    const speciesPromise = read('config/species/index.json').then(async index => {
+      const species = {};
+      await Promise.all(index.entries.map(async entry => {
+        const data = await read(new URL(entry.path, new URL('config/species/index.json', document.baseURI)).href);
+        species[data.speciesId] = data;
+      }));
+      return species;
+    }); // Begin the species fan-out as soon as its own index arrives, not after the entire game source.
+    inputsPromise = Promise.all([
+        read('config/bandits/bandit-gang-config.json?v=20261129captainHideoutConfig1'),
         read('config/porakaneki-camp.json'),
         read('config/omgurku-camp.json'),
         fetch('game.js').then((r) => {
@@ -88,26 +106,27 @@
           return r.text();
         }),
         read('config/combat/attack-values.json'),
-        read('config/species/index.json'),
+        speciesPromise,
         read('config/npcs/hobunji-starter-npc-database.json'),
-      ]);
+        fetch('js/world-render-pipeline.js').then((r) => {
+          if (!r.ok) throw Error('Render pipeline source HTTP ' + r.status);
+          return r.text();
+        }),
+        fetch('js/character-held-tools.js').then((r) => {
+          if (!r.ok) throw Error('Held tool source HTTP ' + r.status);
+          return r.text();
+        }),
+        read('config/outline-rendering.json'),
+      ]).catch(error => { inputsPromise = null; throw error; });
+    return inputsPromise;
+  }
+  async function load() {
+    const [gang, porakaneki, omgurku, game, attackValues, species, npcDb, renderPipeline, heldToolsSource, outline] = await prefetch();
     const shapes = {
       ...declaration(game, 'TOOL_SHAPE_DEFS'),
       ...declaration(game, 'MELEE_WEAPON_SHAPE_DEFS'),
     };
     const metals = declaration(game, 'METAL_DEFS');
-    const species = {};
-    await Promise.all(
-      index.entries.map(async (entry) => {
-        const data = await read(
-          new URL(
-            entry.path,
-            new URL('config/species/index.json', document.baseURI),
-          ).href,
-        );
-        species[data.speciesId] = data;
-      }),
-    );
     const metalDamage = Function(
       'METAL_DEFS',
       'return (' +
@@ -118,26 +137,20 @@
     )(metals);
     // Evaluate the live game's shader and lighting setup, just as we read its
     // immutable equipment tables. The workshop never maintains a shader copy.
-    const { makeShellMaterial, makeLighting, applyLighting } = renderingFromGame(game);
-    const toolMeshSource =
-      /function makeToolPlaneMesh\(itemKey, opts = \{\}\) \{[\s\S]*?\n      \}/.exec(
-        game,
-      )?.[0];
-    if (!toolMeshSource)
+    const { makeShellMaterial, makeLighting, applyLighting } = renderingFromGame(game, renderPipeline);
+    // Weapons come from the game's own held-tool module (js/character-held-tools.js),
+    // evaluated in an isolated scope whose reads fall through to this page's
+    // globals (ModularWeapons, HobunjiSpritePngSurface, weapon assemblies).
+    const heldTools = (() => {
+      const isolated = Object.create(window);
+      Function('window', heldToolsSource)(isolated);
+      return isolated.CharacterHeldTools;
+    })();
+    if (typeof heldTools?.createToolPlaneFactory !== 'function')
       throw Error('Game weapon mesh factory unavailable');
-    const weaponMeshFactory = Function(
-      'THREE',
-      'TOOL_ITEM_DEFS',
-      'ensureToolTexture',
-      'toolTextures',
-      'HELD_OBJECT_RENDER_ORDER',
-      '_markPngPlane',
-      'metalToolRecolorOptions', // Resolved by the weapon-assembly runtime when it recolors/ignites a held weapon.
-      'toolMasteryLevel',
-      'const TOOL_MODEL_WIDTH=0.5;const modularToolGeometries=new Map();return (' +
-        toolMeshSource +
-        ');',
-    );
+    // Same argument order the preview has always passed.
+    const weaponMeshFactory = (THREE, defs, ensureTexture, textures, renderOrder, markPngPlane, metalOptions, masteryLevel, modularGeometries) =>
+      heldTools.createToolPlaneFactory({ THREE, defs, ensureTexture, textures, renderOrder, markPngPlane, metalOptions, masteryLevel, modularGeometries });
     const rangedItems = {};
     for (const id of ['crossbow', 'scatterbow']) {
       const literal = new RegExp(
@@ -153,11 +166,8 @@
       applyLighting,
       rangedItems,
       weaponMeshFactory,
-      outline: await read('config/outline-rendering.json'),
-      heldObjectRenderOrder:
-        Number(
-          /const HELD_OBJECT_RENDER_ORDER = ([0-9.]+);/.exec(game)?.[1],
-        ) || 1.5,
+      outline,
+      heldObjectRenderOrder: Number(heldTools.HELD_OBJECT_RENDER_ORDER) || 1.5,
       npcs: npcDb.npcs || npcDb,
       metalDamage,
       gang,
@@ -169,8 +179,9 @@
     };
   }
   function defaults(kind, data) {
-    const rank = kind.startsWith('bandit:') ? kind.split(':')[1] : 'grunt';
-    const fixed = kind.startsWith('maskbound:')
+    const rootledoot=kind.startsWith('rootledoot:'),themed=kind.startsWith('harlyao-skeleton:'); // The same rank/species used by the shared factories.
+    const rank = kind.startsWith('bandit:')||rootledoot ? kind.split(':')[1] : 'grunt';
+    const fixed = rootledoot?'mao-ao':kind.startsWith('maskbound:')
       ? 'maskbound-guardian'
       : kind.startsWith('lich:')
         ? 'harlyao-skeleton'
@@ -185,7 +196,7 @@
       'mao-ao-skeleton',
       'harlyao-skeleton',
       'ghost-marcher',
-    ].includes(kind);
+    ].includes(kind)||themed;
     const special = kind.split(':').length === 3 && kind.startsWith('lich:') ? window.SpecialHarlyaoLiches?.DATA?.[kind.split(':')[1]] : null; // Workshop defaults are original shipped presets, not already-applied draft overrides.
     const lich = kind.startsWith('lich:')
       ? window.HarlyaoLichCombat.TYPE_DEFS[kind.split(':')[1]]
@@ -196,7 +207,7 @@
       (lich
         ? ['pickshovel']
         : minion
-          ? window.MinionCombat.defaultWeaponShapes
+          ? (kind.endsWith(':coffin')?window.MinionCombat.coffinWeaponShapes:window.MinionCombat.defaultWeaponShapes)
           : tribe
             ? kind.endsWith('avenger')
               ? tribe.avengers.weaponShapes
@@ -254,7 +265,7 @@
           items: { 'appearance::hat::basic_headband': 1 },
         },
       });
-    if (!tribe)
+    if (!tribe&&!rootledoot)
       clothing.pants = {
         chance: 1,
         items: { pants_basic: 1, draped_pants: 1 },
@@ -324,6 +335,19 @@
       extra: { enemyLoadoutKind: kind },
       ...options,
     };
+    const saved=options.previewCaptainArmament; // Register before the normal actor factory constructs its weapon holder.
+    if(saved&&kind.startsWith('rootledoot:')&&!window.BanditCaptainArmaments.isRootledootWeapon(saved.key))throw Error('Saved Rootledoot uses an obsolete weapon; roll a new preview.');
+    if(saved&&!window.BanditCaptainArmaments.registerDefinition(saved.key,saved))throw Error('Saved modular weapon could not be restored');
+    if(kind.startsWith('harlyao-skeleton:')){
+      const [,theme,variant]=kind.split(':');
+      return window.MinionCombat.makeEntity({...shared,speciesId:'harlyao-skeleton',name:types.find(t=>t.id===kind).label,baseConfig:data.gang,
+        previewRuinTheme:theme,previewRuinWallCoffin:variant==='coffin'});
+    }
+    if(kind.startsWith('rootledoot:')){
+      const rank=kind.split(':')[1],entity=await window.Rootledoots.makeCombatant(data.gang,rank,tier,0,0,shared);
+      if(entity&&rank==='captain'&&!entity._banditCaptainArmament){window.BanditCombat.discardEntity?.(entity);throw Error('Grand Rootledoot did not receive its required Fey weapon');}
+      return entity;
+    }
     if (kind.startsWith('maskbound:'))
       return window.MaskboundGuardianCombat.makeEntity({
         ...shared,
@@ -405,7 +429,7 @@
                 'loadout-editor-' + options.seed,
                 'male',
               )
-            : null),
+            : window.HobunjiOmgurkuSpecies?.bodyColorsForSeed?.('loadout-editor-' + options.seed) || null),
         defOverride: {
           weaponKey: shape + '_' + metal,
           weaponShapeKey: shape,
@@ -444,6 +468,7 @@
   }
   window.EnemyLoadoutSourceData = Object.freeze({
     types,
+    prefetch,
     load,
     declaration,
     renderingFromGame,

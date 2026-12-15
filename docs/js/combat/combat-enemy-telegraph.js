@@ -16,6 +16,7 @@
   function start(c, { windupS, strikeS, onStrike }) {
     c._telegraph = { t: 0, windupS, strikeS, onStrike, struck: false };
     c.telegraphState = 'windup';
+    if (window.GameplayHitchRecorder?.isEnabled?.()) window.GameplayHitchRecorder.noteAttack(null, c, 'telegraph-start', 'basic telegraph');
     window.Combat.deps?.requestThreatGrowl?.(c, 'attack-telegraph');
   }
 
@@ -26,7 +27,9 @@
     if (!tg.struck && tg.t >= tg.windupS) {
       tg.struck = true;
       c.telegraphState = 'strike';
-      tg.onStrike();
+      if (window.GameplayHitchRecorder?.isEnabled?.()) window.GameplayHitchRecorder.noteAttack(null, c, 'telegraph-strike', 'basic telegraph');
+      if (window.ResourceSystem?.resolveTrackedStrike) window.ResourceSystem.resolveTrackedStrike(c, () => tg.onStrike());
+      else tg.onStrike();
     }
     if (tg.t >= tg.windupS + tg.strikeS) {
       c._telegraph = null;
@@ -419,9 +422,13 @@
   }
 
   function syncActor(actor, { offensive = false, defensive = false, afflictionBonuses = null } = {}, timeS) {
-    const holder = holderForActor(actor); // Resolves the actor's real moving weapon holder so all weapon effects stay attached correctly.
     let visual = actorVisuals.get(actor); // Reuses an existing visual bundle if this actor has telegraphed before.
-    if (!offensive && !defensive && !visual) return;
+    // Idle now and already hidden from an earlier idle frame: nothing to show,
+    // hide or re-attach. Returning before the holder lookup matters because the
+    // player's holder is found by scanning the scene (findPlayerToolHolder),
+    // which cost ~0.4 ms every frame in town with no combat at all.
+    if (!offensive && !defensive && (!visual || (!visual.offensive && !visual.defensive))) return;
+    const holder = holderForActor(actor); // Resolves the actor's real moving weapon holder so all weapon effects stay attached correctly.
     if (!visual) visual = createActorVisual(actor);
     if (!holder || !ensureAttached(visual, holder)) {
       visual.offensive = false;

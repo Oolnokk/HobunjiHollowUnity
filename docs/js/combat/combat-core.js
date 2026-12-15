@@ -30,11 +30,86 @@
   }
 
   const activeStaged = new Set();
+  let currentStagedStrike = null; // Synchronous strike identity for tactic hit attribution; restored across nested impacts.
+  // The game frame publishes a bounded local-attack delta. Ordinary movement,
+  // enemy stages, projectile flight and the world retain their simulation dt.
+  const MAX_PLAYER_ATTACK_FRAME_S = 0.25; // Bound catch-up after a stalled/backgrounded frame.
+  let attackFrameDt = null, attackFrameAtMs = 0, attackFrameScale = 1; // Shared only during the existing frame driver.
+  let lastAttackFrameDt = 0; // Retained for mobile diagnostics after the frame closes.
+  let attackClockS = null; // Active local combat seconds; cooldowns and held cadence share the hit-stop/pause-aware clock.
+  let lastAttackTempo = null; // Most recent committed speed calculation.
+  let lastAttackTiming = null; // Start, impact and completion timestamps for the last staged local attack.
+
+  function playerAttackFrameDelta(elapsedS, simDt, rawSimDt, frameAtMs) {
+    const spanS = Math.min(MAX_PLAYER_ATTACK_FRAME_S, Math.max(0, Number(elapsedS) || 0));
+    if (!(rawSimDt > 0) || !(simDt > 0)) return 0;
+    if (Number.isFinite(frameAtMs) && window.GameFeel?.localAttackFrameDelta) {
+      return window.GameFeel.localAttackFrameDelta(spanS, frameAtMs);
+    }
+    return spanS * Math.max(0, Math.min(1, simDt / rawSimDt)); // Compatibility for isolated/editor hosts.
+  }
+  function setPlayerAttackFrameDelta(value, atMs = 0, scale = 1) {
+    attackFrameDt = Number.isFinite(value) && value >= 0 ? value : null;
+    attackFrameAtMs = atMs;
+    attackFrameScale = Math.max(0, Math.min(1, Number(scale) || 0));
+    if (attackFrameDt !== null) {
+      lastAttackFrameDt = attackFrameDt;
+      attackClockS = attackClockS === null ? Math.max(0, atMs / 1000) : attackClockS + attackFrameDt;
+    }
+  }
+  function playerAttackClockSeconds() { return attackClockS ?? performance.now() / 1000; }
+  function getPlayerAttackFrameDelta(fallback, startedAtMs) {
+    if (attackFrameDt === null) return fallback;
+    // Never credit time that elapsed before the player's actual attack began.
+    if (Number.isFinite(startedAtMs)) {
+      const postStartS = Math.min(MAX_PLAYER_ATTACK_FRAME_S, Math.max(0, (attackFrameAtMs - startedAtMs) / 1000));
+      const progressedS = window.GameFeel?.localAttackFrameDelta
+        ? window.GameFeel.localAttackFrameDelta(postStartS, attackFrameAtMs) : postStartS * attackFrameScale;
+      return Math.min(attackFrameDt, progressedS);
+    }
+    return attackFrameDt;
+  }
+  function positiveTempo(value) { return Number.isFinite(value) && value > 0 ? value : 1; }
+  function playerAttackSpeed(shapeSpeed = 1, specialTempo = 1) {
+    const shape = positiveTempo(shapeSpeed);
+    const resource = positiveTempo(window.ResourceSystem?.getExhaustionSpeed?.(deps?.player));
+    const trinket = positiveTempo(window.DoubleEdgedCombatTrinkets?.attackSpeed?.());
+    const special = positiveTempo(specialTempo); // Paid planar and Hyped effects are sampled by their transaction owners.
+    const multiplier = shape * resource * trinket * special;
+    lastAttackTempo = { shape, resource, trinket, special, multiplier };
+    return multiplier;
+  }
+  function attackStartDelayS() {
+    let remaining = 0, tracked = false;
+    for (const action of activeStaged) {
+      if (!action.playerAttackTiming || action.cancelled || action.phase === 'done') continue;
+      tracked = true;
+      remaining = Math.max(remaining, action.totalS - action.t);
+    }
+    if (!tracked) {
+      const timeline = deps?.getWeaponAttackTimeline?.(); // Legacy and held visual-only actions keep their existing gate.
+      remaining = Number(timeline?.activeRemainingS ?? timeline?.remainingS) || 0;
+    }
+    return remaining > 1e-7 ? remaining : 0;
+  }
+  function attackTimingSnapshot() {
+    const timeline = deps?.getWeaponAttackTimeline?.();
+    const ranged = window.RangedWeapons?.playerActionState?.();
+    return { frameDtMs: lastAttackFrameDt * 1000, attackClockS: playerAttackClockSeconds(), nextAttackDelayS: attackStartDelayS(),
+      visualRemainingS: timeline?.activeRemainingS ?? null, visualStrikeRemainingS: timeline?.strikeRemainingS ?? null,
+      lastTempo: lastAttackTempo ? { ...lastAttackTempo } : null,
+      lastAttack: lastAttackTiming ? { ...lastAttackTiming } : null,
+      ranged: ranged ? { itemKey: ranged.itemKey, kind: ranged.kind, elapsedS: ranged.t, durationS: ranged.durationS, attackSpeed: ranged.attackSpeed } : null,
+      input: [window.Combat?.input?.getState?.(1), window.Combat?.input?.getState?.(2)],
+      queued: window.Combat?.input?.queueSnapshot?.() || [],
+      controller: window.ControllerInput?.getDebug?.() || null };
+  }
+
   let stagedActionSerial = 0; // Gives enemy reactions one stable identity per player windup so failed rolls cannot repeat every frame.
   const DEFAULT_TARGETING_CONFIG = Object.freeze({ // Safe synchronous policy used until authored attack values load.
     attackAlignmentHalfConeDeg: 45,
     attackAlignmentToleranceDeg: 2,
-    enemyAlignmentTurnRateDegS: 520,
+    enemyAlignmentTurnRateDegS: 1200, // Shared peak angular speed for combat tracking.
     playerAlignmentMinS: 0.11,
     playerAlignmentMaxS: 0.22,
     alignmentEasing: 'smoothstep',
@@ -49,6 +124,7 @@
   const MAX_POOLED_MELEE_TRAILS = 64; // Keeps reusable attack-ribbon GPU buffers bounded across crowded bandit fights.
   const pooledMeleeTrailMeshes = []; // Detached meshes recycled by player and enemy attacks; never retain their old scene.
   const meleeTrailStats = { created: 0, reused: 0, disposed: 0 }; // Mobile Pixel Probe diagnostics for attack-spike investigation.
+  let meleeGridRejects = 0; // Counts unreachable hitboxes that skip the 27-point melee grid.
   const strikeCpuStats = { player: { last: 0, max: 0, samples: 0 }, enemy: { last: 0, max: 0, samples: 0 } }; // Per-strike worst/last CPU cost, populated only while Performance Profiler is enabled.
   const activeMeleeColliderDebug = new Map(); // Recent real pie-prism volumes drawn by Show Hitboxes.
   let meleeProbePoint = null, meleeRayPoint = null, meleeProbeRay = null, meleeColliderScratch = null; // Lazy reuse: headless tests need only THREE.MathUtils.
@@ -153,6 +229,27 @@
     return Math.abs(attackAlignmentSolution(attacker, target, facing).deltaRad) <= halfConeRad;
   }
 
+  function alignmentResponseSeconds(distanceTiles) {
+    const distance = Number.isFinite(distanceTiles) ? Math.max(0, distanceTiles) : 0; // Actor-space separation.
+    return 0.055 + 0.15 / (1 + distance);
+  }
+
+  // Exact integration of d(error)/dt = -min(peak, error / response).
+  // Constant speed above the knee, exponential settling below it.
+  function alignmentTurnStep(deltaRad, dt, distanceTiles, multiplier = 1, peakRateRadS = THREE.MathUtils.degToRad(targetingConfig.enemyAlignmentTurnRateDegS)) {
+    if (!Number.isFinite(deltaRad) || !Number.isFinite(dt) || !Number.isFinite(multiplier) || !Number.isFinite(peakRateRadS)) return 0;
+    const elapsed = Math.min(0.1, Math.max(0, dt)) * Math.max(0, multiplier); // Hitch guard and recovery.
+    const error = Math.abs(deltaRad); // Remaining angular displacement.
+    const peak = Math.max(0, peakRateRadS); // Maximum angular speed.
+    if (!elapsed || !error || !peak) return 0;
+    const response = alignmentResponseSeconds(distanceTiles); // Proximity-scaled settling.
+    const knee = peak * response; // Threshold where the speed cap engages.
+    const cappedTime = Math.min(elapsed, Math.max(0, (error - knee) / peak)); // Time at peak.
+    const remaining = Math.max(0, error - peak * cappedTime); // Error entering exponential phase.
+    const settled = remaining * Math.exp(-(elapsed - cappedTime) / response); // Final error.
+    return Math.sign(deltaRad) * Math.min(error, Math.max(0, error - settled));
+  }
+
   function attackAlignmentStep(attacker, target, dt, options = {}) {
     const facing = Number(options.facing ?? attacker?.facing) || 0; // Current heading used by every transient alignment caller.
     const solution = attackAlignmentSolution(attacker, target, facing);
@@ -169,11 +266,9 @@
     }
     const turnMultiplier = Math.max(0, Number(options.turnMultiplier ?? 1)); // Post-attack recovery can slow turning without discarding input.
     const turnRateRadS = Math.max(0, Number(options.turnRateRadS) || THREE.MathUtils.degToRad(targetingConfig.enemyAlignmentTurnRateDegS)); // Authored enemy alignment speed.
-    const maxStep = turnRateRadS * turnMultiplier * Math.max(0, Number(dt) || 0);
+    const distanceTiles = Math.hypot(target.x - attacker.x, target.y - attacker.y) / (deps?.TILE || 64); // Same physical separation as camera tracking.
     const toleranceRad = THREE.MathUtils.degToRad(targetingConfig.attackAlignmentToleranceDeg); // Authored threshold that prevents sub-pixel windup delay.
-    const nextFacing = Math.abs(deltaRad) <= toleranceRad || maxStep >= Math.abs(deltaRad)
-      ? desiredFacing
-      : facing + Math.sign(deltaRad) * maxStep;
+    const nextFacing = facing + alignmentTurnStep(deltaRad, dt, distanceTiles, turnMultiplier, turnRateRadS);
     return {
       eligible: true,
       aligned: Math.abs(signedAngleDelta(desiredFacing, nextFacing)) <= toleranceRad,
@@ -237,6 +332,50 @@
   }
 
 
+  // Explicitly aimed meleeHit probes (debug:false: lunge halts, the HUD reticle,
+  // targetable scans) run every frame and never keep their solution, so they write
+  // into one scratch solution instead of allocating origin/direction vectors per call.
+  let meleeProbeSolutionScratch = null;
+  function probeSolutionScratch() {
+    if (!meleeProbeSolutionScratch) {
+      meleeProbeSolutionScratch = { origin: { x: 0, y: 0, z: 0 }, direction: { x: 0, y: 0, z: 0 }, solution: {} };
+    }
+    return meleeProbeSolutionScratch;
+  }
+  function explicitProbeDirection(attacker, opts, out) {
+    const raw = opts.direction;
+    let x, y, z;
+    if (Number.isFinite(raw?.x) && Number.isFinite(raw?.y) && Number.isFinite(raw?.z) && raw.x * raw.x + raw.y * raw.y + raw.z * raw.z > 1e-8) {
+      x = raw.x; y = raw.y; z = raw.z;
+    } else if (opts.yaw != null || opts.pitch != null) {
+      const yaw = Number(opts.yaw ?? attacker?.facing ?? attacker?.angle ?? 0) || 0;
+      const pitch = THREE.MathUtils.clamp(Number(opts.pitch ?? 0) || 0, -MAX_MELEE_AIM_PITCH_RAD, MAX_MELEE_AIM_PITCH_RAD);
+      const horizontal = Math.cos(pitch);
+      x = Math.cos(yaw) * horizontal; y = Math.sin(pitch); z = Math.sin(yaw) * horizontal;
+    } else return null;
+    const length = Math.hypot(x, y, z);
+    out.x = x / length; out.y = y / length; out.z = z / length;
+    return out;
+  }
+  function meleeProbeSolution(attacker, opts) {
+    const scratch = probeSolutionScratch();
+    const direction = explicitProbeDirection(attacker, opts, scratch.direction);
+    if (!direction) return null;
+    const attackerHitbox = combatActorHitbox(attacker);
+    const center = attackerHitbox?.center;
+    const origin = scratch.origin;
+    if (center) { origin.x = center.x; origin.y = center.y; origin.z = center.z; }
+    else {
+      origin.x = (Number(attacker?.x) || 0) / (deps?.TILE || 64); origin.y = 0.5; origin.z = (Number(attacker?.y) || 0) / (deps?.TILE || 64);
+    }
+    const solution = scratch.solution;
+    solution.attacker = attacker; solution.target = null; solution.attackerHitbox = attackerHitbox; solution.targetHitbox = null;
+    solution.origin = origin; solution.targetPoint = null; solution.direction = direction;
+    solution.yaw = Math.atan2(direction.z, direction.x);
+    solution.pitch = Math.asin(THREE.MathUtils.clamp(direction.y, -1, 1));
+    return solution;
+  }
+
   function meleeSolutionForOptions(attacker, opts = {}) {
     const hasExplicitAngles = opts.yaw != null || opts.pitch != null;
     const explicitDirection = finiteDirection(opts.direction)
@@ -258,7 +397,7 @@
   // vertical edge is centered on the attacker's portrait volume, while its
   // whole sector rises/falls with pitch instead of narrowing to a 3D cone tip.
   function meleeColliderVolume(attacker, opts = {}, solutionOverride = null, reuse = null) {
-    const solution = solutionOverride || meleeSolutionForOptions(attacker, opts);
+    const solution = solutionOverride || (reuse && meleeProbeSolution(attacker, opts)) || meleeSolutionForOptions(attacker, opts); // Reused collider probes reuse the scratch aim as well; no throwaway Three.js vectors each frame.
     const rangeWorld = Math.max(0, Number(opts.rangePx) || 0) / (deps?.TILE || 64);
     const pitch = THREE.MathUtils.clamp(solution.pitch, -MAX_MELEE_AIM_PITCH_RAD, MAX_MELEE_AIM_PITCH_RAD);
     const box = solution.attackerHitbox?.box;
@@ -274,14 +413,49 @@
       collider.origin = solution.origin.clone(); // Persistent debug wireframes must own their snapshots.
       collider.direction = solution.direction.clone();
     }
+    if (opts.liveAttackerPosition === true && Number.isFinite(attacker?.x) && Number.isFinite(attacker?.y)) {
+      collider.origin.x = attacker.x / (deps?.TILE || 64); // Ground-lunge probes advance before the next mesh update; retain the authored vertical center.
+      collider.origin.z = attacker.y / (deps?.TILE || 64);
+    }
     collider.yaw = solution.yaw;
     collider.pitch = pitch;
     collider.rangeWorld = rangeWorld;
     collider.horizontalRangeWorld = rangeWorld * Math.cos(pitch);
     collider.verticalRiseWorld = rangeWorld * Math.sin(pitch);
     collider.halfConeRad = Math.max(0, Number(opts.halfConeRad) || 0);
-    collider.halfHeightWorld = heightWorld / 2;
+    collider.shape = collider.halfConeRad >= Math.PI ? 'oblate-spheroid' : 'pie-prism'; // All full-circle melee volumes use the same world-upright cookie.
+    if (collider.shape === 'oblate-spheroid') {
+      // A lunge can resolve before the portrait mesh catches up with simulation.
+      if (Number.isFinite(attacker?.x) && Number.isFinite(attacker?.y)) {
+        collider.origin.x = attacker.x / (deps?.TILE || 64);
+        collider.origin.z = attacker.y / (deps?.TILE || 64);
+      }
+      if (attacker === deps?.player && Number.isFinite(attacker.lungeFlightWorldY)) {
+        const renderedY = deps.getActorWorldY?.(attacker); // Preserve the portrait-center offset above the live mesh.
+        if (Number.isFinite(renderedY)) collider.origin.y += attacker.lungeFlightWorldY - renderedY;
+      }
+      collider.horizontalRangeWorld = rangeWorld;
+      collider.verticalRiseWorld = 0;
+      collider.halfHeightWorld = rangeWorld * 0.5; // Vertical radius is half the horizontal radius; scales with reach.
+    } else collider.halfHeightWorld = heightWorld / 2;
     return collider;
+  }
+
+  // An axis-aligned ellipsoid intersects a Box3 iff its closest point is
+  // inside the ellipsoid after scaling each axis by its respective radius.
+  function oblateContainsOffset(collider, dx, dy, dz) {
+    const r = collider.horizontalRangeWorld, h = collider.halfHeightWorld;
+    if (!(r > 0) || !(h > 0)) return dx === 0 && dy === 0 && dz === 0;
+    const scaledY = dy * (r === h * 2 ? 2 : r / h); // Authored 1:2 aspect ratio needs no division; preserve other ratios for tools.
+    return dx * dx + dz * dz + scaledY * scaledY <= r * r * (1 + 1e-12);
+  }
+
+  function oblateIntersectsBox(collider, box) {
+    const o = collider.origin, min = box.min, max = box.max;
+    return oblateContainsOffset(collider,
+      Math.max(0, min.x - o.x, o.x - max.x),
+      Math.max(0, min.y - o.y, o.y - max.y),
+      Math.max(0, min.z - o.z, o.z - max.z));
   }
 
   function rememberMeleeColliderDebug(collider) {
@@ -319,6 +493,22 @@
   function meleeColliderWireframe(collider, samples = 18) {
     const count = Math.max(4, Math.floor(Number(samples) || 18));
     const segments = [];
+    if (collider.shape === 'oblate-spheroid') {
+      const o = collider.origin, r = collider.horizontalRangeWorld, h = collider.halfHeightWorld;
+      // Equator and two vertical meridians expose the same rounded boundary as the hit test.
+      for (let plane = 0; plane < 3; plane++) {
+        let previous = null;
+        for (let i = 0; i <= count; i++) {
+          const a = i / count * Math.PI * 2, x = Math.cos(a), y = Math.sin(a);
+          const point = new THREE.Vector3(o.x + (plane === 2 ? 0 : r * x),
+            o.y + (plane === 0 ? 0 : h * y),
+            o.z + (plane === 0 ? r * y : plane === 2 ? r * x : 0));
+          if (previous) segments.push([previous, point]);
+          previous = point;
+        }
+      }
+      return segments;
+    }
     const nearBottom = meleeColliderPoint(collider, 0, 0, -1);
     const nearTop = meleeColliderPoint(collider, 0, 0, 1);
     segments.push([nearBottom, nearTop]);
@@ -347,16 +537,46 @@
 
   // A target is hit when its portrait Box3 intersects the pitched, vertically
   // extruded pie piece described above.
-  function meleeHit(attacker, target, opts = {}) {
-    const solution = meleeSolutionForOptions(attacker, opts);
+  function meleeHit(attacker, target, opts = {}, prepared = null) {
+    if(attacker===deps?.player&&(target?._hookCaptured||target?._hookFlight))return false; // The carried actor's damage is owned by Hook's separate contact transaction.
+    if(window.FestivalDuels?.canHit?.(attacker,target,opts)===false)return false; // Only the arena's assigned fighters may exchange melee hits.
+    // meleeHit's probes copy the solution into meleeColliderScratch and keep nothing.
+    const solution = prepared?.solution || (opts.debug === false && meleeProbeSolution(attacker, opts)) || meleeSolutionForOptions(attacker, opts);
     // Repeated lunge hit probes need no persistent collider snapshots, unlike a visible strike.
-    if (opts.debug === false && !meleeColliderScratch) meleeColliderScratch = { origin: new THREE.Vector3(), direction: new THREE.Vector3() };
-    const collider = meleeColliderVolume(attacker, opts, solution, opts.debug === false ? meleeColliderScratch : null);
+    if (!prepared && opts.debug === false && !meleeColliderScratch) meleeColliderScratch = { origin: new THREE.Vector3(), direction: new THREE.Vector3() };
+    const collider = prepared?.collider || meleeColliderVolume(attacker, opts, solution, opts.debug === false ? meleeColliderScratch : null);
     if (opts.debug !== false) rememberMeleeColliderDebug(collider);
-    const targetHitbox = combatActorHitbox(target);
+    const targetBox = opts.targetBox || combatActorHitbox(target)?.box; // Furniture uses the same exact test as a portrait.
     const rangePx = Math.max(0, Number(opts.rangePx) || 0);
     const halfConeRad = collider.halfConeRad;
-    if (!targetHitbox?.box) {
+    if (targetBox && collider.shape === 'oblate-spheroid') {
+      let hit = oblateIntersectsBox(collider, targetBox);
+      // Cover-aware callers still require an admitted point. The closest point
+      // is exact for geometry; if blocked, try the existing 27 box samples.
+      if (hit && opts.acceptPoint) {
+        if (!meleeProbePoint) meleeProbePoint = new THREE.Vector3();
+        const point = meleeProbePoint, o = collider.origin, min = targetBox.min, max = targetBox.max;
+        point.set(Math.max(min.x, Math.min(max.x, o.x)), Math.max(min.y, Math.min(max.y, o.y)), Math.max(min.z, Math.min(max.z, o.z))); // Plain targetable bounds and Three.js Box3 share this exact closest point.
+        hit = opts.acceptPoint(o, point);
+        for (let i = 0; !hit && i < 27; i++) {
+          const ix = Math.floor(i / 9), iy = Math.floor(i % 9 / 3), iz = i % 3;
+          point.set(ix === 0 ? min.x : ix === 1 ? (min.x + max.x) / 2 : max.x,
+            iy === 0 ? min.y : iy === 1 ? (min.y + max.y) / 2 : max.y,
+            iz === 0 ? min.z : iz === 1 ? (min.z + max.z) / 2 : max.z);
+          hit = oblateContainsOffset(collider, point.x - o.x, point.y - o.y, point.z - o.z) && opts.acceptPoint(o, point);
+        }
+      }
+      if (opts.debug !== false) lastMelee3DResult = {
+        at: Date.now(), hit, shape: collider.shape,
+        attacker: attacker?.id || attacker?.name || (attacker === deps?.player ? 'player' : 'actor'),
+        target: target?.id || target?.name || target?.def?.id || 'target',
+        yawDeg: THREE.MathUtils.radToDeg(solution.yaw), pitchDeg: THREE.MathUtils.radToDeg(solution.pitch),
+        halfConeDeg: 360 / 2, rangeWorld: collider.rangeWorld,
+        horizontalRangeWorld: collider.horizontalRangeWorld, halfHeightWorld: collider.halfHeightWorld,
+      };
+      return !!hit;
+    }
+    if (!targetBox) {
       // Preserve the old 2D sector behavior for an actor whose portrait has
       // not mounted yet; never turn a missing render object into an automatic hit.
       const dx = (Number(target?.x) || 0) - (Number(attacker?.x) || 0);
@@ -366,7 +586,7 @@
       const yawDelta = Math.abs(Math.atan2(Math.sin(pointYaw - solution.yaw), Math.cos(pointYaw - solution.yaw)));
       const hit = distancePx <= rangePx && yawDelta <= halfConeRad;
       if (opts.debug !== false) lastMelee3DResult = { // Per-frame probes (debug:false) must not replace the last real swing's readout.
-        at: Date.now(), hit, fallback2D: true, shape: 'pie-prism',
+        at: Date.now(), hit, fallback2D: true, shape: collider.shape,
         attacker: attacker?.id || attacker?.name || (attacker === deps?.player ? 'player' : 'actor'),
         target: target?.id || target?.name || target?.def?.id || 'target',
         yawDeg: THREE.MathUtils.radToDeg(solution.yaw),
@@ -379,6 +599,16 @@
         bestAngleDeg: THREE.MathUtils.radToDeg(yawDelta),
       };
       return hit;
+    }
+
+    const hitbox = targetBox;
+    const min = hitbox.min, max = hitbox.max;
+    const dxToBox = Math.max(0, min.x - collider.origin.x, collider.origin.x - max.x); // Closest horizontal separation along each axis.
+    const dzToBox = Math.max(0, min.z - collider.origin.z, collider.origin.z - max.z);
+    const outsideReach = Math.hypot(dxToBox, dzToBox) > Math.max(1e-6, collider.horizontalRangeWorld) + 1e-9; // Keep the near-vertical epsilon and boundary rounding in the exact test.
+    if (outsideReach) {
+      meleeGridRejects++;
+      if (opts.debug === false) return false;
     }
 
     let hit = false;
@@ -394,21 +624,21 @@
     }
     meleeProbeRay.origin.copy(collider.origin);
     meleeProbeRay.direction.copy(collider.direction);
-    const directPoint = meleeProbeRay.intersectBox(targetHitbox.box, meleeRayPoint);
+    const directPoint = meleeProbeRay.intersectBox(hitbox, meleeRayPoint);
     if (directPoint) {
       bestDistanceWorld = directPoint.distanceTo(collider.origin);
       bestAngleRad = 0;
       bestVerticalOffsetWorld = 0;
-      hit = bestDistanceWorld <= collider.rangeWorld;
+      hit = bestDistanceWorld <= collider.rangeWorld && (!opts.acceptPoint || opts.acceptPoint(collider.origin, directPoint));
+      if (hit && opts.debug === false) return true;
     }
-    const hitbox = targetHitbox.box;
-    const min = hitbox.min, max = hitbox.max;
     const centerX = (min.x + max.x) * 0.5;
     const sampleCenterY = (min.y + max.y) * 0.5;
     const centerZ = (min.z + max.z) * 0.5;
-    // First test the closest point, then the exact same 3×3×3 grid as before.
-    // Reuse one vector instead of allocating 28 vectors and four nested arrays per probe.
-    for (let index = -1; index < 27; index++) {
+    // Outside reach, the closest point still supplies the exact distance and angle for Pixel Probe.
+    // In reach, check that point followed by the original grid in the original order.
+    const sampleCount = outsideReach ? 0 : 27;
+    for (let index = -1; index < sampleCount; index++) {
       if (index === -1) hitbox.clampPoint(collider.origin, meleeProbePoint);
       else {
         const ix = Math.floor(index / 9), iy = Math.floor((index % 9) / 3), iz = index % 3;
@@ -429,13 +659,16 @@
         : (horizontalDistance <= 1e-6 ? 0 : Infinity);
       const centerY = collider.origin.y + collider.verticalRiseWorld * radialFraction;
       const verticalOffset = Math.abs(point.y - centerY);
-      const distanceWorld = point.distanceTo(collider.origin);
-      if (distanceWorld < bestDistanceWorld || (distanceWorld === bestDistanceWorld && yawDelta < bestAngleRad)) {
-        bestDistanceWorld = distanceWorld;
-        bestAngleRad = yawDelta;
-        bestVerticalOffsetWorld = verticalOffset;
+      if (opts.debug !== false) {
+        const distanceWorld = point.distanceTo(collider.origin);
+        if (distanceWorld < bestDistanceWorld || (distanceWorld === bestDistanceWorld && yawDelta < bestAngleRad)) {
+          bestDistanceWorld = distanceWorld;
+          bestAngleRad = yawDelta;
+          bestVerticalOffsetWorld = verticalOffset;
+        }
       }
-      if (radialFraction <= 1 && yawDelta <= halfConeRad && verticalOffset <= collider.halfHeightWorld) {
+      if (radialFraction <= 1 && yawDelta <= halfConeRad && verticalOffset <= collider.halfHeightWorld
+          && (!opts.acceptPoint || opts.acceptPoint(collider.origin, point))) {
         hit = true;
         break;
       }
@@ -455,6 +688,66 @@
       bestVerticalOffsetWorld,
     };
     return hit;
+  }
+
+  // One physical strike has one origin/aim/volume, but every target retains its own current Box3 and duel/cover checks.
+  // Only the first candidate and first connected hit update Pixel Probe. Subsequent misses use the existing allocation-free path.
+  let movementProbeScratch = null; // Reuse synchronous movement-query geometry, never retained by a strike.
+  let movementProbeInUse = false; // Nested collision callbacks fall back to an owned probe.
+  function anyMeleeTarget(attacker, opts, candidates, eligible) {
+    if (movementProbeInUse || opts.debug !== false) {
+      let probe = null;
+      for (const target of candidates) if (eligible(target)) {
+        probe ||= createMeleeStrikeProbe(attacker, opts);
+        if (probe(target)) return target;
+      }
+      return null;
+    }
+    movementProbeInUse = true;
+    try {
+      let prepared = null; // Do not build a collider when the entire collection is dead or in another area.
+      for (const target of candidates) {
+        if (!eligible(target)) continue;
+        if (!prepared) {
+          if (!movementProbeScratch) movementProbeScratch = { collider: { origin: new THREE.Vector3(), direction: new THREE.Vector3() }, solution: {} };
+          const scratch = movementProbeScratch;
+          const solution = meleeProbeSolution(attacker, opts);
+          if (solution) {
+            scratch.solution.yaw = solution.yaw;
+            scratch.solution.pitch = solution.pitch;
+            meleeColliderVolume(attacker, opts, solution, scratch.collider);
+            prepared = scratch;
+          } else {
+            const owned = meleeSolutionForOptions(attacker, opts);
+            prepared = { solution: owned, collider: meleeColliderVolume(attacker, opts, owned) };
+          }
+        }
+        if (meleeHit(attacker, target, opts, prepared)) return target;
+      }
+      return null;
+    } finally { movementProbeInUse = false; }
+  }
+
+  function createMeleeStrikeProbe(attacker, opts) {
+    const solution = meleeSolutionForOptions(attacker, opts); // Owned snapshot, not the shared mutable lunge scratch.
+    const prepared = { solution, collider: meleeColliderVolume(attacker, opts, solution) };
+    const fast = { ...opts, debug: false };
+    let sampled = false, recordedHit = false;
+    return target => {
+      if (opts.debug === false) return meleeHit(attacker, target, fast, prepared);
+      if (!sampled) {
+        sampled = true;
+        recordedHit = meleeHit(attacker, target, opts, prepared);
+        return recordedHit;
+      }
+      const hit = meleeHit(attacker, target, fast, prepared);
+      if (hit && !recordedHit) {
+        recordedHit = true;
+        // A useful actual hit replaces the first miss's diagnostic; the fast result remains authoritative.
+        meleeHit(attacker, target, opts, prepared);
+      }
+      return hit;
+    };
   }
 
   // Horizontal travel falls with aim angle, but the falloff is authored per
@@ -583,23 +876,27 @@
     const halfThickness = Math.max(0, Number(opts.halfThickness) || 0.06);
     const halfHeightWorld = Math.max(0.01, Number(opts.halfHeightWorld) || 0.35); // Real actor half-height for NPCs, conservative player fallback for the shared game swipe.
     const archUnits = Math.max(0, Number(opts.archUnits) || 0.22); // Subtle upward curvature constrained inside the hit volume.
-    const horizontalRange = rangeTiles * Math.cos(pitch);
-    const verticalRise = rangeTiles * Math.sin(pitch);
+    const pitchCos = Math.cos(pitch); // Both edges use the same fixed pitch for every sample.
+    const pitchSin = Math.sin(pitch);
+    const horizontalRange = rangeTiles * pitchCos;
+    const verticalRise = rangeTiles * pitchSin;
     for (let sample = 0; sample <= samples; sample++) {
       const u = sample / samples;
       const angle = yaw - halfConeRad + 2 * halfConeRad * u;
       const taper = Math.sin(u * Math.PI);
       const inset = Math.min(rangeTiles, halfThickness * taper); // Never extend beyond the actual hit radius.
       const innerRange = rangeTiles - inset;
-      const outerX = origin.x + Math.cos(angle) * horizontalRange;
-      const outerZ = origin.z + Math.sin(angle) * horizontalRange;
-      const innerX = origin.x + Math.cos(angle) * innerRange * Math.cos(pitch);
-      const innerZ = origin.z + Math.sin(angle) * innerRange * Math.cos(pitch);
+      const angleCos = Math.cos(angle); // Both ribbon edges share the same sample angle.
+      const angleSin = Math.sin(angle);
+      const outerX = origin.x + angleCos * horizontalRange;
+      const outerZ = origin.z + angleSin * horizontalRange;
+      const innerX = origin.x + angleCos * innerRange * pitchCos;
+      const innerZ = origin.z + angleSin * innerRange * pitchCos;
       const vertical = halfHeightWorld * taper;
       const lift = Math.min(archUnits, halfHeightWorld * 0.2) * taper; // Still below the collider's top at the widest point.
       const vi = sample * 2;
       positionAttr.setXYZ(vi, outerX, origin.y + verticalRise - vertical + lift, outerZ);
-      positionAttr.setXYZ(vi + 1, innerX, origin.y + innerRange * Math.sin(pitch) + vertical, innerZ);
+      positionAttr.setXYZ(vi + 1, innerX, origin.y + innerRange * pitchSin + vertical, innerZ);
     }
     positionAttr.needsUpdate = true;
   }
@@ -617,10 +914,9 @@
     const material = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true, opacity: 0.85, depthWrite: false,
-      blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
+      blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: true, depthTest: true,
     });
     const mesh = new THREE.Mesh(geometry, material);
-    mesh.frustumCulled = false; // World-space ribbons already own their precise visible lifetime.
     meleeTrailStats.created++;
     return mesh;
   }
@@ -637,6 +933,20 @@
     meleeTrailStats.disposed++;
   }
 
+  const COMBAT_VFX_RANGE_TILES = 24; // Same local visual budget as other wilderness emitters; gameplay damage is never gated here.
+  function shouldPresentCombatVfx(actor, scene = null) {
+    const player = deps?.player;
+    if (!actor || !player || actor === player) return true;
+    const area = deps.getCurrentArea?.();
+    if (area && actor.areaId && actor.areaId !== area) return false;
+    const activeScene = deps.getActiveScene?.();
+    if (scene && activeScene && scene !== activeScene) return false;
+    const tile = Number(deps.TILE);
+    const dx = Number(actor.x) - Number(player.x), dy = Number(actor.y) - Number(player.y);
+    if (!(tile > 0) || !Number.isFinite(dx + dy)) return true; // Fail open for isolated preview/editor hosts.
+    return dx * dx + dy * dy <= (tile * COMBAT_VFX_RANGE_TILES) ** 2;
+  }
+
   function spawnMeleeTrail(opts = {}) {
     const actor = opts.actor;
     const target = opts.target || null;
@@ -647,7 +957,7 @@
     if (opts.debug !== false) rememberMeleeColliderDebug(collider);
     if (opts.debugOnly) return null; // A multi-colored enemy trail uses several visual lanes but one full-cone hitbox.
     const scene = opts.scene || actor?.scene || deps?.getActiveScene?.();
-    if (!scene) return null; // Do not allocate GPU resources when a world or scene is unloading.
+    if (!scene || !shouldPresentCombatVfx(actor, scene)) return null; // Distant NPC swipes need no GPU resources; debug hitboxes remain independent.
 
     const mesh = pooledMeleeTrailMeshes.pop() || createMeleeTrailMesh(); // Reuse the same topology, GPU buffer and shader instead of uploading on every attack.
     if (mesh.visible === false) meleeTrailStats.reused++;
@@ -658,13 +968,14 @@
     else mesh.material.color = tint; // Minimal Three.js test doubles can represent colors as numbers.
 
     writeMeleeTrailRibbon(mesh.geometry.attributes.position, {
-      samples: 16, origin: solution.origin, direction: solution.direction,
+      samples: 16, origin: collider.origin, direction: collider.shape === 'oblate-spheroid' ? { x: Math.cos(collider.yaw), y: 0, z: Math.sin(collider.yaw) } : solution.direction, // Circular trail stays on the upright cookie's equator.
       rangeTiles: Math.max(0, Number(opts.rangePx) || 0) / (deps?.TILE || 64),
       halfConeRad: opts.halfConeRad,
       halfHeightWorld: collider.halfHeightWorld, // NPC swipe follows its own portrait-height collider.
       halfThickness: opts.halfThickness,
       archUnits: opts.archUnits,
     });
+    mesh.geometry.computeBoundingSphere?.(); // Refresh pooled world-space bounds once per strike for camera culling.
     scene.add(mesh);
     const trail = {
       mesh, scene, age: 0,
@@ -696,6 +1007,7 @@
       strikeS: Math.max(0, opts.strikeS || 0),
       recoverS: Math.max(0, opts.recoverS || 0),
       onStrike: opts.onStrike || null,
+      attackContext: opts.attackContext || null, // Used only at strike completion to finish a paid Living Gust knockdown.
       onUpdate: opts.onUpdate || null, // Optional staged-phase observer; vocal timing follows the same gameplay clock.
       onComplete: opts.onComplete || null,
       onCancel: opts.onCancel || null,
@@ -705,18 +1017,39 @@
       strikeFired: false,
       cancelled: false,
     };
+    const playerOwned = !action.data?.isBandit && (!action.data?.attacker || action.data.attacker === deps?.player);
+    action.playerAttackTiming = playerOwned && opts.playerAttackTiming === true;
+    if (action.playerAttackTiming) {
+      const visual = deps?.getWeaponAttackTimeline?.(); // Same pose timing used by the visual owner.
+      const gate = Math.max(0, Number(visual?.activeRemainingS ?? visual?.remainingS) || 0);
+      // Repeating techniques can author a shorter explicit cadence; their cosmetic hold
+      // must not silently impose a second, longer lockout on every repetition.
+      if (opts.useVisualRecovery !== false) action.recoverS = Math.max(action.recoverS, gate - action.windupS - action.strikeS);
+      action.startedAtMs = Number.isFinite(visual?.startedAtMs) ? visual.startedAtMs : performance.now();
+    }
     action.totalS = action.windupS + action.strikeS + action.recoverS;
+    if (action.playerAttackTiming) {
+      action.timingDebug = { id: action.id, startedAtMs: action.startedAtMs, impactAtMs: null,
+        completedAtMs: null, cancelled: false, impactS: action.windupS, gateS: action.totalS }; // The stage owns its diagnostic, including if another attack starts later.
+      lastAttackTiming = action.timingDebug;
+    }
     action.cancel = () => {
       if (action.cancelled || action.phase === 'done') return;
       action.cancelled = true;
       action.phase = 'done';
       activeStaged.delete(action);
+      if (action.timingDebug) { action.timingDebug.cancelled = true; action.timingDebug.completedAtMs = performance.now(); }
       if (action.onCancel) action.onCancel(action);
+      if(action.playerAttackTiming)window.BattleTactics?.attackFinished?.(deps?.player,action); // Cancelled windups cannot leave a vault dive pending.
     };
     activeStaged.add(action);
-    const playerOwned = !action.data?.isBandit && (!action.data?.attacker || action.data.attacker === deps?.player); // Lock applies to immediate strikes as well as timed windups.
     if (playerOwned) window.BandageSystem?.cancel?.('attack');
     if (playerOwned && (window.CharacterActionLocks?.isLocked?.('player', 'actions') || window.CharacterActionLocks?.isLocked?.('player', 'tools'))) { action.cancel(); return action; }
+    if(action.playerAttackTiming)window.BattleTactics?.attackStarted?.(deps?.player,action,deps?.getPlayerMeleeAimPitch?.());
+    // Opt-in hitch history preserves attacks that complete before the next browser frame.
+    if (window.GameplayHitchRecorder?.isEnabled?.()) {
+      window.GameplayHitchRecorder.noteAttack(action, action.data?.attacker || (playerOwned ? deps?.player : null), 'start');
+    }
     if (action.totalS <= 0) {
       fireStagedStrike(action);
       finishStagedAction(action);
@@ -731,6 +1064,7 @@
       lungePx: Math.max(0, Number(options.lungePx) || 0),
       yaw: Number.isFinite(Number(options.yaw)) ? Number(options.yaw) : null,
       source: String(options.source || 'melee'),
+      burdenKnockbackMultiplier: Math.max(0,Number(options.burdenKnockbackMultiplier??1)||0), // Target-independent technique multiplier for loose Burden impacts.
     });
   }
 
@@ -760,12 +1094,26 @@
   function fireStagedStrike(action) {
     if (action.strikeFired) return;
     action.strikeFired = true;
+    if (action.timingDebug) action.timingDebug.impactAtMs = performance.now();
+    if (window.GameplayHitchRecorder?.isEnabled?.()) {
+      window.GameplayHitchRecorder.noteAttack(action, action.data?.attacker || (!action.data?.isBandit ? deps?.player : null), 'strike');
+    }
     const profiler = window.PerfProfiler; // Existing opt-in mobile profiler; no timing work while disabled.
-    const timing = profiler?.isEnabled?.() ? profiler.begin(action.data?.isBandit ? 'Combat: enemy strike callback' : 'Combat: player strike callback') : null;
+    const timing = (profiler?.isTimingActive?.() ?? profiler?.isEnabled?.()) ? profiler.begin(action.data?.isBandit ? 'Combat: enemy strike callback' : 'Combat: player strike callback') : null; // Include the opt-in hitch recorder and Pixel Probe, not only the overlay.
+    const previousStrike=currentStagedStrike;
+    currentStagedStrike=action;
     try {
       if (!action.data?.silentSfx) deps?.playWeaponSlashSfx?.(action.data?.sfxPitch, action.data?.comboStep, action.data?.attacker || deps?.player); // NPC swings inherit their attacker's 3D audio origin.
-      if (action.onStrike) action.onStrike(action);
+      if (action.onStrike) {
+        const actor = action.data?.attacker || (!action.data?.isBandit ? deps?.player : null); // Actual owner of the committed melee strike.
+        const track = (action.data?.meleeThreat || (action.data?.isBandit && !action.data?.flasker && !action.data?.lichCast && !action.data?.deferredAttackOutcome)) && window.ResourceSystem?.resolveTrackedStrike; // A launch or summon is not an already-resolved melee strike.
+        const outcome = action.data?.attackOutcome; // Multi-impact owners publish a single outcome when their whole commitment finishes.
+        if (outcome && window.ResourceSystem?.withAttackOutcome) window.ResourceSystem.withAttackOutcome(outcome, () => action.onStrike(action));
+        else if (track) track(actor, () => action.onStrike(action), () => action.cancelled); // A strike callback can itself reject an invalid/retired action.
+        else action.onStrike(action);
+      }
     } finally {
+      currentStagedStrike=previousStrike;
       if (timing) {
         const elapsedMs = profiler.end(timing); // Existing opt-in profiler owns the actual timing; no extra clock reads.
         const bucket = action.data?.isBandit ? strikeCpuStats.enemy : strikeCpuStats.player;
@@ -773,6 +1121,10 @@
         bucket.max = Math.max(bucket.max, elapsedMs);
         bucket.samples++;
       }
+      // Finish after every target and hit callback. The real prone transition
+      // cancels staged actions, so doing it before impact would eat the bonus.
+      if(action.playerAttackTiming)window.BattleTactics?.attackFinished?.(deps?.player,action); // Resolve once after the complete strike, not once per victim.
+      if (action.attackContext?.causedAttackerProne) window.EnchantmentSystem?.finishLivingGustImpact?.(action.attackContext);
     }
   }
 
@@ -780,6 +1132,7 @@
     if (action.phase === 'done') return;
     action.phase = 'done';
     activeStaged.delete(action);
+    if (action.timingDebug) action.timingDebug.completedAtMs = performance.now();
     const attacker = action.data?.attacker || (!action.data?.isBandit ? deps?.player : null); // Player is the default owner for legacy staged ability data.
     noteAttackFinished(attacker);
     if (action.onComplete) action.onComplete(action);
@@ -789,7 +1142,8 @@
     if (action.cancelled || action.phase === 'done') return;
     const playerOwned = !action.data?.isBandit && (!action.data?.attacker || action.data.attacker === deps?.player); // Player locks must never cancel hostile attacks.
     if (playerOwned && (window.CharacterActionLocks?.isLocked?.('player', 'actions') || window.CharacterActionLocks?.isLocked?.('player', 'tools'))) { action.cancel(); return; }
-    action.t += dt;
+    action.t += action.playerAttackTiming ? getPlayerAttackFrameDelta(dt, action.startedAtMs) : dt;
+    if (action.playerAttackTiming && action.totalS - action.t < 1e-7) action.t = Math.max(action.t, action.totalS);
     if (action.onUpdate) action.onUpdate(action);
     if (action.cancelled || action.phase === 'done') return;
     const strikeAt = action.windupS;
@@ -798,11 +1152,26 @@
   }
 
   function update(dt) {
-    updateMeleeTrails(dt);
-    // Expire strong actor keys even when Show Hitboxes is disabled or its snapshot is never read.
-    if (activeMeleeColliderDebug.size) pruneMeleeColliderDebug();
+    const perf=window.PerfProfiler; // Independent of the overlay; the existing recorder consumes these inclusive labels.
+    if(activeMeleeTrails.length||activeMeleeColliderDebug.size){
+      const timing=perf?.begin?.('combat: melee trail and collider lifetime');
+      try{
+        updateMeleeTrails(dt);
+        // Expire strong actor keys even when Show Hitboxes is disabled or its snapshot is never read.
+        if (activeMeleeColliderDebug.size) pruneMeleeColliderDebug();
+      }finally{perf?.end?.(timing);}
+    }
     if (activeStaged.size === 0) return; // Common case (no attack in progress) skips the defensive copy below entirely.
-    for (const action of Array.from(activeStaged)) updateStagedAction(action, dt);
+    const timing=perf?.begin?.('combat: staged action progression');
+    try{for (const action of Array.from(activeStaged)) updateStagedAction(action, dt);}
+    finally{perf?.end?.(timing);}
+  }
+
+  function hasPlayerStagedAction() {
+    for (const action of activeStaged) {
+      if (!action.data?.isBandit && (!action.data?.attacker || action.data.attacker === deps?.player)) return true;
+    }
+    return false;
   }
 
   function cancelAllStaged() {
@@ -856,28 +1225,36 @@
     unregisterWeaponAction,
     resolveWeaponHit,
     beginStagedAction,
+    playerAttackSpeed, playerAttackFrameDelta, setPlayerAttackFrameDelta, getPlayerAttackFrameDelta, playerAttackClockSeconds, attackStartDelayS, attackTimingSnapshot,
     playerMeleeThreat,
     currentPlayerMeleeThreat,
     cancelAllStaged,
+    hasPlayerStagedAction, // Non-mutating eligibility check for low-priority bandaging.
+    currentStagedStrike:()=>currentStagedStrike, // Only the synchronous committed strike can claim a Vault hit.
     cancelStagedForAttacker,
     meleeAimSolution,
     targetInsideAttackCone,
     attackAlignmentStep,
+    alignmentResponseSeconds,
+    alignmentTurnStep,
     playerAttackAlignmentDuration,
     playerAttackAlignmentProgress,
     applyTargetingConfig,
     noteAttackFinished,
     postAttackTurnMultiplier,
     meleeColliderVolume,
+    oblateIntersectsBox,
     meleeColliderWireframe,
     debugMeleeColliders,
     meleeHit,
+    createMeleeStrikeProbe,
+    anyMeleeTarget,
     meleeLungeProfile,
     setWindupProgressTransform,
     windupPoseProgress,
     windupCurve,
     writeMeleeTrailRibbon,
-    spawnMeleeTrail,
+    spawnMeleeTrail, shouldPresentCombatVfx,
     isStaggered,
     beginStagger,
     update,
@@ -897,17 +1274,18 @@
     get retainedColliderCount() { return activeMeleeColliderDebug.size; }, // Passive diagnostic; does not prune the map while measuring cleanup.
     get activeTrails() { return activeMeleeTrails.map(trail => ({ actor: trail.actor, age: trail.age, pitchDeg: trail.pitchDeg })); },
     snapshot: () => ({
-      latestChange: 'Melee swipes now follow the true pitched outer face of their 3D hit cones, with curved vertical bands instead of flat ribbons.',
+      latestChange: 'Circular melee uses a solid flattened sphere and an exact closest-box test, including aerial flight. Other attacks retain their pitched prism.',
       lastResult: lastMelee3DResult,
       activeTrailCount: activeMeleeTrails.length,
       pooledTrailCount: pooledMeleeTrailMeshes.length, // Mobile-visible saved draws and GPU buffers.
       trailMeshesCreated: meleeTrailStats.created,
       trailMeshesReused: meleeTrailStats.reused,
       trailMeshesDisposed: meleeTrailStats.disposed,
+      meleeGridRejects,
       strikeCpuMs: { player: { ...strikeCpuStats.player }, enemy: { ...strikeCpuStats.enemy } }, // Cheap mobile copy; does not enumerate the entire profiler subsystem map.
       activeColliders: debugMeleeColliders().map(collider => ({
         actor: collider.actor?.id || collider.actor?.name || (collider.actor === deps?.player ? 'player' : 'actor'),
-        shape: 'pie-prism',
+        shape: collider.shape,
         pitchDeg: THREE.MathUtils.radToDeg(collider.pitch),
         rangeWorld: collider.rangeWorld,
         heightWorld: collider.halfHeightWorld * 2,
@@ -1019,9 +1397,12 @@
     desc: "Pink Health buffer: direct damage converts this band into Bleeding Health before real Health is lost."
   };
 
-  RS.addAffliction = function drunkenAwareAddAffliction(entity, id, amount) {
-    if (id === DRUNK_FOOTING_ID || id === DRUNK_HEALTH_ID) return addDrunk(entity, id, amount);
-    return original.addAffliction(entity, id, amount);
+  RS.addAffliction = function drunkenAwareAddAffliction(entity, id, amount, options) {
+    if (id === DRUNK_FOOTING_ID || id === DRUNK_HEALTH_ID) {
+      const accepted = addDrunk(entity, id, amount); // Preserve the alcohol adapter's special precision and cap.
+      return round1(accepted + (RS.consumePoisonForBuildup?.(entity, id, accepted, bonus => addDrunk(entity, id, bonus)) || 0));
+    }
+    return original.addAffliction(entity, id, amount, options);
   };
 
   RS.removeAffliction = function drunkenAwareRemoveAffliction(entity, id, amount) {
@@ -1083,42 +1464,46 @@
     (Number(entity?.maxHealth) || 0) - RS.getAffliction(entity, "bleedingHealth"));
 
   RS.applyDamage = function drunkenAwareApplyDamage(entity, amount, opts = {}) {
-    if (!(amount > 0)) return 0;
+    if (entity?.stableRole === 'shoulderPet' || (window.RomanceFamily?.isProtectedFamilyChild?.(entity?.rec?.id || entity?.id) ?? window.RomanceFamily?.isBasketBaby?.(entity?.rec?.id || entity?.id))) return 0;
+    if (!(amount > 0)) return original.applyDamage(entity, amount, opts); // Preserve the base zero-Health contact/Guard Charge handling.
     entity.lastAttackReceivedAt = performance.now();
+    RS.recordDirectImpactSource?.(entity, opts); // Live Drunken Health adapter must retain the same attribution as base damage.
     let finalDamage = Number(amount) || 0;
     if (opts.heavy) {
-      const bonus = Math.min(RS.getAffliction(entity, "bruisedHealth"), finalDamage);
-      if (bonus > 0) {
-        RS.removeAffliction(entity, "bruisedHealth", bonus);
-        finalDamage += bonus;
-      }
+      finalDamage += RS.spendVulnerability(entity, "bruisedHealth", finalDamage); // Same payoff even if the corrosion wrapper has not loaded yet.
     }
 
+    finalDamage *= RS.exhaustionIncomingMultiplier?.(entity) ?? 1; // Apply before Drunken Health conversion and enhanced Health absorption, once.
     const convertible = Math.min(getDrunk(entity, DRUNK_HEALTH_ID), finalDamage, availableBleedingCapacity(entity));
     if (convertible > 0) {
       removeDrunk(entity, DRUNK_HEALTH_ID, convertible);
-      original.addAffliction(entity, "bleedingHealth", convertible);
+      const added = original.addAffliction(entity, "bleedingHealth", convertible); // Actual converted Bleeding buildup.
+      RS.recordCombatImpact?.(entity, opts, added);
+      window.PlayerDowned?.recordDamageContribution?.(entity, opts, added); // Drunken conversion is a real damaging contribution even when ordinary Health is unchanged.
+      RS.showAttackEffect?.(entity, 'bleedingHealth', added, opts);
     }
 
     const remaining = Math.max(0, finalDamage - convertible);
-    const enhanced = RS.resolveEnhancedResourceTransaction?.(entity, "health", remaining, { kind: "damage", reason: opts.reason || "damage" })
-      || { ordinaryRemaining: remaining }; // Drunken Health converts first, then Resolute/Mirrored Health absorb what would otherwise reach real Health.
+    const transaction = RS.resolvePlanarHealthTransaction(entity, remaining, opts); // Drunken conversion first, then the shared planar and enhanced Health transaction.
     const before = Number(entity.health) || 0;
-    if (enhanced.ordinaryRemaining > 0) entity.health = round1(clamp(before - enhanced.ordinaryRemaining, 0, original.getEffectiveMax(entity, "health")));
+    if (transaction.ordinaryRemaining > 0) entity.health = round1(clamp(before - transaction.ordinaryRemaining, 0, original.getEffectiveMax(entity, "health")));
+    if (entity === window.Combat?.deps?.player && opts.attacker?.rootledoot && entity.health <= 0) window.Rootledoots?.noteDown?.(opts.attacker, Math.max(0, transaction.ordinaryRemaining - before)); // Actual excess after damage conversion/absorption, before Health clamp.
     const lost = round1(before - (Number(entity.health) || 0));
+    RS.recordCombatImpact?.(entity, opts, Math.max(0, lost) + transaction.enhancedPaid);
+    window.PlayerDowned?.recordDamageContribution?.(entity, opts, Math.max(0, lost) + transaction.enhancedPaid); // Match the ordinary ResourceSystem transaction's credit.
+    RS.settleSoulweight(entity, lost, transaction);
 
-    if (opts.afflictionBonuses) {
-      const attackPower = RS.attackPowerForAttack?.(opts) ?? 12; // Drunken Health conversion cannot make status effects damage-scaled again.
-      for (const [id, mul] of Object.entries(opts.afflictionBonuses)) {
-        if (RS.AFFLICTIONS[id] && mul > 0) RS.addAffliction(entity, id, attackPower * mul);
-      }
-    }
+    if (opts.rangedHeadshotMastery) RS.applyRangedHeadshotMastery?.(entity, opts, 'before');
+    RS.applyAttackAfflictions?.(entity, opts); // The live alcohol adapter uses the same attack-power, alias and attacker-specific perk calculation as ordinary damage.
     if (opts.fixedAfflictionBuildup) {
       for (const [id, value] of Object.entries(opts.fixedAfflictionBuildup)) {
-        if (RS.AFFLICTIONS[id] && Number.isFinite(value) && value > 0) RS.addAffliction(entity, id, value); // Preserve authored fixed on-hit effects through Drunken Health's specialized damage path.
+        if (RS.AFFLICTIONS[id] && Number.isFinite(value) && value > 0) RS.addAttackAffliction(entity, id, value, opts); // Preserve authored fixed on-hit effects through Drunken Health's specialized damage path.
       }
     }
+    if (opts.rangedHeadshotMastery) RS.applyRangedHeadshotMastery?.(entity, opts, 'after');
     enforceDrunkenCaps(entity);
+    RS.showAttackEffect?.(entity, 'health', lost, opts);
+    if (opts.ranged === true && opts.headshot === true && !opts.environmentalImpact) window.WorldPopupText?.showHeadshotCallout?.(entity, opts.attacker); // This live damage adapter replaces the base transaction; no double callout.
     if (lost > 0) {
       window.dispatchEvent(new CustomEvent("hobunji-resource-change", {
         detail: { entity, delta: -lost, reason: opts.reason || "damage", immediate: true }
@@ -1178,10 +1563,11 @@
   }
 
   function alcoholProfileForDef(def) {
-    if (!def) return null;
+    if (!def || def.isCookedFood || def.edible === false || def.requiresPreparation || (def.useMode && def.useMode !== 'drink')) return null; // Never route cooked meals or non-drink items into drunkenness.
     const tags = (def.tags || []).map(tag => String(tag).toLowerCase());
     const haystack = `${tags.join(" ")} ${String(def.label || "").toLowerCase()}`;
-    const alcoholic = tags.some(tag => ALCOHOL_TAGS.has(tag)) || /\b(wine|sake|vodka|nectar|airag|liquor|spirit|alcohol|beer|ale|mead|cider)\b/.test(haystack);
+    const classifier = window.HobunjiDrunkGameplayBridge?.isAlcoholDef; // Same predicate used by held and Pack actions.
+    const alcoholic = classifier ? classifier(def) : tags.some(tag => ALCOHOL_TAGS.has(tag)) || /\b(wine|sake|vodka|nectar|airag|liquor|spirit|alcohol|beer|ale|mead|cider)\b/.test(haystack);
     if (!alcoholic) return null;
     if (haystack.includes("vodka") || haystack.includes("spirit") || haystack.includes("liquor")) return { footing: 32, health: 14, strength: "strong" };
     if (haystack.includes("sake")) return { footing: 24, health: 11, strength: "medium" };
@@ -1275,6 +1661,10 @@
       const stars = Math.max(1, Math.min(5, Math.round(Number(serving?.stars) || 3)));
       const healthAmount = profile.health * (HEALTH_QUALITY_MULTIPLIERS[stars] || 1);
       const result = RS.addDrunkenness(player, profile.footing, healthAmount, { source: key, label: def?.label || key, stars });
+      if (!serving || serving.bottleFinished) { // One bottle's culinary effect, never a full bonus per swig.
+        const effects = window.CookingSystem?.ingredientEffectTotals?.(def, stars);
+        if (effects && Object.keys(effects).length) window.CookingSystem?.applyFoodEffects?.(effects);
+      }
       lastDrink = {
         key, label: def?.label || key,
         footingAdded: result.footingAdded,
@@ -1468,8 +1858,7 @@
     scene.add(devDeps.reticleWavyGroup);
   }
 
-  function skipBlackoutTime(severityPercent) {
-    if (!calendarDeps?.calendar) return 0;
+  function blackoutSkipMinutes(severityPercent) {
     const linear = Math.max(BLACKOUT_MIN_SKIP_MINUTES, severityPercent * BLACKOUT_MINUTES_PER_PERCENT);
     // Diminishing returns above the soft cap, then a hard ceiling — severity
     // keeps mattering for wander distance even past this point, it just
@@ -1478,18 +1867,21 @@
     const softened = linear <= BLACKOUT_TIME_SOFT_CAP_MINUTES
       ? linear
       : BLACKOUT_TIME_SOFT_CAP_MINUTES + (linear - BLACKOUT_TIME_SOFT_CAP_MINUTES) * 0.15;
-    const skippedMinutes = Math.min(BLACKOUT_TIME_HARD_CAP_MINUTES, Math.round(softened));
-    const morning = Number(calendarDeps.MORNING_HOUR) || 6;
-    const night = Number(calendarDeps.NIGHT_HOUR) || 22;
-    const playableMinutesPerDay = Math.max(60, (night - morning) * 60);
-    const calendar = calendarDeps.calendar;
-    let total = (Number(calendar.time01) || 0) + skippedMinutes / playableMinutesPerDay;
-    while (total >= 1) {
-      total -= 1;
-      calendar.day = (Number(calendar.day) || 1) + 1;
-    }
-    calendar.time01 = Math.max(0, total);
-    return skippedMinutes;
+    return Math.min(BLACKOUT_TIME_HARD_CAP_MINUTES, Math.round(softened));
+  }
+
+  // A blackout is time passing, so it goes through the world clock like Sleep/Wait does: every hour and
+  // day boundary it crosses runs its world effects exactly once (it used to rewrite calendar.day/time01
+  // directly and skip crops, weather, regrowth and the hourly ticks). Returns the minutes that elapsed.
+  function applyBlackoutMinutes(skippedMinutes) {
+    if (!calendarDeps?.calendar || !window.CalendarSystem?.advanceClock) return 0;
+    const record = window.CalendarSystem.advanceClock({ minutes: skippedMinutes, source: 'blackout' });
+    return record.applied ? record.actualMinutes : 0;
+  }
+
+  function skipBlackoutTime(severityPercent) {
+    if (!calendarDeps?.calendar) return 0;
+    return applyBlackoutMinutes(blackoutSkipMinutes(severityPercent));
   }
 
   function performBlackoutTravel(severityPercent, stars) {
@@ -1552,11 +1944,34 @@
     // below sees the true severity even well past 100%.
     const effectivePercent = Math.max(1, Number(severityPercent) || 0);
     const safeStars = Math.max(1, Math.min(5, Math.round(Number(stars) || 3)));
-    const skippedMinutes = skipBlackoutTime(effectivePercent);
-    const travel = performBlackoutTravel(effectivePercent, safeStars);
-    lastBlackout = { source, deficitPercent: effectivePercent, stars: safeStars, skippedMinutes, travel, at: performance.now() };
-    devDeps?.showToast?.(`🍺 Blackout — ${skippedMinutes} minutes passed.`, true);
-    return lastBlackout;
+    const finishBlackout = skippedMinutes => {
+      const travel = performBlackoutTravel(effectivePercent, safeStars);
+      lastBlackout = { source, deficitPercent: effectivePercent, stars: safeStars, skippedMinutes, travel, at: performance.now() };
+      devDeps?.showToast?.(`${source === 'rootledoot' ? '✨' : '🍺'} Blackout — ${skippedMinutes} minutes passed.`, true);
+      return lastBlackout;
+    };
+
+    // Co-op: a forced skip knocks the player out. Another player has 60 s to revive them,
+    // otherwise the time skip happens (longest queued skip wins; see js/time-consensus.js).
+    // The wander travel and toast run for this player once the skip is applied.
+    const tc = window.TimeConsensus;
+    const me = devDeps?.player;
+    if (tc?.shouldGate() && me) {
+      const minutes = blackoutSkipMinutes(effectivePercent);
+      const gate = tc.knockOut(me, {
+        kind: 'blackout', source, minutes,
+        run: () => { applyBlackoutMinutes(minutes); }, // Only called when THIS skip is the longest queued one.
+        onResolved: resolution => { finishBlackout(resolution.winner.minutes); }, // Everyone wakes after whichever skip won.
+        onRevived: by => { devDeps?.showToast?.(`${by?.name || 'A friend'} brought you round. No time passes.`, true); },
+      });
+      if (gate.state === 'waiting') {
+        devDeps?.showToast?.(`${source === 'rootledoot' ? '✨' : '🍺'} You are out cold. A friend has ${Math.round(tc.REVIVE_WINDOW_MS / 1000)}s to revive you, or time passes.`, false);
+        lastBlackout = { source, deficitPercent: effectivePercent, stars: safeStars, skippedMinutes: 0, travel: null, pendingRevive: true, at: performance.now() };
+      }
+      return lastBlackout;
+    }
+
+    return finishBlackout(skipBlackoutTime(effectivePercent));
   }
 
   RS.addDrunkenness = function addDrunkenness(entity, footingAmount, healthAmount, opts = {}) {
@@ -1565,8 +1980,8 @@
     const maxFooting = Math.max(0, Number(entity.maxFooting) || 0);
     const before = getDrunk(entity, DRUNK_FOOTING_ID);
     const attempted = before + Math.max(0, Number(footingAmount) || 0);
-    const footingAdded = addDrunk(entity, DRUNK_FOOTING_ID, footingAmount);
-    const healthAdded = addDrunk(entity, DRUNK_HEALTH_ID, healthAmount);
+    const footingAdded = RS.addAffliction(entity, DRUNK_FOOTING_ID, footingAmount); // Honor constitution vulnerability for direct alcohol consumption too.
+    const healthAdded = RS.addAffliction(entity, DRUNK_HEALTH_ID, healthAmount);
     enforceDrunkenCaps(entity);
     const overflowPoints = Math.max(0, attempted - maxFooting);
     const reachedFull = maxFooting > 0 && before < maxFooting && getDrunk(entity, DRUNK_FOOTING_ID) >= maxFooting;
@@ -1703,6 +2118,7 @@
       return RS.addDrunkenness(player, fake.footing, fake.health * (HEALTH_QUALITY_MULTIPLIERS[safeStars] || 1), { source: `debug:${profile}`, stars: safeStars });
     },
     triggerBlackout(percent, stars) { return triggerBlackout(percent, "debug", stars); },
+    triggerFeyBlackout(percent) { return triggerBlackout(percent, 'rootledoot', 3); }, // Same time-skip and collision-safe travel, no drunkenness mutation.
     clear() {
       const player = window.Combat?.deps?.player;
       if (!player) return;

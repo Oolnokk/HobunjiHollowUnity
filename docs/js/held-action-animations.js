@@ -4,6 +4,119 @@
 (() => {
   'use strict';
 
+  // Authored torch still-action, shared with the Attack Animation Editor; its neutral pose is the live torch rest stance.
+  const torchIdle = {
+    "version": 1,
+    "kind": "hobunji_held_action_animation",
+    "name": "Torch — Upright Hold (Idle)",
+    "actionId": "torch_idle",
+    "style": "sweep",
+    "sequence": "attack",
+    "windupFrac": 0.16,
+    "strikeFrac": 0.28,
+    "holdFrac": 0.496,
+    "durationS": 0.99025,
+    "headRelative": false,
+    "toolEndFlip": false,
+    "worldUpright": true,
+    "poses": {
+      "neutral": {
+        "x": -0.15,
+        "y": 0.1472916715500817,
+        "z": 0.198510001727785,
+        "pitch": -90,
+        "yaw": 0,
+        "bodyYaw": 0,
+        "roll": -15,
+        "scale": 0.68,
+        "headRelative": false,
+        "bodySink": 0,
+        "flailLengthScale": 1,
+        "shoulderAim": {
+          "grip": true,
+          "palmNormal": true
+        },
+        "secondaryGrip": {
+          "enabled": false,
+          "percent": 50,
+          "primaryPercent": 50
+        },
+        "dualWield": {
+          "enabled": false
+        },
+        "offhandIdle": {
+          "enabled": false
+        },
+        "elbows": {
+          "left": {
+            "x": 0,
+            "y": -0.10531282069027048,
+            "z": 0.04110563392716065
+          },
+          "right": {
+            "x": 0.002670316618150828,
+            "y": -0.06015679313571905,
+            "z": 0.03473534109483975
+          }
+        }
+      },
+      "windup": {
+        "x": 0.13,
+        "y": 0,
+        "z": 0.03,
+        "pitch": 10.31,
+        "yaw": 0,
+        "bodyYaw": 0,
+        "roll": 0,
+        "headRelative": false,
+        "flailLengthScale": 1,
+        "shoulderAim": {
+          "grip": true,
+          "palmNormal": true
+        },
+        "secondaryGrip": {
+          "enabled": false,
+          "percent": 50,
+          "primaryPercent": 50
+        },
+        "dualWield": {
+          "enabled": false
+        },
+        "offhandIdle": {
+          "enabled": false
+        }
+      },
+      "strike": {
+        "x": 0.13,
+        "y": 0,
+        "z": 0.03,
+        "pitch": 10.31,
+        "yaw": 0,
+        "bodyYaw": 0,
+        "roll": 0,
+        "headRelative": false,
+        "flailLengthScale": 1,
+        "shoulderAim": {
+          "grip": true,
+          "palmNormal": true
+        },
+        "secondaryGrip": {
+          "enabled": false,
+          "percent": 50,
+          "primaryPercent": 50
+        },
+        "dualWield": {
+          "enabled": false
+        },
+        "offhandIdle": {
+          "enabled": false
+        }
+      }
+    },
+    "gripMode": "palm-parallel",
+    "still": true
+  };
+
   const drink = {
     version: 1,
     kind: 'hobunji_held_action_animation',
@@ -280,10 +393,11 @@
       },
     },
   };
-  window.HeldActionAnimations = Object.freeze({ blowgunReady, drink, heldItemSmall, heldItemLarge, throwFlask, weaponThrowSpin, weaponThrowSpearSpin, counterShield, flutePlayNote, kurrayaPlayNote });
+  window.HeldActionAnimations = Object.freeze({ torchIdle, blowgunReady, drink, heldItemSmall, heldItemLarge, throwFlask, weaponThrowSpin, weaponThrowSpearSpin, counterShield, flutePlayNote, kurrayaPlayNote });
 
-  // Shared direct-hand bootstrap. There are no arm bones, IK, reach clamps, or
-  // rotating arm sprites. Shoulder coordinates are either manually authored in
+  // Shared direct-hand bootstrap. There are no arm bones or IK; ordinary held
+  // objects may move with their grips to remain within measured wrist reach.
+  // Shoulder coordinates are either manually authored in
   // Animation Author or resolved by the raw-arm main-mass fallback. Per-pose axis
   // weights then blend smoothly with the same pose timeline as the held item.
   const configuredDocsBase = window.__HobunjiHandBootstrapDocsBase || null; // Lets repository-backed authoring tools keep every hand dependency on the selected commit.
@@ -294,69 +408,9 @@
   const isAttackEditor = /\/tools\/attack-animation-editor\/(?:index\.html)?$/.test(location.pathname);
   const isEnemyLoadoutEditor = /\/tools\/enemy-loadout-editor\/(?:index\.html)?$/.test(location.pathname);
   const isAnimationAuthor = /\/tools\/animation-author\/(?:index\.html)?$/.test(location.pathname);
+  const isParticleEditor = /\/tools\/particle-compositor\/(?:index\.html)?$/.test(location.pathname); // Standalone NPC previews have no gameplay pose scheduler.
 
-  // The Attack Animation Editor consumes this shared object directly through
-  // its Action registry. Editor-specific DOM injection would create a second
-  // source of truth, so this library deliberately does nothing there.
-  if (isAttackEditor) {
-    // The Attack Animation Editor now reads HeldActionAnimations directly through
-    // its unified Action registry. Do not inject options, synthesize DOM events,
-    // or maintain a second editor state bridge here.
-  } else if (!isAnimationAuthor && !isEnemyLoadoutEditor) {
-    // Counter Shield's combat module predates the shared held-action library and
-    // still owns a private fallback BLOCK_POSE. Once all synchronous combat scripts
-    // have registered their abilities, wrap only Counter Shield's hold callbacks and
-    // substitute this shared authored pose at the triggerWeaponHoldVisual boundary.
-    // No combat timing/damage/stamina code is replaced; only the visual pose payload.
-    const installCounterShieldRuntimePoseBridge = () => {
-      const ability = window.Combat?.abilities?.get?.('counterShield');
-      if (!ability || ability._sharedHeldActionPoseBridge) return false;
-      const methodNames = ['onHoldStart', 'onHoldUpdate'];
-      for (const methodName of methodNames) {
-        const originalMethod = ability[methodName];
-        if (typeof originalMethod !== 'function') continue;
-        ability[methodName] = function sharedCounterShieldPoseCallback(...args) {
-          const deps = window.Combat?.deps;
-          const originalHoldVisual = deps?.triggerWeaponHoldVisual;
-          const authored = window.HeldActionAnimations?.counterShield;
-          if (!authored?.poses || typeof originalHoldVisual !== 'function') {
-            return originalMethod.apply(this, args);
-          }
-          deps.triggerWeaponHoldVisual = function sharedCounterShieldHoldVisual(_durationS, options = {}) {
-            return originalHoldVisual.call(this, authored.durationS || _durationS, {
-              ...options,
-              anim: authored.style || options.anim || 'sweep',
-              pose: authored.poses,
-              windupFrac: authored.windupFrac ?? options.windupFrac,
-              strikeFrac: authored.strikeFrac ?? options.strikeFrac,
-            });
-          };
-          try {
-            return originalMethod.apply(this, args);
-          } finally {
-            deps.triggerWeaponHoldVisual = originalHoldVisual;
-          }
-        };
-      }
-      ability._sharedHeldActionPoseBridge = true;
-      window.__farmLog?.('[counter-shield] shared Attack Editor guard pose bridge installed.', 'info', 'combat');
-      return true;
-    };
-
-    const installWhenReady = () => {
-      if (installCounterShieldRuntimePoseBridge()) return;
-      let attempts = 0;
-      const retry = setInterval(() => {
-        attempts++;
-        if (installCounterShieldRuntimePoseBridge() || attempts >= 40) clearInterval(retry);
-      }, 50);
-    };
-    if (document.readyState === 'loading') {
-      window.addEventListener('DOMContentLoaded', installWhenReady, { once: true });
-    } else {
-      setTimeout(installWhenReady, 0);
-    }
-  }
+  // Combat and the Attack Animation Editor read the shared authored poses directly.
 
   // Cache versions below are bumped whenever their held-item authoring contract changes.
   // This matters on the stable game/editor URLs where the parent held-action script URL itself may be cached.
@@ -365,45 +419,48 @@
     new URL('config/hand-shoulder-points.js?v=20260818b', docsBase).href,
     new URL('config/hand-shoulder-pose-profiles.js?v=20260920localhinge1', docsBase).href,
     new URL('js/procedural-hand-foot-material-roles.js?v=20260821e', docsBase).href,
-    new URL('js/hand-tool-grips.js?v=20261107kurrayaGripOptIn1', docsBase).href,
+    new URL('js/hand-tool-grips.js?v=20261215h46c8710', docsBase).href,
     new URL('js/hand-tool-grip-authored-overrides.js?v=20261022hbc21c80', docsBase).href, // Must follow hand-tool-grips.js: migrates authored spear/bshuakauitl grips onto its live data.
-    new URL('js/dual-wield-weapon-visuals.js?v=20261110flailorder2', docsBase).href,
-    new URL('js/hand-grip-modes.js?v=20261005h2e47f31', docsBase).href,
-    new URL('js/hand-shoulder-pose-runtime.js?v=20261107instrNeutral2', docsBase).href,
+    new URL('js/dual-wield-weapon-visuals.js?v=20261214h03f9b09', docsBase).href,
+    new URL('js/hand-grip-modes.js?v=20261214h06a27ff', docsBase).href,
+    new URL('js/hand-shoulder-pose-runtime.js?v=20261127h15a9a05', docsBase).href,
     new URL('js/portrait-arm-cloud-mask.js?v=20261005h2d40d1a', docsBase).href,
     new URL('js/portrait-hand-shoulder-scan.js?v=20260818c', docsBase).href,
     new URL('js/portrait-hand-shoulder-scan-species.js?v=20260818a', docsBase).href,
-    new URL('js/procedural-hand-attachments.js?v=20261110geomMainMerge1', docsBase).href,
-    new URL('js/procedural-hand-outline-parity.js?v=20261101handmatrix3', docsBase).href,
-    new URL('js/attachment-rig-latest-authored-snapshot.js?v=20261109nohuknuk1', docsBase).href,
-    new URL('js/procedural-hand-scale-free-world.js?v=20261017h3921033', docsBase).href,
-    new URL('js/procedural-hand-shoulder-aim.js?v=20261107instrHand1', docsBase).href,
-    new URL('js/procedural-hand-frame-driver.js?v=20261110flailorder2', docsBase).href,
+    new URL('js/overwear-hand-occlusion.js?v=20261214h099d9f8', docsBase).href,
+    new URL('js/camera-relative-hand-geometry.js?v=20261215kenkariSwitch1', docsBase).href, // Camera-relative shoulder tilt + far wing behind the portrait, over any animated pose.
+    new URL('js/procedural-hand-attachments.js?v=20261215h1997840', docsBase).href,
+    new URL('js/procedural-hand-outline-parity.js?v=20261214camGeo1', docsBase).href,
+    new URL('js/attachment-rig-latest-authored-snapshot.js?v=20261215perchAudit1', docsBase).href,
+    new URL('js/procedural-hand-scale-free-world.js?v=20261213h0746dc8', docsBase).href,
+    new URL('js/procedural-hand-shoulder-aim.js?v=20261215hf709521', docsBase).href,
+    new URL('js/procedural-hand-frame-driver.js?v=20261214hfbc1e7b', docsBase).href,
   ];
   if (isAttackEditor) {
     // The editor starts its first avatar rebuild immediately after these parser-time
     // scripts. Repair the shared NpcAvatarPreview dependency before any hand/editor
     // adapters run so a missed/cached helper request cannot strand the preview.
-    handScripts.push(new URL('js/attack-editor-npc-preview-guard.js?v=20261031hdec6834', docsBase).href);
+    handScripts.push(new URL('js/attack-editor-npc-preview-guard.js?v=20261214kenkariCulture3', docsBase).href);
     handScripts.push(new URL('js/attack-editor-hand-configurator.js?v=20260919handreview1', docsBase).href);
     handScripts.push(new URL('js/attack-editor-hand-inverse-configurator.js?v=20260919handreview1', docsBase).href);
     handScripts.push(new URL('js/attack-editor-hand-mirror-toggle.js?v=20260817a', docsBase).href);
     handScripts.push(new URL('js/attack-editor-hand-grip-mode.js?v=20261005hce195f1', docsBase).href);
     handScripts.push(new URL('js/attack-editor-hand-direct-attachments.js?v=20261001c0bd7bbe', docsBase).href);
-    handScripts.push(new URL('js/attack-editor-hand-shoulder-controls.js?v=20261025h6a95a6d', docsBase).href);
+    handScripts.push(new URL('js/attack-editor-hand-shoulder-controls.js?v=20261127wristIntegrated8', docsBase).href);
     handScripts.push(new URL('js/attack-editor-idle-hand-parity.js?v=20261019h611c43d', docsBase).href);
-    handScripts.push(new URL('js/attack-editor-hand-state-coherence.js?v=20260919handreview1', docsBase).href);
+    handScripts.push(new URL('js/attack-editor-hand-state-coherence.js?v=20261127wristIntegrated8', docsBase).href);
     handScripts.push(new URL('js/attack-editor-history.js?v=20260919history1', docsBase).href); // Loaded last so Undo/Redo can snapshot every hand/grip extension plus the core module once it initializes.
-  } else if (!isAnimationAuthor && !isEnemyLoadoutEditor) {
+  } else if (!isAnimationAuthor && !isEnemyLoadoutEditor && !isParticleEditor) {
     handScripts.push(new URL('js/procedural-hand-grip-runtime.js?v=20260918throwcharge3', docsBase).href);
-    handScripts.push(new URL('js/weapon-idle-body-yaw-runtime.js?v=20261110flailorder3', docsBase).href);
-    handScripts.push(new URL('js/weapon-stance-drop-runtime.js?v=20261110flailorder3', docsBase).href);
+    handScripts.push(new URL('js/weapon-idle-body-yaw-runtime.js?v=20261115hposelease05', docsBase).href);
+    handScripts.push(new URL('js/weapon-stance-drop-runtime.js?v=20261115hposelease06', docsBase).href);
     handScripts.push(new URL('js/crossbow-strike-audio-trim.js?v=20260818a', docsBase).href);
-    handScripts.push(new URL('js/weapon-png-scale.js?v=20260902c', docsBase).href);
-    handScripts.push(new URL('js/hand-pixel-probe-diagnostics.js?v=20261108handperf1', docsBase).href);
+    handScripts.push(new URL('js/weapon-png-scale.js?v=20261126fixedWeaponSize1', docsBase).href);
+    handScripts.push(new URL('js/hand-pixel-probe-diagnostics.js?v=20261203step2DirectOwners1', docsBase).href);
   }
 
   function loadSequentially(urls) {
+    if (isEnemyLoadoutEditor) window.__enemyWorkshopPreloadScripts?.(urls); // Fetch ahead without executing the hand driver before nested rig readiness.
     return urls.reduce((promise, src) => promise.then(() => new Promise((resolve, reject) => {
       const script = document.createElement('script');
       script.src = src;

@@ -42,6 +42,8 @@
   // the two overlapping audibly for the fade's duration.
   let _ambientCueState = { area: '', indexId: '', mode: 'bgm', nextAt: 0, currentCue: null, currentBgm: null, combatOverrideActive: false, combatSchedulerPausedAt: 0, currentCombatBgm: null, blockUntil: 0, cuePhaseEndsAt: 0, lastCueId: '' }; // Alternates full songs with a two-minute stage of standalone regional cues.
   const _furnitureSfxSources = [];
+  const _windblownSources = new Map(); // Only audible nearby afflicted actors own an ambient-wind transport.
+  const WINDBLOWN_AUDIO = Object.freeze({ range: 3.5, releaseRange: 4.25, minVolume: .55, maxVolume: .78, fadeOutMs: 65, fadeInMs: 100 }); // Shared proximity transport and rapid anti-click restart envelope.
   const _loopingBgs = new Map();
   const WEATHER_BGS_IDS = new Set(['wind1', 'wind2', 'raingentle', 'rainmid', 'rainheavy']); // Restricts indoor filtering to weather, never birds, nighttime wildlife, furniture, or music.
   const INDOOR_WEATHER_VOLUME_SCALE = 0.32; // Lets outdoor weather remain audible at a distance through building walls.
@@ -172,7 +174,7 @@
     const ctx = getMusicAudioCtx();
     if (!resolved || !ctx?.decodeAudioData) return Promise.reject(new Error('Web Audio decoding unavailable'));
     if (_gaplessMusicBuffers.has(resolved)) return _gaplessMusicBuffers.get(resolved);
-    const promise = fetch(resolved)
+    const promise = (window.FullPreloadRuntime?.fetchAsset || fetch)(resolved)
       .then(response => {
         if (!response.ok) throw new Error('HTTP ' + response.status);
         return response.arrayBuffer();
@@ -608,7 +610,7 @@
     if (_musicLoudnessPending.has(resolved)) return _musicLoudnessPending.get(resolved);
     const ctx = getMusicAudioCtx();
     if (!ctx) return Promise.resolve(1);
-    const promise = fetch(resolved)
+    const promise = (window.FullPreloadRuntime?.fetchAsset || fetch)(resolved)
       .then(res => res.arrayBuffer())
       .then(buf => ctx.decodeAudioData(buf))
       .then(audioBuf => {
@@ -761,6 +763,7 @@
   }
 
   function playGameplayCue(key) {
+    if (quietLoading || window.HobunjiAudioMix?.isAreaLoading?.()) return null;
     const audioCfg = window.AudioSystem?.gameAudioConfig?.() || {}; // Supplies the authored gameplay-cue registry and shared BGM level.
     const cue = audioCfg.gameplayCues?.[key]; // Resolves semantic gameplay cues without leaking asset paths into gameplay modules.
     if (audioCfg.enabled === false || !cue?.url || audioUrlFailed(cue.url)) return null;
@@ -910,6 +913,7 @@
   }
 
   function unlockGameAudio(reason = 'user gesture') {
+    if (quietLoading || window.HobunjiAudioMix?.isAreaLoading?.()) return;
     // Create/resume the shared music context while we still have a trusted
     // gesture. Otherwise the first >100% song might create it much later,
     // outside user activation, then route itself into a suspended/silent graph.
@@ -1117,6 +1121,7 @@
     return !!(window.MusicMinigame?.state?.active || window.MusicMinigame?.ambientActive);
   }
   function updateLyreDucking() {
+    if (quietLoading || window.HobunjiAudioMix?.isAreaLoading?.()) return;
     const shouldDuck = isLyreMusicPlaying();
     if (shouldDuck === _lyreDucked) return;
     _lyreDucked = shouldDuck;
@@ -1301,7 +1306,11 @@
     audioDebug('ambient cue stage complete area=' + _ambientCueState.area + ' reason=' + reason, 'cue-stage-end-' + _ambientCueState.area, 0, 'cue');
   }
 
+  function lichFightMusicRequested(area=deps.getCurrentArea()) {
+    return area==='map_i_dev_random_ruin' && window.DevRandomRuinSanctum?.bossFightMusicActive?.()===true;
+  }
   function isCombatMusicRequested() {
+    if(lichFightMusicRequested())return true; // Encounter ownership is authoritative even between aggro ticks.
     // Spearhead's session includes explanations, practice, and the reward choice.
     if (window.CombatTutorial?.active?.()) return true;
     const now = performance.now();
@@ -1348,7 +1357,8 @@
       }
     }
 
-    if (ruinVaultSilencesAmbient(currentArea) || ruinShaftSilencesAmbient(currentArea)) {
+    const lichFight=lichFightMusicRequested(currentArea); // The lich reveal and fight override mechanical silence.
+    if (!lichFight && (ruinVaultSilencesAmbient(currentArea) || ruinShaftSilencesAmbient(currentArea))) {
       const shaftRhythm = ruinShaftSilencesAmbient(currentArea); // Selects the longer musical fade only for the automatic shaft.
       const reason = shaftRhythm ? 'automatic shaft rhythm' : 'Great Door unlocked';
       const fadeMs = shaftRhythm ? musicFadeConfig().songFadeOutMs : musicFadeConfig().interruptFadeMs;
@@ -1376,7 +1386,7 @@
     }
 
     const combatMusicRequested = isCombatMusicRequested(); // Shared music demand keeps tutorial dialogue and pauses on the combat soundtrack.
-    const combatOverrideSuppressed = combatMusicRequested && ambientMusicOwnsSoundtrack(); // Existing exclusiveSoundtrack metadata keeps authored special music authoritative without a second exemption system.
+    const combatOverrideSuppressed = combatMusicRequested && !lichFight && ambientMusicOwnsSoundtrack(); // Existing exclusiveSoundtrack metadata keeps authored special music authoritative without a second exemption system.
     const combatOverrideActive = combatMusicRequested && !combatOverrideSuppressed; // Drives only the music override; gameplay combat state itself is untouched.
     if (combatOverrideActive !== _ambientCueState.combatOverrideActive) {
       _ambientCueState.combatOverrideActive = combatOverrideActive;
@@ -1398,11 +1408,14 @@
     }
 
     if (combatOverrideActive) {
-      if (_ambientCueState.currentCombatBgm && !isAudioEntryEligible(_ambientCueState.currentCombatBgm._musicEntry, currentArea)) {
+      const currentCombatEntry=_ambientCueState.currentCombatBgm?._musicEntry; // Retire previous track when encounter ownership changes.
+      if (_ambientCueState.currentCombatBgm && (!isAudioEntryEligible(currentCombatEntry, currentArea) || (!!currentCombatEntry?.lichFight!==lichFight))) {
         stopMusicSlot('currentCombatBgm', 'combat music conditions expired');
       }
-      const combatTracks = (audioCfg.combatBgm || []).filter(t => t?.url && isAudioEntryEligible(t, currentArea) && !audioUrlFailed(t.url));
-      if (!_ambientCueState.currentCombatBgm && combatTracks.length && performance.now() >= _ambientCueState.blockUntil) {
+      const bossUrl='assets/audio/music/bgm/bgm_lichfight.m4a'; // User-authored replacement, with existing failed-URL fallback.
+      const combatTracks = lichFight && !audioUrlFailed(bossUrl) ? [{url:bossUrl,loop:true,lichFight:true}]
+        : (audioCfg.combatBgm || []).filter(t => t?.url && isAudioEntryEligible(t, currentArea) && !audioUrlFailed(t.url)).map(t=>lichFight?{...t,lichFight:true}:t);
+      if (!_ambientCueState.currentCombatBgm && combatTracks.length && (lichFight || performance.now() >= _ambientCueState.blockUntil)) { // The reveal is a timed music cue; do not postpone it behind the normal exploration fade barrier.
         const track = combatTracks[Math.floor(Math.random() * combatTracks.length)];
         const fade = musicFadeConfig();
         const baseVol = Math.max(0, Math.min(1, Number(audioCfg.bgmVolume ?? 0.48)));
@@ -1423,7 +1436,8 @@
               && repeatWhileCombat
               && ownsSlot
               && isCombatMusicRequested()
-              && !ambientMusicOwnsSoundtrack()
+              && (!ambientMusicOwnsSoundtrack() || lichFightMusicRequested(liveArea))
+              && (!!track.lichFight===lichFightMusicRequested(liveArea))
               && isAudioEntryEligible(track, liveArea)
               && !audioUrlFailed(track.url)) {
             try { snd.currentTime = 0; } catch {}
@@ -1699,13 +1713,59 @@
         filtered: !!_weatherBgsFilters.get(snd)?.filter,
         cutoffHz: _weatherBgsFilters.get(snd)?.cutoffHz ?? null, // Shows each rain/wind layer's actual filter target in mobile diagnostics.
         filterFallback: _weatherBgsFilters.get(snd)?.failed === true, // Mobile diagnostics distinguish an audible unfiltered fallback from a working low-pass.
+        dopplerRate: Number((snd._windDopplerRate ?? 1).toFixed(3)), // Current pitch/speed on the existing wind transport.
+        dopplerGain: Number((snd._windDopplerGain ?? 1).toFixed(3)),
+        dopplerFallback: snd._windDopplerFailed === true,
       },
     ])); // Captures weather-layer actual/target levels without relying on desktop devtools.
-    return { area, weatherRegion: weatherRegionForArea(area), precipitation: weatherRegionForArea(area) === 'map_western_slope' ? 'blizzard' : 'rain', indoors: acoustics.indoors, volumeScale: acoustics.volume, cutoffHz: acoustics.cutoffHz, contextState: _musicAudioCtx?.state || 'none', loops };
+    return { area, weatherRegion: weatherRegionForArea(area), precipitation: weatherRegionForArea(area) === 'map_western_slope' ? 'blizzard' : 'rain', wind: window.WeatherWind?.getDebugState?.(weatherRegionForArea(area)) || null, indoors: acoustics.indoors, volumeScale: acoustics.volume, cutoffHz: acoustics.cutoffHz, contextState: _musicAudioCtx?.state || 'none', loops };
   }
 
-  function setLoopingBgs(id, url, volume, indoors = false) {
-    const v = Math.max(0, Math.min(1, Number(volume) || 0));
+  // A virtual gust travels past the listener at a fixed closest distance. Its
+  // radial velocity (not the wind's arbitrary waveform) drives audible Doppler.
+  // Two different pass periods prevent the authored loops from breathing in sync.
+  function updateWindDoppler(id, snd, now, strength, shift, indoors) {
+    const active = strength > 0; // Silent loops return to their neutral transport.
+    if (!active && snd._windDopplerActive === false) return; // Already neutral: no oscillator or media work on silent loops.
+    if (snd._windDopplerActive === active && snd._windDopplerIndoors === indoors
+      && now - (snd._windDopplerAt ?? -Infinity) < 50) return; // Max 20 Hz media writes; no new audio nodes.
+    snd._windDopplerAt = now;
+    snd._windDopplerActive = active;
+    snd._windDopplerIndoors = indoors;
+    let rate = 1, gain = 1; // Neutral pitch/gain for inaudible weather and area transitions.
+    if (active) {
+      const period = id === 'wind1' ? 7400 : 11300; // Independent, overlapping virtual flybys.
+      const phase = ((now / period + (id === 'wind1' ? 0.13 : 0.67)) % 1 + 1) % 1;
+      const along = (phase - 0.5) * 6; // Signed distance along a path past the listener.
+      const envelope = Math.sin(Math.PI * phase) ** 2; // Neutral at the loop boundary; loudest near closest approach.
+      const speed = (id === 'wind1' ? 42 : 30) * Math.min(1, strength) + shift * (id === 'wind1' ? 145 : 105); // Artistic virtual m/s, deliberately extreme only during the shift.
+      const radial = speed * along / Math.sqrt(1 + along * along) * envelope * (indoors ? 0.38 : 1);
+      rate = Math.max(0.65, Math.min(1.55, 343 / (343 + radial))); // Approaching gust rises, receding gust falls; bounded for media compatibility.
+      gain = 1 + shift * (0.30 * envelope - 0.10); // Extra surges at peak shift; ordinary authored volume remains unchanged.
+    }
+    snd._windDopplerGain = gain;
+    if (snd._windDopplerFailed || (!active && !snd._windDopplerConfigured)) return;
+    try {
+      if (!snd._windDopplerConfigured) {
+        snd.preservesPitch = false; // HTML audio normally compensates for playback-rate changes.
+        snd.mozPreservesPitch = false;
+        snd.webkitPreservesPitch = false;
+        snd._windDopplerConfigured = true;
+      }
+      if (Math.abs(rate - (snd._windDopplerRate ?? 1)) >= 0.001 || rate === 1 && snd._windDopplerRate !== 1) {
+        snd.playbackRate = rate;
+        snd._windDopplerRate = rate;
+      }
+    } catch (error) {
+      snd._windDopplerFailed = true; // Keep native playback and gain changes on unsupported media transports.
+      try { snd.playbackRate = 1; } catch (_) {}
+      snd._windDopplerRate = 1;
+      audioDebug('wind Doppler unavailable for ' + id + ': ' + (error?.message || error), 'wind-doppler-' + id, 5000, 'bgs');
+    }
+  }
+
+  function setLoopingBgs(id, url, volume, indoors = false, windStrength = 0, shift = 0) {
+    let v = Math.max(0, Math.min(1, Number(volume) || 0));
     let snd = _loopingBgs.get(id);
     if (!snd && url) {
       snd = makeGameAudio(url, { loop: true, crossOrigin: WEATHER_BGS_IDS.has(id) ? 'anonymous' : null });
@@ -1717,13 +1777,20 @@
     if (!snd) return;
     updateWeatherBgsFilter(id, snd, indoors);
     const now = performance.now();
+    if (id === 'wind1' || id === 'wind2') {
+      updateWindDoppler(id, snd, now, v > 0 ? windStrength : 0, shift, indoors);
+      v = Math.min(1, v * (snd._windDopplerGain ?? 1)); // Retains the existing indoor/volume-fade routing.
+    }
     const elapsedMs = Math.max(0, Math.min(250, now - (snd._bgsLastUpdateAt ?? now)));
     const fadeMs = musicFadeConfig().bgsFadeMs;
     const blend = fadeMs <= 0 ? 1 : 1 - Math.exp(-4.6 * elapsedMs / fadeMs);
     snd._bgsLastUpdateAt = now;
     snd._bgsTargetVolume = v;
     snd.volume = Math.max(0, Math.min(1, snd.volume + (v - snd.volume) * blend));
-    audioTrace('bgs state ' + id + ' volume=' + snd.volume.toFixed(2) + ' target=' + v.toFixed(2) + ' paused=' + snd.paused + ' ready=' + audioReadyStateLabel(snd) + ' url=' + snd.src, 'bgs-state-' + id, 5000, 'bgs');
+    const stateTraceKey = 'bgs-state-' + id; // Shared key lets the trace's existing five-second throttle skip per-frame string formatting.
+    if (audioTraceEnabled() && _audioDebugDue(stateTraceKey, 5000)) {
+      audioTrace('bgs state ' + id + ' volume=' + snd.volume.toFixed(2) + ' target=' + v.toFixed(2) + ' paused=' + snd.paused + ' ready=' + audioReadyStateLabel(snd) + ' url=' + snd.src, stateTraceKey, 5000, 'bgs');
+    }
     if (v > 0 && snd.paused && !snd._gameAutoplayBlocked) {
       audioDebug('starting bgs ' + id + ' url=' + snd.src + ' volume=' + v.toFixed(2), 'bgs-start-' + id, 3000, 'bgs');
       requestGameAudioPlay(snd).catch(err => audioDebug('bgs play blocked/failed ' + id + ': ' + (err?.name || err), 'bgs-fail-' + id, 3000, 'bgs'));
@@ -1736,6 +1803,7 @@
   }
 
   function updateExteriorBgs() {
+    if (quietLoading || window.HobunjiAudioMix?.isAreaLoading?.()) return;
     const currentArea = deps.getCurrentArea();
     const audioCfg = window.AudioSystem?.gameAudioConfig();
     if (audioCfg.enabled === false) {
@@ -1756,13 +1824,21 @@
     if (audioTraceEnabled() && _audioDebugDue('bgs-resolve-' + currentArea, 5000)) {
       audioTrace('bgs resolve area=' + currentArea + ' exterior=' + exterior + ' rainy=' + rainy + ' night=' + night + ' rainStrength=' + (deps.calendar.rainStrength || 0), 'bgs-resolve-' + currentArea, 5000);
     }
-    setLoopingBgs('birds', bgs.birds, exterior && !night && !rainy ? (bgs.birdsVolume ?? 0.25) : 0);
-    setLoopingBgs('nightbugs', bgs.nightbugs, exterior && night && !rainy ? (bgs.nightbugsVolume ?? 0.34) : 0);
-    const weatherAudible = exterior || acoustics.indoors; // Wind travels through buildings but never leaks into unrelated underground areas.
-    const blizzard = deps.calendar.isRaining && weatherRegionForArea(currentArea) === 'map_western_slope'; // Region remains the same inside its caves/buildings.
-    const wind01 = weatherAudible ? (blizzard ? 1 : Math.max(0, Math.min(1, (deps.calendar.rainStrength || 0) / 3))) : 0;
-    setLoopingBgs('wind1', bgs.wind1, (bgs.wind1Volume ?? 0.20) * Math.max(0, wind01 - 0.35) / 0.65 * acoustics.volume, acoustics.indoors);
-    setLoopingBgs('wind2', bgs.wind2, (bgs.wind2Volume ?? 0.18) * (weatherAudible ? Math.max(0.15, wind01 * 0.75) : 0) * acoustics.volume, acoustics.indoors);
+    const weatherAudible = exterior || acoustics.indoors; // Wind crosses building entrances with the existing low-pass / attenuation, never leaking into unrelated dungeons.
+    const windRegion = weatherRegionForArea(currentArea); // Uses the same parent-zone mapping as Western Slope snow and indoor blizzard audio.
+    const shift = weatherAudible ? Math.max(0, Math.min(1, window.TothalBlizzard?.stormIntensityFor?.(windRegion) || 0)) : 0; // Shared monthly envelope; no new timer.
+    const wildlifeGain = (1 - shift) ** 2; // Ordinary ambience recedes into the unnatural storm without changing wildlife simulation.
+    setLoopingBgs('birds', bgs.birds, exterior && !night && !rainy ? (bgs.birdsVolume ?? 0.25) * wildlifeGain : 0);
+    setLoopingBgs('nightbugs', bgs.nightbugs, exterior && night && !rainy ? (bgs.nightbugsVolume ?? 0.34) * wildlifeGain : 0);
+    const actualWind = window.WeatherWind?.getStrengthForArea?.(windRegion, deps.calendar);
+    const windCap = shift > 0 ? 1.85 : 1; // Extreme Tothal winds raise both existing wind-loop volumes above any ordinary blizzard.
+    const fallbackWind = deps.calendar.isRaining && windRegion === 'map_western_slope' ? 1
+      : deps.calendar.isRaining ? (deps.calendar.rainStrength || 0) / 3 : 0; // Legacy weather if the shared wind owner is unavailable.
+    const fallbackShiftWind = shift > 0 ? Math.max(fallbackWind, 0.52 + 1.2 * shift) : fallbackWind; // A dry planar storm must still howl during partial startup.
+    const wind01 = weatherAudible ? Math.max(0, Math.min(windCap, Number.isFinite(actualWind) ? actualWind : fallbackShiftWind)) : 0;
+    // Existing two recordings now crossfade with real regional wind (including clear dry katabatic wind), not just rainfall.
+    setLoopingBgs('wind1', bgs.wind1, (bgs.wind1Volume ?? 0.20) * Math.max(0, wind01 - 0.38) / 0.62 * acoustics.volume, acoustics.indoors, wind01, shift);
+    setLoopingBgs('wind2', bgs.wind2, (bgs.wind2Volume ?? 0.18) * wind01 * 0.8 * acoustics.volume, acoustics.indoors, wind01, shift);
   }
 
   // ── Layered rain audio ──────────────────────────────────────────────
@@ -1788,6 +1864,7 @@
   }
 
   function updateRainAudio() {
+    if (quietLoading || window.HobunjiAudioMix?.isAreaLoading?.()) return;
     const currentArea = deps.getCurrentArea();
     const audioCfg = window.AudioSystem?.gameAudioConfig();
     const bgs = audioCfg.bgs || {};
@@ -1799,7 +1876,8 @@
     }
     const outdoors = currentArea === 'farm' || currentArea === 'town' || deps._isZoneArea(currentArea);
     const acoustics = weatherAcousticsForArea(currentArea); // Keeps the outdoor rain mix alive, but muffled, throughout building interiors.
-    const intensity = ((outdoors || acoustics.indoors) && deps.calendar.isRaining && weatherRegionForArea(currentArea) !== 'map_western_slope')
+    const shiftBlizzard = window.TothalBlizzard?.stormIntensityFor?.(weatherRegionForArea(currentArea)) || 0; // Snow uses wind audio in all four zones, not the ordinary rain loops.
+    const intensity = ((outdoors || acoustics.indoors) && deps.calendar.isRaining && weatherRegionForArea(currentArea) !== 'map_western_slope' && shiftBlizzard === 0)
       ? Math.min(1, (deps.calendar.rainStrength || 0) / 3)
       : 0;
     const weights = rainLayerWeights(intensity);
@@ -1826,19 +1904,31 @@
       audio.playbackRate = Math.pow(2, semitones / 12);
     }
     const source = { area, x, z, range: Number(sfx.rangeTiles) || 5, maxVolume: Number(sfx.volume) || 0.7, semitones, audio };
+    if(typeof sfx.volumeAt==='function')source.volumeAt=sfx.volumeAt; // Optional source-specific distance policy, ordinary furniture remains unchanged.
+    if (sfx.debugKey) source.debugKey = sfx.debugKey; // Moving sources use a fixed diagnostic key rather than retaining every position.
     _furnitureSfxSources.push(source);
-    audioDebug('registered furniture sfx area=' + area + ' url=' + audio.src + ' pos=' + x.toFixed(2) + ',' + z.toFixed(2) + ' range=' + source.range, 'furn-register-' + area + '-' + x + '-' + z, 0);
+    audioDebug('registered furniture sfx area=' + area + ' url=' + audio.src + ' pos=' + x.toFixed(2) + ',' + z.toFixed(2) + ' range=' + source.range, 'furn-register-' + (source.debugKey || area + '-' + x + '-' + z), source.debugKey ? 3000 : 0);
     return source;
   }
 
   function unregisterFurnitureSfxSource(source) {
     if (!source) return;
+    if (source.windEntity && _windblownSources.get(source.windEntity) === source) _windblownSources.delete(source.windEntity); // Area teardown also retires the actor lease.
     const i = _furnitureSfxSources.indexOf(source);
     if (i >= 0) _furnitureSfxSources.splice(i, 1);
+    if (source.windEntity) {
+      source.audio._musicRetired = true; // A quiet-loading resume snapshot must never resurrect a disposed actor.
+      source.audio._musicTarget = 0;
+      source.audio.volume = 0;
+    }
     source.audio.pause();
-    source.audio.currentTime = 0;
+    try { source.audio.currentTime = 0; } catch (_) {}
     _gameAudioElements.delete(source.audio);
-    audioDebug('unregistered furniture sfx area=' + source.area + ' pos=' + source.x.toFixed(2) + ',' + source.z.toFixed(2), 'furn-unregister-' + source.area + '-' + source.x + '-' + source.z, 0);
+    if (source.windEntity && source.audio.removeAttribute) {
+      source.audio.removeAttribute('src'); // Abort pending media loading/playback and release native buffers for a retired moving source.
+      try { source.audio.load(); } catch (_) {}
+    }
+    audioDebug('unregistered furniture sfx area=' + source.area + ' pos=' + source.x.toFixed(2) + ',' + source.z.toFixed(2), 'furn-unregister-' + (source.debugKey || source.area + '-' + source.x + '-' + source.z), source.debugKey ? 3000 : 0);
   }
 
   // Tears down every furniture sfx source registered for `area` — used
@@ -1849,9 +1939,105 @@
     for (const source of _furnitureSfxSources.filter(s => s.area === area)) unregisterFurnitureSfxSource(source);
   }
 
+  function windListenerArea() {
+    return window.AreaScope?.listenerArea?.() ?? deps?.getCurrentArea?.();
+  }
+
+  function windEntityArea(entity) {
+    return entity === deps?.player ? windListenerArea()
+      : window.ActorRegistry?.areaOf?.(entity) || entity.areaId || entity.zoneId || entity.area;
+  }
+
+  function windActorEligible(entity, area) {
+    if (!entity || !(entity.health > 0) || entity.stableRole === 'shoulderPet'
+      || !Number.isFinite(entity.x) || !Number.isFinite(entity.y) || !area || windEntityArea(entity) !== area) return false;
+    const combat = window.Combat?.deps; // Live membership prevents despawned actors from retaining media.
+    return entity === deps?.player || !!window.ActorRegistry?.isPlayer?.(entity)
+      || !!combat?.hostileObjects?.has?.(entity) || !!combat?.companionObjects?.has?.(entity)
+      || !!window._npcWalkers?.includes?.(entity);
+  }
+
+  function windBodyVolume(strength) {
+    // A newly afflicted body already sounds like strong wind; severity adds further gain.
+    return strength > 0 ? WINDBLOWN_AUDIO.minVolume + (WINDBLOWN_AUDIO.maxVolume - WINDBLOWN_AUDIO.minVolume) * strength : 0;
+  }
+
+  function windEntityDistanceSquared(entity) {
+    const dx = (entity.x - deps.player.x) / deps.TILE, dz = (entity.y - deps.player.y) / deps.TILE;
+    return dx * dx + dz * dz;
+  }
+
+  function syncWindblownSource(entity) {
+    if (!deps?.player || quietLoading || window.HobunjiAudioMix?.isAreaLoading?.() || _windblownSources.has(entity)) return;
+    const area = windListenerArea();
+    if (!windActorEligible(entity, area) || !(windEntityDistanceSquared(entity) < WINDBLOWN_AUDIO.range ** 2)) return;
+    const cfg = window.AudioSystem?.gameAudioConfig?.();
+    const strength = Math.min(1, Math.max(0, (window.ResourceSystem?.getAffliction?.(entity, 'windblownStamina') || 0) / 100));
+    const url = cfg?.bgs?.wind2 || cfg?.bgs?.wind1;
+    if (!url || cfg.enabled === false || !strength) return;
+    const source = registerFurnitureSfxSource(area, entity.x / deps.TILE, entity.y / deps.TILE, {
+      url, rangeTiles: WINDBLOWN_AUDIO.range, volume: windBodyVolume(strength), debugKey: 'windblown',
+    }); // Same moving proximity-loop transport as Tothal lich projectiles.
+    if (!source) return;
+    source.windEntity = entity;
+    source.windStrength = strength;
+    source.windFade = { phase: 'in', at: performance.now(), from: 0 }; // First audible sample also eases in.
+    _windblownSources.set(entity, source);
+  }
+
+  function clearWindblownSource(entity) {
+    const source = _windblownSources.get(entity);
+    if (source) unregisterFurnitureSfxSource(source);
+  }
+
+  function restartWindblownSource(entity) {
+    const source = _windblownSources.get(entity);
+    if (!source) return; // A distant/new actor starts at the beginning when its source becomes audible.
+    if (source.windFade?.phase === 'out') return; // Same-frame/mid-fade hits share the pending silent seek; do not prolong the fade.
+    const now = performance.now();
+    source.windFade = { phase: 'out', at: now, lastAt: now, elapsed: 0, from: source.audio.volume };
+  }
+
+  function windRestartVolume(source, target, now) {
+    const fade = source.windFade;
+    if (!fade) return target;
+    if (fade.phase === 'out') {
+      fade.elapsed += Math.max(0, Math.min(33, now - fade.lastAt)); // At low FPS still sample intermediate gain before the silent seek, never a one-frame cut.
+      fade.lastAt = now;
+      const t = Math.min(1, fade.elapsed / WINDBLOWN_AUDIO.fadeOutMs);
+      if (t < 1) return Math.min(target, fade.from * (1 - t));
+      source.audio.volume = 0; // Silence before seeking, even if a long frame skipped part of the fade.
+      try { source.audio.currentTime = 0; } catch (_) {} // Media not yet seekable will still start from zero.
+      source.windFade = { phase: 'in', at: now, from: 0 };
+      return 0;
+    }
+    const t = Math.max(0, Math.min(1, (now - fade.at) / WINDBLOWN_AUDIO.fadeInMs));
+    if (t >= 1) source.windFade = null;
+    return target * t;
+  }
+
+  function updateWindblownSources(area, enabled) {
+    for (const [entity, source] of _windblownSources) {
+      const strength = Math.min(1, Math.max(0, (window.ResourceSystem?.getAffliction?.(entity, 'windblownStamina') || 0) / 100));
+      if (!enabled || !strength || source.area !== area || !windActorEligible(entity, area)
+        || !(windEntityDistanceSquared(entity) < WINDBLOWN_AUDIO.releaseRange ** 2)) {
+        unregisterFurnitureSfxSource(source);
+        continue;
+      }
+      source.x = entity.x / deps.TILE;
+      source.z = entity.y / deps.TILE;
+      source.windStrength = strength;
+      source.maxVolume = windBodyVolume(strength);
+    }
+  }
+
   function updateFurnitureSfxSources() {
+    if (quietLoading || window.HobunjiAudioMix?.isAreaLoading?.()) return;
     const currentArea = deps.getCurrentArea();
     const audioCfg = window.AudioSystem?.gameAudioConfig();
+    const listenerArea = _windblownSources.size ? windListenerArea() : currentArea; // Read the listener scope once for all moving sources.
+    const windNow = _windblownSources.size ? performance.now() : 0; // One shared timestamp for the current wind mix.
+    if (_windblownSources.size) updateWindblownSources(listenerArea, audioCfg.enabled !== false);
     if (audioCfg.enabled === false) {
       for (const src of _furnitureSfxSources) {
         src.audio.volume = 0;
@@ -1860,18 +2046,25 @@
       return;
     }
     for (const src of _furnitureSfxSources) {
-      const active = src.area === currentArea;
+      const active = src.area === (src.windEntity ? listenerArea : currentArea);
       const dx = deps.player.x / deps.TILE - src.x;
       const dz = deps.player.y / deps.TILE - src.z;
       const dist = Math.hypot(dx, dz);
-      const v = active ? src.maxVolume * Math.max(0, 1 - dist / src.range) : 0;
-      src.audio.volume = Math.max(0, Math.min(1, v));
+      const v = active ? src.maxVolume * (src.volumeAt ? Math.max(0, Math.min(1, Number(src.volumeAt(dist))||0)) : Math.max(0, 1 - dist / src.range)) : 0;
+      let mixVolume = v;
+      if (src.windEntity) {
+        src.audio._musicTarget = v > .01 ? v : 0; // The existing trusted-gesture unlock checks this target; otherwise blocked moving loops could stay silent forever.
+        updateWindDoppler("wind2", src.audio, windNow, v > .01 ? src.windStrength : 0, 0, false);
+        mixVolume = windRestartVolume(src, v * (src.audio._windDopplerGain ?? 1), windNow);
+      }
+      const volume = Math.max(0, Math.min(1, mixVolume));
+      if (src.audio.volume !== volume) src.audio.volume = volume;
       if (v > 0.01 && src.audio.paused && !src.audio._gameAutoplayBlocked) {
-        audioDebug('starting furniture sfx area=' + src.area + ' url=' + src.audio.src + ' volume=' + src.audio.volume.toFixed(2), 'furn-start-' + src.area + '-' + src.x + '-' + src.z, 3000);
-        requestGameAudioPlay(src.audio).catch(err => audioDebug('furniture sfx play blocked/failed area=' + src.area + ': ' + (err?.name || err), 'furn-fail-' + src.area + '-' + src.x + '-' + src.z, 3000));
+        audioDebug('starting furniture sfx area=' + src.area + ' url=' + src.audio.src + ' volume=' + src.audio.volume.toFixed(2), 'furn-start-' + (src.debugKey || src.area + '-' + src.x + '-' + src.z), 3000);
+        requestGameAudioPlay(src.audio).catch(err => audioDebug('furniture sfx play blocked/failed area=' + src.area + ': ' + (err?.name || err), 'furn-fail-' + (src.debugKey || src.area + '-' + src.x + '-' + src.z), 3000));
       }
       if (v <= 0.01 && !src.audio.paused) {
-        audioDebug('stopping furniture sfx area=' + src.area + ' pos=' + src.x.toFixed(2) + ',' + src.z.toFixed(2), 'furn-stop-' + src.area + '-' + src.x + '-' + src.z, 0);
+        audioDebug('stopping furniture sfx area=' + src.area + ' pos=' + src.x.toFixed(2) + ',' + src.z.toFixed(2), 'furn-stop-' + (src.debugKey || src.area + '-' + src.x + '-' + src.z), src.debugKey ? 3000 : 0);
         src.audio.pause();
       }
     }
@@ -1891,6 +2084,7 @@
   // window so that work only happens right before it's actually used.
   let _lastDiagTickRun = -Infinity;
   function logAudioTickDiagnostics() {
+    if (quietLoading || window.HobunjiAudioMix?.isAreaLoading?.()) return;
     const now = performance.now();
     if (now - _lastDiagTickRun < 5000) return;
     _lastDiagTickRun = now;
@@ -1947,11 +2141,33 @@
     );
   }
 
-  function beginQuietLoading() {
+  function beginQuietLoading({ areaLoad = false } = {}) {
     quietLoading = true;
-    const playing = [..._gameAudioElements].filter(audio => !audio.paused); // Restore only transports that were already playing, preserving their playheads.
+    if (areaLoad) for (const source of _windblownSources.values()) unregisterFurnitureSfxSource(source); // Travel cancels old actor audio before collecting the resume snapshot.
+    const playing = [..._gameAudioElements].filter(audio => !audio.paused); // Preserve only already-active transports.
     for (const audio of _gameAudioElements) audio.pause?.();
-    return () => { quietLoading = false; for (const audio of playing) if (!audio._musicRetired && window.AudioSystem?.gameAudioConfig?.()?.enabled !== false) { audio._refreshMusicTarget?.(0); requestGameAudioPlay(audio).catch(() => {}); } };
+    const hadGameplayDuck = areaLoad && _gameplayCueDuckOwners.size > 0; // Restore soundtrack duck ownership after stale stings are discarded.
+    if (areaLoad) for (const audio of [..._gameAudioElements]) {
+      if (!audio._gameplayCueKey) continue;
+      retireMusicTrack(audio);
+      _gameplayCueDuckOwners.delete(audio);
+    }
+    return () => {
+      quietLoading = false;
+      if (hadGameplayDuck) setGameplayCueBackgroundDuck(false, 0);
+      const area = deps?.getCurrentArea?.();
+      for (const audio of playing) {
+        if (audio._musicRetired || window.AudioSystem?.gameAudioConfig?.()?.enabled === false) continue;
+        if (areaLoad && !(
+          (audio === _ambientCueState.currentBgm && areaBgmIncludesTrack(area, audio)) ||
+          (audio === _ambientCueState.currentCue && areaCueIncludesTrack(area, audio)) ||
+          (audio === _ambientCueState.currentCombatBgm && isCombatMusicRequested()) ||
+          (audio === _startupBgm && !window.__hobunjiGameStarted)
+        )) continue; // Normal destination ticks restart weather/furniture only when appropriate.
+        audio._refreshMusicTarget?.(0);
+        requestGameAudioPlay(audio).catch(() => {});
+      }
+    };
   }
 
   function getMusicDebugState() {
@@ -1962,6 +2178,8 @@
     const sound = _ambientCueState.currentCombatBgm || _ambientCueState.currentBgm || _ambientCueState.currentCue; // Identifies the actual scheduler-owned transport.
     return {
       revision: 'cue-load-retry-2', area, stage: _ambientCueState.mode, cueIndex: indexId, audioContext: _musicAudioCtx?.state || 'none',
+      windblownSources: [..._windblownSources.values()].map(src => ({ area: src.area, x: src.x, z: src.z, strength: src.windStrength, volume: src.audio.volume, targetVolume: src.audio._musicTarget || 0, localPlayer: src.windEntity === deps?.player, fade: src.windFade?.phase || null, paused: src.audio.paused, readyState: src.audio.readyState, autoplayBlocked: !!src.audio._gameAutoplayBlocked, mediaError: src.audio.error?.code || null })), // Mobile-copyable proximity audio diagnostics.
+      lichFightMusic: lichFightMusicRequested(area), // Mobile audio diagnostics show the encounter override.
       ruinVaultSilenced: ruinVaultSilencesAmbient(area), // Great Door sound ownership remains separately inspectable.
       ruinShaftSilenced: ruinShaftSilencesAmbient(area), // Mobile audio report identifies the automatic-pillar music fade.
       cueStageRemainingSec: Math.max(0, Math.round((_ambientCueState.cuePhaseEndsAt - performance.now()) / 1000)),
@@ -2001,6 +2219,9 @@
     updateFurnitureSfxSources,
     resolveFurnitureSfx,
     registerFurnitureSfxSource,
+    syncWindblownSource,
+    restartWindblownSource,
+    clearWindblownSource,
     unregisterFurnitureSfxSource,
     unregisterFurnitureSfxSourcesForArea,
     logAudioTickDiagnostics,
