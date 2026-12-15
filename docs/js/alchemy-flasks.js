@@ -740,6 +740,8 @@
   }
 
   function impact(projectile) {
+    // Dispatch the preloaded shatter cue at contact, before any splash, terrain or particle work.
+    emitSfx('impact', { itemKey: projectile.itemKey, recipeId: projectile.definition.id, x: projectile.target.x, y: projectile.target.y, z: projectile.target.z });
     const tile = deps.TILE || 64; // Three-unit to gameplay-pixel conversion.
     const x = projectile.target.x * tile; // Splash center X.
     const y = projectile.target.z * tile; // Splash center Y.
@@ -778,7 +780,6 @@
     } else applySplash();
     if (deps.spawnImpactPresentation && Math.abs(projectile.target.y-groundAt(projectile.target.x,projectile.target.z))<.15) deps.spawnImpactPresentation({ x, y, radiusTiles, definition: projectile.definition }); // Legacy ground-only embellishment must not render below a wall blast.
     spawnImpactEffect(projectile, radiusTiles);
-    emitSfx('impact', { itemKey: projectile.itemKey, recipeId: projectile.definition.id, x: projectile.target.x, y: projectile.target.y, z: projectile.target.z, radiusTiles, affected });
     lastImpact = { recipeId: projectile.definition.id, x, y, height:projectile.target.y, radiusTiles, affected, flaskmasterPower: projectile.flaskmasterPower || 1, sourceId: responsibleActor?.id || null, at: performance.now() };
     disposeProjectile(projectile);
   }
