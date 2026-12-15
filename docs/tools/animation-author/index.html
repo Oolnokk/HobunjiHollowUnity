@@ -5235,6 +5235,7 @@ async function addCreatureAnimationActor(kind, frame = 'idle', options = {}) {
       source: { type: 'creature', kind, frame, genotype: clone(genotype) },
       model: animal.group,
     });
+    actor.randomRigShoulderPreview = options.randomRigShoulderPreview === true; // Temporary visual only; excluded from project serialization.
     actor.shoulderRestSourceAvatar = animal; // Preserves the original runtime model so the preview can swap art without moving the authored grip.
     actor.shoulderRestModelDimensions = { modelWidth, modelHeight: modelWidth * spriteAspect }; // The posed model shares the source's exact world-space plane dimensions.
     ensureCreatureTransformProfile(kind);
@@ -7297,7 +7298,7 @@ function serializeAnimationProject() {
       repository: { owner: state.settings?.owner || null, repo: state.settings?.repo || null, requestedRef: state.settings?.ref || null, resolvedCommit: state.resolvedSha || null },
     },
     creatureTransformProfiles: Object.fromEntries(Object.entries(animationAuthor.creatureTransformProfiles).map(([kind, profile]) => [kind, clone(profile)])),
-    actors: animationAuthor.actors.map(actor => {
+    actors: animationAuthor.actors.filter(actor => !actor.randomRigShoulderPreview).map(actor => {
       const gameplayTrack = buildGameplayTrackForExport(actor);
       return {
         id: actor.id,
@@ -7734,7 +7735,7 @@ addNpcAnimationActor = async function(npcId, options = {}) {
 };
 
 addCreatureAnimationActor = async function(kind, frame = 'idle', options = {}) {
-  if (animationAuthor.mode === 'rig' && animationAuthor.actors.length) clearAnimationActors();
+  if (animationAuthor.mode === 'rig' && animationAuthor.actors.length && !options.randomRigShoulderPreview) clearAnimationActors();
   const actor = await baseAddCreatureAnimationActorV157(kind, frame, options);
   attachmentRigProfileForActor(actor);
   applyAttachmentRigProfileToActor(actor);
@@ -7770,7 +7771,7 @@ function rigAnchorFieldMarkup(actor, anchorName) {
            <label for="maaShoulderPetScale">Grip scale multiplier (×)</label>
            <input id="maaShoulderPetScale" type="number" min="0.05" max="4" step="0.05" value="${Number(snap.scale.x).toFixed(3)}">
          </div>
-         This edits the authored grip size at its original adult portrait size. The final pet size follows the character's world-space portrait width relative to a male Mao-ao.
+         Fixed species/gender perch scale. Initial defaults are based on Mao-ao male portrait width; changing body size does not change this value.
        </div>` : '';
   if (!resolved) return fields + shoulderPetSizeField;
   const calculatedY = resolved.metrics.avatarHeight * resolved.rule.heightPercentFromFloor / 100;
@@ -7785,6 +7786,51 @@ function rigAnchorFieldMarkup(actor, anchorName) {
       </div>
       Calculated posterior Y: <b id="maaPosteriorCalculatedY">${calculatedY.toFixed(3)}</b>. This coordinate no longer changes with a species' lowest opaque portrait pixel. Dragging the gizmo vertically updates this percentage; horizontal X movement snaps back to center.
     </div>`;
+}
+
+let randomRigShoulderPreviewBusy = false; // Prevent overlapping async animal builds from creating duplicate previews.
+async function previewRandomRigShoulderPet(owner) {
+  if (randomRigShoulderPreviewBusy || animationAuthor.mode !== 'rig' || owner?.source?.type !== 'npc') return null;
+  const existing = animationAuthor.actors.find(actor => actor.randomRigShoulderPreview && actor.targetId === owner.id);
+  const creatures = animationAuthor.attachmentRigProfiles.creatures; // Use existing authored creature grips, not fabricated offsets.
+  const registry = window.CreatureGeneticsRender?.SPECIES || {};
+  const eligible = Object.keys(creatures || {}).filter(kind => registry[kind] && creatures[kind]?.anchors?.shoulderGrip);
+  const alternatives = eligible.filter(kind => kind !== existing?.source?.kind);
+  const pool = alternatives.length ? alternatives : eligible;
+  if (!pool.length) { setStatus('No creature with an authored shoulder grip is available.', 'warn'); return null; }
+  const kind = pool[Math.floor(Math.random() * pool.length)];
+  randomRigShoulderPreviewBusy = true;
+  const button = $('maaRandomRigShoulderPet');
+  if (button) button.disabled = true;
+  let pet = null;
+  try {
+    const frame = window.HobunjiRigPreviewSpecies?.defaultFrame?.(kind) || 'idle';
+    pet = await addCreatureAnimationActor(kind, frame, { creatureSizeClass: 'small', skipDefaultPlacement: true, randomRigShoulderPreview: true });
+    if (!pet || animationAuthor.mode !== 'rig' || !animationAuthor.actors.includes(owner)) {
+      if (pet && animationAuthor.actors.includes(pet)) removeAnimationActor(pet.id);
+      return null;
+    }
+    applyCreatureSizeClass(pet, 'small', { announce: false, render: false });
+    if (!setActorAttachment(pet, owner, 'shoulderPerch', 'shoulderGrip', { announce: false })) throw new Error('Could not attach the preview pet');
+    if (existing && animationAuthor.actors.includes(existing)) removeAnimationActor(existing.id);
+    const controller = shoulderGripPosePreviewForActorV1549(pet);
+    if (controller) { pet.shoulderGripPoseChoiceV1549 = 'perched'; controller.setPose('perched'); }
+    animationAuthor.rig.selectedAnchor = 'shoulderPerch'; // Keep editing the NPC, not the temporary animal.
+    selectAnimationActor(owner.id);
+    frameAllAnimationActors('angle');
+    setStatus('Shoulder preview · ' + pet.label, 'good');
+    setAnimationRecentChange('Random shoulder-pet preview: ' + pet.label + '. Authored perch unchanged.');
+    return pet;
+  } catch (error) {
+    if (pet && animationAuthor.actors.includes(pet)) removeAnimationActor(pet.id);
+    if (animationAuthor.actors.includes(owner)) selectAnimationActor(owner.id);
+    setStatus('Shoulder preview failed: ' + error.message, 'warn');
+    return null;
+  } finally {
+    randomRigShoulderPreviewBusy = false;
+    const current = $('maaRandomRigShoulderPet');
+    if (current) current.disabled = false;
+  }
 }
 
 function renderAttachmentRigInspector() {
@@ -7823,6 +7869,7 @@ function renderAttachmentRigInspector() {
         <button id="maaRigSpaceBtn" class="secondary">Space: ${animationAuthor.transformSpace === 'local' ? 'Local' : 'World'}</button>
       </div>
       <div class="maaRigAnchorCard">${rigAnchorFieldMarkup(actor, selected)}</div>
+      ${character ? `<div class="maaRow" style="margin-top:8px"><button id="maaRandomRigShoulderPet" class="secondary grow"${randomRigShoulderPreviewBusy ? ' disabled' : ''}>Preview random shoulder pet</button><button id="maaHideRigShoulderPet" class="secondary">Hide pet</button></div>` : ''}
       <div class="maaRow" style="margin-top:8px">
         <button id="maaResetRigAnchorBtn" class="secondary grow">Reset selected coordinate</button>
         <button id="maaCopyRigProfileBtn" class="secondary grow">Copy profile JSON</button>
@@ -7832,6 +7879,11 @@ function renderAttachmentRigInspector() {
       <div class="maaSectionTitle"><b>Runtime meaning</b></div>
       <div class="maaSmall maaMuted">A mount animation keys an invisible parent attached to the creature saddle. The character visual is placed beneath it with the posterior at parent origin. A shoulder-pet animation does the same with shoulder perch and shoulder grip. Left/right hand shoulder targets are edited with this same gizmo; idle hands render at matching shoulder X and derived posterior Y.</div>
     </section>`;
+  $('maaRandomRigShoulderPet')?.addEventListener('click', () => previewRandomRigShoulderPet(actor));
+  $('maaHideRigShoulderPet')?.addEventListener('click', () => {
+    const pet = animationAuthor.actors.find(candidate => candidate.randomRigShoulderPreview && candidate.targetId === actor.id);
+    if (pet) removeAnimationActor(pet.id);
+  });
   $('maaRigAnchorSelect').addEventListener('change', event => {
     animationAuthor.rig.selectedAnchor = event.target.value;
     animationAuthor.editTarget = 'rigAnchor';
@@ -9244,16 +9296,8 @@ function updateRigAnchorAttachmentSocketV1513(actor, anchorName) {
     Math.abs(inheritedScale.z) > 1e-6 ? 1 / inheritedScale.z : 1
   );
   if (anchorName === 'shoulderPerch' && actor.source?.type === 'npc') {
-    const profile = animationAuthor.attachmentRigProfiles.characters[characterRigProfileKey(actor.source)]; // Raw authored scale remains editable and exportable.
-    const model = actor.model?.userData; // Built portrait dimensions already include the species and child portrait scale.
-    const previewRatio = actor.rigPerchPortraitPreviewRatio || 1; // Explicit portrait-only preview factor, not the already-scaled whole body.
-    const rigState = actor.visualOffset?.userData?.hobunjiCharacterRigScaleState || null; // Stable body axes, excluding animation squash.
-    socket.userData.shoulderPerchRigState = rigState; // Detect later body-width/height edits without recalculating every frame.
-    const size = window.HOBUNJI_ATTACHMENT_RIG_MATH?.shoulderPerchScale?.(
-      profile, actor.source.species, actor.source.gender,
-      model?.portraitModelWidth * previewRatio, anchor.scale, rigState
-    ); // Match gameplay after cancelling inherited scale, rather than applying the carrier transform twice.
-    if (size) socket.scale.set(socket.scale.x * size.x, socket.scale.y * size.y, socket.scale.z * size.z);
+    socket.userData.shoulderPerchRigState = actor.visualOffset?.userData?.hobunjiCharacterRigScaleState || null; // Re-cancel inherited body scale after stable body edits.
+    socket.scale.set(socket.scale.x * anchor.scale.x, socket.scale.y * anchor.scale.y, socket.scale.z * anchor.scale.z); // Only the fixed authored perch multiplier survives carrier scale cancellation.
   }
   socket.updateMatrixWorld(true);
   return socket;
@@ -12325,7 +12369,6 @@ function resetCanonicalCharacterShoulderPerchV1524(actor) {
   if (!canonical?.anchors?.shoulderPerch || !profile) return false;
   profile.anchors ||= {};
   profile.anchors.shoulderPerch = normalizeTransformSnapshot(canonical.anchors.shoulderPerch, 1);
-  profile.anchors.shoulderPerch.scale = { x: 1, y: 1, z: 1 }; // Restores an unscaled grip without changing the creature's genetic Small size.
   profile.shoulderPerchRule = {
     ...(profile.shoulderPerchRule || {}),
     ...(canonical.shoulderPerchRule || {}),
@@ -12335,6 +12378,7 @@ function resetCanonicalCharacterShoulderPerchV1524(actor) {
   }; // Prevents legacy preview migration from immediately replacing the reset coordinate.
   if (actor.rigAnchors?.shoulderPerch) {
     applyTransformSnapshot(actor.rigAnchors.shoulderPerch, profile.anchors.shoulderPerch);
+    if (actor.rigAnchorSockets?.shoulderPerch) updateRigAnchorAttachmentSocketV1513(actor, 'shoulderPerch');
   }
   return true;
 }
@@ -13056,7 +13100,6 @@ function previewRigActorBodyScaleV1531(actor, portraitScale) {
   const scaleRoot = actor?.visualOffset; // Common parent for the portrait, procedural hands, procedural feet, attachment anchors, and preview box.
   if (!scaleRoot || !actor.rigBodyVisualOffsetBaseScaleV1535 || !Number.isFinite(builtScale) || builtScale <= 0 || !Number.isFinite(targetScale) || targetScale <= 0) return false;
   const ratio = targetScale / builtScale;
-  actor.rigPerchPortraitPreviewRatio = ratio; // Retains only the local portrait change for the perched pet until rebuild.
   scaleRoot.scale.copy(actor.rigBodyVisualOffsetBaseScaleV1535).multiplyScalar(ratio);
   scaleRoot.updateMatrixWorld?.(true);
   if (actor.rigAnchorSockets?.shoulderPerch) updateRigAnchorAttachmentSocketV1513(actor, 'shoulderPerch'); // Resize the perched pet immediately when the portrait size field changes.
@@ -15293,9 +15336,9 @@ function syncShoulderGripPosePreviewV1549() {
   for (const actor of animationAuthor.actors) {
     const controller = actor.shoulderGripPosePreviewControllerV1549;
     if (!controller) continue;
-    const showPerched = animationAuthor.mode === 'rig' && actor === selected
+    const showPerched = animationAuthor.mode === 'rig' && (actor.randomRigShoulderPreview || (actor === selected
       && selectedRigAnchorName(actor) === 'shoulderGrip'
-      && actor.shoulderGripPoseChoiceV1549 === 'perched';
+      && actor.shoulderGripPoseChoiceV1549 === 'perched'));
     controller.setPose(showPerched ? 'perched' : 'source'); // The adapter short-circuits unchanged poses.
     if (showPerched) controller.syncPlaneScale(); // Follow the current size-class meshes after gizmo changes without recomposing sprites.
   }
