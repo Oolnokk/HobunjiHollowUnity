@@ -118,7 +118,7 @@
     }
     if (canCharge) {
       const native = Array.isArray(def.attacks) ? def.attacks : []; // Preserve every authored species attack, append only once.
-      result.attacks = native.includes('guardCharge') ? native : [...native, 'guardCharge'];
+      result.attacks = native.includes('guardCharge') || native.includes('mootCharge') ? native : [...native, 'guardCharge']; // Running Charge is Moot's native charge; do not dilute wild selection.
       result.attackDamage = Math.max(1, Number(result.attackDamage) || 8);
       result.attackRangePx = Math.max(1, Number(result.attackRangePx) || tile * .85);
       result.attackHalfConeRad = Math.max(.01, Number(result.attackHalfConeRad) || Math.PI / 4);
@@ -141,7 +141,7 @@
     if (!Array.isArray(attacks) || !attacks.length) return null;
     const family = Number.isFinite(actor.wildlifeTier) || actor.veteran || actor.isDenMother || actor.isHerdMother; // Do not change unrelated creature encounters.
     const canCharge = !family || (!actor.onBranch && !actor._cliffClimb && !actor.climbing && Number.isFinite(distance) && distance <= Math.max(Number(actor.def.attackRangePx) || 0, Number(actor.def.chargeEngageRangePx) || 0));
-    const eligible = canCharge || !attacks.includes('guardCharge') ? attacks : attacks.filter(id => id !== 'guardCharge');
+    const eligible = canCharge ? attacks : attacks.filter(id => id !== 'guardCharge' && id !== 'mootCharge'); // Both charge identities require ground engagement.
     let available=eligible.includes('hipGrip')&&!window.HipGrip?.canStart(actor,target)?eligible.filter(id=>id!=='hipGrip'):eligible; // Full hips do not block other attacks.
     if(available.includes('rearKick')&&window.SharedHerdCombat?.fighting(actor)&&window.VoorgAssRearKick?.canUse(actor)===false)available=available.filter(id=>id!=='rearKick'); // Herd kicks share the existing signature cooldown, including player-facing fights.
     if(!available.length)return null;

@@ -4,7 +4,7 @@
   const retired = id => window.CombatProgression?.isRetiredMasteryEffect?.(id) === true; // Shared retired lesson identity; retained saved ranks are inert.
   const TYPES = ['blunt', 'sharp', 'biological']; // Separate from melee weapon unlocks.
   const bluntLungers = new Set(['uumkaoii', 'nazgraku', 'nelk']); // Shared species exceptions for Pounce and Guard Charge.
-  const explicit = {rearKick:'blunt',grehlrBurrow:'sharp',grehlrStink:'biological',causticPellet:'biological',swarm:'biological',pingdortBoulderBomb:'blunt',flyingCompanionDive:'sharp'};
+  const explicit = {mootCharge:'blunt',rearKick:'blunt',grehlrBurrow:'sharp',grehlrStink:'biological',causticPellet:'biological',swarm:'biological',pingdortBoulderBomb:'blunt',flyingCompanionDive:'sharp'};
   const biological = [
     ['windedStamina', .9, 'Winding secretion'], ['poisonedHealth', .42, 'Venomous secretion'],
     ['infectedStamina', .6, 'Septic secretion'], ['corrodedHealth', .45, 'Caustic secretion'],

@@ -199,7 +199,7 @@
     affliction: { label: 'Afflict (+50% buildup, -20% damage / Footing / knockback)', damage: 0.8, footing: 0.8, affliction: 1.5, knockback: 0.8 },
   });
   const ATTACK_LABELS = Object.freeze({ // Names shared with the Stable loadout and mobile diagnostics.
-    guardCharge: 'Guard Charge', pounce: 'Pounce', swarm: 'Swarm', rearKick: 'Rear Kick',
+    guardCharge: 'Guard Charge', mootCharge: 'Running Charge', pounce: 'Pounce', swarm: 'Swarm', rearKick: 'Rear Kick',
     grehlrBurrow: 'Burrow Ambush', grehlrStink: 'Stink Spray', causticPellet: 'Caustic Pellet',
     pingdortBoulderBomb: 'Boulder Drop', flyingCompanionDive: 'Dive Attack',
   });
@@ -219,7 +219,7 @@
       ids.add(id);
     }
     if (species === 'grehlr' && (!window.CreatureGenetics?.creatureSizeClass || window.CreatureGenetics.creatureSizeClass(entry.kind, entry.genotype) === 'medium')) ids.add('grehlrStink');
-    return [...ids].map(id => ({ id, label: ATTACK_LABELS[id] || id, defaultFrequency: id === 'guardCharge' ? (flying || def.realAttackEvery === 1 ? 1 : 3) : (flying || id === 'rearKick') ? 4 : 1 }));
+    return [...ids].map(id => ({ id, label: ATTACK_LABELS[id] || id, defaultFrequency: id === 'guardCharge' ? (flying || def.realAttackEvery === 1 ? 1 : 3) : (flying || id === 'rearKick' || id === 'mootCharge') ? 4 : 1 }));
   }
 
   function effectIds(attackId) {

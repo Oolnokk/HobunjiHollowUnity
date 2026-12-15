@@ -17,6 +17,8 @@ for (const attack of ['guardCharge', 'pounce']) {
     assert.equal(m.typeFor(species, attack, { attackTag: 'blunt' }), 'sharp');
   }
 }
+assert.equal(m.typeFor('moot','mootCharge'),'blunt');
+assert.equal(m.typeFor('moot-herd-mother','mootCharge'),'blunt');
 assert.equal(m.typeFor('pingdort', 'guardCharge'), 'biological');
 assert.equal(m.typeFor('pingdort', 'flyingCompanionDive'), 'biological');
 assert.equal(m.typeFor('pingdort', 'pingdortBoulderBomb'), 'blunt');
@@ -24,6 +26,7 @@ assert.equal(m.typeFor('tzatzul', 'flyingCompanionDive'), 'sharp');
 for(const type of ['sharp','blunt'])for(let rank=1;rank<=5;rank++){
   assert.equal(m.row(type,'guardCharge',rank)[0].ability,'chargedBreaker');
   assert.equal(m.row(type,'pounce',rank)[0].ability,rank%2?'chargedBreaker':'opportunistJab');
+  assert.equal(m.row(type,'mootCharge',rank)[0].ability,rank%2?'chargedBreaker':'opportunistJab');
 }
 assert.equal(m.row('sharp','basic',1).length,0);
 assert.equal(m.row('sharp','pounce',1)[0].ability,'chargedBreaker');

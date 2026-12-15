@@ -7407,7 +7407,7 @@
         if (!(def.chaseSpeed > 0) || !Number.isFinite(distance)) { c.vx = c.vy = 0; return false; } // Warning stance remains stationary.
         const engage = Math.max(def.attackRangePx || 0, def.chargeEngageRangePx || 0); // Native charge selection radius.
         const standOff = Math.min(TILE * 4, engage * .75); // Leave room to accelerate again during the ordinary cooldown.
-        const cost = def.attackStaminaCost * (window.AnimalAttackMastery?.stat(c,'guardCharge','staminaCostMul') ?? 1); // Same selected charge cost as the attack dispatcher.
+        const cost = def.attackStaminaCost * (window.AnimalAttackMastery?.stat(c,'mootCharge','staminaCostMul') ?? 1); // Same selected Running Charge cost as the attack dispatcher.
         const tax = Math.max(0, Number(window.ResourceSystem?.timedDebuffModifier?.(c,'staminaCost') ?? 1)); // Preserve recovery space while unable to fund the charge.
         const ready = !(c.attackCooldownT > 0) && c.stamina >= cost * tax && !isCreatureSwimming(c);
         if (distance > engage || ((!ready || !runningChargeCanCommit(c, distance)) && distance < standOff)) {
@@ -10543,7 +10543,8 @@
 
           if (c._animalAttack?.id === 'rearKick' && !window.VoorgAssRearKick?.isHoldingKickPose?.(c)) _restoreCompanionHead(c, dt); // Companions release old gaze during windup, not during their frozen hoof pose.
           updateCreatureMesh(c, dt, aimAngle);
-          if (!window.Combat?.animalAttacks?.isBusy(c)) {
+          if (c._animalAttack?.state?.acceleratingCharge) updateCreatureAnimFrame(c, dt, c.x !== birdStartX || c.y !== birdStartY); // Running Charge also uses the native distance-driven run frames on companions.
+          else if (!window.Combat?.animalAttacks?.isBusy(c)) {
             const birdMoving = c._companionBirdMotion ? c._companionBirdMotion.mode === 'flight' : moving || runInPlace; // Hopping and landing use the native folded-wing idle, not the flying run sprite.
             updateCreatureAnimFrame(c, dt, birdMoving, c._companionBirdMotion ? false : runInPlace);
           }
