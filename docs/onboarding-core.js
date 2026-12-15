@@ -2055,7 +2055,16 @@
           }
           return gear;
         })(),
-        equipmentSlots:  { instrument: 'flute' }, // A fresh character starts with the owned flute already assigned.
+        equipmentSlots:  { // Assign the owned starter kit before saving or emitting player-ready.
+          hoe: 'hoe_nativeCopper',
+          shovel: 'pickshovel_nativeCopper',
+          axe: 'hatchet_nativeCopper',
+          pick: 'pickshovel_nativeCopper',
+          harpoon: 'fishingspear_nativeCopper',
+          weapon: 'hatchet_nativeCopper', // Fallback; the creator's preview weapon selection may replace this.
+          ranged: 'fishingspear_nativeCopper', // The Fishing Spear also supports the thrown-weapon role.
+          instrument: 'flute',
+        },
         instrumentPatternLoadout: {}, // This character starts with independent instrument slots, filled lazily from legacy/default patterns.
         combatTechniqueUnlocks: [],
         perkRanks:        {},
@@ -2081,7 +2090,7 @@
       playerData.isWorldOwner   = true;
       playerData.farmhandPermissions = getFarmhandPermissions(newWorld, charId);
       playerData.gearInventory  = newChar.gearInventory;
-      playerData.equipmentSlots = { ...newChar.equipmentSlots }; // Carry starter instrument assignment into the just-created live player.
+      playerData.equipmentSlots = { ...newChar.equipmentSlots }; // Carry all starter equipment assignments into the just-created live player.
       playerData.instrumentPatternLoadout = { ...newChar.instrumentPatternLoadout }; // Match returning-character load state before the player-ready event.
       playerData.combatTechniqueUnlocks = [...(newChar.combatTechniqueUnlocks || [])];
       playerData.skillLevels    = { ...memberState.skillLevels };
