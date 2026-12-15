@@ -773,7 +773,7 @@
       const baseAbil = deps.weaponAbility('cut')
         || { damage: 14, rangePx: deps.TILE * 1.05, knockbackPxS: 360 };
       const baseDamage = baseAbil.damage * COUNTER_DAMAGE_MUL * (1 + (effects.stats.damageMul || 0)); // Existing riposte payload before cross-cutting enchantment modifiers.
-      const rangePx = baseAbil.rangePx * COUNTER_RANGE_MUL * shapeStats.range;
+      const rangePx = window.Combat.playerAttackReach?.getAttack('counterShield',0,0,deps)?.rangePx ?? (baseAbil.rangePx * COUNTER_RANGE_MUL * shapeStats.range);
       const halfConeRad = Math.min(Math.PI, COUNTER_HALF_CONE_DEG * Math.PI / 180 * shapeStats.range * (1 + (effects.stats.coneWidthMul || 0)));
       const baseKnockbackPxS = baseAbil.knockbackPxS * COUNTER_KNOCKBACK_MUL;
       const attackContext = window.CombatAttackEvents?.prepare?.({
@@ -961,6 +961,7 @@
   };
 
   window.Combat.applyCounterShieldConfig = function (cfg) {
+    window.Combat?.playerAttackReach?.invalidate?.();
     if (!cfg) return;
     if (cfg.DRAIN_PER_S != null) DRAIN_PER_S = cfg.DRAIN_PER_S;
     if (cfg.MIN_STAMINA_TO_RAISE != null) MIN_STAMINA_TO_RAISE = cfg.MIN_STAMINA_TO_RAISE;

@@ -449,7 +449,8 @@ window.SCRATCHBONES_CONFIG = {
       // maxDurationAtFootingFraction (1 Footing on the default 100-point
       // resource). See game.js's applyHitStagger. Impact clips are retimed to
       // this gameplay duration rather than making differently authored
-      // directions stun for different lengths.
+      // directions stun for different lengths. Standing light shoves also
+      // finish within the new short recovery budget (game.js).
       "knockbackCollision": {
         // These values are authored before the global Footing-damage bridge doubles spendFooting().
         // Health/status payloads are reduced in the same pass so collision remains a follow-up payoff,
@@ -463,10 +464,10 @@ window.SCRATCHBONES_CONFIG = {
         "burningDodgeRecovery": 12
       },
       "stagger": {
-        "baseDurationSeconds": 0.1,
-        "maxDurationSeconds": 1,
+        "baseDurationSeconds": 0.025,
+        "maxDurationSeconds": 0.075,
         "maxDurationAtFootingFraction": 0.01,
-        "visualMinDurationSeconds": 0.45,
+        "visualMinDurationSeconds": 0.075,
         "footingLossPerDamage": 1.6,
         "damageTypeMultipliers": {
           // Sharp retains its direct-Health edge. Blunt deals 75% of base Health

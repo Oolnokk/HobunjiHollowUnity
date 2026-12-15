@@ -146,4 +146,28 @@ combat.setPlayerAttackFrameDelta(null);
 now=10200;feel.hitStop(.05);now=10230;feel.hitStop(.05);
 near(feel.localAttackFrameDelta(.1,10300),.0256,'overlapping hit-stop windows merge rather than double-count');
 near(feel.localAttackFrameDelta(.1,10500),.1,'expired hit-stop cannot slow an unrelated later frame');
-console.log('player attack speed, visual/stage parity, low-FPS cadence, hit-stop, late input, charged release and ranged timing passed');
+// The exact live combo timings and visual gate must leave at least 200ms
+// after the worst ordinary stagger, even at the maximum permitted tempo.
+const comboSource = read('docs/js/combat/combat-combo.js');
+const limitSource = extract(comboSource,'  const STANDARD_COMBO_REACTION_S =','\n  const STANDARD_IMPACTS =');
+const staggerConfig = read('docs/config/scratchbones-config.js');
+const maximumStagger = Number(staggerConfig.match(/"maxDurationSeconds": ([\d.]+)/)[1]);
+assert.equal(maximumStagger,.075);
+const limit = vm.runInNewContext(limitSource+'\nstandardComboTempoLimit;', {window:{SCRATCHBONES_CONFIG:{game:{combat:{stagger:{maxDurationSeconds:maximumStagger}}}}}});
+const config = JSON.parse(read('docs/config/combat/attack-values.json'));
+for (const id of ['swingCombo','pokeCombo']) {
+  const steps = config.combo[id];
+  const cap = limit(steps,.75);
+  assert(cap > 1.5, id+' supports +50% on neutral-speed weapons');
+  for (const speed of [1.5, 2, 3, 10]) {
+    const tempo=Math.min(speed,cap);
+    for (let i=1;i<steps.length;i++) {
+      const previous=steps[i-1], next=steps[i];
+      const hit=(previous.windupS+previous.strikeS)/(.75*tempo);
+      initVisual(previous.windupS/(.75*tempo),previous.strikeS/(.75*tempo),previous.holdS/tempo);
+      const interval=getTimeline().activeRemainingS-hit+(next.windupS+next.strikeS)/(.75*tempo);
+      assert(interval-maximumStagger >= .2-1e-8,id+' step '+i+' leaves a reaction window');
+    }
+  }
+}
+console.log('player attack speed, visual/stage parity, low-FPS cadence, hit-stop, late input, charged release, ranged timing and standard combo reaction windows passed');

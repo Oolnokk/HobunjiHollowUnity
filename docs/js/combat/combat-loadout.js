@@ -168,6 +168,7 @@
   }
   function clearDevComboSelections() {
     devComboSelections.clear();
+    window.Combat?.playerAttackReach?.invalidate?.();
   }
   function getComboManeuvers(key = weaponKey()) {
     const catalog = window.ComboManeuvers; // Late-bound for isolated legacy callers.
@@ -211,6 +212,7 @@
       if (!window.TechniqueScrolls?.isDevComboUnlockActive?.()) return false;
       if (!devComboSelections.has(key)) devComboSelections.set(key, new Map());
       devComboSelections.get(key).set(index, id);
+    window.Combat?.playerAttackReach?.invalidate?.();
       return true;
     }
     const temporary = devComboSelections.get(key);
@@ -226,6 +228,7 @@
   }
 
   function load(saved) {
+    window.Combat?.playerAttackReach?.invalidate?.(); // Geometry is rebuilt on the next read after a stat/loadout mutation.
     clearDevComboSelections();
     loadoutsByWeapon = {};
     mountedLoadoutsByWeapon = {};
@@ -252,6 +255,7 @@
   }
 
   function persist() {
+    window.Combat?.playerAttackReach?.invalidate?.(); // Geometry is rebuilt on the next read after a stat/loadout mutation.
     const snapshot = serialize(); // One snapshot for both active profile and durable metadata.
     if (window.__hobunjiPlayerProfile) window.__hobunjiPlayerProfile.combatLoadout = snapshot;
     try {

@@ -146,6 +146,8 @@
   }
 
   function currentReachProfile(deps, attackId, nowMs) {
+    const shared = window.Combat.playerAttackReach?.getQuickProjection(deps,attackId); // Stat changes invalidate this immediately, rather than after the legacy 50ms lease.
+    if (shared) return shared;
     const weaponKey = deps.currentWeaponKey?.(); // Equipment identity invalidates the cache immediately.
     const tile = Number(deps.TILE) || 0; // Tile-scale changes also invalidate the cached reach.
     const pitch = Number(deps.getPlayerMeleeAimPitch?.()) || 0; // Camera pitch and mounted state change actual horizontal reach.

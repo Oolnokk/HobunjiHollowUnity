@@ -295,6 +295,7 @@
 
   // Replaces the whole weapon→enchantment map (tests / explicit imports).
   function load(saved) {
+    window.Combat?.playerAttackReach?.invalidate?.(); // Geometry is rebuilt on the next read after a stat/loadout mutation.
     const all = store();
     for (const key of Object.keys(all)) delete all[key];
     if (saved && typeof saved === 'object') {
@@ -307,6 +308,7 @@
   }
 
   function persist() {
+    window.Combat?.playerAttackReach?.invalidate?.(); // Geometry is rebuilt on the next read after a stat/loadout mutation.
     window.Combat?.deps?.saveGearInventory?.();
   }
 
@@ -429,6 +431,7 @@
   // Rejects rather than silently dropping: the caller learns a third Base
   // enchantment is illegal instead of having one quietly vanish.
   function equipBase(key, slotIndex, enchantmentId, options = {}) {
+    window.Combat?.playerAttackReach?.invalidate?.();
     const current = stateFor(key).base;
     if (enchantmentId && Math.floor(Number(slotIndex) || 0) >= BASE_LIMIT) return false;
     if (enchantmentId && current.includes(enchantmentId) && current[Math.floor(Number(slotIndex) || 0)] !== enchantmentId) return false; // The same Base enchantment twice on one weapon is not a second enchantment.
@@ -458,6 +461,7 @@
   }
 
   function setFlourish(key, slotId, enchantmentId, options = {}) {
+    window.Combat?.playerAttackReach?.invalidate?.();
     if (!slotsFor(key).includes(slotId)) return false;
     const def = DEFINITIONS[enchantmentId];
     if (enchantmentId && !allowsFlourishSlot(enchantmentId, slotId) && !(options.importLegacySlot === true && def?.type === 'Flourish')) return false; // Only an already-owned bound relic may import a now-inactive legacy slot.

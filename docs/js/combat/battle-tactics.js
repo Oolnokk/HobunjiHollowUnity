@@ -3,7 +3,7 @@
   'use strict';
   const TACTICS = Object.freeze({
     vault: Object.freeze({label:'Vault',icon:'⬆️',description:'Pole haft · vault upward to create an opportunity for a descending attack.',implemented:true}),
-    flaskHolster: Object.freeze({label:'Flask Holster',icon:'🧪',description:'Throw a random stocked flask from your loadout at your feet and dodge in your movement direction, or backward when stationary. Uses one shared flask charge.',implemented:true}),
+    flaskHolster: Object.freeze({label:'Flask Holster',icon:'🧪',description:'Drop up to two independently random stocked flasks from your loadout at your feet and dodge in your movement direction, or backward when stationary. Uses one shared flask charge per bottle.',implemented:true}),
     beastTrap: Object.freeze({label:'Beast Trap',icon:'🪤',description:'Place up to three traps; regain one charge every 8 seconds. Immobilize grounded enemies and turn prevented knockback into bladed collision damage.',implemented:true}),
     hook: Object.freeze({label:'Hook',icon:'🪝',description:'Hooked weapon head · catch a weaker enemy, then Action 1 sweeps them away.',implemented:true}),
     quickThrow: Object.freeze({label:'Quick-throw',icon:'🗡️',description:'One-handed throwable weapon · automatic ranged headshot; half melee damage until the offhand weapon returns in 10 seconds.',implemented:true}),
@@ -549,7 +549,7 @@
     if(owned)return owned.area===area&&c.health>0;
     if(!trapEligible(c))return false;
     const special=c._animalAttack; // Committed lunges use swept interception to retain the untraveled budget.
-    if(c._banditLunging||special?.approach||special?.state?.stage==='leap'||special?.state?.stage==='lunge'||special?.id==='guardCharge')return false;
+    if(c._banditLunging||special?.approach||special?.state?.stage==='leap'||special?.state?.stage==='lunge'||special?.id==='guardCharge'||special?.id==='mootCharge')return false;
     const radius=TRAP.radiusTiles*(deps.TILE||64),radiusSq=radius*radius;
     for(const trap of traps){
       if(trap.area!==area||trap.target)continue;

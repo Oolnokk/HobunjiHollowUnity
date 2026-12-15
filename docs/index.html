@@ -220,7 +220,7 @@
   <!-- Small formatting/math helpers (esc/clamp/roundRect/formatClock/etc.)
        extracted out of game.js; must load before game.js and before every
        other module whose init(deps) is handed window.FormatUtils.clamp/esc. -->
-  <script src="js/format-utils.js?v=20261213longoranBackAudit2"></script>
+  <script src="js/format-utils.js?v=20261215animalBalanceAudit2"></script>
   <!-- Default building entry tile (buildingSpawnFromExit) extracted out of
        game.js; uses window.FormatUtils.clamp and must load before game.js. -->
   <script src="js/building-entry-spawn.js?v=20261026hfbed948"></script>
@@ -333,7 +333,7 @@
   <script src="debug.js?v=20261213holsterAudit1"></script>
   <!-- Global gameplay/UI config must load before CSS so config-backed custom properties are available on first paint. -->
   <script src="config/config.js?v=20261214constitutionAudit2"></script>
-  <script src="config/scratchbones-config.js?v=20261214h4e25c30"></script>
+  <script src="config/scratchbones-config.js?v=20261215reactableStagger1"></script>
   <!-- Canonical source-art color fill math shared by portraits, creatures, weaving, tools, terrain, and item sprites. -->
   <script src="js/color-fill.js?v=20261211hd4123d6"></script>
   <script src="js/gpu-color-fill.js?v=20261211gpu1"></script>
@@ -413,9 +413,9 @@
   <script src="js/flying-shoulder-rest.js?v=20261202shoulder1"></script> <!-- Shared Pingdort/Skeeri shoulder-pet perch curl; registrations below register into it. -->
   <script src="js/pingdort-registration.js?v=20261202ha4d57de"></script> <!-- Early hatchable egg and livestock config, before the game snapshots item kinds. -->
   <script src="js/skeeri-livestock-registration.js?v=20261210skeeriNestAudit1"></script> <!-- Register live Skeeri babies before the game snapshots livestock item kinds. -->
-  <script src="js/moot-registration.js?v=20261214wildlifePhase1"></script> <!-- Moot surface-wildlife and farm-baby registration; config must precede the main game snapshot. -->
+  <script src="js/moot-registration.js?v=20261215animalBalanceAudit2"></script> <!-- Moot surface-wildlife and farm-baby registration; config must precede the main game snapshot. -->
   <script src="js/creature-genetics.js?v=20261213coatInversion3"></script>
-  <script src="js/animal-attack-mastery.js?v=20261215authoredAnimalBalance1"></script>
+  <script src="js/animal-attack-mastery.js?v=20261215animalBalanceAudit2"></script>
   <script src="js/veteran-wildlife.js?v=20261214wildlifePhase1"></script> <!-- Shared veteran spawn tuning and baked scar compositor. -->
   <script src="js/animal-hides.js?v=20261207saleRow2"></script> <!-- Per-unit genetics, rarity, price, and save data for butchered hides. -->
   <!-- Creature genotype recolor + pattern-overlay compositing. -->
@@ -527,7 +527,7 @@
   <script src="js/remote-area-tick.js?v=20261130h7cda69c"></script> <!-- Opt-in (off by default) coarse creature tick for other occupied, already-built zones in co-op. Initialised by game.js. -->
   <script src="js/dev-dummy-player.js?v=20261130hc771377"></script> <!-- Dev-only second-player stand-in (window.DevDummyPlayer). -->
   <script src="js/compendium-discovery.js?v=20261210rangedHeadshots1"></script>
-  <script src="js/combat/resource-system.js?v=20261215companionFootingAudit6"></script>
+  <script src="js/combat/resource-system.js?v=20261215animalBalanceAudit2"></script>
   <script src="js/sacred-ground.js?v=20261108h9e2416f"></script> <!-- Global sacred-ground provider registry for totems, temple and future blessings. -->
   <script src="js/combat/knockback-collision-impact.js?v=20261213trapLunge3"></script>
   <!-- Burning creatures and short-lived corpse flames share fire-hazard contact across knockback and adventuring torches. -->
@@ -569,7 +569,7 @@
        window.BountyBoard. Reads window.BanditCamps/window.BanditCombat
        directly, so must load after both above, and before game.js, which
        calls window.BountyBoard.init(...) during its own setup. -->
-  <script src="js/enemy-tier-progression.js?v=20261214wildlifeSpecials12"></script>
+  <script src="js/enemy-tier-progression.js?v=20261215animalBalanceAudit2"></script>
   <script src="js/bounty-board.js?v=20261214kenkariCulture2"></script>
   <!-- Loads docs/config/combat/attack-values.json and overrides every
        combat-*.js module's hardcoded defaults with it. -->
@@ -579,9 +579,9 @@
        adapters to game.js. -->
   <script src="js/effect-buff-bar.js?v=20261212targetDebuffsAudit3"></script>
   <script src="js/skill-system.js?v=20261206worldSkillsAudit2"></script>
-  <script src="js/perk-system.js?v=20261214constitutionCredit4"></script>
+  <script src="js/perk-system.js?v=20261215reticleReach1"></script>
   <!-- Trinkets + base 8-point Attunement budget (expanded by character-owned Lich-hearts). -->
-  <script src="js/trinket-system.js?v=20261214constitutionAudit2"></script>
+  <script src="js/trinket-system.js?v=20261215reticleReach1"></script>
   <script src="js/particle-anatomy.js?v=20261210statusVfxAudit4"></script>
   <script src="js/particle-compositor.js?v=20261210statusVfxAudit4"></script>
   <script src="js/status-vfx-recipes.js?v=20261210statusVfxAudit4"></script> <!-- Seven tiny canonical recipes; no combat-time network requests. -->
@@ -604,7 +604,7 @@
   <script src="js/tea-grinder.js?v=20261109craftHours1"></script>
   <script src="js/persistent-ground-fire.js?v=20261213tribalAudit4"></script><!-- Area-scoped fire patches shared by flasks, Shattercasks and stone sconces. -->
   <script src="js/throw-cover-trajectory.js?v=20261213sphereAudit4"></script> <!-- Shared height-aware throw cover and outlined ground previews; loads before both consumers. -->
-  <script src="js/alchemy-flasks.js?v=20261215ImpactAudioFirst2"></script>
+  <script src="js/alchemy-flasks.js?v=20261215holsterDouble2"></script>
   <!-- Dye catalog/ownership (window.DyeSystem) — character creation, the
        redye panel, General Store clothing stock, and treasure loot all
        draw from it. Self-contained aside from deps injected via init(), so
@@ -1098,7 +1098,7 @@
   <script src="js/shattercasks.js?v=20261215ImpactAudioFirst2"></script>
   <script src="js/crate-piles.js?v=20261213cookieAudit3"></script>
   <script src="js/hronal-witch-bombs.js?v=20261214repeatBombAudit2"></script>
-  <script src="js/pingdort-flocks.js?v=20261215authoredAnimalBalance1"></script> <!-- Wild Drenkirra-hunting flocks, fertile nests, and companion rock-bomber attacks. -->
+  <script src="js/pingdort-flocks.js?v=20261215animalBalanceAudit2"></script> <!-- Wild Drenkirra-hunting flocks, fertile nests, and companion rock-bomber attacks. -->
   <!-- Hanging ropes: the shared rope swing arithmetic (pure) and the rope component burdens hang from. Needs Shattercasks at
        call time only. See docs/architecture/ruin-capabilities.md. -->
   <script src="js/rope-core.js?v=20261127ropeRetry1"></script>
@@ -3159,7 +3159,7 @@
        helper at module evaluation time, so it belongs here rather than in the
        earlier combat-definition block. It still loads before game.js and
        registers in RuntimeFrameScheduler's pre-game phase. -->
-  <script src="js/combat/quick-attack-bonus-indicator.js?v=20261211quickConditionAudit2"></script>
+  <script src="js/combat/quick-attack-bonus-indicator.js?v=20261215reticleAudit4"></script>
   <!-- Lore loading-screen overlay, shown while a wilderness zone or mine
        floor rebuilds from scratch. Content authored via
        tools/loading-screen-editor/index.html. -->
@@ -3187,7 +3187,7 @@
   <!-- Spearfishing minigame + fishing FX particles (window.Fishing) — must
        load before game.js, which injects the shared thrown-weapon pose seams
        used by fishing's held Windup → Strike presentation. -->
-  <script src="js/fishing-minigame.js?v=20261213integrationRepair3"></script>
+  <script src="js/fishing-minigame.js?v=20261215animalBalanceAudit2"></script>
   <!-- Kurraya hold-assembly + reactive-twitch visuals (window.KurrayaInstrument)
        — must load before game.js, which calls window.KurrayaInstrument.init(...)
        during its own setup, mirroring window.Fishing above. -->
@@ -3197,7 +3197,7 @@
        during its own setup, mirroring window.Fishing above. -->
   <script src="js/kurraya-puzzle.js?v=20261110releaseGrid1"></script>
   <script src="js/instrument-pattern-loadout.js?v=20261118instrumentLoadout2"></script>
-  <script src="js/music-minigame.js?v=20261214tapBeatFill2"></script>
+  <script src="js/music-minigame.js?v=20261215animalBalanceAudit2"></script>
   <!-- NPC Agenda + Activity Planner redesign (window.NpcAgenda/
        NpcActivities/NpcSocialStimuli/NpcActivityPlanner) — flexible agenda
        beats + a free-time/fallback planner that replaces "freeze if an
@@ -3304,7 +3304,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261215authoredAnimalBalance1"></script>
+  <script src="game.js?v=20261215animalBalanceAudit2"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261212cutsceneDoor1"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

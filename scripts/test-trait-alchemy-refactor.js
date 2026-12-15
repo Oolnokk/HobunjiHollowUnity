@@ -749,48 +749,68 @@ F.applyChargeStyle({setProperty:(key,value)=>{openedStyle[key]=value;}});
 assert.equal(openedStyle['--flask-charge-fraction'],'"5/6"','a newly opened arc inherits the current pool');
 console.log('Flask attack clock, scoped recharge styles and explicit selection ownership tests passed');
 
- // Flask Holster: only a stocked equipped recipe may launch; use the normal charge/consumption transaction.
+ // Flask Holster: reserve each stocked bottle and charge, but release and impact in sequence.
  rangedFlaskGear={};F.update(48);
  inventory[flaskKey]=2;inventory[otherFlask]=2;inventory[stronger]=1;
  player.x=64;player.y=128;
  let dodgeCalls=0; // Detect rejected actions before native dodge side effects.
  const dodge=()=>{dodgeCalls++;player.x+=64;return true;};
+ const releaseCount=()=>flaskSfxCues.filter(cue=>cue==='flask_throw_release').length;
  assert.equal(F.throwRandomLoadoutFlaskAtFeet(dodge),false,'empty loadout cannot dodge or throw');
  assert.equal(dodgeCalls,0);
  assert.equal(F.assignRangedFlask(0,'venomFlask'),true);
  assert.equal(F.throwRandomLoadoutFlaskAtFeet(()=>false),false,'unavailable dodge spends nothing');
  assert.equal(inventory[stronger],1);assert.equal(F.chargeStatus().charges,6);
  const selectedBefore=F.rangedLoadout().selected;
+ const initialReleases=releaseCount();
  assert.equal(F.throwRandomLoadoutFlaskAtFeet(dodge),true);
  assert.equal(dodgeCalls,1);
- assert.equal(inventory[stronger]||0,0,'uses strongest stocked potency of the equipped recipe');
- assert.equal(inventory[flaskKey],2);assert.equal(inventory[otherFlask],2,'unloaded flask is untouched');
- assert.equal(F.chargeStatus().charges,5);
+ assert.equal(inventory[stronger]||0,0,'uses strongest stocked potency first');
+ assert.equal(inventory[flaskKey],1,'second roll may select the same recipe at a lower potency');
+ assert.equal(inventory[otherFlask],2,'unloaded flask is untouched');
+ assert.equal(F.chargeStatus().charges,4);
  assert.equal(F.rangedLoadout().selected,selectedBefore);
  assert.equal(F.diagnostics().lastHolsterThrow.targetX,64);
  assert.equal(F.diagnostics().lastHolsterThrow.targetY,128);
- assert.equal(player.x,128,'native dodge occurs while target stays at the original feet');
- F.update(.5);
+ assert.deepEqual(F.diagnostics().lastHolsterThrow.drops.map(d=>[d.itemKey,d.delayS]),[[stronger,0],[flaskKey,.045]]);
+ assert.equal(player.x,128,'one native dodge, with both targets at the original feet');
+ assert.equal(releaseCount(),initialReleases+1);
+ F.update(.02);
+ assert.equal(releaseCount(),initialReleases+1,'second release waits for lag');
+ F.update(.41);
+ assert.equal(releaseCount(),initialReleases+2);
+ assert.equal(F.diagnostics().projectileCount,1,'first lands before delayed second');
  assert.equal(F.diagnostics().lastImpact.x,64);
  assert.equal(F.diagnostics().lastImpact.y,128);
- console.log('Flask Holster loadout, charge debit, failed dodge and frozen ground target tests passed');
+ F.update(.04);
+ assert.equal(F.diagnostics().projectileCount,0);
+ assert.equal(F.diagnostics().lastImpact.x,64);
+ assert.equal(F.diagnostics().lastImpact.y,128);
+ console.log('Flask Holster double debit, potency fallback, single dodge and staggered releases/impacts passed');
 
- // Both equipped recipes are reachable; out-of-stock slots and exhausted charges cannot spend a dodge.
+ // Independent rolls, insufficient stock/charge and owner cleanup.
  assert(F.assignRangedFlask(1,'blastingFlask'));
- const originalRandom=Math.random; // Fixed input proves both ends of the uniform choice range without flaky sampling.
+ const originalRandom=Math.random;
  try{
-   Math.random=()=>0;
+   let rolls=0; // Each launch independently samples the equipped recipes.
+   Math.random=()=>rolls++===0?0:.999999;
    assert(F.throwRandomLoadoutFlaskAtFeet(dodge));
-   assert.equal(F.diagnostics().lastHolsterThrow.recipeId,'venomFlask');
-   Math.random=()=>.999999;
+   assert.deepEqual(F.diagnostics().lastHolsterThrow.drops.map(d=>d.recipeId),['venomFlask','blastingFlask']);
+   assert.equal(F.chargeStatus().charges,2);
+   inventory[otherFlask]=0;inventory[flaskKey]=1;
    assert(F.throwRandomLoadoutFlaskAtFeet(dodge));
-   assert.equal(F.diagnostics().lastHolsterThrow.recipeId,'blastingFlask');
-   inventory[otherFlask]=0;inventory[flaskKey]=4;
+   assert.equal(F.diagnostics().lastHolsterThrow.drops.length,1,'only one stocked bottle remains');
+   assert.equal(F.chargeStatus().charges,1);
+   inventory[flaskKey]=2;
    assert(F.throwRandomLoadoutFlaskAtFeet(dodge));
-   assert.equal(F.diagnostics().lastHolsterThrow.recipeId,'venomFlask','unstocked equipped flask is skipped');
+   assert.equal(F.diagnostics().lastHolsterThrow.drops.length,1,'only one charge remains');
+   assert.equal(inventory[flaskKey],1);
+   assert.equal(F.chargeStatus().charges,0);
+   const beforeRejected=dodgeCalls;
+   assert.equal(F.throwRandomLoadoutFlaskAtFeet(dodge),false);
+   assert.equal(dodgeCalls,beforeRejected,'zero charges cannot dodge');
  }finally{Math.random=originalRandom;}
- const oldFlights=F.diagnostics().projectileCount; // Three live flights from the previous character must never land on a new one in the same map.
- assert.equal(oldFlights,3);
+ assert.equal(F.diagnostics().projectileCount,4);
  let descentSamples=0; // Real projectile update supplies the same downward path to collision and rendering.
  const previousCover=window.ThrowCoverTrajectory;
  window.ThrowCoverTrajectory={sweepFlight(origin,target,from,to,options){
@@ -798,10 +818,58 @@ console.log('Flask attack clock, scoped recharge styles and explicit selection o
    assert(mid.y<origin.y&&mid.y>target.y,'holster flight travels strictly down');
    assert.equal(mid.x,target.x);assert.equal(mid.z,target.z);descentSamples++;return null;
  }};
- try{F.update(.1);assert.equal(descentSamples,3);}finally{window.ThrowCoverTrajectory=previousCover;}
+ try{F.update(.01);assert.equal(descentSamples,3,'delayed bottle does not sweep before release');}finally{window.ThrowCoverTrajectory=previousCover;}
+ const releasesBeforeSwitch=releaseCount();
  rangedFlaskGear={};
  assert.equal(F.chargeStatus().charges,6);
- assert.equal(F.diagnostics().projectileCount,0,'old same-area projectiles retire on owner change');
+ assert.equal(F.diagnostics().projectileCount,0,'old same-area projectiles including delayed drops retire on owner change');
  assert.equal(F.diagnostics().trailCount,0);
  assert.equal(F.diagnostics().lastHolsterThrow,null);
- console.log('Holster multi-slot selection, stock filtering, downward trajectory and character lifetime passed');
+ F.update(.1);
+ assert.equal(releaseCount(),releasesBeforeSwitch,'old delayed drop cannot emit a release on the new character');
+ console.log('Holster independent selection, stock/charge limits, downward flight and character lifetime passed');
+
+ // Audit exact-boundary releases, frame hitches, batched saves and area retirement.
+ let holsterSaves=0; // Count real runtime save requests, not mocked charge state.
+ let holsterRefreshes=0;
+ flaskDeps.saveMemberWorldData=()=>{holsterSaves++;};
+ flaskDeps.refreshItemScroll=()=>{holsterRefreshes++;};
+ inventory[flaskKey]=6;
+ assert(F.assignRangedFlask(0,'venomFlask'));
+ const savedDual=window.HobunjiDualWieldWeaponVisuals;
+ window.HobunjiDualWieldWeaponVisuals={constants:{MAIN_HAND_LAG_MS:60}};
+ try{
+   const initialCueIndex=flaskSfxCues.length;
+   assert(F.throwRandomLoadoutFlaskAtFeet(dodge));
+   assert.equal(F.diagnostics().pendingHolsterDrops,1);
+   assert.equal(F.diagnostics().lastHolsterThrow.drops[1].delayS,.06,'uses the actual shared timing constant');
+   assert.equal(holsterSaves,1,'one persistence request per tactic');
+   assert.equal(holsterRefreshes,1,'one inventory refresh per tactic');
+   F.update(.02);
+   F.update(.04);
+   assert.equal(F.diagnostics().pendingHolsterDrops,0,'exact boundary releases without floating-point drift');
+   assert.deepEqual(flaskSfxCues.slice(initialCueIndex),['flask_throw_release','flask_throw_release']);
+   F.update(.37);
+   assert.equal(F.diagnostics().projectileCount,1);
+   F.update(.06);
+   assert.equal(F.diagnostics().projectileCount,0);
+   const hitchCueIndex=flaskSfxCues.length;
+   assert(F.throwRandomLoadoutFlaskAtFeet(dodge));
+   F.update(.6);
+   assert.deepEqual(flaskSfxCues.slice(hitchCueIndex),['flask_throw_release','flask_throw_release','flask_impact','flask_impact'],'hitch preserves both releases before ground impacts');
+   assert.equal(F.diagnostics().projectileCount,0);
+   assert.equal(holsterSaves,2);
+   assert.equal(holsterRefreshes,2);
+   assert(F.throwRandomLoadoutFlaskAtFeet(dodge));
+   const areaCueIndex=flaskSfxCues.length;
+   flaskDeps.getCurrentArea=()=> 'new-area';
+   F.update(.1);
+   assert.equal(F.diagnostics().pendingHolsterDrops,0);
+   assert.equal(F.diagnostics().projectileCount,0);
+   assert.equal(flaskSfxCues.length,areaCueIndex,'area transition retires delayed release without off-map audio');
+   assert.equal(F.chargeStatus().charges,0,'committed drops remain spent on area change');
+ }finally{
+   flaskDeps.getCurrentArea=()=> 'farm';
+   window.HobunjiDualWieldWeaponVisuals=savedDual;
+ }
+ console.log('Holster exact shared delay, hitch ordering, batched refresh/save and area retirement passed');

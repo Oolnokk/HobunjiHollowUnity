@@ -4,7 +4,7 @@
 
   const load = window.LocalDBOverrides
     ? window.LocalDBOverrides.loadDatabase('attackValues')
-    : fetch('config/combat/attack-values.json?v=20261213comboPursuit1').then(response => response.ok ? response.json() : null);
+    : fetch('config/combat/attack-values.json?v=20261215reactableStagger1').then(response => response.ok ? response.json() : null);
 
   window.__attackValuesConfigPromise = load.then(config => {
     if (!config) return null;
@@ -131,13 +131,13 @@
     ['js/combat/ranged-weapon-archetypes.js?v=20261214constitutionAudit2', () => Number(window.HobunjiRangedWeaponArchetypes?.version) >= 18],
     ['js/combat/ranged-camera-ray-authority.js?v=20260927reticletarget1', () => Number(window.HobunjiRangedCameraRayAuthority?.version) >= 4],
     ['js/combat/ranged-camera-focus.js?v=20261213sphereAudit3', () => Number(window.HobunjiRangedCameraFocus?.version) >= 15],
-    ['js/combat/combat-camera-alignment-bridge.js?v=20261214descendingAudit3', () => Number(window.HobunjiCombatCameraAlignment?.version) >= 10],
+    ['js/combat/combat-camera-alignment-bridge.js?v=20261215reticleReach2', () => Number(window.HobunjiCombatCameraAlignment?.version) >= 10],
     ['js/combat/ranged-dual-role-anim-style.js?v=20260918throwables1', () => Number(window.HobunjiDualRoleRangedAnimStyle?.version) >= 2],
     ['js/drunk-prone-composition-bridge.js?v=20261202rigHostile1', () => !!window.HobunjiDrunkProneCompositionBridge],
     ['js/prone-motion-exclusivity.js?v=20261105perchAudit3', () => !!window.HobunjiProneMotionExclusivity],
     ['js/footing-damage-recovery-bridge.js?v=20261209proneTiming2', () => !!window.HobunjiFootingDamageRecovery],
     ['js/combat/combat-grehlr-burrow.js?v=20261214wildlifeFinal14', () => !!window.HobunjiGrehlrBurrow],
-    ['js/combat/combat-grehlr-stink.js?v=20261215authoredAnimalBalance1', () => !!window.HobunjiGrehlrStink],
+    ['js/combat/combat-grehlr-stink.js?v=20261215animalBalanceAudit2', () => !!window.HobunjiGrehlrStink],
     ['js/combat/combat-corroded-health.js?v=20261214constitutionAudit2', () => !!window.HobunjiCorrodedHealth],
     ['js/combat/enemy-combat-health-recovery.js?v=20260924combatheal2', () => Number(window.CombatHealthRecoveryPolicy?.version || window.EnemyCombatHealthRecoveryPolicy?.version) >= 2],
     ['js/combat/combat-death-mark.js?v=20261213comboEnchant3', () => !!window.HobunjiDeathMark],

@@ -295,9 +295,9 @@ console.log('battle tactic slot, modular traits, vault impact transfer and trap 
   owner.battleTactic='flaskHolster';hud.tick(0,area);assert.equal(icon.textContent,'🧪');assert.equal(fraction.textContent,'6/6');
   hudWindow.AlchemyFlasks.chargeStatus=()=>({charges:3,maxCharges:6,rechargeProgress:.5});
   hud.tick(0,area);assert.equal(fraction.textContent,'3/6');assert.equal(level,'50%');
-  hudWindow.AlchemyFlasks.throwRandomLoadoutFlaskAtFeet=callback=>{holsterThrows++;assert.equal(callback(),true);hudWindow.AlchemyFlasks.chargeStatus=()=>({charges:2,maxCharges:6,rechargeProgress:.5});return true;};
+  hudWindow.AlchemyFlasks.throwRandomLoadoutFlaskAtFeet=callback=>{holsterThrows++;assert.equal(callback(),true);hudWindow.AlchemyFlasks.chargeStatus=()=>({charges:1,maxCharges:6,rechargeProgress:.5});return true;};
   assert.equal(hud.activateSelected(),true,'equipped Holster reaches the shared flask runtime');
-  assert.equal(holsterThrows,1);assert.equal(holsterDodges,1);assert.equal(fraction.textContent,'2/6');
+  assert.equal(holsterThrows,1);assert.equal(holsterDodges,1);assert.equal(fraction.textContent,'1/6');
   assert.equal(hud.debugSnapshot().lastEvent.kind,'flask-holster');
   owner.battleTactic='vault';hud.tick(0,area);assert.equal(icon.textContent,'⬆️');assert.equal(fraction.hidden,true);
 }

@@ -745,9 +745,10 @@
     if (!Number.isInteger(level) || level < 1 || !masteryOk || !Number.isInteger(index) || !choices?.[index]) return null;
     const handle = { toolKey, abilityId, level, index }; // Ownership token prevents stale cleanup from clearing a newer preview.
     preview = handle;
+    window.Combat?.playerAttackReach?.invalidate?.();
     return handle;
   }
-  function endPreview(handle) { if (preview === handle) preview = null; }
+  function endPreview(handle) { if (preview === handle) { preview = null; window.Combat?.playerAttackReach?.invalidate?.(); } }
 
   // Skip aggregating empty ranged tracks entirely at release.
   function getRangedEffects(toolKey, abilityId) {
@@ -759,6 +760,7 @@
   function serialize() { return JSON.parse(JSON.stringify(meta)); }
 
   function load(saved) {
+    window.Combat?.playerAttackReach?.invalidate?.(); // Geometry is rebuilt on the next read after a stat/loadout mutation.
     preview = null; // Character/profile changes cannot carry a temporary comparison into another save.
     meta = {};
     if (!saved || typeof saved !== 'object') return;
@@ -821,6 +823,7 @@
   }
 
   function persist() {
+    window.Combat?.playerAttackReach?.invalidate?.(); // Geometry is rebuilt on the next read after a stat/loadout mutation.
     const profile = window.__hobunjiPlayerProfile; // Keep normal world/profile saves and the direct character save in agreement.
     if (profile) { profile.abilityProgression = serialize(); profile.masteryEffectUnlocks = [...effectUnlocks].sort(); }
     try {
