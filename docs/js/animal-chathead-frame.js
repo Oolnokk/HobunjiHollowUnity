@@ -135,9 +135,8 @@
 
   function frameForKind(kind) {
     const normalized = normalizeKind(kind);
-    const variantFrameSource = (normalized === 'skeeri-small' || normalized === 'skeeri-large') ? 'skeeri-medium' : null; // Both variants use the Medium Skeeri sprite but retain independent non-chathead rig settings.
-    const authored = normalizeFrame(profileForKind(normalized)?.chatheadFrame
-      || (variantFrameSource ? profileForKind(variantFrameSource)?.chatheadFrame : null));
+    const frameKind = ['skeeri', 'skeeri-small', 'skeeri-large'].includes(normalized) ? 'skeeri-medium' : normalized; // All Skeeri use the Medium dialogue crop, never a separate variant rectangle.
+    const authored = normalizeFrame(profileForKind(frameKind)?.chatheadFrame);
     return authored
       ? resolvedFrameResult(authored, 'attachment-rig-profile')
       : resolvedFrameResult(automaticFrameForKind(kind), 'animal-head-rig-fallback');
