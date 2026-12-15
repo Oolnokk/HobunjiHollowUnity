@@ -173,4 +173,46 @@ assert.match(author, /carrier\.add\(actor\.root\)/, 'THREE parent transform comp
 
 const inheritedScale = 0.6 * 0.35; // Example: a 0.6x species shoulder grip multiplies a 0.35x small animal without replacing its genotype scale.
 assert.ok(Math.abs(inheritedScale - 0.21) < 1e-12);
+// Run the actual random preview workflow against small mock actors: no WebGL necessary.
+const previewStart = author.indexOf('let randomRigShoulderPreviewBusy = false;');
+const previewEnd = author.indexOf('function renderAttachmentRigInspector()', previewStart);
+assert(previewStart > 0 && previewEnd > previewStart);
+assert.match(author, /id="maaRandomRigShoulderPet"/);
+assert.match(author, /actors: animationAuthor\.actors\.filter\(actor => !actor\.randomRigShoulderPreview\)/);
+const npc = { id: 'owner', source: { type: 'npc' } };
+const scene = { mode: 'rig', rig: {}, actors: [npc], attachmentRigProfiles: { creatures: {
+  grehlr: { anchors: { shoulderGrip: {} } }, drenkirra: { anchors: { shoulderGrip: {} } },
+  invalid: { anchors: {} },
+} } };
+const previewScope = {
+  animationAuthor: scene,
+  window: { CreatureGeneticsRender: { SPECIES: { grehlr: {}, drenkirra: {}, invalid: {} } } },
+  $: () => null, setStatus() {}, setAnimationRecentChange() {}, frameAllAnimationActors() {},
+  addCreatureAnimationActor: async (kind, frame, options) => {
+    assert.equal(options.randomRigShoulderPreview, true);
+    const pet = { id: kind, source: { type: 'creature', kind }, randomRigShoulderPreview: true, label: kind };
+    scene.actors.push(pet);
+    return pet;
+  },
+  applyCreatureSizeClass: (pet, size) => { pet.size = size; },
+  setActorAttachment: (pet, owner, carrier, grip) => {
+    assert.equal(carrier, 'shoulderPerch'); assert.equal(grip, 'shoulderGrip');
+    pet.targetId = owner.id; return true;
+  },
+  removeAnimationActor: id => { scene.actors = scene.actors.filter(actor => actor.id !== id); },
+  shoulderGripPosePreviewForActorV1549: () => null,
+  selectAnimationActor: id => { scene.selected = id; },
+};
+const previewRandom = vm.runInNewContext(author.slice(previewStart, previewEnd) + '\npreviewRandomRigShoulderPet;', previewScope);
+(async () => {
+  const first = await previewRandom(npc);
+  const second = await previewRandom(npc);
+  assert(first && second && first.source.kind !== second.source.kind, 'randomize should select another eligible species');
+  assert.equal(second.size, 'small');
+  assert.equal(scene.actors.length, 2, 'replace the old preview; preserve the selected NPC');
+  assert.strictEqual(scene.actors[0], npc);
+  assert.equal(scene.selected, npc.id);
+  assert.equal(scene.rig.selectedAnchor, 'shoulderPerch');
+})().catch(error => { console.error(error); process.exitCode = 1; });
+
 console.log('PASS: 14 new rig species/variants, native art, default perch selection, validated persisted shoulder multiplier and author JS syntax (' + present.size + ' PNGs).');
