@@ -740,8 +740,8 @@
     return Number.isFinite(n)?Math.max(0,Math.min(30,n)):5;
   }
   function shoulderPivotPercent(value) {
-    const n=Number(value ?? 70);
-    return Number.isFinite(n)?Math.max(0,Math.min(100,n)):70;
+    const n=Number(value ?? 75);
+    return Number.isFinite(n)?Math.max(0,Math.min(100,n)):75;
   }
   function shoulderPlaneClearance(dot) {
     return -Math.asin(Math.max(-1,Math.min(1,dot)));
@@ -979,7 +979,7 @@
     const v3=()=>new THREE.Vector3();
     const c=s.clear||(s.clear={corners:Array.from({length:4},v3),origin:v3(),ex:v3(),ey:v3(),
       normal:v3(),du:v3(),dv:v3(),pinWorld:v3(),axis:v3(),neckParentQInv:new THREE.Quaternion(),neckQ0:new THREE.Quaternion(),holderPos0:v3(),pivot0:v3(),livePin0:v3(),bakePixel:{},ctx:null,unitX:new THREE.Vector3(1,0,0),unitY:new THREE.Vector3(0,1,0),
-      axisParent:v3(),q:new THREE.Quaternion(),hq:new THREE.Quaternion(),tq:new THREE.Quaternion(),candQ:new THREE.Quaternion(),candP:v3(),a:v3(),b:v3(),
+      axisParent:v3(),axisBody:v3(),pitchAxisBody:v3(),q:new THREE.Quaternion(),hq:new THREE.Quaternion(),tq:new THREE.Quaternion(),candQ:new THREE.Quaternion(),candP:v3(),a:v3(),b:v3(),
       x:v3(),r:v3(),face:v3(),reverse:false,prior:new THREE.Quaternion(),endBase:v3(),endMoved:v3(),pitchAxis:v3(),yawQ:new THREE.Quaternion(),
       edge:0,margin:0,pinSkip:0,slack:0,lead:0,baseline:0,bakeFor:null,bakeLead:NaN,bakeYaw:NaN,bakeOk:false,
       swing:new Float32Array(SHOULDER_BLEND_NT*SHOULDER_BLEND_NE),drop:new Float32Array(SHOULDER_BLEND_NT*SHOULDER_BLEND_NE),
@@ -1004,6 +1004,10 @@
     const swing=(c.swing[k00]*(1-u)+c.swing[k10]*u)*(1-w)+(c.swing[k01]*(1-u)+c.swing[k11]*u)*w;
     const pitch=(c.drop[k00]*(1-u)+c.drop[k10]*u)*(1-w)+(c.drop[k01]*(1-u)+c.drop[k11]*u)*w;
     if(!(swing>1e-7)&&!(pitch>1e-7))return false;
+    // Editor holder parents turn with the body; gameplay's scene-root holder does not.
+    // Transport the cached body-relative axes into the current holder-parent basis.
+    c.axisParent.copy(c.axisBody).applyQuaternion(s.bodyToParent);
+    c.pitchAxis.copy(c.pitchAxisBody).applyQuaternion(s.bodyToParent);
     shoulderClearPose(s,swing,pitch); // Sets c.q to the combined rotation.
     c.axis.set(c.q.x,c.q.y,c.q.z);
     const sinHalf=c.axis.length();
@@ -1109,6 +1113,10 @@
     // rotations. Orient each axis by its measured world effect instead.
     if(shoulderClearEndMotion(holder,s,c.axisParent,c.face)<0)c.axisParent.negate();
     if(shoulderClearEndMotion(holder,s,c.pitchAxis,c.x.copy(c.axis).negate())<0)c.pitchAxis.negate();
+    // Signed axes are stored in body space so the expensive grid survives facing changes.
+    c.tq.copy(s.bodyToParent).invert();
+    c.axisBody.copy(c.axisParent).applyQuaternion(c.tq);
+    c.pitchAxisBody.copy(c.pitchAxis).applyQuaternion(c.tq);
     // An authored overlap with the head at rest is accepted; only
     // additional overlap is corrected.
     shoulderClearHeadAt(s,0,0,neutralYaw);
@@ -1374,6 +1382,30 @@
     const s=shoulderRestCache.get(holder);
     return s?.pinActive ? {pivot:s.pivot,reference:s.reference,point:s.pinPoint,material:s.pinMaterial,fraction:s.pinFraction} : null;
   }
+  function storeNeutralShoulderBodyPoint(rig, body, pixel, worldPoint, out) {
+    // Do not bake a transient portrait-only tilt into the resting baseline.
+    // A shared ancestor motion still cancels in the body's own frame.
+    if (!rig?.copyUncomposedShoulderBodyPoint?.(body, pixel, worldPoint, out)) {
+      body.worldToLocal(out.copy(worldPoint));
+    }
+  }
+  // Use the editor's unturned-head reference even when gameplay equips while looking away.
+  // Only a new binding needs this temporary sample; no additional per-frame sampling.
+  function sampleShoulderRestNeutral(THREE,s,avatar,body,neck,neutralYaw,fraction,worldQ) {
+    const rig=avatar.userData?.proceduralHandRig;
+    if(!neck.parent||!neck.updateMatrixWorld||!neck.quaternion||!rig?.shoulderRestWorldPoints)return false;
+    const n=s.neutralSample||(s.neutralSample={saved:new THREE.Quaternion(),parentInv:new THREE.Quaternion(),target:new THREE.Quaternion(),up:new THREE.Vector3(0,1,0),raw:new THREE.Vector3(),live:new THREE.Vector3(),pixel:{}});
+    n.saved.copy(neck.quaternion);
+    worldQ(neck.parent,n.parentInv).invert();
+    n.target.setFromAxisAngle(n.up,neutralYaw).premultiply(s.bodyQ).premultiply(n.parentInv);
+    Object.assign(n.pixel,s.pinPixel);n.pixel.lastLocal=null; // Do not replace the live pixel's last valid sample.
+    try {
+      neck.quaternion.copy(n.target);neck.updateMatrixWorld(true);
+      if(!rig.shoulderRestWorldPoints(fraction,n.raw,n.live,n.pixel))return false;
+      storeNeutralShoulderBodyPoint(rig,body,n.pixel,n.live,s.neutralLiveBody);
+      return true;
+    } finally { neck.quaternion.copy(n.saved);neck.updateMatrixWorld(true); }
+  }
   function applyShoulderRest(THREE,holder,mesh,avatar,body,pose,sideHint=0,toolKey=null,neutralHeadYawRad=null,neutralFrame=null) {
     const neck=avatar?.userData?.neckRig?.neckJoint,plane=mesh?.userData?.toolPlane;
     const previousPin=holder&&shoulderRestCache.get(holder);
@@ -1467,7 +1499,14 @@
       // equipped the weapon: walking then added the walked distance to the pin on top of
       // the holder already following the body, and the weapon and hand left at 2x speed.
       body.updateWorldMatrix?.(true,false);
-      if(headNeutral||s.neutralLiveFor!==s.pinKey){body.worldToLocal(holder.parent.localToWorld(s.neutralLiveBody.copy(s.pivot)));s.neutralLiveFor=s.pinKey;}
+      if(s.neutralLiveFor!==s.pinKey){
+        const sampled=!headNeutral&&sampleShoulderRestNeutral(THREE,s,avatar,body,neck,neutralYaw,percent/100,worldQ);
+        if(!sampled)storeNeutralShoulderBodyPoint(avatar.userData.proceduralHandRig,body,s.pinPixel,s.liveRest,s.neutralLiveBody);
+        s.neutralLiveFor=s.pinKey;
+        s.neutralReferenceSource=sampled?'sampled-authored-neutral':'live-neutral-or-legacy';
+      }else if(headNeutral){storeNeutralShoulderBodyPoint(avatar.userData.proceduralHandRig,body,s.pinPixel,s.liveRest,s.neutralLiveBody);}
+      shoulderRestStats.neutralReferenceSource=s.neutralReferenceSource;
+      shoulderRestStats.correctionAxisSpace='body-relative';
       holder.parent.worldToLocal(body.localToWorld(s.neutralLive.copy(s.neutralLiveBody)));
       shoulderRestStats.headNeutral=headNeutral;
       s.pivot.sub(s.neutralLive).add(s.authoredPin);

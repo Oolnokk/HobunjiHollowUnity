@@ -30121,7 +30121,7 @@ window.MODULAR_WEAPON_CONFIG = {
           "y1": 967.445
         }
       ],
-      "minShorteningScale": 0.65
+      "minShorteningScale": 0.85
     },
     "hoe": {
       "label": "Hoe Handle",

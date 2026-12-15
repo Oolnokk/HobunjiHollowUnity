@@ -22,7 +22,7 @@
   const FALLBACK_TELEPORT_SPEED = 24; // Scene units/second above which movement is treated as a snap, not a gait sample.
   let gameDeps = hands.gameDeps || null;
   let syncing = false;
-  const handSyncPerf = { nonSweepSearchesAvoided: 0, visualPlaneSearches: 0, sharedSocketUses: 0 }; // Read by on-demand mobile hand diagnostics; updated only during real hand synchronization.
+  const handSyncPerf = { nonSweepSearchesAvoided: 0, visualPlaneSearches: 0, sharedSocketUses: 0, portraitFrameResolves: 0 }; // Read by on-demand mobile hand diagnostics; updated only during real hand synchronization.
 
   function normalizeKey(value) {
     return String(value || '').trim().toLowerCase().replace(/[’']/g, '').replace(/_/g, '-').replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
@@ -1014,8 +1014,14 @@
     for (let i = 0; i < 16; i++) if (stored[i] !== e[i]) return false;
     return true;
   }
+  function shoulderFrameNode(record) {
+    // The portrait may be tilted independently of the hand parent by the rig
+    // compositor. Resolve the same skin as shoulder aim (including nested models).
+    const portrait = avatarApi.resolveSkinnedPortraitRoot?.(record.avatarRoot) || record.avatarRoot;
+    return portrait?.userData?.neckRig?.skinnedPlane || portrait;
+  }
   function recordPreRenderSync(record, frameId, holder) {
-    const fp = record._preRenderSync ||= { frameId: null, holder: null, parent: new Float64Array(16), target: new Float64Array(16) };
+    const fp = record._preRenderSync ||= { frameId: null, holder: null, parent: new Float64Array(16), target: new Float64Array(16), portrait: new Float64Array(16), portraitNode: null };
     fp.frameId = null;
     const parent = record.rig?.parent;
     if (frameId == null) return;
@@ -1023,6 +1029,10 @@
     holder?.updateWorldMatrix?.(true, false);
     if (!writeMatrix(fp.parent, parent)) return;
     if (holder && !writeMatrix(fp.target, holder)) return;
+    const portrait = shoulderFrameNode(record);
+    portrait?.updateWorldMatrix?.(true, false);
+    if (!writeMatrix(fp.portrait, portrait)) return;
+    fp.portraitNode = portrait;
     fp.holder = holder || null;
     fp.frameId = frameId;
   }
@@ -1031,6 +1041,12 @@
     if (!fp || frameId == null || fp.frameId !== frameId || fp.holder !== (holder || null)) return false;
     record.rig.parent.updateWorldMatrix?.(true, false);
     if (!sameMatrix(fp.parent, record.rig.parent)) return false;
+    const portrait = shoulderFrameNode(record);
+    portrait?.updateWorldMatrix?.(true, false);
+    if (portrait !== fp.portraitNode || !sameMatrix(fp.portrait, portrait)) {
+      handSyncPerf.portraitFrameResolves++; // Mobile diagnostics: independently composed portrait tilt triggered a final shoulder solve.
+      return false;
+    }
     if (!holder) return true;
     holder.updateWorldMatrix?.(true, false);
     return sameMatrix(fp.target, holder);

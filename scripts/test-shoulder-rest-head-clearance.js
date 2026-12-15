@@ -120,3 +120,72 @@ assert.ok(holder.position.distanceTo(authoredP) < 1e-9, 'rest restores the autho
 assert.ok(angle(holder.quaternion, authoredQ) < 1e-6, 'rest restores the authored rotation');
 
 console.log('shoulder rest head clearance: rest exact, back tilt clear, smooth blend space, pinned PASS');
+
+
+// Gameplay's scene-sibling holder must match the editor's body-parented holder,
+// even when it binds at a turned head pose and then walks/rotates without rebaking.
+const scene = new THREE.Object3D();
+scene.add(avatar);
+const originalToolParent = holder.parent;
+avatar.userData.proceduralHandRig.shoulderRestWorldPoints=(fraction,neutral,live,pixel)=>{
+  body.localToWorld(neutral.copy(shoulder));
+  live.copy(shoulder).add(new THREE.Vector3(.035*Math.sin(neck.rotation.y),.02*Math.sin(neck.rotation.x),.025*Math.sin(neck.rotation.y)));
+  body.localToWorld(live);
+  pixel.x=50;pixel.y=90;pixel.source='test-skinned-turn';return true;
+};
+function parityFrame(sibling,heading,pitch,yaw,offset=0){
+  body.rotation.y=rad(heading);body.position.set(offset,0,-offset*.4);
+  neck.rotation.set(rad(pitch),rad(yaw),0,'YXZ');
+  (sibling?scene:originalToolParent).add(holder);
+  scene.updateMatrixWorld(true);
+  holder.position.copy(authoredP);holder.quaternion.copy(authoredQ);
+  if(sibling){
+    scene.worldToLocal(body.localToWorld(holder.position));
+    holder.quaternion.premultiply(body.getWorldQuaternion(new THREE.Quaternion()));
+  }
+  scene.updateMatrixWorld(true);
+  SAP.applyShoulderRest(THREE,holder,mesh,avatar,body,pose);
+  scene.updateMatrixWorld(true);
+  return {position:body.worldToLocal(holder.getWorldPosition(new THREE.Vector3())),
+    quaternion:body.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(holder.getWorldQuaternion(new THREE.Quaternion())),
+    debug:SAP.shoulderRestSnapshot()};
+}
+const parityCases=[[0,-40,0],[90,-40,0],[180,-30,25],[-90,-35,-35],[45,-40,0],[135,0,0]];
+SAP.invalidateShoulderRest(holder);
+parityFrame(false,0,0,0);
+const editorExpected=parityCases.map(([heading,pitch,yaw])=>parityFrame(false,heading,pitch,yaw));
+SAP.invalidateShoulderRest(holder);
+parityFrame(true,0,-40,25);
+const gameplayBinds=SAP.shoulderRestSnapshot().haftBinds;
+for(let i=0;i<parityCases.length;i++){
+  const actual=parityFrame(true,...parityCases[i],i*.7);
+  assert.ok(actual.position.distanceTo(editorExpected[i].position)<1e-6,'world-parent position matches editor at '+parityCases[i]);
+  assert.ok(angle(actual.quaternion,editorExpected[i].quaternion)<1e-4,'world-parent rotation matches editor at '+parityCases[i]);
+  assert.equal(actual.debug.haftBinds,gameplayBinds,'turning or walking does not recalibrate the haft');
+}
+console.log('shoulder rest editor/game scene-parent parity: PASS');
+
+// Independently composed portrait motion must never become the heavy rest's neutral reference.
+{
+  body.rotation.set(0,0,0);body.position.set(0,0,0);
+  const shift = new THREE.Vector3(.04,.03,.02);
+  let tilted = false;
+  const rig = avatar.userData.proceduralHandRig;
+  rig.shoulderRestWorldPoints=(fraction,neutral,live,pixel)=>{
+    body.localToWorld(neutral.copy(shoulder));
+    live.copy(shoulder);if(tilted)live.add(shift);body.localToWorld(live);
+    pixel.x=50;pixel.y=90;pixel.source='test-composed-translation';return true;
+  };
+  rig.copyUncomposedShoulderBodyPoint=(body,pixel,worldPoint,out)=>{
+    body.worldToLocal(out.copy(worldPoint));if(tilted)out.sub(shift);return true;
+  };
+  SAP.invalidateShoulderRest(holder);
+  tilted=true; // Bind while a temporary portrait contribution is active.
+  const initial=parityFrame(false,0,0,0);
+  assert.ok(initial.position.distanceTo(authoredP.clone().add(shift))<1e-6,'first tilted bind carries the translation');
+  tilted=false;
+  assert.ok(parityFrame(false,0,0,0).position.distanceTo(authoredP)<1e-6,'neutral reference is restored without drift');
+  tilted=true;
+  assert.ok(parityFrame(false,0,0,0).position.distanceTo(initial.position)<1e-6,'repeated portrait tilt remains translational');
+  assert.ok(angle(parityFrame(false,0,0,0).quaternion,authoredQ)<1e-6,'translation does not rotate the weapon');
+}
