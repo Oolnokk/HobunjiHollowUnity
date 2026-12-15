@@ -22,6 +22,14 @@ assert.equal(a[0].grazingPatchId,'c','retreat chooses a different footprint');
 assert(!api.fighting(b[0]),'opposing herd does not pursue retreated group');
 step(21);assert(api.controlled(a[0]),'retreat is not released before arriving');
 for(const c of a.slice(0,2)){c.x=c.homeX;c.y=c.homeY;}step();assert(!api.controlled(a[0]),'retreat releases after time and arrival');
+{ // A survivor that can never reach home must not pin the herd in retreat forever.
+  const f=Array.from({length:8},(_,i)=>actor('F',i)),g=Array.from({length:8},(_,i)=>actor('G',i,'voorg-ass')),all=[...f,...g];
+  const s2=(dt=.25)=>api.tick(dt,all,[],[],area,tile,layout,'stuck-world');
+  s2();for(let i=2;i<f.length;i++)f[i].health=0;s2();assert(api.controlled(f[0]),'stuck fixture enters retreat');
+  f[0].x=f[0].homeX;f[0].y=f[0].homeY;f[1].x=f[1].homeX+tile*30;f[1].y=f[1].homeY; // f[1] is wedged far from home.
+  s2(39);assert(api.controlled(f[0]),'arrival rule still applies before the hard cap');
+  s2(21);assert(!api.controlled(f[0])&&!api.controlled(f[1]),'hard cap releases a herd with an unreachable member');
+}
 const mother=actor('C',0,'puktuk');mother.isHerdMother=true;mother.x=205;mother.grazingPatchId='b';
 const child=actor('C',1,'puktuk');child.x=206;child.grazingPatchId='b';
 const player={isPlayer:true,health:100,x:205,y:25,areaId:area};

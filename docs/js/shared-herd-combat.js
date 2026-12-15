@@ -5,6 +5,7 @@
   const RETREAT_FRACTION = .35; // Living adults relative to the original group size.
   const GRAZE_S = 90; // Shared route dwell time, measured in simulation seconds.
   const RETREAT_S = 20; // Prevent immediate re-engagement on the same grazing footprint.
+  const RETREAT_MAX_S = 60; // Hard cap: a member that cannot path home (or an unobserved, immobile herd) must not hold the whole herd in retreat forever.
   const SPECIES = new Set(['moot','voorg-ass','puktuk','uumkaoii-wild','uumkaoii']);
   const groups = new Map(); // Area-local records, rebuilt from the authoritative live roster.
   const clocks = new Map(); // Per-area accumulator for scoped multiplayer ticks.
@@ -105,7 +106,7 @@
       g.livingCount=Math.max(g.members.length,livingCounts?.get(g.herdKey)||0); // Unobserved immobile adults still count as survivors, but do not move or attack.
       g.initial=Math.max(g.initial,g.livingCount,...g.members.map(c=>Number(c._herdInitialSize)||0)); // Retain original headcount across area handoff.
       if(unobserved&&g.mode==='fight'&&!g.opponent)end(g); // A departed player/NPC cannot remain the target of abstract off-area combat.
-      if(g.mode==='retreat'){g.remaining-=elapsed;if(g.remaining<=0&&g.members.every(c=>distance2(c,{x:c.homeX,y:c.homeY})<=(tile*2)**2))end(g);continue;}
+      if(g.mode==='retreat'){g.remaining-=elapsed;if(g.remaining<=0&&(g.remaining<=RETREAT_S-RETREAT_MAX_S||g.members.every(c=>distance2(c,{x:c.homeX,y:c.homeY})<=(tile*2)**2)))end(g);continue;}
       if(g.mode==='fight'&&g.livingCount<=Math.max(1,Math.floor(g.initial*RETREAT_FRACTION))){retreat(g,tile,layout);continue;}
       if(g.mode==='fight'&&g.opponent){
         const other=active.get(area+'|'+g.opponent);

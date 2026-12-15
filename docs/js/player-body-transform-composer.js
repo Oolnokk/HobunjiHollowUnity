@@ -291,8 +291,13 @@
     return Math.sign(yaw) * Math.max(0, (magnitude - maxYaw * .6) * .5, magnitude - maxYaw);
   }
 
-  function dialogueLocalDirection(neck, origin, target) {
-    return new THREE.Vector3().copy(target).sub(origin).applyQuaternion(hierarchyWorldQuaternion(neck.parent).invert());
+  // Dialogue gaze runs every render frame while a conversation is open: reuse scratch math objects.
+  const dialogueDirectionScratch = new THREE.Vector3(); // Default result; callers read it immediately or pass their own `out`.
+  const dialogueParentQuaternion = new THREE.Quaternion();
+  const dialogueParentInverse = new THREE.Quaternion();
+  const dialogueTurnQuaternion = new THREE.Quaternion();
+  function dialogueLocalDirection(neck, origin, target, out = dialogueDirectionScratch) {
+    return out.copy(target).sub(origin).applyQuaternion(hierarchyWorldQuaternion(neck.parent, dialogueParentInverse).invert());
   }
 
   function transferPlayerDialogueYaw(yaw, undo) {
@@ -320,9 +325,9 @@
       const previous = root.rotation.clone(); // Restore the simulation pose in isolated renderers.
       undo.push(() => root.rotation.copy(previous));
     }
-    const parentWorld = hierarchyWorldQuaternion(root.parent); // Convert world-up yaw into the actual parent frame.
-    const turn = new THREE.Quaternion().setFromAxisAngle(renderFacingUp, yaw);
-    root.quaternion.premultiply(parentWorld.clone().invert().multiply(turn).multiply(parentWorld));
+    const parentWorld = hierarchyWorldQuaternion(root.parent, dialogueParentQuaternion); // Convert world-up yaw into the actual parent frame.
+    const turn = dialogueTurnQuaternion.setFromAxisAngle(renderFacingUp, yaw);
+    root.quaternion.premultiply(dialogueParentInverse.copy(parentWorld).invert().multiply(turn).multiply(parentWorld));
     root.updateWorldMatrix(true, true);
     return yaw;
   }
