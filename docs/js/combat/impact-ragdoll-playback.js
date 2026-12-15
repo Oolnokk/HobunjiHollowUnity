@@ -27,7 +27,8 @@
   const tumbleAxis = new THREE.Vector3(1, 0, 0); // Reused by player prone-hit flips without per-frame vector allocation.
   const tumbleRotation = new THREE.Quaternion(); // Reused by updateTumble; the recorded prone tail stays the neutral starting/ending pose.
   const windProneFallbackAxis = new THREE.Vector3(1, 0, 0); // Stable horizontal fallback independent of earlier dodge direction.
-  const windProneAxis = new THREE.Vector3(0, 1, 0); // Vertical-axis boomerang spin, distinct from the ordinary end-over-end tumble.
+  const windProneAxis = new THREE.Vector3(1, 0, 0); // Actor-local pitch for continuous end-over-end wind-prone spin.
+  const creatureWindProneAxis = new THREE.Vector3(0, 0, -1); // Same pitch after the animal card's +90-degree basis conversion.
   const windProneRotation = new THREE.Quaternion(); // Reused across all wind-prone actors.
   const windProneBase = new THREE.Quaternion(); // Recorded horizontal base, kept independent of the ordinary tumble.
   const WIND_PRONE_TURNS_PER_S = 1.8; // Continuous prone spin animation cadence.
@@ -123,12 +124,12 @@
   // composer must not tilt/lower the leg group along with the body again (that
   // left the feet hanging in the air). Procedural recovery rolls keep the legs
   // attached to the rolling body.
-  function publishBodyPose(quaternion, yOffset = 0, absoluteLegs = false, freeSpinYaw) {
+  function publishBodyPose(quaternion, yOffset = 0, absoluteLegs = false, freeSpinPitch) {
     window.PlayerBodyTransformComposer?.setChannel(BODY_CHANNEL, {
       priority: BODY_PRIORITY,
       mode: 'override',
       absoluteLegs,
-      freeSpinYaw, // Only wind-prone playback supplies this optional yaw for the recorded leg pose.
+      freeSpinPitch, // Only wind-prone playback supplies this optional pitch for the recorded leg pose.
       absoluteLegsLiftY: absoluteLegs ? LEGS_LIFT_Y : 0,
       quaternion,
       translation: { x: 0, y: Number(yOffset) || 0, z: 0 },
@@ -644,7 +645,7 @@
       return;
     } else {
       windProneBase.setFromAxisAngle(creatureFlatAxis, Math.PI / 2);
-      state.pivot.quaternion.copy(windProneRotation.setFromAxisAngle(windProneAxis, phase).multiply(windProneBase));
+      state.pivot.quaternion.copy(windProneRotation.setFromAxisAngle(creatureWindProneAxis, phase).multiply(windProneBase));
       state.pivot.position.y = -Math.max(.05, Number(state.entity.halfHeight) || CREATURE_REFERENCE_HEIGHT / 2) * .7 + lift;
     }
     if (!playerPose) {
