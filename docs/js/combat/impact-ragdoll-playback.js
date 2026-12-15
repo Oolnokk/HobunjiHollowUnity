@@ -153,6 +153,78 @@
     playerLegsRef.pants?.update?.(); // legs.update() normally drives the pants; it is skipped while a recorded pose owns the legs, which left the garment on the old stance.
   }
 
+  // Positive visual-only correction from the final transformed portrait footprint.
+  const CARD_GROUND_MARGIN = 0.012; // World-space separation from opaque terrain.
+  const cardClearanceDebug = { solves: 0, lifts: 0, lastLift: 0, maxLift: 0 }; // Existing mobile impact diagnostics.
+  function correctCardClearance(root, carriers, surfaceAt, blend = 1) {
+    if (!root?.position || !Array.isArray(carriers) || typeof surfaceAt !== 'function' || !(blend > 0)) return 0;
+    let required = 0; // Maximum positive penetration across all sampled faces.
+    const seen = new Set(); // Shared front/back carriers are sampled only once.
+    function sample(mesh) {
+      if (!mesh?.isMesh || seen.has(mesh) || mesh.visible === false || !mesh.geometry) return;
+      seen.add(mesh);
+      const geometry = mesh.geometry; // Only the portrait card, not equipment/shadow bounds.
+      if (!geometry.boundingBox) geometry.computeBoundingBox?.();
+      const bounds = geometry.boundingBox;
+      if (!bounds) return;
+      mesh.updateWorldMatrix?.(true, false);
+      const m = mesh.matrixWorld?.elements; // World transform after species scale and authored pose.
+      if (!m || m.length !== 16) return;
+      const { min, max } = bounds;
+      if (![min.x,min.y,min.z,max.x,max.y,max.z].every(Number.isFinite)) return;
+      const depthCount = max.z - min.z > 1e-5 ? 2 : 1; // Nine samples per depth face.
+      for (let iz = 0; iz < depthCount; iz++) {
+        const z = iz === 0 ? min.z : max.z;
+        for (let iy = 0; iy < 3; iy++) {
+          const y = min.y + (max.y - min.y) * iy * 0.5;
+          for (let ix = 0; ix < 3; ix++) {
+            const x = min.x + (max.x - min.x) * ix * 0.5;
+            const wx = m[0]*x + m[4]*y + m[8]*z + m[12];
+            const wy = m[1]*x + m[5]*y + m[9]*z + m[13];
+            const wz = m[2]*x + m[6]*y + m[10]*z + m[14];
+            const floor = surfaceAt(wx, wz);
+            if (Number.isFinite(floor) && Number.isFinite(wy)) required = Math.max(required, floor + CARD_GROUND_MARGIN - wy);
+          }
+        }
+      }
+    }
+    for (const carrier of carriers) {
+      if (!carrier) continue;
+      if (carrier.isMesh) sample(carrier);
+      else carrier.traverseVisible?.(sample);
+    }
+    const lift = required * Math.min(1, blend); // Release during the authored get-up blend.
+    cardClearanceDebug.solves++;
+    cardClearanceDebug.lastLift = lift;
+    if (lift > 0) {
+      root.position.y += lift; // Scene-root visual Y, not physical feet or loot coordinates.
+      cardClearanceDebug.lifts++;
+      cardClearanceDebug.maxLift = Math.max(cardClearanceDebug.maxLift, lift);
+    }
+    return lift;
+  }
+
+  // Preserve the caller's center-height convention, including late farm/town lifts.
+  function cardSurfaceSampler(area, x, z, centerFloor, tileFloorAt) {
+    const sampler = area === 'town' ? window.HobunjiTownSubtleElevation?.sampleHeightAt
+      : area === 'farm' ? window.HobunjiFarmSubtleElevation?.sampleHeightAt : null;
+    const centerTileFloor = tileFloorAt(Math.floor(x), Math.floor(z));
+    const localLift = (wx, wz) => {
+      if (!sampler) return 0;
+      const exact = Number(sampler(wx, wz)) || 0;
+      // Farm tile floors already contain their center sample.
+      return area === 'farm' ? exact - (Number(sampler(Math.floor(wx)+0.5, Math.floor(wz)+0.5)) || 0) : exact;
+    };
+    const centerLift = localLift(x,z);
+    return (wx,wz) => {
+      const tileFloor = tileFloorAt(Math.floor(wx), Math.floor(wz));
+      if (!Number.isFinite(tileFloor) || !Number.isFinite(centerTileFloor)) return centerFloor;
+      const delta = tileFloor - centerTileFloor + localLift(wx,wz) - centerLift;
+      // Avoid lifting a body onto a neighboring cliff or another story.
+      return Math.abs(delta) <= 0.6 ? centerFloor + delta : centerFloor;
+    };
+  }
+
   function holdHumanoidProne(walker, direction = 'front', blend = 1) {
     blend = Math.max(0, Math.min(1, Number(blend) || 0));
     if (!walker?.avatarGroup || !walker?.root) return;
@@ -906,12 +978,14 @@
       activeCreatureReactions: creatureStates.size,
       activeCreaturePronePoses: [...creatureStates].filter(state => state.entity?.prone).length, // Requested only by the existing on-device debug snapshot.
       pronePoseRescue: { ...pronePoseDiagnostics },
+      cardClearance: { ...cardClearanceDebug },
     };
   }
 
   window.ImpactRagdollPlayback = {
     attach,
     holdHumanoidProne, clearHumanoidProne,
+    correctCardClearance, cardSurfaceSampler,
     trigger,
     triggerTumble,
     update,

@@ -179,6 +179,16 @@
       entity.root.scale.setScalar(1);
       if (st.pose === 'prone' || st.proneBlend > 0) window.ImpactRagdollPlayback?.holdHumanoidProne?.(entity.walker, 'front', st.proneBlend ?? 1); // Reuses the exact combat knockdown tail, including torso and both recorded leg poses.
       else window.ImpactRagdollPlayback?.clearHumanoidProne?.(entity.walker);
+      const proneBlend = st.proneBlend ?? (st.pose === 'prone' ? 1 : 0); // Same blend as the held ragdoll.
+      const impact = window.ImpactRagdollPlayback;
+      if (proneBlend > 0 && impact?.correctCardClearance && !seatTransform) {
+        const avatar = entity.walker.avatarGroup; // Portrait faces only.
+        const faces = window.PNGPlaneAvatar?.portraitFaceMeshes?.(avatar) || [];
+        const root = entity.root;
+        const surface = impact.cardSurfaceSampler(area, root.position.x, root.position.z, npcSurfY,
+          (col,row) => deps.npcSurfaceY(area,col,row));
+        impact.correctCardClearance(root, faces.length ? faces : [avatar], surface, proneBlend);
+      }
       if (seatTransform && entity.walker.legs) {
         const seatedPose = { // Feeds the normal procedural-leg seated solver so cutscene chairs do not leave standing legs through the furniture.
           seatY: seatTransform.y,

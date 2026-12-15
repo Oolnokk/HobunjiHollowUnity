@@ -247,7 +247,7 @@
        game.js; the stateful runCutscenePreview runner itself stays in
        game.js and calls into these. Must load before game.js. -->
   <script src="js/cutscene-furniture-runtime.js?v=20261212cutsceneDoorAudit2"></script>
-<script src="js/cutscene-preview-helpers.js?v=20261002h0817cc0"></script>
+<script src="js/cutscene-preview-helpers.js?v=20261214CardClearance"></script>
   <!-- Loot-pool/shop-stock config loading and item-quality rolling,
        extracted out of game.js. Must load before game.js, which calls
        window.LootRolling.init(...) and .loadLootShopConfig() during its
@@ -649,7 +649,7 @@
        relative to the other systems above doesn't matter; must load
        before game.js, which calls window.CreatureDeath.init(...) during
        its own setup. -->
-  <script src="js/creature-death.js?v=20261214PitFallBrownBagAudit"></script>
+  <script src="js/creature-death.js?v=20261214CardClearance"></script>
   <!-- Old, un-looted bandit corpses swap their full humanoid rig for a flat marker
        (window.BanditCorpseRetirement); game.js calls init(...) and tick(...). -->
   <!-- Corpse-only, single-pass baking of final skinned pants; live pants are unchanged. -->
