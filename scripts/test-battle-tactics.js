@@ -188,12 +188,13 @@ assert.equal(trapAudio[3][2],Math.pow(2,-4/12));
 assert.equal(trapAudio[3][4].x,41.6);assert.equal(trapAudio[3][4].worldY,0);
 assert.equal(trapAudio[3][4].areaId,area);
 player.x=0;
-const trapped={x:41.6,y:0,health:100,areaId:area,id:'trapped'};
+const trapped={x:41.6,y:40,health:100,areaId:area,id:'trapped'};
 assert.equal(B.trapOwnsMovement({...trapped,isCompanion:true},area),false);
 assert.equal(B.trapOwnsMovement({...trapped,_festivalDuel:true},area),false,'standing contact honors duel exclusion');
 assert.equal(B.trapOwnsMovement({...trapped,combatTutorialTarget:true},area),false,'standing contact honors tutorial exclusion');
-assert.equal(B.trapOwnsMovement({...trapped,x:trapped.x+12},area),false,'narrow trap cannot capture beyond half-width');
+assert.equal(B.trapOwnsMovement({...trapped,y:44},area),false,'outside the enlarged 0.68-tile radius');
 assert.equal(B.trapOwnsMovement(trapped,area),true);
+assert.equal(trapped.x,41.6);assert.equal(trapped.y,0,'capture pulls to the exact center');
 assert.equal(stopped,1);assert.equal(B.trapOwnsMovement(trapped,area),true);assert.equal(stopped,1);
 assert.equal(trapAudio.length,7,'held actor cannot replay the snap');
 assert.equal(trapAudio.at(-1)[1],'beastTrapMechanism');
@@ -204,11 +205,11 @@ assert.equal(impacts.length,1);assert.equal(impacts[0][1].bladedHazard,true);ass
 const second={...trapped,x:105.6,id:'second'};
 assert.equal(B.trapOwnsMovement(second,area),true,'separate trap holds a different enemy');
 assert.equal(B.trapChargeStatus().active,3);
-B.tick(4,area);assert.equal(B.trapChargeStatus().rechargeProgress,.5);
-B.tick(1.1,area);assert.equal(B.trapOwnsMovement(trapped,area),false);assert.equal(trapped._battleTrapHeld,false,'expiry clears movement ownership');
+B.tick(1.9,area);assert.equal(B.trapOwnsMovement(trapped,area),true);
+B.tick(.11,area);assert.equal(B.trapOwnsMovement(trapped,area),false);assert.equal(trapped._battleTrapHeld,false,'expiry clears movement ownership');
 assert.equal(B.preventKnockback(trapped,320,.2,0,0,true),false);
 assert.equal(B.trapChargeStatus().active,1);
-B.tick(2.9,area);assert.equal(B.trapChargeStatus().charges,1);
+B.tick(5.99,area);assert.equal(B.trapChargeStatus().charges,1);
 player.x=0;assert.equal(B.activateSelected(),true);
 assert.equal(B.trapChargeStatus().charges,0);
 assert.equal(B.trapChargeStatus().rechargeSeconds,8);
@@ -232,7 +233,7 @@ assert.equal(B.trapChargeStatus().active,0,'area switch clears deployables');
 assert.equal(B.trapChargeStatus().charges,1,'area switch cannot refill charges');
 B.tick(16,area);assert.equal(B.trapChargeStatus().charges,3,'large dt refills sequential charges');
 area='farm';player.x=0;
-// Tile-wide sweep catches lunges crossing outside the smaller standing radius.
+// All swept contacts use the same enlarged circular trigger.
 player.x=64;assert.equal(B.activateSelected(),true);player.x=128;assert.equal(B.activateSelected(),true);
 const rusher={x:0,y:32,health:100,areaId:area,id:'rusher',_banditLunging:true};
 assert.equal(B.trapOwnsMovement(rusher,area),false);
@@ -242,14 +243,16 @@ assert.equal(trapAudio.at(-1)[2],Math.pow(2,5/12),'swept capture plays the same 
 const cueCount=trapAudio.length;
 assert.equal(B.interceptLunge(rusher,256,32,320,192),null);
 assert.equal(trapAudio.length,cueCount,'repeat swept contact cannot replay the snap');
-assert.equal(rush.fraction,.25);assert.equal(rusher.x,64);assert.equal(rush.deficitPx,256);
-assert.equal(impacts.at(-1)[2],4);assert.equal(impacts.at(-1)[1].footingHazard,true);
+const chord=Math.sqrt((.68*64)**2-32**2);
+assert.ok(Math.abs(rush.fraction-(105.6-chord)/256)<1e-9);assert.equal(rusher.x,105.6);assert.equal(rusher.y,0);
+assert.ok(Math.abs(rush.deficitPx-(320-105.6+chord))<1e-9);
+assert.ok(Math.abs(impacts.at(-1)[2]-rush.deficitPx/64)<1e-9);assert.equal(impacts.at(-1)[1].footingHazard,undefined);
 assert.equal(B.interceptLunge(rusher,256,32,320,192),null,'held actor cannot trigger a second trap');
 const missRush={x:0,y:80,health:100,areaId:area};
 assert.equal(B.interceptLunge(missRush,256,80,320,256),null);
 const reverseRush={x:256,y:32,health:100,areaId:area};
-assert.equal(B.interceptLunge(reverseRush,0,32,320,256).fraction,.25);
-assert.equal(reverseRush.x,192);
+assert.ok(Math.abs(B.interceptLunge(reverseRush,0,32,320,256).fraction-(256-169.6-chord)/256)<1e-9);
+assert.equal(reverseRush.x,169.6);assert.equal(reverseRush.y,0);
 B.tick(24,area);player.x=0;
 const retiredCueCount=trapAudio.length;
 trapAudioTimers.splice(0).forEach(callback=>callback());
@@ -268,6 +271,56 @@ assert.equal(B.debugSnapshot().lastTrapAudioError.cue,'mechanism:5');
 B.tick(24,area);trapAudioTimers.splice(0).forEach(callback=>callback());
 delete window.AudioSystem;delete window.setTimeout;
 console.log('battle tactic slot, modular traits, vault impact transfer and trap collision tests passed');
+
+ // Exercise the real trap and enemy dodge modules together: no synthetic dodge flag.
+ {
+   const actor={x:0,y:0,angle:0,health:100},owner={battleTactic:'beastTrap'};
+   let clearRoll=true,stopPosition=null;
+   const w={TechniqueScrolls:{isBattleTacticUnlocked:()=>true},BanditCombat:{init(){},makeEntity(){},updateCombatAI(){}},
+     ResourceSystem:{spendStamina(c,n){c.stamina-=n;}}};
+   vm.runInNewContext(fs.readFileSync('docs/js/combat/battle-tactics.js','utf8'),{window:w});
+   vm.runInNewContext(fs.readFileSync('docs/js/combat/combat-enemy-dodge.js','utf8'),{window:w,performance:{now:()=>1000}});
+   w.BanditCombat.init({TILE:64,sweptMove:(x,y,tx,ty)=>clearRoll?{x:tx,y:ty}:{x,y},canOccupyAt:()=>true});
+   const trap=w.BattleTactics,dodge=w.EnemyDodge;
+   trap.init({TILE:64,getPlayer:()=>actor,getCurrentArea:()=> 'farm',getGearInventory:()=>owner,currentWeaponKey:()=> 'pole',canActivate:()=>true,canPlaceTrap:()=>true,getGroundY:()=>0,
+     tryTrapDodge:(...args)=>dodge.tryTrapDodge(...args),stopTrappedActor:c=>{stopPosition={x:c.x,y:c.y};}});
+   assert(trap.activateSelected());
+   const enemy={id:'walker',x:-5,y:0,health:100,stamina:100,areaId:'farm',def:{},state:'chase'};
+   assert.equal(trap.interceptWalk(enemy,5,0),'dodged');
+   assert.equal(enemy._enemyDodge.source,'beast-trap');
+   assert.equal(enemy.stamina,82,'native dodge stamina cost');
+   assert.equal(trap.trapOwnsMovement(enemy,'farm'),false);
+   dodge.update(enemy,.12,actor,false);
+   assert.equal(trap.trapOwnsMovement(enemy,'farm'),false,'inside trap while rolling does not trigger');
+   dodge.update(enemy,.1,actor,false);
+   assert.equal(enemy._enemyDodge,null);
+   assert(enemy.x>41.6+.68*64,'native roll cleared the far edge');
+   assert.equal(trap.trapOwnsMovement(enemy,'farm'),false);
+   assert.equal(trap.debugSnapshot().trap.target,null,'a dodge leaves the trap armed');
+   const shunted={id:'shunted',x:-5,y:0,health:100,stamina:100,areaId:'farm',knockbackT:.1};
+   assert.equal(trap.interceptWalk(shunted,5,0),null,'forced movement never attempts walking dodge');
+   assert.equal(trap.interceptKnockback(shunted,120,0),true,'swept knockback cannot tunnel across the disk');
+   assert.ok(Math.abs(stopPosition.x-(41.6-.68*64))<1e-9,'impact measured at entry before the pull');
+   assert.equal(shunted.x,41.6);
+   assert.equal(shunted.y,0);
+   trap.tick(2,'farm');assert.equal(shunted._battleTrapHeld,false);
+   actor.x=128;assert(trap.activateSelected());
+   clearRoll=false;
+   const blocked={id:'blocked',x:120,y:0,health:100,stamina:100,areaId:'farm',def:{}};
+   assert.equal(trap.interceptWalk(blocked,135,0),'caught','blocked roll falls back to trap capture');
+   assert.equal(blocked.x,169.6);
+   assert.equal(blocked.stamina,100,'rejected dodge does not spend stamina');
+   trap.tick(2,'farm');
+   actor.x=256;assert(trap.activateSelected());
+   clearRoll=true;
+   const exhausted={id:'exhausted',x:248,y:0,health:100,stamina:0,areaId:'farm',def:{}};
+   assert.equal(trap.interceptWalk(exhausted,263,0),'caught','insufficient stamina cannot evade');
+   assert.equal(exhausted.x,297.6);
+   assert.equal(trap.debugSnapshot().trapHoldSeconds,2);
+   assert.equal(trap.debugSnapshot().trapRadiusTiles,.68);
+   console.log('Beast Trap swept movement, real directed dodge, rejected roll and forced movement passed');
+ }
+
 
 // The actual tactic module drives the same static arch nodes used by game.js.
 {
@@ -508,9 +561,8 @@ assert.equal(ordinary.effects.health,8);assert.equal(ordinary.effects.footing,14
 const modified=collision.resolveStrength(body,{kind:'body'},2,64,damageHooks,{mode:'hook-throw',afflictionMultiplier:1.5,afflictionBonuses:{bruisedHealth:.5,bleedingHealth:2}});
 assert.equal(modified.effects.health,8);assert.equal(modified.effects.footing,14);assert.equal(modified.effects.bruisedHealth,18);
 assert.equal(modified.effects.bleedingHealth,undefined,'boost does not invent a status absent from the collision profile');
-const trapHit=collision.resolveStrength(body,{kind:'metal',bladedHazard:true,footingHazard:true},2,64,damageHooks,{mode:'beast-trap',damageMultiplier:2,footingMultiplier:3,afflictionMultiplier:1.5,afflictionMultipliers:{bleedingHealth:2,woundedStamina:.5}});
-assert.equal(trapHit.effects.health,40);assert.equal(trapHit.effects.footing,36);
-assert.equal(trapHit.effects.bleedingHealth,66);assert.equal(trapHit.effects.woundedStamina,10.5);
+const trapHit=collision.resolveStrength(body,{kind:'metal',bladedHazard:true,label:'Beast Trap'},2,64,damageHooks,{mode:'beast-trap'});
+assert.deepEqual(trapHit.effects,collision.resolveStrength(body,{kind:'stone',bladedHazard:true},2,64,damageHooks).effects,'exact ordinary sharp collision profile');
 assert.equal(collision.resolveStrength(body,{bladedHazard:true},2,64,damageHooks).effects.footing,undefined,'non-trap blades retain the old profile');
 const blade=collision.resolveStrength(body,{bladedHazard:true,kind:'metal'},2,64,damageHooks,{mode:'hook-throw',afflictionBonuses:{bleedingHealth:.5}});
 assert.equal(blade.effects.health,20);assert.equal(blade.effects.bleedingHealth,33);
