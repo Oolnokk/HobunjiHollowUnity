@@ -1291,7 +1291,7 @@
     const comboImpact = window.Combat?.comboData?.lastManeuver;
     if (comboPursuit || comboImpact) lines.push(`Combo pursuit: ${JSON.stringify({lastCompleted:comboPursuit || null,lastImpact:comboImpact || null})}`);
     const lungeSweepDebug = window.HobunjiCombatCameraAlignment?.debugSnapshot?.(); // Capture on request, not in the combat hot path.
-    if (lungeSweepDebug) lines.push('Melee lunge sweep: ' + JSON.stringify({ version: lungeSweepDebug.version, earlyStops: lungeSweepDebug.lungeEarlyStopCount, latestWork: lungeSweepDebug.lastLungeSweepWork, lastStop: lungeSweepDebug.lastLungeSweep, lastLunge: lungeSweepDebug.lastLunge, error: lungeSweepDebug.lastError }));
+    if (lungeSweepDebug) lines.push('Melee lunge sweep: ' + JSON.stringify({ version: lungeSweepDebug.version, earlyStops: lungeSweepDebug.lungeEarlyStopCount, latestWork: lungeSweepDebug.lastLungeSweepWork, lastStop: lungeSweepDebug.lastLungeSweep, lastLunge: lungeSweepDebug.lastLunge, attackReach: lungeSweepDebug.attackReach, error: lungeSweepDebug.lastError }));
     const projectilePool = window.__rangedDebug?.projectilePool; // Inspect resource reuse without devtools.
     const matrixCensus = window.WorldRenderPipeline?.sceneMatrixCensus?.(activeScene); // Explicit user capture only; no diagnostic traversal during gameplay.
     if (matrixCensus) lines.push(`Scene matrix census (outside render scopes): ${JSON.stringify(matrixCensus)}`);

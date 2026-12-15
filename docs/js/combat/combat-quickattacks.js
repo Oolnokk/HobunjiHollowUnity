@@ -372,7 +372,7 @@
     const baseLungePx = Math.max(0, tile * LUNGE_TILE_MUL * (1 + (stats.lungeMul || 0))); // Same base distance passed to attack preparation.
     const enchantment = options.includeEnchantments === false ? null : window.EnchantmentSystem; // Live onTap uses prepare() for its lunge modifiers, so skip a duplicate enchantment lookup there.
     const hasGust = !!enchantment?.hasBase?.('livingGust', weaponKey); // Avoid computing Immundanity when no equipped enchantment affects lunges.
-    const gustPower = hasGust ? Number(enchantment.getEnchantmentPowerMultiplier?.(weaponKey)) : 0; // Read-only Living Gust strength.
+    const gustPower = hasGust ? Number(enchantment.getEnchantmentPowerMultiplier?.(weaponKey)) * (enchantment.levelMultiplier?.(weaponKey,'livingGust') ?? 1) : 0; // Read-only Living Gust strength.
     const gustScale = hasGust ? Number(enchantment.TUNING?.LIVING_GUST_LUNGE_MULTIPLIER) : 1; // Read the same authored enchantment scalar as prepareLivingGust.
     const lungeMultiplier = hasGust && Number.isFinite(gustPower) && Number.isFinite(gustScale)
       ? Math.max(0, 1 + (gustScale - 1) * gustPower) : 1; // Do not invoke the Footing-spending attack prepare hook.
