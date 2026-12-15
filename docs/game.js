@@ -24280,6 +24280,7 @@
       // Camera — mode-driven, with the default preserving the original isometric follow.
       const camera = new THREE.PerspectiveCamera(cameraModeConfig('default').fovDeg ?? 42, 1, 0.1, 200);
       window.PngPlaneOutlineOccluder.init({ renderer, camera }); // Registry pruning + depth-only PNG silhouette replay: js/png-plane-outline-occluder.js.
+      window.RangedHeldViewDeadzone?.init?.({ THREE }); // Ready ranged card never points straight along the camera ray: js/ranged-held-view-deadzone.js.
       window.DevInspectTools?.init?.({ THREE, camera, renderer, showToast, player, TILE, getCurrentArea: () => currentArea }); // Developer fly camera + enemy freeze (dev mode only): js/dev-inspect-tools.js.
       // Outline materials, render targets, composite and the per-frame pass
       // order (js/world-render-pipeline.js). Settings are read live each frame.
@@ -26638,14 +26639,18 @@
       const _gripAnchorCache = new Map(); // `${itemKey}|${context}|${species}|${gender}` -> holder-space main-hand grip, cleared with the aperture cache.
       window.HobunjiHandToolGrips?.subscribe?.(() => _gripAnchorCache.clear());
       // Hand-aligned poses scale around the main-hand grip, so the hand stays put while the weapon grows or shrinks.
-      function anchorPlayerToolScaleAtGrip(scale, context) {
-        if (!(Math.abs((Number(scale) || 1) - 1) > 1e-9)) return;
+      function playerToolGripPoint(context) { // Holder-local main-hand grip for the active item (cached per item/context/rig).
         const itemKey = equipmentSlots[activeTool] || equipmentSlots.weapon;
-        if (!itemKey) return;
+        if (!itemKey) return null;
         const identity = playerPoseIdentity();
         const key = `${itemKey}|${context}|${identity.speciesId}|${identity.gender}`;
         if (!_gripAnchorCache.has(key)) _gripAnchorCache.set(key, window.HobunjiHandToolGrips?.primaryGripHolderPointForTool?.(itemKey, context, identity) || null);
-        SharedAttackPose.anchorScaleAtPoint(toolHolder, _gripAnchorCache.get(key), scale);
+        return _gripAnchorCache.get(key);
+      }
+      function anchorPlayerToolScaleAtGrip(scale, context) {
+        if (!(Math.abs((Number(scale) || 1) - 1) > 1e-9)) return;
+        const point = playerToolGripPoint(context);
+        if (point !== undefined && (equipmentSlots[activeTool] || equipmentSlots.weapon)) SharedAttackPose.anchorScaleAtPoint(toolHolder, point, scale);
       }
       // Head-anchored placement for the weapon tool holder: the authored pose is an offset in the head's frame and the
       // tool's aperture sits on the mouth (see SharedAttackPose.placeAtMouth). Angles are radians.
@@ -27663,6 +27668,7 @@
             if (rangedTracksAim) orbitScaledRangedToolPointTowardReticle(toolHolder.position, reticleFrame, toolVθ);
             else scaleToolWorldPointAroundPlayerCentroid(toolHolder.position, toolVθ);
             anchorPlayerToolScaleAtGrip(neutral.scale, 'ranged'); // Idle ranged scale (e.g. the 1.77 crossbow stance) pivots on the main-hand grip.
+            if (rangedTracksAim) window.RangedHeldViewDeadzone?.apply?.(toolHolder, camera, playerToolGripPoint('ranged')); // View-only tilt about the grip; aim comes from the aim solution.
           }
 
         } else if (anim === 'thrust') {
