@@ -652,8 +652,8 @@ console.log('head-relative animation anchors and reused samples PASS');
        return out.set(((flipped?200-pixel.x:pixel.x)/200-.5)+deform,.5-pixel.y/200,deform*.5);
      },
    };
-   new Function('THREE','rig','global','avatarRoot','parent','rawShoulderInParent','spineLowered',
-     aimSource.slice(bindStart,bindEnd))(T,pixelRig,{PNGPlaneAvatar:skinAPI},portrait,identityFrame,sourceShoulder,p=>p);
+   new Function('THREE','rig','global','avatarRoot','parent','rawShoulderInParent','spineLowered','uncomposedAnchorFrame',
+     aimSource.slice(bindStart,bindEnd))(T,pixelRig,{PNGPlaneAvatar:skinAPI},portrait,identityFrame,sourceShoulder,p=>p,()=>false); // This legacy fixture has no compositor; the real composed path is exercised in test-procedural-hands.js.
    const neutralWorld=new V3(),liveWorld=new V3(),boundPixel={};
    assert(pixelRig.shoulderRestWorldPoints(.7,neutralWorld,liveWorld,boundPixel),'skinned shoulder binding resolves');
    near(boundPixel.x,116,'interpolated neutral shoulder source X');

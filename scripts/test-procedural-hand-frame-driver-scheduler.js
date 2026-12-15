@@ -59,7 +59,9 @@ function buildFixture({ withScheduler }) {
   const hands = { attach() { return rig; }, installGameRuntime() {}, gameDeps: null };
   const avatarApi = {
     buildSinglePlaneAvatarModel() {
-      return { parent, name: 'fixture_avatar', userData: { portraitModelHeight: 1, handAttachX: -0.2, handAttachY: 0.5 } };
+      return { parent, name: 'fixture_avatar', userData: { portraitModelHeight: 1, handAttachX: -0.2, handAttachY: 0.5 },
+        matrixWorld: { elements: Array.from({ length: 16 }, (_, i) => (i % 5 === 0 ? 1 : 0)) }, // Independent portrait frame consumed by the pre-render fingerprint.
+        updateWorldMatrix() {} };
     },
     disposeAvatarModel() {},
   };
@@ -199,7 +201,7 @@ function buildFixture({ withScheduler }) {
   parent.matrixWorld = { elements: Array.from({ length: 16 }, (_, i) => (i % 5 === 0 ? 1 : 0)) };
   let worldUpdates = 0;
   parent.updateWorldMatrix = () => { worldUpdates++; };
-  avatarApi.buildSinglePlaneAvatarModel(windowObject.THREE, {}, { speciesId: 'mao-ao', gender: 'male', profile: {} });
+  const portrait = avatarApi.buildSinglePlaneAvatarModel(windowObject.THREE, {}, { speciesId: 'mao-ao', gender: 'male', profile: {} }); // Change only the portrait after the checkpoint below.
   registered.get('procedural-hand-attachment').fn();
   const poseSync = registered.get('procedural-hand-pose-sync').fn;
   poseSync();
@@ -219,7 +221,16 @@ function buildFixture({ withScheduler }) {
   sentinel.onBeforeRender();
   assert.equal(getUseIdlePoseCalls(), before + 1, 'a rig frame that moved after pre-render is re-solved');
 
-  frameIdBox.value = 4; // No pre-render solve this frame (e.g. the rig was skipped): never reuse an older one.
+  frameIdBox.value = 4;
+  poseSync();
+  portrait.matrixWorld.elements[14] += 0.1; // A portrait-only tilt/translation changes the shoulder frame but not the hand parent.
+  before = getUseIdlePoseCalls();
+  sentinel.onBeforeRender();
+  assert.equal(getUseIdlePoseCalls(), before + 1, 'a portrait frame that moved independently is re-solved');
+  sentinel.onBeforeRender();
+  assert.equal(getUseIdlePoseCalls(), before + 1, 'extra draws do not repeat the solve');
+
+  frameIdBox.value = 5; // No pre-render solve this frame (e.g. the rig was skipped): never reuse an older one.
   before = getUseIdlePoseCalls();
   sentinel.onBeforeRender();
   assert.equal(getUseIdlePoseCalls(), before + 1, 'a solve from an earlier frame is never reused');
