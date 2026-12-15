@@ -29,6 +29,7 @@
   'use strict';
 
   const STORAGE_KEY = 'hobunji_dev_switchbox_v1';
+  const KENKARI_URL_FLAG = 'noKenkariSpecials'; // Explicit developer preview URL; read on each boot.
 
   // Order here is also the on-screen checkbox order.
   const SWITCHES = Object.freeze({
@@ -72,6 +73,10 @@
       label: '✏️ Shell Outlines',
       hint: "Disables the black shell-outline render pass (and the other outline passes gated by the same Settings switch).",
     },
+    noKenkariSpecials: {
+      label: 'Kenkari Special Hand Rig',
+      hint: 'Bypasses parrot-hand shoulder targeting, camera-relative tilt/wing pushing and special wing-overwear masking and forced hiding of the wing when the hand is masked. Uses the ordinary elbow solve and depth instead.',
+    },
     noVerdigris: {
       label: '🟢 Verdigris',
       hint: 'Skips tool oxidation/aging recoloring; base metal tinting still applies.',
@@ -85,6 +90,8 @@
       const parsed = raw ? JSON.parse(raw) : null;
       if (parsed) for (const key of Object.keys(SWITCHES)) if (typeof parsed[key] === 'boolean') flags[key] = parsed[key];
     } catch (_) {}
+    // A tagged test link wins over saved settings, but opening it never writes storage.
+    try { if (new URLSearchParams(window.location.search).get(KENKARI_URL_FLAG) === '1') flags.noKenkariSpecials = true; } catch (_) {}
     return flags;
   }
 
@@ -104,6 +111,16 @@
     if (!changed) return false;
     for (const key of Object.keys(SWITCHES)) flags[key] = !!nextFlags[key];
     saveFlags();
+    // Unchecking the tagged switch must actually re-enable the rig after reload.
+    if (!flags.noKenkariSpecials) {
+      try {
+        const url = new URL(window.location.href); // Preserve unrelated query parameters and hash.
+        if (url.searchParams.has(KENKARI_URL_FLAG)) {
+          url.searchParams.delete(KENKARI_URL_FLAG);
+          window.history.replaceState(window.history.state, '', url.href);
+        }
+      } catch (_) {}
+    }
     location.reload();
     return true;
   }

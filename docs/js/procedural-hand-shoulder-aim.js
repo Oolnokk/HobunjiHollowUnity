@@ -606,6 +606,7 @@
     // socket > calibration > <side>_hand_visual and can be swapped asynchronously.
     const armAnchorAimBySide = { left: { visual: null, value: false }, right: { visual: null, value: false } };
     function aimsAtArmAnchor(side) {
+      if (window.DevTestingSwitchbox?.flags?.noKenkariSpecials) return false; // Use the ordinary pose-authored elbow for wing hands during the dev comparison.
       const socket = socketFor(side), cache = armAnchorAimBySide[side];
       let visual = cache.visual;
       if (!visual || visual.parent?.parent !== socket) {
@@ -637,7 +638,7 @@
       }
       const elbowSolve = resolveElbowInParent(side, shoulder, guideElbow);
       const elbow = elbowSolve?.elbow || shoulder;
-      const aimTarget = aimsAtArmAnchor(side) ? shoulder : elbow; // Parrot (wing) hands always point back at the arm anchor; other hands follow the authored elbow.
+      const aimTarget = aimsAtArmAnchor(side) ? shoulder : elbow; // Parrot (wing) hands normally point back at the arm anchor; other hands and the dev bypass follow the authored elbow.
       targetDirection.copy(aimTarget).sub(socket.position); // Forearm direction: the wrist-facing hand axis points back toward the elbow (or the arm anchor).
       if (targetDirection.lengthSq() < 1e-10) {
         socket.quaternion.copy(authoredQuaternion);
