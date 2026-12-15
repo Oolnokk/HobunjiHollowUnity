@@ -7777,7 +7777,7 @@
         }
         const breathScaleY = kickPoseHeld ? 1 : window.CreatureGenetics.creatureBreathScaleY(c.avatarRef, performance.now()); // Keep the whole held kick silhouette truly still, without idle breathing.
         const authoredPetPerchScale = c.stableRole === 'shoulderPet' && (c.master || player) === player
-          ? playerAttachmentAnchor('shoulderPerch')?.scale : null; // Read the already-authored size only for the player's perched companion, not each wild creature.
+          ? playerAttachmentAnchor('shoulderPerch')?.scale : null; // Read the cached portrait-relative size only for the player's perched companion, not each wild creature.
         const petScaleX = Number(authoredPetPerchScale?.x) > 0 ? Number(authoredPetPerchScale.x) : 1; // Multiplies the existing genotype/Small width once per frame.
         const petScaleY = Number(authoredPetPerchScale?.y) > 0 ? Number(authoredPetPerchScale.y) : 1; // Preserves authored squash and breathing after the perch multiplier.
         const petScaleZ = Number(authoredPetPerchScale?.z) > 0 ? Number(authoredPetPerchScale.z) : 1; // Retains any authored depth/grip factor.
@@ -9306,7 +9306,9 @@
         }
         return Number.isFinite(anchor?.position?.y) ? {
           ...anchor.position, rotationDeg: anchor.rotationDeg,
-          scale: anchor.scale ? { ...anchor.scale } : { x: 1, y: 1, z: 1 }, // Keep the static species/gender perch size available to both visuals and shoulder-grip alignment.
+          scale: (anchorName === 'shoulderPerch' ? window.HOBUNJI_ATTACHMENT_RIG_MATH?.shoulderPerchScale?.(
+            rec, speciesId, gender, playerAvatarModelWidth, playerAvatarModelHeight
+          ) : null) ?? (anchor.scale ? { ...anchor.scale } : { x: 1, y: 1, z: 1 }), // Resolve the stable portrait-relative size once per avatar rebuild, shared by the render and grip solvers.
           sourcePixel: anchor.sourcePixel ? { ...anchor.sourcePixel } : null,
         } : null;
       }
