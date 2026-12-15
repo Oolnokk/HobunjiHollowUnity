@@ -7770,7 +7770,7 @@ function rigAnchorFieldMarkup(actor, anchorName) {
            <label for="maaShoulderPetScale">Grip scale multiplier (×)</label>
            <input id="maaShoulderPetScale" type="number" min="0.05" max="4" step="0.05" value="${Number(snap.scale.x).toFixed(3)}">
          </div>
-         This edits the authored grip size at its original adult portrait size. The final pet size also follows changes to the character's portrait dimensions.
+         This edits the authored grip size at its original adult portrait size. The final pet size follows the character's world-space portrait width relative to a male Mao-ao.
        </div>` : '';
   if (!resolved) return fields + shoulderPetSizeField;
   const calculatedY = resolved.metrics.avatarHeight * resolved.rule.heightPercentFromFloor / 100;
@@ -9251,7 +9251,7 @@ function updateRigAnchorAttachmentSocketV1513(actor, anchorName) {
     socket.userData.shoulderPerchRigState = rigState; // Detect later body-width/height edits without recalculating every frame.
     const size = window.HOBUNJI_ATTACHMENT_RIG_MATH?.shoulderPerchScale?.(
       profile, actor.source.species, actor.source.gender,
-      model?.portraitModelWidth * previewRatio, model?.portraitModelHeight * previewRatio, anchor.scale, rigState
+      model?.portraitModelWidth * previewRatio, anchor.scale, rigState
     ); // Match gameplay after cancelling inherited scale, rather than applying the carrier transform twice.
     if (size) socket.scale.set(socket.scale.x * size.x, socket.scale.y * size.y, socket.scale.z * size.z);
   }
@@ -15169,7 +15169,7 @@ function syncShoulderPetPreviewFacingV1548() {
     const perch = owner?.rigAnchors?.shoulderPerch;
     const socket = owner?.rigAnchorSockets?.shoulderPerch;
     if (!perch || !socket || pet.root?.parent !== socket || !pet.attachmentAlignment) continue;
-    if (socket.userData.shoulderPerchRigState !== (owner.visualOffset?.userData?.hobunjiCharacterRigScaleState || null)) {
+    if ((socket.userData?.shoulderPerchRigState || null) !== (owner.visualOffset?.userData?.hobunjiCharacterRigScaleState || null)) {
       updateRigAnchorAttachmentSocketV1513(owner, 'shoulderPerch'); // Refresh the scale-neutral socket after a stable whole-body change, not each frame.
     }
     const head = owner.neckRig?.neckJoint?.isObject3D ? owner.neckRig.neckJoint : owner.model; // Matches game.js's 'head' rotation source, falling back to the body for rigid owners.
