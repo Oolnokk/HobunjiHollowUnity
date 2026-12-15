@@ -192,7 +192,7 @@
           owner.bombTargets.push({target,unregister:null}); // The ranged hook can become ready after a wing is initially mounted.
         }
         if (record.piece==='statueDispenser') {
-          if (!G.KeyStatues?.registerDispenser?.(mapId,record.id,group,group.userData.furniturePuzzle,{feedPlinthId}))
+          if (!G.KeyStatues?.registerDispenser?.(mapId,record.id,group,group.userData.furniturePuzzle,{feedPlinthId,statueVisual:'harlyaoGhostArmy'}))
             throw new Error('Key Statue dispenser did not register.');
         }
         if (record.piece==='plinth' || record.piece==='statueDispenser') {
@@ -241,7 +241,7 @@
         const dispenser=A.buildGroup(data.get('keyStatueDispenser'));dispenser.name=dispenserId;dispenser.position.set(origin.x+5.1,0,z);
         owner.root.add(dispenser);owner.placed.push(dispenser);owner.placementIds.push(dispenserId);
         if(!P.registerNode(mapId,{id:dispenserId,key:'keyStatueDispenser'},dispenser)
-          ||!G.KeyStatues.registerDispenser(mapId,dispenserId,dispenser,dispenser.userData.furniturePuzzle,{feedPlinthId:id}))
+          ||!G.KeyStatues.registerDispenser(mapId,dispenserId,dispenser,dispenser.userData.furniturePuzzle,{feedPlinthId:id,statueVisual:'harlyaoGhostArmy'}))
           throw new Error('Could not register the offering\'s replenishable Key Statue dispenser.');
         const chest=G.DevRandomRuinDungeonChests.create({id:id+'_reward',tier:2,theme:ruin.theme,x:origin.x+7.4,y:0,z,parent:owner.root});
         chest.group.visible=false; // The short insertion animation must complete before its treasure becomes accessible.

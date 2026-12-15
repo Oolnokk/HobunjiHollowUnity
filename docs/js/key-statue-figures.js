@@ -10,15 +10,32 @@
   let ready = 0, failed = 0, lastError = ''; // Mobile-visible counters for portrait and weapon asset failures.
   const random = () => window.GameRandom?.random?.() ?? Math.random();
 
+  // Only statue rosters omit headwear. Live marchers and skeletons keep their original gear.
+  const HEADWEAR_SLOTS=new Set(['hat','hood','mask','headwear']); // Canonical equipped and metal armor slots.
+  function withoutHeadwear(roster) {
+    const slots={...roster.cosmeticSlots};
+    const headIds=new Set(Object.keys(slots).filter(id=>HEADWEAR_SLOTS.has(slots[id])));
+    const metalArmorItems=(roster.metalArmorItems||[]).filter(item=>{
+      if(!HEADWEAR_SLOTS.has(item?.slot))return true;
+      for(const id of [item.baseCosmeticId,item.cosmeticId])if(id)headIds.add(id);
+      return false;
+    });
+    for(const id of headIds)delete slots[id];
+    const appliedDyes={...roster.appliedDyes};
+    for(const tint of ['HAT','HOOD','MASK'])delete appliedDyes[tint];
+    return {...roster,cosmeticSlots:slots,metalArmorItems,appliedDyes,
+      equippedCosmetics:(roster.equippedCosmetics||[]).filter(id=>!headIds.has(id))};
+  }
+
   // Both pools are exactly those used by HarlyaoNightMarch: a living Harlyao
   // portrait wearing the skeleton minions' same armor/overwear/bandolier pool,
   // and a native-copper melee weapon from MinionCombat.defaultWeaponShapes.
   function rollSoldier(id) {
     const minions = window.MinionCombat;
     if (!minions?.rollRoster || !minions?.defaultWeaponShapes?.length) return null;
-    const roster = minions.rollRoster('harlyao', 'Harlyao Ghost Army Soldier', {
+    const roster = withoutHeadwear(minions.rollRoster('harlyao', 'Harlyao Ghost Army Soldier', {
       gender: 'male', equipmentSpeciesId: 'harlyao-skeleton',
-    });
+    }));
     window.BanditCombat?.ensureEnemyPants?.(roster); // The actual Ghost Army's hostile-avatar builder provides matching pants from its ordinary garment pool.
     const shapes = minions.defaultWeaponShapes;
     const shapeKey = shapes[Math.min(shapes.length - 1,Math.floor(Math.max(0,random()) * shapes.length))];

@@ -195,7 +195,7 @@ assert.equal(carved.length,registered.length,'every newly mounted statue receive
 assert.equal(stoneDisposals.length,registered.length-1,'every recalled, lost, or destroyed old sculpture gets cleaned up');
 assert(api.unregisterDispenser(area,'fixture'),'teardown removes the room dispenser');
 assert.equal(stoneDisposals.length,registered.length,'teardown disposes the final sculpture even when onLost is suppressed');
-// Ordinary Key Statue dispensers retain their authored art. The Harlyao soldier is specific to the skeleton fight.
+// Non-ruin dispensers retain their authored art; generated ruin puzzles share Harlyao soldiers.
 const ordinary=new MockGroup(),ordinaryButton=new MockGroup();
 ordinary.userData.meshById=new Map([['key_statue_button',ordinaryButton]]);
 scene.add(ordinary);
@@ -207,6 +207,17 @@ assert.equal(soldierRolls.length,priorRolls,'ordinary dispensers never roll a Gh
 assert.equal(carved.length,priorCarvings,'ordinary Key Statues retain their own authored furniture appearance');
 assert.equal(api.debugSnapshot().dispensers[0].statueVisual,null,'ordinary statue reports no replacement style');
 assert(api.unregisterDispenser(area,'ordinary'));
+const ruin=new MockGroup(),ruinButton=new MockGroup();
+ruin.userData.meshById=new Map([['key_statue_button',ruinButton]]);
+scene.add(ruin);
+const ruinArea='map_i_dev_random_ruin';
+assert(api.registerDispenser(ruinArea,'ruin-default',ruin,{payloadPartId:'key_statue_button'}));
+await new Promise(resolve=>setImmediate(resolve));
+assert.equal(api.status(ruinArea,'ruin-default'),'ready');
+assert.equal(soldierRolls.length,priorRolls+1,'ordinary generated ruin key puzzles roll a soldier');
+assert.equal(carved.length,priorCarvings+1,'default ruin statue receives the army carving');
+assert.equal(api.debugSnapshot().dispensers[0].statueVisual,'harlyaoGhostArmy');
+assert(api.unregisterDispenser(ruinArea,'ruin-default'));
 // An unavailable/throwing cosmetic loader must not wedge the 30-second defense's
 // actual payload, press reset, or recovery/disposal.
 const failedVisual=new MockGroup(),failureButton=new MockGroup(); // A separate real dispenser keeps the case isolated.
@@ -223,5 +234,5 @@ assert.equal(takenTransitions.length,transitionsBefore+1,'press reset still comp
 assert.equal(takenTransitions.at(-1),false,'the physical button returns to its initial raised OFF state');
 assert(api.unregisterDispenser(area,'broken-portrait'));
 runtimeWindow.KeyStatueFigures.rollSoldier=formerRoll;
-console.log('Key Statue: skeleton-defense-only Harlyao art, physical fallback on portrait errors, recall and cleanup passed.');
+console.log('Key Statue: ruin-wide Harlyao art, non-ruin fallback, physical fallback on portrait errors, recall and cleanup passed.');
 })().catch(error=>{console.error(error);process.exitCode=1;});
