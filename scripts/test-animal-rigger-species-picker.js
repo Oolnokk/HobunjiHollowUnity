@@ -51,3 +51,18 @@ assert.equal(supplementsFor(baseBestiary).filter(item => item.id === 'voorg-ass'
 assert.equal(supplementsFor([...baseBestiary, { id: 'voorg-ass' }]).filter(item => item.id === 'voorg-ass').length, 0,
   'a real bestiary record suppresses the supplemental duplicate');
 console.log('animal head rigger species picker: Voorg-Ass is selectable before registration and picks up its latest authored rig');
+
+// Skeeri uses the real bestiary path so its first painted rig can be saved in place.
+const repoBestiary = JSON.parse(fs.readFileSync('docs/config/creatures/hobunji-creature-bestiary.json', 'utf8')).creatures;
+const skeeriRecords = repoBestiary.filter(record => record.id === 'skeeri');
+assert.equal(skeeriRecords.length, 1, 'Skeeri must appear exactly once in the repository bestiary');
+const skeeri = skeeriRecords[0];
+assert.equal(skeeri.label, 'Skeeri');
+assert.equal(skeeri.modelWidth, .65);
+assert.equal(skeeri.spriteAspect, 1000 / 1617);
+assert.equal(skeeri.hostile, false);
+assert.equal(skeeri.sprites.idle, 'assets/creaturesprites/skeeri_planebent_perched.png');
+assert.deepEqual(skeeri.sprites.run, Array(2).fill('assets/creaturesprites/skeeri_planebent_flying.png'));
+for (const sprite of [skeeri.sprites.idle, ...skeeri.sprites.run]) assert(fs.existsSync('docs/' + sprite), 'Skeeri sprite exists: ' + sprite);
+assert(!supplementsFor(repoBestiary).some(record => record.id === 'skeeri'), 'Skeeri must not be duplicated by runtime supplements');
+console.log('animal head rigger: Skeeri bestiary entry and sprite references verified');
