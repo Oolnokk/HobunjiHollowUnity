@@ -4,7 +4,8 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const read=path=>fs.readFileSync(path,'utf8'); // Tests real committed editor/runtime source.
-const tool=read('docs/tools/statue-author/index.html');
+const page=read('docs/tools/statue-author/index.html');
+const tool=page+'\n'+read('docs/js/statue-carving.js');
 const furnitureEditor=read('docs/tools/furniture-avatar-author/index.html');
 const runtime=read('docs/js/authored-furniture-runtime.js');
 const geometry=read('docs/js/procedural-furniture.js');

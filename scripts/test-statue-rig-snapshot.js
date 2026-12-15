@@ -84,17 +84,21 @@ const unknown=api.resolve({THREE:fakeThree,npc:{appearance:{speciesId:'harlyao-s
   profile:{bodyColors:{}},frame:{speciesId:'harlyao-skeleton',modelWidth:.9,modelHeight:.9,placementRatio:.5,handAttachX:-.2,handAttachY:.3}});
 assert.equal(unknown.rigProfileFound,false,'Do not invent a species shoulder profile when no authored one exists');
 const page=read('tools/statue-author/index.html');
-for(const file of ['attachment-rig-profiles.js','character-rig-scale.js','procedural-leg-animation.js','statue-rig-snapshot.js']){
+const bootstrap=read('js/attachment-rig-latest-authored-snapshot.js');
+assert.ok(bootstrap.includes('character-rig-scale.js')&&page.includes('attachment-rig-latest-authored-snapshot.js'));
+for(const file of ['attachment-rig-profiles.js','procedural-leg-animation.js','statue-rig-snapshot.js']){
   assert.ok(page.includes(file),'Statue Author must load real rig dependency '+file);
 }
-assert.match(page,/HobunjiStatueRigSnapshot\?\.resolve/);
-assert.match(page,/snapshot\.feet\.axes/);
-assert.match(page,/snapshot\.hands\.axes/);
+const carving=read('js/statue-carving.js');
+assert.match(page,/HobunjiStatueCarving\.freeze/);
+assert.match(carving,/HobunjiStatueRigSnapshot\?\.resolve/);
+assert.match(carving,/snapshot\.feet\.axes/);
+assert.match(carving,/snapshot\.hands\.axes/);
 assert.match(read('js/procedural-furniture.js'),/statuePartScaleAxes/);
 assert.match(read('js/procedural-furniture.js'),/statueMirrorX/);
-assert.match(page,/statueRigAlignment='hand'/,'Hand GLBs must retain source grip origin in furniture');
-assert.match(page,/statueRigAlignment='foot'/,'Foot GLBs must retain bottom contact as floor origin');
-assert.match(page,/statueRigBodyScale=\{x:snapshot\.bodyScale\.x,y:snapshot\.bodyScale\.y\}/,
+assert.match(carving,/statueRigAlignment='hand'/,'Hand GLBs must retain source grip origin in furniture');
+assert.match(carving,/statueRigAlignment='foot'/,'Foot GLBs must retain bottom contact as floor origin');
+assert.match(carving,/statueRigBodyScale=\{x:snapshot\.bodyScale\.x,y:snapshot\.bodyScale\.y\}/,
   'Independent body scale must reach every detached static limb GLB');
 assert.match(read('js/procedural-furniture.js'),/part\.statueRigBodyScale/,
   'Furniture must restore the live rig floor parent body scale for hands and feet');

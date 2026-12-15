@@ -48,10 +48,6 @@
     if (!entry || entry.disposed) return;
     entry.disposed = true;
     entries.delete(entry);
-    for(const part of entry.weaponParts || []) {
-      part.parent?.remove?.(part); // Exclude the blade from PNGPlaneAvatar.disposeAvatarModel's recursive cleanup; its private geometry/material must be disposed exactly once.
-      part.geometry?.dispose?.();part.material?.map?.dispose?.();part.material?.dispose?.();
-    }
     entry.figure && window.FestivalAncestorFigures?.disposeFigure?.(entry.figure);
     entry.visual?.parent?.remove?.(entry.visual);
     for(const mesh of entry.legacy || []) mesh.visible = true;
@@ -69,7 +65,7 @@
   // Reuse the real equipped weapon sprite, but bake its pixels into the exact
   // Tzizkhanash carved_smooth cell treatment. The static result is an ordinary
   // PNG plane, not a live actor's held-tool/x-ray overlay or another animation loop.
-  async function weaponFigure(THREE,spec,stone) {
+  async function weaponMask(spec) {
     const tools = window.CharacterHeldTools;
     const tool=tools?.makeToolPlaneMesh?.(spec.weaponKey,{holder:{weaponMasteryLevel:0}});
     const livePlane=tool?.userData?.toolPlane;
@@ -88,25 +84,7 @@
       });
     }
     if(!isReady(image))return null;
-    const source=document.createElement('canvas');
-    source.width=image.naturalWidth||image.width;source.height=image.naturalHeight||image.height;
-    source.getContext('2d').drawImage(image,0,0,source.width,source.height);
-    const carved=window.FestivalAncestorFigures.carvedCanvas(source,stone);
-    const texture=new THREE.CanvasTexture(carved);
-    texture.magFilter=THREE.NearestFilter;texture.minFilter=THREE.NearestFilter;
-    if(THREE.SRGBColorSpace)texture.colorSpace=THREE.SRGBColorSpace; // The carved blade's canvas uses the same PNG color space as the stone portrait.
-    const material=new THREE.MeshBasicMaterial({
-      map:texture,transparent:true,alphaTest:0.08,side:THREE.DoubleSide,depthWrite:true,
-    });
-    const modelWidth=Number(tools?.TOOL_MODEL_WIDTH)||0.5; // Match the existing held-tool PNG plane if its mesh is not available yet.
-    const geometry=livePlane?.geometry?.clone?.() || new THREE.PlaneGeometry(modelWidth,
-      modelWidth*source.height/source.width); // Real authored-sprite fallback, not an invented 3D weapon shape.
-    const mesh=new THREE.Mesh(geometry,material);
-    mesh.name='key_statue_carved_army_weapon';
-    if(livePlane?.rotation)mesh.rotation.copy(livePlane.rotation);
-    else mesh.rotation.x=-Math.PI/2; // Same original -90-degree sprite basis as CharacterHeldTools.
-    mesh.renderOrder=0; // World sculpture, never an actor's held-overlay render pass.
-    return mesh;
+    return window.HobunjiStatueCarving.weaponMask(image,definition?.sprite||spec.shapeKey+'.png');
     } finally {
       tool?.traverse?.(node=>{ // Temporary held-tool meshes are never part of the static world sculpture.
         if(!node.isMesh)return;
@@ -133,7 +111,7 @@
   async function decorate(group,spec) {
     if(!group?.isObject3D||!spec?.roster?.appearance)return false;
     dispose(group);
-    const entry={group,spec,legacy:[...group.children],visual:null,figure:null,weaponParts:[],disposed:false};
+    const entry={group,spec,legacy:[...group.children],visual:null,figure:null,disposed:false};
     entries.add(entry);
     group.userData ||= {};
     group.userData.ghostArmyKeyStatue=entry;
@@ -145,31 +123,18 @@
       if(entry.disposed)return false;
       const dressed=window.MetalArmorSystem?.decorateAvatarDataWithMetalArmor?.(
         spec.roster,spec.roster.metalArmorItems||[]) || spec.roster; // The actual army's metal-and-Temper treatment, not plain sprite cosmetics.
+      const weapon=await weaponMask(spec);
+      if(entry.disposed)return false;
       const figure=await artist.createCarvedFigure(dressed,{
         id:'key-statue-'+spec.id,
         pose:{x:0,z:0,scale:1,tilt:0,head:0.07,handRise:0.11},
         prepareProfile:profile=>window.BanditCombat?.applyRosterDyesToProfile?.(profile,spec.roster),
+        weapons:weapon?[{...weapon,centerAtGrip:true}]:[],stoneMode:'ruin',isCanceled:()=>entry.disposed,
       });
       if(entry.disposed){artist.disposeFigure?.(figure);return false;}
       entry.figure=figure;
       const display=new THREE.Group();display.name='key_statue_harlyao_ghost_army_soldier';
       display.add(figure.model);
-      const blade=await weaponFigure(THREE,spec,figure.stone);
-      if(entry.disposed){
-        blade?.geometry?.dispose?.();blade?.material?.map?.dispose?.();blade?.material?.dispose?.();
-        return false;
-      }
-      if(blade) {
-        const d=figure.model.userData || {};
-        const gripX=Number(d.handAttachX)||-0.2;
-        const gripY=Number(d.handAttachY)||0;
-        blade.rotation.x+=Math.PI/2; // Make the flat weapon upright next to the portrait, not lying on the floor.
-        blade.rotation.z=-0.30;
-        blade.position.set(gripX,gripY+0.15,0.035);
-        blade.scale.setScalar(0.62);
-        figure.model.add(blade); // Hand coordinates are relative to the portrait root (it sits 0.53 above the sculpture group), not to the sculpture group origin.
-        entry.weaponParts.push(blade);
-      }
       if(!fitSculpture(THREE,display))throw new Error('Could not measure Harlyao soldier portrait bounds');
       if(entry.disposed)return false;
       group.add(display);entry.visual=display;
@@ -177,7 +142,7 @@
       group.userData.ghostArmyStatueInfo={
         species:spec.roster.appearance.speciesId,weaponShape:spec.shapeKey,
         clothing:[...(spec.roster.equippedCosmetics||[])],size:display.userData.ghostArmyCarvingSize,
-        weaponVisible:!!blade,
+        weaponVisible:!!weapon,carvingSource:figure.model.userData.statueCarvingSource,stoneMode:'ruin',
       }; // Mobile inspection follows the moving Burden into hands or onto the defended plinth.
       ready++;
       return true;

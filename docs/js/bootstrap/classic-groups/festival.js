@@ -2,7 +2,7 @@
   'use strict';
   // festival: preserved parser-time script order. Maintain member versions here, not in index.html.
   const scriptUrls = [
-    "js/festival-ancestor-figures.js?v=20261122keyghostAudit2",
+    "js/festival-ancestor-figures.js?v=20261215sharedCarving1",
     "js/festival-props.js?v=20261204duelAudit3",
     "js/festival-wheel-dance-runtime.js?v=20261204h9ca1faf",
     "js/npc-festival-dance.js?v=20261130ambientHachutukara2",

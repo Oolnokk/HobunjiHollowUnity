@@ -807,6 +807,13 @@
       if(!visited[index]||visited[index]===2)continue; // Transparent and original ink remain bit-for-bit unchanged.
       const p=index*4;
       if(material[p+3]<=8)continue;
+      if(options.stoneMode==='ruin'){
+        // Ordinary ruin stone uses the source PNG directly (materialFillMode: never).
+        // Retain local cell shading as a darkening ratio, not an independent tint.
+        const ratio=Math.min(1,luminance(output[p],output[p+1],output[p+2])/Math.max(.00001,luminance(...baseRgb)));
+        for(let c=0;c<3;c++)output[p+c]=Math.round(material[p+c]*ratio);
+        overlayPixels++;overlayAlphaSum+=1;continue;
+      }
       const level=Math.max(0,Math.min(1,luminance(material[p],material[p+1],material[p+2])/Math.max(.00001,overlayPeak)));
       const grayscale=Math.round(255*level);
       const overlayAlpha=(1-level)*(material[p+3]/255); // White=0, black=1, gray=intermediate.
@@ -818,7 +825,7 @@
       overlayAlphaSum+=overlayAlpha;
     }
     return {data:output,stats:{
-      mode:'animal-cell-shading-global-brightness-overlay',
+      mode:options.stoneMode==='ruin'?'ruin-stone-source-rgb':'animal-cell-shading-global-brightness-overlay',
       regions,largest,tiny,painted,inkPixels:inkBarrier?ink:0,
       sourceOpaquePixels:opaque,fallbackAllBlack:!inkBarrier,
       baseRgb,overlayPeak:+overlayPeak.toFixed(4),overlayPixels,
@@ -865,7 +872,7 @@
     // The head is a crop from the same 256px portrait atlas as the body:
     // offset the *single* texture so its grain continues across their seam.
     const overlayInfo=statueOverlayAtlas(finish);
-    context.drawImage(overlayInfo.canvas,-fx,-fy,fw,fh);
+    context.drawImage(options.stoneMode==='ruin'?finish:overlayInfo.canvas,-fx,-fy,fw,fh);
     const material=context.getImageData(0,0,width,height);
     const painted=paintStatueSurfaceCells(pixels.data,material.data,width,height,{
       ...options,overlayPeak:overlayInfo.peak,baseColor:options.baseColor||overlayInfo.baseRgb
@@ -878,18 +885,18 @@
 
   function statueGlbTexture(part) {
     const url=statueFinishPath(part);
-    const colorKey=String(part.statueBaseColor||'from-material');
+    const colorKey=part.statueStoneMode==='ruin'?'ruin-source-rgb':String(part.statueBaseColor||'from-material');
     const key=url+'|'+colorKey; // One texture shared by all 3D parts with the same finish and sculpture tint.
     if(!statueUniformTextures.has(key)){
       const pending=statueImage(url).then(image=>{
         const canvas=document.createElement('canvas');canvas.width=canvas.height=256;
         const context=canvas.getContext('2d',{willReadFrequently:true});
         const info=statueOverlayAtlas(image);
-        context.drawImage(info.canvas,0,0,256,256); // Identical whole-statue interior atlas, with no black tile-border sampling.
+        context.drawImage(part.statueStoneMode==='ruin'?image:info.canvas,0,0,256,256); // Identical whole-statue interior atlas, with no black tile-border sampling.
         const pixels=context.getImageData(0,0,256,256);
         const rgb=statueBaseRgb(part.statueBaseColor||info.baseRgb,pixels.data);
         const luminance=window.ColorFill.relativeLuminance;
-        for(let p=0;p<pixels.data.length;p+=4){
+        if(part.statueStoneMode!=='ruin')for(let p=0;p<pixels.data.length;p+=4){
           const level=Math.max(0,Math.min(1,luminance(pixels.data[p],pixels.data[p+1],pixels.data[p+2])/Math.max(.00001,info.peak)));
           const gray=Math.round(255*level);
           const alpha=(1-level)*(pixels.data[p+3]/255);
@@ -899,7 +906,10 @@
         context.putImageData(pixels,0,0);
         const texture=new THREE.CanvasTexture(canvas);
         texture.wrapS=texture.wrapT=THREE.RepeatWrapping;
-        if(THREE.sRGBEncoding)texture.encoding=THREE.sRGBEncoding;
+        if(part.statueStoneMode!=='ruin'){
+          if(THREE.SRGBColorSpace)texture.colorSpace=THREE.SRGBColorSpace;
+          else if(THREE.sRGBEncoding)texture.encoding=THREE.sRGBEncoding;
+        }
         texture.needsUpdate=true;
         texture.userData=texture.userData||{};
         texture.userData.statueSharedTexture=true;
@@ -925,9 +935,12 @@
       if(mesh.userData.statueFinishToken!==token||mesh.userData.glbDisposed)return;
       const canvas=paintedStatueCanvas(mask,finish,{preserveInk:part.statueKeepOutline!==false,
         allowFullMask:part.statueKeepOutline===false,baseColor:part.statueBaseColor,
-        overlayFrame:part.statueOverlayFrame});
+        overlayFrame:part.statueOverlayFrame,stoneMode:part.statueStoneMode});
       const tex=new THREE.CanvasTexture(canvas);
-      if(THREE.sRGBEncoding)tex.encoding=THREE.sRGBEncoding;
+      if(part.statueStoneMode!=='ruin'){
+        if(THREE.SRGBColorSpace)tex.colorSpace=THREE.SRGBColorSpace;
+        else if(THREE.sRGBEncoding)tex.encoding=THREE.sRGBEncoding;
+      }
       tex.needsUpdate=true;
       if(mesh.userData.statueOwnedTexture)mesh.userData.statueOwnedTexture.dispose();
       mesh.userData.statueOwnedTexture=tex;

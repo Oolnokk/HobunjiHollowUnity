@@ -48,7 +48,7 @@
       }
     }
   }
-  function resolve({THREE,npc,profile,frame}){
+  function resolve({THREE,npc,profile,frame,native=null}){
     if(!THREE?.Group||!npc?.appearance||!frame)throw Error('Snapshot requires the real NPC, its avatar profile and Three.js rig');
     const speciesId=normalize(frame.speciesId||npc.appearance.speciesId||profile?.fighter?.speciesId);
     const gender=normalize(npc.appearance.gender||'male');
@@ -97,7 +97,7 @@
     const footHeight=modelHeight*fit*positive(footConfig.footHeightFraction,.11)*
       positive(footConfig.sizeBalanceMultiplier)*authoredFootScale*
       (speciesId==='kenkari'||speciesId==='rakakoan'?1:.75)*2; // Imported GLB normalization: radius*2*autofit(2)*species contact-Y, exactly ProceduralLegAnimation.buildGlbFoot.
-    const sampled=snapshotLegStance(THREE,{
+    const sampled=native?{stance:clone(native.restStance),debug:null,reason:native.restStance?null:'Native rig has no standing feet'}:snapshotLegStance(THREE,{
       npc,profile,speciesId,gender,modelWidth,modelHeight,handAttachY,footScale:authoredFootScale
     });
     const footFallbackX=modelWidth*positive(footConfig.stanceWidthFraction,.16)*.5;
