@@ -662,7 +662,7 @@
       for (const [label, child] of node.children) {
         const nextPath = [...path, label];
         const key = panel.id + '|' + nextPath.join('/');
-        const initiallyOpen = nextPath[0] === 'Draw order';
+        const initiallyOpen = panel.tab !== 'visual' && nextPath[0] === 'Draw order';
         entries.push(el('details', {
           class: 'panel-branch',
           open: expandedPanelPaths.has(key) ? expandedPanelPaths.get(key) : initiallyOpen,
@@ -676,6 +676,7 @@
 
   function renderPanels() {
     const host = $('panelHost');
+    const visualHost = $('visualPanelHost'); // Same panel protocol, separate workspace.
     const panels = state.game.panels || [];
     const nodes = panels.map(panel => {
       const signature = JSON.stringify({ panel, connected: state.connected });
@@ -699,10 +700,15 @@
       entry.node.remove();
       panelCards.delete(id);
     }
-    nodes.forEach((node, index) => {
-      if (host.children[index] !== node) host.insertBefore(node, host.children[index] || null);
-    });
-    return panels.length > 0;
+    const nowNodes = [], visualNodes = []; // Partition without changing the stable-card cache.
+    nodes.forEach((node, index) => (panels[index].tab === 'visual' ? visualNodes : nowNodes).push(node));
+    for (const [target, children] of [[host, nowNodes], [visualHost, visualNodes]]) {
+      children.forEach((node, index) => {
+        if (target.children[index] !== node) target.insertBefore(node, target.children[index] || null);
+      });
+    }
+    $('visualEmpty').hidden = visualNodes.length > 0;
+    return nowNodes.length > 0;
   }
 
   function renderHistory() {
