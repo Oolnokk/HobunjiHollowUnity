@@ -15642,9 +15642,9 @@ normalizedRigProfileLibrary = function(value = {}) {
     const original = value?.creatures?.[kind]; // Preserve authored Small size before the old Grehlr normalizer overwrites it.
     if (kind === 'grehlr' && original?.sizeScales?.small) {
       profile.sizeScales ||= {};
-      profile.sizeScales.small = structuredCloneSafe(original.sizeScales.small);
+      profile.sizeScales.small = normalizedCreaturePlaneScaleV1513(original.sizeScales.small, profile.sizeScales.small); // Retain the established import bounds instead of restoring invalid raw input.
       profile.sizeScalePercentages ||= {};
-      const { x, y } = original.sizeScales.small;
+      const { x, y } = profile.sizeScales.small;
       profile.sizeScalePercentages.small = { x: x * 100, y: y * 100 };
     }
     reconcileShoulderGripPreviewV1548(kind, profile, original?.anchors?.shoulderGrip);
