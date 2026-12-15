@@ -410,6 +410,19 @@
     return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
   }
 
+  function hasEyepatchColor(speciesId) {
+    return /^rakako-?an$/.test(String(speciesId || '').trim().toLowerCase().replace(/[_’']/g, '-'));
+  }
+
+  function eyepatchColorOptions() {
+    return window.getRakakoanEyepatchPalette?.() || []; // Same Body C palette as generated Rakako'an portraits.
+  }
+
+  function initialBodyColorC(speciesId, base) {
+    if (!hasEyepatchColor(speciesId)) return deriveCFromA(base);
+    return { ...(eyepatchColorOptions()[0] || { hex: '#FFF0CC', label: 'Cream' }) }; // Cream is the initial independent eyepatch color.
+  }
+
   function deriveCFromA(a) {
     return {
       h: a.h,
@@ -881,7 +894,7 @@
         bodyColors: {
           A: { h: base.h, s: base.s, v: base.v },
           B: { h: base.h, s: base.s, v: base.v },
-          C: deriveCFromA(base),
+          C: initialBodyColorC(speciesId, base),
         },
       },
       equippedCosmetics: [],
@@ -1789,6 +1802,10 @@
         <div class="ob-swatches">${swatchRow(colorOpts, _colorAIdx, 'data-ob-a')}</div>
         <div class="ob-section-label" style="margin-top:8px;">Secondary Color</div>
         <div class="ob-swatches">${swatchRow(colorOpts, _colorBIdx, 'data-ob-b')}</div>
+        ${hasEyepatchColor(ap.speciesId) ? `<div class="ob-section-label" style="margin-top:8px;">Eyepatch Color</div>
+        <div class="ob-swatches">${eyepatchColorOptions().map((color, i) =>
+          `<button type="button" class="ob-swatch${color.hex.toLowerCase() === String(ap.bodyColors?.C?.hex || '').toLowerCase() ? ' ob-active' : ''}" data-ob-c="${i}" style="background:${esc(color.hex)}" title="${esc(color.label)}" aria-label="${esc(color.label)}"><span>${i + 1}</span></button>`
+        ).join('')}</div>` : ''}
       </div>`;
   }
 
@@ -1911,7 +1928,7 @@
       _state.appearance.bodyColors = {
         A: { h: base.h, s: base.s, v: base.v },
         B: { h: base.h, s: base.s, v: base.v },
-        C: deriveCFromA(base),
+        C: initialBodyColorC(_state.appearance.speciesId, base),
       };
       _colorAIdx = 0; _colorBIdx = 0;
       rerender();
@@ -1929,7 +1946,7 @@
       _state.appearance.bodyColors = {
         A: { h: base.h, s: base.s, v: base.v },
         B: { h: base.h, s: base.s, v: base.v },
-        C: deriveCFromA(base),
+        C: initialBodyColorC(_state.appearance.speciesId, base),
       };
       _colorAIdx = 0; _colorBIdx = 0;
       rerender();
@@ -1950,7 +1967,7 @@
       _colorAIdx = i;
       const c = opts[i];
       _state.appearance.bodyColors.A = { h: c.h, s: c.s, v: c.v };
-      _state.appearance.bodyColors.C = deriveCFromA(c);
+      if (!hasEyepatchColor(_state.appearance.speciesId)) _state.appearance.bodyColors.C = deriveCFromA(c);
       _el.querySelectorAll('[data-ob-a]').forEach((b, bi) => b.classList.toggle('ob-active', bi === i));
       schedulePreviewRender();
     }));
@@ -1963,6 +1980,15 @@
       const c = opts[i];
       _state.appearance.bodyColors.B = { h: c.h, s: c.s, v: c.v };
       _el.querySelectorAll('[data-ob-b]').forEach((b, bi) => b.classList.toggle('ob-active', bi === i));
+      schedulePreviewRender();
+    }));
+
+    _el.querySelectorAll('[data-ob-c]').forEach(btn => btn.addEventListener('click', () => {
+      if (!hasEyepatchColor(_state.appearance.speciesId)) return;
+      const color = eyepatchColorOptions()[Number(btn.dataset.obC)]; // Persist the exact selected hex in Body C.
+      if (!color) return;
+      _state.appearance.bodyColors.C = { ...color };
+      _el.querySelectorAll('[data-ob-c]').forEach(b => b.classList.toggle('ob-active', b === btn));
       schedulePreviewRender();
     }));
 

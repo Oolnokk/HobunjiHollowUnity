@@ -60,6 +60,18 @@ async function main() {
     throw new Error(`Rakakoan upperFace exclusives are missing or invalid: ${exclusive.join(', ')}`);
   }
 
+  for (const patch of exclusive) {
+    const option = cosmetics.upperFaceOptions.find(entry => entry.id === patch);
+    if (option?.tintSlot !== 'C') throw new Error(`Eyepatch ${patch} must use Body Color 3`);
+  }
+  window.SCRATCHBONES_CONFIG.game.dyes = { catalog: [
+    { id: 'dye:CLOTH:cream', label: 'Cream', hex: '#FFF0CC' },
+    { id: 'dye:LEATHER:tan', group: 'leather', label: 'Tan Leather', hex: '#AC8052' },
+    { id: 'dye:FIBER:cream', group: 'fiber', label: 'Cream Fiber', hex: '#E4D8B4' },
+  ] };
+  const palette = window.getRakakoanEyepatchPalette();
+  if (palette.map(color => color.hex).join(',') !== '#FFF0CC,#AC8052') throw new Error('Eyepatch palette must contain cream and leather only');
+
   const none = { id: 'none', label: 'None', tintSlot: null, layers: [] };
   const exclusiveUpperFace = { id: exclusive[0], label: 'Patch', tintSlot: null, layers: [] };
   const torsoCandidate = {
@@ -91,6 +103,7 @@ async function main() {
   if (!profile || profile.upperFace?.id === 'none') {
     throw new Error('Mandatory upperFace was not enforced for rakakoan random profile');
   }
+  if (!palette.some(color => color.hex === profile.bodyColors.C?.hex)) throw new Error('Generated eyepatch must use the creator palette');
   if (profile.torsoCosmetic?.id !== torsoCandidate.id) {
     throw new Error(`Parent-species fallback for torso variant failed; got ${profile.torsoCosmetic?.id || 'none'}`);
   }
