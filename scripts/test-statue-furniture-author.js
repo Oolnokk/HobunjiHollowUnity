@@ -16,6 +16,17 @@ for(const script of inlineScripts)new vm.Script(script,{filename:'statue-author/
 new vm.Script(geometry,{filename:'procedural-furniture.js'});
 new vm.Script(runtime,{filename:'authored-furniture-runtime.js'});
 assert.match(tool,/NpcAvatarPreview\.buildProfileFromNpcExport/,'NPC appearance is composed by the real portrait pipeline');
+assert.match(tool,/attachment-rig-latest-authored-snapshot\.js/,'Statue Author must load the shared derived-species registration bootstrap');
+assert.match(tool,/registerSpeciesParents\(definitions\)/,'Canonical parent links must reach the runtime hand registry');
+const native=read('docs/js/statue-native-avatar.js');new vm.Script(native);
+const speciesContext={window:{SCRATCHBONES_CONFIG:{game:{appearanceEditor:{species:{porakaneki:{parentSpecies:'kenkari'}}}}},HobunjiHandModelProfiles:{modelKeyForSpecies:id=>id==='porakaneki'?'pachyderm':id==='ghoul'?'feline':null,modelForSpecies:id=>({glb:id+'.glb'})},ProceduralHandAttachments:{attach(){}}}};
+vm.runInNewContext(native,speciesContext);
+const bridge=speciesContext.window.HobunjiStatueNativeAvatar;
+bridge.registerSpeciesParents([{speciesId:'ghoul',parentSpecies:'mao-ao'},{speciesId:'porakaneki',parentSpecies:'mashtzarr'}]);
+assert.equal(bridge.handRegistration('ghoul').parentSpecies,'mao-ao');
+assert.equal(bridge.handRegistration('porakaneki').parentSpecies,'kenkari','Do not overwrite shared special species registration');
+assert.equal(bridge.heroUnsupportedReason('ghoul'),null);
+assert.match(bridge.heroUnsupportedReason('omgurku'),/compound/);
 assert.match(tool,/renderProfileToCanvas/,'Head and body are sourced from real NPC art');
 assert.match(tool,/animation\?\.poses\?\.\[phase\]/,'Attack Animation Editor JSON drives the frozen key pose');
 assert.match(tool,/statueMaskDataUrl/,'Portrait body and head export independent silhouette pieces');

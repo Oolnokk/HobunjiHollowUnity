@@ -223,6 +223,9 @@ async function run(){
     }
     await page.waitForFunction(()=>document.querySelector('#generateHero')?.disabled===false,
       null,{timeout:20000});
+    const registration=await page.evaluate(()=>Array.from(document.querySelector('#heroSpecies').options).filter(o=>o.value&&!o.disabled).map(o=>window.HobunjiStatueNativeAvatar.handRegistration(o.value)));
+    for(const id of ['mao-ao','mammakhbuur','nuhongan','longoran','porakaneki','harlyao','ghoul','harlyao-skeleton','mao-ao-skeleton','maskbound-guardian'])assert.ok(registration.some(r=>r.speciesId===id&&r.modelPath&&r.constructorReady),'Missing registered hero hand: '+id+' '+JSON.stringify(registration));
+    assert.equal(registration.find(r=>r.speciesId==='porakaneki').modelKey,'pachyderm','Porakaneki must keep its special hand donor');
     await page.selectOption('#heroSpecies','mao-ao');
     await page.click('#generateHero');
     await page.waitForFunction(()=>{
@@ -264,6 +267,15 @@ async function run(){
       pieces:generated.pieces.map(item=>({id:item.id,ready:item.textureReady})),
       screenshot:'artifacts/statue-hero.png'
     }));
+    // Reproduce the reported failure on an inherited species, not just Mao-ao.
+    for(const species of ['nuhongan','mammakhbuur','longoran']){
+      await page.selectOption('#heroSpecies',species);
+      await page.click('#generateHero');
+      await page.waitForFunction(id=>{const d=window.__hobunjiStatueDebug?.();return !d?.buildActive&&(d?.builtNpcId?.startsWith('statue-hero-'+id+'-')||/Build failed|Hero generation failed/.test(document.querySelector('#status').textContent));},species,{timeout:120000});
+      const result=await page.evaluate(()=>window.__hobunjiStatueDebug());
+      assert.ok(result.builtNpcId?.startsWith('statue-hero-'+species+'-'),JSON.stringify(result));
+      for(const id of ['statue_left_hand','statue_right_hand','statue_weapon_0'])assert.ok(result.pieces.some(p=>p.id===id),'Missing '+id+' for '+species);
+    }
 
   }finally{
     if(browser)await browser.close();

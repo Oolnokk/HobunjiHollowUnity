@@ -40,9 +40,7 @@ aside{max-height:none;overflow:visible;border-right:0;grid-template-columns:repe
 <script src="../../config/scratchbones-config.js"></script>
 <script src="../../config/hand-model-profiles.js"></script>
 <script src="../../config/attachment-rig-profiles.js?v=20261215statueRevival1"></script>
-<script src="../../config/character-rig-scale-defaults.js?v=20261215statueRevival1"></script>
 <script src="../../js/procedural-hand-attachments.js?v=20261215statueRevival1"></script>
-<script src="../../js/character-rig-scale.js?v=20261215statueRevival1"></script>
 <script src="../../js/leg-bones.js?v=20261215statueRevival1"></script>
 <script src="../../js/procedural-leg-animation.js?v=20261215statueRevival1"></script>
 <script src="../../js/statue-rig-snapshot.js?v=20261215statueRevival1"></script>
@@ -52,13 +50,14 @@ aside{max-height:none;overflow:visible;border-right:0;grid-template-columns:repe
 <script src="../../js/character-spine.js?v=20261215statueNative1"></script>
 <script src="../../js/character-age-rig-config.js?v=20261215statueNative1"></script>
 <script src="../../js/png-plane-avatar.js"></script>
-<script src="../../js/character-rig-scale-avatar-runtime.js?v=20261215statueNative1"></script>
-<script src="../../js/statue-native-avatar.js?v=20261215statueNative1"></script>
+<script src="../../js/statue-native-avatar.js?v=20261215statueHandSpecies2"></script>
 <script src="../../js/npc-avatar-preview-utils.js"></script>
 <script src="../../config/weapon-trust-visits.js?v=20261215statueRevival1"></script>
 <script src="../../js/combat/bandit-equipment-pools.js?v=20261215statueRevival1"></script>
 <script src="../../js/metal-armor-system.js?v=20261215statueRevival1"></script>
 <script src="../../js/combat/bandit-rank-wardrobe.js?v=20261215statueRevival1"></script>
+<!-- Gameplay hand bootstrap uses this same ordered species/rig loader. Load it after the portrait, hand and armor APIs so its registrations can bind all three. -->
+<script src="../../js/attachment-rig-latest-authored-snapshot.js?v=20261215perchAudit1"></script>
 <script>window.__hobunjiFurnitureAssetBase='../../assets/';</script>
 <script src="../../js/procedural-furniture.js?v=20261215statueRevival1"></script>
 </head>
@@ -178,9 +177,16 @@ async function loadRepositoryIndexes(){
        || !Array.isArray(assets.textures)||!Array.isArray(assets.toolSprites)
        || !Array.isArray(species.entries)||!bandits.clothingPool)throw Error('Repository indexes have an unexpected schema');
     assetIndex=assets;banditConfig=bandits;speciesIndex=species.entries;
-    fillSelect($('heroSpecies'),speciesIndex.map(entry=>({
-      value:entry.speciesId,label:entry.label||entry.speciesId
-    })),'Choose a species');
+    await window.HobunjiLatestAuthoredRigReady;
+    const definitions=await Promise.all(speciesIndex.map(entry=>indexedSpeciesDefinition(entry.speciesId)));
+    window.HobunjiStatueNativeAvatar.registerSpeciesParents(definitions);
+    const choices=speciesIndex.map(entry=>({value:entry.speciesId,label:entry.label||entry.speciesId}));
+    fillSelect($('heroSpecies'),choices,'Choose a species');
+    for(const option of $('heroSpecies').options){
+      if(!option.value)continue;
+      const reason=window.HobunjiStatueNativeAvatar.heroUnsupportedReason(option.value);
+      if(reason){option.disabled=true;option.textContent+=' — '+reason;}
+    }
     $('heroSpecies').value=speciesIndex.some(entry=>entry.speciesId==='mao-ao')?'mao-ao':speciesIndex[0]?.speciesId||'';
     $('generateHero').disabled=!$('heroSpecies').value;
     $('materialPreset').replaceChildren(...assets.textures.map(item=>
@@ -200,7 +206,8 @@ async function loadRepositoryIndexes(){
       value:id,label:animation.name||id
     })),'Neutral (no animation)');
     $('repoAnimation').add(new Option('Imported custom animation','custom'));
-    $('heroResult').textContent='Ready: '+speciesIndex.length+' indexed species, '+
+    const supported=Array.from($('heroSpecies').options).filter(option=>option.value&&!option.disabled).length;
+    $('heroResult').textContent='Ready: '+supported+' supported hero species / '+speciesIndex.length+' indexed, '+
       assets.textures.length+' materials, '+assets.toolSprites.length+' weapon sprites, '+
       registeredAnimations.size+' repository poses.';
     syncWeaponSummary();
@@ -229,6 +236,8 @@ function selectRepositoryAnimation(id){
 async function generateHero(){
   if(!assetIndex||!banditConfig)throw Error('Repository indexes are not loaded');
   const speciesId=$('heroSpecies').value;
+  const reason=window.HobunjiStatueNativeAvatar.heroUnsupportedReason(speciesId);
+  if(reason)throw Error('Cannot generate '+speciesId+': '+reason);
   const speciesDef=await indexedSpeciesDefinition(speciesId);
   const pools=window.HobunjiBanditEquipmentPools;
   const armory=window.MetalArmorSystem;
@@ -455,7 +464,7 @@ function makeStaticParts(front,back,head,backHead,profile,pose,finish,role,weapo
     p.push(part);
   }
   for(let i=0;i<weaponMasks.length;i++){
-    if(native&&!native.hasHands)throw Error('Selected native avatar has no hand attachment for weapons');
+    if(native&&!native.hasHands)throw Error('Native hand rig unavailable for '+native.frame.speciesId+'/'+(profile.fighter?.gender||'unknown')+'; check species registration diagnostics');
     const entry=weaponMasks[i];
     const defaultWeaponHeight=.37*entry.aspect;
     const weaponHeight=heroMode?Math.min(defaultWeaponHeight,bodyHeight*.9):defaultWeaponHeight;
@@ -502,6 +511,8 @@ async function makeProject(){
   const name=$('statueName').value.trim()||'Authored Statue';
   const role=$('materialRole').value,baseColor=$('statueTint').value,phase=animation?$('phase').value:'neutral';
   const pose=animation?.poses?.[phase]||{};
+  await window.HobunjiLatestAuthoredRigReady;
+  if(speciesIndex.some(entry=>entry.speciesId===npc.appearance.speciesId))window.HobunjiStatueNativeAvatar.registerSpeciesParents([await indexedSpeciesDefinition(npc.appearance.speciesId)]);
   await window.NpcAvatarPreview.ensurePortraitCosmetics({assetBase:'../../assets/',configBase:'../../config/'});
   const armorData=npc.metalArmorItems?.length
     ? (window.MetalArmorSystem?.decorateAvatarDataWithMetalArmor?.(npc,npc.metalArmorItems)||npc)
@@ -528,7 +539,7 @@ async function makeProject(){
   if(heroLoadout&&selectedRecord?.statueHeroLoadout)
     for(const weapon of weapons)weapon.offhand=weapon.path===heroLoadout.offhandPath;
   if(myGeneration!==generation)return null;
-  const native=window.HobunjiStatueNativeAvatar.assemble({THREE,npc,profile,front,back,baseHead});
+  const native=window.HobunjiStatueNativeAvatar.assemble({THREE,npc,profile,front,back,baseHead,requiresHands:weapons.length>0});
   const rig=native.frame;
   const sampledRig=window.HobunjiStatueRigSnapshot?.resolve?.({THREE,npc,profile,frame:rig});
   if(!sampledRig)throw Error('Shared Multi-Avatar rig snapshot could not be created');
@@ -732,6 +743,7 @@ window.__hobunjiStatueDebug=()=>{
     importedAnimation:animation?.name||null,phase:exportProject?.statueSource?.phase||null,
     sourceRig:exportProject?.statueSource?.sourceRig||null,
     nativeAssembly:exportProject?.statueSource?.nativeAssembly||null,
+    handRegistration:window.HobunjiStatueNativeAvatar?.handRegistration?.(selectedRecord?.appearance?.speciesId||records[Number($('npcSelect').value)]?.appearance?.speciesId)||null,
     authoredRig:exportProject?.statueSource?.rigSnapshot?{
       profileKey:exportProject.statueSource.rigSnapshot.profileKey,
       profileFound:exportProject.statueSource.rigSnapshot.rigProfileFound,

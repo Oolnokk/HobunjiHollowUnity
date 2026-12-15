@@ -86,10 +86,41 @@
     return {center:{x:(min.x+max.x)/2,y:(min.y+max.y)/2,z:(min.z+max.z)/2},
       dimensions:{x:Math.max(.001,max.x-min.x),y:Math.max(.001,max.y-min.y),z:Math.max(.02,max.z-min.z)}};
   }
-  function assemble({THREE,npc,profile,front,back,baseHead}){
+  // The portrait compositor reads species JSON, while the gameplay hand registry
+  // follows the runtime appearance parent table. Bridge only missing parents,
+  // preserving special donors registered by the game's shared species scripts.
+  function registerSpeciesParents(definitions){
+    const species=global.SCRATCHBONES_CONFIG?.game?.appearanceEditor?.species;
+    if(!species)throw Error('Shared appearance species registry is unavailable');
+    for(const def of definitions||[]){
+      if(!def?.speciesId||!def.parentSpecies||def.speciesId===def.parentSpecies)continue;
+      const current=species[def.speciesId]||{};
+      if(!current.parentSpecies)species[def.speciesId]={...current,parentSpecies:def.parentSpecies};
+    }
+  }
+  function handRegistration(speciesId){
+    const profiles=global.HobunjiHandModelProfiles;
+    const modelKey=profiles?.modelKeyForSpecies?.(speciesId)||null;
+    return {speciesId:speciesId||null,constructorReady:typeof global.ProceduralHandAttachments?.attach==='function',
+      modelKey,modelPath:profiles?.modelForSpecies?.(speciesId)?.glb||null,
+      parentSpecies:global.SCRATCHBONES_CONFIG?.game?.appearanceEditor?.species?.[speciesId]?.parentSpecies||null};
+  }
+  function heroUnsupportedReason(speciesId){
+    if(!speciesId)return 'choose a species';
+    // The editable humanoid exporter does not yet split compound/side-facing
+    // creature bodies into furniture surfaces. Do not offer a misleading hero.
+    if(speciesId==='omgurku'||speciesId==='nohuknuk')return 'compound body not yet supported';
+    const registration=handRegistration(speciesId);
+    if(!registration.constructorReady)return 'shared hand runtime unavailable';
+    return registration.modelKey&&registration.modelPath?null:'no authored hand model';
+  }
+  function assemble({THREE,npc,profile,front,back,baseHead,requiresHands=false}){
     const avatar=global.PNGPlaneAvatar,scale=global.HobunjiCharacterRigScale,legsApi=global.ProceduralLegAnimation;
     if(!avatar?.buildSinglePlaneAvatarModel||!scale?.applyToParent||!legsApi?.attach)throw Error('Shared gameplay avatar assembly dependencies are unavailable');
-    const speciesId=profile.fighter?.speciesId||npc.appearance.speciesId,gender=profile.fighter?.gender||npc.appearance.gender||'male';
+    const speciesId=npc.appearance.speciesId||profile.fighter?.speciesId,gender=profile.fighter?.gender||npc.appearance.gender||'male';
+    const registration=handRegistration(speciesId); // Used to distinguish missing registration from an unsupported rig.
+    if(!registration.constructorReady)throw Error('Shared ProceduralHandAttachments failed to load');
+    if(requiresHands&&!registration.modelKey)throw Error('No shared hand model registered for '+speciesId+' ('+(registration.parentSpecies||'no parent species')+')');
     const config=global.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar||{};
     const width=Number(config.worldModelWidth)||.9;
     const options={backCanvas:back,headCanvas:baseHead,profile,npcRecord:npc,appearance:npc.appearance,speciesId,gender,
@@ -99,6 +130,7 @@
     let legs=null,hands=null;
     try{
       const u=model.userData;
+      if(u.omgurkuComposite||u.bipedalMonster)throw Error('Editable statue export for '+speciesId+' needs compound-body support; use Statue Pose Bake for this rig');
       model.position.y=Number(u.portraitModelHeight)/2;floor.add(model);
       const child=avatar.childScaleFor?.(options);
       const rigScale=scale.scaleFor(speciesId,gender);
@@ -117,6 +149,7 @@
       if(legs&&state?.factor?.y>0)legsApi.syncScaleForParent?.(floor,(state.legLength||state.factor.y)/state.factor.y);
       legs?.update?.(0,0,false,null);
       hands=global.ProceduralHandAttachments?.attach?.(THREE,floor,{...limbOptions,handAttachY:u.handAttachY+(Number(u.hobunjiLegLengthPortraitOffsetY)||0)})||null;
+      if(requiresHands&&!hands)throw Error('Shared hand constructor rejected '+speciesId+'/'+gender+' (model '+registration.modelKey+')');
       hands?.useIdlePose?.();
       floor.updateMatrixWorld(true);
       const fit=.9/Math.max(.001,u.portraitModelWidth*Math.abs(floor.scale.x),u.portraitModelHeight*Math.abs(floor.scale.y));
@@ -152,5 +185,5 @@
         hasHands:!!hands,hasLegs:!!legs,source:skin?'PNGPlaneAvatar native skinned portrait':'PNGPlaneAvatar native rigid portrait'};
     }finally{hands?.dispose?.();legs?.dispose?.();floor.remove(model);avatar.disposeAvatarModel(model);}
   }
-  global.HobunjiStatueNativeAvatar=Object.freeze({assemble,pieceGeometry,boundsFor});
+  global.HobunjiStatueNativeAvatar=Object.freeze({assemble,pieceGeometry,boundsFor,registerSpeciesParents,handRegistration,heroUnsupportedReason});
 })(window);
