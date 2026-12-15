@@ -43,6 +43,7 @@
   const stancePreview=window.HobunjiGeometryStancePreview.create({THREE,docs,stanceSelect:$('labStance'),toolSelect:$('labStanceTool'),status:$('labStanceStatus'),hideWeapon:$('labHideWeapon')}); // Own the weapon, never write socket poses directly.
   void stancePreview.init();
   const lab=window.HobunjiCameraGeometryLab.mount({THREE,three,host:$('cameraGeometryLab'),renderer,scene}); // The lab owns group rotation (with the game's facing deadzone).
+  lab.stancePreview=stancePreview; // Live diagnostic access for browser smoke.
   // The game's frame order: facing, then the pre-render checkpoint (the hand driver's one pose solve, which its render-time
   // sentinel then reuses instead of re-solving), then lab experiments on that solved pose, then the draw.
   const scheduler=window.RuntimeFrameScheduler;
@@ -61,7 +62,7 @@
   }catch(error){status('Could not load game data: '+(error?.message||error));return;}
   if(document.readyState==='loading')await new Promise(resolve=>addEventListener('DOMContentLoaded',resolve,{once:true})); // The rig bootstrap applies the authored snapshot (portrait placement/scale, limbs) then.
   status('Loading authored rig profiles…');
-  await window.HobunjiLatestAuthoredRigReady;
+  await Promise.all([window.HobunjiLatestAuthoredRigReady,window.HobunjiSpeciesPoseScale?.ready,window.HobunjiCharacterDimensions?.ready]);
   const optionCache=cosmetics.optionCache;
   const pauldrons=[...new Set(optionCache.values())].filter(o=>o?.slot==='pauldron');
   const garmentName=o=>o.id==='none'?'None':(o.label||o.id)+(o.label&&o.label!==o.id?' ('+o.id+')':''); // Species variants share labels; the id tells them apart.
