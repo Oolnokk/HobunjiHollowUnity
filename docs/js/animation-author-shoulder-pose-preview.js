@@ -10,6 +10,33 @@
     return rig?.shoulderRest?.enabled && rig.shoulderRest.useSpline ? rig.shoulderRest : null;
   }
 
+  // Standalone editor has no initialized gameplay creature DB. These are the
+  // native Size classes of the authored shoulder-capable genotype families.
+  const nativeSmall = new Set(['drenkirra', 'drenkirra-den-mother', 'pingdort', 'skeeri', 'skeeri-small', 'tzatzul-hatchling']);
+  const nativeNonSmall = new Set(['gar-wolf','gar-wolf-alpha','gar-wolf-den-mother','dabinggi-hound','grehlr','grehlr-den-mother','uumkaoii','uumkaoii-wild','uumkaoii-wild-den-mother','puktuk','voorg-ass','voorg-ass-herd-mother','nelk','nazgraku','moot','moot-herd-mother','tzatzul','skeeri-medium','skeeri-large']);
+  function previewSizeClass(kind, genotype) {
+    // An unknown/non-genetic creature cannot be assumed to have a Small mutation.
+    if (!nativeSmall.has(kind) && !nativeNonSmall.has(kind)) return null;
+    return genotype?.sizeClass || (nativeSmall.has(kind) ? 'small' : 'medium');
+  }
+  function babyPoseFor(kind, genotype) {
+    return !!window.BabyAnimalHeadWarp?.isSmallSizeVariantPet?.(kind, genotype, 'shoulderPet', previewSizeClass);
+  }
+  function warpShoulderCanvas(source, kind) {
+    const warp = window.BabyAnimalHeadWarp;
+    const ratio = Math.min(1, Math.sqrt(1024 * 1024 / (source.width * source.height))); // Same 1MP ceiling as the gameplay shoulder texture.
+    let canvas = source;
+    if (ratio < 1) {
+      canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.floor(source.width * ratio));
+      canvas.height = Math.max(1, Math.floor(source.height * ratio));
+      const ctx = canvas.getContext('2d');
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+    }
+    return warp.applyToCanvas(canvas, kind);
+  }
+
   function clipShoulderSide(image, width, height, rest, keepRight) {
     const polygon = window.AnimalShoulderSpline?.separatorPolygon?.(width, height, rest, keepRight); // Gameplay owns separator geometry; this module only draws the correct art into it.
     if (!polygon?.length) throw new Error('The authored shoulder split separator is unavailable.');
@@ -30,7 +57,8 @@
   function create({ kind, genotype, THREE, sourceAvatar, modelWidth, modelHeight, actorName,
     isCurrent = () => true, onChange = () => {}, viewportCreaturePlanes = null } = {}) {
     const rest = authoredRestFor(kind); // The selected species' independently authored AFTER shoulder pose.
-    if (!rest || !sourceAvatar?.group || !THREE) return null;
+    const babyPose = babyPoseFor(kind, genotype); // Determined once per controller/size, never in the frame loop.
+    if ((!rest && !babyPose) || !sourceAvatar?.group || !THREE) return null;
     let requestedPose = 'source'; // Changes only editor presentation; never the underlying attachment transform.
     let posedAvatar = null; // Lazily built runtime-equivalent perched art, kept separate from the source mesh.
     let buildTask = null; // Coalesces repeated sync calls while an authored sprite is compositing.
@@ -45,10 +73,12 @@
       loading: !!buildTask,
       error: buildError?.message || null,
       sourceFrame: 'currently selected creature frame',
-      shoulderFrame: rest.splitFrame
+      shoulderFrame: rest?.splitFrame
         ? (rest.splitRightUsesIdle ? 'idle + idle split' : 'idle + run1 split')
-        : rest.useRun1 ? 'run1' : 'idle',
-      splitFrame: !!rest.splitFrame,
+        : rest?.useRun1 ? 'run1' : 'idle',
+      splitFrame: !!rest?.splitFrame,
+      hasSpline: !!rest,
+      babyPose,
     }); // Used by the Rig Coordinates status label without needing console access.
 
     function syncPlaneScale() {
@@ -71,6 +101,7 @@
     }
 
     function syncVisibility() {
+      if (disposed) return; // A superseded async build must not reveal the source over its replacement.
       syncPlaneScale(); // Keep the authored pose aligned with the CURRENT grip size, even after a live Small/Medium/Large edit.
       const showPose = !disposed && requestedPose === 'perched' && !!posedAvatar; // No unposed/perched double drawing.
       if (sourceAvatar.frontPlane) sourceAvatar.frontPlane.visible = !showPose;
@@ -87,15 +118,33 @@
       const compose = frame => renderer.composeFrame(kind, frame, genotype); // Gameplay's own genotype-aware idle/run1 sprite renderer.
       let posedCanvas;
       let foreground = null;
-      if (rest.splitFrame) {
-        const idle = await compose('idle');
-        const right = rest.splitRightUsesIdle ? idle : await compose('run1');
-        const width = idle?.width || right?.width, height = idle?.height || right?.height;
+      let spriteWarp = null; // The runtime mesh must follow the same pixel inverse mapping as its deformed texture.
+      const warp = window.BabyAnimalHeadWarp;
+      const idle = rest?.splitFrame || (babyPose && warp.maskModeForKind(kind) !== 'legacy-frame'
+          && (warp.scaleForKind(kind) > 1 || warp.shorteningForKind(kind) > 0)) ? await compose('idle') : null;
+      if (babyPose && idle && warp.maskModeForKind(kind) !== 'legacy-frame'
+          && (warp.scaleForKind(kind) > 1 || warp.shorteningForKind(kind) > 0)) {
+        if (!await warp.ensureIdleMask(kind, idle)) throw new Error(warp.debugSnapshot?.()?.lastMaskError || 'Baby head opacity mask unavailable.');
+      }
+      const deform = source => {
+        if (!babyPose) return source;
+        const result = warpShoulderCanvas(source, kind);
+        const abdomen = warp.abdomenForKind(kind);
+        const wantsWarp = warp.scaleForKind(kind) > 1 || warp.shorteningForKind(kind) > 0 || (abdomen?.enabled && abdomen.scale > 1);
+        if (wantsWarp && !warp.rigWarpForCanvas(result)) throw new Error(warp.debugSnapshot?.()?.lastError || 'Baby deformation unavailable.');
+        return result;
+      };
+      if (rest?.splitFrame) {
+        const left = deform(idle);
+        const right = rest.splitRightUsesIdle ? left : deform(await compose('run1'));
+        spriteWarp = babyPose ? warp.rigWarpForCanvas(right) : null;
+        const width = left?.width || right?.width, height = left?.height || right?.height;
         if (!width || !height) throw new Error('Shoulder-pose source frames have no dimensions.');
         posedCanvas = clipShoulderSide(right, width, height, rest, true); // The right half is the deformed background, as in gameplay.
-        foreground = clipShoulderSide(idle, width, height, rest, false); // The left half stays its separate foreground art.
+        foreground = clipShoulderSide(left, width, height, rest, false); // The left half stays its separate foreground art.
       } else {
-        posedCanvas = await compose(rest.useRun1 ? 'run1' : 'idle'); // Preserve the actual authored run1 stance where requested.
+        posedCanvas = deform(rest?.useRun1 ? await compose('run1') : idle || await compose('idle'));
+        spriteWarp = babyPose ? warp.rigWarpForCanvas(posedCanvas) : null;
       }
       if (!posedCanvas?.toDataURL) throw new Error('Could not compose the authored shoulder pose.');
       if (disposed || !isCurrent()) return null;
@@ -104,7 +153,8 @@
         modelWidth, modelHeight, creatureId: kind,
         name: actorName + '_perched_shoulder_pose',
       }); // Exact runtime head rig, both skinned planes and shoulder spline, never a 2D imitation.
-      if (!avatar.setShoulderRestEnabled?.(true)) {
+      if (spriteWarp) avatar.setAnimalSpriteWarp?.(spriteWarp); // Matches gameplay's texture/rig binding before activating the shoulder spline.
+      if (rest && !avatar.setShoulderRestEnabled?.(true)) {
         avatar.dispose?.();
         throw new Error('The animal did not build a deformable authored shoulder mesh.');
       }
@@ -164,8 +214,7 @@
           return null;
         }).finally(() => {
           buildTask = null;
-          syncVisibility();
-          onChange(status());
+          if (!disposed) { syncVisibility(); onChange(status()); }
         });
       }
       syncVisibility();
@@ -196,6 +245,6 @@
   }
 
   window.AnimationAuthorShoulderPosePreview = {
-    authoredRestFor, create,
+    authoredRestFor, babyPoseFor, create,
   };
 })();
