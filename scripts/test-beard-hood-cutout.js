@@ -958,10 +958,28 @@ assert(facewrap.tags.includes('hides-facial-hair')&&!facewrap.beardCutoutTopCone
 // Exercise the production tag and group-filtering logic with the authored mask definitions.
 const layeringSource=portrait.slice(portrait.indexOf('function getPortraitLayeringConfig()'),portrait.indexOf('function eyeAccessoryLayersAboveUnderHoodHat(')); // Shared tag helpers.
 const hiddenGroupSource=portrait.slice(portrait.indexOf('  const hiddenCosmeticGroups = new Set(['),portrait.indexOf('  const preBackLayers')); // Actual renderer decision.
-const beardHidden=new Function('window','hood','mask',layeringSource+
-  'const facialHair={},hairFront={},hairSide={},hairSideL={};'+
-  'const hoodHideFrontAndSideHair=false,hoodShowsFrontHair=false;\n'+hiddenGroupSource+
-  'return hiddenCosmeticGroups.has(facialHair);');
+const hiddenHairGroups=new Function('window','hood','mask','hat',layeringSource+
+  'const facialHair={},hairFront={},hairBack={},hairSide={},hairSideL={},resolvedFighter={};'+
+  'const resolveOptionLayers=option=>option?.layers||[];'+
+  'const hoodHideFrontAndSideHair=Boolean(resolveOptionLayers(hood).length);'+
+  'const hoodShowsFrontHair=hasPortraitTag(hood,"shows-front-hair");\n'+hiddenGroupSource+
+  'return {facialHair: hiddenCosmeticGroups.has(facialHair),hairFront: hiddenCosmeticGroups.has(hairFront),hairBack: hiddenCosmeticGroups.has(hairBack),hairSide: hiddenCosmeticGroups.has(hairSide),hairSideL: hiddenCosmeticGroups.has(hairSideL)};');
+const beardHidden=(window,hood,mask)=>hiddenHairGroups(window,hood,mask,null).facialHair;
+const visibleHat=id=>({id,layers:[{url:'hat.png'}]}); // Renderable synthetic layer; tests execute the actual shared renderer decision.
+for(const id of ['citywatch_helmet','replica_bzabag_helm','bowlkasa','riverlandskasa_low','riverlandskasa_tight','riverlandskasa_wide','old_highlands_kasa','future_hat']){
+  assert.deepEqual(hiddenHairGroups({},null,null,visibleHat(id)),{facialHair:false,hairFront:true,hairBack:false,hairSide:false,hairSideL:false},id+' only hides front hair by default');
+}
+for(const id of ['basic_headband','leather_headband','tangedcirclet','five_blossom_crown','appearance::hat::five_blossom_crown','future_circlet','future_headband']){
+  assert.equal(hiddenHairGroups({},null,null,visibleHat(id)).hairFront,false,id+' preserves front hair');
+}
+assert.equal(hiddenHairGroups({},null,null,{...visibleHat('crafted_instance'),originalId:'appearance::hat::tangedcirclet'}).hairFront,false,'decorated circlet preserves front hair');
+assert.equal(hiddenHairGroups({},null,null,null).hairFront,false,'removing a hat restores front hair');
+assert.equal(hiddenHairGroups({},null,null,visibleHat('none')).hairFront,false,'no-hat sentinel never hides hair');
+assert.equal(hiddenHairGroups({},null,null,{id:'unsupported_helmet',layers:[]}).hairFront,false,'unsupported art does not hide hair');
+assert.equal(hiddenHairGroups({},visibleHat('hood'),null,visibleHat('basic_headband')).hairFront,true,'ordinary hood still hides hair with an exempt hat');
+assert.equal(hiddenHairGroups({},{...visibleHat('hood'),tags:['shows-front-hair']},null,visibleHat('citywatch_helmet')).hairFront,true,'hat hides hair even with an open-fringe hood');
+assert.equal(hiddenHairGroups({},{...visibleHat('hood'),tags:['shows-front-hair']},null,visibleHat('basic_headband')).hairFront,false,'open-fringe hood and exempt hat keep hair visible');
+assert(portrait.includes('if (!hatHidesFrontHair(hat, resolvedFighter)) pushGroupRecords(hairFront);'),'sprite transform records omit the same hidden front hair');
 const layeringWindow={SCRATCHBONES_CONFIG:{game:{portrait:{layering:{hoodHidesFacialHairTag:'hides-facial-hair'}}}}}; // Production tag configuration.
 for(const animal of ['gar-wolf','grehlr',"uumkao'ii",'voorg-ass']){
   const mask=readCosmetic('docs/config/cosmetics/clothes/masks/festivalmask_'+animal+'.json'); // Actual wearable.
