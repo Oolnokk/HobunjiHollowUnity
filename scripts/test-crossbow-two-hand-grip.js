@@ -37,13 +37,13 @@ for (const key of ['crossbow', 'scatterbow']) {
 grips.replace(old);
 assert.equal(grips.data.tools.hatchet.primaryGrip.position.z, 0.123, 'migration does not reset unrelated weapons');
 for (const [key, z] of [['crossbow', -0.11], ['scatterbow', -0.1]]) {
-  for (const alias of [key, key + 'Loaded', key + '-loaded', key + '-bronze']) {
+  for (const alias of [key, key + 'Loaded', key + '-loaded', key + '-tinbronze']) {
     for (const contextName of ['melee', 'ranged']) {
       const grip = grips.authoredPrimaryGripForTool(alias, contextName);
       assert.deepEqual(plain(grip.position), { x: -0.04, y: -0.04, z });
       assert.deepEqual(plain(grip.rotationDeg), { pitch: 90, yaw: -90, roll: 0 });
       assert.equal(grips.secondaryGripForTool(alias, contextName), null, alias + ' has no offhand rail grip');
-      assert.equal(grips.twoHandGripStateForTool(alias, contextName), null);
+      assert.equal(grips.secondaryGripSpanForTool(alias, contextName), null);
       assert.equal(grips.weaponHandModeForTool(alias), 'single');
     }
   }

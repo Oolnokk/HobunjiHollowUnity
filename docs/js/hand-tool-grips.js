@@ -4811,7 +4811,7 @@
       primaryGrip: authoredPrimaryGripForTool(toolKey, currentGripContext()),
       primaryGripSpan: primaryGripSpanForTool(toolKey, currentGripContext()),
       primaryTarget: primaryGripForTool(toolKey, currentGripContext(), identity),
-      latestChange: 'Long-haft 1H grips are centered on measured wood/tan sprite sections; melee 2H ranges stay paired around that fixed grip.',
+      latestChange: SINGLE_HAND_BOWS.has(toolKey) ? 'Crossbow and scatterbow use the exported fixed 1H grip; offhand rail attachment disabled.' : 'Long-haft 1H grips are centered on measured wood/tan sprite sections; melee 2H ranges stay paired around that fixed grip.',
       secondaryGripSpan: secondaryGripSpanForTool(toolKey, currentGripContext()),
       weaponHandMode: weaponHandModeForTool(toolKey),
       authoredPoseFlags: inAttackEditor() ? editorSecondaryGripStateSnapshot() : null,
