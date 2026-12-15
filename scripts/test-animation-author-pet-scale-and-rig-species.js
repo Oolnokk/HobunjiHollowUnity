@@ -407,4 +407,110 @@ assert.equal(validated.anchors.shoulderPerch.scale.x, 1.2);
 assert.equal(validated.anatomy.portraitScale, 1.18);
 assert.match(author, /if \(useGameplayRig\) prepareGameplayRigProfile\(avatar\.exportNpc\.appearance\)/);
 
+
+// History is driven by authored values, not selection, camera or derived diagnostics.
+// Exercise the actual editor history capture/step helpers rather than a duplicate model.
+const historyStart = author.indexOf('function rigHistoryFieldsV1515(');
+const historyEnd = author.indexOf('function queueUndoSnapshotV1515(', historyStart);
+const stepStart = author.indexOf('async function stepAnimationHistoryV1515(');
+const stepEnd = author.indexOf('const baseAnimationUiTemplateV1515', stepStart);
+assert(historyStart > 0 && historyEnd > historyStart && stepStart > 0 && stepEnd > stepStart);
+const historyAnchor = x => ({ position: { x, y: .5, z: .03 }, rotationDeg: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 } });
+const historySpecies = 'mashtzarr::male';
+const historyScene = {
+  mode: 'rig', attachmentRigSchema: 'rig-fixture', selectedActorId: 'one',
+  undoHistory: { byMode: { rig: [], multi: [], single: [] }, redoByMode: { rig: [], multi: [], single: [] }, limit: 12, byteLimit: 8 * 1024 * 1024 },
+  attachmentRigProfiles: { characters: { [historySpecies]: { anchors: { shoulderPerch: historyAnchor(.1) }, anatomy: { portraitScale: 1.18, version: 2 }, posteriorRule: { heightPercentFromFloor: 34, heightPercentOffset: -20 } } }, creatures: {} },
+};
+const historyProfile = () => historyScene.attachmentRigProfiles.characters[historySpecies];
+let restoreShouldFail = false;
+const historyButtons = Object.fromEntries(['maaUndoBtn', 'maaRedoBtn'].map(id => [id, { detail: {}, setAttribute() {}, querySelector() { return this.detail; } }]));
+const historyScope = {
+  animationAuthor: historyScene, state: { three: { ready: true } },
+  structuredCloneSafe: value => JSON.parse(JSON.stringify(value)),
+  $: id => historyButtons[id], clearTimeout() {}, log() {}, setStatus() {},
+  async restoreUndoSnapshotV1515(entry) {
+    if (restoreShouldFail) throw new Error('fixture restore failure');
+    historyScene.attachmentRigProfiles = JSON.parse(entry.text).profiles;
+  },
+};
+const historyApi = vm.runInNewContext(author.slice(historyStart, historyEnd) + '\n' + author.slice(stepStart, stepEnd)
+  + '\n({ captureUndoSnapshotV1515, undoAnimationAuthorV1515, redoAnimationAuthorV1515, rigHistoryFieldsV1515 });', historyScope);
+(async () => {
+  assert(historyApi.captureUndoSnapshotV1515());
+  assert.equal(historyButtons.maaUndoBtn.disabled, true);
+  historyProfile().anchors.shoulderPerch.position.x = .2;
+  assert(historyApi.captureUndoSnapshotV1515());
+  assert.match(historyButtons.maaUndoBtn.detail.textContent, /0\.2 → 0\.1/);
+  historyProfile().posteriorRule.heightPercentOffset = -25; // Derived from floor percentage, not independently authored.
+  historyScene.selectedActorId = 'another-preview';
+  assert.equal(historyApi.captureUndoSnapshotV1515(), false);
+  assert.equal(historyScene.undoHistory.byMode.rig.length, 2);
+  assert(await historyApi.undoAnimationAuthorV1515());
+  assert.equal(historyProfile().anchors.shoulderPerch.position.x, .1);
+  assert.match(historyButtons.maaRedoBtn.detail.textContent, /0\.1 → 0\.2/);
+  assert.equal(historyScene.selectedActorId, 'another-preview');
+  assert(await historyApi.redoAnimationAuthorV1515());
+  assert.equal(historyProfile().anchors.shoulderPerch.position.x, .2);
+  assert(await historyApi.undoAnimationAuthorV1515());
+  // A no-op metadata/selection change does not discard Redo.
+  historyProfile().posteriorRule.heightPercentOffset = -30;
+  historyApi.captureUndoSnapshotV1515();
+  assert.equal(historyScene.undoHistory.redoByMode.rig.length, 1);
+  assert(await historyApi.redoAnimationAuthorV1515());
+  restoreShouldFail = true;
+  assert.equal(await historyApi.undoAnimationAuthorV1515(), false);
+  assert.equal(historyScene.undoHistory.byMode.rig.length, 2);
+  assert.equal(historyScene.undoHistory.redoByMode.rig.length, 0);
+  restoreShouldFail = false;
+  assert(await historyApi.undoAnimationAuthorV1515());
+  historyProfile().anchors.shoulderPerch.position.x = .3;
+  historyApi.captureUndoSnapshotV1515();
+  assert.equal(historyScene.undoHistory.redoByMode.rig.length, 0, 'new edits discard the old future');
+  historyProfile().anchors.shoulderPerch.position.x = .4; // Pending edit not yet captured.
+  assert(await historyApi.undoAnimationAuthorV1515());
+  assert.equal(historyProfile().anchors.shoulderPerch.position.x, .3, 'shortcut flushes pending numeric edits');
+  assert(await historyApi.redoAnimationAuthorV1515());
+  assert.equal(historyProfile().anchors.shoulderPerch.position.x, .4);
+  assert.equal(historyScene.undoHistory.byMode.multi.length, 0);
+  assert.equal(historyScene.undoHistory.redoByMode.single.length, 0);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+
+const rigRestoreStart = author.indexOf('async function restoreRigHistoryV1515(');
+const rigRestoreEnd = author.indexOf('async function restoreUndoSnapshotV1515(', rigRestoreStart);
+assert(rigRestoreStart > 0 && rigRestoreEnd > rigRestoreStart);
+const rigRestoreScene = {
+  attachmentRigProfiles: { characters: { [historySpecies]: { anatomy: { portraitScale: 1 } } }, creatures: {} },
+  rig: { selectedAnchor: 'leftHandShoulder' },
+  actors: [{ id: 'npc', source: { type: 'npc', appearance: { speciesId: 'mashtzarr', gender: 'male' } } },
+    { id: 'pet', randomRigShoulderPreview: true, targetId: 'npc', source: { type: 'creature', kind: 'grehlr' }, creatureSizeClass: 'small' }],
+};
+let historyRebuilds = 0, historyPet;
+const rigRestoreApi = vm.runInNewContext(author.slice(rigRestoreStart, rigRestoreEnd) + '\nrestoreRigHistoryV1515;', {
+  animationAuthor: rigRestoreScene, selectedAnimationActor: () => rigRestoreScene.actors[0],
+  characterRigProfileKey: () => historySpecies, structuredCloneSafe: value => JSON.parse(JSON.stringify(value)),
+  applyAttachmentRigAnatomyLibraryV1530() {}, syncCreatureTransformGroundOffsetsFromRigV1544() {},
+  prepareGameplayRigProfile() {}, applyAttachmentRigProfileToActor() {}, applyCreatureSizeClass() {},
+  async rebuildRigNpcForBodyScaleV1531(actor) { historyRebuilds++; return actor; },
+  async previewRandomRigShoulderPet(actor, kind) { historyPet = kind; },
+  syncShoulderPetPreviewFacingV1548() {}, window: {},
+  // Deliberately no importAttachmentRigLibrary: historical import migrations are not history restoration.
+});
+(async () => {
+  const exact = { characters: { [historySpecies]: { anatomy: { portraitScale: 1 }, anchors: { shoulderPerch: historyAnchor(.13) } } }, creatures: {} };
+  await rigRestoreApi({ profiles: exact });
+  assert.equal(historyRebuilds, 0, 'anchor-only undo must not rebuild the NPC');
+  assert.equal(rigRestoreScene.attachmentRigProfiles.characters[historySpecies].anchors.shoulderPerch.position.x, .13);
+  exact.characters[historySpecies].anatomy.portraitScale = 1.2;
+  await rigRestoreApi({ profiles: exact });
+  assert.equal(historyRebuilds, 1, 'anatomy undo must await the native rebuild');
+  assert.equal(historyPet, 'grehlr');
+  assert.equal(rigRestoreScene.rig.selectedAnchor, 'leftHandShoulder');
+  assert.notStrictEqual(rigRestoreScene.attachmentRigProfiles, exact);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+
+assert.match(author, /id="maaRedoBtn"/);
+assert.match(author, /if \(key === 'y' \|\| event.shiftKey\) redoAnimationAuthorV1515\(\)/);
+assert.match(author, /else undoAnimationAuthorV1515\(\)/);
+
 console.log('PASS: 14 new rig species/variants, native art, default perch selection, validated persisted shoulder multiplier and author JS syntax (' + present.size + ' PNGs).');
