@@ -31,7 +31,7 @@
   // hand socket sync) can read it without triggering that recompute.
   let lastBakedHolderMatrixWorld = null;
 
-  const STANCE_CONFIG_URL = 'config/combat/weapon-idle-stances.json?v=20261212shoulderRest9';
+  const STANCE_CONFIG_URL = 'config/combat/weapon-idle-stances.json?v=20261215hatchetPivot75';
   const STANCE_LOCAL_STORAGE_KEY = 'hobunji.weaponIdleStances.v1';
   // The pose schema, the legacy rest poses and the stance-baking policy (power,
   // spacing, Neutral handedness) are window.SharedAttackPose's, shared with
@@ -57,7 +57,7 @@
     torchHold: Object.freeze({"x":-0.15,"y":0.1472916715500817,"z":0.198510001727785,"pitch":-90,"yaw":0,"bodyYaw":0,"roll":-15,"scale":0.68,"headRelative":false,"bodySink":0,"flailLengthScale":1,"shoulderAim":{"grip":true,"palmNormal":true},"secondaryGrip":{"enabled":false,"percent":50,"primaryPercent":50},"dualWield":{"enabled":false},"offhandIdle":{"enabled":false},"elbows":{"left":{"x":0,"y":-0.10531282069027048,"z":0.04110563392716065},"right":{"x":0.002670316618150828,"y":-0.06015679313571905,"z":0.03473534109483975}},"worldUpright":true}), // Upright artwork, regardless of player yaw.
     topHeavyTool: Object.freeze({ x: 0.21, y: -0.12, z: -0.08, pitch: 17, yaw: -49, bodyYaw: -8, roll: -96 }),
     longHaftedTool: Object.freeze({ x: 0.21, y: -0.12, z: -0.08, pitch: 17, yaw: -49, bodyYaw: -8, roll: -96 }),
-    heavyWeapon: Object.freeze({ x: -0.03, y: 0.27, z: 0.02, pitch: -23, yaw: 104, bodyYaw: -15, roll: 89, shoulderRested: true, shoulderPivotPercent: 70 }),
+    heavyWeapon: Object.freeze({ x: -0.03, y: 0.27, z: 0.02, pitch: -23, yaw: 104, bodyYaw: -15, roll: 89, shoulderRested: true, shoulderPivotPercent: 75 }),
     lightWeapon: Object.freeze({ x: -0.09, y: 0, z: -0.04, pitch: 37, yaw: -68, bodyYaw: -40, roll: -114, flailLengthScale: 0.6 }),
     dualWieldMain: Object.freeze({ x: -0.09, y: 0, z: -0.04, pitch: 37, yaw: -68, bodyYaw: -40, roll: -114, flailLengthScale: 0.6 }),
     dualWieldOffhand: Object.freeze({ x: 0.13, y: -0.04, z: 0.1, pitch: 37, yaw: 68, bodyYaw: -40, roll: 114 }),

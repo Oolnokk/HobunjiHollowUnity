@@ -529,7 +529,7 @@
       "a": -0.33333,
       "b": 0.54111,
       "heightFraction": 1.5092375950215045,
-      "minSegmentScale": 0.65,
+      "minSegmentScale": 0.85,
       "segments": [
         {
           "a": -0.20336,
@@ -3536,6 +3536,9 @@
       for(const [key,scale] of Object.entries({hachututorchstaff:1,dagger:.75,fishingmace:.9}))if(next.tools[key])next.tools[key].toolScale=scale;
     }
     next.groundGeometryPreset=GROUND_GEOMETRY_PRESET;
+    // Upgrade only the hatchet band limit; preserve all measured geometry and other weapons.
+    if (next.hatchetBandPreset !== 'hatchet-band-minimum-85-v1' && next.tools.hatchet?.lengthProfile) next.tools.hatchet.lengthProfile.minSegmentScale = AUTHORED_GROUND_PROFILES.hatchet.minSegmentScale;
+    next.hatchetBandPreset = 'hatchet-band-minimum-85-v1';
     if (resetFluteGrip) next.tools.flute = clone(DEFAULT_DATA.tools.flute); // One-time targeted replacement preserves every unrelated tool, including unsaved drafts.
     for (const [toolKey, entry] of Object.entries(next.tools)) {
       if (!entry || typeof entry !== 'object') continue;

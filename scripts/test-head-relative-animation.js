@@ -275,8 +275,8 @@ console.log('head-relative animation anchors and reused samples PASS');
  {
    const rad=n=>n*Math.PI/180;
    const near=(a,b,message)=>assert(Math.abs(a-b)<2e-7,message+' ('+a+' vs '+b+')');
-   assert.equal(attach.shoulderPivotPercent(undefined),70,'default Heavy pivot is 70 percent');
-   assert.equal(attach.shoulderPivotPercent(NaN),70,'invalid pivot falls back to authored default');
+   assert.equal(attach.shoulderPivotPercent(undefined),75,'default Heavy pivot is 75 percent');
+   assert.equal(attach.shoulderPivotPercent(NaN),75,'invalid pivot falls back to authored default');
    assert.equal(attach.shoulderPivotPercent(100),100,'explicit shoulder endpoint stays valid');
    assert.equal(attach.shoulderPivotPercent(-5),0,'pivot clamps to left endpoint');
    assert.equal(attach.shoulderPivotPercent(125),100,'pivot clamps to right endpoint');

@@ -150,7 +150,7 @@ canvas{display:block;width:100%;height:100%}
     <div class="help">Use the visible head as the XYZ origin. Offsets bypass arm/orbit scaling; ranged aim pivots at the head.</div>
     <div class="field"><label>Preview held sprite / weapon</label><select id="toolSpriteSelect"></select></div>
     <label class="fieldRow" id="shoulderRestedRow" style="display:none"><input type="checkbox" id="shoulderRested" style="width:auto">Shoulder rested (head-plane limit)</label>
-    <div class="field" id="shoulderPivotRow" style="display:none"><label>Shoulder pivot <span id="shoulderPivotVal">70%</span></label><input type="range" id="shoulderPivot" min="0" max="100" step="1" value="70"><div class="help">0% left shoulder · 50% midpoint · 100% right shoulder. Cyan is the live skinned shoulder; yellow is the fixed material point on the haft. They coincide during live preview. Saved with this animation.</div></div>
+    <div class="field" id="shoulderPivotRow" style="display:none"><label>Shoulder pivot <span id="shoulderPivotVal">75%</span></label><input type="range" id="shoulderPivot" min="0" max="100" step="1" value="75"><div class="help">0% left shoulder · 50% midpoint · 100% right shoulder. Cyan is the live skinned shoulder; yellow is the fixed material point on the haft. They coincide during live preview. Saved with this animation.</div></div>
     <div class="field" id="shoulderLeadRow" style="display:none"><label>Shoulder rotation lead <span id="shoulderLeadVal">5°</span></label><input type="range" id="shoulderLead" min="0" max="30" step="1" value="5"></div>
     <label class="fieldRow"><input type="checkbox" id="worldUpright" style="width:auto">World-up idle rotation (artwork points vertically)</label>
     <div class="help">Align the actual sprite with world +Y at idle, independent of body facing. Saved with the animation and shared with gameplay.</div>
@@ -370,13 +370,13 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/rig-transform-dump.js?v=20261029rigdump1"></script>
 <script src="../../js/held-ground-pose.js?v=20261210hdddcfe7"></script>
 <script src="../../js/weapon-geometry-author.js?v=20261127h5626b5b"></script>
-<script src="../../js/held-action-animations.js?v=20261215bowGripExport6"></script>
+<script src="../../js/held-action-animations.js?v=20261215hatchetPivot75"></script>
 <script src="../../js/kurraya-instrument.js?v=20261127idleMainMerge1"></script>
 <!-- Shared attack-pose math (window.SharedAttackPose): the SAME timeline, rest poses and mirroring rule the game plays for the player and every enemy. -->
 <script src="../../config/portrait-mouth-points.js?v=20261025mouth1"></script>
 <script src="../../js/attack-editor-mouth-point.js?v=20261025mouth1"></script>
 <script src="../../js/shoulder-pet-attachment-runtime.js?v=20261213h1022d31"></script>
-<script src="../../js/combat/shared-attack-pose.js?v=20261215shoulderRestParity1"></script>
+<script src="../../js/combat/shared-attack-pose.js?v=20261215hatchetPivot75"></script>
 <script src="../../js/combat/melee-pose-spacing.js?v=20260920spacing2"></script>
 <script src="../../js/combat/attack-pose-templates.js?v=20261210quickAimAudit1"></script>
 <script src="../../js/combat/combo-maneuvers.js?v=20261213comboBalance1"></script>
@@ -2098,7 +2098,7 @@ const TOOL_PRESETS = [
   // Exact weapon-slot Neutral stances from weapon-idle-stances.json. These
   // are distinct from the same sprites' ordinary farming-tool rests.
   { id: 'heavy_weapon_idle', label: 'Heavy Weapon — Idle (still)', style: 'sweep', toolKey: 'hatchet', still: true,
-    neutral: { ...defaultPose(-0.03, 0.27, 0.02, -23, 104, -15, 89), shoulderRested: true, shoulderPivotPercent: 70 },
+    neutral: { ...defaultPose(-0.03, 0.27, 0.02, -23, 104, -15, 89), shoulderRested: true, shoulderPivotPercent: 75 },
     windup: defaultPose(-0.03, 0.27, 0.02, -23, 104, -15, 89), strike: defaultPose(-0.03, 0.27, 0.02, -23, 104, -15, 89),
     windupFrac: 0.16, strikeFrac: 0.28 },
   { id: 'light_weapon_idle', label: 'Light Weapon — Idle (still)', style: 'thrust', toolKey: 'pickshovel', still: true,

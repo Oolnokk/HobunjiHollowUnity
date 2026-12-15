@@ -740,8 +740,8 @@
     return Number.isFinite(n)?Math.max(0,Math.min(30,n)):5;
   }
   function shoulderPivotPercent(value) {
-    const n=Number(value ?? 70);
-    return Number.isFinite(n)?Math.max(0,Math.min(100,n)):70;
+    const n=Number(value ?? 75);
+    return Number.isFinite(n)?Math.max(0,Math.min(100,n)):75;
   }
   function shoulderPlaneClearance(dot) {
     return -Math.asin(Math.max(-1,Math.min(1,dot)));

@@ -143,7 +143,7 @@
     "harlyao-longsword":{"shorteningBands":[{"x0":152.235,"x1":238.455,"y0":495.125,"y1":683.945}],"minShorteningScale":0.65},
     "war-cleaver":{"shorteningBands":[{"x0":145.044,"x1":276.183,"y0":487.934,"y1":834.992}],"minShorteningScale":0.65},
     "warhammer":{"shorteningBands":[{"x0":139.662,"x1":256.419,"y0":457.361,"y1":887.147}],"minShorteningScale":0.75},
-    "hatchet":{"shorteningBands":[{"x0":130.68,"x1":261.81,"y0":418.976,"y1":967.445}],"minShorteningScale":0.65},
+    "hatchet":{"shorteningBands":[{"x0":130.68,"x1":261.81,"y0":418.976,"y1":967.445}],"minShorteningScale":0.85},
     "hoe":{"shorteningBands":[{"x0":132.471,"x1":254.628,"y0":462.752,"y1":869.165}],"minShorteningScale":0.65},
     "kylie":{"shorteningBands":[{"x0":87.561,"x1":401.931,"y0":430.388,"y1":921.311}],"minShorteningScale":0.65},
     "pick-shovel":{"shorteningBands":[{"x0":155.826,"x1":238.455,"y0":349.469,"y1":836.792}],"minShorteningScale":0.65},
@@ -160,6 +160,8 @@
   }
   let config = global.MODULAR_WEAPON_CONFIG; // Current authored attachment data.
   seedDonorBands(config);
+  if(config.shafts?.hatchet)config.shafts.hatchet.minShorteningScale=DONOR_BANDS.hatchet.minShorteningScale;
+  config.hatchetBandPreset='hatchet-band-minimum-85-v1'; // Preserve later Foundry edits after this narrow migration.
   let headKeys = new WeakMap(Object.entries(config.heads).map(([key,head])=>[head,key])); // Resolve pair-only mount mode for object-based matching calls.
   let revision = 0; // Discards stale preview renders after edits.
   let draftPersistence = {ok:null,error:null}; // Last attempted browser save; independent of the live validated rig.
@@ -972,6 +974,8 @@
       }
     }
     next.donorBandPreset=DONOR_BAND_PRESET;
+    if(incoming.hatchetBandPreset!=='hatchet-band-minimum-85-v1'&&next.shafts?.hatchet)next.shafts.hatchet.minShorteningScale=DONOR_BANDS.hatchet.minShorteningScale;
+    next.hatchetBandPreset='hatchet-band-minimum-85-v1';
     next.recipes = cleanRecipes(Object.hasOwn(incoming, 'recipes') ? incoming.recipes : reference.recipes);
     config = next;
     headKeys = new WeakMap(Object.entries(config.heads).map(([key,head])=>[head,key]));
