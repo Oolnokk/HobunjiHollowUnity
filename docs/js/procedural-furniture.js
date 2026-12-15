@@ -744,7 +744,7 @@
     }
     const inkBarrier=options.preserveInk!==false&&colored>0;
     const visited=new Uint8Array(pixels); // 1 painted/visited; 2 transparent/ink barrier.
-    const labels=new Int32Array(pixels).fill(-1); // Keeps animal fill confined to each independent source-art cell.
+    let regionBytes=new Uint8ClampedArray(0); // Reusable packed RGBA scratch for the current connected cell.
     const queue=new Int32Array(pixels); // Reused bounded flood-fill queue across all regions.
     let regions=0,largest=0,tiny=0,painted=0;
     const eligible=index=>{
@@ -756,20 +756,20 @@
       if(visited[start])continue;
       if(!eligible(start)){visited[start]=2;continue;}
       let tail=1;
-      queue[0]=start;visited[start]=1;labels[start]=regions;
+      queue[0]=start;visited[start]=1;
       for(let head=0;head<tail;head++){
         const index=queue[head],y=Math.floor(index/width),x=index-y*width;
         const push=neighbour=>{
           if(visited[neighbour])return;
           if(!eligible(neighbour)){visited[neighbour]=2;return;}
-          visited[neighbour]=1;labels[neighbour]=regions;queue[tail++]=neighbour;
+          visited[neighbour]=1;queue[tail++]=neighbour;
         };
         if(x>0)push(index-1);
         if(x+1<width)push(index+1);
         if(y>0)push(index-width);
         if(y+1<height)push(index+width);
       }
-      const label=regions++;
+      regions++;
       largest=Math.max(largest,tail);
       if(tail<=4)tiny++;
       painted+=tail;
@@ -781,11 +781,21 @@
           output[p]=baseRgb[0];output[p+1]=baseRgb[1];output[p+2]=baseRgb[2];
         }
       }else{
-        const belongs=index=>labels[index>>2]===label;
-        const shadeReference=colorFill.createShadeReference(source,belongs,{includeNearWhite:true});
-        colorFill.shadeFillPixels(output,baseRgb,{
-          sourceData:source,applyPredicate:belongs,shadeReference,includeNearWhite:true
-        });
+        // Pack only this cell's pixels. The canonical ColorFill still chooses
+        // the brightest pixel and applies the exact same shading arithmetic.
+        // Total raster work is linear in pixel count, not pixels × regions.
+        const bytes=tail*4;
+        if(regionBytes.length<bytes)regionBytes=new Uint8ClampedArray(Math.min(pixels*4,Math.max(bytes,regionBytes.length*2)));
+        const cell=regionBytes.subarray(0,bytes);
+        for(let j=0;j<tail;j++){
+          const p=queue[j]*4,q=j*4;
+          cell[q]=source[p];cell[q+1]=source[p+1];cell[q+2]=source[p+2];cell[q+3]=source[p+3];
+        }
+        colorFill.shadeFillPixels(cell,baseRgb,{includeNearWhite:true});
+        for(let j=0;j<tail;j++){
+          const p=queue[j]*4,q=j*4;
+          output[p]=cell[q];output[p+1]=cell[q+1];output[p+2]=cell[q+2];
+        }
       }
     }
     // Overlay is deliberately processed only *after* the individual cell

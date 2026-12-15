@@ -51,7 +51,7 @@
     entries.delete(entry);
     entry.figure && window.FestivalAncestorFigures?.disposeFigure?.(entry.figure);
     entry.visual?.parent?.remove?.(entry.visual);
-    for(const mesh of entry.legacy || []) mesh.visible = true;
+    for(const [mesh,visible] of entry.legacy || []) mesh.visible = visible;
     if(entry.group?.userData?.ghostArmyKeyStatue===entry){
       delete entry.group.userData.ghostArmyKeyStatue;
       delete entry.group.userData.ghostArmyStatueInfo; // An abandoned Burden must not report the old soldier as visually present.
@@ -75,16 +75,27 @@
     const isReady=image=>Number(image?.naturalWidth||image?.width)>0
       &&Number(image?.naturalHeight||image?.height)>0&&image?.complete!==false; // Reject a still-loading HTMLImageElement even if its width attribute is set.
     let image=definition?.modular ? null : livePlane?.material?.map?.image; // A modular weapon's blank initial composition canvas is not final authored art.
-    if(!isReady(image)&&definition?.sprite) {
-      image=await new Promise(resolve=>{
-        const candidate=new Image();
-        candidate.onload=()=>resolve(candidate);
-        candidate.onerror=()=>resolve(null);
-        candidate.src=definition.sprite;
-      });
-    }
-    if(!isReady(image))return null;
-    return window.HobunjiStatueCarving.weaponMask(image,definition?.sprite||spec.shapeKey+'.png');
+    const path=definition?.sprite||spec.shapeKey+'.png'; // Source identity used by the frozen weapon piece.
+    const tryMask=candidate=>{
+      if(!isReady(candidate))return null;
+      try{return window.HobunjiStatueCarving.weaponMask(candidate,path);}
+      catch(error){
+        // A shared texture may not be canvas-readable (e.g. a CDN redirect).
+        lastError='Weapon silhouette: '+String(error?.message||error);
+        return null;
+      }
+    };
+    const existing=tryMask(image);
+    if(existing)return existing;
+    if(!definition?.sprite)return null;
+    image=await new Promise(resolve=>{
+      const candidate=new Image();
+      candidate.crossOrigin='anonymous'; // Set before src for redirected GitHack assets.
+      candidate.onload=()=>resolve(candidate);
+      candidate.onerror=()=>resolve(null);
+      candidate.src=definition.sprite;
+    });
+    return tryMask(image);
     } finally {
       tool?.traverse?.(node=>{ // Temporary held-tool meshes are never part of the static world sculpture.
         if(!node.isMesh)return;
@@ -111,7 +122,7 @@
   async function decorate(group,spec) {
     if(!group?.isObject3D||!spec?.roster?.appearance)return false;
     dispose(group);
-    const entry={group,spec,legacy:[...group.children],visual:null,figure:null,disposed:false};
+    const entry={group,spec,legacy:group.children.map(mesh=>[mesh,mesh.visible]),visual:null,figure:null,disposed:false};
     entries.add(entry);
     group.userData ||= {};
     group.userData.ghostArmyKeyStatue=entry;
@@ -138,7 +149,7 @@
       if(!fitSculpture(THREE,display))throw new Error('Could not measure Harlyao soldier portrait bounds');
       if(entry.disposed)return false;
       group.add(display);entry.visual=display;
-      for(const original of entry.legacy)original.visible=false; // No abstract primitive statue shows through the carved soldier.
+      for(const [original] of entry.legacy)original.visible=false; // No abstract primitive statue shows through the carved soldier.
       group.userData.ghostArmyStatueInfo={
         species:spec.roster.appearance.speciesId,weaponShape:spec.shapeKey,
         clothing:[...(spec.roster.equippedCosmetics||[])],size:display.userData.ghostArmyCarvingSize,

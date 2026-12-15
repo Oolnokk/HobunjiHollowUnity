@@ -55,6 +55,7 @@ const hostileDressCalls=[]; // Checks the same pants, Temper/armor and dye finis
 const companionStates=new Map(); // Mobile Dev Companion owns the visible diagnostics provider.
 const disposed=[]; // Asynchronous cancellation cannot resurrect a destroyed burden.
 const spriteLoads=[]; // Every fallback must use an existing authored weapon PNG rather than silently omit the soldier's weapon.
+let taintSharedWeapon=false; // Simulates a shared image whose pixels cannot be read.
 let textureReady=true; // Switch to missing texture to verify portrait-only failure tolerance.
 let deferredFigure=null; // Simulates a portrait arriving after the statue has been recalled.
 const makeFigure=()=>({model:Object.assign(new Group(),{userData:{handAttachX:-.2,handAttachY:.25}}),
@@ -101,12 +102,12 @@ const window={
     },
   },
   FestivalAncestorFigures:artist,
-  HobunjiStatueCarving:{weaponMask(image,path){assert(image.width>0);return {path,width:image.width,height:image.height,aspect:image.height/image.width,mask:'data:image/png;base64,fixture'};}},
+  HobunjiStatueCarving:{weaponMask(image,path){if(taintSharedWeapon&&image.width===32)throw Error('tainted canvas');assert(image.width>0);return {path,width:image.width,height:image.height,aspect:image.height/image.width,mask:'data:image/png;base64,fixture'};}},
 };
 const diagnostics={warn(){}};
 vm.runInNewContext(source,{window,document,console:diagnostics,Image:class {
   constructor(){this.width=60;this.height=120;this.naturalWidth=60;this.naturalHeight=120;this.complete=true;}
-  set src(url){spriteLoads.push(url);this.onload?.();}
+  set src(url){assert.equal(this.crossOrigin,'anonymous','CORS must be set before requesting fallback pixels');spriteLoads.push(url);this.onload?.();}
 }});
 (async()=>{
   const api=window.KeyStatueFigures;
@@ -157,6 +158,14 @@ vm.runInNewContext(source,{window,document,console:diagnostics,Image:class {
   assert.equal(disposed.length,1,'NPC rig textures and hands/feet are explicitly released');
   assert(Geometry.disposals>0&&Material.disposals>0,'per-figure weapon resources are released');
 
+  taintSharedWeapon=true;
+  const tainted=new Group(),hidden=new Group();hidden.visible=false;tainted.add(hidden);
+  assert.equal(await api.decorate(tainted,spec),true,'A tainted shared weapon retries the official CORS-safe image');
+  assert.equal(tainted.userData.ghostArmyStatueInfo.weaponVisible,true);
+  assert.equal(spriteLoads.at(-1),'assets/toolsprites/warhammer.png');
+  api.dispose(tainted);
+  assert.equal(hidden.visible,false,'Cleanup must not unhide originally invisible prop children');
+  taintSharedWeapon=false;
   textureReady=false;const missing=new Group();missing.add(new Group());
   assert.equal(await api.decorate(missing,spec),true,'a delayed held-tool mesh can be substituted with the authored source sprite');
   assert.equal(missing.userData.ghostArmyStatueInfo.weaponVisible,true,'the real Ghost Army weapon stays visible even when its shared tool model has not initialized');

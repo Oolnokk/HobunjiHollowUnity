@@ -90,6 +90,18 @@ assert.deepEqual(pix(ruin.data,0,0),pix(before,0,0));
 white();
 const repeated=paint(source,overlay,w,h,{preserveInk:true,baseColor:color});
 assert.deepEqual(repeated.data,natural.data,'Statue material rebuilds are deterministic');
+// Many isolated regions must submit only their own pixels to canonical ColorFill.
+const dotsW=64,dotsH=64,dots=new Uint8ClampedArray(dotsW*dotsH*4);
+const dotsOverlay=new Uint8ClampedArray(dots.length).fill(255);
+for(let y=0;y<dotsH;y+=2)for(let x=0;x<dotsW;x+=2)dots.set([80,120,160,255],(y*dotsW+x)*4);
+const realColorFill=context.window.ColorFill;
+let shadedPixels=0;
+context.window.ColorFill={...realColorFill,shadeFillPixels(data,...args){shadedPixels+=data.length/4;return realColorFill.shadeFillPixels(data,...args);}};
+const dotted=paint(dots,dotsOverlay,dotsW,dotsH,{baseColor:color});
+context.window.ColorFill=realColorFill;
+assert.equal(dotted.stats.regions,1024);
+assert.equal(shadedPixels,1024,'Disconnected regions must not rescan the full image');
+assert.deepEqual(Array.from(dotted.data.slice(0,4)),[...color,255]);
 const full=new Uint8ClampedArray(source.length);
 for(let i=0;i<full.length;i+=4)full.set([90,80,70,255],i);
 assert.throws(()=>paint(full,overlay,w,h,{preserveInk:true}),/rectangular/);
