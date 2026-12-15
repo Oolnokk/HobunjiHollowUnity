@@ -253,4 +253,100 @@ assert(author.indexOf("'config/romance-config.js'") < author.indexOf("'js/charac
 assert(author.indexOf("'js/character-age-rig-config.js'") < author.indexOf("'js/png-plane-avatar.js',"));
 assert.equal((author.match(/speciesId: avatar\.exportNpc\.appearance\.speciesId, \/\/ Keep the builder/g) || []).length, 2, 'both editable and reference NPC builders use explicit species identity');
 
+
+// Rig Coordinates must retain the actual gameplay skeleton and all its head/spine
+// joints; only add editor gizmos/eye markers. No custom skin gets built here.
+const nativeStart = author.indexOf('function bindGameplayNeckRig(');
+const nativeEnd = author.indexOf('async function buildNpcNeckRig(', nativeStart);
+assert(nativeStart > 0 && nativeEnd > nativeStart);
+class NativeFixtureVector {
+  constructor(x = 1, y = 1, z = 1) { this.set(x, y, z); }
+  set(x, y, z) { Object.assign(this, { x, y, z }); return this; }
+  copy(v) { return this.set(v.x, v.y, v.z); }
+  clone() { return new NativeFixtureVector(this.x, this.y, this.z); }
+  multiplyScalar(n) { return this.set(this.x * n, this.y * n, this.z * n); }
+}
+class NativeFixtureNode {
+  constructor() { this.children = []; this.position = new NativeFixtureVector(); }
+  add(child) { this.children.push(child); }
+}
+const bindNative = vm.runInNewContext(author.slice(nativeStart, nativeEnd) + '\nbindGameplayNeckRig;', {
+  detectNeckAndEyePixels: () => ({ eyePx: { x: 100, y: 60 }, boundsPx: {} }), log() {},
+});
+const nativeMesh = { skeleton: { bones: Array(10).fill({}) }, geometry: { userData: { segmentsX: 4, segmentsY: 5, blendHeight: .02 } } };
+const nativeHead = new NativeFixtureNode();
+const nativeNeck = new NativeFixtureNode();
+const nativeRig = { available: true, skinnedPlane: nativeMesh, headScaleJoint: nativeHead, neckJoint: nativeNeck, pivotPx: { x: 100, y: 100 } };
+const nativeModel = { name: 'native-fixture', userData: { neckRig: nativeRig, portraitModelWidth: 1, portraitModelHeight: 1 } };
+const boundNative = bindNative(nativeModel, { front: { width: 200, height: 200 }, gameplayHeadCanvas: {} },
+  { name: 'Mashtzarr' }, { Object3D: NativeFixtureNode, AxesHelper: NativeFixtureNode });
+assert.strictEqual(boundNative, nativeRig);
+assert.strictEqual(boundNative.skeleton, nativeMesh.skeleton, 'editor must retain the gameplay skin/skeleton');
+assert.strictEqual(nativeHead.children[0], boundNative.eyeMarker, 'eye marker follows independent head scale');
+assert.strictEqual(nativeNeck.children[0], boundNative.neckAxes);
+assert.equal(boundNative.eyeMarker.position.y, .2);
+const rigid = { available: false };
+assert.strictEqual(bindNative({ userData: { neckRig: rigid } }, {}, {}, {}), rigid, 'no invented neck for rigid gameplay species');
+assert.match(author, /if \(model\.userData\.rigGameplayNativePreview\) return bindGameplayNeckRig/);
+assert.equal((author.match(/neckRig: useGameplayRig,/g) || []).length, 2, 'selected and reference NPCs build the gameplay skin');
+assert.match(author, /carrier\?\.model\?\.userData\?\.rigGameplayNativePreview \|\| !rig\?\.available/, 'retired hat x-ray stays off for gameplay previews');
+
+// Run the actual shared whole-rig scale module, not a replica of its formula.
+// Verify a pre-scaled hand parent, repeated slider changes and neutral resets.
+const parityWindow = { HOBUNJI_ATTACHMENT_RIG_PROFILES: { characters: {} }, PNGPlaneAvatar: { childScaleFor: () => null } };
+const parityScope = { window: parityWindow, location: { pathname: '/game' }, setInterval: () => 0, clearInterval() {} };
+vm.runInNewContext(fs.readFileSync(path.join(docs, 'config/character-rig-scale-defaults.js'), 'utf8'), parityScope);
+vm.runInNewContext(fs.readFileSync(path.join(docs, 'js/character-rig-scale.js'), 'utf8'), parityScope);
+const runtimeScale = parityWindow.HobunjiCharacterRigScale;
+const previewScaleEnd = author.indexOf('function disposeRigReferenceNpcV1531(', bodyStart);
+const runtimePreview = vm.runInNewContext(author.slice(bodyStart, previewScaleEnd) + '\n({ rememberRigActorBodyScaleV1531, previewRigActorBodyScaleV1531 });', {
+  window: parityWindow, state: { npcs: [] }, animationAuthorAvatarBaseWidthV1536: () => .9,
+  attachmentRigProfileForActor: () => null, $: () => null, positionRigReferenceNpcV1532() {}, updateAnimationSelectionBox() {},
+  characterRigProfileKey: source => source.species + '::' + source.gender, log(message) { throw new Error(message); },
+});
+const nearScale = (actual, expected) => assert(Math.abs(actual - expected) < 1e-9, actual + ' != ' + expected);
+for (const species of ['mashtzarr', 'mammakhbuur', 'longoran', 'nuhongan', 'mao-ao']) {
+  for (const gender of ['male', 'female']) {
+    const root = { isObject3D: true, userData: {}, scale: new NativeFixtureVector(), children: [] };
+    const model = { userData: { portraitModelWidth: .9 * 1.18, portraitModelHeight: .9 * 1.18,
+      portraitScaleMultiplier: 1.18, rigGameplayNativePreview: true } };
+    root.children.push(model);
+    const actor = { source: { type: 'npc', species, gender }, model, visualOffset: root };
+    const expected = runtimeScale.scaleFor(species, gender);
+    runtimeScale.applyToParent(root, species, gender); // Hands may already have scaled the character before the editor initializes.
+    runtimePreview.rememberRigActorBodyScaleV1531(actor);
+    for (const ratio of [1, 1.2, 1.2, .8, 1, 1]) {
+      assert(runtimePreview.previewRigActorBodyScaleV1531(actor, 1.18 * ratio));
+      nearScale(root.scale.x, expected.x * ratio);
+      nearScale(root.scale.y, expected.y * ratio);
+      nearScale(root.scale.z, expected.x * ratio);
+    }
+  }
+}
+
+// Wardrobe preview must use exactly the same resolver as an in-game NPC.
+const pantsStart = author.indexOf('function attachGameplayRigPants(');
+const pantsEnd = author.indexOf('function installRigPantsPreviewV1546(', pantsStart);
+const pantsNpc = { id: 'mashtzarr-fixture', equippedCosmetics: ['pants_basic'], noPants: false };
+const pantsProfile = { bodyColors: { PANTS: '#123456' } };
+const pantsAppearance = { primaryHex: '#123456', cut: null };
+const garment = { id: 'pants_basic' };
+let pantsOptions;
+const attachPants = vm.runInNewContext(author.slice(pantsStart, pantsEnd) + '\nattachGameplayRigPants;', {
+  window: { PantsGarmentRenderer: {
+    resolvePresentation(options) {
+      assert.equal(options.speciesId, 'mashtzarr'); assert.equal(options.gender, 'female');
+      assert.strictEqual(options.cosmetics, pantsNpc.equippedCosmetics); assert.strictEqual(options.bodyColors, pantsProfile.bodyColors);
+      return { garmentId: 'pants_basic', appearance: pantsAppearance };
+    },
+    attachToLegs(THREE, legs, options) { pantsOptions = options; return garment; },
+    buildOverlayMask() { return 'mask'; },
+  } },
+  rigPantsGarmentRecordV1546: () => garment,
+});
+assert.strictEqual(attachPants({}, {}, nativeModel, pantsNpc, pantsProfile, {}, { speciesId: 'mashtzarr', gender: 'female' }), garment);
+assert.strictEqual(pantsOptions.appearance, pantsAppearance);
+assert.equal(pantsOptions.overlayMask, 'mask');
+assert.equal(pantsOptions.meshBudget, 'npc');
+
 console.log('PASS: 14 new rig species/variants, native art, default perch selection, validated persisted shoulder multiplier and author JS syntax (' + present.size + ' PNGs).');
