@@ -812,7 +812,12 @@ assert.match(handSource, /applyMatrix4\(rec\.calibration\.matrix\)\.multiply\(re
 assert.match(shoulderAimSource, /handModelKey === 'parrot'/, 'only the parrot hand model switches to arm-anchor aiming');
 assert.match(shoulderAimSource, /localTargetDirection\.copy\(targetDirection\)\.applyQuaternion\(inverseAuthoredQuaternion\)/, 'target direction must be solved in the authored hand-local basis');
 assert.match(shoulderAimSource, /outputQuaternion\.copy\(authoredQuaternion\)\.multiply\(localCorrectionQuaternion\)/, 'local hinge correction must right-multiply the authored hand frame');
-assert.match(shoulderAimSource, /!freeSide\[side\].*copyGripWristBasis\?\.\(side, wristBasis\)/, 'both gripped hands must measure the rendered anatomical basis');
+assert.match(shoulderAimSource, /rig\.shoulderRestWorldPoints\(side === 'left' \? 0 : 1, skinShoulderNeutral, skinShoulderLive, pixel\) && pixel\.source !== 'anatomical-fallback'/, 'hand shoulder targets ride the skinned portrait pixel like a shoulder pet');
+assert.match(shoulderAimSource, /const point = rawShoulderInParent\(side\);\s*return point \? spineLowered\(point\) : null;/, 'rigid avatars without a skinned portrait keep the analytic spine curve');
+assert.match(shoulderAimSource, /skinShoulderRest\.distanceToSquared\(pixel\.raw\) > 1e-12\)\) pixel\.owner = null;/, 'moving the undeformed shoulder anchor rebinds its source pixel');
+assert.match(shoulderAimSource, /pixel\.sampler \|\|= global\.ShoulderPetAttachmentRuntime\?\.createPerchSampler/, 'each bound shoulder pixel owns its sampler (one compiled pixel per sampler)');
+assert.match(shoulderAimSource, /wristBasis\.identity\(\);\s*rig\.copyGripWristBasis\?\.\(side, wristBasis\);/, 'both hands, free or gripped, must measure the rendered anatomical basis');
+assert.doesNotMatch(shoulderAimSource, /!freeSide\[side\]\) rig\.copyGripWristBasis/, 'a free right hand must not lose its half-turn basis (mirrored wrist limits)');
 assert.match(shoulderAimSource, /localCorrectionQuaternion\.premultiply\(wristBasis\)\.multiply\(inverseWristBasis\)/, 'anatomical wrist correction must return to the grip socket without editing the visual child');
 assert.match(shoulderAimSource, /!freeSide\[side\] \|\| elbowSolve\?\.source === 'pose-authored' \? weights\.grip : 0/, 'shoulder-only gripped hands must honor the same enabled hinges as elbow-targeted grips');
 assert.match(shoulderAimSource, /targetFeature: 'elbow'/, 'hand diagnostics must expose the elbow as the proximal aim target');

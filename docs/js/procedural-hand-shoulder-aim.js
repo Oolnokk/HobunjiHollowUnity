@@ -216,6 +216,8 @@
         weights: { ...snap.weights },
         applied: snap.weights.grip > 0 || snap.weights.palmNormal > 0,
         source: snap.source,
+        shoulderDeformation: skinShoulderPixel[side]?.source || 'spine-curve', // 'skinned-shoulder-pixel' when it rides the portrait skin like a shoulder pet.
+        shoulderPixel: skinShoulderPixel[side]?.x != null ? { x: skinShoulderPixel[side].x, y: skinShoulderPixel[side].y, depth: skinShoulderPixel[side].depth } : null,
         shoulder: { x: snap.shoulder.x, y: snap.shoulder.y, z: snap.shoulder.z },
         wrist: { x: snap.wrist.x, y: snap.wrist.y, z: snap.wrist.z },
         elbow: { x: snap.elbow.x, y: snap.elbow.y, z: snap.elbow.z },
@@ -346,7 +348,21 @@
       return shoulderParent;
     }
 
+    // The hand's shoulder target rides the deformed portrait skin exactly like a shoulder pet: the
+    // undeformed anchor is bound once to a fixed source pixel (rig.shoulderRestWorldPoints, below) and
+    // sampled through the live skinned bones each solve, so spine, neck, breathing and growth all carry
+    // it. Rigid/legacy avatars without a skinned portrait keep the analytic spine curve.
+    const skinShoulderPixel = { left: {}, right: {} };
+    const skinShoulderNeutral = new THREE.Vector3(), skinShoulderLive = new THREE.Vector3(), skinShoulderRest = new THREE.Vector3();
     function shoulderInParent(side) {
+      const pixel = skinShoulderPixel[side];
+      // Rebind when the undeformed anchor itself moves (rig gizmo, instance anchors), not when the skin does.
+      if (pixel.raw && (!readRestShoulder(side, skinShoulderRest) || skinShoulderRest.distanceToSquared(pixel.raw) > 1e-12)) pixel.owner = null;
+      if (rig.shoulderRestWorldPoints(side === 'left' ? 0 : 1, skinShoulderNeutral, skinShoulderLive, pixel) && pixel.source !== 'anatomical-fallback') {
+        parent.updateWorldMatrix?.(true, false);
+        const point = rawShoulderInParent(side); // Keeps shoulderSource current; the skin sample replaces its position.
+        if (point) return parent.worldToLocal(point.copy(skinShoulderLive));
+      }
       const point = rawShoulderInParent(side);
       return point ? spineLowered(point) : null;
     }
@@ -355,7 +371,6 @@
     // Do not feed a spine-deformed hand target back into source-pixel selection.
     const restLeft = new THREE.Vector3(), restLocal = new THREE.Vector3();
     const restSurface = new THREE.Vector3(), restFlat = new THREE.Vector3();
-    let restSampler=null; // Reuse the shoulder-pet's cached exact triangle sampler when available.
     const readRestShoulder=(side,out)=>{
       if(!avatarRoot.userData?.instanceHandShoulders?.[side]){
         const bound=rig.resolvePortraitBoundShoulder?.(side,out);
@@ -397,8 +412,8 @@
       }
       parent.localToWorld(neutralWorld.copy(pixel.raw)); // Undeformed reference for initial haft projection.
       if(plane&&pixel.x!==null){
-        restSampler ||= global.ShoulderPetAttachmentRuntime?.createPerchSampler?.(THREE);
-        const sampled=restSampler?restSampler(portrait,pixel,liveWorld):
+        pixel.sampler ||= global.ShoulderPetAttachmentRuntime?.createPerchSampler?.(THREE) || null; // One sampler per bound pixel: each caches a single compiled pixel.
+        const sampled=pixel.sampler?pixel.sampler(portrait,pixel,liveWorld):
           api?.resolveSkinnedPixelWorldPosition?.(portrait,pixel,liveWorld);
         if(sampled&&Number.isFinite(liveWorld.x)&&Number.isFinite(liveWorld.y)&&Number.isFinite(liveWorld.z)){
           // Depth is a fixed material offset from the skinned surface.
@@ -638,7 +653,7 @@
       placePaperStrip(guide.upper, shoulder, elbow);
       placePaperStrip(guide.lower, elbow, socket.position);
       guideWristBasis.identity();
-      if (!freeSide[side]) rig.copyGripWristBasis?.(side, guideWristBasis);
+      rig.copyGripWristBasis?.(side, guideWristBasis); // Free or gripped: the rendered basis (see aimSide).
       guideWristAxis.copy(localWristProximalAxis).applyQuaternion(guideWristBasis).applyQuaternion(socket.quaternion).normalize().multiplyScalar(modelHeight * 0.20).add(socket.position);
       placePaperStrip(guide.axis, socket.position, guideWristAxis); // White is the target ray; magenta is the hand's measured proximal direction.
       guide.elbow.position.copy(elbow);
@@ -762,9 +777,10 @@
 
       // The socket remains the grip pivot. Measure the actual anatomical basis,
       // not the uncalibrated socket: the right GLB has an extra half-turn which
-      // otherwise makes the left/right flexion and lateral limits disagree.
+      // otherwise makes the left/right flexion and lateral limits disagree. Free hands too: their
+      // calibration is reset to identity, so the basis is just that half-turn, which still mirrors the limits.
       wristBasis.identity();
-      if (!freeSide[side]) rig.copyGripWristBasis?.(side, wristBasis);
+      rig.copyGripWristBasis?.(side, wristBasis);
       inverseWristBasis.copy(wristBasis).invert();
       inverseAuthoredQuaternion.copy(authoredQuaternion).invert();
       localTargetDirection.copy(targetDirection).applyQuaternion(inverseAuthoredQuaternion).applyQuaternion(inverseWristBasis).normalize();
