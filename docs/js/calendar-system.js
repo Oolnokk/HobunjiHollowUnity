@@ -203,11 +203,21 @@
     return Math.max(0, Math.floor((day - firstShiftDay) / intervalDays) + 1) + 1;
   }
 
-  function tothalCycle(day = deps?.calendar?.day ?? 1) {
-    return Math.max(1, scheduledTothalCycle(day) + tothalCycleOffset);
+  // Date-only queries retain civil-date semantics; live/raw-clock queries
+  // advance the Tothal date at midnight, six hours before the gameplay rollover.
+  function tothalDate(day, time01) {
+    if (day === undefined) {
+      day = deps?.calendar?.day ?? 1;
+      time01 = deps?.calendar?.time01 ?? 0;
+    }
+    return day + (time01 !== undefined && getRepresentedHour(time01) >= 24 ? 1 : 0);
   }
 
-  function nextTothalShiftDay(day = deps?.calendar?.day ?? 1) {
+  function tothalCycle(day, time01) {
+    return Math.max(1, scheduledTothalCycle(tothalDate(day, time01)) + tothalCycleOffset);
+  }
+
+  function nextTothalShiftDay(day = tothalDate()) {
     const { intervalDays, firstShiftDay } = getTothalSchedule();
     return firstShiftDay + Math.max(0, Math.floor((day - firstShiftDay) / intervalDays) + 1) * intervalDays;
   }
@@ -217,12 +227,16 @@
     return day >= firstShiftDay && (day - firstShiftDay) % intervalDays === 0;
   }
 
+  function isTothalShiftNight(day, time01) {
+    return getRepresentedHour(time01) >= 24 && isTothalShiftDay(day + 1);
+  }
+
   function snapshotTothalSchedule() {
     const { intervalDays, firstShiftDay } = getTothalSchedule();
     return { intervalDays, firstShiftDay, cycleOffset: tothalCycleOffset }; // Persist alongside the world clock.
   }
 
-  function restoreTothalSchedule(saved, savedCycle, day = deps?.calendar?.day ?? 1) {
+  function restoreTothalSchedule(saved, savedCycle, day = tothalDate()) {
     const { intervalDays, firstShiftDay } = getTothalSchedule();
     if (saved?.intervalDays === intervalDays && saved?.firstShiftDay === firstShiftDay && Number.isSafeInteger(saved.cycleOffset)) {
       tothalCycleOffset = saved.cycleOffset; // Normal reload must not suppress a legitimately missed shift.
@@ -625,8 +639,8 @@
           marker.textContent = '🌪 Tothal Shift';
           marker.style.cssText = 'font-size:10px;line-height:1.2;white-space:normal;color:#91c8ff';
           cell.appendChild(marker);
-          cell.title = 'Tothal Shift: wilderness reshapes at 06:00.';
-          cell.setAttribute('aria-label', `${dayOfMonth(d)} ${MONTH_NAMES[calViewMonthIndex]} — Tothal Shift`);
+          cell.title = 'Tothal Shift: wilderness reshapes at midnight (00:00).';
+          cell.setAttribute('aria-label', `${dayOfMonth(d)} ${MONTH_NAMES[calViewMonthIndex]} — Tothal Shift at midnight`);
         }
         daysWrap.appendChild(cell);
       }
@@ -1126,7 +1140,7 @@
         const override = window.WeatherFX?.getDebugWeatherOwner?.() === 'dev-companion' ? window.WeatherFX.getDebugWeather() : null;
         return {
           summary: `${formatClockTime()} · ${band || '?'} · ${currentWeekdayName()} · ${currentSeason()?.name || '?'} · ${deps.calendar.weather}${override ? ' (forced)' : ''}`,
-          rows: [['Clock speed', `${devTimeSpeed}× normal (clock and water; reload resets to 1×)`], ['Tothal cadence', `Every ${getTothalSchedule().intervalDays} days`], ['Next Tothal Shift', formatCalendarDateFull(nextTothalShiftDay())]],
+          rows: [['Clock speed', `${devTimeSpeed}× normal (clock and water; reload resets to 1×)`], ['Tothal cadence', `Every ${getTothalSchedule().intervalDays} days`], ['Next Tothal Shift', formatCalendarDateFull(nextTothalShiftDay()) + ' · 12:00 AM']],
           note: _devAdvanceBusy ? 'Advancing time…' : 'Skips run the real hour-by-hour time passage (crops, schedules, day rollover).',
           actions: [
             ...[0, 0.25, 0.5, 1, 2, 5, 10, 30, 60].map(speed => ({ id: 'speed', label: speed === 0 ? 'Paused' : `${speed}×`, args: { speed }, active: devTimeSpeed === speed, group: 'Clock speed' })),
@@ -1512,7 +1526,7 @@
       isFirstriseNewYear: deps ? isCivilYearStart() : null,
       tothalSchedule: { ...getTothalSchedule(), cycleOffset: tothalCycleOffset }, // Mobile Time Debug shows requested/effective cadence and migration.
       nextTothalShiftRawDay: deps ? nextShiftDay : null,
-      nextTothalShiftDate: deps ? formatCalendarDateFull(nextShiftDay) : null,
+      nextTothalShiftDate: deps ? formatCalendarDateFull(nextShiftDay) + ' · 12:00 AM' : null,
       nextTothalSeedCycle: deps ? tothalCycle(nextShiftDay) : null,
       naturalClockTargetSecondsPerRepresentedDay: TARGET_DAY_LENGTH_SECONDS,
       naturalClockScale: naturalClockScale(), devTimeSpeed,
@@ -1523,7 +1537,7 @@
       selectedHours: _selectedPassageHours,
       passageRunning: _passageRunning, passageCancelled: _passageCancelled, elapsedHours: _passageElapsedHours,
       naturalGameHoursPerSecond: getNaturalGameHoursPerSecond(), // Mobile time diagnostics expose the exact rate consumed by water simulation.
-      latestChange: 'Festival-safe fixed-day Tothal shifts, calendar markers and synchronized blizzard timing.',
+      latestChange: 'Tothal wilderness regeneration starts at civil midnight, at the blizzard peak; ordinary days still roll over at 06:00.',
       preview: deps ? formatCalendarDateTimeFull(target.day, target.time01) : null,
       seatedWaitReady: isSeatedReady(),
       sleepTargetReady: !!findSleepActionButton(),
@@ -1556,7 +1570,7 @@
     dayOfYear,
     yearNumber, // Civil year cycle (1-based, rolls on Firstrise 1); drives the AoT era number.
     tothalCycle, // Stable world-specific seed identity for every scheduled wilderness reshuffle.
-    nextTothalShiftDay, isTothalShiftDay, getTothalSchedule,
+    nextTothalShiftDay, isTothalShiftDay, isTothalShiftNight, getTothalSchedule,
     snapshotTothalSchedule, restoreTothalSchedule,
     aotYearNumber,
     weekOfYear,

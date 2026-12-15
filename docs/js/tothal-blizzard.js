@@ -1,7 +1,7 @@
 // Tothal Shift's deterministic outdoor weather event, scheduled by CalendarSystem.
-// Calendar raw days run 06:00→06:00; the shift itself is at 06:00.
-// The storm starts at the preceding civil midnight (30h before the shift),
-// peaks at shift midnight (6h before the shift), stops at 06:00,
+// Calendar raw days run 06:00→06:00; the shift itself is at civil midnight.
+// The storm starts at the preceding civil midnight (24h before the shift),
+// peaks when the wilderness shift begins, stops at 06:00,
 // and its snow finishes melting at noon. No additional persistent timer.
 (function(root, factory) {
   const api = factory(root);

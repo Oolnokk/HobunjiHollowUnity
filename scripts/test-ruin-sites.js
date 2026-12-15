@@ -56,7 +56,7 @@ assert(game.includes('window.RuinSites?.expandLocaleDefs?.(localeDefs, year'), '
 assert(game.includes('window.RuinSites?.registerWorkspace?.(zoneId, workspace)'), 'placed sites are registered per zone');
 assert(game.includes('window.RuinSites?.buildZoneMeshes?.(zScene, zGrid, mapId)'), 'zone builds render the sites');
 assert(game.includes('window.RuinSites?.objectAt?.(currentArea, col, row)'), 'site prompts are world objects');
-assert(game.includes('return window.CalendarSystem.tothalCycle(calendar.day);'), 'Tothal Shift uses the shared calendar cadence');
+assert(game.includes('return window.CalendarSystem.tothalCycle(calendar.day, calendar.time01);'), 'Tothal Shift uses the shared calendar cadence');
 assert(read('docs/js/stampable-locale-defs.js').includes("'ruin_entrance'"), 'ruin entrances are stamped');
 assert(read('docs/js/wild-treasure.js').includes('window.RuinSites.openHole(mapId, placement.col, placement.row)'), 'rare treasure opens a ruin hole');
 assert(read('docs/js/dev-random-ruin-sanctum.js').includes('window.RuinSites?.completeActiveRuin?.()'), 'exit ladder completes the site');
