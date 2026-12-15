@@ -191,9 +191,14 @@ assert.match(rigSource,
 assert.match(rigSource,
   /\['uumkaoii'[\s\S]{0,180}\[0,-0\.2057328849409156,-0\.004605298975405354\]/,
   'Uumkaoii uses the supplied shoulderGrip');
-assert.match(rigSource,
-  /\['kenkari::female'[\s\S]{0,100}\[-0\.16564616738866406,0\.25011972083640993,0,1\.093433\]/,
-  'Kenkari female keeps her authored shoulder position and Mao-ao-referenced 1.093433x scale');
+const femalePerch = rigSandbox.window.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters['kenkari::female'].anchors.shoulderPerch; // Read the installed authored profile, not an outdated source tuple.
+assert.deepEqual(JSON.parse(JSON.stringify(femalePerch.position)),
+  { x: -0.16564616738866406, y: 0.25011972083640993, z: 0 },
+  'Kenkari female retains her authored shoulder coordinates');
+assert.deepEqual(JSON.parse(JSON.stringify(femalePerch.scale)), { x: 1.262549, y: 1.262549, z: 1.262549 },
+  'Kenkari female uses the new fixed Mao-ao-referenced authored perch scale');
+assert.strictEqual(rigSandbox.window.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters['rakakoan::female'].anchors.shoulderPerch, femalePerch,
+  'Rakakoan female shares the exact same live perch as Kenkari female');
 assert.match(rigSource,
   /characterTransformAliases = Object\.freeze\(\{ rakakoan: 'kenkari'[\s\S]{0,60}\}\)/,
   'Rakakoan still maps to Kenkari rather than owning independent perch transforms');

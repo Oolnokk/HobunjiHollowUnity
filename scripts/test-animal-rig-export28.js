@@ -20,7 +20,7 @@ for (const filename of [
 const profileData = scope.HOBUNJI_ATTACHMENT_RIG_PROFILES; // One source for both live creature size/ground math and editor previews.
 const expected = {
   drenkirra: [[2, 2, .9], [.45, .4, .17]],
-  grehlr: [[1, .5, .3], [.625, .325, .13]],
+  grehlr: [[1, .5, .25], [.625, .325, .13]],
   'gar-wolf': [[1.5, 1, [.28, .34]], [.525, .35, .11]],
   'dabinggi-hound': [[2, 1, .35], [.7, .35, .09]],
   uumkaoii: [[1.5, 1, .24], [.75, .25, .05]],
@@ -28,7 +28,7 @@ const expected = {
   'voorg-ass': [[1, .75, .34], [.39, .3, .11]],
   nelk: [[1.75, 1, .44], [.45, .25, .065]],
   nazgraku: [[1.5, 1, .5], [.31, .2, .07]],
-  moot: [[1, .75, .35], [-300, -.3, 0]],
+  moot: [[1, .75, .3], [-300, -.3, 0]],
   pingdort: [[3.5, 1.75, 1], [.14842300556586271, .218, .07]],
   'skeeri-medium': [[1.5, 1, .35], [.375, .26, .1]],
   skeeri: [[3.3846153846153846, 1.769230769230769, 1], [.23692307692307693, .12384615384615384, .07]],

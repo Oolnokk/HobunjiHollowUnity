@@ -739,9 +739,10 @@
     return true;
   }
 
-  function impact(projectile) {
+  function impact(projectile, groundLanding = false) { // Ground arrivals retain the final telegraph contraction.
     // Dispatch the preloaded shatter cue at contact, before any splash, terrain or particle work.
     emitSfx('impact', { itemKey: projectile.itemKey, recipeId: projectile.definition.id, x: projectile.target.x, y: projectile.target.y, z: projectile.target.z });
+    if (groundLanding) updateLandingShadow(projectile, 1); // Finish the existing telegraph only after dispatching audio.
     const tile = deps.TILE || 64; // Three-unit to gameplay-pixel conversion.
     const x = projectile.target.x * tile; // Splash center X.
     const y = projectile.target.z * tile; // Splash center Y.
@@ -905,8 +906,8 @@
         impact(projectile); projectiles.splice(index, 1);
         continue;
       }
-      // A completed projectile is disposed by impact; do not re-drape its shadow or update its retired mesh first.
-      if (ratio >= 1) { impact(projectile); projectiles.splice(index, 1); continue; }
+      // Resolve ground contact before visual updates; impact finishes the telegraph after the cue.
+      if (ratio >= 1) { impact(projectile, true); projectiles.splice(index, 1); continue; }
       if(projectile.mesh)projectile.mesh.position.set(next.x, next.y, next.z); // Shared with physical carried throws.
       projectile.mesh?.rotation.set(projectile.t * 8, 0, projectile.t * 5);
       updateLandingShadow(projectile, ratio);

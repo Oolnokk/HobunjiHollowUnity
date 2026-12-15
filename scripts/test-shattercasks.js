@@ -23,9 +23,9 @@ assert(ranged.includes('Shattercasks?.projectileHit'),'ranged projectile segment
 assert(code.includes('const burdenHitFirst=!!otherHit&&(!volumeHit||otherHit.t<=volumeHit.t);') &&
   code.includes('if(burdenHitFirst)hitProjectile(otherHit);'),
   'a falling Burden only invokes another Burden impact when that target is the earliest collision, never through a nearer solid blocker');
-const flaskImpactBody=flaskRuntime.slice(flaskRuntime.indexOf('  function impact(projectile)'),flaskRuntime.indexOf('  function disposeProjectile(projectile)')); // Actual common ground/cover landing handler.
+const flaskImpactBody=flaskRuntime.slice(flaskRuntime.indexOf('  function impact(projectile,'),flaskRuntime.indexOf('  function disposeProjectile(projectile)')); // Actual common ground/cover landing handler.
 const flaskCueIndex=flaskImpactBody.indexOf("emitSfx('impact'");
-assert(flaskCueIndex>=0 && flaskCueIndex<flaskImpactBody.indexOf('const tile') &&
+assert(flaskCueIndex>=0 && flaskCueIndex<flaskImpactBody.indexOf('const tile') && flaskCueIndex<flaskImpactBody.indexOf('updateLandingShadow(projectile, 1)') &&
   (flaskImpactBody.match(/emitSfx\('impact'/g)||[]).length===1,
   'flask impact dispatches one shatter cue before any splash, terrain, or presentation work');
 const flaskBlastBody=code.slice(code.indexOf('  function blastFromFlask('),code.indexOf('  function triggerBurdenBlastAt(')); // Shared terrain blast adapter.

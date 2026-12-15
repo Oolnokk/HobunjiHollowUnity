@@ -255,6 +255,27 @@
   function corpseFloor(c,col,row) {
     return Number.isFinite(c.deathSurfaceY)?c.deathSurfaceY:tileFloor(c,col,row);
   }
+  function correctSettledCard(c, floor) {
+    const avatar = c.avatarRef; // Live portrait carriers, not weapons or physical actors.
+    const root = avatar?.group;
+    const pose = window.ImpactRagdollPlayback;
+    if (!root || !pose?.correctCardClearance || !Number.isFinite(floor)) return;
+    const faces = [avatar.frontPortraitMesh || avatar.frontPlane, avatar.backPortraitMesh || avatar.backPlane];
+    const area = c.areaId || deps.getCurrentArea?.();
+    const x=root.position.x,z=root.position.z; // Scene units, not movement pixels.
+    const lateLift = (!c.isBandit || c.isAmphibiousFishCorpse)
+      ? Number(window.HobunjiAnimalSubtleElevation?.totalLiftAt?.(x,z,area)) || 0 : 0;
+    const terrainAt = (wx,wz) => {
+      if(deps.cardTerrainYAt) return deps.cardTerrainYAt(area,wx,wz);
+      const tile=(c.areaGrid || deps.getGrid?.())?.[Math.floor(wz)]?.[Math.floor(wx)];
+      return tile ? deps.tileSurfaceYInArea(tile,area) : NaN;
+    };
+    const sample = Number.isFinite(c.deathSurfaceY)
+      ? (wx,wz) => (sameStorySupport(c, wx*deps.TILE, wz*deps.TILE) ?? floor)-lateLift
+      : pose.cardSurfaceSampler(x,z,floor,terrainAt,lateLift);
+    pose.correctCardClearance(root, faces, sample);
+  }
+
   function commitCorpseFloor(c) {
     if(!Number.isFinite(c.deathSurfaceY))return;
     c.shaftSupportY=c.deathSurfaceY;
@@ -538,6 +559,7 @@
         if (c.avatarRef.backPlane) c.avatarRef.backPlane.rotation.y = -Math.PI / 2;
         if (c.avatarRef.legsPivot) { c.avatarRef.legsPivot.rotation.y = 0; c.avatarRef.syncHandFrame?.(); }
         if (c.avatarRef.legs) c.avatarRef.legs.update(0, 0, true);
+        correctSettledCard(c, surfY); // Emergency fallback uses the same clearance.
       }
     });
     attempt(() => window.TzatzulFlightRuntime?.settleDeadFlight?.(c));
@@ -630,6 +652,7 @@
           commitCorpseFloor(c);
           grp.position.set(c.x / TILE, surfY + halfHeight * (c.deathRecorded ? 0.82 : 0.12), c.y / TILE);
           if (!c.deathRecorded) grp.rotation.set(c.deathRestRotX, c.deathRestRotY, c.deathRestRotZ);
+          correctSettledCard(c, surfY); // Once, after the final pose.
           activeDyingCorpses.delete(c); // Settled corpses no longer require any simulation tick.
         }
       } catch (error) {
@@ -672,6 +695,7 @@
     const surfY = corpseFloor(c,col,row);
     grp.position.set(c.x / TILE, surfY + c.halfHeight * 0.12, c.y / TILE);
     grp.rotation.set(c.deathRestRotX, c.deathRestRotY, c.deathRestRotZ);
+    correctSettledCard(c, surfY); // Pre-placed bodies have no death tick.
     if (c.groundShadow) c.groundShadow.position.set(grp.position.x, surfY + deps.characterGroundShadowSurfaceOffset(), grp.position.z);
     deps.corpseObjects.add(c);
     if (window.BurningEntityHazards?.beginCorpse?.(c)) window.BurningAfflictionVfx?.syncEntity?.(c, grp); // Pre-settled bodies only burn when a real fire state exists.
@@ -704,6 +728,7 @@
     }
     grp.position.set(c.x / TILE, surfY + halfHeight * (recorded ? 0.82 : 0.12), c.y / TILE);
     if (!recorded) grp.rotation.set(Number(c.deathRestRotX) || 0, Number(c.deathRestRotY) || 0, Number.isFinite(c.deathRestRotZ) ? c.deathRestRotZ : Math.PI / 2);
+    correctSettledCard(c, surfY); // Recompute after a streamed-in rig is restored.
     if (c.groundShadow) c.groundShadow.position.set(grp.position.x, surfY + deps.characterGroundShadowSurfaceOffset(), grp.position.z);
     if (c.deathCause === 'fire') { _prepareScorch(c); c.deathT = Number(c.deathDurationS) || 1; _updateScorch(c); }
     window.TzatzulLiveVisuals?.trackTzatzulCorpse?.(c); // Reattach cached appearance on the promotion frame, after the settled pose/scorch is ready.
