@@ -86,6 +86,14 @@
     _ensureSharedFarmStructureAssets();
   }
 
+  // The shared farm occupancy map is maintained by each structure's own
+  // placement/load/move/rotation/removal code. Query it directly rather than
+  // building a second collision index or depending on asynchronously loaded meshes.
+  function isRegisteredCollisionTile(col, row) {
+    const object = deps?.worldObjects?.get(col + ',' + row); // Used by the common farm movement/projectile tile query.
+    return object?.type === 'farm_production' || object?.type === 'barn_addition' || object?.blocksMovement === true;
+  }
+
   function rectsOverlap(aCol, aRow, aW, aH, bCol, bRow, bW, bH) {
     return aCol < bCol + bW && aCol + aW > bCol && aRow < bRow + bH && aRow + aH > bRow;
   }
@@ -689,6 +697,7 @@
   window.FarmBuildings = {
     init,
     canPlaceAt,
+    isRegisteredCollisionTile,
     sharedEdge, connectedBarnRooms,
     clearFootprint,
     label,

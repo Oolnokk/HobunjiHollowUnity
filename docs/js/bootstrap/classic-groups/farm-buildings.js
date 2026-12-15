@@ -3,7 +3,7 @@
 
   // Farm construction, troughs and the house bootstrap retain their parser order.
   const scriptUrls = [
-    "js/farm-buildings.js?v=20261207barnrot2",
+    "js/farm-buildings.js?v=20261215farmcollision1",
     "js/farm-troughs.js?v=20261213longoranBackAudit2",
     "js/house-pieces.js?v=20261214reviveClock3&surfaceUv=uv-22aa9f255685858e"
   ]; // Farm building scripts and their independent cache versions.
