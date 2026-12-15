@@ -103,7 +103,7 @@
         gripMode: null,
         primaryGripSpan: { enabled: false, startZ: 0, endZ: 0 },
         secondaryGripSpan: { enabled: false, startZ: 0, endZ: 0 },
-        rangedPrimaryGrip: { position: { x: -0.04, y: -0.04, z: -0.11 }, rotationDeg: { pitch: 0, yaw: -90, roll: 90 } },
+        rangedPrimaryGrip: { position: { x: -0.02, y: -0.04, z: -0.01 }, rotationDeg: { pitch: 0, yaw: -90, roll: 97 } },
         rangedSecondaryGripSpan: { enabled: false, startZ: 0, endZ: 0 },
         rangedGripMode: null,
       },
@@ -113,7 +113,7 @@
         gripMode: null,
         primaryGripSpan: { enabled: false, startZ: 0, endZ: 0 },
         secondaryGripSpan: { enabled: false, startZ: 0, endZ: 0 },
-        rangedPrimaryGrip: { position: { x: -0.04, y: -0.04, z: -0.11 }, rotationDeg: { pitch: 0, yaw: -90, roll: 90 } },
+        rangedPrimaryGrip: { position: { x: -0.02, y: -0.04, z: -0.04 }, rotationDeg: { pitch: 0, yaw: -90, roll: 97 } },
         rangedSecondaryGripSpan: { enabled: false, startZ: 0, endZ: 0 },
         rangedGripMode: null,
       },
@@ -3479,7 +3479,7 @@
   const WEAPON_HEIGHT_PRESET='weapon-height-inactive-20261126-v1'; // Reset existing weapon settings once; later explicit edits remain authorable.
   const KYLIE_SCALE_PRESET = 'kylie-scale-20261128-v1'; // One-time Kylie-only migration for saved grip drafts.
   function defaultHeightMultiplier(key){return key==='kylie'?DEFAULT_DATA.tools.kylie.heightMultiplier:isWeaponScaleTool(key)?0:(DEFAULT_DATA.tools[key]?.heightMultiplier??DEFAULT_HEIGHT_MULTIPLIER);}
-  const SINGLE_HAND_BOW_PRESET = 'one-hand-bow-grips-20261215-v3'; // Migrates older saved/ imported bow grips once without resetting other tools.
+  const SINGLE_HAND_BOW_PRESET = 'one-hand-bow-grips-20261215-v4'; // Migrates older saved/ imported bow grips once without resetting other tools.
   function normalizeData(raw) {
     const next = clone(raw || DEFAULT_DATA);
     const previousPrimaryRotationPreset = next.primaryRotationPreset; // Missing/older marker means saved grip rotations need the new authoritative weapon table once.
@@ -3507,13 +3507,14 @@
     next.tools.harlyaobroadsword ||= clone(AUTHORED_BROADSWORD);
     if (next.singleHandBowPreset !== SINGLE_HAND_BOW_PRESET) {
       for (const key of SINGLE_HAND_BOWS) {
-        const authored = DEFAULT_DATA.tools[key]; // Exported primary positions/rotations; both loaded and unloaded share them.
+        const authored = DEFAULT_DATA.tools[key]; // Exported melee and ranged grip calibrations; loaded and unloaded share the ranged grip.
         const entry = next.tools[key] && typeof next.tools[key] === 'object' && !Array.isArray(next.tools[key]) ? next.tools[key] : (next.tools[key] = {});
-        // The v2 profile already has the fixed positions; update only the newly calibrated rotation.
-        if (next.singleHandBowPreset === 'one-hand-bow-grips-20261215-v2') {
-          for (const field of ['primaryGrip', 'rangedPrimaryGrip']) {
-            entry[field] = { ...normalizeTransform(entry[field] || authored[field]), rotationDeg: clone(authored[field].rotationDeg) };
+        // v2 needs the earlier melee angle correction; v3 already has it. Both receive the new ranged-only calibration.
+        if (next.singleHandBowPreset === 'one-hand-bow-grips-20261215-v2' || next.singleHandBowPreset === 'one-hand-bow-grips-20261215-v3') {
+          if (next.singleHandBowPreset === 'one-hand-bow-grips-20261215-v2') {
+            entry.primaryGrip = { ...normalizeTransform(entry.primaryGrip || authored.primaryGrip), rotationDeg: clone(authored.primaryGrip.rotationDeg) };
           }
+          entry.rangedPrimaryGrip = clone(authored.rangedPrimaryGrip);
         } else {
           for (const field of ['primaryGrip', 'rangedPrimaryGrip', 'primaryGripSpan', 'secondaryGripSpan', 'rangedSecondaryGripSpan', 'gripMode', 'rangedGripMode']) entry[field] = clone(authored[field]);
           entry.customGripAxis = normalizeCustomGripAxis(null); // Remove old custom axes only on the initial fixed-grip migration.
@@ -4824,7 +4825,7 @@
       primaryGrip: authoredPrimaryGripForTool(toolKey, currentGripContext()),
       primaryGripSpan: primaryGripSpanForTool(toolKey, currentGripContext()),
       primaryTarget: primaryGripForTool(toolKey, currentGripContext(), identity),
-      latestChange: SINGLE_HAND_BOWS.has(toolKey) ? 'Crossbow and scatterbow share the visually corrected 1H grip (0, -90, 90); offhand rail attachment disabled.' : 'Long-haft 1H grips are centered on measured wood/tan sprite sections; melee 2H ranges stay paired around that fixed grip.',
+      latestChange: SINGLE_HAND_BOWS.has(toolKey) ? 'Crossbow and scatterbow use separate authored ranged positions and (0, -90, 97) rotation; offhand rail attachment disabled.' : 'Long-haft 1H grips are centered on measured wood/tan sprite sections; melee 2H ranges stay paired around that fixed grip.',
       secondaryGripSpan: secondaryGripSpanForTool(toolKey, currentGripContext()),
       weaponHandMode: weaponHandModeForTool(toolKey),
       authoredPoseFlags: inAttackEditor() ? editorSecondaryGripStateSnapshot() : null,
