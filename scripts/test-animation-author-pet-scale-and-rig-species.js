@@ -217,4 +217,40 @@ const previewRandom = vm.runInNewContext(author.slice(previewStart, previewEnd) 
   assert.equal(await previewRandom({ id: 'removed', source: { type: 'npc' } }), null, 'detached owner cannot start another preview');
 })().catch(error => { console.error(error); process.exitCode = 1; });
 
+
+// Exercise the actual scale adapter with independent child width/height and explicit
+// individual growth stages; a fully built actor must not receive a second scale.
+const bodyStart = author.indexOf('function rememberRigActorBodyScaleV1531(');
+const bodyEnd = author.indexOf('function updateRigBodyScaleDiagnosticV1533(', bodyStart);
+assert(bodyStart > 0 && bodyEnd > bodyStart);
+const ageRecord = { id: 'child', childBodyHeightScale: .42, childBodyWidthScale: .61 };
+const scaleScope = {
+  animationAuthorAvatarBaseWidthV1536: () => .9,
+  state: { npcs: [ageRecord] },
+  window: { PNGPlaneAvatar: {
+    childScaleFor: ({ npcRecord, speciesId, gender }) => {
+      assert.equal(speciesId, 'mashtzarr'); assert.equal(gender, 'female');
+      return npcRecord ? { body: npcRecord.childBodyHeightScale, width: npcRecord.childBodyWidthScale } : null;
+    }
+  } },
+};
+const scaleApi = vm.runInNewContext(author.slice(bodyStart, bodyEnd) + '\n({ rememberRigActorBodyScaleV1531, requestedRigActorAvatarScaleV1534 });', scaleScope);
+for (const [id, age] of [['adult', 1], ['child', .42]]) {
+  const authored = 1.18;
+  const actual = authored * age;
+  const model = { userData: { portraitScaleMultiplier: actual, portraitModelHeight: .9 * actual,
+    portraitModelWidth: .9 * authored * (id === 'child' ? .61 : 1) } };
+  const actor = { source: { type: 'npc', id, species: 'mashtzarr', gender: 'female' }, model };
+  scaleApi.rememberRigActorBodyScaleV1531(actor);
+  assert.equal(actor.rigBuiltAvatarScaleV1533, actual, 'shared builder scale must not be inferred from width');
+  assert.equal(scaleApi.requestedRigActorAvatarScaleV1534(actor, authored), actual, 'rebuilt actor needs no carrier correction');
+  assert.equal(scaleApi.requestedRigActorAvatarScaleV1534(actor, 1.4), 1.4 * age, 'live body scale preserves individual age');
+  delete model.userData.portraitScaleMultiplier;
+  scaleApi.rememberRigActorBodyScaleV1531(actor);
+  assert(Math.abs(actor.rigBuiltAvatarScaleV1533 - actual) < 1e-10, 'legacy builder fallback uses height, not width');
+}
+assert(author.indexOf("'config/romance-config.js'") < author.indexOf("'js/character-age-rig-config.js'"));
+assert(author.indexOf("'js/character-age-rig-config.js'") < author.indexOf("'js/png-plane-avatar.js',"));
+assert.equal((author.match(/speciesId: avatar\.exportNpc\.appearance\.speciesId, \/\/ Keep the builder/g) || []).length, 2, 'both editable and reference NPC builders use explicit species identity');
+
 console.log('PASS: 14 new rig species/variants, native art, default perch selection, validated persisted shoulder multiplier and author JS syntax (' + present.size + ' PNGs).');
