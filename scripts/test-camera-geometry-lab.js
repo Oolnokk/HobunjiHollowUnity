@@ -2,7 +2,14 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const sandbox={window:{}};
 vm.runInNewContext(fs.readFileSync('docs/tools/camera-geometry-lab/camera-geometry-lab.js','utf8'),sandbox);
-const {weights,blend}=sandbox.window.HobunjiCameraGeometryLab;
+const {weights,blend,PRESETS,DEFAULT_PRESET}=sandbox.window.HobunjiCameraGeometryLab;
+assert.equal(DEFAULT_PRESET,'stencil');
+assert.equal(PRESETS.stencil.geometry,false);assert.equal(PRESETS.stencil.mask,true);
+assert.equal(PRESETS.fragment.method,'fragment');
+for(const key of ['geometry','shoulder','wing','mask','portrait'])assert.equal(PRESETS.stencil[key],PRESETS.fragment[key],'A/B presets differ only in mask implementation');
+assert.equal(PRESETS.raw.mask,false);assert.equal(PRESETS.raw.portrait,false);
+assert.equal(PRESETS.game.geometry,true);assert.equal(PRESETS.game.method,'stencil');
+assert.equal(PRESETS.tilt.wing,false);assert.equal(PRESETS.deform.shoulder,false);
 vm.runInNewContext(fs.readFileSync('docs/tools/camera-geometry-lab/overwear-fragment-preview.js','utf8'),sandbox);
 {
   const patch=sandbox.window.HobunjiOverwearFragmentPreview.patchFragmentShader;

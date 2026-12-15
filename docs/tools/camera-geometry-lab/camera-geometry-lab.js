@@ -29,17 +29,33 @@
   // Shoulder/wing maths and the runtime effect live in js/camera-relative-hand-geometry.js
   // (shared by the game and every hand preview tool); this lab only configures it.
   const shared=()=>global.HobunjiCameraRelativeHandGeometry;
+  // Presets own the complete comparison state; camera position, outfit and saved keyframes stay untouched.
+  const PRESETS=Object.freeze({
+    stencil:{label:'Original geometry + stencil',geometry:false,shoulder:false,wing:false,mask:true,method:'stencil',portrait:true},
+    fragment:{label:'Original geometry + GPU mask',geometry:false,shoulder:false,wing:false,mask:true,method:'fragment',portrait:true},
+    unmasked:{label:'Original geometry — no overwear mask',geometry:false,shoulder:false,wing:false,mask:false,method:'stencil',portrait:true},
+    raw:{label:'Raw wings — no mask or portrait',geometry:false,shoulder:false,wing:false,mask:false,method:'stencil',portrait:false},
+    game:{label:'Current game geometry',geometry:true,shoulder:true,wing:true,mask:true,method:'stencil',portrait:true},
+    tilt:{label:'Shoulder tilt only',geometry:true,shoulder:true,wing:false,mask:false,method:'stencil',portrait:true},
+    deform:{label:'Wing deformation only',geometry:true,shoulder:false,wing:true,mask:false,method:'stencil',portrait:true}
+  });
+  const DEFAULT_PRESET='stencil'; // Start with the user's preferred original geometry and stencil.
   function mount({THREE,three,host,renderer,scene}){
     if(!host)return null;
-    host.innerHTML='<h2>Camera-relative blend space</h2>'+
+    host.innerHTML='<div class="field"><label for="labPreset"><strong>Comparison preset</strong></label><select id="labPreset">'+
+      Object.entries(PRESETS).map(([key,p])=>'<option value="'+key+'">'+p.label+'</option>').join('')+
+      '<option value="custom">Custom settings</option></select><div class="small">Switch between the first two presets to compare the same wing shape using stencil or GPU masking.</div></div>'+
+      '<h2>Camera controls</h2>'+
       '<div class="small">Experimental transforms on the actual preview rig. Auto-orbit crosses every yaw seam; pause or drag to inspect a transition. No gameplay or fitting data is changed by these controls. The shoulder and far-wing sections tune the shared runtime effect (js/camera-relative-hand-geometry.js) that the game and the hand preview tools apply; change its DEFAULTS there to ship new values.</div>'+
-      '<div class="lab-row"><label><input type="checkbox" id="labEnabled" checked> Apply experiment</label><label><input type="checkbox" id="labOrbit" checked> Auto-rotate</label><label><input type="checkbox" id="labSweep"> Sweep elevation</label><label title="The game turns every portrait character so it is never drawn within this many degrees of edge-on (PerpRotation, game.movement.perpRotDeadzoneDeg)."><input type="checkbox" id="labDeadzone" checked> Game facing deadzone</label></div>'+
+      '<div class="lab-row"><label><input type="checkbox" id="labOrbit" checked> Auto-rotate</label><label><input type="checkbox" id="labSweep"> Sweep elevation</label><label title="The game turns every portrait character so it is never drawn within this many degrees of edge-on (PerpRotation, game.movement.perpRotDeadzoneDeg)."><input type="checkbox" id="labDeadzone" checked> Game facing deadzone</label></div>'+
       '<div class="lab-grid"><label>Orbit speed (°/s)<input id="labSpeed" type="range" min="-90" max="90" value="25"><output id="labSpeedOut"></output></label><label>Elevation (°)<input id="labElevation" type="range" min="-60" max="60" value="0"><output id="labElevationOut"></output></label>'+
       '<label>Yaw deadzone (°)<input id="labYawDead" type="range" min="0" max="40" value="8"><output id="labYawDeadOut"></output></label><label>Elevation deadzone (°)<input id="labPitchDead" type="range" min="0" max="26" value="5"><output id="labPitchDeadOut"></output></label></div>'+
-      '<h2>Occlusion isolation</h2><div class="lab-row"><label><input type="checkbox" id="labStencil" checked> Overwear mask</label><label>Mask method <select id="labMaskMethod"><option value="stencil">Original stencil</option><option value="fragment">GPU fragment mask (experimental)</option></select></label><label><input type="checkbox" id="labPortrait" checked> Portrait color + depth</label></div>'+
+      '<pre id="labStatus" role="status" aria-live="off">Waiting for runtime rig…</pre>'+
+      '<details id="labAdvanced"><summary>Advanced geometry and masking controls</summary>'+
+      '<h2>Occlusion isolation</h2><div class="lab-row"><label><input type="checkbox" id="labEnabled" checked> Apply camera geometry</label><label><input type="checkbox" id="labKeyframes"> Apply custom geometry keyframes</label></div><div class="lab-row"><label><input type="checkbox" id="labStencil" checked> Overwear mask</label><label>Mask method <select id="labMaskMethod"><option value="stencil">Original stencil</option><option value="fragment">GPU fragment mask (experimental)</option></select></label><label><input type="checkbox" id="labPortrait" checked> Portrait color + depth</label></div>'+
       '<div class="small">GPU mode renders the same live clothing alpha once to a screen-sized mask texture, then both wing materials discard covered fragments. Select it for original geometry automatically; WebGL lab only. The stencil remains available for A/B comparison. Timing below is CPU submission time, not GPU completion.</div>'+
       '<div class="small">Independent of Apply experiment. Uncheck shoulder tilt and far-wing deformation above/below to isolate the original mesh. Hide portrait color/depth to see the full wing without changing the anatomical solve; the stencil can still operate independently. No gameplay settings are changed.</div>'+
-      '<div class="lab-row"><button id="labOriginal" type="button">Original geometry</button><button id="labBare" type="button">Isolate raw wings</button><button id="labRestore" type="button">Restore game view</button></div>'+
+
       '<h2>Shoulder target experiment</h2><div class="lab-row"><label><input type="checkbox" id="labShoulder" checked> Behind portrait</label><label>Side <select id="labSide"><option value="both">Both</option><option value="left">Left</option><option value="right">Right</option></select></label></div>'+
       '<div class="lab-grid"><label>Clearance (rig units)<input id="labClearance" type="range" min="0" max=".06" step=".001" value=".012"><output id="labClearanceOut"></output></label><label>Grazing transition (°)<input id="labGrazing" type="range" min="1" max="45" value="15"><output id="labGrazingOut"></output></label><label>Maximum target travel (rig units)<input id="labMaxShift" type="range" min="0" max=".10" step=".001" value=".035"><output id="labMaxShiftOut"></output></label><label>Maximum hand tilt (°)<input id="labMaxTilt" type="range" min="0" max="30" step="1" value="10"><output id="labMaxTiltOut"></output></label></div>'+
       '<div class="small">Tilts the already-posed hand around its existing wrist toward the corrected shoulder direction. Does not reset hand height, grip, pose, or scale. Target travel and tilt are capped; the shoulder may remain visible when a cap is reached. At edge-on, it blends back to the authored target.</div>'+
@@ -49,7 +65,7 @@
       '<h2>Geometry keyframes</h2><label>Rig object<select id="labTarget"><option value="">Waiting for rig…</option></select></label>'+
       '<div class="lab-row"><label>Yaw key<select id="labYaw"><option value="0">Front 0°</option><option value="1">Side +90°</option><option value="2">Back 180°</option><option value="3">Side −90°</option></select></label><label>Elevation key<select id="labPitch"><option value="0">Below −60°</option><option value="1" selected>Level 0°</option><option value="2">Above +60°</option></select></label><button id="labJump" type="button">View key</button></div>'+
       '<div class="lab-grid" id="labFields"></div><div class="lab-row"><button id="labResetKey" type="button">Reset key</button><button id="labResetTarget" type="button">Reset target</button><button id="labExport" type="button">Export JSON</button><button id="labImport" type="button">Import JSON</button><input id="labFile" type="file" accept=".json,application/json" hidden></div>'+
-      '<pre id="labStatus" role="status" aria-live="off">Waiting for runtime rig…</pre><div id="labMessage" class="small" role="status"></div>';
+      '<div id="labMessage" class="small" role="status"></div></details>';
     const el=id=>host.querySelector('#'+id);
     const numeric=id=>Number(el(id).value);
     const frames=new Map(), objects=new Map(); // Per named rig path, sparse directional keyframes; no per-frame geometry scans.
@@ -75,16 +91,24 @@
     el('labJump').onclick=()=>{el('labOrbit').checked=false;el('labSweep').checked=false;
       three.rotY=-YAWS[numeric('labYaw')]*Math.PI/180;three.rotX=PITCHES[numeric('labPitch')]*Math.PI/180;
       el('labElevation').value=PITCHES[numeric('labPitch')];el('labElevationOut').textContent=el('labElevation').value;};
-    // Presets affect only the presentation controls, never the pose or authored keyframes.
-    function isolationPreset(geometry,stencil,portrait){
-      el('labEnabled').checked=geometry;el('labShoulder').checked=geometry;el('labWing').checked=geometry;
-      el('labStencil').checked=stencil;el('labPortrait').checked=portrait;
-      if(geometry)el('labWingMode').value='overwear';
+    // Choosing a preset resets only comparison parameters, not orbit, wardrobe, or authored keys.
+    const geometryDefaults={labClearance:.012,labGrazing:15,labMaxShift:.035,labMaxTilt:10,labWingClearance:.006,labWingBand:.2,labWingStart:0,labWingGrazing:12,labWingMargin:2,labWingFeather:4};
+    function applyPreset(key){
+      const p=PRESETS[key];
+      if(!p){el('labAdvanced').open=true;return;}
+      el('labPreset').value=key;
+      el('labEnabled').checked=p.geometry;el('labShoulder').checked=p.shoulder;el('labWing').checked=p.wing;
+      el('labStencil').checked=p.mask;el('labPortrait').checked=p.portrait;el('labMaskMethod').value=p.method;
+      el('labKeyframes').checked=false;el('labWingMode').value='overwear';el('labSide').value='both';el('labWingPauldron').checked=true;
+      for(const [id,value] of Object.entries(geometryDefaults)){el(id).value=value;el(id+'Out').textContent=el(id).value;}
     }
-    el('labOriginal').onclick=()=>isolationPreset(false,true,true);
-    el('labMaskMethod').onchange=()=>{el('labEnabled').checked=false;el('labStencil').checked=true;};
-    el('labBare').onclick=()=>isolationPreset(false,false,false);
-    el('labRestore').onclick=()=>isolationPreset(true,true,true);
+    el('labPreset').onchange=()=>applyPreset(el('labPreset').value);
+    // Direct edits never leave the dropdown falsely claiming a named preset.
+    for(const id of ['labEnabled','labShoulder','labWing','labStencil','labPortrait','labMaskMethod','labKeyframes','labWingMode','labSide','labWingPauldron',...Object.keys(geometryDefaults)]){
+      el(id).addEventListener('input',()=>{el('labPreset').value='custom';});
+    }
+    el('labMaskMethod').onchange=()=>{if(el('labMaskMethod').value==='fragment'){el('labEnabled').checked=false;el('labKeyframes').checked=false;}el('labStencil').checked=true;el('labPreset').value='custom';};
+    applyPreset(DEFAULT_PRESET);
     function settings(){return {yawDead:numeric('labYawDead'),pitchDead:numeric('labPitchDead'),clearance:numeric('labClearance'),grazing:numeric('labGrazing'),maxShift:numeric('labMaxShift'),maxTilt:numeric('labMaxTilt'),shoulder:el('labShoulder').checked,side:el('labSide').value,
       wing:el('labWing').checked,wingClearance:numeric('labWingClearance'),wingBand:numeric('labWingBand'),wingStart:numeric('labWingStart'),wingGrazing:numeric('labWingGrazing'),wingMode:el('labWingMode').value,wingPauldron:el('labWingPauldron').checked,wingMargin:numeric('labWingMargin'),wingFeather:numeric('labWingFeather')};}
     el('labExport').onclick=()=>{
@@ -114,7 +138,7 @@
         if(['overwear','band'].includes(s.wingMode))el('labWingMode').value=s.wingMode;
         if(typeof s.wingPauldron==='boolean')el('labWingPauldron').checked=s.wingPauldron;
         if(['both','left','right'].includes(s.side))el('labSide').value=s.side;
-        frames.clear();for(const [p,set] of next)frames.set(p,set);readKey();el('labMessage').textContent='Imported experimental transforms. Unmatched object paths remain inactive.';
+        frames.clear();for(const [p,set] of next)frames.set(p,set);el('labPreset').value='custom';el('labKeyframes').checked=true;el('labEnabled').checked=true;el('labMaskMethod').value='stencil';readKey();el('labMessage').textContent='Imported experimental transforms. Unmatched object paths remain inactive.';
       }catch(e){el('labMessage').textContent='Import failed: '+e.message;}
       finally{el('labFile').value='';}
     };
@@ -199,7 +223,7 @@
             mat.colorWrite=false;mat.depthWrite=false; // Keep face geometry available to the independent stencil and shoulder solver.
           }
         }
-        if(enabled)for(const [path,set] of frames){
+        if(el('labKeyframes').checked&&!wantsFragment)for(const [path,set] of frames){
           const node=objects.get(path);if(!node||!node.parent||!Object.keys(set).length)continue;
           const v=blend(set,yaw,pitch,s.yawDead,s.pitchDead);
           if(v.every((n,i)=>Math.abs(n-(i===6?1:0))<1e-9))continue;
@@ -244,7 +268,7 @@
         lastStatus=now;
         const active=weights(yaw,pitch,s.yawDead,s.pitchDead).filter(([,w])=>w>.001).map(([k,w])=>YAWS[k%4]+'°/'+PITCHES[Math.floor(k/4)]+'° '+Math.round(w*100)+'%').join(' · ');
         const orbit=wrap(-three.rotY*180/Math.PI),shown=wrap(-renderedYaw*180/Math.PI);
-        const text='Orbit '+orbit.toFixed(1)+'°'+(Math.abs(((orbit-shown+540)%360)-180)>.05?' → game facing clamps to '+shown.toFixed(1)+'°':'')+'\nCamera yaw '+yaw.toFixed(1)+'° · elevation '+pitch.toFixed(1)+'°\nBlend: '+active+'\n'+(enabled?'Geometry experiment active':'Camera geometry and blend keyframes OFF')+' · '+geometryCount+' transformed object(s)\nShared module: '+(shared()?'js/camera-relative-hand-geometry.js':'NOT LOADED')+'\n'+diagnostics.join('\n')+'\n'+objects.size+' selectable rig objects';
+        const text='Orbit '+orbit.toFixed(1)+'°'+(Math.abs(((orbit-shown+540)%360)-180)>.05?' → game facing clamps to '+shown.toFixed(1)+'°':'')+'\nCamera yaw '+yaw.toFixed(1)+'° · elevation '+pitch.toFixed(1)+'°\nBlend: '+active+'\n'+(enabled?'Camera geometry active':'Camera geometry OFF')+' · '+(el('labKeyframes').checked&&!wantsFragment?'custom keyframes ON':'custom keyframes OFF')+' · '+geometryCount+' transformed object(s)\nShared module: '+(shared()?'js/camera-relative-hand-geometry.js':'NOT LOADED')+'\n'+diagnostics.join('\n')+'\n'+objects.size+' selectable rig objects';
         if(el('labStatus').textContent!==text)el('labStatus').textContent=text; // Compare first: unchanged writes still queue mutation records.
       }
     }
@@ -252,5 +276,5 @@
     global.HobunjiCameraGeometryLab.active=api; // Headless/diagnostic access to the mounted preview.
     return api;
   }
-  global.HobunjiCameraGeometryLab={mount,weights,blend};
+  global.HobunjiCameraGeometryLab={mount,weights,blend,PRESETS,DEFAULT_PRESET};
 })(typeof window==='undefined'?globalThis:window);
