@@ -911,8 +911,8 @@ assert.match(metalPatternSource, /colorFillApi\(\)\.hsvValueFillPixels/,
   'tool metal and verdigris value-preserving fills use the same ColorFill module');
 assert.match(source, /sourceData: shadeSourceData,[\s\S]*?debugLabel,[\s\S]*?sampleMask: garmentMask,[\s\S]*?applyMask: primaryApply,/,
   'woven motif color samples the whole authored cloth/body region separately from the motif paint mask');
-assert.match(source, /applyPatternStackToTintedImage\((?:tinted|decorated), patterns, colorHex, prefix, img, 'woven-motif'\)/,
-  'runtime woven portrait composition passes both optional pattern slots plus the original authored raster and clothing-only diagnostic label');
+assert.match(source, /applyPatternStackToTintedImage\((?:tinted|decorated), patterns, colorHex, prefix, img, 'woven-motif', rasterOptions\)/,
+  'runtime woven portrait composition passes both optional pattern slots, original authored raster, clothing diagnostic label, and scheduling options');
 assert.match(source, /clearanceWidth:overpassIndex>=0\?scaledOutlineWidth\([^\n]+\)\*overpassClearanceMultiplier\(active\[overpassIndex\]\?\.pattern\)/,
   'shared compositor punches the primary with the authored overpass clearance multiplier');
 assert.equal(api.__test.overpassClearanceMultiplier({}), 3, 'missing overpass gap preserves the previous 3× behavior');
