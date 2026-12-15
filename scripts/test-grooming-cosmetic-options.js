@@ -8,14 +8,22 @@ const vm = require('node:vm');
 const noop = () => {};
 let overlay = null; // Captures the real creator's current rendered DOM for each grooming visit.
 const listeners = new Map(); // Delivers the same player-ready event that retires startup-only species hooks.
-const button = () => ({ listeners: {}, addEventListener(type, fn) { this.listeners[type] = fn; }, click() { this.listeners.click?.(); } });
+const button = (dataset = {}) => ({ dataset, classList: { toggle: noop }, listeners: {}, addEventListener(type, fn) { this.listeners[type] = fn; }, click() { this.listeners.click?.(); } });
 const document = {
   documentElement: { classList: { add: noop, remove: noop } },
   body: { appendChild(node) { overlay = node; } },
   getElementById(id) { return id === 'ob-overlay' ? overlay : null; },
   createElement() {
     const root = { classList: { add: noop }, start: button(), cancel: button(),
-      querySelectorAll: () => [], querySelector(sel) {
+      querySelectorAll(sel) {
+        if (sel !== '[data-ob-c]') return [];
+        // Retain actual swatch buttons across event binding and active-state updates.
+        if (this.swatchMarkup !== this.innerHTML) {
+          this.swatchMarkup = this.innerHTML;
+          this.swatches = [...(this.innerHTML || '').matchAll(/data-ob-c="(\d+)"/g)].map(match => button({ obC: match[1] }));
+        }
+        return this.swatches;
+      }, querySelector(sel) {
         if (sel === '#ob-start-btn') return this.start;
         if (sel === '#ob-cancel-btn') return this.cancel;
         return null;
@@ -36,6 +44,7 @@ const grandBeard = {
 }; // Four authored beard assets reused by both parent species and playable male subspecies.
 const window = {
   FarmWorldSettings: { normalize: () => ({}) },
+  getRakakoanEyepatchPalette: () => [{ hex: '#FFF0CC', label: 'Cream' }, { hex: '#AC8052', label: 'Tan Leather' }], // Shared portrait palette fixture; actual palette coverage lives in check-rakakoan-portrait-resolution.js.
   randomPortraitProfileSeeded: () => null, getPortraitFighters: () => [], // Existing female-Mashtzarr guard needs no retry timer.
   SCRATCHBONES_CONFIG: { game: { appearanceEditor: {
     bodyPalettes: { tletingan: { female: [{ h: 5, s: -0.4, v: -0.2 }] }, mashtzarr: { female: [{ h: 10, s: -0.4, v: -0.3 }] } },
@@ -135,6 +144,36 @@ verifyGrooming('mashtzarr', 'male', 'Grand Beard', grandBeard.mashtzarr, 'facial
 verifyGrooming('mammakhbuur', 'male', 'Grand Beard', grandBeard.mashtzarr, 'facialHair', 'hairFront');
 verifyGrooming('mammakhbuur', 'female', 'Long Ponytail', null, 'hairBack', 'hairFront');
 verifyGrooming('rakakoan', 'female', 'Woven Eyepatch', 'appearance::Rakakoan_F::rakakoan_woven_eyepatch', 'upperFace');
+// Exercise real Body C button bindings, Apply, Cancel and reopening in grooming mode.
+for (const gender of ['male', 'female']) {
+  const appearance = { speciesId: 'rakakoan', gender, cosmetics: {}, bodyColors: {
+    A: { h: 12, s: -.1, v: -.2 }, B: { h: 15, s: -.3, v: -.4 }, C: { hex: '#FFF0CC', label: 'Cream' }
+  } }; // Same shape supplied by the in-world Grooming Kit.
+  let applied = null;
+  const open = (source = appearance) => api.openCreator({ mode: 'grooming', cosmeticsOnly: true,
+    speciesId: source.speciesId, gender, appearance: source, onComplete: result => { applied = result; } });
+  assert.equal(open(), true);
+  assert.match(overlay.innerHTML, /Eyepatch Color/);
+  assert.equal(overlay.querySelectorAll('[data-ob-c]').length, 2);
+  overlay.querySelectorAll('[data-ob-c]')[1].click();
+  api.cancelCreator();
+  assert.equal(applied, null, 'Cancel never applies an eyepatch edit');
+  assert.equal(appearance.bodyColors.C.hex, '#FFF0CC', 'Cancel preserves the saved color');
+  assert.equal(open(), true);
+  overlay.querySelectorAll('[data-ob-c]')[1].click();
+  overlay.start.click();
+  assert.equal(applied.appearance.bodyColors.C.hex, '#AC8052', 'Apply saves the leather color in Body C');
+  assert.equal(applied.appearance.bodyColors.A.h, 12);
+  assert.equal(applied.appearance.bodyColors.B.h, 15);
+  assert.equal(applied.appearance.speciesId, 'rakakoan');
+  assert.equal(applied.appearance.gender, gender);
+  assert.equal(open(applied.appearance), true);
+  assert.match(overlay.innerHTML, /ob-swatch ob-active" data-ob-c="1"/, 'The saved leather swatch is selected on reopen');
+  api.cancelCreator();
+}
+assert.equal(api.openCreator({ mode: 'grooming', cosmeticsOnly: true, speciesId: 'kenkari', gender: 'male' }), true);
+assert.doesNotMatch(overlay.innerHTML, /data-ob-c=/, 'Islander Kenkari do not get the Rakako’an eyepatch picker');
+api.cancelCreator();
 // The runtime portrait filter merges the parent allow-list with each subspecies' own list.
 const authorRegistry = JSON.parse(fs.readFileSync('docs/config/cosmetics/index.json', 'utf8'));
 const cosmeticEntries = Array.isArray(authorRegistry) ? authorRegistry : Object.values(authorRegistry).find(Array.isArray);
