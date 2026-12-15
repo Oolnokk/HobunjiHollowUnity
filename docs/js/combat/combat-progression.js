@@ -116,8 +116,8 @@
 
   // Mercy Spike is a finishing strike against low-health targets — its
   // sharp tree's higher levels open into Poisoned Health rather than
-  // Infected Stamina, a more lethal (non-recovering) flavor to match "mercy
-  // kill"; its blunt tree is the generic one.
+  // Infected Stamina, a constitution-weakening setup for subsequent wounds;
+  // its blunt tree is the generic one.
   function mercySpikeSharpTree() {
     return [
       [aff('bleedingHealth', BLEED, 'Opened Wound', 'Adds Bleeding Health on every landed hit.'),
@@ -320,6 +320,23 @@
           if (!effectCatalog.get(id).types.includes(type)) effectCatalog.get(id).types.push(type);
           for (const row of rows) row.push(option);
         }
+      }
+    }
+  }
+
+  // Append after every legacy expansion: numeric save selections and existing lessons retain their identities.
+  for (const [status, label] of [['poisonedStamina', 'Enervating Venom'], ['poisonedFooting', 'Unbalancing Venom']]) {
+    const name = status === 'poisonedStamina' ? 'Poisoned Stamina' : 'Poisoned Footing'; // Used by learned descriptions.
+    const option = aff(status, POISON, label, 'Adds ' + name + ' on every landed hit.');
+    const id = option.effectId = effectId(option); // Existing stable mastery item identity.
+    effectCatalog.set(id, { id, label, desc: option.desc, theme: effectTheme(option), types: ['sharp'] });
+    for (const [abilityId, tree] of Object.entries(TREES)) {
+      if (Array.isArray(tree) || !tree.sharp) continue;
+      for (const row of tree.sharp) {
+        if (row.some(entry => entry.effectId === id)) continue;
+        const conditional = row.some(entry => entry.quickBonusAfflictions); // Keep the same activation as legacy Quick/Finisher mastery.
+        const choice = conditional ? { label, effectId: id, quickBonusAfflictions: { [status]: POISON }, desc: (abilityId.endsWith('Finisher') ? 'Qualified third combo hits' : 'Successful condition-bonus procs') + ' apply ' + name + '.' } : option;
+        row.push(choice); // Preserve every previous numeric selection index.
       }
     }
   }

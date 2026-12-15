@@ -28182,7 +28182,9 @@
           : 0; // Ordinary melee lunges finally move the real player mesh/hitbox off the ground; previously this value was simulated but never rendered.
         const targetY = Number.isFinite(player.lungeFlightWorldY)
           ? Math.max(lungeFloorY, player.lungeFlightWorldY)
-          : (descentReceipt&&Number.isFinite(player.physicalFeetY)?player.physicalFeetY:groundedTargetY + ordinaryLungeHopY);
+          : descentReceipt && Number.isFinite(player.physicalFeetY)
+            ? player.physicalFeetY
+            : groundedTargetY + ordinaryLungeHopY;
         // Exponential catch-up scaled by dt so ordinary terrain-follow remains
         // smooth. Direct-flight attacks blend toward exact world-Y authority;
         // at maximum Charged Breaker this is ~98% direct, so the body/hitbox

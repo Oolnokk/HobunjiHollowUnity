@@ -64,8 +64,8 @@
       { id: 'empowerDefensiveAttacks', name: 'Empower Defensive Attacks', tier: 3, maxRank: 5, desc: r => `Defensive (Counter Shield) attack damage is increased ${r * 8}%.` },
       { id: 'empowerHeavyAttacks', name: 'Empower Heavy Attacks', tier: 3, maxRank: 5, desc: r => `Heavy attack damage is increased ${r * 8}%.` },
       { id: 'empowerControlEffects', name: 'Empower Control Effects', tier: 4, maxRank: 5, desc: r => `Control-family effects (stagger/wind) are ${r * 12}% stronger.` },
-      { id: 'empowerDamageEffects', name: 'Empower Damage Effects', tier: 4, maxRank: 5, desc: r => `Damage-family effects (bleed, poison, ...) are ${r * 12}% stronger.` },
-      { id: 'empowerOffensiveDebuffs', name: 'Empower Offensive Debuffs', tier: 4, maxRank: 5, desc: r => `Offensive-debuff effects are ${r * 12}% stronger.` },
+      { id: 'empowerDamageEffects', name: 'Empower Damage Effects', tier: 4, maxRank: 5, desc: r => `Damage-family effects (bleed, burning, ...) are ${r * 12}% stronger.` },
+      { id: 'empowerOffensiveDebuffs', name: 'Empower Offensive Debuffs', tier: 4, maxRank: 5, desc: r => `Offensive-debuff effects (including poison) are ${r * 12}% stronger.` },
       { id: 'empowerDefensiveDebuffs', name: 'Empower Defensive Debuffs', tier: 4, maxRank: 5, desc: r => `Defensive-debuff effects are ${r * 12}% stronger.` },
     ],
     // Tier 1: broad brewing reliability. Tier 2: Herbalist's new campfire

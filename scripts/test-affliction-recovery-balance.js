@@ -44,13 +44,13 @@ function recoverOver(id, seconds, framesPerSecond = 60) {
 }
 
 for (const id of [
-  'bruisedHealth', 'corrodedHealth', 'woundedStamina', 'infectedStamina',
+  'bruisedHealth', 'corrodedHealth', 'woundedStamina', 'infectedStamina', 'poisonedHealth', 'poisonedStamina', 'poisonedFooting',
   'frostbittenStamina', 'shatteredStamina', 'scentMarkedHealth', 'drunkenHealth', 'windblownStamina',
 ]) assert.equal(rs.getAfflictionNaturalRecoveryScale(id), .25, id + ' recovers at quarter speed');
 for (const id of [
   'congealedHealth', 'woundedHealth', 'windedStamina', 'drunkenFooting', 'shamblingFooting',
 ]) assert.equal(rs.getAfflictionNaturalRecoveryScale(id), .8, id + ' has 25% longer recovery time');
-for (const id of ['bleedingHealth', 'burningHealth', 'kindlingHealth', 'poisonedHealth'])
+for (const id of ['bleedingHealth', 'burningHealth', 'kindlingHealth'])
   assert.equal(rs.getAfflictionNaturalRecoveryScale(id), 1, id + ' DoT conversion is unchanged');
 
 approx(recoverOver('bruisedHealth', 1).recovered, .9);
@@ -87,7 +87,6 @@ approx(30 - rs.getAffliction(dotActor, 'bleedingHealth'), rs.config().bleedTickP
 for (const [id, rate] of [
   ['bleedingHealth', rs.config().bleedTickPerSec],
   ['burningHealth', rs.config().burnTickPerSec],
-  ['poisonedHealth', rs.config().poisonTickPerSec],
   ['kindlingHealth', .75],
 ]) {
   for (const fps of [15, 30, 60, 120, 144, 240]) {
@@ -117,7 +116,6 @@ for (const fps of [15, 60, 144, 240]) {
   for (const [id, rate] of [
     ['bleedingHealth', rs.config().bleedTickPerSec],
     ['burningHealth', rs.config().burnTickPerSec],
-    ['poisonedHealth', rs.config().poisonTickPerSec],
     ['kindlingHealth', .75],
   ]) {
     const victim = actor();
@@ -200,33 +198,33 @@ for (const fps of [15, 60, 144, 240]) {
   const target = actor();
   const unregister = rs.registerStatModifierProvider((entity, key) =>
     entity === target && key === 'incomingHealthDamage' ? .48 : 1);
-  rs.addAffliction(target, 'poisonedHealth', 20);
+  rs.addAffliction(target, 'kindlingHealth', 20);
   for (let frame = 0; frame < fps * 2; frame++) rs.tick(target, 1 / fps, { healthRegenPerSec: 0 });
-  approx(target.health, 98.3, .00001);
-  approx(rs.getAffliction(target, 'poisonedHealth'), 16.4, .00001);
+  approx(target.health, 99.3, .00001);
+  approx(rs.getAffliction(target, 'kindlingHealth'), 18.5, .00001);
   unregister();
   for (const [shield, conversion] of [['guardianHealth', 2], ['resoluteHealth', 3], ['mirroredHealth', 1]]) {
     const protectedTarget = actor();
     rs.addAffliction(protectedTarget, shield, 10);
-    rs.addAffliction(protectedTarget, 'poisonedHealth', 20);
+    rs.addAffliction(protectedTarget, 'kindlingHealth', 20);
     for (let frame = 0; frame < fps * 2; frame++) rs.tick(protectedTarget, 1 / fps, { healthRegenPerSec: 0 });
     approx(protectedTarget.health, 100, .00001);
-    approx(rs.getAffliction(protectedTarget, shield), 10 - 3.6 / conversion, .00001);
+    approx(rs.getAffliction(protectedTarget, shield), 10 - 1.5 / conversion, .00001);
   }
   const mixed = actor();
   rs.addAffliction(mixed, 'bleedingHealth', 10);
-  rs.addAffliction(mixed, 'poisonedHealth', 10);
+  rs.addAffliction(mixed, 'kindlingHealth', 10);
   rs.addAffliction(mixed, 'guardianHealth', 2);
   for (let frame = 0; frame < fps; frame++) rs.tick(mixed, 1 / fps, { healthRegenPerSec: 0 });
-  approx(mixed.health, 97.2, .00001);
+  approx(mixed.health, 98.3, .00001);
   approx(rs.getAffliction(mixed, 'guardianHealth'), 0, .00001);
   approx(rs.getAffliction(mixed, 'bleedingHealth'), 5, .00001);
-  approx(rs.getAffliction(mixed, 'poisonedHealth'), 8.2, .00001);
+  approx(rs.getAffliction(mixed, 'kindlingHealth'), 9.3, .00001);
 }
 // A direct hit must consume a fractional shield balance left behind by a DoT.
 const partialShield = actor();
 rs.addAffliction(partialShield, 'resoluteHealth', .1);
-rs.addAffliction(partialShield, 'poisonedHealth', .1);
+rs.addAffliction(partialShield, 'kindlingHealth', .1);
 rs.tick(partialShield, 1, { healthRegenPerSec: 0 });
 approx(rs.getAffliction(partialShield, 'resoluteHealth'), .1 - .1 / 3, .00001);
 approx(rs.applyDamage(partialShield, 1), .8, .00001);
@@ -234,17 +232,17 @@ approx(rs.getAffliction(partialShield, 'resoluteHealth'), 0, .00001);
 
 // Large coarse ticks and the last tenth cannot deal more than the remaining buildup.
 const coarse = actor();
-rs.addAffliction(coarse, 'poisonedHealth', .3);
+rs.addAffliction(coarse, 'kindlingHealth', .3);
 rs.tick(coarse, 10, { healthRegenPerSec: 0 });
 approx(coarse.health, 99.7, .00001);
-assert.equal(rs.getAffliction(coarse, 'poisonedHealth'), 0);
+assert.equal(rs.getAffliction(coarse, 'kindlingHealth'), 0);
 
 const lethal = actor();
 lethal.health = .1;
-rs.addAffliction(lethal, 'poisonedHealth', 1);
+rs.addAffliction(lethal, 'kindlingHealth', 1);
 for (let frame = 0; frame < 60; frame++) rs.tick(lethal, 1 / 60, { healthRegenPerSec: 0 });
 assert.equal(lethal.health, 0);
-assert.equal(lethal._lethalDamageCause, 'poisonedHealth');
+assert.equal(lethal._lethalDamageCause, 'kindlingHealth');
 
 // Non-standard alcohol/blackout extensions share the same rate mechanism.
 const core = fs.readFileSync('docs/js/combat/combat-core.js', 'utf8');

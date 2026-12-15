@@ -38,7 +38,7 @@ const toolDefs = {
 
 const afflictionIds = [
   'bleedingHealth', 'woundedStamina', 'congealedHealth', 'infectedStamina',
-  'windedStamina', 'bruisedHealth', 'shatteredStamina', 'poisonedHealth',
+  'windedStamina', 'bruisedHealth', 'shatteredStamina', 'poisonedHealth', 'poisonedStamina', 'poisonedFooting',
 ];
 const baseBasicEffects = [
   ...afflictionIds.map(id => ({ id, label: id, desc: `base ${id}`, afflictionId: id })),

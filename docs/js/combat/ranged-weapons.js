@@ -94,6 +94,8 @@
     { id: 'bruisedHealth', label: 'Bruised Health', desc: 'Each bolt applies a small amount of Bruised Health.', afflictionId: 'bruisedHealth' },
     { id: 'shatteredStamina', label: 'Shattered Stamina', desc: 'Each bolt applies a small amount of Shattered Stamina.', afflictionId: 'shatteredStamina' },
     { id: 'poisonedHealth', label: 'Poisoned Health', desc: 'Each bolt applies a small amount of Poisoned Health.', afflictionId: 'poisonedHealth' },
+    { id: 'poisonedStamina', label: 'Poisoned Stamina', desc: 'Each dart applies Poisoned Stamina.', afflictionId: 'poisonedStamina', onlyRangedType: 'blowgun' },
+    { id: 'poisonedFooting', label: 'Poisoned Footing', desc: 'Each dart applies Poisoned Footing.', afflictionId: 'poisonedFooting', onlyRangedType: 'blowgun' },
     { id: 'scentMarkedHealth', label: 'Scent-marked Health', desc: 'B\'shuakauitl darts scent-mark opponents for wild animals and enemy companions to hunt; their attacks consume the mark for bonus Health damage.', afflictionId: 'scentMarkedHealth', onlyRangedType: 'blowgun' },
     { id: 'knockback', label: 'Knockback Boost', desc: 'Bolts deal 25% more knockback.', knockbackMul: 0.25 },
   ]);

@@ -50,6 +50,8 @@
         corrodedHealth: '#c8cf2a',
         shatteredStamina: '#a66cff',
         poisonedHealth: '#17a44b',
+        poisonedStamina: '#17a44b',
+        poisonedFooting: '#17a44b',
         burningHealth: '#ff6a00',
         frostbittenStamina: '#89ecff',
         entrancedHealth: '#20c7d9',
