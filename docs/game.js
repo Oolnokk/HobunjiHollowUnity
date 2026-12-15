@@ -11842,15 +11842,18 @@
 
       function beginCombatLunge(distancePx, durationS, hopUnits = 0, hitTest = null, horizontalOnly = false) {
         if (durationS <= 0 || distancePx <= 0) return false;
+        if (player.lunging) return false; // Reject overlap before querying live combat state.
+        const distanceCapPx = window.Combat?.deps?.getCombatLungeDistanceCap?.() ?? Infinity; // Snapshot one cap for native and camera-authored movement.
+        const pursuitPx = Number.isFinite(distanceCapPx) && hitTest?.comboPursuit === true ? Math.min(distancePx, Math.max(0, Number(hitTest.comboPursuitPx) || 0)) : 0;
         const heavyDistanceMul = window.ResourceSystem?.timedDebuffModifier?.(player, 'dodgeLungeDistance') ?? 1; // Heavy shortens player attack lunges while preserving the attack's authored timing.
-        distancePx *= heavyDistanceMul;
+        distancePx = Math.min(distanceCapPx, Math.max(0, distancePx - pursuitPx) * heavyDistanceMul);
+        if (!(distancePx > 0)) return false;
         // Each combo/quick-attack/charged-breaker module tracks its own
         // "busy" gate independently, so tapping a *different* attack slot
         // while an earlier one's lunge is still in flight isn't blocked by
         // that earlier module's busyAction — without this guard, the new
         // call would blow away the in-progress lunge's start point/progress
         // and restart from wherever the player happened to be that frame.
-        if (player.lunging) return false;
         const nowMs = performance.now();
         const airborneBetweenLunges = !!player.lungeLandingPending && Number.isFinite(player.lungeFlightWorldY); // Explicit post-lunge airborne state; avoids guessing from terrain/mesh smoothing.
         if (airborneBetweenLunges) {
@@ -11863,6 +11866,7 @@
         player._cookieFinalSweep = false; // One-frame handoff to Combat.update, never a cancelled attack.
         player._comboPursuitFinalSweep = false; // Separate grounded cone completion receipt; cannot survive a new lunge.
         player._cookieAirborne = hitTest?.halfConeRad >= Math.PI && airborneBetweenLunges; // Preserve inherited flight through early contact.
+        player._combatLungeDistanceCapPx = Number.isFinite(distanceCapPx) ? distanceCapPx : null; // Camera bridge consumes this same commitment; null means combat has no ceiling.
         player.lunging = true;
         player.lungeT = durationS;
         player.lungeDur = durationS;
@@ -33916,6 +33920,7 @@
         players,
         TILE,
         combatBurstSpeedScale: 0.75, // Shared knockback/lunge travel speed; duration expands to preserve distance.
+        getCombatLungeDistanceCap: () => isPlayerInCombat() ? Infinity : TILE * (window.Combat?.comboData?.LUNGE_SCALE ?? 1.5), // One ordinary undoubled combo step; queried only when starting a lunge.
         hostileObjects,
         companionObjects,
         shoulderPetObjects, // Dedicated read-only presentation consumers use this instead of combat targets.
