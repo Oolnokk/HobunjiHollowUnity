@@ -117,19 +117,19 @@
   // Only the neutral endpoints are paired; each action retains its own authored windup and strike.
   const AUTHORED_FIRE_POSE = {
     neutral: { x: 0, y: 0.12, z: 0.18, pitch: -8, yaw: 0, bodyYaw: 0, roll: 0, scale: 1.77, shoulderAim: { grip: true, palmNormal: false } },
-    windup:  { x: 0.34, y: 0.14, z: 0.11, pitch: -9, yaw: 86, bodyYaw: -76, roll: 12 },
-    strike:  { x: 0.33, y: 0.11, z: 0.12, pitch: -9, yaw: 84, bodyYaw: -109, roll: 9 },
+    windup:  { x: 0.34, y: 0.14, z: 0.11, pitch: -9, yaw: 86, bodyYaw: -76, roll: 12, shoulderAim: { grip: true, palmNormal: false } },
+    strike:  { x: 0.33, y: 0.11, z: 0.12, pitch: -9, yaw: 84, bodyYaw: -109, roll: 9, shoulderAim: { grip: true, palmNormal: false } },
   };
   const AUTHORED_LOAD_POSE = {
     neutral: { x: 0.23, y: 0.08, z: 0.14, pitch: 16, yaw: 65, bodyYaw: -52, roll: 11, scale: 1.77, shoulderAim: { grip: true, palmNormal: false } },
-    windup:  { x: 0, y: -0.17, z: 0.09, pitch: 77, yaw: 0, bodyYaw: -10, roll: 0 },
-    strike:  { x: 0, y: 0.18, z: 0.08, pitch: -11, yaw: 0, bodyYaw: 7, roll: 0 },
+    windup:  { x: 0, y: -0.17, z: 0.09, pitch: 77, yaw: 0, bodyYaw: -10, roll: 0, shoulderAim: { grip: true, palmNormal: false } },
+    strike:  { x: 0, y: 0.18, z: 0.08, pitch: -11, yaw: 0, bodyYaw: 7, roll: 0, shoulderAim: { grip: true, palmNormal: false } },
   };
   function clonePoseSet(source) {
     return {
       neutral: { ...source.neutral, ...(source.neutral?.shoulderAim ? { shoulderAim: { ...source.neutral.shoulderAim } } : {}) },
-      windup: { ...source.windup },
-      strike: { ...source.strike },
+      windup: { ...source.windup, ...(source.windup?.shoulderAim ? { shoulderAim: { ...source.windup.shoulderAim } } : {}) },
+      strike: { ...source.strike, ...(source.strike?.shoulderAim ? { shoulderAim: { ...source.strike.shoulderAim } } : {}) },
     };
   }
 

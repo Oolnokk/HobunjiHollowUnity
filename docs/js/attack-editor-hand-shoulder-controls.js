@@ -92,7 +92,7 @@
   previewGroup.className = 'poseGroup';
   previewGroup.innerHTML = `
     <div class="poseGroupHead"><span class="dot" style="background:#fb7185"></span>Arm-targeting preview</div>
-    <div class="help" style="margin-bottom:7px">Most Neutral poses default to both hinges. Crossbow and scatterbow Neutral use Local X only. Windup and Strike default to the palm-normal hinge only. The three pose settings blend continuously with the animation.</div>
+    <div class="help" style="margin-bottom:7px">Most Neutral poses default to both hinges. Crossbow and scatterbow poses use Local X only. Windup and Strike default to the palm-normal hinge only. The three pose settings blend continuously with the animation.</div>
     <div class="field"><label class="fieldRow" style="cursor:pointer"><input id="handHideArmSpritesPreview" type="checkbox" style="width:auto;margin-right:6px">Hide arm sprites in preview</label></div>
     <div class="field"><label class="fieldRow" style="cursor:pointer"><input id="handShowPaperArmGuide" type="checkbox" style="width:auto;margin-right:6px">Show paper arm guide (upper arm + elbow + forearm)</label></div>
     <div class="help" id="handShoulderAimStatus">Preview helpers are not exported. The paper arm is diagnostic only and does not drive the hand.</div>

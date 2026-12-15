@@ -1,17 +1,17 @@
 // Explicit shoulder-follow hinge choices for the currently committed held-item actions.
 // These are animation choices, not species/model choices. Standard Neutral permits both local
-// hand hinges; crossbow-type Neutral uses Local X only. Active motion endpoints keep only the palm-normal hinge. The runtime
+// hand hinges; all crossbow-type poses use Local X only. Other active motion endpoints keep only the palm-normal hinge. The runtime
 // interpolates the boolean endpoints as 0..1 weights with the same pose timeline.
 (function (global) {
   'use strict';
 
   const idle = () => ({ grip: true, palmNormal: true });
   const active = () => ({ grip: false, palmNormal: true });
-  const bowIdle = () => ({ grip: true, palmNormal: false }); // Local X only, shared by loaded and unloaded bow poses.
-  const standard = (neutral = idle) => ({
+  const bow = () => ({ grip: true, palmNormal: false }); // Local X only, shared by every endpoint of both bow actions.
+  const standard = (neutral = idle, motion = active) => ({
     neutral: { shoulderAim: neutral() },
-    windup: { shoulderAim: active() },
-    strike: { shoulderAim: active() },
+    windup: { shoulderAim: motion() },
+    strike: { shoulderAim: motion() },
   });
 
   // Keep each action as its own entry even where values are intentionally equal;
@@ -20,10 +20,10 @@
     'melee:thrust': standard(),
     'melee:chop': standard(),
     'melee:sweep': standard(),
-    'ranged:crossbow:load': standard(bowIdle),
-    'ranged:crossbow:fire': standard(bowIdle),
-    'ranged:scatterbow:load': standard(bowIdle),
-    'ranged:scatterbow:fire': standard(bowIdle),
+    'ranged:crossbow:load': standard(bow, bow),
+    'ranged:crossbow:fire': standard(bow, bow),
+    'ranged:scatterbow:load': standard(bow, bow),
+    'ranged:scatterbow:fire': standard(bow, bow),
     'held:drink': standard(),
   };
 

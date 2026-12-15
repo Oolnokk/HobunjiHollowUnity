@@ -1,4 +1,4 @@
-import { EnemyPreview } from './preview.js?v=20261215bowGripRotation4';
+import { EnemyPreview } from './preview.js?v=20261215bowAllPoseFollow5';
 const $ = (id) => document.getElementById(id);
 const DRAFT_KEY = 'hobunji.enemyLoadoutWorkshop.v1';
 const state = {

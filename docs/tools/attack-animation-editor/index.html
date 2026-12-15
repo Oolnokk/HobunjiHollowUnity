@@ -370,7 +370,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/rig-transform-dump.js?v=20261029rigdump1"></script>
 <script src="../../js/held-ground-pose.js?v=20261210hdddcfe7"></script>
 <script src="../../js/weapon-geometry-author.js?v=20261127h5626b5b"></script>
-<script src="../../js/held-action-animations.js?v=20261215bowGripRotation4"></script>
+<script src="../../js/held-action-animations.js?v=20261215bowAllPoseFollow5"></script>
 <script src="../../js/kurraya-instrument.js?v=20261127idleMainMerge1"></script>
 <!-- Shared attack-pose math (window.SharedAttackPose): the SAME timeline, rest poses and mirroring rule the game plays for the player and every enemy. -->
 <script src="../../config/portrait-mouth-points.js?v=20261025mouth1"></script>
@@ -2145,13 +2145,13 @@ const TOOL_PRESETS = [
     ...sharedAttackPoses('fishingmace_swing'), // Shared with the game: js/combat/attack-pose-templates.js
     windupFrac: 0.16, strikeFrac: 0.28 },
   { id: 'crossbow_load', label: 'Crossbow — Load', name: 'Crossbow Load', style: 'ranged', sequence: 'attack', toolKey: 'crossbow', still: false,
-    neutral: { ...defaultPose(0.23, 0.08, 0.14, 16, 65, -52, 11), scale: 1.77, shoulderAim: { grip: true, palmNormal: false } }, windup: defaultPose(0, -0.17, 0.09, 77, 0, -10, 0), strike: defaultPose(0, 0.18, 0.08, -11, 0, 7, 0), windupFrac: 0.55, strikeFrac: 0.56, holdFrac: 0.692, durationS: 1.04 },
+    neutral: { ...defaultPose(0.23, 0.08, 0.14, 16, 65, -52, 11), scale: 1.77, shoulderAim: { grip: true, palmNormal: false } }, windup: { ...defaultPose(0, -0.17, 0.09, 77, 0, -10, 0), shoulderAim: { grip: true, palmNormal: false } }, strike: { ...defaultPose(0, 0.18, 0.08, -11, 0, 7, 0), shoulderAim: { grip: true, palmNormal: false } }, windupFrac: 0.55, strikeFrac: 0.56, holdFrac: 0.692, durationS: 1.04 },
   { id: 'crossbow_fire', label: 'Crossbow — Fire', name: 'Crossbow Fire', style: 'ranged', sequence: 'attack', toolKey: 'crossbowLoaded', still: false,
-    neutral: { ...defaultPose(0, 0.12, 0.18, -8, 0, 0, 0), scale: 1.77, shoulderAim: { grip: true, palmNormal: false } }, windup: defaultPose(0.34, 0.14, 0.11, -9, 86, -76, 12), strike: defaultPose(0.33, 0.11, 0.12, -9, 84, -109, 9), windupFrac: 0.05, strikeFrac: 0.08, holdFrac: 0.17, durationS: 1.04 },
+    neutral: { ...defaultPose(0, 0.12, 0.18, -8, 0, 0, 0), scale: 1.77, shoulderAim: { grip: true, palmNormal: false } }, windup: { ...defaultPose(0.34, 0.14, 0.11, -9, 86, -76, 12), shoulderAim: { grip: true, palmNormal: false } }, strike: { ...defaultPose(0.33, 0.11, 0.12, -9, 84, -109, 9), shoulderAim: { grip: true, palmNormal: false } }, windupFrac: 0.05, strikeFrac: 0.08, holdFrac: 0.17, durationS: 1.04 },
   { id: 'scatterbow_load', label: 'Scatterbow — Load', name: 'Scatterbow Load', style: 'ranged', sequence: 'attack', toolKey: 'scatterbow', still: false,
-    neutral: { ...defaultPose(0.23, 0.08, 0.14, 16, 65, -52, 11), scale: 1.77, shoulderAim: { grip: true, palmNormal: false } }, windup: defaultPose(0, -0.17, 0.09, 77, 0, -10, 0), strike: defaultPose(0, 0.18, 0.08, -11, 0, 7, 0), windupFrac: 0.55, strikeFrac: 0.56, holdFrac: 0.692, durationS: 1.04 },
+    neutral: { ...defaultPose(0.23, 0.08, 0.14, 16, 65, -52, 11), scale: 1.77, shoulderAim: { grip: true, palmNormal: false } }, windup: { ...defaultPose(0, -0.17, 0.09, 77, 0, -10, 0), shoulderAim: { grip: true, palmNormal: false } }, strike: { ...defaultPose(0, 0.18, 0.08, -11, 0, 7, 0), shoulderAim: { grip: true, palmNormal: false } }, windupFrac: 0.55, strikeFrac: 0.56, holdFrac: 0.692, durationS: 1.04 },
   { id: 'scatterbow_fire', label: 'Scatterbow — Fire', name: 'Scatterbow Fire', style: 'ranged', sequence: 'attack', toolKey: 'scatterbowLoaded', still: false,
-    neutral: { ...defaultPose(0, 0.12, 0.18, -8, 0, 0, 0), scale: 1.77, shoulderAim: { grip: true, palmNormal: false } }, windup: defaultPose(0.34, 0.14, 0.11, -9, 86, -76, 12), strike: defaultPose(0.33, 0.11, 0.12, -9, 84, -109, 9), windupFrac: 0.05, strikeFrac: 0.08, holdFrac: 0.17, durationS: 1.04 },
+    neutral: { ...defaultPose(0, 0.12, 0.18, -8, 0, 0, 0), scale: 1.77, shoulderAim: { grip: true, palmNormal: false } }, windup: { ...defaultPose(0.34, 0.14, 0.11, -9, 86, -76, 12), shoulderAim: { grip: true, palmNormal: false } }, strike: { ...defaultPose(0.33, 0.11, 0.12, -9, 84, -109, 9), shoulderAim: { grip: true, palmNormal: false } }, windupFrac: 0.05, strikeFrac: 0.08, holdFrac: 0.17, durationS: 1.04 },
 ];
 // TOOL_PRESETS are internal animation templates now. The user selects a real
 // gameplay Action; the action registry below chooses the appropriate template.

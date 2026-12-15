@@ -55,16 +55,16 @@ for (const [key, z] of [['crossbow', -0.11], ['scatterbow', -0.11]]) {
   grips.data.tools[key].rangedSecondaryGripSpan.enabled = false;
   snapshot.itemKey = key;
   const idle = { grip: 1, palmNormal: 0 };
-  const active = { grip: 0, palmNormal: 1 };
+  const active = { grip: 1, palmNormal: 0 };
   action = null;
   assert.deepEqual(plain(runtime.currentWeights('right', root, true)), idle);
   assert.deepEqual(plain(runtime.currentWeights('left', root, false)), { grip: 1, palmNormal: 1 });
   for (const kind of ['load', 'fire']) {
     const p = profiles.forKey('ranged:' + key + ':' + kind);
     assert.deepEqual(plain(p.neutral.shoulderAim), { grip: true, palmNormal: false });
-    assert.deepEqual(plain(p.windup.shoulderAim), { grip: false, palmNormal: true });
-    assert.deepEqual(plain(p.strike.shoulderAim), { grip: false, palmNormal: true });
-    for (const t of [0, 1]) {
+    assert.deepEqual(plain(p.windup.shoulderAim), { grip: true, palmNormal: false });
+    assert.deepEqual(plain(p.strike.shoulderAim), { grip: true, palmNormal: false });
+    for (const t of [0, .01, .05, .08, .17, .4, .55, .56, .692, .9, 1]) {
       action = { itemKey: key, kind, durationS: 1, t };
       assert.deepEqual(plain(runtime.currentWeights('right', root, true)), idle);
     }
@@ -119,28 +119,66 @@ window.HobunjiAttackEditorPoseState = {
 vm.runInContext(read('docs/js/attack-editor-hand-shoulder-controls.js'), vm.createContext({ window, document: doc, requestAnimationFrame() {} }));
 const editorControls = window.HobunjiAttackEditorHandShoulderControls;
 assert.ok(editorControls, 'real editor adapter loaded');
+// Execute the actual runtime config constructor and the editor's template/selection
+// code, not just a literal Neutral pose or isolated checkbox assignment.
+const configSource = rangedSource.slice(rangedSource.indexOf('const AUTHORED_FIRE_POSE'), rangedSource.indexOf('  function init(injectedDeps)'));
+const liveConfig = new Function('DEFAULT_RANGED_LOAD_STAMINA_FRACTION', configSource+';return CONFIG;')(.85);
+const presets = [];
 for (const key of ['crossbow', 'scatterbow']) for (const kind of ['load', 'fire']) {
   const id = key + '_' + kind;
   const line = editor.split('\n').findIndex(l => l.includes("{ id: '" + id + "', label:"));
   assert.ok(line >= 0);
   const presetSource = editor.split('\n').slice(line,line+2).join('\n').trim().replace(/,$/,'');
-  const preset = new Function('defaultPose', 'return (' + presetSource + ')')(defaultPose);
-  const expected = { grip: true, palmNormal: false };
-  assert.deepEqual(plain(preset.neutral.shoulderAim), expected, id + ' authored metadata');
-  const actual = rangedSource.match(new RegExp('const AUTHORED_' + kind.toUpperCase() + '_POSE = \\{\\s*neutral: (\\{[^\\n]+\\}),'));
-  assert.ok(actual);
-  assert.deepEqual(new Function('return (' + actual[1] + ')')().shoulderAim, expected, id + ' runtime metadata');
-  core = { neutral: {...preset.neutral}, windup: {...preset.windup}, strike: {...preset.strike} };
-  editorControls.loadFromAnimationObject({ poses: core });
-  assert.equal(node('handShoulderAim_neutral_grip').checked, true);
-  assert.equal(node('handShoulderAim_neutral_palmNormal').checked, false);
-  assert.deepEqual(plain(editorControls.currentWeights()), {grip:1,palmNormal:0});
-  assert.deepEqual(plain(editorControls.decorateAnimationObject({}).poses.neutral.shoulderAim), expected);
-  // A core-side update must immediately change live weights, without needing a checkbox event.
-  core.neutral.shoulderAim = {grip:false,palmNormal:true};
-  assert.deepEqual(plain(editorControls.currentWeights()), {grip:0,palmNormal:1});
-  editorControls.loadFromAnimationObject({poses:{neutral:preset.neutral,windup:preset.windup,strike:preset.strike}});
-  assert.deepEqual(plain(editorControls.currentWeights()), {grip:1,palmNormal:0});
+  presets.push(new Function('defaultPose', 'return (' + presetSource + ')')(defaultPose));
+}
+const templateSource = editor.slice(editor.indexOf('function clonePoseData('),editor.indexOf('function syncTimingControlsFromAnim('));
+const recoverySource = editor.slice(editor.indexOf('function rangedPreviewReturnNeutral('),editor.indexOf('function poseAt('));
+const applySource = editor.slice(editor.indexOf('function applyPreset(preset)'),editor.indexOf('// ── Playback / auto-lerp preview'));
+const selectedSource = editor.slice(editor.indexOf('function applySelectedAction('),editor.indexOf('function populateActionSelect('));
+node('handGripContextSelect').value='ranged';
+const editorHarness = new Function('window','TOOL_PRESETS','defaultPose','$','setCore',`
+  let currentActionId='', selected=null, gizmoMode='off', playing=false, previewT=0, editPhase='neutral';
+  const anim={poses:{}}, toolBase={position:{}},toolPlaneMesh=null;
+  const neutralPoseFor=()=>({}), safeNum=(v,d)=>Number.isFinite(Number(v))?Number(v):d;
+  const SharedAttackPose={validFlailLength:()=>1},toolBaseSideX=()=>0;
+  const actionStatsEntry=()=>null,currentAction=()=>selected;
+  const setGizmoMode=()=>{},syncToolEndFlipUi=()=>{},clampFracs=()=>{},syncStrikePathUi=()=>{},
+    updateTimelineSegments=()=>{},syncPosePanelFromState=()=>{},setToolSprite=()=>Promise.resolve(),
+    updateTimelineMarker=()=>{},refreshJsonView=()=>{},logDebug=()=>{},applyRuntimeTimingForAction=()=>{},
+    renderStatFields=()=>{},updateHitboxWedge=()=>{},selectEditPhase=()=>{};
+  let toolMirrored=false;
+  ${recoverySource}
+  ${templateSource}
+  ${applySource}
+  ${selectedSource}
+  return id=>{currentActionId=id;selected={id,templateId:id,label:id};setCore(anim.poses);applySelectedAction({play:false});return anim.poses;};
+`)(window,presets,defaultPose,node,p=>{core=p;});
+for(const preset of presets){
+  const id=preset.id,[key,kind]=id.split('_'),expected={grip:true,palmNormal:false};
+  const actual=liveConfig[key][kind+'Pose'];
+  for (const phase of ['neutral','windup','strike']) {
+    assert.deepEqual(plain(preset[phase].shoulderAim),expected,id+' '+phase+' authored metadata');
+    assert.deepEqual(plain(actual[phase].shoulderAim),expected,id+' '+phase+' runtime metadata');
+  }
+  // Real Action selection applies the template, sets the core pose, and
+  // reloads the production adapter, with the DOM and unrelated UI mocked.
+  window.HobunjiHandToolGrips=undefined; // The unrelated grip UI has its own coverage above.
+  editorHarness(id);
+  for(const phase of ['neutral','windup','strike']){
+    assert.equal(node('handShoulderAim_'+phase+'_grip').checked,true,id+' '+phase+' Local X');
+    assert.equal(node('handShoulderAim_'+phase+'_palmNormal').checked,false,id+' '+phase+' Local -Z');
+    assert.deepEqual(plain(editorControls.decorateAnimationObject({}).poses[phase].shoulderAim),expected);
+  }
+  for(const t of [0,.01,.05,.08,.17,.4,.55,.56,.692,.9,1]){
+    node('timelineMarker').style.left=(100*t)+'%';
+    assert.deepEqual(plain(editorControls.currentWeights()),{grip:1,palmNormal:0},id+' editor playback '+t);
+    assert.deepEqual(plain(runtime.weightsAt(t,{},actual,'attack')),{grip:1,palmNormal:0},id+' gameplay pose '+t);
+  }
+  node('timelineMarker').style.left='0%';
+  core.neutral.shoulderAim={grip:false,palmNormal:true};
+  assert.deepEqual(plain(editorControls.currentWeights()),{grip:0,palmNormal:1},'core edits are still authorable');
+  editorHarness(id);
+  assert.deepEqual(plain(editorControls.currentWeights()),{grip:1,palmNormal:0},'reselect restores authored defaults');
 }
 assert.ok(editor.includes('raw?.shoulderAim ?? actionSource?.[phase]?.shoulderAim'), 'legacy animation import defaults to the selected action');
-console.log('one-handed crossbow and scatterbow grips and Neutral hand follow: ok');
+console.log('one-handed crossbow/scatterbow: all 12 authored pose follow settings and actual Action loading: ok');
