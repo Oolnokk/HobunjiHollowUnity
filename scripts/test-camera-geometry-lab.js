@@ -13,7 +13,8 @@ assert.equal(PRESETS.tilt.wing,false);assert.equal(PRESETS.deform.shoulder,false
 assert.equal(PRESETS.combined.articulate,true);assert.equal(PRESETS.combined.flatten,true);assert.equal(PRESETS.combined.mask,false);
 vm.runInNewContext(fs.readFileSync('docs/tools/camera-geometry-lab/articulated-wing-preview.js','utf8'),sandbox);
 {
-  const {weightsAt,lowerContour,patchFlattenShader,visibleFace,faceSign}=sandbox.window.HobunjiArticulatedWingPreview;
+  const {weightsAt,lowerContour,patchFlattenShader,visibleFace,faceSign,flattenBothSides}=sandbox.window.HobunjiArticulatedWingPreview;
+  assert.equal(flattenBothSides('front'),false,'front preserves back feathers');assert.equal(flattenBothSides('back'),true,'rear flattens both depth sides');assert.equal(flattenBothSides(null),false);
   assert.equal(visibleFace(.8),'front');assert.equal(visibleFace(-.8),'back');assert.equal(visibleFace(0),null);
   assert.equal(faceSign('front',true),1);assert.equal(faceSign('back',true),-1);assert.equal(faceSign('back',false),1);
   assert.equal(weightsAt(.1)[0],1);assert.equal(weightsAt(.9)[2],1);assert.equal(weightsAt(.9,true)[0],1);
@@ -24,7 +25,7 @@ vm.runInNewContext(fs.readFileSync('docs/tools/camera-geometry-lab/articulated-w
   const mirrored=lowerContour([{pixels,width:2,height:4,repeatX:-1,offsetX:1}],2);
   assert.equal(mirrored[0],128);assert.equal(mirrored[4],64);
   const shader={uniforms:{},vertexShader:'#include <skinning_vertex>'};
-  assert.equal(patchFlattenShader(shader,{}),true);assert.match(shader.vertexShader,/hobunjiWingToPlane/);assert.match(shader.vertexShader,/q\.z \* hobunjiFlattenSide > 0\.0/);assert.match(shader.vertexShader,/mix\(q\.z, -hobunjiFlattenSide \* hobunjiFlattenClearance, w\)/);
+  assert.equal(patchFlattenShader(shader,{}),true);assert.match(shader.vertexShader,/hobunjiWingToPlane/);assert.match(shader.vertexShader,/hobunjiFlattenBothSides > 0\.5 \|\| q\.z \* hobunjiFlattenSide > 0\.0/);assert.match(shader.vertexShader,/mix\(q\.z, -hobunjiFlattenSide \* hobunjiFlattenClearance, w\)/);
 }
 vm.runInNewContext(fs.readFileSync('docs/tools/camera-geometry-lab/overwear-fragment-preview.js','utf8'),sandbox);
 {

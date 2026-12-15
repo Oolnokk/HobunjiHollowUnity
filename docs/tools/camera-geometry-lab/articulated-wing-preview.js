@@ -46,16 +46,17 @@
   // One decision for the visible portrait face, not one decision per hand or vertex.
   function visibleFace(cameraZ){return cameraZ>1e-7?'front':cameraZ< -1e-7?'back':null;}
   function faceSign(face,sharedPlane){return face==='back'&&sharedPlane?-1:1;}
+  function flattenBothSides(face){return face==='back';} // Rear view tucks both wing surfaces; front view keeps the rear feathers volumetric.
   const vertexMarker='#include <skinning_vertex>'; // Apply after bone skinning, in portrait-plane local space.
   function patchFlattenShader(shader,uniforms){
     if(!shader.vertexShader.includes(vertexMarker))return false;
     Object.assign(shader.uniforms,uniforms);
-    shader.vertexShader='uniform sampler2D hobunjiClothContour;\nuniform mat4 hobunjiWingToPlane;\nuniform mat4 hobunjiPlaneToWing;\nuniform vec2 hobunjiPortraitSize;\nuniform float hobunjiFlattenEnabled;\nuniform float hobunjiFlattenFeather;\nuniform float hobunjiFlattenSide;\nuniform float hobunjiFlattenClearance;\n'+
+    shader.vertexShader='uniform sampler2D hobunjiClothContour;\nuniform mat4 hobunjiWingToPlane;\nuniform mat4 hobunjiPlaneToWing;\nuniform vec2 hobunjiPortraitSize;\nuniform float hobunjiFlattenEnabled;\nuniform float hobunjiFlattenFeather;\nuniform float hobunjiFlattenSide;\nuniform float hobunjiFlattenBothSides;\nuniform float hobunjiFlattenClearance;\n'+
       shader.vertexShader.replace(vertexMarker,vertexMarker+'\n'+
       'if (hobunjiFlattenEnabled > 0.5) {\n'+
       '  vec3 q = (hobunjiWingToPlane * vec4(transformed, 1.0)).xyz;\n'+
       '  float u = q.x / hobunjiPortraitSize.x + 0.5;\n'+
-      '  if (u >= 0.0 && u <= 1.0 && q.z * hobunjiFlattenSide > 0.0) {\n'+
+      '  if (u >= 0.0 && u <= 1.0 && (hobunjiFlattenBothSides > 0.5 || q.z * hobunjiFlattenSide > 0.0)) {\n'+
       '    vec4 edge = texture2D(hobunjiClothContour, vec2(u, 0.5));\n'+
       '    float hem = (edge.r - 0.5) * hobunjiPortraitSize.y;\n'+
       '    float w = edge.a * smoothstep(hem, hem + hobunjiFlattenFeather, q.y);\n'+
@@ -106,7 +107,7 @@
         }
         geometry.setAttribute('skinIndex',new THREE.BufferAttribute(indices,4));
         geometry.setAttribute('skinWeight',new THREE.BufferAttribute(weights,4));
-        const uniforms={hobunjiClothContour:{value:null},hobunjiWingToPlane:{value:new THREE.Matrix4()},hobunjiPlaneToWing:{value:new THREE.Matrix4()},hobunjiPortraitSize:{value:new THREE.Vector2(1,1)},hobunjiFlattenEnabled:{value:0},hobunjiFlattenFeather:{value:.035},hobunjiFlattenSide:{value:1},hobunjiFlattenClearance:{value:.006}};
+        const uniforms={hobunjiClothContour:{value:null},hobunjiWingToPlane:{value:new THREE.Matrix4()},hobunjiPlaneToWing:{value:new THREE.Matrix4()},hobunjiPortraitSize:{value:new THREE.Vector2(1,1)},hobunjiFlattenEnabled:{value:0},hobunjiFlattenFeather:{value:.035},hobunjiFlattenSide:{value:1},hobunjiFlattenBothSides:{value:0},hobunjiFlattenClearance:{value:.006}};
         let shaderReady=true;
         const materials=[].concat(src.material||[]).map(m=>{
           const out=m.clone();out.skinning=true;
@@ -114,7 +115,7 @@
             // Own shader variant on this proxy only; original material is not patched.
             const before=out.onBeforeCompile,cache=out.customProgramCacheKey;
             out.onBeforeCompile=function(shader,renderer){before?.call(this,shader,renderer);if(!patchFlattenShader(shader,uniforms)){shaderReady=false;uniforms.hobunjiFlattenEnabled.value=0;}};
-            out.customProgramCacheKey=function(){return (cache?.call(this)||'')+'|lab-wing-contour-v3';};
+            out.customProgramCacheKey=function(){return (cache?.call(this)||'')+'|lab-wing-contour-v4';};
           }
           return out;
         });
@@ -213,6 +214,7 @@
           u.hobunjiPlaneToWing.value.copy(u.hobunjiWingToPlane.value).invert();
           u.hobunjiPortraitSize.value.set(width,height);u.hobunjiFlattenFeather.value=Math.max(.001,feather);
           u.hobunjiFlattenSide.value=sideSign;
+          u.hobunjiFlattenBothSides.value=flattenBothSides(face)?1:0;
           u.hobunjiClothContour.value=contour?.texture||null;u.hobunjiFlattenEnabled.value=cloth&&part.wing&&part.shaderReady()?1:0;
         }
         ready.push(rec);
@@ -222,7 +224,7 @@
         rec.socket.add(rec.group);active.push(rec.group);
         for(const part of rec.parts){part.mesh.visible=part.src.visible;hidden.push([part.src,part.src.visible]);part.src.visible=false;}
       }
-      return {active:true,reason:(articulate?'Two-bone skinning':'Rigid authored shape')+(flatten?(cloth?' + '+face+' contour → behind visible face':' · '+(face||'edge-on')+': no ready clothing contour'):''),calls:0};
+      return {active:true,reason:(articulate?'Two-bone skinning':'Rigid authored shape')+(flatten?(cloth?' + '+face+' contour → '+(flattenBothSides(face)?'both sides tucked behind rear plane':'foreground only; rear feathers preserved'):' · '+(face||'edge-on')+': no ready clothing contour'):''),calls:0};
     }
     function finish(){
       for(const [mesh,visible] of hidden)mesh.visible=visible;hidden.length=0;
@@ -230,5 +232,5 @@
     }
     return {prepare,finish,dispose:clear};
   }
-  global.HobunjiArticulatedWingPreview={create,weightsAt,lowerContour,solveElbow,patchFlattenShader,visibleFace,faceSign};
+  global.HobunjiArticulatedWingPreview={create,weightsAt,lowerContour,solveElbow,patchFlattenShader,visibleFace,faceSign,flattenBothSides};
 })(typeof window==='undefined'?globalThis:window);
