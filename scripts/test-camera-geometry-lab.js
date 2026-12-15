@@ -13,7 +13,18 @@ assert.equal(PRESETS.tilt.wing,false);assert.equal(PRESETS.deform.shoulder,false
 assert.equal(PRESETS.combined.articulate,true);assert.equal(PRESETS.combined.flatten,true);assert.equal(PRESETS.combined.mask,false);
 vm.runInNewContext(fs.readFileSync('docs/tools/camera-geometry-lab/articulated-wing-preview.js','utf8'),sandbox);
 {
-  const {weightsAt,lowerContour,patchFlattenShader,visibleFace,faceSign,flattenBothSides}=sandbox.window.HobunjiArticulatedWingPreview;
+  const {weightsAt,lowerContour,patchFlattenShader,visibleFace,faceSign,flattenBothSides,sleeveDistances,sleeveWeight}=sandbox.window.HobunjiArticulatedWingPreview;
+  // Points at the arm axis, middle of the sleeve and lowest droop, at the same
+  // longitudinal location, must not be confused with upper/lower arm segments.
+  const points=[[0,.5,0],[.25,.5,0],[1,.5,0]];
+  const pos={count:points.length,getX:i=>points[i][0],getY:i=>points[i][1],getZ:i=>points[i][2]};
+  const d=sleeveDistances(pos,{x:0,y:1,z:0});
+  assert.equal(d[0],0);assert.equal(d[1],.25);assert.equal(d[2],1);
+  assert.equal(sleeveWeight(d[0]),1);assert.equal(sleeveWeight(d[2]),0);
+  assert(sleeveWeight(d[1])>0&&sleeveWeight(d[1])<1);
+  const mirroredPos={...pos,getX:i=>-points[i][0]};
+  assert.deepEqual(Array.from(sleeveDistances(mirroredPos,{x:0,y:1,z:0})),Array.from(d),'mirroring does not change sleeve protection');
+  assert(sleeveWeight(.4,.9)>sleeveWeight(.4,.5),'coverage slider widens bone-edge deformation');
   assert.equal(flattenBothSides('front'),false,'front preserves back feathers');assert.equal(flattenBothSides('back'),true,'rear flattens both depth sides');assert.equal(flattenBothSides(null),false);
   assert.equal(visibleFace(.8),'front');assert.equal(visibleFace(-.8),'back');assert.equal(visibleFace(0),null);
   assert.equal(faceSign('front',true),1);assert.equal(faceSign('back',true),-1);assert.equal(faceSign('back',false),1);
@@ -25,7 +36,7 @@ vm.runInNewContext(fs.readFileSync('docs/tools/camera-geometry-lab/articulated-w
   const mirrored=lowerContour([{pixels,width:2,height:4,repeatX:-1,offsetX:1}],2);
   assert.equal(mirrored[0],128);assert.equal(mirrored[4],64);
   const shader={uniforms:{},vertexShader:'#include <skinning_vertex>'};
-  assert.equal(patchFlattenShader(shader,{}),true);assert.match(shader.vertexShader,/hobunjiWingToPlane/);assert.match(shader.vertexShader,/hobunjiFlattenBothSides > 0\.5 \|\| q\.z \* hobunjiFlattenSide > 0\.0/);assert.match(shader.vertexShader,/mix\(q\.z, -hobunjiFlattenSide \* hobunjiFlattenClearance, w\)/);
+  assert.equal(patchFlattenShader(shader,{}),true);assert.match(shader.vertexShader,/hobunjiWingToPlane/);assert.match(shader.vertexShader,/attribute float hobunjiSleeveDistance/);assert.match(shader.vertexShader,/float w = sleeve \* edge.a/);assert.match(shader.vertexShader,/hobunjiFlattenBothSides > 0\.5 \|\| q\.z \* hobunjiFlattenSide > 0\.0/);assert.match(shader.vertexShader,/mix\(q\.z, -hobunjiFlattenSide \* hobunjiFlattenClearance, w\)/);
 }
 vm.runInNewContext(fs.readFileSync('docs/tools/camera-geometry-lab/overwear-fragment-preview.js','utf8'),sandbox);
 {

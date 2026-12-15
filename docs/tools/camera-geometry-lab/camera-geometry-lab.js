@@ -59,7 +59,7 @@
       '<div class="small">GPU mode renders the same live clothing alpha once to a screen-sized mask texture, then both wing materials discard covered fragments. Select it for original geometry automatically; WebGL lab only. The stencil remains available for A/B comparison. Timing below is CPU submission time, not GPU completion.</div>'+
       '<div class="small">Independent of Apply experiment. Uncheck shoulder tilt and far-wing deformation above/below to isolate the original mesh. Hide portrait color/depth to see the full wing without changing the anatomical solve; the stencil can still operate independently. No gameplay settings are changed.</div>'+
 
-      '<h2>Experimental articulated wing</h2><div class="lab-row"><label><input type="checkbox" id="labArticulate"> Two-bone wing skinning</label><label><input type="checkbox" id="labContour"> Rig-space clothing contour</label></div><label>Hem blend (rig units)<input type="range" id="labContourFeather" min=".005" max=".15" step=".005" value=".035"><output id="labContourFeatherOut">0.035</output></label><div class="small">Automatic weights on the original GLB. The combined preset bends the wing, then uses the visible front or rear portrait's own hem. Front view: only foreground wing geometry is flattened; rear feather tips keep their depth. Rear view: both sides above the rear hem are flattened behind the rear plane to tuck the upper wings away. Vertices below the hem stay unchanged. No stencil.</div>'+
+      '<h2>Experimental articulated wing</h2><div class="lab-row"><label><input type="checkbox" id="labArticulate"> Two-bone wing skinning</label><label><input type="checkbox" id="labContour"> Rig-space clothing contour</label></div><label>Hem blend (rig units)<input type="range" id="labContourFeather" min=".005" max=".15" step=".005" value=".035"><output id="labContourFeatherOut">0.035</output></label><label>Arm-edge coverage (fraction of sleeve depth)<input type="range" id="labSleeveCoverage" min=".15" max="1" step=".05" value=".7"><output id="labSleeveCoverageOut">0.7</output></label><div class="small">Automatic weights on the original GLB. The combined preset bends the wing, then uses the visible front or rear portrait's own hem. A cached GLB-local distance from the arm-bone edge protects the drooping feather tips even when the arm rotates or bends. Front view flattens only the foreground edge; rear view tucks both edges. The coverage slider controls how far toward the feather tips the effect reaches. No stencil.</div>'+
       '<h2>Shoulder target experiment</h2><div class="lab-row"><label><input type="checkbox" id="labShoulder" checked> Behind portrait</label><label>Side <select id="labSide"><option value="both">Both</option><option value="left">Left</option><option value="right">Right</option></select></label></div>'+
       '<div class="lab-grid"><label>Clearance (rig units)<input id="labClearance" type="range" min="0" max=".06" step=".001" value=".012"><output id="labClearanceOut"></output></label><label>Grazing transition (°)<input id="labGrazing" type="range" min="1" max="45" value="15"><output id="labGrazingOut"></output></label><label>Maximum target travel (rig units)<input id="labMaxShift" type="range" min="0" max=".10" step=".001" value=".035"><output id="labMaxShiftOut"></output></label><label>Maximum hand tilt (°)<input id="labMaxTilt" type="range" min="0" max="30" step="1" value="10"><output id="labMaxTiltOut"></output></label></div>'+
       '<div class="small">Tilts the already-posed hand around its existing wrist toward the corrected shoulder direction. Does not reset hand height, grip, pose, or scale. Target travel and tilt are capped; the shoulder may remain visible when a cap is reached. At edge-on, it blends back to the authored target.</div>'+
@@ -96,7 +96,7 @@
       three.rotY=-YAWS[numeric('labYaw')]*Math.PI/180;three.rotX=PITCHES[numeric('labPitch')]*Math.PI/180;
       el('labElevation').value=PITCHES[numeric('labPitch')];el('labElevationOut').textContent=el('labElevation').value;};
     // Choosing a preset resets only comparison parameters, not orbit, wardrobe, or authored keys.
-    const geometryDefaults={labClearance:.012,labGrazing:15,labMaxShift:.035,labMaxTilt:10,labWingClearance:.006,labWingBand:.2,labWingStart:0,labWingGrazing:12,labWingMargin:2,labWingFeather:4,labContourFeather:.035};
+    const geometryDefaults={labClearance:.012,labGrazing:15,labMaxShift:.035,labMaxTilt:10,labWingClearance:.006,labWingBand:.2,labWingStart:0,labWingGrazing:12,labWingMargin:2,labWingFeather:4,labContourFeather:.035,labSleeveCoverage:.7};
     function applyPreset(key){
       const p=PRESETS[key];
       if(!p){el('labAdvanced').open=true;return;}
@@ -113,7 +113,7 @@
       el(id).addEventListener('input',()=>{el('labPreset').value='custom';});
     }
     el('labMaskMethod').onchange=()=>{if(el('labMaskMethod').value==='fragment'){el('labEnabled').checked=false;el('labKeyframes').checked=false;}el('labStencil').checked=true;el('labPreset').value='custom';};
-    el('labContourFeather').addEventListener('input',()=>el('labContourFeatherOut').textContent=el('labContourFeather').value);
+    for(const id of ['labContourFeather','labSleeveCoverage'])el(id).addEventListener('input',()=>el(id+'Out').textContent=el(id).value);
     for(const id of ['labArticulate','labContour'])el(id).addEventListener('change',()=>{if(el(id).checked){el('labEnabled').checked=false;el('labKeyframes').checked=false;el('labStencil').checked=false;}});
     applyPreset(DEFAULT_PRESET);
     function settings(){return {yawDead:numeric('labYawDead'),pitchDead:numeric('labPitchDead'),clearance:numeric('labClearance'),grazing:numeric('labGrazing'),maxShift:numeric('labMaxShift'),maxTilt:numeric('labMaxTilt'),shoulder:el('labShoulder').checked,side:el('labSide').value,
@@ -243,7 +243,7 @@
           node.quaternion.multiply(rotation.setFromEuler(euler));node.scale.multiplyScalar(v[6]);node.updateMatrix();geometryCount++;
         }
         const start=performance.now(); // CPU submission only; no synchronous GPU readback.
-        lastWingResult=wantsWing?(articulated?.prepare(avatar,rig,scene,{articulate,flatten,feather:numeric('labContourFeather'),camera:three.camera})||{active:false,reason:'Preview module unavailable'}):{active:false,reason:'not selected'};
+        lastWingResult=wantsWing?(articulated?.prepare(avatar,rig,scene,{articulate,flatten,feather:numeric('labContourFeather'),coverage:numeric('labSleeveCoverage'),camera:three.camera})||{active:false,reason:'Preview module unavailable'}):{active:false,reason:'not selected'};
         if(wantsWing)avatar.userData.hobunjiPreviewDisableOverwearStencil=true;
         lastMaskResult=wantsFragment?(fragment?.prepare(avatar,rig,scene,three.camera)||{active:false,reason:'preview module unavailable',calls:0}):{active:false,reason:'not selected',calls:0};
         if(lastMaskResult.active)avatar.userData.hobunjiPreviewDisableOverwearStencil=true;
