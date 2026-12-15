@@ -21,7 +21,7 @@
     "js/combat/combat-loadout.js?v=20261213comboDeepRepair1",
     "js/combat/combat-progression.js?v=20261214constitutionAudit2",
     "js/combat/combat-attack-events.js?v=20261210conditionMasteries3",
-    "js/combat/companion-offense.js?v=20261123companionAudit3",
+    "js/combat/companion-offense.js?v=20261215companionFootingAudit5",
     "js/companion-combat-response.js?v=20261213swarmRescue4",
     "js/combat/enemy-pet-targeting.js?v=20261206mastery2",
     "js/combat/animal-scent-targeting.js?v=20261123companionAudit4",

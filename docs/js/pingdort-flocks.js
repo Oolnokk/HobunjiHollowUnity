@@ -481,7 +481,7 @@
       const box=window.TzatzulFlightRuntime?.flightTargetBox?.(enemy); // Prevent blast damage through a different floor.
       if(box&&(p.y<box.min.y-1.35||p.y>box.max.y+1.35))continue;
       combat.damageCreature?.(enemy,18*feyScale,p.x*t,p.z*t,150*feyScale,{tag:'blunt',source:'pingdort-boulder',
-        attacker,feyHypedReplay:isHypedReplay});
+        attacker,animalAttackId:'pingdortBoulderBomb',feyHypedReplay:isHypedReplay}); // Delayed contact retains its committed mastery even after the bird lands.
     }};
     const rs=window.ResourceSystem;
     if(outcome&&rs?.withAttackOutcome)rs.withAttackOutcome(outcome,applyBoulderImpact);else applyBoulderImpact();

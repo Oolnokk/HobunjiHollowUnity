@@ -165,7 +165,7 @@
     const strength=balanced?actor.def._companionBaseStrength:1;
     if(balanced){
       if(Number.isFinite(next.attackPower))next.attackPower*=strength; // Explicit overrides bypass the already-scaled definition.
-      if(next.fixedAfflictionBuildup)next.fixedAfflictionBuildup=Object.fromEntries(Object.entries(next.fixedAfflictionBuildup).map(([key,value])=>[key,Number(value)*strength]));
+      if(next.fixedAfflictionBuildup)next.fixedAfflictionBuildup=Object.fromEntries(Object.entries(next.fixedAfflictionBuildup).map(([key,value])=>[key,Number.isFinite(value)?value*strength:value])); // Preserve existing validation of nonnumeric flat buildup.
     }
     return {amount:amount*base*(1+(e.stats.damageMul||0)),knockback:Number.isFinite(knockback)?knockback*strength*(1+(e.stats.knockbackMul||0)):knockback,opts:next};
   }
@@ -173,7 +173,7 @@
   function applyAccepted(target,opts,amount){
     const actor=opts?.attacker,e=opts?.animalMasteryEffects;if(!e||!actor||!target||target.health<=0||target._downed||target._deathTransitionStarted)return;
     const res=window.ResourceSystem,power=Number.isFinite(actor.def?._companionBaseDamageScale)
-      ? (res?.attackPowerForAttack?.(opts) ?? actor.def.attackPower) // Use the same half-strength Attack Power as ordinary landed hits.
+      ? (res?.attackPowerForAttack?.(opts) ?? actor.def.attackPower) * (opts.animalDirectEffectScale ?? 1) // Direct-contact replays retain their paid Hyped effect ratio.
       : Math.max(1,Number(actor.def?.attackDamage)||Number(amount)||1);
     if(!(amount>0))for(const [id,mul] of Object.entries(e.afflictions))res?.addAffliction?.(target,id,power*mul);
     if(!Object.keys(e.quick).length&&!e.debuffs.length&&!e.instant.length)return;
@@ -183,13 +183,15 @@
     if((ready.get(id)||0)>now)return;ready.set(id,now+4000);
     for(const [key,mul] of Object.entries(e.quick))res?.addAffliction?.(target,key,power*mul);
     for(const d of e.debuffs)res?.applyTimedDebuff?.(target,d.id,d.durationS,{stacks:8,source:'Animal mastery'});
-    for(const instant of e.instant)if(instant.id==='bleedout')res?.bleedOut?.(target,instant.amount*(actor.def?._companionBaseStrength??1),{source:'Animal mastery'});
+    for(const instant of e.instant)if(instant.id==='bleedout')res?.bleedOut?.(target,instant.amount*(actor.def?._companionBaseStrength??1)*(opts.animalDirectEffectScale??1),{source:'Animal mastery'});
   }
-  function applyDirect(actor,target,id,power){
+  function applyDirect(actor,target,id,power,echoScale=1){
     const e=effects(actor,id),res=window.ResourceSystem;
-    const effectivePower=Number.isFinite(actor.def?._companionBaseDamageScale)?(res?.attackPowerForAttack?.({attacker:actor})??actor.def.attackPower):power; // Direct-contact specials share the normal companion Attack Power.
+    const strength=actor?.def?._companionBaseStrength??1; // Preserve authored direct-contact potency and halve it once for balanced companions.
+    const effectivePower=power*strength; // Caller already includes the Hyped replay ratio in the authored direct power.
+    if(!(effectivePower>0))return; // A zero-power contact cannot grant a full-strength fallback mastery.
     for(const [key,mul] of Object.entries(e.afflictions))res?.addAffliction?.(target,key,effectivePower*mul);
-    applyAccepted(target,{attacker:actor,animalMasteryId:id,animalMasteryEffects:e},effectivePower);
+    applyAccepted(target,{attacker:actor,animalMasteryId:id,animalMasteryEffects:e,animalDirectEffectScale:strength===1?1:echoScale},effectivePower);
   }
   function appendUI(panel,entry,abilities,progression,def){
     const box=document.createElement('div'); // Shared Stable and Loadout editor; no frame callbacks.

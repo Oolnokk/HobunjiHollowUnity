@@ -221,5 +221,13 @@ console.log('Retired companion mastery migration passed.');
   w.StableAnimalProgression.findStableEntry=()=>null;
   const trainedHit=m.modifyHit(trained,10,100,{attacker:trained,animalAttackId:'pounce'});
   assert.equal(trainedHit.amount,5*1.15,'mastery damage increment is half of equivalent owner increment');
+  const directEffects=[]; // Captures the actual attack-local mastery output on direct, non-Health contacts.
+  w.ResourceSystem={addAffliction(_target,id,amount){directEffects.push({id,amount});}};
+  const directPet={...pet,creatureKey:'grehlr',_animalMasteryRank:1,_animalMasteries:{grehlrStink:{1:'bio_windedStamina'}}};
+  const directVictim={health:100};
+  m.applyDirect(directPet,directVictim,'grehlrStink',24);
+  m.applyDirect(directPet,directVictim,'grehlrStink',12,.5);
+  m.applyDirect(directPet,directVictim,'grehlrStink',0,0);
+  assert.deepEqual(directEffects,[{id:'windedStamina',amount:24*.5*.9},{id:'windedStamina',amount:12*.5*.9}],'direct mastery retains authored power, baseline and echo scaling exactly once');
 }
 console.log('Owner-relative companion baseline passed.');

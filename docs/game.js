@@ -5724,7 +5724,7 @@
           visualModelWidth: modelWidth * sizeScale.x, // Keeps shadows, rings, and combat reach aligned with visible width.
           health: def.maxHealth, maxHealth: def.maxHealth,
           stamina: def.maxStamina, maxStamina: def.maxStamina,
-          ...(Number.isFinite(def._companionBaseDamageScale) ? { maxFooting: def.maxFooting, footing: def.maxFooting } : {}), // Owner-relative combat footing starts full.
+          ...(opts.stableRole !== 'shoulderPet' && Number.isFinite(def.maxFooting) ? { maxFooting: def.maxFooting } : {}), // All combat animals can author higher base Footing; the resource initializer fills new pools.
           facing: 0, groupRot: 0, pngRot: 0, perpState: {},
           scaleY: 1,
           attackCooldownT: 0, retreatT: 0, hitFlashT: 0,
@@ -10697,7 +10697,7 @@
           if (companion) {
             roleObjects.add(companion);
             if (role === 'companion') window.CompanionDowned?.onCompanionSpawned?.(companion); // A companion that was downed before an area change comes back down.
-            window.__farmLog?.(`[companion] spawned ${role} ${desired.creatureKey} in ${currentArea}`, 'wildlife');
+            window.__farmLog?.(`[companion] spawned ${role} ${desired.creatureKey} in ${currentArea}` + (role === 'companion' ? `; base HP ${companion.maxHealth}, stamina ${companion.maxStamina}, footing ${companion.maxFooting}, damage ${companion.def.attackDamage * (companion.def._companionBaseDamageScale ?? 1)}` : ''), 'wildlife'); // Mobile-visible baseline balance at spawn.
           }
         }
       }
