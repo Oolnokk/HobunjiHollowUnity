@@ -370,7 +370,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/rig-transform-dump.js?v=20261029rigdump1"></script>
 <script src="../../js/held-ground-pose.js?v=20261210hdddcfe7"></script>
 <script src="../../js/weapon-geometry-author.js?v=20261127h5626b5b"></script>
-<script src="../../js/held-action-animations.js?v=20261215oneHandBowsAudit2"></script>
+<script src="../../js/held-action-animations.js?v=20261215bowGripFollow3"></script>
 <script src="../../js/kurraya-instrument.js?v=20261127idleMainMerge1"></script>
 <!-- Shared attack-pose math (window.SharedAttackPose): the SAME timeline, rest poses and mirroring rule the game plays for the player and every enemy. -->
 <script src="../../config/portrait-mouth-points.js?v=20261025mouth1"></script>
@@ -2145,13 +2145,13 @@ const TOOL_PRESETS = [
     ...sharedAttackPoses('fishingmace_swing'), // Shared with the game: js/combat/attack-pose-templates.js
     windupFrac: 0.16, strikeFrac: 0.28 },
   { id: 'crossbow_load', label: 'Crossbow — Load', name: 'Crossbow Load', style: 'ranged', sequence: 'attack', toolKey: 'crossbow', still: false,
-    neutral: { ...defaultPose(0.23, 0.08, 0.14, 16, 65, -52, 11), scale: 1.77 }, windup: defaultPose(0, -0.17, 0.09, 77, 0, -10, 0), strike: defaultPose(0, 0.18, 0.08, -11, 0, 7, 0), windupFrac: 0.55, strikeFrac: 0.56, holdFrac: 0.692, durationS: 1.04 },
+    neutral: { ...defaultPose(0.23, 0.08, 0.14, 16, 65, -52, 11), scale: 1.77, shoulderAim: { grip: true, palmNormal: false } }, windup: defaultPose(0, -0.17, 0.09, 77, 0, -10, 0), strike: defaultPose(0, 0.18, 0.08, -11, 0, 7, 0), windupFrac: 0.55, strikeFrac: 0.56, holdFrac: 0.692, durationS: 1.04 },
   { id: 'crossbow_fire', label: 'Crossbow — Fire', name: 'Crossbow Fire', style: 'ranged', sequence: 'attack', toolKey: 'crossbowLoaded', still: false,
-    neutral: { ...defaultPose(0, 0.12, 0.18, -8, 0, 0, 0), scale: 1.77 }, windup: defaultPose(0.34, 0.14, 0.11, -9, 86, -76, 12), strike: defaultPose(0.33, 0.11, 0.12, -9, 84, -109, 9), windupFrac: 0.05, strikeFrac: 0.08, holdFrac: 0.17, durationS: 1.04 },
+    neutral: { ...defaultPose(0, 0.12, 0.18, -8, 0, 0, 0), scale: 1.77, shoulderAim: { grip: true, palmNormal: false } }, windup: defaultPose(0.34, 0.14, 0.11, -9, 86, -76, 12), strike: defaultPose(0.33, 0.11, 0.12, -9, 84, -109, 9), windupFrac: 0.05, strikeFrac: 0.08, holdFrac: 0.17, durationS: 1.04 },
   { id: 'scatterbow_load', label: 'Scatterbow — Load', name: 'Scatterbow Load', style: 'ranged', sequence: 'attack', toolKey: 'scatterbow', still: false,
-    neutral: { ...defaultPose(0.23, 0.08, 0.14, 16, 65, -52, 11), scale: 1.77 }, windup: defaultPose(0, -0.17, 0.09, 77, 0, -10, 0), strike: defaultPose(0, 0.18, 0.08, -11, 0, 7, 0), windupFrac: 0.55, strikeFrac: 0.56, holdFrac: 0.692, durationS: 1.04 },
+    neutral: { ...defaultPose(0.23, 0.08, 0.14, 16, 65, -52, 11), scale: 1.77, shoulderAim: { grip: true, palmNormal: false } }, windup: defaultPose(0, -0.17, 0.09, 77, 0, -10, 0), strike: defaultPose(0, 0.18, 0.08, -11, 0, 7, 0), windupFrac: 0.55, strikeFrac: 0.56, holdFrac: 0.692, durationS: 1.04 },
   { id: 'scatterbow_fire', label: 'Scatterbow — Fire', name: 'Scatterbow Fire', style: 'ranged', sequence: 'attack', toolKey: 'scatterbowLoaded', still: false,
-    neutral: { ...defaultPose(0, 0.12, 0.18, -8, 0, 0, 0), scale: 1.77 }, windup: defaultPose(0.34, 0.14, 0.11, -9, 86, -76, 12), strike: defaultPose(0.33, 0.11, 0.12, -9, 84, -109, 9), windupFrac: 0.05, strikeFrac: 0.08, holdFrac: 0.17, durationS: 1.04 },
+    neutral: { ...defaultPose(0, 0.12, 0.18, -8, 0, 0, 0), scale: 1.77, shoulderAim: { grip: true, palmNormal: false } }, windup: defaultPose(0.34, 0.14, 0.11, -9, 86, -76, 12), strike: defaultPose(0.33, 0.11, 0.12, -9, 84, -109, 9), windupFrac: 0.05, strikeFrac: 0.08, holdFrac: 0.17, durationS: 1.04 },
 ];
 // TOOL_PRESETS are internal animation templates now. The user selects a real
 // gameplay Action; the action registry below chooses the appropriate template.
@@ -2237,15 +2237,6 @@ function applyPreset(preset) {
   const presetEndpointLength = preset.still ? SharedAttackPose.validFlailLength(anim.poses.neutral.flailLengthScale) : 1; // Still idle previews keep their authored connector length throughout the timeline.
   anim.poses.windup = { flailLengthScale: presetEndpointLength, ...preset.windup };
   anim.poses.strike = { flailLengthScale: presetEndpointLength, ...preset.strike };
-  // The current Action selector loads templates directly, not the legacy preset button.
-  // Supply the shared bow profile before the hand adapter normalizes missing pose metadata.
-  const bowAction = /^(crossbow|scatterbow)_(load|fire)$/.exec(preset.id || '');
-  if (bowAction) {
-    const profile = window.HobunjiHandShoulderPoseProfiles?.forKey?.(`ranged:${bowAction[1]}:${bowAction[2]}`);
-    for (const phase of ['neutral', 'windup', 'strike']) {
-      if (!anim.poses[phase].shoulderAim && profile?.[phase]?.shoulderAim) anim.poses[phase].shoulderAim = { ...profile[phase].shoulderAim };
-    }
-  }
   // The selected Action owns hand-follow and elbow pose fields too. Reload the
   // hand adapter every time so state from the previously selected Action cannot leak.
   window.HobunjiAttackEditorHandShoulderControls?.loadFromAnimationObject?.({ poses: anim.poses });
@@ -3406,7 +3397,8 @@ function loadAnimObject(data) {
     }
     if (raw?.bodySink != null && Number.isFinite(Number(raw.bodySink))) anim.poses[phase].bodySink = Math.max(0, Math.min(SharedAttackPose.MAX_BODY_SINK_PCT, Number(raw.bodySink)));
     anim.poses[phase].flailLengthScale = SharedAttackPose.validFlailLength(raw?.flailLengthScale); // Old exports default to the original full-length connector.
-    if (raw?.shoulderAim && typeof raw.shoulderAim === 'object') anim.poses[phase].shoulderAim = { ...raw.shoulderAim };
+    const authoredAim = raw?.shoulderAim ?? actionSource?.[phase]?.shoulderAim; // Old imports without follow metadata inherit the selected action's authored defaults.
+    if (authoredAim && typeof authoredAim === 'object') anim.poses[phase].shoulderAim = { ...authoredAim };
     if (raw?.secondaryGrip && typeof raw.secondaryGrip === 'object') anim.poses[phase].secondaryGrip = { ...raw.secondaryGrip };
     if (raw?.dualWield != null) anim.poses[phase].dualWield = typeof raw.dualWield === 'object' ? { ...raw.dualWield } : raw.dualWield;
     if (raw?.rightHand && typeof raw.rightHand === 'object') {
@@ -3432,7 +3424,7 @@ function loadAnimObject(data) {
   // Elbows are pose data too, but the hand adapter owns their live preview state.
   // Restore them on every load path (file import, Undo/Redo, programmatic restore),
   // not only the file-input handler.
-  window.HobunjiAttackEditorHandShoulderControls?.loadFromAnimationObject?.(data);
+  window.HobunjiAttackEditorHandShoulderControls?.loadFromAnimationObject?.({ poses: anim.poses });
   window.HobunjiHandToolGrips?.loadEditorAnimationGrip?.({ actionId: currentActionId, toolKey: currentAction().toolKey, sequence: anim.sequence, style: anim.style, poses: anim.poses });
   window.HobunjiAttackEditorHandGripMode?.loadFromAnimationObject?.(data); // Undo/Redo and programmatic import also restore the authored palm orientation.
   $('animName').value = action.label;

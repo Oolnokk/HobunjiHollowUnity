@@ -109,11 +109,11 @@
       },
       scatterbow: {
         toolScale: 1,
-        primaryGrip: { position: { x: -0.04, y: -0.04, z: -0.1 }, rotationDeg: { pitch: 90, yaw: -90, roll: 0 } },
+        primaryGrip: { position: { x: -0.04, y: -0.04, z: -0.11 }, rotationDeg: { pitch: 90, yaw: -90, roll: 0 } },
         gripMode: null,
         primaryGripSpan: { enabled: false, startZ: 0, endZ: 0 },
         secondaryGripSpan: { enabled: false, startZ: 0, endZ: 0 },
-        rangedPrimaryGrip: { position: { x: -0.04, y: -0.04, z: -0.1 }, rotationDeg: { pitch: 90, yaw: -90, roll: 0 } },
+        rangedPrimaryGrip: { position: { x: -0.04, y: -0.04, z: -0.11 }, rotationDeg: { pitch: 90, yaw: -90, roll: 0 } },
         rangedSecondaryGripSpan: { enabled: false, startZ: 0, endZ: 0 },
         rangedGripMode: null,
       },
@@ -3479,7 +3479,7 @@
   const WEAPON_HEIGHT_PRESET='weapon-height-inactive-20261126-v1'; // Reset existing weapon settings once; later explicit edits remain authorable.
   const KYLIE_SCALE_PRESET = 'kylie-scale-20261128-v1'; // One-time Kylie-only migration for saved grip drafts.
   function defaultHeightMultiplier(key){return key==='kylie'?DEFAULT_DATA.tools.kylie.heightMultiplier:isWeaponScaleTool(key)?0:(DEFAULT_DATA.tools[key]?.heightMultiplier??DEFAULT_HEIGHT_MULTIPLIER);}
-  const SINGLE_HAND_BOW_PRESET = 'one-hand-bow-grips-20261215-v1'; // Migrates older saved/ imported bow grips once without resetting other tools.
+  const SINGLE_HAND_BOW_PRESET = 'one-hand-bow-grips-20261215-v2'; // Migrates older saved/ imported bow grips once without resetting other tools.
   function normalizeData(raw) {
     const next = clone(raw || DEFAULT_DATA);
     const previousPrimaryRotationPreset = next.primaryRotationPreset; // Missing/older marker means saved grip rotations need the new authoritative weapon table once.
