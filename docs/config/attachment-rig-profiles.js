@@ -59,7 +59,7 @@
   // 1 × sqrt((portraitWidth × portraitHeight) / (Mao-ao male width × height)).
   // Plane width/height = 0.9 × anatomy.portraitScale × whole-rig X/Y.
   // Head, feet, hands, pose orbit, vertical placement and opaque bounds excluded.
-  // These are the legacy adult reference values; live shoulder-pet sizing follows the current portrait via shared rig math.
+  // These are legacy adult reference values only; live shoulder-pet sizing uses relative portrait width.
   const characterRecords = [
     ['tletingan::male', -17.000000000000004, -5.5, [-0.2448354156580218,0.4465232083661127,0,0.957582], [0.22770354382724423,0.42663710735156957,0], [-0.2448354156580218,0.4465232083661127,0], [59.09264957264957,108.5], 0.85,0.645,0.85,0.9,1,6],
     ['engh-sho::male', -52.49999999999999, 30.5, [-0.28930388062923146,0.7000103424366998,0,0.896974], [0.2721813782445264,0.6838406837818225,0], [-0.28930388062923146,0.7000103424366998,0], [53.60656565656566,128.5], 0.95,1.005,0.95,1.15,1.275,0],
@@ -451,7 +451,17 @@
     'harlyao-skeleton::male': 1.242271, 'harlyao-skeleton::female': 1.212465,
     'mammakhbuur::male': 1.992045, 'mammakhbuur::female': 1.819486,
   }); // Converts existing fixed-scale authoring to relative multipliers without rewriting exports.
-  const shoulderPerchReferenceSize = 0.9 * 0.8 * Math.sqrt(0.8168 * 1.089); // Frozen original adult Mao-ao male world portrait size; changing Mao-ao later must not resize everybody else.
+  // The benchmark is the current adult male Mao-ao portrait, not a height or area ratio.
+  function shoulderPerchBenchmarkWidth() {
+    const config = window.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar;
+    const configured = config?.portraitScaleBySpecies?.['mao-ao']; // Fallback when the avatar module is not present.
+    const portraitScale = window.PNGPlaneAvatar?.avatarScaleMultiplierFor?.({ speciesId: 'mao-ao', gender: 'male' })
+      ?? (typeof configured === 'object' ? configured?.male ?? configured?.default : configured) ?? 0.8;
+    const rig = window.HobunjiCharacterRigScale?.scaleFor?.('mao-ao', 'male')
+      || window.HobunjiCharacterRigScaleDefaults?.scaleFor?.('mao-ao', 'male');
+    const positive = (value, fallback) => Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : fallback;
+    return positive(config?.worldModelWidth, 0.9) * positive(portraitScale, 0.8) * positive(rig?.x, 0.8168);
+  }
   function shoulderPerchReferenceScale(species, gender, profile) {
     const donorSpecies = ({ porakaneki: 'kenkari', omgurku: 'engh-sho', 'mao-ao-skeleton': 'mao-ao' })[species]
       || characterTransformAliases[species] || species; // Resolves legacy inherited grip authoring, not the live body's dimensions.
@@ -461,18 +471,15 @@
       ?? 1;
   }
   window.HOBUNJI_ATTACHMENT_RIG_MATH = Object.freeze({
-    shoulderPerchScale(profile, species, gender, portraitWidth, portraitHeight, authoredScale = profile?.anchors?.shoulderPerch?.scale, rigState = null) {
-      const width = Number(portraitWidth), height = Number(portraitHeight); // Actual model dimensions before the stable whole-character X/Y transform.
+    shoulderPerchScale(profile, species, gender, portraitWidth, authoredScale = profile?.anchors?.shoulderPerch?.scale, rigState = null) {
+      const width = Number(portraitWidth); // Local portrait plane width, before stable whole-character scaling.
       const rig = rigState?.factor || window.HobunjiCharacterRigScale?.scaleFor?.(species, gender, profile)
-        || window.HobunjiCharacterRigScaleDefaults?.scaleFor?.(species, gender); // Live body axes, excluding transient breathing, pose orbit, head and limb transforms.
-      const worldScale = Number(rigState?.worldVisualScale) > 0 ? Number(rigState.worldVisualScale) : 1; // Includes stable global character sizing, if present.
+        || window.HobunjiCharacterRigScaleDefaults?.scaleFor?.(species, gender); // Use the width axis only; height and limb/head changes are irrelevant.
       const valid = value => Number.isFinite(Number(value)) && Number(value) > 0;
       const reference = shoulderPerchReferenceScale(species, gender, profile);
-      const worldFactor = valid(width) && valid(height) && valid(rig?.x) && valid(rig?.y)
-        ? Math.sqrt(width * height * rig.x * rig.y) * worldScale / shoulderPerchReferenceSize / reference
-        : 1; // Legacy or incompletely loaded rigs keep their authored size.
-      const axis = key => (valid(authoredScale?.[key]) ? Number(authoredScale[key]) : 1) * worldFactor;
-      return { x: axis('x'), y: axis('y'), z: axis('z') }; // Pure calculation; never mutates or accumulates on the authored anchor.
+      const widthRatio = valid(width) && valid(rig?.x) ? width * rig.x / shoulderPerchBenchmarkWidth() : reference;
+      const axis = key => (valid(authoredScale?.[key]) ? Number(authoredScale[key]) / reference : 1) * widthRatio;
+      return { x: axis('x'), y: axis('y'), z: axis('z') }; // Uniform for stock grips; preserve intentional custom grip tuning relative to its old stock value.
     },
     characterPosteriorY(posteriorRule, modelHeight, legacyHandAttachY) {
       const height = Number(modelHeight);
