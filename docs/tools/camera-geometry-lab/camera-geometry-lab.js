@@ -48,6 +48,9 @@
     host.innerHTML='<div class="field"><label for="labPreset"><strong>Comparison preset</strong></label><select id="labPreset">'+
       Object.entries(PRESETS).map(([key,p])=>'<option value="'+key+'">'+p.label+'</option>').join('')+
       '<option value="custom">Custom settings</option></select><div class="small">Switch between the first two presets to compare the same wing shape using stencil or GPU masking.</div></div>'+
+      '<div class="lab-row"><label><input type="checkbox" id="labMaskVolumes"> Show 3D mask volumes</label><label>Faces <select id="labVolumeFaces"><option value="both">Both</option><option value="front">Front (cyan)</option><option value="back">Rear (orange)</option></select></label></div>'+
+      '<label>Volume depth (portrait widths)<input type="range" id="labVolumeDepth" min=".025" max="1" step=".025" value=".25"><output id="labVolumeDepthOut">0.25</output></label>'+
+      '<div id="labVolumeStatus" class="small">Cyan: front extrusion. Orange: rear extrusion in both directions. Visualization only.</div>'+
       '<h2>Camera controls</h2>'+
       '<div class="small">Experimental transforms on the actual preview rig. Auto-orbit crosses every yaw seam; pause or drag to inspect a transition. No gameplay or fitting data is changed by these controls. The shoulder and far-wing sections tune the shared runtime effect (js/camera-relative-hand-geometry.js) that the game and the hand preview tools apply; change its DEFAULTS there to ship new values.</div>'+
       '<div class="lab-row"><label><input type="checkbox" id="labOrbit" checked> Auto-rotate</label><label><input type="checkbox" id="labSweep"> Sweep elevation</label><label title="The game turns every portrait character so it is never drawn within this many degrees of edge-on (PerpRotation, game.movement.perpRotDeadzoneDeg)."><input type="checkbox" id="labDeadzone" checked> Game facing deadzone</label></div>'+
@@ -150,6 +153,8 @@
       finally{el('labFile').value='';}
     };
     let last=0,lastScan=-Infinity,lastStatus=-Infinity,root=null,rig=null,signature='',configured='';
+    const maskVolumes=scene?global.HobunjiMaskVolumePreview?.create(THREE,scene):null; // Independent overlay; no effect on any comparison preset.
+    el('labVolumeDepth').addEventListener('input',()=>el('labVolumeDepthOut').textContent=el('labVolumeDepth').value);
     const articulated=global.HobunjiArticulatedWingPreview?.create(THREE); // Detached skin proxies and one cached contour texture.
     let lastWingResult={active:false,reason:'not selected'};
     const fragment=renderer&&scene?global.HobunjiOverwearFragmentPreview?.create(THREE,renderer):null; // One shared mask per lab frame.
@@ -209,7 +214,7 @@
       prepare?.(); // Hands are solved for this facing first; experiments below then modify that solved pose for this draw only.
       scan(now);
       const avatar=three.avatarModel;
-      if(!avatar||!root){draw();return;}
+      if(!avatar||!root){maskVolumes?.update(null);draw();return;}
       const plane=avatar.userData?.neckRig?.skinnedPlane||global.PNGPlaneAvatar?.portraitFaceMeshes?.(avatar)?.[0]||avatar; // Live portrait-plane basis, not camera yaw alone.
       plane.updateWorldMatrix(true,false);three.camera.updateWorldMatrix(true,false);
       three.camera.getWorldPosition(cameraWorld);cameraLocal.copy(cameraWorld);plane.worldToLocal(cameraLocal);
@@ -242,6 +247,11 @@
           euler.set(v[3]*Math.PI/180,v[4]*Math.PI/180,v[5]*Math.PI/180);
           node.quaternion.multiply(rotation.setFromEuler(euler));node.scale.multiplyScalar(v[6]);node.updateMatrix();geometryCount++;
         }
+        // Update volumes outside the timed experiment. Extra overlay draws are
+        // excluded from performance comparisons while the toggle is on.
+        const showVolumes=el('labMaskVolumes').checked;
+        const volumeResult=maskVolumes?.update(avatar,{visible:showVolumes,selection:el('labVolumeFaces').value,depth:numeric('labVolumeDepth')});
+        if(now-lastStatus>200)el('labVolumeStatus').textContent=showVolumes?'Mask volumes: '+(volumeResult?.reason||'preview module unavailable')+' · visualization only':'Cyan: front extrusion. Orange: rear extrusion in both directions. Visualization only.';
         const sampleDiagnostics=now-lastStatus>200; // Sample stencil counters only on the existing debug refresh.
         const stencilBefore=sampleDiagnostics?(rig?.getDebug?.()?.overwearOcclusion?.maskedDraws??0):0;
         const start=performance.now(); // CPU submission only; no synchronous GPU readback.
@@ -255,7 +265,7 @@
         if(sampleDiagnostics)stencilDelta=(rig?.getDebug?.()?.overwearOcclusion?.maskedDraws??0)-stencilBefore;
         if(wantsWing&&lastWingResult.active&&now-lastStatus>200)wingReport=articulated.inspect();
         lastMethod=wantsWing?(lastWingResult.active?(articulate?(flatten?'combined':'articulated'):'contour'):'wing pending'):lastMaskResult.active?'fragment':el('labStencil').checked?'stencil':'off';
-        const old=cpuAverages.get(lastMethod);cpuAverages.set(lastMethod,old===undefined?lastCpuMs:old*.9+lastCpuMs*.1);
+        if(!showVolumes){const old=cpuAverages.get(lastMethod);cpuAverages.set(lastMethod,old===undefined?lastCpuMs:old*.9+lastCpuMs*.1);}
       }finally{
         articulated?.finish();
         fragment?.finish();
@@ -272,7 +282,7 @@
         const vertices=module?.inspectWingVertices?.(rig);
         if(wantsWing)diagnostics.push('Experimental wing: '+lastWingResult.reason+' · source GLB unchanged (proxy diagnostics below)');
         diagnostics.push('Comparison mode: '+lastMethod.toUpperCase()+' · '+(wantsFragment?lastMaskResult.reason:'mask '+(hand?.overwearOcclusion?.status||'none'))+' · stencil wing draws this sample '+stencilDelta);
-        diagnostics.push('Draw submissions: '+lastDrawCalls+' scene + '+lastMaskResult.calls+' mask = '+(lastDrawCalls+lastMaskResult.calls)+' · CPU '+lastCpuMs.toFixed(2)+' ms');
+        diagnostics.push('Draw submissions: '+lastDrawCalls+' scene + '+lastMaskResult.calls+' mask = '+(lastDrawCalls+lastMaskResult.calls)+' · CPU '+lastCpuMs.toFixed(2)+' ms'+(el('labMaskVolumes').checked?' (overlay included; average paused)':''));
         diagnostics.push('CPU rolling averages: '+['stencil','fragment','contour','articulated','combined','off'].map(k=>k+' '+(cpuAverages.has(k)?cpuAverages.get(k).toFixed(2)+' ms':'—')).join(' | '));
         diagnostics.push('Portrait color/depth: '+(el('labPortrait').checked?'ON':'OFF')+' · bicep bypass threshold '+(100*(module?.getSettings?.()?.bicepThresholdRatio??0)).toFixed(0)+'%');
         for(const side of ['left','right']){
