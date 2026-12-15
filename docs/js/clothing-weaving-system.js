@@ -3638,6 +3638,8 @@
     const patternMap = Array.isArray(descriptors) && descriptors.length
       ? await buildPortraitPatternMap(descriptors, options?.portraitView === 'behind' ? 'behind' : 'front', profile?.fighter)
       : null; // Config/image lookup can overlap freely before any global compatibility ownership is needed; trim picks the matching authored front/rear mask.
+    const report = typeof options?.onWovenPortraitDiagnostic === 'function' ? options.onWovenPortraitDiagnostic : null; // Save-select-only instrumentation, no trace allocation during gameplay.
+    if (report) report({ stage: 'map', maskLayers: [...(patternMap || [])].filter(([, entry]) => entry.slot === 'mask').map(([url, entry]) => ({ url, role: entry.role, palette: entry.paletteKey })) });
     if (!patternMap?.size) {
       const releaseRead = await acquirePortraitReadGate(); // Ordinary portraits remain concurrent with each other, but never overlap a woven global-compatibility writer.
       try { return await renderer(canvas, profile, options); }
@@ -3659,7 +3661,18 @@
     const previousMap = activePortraitPatternMap; // Normally null; saved defensively for nested render integrations.
     const previousPending = activePortraitPendingBuilds; // Paired with previousMap for the same ownership restore.
     const pendingBuilds = new Set(); // Tracks this portrait's async pattern composites for both render-local and compatibility-global tint paths.
-    const imageForTint = (img, sourceKey, tint) => patternImageForTint(patternMap, baseTintResolver, pending => pendingBuilds.add(pending), img, sourceKey, tint); // Preferred #817 render-local path.
+    const reportedKeys = report ? new Set() : null; // Report each rendered mask layer once even when the raster is redrawn.
+    const imageForTint = (img, sourceKey, tint) => {
+      if (report) {
+        const key = normalizeAssetPath(String(sourceKey).replace(/\|pixelDye\|false\|[^|]*$/, ''));
+        const entry = patternMap.get(key);
+        if (entry?.slot === 'mask' && !reportedKeys.has(key)) {
+          reportedKeys.add(key);
+          report({ stage: 'tint', key, role: entry.role, baseTint: tint?.mode || null, ink: patternInkHexForLayer(entry.weaving, entry.role, entry.paletteKey, resolvePatternHex(entry.colorA), resolvePatternHex(entry.colorB || entry.colorA), resolvePatternHex(entry.colorC)) });
+        }
+      }
+      return patternImageForTint(patternMap, baseTintResolver, pending => pendingBuilds.add(pending), img, sourceKey, tint);
+    }; // Preferred #817 render-local path.
     imageForTint.__clothingWeavingPattern = true; // Later/nested portrait wrappers can see that this invocation already owns weaving.
     const renderOptions = { ...(options || {}), imageForTint }; // Caller options stay immutable.
     activePortraitPatternMap = patternMap; // Legacy compatibility path for portrait code that still reaches global _imageForTint.
@@ -3670,6 +3683,7 @@
       const firstResult = await renderer(canvas, profile, renderOptions); // Local and legacy-global tint paths now refer to this one exclusively-owned map.
       if (!pendingBuilds.size) return firstResult;
       const settled = await Promise.allSettled([...pendingBuilds]); // Wait until every cache miss observed by either tint path finishes.
+      if (report) report({ stage: 'raster', completed: settled.filter(result => result.status === 'fulfilled').length, errors: settled.filter(result => result.status === 'rejected').map(result => String(result.reason?.message || result.reason)) });
       if (!settled.some(result => result.status === 'fulfilled')) return firstResult;
       portraitPatternStats.retryRenders++;
       return renderer(canvas, profile, renderOptions); // Cache is warm; redraw before WorldPortraitLife/NpcAvatarPreview uploads the canvas.

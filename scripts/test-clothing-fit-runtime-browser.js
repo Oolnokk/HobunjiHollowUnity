@@ -60,6 +60,7 @@ async function verifySaveSelectPixels(browser){
       <script src="js/save-startup-gate.js"></script>
       <script src="js/clothing-weaving-system.js"></script>
       <script src="js/fur-hood-leatherworking.js"></script>
+      <script src="js/motif-store.js"></script><script src="js/repo-pattern-library.js"></script>
       </body></html>`
     }));
     await page.goto(origin+'/docs/__save-select-pixel-test.html',{waitUntil:'domcontentloaded'});
@@ -68,7 +69,7 @@ async function verifySaveSelectPixels(browser){
       const read=async url=>{const response=await fetch(url);if(!response.ok)throw Error(url+' '+response.status);return response.json();};
       // The live loader also initializes species fighters and fallback rules, not just the garment options.
       const cosmetics=await window.loadPortraitCosmetics('./config/');
-      for(const id of ['fur_lined_hood','festivalmask_grehlr'])if(!cosmetics.optionCache.has(id))throw Error('Missing '+id);
+      for(const id of ['fur_lined_hood','festivalmask_grehlr','festivalmask_gar-wolf'])if(!cosmetics.optionCache.has(id))throw Error('Missing '+id);
       window.loadPortraitCosmetics=async()=>cosmetics; // Reuse the real loaded registry on each card.
       const fighter=window.getPortraitFighters().find(item=>String(item.speciesId).replace(/_/g,'-')==='tletingan'&&item.gender==='male');
       if(!fighter)throw Error('Tletingan male fighter unavailable');
@@ -79,15 +80,28 @@ async function verifySaveSelectPixels(browser){
       const mask={uid:'mask',cosmeticId:'festivalmask_grehlr',slot:'mask',colorA:{hex:'#885522'},colorB:{hex:'#553311'},colorC:{hex:'#f0dfaa'}};
       const motif=await read('config/patterns/pattern_winding_roots.json');
       const pattern={...motif.settings,repoPatternId:motif.id,motifUrl:motif.motifPng,inkColorHex:'#e8f4ff'};
+      const customResponse=await fetch(motif.motifPng);
+      const customBlob=await customResponse.blob();
+      const customData=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(customBlob);});
+      const customMotifId=await window.MotifStore.saveMotif(customData);
+      if(!customMotifId)throw Error('Custom motif storage unavailable in Chromium');
+      const varnish=window.SCRATCHBONES_CONFIG.game.dyes.catalog.find(d=>d.group==='varnish'&&d.hex);
+      if(!varnish)throw Error('Missing authored wood varnish');
+      const woodMask={...mask,cosmeticId:'festivalmask_gar-wolf',colorA:{dyeId:varnish.id,hex:varnish.hex},colorC:{hex:'#e8f4ff'}};
+      const customPattern={...motif.settings,customMotifId};
       const cases=[
         ['hood-raw','hood',hood],
         ['hood-fur','hood',{...hood,furTrimColorName:'Pale Cream'}],
         ['mask-plain','mask',mask],
         ['mask-woven','mask',{...mask,weaving:{layers:{base:{patterns:[pattern]}}}}],
+        ['wood-plain','mask',woodMask],
+        ['wood-custom','mask',{...woodMask,weaving:{layers:{trim:{pattern:customPattern}}}}],
+        ['wood-repo','mask',{...woodMask,weaving:{layers:{trim:{patternLibraryId:motif.id}}}}],
+        ['wood-missing','mask',{...woodMask,weaving:{layers:{trim:{pattern:{...customPattern,customMotifId:'missing-file'}}}}}],
       ];
       localStorage.setItem('hobunjiSaveMeta',JSON.stringify({characters:cases.map(([id,slot,item])=>({id,appearance,gearInventory:{clothing:{[slot]:item}}}))}));
       const raster={};
-      const descriptorCounts={};
+      const descriptorCounts={}, traces={};
       for(const [id] of cases){
         const frame=document.createElement('div');frame.className='sl-char-portrait-wrap';
         const canvas=document.createElement('canvas');canvas.className='sl-portrait-canvas';canvas.dataset.charId=id;
@@ -100,12 +114,13 @@ async function verifySaveSelectPixels(browser){
         const ctx=output.getContext('2d');ctx.drawImage(image,0,0);
         raster[id]=ctx.getImageData(0,0,200,200).data;
         descriptorCounts[id]=Number(image.dataset.wovenDescriptors);
+        traces[id]=JSON.parse(image.dataset.maskTrace);
         frame.remove();
       }
       const differences=(a,b)=>{let count=0;for(let i=0;i<a.length;i+=4){
         if(a[i+3]&&b[i+3]&&(Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2])>12))count++;
       }return count;};
-      return{furPixels:differences(raster['hood-raw'],raster['hood-fur']),maskPixels:differences(raster['mask-plain'],raster['mask-woven']),descriptorCounts,
+      return{furPixels:differences(raster['hood-raw'],raster['hood-fur']),maskPixels:differences(raster['mask-plain'],raster['mask-woven']),woodCustomPixels:differences(raster['wood-plain'],raster['wood-custom']),woodRepoPixels:differences(raster['wood-plain'],raster['wood-repo']),missingTrace:traces['wood-missing'],customTrace:traces['wood-custom'],descriptorCounts,
         weaving:window.ClothingWeavingSystem.debugSnapshot().portraitPatterns};
     });
     assert.equal(result.descriptorCounts['hood-fur'],1,'Saved fur trim descriptor present');
@@ -113,6 +128,10 @@ async function verifySaveSelectPixels(browser){
     assert(result.furPixels>10,'Natural fur trim must change actual portrait pixels: '+JSON.stringify(result));
     assert(result.maskPixels>10,'Winding Roots motif must change actual mask pixels: '+JSON.stringify(result));
     assert(result.weaving.patternedTintCalls>0,'Weaving must reach the raster tint resolver');
+    assert(result.woodCustomPixels>10,'Custom dye motif on the Gar-wolf varnished wood layer must change actual pixels: '+JSON.stringify(result));
+    assert(result.woodRepoPixels>10,'Cold repository reference on the varnished wood must resolve: '+JSON.stringify(result));
+    assert(result.missingTrace.sources.some(entry=>entry.source==='CUSTOM FILE MISSING'),'Missing custom file is reported instead of silently caching blank art');
+    assert(result.customTrace.raster.some(entry=>entry.stage==='tint'&&entry.role==='trim'&&entry.ink==='#e8f4ff'),'Actual wood layer receives Dye C as its motif ink');
     console.log('PASS: actual save-select fur trim and mask motif pixels',JSON.stringify(result));
   }finally{await page.close();}
 }
