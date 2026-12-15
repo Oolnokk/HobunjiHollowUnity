@@ -41,7 +41,7 @@
     contour:{label:'Rig-space flattening (no stencil)',geometry:false,shoulder:false,wing:false,mask:false,method:'stencil',portrait:true,flatten:true},
     articulated:{label:'Articulated wing (no stencil)',geometry:false,shoulder:false,wing:false,mask:false,method:'stencil',portrait:true,articulate:true},
     combined:{label:'Articulated wing + rig-space flattening',geometry:false,shoulder:false,wing:false,mask:false,method:'stencil',portrait:true,articulate:true,flatten:true},
-    volumes:{label:'3D mask volumes (hide inside)',geometry:false,shoulder:false,wing:false,mask:false,method:'stencil',portrait:true,volumes:true}
+    volumes:{label:'3D mask volumes (blend flat)',geometry:false,shoulder:false,wing:false,mask:false,method:'stencil',portrait:true,volumes:true}
   });
   const DEFAULT_PRESET='stencil'; // Start with the user's preferred original geometry and stencil.
   function mount({THREE,three,host,renderer,scene}){
@@ -50,10 +50,11 @@
       Object.entries(PRESETS).map(([key,p])=>'<option value="'+key+'">'+p.label+'</option>').join('')+
       '<option value="custom">Custom settings</option></select><div class="small">Switch between the first two presets to compare the same wing shape using stencil or GPU masking.</div></div>'+
       '<div class="lab-row"><label><input type="checkbox" id="labMaskVolumes"> Show 3D mask volumes</label><label>Show <select id="labVolumeFaces"><option value="both">Both</option><option value="active">Active face only</option><option value="front">Front (cyan)</option><option value="back">Rear (orange)</option></select></label></div>'+
-      '<div class="lab-row"><label><input type="checkbox" id="labVolumeClip"> Hide geometry inside active volume</label></div>'+
+      '<div class="lab-row"><label><input type="checkbox" id="labVolumeClip"> Flatten geometry inside active volume</label></div>'+
       '<div class="lab-grid"><label>Front depth<input type="range" id="labFrontDepth" min=".025" max="2" step=".025" value=".25"><output id="labFrontDepthOut">.25</output></label><label>Front Z offset<input type="range" id="labFrontOffset" min="-1" max="1" step=".025" value=".125"><output id="labFrontOffsetOut">.125</output></label>'+
       '<label>Rear depth<input type="range" id="labBackDepth" min=".025" max="2" step=".025" value=".5"><output id="labBackDepthOut">.5</output></label><label>Rear Z offset<input type="range" id="labBackOffset" min="-1" max="1" step=".025" value="0"><output id="labBackOffsetOut">0</output></label></div>'+
-      '<div id="labVolumeStatus" class="small">Depth is total thickness; Z offset is center, in portrait widths. Positive Z points toward the character front.</div>'+
+      '<label>Volume blend width (portrait widths)<input type="range" id="labVolumeFeather" min=".005" max=".25" step=".005" value=".04"><output id="labVolumeFeatherOut">.04</output></label>'+
+      '<div id="labVolumeStatus" class="small">Depth is total thickness; Z offset is center, in portrait widths. Positive Z points toward the character front. Vertices blend toward the far boundary; no hard clipping.</div>'+
       '<h2>Camera controls</h2>'+
       '<div class="small">Experimental transforms on the actual preview rig. Auto-orbit crosses every yaw seam; pause or drag to inspect a transition. No gameplay or fitting data is changed by these controls. The shoulder and far-wing sections tune the shared runtime effect (js/camera-relative-hand-geometry.js) that the game and the hand preview tools apply; change its DEFAULTS there to ship new values.</div>'+
       '<div class="lab-row"><label><input type="checkbox" id="labOrbit" checked> Auto-rotate</label><label><input type="checkbox" id="labSweep"> Sweep elevation</label><label title="The game turns every portrait character so it is never drawn within this many degrees of edge-on (PerpRotation, game.movement.perpRotDeadzoneDeg)."><input type="checkbox" id="labDeadzone" checked> Game facing deadzone</label></div>'+
@@ -157,7 +158,7 @@
     };
     let last=0,lastScan=-Infinity,lastStatus=-Infinity,root=null,rig=null,signature='',configured='';
     const maskVolumes=scene?global.HobunjiMaskVolumePreview?.create(THREE,scene,renderer):null; // Cached deformed face volumes plus local-depth atlas.
-    for(const id of ['labFrontDepth','labFrontOffset','labBackDepth','labBackOffset'])el(id).addEventListener('input',()=>el(id+'Out').textContent=el(id).value);
+    for(const id of ['labFrontDepth','labFrontOffset','labBackDepth','labBackOffset','labVolumeFeather'])el(id).addEventListener('input',()=>el(id+'Out').textContent=el(id).value);
     el('labVolumeClip').addEventListener('change',()=>{if(el('labVolumeClip').checked)applyPreset('volumes');else el('labPreset').value='custom';});
     const articulated=global.HobunjiArticulatedWingPreview?.create(THREE); // Detached skin proxies and one cached contour texture.
     let lastWingResult={active:false,reason:'not selected'};
@@ -255,7 +256,7 @@
         // excluded from performance comparisons while the toggle is on.
         const showVolumes=el('labMaskVolumes').checked;
         const volumeResult=maskVolumes?.update(avatar,{visible:showVolumes,enabled:wantsVolume,selection:el('labVolumeFaces').value,
-          frontDepth:numeric('labFrontDepth'),frontOffset:numeric('labFrontOffset'),backDepth:numeric('labBackDepth'),backOffset:numeric('labBackOffset'),camera:three.camera,rig});
+          frontDepth:numeric('labFrontDepth'),frontOffset:numeric('labFrontOffset'),backDepth:numeric('labBackDepth'),backOffset:numeric('labBackOffset'),feather:numeric('labVolumeFeather'),camera:three.camera,rig});
         if(now-lastStatus>200)el('labVolumeStatus').textContent=(showVolumes||wantsVolume)?'Mask volumes: '+(volumeResult?.reason||'preview module unavailable'):'Depth is total thickness; Z offset is center, in portrait widths. Positive Z points toward the character front.';
         const sampleDiagnostics=now-lastStatus>200; // Sample stencil counters only on the existing debug refresh.
         const stencilBefore=sampleDiagnostics?(rig?.getDebug?.()?.overwearOcclusion?.maskedDraws??0):0;

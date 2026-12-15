@@ -1,6 +1,6 @@
 // Lab-only 3D mask inspection. Extrude the actual thresholded overwear alpha
 // in the same portrait-local XY frame used by rig-space flattening.
-// The visible face alone clips hand fragments inside its deformed Z extrusion.
+// The visible face alone smoothly flattens hand geometry inside its deformed Z extrusion.
 (function(global){
   'use strict';
   const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
@@ -73,23 +73,69 @@
     return [center-half,center+half];
   }
   function inside(z,top,depth){return z<=top&&z>=top-depth;}
-  // Character-local position after the ordinary vertex/skin shader. Only
-  // fragments within the selected face's finite extrusion are discarded.
+  // Smoothly flatten to the far boundary, leaving all outside points alone.
+  // Both depth boundaries have a feather band; the far one already meets
+  // the target, and the near one ramps continuously from the original shape.
+  const smooth=t=>{t=clamp(t,0,1);return t*t*(3-2*t);};
+  function flattenDepth(z,upper,depth,face,feather,xyWeight=1){
+    if(!inside(z,upper,depth)||!face||depth<=0)return z;
+    const lower=upper-depth,band=Math.min(depth*.5,Math.max(.00001,feather));
+    const w=clamp(xyWeight,0,1)*smooth((z-lower)/band)*smooth((upper-z)/band);
+    return z+((face==='front'?lower:upper)-z)*w;
+  }
+  // Deform the real vertices after the ordinary skin/morph shader, before
+  // projection. Never discard fragments; preserve all mesh topology.
   function patchVolumeShader(shader,uniforms){
-    const vertex='#include <project_vertex>',fragment='#include <clipping_planes_fragment>';
-    if(!shader.vertexShader.includes(vertex)||!shader.fragmentShader.includes(fragment))return false;
+    const vertex='#include <project_vertex>';
+    if(!shader.vertexShader.includes(vertex))return false;
     Object.assign(shader.uniforms,uniforms);
-    shader.vertexShader='uniform mat4 hobunjiVolumeWorldToLocal;\nvarying vec3 hobunjiVolumePoint;\n'+
-      shader.vertexShader.replace(vertex,'hobunjiVolumePoint = (hobunjiVolumeWorldToLocal * modelMatrix * vec4(transformed, 1.0)).xyz;\n'+vertex);
-    shader.fragmentShader='varying vec3 hobunjiVolumePoint;\nuniform sampler2D hobunjiVolumeAtlas;\nuniform vec4 hobunjiVolumeXY;\nuniform vec2 hobunjiVolumeZ;\nuniform float hobunjiVolumeDepth;\nuniform float hobunjiVolumeActive;\n'+
-      shader.fragmentShader.replace(fragment,fragment+'\n'+
-      'if (hobunjiVolumeActive > 0.5) {\n'+
-      '  vec2 p = (hobunjiVolumePoint.xy - hobunjiVolumeXY.xy) / hobunjiVolumeXY.zw;\n'+
-      '  if (all(greaterThanEqual(p, vec2(0.0))) && all(lessThanEqual(p, vec2(1.0)))) {\n'+
-      '    vec4 s = texture2D(hobunjiVolumeAtlas, p);\n'+
-      '    float upper = hobunjiVolumeZ.x + ((s.r * 65280.0 + s.g * 255.0) / 65535.0) * hobunjiVolumeZ.y;\n'+
-      '    if (s.a > 0.5 && hobunjiVolumePoint.z <= upper && hobunjiVolumePoint.z >= upper - hobunjiVolumeDepth) discard;\n'+
-      '  }\n}\n');
+    const declarations=[
+      'uniform mat4 hobunjiVolumeWorldToLocal;',
+      'uniform sampler2D hobunjiVolumeAtlas;',
+      'uniform vec4 hobunjiVolumeXY;',
+      'uniform vec2 hobunjiVolumeZ;',
+      'uniform float hobunjiVolumeDepth;',
+      'uniform float hobunjiVolumeActive;',
+      'uniform float hobunjiVolumeSide;',
+      'uniform float hobunjiVolumeFeather;',
+      'float hobunjiVolumeAlpha(vec2 p) {',
+      '  if (any(lessThan(p, vec2(0.0))) || any(greaterThan(p, vec2(1.0)))) return 0.0;',
+      '  return texture2D(hobunjiVolumeAtlas, p).a;',
+      '}',
+      // Eight directions at two distances soften the mask silhouette without
+      // interpolating the atlas's packed 16-bit depth channels.
+      'float hobunjiVolumeRing(vec2 p, vec2 r) {',
+      '  vec2 d = r * 0.70710678;',
+      '  return (hobunjiVolumeAlpha(p+vec2(r.x,0.0)) + hobunjiVolumeAlpha(p-vec2(r.x,0.0))',
+      '        + hobunjiVolumeAlpha(p+vec2(0.0,r.y)) + hobunjiVolumeAlpha(p-vec2(0.0,r.y))',
+      '        + hobunjiVolumeAlpha(p+d) + hobunjiVolumeAlpha(p-d)',
+      '        + hobunjiVolumeAlpha(p+vec2(d.x,-d.y)) + hobunjiVolumeAlpha(p+vec2(-d.x,d.y))) * 0.125;',
+      '}'
+    ].join('\n');
+    const deform=[
+      'if (hobunjiVolumeActive > 0.5) {',
+      '  mat4 toVolume = hobunjiVolumeWorldToLocal * modelMatrix;',
+      '  vec3 q = (toVolume * vec4(transformed, 1.0)).xyz;',
+      '  vec2 p = (q.xy - hobunjiVolumeXY.xy) / hobunjiVolumeXY.zw;',
+      '  if (all(greaterThanEqual(p, vec2(0.0))) && all(lessThanEqual(p, vec2(1.0)))) {',
+      '    vec4 s = texture2D(hobunjiVolumeAtlas, p);',
+      '    float upper = hobunjiVolumeZ.x + ((s.r * 65280.0 + s.g * 255.0) / 65535.0) * hobunjiVolumeZ.y;',
+      '    float lower = upper - hobunjiVolumeDepth;',
+      '    if (s.a > 0.5 && q.z > lower && q.z < upper) {',
+      '      float band = min(hobunjiVolumeDepth * 0.5, max(0.00001, hobunjiVolumeFeather));',
+      '      float wz = smoothstep(lower, lower + band, q.z) * (1.0 - smoothstep(upper - band, upper, q.z));',
+      '      vec2 r = hobunjiVolumeFeather / hobunjiVolumeXY.zw;',
+      '      float inner = hobunjiVolumeRing(p, r * 0.35);',
+      '      float outer = hobunjiVolumeRing(p, r);',
+      '      float wxy = smoothstep(0.5, 1.0, min(inner, outer * 0.5 + inner * 0.5));',
+      '      float targetZ = hobunjiVolumeSide > 0.0 ? lower : upper;',
+      '      float dz = (targetZ - q.z) * wz * wxy;',
+      '      transformed += inverse(mat3(toVolume)) * vec3(0.0, 0.0, dz);',
+      '    }',
+      '  }',
+      '}'
+    ].join('\n');
+    shader.vertexShader=declarations+'\n'+shader.vertexShader.replace(vertex,deform+'\n'+vertex);
     return true;
   }
   function create(THREE,scene,renderer){
@@ -98,7 +144,7 @@
     const atlasScene=new THREE.Scene(),atlasCamera=new THREE.OrthographicCamera(-1,1,1,-1,.01,100);
     const uniforms={hobunjiVolumeWorldToLocal:{value:new THREE.Matrix4()},hobunjiVolumeAtlas:{value:null},
       hobunjiVolumeXY:{value:new THREE.Vector4()},hobunjiVolumeZ:{value:new THREE.Vector2()},
-      hobunjiVolumeDepth:{value:0},hobunjiVolumeActive:{value:0}};
+      hobunjiVolumeDepth:{value:0},hobunjiVolumeActive:{value:0},hobunjiVolumeSide:{value:1},hobunjiVolumeFeather:{value:.04}};
     const atlasMaterial=new THREE.ShaderMaterial({side:THREE.DoubleSide,depthTest:true,depthWrite:true,toneMapped:false,
       uniforms:{range:uniforms.hobunjiVolumeZ},
       vertexShader:'varying float localZ; void main(){localZ=position.z;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
@@ -116,7 +162,7 @@
       if(patched.has(material))return true;
       const before=material.onBeforeCompile,key=material.customProgramCacheKey;
       material.onBeforeCompile=function(shader,r){before?.call(this,shader,r);if(!patchVolumeShader(shader,uniforms)){shaderFailed=true;finish();}};
-      material.customProgramCacheKey=function(){return (key?.call(this)||'')+'|hobunji-volume-mask-v1';};
+      material.customProgramCacheKey=function(){return (key?.call(this)||'')+'|hobunji-volume-flatten-v2';};
       material.needsUpdate=true;patched.add(material);return true;
     }
     function updatePose(rec,plane,front,width,height,depth,offset){
@@ -170,7 +216,7 @@
       }
       atlasKey=key;uniforms.hobunjiVolumeAtlas.value=target.texture;return true;
     }
-    function update(root,{visible=false,selection='both',enabled=false,frontDepth=.25,frontOffset=.125,backDepth=.5,backOffset=0,camera,rig}={}){
+    function update(root,{visible=false,selection='both',enabled=false,frontDepth=.25,frontOffset=.125,backDepth=.5,backOffset=0,feather=.04,camera,rig}={}){
       finish();
       if(owner!==root){clear();owner=root;shaderFailed=false;}
       group.visible=visible;
@@ -233,13 +279,16 @@
           visual?.traverse(mesh=>{if(!mesh.isMesh)return;for(const material of [].concat(mesh.material||[])){materials++;if(!patch(material))unsupported=true;}});
         }
         if(materials&&!unsupported&&renderAtlas(rec)){
-          uniforms.hobunjiVolumeDepth.value=rec.depth;uniforms.hobunjiVolumeActive.value=1;applied=true;
+          uniforms.hobunjiVolumeDepth.value=rec.depth;
+          uniforms.hobunjiVolumeSide.value=activeFace==='front'?1:-1;
+          uniforms.hobunjiVolumeFeather.value=Math.max(.00001,feather*width);
+          uniforms.hobunjiVolumeActive.value=1;applied=true;
         }
       }
-      return {active:applied,face:activeFace,reason:'front '+counts.front+' px · rear '+counts.back+' px · '+(enabled?(applied?activeFace+' clipping active':(activeFace||'edge-on')+' clipping inactive'):'overlay only')+(rec?.fallback?' · '+rec.fallback+' samples outside skin grid':'')};
+      return {active:applied,face:activeFace,reason:'front '+counts.front+' px · rear '+counts.back+' px · '+(enabled?(applied?activeFace+' flattening active':(activeFace||'edge-on')+' flattening inactive'):'overlay only')+(rec?.fallback?' · '+rec.fallback+' samples outside skin grid':'')};
     }
     function dispose(){finish();clear();group.removeFromParent();target?.dispose();atlasMaterial.dispose();initialAtlasGeometry.dispose();}
     return {update,finish,dispose};
   }
-  global.HobunjiMaskVolumePreview={create,rasterMask,extrusion,visibleFace,zBounds,inside,patchVolumeShader};
+  global.HobunjiMaskVolumePreview={create,rasterMask,extrusion,visibleFace,zBounds,inside,flattenDepth,patchVolumeShader};
 })(typeof window==='undefined'?globalThis:window);
