@@ -218,6 +218,66 @@ const previewRandom = vm.runInNewContext(author.slice(previewStart, previewEnd) 
 })().catch(error => { console.error(error); process.exitCode = 1; });
 
 
+// A temporary shoulder pet is an editable creature in rig mode, not a selection alias.
+{
+  const owner = { id: 'carrier', source: { type: 'npc' }, rigAnchors: {} };
+  const pet = { id: 'preview', source: { type: 'creature', kind: 'grehlr' }, targetId: owner.id, randomRigShoulderPreview: true, rigAnchors: {} };
+  const rigScene = { mode: 'rig', actors: [owner, pet], selectedActorId: owner.id, rig: { selectedAnchor: 'shoulderPerch' }, relationLines: new Map() };
+  for (const actor of rigScene.actors) {
+    actor.root = { removeFromParent() {} };
+    for (const name of actor === owner ? ['posterior', 'shoulderPerch'] : ['saddle', 'shoulderGrip']) {
+      const helper = { type: 'AxesHelper', scale: { setScalar(value) { this.value = value; } } };
+      actor.rigAnchors[name] = { visible: true, children: [helper] };
+    }
+  }
+  const slice = (start, end) => {
+    const a = author.indexOf(start), b = author.indexOf(end, a);
+    assert(a >= 0 && b > a);
+    return author.slice(a, b);
+  };
+  const noop = () => {};
+  const scope = {
+    animationAuthor: rigScene, window: {}, state: { three: {} },
+    resetBatchOffsetSession: noop, updateAnimationSelectionBox: noop,
+    renderAnimationActorList: noop, renderAnimationInspector: noop, renderAnimationTimeline: noop,
+    renderAllAnimationUi: noop, attachAnimationGizmo: noop, syncAuthorPortraitMeshControls: noop,
+    setAnimationRecentChange: noop,
+  };
+  const api = vm.runInNewContext([
+    slice('function actorById(id)', 'function actorIsDescendant('),
+    slice('function selectAnimationActor(id)', 'function updateAnimationSelectionBox('),
+    slice('function rigAnchorNamesForActor(actor)', 'function attachmentRigProfileForActor('),
+    slice('function selectedRigAnchorName(', 'function applyAttachmentRigProfileToActor('),
+    slice('function updateRigAnchorVisibility(actor)', 'function actorRigAnchorLocalMatrix('),
+    slice('function removeAnimationActor(id)', 'function clearAnimationActors('),
+    '({ selectAnimationActor, selectedRigAnchorName, updateRigAnchorVisibility, removeAnimationActor });',
+  ].join('\n'), scope);
+  api.selectAnimationActor(pet.id);
+  assert.equal(rigScene.selectedActorId, pet.id, 'select the actual pet without detaching it');
+  assert.equal(rigScene.rig.selectedAnchor, 'shoulderGrip');
+  assert.equal(pet.targetId, owner.id);
+  assert.equal(rigScene.actors.length, 2);
+  api.updateRigAnchorVisibility(owner);
+  api.updateRigAnchorVisibility(pet);
+  assert.equal(rigScene.rig.selectedAnchor, 'shoulderGrip', 'background carrier refresh cannot steal the active coordinate');
+  assert.equal(pet.rigAnchors.shoulderGrip.children[0].scale.value, 1.35);
+  assert.equal(owner.rigAnchors.shoulderPerch.children[0].scale.value, .75);
+  rigScene.rig.selectedAnchor = 'saddle';
+  api.selectAnimationActor(pet.id);
+  assert.equal(rigScene.rig.selectedAnchor, 'saddle', 'reselecting the same pet preserves its chosen coordinate');
+  api.selectAnimationActor(owner.id);
+  assert.equal(rigScene.rig.selectedAnchor, 'shoulderPerch');
+  rigScene.mode = 'multi';
+  api.selectAnimationActor(pet.id);
+  assert.equal(rigScene.selectedActorId, owner.id, 'temporary pet selection stays rig-only');
+  rigScene.mode = 'rig';
+  api.selectAnimationActor(pet.id);
+  api.removeAnimationActor(pet.id);
+  assert.equal(rigScene.selectedActorId, owner.id);
+  assert.equal(rigScene.rig.selectedAnchor, 'shoulderPerch');
+  assert.equal(rigScene.actors.length, 1);
+}
+
 // Exercise the actual scale adapter with independent child width/height and explicit
 // individual growth stages; a fully built actor must not receive a second scale.
 const bodyStart = author.indexOf('function rememberRigActorBodyScaleV1531(');
