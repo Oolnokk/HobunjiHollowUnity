@@ -367,8 +367,11 @@
     const fall=c._pitDeathFall,grp=c.avatarRef?.group; // Reuse the live rig; no per-frame allocation or support scan.
     if(!grp)return settlePitLoot(c);
     grp.position.set(c.x/deps.TILE,fall.startY+(fall.endY-fall.startY)*t*t,c.y/deps.TILE);
-    if(c.deathRecorded)window.ImpactRagdollPlayback.sampleCreatureDeath(c,t);
-    else grp.rotation.set(fall.rotX,fall.rotY,fall.rotZ+Math.PI*0.5*t);
+    if(c.deathRecorded&&window.ImpactRagdollPlayback.sampleCreatureDeath(c,t)===false){
+      c.deathRecorded=false; // A lost pose session falls back to the root tumble without losing the fall clock.
+      window.ImpactRagdollPlayback?.stopCreatureDeath?.(c);
+    }
+    if(!c.deathRecorded)grp.rotation.set(fall.rotX,fall.rotY,fall.rotZ+Math.PI*0.5*t);
     if(t>=1)return settlePitLoot(c);
   }
   function settlePitLoot(c) {
