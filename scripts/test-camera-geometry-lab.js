@@ -10,6 +10,20 @@ for(const key of ['geometry','shoulder','wing','mask','portrait'])assert.equal(P
 assert.equal(PRESETS.raw.mask,false);assert.equal(PRESETS.raw.portrait,false);
 assert.equal(PRESETS.game.geometry,true);assert.equal(PRESETS.game.method,'stencil');
 assert.equal(PRESETS.tilt.wing,false);assert.equal(PRESETS.deform.shoulder,false);
+assert.equal(PRESETS.combined.articulate,true);assert.equal(PRESETS.combined.flatten,true);assert.equal(PRESETS.combined.mask,false);
+vm.runInNewContext(fs.readFileSync('docs/tools/camera-geometry-lab/articulated-wing-preview.js','utf8'),sandbox);
+{
+  const {weightsAt,lowerContour,patchFlattenShader}=sandbox.window.HobunjiArticulatedWingPreview;
+  assert.equal(weightsAt(.1)[0],1);assert.equal(weightsAt(.9)[2],1);assert.equal(weightsAt(.9,true)[0],1);
+  for(let t=-.2;t<1.2;t+=.01){const w=weightsAt(t);assert(w.every(v=>v>=0&&v<=1));assert(Math.abs(w.reduce((a,b)=>a+b,0)-1)<1e-8);}
+  const pixels=new Uint8Array(2*4*4);pixels[(2*2+0)*4+3]=255;pixels[(1*2+1)*4+3]=255;
+  const data=lowerContour([{pixels,width:2,height:4}],2);
+  assert.equal(data[0],64);assert.equal(data[4],128);assert.equal(data[3],255);
+  const mirrored=lowerContour([{pixels,width:2,height:4,repeatX:-1,offsetX:1}],2);
+  assert.equal(mirrored[0],128);assert.equal(mirrored[4],64);
+  const shader={uniforms:{},vertexShader:'#include <skinning_vertex>'};
+  assert.equal(patchFlattenShader(shader,{}),true);assert.match(shader.vertexShader,/hobunjiWingToPlane/);assert.match(shader.vertexShader,/q\.z \*=/);
+}
 vm.runInNewContext(fs.readFileSync('docs/tools/camera-geometry-lab/overwear-fragment-preview.js','utf8'),sandbox);
 {
   const patch=sandbox.window.HobunjiOverwearFragmentPreview.patchFragmentShader;

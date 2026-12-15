@@ -1,0 +1,211 @@
+// Lab-only prototype: auto-weight the authored parrot GLB, with a rigid grip,
+// two independently posed wing bones, and an optional camera-independent cloth contour.
+// The original mesh, runtime pose, materials and saved animation remain untouched.
+(function(global){
+  'use strict';
+  const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+  const smooth=v=>{v=clamp(v,0,1);return v*v*(3-2*v);};
+  // Weights from longitudinal distance along the authored palm-to-cap axis.
+  // Grip stays rigid; overlap around the midpoint makes the elbow bend smoothly.
+  function weightsAt(t,rigid=false){
+    if(rigid||t<=.12)return [1,0,0];
+    const palm=1-smooth((t-.12)/.16),upper=smooth((t-.39)/.22);
+    return [palm,(1-palm)*(1-upper),(1-palm)*upper];
+  }
+  // Lowest occupied pixel per horizontal column. Encode y from bottom (0..255);
+  // alpha distinguishes a missing column from a mask reaching the bottom.
+  function lowerContour(images,width=256,cutoff=.35){
+    const data=new Uint8Array(width*4);
+    for(const im of images){
+      if(!im?.pixels||!im.width||!im.height)continue;
+      for(let x=0;x<width;x++){
+        const u=(x+.5)/width;
+        const ix=clamp(Math.floor((u*(im.repeatX??1)+(im.offsetX??0))*im.width),0,im.width-1);
+        for(let y=im.height-1;y>=0;y--){
+          if(im.pixels[(y*im.width+ix)*4+3]<cutoff*255)continue;
+          const edge=Math.round(255*(1-(y+1)/im.height)),i=x*4;
+          if(!data[i+3]||edge<data[i]){data[i]=edge;data[i+3]=255;}
+          break;
+        }
+      }
+    }
+    return data;
+  }
+  // A midpoint elbow in the plane of the existing solver's elbow pole.
+  // Preserve total authored reach when possible; permit stretch on long poses.
+  function solveElbow(THREE,start,end,pole,restLength,out){
+    const delta=new THREE.Vector3().subVectors(end,start),d=delta.length();
+    if(d<1e-6){out.copy(start).addScaledVector(new THREE.Vector3(0,0,1),restLength*.5);return out;}
+    delta.multiplyScalar(1/d);
+    const perp=new THREE.Vector3().subVectors(pole,start);
+    perp.addScaledVector(delta,-perp.dot(delta));
+    if(perp.lengthSq()<1e-8){perp.set(0,0,-1).addScaledVector(delta,delta.z);}
+    if(perp.lengthSq()<1e-8){perp.set(1,0,0).addScaledVector(delta,-delta.x);}
+    return out.copy(start).lerp(end,.5).addScaledVector(perp.normalize(),.5*Math.sqrt(Math.max(0,restLength*restLength-d*d)));
+  }
+  const vertexMarker='#include <skinning_vertex>'; // Apply after bone skinning, in portrait-plane local space.
+  function patchFlattenShader(shader,uniforms){
+    if(!shader.vertexShader.includes(vertexMarker))return false;
+    Object.assign(shader.uniforms,uniforms);
+    shader.vertexShader='uniform sampler2D hobunjiClothContour;\nuniform mat4 hobunjiWingToPlane;\nuniform mat4 hobunjiPlaneToWing;\nuniform vec2 hobunjiPortraitSize;\nuniform float hobunjiFlattenEnabled;\nuniform float hobunjiFlattenFeather;\n'+
+      shader.vertexShader.replace(vertexMarker,vertexMarker+'\n'+
+      'if (hobunjiFlattenEnabled > 0.5) {\n'+
+      '  vec3 q = (hobunjiWingToPlane * vec4(transformed, 1.0)).xyz;\n'+
+      '  float u = q.x / hobunjiPortraitSize.x + 0.5;\n'+
+      '  if (u >= 0.0 && u <= 1.0) {\n'+
+      '    vec4 edge = texture2D(hobunjiClothContour, vec2(u, 0.5));\n'+
+      '    float hem = (edge.r - 0.5) * hobunjiPortraitSize.y;\n'+
+      '    float w = edge.a * smoothstep(hem, hem + hobunjiFlattenFeather, q.y);\n'+
+      '    q.z *= mix(1.0, 0.02, w);\n'+
+      '    transformed = (hobunjiPlaneToWing * vec4(q, 1.0)).xyz;\n'+
+      '  }\n}\n');
+    return true;
+  }
+  function create(THREE){
+    const sides=new Map(); // One cached auto-rig per installed hand visual.
+    const hidden=[]; // Restore source visibility after every experimental draw.
+    const active=[]; // Temporarily attached proxy groups, absent during normal rig scans.
+    const up=new THREE.Vector3(0,1,0),tmp=new THREE.Vector3(),start=new THREE.Vector3(),end=new THREE.Vector3(),pole=new THREE.Vector3(),elbow=new THREE.Vector3();
+    const inverse=new THREE.Matrix4(),relative=new THREE.Matrix4(),planeInverse=new THREE.Matrix4();
+    const contourWidth=256; // Small one-row GPU texture, regenerated only for a new baked outfit.
+    let contour=null,contourKey=[],contourReady=false,owner=null;
+    function releaseSide(rec){
+      rec.group.removeFromParent();
+      for(const part of rec.parts){part.mesh.geometry.dispose();for(const m of [].concat(part.mesh.material))m.dispose();part.mesh.skeleton?.dispose?.();}
+    }
+    function clear(){
+      finish();for(const rec of sides.values())releaseSide(rec);sides.clear();
+      contour?.dispose();contour=null;contourReady=false;contourKey=[];
+    }
+    function buildSide(socket,visual){
+      const clone=visual.children[0],cap=visual.userData.wristLandmark;
+      if(!clone||!cap)return null;
+      socket.updateWorldMatrix(true,true);
+      inverse.copy(socket.matrixWorld).invert();
+      const axis=new THREE.Vector3(cap.x,cap.y,cap.z).applyMatrix4(clone.matrixWorld).applyMatrix4(inverse);
+      if(axis.lengthSq()<1e-8)return null;
+      const group=new THREE.Group();group.name='LabArticulatedWing'; // Detached until prepare succeeds.
+      const rec={socket,visual,group,axis,parts:[],length:axis.length()};
+      const direction=axis.clone().normalize(),restQ=new THREE.Quaternion().setFromUnitVectors(up,direction);
+      visual.traverse(src=>{
+        if(!src.isMesh||!src.geometry?.attributes?.position||src.isSkinnedMesh)return;
+        // Bake the authored model mirror, scale and calibration into grip-local coordinates once.
+        relative.multiplyMatrices(inverse,src.matrixWorld);
+        const geometry=src.geometry.clone();geometry.applyMatrix4(relative);
+        const position=geometry.attributes.position,indices=new Uint16Array(position.count*4),weights=new Float32Array(position.count*4);
+        const wing=src.userData?.hobunjiPortraitOccludedWingLayer===true;
+        for(let i=0;i<position.count;i++){
+          tmp.fromBufferAttribute(position,i);
+          const w=weightsAt(tmp.dot(direction)/rec.length,!wing);
+          indices.set([0,1,2,0],i*4);weights.set([w[0],w[1],w[2],0],i*4);
+        }
+        geometry.setAttribute('skinIndex',new THREE.BufferAttribute(indices,4));
+        geometry.setAttribute('skinWeight',new THREE.BufferAttribute(weights,4));
+        const uniforms={hobunjiClothContour:{value:null},hobunjiWingToPlane:{value:new THREE.Matrix4()},hobunjiPlaneToWing:{value:new THREE.Matrix4()},hobunjiPortraitSize:{value:new THREE.Vector2(1,1)},hobunjiFlattenEnabled:{value:0},hobunjiFlattenFeather:{value:.035}};
+        let shaderReady=true;
+        const materials=[].concat(src.material||[]).map(m=>{
+          const out=m.clone();out.skinning=true;
+          if(wing){
+            // Own shader variant on this proxy only; original material is not patched.
+            const before=out.onBeforeCompile,cache=out.customProgramCacheKey;
+            out.onBeforeCompile=function(shader,renderer){before?.call(this,shader,renderer);if(!patchFlattenShader(shader,uniforms)){shaderReady=false;uniforms.hobunjiFlattenEnabled.value=0;}};
+            out.customProgramCacheKey=function(){return (cache?.call(this)||'')+'|lab-wing-contour-v1';};
+          }
+          return out;
+        });
+        if(!materials.length){geometry.dispose();return;}
+        const mesh=new THREE.SkinnedMesh(geometry,Array.isArray(src.material)?materials:materials[0]);
+        mesh.name='LabSkinnedWing';mesh.frustumCulled=false;mesh.renderOrder=src.renderOrder;
+        const bones=[new THREE.Bone(),new THREE.Bone(),new THREE.Bone()];
+        // Independent bone transforms (linear blend skinning); their endpoints meet at the elbow.
+        bones[0].name='grip';bones[1].name='forewing';bones[2].name='upperwing';
+        bones[1].position.copy(axis).multiplyScalar(.12);bones[2].position.copy(axis).multiplyScalar(.5);
+        for(const bone of bones){bone.quaternion.copy(restQ);mesh.add(bone);}
+        mesh.updateMatrixWorld(true);
+        mesh.bind(new THREE.Skeleton(bones),new THREE.Matrix4()); // Bind in detached grip-local space.
+        group.add(mesh);
+        rec.parts.push({src,mesh,bones,uniforms,wing,shaderReady:()=>shaderReady,restQ});
+      });
+      if(!rec.parts.some(p=>p.wing)){releaseSide(rec);return null;}
+      return rec;
+    }
+    function updateContour(root,scene,plane){
+      const faces=global.HobunjiOverwearHandOcclusion?.previewFaces(root,scene)||[];
+      const reverse=plane.geometry?.userData?.portraitReverseU===true;
+      const textures=[...new Set(faces.map(e=>e.face.texture))];
+      const key=[reverse,...textures.flatMap(t=>[t,t.repeat.x,t.offset.x,t.version])];
+      if(key.length===contourKey.length&&key.every((v,i)=>v===contourKey[i]))return contourReady;
+      contourKey=key;contourReady=false;
+      const images=[];
+      for(const t of textures){
+        const im=t.image;if(!im?.width||!im?.height||!im.getContext)continue;
+        try{images.push({width:im.width,height:im.height,pixels:im.getContext('2d',{willReadFrequently:true}).getImageData(0,0,im.width,im.height).data,
+          repeatX:t.repeat.x*(reverse?-1:1),offsetX:t.offset.x+(reverse?t.repeat.x:0)});}catch{}
+      }
+      const data=lowerContour(images,contourWidth);
+      contourReady=data.some((v,i)=>i%4===3&&v>0);
+      if(!contour)contour=new THREE.DataTexture(data,contourWidth,1,THREE.RGBAFormat,THREE.UnsignedByteType);
+      else contour.image.data=data;
+      contour.minFilter=contour.magFilter=THREE.NearestFilter;contour.generateMipmaps=false;contour.needsUpdate=true;
+      return contourReady;
+    }
+    function setBone(bone,from,to,restLength,restQ){
+      bone.position.copy(from);tmp.subVectors(to,from);
+      const length=tmp.length();
+      if(length>1e-7)bone.quaternion.setFromUnitVectors(up,tmp.multiplyScalar(1/length));
+      else bone.quaternion.copy(restQ);
+      bone.scale.set(1,Math.max(.001,length/restLength),1);
+    }
+    function prepare(root,rig,scene,{articulate,flatten,feather=.035}){
+      finish();
+      if(owner!==root){clear();owner=root;}
+      if(rig?.handModelKey!=='parrot')return {active:false,reason:'Select a Kenkari or Rakako’an GLB'};
+      const prior=global.HobunjiCameraRelativeHandGeometry?.inspectWingVertices?.(rig);
+      if(prior&&(prior.left.changed||prior.right.changed))return {active:false,reason:'Restoring original wing vertices first'};
+      const plane=root.userData?.neckRig?.skinnedPlane||global.PNGPlaneAvatar?.portraitFaceMeshes?.(root)?.[0];
+      if(!plane)return {active:false,reason:'Portrait plane unavailable'};
+      scene.updateMatrixWorld(true);planeInverse.copy(plane.matrixWorld).invert();
+      const width=Number(root.userData.portraitModelWidth)||1,height=Number(root.userData.portraitModelHeight)||1;
+      const cloth=flatten&&updateContour(root,scene,plane);
+      const ready=[];
+      for(const side of ['left','right']){
+        const socket=rig.group?.getObjectByName(side+'_hand_socket'),visual=socket?.getObjectByName(side+'_hand_visual');
+        if(!visual?.userData?.wristLandmark)return {active:false,reason:'Waiting for both authored wing GLBs'};
+        let rec=sides.get(side);
+        if(rec?.visual!==visual){if(rec)releaseSide(rec);sides.delete(side);rec=buildSide(socket,visual);if(rec)sides.set(side,rec);}
+        if(!rec)return {active:false,reason:'GLB auto-weighting unavailable'};
+        socket.updateWorldMatrix(true,false);
+        start.copy(rec.axis).multiplyScalar(.12);
+        if(articulate){
+          if(!rig.copySolvedShoulderForPreview?.(side,end))return {active:false,reason:'Waiting for live anatomical solve'};
+          rig.parent.localToWorld(end);socket.worldToLocal(end);
+          if(rig.elbowPositionLocal?.(side,pole)){rig.parent.localToWorld(pole);socket.worldToLocal(pole);}
+          else pole.copy(rec.axis);
+          solveElbow(THREE,start,end,pole,rec.length*.88,elbow);
+        }else{end.copy(rec.axis);elbow.copy(rec.axis).multiplyScalar(.5);}
+        for(const part of rec.parts){
+          const {bones,restQ,uniforms:u}=part;
+          setBone(bones[1],start,elbow,rec.length*.38,restQ);
+          setBone(bones[2],elbow,end,rec.length*.5,restQ);
+          u.hobunjiWingToPlane.value.multiplyMatrices(planeInverse,socket.matrixWorld);
+          u.hobunjiPlaneToWing.value.copy(u.hobunjiWingToPlane.value).invert();
+          u.hobunjiPortraitSize.value.set(width,height);u.hobunjiFlattenFeather.value=Math.max(.001,feather);
+          u.hobunjiClothContour.value=contour;u.hobunjiFlattenEnabled.value=cloth&&part.wing&&part.shaderReady()?1:0;
+        }
+        ready.push(rec);
+      }
+      // Nothing is hidden until both sides have a valid solve.
+      for(const rec of ready){
+        rec.socket.add(rec.group);active.push(rec.group);
+        for(const part of rec.parts){part.mesh.visible=part.src.visible;hidden.push([part.src,part.src.visible]);part.src.visible=false;}
+      }
+      return {active:true,reason:(articulate?'Two-bone skinning':'Rigid authored shape')+(flatten?(cloth?' + rig-space contour':' · no ready clothing contour'):''),calls:0};
+    }
+    function finish(){
+      for(const [mesh,visible] of hidden)mesh.visible=visible;hidden.length=0;
+      for(const group of active)group.removeFromParent();active.length=0;
+    }
+    return {prepare,finish,dispose:clear};
+  }
+  global.HobunjiArticulatedWingPreview={create,weightsAt,lowerContour,solveElbow,patchFlattenShader};
+})(typeof window==='undefined'?globalThis:window);
