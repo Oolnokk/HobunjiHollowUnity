@@ -59,7 +59,7 @@
   // ── Upgrade-ore rewards ───────────────────────────────────────────────────
   // T = the deepest UNLOCKED mine tier (TownMine.unlockedMineTier). Ruin tier
   // (cave I / hole II / lich III), not chest rarity, decides the band. Extra
-  // higher-tier ore is always in addition to a guaranteed current-tier batch.
+  // higher-tier ore in the final vault is in addition to a guaranteed current-tier batch.
   const RUIN_TIER_INDEX = Object.freeze({ cave: 1, hole: 2, lich: 3 });
   const ORE_REWARDS = Object.freeze({
     ordinaryTier1Chance: 0.35,   // Tier I ordinary chest: chance of 2–3 T.
@@ -98,7 +98,7 @@
       if (ruin === 3 && rnd() < ORE_REWARDS.outerTier3AdvancedChance) advanced();
     } else if (role === 'central') {
       add(T, 4, 6);
-      if (ruin === 2) add(T + 1, 2, 3);
+      if (ruin <= 2) add(T + 1, 2, 3); // Tier I and II central vaults guarantee the next obtainable ore.
       if (ruin === 3) advanced();
     }
     return out;
