@@ -131,6 +131,7 @@
       shoulderWristDistance: null,
       elbowSource: 'unknown',
       authoredElbowOffset: null,
+      aimTarget: 'elbow',
       authoredQuaternion: new THREE.Quaternion(),
       targetDirectionLocal: new THREE.Vector3(),
       gripAngle: 0,
@@ -168,6 +169,7 @@
         shoulderWristDistance: snap.shoulderWristDistance,
         elbowSource: snap.elbowSource,
         authoredElbowOffset: snap.authoredElbowOffset,
+        aimTarget: snap.aimTarget || 'elbow', // 'arm-anchor' for parrot hands (see aimsAtArmAnchor).
         calibrationOwnership: 'read-only-anatomical-basis',
         gripAttached: !freeSide[side],
         authoredResidualDeg: toDeg(snap.authoredResidualRad),
@@ -598,6 +600,26 @@
       guide.root.updateMatrixWorld?.(true);
     }
 
+    // Parrot hand GLBs are a wing continuation, not a forearm: aiming them at a bent
+    // elbow swings the wing away from the body. They aim at the arm anchor (shoulder)
+    // wherever another hand would aim at the pose-authored elbow. The visual sits at
+    // socket > calibration > <side>_hand_visual and can be swapped asynchronously.
+    const armAnchorAimBySide = { left: { visual: null, value: false }, right: { visual: null, value: false } };
+    function aimsAtArmAnchor(side) {
+      const socket = socketFor(side), cache = armAnchorAimBySide[side];
+      let visual = cache.visual;
+      if (!visual || visual.parent?.parent !== socket) {
+        visual = null;
+        for (const child of socket?.children || []) {
+          visual = child.name === `${side}_hand_visual` ? child : child.children?.find?.(c => c.name === `${side}_hand_visual`) || null;
+          if (visual) break;
+        }
+        cache.visual = visual;
+        cache.value = visual?.userData?.handModelKey === 'parrot';
+      }
+      return cache.value;
+    }
+
     function aimSide(side) {
       if (disposed) return false;
       const socket = socketFor(side);
@@ -615,7 +637,8 @@
       }
       const elbowSolve = resolveElbowInParent(side, shoulder, guideElbow);
       const elbow = elbowSolve?.elbow || shoulder;
-      targetDirection.copy(elbow).sub(socket.position); // Forearm direction: the wrist-facing hand axis points back toward the elbow.
+      const aimTarget = aimsAtArmAnchor(side) ? shoulder : elbow; // Parrot (wing) hands always point back at the arm anchor; other hands follow the authored elbow.
+      targetDirection.copy(aimTarget).sub(socket.position); // Forearm direction: the wrist-facing hand axis points back toward the elbow (or the arm anchor).
       if (targetDirection.lengthSq() < 1e-10) {
         socket.quaternion.copy(authoredQuaternion);
         const compositor = window.ActorRigCompositor; // Shoulder fallback produces an absolute hand base, not a fresh additive twist.
@@ -689,6 +712,7 @@
       snap.shoulderWristDistance = elbowSolve?.shoulderWristDistance ?? null;
       snap.elbowSource = elbowSolve?.source || 'unknown';
       snap.authoredElbowOffset = elbowSolve?.authoredOffset || null;
+      snap.aimTarget = aimTarget === shoulder && aimTarget !== elbow ? 'arm-anchor' : 'elbow';
       snap.authoredQuaternion.copy(authoredQuaternion);
       snap.targetDirectionLocal.copy(localTargetDirection);
       snap.gripAngle = gripAngle;
