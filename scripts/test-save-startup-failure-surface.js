@@ -176,7 +176,43 @@ function stalledPreparationRegression() {
   assert.match(message.textContent, /did not finish/, 'watchdog explains that save startup stalled');
 }
 
+async function savedPortraitDecorationRegression() {
+  const gateSource = fs.readFileSync(path.join(root, 'docs/js/save-startup-gate.js'), 'utf8');
+  const weaveSource = fs.readFileSync(path.join(root, 'docs/js/clothing-weaving-system.js'), 'utf8');
+  const start = weaveSource.indexOf('  function thirdTintKey(');
+  const end = weaveSource.indexOf('  function uniqueCraftCosmeticId(', start);
+  assert(start >= 0 && end > start);
+  const hood = { uid: 'h', slot: 'hood', cosmeticId: 'fur_lined_hood#loom:h', baseCosmeticId: 'fur_lined_hood', furTrimColorName: 'Pale Cream', colorA: { hex: '#123456' } };
+  const mask = { uid: 'm', slot: 'mask', cosmeticId: 'festivalmask_garwolf', weaving: { layers: { base: { pattern: { id: 'roots' } } } }, colorC: { hex: '#fedcba' } };
+  const character = { id: 'c', appearance: { bodyColors: { MASK_C: { hex: '#000000' } } }, gearInventory: { clothing: { hood, mask, hat: { uid: 'archived', archived: true, cosmeticId: 'hat' } } } };
+  const raw = JSON.stringify({ characters: [character] });
+  const none = { id: 'none' };
+  const window = { loadPortraitCosmetics: async () => ({ optionCache: new Map([['none', none], ['fur_lined_hood', { id: 'fur_lined_hood' }], ['festivalmask_garwolf', { id: 'festivalmask_garwolf' }]]) }) };
+  const context = vm.createContext({ window, console, document: { addEventListener() {} }, localStorage: { getItem: () => raw } });
+  vm.runInContext(`const CLOTHING_MARKER_KEY = '__hobunjiWovenClothing';
+    const clone = value => value == null ? value : JSON.parse(JSON.stringify(value));
+    const baseCosmeticId = item => item.baseCosmeticId || item.cosmeticId;
+    const weavingHasAnyDecoration = weaving => !!weaving?.layers;
+    ${weaveSource.slice(start,end)}
+    window.ClothingWeavingSystem = { decorateAvatarDataWithWovenItems };`, context);
+  const anchor = '  function wrapSaveSelectPortraitRenderer(name) {';
+  assert(gateSource.includes(anchor));
+  vm.runInContext(gateSource.replace(anchor, '  window.syncPortraitTest = syncSaveSelectPortraitProfile;\n' + anchor), context);
+  const profile = await window.syncPortraitTest({ dataset: { charId: 'c' } }, { bodyColors: {} });
+  const descriptors = profile.bodyColors.__hobunjiWovenClothing;
+  assert.equal(descriptors.length, 2);
+  assert.equal(descriptors.find(item => item.slot === 'hood').furTrimColorName, 'Pale Cream');
+  assert.equal(descriptors.find(item => item.slot === 'mask').weaving.layers.base.pattern.id, 'roots');
+  assert.equal(profile.bodyColors.MASK_C.hex, '#fedcba');
+  assert.equal(profile.bodyColors.HOOD.hex, '#123456');
+  assert.equal(profile.hat.id, 'none');
+  assert.equal(profile.hood.id, 'fur_lined_hood');
+  assert.equal(profile.mask.id, 'festivalmask_garwolf');
+  assert.equal(JSON.stringify({ characters: [character] }), raw);
+}
+
 (async () => {
+  await savedPortraitDecorationRegression();
   await crashBoundaryRegression();
   stalledPreparationRegression();
   console.log('save startup failure surface regression: ok');

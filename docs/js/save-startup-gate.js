@@ -186,7 +186,8 @@
       ...(character.appearance?.bodyColors || {}),
     };
 
-    const gearClothing = character.gearInventory?.clothing;
+    const savedClothing = character.gearInventory?.clothing; // Read-only save snapshot; the live Gear system owns migrations.
+    const gearClothing = savedClothing && typeof savedClothing === 'object' ? { ...savedClothing } : null;
     if (!gearClothing || typeof gearClothing !== 'object') {
       profile.bodyColors = window.MetalArmorSystem?.decorateBodyColorsWithMetalArmor
         ? window.MetalArmorSystem.decorateBodyColorsWithMetalArmor(bodyColors, [])
@@ -211,16 +212,18 @@
       };
 
       if (window.isPortraitMaskCosmeticId?.(gearClothing.hood?.cosmeticId)) {
-        gearClothing.mask ||= gearClothing.hood;
+        gearClothing.mask ||= { ...gearClothing.hood, slot: 'mask' }; // Legacy hood-slot masks must use the mask descriptor, without mutating saved gear.
         gearClothing.hood = null;
       }
       for (const [slot, profileKey] of Object.entries(profileKeyBySlot)) {
-        const item = gearClothing[slot] || null;
+        const worn = gearClothing[slot]; // Only physically worn, non-archived articles belong in the portrait.
+        const item = worn && !worn.archived ? { ...worn, slot } : null;
         profile[profileKey] = resolveSavePortraitClothingOption(cosmetics, slot, item, character);
 
         const [primaryKey, secondaryKey] = clothingTintKeysForSlot(slot);
         if (primaryKey) delete bodyColors[primaryKey];
         if (secondaryKey) delete bodyColors[secondaryKey];
+        if (primaryKey) delete bodyColors[primaryKey + '_C']; // Clear stale accent dyes before the shared item decorator restores the worn article's third channel.
 
         if (item && window.MetalArmorSystem?.isMetalArmor?.(item)) continue; // Metal pixels are authored by the material bridge; same-slot non-metal clothing still uses ordinary dyes below.
         const primary = portraitTintColor(item?.colorA);
@@ -229,9 +232,15 @@
         if (secondaryKey && secondary) bodyColors[secondaryKey] = secondary;
       }
 
-      profile.bodyColors = window.MetalArmorSystem?.decorateBodyColorsWithMetalArmor
-        ? window.MetalArmorSystem.decorateBodyColorsWithMetalArmor(bodyColors, Object.values(gearClothing).filter(Boolean))
-        : bodyColors;
+      const wornItems = Object.entries(gearClothing).filter(([, item]) => item && !item.archived).map(([slot, item]) => ({ ...item, slot })); // Actual worn instances, including each mask motif and the hide's natural trim name.
+      const decorate = window.ClothingWeavingSystem?.decorateAvatarDataWithWovenItems; // Same pure descriptor builder used by the world avatar; runs before the downstream weaving renderer.
+      if (decorate) {
+        profile.bodyColors = decorate({ appearance: { bodyColors } }, wornItems).appearance.bodyColors;
+      } else {
+        profile.bodyColors = window.MetalArmorSystem?.decorateBodyColorsWithMetalArmor
+          ? window.MetalArmorSystem.decorateBodyColorsWithMetalArmor(bodyColors, wornItems)
+          : bodyColors;
+      }
       saveSelectPortraitGearSyncs++;
     } catch (error) {
       saveSelectPortraitGearSyncFailures++;
@@ -479,6 +488,8 @@
                   cosmeticId: item.cosmeticId || null,
                   colorA: item.colorA?.dyeId || item.colorA?.hex || null,
                   colorB: item.colorB?.dyeId || item.colorB?.hex || null,
+                  furTrimColorName: item.furTrimColorName || null, // Mobile diagnostics for natural trim and saved mask decoration.
+                  woven: !!item.weaving,
                 } : null,
               ])
             ),
