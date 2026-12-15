@@ -43,20 +43,23 @@
     if(perp.lengthSq()<1e-8){perp.set(1,0,0).addScaledVector(delta,-delta.x);}
     return out.copy(start).lerp(end,.5).addScaledVector(perp.normalize(),.5*Math.sqrt(Math.max(0,restLength*restLength-d*d)));
   }
+  // One decision for the visible portrait face, not one decision per hand or vertex.
+  function visibleFace(cameraZ){return cameraZ>1e-7?'front':cameraZ< -1e-7?'back':null;}
+  function faceSign(face,sharedPlane){return face==='back'&&sharedPlane?-1:1;}
   const vertexMarker='#include <skinning_vertex>'; // Apply after bone skinning, in portrait-plane local space.
   function patchFlattenShader(shader,uniforms){
     if(!shader.vertexShader.includes(vertexMarker))return false;
     Object.assign(shader.uniforms,uniforms);
-    shader.vertexShader='uniform sampler2D hobunjiClothContour;\nuniform mat4 hobunjiWingToPlane;\nuniform mat4 hobunjiPlaneToWing;\nuniform vec2 hobunjiPortraitSize;\nuniform float hobunjiFlattenEnabled;\nuniform float hobunjiFlattenFeather;\n'+
+    shader.vertexShader='uniform sampler2D hobunjiClothContour;\nuniform mat4 hobunjiWingToPlane;\nuniform mat4 hobunjiPlaneToWing;\nuniform vec2 hobunjiPortraitSize;\nuniform float hobunjiFlattenEnabled;\nuniform float hobunjiFlattenFeather;\nuniform float hobunjiFlattenSide;\nuniform float hobunjiFlattenClearance;\n'+
       shader.vertexShader.replace(vertexMarker,vertexMarker+'\n'+
       'if (hobunjiFlattenEnabled > 0.5) {\n'+
       '  vec3 q = (hobunjiWingToPlane * vec4(transformed, 1.0)).xyz;\n'+
       '  float u = q.x / hobunjiPortraitSize.x + 0.5;\n'+
-      '  if (u >= 0.0 && u <= 1.0) {\n'+
+      '  if (u >= 0.0 && u <= 1.0 && q.z * hobunjiFlattenSide > 0.0) {\n'+
       '    vec4 edge = texture2D(hobunjiClothContour, vec2(u, 0.5));\n'+
       '    float hem = (edge.r - 0.5) * hobunjiPortraitSize.y;\n'+
       '    float w = edge.a * smoothstep(hem, hem + hobunjiFlattenFeather, q.y);\n'+
-      '    q.z *= mix(1.0, 0.02, w);\n'+
+      '    q.z = mix(q.z, -hobunjiFlattenSide * hobunjiFlattenClearance, w);\n'+
       '    transformed = (hobunjiPlaneToWing * vec4(q, 1.0)).xyz;\n'+
       '  }\n}\n');
     return true;
@@ -67,15 +70,17 @@
     const active=[]; // Temporarily attached proxy groups, absent during normal rig scans.
     const up=new THREE.Vector3(0,1,0),tmp=new THREE.Vector3(),start=new THREE.Vector3(),end=new THREE.Vector3(),pole=new THREE.Vector3(),elbow=new THREE.Vector3();
     const inverse=new THREE.Matrix4(),relative=new THREE.Matrix4(),planeInverse=new THREE.Matrix4();
-    const contourWidth=256; // Small one-row GPU texture, regenerated only for a new baked outfit.
-    let contour=null,contourKey=[],contourReady=false,owner=null;
+    const contourWidth=256; // One cached row for each authored portrait face.
+    const contours={front:{texture:null,key:[],ready:false},back:{texture:null,key:[],ready:false}};
+    const cameraLocal=new THREE.Vector3(); // One visibility decision in the front portrait frame.
+    let owner=null;
     function releaseSide(rec){
       rec.group.removeFromParent();
       for(const part of rec.parts){part.mesh.geometry.dispose();for(const m of [].concat(part.mesh.material))m.dispose();part.mesh.skeleton?.dispose?.();}
     }
     function clear(){
       finish();for(const rec of sides.values())releaseSide(rec);sides.clear();
-      contour?.dispose();contour=null;contourReady=false;contourKey=[];
+      for(const rec of Object.values(contours)){rec.texture?.dispose();rec.texture=null;rec.ready=false;rec.key=[];}
     }
     function buildSide(socket,visual){
       const clone=visual.children[0],cap=visual.userData.wristLandmark;
@@ -101,7 +106,7 @@
         }
         geometry.setAttribute('skinIndex',new THREE.BufferAttribute(indices,4));
         geometry.setAttribute('skinWeight',new THREE.BufferAttribute(weights,4));
-        const uniforms={hobunjiClothContour:{value:null},hobunjiWingToPlane:{value:new THREE.Matrix4()},hobunjiPlaneToWing:{value:new THREE.Matrix4()},hobunjiPortraitSize:{value:new THREE.Vector2(1,1)},hobunjiFlattenEnabled:{value:0},hobunjiFlattenFeather:{value:.035}};
+        const uniforms={hobunjiClothContour:{value:null},hobunjiWingToPlane:{value:new THREE.Matrix4()},hobunjiPlaneToWing:{value:new THREE.Matrix4()},hobunjiPortraitSize:{value:new THREE.Vector2(1,1)},hobunjiFlattenEnabled:{value:0},hobunjiFlattenFeather:{value:.035},hobunjiFlattenSide:{value:1},hobunjiFlattenClearance:{value:.006}};
         let shaderReady=true;
         const materials=[].concat(src.material||[]).map(m=>{
           const out=m.clone();out.skinning=true;
@@ -109,7 +114,7 @@
             // Own shader variant on this proxy only; original material is not patched.
             const before=out.onBeforeCompile,cache=out.customProgramCacheKey;
             out.onBeforeCompile=function(shader,renderer){before?.call(this,shader,renderer);if(!patchFlattenShader(shader,uniforms)){shaderReady=false;uniforms.hobunjiFlattenEnabled.value=0;}};
-            out.customProgramCacheKey=function(){return (cache?.call(this)||'')+'|lab-wing-contour-v1';};
+            out.customProgramCacheKey=function(){return (cache?.call(this)||'')+'|lab-wing-contour-v3';};
           }
           return out;
         });
@@ -129,13 +134,13 @@
       if(!rec.parts.some(p=>p.wing)){releaseSide(rec);return null;}
       return rec;
     }
-    function updateContour(root,scene,plane){
-      const faces=global.HobunjiOverwearHandOcclusion?.previewFaces(root,scene)||[];
-      const reverse=plane.geometry?.userData?.portraitReverseU===true;
-      const textures=[...new Set(faces.map(e=>e.face.texture))];
+    function updateContour(face,entries,plane){
+      const rec=contours[face];
+      const reverse=plane.geometry?.userData?.portraitReverseU===true||plane.userData?.hobunjiPortraitReverseU===true;
+      const textures=[...new Set(entries.map(e=>e.face.texture))];
       const key=[reverse,...textures.flatMap(t=>[t,t.repeat.x,t.offset.x,t.version])];
-      if(key.length===contourKey.length&&key.every((v,i)=>v===contourKey[i]))return contourReady;
-      contourKey=key;contourReady=false;
+      if(key.length===rec.key.length&&key.every((v,i)=>v===rec.key[i]))return rec;
+      rec.key=key;rec.ready=false;
       const images=[];
       for(const t of textures){
         const im=t.image;if(!im?.width||!im?.height||!im.getContext)continue;
@@ -143,11 +148,11 @@
           repeatX:t.repeat.x*(reverse?-1:1),offsetX:t.offset.x+(reverse?t.repeat.x:0)});}catch{}
       }
       const data=lowerContour(images,contourWidth);
-      contourReady=data.some((v,i)=>i%4===3&&v>0);
-      if(!contour)contour=new THREE.DataTexture(data,contourWidth,1,THREE.RGBAFormat,THREE.UnsignedByteType);
-      else contour.image.data=data;
-      contour.minFilter=contour.magFilter=THREE.NearestFilter;contour.generateMipmaps=false;contour.needsUpdate=true;
-      return contourReady;
+      rec.ready=data.some((v,i)=>i%4===3&&v>0);
+      if(!rec.texture)rec.texture=new THREE.DataTexture(data,contourWidth,1,THREE.RGBAFormat,THREE.UnsignedByteType);
+      else rec.texture.image.data=data;
+      rec.texture.minFilter=rec.texture.magFilter=THREE.NearestFilter;rec.texture.generateMipmaps=false;rec.texture.needsUpdate=true;
+      return rec;
     }
     function setBone(bone,from,to,restLength,restQ){
       bone.position.copy(from);tmp.subVectors(to,from);
@@ -156,17 +161,34 @@
       else bone.quaternion.copy(restQ);
       bone.scale.set(1,Math.max(.001,length/restLength),1);
     }
-    function prepare(root,rig,scene,{articulate,flatten,feather=.035}){
+    function prepare(root,rig,scene,{articulate,flatten,feather=.035,camera}){
       finish();
       if(owner!==root){clear();owner=root;}
       if(rig?.handModelKey!=='parrot')return {active:false,reason:'Select a Kenkari or Rakako’an GLB'};
       const prior=global.HobunjiCameraRelativeHandGeometry?.inspectWingVertices?.(rig);
       if(prior&&(prior.left.changed||prior.right.changed))return {active:false,reason:'Restoring original wing vertices first'};
-      const plane=root.userData?.neckRig?.skinnedPlane||global.PNGPlaneAvatar?.portraitFaceMeshes?.(root)?.[0];
-      if(!plane)return {active:false,reason:'Portrait plane unavailable'};
-      scene.updateMatrixWorld(true);planeInverse.copy(plane.matrixWorld).invert();
+      const portraitMeshes=global.PNGPlaneAvatar?.portraitFaceMeshes?.(root)||[];
+      const frontPlane=root.userData?.neckRig?.skinnedPlane||portraitMeshes.find(m=>/front_plane/.test(m.name||''))||portraitMeshes[0];
+      if(!frontPlane)return {active:false,reason:'Portrait plane unavailable'};
+      scene.updateMatrixWorld(true);planeInverse.copy(frontPlane.matrixWorld).invert();
+      let face=null,plane=frontPlane,contour=null,sideSign=1;
+      if(flatten&&camera){
+        camera.updateWorldMatrix(true,false);
+        if(camera.isOrthographicCamera)cameraLocal.set(0,0,1).transformDirection(camera.matrixWorld).transformDirection(planeInverse);
+        else cameraLocal.setFromMatrixPosition(camera.matrixWorld).applyMatrix4(planeInverse).normalize();
+        face=visibleFace(cameraLocal.z);
+        if(face){
+          const draws=global.HobunjiOverwearHandOcclusion?.previewFaces(root,scene)||[];
+          // The existing bake tags each mask texture front/back; do not union their silhouettes.
+          const selected=draws.filter(e=>e.face.texture.userData?.hobunjiPortraitFlip?.face===face);
+          plane=selected[0]?.mesh||frontPlane;
+          sideSign=faceSign(face,plane===frontPlane);
+          planeInverse.copy(plane.matrixWorld).invert();
+          contour=updateContour(face,selected,plane);
+        }
+      }
       const width=Number(root.userData.portraitModelWidth)||1,height=Number(root.userData.portraitModelHeight)||1;
-      const cloth=flatten&&updateContour(root,scene,plane);
+      const cloth=contour?.ready===true;
       const ready=[];
       for(const side of ['left','right']){
         const socket=rig.group?.getObjectByName(side+'_hand_socket'),visual=socket?.getObjectByName(side+'_hand_visual');
@@ -190,7 +212,8 @@
           u.hobunjiWingToPlane.value.multiplyMatrices(planeInverse,socket.matrixWorld);
           u.hobunjiPlaneToWing.value.copy(u.hobunjiWingToPlane.value).invert();
           u.hobunjiPortraitSize.value.set(width,height);u.hobunjiFlattenFeather.value=Math.max(.001,feather);
-          u.hobunjiClothContour.value=contour;u.hobunjiFlattenEnabled.value=cloth&&part.wing&&part.shaderReady()?1:0;
+          u.hobunjiFlattenSide.value=sideSign;
+          u.hobunjiClothContour.value=contour?.texture||null;u.hobunjiFlattenEnabled.value=cloth&&part.wing&&part.shaderReady()?1:0;
         }
         ready.push(rec);
       }
@@ -199,7 +222,7 @@
         rec.socket.add(rec.group);active.push(rec.group);
         for(const part of rec.parts){part.mesh.visible=part.src.visible;hidden.push([part.src,part.src.visible]);part.src.visible=false;}
       }
-      return {active:true,reason:(articulate?'Two-bone skinning':'Rigid authored shape')+(flatten?(cloth?' + rig-space contour':' · no ready clothing contour'):''),calls:0};
+      return {active:true,reason:(articulate?'Two-bone skinning':'Rigid authored shape')+(flatten?(cloth?' + '+face+' contour → behind visible face':' · '+(face||'edge-on')+': no ready clothing contour'):''),calls:0};
     }
     function finish(){
       for(const [mesh,visible] of hidden)mesh.visible=visible;hidden.length=0;
@@ -207,5 +230,5 @@
     }
     return {prepare,finish,dispose:clear};
   }
-  global.HobunjiArticulatedWingPreview={create,weightsAt,lowerContour,solveElbow,patchFlattenShader};
+  global.HobunjiArticulatedWingPreview={create,weightsAt,lowerContour,solveElbow,patchFlattenShader,visibleFace,faceSign};
 })(typeof window==='undefined'?globalThis:window);
