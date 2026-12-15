@@ -768,6 +768,17 @@
     if (!state) return prone ? restoreCreaturePronePose(entity) : false;
     if (Number.isFinite(dt) && dt > 0) state.lastPresentationMs = visualNowMs(); // Zero-dt presentation probes must not hide a stalled knockdown from the render rescue.
     if (window.ResourceSystem?.isWindblownProne?.(entity)) {
+      if (!state.clip) {
+        // A late blend bank can replace the fallback without resetting the active spin phase.
+        const direction = CREATURE_DIRECTION_QUARTER_TURN[entity._pronePortraitDirection || 'front'] || 'front';
+        const clip = window.ImpactBlendLibrary?.getClip('breakThrow', direction);
+        if (clip?.frames?.length) {
+          state.clip = clip;
+          state.direction = direction;
+          state.baseBodyY = Number(clip.frames[0]?.ragdoll?.body?.localPosition?.y) || 0;
+          state.heightScale = Math.max(.05, Number(entity.halfHeight) * 2 || CREATURE_REFERENCE_HEIGHT) / CREATURE_REFERENCE_HEIGHT;
+        }
+      }
       windPronePose(state, dt, false);
       return true;
     }

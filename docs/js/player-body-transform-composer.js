@@ -878,6 +878,7 @@
         const baseWorldQuaternion = hierarchyWorldQuaternion(playerMesh);
         renderDebug.baseWorldEulerDeg = quaternionEulerDegrees(baseWorldQuaternion);
         renderDebug.freeBodySpin = Number.isFinite(bodyDelta.freeSpinPitch); // Explicit animation pitch is not a locomotion-facing request.
+        if (renderDebug.freeBodySpin) renderDebug.freeSpinPitchDeg = bodyDelta.freeSpinPitch * 180 / Math.PI; // Existing mobile debug shows the continuous pitch phase.
         renderDebug.authoredAbsoluteYaw = Number.isFinite(bodyDelta.absoluteYaw); // A complete authored crawl/bed yaw intentionally replaces the gameplay heading.
         applyAbsoluteYaw(bodyDelta, baseWorldQuaternion);
         const pivotWorld = playerMesh.localToWorld(new THREE.Vector3(0, playerPosteriorY, 0));
