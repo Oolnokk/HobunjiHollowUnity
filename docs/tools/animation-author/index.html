@@ -5360,7 +5360,7 @@ function renderAnimationActorList() {
     const target = actor.targetId ? actorById(actor.targetId) : null;
     const gazeTarget = actor.gaze?.mode === 'target' ? actorById(actor.gaze.targetActorId || actor.targetId) : null;
     const hierarchyMeta = target ? `child of ${target.label}` : `${actor.rootMotionMode === 'gameplay' ? 'gameplay-driven' : 'animation'} root`;
-    const meta = gazeTarget ? `${hierarchyMeta} · eyes on ${gazeTarget.label}` : hierarchyMeta;
+    const meta = actor.randomRigShoulderPreview && target ? `shoulder preview · on ${target.label}` : gazeTarget ? `${hierarchyMeta} · eyes on ${gazeTarget.label}` : hierarchyMeta;
     return `<button class="maaActorCard secondary${actor.id === animationAuthor.selectedActorId ? ' selected' : ''}" data-select-actor="${escapeHtml(actor.id)}">
       <span class="maaActorDot" style="color:${escapeHtml(actor.color)}"></span>
       <span><span class="maaActorName">${escapeHtml(actor.label)}</span><span class="maaActorMeta">${escapeHtml(actor.source.type)} · ${escapeHtml(meta)}</span></span>
@@ -5375,8 +5375,15 @@ function renderAnimationActorList() {
 }
 
 function selectAnimationActor(id) {
-  const requestedActor = actorById(id); // A temporary pet must not replace the NPC in the coordinate inspector.
-  animationAuthor.selectedActorId = requestedActor?.randomRigShoulderPreview ? requestedActor.targetId || animationAuthor.selectedActorId : requestedActor?.id || null;
+  const previousActor = selectedAnimationActor(); // Retain the carrier/pet context when switching the rig inspector.
+  const requestedActor = actorById(id);
+  animationAuthor.selectedActorId = requestedActor?.randomRigShoulderPreview && animationAuthor.mode !== 'rig'
+    ? requestedActor.targetId || animationAuthor.selectedActorId : requestedActor?.id || null;
+  if (animationAuthor.mode === 'rig' && requestedActor !== previousActor) {
+    if (requestedActor?.randomRigShoulderPreview) animationAuthor.rig.selectedAnchor = 'shoulderGrip';
+    else if (previousActor?.randomRigShoulderPreview && previousActor.targetId === requestedActor?.id) animationAuthor.rig.selectedAnchor = 'shoulderPerch';
+    if (previousActor) updateRigAnchorVisibility(previousActor);
+  }
   resetBatchOffsetSession(selectedAnimationActor(), { keepEditTarget: true });
   if (animationAuthor.editTarget === 'neck' && !selectedAnimationActor()?.neckRig?.neckJoint) animationAuthor.editTarget = 'actor';
   if (animationAuthor.editTarget === 'creatureSize' && selectedAnimationActor()?.source?.type !== 'creature') animationAuthor.editTarget = 'actor';
@@ -5419,7 +5426,11 @@ function removeAnimationActor(id) {
   actor.neckRig?.skeleton?.dispose?.();
   window.PNGPlaneAvatar?.disposeAvatarModel?.(actor.model);
   animationAuthor.actors = animationAuthor.actors.filter(item => item !== actor);
-  if (animationAuthor.selectedActorId === id) animationAuthor.selectedActorId = animationAuthor.actors[0]?.id || null;
+  if (animationAuthor.selectedActorId === id) {
+    const owner = actor.randomRigShoulderPreview ? actorById(actor.targetId) : null; // Return to the carrier when its selected preview is dismissed.
+    animationAuthor.selectedActorId = owner?.id || animationAuthor.actors[0]?.id || null;
+    if (owner && animationAuthor.mode === 'rig') animationAuthor.rig.selectedAnchor = 'shoulderPerch';
+  }
   const line = animationAuthor.relationLines.get(id);
   if (line) {
     state.three.scene.remove(line);
@@ -7718,8 +7729,9 @@ function attachmentRigProfileForActor(actor, { create = true } = {}) {
 
 function selectedRigAnchorName(actor = selectedAnimationActor()) {
   const names = rigAnchorNamesForActor(actor);
-  if (!names.includes(animationAuthor.rig.selectedAnchor)) animationAuthor.rig.selectedAnchor = names[0] || null;
-  return animationAuthor.rig.selectedAnchor;
+  const name = names.includes(animationAuthor.rig.selectedAnchor) ? animationAuthor.rig.selectedAnchor : names[0] || null; // Resolve background actors without changing the inspector's active coordinate.
+  if (actor === selectedAnimationActor()) animationAuthor.rig.selectedAnchor = name;
+  return name;
 }
 
 function applyAttachmentRigProfileToActor(actor) {
@@ -7739,7 +7751,7 @@ function applyAttachmentRigProfileToActor(actor) {
 
 function updateRigAnchorVisibility(actor) {
   if (!actor?.rigAnchors) return;
-  const selected = selectedRigAnchorName(actor);
+  const selected = actor === selectedAnimationActor() ? selectedRigAnchorName(actor) : null; // Only the actively edited actor gets an emphasized anchor.
   const showHelpers = animationAuthor.mode === 'rig';
   for (const [name, group] of Object.entries(actor.rigAnchors)) {
     // Never hide the transform carrier: mount/shoulder presets parent the rider root beneath it.
@@ -7903,7 +7915,7 @@ async function previewRandomRigShoulderPet(owner, requestedKind = null) {
     if (existing && animationAuthor.actors.includes(existing)) removeAnimationActor(existing.id);
     const controller = shoulderGripPosePreviewForActorV1549(pet);
     if (controller) { pet.shoulderGripPoseChoiceV1549 = 'perched'; controller.setPose('perched'); }
-    animationAuthor.rig.selectedAnchor = 'shoulderPerch'; // Keep editing the NPC, not the temporary animal.
+    animationAuthor.rig.selectedAnchor = 'shoulderPerch'; // Start on the carrier; the actor list can switch to the pet's own grip.
     selectAnimationActor(owner.id);
     frameAllAnimationActors('angle');
     setStatus('Shoulder preview · ' + pet.label, 'good');
@@ -15811,7 +15823,8 @@ function syncShoulderGripPosePreviewV1549() {
   for (const actor of animationAuthor.actors) {
     const controller = actor.shoulderGripPosePreviewControllerV1549;
     if (!controller) continue;
-    const showPerched = animationAuthor.mode === 'rig' && (actor.randomRigShoulderPreview || (actor === selected
+    const showPerched = animationAuthor.mode === 'rig' && (actor.randomRigShoulderPreview
+      ? actor.shoulderGripPoseChoiceV1549 !== 'source' : (actor === selected
       && selectedRigAnchorName(actor) === 'shoulderGrip'
       && actor.shoulderGripPoseChoiceV1549 === 'perched'));
     controller.setPose(showPerched ? 'perched' : 'source'); // The adapter short-circuits unchanged poses.
