@@ -803,13 +803,23 @@ assert.match(shoulderAimSource, /localGripAxis = new THREE\.Vector3\(1, 0, 0\)/,
 assert.match(shoulderAimSource, /localPalmNormalAxis = new THREE\.Vector3\(0, 0, -1\)/, 'the directed palm-normal hinge must follow the authored away-from-camera local -Z normal');
 assert.match(shoulderAimSource, /palmNormal:\s*Math\.atan2\(x, y\)/, 'the -Z palm-normal hinge must use the matching positive-X angle equation rather than the old +Z sign');
 assert.match(shoulderAimSource, /targetDirection\.copy\(aimTarget\)\.sub\(socket\.position\)/, 'hand targeting must solve from the wrist socket\/origin back toward the resolved elbow (or arm anchor)');
-assert.match(shoulderAimSource, /const aimTarget = aimsAtArmAnchor\(side\) \? shoulder : elbow;/, 'parrot hand GLBs aim at the arm anchor where other hands aim at the elbow');
+assert.match(shoulderAimSource, /const armAnchorAim = aimsAtArmAnchor\(side\);\s*const parrotArm = armAnchorAim \? solveParrotArm\(side, socket, shoulder, elbowSolve\) : null;/, 'parrot hand GLBs solve their own palm-to-shoulder arm');
+assert.match(shoulderAimSource, /const aimTarget = armAnchorAim \? \(parrotArm \? parrotArm\.aimPoint : shoulder\) : elbow;/, 'parrot hand GLBs aim at the arm anchor (or generated elbow) where other hands aim at the elbow');
+assert.match(shoulderAimSource, /if \(parrotArm\) targetDirection\.applyMatrix3\(socketFrameFixInverse\);/, 'the parrot bone is aimed in the frame the socket quaternion rotates in, so the drawn cap lands on the target');
+assert.match(shoulderAimSource, /if \(rig\.copyGlbUpLocal\?\.\(side, parrotPole\)\) parrotPole\.applyQuaternion\(authoredQuaternion\)\.applyMatrix3\(socketFrameFix\);/, 'the generated parrot elbow bends toward the GLB +Y as the pose orients the hand');
+assert.match(handSource, /copySocketToCapLocal\(side, out\)/, 'the attachment rig measures the bone from the hand socket to the GLB cap');
+assert.match(handSource, /applyMatrix4\(rec\.calibration\.matrix\)\.multiply\(rec\.socket\.scale\)/, 'the socket-to-cap bone includes the calibration offset and the socket scale');
 assert.match(shoulderAimSource, /handModelKey === 'parrot'/, 'only the parrot hand model switches to arm-anchor aiming');
 assert.match(shoulderAimSource, /localTargetDirection\.copy\(targetDirection\)\.applyQuaternion\(inverseAuthoredQuaternion\)/, 'target direction must be solved in the authored hand-local basis');
 assert.match(shoulderAimSource, /outputQuaternion\.copy\(authoredQuaternion\)\.multiply\(localCorrectionQuaternion\)/, 'local hinge correction must right-multiply the authored hand frame');
-assert.match(shoulderAimSource, /!freeSide\[side\].*copyGripWristBasis\?\.\(side, wristBasis\)/, 'both gripped hands must measure the rendered anatomical basis');
+assert.match(shoulderAimSource, /rig\.shoulderRestWorldPoints\(side === 'left' \? 0 : 1, skinShoulderNeutral, skinShoulderLive, pixel\) && pixel\.source !== 'anatomical-fallback'/, 'hand shoulder targets ride the skinned portrait pixel like a shoulder pet');
+assert.match(shoulderAimSource, /const point = rawShoulderInParent\(side\);\s*return point \? spineLowered\(point\) : null;/, 'rigid avatars without a skinned portrait keep the analytic spine curve');
+assert.match(shoulderAimSource, /skinShoulderRest\.distanceToSquared\(pixel\.raw\) > 1e-12\)\) pixel\.owner = null;/, 'moving the undeformed shoulder anchor rebinds its source pixel');
+assert.match(shoulderAimSource, /pixel\.sampler \|\|= global\.ShoulderPetAttachmentRuntime\?\.createPerchSampler/, 'each bound shoulder pixel owns its sampler (one compiled pixel per sampler)');
+assert.match(shoulderAimSource, /wristBasis\.identity\(\);\s*rig\.copyGripWristBasis\?\.\(side, wristBasis\);/, 'both hands, free or gripped, must measure the rendered anatomical basis');
+assert.doesNotMatch(shoulderAimSource, /!freeSide\[side\]\) rig\.copyGripWristBasis/, 'a free right hand must not lose its half-turn basis (mirrored wrist limits)');
 assert.match(shoulderAimSource, /localCorrectionQuaternion\.premultiply\(wristBasis\)\.multiply\(inverseWristBasis\)/, 'anatomical wrist correction must return to the grip socket without editing the visual child');
-assert.match(shoulderAimSource, /const gripWeight = !freeSide\[side\] \|\| elbowSolve\?\.source === 'pose-authored' \? weights\.grip : 0/, 'shoulder-only gripped hands must honor the same enabled hinges as elbow-targeted grips');
+assert.match(shoulderAimSource, /!freeSide\[side\] \|\| elbowSolve\?\.source === 'pose-authored' \? weights\.grip : 0/, 'shoulder-only gripped hands must honor the same enabled hinges as elbow-targeted grips');
 assert.match(shoulderAimSource, /targetFeature: 'elbow'/, 'hand diagnostics must expose the elbow as the proximal aim target');
 assert.match(shoulderAimSource, /componentSpace: 'hand-local'/, 'shoulder diagnostics must expose the hand-local hinge space');
 assert.doesNotMatch(shoulderAimSource, /weights\.yaw|localYawAxis|rotationVector/, 'the retired third shoulder hinge and parent-space rotation-vector gating must stay removed');
@@ -828,7 +838,9 @@ assert.match(shoulderPoseRuntimeSource, /activeThrownChargeItemKey\?\.\(\)[\s\S]
 assert.match(shoulderPoseRuntimeSource, /RangedWeapons\?\.isPlayerThrownFireThroughStrike\?\.\(\) === true/, 'ranged hand targeting must consume the real thrown-action phase API rather than debug state');
 assert.doesNotMatch(shoulderPoseRuntimeSource, /__rangedDebug|WeaponToolStances\?\.debugSnapshot/, 'gameplay hand targeting must never depend on diagnostic snapshots');
 assert.match(shoulderPoseRuntimeSource, /if \(!rangedWindupStrikeActive\(\)\) return weights;[\s\S]*return \{ \.\.\.weights, grip: 0 \}/, 'thrown Windup\/Strike must disable only the local grip-axis correction while preserving palm-normal targeting');
-assert.match(shoulderAimSource, /const appliedPalmNormalAngle = \(palmNormalAngle - wristLeeway\.palmNormal\) \* weights\.palmNormal/, 'palm-normal targeting must correct only excess wrist deviation');
+assert.match(shoulderAimSource, /const appliedPalmNormalAngle = \(palmNormalAngle - wristLeeway\.palmNormal\) \* palmNormalWeight/, 'palm-normal targeting must correct only excess wrist deviation');
+assert.match(shoulderAimSource, /const palmNormalWeight = armAnchorAim \? \(weights\.palmNormal > 0 \? 1 : 0\) : weights\.palmNormal;/, 'non-parrot hands keep the pose palm-normal weight; parrot hands aim fully on a targeted hinge');
+assert.match(shoulderAimSource, /if \(armAnchorAim\) \{ wristLeeway\.grip = 0; wristLeeway\.palmNormal = 0; \}\s*else wristHingeLeeway\(/, 'only parrot hands skip the anatomical wrist leeway');
 assert.match(shoulderAimSource, /shoulder\.x \+ Number\(authoredOffset\.x/, 'authored elbow coordinates must be direct shoulder-relative pose offsets');
 assert.match(shoulderAimSource, /legacy-shoulder-target/, 'older animations without elbows must retain the old shoulder target instead of calculating a runtime midpoint');
 assert.doesNotMatch(shoulderAimSource, /copy\(shoulder\)\.add\(socket\.position\)\.multiplyScalar\(0\.5\)/, 'runtime must never synthesize the authoring midpoint');
@@ -916,6 +928,56 @@ assert.doesNotMatch(shoulderControlsSource, /global\.renderPortraitProfile\s*=|g
     for (const axis of ['x','y','z']) {
       assert(Math.abs(aimed[axis] - n[axis]) < 1e-9, `two-hinge solve missed target ${axis}: ${aimed[axis]} vs ${n[axis]}`);
     }
+  }
+
+  // Parrot hands aim their palm->proximal-cap bone, not +Y, with the same two hinges (grip about +X
+  // first, then palm normal about -Z). It must land exactly on any reachable target, and reduce to the
+  // +Y solve for a +Y bone.
+  const solveAxis = sandbox.window.ProceduralHandShoulderAim.solveLocalHingeAnglesForAxis;
+  assert.equal(typeof solveAxis, 'function', 'shoulder solver must expose the bone-axis hinge decomposition');
+  const unit = v => { const l = Math.hypot(v.x, v.y, v.z); return { x: v.x / l, y: v.y / l, z: v.z / l }; };
+  const rotate = (b, a) => {
+    const g = { x: b.x, y: b.y * Math.cos(a.grip) - b.z * Math.sin(a.grip), z: b.y * Math.sin(a.grip) + b.z * Math.cos(a.grip) };
+    const p = a.palmNormal; // About -Z: (x, y) -> (x cos p + y sin p, -x sin p + y cos p).
+    return { x: g.x * Math.cos(p) + g.y * Math.sin(p), y: -g.x * Math.sin(p) + g.y * Math.cos(p), z: g.z };
+  };
+  const parrotBone = unit({ x: 0.07548, y: 3.21670, z: -0.45405 }); // Measured parrot cap from the GLB origin.
+  for (const bone of [parrotBone, unit({ x: -0.3, y: 0.9, z: 0.25 }), unit({ x: 0.1, y: 0.6, z: 0.7 })]) {
+    for (const target of targets) {
+      const n = unit(target);
+      const aimed = rotate(bone, solveAxis(bone, n));
+      for (const axis of ['x','y','z']) assert(Math.abs(aimed[axis] - n[axis]) < 1e-9, `bone-axis solve missed target ${axis}`);
+    }
+  }
+  for (const target of targets) {
+    const n = unit(target), a = solve(n), b = solveAxis({ x: 0, y: 1, z: 0 }, n);
+    assert(Math.abs(a.grip - b.grip) < 1e-9 && Math.abs(a.palmNormal - b.palmNormal) < 1e-9, '+Y bone reduces to the ordinary solve');
+  }
+  const noGrip = solveAxis(parrotBone, unit(targets[0]), false);
+  assert.equal(noGrip.grip, 0, 'a pose that leaves the grip hinge at 0 keeps it at 0');
+
+  // Parrot arm: the bicep is a tape measure (zero by default, as long as needed). At least a bone away
+  // the arm is straight; closer, the elbow swings toward the pole, level with the shoulder along the line.
+  const twoBone = sandbox.window.ProceduralHandShoulderAim.solveTwoBoneElbow;
+  assert.equal(typeof twoBone, 'function', 'shoulder solver must expose the parrot two-bone elbow');
+  const V = (x, y, z) => ({ x, y, z, set(a, b, c) { this.x = a; this.y = b; this.z = c; return this; }, copy(o) { return this.set(o.x, o.y, o.z); } });
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+  const hand = V(0, 0, 0), bone = 1;
+  for (const reach of [2, 1]) {
+    const elbow = V(0, 0, 0);
+    assert.equal(twoBone(hand, V(0, reach, 0), bone, V(1, 0, -1), elbow), true, 'a shoulder at least a bone away keeps the arm straight');
+    assert(dist(elbow, V(0, 1, 0)) < 1e-12, 'a straight arm puts the elbow one bone along the line; the bicep spans the rest (zero at full reach)');
+  }
+  for (const [shoulder, pole] of [[V(0, 0.95, 0), V(1, 0, -1)], [V(0.3, 0.5, 0.2), V(0, 0, -1)], [V(0, 0.1, 0), V(-1, 0, 0)]]) {
+    const elbow = V(0, 0, 0), d = dist(shoulder, hand);
+    assert.equal(twoBone(hand, shoulder, bone, pole, elbow), false, 'a shoulder closer than the bone bends the arm');
+    assert(Math.abs(dist(elbow, hand) - bone) < 1e-9, 'the generated elbow keeps the full bone length');
+    assert(Math.abs(dist(elbow, shoulder) - Math.sqrt(bone * bone - d * d)) < 1e-9, 'the tape-measure bicep is only as long as it needs to be');
+    const u = { x: shoulder.x / d, y: shoulder.y / d, z: shoulder.z / d };
+    const along = elbow.x * u.x + elbow.y * u.y + elbow.z * u.z, pa = pole.x * u.x + pole.y * u.y + pole.z * u.z;
+    assert(Math.abs(along - d) < 1e-9, 'the elbow sits level with the shoulder along the hand-to-shoulder line');
+    const side = (elbow.x - u.x * along) * (pole.x - u.x * pa) + (elbow.y - u.y * along) * (pole.y - u.y * pa) + (elbow.z - u.z * along) * (pole.z - u.z * pa);
+    assert(side > 0, 'the generated elbow bends toward the pole');
   }
 }
 
