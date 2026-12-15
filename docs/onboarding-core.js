@@ -326,6 +326,18 @@
     } : null;
   }
 
+  // Authored defaults identify required creator slots. Match short portrait IDs only within this gender's allowed options.
+  function ensureRequiredCreatorCosmetics(appearance) {
+    const data = creatorGenderData(appearance.speciesId, appearance.gender);
+    for (const [slot, fallback] of Object.entries(data?.defaultCosmetics || {})) {
+      const options = data.slots?.find(entry => entry.slot === slot)?.options || []; // Authoritative gender-specific choices.
+      const saved = appearance.cosmetics[slot]; // Existing selection may be a short resolved portrait ID.
+      const match = options.find(option => option.id && (option.id === saved ||
+        (typeof saved === 'string' && !saved.includes('::') && option.id.split('::').pop() === saved)));
+      appearance.cosmetics[slot] = match?.id || fallback;
+    }
+  }
+
   function creatorGenderData(speciesId, gender) {
     const key = String(gender || '').trim().toLowerCase();
     return creatorSpeciesData(speciesId)?.[key === 'f' ? 'female' : key === 'm' ? 'male' : key] || null;
@@ -944,18 +956,19 @@
     const forcedSlots = new Set(Object.keys(forced));
     const mandatorySlots = new Set(mandatoryCosmeticSlotsByFighter?.[fighter.id] || []);
     const exclusiveBySlot = exclusiveCosmeticsByFighter?.[fighter.id] || {};
+    const lookup = id => id ? (optionCache?.get(id) ?? null) : null;
     const isAllowedSavedCosmetic = (slot, id) => {
-      const exclusive = exclusiveBySlot?.[slot];
-      return !Array.isArray(exclusive) || !exclusive.length || exclusive.includes(id);
+      const exclusive = exclusiveBySlot?.[slot]; // Portrait loader stores short IDs; creator saves use the registered full IDs.
+      return !Array.isArray(exclusive) || !exclusive.length || exclusive.includes(id) || exclusive.includes(lookup(id)?.id);
     };
-    const lookup      = id => id ? (optionCache?.get(id) ?? null) : null;
     for (const [slot, key] of Object.entries({
       hairFront: 'hairFront', hairBack: 'hairBack', hairSide: 'hairSide', hairSideL: 'hairSideL',
       eyes: 'eyes', upperFace: 'upperFace', facialHair: 'facialHair',
     })) {
       if (saved[slot] === undefined || forcedSlots.has(slot) || !isAllowedSavedCosmetic(slot, saved[slot])) continue;
-      if (slot === 'upperFace' && mandatorySlots.has(slot) && (!saved[slot] || saved[slot] === 'none')) continue;
-      profile[key] = lookup(saved[slot]);
+      const selected = lookup(saved[slot]); // Unknown or None cannot clear a mandatory portrait slot.
+      if (mandatorySlots.has(slot) && (!selected || selected.id === 'none')) continue;
+      profile[key] = selected;
     }
     if (bodyColors) profile.bodyColors = { ...(profile.bodyColors || {}), ...bodyColors };
 
@@ -2373,6 +2386,7 @@
         _state.appearance.cosmetics[slot] = cosmetic?.id && cosmetic.id !== 'none' ? cosmetic.id : null;
       }
     }
+    ensureRequiredCreatorCosmetics(_state.appearance); // Restore or canonicalize required eyepatches after loading a saved or resolved appearance.
     _activeTab = 'appearance';
     const palette = currentGenderData()?.colorOptions || []; // Find active grooming swatches without replacing custom body colors.
     const colorIndex = key => palette.findIndex(color => ['h', 's', 'v'].every(component => color[component] === _state.appearance.bodyColors?.[key]?.[component])); // Custom colors remain unselected but preserved.
