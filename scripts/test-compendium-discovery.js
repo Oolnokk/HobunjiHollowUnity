@@ -17,6 +17,9 @@ const w = {
   SCRATCHBONES_CONFIG:{game:{livestock:{itemKinds:{wolfBaby:'gar-wolf'}}}}
 };
 const context = vm.createContext({window:w, localStorage:{getItem:()=>null}});
+vm.runInContext(fs.readFileSync('docs/js/compendium-lore-data.js','utf8'),context);
+// Give an authored entry a nonblank description without modifying the shipped catalog.
+w.CompendiumLoreData.find(row=>row.title==='Spearhead').description='A test description.';
 vm.runInContext(source,context);
 const api = w.CompendiumDiscovery;
 const state = ()=>JSON.parse(JSON.stringify(api.snapshot()));
@@ -40,7 +43,9 @@ assert.equal(state().lore.length,0,'common nouns must not unlock proper-noun ent
 api.dialogue("Spearhead warned me about the Harlyao Ghost Army.");
 api.dialogue("The Ghost Army, again.");
 assert.deepEqual(state().lore,['Spearhead','Harlyao Ghost Army']);
-assert.ok(api.loreEntries().every(r=>r.description===''));
+assert.equal(api.loreEntries().find(r=>r.title==='Spearhead').description,'A test description.');
+assert.equal(api.loreEntries().find(r=>r.title==='Harlyao Ghost Army').description,w.CompendiumLoreData.find(r=>r.title==='Harlyao Ghost Army').description);
+assert.ok(!api.loreEntries().some(r=>r.title==='Kenkari'),'authored lore remains hidden until discovered');
 const actor={creatureKey:'gar-wolf',def:{label:'Gar-wolf'},genotype:{},areaId:'forest',health:20,x:3,y:0,avatarRef:{group:{visible:true,position:{x:0,y:0,z:0}}}};
 assert.equal(api.scanWildlife,undefined,'there is no proximity discovery API');
 api.wildlifeCombat(actor,{});
@@ -87,4 +92,26 @@ assert.equal(state().lore.length,0);
 w.__hobunjiPlayerProfile={characterId:'a',compendiumDiscoveries:saved};
 assert.equal(api.hasEffect('burningHealth'),true);
 assert.deepEqual(state().wildlife['gar-wolf'],seen);
+// Adjectival mentions and saved former keys resolve to the same canonical lore entries.
+w.__hobunjiPlayerProfile={characterId:'c',compendiumDiscoveries:{lore:['Naoungine','Tothal','Hronal','Kanthic','Ohthic','Kanth']}};
+api.seedOwned({}, {}, {});
+assert.deepEqual(state().lore,["Nao'ung",'Tothus','Hronus','Kanth','Ohth']);
+assert.deepEqual(Array.from(w.__hobunjiPlayerProfile.compendiumDiscoveries.lore),state().lore);
+w.__hobunjiPlayerProfile={characterId:'d'};
+api.dialogue("Nao'ungine, Tothal, Hronal, Kanthic and Ohthic.");
+assert.deepEqual(state().lore,["Nao'ung",'Tothus','Hronus','Kanth','Ohth']);
+api.dialogue("Nao’ung, Tothus, Hronus, Kanth and Ohth.");
+assert.equal(state().lore.length,5);
+assert.equal(api.discoverLore('unknown title'),false);
+assert.equal(api.discoverLore('Harugasirri Highlands'),true);
+assert.equal(api.discoverLore('Harugasirri Highlands'),false);
+assert.match(api.loreEntries().find(r=>r.title==='Harugasirri Highlands').description,/Nestled in the very corner of Northern Tanka/);
+w.__hobunjiPlayerProfile={characterId:'e',isWorldOwner:true};
+w.OpeningStoryCutscene={readProgress:()=> 'pending'};
+api.seedOwned({}, {}, {});
+assert.equal(state().lore.length,0);
+w.OpeningStoryCutscene={readProgress:()=> 'complete'};
+api.seedOwned({}, {}, {});
+assert.deepEqual(state().lore,['Harugasirri Highlands']);
+assert.equal(notices.length,0,'existing owners receive silent backfill');
 console.log('Compendium discovery ledger passed.');

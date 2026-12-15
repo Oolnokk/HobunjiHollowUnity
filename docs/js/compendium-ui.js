@@ -703,6 +703,7 @@
       .compendium-entry-title { color: var(--text); font-size: 11px; font-weight: 700; line-height: 1.3; }
       .compendium-entry-kicker { margin-top: 1px; color: var(--muted); font-size: 8px; line-height: 1.3; text-transform: uppercase; letter-spacing: 0.06em; }
       .compendium-entry-copy { margin-top: 7px; color: var(--text); font-size: 9px; line-height: 1.5; opacity: 0.94; }
+      [data-compendium-category="lore"] .compendium-entry-copy { white-space: pre-wrap; overflow-wrap: anywhere; }
       .compendium-notes { margin: 7px 0 0 17px; color: var(--muted); font-size: 8.5px; line-height: 1.45; }
       .compendium-notes li + li { margin-top: 3px; }
       .compendium-color-group { margin-top: 8px; }
