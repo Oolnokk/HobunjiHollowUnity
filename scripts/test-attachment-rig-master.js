@@ -190,7 +190,7 @@ for (const kind of ['drenkirra', 'grehlr', 'gar-wolf', 'dabinggi-hound', 'uumkao
 
 
 // November 16 export and November 24 Voorg-ass grip-only update: animal-only updates. Character/NPC anatomy and posterior data from the same export are deliberately excluded.
-const novemberAnimalAuthoring = {"gar-wolf":{"grip":{"x":0.01,"y":-0.14097888312228624,"z":0.07486897921502367},"small":{"x":0.28,"y":0.34}},"dabinggi-hound":{"grip":{"x":-0.16036566987282258,"y":-0.12636677592420467,"z":0.12410100452746164},"small":{"x":0.35,"y":0.35}},"drenkirra":{"grip":{"x":-0.0036970156287619823,"y":-0.11914729549653388,"z":0.09707381568917758},"small":{"x":0.9,"y":0.9}},"puktuk":{"grip":{"x":0,"y":-0.257,"z":0.034273761545456985},"small":{"x":0.28,"y":0.28}},"voorg-ass":{"grip":{"x":0,"y":-0.27834423457602814,"z":0.051543592657975104},"small":{"x":0.34,"y":0.34}},"nelk":{"grip":{"x":0.05838103969211583,"y":-0.06616055534830413,"z":0.05330590874914502},"small":{"x":0.44,"y":0.44}},"nazgraku":{"grip":{"x":-0.010120303229480966,"y":-0.112,"z":0.04704726667943677},"small":{"x":0.5,"y":0.5}},"uumkaoii":{"grip":{"x":0,"y":-0.2057328849409156,"z":-0.004605298975405354},"small":{"x":0.24,"y":0.24}},"moot":{"grip":{"x":0,"y":-0.09985368986154525,"z":0.1},"small":{"x":0.3,"y":0.3},"saddle":{"x":0,"y":0.1892393302917481,"z":0.02},"large":{"x":1,"y":1},"medium":{"x":0.75,"y":0.75}}}; // Exact approved creature shoulders and Small sizes from the supplied rig JSON.
+const novemberAnimalAuthoring = {"gar-wolf":{"grip":{"x":0.01,"y":-0.14097888312228624,"z":0.07486897921502367},"small":{"x":0.28,"y":0.34}},"dabinggi-hound":{"grip":{"x":-0.16036566987282258,"y":-0.12636677592420467,"z":0.12410100452746164},"small":{"x":0.35,"y":0.35}},"drenkirra":{"grip":{"x":-0.0036970156287619823,"y":-0.11914729549653388,"z":0.09707381568917758},"small":{"x":0.9,"y":0.9}},"puktuk":{"grip":{"x":0,"y":-0.257,"z":0.034273761545456985},"small":{"x":0.28,"y":0.28}},"voorg-ass":{"grip":{"x":0,"y":-0.27834423457602814,"z":0.051543592657975104},"small":{"x":0.34,"y":0.34}},"nelk":{"grip":{"x":0.05838103969211583,"y":-0.06616055534830413,"z":0.05330590874914502},"small":{"x":0.44,"y":0.44}},"nazgraku":{"grip":{"x":-0.010120303229480966,"y":-0.112,"z":0.04704726667943677},"small":{"x":0.5,"y":0.5}},"uumkaoii":{"grip":{"x":0,"y":-0.2057328849409156,"z":-0.004605298975405354},"small":{"x":0.24,"y":0.24}},"moot":{"grip":{"x":-0.025089981086965647,"y":-0.15385265003054222,"z":0.0024621607195501813},"small":{"x":0.27,"y":0.27},"saddle":{"x":0,"y":0.1892393302917481,"z":0.02},"large":{"x":1,"y":1},"medium":{"x":0.67,"y":0.67}}}; // Exact approved creature shoulders and Small sizes from the supplied rig JSON.
 for (const [kind, expected] of Object.entries(novemberAnimalAuthoring)) {
   const animal = profiles.creatures[kind]; // Checks shared gameplay defaults used by Animation Author, without replacing any character fields.
   assert(animal, kind + ' must be present in canonical runtime rig profiles');
@@ -208,7 +208,7 @@ for (const [kind, expected] of Object.entries(novemberAnimalAuthoring)) {
 }
 // New November 16 Rig Coordinates import: use exact species-authored data, not the older Pingdort 1x floor/scale fallback.
 const plainAnimalRig = value => JSON.parse(JSON.stringify(value)); // Normalizes cross-realm VM objects for these strict data-only assertions.
-const expectedSkeeriChathead = { x: 0.6611149088541667, y: 0.24899449865398673, width: 0.04, height: 0.04, coordinateSpace: 'sprite-normalized-top-left', version: 1 }; // Canonical crop shared by all three Skeeri kinds.
+const expectedSkeeriChathead = { x: 0, y: 0.13237000154200135, width: 0.3375181046139375, height: 0.5090111136492306, coordinateSpace: 'sprite-normalized-top-left', version: 1 }; // Canonical crop shared by all three Skeeri kinds.
 const expectedMootChathead = { x: 0.10526108108108108, y: 0.0923913043478261, width: 0.3246486486486486, height: 0.4021739130434782, coordinateSpace: 'sprite-normalized-top-left', version: 1 }; // Newly approved Moot idle-sprite crop.
 const pingdort = profiles.creatures.pingdort; // Check the independent bird baseline instead of the old native-foot scaled default.
 assert.deepStrictEqual(plainAnimalRig(pingdort.anchors.saddle), { position: { x: 0, y: 0, z: 0 }, rotationDeg: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 } }, 'Pingdort uses the authored neutral saddle anchor');
@@ -217,7 +217,8 @@ assert.deepStrictEqual(plainAnimalRig(pingdort.groundOffsets), { large: 0.148423
 assert.deepStrictEqual(plainAnimalRig(pingdort.sizeScales), { large: { x: 3.5, y: 3.5 }, medium: { x: 1.75, y: 1.75 }, small: { x: 1, y: 1 } }, 'Pingdort scale table matches new export');
 assert.deepStrictEqual(plainAnimalRig(pingdort.sizeScalePercentages), { large: { x: 350, y: 350 }, medium: { x: 175, y: 175 }, small: { x: 100, y: 100 } }, 'Pingdort percentage controls mirror its authored size classes');
 assert.deepStrictEqual(plainAnimalRig(pingdort.saddleRule), {}, 'Pingdort neutral saddle rule is preserved from export');
-assert.strictEqual(pingdort.chatheadFrame, null, 'Pingdort has no authored chathead crop');
+const expectedPingdortChathead = { x: 0.0321, y: 0.25239999999999996, width: 0.21050000000000002, height: 0.34090000000000004, coordinateSpace: 'sprite-normalized-top-left', version: 1 }; // Exact uploaded Pingdort crop.
+assert.deepStrictEqual(plainAnimalRig(pingdort.chatheadFrame), expectedPingdortChathead, 'Pingdort uses the authored chathead crop');
 assert.strictEqual(pingdort.shoulderGripRule.authoredFixed, true, 'Pingdort fixed shoulder metadata remains intact');
 assert.strictEqual(pingdort.creatureShoulderGripDefaultVersion, 4, 'Pingdort latest exported grip-version metadata wins');
 assert.deepStrictEqual(plainAnimalRig(profiles.creatureShoulderGripDefaults.pingdort), plainAnimalRig(pingdort.anchors.shoulderGrip.position), 'runtime shoulder grip default matches Pingdort canonical rig');
@@ -250,7 +251,7 @@ for (const kind of ['skeeri', 'skeeri-small', 'skeeri-medium', 'skeeri-large']) 
   assert.deepStrictEqual(plainAnimalRig(skeeri.shoulderGripRule), {}, kind + ' retains its empty shoulder rule');
   const percentSizes = Object.fromEntries(Object.entries(skeeri.sizeScales).map(([size, scale]) => [size, { x: scale.x * 100, y: scale.y * 100 }])); // Mirror the uploaded size percentages from each independent Skeeri profile.
   assert.deepStrictEqual(plainAnimalRig(skeeri.sizeScalePercentages), percentSizes, kind + ' percent controls mirror its own size scales');
-  assert.strictEqual(skeeri.creatureShoulderGripDefaultVersion, 4, kind + ' retains the exported grip-default version');
+  assert.strictEqual(skeeri.creatureShoulderGripDefaultVersion, kind === 'skeeri-medium' ? 6 : 4, kind + ' retains the exported grip-default version');
   if (kind === 'skeeri-medium') {
     assert.deepStrictEqual(plainAnimalRig(skeeri.anchors.saddle.position), { x: 0, y: 0.12801484107971195, z: 0.02 }, 'Medium Skeeri keeps its independent saddle coordinates');
   } else {
@@ -272,27 +273,56 @@ assert.deepStrictEqual(plainAnimalRig(importedSkeeriVariants['skeeri-large'].siz
 for (const kind of ['skeeri', 'skeeri-small', 'skeeri-medium', 'skeeri-large']) {
   const legacy = plainAnimalRig(profiles.creatures[kind]); // Old stock floor zeros can be present even when the editor has other valid authored fields.
   legacy.groundOffsets = { large: 0, medium: 0, small: 0 };
+  legacy.chatheadFrame = { x: 0.6611149088541667, y: 0.24899449865398673, width: 0.04, height: 0.04, coordinateSpace: 'sprite-normalized-top-left', version: 1 }; // Retired stock crop, not a custom rectangle.
+  legacy.creatureShoulderGripDefaultVersion = 4;
   if (kind === 'skeeri-medium') legacy.anchors.shoulderGrip.position = { x: 0, y: -0.16357451915740964, z: 0 }; // Exact retired Medium Skeeri grip only.
   const migrated = guard.reconcileProfiles({ creatures: { [kind]: legacy } }).creatures[kind];
   assert.deepStrictEqual(plainAnimalRig(migrated.groundOffsets), kind === 'skeeri-medium' ? expectedMediumSkeeriGround : expectedSkeeriGround, kind + ' obsolete zero floor table migrates');
   assert.deepStrictEqual(plainAnimalRig(migrated.anchors.shoulderGrip.position), plainAnimalRig(pingdort.anchors.shoulderGrip.position), kind + ' old grip receives approved coordinates');
+  assert.deepStrictEqual(plainAnimalRig(migrated.chatheadFrame), expectedSkeeriChathead, kind + ' old stock crop migrates');
+  assert.strictEqual(migrated.creatureShoulderGripDefaultVersion, kind === 'skeeri-medium' ? 6 : 4);
   const custom = plainAnimalRig(legacy); // A later hand-authored grip or positive floor table must not be mistaken for an obsolete stock value.
+  custom.chatheadFrame = { ...legacy.chatheadFrame, x: .15, width: .24 };
   custom.groundOffsets.small = 0.123;
   custom.anchors.shoulderGrip.position = { x: 0.01, y: -0.13, z: 0.03 };
   const retained = guard.reconcileProfiles({ creatures: { [kind]: custom } }).creatures[kind];
   assert.deepStrictEqual(plainAnimalRig(retained.groundOffsets), custom.groundOffsets, kind + ' preserves a custom floor offset table');
   assert.deepStrictEqual(plainAnimalRig(retained.anchors.shoulderGrip.position), custom.anchors.shoulderGrip.position, kind + ' preserves a custom shoulder grip');
+  assert.deepStrictEqual(plainAnimalRig(retained.chatheadFrame), custom.chatheadFrame, kind + ' preserves an independent custom crop');
 }
 assert.deepStrictEqual(plainAnimalRig(profiles.creatures.moot.chatheadFrame), expectedMootChathead, 'Moot chathead frame is authored, not borrowed from another animal');
+const mootScaleImport = plainAnimalRig(profiles.creatures.moot); // Regression: the user export contained 0.67 multipliers but a stale 75% mirror.
+mootScaleImport.sizeScalePercentages.medium = { x: 75, y: 75 };
+const reconcileMootScales = candidate => plainAnimalRig(guard.reconcileProfiles({ creatures: { moot: candidate } }).creatures.moot);
+const correctedMoot = reconcileMootScales(mootScaleImport);
+const oldMootGrip = plainAnimalRig(profiles.creatures.moot);
+oldMootGrip.anchors.shoulderGrip.position = { x: 0, y: -0.09985368986154525, z: 0.1 };
+oldMootGrip.anchors.shoulderGrip.rotationDeg.y = -42;
+oldMootGrip.anchors.shoulderGrip.scale.x = .9;
+const migratedMootGrip = reconcileMootScales(oldMootGrip).anchors.shoulderGrip;
+assert.deepStrictEqual(migratedMootGrip.position, plainAnimalRig(profiles.creatures.moot.anchors.shoulderGrip.position));
+assert.equal(migratedMootGrip.rotationDeg.y, -42, 'custom Moot rotation survives stock position migration');
+assert.equal(migratedMootGrip.scale.x, .9, 'custom Moot scale survives stock position migration');
+oldMootGrip.anchors.shoulderGrip.position.x = .02;
+assert.deepStrictEqual(reconcileMootScales(oldMootGrip).anchors.shoulderGrip, oldMootGrip.anchors.shoulderGrip);
+assert.deepStrictEqual(correctedMoot.sizeScales.medium, { x: .67, y: .67 });
+assert.deepStrictEqual(correctedMoot.sizeScalePercentages.medium, { x: 67, y: 67 });
+mootScaleImport.sizeScales.medium = { x: .75, y: .75 };
+assert.deepStrictEqual(reconcileMootScales(mootScaleImport).sizeScales.medium, { x: .67, y: .67 }, 'retired stock Medium tuple migrates');
+mootScaleImport.sizeScales.medium = { x: .71, y: .63 };
+assert.deepStrictEqual(reconcileMootScales(mootScaleImport).sizeScales.medium, { x: .71, y: .63 }, 'custom anisotropic scale is retained');
+assert.deepStrictEqual(reconcileMootScales(mootScaleImport).sizeScalePercentages.medium, { x: 71, y: 63 });
+assert.deepStrictEqual(reconcileMootScales({sizeScalePercentages:{medium:{x:62,y:64}}}).sizeScales, { medium: { x: .62, y: .64 } }, 'legacy percent-only profiles remain importable');
+assert.deepStrictEqual(reconcileMootScales({sizeScales:{small:{x:.29,y:.31}},sizeScalePercentages:{small:{x:99,y:99},medium:{x:75,y:75}}}).sizeScalePercentages,{small:{x:28.999999999999996,y:31}},'partial raw tables do not resurrect stale percentage rows');
 const roundTripAnimalRig = guard.reconcileProfiles({ characters: {}, creatures: {} }).creatures; // Checks authoring imports with no prior animal profiles get the approved defaults.
 for (const kind of ['pingdort', 'skeeri', 'skeeri-small', 'skeeri-medium', 'skeeri-large', 'moot']) {
   assert.deepStrictEqual(plainAnimalRig(roundTripAnimalRig[kind]), plainAnimalRig(profiles.creatures[kind]), kind + ' master guard preserves the exact newly approved profile');
 }
 vm.runInNewContext(fs.readFileSync(path.join(root, 'docs/js/animal-chathead-frame.js'), 'utf8'), sandbox, { filename: 'animal-chathead-frame.js' });
-for (const kind of ['skeeri-small', 'skeeri-medium', 'skeeri-large', 'moot']) {
+for (const kind of ['skeeri', 'skeeri-small', 'skeeri-medium', 'skeeri-large', 'moot', 'pingdort']) {
   const resolved = sandbox.window.AnimalChatheadFrame.frameForKind(kind); // Uses the real dialogue crop resolver rather than only master metadata.
   assert.strictEqual(resolved.source, 'attachment-rig-profile', kind + ' dialogue reads the canonical chathead frame');
-  assert.deepStrictEqual(plainAnimalRig(resolved.frame), kind === 'moot' ? expectedMootChathead : expectedSkeeriChathead, kind + ' dialogue crop matches the rig data');
+  assert.deepStrictEqual(plainAnimalRig(resolved.frame), kind === 'moot' ? expectedMootChathead : kind === 'pingdort' ? expectedPingdortChathead : expectedSkeeriChathead, kind + ' dialogue crop matches the rig data');
 }
 
 // Prior static Pingdort defaults must not silently replace the November 16 user export when an old Rig Coordinates autosave is imported.
@@ -316,7 +346,7 @@ assert.deepStrictEqual(plainAnimalRig(retainedPingdort.anchors.shoulderGrip.posi
 assert.deepStrictEqual(plainAnimalRig(retainedPingdort.sizeScales.large), customPingdort.sizeScales.large, 'custom Pingdort Large size survives old-default repair');
 assert.deepStrictEqual(plainAnimalRig(retainedPingdort.groundOffsets), customPingdort.groundOffsets, 'partially edited Pingdort floor table survives old-default repair');
 
-for (const kind of ['moot', 'skeeri-medium']) {
+for (const kind of ['moot', 'skeeri-medium', 'pingdort']) {
   const oldProfile = plainAnimalRig(profiles.creatures[kind]); // Old Moot or early Skeeri editors may have a null dialogue crop.
   oldProfile.chatheadFrame = null;
   const repairedProfile = guard.reconcileProfiles({ creatures: { [kind]: oldProfile } }).creatures[kind];
@@ -347,7 +377,7 @@ lastStockGrehlr.sizeScalePercentages.small = { x: 30, y: 30 };
 assert.deepStrictEqual(reconcileGrehlr(lastStockGrehlr), plainAnimalRig(profiles.creatures.grehlr), 'last Grehlr stock grip and size migrate together');
 assert.deepStrictEqual(plainAnimalRig(profiles.creatures.grehlr.sizeScales.small), { x: 0.25, y: 0.25 });
 assert.deepStrictEqual(plainAnimalRig(profiles.creatures.grehlr.sizeScalePercentages.small), { x: 25, y: 25 });
-for (const [kind, stale, expected] of [['grehlr', .2, .25], ['grehlr', .3, .25], ['moot', .35, .3]]) {
+for (const [kind, stale, expected] of [['grehlr', .2, .25], ['grehlr', .3, .25], ['moot', .35, .27], ['moot', .3, .27]]) {
   const candidate = plainAnimalRig(profiles.creatures[kind]); // Existing saved stock row; only the changed class may migrate.
   candidate.sizeScales.small = { x: stale, y: stale };
   candidate.sizeScalePercentages.small = { x: stale * 100, y: stale * 100 };

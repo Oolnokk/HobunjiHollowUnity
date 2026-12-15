@@ -105,7 +105,7 @@ const warp = {
 };
 const win = {
   HobunjiGrehlrHeadRigCorrection: { version: 10 },
-  HobunjiAuthoredAnimalHeadRigs: { version: '2026-11-26-ten-authored-rigs1' },
+  HobunjiAuthoredAnimalHeadRigs: { version: '2026-12-15-skeeri-authored2' },
   HobunjiShoulderSplineProfiles: { version: 5, allows: () => true },
   AnimalShoulderSpline: {
     version: 10,

@@ -180,7 +180,7 @@ async function main() {
     const approvedGrip = { x: 0.01, y: -0.5689442626004149, z: 0.09111564500894845 };
     assert.deepEqual(authoredAnimals.grehlr.anchors.shoulderGrip.position, approvedGrip, 'December authored Grehlr grip is in gameplay');
     assert.deepEqual(authoredAnimals.editorGrehlr.anchors.shoulderGrip.position, approvedGrip, 'live editor has exact gameplay Grehlr grip');
-    for (const [name, expected] of [['grehlr', .25], ['editorGrehlr', .25], ['moot', .3], ['editorMoot', .3]]) {
+    for (const [name, expected] of [['grehlr', .25], ['editorGrehlr', .25], ['moot', .27], ['editorMoot', .27]]) {
       assert.deepEqual(authoredAnimals[name].sizeScales.small, { x: expected, y: expected }, name + ' Small scale matches approved authoring');
       assert.deepEqual(authoredAnimals[name].sizeScalePercentages.small, { x: expected * 100, y: expected * 100 }, name + ' Small controls match');
     }

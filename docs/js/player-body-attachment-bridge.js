@@ -29,9 +29,9 @@
       lateLoad('js/grehlr-head-rig-correction.js?v=20261118GrehlrCorr10', 'grehlr-head-rig-correction');
     }
   }
-  if (window.HobunjiAuthoredAnimalHeadRigs?.version !== '2026-11-26-ten-authored-rigs1') {
-    if (!parserLoad('js/animal-head-rig-authored.js?v=20261126pingdortHead1', 'animal-head-rig-authored')) {
-      lateLoad('js/animal-head-rig-authored.js?v=20261126pingdortHead1', 'animal-head-rig-authored');
+  if (window.HobunjiAuthoredAnimalHeadRigs?.version !== '2026-12-15-skeeri-authored2') {
+    if (!parserLoad('js/animal-head-rig-authored.js?v=20261215skeeriHead2', 'animal-head-rig-authored')) {
+      lateLoad('js/animal-head-rig-authored.js?v=20261215skeeriHead2', 'animal-head-rig-authored');
     }
   }
   if (!window.HobunjiShoulderSplineProfiles || Number(window.HobunjiShoulderSplineProfiles.version) < 5) {
