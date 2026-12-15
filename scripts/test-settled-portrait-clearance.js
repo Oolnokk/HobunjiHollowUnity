@@ -21,8 +21,14 @@ close(correctCardClearance(root,[face],()=>0,.5),.006);
 root.position.y=0; face.visible=false;
 close(correctCardClearance(root,[face],()=>0),0);
 face.visible=true;
-const sample=cardSurfaceSampler('zone',.5,.5,2,(col)=>col===0?2:col===1?2.3:5);
+const sample=cardSurfaceSampler(.5,.5,2,x=>x<1?2:x<2?2.3:5);
 close(sample(1.5,.5),2.3); close(sample(2.5,.5),2);
-window.HobunjiTownSubtleElevation={sampleHeightAt:x=>x*.1};
-close(cardSurfaceSampler('town',.5,.5,2,()=>2)(1.5,.5),2.1);
+close(cardSurfaceSampler(.5,.5,2,x=>2+x*.1)(1.5,.5),2.15);
+close(cardSurfaceSampler(.5,.5,2,x=>2+x*.1,.2)(1.5,.5),1.95);
+close(cardSurfaceSampler(.5,.5,2,()=>NaN)(1.5,.5),2);
+close(cardSurfaceSampler(.5,.5,2,()=>2.4)(.5,.5),2.4); // Absolute wilderness height, not merely difference from the center.
+const game=fs.readFileSync('docs/game.js','utf8');
+assert(game.includes('window.CreatureDeath?.init({\n        cardTerrainYAt,'));
+assert(game.includes('window.CutscenePreviewHelpers.init({\n        cardTerrainYAt,'));
+
 console.log('Settled portrait clearance tests passed');

@@ -185,8 +185,8 @@
         const avatar = entity.walker.avatarGroup; // Portrait faces only.
         const faces = window.PNGPlaneAvatar?.portraitFaceMeshes?.(avatar) || [];
         const root = entity.root;
-        const surface = impact.cardSurfaceSampler(area, root.position.x, root.position.z, npcSurfY,
-          (col,row) => deps.npcSurfaceY(area,col,row));
+        const surface = impact.cardSurfaceSampler(root.position.x,root.position.z,npcSurfY,
+          (x,z) => deps.cardTerrainYAt ? deps.cardTerrainYAt(area,x,z) : deps.npcSurfaceY(area,Math.floor(x),Math.floor(z)));
         impact.correctCardClearance(root, faces.length ? faces : [avatar], surface, proneBlend);
       }
       if (seatTransform && entity.walker.legs) {

@@ -156,12 +156,33 @@
   // Positive visual-only correction from the final transformed portrait footprint.
   const CARD_GROUND_MARGIN = 0.012; // World-space separation from opaque terrain.
   const cardClearanceDebug = { solves: 0, lifts: 0, lastLift: 0, maxLift: 0 }; // Existing mobile impact diagnostics.
+  const cardVertexSamples = new WeakMap(); // Geometry-generation cache; released with streamed-out portrait geometry.
+  function skinnedCardSamples(geometry, bounds) {
+    if (cardVertexSamples.has(geometry)) return cardVertexSamples.get(geometry);
+    const attr = geometry.attributes?.position; // Actual authored grid, including cropped portrait bounds.
+    if (!attr?.count) return [];
+    const samples = new Set();
+    for (let iy=0;iy<5;iy++) for (let ix=0;ix<3;ix++) {
+      const x=bounds.min.x+(bounds.max.x-bounds.min.x)*ix/2;
+      const y=bounds.min.y+(bounds.max.y-bounds.min.y)*iy/4;
+      let best=-1, distance=Infinity;
+      for (let i=0;i<attr.count;i++) {
+        const dx=attr.getX(i)-x,dy=attr.getY(i)-y,d=dx*dx+dy*dy;
+        if(d<distance){distance=d;best=i;}
+      }
+      if(best>=0)samples.add(best);
+    }
+    const indices=[...samples]; // At most fifteen points per skinned card, reused between frames.
+    cardVertexSamples.set(geometry,indices);
+    return indices;
+  }
   function correctCardClearance(root, carriers, surfaceAt, blend = 1) {
     if (!root?.position || !Array.isArray(carriers) || typeof surfaceAt !== 'function' || !(blend > 0)) return 0;
     let required = 0; // Maximum positive penetration across all sampled faces.
     const seen = new Set(); // Shared front/back carriers are sampled only once.
     function sample(mesh) {
       if (!mesh?.isMesh || seen.has(mesh) || mesh.visible === false || !mesh.geometry) return;
+      for(let node=mesh;node&&node!==root;node=node.parent) if(node.visible===false)return;
       seen.add(mesh);
       const geometry = mesh.geometry; // Only the portrait card, not equipment/shadow bounds.
       if (!geometry.boundingBox) geometry.computeBoundingBox?.();
@@ -172,18 +193,27 @@
       if (!m || m.length !== 16) return;
       const { min, max } = bounds;
       if (![min.x,min.y,min.z,max.x,max.y,max.z].every(Number.isFinite)) return;
-      const depthCount = max.z - min.z > 1e-5 ? 2 : 1; // Nine samples per depth face.
+      function samplePoint(x,y,z) {
+        const wx = m[0]*x + m[4]*y + m[8]*z + m[12];
+        const wy = m[1]*x + m[5]*y + m[9]*z + m[13];
+        const wz = m[2]*x + m[6]*y + m[10]*z + m[14];
+        const floor = surfaceAt(wx,wz);
+        if (Number.isFinite(floor) && Number.isFinite(wy)) required = Math.max(required, floor + CARD_GROUND_MARGIN - wy);
+      }
+      if (mesh.isSkinnedMesh && geometry.attributes?.position && typeof mesh.getVertexPosition === 'function' && typeof THREE !== 'undefined' && THREE.Vector3) {
+        mesh.updateWorldMatrix?.(true,true); // Update current bone transforms before CPU skin sampling.
+        const vertex = new THREE.Vector3(); // Reused for this card's bounded set of skin samples.
+        const indices = skinnedCardSamples(geometry,bounds);
+        if(indices.length){for(const i of indices){mesh.getVertexPosition(i,vertex);samplePoint(vertex.x,vertex.y,vertex.z);}return;}
+      }
+      const depthCount = max.z - min.z > 1e-5 ? 2 : 1; // Nine samples per rigid depth face.
       for (let iz = 0; iz < depthCount; iz++) {
         const z = iz === 0 ? min.z : max.z;
         for (let iy = 0; iy < 3; iy++) {
           const y = min.y + (max.y - min.y) * iy * 0.5;
           for (let ix = 0; ix < 3; ix++) {
             const x = min.x + (max.x - min.x) * ix * 0.5;
-            const wx = m[0]*x + m[4]*y + m[8]*z + m[12];
-            const wy = m[1]*x + m[5]*y + m[9]*z + m[13];
-            const wz = m[2]*x + m[6]*y + m[10]*z + m[14];
-            const floor = surfaceAt(wx, wz);
-            if (Number.isFinite(floor) && Number.isFinite(wy)) required = Math.max(required, floor + CARD_GROUND_MARGIN - wy);
+            samplePoint(x,y,z);
           }
         }
       }
@@ -204,24 +234,15 @@
     return lift;
   }
 
-  // Preserve the caller's center-height convention, including late farm/town lifts.
-  function cardSurfaceSampler(area, x, z, centerFloor, tileFloorAt) {
-    const sampler = area === 'town' ? window.HobunjiTownSubtleElevation?.sampleHeightAt
-      : area === 'farm' ? window.HobunjiFarmSubtleElevation?.sampleHeightAt : null;
-    const centerTileFloor = tileFloorAt(Math.floor(x), Math.floor(z));
-    const localLift = (wx, wz) => {
-      if (!sampler) return 0;
-      const exact = Number(sampler(wx, wz)) || 0;
-      // Farm tile floors already contain their center sample.
-      return area === 'farm' ? exact - (Number(sampler(Math.floor(wx)+0.5, Math.floor(wz)+0.5)) || 0) : exact;
-    };
-    const centerLift = localLift(x,z);
+  // The exact sampler is area-aware and returns the actual terrain, without a
+  // furniture or render offset. Guard the footprint against unrelated cliff tiers.
+  function cardSurfaceSampler(x, z, fallbackFloor, terrainAt, renderLift = 0) {
+    const center = terrainAt(x,z); // Same continuous heightfield that built the substrate.
+    const floor = Number.isFinite(center) ? center : fallbackFloor;
     return (wx,wz) => {
-      const tileFloor = tileFloorAt(Math.floor(wx), Math.floor(wz));
-      if (!Number.isFinite(tileFloor) || !Number.isFinite(centerTileFloor)) return centerFloor;
-      const delta = tileFloor - centerTileFloor + localLift(wx,wz) - centerLift;
-      // Avoid lifting a body onto a neighboring cliff or another story.
-      return Math.abs(delta) <= 0.6 ? centerFloor + delta : centerFloor;
+      const value = terrainAt(wx,wz);
+      const surface = Number.isFinite(value) && Math.abs(value-floor) <= 0.6 ? value : floor;
+      return surface - renderLift; // Animal render lift is already applied later to every point of this card.
     };
   }
 

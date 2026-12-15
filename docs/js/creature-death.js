@@ -262,12 +262,17 @@
     if (!root || !pose?.correctCardClearance || !Number.isFinite(floor)) return;
     const faces = [avatar.frontPortraitMesh || avatar.frontPlane, avatar.backPortraitMesh || avatar.backPlane];
     const area = c.areaId || deps.getCurrentArea?.();
+    const x=root.position.x,z=root.position.z; // Scene units, not movement pixels.
+    const lateLift = (!c.isBandit || c.isAmphibiousFishCorpse)
+      ? Number(window.HobunjiAnimalSubtleElevation?.totalLiftAt?.(x,z,area)) || 0 : 0;
+    const terrainAt = (wx,wz) => {
+      if(deps.cardTerrainYAt) return deps.cardTerrainYAt(area,wx,wz);
+      const tile=(c.areaGrid || deps.getGrid?.())?.[Math.floor(wz)]?.[Math.floor(wx)];
+      return tile ? deps.tileSurfaceYInArea(tile,area) : NaN;
+    };
     const sample = Number.isFinite(c.deathSurfaceY)
-      ? (x,z) => sameStorySupport(c, x*deps.TILE, z*deps.TILE) ?? floor
-      : pose.cardSurfaceSampler(area, root.position.x, root.position.z, floor, (col,row) => {
-          const tile = (c.areaGrid || deps.getGrid?.())?.[row]?.[col];
-          return tile ? deps.tileSurfaceYInArea(tile, area) : NaN;
-        });
+      ? (wx,wz) => (sameStorySupport(c, wx*deps.TILE, wz*deps.TILE) ?? floor)-lateLift
+      : pose.cardSurfaceSampler(x,z,floor,terrainAt,lateLift);
     pose.correctCardClearance(root, faces, sample);
   }
 

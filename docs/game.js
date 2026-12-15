@@ -14363,6 +14363,16 @@
         if (_isZoneArea(area)) return _zoneScenes.get(area)?.grid || null;
         return grid;
       }
+      // Exact rendered substrate for settled portrait clearance. Do not use
+      // npcSurfaceY: it samples tile centers and may include a furniture deck.
+      function cardTerrainYAt(area,x,z) {
+        const tile=npcGridForArea(area)?.[Math.floor(z)]?.[Math.floor(x)]; // Reject outside-map samples.
+        if(!tile)return NaN;
+        if(area==='farm')return farmSurfaceYAtWorld(x,z);
+        if(_isZoneArea(area))return surfaceYAtWorld(area,x,z);
+        const base=tileSurfaceYInArea(tile,area);
+        return area==='town' ? base+(Number(window.HobunjiTownSubtleElevation?.sampleHeightAt?.(x,z))||0) : base;
+      }
       function npcSurfaceY(area, c, r) {
         const g = npcGridForArea(area);
         const tile = g?.[r]?.[c];
@@ -37089,6 +37099,7 @@
       });
 
       window.CreatureDeath?.init({
+        cardTerrainYAt,
         TILE,
         COLS,
         ROWS,
@@ -37745,6 +37756,7 @@
       let cutscenePreviewAdvance = null; // set while a talk/choice line is showing
 
       window.CutscenePreviewHelpers.init({
+        cardTerrainYAt,
         TILE, TileType, isSolid, npcSurfaceY, sceneForNpcArea, npcGridForArea,
         characterGroundShadowSurfaceOffset, npcSeatTransformForTarget, _zoneScenes, _zoneLayouts,
       });
