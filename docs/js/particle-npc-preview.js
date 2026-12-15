@@ -4,7 +4,7 @@
   'use strict';
   const scripts=[
   "js/GLTFLoader.js",
-  "config/attachment-rig-profiles.js?v=20261215skeeriRigAudit3",
+  "config/attachment-rig-profiles.js?v=20261215mootGrip27",
   "config/character-rig-scale-defaults.js?v=20261214h20a6f9c",
   "js/character-rig-scale.js?v=20261202rigScale2",
   "js/portrait-breathing.js?v=20261214hed78731",
