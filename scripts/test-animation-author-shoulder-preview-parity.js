@@ -91,13 +91,25 @@ const pet = {
   attachmentAlignment:{position:foot.clone().applyQuaternion(yaw(-61)).negate(),quaternion:yaw(-61),scale:new V(1,1,1),updateMatrixWorld(){}},
 };
 let restorations = 0;
+const scaleStart = html.indexOf('function normalizedCreaturePlaneScaleV1513('); // Exercise the real bounded import sanitizer.
+const scaleEnd = html.indexOf('function ensureCreatureRigSizeScalesV1513(', scaleStart);
+assert(scaleStart > 0 && scaleEnd > scaleStart);
+const normalizeSmall = new Function('DEFAULT_CREATURE_PLANE_SCALES_V1513', html.slice(scaleStart, scaleEnd) + '\nreturn normalizedCreaturePlaneScaleV1513;')({ medium: { x: 1, y: 1 } });
 const context = {
   window:{HOBUNJI_ATTACHMENT_RIG_MASTER:master,HOBUNJI_ATTACHMENT_RIG_MASTER_GUARD:rigWindow.HOBUNJI_ATTACHMENT_RIG_MASTER_GUARD},
   structuredCloneSafe:clone,normalizeTransformSnapshot:value=>clone(value),animationAuthor: // Identity normalization is sufficient for complete canonical test anchors.
   {actors:[pet,owner],mode:'rig',attachmentRigProfiles:library()},
   DEFAULT_ATTACHMENT_RIG_PROFILE_LIBRARY_V1516:library(),
   approvedRigLibraryCloneV1524:library,
-  normalizedRigProfileLibrary:value=>{const copy=clone(value);for(const p of Object.values(copy.creatures||{})){p.anchors.shoulderGrip.rotationDeg.y=-61;p.anchors.shoulderGrip.position.x=.01;}return copy;},
+  normalizedCreaturePlaneScaleV1513:normalizeSmall,
+  normalizedRigProfileLibrary:value=>{
+    const copy=clone(value);
+    for(const [kind,p] of Object.entries(copy.creatures||{})){
+      p.anchors.shoulderGrip.rotationDeg.y=-61;p.anchors.shoulderGrip.position.x=.01;
+      if(kind==='grehlr') { p.sizeScales ||= {}; p.sizeScales.small={x:.25,y:.25}; } // Simulate the legacy V15.22 forced default before the real V15.48 wrapper.
+    }
+    return copy;
+  },
   state:{three:{THREE:{Quaternion:Q,Vector3:V,Euler}}},
   shoulderPetCarrierV1521:actor=>actor===pet?owner:null,
   actorRigAnchorLocalMatrix:()=>({decompose(p,q,s){p.copy(foot);q.copy(yaw(61));s.set(1,1,1);}}),
@@ -125,6 +137,25 @@ for(const kind of ['grehlr','uumkaoii']) {
   assert.deepEqual(clone(defaultGrip.position),clone(current.position),kind+' default grip matches game');
   assert.equal(defaultGrip.rotationDeg.y,current.rotationDeg.y,kind+' default yaw matches game');
 }
+// Grehlr and Moot keep the shared authored Small scale across the old editor normalization layer.
+for(const [kind,retired,expected] of [['grehlr',.2,.25],['grehlr',.3,.25],['moot',.35,.3]]) {
+  const input=library();
+  input.creatures[kind]=clone(master.profiles.creatures[kind]);
+  input.creatures[kind].sizeScales.small={x:retired,y:retired};
+  input.creatures[kind].sizeScalePercentages.small={x:retired*100,y:retired*100};
+  const migrated=api.normalizedRigProfileLibrary(input).creatures[kind];
+  assert.deepEqual(clone(migrated.sizeScales.small),{x:expected,y:expected},kind+' retired Small migrates to master');
+  assert.deepEqual(clone(migrated.sizeScalePercentages.small),{x:expected*100,y:expected*100},kind+' percent controls match the master');
+  input.creatures[kind].sizeScales.small={x:.29,y:.31};
+  input.creatures[kind].sizeScalePercentages.small={x:29,y:31};
+  const custom=api.normalizedRigProfileLibrary(input).creatures[kind];
+  assert.deepEqual(clone(custom.sizeScales.small),{x:.29,y:.31},kind+' intentional nonuniform Small survives legacy normalization');
+  assert(Math.abs(custom.sizeScalePercentages.small.x - 29) < 1e-10 && Math.abs(custom.sizeScalePercentages.small.y - 31) < 1e-10,kind+' intentional Small percentages survive floating-point conversion');
+}
+const invalidSmall=library();
+invalidSmall.creatures.grehlr.sizeScales={small:{x:-3,y:100}};
+const sanitized=api.normalizedRigProfileLibrary(invalidSmall).creatures.grehlr.sizeScales.small;
+assert.deepEqual(clone(sanitized),{x:.01,y:20},'restoring original Grehlr Small must not bypass import limits');
 const edited=library();
 edited.creatures.drenkirra.anchors.shoulderGrip.position.x=.03;
 edited.creatures.drenkirra.anchors.shoulderGrip.rotationDeg.y=17;
@@ -184,4 +215,30 @@ api.updateAnimationRelationLines();
 near(worldYaw(),-29,'outward orientation restored');
 assert.equal(restorations,1,'original alignment restored once');
 assert.equal(pet.previewShoulderParityDebug.rotationSource,'player-head-neck');
+// Actual Three.js matrix contract: the socket's full world transform must be
+// unchanged by nonuniform owner scaling, arbitrary rotations or authored perch size.
+let realThree;
+try { realThree = require('three'); } catch (error) { if (error.code !== 'MODULE_NOT_FOUND') throw error; }
+if (realThree) {
+  const start = html.indexOf('function applyFixedShoulderSocketWorldV1548(');
+  const end = html.indexOf('function syncShoulderPetPreviewFacingV1548()', start);
+  assert(start > 0 && end > start);
+  const apply = new Function(html.slice(start, end) + '\nreturn applyFixedShoulderSocketWorldV1548;')();
+  const body = new realThree.Group(), perch = new realThree.Group(), exactSocket = new realThree.Group();
+  body.position.set(1, 2, -3); body.rotation.set(.15, .8, -.3);
+  body.add(perch); perch.add(exactSocket);
+  perch.position.set(-.25, .65, .1); perch.rotation.set(.2, -.35, .1);
+  const worldRotation = new realThree.Quaternion().setFromEuler(new realThree.Euler(.6, -1.1, .2, 'YXZ'));
+  for (const bodyScale of [[.6, 2.2, .6], [2.5, .7, 2.5], [1, 1, 1]]) {
+    body.scale.set(...bodyScale);
+    for (const authored of [.5, 1, 1.833457]) {
+      perch.scale.setScalar(authored);
+      body.updateMatrixWorld(true);
+      assert(apply(realThree, exactSocket, perch, worldRotation.clone()));
+      exactSocket.updateMatrixWorld(true);
+      const wanted = new realThree.Matrix4().compose(perch.getWorldPosition(new realThree.Vector3()), worldRotation, new realThree.Vector3(authored, authored, authored));
+      wanted.elements.forEach((value, index) => near(exactSocket.matrixWorld.elements[index], value, 'fixed world socket matrix under rotated nonuniform carrier'));
+    }
+  }
+}
 console.log('animation author shoulder pet preview parity tests passed');

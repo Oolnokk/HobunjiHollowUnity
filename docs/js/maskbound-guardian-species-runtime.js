@@ -15,6 +15,7 @@
     genders: ['male'], // Current Mao'ao skeleton body art is male-only.
     variableBodyColors: true, // Unlike ordinary bones, wooden puppets use troop-authored A/B/C color values.
     scaleMultiplier: 1,
+    perchScaleByGender: { male: 1.22429 }, // Fixed authored shoulder-pet size for this species.
     allowedClothingIds: [MASK_ID, 'ragged_hood', 'fine_hood', 'facewrap', 'rugged_poncho', 'tankan_bodywrap', 'bandolier1'],
     behindHeads: { male: BEHIND_HEAD },
     expectedAssets: {

@@ -17,6 +17,7 @@
     extremityColor: '#BDBDB3', // Mid bone tone sampled from the maoskel sprites.
     genders: ['male'], // Only male maoskel sprites are authored.
     scaleMultiplier: 1,
+    perchScaleByGender: { male: 1 }, // Fixed authored shoulder-pet size for this species.
     allowedClothingIds: ['ragged_hood', 'tankan_bodywrap', 'rugged_poncho', 'bandolier1'], // Grave rags only.
     behindHeads: { male: BEHIND_HEAD },
     expectedAssets: {
