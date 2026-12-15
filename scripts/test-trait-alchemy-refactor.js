@@ -386,6 +386,27 @@ fertilityPermission = false;
 assert.equal(window.FarmAnimals.administerFertilityPotion('underage-pair', fertilityKey).ok, false, 'a guest without livestock privileges cannot accelerate a farm pair');
 assert.equal(inventory[fertilityKey], 1, 'permission failure preserves the bottle');
 fertilityPermission = true;
+// A size potion must consume exactly one bottle only when applied to an owned, valid animal.
+const gigantismKey = A.ensureRecipeItemDef('breedingGigantism', 0);
+const pygmationKey = A.ensureRecipeItemDef('breedingPygmation', 0);
+inventory[gigantismKey] = 1;
+inventory[pygmationKey] = 1;
+fertilityPermission = false;
+assert.equal(window.FarmAnimals.administerBreedingPotion('fert-a', gigantismKey).ok, false);
+assert.equal(inventory[gigantismKey], 1, 'unauthorized size administration preserves the potion');
+fertilityPermission = true;
+assert.equal(window.FarmAnimals.administerBreedingPotion('missing-animal', gigantismKey).ok, false);
+assert.equal(inventory[gigantismKey], 1, 'missing target preserves the potion');
+assert.equal(window.FarmAnimals.administerBreedingPotion('fert-a', gigantismKey).ok, true);
+assert.equal(worldLivestock.find(entry => entry.id === 'fert-a').pendingOffspringSizeShift, 1);
+assert.equal(inventory[gigantismKey] || 0, 0);
+assert.equal(window.FarmAnimals.administerBreedingPotion('fert-a', pygmationKey).ok, true);
+assert.equal(worldLivestock.find(entry => entry.id === 'fert-a').pendingOffspringSizeShift, -1);
+assert.equal(inventory[pygmationKey] || 0, 0);
+const farmSource = read('docs/js/farm-animals.js');
+const gameSource = read('docs/game.js');
+assert.ok(farmSource.includes("buttons.unshift({ icon: heldRecipe.icon") && farmSource.includes("action: `obj_alchemy_${animal.id}`, worldInteraction: true"), 'administration must enter the logical world-input router before ordinary livestock actions');
+assert.ok(gameSource.includes("getHeldItemKey: () => heldMode !== 'item' ? null : manualHeldItem ? (manualHeldItem.kind === 'bagItem' ? manualHeldItem.key : null) : getActiveInventoryItem()?.key || null"), 'administration must resolve Pack Hold and wheel selection while rejecting stowed items and held clothing');
 assert.match(read('docs/js/wild-treasure.js'), /recipe\?\.useMode === 'livestock'/, 'reinforced-or-better buried chests must include all authored livestock potions in their existing pool');
 
 const game = read('docs/game.js');

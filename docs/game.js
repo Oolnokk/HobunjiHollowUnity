@@ -36979,7 +36979,7 @@
         cameraRelativeCreaturePerps,
         cameraRelativePerps,
         clampInventoryStack,
-        getHeldItemKey: () => heldMode === 'item' ? getActiveInventoryItem()?.key || null : null,
+        getHeldItemKey: () => heldMode !== 'item' ? null : manualHeldItem ? (manualHeldItem.kind === 'bagItem' ? manualHeldItem.key : null) : getActiveInventoryItem()?.key || null, // Livestock administration uses the actual Pack Hold or active wheel item, never a remembered selection.
         refreshItemScroll: window.HudUpdate.refreshItemScroll,
         refreshActionBar,
         saveMemberWorldData,
