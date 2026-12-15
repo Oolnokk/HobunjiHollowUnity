@@ -7392,7 +7392,10 @@
 
       // Running charges own the actual approach; ordinary pursuit must never glue a Moot to its opponent.
       function runningChargeCanCommit(c, distance) {
-        return !c.def.acceleratingCharge || (Number.isFinite(distance) && distance >= TILE * 0.6);
+        if (!c.def.acceleratingCharge) return true;
+        const engage = Math.max(c.def.attackRangePx || 0, c.def.chargeEngageRangePx || 0); // Match the actual selection radius.
+        const minimum = c._mootChargeNeedsSpace ? Math.min(TILE * 2.5, engage * .5) : TILE * .6; // Restore a meaningful run-up even if cooldown ended during an interruption.
+        return Number.isFinite(distance) && distance >= minimum;
       }
 
       function moveRunningChargePursuit(c, target, distance, dt, travel = false) {
@@ -7402,7 +7405,9 @@
         if (!(def.chaseSpeed > 0) || !Number.isFinite(distance)) { c.vx = c.vy = 0; return false; } // Warning stance remains stationary.
         const engage = Math.max(def.attackRangePx || 0, def.chargeEngageRangePx || 0); // Native charge selection radius.
         const standOff = Math.min(TILE * 4, engage * .75); // Leave room to accelerate again during the ordinary cooldown.
-        const ready = !(c.attackCooldownT > 0) && c.stamina >= def.attackStaminaCost && !isCreatureSwimming(c);
+        const cost = def.attackStaminaCost * (window.AnimalAttackMastery?.stat(c,'guardCharge','staminaCostMul') ?? 1); // Same selected charge cost as the attack dispatcher.
+        const tax = Math.max(0, Number(window.ResourceSystem?.timedDebuffModifier?.(c,'staminaCost') ?? 1)); // Preserve recovery space while unable to fund the charge.
+        const ready = !(c.attackCooldownT > 0) && c.stamina >= cost * tax && !isCreatureSwimming(c);
         if (distance > engage || ((!ready || !runningChargeCanCommit(c, distance)) && distance < standOff)) {
           const awayX = distance > .001 ? (c.x - target.x) / distance : -Math.cos(c.facing || 0); // Deterministic escape if an old save or knockback overlaps the opponent.
           const awayY = distance > .001 ? (c.y - target.y) / distance : -Math.sin(c.facing || 0);
@@ -8923,7 +8928,8 @@
                 const hadNamedAttack = !!def.attacks?.some(id=>id!=='hipGrip'); // A full pair of hips does not suppress the ordinary bite fallback.
                 const creatureSpecialId = window.EnemyTierProgression.chooseWildAttack(c, distToPlayer, rnd, targetPlayer); // Shared commit-time selection includes the animal's actual Guard Charge.
                 const specialCost = def.attackStaminaCost * (creatureSpecialId ? (window.AnimalAttackMastery?.stat(c,creatureSpecialId,'staminaCostMul') ?? 1) : 1); // Wild named attacks use the real selected mastery cost.
-                if (c.stamina < specialCost || (hadNamedAttack && !creatureSpecialId)) {
+                const specialTax = def.acceleratingCharge ? Math.max(0, Number(window.ResourceSystem?.timedDebuffModifier?.(c,'staminaCost') ?? 1)) : 1; // Moot recovery must agree with the actual taxed debit.
+                if (c.stamina < specialCost * specialTax || (hadNamedAttack && !creatureSpecialId)) {
                   c.attackCooldownT = .1; // Avoid rerolling an unavailable attack every frame.
                 } else {
                 const attackCtx = creatureSpecialId ? window.Combat.animalAttacks.fundSpecialBase(c,creatureSpecialId,{target:targetPlayer},specialCost) : null; // One shared funding plan for both debits.
