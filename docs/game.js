@@ -9315,7 +9315,7 @@
         return Number.isFinite(anchor?.position?.y) ? {
           ...anchor.position, rotationDeg: anchor.rotationDeg,
           scale: (anchorName === 'shoulderPerch' ? window.HOBUNJI_ATTACHMENT_RIG_MATH?.shoulderPerchScale?.(
-            rec, speciesId, gender, playerAvatarModelWidth, playerAvatarModelHeight, anchor.scale,
+            rec, speciesId, gender, playerAvatarModelWidth, anchor.scale,
             playerMesh.userData?.hobunjiCharacterRigScaleState
           ) : null) ?? (anchor.scale ? { ...anchor.scale } : { x: 1, y: 1, z: 1 }), // Resolve the stable portrait-relative size once per avatar rebuild, shared by the render and grip solvers.
           sourcePixel: anchor.sourcePixel ? { ...anchor.sourcePixel } : null,
