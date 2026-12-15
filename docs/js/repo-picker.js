@@ -264,7 +264,7 @@
   const weavingSource = moduleUrl('clothing-weaving-system.js', '20261210sw01e1');
   const creatureRendererSource = moduleUrl('creature-genetics-render.js', '20261213coatInversion3');
   const headwearSource = moduleUrl('animal-npc-headwear.js', '20261115animalhat1');
-  const bridgeSource = moduleUrl('animal-chathead-frame.js', '20261213coatInversion3');
+  const bridgeSource = moduleUrl('animal-chathead-frame.js', '20261215animalBalanceAudit3');
   const source = moduleUrl('character-studio-animal-appearance.js', '20261213coatInversion4');
   const extrasSource = moduleUrl('character-studio-animal-fey-extras.js', '20261213coatInversion3');
 
