@@ -301,6 +301,7 @@
     if (secondary.length > 1 && secondaryIndex === primaryIndex) secondaryIndex = (secondaryIndex + 1) % secondary.length;
     primary[primaryIndex]?.click();
     secondary[secondaryIndex]?.click();
+    chooseRandom([...overlay.querySelectorAll('[data-ob-c]')])?.click(); // Randomize the independent Rakako'an eyepatch too.
   }
 
   function randomizeAppearanceCosmetics(overlay) {
