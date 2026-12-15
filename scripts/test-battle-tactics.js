@@ -480,6 +480,30 @@ assert.equal(trapAsset.puzzle.motion.parts.left_jaw.on.rz,-78);
 assert.ok(Object.values(trapAsset.puzzle.motion.parts).some(p=>p.off.rz!==p.on.rz));
 assert.equal(B.UNLOCK_ITEMS.hook.source,'Gullet Fish');
 const gameSource=fs.readFileSync('docs/game.js','utf8'); // Inspect the live Hook animation adapter rather than the dependency stub above.
+
+ // Run the live game sweep adapter: a trap before a ledge must prevent the ledge transition.
+ {
+   const source=gameSource.slice(gameSource.indexOf('function stopKnockbackAtTrap('),gameSource.indexOf('function beginKnockbackLedgeFall('));
+   let contacts=0,ledges=0,armed=true,fire=false,blocked=true;
+   const w={BattleTactics:{hasTrap:()=>armed,interceptKnockback(c,x,y){contacts++;if(x<40)return false;c.x=42;c.y=0;return true;}},
+     BurningEntityHazards:{resolveSweptImpact(_c,_x,_y,_r,_t,_world,sweep){return fire?{...sweep,x:20,knockbackDescriptorOverride:{fireHazard:true}}:sweep;}}};
+   const fn=vm.runInNewContext(source+'\n sweepKnockbackMotion;',{
+     window:w,TILE:64,currentArea:'farm',player:{},hostileObjects:[],companionObjects:[],animalObjects:[],corpseObjects:[],
+     sweptMove:()=>({x:80,y:0,blockedX:blocked}),tryStartKnockbackLedgeTransit:()=>{ledges++;return false;}
+   });
+   const c={x:0,y:0,health:100};
+   assert.equal(fn(c,100,0,20,500,0,()=>true,true).trapCaptured,true);
+   assert.equal(c.x,42);assert.equal(contacts,1);assert.equal(ledges,0,'earlier trap beats later cliff');
+   c.x=0;fire=true;
+   assert.equal(fn(c,100,0,20,500,0,()=>true,true).knockbackDescriptorOverride.fireHazard,true);
+   assert.equal(c.x,0);assert.equal(ledges,0,'earlier fire collision beats trap');
+   fire=false;blocked=false;armed=false;const before=contacts;
+   assert.equal(fn(c,100,0,20,500,0,()=>true,true).x,80);
+   assert.equal(contacts,before,'inactive trap never probes a collision');
+   armed=true;assert.equal(fn(c,100,0,20,500,0,()=>true,false).x,80);
+   assert.equal(contacts,before,'ordinary player/companion sweep does not opt in');
+ }
+
 const hookAdapter=gameSource.slice(gameSource.indexOf('function startHookThrowAction('),gameSource.indexOf('function beginHookFlight('));
 assert.match(hookAdapter,/comboData\?\.swingCombo\?\.\[0\]/);
 assert.match(hookAdapter,/comboStepPose\?\.\('swingCombo',step\)/);
