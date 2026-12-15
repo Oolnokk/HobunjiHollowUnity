@@ -545,6 +545,9 @@ body[data-multi-avatar-author="true"] #leftPanel .panelSection { border-bottom: 
 #maaTopbar input { min-height: 38px; }
 #maaTopbar button { white-space: nowrap; min-height: 38px; padding: 7px 10px; }
 #maaTopbar .maaSpacer { flex: 1 0 12px; }
+.maaHistoryBtn { display:flex; flex-direction:column; align-items:flex-start; justify-content:center; flex:0 0 auto; max-width: min(205px, 36vw); }
+.maaHistoryBtn .maaHistoryDetail { display:block; max-width:100%; overflow:hidden; text-overflow:ellipsis; font-size:10px; font-weight:normal; color:var(--muted); white-space:nowrap; }
+.maaHistoryBtn:disabled { opacity:.55; }
 .maaSpacer { flex: 1 1 auto; }
 .maaCompactField { display:flex; align-items:center; gap:5px; color:var(--muted); font-size:10px; white-space:nowrap; }
 .maaCompactField input { width:68px !important; min-height:30px !important; padding:4px 6px !important; }
@@ -7873,7 +7876,7 @@ function rigAnchorFieldMarkup(actor, anchorName) {
 }
 
 let randomRigShoulderPreviewBusy = false; // Prevent overlapping async animal builds from creating duplicate previews.
-async function previewRandomRigShoulderPet(owner) {
+async function previewRandomRigShoulderPet(owner, requestedKind = null) {
   if (randomRigShoulderPreviewBusy || animationAuthor.mode !== 'rig' || owner?.source?.type !== 'npc' || !animationAuthor.actors.includes(owner)) return null;
   const existing = animationAuthor.actors.find(actor => actor.randomRigShoulderPreview && actor.targetId === owner.id);
   const creatures = animationAuthor.attachmentRigProfiles.creatures; // Use existing authored creature grips, not fabricated offsets.
@@ -7882,7 +7885,7 @@ async function previewRandomRigShoulderPet(owner) {
   const alternatives = eligible.filter(kind => kind !== existing?.source?.kind);
   const pool = alternatives.length ? alternatives : eligible;
   if (!pool.length) { setStatus('No creature with an authored shoulder grip is available.', 'warn'); return null; }
-  const kind = pool[Math.floor(Math.random() * pool.length)];
+  const kind = requestedKind && eligible.includes(requestedKind) ? requestedKind : pool[Math.floor(Math.random() * pool.length)];
   randomRigShoulderPreviewBusy = true;
   const button = $('maaRandomRigShoulderPet');
   if (button) button.disabled = true;
@@ -8012,6 +8015,7 @@ function renderAttachmentRigInspector() {
     const resolved = ensureCharacterPosteriorRule(actor, profile);
     if (!resolved) return;
     resolved.rule.heightPercentFromFloor = clampPosteriorHeightPercentOffset(event.currentTarget.value);
+    if (actor.model?.userData?.rigGameplayNativePreview) markNativeCharacterRigDraft(profile, 'posteriorRule', 'heightPercentFromFloor');
     resolved.rule.heightPercentOffset = clampPosteriorHeightPercentOffset(
       (resolved.metrics.avatarHeight * resolved.rule.heightPercentFromFloor / 100 - resolved.metrics.toolGripY) / resolved.metrics.avatarHeight * 100
     );
@@ -10264,7 +10268,8 @@ serializeAttachmentRigLibrary = function() {
 // V15.16 seeds the built-in rig-library defaults from the uploaded approved profile set and restores those defaults on rig-library reset.
 // -----------------------------------------------------------------------------
 animationAuthor.undoHistory = {
-  byMode: { multi: [], single: [], rig: [] }, // Used by the Undo button to retain compact project snapshots separately for each authoring tab.
+  byMode: { multi: [], single: [], rig: [] }, // Past states are separate for each authoring tab.
+  redoByMode: { multi: [], single: [], rig: [] }, // Future states are discarded only by a new authored edit.
   captureTimer: null,
   restoring: false,
   dirty: false,
@@ -10500,14 +10505,70 @@ applyBatchDeltaToActorTrack = function(actor, delta) {
   }
 };
 
+// Compare authored rig values, not derived measurements or preview-only UI.
+// Keep full exact profiles for restore; the smaller projection drives labels and deduplication.
+function rigHistoryFieldsV1515(profiles = {}) {
+  const fields = Object.create(null);
+  function visit(path, value) {
+    if (value == null || typeof value !== 'object') {
+      if (value !== undefined) fields[path.join('|')] = value;
+      return;
+    }
+    for (const key of Object.keys(value).sort()) visit([...path, key], value[key]);
+  }
+  for (const section of ['characters', 'creatures']) {
+    for (const key of Object.keys(profiles[section] || {}).sort()) {
+      const profile = profiles[section][key];
+      if (!profile) continue;
+      const prefix = [section, key];
+      for (const [name, anchor] of Object.entries(profile.anchors || {})) {
+        for (const part of ['position', 'rotationDeg', 'scale']) visit([...prefix, 'anchors', name, part], anchor?.[part]);
+      }
+      const anatomy = profile.anatomy || {};
+      for (const name of Object.keys(anatomy).filter(name => name !== 'version').sort()) visit([...prefix, 'anatomy', name], anatomy[name]);
+      const posterior = profile.posteriorRule || {};
+      const floor = posterior.heightPercentFromFloor;
+      if (floor != null && Number.isFinite(Number(floor))) visit([...prefix, 'posteriorRule', 'heightPercentFromFloor'], Number(floor));
+      else if (posterior.heightPercentOffset != null) visit([...prefix, 'posteriorRule', 'heightPercentOffset'], posterior.heightPercentOffset);
+      for (const name of ['sizeScales', 'groundOffsets', 'chatheadFrame']) if (profile[name] != null) visit([...prefix, name], profile[name]);
+    }
+  }
+  return fields;
+}
+
+function historyHumanNameV1515(value) {
+  return String(value || '').replace(/::/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[-_]/g, ' ').replace(/^./, c => c.toUpperCase());
+}
+
+function rigHistoryLabelV1515(before, after, fallback) {
+  const keys = [...new Set([...Object.keys(before || {}), ...Object.keys(after || {})])].sort();
+  const changed = keys.filter(key => !Object.is(before?.[key], after?.[key]));
+  if (!changed.length) return fallback;
+  const parts = changed[0].split('|');
+  const subject = historyHumanNameV1515(parts[1]);
+  const field = parts[2] === 'anchors'
+    ? [parts[3], parts[4] === 'rotationDeg' ? 'rotation' : parts[4], parts[5]?.toUpperCase()].filter(Boolean).map(historyHumanNameV1515).join(' ')
+    : parts.slice(parts[2] === 'anatomy' || parts[2] === 'posteriorRule' ? 3 : 2).map(historyHumanNameV1515).join(' ');
+  const format = value => typeof value === 'number' ? String(Number(value.toFixed(4))) : value == null ? '—' : String(value);
+  if (changed.length === 1) return subject + ' · ' + field + ': ' + format(before?.[changed[0]]) + ' → ' + format(after?.[changed[0]]);
+  return subject + ' · ' + field + ' (+' + (changed.length - 1) + ' values)';
+}
+
 function undoSnapshotDataV1515() {
-  const data = animationAuthor.mode === 'rig' ? serializeAttachmentRigLibrary() : serializeAnimationProject();
+  const mode = animationAuthor.mode;
+  // History is not an import/export migration. Store the live authored rig library verbatim.
+  const data = mode === 'rig'
+    ? { schema: animationAuthor.attachmentRigSchema, profiles: animationAuthor.attachmentRigProfiles }
+    : serializeAnimationProject();
   const copy = structuredCloneSafe(data);
   delete copy.exportedAt;
+  const fields = mode === 'rig' ? rigHistoryFieldsV1515(copy.profiles) : null;
+  const comparison = fields || { ...copy };
+  if (mode === 'single') delete comparison.editor; // Selecting a pose/point is not an edit.
   return {
-    data: copy,
+    data: copy, fields, signature: JSON.stringify(comparison),
     meta: {
-      mode: animationAuthor.mode,
+      mode,
       selectedActorId: animationAuthor.selectedActorId,
       currentTime: animationAuthor.currentTime,
       editTarget: animationAuthor.editTarget,
@@ -10522,14 +10583,28 @@ function currentUndoStackV1515(mode = animationAuthor.mode) {
   return animationAuthor.undoHistory.byMode[mode] || (animationAuthor.undoHistory.byMode[mode] = []);
 }
 
+function currentRedoStackV1515(mode = animationAuthor.mode) {
+  return animationAuthor.undoHistory.redoByMode[mode] || (animationAuthor.undoHistory.redoByMode[mode] = []);
+}
+
 function updateUndoButtonV1515() {
-  const button = $('maaUndoBtn');
-  if (!button) return;
+  const history = animationAuthor.undoHistory;
   const stack = currentUndoStackV1515();
-  const canUndo = !animationAuthor.undoHistory.restoring && (animationAuthor.undoHistory.dirty || stack.length > 1);
-  button.disabled = !canUndo;
-  const current = stack.at(-1);
-  button.title = canUndo ? `Undo the most recent authored change${current?.label ? ` after “${current.label}”` : ''}` : 'No authored change to undo';
+  const redo = currentRedoStackV1515();
+  const pending = history.dirty;
+  for (const [id, verb, shortcut, enabled, detail] of [
+    ['maaUndoBtn', 'Undo', 'Ctrl+Z', pending || stack.length > 1, pending ? 'Pending edit…' : stack.length > 1 ? stack.at(-1).label : 'No edit to undo'],
+    ['maaRedoBtn', 'Redo', 'Ctrl+Y', !pending && redo.length > 0, redo.at(-1)?.label || 'No edit to redo'],
+  ]) {
+    const button = $(id);
+    if (!button) continue;
+    button.disabled = history.restoring || !enabled;
+    const description = history.restoring ? 'Restoring…' : detail;
+    button.title = verb + ' (' + shortcut + '): ' + description;
+    button.setAttribute('aria-label', button.title);
+    const text = button.querySelector('.maaHistoryDetail');
+    if (text) text.textContent = description;
+  }
 }
 
 function captureUndoSnapshotV1515({ force = false, label = animationAuthor.recentChange || 'Authoring change' } = {}) {
@@ -10541,25 +10616,33 @@ function captureUndoSnapshotV1515({ force = false, label = animationAuthor.recen
     const snapshot = undoSnapshotDataV1515();
     const text = JSON.stringify(snapshot.data);
     const stack = currentUndoStackV1515(snapshot.meta.mode);
-    if (!force && stack.at(-1)?.text === text) {
+    const previous = stack.at(-1);
+    if (previous?.signature === snapshot.signature) {
+      // Refresh nonauthored metadata in place; clicking another preview must not consume Redo.
+      previous.text = text;
+      previous.meta = snapshot.meta;
       history.dirty = false;
       updateUndoButtonV1515();
       return false;
     }
-    if (stack.at(-1)?.text !== text) {
-      stack.push({ text, meta: snapshot.meta, label: String(label || 'Authoring change'), capturedAt: Date.now() });
-      if (stack.length > history.limit) stack.splice(0, stack.length - history.limit);
-      let retainedBytes = stack.reduce((total, item) => total + item.text.length * 2, 0); // JavaScript strings are budgeted conservatively as UTF-16.
-      while (stack.length > 2 && retainedBytes > history.byteLimit) {
-        const removed = stack.shift();
-        retainedBytes -= removed.text.length * 2;
-      }
+    const description = previous && snapshot.fields
+      ? rigHistoryLabelV1515(rigHistoryFieldsV1515(JSON.parse(previous.text).profiles), snapshot.fields, label)
+      : String(label || 'Authoring change');
+    stack.push({ text, signature: snapshot.signature, meta: snapshot.meta, label: description, capturedAt: Date.now() });
+    if (previous) currentRedoStackV1515(snapshot.meta.mode).length = 0; // Only a real edit branches the timeline.
+    if (stack.length > history.limit) stack.splice(0, stack.length - history.limit);
+    let retainedBytes = stack.reduce((total, item) => total + (item.text.length + item.signature.length) * 2, 0);
+    while (stack.length > 2 && retainedBytes > history.byteLimit) {
+      const removed = stack.shift();
+      retainedBytes -= (removed.text.length + removed.signature.length) * 2;
     }
     history.dirty = false;
     updateUndoButtonV1515();
     return true;
   } catch (error) {
-    log(`Undo snapshot skipped: ${error.message}`, 'warn');
+    history.dirty = false;
+    updateUndoButtonV1515();
+    log('History snapshot skipped: ' + error.message, 'warn');
     return false;
   }
 }
@@ -10575,12 +10658,40 @@ function queueUndoSnapshotV1515() {
 
 const baseScheduleAnimationProjectSaveV1515 = scheduleAnimationProjectSave;
 scheduleAnimationProjectSave = function() {
+  if (animationAuthor.undoHistory.restoring) return; // Never autosave intermediate restore steps or enqueue a new history entry.
   const result = baseScheduleAnimationProjectSaveV1515();
   queueUndoSnapshotV1515();
   return result;
 };
 
-async function restoreUndoSnapshotV1515(entry, undoneLabel) {
+async function restoreRigHistoryV1515(data) {
+  if (!data?.profiles?.characters || !data?.profiles?.creatures) throw new Error('Invalid rig history state.');
+  const actor = selectedAnimationActor();
+  const npcKey = actor?.source?.type === 'npc' ? characterRigProfileKey(actor.source) : null;
+  const oldAnatomy = npcKey ? animationAuthor.attachmentRigProfiles.characters[npcKey]?.anatomy : null;
+  const newAnatomy = npcKey ? data.profiles.characters[npcKey]?.anatomy : null;
+  const rebuild = npcKey && JSON.stringify(oldAnatomy) !== JSON.stringify(newAnatomy);
+  const petKind = actor && animationAuthor.actors.find(item => item.randomRigShoulderPreview && item.targetId === actor.id)?.source?.kind;
+  const selectedAnchor = animationAuthor.rig.selectedAnchor; // View choices do not belong to history.
+  animationAuthor.attachmentRigProfiles = structuredCloneSafe(data.profiles);
+  applyAttachmentRigAnatomyLibraryV1530();
+  for (const kind of Object.keys(animationAuthor.attachmentRigProfiles.creatures)) syncCreatureTransformGroundOffsetsFromRigV1544(kind);
+  for (const candidate of animationAuthor.actors) {
+    if (candidate.source?.type === 'npc') prepareGameplayRigProfile(candidate.source.appearance);
+    applyAttachmentRigProfileToActor(candidate);
+    if (candidate.source?.type === 'creature') applyCreatureSizeClass(candidate, candidate.creatureSizeClass, { announce: false, render: false });
+  }
+  if (rebuild) {
+    const rebuilt = await rebuildRigNpcForBodyScaleV1531(actor);
+    if (!rebuilt) throw new Error('Could not rebuild the restored species anatomy.');
+    if (petKind) await previewRandomRigShoulderPet(rebuilt, petKind); // Keep the same comparison pet after an anatomy-only rebuild.
+  }
+  animationAuthor.rig.selectedAnchor = selectedAnchor;
+  syncShoulderPetPreviewFacingV1548();
+  window.ProceduralHandFrameDriver?.syncNow?.();
+}
+
+async function restoreUndoSnapshotV1515(entry, actionLabel, verb = 'Undo') {
   const history = animationAuthor.undoHistory;
   const data = JSON.parse(entry.text);
   const meta = entry.meta || {};
@@ -10591,34 +10702,36 @@ async function restoreUndoSnapshotV1515(entry, undoneLabel) {
   clearTimeout(animationAuthor.saveTimer);
   animationAuthor.saveTimer = null;
   updateUndoButtonV1515();
-  restoreBatchPreviewV1514();
-  disposeBatchOffsetProxy();
   try {
+    restoreBatchPreviewV1514();
+    disposeBatchOffsetProxy();
     if (animationAuthor.mode !== meta.mode) await setAnimationAuthorMode(meta.mode);
-    if (meta.mode === 'rig') importAttachmentRigLibrary(data);
-    else if (meta.mode === 'single') await importSingleAvatarProjectData(data);
-    else await importAnimationProjectData(data, { fromAutosave: true });
-    animationAuthor.transformMode = meta.transformMode || animationAuthor.transformMode;
-    animationAuthor.transformSpace = meta.transformSpace || animationAuthor.transformSpace;
-    animationAuthor.editTarget = meta.editTarget || 'actor';
-    if (meta.multiPreset) setActiveMultiPresetV1514(meta.multiPreset, { save: false });
-    if (meta.selectedActorId && actorById(meta.selectedActorId)) selectAnimationActor(meta.selectedActorId);
-    setAnimationTime(Math.max(0, Math.min(animationAuthor.duration, Number(meta.currentTime) || 0)), { pause: true });
+    if (meta.mode === 'rig') await restoreRigHistoryV1515(data);
+    else {
+      if (meta.mode === 'single') await importSingleAvatarProjectData(data);
+      else await importAnimationProjectData(data, { fromAutosave: false });
+      animationAuthor.transformMode = meta.transformMode || animationAuthor.transformMode;
+      animationAuthor.transformSpace = meta.transformSpace || animationAuthor.transformSpace;
+      animationAuthor.editTarget = meta.editTarget || 'actor';
+      if (meta.multiPreset) setActiveMultiPresetV1514(meta.multiPreset, { save: false });
+      if (meta.selectedActorId && actorById(meta.selectedActorId)) selectAnimationActor(meta.selectedActorId);
+      setAnimationTime(Math.max(0, Math.min(animationAuthor.duration, Number(meta.currentTime) || 0)), { pause: true });
+    }
     renderAnimationModeChrome();
     renderAllAnimationUi();
     attachAnimationGizmo();
-    const message = `Undid ${undoneLabel || 'the most recent authored change'}.`;
+    const message = (verb === 'Redo' ? 'Redid ' : 'Undid ') + (actionLabel || 'the most recent authored change');
     setAnimationRecentChangeWithoutAutosaveV1514(message);
     captureAnimationModeState();
     try {
       const saved = animationAuthor.mode === 'rig' ? serializeAttachmentRigLibrary() : serializeAnimationProject();
       localStorage.setItem(ANIMATION_AUTHOR_STORAGE_KEYS[animationAuthor.mode], JSON.stringify(saved));
-    } catch (error) { log(`Undo autosave failed: ${error.message}`, 'warn'); }
+    } catch (error) { log('History autosave failed: ' + error.message, 'warn'); }
     setStatus(message, 'good');
     log(message);
   } catch (error) {
-    showOverlay('Undo failed', error.message, false);
-    setStatus(`Undo failed: ${error.message}`, 'bad');
+    showOverlay(verb + ' failed', error.message, false);
+    setStatus(verb + ' failed: ' + error.message, 'bad');
     log(error.stack || error.message, 'error');
     throw error;
   } finally {
@@ -10628,27 +10741,44 @@ async function restoreUndoSnapshotV1515(entry, undoneLabel) {
   }
 }
 
-async function undoAnimationAuthorV1515() {
+async function stepAnimationHistoryV1515(direction) {
   const history = animationAuthor.undoHistory;
-  if (history.restoring) return;
-  captureUndoSnapshotV1515({ force: true });
-  const stack = currentUndoStackV1515();
-  if (stack.length < 2) {
-    history.dirty = false;
+  if (history.restoring) return false;
+  captureUndoSnapshotV1515({ force: true }); // Flush a typed value before either shortcut.
+  const past = currentUndoStackV1515();
+  const future = currentRedoStackV1515();
+  const redo = direction === 'redo';
+  const action = redo ? future.at(-1) : past.length > 1 ? past.at(-1) : null;
+  const target = redo ? action : past.at(-2);
+  if (!action || !target) { setStatus(redo ? 'Nothing to redo.' : 'Nothing to undo.', 'warn'); return false; }
+  try {
+    await restoreUndoSnapshotV1515(target, action.label, redo ? 'Redo' : 'Undo');
+    // Move the cursor only after the asynchronous preview restoration succeeds.
+    if (redo) past.push(future.pop());
+    else future.push(past.pop());
+    // Import/render helpers may update diagnostic metadata. Adopt the restored state as the
+    // current cursor without creating a second, fake history action or invalidating Redo.
+    const restored = undoSnapshotDataV1515();
+    const current = past.at(-1);
+    current.text = JSON.stringify(restored.data);
+    current.signature = restored.signature;
+    current.meta = restored.meta;
     updateUndoButtonV1515();
-    setStatus('Nothing to undo yet.', 'warn');
-    return;
+    return true;
+  } catch (error) {
+    updateUndoButtonV1515();
+    return false; // The failure is visible in the editor; neither stack was advanced.
   }
-  const current = stack.pop();
-  const previous = stack.at(-1);
-  await restoreUndoSnapshotV1515(previous, current.label);
 }
+
+function undoAnimationAuthorV1515() { return stepAnimationHistoryV1515('undo'); }
+function redoAnimationAuthorV1515() { return stepAnimationHistoryV1515('redo'); }
 
 const baseAnimationUiTemplateV1515 = animationUiTemplate;
 animationUiTemplate = function() {
   return baseAnimationUiTemplateV1515().replace(
     '<button id="maaNewBtn" class="secondary">New</button>',
-    '<button id="maaUndoBtn" class="secondary" disabled aria-label="Undo most recent authoring change">↶ Undo</button><button id="maaNewBtn" class="secondary">New</button>'
+    '<button id="maaUndoBtn" class="secondary maaHistoryBtn" disabled><b>↶ Undo · Ctrl+Z</b><span class="maaHistoryDetail">No edit to undo</span></button><button id="maaRedoBtn" class="secondary maaHistoryBtn" disabled><b>↷ Redo · Ctrl+Y</b><span class="maaHistoryDetail">No edit to redo</span></button><button id="maaNewBtn" class="secondary">New</button>'
   );
 };
 
@@ -10657,12 +10787,24 @@ prepareMultiAvatarAnimationAuthor = function() {
   const result = basePrepareMultiAvatarAnimationAuthorV1515();
   document.title = 'Hobunji Animation Author V15.23';
   $('maaUndoBtn')?.addEventListener('click', undoAnimationAuthorV1515);
+  $('maaRedoBtn')?.addEventListener('click', redoAnimationAuthorV1515);
   window.addEventListener('keydown', event => {
-    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'z' && !(event.target instanceof Element && event.target.matches('input[type="text"], textarea'))) {
-      event.preventDefault();
-      undoAnimationAuthorV1515();
-    }
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.repeat) return;
+    const key = event.key.toLowerCase();
+    if (key !== 'z' && key !== 'y') return;
+    if (event.target instanceof Element && event.target.closest('textarea, [contenteditable="true"], input:not([type="number"]):not([type="range"])')) return; // Preserve native text editing, not numeric rig controls.
+    event.preventDefault();
+    if (key === 'y' || event.shiftKey) redoAnimationAuthorV1515();
+    else undoAnimationAuthorV1515();
   });
+  // Separate consecutive pointer/focus interactions even if they occur inside the debounce window.
+  const flushHistoryBoundary = event => {
+    if (event.target instanceof Element && event.target.closest('#maaUndoBtn, #maaRedoBtn')) return;
+    if (!animationAuthor.undoHistory.restoring && (animationAuthor.undoHistory.dirty || !currentUndoStackV1515().length))
+      captureUndoSnapshotV1515({ force: true });
+  };
+  window.addEventListener('pointerdown', flushHistoryBoundary, true);
+  window.addEventListener('focusin', flushHistoryBoundary, true);
   updateUndoButtonV1515();
   return result;
 };
@@ -10679,7 +10821,9 @@ setAnimationAuthorMode = async function(mode) {
 const baseLoadSourceV1515 = loadSource;
 loadSource = async function(...args) {
   const result = await baseLoadSourceV1515(...args);
-  for (const stack of Object.values(animationAuthor.undoHistory.byMode)) stack.length = 0;
+  clearTimeout(animationAuthor.undoHistory.captureTimer);
+  animationAuthor.undoHistory.captureTimer = null;
+  for (const stack of [...Object.values(animationAuthor.undoHistory.byMode), ...Object.values(animationAuthor.undoHistory.redoByMode)]) stack.length = 0;
   animationAuthor.undoHistory.dirty = false;
   captureUndoSnapshotV1515({ force: true, label: animationAuthor.recentChange || 'Loaded project' });
   updateUndoButtonV1515();
