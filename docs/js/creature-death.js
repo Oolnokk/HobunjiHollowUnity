@@ -311,14 +311,15 @@
     c._pitLootRest=rest;
     const floor=actorFloor(c),pit=window.DynamicSurfaces?.pointInPit?.(x,z,0,floor); // Capture the basin before the hostile movement owner clears support.
     c._pitLootBottomY=Number.isFinite(pit?.record?.bottomY)?pit.record.bottomY:floor-8;
+    c._pitLootOriginX=prevX;c._pitLootOriginY=prevY; // The last supported point supplies the authored fall direction.
     deathDebug.lastPitLoot.phase='prepared';
     return true;
   }
   function showPitLootBag(c) {
     const rest=c._pitLootRest,avatar=c.avatarRef,THREE=window.THREE; // Existing corpse registry owns marker lifetime.
-    if(!rest||!avatar?.group)return false;
-    if(avatar.isPitLootBag)return true;
-    const parent=avatar.group.parent||c.scene||deps.getDefaultScene?.(); // Preserve scene ownership.
+    if(!rest)return false;
+    if(avatar?.isPitLootBag)return true;
+    const parent=avatar?.group?.parent||c.scene||deps.getDefaultScene?.(); // Preserve scene ownership.
     if(!parent?.add||!THREE?.Group||!THREE?.Sprite||!THREE?.TextureLoader||!deps.disposeCreaturePresentation)return false;
     const texture=new THREE.TextureLoader().load('assets/objectsprites/pouch.png'); // Authored seed pouch.
     const png=window.HobunjiSpritePngSurface;
@@ -349,6 +350,12 @@
     const endY=Math.min(startY-0.5,bottom+halfHeight*0.12); // Fall to the actual hazard bed, never upward.
     c._pitDeathFall={startY,endY,rotX:Number(grp.rotation.x)||0,rotY:Number(grp.rotation.y)||0,rotZ:Number(grp.rotation.z)||0}; // Transient presentation only.
     c.state='dying';c.health=0;c.deathRecorded=false;c.deathHadImpulse=true;c.deathT=0;
+    // Transfer from the living reaction owner before its render-rescue hook can animate this dead actor.
+    window.ImpactRagdollPlayback?.stopCreature?.(c);
+    window.ImpactRagdollPlayback?.clearCreatureHookPose?.(c);
+    window.TzatzulFlightRuntime?.settleDeadFlight?.(c);
+    c.deathDirection=_impactDirection(c,c._pitLootOriginX,c._pitLootOriginY);
+    c.deathRecorded=(window.ImpactRagdollPlayback?.startCreatureDeath?.(c,c.deathDirection)||0)>0;
     c.deathDurationS=Math.sqrt(2*(startY-endY)/PIT_FALL_GRAVITY);
     grp.position.set(c.x/deps.TILE,startY,c.y/deps.TILE); // The hostile has already crossed the platform edge.
     if(c.groundShadow)c.groundShadow.visible=false; // Do not leave a shadow floating at the old platform.
@@ -360,20 +367,28 @@
     const fall=c._pitDeathFall,grp=c.avatarRef?.group; // Reuse the live rig; no per-frame allocation or support scan.
     if(!grp)return settlePitLoot(c);
     grp.position.set(c.x/deps.TILE,fall.startY+(fall.endY-fall.startY)*t*t,c.y/deps.TILE);
-    grp.rotation.set(fall.rotX,fall.rotY,fall.rotZ+Math.PI*0.5*t);
+    if(c.deathRecorded)window.ImpactRagdollPlayback.sampleCreatureDeath(c,t);
+    else grp.rotation.set(fall.rotX,fall.rotY,fall.rotZ+Math.PI*0.5*t);
     if(t>=1)return settlePitLoot(c);
   }
   function settlePitLoot(c) {
     const p=c._pitLootRest;
-    c._pitDeathFall=null;c._pitLootBottomY=undefined;
+    c._pitDeathFall=null;c._pitLootBottomY=undefined;c._pitLootOriginX=undefined;c._pitLootOriginY=undefined;
     if(deathDebug.lastPitLoot?.creature===c.id)deathDebug.lastPitLoot.phase='settled';
     c.x=p.x;c.y=p.y;c.corpseCol=p.col;c.corpseRow=p.row;
     c.state='corpse';c.health=0;c.deathRecorded=false;c.keepCorpseAfterLoot=false;c.deathHadImpulse=false;
     c.deathSurfaceY=p.surfaceY;commitCorpseFloor(c); // The loot bag retains its actual recovery floor.
     activeDyingCorpses.delete(c);deps.corpseObjects.add(c);
-    try{
-      if(!showPitLootBag(c)&&c.avatarRef?.group)c.avatarRef.group.position.set(p.x/deps.TILE,p.surfaceY+(Number(c.halfHeight)||0.3)*0.12,p.y/deps.TILE);
-    }catch(error){console.warn('[CreatureDeath] pit loot bag visual failed',error);}
+    // Retire all pose owners before disposing their rig, even after a partial animation failure.
+    try{window.ImpactRagdollPlayback?.stopCreature?.(c);window.ImpactRagdollPlayback?.stopCreatureDeath?.(c);}
+    catch(error){console.warn('[CreatureDeath] pit pose release failed',error);}
+    try{if(showPitLootBag(c))return true;}
+    catch(error){console.warn('[CreatureDeath] pit loot bag visual failed',error);}
+    const grp=c.avatarRef?.group; // Keep the loot visible and reachable if the bag's renderer is unavailable.
+    if(grp){
+      grp.position.set(p.x/deps.TILE,p.surfaceY+(Number(c.halfHeight)||0.3)*0.12,p.y/deps.TILE);
+      grp.rotation.set(0,Number(c.groupRot)||0,Math.PI/2);grp.visible=true;
+    }
     return true;
   }
   function canInteractWithLootBag(c) {
@@ -577,7 +592,8 @@
       try {
         if (!(Number.isFinite(c.deathDurationS) && c.deathDurationS > 0 && Number.isFinite(c.deathT))) throw new Error('Invalid death animation clock');
         const outsideArea = c.areaId !== currentArea; // Finish offscreen falls at their final pose instead of retaining them forever.
-        c.deathT = outsideArea ? c.deathDurationS : Math.min(c.deathDurationS, c.deathT + Math.max(0, Number(dt) || 0));
+        const step=Math.max(0,Number(dt)||0); // A long frame must not skip the entire visible pit fall.
+        c.deathT = outsideArea ? c.deathDurationS : Math.min(c.deathDurationS, c.deathT + (c._pitDeathFall?Math.min(step,0.1):step));
         const t = Math.min(1, c.deathT / c.deathDurationS);
         if(c._pitDeathFall){updatePitFall(c,t);continue;} // Only pending pit deaths use the vertical fall path.
         const eased = 1 - Math.pow(1 - t, 2); // Short grounded slide; no ballistic arc.
