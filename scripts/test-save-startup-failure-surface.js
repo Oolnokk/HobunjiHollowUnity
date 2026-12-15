@@ -194,6 +194,7 @@ async function savedPortraitDecorationRegression() {
   const window = {
     loadPortraitCosmetics: async () => ({ optionCache: configs }),
     isPortraitMaskCosmeticId: id => id === 'festivalmask_grehlr',
+    canonicalRiverlandKasaId: id => id, // Production alias resolver returns unchanged IDs for ordinary garments.
     PatternLibrary: { getById: () => ({ id: 'wrong-character' }) },
     _imageForTint: image => image,
     renderProfile: async (_canvas, profile, options) => { calls.push({ profile, options }); },

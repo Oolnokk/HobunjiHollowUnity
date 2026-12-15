@@ -156,7 +156,8 @@
     const optionCache = cosmetics?.optionCache;
     const none = optionCache?.get('none') || { id: 'none', tintSlot: null, layers: [] };
     const rawId = item?.baseCosmeticId || item?.cosmeticId; // Older crafted snapshots may carry only the unique loom ID.
-    const cosmeticId = window.canonicalRiverlandKasaId?.(rawId) || (typeof rawId === 'string' ? rawId.split('#loom:')[0] : rawId);
+    const baseId = typeof rawId === 'string' ? rawId.split('#loom:')[0] : rawId; // Strip instance suffix before the alias resolver, which returns unchanged non-Kasa IDs.
+    const cosmeticId = window.canonicalRiverlandKasaId?.(baseId) || baseId;
     if (!cosmeticId || !optionCache) return none;
 
     const catalog = window.SCRATCHBONES_CONFIG?.game?.account?.shopCatalog || [];
