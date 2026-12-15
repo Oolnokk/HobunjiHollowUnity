@@ -1384,7 +1384,8 @@
         const nextY = c.y + (Number(c.proneThrowVY) || 0) * throwDt;
         const throwVX = Number(c.proneThrowVX) || 0, throwVY = Number(c.proneThrowVY) || 0; // Preserved until the shared collision resolver has measured the lost travel.
         const pitStartX=c.x,pitStartY=c.y; // Last supported throw origin for loot recovery.
-        const swept = sweepKnockbackMotion(c, nextX, nextY, TILE * 0.32, throwVX, throwVY, (x, y) => canOccupyCreatureGround(x, y, TILE * 0.32));
+        const swept = sweepKnockbackMotion(c, nextX, nextY, TILE * 0.32, throwVX, throwVY, (x, y) => canOccupyCreatureGround(x, y, TILE * 0.32),true);
+        if(swept.trapCaptured)return true; // Trap has already resolved the shove and centered its target.
         c.x = swept.x; c.y = swept.y;
         if(checkCreaturePitDeath(c,pitStartX,pitStartY))return true;
         if (swept.blockedX || swept.blockedY) {
@@ -4001,7 +4002,10 @@
         return true;
       }
 
-      function sweepKnockbackMotion(entity, desiredX, desiredY, radiusPx, velocityX, velocityY, ordinaryCanOccupy) {
+      function stopKnockbackAtTrap(tactics,entity,accepted) {
+        return tactics.interceptKnockback(entity,accepted.x,accepted.y)?{x:entity.x,y:entity.y,trapCaptured:true}:accepted;
+      }
+      function sweepKnockbackMotion(entity, desiredX, desiredY, radiusPx, velocityX, velocityY, ordinaryCanOccupy, trapSweep=false) {
         const air = entity?._knockbackLedgeAir;
         const skeeriY = entity?.isRuinSkeeri ? entity.shaftSupportY : null; // Own story, not the player's.
         const occupancy = air
@@ -4014,8 +4018,10 @@
         let swept = sweptMove(entity.x, entity.y, desiredX, desiredY, occupancy, true);
         const fireHazards = window.BurningEntityHazards; // Fire contacts must preempt a future ledge transition if a burning body lies before that edge.
         const hazardWorld = { area: currentArea, player, hostileObjects, companionObjects, animalObjects, corpseObjects }; // Shared by the ground and airborne sweep probes.
+        const trapTactics=trapSweep&&!air&&window.BattleTactics?.hasTrap?.()?window.BattleTactics:null; // Only hostile forced-motion owners opt in; no player or companion sweep cost.
         if (!air && (swept.blockedX || swept.blockedY)) {
           const beforeLedge = fireHazards?.resolveSweptImpact?.(entity, desiredX, desiredY, radiusPx, TILE, hazardWorld, swept);
+          if(trapTactics){const contact=stopKnockbackAtTrap(trapTactics,entity,beforeLedge||swept);if(contact.trapCaptured)return contact;}
           if (beforeLedge?.knockbackDescriptorOverride?.fireHazard === true) return beforeLedge; // Never start a ledge fall after an earlier fire impact.
           if (Number.isFinite(skeeriY)) return swept; // Flat terrain ledge transit cannot override a height-aware Skeeri collision.
           if (tryStartKnockbackLedgeTransit(entity, swept, radiusPx, velocityX, velocityY)) {
@@ -4031,7 +4037,8 @@
         }
         // Ordinary walking remains non-solid to other actors. Only a forced shove into
         // an actively burning actor or corpse acquires the shared Fire Hazard impact profile.
-        return fireHazards?.resolveSweptImpact?.(entity, desiredX, desiredY, radiusPx, TILE, hazardWorld, swept) || swept;
+        const accepted=fireHazards?.resolveSweptImpact?.(entity, desiredX, desiredY, radiusPx, TILE, hazardWorld, swept) || swept;
+        return trapTactics&&!entity._knockbackLedgeAir?stopKnockbackAtTrap(trapTactics,entity,accepted):accepted;
       }
 
       function beginKnockbackLedgeFall(entity) {
@@ -7440,7 +7447,7 @@
         // silently false rather than throwing, and c.x/c.y would end up
         // permanently NaN with nothing downstream ever catching it directly.
         if (!Number.isFinite(tx) || !Number.isFinite(ty)) { c.vx = 0; c.vy = 0; return false; }
-        if (c._knockbackLedgeFall) return false; // The existing fall integrator exclusively owns movement until landing.
+        if (c._knockbackLedgeFall || c._battleTrapHeld || c._enemyDodge?.source==='beast-trap') return false; // Exclusive motion owners must not be overwritten by ordinary locomotion.
         // One central navigation entry for herds, prey, companions and
         // returning wildlife. The route graph prevents shortcutting vertically.
         const heavyMoveMul = window.ResourceSystem?.timedDebuffModifier?.(c, 'moveSpeed') ?? 1; // Heavy affects both cliff-route approaches and ground motion.
@@ -7509,6 +7516,14 @@
           }
         } else if (c._collisionRepositionDebug?.active) {
           c._collisionRepositionDebug.active = false;
+        }
+        // Test the accepted ground stride, not a desired path through an obstacle. Inactive traps cost one boolean check.
+        if(moved>0&&window.BattleTactics?.hasTrap?.()){
+          const endX=c.x,endY=c.y; // Preserve the terrain-approved endpoint when no trap is encountered.
+          c.x=prevX;c.y=prevY;
+          const trapResult=window.BattleTactics.interceptWalk(c,endX,endY);
+          if(trapResult){c.vx=c.vy=0;return true;} // Both results consume this AI movement request.
+          c.x=endX;c.y=endY;
         }
         // A blocked axis must not advertise a phantom movement direction to the shared animation rig.
         const resolvedVelocity = dt > 0 && (motion?.wind || localRoute || blockedX || blockedY || step < effectiveSpeed * dt); // Arrival and collision steps must not exaggerate movement speed.
@@ -8739,7 +8754,7 @@
             // as ordinary knockback. ImpactRagdollPlayback simultaneously
             // drives the quarter-turned animal/bandit breakThrow pose.
             advanceCreatureProneThrow(c, entityDt);
-            if(c._deathTransitionStarted)continue;
+            if(c._deathTransitionStarted||c._battleTrapHeld)continue;
             if (proneRecoveryReady(c) && !(c.proneThrowT > 0) && !c._knockbackLedgeFall) beginCreatureSomersaultRecovery(c, targetPlayer);
           } else if (c.knockbackT > 0) {
             // Reeling from a hit; let the impulse play out before resuming AI.
@@ -8752,7 +8767,8 @@
             const knockbackVX = c.knockbackVX, knockbackVY = c.knockbackVY; // Preserved until collision deficit/profile resolution completes.
             const nkx = c.x + knockbackVX * knockbackDt, nky = c.y + knockbackVY * knockbackDt;
             const pitStartX=c.x,pitStartY=c.y; // Last supported knockback origin.
-            const ckSwept = sweepKnockbackMotion(c, nkx, nky, TILE * 0.32, knockbackVX, knockbackVY, (x, y) => canOccupyCreatureGround(x, y, TILE * 0.32));
+            const ckSwept = sweepKnockbackMotion(c, nkx, nky, TILE * 0.32, knockbackVX, knockbackVY, (x, y) => canOccupyCreatureGround(x, y, TILE * 0.32),trapActive);
+            if(ckSwept.trapCaptured){if(!c._deathTransitionStarted)updateCreatureMesh(c,entityDt,c.facing);continue;}
             c.x = ckSwept.x; c.y = ckSwept.y;
             if(checkCreaturePitDeath(c,pitStartX,pitStartY))continue;
             if (ckSwept.blockedX || ckSwept.blockedY) {
@@ -8823,7 +8839,7 @@
                   aimAngle = Math.atan2(pdy, pdx);
                   moving = moveRunningChargePursuit(c, prey, pdist, entityDt, true);
                   const triggerRangePx = def.attackRangePx || TILE * 0.85;
-                  if (!def.acceleratingCharge && pdist <= triggerRangePx && c.attackCooldownT <= 0) {
+                  if (!c._battleTrapHeld&&!c.dodging&&!def.acceleratingCharge && pdist <= triggerRangePx && c.attackCooldownT <= 0) {
                     if (defensiveKick && !isCreatureSwimming(c) && c.stamina >= def.attackStaminaCost) {
                       const attackCtx = window.Combat.animalAttacks.fundSpecialBase(c,'rearKick',{target:prey},def.attackStaminaCost,'rear kick'); // Snapshot the complete named attack's funding threshold.
                       c.attackCooldownT = def.attackCooldownS || 1.0;
@@ -8905,7 +8921,7 @@
                 const triggerRangePx = isRangedDrenkirra
                   ? TILE * (window.HobunjiDrenkirraPellet.tuning.PROJECTILE_RANGE_TILES * 0.92)
                   : (window.HobunjiGrehlrStink?.attackTriggerRangePx(c, creatureAimColliderReachPx(c), TILE) ?? creatureAimColliderReachPx(c));
-                if (dist > triggerRangePx || c.attackCooldownT > 0 || c.stamina < def.attackStaminaCost || isCreatureSwimming(c)) return false;
+                if (c._battleTrapHeld||c.dodging||dist > triggerRangePx || c.attackCooldownT > 0 || c.stamina < def.attackStaminaCost || isCreatureSwimming(c)) return false;
                 const alignment = enemyAttackAlignment(c, targetPlayer, entityDt); // Delays the named attack until the shared cone turn is complete.
                 if (!alignment.eligible || !alignment.aligned) {
                   if (alignment.eligible) c.facing = alignment.nextFacing;
@@ -8933,7 +8949,7 @@
               // via aimAngle above) rather than the bite's short flat range.
               const pounceCapable = def.attacks?.includes('pounce');
               const triggerRangePx = pounceCapable ? creatureAimColliderReachPx(c) : Math.max(def.attackRangePx, Number(def.chargeEngageRangePx) || 0); // A running charge may commit before entering its actual hit cone.
-              if (distToPlayer <= triggerRangePx && runningChargeCanCommit(c, distToPlayer) && c.attackCooldownT <= 0 && c.stamina >= def.attackStaminaCost && !isCreatureSwimming(c)) {
+              if (!c._battleTrapHeld&&!c.dodging&&distToPlayer <= triggerRangePx && runningChargeCanCommit(c, distToPlayer) && c.attackCooldownT <= 0 && c.stamina >= def.attackStaminaCost && !isCreatureSwimming(c)) {
                 const alignment = enemyAttackAlignment(c, targetPlayer, entityDt); // Same transient pre-windup alignment used by bandits and the player.
                 if (!alignment.eligible || !alignment.aligned) {
                   if (alignment.eligible) { c.facing = alignment.nextFacing; aimAngle = alignment.nextFacing; }
@@ -9143,6 +9159,7 @@
             // specific direction to look, so settle broadside to the camera.
             aimAngle = moving ? Math.atan2(c.vy, c.vx) : idleCreatureAimAngle(c.groupRot);
           }
+          if(c._battleTrapHeld){if(!c._deathTransitionStarted)updateCreatureMesh(c,entityDt,c.facing);continue;} // Capture this frame owns the rest of the actor update.
           // Passive livestock keep their useful movement state, but when the
           // player comes within approach range they turn their head toward
           // the character's face. If they are settled (grazing/drinking or
@@ -34805,23 +34822,6 @@
         }
       }
 
-      // Generic owner offensive stats only: traps are independent of the currently held weapon or its attack category.
-      function trapImpactModifiers(){
-        const P=window.PerkSystem,R=window.ResourceSystem,T=window.TrinketSystem,A=window.AlchemySystem;
-        const grouped=typeof T?.combinedStatMultiplier==='function',opts=grouped?{trinketAttackPerksApplied:true}:{};
-        const gear=keys=>grouped?T.combinedStatMultiplier(player,keys):1;
-        const raw=(window.SkillSystem?.attackMultiplier?.()??1)*(A?.getOutgoingDamageMultiplier?.()??1)*(P?.combatDamageMultiplier?.(opts)??1)*(R?.timedDebuffModifier?.(player,'outgoingDamage')??1);
-        const health=raw*gear(['outgoingHealthDamage','perk:empowerRawDamage']);
-        const footing=raw*(A?.getFootingDamageMultiplier?.()??1)*(P?.footingDamageMultiplier?.(opts)??1)*gear(['outgoingFootingDamage','perk:empowerRawDamage','perk:increaseFootingDamage']);
-        const familyPerk={damage:'empowerDamageEffects',control:'empowerControlEffects',offensiveDebuff:'empowerOffensiveDebuffs',defensiveDebuff:'empowerDefensiveDebuffs'};
-        const afflictionMultipliers={}; // Collision-specific family perks; do not invent afflictions absent from the bladed profile.
-        for(const id of ['shatteredStamina','bruisedHealth','bleedingHealth','woundedStamina','burningHealth']){
-          const perk=familyPerk[R?.AFFLICTIONS?.[id]?.family];
-          afflictionMultipliers[id]=(1+(perk?(P?.purchasedRank?.('combat',perk)??0)*.12:0))*gear(perk?['outgoingAffliction','perk:'+perk]:['outgoingAffliction']);
-        }
-        const afflictionMultiplier=(R?.planarAmountMultiplier?.(player,'temperedFooting')??1)*(R?.timedDebuffModifier?.(player,'outgoingAfflictionPower')??1);
-        return {damageMultiplier:health,footingMultiplier:footing,afflictionMultiplier,afflictionMultipliers};
-      }
       window.BattleTactics?.init({
         THREE,TILE,getPlayer:()=>player,getCurrentArea:()=>currentArea,getActiveScene:window.GridTileAccessors.getActiveScene,
         currentWeaponKey,getWeaponDefinition:key=>TOOL_ITEM_DEFS[key],getGearInventory:()=>gearInventory,saveGearInventory, getCombatInputMode:()=>heldMode==='tool'?activeTool:null, getRangedFlaskIcon:()=>window.AlchemySystem?.RECIPE_DEFS?.[gearInventory?.rangedFlaskLoadout?.[gearInventory?.rangedFlaskSelected??0]]?.icon,
@@ -34855,20 +34855,22 @@
         },
         resolveFall:(actor,drop,credit)=>window.HobunjiCliffFallImpact?.resolve?.(actor,{dropWorld:drop,dropTiers:window.FallSystem?.dropTiers?.(drop)??drop/PLATEAU_UNIT,dirX:0,dirY:0,popupCredit:credit,preserveKnockback:credit===true}), // A transferred impact must not consume the normal attack's wall-collision receipt.
         canPlaceTrap:(x,y)=>canPlayerOccupy(x,y)&&Math.abs(activeSurfaceYAtWorld(x/TILE,y/TILE)-activeSurfaceYAtWorld(player.x/TILE,player.y/TILE))<.25,
+        tryTrapDodge:(c,x,y,radius)=>window.EnemyDodge?.tryTrapDodge?.(c,x,y,radius)===true,
+        canPullToTrap:(c,x,y,tx,ty)=>creatureCanEnterTile(c.def,tx,ty,x,y,c)&&creatureLocalSegmentClear(c,x,y,tx,ty), // No pull through terrain or between inaccessible surfaces.
         stopTrappedActor:c=>{
-          window.Combat?.telegraph?.cancel?.(c);window.Combat?.animalAttacks?.cancel?.(c);window.Combat?.cancelStagedForAttacker?.(c);
+          window.EnemyDodge?.cancel?.(c);window.Combat?.telegraph?.cancel?.(c);window.Combat?.animalAttacks?.cancel?.(c);window.Combat?.cancelStagedForAttacker?.(c);
           c._banditAction?.cancel?.();c._banditAction=null;window.BanditCombat?.cancelLunge?.(c);window.RangedWeapons?.cancelBanditAction?.(c);
           const impact=window.KnockbackCollisionImpact;
           if(c._knockbackCollisionImpact){
-            const descriptor={kind:'metal',label:'Beast Trap',bladedHazard:true,footingHazard:true};
+            const descriptor={kind:'metal',label:'Beast Trap',bladedHazard:true};
             const a=Math.atan2(c.knockbackVY||c.proneThrowVY||0,c.knockbackVX||c.proneThrowVX||0);
-            impact?.resolve?.(c,descriptor,TILE,knockbackImpactHooks(c,descriptor,-Math.cos(a),-Math.sin(a)),{...trapImpactModifiers(),popupCredit:true});
+            impact?.resolve?.(c,descriptor,TILE,knockbackImpactHooks(c,descriptor,Math.cos(a),Math.sin(a)),{popupCredit:true}); // Same collision-facing direction as an ordinary sharp wall.
           }
-          c.vx=c.vy=c.knockbackVX=c.knockbackVY=c.knockbackT=c.proneThrowT=0;impact?.cancel?.(c);
+          c.vx=c.vy=c.knockbackVX=c.knockbackVY=c.knockbackT=c.proneThrowT=c.proneThrowVX=c.proneThrowVY=0;impact?.cancel?.(c);
         },
         resolveTrapImpact:(c,descriptor,strength,fromX,fromY,credit)=>{
           const angle=Math.atan2(c.y-fromY,c.x-fromX);
-          return window.KnockbackCollisionImpact?.resolveStrength?.(c,descriptor,strength,TILE,knockbackImpactHooks(c,descriptor,Math.cos(angle),Math.sin(angle)),{...trapImpactModifiers(),mode:'beast-trap',popupCredit:true});
+          return window.KnockbackCollisionImpact?.resolveStrength?.(c,descriptor,strength,TILE,knockbackImpactHooks(c,descriptor,Math.cos(angle),Math.sin(angle)),{mode:'beast-trap',popupCredit:true});
         },
         onActivated:id=>interruptBandagingForAction('battle-tactic:'+id),
       });
