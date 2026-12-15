@@ -10692,11 +10692,14 @@ scheduleAnimationProjectSave = function() {
 async function restoreRigHistoryV1515(data) {
   if (!data?.profiles?.characters || !data?.profiles?.creatures) throw new Error('Invalid rig history state.');
   const actor = selectedAnimationActor();
-  const npcKey = actor?.source?.type === 'npc' ? characterRigProfileKey(actor.source) : null;
+  const selectedPet = actor?.randomRigShoulderPreview ? actor : null; // The active actor may now be the attached animal.
+  const carrier = selectedPet ? animationAuthor.actors.find(item => item.id === selectedPet.targetId) : actor;
+  const npcKey = carrier?.source?.type === 'npc' ? characterRigProfileKey(carrier.source) : null;
   const oldAnatomy = npcKey ? animationAuthor.attachmentRigProfiles.characters[npcKey]?.anatomy : null;
   const newAnatomy = npcKey ? data.profiles.characters[npcKey]?.anatomy : null;
   const rebuild = npcKey && JSON.stringify(oldAnatomy) !== JSON.stringify(newAnatomy);
-  const petKind = actor && animationAuthor.actors.find(item => item.randomRigShoulderPreview && item.targetId === actor.id)?.source?.kind;
+  const pet = carrier && animationAuthor.actors.find(item => item.randomRigShoulderPreview && item.targetId === carrier.id); // Preserve the comparison animal and selection across carrier rebuilds.
+  const petKind = pet?.source?.kind;
   const selectedAnchor = animationAuthor.rig.selectedAnchor; // View choices do not belong to history.
   animationAuthor.attachmentRigProfiles = structuredCloneSafe(data.profiles);
   applyAttachmentRigAnatomyLibraryV1530();
@@ -10707,9 +10710,17 @@ async function restoreRigHistoryV1515(data) {
     if (candidate.source?.type === 'creature') applyCreatureSizeClass(candidate, candidate.creatureSizeClass, { announce: false, render: false });
   }
   if (rebuild) {
-    const rebuilt = await rebuildRigNpcForBodyScaleV1531(actor);
+    const rebuilt = await rebuildRigNpcForBodyScaleV1531(carrier);
     if (!rebuilt) throw new Error('Could not rebuild the restored species anatomy.');
-    if (petKind) await previewRandomRigShoulderPet(rebuilt, petKind); // Keep the same comparison pet after an anatomy-only rebuild.
+    if (petKind) {
+      const restoredPet = await previewRandomRigShoulderPet(rebuilt, petKind);
+      if (restoredPet) {
+        restoredPet.shoulderGripPoseChoiceV1549 = pet.shoulderGripPoseChoiceV1549 || 'perched';
+        restoredPet.previewShoulderFacingInward = pet.previewShoulderFacingInward === true;
+        if (pet.creatureSizeClass) applyCreatureSizeClass(restoredPet, pet.creatureSizeClass, { announce: false, render: false });
+        if (selectedPet) selectAnimationActor(restoredPet.id);
+      }
+    }
   }
   animationAuthor.rig.selectedAnchor = selectedAnchor;
   syncShoulderPetPreviewFacingV1548();
