@@ -163,3 +163,35 @@ editor.setAnim({ style: 'ranged', sequence: 'attack', windupFrac: 0.2, strikeFra
 const rangedSample = SAP.samplePose(SAP.createSample(), rangedAttack, SAP.STYLE_NEUTRAL_POSE.ranged, 0.4, 0.2, 0.6, 0.72, 1, 1, 'attack', 0.25, 0, 0.15);
 assert(Math.abs(rangedSample.x - 0.25) < 1e-9, 'ranged Attack timeline bypasses even an imported body-clear hint');
 assert(Math.abs(editor.poseAt(0.4).pose.x - rangedSample.x) < 1e-9);
+
+// Opposite-state bow recovery uses the shared timeline, including all seven
+// authored channels. Exercise the actual editor selector with paired presets.
+const rangedPresetRows = html.split('\n').filter(line => /id: '(crossbow|scatterbow)_(load|fire)'/.test(line) && line.includes("style: 'ranged'")).map(line => {
+  const start = html.indexOf(line);
+  return html.slice(start, html.indexOf('\n', start + line.length + 1)).trim().replace(/,$/, '');
+});
+assert.equal(rangedPresetRows.length, 4);
+vm.runInContext('const TOOL_PRESETS = [' + rangedPresetRows.join(',') + '];\n' + wholeFunction('rangedPreviewReturnNeutral') + '\n' +
+  'globalThis.__bowPresets = TOOL_PRESETS; globalThis.__bowReturn = rangedPreviewReturnNeutral;', sandbox);
+assert.equal(sandbox.__bowReturn('heavy_idle'), null);
+for (const preset of sandbox.__bowPresets) {
+  const paired = sandbox.__bowReturn(preset.id);
+  assert.ok(paired, preset.id + ' has an opposite neutral');
+  assert.notEqual(paired.bodyYaw, preset.neutral.bodyYaw);
+  const poses = { neutral: preset.neutral, windup: preset.windup, strike: preset.strike };
+  editor.setAnim({ style: 'ranged', sequence: preset.sequence, windupFrac: preset.windupFrac,
+    strikeFrac: preset.strikeFrac, holdFrac: preset.holdFrac, poses, returnNeutral: paired });
+  for (let step = 0; step <= 100; step++) {
+    const t = step / 100;
+    const { pose } = editor.poseAt(t);
+    const expected = SAP.samplePose(SAP.createSample(), { ...poses, returnNeutral: paired }, SAP.STYLE_NEUTRAL_POSE.ranged,
+      t, preset.windupFrac, preset.strikeFrac, preset.holdFrac, 1, 1, preset.sequence);
+    for (const key of SAP.POSE_KEYS) {
+      const actual = ['pitch', 'yaw', 'roll', 'bodyYaw'].includes(key) ? pose[key] * Math.PI / 180 : pose[key];
+      const target = ['pitch', 'yaw', 'roll', 'bodyYaw'].includes(key) ? expected[key + 'Rad'] : expected[key];
+      assert.ok(Math.abs(actual - target) < 1e-9, preset.id + ' @' + t + ' ' + key);
+    }
+  }
+  for (const key of SAP.POSE_KEYS) assert.ok(Math.abs(editor.poseAt(1).pose[key] - paired[key]) < 1e-9);
+}
+console.log('crossbow and scatterbow editor recovery matches runtime for 404 sampled frames');
