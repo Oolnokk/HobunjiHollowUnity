@@ -53,7 +53,7 @@ assert.strictEqual(profiles.characters['mao-ao::female'].anatomy.portraitScale, 
 assert.strictEqual(profiles.characters['mashtzarr::male'].anatomy.portraitScale, 1.18, 'latest authored Mashtzarr male body scale must remain authoritative');
 assert.strictEqual(profiles.characters['engh-sho::male'].anchors.shoulderPerch.position.y, 0.7000103424366998, 'November 14 authored Engh-sho perch matches the right-hand shoulder target');
 
-// Shoulder-pet scales are fixed values based ONLY on the final adult world-space
+// Legacy shoulder-pet reference values are based ONLY on the final adult world-space
 // portrait-plane dimensions. They must not inherit the unrelated attack-orbit scale.
 const authoredPerchScales = { // Fixed canonical per-gender scales from the Mao-ao male world-portrait reference.
   'tletingan::male': 0.957582, 'tletingan::female': 1.016629,
@@ -67,7 +67,7 @@ const serializedSnapshot = snapshotSource.match(/const OVERRIDES = (\{.*?\});\s*
 assert(serializedSnapshot, 'latest portrait authoring must be readable');
 const latestSnapshot = JSON.parse(serializedSnapshot[1]); // Per-gender production portrait-plane multipliers.
 vm.runInNewContext(fs.readFileSync(path.join(root, 'docs/config/character-rig-scale-defaults.js'), 'utf8'), sandbox); // Loads actual static rig X/Y defaults.
-const rigDefaults = w.HobunjiCharacterRigScaleDefaults; // Used ONLY in regression calculations, never in a runtime perch getter.
+const rigDefaults = w.HobunjiCharacterRigScaleDefaults; // Shared stable rig dimensions used for the regression calculations.
 const reference = rigDefaults.scaleFor('mao-ao', 'male'); // Mao-ao male retains its original 1x perch as the reference.
 const referencePortraitScale = Number(latestSnapshot['mao-ao::male'].anatomy.portraitScale); // Reference portrait multiplier used to form world width/height.
 const referenceArea = (0.9 * referencePortraitScale) ** 2 * reference.x * reference.y; // World-portrait plane width × height of the reference.
@@ -77,13 +77,36 @@ for (const [key, authored] of Object.entries(authoredPerchScales)) {
   const rig = rigDefaults.scaleFor(species, gender); // World-space portrait X/Y factors, excluding head/hands/feet/orbit.
   const portraitScale = Number(latestSnapshot[key]?.anatomy?.portraitScale ?? profile.anatomy.portraitScale); // Actual configured portrait-plane size.
   const worldArea = (0.9 * portraitScale) ** 2 * rig.x * rig.y; // Same plane width × height reported by CharacterDimensions.portraitPlane.
-  const predicted = Math.sqrt(worldArea / referenceArea); // Test-only authoring formula (not a runtime resizing rule).
+  const predicted = Math.sqrt(worldArea / referenceArea); // Verifies the legacy authoring baseline.
   assert(Math.abs(predicted - authored) < 0.000001, `${key} perch scale must be authored solely from portrait world dimensions`);
   assert.deepStrictEqual(JSON.parse(JSON.stringify(profile.anchors.shoulderPerch.position)),
     JSON.parse(JSON.stringify(profile.anchors.rightHandShoulder.position)), `${key} shoulder perch must match the right-hand shoulder XYZ`);
   for (const axis of ['x', 'y', 'z']) {
     assert.strictEqual(profile.anchors.shoulderPerch.scale[axis], authored, `${key} ${axis} must use the world-portrait-authored perch scale`);
   }
+}
+
+// Dynamic effective size must preserve legacy adult calibration, follow current portrait dimensions,
+ // and never compound a user-authored adjustment or alter the stored anchor.
+const resolvePerchSize = w.HOBUNJI_ATTACHMENT_RIG_MATH.shoulderPerchScale;
+const near = (actual, expected, message) => assert(Math.abs(actual - expected) < 0.000002, message);
+for (const [key, authored] of Object.entries(authoredPerchScales)) {
+  const [species, gender] = key.split('::');
+  const profile = profiles.characters[key];
+  const modelSize = 0.9 * latestSnapshot[key].anatomy.portraitScale;
+  const before = JSON.stringify(profile.anchors.shoulderPerch);
+  const baseline = resolvePerchSize(profile, species, gender, modelSize, modelSize);
+  const smaller = resolvePerchSize(profile, species, gender, modelSize * .8, modelSize * .8);
+  const wider = resolvePerchSize(profile, species, gender, modelSize * 4, modelSize);
+  const manual = resolvePerchSize(profile, species, gender, modelSize, modelSize, { x: authored * .7, y: authored * .7, z: authored * .7 });
+  for (const axis of ['x', 'y', 'z']) {
+    near(baseline[axis], authored, key + ' keeps its current adult size');
+    near(smaller[axis], baseline[axis] * .8, key + ' follows uniform portrait resizing');
+    near(wider[axis], baseline[axis] * 2, key + ' follows geometric mean of portrait dimensions');
+    near(manual[axis], baseline[axis] * .7, key + ' preserves independent authored tuning');
+  }
+  assert.strictEqual(JSON.stringify(profile.anchors.shoulderPerch), before, key + ' must not accumulate or mutate');
+  assert.strictEqual(resolvePerchSize(profile, species, gender, 0, NaN).x, authored, 'invalid dimensions fall back to authored scale');
 }
 
 // Nohuknuk has an independent male bipedal-monster rig and a native 1x attack orbit.
