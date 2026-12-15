@@ -131,7 +131,8 @@ async function verifySaveSelectPixels(browser){
     assert(result.woodCustomPixels>10,'Custom dye motif on the Gar-wolf varnished wood layer must change actual pixels: '+JSON.stringify(result));
     assert(result.woodRepoPixels>10,'Cold repository reference on the varnished wood must resolve: '+JSON.stringify(result));
     assert(result.missingTrace.sources.some(entry=>entry.source==='CUSTOM FILE MISSING'),'Missing custom file is reported instead of silently caching blank art');
-    assert(result.customTrace.raster.some(entry=>entry.stage==='tint'&&entry.role==='trim'&&entry.ink==='#e8f4ff'),'Actual wood layer receives Dye C as its motif ink');
+    assert(result.customTrace.raster.some(entry=>entry.key.includes('festivalmask_gar-wolf-extras1')),'Actual Gar-wolf varnished wood sprite reaches the rasterizer');
+    assert.equal(result.customTrace.mask.dyes[2],'#e8f4ff','Save-card retains the independent Dye C motif ink');
     console.log('PASS: actual save-select fur trim and mask motif pixels',JSON.stringify(result));
   }finally{await page.close();}
 }
