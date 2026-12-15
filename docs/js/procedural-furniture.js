@@ -946,11 +946,27 @@
     });
   }
 
+  // Native statue data contains only static, bounded indexed surfaces, not bones.
+  function nativeStatueFaceGeometry(face,t) {
+    if(!face||!Array.isArray(face.positions)||!Array.isArray(face.uvs)||!Array.isArray(face.indices))throw Error('Invalid native statue face');
+    const n=face.positions.length/3;
+    if(!Number.isInteger(n)||n>200000||face.uvs.length!==n*2||face.indices.length>600000||face.indices.length%3||
+       !face.positions.every(Number.isFinite)||!face.uvs.every(Number.isFinite)||!face.indices.every(i=>Number.isInteger(i)&&i>=0&&i<n))throw Error('Invalid native statue geometry');
+    const geometry=new THREE.BufferGeometry();
+    geometry.setAttribute('position',new THREE.Float32BufferAttribute(face.positions,3));
+    geometry.setAttribute('uv',new THREE.Float32BufferAttribute(face.uvs,2));
+    geometry.setIndex(face.indices);
+    geometry.scale(Math.max(.001,Number(t.sx)||1),Math.max(.001,Number(t.sy)||1),Math.max(.001,Number(t.sz)||.02));
+    geometry.computeVertexNormals();geometry.computeBoundingBox();geometry.computeBoundingSphere();
+    return geometry;
+  }
+
   function buildPartMesh(part, baseColor) {
     let geo;
     const t = part.transform;
     if (part.kind === 'statueSprite') {
-      const geometry = new THREE.PlaneGeometry(Math.max(.001, t.sx || 1), Math.max(.001, t.sy || 1));
+      const native=Array.isArray(part.statueNativeFaces)&&part.statueNativeFaces.length===2?part.statueNativeFaces:null;
+      const geometry = native?nativeStatueFaceGeometry(native[0],t):new THREE.PlaneGeometry(Math.max(.001, t.sx || 1), Math.max(.001, t.sy || 1));
       const material = new THREE.MeshBasicMaterial({color:0xffffff,side:part.statueBackMaskDataUrl?THREE.FrontSide:THREE.DoubleSide,transparent:true,alphaTest:.025,depthWrite:true}); // Source-art shading is baked per cell: do not make hood and body differently lit.
       const mesh = new THREE.Mesh(geometry, material);
       mesh.position.set(t.x || 0,t.y || 0,t.z || 0);
@@ -960,12 +976,11 @@
       mesh.castShadow = true;
       applyStatueSpriteFinish(mesh, part);
       if (part.statueBackMaskDataUrl) {
-        const back = new THREE.Mesh(geometry.clone(), new THREE.MeshBasicMaterial({
+        const back = new THREE.Mesh(native?nativeStatueFaceGeometry(native[1],t):geometry.clone(), new THREE.MeshBasicMaterial({
           color:0xffffff,side:THREE.FrontSide,transparent:true,alphaTest:.025,depthWrite:true
         }));
         back.name = (part.name || 'Statue') + ' rear portrait';
-        back.position.z = -.002; // Independent back PNG never z-fights with the front.
-        back.rotation.y = Math.PI;
+        if(!native){back.position.z = -.002;back.rotation.y = Math.PI;} // Native faces already include gameplay winding and depth.
         mesh.add(back);
         applyStatueSpriteFinish(back, {...part,statueMaskDataUrl:part.statueBackMaskDataUrl});
       }

@@ -49,7 +49,11 @@ aside{max-height:none;overflow:visible;border-right:0;grid-template-columns:repe
 <script src="../../js/color-fill.js?v=20261215statueRevival1"></script>
 <script src="../../js/portrait-utils.js"></script>
 <script src="../../js/portrait-breathing.js"></script>
+<script src="../../js/character-spine.js?v=20261215statueNative1"></script>
+<script src="../../js/character-age-rig-config.js?v=20261215statueNative1"></script>
 <script src="../../js/png-plane-avatar.js"></script>
+<script src="../../js/character-rig-scale-avatar-runtime.js?v=20261215statueNative1"></script>
+<script src="../../js/statue-native-avatar.js?v=20261215statueNative1"></script>
 <script src="../../js/npc-avatar-preview-utils.js"></script>
 <script src="../../config/weapon-trust-visits.js?v=20261215statueRevival1"></script>
 <script src="../../js/combat/bandit-equipment-pools.js?v=20261215statueRevival1"></script>
@@ -365,32 +369,7 @@ function limbPaths(species){
   const foot=cfg?.species?.[species]?.glb;
   return {hand:model?.glb||'assets/models/hands/hand_feline.glb',foot:foot||'assets/models/feet/foot_feline.glb'};
 }
-function measureNpcRig(frameFront,frameBack,profile,npc){
-  const api=window.PNGPlaneAvatar;
-  if(!api?.buildSinglePlaneAvatarModel)throw Error('Shared PNG-plane NPC rig is unavailable');
-  // The source avatar owns the authoritative species/age/placement numbers.
-  // We use only its metadata; the temporary rig is never stored or animated.
-  const measured=api.buildSinglePlaneAvatarModel(window.THREE,frameFront,{
-    backCanvas:frameBack,profile,npcRecord:npc,neckRig:false
-  });
-  try {
-    const u=measured.userData || {};
-    return {
-      modelWidth:num(u.portraitModelWidth,1),
-      modelHeight:num(u.portraitModelHeight,1),
-      placementRatio:num(u.portraitVerticalPlacementRatio,.5),
-      handAttachX:num(u.handAttachX,-.28),
-      handAttachY:num(u.handAttachY,.35),
-      speciesId:u.speciesId||profile?.fighter?.speciesId||null,
-      childHeadFactor:u.hobunjiCharacterRigHeadRuntime?.childHeadFactor
-        ||measured.userData?.hobunjiCharacterRigHeadRuntime?.childHeadFactor||1,
-      rigNeckAvailable:!!u.neckRig?.neckJoint
-    };
-  }finally{
-    api.disposeAvatarModel?.(measured);
-  }
-}
-function makeStaticParts(front,back,head,backHead,profile,pose,finish,role,weaponMasks,frame,baseColor,heroMode=false,snapshot=null){
+function makeStaticParts(front,back,head,backHead,profile,pose,finish,role,weaponMasks,frame,baseColor,heroMode=false,snapshot=null,native=null){
   const w=front.width,h=front.height;
   const bounds=unionHeadBounds(maskBounds(head),maskBounds(backHead));
   if(!bounds)throw Error('The NPC head cannot be separated from its portrait');
@@ -402,7 +381,7 @@ function makeStaticParts(front,back,head,backHead,profile,pose,finish,role,weapo
   const sizeMultiplier=snapshot?.fit??(.9/Math.max(nominalWidth,nominalHeight)); // Rig sampler fits the already-authored full-body X/Y axes once.
   const bodyWidth=snapshot?.body?.width??nominalWidth*sizeMultiplier;
   const bodyHeight=snapshot?.body?.height??nominalHeight*sizeMultiplier;
-  const bodyCenterY=snapshot?.body?.centerY??clamp(frame?.placementRatio??.5,.1,.9)*bodyHeight;
+  const bodyCenterY=native?.bodyCenterY??snapshot?.body?.centerY??clamp(frame?.placementRatio??.5,.1,.9)*bodyHeight;
   const drop=clamp(num(pose.bodySink),0,25)*bodyHeight/100;
   const bodyYaw=clamp(num(pose.bodyYaw),-360,360);
   const p=[
@@ -416,20 +395,34 @@ function makeStaticParts(front,back,head,backHead,profile,pose,finish,role,weapo
         bounds.h/h*(snapshot?nominalHeight*sizeMultiplier*snapshot.head.scale:bodyHeight),.02),
       'statue_body',{width:w,height:h,x:bounds.x,y:bounds.y},baseColor)
   ];
+  if(native){
+    const api=window.HobunjiStatueNativeAvatar;
+    const bodyPivot={x:0,y:bodyCenterY,z:0},bodyDims={x:bodyWidth,y:bodyHeight,z:.02};
+    const headBounds=api.boundsFor(native.faces,splitFront.head,splitBack.head);
+    const headPivot=headBounds.center,headDims=headBounds.dimensions;
+    // Do not reconstruct the painted head around the center of its alpha rectangle.
+    // Freeze the actual gameplay skin, using full-sized disjoint material masks.
+    p[0].statueNativeFaces=api.pieceGeometry(native.faces,splitFront.body,splitBack.body,bodyPivot,bodyDims);
+    p[1].statueMaskDataUrl=maskedPart(splitFront.head,full);
+    p[1].statueBackMaskDataUrl=maskedPart(splitBack.head,full);
+    p[1].statueOverlayFrame={width:w,height:h,x:0,y:0};
+    p[1].transform=transform(headPivot.x,headPivot.y-bodyCenterY,headPivot.z,0,-bodyYaw,0,headDims.x,headDims.y,headDims.z);
+    p[1].statueNativeFaces=api.pieceGeometry(native.faces,splitFront.head,splitBack.head,headPivot,headDims);
+  }
   const limb=limbPaths(frame?.speciesId||profile.fighter?.speciesId||profile.speciesId||'mao-ao');
   const handX=snapshot?.hands?.x??clamp(Math.abs(frame?.handAttachX||-.28)*sizeMultiplier,bodyWidth*.15,bodyWidth*.4);
   const handY=(snapshot?.hands?.y??(frame?.handAttachY??.35)*sizeMultiplier)-bodyCenterY;
   const handSize=snapshot?.hands?.height??clamp(bodyHeight*.13,.06,.17);
-  const holderX=-handX+num(pose.x)*bodyWidth*.2; // Gameplay's right socket uses handAttachX (negative), not its absolute value.
-  const holderY=handY+num(pose.y)*bodyHeight*.18;
-  const holderZ=.04+num(pose.z)*bodyWidth*.18;
+  const holderX=(native?.handPositions?.right?.x??-handX)+num(pose.x)*bodyWidth*.2; // Gameplay's right socket uses handAttachX (negative), not its absolute value.
+  const holderY=(native?.handPositions?.right?native.handPositions.right.y-bodyCenterY:handY)+num(pose.y)*bodyHeight*.18;
+  const holderZ=(native?.handPositions?.right?.z??.04)+num(pose.z)*bodyWidth*.18;
   const free=pose.rightHand?.enabled===true?pose.rightHand:null;
   const rightHand=glb('statue_right_hand','Right hand',snapshot?.hands?.modelPath||limb.hand,finish,role,
     transform(holderX,holderY,holderZ,
       num(free?.pitch,num(pose.pitch)),num(free?.yaw,num(pose.yaw,90)),num(free?.roll,num(pose.roll)),
       handSize,handSize,handSize),'statue_body',baseColor);
   const leftHand=glb('statue_left_hand','Left hand',snapshot?.hands?.modelPath||limb.hand,finish,role,
-    transform(handX,handY,.04,0,90,-12,handSize,handSize,handSize),'statue_body',baseColor);
+    transform(native?.handPositions?.left?.x??handX,native?.handPositions?.left?native.handPositions.left.y-bodyCenterY:handY,native?.handPositions?.left?.z??.04,0,90,-12,handSize,handSize,handSize),'statue_body',baseColor);
   if(snapshot){
     for(const part of [rightHand,leftHand]){
       part.statuePartScaleAxes=snapshot.hands.axes; // Applies the authored GLB hand anatomy on the furniture part.
@@ -440,16 +433,17 @@ function makeStaticParts(front,back,head,backHead,profile,pose,finish,role,weapo
     leftHand.statueMirrorX=!snapshot.hands.mirrorRight; // Author may choose a right-handed source GLB instead.
     rightHand.transform.ry+=180; // ProceduralHandAttachments' RIGHT_SHOULDER_AXIS_TWIST_DEG applied after the socket medial yaw.
   }
-  p.push(rightHand,leftHand);
+  if(!native||native.hasHands)p.push(rightHand,leftHand);
   const footConfig=window.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar?.proceduralFeet || {};
   const footHeight=snapshot?.feet?.height??clamp(bodyHeight*num(footConfig.footHeightFraction,.11)*
     num(footConfig.sizeBalanceMultiplier,1),.06,.17);
   const footX=clamp(bodyWidth*num(footConfig.stanceWidthFraction,.16)*.5,.02,bodyWidth*.28);
   for(const side of ['left','right']){
-    const saved=snapshot?.feet?.positions?.[side];
+    if(native&&!native.hasLegs)break; // No invented humanoid feet for a non-humanoid native rig.
+    const saved=native?.footPositions?.[side]||snapshot?.feet?.positions?.[side];
     const x=saved?.x??(side==='left'?-footX:footX);
     const y=(saved?.y??footHeight*.5)-bodyCenterY+drop;
-    const z=(saved?.z??0)+.03;
+    const z=(saved?.z??0)+(native?.footPositions?.[side]?0:.03);
     const part=glb('statue_'+side+'_foot',side==='left'?'Left foot':'Right foot',limb.foot,finish,role,
       transform(x,y,z,0,0,0,footHeight,footHeight,footHeight),'statue_body',baseColor);
     if(snapshot){
@@ -461,6 +455,7 @@ function makeStaticParts(front,back,head,backHead,profile,pose,finish,role,weapo
     p.push(part);
   }
   for(let i=0;i<weaponMasks.length;i++){
+    if(native&&!native.hasHands)throw Error('Selected native avatar has no hand attachment for weapons');
     const entry=weaponMasks[i];
     const defaultWeaponHeight=.37*entry.aspect;
     const weaponHeight=heroMode?Math.min(defaultWeaponHeight,bodyHeight*.9):defaultWeaponHeight;
@@ -513,14 +508,16 @@ async function makeProject(){
     : npc;
   const profile=window.NpcAvatarPreview.buildProfileFromNpcExport(armorData);
   if(!profile)throw Error('NPC appearance could not be rendered');
-  const front=transparentCanvas(256,256),head=transparentCanvas(256,256);
-  const back=transparentCanvas(256,256),backHead=transparentCanvas(256,256);
+  const canvasSize=Number(window.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar?.previewPortraitCanvasSize)||200;
+  const front=transparentCanvas(canvasSize,canvasSize),head=transparentCanvas(canvasSize,canvasSize);
+  const back=transparentCanvas(canvasSize,canvasSize),backHead=transparentCanvas(canvasSize,canvasSize),baseHead=transparentCanvas(canvasSize,canvasSize);
   const render=async (canvas,options,label)=>{
     if(!await window.NpcAvatarPreview.renderProfileToCanvas(canvas,profile,options))
       throw Error('Portrait renderer was unavailable for '+label);
   };
   await render(front,{forceEyesOpen:true,breathingComposer:null},'front');
   await render(head,{headCosmeticsOnly:true,forceEyesOpen:true,breathingComposer:null},'head and cosmetics');
+  await render(baseHead,{onlyHeadSprite:true,forceEyesOpen:true,breathingComposer:null},'gameplay base head');
   await render(back,{portraitView:'behind',forceEyesOpen:true,breathingComposer:null},'behind');
   await render(backHead,{portraitView:'behind',onlyHeadSprite:true,forceEyesOpen:true,breathingComposer:null},'behind head alpha guide');
   showPortraitDebug({front,back,head,backHead});
@@ -531,19 +528,24 @@ async function makeProject(){
   if(heroLoadout&&selectedRecord?.statueHeroLoadout)
     for(const weapon of weapons)weapon.offhand=weapon.path===heroLoadout.offhandPath;
   if(myGeneration!==generation)return null;
-  const rig=measureNpcRig(front,back,profile,npc);
+  const native=window.HobunjiStatueNativeAvatar.assemble({THREE,npc,profile,front,back,baseHead});
+  const rig=native.frame;
   const sampledRig=window.HobunjiStatueRigSnapshot?.resolve?.({THREE,npc,profile,frame:rig});
   if(!sampledRig)throw Error('Shared Multi-Avatar rig snapshot could not be created');
+  const fitRatio=native.fit/sampledRig.fit;
+  sampledRig.hands.height*=fitRatio;sampledRig.feet.height*=fitRatio;
+  sampledRig.fit=native.fit;sampledRig.bodyScale.x=native.bodyScale.x;sampledRig.bodyScale.y=native.bodyScale.y;
+  sampledRig.body.width=rig.modelWidth*native.bodyScale.x*native.fit;sampledRig.body.height=rig.modelHeight*native.bodyScale.y*native.fit;sampledRig.body.centerY=native.bodyCenterY;
   // Creature-bodied and not-yet-authored humanoids have no canonical character
   // anchor profile. Retain measured PNGPlaneAvatar dimensions rather than
   // silently borrowing another species' authored shoulder/leg coordinates.
   if(!sampledRig.rigProfileFound)runtimeErrors.push('Missing Rig Coordinates profile: '+sampledRig.profileKey+'; measured avatar proportions retained.');
-  const parts=makeStaticParts(front,back,head,backHead,profile,pose,filename,role,weapons,rig,baseColor,!!npc.statueHeroLoadout,sampledRig);
+  const parts=makeStaticParts(front,back,head,backHead,profile,pose,filename,role,weapons,rig,baseColor,!!npc.statueHeroLoadout,sampledRig,native);
   // The runtime schema is also accepted by Furniture Author's existing JSON import.
   return {schema:'hobunji_furniture_surface_author.v58',key:safeName(name).toLowerCase(),id:safeName(name),
     name,notes:'Generated with Statue Author from NPC '+(npc.name||npc.id||'unknown')+' / pose '+phase,
     statueSource:{npcId:npc.id||null,animationName:animation?.name||null,phase,materialFile:filename,materialRole:role,baseColor,sourceRig:rig,
-      rigSnapshot:sampledRig,
+      rigSnapshot:sampledRig,nativeAssembly:{source:native.source,legOffset:native.legOffset,legLengthRatio:native.legLengthRatio,fit:native.fit,bodyScale:native.bodyScale,handPositions:native.handPositions,footPositions:native.footPositions},
       ...(npc.statueHeroLoadout?{heroLoadout:clone(npc.statueHeroLoadout)}:{})},
     tileBase:{visible:true,tileSize:1,footprintW:1,footprintD:1,y:0,gridOpacity:.55},
     surfaceRecognition:{splitAngleDeg:24,colorCode:false,selectSurfaces:true,multiSelect:true},parts,
@@ -724,6 +726,7 @@ window.__hobunjiStatueDebug=()=>{
     builtNpcId:exportProject?.statueSource?.npcId||null,buildActive:$('build').disabled,
     importedAnimation:animation?.name||null,phase:exportProject?.statueSource?.phase||null,
     sourceRig:exportProject?.statueSource?.sourceRig||null,
+    nativeAssembly:exportProject?.statueSource?.nativeAssembly||null,
     authoredRig:exportProject?.statueSource?.rigSnapshot?{
       profileKey:exportProject.statueSource.rigSnapshot.profileKey,
       profileFound:exportProject.statueSource.rigSnapshot.rigProfileFound,
