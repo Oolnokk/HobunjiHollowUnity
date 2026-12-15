@@ -806,6 +806,7 @@ assert.match(shoulderAimSource, /targetDirection\.copy\(aimTarget\)\.sub\(socket
 assert.match(shoulderAimSource, /const armAnchorAim = aimsAtArmAnchor\(side\);\s*const parrotArm = armAnchorAim \? solveParrotArm\(side, socket, shoulder, elbowSolve\) : null;/, 'parrot hand GLBs solve their own palm-to-shoulder arm');
 assert.match(shoulderAimSource, /const aimTarget = armAnchorAim \? \(parrotArm \? parrotArm\.aimPoint : shoulder\) : elbow;/, 'parrot hand GLBs aim at the arm anchor (or generated elbow) where other hands aim at the elbow');
 assert.match(shoulderAimSource, /if \(parrotArm\) targetDirection\.applyMatrix3\(socketFrameFixInverse\);/, 'the parrot bone is aimed in the frame the socket quaternion rotates in, so the drawn cap lands on the target');
+assert.match(shoulderAimSource, /if \(rig\.copyGlbUpLocal\?\.\(side, parrotPole\)\) parrotPole\.applyQuaternion\(authoredQuaternion\)\.applyMatrix3\(socketFrameFix\);/, 'the generated parrot elbow bends toward the GLB +Y as the pose orients the hand');
 assert.match(handSource, /copySocketToCapLocal\(side, out\)/, 'the attachment rig measures the bone from the hand socket to the GLB cap');
 assert.match(handSource, /applyMatrix4\(rec\.calibration\.matrix\)\.multiply\(rec\.socket\.scale\)/, 'the socket-to-cap bone includes the calibration offset and the socket scale');
 assert.match(shoulderAimSource, /handModelKey === 'parrot'/, 'only the parrot hand model switches to arm-anchor aiming');
@@ -950,25 +951,26 @@ assert.doesNotMatch(shoulderControlsSource, /global\.renderPortraitProfile\s*=|g
   const noGrip = solveAxis(parrotBone, unit(targets[0]), false);
   assert.equal(noGrip.grip, 0, 'a pose that leaves the grip hinge at 0 keeps it at 0');
 
-  // Parrot arm: when the palm->cap bone is too long for the shoulder, an elbow is generated with a
-  // bicep of parrotBicepFraction of the bone, bent toward the pole; otherwise the arm is straight.
+  // Parrot arm: the bicep is a tape measure (zero by default, as long as needed). At least a bone away
+  // the arm is straight; closer, the elbow swings toward the pole, level with the shoulder along the line.
   const twoBone = sandbox.window.ProceduralHandShoulderAim.solveTwoBoneElbow;
-  const fraction = sandbox.window.ProceduralHandShoulderAim.parrotBicepFraction;
   assert.equal(typeof twoBone, 'function', 'shoulder solver must expose the parrot two-bone elbow');
-  assert.equal(fraction, 0.15, 'parrot bicep is 15% of the palm-to-cap bone');
   const V = (x, y, z) => ({ x, y, z, set(a, b, c) { this.x = a; this.y = b; this.z = c; return this; }, copy(o) { return this.set(o.x, o.y, o.z); } });
   const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
-  const hand = V(0, 0, 0), bone = 1, bicep = bone * fraction;
-  const far = V(0, 2, 0), farElbow = V(0, 0, 0);
-  assert.equal(twoBone(hand, far, bone, bicep, V(1, 0, -1), farElbow), true, 'a shoulder beyond both bones keeps the arm straight');
-  assert(dist(farElbow, V(0, 1, 0)) < 1e-12, 'a straight arm puts the elbow one bone along the hand-to-shoulder line');
-  for (const [shoulder, pole] of [[V(0, 1.05, 0), V(1, 0, -1)], [V(0.3, 0.8, 0.2), V(0, 0, -1)], [V(0, 0.9, 0), V(-1, 0, 0)]]) {
+  const hand = V(0, 0, 0), bone = 1;
+  for (const reach of [2, 1]) {
     const elbow = V(0, 0, 0);
-    assert.equal(twoBone(hand, shoulder, bone, bicep, pole, elbow), false, 'a shoulder inside both bones bends the arm');
+    assert.equal(twoBone(hand, V(0, reach, 0), bone, V(1, 0, -1), elbow), true, 'a shoulder at least a bone away keeps the arm straight');
+    assert(dist(elbow, V(0, 1, 0)) < 1e-12, 'a straight arm puts the elbow one bone along the line; the bicep spans the rest (zero at full reach)');
+  }
+  for (const [shoulder, pole] of [[V(0, 0.95, 0), V(1, 0, -1)], [V(0.3, 0.5, 0.2), V(0, 0, -1)], [V(0, 0.1, 0), V(-1, 0, 0)]]) {
+    const elbow = V(0, 0, 0), d = dist(shoulder, hand);
+    assert.equal(twoBone(hand, shoulder, bone, pole, elbow), false, 'a shoulder closer than the bone bends the arm');
     assert(Math.abs(dist(elbow, hand) - bone) < 1e-9, 'the generated elbow keeps the full bone length');
-    assert(Math.abs(dist(elbow, shoulder) - bicep) < 1e-9, 'the generated elbow keeps the 15% bicep');
-    const d = dist(shoulder, hand), u = { x: shoulder.x / d, y: shoulder.y / d, z: shoulder.z / d };
+    assert(Math.abs(dist(elbow, shoulder) - Math.sqrt(bone * bone - d * d)) < 1e-9, 'the tape-measure bicep is only as long as it needs to be');
+    const u = { x: shoulder.x / d, y: shoulder.y / d, z: shoulder.z / d };
     const along = elbow.x * u.x + elbow.y * u.y + elbow.z * u.z, pa = pole.x * u.x + pole.y * u.y + pole.z * u.z;
+    assert(Math.abs(along - d) < 1e-9, 'the elbow sits level with the shoulder along the hand-to-shoulder line');
     const side = (elbow.x - u.x * along) * (pole.x - u.x * pa) + (elbow.y - u.y * along) * (pole.y - u.y * pa) + (elbow.z - u.z * along) * (pole.z - u.z * pa);
     assert(side > 0, 'the generated elbow bends toward the pole');
   }

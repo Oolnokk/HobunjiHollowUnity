@@ -904,6 +904,15 @@
         out.set(cap.x, cap.y, cap.z).applyMatrix4(clone.matrix).applyMatrix4(visual.matrix).applyMatrix4(rec.calibration.matrix).multiply(rec.socket.scale);
         return out.lengthSq() > 1e-12 ? out : null;
       },
+      // The installed GLB's own +Y in the socket's pre-rotation frame (same chain as copySocketToCapLocal,
+      // directions only), normalized. Parrot arms bend their generated elbow this way.
+      copyGlbUpLocal(side, out) {
+        const rec = sockets[side], visual = rec?.visual, clone = visual?.children?.[0];
+        if (!clone || !out || visual.parent !== rec.calibration) return null;
+        clone.updateMatrix(); visual.updateMatrix(); rec.calibration.updateMatrix();
+        out.set(0, 1, 0).transformDirection(clone.matrix).transformDirection(visual.matrix).transformDirection(rec.calibration.matrix).multiply(rec.socket.scale);
+        return out.lengthSq() > 1e-12 ? out.normalize() : null;
+      },
       setPoseProvider(owner, provider) { if(provider || poseOwner===owner){poseOwner=provider?owner:null;poseProvider=provider||null;} },
       applyOwnedPose() { if(!poseProvider)return false;poseProvider(api);return true; },
       group: root,
