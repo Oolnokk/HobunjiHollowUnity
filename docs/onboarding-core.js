@@ -1416,7 +1416,8 @@
         const profile = buildPreviewProfileFromAppearance(char.appearance, char.equippedCosmetics, char.appliedDyes, char.gearInventory);
         if (!profile) return;
         const renderFn = window.renderPortraitProfile || window.renderProfile;
-        if (renderFn) Promise.resolve(renderFn(canvas, profile)).catch(() => {});
+        const renderCard = window.HobunjiSaveSelectPortraits?.render || renderFn; // Prepare saved gear before invoking the shared portrait compositor.
+        if (renderCard) Promise.resolve(renderCard(canvas, profile)).catch(error => console.warn('[save-select] portrait render failed', error));
       } catch (_) { /* One damaged portrait must never block the remaining save cards. */ }
     });
   }

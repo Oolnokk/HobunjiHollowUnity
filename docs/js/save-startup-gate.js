@@ -260,6 +260,10 @@
         const secondary = portraitTintColor(item?.colorB);
         if (primaryKey && primary) bodyColors[primaryKey] = primary;
         if (secondaryKey && secondary) bodyColors[secondaryKey] = secondary;
+        if (slot === 'hood' && item?.furTrimColorName && secondaryKey) {
+          const naturalHex = window.FurHoodLeatherworking?.trimHexForName?.(item.furTrimColorName); // Natural B-channel tint also reaches the canonical portrait renderer directly.
+          if (naturalHex) bodyColors[secondaryKey] = { hex: naturalHex, tintMode: 'hexShadeFill' };
+        }
       }
 
       const wornItems = Object.values(gearClothing).filter(Boolean); // Actual worn instances, including each mask motif and the hide's natural trim name.
@@ -280,54 +284,40 @@
     return profile;
   }
 
-  function wrapSaveSelectPortraitRenderer(name) {
-    const original = window[name]; // Existing shared portrait renderer remains authoritative; save-select output is rendered off-DOM and copied into a normal image element.
-    if (typeof original !== 'function' || original.__hobunjiSaveSelectCanvasWrapped) return;
-    const wrapped = function (canvas, ...args) {
-      if (!canvas?.classList?.contains('sl-portrait-canvas')) return original.call(this, canvas, ...args);
+  async function renderSaveSelectPortrait(canvas, profile, options = {}) {
+    const renderer = window.renderPortraitProfile || window.renderProfile; // Resolve the live renderer at call time, after every startup module has installed its wrappers.
+    if (typeof renderer !== 'function' || !canvas || !profile) return false;
+    const frame = canvas.closest('.sl-char-portrait-wrap');
+    if (!frame) return renderer(canvas, profile, options);
 
-      const frame = canvas.closest('.sl-char-portrait-wrap');
-      if (!frame) return original.call(this, canvas, ...args);
-
-      canvas.style.setProperty('display', 'none', 'important'); // Never let the page-wide fullscreen canvas rule participate in save-card layout, even for one frame.
-      let image = frame.querySelector('.sl-portrait-image');
-      if (!image) {
-        image = document.createElement('img');
-        image.className = 'sl-portrait-image';
-        image.alt = '';
-        image.setAttribute('aria-hidden', 'true');
-        if (canvas.dataset.charId) image.dataset.charId = canvas.dataset.charId;
-        frame.appendChild(image);
-      }
-
-      const renderCanvas = document.createElement('canvas'); // Detached canvas is immune to document CSS while preserving the portrait renderer's canonical coordinate space.
-      renderCanvas.width = SAVE_PORTRAIT_BACKING_SIZE;
-      renderCanvas.height = SAVE_PORTRAIT_BACKING_SIZE;
-      saveSelectPortraitRenders++;
-
-      const profile = args[0];
-      return Promise.resolve(syncSaveSelectPortraitProfile(canvas, profile)).then(() => {
-        let result;
-        try {
-          result = original.call(this, renderCanvas, ...args);
-        } catch (error) {
-          return Promise.reject(error);
-        }
-        return Promise.resolve(result).then(value => {
-          if (image.isConnected) image.src = renderCanvas.toDataURL('image/png');
-          return value;
-        });
-      });
-    };
-    Object.assign(wrapped, original);
-    wrapped.__hobunjiSaveSelectCanvasWrapped = true;
-    window[name] = wrapped;
+    canvas.style.setProperty('display', 'none', 'important');
+    let image = frame.querySelector('.sl-portrait-image');
+    if (!image) {
+      image = document.createElement('img');
+      image.className = 'sl-portrait-image';
+      image.alt = '';
+      image.setAttribute('aria-hidden', 'true');
+      if (canvas.dataset.charId) image.dataset.charId = canvas.dataset.charId;
+      frame.appendChild(image);
+    }
+    const renderCanvas = document.createElement('canvas'); // Render off-DOM at canonical resolution, then publish only after all motif raster jobs finish.
+    renderCanvas.width = SAVE_PORTRAIT_BACKING_SIZE;
+    renderCanvas.height = SAVE_PORTRAIT_BACKING_SIZE;
+    saveSelectPortraitRenders++;
+    await syncSaveSelectPortraitProfile(canvas, profile); // MUST happen before any weaving wrapper acquires a read/write gate.
+    const weaving = window.ClothingWeavingSystem; // Explicit stable entry, not dependent on global wrapper installation order.
+    const descriptors = profile.bodyColors?.__hobunjiWovenClothing || [];
+    image.dataset.wovenDescriptors = String(descriptors.length); // Save-card diagnostics distinguish absent metadata from absent rasterization.
+    const result = typeof weaving?.renderProfileWithWovenPatterns === 'function'
+      ? await weaving.renderProfileWithWovenPatterns(renderer, renderCanvas, profile, options)
+      : await renderer(renderCanvas, profile, options);
+    if (image.isConnected) image.src = renderCanvas.toDataURL('image/png');
+    return result;
   }
 
-  function installSaveSelectPortraitFix() {
-    wrapSaveSelectPortraitRenderer('renderPortraitProfile');
-    wrapSaveSelectPortraitRenderer('renderProfile');
-  }
+  // Only onboarding owns save-card calls. A global portrait wrapper can run inside
+  // a weaving read gate before its gear is synchronized, silently painting plain art.
+  window.HobunjiSaveSelectPortraits = Object.freeze({ render: renderSaveSelectPortrait });
 
   function localFolderLabel() {
     const localSave = window.LocalSaveFolder;
@@ -461,7 +451,6 @@
 
   function init() {
     installSaveSelectPortraitStyle();
-    installSaveSelectPortraitFix();
     refresh();
     const overlay = document.getElementById('ob-overlay');
     if (overlay) attachOverlayObserver(overlay);
@@ -503,6 +492,7 @@
             rendererCanvasConnected: !!canvas?.isConnected,
             rendererCanvasDisplay: canvas ? getComputedStyle(canvas).display : null,
             imageReady: !!image?.src,
+            wovenDescriptors: Number(image?.dataset?.wovenDescriptors) || 0, // Number of garment descriptors sent to the actual raster entry.
             imageLeft: imageRect ? Math.round(imageRect.left) : null,
             imageTop: imageRect ? Math.round(imageRect.top) : null,
             imageWidth: imageRect ? Math.round(imageRect.width) : null,
