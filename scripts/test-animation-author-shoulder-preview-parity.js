@@ -184,4 +184,30 @@ api.updateAnimationRelationLines();
 near(worldYaw(),-29,'outward orientation restored');
 assert.equal(restorations,1,'original alignment restored once');
 assert.equal(pet.previewShoulderParityDebug.rotationSource,'player-head-neck');
+// Actual Three.js matrix contract: the socket's full world transform must be
+// unchanged by nonuniform owner scaling, arbitrary rotations or authored perch size.
+let realThree;
+try { realThree = require('three'); } catch (error) { if (error.code !== 'MODULE_NOT_FOUND') throw error; }
+if (realThree) {
+  const start = html.indexOf('function applyFixedShoulderSocketWorldV1548(');
+  const end = html.indexOf('function syncShoulderPetPreviewFacingV1548()', start);
+  assert(start > 0 && end > start);
+  const apply = new Function(html.slice(start, end) + '\nreturn applyFixedShoulderSocketWorldV1548;')();
+  const body = new realThree.Group(), perch = new realThree.Group(), exactSocket = new realThree.Group();
+  body.position.set(1, 2, -3); body.rotation.set(.15, .8, -.3);
+  body.add(perch); perch.add(exactSocket);
+  perch.position.set(-.25, .65, .1); perch.rotation.set(.2, -.35, .1);
+  const worldRotation = new realThree.Quaternion().setFromEuler(new realThree.Euler(.6, -1.1, .2, 'YXZ'));
+  for (const bodyScale of [[.6, 2.2, .6], [2.5, .7, 2.5], [1, 1, 1]]) {
+    body.scale.set(...bodyScale);
+    for (const authored of [.5, 1, 1.833457]) {
+      perch.scale.setScalar(authored);
+      body.updateMatrixWorld(true);
+      assert(apply(realThree, exactSocket, perch, worldRotation.clone()));
+      exactSocket.updateMatrixWorld(true);
+      const wanted = new realThree.Matrix4().compose(perch.getWorldPosition(new realThree.Vector3()), worldRotation, new realThree.Vector3(authored, authored, authored));
+      wanted.elements.forEach((value, index) => near(exactSocket.matrixWorld.elements[index], value, 'fixed world socket matrix under rotated nonuniform carrier'));
+    }
+  }
+}
 console.log('animation author shoulder pet preview parity tests passed');
