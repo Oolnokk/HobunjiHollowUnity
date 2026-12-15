@@ -961,6 +961,7 @@
   };
 
   window.Combat.applyCounterShieldConfig = function (cfg) {
+    window.Combat?.playerAttackReach?.invalidate?.();
     if (!cfg) return;
     if (cfg.DRAIN_PER_S != null) DRAIN_PER_S = cfg.DRAIN_PER_S;
     if (cfg.MIN_STAMINA_TO_RAISE != null) MIN_STAMINA_TO_RAISE = cfg.MIN_STAMINA_TO_RAISE;

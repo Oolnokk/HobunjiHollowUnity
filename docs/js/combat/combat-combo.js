@@ -327,7 +327,8 @@
       window.FeyIllusions?.setActionDuration?.(deps.player, windupS + strikeS + returnS); // Stamina-spend disorientation eases across this exact authored combo, including its recovery.
 
       const baseAbil = deps.weaponAbility('cut') || { damage: 14, rangePx: deps.TILE * 1.05, knockbackPxS: 360 };
-      const normalRangePx = baseAbil.rangePx * step.rangeMul * RANGE_SCALE * (1 + (effects.stats.rangeMul || 0)) * shapeStats.range; // Normal third-hit geometry, also used for enemies that missed either setup attack.
+      const cachedReach = window.Combat.playerAttackReach?.getAttack(comboId,comboStep,impactIndex,deps); // Static geometry for this exact combo impact.
+      const normalRangePx = cachedReach?.rangePx ?? (baseAbil.rangePx * step.rangeMul * RANGE_SCALE * (1 + (effects.stats.rangeMul || 0)) * shapeStats.range); // Normal third-hit geometry, also used for enemies that missed either setup attack.
       const normalHalfConeRad = circular ? Math.PI : Math.min(Math.PI, step.halfConeDeg * Math.PI / 180 * shapeStats.range * (1 + (effects.stats.coneWidthMul || 0))); // Stops conditional reach upgrades leaking to unrelated targets.
       const rangePx = baseAbil.rangePx * step.rangeMul * RANGE_SCALE * (1 + (activeStats.rangeMul || 0)) * shapeStats.range;
       const halfConeRad = circular ? Math.PI : Math.min(Math.PI, step.halfConeDeg * Math.PI / 180 * shapeStats.range * (1 + (activeStats.coneWidthMul || 0)));
@@ -609,6 +610,7 @@
   // isn't part of the JSON schema (pose/timing stays the attack-animation
   // editor's separate concern) so it's re-attached here rather than lost.
   window.Combat.applyComboConfig = function (cfg) {
+    window.Combat?.playerAttackReach?.invalidate?.();
     if (!cfg) return;
     window.BanditCombat?.invalidateReachCache?.(); // Live authoring changes invalidate compiled NPC geometry.
     if (Array.isArray(cfg.swingCombo)) SWING_STEPS.splice(0, SWING_STEPS.length, ...cfg.swingCombo.map(s => ({ ...s, pose: SWEEP_POSE })));

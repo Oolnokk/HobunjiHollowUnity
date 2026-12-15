@@ -324,6 +324,7 @@
   };
 
   window.Combat.applyFlurryConfig = function (cfg) {
+    window.Combat?.playerAttackReach?.invalidate?.();
     if (!cfg) return;
     window.BanditCombat?.invalidateReachCache?.(); // Live authoring changes invalidate compiled NPC geometry.
     if (cfg.FIRST_STRIKE_DELAY_S != null) FIRST_STRIKE_DELAY_S = cfg.FIRST_STRIKE_DELAY_S;

@@ -568,6 +568,7 @@
   };
 
   window.Combat.applyChargedBreakerConfig = function (cfg) {
+    window.Combat?.playerAttackReach?.invalidate?.();
     if (!cfg) return;
     window.BanditCombat?.invalidateReachCache?.(); // Live authoring changes invalidate compiled NPC geometry.
     if (cfg.MAX_CHARGE_S != null) MAX_CHARGE_S = cfg.MAX_CHARGE_S;

@@ -11840,10 +11840,10 @@
         return window.PlayerJump?.lungeSupportAt?.(x/TILE,y/TILE,ceiling+0.005)?.y ?? null;
       }
 
-      function beginCombatLunge(distancePx, durationS, hopUnits = 0, hitTest = null, horizontalOnly = false) {
+      function beginCombatLunge(distancePx, durationS, hopUnits = 0, hitTest = null, horizontalOnly = false, reticle = null) {
         if (durationS <= 0 || distancePx <= 0) return false;
         if (player.lunging) return false; // Reject overlap before querying live combat state.
-        const distanceCapPx = window.Combat?.deps?.getCombatLungeDistanceCap?.() ?? Infinity; // Snapshot one cap for native and camera-authored movement.
+        const distanceCapPx = window.Combat?.deps?.getCombatLungeDistanceCap?.(distancePx, hitTest, window.ResourceSystem?.movementMultiplier?.(player, 'lunge') ?? 1, horizontalOnly, reticle) ?? Infinity; // Snapshot one cap for native and camera-authored movement.
         const pursuitPx = Number.isFinite(distanceCapPx) && hitTest?.comboPursuit === true ? Math.min(distancePx, Math.max(0, Number(hitTest.comboPursuitPx) || 0)) : 0;
         const heavyDistanceMul = window.ResourceSystem?.timedDebuffModifier?.(player, 'dodgeLungeDistance') ?? 1; // Heavy shortens player attack lunges while preserving the attack's authored timing.
         distancePx = Math.min(distanceCapPx, Math.max(0, distancePx - pursuitPx) * heavyDistanceMul);
@@ -33920,7 +33920,15 @@
         players,
         TILE,
         combatBurstSpeedScale: 0.75, // Shared knockback/lunge travel speed; duration expands to preserve distance.
-        getCombatLungeDistanceCap: () => isPlayerInCombat() ? Infinity : TILE * (window.Combat?.comboData?.LUNGE_SCALE ?? 1.5), // One ordinary undoubled combo step; queried only when starting a lunge.
+        getCombatLungeDistanceCap: (distancePx, hitTest, mobility, horizontalOnly, reticle) => {
+          if (isPlayerInCombat()) return Infinity;
+          const reach = window.Combat?.playerAttackReach; // Only the triggered attack may authorize uncapped travel.
+          if (reach?.canReachReticleEnemy(window.Combat.deps,distancePx,hitTest,mobility,{
+            horizontalOnly,reticle,isAttackable: target => autoTargetCandidatePresent(target),
+            isVisible: target => computeAutoTargetVisible(target)
+          })) return Infinity;
+          return TILE * (window.Combat?.comboData?.LUNGE_SCALE ?? 1.5);
+        }, // One ordinary undoubled combo step; queried only when starting a lunge.
         hostileObjects,
         companionObjects,
         shoulderPetObjects, // Dedicated read-only presentation consumers use this instead of combat targets.

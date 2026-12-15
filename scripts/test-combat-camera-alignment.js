@@ -396,5 +396,6 @@ player.lunging=false;
 windowStub.ResourceSystem={movementMultiplier:()=>2};
 windowStub.Combat.deps.beginCombatLunge(128,.4,0,{rangePx:96});
 assert.equal(windowStub._lastProfile.distancePx,256,'combat still permits boosted lunges');
-assert.match(game,/getCombatLungeDistanceCap: \(\) => isPlayerInCombat\(\) \? Infinity : TILE \*/);
+assert(game.includes('getCombatLungeDistanceCap: (distancePx, hitTest, mobility, horizontalOnly, reticle)'));
+assert(game.includes('if (isPlayerInCombat()) return Infinity;'));
 console.log('Shared perspective-point movement/combat alignment checks passed.');

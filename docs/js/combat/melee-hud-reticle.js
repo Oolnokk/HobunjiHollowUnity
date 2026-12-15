@@ -239,6 +239,8 @@
   function profiles() {
     const deps = window.Combat?.deps;
     if (!deps?.player || !deps.TILE || !window.Combat?.loadout) return [];
+    const shared = window.Combat.playerAttackReach?.getHudProfiles(deps); // Static mastery/weapon geometry is shared across all consumers.
+    if (shared) return shared;
     const loadout = window.Combat.loadout.get?.() || {};
     return SLOT_IDS.map(slotId => baseAttackProfile(slotId, loadout[slotId], deps));
   }

@@ -472,7 +472,7 @@
       pendingStagedMeleeCommit = stagedCommit;
       queuePendingCommitExpiry(stagedCommit);
       const {comboPursuitContacts: pursuitContacts, ...nativeHitTest} = hitTest || {}; // Receipts are commit-only, not persistent movement state.
-      const result = rawLunge.call(this, distancePx, durationS, hopUnits, hitTest ? nativeHitTest : null, horizontalOnly);
+      const result = rawLunge.call(this, distancePx, durationS, hopUnits, hitTest ? nativeHitTest : null, horizontalOnly, {actor:exactActor,point:exactReticleTarget?.point,pursuitContacts});
       if (!wasLunging) {
         activePlayerAerial = null; // A denied lunge cannot borrow a previous attack's wall-impact record.
         activeLungeMomentum = null;
