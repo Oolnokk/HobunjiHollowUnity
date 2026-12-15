@@ -154,6 +154,15 @@ console.log('Animal attack mastery policy passed');
   [choices[1],choices[3],choices[4]].forEach(addChoice);
   assert.deepEqual(effectSnapshot(),expected,'retired ranks do not grant Knockdown or erase later ranks');
   assert(rows.every(row=>row.every(o=>o.effectId!==retiredId)));
+  for(const type of ['sharp','blunt'])for(const id of ['guardCharge','pounce'])for(let rank=1;rank<=5;rank++){
+    const row=mastery.row(type,id,rank);
+    assert(row.every(o=>!/(?:condition-bonus|condition-weighted|ordinary Quick Attack|qualified third)/i.test(o.desc||'')),'animal UI does not claim a weapon condition is required');
+    const burst=row.find(o=>o.quickBonusAfflictions);
+    if(burst)assert.match(burst.desc,/4 seconds/);
+    const bleedout=row.find(o=>o.quickBonusInstantEffect?.id==='bleedout');
+    if(bleedout){assert.equal(bleedout.quickBonusInstantEffect.amount,6);assert.match(bleedout.desc,/6 existing/);}
+  }
+  assert.match(progression.getTree('opportunistJab','sharp')[0][0].desc,/condition-bonus/,'weapon conditional wording remains intact');
   const inventory={ITEM_DEFS:{},inventoryItems:[]};
   progression.registerItems(inventory);
   for(let rank=1;rank<=5;rank++){
@@ -182,52 +191,39 @@ console.log('Animal attack mastery policy passed');
 }
 console.log('Retired companion mastery migration passed.');
 
-// Owner-relative base and mastery scaling, with no global wildlife mutation.
+// Authored companion stats are independent of their owner and preserve wild definitions.
 {
   vm.runInNewContext(fs.readFileSync('docs/js/combat/companion-offense.js','utf8'),{window:w});
-  const base={maxHealth:50,maxStamina:40,attackDamage:10};
+  const base={maxHealth:50,maxStamina:40,maxFooting:140,attackDamage:10};
   const owner={maxHealth:100,maxStamina:100,maxFooting:100};
   const opts={isCompanion:true,stableRole:'companion',master:owner};
-  const balanced=w.CompanionOffense.balanceDefinition(base,opts);
-  assert.equal(balanced.maxHealth,50);
-  assert.equal(balanced.maxStamina,50);
-  assert.equal(balanced.maxFooting,100);
-  assert.equal(w.CompanionOffense.balanceDefinition({...base,maxFooting:30},opts).maxFooting,100,'authored low Footing cannot undercut the standard baseline');
-  assert.equal(w.CompanionOffense.balanceDefinition({...base,maxFooting:140},opts).maxFooting,140,'higher authored base Footing is preserved');
-  assert.equal(balanced.attackPower,6);
-  assert.equal(balanced._companionBaseDamageScale,.5);
-  assert.equal(base.maxStamina,40,'species catalog is unchanged');
-  assert.equal(w.CompanionOffense.balanceDefinition(base,{}),base);
-  assert.equal(w.CompanionOffense.balanceDefinition(base,{...opts,stableRole:'shoulderPet'}),base);
-  assert.equal(w.CompanionOffense.balanceDefinition(balanced,opts),balanced);
-  const larger=w.CompanionOffense.balanceDefinition({maxHealth:240,maxStamina:90,attackDamage:24},opts);
-  assert.equal(larger.maxHealth,60);
-  assert.equal(larger.attackDamage*larger._companionBaseDamageScale,6);
-  const pet={...dog,master:owner,def:balanced};
-  const bite=m.modifyHit(pet,10,100,{attacker:pet,animalAttackId:'basic',tag:'sharp',fixedAfflictionBuildup:{bleedingHealth:8}});
-  assert.equal(bite.amount,5);
-  assert.equal(bite.knockback,50);
-  assert.equal(bite.opts.tag,'sharp');
-  assert.equal(bite.opts.fixedAfflictionBuildup.bleedingHealth,4);
-  assert.equal(m.modifyHit(pet,bite.amount,bite.knockback,bite.opts),null,'no second scaling on a forwarded hit');
-  const npcOwner={maxHealth:200,maxStamina:80,maxFooting:120,def:{attackDamage:20,attackPower:16}};
-  const npcPet=w.CompanionOffense.balanceDefinition(base,{...opts,master:npcOwner,banditCompanion:true});
-  assert.equal(npcPet.maxHealth,100);
-  assert.equal(npcPet.maxStamina,40);
-  assert.equal(npcPet.maxFooting,100,'owner capacity does not reduce or inflate the standard companion base');
-  assert.equal(npcPet.attackPower,8);
-  assert.equal(npcPet._companionBaseDamageScale,1);
+  const api=w.CompanionOffense;
+  const authored=api.authoredDefinition('dabinggi-hound',base,opts);
+  assert.equal(authored.maxHealth,50);
+  assert.equal(authored.maxStamina,50);
+  assert.equal(authored.maxFooting,140);
+  assert.equal(authored.attackDamage,5);
+  assert.equal(authored.attackPower,6);
+  assert.equal(base.attackDamage,10);
+  assert.equal(api.authoredDefinition('dabinggi-hound',base,{}),base);
+  assert.equal(api.authoredDefinition('dabinggi-hound',base,{...opts,stableRole:'shoulderPet'}),base);
+  assert.equal(api.authoredDefinition('dabinggi-hound',base,{...opts,banditCompanion:true}),base);
+  assert.deepEqual(api.authoredDefinition('dabinggi-hound',base,{...opts,master:{maxHealth:500,maxStamina:20,def:{attackDamage:80}}}),authored);
+  assert.equal(api.authoredDefinition('grehlr',base,opts).stinkWindedAmount,12);
+  assert.equal(api.authoredDefinition('pingdort',base,opts).boulderDamage,9);
+  const pet={...dog,master:owner,def:authored};
+  assert.equal(m.modifyHit(pet,5,100,{attacker:pet,animalAttackId:'basic'}),null,'base strikes already carry authored damage');
   const trained={...pet,creatureKey:'wolf',_animalMasteryRank:1,_animalMasteries:{pounce:{1:'learned'}}};
   w.StableAnimalProgression.findStableEntry=()=>null;
-  const trainedHit=m.modifyHit(trained,10,100,{attacker:trained,animalAttackId:'pounce'});
-  assert.equal(trainedHit.amount,5*1.15,'mastery damage increment is half of equivalent owner increment');
-  const directEffects=[]; // Captures the actual attack-local mastery output on direct, non-Health contacts.
+  const hit=m.modifyHit(trained,5,100,{attacker:trained,animalAttackId:'pounce'});
+  assert.equal(hit.amount,5*1.15);
+  assert.equal(m.modifyHit(trained,hit.amount,hit.knockback,hit.opts),null);
+  const directEffects=[];
   w.ResourceSystem={addAffliction(_target,id,amount){directEffects.push({id,amount});}};
-  const directPet={...pet,creatureKey:'grehlr',_animalMasteryRank:1,_animalMasteries:{grehlrStink:{1:'bio_windedStamina'}}};
-  const directVictim={health:100};
-  m.applyDirect(directPet,directVictim,'grehlrStink',24);
-  m.applyDirect(directPet,directVictim,'grehlrStink',12,.5);
-  m.applyDirect(directPet,directVictim,'grehlrStink',0,0);
-  assert.deepEqual(directEffects,[{id:'windedStamina',amount:24*.5*.9},{id:'windedStamina',amount:12*.5*.9}],'direct mastery retains authored power, baseline and echo scaling exactly once');
+  const sprayer={...pet,creatureKey:'grehlr',_animalMasteryRank:1,_animalMasteries:{grehlrStink:{1:'bio_windedStamina'}}};
+  m.applyDirect(sprayer,{health:100},'grehlrStink',12);
+  m.applyDirect(sprayer,{health:100},'grehlrStink',6);
+  m.applyDirect(sprayer,{health:100},'grehlrStink',0);
+  assert.deepEqual(directEffects,[{id:'windedStamina',amount:12*.9},{id:'windedStamina',amount:6*.9}]);
 }
-console.log('Owner-relative companion baseline passed.');
+console.log('Authored companion baseline passed.');

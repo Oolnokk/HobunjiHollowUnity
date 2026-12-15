@@ -231,10 +231,10 @@
     if (!resourceSystem?.AFFLICTIONS?.windedStamina) return 0;
     const multiplier = window.CompanionOffense?.getModifiers?.(creature, target)?.affliction ?? 1; // Direct status moves share training, Whistle, Sicced and tactical buildup scaling.
     const echoScale = window.FeyHypedAttacks?.creatureEffectRatio?.(creature) ?? 1; // Direct Grehlr spray sensations bypass damageCreature, so apply the 2%-per-Hyped-point rule here.
-    const strength = creature.def?._companionBaseStrength ?? 1; // Direct status-only contact bypasses the ordinary balanced hit adapter.
-    const amount = resourceSystem.addAffliction?.(target, 'windedStamina', tuning.CHOKED_STAMINA_AMOUNT * multiplier * echoScale * strength) || 0;
+    const baseWinded = creature.def?.stinkWindedAmount ?? tuning.CHOKED_STAMINA_AMOUNT; // Authored per-species direct status strength, independent of owner.
+    const amount = resourceSystem.addAffliction?.(target, 'windedStamina', baseWinded * multiplier * echoScale) || 0;
     resourceSystem.recordCombatImpact?.(target, { attacker: creature, damageSource: 'grehlrStink' }, amount); // Initial spray affliction has its own source, without changing its magnitude.
-    window.AnimalAttackMastery?.applyDirect(creature,target,'grehlrStink',tuning.CHOKED_STAMINA_AMOUNT*echoScale,echoScale); // Preserve the special's authored potency and paid echo ratio in mastery application.
+    window.AnimalAttackMastery?.applyDirect(creature,target,'grehlrStink',baseWinded*echoScale,echoScale); // Preserve the special's authored potency and paid echo ratio in mastery application.
     resourceSystem.enforceCaps?.(target);
     return amount;
   }

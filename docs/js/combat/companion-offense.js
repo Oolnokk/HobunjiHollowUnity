@@ -11,27 +11,37 @@
 (() => {
   'use strict';
 
-  const BASE_STRENGTH = 0.5; // Owner-relative combat baseline; not an additional mastery multiplier.
-  const positive = (value, fallback) => Number.isFinite(value) && value > 0 ? value : fallback;
-  const speciesFactor = (value, reference) => Math.max(0.8, Math.min(1.2, positive(value, reference) / reference)); // Retain authored differences within 40–60% of owner base.
-
-  function balanceDefinition(def, opts, neutralDamage = 10, defaultFooting = 100) {
-    const owner = opts?.master;
-    if (!def || !opts?.isCompanion || !owner || opts.stableRole === 'shoulderPet' || def._companionBaseDamageScale != null) return def;
-    const ownerHealth = positive(owner.maxHealth, positive(owner.def?.maxHealth, 100));
-    const ownerStamina = positive(owner.maxStamina, positive(owner.def?.maxStamina, 100));
-    const ownerDamage = positive(owner.def?.attackDamage, neutralDamage);
-    const speciesDamage = positive(def.attackDamage, neutralDamage);
-    const ownerPower = positive(owner.def?.attackPower, positive(owner.def?.weaponShapeStats?.attackPower, 12));
-    return {
-      ...def,
-      maxHealth: ownerHealth * BASE_STRENGTH * speciesFactor(def.maxHealth, 50),
-      maxStamina: ownerStamina * BASE_STRENGTH * speciesFactor(def.maxStamina, 40),
-      maxFooting: Math.max(100, positive(defaultFooting, 100), positive(def.maxFooting, 100)), // Standard base capacity, never scaled down with companion offense.
-      attackPower: ownerPower * BASE_STRENGTH,
-      _companionBaseDamageScale: ownerDamage * BASE_STRENGTH * speciesFactor(def.attackDamage, neutralDamage) / speciesDamage, // Applied once at the shared accepted-hit boundary, including fixed-damage specials.
-      _companionBaseStrength: BASE_STRENGTH, // Independent flat buildup, knockback and instant mastery effects.
-    };
+  // Authored companion-only profiles. These are absolute values, not owner-relative
+  // calculations. Wild definitions and hostile Beastmaster variants keep their own tuning.
+  // Design target: see docs/architecture/animal-combat-balance.md.
+  const COMPANION_STATS = Object.freeze({
+    'dabinggi-hound': {maxHealth:50,maxStamina:50,attackDamage:5,attackPower:6},
+    uumkaoii: {maxHealth:40,maxStamina:45,attackDamage:4,attackPower:6},
+    nelk: {maxHealth:45,maxStamina:45,attackDamage:4,attackPower:6},
+    nazgraku: {maxHealth:55,maxStamina:50,attackDamage:5,attackPower:6},
+    honeyfuzzle: {maxHealth:40,maxStamina:45,attackDamage:4,attackPower:5},
+    'gar-wolf': {maxHealth:45,maxStamina:45,attackDamage:6,attackPower:6},
+    grehlr: {maxHealth:55,maxStamina:50,attackDamage:6,attackPower:6,stinkWindedAmount:12},
+    drenkirra: {maxHealth:45,maxStamina:45,attackDamage:6,attackPower:6},
+    'gar-wolf-alpha': {maxHealth:60,maxStamina:50,attackDamage:6,attackPower:7},
+    'uumkaoii-wild': {maxHealth:40,maxStamina:40,attackDamage:4,attackPower:5},
+    'gar-wolf-den-mother': {maxHealth:60,maxStamina:60,attackDamage:6,attackPower:7},
+    'uumkaoii-wild-den-mother': {maxHealth:60,maxStamina:60,attackDamage:6,attackPower:7},
+    'grehlr-den-mother': {maxHealth:60,maxStamina:60,attackDamage:6,attackPower:7,stinkWindedAmount:12},
+    'drenkirra-den-mother': {maxHealth:60,maxStamina:60,attackDamage:6,attackPower:7},
+    moot: {maxHealth:55,maxStamina:50,attackDamage:6,attackPower:6,guardChargeDamage:6},
+    'moot-herd-mother': {maxHealth:60,maxStamina:60,attackDamage:6,attackPower:7,guardChargeDamage:6},
+    'voorg-ass': {maxHealth:55,maxStamina:50,attackDamage:1,attackPower:6},
+    'voorg-ass-herd-mother': {maxHealth:60,maxStamina:60,attackDamage:1,attackPower:7},
+    pingdort: {maxHealth:40,maxStamina:45,attackDamage:4,attackPower:5,boulderDamage:9},
+    tzatzul: {maxHealth:55,maxStamina:50,attackDamage:6,attackPower:6},
+    'tzatzul-hatchling': {maxHealth:40,maxStamina:40,attackDamage:4,attackPower:5},
+    skeeri: {maxHealth:40,maxStamina:45,attackDamage:4,attackPower:5},
+  }); // Explicit species profiles are selected once at spawn, independent of owner stats.
+  const DEFAULT_COMPANION_STATS = Object.freeze({maxHealth:50,maxStamina:50,attackDamage:5,attackPower:6}); // New species should receive a deliberately authored profile.
+  function authoredDefinition(kind, def, opts) {
+    if (!def || !opts?.isCompanion || opts.banditCompanion || opts.stableRole === 'shoulderPet') return def;
+    return {...def,...DEFAULT_COMPANION_STATS,...(COMPANION_STATS[kind] || {})};
   }
 
   const providers = new Map(); // id -> provider(companion, target) => { damage?, footing?, affliction? } multipliers.
@@ -113,7 +123,7 @@
   }
 
   window.CompanionOffense = Object.freeze({
-    balanceDefinition,
+    authoredDefinition,
     registerProvider,
     getModifiers,
     scaleHit,

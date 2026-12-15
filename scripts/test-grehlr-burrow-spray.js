@@ -191,14 +191,14 @@ context.Combat.deps.hostileObjects = [victim, passive, banditPet, ...rejected];
 context.Combat.deps.companionObjects = [alliedPet, shoulder, banditPet, ...rejected];
 assert.deepEqual(sprayRecipients({ ...creature(), isCompanion: true }, victim), [victim, banditPet], 'player spray hits opposing actors only, once');
 const balancedSprayer = { ...creature(), isCompanion: true }; // Exercise the real direct-contact path with the spawn-local baseline.
-balancedSprayer.def = { ...balancedSprayer.def, _companionBaseStrength: .5 };
+balancedSprayer.def = { ...balancedSprayer.def, stinkWindedAmount: 12 };
 let beforeBalancedSpray = winded;
 assert.deepEqual(sprayRecipients(balancedSprayer, victim), [victim, banditPet]);
 assert.equal(winded-beforeBalancedSpray, tuning.grehlrStink.CHOKED_STAMINA_AMOUNT, 'two opposing targets each receive half-strength spray');
 context.FeyHypedAttacks = { creatureEffectRatio: () => .5 };
 beforeBalancedSpray = winded;
 assert.deepEqual(sprayRecipients(balancedSprayer, victim), [victim, banditPet]);
-assert.equal(winded-beforeBalancedSpray, tuning.grehlrStink.CHOKED_STAMINA_AMOUNT*.5, 'direct replay receives both independent half-strength factors');
+assert.equal(winded-beforeBalancedSpray, tuning.grehlrStink.CHOKED_STAMINA_AMOUNT*.5, 'direct replay scales the authored spray amount once');
 delete context.FeyHypedAttacks;
 assert.deepEqual(sprayRecipients(creature(), player), [player, alliedPet], 'wild spray catches players and ground companions');
 assert.deepEqual(sprayRecipients({ ...creature(), isCompanion: true, banditCompanion: true }, player), [player, alliedPet], 'bandit spray attacks the player faction and spares its own faction');

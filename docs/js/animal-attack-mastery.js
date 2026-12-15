@@ -21,6 +21,51 @@
     const tag=String(def.attackTag||'sharp').toLowerCase();
     return /poison|toxin|corros|biolog/.test(tag)?'biological':tag==='blunt'?'blunt':'sharp';
   }
+  // Independently authored animal mastery payloads, keyed by legacy lesson identity.
+  // Companion Attack Power is normally 5–7, so these coefficients already yield
+  // roughly half the absolute humanoid buildup. Do not halve the resulting hit again.
+  const ANIMAL_AFFLICTION = Object.freeze({
+    aff_bleedingHealth_0p5: .50, aff_bleedingHealth_0p3: .30, aff_bleedingHealth_0p25: .25, aff_bleedingHealth_0p325: .33,
+    aff_woundedStamina_0p65: .65, aff_woundedStamina_0p45499999999999996: .45,
+    aff_poisonedHealth_0p42: .42, aff_poisonedHealth_0p315: .32, aff_infectedStamina_0p6: .60,
+    aff_poisonedStamina_0p42: .42, aff_poisonedFooting_0p42: .42,
+    aff_bruisedHealth_0p75: .75, aff_bruisedHealth_0p44999999999999996: .45,
+    aff_bruisedHealth_0p375: .38, aff_bruisedHealth_0p48750000000000004: .49,
+    aff_windedStamina_0p9: .90, aff_windedStamina_0p63: .63, aff_windedStamina_0p54: .54,
+    aff_congealedHealth_1: 1, aff_shatteredStamina_0p55: .55, aff_scentMarkedHealth_0p55: .55,
+  });
+  const ANIMAL_STAT = Object.freeze({ // Damage percentages already operate on lower authored base damage.
+    stat_damageMul_0p1: {damageMul:.10}, stat_damageMul_0p15: {damageMul:.15},
+    stat_knockbackMul_0p15: {knockbackMul:.075}, stat_rangeMul_0p12: {rangeMul:.06},
+    stat_lungeMul_0p2: {lungeMul:.10}, stat_staminaCostMul_p0p15: {staminaCostMul:-.075},
+  });
+  const ANIMAL_STAT_TEXT = {damageMul:'damage',knockbackMul:'knockback',rangeMul:'range',lungeMul:'lunge distance',staminaCostMul:'stamina cost'};
+  const AFFLICTION_NAMES = {scentMarkedHealth:'Scent-marked Health'};
+  const afflictionName = id => AFFLICTION_NAMES[id] || id.replace(/([A-Z])/g,' $1').replace(/^./,c=>c.toUpperCase());
+  function authoredOption(option) {
+    const result={...option}; // Copy presentation and lesson identity without mutating the weapon tree.
+    const coefficient=ANIMAL_AFFLICTION[option.effectId];
+    for(const field of ['afflictions','quickBonusAfflictions']){
+      if(!option[field])continue;
+      result[field]=Object.fromEntries(Object.entries(option[field]).map(([key,value])=>[key,coefficient??value]));
+      const names=Object.keys(result[field]).map(afflictionName).join(' + ');
+      result.desc='Adds '+names+' buildup on contact.'+(field==='quickBonusAfflictions'?' This bonus can trigger once every 4 seconds per target for this attack.':'')+(Object.hasOwn(result[field],'scentMarkedHealth')?' Animal attacks consume Scent-marked Health for bonus damage.':'');
+    }
+    if(ANIMAL_STAT[option.effectId]){
+      result.stat={...ANIMAL_STAT[option.effectId]};
+      const [key,value]=Object.entries(result.stat)[0];
+      result.desc=(value>0?'+':'')+(value*100)+'% '+ANIMAL_STAT_TEXT[key]+'.';
+    }
+    if(option.quickBonusDebuff){
+      result.quickBonusDebuff={...option.quickBonusDebuff,stacks:8}; // Authored animal grant, not a condition-strength calculation.
+      result.desc=String(option.desc).replace(/Adds condition-weighted stacks of|Adds eight stacks of/gi,'On contact, adds 8 stacks of')+' Triggers once every 4 seconds per target for this attack.';
+    }
+    if(option.quickBonusInstantEffect?.id==='bleedout'){
+      result.quickBonusInstantEffect={id:'bleedout',amount:6}; // Half the full humanoid 12-point instant effect.
+      result.desc='On contact, instantly realizes up to 6 existing Bleeding Health as Health loss. Cannot create Bleeding. Triggers once every 4 seconds per target for this attack.';
+    }
+    return result;
+  }
   function row(type,id,rank,getTree=window.CombatProgression?.getTree) {
     if(id==='basic'||!TYPES.includes(type)||!Number.isInteger(rank)||rank<1||rank>5)return [];
     if(type==='biological'){
@@ -28,7 +73,7 @@
       return [biological[order[first]],biological[order[first+1]],...biological.filter((_,i)=>i!==first&&i!==first+1)];
     }
     const heavy=id!=='guardCharge'&&rank%2===1; // Guard Charge uses the basic move's quick-attack rows.
-    return (getTree?.(heavy?'chargedBreaker':'opportunistJab',type)?.[rank-1]||[]).filter(o=>o.quickBonusDebuff?.id!=='knockdown').map(o=>o.quickBonusDebuff?{...o,desc:o.desc?.replace('Adds condition-weighted stacks of','Adds eight stacks of')}:o); // Animal hits grant eight fine severity stacks, half the standard player Quick Attack grant.
+    return (getTree?.(heavy?'chargedBreaker':'opportunistJab',type)?.[rank-1]||[]).filter(o=>o.quickBonusDebuff?.id!=='knockdown').map(authoredOption); // Animal options own their values and unconditional-on-contact wording.
   }
   function lessonOptions(type,rank,getTree) {
     const options=new Map(); // One lesson unlocks the same bonus on every matching attack.
@@ -155,26 +200,19 @@
   function modifyHit(actor,amount,knockback,opts){
     if(!actor||opts?.animalMasteryApplied||opts?.environmental||opts?.environmentalImpact||!actor.creatureKey||(!actor._animalMasteries&&!actor.isCompanion))return null;
     const id=attackId(actor,opts),e=effects(actor,id);
-    const balanced=Number.isFinite(actor.def?._companionBaseDamageScale)&&actor.isCompanion; // Spawn-local flag; no impact on wild animals or presentation pets.
-    if(e===empty&&!balanced)return null;
-    const type=typeFor(actor.creatureKey,id,actor.def); // Each committed attack owns its family, not the animal's default tag.
-    const next={...opts,tag:e===empty?opts?.tag:type==='biological'?(opts?.tag==='sharp'||opts?.tag==='blunt'?'biological':opts?.tag||'biological'):type,animalMasteryApplied:true,animalMasteryId:id,animalMasteryEffects:e};
+    if(e===empty)return null;
+    const type=typeFor(actor.creatureKey,id,actor.def); // Each committed attack owns its damage family.
+    const next={...opts,tag:type==='biological'?(opts?.tag==='sharp'||opts?.tag==='blunt'?'biological':opts?.tag||'biological'):type,animalMasteryApplied:true,animalMasteryId:id,animalMasteryEffects:e};
     next.afflictionBonuses={...opts?.afflictionBonuses};
     for(const [key,value] of Object.entries(e.afflictions))next.afflictionBonuses[key]=(next.afflictionBonuses[key]||0)+value;
-    const base=balanced?actor.def._companionBaseDamageScale:1; // Scale the base and all proportional damage ranks together, not twice.
-    const strength=balanced?actor.def._companionBaseStrength:1;
-    if(balanced){
-      if(Number.isFinite(next.attackPower))next.attackPower*=strength; // Explicit overrides bypass the already-scaled definition.
-      if(next.fixedAfflictionBuildup)next.fixedAfflictionBuildup=Object.fromEntries(Object.entries(next.fixedAfflictionBuildup).map(([key,value])=>[key,Number.isFinite(value)?value*strength:value])); // Preserve existing validation of nonnumeric flat buildup.
-    }
-    return {amount:amount*base*(1+(e.stats.damageMul||0)),knockback:Number.isFinite(knockback)?knockback*strength*(1+(e.stats.knockbackMul||0)):knockback,opts:next};
+    return {amount:amount*(1+(e.stats.damageMul||0)),knockback:Number.isFinite(knockback)?knockback*(1+(e.stats.knockbackMul||0)):knockback,opts:next};
   }
   const quickCooldowns=new WeakMap(); // Per attacking animal/target/attack; rapid swarm ticks cannot spam conditional bonuses.
   function applyAccepted(target,opts,amount){
     const actor=opts?.attacker,e=opts?.animalMasteryEffects;if(!e||!actor||!target||target.health<=0||target._downed||target._deathTransitionStarted)return;
-    const res=window.ResourceSystem,power=Number.isFinite(actor.def?._companionBaseDamageScale)
-      ? (res?.attackPowerForAttack?.(opts) ?? actor.def.attackPower) * (opts.animalDirectEffectScale ?? 1) // Direct-contact replays retain their paid Hyped effect ratio.
-      : Math.max(1,Number(actor.def?.attackDamage)||Number(amount)||1);
+    const res=window.ResourceSystem,power=opts.animalDirectPower ?? (Number.isFinite(actor.def?.attackPower)
+      ? (res?.attackPowerForAttack?.(opts) ?? actor.def.attackPower) // Authored Attack Power is also the basis of zero-damage mastery contacts.
+      : Math.max(1,Number(actor.def?.attackDamage)||Number(amount)||1));
     if(!(amount>0))for(const [id,mul] of Object.entries(e.afflictions))res?.addAffliction?.(target,id,power*mul);
     if(!Object.keys(e.quick).length&&!e.debuffs.length&&!e.instant.length)return;
     let targets=quickCooldowns.get(actor);if(!targets){targets=new WeakMap();quickCooldowns.set(actor,targets);}
@@ -182,16 +220,14 @@
     const now=performance.now(),id=opts.animalMasteryId;
     if((ready.get(id)||0)>now)return;ready.set(id,now+4000);
     for(const [key,mul] of Object.entries(e.quick))res?.addAffliction?.(target,key,power*mul);
-    for(const d of e.debuffs)res?.applyTimedDebuff?.(target,d.id,d.durationS,{stacks:8,source:'Animal mastery'});
-    for(const instant of e.instant)if(instant.id==='bleedout')res?.bleedOut?.(target,instant.amount*(actor.def?._companionBaseStrength??1)*(opts.animalDirectEffectScale??1),{source:'Animal mastery'});
+    for(const d of e.debuffs)res?.applyTimedDebuff?.(target,d.id,d.durationS,{stacks:d.stacks??8,source:'Animal mastery'});
+    for(const instant of e.instant)if(instant.id==='bleedout')res?.bleedOut?.(target,instant.amount,{source:'Animal mastery'});
   }
-  function applyDirect(actor,target,id,power,echoScale=1){
+  function applyDirect(actor,target,id,power){
+    if(!(power>0))return; // A zero-strength contact cannot grant a mastery proc.
     const e=effects(actor,id),res=window.ResourceSystem;
-    const strength=actor?.def?._companionBaseStrength??1; // Preserve authored direct-contact potency and halve it once for balanced companions.
-    const effectivePower=power*strength; // Caller already includes the Hyped replay ratio in the authored direct power.
-    if(!(effectivePower>0))return; // A zero-power contact cannot grant a full-strength fallback mastery.
-    for(const [key,mul] of Object.entries(e.afflictions))res?.addAffliction?.(target,key,effectivePower*mul);
-    applyAccepted(target,{attacker:actor,animalMasteryId:id,animalMasteryEffects:e,animalDirectEffectScale:strength===1?1:echoScale},effectivePower);
+    for(const [key,mul] of Object.entries(e.afflictions))res?.addAffliction?.(target,key,power*mul);
+    applyAccepted(target,{attacker:actor,animalMasteryId:id,animalMasteryEffects:e,animalDirectPower:power},power);
   }
   function appendUI(panel,entry,abilities,progression,def){
     const box=document.createElement('div'); // Shared Stable and Loadout editor; no frame callbacks.

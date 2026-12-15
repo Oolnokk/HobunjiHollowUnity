@@ -5680,8 +5680,7 @@
         const veteranDef = originalDef && (window.VeteranWildlife?.definition(originalDef,opts.veteran,TILE) || originalDef);
         const wildlifeDef = window.EnemyTierProgression?.wildlifeDefinition?.(veteranDef, opts, TILE) || veteranDef;
         if (!wildlifeDef) return null;
-        const neutralDamage = Number((window.__attackValuesConfig?.weaponAbilities?.slash || combatConfig().weaponAbilities?.slash)?.damage) || 10; // Unmodified reference; never inherit the owner's equipped metal or transient buffs.
-        const def = window.CompanionOffense?.balanceDefinition(wildlifeDef, opts, neutralDamage, Number(combatConfig().resourceSystem?.footingMax) || 100) || wildlifeDef;
+        const def = window.CompanionOffense?.authoredDefinition(creatureKey, wildlifeDef, opts) || wildlifeDef; // Select authored companion stats, never calculate them from the owner.
         const speciesDisplayName = typeof def.label === 'string' && def.label.trim() && def.label.trim().toLowerCase() !== 'undefined'
           ? def.label.trim() : String(creatureKey); // Canonical fallback for damaged runtime creature definitions and missing Den-Mother labels.
         const { scene: optScene, grid: optGrid, cols: optCols, rows: optRows, def: _defOverride, logicalOffArea, ...restOpts } = opts; // Prevent the unscaled override from replacing the resolved per-instance definition.
@@ -10697,7 +10696,7 @@
           if (companion) {
             roleObjects.add(companion);
             if (role === 'companion') window.CompanionDowned?.onCompanionSpawned?.(companion); // A companion that was downed before an area change comes back down.
-            window.__farmLog?.(`[companion] spawned ${role} ${desired.creatureKey} in ${currentArea}` + (role === 'companion' ? `; base HP ${companion.maxHealth}, stamina ${companion.maxStamina}, footing ${companion.maxFooting}, damage ${companion.def.attackDamage * (companion.def._companionBaseDamageScale ?? 1)}` : ''), 'wildlife'); // Mobile-visible baseline balance at spawn.
+            window.__farmLog?.(`[companion] spawned ${role} ${desired.creatureKey} in ${currentArea}` + (role === 'companion' ? `; base HP ${companion.maxHealth}, stamina ${companion.maxStamina}, footing ${companion.maxFooting}, damage ${companion.def.attackDamage}` : ''), 'wildlife'); // Mobile-visible baseline balance at spawn.
           }
         }
       }
