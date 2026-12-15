@@ -316,7 +316,7 @@
   const pingdortFootLift = 0.14842300556586271; // Used to retain the exact Large/Medium ground offsets in the exported rig.
   masterCreatures.pingdort = {
     kind: 'pingdort',
-    chatheadFrame: null,
+    chatheadFrame: { x: 0.0321, y: 0.25239999999999996, width: 0.21050000000000002, height: 0.34090000000000004, coordinateSpace: 'sprite-normalized-top-left', version: 1 }, // Authored dialogue crop from Rig Coordinates export (38).
     anchors: { saddle: identityAnchor([0, 0, 0]), shoulderGrip: identityAnchor([0, -0.05596633162050327, 0.06962064405051654]) },
     shoulderGripRule: { source: 'native-flying-sprite-foot', coordinateSpace: 'unscaled-idle-png-plane-local', defaultRuleVersion: 5, authoredDefaultVersion: 7, authoredFixed: true, recalculateOnPreview: false },
     sizeScales: { large: { x: 3.5, y: 3.5 }, medium: { x: 1.75, y: 1.75 }, small: { x: 1, y: 1 } },
@@ -695,7 +695,7 @@
       if (repairKnownCreatureSizeScale(kind, merged, canonical)) merged.sizeScaleRule = clone(canonical.sizeScaleRule);
       if (isStaleGroundOffsets(kind, candidate.groundOffsets)) merged.groundOffsets = clone(canonical.groundOffsets); // Only known legacy rows are replaced; custom size classes remain untouched.
       if (isStaleCreatureFrame(kind, candidate.chatheadFrame)
-          || ((kind === 'moot' || kind === 'skeeri-medium') && candidate.chatheadFrame == null)) {
+          || ((kind === 'moot' || kind === 'skeeri-medium' || kind === 'pingdort' || kind === 'skeeri') && candidate.chatheadFrame == null)) {
         merged.chatheadFrame = clone(canonical.chatheadFrame); // Old Moot profiles exported a null frame; supply the newly authored crop on import.
       }
       if ((kind === 'nelk' || kind === 'nazgraku') && merged.saddleRule?.source === 'uncalibrated-defaults'
@@ -830,7 +830,7 @@
     const staleCreatureFields = live => {
       const stale = [];
       if (!live?.creatures?.['skeeri-medium']) stale.push('skeeri-medium.profile'); // Older Rig Coordinates autosaves predate this newly authored creature.
-      for (const kind of ['moot', 'skeeri-medium', 'skeeri-small', 'skeeri-large']) {
+      for (const kind of ['moot', 'pingdort', 'skeeri', 'skeeri-medium', 'skeeri-small', 'skeeri-large']) {
         if (live?.creatures?.[kind] && live.creatures[kind].chatheadFrame == null) stale.push(`${kind}.chatheadFrame`); // Repair absent first-time shared frames without changing existing authored rectangles.
       }
       for (const [kind, positions] of Object.entries(staleCreatureSaddles)) {
