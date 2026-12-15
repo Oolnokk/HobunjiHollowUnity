@@ -39,6 +39,8 @@
   let lastKillDecision = null; // Mobile diagnostics: latest death evaluated for Second Wind.
   const teamParticipants = new WeakSet(); // Lifetime participation per creature instance; no retention after despawn or inheritance by a new spawn.
 
+  const herdCombatants = new WeakSet(); // Lifetime combat eligibility for shared-herd defenders, including after retreat.
+
   function init(injected) {
     deps = injected;
     if (focusGuardsInstalled || typeof window.addEventListener !== 'function') return;
@@ -175,9 +177,13 @@
     return allowLegacy ? 'player' : null;
   }
 
-  // Territorial wildlife deliberately keeps def.hostile false even in combat.
+  // Both territorial and shared-herd wildlife can fight with def.hostile=false.
   function isCombatEnemy(target) {
-    return !!target && (target.def?.hostile !== false || target._territorialBehavior?.phase === 'fight' || target._territorialBehavior?.hasFought === true);
+    return !!target && (target.def?.hostile !== false || target._territorialBehavior?.phase === 'fight' || target._territorialBehavior?.hasFought === true || herdCombatants.has(target));
+  }
+
+  function noteHerdCombatant(target) {
+    if (target && !target.isCompanion) herdCombatants.add(target); // SharedHerdCombat alone marks real group fights; damage participation is still separately required.
   }
 
   // AI keeps its recent-hit semantics, but progression only records an
@@ -201,6 +207,7 @@
   function clearTeamParticipation(target) {
     if (!target) return;
     teamParticipants.delete(target); // Called only on fresh resource initialization, never on healing or another actor's hit.
+    herdCombatants.delete(target); // A reused creature must not inherit the previous life's combat eligibility.
     delete target._teamHitAt;
   }
 
@@ -215,7 +222,7 @@
     if (!creature || creature.isCompanion) return;
     const participated = isTeamKill(creature); // The same predicate is used for progression rewards.
     const hostile = isCombatEnemy(creature);
-    lastKillDecision = { target: creature.id || creature.def?.key || null, participated, hostile, downed: !!state, territorialPhase: creature._territorialBehavior?.phase || null, affliction: creature._deathByAffliction === true };
+    lastKillDecision = { target: creature.id || creature.def?.key || null, participated, hostile, downed: !!state, territorialPhase: creature._territorialBehavior?.phase || null, herdCombatant: herdCombatants.has(creature), affliction: creature._deathByAffliction === true };
     if (!state || !hostile || !participated) return;
     secondWind('kill');
   }
@@ -320,6 +327,7 @@
     applyRevivePulses,
     noteHitWhileDowned,
     noteTeamHit,
+    noteHerdCombatant,
     recordDamageContribution,
     clearTeamParticipation,
     noteKill,
