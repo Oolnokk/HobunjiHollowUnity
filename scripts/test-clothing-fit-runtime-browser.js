@@ -66,15 +66,10 @@ async function verifySaveSelectPixels(browser){
     const result=await page.evaluate(async()=>{
       window.setPortraitAssetBase('./assets/');
       const read=async url=>{const response=await fetch(url);if(!response.ok)throw Error(url+' '+response.status);return response.json();};
-      // Use the real option conversion and actual two cosmetic configs; other unrelated options are unnecessary.
-      const index=await read('config/cosmetics/index.json');
-      const optionCache=new Map();
-      for(const id of ['fur_lined_hood','festivalmask_grehlr']){
-        const entry=index.entries.find(item=>item.id===id);
-        if(!entry)throw Error('Missing '+id);
-        optionCache.set(id,portraitOptionFromJson(entry,await read('config/cosmetics/'+entry.path.replace(/^\.\//,''))));
-      }
-      window.loadPortraitCosmetics=async()=>({optionCache});
+      // The live loader also initializes species fighters and fallback rules, not just the garment options.
+      const cosmetics=await window.loadPortraitCosmetics('./config/');
+      for(const id of ['fur_lined_hood','festivalmask_grehlr'])if(!cosmetics.optionCache.has(id))throw Error('Missing '+id);
+      window.loadPortraitCosmetics=async()=>cosmetics; // Reuse the real loaded registry on each card.
       const fighter=window.getPortraitFighters().find(item=>String(item.speciesId).replace(/_/g,'-')==='tletingan'&&item.gender==='male');
       if(!fighter)throw Error('Tletingan male fighter unavailable');
       const none={id:'none',layers:[],tintSlot:null};
