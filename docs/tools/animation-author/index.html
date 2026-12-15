@@ -7865,6 +7865,7 @@ function renderAttachmentRigInspector() {
     }
     shoulder.scale.setScalar(multiplier); // Scale X/Y/Z together to preserve anatomy and attachment orientation.
     handleAnimationTransformChanged('shoulder pet grip scale', 'rigAnchor');
+    if (actor.rigAnchorSockets?.shoulderPerch) updateRigAnchorAttachmentSocketV1513(actor, 'shoulderPerch');
   });
   $('maaPosteriorHeightPercentOffset')?.addEventListener('input', event => {
     const profile = attachmentRigProfileForActor(actor);
@@ -9245,11 +9246,12 @@ function updateRigAnchorAttachmentSocketV1513(actor, anchorName) {
   if (anchorName === 'shoulderPerch' && actor.source?.type === 'npc') {
     const profile = animationAuthor.attachmentRigProfiles.characters[characterRigProfileKey(actor.source)]; // Raw authored scale remains editable and exportable.
     const model = actor.model?.userData; // Built portrait dimensions already include the species and child portrait scale.
-    const baseScale = actor.rigBodyVisualOffsetBaseScaleV1535?.x;
-    const previewRatio = baseScale > 0 ? actor.visualOffset.scale.x / baseScale : 1; // Include the live portrait size field before the avatar rebuild.
+    const previewRatio = actor.rigPerchPortraitPreviewRatio || 1; // Explicit portrait-only preview factor, not the already-scaled whole body.
+    const rigState = actor.visualOffset?.userData?.hobunjiCharacterRigScaleState || null; // Stable body axes, excluding animation squash.
+    socket.userData.shoulderPerchRigState = rigState; // Detect later body-width/height edits without recalculating every frame.
     const size = window.HOBUNJI_ATTACHMENT_RIG_MATH?.shoulderPerchScale?.(
       profile, actor.source.species, actor.source.gender,
-      model?.portraitModelWidth * previewRatio, model?.portraitModelHeight * previewRatio, anchor.scale
+      model?.portraitModelWidth * previewRatio, model?.portraitModelHeight * previewRatio, anchor.scale, rigState
     ); // Match gameplay after cancelling inherited scale, rather than applying the carrier transform twice.
     if (size) socket.scale.set(socket.scale.x * size.x, socket.scale.y * size.y, socket.scale.z * size.z);
   }
@@ -13054,6 +13056,7 @@ function previewRigActorBodyScaleV1531(actor, portraitScale) {
   const scaleRoot = actor?.visualOffset; // Common parent for the portrait, procedural hands, procedural feet, attachment anchors, and preview box.
   if (!scaleRoot || !actor.rigBodyVisualOffsetBaseScaleV1535 || !Number.isFinite(builtScale) || builtScale <= 0 || !Number.isFinite(targetScale) || targetScale <= 0) return false;
   const ratio = targetScale / builtScale;
+  actor.rigPerchPortraitPreviewRatio = ratio; // Retains only the local portrait change for the perched pet until rebuild.
   scaleRoot.scale.copy(actor.rigBodyVisualOffsetBaseScaleV1535).multiplyScalar(ratio);
   scaleRoot.updateMatrixWorld?.(true);
   if (actor.rigAnchorSockets?.shoulderPerch) updateRigAnchorAttachmentSocketV1513(actor, 'shoulderPerch'); // Resize the perched pet immediately when the portrait size field changes.
@@ -15166,6 +15169,9 @@ function syncShoulderPetPreviewFacingV1548() {
     const perch = owner?.rigAnchors?.shoulderPerch;
     const socket = owner?.rigAnchorSockets?.shoulderPerch;
     if (!perch || !socket || pet.root?.parent !== socket || !pet.attachmentAlignment) continue;
+    if (socket.userData.shoulderPerchRigState !== (owner.visualOffset?.userData?.hobunjiCharacterRigScaleState || null)) {
+      updateRigAnchorAttachmentSocketV1513(owner, 'shoulderPerch'); // Refresh the scale-neutral socket after a stable whole-body change, not each frame.
+    }
     const head = owner.neckRig?.neckJoint?.isObject3D ? owner.neckRig.neckJoint : owner.model; // Matches game.js's 'head' rotation source, falling back to the body for rigid owners.
     if (!head?.getWorldQuaternion || !perch.getWorldQuaternion) continue;
     head.updateWorldMatrix?.(true, false);
