@@ -16,7 +16,7 @@ const actor = {
   def: { attackRangePx: TILE, attackHalfConeRad: Math.PI / 3, attackCooldownS: 2, attackStaminaCost: 10, attacks: ['testBite'], realAttackEvery: 1, chaseSpeed: 100 },
 }; // Generic companion with no special-case Voorg-Ass code.
 const sandbox = {
-  console, Math, window: {
+  console, Math, performance: { now: () => 5000 }, window: {
     Combat: {
       deps: { TILE, player: { x: -100, y: 0 }, canOccupyAt: () => true, requestThreatGrowl() {} },
       meleeHit: (_source, _target, options) => { assert.equal(options.debug, false, 'lunge substep must use scratch collision probes'); return true; },

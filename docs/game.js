@@ -5752,7 +5752,8 @@
         creature.genotype = window.VoorgAssRegistration?.displayGenotypeFor?.(creatureKey, creature.genotype) ?? creature.genotype; // Old/wizard-spawned Voorg-Asses without genes still render their coat-colored default beard; no random reroll.
         window.__farmLog?.(`[size-render] ${creatureKey}: ${sizeScale.sizeClass} at ${Math.round(sizeScale.x * 100)}% × ${Math.round(sizeScale.y * 100)}%`, 'wildlife');
         window.VeteranWildlife?.configure(creature); // Resolve veteran name, mastery cap and scar identity before visuals are created.
-        if (!opts._restoreHerdMasteries) window.AnimalAttackMastery?.configureWild(creature, rnd); // Restored herd animals retain their exact mastery build without rerolling.
+        if (!opts._restoreHerdMasteries) window.AnimalAttackMastery?.configureWild(creature, rnd); // Restored herd animals retain their mastery rank without rerolling.
+        else window.AnimalAttackMastery?.migrateRestoredMoot?.(creature); // Migrate only the renamed wild charge slot on old herd saves.
         if (creature.stableRole !== 'shoulderPet') window.ResourceSystem?.initEntity(creature); // Perched pets need no resource pools or runtime combat clocks.
         if (!opts.streamVisuals) createCreatureVisuals(creature); // Companions, cinematic actors, and ordinary callers keep immediate construction.
         return creature;

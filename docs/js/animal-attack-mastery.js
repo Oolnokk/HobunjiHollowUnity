@@ -142,6 +142,22 @@
     if (species === 'pingdort' || species === 'tzatzul') ids.add('flyingCompanionDive'); // Wild swoops can roll and use a dive build.
     return [...ids];
   }
+  function migrateRestoredMoot(actor){
+    const builds=actor?._animalMasteries; // Only legacy restored wild Moots have a Guard Charge build for their former running attack.
+    if(!actor?.def?.attacks?.includes('mootCharge')||actor.isCompanion||!builds?.guardCharge||builds.mootCharge)return;
+    const migrated={}; // Preserve valid shared effect identities; incompatible old sharp/Quick-only choices receive the standard rank default.
+    for(let rank=1;rank<=Math.min(5,actor._animalMasteryRank||0);rank++){
+      const previous=builds.guardCharge[rank];
+      if(!previous)break;
+      const choices=row('blunt','mootCharge',rank);
+      const option=choices.find(o=>o.effectId===previous)||choices[0];
+      if(!option)break;
+      migrated[rank]=option.effectId;
+    }
+    actor._animalMasteries={...builds,mootCharge:migrated};
+    delete actor._animalMasteries.guardCharge;
+    window.__farmLog?.('[wildlife mastery] migrated restored Moot Running Charge ranks: '+Object.keys(migrated).length,'wildlife');
+  }
   function configureWild(actor,random=Math.random){
     if(!actor||actor.isCompanion||actor.isBandit||actor.stableRole||(!actor.veteran&&!actor.isDenMother&&!actor.isHerdMother&&!actor.denKey&&!actor.herdKey&&!actor.wildlifeRole&&!Number.isFinite(actor.wildlifeTier)))return;
     const mother=!!(actor.isDenMother||actor.isHerdMother)&&!actor.veteran;
@@ -302,5 +318,5 @@
     panel.append(box);
     return box;
   }
-  window.AnimalAttackMastery={typeFor,row,validLesson,registerItems,discoverLessonEffects,rankFor,configureWild,rollLoot,rollLootItems,effects,stat,modifyHit,applyAccepted,applyDirect,appendUI};
+  window.AnimalAttackMastery={typeFor,row,validLesson,registerItems,discoverLessonEffects,rankFor,configureWild,migrateRestoredMoot,rollLoot,rollLootItems,effects,stat,modifyHit,applyAccepted,applyDirect,appendUI};
 })();

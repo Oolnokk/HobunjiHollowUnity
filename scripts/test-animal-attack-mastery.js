@@ -19,6 +19,12 @@ for (const attack of ['guardCharge', 'pounce']) {
 }
 assert.equal(m.typeFor('moot','mootCharge'),'blunt');
 assert.equal(m.typeFor('moot-herd-mother','mootCharge'),'blunt');
+const oldMoot={creatureKey:'moot',def:{attacks:['mootCharge']},_animalMasteryRank:2,_animalMasteries:{guardCharge:{1:'learned',2:'old-incompatible'}}};
+m.migrateRestoredMoot(oldMoot);
+assert.equal(oldMoot._animalMasteries.guardCharge,undefined);
+assert.equal(oldMoot._animalMasteries.mootCharge[1],'learned');
+assert.equal(oldMoot._animalMasteries.mootCharge[2],'first');
+assert.equal(oldMoot._animalMasteryRank,2);
 assert.equal(m.typeFor('pingdort', 'guardCharge'), 'biological');
 assert.equal(m.typeFor('pingdort', 'flyingCompanionDive'), 'biological');
 assert.equal(m.typeFor('pingdort', 'pingdortBoulderBomb'), 'blunt');

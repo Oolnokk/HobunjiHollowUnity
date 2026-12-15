@@ -139,6 +139,19 @@ for(const kind of ['pingdort','skeeri','tzatzul']){
   const fresh=tactics.tacticsForEntry({...entry,companionTactics:null});
   assert(fresh.abilities.flyingCompanionDive.frequency>fresh.abilities.guardCharge.frequency);
 }
+// The Moot exposes two separate moves; only its signature is eligible for Furious selection.
+definitions.moot={attacks:['mootCharge'],realAttackEvery:1,acceleratingCharge:true};
+const mootEntry={id:'moot',kind:'moot',role:'companion',lifeStage:'adult'};
+stable.push(mootEntry);
+const mootActor={...actor,stableId:'moot',creatureKey:'moot',def:definitions.moot,_companionTacticSchedule:null};
+const mootTactics=tactics.tacticsForEntry(mootEntry,mootActor);
+assert.deepEqual(Object.keys(mootTactics.abilities),['guardCharge','mootCharge']);
+assert.equal(mootTactics.abilities.mootCharge.frequency,4);
+assert.equal(mootTactics.abilities.guardCharge.frequency,1);
+assert.deepEqual(Array.from(tactics.enabledSpecialAttackIds(mootActor)),['mootCharge']);
+tactics.setTactics('moot',{abilities:{mootCharge:{frequency:0},guardCharge:{frequency:1}}});
+assert.equal(tactics.chooseAttack(mootActor).id,'guardCharge');
+assert.equal(tactics.enabledSpecialAttackIds(mootActor).length,0);
 const swarmEntry = { id: 'swarm', role: 'companion', kind: 'honeyfuzzle', lifeStage: 'adult', animalPerks: {} }; // Drives every advertised Swarm effect through actual controller/touch button listeners.
 stable.push(swarmEntry);
 definitions.honeyfuzzle = { attacks: ['swarm'], realAttackEvery: 1 };
