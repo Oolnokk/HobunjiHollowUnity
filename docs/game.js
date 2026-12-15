@@ -1384,8 +1384,8 @@
         const nextY = c.y + (Number(c.proneThrowVY) || 0) * throwDt;
         const throwVX = Number(c.proneThrowVX) || 0, throwVY = Number(c.proneThrowVY) || 0; // Preserved until the shared collision resolver has measured the lost travel.
         const pitStartX=c.x,pitStartY=c.y; // Last supported throw origin for loot recovery.
-        const swept = sweepKnockbackMotion(c, nextX, nextY, TILE * 0.32, throwVX, throwVY, (x, y) => canOccupyCreatureGround(x, y, TILE * 0.32));
-        if(window.BattleTactics?.hasTrap?.()&&window.BattleTactics.interceptKnockback(c,swept.x,swept.y))return true; // Trap resolves the untraveled shove before the pull.
+        const swept = sweepKnockbackMotion(c, nextX, nextY, TILE * 0.32, throwVX, throwVY, (x, y) => canOccupyCreatureGround(x, y, TILE * 0.32),true);
+        if(swept.trapCaptured)return true; // Trap has already resolved the shove and centered its target.
         c.x = swept.x; c.y = swept.y;
         if(checkCreaturePitDeath(c,pitStartX,pitStartY))return true;
         if (swept.blockedX || swept.blockedY) {
@@ -4002,7 +4002,7 @@
         return true;
       }
 
-      function sweepKnockbackMotion(entity, desiredX, desiredY, radiusPx, velocityX, velocityY, ordinaryCanOccupy) {
+      function sweepKnockbackMotion(entity, desiredX, desiredY, radiusPx, velocityX, velocityY, ordinaryCanOccupy, trapSweep=false) {
         const air = entity?._knockbackLedgeAir;
         const skeeriY = entity?.isRuinSkeeri ? entity.shaftSupportY : null; // Own story, not the player's.
         const occupancy = air
@@ -4015,8 +4015,11 @@
         let swept = sweptMove(entity.x, entity.y, desiredX, desiredY, occupancy, true);
         const fireHazards = window.BurningEntityHazards; // Fire contacts must preempt a future ledge transition if a burning body lies before that edge.
         const hazardWorld = { area: currentArea, player, hostileObjects, companionObjects, animalObjects, corpseObjects }; // Shared by the ground and airborne sweep probes.
+        const trapTactics=trapSweep&&!air&&window.BattleTactics?.hasTrap?.()?window.BattleTactics:null; // Only hostile forced-motion owners opt in; no player or companion sweep cost.
+        const stopAtTrap=accepted=>trapTactics?.interceptKnockback(entity,accepted.x,accepted.y)?{x:entity.x,y:entity.y,trapCaptured:true}:accepted; // Earlier trap contact must win before any later ledge or obstacle.
         if (!air && (swept.blockedX || swept.blockedY)) {
           const beforeLedge = fireHazards?.resolveSweptImpact?.(entity, desiredX, desiredY, radiusPx, TILE, hazardWorld, swept);
+          if(trapTactics){const contact=stopAtTrap(beforeLedge||swept);if(contact.trapCaptured)return contact;}
           if (beforeLedge?.knockbackDescriptorOverride?.fireHazard === true) return beforeLedge; // Never start a ledge fall after an earlier fire impact.
           if (Number.isFinite(skeeriY)) return swept; // Flat terrain ledge transit cannot override a height-aware Skeeri collision.
           if (tryStartKnockbackLedgeTransit(entity, swept, radiusPx, velocityX, velocityY)) {
@@ -4032,7 +4035,8 @@
         }
         // Ordinary walking remains non-solid to other actors. Only a forced shove into
         // an actively burning actor or corpse acquires the shared Fire Hazard impact profile.
-        return fireHazards?.resolveSweptImpact?.(entity, desiredX, desiredY, radiusPx, TILE, hazardWorld, swept) || swept;
+        const accepted=fireHazards?.resolveSweptImpact?.(entity, desiredX, desiredY, radiusPx, TILE, hazardWorld, swept) || swept;
+        return trapTactics&&!entity._knockbackLedgeAir?stopAtTrap(accepted):accepted;
       }
 
       function beginKnockbackLedgeFall(entity) {
@@ -8761,8 +8765,8 @@
             const knockbackVX = c.knockbackVX, knockbackVY = c.knockbackVY; // Preserved until collision deficit/profile resolution completes.
             const nkx = c.x + knockbackVX * knockbackDt, nky = c.y + knockbackVY * knockbackDt;
             const pitStartX=c.x,pitStartY=c.y; // Last supported knockback origin.
-            const ckSwept = sweepKnockbackMotion(c, nkx, nky, TILE * 0.32, knockbackVX, knockbackVY, (x, y) => canOccupyCreatureGround(x, y, TILE * 0.32));
-            if(trapActive&&battleTactics.interceptKnockback(c,ckSwept.x,ckSwept.y)){if(!c._deathTransitionStarted)updateCreatureMesh(c,entityDt,c.facing);continue;}
+            const ckSwept = sweepKnockbackMotion(c, nkx, nky, TILE * 0.32, knockbackVX, knockbackVY, (x, y) => canOccupyCreatureGround(x, y, TILE * 0.32),trapActive);
+            if(ckSwept.trapCaptured){if(!c._deathTransitionStarted)updateCreatureMesh(c,entityDt,c.facing);continue;}
             c.x = ckSwept.x; c.y = ckSwept.y;
             if(checkCreaturePitDeath(c,pitStartX,pitStartY))continue;
             if (ckSwept.blockedX || ckSwept.blockedY) {
@@ -34858,7 +34862,7 @@
           if(c._knockbackCollisionImpact){
             const descriptor={kind:'metal',label:'Beast Trap',bladedHazard:true};
             const a=Math.atan2(c.knockbackVY||c.proneThrowVY||0,c.knockbackVX||c.proneThrowVX||0);
-            impact?.resolve?.(c,descriptor,TILE,knockbackImpactHooks(c,descriptor,-Math.cos(a),-Math.sin(a)),{popupCredit:true});
+            impact?.resolve?.(c,descriptor,TILE,knockbackImpactHooks(c,descriptor,Math.cos(a),Math.sin(a)),{popupCredit:true}); // Same collision-facing direction as an ordinary sharp wall.
           }
           c.vx=c.vy=c.knockbackVX=c.knockbackVY=c.knockbackT=c.proneThrowT=c.proneThrowVX=c.proneThrowVY=0;impact?.cancel?.(c);
         },
