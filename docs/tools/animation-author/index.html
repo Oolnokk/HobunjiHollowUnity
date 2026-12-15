@@ -5240,6 +5240,7 @@ async function addCreatureAnimationActor(kind, frame = 'idle', options = {}) {
       model: animal.group,
     });
     actor.randomRigShoulderPreview = options.randomRigShoulderPreview === true; // Temporary visual only; excluded from project serialization.
+    if (actor.randomRigShoulderPreview) actor.previewOwner = options.previewOwner; // Allows owner removal during the async idle-frame build to dispose the pending preview too.
     actor.shoulderRestSourceAvatar = animal; // Preserves the original runtime model so the preview can swap art without moving the authored grip.
     actor.shoulderRestModelDimensions = { modelWidth, modelHeight: modelWidth * spriteAspect }; // The posed model shares the source's exact world-space plane dimensions.
     ensureCreatureTransformProfile(kind);
@@ -5328,7 +5329,7 @@ function updateAnimationSelectionBox() {
 function removeAnimationActor(id) {
   const actor = actorById(id);
   if (!actor) return;
-  const children = animationAuthor.actors.filter(item => item.targetId === actor.id);
+  const children = animationAuthor.actors.filter(item => item.targetId === actor.id || (item.randomRigShoulderPreview && item.previewOwner === actor));
   for (const child of children) {
     if (child.randomRigShoulderPreview) removeAnimationActor(child.id); // A preview belongs to its owner; never leave it as a detached scene actor.
     else setActorTarget(child, null, true);
@@ -7751,7 +7752,7 @@ addCreatureAnimationActor = async function(kind, frame = 'idle', options = {}) {
   attachmentRigProfileForActor(actor);
   applyAttachmentRigProfileToActor(actor);
   if (animationAuthor.mode === 'rig') {
-    applyCreatureSizeClass(actor, 'medium', { announce: false, render: false });
+    applyCreatureSizeClass(actor, options.randomRigShoulderPreview ? 'small' : 'medium', { announce: false, render: false });
     actor.keyframes = [];
     actor.root.position.set(0, 0, 0);
     actor.baseTransform = transformSnapshot(actor.root);
@@ -7823,6 +7824,7 @@ async function previewRandomRigShoulderPet(owner) {
     }
     applyCreatureSizeClass(pet, 'small', { announce: false, render: false });
     if (!setActorAttachment(pet, owner, 'shoulderPerch', 'shoulderGrip', { announce: false })) throw new Error('Could not attach the preview pet');
+    syncShoulderPetPreviewFacingV1548(); // Apply exact world-scale compensation before framing the new preview.
     if (existing && animationAuthor.actors.includes(existing)) removeAnimationActor(existing.id);
     const controller = shoulderGripPosePreviewForActorV1549(pet);
     if (controller) { pet.shoulderGripPoseChoiceV1549 = 'perched'; controller.setPose('perched'); }
@@ -8827,6 +8829,7 @@ addCreatureAnimationActor = async function(kind, frame = 'idle', options = {}) {
   if (!actor) return null;
   try {
     const idleCanvas = await window.CreatureGeneticsRender.composeFrame(kind, 'idle', clone(defaultCreatureGenotype(kind)));
+    if (actor.randomRigShoulderPreview && !animationAuthor.actors.includes(actor)) return null; // Owner removed while the secondary frame was loading.
     actor.model.userData.rigIdleCanvas = idleCanvas;
     actor.model.userData.rigIdleMidlineScan = scanOpaqueMidline(idleCanvas, 8);
     applyCreatureDefaultRules(actor);
@@ -9302,6 +9305,7 @@ function updateRigAnchorAttachmentSocketV1513(actor, anchorName) {
   const anchor = actor?.rigAnchors?.[anchorName];
   const socket = ensureRigAnchorAttachmentSocketV1513(actor, anchorName);
   if (!anchor || !socket || !state.three.THREE) return null;
+  socket.matrixAutoUpdate = true; // Rebuild the local fallback TRS; the live shoulder solver may replace it with a scale-neutral matrix.
   socket.scale.set(1, 1, 1);
   anchor.updateMatrixWorld(true);
   const inheritedScale = anchor.getWorldScale(new state.three.THREE.Vector3()); // Used to counter only inherited scale while preserving anchor position and rotation.
@@ -15245,6 +15249,25 @@ for (const library of [animationAuthor.attachmentRigProfiles, DEFAULT_ATTACHMENT
   }
 }
 
+function applyFixedShoulderSocketWorldV1548(THREE, socket, perch, desiredWorldQuaternion) {
+  // Cancelling X/Y/Z separately in a rotated, anisotropically scaled parent
+  // can introduce shear and change the pet's width. Solve the complete world
+  // matrix instead; the owner's body scale affects the pin, not pet size.
+  if (!THREE.Matrix4 || !socket.matrix || !socket.userData || !perch.matrixWorld) return false;
+  const scratch = socket.userData.fixedShoulderSocketScratch ||= {
+    position: new THREE.Vector3(), scale: new THREE.Vector3(), world: new THREE.Matrix4(),
+  }; // Reused while the preview animates, without creating matrices per tick.
+  const axis = name => Number.isFinite(perch.scale?.[name]) && perch.scale[name] > 0 ? perch.scale[name] : 1;
+  scratch.position.setFromMatrixPosition(perch.matrixWorld);
+  scratch.scale.set(axis('x'), axis('y'), axis('z'));
+  scratch.world.compose(scratch.position, desiredWorldQuaternion.normalize(), scratch.scale);
+  if (Math.abs(perch.matrixWorld.determinant()) <= 1e-12) return false; // Degenerate imported transforms retain the safe TRS fallback.
+  socket.matrixAutoUpdate = false;
+  socket.matrix.copy(perch.matrixWorld).invert().multiply(scratch.world);
+  socket.matrixWorldNeedsUpdate = true;
+  return true;
+}
+
 function syncShoulderPetPreviewFacingV1548() {
   const THREE = state.three.THREE;
   if (!THREE) return;
@@ -15263,8 +15286,11 @@ function syncShoulderPetPreviewFacingV1548() {
     const perchRotation = perch.rotation; // Authored shoulderPerch rotation is local to the live head/neck frame, as it is in gameplay.
     const authoredQuaternion = new THREE.Quaternion().setFromEuler(new THREE.Euler(perchRotation.x, perchRotation.y, perchRotation.z, 'YXZ'));
     const desiredWorldQuaternion = head.getWorldQuaternion(new THREE.Quaternion()).multiply(authoredQuaternion);
-    const parentWorldQuaternion = perch.getWorldQuaternion(new THREE.Quaternion());
-    socket.quaternion.copy(parentWorldQuaternion.invert().multiply(desiredWorldQuaternion)); // The socket keeps its actual shoulder position while inheriting the head/neck orientation.
+    if (!applyFixedShoulderSocketWorldV1548(THREE, socket, perch, desiredWorldQuaternion)) {
+      const parentWorldQuaternion = perch.getWorldQuaternion(new THREE.Quaternion());
+      socket.matrixAutoUpdate = true;
+      socket.quaternion.copy(parentWorldQuaternion.invert().multiply(desiredWorldQuaternion)); // Safe fallback for minimal preview adapters.
+    }
     socket.updateMatrixWorld(true);
 
     const inward = pet.previewShoulderFacingInward === true; // Author-only switch between the two actual game states; never written into exported animation tracks.
