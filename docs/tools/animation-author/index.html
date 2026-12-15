@@ -1240,7 +1240,7 @@ const AUTHOR_FEET_RUNTIME_SCRIPT = new URL('../../js/procedural-leg-animation.js
 const AUTHOR_SHOULDER_RIG_RUNTIME_URLS = Object.freeze(Object.fromEntries([
   'js/grehlr-head-rig-correction.js', 'js/animal-head-rig-authored.js',
   'js/animal-shoulder-spline-profiles.js', 'js/animal-shoulder-spline.js',
-].map(path => [path, new URL('../../' + path + '?v=20261116gripPose1', location.href).href]))); // Game-authored neck/shoulder rigs must match this editor version even when inspecting a different repository revision.
+].map(path => [path, new URL('../../' + path + '?v=20261215shoulderBaby1', location.href).href]))); // Game-authored neck/shoulder rigs must match this editor version even when inspecting a different repository revision.
 // These repository paths are used to load the two authored Kurraya PNG planes.
 const KURRAYA_ASSETS = {
   front: { path: 'docs/assets/toolsprites/kurraya_front.png', width: 320, height: 663 },
@@ -15814,6 +15814,8 @@ function refreshShoulderGripPoseStatusV1549(snapshot) {
 function shoulderGripPosePreviewForActorV1549(actor) {
   if (!actor || actor.source?.type !== 'creature' || !actor.shoulderRestSourceAvatar) return null;
   const preview = window.AnimationAuthorShoulderPosePreview; // Reuses the authored shoulder/runtime geometry adapter instead of reimplementing the spline.
+  if (actor.shoulderGripPosePreviewSizeV1549 === actor.creatureSizeClass) return actor.shoulderGripPosePreviewControllerV1549 || null; // Cache even unavailable poses; no genotype copies or eligibility work per render frame.
+  actor.shoulderGripPosePreviewSizeV1549 = actor.creatureSizeClass;
   const genotype = { ...actor.source.genotype, sizeClass: actor.creatureSizeClass }; // Simulate the selected genetic Size, without mutating the saved coat.
   const baby = preview?.babyPoseFor?.(actor.source.kind, genotype) === true;
   const previous = actor.shoulderGripPosePreviewControllerV1549;
