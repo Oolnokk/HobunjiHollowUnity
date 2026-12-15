@@ -604,6 +604,7 @@
       probe.halfConeRad = state.lungeHalfConeRad;
       probe.yaw = state.lungeAngle;
       probe.pitch = state.aimPitch || 0;
+      probe.liveAttackerPosition = state.acceleratingCharge === true; // Ground charge collision follows each physical substep, not the previous rendered pose.
       return window.Combat.meleeHit(c, target, probe);
     };
   }
@@ -760,6 +761,7 @@
     } else state.t += dt;
     const stopReason = advanceConeLunge(c, state, dt, deps);
     if (!stopReason) return true;
+    if (state.acceleratingCharge) window.__farmLog?.('[moot-charge] ' + (c.id || c.creatureKey) + ' stopped: ' + stopReason + ' after ' + (state.lungeTraveledPx / Math.max(1, deps.TILE)).toFixed(2) + ' tiles', 'wildlife'); // One terminal diagnostic per charge; no per-frame logging.
     const ref = stopReason === 'target' ? state.lungeContact : null;
     if (!ref) return false; // Covered its distance or hit terrain.
     const dmgTag = state.acceleratingCharge ? 'blunt' : (window.AnimalAttackMastery?.typeFor(c.creatureKey, 'guardCharge') || 'sharp'); // Resolve the actual impact even on untrained animals.

@@ -413,6 +413,10 @@
       collider.origin = solution.origin.clone(); // Persistent debug wireframes must own their snapshots.
       collider.direction = solution.direction.clone();
     }
+    if (opts.liveAttackerPosition === true && Number.isFinite(attacker?.x) && Number.isFinite(attacker?.y)) {
+      collider.origin.x = attacker.x / (deps?.TILE || 64); // Ground-lunge probes advance before the next mesh update; retain the authored vertical center.
+      collider.origin.z = attacker.y / (deps?.TILE || 64);
+    }
     collider.yaw = solution.yaw;
     collider.pitch = pitch;
     collider.rangeWorld = rangeWorld;

@@ -7390,6 +7390,30 @@
           (ax,ay,bx,by)=>creatureLocalSegmentClear(c,ax,ay,bx,by));
       }
 
+      // Running charges own the actual approach; ordinary pursuit must never glue a Moot to its opponent.
+      function runningChargeCanCommit(c, distance) {
+        return !c.def.acceleratingCharge || (Number.isFinite(distance) && distance >= TILE * 0.6);
+      }
+
+      function moveRunningChargePursuit(c, target, distance, dt, travel = false) {
+        const def = c.def; // Use the current per-creature territorial overlay, not the base species record.
+        const move = travel ? travelCreatureToward : moveCreatureToward;
+        if (!def.acceleratingCharge) return move(c, target.x, target.y, def.chaseSpeed || (travel ? def.moveSpeed : 0), dt);
+        if (!(def.chaseSpeed > 0) || !Number.isFinite(distance)) { c.vx = c.vy = 0; return false; } // Warning stance remains stationary.
+        const engage = Math.max(def.attackRangePx || 0, def.chargeEngageRangePx || 0); // Native charge selection radius.
+        const standOff = Math.min(TILE * 4, engage * .75); // Leave room to accelerate again during the ordinary cooldown.
+        const ready = !(c.attackCooldownT > 0) && c.stamina >= def.attackStaminaCost && !isCreatureSwimming(c);
+        if (distance > engage || ((!ready || !runningChargeCanCommit(c, distance)) && distance < standOff)) {
+          const awayX = distance > .001 ? (c.x - target.x) / distance : -Math.cos(c.facing || 0); // Deterministic escape if an old save or knockback overlaps the opponent.
+          const awayY = distance > .001 ? (c.y - target.y) / distance : -Math.sin(c.facing || 0);
+          const x = target.x + awayX * standOff, y = target.y + awayY * standOff; // Aim at a separation point, never the victim's center.
+          if (distance > engage) return move(c, x, y, def.chaseSpeed, dt);
+          return moveCreatureToward(c, x, y, def.moveSpeed || def.chaseSpeed, dt, { pursuit: false });
+        }
+        c.vx = c.vy = 0; // In charge range: turn/commit or wait without shadowing the victim.
+        return false;
+      }
+
       function moveCreatureToward(c, tx, ty, speed, dt, movementOptions = null) {
         // A NaN/undefined target (e.g. a momentarily-gone companion master,
         // a stale reference) must never reach the position math below — dist
@@ -8774,13 +8798,13 @@
                 if ((defensiveKick || c._animalAttack?.ctx?.wildlifeTarget) && window.Combat?.animalAttacks?.isBusy(c)) {
                   window.Combat.animalAttacks.update(c, entityDt);
                   aimAngle = c.facing; // Named attacks own facing and movement.
-                } else if (!defensiveKick&&!isCreatureSwimming(c)&&(window.HipGrip?.tryWildlife(c,prey,pdist)||(def.attacks?.includes('rearKick')&&window.VoorgAssRearKick?.tryHerdAttack?.(c,prey,pdist))||(def.acceleratingCharge&&window.Combat?.animalAttacks?.tryWildlifeCharge?.(c,prey,pdist))||(def.attacks?.length&&window.Combat?.animalAttacks?.tryWildlifeSignature?.(c,prey,pdist,creatureAimColliderReachPx(c)))||(def.attacks?.includes('pounce')&&window.Combat?.animalAttacks?.tryWildlifePounce?.(c,prey,pdist,creatureAimColliderReachPx(c)))||(!def.acceleratingCharge&&def.attacks?.includes('guardCharge')&&window.Combat?.animalAttacks?.tryWildlifeCharge?.(c,prey,pdist)))) {
+                } else if (!defensiveKick&&!isCreatureSwimming(c)&&(window.HipGrip?.tryWildlife(c,prey,pdist)||(def.attacks?.includes('rearKick')&&window.VoorgAssRearKick?.tryHerdAttack?.(c,prey,pdist))||(def.acceleratingCharge&&runningChargeCanCommit(c,pdist)&&window.Combat?.animalAttacks?.tryWildlifeCharge?.(c,prey,pdist))||(def.attacks?.length&&window.Combat?.animalAttacks?.tryWildlifeSignature?.(c,prey,pdist,creatureAimColliderReachPx(c)))||(def.attacks?.includes('pounce')&&window.Combat?.animalAttacks?.tryWildlifePounce?.(c,prey,pdist,creatureAimColliderReachPx(c)))||(!def.acceleratingCharge&&def.attacks?.includes('guardCharge')&&window.Combat?.animalAttacks?.tryWildlifeCharge?.(c,prey,pdist)))) {
                   aimAngle = c.facing; // Commit before ordinary travel to avoid extra first-frame movement.
                 } else {
                   aimAngle = Math.atan2(pdy, pdx);
-                  moving = travelCreatureToward(c, prey.x, prey.y, def.chaseSpeed || def.moveSpeed, entityDt);
+                  moving = moveRunningChargePursuit(c, prey, pdist, entityDt, true);
                   const triggerRangePx = def.attackRangePx || TILE * 0.85;
-                  if (pdist <= triggerRangePx && c.attackCooldownT <= 0) {
+                  if (!def.acceleratingCharge && pdist <= triggerRangePx && c.attackCooldownT <= 0) {
                     if (defensiveKick && !isCreatureSwimming(c) && c.stamina >= def.attackStaminaCost) {
                       const attackCtx = window.Combat.animalAttacks.fundSpecialBase(c,'rearKick',{target:prey},def.attackStaminaCost,'rear kick'); // Snapshot the complete named attack's funding threshold.
                       c.attackCooldownT = def.attackCooldownS || 1.0;
@@ -8884,13 +8908,13 @@
               aimAngle = result.aimAngle;
               moving = result.moving;
             } else {
-              moving = moveCreatureToward(c, targetPlayer.x, targetPlayer.y, def.chaseSpeed, entityDt);
+              moving = moveRunningChargePursuit(c, targetPlayer, distToPlayer, entityDt);
               // Pounce-capable creatures commit once the target enters their
               // forward aim collider (always pointed straight at the target
               // via aimAngle above) rather than the bite's short flat range.
               const pounceCapable = def.attacks?.includes('pounce');
               const triggerRangePx = pounceCapable ? creatureAimColliderReachPx(c) : Math.max(def.attackRangePx, Number(def.chargeEngageRangePx) || 0); // A running charge may commit before entering its actual hit cone.
-              if (distToPlayer <= triggerRangePx && c.attackCooldownT <= 0 && c.stamina >= def.attackStaminaCost && !isCreatureSwimming(c)) {
+              if (distToPlayer <= triggerRangePx && runningChargeCanCommit(c, distToPlayer) && c.attackCooldownT <= 0 && c.stamina >= def.attackStaminaCost && !isCreatureSwimming(c)) {
                 const alignment = enemyAttackAlignment(c, targetPlayer, entityDt); // Same transient pre-windup alignment used by bandits and the player.
                 if (!alignment.eligible || !alignment.aligned) {
                   if (alignment.eligible) { c.facing = alignment.nextFacing; aimAngle = alignment.nextFacing; }
@@ -9222,7 +9246,8 @@
           // A modular attack in its leap stage owns the sprite frame (locked
           // onto a non-idle pose) — don't let the default idle/run cycling
           // stomp it back every tick.
-          if (!window.Combat?.animalAttacks?.isBusy(c)) updateCreatureAnimFrame(c, entityDt, moving);
+          if (c._animalAttack?.state?.acceleratingCharge) updateCreatureAnimFrame(c, entityDt, c.x !== windStartX || c.y !== windStartY); // Running Guard Charge owns motion, but uses the native distance-driven run frames.
+          else if (!window.Combat?.animalAttacks?.isBusy(c)) updateCreatureAnimFrame(c, entityDt, moving);
         }
         if(_areaScopeDepth>0)currentHostilesFrame.length=0; // Remote simulation does not retain unloaded creatures between coarse ticks.
       }

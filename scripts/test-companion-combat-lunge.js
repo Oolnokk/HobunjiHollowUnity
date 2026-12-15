@@ -283,4 +283,41 @@ attacks.cancel(signed);
 signed.attackCooldownT=0;
 assert(!attacks.tryWildlifeSignature(signed,chargeVictim,TILE*8,TILE));
 assert(game.includes('tryWildlifeSignature?.(c,prey,pdist,creatureAimColliderReachPx(c))'));
+
+// Run the actual hostile pursuit adapter: ordinary movement must not consume the native charge or glue the animal to the target.
+const pursuitStart = game.indexOf('      function runningChargeCanCommit(');
+const pursuitEnd = game.indexOf('      function moveCreatureToward(', pursuitStart);
+assert(pursuitStart >= 0 && pursuitEnd > pursuitStart);
+const moves = []; // Record actual destinations and distinguish local retreat from ordinary navigation.
+const pursue = (c,x,y,speed,dt,opts) => { moves.push({x,y,speed,opts}); return true; };
+Object.assign(sandbox, {moveCreatureToward:pursue,travelCreatureToward:pursue});
+vm.runInContext(game.slice(pursuitStart,pursuitEnd),sandbox);
+const pursuer = {...moot, facing:0, stamina:100, attackCooldownT:0, def:{...moot.def, moveSpeed:100}};
+const chase = (distance, cooldown, stamina=100, travel=false) => {
+  pursuer.attackCooldownT=cooldown; pursuer.stamina=stamina; moves.length=0;
+  return sandbox.moveRunningChargePursuit(pursuer,{x:distance,y:0},Math.abs(distance),1/60,travel);
+};
+assert.equal(chase(TILE*6,0),false,'in-range charge must commit without ordinary approach');
+assert.equal(moves.length,0);
+assert.equal(chase(TILE*8,0),true,'out-of-range target gets a separated approach point');
+assert.equal(moves[0].x,TILE*4);
+assert.equal(chase(TILE*.5,1),true,'cooldown retreats instead of following the player');
+assert(moves[0].x<0);
+assert.equal(chase(TILE*.5,0,0,true),true,'exhausted herd fighter also backs away');
+assert(moves[0].x<0);
+assert.equal(chase(0,0),true,'coincident centers have a deterministic escape');
+assert(Number.isFinite(moves[0].x)&&moves[0].x<0);
+assert.equal(sandbox.runningChargeCanCommit(pursuer,0),false,'cannot commit while stacked');
+assert.equal(sandbox.runningChargeCanCommit(pursuer,TILE),true);
+pursuer.def.chaseSpeed=0;
+assert.equal(chase(TILE*.5,0),false,'territorial warning remains stationary');
+assert.equal(moves.length,0);
+assert.equal(sandbox.moveRunningChargePursuit(actor,target,TILE*3,1/60),true,'ordinary creatures retain exact pursuit');
+assert.equal(moves[0].x,target.x);
+assert(game.includes('runningChargeCanCommit(c,pdist)&&window.Combat?.animalAttacks?.tryWildlifeCharge'));
+assert(game.includes('runningChargeCanCommit(c, distToPlayer) && c.attackCooldownT'));
+assert(game.includes('!def.acceleratingCharge && pdist <= triggerRangePx'),'Moot never substitutes a center-seeking basic skirmish strike while recovering');
+assert(logs.some(e=>e[0].includes('[moot-charge]')&&e[0].includes('stopped: target')));
+assert(logs.some(e=>e[0].includes('[moot-charge]')&&e[0].includes('stopped: blocked')));
+
 console.log('Shared companion weapon-speed engagement, attack lifecycle, mobile debug and collision passed.');
