@@ -717,7 +717,7 @@ assert(editor.includes("else gripModeEditor?.syncForTool?.()"),'other actions mu
 const loaderStart=editor.indexOf('function safeNum(v, fallback)');
 const loaderEnd=editor.indexOf('// ── Render loop',loaderStart);
 assert(loaderStart>=0 && loaderEnd>loaderStart,'must find production animation loader to test import/Undo');
-const importedAnim={name:'',style:'thrust',sequence:'attack',durationS:0.32,windupFrac:0.18,strikeFrac:0.34,holdFrac:0.62,poses:{}}; // Fixture receives real authored game action after import.
+const importedAnim={name:'',style:'thrust',sequence:'attack',durationS:0.32,windupFrac:0.18,strikeFrac:0.34,holdFrac:0.62,poses:{},returnNeutral:{pitch:-8}}; // Fixture starts with a stale bow recovery to verify action isolation; receives real authored game action after import.
 const importGripCalls=[]; // Verifies imported two-hand state reaches the shared hand-grip adapter.
 const importModeCalls=[]; // Verifies imported palm mode reaches the shared grip-mode selector.
 const importInputs=new Map(); // Minimal browser UI values needed by loadAnimObject.
@@ -744,6 +744,7 @@ const loader=vm.runInNewContext(editor.slice(shoulderUiStart,shoulderUiEnd)+'\n'
   editPhase:'neutral',currentActionId:'kurraya_play_note',
 });
 loader(JSON.parse(JSON.stringify(kurrayaPlayNote)));
+assert.equal(importedAnim.returnNeutral,null,'instrument import must clear stale bow recovery without needing bow preset lookup');
 assert.equal(importField('shoulderRestedRow').style.display,'none','instrument imports must keep heavy shoulder-rest controls hidden');
 assert.equal(importField('shoulderLeadRow').style.display,'none','instrument imports must not expose shoulder lead');
 assert.equal(importedAnim.poses.neutral.rightHand.y,0.07,'import must not drop the free-hand Neutral Y');
