@@ -828,3 +828,48 @@ console.log('Flask attack clock, scoped recharge styles and explicit selection o
  F.update(.1);
  assert.equal(releaseCount(),releasesBeforeSwitch,'old delayed drop cannot emit a release on the new character');
  console.log('Holster independent selection, stock/charge limits, downward flight and character lifetime passed');
+
+ // Audit exact-boundary releases, frame hitches, batched saves and area retirement.
+ let holsterSaves=0; // Count real runtime save requests, not mocked charge state.
+ let holsterRefreshes=0;
+ flaskDeps.saveMemberWorldData=()=>{holsterSaves++;};
+ flaskDeps.refreshItemScroll=()=>{holsterRefreshes++;};
+ inventory[flaskKey]=6;
+ assert(F.assignRangedFlask(0,'venomFlask'));
+ const savedDual=window.HobunjiDualWieldWeaponVisuals;
+ window.HobunjiDualWieldWeaponVisuals={constants:{MAIN_HAND_LAG_MS:60}};
+ try{
+   const initialCueIndex=flaskSfxCues.length;
+   assert(F.throwRandomLoadoutFlaskAtFeet(dodge));
+   assert.equal(F.diagnostics().pendingHolsterDrops,1);
+   assert.equal(F.diagnostics().lastHolsterThrow.drops[1].delayS,.06,'uses the actual shared timing constant');
+   assert.equal(holsterSaves,1,'one persistence request per tactic');
+   assert.equal(holsterRefreshes,1,'one inventory refresh per tactic');
+   F.update(.02);
+   F.update(.04);
+   assert.equal(F.diagnostics().pendingHolsterDrops,0,'exact boundary releases without floating-point drift');
+   assert.deepEqual(flaskSfxCues.slice(initialCueIndex),['flask_throw_release','flask_throw_release']);
+   F.update(.37);
+   assert.equal(F.diagnostics().projectileCount,1);
+   F.update(.06);
+   assert.equal(F.diagnostics().projectileCount,0);
+   const hitchCueIndex=flaskSfxCues.length;
+   assert(F.throwRandomLoadoutFlaskAtFeet(dodge));
+   F.update(.6);
+   assert.deepEqual(flaskSfxCues.slice(hitchCueIndex),['flask_throw_release','flask_throw_release','flask_impact','flask_impact'],'hitch preserves both releases before ground impacts');
+   assert.equal(F.diagnostics().projectileCount,0);
+   assert.equal(holsterSaves,2);
+   assert.equal(holsterRefreshes,2);
+   assert(F.throwRandomLoadoutFlaskAtFeet(dodge));
+   const areaCueIndex=flaskSfxCues.length;
+   flaskDeps.getCurrentArea=()=> 'new-area';
+   F.update(.1);
+   assert.equal(F.diagnostics().pendingHolsterDrops,0);
+   assert.equal(F.diagnostics().projectileCount,0);
+   assert.equal(flaskSfxCues.length,areaCueIndex,'area transition retires delayed release without off-map audio');
+   assert.equal(F.chargeStatus().charges,0,'committed drops remain spent on area change');
+ }finally{
+   flaskDeps.getCurrentArea=()=> 'farm';
+   window.HobunjiDualWieldWeaponVisuals=savedDual;
+ }
+ console.log('Holster exact shared delay, hitch ordering, batched refresh/save and area retirement passed');
