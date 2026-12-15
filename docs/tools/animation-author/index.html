@@ -1229,8 +1229,8 @@ const CREATURE_STORAGE_KEY = 'hobunjiGameplayBackdropRepoViewer.creatureProfiles
 const CREATURE_RENDER_SCRIPT = 'js/creature-genetics-render.js';
 const AUTHOR_HAND_RUNTIME_SCRIPT = new URL('../../js/held-action-animations.js?v=20261215perchAudit1', location.href).href; // Keeps the hand preview paired with this exact Animation Author build instead of an older selected repository ref.
 const AUTHOR_PORTRAIT_RUNTIME_SCRIPT = new URL('../../js/png-plane-avatar.js?v=20261212overwearHand1', location.href).href; // Always pair the editor controls with the local portrait-density/wireframe API, even when previewing older repository art.
-const AUTHOR_SPINE_RUNTIME_SCRIPT = new URL('../../js/character-spine.js?v=20261126neckBlendConsolidate3', location.href).href; // The paired Longoran preview must load the same real spline solver as gameplay before it builds a skinned portrait.
-const AUTHOR_LEG_BONES_SCRIPT = new URL('../../js/leg-bones.js?v=20260821a', location.href).href; // Supplies the exact invisible two-bone solver used by the paired feet preview.
+const AUTHOR_SPINE_RUNTIME_SCRIPT = new URL('../../js/character-spine.js?v=20261202rigSpine1', location.href).href; // The paired Longoran preview must load the same real spline solver as gameplay before it builds a skinned portrait.
+const AUTHOR_LEG_BONES_SCRIPT = new URL('../../js/leg-bones.js?v=20261013hb53d07e', location.href).href; // Supplies the exact invisible two-bone solver used by the paired feet preview.
 const AUTHOR_FEET_RUNTIME_SCRIPT = new URL('../../js/procedural-leg-animation.js?v=20261213shinAngleAudit2', location.href).href; // Keeps rig-preview feet paired with this author build instead of the selected repository ref.
 const AUTHOR_SHOULDER_RIG_RUNTIME_URLS = Object.freeze(Object.fromEntries([
   'js/grehlr-head-rig-correction.js', 'js/animal-head-rig-authored.js',
@@ -1383,13 +1383,19 @@ function ensureSlash(path) { const p = normalizePath(path); return p ? `${p.repl
 function encodePath(path) { return normalizePath(path).split('/').map(encodeURIComponent).join('/'); }
 function compactSha(sha) { return sha ? sha.slice(0, 12) : 'unresolved'; }
 
+function authorPageCommit() {
+  // A pinned GitHack page must not silently load data from an older saved branch.
+  const match = location.pathname.match(/\/[^/]+\/[^/]+\/([a-f0-9]{40})\/docs\/tools\/animation-author(?:\/|$)/i);
+  return match?.[1] || null;
+}
+
 function readSettings() {
   let stored = null;
   try { stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null'); } catch (_) {}
   return {
     owner: String(stored?.owner || $('ownerInput').value || 'Oolnokk').trim(),
     repo: String(stored?.repo || $('repoInput').value || 'HobunjiHollowUnity').trim(),
-    ref: String(requestedSceneRepositoryRefV1547() || stored?.ref || $('refInput').value || 'main').trim(),
+    ref: String(requestedSceneRepositoryRefV1547() || authorPageCommit() || stored?.ref || $('refInput').value || 'main').trim(),
     docsRoot: ensureSlash(stored?.docsRoot || $('docsInput').value || 'docs/'),
     dbPath: normalizePath(stored?.dbPath || $('dbPathInput').value || 'docs/config/npcs/hobunji-starter-npc-database.json'),
   };
@@ -1444,6 +1450,7 @@ function boundedEditorLoad(promise, stage, timeoutMs = 120000) {
 }
 
 async function resolveCommit(settings) {
+  if (/^[a-f0-9]{40}$/i.test(settings.ref)) return settings.ref; // Already immutable; avoid unnecessary GitHub API requests and rate limits.
   const api = `https://api.github.com/repos/${encodeURIComponent(settings.owner)}/${encodeURIComponent(settings.repo)}/commits/${encodeURIComponent(settings.ref)}`;
   try {
     const response = await fetchWithTimeout(api, { headers: { Accept: 'application/vnd.github+json' } }, 20000);
@@ -1608,6 +1615,8 @@ async function loadRepositoryRuntime(settings) {
     throw new Error('Reloading for a clean repository runtime.');
   }
 
+  const pairedPageCommit = authorPageCommit();
+  if (pairedPageCommit && pairedPageCommit !== state.resolvedSha) log('Preview uses mixed revisions: page ' + pairedPageCommit + ', repository data ' + state.resolvedSha + '. Choose the page commit for game parity.', 'warn');
   const runtimeStartMs = performance.now(); // Mobile-visible timing of the full runtime download/execute path.
   await executeOrderedPrefetch(REQUIRED_SCRIPTS, async relativePath => {
     const path = settings.docsRoot + relativePath; // Retains the repository-relative path for diagnostics and sourceURL.
@@ -1769,6 +1778,7 @@ async function buildAvatarRender(npc) {
   const promise = (async () => {
     const exportNpc = portraitExportFor(npc);
     let profile = window.NpcAvatarPreview.buildProfileFromNpcExport(exportNpc);
+    const usedRandomFallback = !profile; // Native rig authoring must never pass a random portrait off as the selected NPC.
     if (!profile) {
       profile = window.NpcAvatarPreview.randomProfile(`fallback:${npc.id || npc.name}`, {
         speciesId: exportNpc.appearance.speciesId,
@@ -1780,9 +1790,10 @@ async function buildAvatarRender(npc) {
     const size = Number(window.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar?.previewPortraitCanvasSize) || 200;
     const front = Object.assign(document.createElement('canvas'), { width: size, height: size });
     const back = Object.assign(document.createElement('canvas'), { width: size, height: size });
-    await renderPortraitSerial(front, profile, { seatId: npc.id || npc.name || 'npc', forceEyesOpen: true });
-    await renderPortraitSerial(back, profile, { seatId: npc.id || npc.name || 'npc', portraitView: 'behind', forceEyesOpen: true });
-    return { exportNpc, profile, front, back };
+    const frontOk = await renderPortraitSerial(front, profile, { seatId: npc.id || npc.name || 'npc', forceEyesOpen: true });
+    const backOk = await renderPortraitSerial(back, profile, { seatId: npc.id || npc.name || 'npc', portraitView: 'behind', forceEyesOpen: true });
+    if (frontOk === false || backOk === false) throw new Error('Portrait render failed for ' + (npc.name || npc.id));
+    return { exportNpc, profile, front, back, usedRandomFallback };
   })();
   state.renderCache.set(cacheKey, promise);
   try { return await promise; }
@@ -4539,6 +4550,10 @@ function prepareMultiAvatarAnimationAuthor() {
 
 async function onAnimationRepositoryReady() {
   await initAnimationWorkspaceScene();
+  // Nested gameplay bootstrap installs derived species and scale fields asynchronously.
+  // Refresh canonical library now, before any autosaved actors are built.
+  installCanonicalCharacterRigProfilesV1537(animationAuthor.attachmentRigProfiles);
+  installCanonicalCharacterRigProfilesV1537(DEFAULT_ATTACHMENT_RIG_PROFILE_LIBRARY_V1516);
   loadViewportDeadzoneDefaultsFromRepository();
   populateAnimationCreatureSpecies();
   // A full GitHub recursive-tree scan and serial animation JSON downloads are
@@ -4948,10 +4963,12 @@ function buildTwoSidedSkinnedPlaneGeometry(THREE, modelWidth, modelHeight, neckL
 // Coordinate authoring uses gameplay's real skin; the custom normalized mesh
 // remains available to the separate animation authoring modes.
 async function rigGameplayHeadCanvas(avatar) {
+  if (avatar.usedRandomFallback) throw new Error('Rig preview cannot use a random replacement for an invalid NPC appearance.');
   if (!avatar.gameplayHeadCanvas) {
     const canvas = makePortraitCanvas(avatar.front.width); // Same base-head alpha used by game.js.
     canvas.height = avatar.front.height;
-    await renderPortraitSerial(canvas, avatar.profile, { onlyHeadSprite: true, forceEyesOpen: true });
+    const ok = await renderPortraitSerial(canvas, avatar.profile, { onlyHeadSprite: true, forceEyesOpen: true });
+    if (ok === false) throw new Error('Gameplay base-head render failed.');
     avatar.gameplayHeadCanvas = canvas;
   }
   return avatar.gameplayHeadCanvas;
@@ -4961,7 +4978,7 @@ function bindGameplayNeckRig(model, avatar, npc, THREE) {
   const rig = model.userData.neckRig;
   if (!rig?.available || !rig.neckJoint || !rig.skinnedPlane) return rig || null; // No substitute neck for a runtime-rigid species.
   const pivotPx = rig.pivotPx || rig.headCentroidPx;
-  if (!pivotPx) return rig;
+  if (!pivotPx) throw new Error('Native neck rig is missing its authored pixel pivot.');
   const detected = detectNeckAndEyePixels(avatar.gameplayHeadCanvas, avatar.front); // Editor eye marker only, not a new neck.
   const eyePx = detected.eyePx || rig.headCentroidPx || pivotPx;
   const eyeMarker = new THREE.Object3D();
@@ -12762,11 +12779,38 @@ function rigPantsGarmentRecordV1546(garmentId) {
   return garment;
 }
 
+function attachGameplayRigPants(THREE, legs, model, npc, avatarProfile, frontCanvas, identity) {
+  const renderer = window.PantsGarmentRenderer;
+  if (!legs || !renderer?.resolvePresentation || !renderer.attachToLegs) return null;
+  const presentation = renderer.resolvePresentation({
+    speciesId: identity.speciesId, gender: identity.gender,
+    cosmetics: npc?.equippedCosmetics || [], bodyColors: avatarProfile?.bodyColors,
+    noPants: npc?.noPants === true,
+  }); // Exact live NPC wardrobe/default-pants resolver.
+  if (!presentation) return null;
+  const garmentRecord = rigPantsGarmentRecordV1546(presentation.garmentId); // Keep repository asset paths valid in the standalone editor.
+  if (!garmentRecord) throw new Error('Gameplay pants rig is missing ' + presentation.garmentId);
+  return renderer.attachToLegs(THREE, legs, {
+    avatarGroup: model, speciesId: identity.speciesId, gender: identity.gender,
+    name: npc?.id || npc?.name || model.name,
+    garmentId: presentation.garmentId, garmentRecord, appearance: presentation.appearance, meshBudget: 'npc',
+    overlayMask: frontCanvas && avatarProfile && renderer.buildOverlayMask
+      ? renderer.buildOverlayMask(frontCanvas, avatarProfile, { forceEyesOpen: true }) : null,
+  });
+}
+
 function installRigPantsPreviewV1546(actor) {
   actor.rigPantsPreview = null; // The prior leg handle, if any, already disposed its attached pants before this rebuild.
   const Renderer = window.PantsGarmentRenderer;
   if (actor?.source?.type !== 'npc' || !['rig', 'multi'].includes(animationAuthor.mode) || !actor.rigFeetPreview || !Renderer?.attachToLegs) return null;
   const npc = actor.previewNpcRecord || state.npcs.find(item => String(item.id || item.name) === String(actor.source.id));
+  if (actor.model?.userData?.rigGameplayNativePreview) {
+    actor.rigPantsPreview = attachGameplayRigPants(state.three.THREE, actor.rigFeetPreview, actor.model, npc,
+      actor.model.userData.rigAvatarProfile, actor.model.userData.rigSourceFrontCanvas,
+      { speciesId: actor.source.species, gender: actor.source.gender });
+    actor.model.userData.rigGameplayWardrobeResolved = true; // Prevent the old periodic adapter from applying an independently fetched outfit.
+    return actor.rigPantsPreview;
+  }
   const equippedId = Renderer.garmentForCosmetics?.(npc ? portraitExportFor(npc).equippedCosmetics : []); // Avatar-editor wardrobe takes precedence.
   const defaultAllowed = npc?.noPants !== true && npc?.kind !== 'animal'
     && Renderer.hasRigFor?.(actor.source.species, actor.source.gender, 'pants_basic'); // Normal NPC gameplay gives basic pants to humanoids without authored legwear.
@@ -13016,7 +13060,7 @@ applyAttachmentRigProfileToActor = function(actor) {
   const profile = actor?.source?.type === 'npc' ? attachmentRigProfileForActor(actor) : null;
   const anatomyResult = profile ? applyCharacterAnatomyToActorV1530(actor, profile) : null;
   const result = baseApplyAttachmentRigProfileToActorV1530(actor);
-  if (actor?.rigFeetPreview && anatomyResult?.footScaleChanged) installShoulderRigFeetPreviewV1529(actor);
+  if (actor?.rigFeetPreview && (anatomyResult?.footScaleChanged || (actor.model?.userData?.rigGameplayNativePreview && anatomyResult?.placementChanged))) installShoulderRigFeetPreviewV1529(actor);
   return result;
 };
 
@@ -13187,11 +13231,18 @@ function previewRigActorBodyScaleV1531(actor, portraitScale) {
   const scaleApi = actor.model?.userData?.rigGameplayNativePreview ? window.HobunjiCharacterRigScale : null;
   if (scaleApi?.applyToParent) {
     const prior = scaleRoot.userData?.hobunjiCharacterRigScaleState;
-    if (prior && !scaleApi.clearFromParent(scaleRoot)) return false;
-    scaleRoot.scale.copy(actor.rigBodyVisualOffsetBaseScaleV1535).multiplyScalar(ratio);
+    const base = actor.rigBodyVisualOffsetBaseScaleV1535.clone().multiplyScalar(ratio);
+    const unchangedBase = prior && ['x', 'y', 'z'].every(axis => Math.abs(prior.base[axis] - base[axis]) < 1e-9);
+    if (!unchangedBase) {
+      if (prior && !scaleApi.clearFromParent(scaleRoot)) return false;
+      scaleRoot.scale.copy(base);
+    } // Let the shared scale API update an unchanged base idempotently, without resetting head/leg state.
     const profile = attachmentRigProfileForActor(actor);
     const age = scaleApi.ageFor({ avatarRoot: actor.model, appearance: actor.source.appearance });
-    scaleApi.applyToParent(scaleRoot, actor.source.species, actor.source.gender, scaleApi.scaleFor(actor.source.species, actor.source.gender, profile), age); // Exact whole-rig transform, including independent head and leg reach.
+    if (!scaleApi.applyToParent(scaleRoot, actor.source.species, actor.source.gender, scaleApi.scaleFor(actor.source.species, actor.source.gender, profile), age)) {
+      log('Gameplay rig scale application was rejected for ' + actor.label, 'warn');
+      return false;
+    } // Exact whole-rig transform, including independent head and leg reach.
   } else scaleRoot.scale.copy(actor.rigBodyVisualOffsetBaseScaleV1535).multiplyScalar(ratio);
   scaleRoot.updateMatrixWorld?.(true);
   if (actor.rigAnchorSockets?.shoulderPerch) updateRigAnchorAttachmentSocketV1513(actor, 'shoulderPerch'); // Resize the perched pet immediately when the portrait size field changes.
@@ -13303,6 +13354,7 @@ async function showRigReferenceNpcV1531(npcId = null) {
       spine: window.HobunjiCharacterSpine?.resolve({ profile, npcRecord: npc, appearance: avatar.exportNpc.appearance }),
       portraitRig: model.userData.neckRig,
     }) || null;
+    attachGameplayRigPants(THREE, feet, model, npc, profile, avatar.front, avatar.exportNpc.appearance);
     const scaleApi = window.HobunjiCharacterRigScale; // Apply shared scale before framing or asynchronous hand attachment.
     scaleApi?.applyToParent(group, avatar.exportNpc.appearance.speciesId, avatar.exportNpc.appearance.gender, null, scaleApi.ageFor({ avatarRoot: model, npcRecord: npc, profile }));
     feet?.update?.(0, 0, false, null);
@@ -13435,6 +13487,9 @@ function bindRigScaleAndReferenceControlsV1531(actor) {
     setAnimationRecentChange(`Previewing ${characterRigProfileKey(actor.source)} body scale at ${percent.toFixed(1)}%; release the field to rebuild its complete anatomy.`);
   });
   bodyScaleInput?.addEventListener('change', () => rebuildRigNpcForBodyScaleV1531(actor));
+  $('maaSpeciesYOffset')?.addEventListener('change', () => {
+    if (actor.model?.userData?.rigGameplayNativePreview) rebuildRigNpcForBodyScaleV1531(actor); // Native spline rest and pants need a fresh gameplay build after moving the portrait.
+  });
   $('maaToggleReferenceNpc')?.addEventListener('click', () => {
     if (animationAuthor.rig.referenceNpcV1531) {
       disposeRigReferenceNpcV1531({ render: true });
@@ -13589,6 +13644,12 @@ function rigVerticalParityV1538(actor = selectedAnimationActor()) {
   const posteriorY = Number(actor.rigAnchors?.posterior?.position?.y);
   const diagnostic = {
     coordinateSpace: 'game-avatar-floor-relative',
+    nativeRig: actor.model?.userData?.rigGameplayNativePreview === true,
+    skeletonBones: actor.neckRig?.skeleton?.bones?.length ?? null,
+    headCompensated: actor.model?.userData?.hobunjiCharacterRigHeadRuntime?.applied === true,
+    wholeRigScale: actor.visualOffset?.userData?.hobunjiCharacterRigScaleState?.output || null,
+    pageCommit: authorPageCommit(),
+    sourceCommit: state.resolvedSha,
     visibleGridY: Number(state.three.grid?.position?.y),
     gameFloorY: 0,
     portraitExpectedLiftY: expectedLiftY,
@@ -13615,6 +13676,7 @@ function rigVerticalParityMarkupV1538(actor) {
   const rightFoot = diagnostic.feet?.right?.bottomY;
   return `<div id="maaRigVerticalParity" class="maaRigStatus" style="margin-top:10px">
     <b>Game-parity vertical references</b><br>
+    <span class="maaSmall">${diagnostic.nativeRig ? 'Gameplay avatar builder' : 'Legacy preview builder'} · ${diagnostic.skeletonBones ?? 'no'} bones · head compensation ${diagnostic.headCompensated ? 'applied' : 'unconfirmed'} · whole-rig XYZ ${diagnostic.wholeRigScale ? ['x','y','z'].map(axis => display(diagnostic.wholeRigScale[axis])).join(' / ') : 'unconfirmed'}. Source: ${escapeHtml(String(diagnostic.sourceCommit || 'unresolved').slice(0,12))}${diagnostic.pageCommit && diagnostic.pageCommit !== diagnostic.sourceCommit ? ' (WARNING: mixed revisions)' : ''}.</span><br>
     <span class="maaSmall">The cyan grid is Y <b>${display(diagnostic.visibleGridY)}</b>; gameplay floor is Y <b>${display(diagnostic.gameFloorY)}</b>. Rendered foot bottoms: L <b>${display(leftFoot)}</b>, R <b>${display(rightFoot)}</b>. Portrait lift: actual <b>${display(diagnostic.portraitActualLiftY)}</b>, game formula <b>${display(diagnostic.portraitExpectedLiftY)}</b>.</span><br>
     <span class="maaSmall">Posterior Y <b>${display(diagnostic.posteriorY)}</b> (<b>${display(diagnostic.posteriorFloorPercent)}%</b> from floor); portrait opaque bottom <b>${display(diagnostic.portraitOpaqueBottomY)}</b> (diagnostic only); arm-R top <b>${display(diagnostic.rightArmTopY)}</b>; shoulder Y: L <b>${display(diagnostic.shoulderY.leftHandShoulder)}</b>, R <b>${display(diagnostic.shoulderY.rightHandShoulder)}</b>, perch <b>${display(diagnostic.shoulderY.shoulderPerch)}</b>.</span>
   </div>`;
@@ -13684,7 +13746,8 @@ function animationAuthorRigTransformReportV1540(actor = selectedAnimationActor()
   const dumpApi = window.HobunjiTransformDump;
   if (!dumpApi?.snapshotObject || !actor || actor.source?.type !== 'npc') return '';
   const entries = [
-    dumpApi.snapshotObject('portrait', actor.model, { source: 'Actual gameplay-built avatar root' }),
+    dumpApi.snapshotObject('portrait', actor.avatarPresentation || actor.model, { source: 'Gameplay avatar floor lift' }),
+    dumpApi.snapshotObject('portrait model', actor.model, { source: 'Actual gameplay-built avatar root' }),
     dumpApi.snapshotObject('whole rig scale', actor.visualOffset, { source: 'Floor-relative scale owner' }),
     dumpApi.snapshotObject('head scale', actor.neckRig?.headScaleJoint, { source: 'Native head compensation joint' }),
     dumpApi.snapshotObject('ground', state.three.grid, { source: 'rigger GridHelper' }),
