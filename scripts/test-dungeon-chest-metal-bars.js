@@ -54,19 +54,43 @@ windowObject.DevSpawner.init({
   const materials = windowObject.MetalReinforcement.REFORGE_MATERIALS.filter(m => m.obtainable); // Canonical obtainable upgrade ladder.
   for (const material of materials) {
     mineTier = material.mineTier;
-    const currentKey = 'ore_' + material.key; // Current-tier ore expected from vaults.
-    const nextKey = 'ore_' + (materials.find(m => m.mineTier === mineTier + 1) || material).key; // Next tier, capped at Kanthium.
-    for (const roll of [0, 0.349, 0.35, 0.5, 0.999999]) {
-      const currentCount = 4 + Math.floor(roll * 3); // Existing vault batch.
-      const nextCount = 2 + Math.floor(roll * 2); // Guaranteed Tier I/II central batch.
-      const expected = { [currentKey]: currentCount }; // Merge quantities at the top of the obtainable ladder.
-      expected[nextKey] = (expected[nextKey] || 0) + nextCount;
-      for (const formulaTier of ['cave', 1, 'hole', 2]) {
-        assert.deepEqual({ ...chestApi.rollUpgradeOre({ formulaTier, tier:4, rewardRole:'central' }, () => roll) }, expected);
+    const oreKey = offset => 'ore_' + (materials.find(m => m.mineTier === mineTier + offset) || materials.at(-1)).key; // Includes the obtainable cap.
+    const expected = (...batches) => { // Combine ore batches that resolve to the same capped material.
+      const out = {};
+      for (const [offset, count] of batches) if (count) out[oreKey(offset)] = (out[oreKey(offset)] || 0) + count;
+      return out;
+    };
+    const check = (formulaTier, rewardRole, rolls, ...batches) => { // Independently exercise chance thresholds and quantity endpoints.
+      let index = 0;
+      const actual = chestApi.rollUpgradeOre({ formulaTier, tier:4, rewardRole }, () => {
+        assert(index < rolls.length, 'unexpected extra ore roll');
+        return rolls[index++];
+      });
+      assert.equal(index, rolls.length, 'all expected ore rolls consumed');
+      assert.deepEqual({ ...actual }, expected(...batches), formulaTier + '/' + rewardRole);
+    };
+    for (const roll of [0, 0.5, 0.999999]) {
+      const base = 4 + Math.floor(roll * 3); // Unchanged current-tier vault batch.
+      const small = 2 + Math.floor(roll * 2); // Tier I next-tier batch.
+      const medium = 3 + Math.floor(roll * 2); // Tier II next-tier and Tier III two-ahead batch.
+      const large = 5 + Math.floor(roll * 3); // Tier II ordinary and Tier III advanced next-tier batch.
+      for (const tier of ['cave', 1]) check(tier, 'central', [roll, roll], [0, base], [1, small]);
+      for (const tier of ['hole', 2]) check(tier, 'central', [roll, roll], [0, base], [1, medium]);
+      check('cave', 'outer', [roll], [0, base]);
+      check('cave', 'ordinary', [0.349, roll], [0, small]);
+      check('cave', 'ordinary', [0.35]);
+      check('hole', 'ordinary', [roll], [0, large]);
+      check('hole', 'outer', [roll, 0.249, roll], [0, base], [1, medium]);
+      check('hole', 'outer', [roll, 0.25], [0, base]);
+      check('lich', 'ordinary', [roll], [1, medium]);
+      for (const tier of ['lich', 3]) {
+        check(tier, 'central', [roll, 0.299, roll], [0, base], [2, medium]);
+        check(tier, 'central', [roll, 0.30, roll], [0, base], [1, large]);
       }
-      assert.deepEqual({ ...chestApi.rollUpgradeOre({ formulaTier:'cave', rewardRole:'outer' }, () => roll) }, { [currentKey]:currentCount });
-      assert.deepEqual({ ...chestApi.rollUpgradeOre({ formulaTier:'cave', rewardRole:'ordinary' }, () => roll) }, roll < 0.35 ? { [currentKey]:nextCount } : {});
-      assert.deepEqual({ ...chestApi.rollUpgradeOre({ formulaTier:'cave', rewardRole:'central', culture:'hachutu' }, () => roll) }, {});
+      check('lich', 'outer', [roll, 0.399, 0.299, roll], [0, base], [2, medium]);
+      check('lich', 'outer', [roll, 0.399, 0.30, roll], [0, base], [1, large]);
+      check('lich', 'outer', [roll, 0.40], [0, base]);
+      assert.deepEqual({ ...chestApi.rollUpgradeOre({ formulaTier:'cave', rewardRole:'central', culture:'hachutu' }, () => { throw Error('Hachutu must not roll ore'); }) }, {});
     }
   }
   mineTier = 1;

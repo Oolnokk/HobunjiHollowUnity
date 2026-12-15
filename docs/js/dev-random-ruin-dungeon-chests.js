@@ -63,9 +63,9 @@
   const RUIN_TIER_INDEX = Object.freeze({ cave: 1, hole: 2, lich: 3 });
   const ORE_REWARDS = Object.freeze({
     ordinaryTier1Chance: 0.35,   // Tier I ordinary chest: chance of 2–3 T.
-    outerTier2NextChance: 0.20,  // Tier II outer vault chest: small extra chance of 2–3 T+1.
-    outerTier3AdvancedChance: 0.35, // Tier III outer vault chest: chance of the advanced sub-pool.
-    advancedTwoAheadChance: 0.25, // Advanced sub-pool: 75% 4–6 T+1, 25% 2–3 T+2.
+    outerTier2NextChance: 0.25,  // Tier II outer vault chest: chance of 3–4 T+1.
+    outerTier3AdvancedChance: 0.40, // Tier III outer vault chest: chance of the advanced sub-pool.
+    advancedTwoAheadChance: 0.30, // Advanced sub-pool: 70% 5–7 T+1, 30% 3–4 T+2.
   });
   function ruinTierIndex(chest) {
     return RUIN_TIER_INDEX[chest.formulaTier] || (Number.isInteger(chest.formulaTier) ? Math.max(1, Math.min(3, chest.formulaTier)) : 1);
@@ -87,18 +87,19 @@
       if (!key) return;
       out[key] = (out[key] || 0) + min + Math.floor(rnd() * (max - min + 1));
     };
-    const advanced = () => (rnd() < ORE_REWARDS.advancedTwoAheadChance ? add(T + 2, 2, 3) : add(T + 1, 4, 6));
+    const advanced = () => (rnd() < ORE_REWARDS.advancedTwoAheadChance ? add(T + 2, 3, 4) : add(T + 1, 5, 7));
     if (role === 'ordinary') {
       if (ruin === 1) { if (rnd() < ORE_REWARDS.ordinaryTier1Chance) add(T, 2, 3); }
-      else if (ruin === 2) add(T, 4, 6);
-      else add(T + 1, 2, 3);
+      else if (ruin === 2) add(T, 5, 7);
+      else add(T + 1, 3, 4);
     } else if (role === 'outer') {
       add(T, 4, 6);
-      if (ruin === 2 && rnd() < ORE_REWARDS.outerTier2NextChance) add(T + 1, 2, 3);
+      if (ruin === 2 && rnd() < ORE_REWARDS.outerTier2NextChance) add(T + 1, 3, 4);
       if (ruin === 3 && rnd() < ORE_REWARDS.outerTier3AdvancedChance) advanced();
     } else if (role === 'central') {
       add(T, 4, 6);
-      if (ruin <= 2) add(T + 1, 2, 3); // Tier I and II central vaults guarantee the next obtainable ore.
+      if (ruin === 1) add(T + 1, 2, 3);
+      if (ruin === 2) add(T + 1, 3, 4);
       if (ruin === 3) advanced();
     }
     return out;
