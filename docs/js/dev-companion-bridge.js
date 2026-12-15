@@ -421,9 +421,9 @@
       try {
         if (spec.when && !spec.when()) continue;
         const body = spec.render() || {};
-        out.push({ id: spec.id, title: spec.title || spec.id, order: Number(spec.order) || 0, ...body });
+        out.push({ id: spec.id, title: spec.title || spec.id, order: Number(spec.order) || 0, tab: spec.tab || 'now', ...body });
       } catch (error) {
-        out.push({ id: spec.id, title: spec.title || spec.id, order: Number(spec.order) || 0, note: `Panel failed: ${String(error?.message || error)}` });
+        out.push({ id: spec.id, title: spec.title || spec.id, order: Number(spec.order) || 0, tab: spec.tab || 'now', note: `Panel failed: ${String(error?.message || error)}` });
       }
     }
     return out.sort((a, b) => a.order - b.order);

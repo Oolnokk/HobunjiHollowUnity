@@ -1,0 +1,26 @@
+name: Dev Companion visual config regression
+on:
+  pull_request:
+    paths:
+      - 'docs/js/dev-companion-*.js'
+      - 'docs/tools/dev-companion/**'
+      - 'docs/js/xray-hierarchy.js'
+      - 'docs/js/input-default-reset-ui.js'
+      - 'scripts/test-dev-companion*.js'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  visual-configs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          node --check docs/js/dev-companion-visual-configs.js
+          node --check docs/tools/dev-companion/dev-companion.js
+          node scripts/test-dev-companion-visual-configs.js
+          node scripts/test-dev-companion.js
+          node scripts/test-dev-companion-appearance.js

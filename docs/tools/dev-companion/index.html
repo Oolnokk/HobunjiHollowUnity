@@ -45,6 +45,7 @@
     <button type="button" role="tab" data-tab="now">Now<span class="badge" data-badge="now"></span></button>
     <button type="button" role="tab" data-tab="saves">Saves<span class="badge" data-badge="saves"></span></button>
     <button type="button" role="tab" data-tab="map">Map<span class="badge" data-badge="map"></span></button>
+    <button type="button" role="tab" data-tab="visual">Visual configs</button>
     <button type="button" role="tab" data-tab="files">Files<span class="badge" data-badge="files"></span></button>
   </nav>
 
@@ -162,6 +163,12 @@
       </div>
     </section>
 
+    <!-- VISUAL CONFIGS -->
+    <section class="pane" data-pane="visual">
+      <div class="card slim muted" id="visualEmpty">Connect to a running game and enable Dev Mode to inspect its visual configuration.</div>
+      <div id="visualPanelHost"></div>
+    </section>
+
     <!-- FILES -->
     <section class="pane" data-pane="files">
       <div class="card slim">
@@ -196,7 +203,7 @@
   </form>
 </dialog>
 
-<script src="dev-companion.js?v=20261115nestedlayers2"></script>
+<script src="dev-companion.js?v=20261215visualAudit2"></script>
 <script src="cycle-timer.js?v=20261113cycle2"></script>
 </body>
 </html>

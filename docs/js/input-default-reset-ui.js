@@ -253,6 +253,7 @@
   function registerCompanionSettings() {
     COMPANION_SETTINGS.forEach((spec, index) => window.DevCompanion?.registerCheatPanel?.({
       id: `settings-${spec.id}`, title: spec.title, order: 50 + index,
+      tab: spec.id === 'cloud-forest' ? 'visual' : 'now', // Keep world cheats and nonvisual settings in Now.
       when: () => companionControls(spec).length > 0,
       render: () => ({ actions: companionControls(spec).filter(control => !control.disabled).map(settingAction).filter(Boolean) }),
       onAction: (action, args) => applyCompanionSetting(spec, action, args),

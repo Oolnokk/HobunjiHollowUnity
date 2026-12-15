@@ -177,6 +177,7 @@
       control.disabled = !connected;
     }
     if (connected) render(true);
+    else renderPanels(); // Number and color inputs must become disabled on disconnect too.
     if (connected && !discoveryPinned) $('gameDiscovery').hidden = true;
     renderDiscovery();
     if (!connected) scanGames(); // Scan on disconnect; selecting another game always requires Switch.
@@ -616,7 +617,8 @@
         style: action.input.type === 'color' ? 'width:64px;height:32px;cursor:pointer' : 'width:90px',
         onchange: async event => {
           const input = event.target;
-          const ok = await run('panel-action', { panel: panel.id, action: action.id, args: { ...action.args, value: input.value } });
+          const ok = await run('panel-action', { panel: panel.id, action: action.id, args: { ...action.args, value: input.value } },
+            panel.tab === 'visual' ? { timeoutMs: LONG_COMMAND_TIMEOUT_MS } : {});
           if (!ok) input.value = action.value;
           else input.blur?.();
         } }));
@@ -653,21 +655,27 @@
         if (!current.children.has(segment)) current.children.set(segment, { children: new Map(), entries: [] });
         current = current.children.get(segment);
       }
-      current.entries.push(el('div', { class: 'group' },
+      current.entries.push(() => el('div', { class: 'group' },
         group ? el('span', { class: 'group-label', text: group }) : null,
-        ...actions.map(action => renderPanelAction(panel, action))));
+        ...actions.map(action => renderPanelAction(panel, action)))); // Materialize inputs only when their branch is opened.
     }
     function build(node, path = []) {
-      const entries = [...node.entries];
+      const entries = node.entries.map(create => create());
       for (const [label, child] of node.children) {
         const nextPath = [...path, label];
         const key = panel.id + '|' + nextPath.join('/');
-        const initiallyOpen = nextPath[0] === 'Draw order';
-        entries.push(el('details', {
-          class: 'panel-branch',
-          open: expandedPanelPaths.has(key) ? expandedPanelPaths.get(key) : initiallyOpen,
-          ontoggle: event => { expandedPanelPaths.set(key, event.currentTarget.open); },
-        }, el('summary', { class: 'group-label', text: label }), ...build(child, nextPath)));
+        const initiallyOpen = panel.tab !== 'visual' && nextPath[0] === 'Draw order';
+        const open = expandedPanelPaths.has(key) ? expandedPanelPaths.get(key) : initiallyOpen;
+        let built = panel.tab !== 'visual' || open; // Do not create hundreds of hidden numeric inputs on every state change.
+        const details = el('details', {
+          class: 'panel-branch', open,
+          ontoggle: event => {
+            const branch = event.currentTarget;
+            expandedPanelPaths.set(key, branch.open);
+            if (branch.open && !built) { built = true; branch.append(...build(child, nextPath)); }
+          },
+        }, el('summary', { class: 'group-label', text: label }), ...(built ? build(child, nextPath) : []));
+        entries.push(details);
       }
       return entries;
     }
@@ -676,6 +684,7 @@
 
   function renderPanels() {
     const host = $('panelHost');
+    const visualHost = $('visualPanelHost'); // Same panel protocol, separate workspace.
     const panels = state.game.panels || [];
     const nodes = panels.map(panel => {
       const signature = JSON.stringify({ panel, connected: state.connected });
@@ -683,13 +692,19 @@
       const focused = document.activeElement;
       const editing = state.connected && previous?.node.contains(focused) && focused?.matches?.('select, input, textarea');
       if (previous && (previous.signature === signature || editing)) return previous.node;
-      const node = el('div', { class: 'card' },
+      const contents = el('div', { class: 'card' },
         el('div', { class: 'card-title' }, panel.title, el('span', { class: 'spacer' }),
           panel.summary ? el('span', { class: 'muted small-text', text: panel.summary }) : null),
         panel.rows?.length ? el('dl', { class: 'kv small-text' }, ...panel.rows.flatMap(([label, value]) =>
           [el('dt', { text: label }), el('dd', { text: value })])) : null,
         ...renderPanelGroups(panel),
         panel.note ? el('div', { class: 'muted small-text', text: panel.note }) : null);
+      const sectionKey = panel.id + '|__section'; // Keep collapsed visual categories stable during state polling.
+      const node = panel.tab === 'visual' && panel.id !== 'visual-configs'
+        ? el('details', { class: 'panel-branch', open: expandedPanelPaths.get(sectionKey) === true,
+          ontoggle: event => expandedPanelPaths.set(sectionKey, event.currentTarget.open) },
+          el('summary', { class: 'group-label', text: panel.title }), contents)
+        : contents;
       previous?.node.replaceWith(node);
       panelCards.set(panel.id, { node, signature });
       return node;
@@ -699,10 +714,15 @@
       entry.node.remove();
       panelCards.delete(id);
     }
-    nodes.forEach((node, index) => {
-      if (host.children[index] !== node) host.insertBefore(node, host.children[index] || null);
-    });
-    return panels.length > 0;
+    const nowNodes = [], visualNodes = []; // Partition without changing the stable-card cache.
+    nodes.forEach((node, index) => (panels[index].tab === 'visual' ? visualNodes : nowNodes).push(node));
+    for (const [target, children] of [[host, nowNodes], [visualHost, visualNodes]]) {
+      children.forEach((node, index) => {
+        if (target.children[index] !== node) target.insertBefore(node, target.children[index] || null);
+      });
+    }
+    $('visualEmpty').hidden = visualNodes.length > 0;
+    return nowNodes.length > 0;
   }
 
   function renderHistory() {

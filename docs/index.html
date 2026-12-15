@@ -199,9 +199,10 @@
   <!-- Dev Companion bridge (window.DevCompanion): session-tied channel to the
        docs/tools/dev-companion window. Loaded before every config-fetching
        module so its fetch() wrapper can log each config/JSON access. -->
-  <script src="js/dev-companion-bridge.js?v=20261019handoff1"></script>
+  <script src="js/dev-companion-bridge.js?v=20261215visualAudit2"></script>
   <script src="js/dev-companion-appearance.js?v=20261129perchedAudit1"></script>
-  <script src="js/xray-hierarchy.js?v=20261213heldChildDepth1"></script>
+  <script src="js/dev-companion-visual-configs.js?v=20261215visualAudit2"></script>
+  <script src="js/xray-hierarchy.js?v=20261215visualAudit2"></script>
   <script src="js/held-ground-pose.js?v=20261210hdddcfe7"></script>
   <script src="js/held-ground-pose-trace.js?v=20261210bootShellAudit1"></script> <!-- Diagnostic only: inert unless ?groundPoseTrace=1. -->
   <script src="js/geometry-quality.js?v=20261208h404f1d5"></script> <!-- Baked GLB quality profiles; source fallback. -->
@@ -380,7 +381,7 @@
   <!-- Shared rig ownership must load before the NPC dance/hand scripts injected by action locks. -->
   <script src="js/rig-transform-layers.js?v=20261202rigGaze1"></script>
   <!-- Reusable movement/tool/action suppression and dynamically loaded social presentation. -->
-  <script src="js/character-action-locks.js?v=20261215skeeriRigAudit3"></script> <!-- Shared quaternion-safe ownership for procedural rig deformations. -->
+  <script src="js/character-action-locks.js?v=20261215visualAudit2"></script> <!-- Shared quaternion-safe ownership for procedural rig deformations. -->
   <script src="js/npc-character-state.js?v=20261202rigNpcLean1"></script>
   <script src="js/npc-movement-head-target.js?v=20261202rigGaze1"></script> <!-- Shared invisible movement gaze for allied NPC walkers and humanoid hostiles. -->
   <script src="js/offarea-npc-tick.js?v=20261208lazyNpc4"></script> <!-- Logical off-map NPC schedules, with an opt-in legacy coarse movement mode. -->
