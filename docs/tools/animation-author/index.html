@@ -1243,6 +1243,8 @@ const KURRAYA_ASSETS = {
 };
 const REQUIRED_SCRIPTS = [
   'config/scratchbones-config.js',
+  'config/romance-config.js', // Same family stage definitions used by gameplay.
+  'js/character-age-rig-config.js', // Resolve authored child width, height and limbs before building any preview.
   'js/portrait-utils.js',
   'js/portrait-breathing.js',
   'js/npc-avatar-preview-utils.js',
@@ -5168,6 +5170,8 @@ async function addNpcAnimationActor(npcId, options = {}) {
       backCanvas: avatar.back,
       profile: avatar.profile,
       appearance: avatar.exportNpc.appearance,
+      speciesId: avatar.exportNpc.appearance.speciesId, // Keep the builder's limb/neck identity identical to the portrait and rig profile.
+      gender: avatar.exportNpc.appearance.gender,
       npcRecord: npc,
       modelWidth: previewBaseWidth,
       modelHeight: previewBaseWidth,
@@ -13080,8 +13084,9 @@ function animationAuthorAvatarBaseWidthV1536() {
 function rememberRigActorBodyScaleV1531(actor) {
   if (actor?.source?.type !== 'npc' || !actor.model) return;
   const baseModelWidth = animationAuthorAvatarBaseWidthV1536(); // Converts the rendered model width back into its actual species/gender multiplier using gameplay's base width.
-  const builtModelWidth = Math.max(.001, Number(actor.model.userData?.portraitModelWidth) || baseModelWidth); // Measures what PNGPlaneAvatar really built instead of assuming the requested profile was used.
-  actor.rigBuiltAvatarScaleV1533 = builtModelWidth / baseModelWidth;
+  const builtModelHeight = Math.max(.001, Number(actor.model.userData?.portraitModelHeight) || baseModelWidth); // Height, unlike width, is not altered by independent child proportions.
+  const builtMultiplier = Number(actor.model.userData?.portraitScaleMultiplier); // Exact gameplay builder output, including age.
+  actor.rigBuiltAvatarScaleV1533 = Number.isFinite(builtMultiplier) && builtMultiplier > 0 ? builtMultiplier : builtModelHeight / baseModelWidth;
   actor.rigBodyVisualOffsetBaseScaleV1535 = actor.visualOffset?.scale?.clone?.() || null; // Used to scale the common portrait, hand, foot, anchor, and rig-box parent without touching runtime-managed children.
 }
 
@@ -13091,15 +13096,14 @@ function requestedRigActorAvatarScaleV1534(actor, portraitScale = 1) {
   const npcRecord = actor?.source?.type === 'npc'
     ? state.npcs.find(npc => String(npc.id || npc.name || '') === String(actor.source.id || ''))
     : null; // Supplies child markers to the same classifier used by PNGPlaneAvatar construction.
-  const childAvatar = !!window.PNGPlaneAvatar?.isChildAvatar?.({
+  const age = window.PNGPlaneAvatar?.childScaleFor?.({
     speciesId: actor?.source?.species,
     gender: actor?.source?.gender,
     appearance: actor?.source?.appearance,
     npcRecord,
-  }); // Determines whether the entered species/gender scale also needs the shared child multiplier.
-  const configuredChildScale = Number(window.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar?.childScaleMultiplier); // Matches the extra multiplier applied when the real portrait model is built.
-  const childScale = childAvatar && Number.isFinite(configuredChildScale) && configuredChildScale > 0 ? configuredChildScale : 1; // Keeps child preview and rebuild dimensions identical.
-  return desiredScale * childScale;
+  }); // Use the actual gameplay stage/individual resolver, not a generic child multiplier.
+  const childScale = Number(age?.body);
+  return desiredScale * (Number.isFinite(childScale) && childScale > 0 ? childScale : 1);
 }
 
 function updateRigBodyScaleDiagnosticV1533(actor, builtScale, targetScale, ratio) {
@@ -13195,6 +13199,8 @@ async function showRigReferenceNpcV1531(npcId = null) {
       backCanvas: avatar.back,
       profile: avatar.profile,
       appearance: avatar.exportNpc.appearance,
+      speciesId: avatar.exportNpc.appearance.speciesId, // Keep the builder's limb/neck identity identical to the portrait and rig profile.
+      gender: avatar.exportNpc.appearance.gender,
       npcRecord: npc,
       modelWidth: previewBaseWidth,
       modelHeight: previewBaseWidth,
@@ -13214,6 +13220,7 @@ async function showRigReferenceNpcV1531(npcId = null) {
       bodyColors: profile?.bodyColors,
       modelWidth,
       modelHeight,
+      limbModelHeight: model.userData.limbModelHeight, // The reference must use the same age-adjusted limb geometry as the editable NPC.
       handAttachY: model.userData.handAttachY,
       name: `${group.name}_reference`,
       profile,
@@ -13272,6 +13279,10 @@ addNpcAnimationActor = async function(npcId, options = {}) {
   if (animationAuthor.mode === 'rig') {
     const anatomy = ensureCharacterAnatomyV1530(attachmentRigProfileForActor(actor)); // Reconciles every newly built rig actor with its measured and resolved total scale.
     previewRigActorBodyScaleV1531(actor, anatomy.portraitScale);
+    const built = actor.model.userData; // Log one snapshot per build for mobile comparison against the game transform dump.
+    const expected = requestedRigActorAvatarScaleV1534(actor, anatomy.portraitScale);
+    const delta = Math.abs(actor.rigBuiltAvatarScaleV1533 - expected);
+    log(`Rig body parity ${characterRigProfileKey(actor.source)}: builder ${built.speciesId}/${built.gender}, plane ${built.portraitModelWidth} × ${built.portraitModelHeight}, limb height ${built.limbModelHeight}, scale ${actor.rigBuiltAvatarScaleV1533} (expected ${expected})`, delta > 1e-6 ? 'warn' : 'info');
   }
   if (preservedReference && animationAuthor.rig.referenceNpcV1531 === preservedReference) {
     positionRigReferenceNpcV1532(actor);
