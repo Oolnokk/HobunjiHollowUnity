@@ -911,7 +911,7 @@
       const siblings = mesh.parent?.children;
       if (siblings) for (const sibling of siblings) {
         if (sibling === mesh || !sibling.isMesh || sibling.userData?.hobunjiPortraitOccludedWingLayer !== true) continue;
-        if (masked) {
+        if (masked && !window.DevTestingSwitchbox?.flags?.noKenkariSpecials) {
           if (sibling.visible) { sibling.visible = false; handWingHidden.add(sibling); }
         } else if (handWingHidden.has(sibling)) {
           sibling.visible = true;
