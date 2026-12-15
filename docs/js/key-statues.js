@@ -4,6 +4,8 @@
   if (window.KeyStatues?.installed || !window.Shattercasks || !window.THREE) return;
   const THREE=window.THREE;
   const dispensers=new Map(); // Map/id -> one live dispenser and its live mounted statue.
+  const RUIN_AREA='map_i_dev_random_ruin'; // All generated ruin puzzle dispensers share this world map.
+  const ruinStatueStyle=mapId=>String(mapId)===RUIN_AREA?'harlyaoGhostArmy':'';
   let spawnSerial=0,elapsed=0;
   const currentArea=()=>String(window.GridTileAccessors?.getCurrentArea?.()||window.Combat?.deps?.getCurrentArea?.()||'');
   const currentScene=()=>window.GridTileAccessors?.getActiveScene?.()||window.Combat?.deps?.getActiveScene?.()||null;
@@ -130,7 +132,7 @@
         window.FurniturePuzzleRuntime?.setKeyStatueTaken?.(state.mapId,state.id,false); // A missing portrait must never interrupt the physical dispenser/press reset.
         if(state.statueVisual==='harlyaoGhostArmy'){
           try {
-            const figures=window.KeyStatueFigures; // Only the skeleton-fight challenge opts into carved art; all Key Statues retain their native gameplay root.
+            const figures=window.KeyStatueFigures; // Ruin puzzles share this carved art; all Key Statues retain their native gameplay root.
             state.soldierSpec ||= figures?.rollSoldier?.(state.id) || null; // Preserve the selected soldier across failed defenses.
             if(state.soldierSpec)void figures.decorate(group,state.soldierSpec);
           } catch(artError) {
@@ -161,11 +163,11 @@
     if(existing?.root===root){
       existing.puzzle=puzzle;
       existing.feedPlinthId=String(options.feedPlinthId||existing.feedPlinthId||'');
-      existing.statueVisual=String(options.statueVisual||existing.statueVisual||'');
+      existing.statueVisual=String(options.statueVisual??existing.statueVisual??ruinStatueStyle(mapId));
       getOrCreateAnchor(existing);
       return true;
     }
-    const state={id:key,mapId:String(mapId||currentArea()),root,puzzle,feedPlinthId:String(options.feedPlinthId||''),statueVisual:String(options.statueVisual||''),anchor:null,payload:null,soldierSpec:null,respawning:false,disposed:false}; // Each dispenser owns exactly one physical statue, even after recovery.
+    const state={id:key,mapId:String(mapId||currentArea()),root,puzzle,feedPlinthId:String(options.feedPlinthId||''),statueVisual:String(options.statueVisual??ruinStatueStyle(mapId||currentArea())),anchor:null,payload:null,soldierSpec:null,respawning:false,disposed:false}; // Each dispenser owns exactly one physical statue, even after recovery.
     dispensers.set(key,state);
     root.userData.keyStatueDispenserId=key;
     getOrCreateAnchor(state);

@@ -85,8 +85,9 @@ const window={
     defaultWeaponShapes:['daggerSword','fishingspear','hatchet','harlyaoLongsword','harlyaoBroadsword','warhammer'],
     rollRoster(species,name,opts){rosterCalls.push([species,name,opts]);
       return {appearance:{speciesId:species,gender:opts.gender},
-        equippedCosmetics:['tankan_bodywrap','bandolier1','rounded_pauldron','tangedcirclet'],appliedDyes:{CLOTH:'dye:CLOTH:muted_red_orange'},
-        metalArmorItems:[{metalKey:'nativeCopper'}]};},
+        equippedCosmetics:['tankan_bodywrap','bandolier1','rounded_pauldron','tangedcirclet','test_hood','test_mask'],appliedDyes:{CLOTH:'dye:CLOTH:muted_red_orange',HAT:'hat-dye',HOOD:'hood-dye',MASK:'mask-dye'},
+        metalArmorItems:[{metalKey:'nativeCopper',baseCosmeticId:'rounded_pauldron',slot:'pauldron'},{metalKey:'nativeCopper',baseCosmeticId:'tangedcirclet',slot:'hat'}],
+        cosmeticSlots:{tankan_bodywrap:'overwear',bandolier1:'torso',rounded_pauldron:'pauldron',tangedcirclet:'hat',test_hood:'hood',test_mask:'mask'}};},
   },
   Combat:{deps:{craftedToolItemKey:(shape,metal)=>shape+'_'+metal,
     TOOL_ITEM_DEFS:{warhammer_nativeCopper:{sprite:'assets/toolsprites/warhammer.png'}}}},
@@ -115,6 +116,13 @@ vm.runInNewContext(source,{window,document,console:diagnostics,Image:class {
   assert.equal(rosterCalls[0][2].equipmentSpeciesId,'harlyao-skeleton',
     'the Harlyao Ghost Army uses skeleton minions for its armor, outfit, and bandolier rolls');
   assert.equal(spec.shapeKey,'warhammer','the sixth canonical marching weapon is reachable');
+  assert.deepEqual(Array.from(spec.roster.equippedCosmetics),['tankan_bodywrap','bandolier1','rounded_pauldron','pants_basic'],'statues keep the randomized body gear and never wear hats, hoods or masks');
+  assert.equal(spec.roster.metalArmorItems.length,1,'headwear must also be removed from the forged armor descriptors');
+  assert.equal(spec.roster.metalArmorItems[0].baseCosmeticId,'rounded_pauldron');
+  assert.equal(spec.roster.cosmeticSlots.tangedcirclet,undefined);
+  assert.equal(spec.roster.appliedDyes.HAT,undefined);
+  assert.equal(spec.roster.appliedDyes.HOOD,undefined);
+  assert.equal(spec.roster.appliedDyes.MASK,undefined);
   assert.deepEqual(hostileDressCalls,['pants'],'the soldier receives hostile pants from the actual bandit wardrobe helper');
   assert.equal(spec.weaponKey,'warhammer_nativeCopper','real forge key, no invented weapon sprite');
   const carrier=new Group();const primitive=new Group();carrier.add(primitive);

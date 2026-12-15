@@ -2853,6 +2853,7 @@
   }
 
   function updateBanditCombatAI(c, dt, targetPlayer, distToPlayer) {
+    if(c?._battleTrapHeld||c?._enemyDodge?.source==='beast-trap')return {aimAngle:c.facing||0,moving:false}; // Trap capture/directed dodge owns the actor.
     if (c?.tzatzulCapturedBy) {
       if (c._banditPreparedCharge) releaseBanditCharge(c, c._banditPreparedCharge.target); // Carried actors cannot hold a reservation while off the battlefield.
       releaseBanditApproach(c);
@@ -2989,6 +2990,7 @@
     const movementPoint = c._banditMovementPoint || (c._banditMovementPoint = { x: 0, y: 0 }); // Per-bandit scratch reused by both collision nudges and the queue-ring calculation.
     const unstack = banditPersonalSpaceAdjust(c, c, movementPoint, targetPlayer); // Only separate the bandit from other nearby allies, never its chosen opponent.
     if (Math.hypot(unstack.x - c.x, unstack.y - c.y) > 1) deps.moveCreatureToward(c, unstack.x, unstack.y, def.moveSpeed, dt);
+    if(c._battleTrapHeld||c._enemyDodge?.source==='beast-trap')return {aimAngle:towardAngle,moving:!!c._enemyDodge}; // A spacing step may have just claimed trap movement.
 
     const attackProfile = compileBanditReach(def,loadout); // One cached profile read for both approach and opening affordability.
     const engageRangePx = banditEngagementReachPx(c, def, loadout, targetPlayer, attackProfile);
