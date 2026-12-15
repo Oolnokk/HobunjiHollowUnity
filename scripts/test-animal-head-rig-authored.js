@@ -16,7 +16,7 @@ const win = {CreatureGeneticsRender:renderer, HobunjiAnimalHeadRigSpecies:specie
 const context = vm.createContext({window:win, localStorage,console,JSON,Object,String,Array,Number});
 vm.runInContext(fs.readFileSync('docs/js/animal-head-rig-authored.js','utf8'),context,{filename:'animal-head-rig-authored.js'});
 const api = win.HobunjiAuthoredAnimalHeadRigs;
-assert.equal(api?.version,'2026-11-26-ten-authored-rigs1','latest defaults must load on desktop and mobile');
+assert.equal(api?.version,'2026-12-15-skeeri-starter1','latest defaults must load on desktop and mobile');
 const plain = value=>JSON.parse(JSON.stringify(value)); // Normalizes the vm realm before deep-equality comparisons.
 for(const id of ids){
   const records=bestiary.creatures.filter(c=>c.id===id);
@@ -39,6 +39,19 @@ assert.equal(api.get('grehlr').shoulderRest.afterPoints[1].x,0.45273197437284163
  'second shoulder spline point must preserve the exact uploaded precision');
 assert.equal(api.get('grehlr').shoulderRest.afterPoints[4].x,0.46590469124098366,
  'fifth shoulder spline point must preserve the exact uploaded precision');
+// Skeeri starts from the full Pingdort export, but is a separate authored rig.
+const skeeriStarter = bestiary.creatures.find(record => record.id === 'skeeri').headRig;
+assert.deepEqual(skeeriStarter, bestiary.creatures.find(record => record.id === 'pingdort').headRig);
+assert.deepEqual(plain(api.get('skeeri')), skeeriStarter);
+assert.notEqual(api.get('skeeri'), api.get('pingdort'));
+for (const key of ['weightMap', 'compressibilityMap', 'stretchabilityMap', 'pivot', 'babyHeadCustomFrame']) {
+  assert.notEqual(api.get('skeeri')[key], api.get('pingdort')[key], key + ' must remain independent');
+}
+assert.deepEqual(plain(avatars.buildAnimalPlaneAvatarModel(null, '', {creatureId:'skeeri'}).options.headRig), skeeriStarter);
+preview=JSON.stringify({skeeri:{enabled:true,pivot:{x:.2,y:.3}}});
+assert.deepEqual(plain(avatars.buildAnimalPlaneAvatarModel(null,'',{creatureId:'skeeri'}).options.headRig), {enabled:true,pivot:{x:.2,y:.3}});
+assert.deepEqual(plain(avatars.buildAnimalPlaneAvatarModel(null,'',{creatureId:'pingdort'}).options.headRig), skeeriStarter);
+preview='{}';
 const explicit={enabled:true,pivot:{x:0.125,y:0.875},local:true}; // Editor-supplied rigs always outrank committed species.
 preview=JSON.stringify({'gar-wolf':explicit});
 assert.deepEqual(plain(avatars.buildAnimalPlaneAvatarModel(null,'',{creatureId:'gar-wolf'}).options.headRig),explicit,
