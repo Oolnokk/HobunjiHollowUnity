@@ -1224,6 +1224,7 @@ body[data-animation-author-mode="rig"] #maaViewportBadge { max-width:calc(100% -
 
 const $ = id => document.getElementById(id);
 const STORAGE_KEY = 'hobunjiNpcPlaneAvatarRepoViewer.source.v1';
+let nativeCharacterRepositoryProfiles = null; // Immutable-by-convention snapshot of the fully installed gameplay library; independent of live editor edits.
 const KURRAYA_STORAGE_KEY = 'hobunjiNpcPlaneAvatarRepoViewer.kurrayaProfiles.v1';
 const CREATURE_STORAGE_KEY = 'hobunjiGameplayBackdropRepoViewer.creatureProfiles.v1';
 const CREATURE_RENDER_SCRIPT = 'js/creature-genetics-render.js';
@@ -4552,6 +4553,7 @@ async function onAnimationRepositoryReady() {
   await initAnimationWorkspaceScene();
   // Nested gameplay bootstrap installs derived species and scale fields asynchronously.
   // Refresh canonical library now, before any autosaved actors are built.
+  nativeCharacterRepositoryProfiles = structuredCloneSafe(window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters || {});
   installCanonicalCharacterRigProfilesV1537(animationAuthor.attachmentRigProfiles);
   installCanonicalCharacterRigProfilesV1537(DEFAULT_ATTACHMENT_RIG_PROFILE_LIBRARY_V1516);
   loadViewportDeadzoneDefaultsFromRepository();
@@ -8186,7 +8188,9 @@ setAnimationAuthorMode = async function(mode) {
   animationAuthor.mode = 'rig';
   restoreAnimationModeState('rig');
   if (COMPATIBLE_ATTACHMENT_RIG_SCHEMAS.has(animationAuthor.rig.pendingProject?.schema)) {
-    animationAuthor.attachmentRigProfiles = normalizedRigProfileLibrary(animationAuthor.rig.pendingProject.profiles || {});
+    const savedProfiles = animationAuthor.rig.pendingProject.profiles || {};
+    animationAuthor.attachmentRigProfiles = normalizedRigProfileLibrary(savedProfiles);
+    if (nativeCharacterRepositoryProfiles) installCanonicalCharacterRigProfilesV1537(animationAuthor.attachmentRigProfiles, savedProfiles.characters); // Refresh late-loaded derived species and exact stock coordinates.
     animationAuthor.rig.pendingProject = null;
   }
   animationAuthor.modeRoots.rig.visible = true;
@@ -12718,6 +12722,11 @@ handleAnimationTransformChanged = function(source, changedTarget = animationAuth
   const actor = selectedAnimationActor();
   const anchorName = actor ? selectedRigAnchorName(actor) : null;
   const result = baseHandleAnimationTransformChangedV1525(source, changedTarget);
+  if (actor?.model?.userData?.rigGameplayNativePreview && changedTarget === 'rigAnchor' && anchorName) {
+    const profile = attachmentRigProfileForActor(actor);
+    markNativeCharacterRigDraft(profile, 'anchors', anchorName);
+    if (anchorName === 'posterior') markNativeCharacterRigDraft(profile, 'posteriorRule', 'heightPercentFromFloor');
+  }
   if (actor?.source?.type === 'npc' && (anchorName === 'posterior' || HAND_SHOULDER_ANCHORS_V1525.includes(anchorName))) {
     const profile = attachmentRigProfileForActor(actor); // Marks and publishes the exact shoulder transform after gizmo/numeric edits are committed.
     if (HAND_SHOULDER_ANCHORS_V1525.includes(anchorName)) profile.handShoulderRule = { source: 'rig-anchor-gizmo', coordinateSpace: 'character-visual-local', version: 1 };
@@ -13002,7 +13011,10 @@ function prepareGameplayRigProfile(appearance) {
   const profile = animationAuthor.attachmentRigProfiles?.characters?.[key];
   if (!profile) return null;
   const live = window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters;
-  if (live?.[key]) Object.assign(live[key], structuredCloneSafe(profile)); // Preserve shared alias references; never share the editable profile object.
+  if (live?.[key]) {
+    const { species, gender, ...fields } = structuredCloneSafe(profile); // Preserve the gameplay donor identity of genuinely shared aliases.
+    Object.assign(live[key], fields);
+  }
   applyCharacterAnatomyConfigV1530(profile);
   return profile;
 }
@@ -13120,6 +13132,7 @@ function bindCharacterAnatomyControlsV1530(actor) {
     $(`maaPartScale-${part}-${axis}`)?.addEventListener('input', event => {
       const profile = attachmentRigProfileForActor(actor); // Writes the existing exported species/gender anatomy record.
       profile.anatomy[`${part}ScaleAxes`][axis] = clampCharacterAnatomyV1530(event.currentTarget.value, 10, 400, 100) / 100;
+      if (actor.model?.userData?.rigGameplayNativePreview) markNativeCharacterRigDraft(profile, 'anatomy', `${part}ScaleAxes`);
       applyAttachmentRigProfileToActor(actor);
       syncAnimationTransformFields();
       scheduleAnimationProjectSave();
@@ -13135,6 +13148,7 @@ function bindCharacterAnatomyControlsV1530(actor) {
     const entered = clampCharacterAnatomyV1530(event.currentTarget.value, min, max, min);
     const profile = attachmentRigProfileForActor(actor);
     profile.anatomy[field] = convert(entered);
+    if (actor.model?.userData?.rigGameplayNativePreview) markNativeCharacterRigDraft(profile, 'anatomy', field);
     applyAttachmentRigProfileToActor(actor);
     syncAnimationTransformFields();
     scheduleAnimationProjectSave();
@@ -13507,6 +13521,7 @@ function bindRigScaleAndReferenceControlsV1531(actor) {
     const percent = clampCharacterAnatomyV1530(event.currentTarget.value, 10, 400, 100);
     const profile = attachmentRigProfileForActor(actor);
     profile.anatomy.portraitScale = percent / 100;
+    if (actor.model?.userData?.rigGameplayNativePreview) markNativeCharacterRigDraft(profile, 'anatomy', 'portraitScale');
     applyCharacterAnatomyConfigV1530(profile);
     publishCharacterHandShouldersV1525(actor, profile);
     previewRigActorBodyScaleV1531(actor, profile.anatomy.portraitScale);
@@ -13568,7 +13583,7 @@ log('V15.36 patch installed: game-width avatar previews plus 0.9-calibrated char
 // the rigger even though gameplay read the corrected shared configuration.
 // -----------------------------------------------------------------------------
 function canonicalCharacterRigProfilesV1537() {
-  const sharedCharacters = window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters || {}; // Supplies the same calibrated character profiles consumed directly by game.js.
+  const sharedCharacters = nativeCharacterRepositoryProfiles || window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters || {}; // Never use a previously previewed draft as the repository baseline.
   const canonical = normalizedRigProfileLibrary({ characters: structuredCloneSafe(sharedCharacters), creatures: {} }).characters;
   for (const [key, source] of Object.entries(sharedCharacters)) {
     if (!source?.anchors) continue;
@@ -13576,6 +13591,7 @@ function canonicalCharacterRigProfilesV1537() {
     canonical[key] = {
       ...profile, ...structuredCloneSafe(source),
       species: key.split('::')[0], gender: key.split('::')[1],
+      characterAttachZDefaultVersion: CHARACTER_ATTACH_Z_DEFAULT_VERSION_V1514, // Current runtime coordinates do not qualify for the retired Z=0 migration.
       anchors: { ...profile.anchors, ...structuredCloneSafe(source.anchors) },
       anatomy: { ...profile.anatomy, ...structuredCloneSafe(source.anatomy || {}) },
       posteriorRule: { ...profile.posteriorRule, ...structuredCloneSafe(source.posteriorRule || {}) },
@@ -13584,12 +13600,42 @@ function canonicalCharacterRigProfilesV1537() {
   return canonical;
 }
 
+// Record only intentionally edited fields, not a full frozen copy of old stock
+// values. Future repository updates still replace every unedited field.
+function markNativeCharacterRigDraft(profile, section, key) {
+  if (!profile || !['anchors', 'anatomy', 'posteriorRule'].includes(section)) return;
+  profile.nativeRigDraft ||= { version: 1 };
+  const keys = profile.nativeRigDraft[section] ||= [];
+  if (!keys.includes(key)) keys.push(key);
+}
+
+function restoreNativeCharacterRigDraft(profile, source) {
+  const draft = source?.nativeRigDraft;
+  if (!profile || draft?.version !== 1) return;
+  for (const section of ['anchors', 'anatomy', 'posteriorRule']) {
+    for (const key of Array.isArray(draft[section]) ? draft[section] : []) {
+      if (typeof key !== 'string' || !Object.hasOwn(profile[section] || {}, key) || !Object.hasOwn(source[section] || {}, key)) continue;
+      const value = source[section][key]; // Recover only fields the native editor explicitly marked as authored.
+      if (section === 'anchors') {
+        const axes = ['x', 'y', 'z'];
+        if (!['position', 'rotationDeg', 'scale'].every(part => axes.every(axis => Number.isFinite(value?.[part]?.[axis]) && (part !== 'scale' || value[part][axis] > 0)))) continue;
+      } else if (typeof value === 'number') {
+        if (!Number.isFinite(value)) continue;
+      } else if (!(section === 'anatomy' && ['handScaleAxes', 'footScaleAxes'].includes(key)
+          && ['x', 'y', 'z'].every(axis => Number.isFinite(value?.[axis]) && value[axis] > 0))) continue;
+      profile[section][key] = structuredCloneSafe(value);
+      markNativeCharacterRigDraft(profile, section, key);
+    }
+  }
+}
+
 function installCanonicalCharacterRigProfilesV1537(target = animationAuthor.attachmentRigProfiles, savedCharacters = null) {
   if (!target) return 0;
   const characters = canonicalCharacterRigProfilesV1537(); // Runs the shared profiles through every current schema migration before replacing stale embedded snapshots.
   if (savedCharacters) {
     for (const [key, profile] of Object.entries(characters)) {
       preserveFixedPerchScale(key, profile, savedCharacters[key]); // Use raw persisted edits, never obsolete embedded bootstrap defaults.
+      restoreNativeCharacterRigDraft(profile, savedCharacters[key]); // New native edits survive reopening without retaining unrelated old defaults.
     }
   }
   target.characters = characters;
@@ -15427,7 +15473,10 @@ function preserveFixedPerchScale(key, outputProfile, sourceProfile) {
 const baseNormalizedRigProfileLibraryV1548 = normalizedRigProfileLibrary;
 normalizedRigProfileLibrary = function(value = {}) {
   const output = baseNormalizedRigProfileLibraryV1548(value); // Reuse all existing schema/size migrations.
-  for (const [key, profile] of Object.entries(output.characters || {})) preserveFixedPerchScale(key, profile, value?.characters?.[key]);
+  for (const [key, profile] of Object.entries(output.characters || {})) {
+    preserveFixedPerchScale(key, profile, value?.characters?.[key]);
+    restoreNativeCharacterRigDraft(profile, value?.characters?.[key]);
+  }
   for (const [kind, profile] of Object.entries(output.creatures || {})) {
     reconcileShoulderGripPreviewV1548(kind, profile, value?.creatures?.[kind]?.anchors?.shoulderGrip);
   }
@@ -16056,6 +16105,21 @@ setAnimationAuthorMode = async function(mode, ...args) {
     syncAnimationAuthorFloorGridV1538();
     log('V15.54 animal parity: ' + profileCountV1554 + ' canonical game profiles, billboard Z-width, authored/Auto floor lifts.');
   } else log('Creature gameplay parity script missing; preview size and floor cannot be verified.', 'warn');
+
+  const resetNativeRigFallback = resetAttachmentRigAnchorToRepositoryDefault;
+  resetAttachmentRigAnchorToRepositoryDefault = function(actor, anchorName) {
+    const key = actor?.model?.userData?.rigGameplayNativePreview ? characterRigProfileKey(actor.source) : null;
+    const source = key ? nativeCharacterRepositoryProfiles?.[key] : null;
+    if (!source?.anchors?.[anchorName]) return resetNativeRigFallback(actor, anchorName);
+    const profile = attachmentRigProfileForActor(actor);
+    profile.anchors[anchorName] = structuredCloneSafe(source.anchors[anchorName]);
+    if (anchorName === 'posterior') profile.posteriorRule = structuredCloneSafe(source.posteriorRule);
+    if (anchorName === 'shoulderPerch') profile.shoulderPerchRule = structuredCloneSafe(source.shoulderPerchRule);
+    if (profile.nativeRigDraft?.anchors) profile.nativeRigDraft.anchors = profile.nativeRigDraft.anchors.filter(name => name !== anchorName);
+    if (anchorName === 'posterior' && profile.nativeRigDraft?.posteriorRule) profile.nativeRigDraft.posteriorRule = [];
+    applyAttachmentRigProfileToActor(actor);
+    return true;
+  };
 
 })();
 </script>
