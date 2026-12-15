@@ -9,7 +9,8 @@ const vm=require('node:vm');
 const source=fs.readFileSync('docs/js/key-statue-figures.js','utf8');
 const ancestor=fs.readFileSync('docs/js/festival-ancestor-figures.js','utf8');
 const march=fs.readFileSync('docs/js/harlyao-night-march-runtime.js','utf8');
-assert(ancestor.includes('createCarvedFigure')&&ancestor.includes('buildFigure(window.THREE,record,pose,String(id),stone,prepareProfile)'),
+const carving=fs.readFileSync('docs/js/statue-carving.js','utf8');
+assert(ancestor.includes('createCarvedFigure')&&ancestor.includes('await carving.create(record,')&&carving.includes('HobunjiStatueNativeAvatar.assemble'),
   'Key Statue uses the shrine Tzizkhanash portrait and stone-cell renderer, not a second stone material');
 assert(march.includes("window.MinionCombat.rollRoster(SPECIES_ID")&&march.includes('window.MinionCombat.defaultWeaponShapes'),
   'the ghost march supplies the two existing loadout authorities');
@@ -17,7 +18,7 @@ assert(march.includes("window.MinionCombat.rollRoster(SPECIES_ID")&&march.includ
 class Group {
   constructor(){this.isObject3D=true;this.children=[];this.parent=null;this.userData={};this.visible=true;
     this.position={set(x,y,z){Object.assign(this,{x,y,z});}};
-    this.scale={setScalar(value){this.value=value;}};
+    this.scale={setScalar(value){this.value=value;}};this.rotation={z:0};
   }
   add(child){child.parent=this;this.children.push(child);}
   remove(child){this.children=this.children.filter(node=>node!==child);child.parent=null;}
@@ -100,6 +101,7 @@ const window={
     },
   },
   FestivalAncestorFigures:artist,
+  HobunjiStatueCarving:{weaponMask(image,path){assert(image.width>0);return {path,width:image.width,height:image.height,aspect:image.height/image.width,mask:'data:image/png;base64,fixture'};}},
 };
 const diagnostics={warn(){}};
 vm.runInNewContext(source,{window,document,console:diagnostics,Image:class {
@@ -142,8 +144,11 @@ vm.runInNewContext(source,{window,document,console:diagnostics,Image:class {
     'stone soldier plus weapon fits inside the intended original-sized statuette');
   assert.equal(carrier.children[1].children.length,1,'the carved NPC is the single fitted sculpture child');
   const carvedAvatar=carrier.children[1].children[0]; // The weapon's grip follows the avatar root, not the moving Burden's origin.
-  assert.equal(carvedAvatar.children.length,1,'the weapon is mounted inside the frozen soldier portrait frame');
-  assert.equal(carvedAvatar.children[0].position.y,.4,'the weapon uses the NPC hand height plus its static raised-grip offset');
+  assert.equal(carvedAvatar.children.length,0,'the old separate blade mesh must not be added to the shared carving');
+  assert.equal(artistCalls[0].options.weapons.length,1,'the actual weapon sprite is passed into the shared static-part builder');
+  assert.equal(artistCalls[0].options.weapons[0].centerAtGrip,true);
+  assert.equal(artistCalls[0].options.stoneMode,'ruin','ruin sculpture uses the ordinary unfilled stone source, not shrine tint');
+  assert.equal(carrier.userData.ghostArmyStatueInfo.stoneMode,'ruin');
   assert.equal(api.debugSnapshot().active,1);
   assert.equal(companionStates.get('keyStatueFigures')().soldiers[0].shape,'warhammer','mobile inspector reports the real selected Ghost Army shape');
   api.dispose(carrier);
@@ -189,11 +194,12 @@ vm.runInNewContext(source,{window,document,console:diagnostics,Image:class {
     PNGPlaneAvatar:{buildSinglePlaneAvatarModel(){throw new Error('Empty portrait reached avatar creation');}},
   };
   const FreshImage=class {set src(value){this.url=value;this.onload?.();}};
+  vm.runInNewContext(carving,{window:stonePreview,document,Image:FreshImage});
   vm.runInNewContext(ancestor,{window:stonePreview,document,Image:FreshImage});
   let emptyPortraitError='';
   try{await stonePreview.FestivalAncestorFigures.createCarvedFigure({appearance:{speciesId:'harlyao'}},{id:'no-portrait'});}
   catch(error){emptyPortraitError=String(error.message);}
-  assert.equal(emptyPortraitError,'The carved NPC portrait is not ready',
+  assert.equal(emptyPortraitError,'Portrait renderer was unavailable for front',
     'an unavailable portrait renderer cannot replace the original physical statue with transparent geometry');
   const visualFailure=new Group(),oldFallback=new Group();visualFailure.add(oldFallback);
   const originalArtist=artist.createCarvedFigure;
@@ -203,5 +209,17 @@ vm.runInNewContext(source,{window,document,console:diagnostics,Image:class {
   assert.equal(oldFallback.visible,true,'the original authored stone remains as an emergency fallback');
   assert.equal(api.debugSnapshot().active,0,'no failed visual leaves a live figure reference behind');
   artist.createCarvedFigure=originalArtist;
-  console.log('key statue Ghost Army carving: shared pools, final armor/dyes/pants, dimensions, lifecycle, and portrait fallback PASS');
+  // Exercise the real shrine adapter rather than only the mocked Key Statue boundary.
+  const calls=[],released=[];
+  const shrineWindow={THREE,HobunjiStatueCarving:{
+    async create(record,options){calls.push({record,options});const f=makeFigure();f.model.userData.statueBodyCenterY=.4;return f;},
+    disposeModel(model){released.push(model);model.parent?.remove(model);}
+  }};
+  vm.runInNewContext(ancestor,{window:shrineWindow,document});
+  const shrine=new Group(),legacy=new Group();shrine.add(legacy);
+  assert.equal(await shrineWindow.FestivalAncestorFigures.decorate(shrine,{ancestorFigures:[spec.roster]},legacy),true);
+  assert.equal(calls.length,1);assert.equal(calls[0].options.stoneMode,null,'shrine uses the normal author carving finish');
+  assert.equal(legacy.visible,false);shrineWindow.FestivalAncestorFigures.dispose(shrine);
+  assert.equal(released.length,1);
+  console.log('key statue Ghost Army carving: shared pools, final armor/dyes/pants, dimensions, lifecycle, portrait fallback, and shared shrine adapter PASS');
 })().catch(error=>{console.error(error);process.exitCode=1;});

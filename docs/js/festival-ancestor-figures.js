@@ -3,7 +3,7 @@
 (() => {
   'use strict';
   const LIMIT = 3; // Each one-tile shrine presents up to three scaled historical figures.
-  const CELL_COUNT = 12; // Each calculated square of the portrait reuses the whole carved_smooth PNG, stretched to that cell.
+  const CELL_COUNT = 12; // Legacy Statue Pose Bake texture API only; live carvings use HobunjiStatueCarving.
   const fallback = Object.freeze([
     {id:'unnamed_ancestor_0',name:'Unrecorded ancestor',appearance:{speciesId:'mao-ao',gender:'male',randomSeed:'tzizkhanash-stone-0',cosmetics:{}}},
     {id:'unnamed_ancestor_1',name:'Unrecorded ancestor',appearance:{speciesId:'mao-ao',gender:'female',randomSeed:'tzizkhanash-stone-1',cosmetics:{}}},
@@ -23,6 +23,7 @@
       npc?.appearance && (npc.deceased || npc.dead || /deceased/i.test(npc.role || ''))); // Actual dead NPC exports preserve their original appearances when available.
     return departed.length ? departed.slice(0,LIMIT) : fallback;
   }
+  // Compatibility for the independent frozen-GLB Statue Pose Bake editor only.
   function carvedCanvas(original,stone) {
     const width=original.width, height=original.height;
     const output=document.createElement('canvas'); output.width=width; output.height=height;
@@ -61,11 +62,11 @@
       head:clamp('head',-.5,.5),handRise:clamp('handRise',-.2,.4)
     }; // Bounded, serializable statue pose values never mutate the source NPC or turn into an animation loop.
   }
-  async function buildFigure(THREE,record,pose,index,stone,prepareProfile=null,options={}) {
+  async function buildFigure(THREE,record,pose,prepareProfile=null,options={}) {
     const carving=window.HobunjiStatueCarving;
     if(!carving?.create)throw Error('Shared statue carving runtime unavailable');
     const figure=await carving.create(record,{THREE,prepareProfile,weapons:options.weapons||[],
-      stoneMode:options.stoneMode||null,isCanceled:options.isCanceled,
+      stoneMode:options.stoneMode||null,isCanceled:options.isCanceled,armorPrepared:options.armorPrepared===true,
       pose:{headTiltDeg:(Number(pose.head)||0)*180/Math.PI,handRise:Number(pose.handRise)||0}});
     const model=figure.model;
     model.userData.ancestorSourceId=record.id||record.name||'unrecorded';
@@ -75,8 +76,8 @@
     model.position.set(pose.x,.53-(model.userData.statueBodyCenterY||0)*pose.scale,pose.z);
     return figure;
   }
-  async function createCarvedFigure(record,{id='carving',pose={x:0,z:0,scale:1,tilt:0,head:0,handRise:0},prepareProfile=null,weapons=[],stoneMode=null,isCanceled=null}={}) {
-    return buildFigure(window.THREE,record,pose,String(id),null,prepareProfile,{weapons,stoneMode,isCanceled});
+  async function createCarvedFigure(record,{id='carving',pose={x:0,z:0,scale:1,tilt:0,head:0,handRise:0},prepareProfile=null,weapons=[],stoneMode=null,isCanceled=null,armorPrepared=false}={}) {
+    return buildFigure(window.THREE,record,pose,prepareProfile,{weapons,stoneMode,isCanceled,armorPrepared});
   }
   function disposeFigure(figure) {
     if(figure?.model)window.HobunjiStatueCarving?.disposeModel?.(figure.model);
@@ -90,9 +91,9 @@
     try {
       if(group.userData.festivalDisposed){active.delete(entry);return false;}
       const records=historicalRecords(record);
-      for(let i=0;i<Math.min(LIMIT,records.length);i++) {
+      for(let i=0;i<Math.min(LIMIT,records.length)&&!group.userData.festivalDisposed;i++) {
         try {
-          const figure=await buildFigure(window.THREE,records[i],poseFor(records[i],i),i,null,null,{isCanceled:()=>!!group.userData.festivalDisposed});
+          const figure=await buildFigure(window.THREE,records[i],poseFor(records[i],i),null,{isCanceled:()=>!!group.userData.festivalDisposed});
           if(group.userData.festivalDisposed) {
             disposeFigure(figure);
             break;
@@ -124,7 +125,7 @@
       delete node.userData.ancestorFigureEntry;
     });
   }
-  function diagnostics(){return {activeShrines:active.size,statues:[...active].reduce((n,e)=>n+e.figures.length,0),ready:[...active].filter(e=>e.ready).length,lastError,texture:'carved_smooth.png',cellsPerAxis:CELL_COUNT};}
+  function diagnostics(){return {activeShrines:active.size,statues:[...active].reduce((n,e)=>n+e.figures.length,0),ready:[...active].filter(e=>e.ready).length,lastError,texture:'carved_smooth.png',carving:'shared-static-furniture'};}
   window.FestivalAncestorFigures={decorate,dispose,createCarvedFigure,disposeFigure,carvedCanvas,historicalRecords,poseFor,diagnostics};
   window.__tzizkhanashAncestorFiguresDebug=diagnostics; // Copyable mobile diagnostics; no console required.
 })();

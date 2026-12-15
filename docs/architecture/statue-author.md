@@ -146,3 +146,8 @@ The editor reports the selected rig-profile key and whether leg sampling succeed
 This is a **static furniture snapshot**, not an animation runtime. A frozen statue has separately editable body, head, limb and weapon furniture pieces. A live skinned neck, dynamic arms, IK step transitions, deforming pants garments and the Multi-Avatar author's full actor-to-actor animation track hierarchy are not serialized as live rigs by this pass. Those would require baking mesh deformation and the relevant authored timeline state into static geometry, not inventing hand/foot offsets.
 
 Validation: \`node scripts/test-statue-rig-snapshot.js\` exercises actual repository anatomy, independent body/head axes, age offset, authoritative foot stance, cleanup and missing-profile reporting. \`scripts/smoke-statue-author-browser.js\` verifies real Rakakoan and Mao-ao rig snapshots and statue construction in mobile Chromium.
+
+
+## Shared live carving
+
+`statue-carving.js` is the common portrait/rig-to-static-furniture pipeline for Statue Author, Tzizkhanash and every generated ruin key statue. It does not retain the temporary skeleton or an actor update loop. Runtime models wait for both portrait faces and limb GLBs before replacing the emergency prop; disposal cancels pending finishes. Ruin statues use the same unfilled `carved_smooth.png` source RGB as ordinary ruin geometry (materialFillMode never), preserving the ink and relative source cell shading without the shrine tint. Existing frozen-GLB Statue Pose Bake retains its legacy compatibility raster helper.

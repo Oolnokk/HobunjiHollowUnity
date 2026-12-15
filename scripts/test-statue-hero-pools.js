@@ -65,6 +65,8 @@ for(const id of ['heroSpecies','generateHero','repoAnimation','materialPreset','
 assert.match(template,/fetchRepoJson\('config\/species\/index\.json'\)/);
 assert.match(template,/rankWardrobe\.style\(rolled\.npc/);
 assert.match(template,/heroLoadout\.offhandPath/);
-assert.match(template,/window\.MetalArmorSystem\?\.decorateAvatarDataWithMetalArmor/);
-assert.match(template,/entry\.offhand\?'statue_left_hand'/,'Offhand must not attach to the main weapon');
+const carving=read('js/statue-carving.js');
+assert.match(template,/HobunjiStatueCarving\.freeze/);
+assert.match(carving,/window\.MetalArmorSystem\?\.decorateAvatarDataWithMetalArmor/);
+assert.match(carving,/entry\.offhand\?'statue_left_hand'/,'Offhand must not attach to the main weapon');
 console.log('PASS Statue Author indexed dropdowns, per-species hero clothing, captain metals, cultural weapon pools and armor rendering integration.');

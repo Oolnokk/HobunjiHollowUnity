@@ -79,6 +79,15 @@ const fallback=paint(solid,overlay,w,h,{preserveInk:true,baseColor:color});
 assert.equal(fallback.stats.fallbackAllBlack,true,'All-black weapon sprites remain tintable');
 assert.equal(fallback.stats.regions,1);
 assert.deepEqual(pix(fallback.data,10,11).slice(0,3),color);
+// Ordinary ruin stone must keep the source PNG's actual RGB, not the shrine's beige tint.
+for(let p=0;p<overlay.length;p+=4)overlay.set([143,119,98,255],p);
+const ruin=paint(source,overlay,w,h,{preserveInk:true,stoneMode:'ruin'});
+assert.equal(ruin.stats.mode,'ruin-stone-source-rgb');
+assert.deepEqual(pix(ruin.data,33,12),[143,119,98,255],'bright source cell uses exact ordinary stone RGB');
+assert.deepEqual(pix(ruin.data,3,8),pix(before,3,8),'ruin stone retains outlines');
+assert.ok(pix(ruin.data,30,12)[0]<143,'ruin finish still preserves carved cell shading');
+assert.deepEqual(pix(ruin.data,0,0),pix(before,0,0));
+white();
 const repeated=paint(source,overlay,w,h,{preserveInk:true,baseColor:color});
 assert.deepEqual(repeated.data,natural.data,'Statue material rebuilds are deterministic');
 const full=new Uint8ClampedArray(source.length);

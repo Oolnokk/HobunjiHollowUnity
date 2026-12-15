@@ -200,9 +200,9 @@ function makeStaticParts(front,back,head,backHead,profile,pose,finish,role,weapo
   return p;
 }
 
-async function renderPortrait(npc,{assetBase='assets/',configBase='config/',prepareProfile=null}={}){
+async function renderPortrait(npc,{assetBase='assets/',configBase='config/',prepareProfile=null,armorPrepared=false}={}){
   await window.NpcAvatarPreview.ensurePortraitCosmetics({assetBase,configBase});
-  const armorData=npc.metalArmorItems?.length
+  const armorData=!armorPrepared&&npc.metalArmorItems?.length
     ? (window.MetalArmorSystem?.decorateAvatarDataWithMetalArmor?.(npc,npc.metalArmorItems)||npc)
     : npc;
   const profile=window.NpcAvatarPreview.buildProfileFromNpcExport(armorData);
@@ -301,8 +301,8 @@ async function waitForReady(model,isCanceled){
     await new Promise(resolve=>setTimeout(resolve,40));
   }
 }
-async function create(npc,{THREE=window.THREE,pose={},weapons=[],stoneMode=null,prepareProfile=null,isCanceled=null}={}){
-  const portrait=await renderPortrait(npc,{prepareProfile});
+async function create(npc,{THREE=window.THREE,pose={},weapons=[],stoneMode=null,prepareProfile=null,isCanceled=null,armorPrepared=false}={}){
+  const portrait=await renderPortrait(npc,{prepareProfile,armorPrepared});
   if(isCanceled?.())throw Error('Statue carving canceled');
   const frozen=freeze({THREE,npc,portrait,pose,weapons,heroMode:weapons.length>0,stoneMode});
   const model=buildModel(THREE,frozen.parts);

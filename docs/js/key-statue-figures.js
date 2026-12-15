@@ -36,6 +36,7 @@
     const roster = withoutHeadwear(minions.rollRoster('harlyao', 'Harlyao Ghost Army Soldier', {
       gender: 'male', equipmentSpeciesId: 'harlyao-skeleton',
     }));
+    roster.appearance={...roster.appearance,randomSeed:'key-statue:'+id}; // Distinct portrait per dispenser, stable across recall.
     window.BanditCombat?.ensureEnemyPants?.(roster); // The actual Ghost Army's hostile-avatar builder provides matching pants from its ordinary garment pool.
     const shapes = minions.defaultWeaponShapes;
     const shapeKey = shapes[Math.min(shapes.length - 1,Math.floor(Math.max(0,random()) * shapes.length))];
@@ -62,9 +63,8 @@
     if(entry)disposeEntry(entry);
   }
 
-  // Reuse the real equipped weapon sprite, but bake its pixels into the exact
-  // Tzizkhanash carved_smooth cell treatment. The static result is an ordinary
-  // PNG plane, not a live actor's held-tool/x-ray overlay or another animation loop.
+  // Resolve the real equipped weapon sprite; the shared static furniture baker
+  // owns its silhouette, hand attachment, stone finish and disposal.
   async function weaponMask(spec) {
     const tools = window.CharacterHeldTools;
     const tool=tools?.makeToolPlaneMesh?.(spec.weaponKey,{holder:{weaponMasteryLevel:0}});
@@ -129,7 +129,7 @@
         id:'key-statue-'+spec.id,
         pose:{x:0,z:0,scale:1,tilt:0,head:0.07,handRise:0.11},
         prepareProfile:profile=>window.BanditCombat?.applyRosterDyesToProfile?.(profile,spec.roster),
-        weapons:weapon?[{...weapon,centerAtGrip:true}]:[],stoneMode:'ruin',isCanceled:()=>entry.disposed,
+        weapons:weapon?[{...weapon,centerAtGrip:true}]:[],stoneMode:'ruin',isCanceled:()=>entry.disposed,armorPrepared:true,
       });
       if(entry.disposed){artist.disposeFigure?.(figure);return false;}
       entry.figure=figure;
