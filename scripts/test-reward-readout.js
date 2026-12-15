@@ -313,6 +313,7 @@ Object.assign(window, {
   },
   EnchantmentSystem: { DEFINITIONS: { burning: {}, frostbitten:{} } },
 });
+execute('docs/js/compendium-lore-data.js');
 execute('docs/js/compendium-discovery.js');
 const discoveries = window.CompendiumDiscovery;
 discoveries.playerEffect({}, 'burningHealth');
@@ -327,7 +328,7 @@ discoveries.dialogue('My tooth hurts in this hollow.');
 assert.equal(discoveries.loreEntries().length,0,'common lowercase words do not reveal proper names');
 discoveries.dialogue('Hobunji Hollow and the Great Fey.');
 assert.ok(discoveries.loreEntries().some(row=>row.title==='Hobunji Hollow'));
-assert.ok(discoveries.loreEntries().every(row=>row.description===''));
+assert.ok(discoveries.loreEntries().every(row=>row.description===window.CompendiumLoreData.find(def=>def.title===row.title).description));
 const wolf = {creatureKey:'wolf',def:{label:'Wolf',diet:'carnivore'},genotype:{},areaId:'here',health:1,x:1,y:1,avatarRef:{group:{visible:true}}};
 discoveries.wildlifeCombat(wolf, {});
 assert.equal(discoveries.wildlifeEntries().length,0,'unrelated AI combat does not teach wildlife');
