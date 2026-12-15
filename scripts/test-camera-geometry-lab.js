@@ -4,71 +4,9 @@ const sandbox={window:{}};
 vm.runInNewContext(fs.readFileSync('docs/tools/camera-geometry-lab/camera-geometry-lab.js','utf8'),sandbox);
 const {weights,blend,PRESETS,DEFAULT_PRESET}=sandbox.window.HobunjiCameraGeometryLab;
 assert.equal(DEFAULT_PRESET,'stencil');
-assert.equal(PRESETS.stencil.geometry,false);assert.equal(PRESETS.stencil.mask,true);
-assert.equal(PRESETS.fragment.method,'fragment');
-for(const key of ['geometry','shoulder','wing','mask','portrait'])assert.equal(PRESETS.stencil[key],PRESETS.fragment[key],'A/B presets differ only in mask implementation');
+assert.equal(PRESETS.stencil.geometry,false);assert.equal(PRESETS.stencil.mask,true);assert.equal(PRESETS.stencil.portrait,true);
 assert.equal(PRESETS.raw.mask,false);assert.equal(PRESETS.raw.portrait,false);
-assert.equal(PRESETS.game.geometry,true);assert.equal(PRESETS.game.method,'stencil');
-assert.equal(PRESETS.tilt.wing,false);assert.equal(PRESETS.deform.shoulder,false);
-assert.equal(PRESETS.volumes.volumes,true);assert.equal(PRESETS.volumes.mask,false);assert.equal(PRESETS.volumes.geometry,false);
-assert.equal(PRESETS.combined.articulate,true);assert.equal(PRESETS.combined.flatten,true);assert.equal(PRESETS.combined.mask,false);
-vm.runInNewContext(fs.readFileSync('docs/tools/camera-geometry-lab/articulated-wing-preview.js','utf8'),sandbox);
-{
-  const {weightsAt,lowerContour,patchFlattenShader,visibleFace,faceSign,flattenBothSides,sleeveDistances,sleeveWeight,usedVertices,isSleevePrimitive}=sandbox.window.HobunjiArticulatedWingPreview;
-  // Test the shipped GLB, not only synthetic examples. Both materials use
-  // the same position accessor, but their indices reference different regions.
-  const bytes=fs.readFileSync('docs/assets/models/hands/hand_parrot.glb');
-  const jsonLength=bytes.readUInt32LE(12),glb=JSON.parse(bytes.subarray(20,20+jsonLength).toString('utf8'));
-  const bin=28+jsonLength;
-  function accessor(id){
-    const a=glb.accessors[id],v=glb.bufferViews[a.bufferView],offset=bin+(v.byteOffset||0)+(a.byteOffset||0);
-    return {a,offset};
-  }
-  const axis={x:.07548,y:3.21670,z:-.45405},origin={x:0,y:0,z:0};
-  const results=glb.meshes[0].primitives.map(primitive=>{
-    const {a,offset}=accessor(primitive.attributes.POSITION);
-    const p={count:a.count,getX:i=>bytes.readFloatLE(offset+i*12),getY:i=>bytes.readFloatLE(offset+i*12+4),getZ:i=>bytes.readFloatLE(offset+i*12+8)};
-    const idx=accessor(primitive.indices),indices=Array.from({length:idx.a.count},(_,i)=>bytes.readUInt16LE(idx.offset+i*2));
-    const used=usedVertices(p,{array:indices}),wing=isSleevePrimitive(p,axis,origin,used),distances=sleeveDistances(p,axis,used,origin);
-    return {wing,protected:used.filter(i=>sleeveWeight(distances[i])===0).length,affected:used.filter(i=>sleeveWeight(distances[i])>.5).length};
-  });
-  assert.equal(results.filter(r=>r.wing).length,1,'only the real sleeve primitive is rigged');
-  assert(results[1].wing&&results[1].protected>0&&results[1].affected>0,'real sleeve has both protected tips and deformable edge');
-  // Points at the arm axis, middle of the sleeve and lowest droop, at the same
-  // longitudinal location, must not be confused with upper/lower arm segments.
-  const points=[[0,.5,0],[.25,.5,0],[1,.5,0]];
-  const pos={count:points.length,getX:i=>points[i][0],getY:i=>points[i][1],getZ:i=>points[i][2]};
-  const d=sleeveDistances(pos,{x:0,y:1,z:0});
-  assert.equal(d[0],0);assert.equal(d[1],.25);assert.equal(d[2],1);
-  assert.equal(sleeveWeight(d[0]),1);assert.equal(sleeveWeight(d[2]),0);
-  assert(sleeveWeight(d[1])>0&&sleeveWeight(d[1])<1);
-  const mirroredPos={...pos,getX:i=>-points[i][0]};
-  assert.deepEqual(Array.from(sleeveDistances(mirroredPos,{x:0,y:1,z:0})),Array.from(d),'mirroring does not change sleeve protection');
-  assert(sleeveWeight(.4,.9)>sleeveWeight(.4,.5),'coverage slider widens bone-edge deformation');
-  assert.equal(flattenBothSides('front'),false,'front preserves back feathers');assert.equal(flattenBothSides('back'),true,'rear flattens both depth sides');assert.equal(flattenBothSides(null),false);
-  assert.equal(visibleFace(.8),'front');assert.equal(visibleFace(-.8),'back');assert.equal(visibleFace(0),null);
-  assert.equal(faceSign('front',true),1);assert.equal(faceSign('back',true),-1);assert.equal(faceSign('back',false),1);
-  assert.equal(weightsAt(.1)[0],1);assert.equal(weightsAt(.9)[2],1);assert.equal(weightsAt(.9,true)[0],1);
-  for(let t=-.2;t<1.2;t+=.01){const w=weightsAt(t);assert(w.every(v=>v>=0&&v<=1));assert(Math.abs(w.reduce((a,b)=>a+b,0)-1)<1e-8);}
-  const pixels=new Uint8Array(2*4*4);pixels[(2*2+0)*4+3]=255;pixels[(1*2+1)*4+3]=255;
-  const data=lowerContour([{pixels,width:2,height:4}],2);
-  assert.equal(data[0],64);assert.equal(data[4],128);assert.equal(data[3],255);
-  const mirrored=lowerContour([{pixels,width:2,height:4,repeatX:-1,offsetX:1}],2);
-  assert.equal(mirrored[0],128);assert.equal(mirrored[4],64);
-  const shader={uniforms:{},vertexShader:'#include <skinning_vertex>'};
-  assert.equal(patchFlattenShader(shader,{}),true);assert.match(shader.vertexShader,/hobunjiWingToPlane/);assert.match(shader.vertexShader,/attribute float hobunjiSleeveDistance/);assert.match(shader.vertexShader,/float w = sleeve \* edge.a/);assert.match(shader.vertexShader,/hobunjiFlattenBothSides > 0\.5 \|\| q\.z \* hobunjiFlattenSide > 0\.0/);assert.match(shader.vertexShader,/mix\(q\.z, -hobunjiFlattenSide \* hobunjiFlattenClearance, w\)/);
-}
-vm.runInNewContext(fs.readFileSync('docs/tools/camera-geometry-lab/overwear-fragment-preview.js','utf8'),sandbox);
-{
-  const patch=sandbox.window.HobunjiOverwearFragmentPreview.patchFragmentShader;
-  const uniforms={hobunjiOverwearMask:{value:null},hobunjiOverwearMaskSize:{value:null},hobunjiOverwearMaskEnabled:{value:0}};
-  const shader={uniforms:{},fragmentShader:'void main() {\n#include <clipping_planes_fragment>\n}'};
-  assert.equal(patch(shader,uniforms),true);
-  assert.equal(shader.uniforms.hobunjiOverwearMaskEnabled,uniforms.hobunjiOverwearMaskEnabled);
-  assert.match(shader.fragmentShader,/gl_FragCoord\.xy \/ hobunjiOverwearMaskSize/);
-  assert.match(shader.fragmentShader,/discard/);
-  assert.equal(patch({uniforms:{},fragmentShader:'void main() {}'},uniforms),false,'unsupported shader falls back');
-}
+assert.equal(PRESETS.game.geometry,true);assert(!PRESETS.fragment&&!PRESETS.contour&&!PRESETS.volumes&&!PRESETS.articulated);
 // The runtime effect is shared by the game and every hand preview tool.
 const ctx={console,performance:{now:()=>0}};ctx.window=ctx;vm.createContext(ctx);
 vm.runInContext(fs.readFileSync('docs/vendor/three/three.global.min.js','utf8'),ctx);
