@@ -146,6 +146,13 @@ close(farWingWeight(.5,.8,1.2),0);close(farWingWeight(1.3,.8,1.2),1);close(farWi
   assert(attr.getZ(39)!==Math.fround(.04),'normal wing flattening resumes');
   geo.configure({enabled:false});scene.onBeforeRender(null,scene,camera,null);
   for(let i=0;i<attr.count;i++)assert.equal(attr.getZ(i),Math.fround(.04),'disabling restores the source vertices');
+  const restored=geo.inspectWingVertices(rig);
+  assert.equal(restored.left.changed,0,'lab detects exact source restoration on left');
+  assert.equal(restored.right.changed,0,'lab detects exact source restoration on right');
+  assert.equal(restored.left.total,attr.count);assert.equal(restored.right.total,rightAttr.count);
+  assert.equal(owner.debug().tilt.left,0,'disabled tilt diagnostics cannot display a stale angle');
+  geo.configure({enabled:true,wing:{mode:'band'}});scene.onBeforeRender(null,scene,camera,null);
+  assert(geo.inspectWingVertices(rig).left.changed>0,'lab counts actual modified source vertices');
   owner.dispose();geo.resetSettings();
 }
 // Exercise the actual switchbox startup and confirmation path in a minimal browser.

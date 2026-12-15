@@ -43,6 +43,9 @@ const after=()=>wing.onAfterRender();
 (async()=>{
   before();after();assert.equal(draws.length,0);assert.equal(footFinishes,0,'bare wing avoids extra work');
   assert.equal(await rig.refresh(coat),true);assert.equal(bakes,2);
+  root.userData.hobunjiPreviewDisableOverwearStencil=true;
+  before();after();assert.equal(draws.length,0,'lab can isolate the original wing independently of mask readiness');
+  delete root.userData.hobunjiPreviewDisableOverwearStencil;
   before();assert.equal(stencil,2);assert.equal(m.stencilFunc,5);assert.equal(m.depthWrite,true);
   after();assert.equal(stencil,0);assert.equal(m.stencilWrite,false);
   assert.deepEqual(draws,[[0,3,true],[1,3,true],[0,4,true],[1,4,true]]);

@@ -36,6 +36,9 @@
       '<div class="lab-row"><label><input type="checkbox" id="labEnabled" checked> Apply experiment</label><label><input type="checkbox" id="labOrbit" checked> Auto-rotate</label><label><input type="checkbox" id="labSweep"> Sweep elevation</label><label title="The game turns every portrait character so it is never drawn within this many degrees of edge-on (PerpRotation, game.movement.perpRotDeadzoneDeg)."><input type="checkbox" id="labDeadzone" checked> Game facing deadzone</label></div>'+
       '<div class="lab-grid"><label>Orbit speed (°/s)<input id="labSpeed" type="range" min="-90" max="90" value="25"><output id="labSpeedOut"></output></label><label>Elevation (°)<input id="labElevation" type="range" min="-60" max="60" value="0"><output id="labElevationOut"></output></label>'+
       '<label>Yaw deadzone (°)<input id="labYawDead" type="range" min="0" max="40" value="8"><output id="labYawDeadOut"></output></label><label>Elevation deadzone (°)<input id="labPitchDead" type="range" min="0" max="26" value="5"><output id="labPitchDeadOut"></output></label></div>'+
+      '<h2>Occlusion isolation</h2><div class="lab-row"><label><input type="checkbox" id="labStencil" checked> Overwear stencil</label><label><input type="checkbox" id="labPortrait" checked> Portrait color + depth</label></div>'+
+      '<div class="small">Independent of Apply experiment. Uncheck shoulder tilt and far-wing deformation above/below to isolate the original mesh. Hide portrait color/depth to see the full wing without changing the anatomical solve; the stencil can still operate independently. No gameplay settings are changed.</div>'+
+      '<div class="lab-row"><button id="labOriginal" type="button">Original geometry</button><button id="labBare" type="button">Isolate raw wings</button><button id="labRestore" type="button">Restore game view</button></div>'+
       '<h2>Shoulder target experiment</h2><div class="lab-row"><label><input type="checkbox" id="labShoulder" checked> Behind portrait</label><label>Side <select id="labSide"><option value="both">Both</option><option value="left">Left</option><option value="right">Right</option></select></label></div>'+
       '<div class="lab-grid"><label>Clearance (rig units)<input id="labClearance" type="range" min="0" max=".06" step=".001" value=".012"><output id="labClearanceOut"></output></label><label>Grazing transition (°)<input id="labGrazing" type="range" min="1" max="45" value="15"><output id="labGrazingOut"></output></label><label>Maximum target travel (rig units)<input id="labMaxShift" type="range" min="0" max=".10" step=".001" value=".035"><output id="labMaxShiftOut"></output></label><label>Maximum hand tilt (°)<input id="labMaxTilt" type="range" min="0" max="30" step="1" value="10"><output id="labMaxTiltOut"></output></label></div>'+
       '<div class="small">Tilts the already-posed hand around its existing wrist toward the corrected shoulder direction. Does not reset hand height, grip, pose, or scale. Target travel and tilt are capped; the shoulder may remain visible when a cap is reached. At edge-on, it blends back to the authored target.</div>'+
@@ -71,6 +74,15 @@
     el('labJump').onclick=()=>{el('labOrbit').checked=false;el('labSweep').checked=false;
       three.rotY=-YAWS[numeric('labYaw')]*Math.PI/180;three.rotX=PITCHES[numeric('labPitch')]*Math.PI/180;
       el('labElevation').value=PITCHES[numeric('labPitch')];el('labElevationOut').textContent=el('labElevation').value;};
+    // Presets affect only the presentation controls, never the pose or authored keyframes.
+    function isolationPreset(geometry,stencil,portrait){
+      el('labEnabled').checked=geometry;el('labShoulder').checked=geometry;el('labWing').checked=geometry;
+      el('labStencil').checked=stencil;el('labPortrait').checked=portrait;
+      if(geometry)el('labWingMode').value='overwear';
+    }
+    el('labOriginal').onclick=()=>isolationPreset(false,true,true);
+    el('labBare').onclick=()=>isolationPreset(false,false,false);
+    el('labRestore').onclick=()=>isolationPreset(true,true,true);
     function settings(){return {yawDead:numeric('labYawDead'),pitchDead:numeric('labPitchDead'),clearance:numeric('labClearance'),grazing:numeric('labGrazing'),maxShift:numeric('labMaxShift'),maxTilt:numeric('labMaxTilt'),shoulder:el('labShoulder').checked,side:el('labSide').value,
       wing:el('labWing').checked,wingClearance:numeric('labWingClearance'),wingBand:numeric('labWingBand'),wingStart:numeric('labWingStart'),wingGrazing:numeric('labWingGrazing'),wingMode:el('labWingMode').value,wingPauldron:el('labWingPauldron').checked,wingMargin:numeric('labWingMargin'),wingFeather:numeric('labWingFeather')};}
     el('labExport').onclick=()=>{
@@ -170,7 +182,17 @@
       const diagnostics=[]; // Per-frame values are only shown at the existing throttled status update.
       let geometryCount=0;
       configureShared(s,enabled);
+      const portraitMaterials=new Map(); // Restore the original color/depth flags after every isolated draw.
+      const priorStencil=avatar.userData.hobunjiPreviewDisableOverwearStencil;
+      avatar.userData.hobunjiPreviewDisableOverwearStencil=!el('labStencil').checked;
       try{
+        if(!el('labPortrait').checked)for(const mesh of global.PNGPlaneAvatar?.portraitFaceMeshes?.(avatar)||[]){
+          for(const mat of [].concat(mesh.material||[])){
+            if(!mat||portraitMaterials.has(mat))continue;
+            portraitMaterials.set(mat,[mat.colorWrite,mat.depthWrite]);
+            mat.colorWrite=false;mat.depthWrite=false; // Keep face geometry available to the independent stencil and shoulder solver.
+          }
+        }
         if(enabled)for(const [path,set] of frames){
           const node=objects.get(path);if(!node||!node.parent||!Object.keys(set).length)continue;
           const v=blend(set,yaw,pitch,s.yawDead,s.pitchDead);
@@ -182,23 +204,31 @@
         }
         draw(); // Shoulder tilt and far wing are applied inside the draw by the shared module, over this pose.
       }finally{
+        global.HobunjiOverwearHandOcclusion?.finish?.();
+        for(const [mat,[color,depth]] of portraitMaterials){mat.colorWrite=color;mat.depthWrite=depth;}
+        if(priorStencil===undefined)delete avatar.userData.hobunjiPreviewDisableOverwearStencil;
+        else avatar.userData.hobunjiPreviewDisableOverwearStencil=priorStencil;
         for(let i=restore.length-1;i>=0;i--){const [node,p,q,scale]=restore[i];node.position.copy(p);node.quaternion.copy(q);node.scale.copy(scale);node.updateMatrix();}
         // Restore the exact animated transforms, not a newly generated idle pose.
         for(const [node] of restore)node.updateMatrixWorld(true);
       }
-      if(enabled&&rig&&now-lastStatus>200){ // Diagnostics only at the throttled status refresh.
-        const module=shared(),info=module?.getDebug?.(),dbg=avatar.userData?.proceduralHandRig?.getDebug?.()?.cameraGeometry;
+      if(rig&&now-lastStatus>200){ // Inspect the actual CPU vertex buffers even with all experiments disabled.
+        const module=shared(),hand=rig.getDebug?.(),dbg=hand?.cameraGeometry;
+        const vertices=module?.inspectWingVertices?.(rig);
+        diagnostics.push('Overwear stencil: '+(el('labStencil').checked?'allowed (geometry may supersede it)':'OFF')+' · mask '+(hand?.overwearOcclusion?.status||'none')+' · masked draws total '+(hand?.overwearOcclusion?.maskedDraws??0));
+        diagnostics.push('Portrait color/depth: '+(el('labPortrait').checked?'ON':'OFF')+' · bicep bypass threshold '+(100*(module?.getSettings?.()?.bicepThresholdRatio??0)).toFixed(0)+'%');
         for(const side of ['left','right']){
-          const t=module?.tiltFor?.(rig,side,three.camera);
-          if(t)diagnostics.push(side+': '+(dbg?.free?.[side]===false?'gripping (never tilted)':'target ΔZ '+t.dz.toFixed(3)+' · tilt '+t.angleDeg.toFixed(1)+'°'));
+          const v=vertices?.[side],ratio=dbg?.retractingBicepRatio?.[side];
+          diagnostics.push(side.toUpperCase()+': '+(v?v.changed+'/'+v.total+' vertices changed · max Δ '+v.maxDelta.toFixed(6):'no wing buffer')+
+            ' · tilt '+(dbg?.tilt?.[side]??0).toFixed(2)+'° · bicep '+(Number.isFinite(ratio)?(100*ratio).toFixed(1)+'%':'n/a')+
+            (dbg?.bicepSuppressed?.[side]?' (bypassed)':'')+(dbg?.free?.[side]===false?' · gripping':''));
         }
-        if(info&&dbg?.wings)diagnostics.push('far wing ('+info.lastMode+(info.lastMode==='overwear'?', '+info.lastCovered+' covered':'; overwear '+info.overwearStatus)+'): '+dbg.wings+' buffer(s) · '+info.lastMoved+' vertices moved · facing '+info.lastFacing.toFixed(2)+' · nearest far-end vertex '+(info.lastNearest==null?'n/a':info.lastNearest.toFixed(4))+' (≤0 = behind portrait)');
       }
       if(now-lastStatus>200){
         lastStatus=now;
         const active=weights(yaw,pitch,s.yawDead,s.pitchDead).filter(([,w])=>w>.001).map(([k,w])=>YAWS[k%4]+'°/'+PITCHES[Math.floor(k/4)]+'° '+Math.round(w*100)+'%').join(' · ');
         const orbit=wrap(-three.rotY*180/Math.PI),shown=wrap(-renderedYaw*180/Math.PI);
-        const text='Orbit '+orbit.toFixed(1)+'°'+(Math.abs(((orbit-shown+540)%360)-180)>.05?' → game facing clamps to '+shown.toFixed(1)+'°':'')+'\nCamera yaw '+yaw.toFixed(1)+'° · elevation '+pitch.toFixed(1)+'°\nBlend: '+active+'\n'+(enabled?'Experiment active':'BASELINE (all experiments off)')+' · '+geometryCount+' transformed object(s)\nShared module: '+(shared()?'js/camera-relative-hand-geometry.js':'NOT LOADED')+'\n'+diagnostics.join('\n')+'\n'+objects.size+' selectable rig objects';
+        const text='Orbit '+orbit.toFixed(1)+'°'+(Math.abs(((orbit-shown+540)%360)-180)>.05?' → game facing clamps to '+shown.toFixed(1)+'°':'')+'\nCamera yaw '+yaw.toFixed(1)+'° · elevation '+pitch.toFixed(1)+'°\nBlend: '+active+'\n'+(enabled?'Geometry experiment active':'Camera geometry and blend keyframes OFF')+' · '+geometryCount+' transformed object(s)\nShared module: '+(shared()?'js/camera-relative-hand-geometry.js':'NOT LOADED')+'\n'+diagnostics.join('\n')+'\n'+objects.size+' selectable rig objects';
         if(el('labStatus').textContent!==text)el('labStatus').textContent=text; // Compare first: unchanged writes still queue mutation records.
       }
     }

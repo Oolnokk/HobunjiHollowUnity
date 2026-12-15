@@ -269,6 +269,27 @@
   function restoreWing(state){
     if(!state.dirty)return;
     state.position.array.set(state.source);state.position.needsUpdate=true;state.dirty=false;state.keyValid=false;
+    state.moved=0;state.covered=0;state.nearest=-Infinity;
+  }
+  // Exact source-vs-current comparison only when requested by the lab, never during gameplay rendering.
+  function inspectWingVertices(rig){
+    const owner=ownerFor(rig);if(!owner)return null;
+    const sides={left:{total:0,changed:0,maxDelta:0},right:{total:0,changed:0,maxDelta:0}};
+    for(const state of owner.wings){
+      const report=sides[state.side];if(!report)continue;
+      const current=state.position.array,source=state.source;
+      report.total+=state.position.count;
+      for(let i=0;i<source.length;i+=3){
+        const dx=current[i]-source[i],dy=current[i+1]-source[i+1],dz=current[i+2]-source[i+2];
+        if(dx||dy||dz){report.changed++;report.maxDelta=Math.max(report.maxDelta,Math.hypot(dx,dy,dz));}
+      }
+    }
+    return sides;
+  }
+  function debugTilt(owner,side){
+    const t=owner.tilt[side];
+    return settings.enabled&&settings.shoulder.enabled&&t.valid&&t.revision===revision&&!bicepSuppressesGeometry(owner.rig,side)
+      ? +(t.angle*180/Math.PI).toFixed(2):0;
   }
   function attachWing(owner,mesh){
     if(!mesh?.isMesh||mesh.userData?.hobunjiPortraitOccludedWingLayer!==true)return;
@@ -480,7 +501,7 @@
       },
       debug(){
         return {status:owner.overwear.status,wings:owner.wings.length,weighted:owner.wings.reduce((n,s)=>n+s.indices.length,0),
-          tilt:{left:+(owner.tilt.left.angle*180/Math.PI).toFixed(2),right:+(owner.tilt.right.angle*180/Math.PI).toFixed(2)},
+          tilt:{left:debugTilt(owner,'left'),right:debugTilt(owner,'right')},
           free:{left:rig.handSideIsFree?.('left')??null,right:rig.handSideIsFree?.('right')??null},
           retractingBicepRatio:{left:rig.retractingBicepRatio?.('left')??null,right:rig.retractingBicepRatio?.('right')??null},
           bicepSuppressed:{left:bicepSuppressesGeometry(rig,'left'),right:bicepSuppressesGeometry(rig,'right')}};
@@ -492,7 +513,7 @@
 
   global.HobunjiCameraRelativeHandGeometry={
     create,configure,getSettings,resetSettings,DEFAULTS:JSON.parse(JSON.stringify(DEFAULTS)),
-    beforeHandDraw,afterHandDraw,installScene,
+    beforeHandDraw,afterHandDraw,installScene,inspectWingVertices,
     tiltFor(rig,side,camera){const owner=ownerFor(rig);if(!owner||!S)return null;const t=computeTilt(owner,side,camera);return {valid:t.valid,angleDeg:t.angle*180/Math.PI,dz:t.dz};},
     getDebug(){return {...stats,revision,settings:getSettings(),owners:[...owners].map(o=>({status:o.overwear.status,wings:o.wings.length,
       tilt:{left:o.tilt.left.angle*180/Math.PI,right:o.tilt.right.angle*180/Math.PI}}))};},

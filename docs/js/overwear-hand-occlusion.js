@@ -96,6 +96,7 @@
       return draws;
     }
     function begin(renderer,scene,camera,material,mesh){
+      if(root.userData?.hobunjiPreviewDisableOverwearStencil===true)return; // Lab-only draw isolation; ordinary gameplay never sets this flag.
       if(!faces||disposed||!material||material.depthTest===false||unsafe.has(renderer))return;
       if(global.HobunjiCameraRelativeHandGeometry?.geometricOverwearOcclusion?.(root,mesh)){stats.geometricSkips++;return;} // The wing is really behind the portrait (js/camera-relative-hand-geometry.js); no screen-space cut.
       finish();
