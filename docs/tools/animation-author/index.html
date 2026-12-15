@@ -5224,6 +5224,7 @@ async function addNpcAnimationActor(npcId, options = {}) {
     const avatar = await buildAvatarRender(npc);
     const useGameplayRig = animationAuthor.mode === 'rig'; // Coordinates use the game rig, not the legacy animation canvas.
     const headCanvas = useGameplayRig ? await rigGameplayHeadCanvas(avatar) : null;
+    if (useGameplayRig) prepareGameplayRigProfile(avatar.exportNpc.appearance); // Apply draft/canonical anatomy before the shared builder reads it.
     const previewBaseWidth = animationAuthorAvatarBaseWidthV1536(); // Prevents rig coordinates from being authored against the builder's wider 1.0 default while gameplay uses 0.9.
     const model = window.PNGPlaneAvatar.buildSinglePlaneAvatarModel(state.three.THREE, avatar.front, {
       backCanvas: avatar.back,
@@ -8675,7 +8676,7 @@ function installCharacterRuntimePreviewLift(actor) {
     actor.visualOffset.add(helper);
     actor.rigPreviewBox = helper;
   }
-  actor.rigPreviewBox.position.set(0, metrics.canvasCenterY, 0);
+  actor.rigPreviewBox.position.set(0, metrics.canvasCenterY + (Number(actor.model.position.y) || 0), 0); // Include native leg-reach adjustment in the displayed canvas reference.
   actor.rigPreviewBox.visible = animationAuthor.mode === 'rig';
 }
 
@@ -12180,6 +12181,11 @@ applyCharacterDefaultRules = function(actor, options = {}) {
   if (!actor || actor.source?.type !== 'npc') return baseApplyCharacterDefaultRulesV1523(actor, options);
   const key = characterRigProfileKey(actor.source);
   const profile = attachmentRigProfileForActor(actor);
+  if (actor.model?.userData?.rigGameplayNativePreview && profile?.anchors?.shoulderPerch && profile?.shoulderPerchRule?.authoredFixed === true) {
+    // A native preview must never recalculate a repository-authored socket from an arm-only PNG.
+    ensureCharacterPosteriorRule(actor, profile);
+    return;
+  }
   const fixed = profile?.shoulderPerchRule?.authoredFixed === true;
   if (!fixed) return baseApplyCharacterDefaultRulesV1523(actor, options);
   const savedPerch = structuredCloneSafe(profile.anchors.shoulderPerch); // Prevents appearance-preview migration from replacing the approved authored coordinate.
@@ -12857,6 +12863,10 @@ function installShoulderRigFeetPreviewV1529(actor) {
     modelWidth: metrics.modelWidth,
     modelHeight: metrics.modelHeight,
     limbModelHeight: actor.model?.userData?.limbModelHeight,
+    childLimbVisualModifiers: actor.model?.userData?.hobunjiChildLimbVisualModifiers, // Native preview nests its portrait under a lift group; pass modifiers explicitly.
+    npcRecord: actor.previewNpcRecord || state.npcs.find(npc => String(npc.id || npc.name) === String(actor.source.id)),
+    isLivePlayer: false,
+    drunkBodyRoot: actor.model,
     handAttachY: actor.model?.userData?.handAttachY,
     name: `${actor.id}_character_preview_rig`,
     profile,
@@ -12864,6 +12874,9 @@ function installShoulderRigFeetPreviewV1529(actor) {
     spine: actor.model?.userData?.hobunjiSpine, // Shared spine stance, including aged NPCs.
     portraitRig: actor.model?.userData?.neckRig,
   });
+  const scaleState = actor.visualOffset?.userData?.hobunjiCharacterRigScaleState;
+  if (scaleState?.factor?.y > 0) window.ProceduralLegAnimation.syncScaleForParent?.(actor.visualOffset,
+    (Number(scaleState.legLength) || scaleState.factor.y) / scaleState.factor.y); // Rebuilt legs must inherit an already-scaled body's independent reach.
   installRigPantsPreviewV1546(actor); // Pants/skirt use the same procedural leg handle and therefore deform with the rig preview.
   actor.rigFeetPreview?.update?.(0, 0, false, null);
   return actor.rigFeetPreview;
@@ -12983,6 +12996,16 @@ attachmentRigProfileForActor = function(actor, options = {}) {
   if (actor?.source?.type === 'npc' && profile) ensureCharacterAnatomyV1530(profile);
   return profile;
 };
+
+function prepareGameplayRigProfile(appearance) {
+  const key = characterRigProfileKey({ appearance }); // Exact rendered identity, including independent derived species.
+  const profile = animationAuthor.attachmentRigProfiles?.characters?.[key];
+  if (!profile) return null;
+  const live = window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters;
+  if (live?.[key]) Object.assign(live[key], structuredCloneSafe(profile)); // Preserve shared alias references; never share the editable profile object.
+  applyCharacterAnatomyConfigV1530(profile);
+  return profile;
+}
 
 function applyCharacterAnatomyConfigV1530(profile) {
   const anatomy = ensureCharacterAnatomyV1530(profile);
@@ -13245,6 +13268,7 @@ function previewRigActorBodyScaleV1531(actor, portraitScale) {
     } // Exact whole-rig transform, including independent head and leg reach.
   } else scaleRoot.scale.copy(actor.rigBodyVisualOffsetBaseScaleV1535).multiplyScalar(ratio);
   scaleRoot.updateMatrixWorld?.(true);
+  if (actor.model?.userData?.rigGameplayNativePreview) installCharacterRuntimePreviewLift(actor); // Refresh the editor canvas box after the native leg-length solver moves the portrait.
   if (actor.rigAnchorSockets?.shoulderPerch) updateRigAnchorAttachmentSocketV1513(actor, 'shoulderPerch'); // Resize the perched pet immediately when the portrait size field changes.
   positionRigReferenceNpcV1532(actor);
   updateAnimationSelectionBox();
@@ -13315,7 +13339,8 @@ async function showRigReferenceNpcV1531(npcId = null) {
     group.userData.hobunjiCharacterRigScaleRoot = true; // The complete comparison body is the scale owner.
     const useGameplayRig = true; // The reference also uses the actual gameplay skeleton.
     const headCanvas = await rigGameplayHeadCanvas(avatar);
-    if (generation !== rigReferenceBuildGenerationV1531) return null;
+    if (generation !== rigReferenceBuildGenerationV1531 || animationAuthor.mode !== 'rig' || !animationAuthor.actors.includes(actor)) return null;
+    prepareGameplayRigProfile(avatar.exportNpc.appearance);
     const previewBaseWidth = animationAuthorAvatarBaseWidthV1536(); // Gives the comparison NPC the same game-space base width as the editable NPC.
     const model = window.PNGPlaneAvatar.buildSinglePlaneAvatarModel(THREE, avatar.front, {
       backCanvas: avatar.back,
@@ -13347,6 +13372,8 @@ async function showRigReferenceNpcV1531(npcId = null) {
       modelWidth,
       modelHeight,
       limbModelHeight: model.userData.limbModelHeight, // The reference must use the same age-adjusted limb geometry as the editable NPC.
+      childLimbVisualModifiers: model.userData.hobunjiChildLimbVisualModifiers,
+      npcRecord: npc, isLivePlayer: false, drunkBodyRoot: model,
       handAttachY: model.userData.handAttachY,
       name: `${group.name}_reference`,
       profile,
@@ -13543,9 +13570,16 @@ log('V15.36 patch installed: game-width avatar previews plus 0.9-calibrated char
 function canonicalCharacterRigProfilesV1537() {
   const sharedCharacters = window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters || {}; // Supplies the same calibrated character profiles consumed directly by game.js.
   const canonical = normalizedRigProfileLibrary({ characters: structuredCloneSafe(sharedCharacters), creatures: {} }).characters;
-  for (const [key, profile] of Object.entries(canonical)) {
-    const scale = sharedCharacters[key]?.anchors?.shoulderPerch?.scale;
-    if (scale) profile.anchors.shoulderPerch.scale = structuredCloneSafe(scale); // Old embedded default migrations must never replace repository-authored size.
+  for (const [key, source] of Object.entries(sharedCharacters)) {
+    if (!source?.anchors) continue;
+    const profile = canonical[key] || {};
+    canonical[key] = {
+      ...profile, ...structuredCloneSafe(source),
+      species: key.split('::')[0], gender: key.split('::')[1],
+      anchors: { ...profile.anchors, ...structuredCloneSafe(source.anchors) },
+      anatomy: { ...profile.anatomy, ...structuredCloneSafe(source.anatomy || {}) },
+      posteriorRule: { ...profile.posteriorRule, ...structuredCloneSafe(source.posteriorRule || {}) },
+    }; // The installed runtime is authoritative for every authored field, not just perch scale.
   }
   return canonical;
 }
@@ -13654,6 +13688,7 @@ function rigVerticalParityV1538(actor = selectedAnimationActor()) {
     gameFloorY: 0,
     portraitExpectedLiftY: expectedLiftY,
     portraitActualLiftY: Number.isFinite(actualLiftY) ? actualLiftY : null,
+    legReachPortraitOffsetY: Number(actor.model?.userData?.hobunjiLegLengthPortraitOffsetY) || 0,
     portraitLiftDelta: Number.isFinite(actualLiftY) ? actualLiftY - expectedLiftY : null,
     portraitOpaqueBottomY: Number(actor.model?.userData?.handAttachY),
     posteriorFloorPercent: Number.isFinite(posteriorFloorPercent) ? posteriorFloorPercent : null,
