@@ -37,7 +37,7 @@
   const endDrag=e=>{three.drag=null;if(e?.pointerId!=null&&canvas.hasPointerCapture?.(e.pointerId))canvas.releasePointerCapture(e.pointerId);};
   canvas.addEventListener('pointerup',endDrag);canvas.addEventListener('pointercancel',endDrag);
   canvas.addEventListener('wheel',e=>{three.zoom=Math.max(1.1,Math.min(8,three.zoom+Math.sign(e.deltaY)*.2));frame(false);e.preventDefault();},{passive:false});
-  const lab=window.HobunjiCameraGeometryLab.mount({THREE,three,host:$('cameraGeometryLab')}); // The lab owns group rotation (with the game's facing deadzone).
+  const lab=window.HobunjiCameraGeometryLab.mount({THREE,three,host:$('cameraGeometryLab'),renderer,scene}); // The lab owns group rotation (with the game's facing deadzone).
   // The game's frame order: facing, then the pre-render checkpoint (the hand driver's one pose solve, which its render-time
   // sentinel then reuses instead of re-solving), then lab experiments on that solved pose, then the draw.
   const scheduler=window.RuntimeFrameScheduler;

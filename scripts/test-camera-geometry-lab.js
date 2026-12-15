@@ -3,6 +3,17 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
 const sandbox={window:{}};
 vm.runInNewContext(fs.readFileSync('docs/tools/camera-geometry-lab/camera-geometry-lab.js','utf8'),sandbox);
 const {weights,blend}=sandbox.window.HobunjiCameraGeometryLab;
+vm.runInNewContext(fs.readFileSync('docs/tools/camera-geometry-lab/overwear-fragment-preview.js','utf8'),sandbox);
+{
+  const patch=sandbox.window.HobunjiOverwearFragmentPreview.patchFragmentShader;
+  const uniforms={hobunjiOverwearMask:{value:null},hobunjiOverwearMaskSize:{value:null},hobunjiOverwearMaskEnabled:{value:0}};
+  const shader={uniforms:{},fragmentShader:'void main() {\n#include <clipping_planes_fragment>\n}'};
+  assert.equal(patch(shader,uniforms),true);
+  assert.equal(shader.uniforms.hobunjiOverwearMaskEnabled,uniforms.hobunjiOverwearMaskEnabled);
+  assert.match(shader.fragmentShader,/gl_FragCoord\.xy \/ hobunjiOverwearMaskSize/);
+  assert.match(shader.fragmentShader,/discard/);
+  assert.equal(patch({uniforms:{},fragmentShader:'void main() {}'},uniforms),false,'unsupported shader falls back');
+}
 // The runtime effect is shared by the game and every hand preview tool.
 const ctx={console,performance:{now:()=>0}};ctx.window=ctx;vm.createContext(ctx);
 vm.runInContext(fs.readFileSync('docs/vendor/three/three.global.min.js','utf8'),ctx);

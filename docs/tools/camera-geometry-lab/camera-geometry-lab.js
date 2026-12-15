@@ -29,14 +29,15 @@
   // Shoulder/wing maths and the runtime effect live in js/camera-relative-hand-geometry.js
   // (shared by the game and every hand preview tool); this lab only configures it.
   const shared=()=>global.HobunjiCameraRelativeHandGeometry;
-  function mount({THREE,three,host}){
+  function mount({THREE,three,host,renderer,scene}){
     if(!host)return null;
     host.innerHTML='<h2>Camera-relative blend space</h2>'+
       '<div class="small">Experimental transforms on the actual preview rig. Auto-orbit crosses every yaw seam; pause or drag to inspect a transition. No gameplay or fitting data is changed by these controls. The shoulder and far-wing sections tune the shared runtime effect (js/camera-relative-hand-geometry.js) that the game and the hand preview tools apply; change its DEFAULTS there to ship new values.</div>'+
       '<div class="lab-row"><label><input type="checkbox" id="labEnabled" checked> Apply experiment</label><label><input type="checkbox" id="labOrbit" checked> Auto-rotate</label><label><input type="checkbox" id="labSweep"> Sweep elevation</label><label title="The game turns every portrait character so it is never drawn within this many degrees of edge-on (PerpRotation, game.movement.perpRotDeadzoneDeg)."><input type="checkbox" id="labDeadzone" checked> Game facing deadzone</label></div>'+
       '<div class="lab-grid"><label>Orbit speed (°/s)<input id="labSpeed" type="range" min="-90" max="90" value="25"><output id="labSpeedOut"></output></label><label>Elevation (°)<input id="labElevation" type="range" min="-60" max="60" value="0"><output id="labElevationOut"></output></label>'+
       '<label>Yaw deadzone (°)<input id="labYawDead" type="range" min="0" max="40" value="8"><output id="labYawDeadOut"></output></label><label>Elevation deadzone (°)<input id="labPitchDead" type="range" min="0" max="26" value="5"><output id="labPitchDeadOut"></output></label></div>'+
-      '<h2>Occlusion isolation</h2><div class="lab-row"><label><input type="checkbox" id="labStencil" checked> Overwear stencil</label><label><input type="checkbox" id="labPortrait" checked> Portrait color + depth</label></div>'+
+      '<h2>Occlusion isolation</h2><div class="lab-row"><label><input type="checkbox" id="labStencil" checked> Overwear mask</label><label>Mask method <select id="labMaskMethod"><option value="stencil">Original stencil</option><option value="fragment">GPU fragment mask (experimental)</option></select></label><label><input type="checkbox" id="labPortrait" checked> Portrait color + depth</label></div>'+
+      '<div class="small">GPU mode renders the same live clothing alpha once to a screen-sized mask texture, then both wing materials discard covered fragments. Select it for original geometry automatically; WebGL lab only. The stencil remains available for A/B comparison. Timing below is CPU submission time, not GPU completion.</div>'+
       '<div class="small">Independent of Apply experiment. Uncheck shoulder tilt and far-wing deformation above/below to isolate the original mesh. Hide portrait color/depth to see the full wing without changing the anatomical solve; the stencil can still operate independently. No gameplay settings are changed.</div>'+
       '<div class="lab-row"><button id="labOriginal" type="button">Original geometry</button><button id="labBare" type="button">Isolate raw wings</button><button id="labRestore" type="button">Restore game view</button></div>'+
       '<h2>Shoulder target experiment</h2><div class="lab-row"><label><input type="checkbox" id="labShoulder" checked> Behind portrait</label><label>Side <select id="labSide"><option value="both">Both</option><option value="left">Left</option><option value="right">Right</option></select></label></div>'+
@@ -81,6 +82,7 @@
       if(geometry)el('labWingMode').value='overwear';
     }
     el('labOriginal').onclick=()=>isolationPreset(false,true,true);
+    el('labMaskMethod').onchange=()=>{el('labEnabled').checked=false;el('labStencil').checked=true;};
     el('labBare').onclick=()=>isolationPreset(false,false,false);
     el('labRestore').onclick=()=>isolationPreset(true,true,true);
     function settings(){return {yawDead:numeric('labYawDead'),pitchDead:numeric('labPitchDead'),clearance:numeric('labClearance'),grazing:numeric('labGrazing'),maxShift:numeric('labMaxShift'),maxTilt:numeric('labMaxTilt'),shoulder:el('labShoulder').checked,side:el('labSide').value,
@@ -117,6 +119,9 @@
       finally{el('labFile').value='';}
     };
     let last=0,lastScan=-Infinity,lastStatus=-Infinity,root=null,rig=null,signature='',configured='';
+    const fragment=renderer&&scene?global.HobunjiOverwearFragmentPreview?.create(THREE,renderer):null; // One shared mask per lab frame.
+    const cpuAverages=new Map(); // Separate running CPU submission averages for each comparison mode.
+    let lastMaskResult={active:false,reason:'not selected',calls:0},lastDrawCalls=0,lastCpuMs=0,lastMethod='off';
     const cameraLocal=new THREE.Vector3(),cameraWorld=new THREE.Vector3(),cameraDirection=new THREE.Vector3();
     const rotation=new THREE.Quaternion(),euler=new THREE.Euler(); // Shared scratch rotation for transient keyframe transforms.
     function configureShared(s,enabled){
@@ -178,7 +183,8 @@
       cameraDirection.copy(cameraLocal).normalize();
       const yaw=wrap(Math.atan2(cameraDirection.x,cameraDirection.z)*180/Math.PI);
       const pitch=Math.asin(clamp(cameraDirection.y,-1,1))*180/Math.PI;
-      const s=settings(),enabled=el('labEnabled').checked,restore=[];
+      const s=settings(),wantsFragment=el('labStencil').checked&&el('labMaskMethod').value==='fragment';
+      const enabled=el('labEnabled').checked&&!wantsFragment,restore=[]; // Compare with original geometry, never double-mask a deformed wing.
       const diagnostics=[]; // Per-frame values are only shown at the existing throttled status update.
       let geometryCount=0;
       configureShared(s,enabled);
@@ -202,8 +208,16 @@
           euler.set(v[3]*Math.PI/180,v[4]*Math.PI/180,v[5]*Math.PI/180);
           node.quaternion.multiply(rotation.setFromEuler(euler));node.scale.multiplyScalar(v[6]);node.updateMatrix();geometryCount++;
         }
+        const start=performance.now(); // CPU submission only; no synchronous GPU readback.
+        lastMaskResult=wantsFragment?(fragment?.prepare(avatar,rig,scene,three.camera)||{active:false,reason:'preview module unavailable',calls:0}):{active:false,reason:'not selected',calls:0};
+        if(lastMaskResult.active)avatar.userData.hobunjiPreviewDisableOverwearStencil=true;
         draw(); // Shoulder tilt and far wing are applied inside the draw by the shared module, over this pose.
+        lastDrawCalls=renderer?.info?.render?.calls??0;
+        lastCpuMs=performance.now()-start;
+        lastMethod=lastMaskResult.active?'fragment':el('labStencil').checked?'stencil':'off';
+        const old=cpuAverages.get(lastMethod);cpuAverages.set(lastMethod,old===undefined?lastCpuMs:old*.9+lastCpuMs*.1);
       }finally{
+        fragment?.finish();
         global.HobunjiOverwearHandOcclusion?.finish?.();
         for(const [mat,[color,depth]] of portraitMaterials){mat.colorWrite=color;mat.depthWrite=depth;}
         if(priorStencil===undefined)delete avatar.userData.hobunjiPreviewDisableOverwearStencil;
@@ -215,7 +229,9 @@
       if(rig&&now-lastStatus>200){ // Inspect the actual CPU vertex buffers even with all experiments disabled.
         const module=shared(),hand=rig.getDebug?.(),dbg=hand?.cameraGeometry;
         const vertices=module?.inspectWingVertices?.(rig);
-        diagnostics.push('Overwear stencil: '+(el('labStencil').checked?'allowed (geometry may supersede it)':'OFF')+' · mask '+(hand?.overwearOcclusion?.status||'none')+' · masked draws total '+(hand?.overwearOcclusion?.maskedDraws??0));
+        diagnostics.push('Overwear mask: '+lastMethod.toUpperCase()+' · '+(wantsFragment?lastMaskResult.reason:'mask '+(hand?.overwearOcclusion?.status||'none'))+' · stencil draws total '+(hand?.overwearOcclusion?.maskedDraws??0));
+        diagnostics.push('Draw submissions: '+lastDrawCalls+' scene + '+lastMaskResult.calls+' mask = '+(lastDrawCalls+lastMaskResult.calls)+' · CPU '+lastCpuMs.toFixed(2)+' ms');
+        diagnostics.push('CPU rolling averages: '+['stencil','fragment','off'].map(k=>k+' '+(cpuAverages.has(k)?cpuAverages.get(k).toFixed(2)+' ms':'—')).join(' | '));
         diagnostics.push('Portrait color/depth: '+(el('labPortrait').checked?'ON':'OFF')+' · bicep bypass threshold '+(100*(module?.getSettings?.()?.bicepThresholdRatio??0)).toFixed(0)+'%');
         for(const side of ['left','right']){
           const v=vertices?.[side],ratio=dbg?.retractingBicepRatio?.[side];

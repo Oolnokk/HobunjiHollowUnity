@@ -8,6 +8,7 @@
   const unsafe = global.HobunjiOwnerStencilUnsafeRenderers ||= new WeakSet();
   const keys = ['stencilWrite','stencilWriteMask','stencilFunc','stencilRef','stencilFuncMask','stencilFail','stencilZFail','stencilZPass'];
   let pending = null; // Cleanup for the single synchronous native draw.
+  const previewOwners=new WeakMap(); // Lab-only access to the exact baked face masks; not iterated during gameplay.
   function finish(){ pending?.(); }
   function inScene(mesh,scene){
     for(let node=mesh;node;node=node.parent){ if(node.visible===false)return false; if(node===scene)return true; }
@@ -159,7 +160,11 @@
       mesh.onAfterRender=function(...args){try{finish();}finally{after?.apply(this,args);}};
     }
     refresh(profile);
-    return {attach,refresh,dispose(){disposed=true;generation++;releaseFaces();},debug:()=>({...stats})};
+    const api={attach,refresh,dispose(){disposed=true;generation++;releaseFaces();if(previewOwners.get(root)===api)previewOwners.delete(root);},
+      debug:()=>({...stats}),previewFaces:scene=>faces&&!disposed?faceDraws(scene):[]};
+    previewOwners.set(root,api);
+    return api;
   }
-  global.HobunjiOverwearHandOcclusion=Object.freeze({create,finish,hasOverwear});
+  global.HobunjiOverwearHandOcclusion=Object.freeze({create,finish,hasOverwear,
+    previewFaces:(root,scene)=>previewOwners.get(root)?.previewFaces(scene)||[]});
 })(window);

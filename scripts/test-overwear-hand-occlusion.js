@@ -43,6 +43,9 @@ const after=()=>wing.onAfterRender();
 (async()=>{
   before();after();assert.equal(draws.length,0);assert.equal(footFinishes,0,'bare wing avoids extra work');
   assert.equal(await rig.refresh(coat),true);assert.equal(bakes,2);
+  const previewFaces=M.previewFaces(root,scene);
+  assert.equal(previewFaces.length,2,'fragment preview uses both exact owner mask groups');
+  assert.equal(previewFaces[0].mesh,portrait);assert.equal(previewFaces[0].face.stamp.map,previewFaces[0].face.texture);
   root.userData.hobunjiPreviewDisableOverwearStencil=true;
   before();after();assert.equal(draws.length,0,'lab can isolate the original wing independently of mask readiness');
   delete root.userData.hobunjiPreviewDisableOverwearStencil;
@@ -63,6 +66,6 @@ const after=()=>wing.onAfterRender();
   assert.equal(await rig.refresh(coat),true);before();failRelease=true;after();
   assert.equal(m.stencilWrite,false);assert.equal(window.HobunjiOwnerStencilUnsafeRenderers.has(gpu),true,'failed GPU release quarantines shared bit');
   const count=draws.length;before();after();assert.equal(draws.length,count,'unsafe renderer does not borrow bit again');
-  rig.dispose();assert.equal(disposed,12,'each completed nonempty pair releases both textures and four materials');
+  rig.dispose();assert.equal(M.previewFaces(root,scene).length,0,'disposed owner exposes no masks');assert.equal(disposed,12,'each completed nonempty pair releases both textures and four materials');
   console.log('Overwear hand stencil ownership, cleanup, empty and stale masks: PASS');
 })().catch(error=>{console.error(error);process.exitCode=1;});
