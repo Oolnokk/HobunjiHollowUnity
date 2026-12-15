@@ -14408,13 +14408,12 @@ function normalizedAnimalChatheadFrameV1543(value) {
 
 function effectiveAnimalChatheadFrameV1543(actor) {
   const profile = attachmentRigProfileForActor(actor);
-  const authored = normalizedAnimalChatheadFrameV1543(profile?.chatheadFrame);
-  const kind = actor?.source?.kind; // Identifies Skeeri size variants that share Medium's dialogue crop, not its rig geometry.
-  const mediumSkeeriFrame = (kind === 'skeeri-small' || kind === 'skeeri-large')
-    ? animationAuthor.attachmentRigProfiles?.creatures?.['skeeri-medium']?.chatheadFrame : null; // The editor's current Medium crop takes precedence over older static defaults.
-  const sharedFrame = window.AnimalChatheadFrame?.frameForKind?.(kind); // Runtime-authored frame fallback for variants without their own Rig Coordinates rows.
-  const inherited = normalizedAnimalChatheadFrameV1543(mediumSkeeriFrame
-    || (sharedFrame?.source === 'attachment-rig-profile' ? sharedFrame.frame : null));
+  const kind = actor?.source?.kind; // Identifies Skeeri variants that share Medium's dialogue crop, not its rig geometry.
+  const sharesMedium = ['skeeri', 'skeeri-small', 'skeeri-large'].includes(kind);
+  const authored = normalizedAnimalChatheadFrameV1543(sharesMedium
+    ? animationAuthor.attachmentRigProfiles?.creatures?.['skeeri-medium']?.chatheadFrame : profile?.chatheadFrame);
+  const sharedFrame = window.AnimalChatheadFrame?.frameForKind?.(kind); // Runtime-authored frame fallback for missing editor rows.
+  const inherited = normalizedAnimalChatheadFrameV1543(sharedFrame?.source === 'attachment-rig-profile' ? sharedFrame.frame : null);
   const automatic = window.AnimalChatheadFrame?.automaticFrameForKind?.(kind) || null;
   return { frame: authored || inherited || automatic || normalizedAnimalChatheadFrameV1543({ x: .32, y: .12, width: .36, height: .36 }), authored: !!(authored || inherited) };
 }
@@ -14433,7 +14432,7 @@ function animalChatheadFrameMarkupV1543(actor) {
   const resolved = effectiveAnimalChatheadFrameV1543(actor);
   const inheritedBy = actor.source.kind === 'grehlr' ? 'Banubu also uses this Grehlr frame.'
     : actor.source.kind === 'drenkirra' ? 'Hiki-hiki also uses this Drenkirra frame.'
-    : actor.source.kind?.startsWith('skeeri-') ? 'Small, Medium and Large Skeeri share Medium Skeeri’s dialogue crop.' : '';
+    : ['skeeri', 'skeeri-small', 'skeeri-medium', 'skeeri-large'].includes(actor.source.kind) ? 'All Skeeri share one dialogue crop; edits here change it for every Skeeri.' : '';
   return `<section class="maaSection" id="maaAnimalChatheadFrameSection">
     <div class="maaSectionTitle"><b>Dialogue chathead frame</b><span class="maaSmall maaMuted">${resolved.authored ? 'Authored' : 'Head-rig fallback'}</span></div>
     <div class="maaSmall maaMuted">Drag from one corner of the animal's head to the opposite corner. This crop is species-wide, independent of size class, and is used only for dialogue/chathead rendering — it never changes the world sprite. ${escapeHtml(inheritedBy)}</div>
@@ -14465,8 +14464,14 @@ function commitAnimalChatheadFrameV1543(actor, frame, label = 'Adjusted animal d
   if (actor?.source?.type !== 'creature') return;
   const profile = attachmentRigProfileForActor(actor);
   if (!profile) return;
-  if (frame) profile.chatheadFrame = normalizedAnimalChatheadFrameV1543(frame);
-  else delete profile.chatheadFrame;
+  const creatures = animationAuthor.attachmentRigProfiles.creatures; // Update the existing shared Skeeri crop without touching any variant's geometry.
+  const isSkeeri = ['skeeri', 'skeeri-small', 'skeeri-medium', 'skeeri-large'].includes(actor.source.kind);
+  const targets = isSkeeri ? ['skeeri', 'skeeri-small', 'skeeri-medium', 'skeeri-large'].map(kind => creatures[kind]).filter(Boolean) : [profile];
+  if (isSkeeri && !creatures['skeeri-medium']) { setStatus('Medium Skeeri rig profile is missing; cannot edit the shared crop.', 'warn'); return; }
+  for (const target of targets) {
+    if (frame) target.chatheadFrame = normalizedAnimalChatheadFrameV1543(frame);
+    else delete target.chatheadFrame;
+  }
   animalChatheadFrameUiV1543.previewFrame = null;
   const effective = effectiveAnimalChatheadFrameV1543(actor);
   setAnimalChatheadFieldInputsV1543(effective.frame);
