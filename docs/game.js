@@ -14363,6 +14363,16 @@
         if (_isZoneArea(area)) return _zoneScenes.get(area)?.grid || null;
         return grid;
       }
+      // Exact rendered substrate for settled portrait clearance. Do not use
+      // npcSurfaceY: it samples tile centers and may include a furniture deck.
+      function cardTerrainYAt(area,x,z) {
+        const tile=npcGridForArea(area)?.[Math.floor(z)]?.[Math.floor(x)]; // Reject outside-map samples.
+        if(!tile)return NaN;
+        if(area==='farm')return farmSurfaceYAtWorld(x,z);
+        if(_isZoneArea(area))return surfaceYAtWorld(area,x,z);
+        const base=tileSurfaceYInArea(tile,area);
+        return area==='town' ? base+(Number(window.HobunjiTownSubtleElevation?.sampleHeightAt?.(x,z))||0) : base;
+      }
       function npcSurfaceY(area, c, r) {
         const g = npcGridForArea(area);
         const tile = g?.[r]?.[c];
@@ -37095,6 +37105,7 @@
       });
 
       window.CreatureDeath?.init({
+        cardTerrainYAt,
         TILE,
         COLS,
         ROWS,
@@ -37751,6 +37762,7 @@
       let cutscenePreviewAdvance = null; // set while a talk/choice line is showing
 
       window.CutscenePreviewHelpers.init({
+        cardTerrainYAt,
         TILE, TileType, isSolid, npcSurfaceY, sceneForNpcArea, npcGridForArea,
         characterGroundShadowSurfaceOffset, npcSeatTransformForTarget, _zoneScenes, _zoneLayouts,
       });
@@ -38273,7 +38285,7 @@
           return path;
         };
         const resolveActorSeat = st => { const baseline = npcSeatTransformForTarget(st.seatTarget); return furniturePlayback?.seat(st.seatTarget?.furnitureId, baseline) || baseline; }; // Chair-bound actors track interpolated furniture yaw and anchor position.
-        const applyState = (actorId, dt) => { const entity = entities.get(actorId), st = actorStates.get(actorId); if (entity && st) window.CutscenePreviewHelpers.cutscenePreviewApplyState(entity, area, st, dt, resolveActorSeat(st)); };
+        const applyState = (actorId, dt, deferCardClearance = false) => { const entity = entities.get(actorId), st = actorStates.get(actorId); if (entity && st) window.CutscenePreviewHelpers.cutscenePreviewApplyState(entity, area, st, dt, resolveActorSeat(st), deferCardClearance); };
 
         // Per-frame travel toward a tile-center target, reusing the real
         // game's own locomotion instead of the discrete grid-hop stepping
@@ -38881,7 +38893,7 @@
               updateCreatureAnimFrame(entity.creature, dt, false);
               st.rotation = THREE.MathUtils.radToDeg(entity.creature.groupRot);
             } else {
-              applyState(actorId, dt);
+              applyState(actorId, dt, true); // Card clearance runs after the final cinematic facing/gaze below.
               if (entity.walker) {
                 const seat = st.pose === 'sit' ? resolveActorSeat(st) : null; // Furniture facing remains logical; the portrait obeys the normal camera deadzone.
                 window.NpcHeldEquipment?.updateCutsceneWalker?.(entity.walker);
@@ -38903,6 +38915,7 @@
               if (compositor) compositor.setSolvedEulerAxes(walker.neckJoint,undefined,yaw);
               else walker.neckJoint.rotation.y=yaw;
             }
+            window.CutscenePreviewHelpers?.refreshProneCardClearance?.(entity,area,actorStates.get(actorId));
           }
           requestAnimationFrame(cutsceneRotationTick);
         }

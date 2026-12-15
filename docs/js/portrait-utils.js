@@ -1327,6 +1327,16 @@ function hoodHidesFacialHair(hood) {
   return hasPortraitTag(hood, hoodHidesFacialHairTag);
 }
 
+// Front hair is occluded by actual worn hats, not removed from the profile.
+function hatHidesFrontHair(hat, fighter) {
+  if (!hat || hat.id === 'none') return false;
+  const preservesFrontHair = [hat.id, hat.originalId].some(id => {
+    const key = String(id || '').split('::').pop().toLowerCase(); // Canonical cosmetic ID, including decorated equipment.
+    return /headband|circlet/.test(key) || key === 'five_blossom_crown';
+  });
+  return !preservesFrontHair && resolveOptionLayers(hat, fighter).length > 0;
+}
+
 function eyeAccessoryLayersAboveUnderHoodHat(eyes, hat) {
   if (!hatLayersUnderHood(hat)) return false;
   const { eyeAccessoryAboveUnderHoodHatTag } = getPortraitLayeringConfig();
@@ -1421,7 +1431,7 @@ function getProfileSpriteXforms(profile) {
       records.push({ part: 'headOverlay', url: layer.url || null, renderOrder: layer.renderOrder || 'normal', xform: getPortraitXformPreset('B') });
     }
     // Front hairstyle, right side hairstyle
-    pushGroupRecords(hairFront);
+    if (!hatHidesFrontHair(hat, resolvedFighter)) pushGroupRecords(hairFront);
     pushGroupRecords(hairSide);
     // Hat (under hood), hood, pauldron, hat (over hood)
     if (hatIsUnderHood) pushGroupRecords(hat);
@@ -1748,6 +1758,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   const { hoodShowsFrontHairTag } = getPortraitLayeringConfig();
   const hoodShowsFrontHair = hasPortraitTag(hood, hoodShowsFrontHairTag);
   const hiddenCosmeticGroups = new Set([
+    ...(hatHidesFrontHair(hat, resolvedFighter) ? [hairFront] : []),
     ...(hoodHideFrontAndSideHair ? [...(hoodShowsFrontHair ? [] : [hairFront]), hairSide, hairSideL] : []),
     ...((hoodHidesFacialHair(hood) || hoodHidesFacialHair(mask)) ? [facialHair] : []),
   ].filter(Boolean));
@@ -3600,6 +3611,16 @@ function hatHideRuleFor(hatId, randomizationRules) {
  *   per-category weights map (see weightedPickRng docs above). When omitted the selection
  *   falls back to the original uniform-random behaviour.
  */
+// Body C uses existing material swatches rather than clothing unlock state.
+function getRakakoanEyepatchPalette() {
+  const catalog = window.SCRATCHBONES_CONFIG?.game?.dyes?.catalog || [];
+  const cream = catalog.find(dye => dye.id === 'dye:CLOTH:cream');
+  const leather = window.ClothingDyeGroups?.palette?.('leather') || catalog.filter(dye => dye.group === 'leather');
+  return [/^#[0-9a-f]{6}$/i.test(cream?.hex || '') ? cream : { hex: '#FFF0CC', label: 'Cream' }, ...leather]
+    .filter(dye => /^#[0-9a-f]{6}$/i.test(dye?.hex || ''))
+    .map(dye => ({ ...(dye.color || {}), hex: dye.hex, label: dye.label }));
+}
+
 function randomProfileSeeded(rng, fighters, hairFrontOptions, hairBackOptions, hairSideOptions, hairSideLOptions, eyesOptions, upperFaceOptions, facialHairOptions, bodyColorRangesByGender, allowedCosmeticsByFighter, hatOptions, hoodOptions, cosmeticWeightsByFighter, torsoPortraitOptions, armPortraitOptions, forcedCosmeticsByFighter, conditionalCosmeticsByFighter, randomizationRulesByFighter, mandatoryCosmeticSlotsByFighter, exclusiveCosmeticsByFighter) {
   const pickRng   = (arr) => arr[Math.floor(rng() * arr.length)];
   const fighterInput = pickRng(fighters);
@@ -3874,6 +3895,10 @@ function randomProfileSeeded(rng, fighters, hairFrontOptions, hairBackOptions, h
       ? bodyColors.CLOTH
       : randomColorFromRangeSeeded(hatSourceRange, rng);
   }
+  if (_normalizeSpeciesKey(fighter.speciesId) === 'rakakoan') {
+    const palette = getRakakoanEyepatchPalette(); // Seeded NPC eyepatches use the same swatches as the creator.
+    if (palette.length) bodyColors.C = { ...palette[Math.min(palette.length - 1, Math.floor(rng() * palette.length))] };
+  }
   return ensurePortraitClothingPaletteColors(
     { fighter, hairFront, hairBack, hairSide, hairSideL, hood, mask, eyes, upperFace, facialHair, hat, torsoCosmetic, armCosmetic, bodyColors },
     rng,
@@ -3942,6 +3967,7 @@ window.getPortraitCanvasLogicalSize = () => ({ width: PORTRAIT_CW, height: PORTR
 window.renderProfile = renderProfile;
 window.PortraitBlink = Object.freeze({ shouldRender: shouldRenderBlink }); // Same shared per-head timing a render consults; see blinkOverride.
 window.randomPortraitProfileSeeded = randomProfileSeeded;
+window.getRakakoanEyepatchPalette = getRakakoanEyepatchPalette;
 window.randomColorFromRangeSeeded = randomColorFromRangeSeeded;
 window.ensurePortraitClothingPaletteColors = ensurePortraitClothingPaletteColors;
 window.drawPortraitLayerWarped = drawPortraitLayerWarped;

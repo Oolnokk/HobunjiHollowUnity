@@ -247,7 +247,7 @@
        game.js; the stateful runCutscenePreview runner itself stays in
        game.js and calls into these. Must load before game.js. -->
   <script src="js/cutscene-furniture-runtime.js?v=20261212cutsceneDoorAudit2"></script>
-<script src="js/cutscene-preview-helpers.js?v=20261002h0817cc0"></script>
+<script src="js/cutscene-preview-helpers.js?v=20261214CardClearanceAudit3"></script>
   <!-- Loot-pool/shop-stock config loading and item-quality rolling,
        extracted out of game.js. Must load before game.js, which calls
        window.LootRolling.init(...) and .loadLootShopConfig() during its
@@ -357,9 +357,9 @@
     }
   </script>
   <script src="js/beard-hood-cutout.js?v=20261128kanthicFace"></script>
-  <script src="js/portrait-utils.js?v=20261214h7113b4e"></script>
+  <script src="js/portrait-utils.js?v=20261214rakakoanGroom3"></script>
   <script src="js/portrait-breathing.js?v=20261214hed78731"></script>
-  <script src="js/npc-avatar-preview-utils.js?v=20261213materialAudit4"></script>
+  <script src="js/npc-avatar-preview-utils.js?v=20261214kenkariCulture2"></script>
   <script src="js/character-spine.js?v=20261202rigSpine1"></script>
   <script src="js/hat-overflow-plane.js?v=20261212rearCoordinate1"></script>
   <script src="js/png-plane-avatar.js?v=20261212overwearHand1"></script>
@@ -373,7 +373,7 @@
   <script src="js/portrait-plane-outline-parity.js?v=20261127carryOutlineAudit2"></script>
   <!-- Shared held-item action poses used by game.js and its animation editor. -->
   <script src="js/creature-run-timing.js?v=20261204runTiming3"></script> <!-- Pure animal pose timing; available before the hybrid rig or mount bootstrap. -->
-  <script src="js/held-action-animations.js?v=20261215hb6e867f"></script>
+  <script src="js/held-action-animations.js?v=20261215ha1e8c8e"></script>
   <!-- Great Fey skip voluntary gifts, proximity chatter, activity reactions, and pet greetings.
        Load once before all NPC interaction modules, including lazy runtimes. -->
   <script src="js/npc-interaction-policy.js?v=20261021fey1"></script>
@@ -512,7 +512,7 @@
   <script src="config/farm-specializations.js?v=20261114queenPerf1"></script>
   <script src="config/crop-economy.js?v=20261008crop1"></script>
   <script src="js/farm-world-settings.js?v=20261013h4299425"></script>
-  <script src="onboarding.js?v=20261213h341908a"></script>
+  <script src="onboarding.js?v=20261214rakakoanGroom3"></script>
   <!-- Combat system modules (windup/strike pipeline, loadout, abilities) -->
   <script src="js/sim-clock.js?v=20261124mp1"></script> <!-- Shared gameplay clock; must precede resource-system and combat timers. -->
   <script src="js/actor-registry.js?v=20261130hceb9d52"></script> <!-- Stable actor ids + the players list; must precede game.js. -->
@@ -570,7 +570,7 @@
        directly, so must load after both above, and before game.js, which
        calls window.BountyBoard.init(...) during its own setup. -->
   <script src="js/enemy-tier-progression.js?v=20261214wildlifeSpecials12"></script>
-  <script src="js/bounty-board.js?v=20261207rootNames1-requestRecovery2"></script>
+  <script src="js/bounty-board.js?v=20261214kenkariCulture2"></script>
   <!-- Loads docs/config/combat/attack-values.json and overrides every
        combat-*.js module's hardcoded defaults with it. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="combat-config"></script>
@@ -649,7 +649,7 @@
        relative to the other systems above doesn't matter; must load
        before game.js, which calls window.CreatureDeath.init(...) during
        its own setup. -->
-  <script src="js/creature-death.js?v=20261213tzatzulAppearance2"></script>
+  <script src="js/creature-death.js?v=20261214CardClearanceAudit3"></script>
   <!-- Old, un-looted bandit corpses swap their full humanoid rig for a flat marker
        (window.BanditCorpseRetirement); game.js calls init(...) and tick(...). -->
   <!-- Corpse-only, single-pass baking of final skinned pants; live pants are unchanged. -->
@@ -3304,7 +3304,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261214tothalMidnightMerge3"></script>
+  <script src="game.js?v=20261215hb5e3352"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261212cutsceneDoor1"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

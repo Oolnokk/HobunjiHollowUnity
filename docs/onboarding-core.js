@@ -295,11 +295,11 @@
   function creatorSpeciesData(speciesId) {
     const configured = window.SCRATCHBONES_CONFIG?.game?.appearanceEditor?.species || {}; // Authoritative slots for species/genders missing from the original creator snapshot.
     const key = String(speciesId || '').trim().toLowerCase().replace(/_/g, '-'); // Lookup-only normalization keeps old saved identities unchanged.
-    if (key === 'rakakoan' && !SPECIES_DATA.rakakoan && configured.rakakoan?.male?.slots?.length) {
+    if (!SPECIES_DATA.rakakoan && configured.rakakoan?.male?.slots?.length && configured.rakakoan?.female?.slots?.length) {
       SPECIES_DATA.rakakoan = {
         ...configured.rakakoan,
         genders: [...(configured.rakakoan.genders || ['male', 'female'])],
-      }; // Preserve Rakako'an eyepatches and Kenkari beard options on an existing save, including the active species button for the 3D preview.
+      }; // Register both Rakako'an genders before any creator species list is rendered, including fresh saves.
     }
     window.hobunjiOnboardingMashtzarrFemale?.hydratePrivateSpeciesTable?.(SPECIES_DATA);
     for (const [key, spec] of Object.entries(SPECIES_DATA)) {
@@ -324,6 +324,18 @@
       label: authored.label || key,
       genders: authored.genders || ['male', 'female'].filter(g => Array.isArray(authored[g]?.slots)),
     } : null;
+  }
+
+  // Authored defaults identify required creator slots. Match short portrait IDs only within this gender's allowed options.
+  function ensureRequiredCreatorCosmetics(appearance) {
+    const data = creatorGenderData(appearance.speciesId, appearance.gender);
+    for (const [slot, fallback] of Object.entries(data?.defaultCosmetics || {})) {
+      const options = data.slots?.find(entry => entry.slot === slot)?.options || []; // Authoritative gender-specific choices.
+      const saved = appearance.cosmetics[slot]; // Existing selection may be a short resolved portrait ID.
+      const match = options.find(option => option.id && (option.id === saved ||
+        (typeof saved === 'string' && !saved.includes('::') && option.id.split('::').pop() === saved)));
+      appearance.cosmetics[slot] = match?.id || fallback;
+    }
   }
 
   function creatorGenderData(speciesId, gender) {
@@ -396,6 +408,19 @@
   // ── Utilities ─────────────────────────────────────────────────────────
   function esc(s) {
     return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  }
+
+  function hasEyepatchColor(speciesId) {
+    return /^rakako-?an$/.test(String(speciesId || '').trim().toLowerCase().replace(/[_’']/g, '-'));
+  }
+
+  function eyepatchColorOptions() {
+    return window.getRakakoanEyepatchPalette?.() || []; // Same Body C palette as generated Rakako'an portraits.
+  }
+
+  function initialBodyColorC(speciesId, base) {
+    if (!hasEyepatchColor(speciesId)) return deriveCFromA(base);
+    return { ...(eyepatchColorOptions()[0] || { hex: '#FFF0CC', label: 'Cream' }) }; // Cream is the initial independent eyepatch color.
   }
 
   function deriveCFromA(a) {
@@ -865,11 +890,11 @@
       appearance: {
         speciesId,
         gender,
-        cosmetics: {},
+        cosmetics: { ...(gData?.defaultCosmetics || {}) }, // Seed mandatory authored cosmetics for fresh appearances.
         bodyColors: {
           A: { h: base.h, s: base.s, v: base.v },
           B: { h: base.h, s: base.s, v: base.v },
-          C: deriveCFromA(base),
+          C: initialBodyColorC(speciesId, base),
         },
       },
       equippedCosmetics: [],
@@ -944,18 +969,19 @@
     const forcedSlots = new Set(Object.keys(forced));
     const mandatorySlots = new Set(mandatoryCosmeticSlotsByFighter?.[fighter.id] || []);
     const exclusiveBySlot = exclusiveCosmeticsByFighter?.[fighter.id] || {};
+    const lookup = id => id ? (optionCache?.get(id) ?? null) : null;
     const isAllowedSavedCosmetic = (slot, id) => {
-      const exclusive = exclusiveBySlot?.[slot];
-      return !Array.isArray(exclusive) || !exclusive.length || exclusive.includes(id);
+      const exclusive = exclusiveBySlot?.[slot]; // Portrait loader stores short IDs; creator saves use the registered full IDs.
+      return !Array.isArray(exclusive) || !exclusive.length || exclusive.includes(id) || exclusive.includes(lookup(id)?.id);
     };
-    const lookup      = id => id ? (optionCache?.get(id) ?? null) : null;
     for (const [slot, key] of Object.entries({
       hairFront: 'hairFront', hairBack: 'hairBack', hairSide: 'hairSide', hairSideL: 'hairSideL',
       eyes: 'eyes', upperFace: 'upperFace', facialHair: 'facialHair',
     })) {
       if (saved[slot] === undefined || forcedSlots.has(slot) || !isAllowedSavedCosmetic(slot, saved[slot])) continue;
-      if (slot === 'upperFace' && mandatorySlots.has(slot) && (!saved[slot] || saved[slot] === 'none')) continue;
-      profile[key] = lookup(saved[slot]);
+      const selected = lookup(saved[slot]); // Unknown or None cannot clear a mandatory portrait slot.
+      if (mandatorySlots.has(slot) && (!selected || selected.id === 'none')) continue;
+      profile[key] = selected;
     }
     if (bodyColors) profile.bodyColors = { ...(profile.bodyColors || {}), ...bodyColors };
 
@@ -1776,6 +1802,10 @@
         <div class="ob-swatches">${swatchRow(colorOpts, _colorAIdx, 'data-ob-a')}</div>
         <div class="ob-section-label" style="margin-top:8px;">Secondary Color</div>
         <div class="ob-swatches">${swatchRow(colorOpts, _colorBIdx, 'data-ob-b')}</div>
+        ${hasEyepatchColor(ap.speciesId) ? `<div class="ob-section-label" style="margin-top:8px;">Eyepatch Color</div>
+        <div class="ob-swatches">${eyepatchColorOptions().map((color, i) =>
+          `<button type="button" class="ob-swatch${color.hex.toLowerCase() === String(ap.bodyColors?.C?.hex || '').toLowerCase() ? ' ob-active' : ''}" data-ob-c="${i}" style="background:${esc(color.hex)}" title="${esc(color.label)}" aria-label="${esc(color.label)}"><span>${i + 1}</span></button>`
+        ).join('')}</div>` : ''}
       </div>`;
   }
 
@@ -1894,11 +1924,11 @@
       const base  = opts[0] || { h: 0, s: -0.70, v: -0.30 };
       _state.appearance.speciesId = sid;
       _state.appearance.gender    = newG;
-      _state.appearance.cosmetics = {};
+      _state.appearance.cosmetics = { ...(gData?.defaultCosmetics || {}) }; // Keep the mandatory eyepatch selected when changing species or gender.
       _state.appearance.bodyColors = {
         A: { h: base.h, s: base.s, v: base.v },
         B: { h: base.h, s: base.s, v: base.v },
-        C: deriveCFromA(base),
+        C: initialBodyColorC(_state.appearance.speciesId, base),
       };
       _colorAIdx = 0; _colorBIdx = 0;
       rerender();
@@ -1912,11 +1942,11 @@
       const opts  = gData?.colorOptions || [];
       const base  = opts[0] || { h: 0, s: -0.70, v: -0.30 };
       _state.appearance.gender    = g;
-      _state.appearance.cosmetics = {};
+      _state.appearance.cosmetics = { ...(gData?.defaultCosmetics || {}) }; // Keep the mandatory eyepatch selected when changing species or gender.
       _state.appearance.bodyColors = {
         A: { h: base.h, s: base.s, v: base.v },
         B: { h: base.h, s: base.s, v: base.v },
-        C: deriveCFromA(base),
+        C: initialBodyColorC(_state.appearance.speciesId, base),
       };
       _colorAIdx = 0; _colorBIdx = 0;
       rerender();
@@ -1937,7 +1967,7 @@
       _colorAIdx = i;
       const c = opts[i];
       _state.appearance.bodyColors.A = { h: c.h, s: c.s, v: c.v };
-      _state.appearance.bodyColors.C = deriveCFromA(c);
+      if (!hasEyepatchColor(_state.appearance.speciesId)) _state.appearance.bodyColors.C = deriveCFromA(c);
       _el.querySelectorAll('[data-ob-a]').forEach((b, bi) => b.classList.toggle('ob-active', bi === i));
       schedulePreviewRender();
     }));
@@ -1950,6 +1980,15 @@
       const c = opts[i];
       _state.appearance.bodyColors.B = { h: c.h, s: c.s, v: c.v };
       _el.querySelectorAll('[data-ob-b]').forEach((b, bi) => b.classList.toggle('ob-active', bi === i));
+      schedulePreviewRender();
+    }));
+
+    _el.querySelectorAll('[data-ob-c]').forEach(btn => btn.addEventListener('click', () => {
+      if (!hasEyepatchColor(_state.appearance.speciesId)) return;
+      const color = eyepatchColorOptions()[Number(btn.dataset.obC)]; // Persist the exact selected hex in Body C.
+      if (!color) return;
+      _state.appearance.bodyColors.C = { ...color };
+      _el.querySelectorAll('[data-ob-c]').forEach(b => b.classList.toggle('ob-active', b === btn));
       schedulePreviewRender();
     }));
 
@@ -2042,7 +2081,16 @@
           }
           return gear;
         })(),
-        equipmentSlots:  { instrument: 'flute' }, // A fresh character starts with the owned flute already assigned.
+        equipmentSlots:  { // Assign the owned starter kit before saving or emitting player-ready.
+          hoe: 'hoe_nativeCopper',
+          shovel: 'pickshovel_nativeCopper',
+          axe: 'hatchet_nativeCopper',
+          pick: 'pickshovel_nativeCopper',
+          harpoon: 'fishingspear_nativeCopper',
+          weapon: 'hatchet_nativeCopper', // Fallback; the creator's preview weapon selection may replace this.
+          // Leave ranged unassigned here; game boot grants and equips the existing starter Crossbow.
+          instrument: 'flute',
+        },
         instrumentPatternLoadout: {}, // This character starts with independent instrument slots, filled lazily from legacy/default patterns.
         combatTechniqueUnlocks: [],
         perkRanks:        {},
@@ -2068,7 +2116,7 @@
       playerData.isWorldOwner   = true;
       playerData.farmhandPermissions = getFarmhandPermissions(newWorld, charId);
       playerData.gearInventory  = newChar.gearInventory;
-      playerData.equipmentSlots = { ...newChar.equipmentSlots }; // Carry starter instrument assignment into the just-created live player.
+      playerData.equipmentSlots = { ...newChar.equipmentSlots }; // Carry all starter equipment assignments into the just-created live player.
       playerData.instrumentPatternLoadout = { ...newChar.instrumentPatternLoadout }; // Match returning-character load state before the player-ready event.
       playerData.combatTechniqueUnlocks = [...(newChar.combatTechniqueUnlocks || [])];
       playerData.skillLevels    = { ...memberState.skillLevels };
@@ -2373,6 +2421,7 @@
         _state.appearance.cosmetics[slot] = cosmetic?.id && cosmetic.id !== 'none' ? cosmetic.id : null;
       }
     }
+    ensureRequiredCreatorCosmetics(_state.appearance); // Restore or canonicalize required eyepatches after loading a saved or resolved appearance.
     _activeTab = 'appearance';
     const palette = currentGenderData()?.colorOptions || []; // Find active grooming swatches without replacing custom body colors.
     const colorIndex = key => palette.findIndex(color => ['h', 's', 'v'].every(component => color[component] === _state.appearance.bodyColors?.[key]?.[component])); // Custom colors remain unselected but preserved.
