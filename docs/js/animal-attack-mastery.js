@@ -72,8 +72,17 @@
       const order=[0,1,2,3,4,5],first=(rank-1)%4; // Two initial choices, other natural effects taught by casks.
       return [biological[order[first]],biological[order[first+1]],...biological.filter((_,i)=>i!==first&&i!==first+1)];
     }
-    const heavy=id!=='guardCharge'&&rank%2===1; // Guard Charge uses the basic move's quick-attack rows.
+    const heavy=id==='guardCharge'||rank%2===1; // Guard Charge always uses ordinary rows; only signature attacks alternate with Quick Attack rows.
     return (getTree?.(heavy?'chargedBreaker':'opportunistJab',type)?.[rank-1]||[]).filter(o=>o.quickBonusDebuff?.id!=='knockdown').map(authoredOption); // Animal options own their values and unconditional-on-contact wording.
+  }
+  function obsoleteGuardChoice(type,id,rank,effectId) {
+    if(id!=='guardCharge'||type==='biological'||!effectId)return false;
+    // Former charge-only Quick options are inert; shared ordinary effect IDs remain valid.
+    return !row(type,id,rank).some(o=>o.effectId===effectId)
+      && (window.CombatProgression?.getTree?.('opportunistJab',type)?.[rank-1]||[]).some(o=>o.effectId===effectId);
+  }
+  function replaceableChoice(type,id,rank,effectId) {
+    return retired(effectId)||obsoleteGuardChoice(type,id,rank,effectId);
   }
   function lessonOptions(type,rank,getTree) {
     const options=new Map(); // One lesson unlocks the same bonus on every matching attack.
@@ -92,6 +101,17 @@
       const label=option.label+' — '+type[0].toUpperCase()+type.slice(1)+' '+rank+' '+(cask?'Companion Elixir Cask':'Training Manual');
       deps.ITEM_DEFS[key]={...deps.ITEM_DEFS[key],label,icon:cask?'🛢️':'📕',cat:'scroll',sellPrice:75+65*rank,tags:['Mastery','Companion','Consumable'],masteryUnlock:{type:lessonType(type),rank,effectId:option.effectId},desc:'Permanently unlocks this option at rank '+rank+' for all compatible animal companions. '+(cask?'Contains enough elixir for every companion. Found only.':'Read once to teach the training method.')};
       if(!known.has(key))deps.inventoryItems.push({key,icon:deps.ITEM_DEFS[key].icon,label:label.toUpperCase(),max:99});
+    }
+    // Preserve owned manuals for Quick-only choices no longer offered at this rank.
+    for(const type of ['sharp','blunt'])for(let rank=1;rank<=5;rank++){
+      const active=new Set(lessonOptions(type,rank,getTree).map(o=>o.effectId)); // Current teachable effects at this rank.
+      for(const option of (getTree?.('opportunistJab',type)?.[rank-1]||[]).slice(2)){
+        if(active.has(option.effectId)||option.quickBonusDebuff?.id==='knockdown')continue;
+        const key=itemKey(type,rank,option.effectId),label=option.label+' — Obsolete Companion Manual '+rank;
+        const {masteryUnlock:removedUnlock,...previous}=deps.ITEM_DEFS[key]||{};
+        deps.ITEM_DEFS[key]={...previous,label,icon:'📕',cat:'scroll',sellPrice:75+65*rank,tags:['Combat','Companion'],desc:'No longer teaches a mastery at this rank; may be sold.'};
+        if(!known.has(key))deps.inventoryItems.push({key,icon:'📕',label:label.toUpperCase(),max:99});
+      }
     }
     for(let rank=1;rank<=5;rank++){
       const key=itemKey('blunt',rank,'debuff_durationS_1_id_knockdown'); // Keep previously acquired manuals sellable without granting a retired lesson.
@@ -161,7 +181,7 @@
       const type=typeFor(actor.creatureKey,id,actor.def),build=actor._animalMasteries?.[id]||{};
       for(let rank=1;rank<=lastRank;rank++){
         const effectId=build[rank]; // Match effects(): later ranks cannot teach an inactive build behind a missing choice.
-        if(!row(type,id,rank).some(o=>o.effectId===effectId)){if(retired(effectId))continue;break;}
+        if(!row(type,id,rank).some(o=>o.effectId===effectId)){if(replaceableChoice(type,id,rank,effectId))continue;break;}
         if(rank>=firstRank&&validLesson(lessonType(type),rank,effectId))candidates.add(itemKey(type,rank,effectId));
       }
     }
@@ -188,7 +208,7 @@
     const add=(to,from)=>{for(const [k,v] of Object.entries(from||{}))to[k]=(to[k]||0)+v;};
     for(let rank=1;rank<=cap;rank++){
       const options=entry?available(type,id,rank):row(type,id,rank),option=options.find(o=>o.effectId===build[rank]);
-      if(!option){if(retired(build[rank]))continue;break;} // A retired paid choice is inert, but does not invalidate subsequent legitimate ranks.
+      if(!option){if(replaceableChoice(type,id,rank,build[rank]))continue;break;} // A retired paid choice is inert, but does not invalidate subsequent legitimate ranks.
       add(e.stats,option.stat);add(e.afflictions,option.afflictions);add(e.quick,option.quickBonusAfflictions);
       if(option.quickBonusDebuff)e.debuffs.push(option.quickBonusDebuff);
       if(option.quickBonusInstantEffect)e.instant.push(option.quickBonusInstantEffect);
@@ -246,9 +266,9 @@
           select.disabled=entry.lifeStage==='baby'||rank>cap||!previousRankValid||!choices.length;
           placeholder.textContent='Rank '+rank+' — '+(rank>cap?'Level '+rank*6+' required':!previousRankValid?'Choose previous rank first':'Choose mastery');
           select.value=selected?.effectId||'';
-          const detail=selected?.desc||(retired(saved?.[rank])?'Retired mastery — choose a replacement.':'');
+          const detail=selected?.desc||(retired(saved?.[rank])?'Retired mastery — choose a replacement.':obsoleteGuardChoice(type,ability.id,rank,saved?.[rank])?'Guard Charge now uses standard masteries — choose a replacement.':'');
           if(description.textContent!==detail)description.textContent=detail;
-          previousRankValid=previousRankValid&&(!!selected||retired(saved?.[rank]));
+          previousRankValid=previousRankValid&&(!!selected||replaceableChoice(type,ability.id,rank,saved?.[rank]));
         }
       }
       for(let rank=1;rank<=5;rank++){
@@ -268,7 +288,7 @@
         select.addEventListener('change',()=>{
           const saved=savedBuild(entry,ability.id)||{};
           const choice=available(type,ability.id,rank).find(o=>o.effectId===select.value);
-          const previousValid=Array.from({length:rank-1},(_,i)=>i+1).every(n=>retired(saved[n])||available(type,ability.id,n).some(o=>o.effectId===saved[n]));
+          const previousValid=Array.from({length:rank-1},(_,i)=>i+1).every(n=>replaceableChoice(type,ability.id,n,saved[n])||available(type,ability.id,n).some(o=>o.effectId===saved[n]));
           if(!select.disabled&&entry.lifeStage!=='baby'&&rank<=rankFor(entry)&&previousValid&&choice&&saved[rank]!==choice.effectId){
             entry.companionMasteries={...entry.companionMasteries,[ability.id]:{...saved,[rank]:choice.effectId}};
             progression.saveStable?.();

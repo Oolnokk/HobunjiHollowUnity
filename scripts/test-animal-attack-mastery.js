@@ -21,8 +21,10 @@ assert.equal(m.typeFor('pingdort', 'guardCharge'), 'biological');
 assert.equal(m.typeFor('pingdort', 'flyingCompanionDive'), 'biological');
 assert.equal(m.typeFor('pingdort', 'pingdortBoulderBomb'), 'blunt');
 assert.equal(m.typeFor('tzatzul', 'flyingCompanionDive'), 'sharp');
-assert.equal(m.row('sharp','guardCharge',1)[0].ability,'opportunistJab');
-assert.equal(m.row('blunt','guardCharge',5)[0].ability,'opportunistJab');
+for(const type of ['sharp','blunt'])for(let rank=1;rank<=5;rank++){
+  assert.equal(m.row(type,'guardCharge',rank)[0].ability,'chargedBreaker');
+  assert.equal(m.row(type,'pounce',rank)[0].ability,rank%2?'chargedBreaker':'opportunistJab');
+}
 assert.equal(m.row('sharp','basic',1).length,0);
 assert.equal(m.row('sharp','pounce',1)[0].ability,'chargedBreaker');
 assert.equal(m.row('sharp','pounce',2)[0].ability,'opportunistJab');
@@ -123,7 +125,7 @@ assert.match(loadoutSource,/activeEntryForRole\?\.\('companion'\)/);
 // Exercise the actual accepted-hit source without involving rendering or a saved build.
 const appliedStacks=[];
 w.ResourceSystem={applyTimedDebuff(_target,id,durationS,options){appliedStacks.push({id,durationS,stacks:options.stacks});}};
-const victim={health:100}, attack={attacker:a,animalMasteryId:'guardCharge',animalMasteryEffects:{afflictions:{},quick:{},debuffs:[{id:'exposed',durationS:12}],instant:[]}};
+const victim={health:100}, attack={attacker:a,animalMasteryId:'pounce',animalMasteryEffects:{afflictions:{},quick:{},debuffs:[{id:'exposed',durationS:12}],instant:[]}};
 m.applyAccepted(victim,attack,10);
 m.applyAccepted(victim,attack,10); // Same target and attack are still on cooldown.
 assert.deepEqual(appliedStacks,[{id:'exposed',durationS:12,stacks:8}]);
@@ -163,8 +165,42 @@ console.log('Animal attack mastery policy passed');
     if(bleedout){assert.equal(bleedout.quickBonusInstantEffect.amount,6);assert.match(bleedout.desc,/6 existing/);}
   }
   assert.match(progression.getTree('opportunistJab','sharp')[0][0].desc,/condition-bonus/,'weapon conditional wording remains intact');
+  for(const type of ['sharp','blunt'])for(let rank=1;rank<=5;rank++){
+    const ordinary=mastery.row(type,'guardCharge',rank);
+    assert.deepEqual(Array.from(ordinary,o=>o.effectId),Array.from(progression.getTree('chargedBreaker',type)[rank-1],o=>o.effectId),'Guard Charge uses the standard catalog at every rank');
+    assert(ordinary.every(o=>!o.quickBonusAfflictions&&!o.quickBonusDebuff&&!o.quickBonusInstantEffect),'Guard Charge has no Quick payloads');
+    assert(mastery.row(type,'pounce',rank).some(o=>o.quickBonusAfflictions)===(rank%2===0),'signature attacks retain their alternating rows');
+  }
+  const oldQuick=progression.getTree('opportunistJab','blunt')[0].find(o=>o.quickBonusDebuff?.id==='exposed').effectId;
+  const migrated={kind:'uumkaoii',level:12,companionMasteries:{guardCharge:{1:oldQuick,2:choices[1].effectId}}};
+  live.StableAnimalProgression.findStableEntry=()=>migrated;
+  const migratedEffects=mastery.effects(actor,'guardCharge');
+  assert.equal(migratedEffects.debuffs.length,0,'obsolete Quick mastery is inert');
+  assert.deepEqual(JSON.parse(JSON.stringify(migratedEffects.afflictions)),JSON.parse(JSON.stringify(choices[1].afflictions||{})),'later standard rank is retained');
+  const migrationPanel=new Element('div');
+  mastery.appendUI(migrationPanel,migrated,[{id:'guardCharge',label:'Guard Charge'}],{}, {});
+  const migratedControls=migrationPanel.children[0].children.filter(el=>el.tag==='select');
+  assert.equal(migratedControls[0].value,'');
+  assert.equal(migratedControls[1].disabled,false,'obsolete guard selection does not lock later ranks');
+  assert(migrationPanel.children[0].children.some(el=>el.textContent==='Guard Charge now uses standard masteries — choose a replacement.'));
+  assert.equal(mastery.validLesson('companion-blunt',1,oldQuick),false);
+  assert.equal(mastery.validLesson('companion-blunt',2,oldQuick),true);
+  const chargeEntry={kind:'uumkaoii',level:6,companionMasteries:{guardCharge:{1:choices[0].effectId}}};
+  live.StableAnimalProgression.findStableEntry=()=>chargeEntry;
+  const contact=mastery.modifyHit(actor,0,100,{attacker:actor,animalAttackId:'guardCharge'});
+  const buildup=[];
+  live.ResourceSystem={addAffliction(_target,id,value){buildup.push([id,value]);}};
+  const guardTarget={health:100};
+  mastery.applyAccepted(guardTarget,contact.opts,0);
+  mastery.applyAccepted(guardTarget,contact.opts,0);
+  assert.equal(buildup.length,2,'ordinary charge masteries apply on each accepted contact without a Quick cooldown or Furious requirement');
+  live.StableAnimalProgression.findStableEntry=()=>saved;
   const inventory={ITEM_DEFS:{},inventoryItems:[]};
   progression.registerItems(inventory);
+  const obsoleteManual=inventory.ITEM_DEFS['companionTrainingManual:companion-blunt:1:'+oldQuick];
+  assert.ok(obsoleteManual.sellPrice>0);
+  assert.equal(obsoleteManual.masteryUnlock,undefined);
+  assert.equal(inventory.ITEM_DEFS['companionTrainingManual:companion-blunt:2:'+oldQuick].masteryUnlock.effectId,oldQuick);
   for(let rank=1;rank<=5;rank++){
     const key='companionTrainingManual:companion-blunt:'+rank+':'+retiredId;
     assert.equal(mastery.validLesson('companion-blunt',rank,retiredId),false);
