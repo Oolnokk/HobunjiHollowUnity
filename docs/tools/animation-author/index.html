@@ -5216,6 +5216,10 @@ async function addCreatureAnimationActor(kind, frame = 'idle', options = {}) {
   try {
     const genotype = normalizeCreatureGenotype(kind, options.genotype || state.creature.profiles?.[kind] || defaultCreatureGenotype(kind));
     const canvas = await window.CreatureGeneticsRender.composeFrame(kind, frame, clone(genotype));
+    if (options.randomRigShoulderPreview && (animationAuthor.mode !== 'rig' || !animationAuthor.actors.includes(options.previewOwner))) {
+      hideOverlay(); // The owner was removed/replaced or the user switched modes during composition.
+      return null;
+    }
     const bestiary = state.creature.bestiary?.creatures?.find(record => record?.id === kind) || null;
     const newRigInfo = window.HobunjiRigPreviewSpecies?.speciesInfo(kind); // Native gameplay widths/aspects for new wildlife not in the older bestiary JSON.
     const modelWidth = Number(bestiary?.modelWidth) > 0 ? Number(bestiary.modelWidth)
@@ -5243,12 +5247,14 @@ async function addCreatureAnimationActor(kind, frame = 'idle', options = {}) {
     if (!options.skipDefaultPlacement) actor.root.position.x = (animationAuthor.actors.length % 4) * .9 - .9;
     actor.baseTransform = transformSnapshot(actor.root);
     animationAuthor.actors.push(actor);
-    selectAnimationActor(actor.id);
-    renderAllAnimationUi();
-    frameAllAnimationActors('angle');
+    if (!actor.randomRigShoulderPreview) {
+      selectAnimationActor(actor.id);
+      renderAllAnimationUi();
+      frameAllAnimationActors('angle');
+    }
     hideOverlay();
     setStatus(`Added ${actor.label}`, 'good');
-    setAnimationRecentChange(`Added creature actor “${actor.label}”.`);
+    if (!actor.randomRigShoulderPreview) setAnimationRecentChange(`Added creature actor “${actor.label}”.`);
     return actor;
   } catch (error) {
     showOverlay('Could not add creature actor', error.message, false);
@@ -5293,7 +5299,8 @@ function renderAnimationActorList() {
 }
 
 function selectAnimationActor(id) {
-  animationAuthor.selectedActorId = actorById(id)?.id || null;
+  const requestedActor = actorById(id); // A temporary pet must not replace the NPC in the coordinate inspector.
+  animationAuthor.selectedActorId = requestedActor?.randomRigShoulderPreview ? requestedActor.targetId || animationAuthor.selectedActorId : requestedActor?.id || null;
   resetBatchOffsetSession(selectedAnimationActor(), { keepEditTarget: true });
   if (animationAuthor.editTarget === 'neck' && !selectedAnimationActor()?.neckRig?.neckJoint) animationAuthor.editTarget = 'actor';
   if (animationAuthor.editTarget === 'creatureSize' && selectedAnimationActor()?.source?.type !== 'creature') animationAuthor.editTarget = 'actor';
@@ -5322,7 +5329,10 @@ function removeAnimationActor(id) {
   const actor = actorById(id);
   if (!actor) return;
   const children = animationAuthor.actors.filter(item => item.targetId === actor.id);
-  for (const child of children) setActorTarget(child, null, true);
+  for (const child of children) {
+    if (child.randomRigShoulderPreview) removeAnimationActor(child.id); // A preview belongs to its owner; never leave it as a detached scene actor.
+    else setActorTarget(child, null, true);
+  }
   for (const other of animationAuthor.actors) {
     if (other.gaze?.targetActorId === actor.id) {
       other.gaze.targetActorId = null;
@@ -7737,6 +7747,7 @@ addNpcAnimationActor = async function(npcId, options = {}) {
 addCreatureAnimationActor = async function(kind, frame = 'idle', options = {}) {
   if (animationAuthor.mode === 'rig' && animationAuthor.actors.length && !options.randomRigShoulderPreview) clearAnimationActors();
   const actor = await baseAddCreatureAnimationActorV157(kind, frame, options);
+  if (!actor) return null;
   attachmentRigProfileForActor(actor);
   applyAttachmentRigProfileToActor(actor);
   if (animationAuthor.mode === 'rig') {
@@ -7790,11 +7801,11 @@ function rigAnchorFieldMarkup(actor, anchorName) {
 
 let randomRigShoulderPreviewBusy = false; // Prevent overlapping async animal builds from creating duplicate previews.
 async function previewRandomRigShoulderPet(owner) {
-  if (randomRigShoulderPreviewBusy || animationAuthor.mode !== 'rig' || owner?.source?.type !== 'npc') return null;
+  if (randomRigShoulderPreviewBusy || animationAuthor.mode !== 'rig' || owner?.source?.type !== 'npc' || !animationAuthor.actors.includes(owner)) return null;
   const existing = animationAuthor.actors.find(actor => actor.randomRigShoulderPreview && actor.targetId === owner.id);
   const creatures = animationAuthor.attachmentRigProfiles.creatures; // Use existing authored creature grips, not fabricated offsets.
   const registry = window.CreatureGeneticsRender?.SPECIES || {};
-  const eligible = Object.keys(creatures || {}).filter(kind => registry[kind] && creatures[kind]?.anchors?.shoulderGrip);
+  const eligible = Object.keys(creatures || {}).filter(kind => registry[kind] && kind !== 'omgurku-lower' && creatures[kind]?.anchors?.shoulderGrip);
   const alternatives = eligible.filter(kind => kind !== existing?.source?.kind);
   const pool = alternatives.length ? alternatives : eligible;
   if (!pool.length) { setStatus('No creature with an authored shoulder grip is available.', 'warn'); return null; }
@@ -7805,7 +7816,7 @@ async function previewRandomRigShoulderPet(owner) {
   let pet = null;
   try {
     const frame = window.HobunjiRigPreviewSpecies?.defaultFrame?.(kind) || 'idle';
-    pet = await addCreatureAnimationActor(kind, frame, { creatureSizeClass: 'small', skipDefaultPlacement: true, randomRigShoulderPreview: true });
+    pet = await addCreatureAnimationActor(kind, frame, { creatureSizeClass: 'small', skipDefaultPlacement: true, randomRigShoulderPreview: true, previewOwner: owner });
     if (!pet || animationAuthor.mode !== 'rig' || !animationAuthor.actors.includes(owner)) {
       if (pet && animationAuthor.actors.includes(pet)) removeAnimationActor(pet.id);
       return null;
@@ -7881,6 +7892,7 @@ function renderAttachmentRigInspector() {
     </section>`;
   $('maaRandomRigShoulderPet')?.addEventListener('click', () => previewRandomRigShoulderPet(actor));
   $('maaHideRigShoulderPet')?.addEventListener('click', () => {
+    if (randomRigShoulderPreviewBusy) return; // A replacement already owns the preview operation.
     const pet = animationAuthor.actors.find(candidate => candidate.randomRigShoulderPreview && candidate.targetId === actor.id);
     if (pet) removeAnimationActor(pet.id);
   });
@@ -8061,7 +8073,7 @@ function serializeAttachmentRigLibrary() {
   return {
     schema: animationAuthor.attachmentRigSchema,
     exportedAt: new Date().toISOString(),
-    coordinateSpace: 'Anchors are local to the unanimated species visual origin. Character posterior X is centered; posterior Y is portraitModelHeight × heightPercentFromFloor / 100. Other translations and all rotations are fixed rig coordinates; scale is identity.',
+    coordinateSpace: 'Anchors are local to the unanimated species visual origin. Character posterior X is centered; posterior Y is portraitModelHeight × heightPercentFromFloor / 100. Other translations and all rotations are fixed rig coordinates; shoulderPerch.scale is an authored multiplier.',
     derivedCoordinates: {
       characterPosterior: {
         x: 0,
@@ -8810,6 +8822,7 @@ addNpcAnimationActor = async function(npcId, options = {}) {
 const baseAddCreatureAnimationActorV158 = addCreatureAnimationActor;
 addCreatureAnimationActor = async function(kind, frame = 'idle', options = {}) {
   const actor = await baseAddCreatureAnimationActorV158(kind, frame, options);
+  if (!actor) return null;
   try {
     const idleCanvas = await window.CreatureGeneticsRender.composeFrame(kind, 'idle', clone(defaultCreatureGenotype(kind)));
     actor.model.userData.rigIdleCanvas = idleCanvas;
@@ -9297,7 +9310,8 @@ function updateRigAnchorAttachmentSocketV1513(actor, anchorName) {
   );
   if (anchorName === 'shoulderPerch' && actor.source?.type === 'npc') {
     socket.userData.shoulderPerchRigState = actor.visualOffset?.userData?.hobunjiCharacterRigScaleState || null; // Re-cancel inherited body scale after stable body edits.
-    socket.scale.set(socket.scale.x * anchor.scale.x, socket.scale.y * anchor.scale.y, socket.scale.z * anchor.scale.z); // Only the fixed authored perch multiplier survives carrier scale cancellation.
+    const authored = axis => Number.isFinite(anchor.scale[axis]) && anchor.scale[axis] > 0 ? anchor.scale[axis] : 1; // Same safe fallback as gameplay.
+    socket.scale.set(socket.scale.x * authored('x'), socket.scale.y * authored('y'), socket.scale.z * authored('z')); // Only the fixed authored perch multiplier survives carrier scale cancellation.
   }
   socket.updateMatrixWorld(true);
   return socket;
@@ -13382,6 +13396,14 @@ function canonicalCharacterRigProfilesV1537() {
 function installCanonicalCharacterRigProfilesV1537(target = animationAuthor.attachmentRigProfiles) {
   if (!target) return 0;
   const characters = canonicalCharacterRigProfilesV1537(); // Runs the shared profiles through every current schema migration before replacing stale embedded snapshots.
+  const saved = target.characters || {};
+  const repaired = window.HOBUNJI_ATTACHMENT_RIG_MASTER_GUARD?.reconcileProfiles?.({ characters: saved, creatures: {} })?.characters || saved;
+  for (const [key, profile] of Object.entries(characters)) {
+    const authored = repaired[key]?.anchors?.shoulderPerch?.scale;
+    if (saved[key] && authored && ['x','y','z'].every(axis => Number.isFinite(Number(authored[axis])) && Number(authored[axis]) > 0)) {
+      profile.anchors.shoulderPerch.scale = { x: Number(authored.x), y: Number(authored.y), z: Number(authored.z) }; // Preserve separately authored perch multipliers, not obsolete coordinates.
+    }
+  }
   target.characters = characters;
   const maximumPositionDelta = { x: 0, y: 0, z: 0 }; // Reports whether the rigger's final attachment positions differ from the gameplay configuration on any axis.
   let maximumPosteriorPercentDelta = 0; // Reports divergence in either posterior percentage field that cannot be represented by the stored zero-position anchor.
@@ -15464,8 +15486,10 @@ updateAnimationRelationLines = function(...args) {
 };
 const baseSetAnimationAuthorModeV1553 = setAnimationAuthorMode;
 setAnimationAuthorMode = async function(mode, ...args) {
-  if (mode !== 'rig' && animationAuthor.mode === 'rig' && rigWorldAxesV1553) {
-    rigWorldAxesV1553.visible = false;
+  if (mode !== 'rig' && animationAuthor.mode === 'rig') {
+    if (randomRigShoulderPreviewBusy) { setStatus('Finish the current shoulder preview before switching modes.', 'warn'); return; }
+    for (const pet of [...animationAuthor.actors]) if (pet.randomRigShoulderPreview) removeAnimationActor(pet.id);
+    if (rigWorldAxesV1553) rigWorldAxesV1553.visible = false;
   }
   return baseSetAnimationAuthorModeV1553(mode, ...args);
 };
@@ -15618,6 +15642,7 @@ setAnimationAuthorMode = async function(mode, ...args) {
     const oldAddV1554 = addCreatureAnimationActor; // Native species dimensions, compositing and head rigs stay unchanged.
     addCreatureAnimationActor = async function(kind, frame = 'idle', options = {}) {
       const actor = await oldAddV1554(kind, frame, options);
+      if (!actor) return null;
       const idleCanvas = actor.model?.userData?.rigIdleCanvas; // Already generated once by the existing rig/defaults builder, not recomposed per frame.
       if (idleCanvas && actor.shoulderRestModelDimensions) {
         const bottom = parityV1554.opaqueIdleBottomRatio(idleCanvas); // Same alpha=255 foot scan as game's CreatureGroundAnchor.
