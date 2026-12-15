@@ -81,6 +81,25 @@ for (const [species, [, male, female]] of Object.entries(expected)) {
     assert.equal(anchor.scale.z, scale, species + ' ' + gender + ' Z scale must reach gameplay');
   }
 }
+// Execute the actual width resolver with the derived installer fixtures, not a duplicate formula.
+const mathHost = { HobunjiCharacterRigScaleDefaults: host.HobunjiCharacterRigScaleDefaults }; // Isolate the canonical config from the donor fixtures above.
+vm.runInNewContext(read('docs/config/attachment-rig-profiles.js'), { window: mathHost });
+mathHost.PNGPlaneAvatar = { avatarScaleMultiplierFor: () => donorPortraitScales['mao-ao'] };
+const benchmarkRig = host.HobunjiCharacterRigScaleDefaults.scaleFor('mao-ao', 'male');
+const benchmark = 0.9 * donorPortraitScales['mao-ao'] * benchmarkRig.x;
+const widthResolver = new Function('window', '_playerData', 'playerAvatarModelHeight', 'playerToolBaseY', 'playerAvatarModelWidth', 'playerMesh',
+  gameSource.slice(anchorStart, anchorEnd) + '; return _computePlayerAttachmentAnchor("shoulderPerch");');
+host.HOBUNJI_ATTACHMENT_RIG_MATH = mathHost.HOBUNJI_ATTACHMENT_RIG_MATH;
+for (const [species] of Object.entries(expected)) {
+  for (const gender of ['male', 'female']) {
+    const profile = host.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters[`${species}::${gender}`];
+    const width = .9 * profile.anatomy.portraitScale;
+    const rig = host.HobunjiCharacterRigScaleDefaults.scaleFor(species, gender);
+    const scale = widthResolver(host, { appearance: { speciesId: species, gender } }, width, .45, width, { userData: {} }).scale;
+    const expectedWidthRatio = width * rig.x / benchmark;
+    for (const axis of ['x', 'y', 'z']) assert(Math.abs(scale[axis] - expectedWidthRatio) < 1e-9, species + ' ' + gender + ' uses the Mao-ao width benchmark');
+  }
+}
 assert.match(gameSource, /const authoredPetPerchScale = c\.stableRole === 'shoulderPet'/,
   'Only a shoulder pet should adopt the authored carrier perch size during creature rendering');
 assert.match(gameSource, /x: c\.visualScaleX \* petScaleX, y: c\.visualScaleY \* petScaleY/,
