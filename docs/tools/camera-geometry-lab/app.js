@@ -11,7 +11,10 @@
   const NONE={id:'none',label:'None',tintSlot:null,layers:[]};
 
   const THREE=window.THREE;
-  if(!THREE||!window.NpcAvatarPreview||!window.PNGPlaneAvatar||!window.ProceduralHandAttachments){status('Runtime modules failed to load. Reload the page.');return;}
+  const required=['THREE','NpcAvatarPreview','PNGPlaneAvatar','ProceduralHandAttachments','HobunjiCameraGeometryLab']; // Report missing scripts before constructing the scene.
+  const missing=required.filter(name=>!window[name]);
+  if(missing.length){status('Runtime failed to load: '+missing.join(', ')+'. Reload the page.');return;}
+  status('Starting WebGL renderer…');
 
   // --- Scene. The orbit state object is the contract camera-geometry-lab.js reads: group, camera, rotX/rotY, drag,
   // avatarModel and rigRoot. ---
@@ -55,6 +58,7 @@
     ]);
   }catch(error){status('Could not load game data: '+(error?.message||error));return;}
   if(document.readyState==='loading')await new Promise(resolve=>addEventListener('DOMContentLoaded',resolve,{once:true})); // The rig bootstrap applies the authored snapshot (portrait placement/scale, limbs) then.
+  status('Loading authored rig profiles…');
   await window.HobunjiLatestAuthoredRigReady;
   const optionCache=cosmetics.optionCache;
   const pauldrons=[...new Set(optionCache.values())].filter(o=>o?.slot==='pauldron');
@@ -144,4 +148,8 @@
   }
   for(const select of [E.species,E.gender,E.overwear,E.pauldron,E.torso])select.addEventListener('change',rebuild);
   rebuild();
-})();
+})().catch(error=>{
+  const status=document.getElementById('status');
+  if(status)status.textContent='Runtime startup failed: '+(error?.message||String(error));
+  console.error(error);
+});

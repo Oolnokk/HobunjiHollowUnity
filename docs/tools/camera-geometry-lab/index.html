@@ -5,6 +5,15 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <script defer src="../../js/tap-reliability.js?v=20261010a"></script>
 <title>Hobunji Camera Geometry Lab</title>
+<script>
+// Capture script-load and parse failures before the runtime modules execute.
+window.addEventListener("error",function(event){
+  var message=event.message||(event.target&&event.target.src?"Failed to load "+event.target.src:"");
+  if(!message)return;
+  var show=function(){var node=document.getElementById("status");if(node)node.textContent="Runtime error: "+message;};
+  if(document.getElementById("status"))show();else document.addEventListener("DOMContentLoaded",show,{once:true});
+},true);
+</script>
 <link rel="stylesheet" href="style.css?v=20261214lab2">
 <!-- The game's own bundled three.js (window.THREE with GLTFLoader and the r128 compatibility layer). -->
 <script src="../../vendor/three/three.global.min.js?v=20261206singlePass1"></script>
@@ -69,7 +78,7 @@
 </div>
 <script src="overwear-fragment-preview.js?v=20261215fragmentMask1"></script>
 <script src="articulated-wing-preview.js?v=20261215sleeveEdge1"></script>
-<script src="camera-geometry-lab.js?v=20261215sleeveEdge1"></script>
-<script src="app.js?v=20261215fragmentMask1"></script>
+<script src="camera-geometry-lab.js?v=20261215startupFix1"></script>
+<script src="app.js?v=20261215startupFix1"></script>
 </body>
 </html>
