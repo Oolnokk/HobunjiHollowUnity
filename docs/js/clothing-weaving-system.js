@@ -151,6 +151,7 @@
   const pendingPatternCanvasPromises = new Map(); // Cache key -> in-flight compositor promise; lets overlapping portrait renders wait on the same build instead of each committing a plain fallback frame.
   const portraitPatternStats = { renderScopes: 0, patternedTintCalls: 0, compatibilityTintCalls: 0, serializedRenders: 0, cacheHits: 0, cacheMisses: 0, retryRenders: 0, hookRepairAttempts: 0, hookRepairs: 0, gearPreparePasses: 0, sessionReadyEvents: 0, sessionRefreshAttempts: 0, sessionRefreshes: 0 }; // Exposed by debugSnapshot so woven portrait ownership/cache behavior is diagnosable without a console.
   let activePortraitPatternMap = null; // Compatibility-only URL -> woven descriptor map; non-null only while one exclusive woven portrait owns the legacy global tint path.
+  let activePortraitPixelPriority = 0; // Foreground priority belongs only to the exclusive portrait writer.
   let activePortraitPendingBuilds = null; // Compatibility-only pending set paired with activePortraitPatternMap so global tint fallbacks still participate in the owning render's cache-warm redraw.
   let portraitBaseTintResolver = null; // Canonical non-weaving tint resolver captured before installing the compatibility wrapper.
   let portraitGateReaders = 0; // Number of ordinary portrait renders currently sharing the global tint environment.
@@ -3499,7 +3500,7 @@
     return canvas;
   }
 
-  function patternImageForTint(patternMap, baseTintResolver, onPatternPending, img, sourceKey, tint) {
+  function patternImageForTint(patternMap, baseTintResolver, onPatternPending, img, sourceKey, tint, pixelPriority = 0) {
     // Pixel-dye layers (the mask) extend their tint key with '|pixelDye|<glowOnly>|<rgb>'. The cloth/wood partition (glowOnly=false) is
     // patterned like any layer; the luminous partition (the eyes) is never patterned.
     const descriptor = patternMap?.get(normalizeAssetPath(String(sourceKey).replace(/\|pixelDye\|false\|[^|]*$/, '')));
@@ -3538,13 +3539,15 @@
     portraitPatternStats.cacheMisses++;
     let pending = pendingPatternCanvasPromises.get(fullKey);
     if (!pending) {
+      const rasterOptions = { pixelPriority }; // Scheduling only; identical pixels and cache keys for menu and gameplay consumers.
+      if (pixelPriority > 0) portraitPatternStats.foregroundBakes = (portraitPatternStats.foregroundBakes || 0) + 1;
       const pendingEpoch = patternedCanvasEpoch; // Woven garments obey the same appearance-reset epoch as animal surface paint.
       pending = (async () => {
         let decorated = tinted;
         for (const mark of naturalMarkings) {
-          decorated = await applyPatternToTintedImage(decorated, mark.pattern, mark.colorHex, `${prefix}:fur:${mark.geneId}`, img, 'fur-hood-marking'); // Never writes the gene to weaving.layers.
+          decorated = await applyPatternStackToTintedImage(decorated, [mark.pattern], mark.colorHex, `${prefix}:fur:${mark.geneId}`, img, 'fur-hood-marking', rasterOptions); // Never writes the gene to weaving.layers.
         }
-        if (patterns.length) decorated = await applyPatternStackToTintedImage(decorated, patterns, colorHex, prefix, img, 'woven-motif');
+        if (patterns.length) decorated = await applyPatternStackToTintedImage(decorated, patterns, colorHex, prefix, img, 'woven-motif', rasterOptions);
         if (trimPattern) {
           decorated = await applyPatternStackToTintedImage(
             decorated,
@@ -3552,7 +3555,8 @@
             trimColorHex,
             `${prefix}:garment-trim:${trimSlot}:${compactPatternCacheKey(JSON.stringify(normalizePatternStack(patterns)))}`,
             img,
-            'clothing-trim'
+            'clothing-trim',
+            rasterOptions
           ); // Trim goes last so it overlaps reusable motifs and receives its own independent black outline.
         }
         if (descriptor?.furHood) decorated = finishFur(decorated); // Last pass protects the immutable source swatches even from optional motifs.
@@ -3657,12 +3661,15 @@
 
     const releaseWrite = await acquirePortraitWriteGate(); // Exclusive only across the actual renderer/cache-warm phase; pattern-map preparation above stays parallel.
     const previousMap = activePortraitPatternMap; // Normally null; saved defensively for nested render integrations.
+    const previousPriority = activePortraitPixelPriority; // Restore compatibility priority before releasing the writer.
+    const pixelPriority = options?.weavingPixelPriority === 3 ? 3 : options?.weavingPixelPriority === 2 ? 2 : 0; // Gameplay stays background unless explicitly opted in.
     const previousPending = activePortraitPendingBuilds; // Paired with previousMap for the same ownership restore.
     const pendingBuilds = new Set(); // Tracks this portrait's async pattern composites for both render-local and compatibility-global tint paths.
-    const imageForTint = (img, sourceKey, tint) => patternImageForTint(patternMap, baseTintResolver, pending => pendingBuilds.add(pending), img, sourceKey, tint); // Preferred #817 render-local path.
+    const imageForTint = (img, sourceKey, tint) => patternImageForTint(patternMap, baseTintResolver, pending => pendingBuilds.add(pending), img, sourceKey, tint, pixelPriority); // Preferred #817 render-local path.
     imageForTint.__clothingWeavingPattern = true; // Later/nested portrait wrappers can see that this invocation already owns weaving.
     const renderOptions = { ...(options || {}), imageForTint }; // Caller options stay immutable.
     activePortraitPatternMap = patternMap; // Legacy compatibility path for portrait code that still reaches global _imageForTint.
+    activePortraitPixelPriority = pixelPriority;
     activePortraitPendingBuilds = pendingBuilds; // Compatibility-path cache misses delay this same canvas before upload.
     portraitPatternStats.renderScopes++;
     portraitPatternStats.serializedRenders++;
@@ -3675,6 +3682,7 @@
       return renderer(canvas, profile, renderOptions); // Cache is warm; redraw before WorldPortraitLife/NpcAvatarPreview uploads the canvas.
     } finally {
       activePortraitPatternMap = previousMap;
+      activePortraitPixelPriority = previousPriority;
       activePortraitPendingBuilds = previousPending;
       releaseWrite();
     }
@@ -3706,7 +3714,8 @@
           pending => activePortraitPendingBuilds?.add(pending),
           img,
           sourceKey,
-          tint
+          tint,
+          activePortraitPixelPriority
         );
       };
       compatibilityTint.__clothingWeavingPattern = true;

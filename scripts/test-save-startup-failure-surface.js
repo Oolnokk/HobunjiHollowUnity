@@ -235,6 +235,7 @@ async function savedPortraitDecorationRegression() {
   assert.equal(profile.hat.id, 'none');
   assert.equal(profile.hood.id, 'fur_lined_hood');
   assert.equal(profile.mask.id, 'festivalmask_grehlr');
+  assert.equal(calls[0].options.weavingPixelPriority, 3, 'visible save card requests foreground raster work');
   assert.equal(typeof calls[0].options.imageForTint, 'function', 'weaving map is built before the downstream renderer sees the save card');
   assert.equal(image.src, 'data:image/png;base64,RENDERED');
   assert.equal(image.dataset.wovenDescriptors, '2');

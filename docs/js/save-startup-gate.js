@@ -354,12 +354,14 @@
     renderCanvas.width = SAVE_PORTRAIT_BACKING_SIZE;
     renderCanvas.height = SAVE_PORTRAIT_BACKING_SIZE;
     saveSelectPortraitRenders++;
-    const diagnostics = { sources: [], raster: [] }; // Save-card-only trace, not a gameplay-frame allocation.
+    const renderStarted = Date.now(); // Per-card cold-start wall time, available in mobile diagnostics.
+    const diagnostics = { sources: [], raster: [], weavingPriority: 3 }; // Save-card-only trace, not a gameplay-frame allocation.
     await syncSaveSelectPortraitProfile(canvas, profile, diagnostics); // MUST happen before any weaving wrapper acquires a read/write gate.
     const weaving = window.ClothingWeavingSystem; // Explicit stable entry, not dependent on global wrapper installation order.
     const descriptors = profile.bodyColors?.__hobunjiWovenClothing || [];
     image.dataset.wovenDescriptors = String(descriptors.length); // Save-card diagnostics distinguish absent metadata from absent rasterization.
-    const renderOptions = { ...options }; // Optional tracing is confined to this save-card render, not shared gameplay tint code.
+    diagnostics.gearPreparationMs = Date.now() - renderStarted;
+    const renderOptions = { ...options, weavingPixelPriority: diagnostics.weavingPriority }; // Optional tracing is confined to this save-card render, not shared gameplay tint code.
     if (diagnostics.mask && typeof window._imageForTint === 'function') {
       const tintBase = options.imageForTint || window._imageForTint.__clothingWeavingOriginal || window._imageForTint; // Avoid nesting the compatibility resolver inside itself.
       const seen = new Set(); // One entry per mask sprite and tint, including species variants.
@@ -378,8 +380,10 @@
     if (diagnostics.mask && window.location?.search?.includes('savePortraitDebug=1')) {
       try { diagnostics.lastWeavingError = weaving?.debugSnapshot?.()?.lastError || null; } catch (_) { /* Diagnostics must not prevent a portrait from being published. */ }
     }
+    diagnostics.renderMs = Date.now() - renderStarted - diagnostics.gearPreparationMs; // Includes gate wait, pattern raster and redraw.
     if (image.isConnected) {
       image.src = renderCanvas.toDataURL('image/png');
+      diagnostics.totalMs = Date.now() - renderStarted;
       image.dataset.maskTrace = JSON.stringify(diagnostics); // Existing save startup debug report can recover the actual mask's source/ink/raster trace.
       if (window.location?.search?.includes('savePortraitDebug=1')) {
         let detail = frame.parentElement?.querySelector('.sl-mask-debug-trace');

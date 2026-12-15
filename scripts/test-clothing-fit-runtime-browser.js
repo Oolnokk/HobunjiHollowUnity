@@ -128,6 +128,8 @@ async function verifySaveSelectPixels(browser){
     assert(result.furPixels>10,'Natural fur trim must change actual portrait pixels: '+JSON.stringify(result));
     assert(result.maskPixels>10,'Winding Roots motif must change actual mask pixels: '+JSON.stringify(result));
     assert(result.weaving.patternedTintCalls>0,'Weaving must reach the raster tint resolver');
+    assert(result.weaving.foregroundBakes>0,'Actual cold save-card raster bakes receive foreground priority');
+    assert.equal(result.customTrace.weavingPriority,3,'Save-select requests foreground priority');
     assert(result.woodCustomPixels>10,'Custom dye motif on the Gar-wolf varnished wood layer must change actual pixels: '+JSON.stringify(result));
     assert(result.woodRepoPixels>10,'Cold repository reference on the varnished wood must resolve: '+JSON.stringify(result));
     assert(result.missingTrace.sources.some(entry=>entry.source==='CUSTOM FILE MISSING'),'Missing custom file is reported instead of silently caching blank art');
