@@ -23,9 +23,14 @@
     c.targetCreature=null;c.targetPlayer=null;c._voorgRearKickThreat=null;
     window.Combat?.telegraph?.cancel?.(c);window.Combat?.animalAttacks?.cancel?.(c);
   }
+  function markCombatants(g) {
+    const mark = window.PlayerDowned?.noteHerdCombatant; // Shared lifetime eligibility, independent of the herd's later retreat or despawn.
+    if (mark) for (const c of g.members) mark(c);
+  }
   function begin(g,target,reason) {
     if(!g||g.mode==='retreat'||!live(target,g.area)||target.herdKey===g.herdKey)return false;
     g.mode='fight';g.target=target;g.opponent=eligible(target)?target.herdKey:null;g.reason=reason;
+    markCombatants(g);
     return true;
   }
   function onHit(c,attacker) {
@@ -105,6 +110,7 @@
       g.livingCount=Math.max(g.members.length,livingCounts?.get(g.herdKey)||0); // Unobserved immobile adults still count as survivors, but do not move or attack.
       g.initial=Math.max(g.initial,g.livingCount,...g.members.map(c=>Number(c._herdInitialSize)||0)); // Retain original headcount across area handoff.
       if(unobserved&&g.mode==='fight'&&!g.opponent)end(g); // A departed player/NPC cannot remain the target of abstract off-area combat.
+      if(g.mode==='fight')markCombatants(g); // Reconcile late-arriving members on the existing 250 ms perception pass.
       if(g.mode==='retreat'){g.remaining-=elapsed;if(g.remaining<=0&&g.members.every(c=>distance2(c,{x:c.homeX,y:c.homeY})<=(tile*2)**2))end(g);continue;}
       if(g.mode==='fight'&&g.livingCount<=Math.max(1,Math.floor(g.initial*RETREAT_FRACTION))){retreat(g,tile,layout);continue;}
       if(g.mode==='fight'&&g.opponent){
