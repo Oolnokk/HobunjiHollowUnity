@@ -7928,6 +7928,8 @@ function renderAttachmentRigInspector() {
       return;
     }
     shoulder.scale.setScalar(multiplier); // Scale X/Y/Z together to preserve anatomy and attachment orientation.
+    const profile = attachmentRigProfileForActor(actor); // Distinguishes a deliberate edit to a legacy number from an obsolete stock export.
+    if (profile) { profile.shoulderPerchRule ||= {}; profile.shoulderPerchRule.authoredScaleVersion = 1; }
     handleAnimationTransformChanged('shoulder pet grip scale', 'rigAnchor');
     if (actor.rigAnchorSockets?.shoulderPerch) updateRigAnchorAttachmentSocketV1513(actor, 'shoulderPerch');
   });
@@ -12387,6 +12389,7 @@ function resetCanonicalCharacterShoulderPerchV1524(actor) {
     ...(profile.shoulderPerchRule || {}),
     ...(canonical.shoulderPerchRule || {}),
     source: 'canonical-repository-shoulder-perch-reset',
+    authoredScaleVersion: 1,
     authoredFixed: true,
     recalculateOnPreview: false,
   }; // Prevents legacy preview migration from immediately replacing the reset coordinate.
@@ -13390,18 +13393,20 @@ log('V15.36 patch installed: game-width avatar previews plus 0.9-calibrated char
 // -----------------------------------------------------------------------------
 function canonicalCharacterRigProfilesV1537() {
   const sharedCharacters = window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters || {}; // Supplies the same calibrated character profiles consumed directly by game.js.
-  return normalizedRigProfileLibrary({ characters: structuredCloneSafe(sharedCharacters), creatures: {} }).characters;
+  const canonical = normalizedRigProfileLibrary({ characters: structuredCloneSafe(sharedCharacters), creatures: {} }).characters;
+  for (const [key, profile] of Object.entries(canonical)) {
+    const scale = sharedCharacters[key]?.anchors?.shoulderPerch?.scale;
+    if (scale) profile.anchors.shoulderPerch.scale = structuredCloneSafe(scale); // Old embedded default migrations must never replace repository-authored size.
+  }
+  return canonical;
 }
 
-function installCanonicalCharacterRigProfilesV1537(target = animationAuthor.attachmentRigProfiles) {
+function installCanonicalCharacterRigProfilesV1537(target = animationAuthor.attachmentRigProfiles, savedCharacters = null) {
   if (!target) return 0;
   const characters = canonicalCharacterRigProfilesV1537(); // Runs the shared profiles through every current schema migration before replacing stale embedded snapshots.
-  const saved = target.characters || {};
-  const repaired = window.HOBUNJI_ATTACHMENT_RIG_MASTER_GUARD?.reconcileProfiles?.({ characters: saved, creatures: {} })?.characters || saved;
-  for (const [key, profile] of Object.entries(characters)) {
-    const authored = repaired[key]?.anchors?.shoulderPerch?.scale;
-    if (saved[key] && authored && ['x','y','z'].every(axis => Number.isFinite(Number(authored[axis])) && Number(authored[axis]) > 0)) {
-      profile.anchors.shoulderPerch.scale = { x: Number(authored.x), y: Number(authored.y), z: Number(authored.z) }; // Preserve separately authored perch multipliers, not obsolete coordinates.
+  if (savedCharacters) {
+    for (const [key, profile] of Object.entries(characters)) {
+      preserveFixedPerchScale(key, profile, savedCharacters[key]); // Use raw persisted edits, never obsolete embedded bootstrap defaults.
     }
   }
   target.characters = characters;
@@ -13437,7 +13442,7 @@ const baseImportAnimationProjectDataV1537 = importAnimationProjectData;
 importAnimationProjectData = async function(data, options = {}) {
   const result = await baseImportAnimationProjectDataV1537(data, options);
   if (options.fromAutosave) {
-    installCanonicalCharacterRigProfilesV1537(animationAuthor.attachmentRigProfiles); // Prevents old autosaves from reintroducing embedded pre-calibration character coordinates.
+    installCanonicalCharacterRigProfilesV1537(animationAuthor.attachmentRigProfiles, data?.attachmentRigProfiles?.characters); // Migrate only old coordinates; retain authored perch scale.
     for (const actor of animationAuthor.actors) if (actor.source?.type === 'npc') applyAttachmentRigProfileToActor(actor);
   }
   return result;
@@ -15212,9 +15217,23 @@ function reconcileShoulderGripPreviewV1548(kind, profile, originalGrip) {
         && reconciled?.groundOffsets) profile.groundOffsets = structuredCloneSafe(reconciled.groundOffsets);
   }
 }
+function preserveFixedPerchScale(key, outputProfile, sourceProfile) {
+  if (!outputProfile?.anchors?.shoulderPerch) return;
+  const canonical = window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters?.[key]; // Current species-specific fixed profile, including installed derived species.
+  if (!canonical?.anchors?.shoulderPerch) return;
+  const guard = window.HOBUNJI_ATTACHMENT_RIG_MASTER_GUARD;
+  const size = guard?.reconcileShoulderPerchScale?.(key, sourceProfile, canonical)
+    || canonical.anchors.shoulderPerch.scale;
+  outputProfile.anchors.shoulderPerch.scale = structuredCloneSafe(size);
+  if (sourceProfile?.shoulderPerchRule?.authoredScaleVersion === 1) {
+    outputProfile.shoulderPerchRule ||= {};
+    outputProfile.shoulderPerchRule.authoredScaleVersion = 1;
+  }
+}
 const baseNormalizedRigProfileLibraryV1548 = normalizedRigProfileLibrary;
 normalizedRigProfileLibrary = function(value = {}) {
   const output = baseNormalizedRigProfileLibraryV1548(value); // Reuse all existing schema/size migrations.
+  for (const [key, profile] of Object.entries(output.characters || {})) preserveFixedPerchScale(key, profile, value?.characters?.[key]);
   for (const [kind, profile] of Object.entries(output.creatures || {})) {
     reconcileShoulderGripPreviewV1548(kind, profile, value?.creatures?.[kind]?.anchors?.shoulderGrip);
   }
