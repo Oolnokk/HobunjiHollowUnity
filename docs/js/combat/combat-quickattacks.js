@@ -62,7 +62,7 @@
     }
     const animal = target._animalAttack; // Modular specials zero ordinary velocity and move through their cone-lunge owner.
     const animalStage = animal?.state?.stage; // A committed windup may already have a motion budget, but is not moving yet.
-    const animalMotion = animal?.approach || (animalStage === 'leap' || animalStage === 'lunge' || animal?.id === 'guardCharge' ? animal.state : null); // Guard Charge moves immediately and has no stage field.
+    const animalMotion = animal?.approach || (animalStage === 'leap' || animalStage === 'lunge' || animal?.id === 'guardCharge' || animal?.id === 'mootCharge' ? animal.state : null); // Both charges move immediately and have no stage field.
     if (animalMotion && !animalMotion.lungeContact && Number(animalMotion.lungeTraveledPx) < Number(animalMotion.lungeMaxDistancePx) && Number(animalMotion.lungeSpeedPxS) > 0 && Number.isFinite(animalMotion.lungeAngle)) {
       const speed = animalMotion.lungeSpeedPxS;
       vx = Math.cos(animalMotion.lungeAngle) * speed;

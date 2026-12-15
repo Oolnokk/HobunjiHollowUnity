@@ -142,6 +142,7 @@ async function run(){
       id:p.id,worldSize:p.worldSize,screenCenter:p.screenCenter,visible:p.visible,textureError:p.textureError,modelError:p.modelError
     }))}));
     assert.ok(pahu.built,'Pahu statue should construct: '+JSON.stringify(pahu));
+    assert.match(pahu.nativeAssembly?.source||'',/PNGPlaneAvatar native/,'Pahu must use the actual shared avatar assembly');
     const pahuHead=pahu.pieces.find(piece=>piece.id==='statue_head');
     const inkSurfaces=pahu.pieces.filter(piece=>piece.id==='statue_head'||piece.id==='statue_body');
     const cells=inkSurfaces.reduce((total,piece)=>total+(piece.surfaceCells||0),0);
@@ -208,6 +209,18 @@ async function run(){
       pieceBounds:pahu.pieces.map(p=>({id:p.id,worldSize:p.worldSize,visible:p.visible,screenCenter:p.screenCenter})),
       screenshot:'artifacts/statue-pahu.png'
     }));
+    // Exercise different portrait/leg proportions; require native source and noncollapsed geometry.
+    for(const [name,id] of [['Kzubug','kzubug'],['Surveyor Harkhanash','khannibarri_agent'],['Jubmir','jubmir']]){
+      const index=options.findIndex(option=>option.includes(name));
+      assert.ok(index>0,name+' must exist in NPC selector');
+      await page.selectOption('#npcSelect',{index});await page.click('#build');
+      await page.waitForFunction(expected=>{const d=window.__hobunjiStatueDebug?.();return (!d?.buildActive&&d?.builtNpcId===expected)||/Build failed/.test(document.getElementById('status')?.textContent||'');},id,{timeout:90000});
+      const d=await page.evaluate(()=>window.__hobunjiStatueDebug());
+      assert.equal(d.builtNpcId,id,JSON.stringify(d));
+      assert.match(d.nativeAssembly?.source||'',/PNGPlaneAvatar native/);
+      assert.ok(d.nativeAssembly.bodyScale.x>0&&d.nativeAssembly.bodyScale.y>0);
+      for(const kind of ['statue_body','statue_head'])assert.ok(d.pieces.find(p=>p.id===kind)?.worldSize?.[1]>.04,kind+' collapsed for '+name);
+    }
     await page.waitForFunction(()=>document.querySelector('#generateHero')?.disabled===false,
       null,{timeout:20000});
     await page.selectOption('#heroSpecies','mao-ao');

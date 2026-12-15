@@ -17,9 +17,11 @@
     }
     for(let i=start;i<end;i++){
       const src=index?index.getX(i):i;
-      let dst=seen.get(src);
+      // The gameplay skinned grid is non-indexed; UVs identify identical vertices within a face.
+      const key=index?src:uv.getX(src)+':'+uv.getY(src);
+      let dst=seen.get(key);
       if(dst===undefined){
-        dst=positions.length/3;seen.set(src,dst);
+        dst=positions.length/3;seen.set(key,dst);
         point.fromBufferAttribute(pos,src);
         if(mesh.isSkinnedMesh)boneTransform.call(mesh,src,point);
         point.applyMatrix4(mesh.matrixWorld).multiplyScalar(fit);
@@ -134,12 +136,18 @@
       const handPositions={},footPositions={};
       for(const side of ['left','right']){
         handPositions[side]=pointFor(hands?.group?.getObjectByName(side+'_hand_socket'));
-        footPositions[side]=pointFor(legs?.group?.getObjectByName(side+'_foot'));
+        const foot=pointFor(legs?.group?.getObjectByName(side+'_foot'));
+        // A temporary solver can still show its spherical fallback (center at contact radius).
+        // The exported GLB is bottom-anchored, so standing soles belong on the shared floor.
+        footPositions[side]=foot?{...foot,y:0}:null;
       }
-      const frame={modelWidth:u.portraitModelWidth,modelHeight:u.portraitModelHeight,placementRatio:u.portraitVerticalPlacementRatio,
+      const frame={modelWidth:u.portraitModelWidth,modelHeight:u.portraitModelHeight,limbModelHeight:u.limbModelHeight,placementRatio:u.portraitVerticalPlacementRatio,
         handAttachX:u.handAttachX,handAttachY:u.handAttachY,speciesId:u.speciesId||speciesId,childHeadFactor:child?.headFactor||1,rigNeckAvailable:!!skin};
       return {frame,faces,fit,bodyCenterY:(model.position.y+(u.portraitAssembly?.position.y||0))*floor.scale.y*fit,
         bodyScale:{x:floor.scale.x,y:floor.scale.y,z:floor.scale.z},handPositions,footPositions,
+        worldScale:Number(state?.worldVisualScale)||1,handEffectiveScale:hands?.getDebug?.().effectiveScale||null,
+        handAxes:scale.partScaleAxesFor?.(speciesId,gender,'hand'),footAxes:scale.partScaleAxesFor?.(speciesId,gender,'foot'),
+        restStance:legs?.getRestStance?.()||null,
         legOffset:Number(u.hobunjiLegLengthPortraitOffsetY)||0,legLengthRatio:legs?.legLengthMultiplier??null,
         hasHands:!!hands,hasLegs:!!legs,source:skin?'PNGPlaneAvatar native skinned portrait':'PNGPlaneAvatar native rigid portrait'};
     }finally{hands?.dispose?.();legs?.dispose?.();floor.remove(model);avatar.disposeAvatarModel(model);}
