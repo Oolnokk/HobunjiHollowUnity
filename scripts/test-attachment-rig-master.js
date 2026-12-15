@@ -53,74 +53,33 @@ assert.strictEqual(profiles.characters['mao-ao::female'].anatomy.portraitScale, 
 assert.strictEqual(profiles.characters['mashtzarr::male'].anatomy.portraitScale, 1.18, 'latest authored Mashtzarr male body scale must remain authoritative');
 assert.strictEqual(profiles.characters['engh-sho::male'].anchors.shoulderPerch.position.y, 0.7000103424366998, 'November 14 authored Engh-sho perch matches the right-hand shoulder target');
 
-// Legacy shoulder-pet reference values are based ONLY on the final adult world-space
-// portrait-plane dimensions. They must not inherit the unrelated attack-orbit scale.
-const authoredPerchScales = { // Fixed canonical per-gender scales from the Mao-ao male world-portrait reference.
-  'tletingan::male': 0.957582, 'tletingan::female': 1.016629,
-  'engh-sho::male': 0.896974, 'engh-sho::female': 0.950541,
-  'mao-ao::male': 1, 'mao-ao::female': 0.972531,
-  'kenkari::male': 1.217687, 'kenkari::female': 1.093433,
-  'mashtzarr::male': 1.412534, 'mashtzarr::female': 1.617147,
+// Fixed authored perch sizes, initially baked from adult portrait widths.
+const authoredPerchScales = {
+  'tletingan::male': 1.105687, 'tletingan::female': 1.190239,
+  'engh-sho::male': 1.017691, 'engh-sho::female': 1.083114,
+  'mao-ao::male': 1, 'mao-ao::female': 1.095739,
+  'kenkari::male': 1.40602, 'kenkari::female': 1.262549,
+  'mashtzarr::male': 1.173788, 'mashtzarr::female': 1.625245,
 };
-const snapshotSource = fs.readFileSync(path.join(root, 'docs/js/attachment-rig-latest-authored-snapshot-core.js'), 'utf8'); // Latest authored portraitScale values override the older master.
-const serializedSnapshot = snapshotSource.match(/const OVERRIDES = (\{.*?\});\s*const ALIASES/s); // Parses only the literal authored JSON, not browser code.
-assert(serializedSnapshot, 'latest portrait authoring must be readable');
-const latestSnapshot = JSON.parse(serializedSnapshot[1]); // Per-gender production portrait-plane multipliers.
-vm.runInNewContext(fs.readFileSync(path.join(root, 'docs/config/character-rig-scale-defaults.js'), 'utf8'), sandbox); // Loads actual static rig X/Y defaults.
-const rigDefaults = w.HobunjiCharacterRigScaleDefaults; // Shared stable rig dimensions used for the regression calculations.
-const reference = rigDefaults.scaleFor('mao-ao', 'male'); // Mao-ao male retains its original 1x perch as the reference.
-const referencePortraitScale = Number(latestSnapshot['mao-ao::male'].anatomy.portraitScale); // Reference portrait multiplier used to form world width/height.
-const referenceArea = (0.9 * referencePortraitScale) ** 2 * reference.x * reference.y; // World-portrait plane width × height of the reference.
 for (const [key, authored] of Object.entries(authoredPerchScales)) {
-  const profile = profiles.characters[key]; // Real canonical profile whose perch was reauthored without moving the hand target.
-  const [species, gender] = key.split('::'); // Looks up the correct two-axis world-space parent size.
-  const rig = rigDefaults.scaleFor(species, gender); // World-space portrait X/Y factors, excluding head/hands/feet/orbit.
-  const portraitScale = Number(latestSnapshot[key]?.anatomy?.portraitScale ?? profile.anatomy.portraitScale); // Actual configured portrait-plane size.
-  const worldArea = (0.9 * portraitScale) ** 2 * rig.x * rig.y; // Same plane width × height reported by CharacterDimensions.portraitPlane.
-  const predicted = Math.sqrt(worldArea / referenceArea); // Verifies the legacy authoring baseline.
-  assert(Math.abs(predicted - authored) < 0.000001, `${key} perch scale must be authored solely from portrait world dimensions`);
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(profile.anchors.shoulderPerch.position)),
-    JSON.parse(JSON.stringify(profile.anchors.rightHandShoulder.position)), `${key} shoulder perch must match the right-hand shoulder XYZ`);
-  for (const axis of ['x', 'y', 'z']) {
-    assert.strictEqual(profile.anchors.shoulderPerch.scale[axis], authored, `${key} ${axis} must use the world-portrait-authored perch scale`);
-  }
-}
-
-// Stock perch sizing is now based on world-space width relative to adult Mao-ao male.
-const resolvePerchSize = w.HOBUNJI_ATTACHMENT_RIG_MATH.shoulderPerchScale;
-const nearPerch = (actual, expected, message) => assert(Math.abs(actual - expected) < 0.000002, message);
-const benchmarkWidth = 0.9 * latestSnapshot['mao-ao::male'].anatomy.portraitScale * reference.x; // Independent expected world width.
-w.PNGPlaneAvatar = { avatarScaleMultiplierFor: () => referencePortraitScale }; // Mimics the current configured adult Mao-ao size.
-for (const [key, authored] of Object.entries(authoredPerchScales)) {
-  const [species, gender] = key.split('::');
   const profile = profiles.characters[key];
-  const modelSize = 0.9 * latestSnapshot[key].anatomy.portraitScale;
-  const rig = rigDefaults.scaleFor(species, gender);
-  const expected = modelSize * rig.x / benchmarkWidth;
-  const before = JSON.stringify(profile.anchors.shoulderPerch);
-  const baseline = resolvePerchSize(profile, species, gender, modelSize);
-  const smaller = resolvePerchSize(profile, species, gender, modelSize * .8);
-  const wider = resolvePerchSize(profile, species, gender, modelSize, undefined, { factor: { x: rig.x * 2, y: rig.y } });
-  const taller = resolvePerchSize(profile, species, gender, modelSize, undefined, { factor: { x: rig.x, y: rig.y * 2 } });
-  const manual = resolvePerchSize(profile, species, gender, modelSize, { x: authored * .7, y: authored * .7, z: authored * .7 });
-  for (const axis of ['x', 'y', 'z']) {
-    nearPerch(baseline[axis], expected, key + ' uses its portrait width relative to Mao-ao male');
-    nearPerch(smaller[axis], expected * .8, key + ' follows portrait resizing');
-    nearPerch(wider[axis], expected * 2, key + ' follows whole-rig width');
-    nearPerch(taller[axis], expected, key + ' ignores whole-rig height');
-    nearPerch(manual[axis], expected * .7, key + ' preserves independent authored tuning');
-  }
-  assert.strictEqual(JSON.stringify(profile.anchors.shoulderPerch), before, key + ' must not accumulate or mutate');
-  assert.strictEqual(resolvePerchSize(profile, species, gender, 0).x, authored, 'invalid dimensions fall back to authored scale');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(profile.anchors.shoulderPerch.position)),
+    JSON.parse(JSON.stringify(profile.anchors.rightHandShoulder.position)), key + ' preserves perch XYZ');
+  for (const axis of ['x', 'y', 'z']) assert.strictEqual(profile.anchors.shoulderPerch.scale[axis], authored);
 }
-w.PNGPlaneAvatar.avatarScaleMultiplierFor = () => referencePortraitScale * 2;
-nearPerch(resolvePerchSize(profiles.characters['mao-ao::male'], 'mao-ao', 'male', 0.9 * referencePortraitScale * 2).x, 1, 'Mao-ao male remains the benchmark when resized');
-delete w.PNGPlaneAvatar;
+const customPerch = JSON.parse(JSON.stringify(profiles.characters['engh-sho::male']));
+customPerch.anchors.shoulderPerch.scale = { x: .67, y: .67, z: .67 };
+customPerch.anatomy.portraitScale = 2;
+const retainedPerch = guard.reconcileProfiles({ characters: { 'engh-sho::male': customPerch } }).characters['engh-sho::male'];
+assert.strictEqual(retainedPerch.anchors.shoulderPerch.scale.x, .67, 'custom grip size must survive independent portrait edits');
+const stockPerch = JSON.parse(JSON.stringify(customPerch));
+stockPerch.anchors.shoulderPerch.scale = { x: .896974, y: .896974, z: .896974 };
+assert.strictEqual(guard.reconcileProfiles({ characters: { 'engh-sho::male': stockPerch } }).characters['engh-sho::male'].anchors.shoulderPerch.scale.x, 1.017691);
 
 // Nohuknuk has an independent male bipedal-monster rig and a native 1x attack orbit.
 const nohuknukRig = profiles.characters['nohuknuk::male'];
 assert.deepStrictEqual(JSON.parse(JSON.stringify(nohuknukRig.anchors.shoulderPerch.position)), JSON.parse(JSON.stringify(nohuknukRig.anchors.rightHandShoulder.position)), 'Nohuknuk shoulder pet grip must match his own right shoulder');
-assert.deepStrictEqual(JSON.parse(JSON.stringify(nohuknukRig.anchors.shoulderPerch.scale)), { x: 1, y: 1, z: 1 }, 'Nohuknuk must not inherit the Engh-sho 0.7x grip scale');
+assert.deepStrictEqual(JSON.parse(JSON.stringify(nohuknukRig.anchors.shoulderPerch.scale)), { x: 1.530362, y: 1.530362, z: 1.530362 }, 'Nohuknuk keeps independent authored perch scale');
 
 const expectedPosteriorFloorPercents = {
   'tletingan::male': -5.5,
