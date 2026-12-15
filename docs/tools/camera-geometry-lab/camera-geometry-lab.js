@@ -220,7 +220,7 @@
       const wantsFragment=!wantsWing&&el('labStencil').checked&&el('labMaskMethod').value==='fragment';
       const enabled=el('labEnabled').checked&&!wantsFragment&&!wantsWing,restore=[]; // Compare with original geometry, never double-mask a deformed wing.
       const diagnostics=[]; // Per-frame values are only shown at the existing throttled status update.
-      let geometryCount=0;
+      let geometryCount=0,wingReport=null; // Capture the actual proxy before the finally block removes it.
       configureShared(s,enabled);
       const portraitMaterials=new Map(); // Restore the original color/depth flags after every isolated draw.
       const priorStencil=avatar.userData.hobunjiPreviewDisableOverwearStencil;
@@ -250,6 +250,7 @@
         draw(); // Shoulder tilt and far wing are applied inside the draw by the shared module, over this pose.
         lastDrawCalls=renderer?.info?.render?.calls??0;
         lastCpuMs=performance.now()-start;
+        if(wantsWing&&lastWingResult.active&&now-lastStatus>200)wingReport=articulated.inspect();
         lastMethod=wantsWing?(lastWingResult.active?(articulate?(flatten?'combined':'articulated'):'contour'):'wing pending'):lastMaskResult.active?'fragment':el('labStencil').checked?'stencil':'off';
         const old=cpuAverages.get(lastMethod);cpuAverages.set(lastMethod,old===undefined?lastCpuMs:old*.9+lastCpuMs*.1);
       }finally{
@@ -266,14 +267,16 @@
       if(rig&&now-lastStatus>200){ // Inspect the actual CPU vertex buffers even with all experiments disabled.
         const module=shared(),hand=rig.getDebug?.(),dbg=hand?.cameraGeometry;
         const vertices=module?.inspectWingVertices?.(rig);
-        if(wantsWing)diagnostics.push('Experimental wing: '+lastWingResult.reason+' · source GLB unchanged');
-        diagnostics.push('Overwear mask: '+lastMethod.toUpperCase()+' · '+(wantsFragment?lastMaskResult.reason:'mask '+(hand?.overwearOcclusion?.status||'none'))+' · stencil draws total '+(hand?.overwearOcclusion?.maskedDraws??0));
+        if(wantsWing)diagnostics.push('Experimental wing: '+lastWingResult.reason+' · source GLB unchanged (proxy diagnostics below)');
+        diagnostics.push('Comparison mode: '+lastMethod.toUpperCase()+' · '+(wantsFragment?lastMaskResult.reason:'mask '+(hand?.overwearOcclusion?.status||'none'))+' · stencil draws total '+(hand?.overwearOcclusion?.maskedDraws??0));
         diagnostics.push('Draw submissions: '+lastDrawCalls+' scene + '+lastMaskResult.calls+' mask = '+(lastDrawCalls+lastMaskResult.calls)+' · CPU '+lastCpuMs.toFixed(2)+' ms');
         diagnostics.push('CPU rolling averages: '+['stencil','fragment','contour','articulated','combined','off'].map(k=>k+' '+(cpuAverages.has(k)?cpuAverages.get(k).toFixed(2)+' ms':'—')).join(' | '));
         diagnostics.push('Portrait color/depth: '+(el('labPortrait').checked?'ON':'OFF')+' · bicep bypass threshold '+(100*(module?.getSettings?.()?.bicepThresholdRatio??0)).toFixed(0)+'%');
         for(const side of ['left','right']){
           const v=vertices?.[side],ratio=dbg?.retractingBicepRatio?.[side];
-          diagnostics.push(side.toUpperCase()+': '+(v?v.changed+'/'+v.total+' vertices changed · max Δ '+v.maxDelta.toFixed(6):'no wing buffer')+
+          const w=wingReport?.[side];
+          if(w)diagnostics.push(side.toUpperCase()+' PROXY: '+w.vertices+' indexed wing vertices · '+w.skinned+' moved by bones · '+w.flattened+' predicted flattened · '+w.protectedTips+' protected tips · shader hooks '+w.shaderHooks+' · unsupported '+w.unsupported);
+          diagnostics.push(side.toUpperCase()+' SOURCE: '+(v?v.changed+'/'+v.total+' vertices changed · max Δ '+v.maxDelta.toFixed(6):'no wing buffer')+
             ' · tilt '+(dbg?.tilt?.[side]??0).toFixed(2)+'° · bicep '+(Number.isFinite(ratio)?(100*ratio).toFixed(1)+'%':'n/a')+
             (dbg?.bicepSuppressed?.[side]?' (bypassed)':'')+(dbg?.free?.[side]===false?' · gripping':''));
         }

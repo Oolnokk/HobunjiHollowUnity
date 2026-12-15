@@ -400,6 +400,12 @@ import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 window.HeldGroundPose?.configurePreview?.(THREE); // Same solver as the game, with the editor's actual grid floor.
 
 const $ = id => document.getElementById(id);
+$('kenkariGeometryMode').addEventListener('change', () => {
+  const mode = $('kenkariGeometryMode').value; // Local visualization only; never persisted in animation data.
+  window.HobunjiCameraRelativeHandGeometry?.configure({ enabled: mode !== 'off', wing: { mode: mode === 'band' ? 'band' : 'overwear' } });
+  updateKenkariGeometryStatus(performance.now(), true);
+});
+
 const logLines = [];
 function logDebug(msg){ const line = `[${new Date().toLocaleTimeString()}] ${msg}`; logLines.unshift(line); if(logLines.length>180)logLines.pop(); $('logBody').innerHTML = logLines.map(l=>`<div class="logLine">${escapeHtml(l).replace(/fallback/gi, m => `<span style="color:#f87171;font-weight:bold">${m}</span>`)}</div>`).join(''); console.log(line); }
 function setDebug(msg){ $('debug').textContent = msg || ''; }
@@ -950,11 +956,6 @@ function updateKenkariGeometryStatus(now, force = false) {
   };
   status.textContent = sideLabel('left') + ' | ' + sideLabel('right') + ' | threshold ' + (100 * settings.bicepThresholdRatio).toFixed(0) + '% · wing meshes ' + d.wings + ' · overwear ' + d.status;
 }
-$('kenkariGeometryMode').addEventListener('change', () => {
-  const mode = $('kenkariGeometryMode').value; // Local visualization only; never persisted in animation data.
-  window.HobunjiCameraRelativeHandGeometry?.configure({ enabled: mode !== 'off', wing: { mode: mode === 'band' ? 'band' : 'overwear' } });
-  updateKenkariGeometryStatus(performance.now(), true);
-});
 
 function refreshPreviewDebug() {
   const shoulder = shoulderRestPreviewSnapshot(); // Optional until a Heavy stance has been selected.

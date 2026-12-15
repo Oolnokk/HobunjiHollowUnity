@@ -16,21 +16,37 @@
   // feather tips are farther from it, independent of the animated pose or mirror.
   // Normalize by local wing width, with a global floor so narrow cuffs/caps
   // do not accidentally classify their entire cross section as loose feathers.
-  function sleeveDistances(position,axis){
+  function usedVertices(position,index){
+    if(!index)return Array.from({length:position.count},(_,i)=>i);
+    return [...new Set(Array.from(index.array))]; // GLTF primitives may share the entire POSITION accessor.
+  }
+  function isSleevePrimitive(position,axis,origin,used){
+    const length=Math.hypot(axis.x,axis.y,axis.z);
+    if(length<1e-8)return false;
+    // Classify by the actual indexed geometry reaching toward the proximal cap.
+    // Material names are not reliable: the shipped parrot sleeve is in slot 1.
+    let far=0;
+    for(const i of used){
+      const t=((position.getX(i)-origin.x)*axis.x+(position.getY(i)-origin.y)*axis.y+(position.getZ(i)-origin.z)*axis.z)/(length*length);
+      if(t>.65)far++;
+    }
+    return far>0;
+  }
+  function sleeveDistances(position,axis,used=usedVertices(position),origin={x:0,y:0,z:0}){
     const length=Math.hypot(axis.x,axis.y,axis.z);
     const values=new Float32Array(position.count); // Cached rest-space attribute; no per-frame vertex work.
     if(length<1e-8)return values;
     const dx=axis.x/length,dy=axis.y/length,dz=axis.z/length;
     const bins=new Float32Array(16),vertexBins=new Uint8Array(position.count);
     let max=0;
-    for(let i=0;i<position.count;i++){
-      const x=position.getX(i),y=position.getY(i),z=position.getZ(i);
+    for(const i of used){
+      const x=position.getX(i)-origin.x,y=position.getY(i)-origin.y,z=position.getZ(i)-origin.z;
       const along=x*dx+y*dy+z*dz;
       const radius=Math.hypot(x-dx*along,y-dy*along,z-dz*along);
       const bin=clamp(Math.floor(along/length*bins.length),0,bins.length-1);
       values[i]=radius;vertexBins[i]=bin;bins[bin]=Math.max(bins[bin],radius);max=Math.max(max,radius);
     }
-    for(let i=0;i<values.length;i++){
+    for(const i of used){
       const b=vertexBins[i];
       const width=Math.max(max*.35,bins[b],bins[Math.max(0,b-1)],bins[Math.min(bins.length-1,b+1)],1e-8);
       values[i]=clamp(values[i]/width,0,1);
@@ -117,10 +133,11 @@
       if(!clone||!cap)return null;
       socket.updateWorldMatrix(true,true);
       inverse.copy(socket.matrixWorld).invert();
-      const axis=new THREE.Vector3(cap.x,cap.y,cap.z).applyMatrix4(clone.matrixWorld).applyMatrix4(inverse);
+      const origin=new THREE.Vector3().applyMatrix4(clone.matrixWorld).applyMatrix4(inverse); // The GLB palm origin includes live calibration translation.
+      const axis=new THREE.Vector3(cap.x,cap.y,cap.z).applyMatrix4(clone.matrixWorld).applyMatrix4(inverse).sub(origin);
       if(axis.lengthSq()<1e-8)return null;
       const group=new THREE.Group();group.name='LabArticulatedWing'; // Detached until prepare succeeds.
-      const rec={socket,visual,group,axis,parts:[],length:axis.length()};
+      const rec={socket,visual,group,origin,axis,parts:[],length:axis.length()};
       const direction=axis.clone().normalize(),restQ=new THREE.Quaternion().setFromUnitVectors(up,direction);
       visual.traverse(src=>{
         if(!src.isMesh||!src.geometry?.attributes?.position||src.isSkinnedMesh)return;
@@ -128,24 +145,25 @@
         relative.multiplyMatrices(inverse,src.matrixWorld);
         const geometry=src.geometry.clone();geometry.applyMatrix4(relative);
         const position=geometry.attributes.position,indices=new Uint16Array(position.count*4),weights=new Float32Array(position.count*4);
-        const wing=src.userData?.hobunjiPortraitOccludedWingLayer===true;
+        const used=usedVertices(position,geometry.index);
+        const wing=isSleevePrimitive(position,axis,origin,used);
         for(let i=0;i<position.count;i++){
-          tmp.fromBufferAttribute(position,i);
+          tmp.fromBufferAttribute(position,i).sub(origin);
           const w=weightsAt(tmp.dot(direction)/rec.length,!wing);
           indices.set([0,1,2,0],i*4);weights.set([w[0],w[1],w[2],0],i*4);
         }
         geometry.setAttribute('skinIndex',new THREE.BufferAttribute(indices,4));
         geometry.setAttribute('skinWeight',new THREE.BufferAttribute(weights,4));
-        if(wing)geometry.setAttribute('hobunjiSleeveDistance',new THREE.BufferAttribute(sleeveDistances(position,axis),1));
+        if(wing)geometry.setAttribute('hobunjiSleeveDistance',new THREE.BufferAttribute(sleeveDistances(position,axis,used,origin),1));
         const uniforms={hobunjiClothContour:{value:null},hobunjiWingToPlane:{value:new THREE.Matrix4()},hobunjiPlaneToWing:{value:new THREE.Matrix4()},hobunjiPortraitSize:{value:new THREE.Vector2(1,1)},hobunjiFlattenEnabled:{value:0},hobunjiFlattenFeather:{value:.035},hobunjiFlattenSide:{value:1},hobunjiFlattenBothSides:{value:0},hobunjiFlattenClearance:{value:.006},hobunjiSleeveCoverage:{value:.7}};
-        let shaderReady=true;
+        let shaderReady=true,shaderHookCalled=false;
         const materials=[].concat(src.material||[]).map(m=>{
           const out=m.clone();out.skinning=true;
           if(wing){
             // Own shader variant on this proxy only; original material is not patched.
             const before=out.onBeforeCompile,cache=out.customProgramCacheKey;
-            out.onBeforeCompile=function(shader,renderer){before?.call(this,shader,renderer);if(!patchFlattenShader(shader,uniforms)){shaderReady=false;uniforms.hobunjiFlattenEnabled.value=0;}};
-            out.customProgramCacheKey=function(){return (cache?.call(this)||'')+'|lab-wing-contour-v5';};
+            out.onBeforeCompile=function(shader,renderer){before?.call(this,shader,renderer);shaderHookCalled=true;if(!patchFlattenShader(shader,uniforms)){shaderReady=false;uniforms.hobunjiFlattenEnabled.value=0;}};
+            out.customProgramCacheKey=function(){return (cache?.call(this)||'')+'|lab-wing-contour-v6';};
           }
           return out;
         });
@@ -155,12 +173,12 @@
         const bones=[new THREE.Bone(),new THREE.Bone(),new THREE.Bone()];
         // Independent bone transforms (linear blend skinning); their endpoints meet at the elbow.
         bones[0].name='grip';bones[1].name='forewing';bones[2].name='upperwing';
-        bones[1].position.copy(axis).multiplyScalar(.12);bones[2].position.copy(axis).multiplyScalar(.5);
+        bones[0].position.copy(origin);bones[1].position.copy(axis).multiplyScalar(.12).add(origin);bones[2].position.copy(axis).multiplyScalar(.5).add(origin);
         for(const bone of bones){bone.quaternion.copy(restQ);mesh.add(bone);}
         mesh.updateMatrixWorld(true);
         mesh.bind(new THREE.Skeleton(bones),new THREE.Matrix4()); // Bind in detached grip-local space.
         group.add(mesh);
-        rec.parts.push({src,mesh,bones,uniforms,wing,shaderReady:()=>shaderReady,restQ});
+        rec.parts.push({src,mesh,bones,uniforms,wing,used,shaderReady:()=>shaderReady,shaderHookCalled:()=>shaderHookCalled,restQ});
       });
       if(!rec.parts.some(p=>p.wing)){releaseSide(rec);return null;}
       return rec;
@@ -228,14 +246,14 @@
         if(rec?.visual!==visual){if(rec)releaseSide(rec);sides.delete(side);rec=buildSide(socket,visual);if(rec)sides.set(side,rec);}
         if(!rec)return {active:false,reason:'GLB auto-weighting unavailable'};
         socket.updateWorldMatrix(true,false);
-        start.copy(rec.axis).multiplyScalar(.12);
+        start.copy(rec.axis).multiplyScalar(.12).add(rec.origin);
         if(articulate){
           if(!rig.copySolvedShoulderForPreview?.(side,end))return {active:false,reason:'Waiting for live anatomical solve'};
           rig.parent.localToWorld(end);socket.worldToLocal(end);
           if(rig.elbowPositionLocal?.(side,pole)){rig.parent.localToWorld(pole);socket.worldToLocal(pole);}
           else pole.copy(rec.axis);
           solveElbow(THREE,start,end,pole,rec.length*.88,elbow);
-        }else{end.copy(rec.axis);elbow.copy(rec.axis).multiplyScalar(.5);}
+        }else{end.copy(rec.axis).add(rec.origin);elbow.copy(rec.axis).multiplyScalar(.5).add(rec.origin);}
         for(const part of rec.parts){
           const {bones,restQ,uniforms:u}=part;
           setBone(bones[1],start,elbow,rec.length*.38,restQ);
@@ -261,7 +279,41 @@
       for(const [mesh,visible] of hidden)mesh.visible=visible;hidden.length=0;
       for(const group of active)group.removeFromParent();active.length=0;
     }
-    return {prepare,finish,dispose:clear};
+    // Read the actual drawn proxy's skin matrices and the same contour/weights
+    // the shader consumes. Only called on the lab's throttled diagnostics tick.
+    function inspect(){
+      const result={left:null,right:null};
+      for(const [side,rec] of sides){
+        if(!active.includes(rec.group))continue;
+        const report={vertices:0,skinned:0,flattened:0,protectedTips:0,shaderHooks:0,unsupported:0};
+        for(const part of rec.parts){
+          if(!part.wing||!part.mesh.visible)continue;
+          const {mesh,uniforms:u}=part,p=mesh.geometry.attributes.position,d=mesh.geometry.attributes.hobunjiSleeveDistance;
+          const original=new THREE.Vector3(),posed=new THREE.Vector3(); // Reused across the diagnostic scan only.
+          const data=u.hobunjiClothContour.value?.image?.data;
+          if(part.shaderHookCalled())report.shaderHooks++;
+          if(!part.shaderReady())report.unsupported++;
+          for(const i of part.used){
+            report.vertices++;original.fromBufferAttribute(p,i);posed.copy(original);
+            mesh.applyBoneTransform(i,posed);
+            if(posed.distanceToSquared(original)>1e-10)report.skinned++;
+            const sleeve=sleeveWeight(d.getX(i),u.hobunjiSleeveCoverage.value);
+            if(sleeve===0)report.protectedTips++;
+            if(!data||u.hobunjiFlattenEnabled.value<.5||sleeve===0)continue;
+            posed.applyMatrix4(u.hobunjiWingToPlane.value);
+            const x=posed.x/u.hobunjiPortraitSize.value.x+.5;
+            if(x<0||x>1||(!u.hobunjiFlattenBothSides.value&&posed.z*u.hobunjiFlattenSide.value<=0))continue;
+            const j=clamp(Math.floor(x*contourWidth),0,contourWidth-1)*4;
+            const hem=(data[j]/255-.5)*u.hobunjiPortraitSize.value.y;
+            const w=sleeve*data[j+3]/255*smooth((posed.y-hem)/u.hobunjiFlattenFeather.value);
+            if(w*Math.abs(posed.z+u.hobunjiFlattenSide.value*u.hobunjiFlattenClearance.value)>1e-6)report.flattened++;
+          }
+        }
+        result[side]=report;
+      }
+      return result;
+    }
+    return {prepare,finish,inspect,dispose:clear};
   }
-  global.HobunjiArticulatedWingPreview={create,weightsAt,lowerContour,solveElbow,patchFlattenShader,visibleFace,faceSign,flattenBothSides,sleeveDistances,sleeveWeight};
+  global.HobunjiArticulatedWingPreview={create,weightsAt,lowerContour,solveElbow,patchFlattenShader,visibleFace,faceSign,flattenBothSides,sleeveDistances,sleeveWeight,usedVertices,isSleevePrimitive};
 })(typeof window==='undefined'?globalThis:window);

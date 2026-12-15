@@ -13,7 +13,26 @@ assert.equal(PRESETS.tilt.wing,false);assert.equal(PRESETS.deform.shoulder,false
 assert.equal(PRESETS.combined.articulate,true);assert.equal(PRESETS.combined.flatten,true);assert.equal(PRESETS.combined.mask,false);
 vm.runInNewContext(fs.readFileSync('docs/tools/camera-geometry-lab/articulated-wing-preview.js','utf8'),sandbox);
 {
-  const {weightsAt,lowerContour,patchFlattenShader,visibleFace,faceSign,flattenBothSides,sleeveDistances,sleeveWeight}=sandbox.window.HobunjiArticulatedWingPreview;
+  const {weightsAt,lowerContour,patchFlattenShader,visibleFace,faceSign,flattenBothSides,sleeveDistances,sleeveWeight,usedVertices,isSleevePrimitive}=sandbox.window.HobunjiArticulatedWingPreview;
+  // Test the shipped GLB, not only synthetic examples. Both materials use
+  // the same position accessor, but their indices reference different regions.
+  const bytes=fs.readFileSync('docs/assets/models/hands/hand_parrot.glb');
+  const jsonLength=bytes.readUInt32LE(12),glb=JSON.parse(bytes.subarray(20,20+jsonLength).toString('utf8'));
+  const bin=28+jsonLength;
+  function accessor(id){
+    const a=glb.accessors[id],v=glb.bufferViews[a.bufferView],offset=bin+(v.byteOffset||0)+(a.byteOffset||0);
+    return {a,offset};
+  }
+  const axis={x:.07548,y:3.21670,z:-.45405},origin={x:0,y:0,z:0};
+  const results=glb.meshes[0].primitives.map(primitive=>{
+    const {a,offset}=accessor(primitive.attributes.POSITION);
+    const p={count:a.count,getX:i=>bytes.readFloatLE(offset+i*12),getY:i=>bytes.readFloatLE(offset+i*12+4),getZ:i=>bytes.readFloatLE(offset+i*12+8)};
+    const idx=accessor(primitive.indices),indices=Array.from({length:idx.a.count},(_,i)=>bytes.readUInt16LE(idx.offset+i*2));
+    const used=usedVertices(p,{array:indices}),wing=isSleevePrimitive(p,axis,origin,used),distances=sleeveDistances(p,axis,used,origin);
+    return {wing,protected:used.filter(i=>sleeveWeight(distances[i])===0).length,affected:used.filter(i=>sleeveWeight(distances[i])>.5).length};
+  });
+  assert.equal(results.filter(r=>r.wing).length,1,'only the real sleeve primitive is rigged');
+  assert(results[1].wing&&results[1].protected>0&&results[1].affected>0,'real sleeve has both protected tips and deformable edge');
   // Points at the arm axis, middle of the sleeve and lowest droop, at the same
   // longitudinal location, must not be confused with upper/lower arm segments.
   const points=[[0,.5,0],[.25,.5,0],[1,.5,0]];
