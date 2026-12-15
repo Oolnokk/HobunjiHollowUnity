@@ -23,9 +23,10 @@ class Element {
 let current = 'tletingan'; // Simulates onboarding-core's authoritative current identity.
 let coreClicks = 0; // Detects missing or duplicate state transitions.
 const family = new Element(); // Top-level Slagothim family indicator.
-const cores = Object.fromEntries(['tletingan', 'nuhongan', 'longoran'].map(id => [id, { classList: { contains: () => current === id }, click() { current = id; coreClicks++; } }])); // Real core selection stand-ins.
-const group = { parentElement: { querySelector: () => null }, querySelector(selector) { return selector.includes('ob-family') ? family : cores[selector.match(/="([^"]+)"/)?.[1]]; }, after(details) { this.details = details; } }; // The rebuilt panel is nested beneath the creator card.
-const context = { document: { createElement: () => new Element() }, activeCoreSpecies: () => current, LORE: { slagothim: { label: 'Slagothim', text: '' }, tletingan: { label: 'Tletingan', text: '' }, nuhongan: { label: 'Nuhongan', text: '' }, longoran: { label: 'Longoran', text: '' } }, speciesDescriptionHtml: entry => entry?.label || '' }; // Only external dependencies of the UI owner.
+const kenkariFamily = new Element(); // Independent Kenkari family indicator.
+const cores = Object.fromEntries(['tletingan', 'nuhongan', 'longoran', 'kenkari', 'rakakoan'].map(id => [id, { classList: { contains: () => current === id }, click() { current = id; coreClicks++; } }])); // Real core selection stand-ins.
+const group = { parentElement: { querySelector: () => null }, querySelector(selector) { return selector.includes('ob-family') ? (selector.includes('kenkari') ? kenkariFamily : family) : cores[selector.match(/="([^"]+)"/)?.[1]]; }, after(details) { this.details = details; } }; // The rebuilt panel is nested beneath the creator card.
+const context = { document: { createElement: () => new Element() }, activeCoreSpecies: () => current, LORE: { slagothim: { label: 'Slagothim', text: '' }, tletingan: { label: 'Tletingan', text: '' }, nuhongan: { label: 'Nuhongan', text: '' }, longoran: { label: 'Longoran', text: '' }, kenkari: { label: 'Kenkari', text: '' }, rakakoan: { label: "Rakako'an", text: '' } }, speciesDescriptionHtml: entry => entry?.label || '' }; // Only external dependencies of the UI owner.
 vm.createContext(context);
 vm.runInContext('let familyOpen = false;\n' + source.slice(source.indexOf('  function renderSpeciesDetails('), source.indexOf('  function enhanceSpeciesWorkflow(')), context);
 const render = () => { context.renderSpeciesDetails({}, group, cores.tletingan); return group.details.child; }; // Runs the actual family renderer after each core state transition.
@@ -49,6 +50,29 @@ assert.equal(coreClicks, 3);
 for (let index = 0; index < 3; index++) assert.equal(render().buttons.find(button => button.dataset.obSubspecies === 'nuhongan').disabled, false);
 delete cores.nuhongan;
 assert.equal(render().buttons.find(button => button.dataset.obSubspecies === 'nuhongan').disabled, true, 'missing core species must not create a clickable dead end');
+
+current = 'kenkari';
+panel = render();
+assert.match(panel.html, />Culture</);
+assert.match(panel.html, />Islander</);
+assert.equal(kenkariFamily.active, true);
+assert.equal(family.active, false);
+assert.equal(panel.buttons.find(button => button.dataset.obSubspecies === 'kenkari').active, true);
+panel.buttons.find(button => button.dataset.obSubspecies === 'rakakoan').click();
+assert.equal(current, 'rakakoan');
+assert.equal(coreClicks, 4);
+panel = render();
+assert.equal(panel.buttons.find(button => button.dataset.obSubspecies === 'rakakoan').active, true);
+panel.buttons.find(button => button.dataset.obSubspecies === 'kenkari').click();
+assert.equal(current, 'kenkari');
+assert.equal(coreClicks, 5);
+cores.rakakoan.disabled = true;
+assert.equal(render().buttons.find(button => button.dataset.obSubspecies === 'rakakoan').disabled, true);
+delete cores.rakakoan;
+assert.equal(render().buttons.find(button => button.dataset.obSubspecies === 'rakakoan').disabled, true);
+current = 'longoran';
+assert.match(render().html, /Slagothim subspecies/);
+assert.equal(kenkariFamily.active, false);
 
 class Vector3 {
   constructor(x = 0, y = 0, z = 0) { Object.assign(this, { x, y, z }); }
