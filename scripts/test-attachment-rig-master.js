@@ -75,6 +75,12 @@ assert.strictEqual(retainedPerch.anchors.shoulderPerch.scale.x, .67, 'custom gri
 const stockPerch = JSON.parse(JSON.stringify(customPerch));
 stockPerch.anchors.shoulderPerch.scale = { x: .896974, y: .896974, z: .896974 };
 assert.strictEqual(guard.reconcileProfiles({ characters: { 'engh-sho::male': stockPerch } }).characters['engh-sho::male'].anchors.shoulderPerch.scale.x, 1.017691);
+stockPerch.shoulderPerchRule.authoredScaleVersion = 1;
+assert.strictEqual(guard.reconcileProfiles({ characters: { 'engh-sho::male': stockPerch } }).characters['engh-sho::male'].anchors.shoulderPerch.scale.x, .896974, 'explicit edit equal to a retired stock value is preserved');
+const oldCoordinates = JSON.parse(JSON.stringify(customPerch));
+oldCoordinates.anchors.shoulderPerch.position = { x: 0, y: 0, z: 0 };
+assert.strictEqual(guard.reconcileProfiles({ characters: { 'engh-sho::male': oldCoordinates } }).characters['engh-sho::male'].anchors.shoulderPerch.scale.x, .67, 'repairing stale XYZ must not discard independent scale');
+
 
 // Nohuknuk has an independent male bipedal-monster rig and a native 1x attack orbit.
 const nohuknukRig = profiles.characters['nohuknuk::male'];
