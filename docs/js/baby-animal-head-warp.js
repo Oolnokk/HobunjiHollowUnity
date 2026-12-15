@@ -112,14 +112,12 @@
   }
   function maskModeForKind(kind) { return usePaintedHeadForKind(kind) ? 'legacy-frame' : 'idle-alpha'; }
 
-  function isSmallSizeVariantPet(kind, genotype, stableRole) {
-    // Only the genetics-derived Small variant of a normally non-Small species gets a juvenile-looking head.
-    // A species naturally Small as an adult never gets this effect; its actual babies use applyToCanvas independently.
+  function isSmallSizeVariantPet(kind, genotype, stableRole, resolveSizeClass = window.CreatureGenetics?.creatureSizeClass) {
+    // The standalone editor can inject its species size lookup; gameplay still uses its initialized genetics registry.
     if (stableRole !== 'shoulderPet' || !kind || genotype?.sizeClass !== 'small') return false;
-    const genetics = window.CreatureGenetics;
-    if (typeof genetics?.creatureSizeClass !== 'function') return false; // Never guess a species baseline if genetics is not initialized.
-    return genetics.creatureSizeClass(kind, genotype) === 'small'
-      && genetics.creatureSizeClass(kind, {}) !== 'small';
+    if (typeof resolveSizeClass !== 'function') return false;
+    const baseline = resolveSizeClass(kind, {}); // Unknown species must not be treated as rare genetic Small variants.
+    return (baseline === 'medium' || baseline === 'large') && resolveSizeClass(kind, genotype) === 'small';
   }
 
   function validateFrame(frame) {
