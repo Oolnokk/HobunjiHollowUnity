@@ -1323,7 +1323,7 @@
       left:new THREE.Vector3(),right:new THREE.Vector3(),haftStart:new THREE.Vector3(),haftEnd:new THREE.Vector3(),projection:new THREE.Vector3(),
       neutralRest:new THREE.Vector3(),liveRest:new THREE.Vector3(),pinPoint:new THREE.Vector3(),pinStart:new THREE.Vector3(),pinEnd:new THREE.Vector3(),
       rawStart:new THREE.Vector3(),rawEnd:new THREE.Vector3(),pinMaterial:new THREE.Vector3(),
-      authoredPin:new THREE.Vector3(),neutralLive:new THREE.Vector3(),neutralLiveFor:null,
+      authoredPin:new THREE.Vector3(),neutralLive:new THREE.Vector3(),neutralLiveBody:new THREE.Vector3(),neutralLiveFor:null,
       pinPixel:{},pinKey:null,pinFraction:0,pinBinds:0};
   }
   // Select the material coordinate once in the unturned, authored weapon
@@ -1461,7 +1461,14 @@
       // the shoulder's motion away from where it sat with the head unturned,
       // so a forward-facing head renders exactly the authored (rest-off) pose.
       s.authoredPin.copy(s.pinPoint).multiply(holder.scale).applyQuaternion(holder.quaternion).add(holder.position);
-      if(headNeutral||s.neutralLiveFor!==s.pinKey){s.neutralLive.copy(s.pivot);s.neutralLiveFor=s.pinKey;}
+      // The neutral shoulder is kept in the BODY's frame. The holder's parent can be the
+      // world (the player's holder is a scene child), and the head is rarely neutral in
+      // shoulder-surf, so a parent-space neutral captured once stayed where the player
+      // equipped the weapon: walking then added the walked distance to the pin on top of
+      // the holder already following the body, and the weapon and hand left at 2x speed.
+      body.updateWorldMatrix?.(true,false);
+      if(headNeutral||s.neutralLiveFor!==s.pinKey){body.worldToLocal(holder.parent.localToWorld(s.neutralLiveBody.copy(s.pivot)));s.neutralLiveFor=s.pinKey;}
+      holder.parent.worldToLocal(body.localToWorld(s.neutralLive.copy(s.neutralLiveBody)));
       shoulderRestStats.headNeutral=headNeutral;
       s.pivot.sub(s.neutralLive).add(s.authoredPin);
       s.reference.copy(s.pivot);

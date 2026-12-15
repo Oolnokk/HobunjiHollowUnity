@@ -419,7 +419,7 @@
     new URL('config/hand-shoulder-points.js?v=20260818b', docsBase).href,
     new URL('config/hand-shoulder-pose-profiles.js?v=20260920localhinge1', docsBase).href,
     new URL('js/procedural-hand-foot-material-roles.js?v=20260821e', docsBase).href,
-    new URL('js/hand-tool-grips.js?v=20261214h6be0ee2', docsBase).href,
+    new URL('js/hand-tool-grips.js?v=20261215h46c8710', docsBase).href,
     new URL('js/hand-tool-grip-authored-overrides.js?v=20261022hbc21c80', docsBase).href, // Must follow hand-tool-grips.js: migrates authored spear/bshuakauitl grips onto its live data.
     new URL('js/dual-wield-weapon-visuals.js?v=20261214h03f9b09', docsBase).href,
     new URL('js/hand-grip-modes.js?v=20261214h06a27ff', docsBase).href,
@@ -428,12 +428,12 @@
     new URL('js/portrait-hand-shoulder-scan.js?v=20260818c', docsBase).href,
     new URL('js/portrait-hand-shoulder-scan-species.js?v=20260818a', docsBase).href,
     new URL('js/overwear-hand-occlusion.js?v=20261214h099d9f8', docsBase).href,
-    new URL('js/camera-relative-hand-geometry.js?v=20261214camGeo3', docsBase).href, // Camera-relative shoulder tilt + far wing behind the portrait, over any animated pose.
+    new URL('js/camera-relative-hand-geometry.js?v=20261215h6bded01', docsBase).href, // Camera-relative shoulder tilt + far wing behind the portrait, over any animated pose.
     new URL('js/procedural-hand-attachments.js?v=20261214camGeo1', docsBase).href,
     new URL('js/procedural-hand-outline-parity.js?v=20261214camGeo1', docsBase).href,
     new URL('js/attachment-rig-latest-authored-snapshot.js?v=20261215perchAudit1', docsBase).href,
     new URL('js/procedural-hand-scale-free-world.js?v=20261213h0746dc8', docsBase).href,
-    new URL('js/procedural-hand-shoulder-aim.js?v=20261214camGeo1', docsBase).href,
+    new URL('js/procedural-hand-shoulder-aim.js?v=20261215h421ebc1', docsBase).href,
     new URL('js/procedural-hand-frame-driver.js?v=20261214hfbc1e7b', docsBase).href,
   ];
   if (isAttackEditor) {

@@ -83,6 +83,7 @@ Depth-mask participation is a construction-time choice: the shared ice/stone gro
 | Outline tuning (thickness, ally/hostile colours, seam thresholds) | `docs/config/outline-rendering.json` | applied by the pipeline |
 | Composite shader | `js/outline-composite-material.js` | `OutlineCompositeMaterial` |
 | Held items / hands / feet / pants over ground, x-ray, water tint | `js/held-object-render-order.js`, rules in `js/xray-hierarchy.js` | `HeldObjectRenderOrder`, `XrayHierarchy` |
+| Ready ranged weapon card never points straight along the camera ray (view-only tilt about the trigger grip, min 15°) | `js/ranged-held-view-deadzone.js`, called from game.js `updateToolMesh` ranged branch | `RangedHeldViewDeadzone` |
 | Matrix reuse between passes, world-text overlay | `js/outline-render-performance.js` | `OutlineRenderPerformance` |
 | PNG sprite material/texture path | `js/portrait-utils.js` | `HobunjiSpritePngSurface` (see AGENTS.md) |
 | Which characters exist (player, NPCs, enemies, creatures, companions, mounts, shoulder pets, corpses, farm animals) and which visual systems cover which kind | `js/character-visuals.js` | `CharacterVisuals` |

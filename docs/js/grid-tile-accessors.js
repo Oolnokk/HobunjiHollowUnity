@@ -70,13 +70,12 @@
   function isHouseFootprint(col, row) {
     return deps.getHousePieces().some(p => col >= p.col && col < p.col + p.w && row >= p.row && row < p.row + p.h);
   }
-  // Barns (any tier, foundation or built) block movement over their
-  // whole registered footprint — stable.json's own footprint.cells is
-  // already a solid rectangle matching w×h, so the piece-less bbox
-  // fallback in _buildingFootprintBlocks (below) gives the identical
-  // result without needing the async-loaded piece JSON on hand here.
+  // Barns retain their existing whole-footprint blocker, including
+  // foundations. Specialty buildings and incubator attachments live in
+  // the farm occupancy map instead of the barn array; reuse that map.
   function isFarmBuildingCollisionTile(col, row) {
-    return deps.getFarmBuildings().some(b => _buildingFootprintBlocks(b, null, col, row));
+    return window.FarmBuildings?.isRegisteredCollisionTile?.(col, row) === true
+      || deps.getFarmBuildings().some(b => _buildingFootprintBlocks(b, null, col, row));
   }
   // Rotation math lives once in js/building-door.js (shared with the Map
   // Editor and House Piece Author's door tooling) — this is just the

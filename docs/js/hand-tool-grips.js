@@ -95,6 +95,29 @@
         rangedSecondaryGripSpan: { enabled: false, startZ: 0, endZ: 0 },
         rangedGripMode: null,
       },
+      // Crossbow-type weapons are ranged-only and two-handed. Positions come from the top-down sprite
+      // (1400px art over 0.5 item units, z = (row / 1400 - 0.5) * 0.5): the trigger hand wraps the
+      // wooden stock just behind the latch (row ~380), the offhand cups the rail ahead of it (rows ~840-900).
+      crossbow: {
+        toolScale: 1,
+        primaryGrip: { position: { x: -0.04, y: -0.04, z: -0.11 }, rotationDeg: { pitch: 90, yaw: -90, roll: 0 } },
+        gripMode: null,
+        primaryGripSpan: { enabled: false, startZ: 0, endZ: 0 },
+        secondaryGripSpan: { enabled: false, startZ: 0, endZ: 0 },
+        rangedPrimaryGrip: { position: { x: -0.04, y: -0.04, z: -0.11 }, rotationDeg: { pitch: 90, yaw: -90, roll: 0 } },
+        rangedSecondaryGripSpan: { enabled: true, startZ: 0.04, endZ: 0.07 },
+        rangedGripMode: null,
+      },
+      scatterbow: {
+        toolScale: 1,
+        primaryGrip: { position: { x: -0.04, y: -0.04, z: -0.1 }, rotationDeg: { pitch: 90, yaw: -90, roll: 0 } },
+        gripMode: null,
+        primaryGripSpan: { enabled: false, startZ: 0, endZ: 0 },
+        secondaryGripSpan: { enabled: false, startZ: 0, endZ: 0 },
+        rangedPrimaryGrip: { position: { x: -0.04, y: -0.04, z: -0.1 }, rotationDeg: { pitch: 90, yaw: -90, roll: 0 } },
+        rangedSecondaryGripSpan: { enabled: true, startZ: 0.03, endZ: 0.06 },
+        rangedGripMode: null,
+      },
       bshuakauitl: {
         toolScale: 1.3,
         aperture: { x: -0.0139, y: 0, z: 0.6426 }, // Mouthpiece end: first opaque sprite pixel (row 1179, col 212) toward the head side of the current head-anchored poses, in item-local units.
@@ -3921,8 +3944,12 @@
     return span?.enabled ? { enabled: true, startZ: numberOrZero(span.startZ), endZ: numberOrZero(span.endZ) } : null;
   }
 
+  // A ranged weapon held in both hands (crossbow, scatterbow) authors an enabled rangedSecondaryGripSpan: its offhand
+  // always holds the fore-stock at the span's midpoint. Ranged poses have no 2H blend channel, so the state is constant.
+  const RANGED_TWO_HAND_STATE = Object.freeze({ enabled: true, influence: 1, percent: 50, primaryPercent: 50 });
   function twoHandGripStateForTool(value, context = currentGripContext(), identity = null) {
-    if (normalizeGripContext(context) === 'ranged' || weaponHandModeForTool(value) !== 'two-hand' || !primaryGripSpanForTool(value, context) || !secondaryGripSpanForTool(value, context)) return null;
+    if (normalizeGripContext(context) === 'ranged') return secondaryGripSpanForTool(value, context) ? RANGED_TWO_HAND_STATE : null;
+    if (weaponHandModeForTool(value) !== 'two-hand' || !primaryGripSpanForTool(value, context) || !secondaryGripSpanForTool(value, context)) return null;
     const state = identity?.animationGripState !== undefined ? identity.animationGripState : currentSecondaryGripAnimationState(); // Actor-owned poses never inherit the player’s current attack.
     if (!state) return null;
     return state.influence > 0.0001 ? state : null;
