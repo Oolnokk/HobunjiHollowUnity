@@ -16,7 +16,7 @@ const actor = {
   def: { attackRangePx: TILE, attackHalfConeRad: Math.PI / 3, attackCooldownS: 2, attackStaminaCost: 10, attacks: ['testBite'], realAttackEvery: 1, chaseSpeed: 100 },
 }; // Generic companion with no special-case Voorg-Ass code.
 const sandbox = {
-  console, Math, window: {
+  console, Math, performance: { now: () => 5000 }, window: {
     Combat: {
       deps: { TILE, player: { x: -100, y: 0 }, canOccupyAt: () => true, requestThreatGrowl() {} },
       meleeHit: (_source, _target, options) => { assert.equal(options.debug, false, 'lunge substep must use scratch collision probes'); return true; },
@@ -181,7 +181,7 @@ function runMoot(distance, frameS, wallX = Infinity) {
   const runner = { ...moot, x: 0, _animalAttack: null };
   sandbox.window.Combat.deps.players = [victim];
   sandbox.window.Combat.deps.canOccupyAt = x => x <= wallX;
-  assert(attacks.start(runner, 'guardCharge', { target: victim }));
+  assert(attacks.start(runner, 'mootCharge', { target: victim }));
   const firstX = runner.x;
   attacks.update(runner, frameS);
   const firstStep = runner.x - firstX;
@@ -196,6 +196,7 @@ runMoot(TILE, 1/60);
 assert.equal(mootHits[0][0], 18, 'close contact uses base damage');
 assert.equal(mootHits[0][3], 450, 'close contact uses base knockback');
 assert.equal(mootHits[0][4].tag, 'blunt');
+assert.equal(mootHits[0][4].animalAttackId, 'mootCharge', 'contact uses Running Charge mastery identity');
 const farCharge = runMoot(TILE * 6, 1/60);
 assert(farCharge.secondStep > farCharge.firstStep, 'running charge accelerates');
 assert(mootHits[1][0] > mootHits[0][0] && mootHits[1][3] > mootHits[0][3], 'longer travel increases damage and knockback');
@@ -210,7 +211,7 @@ sandbox.window.Combat.deps.canOccupyAt = () => true;
 
 // Actual herd charge: a closer player and herd mate must not intercept the committed strike.
 const herdVictim = { ...target, x:TILE*5, y:0, health:60, herdKey:'opposing' };
-const herdMoot = { ...moot, x:0, y:0, stamina:100, health:100, herdKey:'moot', attackCooldownT:0, _animalAttack:null, def:{...moot.def,attacks:['guardCharge']} };
+const herdMoot = { ...moot, x:0, y:0, stamina:100, health:100, herdKey:'moot', attackCooldownT:0, _animalAttack:null, def:{...moot.def,attacks:['mootCharge']} };
 const friendly = { ...herdVictim, x:TILE, herdKey:'moot' };
 const unrelatedPlayer = { ...target, x:TILE, isPlayer:true };
 const factionHits = [];
@@ -222,6 +223,7 @@ sandbox.window.Combat.deps.damageCreature = (...args) => factionHits.push(args);
 assert(!attacks.tryWildlifeCharge(herdMoot,friendly,TILE),'cannot charge its own herd');
 assert(attacks.tryWildlifeCharge(herdMoot,herdVictim,TILE*5),'commits at extended range');
 assert.equal(herdMoot.stamina,90,'native cost paid once');
+assert.equal(herdMoot._animalAttack.id,'mootCharge');
 for(let i=0;i<240&&attacks.isBusy(herdMoot);i++)attacks.update(herdMoot,1/60);
 assert.equal(factionHits.length,1);
 assert.equal(factionHits[0][0],herdVictim);
@@ -336,7 +338,7 @@ sandbox.window.Combat.deps.players=[dodger];
 sandbox.window.Combat.deps.canOccupyAt=()=>true;
 sandbox.window.Combat.meleeHit=(c,t,opts)=>Math.hypot(t.x-c.x,t.y-c.y)<=opts.rangePx;
 const beforeDodgeHits=mootHits.length;
-assert(attacks.start(dodged,'guardCharge',{target:dodger}));
+assert(attacks.start(dodged,'mootCharge',{target:dodger}));
 attacks.update(dodged,1/60);
 dodger.y=TILE*8;
 for(let i=0;i<240&&attacks.isBusy(dodged);i++)attacks.update(dodged,1/60);
@@ -344,14 +346,36 @@ assert(!attacks.isBusy(dodged),'dodged charge finishes');
 assert(Math.abs(dodged.x-TILE*5)<.001&&Math.abs(dodged.y)<.001,'dodged charge keeps its locked bearing');
 assert.equal(mootHits.length,beforeDodgeHits,'dodging out of the trajectory avoids damage');
 assert.equal(dodged._mootChargeNeedsSpace,true);
-assert(attacks.start(dodged,'guardCharge',{target:dodger}));
+assert(attacks.start(dodged,'mootCharge',{target:dodger}));
 attacks.cancel(dodged);
 assert.equal(dodged._mootChargeNeedsSpace,true,'cancelled charge still needs separation');
 const immobile={...moot, x:0,y:0,_animalAttack:null};
 sandbox.window.Combat.deps.combatBurstSpeedScale=0;
-assert(attacks.start(immobile,'guardCharge',{target:dodger}));
+assert(attacks.start(immobile,'mootCharge',{target:dodger}));
 assert.equal(attacks.update(immobile,1/60),false,'zero burst speed cannot strand an active charge');
 assert(!attacks.isBusy(immobile));
 delete sandbox.window.Combat.deps.combatBurstSpeedScale;
 
+// Ordinary Moot Guard Charge is still a distinct short knockback-only move.
+const guardMoot={...moot,isCompanion:false,x:0,y:0,_animalAttack:null};
+const guardVictim={...target,x:TILE,y:0};
+sandbox.window.Combat.deps.players=[guardVictim];
+assert(attacks.start(guardMoot,'guardCharge',{target:guardVictim}));
+assert.equal(guardMoot._animalAttack.state.acceleratingCharge,false);
+attacks.update(guardMoot,1/60);
+assert.equal(mootHits.at(-1)[0],0,'ordinary Moot guard charge is knockback-only');
+assert.equal(mootHits.at(-1)[4].animalAttackId,'guardCharge');
+attacks.cancel(guardMoot);
+assert(!attacks.start(actor,'mootCharge',{target}),'other species cannot start the Moot signature');
+const owner=sandbox.window.Combat.deps.player;
+const furiousMoot={...moot,isCompanion:true,stableRole:'companion',master:owner,x:0,y:0,stamina:0,attackCooldownT:3,afflictions:{furiousStamina:10},_animalAttack:null,def:{...moot.def,attacks:['mootCharge']}};
+sandbox.window.ResourceSystem.removeAffliction=(c,id,cost)=>{const paid=Math.min(c.afflictions[id]||0,cost);c.afflictions[id]-=paid;return paid;};
+assert.equal(attacks.mostExpensiveCompanionSpecial(furiousMoot,{target:guardVictim}).id,'mootCharge');
+assert(attacks.startFuriousSpecial(furiousMoot,{target:guardVictim}));
+assert.equal(furiousMoot._animalAttack.id,'mootCharge');
+assert.equal(furiousMoot._animalAttack.state.acceleratingCharge,true);
+assert.equal(furiousMoot.stamina,0);
+assert.equal(furiousMoot.afflictions.furiousStamina,0);
+attacks.cancel(furiousMoot);
+assert.equal(furiousMoot.attackCooldownT,3);
 console.log('Shared companion weapon-speed engagement, attack lifecycle, mobile debug and collision passed.');

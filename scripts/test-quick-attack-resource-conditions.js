@@ -335,3 +335,21 @@ const newReservation=qa.captureTransientConditions(testDeps,runner,attackerNew,'
 runner._freeJump=null;ResourceSystem.initEntity(attackerNew);
 assert(!qa.applyCommittedConditions(live(),newReservation,runner,attackerNew,conditionClock+100).groundingStrike,'a new attacker life cannot inherit an old reservation');
 console.log('Native motion owners, history boundaries, collision life reset and bounded commitment grace passed.');
+
+// Base Footing is at least 100, before capacity-reducing statuses.
+{
+  const grunt = ResourceSystem.initEntity({health:100,maxHealth:100,stamina:100,maxStamina:100});
+  assert.equal(grunt.maxFooting,100);
+  assert.equal(grunt.footing,100);
+  const low = ResourceSystem.initEntity({health:100,maxHealth:100,stamina:100,maxStamina:100,maxFooting:40,footing:10});
+  assert.equal(low.maxFooting,100);
+  assert.equal(low.footing,10,'initialization does not heal existing Footing loss');
+  ResourceSystem.setImmutableAffliction(low,'shamblingFooting',40);
+  assert.equal(ResourceSystem.getEffectiveMax(low,'footing'),60,'Shambling still reduces effective capacity below the base minimum');
+  const elite = ResourceSystem.initEntity({health:100,maxHealth:100,stamina:100,maxStamina:100,maxFooting:150});
+  assert.equal(elite.maxFooting,150);
+  assert.equal(elite.footing,150);
+  const pet = {stableRole:'shoulderPet'};
+  ResourceSystem.initEntity(pet);
+  assert.equal(pet.maxFooting,undefined,'presentation-only pets remain without combat pools');
+}

@@ -893,7 +893,7 @@
       burnTickPerSec: Number(cfg.burnTickPerSec) || 18,
       exhaustionRegenPerSec: Number(cfg.exhaustionRegenPerSec) || 24,
       pukeChancePerSec: cfg.pukeChancePerSec ?? 0.16,
-      footingMax: Number(cfg.footingMax) || 100,
+      footingMax: Math.max(100, Number(cfg.footingMax) || 100), // Minimum unmodified combatant capacity; afflictions still reduce effective Footing.
       footingRegenPerSec: Number(cfg.footingRegenPerSec) || 6,
       // Prone-only delay; standing post-hit recovery is owned by the Footing bridge.
       // Full refill still gates the normal get-up arc in game.js.
@@ -923,7 +923,7 @@
     if (!Number.isFinite(entity.lastAttackAttemptAt)) entity.lastAttackAttemptAt = -1e9;
     if (!Number.isFinite(entity.lastAttackReceivedAt)) entity.lastAttackReceivedAt = -1e9;
     if (Object.prototype.hasOwnProperty.call(entity, "lastStaminaSpendAt")) delete entity.lastStaminaSpendAt; // Migrates the briefly-shipped session-relative clock off saveable entity state; runtime timing now lives in punishedActionTimes.
-    if (!Number.isFinite(entity.maxFooting)) entity.maxFooting = resourceSystemConfig().footingMax;
+    entity.maxFooting = Number.isFinite(entity.maxFooting) ? Math.max(100, entity.maxFooting) : resourceSystemConfig().footingMax; // Enforce base capacity only at initialization, not on current Footing or effective capacity.
     if (!Number.isFinite(entity.footing)) entity.footing = entity.maxFooting;
     // prone: full-ragdoll knockdown state entered at 0 Footing (see game.js's
     // updateMovement/performDodge and impact-ragdoll-playback.js) — immune to

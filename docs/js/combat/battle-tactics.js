@@ -549,7 +549,7 @@
     if(owned)return owned.area===area&&c.health>0;
     if(!trapEligible(c))return false;
     const special=c._animalAttack; // Committed lunges use swept interception to retain the untraveled budget.
-    if(c._banditLunging||special?.approach||special?.state?.stage==='leap'||special?.state?.stage==='lunge'||special?.id==='guardCharge')return false;
+    if(c._banditLunging||special?.approach||special?.state?.stage==='leap'||special?.state?.stage==='lunge'||special?.id==='guardCharge'||special?.id==='mootCharge')return false;
     const radius=TRAP.radiusTiles*(deps.TILE||64),radiusSq=radius*radius;
     for(const trap of traps){
       if(trap.area!==area||trap.target)continue;

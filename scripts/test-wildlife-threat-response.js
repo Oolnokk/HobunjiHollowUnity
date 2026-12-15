@@ -50,7 +50,7 @@ W.VoorgAssRegistration.ensureCreatureDefs(speciesDefs, ctx.tile);
 for (const kind of ['moot', 'moot-herd-mother']) {
   assert.equal(speciesDefs[kind].attackTag, 'blunt', 'Moot family inflicts blunt charge damage');
   assert.equal(speciesDefs[kind].guardChargeDamage, 18, 'Moot family explicitly enables damaging guard charges');
-  assert(speciesDefs[kind].attacks.includes('guardCharge'), 'Moot family reuses registered frontal cone attack');
+  assert(speciesDefs[kind].attacks.includes('mootCharge'), 'Moot family reuses registered frontal cone attack');
 }
 for (const kind of ['voorg-ass', 'voorg-ass-herd-mother']) {
   assert(speciesDefs[kind].attacks.includes('rearKick'), 'Voorg-Ass family reuses the existing native rear kick');
@@ -251,7 +251,7 @@ Object.assign(W.Combat.animalAttacks, {
   isBusy: () => false,
   tryWildlifeCharge(c, target, distance) { // Record the real dispatch seam instead of falling back to an impossible generic bite.
     if (!c.def.acceleratingCharge || distance > c.def.chargeEngageRangePx || c.attackCooldownT > 0) return false;
-    strikes.push([c, target, 'guardCharge']); return true;
+    strikes.push([c, target, 'mootCharge']); return true;
   },
   fundSpecialBase: (_c, _name, attack) => attack,
   start(c, name, attack) { strikes.push([c, attack.target, name]); return true; },
@@ -273,7 +273,7 @@ for (const kind of ['moot', 'voorg-ass-herd-mother']) {
     entityDt: .1, isCreatureSwimming: () => false, moveCreatureToward: () => false, travelCreatureToward: () => false,
     moving: false, aimAngle: 0,
   });
-  assert.deepEqual(strikes.pop(), [herd, wolf, kind === 'moot' ? 'guardCharge' : 'rearKick']);
+  assert.deepEqual(strikes.pop(), [herd, wolf, kind === 'moot' ? 'mootCharge' : 'rearKick']);
   clock += 1300;
   R.update(herd, .3, [wolf], [], ctx);
   assert(R.tickPanic(herd, .1, { ...ctx, canOccupyAt: (x, y) => y > 25 }).moving);
