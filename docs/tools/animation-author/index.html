@@ -7770,7 +7770,7 @@ function rigAnchorFieldMarkup(actor, anchorName) {
            <label for="maaShoulderPetScale">Grip scale multiplier (×)</label>
            <input id="maaShoulderPetScale" type="number" min="0.05" max="4" step="0.05" value="${Number(snap.scale.x).toFixed(3)}">
          </div>
-         This uniformly scales a shoulder pet attached to this character species/gender. Final pet size = the animal's authored Small size × this grip scale. At 1×, existing pets are unchanged.
+         This edits the authored grip size at its original adult portrait size. The final pet size also follows changes to the character's portrait dimensions.
        </div>` : '';
   if (!resolved) return fields + shoulderPetSizeField;
   const calculatedY = resolved.metrics.avatarHeight * resolved.rule.heightPercentFromFloor / 100;
@@ -9242,6 +9242,17 @@ function updateRigAnchorAttachmentSocketV1513(actor, anchorName) {
     Math.abs(inheritedScale.y) > 1e-6 ? 1 / inheritedScale.y : 1,
     Math.abs(inheritedScale.z) > 1e-6 ? 1 / inheritedScale.z : 1
   );
+  if (anchorName === 'shoulderPerch' && actor.source?.type === 'npc') {
+    const profile = animationAuthor.attachmentRigProfiles.characters[characterRigProfileKey(actor.source)]; // Raw authored scale remains editable and exportable.
+    const model = actor.model?.userData; // Built portrait dimensions already include the species and child portrait scale.
+    const baseScale = actor.rigBodyVisualOffsetBaseScaleV1535?.x;
+    const previewRatio = baseScale > 0 ? actor.visualOffset.scale.x / baseScale : 1; // Include the live portrait size field before the avatar rebuild.
+    const size = window.HOBUNJI_ATTACHMENT_RIG_MATH?.shoulderPerchScale?.(
+      profile, actor.source.species, actor.source.gender,
+      model?.portraitModelWidth * previewRatio, model?.portraitModelHeight * previewRatio, anchor.scale
+    ); // Match gameplay after cancelling inherited scale, rather than applying the carrier transform twice.
+    if (size) socket.scale.set(socket.scale.x * size.x, socket.scale.y * size.y, socket.scale.z * size.z);
+  }
   socket.updateMatrixWorld(true);
   return socket;
 }
@@ -13045,6 +13056,7 @@ function previewRigActorBodyScaleV1531(actor, portraitScale) {
   const ratio = targetScale / builtScale;
   scaleRoot.scale.copy(actor.rigBodyVisualOffsetBaseScaleV1535).multiplyScalar(ratio);
   scaleRoot.updateMatrixWorld?.(true);
+  if (actor.rigAnchorSockets?.shoulderPerch) updateRigAnchorAttachmentSocketV1513(actor, 'shoulderPerch'); // Resize the perched pet immediately when the portrait size field changes.
   positionRigReferenceNpcV1532(actor);
   updateAnimationSelectionBox();
   updateRigBodyScaleDiagnosticV1533(actor, builtScale, targetScale, ratio);
