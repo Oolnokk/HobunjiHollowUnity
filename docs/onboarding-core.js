@@ -295,11 +295,11 @@
   function creatorSpeciesData(speciesId) {
     const configured = window.SCRATCHBONES_CONFIG?.game?.appearanceEditor?.species || {}; // Authoritative slots for species/genders missing from the original creator snapshot.
     const key = String(speciesId || '').trim().toLowerCase().replace(/_/g, '-'); // Lookup-only normalization keeps old saved identities unchanged.
-    if (key === 'rakakoan' && !SPECIES_DATA.rakakoan && configured.rakakoan?.male?.slots?.length) {
+    if (!SPECIES_DATA.rakakoan && configured.rakakoan?.male?.slots?.length && configured.rakakoan?.female?.slots?.length) {
       SPECIES_DATA.rakakoan = {
         ...configured.rakakoan,
         genders: [...(configured.rakakoan.genders || ['male', 'female'])],
-      }; // Preserve Rakako'an eyepatches and Kenkari beard options on an existing save, including the active species button for the 3D preview.
+      }; // Register both Rakako'an genders before any creator species list is rendered, including fresh saves.
     }
     window.hobunjiOnboardingMashtzarrFemale?.hydratePrivateSpeciesTable?.(SPECIES_DATA);
     for (const [key, spec] of Object.entries(SPECIES_DATA)) {
@@ -865,7 +865,7 @@
       appearance: {
         speciesId,
         gender,
-        cosmetics: {},
+        cosmetics: { ...(gData?.defaultCosmetics || {}) }, // Seed mandatory authored cosmetics for fresh appearances.
         bodyColors: {
           A: { h: base.h, s: base.s, v: base.v },
           B: { h: base.h, s: base.s, v: base.v },
@@ -1894,7 +1894,7 @@
       const base  = opts[0] || { h: 0, s: -0.70, v: -0.30 };
       _state.appearance.speciesId = sid;
       _state.appearance.gender    = newG;
-      _state.appearance.cosmetics = {};
+      _state.appearance.cosmetics = { ...(gData?.defaultCosmetics || {}) }; // Keep the mandatory eyepatch selected when changing species or gender.
       _state.appearance.bodyColors = {
         A: { h: base.h, s: base.s, v: base.v },
         B: { h: base.h, s: base.s, v: base.v },
@@ -1912,7 +1912,7 @@
       const opts  = gData?.colorOptions || [];
       const base  = opts[0] || { h: 0, s: -0.70, v: -0.30 };
       _state.appearance.gender    = g;
-      _state.appearance.cosmetics = {};
+      _state.appearance.cosmetics = { ...(gData?.defaultCosmetics || {}) }; // Keep the mandatory eyepatch selected when changing species or gender.
       _state.appearance.bodyColors = {
         A: { h: base.h, s: base.s, v: base.v },
         B: { h: base.h, s: base.s, v: base.v },
