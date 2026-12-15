@@ -461,13 +461,15 @@
       ?? 1;
   }
   window.HOBUNJI_ATTACHMENT_RIG_MATH = Object.freeze({
-    shoulderPerchScale(profile, species, gender, portraitWidth, portraitHeight, authoredScale = profile?.anchors?.shoulderPerch?.scale) {
+    shoulderPerchScale(profile, species, gender, portraitWidth, portraitHeight, authoredScale = profile?.anchors?.shoulderPerch?.scale, rigState = null) {
       const width = Number(portraitWidth), height = Number(portraitHeight); // Actual model dimensions before the stable whole-character X/Y transform.
-      const rig = window.HobunjiCharacterRigScaleDefaults?.scaleFor?.(species, gender); // Excludes transient breathing, pose orbit, head and limb transforms.
+      const rig = rigState?.factor || window.HobunjiCharacterRigScale?.scaleFor?.(species, gender, profile)
+        || window.HobunjiCharacterRigScaleDefaults?.scaleFor?.(species, gender); // Live body axes, excluding transient breathing, pose orbit, head and limb transforms.
+      const worldScale = Number(rigState?.worldVisualScale) > 0 ? Number(rigState.worldVisualScale) : 1; // Includes stable global character sizing, if present.
       const valid = value => Number.isFinite(Number(value)) && Number(value) > 0;
       const reference = shoulderPerchReferenceScale(species, gender, profile);
       const worldFactor = valid(width) && valid(height) && valid(rig?.x) && valid(rig?.y)
-        ? Math.sqrt(width * height * rig.x * rig.y) / shoulderPerchReferenceSize / reference
+        ? Math.sqrt(width * height * rig.x * rig.y) * worldScale / shoulderPerchReferenceSize / reference
         : 1; // Legacy or incompletely loaded rigs keep their authored size.
       const axis = key => (valid(authoredScale?.[key]) ? Number(authoredScale[key]) : 1) * worldFactor;
       return { x: axis('x'), y: axis('y'), z: axis('z') }; // Pure calculation; never mutates or accumulates on the authored anchor.
