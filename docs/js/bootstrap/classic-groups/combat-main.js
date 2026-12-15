@@ -7,7 +7,7 @@
     "js/combat/weapon-shape-stats.js?v=20261202hd045e53",
     "js/combat/combat-core.js?v=20261215reactableStagger1",
     "js/combat/hook-flight-collision.js?v=20261213hookSweep2",
-    "js/combat/battle-tactics.js?v=20261214descendingAudit3",
+    "js/combat/battle-tactics.js?v=20261215beastTrapAudit2",
     "js/combat/enemy-search-ai.js?v=20261211witchAudit",
     "js/combat/impact-blend-library.js?v=20260828b",
     "js/combat/impact-ragdoll-playback.js?v=20261215windPronePitch2",
