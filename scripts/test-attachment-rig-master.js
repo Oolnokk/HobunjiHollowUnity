@@ -86,28 +86,36 @@ for (const [key, authored] of Object.entries(authoredPerchScales)) {
   }
 }
 
-// Dynamic effective size must preserve legacy adult calibration, follow current portrait dimensions,
- // and never compound a user-authored adjustment or alter the stored anchor.
+// Stock perch sizing is now based on world-space width relative to adult Mao-ao male.
 const resolvePerchSize = w.HOBUNJI_ATTACHMENT_RIG_MATH.shoulderPerchScale;
-const near = (actual, expected, message) => assert(Math.abs(actual - expected) < 0.000002, message);
+const nearPerch = (actual, expected, message) => assert(Math.abs(actual - expected) < 0.000002, message);
+const benchmarkWidth = 0.9 * latestSnapshot['mao-ao::male'].anatomy.portraitScale * reference.x; // Independent expected world width.
+w.PNGPlaneAvatar = { avatarScaleMultiplierFor: () => referencePortraitScale }; // Mimics the current configured adult Mao-ao size.
 for (const [key, authored] of Object.entries(authoredPerchScales)) {
   const [species, gender] = key.split('::');
   const profile = profiles.characters[key];
   const modelSize = 0.9 * latestSnapshot[key].anatomy.portraitScale;
+  const rig = rigDefaults.scaleFor(species, gender);
+  const expected = modelSize * rig.x / benchmarkWidth;
   const before = JSON.stringify(profile.anchors.shoulderPerch);
-  const baseline = resolvePerchSize(profile, species, gender, modelSize, modelSize);
-  const smaller = resolvePerchSize(profile, species, gender, modelSize * .8, modelSize * .8);
-  const wider = resolvePerchSize(profile, species, gender, modelSize * 4, modelSize);
-  const manual = resolvePerchSize(profile, species, gender, modelSize, modelSize, { x: authored * .7, y: authored * .7, z: authored * .7 });
+  const baseline = resolvePerchSize(profile, species, gender, modelSize);
+  const smaller = resolvePerchSize(profile, species, gender, modelSize * .8);
+  const wider = resolvePerchSize(profile, species, gender, modelSize, undefined, { factor: { x: rig.x * 2, y: rig.y } });
+  const taller = resolvePerchSize(profile, species, gender, modelSize, undefined, { factor: { x: rig.x, y: rig.y * 2 } });
+  const manual = resolvePerchSize(profile, species, gender, modelSize, { x: authored * .7, y: authored * .7, z: authored * .7 });
   for (const axis of ['x', 'y', 'z']) {
-    near(baseline[axis], authored, key + ' keeps its current adult size');
-    near(smaller[axis], baseline[axis] * .8, key + ' follows uniform portrait resizing');
-    near(wider[axis], baseline[axis] * 2, key + ' follows geometric mean of portrait dimensions');
-    near(manual[axis], baseline[axis] * .7, key + ' preserves independent authored tuning');
+    nearPerch(baseline[axis], expected, key + ' uses its portrait width relative to Mao-ao male');
+    nearPerch(smaller[axis], expected * .8, key + ' follows portrait resizing');
+    nearPerch(wider[axis], expected * 2, key + ' follows whole-rig width');
+    nearPerch(taller[axis], expected, key + ' ignores whole-rig height');
+    nearPerch(manual[axis], expected * .7, key + ' preserves independent authored tuning');
   }
   assert.strictEqual(JSON.stringify(profile.anchors.shoulderPerch), before, key + ' must not accumulate or mutate');
-  assert.strictEqual(resolvePerchSize(profile, species, gender, 0, NaN).x, authored, 'invalid dimensions fall back to authored scale');
+  assert.strictEqual(resolvePerchSize(profile, species, gender, 0).x, authored, 'invalid dimensions fall back to authored scale');
 }
+w.PNGPlaneAvatar.avatarScaleMultiplierFor = () => referencePortraitScale * 2;
+nearPerch(resolvePerchSize(profiles.characters['mao-ao::male'], 'mao-ao', 'male', 0.9 * referencePortraitScale * 2).x, 1, 'Mao-ao male remains the benchmark when resized');
+delete w.PNGPlaneAvatar;
 
 // Nohuknuk has an independent male bipedal-monster rig and a native 1x attack orbit.
 const nohuknukRig = profiles.characters['nohuknuk::male'];
