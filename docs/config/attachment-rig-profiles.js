@@ -70,7 +70,12 @@
     ['engh-sho::female', -49.500000000000014, 27.5, [-0.24815066240089945,0.46042886220274515,0,1.083114], [0.20505349784094706,0.4967497459859368,0], [-0.24815066240089945,0.46042886220274515,0], [71.9398595258999,112.5], 0.95,0.975,0.95,1.225,1.325,0],
   ];
 
-  const staleCharacterPerchScales = Object.freeze({"tletingan::male":0.957582,"engh-sho::male":0.896974,"mao-ao::male":1,"mao-ao::female":0.972531,"kenkari::male":1.217687,"kenkari::female":1.093433,"tletingan::female":1.016629,"mashtzarr::male":1.412534,"mashtzarr::female":1.617147,"engh-sho::female":0.950541,"nohuknuk::male":1}); // Superseded stock values; preserve custom rig edits on import.
+  const staleCharacterPerchScales = Object.freeze({"tletingan::male":0.957582,"engh-sho::male":0.896974,"mao-ao::male":1,"mao-ao::female":0.972531,"kenkari::male":1.217687,"kenkari::female":1.093433,"tletingan::female":1.016629,"mashtzarr::male":1.412534,"mashtzarr::female":1.617147,"engh-sho::female":0.950541,"nohuknuk::male":1,
+    "nuhongan::male":0.667566,"nuhongan::female":0.708730,"longoran::male":1.776533,"longoran::female":1.996992,
+    "harlyao::male":1.242271,"harlyao::female":1.212465,"harlyao-skeleton::male":1.242271,"harlyao-skeleton::female":1.212465,
+    "mammakhbuur::male":1.992045,"mammakhbuur::female":1.819486,"omgurku::male":0.896974,"porakaneki::male":1.217687,
+    "boney-shinjimi-skeleton::male":1,"maskbound-guardian::male":1,"mao-ao-skeleton::male":1
+  }); // Superseded stock values; preserve explicitly authored rig edits on import.
   const staleCharacterPosteriorFloors = Object.freeze({ // Exact pre-preview posterior defaults; arbitrary later authoring remains untouched.
     'tletingan::male': 24.829594593937666,
     'engh-sho::male': 40.46344209891254,
@@ -585,6 +590,16 @@
     }
     return repaired;
   }
+  function reconcileShoulderPerchScale(key, candidate, canonical) {
+    const scale = candidate?.anchors?.shoulderPerch?.scale; // Preserve the independent scale even if XYZ is migrated.
+    const old = staleCharacterPerchScales[key]; // Exact prior fixed-size defaults, not a live size formula.
+    const valid = ['x','y','z'].every(axis => Number.isFinite(Number(scale?.[axis])) && Number(scale[axis]) > 0);
+    const explicitlyEdited = candidate?.shoulderPerchRule?.authoredScaleVersion === 1;
+    if (!valid || (!explicitlyEdited && ['x','y','z'].every(axis => sameNumber(scale[axis], old)))) {
+      return clone(canonical?.anchors?.shoulderPerch?.scale || { x: 1, y: 1, z: 1 });
+    }
+    return { x: Number(scale.x), y: Number(scale.y), z: Number(scale.z) };
+  }
   function reconcileProfiles(input = {}) {
     const source = input && typeof input === 'object' ? input : {};
     const output = { ...clone(source), characters: clone(source.characters || {}), creatures: clone(source.creatures || {}) };
@@ -600,16 +615,26 @@
       merged.anchors.leftHandShoulder = reconcileAnchor(merged.anchors.leftHandShoulder, canonical.anchors.leftHandShoulder, badV1?.left);
       merged.anchors.rightHandShoulder = reconcileAnchor(merged.anchors.rightHandShoulder, canonical.anchors.rightHandShoulder, badV1?.right);
       merged.anchors.shoulderPerch = reconcileAnchor(merged.anchors.shoulderPerch, canonical.anchors.shoulderPerch, v9StaleShoulderPerches[key]);
-      const previousPerchScale = staleCharacterPerchScales[key]; // Migrate the old stock value once, without touching custom XYZ or rotation.
-      if (['x', 'y', 'z'].every(axis => sameNumber(merged.anchors.shoulderPerch.scale?.[axis], previousPerchScale))) {
-        merged.anchors.shoulderPerch.scale = clone(canonical.anchors.shoulderPerch.scale);
-      }
+      merged.anchors.shoulderPerch.scale = reconcileShoulderPerchScale(key, candidate, canonical); // Migrate stock sizes without losing custom scales when old XYZ is repaired.
       output.characters[key] = merged;
     }
     for (const [aliasSpecies, sourceSpecies] of Object.entries(characterTransformAliases)) {
       for (const gender of ['male','female']) {
         const sourceKey = `${sourceSpecies}::${gender}`;
         const aliasKey = `${aliasSpecies}::${gender}`;
+        // Mammakhbuur has its own authored runtime profile; it only shares the
+        // Mashtzarr transform as an early-boot fallback before its bridge installs.
+        if (aliasSpecies === 'mammakhbuur') {
+          const candidate = output.characters[aliasKey];
+          const live = window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters?.[aliasKey];
+          const canonical = live?.species === aliasSpecies ? live : null;
+          if (candidate?.species === aliasSpecies || canonical) {
+            const independent = clone(candidate?.species === aliasSpecies ? candidate : canonical);
+            if (canonical && independent.anchors?.shoulderPerch) independent.anchors.shoulderPerch.scale = reconcileShoulderPerchScale(aliasKey, candidate?.species === aliasSpecies ? candidate : null, canonical);
+            output.characters[aliasKey] = independent;
+            continue;
+          }
+        }
         if (output.characters[sourceKey]) output.characters[aliasKey] = output.characters[sourceKey];
       }
     }
@@ -697,7 +722,7 @@
   const masterGuard = {
     version: 2, masterConfigVersion: MASTER_VERSION, legacyStorageKey: 'hobunjiAttachmentRigProfiles.v2',
     storageKey: `hobunjiAttachmentRigProfiles.master.${MASTER_VERSION}`,
-    reconcileProfiles, reconcileRigExport, getMasterProfiles: () => clone(masterProfiles), provenance: MASTER_PROVENANCE,
+    reconcileProfiles, reconcileShoulderPerchScale, reconcileRigExport, getMasterProfiles: () => clone(masterProfiles), provenance: MASTER_PROVENANCE,
   };
   window.HOBUNJI_ATTACHMENT_RIG_MASTER_GUARD = Object.freeze(masterGuard);
 
