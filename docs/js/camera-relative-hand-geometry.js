@@ -11,12 +11,14 @@
 //     use the same tilted pose and gameplay never sees it. Gripping hands are
 //     untouched (they must stay on the weapon).
 //  2. Far wing: the body-coloured wing continuation of the parrot hand
-//     (userData.hobunjiPortraitOccludedWingLayer) is moved along the portrait
-//     normal to the side away from the camera wherever it sits over the worn
+//     (userData.hobunjiPortraitOccludedWingLayer) is moved to the portrait
+//     plane's side away from the camera wherever it sits over the worn
 //     overwear (and pauldrons) as seen from the camera, so it is never drawn over
-//     the portrait. Vertex positions are rewritten in scene.onBeforeRender, the
-//     last point before three.js uploads geometry, from the untouched source each
-//     time (nothing accumulates), after the hand rig's final render-time solve.
+//     the portrait. Each vertex slides along its own camera ray, so the wing keeps
+//     its exact on-screen shape: only its depth changes. Vertex positions are
+//     rewritten in scene.onBeforeRender, the last point before three.js uploads
+//     geometry, from the untouched source each time (nothing accumulates), after
+//     the hand rig's final render-time solve.
 //
 // Tuned in docs/tools/camera-geometry-lab (which configure()s this module live).
 // Loaded by the shared hand script list in js/held-action-animations.js, so the
@@ -83,7 +85,7 @@
       q:new THREE.Quaternion(),identity:new THREE.Quaternion(),
       planeInverse:new THREE.Matrix4(),tiltPlaneInverse:new THREE.Matrix4(),tiltCam:new THREE.Vector3(),tiltR:new THREE.Vector3(),effective:new THREE.Matrix4(),inverse:new THREE.Matrix4(),local:new THREE.Matrix4(),
       n3:new THREE.Matrix3(),t3:new THREE.Matrix3(),normal:new THREE.Vector3(),origin:new THREE.Vector3(),
-      localD:new THREE.Vector3(),localMove:new THREE.Vector3(),
+      localD:new THREE.Vector3(),localMove:new THREE.Vector3(),camWorld:new THREE.Vector3(),camMesh:new THREE.Vector3(),
     };
     return S;
   }
@@ -378,6 +380,8 @@
       S.planeInverse.copy(plane.matrixWorld).invert();
       cameraInPlane(camera,S.planeInverse,S.camLocal);
       const facing=S.v0.copy(S.camLocal).normalize().z; // Same sign/size as the world dot(camera-origin, normal).
+      S.camWorld.copy(S.camLocal).applyMatrix4(plane.matrixWorld); // Eye point (orthographic: a far point on the view axis).
+      const camD=(S.camWorld.x-S.origin.x)*S.normal.x+(S.camWorld.y-S.origin.y)*S.normal.y+(S.camWorld.z-S.origin.z)*S.normal.z;
       const grids=w.mode==='overwear'?overwearGrids(owner):null,grid=grids&&(facing>=0?grids.front:grids.back);
       if(w.mode==='overwear'&&!grid){
         // No overwear worn (or its mask not baked yet): nothing flattens; the wing keeps its modelled shape.
@@ -403,6 +407,7 @@
         const offset=(e[12]-S.origin.x)*S.normal.x+(e[13]-S.origin.y)*S.normal.y+(e[14]-S.origin.z)*S.normal.z;
         S.inverse.copy(S.effective).invert();S.n3.setFromMatrix4(S.inverse);
         S.localMove.copy(S.normal).applyMatrix3(S.n3);
+        S.camMesh.copy(S.camWorld).applyMatrix4(S.inverse);const cm=S.camMesh;
         if(grid)S.local.multiplyMatrices(S.planeInverse,S.effective);
         const m=S.local.elements,src=state.source,out=state.position.array,idx=state.indices,wt=state.weights,c=S.camLocal;
         out.set(src);
@@ -421,7 +426,14 @@
           const delta=farWingDistance(d,facing,w.clearance,w.grazing,weight)-d;
           if(weight>=.999)stateNearest=Math.max(stateNearest,Math.sign(facing)*(d+delta));
           if(!delta)continue;
-          out[j]+=S.localMove.x*delta;out[j+1]+=S.localMove.y*delta;out[j+2]+=S.localMove.z*delta;moved++;
+          // Slide the vertex along its own camera ray to the new plane distance, so it
+          // stays exactly where it was on screen and only its depth changes (moving along
+          // the portrait normal instead shifted the wing on screen whenever the camera
+          // was not square-on). Plane distance is affine along the ray: d(s)=camD+s(d-camD).
+          const span=d-camD,s=Math.abs(span)>1e-7?(d+delta-camD)/span:-1;
+          if(s>0&&Number.isFinite(s)){out[j]=cm.x+(src[j]-cm.x)*s;out[j+1]=cm.y+(src[j+1]-cm.y)*s;out[j+2]=cm.z+(src[j+2]-cm.z)*s;}
+          else{out[j]+=S.localMove.x*delta;out[j+1]+=S.localMove.y*delta;out[j+2]+=S.localMove.z*delta;} // Degenerate ray (vertex at the eye): old normal push.
+          moved++;
         }
         state.position.needsUpdate=true;state.dirty=true;
         state.moved=moved-moved0;state.covered=covered-covered0;state.nearest=stateNearest;nearest=Math.max(nearest,stateNearest); // Reported again while unchanged.
