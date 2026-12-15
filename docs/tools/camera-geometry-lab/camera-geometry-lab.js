@@ -220,7 +220,7 @@
       const wantsFragment=!wantsWing&&el('labStencil').checked&&el('labMaskMethod').value==='fragment';
       const enabled=el('labEnabled').checked&&!wantsFragment&&!wantsWing,restore=[]; // Compare with original geometry, never double-mask a deformed wing.
       const diagnostics=[]; // Per-frame values are only shown at the existing throttled status update.
-      let geometryCount=0,wingReport=null; // Capture the actual proxy before the finally block removes it.
+      let geometryCount=0,wingReport=null,stencilDelta=0; // Capture the actual proxy before the finally block removes it.
       configureShared(s,enabled);
       const portraitMaterials=new Map(); // Restore the original color/depth flags after every isolated draw.
       const priorStencil=avatar.userData.hobunjiPreviewDisableOverwearStencil;
@@ -242,6 +242,8 @@
           euler.set(v[3]*Math.PI/180,v[4]*Math.PI/180,v[5]*Math.PI/180);
           node.quaternion.multiply(rotation.setFromEuler(euler));node.scale.multiplyScalar(v[6]);node.updateMatrix();geometryCount++;
         }
+        const sampleDiagnostics=now-lastStatus>200; // Sample stencil counters only on the existing debug refresh.
+        const stencilBefore=sampleDiagnostics?(rig?.getDebug?.()?.overwearOcclusion?.maskedDraws??0):0;
         const start=performance.now(); // CPU submission only; no synchronous GPU readback.
         lastWingResult=wantsWing?(articulated?.prepare(avatar,rig,scene,{articulate,flatten,feather:numeric('labContourFeather'),coverage:numeric('labSleeveCoverage'),camera:three.camera})||{active:false,reason:'Preview module unavailable'}):{active:false,reason:'not selected'};
         if(wantsWing)avatar.userData.hobunjiPreviewDisableOverwearStencil=true;
@@ -250,6 +252,7 @@
         draw(); // Shoulder tilt and far wing are applied inside the draw by the shared module, over this pose.
         lastDrawCalls=renderer?.info?.render?.calls??0;
         lastCpuMs=performance.now()-start;
+        if(sampleDiagnostics)stencilDelta=(rig?.getDebug?.()?.overwearOcclusion?.maskedDraws??0)-stencilBefore;
         if(wantsWing&&lastWingResult.active&&now-lastStatus>200)wingReport=articulated.inspect();
         lastMethod=wantsWing?(lastWingResult.active?(articulate?(flatten?'combined':'articulated'):'contour'):'wing pending'):lastMaskResult.active?'fragment':el('labStencil').checked?'stencil':'off';
         const old=cpuAverages.get(lastMethod);cpuAverages.set(lastMethod,old===undefined?lastCpuMs:old*.9+lastCpuMs*.1);
@@ -268,7 +271,7 @@
         const module=shared(),hand=rig.getDebug?.(),dbg=hand?.cameraGeometry;
         const vertices=module?.inspectWingVertices?.(rig);
         if(wantsWing)diagnostics.push('Experimental wing: '+lastWingResult.reason+' · source GLB unchanged (proxy diagnostics below)');
-        diagnostics.push('Comparison mode: '+lastMethod.toUpperCase()+' · '+(wantsFragment?lastMaskResult.reason:'mask '+(hand?.overwearOcclusion?.status||'none'))+' · stencil draws total '+(hand?.overwearOcclusion?.maskedDraws??0));
+        diagnostics.push('Comparison mode: '+lastMethod.toUpperCase()+' · '+(wantsFragment?lastMaskResult.reason:'mask '+(hand?.overwearOcclusion?.status||'none'))+' · stencil wing draws this sample '+stencilDelta);
         diagnostics.push('Draw submissions: '+lastDrawCalls+' scene + '+lastMaskResult.calls+' mask = '+(lastDrawCalls+lastMaskResult.calls)+' · CPU '+lastCpuMs.toFixed(2)+' ms');
         diagnostics.push('CPU rolling averages: '+['stencil','fragment','contour','articulated','combined','off'].map(k=>k+' '+(cpuAverages.has(k)?cpuAverages.get(k).toFixed(2)+' ms':'—')).join(' | '));
         diagnostics.push('Portrait color/depth: '+(el('labPortrait').checked?'ON':'OFF')+' · bicep bypass threshold '+(100*(module?.getSettings?.()?.bicepThresholdRatio??0)).toFixed(0)+'%');
