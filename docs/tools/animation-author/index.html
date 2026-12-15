@@ -13282,7 +13282,7 @@ function previewRigActorBodyScaleV1531(actor, portraitScale) {
     } // Exact whole-rig transform, including independent head and leg reach.
   } else scaleRoot.scale.copy(actor.rigBodyVisualOffsetBaseScaleV1535).multiplyScalar(ratio);
   scaleRoot.updateMatrixWorld?.(true);
-  if (actor.model?.userData?.rigGameplayNativePreview) installCharacterRuntimePreviewLift(actor); // Refresh the editor canvas box after the native leg-length solver moves the portrait.
+  if (actor.model?.userData?.rigGameplayNativePreview && actor.avatarPresentation) installCharacterRuntimePreviewLift(actor); // Refresh the editor canvas box after the native leg-length solver moves the portrait.
   if (actor.rigAnchorSockets?.shoulderPerch) updateRigAnchorAttachmentSocketV1513(actor, 'shoulderPerch'); // Resize the perched pet immediately when the portrait size field changes.
   positionRigReferenceNpcV1532(actor);
   updateAnimationSelectionBox();
@@ -15475,7 +15475,7 @@ normalizedRigProfileLibrary = function(value = {}) {
   const output = baseNormalizedRigProfileLibraryV1548(value); // Reuse all existing schema/size migrations.
   for (const [key, profile] of Object.entries(output.characters || {})) {
     preserveFixedPerchScale(key, profile, value?.characters?.[key]);
-    restoreNativeCharacterRigDraft(profile, value?.characters?.[key]);
+    if (value?.characters?.[key]?.nativeRigDraft?.version === 1) restoreNativeCharacterRigDraft(profile, value.characters[key]);
   }
   for (const [kind, profile] of Object.entries(output.creatures || {})) {
     reconcileShoulderGripPreviewV1548(kind, profile, value?.creatures?.[kind]?.anchors?.shoulderGrip);
