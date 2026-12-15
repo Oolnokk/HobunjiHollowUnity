@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 const THREE = { ...ThreeModule };
 window.THREE = THREE;
 const files = [
-  'config/scratchbones-config.js?v=20261214h4e25c30',
+  'config/scratchbones-config.js?v=20261215reactableStagger1',
   'config/attachment-rig-profiles.js?v=20261215grehlrMoot1',
   'config/character-rig-scale-defaults.js?v=20261214h20a6f9c',
   'js/character-rig-scale.js?v=20261202rigScale2',
@@ -67,7 +67,7 @@ const files = [
   'js/trinket-system.js?v=20261214constitutionAudit2', // Enemy Workshop spawns use the same equipment definitions and additive stat provider as gameplay.
   'js/combat/weapon-shape-stats.js?v=20261202hd045e53',
   'js/combat/combo-maneuvers.js?v=20261213classCombo1',
-  'js/combat/combat-combo.js?v=20261214descendingAudit3',
+  'js/combat/combat-combo.js?v=20261215reactableStagger1',
   'js/combat/combat-progression.js?v=20261214constitutionAudit2',
   'js/combat/npc-combat-profiles.js?v=20261213comboDeepRepair1',
   'js/combat/combat-quickattacks.js?v=20261214burst75',
