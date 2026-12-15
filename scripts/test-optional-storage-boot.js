@@ -62,7 +62,7 @@ const gearBoot = between(
 ); // Executes equipment restore, explicit empty slots, and legacy starter defaults as shipped.
 
 function restoredGear(savedSlots, gearOverrides = {}) {
-  const slots = { hoe: null, shovel: null, axe: null, pick: null, weapon: null,
+  const slots = { hoe: null, shovel: null, axe: null, pick: null, harpoon: null, weapon: null,
     ranged: null, instrument: null, whistle: null, adventuring: null }; // Nulls reproduce the live slot map before character hydration.
   const gearInventory = {
     tools: { hoe_nativeCopper: true, bronzehoe: true, pickshovel_nativeCopper: true,
@@ -75,10 +75,80 @@ function restoredGear(savedSlots, gearOverrides = {}) {
   return context;
 }
 
+const onboarding = fs.readFileSync('docs/onboarding-core.js', 'utf8'); // Run actual character creation and player-ready handoff.
+function onboardingBlock(start, end) {
+  const from = onboarding.indexOf(start);
+  const until = onboarding.indexOf(end, from + start.length);
+  assert(from >= 0 && until > from, 'onboarding block not found: ' + start);
+  return onboarding.slice(from, until);
+}
+const creatorContext = {
+  _creatorSession: null, _state: { nickname: 'Test Farmer', appearance: { cosmetics: {}, bodyColors: {} }, appliedDyes: {} },
+  _saveMeta: { characters: [], worlds: [] }, _el: null, window: {},
+  uid: () => 'char_test', genPlayerId: () => 'player_test',
+  starterEquippedCosmetics: () => [], starterClothDyes: () => [], selectedClothDye: () => null,
+  makeDefaultStats: () => ({}), getFarmhandPermissions: () => ({}),
+  makeDefaultWorld: id => ({ id: 'world_test', ownerCharacterId: id, members: { [id]: { packClothing: [] } } }),
+  CustomEvent: class { constructor(type, { detail }) { this.type = type; this.detail = detail; } },
+}; // Stub only unrelated UI, world data and persistence services.
+let savedMeta, savedProfile, readyEvent; // Capture serialized writes and the live event separately.
+creatorContext.saveSaveMeta = meta => { savedMeta = JSON.parse(JSON.stringify(meta)); };
+creatorContext.saveProfile = profile => { savedProfile = JSON.parse(JSON.stringify(profile)); };
+creatorContext.document = { dispatchEvent(event) { readyEvent = event; } };
+vm.runInNewContext(
+  onboardingBlock('  function makeDefaultGear()', '  function ensureCharacterStarterFlute')
+  + onboardingBlock('  function _complete() {', '  // Lightweight fallback name/genotype')
+  + '\n_complete();', creatorContext);
+assert.equal(readyEvent.type, 'hobunjiPlayerReady', 'creator emits the actual startup event');
+const starterSlots = readyEvent.detail.equipmentSlots; // Real live profile sent to game startup.
+const starterTools = readyEvent.detail.gearInventory.tools; // Real gear produced by the creator.
+const expectedStarterSlots = { hoe: 'hoe_nativeCopper', shovel: 'pickshovel_nativeCopper',
+  axe: 'hatchet_nativeCopper', pick: 'pickshovel_nativeCopper', harpoon: 'fishingspear_nativeCopper',
+  weapon: 'hatchet_nativeCopper', instrument: 'flute' };
+assert.deepEqual(savedMeta.characters[0].equipmentSlots, expectedStarterSlots, 'assignments are saved on the character');
+assert.deepEqual(savedProfile.equipmentSlots, expectedStarterSlots, 'assignments are saved in the live profile');
+assert.notEqual(starterSlots, creatorContext._saveMeta.characters[0].equipmentSlots, 'live slot changes cannot mutate the creator record by reference');
+for (const [slot, key] of Object.entries(expectedStarterSlots)) {
+  assert.equal(starterSlots[slot], key, slot + ' assigned by character creation');
+  assert.equal(starterTools[key], true, slot + ' is backed by an owned starter tool');
+}
+assert.equal(Object.hasOwn(starterSlots, 'ranged'), false, 'creator leaves the existing ranged boot default intact');
+const bootTools = { ...starterTools }; // Test ownership after the real boot-time ranged grants.
+vm.runInNewContext(between('gearInventory.tools.crossbow ??= true;', 'if (!gearInventory.clothing)'), { gearInventory: { tools: bootTools } });
+const freshGear = restoredGear(starterSlots, { tools: bootTools, whistles: [] });
+for (const [slot, key] of Object.entries(expectedStarterSlots)) {
+  assert.equal(freshGear.equipmentSlots[slot], key, slot + ' survives first boot');
+}
+assert.equal(freshGear.equipmentSlots.ranged, 'crossbow', 'starting ranged weapon remains the existing Crossbow');
+
+// Execute the real preview weapon persistence against the new character.
+// The creator may replace the melee assignment, but must not discard utility slots.
+const previewSource = fs.readFileSync('docs/js/onboarding-character-creation-weapon-view-fix.js', 'utf8');
+const previewStart = previewSource.indexOf('  function persistWeaponSelection(event)');
+const previewEnd = previewSource.indexOf('  function syncModelAndWeapon()', previewStart);
+assert(previewStart >= 0 && previewEnd > previewStart, 'preview persistence function exists');
+for (const choice of ['hoe_nativeCopper', 'hatchet_nativeCopper', 'fishingspear_nativeCopper', 'pickshovel_nativeCopper']) {
+  const store = { hobunjiSaveMeta: JSON.stringify(savedMeta) }; // Simulate persisted metadata during the creator handoff.
+  const profile = JSON.parse(JSON.stringify(savedProfile)); // Independent run for each available preview weapon.
+  const liveWindow = { __hobunjiPlayerProfile: profile };
+  vm.runInNewContext(previewSource.slice(previewStart, previewEnd) + '\npersistWeaponSelection({ detail: profile });', {
+    profile, window: liveWindow, ensureWeaponChoice: () => ({ itemKey: choice }), updateStatus() {},
+    localStorage: { getItem: key => store[key], setItem: (key, value) => { store[key] = value; } },
+  });
+  const expected = { ...expectedStarterSlots, weapon: choice }; // Only melee assignment may change.
+  const persisted = JSON.parse(store.hobunjiSaveMeta).characters[0].equipmentSlots;
+  assert.deepEqual(JSON.parse(JSON.stringify(profile.equipmentSlots)), expected, 'preview preserves all live slots: ' + choice);
+  assert.deepEqual(persisted, expected, 'preview preserves all saved character slots: ' + choice);
+  assert.deepEqual(JSON.parse(store.hobunjiPlayerProfile).equipmentSlots, expected, 'preview persists live profile: ' + choice);
+  const restored = restoredGear(persisted, { tools: bootTools, whistles: [] }).equipmentSlots;
+  for (const [slot, key] of Object.entries(expected)) assert.equal(restored[slot], key, slot + ' survives preview and boot');
+  assert.equal(restored.ranged, 'crossbow', 'preview selection does not change ranged default');
+}
+
 const intentionallyEmpty = restoredGear({
-  hoe: null, shovel: null, weapon: null, ranged: null, whistle: null, instrument: null,
-});
-for (const slot of ['hoe', 'shovel', 'weapon', 'ranged', 'whistle', 'instrument']) {
+  hoe: null, shovel: null, axe: null, pick: null, harpoon: null, weapon: null, ranged: null, whistle: null, instrument: null,
+}, { tools: bootTools });
+for (const slot of ['hoe', 'shovel', 'axe', 'pick', 'harpoon', 'weapon', 'ranged', 'whistle', 'instrument']) {
   assert.equal(intentionallyEmpty.equipmentSlots[slot], null, slot + ' explicitly empty remains empty after reload');
 }
 assert.equal(intentionallyEmpty.equipmentSlots.adventuring, 'torch', 'separate authored torch gateway default remains');

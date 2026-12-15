@@ -39,7 +39,7 @@ function testStarterGrant() {
   assert.equal(existingGear.tools.flute,true);
   assert.equal(existingSlots.instrument,'kurraya','migration never overrides the chosen instrument');
   assert.equal(old.saves.slots,0);
-  assert.match(read('docs/onboarding-core.js'),/equipmentSlots:\s*\{ instrument: 'flute' \}/,'new characters start assigned');
+  assert.match(read('docs/onboarding-core.js'),/equipmentSlots:\s*\{[^}]*\binstrument: 'flute'[^}]*\}/,'new characters start assigned');
 }
 
 function testFluteSpriteMatte() {
