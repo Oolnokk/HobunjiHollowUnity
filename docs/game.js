@@ -5699,8 +5699,9 @@
         const sourceDef = opts.def || CREATURE_DB[creatureKey];
         const originalDef = window.HipGrip?.withDefinition(creatureKey,sourceDef)||sourceDef; // Per-instance defensive overrides and veteran tuning never mutate the species catalog.
         const veteranDef = originalDef && (window.VeteranWildlife?.definition(originalDef,opts.veteran,TILE) || originalDef);
-        const def = window.EnemyTierProgression?.wildlifeDefinition?.(veteranDef, opts, TILE) || veteranDef;
-        if (!def) return null;
+        const wildlifeDef = window.EnemyTierProgression?.wildlifeDefinition?.(veteranDef, opts, TILE) || veteranDef;
+        if (!wildlifeDef) return null;
+        const def = window.CompanionOffense?.authoredDefinition(creatureKey, wildlifeDef, opts) || wildlifeDef; // Select authored companion stats, never calculate them from the owner.
         const speciesDisplayName = typeof def.label === 'string' && def.label.trim() && def.label.trim().toLowerCase() !== 'undefined'
           ? def.label.trim() : String(creatureKey); // Canonical fallback for damaged runtime creature definitions and missing Den-Mother labels.
         const { scene: optScene, grid: optGrid, cols: optCols, rows: optRows, def: _defOverride, logicalOffArea, ...restOpts } = opts; // Prevent the unscaled override from replacing the resolved per-instance definition.
@@ -5743,6 +5744,7 @@
           visualModelWidth: modelWidth * sizeScale.x, // Keeps shadows, rings, and combat reach aligned with visible width.
           health: def.maxHealth, maxHealth: def.maxHealth,
           stamina: def.maxStamina, maxStamina: def.maxStamina,
+          ...(opts.stableRole !== 'shoulderPet' && Number.isFinite(def.maxFooting) ? { maxFooting: def.maxFooting } : {}), // All combat animals can author higher base Footing; the resource initializer fills new pools.
           facing: 0, groupRot: 0, pngRot: 0, perpState: {},
           scaleY: 1,
           attackCooldownT: 0, retreatT: 0, hitFlashT: 0,
@@ -5771,7 +5773,8 @@
         creature.genotype = window.VoorgAssRegistration?.displayGenotypeFor?.(creatureKey, creature.genotype) ?? creature.genotype; // Old/wizard-spawned Voorg-Asses without genes still render their coat-colored default beard; no random reroll.
         window.__farmLog?.(`[size-render] ${creatureKey}: ${sizeScale.sizeClass} at ${Math.round(sizeScale.x * 100)}% × ${Math.round(sizeScale.y * 100)}%`, 'wildlife');
         window.VeteranWildlife?.configure(creature); // Resolve veteran name, mastery cap and scar identity before visuals are created.
-        if (!opts._restoreHerdMasteries) window.AnimalAttackMastery?.configureWild(creature, rnd); // Restored herd animals retain their exact mastery build without rerolling.
+        if (!opts._restoreHerdMasteries) window.AnimalAttackMastery?.configureWild(creature, rnd); // Restored herd animals retain their mastery rank without rerolling.
+        else window.AnimalAttackMastery?.migrateRestoredMoot?.(creature); // Migrate only the renamed wild charge slot on old herd saves.
         if (creature.stableRole !== 'shoulderPet') window.ResourceSystem?.initEntity(creature); // Perched pets need no resource pools or runtime combat clocks.
         if (!opts.streamVisuals) createCreatureVisuals(creature); // Companions, cinematic actors, and ordinary callers keep immediate construction.
         return creature;
@@ -7426,7 +7429,7 @@
         if (!(def.chaseSpeed > 0) || !Number.isFinite(distance)) { c.vx = c.vy = 0; return false; } // Warning stance remains stationary.
         const engage = Math.max(def.attackRangePx || 0, def.chargeEngageRangePx || 0); // Native charge selection radius.
         const standOff = Math.min(TILE * 4, engage * .75); // Leave room to accelerate again during the ordinary cooldown.
-        const cost = def.attackStaminaCost * (window.AnimalAttackMastery?.stat(c,'guardCharge','staminaCostMul') ?? 1); // Same selected charge cost as the attack dispatcher.
+        const cost = def.attackStaminaCost * (window.AnimalAttackMastery?.stat(c,'mootCharge','staminaCostMul') ?? 1); // Same selected Running Charge cost as the attack dispatcher.
         const tax = Math.max(0, Number(window.ResourceSystem?.timedDebuffModifier?.(c,'staminaCost') ?? 1)); // Preserve recovery space while unable to fund the charge.
         const ready = !(c.attackCooldownT > 0) && c.stamina >= cost * tax && !isCreatureSwimming(c);
         if (distance > engage || ((!ready || !runningChargeCanCommit(c, distance)) && distance < standOff)) {
@@ -10572,7 +10575,8 @@
 
           if (c._animalAttack?.id === 'rearKick' && !window.VoorgAssRearKick?.isHoldingKickPose?.(c)) _restoreCompanionHead(c, dt); // Companions release old gaze during windup, not during their frozen hoof pose.
           updateCreatureMesh(c, dt, aimAngle);
-          if (!window.Combat?.animalAttacks?.isBusy(c)) {
+          if (c._animalAttack?.state?.acceleratingCharge) updateCreatureAnimFrame(c, dt, c.x !== birdStartX || c.y !== birdStartY); // Running Charge also uses the native distance-driven run frames on companions.
+          else if (!window.Combat?.animalAttacks?.isBusy(c)) {
             const birdMoving = c._companionBirdMotion ? c._companionBirdMotion.mode === 'flight' : moving || runInPlace; // Hopping and landing use the native folded-wing idle, not the flying run sprite.
             updateCreatureAnimFrame(c, dt, birdMoving, c._companionBirdMotion ? false : runInPlace);
           }
@@ -10725,7 +10729,7 @@
           if (companion) {
             roleObjects.add(companion);
             if (role === 'companion') window.CompanionDowned?.onCompanionSpawned?.(companion); // A companion that was downed before an area change comes back down.
-            window.__farmLog?.(`[companion] spawned ${role} ${desired.creatureKey} in ${currentArea}`, 'wildlife');
+            window.__farmLog?.(`[companion] spawned ${role} ${desired.creatureKey} in ${currentArea}` + (role === 'companion' ? `; base HP ${companion.maxHealth}, stamina ${companion.maxStamina}, footing ${companion.maxFooting}, damage ${companion.def.attackDamage}` : ''), 'wildlife'); // Mobile-visible baseline balance at spawn.
           }
         }
       }

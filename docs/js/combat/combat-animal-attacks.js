@@ -36,8 +36,9 @@
     for (const id of enabledIds) {
       const def = ATTACKS[id];
       if (!def || id === 'guardCharge') continue;
-      const extra = Math.max(0, Number(def.additionalStaminaCost?.(c, ctx, deps)) || 0);
-      const cost = Math.round((genericCost + extra) * costTax * 10) / 10;
+      const masteryCost = window.AnimalAttackMastery?.stat(c,id,'staminaCostMul') ?? 1; // Match ordinary payment for the selected signature's own mastery.
+      const extra = specialAdditionalCost(c,id,ctx,deps);
+      const cost = Math.round((genericCost * masteryCost + extra) * costTax * 10) / 10;
       if (cost > 0 && (!best || cost > best.cost)) best = { id, cost };
     }
     return best;
@@ -276,9 +277,10 @@
 
   function tryWildlifeCharge(c,target,distance) {
     const def=c?.def; // Running Moot and ordinary tier-granted Guard Charges retain their own authored range.
-    if(!def?.attacks?.includes('guardCharge')||!wildlifeSpecialReady(c,target,distance,Math.max(Number(def.attackRangePx)||0,Number(def.chargeEngageRangePx)||0)))return false;
+    const id=def?.attacks?.includes('mootCharge')?'mootCharge':'guardCharge'; // Wild Moot keeps its native running charge, not the companion fallback.
+    if(!def?.attacks?.includes(id)||!wildlifeSpecialReady(c,target,distance,Math.max(Number(def.attackRangePx)||0,Number(def.chargeEngageRangePx)||0)))return false;
     if(!window.WildlifeSpawn?.applyWildlifeSkirmishDamage&&!window.SharedHerdCombat?.fighting(c))return false; // Legacy headless herd fixture has no spawn authority.
-    return commitWildlifeSpecial(c,target,'guardCharge');
+    return commitWildlifeSpecial(c,target,id);
   }
 
   function nativeWildlifeSignature(c) {
@@ -721,7 +723,7 @@
     const awayFromMasterAngle = master?Math.atan2(c.y - master.y, c.x - master.x):directAngle; // Scene-free wildlife fixtures need no master.
     const targetDistancePx = Math.hypot(ctx.target.x - c.x, ctx.target.y - c.y); // Checks whether an extended-range companion charge should commit directly toward its enemy.
     const extendingCharge = c.isCompanion && targetDistancePx > (Number(c.def.attackRangePx) || 0); // Preserves the old master-defensive blend for attacks already within melee reach.
-    state.acceleratingCharge = c.def.acceleratingCharge === true; // Snapshot the running profile for this committed attack.
+    state.acceleratingCharge = ctx.animalMasteryId === 'mootCharge'; // Only the committed signature, never ordinary Guard Charge, uses the running profile.
     if (state.acceleratingCharge && !c.isCompanion) c._mootChargeNeedsSpace = false; // A newly committed run consumes the recovery latch.
     state.angle = state.acceleratingCharge || !c.isCompanion || extendingCharge ? directAngle : Math.atan2(
       Math.sin(directAngle) * GUARD_CHARGE_TARGET_ANGLE_WEIGHT + Math.sin(awayFromMasterAngle) * GUARD_CHARGE_AWAY_FROM_MASTER_WEIGHT,
@@ -774,11 +776,12 @@
     const afflictionBonuses = window.ResourceSystem?.afflictionBonusesForTag(dmgTag);
     const progress = state.acceleratingCharge ? Math.min(1, state.lungeTraveledPx / Math.max(1, MOOT_CHARGE_TILES * deps.TILE)) : 0; // Scale from completed travel, not the original target distance.
     const knockback = GUARD_CHARGE_KNOCKBACK_PX_S * (1 + 1.5 * progress); // Up to 2.5x native impact on a full run.
-    const chargeDamage = Math.max(0, Number(c.def?.guardChargeDamage) || 0) * (1 + 2 * progress); // Wild Moot and defending nest adults can inflict direct Health damage; existing companion Guard Charge stays knockback-only.
-    const chargeOptions = { tag: dmgTag, afflictionBonuses, attacker: c, ...(state.wildlifeTarget ? { friendlyFire: true, factionCombat: true } : {}) }; // Shared damage attribution for both player and creature charge contacts.
+    const chargeDamage = (c.def?.acceleratingCharge && !state.acceleratingCharge ? 0 : Math.max(0, Number(c.def?.guardChargeDamage) || 0)) * (1 + 2 * progress); // Keep legacy authored running damage for Moot; its ordinary Guard Charge is knockback-only.
+    const animalAttackId = state.acceleratingCharge ? 'mootCharge' : 'guardCharge'; // Attribute damage and mastery to the committed move, including wildlife and Hyped echoes.
+    const chargeOptions = { tag: dmgTag, afflictionBonuses, attacker: c, animalAttackId, ...(state.wildlifeTarget ? { friendlyFire: true, factionCombat: true } : {}) }; // Shared damage attribution for both player and creature charge contacts.
     const isPlayer = state.targets.some(target => target.isPlayer && target.ref === ref);
     if(state.wildlifeTarget&&window.WildlifeSpawn?.applyWildlifeSkirmishDamage)window.WildlifeSpawn.applyWildlifeSkirmishDamage(c,ref,chargeDamage,{
-      knockback,options:{tag:dmgTag,afflictionBonuses},damageCreature:deps.damageCreature,
+      knockback,options:{tag:dmgTag,afflictionBonuses,animalAttackId},damageCreature:deps.damageCreature,
     }); // Preserve actual wildlife lethality; older headless herd fixtures use the faction fallback below.
     else if (isPlayer) hitPlayer(deps, ref, chargeDamage, c.x, c.y, knockback, chargeOptions);
     else if (window.CompanionOffense) window.CompanionOffense.damageCreature(deps.damageCreature, c, ref, chargeDamage, c.x, c.y, knockback, chargeOptions); // Scales charge afflictions for player companions.
@@ -787,7 +790,8 @@
     return false;
   }
 
-  register('guardCharge', { start: guardChargeStart, update: guardChargeUpdate, ownsApproach: true, trackAttackOutcome: true }); // This move already performs its own 0.12-second collision-aware charge.
+  register('guardCharge', { start: guardChargeStart, update: guardChargeUpdate, ownsApproach: true, trackAttackOutcome: true }); // Ordinary 0.12-second collision-aware charge.
+  register('mootCharge', { label: 'Running Charge', canStart: c => c?.def?.acceleratingCharge === true, start: guardChargeStart, update: guardChargeUpdate, ownsApproach: true, trackAttackOutcome: true }); // Same collision owner, separate mastery and tactical identity.
 
   window.Combat.animalAttacks.applyConfig = function (cfg) {
     if (!cfg) return;

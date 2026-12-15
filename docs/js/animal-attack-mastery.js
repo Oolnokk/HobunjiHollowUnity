@@ -4,7 +4,7 @@
   const retired = id => window.CombatProgression?.isRetiredMasteryEffect?.(id) === true; // Shared retired lesson identity; retained saved ranks are inert.
   const TYPES = ['blunt', 'sharp', 'biological']; // Separate from melee weapon unlocks.
   const bluntLungers = new Set(['uumkaoii', 'nazgraku', 'nelk']); // Shared species exceptions for Pounce and Guard Charge.
-  const explicit = {rearKick:'blunt',grehlrBurrow:'sharp',grehlrStink:'biological',causticPellet:'biological',swarm:'biological',pingdortBoulderBomb:'blunt',flyingCompanionDive:'sharp'};
+  const explicit = {mootCharge:'blunt',rearKick:'blunt',grehlrBurrow:'sharp',grehlrStink:'biological',causticPellet:'biological',swarm:'biological',pingdortBoulderBomb:'blunt',flyingCompanionDive:'sharp'};
   const biological = [
     ['windedStamina', .9, 'Winding secretion'], ['poisonedHealth', .42, 'Venomous secretion'],
     ['infectedStamina', .6, 'Septic secretion'], ['corrodedHealth', .45, 'Caustic secretion'],
@@ -21,14 +21,68 @@
     const tag=String(def.attackTag||'sharp').toLowerCase();
     return /poison|toxin|corros|biolog/.test(tag)?'biological':tag==='blunt'?'blunt':'sharp';
   }
+  // Independently authored animal mastery payloads, keyed by legacy lesson identity.
+  // Companion Attack Power is normally 5–7, so these coefficients already yield
+  // roughly half the absolute humanoid buildup. Do not halve the resulting hit again.
+  const ANIMAL_AFFLICTION = Object.freeze({
+    aff_bleedingHealth_0p5: .50, aff_bleedingHealth_0p3: .30, aff_bleedingHealth_0p25: .25, aff_bleedingHealth_0p325: .33,
+    aff_woundedStamina_0p65: .65, aff_woundedStamina_0p45499999999999996: .45,
+    aff_poisonedHealth_0p42: .42, aff_poisonedHealth_0p315: .32, aff_infectedStamina_0p6: .60,
+    aff_poisonedStamina_0p42: .42, aff_poisonedFooting_0p42: .42,
+    aff_bruisedHealth_0p75: .75, aff_bruisedHealth_0p44999999999999996: .45,
+    aff_bruisedHealth_0p375: .38, aff_bruisedHealth_0p48750000000000004: .49,
+    aff_windedStamina_0p9: .90, aff_windedStamina_0p63: .63, aff_windedStamina_0p54: .54,
+    aff_congealedHealth_1: 1, aff_shatteredStamina_0p55: .55, aff_scentMarkedHealth_0p55: .55,
+  });
+  const ANIMAL_STAT = Object.freeze({ // Damage percentages already operate on lower authored base damage.
+    stat_damageMul_0p1: {damageMul:.10}, stat_damageMul_0p15: {damageMul:.15},
+    stat_knockbackMul_0p15: {knockbackMul:.075}, stat_rangeMul_0p12: {rangeMul:.06},
+    stat_lungeMul_0p2: {lungeMul:.10}, stat_staminaCostMul_p0p15: {staminaCostMul:-.075},
+  });
+  const ANIMAL_STAT_TEXT = {damageMul:'damage',knockbackMul:'knockback',rangeMul:'range',lungeMul:'lunge distance',staminaCostMul:'stamina cost'};
+  const AFFLICTION_NAMES = {scentMarkedHealth:'Scent-marked Health'};
+  const afflictionName = id => AFFLICTION_NAMES[id] || id.replace(/([A-Z])/g,' $1').replace(/^./,c=>c.toUpperCase());
+  function authoredOption(option) {
+    const result={...option}; // Copy presentation and lesson identity without mutating the weapon tree.
+    const coefficient=ANIMAL_AFFLICTION[option.effectId];
+    for(const field of ['afflictions','quickBonusAfflictions']){
+      if(!option[field])continue;
+      result[field]=Object.fromEntries(Object.entries(option[field]).map(([key,value])=>[key,coefficient??value]));
+      const names=Object.keys(result[field]).map(afflictionName).join(' + ');
+      result.desc='Adds '+names+' buildup on contact.'+(field==='quickBonusAfflictions'?' This bonus can trigger once every 4 seconds per target for this attack.':'')+(Object.hasOwn(result[field],'scentMarkedHealth')?' Animal attacks consume Scent-marked Health for bonus damage.':'');
+    }
+    if(ANIMAL_STAT[option.effectId]){
+      result.stat={...ANIMAL_STAT[option.effectId]};
+      const [key,value]=Object.entries(result.stat)[0];
+      result.desc=(value>0?'+':'')+(value*100)+'% '+ANIMAL_STAT_TEXT[key]+'.';
+    }
+    if(option.quickBonusDebuff){
+      result.quickBonusDebuff={...option.quickBonusDebuff,stacks:8}; // Authored animal grant, not a condition-strength calculation.
+      result.desc=String(option.desc).replace(/Adds condition-weighted stacks of|Adds eight stacks of/gi,'On contact, adds 8 stacks of')+' Triggers once every 4 seconds per target for this attack.';
+    }
+    if(option.quickBonusInstantEffect?.id==='bleedout'){
+      result.quickBonusInstantEffect={id:'bleedout',amount:6}; // Half the full humanoid 12-point instant effect.
+      result.desc='On contact, instantly realizes up to 6 existing Bleeding Health as Health loss. Cannot create Bleeding. Triggers once every 4 seconds per target for this attack.';
+    }
+    return result;
+  }
   function row(type,id,rank,getTree=window.CombatProgression?.getTree) {
     if(id==='basic'||!TYPES.includes(type)||!Number.isInteger(rank)||rank<1||rank>5)return [];
     if(type==='biological'){
       const order=[0,1,2,3,4,5],first=(rank-1)%4; // Two initial choices, other natural effects taught by casks.
       return [biological[order[first]],biological[order[first+1]],...biological.filter((_,i)=>i!==first&&i!==first+1)];
     }
-    const heavy=id!=='guardCharge'&&rank%2===1; // Guard Charge uses the basic move's quick-attack rows.
-    return (getTree?.(heavy?'chargedBreaker':'opportunistJab',type)?.[rank-1]||[]).filter(o=>o.quickBonusDebuff?.id!=='knockdown').map(o=>o.quickBonusDebuff?{...o,desc:o.desc?.replace('Adds condition-weighted stacks of','Adds eight stacks of')}:o); // Animal hits grant eight fine severity stacks, half the standard player Quick Attack grant.
+    const heavy=id==='guardCharge'||rank%2===1; // Guard Charge always uses ordinary rows; only signature attacks alternate with Quick Attack rows.
+    return (getTree?.(heavy?'chargedBreaker':'opportunistJab',type)?.[rank-1]||[]).filter(o=>o.quickBonusDebuff?.id!=='knockdown').map(authoredOption); // Animal options own their values and unconditional-on-contact wording.
+  }
+  function obsoleteGuardChoice(type,id,rank,effectId) {
+    if(id!=='guardCharge'||type==='biological'||!effectId)return false;
+    // Former charge-only Quick options are inert; shared ordinary effect IDs remain valid.
+    return !row(type,id,rank).some(o=>o.effectId===effectId)
+      && (window.CombatProgression?.getTree?.('opportunistJab',type)?.[rank-1]||[]).some(o=>o.effectId===effectId);
+  }
+  function replaceableChoice(type,id,rank,effectId) {
+    return retired(effectId)||obsoleteGuardChoice(type,id,rank,effectId);
   }
   function lessonOptions(type,rank,getTree) {
     const options=new Map(); // One lesson unlocks the same bonus on every matching attack.
@@ -47,6 +101,17 @@
       const label=option.label+' — '+type[0].toUpperCase()+type.slice(1)+' '+rank+' '+(cask?'Companion Elixir Cask':'Training Manual');
       deps.ITEM_DEFS[key]={...deps.ITEM_DEFS[key],label,icon:cask?'🛢️':'📕',cat:'scroll',sellPrice:75+65*rank,tags:['Mastery','Companion','Consumable'],masteryUnlock:{type:lessonType(type),rank,effectId:option.effectId},desc:'Permanently unlocks this option at rank '+rank+' for all compatible animal companions. '+(cask?'Contains enough elixir for every companion. Found only.':'Read once to teach the training method.')};
       if(!known.has(key))deps.inventoryItems.push({key,icon:deps.ITEM_DEFS[key].icon,label:label.toUpperCase(),max:99});
+    }
+    // Preserve owned manuals for Quick-only choices no longer offered at this rank.
+    for(const type of ['sharp','blunt'])for(let rank=1;rank<=5;rank++){
+      const active=new Set(lessonOptions(type,rank,getTree).map(o=>o.effectId)); // Current teachable effects at this rank.
+      for(const option of (getTree?.('opportunistJab',type)?.[rank-1]||[]).slice(2)){
+        if(active.has(option.effectId)||option.quickBonusDebuff?.id==='knockdown')continue;
+        const key=itemKey(type,rank,option.effectId),label=option.label+' — Obsolete Companion Manual '+rank;
+        const {masteryUnlock:removedUnlock,...previous}=deps.ITEM_DEFS[key]||{};
+        deps.ITEM_DEFS[key]={...previous,label,icon:'📕',cat:'scroll',sellPrice:75+65*rank,tags:['Combat','Companion'],desc:'No longer teaches a mastery at this rank; may be sold.'};
+        if(!known.has(key))deps.inventoryItems.push({key,icon:'📕',label:label.toUpperCase(),max:99});
+      }
     }
     for(let rank=1;rank<=5;rank++){
       const key=itemKey('blunt',rank,'debuff_durationS_1_id_knockdown'); // Keep previously acquired manuals sellable without granting a retired lesson.
@@ -76,6 +141,22 @@
     const species=window.CreatureGenetics?.SPECIES_ALIAS?.[kind] || kind; // Match the underlying flying species for mother variants as well.
     if (species === 'pingdort' || species === 'tzatzul') ids.add('flyingCompanionDive'); // Wild swoops can roll and use a dive build.
     return [...ids];
+  }
+  function migrateRestoredMoot(actor){
+    const builds=actor?._animalMasteries; // Only legacy restored wild Moots have a Guard Charge build for their former running attack.
+    if(!actor?.def?.attacks?.includes('mootCharge')||actor.isCompanion||!builds?.guardCharge||builds.mootCharge)return;
+    const migrated={}; // Preserve valid shared effect identities; incompatible old sharp/Quick-only choices receive the standard rank default.
+    for(let rank=1;rank<=Math.min(5,actor._animalMasteryRank||0);rank++){
+      const previous=builds.guardCharge[rank];
+      if(!previous)break;
+      const choices=row('blunt','mootCharge',rank);
+      const option=choices.find(o=>o.effectId===previous)||choices[0];
+      if(!option)break;
+      migrated[rank]=option.effectId;
+    }
+    actor._animalMasteries={...builds,mootCharge:migrated};
+    delete actor._animalMasteries.guardCharge;
+    window.__farmLog?.('[wildlife mastery] migrated restored Moot Running Charge ranks: '+Object.keys(migrated).length,'wildlife');
   }
   function configureWild(actor,random=Math.random){
     if(!actor||actor.isCompanion||actor.isBandit||actor.stableRole||(!actor.veteran&&!actor.isDenMother&&!actor.isHerdMother&&!actor.denKey&&!actor.herdKey&&!actor.wildlifeRole&&!Number.isFinite(actor.wildlifeTier)))return;
@@ -116,7 +197,7 @@
       const type=typeFor(actor.creatureKey,id,actor.def),build=actor._animalMasteries?.[id]||{};
       for(let rank=1;rank<=lastRank;rank++){
         const effectId=build[rank]; // Match effects(): later ranks cannot teach an inactive build behind a missing choice.
-        if(!row(type,id,rank).some(o=>o.effectId===effectId)){if(retired(effectId))continue;break;}
+        if(!row(type,id,rank).some(o=>o.effectId===effectId)){if(replaceableChoice(type,id,rank,effectId))continue;break;}
         if(rank>=firstRank&&validLesson(lessonType(type),rank,effectId))candidates.add(itemKey(type,rank,effectId));
       }
     }
@@ -143,7 +224,7 @@
     const add=(to,from)=>{for(const [k,v] of Object.entries(from||{}))to[k]=(to[k]||0)+v;};
     for(let rank=1;rank<=cap;rank++){
       const options=entry?available(type,id,rank):row(type,id,rank),option=options.find(o=>o.effectId===build[rank]);
-      if(!option){if(retired(build[rank]))continue;break;} // A retired paid choice is inert, but does not invalidate subsequent legitimate ranks.
+      if(!option){if(replaceableChoice(type,id,rank,build[rank]))continue;break;} // A retired paid choice is inert, but does not invalidate subsequent legitimate ranks.
       add(e.stats,option.stat);add(e.afflictions,option.afflictions);add(e.quick,option.quickBonusAfflictions);
       if(option.quickBonusDebuff)e.debuffs.push(option.quickBonusDebuff);
       if(option.quickBonusInstantEffect)e.instant.push(option.quickBonusInstantEffect);
@@ -156,7 +237,7 @@
     if(!actor||opts?.animalMasteryApplied||opts?.environmental||opts?.environmentalImpact||!actor.creatureKey||(!actor._animalMasteries&&!actor.isCompanion))return null;
     const id=attackId(actor,opts),e=effects(actor,id);
     if(e===empty)return null;
-    const type=typeFor(actor.creatureKey,id,actor.def); // Each committed attack owns its family, not the animal's default tag.
+    const type=typeFor(actor.creatureKey,id,actor.def); // Each committed attack owns its damage family.
     const next={...opts,tag:type==='biological'?(opts?.tag==='sharp'||opts?.tag==='blunt'?'biological':opts?.tag||'biological'):type,animalMasteryApplied:true,animalMasteryId:id,animalMasteryEffects:e};
     next.afflictionBonuses={...opts?.afflictionBonuses};
     for(const [key,value] of Object.entries(e.afflictions))next.afflictionBonuses[key]=(next.afflictionBonuses[key]||0)+value;
@@ -165,7 +246,9 @@
   const quickCooldowns=new WeakMap(); // Per attacking animal/target/attack; rapid swarm ticks cannot spam conditional bonuses.
   function applyAccepted(target,opts,amount){
     const actor=opts?.attacker,e=opts?.animalMasteryEffects;if(!e||!actor||!target||target.health<=0||target._downed||target._deathTransitionStarted)return;
-    const res=window.ResourceSystem,power=Math.max(1,Number(actor.def?.attackDamage)||Number(amount)||1);
+    const res=window.ResourceSystem,power=opts.animalDirectPower ?? (Number.isFinite(actor.def?.attackPower)
+      ? (res?.attackPowerForAttack?.(opts) ?? actor.def.attackPower) // Authored Attack Power is also the basis of zero-damage mastery contacts.
+      : Math.max(1,Number(actor.def?.attackDamage)||Number(amount)||1));
     if(!(amount>0))for(const [id,mul] of Object.entries(e.afflictions))res?.addAffliction?.(target,id,power*mul);
     if(!Object.keys(e.quick).length&&!e.debuffs.length&&!e.instant.length)return;
     let targets=quickCooldowns.get(actor);if(!targets){targets=new WeakMap();quickCooldowns.set(actor,targets);}
@@ -173,13 +256,14 @@
     const now=performance.now(),id=opts.animalMasteryId;
     if((ready.get(id)||0)>now)return;ready.set(id,now+4000);
     for(const [key,mul] of Object.entries(e.quick))res?.addAffliction?.(target,key,power*mul);
-    for(const d of e.debuffs)res?.applyTimedDebuff?.(target,d.id,d.durationS,{stacks:8,source:'Animal mastery'});
+    for(const d of e.debuffs)res?.applyTimedDebuff?.(target,d.id,d.durationS,{stacks:d.stacks??8,source:'Animal mastery'});
     for(const instant of e.instant)if(instant.id==='bleedout')res?.bleedOut?.(target,instant.amount,{source:'Animal mastery'});
   }
   function applyDirect(actor,target,id,power){
+    if(!(power>0))return; // A zero-strength contact cannot grant a mastery proc.
     const e=effects(actor,id),res=window.ResourceSystem;
     for(const [key,mul] of Object.entries(e.afflictions))res?.addAffliction?.(target,key,power*mul);
-    applyAccepted(target,{attacker:actor,animalMasteryId:id,animalMasteryEffects:e},power);
+    applyAccepted(target,{attacker:actor,animalMasteryId:id,animalMasteryEffects:e,animalDirectPower:power},power);
   }
   function appendUI(panel,entry,abilities,progression,def){
     const box=document.createElement('div'); // Shared Stable and Loadout editor; no frame callbacks.
@@ -198,9 +282,9 @@
           select.disabled=entry.lifeStage==='baby'||rank>cap||!previousRankValid||!choices.length;
           placeholder.textContent='Rank '+rank+' — '+(rank>cap?'Level '+rank*6+' required':!previousRankValid?'Choose previous rank first':'Choose mastery');
           select.value=selected?.effectId||'';
-          const detail=selected?.desc||(retired(saved?.[rank])?'Retired mastery — choose a replacement.':'');
+          const detail=selected?.desc||(retired(saved?.[rank])?'Retired mastery — choose a replacement.':obsoleteGuardChoice(type,ability.id,rank,saved?.[rank])?'Guard Charge now uses standard masteries — choose a replacement.':'');
           if(description.textContent!==detail)description.textContent=detail;
-          previousRankValid=previousRankValid&&(!!selected||retired(saved?.[rank]));
+          previousRankValid=previousRankValid&&(!!selected||replaceableChoice(type,ability.id,rank,saved?.[rank]));
         }
       }
       for(let rank=1;rank<=5;rank++){
@@ -220,7 +304,7 @@
         select.addEventListener('change',()=>{
           const saved=savedBuild(entry,ability.id)||{};
           const choice=available(type,ability.id,rank).find(o=>o.effectId===select.value);
-          const previousValid=Array.from({length:rank-1},(_,i)=>i+1).every(n=>retired(saved[n])||available(type,ability.id,n).some(o=>o.effectId===saved[n]));
+          const previousValid=Array.from({length:rank-1},(_,i)=>i+1).every(n=>replaceableChoice(type,ability.id,n,saved[n])||available(type,ability.id,n).some(o=>o.effectId===saved[n]));
           if(!select.disabled&&entry.lifeStage!=='baby'&&rank<=rankFor(entry)&&previousValid&&choice&&saved[rank]!==choice.effectId){
             entry.companionMasteries={...entry.companionMasteries,[ability.id]:{...saved,[rank]:choice.effectId}};
             progression.saveStable?.();
@@ -234,5 +318,5 @@
     panel.append(box);
     return box;
   }
-  window.AnimalAttackMastery={typeFor,row,validLesson,registerItems,discoverLessonEffects,rankFor,configureWild,rollLoot,rollLootItems,effects,stat,modifyHit,applyAccepted,applyDirect,appendUI};
+  window.AnimalAttackMastery={typeFor,row,validLesson,registerItems,discoverLessonEffects,rankFor,configureWild,migrateRestoredMoot,rollLoot,rollLootItems,effects,stat,modifyHit,applyAccepted,applyDirect,appendUI};
 })();

@@ -297,6 +297,10 @@ console.log('battle tactic slot, modular traits, vault impact transfer and trap 
    assert(enemy.x>41.6+.68*64,'native roll cleared the far edge');
    assert.equal(trap.trapOwnsMovement(enemy,'farm'),false);
    assert.equal(trap.debugSnapshot().trap.target,null,'a dodge leaves the trap armed');
+   const chargingMoot={id:'moot',x:-5,y:0,health:100,stamina:100,areaId:'farm',_animalAttack:{id:'mootCharge'}}; // A renamed committed charge must retain forced-motion interception.
+   assert.equal(trap.trapOwnsMovement({...chargingMoot,x:5},'farm'),false,'committed Moot Charge is not standing contact');
+   assert.equal(trap.interceptWalk(chargingMoot,5,0),null,'committed Moot Charge never attempts walking dodge');
+   assert.equal(chargingMoot.stamina,100);
    const shunted={id:'shunted',x:-5,y:0,health:100,stamina:100,areaId:'farm',knockbackT:.1};
    assert.equal(trap.interceptWalk(shunted,5,0),null,'forced movement never attempts walking dodge');
    assert.equal(trap.interceptKnockback(shunted,120,0),true,'swept knockback cannot tunnel across the disk');

@@ -546,7 +546,7 @@
   }
   function committedLunge(c){
     const special=c._animalAttack; // Committed attack movement is intercepted by its own swept path.
-    return c.lunging||c._banditLunging||special?.approach||special?.state?.stage==='leap'||special?.state?.stage==='lunge'||special?.id==='guardCharge';
+    return c.lunging||c._banditLunging||special?.approach||special?.state?.stage==='leap'||special?.state?.stage==='lunge'||special?.id==='guardCharge'||special?.id==='mootCharge';
   }
   function trapRadius(){return TRAP.radiusTiles*(deps.TILE||64);}
   function canPullToTrap(c,trap,x,y){
