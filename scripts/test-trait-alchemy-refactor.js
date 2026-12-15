@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
+const vm = require('node:vm'); // Executes actual private game and livestock input functions without a 3D scene.
 const root = path.resolve(__dirname, '..');
 const read = rel => fs.readFileSync(path.join(root, rel), 'utf8');
 
@@ -402,6 +403,10 @@ const olderLivestockDef = ITEM_DEFS[gigantismKey]; // Check legacy saved item me
 ITEM_DEFS[gigantismKey] = { ...olderLivestockDef };
 delete ITEM_DEFS[gigantismKey].useMode;
 assert.equal(window.ItemProcessing.isWheelEligible(gigantismKey), true, 'registered livestock recipes remain selectable even without useMode on the item definition');
+const registeredGigantism = A.POTION_ITEMS[gigantismKey]; // Simulates loading before the recipe payload table has been populated.
+delete A.POTION_ITEMS[gigantismKey];
+assert.equal(window.ItemProcessing.isWheelEligible(gigantismKey), true, 'saved brewed key recovers its livestock use mode before payload registration');
+A.POTION_ITEMS[gigantismKey] = registeredGigantism;
 ITEM_DEFS[gigantismKey] = olderLivestockDef;
 
 inventory[gigantismKey] = 1;
@@ -420,8 +425,68 @@ assert.equal(worldLivestock.find(entry => entry.id === 'fert-a').pendingOffsprin
 assert.equal(inventory[pygmationKey] || 0, 0);
 const farmSource = read('docs/js/farm-animals.js');
 const gameSource = read('docs/game.js');
-assert.ok(farmSource.includes("buttons.unshift({ icon: heldRecipe.icon") && farmSource.includes("action: `obj_alchemy_${animal.id}`, worldInteraction: true"), 'administration must enter the logical world-input router before ordinary livestock actions');
-assert.ok(gameSource.includes("getHeldItemKey: () => heldMode !== 'item' ? null : manualHeldItem ? (manualHeldItem.kind === 'bagItem' ? manualHeldItem.key : null) : getActiveInventoryItem()?.key || null"), 'administration must resolve Pack Hold and wheel selection while rejecting stowed items and held clothing');
+// Exercise the real prompt provider, game-side held accessor and router together.
+function sliceFunction(source, start, end) {
+  const from = source.indexOf(start);
+  const to = source.indexOf(end, from + start.length);
+  assert.ok(from >= 0 && to > from, 'missing runtime function ' + start);
+  return source.slice(from, to);
+}
+const heldAccessor = gameSource.match(/getHeldItemKey: (\(\) => heldMode !== 'item'[^\n]+?), \/\/ Livestock administration/); // Capture the injected production accessor, not a duplicate implementation.
+assert.ok(heldAccessor, 'livestock held-item accessor is wired');
+const inputContext = vm.createContext({
+  heldMode:'item', manualHeldItem:null, wheelKey:gigantismKey,
+  getActiveInventoryItem:() => ({key:inputContext.wheelKey}),
+  window:{AlchemySystem:A, SCRATCHBONES_CONFIG:{game:{livestock:{additionalResources:{}}}}},
+  activeTool:'weapon', toolActions:{weapon:[]}, recs:worldLivestock,
+  animal:{id:'test-animal',livestockId:'fert-a'}, activeParent:true, allowed:true,
+});
+inputContext.deps = {
+  loadWorldLivestock:()=>inputContext.recs, LIVESTOCK_RESOURCE_DEFS:{}, ITEM_DEFS, inventory,
+  hasFarmPermission:()=>inputContext.allowed,
+  getHeldItemKey:vm.runInContext(heldAccessor[1],inputContext),
+};
+vm.runInContext(read('docs/js/world-action-input-claims.js'), inputContext);
+vm.runInContext(sliceFunction(gameSource,'      function isWorldActionButton(button)', '      function worldInputForButton('),inputContext);
+vm.runInContext(sliceFunction(farmSource,'  function additionalResourceDefs(', '  function _farmAnimalOnAction(')
+  + '\nfunction isActiveWorldBreedingParent(){return activeParent;}',inputContext);
+const getButtons = () => vm.runInContext("_farmAnimalGetButtons(animal,'Animal','🐾')",inputContext); // Real provider with lightweight saved-animal state.
+const alchemyAction = 'obj_alchemy_test-animal';
+const potionRows = () => getButtons().filter(button=>button.action===alchemyAction);
+inventory[gigantismKey]=2;
+inventory[pygmationKey]=1;
+assert.equal(potionRows().length,1,'wheel-held size potion exposes administration');
+const router = inputContext.window.GameplayInputRouter;
+const isWorldAction = vm.runInContext('isWorldActionButton',inputContext);
+const assigned = router.projectWorldOverflow(router.assignWorldInputs(getButtons(),isWorldAction),isWorldAction);
+assert.equal(assigned[0].action,alchemyAction,'administration is the primary contextual action');
+assert.equal(assigned[0].worldInput,'interactA','actual router assigns the physical world input');
+assert.equal(assigned[1].action,'overflow_world');
+assert.ok(assigned[1].overflowChoices.some(button=>button.action==='obj_talk_test-animal'));
+assert.ok(assigned[1].overflowChoices.some(button=>button.action==='obj_pet_test-animal'));
+inputContext.manualHeldItem={kind:'bagItem',key:pygmationKey};
+assert.match(potionRows()[0].label,/Pygmation/,'Pack Hold takes priority over remembered wheel potion');
+inputContext.manualHeldItem={kind:'clothing',uid:'shirt'};
+assert.equal(potionRows().length,0,'held clothing cannot administer the remembered potion');
+inputContext.manualHeldItem=null;
+inputContext.heldMode='tool';
+assert.equal(potionRows().length,0,'stowed potion cannot be administered');
+inputContext.heldMode='item';
+inputContext.allowed=false;
+assert.equal(potionRows().length,0,'unauthorized player gets no administration prompt');
+inputContext.allowed=true;
+inputContext.recs=[];
+assert.equal(potionRows().length,0,'missing livestock record gets no administration prompt');
+inputContext.recs=worldLivestock;
+inputContext.wheelKey=fertilityKey;
+inputContext.activeParent=false;
+assert.equal(potionRows().length,0,'unpaired animal gets no Fertility prompt');
+inputContext.activeParent=true;
+assert.equal(potionRows().length,1,'active parent gets the Fertility prompt');
+inputContext.wheelKey=gigantismKey;
+delete inventory[gigantismKey];
+delete inventory[pygmationKey];
+assert.equal(potionRows().length,0,'depleted potion never advertises administration');
 assert.match(read('docs/js/wild-treasure.js'), /recipe\?\.useMode === 'livestock'/, 'reinforced-or-better buried chests must include all authored livestock potions in their existing pool');
 
 const game = read('docs/game.js');

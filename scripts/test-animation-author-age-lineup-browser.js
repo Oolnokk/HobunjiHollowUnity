@@ -172,12 +172,24 @@ async function main() {
     assert.match(await page.locator('#maaShoulderGripPoseStatusV1549').textContent(), /original, undeformed/, 'source status is ready after inspector redraw');
     const y = page.locator('[data-maa-rig-kind="position"][data-maa-rig-axis="y"]');
     const z = page.locator('[data-maa-rig-kind="position"][data-maa-rig-axis="z"]');
-    assert.equal(Number(await y.inputValue()), -0.258, 'restored master Grehlr Y is visible in editor');
-    assert.equal(Number(await z.inputValue()), 0.091, 'restored master Grehlr Z is visible in editor');
+    const authoredAnimals = await page.evaluate(() => {
+      const master = window.HOBUNJI_ATTACHMENT_RIG_MASTER.profiles.creatures;
+      const editor = window.MultiAvatarAnimationAuthor.getAttachmentRigProfiles().creatures;
+      return { grehlr: master.grehlr, moot: master.moot, editorGrehlr: editor.grehlr, editorMoot: editor.moot };
+    }); // Read both the exact gameplay master and the live editable library, not an old rounded fixture.
+    const approvedGrip = { x: 0.01, y: -0.5689442626004149, z: 0.09111564500894845 };
+    assert.deepEqual(authoredAnimals.grehlr.anchors.shoulderGrip.position, approvedGrip, 'December authored Grehlr grip is in gameplay');
+    assert.deepEqual(authoredAnimals.editorGrehlr.anchors.shoulderGrip.position, approvedGrip, 'live editor has exact gameplay Grehlr grip');
+    for (const [name, expected] of [['grehlr', .25], ['editorGrehlr', .25], ['moot', .3], ['editorMoot', .3]]) {
+      assert.deepEqual(authoredAnimals[name].sizeScales.small, { x: expected, y: expected }, name + ' Small scale matches approved authoring');
+      assert.deepEqual(authoredAnimals[name].sizeScalePercentages.small, { x: expected * 100, y: expected * 100 }, name + ' Small controls match');
+    }
+    assert.equal(Number(await y.inputValue()), Number(approvedGrip.y.toFixed(3)), 'authored master Grehlr Y is visible in editor');
+    assert.equal(Number(await z.inputValue()), Number(approvedGrip.z.toFixed(3)), 'authored master Grehlr Z is visible in editor');
     const coordinateX = page.locator('[data-maa-rig-kind="position"][data-maa-rig-axis="x"]');
     await coordinateX.waitFor({state:'visible'});
     const original = await coordinateX.inputValue();
-    assert.equal(Number(original), 0.01, 'restored master Grehlr X is visible in editor');
+    assert.equal(Number(original), approvedGrip.x, 'authored master Grehlr X is visible in editor');
     const next = (Number(original) + 0.05).toFixed(3);
     await coordinateX.fill(next);
     assert.equal(Number(await coordinateX.inputValue()), Number(next), 'direct grip edit remains visible while the field is focused');

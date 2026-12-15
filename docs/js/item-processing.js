@@ -430,7 +430,7 @@
     if (def.alchemyRecipeScrollId) return true;
     if (HELD_PLACEMENT_ITEM_KEYS.has(key)) return true;
     if (window.AlchemySystem?.REAGENT_DEFS?.[key]) return true;
-    const potionPayload = window.AlchemySystem?.POTION_ITEMS?.[key];
+    const potionPayload = window.AlchemySystem?.POTION_ITEMS?.[key] || (key.startsWith('alchemy_') ? window.AlchemySystem?.parseBrewedItemKey?.(key) : null); // Saved brewed keys can recover their mode before the payload registry is repopulated.
     if (potionPayload) {
       const recipe = window.AlchemySystem?.RECIPE_DEFS?.[potionPayload.recipeId];
       if (recipe?.useMode === 'throw' || recipe?.useMode === 'drink' || recipe?.useMode === 'livestock' || potionPayload.legacyEffects) return true; // Registered recipes also cover older definitions without useMode metadata.

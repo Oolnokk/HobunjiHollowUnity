@@ -93,6 +93,7 @@ const categoryFor = vm.runInContext('categoryForDefinition', context);
 for (const key of ['sizeA','sizeB','fertility']) {
   assert.equal(categoryFor(key, definitions[key]), 'breedingPotion', key + ' belongs to Livestock Potions');
 }
+assert.equal(categoryFor('sizeA', {alchemyRecipeId:'breedingGigantism',tags:['Alchemy','Livestock','greaten']}), 'breedingPotion', 'restored metadata without useMode retains the original category');
 assert.equal(vm.runInContext('CATEGORY_STYLES.breedingPotion.label', context), 'Livestock Potions');
 stacks.splice(0, stacks.length, ...['flaskA','sizeA','sizeB','fertility','seedA'].map(key => ({key})));
 context._arcOpen = 'item'; index = 0;
