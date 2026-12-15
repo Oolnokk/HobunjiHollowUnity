@@ -2523,6 +2523,9 @@
   function blastFromFlask(mapId,x,z,options={}) {
     // The active grid belongs to the current area only; never cut a departed map's tiles.
     if(String(mapId)!==area()||![x,z,options.y,options.radius,options.terrainRadius,options.damage].every(Number.isFinite)||options.radius<=0||options.terrainRadius<=0||options.damage<0)return 0;
+    // The shared flask shatter cue has already fired; request the blast layer before terrain work.
+    if(window.AudioSystem?.playObjectSfxKeyAt)window.AudioSystem.playObjectSfxKeyAt('shattercaskBlast',x,z,mapId,options.y,{earshotTiles:12,volumeScale:.65,pitch:1.2});
+    else window.AudioSystem?.playObjectSfxKey?.('shattercaskBlast',.65,1.2);
     loadPersistence(); // A first impact can precede the ordinary 140ms area poll.
     const targetScene=scene(); // Never reuse an evicted scene's rubble record.
     const rec=targetScene?recordFor(String(mapId),targetScene):null;
@@ -2530,8 +2533,6 @@
     try {
       const cleared=rec?destroyTerrain(String(mapId),rec,x,z,options.y,Math.min(RADIUS,options.terrainRadius)):0;
       // Clear and register terrain before damage can synchronously respawn the player in another area.
-      if(window.AudioSystem?.playObjectSfxKeyAt)window.AudioSystem.playObjectSfxKeyAt('shattercaskBlast',x,z,mapId,options.y,{earshotTiles:12,volumeScale:.65,pitch:1.2});
-      else window.AudioSystem?.playObjectSfxKey?.('shattercaskBlast',.65,1.2);
       const affected=applyBlast(mapId,x,z,{...options,flaskBlast:true});
       if(String(mapId)===area()&&scene()===targetScene)triggerBurdenBlastAt(mapId,x,z,options.radius,'',options.responsibleActor,options.y);
       lastEvent='Blasting Flask: terrain='+cleared+', actors='+affected;
@@ -2666,15 +2667,20 @@
     }
     if(carrierImpact){impact.x=carrierImpact.x;impact.y=carrierImpact.y;impact.z=carrierImpact.z;
       backCarried=null;setHeldRearXray(null);if(held)setHeldRearXray(held);deps()?.refreshActionBar?.();}
+    const x=impact.x,z=impact.z;
+    const y=(carrierImpact||cask.carried||cask.flying||cask.plinthAttached||cask.hanging)?impact.y:baseHeight(cask.col,cask.row)+.30; // An attached charge explodes at its live surface position.
+    // Only genuine thrown contacts share the flask's initial shatter cue; weapon, chain and area-exit detonations retain their own sound.
+    if(cause==='throw-impact'||cause==='throw-cover-impact') {
+      if(window.AudioSystem?.playObjectSfxKeyAt) window.AudioSystem.playObjectSfxKeyAt('flaskImpact',x,z,cask.mapId,y,{earshotTiles:18});
+      else window.AudioSystem?.playObjectSfxKey?.('flaskImpact');
+    }
+    if (window.AudioSystem?.playObjectSfxKeyAt) window.AudioSystem.playObjectSfxKeyAt('shattercaskBlast',x,z,cask.mapId,y,{earshotTiles:18}); // Shared positional HRTF and environmental wet bus, with no extra echo copy.
+    else window.AudioSystem?.playObjectSfxKey?.('shattercaskBlast'); // Mock/old-audio fallback keeps one blast cue.
+    window.AudioSystem?.playWeaponHitSfx?.('blunt',x*tileSize(),z*tileSize(),cask.mapId,undefined,'medium',false,y); // The actual blast owns the impact cue, not the visible area's renderer.
     cask.group.parent?.remove(cask.group);
     disposeEmitters(cask);
     rec?.vases.delete(cask.id);
     saveConsumed(cask.mapId+':'+cask.id);
-    const x=impact.x,z=impact.z;
-    const y=(carrierImpact||cask.carried||cask.flying||cask.plinthAttached||cask.hanging)?impact.y:baseHeight(cask.col,cask.row)+.30; // An attached charge explodes at its live surface position.
-    if (window.AudioSystem?.playObjectSfxKeyAt) window.AudioSystem.playObjectSfxKeyAt('shattercaskBlast',x,z,cask.mapId,y,{earshotTiles:18}); // Shared positional HRTF and environmental wet bus, with no extra echo copy.
-    else window.AudioSystem?.playObjectSfxKey?.('shattercaskBlast'); // Mock/old-audio fallback keeps one blast cue.
-    window.AudioSystem?.playWeaponHitSfx?.('blunt',x*tileSize(),z*tileSize(),cask.mapId,undefined,'medium',false,y); // The actual blast owns the impact cue, not the visible area's renderer.
     shatterVisual(rec?.scene||scene(),x,z,y);
     const isFlame=cask.kind==='flameShattercask'; // Same blast/throw/pickup lifecycle; only the payload changes.
     const responsibleActor=attribution&&Object.hasOwn(attribution,'responsibleActor')?attribution.responsibleActor:attribution?.rootId&&String(attribution.origin).startsWith('player-')?deps()?.player:attacker&&!incomingRoot?attacker:null; // Legacy player snapshots remain compatible.

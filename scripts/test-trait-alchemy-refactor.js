@@ -192,6 +192,7 @@ let disposedFlasks = 0; // Verifies projectile sprite ownership ends at impact.
 let impactCount = 0;
 let shoulderView = false; // Switches the harness between legacy cursor aim and centered shoulder-ray aim.
 const flaskSfxCues = []; // Captures semantic audio placeholders without requiring AudioSystem or media files.
+let shadowScaleAtImpact = null; // Records the live telegraph size before its final contraction.
 const projectileCreationCounts = []; // Confirms the thrown sprite captures the outgoing batch color before the bag majority changes.
 const flaskDeps={
   THREE: window.THREE, TILE:64, inventory, getPlayer:() => player, getCurrentArea:() => 'farm', getActiveScene:() => scene,
@@ -207,7 +208,10 @@ const flaskDeps={
   getPlayerInteractionRay:() => ({ origin:{x:0,y:5,z:-2}, direction:{x:0,y:-0.2,z:1} }),
   getHeldWorldPosition:() => ({x:player.x / 64 || 0,y:1,z:player.y / 64 || 0}),
   getSplashEntities:() => [player, victim], spawnImpactPresentation:() => { impactCount++; },
-  emitSfxCue:cue => flaskSfxCues.push(cue.cueId),
+  emitSfxCue:cue => {
+    flaskSfxCues.push(cue.cueId);
+    if (cue.cueId==='flask_impact') shadowScaleAtImpact=scene.children.find(mesh=>mesh.name==='flask_landing_shadow')?.scale.x ?? null;
+  },
   clampInventoryStack:key => { if (inventory[key] <= 0) delete inventory[key]; }, refreshItemScroll:()=>{}, refreshActionBar:()=>{}, saveMemberWorldData:()=>{},
 };
 window.AlchemyFlasks.init(flaskDeps);
@@ -268,6 +272,7 @@ window.AlchemyFlasks.update(.05);
 assert.ok(landingShadow.scale.x < shrinkingScale, 'cue contracts during flight');
 window.AlchemyFlasks.update(1);
 assert.ok(!scene.children.includes(landingShadow), 'cue is removed at impact');
+assert.ok(shadowScaleAtImpact > shadowCfg.radiusX * 0.5, 'impact sound dispatch precedes the final shadow contraction');
 assert.ok(Math.abs(landingShadow.scale.x - shadowCfg.radiusX * 0.5) < 0.00001 && Math.abs(landingShadow.scale.z - shadowCfg.radiusZ * 0.5) < 0.00001, 'cue ends at half the player shadow footprint');
 delete window.CharacterGroundShadow;
 const npcSource = { id:'flasker-test', x:-128, y:0, areaId:'farm' }; // Enemy source proves throwFromEntity does not depend on player inventory.

@@ -189,7 +189,7 @@ context.testFireStagedStrike({data:{isBandit:true,attacker:targetNew},onStrike()
 assert(evaluate().opportunistJab,'actual resolved melee whiff qualifies');
 ResourceSystem.resolveTrackedStrike(targetNew,()=>ResourceSystem.noteStrikeContact(targetNew));
 const flaskSource=fs.readFileSync('docs/js/alchemy-flasks.js','utf8');
-const flaskStart=flaskSource.indexOf('  function impact(projectile)'),flaskEnd=flaskSource.indexOf('  function makePointCloud(',flaskStart);
+const flaskStart=flaskSource.indexOf('  function impact('),flaskEnd=flaskSource.indexOf('  function makePointCloud(',flaskStart); // Locate the production handler without coupling the test to optional landing parameters.
 assert(flaskStart>=0&&flaskEnd>flaskStart);
 let splashTargets=[];
 context.deps={TILE:64,getSplashEntities:()=>splashTargets};
