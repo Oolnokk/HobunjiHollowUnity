@@ -429,11 +429,11 @@
     new URL('js/portrait-hand-shoulder-scan-species.js?v=20260818a', docsBase).href,
     new URL('js/overwear-hand-occlusion.js?v=20261214h099d9f8', docsBase).href,
     new URL('js/camera-relative-hand-geometry.js?v=20261215h6bded01', docsBase).href, // Camera-relative shoulder tilt + far wing behind the portrait, over any animated pose.
-    new URL('js/procedural-hand-attachments.js?v=20261214camGeo1', docsBase).href,
+    new URL('js/procedural-hand-attachments.js?v=20261215hf83b7a7', docsBase).href,
     new URL('js/procedural-hand-outline-parity.js?v=20261214camGeo1', docsBase).href,
     new URL('js/attachment-rig-latest-authored-snapshot.js?v=20261215perchAudit1', docsBase).href,
     new URL('js/procedural-hand-scale-free-world.js?v=20261213h0746dc8', docsBase).href,
-    new URL('js/procedural-hand-shoulder-aim.js?v=20261215h421ebc1', docsBase).href,
+    new URL('js/procedural-hand-shoulder-aim.js?v=20261215h150795f', docsBase).href,
     new URL('js/procedural-hand-frame-driver.js?v=20261214hfbc1e7b', docsBase).href,
   ];
   if (isAttackEditor) {

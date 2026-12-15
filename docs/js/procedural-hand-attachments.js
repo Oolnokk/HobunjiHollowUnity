@@ -17,6 +17,15 @@
   const docsBase = selfUrl ? new URL('../', selfUrl) : new URL('./', location.href);
   const IDLE_MEDIAL_YAW_DEG = 90;
   const RIGHT_SHOULDER_AXIS_TWIST_DEG = 180; // Applied around the local Y axis line. Source hand GLBs point fingers along local -Y, so local +Y is the wrist/proximal direction used by elbow targeting.
+  // Centers of the actual proximal cap triangle fans in the four shipped GLBs, in source mesh units
+  // (measured in PR #2622). This is where the modeled hand ends, not its palm/grip origin (0,0,0).
+  // Parrot hands (kenkari, rakako'an) aim the palm→cap line at the shoulder: procedural-hand-shoulder-aim.js.
+  const HAND_WRIST_LANDMARKS = Object.freeze({
+    feline: Object.freeze({ x: -.08720, y: 2.09401, z: -.00724 }),
+    sloth: Object.freeze({ x: -.05503, y: 1.24819, z: -.30787 }),
+    parrot: Object.freeze({ x: .07548, y: 3.21670, z: -.45405 }),
+    pachyderm: Object.freeze({ x: -.00011, y: 1.04653, z: .34029 }),
+  });
   const OUTLINE_OCCLUDER_DEPTH_LAYER = globalThis.HobunjiRenderLayers?.PNG_OCCLUDER ?? 4; // Used by the game's pre-shell depth replay so the parrot body primitive can still produce a clean shell.
   let showGripGuides = false;
   let showPaperHandGuide = false; // Editor-only by use: no geometry is created until the Attack Animation Editor explicitly enables the locked reference.
@@ -392,6 +401,7 @@
     group.userData.speciesScale = speciesScale;
     group.userData.canonicalFit = canonicalFit;
     group.userData.authoredOriginPreserved = true;
+    if (HAND_WRIST_LANDMARKS[modelKey]) group.userData.wristLandmark = HAND_WRIST_LANDMARKS[modelKey]; // Measured proximal cap (source mesh units); read live by copySocketToCapLocal.
     group.userData.shoulderAxisTwistDeg = side === 'right' ? RIGHT_SHOULDER_AXIS_TWIST_DEG : 0;
     markOutline(group);
     return group;
@@ -882,6 +892,18 @@
 
     let poseOwner=null, poseProvider=null; // Scoped procedural actions share the normal hand driver and its render-time synchronization.
     const api = {
+      // Vector from the socket origin (main's hand socket) to the installed GLB's measured proximal cap,
+      // in the socket's local frame before its rotation: the live clone scale/mirror, right-hand half-turn,
+      // calibration offset/rotation and the socket's own scale. Rotating the socket about its origin swings
+      // this vector rigidly, so its direction is the bone to aim and its length the bone's length in the
+      // socket parent's units. Null until a GLB with a measured cap is installed (the placeholder has none).
+      copySocketToCapLocal(side, out) {
+        const rec = sockets[side], visual = rec?.visual, cap = visual?.userData?.wristLandmark, clone = visual?.children?.[0];
+        if (!cap || !clone || !out || visual.parent !== rec.calibration) return null;
+        clone.updateMatrix(); visual.updateMatrix(); rec.calibration.updateMatrix();
+        out.set(cap.x, cap.y, cap.z).applyMatrix4(clone.matrix).applyMatrix4(visual.matrix).applyMatrix4(rec.calibration.matrix).multiply(rec.socket.scale);
+        return out.lengthSq() > 1e-12 ? out : null;
+      },
       setPoseProvider(owner, provider) { if(provider || poseOwner===owner){poseOwner=provider?owner:null;poseProvider=provider||null;} },
       applyOwnedPose() { if(!poseProvider)return false;poseProvider(api);return true; },
       group: root,
@@ -1017,6 +1039,7 @@
     refreshAllProfiles() { for (const rig of activeRigs) rig.refreshModelProfile?.(); },
     idleMedialYawDeg: IDLE_MEDIAL_YAW_DEG,
     rightShoulderAxisTwistDeg: RIGHT_SHOULDER_AXIS_TWIST_DEG,
+    wristLandmarks: HAND_WRIST_LANDMARKS, // Measured proximal caps, exposed for regression checks.
   };
 
   global.ProceduralHandAttachments = publicApi;
