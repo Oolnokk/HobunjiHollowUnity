@@ -232,18 +232,19 @@
     const forcedSlots = new Set(Object.keys(forced));
     const mandatorySlots = new Set(cosmetics.mandatoryCosmeticSlotsByFighter?.[profile.fighter?.id] || []);
     const exclusiveBySlot = cosmetics.exclusiveCosmeticsByFighter?.[profile.fighter?.id] || {};
-    const isAllowedSavedCosmetic = (slot, id) => {
-      const exclusive = exclusiveBySlot?.[slot];
-      return !Array.isArray(exclusive) || !exclusive.length || exclusive.includes(id);
-    };
     const lookup = id => id ? (optionCache?.get(id) ?? null) : null;
+    const isAllowedSavedCosmetic = (slot, id) => {
+      const exclusive = exclusiveBySlot?.[slot]; // Saved full IDs resolve to the same short IDs used by portrait allowlists.
+      return !Array.isArray(exclusive) || !exclusive.length || exclusive.includes(id) || exclusive.includes(lookup(id)?.id);
+    };
     for (const [slot, profileKey] of Object.entries({
       hairFront: 'hairFront', hairBack: 'hairBack', hairSide: 'hairSide', hairSideL: 'hairSideL',
       eyes: 'eyes', upperFace: 'upperFace', facialHair: 'facialHair',
     })) {
       if (savedCosmetics[slot] === undefined || forcedSlots.has(slot) || !isAllowedSavedCosmetic(slot, savedCosmetics[slot])) continue;
-      if (slot === 'upperFace' && mandatorySlots.has(slot) && (!savedCosmetics[slot] || savedCosmetics[slot] === 'none')) continue;
-      profile[profileKey] = lookup(savedCosmetics[slot]);
+      const selected = lookup(savedCosmetics[slot]); // Keep the generated required cosmetic if the saved value is missing or invalid.
+      if (mandatorySlots.has(slot) && (!selected || selected.id === 'none')) continue;
+      profile[profileKey] = selected;
     }
     if (appearance.bodyColors) profile.bodyColors = { ...(profile.bodyColors || {}), ...appearance.bodyColors };
     if (Array.isArray(appearance.bodyDeform)) profile.bodyDeform = appearance.bodyDeform;

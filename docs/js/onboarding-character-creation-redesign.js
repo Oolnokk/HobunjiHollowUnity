@@ -39,6 +39,10 @@
       label: 'Kenkari',
       text: 'Round parrotfolk of the Southern Archipelago. From their people have come renowned musicians amd playwrights, deadly bounty hunters and whistling warriors. For them an ideal life is not one of wealth, wholeness or wellbeing. For a kenkari, an great life is one interesting enough to outlive them.',
     }),
+    rakakoan: Object.freeze({
+      label: "Rakako'an",
+      text: '', // No new culture lore is invented; the shared Kenkari description remains visible.
+    }),
   });
 
   const KASA_RANDOM_DYE_IDS = new Set([
@@ -75,7 +79,7 @@
 
   function normalizeSpecies(value) {
     const raw = String(value || '').trim().toLowerCase().replace(/[’']/g, '').replace(/_/g, '-');
-    return raw === 'rakakoan' ? 'kenkari' : raw === 'ghoul' ? 'mao-ao' : raw;
+    return raw === 'ghoul' ? 'mao-ao' : raw === 'rakako-an' ? 'rakakoan' : raw; // Keep culture identity; shared anatomy aliases belong to the rig.
   }
 
   function normalizeGender(value) {
@@ -164,30 +168,41 @@
     const nuhonganActive = currentSpecies === 'nuhongan'; // Keeps the family panel open for smaller Slagothim.
     const longoranButton = group.querySelector('[data-ob-species="longoran"]'); // Core save selection for the larger Slagothim.
     const longoranActive = currentSpecies === 'longoran'; // Keeps Longoran highlighted after rebuild.
-    if (tletinganActive || nuhonganActive || longoranActive) familyOpen = true;
+    familyOpen = tletinganActive || nuhonganActive || longoranActive; // Derive from core selection on every rebuild, not a previous session.
 
     const familyButton = group.querySelector('[data-ob-family="slagothim"]');
-    const showFamily = familyOpen || tletinganActive || nuhonganActive || longoranActive;
+    const kenkariActive = currentSpecies === 'kenkari' || currentSpecies === 'rakakoan'; // Either culture highlights the parent family.
+    const showFamily = !kenkariActive && (familyOpen || tletinganActive || nuhonganActive || longoranActive);
     familyButton?.classList.toggle('ob-active', showFamily);
+    group.querySelector('[data-ob-family="kenkari"]')?.classList.toggle('ob-active', kenkariActive);
 
     const details = document.createElement('div');
     details.dataset.obRedesignDetails = '1';
 
-    if (!showFamily) {
+    if (!showFamily && !kenkariActive) {
       details.innerHTML = speciesDescriptionHtml(LORE[currentSpecies]);
       group.after(details);
       return;
     }
 
-    details.innerHTML = speciesDescriptionHtml(LORE.slagothim);
+    details.innerHTML = speciesDescriptionHtml(kenkariActive ? LORE.kenkari : LORE.slagothim);
     const subspecies = document.createElement('div');
     subspecies.className = 'ob-subspecies-wrap';
-    subspecies.innerHTML = `
+    const islanderButton = group.querySelector('[data-ob-species="kenkari"]'); // Real core identity behind the Islander label.
+    const rakakoanButton = group.querySelector('[data-ob-species="rakakoan"]'); // Real core identity behind the Rakako'an label.
+    const unavailable = button => !button || button.disabled ? ' disabled' : ''; // Never bypass disabled grooming controls or missing species.
+    subspecies.innerHTML = kenkariActive ? `
+      <div class="ob-subspecies-title">Culture</div>
+      <div class="ob-subspecies-group">
+        <button type="button" class="ob-sel-btn${currentSpecies === 'kenkari' ? ' ob-active' : ''}" data-ob-subspecies="kenkari"${unavailable(islanderButton)}>Islander</button>
+        <button type="button" class="ob-sel-btn${currentSpecies === 'rakakoan' ? ' ob-active' : ''}" data-ob-subspecies="rakakoan"${unavailable(rakakoanButton)}>Rakako'an</button>
+      </div>
+      ` : `
       <div class="ob-subspecies-title">Slagothim subspecies</div>
       <div class="ob-subspecies-group">
-        <button type="button" class="ob-sel-btn${tletinganActive ? ' ob-active' : ''}" data-ob-subspecies="tletingan">Tletingan</button>
-        <button type="button" class="ob-sel-btn${nuhonganActive ? ' ob-active' : ''}" data-ob-subspecies="nuhongan"${nuhonganButton ? '' : ' disabled'}>Nuhongan</button>
-        <button type="button" class="ob-sel-btn${longoranActive ? ' ob-active' : ''}" data-ob-subspecies="longoran"${longoranButton ? '' : ' disabled'}>Longoran</button>
+        <button type="button" class="ob-sel-btn${tletinganActive ? ' ob-active' : ''}" data-ob-subspecies="tletingan"${unavailable(tletinganButton)}>Tletingan</button>
+        <button type="button" class="ob-sel-btn${nuhonganActive ? ' ob-active' : ''}" data-ob-subspecies="nuhongan"${unavailable(nuhonganButton)}>Nuhongan</button>
+        <button type="button" class="ob-sel-btn${longoranActive ? ' ob-active' : ''}" data-ob-subspecies="longoran"${unavailable(longoranButton)}>Longoran</button>
       </div>
       <div class="ob-subspecies-description"><strong>${(LORE[currentSpecies] || LORE.tletingan).label}:</strong> ${(LORE[currentSpecies] || LORE.tletingan).text}</div>`;
     details.appendChild(subspecies);
@@ -195,9 +210,10 @@
 
     for (const button of subspecies.querySelectorAll('[data-ob-subspecies]')) {
       const coreButton = group.querySelector(`[data-ob-species="${button.dataset.obSubspecies}"]`); // Routes each supported subspecies through the core identity/randomization handler.
-      if (!coreButton) continue;
+      if (!coreButton || coreButton.disabled) continue;
       button.addEventListener('click', () => {
-        familyOpen = true;
+        if (currentSpecies === button.dataset.obSubspecies) return; // Re-clicking the active choice must preserve custom appearance.
+        familyOpen = !kenkariActive;
         coreButton.click();
       });
     }
@@ -228,9 +244,32 @@
       familyButton.textContent = 'Slagothim';
       tletinganButton.before(familyButton);
       familyButton.addEventListener('click', () => {
+        if (['tletingan', 'nuhongan', 'longoran'].includes(activeCoreSpecies(overlay))) return; // Preserve the chosen Slagothim variant and custom appearance.
         familyOpen = true;
         tletinganButton.click(); // Slagothim's first/current available subspecies is Tletingan; core owns the real state change.
       });
+    }
+
+    familyButton.disabled = tletinganButton.disabled; // Grooming must not allow species changes through a proxy.
+    const islanderButton = group.querySelector('[data-ob-species="kenkari"]'); // Parent family's default core choice.
+    const rakakoanButton = group.querySelector('[data-ob-species="rakakoan"]'); // Child choice belongs only in the culture panel.
+    if (islanderButton) {
+      islanderButton.hidden = true;
+      if (rakakoanButton) rakakoanButton.hidden = true;
+      let kenkariFamilyButton = group.querySelector('[data-ob-family="kenkari"]'); // Reuse the existing parent button on enhancement reruns.
+      if (!kenkariFamilyButton) {
+        kenkariFamilyButton = document.createElement('button');
+        kenkariFamilyButton.type = 'button';
+        kenkariFamilyButton.className = 'ob-sel-btn ob-family-btn';
+        kenkariFamilyButton.dataset.obFamily = 'kenkari';
+        kenkariFamilyButton.textContent = 'Kenkari';
+        islanderButton.before(kenkariFamilyButton);
+        kenkariFamilyButton.addEventListener('click', () => {
+          const current = activeCoreSpecies(overlay); // Avoid rerolling the selected culture when already in this family.
+          if (current !== 'kenkari' && current !== 'rakakoan') islanderButton.click();
+        });
+      }
+      kenkariFamilyButton.disabled = islanderButton.disabled;
     }
 
     group.querySelectorAll('[data-ob-species]').forEach(button => {
@@ -285,6 +324,7 @@
     const kind = kasaKindForOption(option);
     if (!kind) return true;
     if (gender !== 'male') return false;
+    if (speciesId === 'rakakoan') speciesId = 'kenkari'; // Preserve the shared Kenkari clothing randomization rule, not the saved identity.
     if (kind === 'kenkari-bowl-kasa') return speciesId === 'kenkari';
     return speciesId === 'tletingan' || speciesId === 'nuhongan' || speciesId === 'longoran' || speciesId === 'mao-ao';
   }

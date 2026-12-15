@@ -61,11 +61,11 @@ const window = {
       },
       rakakoan: {
         label: "Rakako'an", parentSpecies: 'kenkari', genders: ['male', 'female'],
-        male: { slots: [
+        male: { defaultCosmetics: { upperFace: 'appearance::Rakakoan_M::rakakoan_woven_eyepatch' }, slots: [
           { slot: 'upperFace', label: 'Rakako\'an Eyepatch', options: [{ id: 'appearance::Rakakoan_M::rakakoan_woven_eyepatch', label: 'Woven Eyepatch' }] },
           { slot: 'facialHair', label: 'Facial Hair', options: [{ id: null, label: 'None' }, { id: grandBeard.kenkari, label: 'Grand Beard' }] },
         ] },
-        female: { slots: [{ slot: 'upperFace', label: 'Rakako\'an Eyepatch', options: [{ id: 'appearance::Rakakoan_F::rakakoan_woven_eyepatch', label: 'Woven Eyepatch' }] }] },
+        female: { defaultCosmetics: { upperFace: 'appearance::Rakakoan_F::rakakoan_woven_eyepatch' }, slots: [{ slot: 'upperFace', label: 'Rakako\'an Eyepatch', options: [{ id: 'appearance::Rakakoan_F::rakakoan_woven_eyepatch', label: 'Woven Eyepatch' }] }] },
       },
     },
   } } },
@@ -81,6 +81,19 @@ assert.equal(window.HobunjiNuhonganSpecies.debugSnapshot().creatorPrivateSpecies
 assert.equal(window.hobunjiOnboardingMashtzarrFemale.speciesTableCaptured, false);
 
 const api = window.HobunjiOnboarding;
+// The first non-Rakako'an creator session must already expose both Kenkari identities.
+assert.equal(api.openCreator({speciesId: 'mao-ao', gender: 'male'}), true);
+assert.match(overlay.innerHTML, /data-ob-species="rakakoan"/);
+api.cancelCreator();
+for (const [gender, suffix] of [['male', 'M'], ['female', 'F']]) {
+  let applied; // Observe the actual creator completion result.
+  const expected = 'appearance::Rakakoan_' + suffix + '::rakakoan_woven_eyepatch';
+  assert.equal(api.openCreator({speciesId: 'rakakoan', gender, appearance: {speciesId: 'rakakoan', gender, cosmetics: {}}, onComplete: result => { applied = result; }}), true);
+  assert(overlay.innerHTML.includes('value="' + expected + '" selected'));
+  overlay.start.click();
+  assert.equal(applied.appearance.speciesId, 'rakakoan');
+  assert.equal(applied.appearance.cosmetics.upperFace, expected);
+}
 function verifyGrooming(speciesId, gender, expectedLabel, selectedId, slot = 'hairFront', forbiddenSlot = null) {
   const appearance = { speciesId, gender, cosmetics: selectedId ? { [slot]: selectedId } : {},
     bodyColors: { A: { h: 12, s: -0.1, v: -0.2 }, B: { h: 15, s: -0.3, v: -0.4 } } }; // Saved identity and colors must remain stable.
