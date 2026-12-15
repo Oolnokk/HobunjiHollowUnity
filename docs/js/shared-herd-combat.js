@@ -25,19 +25,20 @@
   }
   function markCombatants(g) {
     const mark = window.PlayerDowned?.noteHerdCombatant; // Shared lifetime eligibility, independent of the herd's later retreat or despawn.
-    if (mark) for (const c of g.members) mark(c);
+    if (mark) for (const c of g.members) if (live(c,g.area)) mark(c); // Dead, hidden or departed members cannot newly qualify.
   }
   function begin(g,target,reason) {
     if(!g||g.mode==='retreat'||!live(target,g.area)||target.herdKey===g.herdKey)return false;
     g.mode='fight';g.target=target;g.opponent=eligible(target)?target.herdKey:null;g.reason=reason;
-    markCombatants(g);
     return true;
   }
   function onHit(c,attacker) {
     const g=state(c);
     if(!g||!live(attacker,g.area)||attacker===c||attacker.herdKey===c.herdKey)return false;
     if(g.mode==='retreat')return true;
-    if(!fighting(c)&&(c.isHerdMother||kind(c)==='moot'||opposing(c,attacker)))begin(g,attacker,'attacked'); // A committed inter-herd battle does not switch factions on each incidental hit.
+    if(!fighting(c)&&(c.isHerdMother||kind(c)==='moot'||opposing(c,attacker))){
+      if(begin(g,attacker,'attacked'))markCombatants(g); // Live damage dispatch can start a fight between perception ticks.
+    } else if(fighting(c)&&live(c,g.area))window.PlayerDowned?.noteHerdCombatant?.(c); // Only this accepted hit needs immediate reconciliation; the next observed tick handles the roster.
     return fighting(c);
   }
   function choose(c,candidates,area) {
@@ -110,7 +111,6 @@
       g.livingCount=Math.max(g.members.length,livingCounts?.get(g.herdKey)||0); // Unobserved immobile adults still count as survivors, but do not move or attack.
       g.initial=Math.max(g.initial,g.livingCount,...g.members.map(c=>Number(c._herdInitialSize)||0)); // Retain original headcount across area handoff.
       if(unobserved&&g.mode==='fight'&&!g.opponent)end(g); // A departed player/NPC cannot remain the target of abstract off-area combat.
-      if(g.mode==='fight')markCombatants(g); // Reconcile late-arriving members on the existing 250 ms perception pass.
       if(g.mode==='retreat'){g.remaining-=elapsed;if(g.remaining<=0&&g.members.every(c=>distance2(c,{x:c.homeX,y:c.homeY})<=(tile*2)**2))end(g);continue;}
       if(g.mode==='fight'&&g.livingCount<=Math.max(1,Math.floor(g.initial*RETREAT_FRACTION))){retreat(g,tile,layout);continue;}
       if(g.mode==='fight'&&g.opponent){
@@ -147,6 +147,9 @@
       if(!other||other.mode==='retreat')end(g);
       else if(other.mode==='idle')begin(other,g.members[0],'herd defense');
     }
+    // Only finalized, observed encounters establish Second Wind eligibility.
+    // Abstract off-area ecology and stale fights ending this tick must not turn passive wildlife into revival targets.
+    if(!unobserved)for(const g of herdList)if(g.mode==='fight')markCombatants(g);
   }
   function onUnobservedDeath(victim,tile,layout){
     const g=state(victim);if(!g||g.mode!=='fight')return;
