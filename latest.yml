@@ -1,8 +1,8 @@
-version: 0.2.14
+version: 0.2.28
 files:
-  - url: https://github.com/Oolnokk/HobunjiHollowUnity/releases/download/friends-v0.2.14/Hobunji-Hollow-Tester-Setup-0.2.14.exe
-    sha512: kwB3RAeGCHGOvYtuX9PIsUist5CeSInWdcV01q7R7TRrQ+Y3jO0bwyWL7pJJK5hlARhe5J+6DotOsOprCeH3YA==
-    size: 285054815
-path: https://github.com/Oolnokk/HobunjiHollowUnity/releases/download/friends-v0.2.14/Hobunji-Hollow-Tester-Setup-0.2.14.exe
-sha512: kwB3RAeGCHGOvYtuX9PIsUist5CeSInWdcV01q7R7TRrQ+Y3jO0bwyWL7pJJK5hlARhe5J+6DotOsOprCeH3YA==
-releaseDate: '2026-11-24T22:49:23.586Z'
+  - url: https://github.com/Oolnokk/HobunjiHollowUnity/releases/download/friends-v0.2.28/Hobunji-Hollow-Tester-Setup-0.2.28.exe
+    sha512: MAjs0WME3PjNRQ2IIH/FgMzx1OT3sz65pXoNUkLFbcKH7jTx5/57lj3UlOIGdotrGRxG3RphsgugaKw4auqS9Q==
+    size: 289988397
+path: https://github.com/Oolnokk/HobunjiHollowUnity/releases/download/friends-v0.2.28/Hobunji-Hollow-Tester-Setup-0.2.28.exe
+sha512: MAjs0WME3PjNRQ2IIH/FgMzx1OT3sz65pXoNUkLFbcKH7jTx5/57lj3UlOIGdotrGRxG3RphsgugaKw4auqS9Q==
+releaseDate: '2026-12-15T01:01:01.096Z'
