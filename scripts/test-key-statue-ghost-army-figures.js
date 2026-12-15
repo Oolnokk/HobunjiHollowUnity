@@ -96,7 +96,7 @@ const window={
     makeToolPlaneMesh(){
       if(!textureReady)return null;
       const model=new Group();
-      const plane=new Mesh(new Geometry(),{map:{image:{width:32,height:64}},dispose(){}});
+      const plane=new Mesh(new Geometry(),new Material({map:{image:{width:32,height:64}}}));
       model.userData.toolPlane=plane;model.add(plane);return model;
     },
   },
