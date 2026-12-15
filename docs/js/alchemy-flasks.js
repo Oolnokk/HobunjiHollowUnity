@@ -19,6 +19,7 @@
       while(projectiles.length)disposeProjectile(projectiles.pop());
       while(projectileTrails.length)disposeProjectileTrail(projectileTrails.pop());
       while(impactEffects.length)disposeImpactEffect(impactEffects.pop());
+      hasDelayedDrops=false;
       lastHolsterThrow=null;
       lastImpact=null;
     }
@@ -81,6 +82,7 @@
   }
   let quickFlask = null; // Owns only an arch-selected flask's temporary combat-slot handoff.
   const projectiles = []; // Active deterministic hand-to-ground flask flights.
+  let hasDelayedDrops = false; // Only frames with a reserved holster drop need a release prepass.
   let targetRing = null; // Green ground ring shown only while aiming/releasing.
   let lastImpact = null; // Mobile-accessible impact diagnostic snapshot.
   let lastSfxCue = null; // Mobile-accessible proof that a decoupled sound cue fired.
@@ -643,16 +645,19 @@
       // Reserve the bottle and its authored sprite now, but keep the second drop invisible until release.
       projectile.mesh.visible=false;
       if(projectile.landingShadow)projectile.landingShadow.mesh.visible=false;
-      projectiles.unshift(projectile); // Reverse traversal resolves the immediate drop first even across a long frame.
+      hasDelayedDrops=true;
+      projectiles.splice(projectiles.length-1,0,projectile); // Keep the pair adjacent: reverse traversal resolves the immediate drop first.
     }else projectiles.push(projectile);
-    flaskCharges--; publishChargeUI(); // Consume exactly one shared charge only after a projectile launches.
+    flaskCharges--; publishChargeUI(); // Consume exactly one shared charge when a projectile is committed, including a reserved delayed drop.
     deps.inventory[state.itemKey]--; deps.clampInventoryStack?.(state.itemKey); // Debit only after the thrown sprite has captured the outgoing majority tint.
     if(releaseDelayS<=0)emitSfx('release', { itemKey: state.itemKey, recipeId: state.definition.id, x: origin.x, y: origin.y, z: origin.z });
   }
 
-  function notifyPlayerFlaskRelease(itemKey){
+  function notifyPlayerFlaskRelease(itemKey,itemKeys){
     deps.refreshItemScroll?.(); deps.refreshActionBar?.(); deps.saveMemberWorldData?.();
-    document.dispatchEvent(new CustomEvent('hobunji-alchemy-change', { detail: { type: 'flask-release', itemKey } }));
+    const detail={type:'flask-release',itemKey}; // Preserve the ordinary single-flask event contract.
+    if(itemKeys)detail.itemKeys=itemKeys; // A holster batch notifies once with every reserved bottle (including duplicates).
+    document.dispatchEvent(new CustomEvent('hobunji-alchemy-change', { detail }));
   }
 
   function throwRandomLoadoutFlaskAtFeet(dodge){
@@ -687,7 +692,7 @@
       if(second)drop(second,lagMs/1000);
     }
     lastHolsterThrow={recipeId:entry.payload.recipeId,itemKey:entry.itemKey,targetX:x*tile,targetY:z*tile,height:y,at:Date.now(),drops};
-    for(const shot of drops)notifyPlayerFlaskRelease(shot.itemKey);
+    notifyPlayerFlaskRelease(entry.itemKey,drops.map(shot=>shot.itemKey));
     return true;
   }
 
@@ -896,6 +901,24 @@
     if(progress>=1&&state.phase==='recovering'){aimState=null;deps.cancelThrowWindup?.();finishQuickFlask('flask-release',true);deps.refreshActionBar?.();}
   }
 
+  function advanceDelayedDrops(dt){
+    if(!hasDelayedDrops)return; // No second traversal for ordinary flasks or idle frames.
+    hasDelayedDrops=false;
+    const area=deps.getCurrentArea?.(); // Never emit a delayed release in a different area.
+    for(let index=projectiles.length-1;index>=0;index--){
+      const projectile=projectiles[index];
+      if(!(projectile.releaseDelayS>0)||projectile.area!==area)continue;
+      const remaining=projectile.releaseDelayS; // Exact sub-frame offset for the flight update below.
+      if(remaining>dt+1e-9){projectile.releaseDelayS=remaining-dt;hasDelayedDrops=true;continue;}
+      projectile.releaseDelayS=0;
+      projectile.releaseFrameOffsetS=Math.min(dt,remaining);
+      projectile.mesh.visible=true;
+      if(projectile.landingShadow)projectile.landingShadow.mesh.visible=true;
+      const {itemKey,definition,origin}=projectile;
+      emitSfx('release',{itemKey,recipeId:definition.id,x:origin.x,y:origin.y,z:origin.z});
+    }
+  }
+
   function update(dt, attackDt=dt) {
     if (!Number.isFinite(dt) || dt < 0) return;
     tickCharges(dt);
@@ -910,19 +933,13 @@
     }
     if (!aimState && !projectiles.length && !projectileTrails.length && !impactEffects.length) return; // Idle combat pays no flask presentation cost.
     if(aimState?.phase==='aim'){syncShoulderRayTarget();syncTargetRing();} // Release/recovery uses the frozen target, not per-frame raycasts.
+    advanceDelayedDrops(dt); // Due releases precede ground impacts even if a frame spans both events.
     for (let index = projectiles.length - 1; index >= 0; index--) {
       const projectile = projectiles[index]; // Active deterministic flight.
       if (deps.getCurrentArea?.() !== projectile.area) { disposeProjectile(projectile); projectiles.splice(index, 1); continue; } // Never render an old-area splash in the new scene.
-      let flightDt=dt; // Delayed drops advance only for the portion of this frame after their release.
-      if(projectile.releaseDelayS>0){
-        flightDt=Math.max(0,dt-projectile.releaseDelayS);
-        projectile.releaseDelayS=Math.max(0,projectile.releaseDelayS-dt);
-        if(projectile.releaseDelayS>0)continue;
-        projectile.mesh.visible=true;
-        if(projectile.landingShadow)projectile.landingShadow.mesh.visible=true;
-        const {itemKey,definition,origin}=projectile; // The reserved second bottle emits its own release cue at the actual flight start.
-        emitSfx('release',{itemKey,recipeId:definition.id,x:origin.x,y:origin.y,z:origin.z});
-      }
+      if(projectile.releaseDelayS>0)continue;
+      const flightDt=dt-(projectile.releaseFrameOffsetS||0); // Advance only for the portion of the frame after release.
+      if(projectile.releaseFrameOffsetS){projectile.releaseFrameOffsetS=0;if(flightDt===0)continue;}
       const before = Math.min(1, projectile.t / projectile.durationS); // Previous arc progress for dynamic-cover sweep.
       projectile.t += flightDt;
       const ratio = Math.min(1, projectile.t / projectile.durationS); // Authoritative destination progress.
@@ -991,7 +1008,7 @@
   }
 
   function primaryAction() { return aimState ? confirmThrow() : beginAim(true) && confirmThrow(); }
-  function diagnostics() { return { aiming: !!aimState, phase: aimState?.phase || null, tapProgress:aimState?.tap?aimState.tap.elapsed/aimState.tap.durationS:null, itemKey: aimState?.itemKey || null, target: aimState ? { x: aimState.targetX, y: aimState.targetY, height:aimState.targetHeight } : null, sharedCharges:chargeStatus(), latestChange:'Flask Holster independently rolls up to two stocked flasks, reserves one charge per bottle, and staggers the second by the dual-wield lag. Character changes retire old flask flights.', coverBlocked:!!aimState?.coverBlocked, coverKind:aimState?.coverKind || null, previewRadius:aimState ? splashRadius(aimState.definition) : null, shoulderRayTargeting:!!(aimState && shoulderViewActive()), projectileCount: projectiles.length, projectileVisuals:projectiles.map(projectile => projectile.visual), trailCount:projectileTrails.length, impactEffectCount:impactEffects.length, lastNpcThrow, lastHolsterThrow, lastSfxCue, lastImpact, rangedFlask: {loadout:rangedLoadout(),lastThrow:lastRangedThrow,lastAttempt:lastRangedAttempt,lastInput:lastRangedInput} }; }
+  function diagnostics() { return { aiming: !!aimState, phase: aimState?.phase || null, tapProgress:aimState?.tap?aimState.tap.elapsed/aimState.tap.durationS:null, itemKey: aimState?.itemKey || null, target: aimState ? { x: aimState.targetX, y: aimState.targetY, height:aimState.targetHeight } : null, sharedCharges:chargeStatus(), latestChange:'Flask Holster independently rolls up to two stocked flasks, reserves one charge per bottle, and staggers the second by the dual-wield lag. Character changes retire old flask flights.', coverBlocked:!!aimState?.coverBlocked, coverKind:aimState?.coverKind || null, previewRadius:aimState ? splashRadius(aimState.definition) : null, shoulderRayTargeting:!!(aimState && shoulderViewActive()), projectileCount: projectiles.length, projectileVisuals:projectiles.map(projectile => projectile.visual), pendingHolsterDrops:projectiles.filter(projectile=>projectile.releaseDelayS>0).length, trailCount:projectileTrails.length, impactEffectCount:impactEffects.length, lastNpcThrow, lastHolsterThrow, lastSfxCue, lastImpact, rangedFlask: {loadout:rangedLoadout(),lastThrow:lastRangedThrow,lastAttempt:lastRangedAttempt,lastInput:lastRangedInput} }; }
 
   addEventListener('blur', () => { if (!cancelQuickFlask('blur')) cancelAim(); }); // Losing input focus cancels without consuming a flask.
   document.addEventListener?.('visibilitychange', () => { if (document.hidden) cancelQuickFlask('hidden'); });
