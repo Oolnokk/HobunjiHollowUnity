@@ -155,7 +155,8 @@
   function resolveSavePortraitClothingOption(cosmetics, slot, item, character) {
     const optionCache = cosmetics?.optionCache;
     const none = optionCache?.get('none') || { id: 'none', tintSlot: null, layers: [] };
-    const cosmeticId = item?.baseCosmeticId || item?.cosmeticId;
+    const rawId = item?.baseCosmeticId || item?.cosmeticId; // Older crafted snapshots may carry only the unique loom ID.
+    const cosmeticId = window.canonicalRiverlandKasaId?.(rawId) || (typeof rawId === 'string' ? rawId.split('#loom:')[0] : rawId);
     if (!cosmeticId || !optionCache) return none;
 
     const catalog = window.SCRATCHBONES_CONFIG?.game?.account?.shopCatalog || [];
@@ -177,6 +178,36 @@
       .find(Boolean) || none;
   }
 
+  function savedPortraitClothing(gear) {
+    if (!gear?.clothing || typeof gear.clothing !== 'object') return null;
+    const owned = Array.isArray(gear.clothingItems) ? gear.clothingItems : []; // Gameplay reconnects equipped copies to the owned article by physical UID.
+    const patterns = Array.isArray(gear.patternLibrary) ? gear.patternLibrary : []; // Before a world loads, use this character's own legacy pattern library, not the active player's.
+    const slots = ['hat', 'hood', 'mask', 'pauldron', 'torso', 'overwear', 'pants']; // Same supported Gear slots as the live renderer.
+    const clothing = {}; // Render-only snapshots; never modify the memoized save metadata or the owned garment.
+    for (const slot of slots) {
+      const worn = gear.clothing[slot];
+      if (!worn) continue;
+      const canonical = worn.uid && owned.find(item => item?.uid === worn.uid);
+      const item = { ...(canonical || worn), slot };
+      if (item.archived === true) continue;
+      if (item.weaving?.layers) {
+        const layers = { ...item.weaving.layers }; // Copy only the layers that need legacy library materialization.
+        for (const [role, entry] of Object.entries(layers)) {
+          if (!entry?.patternLibraryId || entry.pattern || Array.isArray(entry.patterns)) continue;
+          const saved = patterns.find(pattern => pattern?.id === entry.patternLibraryId)?.pattern;
+          if (saved) layers[role] = { ...entry, pattern: saved };
+          else if (String(entry.patternLibraryId).startsWith('lib_')) {
+            // A missing private pattern must not resolve against another character's active library.
+            layers[role] = { ...entry, patternLibraryId: null };
+          }
+        }
+        item.weaving = { ...item.weaving, layers };
+      }
+      clothing[slot] = item;
+    }
+    return clothing;
+  }
+
   async function syncSaveSelectPortraitProfile(canvas, profile) {
     const character = savePortraitCharacter(canvas);
     if (!character || !profile) return profile;
@@ -186,8 +217,7 @@
       ...(character.appearance?.bodyColors || {}),
     };
 
-    const savedClothing = character.gearInventory?.clothing; // Read-only save snapshot; the live Gear system owns migrations.
-    const gearClothing = savedClothing && typeof savedClothing === 'object' ? { ...savedClothing } : null;
+    const gearClothing = savedPortraitClothing(character.gearInventory); // Same physical article as gameplay, without persisting migrations.
     if (!gearClothing || typeof gearClothing !== 'object') {
       profile.bodyColors = window.MetalArmorSystem?.decorateBodyColorsWithMetalArmor
         ? window.MetalArmorSystem.decorateBodyColorsWithMetalArmor(bodyColors, [])
@@ -211,13 +241,12 @@
         overwear: 'armCosmetic',
       };
 
-      if (window.isPortraitMaskCosmeticId?.(gearClothing.hood?.cosmeticId)) {
+      if (window.isPortraitMaskCosmeticId?.(gearClothing.hood?.baseCosmeticId || gearClothing.hood?.cosmeticId)) {
         gearClothing.mask ||= { ...gearClothing.hood, slot: 'mask' }; // Legacy hood-slot masks must use the mask descriptor, without mutating saved gear.
         gearClothing.hood = null;
       }
       for (const [slot, profileKey] of Object.entries(profileKeyBySlot)) {
-        const worn = gearClothing[slot]; // Only physically worn, non-archived articles belong in the portrait.
-        const item = worn && !worn.archived ? { ...worn, slot } : null;
+        const item = gearClothing[slot] || null; // Already resolved by UID and filtered for storage state.
         profile[profileKey] = resolveSavePortraitClothingOption(cosmetics, slot, item, character);
 
         const [primaryKey, secondaryKey] = clothingTintKeysForSlot(slot);
@@ -232,7 +261,7 @@
         if (secondaryKey && secondary) bodyColors[secondaryKey] = secondary;
       }
 
-      const wornItems = Object.entries(gearClothing).filter(([, item]) => item && !item.archived).map(([slot, item]) => ({ ...item, slot })); // Actual worn instances, including each mask motif and the hide's natural trim name.
+      const wornItems = Object.values(gearClothing).filter(Boolean); // Actual worn instances, including each mask motif and the hide's natural trim name.
       const decorate = window.ClothingWeavingSystem?.decorateAvatarDataWithWovenItems; // Same pure descriptor builder used by the world avatar; runs before the downstream weaving renderer.
       if (decorate) {
         profile.bodyColors = decorate({ appearance: { bodyColors } }, wornItems).appearance.bodyColors;
@@ -482,7 +511,7 @@
             frameWidth: Math.round(frameRect.width),
             frameHeight: Math.round(frameRect.height),
             wornClothing: Object.fromEntries(
-              Object.entries(character?.gearInventory?.clothing || {}).map(([slot, item]) => [
+              Object.entries(savedPortraitClothing(character?.gearInventory) || {}).map(([slot, item]) => [
                 slot,
                 item ? {
                   cosmeticId: item.cosmeticId || null,

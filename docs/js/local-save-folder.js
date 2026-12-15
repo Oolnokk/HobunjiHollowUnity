@@ -18,4 +18,4 @@ document.write('<script src="js/save-checkpoint-manager.js?v=20261210damagedSave
 document.write('<script src="js/folder-save-quit-guard.js?v=20261212resetAll1"><\/script>');
 document.write('<script src="js/folder-save-debug-ui.js?v=20261211ancestorSaveAudit2"><\/script>');
 document.write('<script src="js/local-save-flow.js?v=20260812a"><\/script>');
-document.write('<script src="js/save-startup-gate.js?v=20261215savePortraitWeave1"><\/script>');
+document.write('<script src="js/save-startup-gate.js?v=20261215savePortraitWeave2"><\/script>');

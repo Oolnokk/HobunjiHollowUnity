@@ -179,26 +179,50 @@ function stalledPreparationRegression() {
 async function savedPortraitDecorationRegression() {
   const gateSource = fs.readFileSync(path.join(root, 'docs/js/save-startup-gate.js'), 'utf8');
   const weaveSource = fs.readFileSync(path.join(root, 'docs/js/clothing-weaving-system.js'), 'utf8');
-  const start = weaveSource.indexOf('  function thirdTintKey(');
-  const end = weaveSource.indexOf('  function uniqueCraftCosmeticId(', start);
-  assert(start >= 0 && end > start);
-  const hood = { uid: 'h', slot: 'hood', cosmeticId: 'fur_lined_hood#loom:h', baseCosmeticId: 'fur_lined_hood', furTrimColorName: 'Pale Cream', colorA: { hex: '#123456' } };
-  const mask = { uid: 'm', slot: 'mask', cosmeticId: 'festivalmask_garwolf', weaving: { layers: { base: { pattern: { id: 'roots' } } } }, colorC: { hex: '#fedcba' } };
-  const character = { id: 'c', appearance: { bodyColors: { MASK_C: { hex: '#000000' } } }, gearInventory: { clothing: { hood, mask, hat: { uid: 'archived', archived: true, cosmeticId: 'hat' } } } };
-  const raw = JSON.stringify({ characters: [character] });
+  const hood = { uid: 'h', slot: 'hood', cosmeticId: 'fur_lined_hood#loom:h', furTrimColorName: 'Pale Cream', colorA: { hex: '#123456' } };
+  const mask = { uid: 'm', slot: 'mask', cosmeticId: 'festivalmask_grehlr', weaving: { layers: { base: { patternLibraryId: 'lib_roots' } } }, colorC: { hex: '#fedcba' } };
+  const character = { id: 'c', appearance: { bodyColors: { MASK_C: { hex: '#000000' } } }, gearInventory: {
+    clothing: { hood: { uid: 'h', cosmeticId: hood.cosmeticId }, mask: { uid: 'm', cosmeticId: mask.cosmeticId }, hat: { uid: 'archived', archived: true, cosmeticId: 'hat' } },
+    clothingItems: [hood, mask],
+    patternLibrary: [{ id: 'lib_roots', pattern: { id: 'roots', motifDataUrl: 'data:image/png;base64,ROOTS==' } }]
+  } };
+  const other = { id: 'd', appearance: { bodyColors: {} }, gearInventory: { clothing: { hood: { ...mask, uid: 'other', slot: 'hood' } }, patternLibrary: [] } };
+  const raw = JSON.stringify({ characters: [character, other] });
   const none = { id: 'none' };
-  const window = { loadPortraitCosmetics: async () => ({ optionCache: new Map([['none', none], ['fur_lined_hood', { id: 'fur_lined_hood' }], ['festivalmask_garwolf', { id: 'festivalmask_garwolf' }]]) }) };
-  const context = vm.createContext({ window, console, document: { addEventListener() {} }, localStorage: { getItem: () => raw } });
-  vm.runInContext(`const CLOTHING_MARKER_KEY = '__hobunjiWovenClothing';
-    const clone = value => value == null ? value : JSON.parse(JSON.stringify(value));
-    const baseCosmeticId = item => item.baseCosmeticId || item.cosmeticId;
-    const weavingHasAnyDecoration = weaving => !!weaving?.layers;
-    ${weaveSource.slice(start,end)}
-    window.ClothingWeavingSystem = { decorateAvatarDataWithWovenItems };`, context);
+  const configs = new Map([['none', none], ['fur_lined_hood', { id: 'fur_lined_hood' }], ['festivalmask_grehlr', { id: 'festivalmask_grehlr' }]]);
+  const calls = [];
+  const window = {
+    loadPortraitCosmetics: async () => ({ optionCache: configs }),
+    isPortraitMaskCosmeticId: id => id === 'festivalmask_grehlr',
+    PatternLibrary: { getById: () => ({ id: 'wrong-character' }) },
+    _imageForTint: image => image,
+    renderProfile: async (_canvas, profile, options) => { calls.push({ profile, options }); },
+    renderPortraitProfile: async (_canvas, profile, options) => { calls.push({ profile, options }); },
+  };
+  const image = { isConnected: true };
+  const document = {
+    currentScript: { src: 'https://example.test/docs/js/clothing-weaving-system.js' },
+    documentElement: { dataset: {} },
+    addEventListener() {},
+    createElement(tag) { assert.equal(tag, 'canvas'); return { toDataURL: () => 'data:image/png;base64,RENDERED' }; }
+  };
+  const context = vm.createContext({ window, document, console, URL,
+    localStorage: { getItem: () => raw },
+    fetch: async url => {
+      const relative = new URL(String(url)).pathname.replace(/^\/docs\//, '');
+      const value = JSON.parse(fs.readFileSync(path.join(root, 'docs', relative), 'utf8'));
+      return { ok: true, json: async () => value };
+    }
+  });
+  vm.runInContext(weaveSource, context, { filename: 'clothing-weaving-system.js' });
   const anchor = '  function wrapSaveSelectPortraitRenderer(name) {';
   assert(gateSource.includes(anchor));
-  vm.runInContext(gateSource.replace(anchor, '  window.syncPortraitTest = syncSaveSelectPortraitProfile;\n' + anchor), context);
-  const profile = await window.syncPortraitTest({ dataset: { charId: 'c' } }, { bodyColors: {} });
+  vm.runInContext(gateSource.replace(anchor, '  window.syncPortraitTest = syncSaveSelectPortraitProfile; window.installPortraitTest = installSaveSelectPortraitFix;\n' + anchor), context);
+  window.installPortraitTest(); // Actual startup order: weaving first, then the save-select wrapper.
+  const canvas = id => ({ dataset: { charId: id }, classList: { contains: () => true },
+    style: { setProperty() {} }, closest: () => ({ querySelector: () => image }) });
+  const profile = { bodyColors: {} };
+  await window.renderPortraitProfile(canvas('c'), profile);
   const descriptors = profile.bodyColors.__hobunjiWovenClothing;
   assert.equal(descriptors.length, 2);
   assert.equal(descriptors.find(item => item.slot === 'hood').furTrimColorName, 'Pale Cream');
@@ -207,8 +231,21 @@ async function savedPortraitDecorationRegression() {
   assert.equal(profile.bodyColors.HOOD.hex, '#123456');
   assert.equal(profile.hat.id, 'none');
   assert.equal(profile.hood.id, 'fur_lined_hood');
-  assert.equal(profile.mask.id, 'festivalmask_garwolf');
-  assert.equal(JSON.stringify({ characters: [character] }), raw);
+  assert.equal(profile.mask.id, 'festivalmask_grehlr');
+  assert.equal(typeof calls[0].options.imageForTint, 'function', 'weaving map is built before the downstream renderer sees the save card');
+  assert.equal(image.src, 'data:image/png;base64,RENDERED');
+  const map = await window.ClothingWeavingSystem.__test.buildPortraitPatternMap(descriptors);
+  assert([...map.values()].some(entry => entry.role === 'trim' && entry.furTrimColorName === 'Pale Cream'), 'authored hood trim participates in natural recoloring');
+  assert([...map.values()].some(entry => entry.role === 'base' && entry.baseCosmeticId === 'festivalmask_grehlr'), 'authored festival mask base receives its pattern');
+  const second = { bodyColors: {} };
+  await window.renderProfile(canvas('d'), second);
+  assert.equal(second.hood.id, 'none');
+  assert.equal(second.mask.id, 'festivalmask_grehlr');
+  assert.equal(second.bodyColors.__hobunjiWovenClothing, undefined, 'missing private pattern cannot leak from another character');
+  assert.equal(JSON.stringify({ characters: [character, other] }), raw);
+  // Inspect the actual cached save snapshot as well, not just the fixture used to generate it.
+  const debug = window.__hobunjiSaveStartupDebug; // The live diagnostics remain available in the mobile save screen.
+  assert.equal(typeof debug.state, 'function');
 }
 
 (async () => {
