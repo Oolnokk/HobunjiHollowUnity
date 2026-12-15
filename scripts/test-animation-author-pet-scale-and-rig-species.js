@@ -545,14 +545,19 @@ const rigRestoreScene = {
   actors: [{ id: 'npc', source: { type: 'npc', appearance: { speciesId: 'mashtzarr', gender: 'male' } } },
     { id: 'pet', randomRigShoulderPreview: true, targetId: 'npc', source: { type: 'creature', kind: 'grehlr' }, creatureSizeClass: 'small' }],
 };
-let historyRebuilds = 0, historyPet;
+let historyRebuilds = 0, historyPet, historySelectedId = 'npc'; // Simulates the currently selected actor, including a rebuilt pet.
 const rigRestoreApi = vm.runInNewContext(author.slice(rigRestoreStart, rigRestoreEnd) + '\nrestoreRigHistoryV1515;', {
-  animationAuthor: rigRestoreScene, selectedAnimationActor: () => rigRestoreScene.actors[0],
+  animationAuthor: rigRestoreScene, selectedAnimationActor: () => rigRestoreScene.actors.find(actor => actor.id === historySelectedId),
+  selectAnimationActor: id => { historySelectedId = id; },
   characterRigProfileKey: () => historySpecies, structuredCloneSafe: value => JSON.parse(JSON.stringify(value)),
   applyAttachmentRigAnatomyLibraryV1530() {}, syncCreatureTransformGroundOffsetsFromRigV1544() {},
   prepareGameplayRigProfile() {}, applyAttachmentRigProfileToActor() {}, applyCreatureSizeClass() {},
-  async rebuildRigNpcForBodyScaleV1531(actor) { historyRebuilds++; return actor; },
-  async previewRandomRigShoulderPet(actor, kind) { historyPet = kind; },
+  async rebuildRigNpcForBodyScaleV1531(actor) { historyRebuilds++; assert.equal(actor.source.type, 'npc'); return actor; },
+  async previewRandomRigShoulderPet(actor, kind) {
+    historyPet = kind;
+    const pet = {id:'rebuilt-pet',randomRigShoulderPreview:true,targetId:actor.id,source:{type:'creature',kind},creatureSizeClass:'small'};
+    rigRestoreScene.actors = [actor,pet]; historySelectedId = actor.id; return pet;
+  },
   syncShoulderPetPreviewFacingV1548() {}, window: {},
   // Deliberately no importAttachmentRigLibrary: historical import migrations are not history restoration.
 });
@@ -567,6 +572,17 @@ const rigRestoreApi = vm.runInNewContext(author.slice(rigRestoreStart, rigRestor
   assert.equal(historyPet, 'grehlr');
   assert.equal(rigRestoreScene.rig.selectedAnchor, 'leftHandShoulder');
   assert.notStrictEqual(rigRestoreScene.attachmentRigProfiles, exact);
+  historySelectedId = 'rebuilt-pet';
+  rigRestoreScene.rig.selectedAnchor = 'shoulderGrip';
+  rigRestoreScene.actors[1].shoulderGripPoseChoiceV1549 = 'source';
+  rigRestoreScene.actors[1].previewShoulderFacingInward = true;
+  exact.characters[historySpecies].anatomy.portraitScale = .9;
+  await rigRestoreApi({profiles:exact});
+  assert.equal(historyRebuilds, 2, 'undo with a selected pet still rebuilds changed carrier anatomy');
+  assert.equal(historySelectedId, 'rebuilt-pet', 'reselect the comparison pet, not the carrier');
+  assert.equal(rigRestoreScene.rig.selectedAnchor, 'shoulderGrip');
+  assert.equal(rigRestoreScene.actors[1].shoulderGripPoseChoiceV1549, 'source');
+  assert.equal(rigRestoreScene.actors[1].previewShoulderFacingInward, true);
 })().catch(error => { console.error(error); process.exitCode = 1; });
 
 assert.match(author, /id="maaRedoBtn"/);
