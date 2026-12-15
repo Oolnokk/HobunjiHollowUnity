@@ -349,4 +349,62 @@ assert.strictEqual(pantsOptions.appearance, pantsAppearance);
 assert.equal(pantsOptions.overlayMask, 'mask');
 assert.equal(pantsOptions.meshBudget, 'npc');
 
+
+// Reopening the editor must restore the actual installed coordinates, even
+// if an old editor normalizer changes them. A marked draft is field-local.
+const canonicalStart = author.indexOf('function canonicalCharacterRigProfilesV1537(');
+const canonicalEnd = author.indexOf('installCanonicalCharacterRigProfilesV1537(animationAuthor.attachmentRigProfiles);', canonicalStart);
+assert(canonicalStart > 0 && canonicalEnd > canonicalStart);
+const canonicalClone = value => JSON.parse(JSON.stringify(value));
+const rigTransform = (x, y, z) => ({ position: { x, y, z }, rotationDeg: { x: 1, y: 2, z: 3 }, scale: { x: 1.2, y: 1.2, z: 1.2 } });
+const speciesKey = 'mashtzarr::male';
+const repositoryProfiles = { [speciesKey]: {
+  species: 'mashtzarr', gender: 'male', anchors: {
+    posterior: rigTransform(0, 0, 0), shoulderPerch: rigTransform(.13, .51, .08),
+    leftHandShoulder: rigTransform(.22, .44, .12), rightHandShoulder: rigTransform(-.22, .44, -.12),
+  },
+  posteriorRule: { heightPercentFromFloor: 34, heightPercentOffset: -20 },
+  anatomy: { portraitScale: 1.18, rigScaleX: .65, rigScaleY: 1.255, handScaleAxes: { x: .7, y: .8, z: .9 } },
+} };
+const mutableRuntime = canonicalClone(repositoryProfiles);
+const nativeScope = {
+  window: { HOBUNJI_ATTACHMENT_RIG_PROFILES: { characters: mutableRuntime } },
+  nativeCharacterRepositoryProfiles: repositoryProfiles,
+  CHARACTER_ATTACH_Z_DEFAULT_VERSION_V1514: 1,
+  structuredCloneSafe: canonicalClone,
+  normalizedRigProfileLibrary(input) {
+    input.characters[speciesKey].anchors.shoulderPerch.position.z = 0; // Retired migration.
+    input.characters[speciesKey].anchors.leftHandShoulder.position.x = 999;
+    input.characters[speciesKey].anatomy.rigScaleX = 1;
+    return input;
+  },
+  preserveFixedPerchScale() {},
+};
+const nativeDraftApi = vm.runInNewContext(author.slice(canonicalStart, canonicalEnd) + '\n({ canonicalCharacterRigProfilesV1537, markNativeCharacterRigDraft, restoreNativeCharacterRigDraft, installCanonicalCharacterRigProfilesV1537 });', nativeScope);
+const fresh = nativeDraftApi.canonicalCharacterRigProfilesV1537()[speciesKey];
+assert.equal(fresh.anchors.shoulderPerch.position.z, .08);
+assert.equal(fresh.anchors.leftHandShoulder.position.x, .22);
+assert.equal(fresh.anatomy.rigScaleX, .65);
+fresh.anchors.shoulderPerch.position.z = .19;
+fresh.anatomy.portraitScale = 1.3;
+fresh.anatomy.rigScaleX = 9; // Unmarked stale field must not overwrite current gameplay.
+nativeDraftApi.markNativeCharacterRigDraft(fresh, 'anchors', 'shoulderPerch');
+nativeDraftApi.markNativeCharacterRigDraft(fresh, 'anatomy', 'portraitScale');
+mutableRuntime[speciesKey].anchors.shoulderPerch.position.z = .77; // Live draft, not reset authority.
+const target = { characters: {} };
+nativeDraftApi.installCanonicalCharacterRigProfilesV1537(target, { [speciesKey]: fresh });
+assert.equal(target.characters[speciesKey].anchors.shoulderPerch.position.z, .19);
+assert.equal(target.characters[speciesKey].anatomy.portraitScale, 1.3);
+assert.equal(target.characters[speciesKey].anatomy.rigScaleX, .65);
+assert.equal(nativeDraftApi.canonicalCharacterRigProfilesV1537()[speciesKey].anchors.shoulderPerch.position.z, .08);
+assert.equal(repositoryProfiles[speciesKey].anchors.shoulderPerch.position.z, .08, 'repository snapshot is not mutated');
+const badDraft = canonicalClone(fresh);
+badDraft.anchors.shoulderPerch.scale.x = -2;
+badDraft.anatomy.portraitScale = Infinity;
+const validated = nativeDraftApi.canonicalCharacterRigProfilesV1537()[speciesKey];
+nativeDraftApi.restoreNativeCharacterRigDraft(validated, badDraft);
+assert.equal(validated.anchors.shoulderPerch.scale.x, 1.2);
+assert.equal(validated.anatomy.portraitScale, 1.18);
+assert.match(author, /if \(useGameplayRig\) prepareGameplayRigProfile\(avatar\.exportNpc\.appearance\)/);
+
 console.log('PASS: 14 new rig species/variants, native art, default perch selection, validated persisted shoulder multiplier and author JS syntax (' + present.size + ' PNGs).');
