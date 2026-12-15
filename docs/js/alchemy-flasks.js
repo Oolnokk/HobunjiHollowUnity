@@ -905,12 +905,13 @@
         impact(projectile); projectiles.splice(index, 1);
         continue;
       }
+      // A completed projectile is disposed by impact; do not re-drape its shadow or update its retired mesh first.
+      if (ratio >= 1) { impact(projectile); projectiles.splice(index, 1); continue; }
       if(projectile.mesh)projectile.mesh.position.set(next.x, next.y, next.z); // Shared with physical carried throws.
       projectile.mesh?.rotation.set(projectile.t * 8, 0, projectile.t * 5);
       updateLandingShadow(projectile, ratio);
       projectile.trailAccumulator += Math.max(0, dt);
       if (projectile.trailAccumulator >= 0.045 && ratio < 0.96) { projectile.trailAccumulator = 0; spawnProjectileTrail(projectile); }
-      if (ratio >= 1) { impact(projectile); projectiles.splice(index, 1); }
     }
     for (let index = projectileTrails.length - 1; index >= 0; index--) {
       const trail = projectileTrails[index]; // Short-lived projectile trail mote.
