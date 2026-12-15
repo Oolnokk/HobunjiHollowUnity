@@ -471,11 +471,11 @@
     const translation = new THREE.Vector3();
     const applied = [];
     let absoluteYaw = null;
-    let freeSpinYaw = null; // An authored prone spin keeps continuous yaw rather than billboard/gaze correction.
+    let freeSpinPitch = null; // An authored prone pitch spin bypasses billboard/gaze correction.
 
     for (const [name, channel] of ordered) {
       if (Number.isFinite(channel.absoluteYaw)) absoluteYaw = channel.absoluteYaw;
-      if (Number.isFinite(channel.freeSpinYaw)) freeSpinYaw = channel.freeSpinYaw;
+      if (Number.isFinite(channel.freeSpinPitch)) freeSpinPitch = channel.freeSpinPitch;
       const q = channelQuaternion(channel);
       const t = channel.translation || channel.position || null;
       if (channel.mode === 'override') rotation.copy(q);
@@ -488,7 +488,7 @@
       }
       applied.push(name);
     }
-    return { rotation, translation, applied, absoluteYaw, freeSpinYaw };
+    return { rotation, translation, applied, absoluteYaw, freeSpinPitch };
   }
 
   let absoluteYawScratch = null; // Allocated on first use: { euler, axis, quaternion }.
@@ -576,7 +576,7 @@
       translationMode: contribution.translationMode === 'override' ? 'override' : 'additive',
       enabled: contribution.enabled !== false,
       absoluteYaw: Number.isFinite(contribution.absoluteYaw) ? contribution.absoluteYaw : undefined, // Final world yaw (rotation.y convention) of the body; the composer derives the delta from the live base yaw each render.
-      freeSpinYaw: Number.isFinite(contribution.freeSpinYaw) ? contribution.freeSpinYaw : undefined, // Shared yaw-only rotation for already-authored absolute leg poses.
+      freeSpinPitch: Number.isFinite(contribution.freeSpinPitch) ? contribution.freeSpinPitch : undefined, // Additional local pitch for already-authored absolute leg poses.
       absoluteLegs: contribution.absoluteLegs === true, // Recorded/authored leg poses are avatar-local: the leg group ignores this channel's rotation and keeps only its translation (see resolveAbsoluteLegsTranslation).
       absoluteLegsLiftY: finite(contribution.absoluteLegsLiftY), // Raises the legs relative to the body so authored foot centres do not sink the soles into the floor.
       includePlayer: contribution.includePlayer !== false,
@@ -697,7 +697,13 @@
     }
   }
 
-  const freeSpinLegsQuaternion = new THREE.Quaternion(); // Reused for the authored yaw of the absolute leg pose.
+  const freeSpinLegsQuaternion = new THREE.Quaternion(); // Reused for the added pitch of the absolute leg pose.
+  const freeSpinLegsBasisInverse = new THREE.Quaternion(); // Reused to convert actor-local pitch to world space.
+  function absoluteLegsPitchSpin(pitch, baseWorldQuaternion) {
+    const half = pitch * .5; // Half-angle for the local X-axis quaternion.
+    return freeSpinLegsQuaternion.set(Math.sin(half), 0, 0, Math.cos(half))
+      .premultiply(baseWorldQuaternion).multiply(freeSpinLegsBasisInverse.copy(baseWorldQuaternion).invert());
+  }
   const absoluteLegsParentQuaternion = new THREE.Quaternion(); // Reused by restoreAbsoluteLegs.
   function restoreAbsoluteLegs(base, undo, renderDebug) {
     if (!playerLegRoot?.parent) return;
@@ -871,7 +877,8 @@
         playerMesh.updateWorldMatrix?.(true, false);
         const baseWorldQuaternion = hierarchyWorldQuaternion(playerMesh);
         renderDebug.baseWorldEulerDeg = quaternionEulerDegrees(baseWorldQuaternion);
-        renderDebug.freeBodySpin = Number.isFinite(bodyDelta.freeSpinYaw); // Explicit animation yaw is not a locomotion-facing request.
+        renderDebug.freeBodySpin = Number.isFinite(bodyDelta.freeSpinPitch); // Explicit animation pitch is not a locomotion-facing request.
+        if (renderDebug.freeBodySpin) renderDebug.freeSpinPitchDeg = bodyDelta.freeSpinPitch * 180 / Math.PI; // Existing mobile debug shows the continuous pitch phase.
         renderDebug.authoredAbsoluteYaw = Number.isFinite(bodyDelta.absoluteYaw); // A complete authored crawl/bed yaw intentionally replaces the gameplay heading.
         applyAbsoluteYaw(bodyDelta, baseWorldQuaternion);
         const pivotWorld = playerMesh.localToWorld(new THREE.Vector3(0, playerPosteriorY, 0));
@@ -883,9 +890,9 @@
             quaternion: hierarchyWorldQuaternion(playerLegRoot),
             translation: legsTranslation.applyQuaternion(baseWorldQuaternion),
           };
-          if (Number.isFinite(bodyDelta.freeSpinYaw)) {
+          if (Number.isFinite(bodyDelta.freeSpinPitch)) {
             // The recorded tail already includes its pitch/roll; only the added spin rotates the legs around the same posterior.
-            const spin = freeSpinLegsQuaternion.setFromAxisAngle(renderFacingUp, bodyDelta.freeSpinYaw);
+            const spin = absoluteLegsPitchSpin(bodyDelta.freeSpinPitch, baseWorldQuaternion);
             absoluteLegsBase.position.sub(pivotWorld).applyQuaternion(spin).add(pivotWorld);
             absoluteLegsBase.quaternion.premultiply(spin);
           }
