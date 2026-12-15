@@ -974,13 +974,23 @@ assert.match(animationAuthorSource, /scaleRoot\.scale\.copy\(actor\.rigBodyVisua
 assert.doesNotMatch(animationAuthorSource, /presentation\.scale\.copy\(actor\.rigBodyPresentationBaseScaleV1532\)/, 'body-scale input must not leave hands, feet, and anchors behind by scaling only the portrait carrier');
 assert.doesNotMatch(animationAuthorSource, /rigBodyBoxBaseScaleV1531/, 'whole-root scaling must not double-scale the child rig preview box');
 assert.doesNotMatch(animationAuthorSource, /actor\.model\.scale\.copy\(actor\.rigBodyModelBaseScaleV1531\)/, 'body-scale input must not mutate the runtime-managed portrait model');
-assert.match(animationAuthorSource, /actor\.rigBuiltAvatarScaleV1533 = builtModelWidth \/ baseModelWidth/, 'body-scale reconciliation must measure the scale actually built into the replacement model');
+const builtScaleHelperSource = animationAuthorSource.match(/function rememberRigActorBodyScaleV1531\([\s\S]*?\n\}/)?.[0]; // Execute the actual builder reconciliation: width can be independently scaled by age.
+assert(builtScaleHelperSource, 'body-scale measurement must remain directly testable');
+const measuredScaleActor = { source: { type: 'npc' }, model: { userData: {
+  portraitScaleMultiplier: .54, portraitModelHeight: .486, portraitModelWidth: .72,
+} } }; // A nonuniform child whose width is not its body multiplier.
+const rememberBuiltScale = new Function('animationAuthorAvatarBaseWidthV1536', builtScaleHelperSource + '\nreturn rememberRigActorBodyScaleV1531;')(() => .9);
+rememberBuiltScale(measuredScaleActor);
+assert.strictEqual(measuredScaleActor.rigBuiltAvatarScaleV1533, .54, 'body-scale reconciliation uses the scale actually emitted by the gameplay builder');
+delete measuredScaleActor.model.userData.portraitScaleMultiplier;
+rememberBuiltScale(measuredScaleActor);
+assert(Math.abs(measuredScaleActor.rigBuiltAvatarScaleV1533 - .54) < 1e-10, 'older models use measured height, never independently scaled width');
 assert.match(animationAuthorSource, /function animationAuthorAvatarBaseWidthV1536\(\)/, 'Animation Author must share one gameplay-width resolver across portrait builds and scale diagnostics');
 assert.match(animationAuthorSource, /pngPlaneAvatar\?\.worldModelWidth/, 'Animation Author must use the same configured base avatar width as gameplay');
 assert.strictEqual((animationAuthorSource.match(/modelWidth: previewBaseWidth/g) || []).length, 3, 'repository viewer, editable actor, and reference NPC must all build at gameplay width');
 assert.strictEqual((animationAuthorSource.match(/modelHeight: previewBaseWidth/g) || []).length, 3, 'all three character preview paths must preserve square base dimensions like game.js');
 assert.match(animationAuthorSource, /const targetScale = requestedRigActorAvatarScaleV1534\(actor, portraitScale\)/, 'live body-scale preview must use the entered species\/gender scale instead of re-reading the prior resolver value');
-assert.match(animationAuthorSource, /return desiredScale \* childScale/, 'live body-scale preview must retain the real avatar builder\'s child multiplier');
+assert.match(animationAuthorSource, /PNGPlaneAvatar\?\.childScaleFor\?\.\(/, 'live body-scale preview must consult the actual gameplay age resolver');
 assert.doesNotMatch(animationAuthorSource, /const targetScale = resolvedRigActorAvatarScaleV1533/, 'live body-scale preview must not discard the entered value for a configured resolver result');
 assert.match(animationAuthorSource, /portraitModelWidth\) \|\| 1\) \* actorScaleX/, 'reference NPC spacing must include the editable character root\'s live X scale');
 assert.match(animationAuthorSource, /previewRigActorBodyScaleV1531\(actor, anatomy\.portraitScale\)/, 'every newly rebuilt rig actor must reapply its measured carrier correction');
@@ -990,8 +1000,11 @@ assert(liveBodyScaleHelperSource, 'live body-scale target helper must remain dir
 const liveBodyScaleSandbox = {
   state: { npcs: [{ id: 'adult' }, { id: 'child', role: 'child' }] },
   window: {
-    PNGPlaneAvatar: { isChildAvatar: options => options.npcRecord?.role === 'child' },
-    SCRATCHBONES_CONFIG: { game: { assets: { pngPlaneAvatar: { childScaleMultiplier: 0.8 } } } },
+    PNGPlaneAvatar: { childScaleFor: options => {
+      assert.strictEqual(options.speciesId, options.npcRecord?.role === 'child' ? 'engh-sho' : 'mashtzarr', 'pass explicit species to the shared age resolver');
+      assert.strictEqual(options.gender, 'male', 'pass explicit gender to the shared age resolver');
+      return options.npcRecord?.role === 'child' ? { body: 0.8, width: 0.61 } : null;
+    } },
   },
 }; // Models the adult and child branches of the real PNGPlaneAvatar builder without requiring a WebGL scene.
 vm.runInNewContext(`${liveBodyScaleHelperSource}\nthis.liveBodyScaleResults = [

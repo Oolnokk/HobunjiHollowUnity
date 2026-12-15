@@ -136,7 +136,7 @@ const resetStart = author.indexOf('function resetCanonicalCharacterShoulderPerch
 const resetEnd = author.indexOf('const baseResetAttachmentRigAnchorToRepositoryDefaultV1524', resetStart);
 assert.ok(resetStart > 0 && resetEnd > resetStart, 'author should expose the canonical reset implementation');
 const master = {
-  anchors: { shoulderPerch: { position: { x: -0.2, y: 0.6, z: 0 }, rotationDeg: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 } } },
+  anchors: { shoulderPerch: { position: { x: -0.2, y: 0.6, z: 0 }, rotationDeg: { x: 0, y: 0, z: 0 }, scale: { x: 1.25, y: 1.25, z: 1.25 } } },
   shoulderPerchRule: { authoredFixed: true, source: 'latest-master' },
 }; // Deliberately differs from the superseded V15.23 fallback value.
 const live = {
@@ -160,11 +160,11 @@ const didReset = vm.runInNewContext(author.slice(resetStart, resetEnd) + '\nrese
 assert.equal(didReset, true, 'character shoulder reset should succeed');
 assert.equal(live.anchors.shoulderPerch.position.x, -0.2, 'reset must use current canonical master X, not the stale pre-master X');
 assert.equal(live.anchors.shoulderPerch.position.y, 0.6, 'reset must restore the current canonical Y');
-assert.equal(live.anchors.shoulderPerch.scale.x, 1, 'reset must clear the authored pet scale');
-assert.equal(live.anchors.shoulderPerch.scale.y, 1, 'reset must restore uniform Y scale');
-assert.equal(live.anchors.shoulderPerch.scale.z, 1, 'reset must restore uniform Z scale');
+assert.equal(live.anchors.shoulderPerch.scale.x, 1.25, 'reset must restore the repository-authored pet scale');
+assert.equal(live.anchors.shoulderPerch.scale.y, 1.25, 'reset must restore uniform Y scale');
+assert.equal(live.anchors.shoulderPerch.scale.z, 1.25, 'reset must restore uniform Z scale');
 assert.equal(resetActor.rigAnchors.shoulderPerch.applied.position.x, -0.2, 'live preview pivot should match saved reset anchor');
-assert.equal(master.anchors.shoulderPerch.scale.x, 1, 'the shared canonical master must never be mutated');
+assert.equal(master.anchors.shoulderPerch.scale.x, 1.25, 'the shared canonical master must never be mutated');
 assert.equal(live.shoulderPerchRule.recalculateOnPreview, false, 'legacy auto placement must not overwrite reset');
 
 assert.match(author, /applyCreatureSizeClass\(creature, 'small'/, 'pet size genetics remain intact');
@@ -173,4 +173,344 @@ assert.match(author, /carrier\.add\(actor\.root\)/, 'THREE parent transform comp
 
 const inheritedScale = 0.6 * 0.35; // Example: a 0.6x species shoulder grip multiplies a 0.35x small animal without replacing its genotype scale.
 assert.ok(Math.abs(inheritedScale - 0.21) < 1e-12);
+// Run the actual random preview workflow against small mock actors: no WebGL necessary.
+const previewStart = author.indexOf('let randomRigShoulderPreviewBusy = false;');
+const previewEnd = author.indexOf('function renderAttachmentRigInspector()', previewStart);
+assert(previewStart > 0 && previewEnd > previewStart);
+assert.match(author, /id="maaRandomRigShoulderPet"/);
+assert.match(author, /actors: animationAuthor\.actors\.filter\(actor => !actor\.randomRigShoulderPreview\)/);
+const npc = { id: 'owner', source: { type: 'npc' } };
+const scene = { mode: 'rig', rig: {}, actors: [npc], attachmentRigProfiles: { creatures: {
+  grehlr: { anchors: { shoulderGrip: {} } }, drenkirra: { anchors: { shoulderGrip: {} } },
+  invalid: { anchors: {} },
+} } };
+const previewScope = {
+  animationAuthor: scene,
+  window: { CreatureGeneticsRender: { SPECIES: { grehlr: {}, drenkirra: {}, invalid: {} } } },
+  $: () => null, setStatus() {}, setAnimationRecentChange() {}, frameAllAnimationActors() {},
+  addCreatureAnimationActor: async (kind, frame, options) => {
+    assert.equal(options.randomRigShoulderPreview, true);
+    const pet = { id: kind, source: { type: 'creature', kind }, randomRigShoulderPreview: true, label: kind };
+    scene.actors.push(pet);
+    return pet;
+  },
+  applyCreatureSizeClass: (pet, size) => { pet.size = size; },
+  setActorAttachment: (pet, owner, carrier, grip) => {
+    assert.equal(carrier, 'shoulderPerch'); assert.equal(grip, 'shoulderGrip');
+    pet.targetId = owner.id; return true;
+  },
+  removeAnimationActor: id => { scene.actors = scene.actors.filter(actor => actor.id !== id); },
+  shoulderGripPosePreviewForActorV1549: () => null,
+  syncShoulderPetPreviewFacingV1548() {},
+  selectAnimationActor: id => { scene.selected = id; },
+};
+const previewRandom = vm.runInNewContext(author.slice(previewStart, previewEnd) + '\npreviewRandomRigShoulderPet;', previewScope);
+(async () => {
+  const first = await previewRandom(npc);
+  const second = await previewRandom(npc);
+  assert(first && second && first.source.kind !== second.source.kind, 'randomize should select another eligible species');
+  assert.equal(second.size, 'small');
+  assert.equal(scene.actors.length, 2, 'replace the old preview; preserve the selected NPC');
+  assert.strictEqual(scene.actors[0], npc);
+  assert.equal(scene.selected, npc.id);
+  assert.equal(scene.rig.selectedAnchor, 'shoulderPerch');
+  assert.equal(await previewRandom({ id: 'removed', source: { type: 'npc' } }), null, 'detached owner cannot start another preview');
+})().catch(error => { console.error(error); process.exitCode = 1; });
+
+
+// Exercise the actual scale adapter with independent child width/height and explicit
+// individual growth stages; a fully built actor must not receive a second scale.
+const bodyStart = author.indexOf('function rememberRigActorBodyScaleV1531(');
+const bodyEnd = author.indexOf('function updateRigBodyScaleDiagnosticV1533(', bodyStart);
+assert(bodyStart > 0 && bodyEnd > bodyStart);
+const ageRecord = { id: 'child', childBodyHeightScale: .42, childBodyWidthScale: .61 };
+const scaleScope = {
+  animationAuthorAvatarBaseWidthV1536: () => .9,
+  state: { npcs: [ageRecord] },
+  window: { PNGPlaneAvatar: {
+    childScaleFor: ({ npcRecord, speciesId, gender }) => {
+      assert.equal(speciesId, 'mashtzarr'); assert.equal(gender, 'female');
+      return npcRecord ? { body: npcRecord.childBodyHeightScale, width: npcRecord.childBodyWidthScale } : null;
+    }
+  } },
+};
+const scaleApi = vm.runInNewContext(author.slice(bodyStart, bodyEnd) + '\n({ rememberRigActorBodyScaleV1531, requestedRigActorAvatarScaleV1534 });', scaleScope);
+for (const [id, age] of [['adult', 1], ['child', .42]]) {
+  const authored = 1.18;
+  const actual = authored * age;
+  const model = { userData: { portraitScaleMultiplier: actual, portraitModelHeight: .9 * actual,
+    portraitModelWidth: .9 * authored * (id === 'child' ? .61 : 1) } };
+  const actor = { source: { type: 'npc', id, species: 'mashtzarr', gender: 'female' }, model };
+  scaleApi.rememberRigActorBodyScaleV1531(actor);
+  assert.equal(actor.rigBuiltAvatarScaleV1533, actual, 'shared builder scale must not be inferred from width');
+  assert.equal(scaleApi.requestedRigActorAvatarScaleV1534(actor, authored), actual, 'rebuilt actor needs no carrier correction');
+  assert.equal(scaleApi.requestedRigActorAvatarScaleV1534(actor, 1.4), 1.4 * age, 'live body scale preserves individual age');
+  delete model.userData.portraitScaleMultiplier;
+  scaleApi.rememberRigActorBodyScaleV1531(actor);
+  assert(Math.abs(actor.rigBuiltAvatarScaleV1533 - actual) < 1e-10, 'legacy builder fallback uses height, not width');
+}
+assert(author.indexOf("'config/romance-config.js'") < author.indexOf("'js/character-age-rig-config.js'"));
+assert(author.indexOf("'js/character-age-rig-config.js'") < author.indexOf("'js/png-plane-avatar.js',"));
+assert.equal((author.match(/speciesId: avatar\.exportNpc\.appearance\.speciesId, \/\/ Keep the builder/g) || []).length, 2, 'both editable and reference NPC builders use explicit species identity');
+
+
+// Rig Coordinates must retain the actual gameplay skeleton and all its head/spine
+// joints; only add editor gizmos/eye markers. No custom skin gets built here.
+const nativeStart = author.indexOf('function bindGameplayNeckRig(');
+const nativeEnd = author.indexOf('async function buildNpcNeckRig(', nativeStart);
+assert(nativeStart > 0 && nativeEnd > nativeStart);
+class NativeFixtureVector {
+  constructor(x = 1, y = 1, z = 1) { this.set(x, y, z); }
+  set(x, y, z) { Object.assign(this, { x, y, z }); return this; }
+  copy(v) { return this.set(v.x, v.y, v.z); }
+  clone() { return new NativeFixtureVector(this.x, this.y, this.z); }
+  multiplyScalar(n) { return this.set(this.x * n, this.y * n, this.z * n); }
+}
+class NativeFixtureNode {
+  constructor() { this.children = []; this.position = new NativeFixtureVector(); }
+  add(child) { this.children.push(child); }
+}
+const bindNative = vm.runInNewContext(author.slice(nativeStart, nativeEnd) + '\nbindGameplayNeckRig;', {
+  detectNeckAndEyePixels: () => ({ eyePx: { x: 100, y: 60 }, boundsPx: {} }), log() {},
+});
+const nativeMesh = { skeleton: { bones: Array(10).fill({}) }, geometry: { userData: { segmentsX: 4, segmentsY: 5, blendHeight: .02 } } };
+const nativeHead = new NativeFixtureNode();
+const nativeNeck = new NativeFixtureNode();
+const nativeRig = { available: true, skinnedPlane: nativeMesh, headScaleJoint: nativeHead, neckJoint: nativeNeck, pivotPx: { x: 100, y: 100 } };
+const nativeModel = { name: 'native-fixture', userData: { neckRig: nativeRig, portraitModelWidth: 1, portraitModelHeight: 1 } };
+const boundNative = bindNative(nativeModel, { front: { width: 200, height: 200 }, gameplayHeadCanvas: {} },
+  { name: 'Mashtzarr' }, { Object3D: NativeFixtureNode, AxesHelper: NativeFixtureNode });
+assert.strictEqual(boundNative, nativeRig);
+assert.strictEqual(boundNative.skeleton, nativeMesh.skeleton, 'editor must retain the gameplay skin/skeleton');
+assert.strictEqual(nativeHead.children[0], boundNative.eyeMarker, 'eye marker follows independent head scale');
+assert.strictEqual(nativeNeck.children[0], boundNative.neckAxes);
+assert.equal(boundNative.eyeMarker.position.y, .2);
+const rigid = { available: false };
+assert.strictEqual(bindNative({ userData: { neckRig: rigid } }, {}, {}, {}), rigid, 'no invented neck for rigid gameplay species');
+assert.match(author, /if \(model\.userData\.rigGameplayNativePreview\) return bindGameplayNeckRig/);
+assert.equal((author.match(/neckRig: useGameplayRig,/g) || []).length, 2, 'selected and reference NPCs build the gameplay skin');
+assert.match(author, /carrier\?\.model\?\.userData\?\.rigGameplayNativePreview \|\| !rig\?\.available/, 'retired hat x-ray stays off for gameplay previews');
+
+// Run the actual shared whole-rig scale module, not a replica of its formula.
+// Verify a pre-scaled hand parent, repeated slider changes and neutral resets.
+const parityWindow = { HOBUNJI_ATTACHMENT_RIG_PROFILES: { characters: {} }, PNGPlaneAvatar: { childScaleFor: () => null } };
+const parityScope = { window: parityWindow, location: { pathname: '/game' }, setInterval: () => 0, clearInterval() {} };
+vm.runInNewContext(fs.readFileSync(path.join(docs, 'config/character-rig-scale-defaults.js'), 'utf8'), parityScope);
+vm.runInNewContext(fs.readFileSync(path.join(docs, 'js/character-rig-scale.js'), 'utf8'), parityScope);
+const runtimeScale = parityWindow.HobunjiCharacterRigScale;
+const previewScaleEnd = author.indexOf('function disposeRigReferenceNpcV1531(', bodyStart);
+const runtimePreview = vm.runInNewContext(author.slice(bodyStart, previewScaleEnd) + '\n({ rememberRigActorBodyScaleV1531, previewRigActorBodyScaleV1531 });', {
+  window: parityWindow, state: { npcs: [] }, animationAuthorAvatarBaseWidthV1536: () => .9,
+  attachmentRigProfileForActor: () => null, $: () => null, positionRigReferenceNpcV1532() {}, updateAnimationSelectionBox() {},
+  characterRigProfileKey: source => source.species + '::' + source.gender, log(message) { throw new Error(message); },
+});
+const nearScale = (actual, expected) => assert(Math.abs(actual - expected) < 1e-9, actual + ' != ' + expected);
+for (const species of ['mashtzarr', 'mammakhbuur', 'longoran', 'nuhongan', 'mao-ao']) {
+  for (const gender of ['male', 'female']) {
+    const root = { isObject3D: true, userData: {}, scale: new NativeFixtureVector(), children: [] };
+    const model = { userData: { portraitModelWidth: .9 * 1.18, portraitModelHeight: .9 * 1.18,
+      portraitScaleMultiplier: 1.18, rigGameplayNativePreview: true } };
+    root.children.push(model);
+    const actor = { source: { type: 'npc', species, gender }, model, visualOffset: root };
+    const expected = runtimeScale.scaleFor(species, gender);
+    runtimeScale.applyToParent(root, species, gender); // Hands may already have scaled the character before the editor initializes.
+    runtimePreview.rememberRigActorBodyScaleV1531(actor);
+    for (const ratio of [1, 1.2, 1.2, .8, 1, 1]) {
+      assert(runtimePreview.previewRigActorBodyScaleV1531(actor, 1.18 * ratio));
+      nearScale(root.scale.x, expected.x * ratio);
+      nearScale(root.scale.y, expected.y * ratio);
+      nearScale(root.scale.z, expected.x * ratio);
+    }
+  }
+}
+
+// Wardrobe preview must use exactly the same resolver as an in-game NPC.
+const pantsStart = author.indexOf('function attachGameplayRigPants(');
+const pantsEnd = author.indexOf('function installRigPantsPreviewV1546(', pantsStart);
+const pantsNpc = { id: 'mashtzarr-fixture', equippedCosmetics: ['pants_basic'], noPants: false };
+const pantsProfile = { bodyColors: { PANTS: '#123456' } };
+const pantsAppearance = { primaryHex: '#123456', cut: null };
+const garment = { id: 'pants_basic' };
+let pantsOptions;
+const attachPants = vm.runInNewContext(author.slice(pantsStart, pantsEnd) + '\nattachGameplayRigPants;', {
+  window: { PantsGarmentRenderer: {
+    resolvePresentation(options) {
+      assert.equal(options.speciesId, 'mashtzarr'); assert.equal(options.gender, 'female');
+      assert.strictEqual(options.cosmetics, pantsNpc.equippedCosmetics); assert.strictEqual(options.bodyColors, pantsProfile.bodyColors);
+      return { garmentId: 'pants_basic', appearance: pantsAppearance };
+    },
+    attachToLegs(THREE, legs, options) { pantsOptions = options; return garment; },
+    buildOverlayMask() { return 'mask'; },
+  } },
+  rigPantsGarmentRecordV1546: () => garment,
+});
+assert.strictEqual(attachPants({}, {}, nativeModel, pantsNpc, pantsProfile, {}, { speciesId: 'mashtzarr', gender: 'female' }), garment);
+assert.strictEqual(pantsOptions.appearance, pantsAppearance);
+assert.equal(pantsOptions.overlayMask, 'mask');
+assert.equal(pantsOptions.meshBudget, 'npc');
+
+
+// Reopening the editor must restore the actual installed coordinates, even
+// if an old editor normalizer changes them. A marked draft is field-local.
+const canonicalStart = author.indexOf('function canonicalCharacterRigProfilesV1537(');
+const canonicalEnd = author.indexOf('installCanonicalCharacterRigProfilesV1537(animationAuthor.attachmentRigProfiles);', canonicalStart);
+assert(canonicalStart > 0 && canonicalEnd > canonicalStart);
+const canonicalClone = value => JSON.parse(JSON.stringify(value));
+const rigTransform = (x, y, z) => ({ position: { x, y, z }, rotationDeg: { x: 1, y: 2, z: 3 }, scale: { x: 1.2, y: 1.2, z: 1.2 } });
+const speciesKey = 'mashtzarr::male';
+const repositoryProfiles = { [speciesKey]: {
+  species: 'mashtzarr', gender: 'male', anchors: {
+    posterior: rigTransform(0, 0, 0), shoulderPerch: rigTransform(.13, .51, .08),
+    leftHandShoulder: rigTransform(.22, .44, .12), rightHandShoulder: rigTransform(-.22, .44, -.12),
+  },
+  posteriorRule: { heightPercentFromFloor: 34, heightPercentOffset: -20 },
+  anatomy: { portraitScale: 1.18, rigScaleX: .65, rigScaleY: 1.255, handScaleAxes: { x: .7, y: .8, z: .9 } },
+} };
+const mutableRuntime = canonicalClone(repositoryProfiles);
+const nativeScope = {
+  window: { HOBUNJI_ATTACHMENT_RIG_PROFILES: { characters: mutableRuntime } },
+  nativeCharacterRepositoryProfiles: repositoryProfiles,
+  CHARACTER_ATTACH_Z_DEFAULT_VERSION_V1514: 1,
+  structuredCloneSafe: canonicalClone,
+  normalizedRigProfileLibrary(input) {
+    input.characters[speciesKey].anchors.shoulderPerch.position.z = 0; // Retired migration.
+    input.characters[speciesKey].anchors.leftHandShoulder.position.x = 999;
+    input.characters[speciesKey].anatomy.rigScaleX = 1;
+    return input;
+  },
+  preserveFixedPerchScale() {},
+};
+const nativeDraftApi = vm.runInNewContext(author.slice(canonicalStart, canonicalEnd) + '\n({ canonicalCharacterRigProfilesV1537, markNativeCharacterRigDraft, restoreNativeCharacterRigDraft, installCanonicalCharacterRigProfilesV1537 });', nativeScope);
+const fresh = nativeDraftApi.canonicalCharacterRigProfilesV1537()[speciesKey];
+assert.equal(fresh.anchors.shoulderPerch.position.z, .08);
+assert.equal(fresh.anchors.leftHandShoulder.position.x, .22);
+assert.equal(fresh.anatomy.rigScaleX, .65);
+fresh.anchors.shoulderPerch.position.z = .19;
+fresh.anatomy.portraitScale = 1.3;
+fresh.anatomy.rigScaleX = 9; // Unmarked stale field must not overwrite current gameplay.
+nativeDraftApi.markNativeCharacterRigDraft(fresh, 'anchors', 'shoulderPerch');
+nativeDraftApi.markNativeCharacterRigDraft(fresh, 'anatomy', 'portraitScale');
+mutableRuntime[speciesKey].anchors.shoulderPerch.position.z = .77; // Live draft, not reset authority.
+const target = { characters: {} };
+nativeDraftApi.installCanonicalCharacterRigProfilesV1537(target, { [speciesKey]: fresh });
+assert.equal(target.characters[speciesKey].anchors.shoulderPerch.position.z, .19);
+assert.equal(target.characters[speciesKey].anatomy.portraitScale, 1.3);
+assert.equal(target.characters[speciesKey].anatomy.rigScaleX, .65);
+assert.equal(nativeDraftApi.canonicalCharacterRigProfilesV1537()[speciesKey].anchors.shoulderPerch.position.z, .08);
+assert.equal(repositoryProfiles[speciesKey].anchors.shoulderPerch.position.z, .08, 'repository snapshot is not mutated');
+const badDraft = canonicalClone(fresh);
+badDraft.anchors.shoulderPerch.scale.x = -2;
+badDraft.anatomy.portraitScale = Infinity;
+const validated = nativeDraftApi.canonicalCharacterRigProfilesV1537()[speciesKey];
+nativeDraftApi.restoreNativeCharacterRigDraft(validated, badDraft);
+assert.equal(validated.anchors.shoulderPerch.scale.x, 1.2);
+assert.equal(validated.anatomy.portraitScale, 1.18);
+assert.match(author, /if \(useGameplayRig\) prepareGameplayRigProfile\(avatar\.exportNpc\.appearance\)/);
+
+
+// History is driven by authored values, not selection, camera or derived diagnostics.
+// Exercise the actual editor history capture/step helpers rather than a duplicate model.
+const historyStart = author.indexOf('function rigHistoryFieldsV1515(');
+const historyEnd = author.indexOf('function queueUndoSnapshotV1515(', historyStart);
+const stepStart = author.indexOf('async function stepAnimationHistoryV1515(');
+const stepEnd = author.indexOf('const baseAnimationUiTemplateV1515', stepStart);
+assert(historyStart > 0 && historyEnd > historyStart && stepStart > 0 && stepEnd > stepStart);
+const historyAnchor = x => ({ position: { x, y: .5, z: .03 }, rotationDeg: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 } });
+const historySpecies = 'mashtzarr::male';
+const historyScene = {
+  mode: 'rig', attachmentRigSchema: 'rig-fixture', selectedActorId: 'one',
+  undoHistory: { byMode: { rig: [], multi: [], single: [] }, redoByMode: { rig: [], multi: [], single: [] }, limit: 12, byteLimit: 8 * 1024 * 1024 },
+  attachmentRigProfiles: { characters: { [historySpecies]: { anchors: { shoulderPerch: historyAnchor(.1) }, anatomy: { portraitScale: 1.18, version: 2 }, posteriorRule: { heightPercentFromFloor: 34, heightPercentOffset: -20 } } }, creatures: {} },
+};
+const historyProfile = () => historyScene.attachmentRigProfiles.characters[historySpecies];
+let restoreShouldFail = false;
+const historyButtons = Object.fromEntries(['maaUndoBtn', 'maaRedoBtn'].map(id => [id, { detail: {}, setAttribute() {}, querySelector() { return this.detail; } }]));
+const historyScope = {
+  animationAuthor: historyScene, state: { three: { ready: true } },
+  structuredCloneSafe: value => JSON.parse(JSON.stringify(value)),
+  $: id => historyButtons[id], clearTimeout() {}, log() {}, setStatus() {},
+  async restoreUndoSnapshotV1515(entry) {
+    if (restoreShouldFail) throw new Error('fixture restore failure');
+    historyScene.attachmentRigProfiles = JSON.parse(entry.text).profiles;
+  },
+};
+const historyApi = vm.runInNewContext(author.slice(historyStart, historyEnd) + '\n' + author.slice(stepStart, stepEnd)
+  + '\n({ captureUndoSnapshotV1515, undoAnimationAuthorV1515, redoAnimationAuthorV1515, rigHistoryFieldsV1515 });', historyScope);
+(async () => {
+  assert(historyApi.captureUndoSnapshotV1515());
+  assert.equal(historyButtons.maaUndoBtn.disabled, true);
+  historyProfile().anchors.shoulderPerch.position.x = .2;
+  assert(historyApi.captureUndoSnapshotV1515());
+  assert.match(historyButtons.maaUndoBtn.detail.textContent, /0\.2 → 0\.1/);
+  historyProfile().posteriorRule.heightPercentOffset = -25; // Derived from floor percentage, not independently authored.
+  historyScene.selectedActorId = 'another-preview';
+  assert.equal(historyApi.captureUndoSnapshotV1515(), false);
+  assert.equal(historyScene.undoHistory.byMode.rig.length, 2);
+  assert(await historyApi.undoAnimationAuthorV1515());
+  assert.equal(historyProfile().anchors.shoulderPerch.position.x, .1);
+  assert.match(historyButtons.maaRedoBtn.detail.textContent, /0\.1 → 0\.2/);
+  assert.equal(historyScene.selectedActorId, 'another-preview');
+  assert(await historyApi.redoAnimationAuthorV1515());
+  assert.equal(historyProfile().anchors.shoulderPerch.position.x, .2);
+  assert(await historyApi.undoAnimationAuthorV1515());
+  // A no-op metadata/selection change does not discard Redo.
+  historyProfile().posteriorRule.heightPercentOffset = -30;
+  historyApi.captureUndoSnapshotV1515();
+  assert.equal(historyScene.undoHistory.redoByMode.rig.length, 1);
+  assert(await historyApi.redoAnimationAuthorV1515());
+  restoreShouldFail = true;
+  assert.equal(await historyApi.undoAnimationAuthorV1515(), false);
+  assert.equal(historyScene.undoHistory.byMode.rig.length, 2);
+  assert.equal(historyScene.undoHistory.redoByMode.rig.length, 0);
+  restoreShouldFail = false;
+  assert(await historyApi.undoAnimationAuthorV1515());
+  historyProfile().anchors.shoulderPerch.position.x = .3;
+  historyApi.captureUndoSnapshotV1515();
+  assert.equal(historyScene.undoHistory.redoByMode.rig.length, 0, 'new edits discard the old future');
+  historyProfile().anchors.shoulderPerch.position.x = .4; // Pending edit not yet captured.
+  assert(await historyApi.undoAnimationAuthorV1515());
+  assert.equal(historyProfile().anchors.shoulderPerch.position.x, .3, 'shortcut flushes pending numeric edits');
+  assert(await historyApi.redoAnimationAuthorV1515());
+  assert.equal(historyProfile().anchors.shoulderPerch.position.x, .4);
+  assert.equal(historyScene.undoHistory.byMode.multi.length, 0);
+  assert.equal(historyScene.undoHistory.redoByMode.single.length, 0);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+
+const rigRestoreStart = author.indexOf('async function restoreRigHistoryV1515(');
+const rigRestoreEnd = author.indexOf('async function restoreUndoSnapshotV1515(', rigRestoreStart);
+assert(rigRestoreStart > 0 && rigRestoreEnd > rigRestoreStart);
+const rigRestoreScene = {
+  attachmentRigProfiles: { characters: { [historySpecies]: { anatomy: { portraitScale: 1 } } }, creatures: {} },
+  rig: { selectedAnchor: 'leftHandShoulder' },
+  actors: [{ id: 'npc', source: { type: 'npc', appearance: { speciesId: 'mashtzarr', gender: 'male' } } },
+    { id: 'pet', randomRigShoulderPreview: true, targetId: 'npc', source: { type: 'creature', kind: 'grehlr' }, creatureSizeClass: 'small' }],
+};
+let historyRebuilds = 0, historyPet;
+const rigRestoreApi = vm.runInNewContext(author.slice(rigRestoreStart, rigRestoreEnd) + '\nrestoreRigHistoryV1515;', {
+  animationAuthor: rigRestoreScene, selectedAnimationActor: () => rigRestoreScene.actors[0],
+  characterRigProfileKey: () => historySpecies, structuredCloneSafe: value => JSON.parse(JSON.stringify(value)),
+  applyAttachmentRigAnatomyLibraryV1530() {}, syncCreatureTransformGroundOffsetsFromRigV1544() {},
+  prepareGameplayRigProfile() {}, applyAttachmentRigProfileToActor() {}, applyCreatureSizeClass() {},
+  async rebuildRigNpcForBodyScaleV1531(actor) { historyRebuilds++; return actor; },
+  async previewRandomRigShoulderPet(actor, kind) { historyPet = kind; },
+  syncShoulderPetPreviewFacingV1548() {}, window: {},
+  // Deliberately no importAttachmentRigLibrary: historical import migrations are not history restoration.
+});
+(async () => {
+  const exact = { characters: { [historySpecies]: { anatomy: { portraitScale: 1 }, anchors: { shoulderPerch: historyAnchor(.13) } } }, creatures: {} };
+  await rigRestoreApi({ profiles: exact });
+  assert.equal(historyRebuilds, 0, 'anchor-only undo must not rebuild the NPC');
+  assert.equal(rigRestoreScene.attachmentRigProfiles.characters[historySpecies].anchors.shoulderPerch.position.x, .13);
+  exact.characters[historySpecies].anatomy.portraitScale = 1.2;
+  await rigRestoreApi({ profiles: exact });
+  assert.equal(historyRebuilds, 1, 'anatomy undo must await the native rebuild');
+  assert.equal(historyPet, 'grehlr');
+  assert.equal(rigRestoreScene.rig.selectedAnchor, 'leftHandShoulder');
+  assert.notStrictEqual(rigRestoreScene.attachmentRigProfiles, exact);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+
+assert.match(author, /id="maaRedoBtn"/);
+assert.match(author, /if \(key === 'y' \|\| event.shiftKey\) redoAnimationAuthorV1515\(\)/);
+assert.match(author, /else undoAnimationAuthorV1515\(\)/);
+
 console.log('PASS: 14 new rig species/variants, native art, default perch selection, validated persisted shoulder multiplier and author JS syntax (' + present.size + ' PNGs).');
