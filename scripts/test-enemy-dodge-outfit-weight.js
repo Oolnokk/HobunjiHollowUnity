@@ -53,6 +53,7 @@ const ClothingWeavingSystem = {
 
 const Combat = {
   currentPlayerMeleeThreat() { return activeThreat; },
+  isStaggered(entity) { return !!entity.staggered?.active && now < entity.staggered.endsAt; },
 };
 
 const ResourceSystem = {
@@ -81,6 +82,17 @@ assert.equal(originalInitDeps, deps, 'enemy dodge wrapper preserves BanditCombat
   assert.equal(enemy._usesOutfitWeight, true, 'enemy is opted into the same ResourceSystem armor hooks as the player');
   assert.equal(enemy.outfitArmorStats.dodgeEfficacy, 0.85);
 
+  const dodge = windowStub.EnemyDodge;
+  assert.equal(dodge.dodgeChance(enemy, player), .35, 'captain frontal chance is halved');
+  enemy.facing = Math.PI / 2;
+  assert(Math.abs(dodge.dodgeChance(enemy, player) - .0875) < 1e-12, 'side attack has one quarter of the frontal chance');
+  enemy.facing = 0;
+  assert.equal(dodge.dodgeChance(enemy, player), 0, 'rear attack cannot be anticipated');
+  enemy.facing = Math.PI;
+  windowStub.VeteranWildlife = {valid: v => v};
+  assert.equal(dodge.dodgeChance({ ...enemy, veteran: {rank:1}}, player), .275);
+  delete windowStub.VeteranWildlife;
+
   windowStub.EnemyDodge.applyConfig({
     chanceByRank: { grunt: 1, lieutenant: 1, captain: 1 },
     reactionDelayS: 0,
@@ -97,6 +109,12 @@ assert.equal(originalInitDeps, deps, 'enemy dodge wrapper preserves BanditCombat
     lungePx: 0, yaw: 0, timeToImpactS: 0.2, source: 'Forehand Swing',
   }; // A genuine player windup whose cone currently contains this enemy.
 
+  enemy.staggered = { active: true, endsAt: now + 75 };
+  windowStub.BanditCombat.updateCombatAI(enemy, .016, player, 70);
+  assert(!enemy.dodging && !enemy._enemyDodgePending, 'stagger cannot start or queue a dodge');
+  assert.equal(staminaSpent, 0);
+  assert.equal(enemy.staggered.endsAt, now + 75, 'dodge attempt cannot clear the stagger');
+  now += 75;
   const start = windowStub.BanditCombat.updateCombatAI(enemy, 0.016, player, 70); // First frame commits the rank-based reaction.
   assert.equal(start.moving, true);
   assert.equal(enemy.dodging, true);
@@ -157,7 +175,7 @@ assert.equal(originalInitDeps, deps, 'enemy dodge wrapper preserves BanditCombat
   assert.equal(windowStub.EnemyDodge.debugSnapshot().enemies[0].weightUnits, 6, 'mobile diagnostic exposes each enemy outfit and armor result');
 
   // Ground animal rolls must restore their own Euler order and survive zero-delta frames.
-  const animal={id:'wolf',health:100,maxHealth:100,stamina:100,maxStamina:100,footing:100,maxFooting:100,x:70,y:0,facing:0,avatarRef:{group:{rotation:{x:0,z:0,order:'XYZ'}}}};
+  const animal={id:'wolf',health:100,maxHealth:100,stamina:100,maxStamina:100,footing:100,maxFooting:100,x:70,y:0,facing:Math.PI,avatarRef:{group:{rotation:{x:0,z:0,order:'XYZ'}}}};
   windowStub.ResourceSystem.initEntity(animal);
   activeThreat={id:200,attacker:player,rangePx:100,halfConeRad:1,yaw:0,timeToImpactS:0};
   assert(windowStub.EnemyDodge.update(animal,.016,player).handled);

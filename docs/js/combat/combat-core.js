@@ -1205,21 +1205,6 @@
     entity.staggered = { active: true, direction, endsAt: performance.now() + durationS * 1000 };
   }
 
-  // Only a committed evasive roll clears an ordinary stagger; never a knockdown, prone throw or ledge fall.
-  function escapeStaggerByDodge(entity) {
-    if (!entity || entity.prone || entity._knockbackLedgeFall || entity._knockbackLedgeAir || window.ResourceSystem?.hasTimedDebuff?.(entity, "knockdown")) return false;
-    if (!isStaggered(entity)) return false;
-    entity.staggered.active = false;
-    entity.staggered.endsAt = 0;
-    entity.knockbackT = 0;
-    entity.knockbackVX = 0;
-    entity.knockbackVY = 0;
-    window.KnockbackCollisionImpact?.cancel?.(entity);
-    if (entity === deps?.player) window.ImpactRagdollPlayback?.stop?.();
-    else window.ImpactRagdollPlayback?.stopCreature?.(entity);
-    return true;
-  }
-
   let playerDamageInterceptor = null;
   let movementSpeedMul = null;
 
@@ -1272,7 +1257,6 @@
     spawnMeleeTrail, shouldPresentCombatVfx,
     isStaggered,
     beginStagger,
-    escapeStaggerByDodge,
     update,
     setPlayerDamageInterceptor,
     tryInterceptPlayerDamage,

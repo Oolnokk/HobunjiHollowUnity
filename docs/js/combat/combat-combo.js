@@ -176,6 +176,19 @@
     return projected > rangePx && projected > Math.hypot(target.x - attacker.x, target.y - attacker.y) + 1e-6;
   }
 
+  const STANDARD_COMBO_REACTION_S = 0.20; // Minimum actionable interval after ordinary standing recovery, between the three default combo hits.
+  function standardComboTempoLimit(steps, burstSpeed = 1) {
+    const recoveryS = Math.max(0, Number(window.SCRATCHBONES_CONFIG?.game?.combat?.stagger?.maxDurationSeconds ?? .075));
+    const burst = Number.isFinite(burstSpeed) && burstSpeed > 0 ? burstSpeed : 1;
+    let shortestS = Infinity; // Adjacent default-slot impacts: midpoint of prior Strike hold + next windup/strike.
+    for (let i = 1; i < steps.length; i++) {
+      const previous = steps[i - 1], next = steps[i];
+      const gapS = Math.max(0, Number(previous.holdS) || 0) * .5 + (next.windupS + next.strikeS) / burst;
+      if (Number.isFinite(gapS) && gapS > 0) shortestS = Math.min(shortestS, gapS);
+    }
+    return shortestS / (STANDARD_COMBO_REACTION_S + recoveryS);
+  }
+
   const STANDARD_IMPACTS = Object.freeze([Object.freeze({damage:1,lunge:1,effect:1,knockback:1})]); // Reuse the baseline budget instead of allocating it on every ordinary tap.
   function registerCombo(id, label, steps, templateId) {
     COMBO_TEMPLATE_IDS[id] = templateId;
@@ -300,7 +313,10 @@
       const unshackledTempo = impactIndex === 0 ? (window.ResourceSystem?.attackTempoMultiplier?.(deps.player, 'combatCombo') ?? 1) : 1; // Snapshot before the combo payment consumes the reserve.
       if (impactIndex === 0) window.ResourceSystem?.spendStamina(deps.player, (step.staminaCost * (1 + (activeStats.staminaCostMul || 0)) / shapeStats.efficiency), step.name, { actionKind: 'combatCombo', abilityId: id, heavy: !!baseStep.heavy }); // Weapon-only Stamina trade-offs preserve the latest active stage multipliers.
       const hypedAttackTempo = impactIndex === 0 ? (window.FeyHypedAttacks?.speedMultiplierForNextAction?.(deps.player, id) || 1) : 1; // Read immediately after the eligible Stamina payment, before the attack-event prepare consumes its credit.
-      const timeScale = slotTempo ?? (1 / (window.Combat.playerAttackSpeed?.(shapeStats.speed, hypedAttackTempo * unshackledTempo) ?? ((window.ResourceSystem?.getExhaustionSpeed?.(window.Combat.deps?.player) ?? 1) * (shapeStats.speed) * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1) * (hypedAttackTempo * unshackledTempo)))); // Bloodrush changes weapon tempo, not lunge distance.
+      const requestedTempo = window.Combat.playerAttackSpeed?.(shapeStats.speed, hypedAttackTempo * unshackledTempo) ?? ((window.ResourceSystem?.getExhaustionSpeed?.(window.Combat.deps?.player) ?? 1) * (shapeStats.speed) * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1) * (hypedAttackTempo * unshackledTempo));
+      const tempoLimit = customChain ? Infinity : standardComboTempoLimit(steps, deps.combatBurstSpeedScale ?? 1); // Only standard chains reserve the anti-stunlock window; specialized multi-hit maneuvers keep their authored cadence.
+      const timeScale = slotTempo ?? (1 / Math.min(requestedTempo, tempoLimit));
+      if (!customChain) window.Combat.comboData.lastStandardTempo = { comboId: id, requestedTempo, appliedTempo: 1 / timeScale, tempoLimit, reactionS: STANDARD_COMBO_REACTION_S }; // Readable in existing in-page combat diagnostics/console.
       slotTempo = timeScale;
       if (impactIndex === 0 && (impacts.length > 1 || hypedAttackTempo > 1)) vaultCommitment = window.BattleTactics?.beginComboVault?.(committedPlayer) || null;
       if (hypedAttackTempo > 1 && !attackOutcome) attackOutcome = window.ResourceSystem?.createAttackOutcome?.(committedPlayer); // Primary and echo share one hit/miss receipt even for a standard attack.
@@ -581,7 +597,7 @@
   // stores, not the raw step-array constant names, so a lookup by loadout
   // value works directly.
   window.Combat.comboStepPose = comboStepPose;
-  window.Combat.comboData = { swingCombo: SWING_STEPS, pokeCombo: POKE_STEPS, sfxPitchByStep: SFX_PITCH_BY_STEP, RANGE_SCALE, LUNGE_SCALE, COMBO_RESET_S, NPC_COST_MUL, landedKnockbackDistance, projectedKnockbackRange, knockbackWillLeaveRange };
+  window.Combat.comboData = { swingCombo: SWING_STEPS, pokeCombo: POKE_STEPS, sfxPitchByStep: SFX_PITCH_BY_STEP, RANGE_SCALE, LUNGE_SCALE, COMBO_RESET_S, NPC_COST_MUL, standardComboTempoLimit, landedKnockbackDistance, projectedKnockbackRange, knockbackWillLeaveRange };
 
   // Applies docs/config/combat/attack-values.json's `combo` section (called
   // by combat-config-loader.js once it's fetched, after this module has
