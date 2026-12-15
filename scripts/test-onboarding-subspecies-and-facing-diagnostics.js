@@ -63,6 +63,8 @@ assert.equal(current, 'rakakoan');
 assert.equal(coreClicks, 4);
 panel = render();
 assert.equal(panel.buttons.find(button => button.dataset.obSubspecies === 'rakakoan').active, true);
+panel.buttons.find(button => button.dataset.obSubspecies === 'rakakoan').click();
+assert.equal(coreClicks, 4, 'clicking the active culture must not reset cosmetics');
 panel.buttons.find(button => button.dataset.obSubspecies === 'kenkari').click();
 assert.equal(current, 'kenkari');
 assert.equal(coreClicks, 5);
@@ -73,6 +75,45 @@ assert.equal(render().buttons.find(button => button.dataset.obSubspecies === 'ra
 current = 'longoran';
 assert.match(render().html, /Slagothim subspecies/);
 assert.equal(kenkariFamily.active, false);
+current = 'mao-ao';
+assert.equal(render(), undefined, 'leaving a family hides its second step even after a rebuild');
+assert.equal(family.active, false);
+
+// Actual saved-cosmetic application blocks in both creator and live avatar owners.
+for (const path of ['docs/onboarding-core.js', 'docs/js/npc-avatar-preview-utils.js']) {
+  const owner = fs.readFileSync(path, 'utf8'); // Test actual production source, not a duplicate.
+  const start = owner.indexOf('    const lookup', owner.indexOf('    const exclusiveBySlot'));
+  const end = owner.indexOf('\n    if (', owner.indexOf(' = selected;', start));
+  assert(start >= 0 && end > start);
+  const block = owner.slice(start, end);
+  for (const gender of ['M', 'F']) {
+    const id = 'appearance::Rakakoan_' + gender + '::rakakoan_wrapped_eyepatch';
+    const valid = { id: 'rakakoan_wrapped_eyepatch' };
+    const fallback = { id: 'rakakoan_woven_eyepatch' };
+    for (const selected of [id, null, 'none', 'missing', 'other']) {
+      const saved = { upperFace: selected };
+      const fixture = { optionCache: new Map([[id, valid], ['other', { id: 'unrelated' }]]),
+        exclusiveBySlot: { upperFace: [valid.id] }, mandatorySlots: new Set(['upperFace']),
+        forcedSlots: new Set(), saved, savedCosmetics: saved, profile: { upperFace: fallback } };
+      vm.runInContext(block, vm.createContext(fixture));
+      assert.equal(fixture.profile.upperFace, selected === id ? valid : fallback, path + ' must preserve valid required cosmetics and reject invalid ones');
+    }
+  }
+}
+const identityContext = vm.createContext({});
+vm.runInContext(source.slice(source.indexOf('  function normalizeSpecies('), source.indexOf('  function normalizeGender(')), identityContext);
+assert.equal(identityContext.normalizeSpecies("Rakako'an"), 'rakakoan');
+assert.equal(identityContext.normalizeSpecies('kenkari'), 'kenkari');
+const forgeContext = vm.createContext({ window: {} });
+vm.runInContext(fs.readFileSync('docs/js/bounty-board.js', 'utf8').split('window.BanditNameForge=')[0] + "window.BanditNameForge={generateCulturalIdentity};\n})();", forgeContext);
+for (const gender of ['male', 'female']) {
+  for (let seed = 0; seed < 24; seed++) {
+    const actual = forgeContext.window.BanditNameForge.generateCulturalIdentity({ speciesId: 'rakakoan', gender, seed: 'creator:' + seed });
+    assert.equal(actual.speciesId, 'rakakoan');
+    assert.equal(actual.cultureId, 'kenkari');
+    assert(actual.givenName);
+  }
+}
 
 class Vector3 {
   constructor(x = 0, y = 0, z = 0) { Object.assign(this, { x, y, z }); }
