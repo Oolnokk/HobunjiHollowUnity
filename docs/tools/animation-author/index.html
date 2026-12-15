@@ -546,7 +546,7 @@ body[data-multi-avatar-author="true"] #leftPanel .panelSection { border-bottom: 
 #maaTopbar button { white-space: nowrap; min-height: 38px; padding: 7px 10px; }
 #maaTopbar .maaSpacer { flex: 1 0 12px; }
 .maaHistoryBtn { display:flex; flex-direction:column; align-items:flex-start; justify-content:center; flex:0 0 auto; max-width: min(205px, 36vw); }
-.maaHistoryBtn .maaHistoryDetail { display:block; max-width:100%; overflow:hidden; text-overflow:ellipsis; font-size:10px; font-weight:normal; color:var(--muted); white-space:nowrap; }
+.maaHistoryBtn .maaHistoryDetail { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; max-width:100%; overflow:hidden; overflow-wrap:anywhere; font-size:10px; font-weight:normal; color:var(--muted); white-space:normal; text-align:left; }
 .maaHistoryBtn:disabled { opacity:.55; }
 .maaSpacer { flex: 1 1 auto; }
 .maaCompactField { display:flex; align-items:center; gap:5px; color:var(--muted); font-size:10px; white-space:nowrap; }
@@ -10521,7 +10521,8 @@ function rigHistoryFieldsV1515(profiles = {}) {
       const profile = profiles[section][key];
       if (!profile) continue;
       const prefix = [section, key];
-      for (const [name, anchor] of Object.entries(profile.anchors || {})) {
+      for (const name of Object.keys(profile.anchors || {}).sort()) {
+        const anchor = profile.anchors[name];
         for (const part of ['position', 'rotationDeg', 'scale']) visit([...prefix, 'anchors', name, part], anchor?.[part]);
       }
       const anatomy = profile.anatomy || {};
@@ -10551,6 +10552,10 @@ function rigHistoryLabelV1515(before, after, fallback) {
     : parts.slice(parts[2] === 'anatomy' || parts[2] === 'posteriorRule' ? 3 : 2).map(historyHumanNameV1515).join(' ');
   const format = value => typeof value === 'number' ? String(Number(value.toFixed(4))) : value == null ? '—' : String(value);
   if (changed.length === 1) return subject + ' · ' + field + ': ' + format(before?.[changed[0]]) + ' → ' + format(after?.[changed[0]]);
+  if (parts[2] === 'anchors' && changed.length === 3 && changed.every(key => key.split('|').slice(0, 5).join('|') === parts.slice(0, 5).join('|')
+      && Object.is(before?.[key], before?.[changed[0]]) && Object.is(after?.[key], after?.[changed[0]]))) {
+    return subject + ' · ' + historyHumanNameV1515(parts[3]) + ' ' + historyHumanNameV1515(parts[4]) + ': ' + format(before?.[changed[0]]) + ' → ' + format(after?.[changed[0]]);
+  } // Uniform perch-scale changes are one logical edit, not three unrelated axes.
   return subject + ' · ' + field + ' (+' + (changed.length - 1) + ' values)';
 }
 
@@ -10563,8 +10568,16 @@ function undoSnapshotDataV1515() {
   const copy = structuredCloneSafe(data);
   delete copy.exportedAt;
   const fields = mode === 'rig' ? rigHistoryFieldsV1515(copy.profiles) : null;
-  const comparison = fields || { ...copy };
+  let comparison = fields || { ...copy };
   if (mode === 'single') delete comparison.editor; // Selecting a pose/point is not an edit.
+  if (mode === 'multi') {
+    const project = { ...copy.project };
+    delete project.exportCameraAzimuthDeg;
+    comparison = { ...copy, project, actors: (copy.actors || []).map(record => {
+      const { viewportFacing, ...authored } = record; // Live camera-facing hysteresis is not authored motion.
+      return authored;
+    }) };
+  }
   return {
     data: copy, fields, signature: JSON.stringify(comparison),
     meta: {
@@ -10593,7 +10606,7 @@ function updateUndoButtonV1515() {
   const redo = currentRedoStackV1515();
   const pending = history.dirty;
   for (const [id, verb, shortcut, enabled, detail] of [
-    ['maaUndoBtn', 'Undo', 'Ctrl+Z', pending || stack.length > 1, pending ? 'Pending edit…' : stack.length > 1 ? stack.at(-1).label : 'No edit to undo'],
+    ['maaUndoBtn', 'Undo', 'Ctrl+Z', pending || stack.length > 1, pending ? 'Pending edit…' : stack.length > 1 ? (stack.at(-1).undoLabel || stack.at(-1).label) : 'No edit to undo'],
     ['maaRedoBtn', 'Redo', 'Ctrl+Y', !pending && redo.length > 0, redo.at(-1)?.label || 'No edit to redo'],
   ]) {
     const button = $(id);
@@ -10625,10 +10638,10 @@ function captureUndoSnapshotV1515({ force = false, label = animationAuthor.recen
       updateUndoButtonV1515();
       return false;
     }
-    const description = previous && snapshot.fields
-      ? rigHistoryLabelV1515(rigHistoryFieldsV1515(JSON.parse(previous.text).profiles), snapshot.fields, label)
-      : String(label || 'Authoring change');
-    stack.push({ text, signature: snapshot.signature, meta: snapshot.meta, label: description, capturedAt: Date.now() });
+    const previousFields = previous && snapshot.fields ? rigHistoryFieldsV1515(JSON.parse(previous.text).profiles) : null;
+    const description = previousFields ? rigHistoryLabelV1515(previousFields, snapshot.fields, label) : String(label || 'Authoring change');
+    const undoLabel = previousFields ? rigHistoryLabelV1515(snapshot.fields, previousFields, label) : description;
+    stack.push({ text, signature: snapshot.signature, meta: snapshot.meta, label: description, undoLabel, capturedAt: Date.now() });
     if (previous) currentRedoStackV1515(snapshot.meta.mode).length = 0; // Only a real edit branches the timeline.
     if (stack.length > history.limit) stack.splice(0, stack.length - history.limit);
     let retainedBytes = stack.reduce((total, item) => total + (item.text.length + item.signature.length) * 2, 0);
@@ -10752,13 +10765,13 @@ async function stepAnimationHistoryV1515(direction) {
   const target = redo ? action : past.at(-2);
   if (!action || !target) { setStatus(redo ? 'Nothing to redo.' : 'Nothing to undo.', 'warn'); return false; }
   try {
-    await restoreUndoSnapshotV1515(target, action.label, redo ? 'Redo' : 'Undo');
+    await restoreUndoSnapshotV1515(target, redo ? action.label : (action.undoLabel || action.label), redo ? 'Redo' : 'Undo');
     // Move the cursor only after the asynchronous preview restoration succeeds.
-    if (redo) past.push(future.pop());
-    else future.push(past.pop());
     // Import/render helpers may update diagnostic metadata. Adopt the restored state as the
     // current cursor without creating a second, fake history action or invalidating Redo.
     const restored = undoSnapshotDataV1515();
+    if (redo) past.push(future.pop());
+    else future.push(past.pop());
     const current = past.at(-1);
     current.text = JSON.stringify(restored.data);
     current.signature = restored.signature;
@@ -10805,12 +10818,16 @@ prepareMultiAvatarAnimationAuthor = function() {
   };
   window.addEventListener('pointerdown', flushHistoryBoundary, true);
   window.addEventListener('focusin', flushHistoryBoundary, true);
+  window.addEventListener('change', () => {
+    if (animationAuthor.undoHistory.dirty && !animationAuthor.undoHistory.restoring) captureUndoSnapshotV1515({ force: true });
+  }); // A released field gets its real action label immediately.
   updateUndoButtonV1515();
   return result;
 };
 
 const baseSetAnimationAuthorModeV1515 = setAnimationAuthorMode;
 setAnimationAuthorMode = async function(mode) {
+  if (animationAuthor.undoHistory.restoring && mode !== animationAuthor.mode) return; // Keep an asynchronous restore in its own workspace.
   if (!animationAuthor.undoHistory.restoring) captureUndoSnapshotV1515({ force: true });
   const result = await baseSetAnimationAuthorModeV1515(mode);
   if (!currentUndoStackV1515(mode).length) captureUndoSnapshotV1515({ force: true, label: `Opened ${mode} authoring mode` });
