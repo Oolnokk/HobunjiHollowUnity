@@ -101,6 +101,7 @@
     }
 
     function syncVisibility() {
+      if (disposed) return; // A superseded async build must not reveal the source over its replacement.
       syncPlaneScale(); // Keep the authored pose aligned with the CURRENT grip size, even after a live Small/Medium/Large edit.
       const showPose = !disposed && requestedPose === 'perched' && !!posedAvatar; // No unposed/perched double drawing.
       if (sourceAvatar.frontPlane) sourceAvatar.frontPlane.visible = !showPose;
@@ -213,8 +214,7 @@
           return null;
         }).finally(() => {
           buildTask = null;
-          syncVisibility();
-          onChange(status());
+          if (!disposed) { syncVisibility(); onChange(status()); }
         });
       }
       syncVisibility();
