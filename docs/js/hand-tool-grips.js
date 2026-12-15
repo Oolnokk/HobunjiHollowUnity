@@ -3508,7 +3508,7 @@
     if (next.singleHandBowPreset !== SINGLE_HAND_BOW_PRESET) {
       for (const key of SINGLE_HAND_BOWS) {
         const authored = DEFAULT_DATA.tools[key]; // Exported primary positions/rotations; both loaded and unloaded share them.
-        const entry = next.tools[key] ||= {};
+        const entry = next.tools[key] && typeof next.tools[key] === 'object' && !Array.isArray(next.tools[key]) ? next.tools[key] : (next.tools[key] = {});
         for (const field of ['primaryGrip', 'rangedPrimaryGrip', 'primaryGripSpan', 'secondaryGripSpan', 'rangedSecondaryGripSpan', 'gripMode', 'rangedGripMode']) entry[field] = clone(authored[field]);
         entry.customGripAxis = normalizeCustomGripAxis(null); // Remove any old custom axis that would override the fixed authored grip.
       }
@@ -3564,6 +3564,10 @@
         primaryGrip: entry.rangedPrimaryGrip,
       });
       entry.rangedGripMode = normalizeGripMode(entry.rangedGripMode ?? entry.gripMode);
+      if (SINGLE_HAND_BOWS.has(toolKey)) {
+        // Even a current-revision imported draft cannot re-enable the rail hand on these one-handed weapons.
+        for (const field of ['primaryGripSpan', 'secondaryGripSpan', 'rangedSecondaryGripSpan']) entry[field] = { enabled: false, startZ: 0, endZ: 0 };
+      }
       if (resetManualMeleeSpans && MANUAL_MELEE_SPAN_TOOLS.has(toolKey)) {
         entry.secondaryGripSpan = clone(fallbackEntry.secondaryGripSpan);
         entry.rangedSecondaryGripSpan = clone(fallbackEntry.rangedSecondaryGripSpan);
@@ -3945,13 +3949,15 @@
   }
 
   function secondaryGripSpanForTool(value, context = currentGripContext()) {
+    const key = toolKeyFor(value); // Guard direct edits as well as normalized imports.
+    if (SINGLE_HAND_BOWS.has(key)) return null;
     const entry = ensureTool(value);
     const span = entry?.[secondaryGripSpanFieldForContext(context)];
     return span?.enabled ? { enabled: true, startZ: numberOrZero(span.startZ), endZ: numberOrZero(span.endZ) } : null;
   }
 
   function primaryGripSpanForTool(value, context = currentGripContext()) {
-    if (normalizeGripContext(context) === 'ranged') return null;
+    if (normalizeGripContext(context) === 'ranged' || SINGLE_HAND_BOWS.has(toolKeyFor(value))) return null;
     const span = ensureTool(value)?.primaryGripSpan; // Only melee 2H poses may sample this range.
     return span?.enabled ? { enabled: true, startZ: numberOrZero(span.startZ), endZ: numberOrZero(span.endZ) } : null;
   }
@@ -4538,7 +4544,7 @@
     const gripContext = editorGripContext();
     const span = entry?.secondaryGripSpan || { enabled: false, startZ: 0, endZ: 0 };
     const mainSpan = entry?.primaryGripSpan || { enabled: false, startZ: 0, endZ: 0 }; // Shared melee-only main-hand authoring controls.
-    const melee = gripContext === 'melee'; // Ranged poses cannot use either 2H range.
+    const melee = gripContext === 'melee' && !SINGLE_HAND_BOWS.has(editorCurrentToolKey()); // Ranged poses and explicitly one-handed bows cannot use either 2H range.
     editorUi.mainEnabled.checked = mainSpan.enabled === true;
     editorUi.mainEnabled.disabled = !melee;
     editorUi.spanEnabled.disabled = !melee;

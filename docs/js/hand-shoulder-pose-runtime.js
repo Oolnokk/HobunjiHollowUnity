@@ -236,14 +236,17 @@
   }
 
   function gameWeights(freeLeft, avatarRoot = null) {
-    const ranged = rangedWeights(freeLeft);
+    const action = global.RangedWeapons?.playerActionState?.() || null;
+    const player = global.Combat?.deps?.playerMesh || global.PlayerBodyTransformComposer?.getPlayerMesh?.();
+    // A player's bow timeline must not drive an unrelated avatar's hands.
+    const ranged = !isSingleHandBow(action?.itemKey) || !avatarRoot || avatarRoot === player || avatarRoot.parent === player
+      ? rangedWeights(freeLeft, action) : null;
     if (ranged) return ranged;
 
     const snapshot = global.WeaponToolStances?.getRuntimeState?.() || null;
     const active = snapshot?.combatNeutralInjected === true && Number.isFinite(Number(snapshot?.combatProgress));
     if (!active) {
       capturedMelee = null;
-      const player = global.Combat?.deps?.playerMesh || global.PlayerBodyTransformComposer?.getPlayerMesh?.();
       if (snapshot?.activeSlot === 'ranged' && isSingleHandBow(snapshot.itemKey) && (!avatarRoot || avatarRoot === player || avatarRoot.parent === player)) {
         return restingBowWeights(freeLeft, snapshot.itemKey);
       }

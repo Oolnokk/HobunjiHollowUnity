@@ -47,6 +47,12 @@ for (const [key, z] of [['crossbow', -0.11], ['scatterbow', -0.1]]) {
       assert.equal(grips.weaponHandModeForTool(alias), 'single');
     }
   }
+  // A marked current draft and direct mutation must not restore the old rail hand.
+  grips.mutate(draft => { draft.tools[key].rangedSecondaryGripSpan = { enabled: true, startZ: 0.04, endZ: 0.07 }; });
+  assert.equal(grips.data.tools[key].rangedSecondaryGripSpan.enabled, false);
+  grips.data.tools[key].rangedSecondaryGripSpan.enabled = true;
+  assert.equal(grips.secondaryGripForTool(key, 'ranged'), null);
+  grips.data.tools[key].rangedSecondaryGripSpan.enabled = false;
   snapshot.itemKey = key;
   const idle = { grip: 1, palmNormal: 0 };
   const active = { grip: 0, palmNormal: 1 };
@@ -64,6 +70,7 @@ for (const [key, z] of [['crossbow', -0.11], ['scatterbow', -0.1]]) {
     }
     action = { itemKey: key, kind, durationS: 1, t: kind === 'load' ? 0.56 : 0.18 };
     assert.deepEqual(plain(runtime.currentWeights('right', root, true)), active);
+    assert.deepEqual(plain(runtime.currentWeights('right', { parent: {} }, true)), { grip: 1, palmNormal: 1 }, 'unrelated NPC cannot inherit player bow follow');
     const npc = { userData: { proceduralHandGripContext: 'ranged', proceduralHandToolKey: key, proceduralHandRangedAction: { kind, durationS: 1, t: 0 } } };
     assert.deepEqual(plain(runtime.currentWeights('right', npc, true)), idle, 'NPC has independent timeline');
     npc.userData.proceduralHandRangedAction.t = action.t;
@@ -78,4 +85,18 @@ assert.deepEqual(plain(runtime.currentWeights('right', root, true)), { grip: 1, 
 assert.deepEqual(plain(profiles.forKey('melee:thrust').neutral.shoulderAim), { grip: true, palmNormal: true });
 grips.mutate(draft => { draft.tools.crossbow.rangedPrimaryGrip.position.z = -0.12; });
 assert.equal(grips.data.tools.crossbow.rangedPrimaryGrip.position.z, -0.12, 'current revision remains authorable');
+// Execute the exact production Action-template block, not a duplicate of the settings.
+const editor = read('docs/tools/attack-animation-editor/index.html');
+const start = editor.indexOf('  const bowAction = /');
+const end = editor.indexOf('  // The selected Action owns hand-follow', start);
+assert.ok(start >= 0 && end > start);
+const applyBowProfile = new Function('preset', 'anim', 'window', editor.slice(start, end));
+for (const key of ['crossbow', 'scatterbow']) for (const kind of ['load', 'fire']) {
+  const anim = { poses: { neutral: {}, windup: {}, strike: {} } };
+  applyBowProfile({ id: key + '_' + kind }, anim, window);
+  assert.deepEqual(plain(anim.poses), plain(profiles.forKey('ranged:' + key + ':' + kind)));
+  anim.poses.neutral.shoulderAim.palmNormal = true;
+  applyBowProfile({ id: key + '_' + kind }, anim, window);
+  assert.equal(anim.poses.neutral.shoulderAim.palmNormal, true, 'explicit later author edits are retained');
+}
 console.log('one-handed crossbow and scatterbow grips and Neutral hand follow: ok');
