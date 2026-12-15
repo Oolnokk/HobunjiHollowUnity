@@ -33922,6 +33922,7 @@
         combatBurstSpeedScale: 0.75, // Shared knockback/lunge travel speed; duration expands to preserve distance.
         getCombatLungeDistanceCap: (distancePx, hitTest, mobility, horizontalOnly, reticle) => {
           if (isPlayerInCombat()) return Infinity;
+          if (window.TribalGreatCamps?.isSafeRoom?.(currentArea)) return TILE * (window.Combat?.comboData?.LUNGE_SCALE ?? 1.5);
           const reach = window.Combat?.playerAttackReach; // Only the triggered attack may authorize uncapped travel.
           if (reach?.canReachReticleEnemy(window.Combat.deps,distancePx,hitTest,mobility,{
             horizontalOnly,reticle,isAttackable: target => autoTargetCandidatePresent(target),

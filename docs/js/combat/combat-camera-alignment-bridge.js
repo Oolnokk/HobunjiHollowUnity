@@ -1047,6 +1047,7 @@
     noteHostileLungeStop,
     takeLungeMomentumKnockback,
     debugSnapshot: () => ({
+      attackReach: window.Combat?.playerAttackReach?.debugSnapshot?.(), // Mobile-readable cache rebuild count and latest lunge eligibility.
       version: VERSION,
       rangedInitWrapped,
       combatInitWrapped,

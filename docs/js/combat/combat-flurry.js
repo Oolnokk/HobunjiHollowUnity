@@ -104,7 +104,8 @@
         || { damage: 14, rangePx: deps.TILE * 1.05, knockbackPxS: 360 };
       const baseDamage = baseAbil.damage * (DAMAGE_MUL_BASE + count * DAMAGE_MUL_PER_STRIKE)
         * (1 + (effects.stats.damageMul || 0)); // Existing flurry scaling before cross-cutting enchantment modifiers.
-      const rangePx = baseAbil.rangePx * (1 + (effects.stats.rangeMul || 0)) * shapeStats.range;
+      const cachedReach = window.Combat.playerAttackReach?.getAttack('acceleratingFlurry',0,0,deps); // Reuse persistent geometry; current strike growth remains dynamic.
+      const rangePx = cachedReach?.rangePx ?? (baseAbil.rangePx * (1 + (effects.stats.rangeMul || 0)) * shapeStats.range);
       const halfConeDeg = HALF_CONE_DEG_BASE
         + Math.min(HALF_CONE_DEG_MAX_GROWTH, count * HALF_CONE_DEG_GROWTH_PER_STRIKE);
       const halfConeRad = Math.min(Math.PI, halfConeDeg * Math.PI / 180 * shapeStats.range * (1 + (effects.stats.coneWidthMul || 0)));
@@ -113,7 +114,7 @@
         * (1 + (effects.stats.knockbackMul || 0));
       const strikeAngle = deps.player.angle + dirSign * SIDE_OFFSET_DEG * Math.PI / 180;
       const strikeIndex = count + 1;
-      const baseLungePx = deps.TILE * LUNGE_TILE_MUL * nextLungeMultiplier * Math.max(0, 1 + (effects.stats.lungeMul || 0)); // Compound the unbuffed distance; progression and attack-event buffs apply once per strike.
+      const baseLungePx = (cachedReach?.baseLungePx ?? (deps.TILE * LUNGE_TILE_MUL * Math.max(0, 1 + (effects.stats.lungeMul || 0)))) * nextLungeMultiplier; // Compound the unbuffed distance; progression and attack-event buffs apply once per strike.
       const attackContext = window.CombatAttackEvents?.prepare?.({
         attacker: deps.player,
         weaponKey: deps.currentWeaponKey(),

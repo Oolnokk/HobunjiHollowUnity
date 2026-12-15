@@ -298,7 +298,8 @@
         || { damage: 14, rangePx: deps.TILE * 1.05, knockbackPxS: 360 };
       const baseDamage = baseAbil.damage * lerp(DAMAGE_MUL_MIN, DAMAGE_MUL_MAX, poseCharge)
         * (1 + (effects.stats.damageMul || 0)); // Existing charge-scaled damage before cross-cutting enchantment modifiers.
-      const rangePx = baseAbil.rangePx
+      const cachedReach = window.Combat.playerAttackReach?.getAttack('chargedBreaker',0,0,deps); // Interpolate cached minimum/maximum geometry by the funded pose.
+      const rangePx = cachedReach ? lerp(cachedReach.minRangePx,cachedReach.rangePx,poseCharge) : baseAbil.rangePx
         * lerp(RANGE_MUL_MIN, RANGE_MUL_MAX, poseCharge)
         * (1 + (effects.stats.rangeMul || 0)) * shapeStats.range;
       const halfConeDeg = lerp(HALF_CONE_DEG_MIN, HALF_CONE_DEG_MAX, poseCharge);
@@ -306,7 +307,7 @@
       const baseKnockbackPxS = baseAbil.knockbackPxS
         * lerp(KNOCKBACK_MUL_MIN, KNOCKBACK_MUL_MAX, poseCharge)
         * (1 + (effects.stats.knockbackMul || 0));
-      const baseLungePx = deps.TILE
+      const baseLungePx = cachedReach ? lerp(cachedReach.minBaseLungePx,cachedReach.baseLungePx,poseCharge) : deps.TILE
         * lerp(LUNGE_TILE_MUL_MIN, LUNGE_TILE_MUL_MAX, poseCharge)
         * (1 + (effects.stats.lungeMul || 0));
       const hypedAttackTempo = window.FeyHypedAttacks?.speedMultiplierForNextAction?.(deps.player, 'chargedBreaker') || 1; // Read immediately after the eligible Stamina payment, before the attack-event prepare consumes its credit.

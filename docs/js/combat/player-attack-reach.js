@@ -13,9 +13,9 @@
     const weapon = deps.currentWeaponKey?.(); // Weapon identity is part of the cache key.
     const gear = deps.getGearInventory?.();
     const character = window.__hobunjiPlayerProfile?.characterId;
-    const mounted = !!(deps.player.mounted || deps.player.mount);
+    const mounted = combat.loadout.isMounted?.() === true;
     const loadout = combat.loadout;
-    const ids = SLOT_IDS.map(slot => loadout.getSlot?.(slot) ?? loadout.get?.()?.[slot]);
+    const ids = loadout.getSlot ? SLOT_IDS.map(slot => loadout.getSlot(slot)) : SLOT_IDS.map(slot => loadout.get?.()?.[slot]);
     if (cache && cache.deps === deps && cache.player === deps.player && cache.weapon === weapon &&
         cache.gear === gear && cache.character === character && cache.tile === deps.TILE &&
         cache.mounted === mounted && ids.every((id,i) => id === cache.ids[i])) return cache;
@@ -33,7 +33,7 @@
       const lungeMul = 1 + (stats.lungeMul || 0), coneMul = 1 + (stats.coneWidthMul || 0);
       const profile = (rangePx, baseLungePx, halfConeRad, extra = {}) => {
         rangePx = nonnegative(rangePx); baseLungePx = nonnegative(baseLungePx);
-        const lungePx = baseLungePx * nonnegative(gust);
+        const lungePx = mounted ? 0 : baseLungePx * nonnegative(gust);
         return Object.freeze({slotId,slotLabel:SLOT_LABELS[i],attackId:id,kind:id||'empty',
           label:combat.abilities?.get?.(id)?.label || id || 'Empty',rangePx,attackRangePx:rangePx,
           baseLungePx,lungePx,halfConeRad:Math.min(Math.PI,nonnegative(halfConeRad)),
@@ -50,18 +50,20 @@
             const step = custom ? catalog.impactStep(baseStep,maneuver,impactIndex) : baseStep;
             return profile(base.rangePx * (step.rangeMul ?? 1) * (cd.RANGE_SCALE ?? .6) * rangeMul * shape.range,
               deps.TILE * (step.lungeMul ?? 0) * (cd.LUNGE_SCALE ?? 1.5) * lungeMul,
-              maneuver?.circular ? Math.PI : (step.halfConeDeg ?? 26) * Math.PI/180 * shape.range * coneMul);
+              custom && maneuver.geometry === 'circle' ? Math.PI : (step.halfConeDeg ?? 26) * Math.PI/180 * shape.range * coneMul);
           }));
         });
         p = Object.freeze({...variants[0][0],variants:Object.freeze(variants)});
       } else if (slotId === 'tap2' && qd.TECHNIQUES?.[id]) {
-        const q = qd.getReachProfile(deps,id,effects,shape,base,{weaponKey:weapon,includeEnchantments:false});
-        p = profile(q.rangePx,q.baseLungePx,q.halfConeRad);
+        const q = qd.getReachProfile?.(deps,id,effects,shape,base,{weaponKey:weapon,includeEnchantments:false});
+        if (q) p = profile(q.rangePx,q.baseLungePx,q.halfConeRad);
       } else if (id === 'chargedBreaker') {
         const d = combat.chargedBreakerData || {};
         p = profile(base.rangePx * (d.RANGE_MUL_MAX ?? 1.15) * rangeMul * shape.range,
           deps.TILE * (d.LUNGE_TILE_MUL_MAX ?? 4.2) * lungeMul,
-          (d.HALF_CONE_DEG_MAX ?? 70)*Math.PI/180*shape.range*coneMul);
+          (d.HALF_CONE_DEG_MAX ?? 70)*Math.PI/180*shape.range*coneMul,{
+            minRangePx:base.rangePx*(d.RANGE_MUL_MIN ?? 1)*rangeMul*shape.range,
+            minBaseLungePx:deps.TILE*(d.LUNGE_TILE_MUL_MIN ?? 1.8)*lungeMul});
       } else if (id === 'acceleratingFlurry') {
         const d = combat.flurryData || {};
         p = profile(base.rangePx * rangeMul * shape.range,deps.TILE * (d.LUNGE_TILE_MUL ?? 1.5) * lungeMul,
@@ -71,6 +73,7 @@
         p = profile(base.rangePx*(d.COUNTER_RANGE_MUL ?? 1.7)*shape.range,0,
           (d.COUNTER_HALF_CONE_DEG ?? 35)*Math.PI/180*shape.range*coneMul);
       } else p = profile(0,0,0);
+      p ||= profile(0,0,0);
       slots.push(p); if (id) attacks[id] = p;
     });
     builds++;
@@ -122,7 +125,7 @@
     const baseReach = totalReach((distancePx-pursuit)*nonnegative(mobility),range);
     let tested = 0; // Broad-phase candidates actually probed for cone/visibility.
     const test = actor => {
-      if (!actor || actor===player || !options.isAttackable?.(actor)) return false;
+      if (!actor || actor===player || actor._hookCaptured || actor._hookFlight || !options.isAttackable?.(actor)) return false;
       const reach = baseReach + (reticle?.pursuitContacts?.has?.(actor) ? pursuit : 0);
       const box = weapons?.actorHitbox?.(actor)?.box;
       if (!box?.min || !box?.max) return false;
