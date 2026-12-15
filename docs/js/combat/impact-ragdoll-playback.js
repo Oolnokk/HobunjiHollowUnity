@@ -200,11 +200,20 @@
         const floor = surfaceAt(wx,wz);
         if (Number.isFinite(floor) && Number.isFinite(wy)) required = Math.max(required, floor + CARD_GROUND_MARGIN - wy);
       }
-      if (mesh.isSkinnedMesh && geometry.attributes?.position && typeof mesh.getVertexPosition === 'function' && typeof THREE !== 'undefined' && THREE.Vector3) {
-        mesh.updateWorldMatrix?.(true,true); // Update current bone transforms before CPU skin sampling.
-        const vertex = new THREE.Vector3(); // Reused for this card's bounded set of skin samples.
+      const skinVertex = mesh.getVertexPosition || mesh.applyBoneTransform || mesh.boneTransform; // Current WebGPU Three and legacy WebGL Three expose different methods.
+      if (mesh.isSkinnedMesh && geometry.attributes?.position && typeof skinVertex === 'function' && typeof THREE !== 'undefined' && THREE.Vector3) {
+        mesh.updateMatrixWorld?.(true); // SkinnedMesh's own update refreshes its attached bind-matrix inverse.
+        const vertex = new THREE.Vector3(); // Reused across this card's bounded skin samples.
+        const attr = geometry.attributes.position;
         const indices = skinnedCardSamples(geometry,bounds);
-        if(indices.length){for(const i of indices){mesh.getVertexPosition(i,vertex);samplePoint(vertex.x,vertex.y,vertex.z);}return;}
+        if(indices.length){
+          for(const i of indices){
+            vertex.set(attr.getX(i),attr.getY(i),attr.getZ(i));
+            skinVertex.call(mesh,i,vertex);
+            samplePoint(vertex.x,vertex.y,vertex.z);
+          }
+          return;
+        }
       }
       const depthCount = max.z - min.z > 1e-5 ? 2 : 1; // Nine samples per rigid depth face.
       for (let iz = 0; iz < depthCount; iz++) {

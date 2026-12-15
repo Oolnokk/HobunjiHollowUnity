@@ -10,7 +10,7 @@
     "js/combat/battle-tactics.js?v=20261214descendingAudit3",
     "js/combat/enemy-search-ai.js?v=20261211witchAudit",
     "js/combat/impact-blend-library.js?v=20260828b",
-    "js/combat/impact-ragdoll-playback.js?v=20261214CardClearanceAudit2",
+    "js/combat/impact-ragdoll-playback.js?v=20261214CardClearanceAudit3",
     "js/combat/combat-enemy-telegraph.js?v=20261214hcc3088f",
     "js/combat/combat-animal-attacks.js?v=20261214wildlifeMerge15",
     "js/combat/combat-voorg-ass-rear-kick.js?v=20261214wildlifeMerge15",
