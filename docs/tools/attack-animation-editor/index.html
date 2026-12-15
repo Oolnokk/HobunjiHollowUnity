@@ -2233,7 +2233,7 @@ function applyPreset(preset) {
     $('animName').value = anim.name;
   }
   anim.poses.neutral = { ...neutralPoseFor(preset.style), ...(preset.neutral || {}) };
-  anim.returnNeutral = rangedPreviewReturnNeutral(preset.id || currentActionId); // Playback-only opposite state; never exported as an editable keyframe.
+  anim.returnNeutral = preset.returnNeutral ?? null; // Playback-only opposite state supplied by the selected action template.
   const presetEndpointLength = preset.still ? SharedAttackPose.validFlailLength(anim.poses.neutral.flailLengthScale) : 1; // Still idle previews keep their authored connector length throughout the timeline.
   anim.poses.windup = { flailLengthScale: presetEndpointLength, ...preset.windup };
   anim.poses.strike = { flailLengthScale: presetEndpointLength, ...preset.strike };
@@ -2709,6 +2709,7 @@ function templateForAction(action) {
   const preset = TOOL_PRESETS.find(entry => entry.id === action.templateId);
   if(!preset)return null;
   const template=cloneAnimationTemplate(preset);
+  template.returnNeutral = rangedPreviewReturnNeutral(preset.id); // Resolve paired bow recovery once, at the shared action-template boundary.
   // Keep the Heavy animation's authored shoulder settings when switching actions.
   if(action.id==='heavy_idle'){
     const authored=window.AttackIdleStanceEditor?.getConfig?.()?.stances?.heavyWeapon;
@@ -3355,7 +3356,7 @@ function loadAnimObject(data) {
     logDebug(`Imported style "${data.style}" ignored; ${action.label} uses "${actionSource.style}".`);
   }
   anim.name = action.label;
-  anim.returnNeutral = rangedPreviewReturnNeutral(action.id); // Import/history keeps the selected action's recovery contract.
+  anim.returnNeutral = actionSource?.returnNeutral ?? null; // Import/history uses the same prepared template as selection; no bow lookup for instruments.
   anim.style = actionSource?.style || data.style || anim.style;
   const inferredSequence = /\bload\b/i.test(action.label) ? 'load' : /\bfire\b/i.test(action.label) ? 'fire' : 'attack';
   anim.sequence = actionSource?.sequence || (['attack', 'load', 'fire'].includes(data.sequence) ? data.sequence : inferredSequence);
