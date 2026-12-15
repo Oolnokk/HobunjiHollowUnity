@@ -41,7 +41,7 @@
     }),
     rakakoan: Object.freeze({
       label: "Rakako'an",
-      text: "Kenkari of the Rakako'an culture, distinguished in character creation by their eyepatches.",
+      text: '', // No new culture lore is invented; the shared Kenkari description remains visible.
     }),
   });
 
@@ -168,7 +168,7 @@
     const nuhonganActive = currentSpecies === 'nuhongan'; // Keeps the family panel open for smaller Slagothim.
     const longoranButton = group.querySelector('[data-ob-species="longoran"]'); // Core save selection for the larger Slagothim.
     const longoranActive = currentSpecies === 'longoran'; // Keeps Longoran highlighted after rebuild.
-    if (tletinganActive || nuhonganActive || longoranActive) familyOpen = true;
+    familyOpen = tletinganActive || nuhonganActive || longoranActive; // Derive from core selection on every rebuild, not a previous session.
 
     const familyButton = group.querySelector('[data-ob-family="slagothim"]');
     const kenkariActive = currentSpecies === 'kenkari' || currentSpecies === 'rakakoan'; // Either culture highlights the parent family.
@@ -197,7 +197,7 @@
         <button type="button" class="ob-sel-btn${currentSpecies === 'kenkari' ? ' ob-active' : ''}" data-ob-subspecies="kenkari"${unavailable(islanderButton)}>Islander</button>
         <button type="button" class="ob-sel-btn${currentSpecies === 'rakakoan' ? ' ob-active' : ''}" data-ob-subspecies="rakakoan"${unavailable(rakakoanButton)}>Rakako'an</button>
       </div>
-      ${currentSpecies === 'rakakoan' ? `<div class="ob-subspecies-description"><strong>${LORE.rakakoan.label}:</strong> ${LORE.rakakoan.text}</div>` : ''}` : `
+      ` : `
       <div class="ob-subspecies-title">Slagothim subspecies</div>
       <div class="ob-subspecies-group">
         <button type="button" class="ob-sel-btn${tletinganActive ? ' ob-active' : ''}" data-ob-subspecies="tletingan"${unavailable(tletinganButton)}>Tletingan</button>
@@ -212,6 +212,7 @@
       const coreButton = group.querySelector(`[data-ob-species="${button.dataset.obSubspecies}"]`); // Routes each supported subspecies through the core identity/randomization handler.
       if (!coreButton || coreButton.disabled) continue;
       button.addEventListener('click', () => {
+        if (currentSpecies === button.dataset.obSubspecies) return; // Re-clicking the active choice must preserve custom appearance.
         familyOpen = !kenkariActive;
         coreButton.click();
       });
@@ -243,6 +244,7 @@
       familyButton.textContent = 'Slagothim';
       tletinganButton.before(familyButton);
       familyButton.addEventListener('click', () => {
+        if (['tletingan', 'nuhongan', 'longoran'].includes(activeCoreSpecies(overlay))) return; // Preserve the chosen Slagothim variant and custom appearance.
         familyOpen = true;
         tletinganButton.click(); // Slagothim's first/current available subspecies is Tletingan; core owns the real state change.
       });
