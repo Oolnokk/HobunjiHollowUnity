@@ -45,7 +45,7 @@ for (const [key, definition] of reagentEntries) {
   assert.ok(A.nativeRecipeForReagent(key), `${key}'s native trio must be authored`);
   assert.ok(['waterEdge','treeRoots','cliffBase','rockEdge','shrubEdge'].includes(definition.habitat), `${key} must declare a terrain sub-habitat`);
 }
-assert.strictEqual(Object.keys(A.RECIPE_DEFS).length, 51, 'existing reactions, thirteen persistent spouse perfumes, and Fertility must exist');
+assert.strictEqual(Object.keys(A.RECIPE_DEFS).length, 53, 'existing reactions, thirteen persistent spouse perfumes, and Fertility must exist');
 assert.strictEqual(A.RECIPE_BY_TRAITS['senses.afflict.fire']?.id, 'fireFlask', 'Fire Flask must be brewable from the standard three-trait reaction system');
 assert.strictEqual(A.RECIPE_BY_TRAITS['bones.afflict.fire']?.id, 'blastingFlask');
 assert.ok(A.enumerateRecipes(A.STANDARD_RECIPE_INGREDIENTS.blastingFlask).some(outcome=>outcome.recipeId==='blastingFlask'), 'Blasting Flask has a legal standard recipe');
@@ -134,7 +134,7 @@ R.addAffliction(player, 'bleedingHealth', 20);
 R.addAffliction(player, 'poisonedHealth', 20);
 R.addAffliction(player, 'infectedStamina', 20);
 A.applyRecipeToEntity('woundRemedy', 1, player);
-assert.strictEqual(R.afflictionTotalByFamily(player, 'damage'), 12, 'family cleanse must remove a potency-scaled total across the family');
+assert.strictEqual(R.afflictionTotalByFamily(player, 'damage'), 0, 'family cleanse must remove a potency-scaled total across the family');
 A.applyRecipeToEntity('antidote', 1, player);
 assert.strictEqual(R.afflictionTotalByTag(player, 'toxin'), 0, 'tag cleanse must overlap families and clear toxin-tagged buildup');
 

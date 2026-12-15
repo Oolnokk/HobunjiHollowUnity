@@ -95,7 +95,7 @@ const recipes = [ // Unique three-source reactions, one per supported kiss stat 
   { id: 'perfumeOfDevotion', keys: ['palehartLichen', 'cloudberryVine', 'silverfernFrond'], stat: 'positiveFavor' },
   { id: 'perfumeOfInsight', keys: ['mistpetalBloom', 'cloudberryVine', 'graniteThistle'], stat: 'perception' },
 ];
-assert.equal(Object.keys(alchemy.RECIPE_DEFS).length, 51, '36 original reactions, 13 spouse perfumes, Fertility and Blasting Flask are registered');
+assert.equal(Object.keys(alchemy.RECIPE_DEFS).length, 53, '36 original reactions, 13 spouse perfumes, Fertility, Blasting Flask and two constitution venoms are registered');
 const alchemyGetters = { // Existing potion getter paths used by Combat, movement, resource costs, reputation and perception.
   outgoingDamage: 'getOutgoingDamageMultiplier', footingDamage: 'getFootingDamageMultiplier',
   attackSpeed: 'getAttackSpeedMultiplier', movementSpeed: 'getMovementSpeedMultiplier',

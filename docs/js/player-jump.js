@@ -538,7 +538,7 @@
     });
   }
 
-  function land(state, support) {
+  function land(state, support, skipFallCost = false) {
     const player = deps.player;
     state.feetY = support.y;
     state.vy = 0;
@@ -549,7 +549,7 @@
     const vaultDive = state.vault && !state.proneFall && !state.windFall && window.BattleTactics?.vaultLanding?.(player,support.y); // A downward attack owns the one cliff impact.
     if(state.vault&&(state.proneFall||state.windFall))window.BattleTactics?.cancelVault?.(player);
     const cliffImpact = resolveUncontrolledLanding(player, state, dropWorld); // Same Health/Footing/affliction profile as a knockback off a real cliff.
-    if (!cliffImpact && !vaultDive) window.FallSystem?.land?.(player, {
+    if (!cliffImpact && !vaultDive && !skipFallCost) window.FallSystem?.land?.(player, {
       dropWorld, deliberate: state.deliberate !== false, source: state.source || 'free jump',
     });
     if (cliffImpact?.lethal) { reset(player, 'lethal prone cliff landing'); return; }
@@ -728,6 +728,18 @@
     // final collision probe remains a conservative additional check.
     canOccupyNpcAir: (x, z, feetY, radius, height) => Number.isFinite(radius) && radius >= CONFIG.radius
       && Number.isFinite(height) && height >= 1.25 && blockingReason(x, z, feetY, { radius, height }) === null,
+    // Descending weapon lunges use the same physical support query and supported
+    // landing handoff as free jumps, not the player's smoothed presentation Y.
+    lungeSupportAt: (x,z,maxY) => highestSupport(x,z,maxY),
+    acceptLungeLanding(support) {
+      const player=deps?.player;
+      if(!player||!support||!Number.isFinite(support.y))return false;
+      const x=player.x/deps.TILE,z=player.y/deps.TILE; // Already the collision-tested lunge endpoint.
+      const state=beginFlight({x,y:support.y,z,vy:0},{source:'descending attack landing'});
+      if(!state)return false;
+      land(state,support,true); // The attack receipt has already settled its one impact.
+      return true;
+    },
     groundSupportYAt: (x, z, maxY = Infinity) => groundAt(x, z, maxY), // Mounted vaults reuse real continuous ground; rock/prop tops are not mount landing pads.
     canTraverseAirWithoutSupport: (x, z) => {
       const tile = tileAt(x, z); // Inclines and finite cover are traversable in air, never landing pads.

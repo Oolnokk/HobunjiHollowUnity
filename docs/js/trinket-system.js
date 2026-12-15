@@ -165,7 +165,7 @@
     rapidRecovery: {
       id: 'rapidRecovery', displayName: 'Rapid Recovery', icon: '🌱', attunementCost: 3,
       source: 'harlyaoRuin', category: 'combat',
-      description: 'Naturally recovering afflictions recover 40% faster (not Bleeding or Poison).',
+      description: 'Naturally recovering afflictions recover 40% faster (not damage-over-time effects).',
       effects: { stats: { afflictionRecovery: 1.40 } },
     },
     unshaken: {

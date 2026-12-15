@@ -305,7 +305,7 @@ player.stamina = 100;
 player.afflictions.poisonedHealth = 20;
 player.health = 90;
 refresh();
-assert(elements.get('vbHealthSegments').children[0].className.includes('vb-effect-poison'), 'poison uses slower colored droplets');
+assert(elements.get('vbHealthSegments').children[0].className.includes('vb-effect-brittle'), 'poison uses the vulnerability silhouette');
 player.afflictions.poisonedHealth = 0;
 player.health = 100;
 player.afflictions.infectedStamina = 15;

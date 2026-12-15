@@ -504,9 +504,10 @@
               y: (Number.isFinite(baseY) ? baseY : 0) + 0.55,
               z: (Number(player.y) || 0) / tile,
             }; // The reticle vector must be computed from the same body origin the melee collider uses, never from the head.
-        const vault = cookie && window.BattleTactics?.hasTransferredVault?.(player);
-        const flightStart = vault ? player.lungeFlightStartWorldY : inheritedFlightY; // Native vault transfer and existing airborne height win over smoothed meshes.
-        if (cookie) {
+        const descentReceipt = window.BattleTactics?.activeLungeReceipt?.(player); // Native lunge owns the real physical takeoff, regardless of attack cone.
+        const vault = !!descentReceipt || (cookie && window.BattleTactics?.hasTransferredVault?.(player));
+        const flightStart = vault ? player.lungeFlightStartWorldY : inheritedFlightY;
+        if (cookie || descentReceipt) {
           origin.x = player.x / tile; origin.z = player.y / tile;
           if (Number.isFinite(flightStart) && Number.isFinite(baseY)) origin.y += flightStart - baseY;
         }
@@ -534,7 +535,7 @@
         const effectivePitchDistanceResistance = ungroundedByAim
           ? 1
           : (hitTest?.pitchDistanceResistance || 0);
-        const effectiveDirectFlightStrength = ungroundedByAim || (cookie && (Number.isFinite(inheritedFlightY) || vault))
+        const effectiveDirectFlightStrength = ungroundedByAim || vault || (cookie && Number.isFinite(inheritedFlightY))
           ? 1
           : (hitTest?.directFlightStrength || 0); // Direct=1 completely bypasses the old diminished-vertical/hop blend for ordinary forward/upward player attacks.
         const mobility = window.ResourceSystem?.movementMultiplier?.(player, 'lunge') ?? 1; // Apply the shared scalar exactly once, to authored travel only.
@@ -587,7 +588,7 @@
           };
         }
         lungeSweepAnchor = { x: Number(player.x) || 0, y: Number(player.y) || 0, ...(hitTest?.halfConeRad >= Math.PI && Number.isFinite(player.lungeFlightWorldY) ? { flightY: player.lungeFlightWorldY } : {}) };
-        if ((pitch > 0.03 || player.lungeHopUnits > 0.01) && player.lungeDistancePx > 0) {
+        if (!descentReceipt?.downward && (pitch > 0.03 || player.lungeHopUnits > 0.01) && player.lungeDistancePx > 0) {
           activePlayerAerial = {
             player, area: liveDeps.getCurrentArea?.(), x: Number(player.x) || 0, y: Number(player.y) || 0,
             plannedPx: player.lungeDistancePx, blockedFrames: 0,

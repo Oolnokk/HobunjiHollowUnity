@@ -33,7 +33,7 @@
   const BLOWGUN_AFFLICTION_SCALE = 4; // Reciprocal direct-damage divisor and affliction buildup multiplier; shared by all blowgun registrations.
   const BLOWGUN_AFFLICTION_EFFECT_IDS = Object.freeze([
     'bleedingHealth', 'woundedStamina', 'congealedHealth', 'infectedStamina',
-    'windedStamina', 'bruisedHealth', 'shatteredStamina', 'poisonedHealth', 'scentMarkedHealth',
+    'windedStamina', 'bruisedHealth', 'shatteredStamina', 'poisonedHealth', 'poisonedStamina', 'poisonedFooting', 'scentMarkedHealth',
   ]); // Used by Blowgun mastery to offer the full authored affliction set instead of a physical-damage-biased subset.
   const KYLIE_BLUNT_EFFECT_IDS = Object.freeze([
     'bruisedHealth', 'windedStamina', 'congealedHealth', 'shatteredStamina', 'knockback',

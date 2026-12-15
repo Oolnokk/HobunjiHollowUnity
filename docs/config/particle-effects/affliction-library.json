@@ -118,6 +118,24 @@
       "gameplayCycle": false
     },
     {
+      "id": "poisonedFooting",
+      "name": "Poisoned Footing",
+      "category": "affliction",
+      "recipe": "status-poisonedFooting",
+      "path": "afflictions/poisonedFooting.json",
+      "metaphor": "Few rising toxic bubbles",
+      "gameplayCycle": false
+    },
+    {
+      "id": "poisonedStamina",
+      "name": "Poisoned Stamina",
+      "category": "affliction",
+      "recipe": "status-poisonedStamina",
+      "path": "afflictions/poisonedStamina.json",
+      "metaphor": "Few rising toxic bubbles",
+      "gameplayCycle": false
+    },
+    {
       "id": "burningHealth",
       "name": "Burning Health",
       "category": "affliction",

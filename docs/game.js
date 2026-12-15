@@ -1205,9 +1205,10 @@
       // debuff. Temporary knockdown does not modify the target's Footing.
       function enterPronePose(entity, isPlayer, direction, temporary) {
         if (entity.prone) return false;
-        window.ResourceSystem?.clearWindblownProne?.(entity); // A new unrelated knockdown cannot inherit the previous gust.
+        window.ResourceSystem?.clearWindblownProne?.(entity); // Reset any stale gust from the preceding prone episode.
         entity._temporaryKnockdownProne = temporary === true; // Used by prone recovery and the two distinct prone attack multipliers.
         entity.prone = true;
+        window.ResourceSystem?.beginWindblownProne?.(entity); // Any fresh knockdown can inherit the actor's current gust.
         if (beginProneAirFall(entity, isPlayer)) {
           entity.knockbackT = 0; entity.knockbackVX = 0; entity.knockbackVY = 0;
           entity.proneThrowT = 0; entity.proneThrowVX = 0; entity.proneThrowVY = 0;
@@ -1271,6 +1272,8 @@
         startProneThrow(entity, isPlayer, facingAngle, direction);
         if (interruptingGetUp) {
           player.somersaultRecovering = false; // The old get-up callback must no longer clear prone while Knockdown is active.
+          window.ResourceSystem?.clearWindblownProne?.(entity);
+          window.ResourceSystem?.beginWindblownProne?.(entity); // An interrupted get-up starts a new prone episode.
           player.vx = 0; player.vy = 0;
           window.Combat?.cancelAllStaged?.();
           window.ImpactRagdollPlayback?.trigger('breakThrow', direction, { durationMultiplier: entity.proneThrowT > 0 ? 1 / (window.Combat?.deps?.combatBurstSpeedScale ?? 1) : 1 }); // Replaces the in-flight recovery arc with a fresh full fall.
@@ -4078,7 +4081,7 @@
         return api.resolveStrength(
           entity, descriptor, fall.dropTiers, TILE,
           knockbackImpactHooks(entity, descriptor, fall.dirX, fall.dirY),
-          { mode: 'ledge-fall', dropWorld: fall.dropWorld, dropTiers: fall.dropTiers, popupCredit: fall.popupCredit === true },
+          { mode: 'ledge-fall', dropWorld: fall.dropWorld, dropTiers: fall.dropTiers, popupCredit: fall.popupCredit === true, clearState: fall.preserveKnockback !== true },
         );
       }
 
@@ -11788,6 +11791,11 @@
       // covering the full distancePx) the instant a live hostile is inside
       // that cone, so the target is guaranteed to still be within the
       // collider at the point the lunge stops, never overshot past it.
+      // Physical support below a committed descent, including raised walkable decks reachable from its launch height.
+      function descendingLungeSupportY(x, y, ceiling) {
+        return window.PlayerJump?.lungeSupportAt?.(x/TILE,y/TILE,ceiling+0.005)?.y ?? null;
+      }
+
       function beginCombatLunge(distancePx, durationS, hopUnits = 0, hitTest = null, horizontalOnly = false) {
         if (durationS <= 0 || distancePx <= 0) return false;
         const heavyDistanceMul = window.ResourceSystem?.timedDebuffModifier?.(player, 'dodgeLungeDistance') ?? 1; // Heavy shortens player attack lunges while preserving the attack's authored timing.
@@ -11835,8 +11843,36 @@
           aimUsesDirectReticleFlight ? 1 : (hitTest?.directFlightStrength || 0),
           aimUsesDirectReticleFlight,
         ) || { distancePx, hopUnits, pitch: aimPitch, verticalTravelUnits: 0, directFlightStrength: 0 };
-        const vaultFlight=window.BattleTactics?.takeVaultForLunge?.(player,aimPitch); // Transfer physical elevation to the existing combat movement owner.
-        if(vaultFlight){lungeProfile={...lungeProfile,distancePx:distancePx*Math.cos(aimPitch),hopUnits:0,directFlightStrength:1,verticalTravelUnits:distancePx/TILE*Math.sin(aimPitch)};}
+        let diveStartY, diveLowerY; // Only a downward weapon lunge probes physical elevation; ordinary attacks retain their existing profile.
+        const freeFlight=player._freeJump;
+        if(aimPitch<-.12&&hitTest&&activeTool==='weapon'&&!player.climbing&&!player.onClimbSurface&&!player.prone
+          &&!freeFlight?.external&&!freeFlight?.proneFall&&!freeFlight?.windFall&&freeFlight?.phase!=='rope'){
+          diveStartY=freeFlight?.feetY??(Number.isFinite(player.lungeFlightWorldY)?player.lungeFlightWorldY
+            :player.onBranch?player.branchSurfaceY:player.onCliffBalcony?player._cliffBalconyY
+            :Number.isFinite(player.physicalFeetY)?player.physicalFeetY:activeSurfaceYAtWorld(player.x/TILE,player.y/TILE));
+          if(Number.isFinite(diveStartY)){
+            const horizontalPx=distancePx*Math.cos(aimPitch);
+            const reachPx=horizontalPx+Math.max(0,Number(hitTest.rangePx)||0)*Math.cos(aimPitch);
+            const minX=window.GridTileAccessors.getActiveMinCol()*TILE+PLAYER_RADIUS,maxX=window.GridTileAccessors.getActiveCols()*TILE-PLAYER_RADIUS;
+            const minY=PLAYER_RADIUS,maxY=window.GridTileAccessors.getActiveRows()*TILE-PLAYER_RADIUS;
+            const probe=(px)=>descendingLungeSupportY(window.FormatUtils.clamp(player.x+Math.cos(aimYaw)*px,minX,maxX),
+              window.FormatUtils.clamp(player.y+Math.sin(aimYaw)*px,minY,maxY),diveStartY);
+            const candidates=[probe(0),probe(horizontalPx),probe(reachPx)].filter(Number.isFinite); // Walls/pits are not imaginary zero-height floors.
+            diveLowerY=candidates.length?Math.min(...candidates):null;
+          }
+        }
+        const vaultFlight=window.BattleTactics?.takeVaultForLunge?.(player,aimPitch,diveStartY,diveLowerY,hitTest?.vaultComboCommitment); // Both kinds of descent share one receipt.
+        const inheritedDiveY=airborneBetweenLunges&&window.BattleTactics?.activeLungeReceipt?.(player)?player.lungeFlightWorldY:null; // Preserve physical flight across an already-paid combo or horizontal follow-up.
+        const descentFlightY=vaultFlight?.y??inheritedDiveY;
+        if(Number.isFinite(descentFlightY)){
+          lungeProfile={...lungeProfile,distancePx:distancePx*Math.cos(aimPitch),hopUnits:0,directFlightStrength:1,verticalTravelUnits:distancePx/TILE*Math.sin(aimPitch)};
+          if(vaultFlight?.natural){
+            if(player.onBranch){window.PerchSupport?.forget?.(player);player.onBranch=null;player.branchT=0;player.branchSurfaceY=0;player._branchDefense=null;}
+            player.onCliffBalcony=null; // Relinquish ledge movement so the combat lunge can advance.
+            player.physicalFeetY=vaultFlight.y;
+            window.FallSystem?.clearEdgeIntent?.(player);
+          }
+        }
         player.lungeDirX = Math.cos(aimYaw);
         player.lungeDirY = Math.sin(aimYaw);
         playerLegs?.beginLunge?.(player.lungeDirX, player.lungeDirY);
@@ -11845,7 +11881,7 @@
         player.lungeAimPitch = lungeProfile.pitch;
         player.lungeDirectFlightStrength = lungeProfile.directFlightStrength || 0;
         player.lungeVerticalTravelUnits = lungeProfile.verticalTravelUnits || 0;
-        player.lungeFlightStartWorldY = vaultFlight?.y ?? (player._cookieAirborne ? player.lungeFlightWorldY : playerMesh.position.y);
+        player.lungeFlightStartWorldY = descentFlightY ?? (player._cookieAirborne ? player.lungeFlightWorldY : playerMesh.position.y);
         player.lungeFlightWorldY = player.lungeDirectFlightStrength > 0 ? player.lungeFlightStartWorldY : null;
         player.lungeFallSpeedUnits = 0;
         player.lungeLandingPending = false;
@@ -21575,7 +21611,8 @@
           // would otherwise tunnel clean through a one-tile-thick plateau
           // wall instead of stopping at it.
           const lungeStartX = player.x, lungeStartY = player.y; // Wind costs only the actual committed lunge sweep.
-          const vaultSweep=window.BattleTactics?.hasTransferredVault?.(player); // Only a vault borrows the native height-aware occupancy test.
+          const vaultSweep=window.BattleTactics?.hasTransferredVault?.(player); // A descending attack borrows the native height-aware occupancy test.
+          const sweepStartY=player.lungeFlightWorldY; // Physical height before this frame's sweep, not the original apex.
           const sweepHeight=player.lungeFlightStartWorldY+player.lungeVerticalTravelUnits*eased;
           // Interpolate real flight height at each substep; never lift a dive to the obstacle's own top.
           let vaultOccupy=null;
@@ -21583,7 +21620,9 @@
             const startY=player.lungeFlightWorldY,dx=desiredX-lungeStartX,dy=desiredY-lungeStartY,distSq=dx*dx+dy*dy; // Active vault only.
             vaultOccupy=(x,y)=>{
               const t=distSq>0?Math.max(0,Math.min(1,((x-lungeStartX)*dx+(y-lungeStartY)*dy)/distSq)):1;
-              return canPlayerOccupyAtHeight(x,y,startY+(sweepHeight-startY)*t);
+              const flightY=startY+(sweepHeight-startY)*t;
+              const floor=descendingLungeSupportY(x,y,startY); // Native support below the actual incoming feet; never snap to overhead geometry.
+              return canPlayerOccupyAtHeight(x,y,Number.isFinite(floor)?Math.max(floor,flightY):flightY);
             };
           }
           const lungeSwept = sweptMove(player.x, player.y, desiredX, desiredY, vaultOccupy||canPlayerOccupy);
@@ -21595,6 +21634,11 @@
             player.lungeFlightWorldY = player.lungeFlightStartWorldY
               + player.lungeVerticalTravelUnits * eased
               + player.lungeHopCurrent; // Same eased parameter as XZ keeps the direct component on one straight 3D line.
+            if(vaultSweep&&Number.isFinite(sweepStartY)){
+              const floor=descendingLungeSupportY(player.x,player.y,sweepStartY);
+              if(Number.isFinite(floor))player.lungeFlightWorldY=Math.max(floor,player.lungeFlightWorldY);
+              player.physicalFeetY=player.lungeFlightWorldY; // Keep real hit geometry aligned before the staged strike.
+            }
             window.BattleTactics?.noteVaultHeight?.(player,player.lungeFlightWorldY);
           }
           if (player.lungeT <= 0) {
@@ -28089,8 +28133,11 @@
         const groundedTargetY = standY + (!stoodOnRaisedSupport && tile.water > 0.05 ? tile.water * WATER_UNIT * 0.6 : 0)
           + (player.climbHopBounce || 0) + mountSeatLift + chairSeatSink // Water beneath a bridge must not float its walker above the deck.
           - (window.MinePlanarEnvironment?.presentationSink?.(currentArea) || 0); // Kanthium plasm visibly drags the body down before it kills.
+        const descentReceipt=Number.isFinite(player.lungeFlightWorldY)?window.BattleTactics?.activeLungeReceipt?.(player):null; // Only committed descent flight pays the native support probe.
+        const descentSupport=descentReceipt?window.PlayerJump?.lungeSupportAt?.(wx,wz,player.lungeFlightWorldY+0.005):null;
+        const lungeFloorY=descentReceipt?(descentSupport?.y??-Infinity):groundedTargetY;
         if (player._cookieAirborne && Number.isFinite(player.lungeFlightWorldY)) {
-          player.lungeFlightWorldY = Math.max(groundedTargetY, player.lungeFlightWorldY); // A diving cookie cannot be centered beneath the physical support floor.
+          player.lungeFlightWorldY = Math.max(lungeFloorY, player.lungeFlightWorldY); // No presentation water/seat/sink offsets in a physical descent.
         }
         if (Number.isFinite(player.lungeFlightWorldY) && !player.lunging && !player._cookieFinalSweep) {
           // Once the strike's straight flight ends, gravity owns only the
@@ -28103,12 +28150,26 @@
             player.lungeFallSpeedUnits = Math.min(Number(player.lungeFallSpeedUnits) || 0, MIDAIR_LUNGE_SLOW_FALL_SPEED_CAP);
           }
           player.lungeFallSpeedUnits += gravityUnitsS2 * dt;
+          // No real support under the descent? Let native free-flight handle abyss,
+          // lower-story landing and safe fallback rather than inventing a floor.
+          const nativeFall=descentReceipt&&!descentSupport&&window.PlayerJump?.beginFlight?.({
+            x:wx,y:player.lungeFlightWorldY,z:wz,vy:-player.lungeFallSpeedUnits,vault:descentReceipt,noGrab:true,
+          },{source:'descending attack fall',deliberate:false});
+          if(nativeFall){
+            player.lungeFlightWorldY=null;
+            player._cookieAirborne=false;
+            player.lungeLandingPending=false;
+            player.lungeFallSpeedUnits=0;
+            player.midairLungeWindowUntilMs=0;
+            player._lungeHitConfirmEligibleUntilMs=0;
+          }else{
           player.lungeFlightWorldY = Math.max(
-            groundedTargetY,
+            lungeFloorY,
             player.lungeFlightWorldY - player.lungeFallSpeedUnits * dt,
           );
-          if (player.lungeFlightWorldY <= groundedTargetY + 0.005) {
-            window.BattleTactics?.vaultLanding?.(player,groundedTargetY);
+          if(descentReceipt)player.physicalFeetY=player.lungeFlightWorldY;
+          if (player.lungeFlightWorldY <= lungeFloorY + 0.005) {
+            window.BattleTactics?.vaultLanding?.(player,lungeFloorY);
             player.lungeFlightWorldY = null;
             player._cookieAirborne = false;
             player.lungeFallSpeedUnits = 0;
@@ -28118,14 +28179,18 @@
               player.lungeLandingPending = false;
               window.AudioSystem?.playHeavyLandingSfx(currentArea, window.AudioSystem?.footstepTileAt(currentArea, player.x, player.y, window.GridTileAccessors.getActiveGrid()));
             }
+            if(descentSupport)window.PlayerJump?.acceptLungeLanding?.(descentSupport); // Retain roof, rock, platform or balcony ownership after impact.
+          }
           }
         }
         const ordinaryLungeHopY = player.lunging && !Number.isFinite(player.lungeFlightWorldY)
           ? Math.max(0, Number(player.lungeHopCurrent) || 0)
           : 0; // Ordinary melee lunges finally move the real player mesh/hitbox off the ground; previously this value was simulated but never rendered.
         const targetY = Number.isFinite(player.lungeFlightWorldY)
-          ? Math.max(groundedTargetY, player.lungeFlightWorldY)
-          : groundedTargetY + ordinaryLungeHopY;
+          ? Math.max(lungeFloorY, player.lungeFlightWorldY)
+          : descentReceipt && Number.isFinite(player.physicalFeetY)
+            ? player.physicalFeetY
+            : groundedTargetY + ordinaryLungeHopY;
         // Exponential catch-up scaled by dt so ordinary terrain-follow remains
         // smooth. Direct-flight attacks blend toward exact world-Y authority;
         // at maximum Charged Breaker this is ~98% direct, so the body/hitbox
@@ -34707,7 +34772,14 @@
           return Math.max(.25,(profile?.lungePx??TILE*(C?.quickAttackData?.LUNGE_TILE_MUL||1))/TILE);
         },
         getGroundY:(x,y)=>activeSurfaceYAtWorld(x/TILE,y/TILE),
-        resolveFall:(actor,drop,credit)=>window.HobunjiCliffFallImpact?.resolve?.(actor,{dropWorld:drop,dropTiers:window.FallSystem?.dropTiers?.(drop)??drop/PLATEAU_UNIT,dirX:0,dirY:0,popupCredit:credit}),
+        getTargetFeetY:target=>{
+          const dynamicY=target.shaftSupportY??target.surfaceYOverride?.(); // Same world-height authorities as creature rendering.
+          const feetY=(target.onBranch||target.onPerch)?target.branchSurfaceY:target._climbLeap?.surfaceY??target._cliffClimb?.surfaceY??target.physicalFeetY??dynamicY;
+          const floor=Number.isFinite(feetY)?feetY:activeSurfaceYAtWorld(target.x/TILE,target.y/TILE);
+          const birdLift=target._companionBirdMotion?(window.TzatzulLiveVisuals?.companionLift?.(target,'flight')||0):0;
+          return knockbackVisualSurfaceY(target,floor)+(target._banditLungeHopCurrent||0)+birdLift; // Snapshot before the ordinary strike's knockback moves the target.
+        },
+        resolveFall:(actor,drop,credit)=>window.HobunjiCliffFallImpact?.resolve?.(actor,{dropWorld:drop,dropTiers:window.FallSystem?.dropTiers?.(drop)??drop/PLATEAU_UNIT,dirX:0,dirY:0,popupCredit:credit,preserveKnockback:credit===true}), // A transferred impact must not consume the normal attack's wall-collision receipt.
         canPlaceTrap:(x,y)=>canPlayerOccupy(x,y)&&Math.abs(activeSurfaceYAtWorld(x/TILE,y/TILE)-activeSurfaceYAtWorld(player.x/TILE,player.y/TILE))<.25,
         stopTrappedActor:c=>{
           window.Combat?.telegraph?.cancel?.(c);window.Combat?.animalAttacks?.cancel?.(c);window.Combat?.cancelStagedForAttacker?.(c);

@@ -199,11 +199,11 @@
   // Player HUD only: symbolic visuals deliberately do not touch enemy rings.
   const DRIP_EFFECTS = Object.freeze({
     bleedingHealth: 'drip',
-    poisonedHealth: 'drip poison',
     woundedHealth: 'drip wound',
   });
   const BRITTLE_EFFECTS = new Set([
     'bruisedHealth', 'corrodedHealth', 'woundedStamina', 'infectedStamina',
+    'poisonedHealth', 'poisonedStamina', 'poisonedFooting',
     'frostbittenStamina', 'shatteredStamina',
     'scentMarkedHealth', 'drunkenHealth',
   ]);

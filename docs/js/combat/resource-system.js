@@ -139,7 +139,7 @@
     bruisedHealth: {
       name: "Bruised Health", resource: "health", extend: "currentBack", priority: 60, recovers: true,
       family: "offensiveDebuff", tags: ["physical"],
-      desc: "A power hit consumes Bruising for bonus direct damage up to its normal damage; remaining old Bruising can double new damaging Health buildup proportionally."
+      desc: "Power hits spend Bruising for two bonus damage per point, up to twice normal damage as a bonus; remaining old Bruising can add twice its value to newly applied damaging Health afflictions."
     },
     shatteredStamina: {
       name: "Shattered Stamina", resource: "stamina", extend: "zero", priority: 62, recovers: true, punishedAction: "staminaSpend",
@@ -147,9 +147,19 @@
       desc: "Application only converts Stamina into Shattered buildup; spending through it later applies Bleeding Health rather than immediate Health damage. Avoiding Stamina spend makes it recover much faster."
     },
     poisonedHealth: {
-      name: "Poisoned Health", resource: "health", extend: "currentBack", priority: 80, recovers: false,
-      family: "damage", tags: ["toxin"],
-      desc: "Converts Health into Poisoned buildup without damaging on application; ticks consume that buildup as lethal Health damage over time."
+      name: "Poisoned Health", resource: "health", extend: "currentBack", priority: 80, recovers: true,
+      family: "offensiveDebuff", tags: ["toxin", "poison"],
+      desc: "Weakens constitution. Subsequent harmful Health afflictions spend Poison at four bonus buildup per point, up to twice the normal application in extra buildup. Naturally recovers and does not directly damage resources."
+    },
+    poisonedStamina: {
+      name: "Poisoned Stamina", resource: "stamina", extend: "currentBack", priority: 80, recovers: true,
+      family: "offensiveDebuff", tags: ["toxin", "poison"],
+      desc: "Weakens constitution. Subsequent harmful Stamina afflictions spend Poison at four bonus buildup per point, up to twice the normal application in extra buildup. Naturally recovers and does not directly damage resources."
+    },
+    poisonedFooting: {
+      name: "Poisoned Footing", resource: "footing", extend: "currentBack", priority: 80, recovers: true,
+      family: "offensiveDebuff", tags: ["toxin", "poison"],
+      desc: "Weakens constitution. Subsequent harmful Footing afflictions spend Poison at four bonus buildup per point, up to twice the normal application in extra buildup. Naturally recovers and does not directly damage resources."
     },
     burningHealth: {
       name: "Burning Health", resource: "health", extend: "currentBack", priority: 90, recovers: false,
@@ -199,7 +209,7 @@
     windblownStamina: {
       name: "Windblown Stamina", resource: "stamina", extend: "currentBack", priority: 91, recovers: true,
       family: "control", tags: ["tothal", "wind"],
-      desc: "Each application changes the world-space wind direction. Additive movement reaches 150% of available speed on the ground and 225% in midair at 100 points; voluntary movement with the wind rapidly costs Footing (also 50% stronger in midair); a Windblown Footing break spins the victim downwind until recovery. Tothal storms build it in gusts; fire and interiors accelerate recovery."
+      desc: "Each application changes the world-space wind direction. Additive movement reaches 133.3% of available speed on the ground and 200% in midair at 100 points; direct full-speed movement against the wind stops at 50 points in midair or 75 on the ground; voluntary movement with the wind rapidly costs Footing (also 50% stronger in midair); any knockdown while Windblown spins the victim downwind until recovery. Tothal storms build it in gusts; fire and interiors accelerate recovery."
     },
     leadboundStamina: {
       name: "Leadbound Stamina", resource: "stamina", extend: "currentBack", priority: 96, recovers: true,
@@ -532,7 +542,7 @@
   // an authored displacement/velocity and let their original collision owner
   // resolve the composed vector; no status writes actor coordinates itself.
   const windMotionFrames = new WeakSet(); // Used to suppress an idle drift pass when a native movement path already handled wind.
-  const windProneStates = new WeakMap(); // Wind-caused Footing breaks retain their last gust until normal prone recovery.
+  const windProneStates = new WeakMap(); // Windblown knockdowns retain their last gust until normal prone recovery.
   const windFootingRemainders = new WeakMap(); // Sub-tenth Footing costs accumulate across frames, never round up every frame.
   const windDirections = new WeakMap(); // Runtime direction; loaded afflictions receive one seeded direction on first use.
   const windDirectionEntries = new Set(); // Weak entry references let rendering skip the entire roster in calm weather.
@@ -633,9 +643,23 @@
     return true;
   }
 
+  function beginWindblownProne(entity) {
+    if (!entity?.prone || !(entity.health > 0) || entity._downed || entity.somersaultRecovering) return false;
+    if (windProneStates.has(entity)) return true; // Preserve the collision run-up if the movement depletion callback also reports this fall.
+    const amount = windblownAmount(entity); // Only a live gust at prone entry can start a spin.
+    if (!(amount > 0)) return false;
+    const direction = windblownDirection(entity); // Use the existing world-space gust; initialize only if missing.
+    windProneStates.set(entity, { direction, amount, travel: 0, blocked: false });
+    windFootingRemainders.delete(entity);
+    return true;
+  }
+
   function isWindblownProne(entity) {
-    return !!entity?.prone && entity.health > 0 && !entity._downed && !entity.somersaultRecovering
-      && windProneStates.has(entity) && entity.footing < getProneRecoveryFootingTarget(entity);
+    if (!entity?.prone || !(entity.health > 0) || entity._downed || entity.somersaultRecovering || !windProneStates.has(entity)) return false;
+    if (hasTimedDebuff(entity, 'knockdown')) return true; // A timed knockdown can keep a victim prone even at full Footing.
+    return entity._temporaryKnockdownProne === true
+      ? !(entity.footing > 0)
+      : entity.footing < getProneRecoveryFootingTarget(entity);
   }
 
   function sampleWindblownProne(entity, out) {
@@ -651,7 +675,7 @@
   }
 
   function recordWindblownProneTravel(entity, startX, startY, traveled, blocked, tile, area) {
-    const state = windProneStates.get(entity); // The same lifetime as the wind-caused prone break.
+    const state = windProneStates.get(entity); // The same lifetime as the windblown knockdown.
     if (!state || !(tile > 0)) return false;
     if (state.area !== area || state.endX !== startX || state.endY !== startY) {
       state.travel = 0; state.blocked = false; // Teleports, ledge landings and area transitions cannot bank a previous run-up.
@@ -691,7 +715,7 @@
     const suppliedReference = Number(options.reference); // An explicitly halted action has a zero budget, not an implicit replacement speed.
     const reference = Math.max(0, Number.isFinite(suppliedReference) ? suppliedReference : Math.hypot(baseX, baseY)); // In the same units as the caller's vector (velocity or displacement).
     const airMultiplier = windAirMultiplier(entity, options.airborne); // Only wind changes, never authored steering or vertical physics.
-    const strength = reference * amount * .015 * airMultiplier; // Additive drift: up to 1.5x native speed on the ground; Footing cost remains independent.
+    const strength = reference * (amount * airMultiplier / 75); // Opposing full-speed movement cancels at 75 on the ground or 50 in midair; Footing cost is independent.
     const voluntary = options.voluntary === false ? 0 : Math.hypot(baseX, baseY);
     const dot = voluntary > 1e-8 ? (baseX * direction.x + baseY * direction.y) / voluntary : 0;
     const alignment = Math.max(0, Math.min(1, dot));
@@ -739,9 +763,8 @@
       if (lost > 0) window.CombatVocalizations?.playAfflictionPunishment?.(entity, lost, "windblownStamina"); // Only committed, unabsorbed movement Footing loss can vocalize.
       if (lost > 0 && entity.footing <= 0 && !entity.prone) {
         windFootingRemainders.delete(entity); // A prior fall never lends a fractional charge to the next recovery.
-        const direction = windDirections.get(entity); // Capture the actual gust before the prone owner interrupts movement.
         (onDepleted || window.Combat?.deps?.movementFootingDepleted)?.(entity, motion.windX, motion.windY);
-        if (entity.prone && direction) windProneStates.set(entity, { direction, amount: windblownAmount(entity), travel: 0, blocked: false });
+        beginWindblownProne(entity); // Idempotent fallback for movement owners that enter prone outside game.js.
       }
     }
   }
@@ -789,6 +812,7 @@
   // modules; DoTs deliberately retain their original damage/tick semantics.
   const PASSIVE_RECOVERY_SCALES = Object.freeze({
     bruisedHealth: .25, corrodedHealth: .25,
+    poisonedHealth: .25, poisonedStamina: .25, poisonedFooting: .25, // Constitution vulnerability fades rather than turning into damage.
     woundedStamina: .25, infectedStamina: .25,
     frostbittenStamina: .25, shatteredStamina: .25,
     windblownStamina: .25, // Shared passive recovery scale for combat Windblown, storm lulls and warmth.
@@ -800,7 +824,7 @@
   const getAfflictionNaturalRecoveryScale = id => PASSIVE_RECOVERY_SCALES[id] ?? 1;
   const recoveryRemainders = new WeakMap(); // Fractional tenths carried by time-based affliction removal, including damage-over-time.
   const proneFootingRemainders = new WeakMap(); // Carry fractional Footing tenths only during prone recovery so refill timing does not vary with FPS.
-  const nonlethalWildlifeDots = new WeakMap(); // Only the bleed/poison amount from an explicitly nonlethal wildlife hit; independent lethal buildup stays lethal.
+  const nonlethalWildlifeDots = new WeakMap(); // Only the bleeding amount from an explicitly nonlethal wildlife hit; independent lethal buildup stays lethal.
   const dotDamageRemainders = new WeakMap(); // Already-incurred ordinary Health damage below the displayed tenth, after equipment and shield effects.
   const preciseHealthShield = value => Math.round(value * 1e9) / 1e9; // Keeps two-/three-for-one Health shield payments accurate without floating-point dust.
   function harmfulRecoveryModifier(entity, id) {
@@ -827,7 +851,7 @@
     return actual;
   }
   const RECOVERING_AFFLICTIONS = Object.entries(AFFLICTIONS)
-    .filter(([id, def]) => def.recovers && id !== "bleedingHealth" && id !== "poisonedHealth" && id !== "congealedHealth")
+    .filter(([id, def]) => def.recovers && id !== "bleedingHealth" && id !== "congealedHealth")
     .map(([id]) => id);
   // Wounded Health is registered later by amphibious-fishing.js.
   RECOVERING_AFFLICTIONS.push('woundedHealth');
@@ -867,7 +891,6 @@
       afflictionRecoveryPerSec: Number(cfg.afflictionRecoveryPerSec) || 3.6,
       bleedTickPerSec: Number(cfg.bleedTickPerSec) || 5,
       burnTickPerSec: Number(cfg.burnTickPerSec) || 18,
-      poisonTickPerSec: Number(cfg.poisonTickPerSec) || 1.8,
       exhaustionRegenPerSec: Number(cfg.exhaustionRegenPerSec) || 24,
       pukeChancePerSec: cfg.pukeChancePerSec ?? 0.16,
       footingMax: Number(cfg.footingMax) || 100,
@@ -944,7 +967,7 @@
       const next = precise || amount <= 0 ? amount : previousAmount + round1(amount - previousAmount);
       entity.afflictions[id] = preciseHealthShield(clamp(next, 0, cap));
     } else entity.afflictions[id] = round1(clamp(amount, 0, cap));
-    if (entity.afflictions[id]<previousAmount&&(id==='bleedingHealth'||id==='poisonedHealth'))reduceWildlifeDot(entity,id,previousAmount-entity.afflictions[id]);
+    if (entity.afflictions[id]<previousAmount&&(id==='bleedingHealth'))reduceWildlifeDot(entity,id,previousAmount-entity.afflictions[id]);
     if (id === 'bleedingHealth' && (previousAmount > 0) !== (entity.afflictions[id] > 0)) window.StatusVfx?.changed?.(entity,id,entity.afflictions[id]); // Only presentation start/stop, not every bleed tick.
     if (id === "dementedStamina" && (previousAmount > 0) !== (entity.afflictions[id] > 0)) window.FeyIllusions?.onDementedChanged?.(entity, previousAmount, entity.afflictions[id]); // Record the transition only.
     if (previousAmount > 0 && entity.afflictions[id] <= 0) recoveryRemainders.get(entity)?.delete(id); // Cleanses, ignition and depletion end this affliction's fractional clock.
@@ -1007,6 +1030,31 @@
     return applyAfflictionAmount(entity, id, amount, true, false, options); // Preserve the existing public three-argument contract and hit wrappers.
   }
 
+  const VULNERABILITY_CONVERSION_RATE = 2; // Shared setup payoff: every spent point yields two bonus points, capped by the exploiting application.
+  const POISON_CONVERSION_RATE = 4; // Weaker authored poison applications still beat a second ordinary affliction application.
+  const POISON_BY_RESOURCE = Object.freeze({ health: "poisonedHealth", stamina: "poisonedStamina", footing: "poisonedFooting" }); // Used only on accepted harmful affliction grants.
+
+  function spendVulnerability(entity, id, normalAmount, bonusHeadroom = Infinity, rate = VULNERABILITY_CONVERSION_RATE) {
+    if (!(normalAmount > 0) || !(bonusHeadroom > 0)) return 0;
+    const available = getAffliction(entity, id); // No extra work on a clean target.
+    if (!(available > 0)) return 0;
+    const spend = Math.floor(Math.min(available, normalAmount, bonusHeadroom / rate, normalAmount * VULNERABILITY_CONVERSION_RATE / rate) * 10 + 1e-7) / 10; // Never overspend or grant more than the target can accept.
+    return round1(removeAffliction(entity, id, spend) * rate);
+  }
+
+  function consumePoisonForBuildup(entity, id, accepted, grantBonus) {
+    const def = AFFLICTIONS[id]; // Permanent reservations, enhancements and poison itself cannot exploit poison.
+    if (!(accepted > 0) || !def || def.enhanced || def.immutable || id === "rentHealth" || def.tags?.includes("poison") || !(entity?.health > 0)) return 0;
+    const poisonId = POISON_BY_RESOURCE[def.resource]; // Match the afflicted resource, never another poison pool.
+    if (!poisonId || !(getAffliction(entity, poisonId) > 0)) return 0;
+    const before = getAffliction(entity, id); // Bonus is bounded by accepted buildup and free segment capacity.
+    const bonus = spendVulnerability(entity, poisonId, accepted, Math.max(0, maxAfflictionAmount(entity, def) - before), POISON_CONVERSION_RATE);
+    if (!(bonus > 0)) return 0;
+    if (grantBonus) return grantBonus(bonus);
+    setAffliction(entity, id, before + bonus);
+    return round1(getAffliction(entity, id) - before);
+  }
+
   function applyAfflictionAmount(entity, id, amount, refreshWind, alreadyScaled = false, options = null) {
     if (entity?.stableRole === 'shoulderPet') return 0; // Presentation-only attachments do not own combat resources.
     if (!(amount > 0)) return 0;
@@ -1020,7 +1068,8 @@
     if (!(amount > 0)) return 0;
     const before = getAffliction(entity, id);
     setAffliction(entity, id, before + amount, false, id === "windblownStamina" && refreshWind);
-    const added = round1(getAffliction(entity, id) - before);
+    let added = round1(getAffliction(entity, id) - before); // Base amount after resistance and quantization.
+    added = round1(added + consumePoisonForBuildup(entity, id, added)); // Transfer constitution vulnerability once, without applying resistance twice.
 
     if (id === "burningHealth" && added > 0 && getAffliction(entity, "kindlingHealth") > 0) {
       convertKindlingToBurning(entity, "ordinary Burning applied");
@@ -1242,7 +1291,7 @@
 
   function wildlifeDotRecord(entity,id) { return nonlethalWildlifeDots.get(entity)?.[id]; }
   function rememberWildlifeDot(entity,id,amount,floor) {
-    if ((id!=='bleedingHealth'&&id!=='poisonedHealth') || !(amount>0) || !(floor>0)) return;
+    if (id!=='bleedingHealth' || !(amount>0) || !(floor>0)) return;
     let records=nonlethalWildlifeDots.get(entity); // No allocation on ordinary combat.
     if(!records){records={};nonlethalWildlifeDots.set(entity,records);}
     const old=records[id];
@@ -1252,7 +1301,7 @@
     const records=nonlethalWildlifeDots.get(entity), entry=records?.[id];
     if(!entry||!(removed>0))return;
     entry.amount=Math.max(0,round1(entry.amount-removed)); // Cleanses and ticks consume the nonlethal portion first.
-    if(!entry.amount){delete records[id];if(!records.bleedingHealth&&!records.poisonedHealth)nonlethalWildlifeDots.delete(entity);}
+    if(!entry.amount){delete records[id];if(!records.bleedingHealth)nonlethalWildlifeDots.delete(entity);}
   }
   function applySplitWildlifeDot(entity,id,amount,nonlethalBefore,floor,periodic) {
     const safe=Math.min(amount,Math.max(0,round1(nonlethalBefore-(wildlifeDotRecord(entity,id)?.amount||0))));
@@ -1661,7 +1710,7 @@
   }
 
   // Only buildup that actually ticks into lethal Health damage is eligible.
-  const BRUISED_DOT_IDS = new Set(["bleedingHealth", "poisonedHealth", "burningHealth", "kindlingHealth"]); // Shared damaging Health classification for Bruising conversion and Lingering exclusion.
+  const BRUISED_DOT_IDS = new Set(["bleedingHealth", "burningHealth", "kindlingHealth"]); // Shared damaging Health classification for Bruising conversion and Lingering exclusion.
 
   function recordBruisedDotBuildup(entity, id, added, beforeFire, buildup) {
     if (!BRUISED_DOT_IDS.has(id) || !(added > 0)) return;
@@ -1687,7 +1736,7 @@
     // Allocate in tenths, matching ResourceSystem storage, to conserve buildup.
     const entries = [...buildup].filter(([id]) => BRUISED_DOT_IDS.has(id)).map(([id, amount]) => {
       const weight = Math.max(0, Math.round(amount * 10)); // Actual accepted buildup determines the ratio.
-      const capacity = Math.max(0, Math.floor((maxAfflictionAmount(entity, AFFLICTIONS[id]) - getAffliction(entity, id)) * 10 + 1e-7)); // Available DoT space.
+      const capacity = Math.max(0, Math.floor((maxAfflictionAmount(entity, AFFLICTIONS[id]) - getAffliction(entity, id)) * 10 / VULNERABILITY_CONVERSION_RATE + 1e-7)); // Available DoT space measured in spendable Bruising tenths.
       return { id, weight, cap: Math.min(weight, capacity), units: 0, remainder: 0 };
     }).filter(entry => entry.cap > 0);
     let remaining = Math.min(
@@ -1724,10 +1773,10 @@
       const before = getAffliction(entity, id);
       // Transfer existing accepted buildup, not another incoming attack.
       // Do not apply resistance, exhaustion, or ignition RNG a second time.
-      setAffliction(entity, id, before + units / 10);
+      setAffliction(entity, id, before + units / 10 * VULNERABILITY_CONVERSION_RATE);
       const added = round1(getAffliction(entity, id) - before);
       if (!(added > 0)) continue;
-      removeAffliction(entity, "bruisedHealth", added);
+      removeAffliction(entity, "bruisedHealth", units / 10);
       converted = round1(converted + added);
       window.PlayerDowned?.recordDamageContribution?.(entity, opts, added);
       showAttackEffect(entity, id, added, opts);
@@ -1744,8 +1793,8 @@
     if(opts?.wildlifeSkirmishFloor>0)rememberWildlifeDot(entity,id,added,opts.wildlifeSkirmishFloor);
     if (buildup) recordBruisedDotBuildup(entity, id, added, beforeFire, buildup);
     if (AFFLICTIONS[id]?.family && AFFLICTIONS[id].family !== 'enhanced') recordCombatImpact(entity, opts, added); // Initial harmful buildup only; DoT ticks use other APIs.
-    if (added > 0 && (AFFLICTIONS[id]?.family === 'damage' || id === 'entrancedHealth' || id === 'bruisedHealth' || id === 'frostbittenStamina')) {
-      window.PlayerDowned?.recordDamageContribution?.(entity, opts, added); // Damaging buildup itself is participation; later ticks need not guess who last hit.
+    if (added > 0 && (AFFLICTIONS[id]?.family === 'damage' || AFFLICTIONS[id]?.tags?.includes('poison') || id === 'entrancedHealth' || id === 'bruisedHealth' || id === 'frostbittenStamina')) {
+      window.PlayerDowned?.recordDamageContribution?.(entity, opts, added); // Damaging buildup and constitution setup both count as participation; later exploitation need not guess who helped.
     }
     showAttackEffect(entity, id, added, opts);
     return added;
@@ -1903,11 +1952,7 @@
 
     let finalDamage = amount * timedDebuffModifier(entity, "incomingDamage") * (window.HipGrip?.incomingMultiplier(entity,opts)??1); // Exposed and future timed vulnerability effects amplify the actual incoming direct-damage transaction.
     if (opts.heavy) {
-      const bonus = Math.min(getAffliction(entity, "bruisedHealth"), amount);
-      if (bonus > 0) {
-        removeAffliction(entity, "bruisedHealth", bonus);
-        finalDamage += bonus;
-      }
+      finalDamage += spendVulnerability(entity, "bruisedHealth", amount);
     }
 
     finalDamage *= exhaustionIncomingMultiplier(entity) * statModifier(entity, 'incomingHealthDamage'); // Player trade-offs apply to actual direct Health damage (including heavy Bruised consumption), not raw affliction chances.
@@ -2011,7 +2056,6 @@
     resolveBleedingTick(entity, dt, rest, cfg, healthRecoveryBlocked);
     resolveBurningTick(entity, dt, cfg);
     resolveKindlingTick(entity, dt);
-    resolvePoisonTick(entity, dt, cfg);
     resolveCongealedTick(entity, dt, rest, cfg, healthRecoveryBlocked);
     const windHandled = resolveWindblownEnvironment(entity, dt, rest, cfg); // Same resource tick owns storm grants and accelerated recovery.
     resolveGenericRecovery(entity, dt, rest, cfg, windHandled);
@@ -2050,15 +2094,6 @@
     const amount = recoverAfflictionNaturally(entity, "kindlingHealth", rate * Math.max(0, Number(dt) || 0), "damage"); // Resolve only the actual tenths removed; retain sub-tenth progress between frames.
     if (!(amount > 0)) return;
     applyHealthAfflictionDamage(entity, amount, 'kindlingHealth', true);
-  }
-
-  function resolvePoisonTick(entity, dt, cfg) {
-    const poison = getAffliction(entity, "poisonedHealth");
-    if (poison <= 0) return;
-    const safe=wildlifeDotRecord(entity,'poisonedHealth'),safeBefore=safe?.amount||0,safeFloor=safe?.floor||0;
-    const amount = recoverAfflictionNaturally(entity, "poisonedHealth", cfg.poisonTickPerSec * dt, "damage"); // Resolve only the actual tenths removed; retain sub-tenth progress between frames.
-    if (!(amount > 0)) return;
-    applySplitWildlifeDot(entity,'poisonedHealth',amount,safeBefore,safeFloor,true);
   }
 
   function resolveCongealedTick(entity, dt, rest, cfg, healthRecoveryBlocked = false) {
@@ -2242,7 +2277,7 @@
     beginMovementFrame,
     windMovementHandled,
     hasWindblown,
-    sampleWindblown, hasOtherWindblown, isWindblownProne, sampleWindblownProne, recordWindblownProneTravel,
+    sampleWindblown, hasOtherWindblown, beginWindblownProne, isWindblownProne, sampleWindblownProne, recordWindblownProneTravel,
     clearWindblownProne: entity => windProneStates.delete(entity), // Native get-up transitions retire the unique prone state.
     movementDebug: entity => ({ // Mobile diagnostics; no per-frame DOM work.
       walk: movementMultiplier(entity, 'walk'), dodgeLunge: movementMultiplier(entity, 'dodge'),
@@ -2265,6 +2300,8 @@
     initEntity,
     getAffliction,
     addAffliction,
+    spendVulnerability, consumePoisonForBuildup, // Shared setup payout and late resource adapters.
+    vulnerabilityDebug: entity => ({ rate: VULNERABILITY_CONVERSION_RATE, poisonRate: POISON_CONVERSION_RATE, poison: Object.fromEntries(Object.entries(POISON_BY_RESOURCE).map(([key,id]) => [key,getAffliction(entity,id)])) }), // On-demand mobile-readable diagnostics.
     quantizeCombatGrant,
     removeAffliction,
     bleedOut,
