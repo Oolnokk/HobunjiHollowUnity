@@ -41,7 +41,7 @@ for (const [key, z] of [['crossbow', -0.11], ['scatterbow', -0.11]]) {
     for (const contextName of ['melee', 'ranged']) {
       const grip = grips.authoredPrimaryGripForTool(alias, contextName);
       assert.deepEqual(plain(grip.position), { x: -0.04, y: -0.04, z });
-      assert.deepEqual(plain(grip.rotationDeg), { pitch: 90, yaw: -90, roll: 0 });
+      assert.deepEqual(plain(grip.rotationDeg), { pitch: 0, yaw: -90, roll: 90 });
       assert.equal(grips.secondaryGripForTool(alias, contextName), null, alias + ' has no offhand rail grip');
       assert.equal(grips.secondaryGripSpanForTool(alias, contextName), null);
       assert.equal(grips.weaponHandModeForTool(alias), 'single');
@@ -83,6 +83,19 @@ action = null;
 snapshot.activeSlot = 'weapon';
 assert.deepEqual(plain(runtime.currentWeights('right', root, true)), { grip: 1, palmNormal: 1 });
 assert.deepEqual(plain(profiles.forKey('melee:thrust').neutral.shoulderAim), { grip: true, palmNormal: true });
+// Existing v2 drafts receive the angle correction without losing position edits.
+const priorV2 = grips.clone();
+priorV2.singleHandBowPreset = 'one-hand-bow-grips-20261215-v2';
+priorV2.tools.crossbow.rangedPrimaryGrip.position.z = -0.13;
+for (const key of ['crossbow','scatterbow']) for (const field of ['primaryGrip','rangedPrimaryGrip']) {
+  priorV2.tools[key][field].rotationDeg = {pitch:90,yaw:-90,roll:0};
+}
+grips.replace(priorV2);
+assert.equal(grips.data.tools.crossbow.rangedPrimaryGrip.position.z,-0.13,'rotation-only upgrade keeps v2 position edits');
+for (const key of ['crossbow','scatterbow']) for (const contextName of ['melee','ranged']) {
+  assert.deepEqual(plain(grips.primaryGripForTool(key, contextName).rotationDeg),{pitch:0,yaw:-90,roll:90});
+}
+assert.equal(grips.data.tools.hatchet.primaryGrip.position.z,0.123,'no other weapon is migrated');
 grips.mutate(draft => { draft.tools.crossbow.rangedPrimaryGrip.position.z = -0.12; });
 assert.equal(grips.data.tools.crossbow.rangedPrimaryGrip.position.z, -0.12, 'current revision remains authorable');
 // Load the real editor presets and the actual hand-control adapter, including its
