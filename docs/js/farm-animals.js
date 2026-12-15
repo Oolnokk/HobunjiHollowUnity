@@ -932,13 +932,13 @@
     buttons.push({ icon: '💬', label: `Talk to ${talkName}`, action: 'obj_talk_' + animal.id, style: resourceReady ? 'secondary' : 'primary', allowed: true });
     buttons.push({ icon: '🤚', label: `Pet ${talkName}`, action: 'obj_pet_' + animal.id, style: 'secondary', allowed: true });
 
-    const heldKey = deps.getHeldItemKey?.(); // Ordinary held-item selection is the only administration source.
+    const heldKey = deps.getHeldItemKey?.(); // Actual held Pack or wheel item; re-read at administration time.
     const heldPayload = heldKey && (window.AlchemySystem?.POTION_ITEMS?.[heldKey] || window.AlchemySystem?.parseBrewedItemKey?.(heldKey)); // Stored recipe/tier payload.
     const heldRecipe = heldPayload?.recipeId && window.AlchemySystem?.RECIPE_DEFS?.[heldPayload.recipeId]; // Explicit use-mode definition.
-    if (heldRecipe?.useMode === 'livestock' && (deps.inventory[heldKey] || 0) > 0) {
+    if (rec && heldRecipe?.useMode === 'livestock' && (deps.inventory[heldKey] || 0) > 0) {
       const canFertilize = heldRecipe.application !== 'reduceBreedingDays' || isActiveWorldBreedingParent(animal.livestockId); // Only active breeding parents expose Fertility; the 750 ms lookup cache avoids per-frame save parsing.
       if (canFertilize && deps.hasFarmPermission?.('livestock') !== false) {
-        buttons.push({ icon: heldRecipe.icon, label: `Administer ${heldRecipe.label}`, action: `obj_alchemy_${animal.id}`, contextualHeldItem: true, style: 'secondary', allowed: true });
+        buttons.unshift({ icon: heldRecipe.icon, label: `Administer ${heldRecipe.label}`, action: `obj_alchemy_${animal.id}`, worldInteraction: true, style: 'primary', allowed: true }); // Holding a livestock potion prioritizes Interact A; other animal actions remain in the world overflow.
       }
     }
     return buttons;
@@ -988,6 +988,7 @@
     const payload = window.AlchemySystem?.POTION_ITEMS?.[itemKey] || window.AlchemySystem?.parseBrewedItemKey?.(itemKey); // Permanent brewed potency payload.
     const definition = payload?.recipeId && window.AlchemySystem?.RECIPE_DEFS?.[payload.recipeId]; // Authoritative administration mode.
     if (definition?.useMode !== 'livestock') return { ok: false, message: 'That item cannot be administered to livestock.' };
+    if (deps.hasFarmPermission?.('livestock') === false) return { ok: false, message: 'You cannot manage breeding livestock on this farm.' };
     if (definition.application === 'reduceBreedingDays') {
       const ref = { source: 'world', id: livestockId }; // Farm-world parent reference used by existing breeding-pair identity checks.
       const pair = deps._loadWorldBreedingPairs().find(entry => refsEqual(entry.parentA, ref) || refsEqual(entry.parentB, ref));
@@ -1005,6 +1006,8 @@
     deps.saveWorldLivestock(list);
     deps.saveMemberWorldData?.();
     deps.refreshItemScroll?.();
+    window.InventoryHeldOverride?.clearExhaustedBagHold?.(itemKey); // Release a spent Pack Hold immediately; do not disturb a remaining stack or ordinary wheel selection.
+    deps.refreshActionBar?.();
     return { ok: true, message: `${definition.icon} ${definition.label} will affect ${rec.name || 'this animal'}'s next offspring.` };
   }
 
@@ -1034,6 +1037,8 @@
     deps.saveMemberWorldData?.();
     deps.refreshItemScroll?.();
     if (pair.progress >= 1) window.FarmAnimals.tickBreedingProgress(0); // Immediate birth goes through Nursery's existing wrapper and baby registration.
+    window.InventoryHeldOverride?.clearExhaustedBagHold?.(itemKey); // Farm tab and world administration share last-bottle cleanup.
+    deps.refreshActionBar?.();
     return { ok: true, message: pair.progress >= 1 ? '🥚 The breeding pair is ready!' : '🥚 Breeding time shortened by one in-game day.' };
   }
 
