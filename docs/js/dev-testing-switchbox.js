@@ -75,7 +75,7 @@
     },
     noKenkariSpecials: {
       label: 'Kenkari Special Hand Rig',
-      hint: 'Bypasses parrot-hand shoulder targeting, camera-relative tilt/wing pushing and special wing-overwear masking. Uses the ordinary elbow solve and depth instead.',
+      hint: 'Bypasses parrot-hand shoulder targeting, camera-relative tilt/wing pushing and special wing-overwear masking and forced hiding of the wing when the hand is masked. Uses the ordinary elbow solve and depth instead.',
     },
     noVerdigris: {
       label: '🟢 Verdigris',

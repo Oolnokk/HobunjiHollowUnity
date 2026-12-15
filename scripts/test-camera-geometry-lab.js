@@ -126,6 +126,58 @@ close(farWingWeight(.5,.8,1.2),0);close(farWingWeight(1.3,.8,1.2),1);close(farWi
   for(let i=0;i<attr.count;i++)assert.equal(attr.getZ(i),Math.fround(.04),'disabling restores the source vertices');
   owner.dispose();geo.resetSettings();
 }
+// Exercise the actual switchbox startup and confirmation path in a minimal browser.
+{
+  const source=fs.readFileSync('docs/js/dev-testing-switchbox.js','utf8'); // Production flag reader and confirmation handler.
+  const key='hobunji_dev_switchbox_v1'; // Existing settings store used by the developer panel.
+  function boot(url, initial) {
+    const store=new Map(initial===undefined?[]:[[key,initial]]); // Per-browser settings fixture.
+    const location=new URL(url); // Mutable browser location for reload/replaceState checks.
+    let writes=0,reloads=0; // Observes persistence and reload side effects.
+    location.reload=()=>{reloads++;};
+    const window={location,history:{state:null,replaceState(_state,_unused,next){location.href=next;}},localStorage:{
+      getItem:name=>store.get(name)??null,setItem(name,value){writes++;store.set(name,value);}
+    }};
+    const document={readyState:'loading',body:null,addEventListener(){}}; // Defer DOM mounting just as parser-time game boot does.
+    vm.runInNewContext(source,{window,document,location,URL,URLSearchParams,console});
+    return {api:window.DevTestingSwitchbox,location,store,writes:()=>writes,reloads:()=>reloads};
+  }
+  const plain=boot('https://game.test/docs/index.html'); // Normal link must preserve the normal rig.
+  assert.equal(plain.api.flags.noKenkariSpecials,false);
+  const tagged=boot('https://game.test/docs/index.html?other=1&noKenkariSpecials=1#test',JSON.stringify({noKenkariSpecials:false,noNpcBehavior:true}));
+  assert.equal(tagged.api.flags.noKenkariSpecials,true);
+  assert.equal(tagged.api.flags.noNpcBehavior,true);
+  assert.equal(tagged.writes(),0,'opening the tag must not persist it');
+  assert.equal(tagged.api.applyFlags({...tagged.api.flags}),false,'unchanged confirmation must not reload');
+  assert.equal(tagged.api.applyFlags({...tagged.api.flags,noKenkariSpecials:false}),true);
+  assert.equal(tagged.location.search,'?other=1');
+  assert.equal(tagged.location.hash,'#test');
+  assert.equal(tagged.reloads(),1);
+  assert.equal(JSON.parse(tagged.store.get(key)).noKenkariSpecials,false);
+  assert.equal(JSON.parse(tagged.store.get(key)).noNpcBehavior,true);
+  const saved=boot('https://game.test/docs/index.html',JSON.stringify({noKenkariSpecials:true}));
+  assert.equal(saved.api.flags.noKenkariSpecials,true);
+  const invalid=boot('https://game.test/docs/index.html?noKenkariSpecials=0','{bad json');
+  assert.equal(invalid.api.flags.noKenkariSpecials,false);
+  const enable=boot('https://game.test/docs/index.html');
+  assert.equal(enable.api.applyFlags({...enable.api.flags,noKenkariSpecials:true}),true);
+  assert.equal(JSON.parse(enable.store.get(key)).noKenkariSpecials,true);
+}
+{
+  const source=fs.readFileSync('docs/js/procedural-hand-shoulder-aim.js','utf8'); // Real parrot-specific target selector.
+  const a=source.indexOf('    const armAnchorAimBySide ='),b=source.indexOf('    function aimSide(',a); // Extract the complete selector and its cache.
+  assert(a>=0&&b>a);
+  const socket={children:[]}; // Stable side socket; swap its attached model below.
+  const calibration={parent:socket,children:[]};socket.children.push(calibration);
+  const window={};
+  const selector=vm.runInNewContext(source.slice(a,b)+'\naimsAtArmAnchor',{window,socketFor:()=>socket});
+  function setModel(key){calibration.children.forEach(v=>v.parent=null);calibration.children=[{name:'left_hand_visual',parent:calibration,userData:{handModelKey:key}}];}
+  setModel('parrot');assert.equal(selector('left'),true,'ordinary parrot hand aims toward the shoulder');
+  window.DevTestingSwitchbox={flags:{noKenkariSpecials:true}};
+  assert.equal(selector('left'),false,'dev bypass follows the ordinary elbow');
+  delete window.DevTestingSwitchbox;assert.equal(selector('left'),true);
+  setModel('feline');assert.equal(selector('left'),false,'normal non-parrot behavior unchanged after model replacement');
+}
 const labSource=fs.readFileSync('docs/tools/camera-geometry-lab/camera-geometry-lab.js','utf8');
 const sharedSource=fs.readFileSync('docs/js/camera-relative-hand-geometry.js','utf8');
 for(const source of [labSource,sharedSource]){
