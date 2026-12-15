@@ -1091,6 +1091,54 @@
     return matrixClaims.get(node)?.owner || absoluteClaims.get(node)?.get(property)?.session?.owner || null;
   }
 
+  // Read the uncomposed landmark frame without changing any live node or ownership.
+  // Only the two branches below their common ancestor matter: shared body motion
+  // is inherited by both the portrait and the limb and must not be added twice.
+  function copyRelativeAnchorFrame(node, reference, out, scratch) {
+    if (!node?.isObject3D || !reference?.isObject3D || !out?.identity || !scratch) return false;
+    let common = node;
+    for (; common; common = common.parent) {
+      let other = reference;
+      while (other && other !== common) other = other.parent;
+      if (other) break;
+    }
+    if (!common) return false;
+    const { position, quaternion, scale, local, referenceMatrix } = scratch;
+    function cleanLocal(n) {
+      if (n.matrixAutoUpdate === false) return local.copy(n.matrix); // Preserve authored shear/reflection.
+      const draw = renderPoses.get(n); // A late draw's saved value precedes temporary camera/body effects.
+      const claims = absoluteClaims.get(n);
+      const slots = slotsFor(n, false);
+      for (const property of RENDER_PROPERTIES) {
+        const target = property === 'position' ? position : property === 'quaternion' ? quaternion : scale;
+        const saved = draw?.owner && draw.mask & (1 << RENDER_PROPERTIES.indexOf(property)) ? draw[property] : n[property];
+        target.copy(saved);
+        const claim = claims?.get(property);
+        if (claim && claim.parent === n.parent) {
+          const equal = property === 'quaternion' ? rotationMatches(saved, claim.applied) :
+            Math.abs(saved.x-claim.applied.x)<=EPSILON && Math.abs(saved.y-claim.applied.y)<=EPSILON && Math.abs(saved.z-claim.applied.z)<=EPSILON;
+          if (equal) { target.copy(claim.base); continue; }
+        }
+        if (property === 'quaternion') {
+          const slot = slots?.get('quaternion');
+          if (slot?.owners.size && rotationMatches(saved, slot.applied)) target.copy(slot.base);
+        } else {
+          for (const axis of ['x','y','z']) {
+            const slot = slots?.get(property + '.' + axis);
+            if (slot?.owners.size && Math.abs(saved[axis]-slot.applied)<=EPSILON) target[axis] = slot.base;
+          }
+        }
+      }
+      return local.compose(position, quaternion, scale);
+    }
+    out.identity();
+    for (let n = node; n !== common; n = n.parent) out.premultiply(cleanLocal(n));
+    referenceMatrix.identity();
+    for (let n = reference; n !== common; n = n.parent) referenceMatrix.premultiply(cleanLocal(n));
+    out.premultiply(referenceMatrix.invert());
+    return true;
+  }
+
   function channelStore(name) {
     const key = String(name || '');
     if (!key) return null;
@@ -1099,7 +1147,7 @@
   }
 
   const compositor = Object.freeze({
-    applyRenderPose, captureRenderTransforms, renderPoseOwner, renderOwnsProperty, createMatrixSession,
+    applyRenderPose, captureRenderTransforms, renderPoseOwner, renderOwnsProperty, createMatrixSession, copyRelativeAnchorFrame,
     setAxis, setPosition, setQuaternion, setAbsoluteBase,
     clear, clearAll, expireStale, channelStore, createAbsoluteSession, absoluteOwner, canWriteSolvedTransform, setSolvedEuler, setSolvedEulerAxes, setSolvedQuaternion, solvedAxis, setSolvedAxis, setSolvedVector, setSolvedBase, restoreSolvedBase, applyPoseOverlay, stampPoseOverlay, releasePoseOverlay,
     getDebug() {

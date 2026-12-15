@@ -812,7 +812,7 @@ assert.match(handSource, /applyMatrix4\(rec\.calibration\.matrix\)\.multiply\(re
 assert.match(shoulderAimSource, /handModelKey === 'parrot'/, 'only the parrot hand model switches to arm-anchor aiming');
 assert.match(shoulderAimSource, /localTargetDirection\.copy\(targetDirection\)\.applyQuaternion\(inverseAuthoredQuaternion\)/, 'target direction must be solved in the authored hand-local basis');
 assert.match(shoulderAimSource, /outputQuaternion\.copy\(authoredQuaternion\)\.multiply\(localCorrectionQuaternion\)/, 'local hinge correction must right-multiply the authored hand frame');
-assert.match(shoulderAimSource, /rig\.shoulderRestWorldPoints\(side === 'left' \? 0 : 1, skinShoulderNeutral, skinShoulderLive, pixel\) && pixel\.source !== 'anatomical-fallback'/, 'hand shoulder targets ride the skinned portrait pixel like a shoulder pet');
+assert.match(shoulderAimSource, /rig\.shoulderRestWorldPoints\(side === 'left' \? 0 : 1, skinShoulderNeutral, skinShoulderLive, pixel\)/, 'both rigid and skinned hands consume the composed shoulder point');
 assert.match(shoulderAimSource, /const point = rawShoulderInParent\(side\);\s*return point \? spineLowered\(point\) : null;/, 'rigid avatars without a skinned portrait keep the analytic spine curve');
 assert.match(shoulderAimSource, /skinShoulderRest\.distanceToSquared\(pixel\.raw\) > 1e-12\)\) pixel\.owner = null;/, 'moving the undeformed shoulder anchor rebinds its source pixel');
 assert.match(shoulderAimSource, /pixel\.sampler \|\|= global\.ShoulderPetAttachmentRuntime\?\.createPerchSampler/, 'each bound shoulder pixel owns its sampler (one compiled pixel per sampler)');
@@ -1194,3 +1194,89 @@ thrownFireThroughStrike = false;
 assert.strictEqual(shoulderPoseGate.rangedWindupStrikeActive(), false, 'thrown Hold/Return must restore ordinary grip-axis targeting');
 
 console.log('procedural hands: per-pose shoulder lerp + manual/fallback shoulder points + direct sockets PASS');
+
+// Regression for portrait-only compositor tilts; exercise the real hand resolver and frame fingerprint.
+{
+  const tiltSandbox = { window: {}, console };
+  tiltSandbox.self = tiltSandbox.window;
+  vm.runInNewContext(read('docs/vendor/three/three.global.min.js'), tiltSandbox);
+  const THREE = tiltSandbox.window.THREE;
+  const coreSource = read('docs/js/rig-transform-layers.js'), aimSource = shoulderAimSource, frameSource = driverSource;
+
+  const w = {};
+  new Function('window', coreSource)(w);
+  const ledger = w.ActorRigCompositor;
+  w.ProceduralHandAttachments = { attach(_T, parent, options) {
+    return { parent, avatarRoot: options.avatarRoot, group: new THREE.Group(), speciesId: options.speciesId, gender: 'male' };
+  } };
+  w.HOBUNJI_ATTACHMENT_RIG_PROFILES = { characters: {} };
+  w.PNGPlaneAvatar = {
+    resolveSkinnedPortraitRoot: root => root.userData.neckRig ? root : null,
+    resolveSkinnedPixelWorldPosition(root, pixel, out) {
+      return root.userData.neckRig.skinnedPlane.localToWorld(out.set(pixel.x / 200 - .5, .5 - pixel.y / 200, 0));
+    }
+  };
+  new Function('window', aimSource)(w);
+  const close = (actual, expected, message) => assert.ok(actual.distanceTo(expected) < 1e-7, message);
+  for (const speciesId of ['kenkari', 'mao-ao']) for (const skinned of [true, false]) {
+    const scene = new THREE.Group(), actor = new THREE.Group(), parent = new THREE.Group(), tilt = new THREE.Group(), portrait = new THREE.Group();
+    scene.add(actor); actor.add(parent, tilt); tilt.add(portrait);
+    actor.position.set(3, 2, -4); actor.scale.set(-1.2, .8, 1.1); actor.rotation.y = .7;
+    portrait.position.y = .5;
+    portrait.userData = { portraitModelWidth: 1, portraitModelHeight: 1, sourceCanvas: { width: 200, height: 200 } };
+    if (skinned) {
+      const plane = new THREE.Group(); portrait.add(plane); portrait.userData.neckRig = { skinnedPlane: plane };
+    }
+    const frame = portrait.userData.neckRig?.skinnedPlane || portrait;
+    const left = new THREE.Vector3(-.2, .65, .025), right = new THREE.Vector3(.2, .65, .025);
+    w.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters[speciesId+'::male'] = {
+      anchors: { leftHandShoulder: { position: left }, rightHandShoulder: { position: right } }
+    };
+    scene.updateMatrixWorld(true);
+    const bind = point => frame.worldToLocal(parent.localToWorld(point.clone()));
+    const leftMaterial = bind(left), rightMaterial = bind(right);
+    const rig = w.ProceduralHandAttachments.attach(THREE, parent, { avatarRoot: portrait, speciesId });
+    const q1 = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1,0,0), .32);
+    const q2 = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,0,1), -.25);
+    ledger.setQuaternion(tilt, 'run', q1);
+    ledger.setQuaternion(tilt, 'wind', q2);
+    const undo = [];
+    assert.ok(ledger.captureRenderTransforms([tilt], 'draw', undo, false, ['quaternion']));
+    tilt.quaternion.multiply(q1);
+    const expected = point => parent.worldToLocal(frame.localToWorld(point.clone()));
+    const output = new THREE.Vector3();
+    // First bind is deliberately made while three different pose contributions are active.
+    close(rig.shoulderPositionLocal('left', output), expected(leftMaterial), speciesId+' left composed point');
+    close(rig.shoulderPositionLocal('right', output), expected(rightMaterial), speciesId+' right composed point');
+    const pixel = {}, neutral = new THREE.Vector3(), live = new THREE.Vector3();
+    assert.ok(rig.shoulderRestWorldPoints(.75, neutral, live, pixel));
+    close(live, frame.localToWorld(leftMaterial.clone().lerp(rightMaterial,.75)), 'interpolated shoulder pivot');
+    const bindCount = pixel.bindCount;
+    const cleanBodyPoint = new THREE.Vector3();
+    assert.ok(rig.copyUncomposedShoulderBodyPoint(parent,pixel,live,cleanBodyPoint));
+    close(cleanBodyPoint,left.clone().lerp(right,.75),'neutral reference excludes independent composed tilts');
+    undo.pop()();
+    ledger.clear(tilt, 'wind'); ledger.clear(tilt, 'run');
+    close(rig.shoulderPositionLocal('left', output), left, 'no drift after clear');
+    close(rig.shoulderPositionLocal('right', output), right, 'no drift after clear');
+    assert.ok(rig.shoulderRestWorldPoints(.75, neutral, live, pixel));
+    close(live, parent.localToWorld(left.clone().lerp(right,.75)), 'material coordinate restored');
+    assert.equal(pixel.bindCount, bindCount, 'tilts must not rebind');
+    actor.rotation.x = .45; actor.position.x += 4;
+    close(rig.shoulderPositionLocal('left', output), left, 'shared ancestor transform must not double-apply');
+    // The actual pre-render optimization must invalidate only on a changed input.
+    const stats = { portraitFrameResolves: 0 };
+    const fpSource = frameSource.slice(frameSource.indexOf('  function writeMatrix('), frameSource.indexOf('  function disposeSyncSentinel('));
+    const fp = new Function('avatarApi','handSyncPerf',fpSource+';return {recordPreRenderSync,unchangedSincePreRender};')(w.PNGPlaneAvatar, stats);
+    const record = { avatarRoot: portrait, rig };
+    fp.recordPreRenderSync(record, 42, null);
+    assert.ok(fp.unchangedSincePreRender(record,42,null), 'unchanged portrait skips duplicate solve');
+    ledger.setQuaternion(tilt,'late-wind',q2);
+    assert.equal(fp.unchangedSincePreRender(record,42,null),false,'independent portrait tilt must force final solve');
+    assert.equal(stats.portraitFrameResolves,1);
+    ledger.clear(tilt,'late-wind');
+    assert.ok(fp.unchangedSincePreRender(record,42,null),'rollback restores fingerprint');
+    rig.dispose();
+  }
+
+}

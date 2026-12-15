@@ -334,11 +334,21 @@
       scanState = Object.keys(shoulderAvatar).length ? 'ready' : 'no-shoulders';
     }
 
+    const anchorFrame = new THREE.Matrix4(); // Uncomposed portrait-to-hand frame, used when binding shoulder material coordinates.
+    const anchorFrameScratch = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion(), scale: new THREE.Vector3(),
+      local: new THREE.Matrix4(), referenceMatrix: new THREE.Matrix4() }; // Reused compositor scratch, never allocated by the solve.
+    function uncomposedAnchorFrame(frame) {
+      return global.ActorRigCompositor?.copyRelativeAnchorFrame?.(frame, parent, anchorFrame, anchorFrameScratch) === true;
+    }
+
     function rawShoulderInParent(side) {
       const profileShoulder = profileShoulderInParent(side); // Authored, before spine/head deformation.
       if (profileShoulder) return shoulderParent.copy(profileShoulder);
       const source = shoulderAvatar[side];
       if (!source) return null;
+      // Manual and scanned pixels are authored on the same uncomposed portrait.
+      // A late tilt must not masquerade as a change to the authored shoulder.
+      if (uncomposedAnchorFrame(avatarRoot)) return shoulderParent.copy(source).applyMatrix4(anchorFrame);
       shoulderWorld.copy(source);
       avatarRoot.updateWorldMatrix?.(true, false);
       avatarRoot.localToWorld(shoulderWorld);
@@ -358,7 +368,7 @@
       const pixel = skinShoulderPixel[side];
       // Rebind when the undeformed anchor itself moves (rig gizmo, instance anchors), not when the skin does.
       if (pixel.raw && (!readRestShoulder(side, skinShoulderRest) || skinShoulderRest.distanceToSquared(pixel.raw) > 1e-12)) pixel.owner = null;
-      if (rig.shoulderRestWorldPoints(side === 'left' ? 0 : 1, skinShoulderNeutral, skinShoulderLive, pixel) && pixel.source !== 'anatomical-fallback') {
+      if (rig.shoulderRestWorldPoints(side === 'left' ? 0 : 1, skinShoulderNeutral, skinShoulderLive, pixel)) {
         parent.updateWorldMatrix?.(true, false);
         const point = rawShoulderInParent(side); // Keeps shoulderSource current; the skin sample replaces its position.
         if (point) return parent.worldToLocal(point.copy(skinShoulderLive));
@@ -398,10 +408,24 @@
         pixel.owner=rig;pixel.percent=percent;pixel.plane=plane;pixel.flipped=flipped;
         pixel.width=width;pixel.height=height;pixel.pxW=pxW;pixel.pxH=pxH;
         pixel.x=pixel.y=null;pixel.depth=0;pixel.lastLocal=null;
+        // Bind in the compositor's uncomposed frame, even when the first
+        // resolve happens during wind, a run lean, or another render effect.
+        const rigidFrame = plane || avatarRoot;
+        pixel.rigidFrame = rigidFrame;
+        pixel.rigidLocal ||= new THREE.Vector3(); // Fixed fallback material coordinate, shared by non-skinned portraits.
+        if (uncomposedAnchorFrame(rigidFrame)) {
+          pixel.rigidLocal.copy(restLocal).applyMatrix4(anchorFrame.invert());
+          pixel.compositorBound = true;
+        } else {
+          pixel.compositorBound = false;
+        }
         pixel.bindCount=(pixel.bindCount||0)+1;
         if(plane&&width>0&&height>0&&pxW>0&&pxH>0){
-          parent.localToWorld(restSurface.copy(restLocal));
-          plane.worldToLocal(restSurface);
+          if (pixel.compositorBound) restSurface.copy(pixel.rigidLocal);
+          else {
+            parent.localToWorld(restSurface.copy(restLocal));
+            plane.worldToLocal(restSurface);
+          }
           const x=(restSurface.x/width+.5)*pxW,y=(.5-restSurface.y/height)*pxH;
           if(x>=0&&x<=pxW&&y>=0&&y<=pxH){
             // The raw hand anchors are physical coordinates. Convert once
@@ -437,8 +461,17 @@
         pixel.source='waiting-for-skin';return false;
       }
       // A genuinely rigid/legacy avatar has only its anatomical spine.
-      liveWorld.copy(spineLowered(restLocal.copy(pixel.raw)));
-      parent.localToWorld(liveWorld);
+      if (pixel.compositorBound && pixel.rigidFrame?.parent) {
+        // Use the actual composed portrait point, not the portrait's Euler
+        // angles. Only translation is passed to the arm/haft solver.
+        pixel.rigidFrame.updateWorldMatrix?.(true, false);
+        pixel.rigidFrame.localToWorld(liveWorld.copy(pixel.rigidLocal));
+        parent.worldToLocal(restLocal.copy(liveWorld));
+        parent.localToWorld(liveWorld.copy(spineLowered(restLocal)));
+      } else {
+        liveWorld.copy(spineLowered(restLocal.copy(pixel.raw)));
+        parent.localToWorld(liveWorld);
+      }
       pixel.source='anatomical-fallback';
       return true;
     };
@@ -462,6 +495,18 @@
       parent.worldToLocal(spineScratch);
       return point.copy(spineScratch);
     }
+
+    // Keep the heavy-rest neutral reference in the uncomposed body frame.
+    // Use the actual live sampled point (including neck/spine skinning), but
+    // strip the independent portrait branch transform from this reference.
+    rig.copyUncomposedShoulderBodyPoint = (body, pixel, worldPoint, out) => {
+      const frame = pixel?.rigidFrame;
+      if (!pixel?.compositorBound || !frame?.parent ||
+          !global.ActorRigCompositor?.copyRelativeAnchorFrame?.(frame, body, anchorFrame, anchorFrameScratch)) return false;
+      frame.worldToLocal(out.copy(worldPoint));
+      out.applyMatrix4(anchorFrame);
+      return true;
+    };
 
     rig.shoulderPositionLocal = (side,out) => { const point=shoulderInParent(side);return point ? out.copy(point) : null; }; // Paired poses capture the same authored/scanned shoulder the existing hand aim uses.
     rig.elbowPositionLocal = (side,out) => { const shoulder=shoulderInParent(side),socket=socketFor(side);if(!shoulder||!socket)return null;if(parrotElbowValid[side]&&aimsAtArmAnchor(side))return out.copy(parrotElbowBySide[side]);const solved=resolveElbowInParent(side,shoulder,out);if(solved?.source==='pose-authored')return out.copy(solved.elbow);return out.copy(shoulder).lerp(socket.position,.5); }; // Authored elbow or a live arm midpoint for legacy poses.
