@@ -217,7 +217,8 @@ assert.deepStrictEqual(plainAnimalRig(pingdort.groundOffsets), { large: 0.148423
 assert.deepStrictEqual(plainAnimalRig(pingdort.sizeScales), { large: { x: 3.5, y: 3.5 }, medium: { x: 1.75, y: 1.75 }, small: { x: 1, y: 1 } }, 'Pingdort scale table matches new export');
 assert.deepStrictEqual(plainAnimalRig(pingdort.sizeScalePercentages), { large: { x: 350, y: 350 }, medium: { x: 175, y: 175 }, small: { x: 100, y: 100 } }, 'Pingdort percentage controls mirror its authored size classes');
 assert.deepStrictEqual(plainAnimalRig(pingdort.saddleRule), {}, 'Pingdort neutral saddle rule is preserved from export');
-assert.strictEqual(pingdort.chatheadFrame, null, 'Pingdort has no authored chathead crop');
+const expectedPingdortChathead = { x: 0.0321, y: 0.25239999999999996, width: 0.21050000000000002, height: 0.34090000000000004, coordinateSpace: 'sprite-normalized-top-left', version: 1 }; // Exact uploaded Pingdort crop.
+assert.deepStrictEqual(plainAnimalRig(pingdort.chatheadFrame), expectedPingdortChathead, 'Pingdort uses the authored chathead crop');
 assert.strictEqual(pingdort.shoulderGripRule.authoredFixed, true, 'Pingdort fixed shoulder metadata remains intact');
 assert.strictEqual(pingdort.creatureShoulderGripDefaultVersion, 4, 'Pingdort latest exported grip-version metadata wins');
 assert.deepStrictEqual(plainAnimalRig(profiles.creatureShoulderGripDefaults.pingdort), plainAnimalRig(pingdort.anchors.shoulderGrip.position), 'runtime shoulder grip default matches Pingdort canonical rig');
@@ -295,10 +296,10 @@ for (const kind of ['pingdort', 'skeeri', 'skeeri-small', 'skeeri-medium', 'skee
   assert.deepStrictEqual(plainAnimalRig(roundTripAnimalRig[kind]), plainAnimalRig(profiles.creatures[kind]), kind + ' master guard preserves the exact newly approved profile');
 }
 vm.runInNewContext(fs.readFileSync(path.join(root, 'docs/js/animal-chathead-frame.js'), 'utf8'), sandbox, { filename: 'animal-chathead-frame.js' });
-for (const kind of ['skeeri-small', 'skeeri-medium', 'skeeri-large', 'moot']) {
+for (const kind of ['skeeri', 'skeeri-small', 'skeeri-medium', 'skeeri-large', 'moot', 'pingdort']) {
   const resolved = sandbox.window.AnimalChatheadFrame.frameForKind(kind); // Uses the real dialogue crop resolver rather than only master metadata.
   assert.strictEqual(resolved.source, 'attachment-rig-profile', kind + ' dialogue reads the canonical chathead frame');
-  assert.deepStrictEqual(plainAnimalRig(resolved.frame), kind === 'moot' ? expectedMootChathead : expectedSkeeriChathead, kind + ' dialogue crop matches the rig data');
+  assert.deepStrictEqual(plainAnimalRig(resolved.frame), kind === 'moot' ? expectedMootChathead : kind === 'pingdort' ? expectedPingdortChathead : expectedSkeeriChathead, kind + ' dialogue crop matches the rig data');
 }
 
 // Prior static Pingdort defaults must not silently replace the November 16 user export when an old Rig Coordinates autosave is imported.
@@ -322,7 +323,7 @@ assert.deepStrictEqual(plainAnimalRig(retainedPingdort.anchors.shoulderGrip.posi
 assert.deepStrictEqual(plainAnimalRig(retainedPingdort.sizeScales.large), customPingdort.sizeScales.large, 'custom Pingdort Large size survives old-default repair');
 assert.deepStrictEqual(plainAnimalRig(retainedPingdort.groundOffsets), customPingdort.groundOffsets, 'partially edited Pingdort floor table survives old-default repair');
 
-for (const kind of ['moot', 'skeeri-medium']) {
+for (const kind of ['moot', 'skeeri-medium', 'pingdort']) {
   const oldProfile = plainAnimalRig(profiles.creatures[kind]); // Old Moot or early Skeeri editors may have a null dialogue crop.
   oldProfile.chatheadFrame = null;
   const repairedProfile = guard.reconcileProfiles({ creatures: { [kind]: oldProfile } }).creatures[kind];
