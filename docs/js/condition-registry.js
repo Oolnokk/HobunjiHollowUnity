@@ -241,7 +241,7 @@
     new URL('config/weapon-discovery-rewards.js?v=20261017h2885c04', docsBase).href,
     new URL('js/weapon-discovery-rewards.js?v=20261017h2885c04', docsBase).href,
     new URL('js/weapon-trust-visits.js?v=20261213hfdaaa1c', docsBase).href,
-    new URL('js/weapon-trust-bandit-loadouts.js?v=20261127rootledootRigFey13', docsBase).href,
+    new URL('js/weapon-trust-bandit-loadouts.js?v=20261215statueRevival1', docsBase).href,
   ];
   for (const src of scripts) {
     if ([...document.scripts].some(script => script.src === src)) continue;

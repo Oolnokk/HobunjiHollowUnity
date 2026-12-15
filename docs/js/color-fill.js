@@ -4,9 +4,9 @@
 (() => {
   'use strict';
 
-  if (Number(window.ColorFill?.version) >= 10) return;
+  if (Number(window.ColorFill?.version) >= 11) return;
 
-  const VERSION = 10;
+  const VERSION = 11;
   let lastShadeFill = null; // Mobile/debug diagnostics: most recent relative-shading fill.
   const lastShadeFillByLabel = new Map(); // Used by Pixel Probe to retain named renderer passes even when later generic fills overwrite "last".
   let shadeFillSequence = 0; // Monotonic render-pass id used to distinguish a current named fill from an older one in copied diagnostics.
@@ -103,7 +103,7 @@
     for (let i = 0; i < sourceData.length; i += 4) {
       if (sourceData[i + 3] === 0) continue;
       if (mask ? !mask[i >> 2] : (predicate && !predicate(i))) continue;
-      if (isAuthoredWhite(sourceData[i], sourceData[i + 1], sourceData[i + 2])) continue;
+      if (options.includeNearWhite !== true && isAuthoredWhite(sourceData[i], sourceData[i + 1], sourceData[i + 2])) continue;
       peakValue = Math.max(peakValue, sourceValue(sourceData[i], sourceData[i + 1], sourceData[i + 2]));
       count++;
     }
@@ -137,7 +137,7 @@
     for (let i = 0; i < data.length; i += 4) {
       if (data[i + 3] === 0) continue;
       if (applyMask ? !applyMask[i >> 2] : (applyPredicate && !applyPredicate(i))) continue;
-      if (isAuthoredWhite(sourceData[i], sourceData[i + 1], sourceData[i + 2])) continue;
+      if (options.includeNearWhite !== true && isAuthoredWhite(sourceData[i], sourceData[i + 1], sourceData[i + 2])) continue;
       const sr = sourceData[i], sg = sourceData[i + 1], sb = sourceData[i + 2];
       const packed = (sr << 16) | (sg << 8) | sb;
       const slot = (Math.imul(packed, 0x9E3779B1) >>> 20) & (CACHE_SIZE - 1);

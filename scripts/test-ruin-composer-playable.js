@@ -80,7 +80,7 @@ globalThis.DevRandomRuinSimplePuzzles={
   removeFurnitureRope(rope){return ropes.delete(rope.id);},
   registerExternalProjectileTarget(target){if(!rangedRuntimeReady)return null;rangedTargets.add(target);return ()=>rangedTargets.delete(target);},
 };
-globalThis.KeyStatues={registerDispenser(_map,id,root,_puzzle,options={}){statuary.set(id,{root,feedPlinthId:options.feedPlinthId});return true;}};
+globalThis.KeyStatues={registerDispenser(_map,id,root,_puzzle,options={}){statuary.set(id,{root,feedPlinthId:options.feedPlinthId,statueVisual:options.statueVisual});return true;}};
 const burdens=new Map(),rewardChests=[]; // Tracks the optional physical Shattercask source and its reward chest.
 globalThis.Shattercasks={
   registerHangingBurden(options){const burden={...options,exploded:false};burdens.set(burden.id,burden);return burden;},
@@ -147,6 +147,7 @@ const mkTile=walkable=>({type:walkable?'grass':'rock'});
   assert.equal(statuary.size,1,'Key Statue mount is registered with the live factory');
   assert.equal(wing.feedPlinthId,composition.records.find(r=>r.piece==='plinth').id,'the composer publishes its own defense plinth as the statue destination');
   assert.equal([...statuary.values()][0].feedPlinthId,wing.feedPlinthId,'the dispenser always feeds its own Key Statue plinth');
+  assert.equal([...statuary.values()][0].statueVisual,'harlyaoGhostArmy','composed defense statue uses the army carving');
   assert.equal(encounters.size,1,'defence spawners create exactly one live encounter');
   const enc=[...encounters.values()][0];
   assert(enc.spawners.every(s=>s.x>3+12.9 && s.z>=24),'enemy spawners are translated into world coordinates');
@@ -194,6 +195,7 @@ const mkTile=walkable=>({type:walkable?'grass':'rock'});
   assert(offering&&offering[1].group.userData.furniturePuzzle.requiredBurdenKind==='keyStatue');
   const feed=[...statuary.entries()].find(([id])=>id.startsWith('composed_offering_')&&id.endsWith('_dispenser')); // The bonus plinth owns a different statue source from the defense.
   assert(feed&&feed[1].feedPlinthId===offering[0],'the short plinth is fed by its own replaceable dispenser');
+  assert.equal(feed[1].statueVisual,'harlyaoGhostArmy','short offering puzzle uses the same army carving');
   assert(bonus.controls.some(control=>control.kind==='composed-offering-dispenser'),'the dispenser is accessible from the normal world interaction list');
   assert.equal(rewardChests.at(-1).group.visible,false,'reward starts genuinely hidden');
   assert.notEqual(offering[1].record.encounterDrivenPress,true,'optional ordinary offering retains its authored animation clock');

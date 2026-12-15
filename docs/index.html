@@ -335,12 +335,12 @@
   <script src="config/config.js?v=20261214constitutionAudit2"></script>
   <script src="config/scratchbones-config.js?v=20261215reactableStagger1"></script>
   <!-- Canonical source-art color fill math shared by portraits, creatures, weaving, tools, terrain, and item sprites. -->
-  <script src="js/color-fill.js?v=20261211hd4123d6"></script>
-  <script src="js/gpu-color-fill.js?v=20261211gpu1"></script>
+  <script src="js/color-fill.js?v=20261215statueRevival1"></script>
+  <script src="js/gpu-color-fill.js?v=20261215statueRevival1"></script>
   <!-- Shared frame-budget yield for long async pixel jobs (clothing weaving, creature genetics). -->
-  <script src="js/pixel-work-yield.js?v=20261214constitutionAudit2"></script>
+  <script src="js/pixel-work-yield.js?v=20261215statueRevival1"></script>
   <script src="js/tool-metal-recolor.js?v=20261210statusVfxAudit3"></script>
-  <script src="js/metal-armor-system.js?v=20261213hf1607bf"></script>
+  <script src="js/metal-armor-system.js?v=20261215statueRevival1"></script>
   <script src="config/colors/config.js?v=20261214constitutionAudit2"></script>
   <script src="config/attachment-rig-profiles.js?v=20261215mootGrip27"></script>
   <link rel="stylesheet" href="style.css?v=20261213patinaFlaskAudit5">
@@ -441,7 +441,7 @@
   <script src="js/roadside-koma-hedges.js?v=20261105koma1"></script> <!-- Path-adjacent shrub row detection, separate from general foliage. -->
   <script src="js/dungeon-door-ice-coverage.js?v=20261103doorice1"></script>
   <!-- Procedural furniture (replaces GLB-based furniture rendering) -->
-  <script src="js/procedural-furniture.js?v=20261213patinaFlaskAudit5"></script>
+  <script src="js/procedural-furniture.js?v=20261215sharedCarving1"></script>
   <script src="js/furniture-puzzle-properties.js?v=20261129jailAudit2"></script>
   <script src="js/game-feel.js?v=20261211attackTimingAudit4"></script> <!-- Camera shake, hit-stop, hurt flash, puzzle-solve chime and reveal shot. -->
   <script src="js/auto-target-cycle.js?v=20261214directionalHudMerge3"></script> <!-- Lock-on target cycling order; game.js cycleAutoTarget calls it. -->
@@ -456,7 +456,10 @@
   <script src="js/furniture-table-system.js?v=20261210h15fbfb7"></script>
   <script src="js/furniture-surface-png-runtime.js?v=20261213patinaFlaskAudit5"></script> <!-- Opt-in per-face PNG tiling, alpha padding and opacity from Furniture Editor. -->
   <script src="js/furniture-tile-span.js?v=20261114vertical1"></script> <!-- Shared, on-demand rigid ends + surface-rooted elastic middle. -->
-  <script src="js/authored-furniture-runtime.js?v=20261213patinaFlaskAudit5"></script>
+  <script src="js/authored-furniture-runtime.js?v=20261215statueRevival1"></script>
+  <script src="js/statue-native-avatar.js?v=20261215statueHandSpecies2"></script>
+  <script src="js/statue-rig-snapshot.js?v=20261215sharedCarving1"></script>
+  <script src="js/statue-carving.js?v=20261215sharedCarving1"></script>
   <!-- Preserve authored sign decals when house fixtures render at town load. -->
   <script src="js/ruin-emblem.js?v=20261108emblem1"></script>
   <script src="js/furniture-decal-ink.js?v=20261206h62071f9"></script> <!-- Alpha-only recolor + glow shared with the furniture editor. -->
@@ -498,7 +501,7 @@
   <!-- Shared condition-axis schema/evaluators (window.ConditionRegistry) —
        single source of truth for the dialogue system's and the Loot & Shop
        system's condition gating, also loaded by their respective dev tools. -->
-  <script src="js/condition-registry.js?v=20261213h8f50a63"></script>
+  <script src="js/condition-registry.js?v=20261215statueRevival1"></script>
   <!-- Optional local-folder save mirror (window.LocalSaveFolder) — self-contained,
        only reads/writes the same hobunjiSaveMeta localStorage key onboarding.js/
        game.js already use. See docs/js/local-save-folder.js.
@@ -1113,9 +1116,9 @@
   <script src="js/room-plan.js?v=1"></script>
   <script src="js/ruin-composer.js?v=20261210hd8caeb7"></script> <!-- Builds whole rooms from goals: archetype -> focal-first solving -> claims ledger -> furniture records + encounter -->
   <script src="js/ruin-encounters.js?v=20261214repeatBombAudit3"></script> <!-- Encounter runtime: pillar spawners, demolitionists planting at a statue -->
-  <script src="js/ruin-composer-playable.js?v=20261210ha1680ec"></script> <!-- Materializes composed trials in playable V50 ruins (authored fixtures, chasm collision and encounters). -->
-  <script src="js/key-statue-figures.js?v=20261122keyghostAudit2"></script> <!-- Tzizkhanash stone Ghost Army soldier render, while KeyStatues owns carrying/press/respawn. -->
-  <script src="js/key-statues.js?v=20261122keyghostAudit2"></script>
+  <script src="js/ruin-composer-playable.js?v=20261215ruinArmyStatues1"></script> <!-- Materializes composed trials in playable V50 ruins (authored fixtures, chasm collision and encounters). -->
+  <script src="js/key-statue-figures.js?v=20261215sharedCarving1"></script> <!-- Tzizkhanash stone Ghost Army soldier render, while KeyStatues owns carrying/press/respawn. -->
+  <script src="js/key-statues.js?v=20261215ruinArmyStatues1"></script>
   <script src="js/dungeon-fire.js?v=20261213tribalAudit2"></script>
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="wilderness-ruin-sites"></script> <!-- Tothal locales, cache and persistent authored Lich entrances in original load order. -->
   <script src="js/zone-den-totem-features.js?v=20261210denMoteAudit2"></script>
@@ -2656,7 +2659,7 @@
               <div class="settings-name">Editor Hub</div>
               <div class="settings-desc">Map Builder, Town Editor, NPC tools, Wall Builder</div>
             </div>
-            <a href="tools/index.html?v=20261215loreRebase1" target="_blank" style="font-size:12px;padding:6px 10px;background:rgba(106,167,255,.14);border:1px solid rgba(106,167,255,.3);border-radius:8px;color:#6aa7ff;text-decoration:none;white-space:nowrap;align-self:center">Open Tools ↗</a>
+            <a href="tools/index.html?v=20261215statueLoreMerge1" target="_blank" style="font-size:12px;padding:6px 10px;background:rgba(106,167,255,.14);border:1px solid rgba(106,167,255,.3);border-radius:8px;color:#6aa7ff;text-decoration:none;white-space:nowrap;align-self:center">Open Tools ↗</a>
           </div>
           <label data-dev-only class="settings-row">
             <div class="settings-label">
