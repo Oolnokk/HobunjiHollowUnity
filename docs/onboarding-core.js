@@ -2062,7 +2062,7 @@
           pick: 'pickshovel_nativeCopper',
           harpoon: 'fishingspear_nativeCopper',
           weapon: 'hatchet_nativeCopper', // Fallback; the creator's preview weapon selection may replace this.
-          ranged: 'fishingspear_nativeCopper', // The Fishing Spear also supports the thrown-weapon role.
+          // Leave ranged unassigned here; game boot grants and equips the existing starter Crossbow.
           instrument: 'flute',
         },
         instrumentPatternLoadout: {}, // This character starts with independent instrument slots, filled lazily from legacy/default patterns.
