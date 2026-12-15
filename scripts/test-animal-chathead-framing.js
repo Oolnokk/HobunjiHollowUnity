@@ -125,7 +125,7 @@ assert(clamped.x >= 0 && clamped.y >= 0 && clamped.x + clamped.width <= 1.000001
 
 const editorPreviewFunction = authorSource.match(/function effectiveAnimalChatheadFrameV1543\(actor\) \{[\s\S]*?\n\}/); // Extracts the real shipped Rig Coordinates preview resolver to exercise it without a browser.
 assert(editorPreviewFunction, 'Rig Coordinates must retain the animal-frame preview resolver');
-const mediumFrame = { x: 0.6611149088541667, y: 0.24899449865398673, width: 0.04, height: 0.04 }; // Authored Medium Skeeri frame expected for both variants.
+const mediumFrame = { x: 0, y: 0.13237000154200135, width: 0.3375181046139375, height: 0.5090111136492306 }; // Authored Medium Skeeri frame expected for both variants.
 const editorRigProfiles = { creatures: { 'skeeri-medium': { chatheadFrame: mediumFrame } } }; // Simulates the live editor library, not only the static game master.
 const editorPreview = vm.runInNewContext('(' + editorPreviewFunction[0] + ')', {
   window: sandbox.window,
