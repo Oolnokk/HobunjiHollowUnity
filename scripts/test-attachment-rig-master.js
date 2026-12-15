@@ -190,7 +190,7 @@ for (const kind of ['drenkirra', 'grehlr', 'gar-wolf', 'dabinggi-hound', 'uumkao
 
 
 // November 16 export and November 24 Voorg-ass grip-only update: animal-only updates. Character/NPC anatomy and posterior data from the same export are deliberately excluded.
-const novemberAnimalAuthoring = {"gar-wolf":{"grip":{"x":0.01,"y":-0.14097888312228624,"z":0.07486897921502367},"small":{"x":0.28,"y":0.34}},"dabinggi-hound":{"grip":{"x":-0.16036566987282258,"y":-0.12636677592420467,"z":0.12410100452746164},"small":{"x":0.35,"y":0.35}},"drenkirra":{"grip":{"x":-0.0036970156287619823,"y":-0.11914729549653388,"z":0.09707381568917758},"small":{"x":0.9,"y":0.9}},"puktuk":{"grip":{"x":0,"y":-0.257,"z":0.034273761545456985},"small":{"x":0.28,"y":0.28}},"voorg-ass":{"grip":{"x":0,"y":-0.27834423457602814,"z":0.051543592657975104},"small":{"x":0.34,"y":0.34}},"nelk":{"grip":{"x":0.05838103969211583,"y":-0.06616055534830413,"z":0.05330590874914502},"small":{"x":0.44,"y":0.44}},"nazgraku":{"grip":{"x":-0.010120303229480966,"y":-0.112,"z":0.04704726667943677},"small":{"x":0.5,"y":0.5}},"uumkaoii":{"grip":{"x":0,"y":-0.2057328849409156,"z":-0.004605298975405354},"small":{"x":0.24,"y":0.24}},"moot":{"grip":{"x":0,"y":-0.09985368986154525,"z":0.1},"small":{"x":0.3,"y":0.3},"saddle":{"x":0,"y":0.1892393302917481,"z":0.02},"large":{"x":1,"y":1},"medium":{"x":0.67,"y":0.67}}}; // Exact approved creature shoulders and Small sizes from the supplied rig JSON.
+const novemberAnimalAuthoring = {"gar-wolf":{"grip":{"x":0.01,"y":-0.14097888312228624,"z":0.07486897921502367},"small":{"x":0.28,"y":0.34}},"dabinggi-hound":{"grip":{"x":-0.16036566987282258,"y":-0.12636677592420467,"z":0.12410100452746164},"small":{"x":0.35,"y":0.35}},"drenkirra":{"grip":{"x":-0.0036970156287619823,"y":-0.11914729549653388,"z":0.09707381568917758},"small":{"x":0.9,"y":0.9}},"puktuk":{"grip":{"x":0,"y":-0.257,"z":0.034273761545456985},"small":{"x":0.28,"y":0.28}},"voorg-ass":{"grip":{"x":0,"y":-0.27834423457602814,"z":0.051543592657975104},"small":{"x":0.34,"y":0.34}},"nelk":{"grip":{"x":0.05838103969211583,"y":-0.06616055534830413,"z":0.05330590874914502},"small":{"x":0.44,"y":0.44}},"nazgraku":{"grip":{"x":-0.010120303229480966,"y":-0.112,"z":0.04704726667943677},"small":{"x":0.5,"y":0.5}},"uumkaoii":{"grip":{"x":0,"y":-0.2057328849409156,"z":-0.004605298975405354},"small":{"x":0.24,"y":0.24}},"moot":{"grip":{"x":-0.025089981086965647,"y":-0.15385265003054222,"z":0.0024621607195501813},"small":{"x":0.27,"y":0.27},"saddle":{"x":0,"y":0.1892393302917481,"z":0.02},"large":{"x":1,"y":1},"medium":{"x":0.67,"y":0.67}}}; // Exact approved creature shoulders and Small sizes from the supplied rig JSON.
 for (const [kind, expected] of Object.entries(novemberAnimalAuthoring)) {
   const animal = profiles.creatures[kind]; // Checks shared gameplay defaults used by Animation Author, without replacing any character fields.
   assert(animal, kind + ' must be present in canonical runtime rig profiles');
@@ -295,6 +295,16 @@ const mootScaleImport = plainAnimalRig(profiles.creatures.moot); // Regression: 
 mootScaleImport.sizeScalePercentages.medium = { x: 75, y: 75 };
 const reconcileMootScales = candidate => plainAnimalRig(guard.reconcileProfiles({ creatures: { moot: candidate } }).creatures.moot);
 const correctedMoot = reconcileMootScales(mootScaleImport);
+const oldMootGrip = plainAnimalRig(profiles.creatures.moot);
+oldMootGrip.anchors.shoulderGrip.position = { x: 0, y: -0.09985368986154525, z: 0.1 };
+oldMootGrip.anchors.shoulderGrip.rotationDeg.y = -42;
+oldMootGrip.anchors.shoulderGrip.scale.x = .9;
+const migratedMootGrip = reconcileMootScales(oldMootGrip).anchors.shoulderGrip;
+assert.deepStrictEqual(migratedMootGrip.position, plainAnimalRig(profiles.creatures.moot.anchors.shoulderGrip.position));
+assert.equal(migratedMootGrip.rotationDeg.y, -42, 'custom Moot rotation survives stock position migration');
+assert.equal(migratedMootGrip.scale.x, .9, 'custom Moot scale survives stock position migration');
+oldMootGrip.anchors.shoulderGrip.position.x = .02;
+assert.deepStrictEqual(reconcileMootScales(oldMootGrip).anchors.shoulderGrip, oldMootGrip.anchors.shoulderGrip);
 assert.deepStrictEqual(correctedMoot.sizeScales.medium, { x: .67, y: .67 });
 assert.deepStrictEqual(correctedMoot.sizeScalePercentages.medium, { x: 67, y: 67 });
 mootScaleImport.sizeScales.medium = { x: .75, y: .75 };
@@ -367,7 +377,7 @@ lastStockGrehlr.sizeScalePercentages.small = { x: 30, y: 30 };
 assert.deepStrictEqual(reconcileGrehlr(lastStockGrehlr), plainAnimalRig(profiles.creatures.grehlr), 'last Grehlr stock grip and size migrate together');
 assert.deepStrictEqual(plainAnimalRig(profiles.creatures.grehlr.sizeScales.small), { x: 0.25, y: 0.25 });
 assert.deepStrictEqual(plainAnimalRig(profiles.creatures.grehlr.sizeScalePercentages.small), { x: 25, y: 25 });
-for (const [kind, stale, expected] of [['grehlr', .2, .25], ['grehlr', .3, .25], ['moot', .35, .3]]) {
+for (const [kind, stale, expected] of [['grehlr', .2, .25], ['grehlr', .3, .25], ['moot', .35, .27], ['moot', .3, .27]]) {
   const candidate = plainAnimalRig(profiles.creatures[kind]); // Existing saved stock row; only the changed class may migrate.
   candidate.sizeScales.small = { x: stale, y: stale };
   candidate.sizeScalePercentages.small = { x: stale * 100, y: stale * 100 };
