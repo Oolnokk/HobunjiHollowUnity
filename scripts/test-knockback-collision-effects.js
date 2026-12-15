@@ -30,7 +30,11 @@ const sweptMoveSource = fs.readFileSync('docs/js/swept-move.js', 'utf8'); // swe
 assert.match(gameSource, /const sweptMove = window\.SweptMove\.sweptMove;/, 'game.js must keep using the extracted shared swept move');
 assert.match(sweptMoveSource, /function sweptMove\([^)]*stopOnBlock = false\)[\s\S]{0,1800}blockedAt/,
   'shared swept collision can stop forced movement at the first rejected position and expose that impact point');
-assert.match(gameSource, /function sweepKnockbackMotion[\s\S]{0,1800}tryStartKnockbackLedgeTransit/,
+const sweepStart = gameSource.indexOf('function sweepKnockbackMotion('); // Shared forced-motion sweep, including trap and fire interception.
+const sweepEnd = gameSource.indexOf('function beginKnockbackLedgeFall(', sweepStart);
+assert(sweepStart >= 0 && sweepEnd > sweepStart, 'shared forced-motion sweep is present');
+const knockbackSweepSource = gameSource.slice(sweepStart, sweepEnd); // Scope checks to the actual function, independent of added collision handlers.
+assert.match(knockbackSweepSource, /sweptMove\([\s\S]*?if \(!air && \(swept\.blockedX \|\| swept\.blockedY\)\)[\s\S]*?tryStartKnockbackLedgeTransit\(/,
   'forced knockback owns a shared ledge-aware sweep before ordinary collision resolution');
 const airborneOccupancy = gameSource.slice(gameSource.indexOf('function knockbackAirborneCanOccupyAt'), gameSource.indexOf('function tryStartKnockbackLedgeTransit'));
 assert.match(airborneOccupancy, /obstacleSurfaceY >= originSurfaceY/,
