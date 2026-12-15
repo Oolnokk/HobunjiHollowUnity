@@ -4002,6 +4002,9 @@
         return true;
       }
 
+      function stopKnockbackAtTrap(tactics,entity,accepted) {
+        return tactics.interceptKnockback(entity,accepted.x,accepted.y)?{x:entity.x,y:entity.y,trapCaptured:true}:accepted;
+      }
       function sweepKnockbackMotion(entity, desiredX, desiredY, radiusPx, velocityX, velocityY, ordinaryCanOccupy, trapSweep=false) {
         const air = entity?._knockbackLedgeAir;
         const skeeriY = entity?.isRuinSkeeri ? entity.shaftSupportY : null; // Own story, not the player's.
@@ -4016,10 +4019,9 @@
         const fireHazards = window.BurningEntityHazards; // Fire contacts must preempt a future ledge transition if a burning body lies before that edge.
         const hazardWorld = { area: currentArea, player, hostileObjects, companionObjects, animalObjects, corpseObjects }; // Shared by the ground and airborne sweep probes.
         const trapTactics=trapSweep&&!air&&window.BattleTactics?.hasTrap?.()?window.BattleTactics:null; // Only hostile forced-motion owners opt in; no player or companion sweep cost.
-        const stopAtTrap=accepted=>trapTactics?.interceptKnockback(entity,accepted.x,accepted.y)?{x:entity.x,y:entity.y,trapCaptured:true}:accepted; // Earlier trap contact must win before any later ledge or obstacle.
         if (!air && (swept.blockedX || swept.blockedY)) {
           const beforeLedge = fireHazards?.resolveSweptImpact?.(entity, desiredX, desiredY, radiusPx, TILE, hazardWorld, swept);
-          if(trapTactics){const contact=stopAtTrap(beforeLedge||swept);if(contact.trapCaptured)return contact;}
+          if(trapTactics){const contact=stopKnockbackAtTrap(trapTactics,entity,beforeLedge||swept);if(contact.trapCaptured)return contact;}
           if (beforeLedge?.knockbackDescriptorOverride?.fireHazard === true) return beforeLedge; // Never start a ledge fall after an earlier fire impact.
           if (Number.isFinite(skeeriY)) return swept; // Flat terrain ledge transit cannot override a height-aware Skeeri collision.
           if (tryStartKnockbackLedgeTransit(entity, swept, radiusPx, velocityX, velocityY)) {
@@ -4036,7 +4038,7 @@
         // Ordinary walking remains non-solid to other actors. Only a forced shove into
         // an actively burning actor or corpse acquires the shared Fire Hazard impact profile.
         const accepted=fireHazards?.resolveSweptImpact?.(entity, desiredX, desiredY, radiusPx, TILE, hazardWorld, swept) || swept;
-        return trapTactics&&!entity._knockbackLedgeAir?stopAtTrap(accepted):accepted;
+        return trapTactics&&!entity._knockbackLedgeAir?stopKnockbackAtTrap(trapTactics,entity,accepted):accepted;
       }
 
       function beginKnockbackLedgeFall(entity) {
