@@ -62,7 +62,7 @@ const gearBoot = between(
 ); // Executes equipment restore, explicit empty slots, and legacy starter defaults as shipped.
 
 function restoredGear(savedSlots, gearOverrides = {}) {
-  const slots = { hoe: null, shovel: null, axe: null, pick: null, weapon: null,
+  const slots = { hoe: null, shovel: null, axe: null, pick: null, harpoon: null, weapon: null,
     ranged: null, instrument: null, whistle: null, adventuring: null }; // Nulls reproduce the live slot map before character hydration.
   const gearInventory = {
     tools: { hoe_nativeCopper: true, bronzehoe: true, pickshovel_nativeCopper: true,
@@ -75,10 +75,29 @@ function restoredGear(savedSlots, gearOverrides = {}) {
   return context;
 }
 
+const onboarding = fs.readFileSync('docs/onboarding-core.js', 'utf8'); // Read the actual new-character record, not a duplicate default.
+const starterSlotsMatch = onboarding.match(/equipmentSlots:\s*(\{[^}]*\binstrument: 'flute'[^}]*\})/);
+assert(starterSlotsMatch, 'new-character equipment map exists');
+const starterSlots = vm.runInNewContext('(' + starterSlotsMatch[1] + ')'); // Evaluate the shipped assignment literal.
+const starterToolsMatch = onboarding.match(/\btools:\s*(\{[^}]*hoe_nativeCopper: true[^}]*\})/); // Read the creator's owned starter kit.
+assert(starterToolsMatch, 'new-character tool inventory exists');
+const starterTools = vm.runInNewContext('(' + starterToolsMatch[1] + ')');
+delete starterTools.fishingmace_nativeCopper; // The existing friendship gate removes this item for new characters.
+const freshGear = restoredGear(starterSlots, { tools: starterTools, whistles: [] }); // The real boot restore must retain the creator's assignments.
+const expectedStarterSlots = { hoe: 'hoe_nativeCopper', shovel: 'pickshovel_nativeCopper',
+  axe: 'hatchet_nativeCopper', pick: 'pickshovel_nativeCopper', harpoon: 'fishingspear_nativeCopper',
+  weapon: 'hatchet_nativeCopper', ranged: 'fishingspear_nativeCopper', instrument: 'flute' };
+for (const [slot, key] of Object.entries(expectedStarterSlots)) {
+  assert.equal(starterSlots[slot], key, slot + ' assigned by character creation');
+  assert.equal(freshGear.equipmentSlots[slot], key, slot + ' survives first boot');
+}
+assert.equal(restoredGear({ ...starterSlots, weapon: 'hoe_nativeCopper' }, { tools: starterTools, whistles: [] }).equipmentSlots.weapon,
+  'hoe_nativeCopper', 'creator preview weapon choice takes precedence over default weapon');
+
 const intentionallyEmpty = restoredGear({
-  hoe: null, shovel: null, weapon: null, ranged: null, whistle: null, instrument: null,
+  hoe: null, shovel: null, axe: null, pick: null, harpoon: null, weapon: null, ranged: null, whistle: null, instrument: null,
 });
-for (const slot of ['hoe', 'shovel', 'weapon', 'ranged', 'whistle', 'instrument']) {
+for (const slot of ['hoe', 'shovel', 'axe', 'pick', 'harpoon', 'weapon', 'ranged', 'whistle', 'instrument']) {
   assert.equal(intentionallyEmpty.equipmentSlots[slot], null, slot + ' explicitly empty remains empty after reload');
 }
 assert.equal(intentionallyEmpty.equipmentSlots.adventuring, 'torch', 'separate authored torch gateway default remains');
