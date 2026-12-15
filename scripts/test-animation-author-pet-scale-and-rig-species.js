@@ -136,7 +136,7 @@ const resetStart = author.indexOf('function resetCanonicalCharacterShoulderPerch
 const resetEnd = author.indexOf('const baseResetAttachmentRigAnchorToRepositoryDefaultV1524', resetStart);
 assert.ok(resetStart > 0 && resetEnd > resetStart, 'author should expose the canonical reset implementation');
 const master = {
-  anchors: { shoulderPerch: { position: { x: -0.2, y: 0.6, z: 0 }, rotationDeg: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 } } },
+  anchors: { shoulderPerch: { position: { x: -0.2, y: 0.6, z: 0 }, rotationDeg: { x: 0, y: 0, z: 0 }, scale: { x: 1.25, y: 1.25, z: 1.25 } } },
   shoulderPerchRule: { authoredFixed: true, source: 'latest-master' },
 }; // Deliberately differs from the superseded V15.23 fallback value.
 const live = {
@@ -160,11 +160,11 @@ const didReset = vm.runInNewContext(author.slice(resetStart, resetEnd) + '\nrese
 assert.equal(didReset, true, 'character shoulder reset should succeed');
 assert.equal(live.anchors.shoulderPerch.position.x, -0.2, 'reset must use current canonical master X, not the stale pre-master X');
 assert.equal(live.anchors.shoulderPerch.position.y, 0.6, 'reset must restore the current canonical Y');
-assert.equal(live.anchors.shoulderPerch.scale.x, 1, 'reset must clear the authored pet scale');
-assert.equal(live.anchors.shoulderPerch.scale.y, 1, 'reset must restore uniform Y scale');
-assert.equal(live.anchors.shoulderPerch.scale.z, 1, 'reset must restore uniform Z scale');
+assert.equal(live.anchors.shoulderPerch.scale.x, 1.25, 'reset must restore the repository-authored pet scale');
+assert.equal(live.anchors.shoulderPerch.scale.y, 1.25, 'reset must restore uniform Y scale');
+assert.equal(live.anchors.shoulderPerch.scale.z, 1.25, 'reset must restore uniform Z scale');
 assert.equal(resetActor.rigAnchors.shoulderPerch.applied.position.x, -0.2, 'live preview pivot should match saved reset anchor');
-assert.equal(master.anchors.shoulderPerch.scale.x, 1, 'the shared canonical master must never be mutated');
+assert.equal(master.anchors.shoulderPerch.scale.x, 1.25, 'the shared canonical master must never be mutated');
 assert.equal(live.shoulderPerchRule.recalculateOnPreview, false, 'legacy auto placement must not overwrite reset');
 
 assert.match(author, /applyCreatureSizeClass\(creature, 'small'/, 'pet size genetics remain intact');
