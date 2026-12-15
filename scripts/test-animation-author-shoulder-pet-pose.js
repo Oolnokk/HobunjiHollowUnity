@@ -218,6 +218,63 @@ async function runTest() {
   assert.equal(failure.status().error, null, 'a successful retry clears the mobile-visible error');
   assert.equal(failureSource.frontPlane.visible, false, 'the recovered posed art becomes visible');
   failure.dispose();
+
+  // Use the shipped gameplay eligibility predicate; stub only the expensive raster
+  // and mesh operations to verify the editor's ordering and actual warp binding.
+  const warpWindow = {};
+  new Function('window', fs.readFileSync('docs/js/baby-animal-head-warp.js', 'utf8'))(warpWindow);
+  const warpEvents = [], mapping = { sourceAt() {}, destinationFor() {} };
+  const warpedCanvases = new WeakSet();
+  window.BabyAnimalHeadWarp = {
+    isSmallSizeVariantPet: warpWindow.BabyAnimalHeadWarp.isSmallSizeVariantPet,
+    maskModeForKind: () => 'idle-alpha', scaleForKind: () => 1.43,
+    shorteningForKind: () => 0, abdomenForKind: () => ({ enabled: true, scale: 1.15 }),
+    async ensureIdleMask(kind, idle) { warpEvents.push('mask:' + idle.tag); return {}; },
+    applyToCanvas(canvas, kind) {
+      warpEvents.push('warp:' + canvas.tag);
+      const output = makeCanvas(canvas.tag + ':baby'); warpedCanvases.add(output); return output;
+    },
+    rigWarpForCanvas: canvas => warpedCanvases.has(canvas) ? mapping : null,
+  };
+  const baseBuilder = window.PNGPlaneAvatar.buildAnimalPlaneAvatarModel;
+  window.PNGPlaneAvatar.buildAnimalPlaneAvatarModel = (...args) => {
+    const avatar = baseBuilder(...args);
+    avatar.setAnimalSpriteWarp = value => { avatar.spriteWarp = value; warpEvents.push('bind'); };
+    return avatar;
+  };
+  const small = { sizeClass: 'small' };
+  for (const kind of ['drenkirra', 'pingdort', 'skeeri', 'skeeri-small', 'unknown']) {
+    assert.equal(moduleApi.babyPoseFor(kind, small), false, kind + ' does not receive a genetic Small baby warp');
+  }
+  assert.equal(moduleApi.babyPoseFor('moot', { sizeClass: 'medium' }), false);
+  assert.equal(moduleApi.babyPoseFor('moot', small), true);
+  const baby = moduleApi.create({ kind: 'moot', genotype: small, THREE: {}, sourceAvatar: fakeAvatar(),
+    modelWidth: 1, modelHeight: 1, actorName: 'BabyMoot' });
+  await baby.setPose('perched');
+  assert.deepEqual(warpEvents, ['mask:moot/idle', 'warp:moot/idle', 'bind']);
+  assert.equal(builds.at(-1).avatar.spriteWarp, mapping);
+  assert.match(builds.at(-1).url, /moot\/idle:baby$/);
+  assert.equal(baby.status().babyPose, true);
+  await baby.setPose('source');
+  await baby.setPose('perched');
+  assert.equal(warpEvents.length, 3, 'cached baby art is reused when switching comparison poses');
+  baby.dispose();
+  warpEvents.length = 0;
+  const babySplit = moduleApi.create({kind: 'grehlr', genotype: small, THREE: {}, sourceAvatar: fakeAvatar(),
+    modelWidth: 1, modelHeight: 1, actorName: 'BabyGrehlr'});
+  await babySplit.setPose('perched');
+  assert.deepEqual(warpEvents, ['mask:grehlr/idle', 'warp:grehlr/idle', 'warp:grehlr/run1', 'bind']);
+  assert.equal(builds.at(-1).avatar.overlay.drawn[0], 'grehlr/idle:baby', 'warp before clipping the foreground');
+  assert.equal(builds.at(-1).avatar.spriteWarp, mapping, 'split clipping must not discard the texture mapping');
+  babySplit.dispose();
+  const babyOnly = moduleApi.create({kind: 'nelk', genotype: small, THREE: {}, sourceAvatar: fakeAvatar(),
+    modelWidth: 1, modelHeight: 1, actorName: 'BabyNelk'});
+  assert(babyOnly, 'eligible shoulder animals without a spline still use baby proportions');
+  await babyOnly.setPose('perched');
+  assert.equal(babyOnly.status().hasPose, true);
+  assert.equal(babyOnly.status().hasSpline, false);
+  assert.equal(builds.at(-1).avatar.spriteWarp, mapping);
+  babyOnly.dispose();
 }
 
 module.exports = { runTest };
