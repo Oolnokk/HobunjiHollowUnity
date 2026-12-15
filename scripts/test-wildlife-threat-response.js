@@ -240,12 +240,19 @@ assert(page.indexOf('wildlife-threat-response.js') < page.indexOf('wildlife-food
 const combatStart = game.indexOf("          } else if (c.state === 'patrol-chase') {");
 const combatEnd = game.indexOf("          } else if (c.state === 'searching') {", combatStart);
 assert(combatStart >= 0 && combatEnd > combatStart);
-const runCombat = new vm.Script("if (false) {" + game.slice(combatStart, combatEnd) + "}");
+const pursuitStart = game.indexOf('      function runningChargeCanCommit('); // Load the same runtime helpers used by the extracted branch.
+const pursuitEnd = game.indexOf('      function moveCreatureToward(', pursuitStart);
+assert(pursuitStart >= 0 && pursuitEnd > pursuitStart);
+const runCombat = new vm.Script(game.slice(pursuitStart, pursuitEnd) + "\nif (false) {" + game.slice(combatStart, combatEnd) + "}");
 const strikes = [];
 W.WildlifeSpawn = { applyWildlifeSkirmishDamage: (c, target) => strikes.push([c, target, 'skirmish']) };
 W.VoorgAssRearKick = { isVoorgAss: c => R.speciesOf(c) === 'voorg-ass' };
 Object.assign(W.Combat.animalAttacks, {
   isBusy: () => false,
+  tryWildlifeCharge(c, target, distance) { // Record the real dispatch seam instead of falling back to an impossible generic bite.
+    if (!c.def.acceleratingCharge || distance > c.def.chargeEngageRangePx || c.attackCooldownT > 0) return false;
+    strikes.push([c, target, 'guardCharge']); return true;
+  },
   fundSpecialBase: (_c, _name, attack) => attack,
   start(c, name, attack) { strikes.push([c, attack.target, name]); return true; },
 });
@@ -258,6 +265,7 @@ for (const kind of ['moot', 'voorg-ass-herd-mother']) {
   assert.equal(herd.targetCreature, wolf);
   R.update(herd, .3, [wolf], [], blocked);
   assert.equal(herd.state, 'patrol-chase', 'next predator scan leaves time to strike');
+  herd.def = speciesDefs[kind]; // Use the same registered definition on the actor and the branch.
   herd.stamina = 100;
   herd.attackCooldownT = 0;
   runCombat.runInNewContext({
@@ -265,7 +273,7 @@ for (const kind of ['moot', 'voorg-ass-herd-mother']) {
     entityDt: .1, isCreatureSwimming: () => false, moveCreatureToward: () => false, travelCreatureToward: () => false,
     moving: false, aimAngle: 0,
   });
-  assert.deepEqual(strikes.pop(), [herd, wolf, kind === 'moot' ? 'skirmish' : 'rearKick']);
+  assert.deepEqual(strikes.pop(), [herd, wolf, kind === 'moot' ? 'guardCharge' : 'rearKick']);
   clock += 1300;
   R.update(herd, .3, [wolf], [], ctx);
   assert(R.tickPanic(herd, .1, { ...ctx, canOccupyAt: (x, y) => y > 25 }).moving);

@@ -23,7 +23,15 @@ assert(ranged.includes('Shattercasks?.projectileHit'),'ranged projectile segment
 assert(code.includes('const burdenHitFirst=!!otherHit&&(!volumeHit||otherHit.t<=volumeHit.t);') &&
   code.includes('if(burdenHitFirst)hitProjectile(otherHit);'),
   'a falling Burden only invokes another Burden impact when that target is the earliest collision, never through a nearer solid blocker');
-assert(flaskRuntime.includes("emitSfx('impact'"),'flask flight emits its semantic impact cue at landing');
+const flaskImpactBody=flaskRuntime.slice(flaskRuntime.indexOf('  function impact(projectile,'),flaskRuntime.indexOf('  function disposeProjectile(projectile)')); // Actual common ground/cover landing handler.
+const flaskCueIndex=flaskImpactBody.indexOf("emitSfx('impact'");
+assert(flaskCueIndex>=0 && flaskCueIndex<flaskImpactBody.indexOf('const tile') && flaskCueIndex<flaskImpactBody.indexOf('updateLandingShadow(projectile, 1)') &&
+  (flaskImpactBody.match(/emitSfx\('impact'/g)||[]).length===1,
+  'flask impact dispatches one shatter cue before any splash, terrain, or presentation work');
+const flaskBlastBody=code.slice(code.indexOf('  function blastFromFlask('),code.indexOf('  function triggerBurdenBlastAt(')); // Shared terrain blast adapter.
+assert(flaskBlastBody.indexOf("playObjectSfxKeyAt('shattercaskBlast'")>=0 &&
+  flaskBlastBody.indexOf("playObjectSfxKeyAt('shattercaskBlast'")<flaskBlastBody.indexOf('loadPersistence()'),
+  'blasting flask requests its second audio layer before terrain work');
 assert(audioSystem.includes("document.addEventListener('hobunji-flask-sfx'") &&
   audioSystem.includes('cueMap[detail.cue]') &&
   audioConfig.includes('"impact": "flaskImpact"') &&
@@ -592,6 +600,16 @@ async function scenario(reloading=false,coop=false,mineGround=null,flameOnly=fal
     assert.equal(after.performance.blastPersistenceWrites,before.performance.blastPersistenceWrites+1);
     assert.equal(after.performance.blastRubbleRebuilds,before.performance.blastRubbleRebuilds+1);
     assert.equal(JSON.parse(storage.get(savedPileKey))[area].rock_9_9.oreKey,'tinOre','flask rubble retains persisted ore identity');
+  }
+  // Both physical landing paths must use the same initial shatter sound as flasks.
+  for(const cause of ['throw-impact','throw-cover-impact']){
+    const group=new Node();group.position.set(4.5,0,3.5);
+    const charge={id:'audio-'+cause,kind:'shattercask',mapId:area,col:4,row:3,group,exploded:false,carried:false,flying:true};
+    const start=playedSfx.length; // Observe only this impact, independently of earlier weapon blasts.
+    assert(game.Shattercasks.detonate(charge,cause));
+    assert.deepEqual(playedSfx.slice(start),['flaskImpact','shattercaskBlast'],'thrown impact plays shared shatter before the distinct blast');
+    assert.equal(game.Shattercasks.detonate(charge,cause),false);
+    assert.equal(playedSfx.length,start+2,'repeated contact cannot replay either sound');
   }
 }
 async function arenaScenario() {

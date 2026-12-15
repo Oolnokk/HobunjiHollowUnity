@@ -162,4 +162,109 @@ PD.recordDamageContribution(freshDrenkirra, { attacker: player }, 1);
 kill(freshDrenkirra);
 assert.equal(PD.isDowned(), true, 'fresh passive territorial spawn does not inherit combat eligibility');
 PD.reset();
+
+// Real shared-herd combat also keeps passive species definitions unchanged.
+// Group defense must qualify a credited member during combat and after retreat.
+vm.runInContext(fs.readFileSync('docs/js/shared-herd-combat.js', 'utf8'), context);
+const herdApi = context.SharedHerdCombat;
+player.areaId = 'zone';
+player.health = 100;
+const herd = [0, 1, 2].map(i => actor('puktuk-' + i, {
+  creatureKey: 'puktuk', herdKey: 'puktuk-test', areaId: 'zone',
+  x: 10 + i, homeX: 10 + i, homeY: 0, isHerdMother: i === 0, def: { hostile: false },
+}));
+const herdTick = () => herdApi.tick(.25, herd, [player], [], 'zone', context.TILE, null, 'second-wind-herds');
+herdTick();
+assert(herdApi.fighting(herd[1]), 'approaching the mother makes the normally passive herd fight');
+assert.equal(herd[1].def.hostile, false, 'herd combat does not alter ordinary auto-aggro');
+PD.recordDamageContribution(herd[1], { attacker: player }, 1);
+PD.tryDown('damage');
+assert.equal(kill(herd[1]), true);
+assert.equal(PD.isDowned(), false, 'credited shared-herd defender grants Second Wind');
+assert.equal(PD.debugSnapshot().lastKillDecision.herdCombatant, true);
+assert.equal(player.health, 50);
+
+herd[0].health = 0; // Another casualty forces the final surviving member to retreat.
+herdTick();
+assert(herdApi.controlled(herd[2]) && !herdApi.fighting(herd[2]), 'survivor is retreating, no longer fighting');
+PD.recordDamageContribution(herd[2], { attacker: { isCompanion: true, master: player } }, 1);
+PD.tryDown('damage');
+assert.equal(kill(herd[2]), true);
+assert.equal(PD.isDowned(), false, 'retreat does not revoke previously established combat eligibility');
+
+const freshHerd = actor('fresh-puktuk', { creatureKey: 'puktuk', herdKey: 'puktuk-test', areaId: 'zone', def: { hostile: false } });
+PD.recordDamageContribution(freshHerd, { attacker: player }, 1);
+PD.tryDown('damage');
+assert.equal(kill(freshHerd), true);
+assert.equal(PD.isDowned(), true, 'passive wildlife and a reused herd ID do not grant Second Wind');
+PD.reset();
+
+const untouched = actor('untouched-defender', { def: { hostile: false } });
+PD.noteHerdCombatant(untouched);
+PD.tryDown('damage');
+assert.equal(kill(untouched), true);
+assert.equal(PD.isDowned(), true, 'combat eligibility without team contribution never grants Second Wind');
+PD.reset();
+
+const reused = actor('reused-defender', { def: { hostile: false } });
+PD.noteHerdCombatant(reused);
+PD.recordDamageContribution(reused, { attacker: player }, 1);
+PD.clearTeamParticipation(reused);
+PD.recordDamageContribution(reused, { attacker: player }, 1);
+PD.tryDown('damage');
+assert.equal(kill(reused), true);
+assert.equal(PD.isDowned(), true, 'fresh resource initialization removes old herd combat eligibility');
+PD.reset();
+
+// An abstract herd skirmish is not a player-observed combat encounter.
+const roaming = (key, n, extra = {}) => Array.from({ length: n }, (_, i) => actor(key + i, {
+  creatureKey: 'puktuk', herdKey: key, areaId: 'zone', x: 600 + i,
+  homeX: 600 + i, homeY: 0, grazingPatchId: 'same-patch', def: { hostile: false }, ...extra,
+}));
+const offA = roaming('offline-a', 3), offB = roaming('offline-b', 3);
+herdApi.tick(.25, [...offA, ...offB], [], [], 'zone', context.TILE, null, 'offline-second-wind', true);
+assert(herdApi.fighting(offA[0]), 'actual abstract herd fight begins');
+PD.recordDamageContribution(offA[0], { attacker: player }, 1);
+PD.tryDown('damage');
+kill(offA[0]);
+assert.equal(PD.isDowned(), true, 'off-area fight alone cannot establish revival eligibility');
+PD.reset();
+
+// A live observed fight does establish it, even if the opponent is another herd.
+herdApi.tick(.25, [...offA, ...offB], [], [], 'zone', context.TILE, null, 'offline-second-wind');
+assert(herdApi.fighting(offA[1]), 'observed herd fight continues');
+PD.recordDamageContribution(offA[1], { attacker: player }, 1);
+PD.tryDown('damage');
+kill(offA[1]);
+assert.equal(PD.isDowned(), false, 'observed inter-herd combat retains the shared kill rule');
+
+// A fresh member arriving on the same tick an old opponent becomes invalid
+// must not be treated as a participant in the fight that just ended.
+const oldGroup = roaming('old-group', 3, { isHerdMother: false });
+oldGroup[0].isHerdMother = true;
+player.x = 600;
+herdApi.tick(.25, oldGroup, [player], [], 'zone', context.TILE, null, 'stale-second-wind');
+assert(herdApi.fighting(oldGroup[1]));
+const late = roaming('old-group', 1)[0];
+late.id = 'late-arrival';
+player.x = 10000;
+herdApi.tick(.25, [...oldGroup, late], [player], [], 'zone', context.TILE, null, 'stale-second-wind');
+assert(!herdApi.fighting(late), 'stale fight ends before late arrival is classified');
+PD.recordDamageContribution(late, { attacker: player }, 1);
+PD.tryDown('damage');
+kill(late);
+assert.equal(PD.isDowned(), true, 'late passive arrival never inherits a fight that ended before engagement');
+PD.reset();
+
+// An accepted hit between group ticks can rally a mother and her living herd.
+const rallied = roaming('rallied', 3);
+rallied[0].isHerdMother = true;
+player.x = 600;
+herdApi.tick(.25, rallied, [], [], 'zone', context.TILE, null, 'rallied-second-wind');
+assert(!herdApi.fighting(rallied[0]));
+assert(herdApi.onHit(rallied[0], player), 'mother hit immediately rallies herd');
+PD.recordDamageContribution(rallied[1], { attacker: player }, 1);
+PD.tryDown('damage');
+kill(rallied[1]);
+assert.equal(PD.isDowned(), false, 'between-tick rally grants immediate eligibility');
 console.log('Kill attribution checks passed.');

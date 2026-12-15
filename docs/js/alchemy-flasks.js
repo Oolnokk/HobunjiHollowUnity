@@ -739,7 +739,10 @@
     return true;
   }
 
-  function impact(projectile) {
+  function impact(projectile, groundLanding = false) { // Ground arrivals retain the final telegraph contraction.
+    // Dispatch the preloaded shatter cue at contact, before any splash, terrain or particle work.
+    emitSfx('impact', { itemKey: projectile.itemKey, recipeId: projectile.definition.id, x: projectile.target.x, y: projectile.target.y, z: projectile.target.z });
+    if (groundLanding) updateLandingShadow(projectile, 1); // Finish the existing telegraph only after dispatching audio.
     const tile = deps.TILE || 64; // Three-unit to gameplay-pixel conversion.
     const x = projectile.target.x * tile; // Splash center X.
     const y = projectile.target.z * tile; // Splash center Y.
@@ -778,7 +781,6 @@
     } else applySplash();
     if (deps.spawnImpactPresentation && Math.abs(projectile.target.y-groundAt(projectile.target.x,projectile.target.z))<.15) deps.spawnImpactPresentation({ x, y, radiusTiles, definition: projectile.definition }); // Legacy ground-only embellishment must not render below a wall blast.
     spawnImpactEffect(projectile, radiusTiles);
-    emitSfx('impact', { itemKey: projectile.itemKey, recipeId: projectile.definition.id, x: projectile.target.x, y: projectile.target.y, z: projectile.target.z, radiusTiles, affected });
     lastImpact = { recipeId: projectile.definition.id, x, y, height:projectile.target.y, radiusTiles, affected, flaskmasterPower: projectile.flaskmasterPower || 1, sourceId: responsibleActor?.id || null, at: performance.now() };
     disposeProjectile(projectile);
   }
@@ -904,12 +906,13 @@
         impact(projectile); projectiles.splice(index, 1);
         continue;
       }
+      // Resolve ground contact before visual updates; impact finishes the telegraph after the cue.
+      if (ratio >= 1) { impact(projectile, true); projectiles.splice(index, 1); continue; }
       if(projectile.mesh)projectile.mesh.position.set(next.x, next.y, next.z); // Shared with physical carried throws.
       projectile.mesh?.rotation.set(projectile.t * 8, 0, projectile.t * 5);
       updateLandingShadow(projectile, ratio);
       projectile.trailAccumulator += Math.max(0, dt);
       if (projectile.trailAccumulator >= 0.045 && ratio < 0.96) { projectile.trailAccumulator = 0; spawnProjectileTrail(projectile); }
-      if (ratio >= 1) { impact(projectile); projectiles.splice(index, 1); }
     }
     for (let index = projectileTrails.length - 1; index >= 0; index--) {
       const trail = projectileTrails[index]; // Short-lived projectile trail mote.

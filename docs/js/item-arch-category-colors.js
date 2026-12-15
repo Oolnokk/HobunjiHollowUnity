@@ -109,7 +109,7 @@
       const drive = ['restore', 'greaten', 'lighten', 'afflict'].find(value => tags.includes(value));
       const useMode = normalize(definition.useMode);
       if (useMode === 'throw' || hasTag(tags, 'flask')) return 'flask';
-      if (useMode === 'livestock' || hasTag(tags, 'livestock potion')) return 'breedingPotion';
+      if (useMode === 'livestock' || hasTag(tags, 'livestock')) return 'breedingPotion'; // Authored bottles use the Livestock tag, including restored definitions missing useMode.
       if (drive === 'restore') return 'restorative';
       if (drive === 'greaten' || drive === 'lighten') return 'tonic';
       if (drive === 'afflict') return 'narcotic';
