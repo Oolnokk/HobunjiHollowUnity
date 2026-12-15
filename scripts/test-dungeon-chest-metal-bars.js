@@ -8,6 +8,7 @@ const vm = require('node:vm');
 
 const poolConfig = JSON.parse(fs.readFileSync('docs/config/loot/loot-pools.json', 'utf8')); // Authored pools loaded by the game.
 const metals = ['nativeCopper', 'lowTinBronze', 'tinBronze', 'highTinBronze']; // Representative ordered crafting metals for Town Value gating.
+let mineTier = 1; // Deepest unlocked mine tier used by upgrade ore rewards.
 let townValue = 0, randomValue = 0.5; // Controlled inputs for chest quality and material progression.
 const bonusGrants = []; // Earned quantities transmitted separately to the grant authority.
 const granted = [], toasts = []; // Observe the actual inventory grant and player feedback.
@@ -16,7 +17,7 @@ const windowObject = { // Browser globals used by the four production modules un
   Fishing: { timeOfDay: () => 'day' },
   TownMine: {
     getTownValue: () => townValue,
-    unlockedMineTier: () => 1,
+    unlockedMineTier: () => mineTier,
   },
   GameRandom: { random: () => randomValue },
   LocalDBOverrides: { loadDatabase: async id => id === 'lootPools' ? poolConfig : { shops: {} } },
@@ -28,7 +29,7 @@ const windowObject = { // Browser globals used by the four production modules un
 };
 const sandbox = vm.createContext({ window: windowObject, performance: { now: () => 0 }, console }); // Executes real browser IIFEs in isolation.
 const load = path => vm.runInContext(fs.readFileSync(path, 'utf8'), sandbox, { filename: path }); // Loads production source rather than duplicate test logic.
-for (const modulePath of ['metal-rarity.js', 'condition-registry.js', 'wild-treasure.js', 'loot-rolling.js', 'dev-random-ruin-dungeon-chests.js']) load('docs/js/' + modulePath);
+for (const modulePath of ['metal-reinforcement.js', 'metal-rarity.js', 'condition-registry.js', 'wild-treasure.js', 'loot-rolling.js', 'dev-random-ruin-dungeon-chests.js']) load('docs/js/' + modulePath);
 windowObject.WildTreasure.init({ VERDIGRIS_METAL_KEYS: metals, rnd: () => randomValue, metalBarItemKey: key => 'bar_' + key });
 windowObject.LootRolling.init({ calendar: { weather: 'clear' }, getCurrentArea: () => 'ruin', getPlayerData: () => null, applyLoadedShopStock() {} });
 windowObject.DevSpawner.init({
@@ -49,7 +50,59 @@ windowObject.DevSpawner.init({
     assert.equal(entries.filter(entry => entry.generatorKey === 'dungeonMetalBars').length, 1, 'every tier has exactly one bar generator');
   }
 
-  let checked = 0; // Total successful open/grant regression scenarios.
+  const chestApi = windowObject.DevRandomRuinDungeonChests; // Real upgrade-ore roller and inventory grant path.
+  const materials = windowObject.MetalReinforcement.REFORGE_MATERIALS.filter(m => m.obtainable); // Canonical obtainable upgrade ladder.
+  for (const material of materials) {
+    mineTier = material.mineTier;
+    const oreKey = offset => 'ore_' + (materials.find(m => m.mineTier === mineTier + offset) || materials.at(-1)).key; // Includes the obtainable cap.
+    const expected = (...batches) => { // Combine ore batches that resolve to the same capped material.
+      const out = {};
+      for (const [offset, count] of batches) if (count) out[oreKey(offset)] = (out[oreKey(offset)] || 0) + count;
+      return out;
+    };
+    const check = (formulaTier, rewardRole, rolls, ...batches) => { // Independently exercise chance thresholds and quantity endpoints.
+      let index = 0;
+      const actual = chestApi.rollUpgradeOre({ formulaTier, tier:4, rewardRole }, () => {
+        assert(index < rolls.length, 'unexpected extra ore roll');
+        return rolls[index++];
+      });
+      assert.equal(index, rolls.length, 'all expected ore rolls consumed');
+      assert.deepEqual({ ...actual }, expected(...batches), formulaTier + '/' + rewardRole);
+    };
+    for (const roll of [0, 0.5, 0.999999]) {
+      const base = 4 + Math.floor(roll * 3); // Unchanged current-tier vault batch.
+      const small = 2 + Math.floor(roll * 2); // Tier I next-tier batch.
+      const medium = 3 + Math.floor(roll * 2); // Tier II next-tier and Tier III two-ahead batch.
+      const large = 5 + Math.floor(roll * 3); // Tier II ordinary and Tier III advanced next-tier batch.
+      for (const tier of ['cave', 1]) check(tier, 'central', [roll, roll], [0, base], [1, small]);
+      for (const tier of ['hole', 2]) check(tier, 'central', [roll, roll], [0, base], [1, medium]);
+      check('cave', 'outer', [roll], [0, base]);
+      check('cave', 'ordinary', [0.349, roll], [0, small]);
+      check('cave', 'ordinary', [0.35]);
+      check('hole', 'ordinary', [roll], [0, large]);
+      check('hole', 'outer', [roll, 0.249, roll], [0, base], [1, medium]);
+      check('hole', 'outer', [roll, 0.25], [0, base]);
+      check('lich', 'ordinary', [roll], [1, medium]);
+      for (const tier of ['lich', 3]) {
+        check(tier, 'central', [roll, 0.299, roll], [0, base], [2, medium]);
+        check(tier, 'central', [roll, 0.30, roll], [0, base], [1, large]);
+      }
+      check('lich', 'outer', [roll, 0.399, 0.299, roll], [0, base], [2, medium]);
+      check('lich', 'outer', [roll, 0.399, 0.30, roll], [0, base], [1, large]);
+      check('lich', 'outer', [roll, 0.40], [0, base]);
+      assert.deepEqual({ ...chestApi.rollUpgradeOre({ formulaTier:'cave', rewardRole:'central', culture:'hachutu' }, () => { throw Error('Hachutu must not roll ore'); }) }, {});
+    }
+  }
+  mineTier = 1;
+  randomValue = 0.5;
+  const centralCaveChest = { tier:4, poolId:'dungeonChest_tier4', tierName:chestApi.TIERS[4].name, id:'central-cave-ore', boss:true, formulaTier:'cave', rewardRole:'central' }; // Mimics the actual sanctum's Ancient chest in a Tier I ruin.
+  assert.equal(chestApi.open(centralCaveChest, { bonusDrops:4 }), true);
+  assert(granted.at(-1).ore_phosphorus >= 4 && granted.at(-1).ore_phosphorus <= 6);
+  assert(granted.at(-1).ore_nickel >= 2 && granted.at(-1).ore_nickel <= 3);
+  assert.equal(granted.at(-1).ore_nickel, centralCaveChest.upgradeOre.ore_nickel, 'lockpick bonuses do not multiply the guaranteed ore');
+  assert.equal(chestApi.open(centralCaveChest), false, 'central chest cannot grant ore twice');
+
+  let checked = 1; // Total successful open/grant regression scenarios.
   for (const value of [0, 1, 3]) {
     townValue = value;
     for (const roll of [0, 0.3, 0.5, 0.99]) {
