@@ -175,7 +175,12 @@
   });
   const supersededCreatureSizeScales = Object.freeze({ "grehlr": Object.freeze({ small: Object.freeze({ x: 0.3, y: 0.3 }) }), "drenkirra": Object.freeze({ large: Object.freeze({"x":4,"y":4}) }), "puktuk": Object.freeze({ large: Object.freeze({"x":1,"y":1}), medium: Object.freeze({"x":0.6,"y":0.6}) }), "voorg-ass": Object.freeze({ large: Object.freeze({"x":1.1,"y":1.1}) }), "nelk": Object.freeze({ large: Object.freeze({"x":1.5,"y":1.5}) }), "moot": Object.freeze({ large: Object.freeze({"x":1.5,"y":1.5}), medium: Object.freeze({"x":1,"y":1}) }) }); // Old canonical class fingerprints only.
   const supersededCreatureGroundOffsets = Object.freeze({ "drenkirra": Object.freeze({ large: 0.79, medium: 0.4, small: 0.17 }), "grehlr": Object.freeze({ large: 0.5, medium: 0.26, small: 0.13 }), "gar-wolf": Object.freeze({ large: 0.5, medium: 0.33, small: 0.11 }), "dabinggi-hound": Object.freeze({ large: 0.5, medium: 0.27, small: 0.09 }), "uumkaoii": Object.freeze({ large: 0.35, medium: 0.25, small: 0.05 }), "puktuk": Object.freeze({ large: 0.4, medium: 0.24, small: 0.12 }), "voorg-ass": Object.freeze({ large: 0.462, medium: 0.325, small: 0.11 }), "nelk": Object.freeze({ large: 0.28, medium: 0.18, small: 0.065 }), "moot": Object.freeze({ large: 0, medium: 0, small: 0 }), "pingdort": Object.freeze({ large: 0.14842300556586271, medium: 0.14842300556586271, small: 0.07 }) }); // Old canonical full-row fingerprints only.
+  const retiredSkeeriChatheadFrame = Object.freeze({ x: 0.6611149088541667, y: 0.24899449865398673, width: 0.04, height: 0.04 }); // Exact obsolete shared crop; independently edited rectangles remain untouched.
   const staleCreatureChatheadFrames = Object.freeze({
+    skeeri: retiredSkeeriChatheadFrame,
+    'skeeri-small': retiredSkeeriChatheadFrame,
+    'skeeri-medium': retiredSkeeriChatheadFrame,
+    'skeeri-large': retiredSkeeriChatheadFrame,
     uumkaoii: Object.freeze({ x: 0.009564166583519832, y: 0.2923510947804583, width: 0.4656387672084861, height: 0.47038721094834346 }),
     nelk: Object.freeze({ x: 0, y: 0, width: 0.04, height: 0.04 }),
     nazgraku: Object.freeze({ x: 0, y: 0, width: 0.04, height: 0.04 }),
@@ -197,7 +202,7 @@
     nazgraku: Object.freeze({ large: 0.31, medium: 0.2, small: 0.07 }),
     moot: Object.freeze({ large: -300, medium: -0.3, small: 0 }), // Nonpositive authored values retain Auto-ground fallback.
   });
-  const skeeriChatheadFrame = Object.freeze({ x: 0.6611149088541667, y: 0.24899449865398673, width: 0.04, height: 0.04, coordinateSpace: 'sprite-normalized-top-left', version: 1 }); // Shared idle-sprite chathead crop for every Skeeri size variant.
+  const skeeriChatheadFrame = Object.freeze({ x: 0, y: 0.13237000154200135, width: 0.3375181046139375, height: 0.5090111136492306, coordinateSpace: 'sprite-normalized-top-left', version: 1 }); // Shared idle-sprite chathead crop for every Skeeri size variant.
   const creatureChatheadFrames = Object.freeze({
     'skeeri-medium': skeeriChatheadFrame,
     moot: Object.freeze({ x: 0.10526108108108108, y: 0.0923913043478261, width: 0.3246486486486486, height: 0.4021739130434782, coordinateSpace: 'sprite-normalized-top-left', version: 1 }),
@@ -336,7 +341,7 @@
     shoulderGripRule: {},
     sizeScales: { large: { x: 1.5, y: 1.5 }, medium: { x: 1, y: 1 }, small: { x: 0.35, y: 0.35 } },
     sizeScaleRule: { version: 1, axes: 'png-plane-local-x-y', zScale: 1, applicationOrder: 'before-outer-prism-and-world-bounds' },
-    shoulderGripRotationDefaultVersion: 2, creatureShoulderGripDefaultVersion: 4,
+    shoulderGripRotationDefaultVersion: 2, creatureShoulderGripDefaultVersion: 6,
     sizeScalePercentages: sizeScalePercentages({ large: { x: 1.5, y: 1.5 }, medium: { x: 1, y: 1 }, small: { x: 0.35, y: 0.35 } }),
   };
   masterCreatures['skeeri-medium'] = { ...skeeriMediumRig, chatheadFrame: { ...creatureChatheadFrames['skeeri-medium'] } };
@@ -680,6 +685,9 @@
         if (kind === 'pingdort' && Number(candidate.creatureShoulderGripDefaultVersion) === 5) {
           merged.creatureShoulderGripDefaultVersion = canonical.creatureShoulderGripDefaultVersion; // Retire only the old stock Pingdort version when its native-foot anchor migrates.
         }
+      }
+      if (kind === 'skeeri-medium' && samePosition(merged.anchors.shoulderGrip.position, canonical.anchors.shoulderGrip.position)) {
+        merged.creatureShoulderGripDefaultVersion = Math.max(Number(candidate.creatureShoulderGripDefaultVersion) || 0, canonical.creatureShoulderGripDefaultVersion); // Upgrade the unchanged stock grip metadata without downgrading a newer export.
       }
       const oldSaddle = merged.anchors.saddle; // Used to restore canonical rule metadata only when an exact superseded default is migrated.
       merged.anchors.saddle = reconcileAnchor(oldSaddle, canonical.anchors.saddle, staleCreatureSaddles[kind]);
