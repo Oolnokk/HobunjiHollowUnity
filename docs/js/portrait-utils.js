@@ -1327,6 +1327,16 @@ function hoodHidesFacialHair(hood) {
   return hasPortraitTag(hood, hoodHidesFacialHairTag);
 }
 
+// Front hair is occluded by actual worn hats, not removed from the profile.
+function hatHidesFrontHair(hat, fighter) {
+  if (!hat || hat.id === 'none') return false;
+  const preservesFrontHair = [hat.id, hat.originalId].some(id => {
+    const key = String(id || '').split('::').pop().toLowerCase(); // Canonical cosmetic ID, including decorated equipment.
+    return /headband|circlet/.test(key) || key === 'five_blossom_crown';
+  });
+  return !preservesFrontHair && resolveOptionLayers(hat, fighter).length > 0;
+}
+
 function eyeAccessoryLayersAboveUnderHoodHat(eyes, hat) {
   if (!hatLayersUnderHood(hat)) return false;
   const { eyeAccessoryAboveUnderHoodHatTag } = getPortraitLayeringConfig();
@@ -1421,7 +1431,7 @@ function getProfileSpriteXforms(profile) {
       records.push({ part: 'headOverlay', url: layer.url || null, renderOrder: layer.renderOrder || 'normal', xform: getPortraitXformPreset('B') });
     }
     // Front hairstyle, right side hairstyle
-    pushGroupRecords(hairFront);
+    if (!hatHidesFrontHair(hat, resolvedFighter)) pushGroupRecords(hairFront);
     pushGroupRecords(hairSide);
     // Hat (under hood), hood, pauldron, hat (over hood)
     if (hatIsUnderHood) pushGroupRecords(hat);
@@ -1748,6 +1758,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   const { hoodShowsFrontHairTag } = getPortraitLayeringConfig();
   const hoodShowsFrontHair = hasPortraitTag(hood, hoodShowsFrontHairTag);
   const hiddenCosmeticGroups = new Set([
+    ...(hatHidesFrontHair(hat, resolvedFighter) ? [hairFront] : []),
     ...(hoodHideFrontAndSideHair ? [...(hoodShowsFrontHair ? [] : [hairFront]), hairSide, hairSideL] : []),
     ...((hoodHidesFacialHair(hood) || hoodHidesFacialHair(mask)) ? [facialHair] : []),
   ].filter(Boolean));
