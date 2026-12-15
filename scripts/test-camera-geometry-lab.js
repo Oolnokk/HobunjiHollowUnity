@@ -10,6 +10,7 @@ for(const key of ['geometry','shoulder','wing','mask','portrait'])assert.equal(P
 assert.equal(PRESETS.raw.mask,false);assert.equal(PRESETS.raw.portrait,false);
 assert.equal(PRESETS.game.geometry,true);assert.equal(PRESETS.game.method,'stencil');
 assert.equal(PRESETS.tilt.wing,false);assert.equal(PRESETS.deform.shoulder,false);
+assert.equal(PRESETS.volumes.volumes,true);assert.equal(PRESETS.volumes.mask,false);assert.equal(PRESETS.volumes.geometry,false);
 assert.equal(PRESETS.combined.articulate,true);assert.equal(PRESETS.combined.flatten,true);assert.equal(PRESETS.combined.mask,false);
 vm.runInNewContext(fs.readFileSync('docs/tools/camera-geometry-lab/articulated-wing-preview.js','utf8'),sandbox);
 {

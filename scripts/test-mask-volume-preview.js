@@ -1,7 +1,14 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const context={window:{}};vm.runInNewContext(fs.readFileSync('docs/tools/camera-geometry-lab/mask-volume-preview.js','utf8'),context);
-const {rasterMask,extrusion}=context.window.HobunjiMaskVolumePreview;
+const {rasterMask,extrusion,visibleFace,zBounds,inside,patchVolumeShader}=context.window.HobunjiMaskVolumePreview;
+assert.equal(visibleFace(1),'front');assert.equal(visibleFace(-1),'back');assert.equal(visibleFace(0),null);
+assert.deepEqual(Array.from(zBounds(.25,.125)),[0,.25]);assert.deepEqual(Array.from(zBounds(.5,0)),[-.25,.25]);
+assert(inside(.1,.25,.25));assert(!inside(-.1,.25,.25));assert(!inside(.3,.25,.25));
+assert(inside(-.1,.25,.5));assert(!inside(-.3,.25,.5));
+const shader={vertexShader:'#include <project_vertex>',fragmentShader:'#include <clipping_planes_fragment>',uniforms:{}};
+assert(patchVolumeShader(shader,{}));assert.match(shader.vertexShader,/hobunjiVolumeWorldToLocal/);
+assert.match(shader.fragmentShader,/hobunjiVolumePoint.z <= upper && hobunjiVolumePoint.z >= upper - hobunjiVolumeDepth/);
 const rgba=new Uint8Array(3*3*4);for(let i=0;i<9;i++)rgba[i*4+3]=i===4?0:255;
 const ring=extrusion(rasterMask(rgba,3,3),3,3);
 assert.equal(ring.occupied,8);assert.equal(ring.wallEdges,16,'inner hole and outer walls both preserved');
