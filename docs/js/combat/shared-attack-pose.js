@@ -473,6 +473,7 @@
     for (const key of POSE_KEYS) {
       out[key] = MIRRORED_POSE_KEYS[key] ? targetNeutral[key] * visibleSign * runtimeSign : targetNeutral[key];
     }
+    if (Number.isFinite(targetNeutral?.gripYPercent)) out.gripYPercent=targetNeutral.gripYPercent;
     if (targetNeutral?.[FLAIL_LENGTH_KEY] != null) out[FLAIL_LENGTH_KEY] = validFlailLength(targetNeutral[FLAIL_LENGTH_KEY]);
     return out;
   }
