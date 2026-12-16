@@ -36,8 +36,9 @@ async function loadDefaultPalette(){
     return {id,name:'Lock '+(i+1),weight:50,rootU:.5,rootV:roots[i],image:c.toDataURL('image/png')};
   }));
 }
-let project={kind:'hobunji_hair_scales',version:2,name:'New hairstyle',slot:'hairFront',head:{center:[0,0,0],width:1,height:1.25},palette:[],locks:[],masks:{}}; // The complete editable authored asset.
-let settings={...C.defaults}, selected=-1, mode='orbit', history=[], future=[], busy=false; // Editor-only controls and undo state.
+let project={kind:'hobunji_hair_scales',version:2,name:'New hairstyle',slot:'hairFront',head:{center:[0,0,0],width:1,height:1.25},palette:[],locks:[],masks:{},groups:[{id:'group-1',name:'Group 1',settings:{}}],activeGroup:'group-1'}; // The complete editable authored asset.
+let settings={...C.defaults}, selected=-1, mode='orbit', history=[], future=[], busy=false;
+const selection=new Set(); // Selected authored lock indices; group membership is persisted separately. // Editor-only controls and undo state.
 let atlas=null, rects=null, hair=null, outline=null, avatar=null, activeProfile=null, npcRecords=[], referenceGeneration=0, stampCounter=0; // GPU resources and placement state.
 const scene=new T.Scene(),camera=new T.PerspectiveCamera(38,1,.01,100),root=new T.Group();scene.background=new T.Color('#0b141f');scene.add(root);const mount=new T.Group();root.add(mount); // Head-bounds-centered hair attachment, reparented to the native head scale bone.
 let renderer;
@@ -108,7 +109,17 @@ function dispose(o){if(!o)return;o.removeFromParent();o.geometry?.dispose();o.ma
 function updateScalp(){for(const mesh of [surface,wire]){mesh.scale.set(project.head.width,project.head.height,1);mesh.position.set(...project.head.center);}surface.visible=$('showScalp').checked&&!($('showRef').checked&&avatar);wire.visible=$('showScalp').checked&&!!($('showRef').checked&&avatar);// Hide only the portrait materials, not the attached hair.
 if(avatar){for(const m of [].concat(avatar.userData.neckRig.skinnedPlane.material))m.visible=$('showRef').checked;}schedule();}
 function checkpoint(){history.push(copy(project));if(history.length>40)history.shift();future=[];buttons();}
-function buttons(){ $('undo').disabled=!history.length||busy;$('redo').disabled=!future.length||busy;for(const id of ['save','load','export','append','replace','duplicate','delete','clear'])$(id).disabled=busy||(['duplicate','delete'].includes(id)&&selected<0)||(['append','replace'].includes(id)&&!headFit);for(const id of ['paintPatch','erasePatch','clearPatch'])$(id).disabled=busy||!headFit;$('paintFace').disabled=busy||C.facesFor(project.slot).length===1; }
+function buttons(){
+  $('undo').disabled=!history.length||busy;$('redo').disabled=!future.length||busy;
+  for(const id of ['save','load','export','append','replace','duplicate','delete','clear'])$(id).disabled=busy||(['duplicate','delete'].includes(id)&&!selection.size)||(['append','replace'].includes(id)&&!headFit);
+  for(const id of ['paintPatch','erasePatch','clearPatch'])$(id).disabled=busy||!headFit;
+  $('paintFace').disabled=busy||C.facesFor(project.slot).length===1;
+  for(const id of ['activeGroup','newGroup','groupName','removeGroup','selectActiveGroup','groupSelection','ungroupSelection','selectAll','deselectAll'])$(id).disabled=busy;
+  $('groupSelection').disabled=busy||!selection.size;$('ungroupSelection').disabled=busy||!selection.size;
+  $('selectActiveGroup').disabled=busy||!activeMembers().length;
+  $('removeGroup').disabled=busy||!activeGroup();
+  for(const input of $('groupFields').querySelectorAll('input'))input.disabled=busy||input.dataset.empty==='true';
+}
 function setBusy(v){busy=v;buttons();$('pngFiles').disabled=v;for(const id of ['npc','species','gender','slot','reference','hideHeadwear'])$(id).disabled=v;if(!v)syncNpc();}
 function download(blob,name){const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),2000);}
 function spriteKey(sprite){let h=2166136261;for(let i=0;i<sprite.image.length;i++)h=Math.imul(h^sprite.image.charCodeAt(i),16777619);return 'hair-scale:'+sprite.id+':'+(h>>>0);}
@@ -118,22 +129,118 @@ const button=(parent,name,fn)=>{const el=document.createElement('button');el.tex
 const fieldDefs=[['seed','Seed',0,4294967295,1],['spacing','Root spacing',.025,2,.01],['width','Lock width',.03,3,.01],['length','Lock length',.03,3,.01],['lift','Lift angle',-75,85,1],['flow','Flow angle',-180,180,1],['jitter','Variation',0,.9,.05],['offset','Root depth',0,3,.01]];
 function patchFields(){const el=$('patchFields');el.replaceChildren();for(const [key,label,min,max,step] of fieldDefs)number(el,label,settings[key],min,max,step,v=>settings[key]=key==='seed'?Math.round(v):v);}
 function headFields(){const el=$('headFields');el.replaceChildren();for(const [key,label] of [['width','Head width'],['height','Head height']])number(el,label,project.head[key],.05,5,.01,v=>{if(busy)return;checkpoint();project.head[key]=v;updateScalp();rebuild();});for(let i=0;i<3;i++)number(el,'Center '+['X','Y','Z'][i],project.head.center[i],-5,5,.01,v=>{if(busy)return;checkpoint();project.head.center[i]=v;updateScalp();rebuild();});}
-function paletteFields(){const el=$('palette');el.replaceChildren();for(const s of project.palette){const card=document.createElement('div');card.className='sprite';const im=new Image();im.src=atlas?.previews?.[s.id]||s.image;im.alt=s.name;im.title=activeProfile?'Body Color A preview':'Untinted source';const body=document.createElement('div');const title=document.createElement('strong');title.textContent=s.name;body.append(title);card.append(im,body);number(body,'Weight',s.weight,0,100,1,v=>{if(busy)return;checkpoint();s.weight=v;});for(const k of ['rootU','rootV'])number(body,k==='rootU'?'Root X':'Root Y',s[k],0,1,.01,v=>{if(busy)return;checkpoint();s[k]=v;rebuild();});const remove=button(body,'Remove',()=>{if(busy)return;if(project.locks.some(l=>l.sprite===s.id)){status('Replace locks using this sprite before removing it.',true);return;}if(project.palette.length===1){status('Keep at least one sprite.',true);return;}checkpoint();project.palette=project.palette.filter(p=>p.id!==s.id);void refreshAtlas();});remove.disabled=false;el.append(card);}}
-function lockFields(){const list=$('lockIndex');list.replaceChildren();if(!project.locks.length){list.append(new Option('No locks','-1'));selected=-1;}else{selected=C.clamp(selected,-1,project.locks.length-1);list.append(new Option('Select a lock','-1'));project.locks.forEach((l,i)=>list.append(new Option((i+1)+' · '+(project.palette.find(s=>s.id===l.sprite)?.name||l.sprite),String(i))));}list.value=String(selected);const el=$('selectedFields');el.replaceChildren();const l=project.locks[selected];if(l){const row=document.createElement('label'),s=document.createElement('select');row.append('Sprite',s);for(const p of project.palette)s.append(new Option(p.name,p.id));s.value=l.sprite;s.onchange=()=>{if(busy)return;checkpoint();l.sprite=s.value;rebuild();lockFields();};el.append(row);if(C.facesFor(project.slot).length>1){const faceRow=document.createElement('label'),faceSelect=document.createElement('select');faceRow.append('Surface',faceSelect);faceSelect.append(new Option('Front','1'),new Option('Back','-1'));faceSelect.value=String(C.faceFor(project.slot,l));faceSelect.onchange=()=>{if(busy)return;checkpoint();l.face=Number(faceSelect.value);rebuild();};el.append(faceRow);}for(const [key,label,min,max,step] of [['x','Root X',-2,2,.01],['y','Root Y',-2,2,.01],['width','Width',.01,5,.01],['length','Length',.01,5,.01],['lift','Lift',-75,85,1],['flow','Flow',-180,180,1],['offset','Depth',0,3,.01]])number(el,label,l[key],min,max,step,v=>{if(busy)return;checkpoint();l[key]=v;rebuild();});const f=document.createElement('input');f.type='checkbox';f.checked=l.flip;f.onchange=()=>{if(busy)return;checkpoint();l.flip=f.checked;rebuild();};const label=document.createElement('label');label.append('Mirror sprite',f);el.append(label);}buttons();updateOutline();}
-function select(i){selected=i;lockFields();}
-function updateOutline(){dispose(outline);outline=null;const l=project.locks[selected];if(l){const s=project.palette.find(p=>p.id===l.sprite);if(s){const points=C.corners(project.head,l,s,project.slot).map(v=>new T.Vector3(...v));points.push(points[0]);outline=new T.Line(new T.BufferGeometry().setFromPoints(points),new T.LineBasicMaterial({color:0x7edaff,depthTest:false}));outline.renderOrder=10;mount.add(outline);}}schedule();}
+function paletteFields(){const el=$('palette');el.replaceChildren();for(const s of project.palette){const card=document.createElement('div');card.className='sprite';const im=new Image();im.src=atlas?.previews?.[s.id]||s.image;im.alt=s.name;im.title=activeProfile?'Body Color A preview':'Untinted source';const body=document.createElement('div');const title=document.createElement('strong');title.textContent=s.name;body.append(title);card.append(im,body);number(body,'Weight',s.weight,0,100,1,v=>{if(busy)return;checkpoint();s.weight=v;});for(const k of ['rootU','rootV'])number(body,k==='rootU'?'Root X':'Root Y',s[k],0,1,.01,v=>{if(busy)return;checkpoint();s[k]=v;rebuild();});const remove=button(body,'Remove',()=>{if(busy)return;if([...project.locks,...(project.stampTemplate||[])].some(l=>l.sprite===s.id)){status('Replace locks using this sprite before removing it.',true);return;}if(project.palette.length===1){status('Keep at least one sprite.',true);return;}checkpoint();project.palette=project.palette.filter(p=>p.id!==s.id);if(project.stampIds)project.stampIds=project.stampIds.filter(id=>id!==s.id);void refreshAtlas();});remove.disabled=false;el.append(card);}}
+const groupDefs=[['length','Length',.01,5,.01],['width','Width',.01,5,.01],['lift','Lift',-75,85,1],['flow','Flow',-180,180,1],['offset','Depth',0,3,.005],['x','Root X (group position)',-2,2,.01],['y','Root Y (group position)',-2,2,.01],['rootU','Sprite anchor U',0,1,.01],['rootV','Sprite anchor V',0,1,.01],['jitter','New stamp variation',0,.9,.01]];
+const groupId=()=> 'g-'+(globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));
+function normalizeGroups(){
+  project.groups||=[];const known=new Set(project.groups.map(g=>g.id));
+  for(const l of project.locks)if(l.group&&!known.has(l.group)){known.add(l.group);project.groups.push({id:l.group,name:'Group '+(project.groups.length+1),settings:{}});}
+  if(!project.groups.length)project.groups.push({id:groupId(),name:'Group 1',settings:{}});
+  if(!project.groups.some(g=>g.id===project.activeGroup))project.activeGroup=project.groups[0].id;
+}
+function activeGroup(){return project.groups?.find(g=>g.id===project.activeGroup);}
+function activeMembers(){return project.locks.filter(l=>l.group===project.activeGroup);}
+function activeIndices(){const out=[];project.locks.forEach((l,i)=>{if(l.group===project.activeGroup)out.push(i);});return out;}
+function groupSetting(g,members,key){
+  if(key==='jitter')return g.settings?.jitter??settings.jitter;
+  if(members.length)return C.groupValue(project.head,members,project.palette,key);
+  return g.settings?.[key]??(key==='rootU'?.5:key==='rootV'?.2:settings[key]??0);
+}
+let liveRebuild=0; // Coalesce slider-driven mesh rebuilds to one per animation frame.
+function queueLiveRebuild(){if(!liveRebuild)liveRebuild=requestAnimationFrame(()=>{liveRebuild=0;rebuild();});}
+function groupFields(){
+  normalizeGroups();const group=activeGroup(),members=activeMembers(),sel=$('activeGroup');sel.replaceChildren();
+  const counts=new Map();for(const l of project.locks)counts.set(l.group,(counts.get(l.group)||0)+1);
+  for(const g of project.groups)sel.append(new Option(g.name+' ('+(counts.get(g.id)||0)+')',g.id));
+  sel.value=group.id;$('groupName').value=group.name;$('groupCount').textContent=members.length+' locks · stamps are added to this group';
+  const host=$('groupFields');host.replaceChildren();
+  for(const [key,label,min,max,step] of groupDefs){
+    const row=document.createElement('div');row.className='group-control';
+    const name=document.createElement('label');name.textContent=label;
+    const range=document.createElement('input'),num=document.createElement('input');range.type='range';num.type='number';range.setAttribute('aria-label',label);num.setAttribute('aria-label',label+' value');
+    const empty=(!members.length&&(key==='x'||key==='y'));
+    for(const input of [range,num]){input.min=min;input.max=max;input.step=step;input.dataset.empty=String(empty);}
+    const display=v=>String(Math.round(v*10000)/10000);
+    range.value=num.value=display(groupSetting(group,members,key));
+    let baseline=null,indices=null,changed=false;
+    function apply(v,source){
+      if(busy||empty||!Number.isFinite(v))return;
+      v=C.clamp(v,min,max);
+      if(!changed){checkpoint();indices=activeIndices();baseline=indices.map(i=>({...project.locks[i]}));changed=true;}
+      const g=activeGroup();g.settings||={};
+      if(key!=='x'&&key!=='y')g.settings[key]=v;
+      if(key!=='jitter'&&baseline.length){
+        const updated=C.editGroup(project.head,baseline,project.palette,key,v,min,max);
+        updated.forEach((l,i)=>project.locks[indices[i]]=l);queueLiveRebuild();
+      }
+      if(source!==range)range.value=display(v);if(source!==num)num.value=display(v);
+    }
+    function end(){if(!changed)return;changed=false;baseline=indices=null;if(liveRebuild){cancelAnimationFrame(liveRebuild);liveRebuild=0;rebuild();}const v=groupSetting(activeGroup(),activeMembers(),key);range.value=num.value=display(v);}
+    for(const input of [range,num]){
+      input.addEventListener('input',()=>{try{apply(input.valueAsNumber,input);}catch(err){status(err.message,true);}});
+      input.addEventListener('change',()=>{try{if(!changed&&Number.isFinite(input.valueAsNumber)&&Math.abs(input.valueAsNumber-groupSetting(activeGroup(),activeMembers(),key))>1e-6)apply(input.valueAsNumber,input);}catch(err){status(err.message,true);}end();});
+      input.addEventListener('blur',end);
+    }
+    row.append(name,range,num);host.append(row);
+  }
+  buttons();
+}
+function setSelection(indices){selection.clear();for(const i of indices)if(i>=0&&i<project.locks.length)selection.add(i);selected=selection.size?[...selection][selection.size-1]:-1;}
+function refreshSelection(){lockFields();groupFields();}
+$('activeGroup').onchange=()=>{if(busy)return;project.activeGroup=$('activeGroup').value;setSelection(activeIndices());refreshSelection();};
+$('newGroup').onclick=()=>{if(busy)return;checkpoint();const id=groupId();let n=project.groups.length+1;while(project.groups.some(g=>g.name==='Group '+n))n++;project.groups.push({id,name:'Group '+n,settings:{}});project.activeGroup=id;setSelection([]);refreshSelection();};
+$('groupName').onchange=()=>{if(busy)return;const name=$('groupName').value.trim().slice(0,80);if(!name){$('groupName').value=activeGroup().name;return;}if(name!==activeGroup().name){checkpoint();activeGroup().name=name;groupFields();}};
+$('removeGroup').onclick=()=>{if(busy||!activeGroup())return;checkpoint();const id=project.activeGroup;for(const l of project.locks)if(l.group===id)delete l.group;project.groups=project.groups.filter(g=>g.id!==id);normalizeGroups();refreshSelection();status('Group removed; its locks are kept.');};
+$('selectActiveGroup').onclick=()=>{setSelection(activeIndices());refreshSelection();};
+$('groupSelection').onclick=()=>{if(busy||!selection.size)return;checkpoint();for(const i of selection)project.locks[i].group=project.activeGroup;refreshSelection();};
+$('ungroupSelection').onclick=()=>{if(busy||!selection.size)return;checkpoint();for(const i of selection)delete project.locks[i].group;refreshSelection();};
+$('selectAll').onclick=()=>{setSelection(project.locks.map((_,i)=>i));refreshSelection();};
+$('deselectAll').onclick=()=>{setSelection([]);refreshSelection();};
+function lockFields(){
+  setSelection([...selection]);const list=$('lockIndex');list.replaceChildren(new Option('Select a lock','-1'));
+  const groupNames=new Map(project.groups.map(g=>[g.id,g.name]));
+  project.locks.forEach((l,i)=>list.append(new Option((selection.has(i)?'✓ ':'')+(i+1)+' · '+(project.palette.find(s=>s.id===l.sprite)?.name||l.sprite)+(l.group?' · '+(groupNames.get(l.group)||'Group'):''),String(i))));
+  list.value=String(selected);$('selectionCount').textContent=selection.size+' selected';
+  const el=$('selectedFields');el.replaceChildren();const l=selection.size===1?project.locks[selected]:null;
+  if(l){
+    const row=document.createElement('label'),s=document.createElement('select');row.append('Sprite',s);for(const p of project.palette)s.append(new Option(p.name,p.id));s.value=l.sprite;
+    s.onchange=()=>{if(busy)return;checkpoint();l.sprite=s.value;rebuild();refreshSelection();};el.append(row);
+    if(C.facesFor(project.slot).length>1){const row=document.createElement('label'),face=document.createElement('select');row.append('Surface',face);face.append(new Option('Front','1'),new Option('Back','-1'));face.value=String(C.faceFor(project.slot,l));face.onchange=()=>{if(busy)return;checkpoint();l.face=Number(face.value);rebuild();};el.append(row);}
+    for(const [key,label,min,max,step] of [['x','Root X',-2,2,.01],['y','Root Y',-2,2,.01],['width','Width',.01,5,.01],['length','Length',.01,5,.01],['lift','Lift',-75,85,1],['flow','Flow',-180,180,1],['offset','Depth',0,3,.005],['rootU','Sprite anchor U',0,1,.01],['rootV','Sprite anchor V',0,1,.01]]){
+      const value=l[key]??project.palette.find(s=>s.id===l.sprite)?.[key]??.5;
+      number(el,label,value,min,max,step,v=>{if(busy)return;checkpoint();l[key]=v;rebuild();groupFields();});
+    }
+    const f=document.createElement('input');f.type='checkbox';f.checked=l.flip;f.onchange=()=>{if(busy)return;checkpoint();l.flip=f.checked;rebuild();};const label=document.createElement('label');label.append('Mirror sprite',f);el.append(label);
+  }else if(selection.size>1){const note=document.createElement('small');note.textContent='Move these locks into the active group to edit them together, or disable whole-group selection to edit one lock.';el.append(note);}
+  buttons();updateOutline();
+}
+function select(i){
+  if(i<0){if(!$('multiSelect').checked)setSelection([]);refreshSelection();return;}
+  const l=project.locks[i];if(!l)return;
+  if(l.group)project.activeGroup=l.group;
+  const indices=$('selectGroup').checked&&l.group?activeIndices():[i];
+  if($('multiSelect').checked){const next=new Set(selection),remove=indices.every(j=>next.has(j));for(const j of indices)remove?next.delete(j):next.add(j);setSelection(next);}
+  else setSelection(indices);refreshSelection();
+}
+function updateOutline(){
+  dispose(outline);outline=null;const segments=[],sprites=new Map(project.palette.map(s=>[s.id,s]));
+  for(const i of selection){const l=project.locks[i],s=l&&sprites.get(l.sprite);if(!s)continue;const pts=C.corners(project.head,l,s,project.slot);for(let k=0;k<4;k++)segments.push(...pts[k],...pts[(k+1)%4]);}
+  if(segments.length){const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(segments,3));outline=new T.LineSegments(geo,new T.LineBasicMaterial({color:0x7edaff,depthTest:false}));outline.renderOrder=10;mount.add(outline);}
+  schedule();
+}
 function rebuild(){if(!atlas||!rects)return;dispose(hair);hair=null;const g=C.mesh(project,rects);if(g.indices.length){const geometry=new T.BufferGeometry();geometry.setAttribute('position',new T.Float32BufferAttribute(g.positions,3));geometry.setAttribute('uv',new T.Float32BufferAttribute(g.uvs,2));geometry.setIndex(g.indices);geometry.computeBoundingSphere();hair=new T.Mesh(geometry,window.HobunjiSpritePngSurface.makeMaterial(T,atlas.texture,'hair_scale_body_A',{side:T.DoubleSide,alphaTest:.5,transparent:false}));mount.add(hair);}$('diag').textContent=project.locks.length+' locks · '+g.indices.length/3+' triangles · '+project.palette.length+' sprite types\nAtlas '+atlas.canvas.width+' × '+atlas.canvas.height+' · '+(hair?1:0)+' hair draw call (preview)';const tint=activeProfile&&window.bodySpriteTintForColor?.(activeProfile.bodyColors?.A,activeProfile.fighter?.speciesId||'','A');$('diag').textContent+='\nTint: '+(tint?.mode==='shadeFill'?'native Body A shade-fill · RGB '+tint.rgb.join(', '):'no Body A tint available');updateOutline();}
-async function refreshAtlas(){setBusy(true);try{const entries=project.palette.slice(),size=256,pad=3,cols=Math.ceil(Math.sqrt(entries.length)),rows=Math.ceil(entries.length/cols),c=canvas(cols*size,rows*size),ctx=c.getContext('2d'),next=Object.create(null);const images=await Promise.all(entries.map(s=>decode(s.image)));for(let i=0;i<entries.length;i++){const x=(i%cols)*size+pad,y=Math.floor(i/cols)*size+pad,w=size-2*pad;ctx.drawImage(images[i],x,y,w,w);next[entries[i].id]=[x/c.width,y/c.height,(x+w)/c.width,(y+w)/c.height];}const preview=canvas(c.width,c.height),px=preview.getContext('2d'),previews=Object.create(null),surfaceApi=window.HobunjiSpritePngSurface;for(let i=0;i<entries.length;i++){const sprite=entries[i],im=images[i],x=(i%cols)*size+pad,y=Math.floor(i/cols)*size+pad,w=size-2*pad;const tinted=activeProfile?.bodyColors?.A&&window.getBodyTintedCanvas?window.getBodyTintedCanvas(im,spriteKey(sprite),activeProfile.bodyColors.A,activeProfile.fighter?.speciesId||'', 'A'):im;px.drawImage(tinted,x,y,w,w);const thumb=canvas(64,64);thumb.getContext('2d').drawImage(tinted,0,0,64,64);previews[sprite.id]=thumb.toDataURL('image/png');}if(!surfaceApi?.makeCanvasTexture)throw Error('Native sprite texture API unavailable.');const texture=surfaceApi.makeCanvasTexture(T,preview,'hair_scale_body_A_atlas');const old=atlas;atlas={canvas:c,texture,previews,pixels:ctx.getImageData(0,0,c.width,c.height)};rects=next;rebuild();old?.texture.dispose();paletteFields();lockFields();status('Ready.');}catch(e){status('Atlas failed: '+e.message,true);}finally{setBusy(false);}}
-async function restore(p){const old=project;project=p;project.masks||={};selected=-1;$('name').value=p.name;$('slot').value=p.slot;syncPaintFace();if(painting())faceView(paintFace);headFields();updateScalp();if(avatar&&old.slot!==p.slot){await loadAvatar(false);return;}const sameImages=old.palette.length===p.palette.length&&old.palette.every((sprite,i)=>sprite.id===p.palette[i].id&&sprite.image===p.palette[i].image);if(!atlas||!sameImages)await refreshAtlas();else{rebuild();paletteFields();lockFields();}}
-function generate(replace){if(busy)return;try{finishStroke();if(!headFit)throw Error('Load an avatar before generating.');const locks=C.generatePainted(project.head,headFit,settings,project.palette,project.slot,project.masks,opaque);if(!locks.length)throw Error('Paint a patch on the allowed head surface first.');if(!replace&&project.locks.length+locks.length>C.LIMIT)throw Error('Too many locks.');checkpoint();project.locks=replace?locks:project.locks.concat(locks);selected=-1;rebuild();lockFields();status('Generated '+locks.length+' locks from painted head patches.');}catch(e){status(e.message,true);}}
+async function refreshAtlas(){setBusy(true);try{const entries=project.palette.slice(),size=256,pad=3,cols=Math.ceil(Math.sqrt(entries.length)),rows=Math.ceil(entries.length/cols),c=canvas(cols*size,rows*size),ctx=c.getContext('2d'),next=Object.create(null);const images=await Promise.all(entries.map(s=>decode(s.image)));for(let i=0;i<entries.length;i++){const x=(i%cols)*size+pad,y=Math.floor(i/cols)*size+pad,w=size-2*pad;ctx.drawImage(images[i],x,y,w,w);next[entries[i].id]=[x/c.width,y/c.height,(x+w)/c.width,(y+w)/c.height];}const preview=canvas(c.width,c.height),px=preview.getContext('2d'),previews=Object.create(null),surfaceApi=window.HobunjiSpritePngSurface;for(let i=0;i<entries.length;i++){const sprite=entries[i],im=images[i],x=(i%cols)*size+pad,y=Math.floor(i/cols)*size+pad,w=size-2*pad;const tinted=activeProfile?.bodyColors?.A&&window.getBodyTintedCanvas?window.getBodyTintedCanvas(im,spriteKey(sprite),activeProfile.bodyColors.A,activeProfile.fighter?.speciesId||'', 'A'):im;px.drawImage(tinted,x,y,w,w);const thumb=canvas(64,64);thumb.getContext('2d').drawImage(tinted,0,0,64,64);previews[sprite.id]=thumb.toDataURL('image/png');}if(!surfaceApi?.makeCanvasTexture)throw Error('Native sprite texture API unavailable.');const texture=surfaceApi.makeCanvasTexture(T,preview,'hair_scale_body_A_atlas');const old=atlas;atlas={canvas:c,texture,previews,pixels:ctx.getImageData(0,0,c.width,c.height)};rects=next;rebuild();old?.texture.dispose();paletteFields();refreshSelection();status('Ready.');}catch(e){status('Atlas failed: '+e.message,true);}finally{setBusy(false);}}
+async function restore(p){const old=project;project=p;project.masks||={};normalizeGroups();setSelection([]);$('name').value=p.name;$('slot').value=p.slot;syncPaintFace();if(painting())faceView(paintFace);headFields();updateScalp();if(avatar&&old.slot!==p.slot){await loadAvatar(false);return;}const sameImages=old.palette.length===p.palette.length&&old.palette.every((sprite,i)=>sprite.id===p.palette[i].id&&sprite.image===p.palette[i].image);if(!atlas||!sameImages)await refreshAtlas();else{rebuild();paletteFields();refreshSelection();}}
+function generate(replace){if(busy)return;try{finishStroke();if(!headFit)throw Error('Load an avatar before generating.');const locks=C.generatePainted(project.head,headFit,settings,project.palette,project.slot,project.masks,opaque);if(!locks.length)throw Error('Paint a patch on the allowed head surface first.');if(!replace&&project.locks.length+locks.length>C.LIMIT)throw Error('Too many locks.');checkpoint();const grouped=locks.map(l=>({...l,group:project.activeGroup}));project.locks=replace?grouped:project.locks.concat(grouped);setSelection([]);rebuild();refreshSelection();status('Generated '+locks.length+' locks from painted head patches.');}catch(e){status(e.message,true);}}
 $('append').onclick=()=>generate(false);$('replace').onclick=()=>generate(true);
 $('lockIndex').onchange=()=>select(Number($('lockIndex').value));
-$('duplicate').onclick=()=>{if(busy||selected<0||project.locks.length>=C.LIMIT)return;checkpoint();const l=copy(project.locks[selected]);l.x=C.clamp(l.x+.06,-2,2);project.locks.push(l);selected=project.locks.length-1;rebuild();lockFields();};
-function removeLock(i){if(busy||i<0||i>=project.locks.length)return;checkpoint();project.locks.splice(i,1);selected=-1;rebuild();lockFields();}
-$('delete').onclick=()=>removeLock(selected);$('clear').onclick=()=>{if(busy||!project.locks.length)return;checkpoint();project.locks=[];selected=-1;rebuild();lockFields();};
+$('duplicate').onclick=()=>{if(busy||!selection.size||project.locks.length+selection.size>C.LIMIT)return;checkpoint();const start=project.locks.length;for(const i of selection){const l=copy(project.locks[i]);l.x=C.clamp(l.x+(l.twin?-.06:.06),-2,2);project.locks.push(l);}setSelection(Array.from({length:project.locks.length-start},(_,i)=>start+i));rebuild();refreshSelection();};
+function removeLocks(indices){if(busy||!indices.size)return;checkpoint();project.locks=project.locks.filter((_,i)=>!indices.has(i));setSelection([]);rebuild();refreshSelection();}
+function removeLock(i){if(i>=0)removeLocks(new Set([i]));}
+$('delete').onclick=()=>removeLocks(selection);$('clear').onclick=()=>{if(busy||!project.locks.length)return;checkpoint();project.locks=[];setSelection([]);rebuild();refreshSelection();};
 $('undo').onclick=()=>{if(busy||!history.length)return;future.push(copy(project));void restore(history.pop());};
 $('redo').onclick=()=>{if(busy||!future.length)return;history.push(copy(project));void restore(future.pop());};
-$('slot').onchange=()=>{if(busy)return;finishStroke();checkpoint();const oldSlot=project.slot;project.slot=$('slot').value;for(const l of project.locks){const oldFace=C.faceFor(oldSlot,l);l.face=C.facesFor(project.slot).includes(oldFace)?oldFace:C.slots[project.slot];}syncPaintFace(C.slots[project.slot]);if(painting())faceView(paintFace);if(avatar)void loadAvatar(false);else{rebuild();lockFields();}};
+$('slot').onchange=()=>{if(busy)return;finishStroke();checkpoint();const oldSlot=project.slot;project.slot=$('slot').value;for(const l of [...project.locks,...(project.stampTemplate||[])]){const oldFace=C.faceFor(oldSlot,l);l.face=C.facesFor(project.slot).includes(oldFace)?oldFace:C.slots[project.slot];}syncPaintFace(C.slots[project.slot]);if(painting())faceView(paintFace);if(avatar)void loadAvatar(false);else{rebuild();refreshSelection();}};
 $('name').onchange=()=>{if(busy)return;checkpoint();project.name=$('name').value.slice(0,120);};
 $('save').onclick=()=>{try{C.validate(project);download(new Blob([JSON.stringify({...project,generator:{...settings}},null,2)],{type:'application/json'}),filename()+'.json');}catch(e){status(e.message,true);}};
 $('load').onclick=()=>$('projectFile').click();
@@ -144,7 +251,7 @@ function setMode(m){
   finishStroke();if((m==='paintPatch'||m==='erasePatch')&&!headFit){status('Load an avatar to paint.',true);return;}
   mode=m;for(const k of ['orbit','stamp','erase','paintPatch','erasePatch'])$(k).classList.toggle('active',k===m);
   if(painting()){faceView(paintFace);$('showPatch').checked=true;}
-  $('hint').textContent=m==='orbit'?'Drag to orbit · click a lock to select · wheel to zoom':m==='stamp'?'Click the opaque head to place a lock.':m==='erase'?'Click a visible lock to erase it.':m==='paintPatch'?'Brush across the opaque head · mirrored painting by default.':'Brush across the patch to erase its placement area.';
+  $('hint').textContent=m==='orbit'?'Drag to orbit · click a lock to select · wheel to zoom':m==='stamp'?'Click the opaque head to stamp into the active group · mirror toggle adds a flipped twin.':m==='erase'?'Click a visible lock to erase it.':m==='paintPatch'?'Brush across the opaque head · mirrored painting by default.':'Brush across the patch to erase its placement area.';
   schedule();
 }
 for(const k of ['orbit','stamp','erase','paintPatch','erasePatch'])$(k).onclick=()=>setMode(k);
@@ -198,7 +305,15 @@ view.addEventListener('pointerup',e=>{
   const x=Math.floor((point.x/headFit.width+.5)*n),y=Math.floor((.5-point.y/headFit.height)*n);
   if(x<0||x>=n||y<0||y>=n||!opaque[paintFace][y*n+x])return;
   const coords=C.surfaceCoordinates(project.head,point.toArray());
-  try{const l=C.makeLock(settings,project.palette,C.rng((settings.seed+stampCounter++)>>>0),coords.x,coords.y);l.face=paintFace;checkpoint();project.locks.push(l);selected=project.locks.length-1;rebuild();lockFields();}catch(err){status(err.message,true);}
+  try{
+    const g=activeGroup(),members=activeMembers(),stampSettings={...settings};
+    for(const key of ['width','length','lift','flow','offset','jitter'])stampSettings[key]=groupSetting(g,members,key);
+    const locks=C.makeStamp({head:project.head,fit:headFit,settings:stampSettings,palette:project.palette,slot:project.slot,face:paintFace,x:coords.x,y:coords.y,symmetric:$('stampSymmetry').checked,seed:(settings.seed+stampCounter++)>>>0,group:g.id,opaque});
+    for(const l of locks)for(const key of ['rootU','rootV'])if(g.settings?.[key]!=null)l[key]=g.settings[key];
+    if(project.locks.length+locks.length>C.LIMIT)throw Error('Lock limit reached.');
+    checkpoint();project.locks.push(...locks);setSelection(activeIndices());rebuild();refreshSelection();
+    status('Stamped '+locks.length+' lock'+(locks.length===1?'':'s')+' into '+g.name+'.');
+  }catch(err){status(err.message,true);}
 });
 view.addEventListener('wheel',e=>{e.preventDefault();changeZoom(Math.exp(C.clamp(e.deltaY,-200,200)*.002));},{passive:false});
 const docs=new URL('../../',location.href);
@@ -219,5 +334,5 @@ const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];for(l
 const gltf={asset:{version:'2.0',generator:'Hobunji Hair Scale Author'},extensionsUsed:['KHR_materials_unlit'],scene:0,scenes:[{nodes:[0]}],nodes:[{name:project.name,mesh:0,extras:{hairSlot:project.slot,headBounds:{width:project.head.width,height:project.head.height,center:project.head.center},coordinateSpace:'head-bounds-centered-unflipped',tintSlot:'A'}}],meshes:[{primitives:[{attributes:{POSITION:0,TEXCOORD_0:1},indices:2,material:0}]}],materials:[{name:'Hair scales',doubleSided:true,alphaMode:'MASK',alphaCutoff:.5,pbrMetallicRoughness:{baseColorTexture:{index:0},metallicFactor:0,roughnessFactor:1},extensions:{KHR_materials_unlit:{}}}],textures:[{sampler:0,source:0}],samplers:[{magFilter:9729,minFilter:9729,wrapS:33071,wrapT:33071}],images:[{bufferView:3,mimeType:'image/png'}],buffers:[{byteLength:length}],bufferViews:views,accessors:[{bufferView:0,componentType:5126,count:pos.length/3,type:'VEC3',min,max},{bufferView:1,componentType:5126,count:uv.length/2,type:'VEC2'},{bufferView:2,componentType:5123,count:idx.length,type:'SCALAR'}]};
 const json=new TextEncoder().encode(JSON.stringify(gltf)),jl=align(json.length),out=new Uint8Array(12+8+jl+8+length),dv=new DataView(out.buffer);dv.setUint32(0,0x46546c67,true);dv.setUint32(4,2,true);dv.setUint32(8,out.length,true);dv.setUint32(12,jl,true);dv.setUint32(16,0x4e4f534a,true);out.fill(32,20,20+jl);out.set(json,20);const offset=20+jl;dv.setUint32(offset,length,true);dv.setUint32(offset+4,0x004e4942,true);chunks.forEach((chunk,i)=>out.set(chunk,offset+8+views[i].byteOffset));return new Blob([out],{type:'model/gltf-binary'});}
 $('export').onclick=()=>{try{C.validate(project);download(makeGLB(),filename()+'.glb');status('Exported one mesh with '+project.locks.length+' separate planes.');}catch(e){status(e.message,true);}};
-patchFields();headFields();updateScalp();syncPaintFace();setBusy(true);void (async()=>{try{project.palette=await loadDefaultPalette();await refreshAtlas();await speciesList();}catch(e){status('Default lock sprites failed to load: '+e.message,true);setBusy(false);}})();
+patchFields();headFields();updateScalp();syncPaintFace();groupFields();setBusy(true);void (async()=>{try{project.palette=await loadDefaultPalette();await refreshAtlas();await speciesList();}catch(e){status('Default lock sprites failed to load: '+e.message,true);setBusy(false);}})();
 })();
