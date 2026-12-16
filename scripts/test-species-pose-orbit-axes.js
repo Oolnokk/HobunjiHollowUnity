@@ -318,4 +318,17 @@ assert.equal(api.clampAuthoredGripPose({...otherPose,headRelative:true},gripCali
 assert.equal(api.clampAuthoredGripPose(otherPose,calibration),null,'refuse holder-origin calibration');
 assert.equal(api.clampAuthoredGripPose(otherPose,gripCalibration,{y:NaN}),null,'reject non-finite explicit authoring target');
 
+
+const boundedLight=api.migrateLegacyAnimation({ ...originalAnimation,actionId:'light_idle',
+  poses:{neutral:unclampedLegacy,windup:unclampedLegacy,strike:unclampedLegacy},returnNeutral:unclampedLegacy
+},gripCalibration,{reauthorBounds:true});
+assert.ok(boundedLight);
+for(const pose of [...Object.values(boundedLight.poses),boundedLight.returnNeutral]) {
+  equalPoint(pose,{x:-100,y:-100,z:100},'bounded normalized Light export');
+}
+const boundedOther=api.migrateLegacyAnimation({...originalAnimation,
+  poses:{neutral:unclampedLegacy,windup:unclampedLegacy,strike:unclampedLegacy}
+},gripCalibration,{reauthorBounds:true});
+equalPoint(boundedOther.poses.strike,{x:-100,y:49,z:100},'normal bounded export preserves in-range Y');
+
 console.log('species pose orbit axes and grip percentage migration ok');
