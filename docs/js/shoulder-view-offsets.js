@@ -14,12 +14,12 @@
 //   key index = row * 4 + column. Between keys the offset blends smoothly, holding
 //   each key for a small deadzone (yawDeadzoneDeg / pitchDeadzoneDeg).
 //
-// Offset axes, so the same numbers mean the same thing on every species and age:
-//   out:    along the portrait, away from the body's centre (each shoulder its own way)
-//   up:     along the portrait, up
-//   toward: along the portrait normal, TOWARD the camera (negative = behind the card
-//           from where you are looking). It fades to 0 near edge-on, where "toward"
-//           is undefined.
+// Offset axes are CHARACTER space (the portrait's own frame), so a key moves the
+// shoulder the same way whichever side of the card you look from; the view only
+// decides how much each key counts:
+//   out:     along the portrait, away from the body's centre (each shoulder its own way)
+//   up:      along the portrait, up
+//   forward: along the portrait normal, the way the character faces (negative = toward its back)
 //   All in fractions of the character's portrait height.
 //
 // Data: config/shoulder-view-offsets.json, or the browser-local copy saved by the
@@ -35,10 +35,9 @@
   if(global.HobunjiShoulderViewOffsets)return;
   const CONFIG_ID='shoulderViewOffsets';
   const CONFIG_PATH='config/shoulder-view-offsets.json';
-  const SCHEMA='hobunji_shoulder_view_offsets.v1';
+  const SCHEMA='hobunji_shoulder_view_offsets.v2'; // v1 stored a camera-relative third axis; its profiles are dropped.
   const KEY_COUNT=12;
   const YAWS=[0,90,180,270],PITCHES=[-60,0,60];
-  const EDGE_ON_FADE_DEG=15; // "toward" fades out within this many degrees of edge-on.
   const clamp=(n,a,b)=>Math.min(b,Math.max(a,n));
   const wrap=n=>((n%360)+360)%360;
   const smooth=t=>t*t*(3-2*t);
@@ -70,6 +69,7 @@
   function normalizeConfig(raw){
     const next=emptyConfig();
     if(!raw||typeof raw!=='object')return next;
+    if(raw.schema==='hobunji_shoulder_view_offsets.v1'){console.warn?.('[shoulder-view-offsets] Dropping v1 profiles: their third axis was camera-relative; re-author them as forward.');raw={...raw,profiles:{}};}
     if(Number.isFinite(Number(raw.yawDeadzoneDeg)))next.yawDeadzoneDeg=clamp(Number(raw.yawDeadzoneDeg),0,40);
     if(Number.isFinite(Number(raw.pitchDeadzoneDeg)))next.pitchDeadzoneDeg=clamp(Number(raw.pitchDeadzoneDeg),0,26);
     for(const [id,profile] of Object.entries(raw.profiles||{})){
@@ -132,7 +132,7 @@
     out.plane=plane;
     return out;
   }
-  // Blended offset (out, up, toward) for one side at a view; fills `out` and returns it, or null when zero.
+  // Blended offset (out, up, forward) for one side at a view; fills `out` and returns it, or null when zero.
   function blendedOffset(profile,side,yaw,pitch,data=active(),out=[0,0,0]){
     out[0]=out[1]=out[2]=0;
     if(!profile)return null;
@@ -159,14 +159,14 @@
     const offset=blendedOffset(profile,side,view.yaw,view.pitch,data,offsetScratch);
     if(!offset)return null;
     const s=scratch(THREE),f=frameAt(THREE,avatarRoot,side,shoulderWorld,view);
-    out.set(0,0,0).addScaledVector(s.ax,offset[0]*f.out).addScaledVector(s.ay,offset[1]*f.up).addScaledVector(s.az,offset[2]*f.toward);
+    out.set(0,0,0).addScaledVector(s.ax,offset[0]*f.out).addScaledVector(s.ay,offset[1]*f.up).addScaledVector(s.az,offset[2]*f.forward);
     const last=stats.lastBySide[side]||(stats.lastBySide[side]={});
     last.yaw=+view.yaw.toFixed(1);last.pitch=+view.pitch.toFixed(1);last.offset=offset.map(n=>+n.toFixed(4));
     return out;
   }
   // The world axes (scratch ax/ay/az) and per-axis world lengths of one offset unit for a shoulder:
-  // out/up/toward = portrait height with the outward sign, and "toward" faded near edge-on.
-  const frameScratch={out:0,up:0,toward:0,fade:1};
+  // portrait height, with the outward sign on "out". The portrait's local +Z is its front.
+  const frameScratch={out:0,up:0,forward:0};
   function frameAt(THREE,avatarRoot,side,shoulderWorld,view){
     const s=scratch(THREE),m=view.plane.matrixWorld.elements; // s.inv is the plane inverse from viewOf.
     s.ax.set(m[0],m[1],m[2]).normalize();s.ay.set(m[4],m[5],m[6]).normalize();s.az.set(m[8],m[9],m[10]).normalize();
@@ -175,8 +175,7 @@
     avatarRoot.updateWorldMatrix?.(true,false);
     avatarRoot.matrixWorld.decompose(s.pos,s.quat,s.scale); // World scale of the portrait root.
     const height=(Number(avatarRoot.userData?.portraitModelHeight)||.9)*Math.abs(s.scale.y||1);
-    const fade=smooth(clamp(Math.abs(view.facing)/Math.sin(EDGE_ON_FADE_DEG*Math.PI/180),0,1));
-    frameScratch.out=outSign*height;frameScratch.up=height;frameScratch.toward=(view.facing>=0?1:-1)*fade*height;frameScratch.fade=fade;
+    frameScratch.out=outSign*height;frameScratch.up=height;frameScratch.forward=height;
     return frameScratch;
   }
   // Called by procedural-hand-shoulder-aim.js for every solve. `shoulder` is in `parent`
@@ -191,13 +190,13 @@
     stats.applied++;
     return true;
   }
-  // Lab drag: the (out, up, toward) key delta that moves a target by `worldDelta` at the current view.
+  // Lab drag: the (out, up, forward) key delta that moves a target by `worldDelta` at the current view.
   function worldDeltaToOffset(THREE,avatarRoot,side,shoulderWorld,worldDelta){
     const camera=cameraPosition();
     const view=camera&&viewOf(THREE,avatarRoot,camera,viewScratch);
     if(!view)return null;
     const s=scratch(THREE),f=frameAt(THREE,avatarRoot,side,shoulderWorld,view);
-    return [worldDelta.dot(s.ax)/f.out,worldDelta.dot(s.ay)/f.up,Math.abs(f.toward)>1e-6?worldDelta.dot(s.az)/f.toward:0];
+    return [worldDelta.dot(s.ax)/f.out,worldDelta.dot(s.ay)/f.up,worldDelta.dot(s.az)/f.forward];
   }
 
   // ---- Loading (repo JSON, or the LocalDBOverrides copy) ----

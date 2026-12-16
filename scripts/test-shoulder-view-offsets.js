@@ -41,7 +41,8 @@ const cfg=M.normalizeConfig({yawDeadzoneDeg:99,pitchDeadzoneDeg:-3,profiles:{
   empty:{left:{}},
   split:{mirror:false,left:{},right:{2:[.1,.2,.3]}},
   junk:7}});
-assert.equal(cfg.schema,'hobunji_shoulder_view_offsets.v1');
+assert.equal(cfg.schema,'hobunji_shoulder_view_offsets.v2');
+assert.deepEqual(plain(M.normalizeConfig({schema:'hobunji_shoulder_view_offsets.v1',profiles:{a:{left:{0:[.1,0,0]}}}}).profiles),{},'v1 profiles (camera-relative third axis) are dropped');
 assert.equal(cfg.yawDeadzoneDeg,40);assert.equal(cfg.pitchDeadzoneDeg,0);
 assert.deepEqual(plain(Object.keys(cfg.profiles).sort()),['kenkari::male','split']);
 assert.deepEqual(plain(cfg.profiles['kenkari::male']),{mirror:true,left:{0:[.5,-.5,0]}});
@@ -83,20 +84,20 @@ let r=moved('left',leftLocal);
 assert.equal(r.applied,true);
 near(r.delta.dot(planeAxis(0)),.1*height,1e-6,'left out goes +X');
 near(r.delta.dot(planeAxis(1)),.05*height,1e-6,'up');
-near(r.delta.dot(planeAxis(2)),.02*height,1e-6,'toward the front camera');
+near(r.delta.dot(planeAxis(2)),.02*height,1e-6,'forward is the portrait front');
 r=moved('right',rightLocal); // Mirrored front key: same numbers, out goes the other way.
 near(r.delta.dot(planeAxis(0)),-.1*height,1e-6,'right out goes -X');
 near(r.delta.dot(planeAxis(1)),.05*height,1e-6,'right up');
 
-viewFrom(180,0); // Back view: toward the camera is the portrait's -Z.
+viewFrom(180,0); // Back view: forward is still the portrait's +Z (character space, not the camera's).
 r=moved('left',leftLocal);
-near(r.delta.dot(planeAxis(2)),-.1*height,1e-6,'toward the back camera');
+near(r.delta.dot(planeAxis(2)),.1*height,1e-6,'forward from behind');
 near(r.delta.dot(planeAxis(0)),0,1e-6,'back key has no out');
 
-viewFrom(90,0); // Edge-on: toward fades to zero; the +90 key's out still applies.
+viewFrom(90,0); // Edge-on: the +90 key applies whole.
 r=moved('left',leftLocal);
 near(r.delta.dot(planeAxis(0)),.2*height,1e-6,'+90 key out');
-near(r.delta.dot(planeAxis(2)),0,1e-6,'toward fades edge-on');
+near(r.delta.dot(planeAxis(2)),0,1e-6,'+90 key has no forward');
 r=moved('right',rightLocal); // Right mirrors the -90 key, which is empty.
 assert.equal(r.applied,false);
 viewFrom(270,0);
@@ -111,7 +112,9 @@ near(r.delta.dot(planeAxis(0)),(.1*.5+.2*.5)*height,1e-6,'blended out');
 viewFrom(20,10);
 const world=parent.localToWorld(leftLocal.clone());
 const d=M.worldDeltaToOffset(THREE,avatar,'left',world,planeAxis(0).multiplyScalar(.05*height).add(planeAxis(1).multiplyScalar(-.03*height)));
-near(d[0],.05,1e-6,'drag out');near(d[1],-.03,1e-6,'drag up');near(d[2],0,1e-6,'drag toward');
+near(d[0],.05,1e-6,'drag out');near(d[1],-.03,1e-6,'drag up');near(d[2],0,1e-6,'drag forward');
+const back=M.worldDeltaToOffset(THREE,avatar,'left',world,planeAxis(2).multiplyScalar(.04*height));
+near(back[2],.04,1e-6,'drag forward along the portrait normal');
 
 // --- switches ---
 M.setEnabled(false);assert.equal(moved('left',leftLocal).applied,false);M.setEnabled(true);

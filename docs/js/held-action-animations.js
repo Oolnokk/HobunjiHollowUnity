@@ -433,7 +433,7 @@
     new URL('js/procedural-hand-outline-parity.js?v=20261215bicepRebase3', docsBase).href,
     new URL('js/attachment-rig-latest-authored-snapshot.js?v=20261215perchAudit1', docsBase).href,
     new URL('js/procedural-hand-scale-free-world.js?v=20261213h0746dc8', docsBase).href,
-    new URL('js/shoulder-view-offsets.js?v=20261216shoulderView1', docsBase).href, // Authored view-angle shoulder target offsets, read by the shoulder aim below.
+    new URL('js/shoulder-view-offsets.js?v=20261216shoulderView2', docsBase).href, // Authored view-angle shoulder target offsets, read by the shoulder aim below.
     new URL('js/procedural-hand-shoulder-aim.js?v=20261216hc137510', docsBase).href,
     new URL('js/procedural-hand-frame-driver.js?v=20261215bowShoulderAudit3', docsBase).href,
   ];

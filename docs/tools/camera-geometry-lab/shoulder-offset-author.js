@@ -2,13 +2,13 @@
 //
 // Workflow: click a view in the 3x4 grid (the camera locks to that view, even while
 // the arm pose cycle swings or the stance turns the body), then drag the cyan (left)
-// or orange (right) shoulder marker in the viewport, or use the Out / Up / Toward
+// or orange (right) shoulder marker in the viewport, or use the Out / Up / Forward
 // sliders. The edit goes into that one view key; between keys the game blends.
 // Save to the local database to play it in the game, or download the JSON to commit
 // as docs/config/shoulder-view-offsets.json.
 (function(global){
   'use strict';
-  const DRAFT_STORE='hobunji_shoulder_view_offsets_draft_v1'; // Unsaved authoring copy, so a reload never loses work.
+  const DRAFT_STORE='hobunji_shoulder_view_offsets_draft_v2'; // Unsaved authoring copy, so a reload never loses work.
   const COLS=[['Front',0],['+90° side',90],['Back',180],['−90° side',270]];
   const ROWS=[['Above',60],['Level',0],['Below',-60]]; // Displayed top to bottom; key row index is 2,1,0.
   const ROW_INDEX={60:2,0:1,'-60':0};
@@ -23,7 +23,7 @@
     const el=id=>host.querySelector('#'+id);
     host.innerHTML='<h2>Shoulder view offsets</h2>'+
       '<div class="small">Move each shoulder target per view angle. Pick a view, then drag a shoulder marker in the viewport or use the sliders. '+
-      'The game blends between views. Offsets are in fractions of portrait height; <b>Toward</b> is toward the camera (negative = behind the card).</div>'+
+      'The game blends between views. Offsets are in the character\'s own frame, in fractions of portrait height: <b>Out</b> away from the body\'s centre, <b>Up</b>, <b>Forward</b> the way the character faces. The view only decides how much each key counts.</div>'+
       '<div class="small" id="svoProfile"></div>'+
       '<div class="svo-grid" id="svoGrid"></div>'+
       '<div class="lab-row"><span>Editing</span>'+
@@ -33,7 +33,7 @@
       '<div class="lab-grid">'+
         '<label>Out<input id="svoOut" type="range" min="-.25" max=".25" step=".001" value="0"><output id="svoOutOut"></output></label>'+
         '<label>Up<input id="svoUp" type="range" min="-.25" max=".25" step=".001" value="0"><output id="svoUpOut"></output></label>'+
-        '<label>Toward camera<input id="svoToward" type="range" min="-.25" max=".25" step=".001" value="0"><output id="svoTowardOut"></output></label>'+
+        '<label>Forward<input id="svoForward" type="range" min="-.25" max=".25" step=".001" value="0"><output id="svoForwardOut"></output></label>'+
         '<label title="Compare with the offsets switched off, without losing them."><span><input type="checkbox" id="svoBypass"> Bypass offsets (A/B)</span></label>'+
       '</div>'+
       '<div class="lab-row"><button id="svoResetKey" type="button">Reset this view</button><button id="svoCopyRow" type="button">Copy to this elevation</button>'+
@@ -120,7 +120,7 @@
     el('svoLock').addEventListener('change',()=>{if(!el('svoLock').checked)releaseLock();else{const c=cells.find(x=>Number(x.dataset.key)===key);lockTo(Number(c.dataset.yaw),Number(c.dataset.pitch));}});
 
     // ---- Sliders and buttons ----
-    const sliders=[['svoOut',0],['svoUp',1],['svoToward',2]];
+    const sliders=[['svoOut',0],['svoUp',1],['svoForward',2]];
     for(const [id,i] of sliders)el(id).addEventListener('input',()=>{const v=readVector();v[i]=Number(el(id).value);writeVector(v);commit();});
     host.querySelectorAll('input[name=svoSide]').forEach(r=>r.addEventListener('change',()=>{side=r.value;refreshAll();}));
     el('svoMirror').addEventListener('change',()=>{
@@ -234,10 +234,9 @@
       delta.copy(hit).sub(drag.start);
       const d=M.worldDeltaToOffset(THREE,avatar(),drag.side,drag.startFinal,delta);
       if(!d)return;
-      // Screen drags move Out/Up; hold Shift to move Toward (depth) instead of Up.
-      const v=drag.startVector.slice();
-      v[0]+=d[0];
-      if(e.shiftKey)v[2]+=d[2];else v[1]+=d[1];
+      // The marker follows the pointer on a camera-facing plane; that move is written back in character
+      // axes, so a side view drags Forward and a front view drags Out.
+      const v=drag.startVector.map((n,i)=>n+d[i]);
       writeVector(v,drag.side);commit();
     },{capture:true});
     const endDrag=e=>{if(!drag)return;e.stopImmediatePropagation();if(canvas.hasPointerCapture?.(drag.pointerId))canvas.releasePointerCapture(drag.pointerId);drag=null;};
@@ -283,7 +282,7 @@
         (M.isEnabled()?'':' · BYPASSED')+'\n'+
         ['left','right'].map(s=>s.toUpperCase()+': '+(live[s]?.offset?'['+live[s].offset.join(', ')+']':'no offset')).join(' · ')+
         (key%2?'\nSide view: the game turns characters away from edge-on, so in play this key blends in only partway.':'')+
-        '\nDrag a marker: Out/Up. Shift+drag: Toward camera.'+(message?'\n'+message:'');
+        '\nDrag a marker to move it in the screen plane. Front/back views edit Out + Up; side views edit Forward + Up.'+(message?'\n'+message:'');
       if(el('svoStatus').textContent!==text)el('svoStatus').textContent=text;
     }
     refreshAll();
