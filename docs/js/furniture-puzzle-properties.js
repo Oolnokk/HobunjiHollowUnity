@@ -34,8 +34,14 @@
       sx:Math.max(.001, number(raw?.sx, fallback.sx ?? 1)), sy:Math.max(.001, number(raw?.sy, fallback.sy ?? 1)), sz:Math.max(.001, number(raw?.sz, fallback.sz ?? 1)),
     };
   }
-  // Opt-in rigid yaw arc shared by gameplay and the furniture preview. Other mechanisms are unchanged.
+  // Opt-in rigid pitch/yaw arcs shared by gameplay and the furniture preview. Other mechanisms are unchanged.
   function hingedPartPosition(states, t) {
+    if (states?.pitchPivot) {
+      const a = states.off, b = states.on, pivot = states.pitchPivot; // Shared furniture-space X hinge.
+      const angle = (b.rx-a.rx)*Math.PI/180*t, cos = Math.cos(angle), sin = Math.sin(angle);
+      const dy = a.y-pivot.y, dz = a.z-pivot.z;
+      return { x:a.x, y:pivot.y+dy*cos-dz*sin, z:pivot.z+dy*sin+dz*cos };
+    }
     if (!states?.yawPivot) return null;
     const a = states.off, b = states.on, pivot = states.yawPivot;
     const angle = (b.ry-a.ry)*Math.PI/180*t, cos = Math.cos(angle), sin = Math.sin(angle);
@@ -53,7 +59,13 @@
       // Otherwise an editor-adjusted endpoint remains authoritative and falls back to linear motion.
       const yawPivot = pivot && Number.isFinite(pivot.x) && Number.isFinite(pivot.z) ? { x:pivot.x, z:pivot.z } : null;
       const states = { off, on };
-      if (yawPivot) {
+      const pitch = raw.pitchPivot; // Only a pure pitch rotation with matching endpoints is a rigid X-axis hinge.
+      if (pitch && Number.isFinite(pitch.y) && Number.isFinite(pitch.z) && off.ry === on.ry && off.rz === on.rz && off.sx === on.sx && off.sy === on.sy && off.sz === on.sz) {
+        const pitchPivot = { y:pitch.y, z:pitch.z };
+        const endpoint = hingedPartPosition({ ...states, pitchPivot }, 1);
+        if (Math.hypot(endpoint.x-on.x, endpoint.y-on.y, endpoint.z-on.z) < .002) states.pitchPivot = pitchPivot;
+      }
+      if (yawPivot && !states.pitchPivot) {
         const endpoint = hingedPartPosition({ ...states, yawPivot }, 1);
         if (Math.hypot(endpoint.x-on.x, endpoint.z-on.z) < .002) states.yawPivot = yawPivot;
       }
