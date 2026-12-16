@@ -21,17 +21,17 @@
     "worldUpright": true,
     "poses": {
       "neutral": {
-        "x": -0.15,
-        "y": 0.1472916715500817,
-        "z": 0.198510001727785,
-        "pitch": -90,
-        "yaw": 0,
+        "x": -0.056076000891290334,
+        "y": 0.08662068313648924,
+        "z": 0.20097787335814782,
+        "pitch": -89.9999982924527,
+        "yaw": -14.999999999999993,
+        "roll": 0,
         "bodyYaw": 0,
-        "roll": -15,
-        "scale": 0.68,
-        "headRelative": false,
-        "bodySink": 0,
         "flailLengthScale": 1,
+        "scale": 0.68,
+        "bodySink": 0,
+        "headRelative": false,
         "shoulderAim": {
           "grip": true,
           "palmNormal": true
@@ -42,9 +42,6 @@
           "primaryPercent": 50
         },
         "dualWield": {
-          "enabled": false
-        },
-        "offhandIdle": {
           "enabled": false
         },
         "elbows": {
@@ -58,6 +55,9 @@
             "y": -0.06015679313571905,
             "z": 0.03473534109483975
           }
+        },
+        "offhandIdle": {
+          "enabled": false
         }
       },
       "windup": {
