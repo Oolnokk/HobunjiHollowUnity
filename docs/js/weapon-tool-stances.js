@@ -539,7 +539,7 @@
         savedQuaternion = this.quaternion.clone();
         try {
           const stanceFrame = applyRelativeHolderPose(this, sourcePose, targetPose);
-          if (activeSlot === 'weapon' || torchIdle) deps?.scaleToolWorldPointAroundPlayerCentroid?.(this.position, stanceFrame.yawRad); // Apply the shoulder-derived orbit before the torch's grip-pivot correction, just as game.js does for swings.
+          if (activeSlot === 'weapon' || torchIdle) deps?.scaleToolWorldPointAroundPlayerCentroid?.(this.position, stanceFrame.yawRad, targetPose); // Apply the shoulder-derived orbit before the torch's grip-pivot correction, just as game.js does for swings.
           if (torchIdle && Number.isFinite(targetPose.scale) && targetPose.scale > 0) {
             savedScale = this.scale.clone();
             this.scale.multiplyScalar(targetPose.scale); // Scale the neutral torch without changing subsequent swing/throw frames.
@@ -587,7 +587,7 @@
             const fitPose=weaponIdleClass(itemKey,def)||activeSlot==='weapon'?idleStances.lightWeapon:targetPose; // Dual-role tools keep one physical fit; dedicated tools use their own Neutral.
             if(fitPose){
               const lightFrame=applyRelativeHolderPose(this,sourcePose,fitPose);
-              if(weaponIdleClass(itemKey,def)||activeSlot==='weapon'||torchIdle)deps?.scaleToolWorldPointAroundPlayerCentroid?.(this.position,lightFrame.yawRad);
+              if(weaponIdleClass(itemKey,def)||activeSlot==='weapon'||torchIdle)deps?.scaleToolWorldPointAroundPlayerCentroid?.(this.position,lightFrame.yawRad,fitPose);
             }
             this.updateMatrix();
             clearanceContext.lightReference=this.matrix.clone(); // Local matrix; solver composes the same world/plane transforms.
