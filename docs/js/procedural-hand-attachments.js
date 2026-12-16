@@ -378,7 +378,8 @@
     clone.updateMatrixWorld(true);
     const bounds = new THREE.Box3().setFromObject(clone);
     const size = bounds.getSize(new THREE.Vector3());
-    const rawHeight = Math.max(0.000001, size.y);
+    const authoredFitHeight = Number(source.userData?.fitHeight); // A reshaped GLB (tools/parrot-wing-shaper) states the height its size was authored at, so added geometry doesn't shrink the hand.
+    const rawHeight = Math.max(0.000001, authoredFitHeight > 0 ? authoredFitHeight : size.y);
     const modelScale = Number(model.scale) > 0 ? Number(model.scale) : 1;
     const speciesScale = Number(options.speciesScale) > 0 ? Number(options.speciesScale) : 1;
     const canonicalFit = options.baseTargetHeight / rawHeight;
@@ -401,7 +402,9 @@
     group.userData.speciesScale = speciesScale;
     group.userData.canonicalFit = canonicalFit;
     group.userData.authoredOriginPreserved = true;
-    if (HAND_WRIST_LANDMARKS[modelKey]) group.userData.wristLandmark = HAND_WRIST_LANDMARKS[modelKey]; // Measured proximal cap (source mesh units); read live by copySocketToCapLocal.
+    const authoredCap = source.userData?.wristLandmark; // A reshaped GLB carries its own (scaled) cap in scene extras.
+    const capOverride = authoredCap && [authoredCap.x, authoredCap.y, authoredCap.z].every(Number.isFinite) ? { x: authoredCap.x, y: authoredCap.y, z: authoredCap.z } : null;
+    if (capOverride || HAND_WRIST_LANDMARKS[modelKey]) group.userData.wristLandmark = capOverride || HAND_WRIST_LANDMARKS[modelKey]; // Measured proximal cap (source mesh units); read live by copySocketToCapLocal.
     group.userData.shoulderAxisTwistDeg = side === 'right' ? RIGHT_SHOULDER_AXIS_TWIST_DEG : 0;
     markOutline(group);
     return group;

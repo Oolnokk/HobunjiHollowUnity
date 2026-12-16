@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<script defer src="../../js/tap-reliability.js?v=20261010a"></script>
+<title>Hobunji Parrot Wing Shaper</title>
+<link rel="stylesheet" href="style.css?v=20261216wing1">
+<!-- The game's own bundled three.js (window.THREE with GLTFLoader and the r128 compatibility layer). -->
+<script src="../../vendor/three/three.global.min.js?v=20261206singlePass1"></script>
+<!-- The same runtime rig modules the game uses for a portrait character, in game order: portrait compositor, spine, neck rig, hands, feet, rig scale, facing deadzone. -->
+<!-- One frame driver with the game's pre-render checkpoint: hands are solved once before the lab's experiments, as in game. -->
+<script src="../../js/runtime-frame-scheduler.js?v=20261125gating1"></script>
+<script src="../../config/scratchbones-config.js?v=20261215reactableStagger1"></script>
+<script src="../../js/color-fill.js?v=20261215statueRevival1"></script>
+<script src="../../config/attachment-rig-profiles.js?v=20261215mootGrip27"></script>
+<script src="../../js/beard-hood-cutout.js?v=20261128kanthicFace"></script>
+<script src="../../js/portrait-utils.js?v=20261214rakakoanGroom3"></script>
+<script src="../../js/npc-avatar-preview-utils.js?v=20261214kenkariCulture2"></script>
+<script src="../../js/character-spine.js?v=20261202rigSpine1"></script>
+<script src="../../js/png-plane-avatar.js?v=20261212overwearHand1"></script>
+<script src="../../js/character-dimensions.js?v=20261126neckAudit2"></script>
+<!-- The game's hand/rig script list, in the order js/held-action-animations.js loads it (includes the authored-rig snapshot bootstrap). -->
+<script src="../../config/hand-model-profiles.js?v=20260919handreview1"></script>
+<script src="../../config/hand-shoulder-points.js?v=20260818b"></script>
+<script src="../../config/hand-shoulder-pose-profiles.js?v=20261215bowAllPoseFollow5"></script>
+<script src="../../js/procedural-hand-foot-material-roles.js?v=20260821e"></script>
+<script src="../../js/hand-tool-grips.js?v=20261215hatchetPivot75"></script>
+<script src="../../js/hand-tool-grip-authored-overrides.js?v=20261022hbc21c80"></script>
+<script src="../../js/dual-wield-weapon-visuals.js?v=20261214h03f9b09"></script>
+<script src="../../js/hand-grip-modes.js?v=20261214h06a27ff"></script>
+<script src="../../js/hand-shoulder-pose-runtime.js?v=20261215bowShoulderAudit3"></script>
+<script src="../../js/portrait-arm-cloud-mask.js?v=20261005h2d40d1a"></script>
+<script src="../../js/portrait-hand-shoulder-scan.js?v=20260818c"></script>
+<script src="../../js/portrait-hand-shoulder-scan-species.js?v=20260818a"></script>
+<script src="../../js/overwear-hand-occlusion.js?v=20261214h099d9f8"></script>
+<script src="../../js/camera-relative-hand-geometry.js?v=20261215kenkariSwitch1"></script>
+<script src="../../js/procedural-hand-attachments.js?v=20261215h1997840"></script>
+<script src="../../js/procedural-hand-outline-parity.js?v=20261214camGeo1"></script>
+<script src="../../js/attachment-rig-latest-authored-snapshot.js?v=20261215grehlrMoot1"></script>
+<script src="../../js/procedural-hand-scale-free-world.js?v=20261213h0746dc8"></script>
+<script src="../../js/rig-transform-layers.js?v=20261215bowShoulderAudit3"></script>
+<script src="../../js/procedural-hand-shoulder-aim.js?v=20261215bowShoulderAudit3"></script>
+<script src="../../js/procedural-hand-frame-driver.js?v=20261215bowShoulderAudit3"></script>
+<script src="../../js/leg-bones.js?v=20261013hb53d07e"></script>
+<script src="../../js/procedural-leg-animation.js?v=20261213shinAngleAudit2"></script>
+<script src="../../js/pants-garment-renderer.js?v=20261213hea14175"></script>
+<script src="../../js/procedural-feet-outline-parity.js?v=20261213shinAngleAudit2"></script>
+<script src="../../js/perp-rotation.js?v=20261129perchedAudit1"></script>
+<script src="../../js/png-plane-outline-occluder.js?v=20261212overwearHandAudit2"></script>
+<script src="../../js/parrot-wing-shaper-core.js?v=20261216wing1"></script>
+</head>
+<body>
+<div class="app">
+  <aside class="controls">
+    <h1>Parrot Wing Shaper</h1>
+    <div class="small">Reshapes the parrot hand GLB (Kenkari / Rako'an wing hands) and shows it on the game's own character rig, so the wing can be tuned against the real portrait, shoulder and arm. Nothing is saved to the game: copy the settings or the GLB, or run <code>scripts/bake-parrot-wing.js</code>.</div>
+    <div class="field"><label for="species">Species</label><select id="species"><option value="kenkari">Kenkari</option><option value="rakakoan">Rako'an</option></select></div>
+    <div class="field"><label for="gender">Gender</label><select id="gender"><option value="male">male</option><option value="female">female</option></select></div>
+    <div class="field"><label for="overwear">Overwear</label><select id="overwear"></select></div>
+    <div class="field"><label for="pauldron">Pauldrons</label><select id="pauldron"></select></div>
+    <div class="field"><label for="torso">Torso clothing</label><select id="torso"></select></div>
+    <div id="status" class="small" role="status" aria-live="polite">Loading runtime…</div>
+    <section class="shaper">
+      <h2>Wing shape</h2>
+      <label class="chk"><input type="checkbox" id="useShaped" checked> Use shaped wing (off = the shipped GLB)</label>
+      <label class="chk"><input type="checkbox" id="liveDrag" checked> Rebuild hands while dragging</label>
+      <div class="field"><label for="axis">Flatten axis</label><select id="axis"><option value="x">X (thin along X)</option><option value="z">Z (thin along Z)</option></select></div>
+      <div id="sliders"></div>
+      <pre id="readout"></pre>
+      <h2>View</h2>
+      <div class="btns"><button data-yaw="0">Front</button><button data-yaw="35">35°</button><button data-yaw="90">Side</button><button data-yaw="180">Back</button><button id="frameAvatar">Whole avatar</button><button id="frameWing">Wing close-up</button></div>
+      <h2>Export</h2>
+      <div class="btns"><button id="reset">Reset</button><button id="cpSettings">Copy settings</button><button id="cpCommand">Copy bake command</button><button id="cpGlb">Copy GLB (base64)</button></div>
+      <textarea id="out" readonly placeholder="Copied text also lands here in case the clipboard is blocked."></textarea>
+    </section>
+  </aside>
+  <main class="view">
+    <div id="threeHost" class="threeHost"></div>
+    <div class="small">Drag to orbit, scroll to zoom.</div>
+  </main>
+</div>
+<script src="app.js?v=20261216wing1"></script>
+</body>
+</html>
