@@ -2858,7 +2858,7 @@
         // stone pedestal and target pillar (config/furniture-authored/mine*.json).
         mineGreatDoor:        { itemKey: 'mineGreatDoorFurniture',        icon: '🚪', name: 'Ancient Great Door',    price: 0, fw: 1, fd: 1, color: 0x4a4a4d, area: 'interior', desc: 'A sealed door at the end of a mine tier. A keystone opens it for good.', fixture: true },
         mineKeystoneTerminal: { itemKey: 'mineKeystoneTerminalFurniture', icon: '🔣', name: 'Keystone Terminal',     price: 0, fw: 1, fd: 1, color: 0x4a4a4d, area: 'interior', desc: 'An ancient pedestal whose cipher teaches the keystone for this tier.', fixture: true },
-        mineCipherPillar:     { itemKey: 'mineCipherPillarFurniture',     icon: '🗿', name: 'Cipher Pillar',         price: 0, fw: 1, fd: 1, color: 0x4a4a4d, area: 'interior', desc: 'A pillar dense with worn Tankan script.', fixture: true },
+        mineCipherPillar:     { itemKey: 'mineCipherPillarFurniture',     icon: '🗿', name: 'Cipher Pillar',         price: 0, fw: 1, fd: 1, color: 0x4a4a4d, area: 'interior', desc: 'A pillar covered in a strange writing system you cannot identify.', fixture: true },
         mineLadder:    { itemKey: 'mineLadderFurniture',    icon: '🪜', name: 'Mine Ladder',          price: 0,  fw: 1, fd: 1, color: 0x7a5c3a, area: 'interior', desc: 'The mine ladder and its construction plans.', fixture: true },
         // Authored interior fire furniture (see interior-fire-void-runtime.js's
         // FIRE_KEY_ALIASES/canonicalFireKey, which route these item keys to
@@ -17112,7 +17112,7 @@
               _markOutline(model);
               _markFurnitureEdgeId(model);
               bScene.add(model);
-              window.MineKeystoneChamber?.decorate?.(model, f); // Keystone chamber pieces: per-tier cipher, glyph light, open door (js/mine-keystone-chamber.js).
+              window.MineKeystoneChamber?.decorate?.(model, f); // Keystone chamber pieces: runic inscriptions, shared glow/hum, open door.
               furnitureSfxSource = window.Music?.registerFurnitureSfxSource(mapId, bx, bz, window.Music?.resolveFurnitureSfx(def));
               if (furnitureKey === 'trough' && f.barnId != null && f.troughIndex != null) {
                 const authoredData = window.AuthoredFurniture?.peek('trough');
@@ -36387,6 +36387,12 @@
         },
       });
 
+      window.MineKeystoneChamber?.init?.({
+        getCurrentArea: () => currentArea,
+        getScene: window.GridTileAccessors.getActiveScene,
+        getPlayerWorld: () => ({ x: player.x / TILE, y: Number(player.physicalFeetY ?? playerMesh.position.y) || 0, z: player.y / TILE }),
+        getCamera: () => camera,
+      }); // Local presentation only: the listener hears the active mine chamber.
       window.TownMine?.init({
         getCurrentArea: () => currentArea,
         buildingScenes: _buildingScenes,
