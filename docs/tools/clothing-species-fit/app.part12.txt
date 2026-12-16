@@ -106,7 +106,7 @@ window.ClothingSpeciesFitTool=Object.freeze({
     if(!R.body||!rig||!THREE||model.userData.speciesId!==E.species.value||model.userData.gender!==E.gender.value)return null;
     const plane=model.userData.neckRig?.skinnedPlane||window.PNGPlaneAvatar?.portraitFaceMeshes?.(model)?.[0];
     if(!plane)return null;
-    const shoulder=rig.shoulderPositionLocal?.('right',new THREE.Vector3()); // Authored shoulder in the shared floor-relative frame.
+    const shoulder=rig.copySolvedShoulderForPreview?.('right',new THREE.Vector3())||rig.shoulderPositionLocal?.('right',new THREE.Vector3()); // Same solved shoulder used by the runtime occlusion gate.
     if(!shoulder)return null;
     rig.parent.updateWorldMatrix(true,false);plane.updateWorldMatrix(true,false);
     plane.worldToLocal(rig.parent.localToWorld(shoulder));
