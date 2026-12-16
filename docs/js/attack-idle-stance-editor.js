@@ -279,7 +279,8 @@
     function readNeutralPose() {
       if (!neutralControlsReady()) return null;
       const pose = {};
-      for (const field of FIELD_DEFS) pose[field.key] = numberOr(neutralControl(field.key).value);
+      const authored = window.HobunjiAttackEditorPoseState?.getPose?.('neutral');
+      for (const field of FIELD_DEFS) pose[field.key] = numberOr(authored ? authored[field.key] : neutralControl(field.key).value);
       return pose;
     }
 
@@ -291,11 +292,14 @@
         setStatus('Neutral pose controls are not ready yet.');
         return false;
       }
-      for (const field of FIELD_DEFS) {
-        const input = neutralControl(field.key);
-        const next = numberOr(pose[field.key]);
-        input.value = next;
-        input.dispatchEvent(new Event('input', { bubbles: true }));
+      const bridge = window.HobunjiAttackEditorPoseState;
+      const channels = Object.fromEntries(FIELD_DEFS.map(field => [field.key,numberOr(pose[field.key])]));
+      if (!bridge?.writeLegacyPoseChannels?.('neutral',channels)) {
+        for (const field of FIELD_DEFS) {
+          const input = neutralControl(field.key);
+          input.value = channels[field.key];
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        }
       }
       if (heavyPreview) {
         window.HobunjiAttackEditorToolContext?.setShoulderRested?.(pose.shoulderRested === true);
