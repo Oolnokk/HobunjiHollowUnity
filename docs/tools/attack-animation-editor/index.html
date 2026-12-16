@@ -364,7 +364,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/hat-overflow-plane.js?v=20261212rearCoordinate1"></script>
 <script src="../../js/character-spine.js?v=20261126neckBlendConsolidate3"></script>
 <script src="../../js/png-plane-avatar.js?v=20261212overwearHand1"></script>
-<script src="../../js/species-pose-scaling.js?v=20261215orbitGripPct3"></script>
+<script src="../../js/species-pose-scaling.js?v=20261215orbitGripClamp4"></script>
 <script src="../../js/character-dimensions.js?v=20261126neckAudit2"></script>
 <!-- Feet + pants for the preview: the SAME procedural leg handle and pants garment the game uses, so body sink bends the real legs. -->
 <script src="../../js/leg-bones.js?v=20261013hb53d07e"></script>
@@ -496,6 +496,9 @@ let currentPoseOrbitScale = 1; // Explicit species+gender weapon-distance multip
 let currentPoseCentroidY = MODEL_W * 0.5; // Floor-relative visual/body centroid copied from PNGPlaneAvatar metadata after each rebuild.
 let currentAvatarModelHeight = MODEL_W; // Portrait-scaled model height; paired with CharacterRigScale.y for true body-height pose mapping.
 let currentSpeciesId = 'mao-ao'; // Visible debug identity for the currently previewed avatar.
+let maoGripAuthoringFrame = null; // Captured from the unadorned male Mao'ao preview; used only for endpoint migration.
+let pendingGripReauthor = null; // The initial preset may be selected before the canonical avatar finishes building.
+let lastGripReauthorReport = null; // Existing mobile debug readout reports the last endpoint authoring pass.
 let currentGender = 'male'; // Visible debug identity for the currently previewed avatar.
 const editorHeadFrame = window.SharedAttackPose.createHeadFrame(THREE); // Mouth position + head rotation + head scale of the previewed avatar (head-anchored actions).
 const editorApertureScratch = new THREE.Vector3();
@@ -968,6 +971,7 @@ function refreshPreviewDebug() {
     'Rotation preview: ' + $('rotationPreviewStatus').textContent,
     `Neck preview: ${Math.round(neckPreviewWeightStrength * 100)}% weight strength · ${(neckPreviewRadiusFrac * 100).toFixed(1)}% radius · ${neckWeightSummary}`,
     `Animation origin: ${$('headRelative').checked ? 'head' : 'hand'}`,
+    lastGripReauthorReport ? 'Grip keyframe reauthor: '+JSON.stringify(lastGripReauthorReport) : 'Grip keyframe reauthor: waiting for canonical male Mao\'ao geometry',
     `Shoulder rest: ${shoulder ? JSON.stringify(shoulder) : 'off'}`,
     `Head vertex overlay: ${$('showHeadSkinVertices').checked ? `${headSkinVertexCount} unique weighted vertices shown` : 'hidden'}`,
     (() => { const h = window.HobunjiSpeciesPoseScale?.heightMetrics?.(currentSpeciesId, currentGender, currentAvatarModelHeight); return `Pose Y height: ×${(h?.heightRatio ?? 1).toFixed(5)} vs Mao'ao male · portraitH=${currentAvatarModelHeight.toFixed(4)} · rigY=×${(h?.rigScaleY ?? 1).toFixed(4)}`; })(),
@@ -1111,11 +1115,20 @@ async function rebuildAvatar(speciesId, gender) {
   baseAttachY *= characterBodyScaleRoot.scale.y;
   toolBase.position.set(toolBaseSideX(), baseAttachY, 0);
   toolBaseRestY = baseAttachY;
+  if (speciesId === 'mao-ao' && gender === 'male' && !previewOutfit && !statueNpcExport &&
+      Number.isFinite(avatarModel.userData.handAttachX) && Number.isFinite(avatarModel.userData.handAttachY) &&
+      Number.isFinite(cachedArmLength) && cachedArmLength > 0) {
+    maoGripAuthoringFrame = {
+      x:baseAttachX, y:avatarModel.userData.handAttachY, cy:currentPoseCentroidY,
+      modelHeight:h, armLength:cachedArmLength, poseOrbitScale:currentPoseOrbitScale,
+    }; // Actual scanned anchor, not an estimated height or a hardcoded arm radius.
+  }
   characterBodyScaleRoot.position.y += appliedWorldSink; // A rebuild (Undo/Redo, species change) can happen while the body is sunk: un-apply it so the standing baseline is not the sunk height.
   appliedWorldSink = 0;
   characterBodyScaleRoot.userData.sinkBaseY = characterBodyScaleRoot.position.y;
   await attachPreviewLegs({ speciesId, gender, profile, frontCanvas, w, h, size });
   logDebug(`Avatar rebuilt: ${speciesId}/${gender} (prism ${w.toFixed(2)}x${h.toFixed(2)}, orbit ×${(() => { const a = window.HobunjiSpeciesPoseScale?.axesForPose?.(currentPoseOrbitScale, currentArmLength) || { x: currentPoseOrbitScale, y: 1, z: currentPoseOrbitScale }; return a.x === a.z && a.y === a.x ? a.x.toFixed(5) : `${a.x.toFixed(5)}/${a.y.toFixed(5)}/${a.z.toFixed(5)} (x/y/z)`; })()}, arm ${currentArmLength.toFixed(3)}, centroidY ${currentPoseCentroidY.toFixed(3)}, base at ${toolBase.position.x.toFixed(2)}/${baseAttachY.toFixed(2)}${toolMirrored ? ', mirrored' : ''})`);
+  finishPendingGripReauthor(); // No effect if the artist has already changed the pending preset.
   refreshPreviewDebug();
   syncGripPercentControls(); // Recompute percentages against the newly built preview anatomy.
 }
@@ -2382,6 +2395,8 @@ function applyPreset(preset) {
     playing = true;
     $('playPauseBtn').textContent = '⏸ Pause';
   }
+  queueGripReauthor(preset.toolKey || $('toolSpriteSelect').value, currentActionId === 'light_idle');
+  syncPosePanelFromState(editPhase);
   refreshJsonView();
   logDebug(`Loaded preset: ${preset.label}`);
 }
@@ -3321,6 +3336,67 @@ $('scrub').addEventListener('input', () => {
 
 // ── Import / export ──────────────────────────────────────────────────────
 
+// Canonical endpoint reauthoring uses the existing primary-grip profile for
+// the preset's weapon and context, and never reads a guessed sprite centre.
+function canonicalGripCalibration(toolKey, context, mirrored) {
+  const frame=maoGripAuthoringFrame, api=window.HobunjiSpeciesPoseScale;
+  if (!frame || !toolKey || !api) return null;
+  const grip=window.HobunjiHandToolGrips?.primaryGripHolderPointForTool?.(toolKey,context,{speciesId:'mao-ao',gender:'male'});
+  if (!grip || ![grip.x,grip.y,grip.z].every(Number.isFinite)) return null;
+  const anchor={x:mirrored?-frame.x:frame.x,y:frame.y,z:0};
+  return api.captureLegacyMaoCalibration(anchor,{
+    cx:0,cy:frame.cy,cz:0,floorY:0,baseY:frame.y,speciesId:'mao-ao',gender:'male',
+    modelHeight:frame.modelHeight,armLength:frame.armLength,poseOrbitScale:frame.poseOrbitScale,
+  },grip);
+}
+function reauthorGripEndpoints(poses, returnNeutral, calibration, forceLightY) {
+  const api=window.HobunjiSpeciesPoseScale;
+  if (!calibration || !api) return null;
+  const overrides=forceLightY?{y:-100}:null; // Light idle's three still keys share the same authored target.
+  const changes=[], next={};
+  for (const phase of ['neutral','windup','strike']) {
+    const result=api.clampAuthoredGripPose(poses[phase],calibration,overrides);
+    if (!result) return null;
+    next[phase]=result.pose;
+    if (result.changedAxes.length) changes.push({phase,axes:result.changedAxes,percent:result.percent});
+  }
+  let recovery=returnNeutral;
+  if (returnNeutral) {
+    const result=api.clampAuthoredGripPose(returnNeutral,calibration,overrides);
+    if (!result) return null;
+    recovery=result.pose;
+    if (result.changedAxes.length) changes.push({phase:'returnNeutral',axes:result.changedAxes,percent:result.percent});
+  }
+  return {poses:next,returnNeutral:recovery,changes};
+}
+function queueGripReauthor(toolKey, forceLightY) {
+  pendingGripReauthor=null;
+  if (anim.headRelative) return; // Mouth/aperture positions are not hand-grip positions.
+  pendingGripReauthor={actionId:currentActionId,toolKey,context:anim.style==='ranged'?'ranged':'melee',
+    mirrored:toolMirrored,forceLightY,poses:anim.poses,
+    signature:JSON.stringify([anim.poses,anim.returnNeutral])};
+  finishPendingGripReauthor();
+}
+function finishPendingGripReauthor() {
+  const job=pendingGripReauthor;
+  if (!job || !anim || !maoGripAuthoringFrame) return false;
+  if (job.actionId!==currentActionId || anim.headRelative || job.poses!==anim.poses ||
+      job.signature!==JSON.stringify([anim.poses,anim.returnNeutral])) {
+    pendingGripReauthor=null; // Never overwrite edits or imports made while the avatar was loading.
+    return false;
+  }
+  const calibration=canonicalGripCalibration(job.toolKey,job.context,job.mirrored);
+  if (!calibration) return false;
+  const result=reauthorGripEndpoints(anim.poses,anim.returnNeutral,calibration,job.forceLightY);
+  pendingGripReauthor=null;
+  if (!result) { logDebug('Grip keyframe migration skipped: incomplete authored endpoints'); return false; }
+  Object.assign(anim.poses,result.poses);
+  anim.returnNeutral=result.returnNeutral;
+  lastGripReauthorReport={action:job.actionId,tool:job.toolKey,changed:result.changes};
+  syncPosePanelFromState(editPhase);
+  refreshJsonView();
+  return true;
+}
 function gripPercentCalibration() {
   // Use the *standing* raw anchor, not the current scrub/stance sink, and
   // capture the side actually being authored. Head and independent offhand
@@ -3466,6 +3542,7 @@ $('loadFile').onchange = async () => {
 };
 function safeNum(v, fallback) { const n = Number(v); return Number.isFinite(n) ? n : fallback; }
 function loadAnimObject(data) {
+  pendingGripReauthor=null; // Explicit imports and history are authoritative, not default-preset migration.
   if (data?.translationSpace || data?.kind === 'hobunji_orbit_percent_animation') {
     // The migration draft carries its original calibration. Decode before
     // the legacy authoring/history pipeline can read percentages as distances.
