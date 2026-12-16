@@ -4,7 +4,9 @@ This branch tests whether fitted overwear can live on its own depth surface
 rather than relying on the Kenkari screen-space wing stencil. In the lab, pick
 an outfit, enable **Separate, inflated overwear faces**, then orbit or animate
 a stance. The front and rear sliders are independent percentages of portrait
-height. Edge falloff is the number of logical portrait pixels over which the
+height. Mesh density defaults to 100% for a smoother visual comparison; 40% is
+the game default. It uses the existing shared portrait budget for both A/B
+surfaces. Edge falloff is the number of logical portrait pixels over which the
 garment rises to its maximum depth; narrow areas rise less. Turning the
 experiment off restores the original composite. The old wing stencil is
 suppressed while inflated unless **Allow existing wing stencil** is checked
@@ -21,7 +23,8 @@ band flat and eases inward to a bulge. The source PNG supplies the ink; no
 generated outline is added.
 
 Distance fields are computed once per outfit. Changing a slider recomputes
-only the garment vertices, without rebaking or reuploading textures.
+only the garment vertices, without rebaking or reuploading textures. Changing
+mesh density intentionally retessellates the portrait and its garment clone.
 Ordinary frames reuse the existing buffers. The diagnostic shows the visible
 pixel counts, sampled peak depth and mesh triangle count without devtools.
 The experiment adds two face draw groups, not a new world render pass.

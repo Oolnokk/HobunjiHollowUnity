@@ -120,6 +120,13 @@ effect.update({...params,portraitVisible:false});assert.equal(mesh.visible,false
 effect.update({...params,enabled:false});assert.equal(mesh.visible,false);
 assert.equal(mats[0].map,originalMaps[0]);assert.equal(mats[1].map,originalMaps[1]);
 effect.update(params);assert.deepEqual(z(),depths);
+const oldGarmentGeometry=mesh.geometry,oldBodyGeometry=source.geometry;
+source.geometry=oldBodyGeometry.clone(); // The shared portrait density slider replaces its mesh buffer.
+effect.update(params);
+assert.notEqual(mesh.geometry,oldGarmentGeometry,'retessellation rebuilds the separate garment grid');
+assert.notEqual(mesh.geometry,source.geometry,'the garment owns the derived buffer');
+assert.deepEqual(z(),depths,'rebuild preserves the current depth settings');
+oldBodyGeometry.dispose();
 const shader={uniforms:{},vertexShader:'#include <skinning_vertex>'};
 mesh.material[0].onBeforeCompile(shader);
 assert.match(shader.vertexShader,/hobunjiTorsoWrapZ/,'garment retains the existing torso wrap shader');

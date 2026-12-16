@@ -70,6 +70,14 @@
       updateInflation();
     });
   }
+  const density=$('labInflateDensity'); // Existing portrait mesh budget, shared by the original and inflated comparison.
+  function updateDensity(){
+    window.PNGPlaneAvatar.meshBudget.setPortraitDensityPercent(Number(density.value));
+    $('labInflateDensityOut').textContent=density.value+'%';
+    if(three.inflation)updateInflation();
+  }
+  density.addEventListener('input',updateDensity);
+  updateDensity();
   $('labInflateOverwear').addEventListener('change',updateInflation);
   $('labInflateKeepStencil').addEventListener('change',()=>{three.inflationKeepStencil=$('labInflateKeepStencil').checked;});
   $('labPortrait').addEventListener('change',updateInflation);

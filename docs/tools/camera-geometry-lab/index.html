@@ -89,8 +89,9 @@ window.addEventListener("error",function(event){
       <div class="field"><label for="labInflateFront">Front inflation <output id="labInflateFrontOut">10%</output></label><input id="labInflateFront" type="range" min="0" max="35" step="0.5" value="10"></div>
       <div class="field"><label for="labInflateRear">Rear inflation <output id="labInflateRearOut">10%</output></label><input id="labInflateRear" type="range" min="0" max="35" step="0.5" value="10"></div>
       <div class="field"><label for="labInflateFalloff">Edge falloff <output id="labInflateFalloffOut">16 px</output></label><input id="labInflateFalloff" type="range" min="2" max="40" step="1" value="16"></div>
+      <div class="field"><label for="labInflateDensity">Portrait mesh density <output id="labInflateDensityOut">100%</output></label><input id="labInflateDensity" type="range" min="20" max="100" step="10" value="100"></div>
       <label><input type="checkbox" id="labInflateKeepStencil"> Allow existing wing stencil</label>
-      <div class="small">Inflates only garment depth. The painted edges stay near the body; front and rear bow out independently. Turn off to compare the original portrait.</div>
+      <div class="small">Inflates only garment depth. The painted edges stay near the body; front and rear bow out independently. Turn off to compare the original portrait. 40% density is the gameplay default.</div>
       <div id="labInflateStatus" class="small" role="status" aria-live="polite">Waiting for garment…</div>
     </section>
     <section id="shoulderViewOffsetAuthor" class="camera-geometry-lab shoulder-offset-author"></section>
@@ -103,10 +104,10 @@ window.addEventListener("error",function(event){
   </main>
 </div>
 <script src="overwear-inflation.js?v=20261216overwearInflate1"></script>
-<script src="camera-geometry-lab.js?v=20261216hdea823b"></script>
+<script src="camera-geometry-lab.js?v=20261216h1a836e3"></script>
 <script src="shoulder-offset-author.js?v=20261216shoulderView2"></script>
 <script src="shrinkwrap-author.js?v=20261216shrinkwrap1"></script>
 <script src="stance-preview.js?v=20261216h72c8c95"></script>
-<script src="app.js?v=20261216h448b270"></script>
+<script src="app.js?v=20261216h7e4c356"></script>
 </body>
 </html>

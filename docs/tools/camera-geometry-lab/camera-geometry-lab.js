@@ -281,7 +281,7 @@
         diagnostics.push('Overwear mask: '+lastMethod.toUpperCase()+' · mask '+(hand?.overwearOcclusion?.status||'none')+' · stencil wing draws this sample '+stencilDelta);
         if(el('labGate').checked){const g=hand?.overwearOcclusion?.gripAngle||{};diagnostics.push('Grip direction from shoulder (0° down, 90° forward, 180° up, 270° back): left '+(g.left??'—')+'° · right '+(g.right??'—')+'° · gated wing draws '+(hand?.overwearOcclusion?.gated??0));}
         diagnostics.push('Draw submissions: '+lastDrawCalls+' · CPU '+lastCpuMs.toFixed(2)+' ms');
-        diagnostics.push('CPU rolling averages: '+['stencil','geometry','off'].map(k=>k+' '+(cpuAverages.has(k)?cpuAverages.get(k).toFixed(2)+' ms':'—')).join(' | '));
+        diagnostics.push('CPU rolling averages: '+['inflation','stencil','geometry','off'].map(k=>k+' '+(cpuAverages.has(k)?cpuAverages.get(k).toFixed(2)+' ms':'—')).join(' | '));
         diagnostics.push('Portrait color/depth: '+(el('labPortrait').checked?'ON':'OFF')+' · bicep bypass threshold '+(100*(module?.getSettings?.()?.bicepThresholdRatio??0)).toFixed(0)+'%');
         for(const side of ['left','right']){
           const v=vertices?.[side],ratio=dbg?.retractingBicepRatio?.[side];
