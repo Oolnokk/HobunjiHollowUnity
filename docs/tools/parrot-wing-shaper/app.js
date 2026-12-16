@@ -263,11 +263,19 @@
   // Shrinkwrap (js/parrot-wing-attach.js): pins the wing mark to the same-side portrait point; the rest keeps following the hand.
   const handSide = o => { for (let p = o; p; p = p.parent) { if (/^left_hand/.test(p.name)) return 'left'; if (/^right_hand/.test(p.name)) return 'right'; } return null; };
   const attachOpts = {
-    config: () => ($('attachOn').checked && S.attach ? { enabled: true, center: S.attach.c, r: S.attach.r } : null),
+    config: () => {
+      if (!$('attachOn').checked || !S.attach) return null;
+      const cap = [Wing.CAP[0], Wing.CAP[1], Wing.CAP[2] * S.zscale], l = Math.hypot(...cap), body = cap.map(x => -x / l); // The wing extends from its shoulder end (the cap) back toward the palm.
+      const side = S.axis === 'x' ? [0, 0, 1] : [1, 0, 0], d = side[0] * body[0] + side[1] * body[1] + side[2] * body[2], width = side.map((x, i) => x - d * body[i]); // Wide axis, made perpendicular to the body.
+      return { enabled: true, center: S.attach.c, r: S.attach.r, frame: { body, width } };
+    },
     target: (side, centreWorld, T) => {
       const p = portraitPts[side === 'left' ? 'L' : side === 'right' ? 'R' : ''], rig = three.rigRoot; if (!p || !rig) return null;
       const { W, H, ratio } = portraitDims(), z = $('pinDepth').checked ? .02 : rig.worldToLocal(centreWorld.clone()).z;
-      return rig.localToWorld(new T.Vector3(-W / 2 + (p.x / 200) * W, H * (0.5 + ratio - p.y / 200), z));
+      const point = rig.localToWorld(new T.Vector3(-W / 2 + (p.x / 200) * W, H * (0.5 + ratio - p.y / 200), z));
+      const edge = $('alignEdge').checked ? cutInfo.edges.find(e => e.side === (side === 'left' ? 'L' : 'R')) : null; if (!edge) return point;
+      const dir = q => new T.Vector3(q.x * W / 200, -q.y * H / 200, 0).normalize().transformDirection(rig.matrixWorld); // Portrait px (y down) -> rig plane -> world.
+      return { point, normal: dir(edge.normal), axis: dir(edge.axis) };
     },
   };
   function installAttach(mesh) { if (window.ParrotWingAttach) window.ParrotWingAttach.install(THREE, mesh, handSide(mesh), attachOpts); }
@@ -356,7 +364,7 @@
   $('clearMark').addEventListener('click', () => { S.attach = null; persist(); tickOverlays(true); updateAttachReadout(); scheduleApply(true); });
   $('snapCut').addEventListener('click', () => { const k = $('markTarget').value, e = cutInfo.edges.find(x => x.side === k); if (!e) { status('No cut edge for that side (pick arm L or R, with an overwear that has an arm cut).'); return; } portraitPts[k] = { x: +e.centroid.x.toFixed(2), y: +e.centroid.y.toFixed(2), r: +$('portR').value }; persist(); updateCutEdges(true); updateAttachReadout(); });
   $('clearPortrait').addEventListener('click', () => { delete portraitPts.L; delete portraitPts.R; persist(); updateCutEdges(true); updateAttachReadout(); });
-  $('attachOn').checked = saved.attachOn === true; $('attachOn').addEventListener('change', persist); $('pinDepth').addEventListener('change', persist);
+  $('attachOn').checked = saved.attachOn === true; $('attachOn').addEventListener('change', persist); $('pinDepth').addEventListener('change', persist); $('alignEdge').addEventListener('change', persist);
   $('markMode').addEventListener('change', () => { canvas.style.cursor = $('markMode').checked ? 'crosshair' : ''; });
 
   // ---------- hand animation: off = a zero free-hand pose from the game's own override registry ----------
