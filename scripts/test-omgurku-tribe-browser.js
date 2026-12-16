@@ -201,7 +201,9 @@ function exitWithResult(){setImmediate(()=>process.exit(process.exitCode||0));}
             const { gripPose, gripToolKey, gripContext, speciesId, gender } = options;
             const percent = poseScale.canonicalPercentForPose(gripPose, gripToolKey, gripContext, gripPose?.mirrorBlend);
             const orbit = poseScale.measuredOrbit(options);
+            const reach = cache?.gripPercentActive ? cache.gripReach : null;
             qa.mountedGrip = { percent, orbit, speciesId, gender, gripToolKey, gripContext,
+              reach: reach ? JSON.parse(JSON.stringify(reach)) : null,
               yawRad: options.yawRad, originX: options.cx, originZ: options.cz };
           }
           return result;
@@ -238,14 +240,17 @@ function exitWithResult(){setImmediate(()=>process.exit(process.exitCode||0));}
         const signedAxis = axis => Math.max(-100, Math.min(100, percent[axis])) * orbit.radius / 100;
         const offset = new THREE.Vector3(signedAxis('x'), signedAxis('y'), signedAxis('z'))
           .applyAxisAngle(new THREE.Vector3(0, 1, 0), yawRad);
+        // Observe the constrained pre-mount material point, not the unreachable
+        // Cartesian corner. The independent orbit unit test verifies the arm projection.
+        const materialPoint = sample.reach?.resolved || {x:orbit.center.x+offset.x,y:orbit.center.y+offset.y,z:orbit.center.z+offset.z};
         const expected = new THREE.Vector3(
-          orbit.center.x + offset.x - originX,
-          orbit.center.y + offset.y - floorY - sinkWorld,
-          orbit.center.z + offset.z - originZ,
+          materialPoint.x - originX,
+          materialPoint.y - floorY - sinkWorld,
+          materialPoint.z - originZ,
         ).multiplyScalar(riderScale).add(rider);
         const actual = materialGrip && toolHolder.localToWorld(new THREE.Vector3(materialGrip.x, materialGrip.y, materialGrip.z));
         gripCheck = { expected: expected.toArray(), actual: actual?.toArray(), error: actual?.distanceTo(expected),
-          radius: orbit.radius, percent, riderScale };
+          radius: orbit.radius, percent, riderScale, reach:sample.reach };
       }
       return {omg:!!omg,pora:!!pora,species:omg.rosterRecord?.appearance?.speciesId,compound:!!ref.riderMount,
         areaIds:[omg.areaId,pora.areaId],activeArea:window.GridTileAccessors.getCurrentArea(),
@@ -317,6 +322,8 @@ function exitWithResult(){setImmediate(()=>process.exit(process.exitCode||0));}
         assert(spawned.poseReady,`Omgurku must receive a real hostile-frame tool update before its rider weapon is validated (tool ticks ${JSON.stringify(spawned.toolCalls)}, AI ticks ${JSON.stringify(spawned.aiCalls)}, distance ${spawned.holderToRider})`);
         assert(spawned.holderToRider<0.9,`Omgurku weapon stays at the mounted rider (${spawned.holderToRider})`);
         assert(spawned.gripCheck?.radius>0, 'mounted Omgurku must derive an orbit from the two shoulder targets');
+        assert(spawned.gripCheck.reach?.armLength>0 && spawned.gripCheck.reach.resolvedLength<=spawned.gripCheck.reach.armLength+1e-8,
+          'mounted grip projection must obey the owning arm length');
         assert(Number.isFinite(spawned.gripCheck.error)&&spawned.gripCheck.error<0.02,
           'mounted weapon material grip must follow the authored orbit in saddle space: '+JSON.stringify(spawned.gripCheck));
         let outcome;

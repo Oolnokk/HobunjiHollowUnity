@@ -421,3 +421,4 @@ async function ensureRigRuntime(){
       'js/portrait-hand-shoulder-scan.js',
       'js/portrait-hand-shoulder-scan-species.js',
       'js/procedural-hand-attachments.js',
+      'js/overwear-hand-occlusion.js', // The game's parrot-wing mask: the shoulder-wrap fit panel previews it and the 3D rig masks live.

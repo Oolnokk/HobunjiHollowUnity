@@ -202,7 +202,7 @@
   <script src="js/dev-companion-bridge.js?v=20261215visualAudit2"></script>
   <script src="js/dev-companion-appearance.js?v=20261129perchedAudit1"></script>
   <script src="js/dev-companion-visual-configs.js?v=20261215visualAudit2"></script>
-  <script src="js/xray-hierarchy.js?v=20261215visualAudit2"></script>
+  <script src="js/xray-hierarchy.js?v=20261216h5813181"></script>
   <script src="js/held-ground-pose.js?v=20261210hdddcfe7"></script>
   <script src="js/held-ground-pose-trace.js?v=20261210bootShellAudit1"></script> <!-- Diagnostic only: inert unless ?groundPoseTrace=1. -->
   <script src="js/geometry-quality.js?v=20261208h404f1d5"></script> <!-- Baked GLB quality profiles; source fallback. -->
@@ -358,14 +358,16 @@
     }
   </script>
   <script src="js/beard-hood-cutout.js?v=20261128kanthicFace"></script>
-  <script src="js/portrait-utils.js?v=20261214rakakoanGroom3"></script>
+  <script src="js/portrait-utils.js?v=20261216hf1f1676"></script>
   <script src="js/portrait-breathing.js?v=20261214hed78731"></script>
-  <script src="js/npc-avatar-preview-utils.js?v=20261214kenkariCulture2"></script>
+  <script src="js/npc-avatar-preview-utils.js?v=20261216h9553a98"></script>
   <script src="js/character-spine.js?v=20261202rigSpine1"></script>
   <script src="js/hat-overflow-plane.js?v=20261212rearCoordinate1"></script>
-  <script src="js/png-plane-avatar.js?v=20261212overwearHand1"></script>
+  <script src="js/portrait-torso-wrap.js?v=20261216torsoWrap1"></script>
+  <script src="js/portrait-shrinkwrap.js?v=20261216shrinkwrap1"></script>
+  <script src="js/png-plane-avatar.js?v=20261216hdd5aff3"></script>
   <script src="js/creature-ground-anchor.js?v=20261126h78dd910"></script> <!-- Creature sprite ground-anchor scan/offset (extracted from game.js). -->
-  <script src="js/species-pose-scaling.js?v=20261215gripRuntime8"></script>
+  <script src="js/species-pose-scaling.js?v=20261216h9eb4234"></script>
   <script src="js/character-dimensions.js?v=20261126neckAudit2"></script>
   <!-- Keeps the portrait plane's occlusion-depth redraws (used so its silhouette can
        occlude 3D held items/tools) on the same matrix as its visible draw when
@@ -374,7 +376,7 @@
   <script src="js/portrait-plane-outline-parity.js?v=20261127carryOutlineAudit2"></script>
   <!-- Shared held-item action poses used by game.js and its animation editor. -->
   <script src="js/creature-run-timing.js?v=20261204runTiming3"></script> <!-- Pure animal pose timing; available before the hybrid rig or mount bootstrap. -->
-  <script src="js/held-action-animations.js?v=20261215stanceRouting7"></script>
+  <script src="js/held-action-animations.js?v=20261216h9f2e832"></script>
   <!-- Great Fey skip voluntary gifts, proximity chatter, activity reactions, and pet greetings.
        Load once before all NPC interaction modules, including lazy runtimes. -->
   <script src="js/npc-interaction-policy.js?v=20261021fey1"></script>
@@ -488,7 +490,7 @@
   <!-- Local database overrides (window.LocalDBOverrides) — lets docs/tools/
        editors save edited repo-tracked JSON into localStorage and have the
        game load that instead of the repo file when Local source is selected. -->
-  <script src="js/local-db-overrides.js?v=20261213coatInversion4"></script>
+  <script src="js/local-db-overrides.js?v=20261216h151805a"></script>
   <script>
     // species-pose-scaling parser-loads earlier for avatar consumers, then
     // re-resolves its config now that LocalDBOverrides knows the selected
@@ -3309,7 +3311,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261216mineRunicChord1"></script>
+  <script src="game.js?v=20261216ha3d3c46"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261215loreRebase1"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

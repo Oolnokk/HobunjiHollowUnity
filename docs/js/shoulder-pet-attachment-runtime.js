@@ -74,11 +74,13 @@
         }
         if(cached.terms?.length){
           out.set(0,0,0);
+          const wrap=window.HobunjiPortraitTorsoWrap;
           for(const t of cached.terms){
             const bone=skeleton.bones[t.index],inverse=skeleton.boneInverses?.[t.index];
             if(!bone || !inverse){out.set(0,0,0);return null;}
             bone.updateWorldMatrix(true,false); // Only contributing bones and their ancestors, never the portrait subtree.
-            point.set(t.x,t.y,t.z).applyMatrix4(mesh.bindMatrix).applyMatrix4(inverse).applyMatrix4(bone.matrixWorld);
+            const wrapZ=wrap?wrap.offsetZ(mesh,t.x,t.y):0; // Same depth-only torso curve as the portrait shader (js/portrait-torso-wrap.js).
+            point.set(t.x,t.y,t.z+wrapZ).applyMatrix4(mesh.bindMatrix).applyMatrix4(inverse).applyMatrix4(bone.matrixWorld);
             out.x+=point.x*t.w;out.y+=point.y*t.w;out.z+=point.z*t.w;
           }
           // In attached mode the final mesh world matrix cancels bindMatrixInverse.

@@ -116,6 +116,10 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
       await parityPage.addScriptTag({path:path.join(root,'docs/js/overwear-hand-occlusion.js')});
       const wingPixels=await parityPage.evaluate(async()=>{
         const T=window.THREE,A=window.PNGPlaneAvatar;
+        const occlusion=window.HobunjiOverwearHandOcclusion;
+        occlusion.setMaskLayers({overwear:true,pauldron:false});
+        occlusion.setGripGate({enabled:false});
+        occlusion.setDepthAware(false);
         const canvas=()=>Object.assign(document.createElement('canvas'),{width:200,height:200});
         const front=canvas(),back=canvas(),head=canvas();
         const paint=(c,rear)=>{const ctx=c.getContext('2d');ctx.fillStyle='#ff0000';ctx.fillRect(0,0,200,200);ctx.fillStyle='#00ff00';ctx.fillRect(rear?100:0,0,100,200);};

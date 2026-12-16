@@ -3,7 +3,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
 const sandbox={window:{}};
 vm.runInNewContext(fs.readFileSync('docs/tools/camera-geometry-lab/camera-geometry-lab.js','utf8'),sandbox);
 const {weights,blend,PRESETS,DEFAULT_PRESET}=sandbox.window.HobunjiCameraGeometryLab;
-assert.equal(DEFAULT_PRESET,'stencil');
+assert.equal(DEFAULT_PRESET,'game');
+assert.equal(PRESETS.game.wing,false);assert.equal(PRESETS.game.depth,false);assert.equal(PRESETS.game.layers,'pauldron');assert.equal(PRESETS.game.gate,undefined,'no grip gate in the game');assert.equal(PRESETS.previousdepth.depth,true);assert.equal(PRESETS.previous.wing,true);assert.equal(PRESETS.previous.depth,false);
 assert.equal(PRESETS.stencil.geometry,false);assert.equal(PRESETS.stencil.mask,true);assert.equal(PRESETS.stencil.portrait,true);
 assert.equal(PRESETS.raw.mask,false);assert.equal(PRESETS.raw.portrait,false);
 assert.equal(PRESETS.game.geometry,true);assert(!PRESETS.fragment&&!PRESETS.contour&&!PRESETS.volumes&&!PRESETS.articulated);
@@ -12,6 +13,7 @@ const ctx={console,performance:{now:()=>0}};ctx.window=ctx;vm.createContext(ctx)
 vm.runInContext(fs.readFileSync('docs/vendor/three/three.global.min.js','utf8'),ctx);
 vm.runInContext(fs.readFileSync('docs/js/camera-relative-hand-geometry.js','utf8'),ctx);
 const geo=ctx.HobunjiCameraRelativeHandGeometry,THREE=ctx.THREE;
+assert.equal(geo.getSettings().wing.enabled,false,'far-wing geometry is off by default');
 const {shoulderDepth,boundedShoulderDepth,farWingDistance,farWingWeight}=geo;
 const close=(a,b)=>assert(Math.abs(a-b)<1e-6,a+' != '+b);
 const f={4:[1,2,3,0,0,0,1],5:[3,4,5,0,0,0,2],7:[5,0,0,0,0,0,1]};
@@ -62,7 +64,7 @@ close(farWingWeight(.5,.8,1.2),0);close(farWingWeight(1.3,.8,1.2),1);close(farWi
 // Shared module on a real three.js rig: portrait plane at the origin facing +Z,
 // camera on +Z, left hand free, right hand gripping.
 {
-  geo.configure({wing:{mode:'band'}});
+  geo.configure({wing:{enabled:true,mode:'band'}}); // Opt in: off by default.
   const scene=new THREE.Scene(),root=new THREE.Group();scene.add(root);
   const plane=new THREE.Mesh(new THREE.PlaneGeometry(1,2),new THREE.MeshBasicMaterial());root.add(plane);
   root.userData.neckRig={skinnedPlane:plane};
