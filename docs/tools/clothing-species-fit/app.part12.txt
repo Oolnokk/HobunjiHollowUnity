@@ -101,6 +101,23 @@ window.ClothingSpeciesFitTool=Object.freeze({
   // Shoulder-wrap wing mask panel (shoulder-wrap-mask-fit.js).
   wrapMaskContext:()=>({garment:garmentRecord(),species:E.species.value,gender:E.gender.value,region:fitRegion(),repo:base(),rig:R.three.avatarModel||null}),
   runtimePortraitSet,projectRuntimeFrontToFittingCanvas,
+  wrapGateProjection:()=>{
+    const model=R.three.avatarModel,rig=model?.userData?.proceduralHandRig,THREE=window.THREE;
+    if(!R.body||!rig||!THREE||model.userData.speciesId!==E.species.value||model.userData.gender!==E.gender.value)return null;
+    const plane=model.userData.neckRig?.skinnedPlane||window.PNGPlaneAvatar?.portraitFaceMeshes?.(model)?.[0];
+    if(!plane)return null;
+    const shoulder=rig.shoulderPositionLocal?.('right',new THREE.Vector3()); // Authored shoulder in the shared floor-relative frame.
+    if(!shoulder)return null;
+    rig.parent.updateWorldMatrix(true,false);plane.updateWorldMatrix(true,false);
+    plane.worldToLocal(rig.parent.localToWorld(shoulder));
+    const socket=rig.group.getObjectByName('right_hand_socket'); // Preview only, sampled at a throttled rate.
+    const grip=socket?plane.worldToLocal(socket.getWorldPosition(new THREE.Vector3())):null;
+    const w=model.userData.portraitModelWidth,h=model.userData.portraitModelHeight,size=model.userData.sourceCanvas?.width||200;
+    const flipped=window.PNGPlaneAvatar?.getPortraitsFlipped?.()===true;
+    const rect=portraitLayerRect(R.body.width,R.body.height,targetGarmentLayerXform(),size,size);
+    const project=p=>({x:((.5+(flipped?-p.x:p.x)/w)*size-rect.x)*R.body.width/rect.w,y:((.5-p.y/h)*size-rect.y)*R.body.height/rect.h});
+    return {center:project(shoulder),grip:grip?project(grip):null,angle:grip?window.HobunjiOverwearHandOcclusion?.portraitGripAngle?.(grip.x-shoulder.x,grip.y-shoulder.y,'right',flipped):null};
+  },
   redraw:()=>render(false),
   addRenderOverlay:fn=>{if(typeof fn==='function')renderOverlays.push(fn);},
   logMessage:message=>log(String(message||''))
