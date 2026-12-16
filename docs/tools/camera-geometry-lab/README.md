@@ -36,5 +36,22 @@ how closely the depth surface follows a narrow ink contour. No gameplay
 clothing, save, JSON authoring or collision data is changed. There is no arm
 collision response or automatic cloth squishing in this experiment.
 
+## Quilt mode
+
+**Quilt** (on by default) changes what the distance field measures. Opaque
+pixels darker than a fixed luma (56/255) are black ink: they seed distance 0
+exactly like transparency, so the outlines act as flat seams and every colored
+region between them inflates independently, like an irregular quilt. Both the
+silhouette-only and the seam-aware field are baked once when the outfit
+changes (not per frame); the checkbox only swaps which per-vertex samples
+drive depth. Front/rear sliders, edge falloff, density and the A/B toggle are
+unchanged.
+
+A coarse mesh can span a narrow seam and lift it. On every retessellation the
+lab counts mesh edges whose endpoints both rise but whose midpoint sits on a
+seam and shows the count in the status line ("raise mesh density" when
+non-zero). Raise **Portrait mesh density** first; seam-aware tessellation
+(inserting vertices along seams) is the fallback if that is not enough.
+
 Run `node scripts/test-overwear-inflation.js` for the alpha distance,
 independent face depths, flip, skinning, wrap, toggle and disposal regression.

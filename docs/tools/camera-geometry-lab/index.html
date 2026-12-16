@@ -86,6 +86,7 @@ window.addEventListener("error",function(event){
     <section class="camera-geometry-lab" id="overwearInflation">
       <h2>Overwear inflation</h2>
       <label><input type="checkbox" id="labInflateOverwear" checked> Separate, inflated overwear faces</label>
+      <label><input type="checkbox" id="labInflateQuilt" checked> Quilt: black outlines stay flat, each colored region inflates on its own</label>
       <div class="field"><label for="labInflateFront">Front inflation <output id="labInflateFrontOut">10%</output></label><input id="labInflateFront" type="range" min="0" max="35" step="0.5" value="10"></div>
       <div class="field"><label for="labInflateRear">Rear inflation <output id="labInflateRearOut">10%</output></label><input id="labInflateRear" type="range" min="0" max="35" step="0.5" value="10"></div>
       <div class="field"><label for="labInflateFalloff">Edge falloff <output id="labInflateFalloffOut">16 px</output></label><input id="labInflateFalloff" type="range" min="2" max="40" step="1" value="16"></div>
@@ -103,11 +104,11 @@ window.addEventListener("error",function(event){
     <div class="small">Drag to orbit, scroll to zoom.</div>
   </main>
 </div>
-<script src="overwear-inflation.js?v=20261216overwearInflate1"></script>
+<script src="overwear-inflation.js?v=20261216overwearQuilt1"></script>
 <script src="camera-geometry-lab.js?v=20261216h1a836e3"></script>
 <script src="shoulder-offset-author.js?v=20261216h0061755"></script>
 <script src="shrinkwrap-author.js?v=20261216h3be6350"></script>
 <script src="stance-preview.js?v=20261216h72c8c95"></script>
-<script src="app.js?v=20261216h7e4c356"></script>
+<script src="app.js?v=20261216quiltApp1"></script>
 </body>
 </html>

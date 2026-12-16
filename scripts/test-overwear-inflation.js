@@ -7,7 +7,10 @@ const {distanceField, sampleDistance, inflationWeight} = require('../docs/tools/
 const width = 20, height = 20; // Small synthetic garment with a hole and an asymmetric border.
 function rgba(fill) {
   const pixels = new Uint8ClampedArray(width * height * 4);
-  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) pixels[(y * width + x) * 4 + 3] = fill(x, y) ? 255 : 0;
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const i = (y * width + x) * 4, on = fill(x, y);
+    pixels[i] = pixels[i + 1] = pixels[i + 2] = on ? 255 : 0; pixels[i + 3] = on ? 255 : 0; // White fill; opaque RGB matters for seams.
+  }
   return pixels;
 }
 const shape = rgba((x,y) => x >= 2 && x < 17 && y >= 2 && y < 18 && !(x === 9 && y === 9));
@@ -28,6 +31,21 @@ const full = distanceField(rgba(()=>true),width,height);
 assert.equal(sampleDistance(full,.5/width,1-.5/height),0,'canvas edge is an alpha boundary too');
 assert.ok(sampleDistance(full,.5,.5)>8,'fully opaque canvas has a finite interior');
 assert.equal(distanceField(rgba(()=>false),width,height).count,0);
+
+// Quilt: a black seam column splits the garment; each side inflates alone
+// and the seam (plus a transparent/ink-adjacent rim) stays flat.
+{
+  const px = rgba((x,y) => x >= 2 && x < 18 && y >= 2 && y < 18);
+  for (let y = 2; y < 18; y++) { const i = (y * width + 9) * 4; px[i] = px[i + 1] = px[i + 2] = 0; }
+  const plain = distanceField(px,width,height), quilt = distanceField(px,width,height,.35,56);
+  const p = (f,x,y) => sampleDistance(f,(x+.5)/width,1-(y+.5)/height);
+  assert.equal(quilt.seams,16); assert.equal(plain.seams,0); assert.equal(quilt.count,plain.count);
+  assert.ok(p(plain,9,10) > 3, 'plain mode inflates across the seam');
+  assert.equal(p(quilt,9,10),0,'black seam stays flat');
+  assert.ok(p(quilt,6,10) > 0 && p(quilt,13,10) > 0, 'both regions inflate');
+  assert.ok(p(quilt,6,10) < p(plain,6,10) + 1e-6 && p(quilt,8,10) < p(plain,8,10), 'region rise is measured from the seam');
+  assert.ok(p(quilt,8,10) <= 1.01, 'pixel beside the seam is near flat');
+}
 
 // Exercise production attach/update/dispose using the real vendored Three.js
 // and an alpha-only Canvas fixture. Every face has distinct asymmetric art.
@@ -127,10 +145,14 @@ assert.notEqual(mesh.geometry,oldGarmentGeometry,'retessellation rebuilds the se
 assert.notEqual(mesh.geometry,source.geometry,'the garment owns the derived buffer');
 assert.deepEqual(z(),depths,'rebuild preserves the current depth settings');
 oldBodyGeometry.dispose();
+effect.update({...params,quilt:true});assert.ok(effect.snapshot().seamPixels.every(n=>n===0),'no ink in the fixture');
+assert.equal(effect.snapshot().bridgedEdges,0,'fixture mesh has no seam to bridge');
+assert.deepEqual(z(),depths,'quilt with no seams matches the plain silhouette field');
+effect.update(params);
 const shader={uniforms:{},vertexShader:'#include <skinning_vertex>'};
 mesh.material[0].onBeforeCompile(shader);
 assert.match(shader.vertexShader,/hobunjiTorsoWrapZ/,'garment retains the existing torso wrap shader');
 effect.dispose();effect.dispose();
 assert.equal(releases,4,'owns and releases exactly four textures');
 assert.equal(mesh.parent,null);assert.equal(mats[0].map,originalMaps[0]);assert.equal(source.skeleton.bones[0],bone);
-console.log('overwear inflation: distance, holes, UV mirror, independent depth, shared skin/wrap, A/B and disposal passed');
+console.log('overwear inflation: distance, quilt seams, holes, UV mirror, independent depth, shared skin/wrap, A/B and disposal passed');

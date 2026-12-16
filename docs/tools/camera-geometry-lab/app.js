@@ -21,12 +21,13 @@
   const three={rotX:0,rotY:0,zoom:3,drag:null,group:null,camera:null,avatarModel:null,rigRoot:null,feet:null};
   const inflationApi=window.HobunjiOverwearInflation; // Lab-only garment split and live comparison settings.
   const inflationInputs=['labInflateFront','labInflateRear','labInflateFalloff']; // Slider ids, wired once.
-  const inflationValues={enabled:true,front:.1,rear:.1,falloff:16,portraitVisible:true}; // Reused by the draw loop; no per-frame settings allocations.
+  const inflationValues={enabled:true,front:.1,rear:.1,falloff:16,quilt:true,portraitVisible:true}; // Reused by the draw loop; no per-frame settings allocations.
   function inflationSettings(){
     inflationValues.enabled=$('labInflateOverwear').checked;
     inflationValues.front=Number($('labInflateFront').value)/100;
     inflationValues.rear=Number($('labInflateRear').value)/100;
     inflationValues.falloff=Number($('labInflateFalloff').value);
+    inflationValues.quilt=$('labInflateQuilt').checked;
     inflationValues.portraitVisible=$('labPortrait').checked;
     return inflationValues;
   }
@@ -35,7 +36,7 @@
     three.inflation?.update(settings);
     const snap=three.inflation?.snapshot();
     const message=!snap?'No fitted garment available.':!settings.enabled?'Original composite (experiment off).':
-      !snap.active?'No visible overwear pixels.':`Front / rear: ${snap.opaquePixels.join(' / ')} pixels · peak extra depth ${snap.peak.map(x=>(x*100).toFixed(1)+'%').join(' / ')} · ${snap.triangles} triangles.`;
+      !snap.active?'No visible overwear pixels.':`Front / rear: ${snap.opaquePixels.join(' / ')} pixels · peak extra depth ${snap.peak.map(x=>(x*100).toFixed(1)+'%').join(' / ')} · ${snap.triangles} triangles.`+(settings.quilt?` Seams: ${snap.seamPixels.join(' / ')} px; ${snap.bridgedEdges} mesh edges bridge a seam${snap.bridgedEdges?' — raise mesh density.':'.'}`:'');
     if($('labInflateStatus').textContent!==message)$('labInflateStatus').textContent=message;
   }
   const scene=new THREE.Scene();scene.background=new THREE.Color(0x05080b);
@@ -79,6 +80,7 @@
   density.addEventListener('input',updateDensity);
   updateDensity();
   $('labInflateOverwear').addEventListener('change',updateInflation);
+  $('labInflateQuilt').addEventListener('change',updateInflation);
   $('labInflateKeepStencil').addEventListener('change',()=>{three.inflationKeepStencil=$('labInflateKeepStencil').checked;});
   $('labPortrait').addEventListener('change',updateInflation);
   lab.stancePreview=stancePreview; // Live diagnostic access for browser smoke.

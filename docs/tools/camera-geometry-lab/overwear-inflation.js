@@ -8,17 +8,23 @@
 
   // Padded chamfer distance to transparent pixels, including canvas borders
   // and holes. Cached once per garment face, not recalculated while orbiting.
-  function distanceField(rgba, width, height, alphaThreshold = 0.35) {
+  // With `seamLuma` (0-255), opaque pixels darker than it are black ink: they
+  // seed distance 0 like transparency, so each colored region between seams
+  // measures its own distance and inflates independently ("quilt" mode).
+  function distanceField(rgba, width, height, alphaThreshold = 0.35, seamLuma = 0) {
     if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 ||
         rgba?.length !== width * height * 4) throw new Error('Invalid overwear alpha image');
     const stride = width + 2, rows = height + 2; // Transparent guard band.
     const d = new Float32Array(stride * rows);
     const cutoff = clamp(finite(alphaThreshold, 0.35), 0, 1) * 255;
-    let count = 0; // Number of occupied pixels, for lab diagnostics.
+    let count = 0, seams = 0; // Occupied / black-ink pixels, for lab diagnostics.
+    const inkCut = clamp(finite(seamLuma, 0), 0, 255);
     for (let y = 1; y <= height; y++) for (let x = 1; x <= width; x++) {
-      if (rgba[((y - 1) * width + x - 1) * 4 + 3] > cutoff) {
-        d[y * stride + x] = width + height;
+      const p = ((y - 1) * width + x - 1) * 4;
+      if (rgba[p + 3] > cutoff) {
         count++;
+        if (inkCut > 0 && 0.2126 * rgba[p] + 0.7152 * rgba[p + 1] + 0.0722 * rgba[p + 2] < inkCut) seams++;
+        else d[y * stride + x] = width + height;
       }
     }
     const diagonal = Math.SQRT2;
@@ -32,7 +38,7 @@
       d[i] = Math.min(d[i], d[i + 1] + 1, d[i + stride] + 1,
         d[i + stride - 1] + diagonal, d[i + stride + 1] + diagonal);
     }
-    return { d, stride, width, height, count };
+    return {d, stride, width, height, count, seams};
   }
 
   // Continuous sampling in the texture's unflipped pixel coordinates. The
@@ -54,6 +60,8 @@
     return t * t * (3 - 2 * t); // Smooth at the outline and the plump interior.
   }
 
+  const SEAM_LUMA = 56; // Rec.709 luma below which an opaque pixel counts as black outline ink.
+
   function makeSlices(make) {
     return {below: make(), garment: make(), above: make(), ready: false};
   }
@@ -72,12 +80,14 @@
     const baseArt = rear ? api.makeVariantCanvas(base, {flipX:true}) : base;
     const garmentArt = rear ? api.makeVariantCanvas(garment, {flipX:true}) : garment;
     const pixels = garmentArt.getContext('2d').getImageData(0, 0, garmentArt.width, garmentArt.height);
+    // Both fields are baked once per outfit so toggling quilt mode is free.
     const field = distanceField(pixels.data, pixels.width, pixels.height, alphaThreshold);
+    const quilt = distanceField(pixels.data, pixels.width, pixels.height, alphaThreshold, SEAM_LUMA);
     const face = rear ? 'back' : 'front';
     return {
       base: api.makePortraitTexture(THREE, baseArt, name + '_base', face),
       garment: api.makePortraitTexture(THREE, garmentArt, name + '_garment', face),
-      field,
+      field, quilt,
     };
   }
 
@@ -92,7 +102,7 @@
     const originals = source.material.map(mat => mat.map);
     const faces = [], materials = []; // Owned textures/materials; never dispose the shared skeleton.
     let mesh = null, geometry = null, lastSourceGeometry = null, lastShape = null, active = false, disposed = false;
-    let weights = null, peak = [0, 0], hasGarment = false; // Bind-space samples and measured peak depths for the live readout.
+    let weights = null, quiltWeights = null, bridged = 0, peak = [0, 0], hasGarment = false; // Bind-space samples and measured peak depths for the live readout.
 
     function dispose() {
       if (disposed) return;
@@ -111,12 +121,27 @@
       mesh.geometry = geometry;
       const uv = geometry.getAttribute('uv'), normal = geometry.getAttribute('normal');
       weights = new Float32Array(uv.count);
+      quiltWeights = new Float32Array(uv.count);
+      // The rear source canvas has already been flipped once just like the
+      // normal avatar; honor the live global portrait UV flip as well.
+      const mapU = (i, u) => u * faces[i].garment.repeat.x + faces[i].garment.offset.x;
       for (let i = 0; i < uv.count; i++) {
-        const face = faces[normal.getZ(i) < 0 ? 1 : 0];
-        const map = face.garment;
-        // The rear source canvas has already been flipped once just like the
-        // normal avatar; honor the live global portrait UV flip as well.
-        weights[i] = sampleDistance(face.field, uv.getX(i) * map.repeat.x + map.offset.x, uv.getY(i));
+        const side = normal.getZ(i) < 0 ? 1 : 0, u = mapU(side, uv.getX(i)), v = uv.getY(i);
+        weights[i] = sampleDistance(faces[side].field, u, v);
+        quiltWeights[i] = sampleDistance(faces[side].quilt, u, v);
+      }
+      // Seam-bridge diagnostic: a mesh edge whose endpoints both rise but
+      // whose midpoint lies on a seam would pull the seam up with it.
+      const index = geometry.getIndex();
+      const tris = (index ? index.count : uv.count) / 3;
+      const at = k => index ? index.getX(k) : k;
+      bridged = 0;
+      for (let t = 0; t < tris; t++) for (let e = 0; e < 3; e++) {
+        const a = at(t * 3 + e), b = at(t * 3 + (e + 1) % 3);
+        if (quiltWeights[a] <= 0 || quiltWeights[b] <= 0) continue;
+        const side = normal.getZ(a) < 0 ? 1 : 0;
+        const mid = sampleDistance(faces[side].quilt, mapU(side, (uv.getX(a) + uv.getX(b)) / 2), (uv.getY(a) + uv.getY(b)) / 2);
+        if (mid <= 0) bridged++;
       }
       lastShape = null;
     }
@@ -133,11 +158,12 @@
       const front = clamp(finite(settings.front, 0), 0, 0.35), rear = clamp(finite(settings.rear, 0), 0, 0.35);
       const falloff = clamp(finite(settings.falloff, 16), 1, 80);
       const gap = clamp(finite(settings.gap, 0.002), 0.0005, 0.03);
+      const quilt = settings.quilt === true, w = quilt ? quiltWeights : weights;
       const flip = faces[0].garment.repeat.x; // Retessellate if the portrait flip or source grid changed.
       if (source.geometry !== lastSourceGeometry || lastShape?.flip !== flip) rebuildGeometry();
       if (lastShape && lastShape.front === front && lastShape.rear === rear &&
-          lastShape.falloff === falloff && lastShape.gap === gap) return;
-      lastShape = {front, rear, falloff, gap, flip};
+          lastShape.falloff === falloff && lastShape.gap === gap && lastShape.quilt === quilt) return;
+      lastShape = {front, rear, falloff, gap, flip, quilt};
       peak = [0, 0];
       const pos = geometry.getAttribute('position'), normal = geometry.getAttribute('normal');
       const bindPos = source.geometry.getAttribute('position');
@@ -146,9 +172,9 @@
       for (let i = 0; i < pos.count; i++) {
         const side = normal.getZ(i) < 0 ? 1 : 0;
         const fraction = side ? rear : front;
-        const depth = height * (gap + fraction * inflationWeight(weights[i], falloff * faces[side].field.height / 200));
+        const depth = height * (gap + fraction * inflationWeight(w[i], falloff * faces[side].field.height / 200));
         pos.setZ(i, bindPos.getZ(i) + (side ? -depth : depth));
-        if (weights[i] > 0) peak[side] = Math.max(peak[side], depth / height);
+        if (w[i] > 0) peak[side] = Math.max(peak[side], depth / height);
       }
       pos.needsUpdate = true;
       geometry.computeBoundingBox();
@@ -185,7 +211,7 @@
       throw error;
     }
     return {update, dispose, get active() {return active;}, snapshot: () => ({
-      active, opaquePixels: faces.map(face => face.field.count), peak: [...peak],
+      active, opaquePixels: faces.map(face => face.field.count), seamPixels: faces.map(face => face.quilt.seams), bridgedEdges: bridged, peak: [...peak],
       triangles: geometry.getAttribute('position').count / 3,
     })};
   }
