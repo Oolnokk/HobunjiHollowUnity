@@ -49,6 +49,24 @@ when the outfit changes (not per frame); the checkbox and seam slider only
 re-derive per-vertex depth. Front/rear sliders, falloff, density and the A/B
 toggle are unchanged.
 
+### Whole portrait and per-cell settings
+
+**Inflated surface** (default *Whole assembled portrait*) feeds the fully
+composited front and rear canvases to the same machinery, so the body, hair,
+face, clothing and overwear all quilt together; the flat portrait plane is
+hidden while it is on. *Overwear only* is the earlier behaviour. Switching
+re-attaches the effect and restores the original maps.
+
+Each face is also segmented once per outfit into **cells**: 4-connected runs of
+opaque, non-ink pixels (specks under 12 px fold into a default cell; ink
+adopts its nearest cell so a vertex on an outline still has an owner). Click a
+cell in the region map (front left, rear right, in texture space — the rear
+is mirrored) and its **height**, **seam level** and **falloff** multipliers
+apply to that cell only, on top of the shared sliders. Cell height 0% makes a
+cell flat. Overrides apply in quilt mode only and persist until reset or the
+outfit is rebuilt. Very dark painted areas (not just outlines) also read as
+ink, which is a limitation of the luma threshold.
+
 A coarse mesh can span a narrow seam and lift it. On every retessellation the
 lab counts mesh edges whose endpoints both rise but whose midpoint sits on a
 seam and shows the count in the status line ("raise mesh density" when

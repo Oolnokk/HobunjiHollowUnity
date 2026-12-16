@@ -62,6 +62,75 @@
     return Math.max(0, t * (1 - b) + bottom * b - 1);
   }
 
+  // Quilt cells: 4-connected runs of opaque, non-ink pixels. Specks under
+  // MIN_REGION_PIXELS fold into id 0 ("default"), which also covers seams.
+  // Ink pixels then adopt the nearest cell id (a few passes) so a vertex that
+  // lands on an outline still reads a neighbouring cell's settings.
+  const MIN_REGION_PIXELS = 12;
+  function labelRegions(rgba, width, height, alphaThreshold = 0.35, seamLuma = SEAM_LUMA) {
+    if (rgba?.length !== width * height * 4) throw new Error('Invalid overwear alpha image');
+    const cutoff = clamp(finite(alphaThreshold, 0.35), 0, 1) * 255, n = width * height;
+    const kind = new Uint8Array(n); // 0 transparent, 1 ink, 2 fill
+    for (let i = 0; i < n; i++) {
+      const p = i * 4;
+      if (rgba[p + 3] > cutoff) kind[i] = 0.2126 * rgba[p] + 0.7152 * rgba[p + 1] + 0.0722 * rgba[p + 2] < seamLuma ? 1 : 2;
+    }
+    const raw = new Int32Array(n), areas = [0], stack = new Int32Array(n);
+    for (let s = 0; s < n; s++) {
+      if (kind[s] !== 2 || raw[s]) continue;
+      const id = areas.length;
+      let top = 0, area = 0;
+      stack[top++] = s; raw[s] = id;
+      while (top) {
+        const i = stack[--top], x = i % width;
+        area++;
+        if (x > 0 && kind[i - 1] === 2 && !raw[i - 1]) {raw[i - 1] = id; stack[top++] = i - 1;}
+        if (x < width - 1 && kind[i + 1] === 2 && !raw[i + 1]) {raw[i + 1] = id; stack[top++] = i + 1;}
+        if (i >= width && kind[i - width] === 2 && !raw[i - width]) {raw[i - width] = id; stack[top++] = i - width;}
+        if (i < n - width && kind[i + width] === 2 && !raw[i + width]) {raw[i + width] = id; stack[top++] = i + width;}
+      }
+      areas.push(area);
+    }
+    const remap = new Int32Array(areas.length), kept = [0];
+    for (let id = 1; id < areas.length; id++) if (areas[id] >= MIN_REGION_PIXELS) {remap[id] = kept.length; kept.push(areas[id]);}
+    const ids = new Int32Array(n);
+    for (let i = 0; i < n; i++) ids[i] = remap[raw[i]];
+    for (let pass = 0; pass < 3; pass++) {
+      const prev = ids.slice();
+      for (let i = 0; i < n; i++) {
+        if (kind[i] !== 1 || prev[i]) continue;
+        const x = i % width;
+        ids[i] = (x > 0 && prev[i - 1]) || (x < width - 1 && prev[i + 1]) || (i >= width && prev[i - width]) || (i < n - width && prev[i + width]) || 0;
+      }
+    }
+    return {ids, kind, width, height, count: kept.length - 1, areas: kept};
+  }
+
+  // Texture-space lookup, same convention as sampleDistance (unflipped pixels).
+  function regionAt(regions, u, v) {
+    const x = clamp(Math.floor(u * regions.width), 0, regions.width - 1);
+    const y = clamp(Math.floor((1 - v) * regions.height), 0, regions.height - 1);
+    return regions.ids[y * regions.width + x];
+  }
+
+  // RGBA picker image: a distinct hue per cell, dark seams, the selected cell lightened.
+  function regionPixels(regions, selected = 0) {
+    const out = new Uint8ClampedArray(regions.width * regions.height * 4);
+    for (let i = 0; i < regions.ids.length; i++) {
+      const id = regions.ids[i], k = regions.kind[i], p = i * 4;
+      let r = 14, g = 18, b = 22;
+      if (k) {
+        if (id) {
+          const h = (id * 137.508) % 360, l = id === selected ? 0.72 : 0.45, a = 0.55 * Math.min(l, 1 - l);
+          const f = n => Math.round(255 * (l - a * Math.max(-1, Math.min((n + h / 30) % 12 - 3, 9 - (n + h / 30) % 12, 1))));
+          r = f(0); g = f(8); b = f(4);
+        } else {r = g = b = k === 1 ? 4 : 70;}
+      }
+      out[p] = r; out[p + 1] = g; out[p + 2] = b; out[p + 3] = 255;
+    }
+    return out;
+  }
+
   function inflationWeight(distance, falloffPixels) {
     const t = clamp(distance / Math.max(1, finite(falloffPixels, 1)), 0, 1);
     return t * t * (3 - 2 * t); // Smooth at the outline and the plump interior.
@@ -91,10 +160,11 @@
     const field = distanceField(pixels.data, pixels.width, pixels.height, alphaThreshold);
     const quilt = distanceField(pixels.data, pixels.width, pixels.height, alphaThreshold, SEAM_LUMA);
     const face = rear ? 'back' : 'front';
+    const regions = labelRegions(pixels.data, pixels.width, pixels.height, alphaThreshold);
     return {
       base: api.makePortraitTexture(THREE, baseArt, name + '_base', face),
       garment: api.makePortraitTexture(THREE, garmentArt, name + '_garment', face),
-      field, quilt,
+      field, quilt, regions,
     };
   }
 
@@ -109,7 +179,7 @@
     const originals = source.material.map(mat => mat.map);
     const faces = [], materials = []; // Owned textures/materials; never dispose the shared skeleton.
     let mesh = null, geometry = null, lastSourceGeometry = null, lastShape = null, active = false, disposed = false;
-    let weights = null, inkWeights = null, bridged = 0, peak = [0, 0], hasGarment = false; // Bind-space samples and measured peak depths for the live readout.
+    let weights = null, inkWeights = null, vertRegion = null, rev = 0, overrides = [new Map(), new Map()], bridged = 0, peak = [0, 0], hasGarment = false; // Bind-space samples and measured peak depths for the live readout.
 
     function dispose() {
       if (disposed) return;
@@ -129,6 +199,7 @@
       const uv = geometry.getAttribute('uv'), normal = geometry.getAttribute('normal');
       weights = new Float32Array(uv.count);
       inkWeights = new Float32Array(uv.count);
+      vertRegion = new Int32Array(uv.count);
       // The rear source canvas has already been flipped once just like the
       // normal avatar; honor the live global portrait UV flip as well.
       const mapU = (i, u) => u * faces[i].garment.repeat.x + faces[i].garment.offset.x;
@@ -136,6 +207,7 @@
         const side = normal.getZ(i) < 0 ? 1 : 0, u = mapU(side, uv.getX(i)), v = uv.getY(i);
         weights[i] = sampleDistance(faces[side].field, u, v);
         inkWeights[i] = sampleDistance(faces[side].quilt, u, v);
+        vertRegion[i] = regionAt(faces[side].regions, u, v);
       }
       // Seam-bridge diagnostic: a mesh edge whose endpoints both rise but
       // whose midpoint lies on a seam would pull the seam up with it.
@@ -169,8 +241,8 @@
       const flip = faces[0].garment.repeat.x; // Retessellate if the portrait flip or source grid changed.
       if (source.geometry !== lastSourceGeometry || lastShape?.flip !== flip) rebuildGeometry();
       if (lastShape && lastShape.front === front && lastShape.rear === rear &&
-          lastShape.falloff === falloff && lastShape.gap === gap && lastShape.quilt === quilt && lastShape.seam === seam) return;
-      lastShape = {front, rear, falloff, gap, flip, quilt, seam};
+          lastShape.falloff === falloff && lastShape.gap === gap && lastShape.quilt === quilt && lastShape.seam === seam && lastShape.rev === rev) return;
+      lastShape = {front, rear, falloff, gap, flip, quilt, seam, rev};
       peak = [0, 0];
       const pos = geometry.getAttribute('position'), normal = geometry.getAttribute('normal');
       const bindPos = source.geometry.getAttribute('position');
@@ -178,11 +250,12 @@
       // faces bulge in opposite directions and share the live spine skin.
       for (let i = 0; i < pos.count; i++) {
         const side = normal.getZ(i) < 0 ? 1 : 0;
-        const fraction = side ? rear : front;
-        const fp = falloff * faces[side].field.height / 200;
+        const ov = quilt ? overrides[side].get(vertRegion[i]) : null; // Per-cell multipliers; quilt mode only.
+        const fraction = (side ? rear : front) * (ov ? ov.scale : 1);
+        const fp = falloff * (ov ? ov.falloff : 1) * faces[side].field.height / 200, seamLevel = ov ? clamp(seam * ov.seam, 0, 1) : seam;
         // Silhouette edge stays flat; near a seam the rise is only `seam` of full.
         const rise = inflationWeight(weights[i], fp) *
-          (quilt ? seam + (1 - seam) * inflationWeight(inkWeights[i], fp) : 1);
+          (quilt ? seamLevel + (1 - seamLevel) * inflationWeight(inkWeights[i], fp) : 1);
         const depth = height * (gap + fraction * rise);
         pos.setZ(i, bindPos.getZ(i) + (side ? -depth : depth));
         if (weights[i] > 0) peak[side] = Math.max(peak[side], depth / height);
@@ -221,13 +294,28 @@
       dispose();
       throw error;
     }
-    return {update, dispose, get active() {return active;}, snapshot: () => ({
-      active, opaquePixels: faces.map(face => face.field.count), seamPixels: faces.map(face => face.quilt.seams), bridgedEdges: bridged, peak: [...peak],
+    // Per-cell multipliers on the shared sliders (height, seam level, falloff).
+    function setRegion(side, id, values) {
+      if (!(side === 0 || side === 1) || !Number.isInteger(id) || id < 1 || id > faces[side].regions.count) return false;
+      const next = {scale: clamp(finite(values?.scale, 1), 0, 3), seam: clamp(finite(values?.seam, 1), 0, 2), falloff: clamp(finite(values?.falloff, 1), 0.25, 3)};
+      if (!values || (next.scale === 1 && next.seam === 1 && next.falloff === 1)) overrides[side].delete(id);
+      else overrides[side].set(id, next);
+      rev++;
+      return true;
+    }
+    function resetRegions() {overrides[0].clear(); overrides[1].clear(); rev++;}
+    const getRegion = (side, id) => ({...(overrides[side].get(id) || {scale: 1, seam: 1, falloff: 1}), area: faces[side].regions.areas[id] || 0});
+    return {update, dispose, setRegion, resetRegions, getRegion,
+      regionCount: side => faces[side].regions.count,
+      regionSize: side => [faces[side].regions.width, faces[side].regions.height],
+      regionIdAt: (side, x, y) => faces[side].regions.ids[clamp(Math.floor(y), 0, faces[side].regions.height - 1) * faces[side].regions.width + clamp(Math.floor(x), 0, faces[side].regions.width - 1)],
+      regionPixels: (side, selected) => regionPixels(faces[side].regions, selected), get active() {return active;}, snapshot: () => ({
+      active, opaquePixels: faces.map(face => face.field.count), seamPixels: faces.map(face => face.quilt.seams), bridgedEdges: bridged, regions: faces.map(face => face.regions.count), overrides: overrides[0].size + overrides[1].size, peak: [...peak],
       triangles: geometry.getAttribute('position').count / 3,
     })};
   }
 
-  const api = {distanceField, sampleDistance, inflationWeight, makeSlices, attach};
+  const api = {distanceField, sampleDistance, inflationWeight, labelRegions, regionAt, makeSlices, attach};
   if (typeof module === 'object' && module.exports) module.exports = api;
   else global.HobunjiOverwearInflation = api;
 })(typeof window !== 'undefined' ? window : globalThis);

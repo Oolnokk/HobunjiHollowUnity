@@ -82,6 +82,46 @@
   updateDensity();
   $('labInflateOverwear').addEventListener('change',updateInflation);
   $('labInflateQuilt').addEventListener('change',updateInflation);
+  // --- Per-cell quilt settings. A cell is chosen by clicking the region map; its three sliders are multipliers. ---
+  let picked=null,built=null; // picked={side,id}; built={whole,overwear} slice sets for the current outfit.
+  const regionSliders=[['labRegionScale','scale'],['labRegionSeam','seam'],['labRegionFalloff','falloff']];
+  function drawRegionPickers(){
+    ['labRegionFront','labRegionRear'].forEach((id,side)=>{
+      const canvas=$(id),inf=three.inflation;
+      if(!inf){canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);return;}
+      const [w,h]=inf.regionSize(side);canvas.width=w;canvas.height=h;
+      canvas.getContext('2d').putImageData(new ImageData(inf.regionPixels(side,picked?.side===side?picked.id:0),w,h),0,0);
+    });
+  }
+  function syncRegionControls(){
+    const inf=three.inflation,live=!!(inf&&picked);
+    const info=live?inf.getRegion(picked.side,picked.id):{scale:1,seam:1,falloff:1,area:0};
+    for(const [id,key] of regionSliders){$(id).disabled=!live;$(id).value=Math.round(info[key]*100);$(id+'Out').textContent=$(id).value+'%';}
+    $('labRegionReset').disabled=!live;
+    $('labRegionReadout').textContent=live?`${picked.side?'Rear':'Front'} cell #${picked.id} · ${info.area} px`:'No cell selected.';
+  }
+  ['labRegionFront','labRegionRear'].forEach((id,side)=>$(id).addEventListener('click',event=>{
+    const inf=three.inflation;if(!inf)return;
+    const rect=event.currentTarget.getBoundingClientRect(),[w,h]=inf.regionSize(side);
+    const cell=inf.regionIdAt(side,(event.clientX-rect.left)/rect.width*w,(event.clientY-rect.top)/rect.height*h);
+    picked=cell?{side,id:cell}:null;drawRegionPickers();syncRegionControls();
+  }));
+  for(const [id] of regionSliders)$(id).addEventListener('input',()=>{
+    if(!picked||!three.inflation)return;
+    const values={};for(const [sid,key] of regionSliders)values[key]=Number($(sid).value)/100;
+    three.inflation.setRegion(picked.side,picked.id,values);syncRegionControls();updateInflation();
+  });
+  $('labRegionReset').addEventListener('click',()=>{if(picked)three.inflation?.setRegion(picked.side,picked.id,null);syncRegionControls();updateInflation();});
+  $('labRegionResetAll').addEventListener('click',()=>{three.inflation?.resetRegions();syncRegionControls();updateInflation();});
+  function attachInflation(){ // Whole assembled portrait or overwear only; the other surface is restored by dispose().
+    three.inflation?.dispose();three.inflation=null;picked=null;
+    if(built&&three.avatarModel){
+      try{three.inflation=inflationApi.attach(THREE,three.avatarModel,$('labInflateScope').value==='whole'?built.whole:built.overwear);}
+      catch(error){$('labInflateStatus').textContent='Inflation unavailable: '+error.message;}
+    }
+    drawRegionPickers();syncRegionControls();updateInflation();
+  }
+  $('labInflateScope').addEventListener('change',attachInflation);
   $('labInflateKeepStencil').addEventListener('change',()=>{three.inflationKeepStencil=$('labInflateKeepStencil').checked;});
   $('labPortrait').addEventListener('change',updateInflation);
   lab.stancePreview=stancePreview; // Live diagnostic access for browser smoke.
@@ -143,7 +183,7 @@
   }
   function dispose(){
     stancePreview.unbind();
-    three.inflation?.dispose();three.inflation=null;
+    three.inflation?.dispose();three.inflation=null;built=null;picked=null;
     try{three.feet?.dispose?.();}catch{}
     if(three.avatarModel)try{window.PNGPlaneAvatar.disposeAvatarModel?.(three.avatarModel);}catch{}
     three.rigRoot?.traverse?.(o=>{o.geometry?.dispose?.();for(const m of [].concat(o.material||[])){m?.map?.dispose?.();m?.dispose?.();}});
@@ -196,8 +236,9 @@
       const scale=window.HobunjiCharacterRigScale?.scaleFor?.(speciesId,gender)||null;
       window.HobunjiCharacterRigScale?.applyToParent?.(rig,speciesId,gender,scale,0);
       stancePreview.bind(model,rig,stanceFrame,speciesId,gender);
-      try{three.inflation=inflationApi.attach(THREE,model,slices);updateInflation();}
-      catch(error){$('labInflateStatus').textContent='Inflation unavailable: '+error.message;}
+      // Whole mode inflates the fully composited canvases themselves (nothing is carved out or left in the flat plane).
+      built={overwear:slices,whole:[{ready:true,below:make(),garment:front,above:make()},{ready:true,below:make(),garment:back,above:make()}]};
+      attachInflation();
       window.ProceduralHandFrameDriver?.syncNow?.();
       rig.updateMatrixWorld(true);frame(true);
       status(`${speciesId} ${gender} ready${model.userData.proceduralHandRig?'':' (hands loading…)'}.`);

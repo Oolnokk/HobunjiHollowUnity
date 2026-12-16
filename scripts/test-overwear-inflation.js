@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const {distanceField, sampleDistance, inflationWeight} = require('../docs/tools/camera-geometry-lab/overwear-inflation.js');
+const {distanceField, sampleDistance, inflationWeight, labelRegions, regionAt} = require('../docs/tools/camera-geometry-lab/overwear-inflation.js');
 const width = 20, height = 20; // Small synthetic garment with a hole and an asymmetric border.
 function rgba(fill) {
   const pixels = new Uint8ClampedArray(width * height * 4);
@@ -45,6 +45,21 @@ assert.equal(distanceField(rgba(()=>false),width,height).count,0);
   assert.ok(p(ink,3,10) > 0 && p(ink,3,3) > 0, 'transparent border is not a seam');
   const none = distanceField(rgba((x,y) => x >= 2 && x < 18 && y >= 2 && y < 18),width,height,.35,56);
   assert.equal(none.seams,0); assert.ok(p(none,9,10) > width, 'no ink: unbounded');
+}
+
+// Cells: a black column splits the garment in two; a speck folds into id 0 and ink adopts a neighbour.
+{
+  const px = rgba((x,y) => x >= 2 && x < 18 && y >= 2 && y < 18);
+  for (let y = 2; y < 18; y++) { const i = (y * width + 9) * 4; px[i] = px[i + 1] = px[i + 2] = 0; }
+  const speck = (4 * width + 4) * 4; px[speck] = px[speck + 1] = px[speck + 2] = 0; // One isolated ink pixel.
+  const r = labelRegions(px,width,height), at = (x,y) => regionAt(r,(x+.5)/width,1-(y+.5)/height);
+  assert.equal(r.count,2); assert.deepEqual(r.areas.slice(1),[7*16-1,8*16]);
+  assert.notEqual(at(5,10),at(13,10)); assert.ok(at(5,10)>0 && at(13,10)>0);
+  assert.equal(at(0,0),0,'transparent is the default id');
+  assert.ok(at(9,10)>0,'ink pixel adopts a neighbouring cell id');
+  assert.equal(labelRegions(rgba(()=>false),width,height).count,0);
+  const tiny = rgba((x,y) => x >= 2 && x < 5 && y >= 2 && y < 4); // 6 px < MIN_REGION_PIXELS.
+  assert.equal(labelRegions(tiny,width,height).count,0,'specks fold into default');
 }
 
 // Exercise production attach/update/dispose using the real vendored Three.js
@@ -150,6 +165,19 @@ assert.equal(effect.snapshot().bridgedEdges,0,'fixture mesh has no seam to bridg
 assert.deepEqual(z(),depths,'quilt with no seams matches the plain silhouette field');
 effect.update({...params,quilt:true,seam:1});assert.deepEqual(z(),depths,'seam level never changes a seamless garment');
 effect.update(params);
+// Per-cell overrides (quilt mode only). The fixture's front face is one cell.
+assert.deepEqual(Array.from(effect.snapshot().regions),[1,1]);
+const gap=.002,qparams={...params,quilt:true,seam:.25};
+effect.update(qparams);const fullZ=z()[0];
+assert.ok(effect.setRegion(0,1,{scale:.5}));effect.update(qparams);
+assert.ok(Math.abs((z()[0]-gap)/(fullZ-gap)-.5)<1e-6,'cell height halves only that cell');
+assert.equal(z()[5],depths[5],'rear is a separate face and cell set');
+assert.equal(effect.getRegion(0,1).scale,.5);assert.equal(effect.getRegion(0,1).area,127);
+effect.update(params);assert.deepEqual(z(),depths,'overrides are ignored outside quilt mode');
+assert.ok(effect.setRegion(0,1,{scale:0}));effect.update(qparams);assert.ok(Math.abs(z()[0]-gap)<1e-6,'zero height flattens the cell');
+assert.equal(effect.setRegion(0,2,{scale:2}),false,'unknown cell');
+effect.resetRegions();effect.update(qparams);assert.equal(z()[0],fullZ,'reset restores shared settings');
+effect.update(params);assert.deepEqual(z(),depths);
 const shader={uniforms:{},vertexShader:'#include <skinning_vertex>'};
 mesh.material[0].onBeforeCompile(shader);
 assert.match(shader.vertexShader,/hobunjiTorsoWrapZ/,'garment retains the existing torso wrap shader');
