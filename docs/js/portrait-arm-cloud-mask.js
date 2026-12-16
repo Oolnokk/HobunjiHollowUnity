@@ -385,6 +385,48 @@
     return outline;
   }
 
+  // The black cap along each arm's cut is where the arm "ends": expose it as an attachment edge in the portrait's 200x200
+  // logical coordinates (y down), so a body part that continues the arm (the parrot wing) can attach to the real cut instead
+  // of a guessed point. Pure reduction of the masks the clip already computed: no extra image scan.
+  function describeCutEdge(outlineMask, cutMask, width, height, rect) {
+    let n = 0, sx = 0, sy = 0, cn = 0, cx = 0, cy = 0;
+    const toX = px => rect.x + (px + 0.5) / width * rect.w, toY = py => rect.y + (py + 0.5) / height * rect.h;
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      const p = y * width + x;
+      if (outlineMask[p]) { n++; sx += toX(x); sy += toY(y); }
+      if (cutMask[p]) { cn++; cx += toX(x); cy += toY(y); }
+    }
+    if (!n) return null;
+    const mx = sx / n, my = sy / n;
+    let sxx = 0, sxy = 0, syy = 0;
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      if (!outlineMask[y * width + x]) continue;
+      const dx = toX(x) - mx, dy = toY(y) - my;
+      sxx += dx * dx; sxy += dx * dy; syy += dy * dy;
+    }
+    const angle = 0.5 * Math.atan2(2 * sxy, sxx - syy), axis = { x: Math.cos(angle), y: Math.sin(angle) }; // Principal direction along the edge.
+    let nx = -axis.y, ny = axis.x; // Edge normal, signed to point toward the removed (cut-away) part of the arm.
+    if (cn) { const tx = cx / cn - mx, ty = cy / cn - my; if (nx * tx + ny * ty < 0) { nx = -nx; ny = -ny; } }
+    const BINS = 24, bins = Array.from({ length: BINS }, () => ({ n: 0, x: 0, y: 0 }));
+    let lo = Infinity, hi = -Infinity;
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      if (!outlineMask[y * width + x]) continue;
+      const t = (toX(x) - mx) * axis.x + (toY(y) - my) * axis.y;
+      if (t < lo) lo = t; if (t > hi) hi = t;
+    }
+    const span = Math.max(1e-6, hi - lo);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      if (!outlineMask[y * width + x]) continue;
+      const t = (toX(x) - mx) * axis.x + (toY(y) - my) * axis.y, b = bins[Math.min(BINS - 1, Math.floor((t - lo) / span * BINS))];
+      b.n++; b.x += toX(x); b.y += toY(y);
+    }
+    return {
+      logicalSize: LOGICAL_W, pixels: n, length: span,
+      centroid: { x: mx, y: my }, axis, normal: { x: nx, y: ny },
+      samples: bins.filter(b => b.n).map(b => ({ x: b.x / b.n, y: b.y / b.n })), // Ordered along the edge.
+    };
+  }
+
   function buildClippedArmImage(armImage, armXform, maskImage, maskXform, settings, seedSalt) {
     const width = Math.max(1, Math.round(finite(armImage?.naturalWidth || armImage?.width, 1)));
     const height = Math.max(1, Math.round(finite(armImage?.naturalHeight || armImage?.height, 1)));
@@ -433,6 +475,7 @@
     }
 
     const outlineMask = buildCutOutlineMask(cutMask, armMask, width, height, settings.outlineWidth);
+    canvas.hobunjiArmCutEdge = describeCutEdge(outlineMask, cutMask, width, height, portraitRectFor(armImage, armXform)); // The black cap IS the exposed arm edge: expose it as an attachment edge (see cutEdgesFor).
     for (let p = 0; p < armMask.length; p++) {
       if (!armMask[p]) continue;
       const i = p * 4;
@@ -499,7 +542,7 @@
     ]);
     if (!maskImage) return null;
 
-    const clips = new Map();
+    const clips = new Map(), edges = [];
     for (let index = 0; index < request.arms.length; index++) {
       const armImage = armImages[index];
       const { layer: armLayer, xform: armXform } = request.arms[index];
@@ -518,8 +561,12 @@
     }
     if (!clips.size) return null;
     const settings = request.settings;
+    for (const { layer } of request.arms) {
+      const edge = clips.get(String(layer.url))?.hobunjiArmCutEdge;
+      if (edge) edges.push({ layerId: String(layer.id || ''), side: /arml/i.test(layer.id || '') ? 'L' : /armr/i.test(layer.id || '') ? 'R' : '', ...edge });
+    }
     return {
-      clips,
+      clips, edges,
       settings,
       cacheSuffix: [
         'arm-hardcap', settings.profileKey,
@@ -640,6 +687,9 @@
     defaults: DEFAULTS,
     authoredProfiles: AUTHORED_PROFILES,
     profileKeyFor: fighterProfileKey,
+    // Each base arm's black cut edge in portrait logical coords (200x200, y down): [{ layerId, side:'L'|'R', pixels, length,
+    // centroid, axis, normal (toward the cut-away part), samples[] }]. Resolves [] when the profile has no arm cut.
+    async cutEdgesFor(profile) { const state = await buildArmClipState(profile); return state?.edges || []; },
     resolveSettingsFor: resolveArmMaskSettings,
     debugSnapshot: armClipCacheDebugSnapshot,
     get maskYScaleMultiplier() { return MASK_Y_SCALE_MULTIPLIER; },

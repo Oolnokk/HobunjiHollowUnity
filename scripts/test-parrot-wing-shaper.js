@@ -44,7 +44,19 @@ assert.deepStrictEqual(round.prims.map(p => p.mat), source.prims.map(p => p.mat)
 const extras = round.json.scenes[0].extras;
 assert(Math.abs(extras.wristLandmark.z - Wing.CAP[2] * 2.8) < 1e-6 && Math.abs(extras.fitHeight - shaped.fitHeight) < 1e-6, 'scene extras carry the cap landmark and fit height');
 assert.strictEqual(round.json.meshes[0].primitives[0].attributes._PINCH, 2, '_PINCH is exported');
+assert.strictEqual(round.json.meshes[0].primitives[0].attributes._ATTACH, 3, '_ATTACH is exported');
+assert.strictEqual(extras.attachArea, null, 'no marked area -> null summary');
 assert.strictEqual(glb.length % 4, 0, 'GLB is 4-byte aligned');
+
+// A marked attachment area weights nearby vertices and reports a summary the portrait-side attach step can use.
+const mark = { c: [shaped.capLandmark.x, shaped.capLandmark.y - 0.3, shaped.capLandmark.z], r: 0.8 };
+const marked = Wing.shapeGlb(bytes, { attach: mark }), markedRound = Wing.parseGlb(marked.glb);
+const area = markedRound.json.scenes[0].extras.attachArea;
+assert(area && area.weight > 0 && Math.abs(area.center.y - mark.c[1]) < 0.8, 'marked area summary is near the mark');
+assert(Math.abs(Math.hypot(area.normal.x, area.normal.y, area.normal.z) - 1) < 1e-6, 'summary normal is unit length');
+const aw = Wing.attachArea(marked.result.positions, Wing.computeNormals(marked.result.positions, marked.prep.prims), mark).weights;
+assert(Math.max(...aw) > 0.5 && Math.min(...aw) === 0 && aw.filter(w => w > 0).length < aw.length / 2, 'weights are local: 0 far away, ~1 at the mark');
+assert.strictEqual(Wing.attachArea(shaped.positions, new Float32Array(shaped.positions.length), { c: [0, 0, 0], r: 0 }).summary, null, 'zero radius marks nothing');
 
 // The bake script writes the same bytes.
 const out = path.join(require('os').tmpdir(), `bake-parrot-wing-${process.pid}.glb`);
@@ -52,3 +64,6 @@ require('./bake-parrot-wing.js').main(['--out', out]);
 assert(Buffer.compare(fs.readFileSync(out), Buffer.from(glb)) === 0, 'bake script output matches shapeGlb');
 fs.unlinkSync(out);
 console.log('parrot wing shaper OK');
+// The arm cutoff cap is exposed as an attachment edge (checked in the browser by the shaper tool; here the contract exists).
+const armMask = fs.readFileSync(path.join(__dirname, '..', 'docs/js/portrait-arm-cloud-mask.js'), 'utf8');
+assert(/cutEdgesFor/.test(armMask) && /describeCutEdge/.test(armMask) && /hobunjiArmCutEdge/.test(armMask), 'PortraitArmCloudMask exposes cutEdgesFor');

@@ -424,7 +424,7 @@
     new URL('js/dual-wield-weapon-visuals.js?v=20261214h03f9b09', docsBase).href,
     new URL('js/hand-grip-modes.js?v=20261214h06a27ff', docsBase).href,
     new URL('js/hand-shoulder-pose-runtime.js?v=20261215bowShoulderAudit3', docsBase).href,
-    new URL('js/portrait-arm-cloud-mask.js?v=20261005h2d40d1a', docsBase).href,
+    new URL('js/portrait-arm-cloud-mask.js?v=20261216h8e80009', docsBase).href,
     new URL('js/portrait-hand-shoulder-scan.js?v=20260818c', docsBase).href,
     new URL('js/portrait-hand-shoulder-scan-species.js?v=20260818a', docsBase).href,
     new URL('js/overwear-hand-occlusion.js?v=20261214h099d9f8', docsBase).href,

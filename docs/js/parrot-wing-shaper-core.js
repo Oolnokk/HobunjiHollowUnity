@@ -151,10 +151,33 @@
     return [mn, mx];
   }
 
+  // ---- marked attachment area ----
+  // settings.attach = { c:[x,y,z], r } marks a spot on the shaped wing (hand-local, same space as the GLB positions). Vertices
+  // within r get a smooth 0..1 weight (_ATTACH); the summary (weighted centre, mean outward normal, edge direction) is what a
+  // portrait-side attach step needs to line the area up with a portrait cut edge. null attach = all zero weights, summary null.
+  function attachArea(positions, normals, attach) {
+    const n = positions.length / 3, weights = new Float32Array(n);
+    const c = attach && Array.isArray(attach.c) && attach.c.every(Number.isFinite) ? attach.c : null, r = Number(attach && attach.r);
+    if (!c || !(r > 0)) return { weights, summary: null };
+    let sw = 0, cx = 0, cy = 0, cz = 0, nx = 0, ny = 0, nz = 0;
+    for (let i = 0; i < n; i++) {
+      const dx = positions[i * 3] - c[0], dy = positions[i * 3 + 1] - c[1], dz = positions[i * 3 + 2] - c[2];
+      const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      if (d >= r) continue;
+      const w = smooth(1 - d / r); weights[i] = w; sw += w;
+      cx += positions[i * 3] * w; cy += positions[i * 3 + 1] * w; cz += positions[i * 3 + 2] * w;
+      nx += normals[i * 3] * w; ny += normals[i * 3 + 1] * w; nz += normals[i * 3 + 2] * w;
+    }
+    if (!sw) return { weights, summary: null };
+    const nl = Math.hypot(nx, ny, nz) || 1;
+    return { weights, summary: { center: { x: cx / sw, y: cy / sw, z: cz / sw }, normal: { x: nx / nl, y: ny / nl, z: nz / nl }, radius: r, weight: sw } };
+  }
+
   // ---- GLB out ----
   function buildGlb(source, prep, result, settings) {
     const NV = prep.count, normals = computeNormals(result.positions, prep.prims);
-    const chunks = [result.positions, normals, result.pinch, ...prep.prims.map(p => p.tri)], targets = [34962, 34962, 34962, 34963, 34963];
+    const attach = attachArea(result.positions, normals, settings && settings.attach);
+    const chunks = [result.positions, normals, result.pinch, attach.weights, ...prep.prims.map(p => p.tri)], targets = [34962, 34962, 34962, 34962, 34963, 34963];
     const views = [], parts = [];
     let off = 0;
     chunks.forEach((c, i) => {
@@ -171,15 +194,16 @@
       { bufferView: 0, componentType: 5126, count: NV, type: 'VEC3', min: pmn, max: pmx },
       { bufferView: 1, componentType: 5126, count: NV, type: 'VEC3', min: nmn, max: nmx },
       { bufferView: 2, componentType: 5126, count: NV, type: 'SCALAR', min: [0], max: [1] },
+      { bufferView: 3, componentType: 5126, count: NV, type: 'SCALAR', min: [0], max: [1] },
     ];
     prep.prims.forEach((p, k) => {
       let mn = Infinity, mx = -Infinity;
       for (const v of p.tri) { if (v < mn) mn = v; if (v > mx) mx = v; }
-      j.accessors.push({ bufferView: 3 + k, componentType: 5125, count: p.tri.length, type: 'SCALAR', min: [mn], max: [mx] });
+      j.accessors.push({ bufferView: 4 + k, componentType: 5125, count: p.tri.length, type: 'SCALAR', min: [mn], max: [mx] });
     });
-    j.meshes[0].primitives.forEach((p, k) => { p.attributes = { POSITION: 0, NORMAL: 1, _PINCH: 2 }; p.indices = 3 + k; }); // _PINCH: 1 where the surface was thinned (weights for a later attach-to-portrait step).
+    j.meshes[0].primitives.forEach((p, k) => { p.attributes = { POSITION: 0, NORMAL: 1, _PINCH: 2, _ATTACH: 3 }; p.indices = 4 + k; }); // _PINCH: 1 where the surface was thinned (weights for a later attach-to-portrait step).
     j.buffers[0].byteLength = binLen;
-    j.scenes[0].extras = { ...(j.scenes[0].extras || {}), wristLandmark: result.capLandmark, fitHeight: result.fitHeight, wingShaper: { ...DEFAULTS, ...settings } };
+    j.scenes[0].extras = { ...(j.scenes[0].extras || {}), wristLandmark: result.capLandmark, fitHeight: result.fitHeight, wingShaper: { ...DEFAULTS, ...settings }, attachArea: attach.summary };
     let js = new TextEncoder().encode(JSON.stringify(j));
     const jp = (4 - js.length % 4) % 4;
     if (jp) { const t = new Uint8Array(js.length + jp).fill(32); t.set(js); js = t; }
@@ -198,5 +222,5 @@
     return { glb: buildGlb(source, prep, result, settings), result, prep };
   }
 
-  return { CAP, DEFAULTS, SPEC, parseGlb, prepare, deform, computeNormals, buildGlb, shapeGlb };
+  return { CAP, DEFAULTS, SPEC, parseGlb, prepare, deform, computeNormals, attachArea, buildGlb, shapeGlb };
 });

@@ -10,6 +10,8 @@
 <script src="../../vendor/three/three.global.min.js?v=20261206singlePass1"></script>
 <!-- The same runtime rig modules the game uses for a portrait character, in game order: portrait compositor, spine, neck rig, hands, feet, rig scale, facing deadzone. -->
 <!-- One frame driver with the game's pre-render checkpoint: hands are solved once before the lab's experiments, as in game. -->
+<script src="../../js/render-layers.js?v=20261124kanthicAudit3"></script>
+<script src="../../js/render-hooks.js?v=20261208perfIntegration2"></script>
 <script src="../../js/runtime-frame-scheduler.js?v=20261125gating1"></script>
 <script src="../../config/scratchbones-config.js?v=20261215reactableStagger1"></script>
 <script src="../../js/color-fill.js?v=20261215statueRevival1"></script>
@@ -30,7 +32,7 @@
 <script src="../../js/dual-wield-weapon-visuals.js?v=20261214h03f9b09"></script>
 <script src="../../js/hand-grip-modes.js?v=20261214h06a27ff"></script>
 <script src="../../js/hand-shoulder-pose-runtime.js?v=20261215bowShoulderAudit3"></script>
-<script src="../../js/portrait-arm-cloud-mask.js?v=20261005h2d40d1a"></script>
+<script src="../../js/portrait-arm-cloud-mask.js?v=20261216h8e80009"></script>
 <script src="../../js/portrait-hand-shoulder-scan.js?v=20260818c"></script>
 <script src="../../js/portrait-hand-shoulder-scan-species.js?v=20260818a"></script>
 <script src="../../js/overwear-hand-occlusion.js?v=20261214h099d9f8"></script>
@@ -48,6 +50,9 @@
 <script src="../../js/procedural-feet-outline-parity.js?v=20261213shinAngleAudit2"></script>
 <script src="../../js/perp-rotation.js?v=20261129perchedAudit1"></script>
 <script src="../../js/png-plane-outline-occluder.js?v=20261212overwearHandAudit2"></script>
+<!-- Depth outlines: the game's own render pipeline (inverted-hull shells for hands/feet, PNG depth occluder, composite). -->
+<script src="../../js/outline-composite-material.js?v=20261205nodeParity2"></script>
+<script src="../../js/world-render-pipeline.js?v=20261213backface1"></script>
 <script src="../../js/parrot-wing-shaper-core.js?v=20261216wing1"></script>
 </head>
 <body>
@@ -68,6 +73,16 @@
       <div class="field"><label for="axis">Flatten axis</label><select id="axis"><option value="x">X (thin along X)</option><option value="z">Z (thin along Z)</option></select></div>
       <div id="sliders"></div>
       <pre id="readout"></pre>
+      <h2>Attachment area</h2>
+      <label class="chk"><input type="checkbox" id="markMode"> Mark mode: click the wing to place the area (drag still orbits)</label>
+      <div class="row"><label>Radius<span></span></label><input type="range" id="attachR" min="0.1" max="2.5" step="0.05" value="0.8"><output id="attachROut">0.8</output></div>
+      <label class="chk"><input type="checkbox" id="showMark" checked> Highlight marked area on the wing</label>
+      <label class="chk"><input type="checkbox" id="showCut" checked> Show portrait arm cut edges (from the arm cloud-mask cap)</label>
+      <div class="btns"><button id="clearMark">Clear mark</button><button id="cpAttach">Copy attach data</button></div>
+      <pre id="attachReadout">No area marked.</pre>
+      <h2>Preview</h2>
+      <label class="chk"><input type="checkbox" id="animate"> Hand animation (idle breathing; off = static rest pose)</label>
+      <label class="chk"><input type="checkbox" id="outlines" checked> Depth outlines (game pipeline)</label>
       <h2>View</h2>
       <div class="btns"><button data-yaw="0">Front</button><button data-yaw="35">35°</button><button data-yaw="90">Side</button><button data-yaw="180">Back</button><button id="frameAvatar">Whole avatar</button><button id="frameWing">Wing close-up</button></div>
       <h2>Export</h2>

@@ -27,7 +27,18 @@
   const group = new THREE.Group(); group.name = 'ParrotWingShaperViewRoot'; scene.add(group);
   scene.add(new THREE.GridHelper(4, 16, 0x4b6175, 0x263440));
   three.group = group; three.camera = camera;
-  function resize() { const w = Math.max(1, E.host.clientWidth), h = Math.max(1, E.host.clientHeight); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+  // Depth outlines come from the game's own WorldRenderPipeline (hands/feet inverted-hull shells, PNG depth occluder, composite),
+  // driven here as a one-scene "area". Without it the page falls back to a plain render.
+  let outlinesOn = saved.outlines !== false, pipeline = null;
+  try {
+    const P = window.WorldRenderPipeline;
+    if (P && window.OutlineCompositeMaterial && window.HobunjiRenderLayers) {
+      P.init({ THREE, renderer, camera, farmScene: scene, getActiveScene: () => scene, getCurrentArea: () => 'parrot-wing-shaper', isZoneArea: () => false, getPlayerTile: out => { out.x = 0; out.z = 0; return out; }, npcWalkers: [], hostileObjects: [], isPaused: () => false, settings: { outlines: () => outlinesOn, seamOutlines: () => false, cloudForestFog: () => false } });
+      window.PngPlaneOutlineOccluder?.init?.({ renderer, camera });
+      pipeline = P;
+    }
+  } catch (error) { console.warn('Outline pipeline unavailable:', error); pipeline = null; }
+  function resize() { const w = Math.max(1, E.host.clientWidth), h = Math.max(1, E.host.clientHeight); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); try { pipeline?.resize?.(renderer.domElement.width, renderer.domElement.height); } catch {} }
   new ResizeObserver(resize).observe(E.host); resize();
   const canvas = renderer.domElement;
   canvas.addEventListener('pointerdown', e => { three.drag = { x: e.clientX, y: e.clientY, rotX: three.rotX, rotY: three.rotY }; canvas.setPointerCapture(e.pointerId); e.preventDefault(); });
@@ -36,13 +47,14 @@
     three.rotY = three.drag.rotY + (e.clientX - three.drag.x) * .008;
     three.rotX = Math.max(-1, Math.min(1, three.drag.rotX + (e.clientY - three.drag.y) * .008)); e.preventDefault();
   });
-  const endDrag = e => { three.drag = null; if (e?.pointerId != null && canvas.hasPointerCapture?.(e.pointerId)) canvas.releasePointerCapture(e.pointerId); };
+  const endDrag = e => { const d = three.drag; if (d && e?.type === 'pointerup' && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4 && $('markMode').checked) pickMark(e); three.drag = null; if (e?.pointerId != null && canvas.hasPointerCapture?.(e.pointerId)) canvas.releasePointerCapture(e.pointerId); };
   canvas.addEventListener('pointerup', endDrag); canvas.addEventListener('pointercancel', endDrag);
   canvas.addEventListener('wheel', e => { three.zoom = Math.max(.35, Math.min(8, three.zoom + Math.sign(e.deltaY) * .15)); placeCamera(); e.preventDefault(); }, { passive: false });
   // The game's frame order: the pre-render checkpoint (the hand driver's one pose solve) then the draw.
+  let tickHook = null; // Set once the overlay code below exists (frames start during the async setup).
   const scheduler = window.RuntimeFrameScheduler;
-  const draw = () => { group.rotation.set(three.rotX, three.rotY, 0); renderer.render(scene, camera); }, checkpoint = () => scheduler.checkpoint('pre-render');
-  if (scheduler?.setFrameDriver) scheduler.setFrameDriver(() => { group.rotation.set(three.rotX, three.rotY, 0); checkpoint(); draw(); });
+  const draw = () => { group.rotation.set(three.rotX, three.rotY, 0); if (pipeline) pipeline.renderFrame(performance.now()); else renderer.render(scene, camera); }, checkpoint = () => scheduler.checkpoint('pre-render');
+  if (scheduler?.setFrameDriver) scheduler.setFrameDriver(() => { group.rotation.set(three.rotX, three.rotY, 0); checkpoint(); tickHook?.(); draw(); });
   else (function loop() { requestAnimationFrame(loop); draw(); })();
 
   // ---------- game data ----------
@@ -106,7 +118,7 @@
     if (!three.rigRoot) return;
     group.rotation.set(0, 0, 0); three.rigRoot.updateMatrixWorld(true);
     const box = new THREE.Box3();
-    three.rigRoot.traverse(o => { if (o.isMesh && o.parent?.userData?.handModelKey === 'parrot' || o.userData?.hobunjiHandRole === 'body-wing') box.expandByObject(o); });
+    for (const m of parrotMeshes()) box.expandByObject(m);
     if (box.isEmpty()) return frameAvatar();
     const c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3());
     framed = { x: c.x, y: c.y, z: c.z };
@@ -143,8 +155,8 @@
       group.add(rig); three.rigRoot = rig; three.avatarModel = model; three.feet = feet;
       const scale = window.HobunjiCharacterRigScale?.scaleFor?.(speciesId, gender) || null;
       window.HobunjiCharacterRigScale?.applyToParent?.(rig, speciesId, gender, scale, 0);
-      window.ProceduralHandFrameDriver?.syncNow?.();
-      rig.updateMatrixWorld(true); frameAvatar();
+      applyAnimation();
+      rig.updateMatrixWorld(true); frameAvatar(); loadCutEdges();
       status(`${speciesId} ${gender} ready${model.userData.proceduralHandRig ? '' : ' (hands loading…)'}.`);
       if (!model.userData.proceduralHandRig) {
         const started = performance.now();
@@ -162,7 +174,7 @@
     source = Wing.parseGlb(await response.arrayBuffer()); prep = Wing.prepare(source);
   } catch (error) { status('Could not load the parrot hand GLB: ' + (error?.message || error)); return; }
 
-  const S = { ...Wing.DEFAULTS, ...(saved.shape || {}) };
+  const S = { ...Wing.DEFAULTS, ...(saved.shape || {}), attach: saved.shape?.attach || null };
   const sliderEls = {};
   const box = $('sliders');
   for (const [key, label, min, max, step, help] of Wing.SPEC) {
@@ -181,7 +193,7 @@
   $('liveDrag').checked = saved.liveDrag !== false;
 
   let blobUrl = null, staleUrls = [], timer = null, applying = false, again = false;
-  function persist() { try { localStorage.setItem(STORE, JSON.stringify({ species: E.species.value, gender: E.gender.value, overwear: E.overwear.value, pauldron: E.pauldron.value, torso: E.torso.value, shape: { ...S }, useShaped: $('useShaped').checked, liveDrag: $('liveDrag').checked })); } catch {} }
+  function persist() { try { localStorage.setItem(STORE, JSON.stringify({ species: E.species.value, gender: E.gender.value, overwear: E.overwear.value, pauldron: E.pauldron.value, torso: E.torso.value, shape: { ...S }, useShaped: $('useShaped').checked, liveDrag: $('liveDrag').checked, animate: $('animate').checked, outlines: outlinesOn })); } catch {} }
   function scheduleApply(committed) {
     clearTimeout(timer);
     if (!committed && !$('liveDrag').checked) { updateReadout(); return; }
@@ -214,6 +226,113 @@
     finally { applying = false; }
   }
 
+
+  // ---------- attachment area: mark on the wing, highlight, portrait cut edges ----------
+  const isParrotHandPart = o => { for (let p = o.parent, n = 0; p && n < 8; p = p.parent, n++) if (p.userData?.handModelKey === 'parrot') return true; return false; };
+  const parrotMeshes = () => { const out = []; three.rigRoot?.traverse(o => { if (o.isMesh && !o.userData.wingShaperOverlay && o.geometry?.attributes?.position?.count > 1500 && isParrotHandPart(o)) out.push(o); }); return out; };
+  const highlightMat = () => new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    vertexShader: 'attribute float aw; varying float vw; void main(){ vw = aw; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: 'varying float vw; void main(){ if (vw <= 0.002) discard; gl_FragColor = vec4(mix(vec3(1.0,0.85,0.1), vec3(1.0,0.25,0.1), vw), 0.35 + 0.5 * vw); }',
+  });
+  function updateOverlay(mesh) { // One translucent twin per hand mesh; its weights are recomputed from that mesh's own local vertices.
+    let ov = mesh.children.find(c => c.userData.wingShaperOverlay);
+    const area = S.attach && $('showMark').checked ? S.attach : null;
+    if (!area) { if (ov) ov.visible = false; return; }
+    const pos = mesh.geometry.attributes.position;
+    if (!ov || ov.userData.count !== pos.count) {
+      if (ov) { ov.geometry.dispose(); mesh.remove(ov); }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', pos); g.setAttribute('aw', new THREE.BufferAttribute(new Float32Array(pos.count), 1));
+      if (mesh.geometry.index) g.setIndex(mesh.geometry.index);
+      ov = new THREE.Mesh(g, highlightMat()); ov.name = 'ParrotWingAttachHighlight'; ov.userData = { wingShaperOverlay: true, count: pos.count, key: '' };
+      ov.raycast = () => {}; ov.frustumCulled = false; ov.renderOrder = 5; mesh.add(ov);
+    }
+    const key = area.c.join(',') + '|' + area.r + '|' + pos.version;
+    ov.visible = true;
+    if (ov.userData.key === key) return;
+    ov.userData.key = key;
+    const arr = ov.geometry.attributes.aw.array, c = area.c, r = area.r;
+    for (let i = 0; i < pos.count; i++) {
+      const d = Math.hypot(pos.getX(i) - c[0], pos.getY(i) - c[1], pos.getZ(i) - c[2]);
+      const u = d >= r ? 0 : 1 - d / r; arr[i] = u * u * u * (u * (u * 6 - 15) + 10);
+    }
+    ov.geometry.attributes.aw.needsUpdate = true;
+  }
+  let overlayTick = 0; tickHook = () => tickOverlays();
+  function tickOverlays(force) { if (!force && ++overlayTick % 10) return; for (const m of parrotMeshes()) updateOverlay(m); updateCutEdges(); }
+  const raycaster = new THREE.Raycaster();
+  function pickMark(e) {
+    const rect = canvas.getBoundingClientRect();
+    raycaster.setFromCamera(new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1), camera);
+    group.updateMatrixWorld(true);
+    const hit = raycaster.intersectObjects(parrotMeshes(), false)[0];
+    if (!hit) { status('Mark mode: that click missed the wing.'); return; }
+    const local = hit.object.worldToLocal(hit.point.clone()); // Hand-local = GLB space, whichever (mirrored) hand was clicked.
+    S.attach = { c: [+local.x.toFixed(4), +local.y.toFixed(4), +local.z.toFixed(4)], r: +$('attachR').value };
+    persist(); tickOverlays(true); updateAttachReadout(); scheduleApply(true);
+  }
+  function updateAttachReadout() {
+    if (!S.attach) { $('attachReadout').textContent = 'No area marked.'; return; }
+    const r = Wing.deform(prep, S), a = Wing.attachArea(r.positions, Wing.computeNormals(r.positions, prep.prims), S.attach).summary;
+    let text = `marked at ${S.attach.c.join(', ')}  r ${S.attach.r}\n`;
+    if (a) text += `weighted centre ${a.center.x.toFixed(3)}, ${a.center.y.toFixed(3)}, ${a.center.z.toFixed(3)}\noutward normal ${a.normal.x.toFixed(2)}, ${a.normal.y.toFixed(2)}, ${a.normal.z.toFixed(2)}\n`; else text += 'no wing vertices inside the radius.\n';
+    text += cutInfo.text; $('attachReadout').textContent = text;
+  }
+  // Portrait cut edges: PortraitArmCloudMask exposes the black cap along each arm's cutoff in 200x200 portrait coords; map
+  // them onto the portrait plane (X = -W/2 + px/200*W, Y = H*(0.5 + placement - py/200)) and draw them just in front of it.
+  const cutInfo = { edges: [], key: '', text: 'portrait cut edges: none yet.' };
+  const cutGroup = new THREE.Group(); cutGroup.name = 'ParrotWingCutEdges';
+  async function loadCutEdges() {
+    const model = three.avatarModel, profile = model?.userData?.rigAvatarProfile;
+    cutInfo.edges = []; cutInfo.key = '';
+    if (!profile || !window.PortraitArmCloudMask?.cutEdgesFor) { cutInfo.text = 'portrait cut edges: unavailable.'; return; }
+    try { cutInfo.edges = await window.PortraitArmCloudMask.cutEdgesFor(profile); } catch (error) { console.warn(error); }
+    cutInfo.text = cutInfo.edges.length ? 'portrait cut edges: ' + cutInfo.edges.map(x => `${x.side || x.layerId} ${x.pixels}px len ${x.length.toFixed(1)} @ ${x.centroid.x.toFixed(0)},${x.centroid.y.toFixed(0)}`).join(' | ') : 'portrait cut edges: this outfit has no arm cut (try an overwear).';
+    updateCutEdges(true); updateAttachReadout();
+  }
+  function updateCutEdges(force) {
+    const model = three.avatarModel, show = $('showCut').checked && model && cutInfo.edges.length;
+    const key = show ? [model.uuid, cutInfo.edges.length].join() : 'off';
+    if (!force && key === cutInfo.key) return;
+    cutInfo.key = key;
+    for (const c of [...cutGroup.children]) { cutGroup.remove(c); c.geometry?.dispose?.(); c.material?.dispose?.(); }
+    cutGroup.parent?.remove(cutGroup);
+    if (!show) return;
+    const W = Number(model.userData.portraitModelWidth) || .9, H = Number(model.userData.portraitModelHeight) || W, ratio = Number(model.userData.portraitVerticalPlacementRatio) || 0;
+    const toLocal = p => new THREE.Vector3(-W / 2 + (p.x / 200) * W, H * (0.5 + ratio - p.y / 200), .02); // Rig-local (the model sits at y = H/2 in the rig).
+    for (const e of cutInfo.edges) {
+      const color = e.side === 'L' ? 0x40e0ff : 0xff40d0;
+      const pts = e.samples.map(toLocal);
+      if (pts.length > 1) { const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color, depthTest: false, depthWrite: false, transparent: true })); line.renderOrder = 9000; cutGroup.add(line); }
+      const c = toLocal(e.centroid), n = new THREE.Vector3(e.normal.x * W / 200, -e.normal.y * H / 200, 0).normalize().multiplyScalar(.06);
+      const arrow = new THREE.Line(new THREE.BufferGeometry().setFromPoints([c, c.clone().add(n)]), new THREE.LineBasicMaterial({ color: 0xffffff, depthTest: false, depthWrite: false, transparent: true })); arrow.renderOrder = 9001; cutGroup.add(arrow);
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(.014, 10, 8), new THREE.MeshBasicMaterial({ color, depthTest: false, depthWrite: false, transparent: true })); dot.position.copy(c); dot.renderOrder = 9001; cutGroup.add(dot);
+    }
+    for (const c of cutGroup.children) c.userData.hobunjiNoOutline = true;
+    for (const c of cutGroup.children) c.frustumCulled = false;
+    (model.parent || model).add(cutGroup);
+  }
+  $('attachR').addEventListener('input', () => { $('attachROut').textContent = $('attachR').value; if (S.attach) { S.attach.r = +$('attachR').value; tickOverlays(true); updateAttachReadout(); scheduleApply(false); } });
+  $('attachR').addEventListener('change', () => { persist(); scheduleApply(true); });
+  $('showMark').addEventListener('change', () => tickOverlays(true));
+  $('showCut').addEventListener('change', () => tickOverlays(true));
+  $('clearMark').addEventListener('click', () => { S.attach = null; persist(); tickOverlays(true); updateAttachReadout(); scheduleApply(true); });
+  $('markMode').addEventListener('change', () => { canvas.style.cursor = $('markMode').checked ? 'crosshair' : ''; });
+
+  // ---------- hand animation: off = a zero free-hand pose from the game's own override registry ----------
+  const POSE_ID = 'parrot-wing-shaper-static';
+  function applyAnimation() {
+    const registry = (window.HobunjiFreeHandPose ||= { providers: new Map() });
+    if ($('animate').checked) registry.providers.delete(POSE_ID);
+    else registry.providers.set(POSE_ID, () => ({ position: { x: 0, y: 0, z: 0 }, rotationDeg: { pitch: 0, yaw: 0, roll: 0 } }));
+    window.ProceduralHandFrameDriver?.syncNow?.(); persist();
+  }
+  $('animate').checked = saved.animate === true;
+  $('animate').addEventListener('change', applyAnimation);
+  $('outlines').checked = outlinesOn;
+  $('outlines').addEventListener('change', () => { outlinesOn = $('outlines').checked; persist(); });
+  if (!pipeline) { $('outlines').disabled = true; $('outlines').parentElement.append(' (pipeline unavailable)'); }
+
   // ---------- UI ----------
   for (const select of [E.species, E.gender, E.overwear, E.pauldron, E.torso]) select.addEventListener('change', rebuild);
   $('liveDrag').addEventListener('change', persist);
@@ -226,6 +345,7 @@
     outBox.value = text;
     try { await navigator.clipboard.writeText(text); status(label + ' copied.'); } catch { status(label + ': clipboard blocked, select the text below.'); outBox.select(); }
   }
+  $('cpAttach').addEventListener('click', () => { const r = Wing.deform(prep, S); copy(JSON.stringify({ wingAttach: S.attach, hand: Wing.attachArea(r.positions, Wing.computeNormals(r.positions, prep.prims), S.attach).summary, portraitCutEdges: cutInfo.edges.map(({ layerId, side, centroid, axis, normal, length, pixels }) => ({ layerId, side, centroid, axis, normal, length, pixels })) }, null, 1), 'Attach data'); });
   $('cpSettings').addEventListener('click', () => copy(JSON.stringify(S, null, 1), 'Settings'));
   $('cpCommand').addEventListener('click', () => copy(`node scripts/bake-parrot-wing.js --out docs/assets/models/hands/hand_parrot_shaped.glb --axis ${S.axis} ` + Wing.SPEC.map(([k]) => `--${k} ${S[k]}`).join(' '), 'Bake command'));
   $('cpGlb').addEventListener('click', () => {
@@ -237,5 +357,5 @@
   updateReadout();
   await rebuild();
   await applyNow(); // Swap the shaped wing in once the first rig exists (live rigs subscribe to the profile).
-  window.ParrotWingShaperTool = { S, three, applyNow, frameWing, frameAvatar, get blobUrl() { return blobUrl; } }; // Handle for headless checks.
+  window.ParrotWingShaperTool = { S, tickOverlays, pickMark, cutInfo, parrotMeshes, get pipeline() { return pipeline; }, three, applyNow, frameWing, frameAvatar, get blobUrl() { return blobUrl; } }; // Handle for headless checks.
 })();

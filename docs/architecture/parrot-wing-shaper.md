@@ -49,3 +49,10 @@ node scripts/bake-parrot-wing.js --out docs/assets/models/hands/hand_parrot_shap
 
 Pointing `models.parrot.glb` in `config/hand-model-profiles.js` at the baked file ships it. Hands are mirrored on X for the
 other side, so flatten along X (the default) keeps both wings symmetric.
+
+
+## Attachment area, cut edges, preview toggles
+
+* **Marking.** In the tool, "Mark mode" + a click on either wing raycasts the hand mesh and stores `S.attach = { c:[x,y,z], r }` in hand-local (GLB) space (`mesh.worldToLocal`, so the mirrored hand maps to the same spot). The core's `attachArea()` turns it into a smooth 0..1 per-vertex weight (`_ATTACH` attribute) plus `scene.extras.attachArea = { center, normal, radius, weight }` (null when nothing is marked). The tool highlights the weights on both hands with a translucent twin mesh.
+* **Portrait side.** `PortraitArmCloudMask.cutEdgesFor(profile)` exposes the black cap the arm cloud-mask cuts along each base arm as an edge in 200x200 portrait coordinates: `{ layerId, side, pixels, length, centroid, axis, normal (toward the cut-away arm), samples[] }`. It is computed from masks `buildClippedArmImage` already built and rides in the cached arm clip state (`edges`). The tool maps it to the plane (rig-local X = -W/2 + px/200*W, Y = H*(0.5 + placementRatio - py/200)) and draws the polyline, centroid and normal.
+* **Preview toggles.** "Hand animation" (off by default) registers a zero pose in `HobunjiFreeHandPose.providers` so the idle breathing stops; "Depth outlines" drives the page through the game's `WorldRenderPipeline` (hands get their generated outlines, the PNG portrait keeps only its painted ink).
