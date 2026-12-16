@@ -77,6 +77,7 @@
         }
       }
     }
+    window.HobunjiAttackEditorPoseState?.reauthorSelectedDefaults?.(); // Reapply the canonical grip limits after loading raw stance data.
     forceNeutralScrub();
     return true;
   }
