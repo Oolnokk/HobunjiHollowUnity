@@ -165,7 +165,8 @@
       point.set(baseX+sample.x,baseY+sample.y,sample.z);
       scale.transformPosePoint(point,{cx:0,cy:Number(data.poseCentroidY??height/2),cz:0,floorY:0,baseY,
         speciesId:identity.speciesId,gender:identity.gender,rigScaleX:body.scale.x,rigScaleY:body.scale.y,modelHeight:height,
-        armLength:Number(data.armLength)||.558,poseOrbitScale:data.poseOrbitAxes??data.poseOrbitScale});
+        armLength:Number(data.armLength)||.558,poseOrbitScale:data.poseOrbitAxes??data.poseOrbitScale,
+        gripPose:sample,gripToolKey:tool,gripContext:'melee'});
       holder.position.copy(point);holder.rotation.set(sample.pitchRad,sample.yawRad,sample.rollRad,'YXZ');holder.scale.setScalar(sample.scale);
       const plane=weapon.userData.toolPlane;plane.rotation.z=0;
       if(authored.worldUpright){
@@ -208,7 +209,8 @@
       point.set(baseX+sample.x,baseY+sample.y,sample.z);
       scale.transformPosePoint(point,{cx:0,cy:Number(data.poseCentroidY??height/2),cz:0,floorY:0,baseY,
         speciesId:identity.speciesId,gender:identity.gender,rigScaleX:body.scale.x,rigScaleY:body.scale.y,modelHeight:height,
-        armLength:Number(data.armLength)||.558,poseOrbitScale:data.poseOrbitAxes??data.poseOrbitScale});
+        armLength:Number(data.armLength)||.558,poseOrbitScale:data.poseOrbitAxes??data.poseOrbitScale,
+        gripPose:sample,gripToolKey:tool,gripContext:'melee'}); // Same normalized grip placement as the still stance.
       holder.position.copy(point);holder.rotation.set(sample.pitchRad,sample.yawRad,sample.rollRad,'YXZ');holder.scale.setScalar(sample.scale);
       weapon.userData.toolPlane.rotation.z=0;
       shared.anchorScaleAtPoint(holder,grips.primaryGripHolderPointForTool(tool,'melee',identity),sample.scale);

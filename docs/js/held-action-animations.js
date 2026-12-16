@@ -21,17 +21,17 @@
     "worldUpright": true,
     "poses": {
       "neutral": {
-        "x": -0.15,
-        "y": 0.1472916715500817,
-        "z": 0.198510001727785,
-        "pitch": -90,
-        "yaw": 0,
+        "x": -0.056076000891290334,
+        "y": 0.08662068313648924,
+        "z": 0.20097787335814782,
+        "pitch": -89.9999982924527,
+        "yaw": -14.999999999999993,
+        "roll": 0,
         "bodyYaw": 0,
-        "roll": -15,
-        "scale": 0.68,
-        "headRelative": false,
-        "bodySink": 0,
         "flailLengthScale": 1,
+        "scale": 0.68,
+        "bodySink": 0,
+        "headRelative": false,
         "shoulderAim": {
           "grip": true,
           "palmNormal": true
@@ -42,9 +42,6 @@
           "primaryPercent": 50
         },
         "dualWield": {
-          "enabled": false
-        },
-        "offhandIdle": {
           "enabled": false
         },
         "elbows": {
@@ -58,6 +55,9 @@
             "y": -0.06015679313571905,
             "z": 0.03473534109483975
           }
+        },
+        "offhandIdle": {
+          "enabled": false
         }
       },
       "windup": {
@@ -421,13 +421,13 @@
     new URL('js/procedural-hand-foot-material-roles.js?v=20260821e', docsBase).href,
     new URL('js/hand-tool-grips.js?v=20261215hatchetPivot75', docsBase).href,
     new URL('js/hand-tool-grip-authored-overrides.js?v=20261022hbc21c80', docsBase).href, // Must follow hand-tool-grips.js: migrates authored spear/bshuakauitl grips onto its live data.
-    new URL('js/dual-wield-weapon-visuals.js?v=20261214h03f9b09', docsBase).href,
+    new URL('js/dual-wield-weapon-visuals.js?v=20261216h9def61e', docsBase).href,
     new URL('js/hand-grip-modes.js?v=20261214h06a27ff', docsBase).href,
     new URL('js/hand-shoulder-pose-runtime.js?v=20261215stanceAudit2', docsBase).href,
     new URL('js/portrait-arm-cloud-mask.js?v=20261005h2d40d1a', docsBase).href,
     new URL('js/portrait-hand-shoulder-scan.js?v=20260818c', docsBase).href,
     new URL('js/portrait-hand-shoulder-scan-species.js?v=20260818a', docsBase).href,
-    new URL('js/overwear-hand-occlusion.js?v=20261216hdce6f70', docsBase).href,
+    new URL('js/overwear-hand-occlusion.js?v=20261216h8779669', docsBase).href,
     new URL('js/camera-relative-hand-geometry.js?v=20261216habeec20', docsBase).href, // Camera-relative shoulder tilt + far wing behind the portrait, over any animated pose.
     new URL('js/procedural-hand-attachments.js?v=20261216h469d57f', docsBase).href,
     new URL('js/procedural-hand-outline-parity.js?v=20261215bicepRebase3', docsBase).href,
@@ -451,8 +451,8 @@
     handScripts.push(new URL('js/attack-editor-hand-mirror-toggle.js?v=20260817a', docsBase).href);
     handScripts.push(new URL('js/attack-editor-hand-grip-mode.js?v=20261005hce195f1', docsBase).href);
     handScripts.push(new URL('js/attack-editor-hand-direct-attachments.js?v=20261001c0bd7bbe', docsBase).href);
-    handScripts.push(new URL('js/attack-editor-hand-shoulder-controls.js?v=20261215bowAllPoseFollow5', docsBase).href);
-    handScripts.push(new URL('js/attack-editor-idle-hand-parity.js?v=20261019h611c43d', docsBase).href);
+    handScripts.push(new URL('js/attack-editor-hand-shoulder-controls.js?v=20261215editorWorkflow5', docsBase).href);
+    handScripts.push(new URL('js/attack-editor-idle-hand-parity.js?v=20261215stanceRouting7', docsBase).href);
     handScripts.push(new URL('js/attack-editor-hand-state-coherence.js?v=20261127wristIntegrated8', docsBase).href);
     handScripts.push(new URL('js/attack-editor-history.js?v=20260919history1', docsBase).href); // Loaded last so Undo/Redo can snapshot every hand/grip extension plus the core module once it initializes.
   } else if (!isAnimationAuthor && !isEnemyLoadoutEditor && !isParticleEditor) {

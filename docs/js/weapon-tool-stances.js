@@ -31,7 +31,7 @@
   // hand socket sync) can read it without triggering that recompute.
   let lastBakedHolderMatrixWorld = null;
 
-  const STANCE_CONFIG_URL = 'config/combat/weapon-idle-stances.json?v=20261215hatchetPivot75';
+  const STANCE_CONFIG_URL = 'config/combat/weapon-idle-stances.json?v=20261215authoredStances6';
   const STANCE_LOCAL_STORAGE_KEY = 'hobunji.weaponIdleStances.v1';
   // The pose schema, the legacy rest poses and the stance-baking policy (power,
   // spacing, Neutral handedness) are window.SharedAttackPose's, shared with
@@ -54,11 +54,11 @@
   const DEFAULT_IDLE_STANCES = Object.freeze({
     tool: Object.freeze({ x: 0, y: 0, z: 0, pitch: 10.31, yaw: 0, bodyYaw: 0, roll: 0 }),
     hoeTool: Object.freeze({ x: 0, y: 0, z: 0, pitch: 10.31, yaw: 0, bodyYaw: 0, roll: -95 }),
-    torchHold: Object.freeze({"x":-0.15,"y":0.1472916715500817,"z":0.198510001727785,"pitch":-90,"yaw":0,"bodyYaw":0,"roll":-15,"scale":0.68,"headRelative":false,"bodySink":0,"flailLengthScale":1,"shoulderAim":{"grip":true,"palmNormal":true},"secondaryGrip":{"enabled":false,"percent":50,"primaryPercent":50},"dualWield":{"enabled":false},"offhandIdle":{"enabled":false},"elbows":{"left":{"x":0,"y":-0.10531282069027048,"z":0.04110563392716065},"right":{"x":0.002670316618150828,"y":-0.06015679313571905,"z":0.03473534109483975}},"worldUpright":true}), // Upright artwork, regardless of player yaw.
-    topHeavyTool: Object.freeze({ x: 0.21, y: -0.12, z: -0.08, pitch: 17, yaw: -49, bodyYaw: -8, roll: -96 }),
-    longHaftedTool: Object.freeze({ x: 0.21, y: -0.12, z: -0.08, pitch: 17, yaw: -49, bodyYaw: -8, roll: -96 }),
+    torchHold: Object.freeze({"x":-0.056076000891290334,"y":0.08662068313648924,"z":0.20097787335814782,"pitch":-89.9999982924527,"yaw":-14.999999999999993,"roll":0,"bodyYaw":0,"flailLengthScale":1,"worldUpright":true,"scale":0.68,"bodySink":0,"headRelative":false,"shoulderAim":{"grip":true,"palmNormal":true},"secondaryGrip":{"enabled":false,"percent":50,"primaryPercent":50},"dualWield":{"enabled":false},"elbows":{"left":{"x":0,"y":-0.10531282069027048,"z":0.04110563392716065},"right":{"x":0.002670316618150828,"y":-0.06015679313571905,"z":0.03473534109483975}},"offhandIdle":{"enabled":false}}), // Upright artwork, regardless of player yaw.
+    topHeavyTool: Object.freeze({"x":0.04092372096648504,"y":-0.11596849165861423,"z":-0.05650586669047616,"pitch":17,"yaw":-49,"roll":-96,"bodyYaw":-8,"flailLengthScale":1}),
+    longHaftedTool: Object.freeze({"x":-0.00201901507619898,"y":-0.12,"z":-0.08,"pitch":17,"yaw":-49,"roll":-96,"bodyYaw":-8,"flailLengthScale":1}),
     heavyWeapon: Object.freeze({ x: -0.03, y: 0.27, z: 0.02, pitch: -23, yaw: 104, bodyYaw: -15, roll: 89, shoulderRested: true, shoulderPivotPercent: 75 }),
-    lightWeapon: Object.freeze({ x: -0.09, y: 0, z: -0.04, pitch: 37, yaw: -68, bodyYaw: -40, roll: -114, flailLengthScale: 0.6 }),
+    lightWeapon: Object.freeze({"x":-0.09,"y":-0.3274569678039015,"gripYPercent":-100,"z":-0.04,"pitch":37,"yaw":-68,"roll":-114,"bodyYaw":-40,"flailLengthScale":0.6}),
     dualWieldMain: Object.freeze({ x: -0.09, y: 0, z: -0.04, pitch: 37, yaw: -68, bodyYaw: -40, roll: -114, flailLengthScale: 0.6 }),
     dualWieldOffhand: Object.freeze({ x: 0.13, y: -0.04, z: 0.1, pitch: 37, yaw: 68, bodyYaw: -40, roll: 114 }),
   });
@@ -98,11 +98,14 @@
         POSE_KEYS.every(field => Math.abs((Number(incoming?.[field]) || 0) - old[field]) < 1e-9)); // Only untouched old browser defaults adopt the new authored pose.
       const authored = legacyTorch ? DEFAULT_IDLE_STANCES.torchHold : incoming;
       const normalized = normalizePose(authored, baseline);
-      if (key === 'lightWeapon' && isPreviousLightWeaponPose(raw.stances[key])) normalized.y = 0; // Migrate only the exact former committed default; authored local overrides remain intact.
+      if (key === 'lightWeapon' && isPreviousLightWeaponPose(raw.stances[key])) normalized.y = DEFAULT_IDLE_STANCES.lightWeapon.y; // Migrate only the exact former committed default; authored local overrides remain intact.
       if (key === 'topHeavyTool' && sourceLabel === 'local-override' && POSE_KEYS.every(field =>
         Math.abs((Number(incoming?.[field]) || 0) - PREVIOUS_TOP_HEAVY_TOOL_STANCE[field]) < 1e-9)) {
         Object.assign(normalized, DEFAULT_IDLE_STANCES.topHeavyTool); // An untouched saved default should receive the working Pick-Shovel copy; user edits remain untouched.
       }
+      if (Number.isFinite(authored?.gripYPercent)) normalized.gripYPercent=authored.gripYPercent;
+      else if(key==='lightWeapon' && normalized.y===DEFAULT_IDLE_STANCES.lightWeapon.y) normalized.gripYPercent=-100;
+      else delete idleStances[key].gripYPercent;
       Object.assign(idleStances[key], normalized);
       idleStances[key].worldUpright = typeof authored?.worldUpright === 'boolean' ? authored.worldUpright : !!baseline?.worldUpright; // Preserve authored world-space rotation metadata lost by numeric pose normalization.
       if (key === 'heavyWeapon') {
@@ -539,7 +542,7 @@
         savedQuaternion = this.quaternion.clone();
         try {
           const stanceFrame = applyRelativeHolderPose(this, sourcePose, targetPose);
-          if (activeSlot === 'weapon' || torchIdle) deps?.scaleToolWorldPointAroundPlayerCentroid?.(this.position, stanceFrame.yawRad); // Apply the shoulder-derived orbit before the torch's grip-pivot correction, just as game.js does for swings.
+          if (activeSlot === 'weapon' || torchIdle || window.HobunjiSpeciesPoseScale?.canonicalGripReady) deps?.scaleToolWorldPointAroundPlayerCentroid?.(this.position, stanceFrame.yawRad, targetPose); // Apply the shoulder-derived orbit before the torch's grip-pivot correction, just as game.js does for swings.
           if (torchIdle && Number.isFinite(targetPose.scale) && targetPose.scale > 0) {
             savedScale = this.scale.clone();
             this.scale.multiplyScalar(targetPose.scale); // Scale the neutral torch without changing subsequent swing/throw frames.
@@ -587,7 +590,7 @@
             const fitPose=weaponIdleClass(itemKey,def)||activeSlot==='weapon'?idleStances.lightWeapon:targetPose; // Dual-role tools keep one physical fit; dedicated tools use their own Neutral.
             if(fitPose){
               const lightFrame=applyRelativeHolderPose(this,sourcePose,fitPose);
-              if(weaponIdleClass(itemKey,def)||activeSlot==='weapon'||torchIdle)deps?.scaleToolWorldPointAroundPlayerCentroid?.(this.position,lightFrame.yawRad);
+              if(weaponIdleClass(itemKey,def)||activeSlot==='weapon'||torchIdle)deps?.scaleToolWorldPointAroundPlayerCentroid?.(this.position,lightFrame.yawRad,fitPose);
             }
             this.updateMatrix();
             clearanceContext.lightReference=this.matrix.clone(); // Local matrix; solver composes the same world/plane transforms.

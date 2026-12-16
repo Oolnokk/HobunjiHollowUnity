@@ -339,13 +339,15 @@
     const identity = { speciesId: model.userData?.speciesId || null, gender: model.userData?.gender || 'male' }; // Used below to select the same species/gender vertical proportions as runtime.
     const finalPoint = new THREE.Vector3(toolBase.position.x + holder.position.x, toolBase.position.y + holder.position.y, toolBase.position.z + holder.position.z);
     if (poseScale?.transformPosePoint) {
+      await poseScale.ensureCanonicalGripFrame?.();
+      if (token !== state.installToken || model !== baseLife()?.model || !model.parent) return;
       // Any body scale above avatarGroup applies to both the portrait and this
       // weapon afterward, so do not apply that ancestor multiplier twice here.
       poseScale.transformPosePoint(finalPoint, {
         cx: 0, cy: Number(model.userData?.poseCentroidY ?? modelHeight / 2), cz: 0, floorY: 0, baseY: toolBase.position.y,
         speciesId: identity.speciesId, gender: identity.gender,
         modelHeight, rigScaleY: 1,
-        armLength, poseOrbitScale,
+        armLength, poseOrbitScale, gripPose:pose, gripToolKey:choice.shape, gripContext:'melee',
       });
     } else {
       poseScale?.scalePointAroundCentroid?.(finalPoint, 0, 0, 0, armLength, poseOrbitScale);

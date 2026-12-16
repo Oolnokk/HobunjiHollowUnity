@@ -196,7 +196,7 @@
     return bag.poseQ.setFromEuler(bag.euler.set(rad(pose?.pitch), rad(yaw), rad(pose?.roll), 'YXZ')); // Scratch result: consumed inside setHolderPose only.
   }
 
-  function setHolderPose(state, holder, pose) {
+  function setHolderPose(state, holder, pose, gripToolKey = holder?.userData?.toolKey || state?.key, gripScale = 1) {
     const three = T(), walker = state?.walker, rig = rigFor(walker);
     if (walker?.root) {
       walker.root.userData = walker.root.userData || {};
@@ -224,7 +224,8 @@
     // authored delta already carries the target rigScaleY once through the hierarchy.
     const poseFrame = avatar ? (avatar._poseFrameCache ||= {}) : {}; // Same per-character frame cache bandits use (species-pose-scaling.js).
     const spine = avatar?.userData?.hobunjiSpine || null; // Hunched elders swing about lowered shoulders (js/character-spine.js).
-    const needsPoseMap = !!spine || poseMapNeeded(poseFrame, scaler, poseOrbitScale, armLength, speciesId, gender, modelHeight);
+    const useGripOrbit = !!gripToolKey && !!scaler?.canonicalGripReady && !pose.headRelative;
+    const needsPoseMap = useGripOrbit || !!spine || poseMapNeeded(poseFrame, scaler, poseOrbitScale, armLength, speciesId, gender, modelHeight);
     if (sourceParent === holderParent && !needsPoseMap) {
       holder.position.copy(p); // Preserve the exact identity path without unnecessary world/local round-trips.
       holder.quaternion.copy(q);
@@ -244,7 +245,18 @@
         const poseYawRad = Math.atan2(2 * (sourceWorldQ.x * sourceWorldQ.z + sourceWorldQ.w * sourceWorldQ.y), 1 - 2 * (sourceWorldQ.x * sourceWorldQ.x + sourceWorldQ.y * sourceWorldQ.y));
         const baseWorld = sourceParent.localToWorld(bag.baseWorld.set(anchor.x, anchor.y, 0)); // Actual already-scaled raw hand base.
         const floorWorld = sourceParent.localToWorld(bag.floorWorld.set(0, 0, 0)); // Actual already-scaled character floor.
-        if (scaler?.transformPosePoint) {
+        const normalizedOptions = useGripOrbit ? {
+          cx: centroid.x, cy: centroid.y, cz: centroid.z, floorY: floorWorld.y, baseY: floorWorld.y + anchor.y,
+          speciesId, gender, modelHeight, armLength, poseOrbitScale, yawRad: poseYawRad,
+          rigScaleX: sourceParent.localToWorld(bag.unitX.set(1,0,0)).sub(floorWorld).length(),
+          rigScaleY: sourceParent.localToWorld(bag.unitY.set(0,1,0)).y-floorWorld.y,
+          gripPose: pose, gripToolKey, gripContext:'melee', gripScale, gripHolderPosition:holder.position,
+          gripTargetPose: separatedBodyYaw ? pose : {...pose, yaw:(Number(pose.yaw)||0)+(Number(pose.bodyYaw)||0)},
+          orbitOffset: spine ? window.HobunjiCharacterSpine?.orbitOffsetWorld(spine, sourceParent.localToWorld(bag.unitX.set(1,0,0)).sub(floorWorld).length(), sourceParent.localToWorld(bag.unitY.set(0,1,0)).y-floorWorld.y)||null:null,
+        } : null; // Project the material grip in world space, then convert back to holder-parent space.
+        if (normalizedOptions && scaler.projectGripPose?.(worldP,normalizedOptions,poseFrame)) {
+          // Normalized projection already owns the complete translation.
+        } else if (scaler?.transformPosePoint) {
           scaler.transformPosePoint(worldP, {
             cx: centroid.x, cy: centroid.y, cz: centroid.z, floorY: floorWorld.y, baseY: baseWorld.y,
             speciesId, gender, modelHeight, rigScaleY: 1,
@@ -643,7 +655,7 @@
     const noteAt = performance.now(); // One frame's note timestamp is shared by holder, free right hand and body.
     const noteProgress = instrument.npcNoteProgress(walker.stationKurrayaTwitch, noteAt); // Never sample the plucking hand at a later moment than the instrument.
     const pose = instrument.npcNotePose(walker.stationKurrayaTwitch, noteAt); // Same Neutral/Windup/Strike interpolation as the player.
-    if (!pose || !setHolderPose(state, holder, pose)) return false;
+    if (!pose || !setHolderPose(state, holder, pose, 'kurraya', Math.max(0.01, Number(action.poses.neutral.scale)||0.85))) return false;
     holder.scale.setScalar(Math.max(0.01, Number(action.poses.neutral.scale) || 0.85)); // Neutral owns the visual scale across the whole note.
     const avatar = avatarRootFor(walker); // The existing procedural hand driver handles grip, elbow and free plucking hand at render time.
     if (avatar) {
@@ -683,7 +695,7 @@
       if (parent && state.holder.parent !== parent) parent.add(state.holder);
       if (loadout.tribalGuard) window.TribalGreatCamps?.guardAim?.(walker);
       const pose = watchmanPose(loadout);
-      if (pose) setHolderPose(state, state.holder, pose);
+      if (pose) setHolderPose(state, state.holder, pose, loadout.toolKey);
       applyWatchmanSink(state, walker, pose);
       state.holder.visible = walker?.root?.visible !== false;
       applyGripScale(state.holder.userData?.npcGripVisualV4, loadout.toolKey, walker);
@@ -720,7 +732,7 @@
       state.activityAt = now;
       const pose = window.ToolActivityStages.poseAt(activity, state.activityClockS, activityPose, Number(target.toolSpeed) || 1);
       if (pose) {
-        setHolderPose(state, walker.stationToolMesh, pose);
+        setHolderPose(state, walker.stationToolMesh, pose, key);
         const plane = walker.stationToolMesh.userData?.toolPlane;
         if (plane) plane.rotation.z = pose.sweep ? -Math.PI / 2 : 0; // Same sweep-blade twist the player's updateToolMesh applies.
         const visual = walker.stationToolMesh.userData?.npcGripVisualV4;
@@ -736,7 +748,7 @@
       const actionTime = Math.max(0, Number(walker.stationToolT) || 0);
       const duration = Math.min(interval, HOE_SWING_S);
       const progress = actionTime <= duration ? actionTime / Math.max(.0001, duration) : 1;
-      setHolderPose(state, walker.stationToolMesh, hoePose(progress));
+      setHolderPose(state, walker.stationToolMesh, hoePose(progress), key);
       state.mode = 'station-hoe';
       state.handsAttached = attachPrimaryHand(walker, walker.stationToolMesh, key, 'station:hoe');
       if (!loggedHoe.has(walker) && state.handsAttached) {

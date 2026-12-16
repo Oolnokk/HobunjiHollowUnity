@@ -491,7 +491,7 @@
     return pose;
   }
 
-  function poseAtAction(def, kind, progress) {
+  function poseAtAction(def, kind, progress, gripToolKey=null, gripCache=null) {
     const poses = poseForAction(def, kind);
     const t = Math.max(0, Math.min(1, progress));
     const sequence = kind === 'load' ? (def.reloadSequence || 'attack') : (def.fireSequence || 'fire');
@@ -500,17 +500,22 @@
     const sf = kind === 'load' ? (def.reloadStrikeFrac ?? 0.56) : fireStrikeFrac;
     const hf = kind === 'load' ? (def.reloadHoldFrac ?? sf) : (def.fireHoldFrac ?? sf);
     const returnNeutral = (def.switchReadyOnRecovery ? poseForAction(def, kind === 'load' ? 'fire' : 'load')?.neutral : poses.neutral) || poses.neutral; // Recovery ends at the new loaded state, including the windup-only load sequence.
+    const finish=pose=>{
+      if(gripToolKey)window.HobunjiSpeciesPoseScale?.sampleGripKeyframes?.(pose,poses,poses.neutral,t,wf,sf,hf,sequence,
+        {toolKey:gripToolKey,context:'ranged',returnNeutral,preserveNeutral:true},gripCache);
+      return pose;
+    };
     if (sequence === 'attack') {
-      if (t <= wf) return lerpPose(poses.neutral, poses.windup, t / Math.max(0.0001, wf));
-      if (t <= sf) return lerpPose(poses.windup, poses.strike, (t - wf) / Math.max(0.0001, sf - wf));
+      if (t <= wf) return finish(lerpPose(poses.neutral, poses.windup, t / Math.max(0.0001, wf)));
+      if (t <= sf) return finish(lerpPose(poses.windup, poses.strike, (t - wf) / Math.max(0.0001, sf - wf)));
     } else if (sequence === 'load') {
-      if (t <= wf) return lerpPose(poses.neutral, poses.windup, t / Math.max(0.0001, wf));
-      return lerpPose(poses.windup, returnNeutral, (t - wf) / Math.max(0.0001, 1 - wf));
+      if (t <= wf) return finish(lerpPose(poses.neutral, poses.windup, t / Math.max(0.0001, wf)));
+      return finish(lerpPose(poses.windup, returnNeutral, (t - wf) / Math.max(0.0001, 1 - wf)));
     } else if (t <= sf) {
-      return lerpPose(poses.neutral, poses.strike, t / Math.max(0.0001, sf));
+      return finish(lerpPose(poses.neutral, poses.strike, t / Math.max(0.0001, sf)));
     }
-    if (t <= hf) return { ...poses.strike };
-    return lerpPose(poses.strike, returnNeutral, (t - hf) / Math.max(0.0001, 1 - hf));
+    if (t <= hf) return finish({ ...poses.strike });
+    return finish(lerpPose(poses.strike, returnNeutral, (t - hf) / Math.max(0.0001, 1 - hf)));
   }
 
   function playerActionLabel(itemKey) {
@@ -2767,7 +2772,7 @@
       } else {
         const releaseT = thrown && action.kind === 'fire' ? Math.max(0, action.t - action.chargeDurationS) : action.t; // Starts at the authored held windup, then continues through strike/recovery.
         const releaseDurationS = thrown && action.kind === 'fire' ? Math.max(0.01, action.durationS - action.chargeDurationS) : action.durationS;
-        pose = poseAtAction(def, action.kind, Math.min(1, releaseT / releaseDurationS));
+        pose = poseAtAction(def, action.kind, Math.min(1, releaseT / releaseDurationS), c.def.rangedWeaponKey,c._rangedGripKeyframeCache||={});
       }
     }
     const group = c.avatarRef.group;
@@ -2812,6 +2817,7 @@
         cx: group.position.x, cy: floorY + Number(c.avatarRef?.poseCentroidY ?? group.userData?.poseCentroidY ?? poseModelHeight / 2), cz: group.position.z, floorY, baseY,
         speciesId, gender, modelHeight:poseModelHeight, rigScaleY,
         armLength, poseOrbitScale, yawRad: vθ,
+        gripPose:pose,gripToolKey:c.def.rangedWeaponKey,gripContext:'ranged',
         orbitOffset: window.HobunjiCharacterSpine?.orbitOffsetWorld(c.avatarRef?.spine, c.avatarRef?.rigScale?.x, rigScaleY) || null, // Same curled orbit centre as the melee swing.
       }, poseFrame);
     } else {

@@ -339,9 +339,11 @@
     const shoulderGap = Math.hypot((left.x - right.x) * rigX, (left.y - right.y) * rigY, (left.z - right.z) * rigX);
     const finalArmLength = renderedArmReach(reach, options, shoulders.profile, rigX, rigY); // Complete 3D arm reach after X/Y rig scaling.
     const diameter = 2 * finalArmLength + shoulderGap;
-    const referenceRadius = reference();
-    if (!(referenceRadius > 0) || !(diameter > 0)) return null;
-    return { midX, midY, midZ, rigX, rigY, diameter, shoulderGap, finalArmLength, referenceRadius, scale: diameter / (2 * referenceRadius) };
+    const referenceRadius = typeof reference === 'function' ? reference() : null;
+    if (!(diameter > 0) || (reference !== null && !(referenceRadius > 0))) return null;
+    return { midX, midY, midZ, rigX, rigY, diameter, shoulderGap, finalArmLength, referenceRadius,
+      scale: referenceRadius > 0 ? diameter / (2 * referenceRadius) : null };
+    // A null reference requests the actual measured orbit, independent of Mao'ao anatomy.
   }
 
   // Rendered orbit radius of the canonical Mao'ao male: the denominator of every character's orbit scale.
@@ -408,19 +410,22 @@
     return referenceRadiusValue;
   }
   // Fills cache with { orbit, axes, metrics, heightRatio } for these options, reusing it while still valid.
-  function cachedPoseFrame(cache, options, rawHandY) {
+  function cachedPoseFrame(cache, options, rawHandY, normalized = false) {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    let valid = cache.inputs && now - cache.at < POSE_FRAME_CACHE_MS && sameInput(cache.rawHandY, rawHandY);
+    let valid = cache.inputs && cache.normalized === normalized && now - cache.at < POSE_FRAME_CACHE_MS && sameInput(cache.rawHandY, rawHandY);
     for (let i = 0; valid && i < POSE_FRAME_KEYS.length; i++) valid = sameInput(cache.inputs[i], options[POSE_FRAME_KEYS[i]]);
     if (valid) return cache;
     const inputs = cache.inputs ||= [];
     for (let i = 0; i < POSE_FRAME_KEYS.length; i++) inputs[i] = options[POSE_FRAME_KEYS[i]];
     cache.rawHandY = rawHandY;
     cache.at = now;
-    cache.orbit = shoulderOrbitFrame(options, sharedReferenceRadius); // A drifting hand height rebuilds only the character's own reach.
-    cache.axes = axesForPose(options.poseOrbitScale, options.armLength);
-    cache.metrics = heightMetrics(options.speciesId, options.gender, options.modelHeight, options.rigScaleY);
-    cache.heightRatio = cache.metrics.heightRatio;
+    cache.normalized = normalized; // Do not reuse a legacy reference-dependent frame for a normalized pose (or vice versa).
+    cache.orbit = shoulderOrbitFrame(options, normalized ? null : sharedReferenceRadius);
+    if (!normalized) {
+      cache.axes = axesForPose(options.poseOrbitScale, options.armLength);
+      cache.metrics = heightMetrics(options.speciesId, options.gender, options.modelHeight, options.rigScaleY);
+      cache.heightRatio = cache.metrics.heightRatio;
+    }
     return cache;
   }
 
@@ -442,6 +447,9 @@
   // Callers that run once after an edit (editors, previews) pass no cache.
   function transformPosePoint(point, options = {}, cache = null) {
     if (!point) return point;
+    if(cache)cache.gripPercentActive=false;
+    if(!options.gripPose && holderFrames.has(point))holderFrames.get(point).active=false;
+    if(options.gripPose && projectGripPose(point,options,cache))return point;
     const x = Number(point.x), y = Number(point.y), z = Number(point.z);
     const cx = Number(options.cx) || 0, cz = Number(options.cz) || 0;
     const floorY = Number(options.floorY) || 0, baseY = Number(options.baseY);
@@ -501,6 +509,519 @@
     return point;
   }
 
+
+  // Signed Cartesian percentages of the measured shoulder-midpoint sphere.
+  // Unlike the legacy transform, these never read the Mao'ao reference rig.
+  // The caller may reuse an output point and its per-character pose cache.
+  const ORBIT_PERCENT_SPACE = 'shoulder-orbit-percent.v1'; // Older holder-origin draft format.
+  const GRIP_ORBIT_PERCENT_SPACE = 'shoulder-orbit-grip-percent.v1'; // The material primary grip is the weapon origin.
+  function measuredOrbit(options = {}, cache = null) {
+    const rawHandY = Number(options.baseY) - (Number(options.floorY) || 0);
+    const frame = cache ? cachedPoseFrame(cache, options, rawHandY, true).orbit : shoulderOrbitFrame(options, null);
+    return shoulderOrbitGeometry(options, frame);
+  }
+  function finitePoint(point) {
+    return !!point && Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.z);
+  }
+  function writePoint(out, x, y, z) {
+    if (![x,y,z].every(Number.isFinite)) return null;
+    const result = out || {}; // Optional destination avoids allocations in pose playback.
+    if (typeof result.set === 'function') result.set(x,y,z);
+    else { result.x=x; result.y=y; result.z=z; }
+    return result;
+  }
+  function pointFromOrbitPercent(percent, options = {}, out = null, cache = null) {
+    if (!finitePoint(percent)) return null;
+    const orbit = measuredOrbit(options, cache);
+    if (!orbit) return null; // No invented radius for an incomplete rig.
+    const yaw = Number(options.yawRad) || 0, c = Math.cos(yaw), n = Math.sin(yaw);
+    const unit = orbit.radius / 100; // Physical distance represented by one authored percent.
+    return writePoint(out,
+      orbit.center.x + (percent.x*c + percent.z*n)*unit,
+      orbit.center.y + percent.y*unit,
+      orbit.center.z + (-percent.x*n + percent.z*c)*unit);
+  }
+  function pointToOrbitPercent(point, options = {}, out = null, cache = null) {
+    if (!finitePoint(point)) return null;
+    const orbit = measuredOrbit(options, cache);
+    if (!orbit) return null;
+    const yaw = Number(options.yawRad) || 0, c = Math.cos(yaw), n = Math.sin(yaw);
+    const dx = point.x-orbit.center.x, dz = point.z-orbit.center.z;
+    const unit = 100/orbit.radius; // Inverse of the actual target orbit, not the legacy multiplier.
+    return writePoint(out, (dx*c-dz*n)*unit, (point.y-orbit.center.y)*unit, (dx*n+dz*c)*unit);
+  }
+
+  // Capture the affine conversion of OLD hand-anchor offsets on a standing,
+  // unrotated canonical male Mao'ao preview. The captured origin/radius are
+  // migration provenance; normalized runtime placement never uses them.
+  function captureLegacyOrbitCalibration(anchor, options = {}, primaryGrip = null) {
+    if (!finitePoint(anchor) || (Number(options.yawRad)||0) !== 0 || options.orbitOffset != null) return null;
+    const orbit = shoulderOrbitGeometry(options);
+    if (!orbit || !(orbit.referenceRadius > 0)) return null;
+    const unitsPerPercent = orbit.referenceRadius/100;
+    if (primaryGrip !== null && !finitePoint(primaryGrip)) return null;
+    return {
+      space: primaryGrip === null ? ORBIT_PERCENT_SPACE : GRIP_ORBIT_PERCENT_SPACE,
+      ...(primaryGrip === null ? {} : { primaryGrip:clone(primaryGrip), renderedUnitsPerPercent:orbit.radius/100 }),
+      originPercent: {
+        x:(anchor.x-orbit.rawCenter.x)/unitsPerPercent,
+        y:(anchor.y-orbit.rawCenter.y)/unitsPerPercent,
+        z:(anchor.z-orbit.rawCenter.z)/unitsPerPercent,
+      },
+      unitsPerPercent,
+    };
+  }
+  // Only the canonical male Mao'ao can produce portable migration drafts.
+  // Other preview rigs may use the same affine map for editing their live grip
+  // in percentages while the legacy animation storage is still in place.
+  function captureLegacyMaoCalibration(anchor, options = {}, primaryGrip = null) {
+    if (normalizeSpeciesId(options.speciesId) !== 'mao-ao' || normalizeGender(options.gender) !== 'male') return null;
+    return captureLegacyOrbitCalibration(anchor,options,primaryGrip);
+  }
+  function validCalibration(calibration) {
+    return (calibration?.space === ORBIT_PERCENT_SPACE ||
+      (calibration?.space === GRIP_ORBIT_PERCENT_SPACE && finitePoint(calibration.primaryGrip) &&
+        Number.isFinite(calibration.renderedUnitsPerPercent) && calibration.renderedUnitsPerPercent > 0)) &&
+      finitePoint(calibration.originPercent) && Number.isFinite(calibration.unitsPerPercent) && calibration.unitsPerPercent > 0;
+  }
+  // Rotate a holder-local material point in the same YXZ order as SharedAttackPose
+  // (roll, then pitch, then yaw when applied to a vector). No THREE dependency.
+  function rotatedGripForPose(grip, pose, scale = 1, out = null) {
+    if (!finitePoint(grip) || !pose || !Number.isFinite(scale) || scale <= 0) return null;
+    const pitch=Number(pose.pitch ?? 0)*Math.PI/180, yaw=Number(pose.yaw ?? 0)*Math.PI/180,
+      roll=Number(pose.roll ?? 0)*Math.PI/180;
+    if (![pitch,yaw,roll].every(Number.isFinite)) return null;
+    const cr=Math.cos(roll), sr=Math.sin(roll), cp=Math.cos(pitch), sp=Math.sin(pitch), cy=Math.cos(yaw), sy=Math.sin(yaw);
+    const x=grip.x*cr-grip.y*sr, y=grip.x*sr+grip.y*cr;
+    const py=y*cp-grip.z*sp, pz=y*sp+grip.z*cp;
+    return writePoint(out,(x*cy+pz*sy)*scale,py*scale,(-x*sy+pz*cy)*scale);
+  }
+  // Final grip-origin placement: pose percentages locate the hand's material
+  // point; the holder is offset by the *fully scaled* rotated grip. Never
+  // apply the legacy anchorScaleAtPoint compensation a second time.
+  function holderFromGripOrbitPercent(percent, options, rotatedScaledGrip, out = null, cache = null) {
+    if (!finitePoint(rotatedScaledGrip)) return null;
+    const point=pointFromOrbitPercent(percent,options,out,cache);
+    return point && writePoint(point,point.x-rotatedScaledGrip.x,point.y-rotatedScaledGrip.y,point.z-rotatedScaledGrip.z);
+  }
+  function gripOrbitPercentFromHolder(holderPoint, options, rotatedScaledGrip, out = null, cache = null) {
+    if (!finitePoint(holderPoint) || !finitePoint(rotatedScaledGrip)) return null;
+    const gripPoint=writePoint(out,holderPoint.x+rotatedScaledGrip.x,holderPoint.y+rotatedScaledGrip.y,holderPoint.z+rotatedScaledGrip.z);
+    return pointToOrbitPercent(gripPoint,options,out,cache);
+  }
+  function migrationGripPercent(pose,calibration) {
+    if (calibration.space !== GRIP_ORBIT_PERCENT_SPACE) return {x:0,y:0,z:0};
+    // The old holder is already shifted by -(scale-1)*Q*g. Its visible
+    // primary grip therefore lies at old mapped XYZ + Q*g, regardless of scale.
+    return rotatedGripForPose(calibration.primaryGrip,pose,1/calibration.renderedUnitsPerPercent);
+  }
+  function legacyPoseToOrbitPercent(pose, calibration, out = null) {
+    if (!finitePoint(pose) || !validCalibration(calibration)) return null;
+    const origin = calibration.originPercent, unit = calibration.unitsPerPercent;
+    const grip=migrationGripPercent(pose,calibration);
+    if (!grip) return null;
+    return writePoint(out, origin.x+pose.x/unit+grip.x, origin.y+pose.y/unit+grip.y, origin.z+pose.z/unit+grip.z);
+  }
+  function orbitPercentToLegacyPose(percent, calibration, out = null) {
+    if (!finitePoint(percent) || !validCalibration(calibration)) return null;
+    const origin = calibration.originPercent, unit = calibration.unitsPerPercent;
+    const grip=migrationGripPercent(percent,calibration); // Uses the same authored orientation during reverse conversion.
+    if (!grip) return null;
+    return writePoint(out, (percent.x-origin.x-grip.x)*unit, (percent.y-origin.y-grip.y)*unit, (percent.z-origin.z-grip.z)*unit);
+  }
+
+  // Reauthor an endpoint, not an interpolated frame. Clamp independent axes
+  // rather than projecting onto the surface of the sphere; angles and all
+  // other authored channels remain unchanged. Return the original object
+  // unchanged if no coordinate needs editing.
+  const GRIP_PERCENT_MIN = -100, GRIP_PERCENT_MAX = 100;
+  // Shared authoring control adapter: both editor panels change the same
+  // underlying legacy record and keep the material grip fixed during rotation.
+  function boundedGrip(value) {
+    return Math.max(GRIP_PERCENT_MIN,Math.min(GRIP_PERCENT_MAX,value));
+  }
+  // Only the shipped Light height migrates. Custom heights stay editable.
+  function authoredGripPercent(pose, calibration, out=null) {
+    const percent=legacyPoseToOrbitPercent(pose,calibration,out); // Reuse playback scratch.
+    if(!percent)return null;
+    if(Number.isFinite(pose.gripYPercent))percent.y=boundedGrip(pose.gripYPercent);
+    return percent;
+  }
+  function editGripPercentChannel(pose, calibration, channel, value) {
+    if (!pose || !Number.isFinite(value) || !['x','y','z','pitch','yaw','roll'].includes(channel)) return null;
+    const percent=authoredGripPercent(pose,calibration);
+    if (!percent || calibration.space !== GRIP_ORBIT_PERCENT_SPACE) return null;
+    const translation=['x','y','z'].includes(channel);
+    const next=translation?{...pose,...percent,[channel]:Math.max(GRIP_PERCENT_MIN,Math.min(GRIP_PERCENT_MAX,value))}
+      :{...pose,...percent,[channel]:value};
+    const raw=orbitPercentToLegacyPose(next,calibration);
+    if (!raw) return null;
+    if(channel==='y' && Number.isFinite(pose.gripYPercent))return {...pose,y:raw.y,gripYPercent:next.y};
+    return translation?{...pose,[channel]:raw[channel]}:{...pose,[channel]:value,...raw};
+  }
+  function clampAuthoredGripPose(pose, calibration, overrides = null) {
+    if (pose?.headRelative || calibration?.space !== GRIP_ORBIT_PERCENT_SPACE) return null;
+    const percent = authoredGripPercent(pose,calibration);
+    if (!percent) return null;
+    const target = {};
+    const changedAxes = [];
+    for (const axis of ['x','y','z']) {
+      const requested = overrides?.[axis] ?? percent[axis];
+      if (!Number.isFinite(requested)) return null;
+      target[axis] = Math.max(GRIP_PERCENT_MIN,Math.min(GRIP_PERCENT_MAX,requested));
+      if (Math.abs(target[axis]-percent[axis]) > 1e-9) changedAxes.push(axis);
+    }
+    if (!changedAxes.length) return {pose, percent:target, changedAxes};
+    const raw=orbitPercentToLegacyPose({...pose,...target},calibration);
+    if (!raw) return null;
+    const result={...pose}; // Preserve exact authored in-range values, including other axes.
+    for (const axis of changedAxes) result[axis]=raw[axis];
+    return {pose:result,percent:target,changedAxes};
+  }
+
+  // Deliberately use a distinct draft kind: old runtime/template loaders must
+  // not mistake a 100-percent position for 100 world units. Only holder XYZ
+  // are converted; angles, scale, grip, elbows and mouth-relative data are not.
+
+  // Canonical migration source. Capture the same unadorned 256px male Mao'ao
+  // portrait used by the Attack Editor; never substitute the current actor's
+  // scanned hand anchor. Reference calibration is shared, not per-character.
+  const canonicalSourceUrl = typeof document !== 'undefined' ? document.currentScript?.src : null;
+  let canonicalGripFrame = null, canonicalFramePromise = null, canonicalRetryAt = 0;
+  let gripProfileOwner = null, unsubscribeGripProfiles = null;
+  const canonicalCalibrations = new Map(), targetGrips = new Map();
+  let gripGeneration = 0; // Invalidates endpoint caches after authored grip changes.
+  function invalidateGripAuthoring() {
+    canonicalCalibrations.clear(); targetGrips.clear(); gripGeneration++;
+  }
+  function setCanonicalGripFrame(frame) {
+    if (!frame || ![frame.x,frame.y,frame.cy,frame.modelHeight,frame.armLength].every(Number.isFinite) ||
+        !(frame.modelHeight > 0) || !(frame.armLength > 0)) return false;
+    if (canonicalGripFrame && ['x','y','cy','modelHeight','armLength'].every(key=>canonicalGripFrame[key]===frame[key])) return true;
+    canonicalGripFrame = Object.freeze({...frame}); invalidateGripAuthoring();
+    return true;
+  }
+  async function measureCanonicalGripFrame() {
+    const preview=window.NpcAvatarPreview, png=window.PNGPlaneAvatar;
+    if (!preview?.buildProfileFromNpcExport || !preview?.renderProfileToCanvas || !png?.avatarPlacementRatioFor || !png?.avatarScaleMultiplierFor || typeof document==='undefined') return false;
+    const speciesId='mao-ao', gender='male';
+    const exported={schema:'npc_avatar_editor_export.v1',source:'attack-animation-editor default',appearance:{speciesId,gender,cosmetics:{}},equippedCosmetics:[],appliedDyes:{}};
+    if(canonicalSourceUrl && typeof URL!=='undefined') await preview.ensurePortraitCosmetics?.({assetBase:new URL('../assets/',canonicalSourceUrl).href,configBase:new URL('../config/',canonicalSourceUrl).href});
+    const profile=preview.buildProfileFromNpcExport(exported);
+    if(!profile)return false;
+    const canvas=document.createElement('canvas');canvas.width=canvas.height=256;
+    await preview.renderProfileToCanvas(canvas,profile);
+    if(canonicalGripFrame)return true; // An exact editor measurement may have arrived during the load.
+    const pixels=canvas.getContext('2d',{willReadFrequently:true}).getImageData(0,0,256,256).data;
+    const cfg=window.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar||{};
+    const threshold=cfg.handAttachAlphaThreshold??8;
+    let top=256,bottom=-1;
+    for(let y=0;y<256;y++)for(let x=0;x<256;x++)if(pixels[(y*256+x)*4+3]>threshold){top=Math.min(top,y);bottom=Math.max(bottom,y);}
+    if(bottom<0)return false;
+    const row=Math.round((top+bottom)/2);let col=0;
+    while(col<256&&pixels[(row*256+col)*4+3]<=threshold)col++;
+    if(col===256)return false;
+    const options={profile,speciesId,gender};
+    const portraitScale=png.avatarScaleMultiplierFor(options), placement=png.avatarPlacementRatioFor(options);
+    const h=(cfg.worldModelWidth??0.9)*portraitScale;
+    const rigX=validScale(window.HobunjiCharacterRigScale?.scaleFor?.(speciesId,gender)?.x)??1;
+    const y=h*(0.5+placement-bottom/256), x=h*(col/256-0.5)*rigX;
+    const profileRig=window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters?.['mao-ao::male'];
+    const armLength=window.HOBUNJI_ATTACHMENT_RIG_MATH?.characterArmLength?.(profileRig,h,y,null,portraitScale,placement);
+    return setCanonicalGripFrame({x,y,cy:h*placement,modelHeight:h,armLength,poseOrbitScale:1});
+  }
+  function ensureCanonicalGripFrame() {
+    if(canonicalGripFrame)return Promise.resolve(true);
+    if(canonicalFramePromise)return canonicalFramePromise;
+    if(typeof document==='undefined'||Date.now()<canonicalRetryAt||!window.NpcAvatarPreview||!window.PNGPlaneAvatar)return null;
+    canonicalFramePromise=measureCanonicalGripFrame().catch(error=>{
+      window.__farmLog?.('[grip-orbit] canonical portrait measurement failed: '+error.message,'warn');return false;
+    }).then(ok=>{canonicalFramePromise=null;if(!ok)canonicalRetryAt=Date.now()+5000;return ok;});
+    return canonicalFramePromise;
+  }
+  function gripApi() {
+    const api=window.HobunjiHandToolGrips;
+    if(api!==gripProfileOwner){
+      unsubscribeGripProfiles?.();gripProfileOwner=api;
+      unsubscribeGripProfiles=api?.subscribe?.(invalidateGripAuthoring)||null;
+      invalidateGripAuthoring();
+    }
+    return api;
+  }
+  function resolvedGrip(toolKey,context,speciesId,gender,offhand=false) {
+    const api=gripApi();
+    if(!api||!toolKey)return null;
+    const key=api.toolKeyFor?.(toolKey)||toolKey;
+    const id=[key,context,speciesId,gender,offhand].join('|');
+    if(targetGrips.has(id))return targetGrips.get(id);
+    const identity={speciesId,gender};
+    const point=offhand?api.offhandPrimaryGripForTool?.(key,context,identity)?.position:api.primaryGripHolderPointForTool?.(key,context,identity);
+    if(!finitePoint(point))return null;
+    const result=Object.freeze({x:point.x,y:point.y,z:point.z});
+    targetGrips.set(id,result);return result;
+  }
+  function canonicalGripCalibrationFor(toolKey,context='melee',mirrorSign=1,offhand=false) {
+    if(!canonicalGripFrame){ensureCanonicalGripFrame();return null;}
+    const api=gripApi(), frame=canonicalGripFrame;
+    if(!api||!toolKey)return null;
+    const key=api.toolKeyFor?.(toolKey)||toolKey;
+    const mirror=mirrorSign<0?-1:1, id=[key,context,mirror,offhand].join('|');
+    if(canonicalCalibrations.has(id))return canonicalCalibrations.get(id);
+    const grip=resolvedGrip(key,context,'mao-ao','male',offhand);
+    if(!grip)return null;
+    const anchor={x:frame.x*mirror*(offhand?-1:1),y:frame.y,z:0};
+    const calibration=captureLegacyMaoCalibration(anchor,{cx:0,cy:frame.cy,cz:0,floorY:0,baseY:frame.y,
+      speciesId:'mao-ao',gender:'male',modelHeight:frame.modelHeight,armLength:frame.armLength,poseOrbitScale:frame.poseOrbitScale},grip);
+    if(calibration)canonicalCalibrations.set(id,calibration);
+    return calibration;
+  }
+  const gripAngleScratch={}, gripPercentScratch={}, rotatedGripScratch={}; // Shared synchronous placement scratch; never retained by callers.
+  function gripAngles(pose,out) {
+    out.x=pose.x;out.y=pose.y;out.z=pose.z;out.gripYPercent=pose.gripYPercent;
+    out.pitch=pose.pitch??(Number(pose.pitchRad)||0)*180/Math.PI;
+    out.yaw=pose.yaw??(Number(pose.yawRad)||0)*180/Math.PI;
+    out.roll=pose.roll??(Number(pose.rollRad)||0)*180/Math.PI;
+    return out;
+  }
+  function canonicalPercentForPose(pose,toolKey,context='melee',mirrorBlend=1,offhand=false,out=null) {
+    if(!pose||pose.headRelative)return null;
+    if(finitePoint(pose.gripPercent))return writePoint(out,pose.gripPercent.x,pose.gripPercent.y,pose.gripPercent.z);
+    const calibration=canonicalGripCalibrationFor(toolKey,context,1,offhand);
+    if(!calibration)return null;
+    const p=authoredGripPercent(gripAngles(pose,gripAngleScratch),calibration,out);
+    if(p)p.x+=(canonicalGripFrame.x*(offhand?-1:1))*(mirrorBlend-1)/calibration.unitsPerPercent;
+    return p;
+  }
+
+  // Compile bounded, canonical grip keyframes once per authored pose set and
+  // weapon. Sampling no longer moves a rotated holder's arbitrary origin.
+  // Legacy position/angle channels remain available to collision/path math;
+  // only the normalized grip coordinate drives the rendered placement.
+  const gripPoseChannels=['x','y','z','pitch','yaw','roll'];
+  const gripPhases=['neutral','windup','strike','returnNeutral'];
+  function gripSourceUnchanged(cache,poses,styleNeutral,returnNeutral){
+    const values=cache.sourceChannels||(cache.sourceChannels=[]);let i=0,same=true;
+    for(const value of [poses.neutralMirrorSign,poses.returnNeutralMirrorSign,poses.headRelative]){
+      if(!Object.is(values[i],value))same=false;values[i++]=value;
+    }
+    for(const phase of gripPhases){
+      const p=phase==='returnNeutral'?(returnNeutral||poses.returnNeutral):poses[phase];
+      if(!Object.is(values[i],p?.headRelative))same=false;
+      values[i++]=p?.headRelative;
+      if(!Object.is(values[i],p?.gripYPercent))same=false;
+      values[i++]=p?.gripYPercent;
+      for(const key of gripPoseChannels){
+        const value=p?.[key]??poses.neutral?.[key]??styleNeutral?.[key]??0;
+        if(!Object.is(values[i],value))same=false;values[i++]=value;
+      }
+      for(const key of ['x','y','z']){
+        const value=p?.gripPercent?.[key];if(!Object.is(values[i],value))same=false;values[i++]=value;
+      }
+    }
+    return same;
+  }
+  function compileGripKeyframes(poses,styleNeutral,options={}) {
+    if(!poses||poses.headRelative||poses.neutral?.headRelative)return null;
+    const tool=options.toolKey,context=options.context||'melee',sign=options.sign===-1?-1:1;
+    const power=Number.isFinite(options.power)?options.power:1;
+    const baseMirror=options.baseMirror??1,offhand=!!options.offhand;
+    const calibration=canonicalGripCalibrationFor(tool,context,1,offhand);
+    if(!calibration)return null;
+    const merged={...styleNeutral,...poses.neutral};
+    const hasMirror=poses.neutralMirrorSign!=null||poses.returnNeutralMirrorSign!=null;
+    const result={}; // Four canonical endpoints including opposite-side recovery.
+    for(const phase of ['neutral','windup','strike','returnNeutral']){
+      const raw=phase==='returnNeutral'?(options.returnNeutral||poses.returnNeutral||merged):poses[phase]||merged;
+      if(raw.headRelative)return null;
+      const endpoint={...raw};
+      for(const key of gripPoseChannels){
+        const neutral=Number(merged[key])||0, value=Number(raw[key]??neutral);
+        if(!Number.isFinite(value))return null;
+        const scaled=phase==='windup'||phase==='strike'?neutral+(value-neutral)*power:value;
+        endpoint[key]=['x','yaw','roll'].includes(key)?scaled*sign:scaled;
+      }
+      const mirror=hasMirror?(phase==='neutral'?(poses.neutralMirrorSign===-1?-1:1):
+        phase==='returnNeutral'?(poses.returnNeutralMirrorSign===-1?-1:1):sign):baseMirror;
+      const percent=canonicalPercentForPose(endpoint,tool,context,mirror,offhand);
+      if(!percent)return null;
+      for(const axis of ['x','y','z']){
+        if(finitePoint(raw.gripPercent)){
+          const neutralPercent=result.neutral?.percent[axis]??0; // Already mirrored.
+          const target=raw.gripPercent[axis]*(axis==='x'?sign:1);
+          percent[axis]=phase==='windup'||phase==='strike'?neutralPercent+(target-neutralPercent)*power:target;
+        }
+        percent[axis]=boundedGrip(percent[axis]);
+      }
+      result[phase]={percent,raw:endpoint};
+    }
+    result.unitsPerPercent=calibration.unitsPerPercent;
+    return result;
+  }
+  // Caller owns cache (one per live actor/editor) and output. No allocations
+  // on unchanged keyframe sets; editor revisions explicitly invalidate cache.
+  function sampleGripKeyframes(out,poses,styleNeutral,t,wf,sf,hf,sequence,options={},cache=null) {
+    if(!out)return null;
+    const previous=out.gripPercent;
+    delete out.gripPercent; // Shared scratch samples must not leak across weapons/actors.
+    if(!poses||out.headRelative||!window.SharedAttackPose?.sequencedPoseLerp)return null;
+    const generation=gripGeneration;
+    const unchanged=cache&&gripSourceUnchanged(cache,poses,styleNeutral,options.returnNeutral);
+    let compiled=unchanged&&cache.source===poses&&cache.generation===generation&&
+      cache.returnNeutral===options.returnNeutral&&cache.toolKey===options.toolKey&&cache.context===options.context&&
+      cache.sign===options.sign&&cache.power===options.power&&cache.baseMirror===options.baseMirror&&
+      cache.offhand===options.offhand&&cache.revision===options.revision?cache.compiled:null;
+    if(!compiled){
+      if(cache)cache.compiled=null; // A failed recompile must never revive the previous endpoints.
+      compiled=compileGripKeyframes(poses,styleNeutral,options);
+      if(!compiled)return null;
+      if(cache)Object.assign(cache,{source:poses,generation:gripGeneration,returnNeutral:options.returnNeutral,compiled,
+        toolKey:options.toolKey,context:options.context,sign:options.sign,power:options.power,
+        baseMirror:options.baseMirror,offhand:options.offhand,revision:options.revision});
+    }
+    const {neutral,windup,strike,returnNeutral}=compiled;
+    const lerp=window.SharedAttackPose.sequencedPoseLerp;
+    const result=previous||{}; // The same three-number sample can be reused for the lifetime of the holder.
+    for(const axis of ['x','y','z']){
+      let value=lerp(sequence,t,wf,sf,hf,windup.percent[axis],strike.percent[axis],neutral.percent[axis],returnNeutral.percent[axis]);
+      // Retain the authored strike-path curvature (the legacy sampler is the
+      // path owner). The curved displacement is expressed in canonical units.
+      if(poses.strike?.path&&sequence==='attack'&&t>wf&&t<sf&&Number.isFinite(out[axis])){
+        const straight=lerp(sequence,t,wf,sf,hf,windup.raw[axis],strike.raw[axis],neutral.raw[axis],returnNeutral.raw[axis]);
+        value+=(out[axis]-straight)/compiled.unitsPerPercent;
+      }
+      result[axis]=boundedGrip(value);
+    }
+    out.gripPercent=result;
+    return result;
+  }
+
+  // The live placement consumes actual grip coordinates, not a species-specific
+  // multiplier. Input angles are the holder-local angles BEFORE world yaw and
+  // camera pitch. Existing scale-pivot and reticle rotation hooks remain owners
+  // of their later transforms, so subtract the unscaled material grip here.
+  // Positions identify individual holders, including actors sharing a weapon.
+  // Retain only their latest successful projection for the independent hand.
+  const holderFrames=new WeakMap();
+  function projectCounterpart(point,holderPosition,pose,offhand=true) {
+    const frame=holderFrames.get(holderPosition); // World frame in play, rig frame in editor.
+    if(!frame?.active || frame.generation!==gripGeneration || !pose || pose.headRelative)return false;
+    const options=Object.assign(frame.counterpart,frame.source); // Reused across hand updates.
+    options.gripScale=1;
+    options.gripTargetPose=null;
+    options.gripMirrorBlend=1;
+    options.gripPose=pose;
+    options.gripOffhand=offhand;
+    if(!projectGripPose(point,options,frame.cache))return false;
+    frame.space?.localToWorld(point);
+    return true;
+  }
+  function projectGripPose(point,options,cache=null) {
+    const owner=options.gripHolderPosition||point; // Actor-local key, never the shared projection scratch.
+    if(!options.counterpart && holderFrames.has(owner))holderFrames.get(owner).active=false;
+    const pose=options.gripPose, key=options.gripToolKey;
+    if(!pose||!key||pose.headRelative)return false;
+    const context=options.gripContext||'melee',offhand=!!options.gripOffhand;
+    const mirror=options.gripMirrorBlend??pose.mirrorBlend??1;
+    const percent=canonicalPercentForPose(pose,key,context,mirror,offhand,gripPercentScratch);
+    if(!percent)return false;
+    percent.x=boundedGrip(percent.x);percent.y=boundedGrip(percent.y);percent.z=boundedGrip(percent.z);
+    const grip=resolvedGrip(key,context,options.speciesId,options.gender,offhand);
+    if(!grip)return false;
+    const local=rotatedGripForPose(grip,gripAngles(options.gripTargetPose||pose,gripAngleScratch),options.gripScale??1,rotatedGripScratch);
+    if(!local)return false;
+    const yaw=Number(options.yawRad)||0,c=Math.cos(yaw),n=Math.sin(yaw),x=local.x,z=local.z;
+    local.x=x*c+z*n;local.z=-x*n+z*c;
+    const orbitCache=cache?(cache.gripOrbitFrame||={}):null;
+    if(!holderFromGripOrbitPercent(percent,options,local,point,orbitCache))return false;
+    if(cache)cache.gripPercentActive=true;
+    if(!options.counterpart && owner?.isVector3){
+      let frame=holderFrames.get(owner); // Created once for each live holder.
+      if(!frame){
+        frame={counterpart:{counterpart:true},cache:{}};
+        holderFrames.set(owner,frame);
+      }
+      frame.active=true;
+      frame.generation=gripGeneration;
+      frame.space=options.gripSpace;
+      frame.source=options;
+    }
+    return true;
+  }
+  // Editor gizmo inversion returns canonical raw channels for compatibility
+  // with the existing path/timing/undo code; the stored percent export is the
+  // same point independent of which species is being previewed.
+  function readCanonicalGripPose(point,pose,options,out=null) {
+    if(!pose||pose.headRelative)return null;
+    const context=options.gripContext||'melee',offhand=!!options.gripOffhand;
+    const calibration=canonicalGripCalibrationFor(options.gripToolKey,context,options.gripMirrorBlend??1,offhand);
+    const grip=resolvedGrip(options.gripToolKey,context,options.speciesId,options.gender,offhand);
+    if(!calibration||!grip)return null;
+    const angles=gripAngles(pose,gripAngleScratch);
+    const local=rotatedGripForPose(grip,angles,options.gripScale??1,rotatedGripScratch);
+    if(!local)return null;
+    const yaw=Number(options.yawRad)||0,c=Math.cos(yaw),n=Math.sin(yaw),x=local.x,z=local.z;
+    local.x=x*c+z*n;local.z=-x*n+z*c;
+    const percent=gripOrbitPercentFromHolder(point,options,local,gripPercentScratch);
+    if(!percent)return null;
+    angles.x=boundedGrip(percent.x);angles.y=boundedGrip(percent.y);angles.z=boundedGrip(percent.z);
+    return orbitPercentToLegacyPose(angles,calibration,out);
+  }
+
+  const LEGACY_ANIMATION_KINDS = new Set(['hobunji_attack_animation','hobunji_held_action_animation']);
+  function migrateLegacyAnimation(animation, calibration, { reauthorBounds = false, forceLightY = true } = {}) {
+    if (!validCalibration(calibration) || !animation || animation.translationSpace ||
+        !LEGACY_ANIMATION_KINDS.has(animation.kind) || (animation.version ?? 1) !== 1 ||
+        animation.headRelative || animation.poses?.neutral?.headRelative) return null;
+    const poses = {};
+    // Explicit authoring migration (rather than lossless compatibility import)
+    // emits bounded grip coordinates suitable for the new animation format.
+    const overrides = forceLightY && animation.actionId === 'light_idle' ? {y:-100} : null;
+    const convert = pose => reauthorBounds
+      ? clampAuthoredGripPose(pose,calibration,overrides)?.percent
+      : legacyPoseToOrbitPercent(pose,calibration);
+    for (const [phase, pose] of Object.entries(animation.poses || {})) {
+      if (pose?.headRelative) return null;
+      const percent = convert(pose);
+      if (!percent) return null; // Require fully resolved channels, not sparse legacy templates.
+      poses[phase] = { ...clone(pose), ...percent };
+      if(reauthorBounds)delete poses[phase].gripYPercent;
+    }
+    if (!poses.neutral || !poses.windup || !poses.strike) return null;
+    const gripOrigin=calibration.space === GRIP_ORBIT_PERCENT_SPACE;
+    const draft = { ...clone(animation), version:gripOrigin?3:2, kind:'hobunji_orbit_percent_animation',
+      sourceKind:animation.kind, sourceVersion:animation.version ?? 1,
+      translationSpace:calibration.space, migrationCalibration:clone(calibration), poses };
+    if (animation.returnNeutral != null) {
+      const percent = !animation.returnNeutral.headRelative && convert(animation.returnNeutral);
+      if (!percent) return null;
+      draft.returnNeutral = { ...clone(animation.returnNeutral), ...percent };
+      if(reauthorBounds)delete draft.returnNeutral.gripYPercent;
+    }
+    return draft;
+  }
+  function restoreLegacyAnimation(animation) {
+    if (animation?.kind !== 'hobunji_orbit_percent_animation' ||
+        !LEGACY_ANIMATION_KINDS.has(animation.sourceKind) || animation.sourceVersion !== 1 ||
+        !validCalibration(animation.migrationCalibration) || animation.translationSpace !== animation.migrationCalibration.space ||
+        animation.version !== (animation.translationSpace === GRIP_ORBIT_PERCENT_SPACE ? 3 : 2)) return null;
+    const poses = {};
+    for (const [phase, pose] of Object.entries(animation.poses || {})) {
+      if (pose?.headRelative) return null;
+      const raw = orbitPercentToLegacyPose(pose, animation.migrationCalibration);
+      if (!raw) return null;
+      poses[phase] = { ...clone(pose), ...raw };
+    }
+    if (!poses.neutral || !poses.windup || !poses.strike || animation.headRelative) return null;
+    const { sourceKind, sourceVersion, migrationCalibration, translationSpace, ...rest } = animation;
+    const legacy = { ...clone(rest), kind:sourceKind, version:sourceVersion, poses };
+    if (rest.returnNeutral != null) {
+      const raw = !rest.returnNeutral.headRelative && orbitPercentToLegacyPose(rest.returnNeutral,migrationCalibration);
+      if (!raw) return null;
+      legacy.returnNeutral = { ...clone(rest.returnNeutral), ...raw };
+    }
+    return legacy;
+  }
+
   function repoConfigUrl() {
     if (typeof document === 'undefined' || typeof URL === 'undefined') return CONFIG_PATH;
     const scriptUrl = document.currentScript?.src || '';
@@ -551,6 +1072,36 @@
     portraitModelHeightFor,
     heightMetrics,
     shoulderOrbitGeometry, // Shared rig-derived sphere geometry for gameplay and editor diagnostics.
+    ORBIT_PERCENT_SPACE,
+    GRIP_ORBIT_PERCENT_SPACE,
+    rotatedGripForPose,
+    holderFromGripOrbitPercent,
+    gripOrbitPercentFromHolder,
+    clampAuthoredGripPose,
+    editGripPercentChannel,
+    GRIP_PERCENT_MIN,
+    GRIP_PERCENT_MAX,
+    measuredOrbit,
+    pointFromOrbitPercent,
+    pointToOrbitPercent,
+    captureLegacyMaoCalibration,
+    captureLegacyOrbitCalibration,
+    legacyPoseToOrbitPercent,
+    orbitPercentToLegacyPose,
+    migrateLegacyAnimation,
+    restoreLegacyAnimation,
+    setCanonicalGripFrame,
+    ensureCanonicalGripFrame,
+    canonicalGripCalibrationFor,
+    canonicalPercentForPose,
+    compileGripKeyframes,
+    sampleGripKeyframes,
+    projectGripPose,
+    projectCounterpart,
+    readCanonicalGripPose,
+    get gripAuthoringGeneration(){return gripGeneration;},
+    get canonicalGripReady(){return !!canonicalGripFrame;},
+    get canonicalGripFrame(){return canonicalGripFrame;},
     setScale,
     replaceConfig,
     getConfig,

@@ -98,7 +98,11 @@
     <div class="help" id="handShoulderAimStatus">Preview helpers are not exported. The paper arm is diagnostic only and does not drive the hand.</div>
   `;
   const status = document.getElementById('handEffectiveStatus');
-  if (status?.parentElement === handCard) handCard.insertBefore(previewGroup, status);
+  const poseMount = document.getElementById('poseHandFollowMount');
+  if (poseMount) {
+    poseMount.append(followGroup,previewGroup); // Per-pose hinge controls and arm diagnostics belong beside the elbow keyframes.
+    poseMount.closest('details').hidden=false;
+  } else if (status?.parentElement === handCard) handCard.insertBefore(previewGroup, status);
   else handCard?.appendChild(previewGroup);
 
   const hide = document.getElementById('handHideArmSpritesPreview');

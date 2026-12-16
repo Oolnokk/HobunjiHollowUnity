@@ -11,7 +11,7 @@
   "js/character-spine.js?v=20261202rigSpine1",
   "js/hat-overflow-plane.js?v=20261212rearCoordinate2",
   "js/png-plane-avatar.js?v=20261212overwearHand1",
-  "js/species-pose-scaling.js?v=20261213hrefrad1",
+  "js/species-pose-scaling.js?v=20261215gripRuntime8",
   "js/character-dimensions.js?v=20261126neckAudit2",
   "js/transform-dump-utils.js?v=20261017h3ce7f8d",
   "js/rig-transform-dump.js?v=20261029rigdump1",
@@ -49,7 +49,7 @@
   "config/modular-weapons.js?v=20261215hatchetPivot75",
   "js/modular-weapons.js?v=20261215hatchetPivot75",
   "js/rig-transform-layers.js?v=20261215bowShoulderAudit3",
-  "js/held-action-animations.js?v=20261216ha477c6d"
+  "js/held-action-animations.js?v=20261216h9f2e832"
 ];
   let ready=null,npcs=null; // Shared per-page bootstrap and NPC catalogue, loaded only if a full reference is requested.
   function loadScript(path){return new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=new URL(path,document.baseURI).href;script.onload=resolve;script.onerror=()=>reject(new Error('NPC renderer dependency failed: '+path));document.head.append(script);});}
