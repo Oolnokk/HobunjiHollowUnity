@@ -17432,7 +17432,7 @@
           const rootAltarControllers=[]; // Scene-owned completed static growths; no per-frame updates.
           try {
             if(rootAltarRecords.length){
-              const {buildRootCoffinAltar}=await import('./js/root-coffin-altar.js');
+              const {buildRootCoffinAltar}=await import('./js/root-coffin-altar.js?v=20261216rootAltar1');
               ensureCurrentBuildingLoad();
               for(const record of rootAltarRecords){
                 const controller=await buildRootCoffinAltar({THREE,scene:bScene,record,recipes:mapData.surfaceGrowth||[],ensureCurrent:ensureCurrentBuildingLoad});

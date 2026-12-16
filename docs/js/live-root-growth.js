@@ -40,6 +40,7 @@
     result.volumeFillDepth = number(data.volumeFillDepth, DEFAULTS.volumeFillDepth, 0, 0.5);
     result.curl = number(data.curl, DEFAULTS.curl, 0, 2);
     result.detailPreservation=number(data.detailPreservation,DEFAULTS.detailPreservation,0,1);
+    if(data.surfaceDetailDensity!=null)result.surfaceDetailDensity=number(data.surfaceDetailDensity,1,.05,6); // Optional independent wrap budget for exceptionally dense formed root masses.
     result.knotDensity=number(data.knotDensity,DEFAULTS.knotDensity,0,3);
     result.minRootRadius=number(data.minRootRadius,DEFAULTS.minRootRadius,.002,.08);
     result.showGuide = data.showGuide === true;
@@ -696,7 +697,7 @@
         radius:partRadius, strandLimit:partWrapLimit,count:partWrapLimit,
         target:isFloor?'floors':'all', targetMeshId:part.mesh.uuid, length:isFloor?recipe.floorLength:recipe.targetLength,
         shrinkwrapFinal:true, shrinkwrapHidden:true, shrinkwrapInside:true
-      },isFloor?recipe.floorDensity:network?Math.max(1,recipe.targetDensity*recipe.detailPreservation*.2):recipe.targetDensity,(pass,passes)=>({
+      },isFloor?recipe.floorDensity:network?(recipe.surfaceDetailDensity??Math.max(1,recipe.targetDensity*recipe.detailPreservation*.2)):recipe.targetDensity,(pass,passes)=>({
         inset:Math.min(.5,recipe.shapeInset+
           recipe.volumeFillDepth*(passes<=1?0:pass/(passes-1)))
       }));
@@ -927,3 +928,4 @@
 
   root.LiveRootGrowth = {version:2, DEFAULTS, TEMPLE_ROOT_FINISH, normalizeRecipe, create, createAsync, createCoverAsync, buildWovenNest};
 })(typeof window !== 'undefined' ? window : globalThis);
+

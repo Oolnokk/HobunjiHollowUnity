@@ -1,9 +1,37 @@
 // A static root-grown altar uses the exact same volume solver as the Live Root Growth Author.
 // Only this optional furniture type requests the solver; no per-frame work after construction.
 const GUIDE_KEY = 'ruinDisplayCoffin'; // Existing authored sarcophagus silhouette.
+// The general Wrap solver can retain a few missed corner rays. Compress just
+// those outliers back to the authored box silhouette, allowing rounded bark
+// to protrude slightly rather than turning the lid into a loose spike pile.
+function preserveBoxSilhouettes(THREE,controller){
+  controller.group.updateWorldMatrix(true,true);
+  for(const part of controller.partPlan){
+    part.mesh.geometry.computeBoundingBox();
+    const bounds=part.mesh.geometry.boundingBox, margin=.018; // Small organic relief beyond each authored piece.
+    const inverse=part.mesh.matrixWorld.clone().invert();
+    controller.partGrowths[part.index].traverse(mesh=>{
+      if(!mesh.isMesh||!mesh.userData.networkDetail)return;
+      const positions=mesh.geometry.getAttribute('position'), point=new THREE.Vector3();
+      const toBox=new THREE.Matrix4().multiplyMatrices(inverse,mesh.matrixWorld), fromBox=toBox.clone().invert();
+      let changed=false;
+      for(let i=0;i<positions.count;i++){
+        point.fromBufferAttribute(positions,i).applyMatrix4(toBox);
+        let outside=false;
+        for(const axis of ['x','y','z']){
+          const value=point[axis],edge=Math.max(bounds.min[axis],Math.min(bounds.max[axis],value));
+          if(value!==edge){point[axis]=edge+margin*Math.tanh((value-edge)/margin);outside=true;}
+        }
+        if(outside){point.applyMatrix4(fromBox);positions.setXYZ(i,point.x,point.y,point.z);changed=true;}
+      }
+      if(changed){positions.needsUpdate=true;mesh.geometry.computeVertexNormals();mesh.geometry.computeBoundingBox();mesh.geometry.computeBoundingSphere();}
+    });
+  }
+}
+
 export async function buildRootCoffinAltar({THREE,scene,record,recipes,ensureCurrent=()=>{}}) {
   if (!window.LiveRootNetwork) await import('./live-root-network.js');
-  if (!window.LiveRootGrowth) await import('./live-root-growth.js');
+  if (!window.LiveRootGrowth) await import('./live-root-growth.js?v=20261216hc718ae7');
   const data=await window.AuthoredFurniture.load(GUIDE_KEY);
   ensureCurrent();
   if (!data?.parts?.length) throw new Error('Root altar: authored coffin guide is missing.');
@@ -33,6 +61,7 @@ export async function buildRootCoffinAltar({THREE,scene,record,recipes,ensureCur
     layer.updateWorldMatrix(true,true);
     const clone=layer.clone(true);
     layer.matrixWorld.decompose(clone.position,clone.quaternion,clone.scale);
+    source.userData.generatedStrands=(source.userData.generatedStrands||0)+(layer.userData.generatedStrands||0);
     source.add(clone); // Borrowed geometry; never attached to the visible scene or disposed by this owner.
   }
   let controller;
@@ -46,6 +75,7 @@ export async function buildRootCoffinAltar({THREE,scene,record,recipes,ensureCur
     ensureCurrent();
     const diagnostics=controller.getDiagnostics();
     if(!diagnostics.shapeStrands||!diagnostics.floorNodesFromWrap)throw new Error('Root altar: solver did not produce a connected shape.');
+    preserveBoxSilhouettes(THREE,controller);
     // The solver has finished. Remove even the invisible source meshes; the
     // target's transform remains necessary for its generated root geometry.
     for(const child of [...controller.target.children])if(child!==controller.targetGrowth)controller.target.remove(child);

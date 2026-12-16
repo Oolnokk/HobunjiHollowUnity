@@ -81,16 +81,17 @@
       "rootGrowth": {
         "seed": "life-temple-shrine-coffin",
         "targetDensity": 6,
+        "surfaceDetailDensity": 6,
         "branchCount": 24,
         "branchRadius": 0.055,
         "strandLimit": 80,
-        "radius": 0.046,
+        "radius": 0.06,
         "detailPreservation": 1,
         "knotDensity": 3,
-        "shapeInset": 0.005,
-        "volumeFillDepth": 0.23,
-        "targetLength": 9,
-        "curl": 0.65,
+        "shapeInset": 0.035,
+        "volumeFillDepth": 0.09,
+        "targetLength": 4,
+        "curl": 0.18,
         "showGuide": false
       }
     },
