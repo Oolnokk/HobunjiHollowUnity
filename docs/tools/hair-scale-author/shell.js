@@ -68,17 +68,18 @@ window.HobunjiHairShell=(function shellModule(){
       const j=vertices.length;vertices.push([p[0],p[1],distances[i],-1]);return j;
     }),indices=[];
     for(let i=0;i<refined.length;i+=3){const a=refined[i],b=refined[i+1],c=refined[i+2];indices.push(a,b,c,rear[a],rear[c],rear[b]);}
-    return {vertices,indices,seam,points,maxDistance};
+    const minV=points.reduce((m,p)=>Math.min(m,p[1]),1),maxV=points.reduce((m,p)=>Math.max(m,p[1]),0);
+    return {vertices,indices,seam,points,maxDistance,minV,maxV};
   }
   function cache(image){
-    const templates=new Map(); // Retain at most four resolutions per original sprite.
+    const templates=new Map(); // Retain at most eight resolutions per original sprite.
     return res=>{
       const n=Math.max(8,Math.min(32,Math.round(res)));
       if(templates.has(n))return templates.get(n);
       let result=build(image,n);
       // Very thin isolated artwork can fall between coarse samples.
       if(!result&&n<32)result=build(image,32);
-      if(templates.size>=4)templates.delete(templates.keys().next().value);
+      if(templates.size>=8)templates.delete(templates.keys().next().value);
       templates.set(n,result);return result;
     };
   }

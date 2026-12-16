@@ -21,8 +21,42 @@ window.HobunjiHairScaleCore=(function hairCore(){
   }
   // Group shear is shared by all member quads; sign follows the mirrored twin, not the artwork flip.
   function groupSkews(project){return new Map((project.groups||[]).map(g=>[g.id,g.settings?.quadSkewX??0]));}
-  const shellDefaults={inflation:0,bulgeProfile:1,meshResolution:16}; // Legacy groups stay flat.
+  const shellDefaults={inflation:0,bulgeProfile:1,meshResolution:16,baseWrap:.3}; // Legacy groups stay flat.
   function groupShapes(project){return new Map((project.groups||[]).map(g=>[g.id,{...shellDefaults,...g.settings}]));}
+  // Signed top-minus-bottom differences, in the same units as the base controls.
+  const gradientRanges={length:[.01,5],width:[.01,5],lift:[-75,85],flow:[-180,180],quadSkewX:[-1,1],inflation:[0,3],bulgeProfile:[.4,3],meshResolution:[8,32],baseWrap:[0,1],offset:[0,3],x:[-2,2],y:[-2,2],rootU:[0,1],rootV:[0,1],jitter:[0,.9]};
+  function heightWeight(y,min,max){return max-min>1e-8?clamp((y-min)/(max-min),0,1)-.5:0;}
+  function groupContexts(project){
+    const contexts=new Map((project.groups||[]).map(g=>[g.id,{shape:{...shellDefaults,...g.settings},gradients:g.gradients||{},min:Infinity,max:-Infinity}]));
+    for(const lock of project.locks){const ctx=contexts.get(lock.group);if(ctx){ctx.min=Math.min(ctx.min,lock.y);ctx.max=Math.max(ctx.max,lock.y);}}
+    return contexts;
+  }
+  function effectiveGeometry(head,lock,sprite,ctx){
+    const shape=ctx?.shape;if(!ctx||!Object.values(ctx.gradients).some(v=>v!==0))return {lock,shape};
+    const t=heightWeight(lock.y,ctx.min,ctx.max),result={...lock},resolved={...shape};
+    for(const [key,slope] of Object.entries(ctx.gradients)){
+      if(!slope||key==='jitter')continue;
+      const [lo,hi]=gradientRanges[key],delta=t*slope;
+      if(key==='flow'){result.flow=wrap(lock.flow+delta*(lock.twin?-1:1));continue;}
+      if(key==='x'){
+        const reflect=-2*head.center[0]/head.width,canonical=lock.twin?reflect-lock.x:lock.x;
+        const lower=Math.max(lo,reflect-hi),upper=Math.min(hi,reflect-lo);
+        const v=lower<=upper?clamp(canonical+delta,lower,upper):clamp(canonical+delta,lo,hi);
+        result.x=lock.twin?reflect-v:v;continue;
+      }
+      if(key==='quadSkewX'||Object.hasOwn(shellDefaults,key)){
+        let v=clamp((shape[key]??0)+delta,lo,hi);
+        // Keep the number of cached topology variants bounded for resolution gradients.
+        if(key==='meshResolution')v=clamp(Math.round(v/4)*4,lo,hi);
+        resolved[key]=v;continue;
+      }
+      result[key]=clamp((lock[key]??sprite[key]??0)+delta,lo,hi);
+    }
+    return {lock:result,shape:resolved};
+  }
+  function jitterAtHeight(settings,gradient,y,min,max){
+    return gradient?{...settings,jitter:clamp(settings.jitter+gradient*heightWeight(y,min,max),0,.9)}:settings;
+  }
   function lockTransform(head,lock,sprite,slot,quadSkewX=0){
     const {root,right,direction}=basis(head,lock,slot),rootU=lock.rootU??sprite.rootU,rootV=lock.rootV??sprite.rootV;
     const width=lock.width*head.width*(lock.flip?-1:1),length=lock.length*head.width;
@@ -40,8 +74,25 @@ window.HobunjiHairScaleCore=(function hairCore(){
   function shellFor(lock,shape,getShell){
     return shape?.inflation>0&&getShell?getShell(lock.sprite,shape.meshResolution):null;
   }
+  function shellTransform(head,lock,sprite,slot,shape,shell){
+    const free=lockTransform(head,lock,sprite,slot,shape?.quadSkewX??0),wrapLength=shape?.baseWrap??shellDefaults.baseWrap;
+    if(!shell||wrapLength<=0)return free;
+    const face=faceFor(slot,lock),rootV=lock.rootV??sprite.rootV;
+    const minV=shell.minV??0,maxV=shell.maxV??1;
+    const baseEnd=clamp(Math.max(rootV,minV+.12*(maxV-minV)),minV,maxV),end=baseEnd+(maxV-baseEnd)*wrapLength;
+    const clearance=Math.max(1e-5,head.width*.0005); // A thin, closed base just above the actual flat head, avoiding z-fighting.
+    return (u,v,depth=0)=>{
+      const p=free(u,v,depth);if(v>=end&&v>baseEnd)return p;
+      const t=end>baseEnd?clamp((v-baseEnd)/(end-baseEnd),0,1):0,w=t*t*(3-2*t);
+      const projected=free(u,v,0);
+      // Keep the two sheets distinct by a tiny amount wherever the distance
+      // field is nonzero. Both still share exactly the same seam vertices.
+      const z=face*clearance-Math.sign(depth)*Math.min(Math.abs(depth)*.01,clearance*.4);
+      return [projected[0]+(p[0]-projected[0])*w,projected[1]+(p[1]-projected[1])*w,z+(p[2]-z)*w];
+    };
+  }
   function lockOutline(head,lock,sprite,slot,shape,getShell){
-    const shell=shellFor(lock,shape,getShell),transform=lockTransform(head,lock,sprite,slot,shape?.quadSkewX??0);
+    const shell=shellFor(lock,shape,getShell),transform=shellTransform(head,lock,sprite,slot,shape,shell);
     if(shell)return shell.seam.flatMap(i=>transform(...shell.points[i]));
     const pts=corners(head,lock,sprite,slot,shape?.quadSkewX??0);
     return [0,1,1,2,2,3,3,0].flatMap(i=>pts[i]);
@@ -76,7 +127,7 @@ window.HobunjiHairScaleCore=(function hairCore(){
     for(let step=0;step<=steps;step++){const t=step/steps;dab(from.x+(to.x-from.x)*t,from.y+(to.y-from.y)*t);}
     return mask;
   }
-  function generatePainted(head,fit,settings,palette,slot,masks,opaque){
+  function generatePainted(head,fit,settings,palette,slot,masks,opaque,settingsAt=null){
     const r=rng(settings.seed),out=[],n=MASK_SIZE;
     // Bin covered pixels by world-space spacing; choose one pixel per populated cell.
     // This guarantees even tiny or disconnected painted regions get a root.
@@ -93,7 +144,7 @@ window.HobunjiHairScaleCore=(function hairCore(){
       for(const bin of bins.values()){
         const [wx,wy]=bin[Math.floor(r()*bin.length)],x=(wx-head.center[0])/head.width,y=(wy-head.center[1])/head.height;
         if(Math.abs(x)>2||Math.abs(y)>2)throw Error('Head fit is too far from the painted patch. Reset the head fit.');
-        out.push({...makeLock(settings,palette,r,x,y),face});
+        out.push({...makeLock(settingsAt?settingsAt(y):settings,palette,r,x,y),face});
       }
     }
     return out;
@@ -153,14 +204,15 @@ window.HobunjiHairScaleCore=(function hairCore(){
   }
   function mesh(project,rects,getShell){
     const positions=[],uvs=[],indices=[],triangleLocks=[]; // Explicit triangle-to-lock mapping supports mixed topology.
-    const sprites=new Map(project.palette.map(s=>[s.id,s])),shapes=groupShapes(project);
+    const sprites=new Map(project.palette.map(s=>[s.id,s])),contexts=groupContexts(project);
     let inflated=0,flatFallbacks=0;
     const budget=window.HobunjiHairShell?.MAX_TRIANGLES??600000;
-    for(const [i,lock] of project.locks.entries()){
-      const sprite=sprites.get(lock.sprite),rect=rects[lock.sprite],shape=shapes.get(lock.group),base=positions.length/3;
-      if(!sprite||!rect)throw Error('Missing sprite '+lock.sprite);
+    for(const [i,authored] of project.locks.entries()){
+      const sprite=sprites.get(authored.sprite),rect=rects[authored.sprite],base=positions.length/3;
+      if(!sprite||!rect)throw Error('Missing sprite '+authored.sprite);
+      const {lock,shape}=effectiveGeometry(project.head,authored,sprite,contexts.get(authored.group));
       if(shape?.inflation>0&&!getShell)throw Error('Inflated hair requires source silhouette data.');
-      const shell=shellFor(lock,shape,getShell),transform=lockTransform(project.head,lock,sprite,project.slot,shape?.quadSkewX??0);
+      const shell=shellFor(lock,shape,getShell),transform=shellTransform(project.head,lock,sprite,project.slot,shape,shell);
       const push=(u,v,z=0)=>{positions.push(...transform(u,v,z));uvs.push(rect[0]+u*(rect[2]-rect[0]),1-(rect[1]+v*(rect[3]-rect[1])));};
       if(shell){
         if(indices.length/3+shell.indices.length/3>budget)throw Error('Hair exceeds '+budget.toLocaleString()+' triangles. Lower group mesh resolution or inflation.');
@@ -199,8 +251,9 @@ window.HobunjiHairScaleCore=(function hairCore(){
       for(const g of p.groups){
         if(!g||typeof g.id!=='string'||!g.id||g.id.length>128||groupIds.has(g.id)||typeof g.name!=='string'||!g.name.trim()||g.name.length>80)throw Error('Invalid lock group.');
         groupIds.add(g.id);
+        if(g.gradients!=null&&(typeof g.gradients!=='object'||Array.isArray(g.gradients)||Object.entries(g.gradients).some(([key,v])=>!Object.hasOwn(gradientRanges,key)||!num(v,-(gradientRanges[key][1]-gradientRanges[key][0]),gradientRanges[key][1]-gradientRanges[key][0]))))throw Error('Invalid group height gradients.');
         if(g.settings!=null){
-          const ranges={width:[.01,5],length:[.01,5],lift:[-75,85],flow:[-180,180],offset:[0,3],rootU:[0,1],rootV:[0,1],jitter:[0,.9],quadSkewX:[-1,1],inflation:[0,3],bulgeProfile:[.4,3],meshResolution:[8,32]};
+          const ranges={width:[.01,5],length:[.01,5],lift:[-75,85],flow:[-180,180],offset:[0,3],rootU:[0,1],rootV:[0,1],jitter:[0,.9],quadSkewX:[-1,1],inflation:[0,3],bulgeProfile:[.4,3],meshResolution:[8,32],baseWrap:[0,1]};
           if(typeof g.settings!=='object'||Array.isArray(g.settings)||Object.entries(g.settings).some(([key,v])=>!Object.hasOwn(ranges,key)||(!num(v,...ranges[key])||(key==='meshResolution'&&!Number.isInteger(v)))))throw Error('Invalid group settings.');
         }
       }
@@ -212,5 +265,5 @@ window.HobunjiHairScaleCore=(function hairCore(){
     for(const l of [...p.locks,...(p.stampTemplate||[])]){if(!l||(l.face!=null&&!facesFor(p.slot).includes(l.face))||!ids.has(l.sprite)||!num(l.x,-2,2)||!num(l.y,-2,2)||!num(l.width,.01,5)||!num(l.length,.01,5)||!num(l.lift,-75,85)||!num(l.flow,-180,180)||!num(l.offset,0,3)||typeof l.flip!=='boolean'||(l.group!=null&&(typeof l.group!=='string'||l.group.length>128))||(l.twin!=null&&typeof l.twin!=='boolean')||(l.rootU!=null&&!num(l.rootU,0,1))||(l.rootV!=null&&!num(l.rootV,0,1)))throw Error('Invalid lock transform.');}
     return p;
   }
-  return {LIMIT,groupSkews,groupShapes,shellDefaults,lockOutline,mirrorLock,rootOnHead,makeStamp,groupValue,editGroup,slots,facesFor,faceFor,MASK_SIZE,emptyMask,decodeMask,encodeMask,paintMask,generatePainted,defaults,wrap,clamp,rng,choose,basis,corners,surfaceCoordinates,makeLock,generate,mesh,validate};
+  return {LIMIT,groupSkews,groupShapes,groupContexts,effectiveGeometry,gradientRanges,heightWeight,jitterAtHeight,shellDefaults,lockOutline,mirrorLock,rootOnHead,makeStamp,groupValue,editGroup,slots,facesFor,faceFor,MASK_SIZE,emptyMask,decodeMask,encodeMask,paintMask,generatePainted,defaults,wrap,clamp,rng,choose,basis,corners,surfaceCoordinates,makeLock,generate,mesh,validate};
 })();

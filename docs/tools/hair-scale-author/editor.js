@@ -130,7 +130,7 @@ const fieldDefs=[['seed','Seed',0,4294967295,1],['spacing','Root spacing',.025,2
 function patchFields(){const el=$('patchFields');el.replaceChildren();for(const [key,label,min,max,step] of fieldDefs)number(el,label,settings[key],min,max,step,v=>settings[key]=key==='seed'?Math.round(v):v);}
 function headFields(){const el=$('headFields');el.replaceChildren();for(const [key,label] of [['width','Head width'],['height','Head height']])number(el,label,project.head[key],.05,5,.01,v=>{if(busy)return;checkpoint();project.head[key]=v;updateScalp();rebuild();});for(let i=0;i<3;i++)number(el,'Center '+['X','Y','Z'][i],project.head.center[i],-5,5,.01,v=>{if(busy)return;checkpoint();project.head.center[i]=v;updateScalp();rebuild();});}
 function paletteFields(){const el=$('palette');el.replaceChildren();for(const s of project.palette){const card=document.createElement('div');card.className='sprite';const im=new Image();im.src=atlas?.previews?.[s.id]||s.image;im.alt=s.name;im.title=activeProfile?'Body Color A preview':'Untinted source';const body=document.createElement('div');const title=document.createElement('strong');title.textContent=s.name;body.append(title);card.append(im,body);number(body,'Weight',s.weight,0,100,1,v=>{if(busy)return;checkpoint();s.weight=v;});for(const k of ['rootU','rootV'])number(body,k==='rootU'?'Root X':'Root Y',s[k],0,1,.01,v=>{if(busy)return;checkpoint();s[k]=v;rebuild();});const remove=button(body,'Remove',()=>{if(busy)return;if([...project.locks,...(project.stampTemplate||[])].some(l=>l.sprite===s.id)){status('Replace locks using this sprite before removing it.',true);return;}if(project.palette.length===1){status('Keep at least one sprite.',true);return;}checkpoint();project.palette=project.palette.filter(p=>p.id!==s.id);if(project.stampIds)project.stampIds=project.stampIds.filter(id=>id!==s.id);void refreshAtlas();});remove.disabled=false;el.append(card);}}
-const groupDefs=[['length','Length',.01,5,.01],['width','Width',.01,5,.01],['lift','Lift',-75,85,1],['flow','Flow',-180,180,1],['quadSkewX','Quad skew X',-1,1,.01],['inflation','Inflation',0,3,.01],['bulgeProfile','Bulge profile',.4,3,.05],['meshResolution','Mesh resolution',8,32,1],['offset','Depth',0,3,.005],['x','Root X (group position)',-2,2,.01],['y','Root Y (group position)',-2,2,.01],['rootU','Sprite anchor U',0,1,.01],['rootV','Sprite anchor V',0,1,.01],['jitter','New stamp variation',0,.9,.01]];
+const groupDefs=[['length','Length',.01,5,.01],['width','Width',.01,5,.01],['lift','Lift',-75,85,1],['flow','Flow',-180,180,1],['quadSkewX','Quad skew X',-1,1,.01],['inflation','Inflation',0,3,.01],['bulgeProfile','Bulge profile',.4,3,.05],['meshResolution','Mesh resolution',8,32,1],['baseWrap','Base wrap length',0,1,.01],['offset','Depth',0,3,.005],['x','Root X (group position)',-2,2,.01],['y','Root Y (group position)',-2,2,.01],['rootU','Sprite anchor U',0,1,.01],['rootV','Sprite anchor V',0,1,.01],['jitter','New stamp variation',0,.9,.01]];
 const groupId=()=> 'g-'+(globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));
 function normalizeGroups(){
   project.groups||=[];const known=new Set(project.groups.map(g=>g.id));
@@ -141,7 +141,7 @@ function normalizeGroups(){
 function activeGroup(){return project.groups?.find(g=>g.id===project.activeGroup);}
 function activeMembers(){return project.locks.filter(l=>l.group===project.activeGroup);}
 function activeIndices(){const out=[];project.locks.forEach((l,i)=>{if(l.group===project.activeGroup)out.push(i);});return out;}
-const shapeKeys=new Set(['quadSkewX','inflation','bulgeProfile','meshResolution']); // Group-only geometry settings do not rewrite lock records.
+const shapeKeys=new Set(['quadSkewX','inflation','bulgeProfile','meshResolution','baseWrap']); // Group-only geometry settings do not rewrite lock records.
 function groupSetting(g,members,key){
   if(key==='jitter')return g.settings?.jitter??settings.jitter;
   if(shapeKeys.has(key))return g.settings?.[key]??C.shellDefaults[key]??0;
@@ -184,7 +184,32 @@ function groupFields(){
       input.addEventListener('change',()=>{try{if(!changed&&Number.isFinite(input.valueAsNumber)&&Math.abs(input.valueAsNumber-groupSetting(activeGroup(),activeMembers(),key))>1e-6)apply(input.valueAsNumber,input);}catch(err){status(err.message,true);}end();});
       input.addEventListener('blur',end);
     }
-    row.append(name,range,num);host.append(row);
+    row.append(name,range,num);
+    // Height gradient is a separate, non-destructive group setting.
+    const gradientRow=document.createElement('div');gradientRow.className='height-gradient';
+    const gradientName=document.createElement('label');gradientName.textContent=key==='jitter'?'Height gradient (new stamps)':'Height gradient';
+    const gr=document.createElement('input'),gn=document.createElement('input'),span=max-min;
+    gr.type='range';gn.type='number';gr.setAttribute('aria-label',label+' height gradient');gn.setAttribute('aria-label',label+' height gradient value');
+    for(const input of [gr,gn]){input.min=-span;input.max=span;input.step=step;input.dataset.empty='false';input.value=display(group.gradients?.[key]??0);}
+    let gradientChanged=false;
+    function gradientInput(input){
+      if(busy||!Number.isFinite(input.valueAsNumber))return;
+      const v=C.clamp(input.valueAsNumber,-span,span),g=activeGroup();
+      if(!gradientChanged){if(v===(g.gradients?.[key]??0))return;checkpoint();gradientChanged=true;}
+      g.gradients||={};g.gradients[key]=v;
+      if(input!==gr)gr.value=display(v);if(input!==gn)gn.value=display(v);
+      if(key!=='jitter')queueLiveRebuild();
+    }
+    function gradientEnd(){
+      gradientChanged=false;const v=activeGroup().gradients?.[key]??0;gr.value=gn.value=display(v);
+      if(liveRebuild){cancelAnimationFrame(liveRebuild);liveRebuild=0;rebuild();}
+    }
+    for(const input of [gr,gn]){
+      input.addEventListener('input',()=>gradientInput(input));
+      input.addEventListener('change',()=>{gradientInput(input);gradientEnd();});
+      input.addEventListener('blur',gradientEnd);
+    }
+    gradientRow.append(gradientName,gr,gn);row.append(gradientRow);host.append(row);
   }
   buttons();
 }
@@ -226,8 +251,8 @@ function select(i){
   else setSelection(indices);refreshSelection();
 }
 function updateOutline(){
-  dispose(outline);outline=null;const segments=[],sprites=new Map(project.palette.map(s=>[s.id,s])),shapes=C.groupShapes(project);
-  for(const i of selection){const l=project.locks[i],s=l&&sprites.get(l.sprite);if(!s)continue;for(const v of C.lockOutline(project.head,l,s,project.slot,shapes.get(l.group),getShell))segments.push(v);}
+  dispose(outline);outline=null;const segments=[],sprites=new Map(project.palette.map(s=>[s.id,s])),contexts=C.groupContexts(project);
+  for(const i of selection){const l=project.locks[i],s=l&&sprites.get(l.sprite);if(!s)continue;const effective=C.effectiveGeometry(project.head,l,s,contexts.get(l.group));for(const v of C.lockOutline(project.head,effective.lock,s,project.slot,effective.shape,getShell))segments.push(v);}
   if(segments.length){const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(segments,3));outline=new T.LineSegments(geo,new T.LineBasicMaterial({color:0x7edaff,depthTest:false}));outline.renderOrder=10;mount.add(outline);}
   schedule();
 }
@@ -252,7 +277,7 @@ function rebuild(){
 }
 async function refreshAtlas(){setBusy(true);try{const entries=project.palette.slice(),size=256,pad=3,cols=Math.ceil(Math.sqrt(entries.length)),rows=Math.ceil(entries.length/cols),c=canvas(cols*size,rows*size),ctx=c.getContext('2d'),next=Object.create(null);const images=await Promise.all(entries.map(s=>decode(s.image)));for(let i=0;i<entries.length;i++){const x=(i%cols)*size+pad,y=Math.floor(i/cols)*size+pad,w=size-2*pad;ctx.drawImage(images[i],x,y,w,w);next[entries[i].id]=[x/c.width,y/c.height,(x+w)/c.width,(y+w)/c.height];}const preview=canvas(c.width,c.height),px=preview.getContext('2d'),previews=Object.create(null),surfaceApi=window.HobunjiSpritePngSurface;for(let i=0;i<entries.length;i++){const sprite=entries[i],im=images[i],x=(i%cols)*size+pad,y=Math.floor(i/cols)*size+pad,w=size-2*pad;const tinted=activeProfile?.bodyColors?.A&&window.getBodyTintedCanvas?window.getBodyTintedCanvas(im,spriteKey(sprite),activeProfile.bodyColors.A,activeProfile.fighter?.speciesId||'', 'A'):im;px.drawImage(tinted,x,y,w,w);const thumb=canvas(64,64);thumb.getContext('2d').drawImage(tinted,0,0,64,64);previews[sprite.id]=thumb.toDataURL('image/png');}if(!surfaceApi?.makeCanvasTexture)throw Error('Native sprite texture API unavailable.');const texture=surfaceApi.makeCanvasTexture(T,preview,'hair_scale_body_A_atlas');const old=atlas,shellSources=new Map();for(let i=0;i<entries.length;i++){const sprite=entries[i],prior=old?.shellSources?.get(sprite.id);if(prior?.image===sprite.image){shellSources.set(sprite.id,prior);continue;}const im=images[i],ratio=Math.min(1,128/Math.max(im.naturalWidth,im.naturalHeight)),source=canvas(Math.max(1,Math.round(im.naturalWidth*ratio)),Math.max(1,Math.round(im.naturalHeight*ratio))),sx=source.getContext('2d');sx.drawImage(im,0,0,source.width,source.height);shellSources.set(sprite.id,{image:sprite.image,get:Shell.cache(sx.getImageData(0,0,source.width,source.height))});}atlas={canvas:c,texture,previews,shellSources,pixels:ctx.getImageData(0,0,c.width,c.height)};rects=next;rebuild();old?.texture.dispose();paletteFields();refreshSelection();status('Ready.');}catch(e){status('Atlas failed: '+e.message,true);}finally{setBusy(false);}}
 async function restore(p){const old=project;project=p;project.masks||={};normalizeGroups();setSelection([]);$('name').value=p.name;$('slot').value=p.slot;syncPaintFace();if(painting())faceView(paintFace);headFields();updateScalp();if(avatar&&old.slot!==p.slot){await loadAvatar(false);return;}const sameImages=old.palette.length===p.palette.length&&old.palette.every((sprite,i)=>sprite.id===p.palette[i].id&&sprite.image===p.palette[i].image);if(!atlas||!sameImages)await refreshAtlas();else{rebuild();paletteFields();refreshSelection();}}
-function generate(replace){if(busy)return;try{finishStroke();if(!headFit)throw Error('Load an avatar before generating.');const locks=C.generatePainted(project.head,headFit,settings,project.palette,project.slot,project.masks,opaque);if(!locks.length)throw Error('Paint a patch on the allowed head surface first.');if(!replace&&project.locks.length+locks.length>C.LIMIT)throw Error('Too many locks.');checkpoint();const grouped=locks.map(l=>({...l,group:project.activeGroup}));project.locks=replace?grouped:project.locks.concat(grouped);setSelection(activeIndices());rebuild();refreshSelection();status('Generated '+locks.length+' locks from painted head patches.');}catch(e){status(e.message,true);}}
+function generate(replace){if(busy)return;try{finishStroke();if(!headFit)throw Error('Load an avatar before generating.');const g=activeGroup(),members=replace?[]:activeMembers(),n=C.MASK_SIZE;let min=Infinity,max=-Infinity;for(const l of members){min=Math.min(min,l.y);max=Math.max(max,l.y);}for(const face of C.facesFor(project.slot)){const mask=project.masks?.[face],alpha=opaque[face];if(!mask||!alpha)continue;for(let i=0;i<mask.length;i++)if(mask[i]==='1'&&alpha[i]){const y=((.5-(Math.floor(i/n)+.5)/n)*headFit.height-project.head.center[1])/project.head.height;min=Math.min(min,y);max=Math.max(max,y);}}const generatedSettings={...settings};for(const key of ['width','length','lift','flow','offset','jitter'])generatedSettings[key]=g.settings?.[key]??settings[key];const locks=C.generatePainted(project.head,headFit,generatedSettings,project.palette,project.slot,project.masks,opaque,y=>C.jitterAtHeight(generatedSettings,g.gradients?.jitter,y,min,max));if(!locks.length)throw Error('Paint a patch on the allowed head surface first.');if(!replace&&project.locks.length+locks.length>C.LIMIT)throw Error('Too many locks.');checkpoint();const grouped=locks.map(l=>({...l,group:project.activeGroup,...(g.settings?.rootU!=null?{rootU:g.settings.rootU}:{}),...(g.settings?.rootV!=null?{rootV:g.settings.rootV}:{})}));project.locks=replace?grouped:project.locks.concat(grouped);setSelection(activeIndices());rebuild();refreshSelection();status('Generated '+locks.length+' locks from painted head patches.');}catch(e){status(e.message,true);}}
 $('append').onclick=()=>generate(false);$('replace').onclick=()=>generate(true);
 $('lockIndex').onchange=()=>select(Number($('lockIndex').value));
 $('duplicate').onclick=()=>{if(busy||!selection.size||project.locks.length+selection.size>C.LIMIT)return;checkpoint();const start=project.locks.length;for(const i of selection){const l=copy(project.locks[i]);l.x=C.clamp(l.x+(l.twin?-.06:.06),-2,2);project.locks.push(l);}setSelection(Array.from({length:project.locks.length-start},(_,i)=>start+i));rebuild();refreshSelection();};
@@ -329,7 +354,9 @@ view.addEventListener('pointerup',e=>{
   try{
     const g=activeGroup(),members=activeMembers(),stampSettings={...settings};
     for(const key of ['width','length','lift','flow','offset','jitter'])stampSettings[key]=g.settings?.[key]??groupSetting(g,members,key);
-    const locks=C.makeStamp({head:project.head,fit:headFit,settings:stampSettings,palette:project.palette,slot:project.slot,face:paintFace,x:coords.x,y:coords.y,symmetric:$('stampSymmetry').checked,seed:(settings.seed+stampCounter++)>>>0,group:g.id,opaque});
+    const low=Math.min(coords.y,...members.map(l=>l.y)),high=Math.max(coords.y,...members.map(l=>l.y));
+    const variedSettings=C.jitterAtHeight(stampSettings,g.gradients?.jitter,coords.y,low,high);
+    const locks=C.makeStamp({head:project.head,fit:headFit,settings:variedSettings,palette:project.palette,slot:project.slot,face:paintFace,x:coords.x,y:coords.y,symmetric:$('stampSymmetry').checked,seed:(settings.seed+stampCounter++)>>>0,group:g.id,opaque});
     for(const l of locks)for(const key of ['rootU','rootV'])if(g.settings?.[key]!=null)l[key]=g.settings[key];
     if(project.locks.length+locks.length>C.LIMIT)throw Error('Lock limit reached.');
     checkpoint();g.settings||={};for(const key of ['width','length','lift','flow','offset','jitter'])g.settings[key]??=stampSettings[key];project.locks.push(...locks);setSelection(activeIndices());rebuild();refreshSelection();
