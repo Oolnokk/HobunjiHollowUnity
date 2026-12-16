@@ -39,14 +39,21 @@ window.HobunjiHairShell=(function shellModule(){
     }
     const seam=[],boundary=new Set();
     for(const {a,b,count} of edges.values())if(count===1){seam.push(a,b);boundary.add(a);boundary.add(b);}
-    // A coarse clipped triangle can have three seam vertices. Insert an interior
-    // centroid so the front and rear are never coincident triangles.
+    // A chord between two seam vertices must not be shared by both sheets:
+    // split every such interior edge, and fan affected triangles around an
+    // interior centroid. Otherwise a thin strip could have a four-face edge.
+    const chordMidpoints=new Map(),edgeKey=(a,b)=>a<b?a+':'+b:b+':'+a;
+    for(const {a,b,count} of edges.values())if(count===2&&boundary.has(a)&&boundary.has(b)){
+      const m=points.length;points.push([(points[a][0]+points[b][0])/2,(points[a][1]+points[b][1])/2]);chordMidpoints.set(edgeKey(a,b),m);
+    }
     const refined=[];
     for(let i=0;i<triangles.length;i+=3){
-      const a=triangles[i],b=triangles[i+1],c=triangles[i+2];
-      if(boundary.has(a)&&boundary.has(b)&&boundary.has(c)){
-        const m=points.length;points.push([(points[a][0]+points[b][0]+points[c][0])/3,(points[a][1]+points[b][1]+points[c][1])/3]);refined.push(a,b,m,b,c,m,c,a,m);
-      }else refined.push(a,b,c);
+      const ids=triangles.slice(i,i+3),polygon=[];
+      for(let k=0;k<3;k++){const a=ids[k],b=ids[(k+1)%3];polygon.push(a);const m=chordMidpoints.get(edgeKey(a,b));if(m!=null)polygon.push(m);}
+      if(polygon.length>3||ids.every(id=>boundary.has(id))){
+        const m=points.length;points.push([ids.reduce((sum,id)=>sum+points[id][0],0)/3,ids.reduce((sum,id)=>sum+points[id][1],0)/3]);
+        for(let k=0;k<polygon.length;k++)refined.push(polygon[k],polygon[(k+1)%polygon.length],m);
+      }else refined.push(...ids);
     }
     const distances=points.map(([u,v],i)=>{
       if(boundary.has(i))return 0;
