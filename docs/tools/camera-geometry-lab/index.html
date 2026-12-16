@@ -5,6 +5,15 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <script defer src="../../js/tap-reliability.js?v=20261010a"></script>
 <title>Hobunji Camera Geometry Lab</title>
+<script>
+// Capture script-load and parse failures before the runtime modules execute.
+window.addEventListener("error",function(event){
+  var message=event.message||(event.target&&event.target.src?"Failed to load "+event.target.src:"");
+  if(!message)return;
+  var show=function(){var node=document.getElementById("status");if(node)node.textContent="Runtime error: "+message;};
+  if(document.getElementById("status"))show();else document.addEventListener("DOMContentLoaded",show,{once:true});
+},true);
+</script>
 <link rel="stylesheet" href="style.css?v=20261214lab2">
 <!-- The game's own bundled three.js (window.THREE with GLTFLoader and the r128 compatibility layer). -->
 <script src="../../vendor/three/three.global.min.js?v=20261206singlePass1"></script>
@@ -20,6 +29,9 @@
 <script src="../../js/character-spine.js?v=20261202rigSpine1"></script>
 <script src="../../js/png-plane-avatar.js?v=20261212overwearHand1"></script>
 <script src="../../js/character-dimensions.js?v=20261126neckAudit2"></script>
+<script src="../../js/species-pose-scaling.js?v=20261213hrefrad1"></script>
+<script src="../../js/tool-world-upright.js?v=20261114torchTipMinusY1"></script>
+<script src="../../js/combat/shared-attack-pose.js?v=20261215bowShoulderAudit3"></script>
 <!-- The game's hand/rig script list, in the order js/held-action-animations.js loads it (includes the authored-rig snapshot bootstrap). -->
 <script src="../../config/hand-model-profiles.js?v=20260919handreview1"></script>
 <script src="../../config/hand-shoulder-points.js?v=20260818b"></script>
@@ -29,18 +41,18 @@
 <script src="../../js/hand-tool-grip-authored-overrides.js?v=20261022hbc21c80"></script>
 <script src="../../js/dual-wield-weapon-visuals.js?v=20261214h03f9b09"></script>
 <script src="../../js/hand-grip-modes.js?v=20261214h06a27ff"></script>
-<script src="../../js/hand-shoulder-pose-runtime.js?v=20261215bowShoulderAudit3"></script>
+<script src="../../js/hand-shoulder-pose-runtime.js?v=20261215stanceAudit2"></script>
 <script src="../../js/portrait-arm-cloud-mask.js?v=20261005h2d40d1a"></script>
 <script src="../../js/portrait-hand-shoulder-scan.js?v=20260818c"></script>
 <script src="../../js/portrait-hand-shoulder-scan-species.js?v=20260818a"></script>
-<script src="../../js/overwear-hand-occlusion.js?v=20261214h099d9f8"></script>
-<script src="../../js/camera-relative-hand-geometry.js?v=20261215kenkariSwitch1"></script>
+<script src="../../js/overwear-hand-occlusion.js?v=20261215fragmentMask1"></script>
+<script src="../../js/camera-relative-hand-geometry.js?v=20261215isolateWing4"></script>
 <script src="../../js/procedural-hand-attachments.js?v=20261215h1997840"></script>
-<script src="../../js/procedural-hand-outline-parity.js?v=20261214camGeo1"></script>
+<script src="../../js/procedural-hand-outline-parity.js?v=20261215bicepRebase3"></script>
 <script src="../../js/attachment-rig-latest-authored-snapshot.js?v=20261215grehlrMoot1"></script>
 <script src="../../js/procedural-hand-scale-free-world.js?v=20261213h0746dc8"></script>
 <script src="../../js/rig-transform-layers.js?v=20261215bowShoulderAudit3"></script>
-<script src="../../js/procedural-hand-shoulder-aim.js?v=20261215bowShoulderAudit3"></script>
+<script src="../../js/procedural-hand-shoulder-aim.js?v=20261215isolateWing4"></script>
 <script src="../../js/procedural-hand-frame-driver.js?v=20261215bowShoulderAudit3"></script>
 <script src="../../js/leg-bones.js?v=20261013hb53d07e"></script>
 <script src="../../js/procedural-leg-animation.js?v=20261213shinAngleAudit2"></script>
@@ -59,6 +71,10 @@
     <div class="field"><label for="overwear">Overwear</label><select id="overwear"></select></div>
     <div class="field"><label for="pauldron">Pauldrons</label><select id="pauldron"></select></div>
     <div class="field"><label for="torso">Torso clothing</label><select id="torso"></select></div>
+    <div class="field"><label for="labStance">Stance preview</label><select id="labStance"></select></div>
+    <div class="field"><label for="labStanceTool">Held weapon / tool</label><select id="labStanceTool"></select></div>
+    <label class="small"><input type="checkbox" id="labHideWeapon"> Hide weapon sprite (keep grip)</label>
+    <div id="labStanceStatus" class="small" role="status">Loading authored stances…</div>
     <div id="status" class="small" role="status" aria-live="polite">Loading runtime…</div>
     <section id="cameraGeometryLab" class="camera-geometry-lab"></section>
   </aside>
@@ -67,7 +83,8 @@
     <div class="small">Drag to orbit, scroll to zoom.</div>
   </main>
 </div>
-<script src="camera-geometry-lab.js?v=20261214lab4"></script>
-<script src="app.js?v=20261214lab2"></script>
+<script src="camera-geometry-lab.js?v=20261215stencilRestore1"></script>
+<script src="stance-preview.js?v=20261215stanceAudit2"></script>
+<script src="app.js?v=20261215stanceAudit2"></script>
 </body>
 </html>

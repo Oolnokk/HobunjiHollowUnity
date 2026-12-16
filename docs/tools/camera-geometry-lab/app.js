@@ -11,7 +11,10 @@
   const NONE={id:'none',label:'None',tintSlot:null,layers:[]};
 
   const THREE=window.THREE;
-  if(!THREE||!window.NpcAvatarPreview||!window.PNGPlaneAvatar||!window.ProceduralHandAttachments){status('Runtime modules failed to load. Reload the page.');return;}
+  const required=['THREE','NpcAvatarPreview','PNGPlaneAvatar','ProceduralHandAttachments','HobunjiCameraGeometryLab','HobunjiGeometryStancePreview','SharedAttackPose','HobunjiSpeciesPoseScale','HobunjiHandToolGrips']; // Report missing scripts before constructing the scene.
+  const missing=required.filter(name=>!window[name]);
+  if(missing.length){status('Runtime failed to load: '+missing.join(', ')+'. Reload the page.');return;}
+  status('Starting WebGL renderer…');
 
   // --- Scene. The orbit state object is the contract camera-geometry-lab.js reads: group, camera, rotX/rotY, drag,
   // avatarModel and rigRoot. ---
@@ -37,13 +40,16 @@
   const endDrag=e=>{three.drag=null;if(e?.pointerId!=null&&canvas.hasPointerCapture?.(e.pointerId))canvas.releasePointerCapture(e.pointerId);};
   canvas.addEventListener('pointerup',endDrag);canvas.addEventListener('pointercancel',endDrag);
   canvas.addEventListener('wheel',e=>{three.zoom=Math.max(1.1,Math.min(8,three.zoom+Math.sign(e.deltaY)*.2));frame(false);e.preventDefault();},{passive:false});
-  const lab=window.HobunjiCameraGeometryLab.mount({THREE,three,host:$('cameraGeometryLab')}); // The lab owns group rotation (with the game's facing deadzone).
+  const stancePreview=window.HobunjiGeometryStancePreview.create({THREE,docs,stanceSelect:$('labStance'),toolSelect:$('labStanceTool'),status:$('labStanceStatus'),hideWeapon:$('labHideWeapon')}); // Own the weapon, never write socket poses directly.
+  void stancePreview.init();
+  const lab=window.HobunjiCameraGeometryLab.mount({THREE,three,host:$('cameraGeometryLab'),renderer,scene}); // The lab owns group rotation (with the game's facing deadzone).
+  lab.stancePreview=stancePreview; // Live diagnostic access for browser smoke.
   // The game's frame order: facing, then the pre-render checkpoint (the hand driver's one pose solve, which its render-time
   // sentinel then reuses instead of re-solving), then lab experiments on that solved pose, then the draw.
   const scheduler=window.RuntimeFrameScheduler;
-  const draw=()=>renderer.render(scene,camera),checkpoint=()=>scheduler.checkpoint('pre-render');
+  const draw=()=>renderer.render(scene,camera),checkpoint=()=>{stancePreview.update();scheduler?.checkpoint?.('pre-render');};
   if(scheduler?.setFrameDriver)scheduler.setFrameDriver(frame=>lab.render(frame.timestamp,draw,checkpoint));
-  else (function loop(now){requestAnimationFrame(loop);lab.render(now,draw);})(performance.now());
+  else (function loop(now){requestAnimationFrame(loop);lab.render(now,draw,checkpoint);})(performance.now());
 
   // --- Runtime data: the game's cosmetics catalog and species list. ---
   status('Loading portrait configuration…');
@@ -55,7 +61,8 @@
     ]);
   }catch(error){status('Could not load game data: '+(error?.message||error));return;}
   if(document.readyState==='loading')await new Promise(resolve=>addEventListener('DOMContentLoaded',resolve,{once:true})); // The rig bootstrap applies the authored snapshot (portrait placement/scale, limbs) then.
-  await window.HobunjiLatestAuthoredRigReady;
+  status('Loading authored rig profiles…');
+  await Promise.all([window.HobunjiLatestAuthoredRigReady,window.HobunjiSpeciesPoseScale?.ready,window.HobunjiCharacterDimensions?.ready]);
   const optionCache=cosmetics.optionCache;
   const pauldrons=[...new Set(optionCache.values())].filter(o=>o?.slot==='pauldron');
   const garmentName=o=>o.id==='none'?'None':(o.label||o.id)+(o.label&&o.label!==o.id?' ('+o.id+')':''); // Species variants share labels; the id tells them apart.
@@ -84,10 +91,11 @@
     return {npc,profile};
   }
   function dispose(){
+    stancePreview.unbind();
     try{three.feet?.dispose?.();}catch{}
     if(three.avatarModel)try{window.PNGPlaneAvatar.disposeAvatarModel?.(three.avatarModel);}catch{}
     three.rigRoot?.traverse?.(o=>{o.geometry?.dispose?.();for(const m of [].concat(o.material||[])){m?.map?.dispose?.();m?.dispose?.();}});
-    three.rigRoot?.parent?.remove(three.rigRoot);
+    three.stanceFrame?.removeFromParent();three.stanceFrame=null;
     three.rigRoot=three.avatarModel=three.feet=null;
   }
   let framed=null;
@@ -130,9 +138,11 @@
       const feet=window.ProceduralLegAnimation?.attach?.(THREE,rig,{speciesId,gender,bodyColors:profile.bodyColors||npc.appearance.bodyColors,modelWidth,modelHeight,
         handAttachY:model.userData.handAttachY,name:'CameraGeometryLabFeet',profile,portraitSize:front.width})||null;
       feet?.update?.(0,0,false,null);
-      group.add(rig);three.rigRoot=rig;three.avatarModel=model;three.feet=feet;
+      const stanceFrame=new THREE.Group();stanceFrame.name='GeometryLabStanceFrame'; // Unscaled weapon/body-yaw parent, matching the attack editor.
+      stanceFrame.add(rig);group.add(stanceFrame);three.stanceFrame=stanceFrame;three.rigRoot=rig;three.avatarModel=model;three.feet=feet;
       const scale=window.HobunjiCharacterRigScale?.scaleFor?.(speciesId,gender)||null;
       window.HobunjiCharacterRigScale?.applyToParent?.(rig,speciesId,gender,scale,0);
+      stancePreview.bind(model,rig,stanceFrame,speciesId,gender);
       window.ProceduralHandFrameDriver?.syncNow?.();
       rig.updateMatrixWorld(true);frame(true);
       status(`${speciesId} ${gender} ready${model.userData.proceduralHandRig?'':' (hands loading…)'}.`);
@@ -144,4 +154,8 @@
   }
   for(const select of [E.species,E.gender,E.overwear,E.pauldron,E.torso])select.addEventListener('change',rebuild);
   rebuild();
-})();
+})().catch(error=>{
+  const status=document.getElementById('status');
+  if(status)status.textContent='Runtime startup failed: '+(error?.message||String(error));
+  console.error(error);
+});

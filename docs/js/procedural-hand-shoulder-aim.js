@@ -208,6 +208,15 @@
       return snap?.valid && out ? out.copy(snap.shoulder) : null;
     };
 
+    // Dimensionless length of the last solved retracting parrot bicep. Read by
+    // camera-relative geometry without allocating a debug snapshot or re-solving IK.
+    rig.retractingBicepRatio = side => {
+      const snap = aimDebugSnapshotBySide[side];
+      if (!snap?.valid || snap.aimedAxis !== 'palm-to-cap' ||
+          !Number.isFinite(snap.upperArmLength) || !(snap.forearmLength > 0)) return null;
+      return snap.upperArmLength / snap.forearmLength;
+    };
+
     function aimDebugForSide(side) {
       const snap = aimDebugSnapshotBySide[side];
       if (!snap.valid) return debugBySide[side];

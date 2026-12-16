@@ -313,6 +313,9 @@
     if (editor?.currentWeights) return normalize(editor.currentWeights(), IDLE);
     const freeLeft = side === 'left' && !handAttached; // Only a free offhand may use the gameplay idle fallback.
     const owned = avatarRoot?.userData; // NPC bow rigs use their own action clock, never the player's ranged action.
+    if (owned?.proceduralHandToolHolder?.parent && owned.proceduralHandPreviewStance) {
+      return applyLeftIdleRule(freeLeft, owned.proceduralHandToolKey, normalize(owned.proceduralHandPreviewStance.shoulderAim, IDLE));
+    }
     if (owned?.proceduralHandGripContext === 'ranged' && isSingleHandBow(owned.proceduralHandToolKey)) {
       const itemKey = owned.proceduralHandToolKey;
       return rangedWeights(freeLeft, owned.proceduralHandRangedAction || null, itemKey) || restingBowWeights(freeLeft, itemKey);
@@ -371,6 +374,9 @@
     if (instrument) return elbowAt(instrument.progress, instrument.action,
       instrument.action.poses, instrument.action.sequence, side); // Authored plucking/flute elbow targets drive the same timeline as the holder and right hand.
     const owned = avatarRoot?.userData;
+    if (owned?.proceduralHandToolHolder?.parent && owned.proceduralHandPreviewStance) {
+      return elbowPointFromPose(owned.proceduralHandPreviewStance, side);
+    }
     if (owned?.proceduralHandGripContext === 'ranged' && isSingleHandBow(owned.proceduralHandToolKey)) {
       const key = owned.proceduralHandToolKey; // The bow's own timeline owns both its hinges and elbow offsets.
       const action = owned.proceduralHandRangedAction;

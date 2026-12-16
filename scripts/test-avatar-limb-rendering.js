@@ -24,15 +24,16 @@ function mesh(name) {
 function group(children) {
   return { children, getObjectByName(name) { return children.find(child => child.name === name) || null; }, traverse(fn) { children.forEach(child => child.traverse(fn)); } };
 }
-function loadParity(kind, rig) {
+function loadParity(kind, rig, esm = false) {
   let now = 0; // Simulated clock can exceed the former foot-model polling deadline.
   const registered = new Set(); // Tracks the exact meshes enrolled in water occlusion.
-  const window = { THREE: { Matrix4, BackSide: 1 }, performance: { now: () => now },
+  const three = { Matrix4, BackSide: 1 }; // Module import used by the standalone editor.
+  const window = { THREE: esm ? undefined : three, performance: { now: () => now },
     HeldObjectRenderOrder: { installed: true, markHeldPlane: () => true, markWaterOccludedMesh: child => registered.add(child) },
     setTimeout() {}, [kind === 'hand' ? 'ProceduralHandAttachments' : 'ProceduralLegAnimation']: { attach: () => rig } };
   const context = vm.createContext({ window, performance: window.performance }); // Matches browser global clock access.
   vm.runInContext(read(`docs/js/procedural-${kind === 'hand' ? 'hand' : 'feet'}-outline-parity.js`), context);
-  window[kind === 'hand' ? 'ProceduralHandAttachments' : 'ProceduralLegAnimation'].attach();
+  window[kind === 'hand' ? 'ProceduralHandAttachments' : 'ProceduralLegAnimation'].attach(three);
   return { window, registered, setTime(value) { now = value; } };
 }
 function draw(child, scene, camera, material) {
@@ -44,6 +45,18 @@ function draw(child, scene, camera, material) {
 const hand = mesh('left_hand_visual'); // A real hand draw captured by the parity adapter.
 const hands = loadParity('hand', { group: group([hand]), getDebug: () => ({}), dispose() {} });
 assert(hand.layers.mask & (1 << 1), 'procedural hand is registered for the shell outline layer'); // Exercises the production attach wrapper.
+// The animation editor imports Three.js as ESM, not window.THREE. Its real visible
+// draw must still call the shared camera geometry module and restore the matrix.
+const esmHand = mesh('editor_hand');
+const esmParity = loadParity('hand', { group: group([esmHand]), getDebug: () => ({}), dispose() {} }, true);
+let tiltCalls = 0, restoreCalls = 0; // Observe the actual visible-draw hook.
+esmParity.window.HobunjiCameraRelativeHandGeometry = {
+  beforeHandDraw() { tiltCalls++; return true; },
+  afterHandDraw() { restoreCalls++; }
+};
+draw(esmHand, {}, {}, { colorWrite: true })();
+assert.equal(tiltCalls, 1, 'ESM editor draws execute the same camera geometry hook as gameplay');
+assert.equal(restoreCalls, 1, 'ESM editor restores the same hand draw');
 const camera = { isPerspectiveCamera: true, matrixWorldInverse: new Matrix4() }; // Looking down negative Z.
 const screenMask = { userData: { hobunjiScreenOutlineMask: true }, polygonOffset: false }; // Production screen-mask marker, not an expanded shell.
 const shell = { isShaderMaterial: true, side: 1, uniforms: { uThickness: { value: 0.006 } }, userData:{hobunjiGeneratedShellOutline:true} }; // Shared outline material also used by other world meshes.

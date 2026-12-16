@@ -160,6 +160,16 @@ canvas{display:block;width:100%;height:100%}
     </div>
     <div class="field"><div class="compactGrid"><button type="button" id="avatarRandomOutfit" class="secondary">🎲 Random outfit</button><button type="button" id="avatarDefaultOutfit" class="secondary">Default outfit</button></div>
       <div class="help" id="avatarOutfitStatus">Default preview outfit. Random outfits use only clothing the player can obtain and wear in game (shop, smithing, Boney's kasa, the Five Blossom Crown, bandit facewraps), with shop dyes.</div></div>
+    <div class="field" id="kenkariGeometryPreview" hidden>
+      <label for="kenkariGeometryMode">Kenkari geometry preview</label>
+      <select id="kenkariGeometryMode">
+        <option value="overwear">Game behavior (overwear)</option>
+        <option value="band">Show whole-wing geometry</option>
+        <option value="off">Original geometry (comparison)</option>
+      </select>
+      <div class="help">Orbit the camera to inspect the shared runtime effect. Whole-wing mode shows it without clothing; the bicep threshold still applies independently to each hand. Preview only.</div>
+      <div class="help" id="kenkariGeometryStatus" aria-live="off">Waiting for the hand rig…</div>
+    </div>
     <div class="field"><button type="button" id="toggleLegBones" class="secondary" aria-pressed="false">🦴 Show leg bones</button>
       <div class="help">Draws hip → knee → ankle for each leg. Under a body sink the legs separate into a front and a back leg; the leg on the side away from the body yaw's turn leads.</div></div>
     <div class="help">The selected Action owns the animation being edited. The sprite selector is only a visual preview choice for actions that can be performed with more than one weapon. Species/gender changes only the preview transform and never rewrite authored pose values.</div>
@@ -370,7 +380,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/rig-transform-dump.js?v=20261029rigdump1"></script>
 <script src="../../js/held-ground-pose.js?v=20261210hdddcfe7"></script>
 <script src="../../js/weapon-geometry-author.js?v=20261127h5626b5b"></script>
-<script src="../../js/held-action-animations.js?v=20261215bowShoulderAudit3"></script>
+<script src="../../js/held-action-animations.js?v=20261215stanceAudit2"></script>
 <script src="../../js/kurraya-instrument.js?v=20261127idleMainMerge1"></script>
 <!-- Shared attack-pose math (window.SharedAttackPose): the SAME timeline, rest poses and mirroring rule the game plays for the player and every enemy. -->
 <script src="../../config/portrait-mouth-points.js?v=20261025mouth1"></script>
@@ -390,6 +400,12 @@ import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 window.HeldGroundPose?.configurePreview?.(THREE); // Same solver as the game, with the editor's actual grid floor.
 
 const $ = id => document.getElementById(id);
+$('kenkariGeometryMode').addEventListener('change', () => {
+  const mode = $('kenkariGeometryMode').value; // Local visualization only; never persisted in animation data.
+  window.HobunjiCameraRelativeHandGeometry?.configure({ enabled: mode !== 'off', wing: { mode: mode === 'band' ? 'band' : 'overwear' } });
+  updateKenkariGeometryStatus(performance.now(), true);
+});
+
 const logLines = [];
 function logDebug(msg){ const line = `[${new Date().toLocaleTimeString()}] ${msg}`; logLines.unshift(line); if(logLines.length>180)logLines.pop(); $('logBody').innerHTML = logLines.map(l=>`<div class="logLine">${escapeHtml(l).replace(/fallback/gi, m => `<span style="color:#f87171;font-weight:bold">${m}</span>`)}</div>`).join(''); console.log(line); }
 function setDebug(msg){ $('debug').textContent = msg || ''; }
@@ -919,6 +935,28 @@ function shoulderRestPreviewSnapshot() {
   return currentActionId === 'heavy_idle' && anim?.poses?.neutral?.shoulderRested === true && !anim.headRelative
     ? window.SharedAttackPose?.shoulderRestSnapshot?.() ?? null : null;
 }
+// Display the real runtime state, throttled to avoid allocating rig debug snapshots on every draw.
+let nextKenkariGeometryStatus = 0; // Next permitted mobile diagnostic refresh.
+function updateKenkariGeometryStatus(now, force = false) {
+  const panel = $('kenkariGeometryPreview');
+  const relevant = currentSpeciesId === 'kenkari' || currentSpeciesId === 'rakakoan';
+  panel.hidden = !relevant;
+  if (!relevant || (!force && now < nextKenkariGeometryStatus)) return;
+  nextKenkariGeometryStatus = now + 200;
+  const api = window.HobunjiCameraRelativeHandGeometry;
+  const handRig = avatarModel?.userData?.proceduralHandRig;
+  const d = handRig?.getDebug?.()?.cameraGeometry;
+  const status = $('kenkariGeometryStatus');
+  if (!api || !d) { status.textContent = api ? 'Waiting for the hand rig…' : 'Camera geometry runtime unavailable'; return; }
+  const settings = api.getSettings();
+  const sideLabel = side => {
+    const ratio = d.retractingBicepRatio?.[side];
+    const length = Number.isFinite(ratio) ? (100 * ratio).toFixed(1) + '%' : 'pending';
+    return side + ': ' + length + ' bicep · ' + (!settings.enabled ? 'off' : d.bicepSuppressed?.[side] ? 'bypassed' : 'eligible') + ' · tilt ' + (d.tilt?.[side] ?? 0) + '°';
+  };
+  status.textContent = sideLabel('left') + ' | ' + sideLabel('right') + ' | threshold ' + (100 * settings.bicepThresholdRatio).toFixed(0) + '% · wing meshes ' + d.wings + ' · overwear ' + d.status;
+}
+
 function refreshPreviewDebug() {
   const shoulder = shoulderRestPreviewSnapshot(); // Optional until a Heavy stance has been selected.
   setDebug([
@@ -3777,6 +3815,7 @@ function animate() {
   lastFlailPreviewT = previewT;
   updateGroundPreviewStatus(now);
   try { renderer.render(scene, camera); } finally { window.HobunjiOverwearHandOcclusion?.finish?.(); window.PantsGarmentRenderer?.finishFootOcclusion?.(); } // Release the shared scratch bit even if a preview draw throws.
+  updateKenkariGeometryStatus(now); // Report the rendered pose, including the automatic per-hand bypass.
 }
 animate();
 

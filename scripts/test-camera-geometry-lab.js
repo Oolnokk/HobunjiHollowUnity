@@ -2,7 +2,11 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const sandbox={window:{}};
 vm.runInNewContext(fs.readFileSync('docs/tools/camera-geometry-lab/camera-geometry-lab.js','utf8'),sandbox);
-const {weights,blend}=sandbox.window.HobunjiCameraGeometryLab;
+const {weights,blend,PRESETS,DEFAULT_PRESET}=sandbox.window.HobunjiCameraGeometryLab;
+assert.equal(DEFAULT_PRESET,'stencil');
+assert.equal(PRESETS.stencil.geometry,false);assert.equal(PRESETS.stencil.mask,true);assert.equal(PRESETS.stencil.portrait,true);
+assert.equal(PRESETS.raw.mask,false);assert.equal(PRESETS.raw.portrait,false);
+assert.equal(PRESETS.game.geometry,true);assert(!PRESETS.fragment&&!PRESETS.contour&&!PRESETS.volumes&&!PRESETS.articulated);
 // The runtime effect is shared by the game and every hand preview tool.
 const ctx={console,performance:{now:()=>0}};ctx.window=ctx;vm.createContext(ctx);
 vm.runInContext(fs.readFileSync('docs/vendor/three/three.global.min.js','utf8'),ctx);
@@ -65,7 +69,8 @@ close(farWingWeight(.5,.8,1.2),0);close(farWingWeight(1.3,.8,1.2),1);close(farWi
   const group=new THREE.Group();root.add(group);
   const sockets={};
   for(const [side,x] of [['left',-.3],['right',.3]]){const s=new THREE.Group();s.name=side+'_hand_socket';s.position.set(x,.2,.05);s.rotation.set(.3,.2,.1);group.add(s);sockets[side]=s;}
-  const rig={group,handModelKey:'parrot',handSideIsFree:side=>side==='left',copySolvedShoulderForPreview:(side,out)=>out.set(side==='left'?-.25:.25,.6,.08)};
+  const bicepRatios={left:0,right:0}; // Independent solved bicep lengths for the two hands.
+  const rig={group,handModelKey:'parrot',retractingBicepRatio:side=>bicepRatios[side],handSideIsFree:side=>side==='left',copySolvedShoulderForPreview:(side,out)=>out.set(side==='left'?-.25:.25,.6,.08)};
   const owner=geo.create(THREE,{root,rig});
   const keratin=new THREE.BufferGeometry(),wingGeo=new THREE.BufferGeometry();
   const pts=[];for(let i=0;i<40;i++)pts.push(0,i*.01,.04); // y 0..0.39 in socket space, 4cm in front of the hand
@@ -75,6 +80,10 @@ close(farWingWeight(.5,.8,1.2),0);close(farWingWeight(1.3,.8,1.2),1);close(farWi
   const visual=new THREE.Group();visual.add(new THREE.Mesh(keratin,kMat));
   const wingMesh=new THREE.Mesh(wingGeo,new THREE.MeshBasicMaterial());wingMesh.userData.hobunjiPortraitOccludedWingLayer=true;visual.add(wingMesh);
   sockets.left.add(visual);owner.attach(visual);
+  const rightVisual=visual.clone();
+  for(const mesh of rightVisual.children)mesh.geometry=mesh.geometry.clone();
+  const rightWing=rightVisual.children[1],rightAttr=rightWing.geometry.getAttribute('position');
+  sockets.right.add(rightVisual);owner.attach(rightVisual);
   const camera=new THREE.PerspectiveCamera(40,1,.01,100);camera.position.set(.3,.4,3);camera.lookAt(0,0,0);
   scene.updateMatrixWorld(true);camera.updateMatrixWorld(true);
   const pivot=new THREE.Vector3().setFromMatrixPosition(sockets.left.matrixWorld);
@@ -105,6 +114,23 @@ close(farWingWeight(.5,.8,1.2),0);close(farWingWeight(1.3,.8,1.2),1);close(farWi
   }
   for(let i=0;i<6;i++)assert.equal(attr.getZ(i),Math.fround(.04),'digits (below the keratin top) keep their modelled shape');
   assert(behind>=20);
+  // A long retracting bicep bypasses only its own hand, including the stencil hand-off.
+  const threshold=geo.getSettings().bicepThresholdRatio;
+  bicepRatios.left=threshold+.01;
+  scene.onBeforeRender(null,scene,camera,null);
+  assert.equal(geo.beforeHandDraw(wingMesh,rig,'left',camera,scene),false);
+  assert.equal(geo.geometricOverwearOcclusion(root,wingMesh),false);
+  assert.equal(geo.geometricOverwearOcclusion(root,rightWing),true);
+  for(let i=0;i<attr.count;i++)assert.equal(attr.getZ(i),Math.fround(.04),'long bicep restores source vertices');
+  assert(rightAttr.getZ(39)!==Math.fround(.04),'other hand keeps its wing correction');
+  bicepRatios.left=threshold-.01;bicepRatios.right=threshold+.01;
+  scene.onBeforeRender(null,scene,camera,null);
+  assert.equal(geo.beforeHandDraw(wingMesh,rig,'left',camera,scene),true,'retracting below the threshold immediately restores tilt');
+  geo.afterHandDraw(wingMesh);
+  assert(attr.getZ(39)!==Math.fround(.04),'left wing resumes correction');
+  assert.equal(rightAttr.getZ(39),Math.fround(.04),'right wing now restores its source');
+  assert.equal(geo.geometricOverwearOcclusion(root,rightWing),false);
+  bicepRatios.right=0;bicepRatios.left=0;
   // Overwear mode with nothing worn: nothing flattens (the source shape is kept).
   geo.configure({wing:{mode:'overwear'}});scene.onBeforeRender(null,scene,camera,null);scene.onBeforeRender(null,scene,camera,null);
   for(let i=0;i<attr.count;i++)assert.equal(attr.getZ(i),Math.fround(.04),'no overwear: the wing keeps its modelled shape');
@@ -124,6 +150,13 @@ close(farWingWeight(.5,.8,1.2),0);close(farWingWeight(1.3,.8,1.2),1);close(farWi
   assert(attr.getZ(39)!==Math.fround(.04),'normal wing flattening resumes');
   geo.configure({enabled:false});scene.onBeforeRender(null,scene,camera,null);
   for(let i=0;i<attr.count;i++)assert.equal(attr.getZ(i),Math.fround(.04),'disabling restores the source vertices');
+  const restored=geo.inspectWingVertices(rig);
+  assert.equal(restored.left.changed,0,'lab detects exact source restoration on left');
+  assert.equal(restored.right.changed,0,'lab detects exact source restoration on right');
+  assert.equal(restored.left.total,attr.count);assert.equal(restored.right.total,rightAttr.count);
+  assert.equal(owner.debug().tilt.left,0,'disabled tilt diagnostics cannot display a stale angle');
+  geo.configure({enabled:true,wing:{mode:'band'}});scene.onBeforeRender(null,scene,camera,null);
+  assert(geo.inspectWingVertices(rig).left.changed>0,'lab counts actual modified source vertices');
   owner.dispose();geo.resetSettings();
 }
 // Exercise the actual switchbox startup and confirmation path in a minimal browser.

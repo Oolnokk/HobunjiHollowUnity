@@ -49,7 +49,7 @@
   "config/modular-weapons.js?v=20261215hatchetPivot75",
   "js/modular-weapons.js?v=20261215hatchetPivot75",
   "js/rig-transform-layers.js?v=20261215bowShoulderAudit3",
-  "js/held-action-animations.js?v=20261215bowShoulderAudit3"
+  "js/held-action-animations.js?v=20261215stanceAudit2"
 ];
   let ready=null,npcs=null; // Shared per-page bootstrap and NPC catalogue, loaded only if a full reference is requested.
   function loadScript(path){return new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=new URL(path,document.baseURI).href;script.onload=resolve;script.onerror=()=>reject(new Error('NPC renderer dependency failed: '+path));document.head.append(script);});}

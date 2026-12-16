@@ -11,9 +11,9 @@
 (function (global) {
   'use strict';
 
-  const THREE = global.THREE;
+  let THREE = global.THREE; // Standalone ESM editors supply the same namespace through attach().
   const hands = global.ProceduralHandAttachments;
-  if (!THREE || !hands?.attach || hands.attach.__hobunjiHandOutlineParityWrapped) return;
+  if (!hands?.attach || hands.attach.__hobunjiHandOutlineParityWrapped) return;
 
   const activeRigs = new Set(); // Rigs whose newly loaded/replaced hand meshes may need hooks.
   const meshRigStates = new WeakMap(); // Mesh -> owning rig, so held-overlay scissor bounds can be corrected before they are measured.
@@ -318,8 +318,9 @@
 
   const originalAttach = hands.attach;
   const wrappedAttach = function handOutlineParityAttach(...args) {
+    THREE ||= args[0]; // Resolve before installing any draw hooks; no second Three.js instance needed.
     const rig = originalAttach.apply(this, args);
-    if (!rig) return rig;
+    if (!rig || !THREE) return rig;
 
     const rigState = {
       rig, // Owner of the hand sockets, used to preserve its baked body transform when rebuilding visual matrices.
