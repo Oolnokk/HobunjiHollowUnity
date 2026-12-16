@@ -120,13 +120,13 @@
     try{return new URL('../'+FIT_PATH,global.document?.currentScript?.src||'').href;}catch{return FIT_PATH;}
   }
   const fitUrl=fitRepoUrl();
-  let fitGeneration=0;
+  let fitGeneration=0,fitRevision=0; // Fit edits are checked once per owner; gate-only edits reuse the existing mask textures.
   async function loadFits(){
     const id=++fitGeneration;
     try{
       const raw=global.LocalDBOverrides?.loadDatabase?await global.LocalDBOverrides.loadDatabase(FIT_ID)
         :typeof global.fetch==='function'?await global.fetch(fitUrl).then(r=>{if(!r.ok)throw Error('HTTP '+r.status);return r.json();}):null;
-      if(raw&&id===fitGeneration){fitConfig=normalizeFitConfig(raw);maskLayersVersion++;}
+      if(raw&&id===fitGeneration){fitConfig=normalizeFitConfig(raw);fitRevision++;}
     }catch(error){if(id===fitGeneration)console.warn?.('[overwear-hand-occlusion] No shoulder-wrap fits loaded; masks use the sprite as drawn.',error);}
   }
   if(global.document){
@@ -188,7 +188,7 @@
     if(!root)return null;
     let generation=0, disposed=false, faces=null; // Only completed wardrobe generations own GPU resources.
     const stats={status:'none',stamps:0,releases:0,maskedDraws:0,fallbacks:0,failures:0,geometricSkips:0,frontClears:0,depthAwareFallbacks:0,gated:0,gripAngle:{left:null,right:null}};
-    let lastProfile,bakedLayers=-1,waitingForCatalog=false,bakedFit=null; // bakedFit: this outfit's fit (gate sectors). // Profile and mask-layer setting of the current bake.
+    let lastProfile,bakedLayers=-1,seenFitRevision=-1,waitingForCatalog=false,bakedFit=null; // bakedFit: this outfit's fit (gate sectors). // Profile and mask-layer setting of the current bake.
     let frontClear=null; // Colourless wing pass that zeroes the bit on the camera side of the portrait plane.
     const frontPlane={value:null}; // vec4 (world normal toward the camera, offset); shared uniform object, updated per draw.
     // Curved test (js/portrait-torso-wrap.js): the fragment in portrait-local space against the wrapped surface.
@@ -297,7 +297,7 @@
     async function refresh(nextProfile){
       const token=++generation; // Unequip and disposal immediately invalidate a pending bake.
       releaseFaces();
-      lastProfile=nextProfile;bakedLayers=maskLayersVersion;bakedFit=hasOverwear(nextProfile)?fitFor(nextProfile,root.userData):null;
+      lastProfile=nextProfile;bakedLayers=maskLayersVersion;seenFitRevision=fitRevision;bakedFit=hasOverwear(nextProfile)?fitFor(nextProfile,root.userData):null;
       // The stand-in masks come from the cosmetics catalog: if it is not loaded yet, retry on a later wing draw.
       waitingForCatalog=maskLayers.pauldron&&pauldronMask.mode!=='worn'&&!global.NpcAvatarPreview?.getCachedPortraitCosmetics?.();
       if(disposed||!hasMaskArt(nextProfile)){stats.status=waitingForCatalog?'waiting for cosmetics':'none';return false;}
@@ -367,6 +367,12 @@
     function begin(renderer,scene,camera,material,mesh,wingGroup){
       if(root.userData?.hobunjiPreviewDisableOverwearStencil===true)return; // Lab-only draw isolation; ordinary gameplay never sets this flag.
       if((bakedLayers!==maskLayersVersion||waitingForCatalog&&global.NpcAvatarPreview?.getCachedPortraitCosmetics?.())&&lastProfile!==undefined){refresh(lastProfile);return;} // Mask layers changed (lab): re-bake, draw unmasked meanwhile.
+      if(seenFitRevision!==fitRevision&&lastProfile!==undefined){
+        seenFitRevision=fitRevision;
+        const next=hasOverwear(lastProfile)?fitFor(lastProfile,root.userData):null;
+        if(FIT_KEYS.some(k=>(next||IDENTITY_FIT)[k]!==(bakedFit||IDENTITY_FIT)[k])){refresh(lastProfile);return;}
+        bakedFit=next; // Same transform: the new angular gate applies immediately, even during a pending bake.
+      }
       if(!faces||disposed||!material||material.depthTest===false||unsafe.has(renderer))return;
       if(global.HobunjiCameraRelativeHandGeometry?.geometricOverwearOcclusion?.(root,mesh)){stats.geometricSkips++;return;} // The wing is really behind the portrait (js/camera-relative-hand-geometry.js); no screen-space cut.
       finish();
@@ -502,9 +508,9 @@
       const k=String(key||'').toLowerCase();if(!k)return null;
       const clean=cleanFit(fit);fitGeneration++; // A load still in flight must not overwrite this edit.
       if(clean)fitConfig.fits[k]=clean;else delete fitConfig.fits[k];
-      maskLayersVersion++;return clean;
+      fitRevision++;return clean;
     },
-    setWrapFitConfig(raw){fitGeneration++;fitConfig=normalizeFitConfig(raw);maskLayersVersion++;}, // Cancels a pending loadFits.
+    setWrapFitConfig(raw){fitGeneration++;fitConfig=normalizeFitConfig(raw);fitRevision++;}, // Cancels a pending loadFits.
     reloadWrapFits:loadFits,
     setClothingThickness(value){const n=Number(value);if(Number.isFinite(n))clothingThickness=Math.max(0,Math.min(.3,n));},getClothingThickness:()=>clothingThickness});
 })(window);
