@@ -100,22 +100,42 @@ for(const key of ['pauldron','pauldronraw'])assert.match(lab,new RegExp(key+":\\
 assert.match(lab,/both:\{label:'[^']*',[^}]*layers:'both'[,}]/);
 assert.match(lab,/setMaskLayers\?\.\(\{overwear:layers!=='pauldron',pauldron:layers!=='overwear'\}\)/);
 assert.match(fs.readFileSync('docs/js/portrait-utils.js','utf8'),/if \(renderOptions\?\.overwearSkipBase !== true\) drawBreathingLayers\(overwearLayers\)/);
-// --- grip-depth gate (lab): per-layer masks, each stamped only while the grip is behind the shoulder by its threshold ---
+// --- shoulder-wrap wing mask: rugged wrap on both wings, overwear only, per-overwear fit + portrait-space grip gate ---
 const occ=fs.readFileSync('docs/js/overwear-hand-occlusion.js','utf8');
 const octx={console};octx.window=octx;vm.createContext(octx);vm.runInContext(occ,octx);
 const G=octx.HobunjiOverwearHandOcclusion;
-assert.deepEqual(plain(G.getGripGate()),{enabled:false,overwear:0,pauldron:-.06},'the grip-depth gate is a lab option');
-assert.deepEqual(plain(G.getMaskLayers()),{overwear:false,pauldron:true},'the game masks with pauldrons only');
+assert.deepEqual(plain(G.getGripGate()),{enabled:true},'the grip-direction gate is on (it only acts where sectors are authored)');
+assert.deepEqual(plain(G.getMaskLayers()),{overwear:false,pauldron:true},'the game masks with the pauldron-slot mask only');
 assert.equal(G.isDepthAware(),false,'screen-space cut, no depth test');
-assert.deepEqual(plain(G.getPauldronMask()),{mode:'worn',fallback:'rounded_pauldron'},'stand-in pauldron masks are lab modes');
-assert.equal(G.setPauldronMask({mode:'bogus'}).mode,'worn');assert.equal(G.setPauldronMask({mode:'mirror'}).mode,'mirror');G.setPauldronMask({mode:'worn'});
-assert.deepEqual(plain(G.setGripGate({enabled:true,overwear:9,pauldron:-.1})),{enabled:true,overwear:.5,pauldron:-.1},'thresholds clamped');
-G.setGripGate({enabled:false,overwear:0,pauldron:-.06});
-assert.match(occ,/const layers=Object\.keys\(faces\)\.filter\(layer=>gateOpen\(layer,mesh,camera\)\)/,'each layer is gated on its own');
-assert.match(occ,/return depth==null\|\|depth>=gate\[layer\]/,'unknown grip keeps the mask');
-assert.match(occ,/grip\.sub\(shoulder\)\.dot\(cam\)\/length\/height/,'depth along the camera axis, in portrait heights');
+assert.deepEqual(plain(G.getPauldronMask()),{mode:'wrap',fallback:'rounded_pauldron'},'the rugged shoulder wrap is the universal mask');
+assert.equal(G.setPauldronMask({mode:'bogus'}).mode,'wrap');assert.equal(G.setPauldronMask({mode:'mirror'}).mode,'mirror');G.setPauldronMask({mode:'wrap'});
+assert.match(occ,/if\(pauldronMask\.mode==='wrap'\)return hasOverwear\(profile\)\?wrapGroup\(\):null/,'the wrap mask only applies under overwear');
+assert.match(occ,/ruggedshoulders/i,'the wrap mask is the rugged poncho shoulder sprite');
+// Sectors: degrees in the portrait side view, 0 down, 90 forward, 180 up, 270 back.
+assert.deepEqual(plain(G.cleanSectors([[60,120],[350,20],[5,5],['x',1]])),[[60,120],[350,380]],'zero spans dropped, wrapped spans kept');
+assert.equal(G.cleanSectors(null),null);assert.deepEqual(plain(G.cleanSectors([])),[],'empty = gated everywhere (never masked)');
+assert.ok(G.angleInSectors(90,[[60,120]])&&!G.angleInSectors(10,[[60,120]]));
+assert.ok(G.angleInSectors(5,[[350,380]])&&G.angleInSectors(355,[[350,380]])&&!G.angleInSectors(340,[[350,380]]),'wrap through 0');
+assert.equal(G.cleanFit({}),null,'identity fit is not stored');
+assert.deepEqual(plain(G.cleanFit({skewX:200,scaleX:0,sectors:[]})),{x:0,y:0,scaleX:.1,scaleY:1,skewX:70,skewY:0,rot:0,sectors:[]},'clamped; empty sectors kept');
+assert.deepEqual(plain(G.normalizeFitConfig({fits:{Rugged_Poncho:{rot:5},bad:{}}}).fits),{rugged_poncho:{x:0,y:0,scaleX:1,scaleY:1,skewX:0,skewY:0,rot:5}});
+assert.equal(G.FIT_PATH,'config/overwear-shoulder-wrap-fit.json');
+assert.equal(JSON.parse(fs.readFileSync('docs/config/overwear-shoulder-wrap-fit.json','utf8')).schema,G.normalizeFitConfig(null).schema);
+assert.match(fs.readFileSync('docs/js/local-db-overrides.js','utf8'),/id: 'overwearShoulderWrapFit'.*repoPath: 'config\/overwear-shoulder-wrap-fit\.json'/);
+assert.equal(typeof G.previewShoulderWrapMask,'function','the fitter previews the exact game mask');
+assert.match(occ,/const layers=Object\.keys\(faces\)\.filter\(layer=>gateOpen\(layer,mesh\)\)/,'each layer is gated on its own');
+assert.match(occ,/return angle==null\|\|angleInSectors\(angle,sectors\)/,'unknown grip keeps the mask');
+assert.match(occ,/const angle=\(\(Math\.atan2\(forward,-up\)\*180\/Math\.PI\)\+360\)%360/,'grip direction in portrait-local space');
 assert.match(fs.readFileSync('docs/js/procedural-hand-attachments.js','utf8'),/overwearOcclusion\?\.attach\(mesh, overwearGateHand\(side\)\)/,'hands tell the mask their side, grip and shoulder');
+assert.match(lab,/game:\{label:'[^']*',[^}]*layers:'pauldron',pauldronMode:'wrap'\}/);
+assert.match(lab,/nogate:\{label:'[^']*',[^}]*pauldronMode:'wrap',gate:false\}/);
 assert.match(lab,/persist:\{label:'[^']*',[^}]*pauldronMode:'persist'\}/);assert.match(lab,/mirror:\{label:'[^']*',[^}]*pauldronMode:'mirror'\}/);
 assert.match(occ,/t\.repeat\.set\(-source\.repeat\.x,source\.repeat\.y\);t\.offset\.set\(2\*axis\*source\.repeat\.x\+source\.offset\.x/,'mirror flips about the shoulder midpoint');
-for(const key of ['pauldronflatgate','gate','gatewrap','gatedepth'])assert.match(lab,new RegExp(key+":\\{label:'[^']*',[^}]*gate:true\\}"),key+' preset');
+// --- clothing fitter: the wrap-mask panel ---
+const fitDir='docs/tools/clothing-species-fit/';
+assert.match(fs.readFileSync(fitDir+'loader.js','utf8'),/shoulder-wrap-mask-fit\.js/,'the fitter loads the wrap-mask panel');
+assert.match(fs.readFileSync(fitDir+'app.part5.txt','utf8'),/'js\/overwear-hand-occlusion\.js'/,'the fitter runtime loads the mask module');
+assert.match(fs.readFileSync(fitDir+'app.part12.txt','utf8'),/wrapMaskContext/);
+const panel=fs.readFileSync(fitDir+'shoulder-wrap-mask-fit.js','utf8');
+assert.match(panel,/setWrapFitConfig/);assert.match(panel,/hobunji_local_db_override_v1_/);assert.match(panel,/id="swmPie"/);
 console.log('portrait shrinkwrap ok');

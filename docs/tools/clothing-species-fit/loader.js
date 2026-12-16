@@ -52,6 +52,8 @@
     (0,eval)(core); // The 2D tool initializes immediately, independently of Three.js and patch author.
     const behind=await fetchParts('behind.part',5,'behind-sprite extension');
     (0,eval)(behind);
+    const wrapMask=await fetchPart('shoulder-wrap-mask-fit.js'); // Per-overwear fit + grip-direction gate of the parrot-wing shoulder-wrap mask.
+    (0,eval)(wrapMask);
     const behindPanel=document.getElementById('behindSpritePatchSection');
     if(behindPanel)behindPanel.hidden=document.getElementById('fitRegion')?.value==='headwear';
     banner.remove();

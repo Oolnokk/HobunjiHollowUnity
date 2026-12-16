@@ -22,16 +22,142 @@
   // switch to pauldrons only, or both, for comparison. A change re-bakes each owner's mask lazily.
   // The game cuts it from pauldrons only, screen-space (no depth test, no gate); the lab compares the others.
   const maskLayers = { overwear: false, pauldron: true };
-  // Pauldron mask source: 'worn' (only a worn pauldron), 'persist' (a stand-in pauldron's shape when none is
-  // worn: the wing still tucks under an invisible shoulder cap), 'mirror' (as persist, plus the same mask
-  // flipped over the other shoulder target, so both shoulders get one). `fallback` is the stand-in's cosmetic id.
-  const pauldronMask = { mode: 'worn', fallback: 'rounded_pauldron' };
+  // Pauldron mask source:
+  //   'wrap' (game): always the Rugged Poncho's shoulder-wrap sprite (its 'wrap' layer only, never the poncho
+  //          body), mirrored over the other shoulder target, whatever is worn: one universal shoulder cap per wing.
+  //   'worn': only a worn pauldron.
+  //   'persist': a worn pauldron, else a stand-in pauldron's shape (`fallback`).
+  //   'mirror': as persist, plus the same mask flipped over the other shoulder target.
+  const pauldronMask = { mode: 'wrap', fallback: 'rounded_pauldron' };
+  const WRAP_SOURCE = 'rugged_poncho', WRAP_LAYER = /ruggedshoulders/i; // The wrap layer's sprite (palette key B, role 'wrap').
+  const NONE = { id: 'none', layers: [] };
+  // The Rugged Poncho reduced to its shoulder-wrap layer, as an overwear group for the overwear-only compositor.
+  let wrapGroupCache = null;
+  function wrapGroup(){
+    const source=global.NpcAvatarPreview?.getCachedPortraitCosmetics?.()?.optionCache?.get?.(WRAP_SOURCE);
+    if(!source)return null;
+    if(wrapGroupCache?.source===source)return wrapGroupCache.group;
+    const only=list=>Array.isArray(list)?list.filter(layer=>WRAP_LAYER.test(String(layer?.url||''))):list;
+    const variantLayers=Object.fromEntries(Object.entries(source.variantLayers||{}).map(([key,list])=>[key,only(list)]));
+    const group={...source,id:WRAP_SOURCE+'__shoulder_wrap_mask',layers:only(source.layers||[]),variantLayers};
+    wrapGroupCache={source,group};
+    return group;
+  }
+  const mirrored = () => pauldronMask.mode === 'mirror' || pauldronMask.mode === 'wrap';
+  // Per-overwear fit of the shoulder-wrap mask: each poncho, coat or cloak sits on the shoulder a little
+  // differently, so the wrap sprite can be moved, scaled, skewed and rotated (about its own centre) per piece.
+  // Keys: "<overwear id>::<species>::<gender>", "<overwear id>::<species>", "<overwear id>", "*".
+  // Units: x/y fractions of the portrait canvas, scaleX/scaleY factors, skewX/skewY/rot degrees.
+  // Data: config/overwear-shoulder-wrap-fit.json, or LocalDBOverrides 'overwearShoulderWrapFit' (camera geometry lab).
+  const FIT_ID = 'overwearShoulderWrapFit', FIT_PATH = 'config/overwear-shoulder-wrap-fit.json', FIT_SCHEMA = 'hobunji_overwear_shoulder_wrap_fit.v1';
+  const FIT_KEYS = ['x','y','scaleX','scaleY','skewX','skewY','rot'];
+  const IDENTITY_FIT = Object.freeze({x:0,y:0,scaleX:1,scaleY:1,skewX:0,skewY:0,rot:0});
+  function cleanFit(raw){
+    if(!raw||typeof raw!=='object')return null;
+    const n=(k,d,a,b)=>{const v=Number(raw[k]);return Number.isFinite(v)?Math.max(a,Math.min(b,Math.round(v*10000)/10000)):d;};
+    const fit={x:n('x',0,-.5,.5),y:n('y',0,-.5,.5),scaleX:n('scaleX',1,.1,4),scaleY:n('scaleY',1,.1,4),skewX:n('skewX',0,-70,70),skewY:n('skewY',0,-70,70),rot:n('rot',0,-180,180)};
+    const sectors=cleanSectors(raw.sectors);
+    if(sectors)fit.sectors=sectors; // Present (even empty) = gated; absent = always masked.
+    return FIT_KEYS.some(k=>fit[k]!==IDENTITY_FIT[k])||sectors?fit:null;
+  }
+  function normalizeFitConfig(raw){
+    const fits={};
+    for(const [key,value] of Object.entries(raw?.fits||{})){const fit=cleanFit(value);if(fit)fits[String(key).toLowerCase()]=fit;}
+    return {schema:FIT_SCHEMA,fits};
+  }
+  let fitConfig = normalizeFitConfig(null);
+  function overwearId(profile){
+    const arm=profile?.armCosmetic,torso=profile?.torsoCosmetic;
+    if(worn(arm))return String(arm.id||'');
+    if(torso?.slot!=='torso'&&worn(torso))return String(torso.id||'');
+    return '';
+  }
+  function fitKeys(profile,data){
+    const id=overwearId(profile).toLowerCase(),species=String(data?.speciesId||'').toLowerCase().replace(/_/g,'-'),gender=String(data?.gender||'male').toLowerCase();
+    return id?[id+'::'+species+'::'+gender,id+'::'+species,id,'*']:['*'];
+  }
+  function fitFor(profile,data){
+    for(const key of fitKeys(profile,data))if(fitConfig.fits[key])return fitConfig.fits[key];
+    return IDENTITY_FIT;
+  }
+  // Redraws a baked mask canvas with the fit, about the bounding box centre of its opaque pixels.
+  function fitCanvas(canvas,fit){
+    if(!fit||fit===IDENTITY_FIT||!canvas?.getContext||FIT_KEYS.every(k=>fit[k]===IDENTITY_FIT[k]))return canvas;
+    const w=canvas.width,h=canvas.height;
+    let x0=w,y0=h,x1=-1,y1=-1;
+    try{
+      const pixels=canvas.getContext('2d',{willReadFrequently:true}).getImageData(0,0,w,h).data;
+      for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(pixels[(y*w+x)*4+3]>8){if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;}
+    }catch(_){return canvas;}
+    if(x1<0)return canvas;
+    const cx=(x0+x1+1)/2,cy=(y0+y1+1)/2,deg=Math.PI/180;
+    const out=global.document.createElement('canvas');out.width=w;out.height=h;
+    const ctx=out.getContext('2d');
+    ctx.translate(cx+fit.x*w,cy+fit.y*h);ctx.rotate(fit.rot*deg);
+    ctx.transform(1,Math.tan(fit.skewY*deg),Math.tan(fit.skewX*deg),1,0,0);
+    ctx.scale(fit.scaleX,fit.scaleY);ctx.translate(-cx,-cy);
+    ctx.drawImage(canvas,0,0);
+    return out;
+  }
+  // The shoulder-wrap mask exactly as the game bakes it (fit applied), plus its mirror about the vertical line
+  // at `mirrorAxis` (fraction of the canvas width; the game mirrors about the two shoulder targets' midpoint
+  // live, the portrait centre is the static approximation). For the clothing fitter's overlay.
+  async function previewShoulderWrapMask({profile,size=200,view='front',fit=null,mirrorAxis=.5,mirror=true}={}){
+    const group=wrapGroup(),preview=global.NpcAvatarPreview;
+    if(!group||!preview?.renderProfileToCanvas||!global.document)return null;
+    const canvas=global.document.createElement('canvas');canvas.width=canvas.height=size;
+    const masked={...profile,armCosmetic:group,torsoCosmetic:profile?.torsoCosmetic?.slot==='torso'?profile.torsoCosmetic:NONE,pauldron:NONE};
+    await preview.renderProfileToCanvas(canvas,masked,{forceEyesOpen:true,onlyOverwear:true,portraitView:view,overwearExtras:[]});
+    if(canvas.hobunjiOverwearOnly!==true)return null;
+    const fitted=fitCanvas(canvas,fit?cleanFit(fit)||IDENTITY_FIT:IDENTITY_FIT);
+    if(!mirror)return fitted;
+    const out=global.document.createElement('canvas');out.width=out.height=size;
+    const ctx=out.getContext('2d');ctx.drawImage(fitted,0,0);
+    ctx.save();ctx.translate(2*mirrorAxis*size,0);ctx.scale(-1,1);ctx.drawImage(fitted,0,0);ctx.restore();
+    return out;
+  }
+  function fitRepoUrl(){
+    try{return new URL('../'+FIT_PATH,global.document?.currentScript?.src||'').href;}catch{return FIT_PATH;}
+  }
+  const fitUrl=fitRepoUrl();
+  let fitGeneration=0;
+  async function loadFits(){
+    const id=++fitGeneration;
+    try{
+      const raw=global.LocalDBOverrides?.loadDatabase?await global.LocalDBOverrides.loadDatabase(FIT_ID)
+        :typeof global.fetch==='function'?await global.fetch(fitUrl).then(r=>{if(!r.ok)throw Error('HTTP '+r.status);return r.json();}):null;
+      if(raw&&id===fitGeneration){fitConfig=normalizeFitConfig(raw);maskLayersVersion++;}
+    }catch(error){if(id===fitGeneration)console.warn?.('[overwear-hand-occlusion] No shoulder-wrap fits loaded; masks use the sprite as drawn.',error);}
+  }
+  if(global.document){
+    const start=()=>{loadFits();};
+    if(global.document.readyState==='loading')global.document.addEventListener('DOMContentLoaded',start,{once:true});else start();
+  }
   let maskLayersVersion = 0;
-  // Grip-depth gate (lab option; off in the game): each mask layer only stamps while the hand's grip
-  // lies at least `onAt` behind its solved shoulder target along the camera's depth axis (fractions of
-  // portrait height; negative = the grip may already be that far in front). A poncho hides an arm reaching
-  // back; a pauldron only covers the shoulder, so it can switch on with the grip further forward.
-  const gate = { enabled: false, overwear: 0, pauldron: -0.06 };
+  // Grip-direction gate: the mask only stamps while the hand's grip, seen from its solved shoulder target in
+  // the PORTRAIT's own side view (its up and depth axes; sideways is ignored), points into one of the overwear
+  // piece's authored pie sectors (`sectors` in its fit, degrees: 0 down, 90 forward (the way the character
+  // faces), 180 up, 270 back). No sectors authored: always masked. Authored in tools/clothing-species-fit.
+  const gate = { enabled: true };
+  // Normalized [[start, end], ...] in degrees, end > start, each span within 0..360 (a span may wrap: end up to start+360).
+  function cleanSectors(raw){
+    if(!Array.isArray(raw))return null;
+    const out=[];
+    for(const pair of raw){
+      if(!Array.isArray(pair)||pair.length!==2)continue;
+      let a=Number(pair[0]),b=Number(pair[1]);
+      if(!Number.isFinite(a)||!Number.isFinite(b))continue;
+      let span=b-a;if(span===0)continue;if(span<0)span+=360; // [350, 20] wraps through 0.
+      span=Math.min(360,span);a=((a%360)+360)%360;
+      if(span>0)out.push([Math.round(a*100)/100,Math.round((a+span)*100)/100]);
+      if(out.length>=24)break;
+    }
+    return out;
+  }
+  function angleInSectors(angle,sectors){
+    for(const [a,b] of sectors){const d=((angle-a)%360+360)%360;if(d<=b-a)return true;}
+    return false;
+  }
   function finish(){ pending?.(); }
   function inScene(mesh,scene){
     for(let node=mesh;node;node=node.parent){ if(node.visible===false)return false; if(node===scene)return true; }
@@ -44,6 +170,7 @@
   // True when the selected mask layers have anything worn to cut with.
   // The pauldron the mask is cut from: the worn one, else (persist/mirror) the stand-in from the cosmetics catalog.
   function maskPauldron(profile){
+    if(pauldronMask.mode==='wrap')return hasOverwear(profile)?wrapGroup():null; // Only under overwear: bare shoulders need no cap.
     if(worn(profile?.pauldron))return profile.pauldron;
     if(pauldronMask.mode==='worn')return null;
     const catalog=global.NpcAvatarPreview?.getCachedPortraitCosmetics?.()?.optionCache;
@@ -56,8 +183,8 @@
   function create(THREE, root, profile){
     if(!root)return null;
     let generation=0, disposed=false, faces=null; // Only completed wardrobe generations own GPU resources.
-    const stats={status:'none',stamps:0,releases:0,maskedDraws:0,fallbacks:0,failures:0,geometricSkips:0,frontClears:0,depthAwareFallbacks:0,gated:0,gripDepth:{left:null,right:null}};
-    let lastProfile,bakedLayers=-1; // Profile and mask-layer setting of the current bake.
+    const stats={status:'none',stamps:0,releases:0,maskedDraws:0,fallbacks:0,failures:0,geometricSkips:0,frontClears:0,depthAwareFallbacks:0,gated:0,gripAngle:{left:null,right:null}};
+    let lastProfile,bakedLayers=-1,waitingForCatalog=false,bakedFit=null; // bakedFit: this outfit's fit (gate sectors). // Profile and mask-layer setting of the current bake.
     let frontClear=null; // Colourless wing pass that zeroes the bit on the camera side of the portrait plane.
     const frontPlane={value:null}; // vec4 (world normal toward the camera, offset); shared uniform object, updated per draw.
     // Curved test (js/portrait-torso-wrap.js): the fragment in portrait-local space against the wrapped surface.
@@ -166,19 +293,25 @@
     async function refresh(nextProfile){
       const token=++generation; // Unequip and disposal immediately invalidate a pending bake.
       releaseFaces();
-      lastProfile=nextProfile;bakedLayers=maskLayersVersion;
-      if(disposed||!hasMaskArt(nextProfile)){stats.status='none';return false;}
+      lastProfile=nextProfile;bakedLayers=maskLayersVersion;bakedFit=hasOverwear(nextProfile)?fitFor(nextProfile,root.userData):null;
+      // The stand-in masks come from the cosmetics catalog: if it is not loaded yet, retry on a later wing draw.
+      waitingForCatalog=maskLayers.pauldron&&pauldronMask.mode!=='worn'&&!global.NpcAvatarPreview?.getCachedPortraitCosmetics?.();
+      if(disposed||!hasMaskArt(nextProfile)){stats.status=waitingForCatalog?'waiting for cosmetics':'none';return false;}
       const avatar=global.PNGPlaneAvatar, preview=global.NpcAvatarPreview, data=root.userData;
       const source=data?.sourceCanvas;
       if(!avatar?.makePortraitTexture||!avatar?.portraitFaceMeshes||!preview?.renderProfileToCanvas||!source?.width||!source?.height){
         stats.status='unavailable';return false;
       }
       stats.status='baking';
-      const pauldronProfile=maskLayers.pauldron&&maskPauldron(nextProfile)?{...nextProfile,pauldron:maskPauldron(nextProfile)}:nextProfile;
+      const shoulderCap=maskLayers.pauldron?maskPauldron(nextProfile):null;
+      const wrapMode=pauldronMask.mode==='wrap';
+      // Wrap mode draws the reduced poncho as the only overwear (no worn coat, torso overwear or pauldron).
+      const pauldronProfile=!shoulderCap?nextProfile:wrapMode?{...nextProfile,armCosmetic:shoulderCap,torsoCosmetic:nextProfile?.torsoCosmetic?.slot==='torso'?nextProfile.torsoCosmetic:NONE,pauldron:NONE}
+        :{...nextProfile,pauldron:shoulderCap};
       async function bake(view,layer){
         const canvas=global.document.createElement('canvas');canvas.width=source.width;canvas.height=source.height;
         await preview.renderProfileToCanvas(canvas,layer==='pauldron'?pauldronProfile:nextProfile,{forceEyesOpen:true,onlyOverwear:true,portraitView:view,
-          overwearSkipBase:layer!=='overwear',overwearExtras:layer==='pauldron'?['pauldron']:[]});
+          overwearSkipBase:layer!=='overwear'&&!(layer==='pauldron'&&wrapMode),overwearExtras:layer==='pauldron'&&!wrapMode?['pauldron']:[]});
         if(canvas.hobunjiOverwearOnly!==true)throw Error('overwear-only compositor unavailable'); // Never accidentally mask the entire body.
         return canvas;
       }
@@ -187,8 +320,10 @@
         const explicitRear=!!data.backCanvas; // A silhouette rear uses the same source orientation as the front.
         const [front,rear]=await Promise.all([bake('front',layer),explicitRear?bake('behind',layer):null]);
         if(disposed||token!==generation)return null;
-        const out={front:makeFace(front,'front'),back:makeFace(rear?avatar.makeVariantCanvas(rear,{flipX:true}):front,'back')};
-        if(layer==='pauldron'&&pauldronMask.mode==='mirror')for(const side of ['front','back'])if(out[side])out[side+'Mirror']=mirrorFace(out[side]);
+        const fit=layer==='pauldron'&&wrapMode?fitFor(nextProfile,data):null; // Per-overwear placement of the shoulder wrap.
+        const frontFit=fitCanvas(front,fit),rearFit=rear?fitCanvas(rear,fit):null;
+        const out={front:makeFace(frontFit,'front'),back:makeFace(rearFit?avatar.makeVariantCanvas(rearFit,{flipX:true}):frontFit,'back')};
+        if(layer==='pauldron'&&mirrored())for(const side of ['front','back'])if(out[side])out[side+'Mirror']=mirrorFace(out[side]);
         return out.front||out.back?out:null;
       }
       try{
@@ -227,7 +362,7 @@
     }
     function begin(renderer,scene,camera,material,mesh,wingGroup){
       if(root.userData?.hobunjiPreviewDisableOverwearStencil===true)return; // Lab-only draw isolation; ordinary gameplay never sets this flag.
-      if(bakedLayers!==maskLayersVersion&&lastProfile!==undefined){refresh(lastProfile);return;} // Mask layers changed (lab): re-bake, draw unmasked meanwhile.
+      if((bakedLayers!==maskLayersVersion||waitingForCatalog&&global.NpcAvatarPreview?.getCachedPortraitCosmetics?.())&&lastProfile!==undefined){refresh(lastProfile);return;} // Mask layers changed (lab): re-bake, draw unmasked meanwhile.
       if(!faces||disposed||!material||material.depthTest===false||unsafe.has(renderer))return;
       if(global.HobunjiCameraRelativeHandGeometry?.geometricOverwearOcclusion?.(root,mesh)){stats.geometricSkips++;return;} // The wing is really behind the portrait (js/camera-relative-hand-geometry.js); no screen-space cut.
       finish();
@@ -240,7 +375,7 @@
         stats.fallbacks++;return;
       }
       if(!gpu&&(!renderer.renderBufferDirect||!renderer.state?.buffers?.stencil)){stats.fallbacks++;return;}
-      const layers=Object.keys(faces).filter(layer=>gateOpen(layer,mesh,camera));
+      const layers=Object.keys(faces).filter(layer=>gateOpen(layer,mesh));
       if(!layers.length){stats.gated++;return;} // The grip is in front of the shoulder: this wing draws unmasked.
       const draws=faceDraws(scene,layers);
       if(!draws.length){stats.fallbacks++;return;}
@@ -296,24 +431,26 @@
     }
     // Grip-depth gate. `hand` (from attach): {side, shoulderWorld(out), gripWorld(out)}, each filling a world Vector3.
     const handBySide={left:null,right:null};
-    const hands=new WeakMap(),gateShoulder={v:null},gateGrip={v:null},gateCamera={v:null};
-    function gripDepth(mesh,camera){
+    const hands=new WeakMap(),gateShoulder={v:null},gateGrip={v:null},gateInverse={m:null};
+    // Side-view angle of the grip from the shoulder in the portrait's frame (0 down, 90 forward, 180 up, 270 back), or null.
+    function gripAngle(mesh){
       const hand=hands.get(mesh);
-      if(!hand||!camera?.matrixWorld)return null;
-      const shoulder=gateShoulder.v||(gateShoulder.v=new THREE.Vector3()),grip=gateGrip.v||(gateGrip.v=new THREE.Vector3()),cam=gateCamera.v||(gateCamera.v=new THREE.Vector3());
+      const plane=root.userData?.neckRig?.skinnedPlane||global.PNGPlaneAvatar?.portraitFaceMeshes?.(root)?.[0];
+      if(!hand||!plane?.matrixWorld)return null;
+      const shoulder=gateShoulder.v||(gateShoulder.v=new THREE.Vector3()),grip=gateGrip.v||(gateGrip.v=new THREE.Vector3()),inverse=gateInverse.m||(gateInverse.m=new THREE.Matrix4());
       if(!hand.shoulderWorld(shoulder)||!hand.gripWorld(grip))return null;
-      if(camera.isOrthographicCamera)cam.set(0,0,-1).transformDirection(camera.matrixWorld);
-      else cam.setFromMatrixPosition(camera.matrixWorld).subVectors(shoulder,cam);
-      const length=cam.length();if(!(length>1e-9))return null;
-      const height=(Number(root.userData?.portraitModelHeight)||.9)*(root.matrixWorld?.getMaxScaleOnAxis?.()||1);
-      const depth=grip.sub(shoulder).dot(cam)/length/height; // + = the grip is farther from the camera than the shoulder.
-      stats.gripDepth[hand.side]=Math.round(depth*1000)/1000;
-      return depth;
+      inverse.copy(plane.matrixWorld).invert();shoulder.applyMatrix4(inverse);grip.applyMatrix4(inverse);
+      const up=grip.y-shoulder.y,forward=grip.z-shoulder.z;
+      if(Math.hypot(up,forward)<1e-5)return null; // Straight out sideways: no direction to judge.
+      const angle=((Math.atan2(forward,-up)*180/Math.PI)+360)%360;
+      stats.gripAngle[hand.side]=Math.round(angle);
+      return angle;
     }
-    function gateOpen(layer,mesh,camera){
+    function gateOpen(layer,mesh){
       if(!gate.enabled)return true;
-      const depth=gripDepth(mesh,camera);
-      return depth==null||depth>=gate[layer]; // Unknown grip: keep the mask (the ungated behaviour).
+      const angle=gripAngle(mesh),sectors=bakedFit?.sectors; // Always measured: the readouts and the fitter's pie needles show it.
+      if(!sectors)return true;
+      return angle==null||angleInSectors(angle,sectors); // Unknown grip: keep the mask.
     }
     const installed=new WeakSet(); // Each replacement visual receives exactly one hook.
     function attach(mesh,hand){
@@ -338,19 +475,33 @@
       return {...maskLayers};
     },
     getMaskLayers:()=>({...maskLayers}),
-    // Lab comparison: {enabled, overwear, pauldron} (thresholds in fractions of portrait height).
+    // {enabled}: apply the authored grip-direction sectors (on in the game; the lab can compare without).
     setGripGate(next={}){
-      if('enabled' in next)gate.enabled=next.enabled===true;
-      for(const layer of ['overwear','pauldron'])if(Number.isFinite(Number(next[layer])))gate[layer]=Math.max(-.5,Math.min(.5,Number(next[layer])));
+      if('enabled' in next)gate.enabled=next.enabled!==false;
       return {...gate};
     },
+    cleanSectors,angleInSectors,
     getGripGate:()=>({...gate}),
-    // Lab comparison: {mode: 'worn'|'persist'|'mirror', fallback: cosmetic id}. Owners re-bake lazily.
+    // {mode: 'wrap' (game) | 'worn' | 'persist' | 'mirror', fallback: cosmetic id}. Owners re-bake lazily.
     setPauldronMask(next={}){
-      const mode=['worn','persist','mirror'].includes(next.mode)?next.mode:pauldronMask.mode,fallback=next.fallback?String(next.fallback):pauldronMask.fallback;
+      const mode=['wrap','worn','persist','mirror'].includes(next.mode)?next.mode:pauldronMask.mode,fallback=next.fallback?String(next.fallback):pauldronMask.fallback;
       if(mode!==pauldronMask.mode||fallback!==pauldronMask.fallback){pauldronMask.mode=mode;pauldronMask.fallback=fallback;maskLayersVersion++;}
       return {...pauldronMask};
     },
     getPauldronMask:()=>({...pauldronMask}),
+    // Shoulder-wrap fits (camera geometry lab): the key the profile/root would use, and live edits.
+    FIT_ID,FIT_PATH,IDENTITY_FIT,normalizeFitConfig,
+    wrapFitKey:(profile,data)=>fitKeys(profile,data)[0],
+    overwearIdOf:overwearId,
+    getWrapFitConfig:()=>JSON.parse(JSON.stringify(fitConfig)),
+    previewShoulderWrapMask,cleanFit,
+    setWrapFit(key,fit){
+      const k=String(key||'').toLowerCase();if(!k)return null;
+      const clean=cleanFit(fit);
+      if(clean)fitConfig.fits[k]=clean;else delete fitConfig.fits[k];
+      maskLayersVersion++;return clean;
+    },
+    setWrapFitConfig(raw){fitConfig=normalizeFitConfig(raw);maskLayersVersion++;},
+    reloadWrapFits:loadFits,
     setClothingThickness(value){const n=Number(value);if(Number.isFinite(n))clothingThickness=Math.max(0,Math.min(.3,n));},getClothingThickness:()=>clothingThickness});
 })(window);
