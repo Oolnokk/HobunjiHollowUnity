@@ -500,6 +500,8 @@ function $(id){ return document.getElementById(id); }
 // ─── Furniture catalog — mirrors DECORATIVE_FURNITURE_DEFS + PROCESSING_FURNITURE_DEFS in game.js
 // fw/fd from game.js definitions; rendered procedurally via ProceduralFurniture (see furnKeyOf)
 var CATALOG = [
+  { key:'trapdoorFurniture', label:'Trapdoor', fw:1, fd:1, col:0x8b6540, floorHatch:true },
+  { key:'mineLadderFurniture', label:'Mine Ladder', fw:1, fd:1, col:0x8b6540 },
   // ── Decorative ──────────────────────────────────────────────────────────────
   { key:'basicBedFurniture',      label:'Single Bed',       modelFile:'basicbed_single_refined.glb',   fw:1, fd:2, col:0x8b6540 },
   { key:'doubleBedFurniture',     label:'Double Bed',        modelFile:'basicbed_double_refined.glb',   fw:2, fd:2, col:0x8b6540 },
@@ -995,7 +997,8 @@ function gridAction(e){
   else if(tool==='furniture'){
     if(!isFloor(c,r)){ log('Furniture must be on a floor tile.','warn'); return; }
     var cat=catOf(state.activeKey);
-    var fresh={id:newId(),itemKey:state.activeKey,col:c,row:r,gridRot:0,gridW:cat.fw,gridD:cat.fd,rotY:0,postX:0,postY:0,postZ:0,postSX:1,postSY:1,postSZ:1,nonColliding:false};
+    var fresh={id:newId(),itemKey:state.activeKey,col:c,row:r,gridRot:0,gridW:cat.fw,gridD:cat.fd,rotY:0,postX:0,postY:0,postZ:0,postSX:1,postSY:1,postSZ:1,nonColliding:!!cat.floorHatch};
+     if(cat.floorHatch)fresh.floorHatch=true; // Floor hatches retain their opening metadata in authored maps.
     if(!furnitureFitsFloor(fresh,c,r)){ log('Not enough floor space here.','warn'); return; }
     var existing=furnAt(c,r);
     if(existing){ selectFurn(existing.id); return; }
@@ -1778,7 +1781,9 @@ function furnGroupFor(f){
   var cat = catOf(f.itemKey);
   var furnKey = furnKeyOf(f.itemKey);
   var grp;
-  if(window.ProceduralFurniture && window.ProceduralFurniture.CATALOG[furnKey]){
+  if(f.floorHatch || furnKey==='mineLadder') {
+    grp=jailPreviewGroup(furnKey) || new THREE.Group(); // Existing authored preview loader redraws once the recipe arrives.
+  } else if(window.ProceduralFurniture && window.ProceduralFurniture.CATALOG[furnKey]){
     grp = window.ProceduralFurniture.buildFurnitureGroup(furnKey, cat.col);
   } else {
     // Placeholder box if no procedural recipe is defined for this key
@@ -1826,7 +1831,9 @@ function rebuild3D(){
   // Floor tiles — wallStyle-aware material (boards.png plank texture by
   // default, flat cavern/canvas colors otherwise), matching the real game.
   var activeFloorMat = resolveFloorMat(interior.wallStyle);
+  var hatchFloorKeys=new Set(furniture.filter(function(f){return f.floorHatch;}).map(function(f){return f.col+','+f.row;})); // Match the game without erasing the logical floor cell.
   floorSet.forEach(function(key){
+    if(hatchFloorKeys.has(key))return;
     var p=key.split(','), c=+p[0], r=+p[1];
     var fl=new THREE.Mesh(new THREE.BoxGeometry(1,0.08,1),activeFloorMat);
     fl.userData.surfaceFoliageRole="floors"; fl.position.set(c+0.5,-0.04,r+0.5); previewGroup.add(fl);
@@ -1836,6 +1843,7 @@ function rebuild3D(){
   var exitZoneMat3=new THREE.MeshLambertMaterial({color:0xd08020,transparent:true,opacity:0.55});
   (interior.exits||[]).forEach(function(ez){
     (ez.tiles||[]).forEach(function(p){
+      if(hatchFloorKeys.has(p[0]+','+p[1]))return; // Do not cover the closed hatch with a translucent exit slab.
       var m=new THREE.Mesh(new THREE.BoxGeometry(0.9,0.03,0.9),exitZoneMat3);
       m.position.set(p[0]+0.5,0.02,p[1]+0.5); previewGroup.add(m);
     });
