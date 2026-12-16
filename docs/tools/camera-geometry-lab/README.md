@@ -38,14 +38,16 @@ collision response or automatic cloth squishing in this experiment.
 
 ## Quilt mode
 
-**Quilt** (on by default) changes what the distance field measures. Opaque
-pixels darker than a fixed luma (56/255) are black ink: they seed distance 0
-exactly like transparency, so the outlines act as flat seams and every colored
-region between them inflates independently, like an irregular quilt. Both the
-silhouette-only and the seam-aware field are baked once when the outfit
-changes (not per frame); the checkbox only swaps which per-vertex samples
-drive depth. Front/rear sliders, edge falloff, density and the A/B toggle are
-unchanged.
+**Quilt** (on by default) bakes a second, *ink* distance field. Opaque pixels
+darker than a fixed luma (56/255) are black outlines and seed distance 0;
+transparency does not, so the silhouette edge is still flat. Depth is the
+silhouette weight times `seam + (1 - seam) * inkWeight`, where **Seam
+inflation** (default 25%) is how much of the full rise an outline keeps. Each
+colored region rises from its seams to full height on its own, like an
+irregular quilt; 0% makes the seams perfectly flat. Both fields are baked once
+when the outfit changes (not per frame); the checkbox and seam slider only
+re-derive per-vertex depth. Front/rear sliders, falloff, density and the A/B
+toggle are unchanged.
 
 A coarse mesh can span a narrow seam and lift it. On every retessellation the
 lab counts mesh edges whose endpoints both rise but whose midpoint sits on a

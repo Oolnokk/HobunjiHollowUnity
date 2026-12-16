@@ -20,14 +20,15 @@
   // avatarModel and rigRoot. ---
   const three={rotX:0,rotY:0,zoom:3,drag:null,group:null,camera:null,avatarModel:null,rigRoot:null,feet:null};
   const inflationApi=window.HobunjiOverwearInflation; // Lab-only garment split and live comparison settings.
-  const inflationInputs=['labInflateFront','labInflateRear','labInflateFalloff']; // Slider ids, wired once.
-  const inflationValues={enabled:true,front:.1,rear:.1,falloff:16,quilt:true,portraitVisible:true}; // Reused by the draw loop; no per-frame settings allocations.
+  const inflationInputs=['labInflateFront','labInflateRear','labInflateFalloff','labInflateSeam']; // Slider ids, wired once.
+  const inflationValues={enabled:true,front:.1,rear:.1,falloff:16,quilt:true,seam:.25,portraitVisible:true}; // Reused by the draw loop; no per-frame settings allocations.
   function inflationSettings(){
     inflationValues.enabled=$('labInflateOverwear').checked;
     inflationValues.front=Number($('labInflateFront').value)/100;
     inflationValues.rear=Number($('labInflateRear').value)/100;
     inflationValues.falloff=Number($('labInflateFalloff').value);
     inflationValues.quilt=$('labInflateQuilt').checked;
+    inflationValues.seam=Number($('labInflateSeam').value)/100;
     inflationValues.portraitVisible=$('labPortrait').checked;
     return inflationValues;
   }
