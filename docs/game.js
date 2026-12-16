@@ -2785,6 +2785,7 @@
       // These are placed inside the house. Each has a GLB model in assets/models/furniture/.
       // area: 'interior' = house only, 'farm' = farm only, 'any' = either
       const DECORATIVE_FURNITURE_DEFS = {
+        trapdoor: { itemKey:'trapdoorFurniture', icon:'🚪', name:'Trapdoor', fw:1, fd:1, color:0x8b6540, area:'interior', walkable:true, fixture:true, price:0, desc:'A hinged wooden floor hatch.' },
         groomingKit: { itemKey: 'groomingKitFurniture', icon: '🪞', name: 'Grooming Kit', price: 20, fw: 1, fd: 1, color: 0x8b6540, area: 'any', alwaysKnown: true, desc: 'A basin of water on a short table. Change your appearance cosmetics.' },
         basicBed:      { itemKey: 'basicBedFurniture',      icon: '🛏️', name: 'Single Bed',          modelFile: 'basicbed_single_refined.glb',  price: 35, fw: 1, fd: 2, color: 0x8b6540, area: 'interior', desc: 'A comfortable single bed for restful sleep.' },
         doubleBed:     { itemKey: 'doubleBedFurniture',     icon: '🛏️', name: 'Double Bed',           modelFile: 'basicbed_double_refined.glb',  price: 55, fw: 2, fd: 2, color: 0x8b6540, area: 'interior', desc: 'A spacious double bed.' },
@@ -13554,6 +13555,11 @@
       window.PlayerTileEvents?.subscribe?.(_markSpotsDirty);
       window.addEventListener('hobunji:key-item-granted', _markSpotsDirty);
       document.addEventListener('hobunjiPlayerReady', _markSpotsDirty);
+      function canUseHatchSpot(transition, area) {
+        if (!transition?.requiresOpenFurnitureId) return true;
+        const hatch = window.FurniturePuzzleRuntime?.getNode?.('interiorHatches:'+area, transition.requiresOpenFurnitureId); // The actual placed mechanism owns descent availability.
+        return hatch?.userData?.puzzleActive === true && Number(hatch.userData.puzzleProgress) >= .999;
+      }
       function canUseRoofSpot(transition, area) {
         if (transition?.roofAccess !== true) return true; // Ordinary doors, gates and floor transitions retain their existing rules.
         if (area !== 'town' || player._freeJump?.phase !== 'supported'
@@ -13589,7 +13595,7 @@
         const t = pool.find(x =>
           x.col === pc && x.row === pr && (building || zone || x.area === area) &&
           (!x.requiresKeyItem || !!window.KeyItemSystem?.has?.(x.requiresKeyItem)) &&
-          canUseRoofSpot(x, area) &&
+          canUseRoofSpot(x, area) && canUseHatchSpot(x, area) &&
           (x.target === 'building' ? !!x.targetMapId : x.target === 'zone' ? !!x.targetMapId : x.target === 'exit_building' ? true : (Number.isFinite(x.targetCol) && Number.isFinite(x.targetRow))))
           || (zone ? window.TribalGreatCamps?.transitionAt?.(area, pc, pr) : null) || null; // Seasonal camp entrances resolve through the same travel authority.
         if (t?.target === 'zone' && window.OpeningStoryCutscene?.canEnterWilderness?.(_playerData) === false) {
@@ -13638,7 +13644,7 @@
       function performTravel(t) {
         if (window.JailSystem?.active?.()) return;
         if (t.tribalTent && window.TribalGreatCamps?.transitionAt?.(currentArea, Math.floor(player.x/TILE), Math.floor(player.y/TILE)) !== t) return; // Migration during the iris cannot open a stale camp door.
-        if (!canUseRoofSpot(t, currentArea)) return; // Recheck at action time in case the actor fell since the last HUD refresh.
+        if (!canUseRoofSpot(t, currentArea) || !canUseHatchSpot(t, currentArea)) return; // Recheck at action time in case the actor fell since the last HUD refresh.
         if (t.target === 'exit_building') {
           exitBuilding(t); // Preserve the authored exit identity (roof hatch versus ground-level front door).
         } else if (t.target === 'building') {
@@ -14487,22 +14493,22 @@
       function npcTransitionPool(area) {
         if (_isBuildingArea(area)) {
           const built = _buildingScenes.get(area);
-          if (built) return built.transitions || [];
+          if (built) return (built.transitions || []).filter(t => !t.playerOnly); // NPCs never discover player-only shrine entrances.
           // Already downloaded authored map metadata is enough to route an unseen resident.
           const ws = _workspaceMaps?.find(m => m.id === area) || npcInteriorMapMetadata.get(area);
           if (!ws) return [];
           if (ws.schema !== 'hobunji_building_interior.v1' && Array.isArray(ws.transitions)) {
-            return ws.transitions.filter(t => Number.isFinite(t.col) && Number.isFinite(t.row)).map(t => ({
+            return ws.transitions.filter(t => !t.playerOnly && Number.isFinite(t.col) && Number.isFinite(t.row)).map(t => ({
               ...t, area, target: t.targetMapId ? 'building' : 'exit_building',
               targetCol: t.spawnCol ?? t.targetCol ?? 0, targetRow: t.spawnRow ?? t.targetRow ?? 0,
             }));
           }
           const data = ws.buildingInteriorBase || ws;
-          if (Array.isArray(data.exits)) return data.exits.flatMap(exit => (exit.tiles || []).map(([col,row]) => ({
+          if (Array.isArray(data.exits)) return data.exits.filter(exit => !exit.playerOnly).flatMap(exit => (exit.tiles || []).map(([col,row]) => ({
             area,col,row,target:exit.targetMap ? 'building' : 'exit_building',
             targetMapId:exit.targetMap,targetCol:exit.spawnCol ?? 0,targetRow:exit.spawnRow ?? 0,
           })));
-          return (data.transitions || []).filter(t => Number.isFinite(t.col) && Number.isFinite(t.row));
+          return (data.transitions || []).filter(t => !t.playerOnly && Number.isFinite(t.col) && Number.isFinite(t.row));
         }
         if (area === 'town') return worldTownTransitions;
         if (_isZoneArea(area)) {
@@ -16596,6 +16602,7 @@
         if(mapId==='map_i_watchhouse_arena')window.FestivalDuels?.setClubBoard?.(null); // No ghost interaction on scene discard.
         window.HarlyaoNightMarch?.beforeDenDiscard?.(mapId); // Return temporary shelter residents before ordinary cave teardown owns its native occupants.
         invalidatePendingBuildingLoad(mapId); // Live layout swaps invalidate a pending older interior, not just cached geometry.
+        window.FurniturePuzzleRuntime?.clearMap?.('interiorHatches:'+mapId); // Stop hatch tweens before disposing the old layout.
         const info = _buildingScenes.get(mapId);
         if (!info?.scene) { _buildingScenes.delete(mapId); return; }
         if (currentArea === mapId) {
@@ -16959,8 +16966,11 @@
           } else {
             const farmNaturalColors = mapId.startsWith('map_i_barn_') ? window.FarmWorldSettings.current() : null; // Generated barn rooms, including incubators, use the selected farm finishes.
             const floorMat = InteriorSceneBuilder.buildFloorMaterial(THREE, mapData.wallStyle, 'assets/', null, farmNaturalColors);
+            // Keep the hatch's logical walkable cell and walls, but expose its recessed black opening instead of an opaque floor box.
+            const hatchFloorKeys = new Set((mapData.furniture || []).filter(f => f.floorHatch === true).map(f => `${f.col},${f.row}`));
             // Floor tiles only for defined floor set
             for (const [c, r] of (mapData.floor || [])) {
+              if (hatchFloorKeys.has(`${c},${r}`)) continue;
               const fl = new THREE.Mesh(new THREE.BoxGeometry(1, 0.1, 1), floorMat);
               fl.userData.surfaceFoliageRole = "floors";
               fl.position.set(c + 0.5, -0.05, r + 0.5);
@@ -17100,7 +17110,9 @@
             if(furnitureKey==='duelScheduleBoard')ensureCurrentBuildingLoad();
             const groundContactRecipe = f.groundContact && renderKey ? await window.AuthoredFurniture?.load?.(renderKey) : null; // Resolve the final authored geometry before measuring its ground contact.
             if (f.groundContact) ensureCurrentBuildingLoad();
-            const finalRecipe = boardRecipe || groundContactRecipe;
+            const hatchRecipe = f.floorHatch === true && renderKey ? await window.AuthoredFurniture?.load?.(renderKey) : null; // Await authored poses before registering the hatch interaction.
+            if (f.floorHatch) ensureCurrentBuildingLoad();
+            const finalRecipe = boardRecipe || groundContactRecipe || hatchRecipe;
             const builtModel = finalRecipe ? window.AuthoredFurniture.buildGroup(finalRecipe,color) : renderKey ? buildFurnitureVisual(renderKey, color) : null;
             window.FurniturePatternSurfaces?.applyOverrides?.(builtModel, f.patternOverrides);
             if (builtModel && (window.ProceduralFurniture.CATALOG[renderKey] || builtModel.children.length)) {
@@ -17182,7 +17194,23 @@
             const interactableFactory = proposalDesk ? () => window.TownProposals.makeInteractable()
               : furnitureKey === 'bedroll' && window.JailSystem?.isBed?.(mapId, f.id) ? () => makePlacedBedInteractable(furnitureRecord, mapId)
               : BUILDING_FIXTURE_INTERACTABLES[f.itemKey];
-            if (interactableFactory) {
+            if (f.floorHatch === true && hatchRecipe) {
+              const scope = 'interiorHatches:'+mapId; // Independent of ordinary upright-door and ruin puzzle graphs.
+              const puzzle = window.FurniturePuzzleRuntime;
+              if (puzzle?.registerNode?.(scope, f, renderedFurniture)) {
+                _buildingInteractables.set(mapId + ',' + f.col + ',' + f.row, {
+                  navigationDoor:true,
+                  getButtons:() => [{icon:'🚪', label:renderedFurniture.userData.puzzleActive ? 'Close Trapdoor' : 'Open Trapdoor', action:'obj_door_toggle',style:'primary',allowed:true}],
+                  onAction:action => {
+                    if (action !== 'obj_door_toggle' || puzzle.getNode(scope,f.id) !== renderedFurniture) return {ok:false,message:'The trapdoor is unavailable.'};
+                    const open = !renderedFurniture.userData.puzzleActive;
+                    const ok = puzzle.setMechanism(scope,f.id,open);
+                    _markSpotsDirty(); // The next travel resolution rechecks the real hinge progress.
+                    return {ok,message:open?'Opened the trapdoor.':'Closed the trapdoor.'};
+                  },
+                });
+              }
+            } else if (interactableFactory) {
               const footprint = decorativeFurnitureSize(furnitureKey, f.rotY || 0); // Used so every occupied tile of a multi-cell fixture shares its interaction.
               for (let rowOffset = 0; rowOffset < footprint.fd; rowOffset++) {
                 for (let colOffset = 0; colOffset < footprint.fw; colOffset++) {
@@ -30199,7 +30227,7 @@
         const pc = Math.floor(player.x / TILE), pr = Math.floor(player.y / TILE);
         const reticle = context?.reticle || getReticleTile();
         const decorate = button => ({ ...button, inputAction: 'action3', navigationAction: true, worldInteraction: true });
-        if (t && _spotLastArea === _travelAreaOf(currentArea) && t.col === pc && t.row === pr && canUseRoofSpot(t, currentArea)
+        if (t && _spotLastArea === _travelAreaOf(currentArea) && t.col === pc && t.row === pr && canUseRoofSpot(t, currentArea) && canUseHatchSpot(t, currentArea)
             && (!t.tribalTent || window.TribalGreatCamps?.transitionAt?.(currentArea, pc, pr) === t)
             && (!t.requiresKeyItem || window.KeyItemSystem?.has?.(t.requiresKeyItem))) {
           const icon = t.target === 'interior' ? '🏠' : t.target === 'town' ? '🏘' : '🚪';
