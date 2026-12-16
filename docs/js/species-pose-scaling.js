@@ -585,34 +585,49 @@
   // Deliberately use a distinct draft kind: old runtime/template loaders must
   // not mistake a 100-percent position for 100 world units. Only holder XYZ
   // are converted; angles, scale, grip, elbows and mouth-relative data are not.
+  const LEGACY_ANIMATION_KINDS = new Set(['hobunji_attack_animation','hobunji_held_action_animation']);
   function migrateLegacyAnimation(animation, calibration) {
     if (!validCalibration(calibration) || !animation || animation.translationSpace ||
+        !LEGACY_ANIMATION_KINDS.has(animation.kind) || (animation.version ?? 1) !== 1 ||
         animation.headRelative || animation.poses?.neutral?.headRelative) return null;
     const poses = {};
     for (const [phase, pose] of Object.entries(animation.poses || {})) {
       if (pose?.headRelative) return null;
       const percent = legacyPoseToOrbitPercent(pose, calibration);
       if (!percent) return null; // Require fully resolved channels, not sparse legacy templates.
-      poses[phase] = { ...pose, ...percent };
+      poses[phase] = { ...clone(pose), ...percent };
     }
     if (!poses.neutral || !poses.windup || !poses.strike) return null;
-    return { ...animation, version:2, kind:'hobunji_orbit_percent_animation',
+    const draft = { ...clone(animation), version:2, kind:'hobunji_orbit_percent_animation',
       sourceKind:animation.kind, sourceVersion:animation.version ?? 1,
       translationSpace:ORBIT_PERCENT_SPACE, migrationCalibration:clone(calibration), poses };
+    if (animation.returnNeutral != null) {
+      const percent = !animation.returnNeutral.headRelative && legacyPoseToOrbitPercent(animation.returnNeutral,calibration);
+      if (!percent) return null;
+      draft.returnNeutral = { ...clone(animation.returnNeutral), ...percent }; // Do not leak a legacy return endpoint into normalized data.
+    }
+    return draft;
   }
   function restoreLegacyAnimation(animation) {
-    if (animation?.kind !== 'hobunji_orbit_percent_animation' ||
+    if (animation?.kind !== 'hobunji_orbit_percent_animation' || animation.version !== 2 ||
+        !LEGACY_ANIMATION_KINDS.has(animation.sourceKind) || animation.sourceVersion !== 1 ||
         animation.translationSpace !== ORBIT_PERCENT_SPACE || !validCalibration(animation.migrationCalibration)) return null;
     const poses = {};
     for (const [phase, pose] of Object.entries(animation.poses || {})) {
       if (pose?.headRelative) return null;
       const raw = orbitPercentToLegacyPose(pose, animation.migrationCalibration);
       if (!raw) return null;
-      poses[phase] = { ...pose, ...raw };
+      poses[phase] = { ...clone(pose), ...raw };
     }
     if (!poses.neutral || !poses.windup || !poses.strike || animation.headRelative) return null;
     const { sourceKind, sourceVersion, migrationCalibration, translationSpace, ...rest } = animation;
-    return { ...rest, kind:sourceKind, version:sourceVersion, poses };
+    const legacy = { ...clone(rest), kind:sourceKind, version:sourceVersion, poses };
+    if (rest.returnNeutral != null) {
+      const raw = !rest.returnNeutral.headRelative && orbitPercentToLegacyPose(rest.returnNeutral,migrationCalibration);
+      if (!raw) return null;
+      legacy.returnNeutral = { ...clone(rest.returnNeutral), ...raw };
+    }
+    return legacy;
   }
 
   function repoConfigUrl() {
