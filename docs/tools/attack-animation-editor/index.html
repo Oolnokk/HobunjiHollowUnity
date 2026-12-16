@@ -217,6 +217,7 @@ canvas{display:block;width:100%;height:100%}
       <button id="resetPosesBtn" class="secondary">↺ Reset action</button>
     </div>
 
+    <details class="advancedDetails" id="poseHandFollowDetails" hidden><summary>Hand follow & arm targeting</summary><div id="poseHandFollowMount"></div></details>
     <details class="advancedDetails" id="poseOrientationDetails"><summary>Weapon orientation & shoulder rest</summary>
     <label class="fieldRow"><input type="checkbox" id="headRelative" style="width:auto" title="Convert all authored poses between hand and head frames without moving their weapon holders.">Head relative</label>
     <div class="help">Use the visible head as the XYZ origin. Offsets bypass arm/orbit scaling; ranged aim pivots at the head.</div>
