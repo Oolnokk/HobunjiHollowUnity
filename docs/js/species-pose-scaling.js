@@ -339,9 +339,11 @@
     const shoulderGap = Math.hypot((left.x - right.x) * rigX, (left.y - right.y) * rigY, (left.z - right.z) * rigX);
     const finalArmLength = renderedArmReach(reach, options, shoulders.profile, rigX, rigY); // Complete 3D arm reach after X/Y rig scaling.
     const diameter = 2 * finalArmLength + shoulderGap;
-    const referenceRadius = reference();
-    if (!(referenceRadius > 0) || !(diameter > 0)) return null;
-    return { midX, midY, midZ, rigX, rigY, diameter, shoulderGap, finalArmLength, referenceRadius, scale: diameter / (2 * referenceRadius) };
+    const referenceRadius = typeof reference === 'function' ? reference() : null;
+    if (!(diameter > 0) || (reference !== null && !(referenceRadius > 0))) return null;
+    return { midX, midY, midZ, rigX, rigY, diameter, shoulderGap, finalArmLength, referenceRadius,
+      scale: referenceRadius > 0 ? diameter / (2 * referenceRadius) : null };
+    // A null reference requests the actual measured orbit, independent of Mao'ao anatomy.
   }
 
   // Rendered orbit radius of the canonical Mao'ao male: the denominator of every character's orbit scale.
@@ -408,19 +410,22 @@
     return referenceRadiusValue;
   }
   // Fills cache with { orbit, axes, metrics, heightRatio } for these options, reusing it while still valid.
-  function cachedPoseFrame(cache, options, rawHandY) {
+  function cachedPoseFrame(cache, options, rawHandY, normalized = false) {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    let valid = cache.inputs && now - cache.at < POSE_FRAME_CACHE_MS && sameInput(cache.rawHandY, rawHandY);
+    let valid = cache.inputs && cache.normalized === normalized && now - cache.at < POSE_FRAME_CACHE_MS && sameInput(cache.rawHandY, rawHandY);
     for (let i = 0; valid && i < POSE_FRAME_KEYS.length; i++) valid = sameInput(cache.inputs[i], options[POSE_FRAME_KEYS[i]]);
     if (valid) return cache;
     const inputs = cache.inputs ||= [];
     for (let i = 0; i < POSE_FRAME_KEYS.length; i++) inputs[i] = options[POSE_FRAME_KEYS[i]];
     cache.rawHandY = rawHandY;
     cache.at = now;
-    cache.orbit = shoulderOrbitFrame(options, sharedReferenceRadius); // A drifting hand height rebuilds only the character's own reach.
-    cache.axes = axesForPose(options.poseOrbitScale, options.armLength);
-    cache.metrics = heightMetrics(options.speciesId, options.gender, options.modelHeight, options.rigScaleY);
-    cache.heightRatio = cache.metrics.heightRatio;
+    cache.normalized = normalized; // Do not reuse a legacy reference-dependent frame for a normalized pose (or vice versa).
+    cache.orbit = shoulderOrbitFrame(options, normalized ? null : sharedReferenceRadius);
+    if (!normalized) {
+      cache.axes = axesForPose(options.poseOrbitScale, options.armLength);
+      cache.metrics = heightMetrics(options.speciesId, options.gender, options.modelHeight, options.rigScaleY);
+      cache.heightRatio = cache.metrics.heightRatio;
+    }
     return cache;
   }
 
@@ -501,6 +506,115 @@
     return point;
   }
 
+
+  // Signed Cartesian percentages of the measured shoulder-midpoint sphere.
+  // Unlike the legacy transform, these never read the Mao'ao reference rig.
+  // The caller may reuse an output point and its per-character pose cache.
+  const ORBIT_PERCENT_SPACE = 'shoulder-orbit-percent.v1';
+  function measuredOrbit(options = {}, cache = null) {
+    const rawHandY = Number(options.baseY) - (Number(options.floorY) || 0);
+    const frame = cache ? cachedPoseFrame(cache, options, rawHandY, true).orbit : shoulderOrbitFrame(options, null);
+    return shoulderOrbitGeometry(options, frame);
+  }
+  function finitePoint(point) {
+    return !!point && Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.z);
+  }
+  function writePoint(out, x, y, z) {
+    if (![x,y,z].every(Number.isFinite)) return null;
+    const result = out || {}; // Optional destination avoids allocations in pose playback.
+    if (typeof result.set === 'function') result.set(x,y,z);
+    else { result.x=x; result.y=y; result.z=z; }
+    return result;
+  }
+  function pointFromOrbitPercent(percent, options = {}, out = null, cache = null) {
+    if (!finitePoint(percent)) return null;
+    const orbit = measuredOrbit(options, cache);
+    if (!orbit) return null; // No invented radius for an incomplete rig.
+    const yaw = Number(options.yawRad) || 0, c = Math.cos(yaw), n = Math.sin(yaw);
+    const unit = orbit.radius / 100; // Physical distance represented by one authored percent.
+    return writePoint(out,
+      orbit.center.x + (percent.x*c + percent.z*n)*unit,
+      orbit.center.y + percent.y*unit,
+      orbit.center.z + (-percent.x*n + percent.z*c)*unit);
+  }
+  function pointToOrbitPercent(point, options = {}, out = null, cache = null) {
+    if (!finitePoint(point)) return null;
+    const orbit = measuredOrbit(options, cache);
+    if (!orbit) return null;
+    const yaw = Number(options.yawRad) || 0, c = Math.cos(yaw), n = Math.sin(yaw);
+    const dx = point.x-orbit.center.x, dz = point.z-orbit.center.z;
+    const unit = 100/orbit.radius; // Inverse of the actual target orbit, not the legacy multiplier.
+    return writePoint(out, (dx*c-dz*n)*unit, (point.y-orbit.center.y)*unit, (dx*n+dz*c)*unit);
+  }
+
+  // Capture the affine conversion of OLD hand-anchor offsets on a standing,
+  // unrotated canonical male Mao'ao preview. The captured origin/radius are
+  // migration provenance; normalized runtime placement never uses them.
+  function captureLegacyMaoCalibration(anchor, options = {}) {
+    if (!finitePoint(anchor) || normalizeSpeciesId(options.speciesId) !== 'mao-ao' ||
+      normalizeGender(options.gender) !== 'male' || (Number(options.yawRad)||0) !== 0 ||
+      options.orbitOffset != null) return null;
+    const orbit = shoulderOrbitGeometry(options);
+    if (!orbit || !(orbit.referenceRadius > 0)) return null;
+    const unitsPerPercent = orbit.referenceRadius/100;
+    return {
+      space: ORBIT_PERCENT_SPACE,
+      originPercent: {
+        x:(anchor.x-orbit.rawCenter.x)/unitsPerPercent,
+        y:(anchor.y-orbit.rawCenter.y)/unitsPerPercent,
+        z:(anchor.z-orbit.rawCenter.z)/unitsPerPercent,
+      },
+      unitsPerPercent,
+    };
+  }
+  function validCalibration(calibration) {
+    return calibration?.space === ORBIT_PERCENT_SPACE && finitePoint(calibration.originPercent) &&
+      Number.isFinite(calibration.unitsPerPercent) && calibration.unitsPerPercent > 0;
+  }
+  function legacyPoseToOrbitPercent(pose, calibration, out = null) {
+    if (!finitePoint(pose) || !validCalibration(calibration)) return null;
+    const origin = calibration.originPercent, unit = calibration.unitsPerPercent;
+    return writePoint(out, origin.x+pose.x/unit, origin.y+pose.y/unit, origin.z+pose.z/unit);
+  }
+  function orbitPercentToLegacyPose(percent, calibration, out = null) {
+    if (!finitePoint(percent) || !validCalibration(calibration)) return null;
+    const origin = calibration.originPercent, unit = calibration.unitsPerPercent;
+    return writePoint(out, (percent.x-origin.x)*unit, (percent.y-origin.y)*unit, (percent.z-origin.z)*unit);
+  }
+
+  // Deliberately use a distinct draft kind: old runtime/template loaders must
+  // not mistake a 100-percent position for 100 world units. Only holder XYZ
+  // are converted; angles, scale, grip, elbows and mouth-relative data are not.
+  function migrateLegacyAnimation(animation, calibration) {
+    if (!validCalibration(calibration) || !animation || animation.translationSpace ||
+        animation.headRelative || animation.poses?.neutral?.headRelative) return null;
+    const poses = {};
+    for (const [phase, pose] of Object.entries(animation.poses || {})) {
+      if (pose?.headRelative) return null;
+      const percent = legacyPoseToOrbitPercent(pose, calibration);
+      if (!percent) return null; // Require fully resolved channels, not sparse legacy templates.
+      poses[phase] = { ...pose, ...percent };
+    }
+    if (!poses.neutral || !poses.windup || !poses.strike) return null;
+    return { ...animation, version:2, kind:'hobunji_orbit_percent_animation',
+      sourceKind:animation.kind, sourceVersion:animation.version ?? 1,
+      translationSpace:ORBIT_PERCENT_SPACE, migrationCalibration:clone(calibration), poses };
+  }
+  function restoreLegacyAnimation(animation) {
+    if (animation?.kind !== 'hobunji_orbit_percent_animation' ||
+        animation.translationSpace !== ORBIT_PERCENT_SPACE || !validCalibration(animation.migrationCalibration)) return null;
+    const poses = {};
+    for (const [phase, pose] of Object.entries(animation.poses || {})) {
+      if (pose?.headRelative) return null;
+      const raw = orbitPercentToLegacyPose(pose, animation.migrationCalibration);
+      if (!raw) return null;
+      poses[phase] = { ...pose, ...raw };
+    }
+    if (!poses.neutral || !poses.windup || !poses.strike || animation.headRelative) return null;
+    const { sourceKind, sourceVersion, migrationCalibration, translationSpace, ...rest } = animation;
+    return { ...rest, kind:sourceKind, version:sourceVersion, poses };
+  }
+
   function repoConfigUrl() {
     if (typeof document === 'undefined' || typeof URL === 'undefined') return CONFIG_PATH;
     const scriptUrl = document.currentScript?.src || '';
@@ -551,6 +665,15 @@
     portraitModelHeightFor,
     heightMetrics,
     shoulderOrbitGeometry, // Shared rig-derived sphere geometry for gameplay and editor diagnostics.
+    ORBIT_PERCENT_SPACE,
+    measuredOrbit,
+    pointFromOrbitPercent,
+    pointToOrbitPercent,
+    captureLegacyMaoCalibration,
+    legacyPoseToOrbitPercent,
+    orbitPercentToLegacyPose,
+    migrateLegacyAnimation,
+    restoreLegacyAnimation,
     setScale,
     replaceConfig,
     getConfig,
