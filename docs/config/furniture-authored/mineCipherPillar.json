@@ -4,7 +4,7 @@
   "id": "mineCipherPillar",
   "name": "Mine Cipher Pillar",
   "sourceSchema": "hobunji_furniture_surface_author.v58",
-  "notes": "Variant of ruinTargetPillar for the mine keystone chambers. Dark grey stone. The front face carries a glowing Tankan cipher; MineKeystoneChamber replaces the placeholder text with each tier's seeded cipher.",
+  "notes": "Dark grey mine cipher pillar. All four shaft faces carry tiled, unidentified runic code.",
   "footprint": {
     "w": 1,
     "d": 1
@@ -324,7 +324,7 @@
     {
       "id": "cipher",
       "name": "Cipher Inscription Front",
-      "sourceType": "tankanText",
+      "sourceType": "image",
       "surfaceId": "shaft:surface:front",
       "surfacePartId": "shaft",
       "surfaceType": "vertical side",
@@ -332,19 +332,12 @@
         8,
         9
       ],
-      "imageSource": null,
-      "imageName": "",
-      "tankanText": "Cipher placeholder replaced per tier at runtime",
-      "tankanSettingsVersion": 3,
-      "tankanColumnSpacing": 0,
-      "tankanGlyphAdvance": 1,
-      "tankanGlyphSizeX": 1,
-      "tankanGlyphSizeY": 1,
-      "tankanColor": "#ffffff",
+      "imageSource": "../../../docs/assets/textures/decals/runic_coding_1.png",
+      "imageName": "docs/assets/textures/decals/runic_coding_1.png",
       "offsetU": 0,
       "offsetV": 0,
       "rotationDeg": 0,
-      "normalOffset": 0.004,
+      "normalOffset": 0.0002,
       "opacity": 1,
       "visible": true,
       "glow": {
@@ -354,15 +347,18 @@
         "on": [
           "#6fe3ff"
         ],
-        "cycleSeconds": 2
+        "cycleSeconds": 1,
+        "pulse": 0.18
       },
-      "width": 0.86,
-      "height": 0.9
+      "width": 0.96,
+      "height": 0.96,
+      "imageFit": "tileY",
+      "imageAspect": 0.75
     },
     {
       "id": "cipher_back",
       "name": "Cipher Inscription Back",
-      "sourceType": "tankanText",
+      "sourceType": "image",
       "surfaceId": "shaft:surface:back",
       "surfacePartId": "shaft",
       "surfaceType": "vertical side",
@@ -370,19 +366,12 @@
         10,
         11
       ],
-      "imageSource": null,
-      "imageName": "",
-      "tankanText": "Cipher placeholder replaced per tier at runtime",
-      "tankanSettingsVersion": 3,
-      "tankanColumnSpacing": 0,
-      "tankanGlyphAdvance": 1,
-      "tankanGlyphSizeX": 1,
-      "tankanGlyphSizeY": 1,
-      "tankanColor": "#ffffff",
+      "imageSource": "../../../docs/assets/textures/decals/runic_coding_2.png",
+      "imageName": "docs/assets/textures/decals/runic_coding_2.png",
       "offsetU": 0,
       "offsetV": 0,
       "rotationDeg": 0,
-      "normalOffset": 0.004,
+      "normalOffset": 0.0002,
       "opacity": 1,
       "visible": true,
       "glow": {
@@ -392,15 +381,18 @@
         "on": [
           "#6fe3ff"
         ],
-        "cycleSeconds": 2
+        "cycleSeconds": 1,
+        "pulse": 0.18
       },
-      "width": 0.86,
-      "height": 0.9
+      "width": 0.96,
+      "height": 0.96,
+      "imageFit": "tileY",
+      "imageAspect": 0.75
     },
     {
       "id": "cipher_east",
       "name": "Cipher Inscription East",
-      "sourceType": "tankanText",
+      "sourceType": "image",
       "surfaceId": "shaft:surface:east",
       "surfacePartId": "shaft",
       "surfaceType": "vertical side",
@@ -408,19 +400,12 @@
         0,
         1
       ],
-      "imageSource": null,
-      "imageName": "",
-      "tankanText": "Cipher placeholder replaced per tier at runtime",
-      "tankanSettingsVersion": 3,
-      "tankanColumnSpacing": 0,
-      "tankanGlyphAdvance": 1,
-      "tankanGlyphSizeX": 1,
-      "tankanGlyphSizeY": 1,
-      "tankanColor": "#ffffff",
+      "imageSource": "../../../docs/assets/textures/decals/runic_coding_3.png",
+      "imageName": "docs/assets/textures/decals/runic_coding_3.png",
       "offsetU": 0,
       "offsetV": 0,
       "rotationDeg": 0,
-      "normalOffset": 0.004,
+      "normalOffset": 0.0002,
       "opacity": 1,
       "visible": true,
       "glow": {
@@ -430,15 +415,18 @@
         "on": [
           "#6fe3ff"
         ],
-        "cycleSeconds": 2
+        "cycleSeconds": 1,
+        "pulse": 0.18
       },
-      "width": 0.86,
-      "height": 0.9
+      "width": 0.96,
+      "height": 0.96,
+      "imageFit": "tileY",
+      "imageAspect": 0.75
     },
     {
       "id": "cipher_west",
       "name": "Cipher Inscription West",
-      "sourceType": "tankanText",
+      "sourceType": "image",
       "surfaceId": "shaft:surface:west",
       "surfacePartId": "shaft",
       "surfaceType": "vertical side",
@@ -446,19 +434,12 @@
         2,
         3
       ],
-      "imageSource": null,
-      "imageName": "",
-      "tankanText": "Cipher placeholder replaced per tier at runtime",
-      "tankanSettingsVersion": 3,
-      "tankanColumnSpacing": 0,
-      "tankanGlyphAdvance": 1,
-      "tankanGlyphSizeX": 1,
-      "tankanGlyphSizeY": 1,
-      "tankanColor": "#ffffff",
+      "imageSource": "../../../docs/assets/textures/decals/runic_coding_4.png",
+      "imageName": "docs/assets/textures/decals/runic_coding_4.png",
       "offsetU": 0,
       "offsetV": 0,
       "rotationDeg": 0,
-      "normalOffset": 0.004,
+      "normalOffset": 0.0002,
       "opacity": 1,
       "visible": true,
       "glow": {
@@ -468,10 +449,13 @@
         "on": [
           "#6fe3ff"
         ],
-        "cycleSeconds": 2
+        "cycleSeconds": 1,
+        "pulse": 0.18
       },
-      "width": 0.86,
-      "height": 0.9
+      "width": 0.96,
+      "height": 0.96,
+      "imageFit": "tileY",
+      "imageAspect": 0.75
     }
   ],
   "decalAuthoring": {

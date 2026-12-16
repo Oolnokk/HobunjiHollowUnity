@@ -382,6 +382,34 @@
     return meshes.length;
   }
 
+  // Opt-in image fitting. Separate UV islands tile within one mesh, including
+  // a cropped final repeat, without mutating shared texture wrapping.
+  function imagePlaneGeometry(width, height, record) {
+    const aspect = Number(record?.imageAspect), fit = record?.imageFit;
+    if (isTankanTextDecal(record) || !Number.isFinite(aspect) || aspect <= 0 || (fit !== 'contain' && fit !== 'tileY')) {
+      return new THREE.PlaneGeometry(width, height);
+    }
+    const sheetHeight = Math.min(height, width / aspect), sheetWidth = sheetHeight * aspect;
+    const count = Math.ceil(height / sheetHeight - 1e-9);
+    if (fit === 'contain' || count <= 1 || count > 64) return new THREE.PlaneGeometry(sheetWidth, sheetHeight);
+    const positions = [], normals = [], uvs = [], indices = []; // One draw with independent full/clipped UVs.
+    for (let i = 0; i < count; i++) {
+      const top = height / 2 - i * sheetHeight, bottom = Math.max(-height / 2, top - sheetHeight);
+      const fraction = (top - bottom) / sheetHeight;
+      const left = -sheetWidth / 2, right = sheetWidth / 2, v = i * 4;
+      positions.push(left,bottom,0, right,bottom,0, left,top,0, right,top,0);
+      normals.push(0,0,1, 0,0,1, 0,0,1, 0,0,1);
+      uvs.push(0,1-fraction, 1,1-fraction, 0,1, 1,1);
+      indices.push(v,v+1,v+2, v+2,v+1,v+3);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geometry.setIndex(indices);
+    return geometry;
+  }
+
   function addDecal(group, data, record) {
     if (!record || record.visible === false || !hasVisualSource(record)) return null;
     const surface = matchingSurface(data, record);
@@ -416,7 +444,7 @@
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
     });
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height), material);
+    const mesh = new THREE.Mesh(imagePlaneGeometry(width, height, record), material);
     mesh.name = record.name || 'Furniture Decal';
     mesh.userData = {
       furnitureDecal: true,
@@ -492,6 +520,7 @@
     normalizeGlow, glowColor, setGlowState, updateGlow,
     settingsVersion: TANKAN_SETTINGS_VERSION,
     addDecals,
+    imagePlaneGeometry,
     resolvedImageSource,
     textureCache,
     ensureTankanLayout,

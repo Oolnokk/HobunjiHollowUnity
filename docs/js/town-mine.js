@@ -210,8 +210,10 @@
         piece('f_mine_keystone_terminal', 'mineKeystoneTerminalFurniture', col, row + 2),
         piece('f_mine_cipher_pillar_l', 'mineCipherPillarFurniture', col - 3, row + 1, { mineCipherSlot: 0 }),
         piece('f_mine_cipher_pillar_r', 'mineCipherPillarFurniture', col + 3, row + 1, { mineCipherSlot: 1 }),
+        piece('f_mine_cipher_pillar_far_l', 'mineCipherPillarFurniture', col - 3, row + 2, { mineCipherSlot: 2 }),
+        piece('f_mine_cipher_pillar_far_r', 'mineCipherPillarFurniture', col + 3, row + 2, { mineCipherSlot: 3 }),
       ],
-      colliders: [[col - 2, row], [col - 1, row], [col, row], [col + 1, row], [col + 2, row], [col, row + 2], [col - 3, row + 1], [col + 3, row + 1]],
+      colliders: [[col - 2, row], [col - 1, row], [col, row], [col + 1, row], [col + 2, row], [col, row + 2], [col - 3, row + 1], [col + 3, row + 1], [col - 3, row + 2], [col + 3, row + 2]],
     };
   }
   // Interactables for the three chamber pieces (wired through game.js's
@@ -259,7 +261,7 @@
         if (action !== 'obj_mine_cipher') return { ok: false, message: 'Unknown action.' };
         const tier = chamberTierHere();
         const k = tier != null ? keystoneForTier(tier) : null;
-        return { ok: true, message: k ? `Dense Tankan script, too worn to read alone. The terminal beside it may resolve it (${k.label}).` : 'The script here speaks only of a passage that remains sealed.' };
+        return { ok: true, message: k ? 'A strange writing system you cannot identify. Perhaps the terminal can make sense of it.' : 'A strange writing system you cannot identify.' };
       },
     };
   }

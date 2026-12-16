@@ -31,6 +31,7 @@
   const glyphCenters = new WeakMap(); // Static hidden glyphs: centre measured once.
 
   function audioVolume() {
+    if (globalThis.document?.hidden) return 0;
     const audio = window.AudioSystem?.gameAudioConfig?.() || {};
     if (audio.enabled === false) return 0;
     return Math.max(0, Math.min(1, Number(audio.sfxVolume ?? 1)));
@@ -49,8 +50,8 @@
     return ctx;
   }
 
-  function createVoice(toneIndex) {
-    const now = ctx.currentTime, freq = TONES[toneIndex % TONES.length];
+  function createVoice(freq) {
+    const now = ctx.currentTime;
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0, now);
     const pan = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
@@ -74,7 +75,7 @@
     oscillators.push(tremolo);
     filter.connect(body).connect(gain);
     if (pan) gain.connect(pan).connect(master); else gain.connect(master);
-    return { gain, pan, oscillators, level:0 };
+    return { gain, pan, oscillators, level:0, frequency:freq };
   }
 
   function stopVoice(voice) {
@@ -133,19 +134,28 @@
         if (d < HUM_RADIUS) heard.push({ entry, index:i, d, x:p.x, z:p.z });
       }
     }
+    updateVoices(voices, heard, player, window.DevRandomRuinInteractions?.activeCamera?.(), volume, MAX_VOICES, 1);
+  }
+
+  // Same spatial synthesis for every consumer, independent voice ownership.
+  function updateVoices(voiceMap, heard, player, camera, volume, maxVoices, gainScale) {
     heard.sort((a, b) => a.d - b.d);
-    const keep = new Set(heard.slice(0, MAX_VOICES).map(item => item.entry.object));
-    for (const [object, voice] of voices) if (!keep.has(object)) { stopVoice(voice); voices.delete(object); }
+    const nearest = heard.slice(0, maxVoices);
+    const keep = new Set(nearest.map(item => item.entry.object));
+    for (const [object, voice] of voiceMap) if (!keep.has(object)) { stopVoice(voice); voiceMap.delete(object); }
     if (!keep.size || !ensureContext()) return;
-    const camera = window.DevRandomRuinInteractions?.activeCamera?.();
     if (camera) scratch.right.setFromMatrixColumn(camera.matrixWorld, 0).setY(0).normalize();
     const t = ctx.currentTime;
-    for (const item of heard.slice(0, MAX_VOICES)) {
-      let voice = voices.get(item.entry.object);
-      if (!voice) { voice = createVoice(item.index); voices.set(item.entry.object, voice); }
-      // Live hit-state check for composer targets between list refreshes.
-      if (!item.entry.glyph && item.entry.object.visible === false) { voice.gain.gain.setTargetAtTime(0, t, .04); continue; }
-      const level = MAX_GAIN * volume * Math.pow(Math.max(0, 1 - item.d / HUM_RADIUS), FALLOFF_POWER);
+    for (const item of nearest) {
+      let voice = voiceMap.get(item.entry.object);
+      if (!voice) {
+        voice = createVoice(item.entry.frequency ?? TONES[item.index % TONES.length]);
+        voiceMap.set(item.entry.object, voice);
+      }
+      if (!item.entry.glyph && item.entry.object.visible === false) {
+        voice.gain.gain.setTargetAtTime(0, t, .04); voice.level = 0; continue;
+      }
+      const level = MAX_GAIN * gainScale * volume * Math.pow(Math.max(0, 1 - item.d / HUM_RADIUS), FALLOFF_POWER);
       voice.gain.gain.setTargetAtTime(level, t, .06);
       voice.level = level;
       if (voice.pan && camera) {
@@ -154,6 +164,25 @@
         voice.pan.pan.setTargetAtTime(Math.max(-.85, Math.min(.85, side)), t, .06);
       }
     }
+  }
+
+  function createSpatialHum({ maxVoices = MAX_VOICES, gainScale = 1 } = {}) {
+    const spatialVoices = new Map(); // Owned by this consumer, not the ruin puzzle.
+    return Object.freeze({
+      update(sources, player, camera) {
+        const heard = [], volume = audioVolume();
+        if (player && volume > 0) for (const entry of sources || []) {
+          if (!entry.object?.parent || entry.object.visible === false || !(entry.frequency > 0)) continue;
+          const p = entry.object.getWorldPosition(scratch.p);
+          p.y += Number(entry.offsetY) || 0;
+          const d = Math.hypot(p.x - player.x, p.y - (player.y + EAR_HEIGHT), p.z - player.z);
+          if (d < HUM_RADIUS) heard.push({ entry, index:0, d, x:p.x, z:p.z });
+        }
+        updateVoices(spatialVoices, heard, player, camera, volume, maxVoices, gainScale);
+      },
+      clear() { for (const voice of spatialVoices.values()) stopVoice(voice); spatialVoices.clear(); },
+      snapshot() { return [...spatialVoices.values()].map(voice => ({ frequency:voice.frequency, gain:voice.level })); },
+    });
   }
 
   function snapshot() {
@@ -168,5 +197,5 @@
   });
 
   SimplePuzzles.registerComposer({ id:'targetHum', update, snapshot, clear });
-  window.DevRandomRuinTargetHum = Object.freeze({ snapshot, HUM_RADIUS, FALLOFF_POWER });
+  window.DevRandomRuinTargetHum = Object.freeze({ snapshot, HUM_RADIUS, FALLOFF_POWER, createSpatialHum });
 })();
