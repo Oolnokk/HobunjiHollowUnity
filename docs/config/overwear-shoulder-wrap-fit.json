@@ -1,0 +1,5 @@
+{
+  "schema": "hobunji_overwear_shoulder_wrap_fit.v1",
+  "note": "Per-overwear placement of the shoulder-wrap wing mask (js/overwear-hand-occlusion.js), authored in tools/camera-geometry-lab. Keys: overwear id, optionally ::species::gender. x/y: fraction of the portrait canvas; skew/rot: degrees.",
+  "fits": {}
+}

@@ -271,6 +271,7 @@ function render(scheduleRig=true){
           ?`Species Fit • ${garmentRecord()?.label||''} • ${E.sourceSpecies.value} ${E.sourceGender.value} → ${E.species.options[E.species.selectedIndex]?.text||E.species.value} ${E.gender.value}`
           :`Preview • recorded base transform + local 6×6 deformation applied to ${garmentRecord()?.label||''}`);
 
+  for(const overlay of renderOverlays){try{C.save();C.setTransform(1,0,0,1,0,0);overlay(C);}catch(error){console.warn(error);}finally{C.restore();}}
   refreshHelp();refreshDebug();if(scheduleRig!==false)scheduleThreePreview();
 }
 function refreshHelp(){

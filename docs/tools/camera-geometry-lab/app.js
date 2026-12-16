@@ -40,14 +40,21 @@
   const endDrag=e=>{three.drag=null;if(e?.pointerId!=null&&canvas.hasPointerCapture?.(e.pointerId))canvas.releasePointerCapture(e.pointerId);};
   canvas.addEventListener('pointerup',endDrag);canvas.addEventListener('pointercancel',endDrag);
   canvas.addEventListener('wheel',e=>{three.zoom=Math.max(1.1,Math.min(8,three.zoom+Math.sign(e.deltaY)*.2));frame(false);e.preventDefault();},{passive:false});
-  const stancePreview=window.HobunjiGeometryStancePreview.create({THREE,docs,stanceSelect:$('labStance'),toolSelect:$('labStanceTool'),status:$('labStanceStatus'),hideWeapon:$('labHideWeapon')}); // Own the weapon, never write socket poses directly.
+  const stancePreview=window.HobunjiGeometryStancePreview.create({THREE,docs,stanceSelect:$('labStance'),toolSelect:$('labStanceTool'),status:$('labStanceStatus'),hideWeapon:$('labHideWeapon'),
+    cycleSelect:$('labCycle'),cycleSeconds:$('labCycleSeconds'),cycleReadout:$('labCycleStatus')}); // Own the weapon, never write socket poses directly.
   void stancePreview.init();
+  $('labCycleSeconds').addEventListener('input',()=>{$('labCycleSecondsOut').textContent=$('labCycleSeconds').value;});
   const lab=window.HobunjiCameraGeometryLab.mount({THREE,three,host:$('cameraGeometryLab'),renderer,scene}); // The lab owns group rotation (with the game's facing deadzone).
   lab.stancePreview=stancePreview; // Live diagnostic access for browser smoke.
+  window.SharedAttackPose.setCameraProvider?.(()=>camera); // The game's camera hook: shoulder view offsets read the view from it.
+  const shoulderAuthor=window.HobunjiShoulderOffsetAuthor?.mount({THREE,three,host:$('shoulderViewOffsetAuthor'),renderer,scene,camera});
+  lab.shoulderAuthor=shoulderAuthor;
+  const shrinkwrapAuthor=window.HobunjiShrinkwrapAuthor?.mount({THREE,three,host:$('shrinkwrapAuthor'),renderer,scene,camera,views:shoulderAuthor}); // Shares the offsets panel's view pick and lock.
+  lab.shrinkwrapAuthor=shrinkwrapAuthor;
   // The game's frame order: facing, then the pre-render checkpoint (the hand driver's one pose solve, which its render-time
   // sentinel then reuses instead of re-solving), then lab experiments on that solved pose, then the draw.
   const scheduler=window.RuntimeFrameScheduler;
-  const draw=()=>renderer.render(scene,camera),checkpoint=()=>{stancePreview.update();scheduler?.checkpoint?.('pre-render');};
+  const draw=()=>{shoulderAuthor?.beforeDraw(performance.now());shrinkwrapAuthor?.beforeDraw(performance.now());renderer.render(scene,camera);},checkpoint=()=>{stancePreview.update();scheduler?.checkpoint?.('pre-render');};
   if(scheduler?.setFrameDriver)scheduler.setFrameDriver(frame=>lab.render(frame.timestamp,draw,checkpoint));
   else (function loop(now){requestAnimationFrame(loop);lab.render(now,draw,checkpoint);})(performance.now());
 

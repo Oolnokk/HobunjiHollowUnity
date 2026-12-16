@@ -1,0 +1,7 @@
+{
+  "schema": "hobunji_portrait_shrinkwrap.v1",
+  "note": "Portrait shrinkwrap spheres (js/portrait-shrinkwrap.js), authored per view in tools/camera-geometry-lab. Units: fractions of portrait height; c = [out, up from the shoulder line, forward].",
+  "yawDeadzoneDeg": 8,
+  "pitchDeadzoneDeg": 5,
+  "profiles": {}
+}

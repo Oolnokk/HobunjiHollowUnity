@@ -358,6 +358,7 @@
   window.NpcAvatarPreview = {
     restingExpressionForRecord,
     ensurePortraitCosmetics,
+    getCachedPortraitCosmetics: () => cosmeticsCache, // Synchronous read for the overwear wing mask's stand-in pauldron; null until loaded.
     buildProfileFromNpcExport,
     randomProfile,
     renderProfileToCanvas,

@@ -236,12 +236,12 @@ async function main() {
   const renderMatched = new Function(
     'R','E','C','fitRegion','sizeStage','headwearWarpForView','mode','routedPatchIsBody',
     'currentWarp','mainClothSource','garmentRecord','drawGrid','SOURCE_GRID',
-    'transformedSourceGrid','targetGrid','refreshHelp','refreshDebug','scheduleThreePreview',
+    'transformedSourceGrid','targetGrid','refreshHelp','refreshDebug','scheduleThreePreview','renderOverlays',
     renderCode + '\nreturn render;'
   )(
     matchR,matchE,matchC,()=> 'body',()=>{},()=>null,'preview',
     ()=>false,()=>null,()=>null,()=>null,()=>{},[],
-    ()=>[],()=>[],()=>{},()=>{},()=>{rebuilds++;}
+    ()=>[],()=>[],()=>{},()=>{},()=>{rebuilds++;},[]
   );
   renderMatched(false);
   assert.deepEqual(paintCalls, ['game-matched'],
