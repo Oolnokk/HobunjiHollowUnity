@@ -27364,6 +27364,7 @@
             armLength: playerArmLength,
             poseOrbitScale: playerPoseOrbitScale,
             yawRad: poseYawRad,
+            gripAvatar:playerAvatarGroup, // Cached side-specific anatomy from the built avatar.
             gripPose, gripToolKey:gripPose?(equipmentSlots[activeTool]||equipmentSlots.weapon):null,
             gripContext:gripPose&&activeTool==='ranged'?'ranged':'melee',
           }, _playerPoseFrameCache);

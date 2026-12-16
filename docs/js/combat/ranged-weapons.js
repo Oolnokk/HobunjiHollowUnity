@@ -2817,6 +2817,7 @@
         cx: group.position.x, cy: floorY + Number(c.avatarRef?.poseCentroidY ?? group.userData?.poseCentroidY ?? poseModelHeight / 2), cz: group.position.z, floorY, baseY,
         speciesId, gender, modelHeight:poseModelHeight, rigScaleY,
         armLength, poseOrbitScale, yawRad: vθ,
+        gripAvatar:c.avatarRef.handRigAvatarRoot, // Same anatomical limits as the melee pose.
         gripPose:pose,gripToolKey:c.def.rangedWeaponKey,gripContext:'ranged',
         orbitOffset: window.HobunjiCharacterSpine?.orbitOffsetWorld(c.avatarRef?.spine, c.avatarRef?.rigScale?.x, rigScaleY) || null, // Same curled orbit centre as the melee swing.
       }, poseFrame);
