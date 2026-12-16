@@ -29,6 +29,10 @@ const poses = runtime.WeaponToolStances.poses;
 for (const [key, pose] of Object.entries(config.stances)) assertPoseMatches(poses[key], pose, `WeaponToolStances.poses.${key}`);
 assert.equal(poses.heavyWeapon.shoulderPivotPercent,75,'runtime Heavy pivot');
 assert.equal(config.stances.heavyWeapon.shoulderPivotPercent,75,'committed Heavy pivot');
+assert.ok(Math.abs(config.stances.heavyWeapon.x-(-0.1160092339655024))<1e-12,'exported Heavy grip X converted from orbit-percent space');
+assert.ok(Math.abs(config.stances.heavyWeapon.y-0.22071249523860237)<1e-12,'exported Heavy grip Y converted from orbit-percent space');
+assert.ok(Math.abs(config.stances.heavyWeapon.z-(-0.02479959374124781))<1e-12,'exported Heavy grip Z converted from orbit-percent space');
+assert.equal(config.stances.heavyWeapon.shoulderLeadDeg,5,'exported Heavy shoulder lead retained');
 assert.equal(runtime.SharedAttackPose.shoulderPivotPercent(undefined),75,'shared Heavy fallback');
 assert.deepEqual(Object.keys(poses).sort(), Object.keys(config.stances).sort(), 'runtime and config cover the same stances');
 
