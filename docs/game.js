@@ -14493,7 +14493,7 @@
       function npcTransitionPool(area) {
         if (_isBuildingArea(area)) {
           const built = _buildingScenes.get(area);
-          if (built) return (built.transitions || []).filter(t => !t.playerOnly); // NPCs never discover player-only shrine entrances.
+          if (built) return built.npcTransitions || built.transitions || []; // The scene precomputes filtered routes only when it has player-only exits.
           // Already downloaded authored map metadata is enough to route an unseen resident.
           const ws = _workspaceMaps?.find(m => m.id === area) || npcInteriorMapMetadata.get(area);
           if (!ws) return [];
@@ -17431,7 +17431,8 @@
           occlusionMeshes = window.CameraOcclusionChunks?.replaceLargeMeshes?.(THREE, occlusionMeshes) || occlusionMeshes; // Cavern shells become near-ray-only chunk proxies (camera raycasts were the mine's main per-frame cost).
           window.BanubuCaveClouds?.validateCaveMaterials?.({ THREE, scene: bScene, mapData }); // Repairs malformed cave texture UV transforms once before Three.js renders the scene.
           window.CinematicCameraRuntime?.registerArea?.(mapId, mapData.cinematicCameras || []); // Cave/building cameras share this scene's local tile coordinate space.
-          const info = { scene: bScene, registeredStationIds, grid: bGrid, cols, rows, transitions, vendorZones: mapData.vendorZones || [], routes: buildingRoutes, loadSource, fallback: loadSource !== 'config', name: mapData.name || mapId, wallStyle: mapData.wallStyle || '', interiorLightingMode: mapData.interiorLightingMode || null, entrySpots: mapData.entrySpots || {}, keyDoorGroups, mineFloor: mapData.mineFloor || null, minePlacementSafeTileCount: mapData.minePlacementSafeTileCount ?? null, disconnectedFloorTilesRemoved: mapData.disconnectedFloorTilesRemoved ?? 0, occlusionMeshes };
+          const npcTransitions = transitions.some(t => t.playerOnly) ? transitions.filter(t => !t.playerOnly) : null; // Avoid allocating filtered arrays in ordinary NPC route queries.
+          const info = { scene: bScene, registeredStationIds, grid: bGrid, cols, rows, transitions, npcTransitions, vendorZones: mapData.vendorZones || [], routes: buildingRoutes, loadSource, fallback: loadSource !== 'config', name: mapData.name || mapId, wallStyle: mapData.wallStyle || '', interiorLightingMode: mapData.interiorLightingMode || null, entrySpots: mapData.entrySpots || {}, keyDoorGroups, mineFloor: mapData.mineFloor || null, minePlacementSafeTileCount: mapData.minePlacementSafeTileCount ?? null, disconnectedFloorTilesRemoved: mapData.disconnectedFloorTilesRemoved ?? 0, occlusionMeshes };
           ensureCurrentBuildingLoad(); // Publish only the authoritative generation after async work.
           _buildingScenes.set(mapId, info);
           if(mapId==='map_i_watchhouse_arena'){
