@@ -2599,6 +2599,14 @@
     drawVariantCanvas, // Same-size redraws into a live canvas (portrait life refresh); exported so the silhouette composite can be pixel-tested.
     makePortraitTexture: (THREE, canvas, name, face) => trackPortraitTexture(THREE, makeTextureFromCanvas(THREE, canvas, name), face), // Follows the portrait flip setting like the body planes.
     makeSpriteMaterial,
+    // Garment UV warps may move art beyond the original opaque crop. Use the same full
+    // grid and skin recipe, including all rows, so the texture cannot hit a geometry edge.
+    buildOverwearSurface(source){
+      const spec=portraitMeshBuilds.get(source);
+      if(!spec||spec.buildGeometry||spec.options.frontOnly)return source.geometry.clone();
+      const grid=portraitGrid(spec.mode,spec.hostileMask);
+      return buildSkinnedPlaneGeometry(spec.THREE,spec.width,spec.height,spec.neckLocal,{...spec.options,...grid,cropBoundsPx:null});
+    },
     refreshSinglePlaneAvatarModel,
     linkPortraitCoverageRoot,
     portraitFaceMeshes: root => portraitCoverageRoots.get(root) || (root?.userData?.neckRig?.skinnedPlane ? [root.userData.neckRig.skinnedPlane] : (root?.userData?.portraitAssembly?.children || []).filter(mesh => mesh.isMesh)), // Exact live faces, including extracted hostile meshes.
