@@ -2,7 +2,7 @@
 'use strict';
 
 // Keystone chamber: the two-room layout reserved inside the real cavern carve,
-// its furniture/collider placement, per-tier Tankan ciphers, live decoration,
+// its furniture/collider placement, per-tier runic inscriptions, live decoration,
 // and the dark-grey authored variants of the ruin pieces. Executes the
 // production sculptor, generator, chamber module and TownMine.
 const assert = require('node:assert/strict');
@@ -42,7 +42,19 @@ const door = JSON.parse(read('docs/config/furniture-authored/mineGreatDoor.json'
 assert(door.chamberLeafOpen && door.chamberLeafOpen.y < 0, 'door keeps the ruin door\'s sunk-leaf pose for the open state');
 for (const key of ['mineCipherPillar', 'mineKeystoneTerminal']) {
   const data = JSON.parse(read(`docs/config/furniture-authored/${key}.json`));
-  assert(data.decals.some(d => d.id === 'cipher' && d.sourceType === 'tankanText'), `${key} has a Tankan cipher decal`);
+  assert(data.decals.some(d => d.id === 'cipher' && d.sourceType === 'image'), `${key} has a runic PNG decal`);
+  for (const d of data.decals) {
+    assert(fs.existsSync(d.imageName));
+    const png = fs.readFileSync(d.imageName);
+    assert.equal(png.readUInt32BE(16),1086);
+    assert.equal(png.readUInt32BE(20),1448);
+    assert.equal(png[25],6,'PNG carries RGBA transparency');
+    assert.equal(d.imageAspect, .75);
+    assert.equal(d.imageFit, key === 'mineCipherPillar' ? 'tileY' : 'contain');
+    assert.equal(d.normalOffset, .0002);
+    assert.equal(d.glow.cycleSeconds, 1);
+    assert.equal(d.glow.pulse, .18);
+  }
 }
 {
   const pillarData = JSON.parse(read('docs/config/furniture-authored/mineCipherPillar.json'));
@@ -73,12 +85,17 @@ vm.createContext(ctx);
 for (const file of ['metal-reinforcement', 'cavern-sculptor', 'cavern-generator', 'mine-keystone-chamber', 'town-mine']) vm.runInContext(read(`docs/js/${file}.js`), ctx);
 const K = ctx.MineKeystoneChamber, mine = ctx.TownMine;
 
-// Cipher: deterministic per tier and slot, distinct across them.
-assert.equal(K.cipherText(3, 'pillar', 0), K.cipherText(3, 'pillar', 0));
-assert.notEqual(K.cipherText(3, 'pillar', 0), K.cipherText(4, 'pillar', 0), 'each tier reads differently');
-assert.notEqual(K.cipherText(3, 'pillar', 0), K.cipherText(3, 'pillar', 1), 'the two pillars differ');
-assert.match(K.cipherText(5, 'terminal'), /^[a-z]+( [a-z]+){5}$/, 'terminal cipher: six Tankan columns');
-assert.match(K.cipherText(5, 'pillar'), /^[a-z]+( [a-z]+){4}$/, 'pillar cipher: five Tankan columns');
+// Deterministic four-sheet rotation and four distinct perfect-fifth chord voices.
+assert.equal(K.cipherImage(3, 'pillar', 0), K.cipherImage(3, 'pillar', 0));
+assert.notEqual(K.cipherImage(3, 'pillar', 0), K.cipherImage(4, 'pillar', 0));
+assert.notEqual(K.cipherImage(3, 'pillar', 0), K.cipherImage(3, 'pillar', 1));
+assert.equal(new Set([0,1,2,3].map(face => K.cipherImage(3, 'pillar', 1, face))).size, 4);
+const pitches = [0,1,2,3].map(slot => K.humFrequency('pillar', slot));
+assert.equal(new Set(pitches).size, 4);
+assert(Math.abs(pitches[1]/pitches[0]-2**(7/12))<1e-9);
+assert.equal(pitches[2], pitches[0]*2);
+assert.equal(pitches[3], pitches[1]*2);
+assert.equal(K.humFrequency('terminal'), pitches[0]);
 assert.equal(K.facingDegrees([0, -1]), 0, 'a north chamber faces its door south, toward the default camera');
 assert.equal(K.facingDegrees([1, 0]), -90);
 assert.equal(K.facingDegrees([-1, 0]), 90);
@@ -118,6 +135,14 @@ assert.equal(K.facingDegrees([-1, 0]), 90);
   const byId = Object.fromEntries(map.furniture.map(f => [f.id, f]));
   assert.deepEqual(plain([byId.f_mine_keystone_terminal.col, byId.f_mine_keystone_terminal.row]), plain(K.tileAt(chamber, K.SLOTS.terminal)));
   assert.deepEqual(plain([byId.f_mine_keystone_door.col, byId.f_mine_keystone_door.row]), plain(K.tileAt(chamber, K.SLOTS.door)));
+  const pillars = map.furniture.filter(f => f.itemKey === 'mineCipherPillarFurniture');
+  assert.equal(pillars.length, 4);
+  assert.deepEqual(plain(pillars.map(f => f.mineCipherSlot).sort()), [0,1,2,3]);
+  for (const [i, slot] of ['pillarLeft','pillarRight','pillarFarLeft','pillarFarRight'].entries()) {
+    const p = pillars.find(f => f.mineCipherSlot === i);
+    assert.deepEqual(plain([p.col,p.row]), plain(K.tileAt(chamber,K.SLOTS[slot])));
+    assert(colliderKeys.has(`${p.col},${p.row}`));
+  }
   for (const f of map.furniture) {
     assert.equal(f.rotY, K.facingDegrees(info.forward));
     assert.equal(f.mineChamberTier, 1);
@@ -149,7 +174,7 @@ assert.equal(K.facingDegrees([-1, 0]), 90);
   // ── Decoration (stubbed scene graph; real rendering is checked headless) ──
   const decalCalls = [];
   ctx.FurnitureDecalRuntime = {
-    addDecals(group, data) { decalCalls.push(data.decals.map(d => d.tankanText)); const mesh = { userData: { decalId: 'cipher' } }; group.userData.authoredDecalMeshes = [mesh]; (group.userData.glowDecalMeshes ||= []).push(mesh); return group; },
+    addDecals(group, data) { decalCalls.push(data.decals); const meshes = data.decals.map(d => ({ userData: { decalId: d.id } })); group.userData.authoredDecalMeshes = meshes; (group.userData.glowDecalMeshes ||= []).push(...meshes); return group; },
     setGlowState(group, p) { group.userData.decalGlowProgress = p; }, updateGlow() {},
   };
   ctx.THREE = { PointLight: function (color, intensity, distance) { this.color = color; this.intensity = intensity; this.distance = distance; this.userData = {}; this.position = { set: (x, y, z) => { this.p = [x, y, z]; } }; } };
@@ -167,12 +192,17 @@ assert.equal(K.facingDegrees([-1, 0]), 90);
   const result = K.decorate(pillar, byId.f_mine_cipher_pillar_r);
   assert.equal(result.inscribed, 4, 'all four tall pillar faces are inscribed');
   assert(pillar.oldCipher.removed, 'placeholder inscription is replaced');
-  assert.deepEqual(decalCalls[0], [4, 5, 6, 7].map(i => K.cipherText(1, 'pillar', i)), 'each face of the right pillar carries its own tier/slot cipher');
-  assert.equal(new Set(decalCalls[0]).size, 4);
+  assert.deepEqual(plain(decalCalls[0].map(d => d.imageName)), [0,1,2,3].map(face => K.cipherImage(1, 'pillar', 1, face)));
+  assert.equal(new Set(decalCalls[0].map(d => d.imageName)).size, 4);
+  assert(decalCalls[0].every(d => d.imageFit === 'tileY' && d.glow.cycleSeconds === 1 && d.glow.pulse === .18));
   assert(!pillar.userData.glowDecalMeshes.includes(pillar.oldCipher));
   assert.equal(registered.length, 1);
   assert.equal(registered[0].userData.furnitureLightMask, true, 'glyph light shows through the darkness compositor');
   assert.equal(K.decorate(makeGroup('mineCipherPillar'), { mineChamberPiece: false }), null, 'ordinary furniture is untouched');
+  const terminal = makeGroup('mineKeystoneTerminal');
+  assert.equal(K.decorate(terminal, byId.f_mine_keystone_terminal).inscribed, 1);
+  assert.equal(decalCalls[1][0].surfaceId, 'pedestal_top:surface:top');
+  assert.equal(decalCalls[1][0].imageFit, 'contain');
   const openDoor = makeGroup('mineGreatDoor');
   assert.equal(K.decorate(openDoor, byId.f_mine_keystone_door).open, true, 'tier 1 door stands open once tier 2 is unlocked');
   assert.equal(openDoor.leaf.position.y, door.chamberLeafOpen.y);
