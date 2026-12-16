@@ -20,17 +20,26 @@
     bronzehoe:['Bronze hoe','hoe_bronzehoe.png','chop'],
     torch:['Torch','torch.png','sweep']
   });
-  function create({THREE,docs,stanceSelect,toolSelect,status,hideWeapon}){
+  // Arm pose cycle: animate the arms through poses so occlusion can be judged while they move, not only at one
+  // still stance. 'swing' loops the selected stance's attack (its weapon style's procedural windup/strike, baked
+  // against the authored stance as Neutral, the way WeaponToolStances bakes a swing); 'stances' steps through every
+  // stance including free hands; 'both' plays one swing per stance before advancing.
+  const CYCLES=Object.freeze({off:'Off (still stance)',swing:'Loop attack swing',stances:'Step through stances',both:'Swing each stance in turn'});
+  const SWING_WF=.16,SWING_SF=.28,SWING_HOLD=.12; // Game's default melee windup/strike fractions, plus a short post-strike hold.
+  function create({THREE,docs,stanceSelect,toolSelect,status,hideWeapon,cycleSelect=null,cycleSeconds=null,cycleReadout=null}){
     const shared=global.SharedAttackPose,grips=global.HobunjiHandToolGrips,scale=global.HobunjiSpeciesPoseScale;
     let config=null,model=null,body=null,frame=null,holder=null,weapon=null,epoch=0,dirty=true,loading=false,error='';
     let stance='free',tool='hatchet',neckBaseYaw=0,neckBase=null,identity=null,gripState=null,actorRecord=null;
     const uprightView=new THREE.Quaternion(); // Scratch for isolating world-up from the lab's virtual camera orbit.
     const point=new THREE.Vector3(),sample=shared.createSample(); // Scratch shared across pose changes.
+    const timeline={totalS:1,wf:SWING_WF,sf:SWING_SF,hf:.5}; // Swing timing per cycle length (shared.swingTimeline).
+    let cycle='off',cycleStart=performance.now(),pinnedProgress=null,baked=null,bakedKey='',lastStep=-1;
     function say(message){if(status.textContent!==message)status.textContent=message;}
     function addOptions(select,defs,label){
       for(const [key,value] of Object.entries(defs)){const opt=document.createElement('option');opt.value=key;opt.textContent=label(value);select.append(opt);}
     }
     addOptions(stanceSelect,STANCES,d=>d.label);addOptions(toolSelect,TOOLS,d=>d[0]);
+    if(cycleSelect){addOptions(cycleSelect,CYCLES,d=>d);cycleSelect.value=cycle;}
     stanceSelect.value=stance;stanceSelect.disabled=true;toolSelect.value=tool;toolSelect.disabled=true;
     function disposeWeapon(){
       if(!weapon)return;
@@ -90,14 +99,33 @@
     }
     function setStance(next){
       if(!STANCES[next])next='free';
-      stance=next;stanceSelect.value=next;toolSelect.disabled=next==='free'||next==='torchHold';
+      stance=next;stanceSelect.value=next;baked=null;toolSelect.disabled=next==='free'||next==='torchHold';
       if(STANCES[next].tool){tool=STANCES[next].tool;toolSelect.value=tool;}
       clearClaims();restoreBody();dirty=true;
       if(next==='free'){++epoch;loading=false;disposeWeapon();if(holder)holder.visible=false;say('Free hands — normal procedural idle.');}
       else void loadWeapon();
     }
     stanceSelect.addEventListener('change',()=>setStance(stanceSelect.value));
-    toolSelect.addEventListener('change',()=>{if(TOOLS[toolSelect.value]){tool=toolSelect.value;void loadWeapon();}});
+    toolSelect.addEventListener('change',()=>{if(TOOLS[toolSelect.value]){tool=toolSelect.value;baked=null;void loadWeapon();}});
+    function setCycle(next){cycle=CYCLES[next]?next:'off';if(cycleSelect)cycleSelect.value=cycle;cycleStart=performance.now();lastStep=-1;dirty=true;}
+    cycleSelect?.addEventListener('change',()=>setCycle(cycleSelect.value));
+    const cycleLength=()=>Math.max(.5,Number(cycleSeconds?.value)||3); // Seconds per swing (and per stance step).
+    // Cycle phase in [0,1) for the current step, and the step index; pinnedProgress freezes the swing (headless captures).
+    function cyclePhase(now){
+      const t=(now-cycleStart)/1000/cycleLength();
+      return {step:Math.floor(t),phase:pinnedProgress??(t-Math.floor(t))};
+    }
+    function advanceStances(now){
+      if(cycle!=='stances'&&cycle!=='both')return;
+      const {step}=cyclePhase(now);if(step===lastStep)return;
+      const keys=Object.keys(STANCES),first=lastStep<0;lastStep=step;
+      if(first)return; // Start from the selected stance.
+      setStance(keys[(keys.indexOf(stance)+1)%keys.length]);
+    }
+    function swingProgress(now){
+      if(cycle!=='swing'&&cycle!=='both')return null;
+      return cyclePhase(now).phase;
+    }
     hideWeapon.addEventListener('change',()=>{if(weapon)weapon.visible=!hideWeapon.checked;dirty=true;});
     async function init(){
       try{
@@ -110,8 +138,16 @@
       }catch(e){say('Stance config failed: '+String(e?.message||e));stanceSelect.disabled=true;}
     }
     function update(){
+      const now=performance.now();
+      advanceStances(now);
+      if(cycleReadout){
+        const text=cycle==='off'?'':'Cycle: '+STANCES[stance].label+(swingProgress(now)!=null&&stance!=='free'?' · swing '+Math.round(100*swingProgress(now))+'%':'');
+        if(cycleReadout.textContent!==text)cycleReadout.textContent=text;
+      }
       if(!model||!holder||stance==='free'||!weapon||!config||loading)return;
       const authored=config[stance];if(!authored)return;
+      const progress=swingProgress(now);
+      if(progress!=null){updateSwing(authored,progress);return;}
       // Still poses need no animation clock. Heavy shoulder rest is evaluated
       // on the live portrait each frame; the other stances only on changes.
       if(!dirty&&!authored.shoulderRested){
@@ -156,7 +192,40 @@
       holder.visible=true;weapon.visible=!hideWeapon.checked;holder.updateWorldMatrix(true,true);
       say(STANCES[stance].label+' · '+definition[0]+(authored.shoulderRested?' · shoulder rest '+(shared.shoulderRestSnapshot().lastReason||'ready'):'')+(hideWeapon.checked?' · weapon hidden':''));
     }
-    return {init,bind,unbind,update,snapshot:()=>({stance,tool,loading,error,holderVisible:holder?.visible===true,authored:!!config,gripState})};
+    // One frame of the looping attack: the same samplePose/grip path as the still stance, at swing progress p.
+    function updateSwing(authored,p){
+      const data=model.userData,definition=TOOLS[tool],anim=definition[2];
+      const key=stance+'|'+tool;
+      if(!baked||bakedKey!==key){
+        baked=shared.bakeStanceSequence(anim,null,1,1,authored,{alternatesHeavyNeutral:false});bakedKey=key;
+      }
+      shared.swingTimeline(timeline,1,SWING_WF,SWING_SF,SWING_HOLD);
+      shared.samplePose(sample,baked,shared.STYLE_NEUTRAL_POSE[anim],p,timeline.wf,timeline.sf,timeline.hf,baked.effectiveSign,1,'attack');
+      frame.rotation.y=sample.bodyYawRad;
+      if(neckBase)neckBase.rotation.y=neckBaseYaw-sample.bodyYawRad;
+      const height=Number(data.portraitModelHeight)||.9,baseY=Number.isFinite(data.handAttachY)?data.handAttachY:height/2;
+      const baseX=(Number.isFinite(data.handAttachX)?data.handAttachX:-(Number(data.portraitModelWidth)||height)/2)*body.scale.x;
+      point.set(baseX+sample.x,baseY+sample.y,sample.z);
+      scale.transformPosePoint(point,{cx:0,cy:Number(data.poseCentroidY??height/2),cz:0,floorY:0,baseY,
+        speciesId:identity.speciesId,gender:identity.gender,rigScaleX:body.scale.x,rigScaleY:body.scale.y,modelHeight:height,
+        armLength:Number(data.armLength)||.558,poseOrbitScale:data.poseOrbitAxes??data.poseOrbitScale});
+      holder.position.copy(point);holder.rotation.set(sample.pitchRad,sample.yawRad,sample.rollRad,'YXZ');holder.scale.setScalar(sample.scale);
+      weapon.userData.toolPlane.rotation.z=0;
+      shared.anchorScaleAtPoint(holder,grips.primaryGripHolderPointForTool(tool,'melee',identity),sample.scale);
+      // Shoulder rest is an idle-only placement; a swing leaves it, as in game.
+      gripState=grips.animationGripAt(p,{windupFrac:timeline.wf,strikeFrac:timeline.sf,holdFrac:timeline.hf},baked,'attack',tool);
+      if(!['heavyWeapon','lightWeapon'].includes(stance))gripState={...gripState,dualWieldInfluence:0,dualWieldIdleBlend:0,offhandIdleBlend:0};
+      identity.animationGripState=gripState;
+      data.proceduralHandToolHolder=holder;data.proceduralHandToolKey=tool;
+      data.proceduralHandGripContext='melee';data.proceduralHandAnimationGrip=gripState;
+      data.proceduralHandPreviewStance=authored;
+      global.HobunjiDualWieldWeaponVisuals?.setCarriedPose?.(authored,actorRecord);
+      holder.visible=true;weapon.visible=!hideWeapon.checked;frame.updateWorldMatrix(true,false);holder.updateWorldMatrix(false,true);
+      dirty=true; // Returning to a still stance re-samples it.
+    }
+    return {init,bind,unbind,update,setStance,setCycle,
+      pinProgress(p){pinnedProgress=Number.isFinite(p)?Math.min(.999,Math.max(0,p)):null;}, // Headless/diagnostic: freeze the swing at p.
+      snapshot:()=>({stance,tool,loading,error,cycle,holderVisible:holder?.visible===true,authored:!!config,gripState})};
   }
   global.HobunjiGeometryStancePreview={create,STANCES,TOOLS};
 })(typeof window==='undefined'?globalThis:window);

@@ -40,8 +40,10 @@
   const endDrag=e=>{three.drag=null;if(e?.pointerId!=null&&canvas.hasPointerCapture?.(e.pointerId))canvas.releasePointerCapture(e.pointerId);};
   canvas.addEventListener('pointerup',endDrag);canvas.addEventListener('pointercancel',endDrag);
   canvas.addEventListener('wheel',e=>{three.zoom=Math.max(1.1,Math.min(8,three.zoom+Math.sign(e.deltaY)*.2));frame(false);e.preventDefault();},{passive:false});
-  const stancePreview=window.HobunjiGeometryStancePreview.create({THREE,docs,stanceSelect:$('labStance'),toolSelect:$('labStanceTool'),status:$('labStanceStatus'),hideWeapon:$('labHideWeapon')}); // Own the weapon, never write socket poses directly.
+  const stancePreview=window.HobunjiGeometryStancePreview.create({THREE,docs,stanceSelect:$('labStance'),toolSelect:$('labStanceTool'),status:$('labStanceStatus'),hideWeapon:$('labHideWeapon'),
+    cycleSelect:$('labCycle'),cycleSeconds:$('labCycleSeconds'),cycleReadout:$('labCycleStatus')}); // Own the weapon, never write socket poses directly.
   void stancePreview.init();
+  $('labCycleSeconds').addEventListener('input',()=>{$('labCycleSecondsOut').textContent=$('labCycleSeconds').value;});
   const lab=window.HobunjiCameraGeometryLab.mount({THREE,three,host:$('cameraGeometryLab'),renderer,scene}); // The lab owns group rotation (with the game's facing deadzone).
   lab.stancePreview=stancePreview; // Live diagnostic access for browser smoke.
   // The game's frame order: facing, then the pre-render checkpoint (the hand driver's one pose solve, which its render-time
