@@ -130,7 +130,7 @@
       scale.transformPosePoint(point,{cx:0,cy:Number(data.poseCentroidY??height/2),cz:0,floorY:0,baseY,
         speciesId:identity.speciesId,gender:identity.gender,rigScaleX:body.scale.x,rigScaleY:body.scale.y,modelHeight:height,
         armLength:Number(data.armLength)||.558,poseOrbitScale:data.poseOrbitAxes??data.poseOrbitScale,
-        gripPose:sample,gripToolKey:tool,gripContext:'melee',gripScale:sample.scale});
+        gripPose:sample,gripToolKey:tool,gripContext:'melee'});
       holder.position.copy(point);holder.rotation.set(sample.pitchRad,sample.yawRad,sample.rollRad,'YXZ');holder.scale.setScalar(sample.scale);
       const plane=weapon.userData.toolPlane;plane.rotation.z=0;
       if(authored.worldUpright){

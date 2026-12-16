@@ -348,4 +348,47 @@ equalPoint(api.legacyPoseToOrbitPercent(sliderClamped,gripCalibration),{x:100,y:
 assert.equal(api.editGripPercentChannel(sliderRotated,null,'y',-100),null,'unready rig cannot accept percent edits');
 assert.equal(api.editGripPercentChannel(sliderRotated,calibration,'y',-100),null,'wrong origin rejected');
 
-console.log('species pose orbit axes and grip percentage migration ok');
+
+{
+// Run the live shared sampler with distinct material grips and rig proportions.
+vm.runInContext(fs.readFileSync('docs/js/combat/shared-attack-pose.js','utf8'), sandbox);
+const targetGrip={x:-.13,y:.08,z:.21};
+sandbox.window.HobunjiHandToolGrips={
+  primaryGripHolderPointForTool:(key,context,identity)=>identity.speciesId==='mao-ao'?primaryGrip:targetGrip,
+  offhandPrimaryGripForTool:()=>({position:primaryGrip}), toolKeyFor:key=>key,
+};
+assert.equal(api.setCanonicalGripFrame({...legacyAnchor,cy:.45,modelHeight:.9,armLength:.5,poseOrbitScale:1}),true);
+assert.equal(api.canonicalGripReady,true);
+const liveCal=api.canonicalGripCalibrationFor('fixture');
+equalPoint(api.canonicalPercentForPose(otherPose,'fixture'),api.legacyPoseToOrbitPercent(otherPose,liveCal),'canonical projection');
+const explicit={...otherPose,gripPercent:{x:25,y:-100,z:60}};
+for(const target of [maoOptions,shoulderOpts,anotherRig]){
+  const opts={...target,gripPose:explicit,gripToolKey:'fixture',gripScale:1.4};
+  const holder={x:0,y:0,z:0};
+  assert.equal(api.projectGripPose(holder,opts,{}),true);
+  const material=api.rotatedGripForPose(target.speciesId==='mao-ao'?primaryGrip:targetGrip,explicit,1.4);
+  const yaw=target.yawRad||0;
+  const offset={x:material.x*Math.cos(yaw)+material.z*Math.sin(yaw),y:material.y,z:-material.x*Math.sin(yaw)+material.z*Math.cos(yaw)};
+  equalPoint(api.gripOrbitPercentFromHolder(holder,opts,offset),explicit.gripPercent,'species-independent live material grip');
+}
+const endpoints={neutral:{...otherPose},windup:{...otherPose,x:9,y:-9},strike:{...otherPose,z:9},returnNeutral:{...otherPose,y:.2}};
+const opts={toolKey:'fixture'};
+const compiled=api.compileGripKeyframes(endpoints,endpoints.neutral,opts);
+assert.ok(compiled);
+assert.equal(compiled.windup.percent.x,100);
+assert.equal(compiled.windup.percent.y,-100);
+assert.equal(compiled.strike.percent.z,100);
+const sample={},cache={};
+for(const [t,phase] of [[0,'neutral'],[.2,'windup'],[.5,'strike'],[1,'returnNeutral']]){
+  api.sampleGripKeyframes(sample,endpoints,endpoints.neutral,t,.2,.5,.6,'attack',opts,cache);
+  equalPoint(sample.gripPercent,compiled[phase].percent,'compiled phase '+phase);
+}
+const oldCompiled=cache.compiled;
+endpoints.windup.x=0;
+api.sampleGripKeyframes(sample,endpoints,endpoints.neutral,.2,.2,.5,.6,'attack',opts,cache);
+assert.notEqual(cache.compiled,oldCompiled,'mutated held pose invalidates compiled endpoints');
+assert.equal(api.sampleGripKeyframes(sample,null,null,0,.2,.5,.6,'attack',opts,cache),null);
+assert.equal(sample.gripPercent,undefined,'reused actor sample cannot inherit previous normalized coordinates');
+}
+
+console.log('species pose orbit axes and live grip percentage migration ok');

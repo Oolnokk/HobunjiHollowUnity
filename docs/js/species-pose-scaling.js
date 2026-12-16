@@ -786,6 +786,24 @@
   // Legacy position/angle channels remain available to collision/path math;
   // only the normalized grip coordinate drives the rendered placement.
   const gripPoseChannels=['x','y','z','pitch','yaw','roll'];
+  const gripPhases=['neutral','windup','strike','returnNeutral'];
+  function gripSourceUnchanged(cache,poses,styleNeutral,returnNeutral){
+    const values=cache.sourceChannels||(cache.sourceChannels=[]);let i=0,same=true;
+    for(const value of [poses.neutralMirrorSign,poses.returnNeutralMirrorSign,poses.headRelative]){
+      if(!Object.is(values[i],value))same=false;values[i++]=value;
+    }
+    for(const phase of gripPhases){
+      const p=phase==='returnNeutral'?(returnNeutral||poses.returnNeutral):poses[phase];
+      for(const key of gripPoseChannels){
+        const value=p?.[key]??poses.neutral?.[key]??styleNeutral?.[key]??0;
+        if(!Object.is(values[i],value))same=false;values[i++]=value;
+      }
+      for(const key of ['x','y','z']){
+        const value=p?.gripPercent?.[key];if(!Object.is(values[i],value))same=false;values[i++]=value;
+      }
+    }
+    return same;
+  }
   function compileGripKeyframes(poses,styleNeutral,options={}) {
     if(!poses||poses.headRelative||poses.neutral?.headRelative)return null;
     const tool=options.toolKey,context=options.context||'melee',sign=options.sign===-1?-1:1;
@@ -826,7 +844,8 @@
     if(!poses||out.headRelative||!window.SharedAttackPose?.sequencedPoseLerp)return null;
     const generation=gripGeneration;
     const key=[options.toolKey,options.context,options.sign,options.power,options.baseMirror,options.offhand,options.preserveNeutral,options.preserveAll,options.revision].join('|');
-    let compiled=cache?.source===poses&&cache.generation===generation&&cache.key===key&&cache.returnNeutral===options.returnNeutral?cache.compiled:null;
+    const unchanged=cache&&gripSourceUnchanged(cache,poses,styleNeutral,options.returnNeutral);
+    let compiled=unchanged&&cache?.source===poses&&cache.generation===generation&&cache.key===key&&cache.returnNeutral===options.returnNeutral?cache.compiled:null;
     if(!compiled){
       compiled=compileGripKeyframes(poses,styleNeutral,options);
       if(!compiled)return null;
