@@ -1,0 +1,37 @@
+# Camera Geometry Lab — overwear inflation experiment
+
+This branch tests whether fitted overwear can live on its own depth surface
+rather than relying on the Kenkari screen-space wing stencil. In the lab, pick
+an outfit, enable **Separate, inflated overwear faces**, then orbit or animate
+a stance. The front and rear sliders are independent percentages of portrait
+height. Edge falloff is the number of logical portrait pixels over which the
+garment rises to its maximum depth; narrow areas rise less. Turning the
+experiment off restores the original composite. The old wing stencil is
+suppressed while inflated unless **Allow existing wing stencil** is checked
+(and the lab's ordinary Overwear mask is enabled).
+
+The canonical portrait compositor optionally returns below/garment/above
+slices at its actual draw boundary, including rear ordering. The lab builds a
+non-garment portrait and removes pixels of the garment previously covered by
+the upper slice. It maintains the normal rear-image and portrait-UV mirrors.
+It uses two opposing face groups in a single skinned mesh, sharing the source
+portrait's skeleton, bind space and torso-wrap material shader. Only bind-space
+depth changes. The alpha distance field leaves the outermost opaque pixel
+band flat and eases inward to a bulge. The source PNG supplies the ink; no
+generated outline is added.
+
+Distance fields are computed once per outfit. Changing a slider recomputes
+only the garment vertices, without rebaking or reuploading textures.
+Ordinary frames reuse the existing buffers. The diagnostic shows the visible
+pixel counts, sampled peak depth and mesh triangle count without devtools.
+The experiment adds two face draw groups, not a new world render pass.
+
+This is a **lab-only** visual experiment, not a closed cloth volume or cloth
+simulation. At oblique angles, a cutout that was hidden by the head in 2D may
+be seen differently due to parallax. The existing portrait tessellation limits
+how closely the depth surface follows a narrow ink contour. No gameplay
+clothing, save, JSON authoring or collision data is changed. There is no arm
+collision response or automatic cloth squishing in this experiment.
+
+Run `node scripts/test-overwear-inflation.js` for the alpha distance,
+independent face depths, flip, skinning, wrap, toggle and disposal regression.

@@ -11,7 +11,7 @@
   const NONE={id:'none',label:'None',tintSlot:null,layers:[]};
 
   const THREE=window.THREE;
-  const required=['THREE','NpcAvatarPreview','PNGPlaneAvatar','ProceduralHandAttachments','HobunjiCameraGeometryLab','HobunjiGeometryStancePreview','SharedAttackPose','HobunjiSpeciesPoseScale','HobunjiHandToolGrips']; // Report missing scripts before constructing the scene.
+  const required=['THREE','NpcAvatarPreview','PNGPlaneAvatar','ProceduralHandAttachments','HobunjiCameraGeometryLab','HobunjiOverwearInflation','HobunjiGeometryStancePreview','SharedAttackPose','HobunjiSpeciesPoseScale','HobunjiHandToolGrips']; // Report missing scripts before constructing the scene.
   const missing=required.filter(name=>!window[name]);
   if(missing.length){status('Runtime failed to load: '+missing.join(', ')+'. Reload the page.');return;}
   status('Starting WebGL renderer…');
@@ -19,6 +19,25 @@
   // --- Scene. The orbit state object is the contract camera-geometry-lab.js reads: group, camera, rotX/rotY, drag,
   // avatarModel and rigRoot. ---
   const three={rotX:0,rotY:0,zoom:3,drag:null,group:null,camera:null,avatarModel:null,rigRoot:null,feet:null};
+  const inflationApi=window.HobunjiOverwearInflation; // Lab-only garment split and live comparison settings.
+  const inflationInputs=['labInflateFront','labInflateRear','labInflateFalloff']; // Slider ids, wired once.
+  const inflationValues={enabled:true,front:.1,rear:.1,falloff:16,portraitVisible:true}; // Reused by the draw loop; no per-frame settings allocations.
+  function inflationSettings(){
+    inflationValues.enabled=$('labInflateOverwear').checked;
+    inflationValues.front=Number($('labInflateFront').value)/100;
+    inflationValues.rear=Number($('labInflateRear').value)/100;
+    inflationValues.falloff=Number($('labInflateFalloff').value);
+    inflationValues.portraitVisible=$('labPortrait').checked;
+    return inflationValues;
+  }
+  function updateInflation(){
+    const settings=inflationSettings();
+    three.inflation?.update(settings);
+    const snap=three.inflation?.snapshot();
+    const message=!snap?'No fitted garment available.':!settings.enabled?'Original composite (experiment off).':
+      !snap.active?'No visible overwear pixels.':`Front / rear: ${snap.opaquePixels.join(' / ')} pixels · peak extra depth ${snap.peak.map(x=>(x*100).toFixed(1)+'%').join(' / ')} · ${snap.triangles} triangles.`;
+    if($('labInflateStatus').textContent!==message)$('labInflateStatus').textContent=message;
+  }
   const scene=new THREE.Scene();scene.background=new THREE.Color(0x05080b);
   scene.add(new THREE.HemisphereLight(0xffffff,0x24303b,1.2));
   const sun=new THREE.DirectionalLight(0xffffff,1.1);sun.position.set(2.5,4,3);scene.add(sun);
@@ -45,6 +64,15 @@
   void stancePreview.init();
   $('labCycleSeconds').addEventListener('input',()=>{$('labCycleSecondsOut').textContent=$('labCycleSeconds').value;});
   const lab=window.HobunjiCameraGeometryLab.mount({THREE,three,host:$('cameraGeometryLab'),renderer,scene}); // The lab owns group rotation (with the game's facing deadzone).
+  for(const id of inflationInputs){
+    $(id).addEventListener('input',()=>{
+      $(id+'Out').textContent=$(id).value+(id==='labInflateFalloff'?' px':'%');
+      updateInflation();
+    });
+  }
+  $('labInflateOverwear').addEventListener('change',updateInflation);
+  $('labInflateKeepStencil').addEventListener('change',()=>{three.inflationKeepStencil=$('labInflateKeepStencil').checked;});
+  $('labPortrait').addEventListener('change',updateInflation);
   lab.stancePreview=stancePreview; // Live diagnostic access for browser smoke.
   window.SharedAttackPose.setCameraProvider?.(()=>camera); // The game's camera hook: shoulder view offsets read the view from it.
   const shoulderAuthor=window.HobunjiShoulderOffsetAuthor?.mount({THREE,three,host:$('shoulderViewOffsetAuthor'),renderer,scene,camera});
@@ -54,7 +82,12 @@
   // The game's frame order: facing, then the pre-render checkpoint (the hand driver's one pose solve, which its render-time
   // sentinel then reuses instead of re-solving), then lab experiments on that solved pose, then the draw.
   const scheduler=window.RuntimeFrameScheduler;
-  const draw=()=>{shoulderAuthor?.beforeDraw(performance.now());shrinkwrapAuthor?.beforeDraw(performance.now());renderer.render(scene,camera);},checkpoint=()=>{stancePreview.update();scheduler?.checkpoint?.('pre-render');};
+  const draw=()=>{
+    // The lab's “Portrait color + depth” switch hides all portrait surfaces,
+    // including the experimental garment. Slider changes alone rebuild depth.
+    inflationValues.portraitVisible=$('labPortrait').checked;
+    three.inflation?.update(inflationValues);
+    shoulderAuthor?.beforeDraw(performance.now());shrinkwrapAuthor?.beforeDraw(performance.now());renderer.render(scene,camera);},checkpoint=()=>{stancePreview.update();scheduler?.checkpoint?.('pre-render');};
   if(scheduler?.setFrameDriver)scheduler.setFrameDriver(frame=>lab.render(frame.timestamp,draw,checkpoint));
   else (function loop(now){requestAnimationFrame(loop);lab.render(now,draw,checkpoint);})(performance.now());
 
@@ -99,6 +132,7 @@
   }
   function dispose(){
     stancePreview.unbind();
+    three.inflation?.dispose();three.inflation=null;
     try{three.feet?.dispose?.();}catch{}
     if(three.avatarModel)try{window.PNGPlaneAvatar.disposeAvatarModel?.(three.avatarModel);}catch{}
     three.rigRoot?.traverse?.(o=>{o.geometry?.dispose?.();for(const m of [].concat(o.material||[])){m?.map?.dispose?.();m?.dispose?.();}});
@@ -127,8 +161,9 @@
       const size=Number(window.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar?.previewPortraitCanvasSize)||200;
       const make=()=>Object.assign(document.createElement('canvas'),{width:size,height:size});
       const front=make(),back=make(),head=make();
-      await window.NpcAvatarPreview.renderProfileToCanvas(front,profile,{seatId:'camera-geometry-lab',forceEyesOpen:true});
-      await window.NpcAvatarPreview.renderProfileToCanvas(back,profile,{seatId:'camera-geometry-lab',portraitView:'behind',forceEyesOpen:true});
+      const slices=[inflationApi.makeSlices(make),inflationApi.makeSlices(make)]; // Exact per-side drawing boundaries from the shared compositor.
+      await window.NpcAvatarPreview.renderProfileToCanvas(front,profile,{seatId:'camera-geometry-lab',forceEyesOpen:true,overwearSplit:slices[0]});
+      await window.NpcAvatarPreview.renderProfileToCanvas(back,profile,{seatId:'camera-geometry-lab',portraitView:'behind',forceEyesOpen:true,overwearSplit:slices[1]});
       await window.NpcAvatarPreview.renderProfileToCanvas(head,profile,{seatId:'camera-geometry-lab',onlyHeadSprite:true,forceEyesOpen:true});
       if(id!==generation)return;
       dispose();
@@ -150,6 +185,8 @@
       const scale=window.HobunjiCharacterRigScale?.scaleFor?.(speciesId,gender)||null;
       window.HobunjiCharacterRigScale?.applyToParent?.(rig,speciesId,gender,scale,0);
       stancePreview.bind(model,rig,stanceFrame,speciesId,gender);
+      try{three.inflation=inflationApi.attach(THREE,model,slices);updateInflation();}
+      catch(error){$('labInflateStatus').textContent='Inflation unavailable: '+error.message;}
       window.ProceduralHandFrameDriver?.syncNow?.();
       rig.updateMatrixWorld(true);frame(true);
       status(`${speciesId} ${gender} ready${model.userData.proceduralHandRig?'':' (hands loading…)'}.`);

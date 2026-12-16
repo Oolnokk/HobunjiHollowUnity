@@ -238,7 +238,8 @@
       global.HobunjiPortraitTorsoWrap?.setParams?.({enabled:el('labWrap').checked,depth:numeric('labWrapDepth'),radius:numeric('labWrapRadius'),curl:numeric('labWrapCurl'),head:numeric('labWrapHead')});
       const portraitMaterials=new Map(); // Restore the original color/depth flags after every isolated draw.
       const priorStencil=avatar.userData.hobunjiPreviewDisableOverwearStencil;
-      avatar.userData.hobunjiPreviewDisableOverwearStencil=!el('labStencil').checked;
+      const inflationSuppressesStencil=three.inflation?.active && !three.inflationKeepStencil; // Physical depth A/B, without the legacy screen-space cut.
+      avatar.userData.hobunjiPreviewDisableOverwearStencil=!el('labStencil').checked || inflationSuppressesStencil;
       try{
         if(!el('labPortrait').checked)for(const mesh of global.PNGPlaneAvatar?.portraitFaceMeshes?.(avatar)||[]){
           for(const mat of [].concat(mesh.material||[])){
@@ -263,7 +264,7 @@
         lastDrawCalls=renderer?.info?.render?.calls??0;
         lastCpuMs=performance.now()-start;
         if(sampleDiagnostics)stencilDelta=(rig?.getDebug?.()?.overwearOcclusion?.maskedDraws??0)-stencilBefore;
-        lastMethod=enabled?'geometry':el('labStencil').checked?'stencil':'off';
+        lastMethod=three.inflation?.active?'inflation':enabled?'geometry':el('labStencil').checked?'stencil':'off';
         const old=cpuAverages.get(lastMethod);cpuAverages.set(lastMethod,old===undefined?lastCpuMs:old*.9+lastCpuMs*.1);
       }finally{
         global.HobunjiOverwearHandOcclusion?.finish?.();

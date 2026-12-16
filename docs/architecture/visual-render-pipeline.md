@@ -13,6 +13,16 @@ parts (hands, feet, trees), and the player campfire as the only flame source.
 That document says *what* is drawn; this one says *how and when* it is drawn
 and how to check it. Read both before a visual change.
 
+## Lab-only overwear inflation
+
+The Camera Geometry Lab has an isolated opt-in garment-depth prototype.
+`portrait-utils.js` can capture the actual below/overwear/above compositing
+boundary into caller-owned canvases; ordinary game calls do not request it.
+The lab's `overwear-inflation.js` owns its extra two-faced skinned PNG mesh,
+shares the portrait skeleton and torso wrap, and restores its original
+texture maps on disable/disposal. No world pass, outline layer or gameplay
+render hook is added. See the [experiment notes](../tools/camera-geometry-lab/README.md).
+
 ## 1. One frame, end to end
 
 ```

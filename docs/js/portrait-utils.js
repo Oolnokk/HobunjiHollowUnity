@@ -2226,6 +2226,42 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     return;
   }
 
+  // Opt-in lab capture at the actual compositor boundary. Keep the fitted,
+  // tinted front/rear artwork and every other layer in its ordinary order.
+  const split = renderOptions?.overwearSplit; // Caller-owned below/garment/above canvases; no extra pixel work on ordinary portrait bakes.
+  const canSplit = split && !headCosmeticsOnly && [split.below, split.garment, split.above]
+    .every(target => target && target !== canvas && target.width === canvas.width && target.height === canvas.height);
+  if (canSplit) split.ready = false;
+  let splitCaptured = false; // Only the real overwear stage can start a split.
+  const copySplit = target => {
+    const dest = target.getContext('2d');
+    dest.clearRect(0, 0, target.width, target.height);
+    dest.drawImage(canvas, 0, 0);
+  };
+  const clearSplit = () => ctx.clearRect(0, 0, PORTRAIT_CW, PORTRAIT_CH);
+  const drawOverwear = () => {
+    if (canSplit && !splitCaptured) {
+      copySplit(split.below);
+      clearSplit();
+      drawBreathingLayers(overwearLayers);
+      copySplit(split.garment);
+      clearSplit();
+      splitCaptured = true;
+    } else drawBreathingLayers(overwearLayers);
+  };
+  const finishSplit = () => {
+    if (!splitCaptured) return;
+    copySplit(split.above);
+    // Reassemble the usual complete portrait for landmark scans and the A/B
+    // control. The separate canvases are the only additional output.
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    for (const target of [split.below, split.garment, split.above]) ctx.drawImage(target, 0, 0);
+    ctx.restore();
+    split.ready = true;
+  };
+
   if (renderBehindView) {
     // Rear view: every hood's trim goes behind the whole body (first in the
     // rear order), so the head, torso and the hood shell all cover it. Trim is any hood layer with the 'trim' role (fur-hood stacks also
@@ -2273,7 +2309,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
         }
       },
       torsoClothing: () => drawBreathingLayers(torsoClothingLayers),
-      overwear:      () => drawBreathingLayers(overwearLayers),
+      overwear:      drawOverwear,
       hatUnder:      () => drawEmoteLayers(hatUnderLayers),
       hood:          () => {
         drawBreathingLayers(hoodBackLayers);
@@ -2293,6 +2329,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     for (const key of (renderOptions?.behindLayerOrder || DEFAULT_BEHIND_LAYER_ORDER)) {
       _behindDraw[key]?.();
     }
+    finishSplit();
     if (_needsScale) ctx.restore();
     return;
   }
@@ -2303,7 +2340,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     drawBreathingLayers(baseTorsoLayers);
     drawBreathingLayers(baseRightArmLayers);
     drawBreathingLayers(torsoClothingLayers);
-    drawBreathingLayers(overwearLayers);
+    drawOverwear();
   }
   drawBreathingLayers(hoodBackLayers); // Rear hood cloth must sit behind the skull/head; front opening is drawn later with ordinary hood layers.
   const cutoutApi = window.PortraitBeardHoodCutout;
@@ -2526,6 +2563,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     if (img) drawLayerWithEmote(img, getPortraitXformPreset('B'), 'none', 1, activeUrl);
   }
   drawEmoteLayers(hatOverLayers);
+  finishSplit();
   if (_needsScale) ctx.restore();
 }
 

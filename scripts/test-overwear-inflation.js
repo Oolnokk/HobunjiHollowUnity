@@ -1,0 +1,129 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+const {distanceField, sampleDistance, inflationWeight} = require('../docs/tools/camera-geometry-lab/overwear-inflation.js');
+const width = 20, height = 20; // Small synthetic garment with a hole and an asymmetric border.
+function rgba(fill) {
+  const pixels = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) pixels[(y * width + x) * 4 + 3] = fill(x, y) ? 255 : 0;
+  return pixels;
+}
+const shape = rgba((x,y) => x >= 2 && x < 17 && y >= 2 && y < 18 && !(x === 9 && y === 9));
+const field = distanceField(shape,width,height);
+const at = (x,y) => sampleDistance(field,(x+.5)/width,1-(y+.5)/height);
+assert.equal(field.count,239);
+assert.equal(at(2,5),0,'inked outer pixel remains flat');
+assert.equal(at(9,9),0,'transparent hole does not bulge');
+assert.equal(at(9,8),0,'hole edge stays flat');
+assert.ok(at(5,5)>0,'interior inflates');
+assert.equal(at(0,0),0,'transparent background does not bulge');
+assert.equal(inflationWeight(0,8),0);
+assert.equal(inflationWeight(4,8),.5);
+assert.equal(inflationWeight(8,8),1);
+assert.equal(inflationWeight(100,8),1);
+assert.throws(()=>distanceField(new Uint8ClampedArray(4),2,2));
+const full = distanceField(rgba(()=>true),width,height);
+assert.equal(sampleDistance(full,.5/width,1-.5/height),0,'canvas edge is an alpha boundary too');
+assert.ok(sampleDistance(full,.5,.5)>8,'fully opaque canvas has a finite interior');
+assert.equal(distanceField(rgba(()=>false),width,height).count,0);
+
+// Exercise production attach/update/dispose using the real vendored Three.js
+// and an alpha-only Canvas fixture. Every face has distinct asymmetric art.
+function canvas(data = rgba(()=>false)) {
+  const item = {width,height,pixels:new Uint8ClampedArray(data)};
+  const ctx = {
+    globalCompositeOperation:'source-over',
+    drawImage(source) {
+      for(let i=3;i<item.pixels.length;i+=4) {
+        const a=source.pixels[i]/255,b=item.pixels[i]/255;
+        item.pixels[i]=Math.round(255*(this.globalCompositeOperation==='destination-out'?b*(1-a):a+b*(1-a)));
+      }
+    },
+    getImageData(){return {data:item.pixels,width,height};},
+  };
+  item.getContext=()=>ctx;
+  return item;
+}
+const context={console,performance:{now:()=>0}};
+context.window=context;
+vm.createContext(context);
+const run = file => vm.runInContext(fs.readFileSync(file,'utf8'),context);
+run('docs/vendor/three/three.global.min.js');
+run('docs/js/portrait-torso-wrap.js');
+run('docs/tools/camera-geometry-lab/overwear-inflation.js');
+const T=context.THREE, inflation=context.HobunjiOverwearInflation;
+let releases=0;
+context.PNGPlaneAvatar={
+  makeVariantCanvas(source,{flipX=false}={}) {
+    const result=canvas(source.pixels);
+    if(flipX) for(let y=0;y<height;y++)for(let x=0;x<width;x++) {
+      const src=(y*width+width-1-x)*4,dst=(y*width+x)*4;
+      result.pixels.set(source.pixels.subarray(src,src+4),dst);
+    }
+    return result;
+  },
+  makePortraitTexture(_T,art,name){
+    const tex=new T.Texture(art);
+    tex.name=name;tex.repeat.x=-1;tex.offset.x=1; // Game's default horizontal flip.
+    tex.addEventListener('dispose',()=>releases++);
+    return tex;
+  },
+};
+const originalMaps=[new T.Texture(),new T.Texture()];
+const mats=originalMaps.map(map=>new T.MeshBasicMaterial({map,alphaTest:.35,depthWrite:true}));
+const geometry=new T.BufferGeometry();
+// One isolated test vertex for each side at each U position, matching the game's
+// duplicated front/rear grid. Skin indices/weights are real buffer attributes.
+const uv=[.2,.5,.8,.2,.5,.8];
+geometry.setAttribute('position',new T.Float32BufferAttribute(uv.flatMap(u=>[u-.5,0,0]),3));
+geometry.setAttribute('uv',new T.Float32BufferAttribute(uv.flatMap(u=>[u,.5]),2));
+geometry.setAttribute('normal',new T.Float32BufferAttribute([0,0,1,0,0,1,0,0,1,0,0,-1,0,0,-1,0,0,-1],3));
+geometry.setAttribute('skinIndex',new T.Uint16BufferAttribute(new Array(24).fill(0),4));
+geometry.setAttribute('skinWeight',new T.Float32BufferAttribute(uv.flatMap(()=>[1,0,0,0]),4));
+geometry.addGroup(0,3,0);geometry.addGroup(3,3,1);
+const source=new T.SkinnedMesh(geometry,mats),bone=new T.Bone(),root=new T.Group();
+root.add(source);source.add(bone);source.bind(new T.Skeleton([bone]));
+root.userData={neckRig:{skinnedPlane:source},portraitModelHeight:1};
+context.HobunjiPortraitTorsoWrap.attach(T,source,{width:1,height:1});
+const slice = (art,cover) => ({ready:true,below:canvas(rgba(()=>true)),garment:canvas(art),above:canvas(cover)});
+const front=rgba((x,y)=>x>=11&&x<19&&y>=2&&y<18),rear=rgba((x,y)=>x>=11&&x<19&&y>=3&&y<17);
+const split=[slice(front,rgba((x,y)=>x===18&&y===8)),slice(rear,rgba(()=>false))];
+const effect=inflation.attach(T,root,split),mesh=source.children.find(o=>o.name==='LabInflatedOverwear');
+assert.ok(mesh.isSkinnedMesh);
+assert.equal(mesh.skeleton,source.skeleton);
+assert.ok(mesh.bindMatrix.equals(source.bindMatrix));
+assert.equal(mesh.userData.noOutline,true);
+assert.equal(mesh.visible,false);
+assert.equal(mats[0].map,originalMaps[0]);
+assert.equal(mats[1].map,originalMaps[1]);
+const params={enabled:true,front:.2,rear:.1,falloff:5};
+effect.update(params);
+assert.ok(mesh.visible);
+assert.notEqual(mats[0].map,originalMaps[0]);
+assert.notEqual(mats[1].map,originalMaps[1]);
+assert.deepEqual(Array.from(effect.snapshot().opaquePixels),[127,112],'higher layers carve out only the covered garment pixel');
+const z=()=>Array.from({length:6},(_,i)=>mesh.geometry.getAttribute('position').getZ(i));
+let depths=z();
+assert.ok(depths[0]>depths[2]+.05,'front mirrors the source texture exactly');
+assert.ok(depths[5]<depths[3]-.04,'rear canvas and global flip cancel');
+assert.ok(depths[0]>0&&depths[5]<0,'opposing outward surfaces');
+assert.deepEqual(Array.from(source.geometry.getAttribute('position').array).filter((_,i)=>i%3===2),Array(6).fill(0),'source plane is unmoved');
+assert.deepEqual(Array.from(mesh.geometry.getAttribute('uv').array),Array.from(geometry.getAttribute('uv').array),'authored UVs unchanged');
+assert.deepEqual(Array.from(mesh.geometry.getAttribute('skinWeight').array),Array.from(geometry.getAttribute('skinWeight').array));
+effect.update(params);assert.deepEqual(z(),depths,'repeated frame never accumulates depth');
+const firstGeometry=mesh.geometry;
+effect.update({...params,front:.05,rear:.1});assert.equal(mesh.geometry,firstGeometry,'slider reuses the geometry');
+assert.ok(z()[0]<depths[0]);assert.equal(z()[5],depths[5],'front slider does not change rear');
+effect.update({...params,portraitVisible:false});assert.equal(mesh.visible,false);
+effect.update({...params,enabled:false});assert.equal(mesh.visible,false);
+assert.equal(mats[0].map,originalMaps[0]);assert.equal(mats[1].map,originalMaps[1]);
+effect.update(params);assert.deepEqual(z(),depths);
+const shader={uniforms:{},vertexShader:'#include <skinning_vertex>'};
+mesh.material[0].onBeforeCompile(shader);
+assert.match(shader.vertexShader,/hobunjiTorsoWrapZ/,'garment retains the existing torso wrap shader');
+effect.dispose();effect.dispose();
+assert.equal(releases,4,'owns and releases exactly four textures');
+assert.equal(mesh.parent,null);assert.equal(mats[0].map,originalMaps[0]);assert.equal(source.skeleton.bones[0],bone);
+console.log('overwear inflation: distance, holes, UV mirror, independent depth, shared skin/wrap, A/B and disposal passed');
