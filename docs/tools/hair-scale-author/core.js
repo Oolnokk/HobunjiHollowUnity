@@ -19,9 +19,16 @@ window.HobunjiHairScaleCore=(function hairCore(){
     const direction=add(mul(tangent,Math.cos(lock.lift*rad)),[0,0,sign*Math.sin(lock.lift*rad)]);
     return {root,right,direction};
   }
-  function corners(head,lock,sprite,slot){
+  // Group shear is shared by all member quads; sign follows the mirrored twin, not the artwork flip.
+  function groupSkews(project){return new Map((project.groups||[]).map(g=>[g.id,g.settings?.quadSkewX??0]));}
+  function corners(head,lock,sprite,slot,quadSkewX=0){
     const {root,right,direction}=basis(head,lock,slot),rootU=lock.rootU??sprite.rootU,rootV=lock.rootV??sprite.rootV;
-    return [[0,0],[1,0],[1,1],[0,1]].map(([u,v])=>add(add(root,mul(right,(u-rootU)*lock.width*head.width*(lock.flip?-1:1))),mul(direction,(v-rootV)*lock.length*head.width)));
+    const width=lock.width*head.width*(lock.flip?-1:1),length=lock.length*head.width;
+    const shear=quadSkewX*(lock.twin?-1:1); // Local sideways displacement per unit of root-to-tip distance.
+    return [[0,0],[1,0],[1,1],[0,1]].map(([u,v])=>{
+      const y=(v-rootV)*length,x=(u-rootU)*width+y*shear;
+      return add(add(root,mul(right,x)),mul(direction,y));
+    });
   }
   function surfaceCoordinates(head,point){return {x:clamp((point[0]-head.center[0])/head.width,-2,2),y:clamp((point[1]-head.center[1])/head.height,-2,2)};}
   function makeLock(settings,palette,r,x,y){const j=settings.jitter;return {sprite:choose(palette,r),x:clamp(x,-2,2),y:clamp(y,-2,2),width:clamp(settings.width*(1+(r()*2-1)*j),.01,5),length:clamp(settings.length*(1+(r()*2-1)*j),.01,5),lift:clamp(settings.lift+(r()*2-1)*j*35,-75,85),flow:wrap(settings.flow+(r()*2-1)*j*65),offset:settings.offset,flip:false};}
@@ -130,11 +137,11 @@ window.HobunjiHairScaleCore=(function hairCore(){
   }
   function mesh(project,rects){
     const positions=[],uvs=[],indices=[]; // One indexed quad per authored lock, in stable picking order.
-    const sprites=new Map(project.palette.map(s=>[s.id,s]));
+    const sprites=new Map(project.palette.map(s=>[s.id,s])),skews=groupSkews(project);
     for(const [i,lock] of project.locks.entries()){
       const sprite=sprites.get(lock.sprite),rect=rects[lock.sprite];
       if(!sprite||!rect)throw Error('Missing sprite '+lock.sprite);
-      positions.push(...corners(project.head,lock,sprite,project.slot).flat());
+      positions.push(...corners(project.head,lock,sprite,project.slot,skews.get(lock.group)??0).flat());
       uvs.push(rect[0],1-rect[1],rect[2],1-rect[1],rect[2],1-rect[3],rect[0],1-rect[3]);
       const b=i*4;indices.push(...(lock.flip?[b,b+1,b+2,b,b+2,b+3]:[b,b+2,b+1,b,b+3,b+2]));
     }
@@ -155,7 +162,7 @@ window.HobunjiHairScaleCore=(function hairCore(){
         if(!g||typeof g.id!=='string'||!g.id||g.id.length>128||groupIds.has(g.id)||typeof g.name!=='string'||!g.name.trim()||g.name.length>80)throw Error('Invalid lock group.');
         groupIds.add(g.id);
         if(g.settings!=null){
-          const ranges={width:[.01,5],length:[.01,5],lift:[-75,85],flow:[-180,180],offset:[0,3],rootU:[0,1],rootV:[0,1],jitter:[0,.9]};
+          const ranges={width:[.01,5],length:[.01,5],lift:[-75,85],flow:[-180,180],offset:[0,3],rootU:[0,1],rootV:[0,1],jitter:[0,.9],quadSkewX:[-1,1]};
           if(typeof g.settings!=='object'||Array.isArray(g.settings)||Object.entries(g.settings).some(([key,v])=>!Object.hasOwn(ranges,key)||!num(v,...ranges[key])))throw Error('Invalid group settings.');
         }
       }
@@ -167,5 +174,5 @@ window.HobunjiHairScaleCore=(function hairCore(){
     for(const l of [...p.locks,...(p.stampTemplate||[])]){if(!l||(l.face!=null&&!facesFor(p.slot).includes(l.face))||!ids.has(l.sprite)||!num(l.x,-2,2)||!num(l.y,-2,2)||!num(l.width,.01,5)||!num(l.length,.01,5)||!num(l.lift,-75,85)||!num(l.flow,-180,180)||!num(l.offset,0,3)||typeof l.flip!=='boolean'||(l.group!=null&&(typeof l.group!=='string'||l.group.length>128))||(l.twin!=null&&typeof l.twin!=='boolean')||(l.rootU!=null&&!num(l.rootU,0,1))||(l.rootV!=null&&!num(l.rootV,0,1)))throw Error('Invalid lock transform.');}
     return p;
   }
-  return {LIMIT,mirrorLock,rootOnHead,makeStamp,groupValue,editGroup,slots,facesFor,faceFor,MASK_SIZE,emptyMask,decodeMask,encodeMask,paintMask,generatePainted,defaults,wrap,clamp,rng,choose,basis,corners,surfaceCoordinates,makeLock,generate,mesh,validate};
+  return {LIMIT,groupSkews,mirrorLock,rootOnHead,makeStamp,groupValue,editGroup,slots,facesFor,faceFor,MASK_SIZE,emptyMask,decodeMask,encodeMask,paintMask,generatePainted,defaults,wrap,clamp,rng,choose,basis,corners,surfaceCoordinates,makeLock,generate,mesh,validate};
 })();

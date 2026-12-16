@@ -130,7 +130,7 @@ const fieldDefs=[['seed','Seed',0,4294967295,1],['spacing','Root spacing',.025,2
 function patchFields(){const el=$('patchFields');el.replaceChildren();for(const [key,label,min,max,step] of fieldDefs)number(el,label,settings[key],min,max,step,v=>settings[key]=key==='seed'?Math.round(v):v);}
 function headFields(){const el=$('headFields');el.replaceChildren();for(const [key,label] of [['width','Head width'],['height','Head height']])number(el,label,project.head[key],.05,5,.01,v=>{if(busy)return;checkpoint();project.head[key]=v;updateScalp();rebuild();});for(let i=0;i<3;i++)number(el,'Center '+['X','Y','Z'][i],project.head.center[i],-5,5,.01,v=>{if(busy)return;checkpoint();project.head.center[i]=v;updateScalp();rebuild();});}
 function paletteFields(){const el=$('palette');el.replaceChildren();for(const s of project.palette){const card=document.createElement('div');card.className='sprite';const im=new Image();im.src=atlas?.previews?.[s.id]||s.image;im.alt=s.name;im.title=activeProfile?'Body Color A preview':'Untinted source';const body=document.createElement('div');const title=document.createElement('strong');title.textContent=s.name;body.append(title);card.append(im,body);number(body,'Weight',s.weight,0,100,1,v=>{if(busy)return;checkpoint();s.weight=v;});for(const k of ['rootU','rootV'])number(body,k==='rootU'?'Root X':'Root Y',s[k],0,1,.01,v=>{if(busy)return;checkpoint();s[k]=v;rebuild();});const remove=button(body,'Remove',()=>{if(busy)return;if([...project.locks,...(project.stampTemplate||[])].some(l=>l.sprite===s.id)){status('Replace locks using this sprite before removing it.',true);return;}if(project.palette.length===1){status('Keep at least one sprite.',true);return;}checkpoint();project.palette=project.palette.filter(p=>p.id!==s.id);if(project.stampIds)project.stampIds=project.stampIds.filter(id=>id!==s.id);void refreshAtlas();});remove.disabled=false;el.append(card);}}
-const groupDefs=[['length','Length',.01,5,.01],['width','Width',.01,5,.01],['lift','Lift',-75,85,1],['flow','Flow',-180,180,1],['offset','Depth',0,3,.005],['x','Root X (group position)',-2,2,.01],['y','Root Y (group position)',-2,2,.01],['rootU','Sprite anchor U',0,1,.01],['rootV','Sprite anchor V',0,1,.01],['jitter','New stamp variation',0,.9,.01]];
+const groupDefs=[['length','Length',.01,5,.01],['width','Width',.01,5,.01],['lift','Lift',-75,85,1],['flow','Flow',-180,180,1],['quadSkewX','Quad skew X',-1,1,.01],['offset','Depth',0,3,.005],['x','Root X (group position)',-2,2,.01],['y','Root Y (group position)',-2,2,.01],['rootU','Sprite anchor U',0,1,.01],['rootV','Sprite anchor V',0,1,.01],['jitter','New stamp variation',0,.9,.01]];
 const groupId=()=> 'g-'+(globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));
 function normalizeGroups(){
   project.groups||=[];const known=new Set(project.groups.map(g=>g.id));
@@ -143,6 +143,7 @@ function activeMembers(){return project.locks.filter(l=>l.group===project.active
 function activeIndices(){const out=[];project.locks.forEach((l,i)=>{if(l.group===project.activeGroup)out.push(i);});return out;}
 function groupSetting(g,members,key){
   if(key==='jitter')return g.settings?.jitter??settings.jitter;
+  if(key==='quadSkewX')return g.settings?.quadSkewX??0;
   if(members.length)return C.groupValue(project.head,members,project.palette,key);
   return g.settings?.[key]??(key==='rootU'?.5:key==='rootV'?.2:settings[key]??0);
 }
@@ -166,10 +167,11 @@ function groupFields(){
     function apply(v,source){
       if(busy||empty||!Number.isFinite(v))return;
       v=C.clamp(v,min,max);
-      if(!changed){indices=activeIndices();baseline=indices.map(i=>({...project.locks[i]}));if(Math.abs(v-groupSetting(activeGroup(),baseline,key))<1e-7)return;checkpoint();changed=true;}
+      if(!changed){indices=activeIndices();baseline=key==='quadSkewX'?[]:indices.map(i=>({...project.locks[i]}));if(Math.abs(v-groupSetting(activeGroup(),baseline,key))<1e-7)return;checkpoint();changed=true;}
       const g=activeGroup();g.settings||={};
       if(key!=='x'&&key!=='y')g.settings[key]=v;
-      if(key!=='jitter'&&baseline.length){
+      if(key==='quadSkewX')queueLiveRebuild();
+      else if(key!=='jitter'&&baseline.length){
         const updated=C.editGroup(project.head,baseline,project.palette,key,v,min,max);
         updated.forEach((l,i)=>project.locks[indices[i]]=l);queueLiveRebuild();
       }
@@ -190,10 +192,10 @@ function refreshSelection(){lockFields();groupFields();}
 $('activeGroup').onchange=()=>{if(busy)return;project.activeGroup=$('activeGroup').value;if(!$('multiSelect').checked)setSelection(activeIndices());refreshSelection();};
 $('newGroup').onclick=()=>{if(busy)return;checkpoint();const id=groupId();let n=project.groups.length+1;while(project.groups.some(g=>g.name==='Group '+n))n++;project.groups.push({id,name:'Group '+n,settings:{}});project.activeGroup=id;setSelection([]);refreshSelection();};
 $('groupName').onchange=()=>{if(busy)return;const name=$('groupName').value.trim().slice(0,80);if(!name){$('groupName').value=activeGroup().name;return;}if(name!==activeGroup().name){checkpoint();activeGroup().name=name;refreshSelection();}};
-$('removeGroup').onclick=()=>{if(busy||!activeGroup())return;checkpoint();const id=project.activeGroup;for(const l of project.locks)if(l.group===id)delete l.group;project.groups=project.groups.filter(g=>g.id!==id);normalizeGroups();refreshSelection();status('Group removed; its locks are kept.');};
+$('removeGroup').onclick=()=>{if(busy||!activeGroup())return;checkpoint();const id=project.activeGroup;for(const l of project.locks)if(l.group===id)delete l.group;project.groups=project.groups.filter(g=>g.id!==id);normalizeGroups();rebuild();refreshSelection();status('Group removed; its locks are kept.');};
 $('selectActiveGroup').onclick=()=>{setSelection(activeIndices());refreshSelection();};
-$('groupSelection').onclick=()=>{if(busy||!selection.size)return;checkpoint();for(const i of selection)project.locks[i].group=project.activeGroup;refreshSelection();};
-$('ungroupSelection').onclick=()=>{if(busy||!selection.size)return;checkpoint();for(const i of selection)delete project.locks[i].group;refreshSelection();};
+$('groupSelection').onclick=()=>{if(busy||!selection.size)return;checkpoint();for(const i of selection)project.locks[i].group=project.activeGroup;rebuild();refreshSelection();};
+$('ungroupSelection').onclick=()=>{if(busy||!selection.size)return;checkpoint();for(const i of selection)delete project.locks[i].group;rebuild();refreshSelection();};
 $('selectAll').onclick=()=>{setSelection(project.locks.map((_,i)=>i));refreshSelection();};
 $('deselectAll').onclick=()=>{setSelection([]);refreshSelection();};
 function lockFields(){
@@ -223,8 +225,8 @@ function select(i){
   else setSelection(indices);refreshSelection();
 }
 function updateOutline(){
-  dispose(outline);outline=null;const segments=[],sprites=new Map(project.palette.map(s=>[s.id,s]));
-  for(const i of selection){const l=project.locks[i],s=l&&sprites.get(l.sprite);if(!s)continue;const pts=C.corners(project.head,l,s,project.slot);for(let k=0;k<4;k++)segments.push(...pts[k],...pts[(k+1)%4]);}
+  dispose(outline);outline=null;const segments=[],sprites=new Map(project.palette.map(s=>[s.id,s])),skews=C.groupSkews(project);
+  for(const i of selection){const l=project.locks[i],s=l&&sprites.get(l.sprite);if(!s)continue;const pts=C.corners(project.head,l,s,project.slot,skews.get(l.group)??0);for(let k=0;k<4;k++)segments.push(...pts[k],...pts[(k+1)%4]);}
   if(segments.length){const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(segments,3));outline=new T.LineSegments(geo,new T.LineBasicMaterial({color:0x7edaff,depthTest:false}));outline.renderOrder=10;mount.add(outline);}
   schedule();
 }
