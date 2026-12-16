@@ -192,15 +192,32 @@ function exitWithResult(){setImmediate(()=>process.exit(process.exitCode||0));}
           else if(actor===qa?.pora)qa.toolCalls.pora++;
           return originalToolMesh.call(this,actor,...rest);
         };
+        const poseScale = window.HobunjiSpeciesPoseScale;
+        const methods = Object.getOwnPropertyDescriptors(poseScale); // Preserve live readiness getters while observing placement.
+        methods.transformPosePoint.value = function (point, options, cache) {
+          const result = poseScale.transformPosePoint(point, options, cache);
+          const qa = window.__tribeQa;
+          if (qa && point === qa.omg._banditToolHolder?.position) {
+            const { gripPose, gripToolKey, gripContext, speciesId, gender } = options;
+            const percent = poseScale.canonicalPercentForPose(gripPose, gripToolKey, gripContext, gripPose?.mirrorBlend);
+            const orbit = poseScale.measuredOrbit(options);
+            qa.mountedGrip = { percent, orbit, speciesId, gender, gripToolKey, gripContext,
+              yawRad: options.yawRad, originX: options.cx, originZ: options.cz };
+          }
+          return result;
+        };
+        window.HobunjiSpeciesPoseScale = Object.defineProperties({}, methods);
         window.__tribeQaObserverInstalled=true;
       }
+      const poseScale = window.HobunjiSpeciesPoseScale;
+      await poseScale.ensureCanonicalGripFrame(); // Exercise the normalized path even on a cold boot.
       const ref=omg.avatarRef;
       const rider=new THREE.Vector3(); // Reused during an observational wait for the real hostile tool-pose update.
       const toolPoseReady=()=>{
         ref.riderMount.riderFrame.updateWorldMatrix?.(true,false);
         ref.riderMount.riderFrame.getWorldPosition(rider);
         const holder=omg._banditToolHolder?.position;
-        return !!holder && window.__tribeQa.toolCalls.omg>0
+        return !!holder && !!window.__tribeQa.mountedGrip?.percent && window.__tribeQa.toolCalls.omg>0
           && Math.hypot(holder.x-rider.x,holder.z-rider.z)<0.9;
       }; // The three-RAF heuristic was nondeterministic on software WebGL; accept the pose only after gameplay really updated it.
       const poseDeadline=performance.now()+12000; // Bounded browser wait; failures remain failures and report the real missing hostile update.
@@ -208,27 +225,28 @@ function exitWithResult(){setImmediate(()=>process.exit(process.exitCode||0));}
         if(window.__tribeQa.aiErrors.length) throw new Error('Rival fighter AI failed before its tool pose was updated: '+JSON.stringify(window.__tribeQa.aiErrors.slice(0,3)));
         await new Promise(resolve=>requestAnimationFrame(resolve));
       }
-      const holder=omg._banditToolHolder?.position;
-      const floorY=ref.group.position.y-omg.halfHeight;
-      const poseY=Number(omg._banditMountedPoseY); // Actual last authored Y, including an elevated Heavy Neutral or active windup; a weapon is not required to sit at its unanimated hand anchor.
-      const sinkWorld=Number(omg._banditMountedSinkWorld)||0; // Real weapon body sink is applied after the orbit and before mounting.
-      const poseScale=window.HobunjiSpeciesPoseScale; // Reconstruct the mounted pose with the same species, body-height and orbit settings, without using the final tool position.
-      const height=poseScale.heightMetrics(ref.speciesId,ref.gender,ref.poseModelHeight||ref.modelHeight,ref.poseRigScaleY||1);
-      const axes=poseScale.axesForPose(ref.poseOrbitAxes??ref.poseOrbitScale,ref.armLength);
-      const handY=Number(ref.handAttachY)||0;
-      const centroidY=Number(ref.poseCentroidY??ref.modelHeight/2);
-      const riderScale=Number(ref.riderMount.upper.scale.x)||1;
-      const orbitOffset=window.HobunjiCharacterSpine?.orbitOffsetWorld?.(ref.spine,ref.rigScale?.x,height.rigScaleY)||null; // Mounted shoulders include their spine shift in the final sphere centre.
-      const shiftY=orbitOffset?.y||0;
-      const orbit=poseScale.shoulderOrbitGeometry({ // Same live shoulder pair and arm reach as the shared enemy pose mapper.
-        speciesId:ref.speciesId,gender:ref.gender,modelHeight:ref.poseModelHeight||ref.modelHeight,
-        rigScaleY:height.rigScaleY,armLength:ref.armLength,floorY:0,baseY:handY,orbitOffset,
-      });
-      const mappedCentroidY=handY*height.rigScaleY+(centroidY-handY)*height.heightRatio; // Backwards-compatible path for species lacking shoulder anchors.
-      const mappedPoseY=orbit
-        ? orbit.center.y+(handY+poseY-orbit.rawCenter.y)*orbit.scale-sinkWorld
-        : mappedCentroidY+(handY+poseY-centroidY)*height.heightRatio*axes.y+shiftY-sinkWorld; // The mounted height follows the actual 3D shoulder sphere whenever available.
-      const expectedAboveFloor=rider.y-floorY+riderScale*mappedPoseY; // The mount re-expresses a floor-relative pose from the actual saddle, scaling its height only once.
+      const toolHolder = omg._banditToolHolder;
+      const holder = toolHolder?.position;
+      const sample = window.__tribeQa.mountedGrip;
+      let gripCheck = null; // Compare the rendered material point with its authored shoulder-relative position.
+      if (sample?.percent && sample.orbit) {
+        const { percent, orbit, speciesId, gender, gripToolKey, gripContext, yawRad, originX, originZ } = sample;
+        const materialGrip = window.HobunjiHandToolGrips.primaryGripHolderPointForTool(gripToolKey, gripContext, { speciesId, gender });
+        const floorY = ref.group.position.y - omg.halfHeight;
+        const riderScale = Number(ref.riderMount.upper.scale.x) || 1;
+        const sinkWorld = Number(omg._banditMountedSinkWorld) || 0;
+        const signedAxis = axis => Math.max(-100, Math.min(100, percent[axis])) * orbit.radius / 100;
+        const offset = new THREE.Vector3(signedAxis('x'), signedAxis('y'), signedAxis('z'))
+          .applyAxisAngle(new THREE.Vector3(0, 1, 0), yawRad);
+        const expected = new THREE.Vector3(
+          orbit.center.x + offset.x - originX,
+          orbit.center.y + offset.y - floorY - sinkWorld,
+          orbit.center.z + offset.z - originZ,
+        ).multiplyScalar(riderScale).add(rider);
+        const actual = materialGrip && toolHolder.localToWorld(new THREE.Vector3(materialGrip.x, materialGrip.y, materialGrip.z));
+        gripCheck = { expected: expected.toArray(), actual: actual?.toArray(), error: actual?.distanceTo(expected),
+          radius: orbit.radius, percent, riderScale };
+      }
       return {omg:!!omg,pora:!!pora,species:omg.rosterRecord?.appearance?.speciesId,compound:!!ref.riderMount,
         areaIds:[omg.areaId,pora.areaId],activeArea:window.GridTileAccessors.getCurrentArea(),
         aiCalls:window.__tribeQa.aiCalls,toolCalls:window.__tribeQa.toolCalls,
@@ -237,9 +255,7 @@ function exitWithResult(){setImmediate(()=>process.exit(process.exitCode||0));}
         poseReady:toolPoseReady(),lastAi:window.__tribeQa.lastAi,
         enemyClass:omg.enemyClass,backChildren:ref.backPlane.children.length,
         holderToRider:holder?Math.hypot(holder.x-rider.x,holder.z-rider.z):null,
-        holderAboveFloor:holder?holder.y-floorY:null,riderFloorY:rider.y-floorY,
-        riderHandY:rider.y-floorY+riderScale*handY,groundHandY:handY,
-        expectedAboveFloor,poseY,sinkWorld,orbitY:axes.y,orbitDiameter:orbit?.diameter??null,orbitScale:orbit?.scale??null,heightRatio:height.heightRatio,riderScale, // Mobile/CI diagnostics expose WHY the raised weapon is correctly mounted.
+        gripCheck,
         openingBudgets:[omg,pora].map(c=>({max:c.def.maxStamina,cost:c.def.attackStaminaCost})), // Capture the real spawn-time budget before combat; diagnostics catch impossible attack costs immediately.
         live:window.HobunjiOmgurkuSpecies.debugSnapshot().liveCount};
     };});
@@ -300,10 +316,9 @@ function exitWithResult(){setImmediate(()=>process.exit(process.exitCode||0));}
         assert.equal(spawned.backChildren,0,'no rigid back plane is extracted from the compound');
         assert(spawned.poseReady,`Omgurku must receive a real hostile-frame tool update before its rider weapon is validated (tool ticks ${JSON.stringify(spawned.toolCalls)}, AI ticks ${JSON.stringify(spawned.aiCalls)}, distance ${spawned.holderToRider})`);
         assert(spawned.holderToRider<0.9,`Omgurku weapon stays at the mounted rider (${spawned.holderToRider})`);
-        assert(Number.isFinite(spawned.poseY)&&Number.isFinite(spawned.expectedAboveFloor),'mounted rider pose and expected height must be finite');
-        assert(Number.isFinite(spawned.orbitDiameter)&&spawned.orbitDiameter>0,'mounted Omgurku must derive an orbit from the two shoulder targets');
-        assert(Math.abs(spawned.holderAboveFloor-spawned.expectedAboveFloor)<0.02,
-          `mounted weapon must follow the authored 3D orbit (expected ${spawned.expectedAboveFloor}, actual ${spawned.holderAboveFloor}, neutral hand ${spawned.riderHandY}, poseY ${spawned.poseY}, shoulder sphere diameter ${spawned.orbitDiameter}, sphere scale ${spawned.orbitScale}, height ratio ${spawned.heightRatio}, rider scale ${spawned.riderScale})`);
+        assert(spawned.gripCheck?.radius>0, 'mounted Omgurku must derive an orbit from the two shoulder targets');
+        assert(Number.isFinite(spawned.gripCheck.error)&&spawned.gripCheck.error<0.02,
+          'mounted weapon material grip must follow the authored orbit in saddle space: '+JSON.stringify(spawned.gripCheck));
         let outcome;
         try{
           const result=await page.waitForFunction(()=>{
