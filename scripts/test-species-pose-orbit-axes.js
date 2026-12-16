@@ -163,4 +163,74 @@ const depthTestPoint = { x: depthSphere.rawCenter.x + 0.13, y: depthSphere.rawCe
 const depthInverse = api.untransformPosePoint(api.transformPosePoint({ ...depthTestPoint }, depthOptions), depthOptions);
 for (const axis of ['x', 'y', 'z']) near(depthInverse[axis], depthTestPoint[axis], `nonuniform arm rig inverse on ${axis}`);
 
-console.log('species pose orbit axes ok');
+
+// Normalized translations are signed percentages in the actual shoulder sphere.
+// Capture the old Mao'ao hand-relative frame once; it is migration provenance,
+// NOT a dependency of the new placement path.
+const maoOptions = { ...shoulderOpts, speciesId:'mao-ao', cx:0, cz:0, floorY:0,
+  baseY:0.41, armLength:0.5, modelHeight:0.9, rigScaleX:1, rigScaleY:1 };
+const legacyAnchor = { x:-0.32, y:0.41, z:0 };
+const calibration = api.captureLegacyMaoCalibration(legacyAnchor, maoOptions);
+assert.ok(calibration);
+const equalPoint = (a,b,label) => {
+  assert.ok(a && b, label);
+  for (const axis of ['x','y','z']) near(a[axis],b[axis],label+' '+axis);
+};
+for (const oldPose of [{x:0,y:0,z:0},{x:0.23,y:-0.4,z:0.61},{x:-0.85,y:1.4,z:-1.7}]) {
+  const pct = api.legacyPoseToOrbitPercent(oldPose, calibration);
+  const oldWorld = api.transformPosePoint({
+    x:legacyAnchor.x+oldPose.x, y:legacyAnchor.y+oldPose.y, z:legacyAnchor.z+oldPose.z,
+  },maoOptions);
+  equalPoint(api.pointFromOrbitPercent(pct,maoOptions),oldWorld,'canonical Mao legacy placement parity');
+  equalPoint(api.orbitPercentToLegacyPose(pct,calibration),oldPose,'legacy calibration round trip');
+}
+const draftPose = {x:0.15,y:0.2,z:0.1,pitch:12,scale:1.3,elbows:{right:{x:0,y:-0.1,z:0.1}}};
+const originalAnimation = {version:1,kind:'hobunji_attack_animation',name:'migration example',
+  poses:{neutral:draftPose,windup:{...draftPose,x:0.5},strike:{...draftPose,z:0.7}}};
+const migrated = api.migrateLegacyAnimation(originalAnimation,calibration);
+assert.equal(migrated.translationSpace,api.ORBIT_PERCENT_SPACE);
+assert.equal(migrated.kind,'hobunji_orbit_percent_animation');
+assert.notEqual(migrated.poses.neutral.x,draftPose.x);
+assert.equal(originalAnimation.poses.neutral.x,0.15,'migration never mutates its source');
+assert.equal(migrated.poses.neutral.pitch,12);
+assert.deepEqual(plain(migrated.poses.neutral.elbows),plain(draftPose.elbows));
+assert.equal(api.migrateLegacyAnimation({...originalAnimation,headRelative:true},calibration),null,'mouth-relative translations remain separate');
+assert.equal(api.migrateLegacyAnimation({...originalAnimation,poses:{...originalAnimation.poses,windup:{x:0}}},calibration),null,'sparse pose must be resolved before migration');
+const restored = api.restoreLegacyAnimation(plain(migrated));
+assert.equal(restored.kind,originalAnimation.kind);
+assert.equal(restored.version,1);
+for(const phase of ['neutral','windup','strike']) equalPoint(restored.poses[phase],originalAnimation.poses[phase],'draft export/import '+phase);
+assert.equal(api.restoreLegacyAnimation({...migrated,migrationCalibration:{...calibration,unitsPerPercent:0}}),null);
+assert.equal(api.legacyPoseToOrbitPercent({x:NaN,y:0,z:0},calibration),null);
+assert.equal(api.captureLegacyMaoCalibration(legacyAnchor,shoulderOpts),null,'only male Mao can supply the reference');
+const percentages = {x:135,y:-40,z:60}; // Do not clamp expressive attack translations.
+const normalizedCache = {};
+const measuredBefore = api.measuredOrbit(shoulderOpts);
+const normalizedBefore = api.pointFromOrbitPercent(percentages,shoulderOpts,null,normalizedCache);
+delete sandbox.window.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters['mao-ao::male'];
+assert.equal(api.shoulderOrbitGeometry(shoulderOpts),null,'legacy reference-dependent geometry now unavailable');
+equalPoint(api.pointFromOrbitPercent(percentages,shoulderOpts),normalizedBefore,'normalized placement is independent of Mao reference');
+for (const yawRad of [0,Math.PI/2,-1.2]) {
+  const target = {...shoulderOpts,yawRad,cx:5,cz:-2,orbitOffset:{x:.15,y:-.2,z:.1}};
+  const orbit = api.measuredOrbit(target);
+  const position = api.pointFromOrbitPercent(percentages,target,null,normalizedCache);
+  equalPoint(position,api.pointFromOrbitPercent(percentages,target),'normalized cached and uncached parity');
+  equalPoint(api.pointToOrbitPercent(position,target,null,normalizedCache),percentages,'normalized yaw/spine inverse');
+  equalPoint(api.pointFromOrbitPercent({x:0,y:0,z:0},target),orbit.center,'origin is shoulder midpoint');
+  near(Math.hypot(position.x-orbit.center.x,position.y-orbit.center.y,position.z-orbit.center.z),
+    Math.hypot(percentages.x,percentages.y,percentages.z)/100*orbit.radius,'radius scales all signed coordinates');
+}
+const resized = {...shoulderOpts,armLength:shoulderOpts.armLength*1.5};
+const after = api.measuredOrbit(resized);
+assert.ok(after.radius>measuredBefore.radius,'target anatomy drives its own radius');
+equalPoint(api.pointFromOrbitPercent(percentages,resized,null,normalizedCache),
+  api.pointFromOrbitPercent(percentages,resized),'reach change invalidates normalized cache');
+assert.equal(api.pointFromOrbitPercent(percentages,{...shoulderOpts,speciesId:'no-such-species'}),null,'never substitute arbitrary radius for incomplete target rig');
+// Switching between old and new placement on the same cache cannot reuse the wrong frame.
+sandbox.window.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters['mao-ao::male']=mao;
+const sharedCache={};
+api.pointFromOrbitPercent(percentages,shoulderOpts,null,sharedCache);
+equalPoint(api.transformPosePoint({...raw},shoulderOpts,sharedCache),api.transformPosePoint({...raw},shoulderOpts),'legacy cache after normalized placement');
+equalPoint(api.pointFromOrbitPercent(percentages,shoulderOpts,null,sharedCache),api.pointFromOrbitPercent(percentages,shoulderOpts),'normalized cache after legacy placement');
+
+console.log('species pose orbit axes and percentage migration ok');
