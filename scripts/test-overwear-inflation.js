@@ -58,6 +58,12 @@ assert.equal(distanceField(rgba(()=>false),width,height).count,0);
   assert.equal(at(0,0),0,'transparent is the default id');
   assert.ok(at(9,10)>0,'ink pixel adopts a neighbouring cell id');
   assert.equal(labelRegions(rgba(()=>false),width,height).count,0);
+  // A shared owner map splits cells at a sprite boundary even without ink between them.
+  const open2 = rgba((x,y) => x >= 2 && x < 18 && y >= 2 && y < 18);
+  const owners = new Int32Array(width*height).map((_,i) => (i % width) < 10 ? 1 : 2);
+  const split2 = labelRegions(open2,width,height,.35,56,owners);
+  assert.equal(split2.count,2,'sprite boundary splits a cell'); assert.deepEqual(split2.owner.slice(1),[1,2]);
+  assert.equal(labelRegions(open2,width,height).count,1,'without owners it is one cell');
   const tiny = rgba((x,y) => x >= 2 && x < 5 && y >= 2 && y < 4); // 6 px < MIN_REGION_PIXELS.
   assert.equal(labelRegions(tiny,width,height).count,0,'specks fold into default');
 }
@@ -120,9 +126,12 @@ const source=new T.SkinnedMesh(geometry,mats),bone=new T.Bone(),root=new T.Group
 root.add(source);source.add(bone);source.bind(new T.Skeleton([bone]));
 root.userData={neckRig:{skinnedPlane:source},portraitModelHeight:1};
 context.HobunjiPortraitTorsoWrap.attach(T,source,{width:1,height:1});
-const slice = (art,cover) => ({ready:true,below:canvas(rgba(()=>true)),garment:canvas(art),above:canvas(cover)});
+const KEYS=['./assets/a/Left_Panel.png?v=1','./assets/b/Right_Panel.png'];
+const slice = (art,cover,trace) => ({ready:true,below:canvas(rgba(()=>true)),garment:canvas(art),above:canvas(cover),trace});
+// Front sprites: columns <15 belong to the first sprite, the rest to the second.
+const frontTrace={width,height,ready:true,keys:KEYS,kinds:['flat','inflate'],owner:new Int32Array(width*height).map((_,i)=>(i%width)<15?1:2)};
 const front=rgba((x,y)=>x>=11&&x<19&&y>=2&&y<18),rear=rgba((x,y)=>x>=11&&x<19&&y>=3&&y<17);
-const split=[slice(front,rgba((x,y)=>x===18&&y===8)),slice(rear,rgba(()=>false))];
+const split=[slice(front,rgba((x,y)=>x===18&&y===8),frontTrace),slice(rear,rgba(()=>false))];
 const effect=inflation.attach(T,root,split),mesh=source.children.find(o=>o.name==='LabInflatedOverwear');
 assert.ok(mesh.isSkinnedMesh);
 assert.equal(mesh.skeleton,source.skeleton);
@@ -165,19 +174,53 @@ assert.equal(effect.snapshot().bridgedEdges,0,'fixture mesh has no seam to bridg
 assert.deepEqual(z(),depths,'quilt with no seams matches the plain silhouette field');
 effect.update({...params,quilt:true,seam:1});assert.deepEqual(z(),depths,'seam level never changes a seamless garment');
 effect.update(params);
-// Per-cell overrides (quilt mode only). The fixture's front face is one cell.
-assert.deepEqual(Array.from(effect.snapshot().regions),[1,1]);
+// Per-sprite overrides (quilt mode only): they reach every cell that originates from the sprite.
+assert.equal(JSON.stringify(effect.sprites().map(x=>[x.key,x.name,x.cells])),JSON.stringify([['(untraced)','(untraced)',1],[KEYS[0],'Left_Panel',1],[KEYS[1],'Right_Panel',1]]),'every cell belongs to one listed sprite');
+assert.equal(effect.spriteName(KEYS[0]),'Left_Panel','URL and query reduce to the sprite file name');
+assert.equal(effect.spriteIdAt(0,16,10),KEYS[1],'a map pixel resolves to its sprite');
+assert.equal(effect.spriteIdAt(0,12,10),KEYS[0]);
 const gap=.002,qparams={...params,quilt:true,seam:.25};
 effect.update(qparams);const fullZ=z()[0];
-assert.ok(effect.setRegion(0,1,{scale:.5}));effect.update(qparams);
-assert.ok(Math.abs((z()[0]-gap)/(fullZ-gap)-.5)<1e-6,'cell height halves only that cell');
-assert.equal(z()[5],depths[5],'rear is a separate face and cell set');
-assert.equal(effect.getRegion(0,1).scale,.5);assert.equal(effect.getRegion(0,1).area,127);
-effect.update(params);assert.deepEqual(z(),depths,'overrides are ignored outside quilt mode');
-assert.ok(effect.setRegion(0,1,{scale:0}));effect.update(qparams);assert.ok(Math.abs(z()[0]-gap)<1e-6,'zero height flattens the cell');
-assert.equal(effect.setRegion(0,2,{scale:2}),false,'unknown cell');
-effect.resetRegions();effect.update(qparams);assert.equal(z()[0],fullZ,'reset restores shared settings');
+assert.ok(effect.setSprite(KEYS[0],{scale:0}));effect.update(qparams);assert.equal(z()[0],fullZ,'the vertex lives on the other sprite');
+assert.ok(effect.setSprite(KEYS[1],{scale:.5}));effect.update(qparams);
+assert.ok(Math.abs((z()[0]-gap)/(fullZ-gap)-.5)<1e-6,'sprite height halves its cells');
+assert.equal(z()[5],depths[5],'untraced rear sprite is a separate bucket');
+assert.equal(effect.getSprite(KEYS[1]).scale,.5);assert.equal(effect.getSprite(KEYS[1]).cells,1);
+effect.update(params);assert.ok(Math.abs((z()[0]-gap)/(depths[0]-gap)-.5)<1e-6,'sprite settings apply without quilt mode too');
+assert.ok(effect.setSprite(KEYS[1],{scale:0}));effect.update(qparams);assert.ok(Math.abs(z()[0]-gap)<1e-6,'zero height flattens the sprite');
+assert.ok(effect.setSprite('(untraced)',{scale:0}));effect.update(qparams);assert.ok(Math.abs(z()[5]+gap)<1e-6,'untraced sprite is settable too');
+assert.equal(effect.setSprite('nope',{scale:2}),false,'unknown sprite');
+assert.equal(effect.getSprite(KEYS[0]).mode,'flat','the compositor kind sets the default mode');
+assert.equal(effect.getSprite(KEYS[1]).mode,'inflate');assert.equal(effect.getSprite('(untraced)').mode,'inflate');
+effect.resetSprites();effect.update(qparams);
+assert.ok(effect.setSprite(KEYS[1],{mode:'flat'}));effect.update(qparams);assert.ok(Math.abs(z()[0]-gap)<1e-6,'flat mode keeps only the base gap');
+assert.equal(effect.getSprite(KEYS[1]).mode,'flat');
+assert.ok(effect.setSprite(KEYS[1],{mode:'inflate'}));assert.equal(effect.getSprite(KEYS[1]).overrides,undefined);effect.update(qparams);assert.equal(z()[0],fullZ,'inflate is the default again');
+assert.ok(effect.setSprite(KEYS[0],{mode:'inflate'}));assert.equal(effect.getSprite(KEYS[0]).mode,'inflate','a flat sprite can be switched on');
+assert.ok(effect.setSprite(KEYS[0],{mode:'flat'}));assert.equal(effect.getSprite(KEYS[0]).mode,'flat');
+effect.resetSprites();effect.update(qparams);assert.equal(z()[0],fullZ,'reset restores shared settings');
+assert.equal(effect.getSprite(KEYS[0]).mode,'flat','reset restores default modes');
 effect.update(params);assert.deepEqual(z(),depths);
+// Pants: a separate skinned garment. Its art becomes the sprite 'pants'; per-vertex depth goes to the garment.
+{
+  const art = rgba((x,y)=>x>=4&&x<16&&y>=4&&y<16), puv = [.5,.5,.05,.95, .3,.7, .95,.05];
+  const pgeo = new T.BufferGeometry();pgeo.setAttribute('uv',new T.Float32BufferAttribute(puv,2));
+  const calls = [];
+  const handle = {disposed:false,geometry:pgeo,texture:{image:canvas(art),id:7},material:{alphaTest:.01},setDepthOffsets:v=>{calls.push(v&&Array.from(v));return true;}};
+  effect.attachPants(handle);
+  const pp = {...params,front:.2,quilt:false};
+  effect.update(pp);
+  const first = calls.at(-1);
+  assert.equal(first.length,4);assert.ok(first[0]>0&&first[0]<=.2+1e-6,'opaque pants centre rises');assert.equal(first[1],0,'transparent corner stays flat');
+  assert.ok(effect.sprites().some(x=>x.key==='pants'&&x.cells===1),'pants join the sprite list');assert.equal(effect.getSprite('pants').mode,'inflate');
+  const n = calls.length;effect.update(pp);assert.equal(calls.length,n,'unchanged settings do not re-upload');
+  effect.update({...pp,front:.1});assert.ok(calls.at(-1)[0]<first[0],'front slider drives pants');
+  assert.ok(effect.setSprite('pants',{mode:'flat'}));effect.update(pp);assert.ok(calls.at(-1).every(v=>v===0),'flat pants');
+  assert.ok(effect.setSprite('pants',{mode:'inflate',scale:.5}));effect.update(pp);assert.ok(Math.abs(calls.at(-1)[0]-first[0]/2)<1e-6,'per-sprite height applies to pants');
+  handle.texture={image:canvas(art),id:8};effect.update(pp);assert.ok(calls.at(-1)[0]>0,'new appearance texture re-bakes');
+  effect.update({...pp,enabled:false});assert.equal(calls.at(-1),null,'disabling restores the authored pants');
+  effect.resetSprites();effect.update(pp);
+}
 const shader={uniforms:{},vertexShader:'#include <skinning_vertex>'};
 mesh.material[0].onBeforeCompile(shader);
 assert.match(shader.vertexShader,/hobunjiTorsoWrapZ/,'garment retains the existing torso wrap shader');

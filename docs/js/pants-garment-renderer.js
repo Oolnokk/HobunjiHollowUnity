@@ -1538,9 +1538,35 @@
     applyFootDepthBias();
     handle.baseOriginal = new Float32Array(handle.basePositions); // The art as the portrait places it, before the alignment below (which is redone whenever the rest stance changes).
     let fitPlane = plane; // Cached live portrait used only during neutral refits; resolve a replacement if detached.
+    // Opt-in lab depth (camera-geometry-lab quilt inflation): a per-vertex offset along the rest plane's depth axis,
+    // added to the rest grid BEFORE skinning so it rides the bones. Applied as a delta, re-applied after every
+    // realignment (which restarts from baseOriginal); null leaves the garment exactly as authored.
+    handle.depthOffsets = null;
+    handle.depthApplied = null;
+    const writeDepth = next => {
+      const base = handle.basePositions, prev = handle.depthApplied;
+      for (let i = 0, n = base.length / 3; i < n; i++) base[i * 3 + 2] += (next ? next[i] : 0) - (prev ? prev[i] : 0);
+      handle.depthApplied = next;
+    };
+    handle.setDepthOffsets = offsets => {
+      const next = offsets ? Float32Array.from(offsets) : null;
+      if (next && next.length !== handle.basePositions.length / 3) return false;
+      handle.depthOffsets = next;
+      if (!handle.restCaptured) return true; // alignToRest applies it once the rest stance exists.
+      writeDepth(next);
+      const rest = handle.geometry.getAttribute('position');
+      rest.array.set(handle.basePositions);
+      rest.needsUpdate = true;
+      handle.geometry.boundingBox = null;
+      handle.geometry.boundingSphere = null;
+      handle.baseVersion = (handle.baseVersion || 0) + 1; // GPU path re-uploads the rest grid.
+      handle.dirty = true;
+      return true;
+    };
     handle.alignToRest = () => {
       const SEGMENTS = handle.segments;
       handle.basePositions.set(handle.baseOriginal);
+      handle.depthApplied = null;
       // Initial alignment (purely 2D): each leg is a quad whose top is the beltline and whose bottom is its leg opening. The belt
       // stays exactly where the portrait puts it and the opening (ankle spline, shape and width intact) is moved onto the 3D ankle
       // at rest; everything in between is carried proportionally down the quad, so the pants stretch or compress to fit the leg.
@@ -1660,6 +1686,7 @@
         return Math.max(...xs) - Math.min(...xs);
       };
       handle.measuredFit = { waistSource: authoredWaist ? 'authored' : waistTarget ? (measuredBounds ? 'isolated-torso-lower-edge' : 'composite-fallback') : autoSeed ? 'automatic-seed' : 'generic-fallback', waistTarget: waistTarget && waistTarget.right - waistTarget.left, waistActual: sampledWidth(beltSamples), footTargets, cuffs: { left: sampledWidth(handle.splineSpec.leftAnkle.samples), right: sampledWidth(handle.splineSpec.rightAnkle.samples) } };
+      if (handle.depthOffsets) writeDepth(handle.depthOffsets);
       const restPosition = handle.geometry.getAttribute('position'); // CPU/debug preview also sees the latest rest hem immediately.
       restPosition.array.set(handle.basePositions);
       restPosition.needsUpdate = true;

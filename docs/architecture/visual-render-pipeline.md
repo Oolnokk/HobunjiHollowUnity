@@ -21,7 +21,7 @@ boundary into caller-owned canvases; ordinary game calls do not request it.
 The lab's `overwear-inflation.js` owns its extra two-faced skinned PNG mesh,
 shares the portrait skeleton and torso wrap, and restores its original
 texture maps on disable/disposal. No world pass, outline layer or gameplay
-render hook is added. See the [experiment notes](../tools/camera-geometry-lab/README.md).
+render hook is added. `renderOptions.spriteTrace` (also opt-in) additionally records which sprite painted each composite pixel, and `PantsGarmentRenderer`'s handle has an opt-in `setDepthOffsets()` that the lab uses to inflate pants. See the [experiment notes](../tools/camera-geometry-lab/README.md).
 
 ## 1. One frame, end to end
 

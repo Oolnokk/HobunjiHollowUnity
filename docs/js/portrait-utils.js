@@ -2064,6 +2064,37 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   const emoteDeformedPts = hatOnly ? null : (breathingComposer?.getOverlayOnlyPoints(nowMs, seatId) ?? null); // Hat overflow stays on the static authored headwear geometry.
   const emoteNeutralPts  = emoteDeformedPts ? _buildNeutralGrid(4, 6) : null;
 
+  // Opt-in lab capture (renderOptions.spriteTrace = {width, height, keys:[], owner:Int32Array}): after each sprite
+  // draw onto the main canvas, pixels that changed are credited to that sprite's key, so the topmost sprite wins
+  // exactly as in the composite. Absent for ordinary calls: no readback, no extra work.
+  const spriteTrace = renderOptions?.spriteTrace;
+  const traceActive = !!spriteTrace && spriteTrace.width === canvas.width && spriteTrace.height === canvas.height
+    && spriteTrace.owner?.length === canvas.width * canvas.height && Array.isArray(spriteTrace.keys);
+  if (traceActive) { spriteTrace.ready = false; spriteTrace.owner.fill(0); spriteTrace.keys.length = 0; spriteTrace.kinds = []; }
+  let tracePrev = null;
+  const traceSnapshot = () => ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+  const traceResync = () => { if (traceActive) tracePrev = traceSnapshot(); };
+  const traceMark = (label, destination = ctx, kind = null) => {
+    if (!traceActive || destination !== ctx) return;
+    const now = traceSnapshot(), prev = tracePrev || new Uint8ClampedArray(now.length);
+    const key = String(label || '(other)').split('|')[0];
+    let id = spriteTrace.keys.indexOf(key) + 1;
+    if (!id) id = spriteTrace.keys.push(key);
+    if (kind) spriteTrace.kinds[id - 1] = kind; // 'inflate' | 'flat'; a bare draw defaults to flat.
+    else if (!spriteTrace.kinds[id - 1]) spriteTrace.kinds[id - 1] = 'flat';
+    const owner = spriteTrace.owner;
+    for (let i = 0, p = 0; i < owner.length; i++, p += 4) {
+      if (Math.abs(now[p] - prev[p]) > 1 || Math.abs(now[p + 1] - prev[p + 1]) > 1 || Math.abs(now[p + 2] - prev[p + 2]) > 1
+          || Math.abs(now[p + 3] - prev[p + 3]) > 1) { owner[i] = now[p + 3] > 0 ? id : 0; }
+    }
+    tracePrev = now;
+  };
+  if (traceActive) traceResync();
+  // Default lab treatment of a layer entry: clothing and side hair inflate; skin, face, other hair and
+  // appearance cosmetics stay flat. (The lab can flip any sprite.)
+  const traceKindOf = entry => [sideLeftLayers, rightSideHairLayers, torsoClothingLayers, overwearLayers, hoodLayers,
+    hoodBackLayers, pauldronLayers, hatUnderLayers, hatOverLayers].some(list => Array.isArray(list) && list.includes(entry)) ? 'inflate' : 'flat';
+
   // Draws a single image with emote deformation if active, else plain.
   const drawLayerWithEmote = (img, xform, tint, alpha = 1, sourceKey, destination = ctx, tintResolver = imageForTint) => {
     const numericAlpha = Number(alpha);
@@ -2088,6 +2119,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     } else {
       drawPortraitLayer(destination, img, xform, tint, sourceKey, tintResolver);
     }
+    traceMark(sourceKey, destination);
   };
 
   // Dye 3 (the luminous pixel dye) may declare a defaultHexPool: unless the wearer applied a dye, the colour is one of the pool's hues,
@@ -2122,6 +2154,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
           destination.shadowBlur = Number(glow.blur) || 3;
           draw(img, tint, sourceKey);
           destination.restore();
+          traceMark(layer.url, destination, traceActive ? traceKindOf(entry) : null);
           const xf = resolveXform(layer);
           const h = PORTRAIT_L * xf.sy;
           const w = img.width / img.height * PORTRAIT_L * Math.abs(xf.sx);
@@ -2136,6 +2169,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
       }
     }
     draw(img, tint, sourceKey);
+    traceMark(layer.url, destination, traceActive ? traceKindOf(entry) : null);
   };
 
   // Draws a list of layers with emote deformation applied to each (head, hair, eyes, hat, etc.).
@@ -2238,7 +2272,8 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     dest.clearRect(0, 0, target.width, target.height);
     dest.drawImage(canvas, 0, 0);
   };
-  const clearSplit = () => ctx.clearRect(0, 0, PORTRAIT_CW, PORTRAIT_CH);
+  const clearSplit = () => { ctx.clearRect(0, 0, PORTRAIT_CW, PORTRAIT_CH); traceResync(); };
+  const finishTrace = () => { traceMark('(other)'); if (traceActive) spriteTrace.ready = true; };
   const drawOverwear = () => {
     if (canSplit && !splitCaptured) {
       copySplit(split.below);
@@ -2329,6 +2364,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     for (const key of (renderOptions?.behindLayerOrder || DEFAULT_BEHIND_LAYER_ORDER)) {
       _behindDraw[key]?.();
     }
+    finishTrace();
     finishSplit();
     if (_needsScale) ctx.restore();
     return;
@@ -2456,9 +2492,11 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
       } else negotiationError=result.error;
     }
   }
-  const drawNegotiatedBeard = () => negotiatedBeard
-    ? ctx.drawImage(negotiatedBeard,0,0,PORTRAIT_CW,PORTRAIT_CH)
-    : drawEmoteLayers(facialHairLayers);
+  const drawNegotiatedBeard = () => {
+    if (!negotiatedBeard) return drawEmoteLayers(facialHairLayers);
+    ctx.drawImage(negotiatedBeard,0,0,PORTRAIT_CW,PORTRAIT_CH);
+    traceMark('(facial hair)');
+  };
   const _beardBelowHead = _BEARD_BELOW_HEAD_SPECIES.has(String(speciesId || '').toLowerCase().replace(/_/g, '-'));
   drawEmoteLayers(sideLeftLayers);
   if (_beardBelowHead) drawNegotiatedBeard();
@@ -2511,6 +2549,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     ctx.save();
     ctx.drawImage(urOff, 0, 0, PORTRAIT_CW, PORTRAIT_CH);
     ctx.restore();
+    traceMark('(species head overlay)');
   } else {
     for (const mid of normalUrLayers) {
       const activeUrl = isBlinkFrame ? (blinkOverlayUrlsByBase.get(mid.url) || mid.url) : mid.url;
@@ -2528,6 +2567,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   // head, cosmetics, or the face mask.
   if (negotiatedHood) {
     ctx.drawImage(negotiatedHood,0,0,PORTRAIT_CW,PORTRAIT_CH);
+    traceMark('(hood)', ctx, 'inflate');
     canvas.hobunjiBeardHoodCutout = negotiation;
   } else if (negotiationError) {
     drawBreathingLayers(hoodLayers); // Safe fallback: no unapproved hood cuts after failed readback.
@@ -2549,6 +2589,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     });
     const result = cutoutApi.applyToHood(cloth, paintedBeardMask);
     ctx.drawImage(cloth,0,0,PORTRAIT_CW,PORTRAIT_CH);
+    traceMark('(hood)', ctx, 'inflate');
     canvas.hobunjiBeardHoodCutout = {applied:result.applied,maskPixels:result.cutPixels,
       requestedRoots:stretch.requested,stretchedRoots:stretch.stretched,
       limitedRoots:stretch.limited,skippedRoots:stretch.missingRing,deformationError:stretch.error||null};
@@ -2563,6 +2604,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     if (img) drawLayerWithEmote(img, getPortraitXformPreset('B'), 'none', 1, activeUrl);
   }
   drawEmoteLayers(hatOverLayers);
+  finishTrace();
   finishSplit();
   if (_needsScale) ctx.restore();
 }

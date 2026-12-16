@@ -59,7 +59,9 @@ window.addEventListener("error",function(event){
 <script src="../../js/procedural-hand-frame-driver.js?v=20261215bowShoulderAudit3"></script>
 <script src="../../js/leg-bones.js?v=20261013hb53d07e"></script>
 <script src="../../js/procedural-leg-animation.js?v=20261213shinAngleAudit2"></script>
-<script src="../../js/pants-garment-renderer.js?v=20261213hea14175"></script>
+<script src="../../config/pants-rigs.js"></script>
+<script src="../../js/pants-rig-core.js"></script>
+<script src="../../js/pants-garment-renderer.js?v=20261216ha55c4dd"></script>
 <script src="../../js/procedural-feet-outline-parity.js?v=20261213shinAngleAudit2"></script>
 <script src="../../js/perp-rotation.js?v=20261129perchedAudit1"></script>
 <script src="../../js/local-db-overrides.js?v=20261216h151805a"></script> <!-- "Use in game" saves the shoulder view offsets as a local database override. -->
@@ -86,6 +88,7 @@ window.addEventListener("error",function(event){
     <section class="camera-geometry-lab" id="overwearInflation">
       <h2>Overwear inflation</h2>
       <label><input type="checkbox" id="labInflateOverwear" checked> Separate, inflated overwear faces</label>
+      <div class="field"><label for="labPants">Preview pants</label><select id="labPants"><option value="">None</option></select></div>
       <div class="field"><label for="labInflateScope">Inflated surface</label><select id="labInflateScope"><option value="whole" selected>Whole assembled portrait</option><option value="overwear">Overwear only</option></select></div>
       <label><input type="checkbox" id="labInflateQuilt" checked> Quilt: black outlines inflate less, each colored region inflates on its own</label>
       <div class="field"><label for="labInflateSeam">Seam inflation <output id="labInflateSeamOut">25%</output></label><input id="labInflateSeam" type="range" min="0" max="100" step="5" value="25"></div>
@@ -94,15 +97,17 @@ window.addEventListener("error",function(event){
       <div class="field"><label for="labInflateFalloff">Edge falloff <output id="labInflateFalloffOut">16 px</output></label><input id="labInflateFalloff" type="range" min="2" max="40" step="1" value="16"></div>
       <div class="field"><label for="labInflateDensity">Portrait mesh density <output id="labInflateDensityOut">100%</output></label><input id="labInflateDensity" type="range" min="20" max="100" step="10" value="100"></div>
       <div id="labRegionPanel">
-        <h3>Quilt cell</h3>
-        <div class="small">Click a cell (front left, rear right, in texture space). Settings multiply the sliders above; quilt mode only.</div>
+        <h3>Quilt sprite</h3>
+        <div class="small">Pick a sprite from the list or click it on the map (front left, rear right, in texture space). Clothing, side hair and pants inflate by default; skin, face and other hair stay flat. Its mode and settings multiply the sliders above and apply to every cell that originates from it.</div>
+        <select id="labSpriteList" size="7" style="width:100%"></select>
         <canvas id="labRegionFront" width="200" height="200" style="width:48%;image-rendering:pixelated;cursor:crosshair"></canvas>
         <canvas id="labRegionRear" width="200" height="200" style="width:48%;image-rendering:pixelated;cursor:crosshair"></canvas>
-        <div id="labRegionReadout" class="small">No cell selected.</div>
-        <div class="field"><label for="labRegionScale">Cell height <output id="labRegionScaleOut">100%</output></label><input id="labRegionScale" type="range" min="0" max="300" step="5" value="100" disabled></div>
-        <div class="field"><label for="labRegionSeam">Cell seam level <output id="labRegionSeamOut">100%</output></label><input id="labRegionSeam" type="range" min="0" max="200" step="5" value="100" disabled></div>
-        <div class="field"><label for="labRegionFalloff">Cell falloff <output id="labRegionFalloffOut">100%</output></label><input id="labRegionFalloff" type="range" min="25" max="300" step="5" value="100" disabled></div>
-        <button type="button" id="labRegionReset" disabled>Reset cell</button> <button type="button" id="labRegionResetAll">Reset all cells</button>
+        <div id="labRegionReadout" class="small">No sprite selected.</div>
+        <div class="field"><label for="labSpriteMode">Sprite mode</label><select id="labSpriteMode" disabled><option value="inflate">Inflate</option><option value="flat">Flat</option></select></div>
+        <div class="field"><label for="labRegionScale">Sprite height <output id="labRegionScaleOut">100%</output></label><input id="labRegionScale" type="range" min="0" max="300" step="5" value="100" disabled></div>
+        <div class="field"><label for="labRegionSeam">Sprite seam level <output id="labRegionSeamOut">100%</output></label><input id="labRegionSeam" type="range" min="0" max="200" step="5" value="100" disabled></div>
+        <div class="field"><label for="labRegionFalloff">Sprite falloff <output id="labRegionFalloffOut">100%</output></label><input id="labRegionFalloff" type="range" min="25" max="300" step="5" value="100" disabled></div>
+        <button type="button" id="labRegionReset" disabled>Reset sprite</button> <button type="button" id="labRegionResetAll">Reset all sprites</button>
       </div>
       <label><input type="checkbox" id="labInflateKeepStencil"> Allow existing wing stencil</label>
       <div class="small">Inflates only garment depth. The painted edges stay near the body; front and rear bow out independently. Turn off to compare the original portrait. 40% density is the gameplay default.</div>
@@ -117,11 +122,11 @@ window.addEventListener("error",function(event){
     <div class="small">Drag to orbit, scroll to zoom.</div>
   </main>
 </div>
-<script src="overwear-inflation.js?v=20261216overwearQuilt3"></script>
+<script src="overwear-inflation.js?v=20261216overwearQuilt5"></script>
 <script src="camera-geometry-lab.js?v=20261216h1a836e3"></script>
 <script src="shoulder-offset-author.js?v=20261216h0061755"></script>
 <script src="shrinkwrap-author.js?v=20261216h3be6350"></script>
 <script src="stance-preview.js?v=20261216h72c8c95"></script>
-<script src="app.js?v=20261216quiltApp3"></script>
+<script src="app.js?v=20261216quiltApp5"></script>
 </body>
 </html>

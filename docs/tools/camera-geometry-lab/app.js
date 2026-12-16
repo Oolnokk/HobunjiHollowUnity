@@ -37,9 +37,10 @@
     three.inflation?.update(settings);
     const snap=three.inflation?.snapshot();
     const message=!snap?'No fitted garment available.':!settings.enabled?'Original composite (experiment off).':
-      !snap.active?'No visible overwear pixels.':`Front / rear: ${snap.opaquePixels.join(' / ')} pixels · peak extra depth ${snap.peak.map(x=>(x*100).toFixed(1)+'%').join(' / ')} · ${snap.triangles} triangles.`+(settings.quilt?` Seams: ${snap.seamPixels.join(' / ')} px; ${snap.bridgedEdges} mesh edges bridge a seam${snap.bridgedEdges?' — raise mesh density.':'.'}`:'');
+      !snap.active?'No visible overwear pixels.':`Front / rear: ${snap.opaquePixels.join(' / ')} pixels · peak extra depth ${snap.peak.map(x=>(x*100).toFixed(1)+'%').join(' / ')} · ${snap.triangles} triangles.`+(settings.quilt?` Seams: ${snap.seamPixels.join(' / ')} px; ${snap.bridgedEdges} mesh edges bridge a seam${snap.bridgedEdges?' — raise mesh density.':'.'}`:'')+(snap.pants?` Pants: ${snap.pants.cells} cells, peak depth ${(snap.pants.peak*100).toFixed(1)}%.`:'');
     if($('labInflateStatus').textContent!==message)$('labInflateStatus').textContent=message;
   }
+  let listTick=0,listedSprites=0,refreshSpriteList=()=>{};
   const scene=new THREE.Scene();scene.background=new THREE.Color(0x05080b);
   scene.add(new THREE.HemisphereLight(0xffffff,0x24303b,1.2));
   const sun=new THREE.DirectionalLight(0xffffff,1.1);sun.position.set(2.5,4,3);scene.add(sun);
@@ -82,44 +83,62 @@
   updateDensity();
   $('labInflateOverwear').addEventListener('change',updateInflation);
   $('labInflateQuilt').addEventListener('change',updateInflation);
-  // --- Per-cell quilt settings. A cell is chosen by clicking the region map; its three sliders are multipliers. ---
-  let picked=null,built=null; // picked={side,id}; built={whole,overwear} slice sets for the current outfit.
+  // --- Per-sprite quilt settings. Pick a sprite (list or click on the map); its three sliders are multipliers
+  // applied to every cell that originates from that sprite, front and rear. ---
+  let picked=null,built=null; // picked=sprite key; built={whole,overwear} slice sets for the current outfit.
   const regionSliders=[['labRegionScale','scale'],['labRegionSeam','seam'],['labRegionFalloff','falloff']];
   function drawRegionPickers(){
     ['labRegionFront','labRegionRear'].forEach((id,side)=>{
       const canvas=$(id),inf=three.inflation;
       if(!inf){canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);return;}
       const [w,h]=inf.regionSize(side);canvas.width=w;canvas.height=h;
-      canvas.getContext('2d').putImageData(new ImageData(inf.regionPixels(side,picked?.side===side?picked.id:0),w,h),0,0);
+      canvas.getContext('2d').putImageData(new ImageData(inf.regionPixels(side,picked),w,h),0,0);
     });
+  }
+  function fillSpriteList(){
+    const list=$('labSpriteList');list.textContent='';
+    const sprites=three.inflation?.sprites()||[];listedSprites=sprites.length;
+    for(const sprite of sprites){
+      const option=document.createElement('option');option.value=sprite.key;option.title=sprite.key;
+      option.textContent=`${sprite.name} · ${sprite.cells} cell${sprite.cells===1?'':'s'}${sprite.mode==='flat'?' · flat':''}`;
+      option.selected=sprite.key===picked;list.appendChild(option);
+    }
   }
   function syncRegionControls(){
     const inf=three.inflation,live=!!(inf&&picked);
-    const info=live?inf.getRegion(picked.side,picked.id):{scale:1,seam:1,falloff:1,area:0};
+    const info=live?inf.getSprite(picked):{scale:1,seam:1,falloff:1,cells:0};
     for(const [id,key] of regionSliders){$(id).disabled=!live;$(id).value=Math.round(info[key]*100);$(id+'Out').textContent=$(id).value+'%';}
     $('labRegionReset').disabled=!live;
-    $('labRegionReadout').textContent=live?`${picked.side?'Rear':'Front'} cell #${picked.id} · ${info.area} px`:'No cell selected.';
+    $('labSpriteMode').disabled=!live;if(live)$('labSpriteMode').value=info.mode;
+    $('labRegionReadout').textContent=live?`${inf.spriteName(picked)} · ${info.cells} cells`:'No sprite selected.';
   }
+  refreshSpriteList=()=>{fillSpriteList();syncRegionControls();};
+  $('labSpriteMode').addEventListener('change',()=>{
+    if(!picked||!three.inflation)return;
+    const values={mode:$('labSpriteMode').value};for(const [sid,key] of regionSliders)values[key]=Number($(sid).value)/100;
+    three.inflation.setSprite(picked,values);fillSpriteList();drawRegionPickers();syncRegionControls();updateInflation();
+  });
+  function pickSprite(key){picked=key||null;fillSpriteList();drawRegionPickers();syncRegionControls();}
+  $('labSpriteList').addEventListener('change',()=>pickSprite($('labSpriteList').value));
   ['labRegionFront','labRegionRear'].forEach((id,side)=>$(id).addEventListener('click',event=>{
     const inf=three.inflation;if(!inf)return;
     const rect=event.currentTarget.getBoundingClientRect(),[w,h]=inf.regionSize(side);
-    const cell=inf.regionIdAt(side,(event.clientX-rect.left)/rect.width*w,(event.clientY-rect.top)/rect.height*h);
-    picked=cell?{side,id:cell}:null;drawRegionPickers();syncRegionControls();
+    pickSprite(inf.spriteIdAt(side,(event.clientX-rect.left)/rect.width*w,(event.clientY-rect.top)/rect.height*h));
   }));
   for(const [id] of regionSliders)$(id).addEventListener('input',()=>{
     if(!picked||!three.inflation)return;
-    const values={};for(const [sid,key] of regionSliders)values[key]=Number($(sid).value)/100;
-    three.inflation.setRegion(picked.side,picked.id,values);syncRegionControls();updateInflation();
+    const values={mode:$('labSpriteMode').value};for(const [sid,key] of regionSliders)values[key]=Number($(sid).value)/100;
+    three.inflation.setSprite(picked,values);syncRegionControls();updateInflation();
   });
-  $('labRegionReset').addEventListener('click',()=>{if(picked)three.inflation?.setRegion(picked.side,picked.id,null);syncRegionControls();updateInflation();});
-  $('labRegionResetAll').addEventListener('click',()=>{three.inflation?.resetRegions();syncRegionControls();updateInflation();});
+  $('labRegionReset').addEventListener('click',()=>{if(picked)three.inflation?.setSprite(picked,null);syncRegionControls();updateInflation();});
+  $('labRegionResetAll').addEventListener('click',()=>{three.inflation?.resetSprites();syncRegionControls();updateInflation();});
   function attachInflation(){ // Whole assembled portrait or overwear only; the other surface is restored by dispose().
     three.inflation?.dispose();three.inflation=null;picked=null;
     if(built&&three.avatarModel){
-      try{three.inflation=inflationApi.attach(THREE,three.avatarModel,$('labInflateScope').value==='whole'?built.whole:built.overwear);}
+      try{three.inflation=inflationApi.attach(THREE,three.avatarModel,$('labInflateScope').value==='whole'?built.whole:built.overwear);if(three.pants)three.inflation.attachPants(three.pants);}
       catch(error){$('labInflateStatus').textContent='Inflation unavailable: '+error.message;}
     }
-    drawRegionPickers();syncRegionControls();updateInflation();
+    fillSpriteList();drawRegionPickers();syncRegionControls();updateInflation();
   }
   $('labInflateScope').addEventListener('change',attachInflation);
   $('labInflateKeepStencil').addEventListener('change',()=>{three.inflationKeepStencil=$('labInflateKeepStencil').checked;});
@@ -137,7 +156,9 @@
     // The lab's “Portrait color + depth” switch hides all portrait surfaces,
     // including the experimental garment. Slider changes alone rebuild depth.
     inflationValues.portraitVisible=$('labPortrait').checked;
+    three.pants?.update?.(); // The lab does not tick the leg handle every frame; keep the garment skinned to the live legs.
     three.inflation?.update(inflationValues);
+    if(three.inflation&&++listTick%30===0&&three.inflation.sprites().length!==listedSprites)refreshSpriteList(); // Pants join the list once their art is ready.
     shoulderAuthor?.beforeDraw(performance.now());shrinkwrapAuthor?.beforeDraw(performance.now());renderer.render(scene,camera);},checkpoint=()=>{stancePreview.update();scheduler?.checkpoint?.('pre-render');};
   if(scheduler?.setFrameDriver)scheduler.setFrameDriver(frame=>lab.render(frame.timestamp,draw,checkpoint));
   else (function loop(now){requestAnimationFrame(loop);lab.render(now,draw,checkpoint);})(performance.now());
@@ -183,7 +204,7 @@
   }
   function dispose(){
     stancePreview.unbind();
-    three.inflation?.dispose();three.inflation=null;built=null;picked=null;
+    three.inflation?.dispose();three.inflation=null;three.pants=null;built=null;picked=null;
     try{three.feet?.dispose?.();}catch{}
     if(three.avatarModel)try{window.PNGPlaneAvatar.disposeAvatarModel?.(three.avatarModel);}catch{}
     three.rigRoot?.traverse?.(o=>{o.geometry?.dispose?.();for(const m of [].concat(o.material||[])){m?.map?.dispose?.();m?.dispose?.();}});
@@ -213,8 +234,10 @@
       const make=()=>Object.assign(document.createElement('canvas'),{width:size,height:size});
       const front=make(),back=make(),head=make();
       const slices=[inflationApi.makeSlices(make),inflationApi.makeSlices(make)]; // Exact per-side drawing boundaries from the shared compositor.
-      await window.NpcAvatarPreview.renderProfileToCanvas(front,profile,{seatId:'camera-geometry-lab',forceEyesOpen:true,overwearSplit:slices[0]});
-      await window.NpcAvatarPreview.renderProfileToCanvas(back,profile,{seatId:'camera-geometry-lab',portraitView:'behind',forceEyesOpen:true,overwearSplit:slices[1]});
+      const traces=[inflationApi.makeTrace(size,size),inflationApi.makeTrace(size,size)]; // Which sprite owns every composite pixel.
+      await window.NpcAvatarPreview.renderProfileToCanvas(front,profile,{seatId:'camera-geometry-lab',forceEyesOpen:true,overwearSplit:slices[0],spriteTrace:traces[0]});
+      await window.NpcAvatarPreview.renderProfileToCanvas(back,profile,{seatId:'camera-geometry-lab',portraitView:'behind',forceEyesOpen:true,overwearSplit:slices[1],spriteTrace:traces[1]});
+      slices.forEach((slice,i)=>{slice.trace=traces[i];});
       await window.NpcAvatarPreview.renderProfileToCanvas(head,profile,{seatId:'camera-geometry-lab',onlyHeadSprite:true,forceEyesOpen:true});
       if(id!==generation)return;
       dispose();
@@ -235,9 +258,18 @@
       stanceFrame.add(rig);group.add(stanceFrame);three.stanceFrame=stanceFrame;three.rigRoot=rig;three.avatarModel=model;three.feet=feet;
       const scale=window.HobunjiCharacterRigScale?.scaleFor?.(speciesId,gender)||null;
       window.HobunjiCharacterRigScale?.applyToParent?.(rig,speciesId,gender,scale,0);
+      three.pants=null;
+      const garmentId=$('labPants').value,Pants=window.PantsGarmentRenderer; // Preview pants: a separate skinned garment that joins the quilt as the sprite 'pants'.
+      if(feet&&garmentId&&Pants?.canWearPants?.(speciesId,gender,garmentId)){
+        const colors=Pants.appearanceFromBodyColors(profile.bodyColors||npc.appearance.bodyColors);
+        three.pants=Pants.attachToLegs(THREE,feet,{avatarGroup:model,speciesId,gender,name:'CameraGeometryLabPants',garmentId,
+          imageUrl:new URL('../../'+(window.HOBUNJI_PANTS_RIGS?.garments?.[garmentId]?.image||'assets/cosmetics/clothes/legs/pants_basic.png'),location.href).href, // The tools page is two folders below the assets the garment names relatively.
+          appearance:{...colors,primaryHex:colors.primaryHex||'#8a7355',secondaryHex:colors.secondaryHex||'#6e5a40',cut:null},
+          overlayMask:Pants.buildOverlayMask(front,profile,{seatId:'camera-geometry-lab',forceEyesOpen:true})})||null;
+      }
       stancePreview.bind(model,rig,stanceFrame,speciesId,gender);
       // Whole mode inflates the fully composited canvases themselves (nothing is carved out or left in the flat plane).
-      built={overwear:slices,whole:[{ready:true,below:make(),garment:front,above:make()},{ready:true,below:make(),garment:back,above:make()}]};
+      built={overwear:slices,whole:[{ready:true,below:make(),garment:front,above:make(),trace:traces[0]},{ready:true,below:make(),garment:back,above:make(),trace:traces[1]}]};
       attachInflation();
       window.ProceduralHandFrameDriver?.syncNow?.();
       rig.updateMatrixWorld(true);frame(true);
@@ -248,7 +280,10 @@
       }
     }catch(error){if(id===generation)status('Build failed: '+(error?.message||error));console.error(error);}
   }
-  for(const select of [E.species,E.gender,E.overwear,E.pauldron,E.torso])select.addEventListener('change',rebuild);
+  {const pantsSelect=$('labPants'),garments=Object.keys(window.HOBUNJI_PANTS_RIGS?.garments||{});
+    for(const id of garments){const option=document.createElement('option');option.value=id;option.textContent=id.replace(/_/g,' ');pantsSelect.appendChild(option);}
+    if(garments.includes('pants_basic'))pantsSelect.value='pants_basic';}
+  for(const select of [E.species,E.gender,E.overwear,E.pauldron,E.torso,$('labPants')])select.addEventListener('change',rebuild);
   rebuild();
 })().catch(error=>{
   const status=document.getElementById('status');

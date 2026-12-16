@@ -57,15 +57,37 @@ face, clothing and overwear all quilt together; the flat portrait plane is
 hidden while it is on. *Overwear only* is the earlier behaviour. Switching
 re-attaches the effect and restores the original maps.
 
-Each face is also segmented once per outfit into **cells**: 4-connected runs of
-opaque, non-ink pixels (specks under 12 px fold into a default cell; ink
-adopts its nearest cell so a vertex on an outline still has an owner). Click a
-cell in the region map (front left, rear right, in texture space — the rear
-is mirrored) and its **height**, **seam level** and **falloff** multipliers
-apply to that cell only, on top of the shared sliders. Cell height 0% makes a
-cell flat. Overrides apply in quilt mode only and persist until reset or the
-outfit is rebuilt. Very dark painted areas (not just outlines) also read as
-ink, which is a limitation of the luma threshold.
+Every pixel of the composite is credited to the **source sprite** that painted
+it. The portrait compositor does this at the same draw boundaries as the
+overwear split (`renderOptions.spriteTrace`, opt-in and absent from ordinary
+bakes), so the topmost sprite wins exactly as it does on screen. Each face is
+then segmented once per outfit into **cells**: 4-connected runs of opaque,
+non-ink pixels that also share one sprite, so a cell never straddles two
+sprites (specks under 12 px fold into a default cell; ink adopts its nearest
+cell so a vertex on an outline still has an owner).
+
+Settings are **per sprite** and apply to every cell that originates from it,
+front and rear. Pick a sprite in the list (or click it in the region map) and
+set its **mode** and its **height**, **seam level** and **falloff**
+multipliers on top of the shared sliders. The default mode comes from the
+compositor: clothing (torso clothing, overwear, hoods, pauldrons, hats), **side
+hair** and pants *inflate*; skin, face, eyes, other hair and appearance
+cosmetics are *flat* and keep only the base gap. Any sprite can be flipped.
+Sprite settings apply with quilt mode on or off. Very dark painted areas (not
+just outlines) also read as ink, which is a limitation of the luma threshold.
+
+### Pants
+
+Pick **Preview pants** to wear any garment from `config/pants-rigs.js` in the
+lab (the lab does not tick the leg handle, so the app skins the garment each
+frame). Pants are a separate skinned plane, not part of the portrait, so they
+join the quilt as one sprite called `pants`: their art goes through the same
+distance fields and cells, and the per-vertex depth is handed to the garment via
+`handle.setDepthOffsets(offsets)`. The renderer adds those offsets to its rest
+grid along the depth axis *before* skinning (so they follow the bones), keeps
+them across rest realignments, and `null` restores the authored garment
+exactly. Pants use the **front** slider only (it is a single plane); the pants
+are re-baked whenever their texture changes.
 
 A coarse mesh can span a narrow seam and lift it. On every retessellation the
 lab counts mesh edges whose endpoints both rise but whose midpoint sits on a

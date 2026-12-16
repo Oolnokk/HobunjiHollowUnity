@@ -41,7 +41,7 @@
   "js/npc-wardrobe.js?v=20261213materialColors2",
   "config/pants-rigs.js?v=20261212kenkariAuthored2",
   "js/pants-rig-core.js?v=20261127localPoseAudit2",
-  "js/pants-garment-renderer.js?v=20261213hea14175",
+  "js/pants-garment-renderer.js?v=20261216ha55c4dd",
   "js/perp-rotation.js?v=20261129perchedAudit1",
   "js/creature-texture-cache.js?v=20261105h5c6c35c",
   "js/creature-genetics.js?v=20261213coatInversion3",
