@@ -70,6 +70,20 @@
     if (spec == null) overrides.delete(String(match)); else overrides.set(String(match), { mode: spec.mode === 'flat' ? 'flat' : 'inflate', scale: finite(spec.scale, 1), seam: finite(spec.seam, 1), falloff: finite(spec.falloff, 1), add: clamp(finite(spec.add, 0), 0, 0.35) });
     overrideRev++;
   }
+  // Cosmetic item JSON (config/cosmetics/**): parts.<part>.layers.<layer>.inflation = {mode, scale, seam, falloff, add}
+  // is registered under that layer's image file name. Called by portrait-utils.js for every cosmetic file it loads.
+  function registerCosmeticJson(json) {
+    let count = 0;
+    for (const part of Object.values(json?.parts || {})) {
+      for (const layer of Object.values(part?.layers || {})) {
+        const url = layer?.image?.url, spec = layer?.inflation;
+        if (!url || !spec || typeof spec !== 'object') continue;
+        setSpriteInflation(String(url).split('?')[0].split('/').pop().replace(/\.png$/i, ''), spec);
+        count++;
+      }
+    }
+    return count;
+  }
   const baseName = key => decodeURIComponent(String(key).split('?')[0].split('/').pop()).replace(/\.png$/i, '');
   function overrideFor(key) {
     return overrides.get(key) || overrides.get(baseName(key)) || null;
@@ -347,7 +361,7 @@
 
   global.HobunjiPortraitInflation = Object.freeze({
     DEFAULTS, GLSL, attach, setParams, getParams: () => ({ ...params }), buildFields, depthFor, values,
-    traceFor, noteTrace, setSpriteInflation, effective, isExpression, tableFor,
+    traceFor, noteTrace, setSpriteInflation, registerCosmeticJson, effective, isExpression, tableFor,
     stateOf: material => stateByMaterial.get(material) || null,
     debug: () => ({ ...params, ...stats, overrides: overrides.size }),
   });

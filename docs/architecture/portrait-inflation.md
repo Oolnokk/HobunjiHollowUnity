@@ -108,14 +108,16 @@ Per sprite layer, next to the existing `image` and `spriteStyle` of
 `config/cosmetics/**/*.json` (`parts.<part>.layers.<layer>`):
 
 ```json
-"inflation": { "add": 0.04 }
+"inflation": { "mode": "inflate", "scale": 1, "seam": 1, "falloff": 1, "add": 0.04 }
 ```
 
-- `add` is a fraction of portrait height, clamped 0–0.35, default 0 / absent.
-- Resolved at outfit build into the `additive[]` array by the layer's image
-  URL, the same key the lab's trace uses.
-- Applies to clothing, hairstyles and beards (and any other cosmetic with
-  layers); body sprites keep 0 and get the uniform amount only.
+- Every key is optional. `mode` (`inflate` | `flat`), `scale`/`seam`/`falloff` are multipliers on the shared
+  settings and only apply to clothing-like sprites (body sprites always use the shared uniform settings, see 6b);
+  `add` is a fraction of portrait height, clamped 0-0.35, and applies to every sprite including body cosmetics.
+- Registered by `portrait-utils.js` as each cosmetic JSON loads
+  (`HobunjiPortraitInflation.registerCosmeticJson`), keyed by the layer's image file name, the same key the
+  sprite trace uses. Implemented.
+- Applies to clothing, hairstyles and beards (and any other cosmetic with layers).
 - Species/animal level defaults and per-species scale go in one config block
   (`portrait.inflation`) beside the existing geometry quality presets.
 - Authoring: the lab's per-sprite *additive* slider becomes "Save to item".
@@ -243,8 +245,9 @@ appearance, on the CPU (a chamfer pass; the GPU jump-flood replacement keeps the
 step if this shows up on phones). Per frame there is no CPU cost. The trace adds a readback per drawn sprite at
 bake time; measure it on a real device before enabling for crowds.
 
-Not done yet: WebGPU path untested (TSL port written, no WebGPU in the sandbox); item-data loader for
-`inflation`; pants, animals and hostiles that do not pass through `renderProfile`; sampler audit.
+Full game boot (headless, `?portraitInflation=1`): 41 portraits and 82 materials patched, 14 height builds in the first minute (only portraits that draw build), 0 untraced faces, 49 ms total build time, no page errors.
+
+Not done yet: WebGPU path untested (TSL port written, no WebGPU in the sandbox); pants, animals and hostiles that do not pass through `renderProfile`; sampler audit.
 
 ## 7. Phases
 

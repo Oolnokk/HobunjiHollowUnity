@@ -69,3 +69,12 @@ assert.equal(I.traceFor(canvas, profile, {}), null, 'same outfit reuses owners')
 assert.ok(I.traceFor(canvas, { id: 2 }, {}), 'new outfit traces again');
 assert.equal(I.traceFor(canvas, { id: 3 }, { onlyOverwear: true }), null, 'auxiliary composites are not traced');
 console.log('portrait inflation: fields match the lab, body uniform, per-sprite clothing, expression veto, trace gating passed');
+
+// Item data: layers carrying `inflation` register under their image file name.
+const registered = I.registerCosmeticJson({ parts: { torso: { layers: {
+  front: { image: { url: './assets/cosmetics/clothes/overwear/anuri_poncho-front.png' }, inflation: { scale: 1.5, add: 0.03 } },
+  back: { image: { url: './assets/cosmetics/clothes/overwear/anuri_poncho-back.png' } } } } } });
+assert.equal(registered, 1);
+assert.deepEqual(JSON.parse(JSON.stringify(I.effective('http://h/assets/cosmetics/clothes/overwear/anuri_poncho-front.png?v=2', 'inflate'))), { scale: 1.5, seam: 1, falloff: 1, add: 0.03 });
+assert.equal(I.effective('anuri_poncho-back.png', 'inflate').add, 0);
+console.log('portrait inflation: item data registration passed');
