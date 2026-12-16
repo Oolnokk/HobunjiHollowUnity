@@ -415,7 +415,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../config/portrait-mouth-points.js?v=20261025mouth1"></script>
 <script src="../../js/attack-editor-mouth-point.js?v=20261025mouth1"></script>
 <script src="../../js/shoulder-pet-attachment-runtime.js?v=20261213h1022d31"></script>
-<script src="../../js/combat/shared-attack-pose.js?v=20261215bowShoulderAudit3"></script>
+<script src="../../js/combat/shared-attack-pose.js?v=20261216hcce4e66"></script>
 <script src="../../js/combat/melee-pose-spacing.js?v=20260920spacing2"></script>
 <script src="../../js/combat/attack-pose-templates.js?v=20261210quickAimAudit1"></script>
 <script src="../../js/combat/combo-maneuvers.js?v=20261213comboBalance1"></script>
@@ -1352,7 +1352,7 @@ function readHandRelativeHolderPose(p, holder) {
   p.yaw = THREE.MathUtils.radToDeg(e.y);
   p.roll = THREE.MathUtils.radToDeg(e.z);
   const canonical=window.HobunjiSpeciesPoseScale?.readCanonicalGripPose?.(poseOrbitScratch,p,editorGripOrbitOptions(p));
-  if(canonical){Object.assign(p,canonical);return;}
+  if(canonical){delete p.gripYPercent;Object.assign(p,canonical);return;}
   window.HobunjiSpeciesPoseScale?.untransformPosePoint?.(poseOrbitScratch, {
     cx: 0, cy: currentPoseCentroidY, cz: 0, floorY: 0, baseY: editorUnscaledToolBaseY(),
     speciesId: currentSpeciesId, gender: currentGender,
@@ -1586,6 +1586,7 @@ window.HobunjiAttackEditorPoseState = Object.freeze({
   writeLegacyPoseChannels(phase, channels) {
     const pose = this.getPose(phase);
     if (!pose || !channels) return false;
+    pose.gripYPercent=channels.gripYPercent;
     for (const key of ['x','y','z','pitch','yaw','roll','bodyYaw','scale','bodySink','flailLengthScale']) {
       if (Number.isFinite(channels[key])) pose[key] = channels[key];
     }
@@ -2230,8 +2231,8 @@ const TOOL_PRESETS = [
     windup: defaultPose(-0.03, 0.27, 0.02, -23, 104, -15, 89), strike: defaultPose(-0.03, 0.27, 0.02, -23, 104, -15, 89),
     windupFrac: 0.16, strikeFrac: 0.28 },
   { id: 'light_weapon_idle', label: 'Light Weapon — Idle (still)', style: 'thrust', toolKey: 'pickshovel', still: true,
-    neutral: { ...defaultPose(-0.09, -0.3274569678039015, -0.04, 37, -68, -40, -114), flailLengthScale: 0.6 },
-    windup: { ...defaultPose(-0.09, -0.3274569678039015, -0.04, 37, -68, -40, -114), flailLengthScale: 0.6 }, strike: { ...defaultPose(-0.09, -0.3274569678039015, -0.04, 37, -68, -40, -114), flailLengthScale: 0.6 },
+    neutral: { ...defaultPose(-0.09, -0.3274569678039015, -0.04, 37, -68, -40, -114), gripYPercent:-100, flailLengthScale: 0.6 },
+    windup: { ...defaultPose(-0.09, -0.3274569678039015, -0.04, 37, -68, -40, -114), gripYPercent:-100, flailLengthScale: 0.6 }, strike: { ...defaultPose(-0.09, -0.3274569678039015, -0.04, 37, -68, -40, -114), gripYPercent:-100, flailLengthScale: 0.6 },
     windupFrac: 0.16, strikeFrac: 0.28 },
   { id:'torch_swing', label:'Torch — Forehand Swing (no lunge)',style:'sweep',toolKey:'torch',still:false,worldUpright:false,
     ...sharedAttackPoses('hatchet_swing'), // The same forehand as the longsword, with its Light attack neutral baked below.
@@ -2457,7 +2458,7 @@ function poseAt(t) {
   window.HobunjiSpeciesPoseScale?.sampleGripKeyframes?.(result.pose,anim.poses,anim.poses.neutral,t,
     anim.windupFrac,anim.strikeFrac,anim.holdFrac,anim.sequence,
     {toolKey:currentToolKey,context:window.HobunjiHandToolGrips?.currentGripContext?.()||'melee',
-      baseMirror:toolMirrored?-1:1,offhand:offhandAuthoringBase,preserveAll:true,
+      baseMirror:toolMirrored?-1:1,offhand:offhandAuthoringBase,
       returnNeutral:anim.returnNeutral,revision:gripAuthoringRevision},editorGripKeyframeCache);
   result.pose.bodySink = SharedAttackPose.sequencedPoseLerp(anim.sequence, t, anim.windupFrac, anim.strikeFrac, anim.holdFrac, sinkPctForPhase('windup'), sinkPctForPhase('strike'), sinkPctForPhase('neutral'), sinkPctForPhase('neutral')); // Same easing as every other channel, so the legs fold across the whole swing.
   return result;
@@ -2661,7 +2662,7 @@ function applyPoseToRig(pose) {
     return;
   }
   const gripScaler=window.HobunjiSpeciesPoseScale;
-  if(!gripScaler?.projectGripPose?.(poseOrbitScratch,editorGripOrbitOptions(pose)))
+  if(!gripScaler?.projectGripPose?.(poseOrbitScratch,{...editorGripOrbitOptions(pose),gripHolderPosition:toolHolder.position,gripSpace:rig}))
     gripScaler?.transformPosePoint?.(poseOrbitScratch, {
     cx: 0, cy: currentPoseCentroidY, cz: 0, floorY: 0, baseY: editorUnscaledToolBaseY(),
     speciesId: currentSpeciesId, gender: currentGender,
@@ -3414,7 +3415,7 @@ function queueGripReauthor(toolKey, forceLightY) {
   pendingGripReauthor={actionId:currentActionId,toolKey,context:anim.style==='ranged'?'ranged':'melee',
     mirrored:toolMirrored,forceLightY,poses:anim.poses,
     signature:JSON.stringify([anim.poses,anim.returnNeutral])};
-  if(!finishPendingGripReauthor()) window.HobunjiSpeciesPoseScale?.ensureCanonicalGripFrame?.()?.then(()=>{if(finishPendingGripReauthor())syncGripPercentControls();});
+  if(!finishPendingGripReauthor()) window.HobunjiSpeciesPoseScale?.ensureCanonicalGripFrame?.()?.then(()=>{finishPendingGripReauthor();syncGripPercentControls();window.AttackIdleStanceEditor?.refreshGripReadouts?.();});
 }
 function finishPendingGripReauthor() {
   const job=pendingGripReauthor;
@@ -3458,15 +3459,15 @@ function syncGripPercentControls() {
   if (!pose || !$('pose_x')) return;
   const api = window.HobunjiSpeciesPoseScale;
   const calibration = gripPercentCalibration();
-  const percent = calibration && api.legacyPoseToOrbitPercent(pose,calibration);
+  const percent = calibration && api.clampAuthoredGripPose(pose,calibration)?.percent;
   for (const axis of ['x','y','z']) {
     const slider = $('pose_'+axis), label = $('pose_'+axis+'_label');
     if (!slider || !label) continue;
     const value = percent ? percent[axis] : anim.headRelative ? (Number(pose[axis])||0)*100 : null;
     slider.disabled = value===null; // Do not silently display raw distances as grip percentages during a rig rebuild.
     if (value===null) { $('pose_'+axis+'_val').textContent='—';label.textContent='Grip '+axis.toUpperCase()+' (loading)';continue; }
-    slider.min = Math.min(-100,Math.floor(value));
-    slider.max = Math.max(100,Math.ceil(value)); // Show any previously authored out-of-range pose without clipping it.
+    slider.min = percent ? -100 : Math.min(-100,Math.floor(value));
+    slider.max = percent ? 100 : Math.max(100,Math.ceil(value));
     slider.value = String(value);
     $('pose_'+axis+'_val').textContent = value.toFixed(1)+'%';
     const direction = {x:'side',y:'height',z:'forward'}[axis];
@@ -3482,7 +3483,7 @@ function exportGripAnimationObject() {
   const legacy=exportAnimObject();
   if(legacy.headRelative)return legacy; // Mouth/aperture coordinates retain their own units.
   const calibration=gripPercentCalibration();
-  return calibration&&window.HobunjiSpeciesPoseScale?.migrateLegacyAnimation?.(legacy,calibration)||legacy;
+  return calibration&&window.HobunjiSpeciesPoseScale?.migrateLegacyAnimation?.(legacy,calibration,{reauthorBounds:true,forceLightY:false})||legacy;
 }
 function exportAnimObject() {
   const exported = {
@@ -3642,6 +3643,7 @@ function loadAnimObject(data) {
   if (SharedAttackPose.isStrikePath(s.path)) anim.poses.strike.path = s.path;
   for (const [phase, raw] of [['neutral', n], ['windup', w], ['strike', s]]) {
     anim.poses[phase].headRelative = anim.headRelative;
+    if(Number.isFinite(raw.gripYPercent))anim.poses[phase].gripYPercent=raw.gripYPercent;
     if (phase === 'neutral' && currentActionId === 'heavy_idle') {
       anim.poses[phase].shoulderRested = (raw.shoulderRested ?? data.shoulderRested ?? actionSource?.neutral?.shoulderRested) === true;
       anim.poses[phase].shoulderLeadDeg = SharedAttackPose.shoulderLeadDeg(raw.shoulderLeadDeg ?? actionSource?.neutral?.shoulderLeadDeg);
