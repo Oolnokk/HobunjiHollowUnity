@@ -497,11 +497,11 @@
     previewShoulderWrapMask,cleanFit,
     setWrapFit(key,fit){
       const k=String(key||'').toLowerCase();if(!k)return null;
-      const clean=cleanFit(fit);
+      const clean=cleanFit(fit);fitGeneration++; // A load still in flight must not overwrite this edit.
       if(clean)fitConfig.fits[k]=clean;else delete fitConfig.fits[k];
       maskLayersVersion++;return clean;
     },
-    setWrapFitConfig(raw){fitConfig=normalizeFitConfig(raw);maskLayersVersion++;},
+    setWrapFitConfig(raw){fitGeneration++;fitConfig=normalizeFitConfig(raw);maskLayersVersion++;}, // Cancels a pending loadFits.
     reloadWrapFits:loadFits,
     setClothingThickness(value){const n=Number(value);if(Number.isFinite(n))clothingThickness=Math.max(0,Math.min(.3,n));},getClothingThickness:()=>clothingThickness});
 })(window);
