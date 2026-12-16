@@ -305,7 +305,8 @@
       if (!neutralControlsReady()) return null;
       const pose = {};
       const authored = window.HobunjiAttackEditorPoseState?.getPose?.('neutral');
-      for (const field of FIELD_DEFS) pose[field.key] = numberOr(authored ? authored[field.key] : neutralControl(field.key).value);
+      if (!authored) return null; // The visible controls contain percentages, never legacy storage units.
+      for (const field of FIELD_DEFS) pose[field.key] = numberOr(authored[field.key],field.key==='flailLengthScale'?1:0);
       return pose;
     }
 
@@ -320,11 +321,8 @@
       const bridge = window.HobunjiAttackEditorPoseState;
       const channels = Object.fromEntries(FIELD_DEFS.map(field => [field.key,numberOr(pose[field.key])]));
       if (!bridge?.writeLegacyPoseChannels?.('neutral',channels)) {
-        for (const field of FIELD_DEFS) {
-          const input = neutralControl(field.key);
-          input.value = channels[field.key];
-          input.dispatchEvent(new Event('input', { bubbles: true }));
-        }
+        setStatus('Waiting for the core pose editor to initialize.');
+        return false; // Never feed raw XYZ distances into percentage sliders.
       }
       if (heavyPreview) {
         window.HobunjiAttackEditorToolContext?.setShoulderRested?.(pose.shoulderRested === true);
@@ -332,6 +330,7 @@
         window.HobunjiAttackEditorToolContext?.setShoulderPivot?.(pose.shoulderPivotPercent);
       }
       lastNeutralSignature = JSON.stringify(readNeutralPose());
+      syncFieldsFromPose();
       return true;
     }
 
@@ -399,6 +398,7 @@
       window.HobunjiDualWieldWeaponVisuals?.syncNow?.();
       window.ProceduralHandFrameDriver?.syncNow?.();
       window.HobunjiAttackEditorToolContext?.setOffhandAuthoringBase?.(offhand); // Last: it re-targets the gizmo, which needs the offhand copy to exist already.
+      syncFieldsFromPose();
     }
 
     function stopEditingNeutral(message = '') {
