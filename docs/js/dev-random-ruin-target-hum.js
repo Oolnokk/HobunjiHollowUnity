@@ -24,7 +24,7 @@
   const TONES = [174.6, 196.0, 220.0, 261.6, 293.7]; // Neighbouring targets get different pitches.
   const LIST_REFRESH_MS = 500;
 
-  let ctx = null, master = null;
+  let ctx = null, master = null, resumePending = false; // Avoid issuing a new resume request on every sample while autoplay is blocked.
   const voices = new Map(); // target object -> voice
   let targets = [], listedAt = -Infinity;
   const scratch = { p:new THREE.Vector3(), right:new THREE.Vector3(), box:new THREE.Box3() };
@@ -34,11 +34,18 @@
     if (globalThis.document?.hidden) return 0;
     const audio = window.AudioSystem?.gameAudioConfig?.() || {};
     if (audio.enabled === false) return 0;
-    return Math.max(0, Math.min(1, Number(audio.sfxVolume ?? 1)));
+    const volume = Number(audio.sfxVolume ?? 1); // Invalid persisted volume must not leave an old audible voice running.
+    return Number.isFinite(volume) ? Math.max(0, Math.min(1, volume)) : 0;
   }
 
   function ensureContext() {
-    if (ctx) { if (ctx.state === 'suspended') ctx.resume?.().catch(() => {}); return ctx; }
+    if (ctx) {
+      if (ctx.state === 'suspended' && !resumePending && ctx.resume) {
+        resumePending = true;
+        Promise.resolve(ctx.resume()).catch(() => {}).finally(() => { resumePending = false; });
+      }
+      return ctx;
+    }
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return null;
     try {

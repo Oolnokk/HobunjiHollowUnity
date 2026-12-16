@@ -4,16 +4,17 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const run = (path,win,extra={}) => vm.runInNewContext(fs.readFileSync(path,'utf8'),{window:win,console,performance,...extra});
 class Geometry {
-  constructor(w,h){this.width=w;this.height=h;this.attributes={};}
+  constructor(w,h){this.width=w;this.height=h;this.parameters={width:w,height:h};this.attributes={};}
+  dispose(){this.disposed=true;}
   setAttribute(k,v){this.attributes[k]=v;return this;}
   setIndex(v){this.index=v;return this;}
 }
 class Attribute { constructor(array,size){this.array=array;this.itemSize=size;} }
 class Color {}
 const THREE={PlaneGeometry:Geometry,BufferGeometry:Geometry,Float32BufferAttribute:Attribute,Color};
-const win={THREE,AuthoredFurniture:{buildGroup(){}}};
-run('docs/js/furniture-decal-runtime.js',win,{THREE});
-const create=win.FurnitureDecalRuntime.imagePlaneGeometry;
+const win={THREE};
+run('docs/js/mine-keystone-chamber.js',win,{THREE});
+const create=win.MineKeystoneChamber.imagePlaneGeometry;
 const terminal=create(.76*.96,.76*.96,{imageAspect:.75,imageFit:'contain'});
 assert(Math.abs(terminal.width/terminal.height-.75)<1e-9);
 assert(terminal.width<=.76 && terminal.height<=.76);
@@ -71,11 +72,11 @@ assert.equal(mixer.snapshot().length,0);
 let frame, area='mine', scene={}, tickCalls=[], clears=0, mixed=[];
 class Light { constructor(color,intensity){this.intensity=intensity;this.position=new V();this.userData={};} }
 const chamberWin={
-  THREE:{PointLight:Light},
+  THREE:{...THREE,PointLight:Light},
   TownMine:{floorFromMapId:a=>a==='mine'?10:null,isBoundaryFloor:n=>n===10},
   RuntimeFrameScheduler:{register(id,fn,opts){assert.equal(opts.phase,'pre-render');frame=fn;}},
   FurnitureDecalRuntime:{
-    addDecals(group,data){group.userData.authoredDecalMeshes=data.decals.map(d=>({userData:{decalId:d.id}}));},
+    addDecals(group,data){group.userData.authoredDecalMeshes=data.decals.map(d=>({userData:{decalId:d.id},geometry:new Geometry(.62*.96,2.1*.96)}));},
     updateGlow(group,now){tickCalls.push(now);}
   },
   DevRandomRuinTargetHum:{createSpatialHum(){return {update(records){mixed=records.slice();},clear(){mixed=[];clears++;},snapshot(){return mixed;}};}}
@@ -90,6 +91,7 @@ const make=(key,slot)=>{
   return group;
 };
 const left=make('mineCipherPillar',0), right=make('mineCipherPillar',1);
+assert.equal(left.userData.authoredDecalMeshes[0].geometry.index.length,18,'live decoration installs tiled geometry');
 frame({timestamp:250});
 assert.equal(mixed.length,2);
 assert.equal(tickCalls[0],250);assert.equal(tickCalls[1],250);
@@ -99,4 +101,13 @@ frame({timestamp:750});assert(Math.abs(left.children[0].intensity-.45)<1e-9);
 area='outside';frame({timestamp:800});assert.equal(mixed.length,0);assert(clears>0);
 area='mine';frame({timestamp:850});assert.equal(mixed.length,2);
 left.parent=null;right.parent=null;frame({timestamp:900});assert.equal(mixed.length,0);
-console.log('Mine runic image bounds, unskewed UV repeats, fifth-chord hum and scene lifecycle passed');
+// Both pairs scale together only when a real sampled roof requires it.
+let roofSamples=0;
+chamberWin.CavernGenerator={roofHeightAt(_mesh,x,z){roofSamples++;return x<3?2.3:3.1;}};
+const clearance={furniture:[{itemKey:'mineCipherPillarFurniture',col:1,row:2,postScale:1},{itemKey:'mineCipherPillarFurniture',col:4,row:2,postScale:1},{itemKey:'mineKeystoneTerminalFurniture',col:2,row:2,postScale:1}]};
+K.fitPillarHeadroom(clearance,{positions:[0],indices:[0]},{byTile:{'1,2':.1,'4,2':0}});
+assert.equal(roofSamples,18);
+assert(Math.abs(clearance.furniture[0].postScale-(2.3-.1-.06)/2.57)<1e-9);
+assert.equal(clearance.furniture[0].postScale,clearance.furniture[1].postScale);
+assert.equal(clearance.furniture[2].postScale,1);
+console.log('Mine runic geometry, live integration, fifth-chord hum, lifecycle and pillar clearance passed');

@@ -219,7 +219,7 @@
         "cycleSeconds": 1,
         "pulse": 0.18
       },
-      "width": 0.96,
+      "width": 0.72,
       "height": 0.96,
       "imageFit": "contain",
       "imageAspect": 0.75

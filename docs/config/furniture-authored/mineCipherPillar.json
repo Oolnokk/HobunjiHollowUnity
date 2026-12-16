@@ -351,7 +351,7 @@
         "pulse": 0.18
       },
       "width": 0.96,
-      "height": 0.96,
+      "height": 0.37790476190476185,
       "imageFit": "tileY",
       "imageAspect": 0.75
     },
@@ -385,7 +385,7 @@
         "pulse": 0.18
       },
       "width": 0.96,
-      "height": 0.96,
+      "height": 0.37790476190476185,
       "imageFit": "tileY",
       "imageAspect": 0.75
     },
@@ -419,7 +419,7 @@
         "pulse": 0.18
       },
       "width": 0.96,
-      "height": 0.96,
+      "height": 0.37790476190476185,
       "imageFit": "tileY",
       "imageAspect": 0.75
     },
@@ -453,7 +453,7 @@
         "pulse": 0.18
       },
       "width": 0.96,
-      "height": 0.96,
+      "height": 0.37790476190476185,
       "imageFit": "tileY",
       "imageAspect": 0.75
     }

@@ -200,6 +200,19 @@
     if (!best) [best] = safeTiles.filter(([c, r]) => !excluded.has(`${c},${r}`)).sort((a, b) => distance(b[0], b[1]) - distance(a[0], a[1]));
     if (!best) return null;
     const [col, row] = best;
+    // The normal rectangular fallback fits every prop. In a cramped
+    // emergency fallback, never add a pillar inside rock or on an occupied
+    // tile; retain the original door/terminal progression fallback.
+    const occupied = new Set([`${col},${row + 2}`]);
+    for (let dc = -2; dc <= 2; dc++) occupied.add(`${col + dc},${row}`);
+    const pillarSlots = [];
+    for (const [slot, dc, dr] of [[0,-3,1],[1,3,1],[2,-3,2],[3,3,2]]) {
+      const c = col + dc, r = row + dr, key = `${c},${r}`;
+      if (safe.has(key) && !excluded.has(key) && !occupied.has(key)) {
+        pillarSlots.push({ slot, col:c, row:r });
+        occupied.add(key);
+      }
+    }
     for (let dc = -3; dc <= 3; dc++) for (let dr = 0; dr <= 2; dr++) excluded.add(`${col + dc},${row + dr}`);
     const piece = (id, itemKey, c, r, extra = {}) => ({ id, itemKey, col: c, row: r, rotY: 0, postX: 0, postY: 0, postZ: 0, postScale: 1,
       mineChamberPiece: true, mineChamberTier: tier, ...extra });
@@ -208,12 +221,9 @@
       furniture: [
         piece('f_mine_keystone_door', 'mineGreatDoorFurniture', col, row, { mineChamberSealed: sealed }),
         piece('f_mine_keystone_terminal', 'mineKeystoneTerminalFurniture', col, row + 2),
-        piece('f_mine_cipher_pillar_l', 'mineCipherPillarFurniture', col - 3, row + 1, { mineCipherSlot: 0 }),
-        piece('f_mine_cipher_pillar_r', 'mineCipherPillarFurniture', col + 3, row + 1, { mineCipherSlot: 1 }),
-        piece('f_mine_cipher_pillar_far_l', 'mineCipherPillarFurniture', col - 3, row + 2, { mineCipherSlot: 2 }),
-        piece('f_mine_cipher_pillar_far_r', 'mineCipherPillarFurniture', col + 3, row + 2, { mineCipherSlot: 3 }),
+        ...pillarSlots.map(p => piece('f_mine_cipher_pillar_' + ['l','r','far_l','far_r'][p.slot], 'mineCipherPillarFurniture', p.col, p.row, { mineCipherSlot: p.slot })),
       ],
-      colliders: [[col - 2, row], [col - 1, row], [col, row], [col + 1, row], [col + 2, row], [col, row + 2], [col - 3, row + 1], [col + 3, row + 1], [col - 3, row + 2], [col + 3, row + 2]],
+      colliders: [[col - 2, row], [col - 1, row], [col, row], [col + 1, row], [col + 2, row], [col, row + 2], ...pillarSlots.map(p => [p.col,p.row])],
     };
   }
   // Interactables for the three chamber pieces (wired through game.js's
@@ -472,6 +482,7 @@
     const persistedCampfire = window.WildernessCampfire?.previewMineFloorCampfire?.(mapId, safePlacementFloor) || window.WildernessCampfire?.serialize?.(); // Reserve the candidate camp location without mutating a rejected floor.
     if (persistedCampfire?.mapId === mapId) excluded.add(`${Math.floor(persistedCampfire.x)},${Math.floor(persistedCampfire.z)}`);
     const keystoneChamber = isBoundaryFloor(floorNumber) ? placeKeystoneChamber(floorNumber, safePlacementFloor, excluded, generated) : null; // Floors 10..90: the only way onward.
+    window.MineKeystoneChamber?.fitPillarHeadroom?.(keystoneChamber, generated.mesh, surface);
     // Floors 61..90: Tothium ice/icicles, Hronium lava streams or Kanthium plasm, planned around
     // everything already reserved (exit, campfire, chamber). Hazard and icicle
     // tiles then leave the rock and enemy pools.

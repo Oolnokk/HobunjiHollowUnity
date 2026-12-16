@@ -109,6 +109,35 @@
     return kind === 'terminal' ? CIPHER_ROOT_HZ : PILLAR_NOTES[slot] ?? CIPHER_ROOT_HZ;
   }
 
+  // Mine inscriptions reuse the shared decal material and exact surface pose.
+  // Only their bounded geometry is specialized, keeping one draw per face.
+  function imagePlaneGeometry(width, height, record) {
+    const THREE = global.THREE; // Geometry constructors shared with the existing decal renderer.
+    const aspect = Number(record?.imageAspect), fit = record?.imageFit;
+    if (!Number.isFinite(aspect) || aspect <= 0 || (fit !== 'contain' && fit !== 'tileY')) {
+      return new THREE.PlaneGeometry(width, height);
+    }
+    const sheetHeight = Math.min(height, width / aspect), sheetWidth = sheetHeight * aspect;
+    const count = Math.ceil(height / sheetHeight - 1e-9);
+    if (fit === 'contain' || count <= 1 || count > 64) return new THREE.PlaneGeometry(sheetWidth, sheetHeight);
+    const positions = [], normals = [], uvs = [], indices = []; // One draw with independent full/clipped UVs.
+    for (let i = 0; i < count; i++) {
+      const top = height / 2 - i * sheetHeight, bottom = Math.max(-height / 2, top - sheetHeight);
+      const fraction = (top - bottom) / sheetHeight;
+      const left = -sheetWidth / 2, right = sheetWidth / 2, v = i * 4;
+      positions.push(left,bottom,0, right,bottom,0, left,top,0, right,top,0);
+      normals.push(0,0,1, 0,0,1, 0,0,1, 0,0,1);
+      uvs.push(0,1-fraction, 1,1-fraction, 0,1, 1,1);
+      indices.push(v,v+1,v+2, v+2,v+1,v+3);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geometry.setIndex(indices);
+    return geometry;
+  }
+
   // ── Live decoration of a built chamber piece ──────────────────────────────
   function cipherKindFor(furnitureKey) {
     return furnitureKey === 'mineKeystoneTerminal' ? 'terminal' : furnitureKey === 'mineCipherPillar' ? 'pillar' : null;
@@ -140,6 +169,14 @@
     if (!records.length) return 0;
     runtime.addDecals(group, { ...data, decals: records });
     const added = group.userData.authoredDecalMeshes || [];
+    for (const mesh of added) {
+      const record = records.find(r => r.id === mesh.userData?.decalId);
+      const geometry = mesh.geometry;
+      const { width, height } = geometry?.parameters || {};
+      if (!record || !Number.isFinite(width) || !Number.isFinite(height)) continue;
+      mesh.geometry = imagePlaneGeometry(width, height, record);
+      geometry.dispose?.(); // Keep the shared renderer's material, UV-alpha port, surface pose and depth policy intact.
+    }
     group.userData.authoredDecalMeshes = [...keep, ...added];
     group.userData.authoredDecalCount = keep.length + added.length;
     group.userData.authoredTankanDecalCount = keep.filter(mesh => mesh.userData?.decalSourceType === 'tankanText').length;
@@ -167,7 +204,7 @@
     if (!records) { records = []; inscriptionsByScene.set(scene, records); }
     const existing = records.findIndex(entry => entry.object === group);
     const entry = { object: group, light, baseIntensity: kind === 'terminal' ? .55 : .45,
-      frequency: humFrequency(kind, slot), offsetY: kind === 'terminal' ? .85 : 1.3, kind, slot };
+      frequency: humFrequency(kind, slot), offsetY: (kind === 'terminal' ? .85 : 1.3) * (Number(group.scale?.y) || 1), kind, slot };
     if (existing < 0) records.push(entry); else records[existing] = entry;
   }
 
@@ -212,6 +249,28 @@
       hum: mixer?.snapshot?.() || null };
   }
 
+  // One generation-time clearance pass, using the cavern's indexed roof
+  // sampler. All four pillars retain the same proportions and height.
+  function fitPillarHeadroom(chamber, mesh, surface) {
+    const roofHeightAt = global.CavernGenerator?.roofHeightAt;
+    if (!chamber || !roofHeightAt || !mesh?.positions || !mesh?.indices) return;
+    const pillars = chamber.furniture.filter(piece => piece.itemKey === 'mineCipherPillarFurniture');
+    let scale = 1;
+    for (const piece of pillars) {
+      const x = piece.col + .5, z = piece.row + .5;
+      const floor = Number(surface?.byTile?.[`${piece.col},${piece.row}`]) || 0;
+      // The authored cap is .84 tiles wide and the total pillar height is
+      // 2.57. Probe its full unscaled footprint, conservatively retaining
+      // a small clearance even after the proportional reduction.
+      for (const dx of [-.43,0,.43]) for (const dz of [-.43,0,.43]) {
+        const roof = roofHeightAt(mesh, x + dx, z + dz, floor + .6);
+        if (Number.isFinite(roof)) scale = Math.min(scale, (roof - floor - .06) / 2.57);
+      }
+    }
+    scale = Math.max(.2, Math.min(1, scale));
+    for (const piece of pillars) piece.postScale = scale;
+  }
+
   function doorIsOpen(tier) {
     const mine = global.TownMine;
     return !!mine?.unlockedMineTier && mine.unlockedMineTier() > tier;
@@ -246,7 +305,7 @@
 
   global.MineKeystoneChamber = Object.freeze({
     ROOMS, SLOTS, PIECE_KEYS, DOOR_HALF_SPAN,
-    footprint, tileAt, facingDegrees, place, cipherImage, humFrequency, decorate, init, snapshot,
+    footprint, tileAt, facingDegrees, place, cipherImage, humFrequency, imagePlaneGeometry, fitPillarHeadroom, decorate, init, snapshot,
   });
   global.PixelProbeReports?.register('Mine inscriptions', ({ area } = {}) => global.TownMine?.isBoundaryFloor?.(global.TownMine.floorFromMapId(area)) ? 'Mine inscriptions: ' + JSON.stringify(snapshot()) : null, { atClick: true });
 })(window);
