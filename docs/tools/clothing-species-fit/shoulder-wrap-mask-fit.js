@@ -16,17 +16,17 @@
   const anchor=document.getElementById('recipeSection');
   if(!anchor)return;
   const host=document.createElement('section');host.id='shoulderWrapMaskSection';
-  host.innerHTML='<h2>Wing mask: shoulder wrap</h2>'+
-    '<div class="small">Kenkari / rakakoan wings are cut by the Rugged Poncho\'s shoulder-wrap sprite, mirrored over both shoulders, whenever <b>overwear</b> is worn. Fit it to the selected overwear piece (cyan overlay on the 2D canvas; the 3D preview masks live), and erase blue outline sections directly on the 2D workspace. A wing is masked only when its arm segment crosses the retained outline.</div>'+
+  host.innerHTML='<h2>Overwear: arm-driven fabric</h2>'+
+    '<div class="small">Kenkari / rakakoan overwear uses two independently deforming fabric halves. The blue boundary controls contact: an arm crossing it lifts and gathers its half of the fabric. Erase sections to let the arm move without pushing the garment.</div>'+
     '<div id="swmKey" class="small"></div>'+
-    '<div class="row"><label class="small"><input id="swmSpecies" type="checkbox" checked> only for this target species + gender</label><label class="small"><input id="swmShow" type="checkbox"> show shoulder-wrap stencil in 2D</label></div>'+
-    SLIDERS.map(([k,label,min,max,step,def])=>'<div class="field"><label for="swm_'+k+'">'+label+'</label><div class="row"><input id="swm_'+k+'" type="range" min="'+min+'" max="'+max+'" step="'+step+'" value="'+def+'"><input id="swm_'+k+'Number" type="number" min="'+min+'" max="'+max+'" step="'+step+'" value="'+def+'" aria-label="'+label+'"></div></div>').join('')+
-    '<div class="field"><label>Overwear occlusion outline</label>'+
+    '<div class="row"><label class="small"><input id="swmSpecies" type="checkbox" checked> only for this target species + gender</label><label class="small"><input id="swmShow" type="checkbox"> show fallback stencil in 2D</label></div>'+
+    '<details><summary>Legacy shoulder-wrap stencil fit (fallback only)</summary>'+SLIDERS.map(([k,label,min,max,step,def])=>'<div class="field"><label for="swm_'+k+'">'+label+'</label><div class="row"><input id="swm_'+k+'" type="range" min="'+min+'" max="'+max+'" step="'+step+'" value="'+def+'"><input id="swm_'+k+'Number" type="number" min="'+min+'" max="'+max+'" step="'+step+'" value="'+def+'" aria-label="'+label+'"></div></div>') .join('')+'</details>'+
+    '<div class="field"><label>Overwear fabric contact outline</label>'+
       '<div class="row"><label><input id="swmEditGate" type="checkbox" checked> Edit blue outline on workspace</label></div>'+
       '<div class="row"><label for="swmBrushMode">Brush</label><select id="swmBrushMode"><option value="erase">Erase</option><option value="restore">Restore generated outline</option></select><input id="swmBrushSize" aria-label="Brush radius" type="range" min="1" max="20" value="5"></div>'+
-      '<div class="small">Blue outline = active boundary. Green arm line = intersects; orange = no intersection. Erase to let that arm pass unmasked. Uncheck editing to use the cloth grid.</div>'+
+      '<div class="small">Blue outline = active boundary. Green arm line = fabric contact; orange = no contact. Erase to let that arm pass without pushing the fabric. Uncheck editing to use the cloth grid.</div>'+
       '<div class="row"><label for="swmMotion">3D arm animation</label><select id="swmMotion"><option value="cycle">Cycle dance moves</option><option value="idle">Idle / pause</option><option value="raise-reach">Raise + reach</option><option value="tpose-jiggle">T-pose jiggle</option><option value="overhead-punch">Overhead punch</option><option value="sweep">Full angular sweep</option></select></div>'+
-      '<div id="swmMotionStatus" class="small"></div>'+
+      '<div id="swmMotionStatus" class="small"></div><div id="swmFabricStatus" class="small"></div>'+
       '<div class="row"><button type="button" id="swmAllOn">Regenerate outline</button><button type="button" id="swmAllOff">Erase all</button><button type="button" id="swmNoGate">Use automatic outline</button></div></div>'+
     '<div class="row"><button type="button" id="swmReset">Reset this piece</button><button type="button" id="swmSave">Use in game (local database)</button></div>'+
     '<div class="row"><button type="button" id="swmDownload">Download JSON</button><button type="button" id="swmImport">Import JSON</button><button type="button" id="swmRevert">Revert to repo file</button><input id="swmFile" type="file" accept=".json,application/json" hidden></div>'+
@@ -220,7 +220,7 @@
     catch(error){note('Could not save: '+error.message);}
   };
   $('swmDownload').onclick=()=>{
-    const out={...normalize(config),note:'Per-overwear placement and edited front-artwork contour of the shoulder-wrap wing mask (js/overwear-hand-occlusion.js), authored in tools/clothing-species-fit.'};
+    const out={...normalize(config),note:'Per-overwear fallback stencil placement and edited fabric-contact contour of the shoulder-wrap wing mask (js/overwear-hand-occlusion.js), authored in tools/clothing-species-fit.'};
     const url=URL.createObjectURL(new Blob([JSON.stringify(out,null,2)+'\n'],{type:'application/json'}));
     const a=document.createElement('a');a.href=url;a.download='overwear-shoulder-wrap-fit.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     note('Downloaded. Commit it as docs/config/overwear-shoulder-wrap-fit.json to ship it.');
@@ -245,7 +245,7 @@
     $('swmKey').textContent=!g?'Pick an overwear piece.':usable?'Editing '+(key()||'')+(config.fits[key()]?'':current()?' (inherits '+String(g.id).toLowerCase()+')':' (automatic garment outline)'):g.label+' is not overwear: the wing mask only applies under overwear.';
     for(const [k,,,,,def] of SLIDERS){const v=f[k]??def;$('swm_'+k).value=v;$('swm_'+k+'Number').value=v;}
     drawOutline();
-    $('swmStatus').textContent=(M()?.previewShoulderWrapMask?'':'Runtime mask module not loaded yet (the 3D runtime loads it). ')+message;
+    $('swmStatus').textContent=(M()?.previewShoulderWrapMask?'':'Runtime module not loaded yet (the 3D runtime loads it). ')+message;
   }
 
   // ---- 2D overlay: the game's mask, fitted and mirrored, projected into the fitting canvas ----
@@ -277,6 +277,9 @@
     if(sel!==lastSelection){lastSelection=sel;outlineToken++;outlinePending=false;lastOutlineAttempt=0;baseBits=activeBits=null;outlineIdentity='';outlineRevision=null;updateBlue();push();refresh();schedulePreview();}
     if(!stroke&&!outlinePending&&isOverwear()&&M()?.outlineFromCanvas&&outlineRevision!==c.outlineRevision&&performance.now()-lastOutlineAttempt>500)buildOutline();
     drawOutline();syncMotion();
+    const fabric=c.rig?.userData?.hobunjiOverwearFabric?.debug?.();
+    const status=fabric?.active?'Fabric: active · left '+Math.round(fabric.amounts[0]*100)+'% · right '+Math.round(fabric.amounts[1]*100)+'%':fabric?.error?'Fabric error: '+fabric.error:'Fabric: waiting for split portrait / legacy fallback';
+    const output=$('swmFabricStatus');if(output.textContent!==status)output.textContent=status;
   },100);
   // Start only after the outline, status, and preview state exist, including the synchronous saved-draft path.
   refresh();
