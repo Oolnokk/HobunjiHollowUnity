@@ -32,11 +32,11 @@
     stances: Object.freeze({
       tool: Object.freeze({ x: 0, y: 0, z: 0, pitch: 10.31, yaw: 0, bodyYaw: 0, roll: 0 }),
       hoeTool: Object.freeze({ x: 0, y: 0, z: 0, pitch: 10.31, yaw: 0, bodyYaw: 0, roll: -95 }),
-      torchHold: Object.freeze({"x":-0.15,"y":0.1472916715500817,"z":0.198510001727785,"pitch":-90,"yaw":0,"bodyYaw":0,"roll":-15,"scale":0.68,"headRelative":false,"bodySink":0,"flailLengthScale":1,"shoulderAim":{"grip":true,"palmNormal":true},"secondaryGrip":{"enabled":false,"percent":50,"primaryPercent":50},"dualWield":{"enabled":false},"offhandIdle":{"enabled":false},"elbows":{"left":{"x":0,"y":-0.10531282069027048,"z":0.04110563392716065},"right":{"x":0.002670316618150828,"y":-0.06015679313571905,"z":0.03473534109483975}},"worldUpright":true}), // Same as committed torch idle pose.
-      topHeavyTool: Object.freeze({ x: 0.21, y: -0.12, z: -0.08, pitch: 17, yaw: -49, bodyYaw: -8, roll: -96 }),
-      longHaftedTool: Object.freeze({ x: 0.21, y: -0.12, z: -0.08, pitch: 17, yaw: -49, bodyYaw: -8, roll: -96 }),
+      torchHold: Object.freeze({"x":-0.056076000891290334,"y":0.08662068313648924,"z":0.20097787335814782,"pitch":-89.9999982924527,"yaw":-14.999999999999993,"roll":0,"bodyYaw":0,"flailLengthScale":1,"worldUpright":true,"scale":0.68,"bodySink":0,"headRelative":false,"shoulderAim":{"grip":true,"palmNormal":true},"secondaryGrip":{"enabled":false,"percent":50,"primaryPercent":50},"dualWield":{"enabled":false},"elbows":{"left":{"x":0,"y":-0.10531282069027048,"z":0.04110563392716065},"right":{"x":0.002670316618150828,"y":-0.06015679313571905,"z":0.03473534109483975}},"offhandIdle":{"enabled":false}}), // Same as committed torch idle pose.
+      topHeavyTool: Object.freeze({"x":0.04092372096648504,"y":-0.11596849165861423,"z":-0.05650586669047616,"pitch":17,"yaw":-49,"roll":-96,"bodyYaw":-8,"flailLengthScale":1}),
+      longHaftedTool: Object.freeze({"x":-0.00201901507619898,"y":-0.12,"z":-0.08,"pitch":17,"yaw":-49,"roll":-96,"bodyYaw":-8,"flailLengthScale":1}),
       heavyWeapon: Object.freeze({ x: -0.03, y: 0.27, z: 0.02, pitch: -23, yaw: 104, bodyYaw: -15, roll: 89, shoulderRested: true, shoulderPivotPercent: 75 }),
-      lightWeapon: Object.freeze({ x: -0.09, y: 0, z: -0.04, pitch: 37, yaw: -68, bodyYaw: -40, roll: -114, flailLengthScale: 0.6 }),
+      lightWeapon: Object.freeze({"x":-0.09,"y":-0.3274569678039015,"z":-0.04,"pitch":37,"yaw":-68,"roll":-114,"bodyYaw":-40,"flailLengthScale":0.6}),
       dualWieldMain: Object.freeze({ x: -0.09, y: 0, z: -0.04, pitch: 37, yaw: -68, bodyYaw: -40, roll: -114, flailLengthScale: 0.6 }),
       dualWieldOffhand: Object.freeze({ x: 0.13, y: -0.04, z: 0.1, pitch: 37, yaw: 68, bodyYaw: -40, roll: 114 }),
     }),
@@ -67,7 +67,7 @@
       out.shoulderLeadDeg = window.SharedAttackPose?.shoulderLeadDeg?.(source.shoulderLeadDeg ?? fallback.shoulderLeadDeg) ?? 5;
       out.shoulderPivotPercent = window.SharedAttackPose?.shoulderPivotPercent?.(source.shoulderPivotPercent ?? fallback.shoulderPivotPercent) ?? 75;
     }
-    for (const key of ['shoulderAim', 'secondaryGrip', 'dualWield', 'elbows']) {
+    for (const key of ['shoulderAim', 'secondaryGrip', 'dualWield', 'offhandIdle', 'elbows']) {
       const value = source[key] ?? fallback[key]; // Existing attack-pose metadata is not represented by the seven stance sliders.
       if (value && typeof value === 'object') out[key] = clone(value);
     }
@@ -83,7 +83,7 @@
     const wasPreviousDefault = incomingLight && FIELD_DEFS.filter(field => field.key !== 'flailLengthScale').every(field =>
       Math.abs(numberOr(incomingLight[field.key]) - PREVIOUS_LIGHT_WEAPON_STANCE[field.key]) < 1e-9
     );
-    if (wasPreviousDefault) out.stances.lightWeapon.y = 0;
+    if (wasPreviousDefault) out.stances.lightWeapon.y = fallback.stances.lightWeapon.y;
     const oldTorch = raw?.stances?.torchHold; // Preserve custom heights, but migrate an untouched old browser override.
     if (oldTorch && PREVIOUS_TORCH_HOLD_STANCES.some(old => ['x', 'y', 'z', 'pitch', 'yaw', 'bodyYaw', 'roll'].every(key =>
       Math.abs(numberOr(oldTorch[key]) - old[key]) < 1e-9))) out.stances.torchHold = clone(fallback.stances.torchHold); // The new complete Neutral replaces only an untouched old default.
@@ -116,7 +116,6 @@
     let configFailures = 0; // Backoff grows to a 30-second ceiling during network outages.
     const dualPairPreviewActive = () => window.HobunjiHandToolGrips?.getEditorIdlePreview?.() === true;
     let lastNeutralSignature = '';
-    let lightDefaultMigratedFor = null; // Tracks the loaded baseline, not the user's edited pose.
 
     const card = document.createElement('div');
     card.id = 'idleStanceCard';
@@ -269,22 +268,7 @@
       return shown;
     }
 
-    function ensureLightGripDefault() {
-      if(lightDefaultMigratedFor===fileConfig)return;
-      const calibration=window.HobunjiAttackEditorPoseState?.canonicalLightGripCalibration?.();
-      if(!calibration)return;
-      const original=fileConfig.stances.lightWeapon;
-      const result=window.HobunjiSpeciesPoseScale?.clampAuthoredGripPose?.(original,calibration,{y:-100});
-      if(!result)return;
-      const unchanged=FIELD_DEFS.every(field=>Math.abs(numberOr(workingConfig.stances.lightWeapon[field.key],field.key==='flailLengthScale'?1:0)-numberOr(original[field.key],field.key==='flailLengthScale'?1:0))<1e-9);
-      const wasAuto=JSON.stringify(workingConfig)===lastAutoAppliedConfig;
-      fileConfig.stances.lightWeapon={...result.pose};
-      if(unchanged)workingConfig.stances.lightWeapon={...workingConfig.stances.lightWeapon,...result.pose};
-      if(wasAuto)lastAutoAppliedConfig=JSON.stringify(workingConfig);
-      lightDefaultMigratedFor=fileConfig;
-    }
     function syncFieldsFromPose() {
-      ensureLightGripDefault(); // Same calibrated Light baseline as the action editor; keep custom poses intact.
       const pose = currentPose();
       if (selectedKey === 'dualWieldOffhand') pose.bodyYaw = workingConfig.stances.dualWieldMain.bodyYaw;
       uprightCheckbox.checked = pose.worldUpright === true;
@@ -684,7 +668,7 @@
     updateEditButton();
 
     window.AttackIdleStanceEditor = {
-      getConfig: () => { ensureLightGripDefault(); return clone(exportPayload()); },
+      getConfig: () => clone(exportPayload()),
       refreshGripReadouts: syncFieldsFromPose,
       lightPoseForPreview: () => workingConfig.stances.lightWeapon, // Read-only hot-path view; avoids cloning the full stance export every preview frame.
       reloadCommittedConfig: refreshCommittedConfig,
