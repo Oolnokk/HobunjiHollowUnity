@@ -1,7 +1,8 @@
       'js/procedural-hand-outline-parity.js',
       'js/procedural-hand-scale-free-world.js',
+      'js/rig-transform-layers.js',
+      'js/shoulder-view-offsets.js',
       'js/procedural-hand-shoulder-aim.js',
-      'config/character-rig-scale-defaults.js',
       'js/character-rig-scale.js',
       'js/character-rig-scale-avatar-runtime.js',
       'js/procedural-hand-frame-driver.js',
@@ -40,6 +41,7 @@
       new Promise((_,reject)=>setTimeout(()=>reject(new Error('Timed out loading portrait configuration')),20000))
     ]); // Retain the exact optionCache parsed by the game for palette, slot, and rear-view rules.
 
+    window.HOBUNJI_ATTACHMENT_RIG_LATEST_AUTHORED?.apply?.(); // Ensure the snapshot is installed before any preview actor is built.
     window.applyHobunjiAttachmentRigProfileCorrections?.();
     E.threeStatus.textContent='Hobunji runtime rig loaded.';
     return true;
