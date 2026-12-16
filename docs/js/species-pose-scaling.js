@@ -510,7 +510,8 @@
   // Signed Cartesian percentages of the measured shoulder-midpoint sphere.
   // Unlike the legacy transform, these never read the Mao'ao reference rig.
   // The caller may reuse an output point and its per-character pose cache.
-  const ORBIT_PERCENT_SPACE = 'shoulder-orbit-percent.v1';
+  const ORBIT_PERCENT_SPACE = 'shoulder-orbit-percent.v1'; // Older holder-origin draft format.
+  const GRIP_ORBIT_PERCENT_SPACE = 'shoulder-orbit-grip-percent.v1'; // The material primary grip is the weapon origin.
   function measuredOrbit(options = {}, cache = null) {
     const rawHandY = Number(options.baseY) - (Number(options.floorY) || 0);
     const frame = cache ? cachedPoseFrame(cache, options, rawHandY, true).orbit : shoulderOrbitFrame(options, null);
@@ -550,15 +551,17 @@
   // Capture the affine conversion of OLD hand-anchor offsets on a standing,
   // unrotated canonical male Mao'ao preview. The captured origin/radius are
   // migration provenance; normalized runtime placement never uses them.
-  function captureLegacyMaoCalibration(anchor, options = {}) {
+  function captureLegacyMaoCalibration(anchor, options = {}, primaryGrip = null) {
     if (!finitePoint(anchor) || normalizeSpeciesId(options.speciesId) !== 'mao-ao' ||
       normalizeGender(options.gender) !== 'male' || (Number(options.yawRad)||0) !== 0 ||
       options.orbitOffset != null) return null;
     const orbit = shoulderOrbitGeometry(options);
     if (!orbit || !(orbit.referenceRadius > 0)) return null;
     const unitsPerPercent = orbit.referenceRadius/100;
+    if (primaryGrip !== null && !finitePoint(primaryGrip)) return null;
     return {
-      space: ORBIT_PERCENT_SPACE,
+      space: primaryGrip === null ? ORBIT_PERCENT_SPACE : GRIP_ORBIT_PERCENT_SPACE,
+      ...(primaryGrip === null ? {} : { primaryGrip:clone(primaryGrip), renderedUnitsPerPercent:orbit.radius/100 }),
       originPercent: {
         x:(anchor.x-orbit.rawCenter.x)/unitsPerPercent,
         y:(anchor.y-orbit.rawCenter.y)/unitsPerPercent,
@@ -568,18 +571,55 @@
     };
   }
   function validCalibration(calibration) {
-    return calibration?.space === ORBIT_PERCENT_SPACE && finitePoint(calibration.originPercent) &&
-      Number.isFinite(calibration.unitsPerPercent) && calibration.unitsPerPercent > 0;
+    return (calibration?.space === ORBIT_PERCENT_SPACE ||
+      (calibration?.space === GRIP_ORBIT_PERCENT_SPACE && finitePoint(calibration.primaryGrip) &&
+        Number.isFinite(calibration.renderedUnitsPerPercent) && calibration.renderedUnitsPerPercent > 0)) &&
+      finitePoint(calibration.originPercent) && Number.isFinite(calibration.unitsPerPercent) && calibration.unitsPerPercent > 0;
+  }
+  // Rotate a holder-local material point in the same YXZ order as SharedAttackPose
+  // (roll, then pitch, then yaw when applied to a vector). No THREE dependency.
+  function rotatedGripForPose(grip, pose, scale = 1, out = null) {
+    if (!finitePoint(grip) || !pose || !Number.isFinite(scale) || scale <= 0) return null;
+    const pitch=Number(pose.pitch ?? 0)*Math.PI/180, yaw=Number(pose.yaw ?? 0)*Math.PI/180,
+      roll=Number(pose.roll ?? 0)*Math.PI/180;
+    if (![pitch,yaw,roll].every(Number.isFinite)) return null;
+    const cr=Math.cos(roll), sr=Math.sin(roll), cp=Math.cos(pitch), sp=Math.sin(pitch), cy=Math.cos(yaw), sy=Math.sin(yaw);
+    const x=grip.x*cr-grip.y*sr, y=grip.x*sr+grip.y*cr;
+    const py=y*cp-grip.z*sp, pz=y*sp+grip.z*cp;
+    return writePoint(out,(x*cy+pz*sy)*scale,py*scale,(-x*sy+pz*cy)*scale);
+  }
+  // Final grip-origin placement: pose percentages locate the hand's material
+  // point; the holder is offset by the *fully scaled* rotated grip. Never
+  // apply the legacy anchorScaleAtPoint compensation a second time.
+  function holderFromGripOrbitPercent(percent, options, rotatedScaledGrip, out = null, cache = null) {
+    if (!finitePoint(rotatedScaledGrip)) return null;
+    const point=pointFromOrbitPercent(percent,options,out,cache);
+    return point && writePoint(point,point.x-rotatedScaledGrip.x,point.y-rotatedScaledGrip.y,point.z-rotatedScaledGrip.z);
+  }
+  function gripOrbitPercentFromHolder(holderPoint, options, rotatedScaledGrip, out = null, cache = null) {
+    if (!finitePoint(holderPoint) || !finitePoint(rotatedScaledGrip)) return null;
+    const gripPoint=writePoint(out,holderPoint.x+rotatedScaledGrip.x,holderPoint.y+rotatedScaledGrip.y,holderPoint.z+rotatedScaledGrip.z);
+    return pointToOrbitPercent(gripPoint,options,out,cache);
+  }
+  function migrationGripPercent(pose,calibration) {
+    if (calibration.space !== GRIP_ORBIT_PERCENT_SPACE) return {x:0,y:0,z:0};
+    // The old holder is already shifted by -(scale-1)*Q*g. Its visible
+    // primary grip therefore lies at old mapped XYZ + Q*g, regardless of scale.
+    return rotatedGripForPose(calibration.primaryGrip,pose,1/calibration.renderedUnitsPerPercent);
   }
   function legacyPoseToOrbitPercent(pose, calibration, out = null) {
     if (!finitePoint(pose) || !validCalibration(calibration)) return null;
     const origin = calibration.originPercent, unit = calibration.unitsPerPercent;
-    return writePoint(out, origin.x+pose.x/unit, origin.y+pose.y/unit, origin.z+pose.z/unit);
+    const grip=migrationGripPercent(pose,calibration);
+    if (!grip) return null;
+    return writePoint(out, origin.x+pose.x/unit+grip.x, origin.y+pose.y/unit+grip.y, origin.z+pose.z/unit+grip.z);
   }
   function orbitPercentToLegacyPose(percent, calibration, out = null) {
     if (!finitePoint(percent) || !validCalibration(calibration)) return null;
     const origin = calibration.originPercent, unit = calibration.unitsPerPercent;
-    return writePoint(out, (percent.x-origin.x)*unit, (percent.y-origin.y)*unit, (percent.z-origin.z)*unit);
+    const grip=migrationGripPercent(percent,calibration); // Uses the same authored orientation during reverse conversion.
+    if (!grip) return null;
+    return writePoint(out, (percent.x-origin.x-grip.x)*unit, (percent.y-origin.y-grip.y)*unit, (percent.z-origin.z-grip.z)*unit);
   }
 
   // Deliberately use a distinct draft kind: old runtime/template loaders must
@@ -598,9 +638,10 @@
       poses[phase] = { ...clone(pose), ...percent };
     }
     if (!poses.neutral || !poses.windup || !poses.strike) return null;
-    const draft = { ...clone(animation), version:2, kind:'hobunji_orbit_percent_animation',
+    const gripOrigin=calibration.space === GRIP_ORBIT_PERCENT_SPACE;
+    const draft = { ...clone(animation), version:gripOrigin?3:2, kind:'hobunji_orbit_percent_animation',
       sourceKind:animation.kind, sourceVersion:animation.version ?? 1,
-      translationSpace:ORBIT_PERCENT_SPACE, migrationCalibration:clone(calibration), poses };
+      translationSpace:calibration.space, migrationCalibration:clone(calibration), poses };
     if (animation.returnNeutral != null) {
       const percent = !animation.returnNeutral.headRelative && legacyPoseToOrbitPercent(animation.returnNeutral,calibration);
       if (!percent) return null;
@@ -609,9 +650,10 @@
     return draft;
   }
   function restoreLegacyAnimation(animation) {
-    if (animation?.kind !== 'hobunji_orbit_percent_animation' || animation.version !== 2 ||
+    if (animation?.kind !== 'hobunji_orbit_percent_animation' ||
         !LEGACY_ANIMATION_KINDS.has(animation.sourceKind) || animation.sourceVersion !== 1 ||
-        animation.translationSpace !== ORBIT_PERCENT_SPACE || !validCalibration(animation.migrationCalibration)) return null;
+        !validCalibration(animation.migrationCalibration) || animation.translationSpace !== animation.migrationCalibration.space ||
+        animation.version !== (animation.translationSpace === GRIP_ORBIT_PERCENT_SPACE ? 3 : 2)) return null;
     const poses = {};
     for (const [phase, pose] of Object.entries(animation.poses || {})) {
       if (pose?.headRelative) return null;
@@ -681,6 +723,10 @@
     heightMetrics,
     shoulderOrbitGeometry, // Shared rig-derived sphere geometry for gameplay and editor diagnostics.
     ORBIT_PERCENT_SPACE,
+    GRIP_ORBIT_PERCENT_SPACE,
+    rotatedGripForPose,
+    holderFromGripOrbitPercent,
+    gripOrbitPercentFromHolder,
     measuredOrbit,
     pointFromOrbitPercent,
     pointToOrbitPercent,
