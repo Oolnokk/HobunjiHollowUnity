@@ -36,6 +36,7 @@ const context = vm.createContext({ pixelPositionScratch: null, // Extracted prod
   mirrorShoulderPerchWithPortrait: true, resolveSkinnedPortraitRoot: root => root,
   smoothstep01: t => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); },
 });
+context.window = context;
 vm.runInContext(extract(avatarSource, 'neckBlendBand'), context);
 vm.runInContext(extract(avatarSource, 'neckBlendWeight'), context);
 vm.runInContext(extract(avatarSource, 'headOffsetWeightAt'), context);
@@ -92,7 +93,6 @@ for (const resolve of [context.resolveSkinnedPixelWorldPosition, context.resolve
 }
 // Current skeleton (spline nodes 0-6, head-turn 7, head-scale 8): body pixels follow the two spline nodes either side of their height, taken from
 // the spline module's own weights; a point at the posterior rides the pinned node 0 and a point above the neck base the last node.
-context.window = context; // The resolver reads window.HobunjiCharacterSpine, installed by the spine module in this same realm.
 vm.runInContext(fs.readFileSync('docs/js/character-spine.js', 'utf8'), context);
 function splineFixture(nodeShift) {
   const world = new Matrix4(1, 0);

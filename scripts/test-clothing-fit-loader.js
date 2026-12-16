@@ -168,6 +168,7 @@ async function testSuccess(){
   files['silhouette-pins.js']='window.silhouettePinsReady=true;';
   for(let i=1;i<=12;i++)files['app.part'+i+'.txt']=i===1?'window.coreReady=true;':'';
   for(let i=1;i<=5;i++)files['behind.part'+i+'.txt']=i===1?'window.behindReady=true;':'';
+  files['shoulder-wrap-mask-fit.js']='window.wrapMaskReady=true;';
   const {host,status,behindPanel}=makeHost(async name=>{
     names.push(name);
     assert(Object.hasOwn(files,name),'Unexpected fetched module '+name);
@@ -175,7 +176,7 @@ async function testSuccess(){
   });
   vm.runInNewContext(loader,host,{filename:'loader.js'});
   await waitUntil(()=>status.banner?.removed);
-  assert.equal(names.length,22,'Spline + contour + hood-hole + pins + app + behind modules must load exactly once');
+  assert.equal(names.length,23,'Spline + contour + hood-hole + pins + app + behind + wrap mask modules must load exactly once');
   assert.deepEqual(names.slice(2,5),['../../js/beard-hood-cutout.js','hood-hole-deform.js','silhouette-pins.js'],'Hood-opening detection, hole warp and outline pins load before the main editor');
   assert.equal(host.beardHoodReady,true,'The beard/hood rim tracer initializes');
   assert.equal(host.hoodHoleReady,true,'The hood-hole warp initializes');
@@ -185,6 +186,8 @@ async function testSuccess(){
   assert.equal(host.contourReady,true,'Outline fitter must initialize');
   assert.equal(host.coreReady,true,'The main editor must initialize');
   assert.equal(host.behindReady,true,'The behind-sprite extension must initialize');
+  assert.equal(names[names.length-1],'shoulder-wrap-mask-fit.js','The shoulder-wrap extension loads after the editor and behind-sprite extension');
+  assert.equal(host.wrapMaskReady,true,'The shoulder-wrap extension must initialize');
   assert.equal(behindPanel.hidden,true,'Headwear mode hides the body-only patch extension');
 }
 async function testNetworkFailure(){
