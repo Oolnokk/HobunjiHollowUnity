@@ -125,7 +125,7 @@ assert.match(fs.readFileSync('docs/js/local-db-overrides.js','utf8'),/id: 'overw
 assert.equal(typeof G.previewShoulderWrapMask,'function','the fitter previews the exact game mask');
 assert.match(occ,/const layers=Object\.keys\(faces\)\.filter\(layer=>gateOpen\(layer,mesh\)\)/,'each layer is gated on its own');
 assert.match(occ,/return angle==null\|\|angleInSectors\(angle,sectors\)/,'unknown grip keeps the mask');
-assert.match(occ,/const angle=\(\(Math\.atan2\(forward,-up\)\*180\/Math\.PI\)\+360\)%360/,'grip direction in portrait-local space');
+assert.match(occ,/portraitGripAngle\(grip\.x-shoulder\.x,grip\.y-shoulder\.y/,'grip direction in front-artwork space');
 assert.match(fs.readFileSync('docs/js/procedural-hand-attachments.js','utf8'),/overwearOcclusion\?\.attach\(mesh, overwearGateHand\(side\)\)/,'hands tell the mask their side, grip and shoulder');
 assert.match(lab,/game:\{label:'[^']*',[^}]*layers:'pauldron',pauldronMode:'wrap'\}/);
 assert.match(lab,/nogate:\{label:'[^']*',[^}]*pauldronMode:'wrap',gate:false\}/);
@@ -137,7 +137,7 @@ assert.match(fs.readFileSync(fitDir+'loader.js','utf8'),/shoulder-wrap-mask-fit\
 assert.match(fs.readFileSync(fitDir+'app.part5.txt','utf8'),/'js\/overwear-hand-occlusion\.js'/,'the fitter runtime loads the mask module');
 assert.match(fs.readFileSync(fitDir+'app.part12.txt','utf8'),/wrapMaskContext/);
 const panel=fs.readFileSync(fitDir+'shoulder-wrap-mask-fit.js','utf8');
-assert.match(panel,/setWrapFitConfig/);assert.match(panel,/hobunji_local_db_override_v1_/);assert.match(panel,/id="swmPie"/);
+assert.match(panel,/setWrapFitConfig/);assert.match(panel,/hobunji_local_db_override_v1_/);assert.match(panel,/pie\.id='swmPie'/);
 assert.match(occ,/if\(!sectors\.length\)return false;/,'all-off overrides even an unresolved grip direction');
 assert.ok(panel.indexOf('config=normalize(draft||await loadRepo()||null)')>panel.indexOf('let overlay=null'),'saved drafts initialize after the preview state');
 assert.match(panel,/initialized=true;push\(\);refresh\(\);schedulePreview\(\);/,'initial load publishes the authored gate immediately');
@@ -157,4 +157,10 @@ for(const species of ['kenkari','rakakoan'])for(const gender of ['male','female'
   assert.ok(posterior>0&&posterior<profile.anchors.leftHandShoulder.position.y,species+'/'+gender+' uses the authored above-floor posterior below the shoulder');
 }
 
+// The new front-artwork convention mirrors the left hand into the right shoulder's pie.
+for(const [dx,dy,side,flip,want] of [[0,-1,'right',true,0],[-1,0,'right',true,90],[0,1,'right',true,180],[1,0,'right',true,270],[1,0,'left',true,90],[1,0,'right',false,90],[0,0,'right',true,null]])assert.equal(G.portraitGripAngle(dx,dy,side,flip),want);
+assert.match(panel,/shell\.appendChild\(pie\)/,'gate is over the workspace');
+assert.match(panel,/T\.wrapGateProjection/,'gate uses projected shoulder');
+assert.match(panel,/setPoseProvider\(motionOwner,driveDance\)/,'preview motion owns the real hand rig');
+assert.match(fs.readFileSync(fitDir+'app.part8.txt','utf8'),/stencil:true/,'preview supports wing stencil');
 console.log('portrait shrinkwrap ok');
