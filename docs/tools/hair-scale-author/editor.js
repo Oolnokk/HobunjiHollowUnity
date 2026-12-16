@@ -138,7 +138,17 @@ function changeZoom(f){zoom=C.clamp(zoom*f,.4,20);schedule();}
 $('zoomIn').onclick=()=>changeZoom(.85);$('zoomOut').onclick=()=>changeZoom(1.18);
 $('showScalp').onchange=updateScalp;$('showRef').onchange=updateScalp;
 function hitAt(e){const r=renderer.domElement.getBoundingClientRect();pointer.set((e.clientX-r.left)/r.width*2-1,1-(e.clientY-r.top)/r.height*2);root.rotation.set(pitch,yaw,0);root.updateMatrixWorld(true);ray.setFromCamera(pointer,camera);}
-function lockHit(){if(!hair)return -1;const scalpDistance=surface.visible?(ray.intersectObject(surface,false)[0]?.distance??Infinity):Infinity;for(const hit of ray.intersectObject(hair,false)){if(hit.distance>scalpDistance+1e-5)break;const {width,height,data}=atlas.pixels,x=C.clamp(Math.floor(hit.uv.x*width),0,width-1),y=C.clamp(Math.floor((1-hit.uv.y)*height),0,height-1);if(data[(y*width+x)*4+3]>=128)return Math.floor(hit.faceIndex/2);}return -1;}
+function lockHit(){if(!hair)return -1;let scalpDistance=surface.visible?(ray.intersectObject(surface,false)[0]?.distance??Infinity):Infinity;
+  // A lock on the far face is selectable only where the native opaque head does not obscure it.
+  if(avatar&&headFit&&$('showRef').checked){
+    const face=facing(1)?1:facing(-1)?-1:0,alpha=opaque[face];
+    if(alpha){const plane=new T.Plane(new T.Vector3(0,0,1),0).applyMatrix4(mount.matrixWorld),world=ray.ray.intersectPlane(plane,new T.Vector3());
+      if(world){const local=mount.worldToLocal(world.clone()),n=C.MASK_SIZE,x=Math.floor((local.x/headFit.width+.5)*n),y=Math.floor((.5-local.y/headFit.height)*n);
+        if(x>=0&&x<n&&y>=0&&y<n&&alpha[y*n+x])scalpDistance=Math.min(scalpDistance,ray.ray.origin.distanceTo(world));
+      }
+    }
+  }
+  for(const hit of ray.intersectObject(hair,false)){if(hit.distance>scalpDistance+1e-5)break;const {width,height,data}=atlas.pixels,x=C.clamp(Math.floor(hit.uv.x*width),0,width-1),y=C.clamp(Math.floor((1-hit.uv.y)*height),0,height-1);if(data[(y*width+x)*4+3]>=128)return Math.floor(hit.faceIndex/2);}return -1;}
 const view=renderer.domElement;
 view.addEventListener('pointerdown',e=>{
   if(busy||e.button!==0||drag)return;
