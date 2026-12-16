@@ -42,7 +42,7 @@ collision response or automatic cloth squishing in this experiment.
 darker than a fixed luma (56/255) are black outlines and seed distance 0;
 transparency does not, so the silhouette edge is still flat. Depth is the
 silhouette weight times `seam + (1 - seam) * inkWeight`, where **Seam
-inflation** (default 25%) is how much of the full rise an outline keeps. Each
+inflation** (default 20%) is how much of the full rise an outline keeps. Each
 colored region rises from its seams to full height on its own, like an
 irregular quilt; 0% makes the seams perfectly flat. Both fields are baked once
 when the outfit changes (not per frame); the checkbox and seam slider only
