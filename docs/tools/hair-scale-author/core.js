@@ -21,10 +21,10 @@ window.HobunjiHairScaleCore=(function hairCore(){
   }
   // Group shear is shared by all member quads; sign follows the mirrored twin, not the artwork flip.
   function groupSkews(project){return new Map((project.groups||[]).map(g=>[g.id,g.settings?.quadSkewX??0]));}
-  const shellDefaults={inflation:0,bulgeProfile:1,meshResolution:16,baseWrap:.3}; // Legacy groups stay flat.
+  const shellDefaults={inflation:0,bulgeProfile:1,meshResolution:16,baseCut:1}; // Legacy groups stay flat.
   function groupShapes(project){return new Map((project.groups||[]).map(g=>[g.id,{...shellDefaults,...g.settings}]));}
   // Signed top-minus-bottom differences, in the same units as the base controls.
-  const gradientRanges={length:[.01,5],width:[.01,5],lift:[-75,85],flow:[-180,180],quadSkewX:[-1,1],inflation:[0,3],bulgeProfile:[.4,3],meshResolution:[8,32],baseWrap:[0,1],offset:[0,3],x:[-2,2],y:[-2,2],rootU:[0,1],rootV:[0,1],jitter:[0,.9]};
+  const gradientRanges={length:[.01,5],width:[.01,5],lift:[-75,85],flow:[-180,180],quadSkewX:[-1,1],inflation:[0,3],bulgeProfile:[.4,3],meshResolution:[8,32],baseCut:[0,1],offset:[0,3],x:[-2,2],y:[-2,2],rootU:[0,1],rootV:[0,1],jitter:[0,.9]};
   function heightWeight(y,min,max){return max-min>1e-8?clamp((y-min)/(max-min),0,1)-.5:0;}
   function groupContexts(project){
     const contexts=new Map((project.groups||[]).map(g=>[g.id,{shape:{...shellDefaults,...g.settings},gradients:g.gradients||{},min:Infinity,max:-Infinity}]));
@@ -36,6 +36,7 @@ window.HobunjiHairScaleCore=(function hairCore(){
     const t=heightWeight(lock.y,ctx.min,ctx.max),result={...lock},resolved={...shape};
     for(const [key,slope] of Object.entries(ctx.gradients)){
       if(!slope||key==='jitter')continue;
+      if(key==='baseWrap')continue; // Retired flattening setting from old saves.
       const [lo,hi]=gradientRanges[key],delta=t*slope;
       if(key==='flow'){result.flow=wrap(lock.flow+delta*(lock.twin?-1:1));continue;}
       if(key==='x'){
@@ -72,28 +73,33 @@ window.HobunjiHairScaleCore=(function hairCore(){
     return [[0,0],[1,0],[1,1],[0,1]].map(([u,v])=>transform(u,v));
   }
   function shellFor(lock,shape,getShell){
-    return shape?.inflation>0&&getShell?getShell(lock.sprite,shape.meshResolution):null;
+    const source=shape?.inflation>0&&getShell?getShell(lock.sprite,shape.meshResolution):null;
+    return source&&shape.baseCut>0?window.HobunjiHairShell.cut(source,shape.baseCut):source;
+  }
+  function shellDepth(shell,lock,head,shape,d,side){
+    return d>0&&shell.maxDistance>0?side*head.width*Math.min(lock.width,lock.length)*shape.inflation*shell.maxDistance*Math.pow(d/shell.maxDistance,shape.bulgeProfile):0;
   }
   function shellTransform(head,lock,sprite,slot,shape,shell){
-    const free=lockTransform(head,lock,sprite,slot,shape?.quadSkewX??0),wrapLength=shape?.baseWrap??shellDefaults.baseWrap;
-    if(!shell||wrapLength<=0)return free;
-    const face=faceFor(slot,lock),rootV=lock.rootV??sprite.rootV;
-    const minV=shell.minV??0,maxV=shell.maxV??1;
-    const baseEnd=clamp(Math.max(rootV,minV+.12*(maxV-minV)),minV,maxV),end=baseEnd+(maxV-baseEnd)*wrapLength;
-    const clearance=Math.max(1e-5,head.width*.0005); // A thin, closed base just above the actual flat head, avoiding z-fighting.
+    if(shell?.cutV==null)return lockTransform(head,lock,sprite,slot,shape?.quadSkewX??0);
+    const {root,right}=basis(head,lock,slot),face=faceFor(slot,lock),angle=lock.flow*rad;
+    const tangent=[Math.sin(angle),-Math.cos(angle),0],length=lock.length*head.width;
+    const width=lock.width*head.width*(lock.flip?-1:1),shear=(shape?.quadSkewX??0)*(lock.twin?-1:1);
+    const lift=clamp(lock.lift,5,85)*rad; // Keep the capped body outside the head.
+    const clearance=Math.max(1e-5,head.width*.0005),anchorV=lock.rootV??sprite.rootV;
+    const rootShift=(sprite.rootV-anchorV)*length,span=Math.max(1e-6,shell.maxV-shell.cutV);
     return (u,v,depth=0)=>{
-      const p=free(u,v,depth);if(v>=end&&v>baseEnd)return p;
-      const t=end>baseEnd?clamp((v-baseEnd)/(end-baseEnd),0,1):0,w=t*t*(3-2*t);
-      const projected=free(u,v,0);
-      // Keep the two sheets distinct by a tiny amount wherever the distance
-      // field is nonzero. Both still share exactly the same seam vertices.
-      const z=face*clearance-Math.sign(depth)*Math.min(Math.abs(depth)*.01,clearance*.4);
-      return [projected[0]+(p[0]-projected[0])*w,projected[1]+(p[1]-projected[1])*w,z+(p[2]-z)*w];
+      const axial=(v-shell.cutV)*length,x=(u-(lock.rootU??sprite.rootU))*width+axial*shear;
+      // Full-thickness cross-section lies on the head plane. The remaining
+      // silhouette extends outward along the lift/flow-controlled centerline.
+      const y=rootShift+axial*Math.cos(lift)+face*depth;
+      const z=face*(clearance+axial*Math.sin(lift)+lock.offset*(v-shell.cutV)/span);
+      return [root[0]+right[0]*x+tangent[0]*y,root[1]+right[1]*x+tangent[1]*y,z];
     };
   }
   function lockOutline(head,lock,sprite,slot,shape,getShell){
-    const shell=shellFor(lock,shape,getShell),transform=shellTransform(head,lock,sprite,slot,shape,shell);
-    if(shell)return shell.seam.flatMap(i=>transform(...shell.points[i]));
+    const resolved=shape?{...shellDefaults,...shape}:shape;
+    const shell=shellFor(lock,resolved,getShell),transform=shellTransform(head,lock,sprite,slot,resolved,shell);
+    if(shell)return shell.seam.flatMap(i=>{const [u,v,d,side]=shell.vertices[i];return transform(u,v,shellDepth(shell,lock,head,resolved,d,side));});
     const pts=corners(head,lock,sprite,slot,shape?.quadSkewX??0);
     return [0,1,1,2,2,3,3,0].flatMap(i=>pts[i]);
   }
@@ -217,11 +223,7 @@ window.HobunjiHairScaleCore=(function hairCore(){
       if(shell){
         if(indices.length/3+shell.indices.length/3>budget)throw Error('Hair exceeds '+budget.toLocaleString()+' triangles. Lower group mesh resolution or inflation.');
         inflated++;
-        const scale=project.head.width*Math.min(lock.width,lock.length)*shape.inflation,max=shell.maxDistance;
-        for(const [u,v,d,side] of shell.vertices){
-          const z=d>0&&max>0?side*scale*max*Math.pow(d/max,shape.bulgeProfile):0;
-          push(u,v,z);
-        }
+        for(const [u,v,d,side] of shell.vertices)push(u,v,shellDepth(shell,lock,project.head,shape,d,side));
         for(let j=0;j<shell.indices.length;j+=3){
           const [a,b,c]=[shell.indices[j],shell.indices[j+1],shell.indices[j+2]];
           if(lock.flip)indices.push(base+a,base+c,base+b);else indices.push(base+a,base+b,base+c);
@@ -251,9 +253,9 @@ window.HobunjiHairScaleCore=(function hairCore(){
       for(const g of p.groups){
         if(!g||typeof g.id!=='string'||!g.id||g.id.length>128||groupIds.has(g.id)||typeof g.name!=='string'||!g.name.trim()||g.name.length>80)throw Error('Invalid lock group.');
         groupIds.add(g.id);
-        if(g.gradients!=null&&(typeof g.gradients!=='object'||Array.isArray(g.gradients)||Object.entries(g.gradients).some(([key,v])=>!Object.hasOwn(gradientRanges,key)||!num(v,-(gradientRanges[key][1]-gradientRanges[key][0]),gradientRanges[key][1]-gradientRanges[key][0]))))throw Error('Invalid group height gradients.');
+        if(g.gradients!=null&&(typeof g.gradients!=='object'||Array.isArray(g.gradients)||Object.entries(g.gradients).some(([key,v])=>key==='baseWrap'?!num(v,-1,1):!Object.hasOwn(gradientRanges,key)||!num(v,-(gradientRanges[key][1]-gradientRanges[key][0]),gradientRanges[key][1]-gradientRanges[key][0]))))throw Error('Invalid group height gradients.');
         if(g.settings!=null){
-          const ranges={width:[.01,5],length:[.01,5],lift:[-75,85],flow:[-180,180],offset:[0,3],rootU:[0,1],rootV:[0,1],jitter:[0,.9],quadSkewX:[-1,1],inflation:[0,3],bulgeProfile:[.4,3],meshResolution:[8,32],baseWrap:[0,1]};
+          const ranges={width:[.01,5],length:[.01,5],lift:[-75,85],flow:[-180,180],offset:[0,3],rootU:[0,1],rootV:[0,1],jitter:[0,.9],quadSkewX:[-1,1],inflation:[0,3],bulgeProfile:[.4,3],meshResolution:[8,32],baseWrap:[0,1],baseCut:[0,1]};
           if(typeof g.settings!=='object'||Array.isArray(g.settings)||Object.entries(g.settings).some(([key,v])=>!Object.hasOwn(ranges,key)||(!num(v,...ranges[key])||(key==='meshResolution'&&!Number.isInteger(v)))))throw Error('Invalid group settings.');
         }
       }
