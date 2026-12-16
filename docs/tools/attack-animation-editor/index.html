@@ -1558,6 +1558,13 @@ window.HobunjiAttackEditorPoseState = Object.freeze({
     refreshJsonView();
     return true;
   },
+  reauthorSelectedDefaults() {
+    // Idle parity reloads raw stance data after the action selector has run.
+    // Reapply the same endpoint authoring pass, never by moving the sliders.
+    if (currentActionId !== 'heavy_idle' && currentActionId !== 'light_idle') return false;
+    queueGripReauthor($('toolSpriteSelect').value,currentActionId==='light_idle');
+    return true;
+  },
   getShoulderAim(phase) {
     const raw = this.getPose(phase)?.shoulderAim;
     return raw && typeof raw === 'object' ? { ...raw } : null;
@@ -2288,6 +2295,7 @@ async function loadWeaponIdlePresets() {
           anim.poses[phase] = { ...anim.poses[phase], ...pose };
           syncPosePanelFromState(phase);
         }
+        queueGripReauthor(preset.toolKey || $('toolSpriteSelect').value,stanceId==='lightWeapon');
         syncShoulderRestedUi();
         refreshJsonView();
         refreshPreviewDebug();
