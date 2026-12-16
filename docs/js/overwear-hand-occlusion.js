@@ -253,10 +253,125 @@
   function hasMaskArt(profile){
     return !!((maskLayers.overwear && hasOverwear(profile)) || (maskLayers.pauldron && maskPauldron(profile)));
   }
+  // Smooth, bounded fabric displacement. The center seam is pinned, even at full extension.
+  // Work in the unmirrored mesh's local XY; no texture regeneration or cloth simulation.
+  function fabricDisplacement(x,y,seam,shoulderX,shoulderY,gripX,gripY,width,height,amount,out){
+    const dx=gripX-shoulderX,dy=gripY-shoulderY,len=Math.hypot(dx,dy);
+    if(!amount||len<1e-6||!(width>0&&height>0)){out.x=0;out.y=0;return out;}
+    const ux=dx/len,uy=dy/len,rx=x-shoulderX,ry=y-shoulderY;
+    const along=rx*ux+ry*uy,across=rx*(-uy)+ry*ux;
+    const t=Math.min(1,Math.abs(x-seam)/(width*.20)),pin=t*t*(3-2*t);
+    const distance=Math.hypot(rx/width,ry/height);
+    const near=Math.max(0,1-distance/.43),weight=pin*near*near*amount;
+    // Draw the fabric toward the raised hand, gathering toward the arm axis and the shoulder.
+    const lift=Math.min(len*.36,height*.16),compress=Math.max(-height*.12,Math.min(height*.12,-along*.28));
+    out.x=weight*(ux*(lift+compress)+uy*across*.38);
+    out.y=weight*(uy*(lift+compress)-ux*across*.38);
+    return out;
+  }
+  function createFabric(THREE,root,sampleArm){
+    const api=global.PNGPlaneAvatar,data=root.userData;
+    let records=[],plane=null,sourceGeometry=null,frontSplit=null,backSplit=null,lastFrame=-1,lastTime=0,active=false;
+    let amounts=[0,0]; // Smoothed independently for the two physical halves.
+    const delta={x:0,y:0},cameraScratch=new THREE.Vector3();
+    const front=()=>data.sourceCanvas,back=()=>data.backCanvas;
+    function restoreBase(){
+      if(!active)return;
+      if(front()&&data.frontTexture){api.drawVariantCanvas(data.frontTexture.image,front());data.frontTexture.needsUpdate=true;}
+      if(back()&&data.backTexture){api.drawVariantCanvas(data.backTexture.image,back(),{flipX:true});data.backTexture.needsUpdate=true;}
+    }
+    function release(restore=true){
+      if(restore)restoreBase();
+      for(const rec of records){rec.mesh.parent?.remove(rec.mesh);rec.mesh.geometry.dispose();for(const material of rec.mesh.material){material.map?.dispose();material.dispose();}}
+      records=[];active=false;sourceGeometry=null;frontSplit=backSplit=null;amounts=[0,0];lastFrame=-1;
+    }
+    function copyLayer(target,source,side,flip){
+      api.drawVariantCanvas(target,source,{flipX:flip});
+      if(side==null)return;
+      const c=target.getContext('2d'),half=Math.floor(target.width/2);
+      if(side===0)c.clearRect(half,0,target.width-half,target.height);else c.clearRect(0,0,half,target.height);
+    }
+    function makeLayer(name,side,offset){
+      const maps=[frontSplit,backSplit].map((split,i)=>{
+        const layer=side==null?split.foreground:split.fabric;
+        const canvas=global.document.createElement('canvas');copyLayer(canvas,layer,side,i===1);
+        return api.makePortraitTexture(THREE,canvas,'wing_fabric_'+name+'_'+i,i?'back':'front');
+      });
+      const mats=plane.material.map((material,i)=>{
+        const m=material.clone();m.map=maps[i];m.name='wing_fabric_'+name+'_'+i;
+        m.polygonOffset=true;m.polygonOffsetFactor=0;m.polygonOffsetUnits=-offset;
+        m.depthTest=true;m.depthWrite=true;m.needsUpdate=true;return m;
+      });
+      const geometry=sourceGeometry.clone(),mesh=new THREE.SkinnedMesh(geometry,mats);
+      mesh.name='KenkariOverwear_'+name;mesh.frustumCulled=false;mesh.renderOrder=plane.renderOrder+offset;
+      mesh.userData.hobunjiOverwearFabricLayer=true;
+      plane.add(mesh);mesh.bindMode=plane.bindMode;mesh.bind(plane.skeleton,plane.bindMatrix);
+      // Match the portrait's depth-only torso curve, using the same authored dimensions.
+      global.HobunjiPortraitTorsoWrap?.attach?.(THREE,mesh,{width:data.portraitModelWidth,height:data.portraitModelHeight,neckY:data.neckRig?.neckLocal?.y,shoulderY:data.neckRig?.shoulderLocalY});
+      const pos=geometry.attributes.position;
+      if(side!=null)pos.setUsage?.(THREE.DynamicDrawUsage);
+      const rest=side==null?null:pos.array.slice();
+      const rec={mesh,side,rest,dirty:false};
+      mesh.onBeforeRender=renderer=>update(renderer);
+      return rec;
+    }
+    function sync(){
+      const a=front()?.hobunjiOverwearSplit,b=back()?.hobunjiOverwearSplit;
+      const next=data.neckRig?.skinnedPlane;
+      if(!a||!b||!next?.isSkinnedMesh||!Array.isArray(next.material)||next.material.length!==2||!next.geometry?.attributes?.position){
+        if(active)release(true);return false;
+      }
+      if(active&&next===plane&&next.geometry===sourceGeometry&&a===frontSplit&&b===backSplit)return true;
+      if(!active||next!==plane||next.geometry!==sourceGeometry){
+        release(false);plane=next;sourceGeometry=next.geometry;frontSplit=a;backSplit=b;
+        try{records.push(makeLayer('left',0,1));records.push(makeLayer('right',1,1));records.push(makeLayer('foreground',null,2));active=true;}
+        catch(error){release(false);data.hobunjiOverwearFabricError=String(error?.message||error);return false;}
+      }else{
+        frontSplit=a;backSplit=b;
+        for(const rec of records)for(let i=0;i<2;i++){
+          const map=rec.mesh.material[i].map,split=i?b:a;
+          copyLayer(map.image,rec.side==null?split.foreground:split.fabric,rec.side,i===1);map.needsUpdate=true;
+        }
+      }
+      api.drawVariantCanvas(data.frontTexture.image,a.base);data.frontTexture.needsUpdate=true;
+      api.drawVariantCanvas(data.backTexture.image,b.base,{flipX:true});data.backTexture.needsUpdate=true;
+      data.hobunjiOverwearFabricError=null;return true;
+    }
+    function update(renderer){
+      if(!active)return;
+      const frame=renderer?.info?.render?.frame;
+      if(frame!=null&&frame===lastFrame)return;lastFrame=frame;
+      if(plane.geometry!==sourceGeometry){sync();if(!active)return;}
+      const now=global.performance?.now?.()||Date.now(),dt=lastTime?Math.min(.1,Math.max(0,(now-lastTime)/1000)):1/60;lastTime=now;
+      const w=data.portraitModelWidth,h=data.portraitModelHeight,flip=api.getPortraitsFlipped?.()===true;
+      const left=sampleArm('left'),right=sampleArm('right');
+      // Map each hand to the physical half containing its own shoulder, then to canonical artwork texture half.
+      for(const rec of records){
+        if(rec.side==null)continue;
+        const meshSide=flip?1-rec.side:rec.side;
+        const sample=[left,right].find(p=>p&&(p.sx<0?0:1)===meshSide);
+        const target=sample?.hit?1:0,old=amounts[rec.side],amount=old+(target-old)*(1-Math.exp(-dt*(target?18:11)));
+        amounts[rec.side]=amount<.001?0:amount;
+        if(!sample||!amounts[rec.side]){
+          if(rec.dirty){rec.mesh.geometry.attributes.position.array.set(rec.rest);rec.mesh.geometry.attributes.position.needsUpdate=true;rec.dirty=false;}continue;
+        }
+        const position=rec.mesh.geometry.attributes.position,arr=position.array,rest=rec.rest;
+        for(let i=0;i<arr.length;i+=3){
+          const x=rest[i],y=rest[i+1];
+          if((x<0?0:1)!==meshSide){arr[i]=x;arr[i+1]=y;continue;}
+          fabricDisplacement(x,y,0,sample.sx,sample.sy,sample.gx,sample.gy,w,h,amounts[rec.side],delta);
+          arr[i]=x+delta.x;arr[i+1]=y+delta.y;
+        }
+        position.needsUpdate=true;rec.dirty=true;
+      }
+    }
+    return {sync,update,dispose:()=>release(true),get active(){return active;},debug:()=>({active,amounts:amounts.slice(),error:data.hobunjiOverwearFabricError||null})};
+  }
   function create(THREE, root, profile){
     if(!root)return null;
     let generation=0, disposed=false, faces=null; // Only completed wardrobe generations own GPU resources.
     const stats={status:'none',stamps:0,releases:0,maskedDraws:0,fallbacks:0,failures:0,geometricSkips:0,frontClears:0,depthAwareFallbacks:0,gated:0,gripAngle:{left:null,right:null},outlineHit:{left:null,right:null}};
+    let fabric=null; // Separate drawable fabric halves, only while split portrait layers are available.
     let automaticOutline=null; // Generated once from the worn garment when no edited outline is supplied.
     let lastProfile,bakedLayers=-1,seenFitRevision=-1,waitingForCatalog=false,bakedFit=null; // bakedFit: this outfit's fit (gate sectors). // Profile and mask-layer setting of the current bake.
     let frontClear=null; // Colourless wing pass that zeroes the bit on the camera side of the portrait plane.
@@ -439,6 +554,7 @@
       return draws;
     }
     function begin(renderer,scene,camera,material,mesh,wingGroup){
+      if(fabric?.active){fabric.update(renderer);return;} // Fabric replaces the outline-controlled stencil, not another mask pass.
       if(root.userData?.hobunjiPreviewDisableOverwearStencil===true)return; // Lab-only draw isolation; ordinary gameplay never sets this flag.
       if((bakedLayers!==maskLayersVersion||waitingForCatalog&&global.NpcAvatarPreview?.getCachedPortraitCosmetics?.())&&lastProfile!==undefined){refresh(lastProfile);return;} // Mask layers changed (lab): re-bake, draw unmasked meanwhile.
       if(seenFitRevision!==fitRevision&&lastProfile!==undefined){
@@ -517,8 +633,7 @@
     const handBySide={left:null,right:null};
     const hands=new WeakMap(),gateShoulder={v:null},gateGrip={v:null},gateInverse={m:null};
     // Front-artwork angle of the grip from the shoulder, mirrored into the right shoulder frame.
-    function gripAngle(mesh){
-      const hand=hands.get(mesh);
+    function sampleHand(hand){
       const plane=root.userData?.neckRig?.skinnedPlane||global.PNGPlaneAvatar?.portraitFaceMeshes?.(root)?.[0];
       if(!hand||!plane?.matrixWorld)return null;
       const shoulder=gateShoulder.v||(gateShoulder.v=new THREE.Vector3()),grip=gateGrip.v||(gateGrip.v=new THREE.Vector3()),inverse=gateInverse.m||(gateInverse.m=new THREE.Matrix4());
@@ -529,12 +644,12 @@
       const w=root.userData?.portraitModelWidth,h=root.userData?.portraitModelHeight;
       const flip=global.PNGPlaneAvatar?.getPortraitsFlipped?.()===true?-1:1;
       const bits=bakedFit?.outline?decodeOutline(bakedFit.outline):automaticOutline;
-      if(bits&&w>0&&h>0){const hit=outlineIntersects(bits,.5+flip*shoulder.x/w,.5-shoulder.y/h,.5+flip*grip.x/w,.5-grip.y/h);stats.outlineHit[hand.side]=hit;return {angle,hit};}
+      if(bits&&w>0&&h>0){const hit=outlineIntersects(bits,.5+flip*shoulder.x/w,.5-shoulder.y/h,.5+flip*grip.x/w,.5-grip.y/h);stats.outlineHit[hand.side]=hit;return {angle,hit,sx:shoulder.x,sy:shoulder.y,gx:grip.x,gy:grip.y};}
       stats.outlineHit[hand.side]=null;return {angle,hit:null};
     }
     function gateOpen(layer,mesh){
       if(!gate.enabled)return true;
-      const sample=gripAngle(mesh),sectors=bakedFit?.sectors;
+      const sample=sampleHand(hands.get(mesh)),sectors=bakedFit?.sectors;
       if(sample?.hit!=null)return sample.hit;
       if(bakedFit?.outline||automaticOutline)return false; // An available outline requires a known intersection, including an erased outline.
       if(!sectors)return false; // No known boundary or legacy gate: do not mask on a failed intersection.
@@ -552,8 +667,10 @@
       };
       mesh.onAfterRender=function(...args){try{finish();}finally{after?.apply(this,args);}};
     }
+    fabric=createFabric(THREE,root,side=>sampleHand(handBySide[side]));
+    root.userData.hobunjiOverwearFabric=fabric;fabric.sync();
     refresh(profile);
-    return {attach,refresh,dispose(){disposed=true;generation++;releaseFaces();},debug:()=>({...stats})};
+    return {attach,refresh,dispose(){disposed=true;generation++;fabric.dispose();if(root.userData.hobunjiOverwearFabric===fabric)delete root.userData.hobunjiOverwearFabric;releaseFaces();},debug:()=>({...stats,fabric:fabric.debug()})};
   }
   global.HobunjiOverwearHandOcclusion=Object.freeze({create,finish,hasOverwear,
     setDepthAware(value){depthAware=value!==false;},isDepthAware:()=>depthAware,hasMaskArt,
@@ -569,7 +686,7 @@
       if('enabled' in next)gate.enabled=next.enabled!==false;
       return {...gate};
     },
-    cleanSectors,angleInSectors,portraitGripAngle,OUTLINE_SIZE,cleanOutline,encodeOutline,decodeOutline,outlineFromAlpha,outlineFromCanvas,outlineIntersects,
+    cleanSectors,angleInSectors,portraitGripAngle,fabricDisplacement,OUTLINE_SIZE,cleanOutline,encodeOutline,decodeOutline,outlineFromAlpha,outlineFromCanvas,outlineIntersects,
     getGripGate:()=>({...gate}),
     // {mode: 'wrap' (game) | 'worn' | 'persist' | 'mirror', fallback: cosmetic id}. Owners re-bake lazily.
     setPauldronMask(next={}){
