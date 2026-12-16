@@ -179,6 +179,54 @@ assert.match(gameSource,/hatchFloorKeys\.has/);
 assert.match(gameSource,/canUseHatchSpot\(t, currentArea\)/);
 assert.match(gameSource,/clearMap\?\.\('interiorHatches:'/);
 
+// The shrine keeps the church's actual finishes, but has no glazing or raised roof geometry.
+assert.deepEqual(shrine.floorStyle,temple.floorStyle);
+assert.equal(shrine.ceiling.material,temple.ceiling.material);
+assert.deepEqual(shrine.ceiling.gables,[]);
+assert.equal(shrine.interiorLighting.daylightInfluence,0);
+assert.ok(!shrine.furniture.some(f=>/window/i.test(f.itemKey)||f.wallOrnamentKey));
+assert.equal(shrine.furniture.filter(f=>f.itemKey==='benchFurniture').length,4);
+assert.equal(shrine.furniture.filter(f=>f.itemKey==='candleTableFurniture').length,2);
+assert.equal(shrine.furniture.filter(f=>f.itemKey==='tableLongFurniture').length,1);
+assert.deepEqual(shrine.furniture.find(f=>f.itemKey==='rugFurniture').patternOverrides,
+  temple.furniture.find(f=>f.itemKey==='rugFurniture').patternOverrides);
+const shrineGridContext={window:{}};
+vm.runInNewContext(read('docs/js/interior-furniture-grid.js'),shrineGridContext);
+const shrineGrid=shrineGridContext.window.InteriorFurnitureGrid;
+const shrineFloor=new Set(shrine.floor.map(pair=>pair.join(',')));
+for(const f of shrine.furniture) assert.ok(shrineGrid.occupiedTiles(f).every(pair=>shrineFloor.has(pair.join(','))),f.id+' stays on shrine floor');
+const shrineBlocked=new Set(shrineGrid.mergedColliders(shrine).colliders.map(pair=>pair.join(',')));
+const shrineQueue=[[down.spawnCol,down.spawnRow]], shrineReached=new Set([shrineQueue[0].join(',')]);
+assert.ok(!shrineBlocked.has(shrineQueue[0].join(',')));
+for(let i=0;i<shrineQueue.length;i++){
+  const [c,r]=shrineQueue[i];
+  for(const pair of [[c+1,r],[c-1,r],[c,r+1],[c,r-1]]){
+    const key=pair.join(',');
+    if(shrineFloor.has(key)&&!shrineBlocked.has(key)&&!shrineReached.has(key)){
+      shrineReached.add(key);shrineQueue.push(pair);
+    }
+  }
+}
+assert.equal(shrineReached.size,[...shrineFloor].filter(key=>!shrineBlocked.has(key)).length,'all unoccupied floor remains connected');
+assert.ok(shrineReached.has(up.tiles[0].join(','))&&shrineReached.has('6,7'),'ladder and altar approach remain accessible');
+const templeRootRadii=temple.surfaceGrowth.filter(layer=>layer.kind==='roots').map(layer=>layer.radius*.7);
+const floorRoots=shrine.surfaceGrowth.filter(layer=>layer.target==='floors');
+const wallRoots=shrine.surfaceGrowth.filter(layer=>layer.target==='walls');
+assert.equal(floorRoots.length,2);
+assert.equal(wallRoots.length,3);
+for(const layer of shrine.surfaceGrowth){
+  assert.equal(layer.kind,'roots');
+  assert.ok(templeRootRadii.some(radius=>Math.abs(layer.radius-radius)<1e-9),'exactly 70% of a temple root radius');
+  assert.equal(layer.density,1);
+  assert.ok(layer.count>=64&&layer.strandLimit===80);
+}
+for(const layer of floorRoots){
+  assert.equal(layer.perSurface,false,'floor density is budgeted across the entire room, not each tile');
+  assert.equal(layer.style,'natural');
+  assert.ok(2*layer.radius+layer.offset+layer.inset>0&&2*layer.radius+layer.offset+layer.inset<.08,'nominal exposed root height stays shallow');
+}
+assert.ok(wallRoots.every(layer=>layer.shrinkwrapFinal&&layer.inset<0),'wall roots nest into the finished brick geometry');
+
 const immutableSha = require('node:crypto').createHash('sha256').update(read('docs/tools/debris-ifier/debrisifier-v50-source.js')).digest('hex');
 assert.equal(immutableSha, '038a5d54c66b0ae2a9ceeb66967b9e5c32b616040f40b503eec59d5331885f40');
 console.log('Furniture puzzle authoring and outdoor ruin integration audit passed.');
