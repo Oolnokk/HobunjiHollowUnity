@@ -656,14 +656,20 @@
   // not mistake a 100-percent position for 100 world units. Only holder XYZ
   // are converted; angles, scale, grip, elbows and mouth-relative data are not.
   const LEGACY_ANIMATION_KINDS = new Set(['hobunji_attack_animation','hobunji_held_action_animation']);
-  function migrateLegacyAnimation(animation, calibration) {
+  function migrateLegacyAnimation(animation, calibration, { reauthorBounds = false } = {}) {
     if (!validCalibration(calibration) || !animation || animation.translationSpace ||
         !LEGACY_ANIMATION_KINDS.has(animation.kind) || (animation.version ?? 1) !== 1 ||
         animation.headRelative || animation.poses?.neutral?.headRelative) return null;
     const poses = {};
+    // Explicit authoring migration (rather than lossless compatibility import)
+    // emits bounded grip coordinates suitable for the new animation format.
+    const overrides = animation.actionId === 'light_idle' ? {y:-100} : null;
+    const convert = pose => reauthorBounds
+      ? clampAuthoredGripPose(pose,calibration,overrides)?.percent
+      : legacyPoseToOrbitPercent(pose,calibration);
     for (const [phase, pose] of Object.entries(animation.poses || {})) {
       if (pose?.headRelative) return null;
-      const percent = legacyPoseToOrbitPercent(pose, calibration);
+      const percent = convert(pose);
       if (!percent) return null; // Require fully resolved channels, not sparse legacy templates.
       poses[phase] = { ...clone(pose), ...percent };
     }
@@ -673,7 +679,7 @@
       sourceKind:animation.kind, sourceVersion:animation.version ?? 1,
       translationSpace:calibration.space, migrationCalibration:clone(calibration), poses };
     if (animation.returnNeutral != null) {
-      const percent = !animation.returnNeutral.headRelative && legacyPoseToOrbitPercent(animation.returnNeutral,calibration);
+      const percent = !animation.returnNeutral.headRelative && convert(animation.returnNeutral);
       if (!percent) return null;
       draft.returnNeutral = { ...clone(animation.returnNeutral), ...percent }; // Do not leak a legacy return endpoint into normalized data.
     }
