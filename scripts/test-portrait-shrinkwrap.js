@@ -123,7 +123,7 @@ assert.equal(G.FIT_PATH,'config/overwear-shoulder-wrap-fit.json');
 assert.equal(JSON.parse(fs.readFileSync('docs/config/overwear-shoulder-wrap-fit.json','utf8')).schema,G.normalizeFitConfig(null).schema);
 assert.match(fs.readFileSync('docs/js/local-db-overrides.js','utf8'),/id: 'overwearShoulderWrapFit'.*repoPath: 'config\/overwear-shoulder-wrap-fit\.json'/);
 assert.equal(typeof G.previewShoulderWrapMask,'function','the fitter previews the exact game mask');
-assert.match(occ,/const layers=Object\.keys\(faces\)\.filter\(layer=>gateOpen\(layer,mesh\)\)/,'each layer is gated on its own');
+assert.match(occ,/Object\.keys\(faces\)\.filter\(layer=>gateOpen\(layer,mesh\)\)/,'legacy stencil layers retain their independent gate');
 assert.match(occ,/return angle==null\|\|angleInSectors\(angle,sectors\)/,'unknown grip keeps the mask');
 assert.match(occ,/portraitGripAngle\(grip\.x-shoulder\.x,grip\.y-shoulder\.y/,'grip direction in front-artwork space');
 assert.match(fs.readFileSync('docs/js/procedural-hand-attachments.js','utf8'),/overwearOcclusion\?\.attach\(mesh, overwearGateHand\(side\)\)/,'hands tell the mask their side, grip and shoulder');
@@ -179,6 +179,7 @@ assert.equal(G.outlineIntersects(edited,.5,.5,.9,.5),false,'erased right boundar
 assert.equal(G.outlineIntersects(edited,.5,.5,.1,.5),true,'left boundary is independent');
 assert.equal(G.outlineIntersects(G.decodeOutline([]),.5,.5,.9,.5),false,'erase all remains explicitly disabled');
 assert.deepEqual(plain(G.cleanFit({outline:[]})).outline,[]);
+assert.deepEqual(plain(G.cleanFit({outline:[0,1],outlineOpening:[2,3]})).outlineOpening,[2,3],'erased edge survives save/load');
 assert.equal(G.cleanOutline([20,3,21,4]),null,'reject overlapping runs');
 assert.equal(G.cleanOutline([n*n,1]),null,'reject out-of-range runs');
 }
