@@ -94,7 +94,7 @@
   }
   function outlineIntersects(bits,x0,y0,x1,y1){
     // Clip to the portrait grid before traversing; never walk off-canvas or allocate per frame.
-    if(!bits||![x0,y0,x1,y1].every(Number.isFinite))return false;
+    if(!bits||!Number.isFinite(x0)||!Number.isFinite(y0)||!Number.isFinite(x1)||!Number.isFinite(y1))return false;
     const n=OUTLINE_SIZE,dx=x1-x0,dy=y1-y0;
     if(Math.hypot(dx,dy)<1e-8)return false;
     let lo=0,hi=1;
@@ -126,7 +126,8 @@
     const sectors=cleanSectors(raw.sectors);
     if(sectors)fit.sectors=sectors; // Present (even empty) = gated; absent = always masked.
     const outline=cleanOutline(raw.outline);if(outline)fit.outline=outline; // Empty array explicitly disables all crossings.
-    return FIT_KEYS.some(k=>fit[k]!==IDENTITY_FIT[k])||sectors||outline?fit:null;
+    else if(raw.outlineAuto===true)fit.outlineAuto=true; // Explicit automatic mode can override a generic inherited edited boundary.
+    return FIT_KEYS.some(k=>fit[k]!==IDENTITY_FIT[k])||sectors||outline||fit.outlineAuto?fit:null;
   }
   function normalizeFitConfig(raw){
     const fits={};
@@ -391,7 +392,7 @@
       // One mask per layer (overwear, pauldron), so the grip-depth gate can switch each on and off on its own.
       async function bakeLayer(layer){
         const explicitRear=!!data.backCanvas; // A silhouette rear uses the same source orientation as the front.
-        const [front,rear]=await Promise.all([bake('front',layer),explicitRear?bake('behind',layer):null]);
+        const [front,rear]=await Promise.all([layer==='overwear'?frontOverwear():bake('front',layer),explicitRear?bake('behind',layer):null]);
         if(disposed||token!==generation)return null;
         const fit=layer==='pauldron'&&wrapMode?fitFor(nextProfile,data):null; // Per-overwear placement of the shoulder wrap.
         const frontFit=fitCanvas(front,fit),rearFit=rear?fitCanvas(rear,fit):null;
@@ -399,9 +400,11 @@
         if(layer==='pauldron'&&mirrored())for(const side of ['front','back'])if(out[side])out[side+'Mirror']=mirrorFace(out[side]);
         return out.front||out.back?out:null;
       }
+      let frontOverwearPromise=null; // Share the actual garment bake with the optional full-overwear stencil layer.
+      const frontOverwear=()=>frontOverwearPromise||=(bake('front','overwear'));
       try{
         const layers=[maskLayers.overwear&&hasOverwear(nextProfile)?'overwear':null,maskLayers.pauldron&&maskPauldron(nextProfile)?'pauldron':null].filter(Boolean);
-        const auto=hasOverwear(nextProfile)?bake('front','overwear').then(outlineFromCanvas).catch(()=>null):Promise.resolve(null);
+        const auto=hasOverwear(nextProfile)?frontOverwear().then(outlineFromCanvas).catch(()=>null):Promise.resolve(null);
         const [baked,generated]=await Promise.all([Promise.all(layers.map(bakeLayer)),auto]);
         if(disposed||token!==generation){for(const set of baked)disposeLayer(set);return false;}
         automaticOutline=generated;
@@ -533,7 +536,7 @@
       if(!gate.enabled)return true;
       const sample=gripAngle(mesh),sectors=bakedFit?.sectors;
       if(sample?.hit!=null)return sample.hit;
-      if(bakedFit?.outline)return false; // An authored outline requires a known intersection, including an erased outline.
+      if(bakedFit?.outline||automaticOutline)return false; // An available outline requires a known intersection, including an erased outline.
       if(!sectors)return true; // Legacy fallback only if automatic generation was unavailable.
       if(!sectors.length)return false;
       const angle=sample?.angle;return angle==null||angleInSectors(angle,sectors);
