@@ -132,7 +132,7 @@
     const previous=paint.last;paint.last=i;
     edit(f=>{
       const sectors=sectorsOf(f);
-      const on=Array.from({length:SLICES},(_,s)=>!!sectors&&sliceOn(sectors,s));
+      const on=Array.from({length:SLICES},(_,s)=>sliceOn(sectors,s)); // Ungated means every slice is initially enabled.
       if(previous!=null){const delta=((i-previous+SLICES*1.5)%SLICES)-SLICES/2;for(let j=0;j<Math.abs(delta);j++)on[(previous+Math.sign(delta)*j+SLICES)%SLICES]=paint.value;}
       on[i]=paint.value;f.sectors=slicesToSectors(on);
     },true);
@@ -141,7 +141,7 @@
     if(!initialized||!isOverwear())return;
     const i=sliceAt(e);if(i<0)return;
     const sectors=sectorsOf(current());
-    paint={value:!(sectors&&sliceOn(sectors,i))};pie.setPointerCapture(e.pointerId);applySlice(i);e.preventDefault();
+    paint={value:!sliceOn(sectors,i)};pie.setPointerCapture(e.pointerId);applySlice(i);e.preventDefault();
   });
   pie.addEventListener('pointermove',e=>{if(paint)applySlice(sliceAt(e));});
   const stop=()=>{paint=null;};pie.addEventListener('pointerup',stop);pie.addEventListener('pointercancel',stop);
@@ -175,11 +175,11 @@
       }
       rig.setSideIdle(side,p); // Shared shoulder solver aims the real Kenkari wing at each target.
     }
-    $('swmMotionStatus').textContent='Playing: '+style.replace(/-/g,' ');
+    const status='Playing: '+style.replace(/-/g,' ');if($('swmMotionStatus').textContent!==status)$('swmMotionStatus').textContent=status;
   }
   function syncMotion(){
     const c=ctx(),rig=c.rig?.userData?.proceduralHandRig;
-    const desired=initialized&&isOverwear()&&['kenkari','rakakoan'].includes(c.species)&&$('swmMotion').value!=='idle'?rig:null;
+    const desired=initialized&&isOverwear()&&['kenkari','rakakoan'].includes(c.species)&&$('swmMotion').value!=='idle'?(rig||null):null;
     if(desired===motionRig)return;
     motionRig?.setPoseProvider?.(motionOwner,null);
     motionRig=desired||null;
@@ -192,7 +192,7 @@
   new ResizeObserver(drawPie).observe(stage);
   $('swmAllOn').onclick=()=>edit(f=>{f.sectors=[[0,360]];},true);
   $('swmAllOff').onclick=()=>edit(f=>{f.sectors=[];},true);
-  $('swmNoGate').onclick=()=>edit(f=>{delete f.sectors;},true);
+  $('swmNoGate').onclick=()=>edit(f=>{f.sectors=[[0,360]];},true); // Explicit always-on overrides a more general inherited gate.
 
   // ---- Buttons ----
   $('swmReset').onclick=()=>{const k=key();if(!k)return;delete config.fits[k];persist();push();refresh();schedulePreview();note('Reset '+k+'.');};
