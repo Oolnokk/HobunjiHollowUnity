@@ -277,6 +277,11 @@ while the fields are built on the CPU; it comes back only if the build moves to 
 camera side exactly like the torso curve (`bendSign`), applies the same uv transform as the shader (portrait flip,
 rear mirror) and re-reads the live settings, so tuning needs no rebuild. Unit-tested to match the shader formula.
 
+**Animal amount multiplier.** Visual review showed animal cards rising about 4x less than humanoid portraits under the
+same settings (their small outlined cells sit under an image-height falloff). Cards now carry `cardScale` (default 4,
+0-12, `HobunjiPortraitInflation.setParams({cardScale})`) which multiplies the shared amount only; authored `add` is
+never multiplied. Edge-on, the card's lens shape is now clearly thick instead of a sliver.
+
 Not done yet: WebGPU path untested (TSL port written for portraits and cards; the pants garment's TSL skin overrides `positionNode`, so pants need their own TSL port); hostiles and any animal whose head rig replaces the cards; rear inflation for pants; sampler audit.
 
 ## 7. Phases

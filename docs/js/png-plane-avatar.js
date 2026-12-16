@@ -1839,8 +1839,8 @@
     const frontGeo = new THREE.PlaneGeometry(modelWidth, modelHeight, inflationSegments, inflationSegments);
     const backGeo  = frontGeo.clone();
     if (inflationSegments > 1) { // Both cards face away from each other with their own +z: the rear is not mirrored depth. Body sprite: shared uniform settings.
-      inflation.attachMaterial(THREE, frontMat, { height: modelHeight, side: 0, sign: 1 });
-      inflation.attachMaterial(THREE, backMat, { height: modelHeight, side: 1, sign: 1 });
+      inflation.attachMaterial(THREE, frontMat, { height: modelHeight, side: 0, sign: 1, card: true });
+      inflation.attachMaterial(THREE, backMat, { height: modelHeight, side: 1, sign: 1, card: true });
     }
 
     const frontMesh = new THREE.Mesh(frontGeo, frontMat);

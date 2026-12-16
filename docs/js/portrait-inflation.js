@@ -32,6 +32,7 @@
   // Lab "uniform" source defaults (Whole-body settings): amount = front*scale of portrait height.
   const DEFAULTS = Object.freeze({
     enabled: false, front: 0.1, rear: 0.1, scale: 3, seam: 0.2, seamLevel: 1, falloff: 40, falloffScale: 3, quilt: true,
+    cardScale: 4, // Animal cards: their outlined cells are small next to the image-height falloff, so the same settings rise about 4x less than on a humanoid portrait (measured, docs/architecture/portrait-inflation.md).
   });
   const params = { ...DEFAULTS };
   const stats = { portraits: 0, materials: 0, builds: 0, untraced: 0, garments: 0, cards: 0, samples: 0, lastBuildMs: 0, lastBuildPixels: 0, totalBuildMs: 0 };
@@ -226,7 +227,7 @@
     const rows = new Float32Array(256 * 4), base = state.side ? params.rear : params.front;
     for (let id = 0; id < 256; id++) {
       const traced = id > 0 && id <= state.keys.length, k = traced ? state.keys[id - 1] : (state.defaultKey || null), e = effective(k, traced ? state.kinds[id - 1] : (state.defaultKind || 'flat')); // Untraced pixels (pants, animal cards) use the owner's default.
-      rows[id * 4] = state.height * (base * e.scale + e.add);
+      rows[id * 4] = state.height * (base * e.scale * (state.card ? params.cardScale : 1) + e.add); // `add` is authored per sprite and is never multiplied.
       rows[id * 4 + 1] = params.quilt ? clamp(params.seam * e.seam, 0, 1) : 1;
       rows[id * 4 + 2] = Math.max(1, params.falloff * e.falloff * state.imgH / 200);
     }
@@ -405,7 +406,7 @@
   // One material (pants garment, animal card): opts {height, side, sign, early, defaultKind, defaultKey}.
   function attachMaterial(THREE, material, opts = {}) {
     if (!THREE?.DataTexture || !THREE.DataUtils || !material || !(Number(opts.height) > 0)) return false;
-    const state = { side: opts.side ? 1 : 0, sign: opts.sign, early: !!opts.early, defaultKind: opts.defaultKind || 'flat', defaultKey: opts.defaultKey || null,
+    const state = { side: opts.side ? 1 : 0, sign: opts.sign, early: !!opts.early, card: !!opts.card, defaultKind: opts.defaultKind || 'flat', defaultKey: opts.defaultKey || null,
       height: Number(opts.height), texture: null, traceKey: -2, imgW: 0, imgH: 0, keys: [], kinds: [] };
     stateByMaterial.set(material, state);
     patchMaterial(THREE, material, state);
@@ -427,7 +428,7 @@
   }
   function setParams(next = {}) {
     if ('enabled' in next) params.enabled = next.enabled === true;
-    for (const [key, lo, hi] of [['front', 0, 0.35], ['rear', 0, 0.35], ['scale', 0, 3], ['seam', 0, 1], ['seamLevel', 0, 2], ['falloff', 2, 80], ['falloffScale', 0.25, 3]]) {
+    for (const [key, lo, hi] of [['front', 0, 0.35], ['rear', 0, 0.35], ['scale', 0, 3], ['seam', 0, 1], ['seamLevel', 0, 2], ['falloff', 2, 80], ['falloffScale', 0.25, 3], ['cardScale', 0, 12]]) {
       if (Number.isFinite(Number(next[key]))) params[key] = clamp(Number(next[key]), lo, hi);
     }
     if ('quilt' in next) params.quilt = next.quilt !== false;
@@ -443,7 +444,7 @@
 
   global.HobunjiPortraitInflation = Object.freeze({
     DEFAULTS, GLSL, attach, setParams, getParams: () => ({ ...params }), buildFields, depthFor, values,
-    offsetZ, addWorldOffset, stateKey, surfaceGridOf: material => { const st = stateByMaterial.get(material); return st ? surfaceGrid(st) : null; }, attachMaterial, planeSegments: () => (params.enabled ? 14 : 1), traceFor, noteTrace, setSpriteInflation, registerCosmeticJson, effective, isExpression, tableFor,
+    offsetZ, addWorldOffset, stateKey, surfaceGridOf: material => { const st = stateByMaterial.get(material); return st ? surfaceGrid(st) : null; }, rowsFor, attachMaterial, planeSegments: () => (params.enabled ? 14 : 1), traceFor, noteTrace, setSpriteInflation, registerCosmeticJson, effective, isExpression, tableFor,
     stateOf: material => stateByMaterial.get(material) || null,
     debug: () => ({ ...params, ...stats, overrides: overrides.size }),
   });

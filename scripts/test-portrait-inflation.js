@@ -117,3 +117,20 @@ console.log('portrait inflation: item data registration passed');
   void ctx2;
   console.log('portrait inflation: sampler copy matches the drawn surface');
 }
+
+// Animal cards multiply the shared amount (not the authored additive).
+{
+  const c3 = { console, performance, URLSearchParams, Math, Float32Array, Uint8Array, Uint16Array, Int32Array, Uint8ClampedArray, WeakMap, WeakSet, Map, Number, JSON, String, Array, Object, Error, Promise };
+  c3.globalThis = c3; c3.window = c3; vm.createContext(c3);
+  vm.runInContext(fs.readFileSync(__dirname + '/../docs/js/portrait-inflation.js', 'utf8'), c3);
+  const K = c3.HobunjiPortraitInflation;
+  assert.equal(K.getParams().cardScale, 4);
+  assert.equal(K.setParams({ cardScale: 99 }).cardScale, 12, 'clamped');
+  assert.equal(K.setParams({ cardScale: 2 }).cardScale, 2);
+  const rows = K.rowsFor({ side: 0, height: 1, card: true, keys: [], kinds: [], imgH: 200 }), body = K.rowsFor({ side: 0, height: 1, keys: [], kinds: [], imgH: 200 });
+  assert.ok(Math.abs(rows[0] - 2 * body[0]) < 1e-9, 'card amount is cardScale x the body amount');
+  K.setSpriteInflation('furry', { add: 0.05 });
+  const withAdd = K.rowsFor({ side: 0, height: 1, card: true, keys: ['furry.png'], kinds: ['flat'], imgH: 200 });
+  assert.ok(Math.abs(withAdd[4] - (rows[0] + 0.05)) < 1e-6, 'additive is not multiplied ' + withAdd[4] + ' ' + rows[0]);
+  console.log('portrait inflation: animal card multiplier passed');
+}
