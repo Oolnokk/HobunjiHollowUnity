@@ -186,6 +186,7 @@ for (const oldPose of [{x:0,y:0,z:0},{x:0.23,y:-0.4,z:0.61},{x:-0.85,y:1.4,z:-1.
 }
 const draftPose = {x:0.15,y:0.2,z:0.1,pitch:12,scale:1.3,elbows:{right:{x:0,y:-0.1,z:0.1}}};
 const originalAnimation = {version:1,kind:'hobunji_attack_animation',name:'migration example',
+  returnNeutral:{...draftPose,y:0.3},
   poses:{neutral:draftPose,windup:{...draftPose,x:0.5},strike:{...draftPose,z:0.7}}};
 const migrated = api.migrateLegacyAnimation(originalAnimation,calibration);
 assert.equal(migrated.translationSpace,api.ORBIT_PERCENT_SPACE);
@@ -199,6 +200,11 @@ assert.equal(api.migrateLegacyAnimation({...originalAnimation,poses:{...original
 const restored = api.restoreLegacyAnimation(plain(migrated));
 assert.equal(restored.kind,originalAnimation.kind);
 assert.equal(restored.version,1);
+equalPoint(restored.returnNeutral,originalAnimation.returnNeutral,'return endpoint round trip');
+assert.notEqual(migrated.returnNeutral.y,originalAnimation.returnNeutral.y);
+assert.notEqual(migrated.poses.neutral.elbows,draftPose.elbows,'draft nested metadata has independent ownership');
+assert.equal(api.restoreLegacyAnimation({...migrated,sourceKind:'unknown'}),null);
+assert.equal(api.migrateLegacyAnimation({...originalAnimation,version:3},calibration),null);
 for(const phase of ['neutral','windup','strike']) equalPoint(restored.poses[phase],originalAnimation.poses[phase],'draft export/import '+phase);
 assert.equal(api.restoreLegacyAnimation({...migrated,migrationCalibration:{...calibration,unitsPerPercent:0}}),null);
 assert.equal(api.legacyPoseToOrbitPercent({x:NaN,y:0,z:0},calibration),null);
