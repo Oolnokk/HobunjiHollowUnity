@@ -194,7 +194,7 @@
   $('liveDrag').checked = saved.liveDrag !== false;
 
   let blobUrl = null, staleUrls = [], timer = null, applying = false, again = false;
-  function persist() { try { localStorage.setItem(STORE, JSON.stringify({ species: E.species.value, gender: E.gender.value, overwear: E.overwear.value, pauldron: E.pauldron.value, torso: E.torso.value, shape: { ...S }, useShaped: $('useShaped').checked, liveDrag: $('liveDrag').checked, animate: $('animate').checked, portraitPts, outlines: outlinesOn })); } catch {} }
+  function persist() { try { localStorage.setItem(STORE, JSON.stringify({ species: E.species.value, gender: E.gender.value, overwear: E.overwear.value, pauldron: E.pauldron.value, torso: E.torso.value, shape: { ...S }, useShaped: $('useShaped').checked, liveDrag: $('liveDrag').checked, animate: $('animate').checked, portraitPts, attachOn: $('attachOn').checked, outlines: outlinesOn })); } catch {} }
   function scheduleApply(committed) {
     clearTimeout(timer);
     if (!committed && !$('liveDrag').checked) { updateReadout(); return; }
@@ -247,6 +247,7 @@
       if (mesh.geometry.index) g.setIndex(mesh.geometry.index);
       ov = new THREE.Mesh(g, highlightMat()); ov.name = 'ParrotWingAttachHighlight'; ov.userData = { wingShaperOverlay: true, count: pos.count, key: '' };
       ov.raycast = () => {}; ov.frustumCulled = false; ov.renderOrder = 5; mesh.add(ov);
+      ov.onBeforeRender = () => window.ParrotWingAttach?.applyTo(mesh); ov.onAfterRender = () => window.ParrotWingAttach?.restoreFor(mesh); // The twin follows the shrinkwrapped wing.
     }
     const key = area.c.join(',') + '|' + area.r + '|' + pos.version;
     ov.visible = true;
@@ -259,8 +260,19 @@
     }
     ov.geometry.attributes.aw.needsUpdate = true;
   }
+  // Shrinkwrap (js/parrot-wing-attach.js): pins the wing mark to the same-side portrait point; the rest keeps following the hand.
+  const handSide = o => { for (let p = o; p; p = p.parent) { if (/^left_hand/.test(p.name)) return 'left'; if (/^right_hand/.test(p.name)) return 'right'; } return null; };
+  const attachOpts = {
+    config: () => ($('attachOn').checked && S.attach ? { enabled: true, center: S.attach.c, r: S.attach.r } : null),
+    target: (side, centreWorld, T) => {
+      const p = portraitPts[side === 'left' ? 'L' : side === 'right' ? 'R' : ''], rig = three.rigRoot; if (!p || !rig) return null;
+      const { W, H, ratio } = portraitDims(), z = $('pinDepth').checked ? .02 : rig.worldToLocal(centreWorld.clone()).z;
+      return rig.localToWorld(new T.Vector3(-W / 2 + (p.x / 200) * W, H * (0.5 + ratio - p.y / 200), z));
+    },
+  };
+  function installAttach(mesh) { if (window.ParrotWingAttach) window.ParrotWingAttach.install(THREE, mesh, handSide(mesh), attachOpts); }
   let overlayTick = 0; tickHook = () => tickOverlays();
-  function tickOverlays(force) { if (!force && ++overlayTick % 10) return; for (const m of parrotMeshes()) updateOverlay(m); updateCutEdges(); }
+  function tickOverlays(force) { if (!force && ++overlayTick % 10) return; for (const m of parrotMeshes()) { installAttach(m); updateOverlay(m); } updateCutEdges(); }
   const raycaster = new THREE.Raycaster();
   const portraitDims = () => { const m = three.avatarModel, W = Number(m?.userData.portraitModelWidth) || .9; return { W, H: Number(m?.userData.portraitModelHeight) || W, ratio: Number(m?.userData.portraitVerticalPlacementRatio) || 0 }; };
   function pickPortrait(e, side) {
@@ -344,6 +356,7 @@
   $('clearMark').addEventListener('click', () => { S.attach = null; persist(); tickOverlays(true); updateAttachReadout(); scheduleApply(true); });
   $('snapCut').addEventListener('click', () => { const k = $('markTarget').value, e = cutInfo.edges.find(x => x.side === k); if (!e) { status('No cut edge for that side (pick arm L or R, with an overwear that has an arm cut).'); return; } portraitPts[k] = { x: +e.centroid.x.toFixed(2), y: +e.centroid.y.toFixed(2), r: +$('portR').value }; persist(); updateCutEdges(true); updateAttachReadout(); });
   $('clearPortrait').addEventListener('click', () => { delete portraitPts.L; delete portraitPts.R; persist(); updateCutEdges(true); updateAttachReadout(); });
+  $('attachOn').checked = saved.attachOn === true; $('attachOn').addEventListener('change', persist); $('pinDepth').addEventListener('change', persist);
   $('markMode').addEventListener('change', () => { canvas.style.cursor = $('markMode').checked ? 'crosshair' : ''; });
 
   // ---------- hand animation: off = a zero free-hand pose from the game's own override registry ----------
@@ -384,5 +397,5 @@
   updateReadout();
   await rebuild();
   await applyNow(); // Swap the shaped wing in once the first rig exists (live rigs subscribe to the profile).
-  window.ParrotWingShaperTool = { S, portraitPts, pickPortrait, tickOverlays, pickMark, cutInfo, parrotMeshes, get pipeline() { return pipeline; }, three, applyNow, frameWing, frameAvatar, get blobUrl() { return blobUrl; } }; // Handle for headless checks.
+  window.ParrotWingShaperTool = { S, attachOpts, portraitPts, pickPortrait, tickOverlays, pickMark, cutInfo, parrotMeshes, get pipeline() { return pipeline; }, three, applyNow, frameWing, frameAvatar, get blobUrl() { return blobUrl; } }; // Handle for headless checks.
 })();

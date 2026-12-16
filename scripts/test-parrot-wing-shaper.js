@@ -67,3 +67,5 @@ console.log('parrot wing shaper OK');
 // The arm cutoff cap is exposed as an attachment edge (checked in the browser by the shaper tool; here the contract exists).
 const armMask = fs.readFileSync(path.join(__dirname, '..', 'docs/js/portrait-arm-cloud-mask.js'), 'utf8');
 assert(/cutEdgesFor/.test(armMask) && /describeCutEdge/.test(armMask) && /hobunjiArmCutEdge/.test(armMask), 'PortraitArmCloudMask exposes cutEdgesFor');
+const attachSrc = fs.readFileSync(path.join(__dirname, '..', 'docs/js/parrot-wing-attach.js'), 'utf8');
+assert(/onBeforeRender/.test(attachSrc) && /onAfterRender/.test(attachSrc) && /ParrotWingAttach = \{ install, uninstall/.test(attachSrc), 'ParrotWingAttach installs per-mesh render hooks (apply before upload, restore after)');
