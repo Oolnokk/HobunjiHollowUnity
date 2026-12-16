@@ -269,6 +269,17 @@ canvas{display:block;width:100%;height:100%}
         <span class="pill" id="editPhasePill">editing: Windup</span>
       </div>
       <div id="activePosePanel"></div>
+      <details class="advancedDetails" id="orbitPercentDraftPanel">
+        <summary>Orbit-percent authoring (migration preview)</summary>
+        <div class="help">Signed XYZ percentages of the shoulder-midpoint radius, with no 100% limit. Select male Mao'ao for the reference. These inputs edit the same pose as the existing controls. Normal animation exports and gameplay still use the legacy format; the separate draft export is for the upcoming runtime migration.</div>
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          <label class="field" style="flex:1;min-width:72px">X (%)<input id="orbitDraftX" type="number" step="any" disabled></label>
+          <label class="field" style="flex:1;min-width:72px">Y (%)<input id="orbitDraftY" type="number" step="any" disabled></label>
+          <label class="field" style="flex:1;min-width:72px">Z (%)<input id="orbitDraftZ" type="number" step="any" disabled></label>
+        </div>
+        <div class="help" id="orbitDraftStatus" role="status">Waiting for reference geometry.</div>
+        <button type="button" class="secondary" id="orbitDraftExport" disabled>Export orbit-percent draft</button>
+      </details>
       <div class="help"><b>These fields move the tool.</b> Tool X/Y/Z position translates the held item; Tool X/Y/Z rotation rotates that item. Character Y rotation turns the whole character. Selecting a pose freezes the viewport on that exact key pose, and the sliders + 3D gizmo edit the same pose.</div>
     </div>
 
@@ -364,7 +375,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/hat-overflow-plane.js?v=20261212rearCoordinate1"></script>
 <script src="../../js/character-spine.js?v=20261126neckBlendConsolidate3"></script>
 <script src="../../js/png-plane-avatar.js?v=20261212overwearHand1"></script>
-<script src="../../js/species-pose-scaling.js?v=20261213hrefrad1"></script>
+<script src="../../js/species-pose-scaling.js?v=20261215orbitPct1"></script>
 <script src="../../js/character-dimensions.js?v=20261126neckAudit2"></script>
 <!-- Feet + pants for the preview: the SAME procedural leg handle and pants garment the game uses, so body sink bends the real legs. -->
 <script src="../../js/leg-bones.js?v=20261013hb53d07e"></script>
@@ -1117,6 +1128,7 @@ async function rebuildAvatar(speciesId, gender) {
   await attachPreviewLegs({ speciesId, gender, profile, frontCanvas, w, h, size });
   logDebug(`Avatar rebuilt: ${speciesId}/${gender} (prism ${w.toFixed(2)}x${h.toFixed(2)}, orbit ×${(() => { const a = window.HobunjiSpeciesPoseScale?.axesForPose?.(currentPoseOrbitScale, currentArmLength) || { x: currentPoseOrbitScale, y: 1, z: currentPoseOrbitScale }; return a.x === a.z && a.y === a.x ? a.x.toFixed(5) : `${a.x.toFixed(5)}/${a.y.toFixed(5)}/${a.z.toFixed(5)} (x/y/z)`; })()}, arm ${currentArmLength.toFixed(3)}, centroidY ${currentPoseCentroidY.toFixed(3)}, base at ${toolBase.position.x.toFixed(2)}/${baseAttachY.toFixed(2)}${toolMirrored ? ', mirrored' : ''})`);
   refreshPreviewDebug();
+  syncOrbitPercentDraftPanel(); // The canonical hand anchor may have changed on avatar rebuild.
 }
 
 const SPECIES_LIST = [
@@ -1822,6 +1834,7 @@ function syncPosePanelFromState(phase = editPhase) {
     slider.value = v;
     $(`pose_${f.key}_val`).textContent = f.angle ? `${v.toFixed(0)}°` : f.percent ? `${v.toFixed(1)}%` : v.toFixed(2);
   }
+  syncOrbitPercentDraftPanel(); // Gizmo edits and Undo/Redo update the percentage readback with the ordinary pose fields.
   const freeHand = anim.poses[editPhase].rightHand || {};
   const enabled = $('poseFreeRightHandEnabled');
   if (enabled) enabled.checked = freeHand.enabled === true;
@@ -3280,8 +3293,81 @@ $('scrub').addEventListener('input', () => {
 });
 
 // ── Import / export ──────────────────────────────────────────────────────
+
+function orbitDraftCalibration() {
+  // Use the *standing* raw anchor, not the current scrub/stance sink, and
+  // capture the side actually being authored. Head and independent offhand
+  // frames have different semantics and are deliberately not migrated here.
+  if (!avatarModel || currentSpeciesId !== 'mao-ao' || currentGender !== 'male' ||
+      $('avatarSpecies').value !== 'mao-ao' || $('avatarGender').value !== 'male' ||
+      anim?.headRelative || offhandAuthoringBase) return null;
+  const api = window.HobunjiSpeciesPoseScale;
+  const rigY = Number(characterBodyScaleRoot.scale.y);
+  if (!(rigY > 0) || !(toolBaseRestY > 0)) return null;
+  const anchor = { x:toolBaseSideX(), y:toolBaseRestY/rigY, z:0 }; // The actual scanned male Mao'ao hand base, in the legacy pose frame.
+  return api?.captureLegacyMaoCalibration?.(anchor, {
+    cx:0, cy:currentPoseCentroidY, cz:0, floorY:0, baseY:anchor.y,
+    speciesId:'mao-ao', gender:'male', modelHeight:currentAvatarModelHeight,
+    armLength:currentArmLength, poseOrbitScale:currentPoseOrbitScale,
+  }) || null;
+}
+function syncOrbitPercentDraftPanel() {
+  const panel = $('orbitPercentDraftPanel');
+  if (!panel?.open) return; // Closed migration UI adds no pose-edit or playback work.
+  const api = window.HobunjiSpeciesPoseScale;
+  const calibration = orbitDraftCalibration();
+  const percent = calibration && api.legacyPoseToOrbitPercent(anim.poses[editPhase], calibration);
+  for (const axis of ['x','y','z']) {
+    const input = $('orbitDraft'+axis.toUpperCase());
+    input.disabled = !percent;
+    input.value = percent ? percent[axis].toFixed(3) : '';
+  }
+  $('orbitDraftExport').disabled = !percent;
+  $('orbitDraftStatus').textContent = percent
+    ? 'Standing Mao\'ao reference · '+(100*calibration.unitsPerPercent).toFixed(5)+' legacy units per radius · '+editPhase
+    : 'Select a built male Mao\'ao avatar and a hand-relative mainhand pose. Mouth-relative and independent offhand poses are excluded.';
+}
+function editOrbitDraftAxis(axis) {
+  const input = $('orbitDraft'+axis.toUpperCase());
+  const calibration = orbitDraftCalibration();
+  const api = window.HobunjiSpeciesPoseScale;
+  const pose = anim.poses[editPhase]; // Only the selected phase is edited.
+  const percent = calibration && api.legacyPoseToOrbitPercent(pose, calibration);
+  if (!percent || input.value.trim() === '' || !Number.isFinite(Number(input.value))) {
+    syncOrbitPercentDraftPanel();
+    return;
+  }
+  percent[axis] = Number(input.value);
+  const legacy = api.orbitPercentToLegacyPose(percent, calibration);
+  if (!legacy) { syncOrbitPercentDraftPanel(); return; }
+  pose[axis] = legacy[axis]; // Leave the other channels, rotations, grip metadata and phase timing unchanged.
+  focusPreviewOnPhase(editPhase);
+  applyPoseToRig(pose);
+  syncPosePanelFromState(editPhase);
+  refreshJsonView();
+}
+function exportOrbitPercentDraft() {
+  const calibration = orbitDraftCalibration();
+  const api = window.HobunjiSpeciesPoseScale;
+  const draft = calibration && api.migrateLegacyAnimation(exportAnimObject(), calibration);
+  if (!draft) { logDebug('Orbit draft export unavailable: incomplete Mao reference or head-relative animation.'); return; }
+  const blob = new Blob([JSON.stringify(draft,null,2)], {type:'application/json'});
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = (anim.name || 'animation').replace(/[^a-zA-Z0-9_-]+/g,'_')+'_orbit_percent_draft.json';
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+  logDebug('Exported orbit-percent migration draft (not yet a gameplay animation): '+link.download);
+}
+
+$('orbitPercentDraftPanel').addEventListener('toggle', syncOrbitPercentDraftPanel);
+for (const axis of ['x','y','z']) {
+  $('orbitDraft'+axis.toUpperCase()).addEventListener('change', ()=>editOrbitDraftAxis(axis));
+}
+$('orbitDraftExport').addEventListener('click', exportOrbitPercentDraft);
 function refreshJsonView() {
   $('jsonView').value = JSON.stringify(exportAnimObject(), null, 2);
+  syncOrbitPercentDraftPanel();
 }
 function exportAnimObject() {
   const exported = {
@@ -3388,6 +3474,12 @@ $('loadFile').onchange = async () => {
 };
 function safeNum(v, fallback) { const n = Number(v); return Number.isFinite(n) ? n : fallback; }
 function loadAnimObject(data) {
+  if (data?.translationSpace || data?.kind === 'hobunji_orbit_percent_animation') {
+    // The migration draft carries its original calibration. Decode before
+    // the legacy authoring/history pipeline can read percentages as distances.
+    data = window.HobunjiSpeciesPoseScale?.restoreLegacyAnimation?.(data);
+    if (!data) throw new Error('Invalid or unsupported orbit-percent migration draft');
+  }
   const action = currentAction(); // Import replaces pose/timing for this Action; it never changes which gameplay action is selected.
   const actionSource = prepareTemplateForAction(action, actionStatsEntry(action));
   if (data.style && actionSource?.style && data.style !== actionSource.style) {
