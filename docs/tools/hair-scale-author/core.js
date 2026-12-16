@@ -112,12 +112,18 @@ window.HobunjiHairScaleCore=(function hairCore(){
     return values.reduce((s,v)=>s+v,0)/Math.max(1,values.length);
   }
   function editGroup(head,locks,palette,key,value,min,max){
+    if(!locks.length)return [];
     const baseline=groupValue(head,locks,palette,key),delta=key==='flow'?wrap(value-baseline):value-baseline;
+    // Use the intersection of canonical and reflected X limits for symmetric groups.
+    // Clamp a primary and its mirrored twin in the same coordinate system.
+    const reflect=-2*head.center[0]/head.width;
+    let lo=min,hi=max;
+    if(key==='x'&&locks.some(l=>l.twin)){lo=Math.max(min,reflect-max);hi=Math.min(max,reflect-min);if(lo>hi)throw Error('Head center cannot support this mirrored root range.');}
     return locks.map(l=>{
       const current=key==='rootU'||key==='rootV'?(l[key]??palette.find(s=>s.id===l.sprite)?.[key]??.5):mirroredValue(head,l,key);
       let next=key==='width'||key==='length'?current*value/Math.max(.01,baseline):current+delta;
-      next=key==='flow'?wrap(next):clamp(next,min,max);
-      if(l.twin&&key==='x')next=clamp(-next-2*head.center[0]/head.width,min,max);
+      next=key==='flow'?wrap(next):clamp(next,lo,hi);
+      if(l.twin&&key==='x')next=reflect-next;
       if(l.twin&&key==='flow')next=wrap(-next);
       return {...l,[key]:next};
     });
@@ -142,6 +148,20 @@ window.HobunjiHairScaleCore=(function hairCore(){
     const ids=new Set();
     for(const s of p.palette){if(!s||typeof s.id!=='string'||!s.id||ids.has(s.id)||typeof s.name!=='string'||!num(s.weight,0,100)||!num(s.rootU,0,1)||!num(s.rootV,0,1)||typeof s.image!=='string'||s.image.length>12000000||!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(s.image))throw Error('Invalid PNG sprite entry.');ids.add(s.id);}
     if(p.masks!=null&&(!p.masks||typeof p.masks!=='object'||Object.keys(p.masks).some(k=>!['1','-1'].includes(k)||typeof p.masks[k]!=='string'||p.masks[k].length!==MASK_SIZE*MASK_SIZE||/[^01]/.test(p.masks[k]))))throw Error('Invalid painted patch mask.');
+    if(p.groups!=null){
+      if(!Array.isArray(p.groups)||p.groups.length>LIMIT)throw Error('Invalid lock groups.');
+      const groupIds=new Set();
+      for(const g of p.groups){
+        if(!g||typeof g.id!=='string'||!g.id||g.id.length>128||groupIds.has(g.id)||typeof g.name!=='string'||!g.name.trim()||g.name.length>80)throw Error('Invalid lock group.');
+        groupIds.add(g.id);
+        if(g.settings!=null){
+          const ranges={width:[.01,5],length:[.01,5],lift:[-75,85],flow:[-180,180],offset:[0,3],rootU:[0,1],rootV:[0,1],jitter:[0,.9]};
+          if(typeof g.settings!=='object'||Array.isArray(g.settings)||Object.entries(g.settings).some(([key,v])=>!Object.hasOwn(ranges,key)||!num(v,...ranges[key])))throw Error('Invalid group settings.');
+        }
+      }
+      if(p.activeGroup!=null&&!groupIds.has(p.activeGroup))throw Error('Invalid active group.');
+      if(p.locks.some(l=>l?.group!=null&&!groupIds.has(l.group)))throw Error('Lock references a missing group.');
+    }
     if(p.stampTemplate!=null&&(!Array.isArray(p.stampTemplate)||p.stampTemplate.length>LIMIT))throw Error('Invalid stamp template.');
     if(p.stampIds!=null&&(!Array.isArray(p.stampIds)||p.stampIds.some(id=>!ids.has(id))))throw Error('Invalid stamp sprite selection.');
     for(const l of [...p.locks,...(p.stampTemplate||[])]){if(!l||(l.face!=null&&!facesFor(p.slot).includes(l.face))||!ids.has(l.sprite)||!num(l.x,-2,2)||!num(l.y,-2,2)||!num(l.width,.01,5)||!num(l.length,.01,5)||!num(l.lift,-75,85)||!num(l.flow,-180,180)||!num(l.offset,0,3)||typeof l.flip!=='boolean'||(l.group!=null&&(typeof l.group!=='string'||l.group.length>128))||(l.twin!=null&&typeof l.twin!=='boolean')||(l.rootU!=null&&!num(l.rootU,0,1))||(l.rootV!=null&&!num(l.rootV,0,1)))throw Error('Invalid lock transform.');}
