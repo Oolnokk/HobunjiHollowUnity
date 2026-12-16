@@ -18,7 +18,7 @@
     "js/combat/combat-hip-grip.js?v=20261214wildlifeMerge15",
     "js/combat/combat-hip-grip-pose.js?v=20261214wildlifeCpu20",
     "js/combat/combo-maneuvers.js?v=20261213comboBalance1",
-    "js/combat/combat-loadout.js?v=20261215hatchetPivot75",
+    "js/combat/combat-loadout.js?v=20261215authoredStances6",
     "js/combat/combat-progression.js?v=20261215reticleReach1",
     "js/combat/combat-attack-events.js?v=20261210conditionMasteries3",
     "js/combat/companion-offense.js?v=20261215animalBalanceAudit2",
