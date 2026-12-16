@@ -130,7 +130,7 @@ const fieldDefs=[['seed','Seed',0,4294967295,1],['spacing','Root spacing',.025,2
 function patchFields(){const el=$('patchFields');el.replaceChildren();for(const [key,label,min,max,step] of fieldDefs)number(el,label,settings[key],min,max,step,v=>settings[key]=key==='seed'?Math.round(v):v);}
 function headFields(){const el=$('headFields');el.replaceChildren();for(const [key,label] of [['width','Head width'],['height','Head height']])number(el,label,project.head[key],.05,5,.01,v=>{if(busy)return;checkpoint();project.head[key]=v;updateScalp();rebuild();});for(let i=0;i<3;i++)number(el,'Center '+['X','Y','Z'][i],project.head.center[i],-5,5,.01,v=>{if(busy)return;checkpoint();project.head.center[i]=v;updateScalp();rebuild();});}
 function paletteFields(){const el=$('palette');el.replaceChildren();for(const s of project.palette){const card=document.createElement('div');card.className='sprite';const im=new Image();im.src=atlas?.previews?.[s.id]||s.image;im.alt=s.name;im.title=activeProfile?'Body Color A preview':'Untinted source';const body=document.createElement('div');const title=document.createElement('strong');title.textContent=s.name;body.append(title);card.append(im,body);number(body,'Weight',s.weight,0,100,1,v=>{if(busy)return;checkpoint();s.weight=v;});for(const k of ['rootU','rootV'])number(body,k==='rootU'?'Root X':'Root Y',s[k],0,1,.01,v=>{if(busy)return;checkpoint();s[k]=v;rebuild();});const remove=button(body,'Remove',()=>{if(busy)return;if([...project.locks,...(project.stampTemplate||[])].some(l=>l.sprite===s.id)){status('Replace locks using this sprite before removing it.',true);return;}if(project.palette.length===1){status('Keep at least one sprite.',true);return;}checkpoint();project.palette=project.palette.filter(p=>p.id!==s.id);if(project.stampIds)project.stampIds=project.stampIds.filter(id=>id!==s.id);void refreshAtlas();});remove.disabled=false;el.append(card);}}
-const groupDefs=[['length','Length',.01,5,.01],['width','Width',.01,5,.01],['lift','Lift',-75,85,1],['flow','Flow',-180,180,1],['quadSkewX','Quad skew X',-1,1,.01],['inflation','Inflation',0,3,.01],['bulgeProfile','Bulge profile',.4,3,.05],['meshResolution','Mesh resolution',8,32,1],['baseCut','Base cut (widest = 1)',0,1,.0625],['offset','Depth',0,3,.005],['x','Root X (group position)',-2,2,.01],['y','Root Y (group position)',-2,2,.01],['rootU','Sprite anchor U',0,1,.01],['rootV','Sprite anchor V',0,1,.01],['jitter','New stamp variation',0,.9,.01]];
+const groupDefs=[['length','Length',.01,5,.01],['width','Width',.01,5,.01],['lift','Lift',-75,85,1],['flow','Flow',-180,180,1],['quadSkewX','Quad skew X',-1,1,.01],['inflation','Inflation',0,3,.01],['bulgeProfile','Bulge profile',.4,3,.05],['meshResolution','Mesh resolution',8,32,1],['baseCut','Base cut (widest = 1)',0,1,.0625],['curveSideMid','Spline sideways · middle',-1,1,.01],['curveSideTip','Spline sideways · tip',-1,1,.01],['curveDepthMid','Spline outward · middle',-1,1,.01],['curveDepthTip','Spline outward · tip',-1,1,.01],['pointiness','Pointiness',-1,1,.01],['outlineProtect','Outline protection',0,1,.05],['offset','Depth',0,3,.005],['x','Root X (group position)',-2,2,.01],['y','Root Y (group position)',-2,2,.01],['rootU','Sprite anchor U',0,1,.01],['rootV','Sprite anchor V',0,1,.01],['jitter','New stamp variation',0,.9,.01]];
 const groupId=()=> 'g-'+(globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));
 function normalizeGroups(){
   project.groups||=[];const known=new Set(project.groups.map(g=>g.id));
@@ -141,7 +141,7 @@ function normalizeGroups(){
 function activeGroup(){return project.groups?.find(g=>g.id===project.activeGroup);}
 function activeMembers(){return project.locks.filter(l=>l.group===project.activeGroup);}
 function activeIndices(){const out=[];project.locks.forEach((l,i)=>{if(l.group===project.activeGroup)out.push(i);});return out;}
-const shapeKeys=new Set(['quadSkewX','inflation','bulgeProfile','meshResolution','baseCut']); // Group-only geometry settings do not rewrite lock records.
+const shapeKeys=new Set(['quadSkewX',...Object.keys(C.shellDefaults)]); // Group-only geometry settings do not rewrite lock records.
 function groupSetting(g,members,key){
   if(key==='jitter')return g.settings?.jitter??settings.jitter;
   if(shapeKeys.has(key))return g.settings?.[key]??C.shellDefaults[key]??0;
@@ -156,6 +156,9 @@ function groupFields(){
   for(const g of project.groups)sel.append(new Option(g.name+' ('+(counts.get(g.id)||0)+')',g.id));
   sel.value=group.id;$('groupName').value=group.name;$('groupCount').textContent=members.length+' locks · stamps are added to this group';
   const host=$('groupFields');host.replaceChildren();
+  const curvePreview=document.createElement('div');curvePreview.className='spline-preview';host.append(curvePreview);
+  function drawSpline(){const g=activeGroup(),s=g.settings||{},paths=['Side','Depth'].map((axis,i)=>{const mid=s['curve'+axis+'Mid']??0,tip=s['curve'+axis+'Tip']??0;return Array.from({length:41},(_,j)=>{const t=j/40;return (j?'L':'M')+(i*100+50+36*C.curveAt(t,mid,tip)).toFixed(2)+' '+(15+70*t).toFixed(2);}).join(' ');});curvePreview.innerHTML='<svg viewBox="0 0 200 105" role="img" aria-label="Base-to-tip spline offsets"><path d="M50 15V85 M150 15V85" stroke="#8995a4" stroke-dasharray="3 3" fill="none"/><path d="'+paths[0]+'" stroke="#81d5ff" stroke-width="2" fill="none"/><path d="'+paths[1]+'" stroke="#eac181" stroke-width="2" fill="none"/><circle cx="50" cy="15" r="3" fill="#81d5ff"/><circle cx="150" cy="15" r="3" fill="#eac181"/><text x="50" y="100" text-anchor="middle" fill="currentColor" font-size="10">Sideways</text><text x="150" y="100" text-anchor="middle" fill="currentColor" font-size="10">Outward</text></svg>';}
+  drawSpline();
   for(const [key,label,min,max,step] of groupDefs){
     const row=document.createElement('div');row.className='group-control';
     const name=document.createElement('label');name.textContent=label;
@@ -171,7 +174,7 @@ function groupFields(){
       if(!changed){indices=activeIndices();baseline=shapeKeys.has(key)?[]:indices.map(i=>({...project.locks[i]}));if(Math.abs(v-groupSetting(activeGroup(),baseline,key))<1e-7)return;checkpoint();changed=true;}
       const g=activeGroup();g.settings||={};
       if(key!=='x'&&key!=='y')g.settings[key]=v;
-      if(shapeKeys.has(key))queueLiveRebuild();
+      if(shapeKeys.has(key)){queueLiveRebuild();if(key.startsWith('curve'))drawSpline();}
       else if(key!=='jitter'&&baseline.length){
         const updated=C.editGroup(project.head,baseline,project.palette,key,v,min,max);
         updated.forEach((l,i)=>project.locks[indices[i]]=l);queueLiveRebuild();
@@ -270,7 +273,7 @@ function rebuild(){
     }
     dispose(hair);hair=next;if(hair)mount.add(hair);
     $('diag').textContent=project.locks.length+' locks · '+g.inflated+' inflated · '+(g.indices.length/3).toLocaleString()+' triangles · '+project.palette.length+' sprite types\nAtlas '+atlas.canvas.width+' × '+atlas.canvas.height+' · '+(hair?1:0)+' hair draw call (preview)';
-    if(g.flatFallbacks)$('diag').textContent+='\n'+g.flatFallbacks+' locks could not resolve an opaque shell; displayed flat.';
+    if(g.flatFallbacks)$('diag').textContent+='\n'+g.flatFallbacks+' locks could not resolve an opaque silhouette; displayed flat.';
     const tint=activeProfile&&window.bodySpriteTintForColor?.(activeProfile.bodyColors?.A,activeProfile.fighter?.speciesId||'','A');
     $('diag').textContent+='\nTint: '+(tint?.mode==='shadeFill'?'native Body A shade-fill · RGB '+tint.rgb.join(', '):'no Body A tint available');updateOutline();
   }catch(err){dispose(hair);hair=null;dispose(outline);outline=null;$('diag').textContent='Mesh unavailable: '+err.message;status(err.message,true);schedule();}

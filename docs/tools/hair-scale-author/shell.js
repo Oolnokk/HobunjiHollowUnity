@@ -127,9 +127,63 @@ window.HobunjiHairShell=(function shellModule(){
       if(ai&&bi)seam.push(vertex(a),vertex(b));
       else if(ai!==bi)seam.push(ai?vertex(a):cross(a,b),bi?vertex(b):cross(a,b));
     }
-    const result={vertices,indices,seam,points:vertices,maxDistance:shell.maxDistance,minV:cutV,maxV:shell.maxV,cutV,capStart};
+    const result={vertices,indices,seam,points:vertices,maxDistance:shell.maxDistance,minV:cutV,maxV:shell.maxV,cutV,capStart,sourceShell:shell};
     if(cached.size>=8)cached.delete(cached.keys().next().value);cached.set(step,result);
     return result;
+  }
+  // Cross-sections are evaluated on the ORIGINAL silhouette, not the artificial cap.
+  const contourCache=new WeakMap(),uvCache=new WeakMap(); // Reused during live edits and across locks.
+  function contour(shell){
+    const source=shell.sourceShell||shell;
+    if(contourCache.has(source))return contourCache.get(source);
+    const edges=[];for(let i=0;i<source.seam.length;i+=2)edges.push([source.points[source.seam[i]],source.points[source.seam[i+1]]]);
+    const rows=new Map(),cols=new Map();
+    function spans(axis,value){
+      const cache=axis===0?rows:cols;
+      if(cache.has(value))return cache.get(value);
+      const hits=[],other=1-axis;
+      for(const [a,b] of edges){
+        if((a[axis]>value)===(b[axis]>value))continue;
+        const t=(value-a[axis])/(b[axis]-a[axis]);hits.push(a[other]+(b[other]-a[other])*t);
+      }
+      hits.sort((a,b)=>a-b);
+      const out=[];for(let i=0;i+1<hits.length;i+=2)if(hits[i+1]-hits[i]>1e-9)out.push([hits[i],hits[i+1]]);
+      // Avoid unbounded scanline caching as arbitrary UV remaps are edited.
+      if(cache.size>=8192)cache.clear();cache.set(value,out);return out;
+    }
+    function interval(axis,value,x){return spans(axis,value).find(([a,b])=>x>=a-1e-8&&x<=b+1e-8);}
+    const api={interval};contourCache.set(source,api);return api;
+  }
+  const centerCache=new WeakMap();
+  function centers(shell){
+    if(centerCache.has(shell))return centerCache.get(shell);
+    const api=contour(shell),result=Float64Array.from(shell.vertices,([u,v])=>{
+      const span=api.interval(1,v,u);
+      // At a tangency the section can collapse to one point.
+      return span?(span[0]+span[1])/2:u;
+    });
+    centerCache.set(shell,result);return result;
+  }
+  function remapUVs(shell,strength){
+    if(!shell||strength<=0)return null;
+    // Quantize to 20 bounded variants; one calculation per sprite/template, not per lock.
+    const step=Math.round(Math.max(0,Math.min(1,strength))*20);if(!step)return null;
+    let cache=uvCache.get(shell);if(!cache){cache=new Map();uvCache.set(shell,cache);}if(cache.has(step))return cache.get(step);
+    const api=contour(shell),k=1.6*step/20,values=new Float64Array(shell.vertices.length*2),seen=new Map();
+    // A monotonic edge-biased UV map: endpoints fixed, derivative near the edges
+    // exceeds the interior derivative. The middle takes the extra physical stretch.
+    function warp(x,span){if(!span)return x;const [a,b]=span,t=Math.max(0,Math.min(1,(x-a)/(b-a)));return a+(b-a)*(t+k*t*(1-t)*(1-2*t));}
+    for(let i=0;i<shell.vertices.length;i++){
+      const [u,v,d]=shell.vertices[i],key=u+':'+v;
+      let p=seen.get(key);
+      if(!p){
+        if(d<=1e-10)p=[u,v]; // The real alpha seam never moves in texture space.
+        else {const x=warp(u,api.interval(1,v,u)),y=warp(v,api.interval(0,x,v));p=[x,y];}
+        seen.set(key,p);
+      }
+      values[i*2]=p[0];values[i*2+1]=p[1];
+    }
+    if(cache.size>=8)cache.delete(cache.keys().next().value);cache.set(step,values);return values;
   }
   function cache(image){
     const templates=new Map(); // Retain at most eight resolutions per original sprite.
@@ -143,5 +197,5 @@ window.HobunjiHairShell=(function shellModule(){
       templates.set(n,result);return result;
     };
   }
-  return {DEFAULT_RESOLUTION,MAX_TRIANGLES,build,cache,cut};
+  return {DEFAULT_RESOLUTION,MAX_TRIANGLES,build,cache,cut,centers,remapUVs};
 })();
