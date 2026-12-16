@@ -112,6 +112,25 @@ assert.doesNotMatch(heldActions, /_sharedHeldActionPoseBridge|installCounterShie
 console.log('attack animation editor unified workflow regression: ok');
 
 
+// A rotation gizmo drag must preserve the requested translation even when
+// the displayed point has been constrained; reuse the same channel adapter.
+{
+  const begin=editor.indexOf('function applyHandRelativeRotation(');
+  const end=editor.indexOf('function setGizmoMode(',begin);
+  assert(begin>=0&&end>begin);
+  const run=new Function('assert',editor.slice(begin,end)+'\n'+[
+    'const calibration={}; let calls=[];',
+    'const window={HobunjiSpeciesPoseScale:{editGripPercentChannel:(p,c,a,v)=>{assert.strictEqual(c,calibration);calls.push(a);return {...p,[a]:v};}}};',
+    'const gripPercentCalibration=()=>calibration;',
+    'const p={x:100,y:-100,z:80,gripYPercent:-100,pitch:0,yaw:0,roll:0};',
+    'assert(applyHandRelativeRotation(p,{pitch:12,yaw:34,roll:56}));',
+    'assert.deepStrictEqual(calls,["pitch","yaw","roll"]);',
+    'assert.deepStrictEqual(p,{x:100,y:-100,z:80,gripYPercent:-100,pitch:12,yaw:34,roll:56});'
+  ].join('\n'));
+  run(assert);
+  assert.match(editor,/readHandRelativeHolderPose\(p, toolHolder, gizmoMode === 'rotate'\)/);
+}
+
 // The first neck-control sync renders debug text before constructing animation
 // state. Execute the real debug function in that startup state, then in Heavy
 // and non-Heavy modes. Parse checks alone cannot catch temporal dead zones.

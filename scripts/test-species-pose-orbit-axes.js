@@ -414,6 +414,49 @@ for(const yawRad of [0,1.6,-2.2]) for(const offhand of [false,true]) {
   assert.equal(d.clamped,true);
 }
 sandbox.window.HOBUNJI_ATTACHMENT_RIG_MATH.characterArmLength=oldArmMath;
+
+// A built instance's own shoulder coordinates and side lengths supersede adult profiles.
+const instance={userData:{instanceHandShoulders:{right:{x:.18,y:.22,z:.04},left:{x:-.14,y:.24,z:-.06}},armLengthBySide:{right:.11,left:.13}}};
+const secondInstance={userData:{instanceHandShoulders:{right:{x:.28,y:.32,z:.09},left:{x:-.14,y:.24,z:-.06}},armLengthBySide:{right:.07,left:.13}}};
+const sharedCache={};
+const instanceOptions={...maoOptions,speciesId:'nuhongan',armLength:.2,rigScaleX:.612,rigScaleY:.57375,gripToolKey:'fixture',gripPose:{...explicit,gripPercent:{x:100,y:100,z:100}}};
+for(const actor of [instance,secondInstance,instance]) {
+  const opts={...instanceOptions,gripAvatar:actor};
+  assert.ok(api.projectGripPose({},opts,sharedCache));
+  const d=sharedCache.gripReach,a=actor.userData.instanceHandShoulders.right;
+  near(d.armLength,actor.userData.armLengthBySide.right,'instance side length is authoritative');
+  near(Math.hypot(d.resolved.x/opts.rigScaleX-a.x,d.resolved.y/opts.rigScaleY-a.y,d.resolved.z/opts.rigScaleX-a.z),d.armLength,'instance shoulder, including changed cached owner, is authoritative');
+}
+assert.equal(api.projectGripPose({},{...instanceOptions,gripPose:null},sharedCache),false);
+assert.equal(sharedCache.gripPercentActive,false,'a failed direct projection cannot publish the previous grip');
+
+// The editor may use a different rotated space from the anatomical parent.
+class ReachVector {
+  constructor(x=0,y=0,z=0){this.isVector3=true;this.set(x,y,z);}
+  set(x,y,z){this.x=x;this.y=y;this.z=z;return this;}
+  clone(){return new ReachVector(this.x,this.y,this.z);}
+  copy(v){return this.set(v.x,v.y,v.z);}
+}
+const gripSpace={localToWorld:p=>p.set(p.z+3,p.y+2,-p.x+1),worldToLocal:p=>p.set(1-p.z,p.y-2,p.x-3)};
+let invalidParent=false; // Simulate a temporarily singular preview transform during rebuild.
+const liveParent={localToWorld:p=>p.set(p.x*.612+3,p.y*.57375+2,p.z*.612+1),
+  worldToLocal:p=>invalidParent?p.set(NaN,NaN,NaN):p.set((p.x-3)/.612,(p.y-2)/.57375,(p.z-1)/.612)};
+const liveRig={parent:liveParent,shoulderPositionLocal:(side,out)=>out.set(side==='left'?-.18:.19,.39,side==='left'?-.21:.23),armLengthForSide:side=>side==='left'?.17:.23};
+for(const offhand of [false,true]) {
+  const point=new ReachVector(), cache={}, side=offhand?'left':'right';
+  const opts={...instanceOptions,gripRig:liveRig,gripSpace,gripOffhand:offhand};
+  assert.ok(api.projectGripPose(point,opts,cache));
+  const d=cache.gripReach,p=liveParent.worldToLocal(gripSpace.localToWorld(new ReachVector().copy(d.resolved))),a=liveRig.shoulderPositionLocal(side,new ReachVector());
+  near(Math.hypot(p.x-a.x,p.y-a.y,p.z-a.z),liveRig.armLengthForSide(side),'live rotated frame obeys owning arm');
+  assert.equal(d.source,'live-hand-rig');
+  assert.ok(api.gripReachDebugFor(point)?.primary);
+  api.clearGripProjection(point);
+  assert.equal(api.gripReachDebugFor(point),null,'head-relative bypass invalidates the old holder frame');
+}
+invalidParent=true;
+const badCache={};
+assert.ok(api.projectGripPose(new ReachVector(),{...instanceOptions,gripRig:liveRig,gripSpace},badCache));
+assert.equal(badCache.gripReach.source,'attachment-profile','singular live transform uses finite profile fallback');
 const endpoints={neutral:{...otherPose},windup:{...otherPose,x:9,y:-9},strike:{...otherPose,z:9},returnNeutral:{...otherPose,y:.2}};
 const opts={toolKey:'fixture'};
 const compiled=api.compileGripKeyframes(endpoints,endpoints.neutral,opts);

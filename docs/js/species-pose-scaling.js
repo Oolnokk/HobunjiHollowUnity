@@ -346,13 +346,28 @@
     // unscaled shoulders and the side-specific anatomical limits separately.
     const math = window.HOBUNJI_ATTACHMENT_RIG_MATH;
     const rawHandY = Number(options.baseY) - (Number(options.floorY) || 0);
+    const avatar = options.gripAvatar; // Actual built avatar, when available; its individual dimensions supersede adult defaults.
+    const data = avatar?.userData;
     const sideLength = side => validScale(math?.characterArmLength?.(shoulders.profile, options.modelHeight,
-      rawHandY, side, options.portraitScaleMultiplier, options.portraitVerticalPlacementRatio));
+      rawHandY, side, data?.portraitScaleMultiplier ?? options.portraitScaleMultiplier,
+      data?.portraitVerticalPlacementRatio ?? options.portraitVerticalPlacementRatio));
     const leftLength = sideLength('left'), rightLength = sideLength('right');
     const mean = leftLength && rightLength ? (leftLength + rightLength) / 2 : null;
+    const space = window.HobunjiCharacterPortraitAnchorSpace;
+    const metrics = avatar && space?.metricsForAvatarRoot?.(avatar, shoulders.profile);
+    function arm(side, fallback, length) {
+      // The individual shoulder can differ from the shared authored envelope,
+      // especially for age, portrait-scale overrides and instance-specific rigs.
+      const instance = data?.instanceHandShoulders?.[side];
+      const bound = !finitePoint(instance) && metrics
+        ? space.resolveAnchor?.(shoulders.profile, side+'HandShoulder', metrics) : null;
+      const anchor = finitePoint(instance) ? instance : finitePoint(bound) ? bound : fallback;
+      const measured = validScale(data?.armLengthBySide?.[side]);
+      return { x:anchor.x, y:anchor.y, z:anchor.z, reach:measured ?? (mean ? reach*length/mean : reach) };
+    }
     return { midX, midY, midZ, rigX, rigY, diameter, shoulderGap, finalArmLength, referenceRadius,
-      left: { x:left.x, y:left.y, z:left.z, reach:mean ? reach*leftLength/mean : reach },
-      right: { x:right.x, y:right.y, z:right.z, reach:mean ? reach*rightLength/mean : reach },
+      left: arm('left', left, leftLength),
+      right: arm('right', right, rightLength),
       scale: referenceRadius > 0 ? diameter / (2 * referenceRadius) : null };
     // A null reference requests the actual measured orbit, independent of Mao'ao anatomy.
   }
@@ -409,7 +424,7 @@
   }
 
   const POSE_FRAME_CACHE_MS = 1000;
-  const POSE_FRAME_KEYS = ['speciesId', 'gender', 'armLength', 'rigScaleY', 'rigScaleX', 'modelHeight', 'portraitScaleMultiplier', 'portraitVerticalPlacementRatio', 'poseOrbitScale'];
+  const POSE_FRAME_KEYS = ['speciesId', 'gender', 'armLength', 'rigScaleY', 'rigScaleX', 'modelHeight', 'portraitScaleMultiplier', 'portraitVerticalPlacementRatio', 'poseOrbitScale', 'gripAvatar'];
   function sameInput(a, b) {
     return Object.is(a, b) || (typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a))); // Object.is: an absent orbit scale arrives as NaN.
   }
@@ -459,7 +474,7 @@
   function transformPosePoint(point, options = {}, cache = null) {
     if (!point) return point;
     if(cache)cache.gripPercentActive=false;
-    if(!options.gripPose && holderFrames.has(point))holderFrames.get(point).active=false;
+    if(!options.gripPose)clearGripProjection(options.gripHolderPosition||point);
     if(options.gripPose && projectGripPose(point,options,cache))return point;
     const x = Number(point.x), y = Number(point.y), z = Number(point.z);
     const cx = Number(options.cx) || 0, cz = Number(options.cz) || 0;
@@ -913,6 +928,10 @@
   // Positions identify individual holders, including actors sharing a weapon.
   // Retain only their latest successful projection for the independent hand.
   const holderFrames=new WeakMap();
+  function clearGripProjection(holderPosition) {
+    const frame=holderFrames.get(holderPosition);
+    if(frame)frame.active=false;
+  }
   const liveReachScratch = new WeakMap(); // Reuse two vectors per preview rig, not per rendered frame.
   function gripReachDebugFor(holderPosition) {
     const frame = holderFrames.get(holderPosition);
@@ -931,7 +950,9 @@
     }
     let distance, reach, source;
     const liveRig = options.gripRig;
-    if (liveRig?.parent?.worldToLocal && liveRig.shoulderPositionLocal && point.clone) {
+    if (liveRig?.parent?.worldToLocal && liveRig.parent.localToWorld &&
+        liveRig.shoulderPositionLocal && typeof point.clone==='function' &&
+        (!options.gripSpace || (options.gripSpace.localToWorld && options.gripSpace.worldToLocal))) {
       let scratch = liveReachScratch.get(liveRig);
       if (!scratch) {
         scratch = { grip: point.clone(), shoulder: point.clone() };
@@ -944,15 +965,19 @@
         options.gripSpace?.localToWorld(scratch.grip);
         liveRig.parent.worldToLocal(scratch.grip);
         const dx = scratch.grip.x - shoulder.x, dy = scratch.grip.y - shoulder.y, dz = scratch.grip.z - shoulder.z;
-        distance = Math.hypot(dx,dy,dz);
-        reach = liveReach;
-        source = 'live-hand-rig';
-        if (distance > reach) {
-          const ratio = reach / distance;
-          scratch.grip.set(shoulder.x+dx*ratio, shoulder.y+dy*ratio, shoulder.z+dz*ratio);
-          liveRig.parent.localToWorld(scratch.grip);
-          options.gripSpace?.worldToLocal(scratch.grip);
-          point.copy(scratch.grip);
+        const length = Math.hypot(dx,dy,dz); // Reject transient invalid/singular parent transforms instead of poisoning holder coordinates.
+        if (Number.isFinite(length)) {
+          distance = length;
+          reach = liveReach;
+          source = 'live-hand-rig';
+          if (distance > reach) {
+            const ratio = reach / distance;
+            scratch.grip.set(shoulder.x+dx*ratio, shoulder.y+dy*ratio, shoulder.z+dz*ratio);
+            liveRig.parent.localToWorld(scratch.grip);
+            options.gripSpace?.worldToLocal(scratch.grip);
+            if (finitePoint(scratch.grip)) point.copy(scratch.grip);
+            else source = null; // Profile-based reach remains a valid fallback.
+          }
         }
       }
     }
@@ -996,9 +1021,11 @@
     frame.space?.localToWorld(point);
     return true;
   }
-  function projectGripPose(point,options,cache=null) {
+  function projectGripPose(point,options={},cache=null) {
+    if(cache)cache.gripPercentActive=false;
     const owner=options.gripHolderPosition||point; // Actor-local key, never the shared projection scratch.
-    if(!options.counterpart && holderFrames.has(owner))holderFrames.get(owner).active=false;
+    if(!options.counterpart)clearGripProjection(owner);
+    if(!point)return false;
     const pose=options.gripPose, key=options.gripToolKey;
     if(!pose||!key||pose.headRelative)return false;
     const context=options.gripContext||'melee',offhand=!!options.gripOffhand;
@@ -1194,6 +1221,7 @@
     sampleGripKeyframes,
     projectGripPose,
     projectCounterpart,
+    clearGripProjection, // Invalidate independent grip state when a head-relative action bypasses projection.
     gripReachDebugFor, // Mobile/editor diagnostics: requested vs resolved anatomical reach.
     readCanonicalGripPose,
     get gripAuthoringGeneration(){return gripGeneration;},

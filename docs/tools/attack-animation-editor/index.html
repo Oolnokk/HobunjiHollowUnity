@@ -1342,23 +1342,25 @@ transformControls.addEventListener('objectChange', () => {
     refreshJsonView();
     return;
   }
-  readHandRelativeHolderPose(p, toolHolder);
+  readHandRelativeHolderPose(p, toolHolder, gizmoMode === 'rotate');
   syncPosePanelFromState(editPhase);
   refreshJsonView();
 });
 
 // The hand-space inverse is shared by the gizmo and origin switching.
-function readHandRelativeHolderPose(p, holder) {
+function readHandRelativeHolderPose(p, holder, preserveGrip = false) {
+  const e = new THREE.Euler().setFromQuaternion(holder.quaternion, 'YXZ'); // Inverse of qYaw*qPitch*qRoll.
+  const angles = {pitch:THREE.MathUtils.radToDeg(e.x),yaw:THREE.MathUtils.radToDeg(e.y),roll:THREE.MathUtils.radToDeg(e.z)};
+  // The reach clamp is not invertible. A rotation-only drag must retain the
+  // requested canonical grip, not replace it with the displayed constrained point.
+  if (preserveGrip && applyHandRelativeRotation(p, angles)) return;
   // Undo the grip-scale pivot without mutating the holder.
   const rawBaseY = editorUnscaledToolBaseY(); // Use the inverse of the same floor-relative frame that gameplay uses.
   poseOrbitScratch.copy(holder.position);
   const grip = editorToolGrip(); // The same holder-space pivot used by the forward transform.
   if (grip) poseOrbitScratch.add(poseWorldDebugScratch.set(grip.x, grip.y, grip.z).multiplyScalar(holder.scale.x - 1).applyQuaternion(holder.quaternion));
   poseOrbitScratch.add(toolBase.position);
-  const e = new THREE.Euler().setFromQuaternion(holder.quaternion, 'YXZ'); // Inverse of qYaw*qPitch*qRoll.
-  p.pitch = THREE.MathUtils.radToDeg(e.x);
-  p.yaw = THREE.MathUtils.radToDeg(e.y);
-  p.roll = THREE.MathUtils.radToDeg(e.z);
+  Object.assign(p,angles);
   const canonical=window.HobunjiSpeciesPoseScale?.readCanonicalGripPose?.(poseOrbitScratch,p,editorGripOrbitOptions(p));
   if(canonical){delete p.gripYPercent;Object.assign(p,canonical);return;}
   window.HobunjiSpeciesPoseScale?.untransformPosePoint?.(poseOrbitScratch, {
@@ -1373,6 +1375,17 @@ function readHandRelativeHolderPose(p, holder) {
   p.x = poseOrbitScratch.x;
   p.y = poseOrbitScratch.y;
   p.z = poseOrbitScratch.z;
+}
+function applyHandRelativeRotation(p, angles) {
+  const api = window.HobunjiSpeciesPoseScale, calibration = gripPercentCalibration();
+  if (!calibration || !api?.editGripPercentChannel) return false;
+  let edited = p; // Same rotation adapter as numeric pose controls; do not mutate on partial failure.
+  for (const axis of ['pitch','yaw','roll']) {
+    edited = api.editGripPercentChannel(edited,calibration,axis,angles[axis]);
+    if (!edited) return false;
+  }
+  Object.assign(p,edited);
+  return true;
 }
 function setGizmoMode(mode, target = 'tool') {
   gizmoMode = mode;
@@ -2705,6 +2718,7 @@ function applyPoseToRig(pose) {
   poseOrbitScratch.set(toolBase.position.x + lastAuthoredPose.x, rawBaseY + lastAuthoredPose.y, toolBase.position.z + lastAuthoredPose.z); // Raw hand anchor plus authored displacement.
   lastRawRigPose.x = poseOrbitScratch.x; lastRawRigPose.y = poseOrbitScratch.y; lastRawRigPose.z = poseOrbitScratch.z;
   if (anim.headRelative && SharedAttackPose.headFrame(editorHeadFrame, avatarModel)) {
+    window.HobunjiSpeciesPoseScale?.clearGripProjection?.(toolHolder.position);
     // Head-anchored: the tool's aperture mates with the species mouth point; the head alone supplies rotation and scale.
     SharedAttackPose.placeAtMouth(toolHolder, editorHeadFrame, pose, safeNum(anim.poses.neutral.scale, 1), editorToolAperture(), toolBase);
     toolHolder.updateWorldMatrix?.(true, false);
@@ -3506,6 +3520,7 @@ function editorGripOrbitOptions(pose, sink=appliedWorldSink) {
   return {cx:0,cy:currentPoseCentroidY-sink,cz:0,floorY:-sink,baseY:toolBaseRestY/(characterBodyScaleRoot.scale.y||1)-sink,
     speciesId:currentSpeciesId,gender:currentGender,modelHeight:currentAvatarModelHeight,
     armLength:currentArmLength,poseOrbitScale:currentPoseOrbitScale,
+    gripAvatar:avatarModel, // Both normal and ground-reference samples use the built actor's anatomical anchors.
     gripPose:pose,gripToolKey:currentToolKey,gripContext:window.HobunjiHandToolGrips?.currentGripContext?.()||'melee',
     gripMirrorBlend:toolMirrored?-1:1,gripOffhand:offhandAuthoringBase};
 }
