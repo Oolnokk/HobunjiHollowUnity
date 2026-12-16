@@ -1,6 +1,7 @@
 (() => {
 'use strict';
 
+const renderOverlays=[]; // Extra 2D overlays drawn after each render (shoulder-wrap-mask-fit.js).
 const STORE='hobunji_clothing_species_fit_6x6_v2'; // New storage key so earlier 3×3 experiments cannot corrupt this simpler model.
 const BODY_SLOTS=new Set(['torso','overwear','pauldron']); // Categories in the existing body-fitting workflow.
 const HEAD_SLOTS=new Set(['hat','hood','mask']); // Categories in the independent headwear-fitting workflow (masks share the head-attached layer format).

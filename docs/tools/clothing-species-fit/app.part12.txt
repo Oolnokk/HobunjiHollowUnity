@@ -98,6 +98,11 @@ window.ClothingSpeciesFitTool=Object.freeze({
   setMainWorkflowPatch,
   clearMainWorkflowPatch,
   getOutputInfo:behindPatchOutputInfo,
+  // Shoulder-wrap wing mask panel (shoulder-wrap-mask-fit.js).
+  wrapMaskContext:()=>({garment:garmentRecord(),species:E.species.value,gender:E.gender.value,region:fitRegion(),repo:base(),rig:R.three.avatarModel||null}),
+  runtimePortraitSet,projectRuntimeFrontToFittingCanvas,
+  redraw:()=>render(false),
+  addRenderOverlay:fn=>{if(typeof fn==='function')renderOverlays.push(fn);},
   logMessage:message=>log(String(message||''))
 }); // Narrow bridge for the behind.part1-5.txt patch author; repository loading and deformation math remain owned by the core editor.
 

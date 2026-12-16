@@ -1,0 +1,59 @@
+{
+  "schema": "hobunji_shoulder_view_offsets.v2",
+  "note": "View-angle shoulder target offsets (js/shoulder-view-offsets.js). Author them in tools/camera-geometry-lab: Shoulder view offsets. Key index = row*4 + column; columns yaw 0 front, 90, 180 back, 270; rows elevation -60, 0, +60. Vectors are [out, up, forward] in the character's own frame (out = away from the body centre, forward = the way the character faces), in fractions of portrait height; the view only picks how much each key counts.",
+  "yawDeadzoneDeg": 8,
+  "pitchDeadzoneDeg": 5,
+  "profiles": {
+    "kenkari::male": {
+      "mirror": true,
+      "left": {
+        "1": [
+          -0.04,
+          0.04,
+          0.1
+        ],
+        "2": [
+          -0.05,
+          0.03,
+          0.04
+        ],
+        "3": [
+          -0.04,
+          0.03,
+          -0.05
+        ],
+        "5": [
+          -0.04,
+          0.04,
+          0.1
+        ],
+        "6": [
+          -0.05,
+          0.03,
+          0.04
+        ],
+        "7": [
+          -0.04,
+          0.03,
+          -0.05
+        ],
+        "9": [
+          -0.04,
+          0.04,
+          0.1
+        ],
+        "10": [
+          -0.05,
+          0.03,
+          0.04
+        ],
+        "11": [
+          -0.04,
+          0.03,
+          -0.05
+        ]
+      }
+    }
+  },
+  "authoring": "kenkari::male (left keys, right mirrored; columns front/+90/back/-90, all elevations alike): front 0; near side (+90 for the left hand) in, up and forward; back and far side in and up, the back key a little forward and the far key a little back. From behind the folded wings tuck narrow against the back instead of splaying, and the heavy swing seen from behind reads as one wing. Compared against no offsets in the camera geometry lab at 33 and 60 degrees elevation, every game-reachable yaw, idle and swing frames. Kenkari female looked worse with these values (her rest pose already tucks), so she has none."
+}

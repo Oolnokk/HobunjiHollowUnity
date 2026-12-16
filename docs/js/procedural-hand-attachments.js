@@ -600,6 +600,18 @@
 
     let overwearOcclusion = null, overwearProfile = options.profile; // Own the current outfit across live hand-model profile edits.
     let cameraGeometry = null; // Camera-relative shoulder tilt + far-wing flattening owner (js/camera-relative-hand-geometry.js), created with the api below.
+    // Where this hand's grip and solved shoulder are, for the overwear mask's grip-depth gate (js/overwear-hand-occlusion.js).
+    function overwearGateHand(side) {
+      return {
+        side,
+        gripWorld(out) { const socket = sockets[side]?.socket; if (!socket) return null; socket.updateWorldMatrix?.(true, false); return out.setFromMatrixPosition(socket.matrixWorld); },
+        shoulderWorld(out) {
+          const socket = sockets[side]?.socket;
+          if (!socket?.parent || !api.copySolvedShoulderForPreview?.(side, out)) return null;
+          return out.applyMatrix4(socket.parent.matrixWorld); // The solver keeps the shoulder in the socket's parent space.
+        },
+      };
+    }
     function syncOverwearOcclusion(modelKey) {
       if (modelKey === 'parrot' && !global.DevTestingSwitchbox?.flags?.noKenkariSpecials) {
         if (!overwearOcclusion) overwearOcclusion = global.HobunjiOverwearHandOcclusion?.create(THREE, options.avatarRoot, overwearProfile) || null;
@@ -658,7 +670,7 @@
         visual.name = `${side}_hand_visual`; // Fallback and GLB visuals share the same stable name for outline rescans.
         rec.calibration.add(visual); // The visual is downstream of model calibration; socket orientation remains owned by grip/shoulder systems.
         markOutline(visual); // Reassert layer 1 after every visual replacement, including the left hand.
-        visual.traverse?.(mesh => { if (mesh.userData?.hobunjiPortraitOccludedWingLayer === true) overwearOcclusion?.attach(mesh); });
+        visual.traverse?.(mesh => { if (mesh.userData?.hobunjiPortraitOccludedWingLayer === true) overwearOcclusion?.attach(mesh, overwearGateHand(side)); });
         cameraGeometry?.attach(visual); // Registers this visual's wing primitive(s); presentation only, applied over the solved pose.
         if (typeof options.onHandVisualReplaced === 'function') {
           try { options.onHandVisualReplaced(side, visual); } // Handles async fallback-to-GLB swaps without a permanent preview polling loop.
@@ -984,10 +996,10 @@
             }];
           })),
           rightShoulderAxisTwistDeg: RIGHT_SHOULDER_AXIS_TWIST_DEG,
-          parrotBodyLayerPortraitOcclusion: global.DevTestingSwitchbox?.flags?.noKenkariSpecials ? 'ordinary-depth (developer bypass)' : 'ordinary-depth+owner-overwear-stencil',
+          parrotBodyLayerPortraitOcclusion: global.DevTestingSwitchbox?.flags?.noKenkariSpecials ? 'ordinary-depth (developer bypass)' : 'ordinary-depth+owner-overwear-stencil (depth-aware)',
           overwearOcclusion: overwearOcclusion?.debug() || null, // Mobile diagnostics report mask readiness, draws and safe fallbacks.
           cameraGeometry: cameraGeometry?.debug() || null, // Camera-relative tilt per side, wing primitives and overwear-mask status.
-          latestChange: global.DevTestingSwitchbox?.flags?.noKenkariSpecials ? 'Kenkari special hand rig disabled for testing.' : 'Parrot body/wing geometry uses physical depth except for the owner\'s isolated overwear alpha.',
+          latestChange: global.DevTestingSwitchbox?.flags?.noKenkariSpecials ? 'Kenkari special hand rig disabled for testing.' : 'Parrot body/wing geometry uses physical depth; the owner\'s overwear alpha only cuts wing fragments behind the portrait plane (plus a thin clothing thickness).',
           bodySurfaceTexture: 'wavy_surface.png',
           paperHandGuide: {
             visible: !!paperGuide?.visible,

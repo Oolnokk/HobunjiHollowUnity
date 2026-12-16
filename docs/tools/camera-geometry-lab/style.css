@@ -19,3 +19,12 @@ button{cursor:pointer}
 .camera-geometry-lab .lab-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .camera-geometry-lab pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px;color:#a9c9e8;margin:8px 0}
 @media(max-width:820px){.app{display:flex;flex-direction:column}.view{order:-1;position:static;height:48vh}.controls{max-height:none}}
+/* Shoulder view offset author: 3x4 view grid. --w is the live blend weight of each view. */
+.shoulder-offset-author .svo-grid{display:grid;grid-template-columns:auto repeat(4,1fr);gap:4px;align-items:center;margin:8px 0}
+.shoulder-offset-author .svo-head{font-size:11px;opacity:.75;text-align:center}
+.shoulder-offset-author .svo-cell{--w:0;position:relative;height:30px;border:1px solid #555;border-radius:4px;background:linear-gradient(rgba(255,255,255,calc(var(--w)*.45)),rgba(255,255,255,calc(var(--w)*.45))),#1d2024;cursor:pointer}
+.shoulder-offset-author .svo-cell.selected{outline:2px solid #ffe36b;outline-offset:1px}
+.shoulder-offset-author .svo-cell i{position:absolute;top:10px;width:8px;height:8px;border-radius:50%;border:1px solid currentColor;opacity:.35}
+.shoulder-offset-author .svo-cell i.l{left:8px;color:#35d7ff}.shoulder-offset-author .svo-cell i.r{right:8px;color:#ff9a3c}
+.shoulder-offset-author .svo-cell i.on{background:currentColor;opacity:1}
+.shoulder-offset-author pre{white-space:pre-wrap;font-size:11px;margin:6px 0}

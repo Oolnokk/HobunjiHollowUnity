@@ -27,6 +27,7 @@ const window={document:{createElement:canvas},PNGPlaneAvatar:{
 };
 vm.runInNewContext(source,{window});
 const M=window.HobunjiOverwearHandOcclusion;
+M.setMaskLayers({overwear:true,pauldron:false});M.setGripGate({enabled:false});M.setDepthAware(true); // The overwear-layer mechanics (the game now masks with pauldrons, screen-space, grip-gated).
 const coat={armCosmetic:{id:'coat',slot:'overwear'}};
 const rig=M.create(T,root,null);
 const wing={},m=material();rig.attach(wing);rig.attach(wing);

@@ -14,7 +14,7 @@ window.addEventListener("error",function(event){
   if(document.getElementById("status"))show();else document.addEventListener("DOMContentLoaded",show,{once:true});
 },true);
 </script>
-<link rel="stylesheet" href="style.css?v=20261214lab2">
+<link rel="stylesheet" href="style.css?v=20261216shoulderView2">
 <!-- The game's own bundled three.js (window.THREE with GLTFLoader and the r128 compatibility layer). -->
 <script src="../../vendor/three/three.global.min.js?v=20261206singlePass1"></script>
 <!-- The same runtime rig modules the game uses for a portrait character, in game order: portrait compositor, spine, neck rig, hands, feet, rig scale, facing deadzone. -->
@@ -24,10 +24,12 @@ window.addEventListener("error",function(event){
 <script src="../../js/color-fill.js?v=20261215statueRevival1"></script>
 <script src="../../config/attachment-rig-profiles.js?v=20261215mootGrip27"></script>
 <script src="../../js/beard-hood-cutout.js?v=20261128kanthicFace"></script>
-<script src="../../js/portrait-utils.js?v=20261214rakakoanGroom3"></script>
-<script src="../../js/npc-avatar-preview-utils.js?v=20261214kenkariCulture2"></script>
+<script src="../../js/portrait-utils.js?v=20261216hf1f1676"></script>
+<script src="../../js/npc-avatar-preview-utils.js?v=20261216h9553a98"></script>
 <script src="../../js/character-spine.js?v=20261202rigSpine1"></script>
-<script src="../../js/png-plane-avatar.js?v=20261212overwearHand1"></script>
+<script src="../../js/portrait-torso-wrap.js?v=20261216torsoWrap1"></script>
+<script src="../../js/portrait-shrinkwrap.js?v=20261216shrinkwrap1"></script>
+<script src="../../js/png-plane-avatar.js?v=20261216hdd5aff3"></script>
 <script src="../../js/character-dimensions.js?v=20261126neckAudit2"></script>
 <script src="../../js/species-pose-scaling.js?v=20261215gripRuntime8"></script>
 <script src="../../js/tool-world-upright.js?v=20261114torchTipMinusY1"></script>
@@ -45,27 +47,29 @@ window.addEventListener("error",function(event){
 <script src="../../js/portrait-arm-cloud-mask.js?v=20261005h2d40d1a"></script>
 <script src="../../js/portrait-hand-shoulder-scan.js?v=20260818c"></script>
 <script src="../../js/portrait-hand-shoulder-scan-species.js?v=20260818a"></script>
-<script src="../../js/overwear-hand-occlusion.js?v=20261215fragmentMask1"></script>
-<script src="../../js/camera-relative-hand-geometry.js?v=20261215isolateWing4"></script>
-<script src="../../js/procedural-hand-attachments.js?v=20261215h1997840"></script>
+<script src="../../js/overwear-hand-occlusion.js?v=20261216h8779669"></script>
+<script src="../../js/camera-relative-hand-geometry.js?v=20261216habeec20"></script>
+<script src="../../js/procedural-hand-attachments.js?v=20261216h469d57f"></script>
 <script src="../../js/procedural-hand-outline-parity.js?v=20261215bicepRebase3"></script>
 <script src="../../js/attachment-rig-latest-authored-snapshot.js?v=20261215grehlrMoot1"></script>
 <script src="../../js/procedural-hand-scale-free-world.js?v=20261213h0746dc8"></script>
 <script src="../../js/rig-transform-layers.js?v=20261215bowShoulderAudit3"></script>
-<script src="../../js/procedural-hand-shoulder-aim.js?v=20261215isolateWing4"></script>
+<script src="../../js/shoulder-view-offsets.js?v=20261216shoulderView2"></script>
+<script src="../../js/procedural-hand-shoulder-aim.js?v=20261216hc137510"></script>
 <script src="../../js/procedural-hand-frame-driver.js?v=20261215bowShoulderAudit3"></script>
 <script src="../../js/leg-bones.js?v=20261013hb53d07e"></script>
 <script src="../../js/procedural-leg-animation.js?v=20261213shinAngleAudit2"></script>
 <script src="../../js/pants-garment-renderer.js?v=20261213hea14175"></script>
 <script src="../../js/procedural-feet-outline-parity.js?v=20261213shinAngleAudit2"></script>
 <script src="../../js/perp-rotation.js?v=20261129perchedAudit1"></script>
+<script src="../../js/local-db-overrides.js?v=20261216h151805a"></script> <!-- "Use in game" saves the shoulder view offsets as a local database override. -->
 <script src="../../js/png-plane-outline-occluder.js?v=20261212overwearHandAudit2"></script>
 </head>
 <body>
 <div class="app">
   <aside class="controls">
     <h1>Camera Geometry Lab</h1>
-    <div class="small">Camera-relative geometry experiments on the game's own character rig. Nothing here is saved to the game or to clothing fits.</div>
+    <div class="small">Camera-relative geometry experiments on the game's own character rig. Experiments here are not saved to the game or to clothing fits; only the shoulder view offsets panel saves, and only when you ask it to.</div>
     <div class="field"><label for="species">Species</label><select id="species"></select></div>
     <div class="field"><label for="gender">Gender</label><select id="gender"><option value="male">male</option><option value="female">female</option></select></div>
     <div class="field"><label for="overwear">Overwear</label><select id="overwear"></select></div>
@@ -74,8 +78,13 @@ window.addEventListener("error",function(event){
     <div class="field"><label for="labStance">Stance preview</label><select id="labStance"></select></div>
     <div class="field"><label for="labStanceTool">Held weapon / tool</label><select id="labStanceTool"></select></div>
     <label class="small"><input type="checkbox" id="labHideWeapon"> Hide weapon sprite (keep grip)</label>
+    <div class="field"><label for="labCycle">Arm pose cycle</label><select id="labCycle"></select></div>
+    <div class="field"><label for="labCycleSeconds">Seconds per swing / stance <output id="labCycleSecondsOut">3</output></label><input id="labCycleSeconds" type="range" min="0.5" max="8" step="0.25" value="3"></div>
+    <div id="labCycleStatus" class="small" role="status"></div>
     <div id="labStanceStatus" class="small" role="status">Loading authored stances…</div>
     <div id="status" class="small" role="status" aria-live="polite">Loading runtime…</div>
+    <section id="shoulderViewOffsetAuthor" class="camera-geometry-lab shoulder-offset-author"></section>
+    <section id="shrinkwrapAuthor" class="camera-geometry-lab shoulder-offset-author"></section>
     <section id="cameraGeometryLab" class="camera-geometry-lab"></section>
   </aside>
   <main class="view">
@@ -83,8 +92,10 @@ window.addEventListener("error",function(event){
     <div class="small">Drag to orbit, scroll to zoom.</div>
   </main>
 </div>
-<script src="camera-geometry-lab.js?v=20261215stencilRestore1"></script>
-<script src="stance-preview.js?v=20261215gripRuntime8"></script>
-<script src="app.js?v=20261215stanceAudit2"></script>
+<script src="camera-geometry-lab.js?v=20261216h99f3c43"></script>
+<script src="shoulder-offset-author.js?v=20261216shoulderView2"></script>
+<script src="shrinkwrap-author.js?v=20261216shrinkwrap1"></script>
+<script src="stance-preview.js?v=20261216h949c490"></script>
+<script src="app.js?v=20261216h5c2c04b"></script>
 </body>
 </html>

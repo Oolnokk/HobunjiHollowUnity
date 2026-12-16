@@ -2201,7 +2201,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   }
 
   if (onlyOverwear) {
-    drawBreathingLayers(overwearLayers); // Same resolved front/rear, clipping, tint and static-deform path as the composite.
+    if (renderOptions?.overwearSkipBase !== true) drawBreathingLayers(overwearLayers); // Same resolved front/rear, clipping, tint and static-deform path as the composite. (Skipped for the lab's pauldron-only mask.)
     if (overwearExtras.has('pauldron')) drawEmoteLayers(pauldronLayers);
     canvas.hobunjiOverwearOnly = true; // Reject stale renderer versions that would return a full portrait as a mask.
     if (_needsScale) ctx.restore();
