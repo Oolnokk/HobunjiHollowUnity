@@ -52,13 +52,81 @@
   const FIT_ID = 'overwearShoulderWrapFit', FIT_PATH = 'config/overwear-shoulder-wrap-fit.json', FIT_SCHEMA = 'hobunji_overwear_shoulder_wrap_fit.v1';
   const FIT_KEYS = ['x','y','scaleX','scaleY','skewX','skewY','rot'];
   const IDENTITY_FIT = Object.freeze({x:0,y:0,scaleX:1,scaleY:1,skewX:0,skewY:0,rot:0});
+  // One canonical artwork grid, independent of sprite/viewport resolution. Runs are [start,length] pairs.
+  const OUTLINE_SIZE=200,OUTLINE_PIXELS=OUTLINE_SIZE*OUTLINE_SIZE;
+  function cleanOutline(raw){
+    if(!Array.isArray(raw)||raw.length%2||raw.length>OUTLINE_PIXELS*2)return null;
+    const out=[];let end=0;
+    for(let i=0;i<raw.length;i+=2){
+      const start=raw[i],length=raw[i+1];
+      if(!Number.isInteger(start)||!Number.isInteger(length)||start<end||length<1||start+length>OUTLINE_PIXELS)return null;
+      out.push(start,length);end=start+length;
+    }
+    return out;
+  }
+  function encodeOutline(bits){
+    const runs=[];
+    for(let i=0;i<OUTLINE_PIXELS;){if(!bits[i]){i++;continue;}const start=i;while(i<OUTLINE_PIXELS&&bits[i])i++;runs.push(start,i-start);}
+    return runs;
+  }
+  const decodedOutlines=new WeakMap(); // Decode once per immutable authored run array, not per wing draw.
+  function decodeOutline(runs){
+    if(!Array.isArray(runs))return null;
+    let bits=decodedOutlines.get(runs);if(bits)return bits;
+    bits=new Uint8Array(OUTLINE_PIXELS);
+    for(let i=0;i<runs.length;i+=2)bits.fill(1,runs[i],runs[i]+runs[i+1]);
+    decodedOutlines.set(runs,bits);return bits;
+  }
+  function outlineFromAlpha(alpha){
+    const bits=new Uint8Array(OUTLINE_PIXELS),n=OUTLINE_SIZE;
+    for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+      const i=y*n+x;if(alpha[i]<=24)continue;
+      if(x===0||x===n-1||y===0||y===n-1||alpha[i-1]<=24||alpha[i+1]<=24||alpha[i-n]<=24||alpha[i+n]<=24)bits[i]=1;
+    }
+    return bits;
+  }
+  function outlineFromCanvas(source){
+    const canvas=global.document.createElement('canvas');canvas.width=canvas.height=OUTLINE_SIZE;
+    const c=canvas.getContext('2d',{willReadFrequently:true});c.imageSmoothingEnabled=false;c.drawImage(source,0,0,OUTLINE_SIZE,OUTLINE_SIZE);
+    const rgba=c.getImageData(0,0,OUTLINE_SIZE,OUTLINE_SIZE).data,alpha=new Uint8Array(OUTLINE_PIXELS);
+    for(let i=0;i<alpha.length;i++)alpha[i]=rgba[i*4+3];
+    return outlineFromAlpha(alpha);
+  }
+  function outlineIntersects(bits,x0,y0,x1,y1){
+    // Clip to the portrait grid before traversing; never walk off-canvas or allocate per frame.
+    if(!bits||![x0,y0,x1,y1].every(Number.isFinite))return false;
+    const n=OUTLINE_SIZE,dx=x1-x0,dy=y1-y0;
+    if(Math.hypot(dx,dy)<1e-8)return false;
+    let lo=0,hi=1;
+    for(let axis=0;axis<2;axis++){
+      const p=axis?y0:x0,d=axis?dy:dx;
+      if(!d){if(p<0||p>=1)return false;continue;}
+      const a=-p/d,b=(1-1e-10-p)/d;lo=Math.max(lo,Math.min(a,b));hi=Math.min(hi,Math.max(a,b));
+      if(lo>hi)return false;
+    }
+    const ax=(x0+dx*lo)*n,ay=(y0+dy*lo)*n,bx=(x0+dx*hi)*n,by=(y0+dy*hi)*n;
+    let x=Math.max(0,Math.min(n-1,Math.floor(ax))),y=Math.max(0,Math.min(n-1,Math.floor(ay)));
+    const ex=Math.max(0,Math.min(n-1,Math.floor(bx))),ey=Math.max(0,Math.min(n-1,Math.floor(by)));
+    const vx=bx-ax,vy=by-ay,sx=Math.sign(vx),sy=Math.sign(vy);
+    const tx=vx?1/Math.abs(vx):Infinity,ty=vy?1/Math.abs(vy):Infinity;
+    let nx=vx?((sx>0?x+1-ax:ax-x)*tx):Infinity,ny=vy?((sy>0?y+1-ay:ay-y)*ty):Infinity;
+    const hit=(a,b)=>a>=0&&a<n&&b>=0&&b<n&&bits[b*n+a]!==0;
+    for(let i=0;i<=n*2;i++){
+      if(hit(x,y))return true;
+      if(x===ex&&y===ey)return false;
+      if(Math.abs(nx-ny)<1e-10){if(hit(x+sx,y)||hit(x,y+sy))return true;x+=sx;y+=sy;nx+=tx;ny+=ty;}
+      else if(nx<ny){x+=sx;nx+=tx;}else{y+=sy;ny+=ty;}
+    }
+    return false;
+  }
   function cleanFit(raw){
     if(!raw||typeof raw!=='object')return null;
     const n=(k,d,a,b)=>{const v=Number(raw[k]);return Number.isFinite(v)?Math.max(a,Math.min(b,Math.round(v*10000)/10000)):d;};
     const fit={x:n('x',0,-.5,.5),y:n('y',0,-.5,.5),scaleX:n('scaleX',1,.1,4),scaleY:n('scaleY',1,.1,4),skewX:n('skewX',0,-70,70),skewY:n('skewY',0,-70,70),rot:n('rot',0,-180,180)};
     const sectors=cleanSectors(raw.sectors);
     if(sectors)fit.sectors=sectors; // Present (even empty) = gated; absent = always masked.
-    return FIT_KEYS.some(k=>fit[k]!==IDENTITY_FIT[k])||sectors?fit:null;
+    const outline=cleanOutline(raw.outline);if(outline)fit.outline=outline; // Empty array explicitly disables all crossings.
+    return FIT_KEYS.some(k=>fit[k]!==IDENTITY_FIT[k])||sectors||outline?fit:null;
   }
   function normalizeFitConfig(raw){
     const fits={};
@@ -187,7 +255,8 @@
   function create(THREE, root, profile){
     if(!root)return null;
     let generation=0, disposed=false, faces=null; // Only completed wardrobe generations own GPU resources.
-    const stats={status:'none',stamps:0,releases:0,maskedDraws:0,fallbacks:0,failures:0,geometricSkips:0,frontClears:0,depthAwareFallbacks:0,gated:0,gripAngle:{left:null,right:null}};
+    const stats={status:'none',stamps:0,releases:0,maskedDraws:0,fallbacks:0,failures:0,geometricSkips:0,frontClears:0,depthAwareFallbacks:0,gated:0,gripAngle:{left:null,right:null},outlineHit:{left:null,right:null}};
+    let automaticOutline=null; // Generated once from the worn garment when no edited outline is supplied.
     let lastProfile,bakedLayers=-1,seenFitRevision=-1,waitingForCatalog=false,bakedFit=null; // bakedFit: this outfit's fit (gate sectors). // Profile and mask-layer setting of the current bake.
     let frontClear=null; // Colourless wing pass that zeroes the bit on the camera side of the portrait plane.
     const frontPlane={value:null}; // vec4 (world normal toward the camera, offset); shared uniform object, updated per draw.
@@ -296,7 +365,7 @@
     }
     async function refresh(nextProfile){
       const token=++generation; // Unequip and disposal immediately invalidate a pending bake.
-      releaseFaces();
+      releaseFaces();automaticOutline=null;
       lastProfile=nextProfile;bakedLayers=maskLayersVersion;seenFitRevision=fitRevision;bakedFit=hasOverwear(nextProfile)?fitFor(nextProfile,root.userData):null;
       // The stand-in masks come from the cosmetics catalog: if it is not loaded yet, retry on a later wing draw.
       waitingForCatalog=maskLayers.pauldron&&pauldronMask.mode!=='worn'&&!global.NpcAvatarPreview?.getCachedPortraitCosmetics?.();
@@ -332,8 +401,10 @@
       }
       try{
         const layers=[maskLayers.overwear&&hasOverwear(nextProfile)?'overwear':null,maskLayers.pauldron&&maskPauldron(nextProfile)?'pauldron':null].filter(Boolean);
-        const baked=await Promise.all(layers.map(bakeLayer));
+        const auto=hasOverwear(nextProfile)?bake('front','overwear').then(outlineFromCanvas).catch(()=>null):Promise.resolve(null);
+        const [baked,generated]=await Promise.all([Promise.all(layers.map(bakeLayer)),auto]);
         if(disposed||token!==generation){for(const set of baked)disposeLayer(set);return false;}
+        automaticOutline=generated;
         faces={};layers.forEach((layer,i)=>{if(baked[i])faces[layer]=baked[i];});
         if(!Object.keys(faces).length){faces=null;stats.status='empty';return false;}
         stats.status='ready';return true;
@@ -452,14 +523,20 @@
       inverse.copy(plane.matrixWorld).invert();shoulder.applyMatrix4(inverse);grip.applyMatrix4(inverse);
       const angle=portraitGripAngle(grip.x-shoulder.x,grip.y-shoulder.y,hand.side,global.PNGPlaneAvatar?.getPortraitsFlipped?.()===true);
       stats.gripAngle[hand.side]=angle==null?null:Math.round(angle);
-      return angle;
+      const w=root.userData?.portraitModelWidth,h=root.userData?.portraitModelHeight;
+      const flip=global.PNGPlaneAvatar?.getPortraitsFlipped?.()===true?-1:1;
+      const bits=bakedFit?.outline?decodeOutline(bakedFit.outline):automaticOutline;
+      if(bits&&w>0&&h>0){const hit=outlineIntersects(bits,.5+flip*shoulder.x/w,.5-shoulder.y/h,.5+flip*grip.x/w,.5-grip.y/h);stats.outlineHit[hand.side]=hit;return {angle,hit};}
+      stats.outlineHit[hand.side]=null;return {angle,hit:null};
     }
     function gateOpen(layer,mesh){
       if(!gate.enabled)return true;
-      const angle=gripAngle(mesh),sectors=bakedFit?.sectors; // Always measured: the readouts and the fitter's pie needles show it.
-      if(!sectors)return true;
-      if(!sectors.length)return false; // Explicit All off also disables the mask for an unresolved or sideways grip.
-      return angle==null||angleInSectors(angle,sectors); // Unknown grip: keep a nonempty authored mask.
+      const sample=gripAngle(mesh),sectors=bakedFit?.sectors;
+      if(sample?.hit!=null)return sample.hit;
+      if(bakedFit?.outline)return false; // An authored outline requires a known intersection, including an erased outline.
+      if(!sectors)return true; // Legacy fallback only if automatic generation was unavailable.
+      if(!sectors.length)return false;
+      const angle=sample?.angle;return angle==null||angleInSectors(angle,sectors);
     }
     const installed=new WeakSet(); // Each replacement visual receives exactly one hook.
     function attach(mesh,hand){
@@ -489,7 +566,7 @@
       if('enabled' in next)gate.enabled=next.enabled!==false;
       return {...gate};
     },
-    cleanSectors,angleInSectors,portraitGripAngle,
+    cleanSectors,angleInSectors,portraitGripAngle,OUTLINE_SIZE,cleanOutline,encodeOutline,decodeOutline,outlineFromAlpha,outlineFromCanvas,outlineIntersects,
     getGripGate:()=>({...gate}),
     // {mode: 'wrap' (game) | 'worn' | 'persist' | 'mirror', fallback: cosmetic id}. Owners re-bake lazily.
     setPauldronMask(next={}){
