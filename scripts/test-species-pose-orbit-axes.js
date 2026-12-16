@@ -365,12 +365,55 @@ const explicit={...otherPose,gripPercent:{x:25,y:-100,z:60}};
 for(const target of [maoOptions,shoulderOpts,anotherRig]){
   const opts={...target,gripPose:explicit,gripToolKey:'fixture',gripScale:1.4};
   const holder={x:0,y:0,z:0};
-  assert.equal(api.projectGripPose(holder,opts,{}),true);
+  const placementCache={};
+  assert.equal(api.projectGripPose(holder,opts,placementCache),true);
   const material=api.rotatedGripForPose(target.speciesId==='mao-ao'?primaryGrip:targetGrip,explicit,1.4);
-  const yaw=target.yawRad||0;
-  const offset={x:material.x*Math.cos(yaw)+material.z*Math.sin(yaw),y:material.y,z:-material.x*Math.sin(yaw)+material.z*Math.cos(yaw)};
-  equalPoint(api.gripOrbitPercentFromHolder(holder,opts,offset),explicit.gripPercent,'species-independent live material grip');
+  const yaw=target.yawRad||0,c=Math.cos(yaw),n=Math.sin(yaw);
+  const offset={x:material.x*c+material.z*n,y:material.y,z:-material.x*n+material.z*c};
+  const actual={x:holder.x+offset.x,y:holder.y+offset.y,z:holder.z+offset.z};
+  equalPoint(actual,placementCache.gripReach.resolved,'weapon and corrected material grip remain together');
+  equalPoint(api.canonicalPercentForPose(explicit,'fixture'),explicit.gripPercent,'reach correction never rewrites authored coordinates');
+  assert.ok(placementCache.gripReach.resolvedLength<=placementCache.gripReach.armLength+1e-9);
+  assert.ok(placementCache.gripReach.clamped,'diagonal extreme must exceed one arm’s reach');
+  const anchor=sandbox.window.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters[target.speciesId+'::'+target.gender].anchors.rightHandShoulder.position;
+  const rigScale=sandbox.window.HobunjiCharacterRigScale.scaleFor(target.speciesId,target.gender);
+  const rx=target.rigScaleX??rigScale.x,ry=target.rigScaleY??rigScale.y;
+  const shoulder={x:target.cx+(anchor.x*c+anchor.z*n)*rx,y:target.floorY+anchor.y*ry,z:target.cz+(-anchor.x*n+anchor.z*c)*rx};
+  const shift=target.orbitOffset||{x:0,y:0,z:0};
+  shoulder.x+=(shift.x*c+shift.z*n);shoulder.y+=shift.y;shoulder.z+=(-shift.x*n+shift.z*c);
+  const dx=actual.x-shoulder.x,dy=actual.y-shoulder.y,dz=actual.z-shoulder.z;
+  near(Math.hypot((dx*c-dz*n)/rx,dy/ry,(dx*n+dz*c)/rx),target.armLength,'actual grip is within the owner’s unscaled arm sphere');
 }
+// A reachable pose must not be pulled inward, and each independent grip uses its own side.
+for (const offhand of [false,true]) {
+  const side=offhand?'left':'right', anchor=mao.anchors[side+'HandShoulder'].position;
+  const reachable=api.pointToOrbitPercent(anchor,maoOptions);
+  const pose={...otherPose,gripPercent:reachable};
+  const holder={},cache={};
+  assert.ok(api.projectGripPose(holder,{...maoOptions,gripPose:pose,gripToolKey:'fixture',gripOffhand:offhand},cache));
+  assert.equal(cache.gripReach.side,side);
+  assert.equal(cache.gripReach.clamped,false);
+  equalPoint(cache.gripReach.resolved,anchor,'reachable material grip remains unchanged');
+}
+// Small nonuniform body with unequal authored left/right reaches. An axis-
+// bounded corner must not exceed either actual arm, even after facing changes.
+const small=anchors({x:.22,y:.38,z:0},{x:-.24,y:.39,z:0});
+sandbox.window.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters['nuhongan::male']=small;
+const oldArmMath=sandbox.window.HOBUNJI_ATTACHMENT_RIG_MATH.characterArmLength;
+sandbox.window.HOBUNJI_ATTACHMENT_RIG_MATH.characterArmLength=(profile,h,y,side)=>profile===small?(side==='left'?.17:side==='right'?.23:.2):oldArmMath(profile,h,y,side);
+for(const yawRad of [0,1.6,-2.2]) for(const offhand of [false,true]) {
+  const opts={...maoOptions,speciesId:'nuhongan',rigScaleX:.612,rigScaleY:.57375,armLength:.2,yawRad,
+    gripToolKey:'fixture',gripOffhand:offhand,gripPose:{...explicit,gripPercent:{x:100,y:-100,z:100}}};
+  const holder={},cache={};
+  assert.ok(api.projectGripPose(holder,opts,cache));
+  const d=cache.gripReach, side=offhand?'left':'right', a=small.anchors[side+'HandShoulder'].position;
+  const c=Math.cos(yawRad),n=Math.sin(yawRad),dx=d.resolved.x-(a.x*c+a.z*n)*opts.rigScaleX,
+    dz=d.resolved.z-(-a.x*n+a.z*c)*opts.rigScaleX,dy=d.resolved.y-a.y*opts.rigScaleY;
+  const measured=Math.hypot((dx*c-dz*n)/opts.rigScaleX,dy/opts.rigScaleY,(dx*n+dz*c)/opts.rigScaleX);
+  near(measured,offhand?.17:.23,'small asymmetric rig stays within the correct side reach');
+  assert.equal(d.clamped,true);
+}
+sandbox.window.HOBUNJI_ATTACHMENT_RIG_MATH.characterArmLength=oldArmMath;
 const endpoints={neutral:{...otherPose},windup:{...otherPose,x:9,y:-9},strike:{...otherPose,z:9},returnNeutral:{...otherPose,y:.2}};
 const opts={toolKey:'fixture'};
 const compiled=api.compileGripKeyframes(endpoints,endpoints.neutral,opts);
