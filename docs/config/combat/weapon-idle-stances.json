@@ -84,17 +84,31 @@
       "flailLengthScale": 1
     },
     "heavyWeapon": {
-      "x": -0.03,
-      "y": 0.27,
-      "z": 0.02,
+      "x": -0.1160092339655024,
+      "y": 0.22071249523860237,
+      "z": -0.02479959374124781,
       "pitch": -23,
       "yaw": 104,
       "roll": 89,
       "bodyYaw": -15,
-      "flailLengthScale": 1,
+      "scale": 1,
+      "headRelative": false,
       "shoulderRested": true,
       "shoulderLeadDeg": 5,
-      "shoulderPivotPercent": 75
+      "shoulderPivotPercent": 75,
+      "flailLengthScale": 1,
+      "shoulderAim": {
+        "grip": true,
+        "palmNormal": true
+      },
+      "secondaryGrip": {
+        "enabled": false,
+        "percent": 50,
+        "primaryPercent": 50
+      },
+      "dualWield": {
+        "enabled": false
+      }
     },
     "lightWeapon": {
       "x": -0.09,
