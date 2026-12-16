@@ -1687,7 +1687,9 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     const blinkUrl = blinkUrlFor(layer?.url);
     if (blinkUrl) blinkOverlayUrlsByBase.set(layer.url, blinkUrl);
   }
-  const ctx = canvas.getContext('2d', { willReadFrequently: true }); // Usually this canvas's first context: portraits are scanned for bounds, masks and rig rows many times.
+  let ctx = canvas.getContext('2d', { willReadFrequently: true }); // Switch only at the overwear draw boundary to retain exact layer order.
+  const compositeCtx=ctx;
+  canvas.hobunjiOverwearSplit=null; // Never retain a previous outfit on a reused portrait target.
   // Scale the context when the canvas pixel dimensions differ from the logical render
   // size (e.g. 220×220 cinematic canvases vs the 200×200 logical coordinate space).
   // This keeps all drawing helpers working in the same PORTRAIT_CW×PORTRAIT_CH space
@@ -2226,6 +2228,26 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     return;
   }
 
+  // Keep the usual composite for 2D callers and anatomy scans; retain three independent layers for winged rigs.
+  const splitSpecies=String(speciesId).toLowerCase().replace(/[_-]/g,'');
+  const splitOverwear=(splitSpecies==='kenkari'||splitSpecies==='rakakoan')&&overwearLayers.length>0&&!headCosmeticsOnly;
+  let split=null;
+  function drawOverwearStage(){
+    if(!splitOverwear||split){drawBreathingLayers(overwearLayers);return;}
+    const make=()=>Object.assign(document.createElement('canvas'),{width:canvas.width,height:canvas.height});
+    const base=make(),fabric=make(),foreground=make();
+    base.getContext('2d').drawImage(canvas,0,0);
+    const fabricCtx=fabric.getContext('2d');fabricCtx.setTransform(compositeCtx.getTransform());
+    drawBreathingLayers(overwearLayers,fabricCtx);
+    ctx=foreground.getContext('2d');ctx.setTransform(compositeCtx.getTransform());
+    split={base,fabric,foreground};
+  }
+  function finishOverwearStage(){
+    if(!split)return;
+    ctx=compositeCtx;ctx.save();ctx.setTransform(1,0,0,1,0,0);
+    ctx.drawImage(split.fabric,0,0);ctx.drawImage(split.foreground,0,0);ctx.restore();
+    canvas.hobunjiOverwearSplit=split;
+  }
   if (renderBehindView) {
     // Rear view: every hood's trim goes behind the whole body (first in the
     // rear order), so the head, torso and the hood shell all cover it. Trim is any hood layer with the 'trim' role (fur-hood stacks also
@@ -2273,7 +2295,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
         }
       },
       torsoClothing: () => drawBreathingLayers(torsoClothingLayers),
-      overwear:      () => drawBreathingLayers(overwearLayers),
+      overwear:      drawOverwearStage,
       hatUnder:      () => drawEmoteLayers(hatUnderLayers),
       hood:          () => {
         drawBreathingLayers(hoodBackLayers);
@@ -2293,6 +2315,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     for (const key of (renderOptions?.behindLayerOrder || DEFAULT_BEHIND_LAYER_ORDER)) {
       _behindDraw[key]?.();
     }
+    finishOverwearStage();
     if (_needsScale) ctx.restore();
     return;
   }
@@ -2303,7 +2326,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     drawBreathingLayers(baseTorsoLayers);
     drawBreathingLayers(baseRightArmLayers);
     drawBreathingLayers(torsoClothingLayers);
-    drawBreathingLayers(overwearLayers);
+    drawOverwearStage();
   }
   drawBreathingLayers(hoodBackLayers); // Rear hood cloth must sit behind the skull/head; front opening is drawn later with ordinary hood layers.
   const cutoutApi = window.PortraitBeardHoodCutout;
@@ -2526,6 +2549,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     if (img) drawLayerWithEmote(img, getPortraitXformPreset('B'), 'none', 1, activeUrl);
   }
   drawEmoteLayers(hatOverLayers);
+  finishOverwearStage();
   if (_needsScale) ctx.restore();
 }
 
