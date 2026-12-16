@@ -780,6 +780,75 @@
     if(p)p.x+=(canonicalGripFrame.x*(offhand?-1:1))*(mirrorBlend-1)/calibration.unitsPerPercent;
     return p;
   }
+
+  // Compile bounded, canonical grip keyframes once per authored pose set and
+  // weapon. Sampling no longer moves a rotated holder's arbitrary origin.
+  // Legacy position/angle channels remain available to collision/path math;
+  // only the normalized grip coordinate drives the rendered placement.
+  const gripPoseChannels=['x','y','z','pitch','yaw','roll'];
+  function compileGripKeyframes(poses,styleNeutral,options={}) {
+    if(!poses||poses.headRelative||poses.neutral?.headRelative)return null;
+    const tool=options.toolKey,context=options.context||'melee',sign=options.sign===-1?-1:1;
+    const power=Number.isFinite(options.power)?options.power:1;
+    const baseMirror=options.baseMirror??1,offhand=!!options.offhand;
+    const calibration=canonicalGripCalibrationFor(tool,context,1,offhand);
+    if(!calibration)return null;
+    const merged={...styleNeutral,...poses.neutral};
+    const hasMirror=poses.neutralMirrorSign!=null||poses.returnNeutralMirrorSign!=null;
+    const result={}; // Four canonical endpoints including opposite-side recovery.
+    for(const phase of ['neutral','windup','strike','returnNeutral']){
+      const raw=phase==='returnNeutral'?(options.returnNeutral||poses.returnNeutral||merged):poses[phase]||merged;
+      if(raw.headRelative)return null;
+      const endpoint={...raw};
+      for(const key of gripPoseChannels){
+        const neutral=Number(merged[key])||0, value=Number(raw[key]??neutral);
+        if(!Number.isFinite(value))return null;
+        const scaled=phase==='windup'||phase==='strike'?neutral+(value-neutral)*power:value;
+        endpoint[key]=['x','yaw','roll'].includes(key)?scaled*sign:scaled;
+      }
+      const mirror=hasMirror?(phase==='neutral'?(poses.neutralMirrorSign===-1?-1:1):
+        phase==='returnNeutral'?(poses.returnNeutralMirrorSign===-1?-1:1):sign):baseMirror;
+      const percent=canonicalPercentForPose(endpoint,tool,context,mirror,offhand);
+      if(!percent)return null;
+      if(!options.preserveAll&&!(options.preserveNeutral&&(phase==='neutral'||phase==='returnNeutral')))
+        for(const axis of ['x','y','z'])percent[axis]=Math.max(GRIP_PERCENT_MIN,Math.min(GRIP_PERCENT_MAX,percent[axis]));
+      result[phase]={percent,raw:endpoint};
+    }
+    result.unitsPerPercent=calibration.unitsPerPercent;
+    return result;
+  }
+  // Caller owns cache (one per live actor/editor) and output. No allocations
+  // on unchanged keyframe sets; editor revisions explicitly invalidate cache.
+  function sampleGripKeyframes(out,poses,styleNeutral,t,wf,sf,hf,sequence,options={},cache=null) {
+    if(!out)return null;
+    const previous=out.gripPercent;
+    delete out.gripPercent; // Shared scratch samples must not leak across weapons/actors.
+    if(!poses||out.headRelative||!window.SharedAttackPose?.sequencedPoseLerp)return null;
+    const generation=gripGeneration;
+    const key=[options.toolKey,options.context,options.sign,options.power,options.baseMirror,options.offhand,options.preserveNeutral,options.preserveAll,options.revision].join('|');
+    let compiled=cache?.source===poses&&cache.generation===generation&&cache.key===key&&cache.returnNeutral===options.returnNeutral?cache.compiled:null;
+    if(!compiled){
+      compiled=compileGripKeyframes(poses,styleNeutral,options);
+      if(!compiled)return null;
+      if(cache)Object.assign(cache,{source:poses,generation:gripGeneration,key,returnNeutral:options.returnNeutral,compiled});
+    }
+    const {neutral,windup,strike,returnNeutral}=compiled;
+    const lerp=window.SharedAttackPose.sequencedPoseLerp;
+    const result=previous||{}; // The same three-number sample can be reused for the lifetime of the holder.
+    for(const axis of ['x','y','z']){
+      let value=lerp(sequence,t,wf,sf,hf,windup.percent[axis],strike.percent[axis],neutral.percent[axis],returnNeutral.percent[axis]);
+      // Retain the authored strike-path curvature (the legacy sampler is the
+      // path owner). The curved displacement is expressed in canonical units.
+      if(poses.strike?.path&&sequence==='attack'&&t>wf&&t<sf&&Number.isFinite(out[axis])){
+        const straight=lerp(sequence,t,wf,sf,hf,windup.raw[axis],strike.raw[axis],neutral.raw[axis],returnNeutral.raw[axis]);
+        value+=(out[axis]-straight)/compiled.unitsPerPercent;
+      }
+      result[axis]=value;
+    }
+    out.gripPercent=result;
+    return result;
+  }
+
   // The live placement consumes actual grip coordinates, not a species-specific
   // multiplier. Input angles are the holder-local angles BEFORE world yaw and
   // camera pitch. Existing scale-pivot and reticle rotation hooks remain owners
@@ -947,6 +1016,8 @@
     ensureCanonicalGripFrame,
     canonicalGripCalibrationFor,
     canonicalPercentForPose,
+    compileGripKeyframes,
+    sampleGripKeyframes,
     projectGripPose,
     readCanonicalGripPose,
     get gripAuthoringGeneration(){return gripGeneration;},
