@@ -138,4 +138,8 @@ assert.match(fs.readFileSync(fitDir+'app.part5.txt','utf8'),/'js\/overwear-hand-
 assert.match(fs.readFileSync(fitDir+'app.part12.txt','utf8'),/wrapMaskContext/);
 const panel=fs.readFileSync(fitDir+'shoulder-wrap-mask-fit.js','utf8');
 assert.match(panel,/setWrapFitConfig/);assert.match(panel,/hobunji_local_db_override_v1_/);assert.match(panel,/id="swmPie"/);
+assert.match(occ,/if\(!sectors\.length\)return false;/,'all-off overrides even an unresolved grip direction');
+assert.ok(panel.indexOf('config=normalize(draft||await loadRepo()||null)')>panel.indexOf('let overlay=null'),'saved drafts initialize after the preview state');
+assert.match(panel,/initialized=true;push\(\);refresh\(\);schedulePreview\(\);/,'initial load publishes the authored gate immediately');
+assert.match(panel,/touch-action:none/,'touch drags paint sectors without scrolling the page');
 console.log('portrait shrinkwrap ok');
