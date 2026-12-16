@@ -6,10 +6,6 @@
   "rows": 20,
   "floor": [
     [
-      4,
-      3
-    ],
-    [
       5,
       3
     ],
@@ -24,14 +20,6 @@
     [
       8,
       3
-    ],
-    [
-      9,
-      3
-    ],
-    [
-      4,
-      4
     ],
     [
       5,
@@ -50,14 +38,6 @@
       4
     ],
     [
-      9,
-      4
-    ],
-    [
-      4,
-      5
-    ],
-    [
       5,
       5
     ],
@@ -74,14 +54,6 @@
       5
     ],
     [
-      9,
-      5
-    ],
-    [
-      4,
-      6
-    ],
-    [
       5,
       6
     ],
@@ -96,58 +68,6 @@
     [
       8,
       6
-    ],
-    [
-      9,
-      6
-    ],
-    [
-      4,
-      7
-    ],
-    [
-      5,
-      7
-    ],
-    [
-      6,
-      7
-    ],
-    [
-      7,
-      7
-    ],
-    [
-      8,
-      7
-    ],
-    [
-      9,
-      7
-    ],
-    [
-      4,
-      8
-    ],
-    [
-      5,
-      8
-    ],
-    [
-      6,
-      8
-    ],
-    [
-      7,
-      8
-    ],
-    [
-      8,
-      8
-    ],
-    [
-      9,
-      8
     ]
   ],
   "colliders": [],
@@ -166,164 +86,38 @@
       "nonColliding": true
     },
     {
-      "id": "f_shrine_pew_4_5",
-      "itemKey": "benchFurniture",
-      "col": 4,
-      "row": 5,
-      "rotY": 0,
-      "postX": 0,
-      "postY": 0,
-      "postZ": 0,
-      "postSX": 1,
-      "postSY": 1,
-      "postSZ": 0.75,
-      "gridRot": 0,
-      "gridW": 2,
-      "gridD": 1
-    },
-    {
-      "id": "f_shrine_pew_8_5",
-      "itemKey": "benchFurniture",
-      "col": 8,
-      "row": 5,
-      "rotY": 0,
-      "postX": 0,
-      "postY": 0,
-      "postZ": 0,
-      "postSX": 1,
-      "postSY": 1,
-      "postSZ": 0.75,
-      "gridRot": 0,
-      "gridW": 2,
-      "gridD": 1
-    },
-    {
-      "id": "f_shrine_pew_4_6",
-      "itemKey": "benchFurniture",
-      "col": 4,
-      "row": 6,
-      "rotY": 0,
-      "postX": 0,
-      "postY": 0,
-      "postZ": 0,
-      "postSX": 1,
-      "postSY": 1,
-      "postSZ": 0.75,
-      "gridRot": 0,
-      "gridW": 2,
-      "gridD": 1
-    },
-    {
-      "id": "f_shrine_pew_8_6",
-      "itemKey": "benchFurniture",
-      "col": 8,
-      "row": 6,
-      "rotY": 0,
-      "postX": 0,
-      "postY": 0,
-      "postZ": 0,
-      "postSX": 1,
-      "postSY": 1,
-      "postSZ": 0.75,
-      "gridRot": 0,
-      "gridW": 2,
-      "gridD": 1
-    },
-    {
-      "id": "f_shrine_aisle_rug",
-      "itemKey": "rugFurniture",
-      "col": 6,
-      "row": 5,
-      "rotY": 0,
-      "postX": 0,
-      "postY": 0,
-      "postZ": 0,
-      "postSX": 1,
-      "postSY": 1,
-      "postSZ": 1,
-      "nonColliding": true,
-      "gridRot": 90,
-      "gridW": 2,
-      "gridD": 3,
-      "patternOverrides": {
-        "part_msc11atv_br5pr": [
-          {
-            "slot": "carpet",
-            "selector": "top",
-            "mode": "cloth",
-            "patternId": "winding_roots",
-            "scale": 1.35,
-            "palette": [
-              "#343127",
-              "#436525",
-              "#d7ac6a"
-            ],
-            "engravingCoreOpacity": 0.85,
-            "opacity": 1,
-            "patterns": [
-              {
-                "motifScale": 1.11,
-                "motifRotationDeg": 0,
-                "tiling": true,
-                "invert": false,
-                "motifThinPx": 2,
-                "frameShape": "diamond",
-                "frameX": -9.412844473855543,
-                "frameY": 7.321108098615682,
-                "frameRotationDeg": 43,
-                "frameScale": 1.5694130284370735,
-                "meshScale": 1.86,
-                "meshRotationDeg": 0,
-                "overpassClearanceMultiplier": 3,
-                "repoPatternId": "winding_roots",
-                "motifUrl": "assets/patterns/motif_winding_roots.png"
-              }
-            ],
-            "overpassPatternId": null,
-            "layerTransforms": [
-              {
-                "tiling": true,
-                "scale": 2,
-                "rotationDeg": 0,
-                "offsetX": 0,
-                "offsetY": 0
-              },
-              {
-                "tiling": true,
-                "scale": 1,
-                "rotationDeg": 0,
-                "offsetX": 0,
-                "offsetY": 0
-              }
-            ],
-            "pattern": null,
-            "solid": false
-          }
-        ]
-      },
-      "tableId": ""
-    },
-    {
-      "id": "f_shrine_altar",
-      "itemKey": "tableLongFurniture",
+      "id": "f_shrine_root_coffin_altar",
+      "itemKey": "rootCoffinAltarFurniture",
       "col": 5,
-      "row": 8,
+      "row": 6,
+      "gridW": 3,
+      "gridD": 1,
       "rotY": 0,
-      "postX": 0,
-      "postY": 0,
-      "postZ": 0,
-      "postSX": 0.991,
-      "postSY": 1,
-      "postSZ": 1
+      "postScale": 1,
+      "rootGrowth": {
+        "seed": "life-temple-shrine-coffin",
+        "targetDensity": 6,
+        "branchCount": 24,
+        "branchRadius": 0.055,
+        "strandLimit": 80,
+        "radius": 0.046,
+        "detailPreservation": 1,
+        "knotDensity": 3,
+        "shapeInset": 0.005,
+        "volumeFillDepth": 0.23,
+        "targetLength": 9,
+        "curl": 0.65,
+        "showGuide": false
+      }
     },
     {
       "id": "f_shrine_altar_candle_west",
       "itemKey": "candleTableFurniture",
       "col": 5,
-      "row": 8,
+      "row": 5,
       "rotY": 0,
-      "postX": 0.187,
-      "postY": 0.189,
+      "postX": 0,
+      "postY": 0,
       "postZ": 0,
       "postSX": 1,
       "postSY": 1,
@@ -333,10 +127,10 @@
       "id": "f_shrine_altar_candle_east",
       "itemKey": "candleTableFurniture",
       "col": 8,
-      "row": 8,
+      "row": 5,
       "rotY": 0,
-      "postX": -0.187,
-      "postY": 0.189,
+      "postX": 0,
+      "postY": 0,
       "postZ": 0,
       "postSX": 1,
       "postSY": 1,
