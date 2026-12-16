@@ -184,4 +184,20 @@ assert.equal(G.cleanOutline([n*n,1]),null,'reject out-of-range runs');
 }
 assert.match(occ,/if\(sample\?\.hit!=null\)return sample\.hit;/,'outline overrides the obsolete angular gate');
 assert.match(panel,/delete f\.sectors/,'outline edit replaces legacy angle data');
+// Fabric displacement stays finite, anchored and independent of the opposing half.
+{
+  const move=(x,y,gx,gy,amount)=>G.fabricDisplacement(x,y,0,.2,.15,gx,gy,1,1,amount,{});
+  const pinned=move(0,.15,.3,.5,1);assert.equal(pinned.x,0);assert.equal(pinned.y,0);
+  const idle=move(.23,.15,.3,.5,0);assert.equal(idle.x,0);assert.equal(idle.y,0);
+  const up=move(.24,.12,.25,.5,1);assert(up.y>0,'raised arm lifts fabric');
+  const down=move(.24,.12,.25,-.2,1);assert(down.y<0,'lower arm gathers fabric downward');
+  const half=move(.24,.12,.25,.5,.5);assert(Math.abs(half.y-up.y/2)<1e-10,'contact amount blends continuously');
+  const distant=move(.5,-.5,.25,.5,1);assert.equal(distant.x,0);assert.equal(distant.y,0);
+  for(let i=0;i<360;i++){
+    const a=i*Math.PI/180,d=move(.25,.18,.2+.3*Math.sin(a),.15+.3*Math.cos(a),1);
+    assert(Number.isFinite(d.x)&&Number.isFinite(d.y)&&Math.hypot(d.x,d.y)<.3);
+  }
+}
+assert.match(occ,/if\(fabric\?\.active\)\{fabric\.update\(renderer\);return;\}/,'split garment replaces the wing stencil');
+assert.match(occ,/makeLayer\('left',0,1\).*makeLayer\('right',1,1\).*makeLayer\('foreground',null,2\)/,'independent garment halves and original foreground depth');
 console.log('portrait shrinkwrap ok');
