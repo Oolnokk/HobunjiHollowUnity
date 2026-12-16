@@ -452,7 +452,7 @@
     handScripts.push(new URL('js/attack-editor-hand-grip-mode.js?v=20261005hce195f1', docsBase).href);
     handScripts.push(new URL('js/attack-editor-hand-direct-attachments.js?v=20261001c0bd7bbe', docsBase).href);
     handScripts.push(new URL('js/attack-editor-hand-shoulder-controls.js?v=20261215editorWorkflow5', docsBase).href);
-    handScripts.push(new URL('js/attack-editor-idle-hand-parity.js?v=20261215editorWorkflow5', docsBase).href);
+    handScripts.push(new URL('js/attack-editor-idle-hand-parity.js?v=20261215authoredStances6', docsBase).href);
     handScripts.push(new URL('js/attack-editor-hand-state-coherence.js?v=20261127wristIntegrated8', docsBase).href);
     handScripts.push(new URL('js/attack-editor-history.js?v=20260919history1', docsBase).href); // Loaded last so Undo/Redo can snapshot every hand/grip extension plus the core module once it initializes.
   } else if (!isAnimationAuthor && !isEnemyLoadoutEditor && !isParticleEditor) {
