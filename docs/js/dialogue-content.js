@@ -1103,6 +1103,7 @@
       if (!ctx) return false;
       ctx.clearRect(0, 0, live.width, live.height);
       ctx.drawImage(slot.canvas, 0, 0);
+      live.hobunjiOverwearSplit=slot.canvas.hobunjiOverwearSplit||null; // Live avatar keeps the separate overwear layers.
       window.PNGPlaneAvatar.refreshSinglePlaneAvatarModel(group, live);
       return true;
     } finally {
