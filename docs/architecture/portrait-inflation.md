@@ -247,7 +247,18 @@ bake time; measure it on a real device before enabling for crowds.
 
 Full game boot (headless, `?portraitInflation=1`): 41 portraits and 82 materials patched, 14 height builds in the first minute (only portraits that draw build), 0 untraced faces, 49 ms total build time, no page errors.
 
-Not done yet: WebGPU path untested (TSL port written, no WebGPU in the sandbox); pants, animals and hostiles that do not pass through `renderProfile`; sampler audit.
+**Pants and animals (spike).** Pants: each garment material is attached with `attachMaterial(..., {early:true,
+defaultKind:'inflate', defaultKey:'pants'})`; the depth is added in rest space right after `begin_vertex`, before
+the garment's own GPU skin, so it rides the leg bones (the lab's `setDepthOffsets` CPU path is no longer needed in
+game). The pants art has no sprite trace, so the whole garment is one clothing-like sprite named `pants`
+(item data / `setSpriteInflation('pants', ...)`). Animals: the front/back cards of `buildAnimalPlaneAvatarModel`
+are tessellated 14x14 (only while inflation is on) and each card's material is attached as a body sprite (shared
+uniform settings; both cards bulge along their own +z, unlike the portrait's single front/back mesh). Game boot:
+36 garment and 32 card materials attached, no page errors; in the lab both built their height data (pants 500x500
+about 12-15 ms, animal sprite 831 px wide about 16 ms, once per appearance). I did not get a clear screenshot of
+either (the lab framing hides the animal), so the look is not yet reviewed.
+
+Not done yet: WebGPU path untested (TSL port written for portraits and cards; the pants garment's TSL skin overrides `positionNode`, so pants need their own TSL port); hostiles and any animal whose head rig replaces the cards; rear inflation for pants; sampler audit.
 
 ## 7. Phases
 

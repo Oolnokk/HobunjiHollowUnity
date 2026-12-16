@@ -34,7 +34,7 @@
     enabled: false, front: 0.1, rear: 0.1, scale: 3, seam: 0.2, seamLevel: 1, falloff: 40, falloffScale: 3, quilt: true,
   });
   const params = { ...DEFAULTS };
-  const stats = { portraits: 0, materials: 0, builds: 0, untraced: 0, lastBuildMs: 0, lastBuildPixels: 0, totalBuildMs: 0 };
+  const stats = { portraits: 0, materials: 0, builds: 0, untraced: 0, garments: 0, cards: 0, lastBuildMs: 0, lastBuildPixels: 0, totalBuildMs: 0 };
   const stateByMaterial = new WeakMap(); // material -> {side, height, texture, version, width, height_px, owner}
   const patched = new WeakSet();
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -145,10 +145,16 @@
     return out;
   }
   function readPixels(source) {
-    const w = source.width, h = source.height;
+    const w = source.naturalWidth || source.videoWidth || source.width, h = source.naturalHeight || source.videoHeight || source.height;
     if (!(w > 0 && h > 0)) return null;
-    const ctx = source.getContext?.('2d', { willReadFrequently: true });
-    if (!ctx) return null;
+    let ctx = source.getContext?.('2d', { willReadFrequently: true });
+    if (!ctx) { // Plain images (animal sprites): copy to a scratch canvas once.
+      const copy = global.document?.createElement?.('canvas');
+      if (!copy) return null;
+      copy.width = w; copy.height = h;
+      ctx = copy.getContext('2d', { willReadFrequently: true });
+      try { ctx.drawImage(source, 0, 0); } catch (e) { return null; }
+    }
     return { data: ctx.getImageData(0, 0, w, h).data, width: w, height: h };
   }
   // The trace that describes a material's map image (null if none / size mismatch), plus its x flip.
@@ -220,7 +226,7 @@
     if (state.table && state.tableKey === key) return state.table;
     const data = new Uint16Array(256 * 4), half = THREE.DataUtils.toHalfFloat, base = state.side ? params.rear : params.front;
     for (let id = 0; id < 256; id++) {
-      const k = id > 0 ? state.keys[id - 1] : null, e = effective(k, id > 0 ? state.kinds[id - 1] : 'flat');
+      const traced = id > 0 && id <= state.keys.length, k = traced ? state.keys[id - 1] : (state.defaultKey || null), e = effective(k, traced ? state.kinds[id - 1] : (state.defaultKind || 'flat')); // Untraced pixels (pants, animal cards) use the owner's default.
       data[id * 4] = half(state.height * (base * e.scale + e.add));
       data[id * 4 + 1] = half(params.quilt ? clamp(params.seam * e.seam, 0, 1) : 1);
       data[id * 4 + 2] = half(Math.max(1, params.falloff * e.falloff * state.imgH / 200));
@@ -240,7 +246,7 @@
   // Per drawn material: S = (imgW, imgH, enabled, 0), side sign. Per-sprite amount / seam level / falloff come from the table.
   function values(state, S) {
     const on = params.enabled && state && state.texture && !!state.imgW;
-    S.set(state?.imgW || 1, state?.imgH || 1, on ? 1 : 0, state?.side ? -1 : 1);
+    S.set(state?.imgW || 1, state?.imgH || 1, on ? 1 : 0, state ? (state.sign ?? (state.side ? -1 : 1)) : 1);
     return on;
   }
   // CPU twin (tests, samplers): depth in bind-space units from distances (px) and one table row (amount, seam, falloff px).
@@ -267,10 +273,12 @@
     '}',
   ].join('\n');
 
-  function injectVertex(source) {
+  function injectVertex(source, early) {
     // Raw source still has unresolved #include chunks, so the map's transformed uv (r187 `vMapUv`) is chosen by the preprocessor.
     const apply = '#ifdef USE_MAP\n\ttransformed.z += hobunjiInflateZ( vMapUv ); // Portrait inflation (js/portrait-inflation.js), bind space.\n#endif\n';
-    for (const anchor of ['#include <skinning_vertex>', '#include <project_vertex>']) {
+    // `early`: a garment that skins itself in begin_vertex (pants) takes the depth in rest space, before its own skin.
+    for (const anchor of early ? ['#include <begin_vertex>'] : ['#include <skinning_vertex>', '#include <project_vertex>']) {
+      if (early && source.includes(anchor)) return GLSL + '\n' + source.replace(anchor, anchor + '\n' + apply);
       if (source.includes(anchor)) return GLSL + '\n' + source.replace(anchor, apply + anchor);
     }
     return null;
@@ -288,7 +296,7 @@
     const previous = material.onBeforeCompile;
     material.onBeforeCompile = function inflationCompile(shader, renderer) {
       previous?.call(this, shader, renderer);
-      const owner = this, next = injectVertex(shader.vertexShader);
+      const owner = this, next = injectVertex(shader.vertexShader, state.early);
       if (!next) return;
       shader.vertexShader = next;
       const live = () => { const s = stateByMaterial.get(owner); return s && params.enabled ? (refresh(THREE, owner, s), s) : null; };
@@ -302,7 +310,7 @@
     const baseClone = material.clone; // Clones (fades, depth occluders) keep the patch and the shared state.
     if (typeof baseClone === 'function') material.clone = function inflationClone() {
       const copy = patchMaterial(THREE, baseClone.call(this), state), s = stateByMaterial.get(this);
-      if (s) stateByMaterial.set(copy, { side: s.side, height: s.height, texture: null, traceKey: -2, owner: s.owner });
+      if (s) stateByMaterial.set(copy, { ...s, texture: null, ids: null, table: null, tableKey: '', traceKey: -2, keys: [], kinds: [] });
       return copy;
     };
     // WebGPURenderer: same term in positionLocal ahead of the node material's skinning step.
@@ -330,13 +338,23 @@
 
   // Called by png-plane-avatar.js for every skinned humanoid portrait it builds.
   // dims: {height} in the mesh's local units; materials[0] is the front face, materials[1] (if any) the rear.
+  // One material (pants garment, animal card): opts {height, side, sign, early, defaultKind, defaultKey}.
+  function attachMaterial(THREE, material, opts = {}) {
+    if (!THREE?.DataTexture || !THREE.DataUtils || !material || !(Number(opts.height) > 0)) return false;
+    const state = { side: opts.side ? 1 : 0, sign: opts.sign, early: !!opts.early, defaultKind: opts.defaultKind || 'flat', defaultKey: opts.defaultKey || null,
+      height: Number(opts.height), texture: null, traceKey: -2, imgW: 0, imgH: 0, keys: [], kinds: [] };
+    stateByMaterial.set(material, state);
+    patchMaterial(THREE, material, state);
+    if (state.early) stats.garments++; else stats.cards++;
+    return true;
+  }
   function attach(THREE, mesh, dims = {}) {
     if (!THREE?.DataTexture || !THREE.DataUtils || !mesh) return false;
     const height = Number(dims.height);
     if (!(height > 0)) return false;
     const mats = [].concat(mesh.material || []);
     mats.forEach((material, i) => {
-      const state = { side: i === 1 ? 1 : 0, height, texture: null, traceKey: -2, imgW: 0, imgH: 0, owner: mesh };
+      const state = { side: i === 1 ? 1 : 0, height, texture: null, traceKey: -2, imgW: 0, imgH: 0, keys: [], kinds: [], defaultKind: 'flat' };
       stateByMaterial.set(material, state);
       patchMaterial(THREE, material, state);
     });
@@ -361,7 +379,7 @@
 
   global.HobunjiPortraitInflation = Object.freeze({
     DEFAULTS, GLSL, attach, setParams, getParams: () => ({ ...params }), buildFields, depthFor, values,
-    traceFor, noteTrace, setSpriteInflation, registerCosmeticJson, effective, isExpression, tableFor,
+    attachMaterial, planeSegments: () => (params.enabled ? 14 : 1), traceFor, noteTrace, setSpriteInflation, registerCosmeticJson, effective, isExpression, tableFor,
     stateOf: material => stateByMaterial.get(material) || null,
     debug: () => ({ ...params, ...stats, overrides: overrides.size }),
   });

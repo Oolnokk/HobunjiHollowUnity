@@ -1835,8 +1835,13 @@
     const backMat  = enableSharedFaceMirror(makeSpriteMaterial(THREE, backTex, 'animal_back_mat'));
     backMat.map = backMapFor(backMat, sourceTextures) || backTex; // Mirrors the shared front texture in-shader; backTex stays for compatibility.
 
-    const frontGeo = new THREE.PlaneGeometry(modelWidth, modelHeight);
+    const inflation = window.HobunjiPortraitInflation, inflationSegments = inflation?.planeSegments?.() || 1; // Tessellated only while inflation is on: the vertex term needs vertices.
+    const frontGeo = new THREE.PlaneGeometry(modelWidth, modelHeight, inflationSegments, inflationSegments);
     const backGeo  = frontGeo.clone();
+    if (inflationSegments > 1) { // Both cards face away from each other with their own +z: the rear is not mirrored depth. Body sprite: shared uniform settings.
+      inflation.attachMaterial(THREE, frontMat, { height: modelHeight, side: 0, sign: 1 });
+      inflation.attachMaterial(THREE, backMat, { height: modelHeight, side: 1, sign: 1 });
+    }
 
     const frontMesh = new THREE.Mesh(frontGeo, frontMat);
     // The cards face opposite directions but occupy the same geometric plane.

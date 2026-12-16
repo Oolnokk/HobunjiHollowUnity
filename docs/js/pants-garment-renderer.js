@@ -1043,6 +1043,7 @@
         return 'pantsOverlayMaskSpineGpuSkin|' + (previousCacheKey?.call(this) || '');
       };
       installPantsNodePort(material, handle.maskUniforms);
+      global.HobunjiPortraitInflation?.attachMaterial(THREE, material, { height: dims.height, early: true, defaultKind: 'inflate', defaultKey: 'pants' }); // Clothing-like: per-sprite settings under the sprite name 'pants' (js/portrait-inflation.js).
       return { texture, material };
     };
 
