@@ -58,6 +58,7 @@
     { id: 'attackValues',  label: 'Attack Values',      repoPath: 'config/combat/attack-values.json' },
     { id: 'speciesPoseOrbitScales', label: 'Species Pose Orbit Scales', repoPath: 'config/combat/species-pose-orbit-scales.json' },
     { id: 'shoulderViewOffsets', label: 'Shoulder View Offsets', repoPath: 'config/shoulder-view-offsets.json' }, // Authored in tools/camera-geometry-lab.
+    { id: 'portraitShrinkwrap', label: 'Portrait Shrinkwrap Spheres', repoPath: 'config/portrait-shrinkwrap.json' }, // Authored in tools/camera-geometry-lab.
     { id: 'lootPools',     label: 'Loot Pools',          repoPath: 'config/loot/loot-pools.json' },
     { id: 'shopStock',     label: 'Shop Stock',          repoPath: 'config/shops/shop-stock.json' },
     { id: 'npcDatabase',   label: 'NPC Database',        repoPath: 'config/npcs/hobunji-starter-npc-database.json' },

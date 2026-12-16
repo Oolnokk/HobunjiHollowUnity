@@ -296,6 +296,7 @@
       setSide(s){side=s==='right'?'right':'left';host.querySelector('input[name=svoSide][value='+side+']').checked=true;refreshAll();},
       setVector(v){writeVector(v);commit();},
       getDraft:()=>M.normalizeConfig(data),
+      getKey:()=>key,getSide:()=>side,isLocked:()=>!!lock, // Shared view selection: the shrinkwrap sphere editor edits the same view.
       markers,keyWeight,
     };
   }

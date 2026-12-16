@@ -2136,8 +2136,8 @@
       const nextFlip=portraitsFlipped,changed=source!==geometry||nextFlip!==flip;
       if(changed)compile(source,nextFlip);
       savePortraitPose(mesh,current);
-      const wrapParams=torsoWrap?.getParams(),nextWrapKey=torsoWrap?.isAttached(mesh)&&wrapParams.enabled?torsoWrap.bendSign(mesh)*(1+wrapParams.depth+3*wrapParams.curl+7*wrapParams.radius):0;
-      const wrapChanged=Math.abs(nextWrapKey-wrapKey)>1e-4; // The curve's view side or tuning changed with the pose held.
+      const nextWrapKey=torsoWrap?.stateKey?torsoWrap.stateKey(mesh):0; // 0 = flat; changes with the view side, tuning and shrinkwrap spheres.
+      const wrapChanged=Math.abs(nextWrapKey-wrapKey)>1e-4; // The wrapped surface changed with the pose held.
       if(initialized&&!changed&&!wrapChanged&&samePortraitPose(previous,current))return false;
       previous.set(current);initialized=true;wrapKey=nextWrapKey;
       if(mesh.bindMode==='detached')inverse.copy(mesh.bindMatrixInverse);else inverse.copy(mesh.matrixWorld).invert();

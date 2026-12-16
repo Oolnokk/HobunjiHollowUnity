@@ -18,28 +18,37 @@
   let pending = null; // Cleanup for the single synchronous native draw.
   let depthAware = true; // Developer comparison switch (camera geometry lab); the game always uses depth-aware.
   let clothingThickness = 0.04; // Fraction of the owner's portrait height a wing fragment must sit in front of the plane to escape the mask.
+  // Which worn art the mask is cut from. The game uses overwear only; the camera geometry lab can
+  // switch to pauldrons only, or both, for comparison. A change re-bakes each owner's mask lazily.
+  const maskLayers = { overwear: true, pauldron: false };
+  let maskLayersVersion = 0;
   function finish(){ pending?.(); }
   function inScene(mesh,scene){
     for(let node=mesh;node;node=node.parent){ if(node.visible===false)return false; if(node===scene)return true; }
     return false;
   }
+  const worn = group => !!group && group.id !== 'none' && (group.layers?.length || group.id);
   function hasOverwear(profile){
-    const worn = group => !!group && group.id !== 'none' && (group.layers?.length || group.id);
     return !!(worn(profile?.armCosmetic) || (profile?.torsoCosmetic?.slot !== 'torso' && worn(profile?.torsoCosmetic)));
+  }
+  // True when the selected mask layers have anything worn to cut with.
+  function hasMaskArt(profile){
+    return !!((maskLayers.overwear && hasOverwear(profile)) || (maskLayers.pauldron && worn(profile?.pauldron)));
   }
   function create(THREE, root, profile){
     if(!root)return null;
     let generation=0, disposed=false, faces=null; // Only completed wardrobe generations own GPU resources.
     const stats={status:'none',stamps:0,releases:0,maskedDraws:0,fallbacks:0,failures:0,geometricSkips:0,frontClears:0,depthAwareFallbacks:0};
+    let lastProfile,bakedLayers=-1; // Profile and mask-layer setting of the current bake.
     let frontClear=null; // Colourless wing pass that zeroes the bit on the camera side of the portrait plane.
     const frontPlane={value:null}; // vec4 (world normal toward the camera, offset); shared uniform object, updated per draw.
     // Curved test (js/portrait-torso-wrap.js): the fragment in portrait-local space against the wrapped surface.
-    const curve={inverse:{value:null},side:{value:null},on:{value:0},A:{value:null},B:{value:null}};
+    const curve={inverse:{value:null},side:{value:null},on:{value:0},A:{value:null},B:{value:null},S0:{value:null},S1:{value:null},SW:{value:null}};
     let planeNormal=null,planeOrigin=null,cameraPoint=null; // Scratch, created with the first clear material.
     function frontClearMaterial(){
       if(frontClear)return frontClear;
       frontPlane.value=new THREE.Vector4();
-      curve.inverse.value=new THREE.Matrix4();curve.side.value=new THREE.Vector2();curve.A.value=new THREE.Vector4();curve.B.value=new THREE.Vector4();
+      curve.inverse.value=new THREE.Matrix4();curve.side.value=new THREE.Vector2();curve.A.value=new THREE.Vector4();curve.B.value=new THREE.Vector4();curve.S0.value=new THREE.Vector4();curve.S1.value=new THREE.Vector4();curve.SW.value=new THREE.Vector4();
       planeNormal=new THREE.Vector3();planeOrigin=new THREE.Vector3();cameraPoint=new THREE.Vector3();
       frontClear=new THREE.MeshBasicMaterial({colorWrite:false,depthWrite:false,depthTest:false,side:THREE.DoubleSide,
         stencilWrite:true,stencilWriteMask:BIT,stencilFunc:THREE.AlwaysStencilFunc,stencilRef:0,stencilFuncMask:BIT,
@@ -47,7 +56,7 @@
       frontClear.name='overwear_wing_front_clear';
       frontClear.onBeforeCompile=shader=>{
         shader.uniforms.hobunjiFrontPlane=frontPlane;
-        Object.assign(shader.uniforms,{hobunjiPortraitInverse:curve.inverse,hobunjiCurveSide:curve.side,hobunjiCurved:curve.on,hobunjiTorsoWrapA:curve.A,hobunjiTorsoWrapB:curve.B});
+        Object.assign(shader.uniforms,{hobunjiPortraitInverse:curve.inverse,hobunjiCurveSide:curve.side,hobunjiCurved:curve.on,hobunjiTorsoWrapA:curve.A,hobunjiTorsoWrapB:curve.B,hobunjiTorsoWrapS0:curve.S0,hobunjiTorsoWrapS1:curve.S1,hobunjiTorsoWrapSW:curve.SW});
         const wrapGlsl=global.HobunjiPortraitTorsoWrap?.GLSL||'uniform vec4 hobunjiTorsoWrapA;\nuniform vec4 hobunjiTorsoWrapB;\nfloat hobunjiTorsoWrapZ(vec2 p){return 0.0;}';
         shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vHobunjiWorld;')
           .replace('#include <project_vertex>','#include <project_vertex>\nvHobunjiWorld=(modelMatrix*vec4(transformed,1.0)).xyz;');
@@ -76,7 +85,7 @@
       frontPlane.value.set(planeNormal.x,planeNormal.y,planeNormal.z,-planeNormal.dot(planeOrigin)-thickness);
       // With the torso wrap, test against the curved surface instead (same shape as the portrait shader).
       const wrap=global.HobunjiPortraitTorsoWrap;
-      curve.on.value=wrap?.shaderValues?.(plane,curve.A.value,curve.B.value)?1:0;
+      curve.on.value=wrap?.shaderValues?.(plane,curve.A.value,curve.B.value,curve.S0.value,curve.S1.value,curve.SW.value)?1:0; // Curve + shrinkwrap spheres.
       if(curve.on.value){
         curve.inverse.value.copy(plane.matrixWorld).invert();
         const e=plane.matrixWorld.elements,zScale=Math.hypot(e[8],e[9],e[10])||1; // World length of one local z unit.
@@ -112,7 +121,8 @@
     async function refresh(nextProfile){
       const token=++generation; // Unequip and disposal immediately invalidate a pending bake.
       releaseFaces();
-      if(disposed||!hasOverwear(nextProfile)){stats.status='none';return false;}
+      lastProfile=nextProfile;bakedLayers=maskLayersVersion;
+      if(disposed||!hasMaskArt(nextProfile)){stats.status='none';return false;}
       const avatar=global.PNGPlaneAvatar, preview=global.NpcAvatarPreview, data=root.userData;
       const source=data?.sourceCanvas;
       if(!avatar?.makePortraitTexture||!avatar?.portraitFaceMeshes||!preview?.renderProfileToCanvas||!source?.width||!source?.height){
@@ -121,7 +131,8 @@
       stats.status='baking';
       async function bake(view){
         const canvas=global.document.createElement('canvas');canvas.width=source.width;canvas.height=source.height;
-        await preview.renderProfileToCanvas(canvas,nextProfile,{forceEyesOpen:true,onlyOverwear:true,portraitView:view});
+        await preview.renderProfileToCanvas(canvas,nextProfile,{forceEyesOpen:true,onlyOverwear:true,portraitView:view,
+          overwearSkipBase:!maskLayers.overwear,overwearExtras:maskLayers.pauldron?['pauldron']:[]});
         if(canvas.hobunjiOverwearOnly!==true)throw Error('overwear-only compositor unavailable'); // Never accidentally mask the entire body.
         return canvas;
       }
@@ -161,6 +172,7 @@
     }
     function begin(renderer,scene,camera,material,mesh,wingGroup){
       if(root.userData?.hobunjiPreviewDisableOverwearStencil===true)return; // Lab-only draw isolation; ordinary gameplay never sets this flag.
+      if(bakedLayers!==maskLayersVersion&&lastProfile!==undefined){refresh(lastProfile);return;} // Mask layers changed (lab): re-bake, draw unmasked meanwhile.
       if(!faces||disposed||!material||material.depthTest===false||unsafe.has(renderer))return;
       if(global.HobunjiCameraRelativeHandGeometry?.geometricOverwearOcclusion?.(root,mesh)){stats.geometricSkips++;return;} // The wing is really behind the portrait (js/camera-relative-hand-geometry.js); no screen-space cut.
       finish();
@@ -238,6 +250,13 @@
     return {attach,refresh,dispose(){disposed=true;generation++;releaseFaces();},debug:()=>({...stats})};
   }
   global.HobunjiOverwearHandOcclusion=Object.freeze({create,finish,hasOverwear,
-    setDepthAware(value){depthAware=value!==false;},isDepthAware:()=>depthAware,
+    setDepthAware(value){depthAware=value!==false;},isDepthAware:()=>depthAware,hasMaskArt,
+    // Lab comparison: {overwear, pauldron}. Each owner re-bakes on its next wing draw.
+    setMaskLayers(next={}){
+      const o='overwear' in next?next.overwear!==false:maskLayers.overwear,p='pauldron' in next?next.pauldron===true:maskLayers.pauldron;
+      if(o!==maskLayers.overwear||p!==maskLayers.pauldron){maskLayers.overwear=o;maskLayers.pauldron=p;maskLayersVersion++;}
+      return {...maskLayers};
+    },
+    getMaskLayers:()=>({...maskLayers}),
     setClothingThickness(value){const n=Number(value);if(Number.isFinite(n))clothingThickness=Math.max(0,Math.min(.3,n));},getClothingThickness:()=>clothingThickness});
 })(window);
