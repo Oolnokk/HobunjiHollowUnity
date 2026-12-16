@@ -276,6 +276,30 @@
       "textureTileSize": 1,
       "materialRole": "wood",
       "materialTexture": "carved_smooth.png"
+    },
+    {
+      "id": "trapdoor_black_opening",
+      "kind": "box",
+      "name": "Black Opening",
+      "transform": {
+        "x": 0,
+        "y": -0.225,
+        "z": 0,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 1,
+        "sy": 0.001,
+        "sz": 1
+      },
+      "color": "#000000",
+      "materialLighting": "unlit",
+      "surfaceOpacity": 1,
+      "segments": 4,
+      "topScaleX": 1,
+      "topScaleZ": 1,
+      "bottomScaleX": 1,
+      "bottomScaleZ": 1
     }
   ],
   "seatAnchors": [],
@@ -499,9 +523,33 @@
             "sy": 0.9787,
             "sz": 0.1947
           }
+        },
+        "trapdoor_black_opening": {
+          "off": {
+            "x": 0,
+            "y": -0.225,
+            "z": 0,
+            "rx": 0,
+            "ry": 0,
+            "rz": 0,
+            "sx": 1,
+            "sy": 0.001,
+            "sz": 1
+          },
+          "on": {
+            "x": 0,
+            "y": -0.225,
+            "z": 0,
+            "rx": 0,
+            "ry": 0,
+            "rz": 0,
+            "sx": 1,
+            "sy": 0.001,
+            "sz": 1
+          }
         }
       }
     }
   },
-  "notes": "Revised six-part trapdoor. Static authored geometry is the exact OFF pose. Slab and latch open 90 degrees upward together around the positive-Z frame edge; all frame parts stay fixed. Nonblocking furniture; does not create a floor opening."
+  "notes": "Revised six-part trapdoor. Static authored geometry is the exact OFF pose. Slab and latch open 90 degrees upward together around the positive-Z frame edge; all frame parts stay fixed. Nonblocking furniture; does not create a floor opening. A static black opening plane below the assembly is revealed when the hatch is raised; the host map omits only the visible floor tile beneath it."
 }
