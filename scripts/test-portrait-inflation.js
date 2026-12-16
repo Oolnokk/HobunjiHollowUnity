@@ -78,3 +78,42 @@ assert.equal(registered, 1);
 assert.deepEqual(JSON.parse(JSON.stringify(I.effective('http://h/assets/cosmetics/clothes/overwear/anuri_poncho-front.png?v=2', 'inflate'))), { scale: 1.5, seam: 1, falloff: 1, add: 0.03 });
 assert.equal(I.effective('anuri_poncho-back.png', 'inflate').add, 0);
 console.log('portrait inflation: item data registration passed');
+
+// Samplers: the CPU surface copy answers hand/pet/seated queries with the depth the vertex shader draws.
+{
+  const ctx2 = Object.assign({}, ctx); // Fresh module instance so earlier overrides and traces do not interfere.
+  const c2 = { console, performance, URLSearchParams, Math, Float32Array, Uint8Array, Uint16Array, Int32Array, Uint8ClampedArray, WeakMap, WeakSet, Map, Number, JSON, String, Array, Object, Error, Promise };
+  c2.globalThis = c2; c2.window = c2; vm.createContext(c2);
+  vm.runInContext(fs.readFileSync(__dirname + '/../docs/js/portrait-inflation.js', 'utf8'), c2);
+  const J = c2.HobunjiPortraitInflation;
+  class Vec4 { constructor() { this.x = this.y = this.z = this.w = 0; } set(x, y, z, w) { this.x = x; this.y = y; this.z = z; this.w = w; return this; } clone() { return Object.assign(new Vec4(), this); } }
+  class DataTexture { constructor(data, w, h) { this.image = { data, width: w, height: h }; } dispose() {} }
+  const THREE = { DataTexture, Vector4: Vec4, RGBAFormat: 1, HalfFloatType: 2, UnsignedByteType: 3, LinearFilter: 4, NearestFilter: 5, ClampToEdgeWrapping: 6, DataUtils: { toHalfFloat: v => v } };
+  const W = 64, H = 64, rgba = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = (y * W + x) * 4, on = x >= 8 && x < 56 && y >= 8 && y < 56; rgba[i] = rgba[i + 1] = rgba[i + 2] = 200; rgba[i + 3] = on ? 255 : 0; }
+  const canvas = { width: W, height: H, getContext: () => ({ getImageData: () => ({ data: rgba }) }) };
+  const map = { image: canvas, version: 1, matrixAutoUpdate: false, matrix: { elements: [1, 0, 0, 0, 1, 0, 0, 0, 1] } };
+  const mat = { map, onBeforeCompile() {}, customProgramCacheKey() { return ''; }, clone() { return Object.assign({}, this); } };
+  const mesh = { material: [mat] };
+  J.setParams({ enabled: true });
+  assert.equal(J.attach(THREE, mesh, { width: 1, height: 1 }), true);
+  assert.equal(J.offsetZ(mesh, 0, 0), 0, 'before the first draw there is no surface');
+  const shader = { vertexShader: '#include <begin_vertex>\n#include <skinning_vertex>\n#include <project_vertex>', uniforms: {} };
+  mat.onBeforeCompile(shader);
+  assert.ok(shader.vertexShader.includes('hobunjiInflateZ( vMapUv )'));
+  void shader.uniforms.hobunjiInflateTex.value; // The first draw builds the textures (refresh).
+  const centre = J.offsetZ(mesh, 0, 0), edge = J.offsetZ(mesh, 0.46, 0), outside = J.offsetZ(mesh, 0.62, 0);
+  const p = J.getParams(), fall = p.falloff * p.falloffScale * H / 200; // Body sprite: shared uniform settings.
+  const expected = J.depthFor(25, 1000, [p.front * p.scale, 1, fall]); // Centre pixel is ~25 px from the nearest transparent pixel.
+  assert.ok(Math.abs(centre - expected) < 0.1 * expected, 'centre matches the shader formula: ' + centre + ' vs ' + expected);
+  assert.ok(edge < centre * 0.6, 'near the silhouette it is lower');
+  assert.ok(outside < 1e-4, 'outside the sprite it is flat');
+  assert.equal(J.stateKey(mesh) > 0, true);
+  const key = J.stateKey(mesh); J.setParams({ front: 0.2 });
+  assert.notEqual(J.stateKey(mesh), key, 'settings change invalidates samplers');
+  assert.ok(J.offsetZ(mesh, 0, 0) > centre * 1.5, 'new amount reaches the sampler without a rebuild');
+  J.setParams({ enabled: false });
+  assert.equal(J.offsetZ(mesh, 0, 0), 0);
+  void ctx2;
+  console.log('portrait inflation: sampler copy matches the drawn surface');
+}

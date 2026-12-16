@@ -34,7 +34,7 @@
     enabled: false, front: 0.1, rear: 0.1, scale: 3, seam: 0.2, seamLevel: 1, falloff: 40, falloffScale: 3, quilt: true,
   });
   const params = { ...DEFAULTS };
-  const stats = { portraits: 0, materials: 0, builds: 0, untraced: 0, garments: 0, cards: 0, lastBuildMs: 0, lastBuildPixels: 0, totalBuildMs: 0 };
+  const stats = { portraits: 0, materials: 0, builds: 0, untraced: 0, garments: 0, cards: 0, samples: 0, lastBuildMs: 0, lastBuildPixels: 0, totalBuildMs: 0 };
   const stateByMaterial = new WeakMap(); // material -> {side, height, texture, version, width, height_px, owner}
   const patched = new WeakSet();
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -212,6 +212,7 @@
     ids.minFilter = ids.magFilter = THREE.NearestFilter;
     ids.generateMipmaps = false;
     ids.needsUpdate = true;
+    if (state.sample) { state.fields = fields; state.idArr = owner; state.grid = null; } // CPU twin for hand/pet/seated samplers.
     Object.assign(state, { texture, ids, traceKey, sizeKey, mapImage: image, imgW: w, imgH: h, keys: tr ? tr.keys.slice() : [], kinds: tr ? tr.kinds.slice() : [], tableKey: '' });
     stats.builds++;
     if (!found) stats.untraced++;
@@ -220,18 +221,81 @@
     stats.totalBuildMs += stats.lastBuildMs;
     return texture;
   }
+  // 256 rows of (amount, seam level, falloff px, 0) for a face under the current settings; shared by the GPU table and the CPU twin.
+  function rowsFor(state) {
+    const rows = new Float32Array(256 * 4), base = state.side ? params.rear : params.front;
+    for (let id = 0; id < 256; id++) {
+      const traced = id > 0 && id <= state.keys.length, k = traced ? state.keys[id - 1] : (state.defaultKey || null), e = effective(k, traced ? state.kinds[id - 1] : (state.defaultKind || 'flat')); // Untraced pixels (pants, animal cards) use the owner's default.
+      rows[id * 4] = state.height * (base * e.scale + e.add);
+      rows[id * 4 + 1] = params.quilt ? clamp(params.seam * e.seam, 0, 1) : 1;
+      rows[id * 4 + 2] = Math.max(1, params.falloff * e.falloff * state.imgH / 200);
+    }
+    return rows;
+  }
+  // --- CPU twin for samplers (hand shoulders, shoulder pets, seated geometry, wing mask) -----------------
+  // A 32x32 copy of the surface depth per face, built lazily from the fields the bake already holds: no GPU readback.
+  const GRID = 32;
+  function surfaceGrid(state) {
+    const key = [paramsRev, overrideRev, state.traceKey].join('|');
+    if (state.grid && state.gridKey === key) return state.grid;
+    const f = state.fields; if (!f) return null;
+    const rows = rowsFor(state), grid = state.grid && state.grid.length === GRID * GRID ? state.grid : new Float32Array(GRID * GRID), { sil, ink, stride, width, height } = f;
+    const at = (arr, x, y) => { // Bilinear in padded-grid index space: identical to the vertex shader's hardware filter.
+      const gx = clamp(x, 0, width + 1), gy = clamp(y, 0, height + 1), x0 = Math.floor(gx), y0 = Math.floor(gy), x1 = Math.min(width + 1, x0 + 1), y1 = Math.min(height + 1, y0 + 1), a = gx - x0, b = gy - y0;
+      return (arr[y0 * stride + x0] * (1 - a) + arr[y0 * stride + x1] * a) * (1 - b) + (arr[y1 * stride + x0] * (1 - a) + arr[y1 * stride + x1] * a) * b;
+    };
+    for (let j = 0; j < GRID; j++) for (let i = 0; i < GRID; i++) {
+      const x = (i + 0.5) / GRID * width + 0.5, y = (j + 0.5) / GRID * height + 0.5; // y from the top of the picture.
+      const id = state.idArr ? state.idArr[(Math.round(clamp(y, 0, height + 1)) * stride + Math.round(clamp(x, 0, width + 1))) * 4] : 0, r = id * 4;
+      grid[j * GRID + i] = depthFor(at(sil, x, y), at(ink, x, y), [rows[r], rows[r + 1], rows[r + 2]]);
+    }
+    state.grid = grid; state.gridKey = key;
+    return grid;
+  }
+  function gridDepth(grid, u, v) { // u, v in texture coordinates (v up), bilinear between cell centres.
+    const gx = clamp(u * GRID - 0.5, 0, GRID - 1), gy = clamp((1 - v) * GRID - 0.5, 0, GRID - 1), x0 = Math.floor(gx), y0 = Math.floor(gy), x1 = Math.min(GRID - 1, x0 + 1), y1 = Math.min(GRID - 1, y0 + 1), a = gx - x0, b = gy - y0;
+    return (grid[y0 * GRID + x0] * (1 - a) + grid[y0 * GRID + x1] * a) * (1 - b) + (grid[y1 * GRID + x0] * (1 - a) + grid[y1 * GRID + x1] * a) * b;
+  }
+  // Depth offset (bind-space z, signed for the camera-facing side) at a bind-space point (x, y) of a portrait mesh.
+  // Same contract as HobunjiPortraitTorsoWrap.offsetZ; 0 until the face has been drawn once or while off.
+  function visibleMaterial(mesh) {
+    const mats = [].concat(mesh?.material || []), wrap = global.HobunjiPortraitTorsoWrap;
+    return mats.length > 1 && wrap?.bendSign && wrap.bendSign(mesh) < 0 ? mats[1] : mats[0];
+  }
+  function offsetZ(mesh, x, y) {
+    if (!params.enabled || !mesh) return 0;
+    const material = visibleMaterial(mesh), st = material && stateByMaterial.get(material);
+    if (!st || !st.sample || !st.fields || !(st.width > 0)) return 0;
+    let u = x / st.width + 0.5, v = y / st.height + 0.5;
+    const map = material.map;
+    if (map) { // Same uv transform the shader sees as vMapUv (portrait flip, rear mirror).
+      if (map.matrixAutoUpdate) map.updateMatrix();
+      const e = map.matrix.elements, nu = e[0] * u + e[3] * v + e[6]; v = e[1] * u + e[4] * v + e[7]; u = nu;
+    }
+    const grid = surfaceGrid(st);
+    return grid ? (st.sign ?? (st.side ? -1 : 1)) * gridDepth(grid, u, v) : 0;
+  }
+  function addWorldOffset(mesh, x, y, out) {
+    const z = offsetZ(mesh, x, y);
+    if (!z || !out) return out;
+    const e = mesh.matrixWorld.elements; // Local +Z in world, including the mesh's scale.
+    out.x += e[8] * z; out.y += e[9] * z; out.z += e[10] * z;
+    stats.samples++;
+    return out;
+  }
+  // Changes whenever offsetZ would answer differently with the pose held (settings, new appearance, camera side).
+  function stateKey(mesh) {
+    if (!params.enabled || !mesh) return 0;
+    const material = visibleMaterial(mesh), st = material && stateByMaterial.get(material);
+    return st && st.fields ? 1 + paramsRev * 1e-3 + overrideRev * 1e-5 + (st.traceKey + 2) * 1e-7 + (material === [].concat(mesh.material)[0] ? 0 : 0.5) : 0;
+  }
+
   // One row per sprite id (256 wide): x = depth amount, y = seam level, z = falloff px. Rebuilt only when settings change.
   function tableFor(THREE, state) {
     const key = [paramsRev, overrideRev, state.traceKey, state.imgH].join('|');
     if (state.table && state.tableKey === key) return state.table;
-    const data = new Uint16Array(256 * 4), half = THREE.DataUtils.toHalfFloat, base = state.side ? params.rear : params.front;
-    for (let id = 0; id < 256; id++) {
-      const traced = id > 0 && id <= state.keys.length, k = traced ? state.keys[id - 1] : (state.defaultKey || null), e = effective(k, traced ? state.kinds[id - 1] : (state.defaultKind || 'flat')); // Untraced pixels (pants, animal cards) use the owner's default.
-      data[id * 4] = half(state.height * (base * e.scale + e.add));
-      data[id * 4 + 1] = half(params.quilt ? clamp(params.seam * e.seam, 0, 1) : 1);
-      data[id * 4 + 2] = half(Math.max(1, params.falloff * e.falloff * state.imgH / 200));
-      data[id * 4 + 3] = half(1);
-    }
+    const data = new Uint16Array(256 * 4), half = THREE.DataUtils.toHalfFloat, rows = rowsFor(state);
+    for (let i = 0; i < 256 * 4; i++) data[i] = i % 4 === 3 ? half(1) : half(rows[i]);
     if (!state.table) {
       state.table = new THREE.DataTexture(data, 256, 1, THREE.RGBAFormat, THREE.HalfFloatType);
       state.table.minFilter = state.table.magFilter = THREE.NearestFilter;
@@ -354,7 +418,7 @@
     if (!(height > 0)) return false;
     const mats = [].concat(mesh.material || []);
     mats.forEach((material, i) => {
-      const state = { side: i === 1 ? 1 : 0, height, texture: null, traceKey: -2, imgW: 0, imgH: 0, keys: [], kinds: [], defaultKind: 'flat' };
+      const state = { side: i === 1 ? 1 : 0, height, width: Number(dims.width) || 0, sample: true, texture: null, traceKey: -2, imgW: 0, imgH: 0, keys: [], kinds: [], defaultKind: 'flat' };
       stateByMaterial.set(material, state);
       patchMaterial(THREE, material, state);
     });
@@ -379,7 +443,7 @@
 
   global.HobunjiPortraitInflation = Object.freeze({
     DEFAULTS, GLSL, attach, setParams, getParams: () => ({ ...params }), buildFields, depthFor, values,
-    attachMaterial, planeSegments: () => (params.enabled ? 14 : 1), traceFor, noteTrace, setSpriteInflation, registerCosmeticJson, effective, isExpression, tableFor,
+    offsetZ, addWorldOffset, stateKey, surfaceGridOf: material => { const st = stateByMaterial.get(material); return st ? surfaceGrid(st) : null; }, attachMaterial, planeSegments: () => (params.enabled ? 14 : 1), traceFor, noteTrace, setSpriteInflation, registerCosmeticJson, effective, isExpression, tableFor,
     stateOf: material => stateByMaterial.get(material) || null,
     debug: () => ({ ...params, ...stats, overrides: overrides.size }),
   });

@@ -258,6 +258,25 @@ uniform settings; both cards bulge along their own +z, unlike the portrait's sin
 about 12-15 ms, animal sprite 831 px wide about 16 ms, once per appearance). I did not get a clear screenshot of
 either (the lab framing hides the animal), so the look is not yet reviewed.
 
+**Sampler audit (done for the CPU consumers).** Everything that asks "where is the portrait surface at bind-space
+(x, y)" goes through the torso wrap's `offsetZ` / `addWorldOffset`; there were exactly three call sites. Each now adds
+`HobunjiPortraitInflation.offsetZ / addWorldOffset` on top:
+
+| Consumer | Where | Status |
+|---|---|---|
+| Hand shoulder anchors, any landmark (`resolveSkinnedPixelWorldPosition`, both the grid and the analytic path) | `png-plane-avatar.js` | adds inflation |
+| Seated geometry (per-vertex posed surface; re-solves when the inflation `stateKey` changes) | `png-plane-avatar.js` | adds inflation |
+| Shoulder pets / perches (`terms` loop) | `shoulder-pet-attachment-runtime.js` | adds inflation |
+| Overwear wing mask (fragment gate against the curved surface) | `overwear-hand-occlusion.js` | **not changed**: it still compares against the torso curve only, so a hand can sit a few percent of portrait height proud of an inflated cell without being gated. #2821 rewrites this gate; reuse `hobunjiInflateZ` and the same textures there rather than patching the old one. |
+| Outline occluders / depth-edge passes | render pipeline | PNG billboards get none; unchanged |
+| Two inflated characters interpenetrating | scene | cosmetic only, not addressed |
+
+The CPU twin is a 32x32 copy of the depth per face (`surfaceGrid`), built lazily from the distance fields the bake
+already holds, so there is **no GPU readback** at all (the readback in the earlier sizing estimate is unnecessary
+while the fields are built on the CPU; it comes back only if the build moves to a GPU jump-flood). It follows the
+camera side exactly like the torso curve (`bendSign`), applies the same uv transform as the shader (portrait flip,
+rear mirror) and re-reads the live settings, so tuning needs no rebuild. Unit-tested to match the shader formula.
+
 Not done yet: WebGPU path untested (TSL port written for portraits and cards; the pants garment's TSL skin overrides `positionNode`, so pants need their own TSL port); hostiles and any animal whose head rig replaces the cards; rear inflation for pants; sampler audit.
 
 ## 7. Phases
