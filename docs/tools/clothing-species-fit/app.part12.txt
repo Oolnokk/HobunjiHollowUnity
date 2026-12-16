@@ -99,24 +99,38 @@ window.ClothingSpeciesFitTool=Object.freeze({
   clearMainWorkflowPatch,
   getOutputInfo:behindPatchOutputInfo,
   // Shoulder-wrap wing mask panel (shoulder-wrap-mask-fit.js).
-  wrapMaskContext:()=>({garment:garmentRecord(),species:E.species.value,gender:E.gender.value,region:fitRegion(),repo:base(),rig:R.three.avatarModel||null}),
+  wrapMaskContext:()=>({garment:garmentRecord(),species:E.species.value,gender:E.gender.value,region:fitRegion(),repo:base(),rig:R.three.avatarModel||null,outlineRevision:R.three.buildGeneration}),
   runtimePortraitSet,projectRuntimeFrontToFittingCanvas,
+  wrapOutlineSource:async()=>{
+    if(!R.body||garmentRecord()?.slot!=='overwear'||routedPatchIsBody())return null;
+    const source=mainClothSource()?currentWarp():R.authoredTargetCloth;
+    if(!source)return null;
+    return rawGarmentToRuntimeLayer(source,1); // Exact fitted artwork, without the display opacity slider.
+  },
+  wrapOutlineFrame:()=>{
+    if(!R.body||!window.getPortraitXformPreset?.('B'))return null;
+    const size=200,rect=portraitLayerRect(R.body.width,R.body.height,targetGarmentLayerXform(),size,size);
+    return {x:-rect.x*R.body.width/rect.w,y:-rect.y*R.body.height/rect.h,w:size*R.body.width/rect.w,h:size*R.body.height/rect.h};
+  },
   wrapGateProjection:()=>{
     const model=R.three.avatarModel,rig=model?.userData?.proceduralHandRig,THREE=window.THREE;
     if(!R.body||!rig||!THREE||model.userData.speciesId!==E.species.value||model.userData.gender!==E.gender.value)return null;
     const plane=model.userData.neckRig?.skinnedPlane||window.PNGPlaneAvatar?.portraitFaceMeshes?.(model)?.[0];
     if(!plane)return null;
-    const shoulder=rig.copySolvedShoulderForPreview?.('right',new THREE.Vector3())||rig.shoulderPositionLocal?.('right',new THREE.Vector3()); // Same solved shoulder used by the runtime occlusion gate.
-    if(!shoulder)return null;
+    const w=model.userData.portraitModelWidth,h=model.userData.portraitModelHeight;
+    if(!(w>0&&h>0))return null;
     rig.parent.updateWorldMatrix(true,false);plane.updateWorldMatrix(true,false);
-    plane.worldToLocal(rig.parent.localToWorld(shoulder));
-    const socket=rig.group.getObjectByName('right_hand_socket'); // Preview only, sampled at a throttled rate.
-    const grip=socket?plane.worldToLocal(socket.getWorldPosition(new THREE.Vector3())):null;
-    const w=model.userData.portraitModelWidth,h=model.userData.portraitModelHeight,size=model.userData.sourceCanvas?.width||200;
     const flipped=window.PNGPlaneAvatar?.getPortraitsFlipped?.()===true;
-    const rect=portraitLayerRect(R.body.width,R.body.height,targetGarmentLayerXform(),size,size);
-    const project=p=>({x:((.5+(flipped?-p.x:p.x)/w)*size-rect.x)*R.body.width/rect.w,y:((.5-p.y/h)*size-rect.y)*R.body.height/rect.h});
-    return {center:project(shoulder),grip:grip?project(grip):null,angle:grip?window.HobunjiOverwearHandOcclusion?.portraitGripAngle?.(grip.x-shoulder.x,grip.y-shoulder.y,'right',flipped):null};
+    const project=p=>({x:.5+(flipped?-p.x:p.x)/w,y:.5-p.y/h});
+    const out={};
+    for(const side of ['left','right']){
+      const shoulder=rig.copySolvedShoulderForPreview?.(side,new THREE.Vector3())||rig.shoulderPositionLocal?.(side,new THREE.Vector3());
+      const socket=rig.group.getObjectByName(side+'_hand_socket');
+      if(!shoulder||!socket)continue;
+      const a=plane.worldToLocal(rig.parent.localToWorld(shoulder)),b=plane.worldToLocal(socket.getWorldPosition(new THREE.Vector3()));
+      out[side]={center:project(a),grip:project(b)};
+    }
+    return out;
   },
   redraw:()=>render(false),
   addRenderOverlay:fn=>{if(typeof fn==='function')renderOverlays.push(fn);},
