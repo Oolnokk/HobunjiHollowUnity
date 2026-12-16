@@ -125,7 +125,7 @@
     const fit={x:n('x',0,-.5,.5),y:n('y',0,-.5,.5),scaleX:n('scaleX',1,.1,4),scaleY:n('scaleY',1,.1,4),skewX:n('skewX',0,-70,70),skewY:n('skewY',0,-70,70),rot:n('rot',0,-180,180)};
     const sectors=cleanSectors(raw.sectors);
     if(sectors)fit.sectors=sectors; // Present (even empty) = gated; absent = always masked.
-    const outline=cleanOutline(raw.outline);if(outline)fit.outline=outline; // Empty array explicitly disables all crossings.
+    const outline=cleanOutline(raw.outline);if(outline){fit.outline=outline;const opening=cleanOutline(raw.outlineOpening);if(opening)fit.outlineOpening=opening;} // Explicit erased pixels survive differences between the fitter and live raster.
     else if(raw.outlineAuto===true)fit.outlineAuto=true; // Explicit automatic mode can override a generic inherited edited boundary.
     return FIT_KEYS.some(k=>fit[k]!==IDENTITY_FIT[k])||sectors||outline||fit.outlineAuto?fit:null;
   }
@@ -292,7 +292,7 @@
     const anchor=clamp(opening?(.5-openingY(opening,u))*height:sy-height*.12,-half+height*.02,half-height*.02);
     // Limit travel to the arm's vertical reach; a horizontal arm aligns the gap
     // exactly with shoulder Y, rather than following the hand's distance.
-    const rise=Math.abs(dx)>width*.015?dy/dx*(x-sx):dy;
+    const rise=dy*Math.min(1,Math.abs(x-sx)/Math.max(Math.abs(dx),width*.015));
     const target=clamp(sy+clamp(rise,-Math.abs(dy),Math.abs(dy)),-half+height*.02,half-height*.02);
     const pin=clamp(Math.abs(x-seam)/(width*(opening?.pin||.16)),0,1);
     const weight=pin*pin*(3-2*pin)*clamp(amount,0,1);
@@ -414,8 +414,8 @@
         position.needsUpdate=true;rec.dirty=true;
       }
     }
-    function stencilDraws(scene,handSide){
-      const draws=[],own=sideByHand[handSide];
+    function stencilDraws(scene){
+      const draws=[];
       for(const rec of records){
         if(rec.side==null||amounts[rec.side]>0||!inScene(rec.mesh,scene))continue;
         // When both sides rest, the whole coat masks. When one moves, only
@@ -643,7 +643,7 @@
       if(!gpu&&(!renderer.renderBufferDirect||!renderer.state?.buffers?.stencil)){stats.fallbacks++;return;}
       const layers=splitFabric?null:Object.keys(faces).filter(layer=>gateOpen(layer,mesh));
       if(!splitFabric&&!layers.length){stats.gated++;return;}
-      const draws=splitFabric?fabric.stencilDraws(scene,hands.get(mesh)?.side):faceDraws(scene,layers);
+      const draws=splitFabric?fabric.stencilDraws(scene):faceDraws(scene,layers);
       if(splitFabric&&!draws.length){stats.gated++;return;}
       if(!draws.length){stats.fallbacks++;return;}
       const saved=Object.fromEntries(keys.map(key=>[key,material[key]]));
@@ -713,8 +713,11 @@
       if(fabric?.active){
         if(seenFitRevision!==fitRevision){seenFitRevision=fitRevision;bakedFit=fitFor(lastProfile,root.userData);}
         const source=root.userData.sourceCanvas?.hobunjiOverwearSplit?.fabric;
-        if(source&&source!==outlineFabricSource){outlineFabricSource=source;originalOutline=outlineFromCanvas(source);automaticOutline=originalOutline;openingRuns=null;openings=null;}
-        if(bakedFit?.outline&&openingRuns!==bakedFit.outline){openingRuns=bakedFit.outline;openings=erasedOutlineProfiles(originalOutline,decodeOutline(openingRuns));}
+        if(source&&source!==outlineFabricSource&&!bakedFit?.outlineOpening){outlineFabricSource=source;originalOutline=outlineFromCanvas(source);automaticOutline=originalOutline;openingRuns=null;openings=null;}
+        if(bakedFit?.outline&&openingRuns!==(bakedFit.outlineOpening||bakedFit.outline)){
+          openingRuns=bakedFit.outlineOpening||bakedFit.outline;
+          openings=erasedOutlineProfiles(bakedFit.outlineOpening?decodeOutline(openingRuns):originalOutline,decodeOutline(bakedFit.outline));
+        }
         else if(!bakedFit?.outline){openingRuns=null;openings=null;}
       }
       const bits=bakedFit?.outline?decodeOutline(bakedFit.outline):automaticOutline;
