@@ -123,11 +123,12 @@
     if(!raw||typeof raw!=='object')return null;
     const n=(k,d,a,b)=>{const v=Number(raw[k]);return Number.isFinite(v)?Math.max(a,Math.min(b,Math.round(v*10000)/10000)):d;};
     const fit={x:n('x',0,-.5,.5),y:n('y',0,-.5,.5),scaleX:n('scaleX',1,.1,4),scaleY:n('scaleY',1,.1,4),skewX:n('skewX',0,-70,70),skewY:n('skewY',0,-70,70),rot:n('rot',0,-180,180)};
+    if(raw.influenceRadius!=null)fit.influenceRadius=n('influenceRadius',.35,.02,1);
     const sectors=cleanSectors(raw.sectors);
     if(sectors)fit.sectors=sectors; // Present (even empty) = gated; absent = always masked.
     const outline=cleanOutline(raw.outline);if(outline){fit.outline=outline;const opening=cleanOutline(raw.outlineOpening);if(opening)fit.outlineOpening=opening;} // Explicit erased pixels survive differences between the fitter and live raster.
     else if(raw.outlineAuto===true)fit.outlineAuto=true; // Explicit automatic mode can override a generic inherited edited boundary.
-    return FIT_KEYS.some(k=>fit[k]!==IDENTITY_FIT[k])||sectors||outline||fit.outlineAuto?fit:null;
+    return FIT_KEYS.some(k=>fit[k]!==IDENTITY_FIT[k])||sectors||outline||fit.outlineAuto||fit.influenceRadius!=null?fit:null;
   }
   function normalizeFitConfig(raw){
     const fits={};
@@ -290,19 +291,23 @@
     }
     return {lo,hi};
   }
-  function inwardFabricDisplacement(x,y,seam,sx,sy,gx,gy,w,h,amount,out,opening,flip,bounds){
+  function inwardFabricDisplacement(x,y,seam,sx,sy,gx,gy,w,h,amount,out,opening,flip,bounds,radius=.35){
     out.x=out.y=0;
     if(!bounds||!opening||!(w>0&&h>0&&amount>0))return out;
     const u=.5+(flip?-x:x)/w,n=OUTLINE_SIZE,i=Math.max(0,Math.min(n-1,Math.floor(u*n)));
-    const lo=bounds.lo[i]*h,hi=bounds.hi[i]*h;
+    const q=Math.max(0,Math.min(n-1,u*n-.5)),a=Math.floor(q),b=Math.min(n-1,a+1),tq=q-a;
+    const blend=values=>Number.isFinite(values[a])&&Number.isFinite(values[b])?values[a]+(values[b]-values[a])*tq:values[i];
+    const lo=blend(bounds.lo)*h,hi=blend(bounds.hi)*h;
     if(!Number.isFinite(lo)||!(hi>lo))return out;
     const anchor=(.5-openingY(opening,u))*h;
-    const lower=Math.abs(anchor-lo)<=Math.abs(anchor-hi);
+    const lower=opening.lower??(Math.abs(anchor-lo)<=Math.abs(anchor-hi));
     const edge=lower?lo:hi,opposite=lower?hi:lo;
     const rise=(gy-sy)*Math.min(1,Math.abs(x-sx)/Math.max(Math.abs(gx-sx),w*.015));
     const target=lower?Math.max(lo,Math.min(hi-(hi-lo)*.05,sy+rise)):Math.min(hi,Math.max(lo+(hi-lo)*.05,sy+rise));
     const pin=Math.max(0,Math.min(1,Math.abs(x-seam)/(w*opening.pin)));
-    const weight=pin*pin*(3-2*pin)*Math.min(1,amount);
+    const gapDistance=Math.max(0,opening.first/ n-u,u-(opening.last+1)/n);
+    const falloff=Math.max(0,1-gapDistance/Math.max(.02,radius));
+    const weight=pin*pin*(3-2*pin)*falloff*falloff*(3-2*falloff)*Math.min(1,amount);
     // Move the opening inward, pin the opposite edge, and translate transparent
     // padding continuously so interpolation does not fold the plane.
     const t=Math.max(0,Math.min(1,(y-opposite)/(edge-opposite)));
@@ -429,7 +434,7 @@
         const meshSide=flip?1-rec.side:rec.side;
         const sample=sideByHand.left===rec.side?left:sideByHand.right===rec.side?right:null;
         const target=sample?.hit?1:0,old=amounts[rec.side],amount=old+(target-old)*(1-Math.exp(-dt*(target?18:11)));
-        const pose=contact[rec.side];if(target){pose.sx=sample.sx;pose.sy=sample.sy;pose.gx=sample.gx;pose.gy=sample.gy;pose.opening=sample.openings?.[rec.side]||null;}
+        const pose=contact[rec.side];if(target){pose.sx=sample.sx;pose.sy=sample.sy;pose.gx=sample.gx;pose.gy=sample.gy;pose.opening=sample.openings?.[rec.side]||null;pose.radius=sample.radius;if(pose.opening&&bounds){const u=(pose.opening.first+pose.opening.last+1)/(2*OUTLINE_SIZE),i=Math.floor(u*OUTLINE_SIZE),a=.5-openingY(pose.opening,u);pose.opening.lower=Math.abs(a-bounds.lo[i])<=Math.abs(a-bounds.hi[i]);}}
         amounts[rec.side]=amount<.001?0:amount>.999?1:amount;
         if(!amounts[rec.side]){
           if(rec.dirty){rec.mesh.geometry.attributes.position.array.set(rec.rest);rec.mesh.geometry.attributes.position.needsUpdate=true;rec.dirty=false;}continue;
@@ -438,7 +443,7 @@
         for(let i=0;i<arr.length;i+=3){
           const x=rest[i],y=rest[i+1];
           if((x<0?0:1)!==meshSide){arr[i]=x;arr[i+1]=y;continue;}
-          inwardFabricDisplacement(x,y,0,pose.sx,pose.sy,pose.gx,pose.gy,w,h,amounts[rec.side],delta,pose.opening,flip,bounds);
+          inwardFabricDisplacement(x,y,0,pose.sx,pose.sy,pose.gx,pose.gy,w,h,amounts[rec.side],delta,pose.opening,flip,bounds,pose.radius);
           arr[i]=x+delta.x;arr[i+1]=y+delta.y;
         }
         position.needsUpdate=true;rec.dirty=true;
@@ -751,7 +756,7 @@
         else if(!bakedFit?.outline){openingRuns=null;openings=null;}
       }
       const bits=bakedFit?.outline?decodeOutline(bakedFit.outline):automaticOutline;
-      if(bits&&w>0&&h>0){const hit=outlineIntersects(bits,.5+flip*shoulder.x/w,.5-shoulder.y/h,.5+flip*grip.x/w,.5-grip.y/h);stats.outlineHit[hand.side]=hit;return {angle,hit,sx:shoulder.x,sy:shoulder.y,gx:grip.x,gy:grip.y,openings};}
+      if(bits&&w>0&&h>0){const hit=outlineIntersects(bits,.5+flip*shoulder.x/w,.5-shoulder.y/h,.5+flip*grip.x/w,.5-grip.y/h);stats.outlineHit[hand.side]=hit;return {angle,hit,sx:shoulder.x,sy:shoulder.y,gx:grip.x,gy:grip.y,openings,radius:bakedFit?.influenceRadius??.35};}
       stats.outlineHit[hand.side]=null;return {angle,hit:null,sx:shoulder.x,sy:shoulder.y,gx:grip.x,gy:grip.y};
     }
     function gateOpen(layer,mesh){
