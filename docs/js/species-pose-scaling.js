@@ -632,6 +632,19 @@
   // other authored channels remain unchanged. Return the original object
   // unchanged if no coordinate needs editing.
   const GRIP_PERCENT_MIN = -100, GRIP_PERCENT_MAX = 100;
+  // Shared authoring control adapter: both editor panels change the same
+  // underlying legacy record and keep the material grip fixed during rotation.
+  function editGripPercentChannel(pose, calibration, channel, value) {
+    if (!pose || !Number.isFinite(value) || !['x','y','z','pitch','yaw','roll'].includes(channel)) return null;
+    const percent=legacyPoseToOrbitPercent(pose,calibration);
+    if (!percent || calibration.space !== GRIP_ORBIT_PERCENT_SPACE) return null;
+    const translation=['x','y','z'].includes(channel);
+    const next=translation?{...pose,...percent,[channel]:Math.max(GRIP_PERCENT_MIN,Math.min(GRIP_PERCENT_MAX,value))}
+      :{...pose,...percent,[channel]:value};
+    const raw=orbitPercentToLegacyPose(next,calibration);
+    if (!raw) return null;
+    return translation?{...pose,[channel]:raw[channel]}:{...pose,[channel]:value,...raw};
+  }
   function clampAuthoredGripPose(pose, calibration, overrides = null) {
     if (pose?.headRelative || calibration?.space !== GRIP_ORBIT_PERCENT_SPACE) return null;
     const percent = legacyPoseToOrbitPercent(pose,calibration);
@@ -764,6 +777,7 @@
     holderFromGripOrbitPercent,
     gripOrbitPercentFromHolder,
     clampAuthoredGripPose,
+    editGripPercentChannel,
     GRIP_PERCENT_MIN,
     GRIP_PERCENT_MAX,
     measuredOrbit,
