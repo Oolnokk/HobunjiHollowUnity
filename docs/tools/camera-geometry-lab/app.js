@@ -155,6 +155,7 @@
   $('labInflateKeepStencil').addEventListener('change',()=>{three.inflationKeepStencil=$('labInflateKeepStencil').checked;});
   $('labPortrait').addEventListener('change',updateInflation);
   lab.stancePreview=stancePreview; // Live diagnostic access for browser smoke.
+  window.HobunjiGeometryLabDebug={get inflation(){return three.inflation;}}; // Diagnostic: surface queries for hand/pet merging experiments.
   window.SharedAttackPose.setCameraProvider?.(()=>camera); // The game's camera hook: shoulder view offsets read the view from it.
   const shoulderAuthor=window.HobunjiShoulderOffsetAuthor?.mount({THREE,three,host:$('shoulderViewOffsetAuthor'),renderer,scene,camera});
   lab.shoulderAuthor=shoulderAuthor;

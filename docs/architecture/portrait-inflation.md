@@ -136,7 +136,36 @@ Rule: **one surface function.** Inflation joins the torso wrap's `offsetZ` /
 the height at an arbitrary point, which means a small CPU copy of the height
 texture (for example 32×32, one readback per appearance bake). Alternatives are
 to keep rise under the samplers' tolerance, or let hands and pets ignore
-inflation. This is the largest open question. Also re-check: pants coverage and
+inflation. **Measured (lab, Kenkari male, uniform defaults):** an n×n copy of the exact
+depth, read back bilinearly, versus the exact CPU query over 160×160 points, as a
+fraction of the surface's peak depth (about 10% of portrait height):
+
+| copy | size | mean error | 95th pct | worst |
+| --- | --- | --- | --- | --- |
+| 16×16 | 1 KB | 1.7% | 4.7% | 22% |
+| **32×32** | **4 KB** | **0.6%** | **1.9%** | **10-12%** |
+| 64×64 | 16 KB | 0.2% | 0.7% | 5% |
+
+The worst cases sit on narrow seams (a 3 px ink line cannot survive a 32 px
+grid); away from seams 32×32 is within about 2% of peak, i.e. well under 0.5% of
+portrait height. So the answer is a **32×32 readback per face, once per
+appearance** (the lab builds it in under 1 ms; the game's cost is the GPU readback
+stall, which is why it happens at the appearance bake and not per frame). Hands,
+pets and the wing test should treat the copy as the smooth cell surface, not a
+seam-accurate one. `effect.depthAt / surfaceGrid / gridDepth` in the lab are the
+reference implementation.
+
+**Merging hand meshes into overwear.** Because overwear (the thing most hands
+emerge from) carries its own additive inflation, the hand mesh can be joined to
+that surface instead of being hidden behind a stencil: query the overwear depth
+at the wrist/sleeve anchor, offset the hand's cuff ring to it, and let the sleeve
+surface flow into the hand. That needs the surface function above plus the
+surface *normal* (finite differences of the same copy are enough), and it
+replaces the wing-stencil occlusion for inflated characters. Not designed in
+detail yet.
+
+This was the largest open question; it is now a sizing decision rather than a
+research one. Also re-check: pants coverage and
 foot depth bias, the overwear wing stencil (suppressed while inflated in the
 lab), outline occluders and depth-edge passes (PNG billboards get none), and
 two characters whose inflated planes interpenetrate.

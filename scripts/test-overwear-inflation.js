@@ -148,6 +148,10 @@ assert.notEqual(mats[1].map,originalMaps[1]);
 assert.deepEqual(Array.from(effect.snapshot().opaquePixels),[127,112],'higher layers carve out only the covered garment pixel');
 const z=()=>Array.from({length:6},(_,i)=>mesh.geometry.getAttribute('position').getZ(i));
 let depths=z();
+assert.ok(Math.abs(effect.depthAt(0,.2,.5)-z()[0])<1e-6,'surface query equals the mesh vertex depth (front)');
+assert.ok(Math.abs(effect.depthAt(1,.8,.5)-(-z()[5]))<1e-6||Math.abs(effect.depthAt(1,.8,.5)-Math.abs(z()[5]))<1e-6,'surface query equals the mesh vertex depth (rear)');
+{const n=16,grid=effect.surfaceGrid(0,n);assert.equal(grid.length,n*n);assert.ok(Math.max(...grid)>0&&Math.max(...grid)<=.2+.01,'coarse grid holds real depth');
+ assert.ok(Math.abs(effect.gridDepth(grid,n,.5,.5)-effect.depthAt(0,.5,.5))<.05,'bilinear read approximates the exact query');}
 assert.ok(depths[0]>depths[2]+.05,'front mirrors the source texture exactly');
 assert.ok(depths[5]<depths[3]-.04,'rear canvas and global flip cancel');
 assert.ok(depths[0]>0&&depths[5]<0,'opposing outward surfaces');

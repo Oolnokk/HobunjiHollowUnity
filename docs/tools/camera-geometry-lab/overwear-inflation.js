@@ -324,6 +324,35 @@
       pants = handle?.geometry ? {handle, texture: null, field: null, key: ''} : null;
     }
 
+    // One depth formula for mesh vertices and for CPU surface queries (hands, pets, merging geometry).
+    // Silhouette edge stays flat; near a seam the rise is only `seam` of full. `cur` is the last applied shape.
+    let cur = null;
+    function depthOf(side, sil, ink, sprite) {
+      const ov = spriteOv[sprite]; // Per-sprite mode and multipliers on that sprite's cells.
+      const fraction = (side ? cur.rear : cur.front) * (ov ? ov.scale : 1) + (ov ? ov.add : 0); // Additive depth is a fraction of portrait height, on top.
+      const fp = cur.falloff * (ov ? ov.falloff : 1) * faces[side].field.height / 200, seamLevel = ov ? clamp(cur.seam * ov.seam, 0, 1) : cur.seam;
+      const rise = inflationWeight(sil, fp) * (cur.quilt ? seamLevel + (1 - seamLevel) * inflationWeight(ink, fp) : 1);
+      return height * (cur.gap + fraction * rise);
+    }
+    const texU = (side, u) => u * faces[side].garment.repeat.x + faces[side].garment.offset.x;
+    // Exact surface depth (portrait-height units) at a portrait UV, as drawn: the CPU twin of the vertex term.
+    function depthAt(side, u, v) {
+      if (!cur) return 0;
+      const f = faces[side], tu = texU(side, u);
+      return depthOf(side, sampleDistance(f.field, tu, v), sampleDistance(f.quilt, tu, v), f.regions.sprite[regionAt(f.regions, tu, v)] || 0);
+    }
+    // n x n depth samples at cell centres: the small CPU copy gameplay would read back once per appearance.
+    function surfaceGrid(side, n) {
+      const grid = new Float32Array(n * n);
+      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) grid[y * n + x] = depthAt(side, (x + 0.5) / n, 1 - (y + 0.5) / n);
+      return grid;
+    }
+    function gridDepth(grid, n, u, v) { // Bilinear read of surfaceGrid.
+      const gx = clamp(u * n - 0.5, 0, n - 1), gy = clamp((1 - v) * n - 0.5, 0, n - 1);
+      const x0 = Math.floor(gx), y0 = Math.floor(gy), x1 = Math.min(n - 1, x0 + 1), y1 = Math.min(n - 1, y0 + 1), a = gx - x0, b = gy - y0;
+      return (grid[y0 * n + x0] * (1 - a) + grid[y0 * n + x1] * a) * (1 - b) + (grid[y1 * n + x0] * (1 - a) + grid[y1 * n + x1] * a) * b;
+    }
+
     function update(settings) {
       if (disposed) return;
       if (pants) { if (settings.enabled === true) updatePants(settings); else clearPants(); }
@@ -349,15 +378,10 @@
       const bindPos = source.geometry.getAttribute('position');
       // No UV or x/y displacement, no cumulative edits. The two authored
       // faces bulge in opposite directions and share the live spine skin.
+      cur = {front, rear, falloff, gap, quilt, seam};
       for (let i = 0; i < pos.count; i++) {
         const side = normal.getZ(i) < 0 ? 1 : 0;
-        const ov = spriteOv[vertSprite[i]]; // Per-sprite mode and multipliers on that sprite's cells.
-        const fraction = (side ? rear : front) * (ov ? ov.scale : 1) + (ov ? ov.add : 0); // Additive depth is a fraction of portrait height, on top.
-        const fp = falloff * (ov ? ov.falloff : 1) * faces[side].field.height / 200, seamLevel = ov ? clamp(seam * ov.seam, 0, 1) : seam;
-        // Silhouette edge stays flat; near a seam the rise is only `seam` of full.
-        const rise = inflationWeight(weights[i], fp) *
-          (quilt ? seamLevel + (1 - seamLevel) * inflationWeight(inkWeights[i], fp) : 1);
-        const depth = height * (gap + fraction * rise);
+        const depth = depthOf(side, weights[i], inkWeights[i], vertSprite[i]);
         pos.setZ(i, bindPos.getZ(i) + (side ? -depth : depth));
         if (weights[i] > 0) peak[side] = Math.max(peak[side], depth / height);
       }
@@ -415,7 +439,7 @@
       const r = faces[side].regions;
       return spriteKeys[r.sprite[r.ids[clamp(Math.floor(y), 0, r.height - 1) * r.width + clamp(Math.floor(x), 0, r.width - 1)]]] ?? null;
     };
-    return {update, dispose, attachPants, setSprite, resetSprites, getSprite, spriteIdAt, spriteName,
+    return {update, dispose, attachPants, depthAt, surfaceGrid, gridDepth, setSprite, resetSprites, getSprite, spriteIdAt, spriteName,
       // Sprites that own at least one cell, with their name, for the lab list.
       sprites: () => spriteKeys.map((key, i) => ({key, name: spriteName(key), mode: modeOf(key),
         cells: faces.reduce((n, face) => n + face.regions.sprite.filter((s, c) => c && s === i).length, 0) + (key === 'pants' ? pants?.regions?.count || 0 : 0)})).filter(s => s.cells),
