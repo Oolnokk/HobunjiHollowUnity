@@ -103,14 +103,27 @@ const saved=grips.clone();delete saved.groundGeometryPreset;grips.replace(saved)
 assert.ok(grips.lengthProfileForTool('hatchet'),'legacy draft gets approved geometry once');
 console.log('hand tool calculated-height scaling: ok');
 
-assert.equal(grips.lengthProfileForTool('hatchet').minSegmentScale,.85,'hatchet defaults to 85% minimum band length');
+assert.equal(grips.lengthProfileForTool('hatchet').minSegmentScale,.9,'hatchet defaults to 90% minimum band length');
+assert.equal(grips.authoredPrimaryGripForTool('hatchet','melee').position.z,-.08,'hatchet primary grip matches approved export');
+assert.equal(grips.authoredPrimaryGripForTool('hatchet','ranged').position.z,-.0106,'hatchet ranged grip remains independent');
+assert.equal(grips.heightMultiplierForTool('hatchet'),0,'hatchet size stays independent of character height');
+const obsoleteHatchet = grips.clone(); // Simulates a previously saved grip draft before the export revision.
+delete obsoleteHatchet.hatchetExportPreset;
+obsoleteHatchet.tools.hatchet.primaryGrip.position.z=-.0106;
+obsoleteHatchet.tools.hatchet.lengthProfile.minSegmentScale=.85;
+obsoleteHatchet.tools.hoe.primaryGrip.position.z=.1234;
+grips.replace(obsoleteHatchet);
+assert.equal(grips.authoredPrimaryGripForTool('hatchet','melee').position.z,-.08,'old local hatchet grip migrates');
+assert.equal(grips.lengthProfileForTool('hatchet').minSegmentScale,.9,'old local hatchet band migrates');
+assert.equal(grips.authoredPrimaryGripForTool('hoe','melee').position.z,.1234,'other tools are not replaced');
+grips.mutate(data=>{data.tools.hoe.primaryGrip.position.z=0;});
 const olderBandDraft=grips.clone();
 delete olderBandDraft.hatchetBandPreset;
 olderBandDraft.tools.hatchet.lengthProfile.minSegmentScale=.65;
 olderBandDraft.tools.hatchet.lengthProfile.heightFraction=.987;
 const previousHoe=grips.lengthProfileForTool('hoe').minSegmentScale;
 grips.replace(olderBandDraft);
-assert.equal(grips.lengthProfileForTool('hatchet').minSegmentScale,.85,'old saved hatchet band migrates');
+assert.equal(grips.lengthProfileForTool('hatchet').minSegmentScale,.9,'old saved hatchet band migrates');
 assert.equal(grips.lengthProfileForTool('hatchet').heightFraction,.987,'other measured hatchet geometry preserved');
 assert.equal(grips.lengthProfileForTool('hoe').minSegmentScale,previousHoe,'other weapon band unchanged');
 grips.mutate(data=>{data.tools.hatchet.lengthProfile.minSegmentScale=.9;});
