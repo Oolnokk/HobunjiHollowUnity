@@ -239,4 +239,53 @@ api.pointFromOrbitPercent(percentages,shoulderOpts,null,sharedCache);
 equalPoint(api.transformPosePoint({...raw},shoulderOpts,sharedCache),api.transformPosePoint({...raw},shoulderOpts),'legacy cache after normalized placement');
 equalPoint(api.pointFromOrbitPercent(percentages,shoulderOpts,null,sharedCache),api.pointFromOrbitPercent(percentages,shoulderOpts),'normalized cache after legacy placement');
 
-console.log('species pose orbit axes and percentage migration ok');
+
+// The real weapon origin is the primary grip, not the renderer's holder.
+// Nonzero grip XYZ and nontrivial YXZ rotations catch incorrect axis order
+// and double application of the legacy scale-pivot compensation.
+const primaryGrip = {x:0.07,y:-0.11,z:0.29};
+const gripCalibration = api.captureLegacyMaoCalibration(legacyAnchor,maoOptions,primaryGrip);
+assert.equal(gripCalibration.space,api.GRIP_ORBIT_PERCENT_SPACE);
+assert.equal(api.captureLegacyMaoCalibration(legacyAnchor,maoOptions,{x:0,y:NaN,z:0}),null);
+const simpleRoll = api.rotatedGripForPose({x:1,y:0,z:0},{roll:90});
+equalPoint(simpleRoll,{x:0,y:1,z:0},'roll rotates grip around local Z');
+const simplePitch = api.rotatedGripForPose({x:0,y:1,z:0},{pitch:90});
+equalPoint(simplePitch,{x:0,y:0,z:1},'pitch rotates grip around X');
+const simpleYaw = api.rotatedGripForPose({x:0,y:0,z:1},{yaw:90});
+equalPoint(simpleYaw,{x:1,y:0,z:0},'yaw rotates grip around Y');
+equalPoint(api.rotatedGripForPose({x:1,y:0,z:0},{roll:90,pitch:90,yaw:90}),
+  {x:1,y:0,z:0},'YXZ order applies roll then pitch then yaw');
+for(const angles of [{pitch:0,yaw:0,roll:0},{pitch:67,yaw:-31,roll:122}]) {
+  const pose={...draftPose,...angles};
+  const pct=api.legacyPoseToOrbitPercent(pose,gripCalibration);
+  equalPoint(api.orbitPercentToLegacyPose({...pose,...pct},gripCalibration),pose,'grip migration inverse');
+  const legacyMapped=api.transformPosePoint({x:legacyAnchor.x+pose.x,y:legacyAnchor.y+pose.y,z:legacyAnchor.z+pose.z},maoOptions);
+  const offset=api.rotatedGripForPose(primaryGrip,pose);
+  const expectedGrip={x:legacyMapped.x+offset.x,y:legacyMapped.y+offset.y,z:legacyMapped.z+offset.z};
+  equalPoint(api.pointFromOrbitPercent(pct,maoOptions),expectedGrip,'old visible grip preserved on Mao');
+  for(const scale of [0.4,1,2.3]) {
+    const scaled=api.rotatedGripForPose(primaryGrip,pose,scale);
+    const holder=api.holderFromGripOrbitPercent(pct,maoOptions,scaled);
+    equalPoint(holder,{x:legacyMapped.x-(scale-1)*offset.x,y:legacyMapped.y-(scale-1)*offset.y,z:legacyMapped.z-(scale-1)*offset.z},'old holder scale pivot preserved');
+    equalPoint(api.gripOrbitPercentFromHolder(holder,maoOptions,scaled),pct,'holder to grip inverse');
+  }
+}
+const fixedPct={x:90,y:-12,z:75};
+const anotherRig={...shoulderOpts,yawRad:1.4,orbitOffset:{x:.03,y:-.06,z:.11}};
+const fixedGrip=api.pointFromOrbitPercent(fixedPct,anotherRig);
+for(const angles of [{pitch:45,yaw:20,roll:0},{pitch:80,yaw:-90,roll:145}]) {
+  for(const scale of [.6,2.1]) {
+    const offset=api.rotatedGripForPose(primaryGrip,angles,scale);
+    const holder=api.holderFromGripOrbitPercent(fixedPct,anotherRig,offset);
+    equalPoint({x:holder.x+offset.x,y:holder.y+offset.y,z:holder.z+offset.z},fixedGrip,'fixed authored grip survives scale and rotation');
+  }
+}
+const gripDraft=api.migrateLegacyAnimation(originalAnimation,gripCalibration);
+assert.equal(gripDraft.version,3);
+assert.equal(gripDraft.translationSpace,api.GRIP_ORBIT_PERCENT_SPACE);
+assert.equal(api.restoreLegacyAnimation({...gripDraft,version:2}),null,'do not misinterpret holder-origin drafts');
+const gripRestored=api.restoreLegacyAnimation(plain(gripDraft));
+for(const phase of ['neutral','windup','strike']) equalPoint(gripRestored.poses[phase],originalAnimation.poses[phase],'grip draft round trip '+phase);
+equalPoint(gripRestored.returnNeutral,originalAnimation.returnNeutral,'grip draft return endpoint round trip');
+
+console.log('species pose orbit axes and grip percentage migration ok');
