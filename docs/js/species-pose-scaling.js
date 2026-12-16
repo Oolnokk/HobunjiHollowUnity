@@ -447,6 +447,8 @@
   // Callers that run once after an edit (editors, previews) pass no cache.
   function transformPosePoint(point, options = {}, cache = null) {
     if (!point) return point;
+    if(cache)cache.gripPercentActive=false;
+    if(options.gripPose && projectGripPose(point,options,cache))return point;
     const x = Number(point.x), y = Number(point.y), z = Number(point.z);
     const cx = Number(options.cx) || 0, cz = Number(options.cz) || 0;
     const floorY = Number(options.floorY) || 0, baseY = Number(options.baseY);
@@ -668,6 +670,158 @@
   // Deliberately use a distinct draft kind: old runtime/template loaders must
   // not mistake a 100-percent position for 100 world units. Only holder XYZ
   // are converted; angles, scale, grip, elbows and mouth-relative data are not.
+
+  // Canonical migration source. Capture the same unadorned 256px male Mao'ao
+  // portrait used by the Attack Editor; never substitute the current actor's
+  // scanned hand anchor. Reference calibration is shared, not per-character.
+  const canonicalSourceUrl = typeof document !== 'undefined' ? document.currentScript?.src : null;
+  let canonicalGripFrame = null, canonicalFramePromise = null, canonicalRetryAt = 0;
+  let gripProfileOwner = null, unsubscribeGripProfiles = null;
+  const canonicalCalibrations = new Map(), targetGrips = new Map();
+  let gripGeneration = 0; // Invalidates endpoint caches after authored grip changes.
+  function invalidateGripAuthoring() {
+    canonicalCalibrations.clear(); targetGrips.clear(); gripGeneration++;
+  }
+  function setCanonicalGripFrame(frame) {
+    if (!frame || ![frame.x,frame.y,frame.cy,frame.modelHeight,frame.armLength].every(Number.isFinite) ||
+        !(frame.modelHeight > 0) || !(frame.armLength > 0)) return false;
+    if (canonicalGripFrame && ['x','y','cy','modelHeight','armLength'].every(key=>canonicalGripFrame[key]===frame[key])) return true;
+    canonicalGripFrame = Object.freeze({...frame}); invalidateGripAuthoring();
+    return true;
+  }
+  async function measureCanonicalGripFrame() {
+    const preview=window.NpcAvatarPreview, png=window.PNGPlaneAvatar;
+    if (!preview?.buildProfileFromNpcExport || !preview?.renderProfileToCanvas || !png?.avatarPlacementRatioFor || !png?.avatarScaleMultiplierFor || typeof document==='undefined') return false;
+    const speciesId='mao-ao', gender='male';
+    const exported={schema:'npc_avatar_editor_export.v1',source:'attack-animation-editor default',appearance:{speciesId,gender,cosmetics:{}},equippedCosmetics:[],appliedDyes:{}};
+    if(canonicalSourceUrl && typeof URL!=='undefined') await preview.ensurePortraitCosmetics?.({assetBase:new URL('../assets/',canonicalSourceUrl).href,configBase:new URL('../config/',canonicalSourceUrl).href});
+    const profile=preview.buildProfileFromNpcExport(exported);
+    if(!profile)return false;
+    const canvas=document.createElement('canvas');canvas.width=canvas.height=256;
+    await preview.renderProfileToCanvas(canvas,profile);
+    if(canonicalGripFrame)return true; // An exact editor measurement may have arrived during the load.
+    const pixels=canvas.getContext('2d',{willReadFrequently:true}).getImageData(0,0,256,256).data;
+    const cfg=window.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar||{};
+    const threshold=cfg.handAttachAlphaThreshold??8;
+    let top=256,bottom=-1;
+    for(let y=0;y<256;y++)for(let x=0;x<256;x++)if(pixels[(y*256+x)*4+3]>threshold){top=Math.min(top,y);bottom=Math.max(bottom,y);}
+    if(bottom<0)return false;
+    const row=Math.round((top+bottom)/2);let col=0;
+    while(col<256&&pixels[(row*256+col)*4+3]<=threshold)col++;
+    if(col===256)return false;
+    const options={profile,speciesId,gender};
+    const portraitScale=png.avatarScaleMultiplierFor(options), placement=png.avatarPlacementRatioFor(options);
+    const h=(cfg.worldModelWidth??0.9)*portraitScale;
+    const rigX=validScale(window.HobunjiCharacterRigScale?.scaleFor?.(speciesId,gender)?.x)??1;
+    const y=h*(0.5+placement-bottom/256), x=h*(col/256-0.5)*rigX;
+    const profileRig=window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters?.['mao-ao::male'];
+    const armLength=window.HOBUNJI_ATTACHMENT_RIG_MATH?.characterArmLength?.(profileRig,h,y,null,portraitScale,placement);
+    return setCanonicalGripFrame({x,y,cy:h*placement,modelHeight:h,armLength,poseOrbitScale:1});
+  }
+  function ensureCanonicalGripFrame() {
+    if(canonicalGripFrame)return Promise.resolve(true);
+    if(canonicalFramePromise)return canonicalFramePromise;
+    if(typeof document==='undefined'||Date.now()<canonicalRetryAt||!window.NpcAvatarPreview||!window.PNGPlaneAvatar)return null;
+    canonicalFramePromise=measureCanonicalGripFrame().catch(error=>{
+      window.__farmLog?.('[grip-orbit] canonical portrait measurement failed: '+error.message,'warn');return false;
+    }).then(ok=>{canonicalFramePromise=null;if(!ok)canonicalRetryAt=Date.now()+5000;return ok;});
+    return canonicalFramePromise;
+  }
+  function gripApi() {
+    const api=window.HobunjiHandToolGrips;
+    if(api!==gripProfileOwner){
+      unsubscribeGripProfiles?.();gripProfileOwner=api;
+      unsubscribeGripProfiles=api?.subscribe?.(invalidateGripAuthoring)||null;
+      invalidateGripAuthoring();
+    }
+    return api;
+  }
+  function resolvedGrip(toolKey,context,speciesId,gender,offhand=false) {
+    const api=gripApi();
+    if(!api||!toolKey)return null;
+    const key=api.toolKeyFor?.(toolKey)||toolKey;
+    const id=[key,context,speciesId,gender,offhand].join('|');
+    if(targetGrips.has(id))return targetGrips.get(id);
+    const identity={speciesId,gender};
+    const point=offhand?api.offhandPrimaryGripForTool?.(key,context,identity)?.position:api.primaryGripHolderPointForTool?.(key,context,identity);
+    if(!finitePoint(point))return null;
+    const result=Object.freeze({x:point.x,y:point.y,z:point.z});
+    targetGrips.set(id,result);return result;
+  }
+  function canonicalGripCalibrationFor(toolKey,context='melee',mirrorSign=1,offhand=false) {
+    if(!canonicalGripFrame){ensureCanonicalGripFrame();return null;}
+    const api=gripApi(), frame=canonicalGripFrame;
+    if(!api||!toolKey)return null;
+    const key=api.toolKeyFor?.(toolKey)||toolKey;
+    const mirror=mirrorSign<0?-1:1, id=[key,context,mirror,offhand].join('|');
+    if(canonicalCalibrations.has(id))return canonicalCalibrations.get(id);
+    const grip=resolvedGrip(key,context,'mao-ao','male',offhand);
+    if(!grip)return null;
+    const anchor={x:frame.x*mirror*(offhand?-1:1),y:frame.y,z:0};
+    const calibration=captureLegacyMaoCalibration(anchor,{cx:0,cy:frame.cy,cz:0,floorY:0,baseY:frame.y,
+      speciesId:'mao-ao',gender:'male',modelHeight:frame.modelHeight,armLength:frame.armLength,poseOrbitScale:frame.poseOrbitScale},grip);
+    if(calibration)canonicalCalibrations.set(id,calibration);
+    return calibration;
+  }
+  const gripAngleScratch={}, gripPercentScratch={}, rotatedGripScratch={}; // Shared synchronous placement scratch; never retained by callers.
+  function gripAngles(pose,out) {
+    out.x=pose.x;out.y=pose.y;out.z=pose.z;
+    out.pitch=pose.pitch??(Number(pose.pitchRad)||0)*180/Math.PI;
+    out.yaw=pose.yaw??(Number(pose.yawRad)||0)*180/Math.PI;
+    out.roll=pose.roll??(Number(pose.rollRad)||0)*180/Math.PI;
+    return out;
+  }
+  function canonicalPercentForPose(pose,toolKey,context='melee',mirrorBlend=1,offhand=false,out=null) {
+    if(!pose||pose.headRelative)return null;
+    if(finitePoint(pose.gripPercent))return writePoint(out,pose.gripPercent.x,pose.gripPercent.y,pose.gripPercent.z);
+    const calibration=canonicalGripCalibrationFor(toolKey,context,1,offhand);
+    if(!calibration)return null;
+    const p=legacyPoseToOrbitPercent(gripAngles(pose,gripAngleScratch),calibration,out);
+    if(p)p.x+=(canonicalGripFrame.x*(offhand?-1:1))*(mirrorBlend-1)/calibration.unitsPerPercent;
+    return p;
+  }
+  // The live placement consumes actual grip coordinates, not a species-specific
+  // multiplier. Input angles are the holder-local angles BEFORE world yaw and
+  // camera pitch. Existing scale-pivot and reticle rotation hooks remain owners
+  // of their later transforms, so subtract the unscaled material grip here.
+  function projectGripPose(point,options,cache=null) {
+    const pose=options.gripPose, key=options.gripToolKey;
+    if(!pose||!key||pose.headRelative)return false;
+    const context=options.gripContext||'melee',offhand=!!options.gripOffhand;
+    const mirror=options.gripMirrorBlend??pose.mirrorBlend??1;
+    const percent=canonicalPercentForPose(pose,key,context,mirror,offhand,gripPercentScratch);
+    if(!percent)return false;
+    const grip=resolvedGrip(key,context,options.speciesId,options.gender,offhand);
+    if(!grip)return false;
+    const local=rotatedGripForPose(grip,gripAngles(pose,gripAngleScratch),options.gripScale??1,rotatedGripScratch);
+    if(!local)return false;
+    const yaw=Number(options.yawRad)||0,c=Math.cos(yaw),n=Math.sin(yaw),x=local.x,z=local.z;
+    local.x=x*c+z*n;local.z=-x*n+z*c;
+    const orbitCache=cache?(cache.gripOrbitFrame||=( {} )):null;
+    if(!holderFromGripOrbitPercent(percent,options,local,point,orbitCache))return false;
+    if(cache)cache.gripPercentActive=true;
+    return true;
+  }
+  // Editor gizmo inversion returns canonical raw channels for compatibility
+  // with the existing path/timing/undo code; the stored percent export is the
+  // same point independent of which species is being previewed.
+  function readCanonicalGripPose(point,pose,options,out=null) {
+    if(!pose||pose.headRelative)return null;
+    const context=options.gripContext||'melee',offhand=!!options.gripOffhand;
+    const calibration=canonicalGripCalibrationFor(options.gripToolKey,context,options.gripMirrorBlend??1,offhand);
+    const grip=resolvedGrip(options.gripToolKey,context,options.speciesId,options.gender,offhand);
+    if(!calibration||!grip)return null;
+    const angles=gripAngles(pose,gripAngleScratch);
+    const local=rotatedGripForPose(grip,angles,options.gripScale??1,rotatedGripScratch);
+    if(!local)return null;
+    const yaw=Number(options.yawRad)||0,c=Math.cos(yaw),n=Math.sin(yaw),x=local.x,z=local.z;
+    local.x=x*c+z*n;local.z=-x*n+z*c;
+    const percent=gripOrbitPercentFromHolder(point,options,local,gripPercentScratch);
+    if(!percent)return null;
+    angles.x=percent.x;angles.y=percent.y;angles.z=percent.z;
+    return orbitPercentToLegacyPose(angles,calibration,out);
+  }
+
   const LEGACY_ANIMATION_KINDS = new Set(['hobunji_attack_animation','hobunji_held_action_animation']);
   function migrateLegacyAnimation(animation, calibration, { reauthorBounds = false } = {}) {
     if (!validCalibration(calibration) || !animation || animation.translationSpace ||
@@ -789,6 +943,14 @@
     orbitPercentToLegacyPose,
     migrateLegacyAnimation,
     restoreLegacyAnimation,
+    setCanonicalGripFrame,
+    ensureCanonicalGripFrame,
+    canonicalGripCalibrationFor,
+    canonicalPercentForPose,
+    projectGripPose,
+    readCanonicalGripPose,
+    get gripAuthoringGeneration(){return gripGeneration;},
+    get canonicalGripReady(){return !!canonicalGripFrame;},
     setScale,
     replaceConfig,
     getConfig,
