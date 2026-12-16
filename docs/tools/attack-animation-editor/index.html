@@ -1504,6 +1504,7 @@ let previewGripKey=null; // Requested calibration, even while its mesh is loadin
 async function setToolSprite(toolKey) {
   previewGripKey=toolKey;
   const requestId = ++toolSpriteRequestId;
+  if (toolPlaneMesh && currentToolKey !== toolKey) toolPlaneMesh.visible = false;
   const g = await buildToolPlaneMesh(toolKey);
   if (requestId !== toolSpriteRequestId) { if (g) disposeToolPlaneMesh(g); return; }
   window.HobunjiDualWieldWeaponVisuals?.teardown?.();
@@ -2031,6 +2032,8 @@ function flipPose(p) {
   const mirrored = SharedAttackPose.MIRRORED_POSE_KEYS; // Same left/right-handed channels the game negates for Backhand.
   const flipped = defaultPose(mirrored.x ? -p.x : p.x, mirrored.y ? -p.y : p.y, mirrored.z ? -p.z : p.z, mirrored.pitch ? -p.pitch : p.pitch, mirrored.yaw ? -p.yaw : p.yaw, mirrored.bodyYaw ? -p.bodyYaw : p.bodyYaw, mirrored.roll ? -(p.roll || 0) : (p.roll || 0));
   if (p.scale != null) flipped.scale = p.scale;
+  if (Number.isFinite(p.gripYPercent)) flipped.gripYPercent = p.gripYPercent;
+  if (p.headRelative != null) flipped.headRelative = p.headRelative;
   if (p.flailLengthScale != null) flipped.flailLengthScale = SharedAttackPose.validFlailLength(p.flailLengthScale); // Mirroring a strike cannot erase its authored rope/chain reach.
   if (SharedAttackPose.isStrikePath(p.path)) flipped.path = p.path; // The path is re-derived from the mirrored endpoints.
   if (p.bodySink != null) flipped.bodySink = p.bodySink; // Sinking is symmetric about the midline; Backhand never mirrors it.
@@ -2064,14 +2067,17 @@ function convertHeadRelative(next) {
     return;
   }
   const original = anim.poses; // Rollback source if a conversion fails.
+  const originalRecovery = anim.returnNeutral; // Paired ranged actions have a separate recovery keyframe.
+  const endpoints = originalRecovery ? { ...original, returnNeutral: originalRecovery } : original;
+  const timeForEndpoint = phase => phase === 'returnNeutral' ? 1 : phasePreviewT(phase);
   const savedT = previewT, savedPlaying = playing; // Restore the current timeline and playback state.
-  const phases = ['neutral', 'windup', 'strike'];
+  const phases = Object.keys(endpoints);
   const samples = {}; // World transforms of the original authored endpoints.
   const scratchHolder = new THREE.Object3D(); // Unparented scratch for the hand inverse.
   try {
     for (const phase of phases) {
-      previewT = phasePreviewT(phase);
-      applyPoseToRig(original[phase]);
+      previewT = timeForEndpoint(phase);
+      applyPoseToRig(endpoints[phase]);
       if (!SharedAttackPose.headFrame(editorHeadFrame, avatarModel)) throw Error('No usable mouth/head frame for this avatar.');
       toolHolder.updateWorldMatrix(true, false);
       samples[phase] = {
@@ -2090,10 +2096,11 @@ function convertHeadRelative(next) {
     const converted = {}; // Preserve body yaw/sink, elbows, free hands, grip and other metadata.
     for (const phase of phases) {
       const sample = samples[phase];
-      previewT = phasePreviewT(phase);
-      applyPoseToRig(original[phase]);
+      previewT = timeForEndpoint(phase);
+      applyPoseToRig(endpoints[phase]);
       if (!SharedAttackPose.headFrame(editorHeadFrame, avatarModel)) throw Error('Head frame unavailable.');
-      const pose = { ...original[phase], headRelative: next };
+      const pose = { ...endpoints[phase], headRelative: next };
+      delete pose.gripYPercent; // The new origin determines the endpoint coordinates.
       if (next) {
         SharedAttackPose.poseFromHolderWorld(pose, editorHeadFrame, sample.position, sample.quaternion, nextScale * editorHeadFrame.scale, editorToolAperture());
       } else {
@@ -2108,7 +2115,9 @@ function convertHeadRelative(next) {
       converted[phase] = pose;
     }
     converted.neutral.scale = nextScale;
-    anim.poses = converted;
+    const { returnNeutral, ...poses } = converted; // Recovery stays outside the three editable phase tabs.
+    anim.poses = poses;
+    anim.returnNeutral = returnNeutral ?? null;
     anim.headRelative = next;
     if (next && converted.neutral.shoulderRested) converted.neutral.shoulderRested = false; // A true head attachment and one-sided shoulder correction are mutually exclusive.
     // Verify the converted endpoints through the real forward preview, including
@@ -2116,16 +2125,17 @@ function convertHeadRelative(next) {
     let maxPositionError = 0, maxRotationError = 0;
     const checkPosition = new THREE.Vector3(), checkQuaternion = new THREE.Quaternion();
     for (const phase of phases) {
-      previewT = phasePreviewT(phase);
+      previewT = timeForEndpoint(phase);
       applyPoseToRig(converted[phase]);
       toolHolder.updateWorldMatrix(true, false);
       maxPositionError = Math.max(maxPositionError, toolHolder.getWorldPosition(checkPosition).distanceTo(samples[phase].position));
       maxRotationError = Math.max(maxRotationError, THREE.MathUtils.radToDeg(toolHolder.getWorldQuaternion(checkQuaternion).angleTo(samples[phase].quaternion)));
     }
-    logDebug('Animation origin: ' + (next ? 'head' : 'hand') + ' · converted all 3 keyframes, scale ' + nextScale.toFixed(4) + ' · max world drift ' + maxPositionError.toFixed(5) + ' / ' + maxRotationError.toFixed(3) + '°');
+    logDebug('Animation origin: ' + (next ? 'head' : 'hand') + ' · converted ' + phases.length + ' keyframes, scale ' + nextScale.toFixed(4) + ' · max world drift ' + maxPositionError.toFixed(5) + ' / ' + maxRotationError.toFixed(3) + '°');
     if (maxPositionError > .001 || maxRotationError > .1) logDebug('Reference switch: an active weapon constraint changed the resulting transform. Check the ground-fit/upright settings.');
   } catch (error) {
     anim.poses = original;
+    anim.returnNeutral = originalRecovery;
     anim.headRelative = previous;
     logDebug('Head relative conversion cancelled: ' + error.message);
   } finally {
@@ -2203,13 +2213,24 @@ $('toolEndFlipBtn').onclick = () => {
 syncToolEndFlipUi();
 
 $('flipBtn').onclick = () => {
-  anim.poses.neutral = flipPose(anim.poses.neutral);
-  anim.poses.windup = flipPose(anim.poses.windup);
-  anim.poses.strike = flipPose(anim.poses.strike);
+  const api = window.HobunjiSpeciesPoseScale;
+  const source = gripPercentCalibration(); // Read the material grip on the old side.
+  setMirroredPreview(!toolMirrored);
+  const target = gripPercentCalibration(); // Resolve the matching offset on the new side.
+  const mirrorEndpoint = pose => {
+    const mirrored = flipPose(pose);
+    const grip = source && target && api.clampAuthoredGripPose(pose, source)?.percent;
+    if (!grip) return mirrored;
+    // The holder's material grip can sit off its origin. Reflect the grip
+    // itself, then derive a new holder offset from the mirrored orientation.
+    const offset = api.orbitPercentToLegacyPose({ ...mirrored, ...grip, x: -grip.x }, target);
+    return offset ? { ...mirrored, ...offset } : mirrored;
+  };
+  for (const phase of ['neutral', 'windup', 'strike']) {
+    anim.poses[phase] = mirrorEndpoint(anim.poses[phase]);
+  }
+  if (anim.returnNeutral) anim.returnNeutral = mirrorEndpoint(anim.returnNeutral);
   window.HobunjiAttackEditorHandShoulderControls?.loadFromAnimationObject?.({ poses: anim.poses });
-  toolMirrored = !toolMirrored;
-  toolBase.position.x = toolBaseSideX();
-  if (toolPlaneMesh) toolPlaneMesh.scale.x = toolMirrored ? -1 : 1;
   syncPosePanelFromState('neutral');
   syncPosePanelFromState('windup');
   syncPosePanelFromState('strike');
@@ -2915,6 +2936,7 @@ function prepareTemplateForAction(action, entry) {
     source.neutral = flipPose(source.neutral);
     source.windup = flipPose(source.windup);
     source.strike = flipPose(source.strike);
+    if (source.returnNeutral) source.returnNeutral = flipPose(source.returnNeutral);
   }
   // Only presets that specify a tool choose a new sprite. Quick Attacks keep
   // the user’s preview selection while switching actions or forms.
@@ -3743,13 +3765,12 @@ async function restoreCoreHistoryState(snapshot) {
     $('actionSelect').value = currentActionId;
     applySelectedAction({ play: false });
   }
-  if (snapshot.animation) loadAnimObject(cloneEditorStateValue(snapshot.animation));
-
+  if (snapshot.toolMirrored != null) setMirroredPreview(snapshot.toolMirrored === true);
   if (snapshot.toolSprite && TOOL_SPRITE_DEFS[snapshot.toolSprite]) {
     $('toolSpriteSelect').value = snapshot.toolSprite;
     await setToolSprite(snapshot.toolSprite);
   }
-  if (snapshot.toolMirrored != null) setMirroredPreview(snapshot.toolMirrored === true);
+  if (snapshot.animation) loadAnimObject(cloneEditorStateValue(snapshot.animation));
 
   const speciesChanged = snapshot.avatarSpecies && $('avatarSpecies').value !== snapshot.avatarSpecies;
   const genderChanged = snapshot.avatarGender && $('avatarGender').value !== snapshot.avatarGender;
@@ -3785,8 +3806,7 @@ async function restoreCoreHistoryState(snapshot) {
 // than only visible DOM, so hidden practical values survive action changes.
 window.HobunjiAttackEditorState = Object.freeze({
   snapshot() {
-    let animation = exportAnimObject();
-    try { animation = JSON.parse($('jsonView').value || JSON.stringify(animation)); } catch (_) {}
+    const animation = exportAnimObject(); // Undo keeps the live authored offsets and grip overrides.
     return {
       actionId: currentActionId,
       animation: cloneEditorStateValue(animation),
