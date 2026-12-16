@@ -411,6 +411,10 @@
       Number(poses.offhand.z) || 0,
     ).applyQuaternion(baseQuaternion);
     const targetHolderPosition = mirroredBasePosition.add(offPoseOffset);
+    // Use the same measured shoulders as the main grip. The mirrored anchor
+    // above remains the fallback for unmeasured actors and old preview hosts.
+    global.HobunjiSpeciesPoseScale?.projectCounterpart?.(targetHolderPosition,current.holder.position,derivedPose,
+      !(editorOffhandAuthoring && inAttackEditor()));
     const targetHolderQuaternion = s.targetHolderQuaternion.copy(baseQuaternion).multiply(offQ).normalize();
     const targetHolderWorld = s.targetHolderWorld.compose(targetHolderPosition, targetHolderQuaternion, s.unitScale);
 

@@ -7,10 +7,12 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const read = path => fs.readFileSync(path, 'utf8'); // Loads the real runtime modules from repository root.
 const committedTorch = JSON.parse(read('docs/config/combat/weapon-idle-stances.json')).stances.torchHold; // Shared runtime/editor idle Y.
-assert.equal(committedTorch.y, 0.1472916715500817, 'torch idle uses the newly authored neutral height');
-assert.equal(committedTorch.x, -0.15);
-assert.equal(committedTorch.z, 0.198510001727785);
-assert.equal(committedTorch.pitch, -90);
+assert.equal(committedTorch.y, 0.08662068313648924, 'torch idle uses the newly authored neutral height');
+assert.equal(committedTorch.x, -0.056076000891290334);
+assert.equal(committedTorch.z, 0.20097787335814782);
+assert.equal(committedTorch.pitch, -89.9999982924527);
+assert.equal(committedTorch.yaw, -14.999999999999993);
+assert.equal(committedTorch.roll, 0);
 assert.equal(committedTorch.scale, 0.68);
 assert.equal(committedTorch.elbows.right.y, -0.06015679313571905);
 const gripSource = read('docs/js/hand-tool-grips.js'); // Torch and Harlyao longsword share one deliberately authored grip entry.
@@ -30,7 +32,7 @@ const end = sharedSource.indexOf(';\n\n  const drink', start);
 assert(start >= 0 && end > start, 'shared authored torch action is present');
 const sharedTorch = vm.runInNewContext('(' + sharedSource.slice(start + 'const torchIdle = '.length, end) + ')');
 assert.equal(sharedTorch.actionId, 'torch_idle');
-assert.equal(sharedTorch.poses.neutral.y, 0.1472916715500817);
+assert.equal(sharedTorch.poses.neutral.y, 0.08662068313648924);
 assert.equal(sharedTorch.poses.neutral.scale, 0.68);
 assert.equal(sharedTorch.poses.neutral.elbows.right.x, 0.002670316618150828);
 assert.equal(sharedTorch.poses.windup.x, 0.13);
@@ -42,7 +44,7 @@ assert.deepEqual(JSON.parse(JSON.stringify(committedTorch)), JSON.parse(JSON.str
 assert.equal(sharedTorch.poses.neutral.elbows.left.y, -0.10531282069027048);
 for (const phase of ['neutral', 'windup', 'strike']) assert.equal(sharedTorch.poses[phase].offhandIdle?.enabled, false, phase + ': invisible authored offhand is disabled');
 assert.match(read('docs/js/attack-idle-stance-editor.js'), /id="torchIdleYDirect"/, 'attack editor exposes direct torch height slider');
-assert.match(read('docs/js/attack-idle-stance-editor.js'), /workingConfig.stances.torchHold.y = value/, 'slider writes the existing exported stance');
+assert.match(read('docs/js/attack-idle-stance-editor.js'), /Object\.assign\(workingConfig\.stances\.torchHold,edited\)/, 'slider writes the existing exported stance');
 assert.match(read('docs/js/weapon-tool-stances.js'), /PREVIOUS_TORCH_HOLD_STANCES/, 'untouched legacy browser overrides migrate to the authored neutral');
 const torchEditor = read('docs/tools/attack-animation-editor/index.html'); // Authoring action list must expose the torch itself, not just preview its PNG.
 assert.match(torchEditor, /id: 'torch_idle', group: 'Non-attack held actions'[^\n]*heldAnimationKey: 'torchIdle'/, 'torch idle is a selectable shared held action');
@@ -216,7 +218,7 @@ assert.deepEqual([orbitInput.x, orbitInput.y, orbitInput.z], unscaledIdlePoint, 
 checkTorchGripPivot('different orbit multiplier'); // The grip shift itself must not change as the shoulder-sphere radius changes.
 assert.equal(orbitCalls, 2, 'second idle render gets exactly one new orbit transform');
 assert.deepEqual([holder.position.x, holder.position.y, holder.position.z], [0, 0, 0], 'second render restores the same raw holder origin');
-assert.equal(snapshot.poses.torchHold.y, 0.1472916715500817, 'diagnostics expose authored neutral height');
+assert.equal(snapshot.poses.torchHold.y, 0.08662068313648924, 'diagnostics expose authored neutral height');
 assert(renderedUp.y < -.99999, 'rendered torch flame points up, even through mirrored scales');
 for (let i = 0; i < 4; i++) {
   time += 16;

@@ -119,9 +119,9 @@ assert.equal(game.grips.currentDualWieldAnimationState().influence, 0);
   const start = html.indexOf('let toolSpriteRequestId = 0;');
   const end = html.indexOf("$('toolSpriteSelect').innerHTML", start);
   const pending = new Map(), installed = [], disposed = [];
-  let toolChanges = 0;
-  const scope = { window: { HobunjiDualWieldWeaponVisuals: { teardown() {} }, HobunjiHandToolGrips: { editorToolChanged() { toolChanges++; } } },
-    toolPlaneMesh: null, currentToolKey: '', syncGripAxisMarkers() {}, toolHolder: { add: mesh => installed.push(mesh), remove() {} },
+  let toolChanges = 0, gripReauthors=0, gripReadouts=0, stanceReadouts=0;
+  const scope = { window: { HobunjiDualWieldWeaponVisuals: { teardown() {} }, HobunjiHandToolGrips: { editorToolChanged() { toolChanges++; } }, AttackIdleStanceEditor:{refreshGripReadouts(){stanceReadouts++;}} },
+    toolPlaneMesh: null, currentToolKey: '', syncGripAxisMarkers() {}, finishPendingGripReauthor(){gripReauthors++;}, syncGripPercentControls(){gripReadouts++;}, toolHolder: { add: mesh => installed.push(mesh), remove() {} },
     buildToolPlaneMesh: key => new Promise(resolve => pending.set(key, resolve)), disposeToolPlaneMesh: mesh => disposed.push(mesh), logDebug() {} };
   vm.createContext(scope);
   vm.runInContext(html.slice(start, end) + '\nthis.swap = setToolSprite;', scope);
@@ -134,6 +134,7 @@ assert.equal(game.grips.currentDualWieldAnimationState().influence, 0);
   assert.deepEqual(installed, [latest]);
   assert.deepEqual(disposed, [stale]);
   assert.equal(toolChanges, 1, 'only the winning load recomputes hand mode');
+  assert.deepEqual([gripReauthors,gripReadouts,stanceReadouts],[1,1,1],'only the installed weapon refreshes grip authoring and both panels');
   console.log('Dual Wield shared preview state, click order, inherent weapon modes, ranged exclusions, and async swap ordering PASS');
 })().catch(error => { console.error(error); process.exitCode = 1; });
 // Isolating an offhand idle pose must suppress both copies and hand ownership,

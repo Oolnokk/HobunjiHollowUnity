@@ -132,7 +132,7 @@
     "function": "scheduleWorkflowLayout",
     "reason": "A `layoutQueued` guard makes this a single non-recursive RAF that defers a sidebar workflow-layout reorder to the next paint after a MutationObserver fires.",
     "migrationStage": "not-planned",
-    "line": 491
+    "line": 191
   },
   {
     "file": "docs/js/attack-editor-idle-hand-parity.js",
@@ -141,7 +141,7 @@
     "function": "boot",
     "reason": "Self-terminating retry loop confined to the standalone Attack Animation Editor tool page: boot() re-invokes itself via RAF only until its own control-patching and listener setup succeed, and is not part of the main gameplay page or any scheduler surface.",
     "migrationStage": "not-planned",
-    "line": 510
+    "line": 213
   },
   {
     "file": "docs/js/calendar-system.js",

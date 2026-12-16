@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const CONFIG_URL = '../../config/combat/weapon-idle-stances.json?v=20261215hatchetPivot75';
+  const CONFIG_URL = '../../config/combat/weapon-idle-stances.json?v=20261215authoredStances6';
   const LOCAL_STORAGE_KEY = 'hobunji.weaponIdleStances.v1';
   const STANCE_ORDER = ['tool', 'hoeTool', 'torchHold', 'topHeavyTool', 'longHaftedTool', 'heavyWeapon', 'lightWeapon', 'dualWieldMain', 'dualWieldOffhand'];
   const STANCE_LABELS = Object.freeze({
@@ -16,9 +16,9 @@
     dualWieldOffhand: 'Dual Wield — Offhand',
   });
   const FIELD_DEFS = Object.freeze([
-    { key: 'x', label: 'Tool X position (side)', min: -1, max: 1, step: 0.01, angle: false },
-    { key: 'y', label: 'Tool Y position (height)', min: -1, max: 1, step: 0.01, angle: false },
-    { key: 'z', label: 'Tool Z position (forward)', min: -1, max: 1, step: 0.01, angle: false },
+    { key: 'x', label: 'Grip X (side)', min: -100, max: 100, step: 0.1, angle: false, translation: true },
+    { key: 'y', label: 'Grip Y (height)', min: -100, max: 100, step: 0.1, angle: false, translation: true },
+    { key: 'z', label: 'Grip Z (forward)', min: -100, max: 100, step: 0.1, angle: false, translation: true },
     { key: 'pitch', label: 'Tool X rotation°', min: -180, max: 180, step: 1, angle: true },
     { key: 'yaw', label: 'Tool Y rotation°', min: -180, max: 180, step: 1, angle: true },
     { key: 'roll', label: 'Tool Z rotation°', min: -180, max: 180, step: 1, angle: true },
@@ -32,11 +32,11 @@
     stances: Object.freeze({
       tool: Object.freeze({ x: 0, y: 0, z: 0, pitch: 10.31, yaw: 0, bodyYaw: 0, roll: 0 }),
       hoeTool: Object.freeze({ x: 0, y: 0, z: 0, pitch: 10.31, yaw: 0, bodyYaw: 0, roll: -95 }),
-      torchHold: Object.freeze({"x":-0.15,"y":0.1472916715500817,"z":0.198510001727785,"pitch":-90,"yaw":0,"bodyYaw":0,"roll":-15,"scale":0.68,"headRelative":false,"bodySink":0,"flailLengthScale":1,"shoulderAim":{"grip":true,"palmNormal":true},"secondaryGrip":{"enabled":false,"percent":50,"primaryPercent":50},"dualWield":{"enabled":false},"offhandIdle":{"enabled":false},"elbows":{"left":{"x":0,"y":-0.10531282069027048,"z":0.04110563392716065},"right":{"x":0.002670316618150828,"y":-0.06015679313571905,"z":0.03473534109483975}},"worldUpright":true}), // Same as committed torch idle pose.
-      topHeavyTool: Object.freeze({ x: 0.21, y: -0.12, z: -0.08, pitch: 17, yaw: -49, bodyYaw: -8, roll: -96 }),
-      longHaftedTool: Object.freeze({ x: 0.21, y: -0.12, z: -0.08, pitch: 17, yaw: -49, bodyYaw: -8, roll: -96 }),
+      torchHold: Object.freeze({"x":-0.056076000891290334,"y":0.08662068313648924,"z":0.20097787335814782,"pitch":-89.9999982924527,"yaw":-14.999999999999993,"roll":0,"bodyYaw":0,"flailLengthScale":1,"worldUpright":true,"scale":0.68,"bodySink":0,"headRelative":false,"shoulderAim":{"grip":true,"palmNormal":true},"secondaryGrip":{"enabled":false,"percent":50,"primaryPercent":50},"dualWield":{"enabled":false},"elbows":{"left":{"x":0,"y":-0.10531282069027048,"z":0.04110563392716065},"right":{"x":0.002670316618150828,"y":-0.06015679313571905,"z":0.03473534109483975}},"offhandIdle":{"enabled":false}}), // Same as committed torch idle pose.
+      topHeavyTool: Object.freeze({"x":0.04092372096648504,"y":-0.11596849165861423,"z":-0.05650586669047616,"pitch":17,"yaw":-49,"roll":-96,"bodyYaw":-8,"flailLengthScale":1}),
+      longHaftedTool: Object.freeze({"x":-0.00201901507619898,"y":-0.12,"z":-0.08,"pitch":17,"yaw":-49,"roll":-96,"bodyYaw":-8,"flailLengthScale":1}),
       heavyWeapon: Object.freeze({ x: -0.03, y: 0.27, z: 0.02, pitch: -23, yaw: 104, bodyYaw: -15, roll: 89, shoulderRested: true, shoulderPivotPercent: 75 }),
-      lightWeapon: Object.freeze({ x: -0.09, y: 0, z: -0.04, pitch: 37, yaw: -68, bodyYaw: -40, roll: -114, flailLengthScale: 0.6 }),
+      lightWeapon: Object.freeze({"x":-0.09,"y":-0.3274569678039015,"gripYPercent":-100,"z":-0.04,"pitch":37,"yaw":-68,"roll":-114,"bodyYaw":-40,"flailLengthScale":0.6}),
       dualWieldMain: Object.freeze({ x: -0.09, y: 0, z: -0.04, pitch: 37, yaw: -68, bodyYaw: -40, roll: -114, flailLengthScale: 0.6 }),
       dualWieldOffhand: Object.freeze({ x: 0.13, y: -0.04, z: 0.1, pitch: 37, yaw: 68, bodyYaw: -40, roll: 114 }),
     }),
@@ -56,6 +56,8 @@
       const value = numberOr(source[field.key], fallbackValue);
       out[field.key] = field.key === 'flailLengthScale' ? Math.max(0.1, Math.min(3, value)) : value;
     }
+    if(Number.isFinite(source.gripYPercent))out.gripYPercent=source.gripYPercent;
+    else if(out.y===fallback.y && Number.isFinite(fallback.gripYPercent))out.gripYPercent=fallback.gripYPercent;
     if (typeof source.worldUpright === 'boolean' || typeof fallback.worldUpright === 'boolean')
       out.worldUpright = typeof source.worldUpright === 'boolean' ? source.worldUpright : fallback.worldUpright; // Preserve authored world-space rotation in saved JSON.
     for (const key of ['scale', 'bodySink']) {
@@ -67,7 +69,7 @@
       out.shoulderLeadDeg = window.SharedAttackPose?.shoulderLeadDeg?.(source.shoulderLeadDeg ?? fallback.shoulderLeadDeg) ?? 5;
       out.shoulderPivotPercent = window.SharedAttackPose?.shoulderPivotPercent?.(source.shoulderPivotPercent ?? fallback.shoulderPivotPercent) ?? 75;
     }
-    for (const key of ['shoulderAim', 'secondaryGrip', 'dualWield', 'elbows']) {
+    for (const key of ['shoulderAim', 'secondaryGrip', 'dualWield', 'offhandIdle', 'elbows']) {
       const value = source[key] ?? fallback[key]; // Existing attack-pose metadata is not represented by the seven stance sliders.
       if (value && typeof value === 'object') out[key] = clone(value);
     }
@@ -83,7 +85,7 @@
     const wasPreviousDefault = incomingLight && FIELD_DEFS.filter(field => field.key !== 'flailLengthScale').every(field =>
       Math.abs(numberOr(incomingLight[field.key]) - PREVIOUS_LIGHT_WEAPON_STANCE[field.key]) < 1e-9
     );
-    if (wasPreviousDefault) out.stances.lightWeapon.y = 0;
+    if (wasPreviousDefault) out.stances.lightWeapon.y = fallback.stances.lightWeapon.y;
     const oldTorch = raw?.stances?.torchHold; // Preserve custom heights, but migrate an untouched old browser override.
     if (oldTorch && PREVIOUS_TORCH_HOLD_STANCES.some(old => ['x', 'y', 'z', 'pitch', 'yaw', 'bodyYaw', 'roll'].every(key =>
       Math.abs(numberOr(oldTorch[key]) - old[key]) < 1e-9))) out.stances.torchHold = clone(fallback.stances.torchHold); // The new complete Neutral replaces only an untouched old default.
@@ -122,17 +124,23 @@
     card.className = 'card section';
     card.style.cssText = '--sec:#22d3ee;--secBg:rgba(34,211,238,.10)';
     card.innerHTML = `
-      <div class="sectionTitle"><b>Idle Stances</b><span class="sectionTag">tool / weapon rest</span></div>
-      <div class="field"><label>Stance preset</label><select id="idleStanceSelect"></select></div>
-      <div id="idleStanceFields"></div>
-      <div class="row" style="margin-top:4px">
+      <div class="sectionTitle"><b>Idle stances</b></div>
+      <div class="row" id="weaponStanceQuickButtons">
+        <button type="button" class="secondary" data-idle-stance="lightWeapon">Light</button>
+        <button type="button" class="secondary" data-idle-stance="heavyWeapon">Heavy</button>
+      </div>
+      <div class="field" style="margin-top:7px"><label>Stance preset</label><select id="idleStanceSelect"></select></div>
+      <div class="row stanceActions" style="margin-bottom:7px">
         <button id="idleEditNeutralBtn" class="good">Edit Selected in Neutral</button>
         <button id="idlePreviewBtn" class="secondary">Preview Once</button>
       </div>
+      <div class="help" id="idleGripPercentStatus" role="status" style="margin-bottom:6px">Waiting for grip geometry.</div>
+      <div id="idleStanceFields"></div>
       <div class="row" style="margin-top:6px">
         <button id="idleCaptureBtn" class="secondary">Capture Neutral</button>
         <button id="idleResetBtn" class="secondary">Reset Selected</button>
       </div>
+      <details class="advancedDetails"><summary>Dual wield pair</summary>
       <div class="row" style="margin-top:6px">
         <button id="idleMirrorDualOffhandBtn" class="secondary">Mirror Main → Offhand</button>
         <button id="idlePreviewDualPairBtn" class="secondary">Preview Dual Wield Pair</button>
@@ -140,7 +148,8 @@
       <div class="row" style="margin-top:6px">
         <button id="idleStopDualPairBtn" class="secondary">Stop Pair Preview</button>
       </div>
-      <div class="hr"></div>
+      </details>
+      <details class="advancedDetails" id="idleStanceFileDetails"><summary>Stance files & overrides</summary>
       <div class="row">
         <button id="idleDownloadBtn" class="secondary">⭳ Download idle-stances.json</button>
         <button id="idleCopyBtn" class="secondary">Copy JSON</button>
@@ -150,12 +159,13 @@
         <button id="idleClearOverrideBtn" class="secondary">🗑 Clear Local Override</button>
         <button id="idleReloadConfigBtn" class="secondary">↻ Retry Committed Config</button>
       </div>
+      </details>
       <div class="help" id="idleStanceStatus" style="margin-top:7px"></div>
-      <div class="help" style="margin-top:7px">Use <b>Edit Selected in Neutral</b> to route the existing Neutral sliders and 3D gizmo into any idle preset, including <b>Dual Wield — Offhand</b>. <b>Mirror Main → Offhand</b> performs the same stance mirror as the editor's <b>Mirror Animation</b> operation—X/Yaw/Roll mirror, Y/Z/Pitch stay—but intentionally leaves Body Yaw unchanged and assigns the result to the other hand. The runtime also mirrors the hand-side anchor and grip direction. Afterward the offhand x/y/z and pitch/yaw/roll remain fully custom and saved explicitly. <b>Preview Dual Wield Pair</b> shows both saved poses together.</div>
+      <details class="advancedDetails"><summary>Stance editing help</summary><div class="help" style="margin-top:7px">Use <b>Edit Selected in Neutral</b> to route the existing Neutral sliders and 3D gizmo into any idle preset, including <b>Dual Wield — Offhand</b>. <b>Mirror Main → Offhand</b> performs the same stance mirror as the editor's <b>Mirror Animation</b> operation—X/Yaw/Roll mirror, Y/Z/Pitch stay—but intentionally leaves Body Yaw unchanged and assigns the result to the other hand. The runtime also mirrors the hand-side anchor and grip direction. Afterward the offhand x/y/z and pitch/yaw/roll remain fully custom and saved explicitly. <b>Preview Dual Wield Pair</b> shows both saved poses together.</div></details>
     `;
 
-    const firstCard = sidebar.querySelector('.card');
-    if (firstCard?.nextSibling) sidebar.insertBefore(card, firstCard.nextSibling);
+    const poseCard = document.getElementById('editorPoseCard');
+    if (poseCard) poseCard.insertAdjacentElement('afterend',card);
     else sidebar.appendChild(card);
 
     const $ = id => document.getElementById(id);
@@ -167,9 +177,9 @@
     torchQuick.id = 'torchIdleQuickControls';
     torchQuick.className = 'field';
     torchQuick.innerHTML = `
-      <label for="torchIdleYDirect">Torch idle height (Y)</label>
+      <label for="torchIdleYDirect">Torch idle grip Y (%)</label>
       <div class="fieldRow">
-        <input id="torchIdleYDirect" type="range" min="-1" max="1" step="0.01" value="0">
+        <input id="torchIdleYDirect" type="range" min="-100" max="100" step="0.1" value="0">
         <span id="torchIdleYDirectVal" class="val">0.00</span>
         <button id="torchIdleEditPoseBtn" type="button" class="secondary">Edit full idle pose</button>
       </div>
@@ -177,10 +187,24 @@
     torchSpritePicker?.parentElement?.insertAdjacentElement('afterend', torchQuick);
     const torchQuickInput = torchQuick.querySelector('#torchIdleYDirect'); // Height slider writes workingConfig.stances.torchHold.y.
     const torchQuickValue = torchQuick.querySelector('#torchIdleYDirectVal'); // Mirrors the exported value without rounding it in storage.
+    function gripCalibration(key) {
+      return window.HobunjiAttackEditorPoseState?.stanceGripCalibration?.(key) || null;
+    }
+    function gripPercent(pose,key,calibration=gripCalibration(key)) {
+      return calibration && window.HobunjiSpeciesPoseScale?.clampAuthoredGripPose?.(pose,calibration)?.percent;
+    }
+    function gripChannelEdit(pose,key,channel,value,calibration=gripCalibration(key)) {
+      return calibration && window.HobunjiSpeciesPoseScale?.editGripPercentChannel?.(pose,calibration,channel,value);
+    }
+    function setPercentReadout(input,readout,value) {
+      input.disabled = !Number.isFinite(value); // Never present raw distances as valid grip percentages while loading.
+      if (input.disabled) { readout.textContent='—'; return; }
+      input.min=-100;input.max=100;
+      input.value=String(value);readout.textContent=value.toFixed(1)+'%';
+    }
     function syncTorchQuickHeight() {
-      const y = numberOr(workingConfig.stances.torchHold.y);
-      torchQuickInput.value = y;
-      torchQuickValue.textContent = y.toFixed(2);
+      const percent=gripPercent(workingConfig.stances.torchHold,'torchHold');
+      setPercentReadout(torchQuickInput,torchQuickValue,percent?.y);
       torchQuick.hidden = torchSpritePicker?.value !== 'torch';
     }
     select.innerHTML = STANCE_ORDER.map(key => `<option value="${key}">${STANCE_LABELS[key]}</option>`).join('');
@@ -252,13 +276,16 @@
       uprightCheckbox.checked = pose.worldUpright === true;
       $('idle_shoulderRestedRow').style.display = selectedKey === 'heavyWeapon' ? '' : 'none';
       shoulderCheckbox.checked = pose.shoulderRested === true;
+      const calibration=gripCalibration(selectedKey), percent=gripPercent(pose,selectedKey,calibration);
       for (const field of FIELD_DEFS) {
-        const value = numberOr(pose[field.key]);
-        const input = $(`idle_${field.key}`);
+        const input = $(`idle_${field.key}`), readout=$(`idle_${field.key}_val`);
+        if(field.translation){setPercentReadout(input,readout,percent?.[field.key]);continue;}
+        const value = numberOr(pose[field.key],field.key==='flailLengthScale'?1:0);
         input.value = value;
         input.disabled = selectedKey === 'dualWieldOffhand' && field.key === 'bodyYaw';
-        $(`idle_${field.key}_val`).textContent = field.angle ? `${value.toFixed(0)}°` : value.toFixed(2);
+        readout.textContent = field.angle ? `${value.toFixed(0)}°` : value.toFixed(2);
       }
+      $('idleGripPercentStatus').textContent=percent?'Grip XYZ · 0% at shoulder midpoint, ±100% = one reach radius.':'Waiting for preview grip/rig; XYZ controls are temporarily disabled.';
       syncTorchQuickHeight();
     }
 
@@ -277,9 +304,11 @@
     }
 
     function readNeutralPose() {
-      if (!neutralControlsReady()) return null;
-      const pose = {};
-      for (const field of FIELD_DEFS) pose[field.key] = numberOr(neutralControl(field.key).value);
+      const authored = window.HobunjiAttackEditorPoseState?.getPose?.('neutral');
+      if (!authored || !['x','y','z','pitch','yaw','roll','bodyYaw'].every(key=>Number.isFinite(authored[key]))) return null;
+      const pose = {}; // Read the actual authored channels; polling must never select another phase or change playback.
+      for (const field of FIELD_DEFS) pose[field.key] = numberOr(authored[field.key],field.key==='flailLengthScale'?1:0);
+      if(Number.isFinite(authored.gripYPercent))pose.gripYPercent=authored.gripYPercent;
       return pose;
     }
 
@@ -291,11 +320,12 @@
         setStatus('Neutral pose controls are not ready yet.');
         return false;
       }
-      for (const field of FIELD_DEFS) {
-        const input = neutralControl(field.key);
-        const next = numberOr(pose[field.key]);
-        input.value = next;
-        input.dispatchEvent(new Event('input', { bubbles: true }));
+      const bridge = window.HobunjiAttackEditorPoseState;
+      const channels = Object.fromEntries(FIELD_DEFS.map(field => [field.key,numberOr(pose[field.key],field.key==='flailLengthScale'?1:0)]));
+      channels.gripYPercent=pose.gripYPercent;
+      if (!bridge?.writeLegacyPoseChannels?.('neutral',channels)) {
+        setStatus('Waiting for the core pose editor to initialize.');
+        return false; // Never feed raw XYZ distances into percentage sliders.
       }
       if (heavyPreview) {
         window.HobunjiAttackEditorToolContext?.setShoulderRested?.(pose.shoulderRested === true);
@@ -303,6 +333,7 @@
         window.HobunjiAttackEditorToolContext?.setShoulderPivot?.(pose.shoulderPivotPercent);
       }
       lastNeutralSignature = JSON.stringify(readNeutralPose());
+      syncFieldsFromPose();
       return true;
     }
 
@@ -331,10 +362,15 @@
     }
 
     function captureNeutralPose({ quiet = false } = {}) {
+      if(!quiet)focusNeutralEditorPose(); // Explicit Capture may select Neutral; passive synchronization never does.
       let pose = readNeutralPose();
       if (!pose) return false;
-      const compensated = pivotCompensated(currentPose(), pose);
-      if (compensated !== pose) { pose = compensated; writeNeutralPose(pose); } // Neutral sliders show the re-aimed position too.
+      // The core grip editor already compensates rotation; avoid applying the
+      // legacy offhand copy-pivot correction a second time.
+      if (!gripCalibration(selectedKey)) {
+        const compensated = pivotCompensated(currentPose(), pose);
+        if (compensated !== pose) { pose = compensated; writeNeutralPose(pose); }
+      }
       workingConfig.stances[selectedKey] = normalizePose(pose, currentPose());
       syncFieldsFromPose();
       lastNeutralSignature = JSON.stringify(pose);
@@ -366,6 +402,7 @@
       window.HobunjiDualWieldWeaponVisuals?.syncNow?.();
       window.ProceduralHandFrameDriver?.syncNow?.();
       window.HobunjiAttackEditorToolContext?.setOffhandAuthoringBase?.(offhand); // Last: it re-targets the gizmo, which needs the offhand copy to exist already.
+      syncFieldsFromPose();
     }
 
     function stopEditingNeutral(message = '') {
@@ -433,25 +470,29 @@
         const value = numberOr(input.value);
         if (selectedKey === 'dualWieldOffhand' && field.key === 'bodyYaw') return;
         const previous = { ...currentPose() };
-        currentPose()[field.key] = value;
-        const compensated = pivotCompensated(previous, currentPose());
-        if (compensated !== currentPose()) {
-          Object.assign(currentPose(), { x: compensated.x, y: compensated.y, z: compensated.z });
-          for (const key of ['x', 'y', 'z']) { // Show the re-aimed position on the stance sliders too.
-            $(`idle_${key}`).value = currentPose()[key];
-            $(`idle_${key}_val`).textContent = currentPose()[key].toFixed(2);
-          }
+        const calibration=(field.translation||['pitch','yaw','roll'].includes(field.key))?gripCalibration(selectedKey):null;
+        if(calibration) {
+          const edited=gripChannelEdit(previous,selectedKey,field.key,value,calibration);
+          if(!edited){syncFieldsFromPose();return;}
+          Object.assign(currentPose(),edited);
+        } else {
+          if(field.translation){syncFieldsFromPose();return;}
+          currentPose()[field.key] = value;
+          const compensated = pivotCompensated(previous, currentPose());
+          if(compensated!==currentPose())Object.assign(currentPose(),compensated);
         }
         if (selectedKey === 'dualWieldMain' && field.key === 'bodyYaw') workingConfig.stances.dualWieldOffhand.bodyYaw = value;
-        $(`idle_${field.key}_val`).textContent = field.angle ? `${value.toFixed(0)}°` : value.toFixed(2);
+        syncFieldsFromPose();
         if (editingNeutral) writeNeutralPose(currentPose());
         if (selectedKey === 'dualWieldMain' || selectedKey === 'dualWieldOffhand') window.HobunjiDualWieldWeaponVisuals?.syncNow?.();
       });
     }
 
     torchQuickInput.addEventListener('input', () => {
-      const value = Math.round(Math.max(-1, Math.min(1, numberOr(torchQuickInput.value))) * 100) / 100;
-      workingConfig.stances.torchHold.y = value; // Changes the exact persisted/existing stance field.
+      const value=numberOr(torchQuickInput.value);
+      const edited=gripChannelEdit(workingConfig.stances.torchHold,'torchHold','y',value);
+      if(!edited){syncTorchQuickHeight();return;}
+      Object.assign(workingConfig.stances.torchHold,edited); // Change the same saved stance as the full editor.
       syncTorchQuickHeight();
       if (selectedKey === 'torchHold') {
         syncFieldsFromPose();
@@ -459,7 +500,7 @@
       }
       if (!editingNeutral || selectedKey === 'torchHold')
         window.HobunjiAttackEditorToolContext?.previewTorchIdlePose?.(workingConfig.stances.torchHold); // All idle phases update together; the swing action is never touched.
-      setStatus(`Torch idle height = ${value.toFixed(2)}. Save a Local Override or export the JSON to keep it.`);
+      setStatus(`Torch idle grip Y = ${value.toFixed(1)}%. Save a Local Override or export the JSON to keep it.`);
     });
     torchQuick.querySelector('#torchIdleEditPoseBtn').addEventListener('click', () => {
       const actionSelect = document.getElementById('actionSelect'); // The visible still-action must own these edits, not a previously selected melee attack.
@@ -475,7 +516,10 @@
       window.HobunjiAttackEditorToolContext?.previewTorchIdlePose?.(currentPose()); // Restore locally edited height after loading the still-action template.
       card.scrollIntoView?.({ block: 'start', behavior: 'smooth' }); // Direct navigation for touch/mobile users.
     });
-    torchSpritePicker?.addEventListener('change', syncTorchQuickHeight);
+    torchSpritePicker?.addEventListener('change', syncFieldsFromPose);
+    for(const id of ['avatarSpecies','avatarGender','handGripContextSelect']) document.getElementById(id)?.addEventListener('change',syncFieldsFromPose);
+    window.addEventListener('hobunji-attack-editor-tool-context-ready',syncFieldsFromPose);
+    window.HobunjiHandToolGrips?.subscribe?.(syncFieldsFromPose);
     document.getElementById('actionSelect')?.addEventListener('change', () => setTimeout(syncTorchQuickHeight, 0));
 
     shoulderCheckbox.addEventListener('change', () => {
@@ -516,18 +560,19 @@
       }
     });
 
-    // Offhand authoring re-anchors the preview, so it must never leak into attack authoring: picking another action or
-    // opening a Windup/Strike pose ends it. (Neutral stays, since that is where the stance is edited.)
-    const leaveOffhandAuthoring = () => {
-      if (editingNeutral && selectedKey === 'dualWieldOffhand') stopEditingNeutral('Stopped idle stance editing: moved on to attack authoring.');
+    // Every stance owns Neutral only while its explicit edit mode is active.
+    // Leave before the core loads another action, otherwise the passive capture
+    // could copy that unrelated attack's Neutral into the selected saved stance.
+    const leaveStanceAuthoring = () => {
+      if (editingNeutral) stopEditingNeutral('Stopped idle stance editing: moved on to attack authoring.');
     };
-    document.getElementById('actionSelect')?.addEventListener('change', () => {
-      leaveOffhandAuthoring();
-      if (editingNeutral && selectedKey === 'heavyWeapon' && document.getElementById('actionSelect')?.value !== 'heavy_idle') stopEditingNeutral('Stopped Heavy stance editing: another action was selected.');
-    });
+    document.getElementById('actionSelect')?.addEventListener('change',leaveStanceAuthoring,true);
     document.querySelectorAll('[data-edit-phase]').forEach(button => {
-      button.addEventListener('click', () => { if (button.dataset.editPhase !== 'neutral') leaveOffhandAuthoring(); });
+      button.addEventListener('click', () => { if (button.dataset.editPhase !== 'neutral') leaveStanceAuthoring(); },true);
     });
+    document.getElementById('loadFile')?.addEventListener('change',leaveStanceAuthoring,true);
+    document.getElementById('playPauseBtn')?.addEventListener('click',leaveStanceAuthoring,true);
+    document.getElementById('scrub')?.addEventListener('input',leaveStanceAuthoring,true);
 
     $('idleMirrorDualOffhandBtn').addEventListener('click', mirrorDualWieldMainToOffhand);
 
@@ -552,7 +597,7 @@
     $('idleClearOverrideBtn').addEventListener('click', clearLocalOverride);
 
     function pollNeutralGizmoEdits() {
-      if (editingNeutral) {
+      if (editingNeutral && $('poseTabNeutral')?.classList.contains('active')) {
         const pose = readNeutralPose();
         const signature = pose ? JSON.stringify(pose) : '';
         if (signature && signature !== lastNeutralSignature) captureNeutralPose({ quiet: true });
@@ -629,6 +674,7 @@
 
     window.AttackIdleStanceEditor = {
       getConfig: () => clone(exportPayload()),
+      refreshGripReadouts: syncFieldsFromPose,
       lightPoseForPreview: () => workingConfig.stances.lightWeapon, // Read-only hot-path view; avoids cloning the full stance export every preview frame.
       reloadCommittedConfig: refreshCommittedConfig,
       getSelected: () => selectedKey,

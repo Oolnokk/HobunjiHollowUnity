@@ -27345,7 +27345,8 @@
       // poseYawRad: facing of the frame the authored x/z were built in (vθ, i.e. facing + body yaw), so per-axis
       // species orbits scale the pose's own lateral/forward axes rather than world X/Z. Irrelevant for equal X/Z.
       const _playerPoseFrameCache = {}; // Per-character pose-frame cache (species-pose-scaling.js): this runs several times per frame.
-      function scaleToolWorldPointAroundPlayerCentroid(point, poseYawRad = 0) {
+      const _playerGripKeyframeCache = {}; // Compiled canonical grip endpoints for the current weapon animation.
+      function scaleToolWorldPointAroundPlayerCentroid(point, poseYawRad = 0, gripPose = null) {
         if (!point) return point;
         const cx = playerMesh.position.x;
         const cz = playerMesh.position.z;
@@ -27363,6 +27364,8 @@
             armLength: playerArmLength,
             poseOrbitScale: playerPoseOrbitScale,
             yawRad: poseYawRad,
+            gripPose, gripToolKey:gripPose?(equipmentSlots[activeTool]||equipmentSlots.weapon):null,
+            gripContext:gripPose&&activeTool==='ranged'?'ranged':'melee',
           }, _playerPoseFrameCache);
         } else if (orbitScale !== 1) {
           // Compatibility fallback intentionally leaves Y alone; orbit settings never own vertical placement.
@@ -27379,6 +27382,8 @@
         return point;
       }
 
+      // Kick off the single reference portrait measurement outside the frame hot path.
+      _speciesPoseScaling?.ensureCanonicalGripFrame?.();
       function playerRangedReticleOrbitFrame(targetOverride = null) {
         const identity = playerPoseIdentity(); // Used to resolve the rendered body centroid that the species/gender-scaled orbit rotates around.
         const height = _speciesPoseScaling?.heightMetrics?.(identity.speciesId, identity.gender, playerAvatarModelHeight) || null; // Used to place the orbit pivot at the rendered portrait centroid.
@@ -27410,9 +27415,9 @@
         };
       }
 
-      function orbitScaledRangedToolPointTowardReticle(point, reticleFrame = playerRangedReticleOrbitFrame(), poseYawRad = 0) {
+      function orbitScaledRangedToolPointTowardReticle(point, reticleFrame = playerRangedReticleOrbitFrame(), poseYawRad = 0, gripPose = null) {
         if (!point) return point;
-        scaleToolWorldPointAroundPlayerCentroid(point, poseYawRad);
+        scaleToolWorldPointAroundPlayerCentroid(point, poseYawRad, gripPose);
         const pitch = Number(reticleFrame?.pitchRad) || 0; // This explicit forward/Y rotation uses positive elevation for upward motion (unlike a Three.js X rotation).
         const yaw = Number(reticleFrame?.yawRad) || 0; // Exact azimuth from body centroid to the shared reticle point.
         _toolPoseCentroidDebug.reticleOrbitPitchDeg = THREE.MathUtils.radToDeg(pitch);
@@ -27523,7 +27528,7 @@
             toolHolder.userData.authoredToolActionActive=true; // No legacy jab, idle correction, or swing callback can overwrite this prop.
             toolHolder.position.set(playerMesh.position.x+rx*(playerToolBaseX+pose.x)+fx*pose.z,
               playerMesh.position.y+playerToolBaseY+pose.y,playerMesh.position.z+rz*(playerToolBaseX+pose.x)+fz*pose.z);
-            scaleToolWorldPointAroundPlayerCentroid(toolHolder.position,facing); // Existing species-relative shoulder orbit, including short characters.
+            scaleToolWorldPointAroundPlayerCentroid(toolHolder.position,facing,pose); // Canonical grip orbit, including short characters.
             _qFac.setFromAxisAngle(_tUp,facing);
             _qToolYaw.setFromAxisAngle(_tUp,pose.yaw*rad);
             _qAnim.setFromAxisAngle(_xAxis,pose.pitch*rad);
@@ -27627,6 +27632,10 @@
             progress, WF, SF, poseHoldFrac, combatSwingSign, combatSwingPower, combatSwingSequence,
             -playerToolBaseX, playerPoseCentroidY - playerToolBaseY, Math.abs(playerToolBaseX) * 0.6,
           );
+          _speciesPoseScaling?.sampleGripKeyframes?.(sampled,combatSwingPose,STYLE_NEUTRAL_POSE[anim]||STYLE_NEUTRAL_POSE.thrust,
+            progress,WF,SF,poseHoldFrac,combatSwingSequence,{toolKey:equipmentSlots[activeTool]||equipmentSlots.weapon,
+              context:activeTool==='ranged'?'ranged':'melee',sign:combatSwingSign,power:combatSwingPower,
+              preserveNeutral:activeTool==='ranged'||combatSwingPose.neutralMirrorSign!=null},_playerGripKeyframeCache);
           toolHolder.scale.setScalar(sampled.scale);
           window.WeaponStanceDropRuntime?.noteSwingSink(sampled.bodySink, sampled.bodyYawRad * 180 / Math.PI);
           window.HobunjiDualWieldWeaponVisuals?.setCarriedSample(sampled); // The invisible idle-offhand tool peels the pose the holder carries right now (js/dual-wield-weapon-visuals.js). // Authored per-pose body sink (percent of height); js/weapon-stance-drop-runtime.js sinks the body and folds the knees to match.
@@ -27695,8 +27704,8 @@
           if (sampled.headRelative) toolHolder.userData.headRelativeBackPlane = _playerAvatarBackMesh;
           if (headAnchored) placePlayerToolAtMouth(sampled.x, sampled.y, sampled.z, pitchRad, yawRad, rollRad, sampled.scale);
           else {
-            if (reticleFrame) orbitScaledRangedToolPointTowardReticle(toolHolder.position, reticleFrame, vθ);
-            else scaleToolWorldPointAroundPlayerCentroid(toolHolder.position, vθ);
+            if (reticleFrame) orbitScaledRangedToolPointTowardReticle(toolHolder.position, reticleFrame, vθ, sampled);
+            else scaleToolWorldPointAroundPlayerCentroid(toolHolder.position, vθ, sampled);
             anchorPlayerToolScaleAtGrip(sampled.scale, activeTool === 'ranged' ? 'ranged' : 'melee'); // Weapon scale pivots on the main-hand grip, not the holder origin.
           }
 
@@ -27744,8 +27753,8 @@
           if (neutral.headRelative) toolHolder.userData.headRelativeBackPlane = _playerAvatarBackMesh;
           if (headAnchored) placePlayerToolAtMouth(neutral.x, neutral.y, neutral.z, THREE.MathUtils.degToRad(neutral.pitch), THREE.MathUtils.degToRad(neutral.yaw), THREE.MathUtils.degToRad(neutral.roll), neutral.scale);
           else {
-            if (rangedTracksAim) orbitScaledRangedToolPointTowardReticle(toolHolder.position, reticleFrame, toolVθ);
-            else scaleToolWorldPointAroundPlayerCentroid(toolHolder.position, toolVθ);
+            if (rangedTracksAim) orbitScaledRangedToolPointTowardReticle(toolHolder.position, reticleFrame, toolVθ, neutral);
+            else scaleToolWorldPointAroundPlayerCentroid(toolHolder.position, toolVθ, neutral);
             anchorPlayerToolScaleAtGrip(neutral.scale, 'ranged'); // Idle ranged scale (e.g. the 1.77 crossbow stance) pivots on the main-hand grip.
             if (rangedTracksAim) window.RangedHeldViewDeadzone?.apply?.(toolHolder, camera, playerToolGripPoint('ranged')); // View-only tilt about the grip; aim comes from the aim solution.
           }
@@ -27789,7 +27798,7 @@
             playerMesh.position.y + playerToolBaseY,
             playerMesh.position.z + vRZ * (playerToolBaseX + lateral) + vFZ * jabOff
           );
-          if (combatSwingAnim) scaleToolWorldPointAroundPlayerCentroid(toolHolder.position, vθ);
+          if (combatSwingAnim) scaleToolWorldPointAroundPlayerCentroid(toolHolder.position, vθ, thrustSample);
 
         } else if (anim === 'chop') {
           // CHOP — full pose-driven swing (raise → slam → return), authored
