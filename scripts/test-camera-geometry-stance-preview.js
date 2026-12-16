@@ -51,8 +51,9 @@ const flush=async()=>{for(let i=0;i<12;i++)await Promise.resolve();};
     assert.equal(d.proceduralHandPreviewStance,config.stances[key]);
     assert.equal(d.proceduralHandToolKey,STANCES[key].tool);
     assert.equal(d.proceduralHandGripContext,'melee');
-    assert.equal(frame.rotation.y,config.stances[key].bodyYaw*Math.PI/180);
-    assert.equal(neck.rotation.y,-frame.rotation.y);
+    // Signed zero represents the same rotation; keep exact checks for nonzero yaw.
+    assert.equal(frame.rotation.y+0,config.stances[key].bodyYaw*Math.PI/180+0);
+    assert.equal(neck.rotation.y+0,-frame.rotation.y+0);
     const before=h.position.clone(),q=h.quaternion.clone();
     preview.update();
     assert(h.position.distanceToSquared(before)<1e-12,'static stance does not drift');
