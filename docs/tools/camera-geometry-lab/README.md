@@ -76,6 +76,18 @@ cosmetics are *flat* and keep only the base gap. Any sprite can be flipped.
 Sprite settings apply with quilt mode on or off. Very dark painted areas (not
 just outlines) also read as ink, which is a limitation of the luma threshold.
 
+### Inflation source: uniform or per sprite
+
+**Uniform** (default) ignores which sprite a cell came from: every cell, body
+sprites included, uses the shared sliders times three uniform multipliers
+(**height 300%, seam level 100%, falloff 300%** by default, the combination
+that read well without being extreme). **Per sprite** uses each sprite's own
+mode and multipliers as described above. In either source a sprite can add
+**additive inflation** (0-35% of portrait height, scaled by the same cell
+shape, so edges and seams stay flat) on top of whatever the cell already
+gets; it applies to pants too. Uniform mode disables the per-sprite mode and
+multiplier controls, since they would be ignored.
+
 ### Pants
 
 Pick **Preview pants** to wear any garment from `config/pants-rigs.js` in the

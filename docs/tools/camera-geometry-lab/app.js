@@ -20,8 +20,8 @@
   // avatarModel and rigRoot. ---
   const three={rotX:0,rotY:0,zoom:3,drag:null,group:null,camera:null,avatarModel:null,rigRoot:null,feet:null};
   const inflationApi=window.HobunjiOverwearInflation; // Lab-only garment split and live comparison settings.
-  const inflationInputs=['labInflateFront','labInflateRear','labInflateFalloff','labInflateSeam']; // Slider ids, wired once.
-  const inflationValues={enabled:true,front:.1,rear:.1,falloff:16,quilt:true,seam:.25,portraitVisible:true}; // Reused by the draw loop; no per-frame settings allocations.
+  const inflationInputs=['labInflateFront','labInflateRear','labInflateFalloff','labInflateSeam','labUniformScale','labUniformSeam','labUniformFalloff']; // Slider ids, wired once.
+  const inflationValues={enabled:true,front:.1,rear:.1,falloff:16,quilt:true,seam:.25,uniform:true,uniformScale:3,uniformSeam:1,uniformFalloff:3,portraitVisible:true}; // Reused by the draw loop; no per-frame settings allocations.
   function inflationSettings(){
     inflationValues.enabled=$('labInflateOverwear').checked;
     inflationValues.front=Number($('labInflateFront').value)/100;
@@ -29,6 +29,10 @@
     inflationValues.falloff=Number($('labInflateFalloff').value);
     inflationValues.quilt=$('labInflateQuilt').checked;
     inflationValues.seam=Number($('labInflateSeam').value)/100;
+    inflationValues.uniform=$('labInflateSource').value==='uniform';
+    inflationValues.uniformScale=Number($('labUniformScale').value)/100;
+    inflationValues.uniformSeam=Number($('labUniformSeam').value)/100;
+    inflationValues.uniformFalloff=Number($('labUniformFalloff').value)/100;
     inflationValues.portraitVisible=$('labPortrait').checked;
     return inflationValues;
   }
@@ -107,16 +111,24 @@
   function syncRegionControls(){
     const inf=three.inflation,live=!!(inf&&picked);
     const info=live?inf.getSprite(picked):{scale:1,seam:1,falloff:1,cells:0};
-    for(const [id,key] of regionSliders){$(id).disabled=!live;$(id).value=Math.round(info[key]*100);$(id+'Out').textContent=$(id).value+'%';}
+    const perSprite=live&&!inflationValues.uniform; // The uniform source ignores a sprite's mode and multipliers (additive still applies).
+    for(const [id,key] of regionSliders){$(id).disabled=!perSprite;$(id).value=Math.round(info[key]*100);$(id+'Out').textContent=$(id).value+'%';}
+    $('labSpriteAdd').disabled=!live;$('labSpriteAdd').value=Math.round(info.add*1000)/10;$('labSpriteAddOut').textContent=$('labSpriteAdd').value+'%';
     $('labRegionReset').disabled=!live;
-    $('labSpriteMode').disabled=!live;if(live)$('labSpriteMode').value=info.mode;
+    $('labSpriteMode').disabled=!perSprite;if(live)$('labSpriteMode').value=info.mode;
+    $('labUniformPanel').style.opacity=inflationValues.uniform?'1':'.45';
     $('labRegionReadout').textContent=live?`${inf.spriteName(picked)} · ${info.cells} cells`:'No sprite selected.';
   }
   refreshSpriteList=()=>{fillSpriteList();syncRegionControls();};
+  const spriteValues=()=>{const values={mode:$('labSpriteMode').value,add:Number($('labSpriteAdd').value)/100};for(const [sid,key] of regionSliders)values[key]=Number($(sid).value)/100;return values;};
+  $('labSpriteAdd').addEventListener('input',()=>{
+    if(!picked||!three.inflation)return;
+    three.inflation.setSprite(picked,spriteValues());syncRegionControls();updateInflation();
+  });
+  $('labInflateSource').addEventListener('change',()=>{updateInflation();syncRegionControls();});
   $('labSpriteMode').addEventListener('change',()=>{
     if(!picked||!three.inflation)return;
-    const values={mode:$('labSpriteMode').value};for(const [sid,key] of regionSliders)values[key]=Number($(sid).value)/100;
-    three.inflation.setSprite(picked,values);fillSpriteList();drawRegionPickers();syncRegionControls();updateInflation();
+    three.inflation.setSprite(picked,spriteValues());fillSpriteList();drawRegionPickers();syncRegionControls();updateInflation();
   });
   function pickSprite(key){picked=key||null;fillSpriteList();drawRegionPickers();syncRegionControls();}
   $('labSpriteList').addEventListener('change',()=>pickSprite($('labSpriteList').value));
@@ -127,8 +139,7 @@
   }));
   for(const [id] of regionSliders)$(id).addEventListener('input',()=>{
     if(!picked||!three.inflation)return;
-    const values={mode:$('labSpriteMode').value};for(const [sid,key] of regionSliders)values[key]=Number($(sid).value)/100;
-    three.inflation.setSprite(picked,values);syncRegionControls();updateInflation();
+    three.inflation.setSprite(picked,spriteValues());syncRegionControls();updateInflation();
   });
   $('labRegionReset').addEventListener('click',()=>{if(picked)three.inflation?.setSprite(picked,null);syncRegionControls();updateInflation();});
   $('labRegionResetAll').addEventListener('click',()=>{three.inflation?.resetSprites();syncRegionControls();updateInflation();});

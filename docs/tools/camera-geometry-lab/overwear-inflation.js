@@ -264,6 +264,19 @@
     // fields and cells as a sprite called 'pants'; the resulting per-vertex depth is handed to the garment, which adds
     // it to its rest grid before skinning. Re-baked when the garment's texture changes (appearance swaps).
     let pants = null, pantsApplied = false;
+    // Settings that decide how a sprite's cells inflate. Uniform: every cell (any sprite, body included) gets the
+    // same multipliers. Otherwise the sprite's own mode/multipliers apply. `add` (per sprite, a fraction of
+    // portrait height) is extra depth on top in either case.
+    const shapeOf = settings => ({quilt: settings.quilt === true, seam: clamp(finite(settings.seam, 0.25), 0, 1),
+      uniform: settings.uniform === true, uScale: clamp(finite(settings.uniformScale, 3), 0, 3),
+      uSeam: clamp(finite(settings.uniformSeam, 1), 0, 2), uFall: clamp(finite(settings.uniformFalloff, 3), 0.25, 3)});
+    const shapeKey = p => [p.quilt, p.seam, p.uniform, p.uScale, p.uSeam, p.uFall].join('|');
+    function effectiveFor(key, p) {
+      const o = overrides.get(key), add = o?.add || 0;
+      if (p.uniform) return {scale: p.uScale, seam: p.uSeam, falloff: p.uFall, add};
+      if (modeOf(key) === 'flat') return {...FLAT, add};
+      return o ? {scale: o.scale, seam: o.seam, falloff: o.falloff, add} : null;
+    }
     function bakePants() {
       const h = pants.handle, image = h.texture?.image, uv = h.geometry?.getAttribute('uv');
       if (!image?.getContext || !uv) return;
@@ -293,15 +306,15 @@
       if (h.texture && h.texture !== pants.texture) bakePants();
       if (!pants.field) return;
       const frontAmount = clamp(finite(settings.front, 0), 0, 0.35), falloff = clamp(finite(settings.falloff, 16), 1, 80);
-      const quilt = settings.quilt === true, seam = clamp(finite(settings.seam, 0.25), 0, 1);
-      const key = [frontAmount, falloff, quilt, seam, rev, pants.texture?.id].join('|');
+      const shape = shapeOf(settings), quilt = shape.quilt, seam = shape.seam;
+      const key = [frontAmount, falloff, shapeKey(shape), rev, pants.texture?.id].join('|');
       if (pants.key === key) return;
       pants.key = key;
-      const ov = modeOf('pants') === 'flat' ? FLAT : overrides.get('pants') || null;
+      const ov = effectiveFor('pants', shape);
       const fp = falloff * (ov ? ov.falloff : 1) * pants.field.height / 200, seamLevel = ov ? clamp(seam * ov.seam, 0, 1) : seam;
       for (let i = 0; i < pants.offsets.length; i++) {
         const rise = inflationWeight(pants.weights[i], fp) * (quilt ? seamLevel + (1 - seamLevel) * inflationWeight(pants.inkWeights[i], fp) : 1);
-        pants.offsets[i] = height * frontAmount * (ov ? ov.scale : 1) * rise;
+        pants.offsets[i] = height * (frontAmount * (ov ? ov.scale : 1) + (ov ? ov.add : 0)) * rise;
       }
       pants.peak = Math.max(0, ...pants.offsets) / height;
       if (h.setDepthOffsets(pants.offsets)) pantsApplied = true;
@@ -324,13 +337,13 @@
       const front = clamp(finite(settings.front, 0), 0, 0.35), rear = clamp(finite(settings.rear, 0), 0, 0.35);
       const falloff = clamp(finite(settings.falloff, 16), 1, 80);
       const gap = clamp(finite(settings.gap, 0.002), 0.0005, 0.03);
-      const quilt = settings.quilt === true, seam = clamp(finite(settings.seam, 0.25), 0, 1);
+      const shape = shapeOf(settings), quilt = shape.quilt, seam = shape.seam;
       const flip = faces[0].garment.repeat.x; // Retessellate if the portrait flip or source grid changed.
       if (source.geometry !== lastSourceGeometry || lastShape?.flip !== flip) rebuildGeometry();
       if (lastShape && lastShape.front === front && lastShape.rear === rear &&
-          lastShape.falloff === falloff && lastShape.gap === gap && lastShape.quilt === quilt && lastShape.seam === seam && lastShape.rev === rev) return;
-      lastShape = {front, rear, falloff, gap, flip, quilt, seam, rev};
-      spriteOv = spriteKeys.map(key => modeOf(key) === 'flat' ? FLAT : overrides.get(key) || null);
+          lastShape.falloff === falloff && lastShape.gap === gap && lastShape.shape === shapeKey(shape) && lastShape.rev === rev) return;
+      lastShape = {front, rear, falloff, gap, flip, shape: shapeKey(shape), rev};
+      spriteOv = spriteKeys.map(key => effectiveFor(key, shape));
       peak = [0, 0];
       const pos = geometry.getAttribute('position'), normal = geometry.getAttribute('normal');
       const bindPos = source.geometry.getAttribute('position');
@@ -339,7 +352,7 @@
       for (let i = 0; i < pos.count; i++) {
         const side = normal.getZ(i) < 0 ? 1 : 0;
         const ov = spriteOv[vertSprite[i]]; // Per-sprite mode and multipliers on that sprite's cells.
-        const fraction = (side ? rear : front) * (ov ? ov.scale : 1);
+        const fraction = (side ? rear : front) * (ov ? ov.scale : 1) + (ov ? ov.add : 0); // Additive depth is a fraction of portrait height, on top.
         const fp = falloff * (ov ? ov.falloff : 1) * faces[side].field.height / 200, seamLevel = ov ? clamp(seam * ov.seam, 0, 1) : seam;
         // Silhouette edge stays flat; near a seam the rise is only `seam` of full.
         const rise = inflationWeight(weights[i], fp) *
@@ -389,13 +402,14 @@
       const mode = values?.mode === 'flat' || values?.mode === 'inflate' ? values.mode : null;
       const next = {scale: clamp(finite(values?.scale, 1), 0, 3), seam: clamp(finite(values?.seam, 1), 0, 2), falloff: clamp(finite(values?.falloff, 1), 0.25, 3)};
       if (mode && mode !== defaultMode.get(key)) next.mode = mode;
-      if (!values || (!next.mode && next.scale === 1 && next.seam === 1 && next.falloff === 1)) overrides.delete(key);
+      next.add = clamp(finite(values?.add, 0), 0, 0.35);
+      if (!values || (!next.mode && next.scale === 1 && next.seam === 1 && next.falloff === 1 && next.add === 0)) overrides.delete(key);
       else overrides.set(key, next);
       rev++;
       return true;
     }
     function resetSprites() {overrides.clear(); rev++;}
-    const getSprite = key => ({scale: 1, seam: 1, falloff: 1, ...(overrides.get(key) || {}), mode: modeOf(key),
+    const getSprite = key => ({scale: 1, seam: 1, falloff: 1, add: 0, ...(overrides.get(key) || {}), mode: modeOf(key),
       cells: faces.reduce((n, face) => n + face.regions.sprite.filter((s, c) => c && spriteKeys[s] === key).length, 0) + (key === 'pants' ? pants?.regions?.count || 0 : 0)});
     const spriteIdAt = (side, x, y) => {
       const r = faces[side].regions;

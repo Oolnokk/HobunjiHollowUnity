@@ -200,6 +200,22 @@ assert.ok(effect.setSprite(KEYS[0],{mode:'inflate'}));assert.equal(effect.getSpr
 assert.ok(effect.setSprite(KEYS[0],{mode:'flat'}));assert.equal(effect.getSprite(KEYS[0]).mode,'flat');
 effect.resetSprites();effect.update(qparams);assert.equal(z()[0],fullZ,'reset restores shared settings');
 assert.equal(effect.getSprite(KEYS[0]).mode,'flat','reset restores default modes');
+// Uniform: every cell gets the same multipliers whatever sprite it came from (flat sprites included); `add` is extra.
+{
+  const rise = (fullZ - gap) / .2; // The vertex's shape factor at slider 100%.
+  const uni = {...qparams, uniform:true, uniformScale:1, uniformSeam:1, uniformFalloff:1};
+  effect.update(uni);assert.ok(Math.abs(z()[0] - fullZ) < 1e-9,'neutral uniform multipliers match the default');
+  assert.ok(effect.setSprite(KEYS[1],{mode:'flat'}));effect.update(qparams);assert.ok(Math.abs(z()[0]-gap)<1e-6,'per-sprite mode flattens it');
+  effect.update(uni);assert.ok(Math.abs(z()[0] - fullZ) < 1e-9,'uniform ignores sprite mode: body sprites inflate too');
+  assert.ok(effect.setSprite(KEYS[1],{mode:'flat',scale:0}));effect.update({...uni,uniformScale:2});
+  assert.ok(Math.abs((z()[0]-gap)/(fullZ-gap)-2)<1e-6,'uniform height multiplies the shared slider');
+  assert.ok(effect.setSprite(KEYS[1],{mode:'flat',add:.1}));effect.update({...uni,uniformScale:0});
+  assert.ok(Math.abs(z()[0]-gap-.1*rise)<1e-6,'additive inflation is a fraction of height on top of the uniform amount');
+  effect.update({...uni,uniformScale:1});assert.ok(Math.abs(z()[0]-fullZ-.1*rise)<1e-6,'additive stacks on the uniform amount');
+  effect.update({...qparams});assert.ok(Math.abs(z()[0]-gap-.1*rise)<1e-6,'additive also applies per sprite (flat + add)');
+  assert.equal(effect.getSprite(KEYS[1]).add,.1);
+  effect.resetSprites();effect.update(qparams);assert.equal(z()[0],fullZ);assert.equal(effect.getSprite(KEYS[1]).add,0);
+}
 effect.update(params);assert.deepEqual(z(),depths);
 // Pants: a separate skinned garment. Its art becomes the sprite 'pants'; per-vertex depth goes to the garment.
 {
@@ -219,6 +235,8 @@ effect.update(params);assert.deepEqual(z(),depths);
   assert.ok(effect.setSprite('pants',{mode:'inflate',scale:.5}));effect.update(pp);assert.ok(Math.abs(calls.at(-1)[0]-first[0]/2)<1e-6,'per-sprite height applies to pants');
   handle.texture={image:canvas(art),id:8};effect.update(pp);assert.ok(calls.at(-1)[0]>0,'new appearance texture re-bakes');
   effect.update({...pp,enabled:false});assert.equal(calls.at(-1),null,'disabling restores the authored pants');
+  assert.ok(effect.setSprite('pants',{add:.1}));effect.update({...pp,front:0});assert.ok(calls.at(-1)[0]>0.05&&calls.at(-1)[0]<=.1+1e-6,'pants take additive inflation too');
+  effect.update({...pp,uniform:true,uniformScale:3,uniformSeam:1,uniformFalloff:3});assert.ok(calls.at(-1)[0]>first[0],'uniform mode drives pants');
   effect.resetSprites();effect.update(pp);
 }
 const shader={uniforms:{},vertexShader:'#include <skinning_vertex>'};

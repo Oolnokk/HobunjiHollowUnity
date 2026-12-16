@@ -90,6 +90,13 @@ window.addEventListener("error",function(event){
       <label><input type="checkbox" id="labInflateOverwear" checked> Separate, inflated overwear faces</label>
       <div class="field"><label for="labPants">Preview pants</label><select id="labPants"><option value="">None</option></select></div>
       <div class="field"><label for="labInflateScope">Inflated surface</label><select id="labInflateScope"><option value="whole" selected>Whole assembled portrait</option><option value="overwear">Overwear only</option></select></div>
+      <div class="field"><label for="labInflateSource">Inflation source</label><select id="labInflateSource"><option value="uniform" selected>Uniform: every cell, same amount</option><option value="sprite">Per sprite (mode and multipliers)</option></select></div>
+      <div id="labUniformPanel">
+        <div class="field"><label for="labUniformScale">Uniform height <output id="labUniformScaleOut">300%</output></label><input id="labUniformScale" type="range" min="0" max="300" step="5" value="300"></div>
+        <div class="field"><label for="labUniformSeam">Uniform seam level <output id="labUniformSeamOut">100%</output></label><input id="labUniformSeam" type="range" min="0" max="200" step="5" value="100"></div>
+        <div class="field"><label for="labUniformFalloff">Uniform falloff <output id="labUniformFalloffOut">300%</output></label><input id="labUniformFalloff" type="range" min="25" max="300" step="5" value="300"></div>
+        <div class="small">Multiplies the front/rear, seam and falloff sliders for every cell, body sprites included. A sprite can add depth on top below.</div>
+      </div>
       <label><input type="checkbox" id="labInflateQuilt" checked> Quilt: black outlines inflate less, each colored region inflates on its own</label>
       <div class="field"><label for="labInflateSeam">Seam inflation <output id="labInflateSeamOut">25%</output></label><input id="labInflateSeam" type="range" min="0" max="100" step="5" value="25"></div>
       <div class="field"><label for="labInflateFront">Front inflation <output id="labInflateFrontOut">10%</output></label><input id="labInflateFront" type="range" min="0" max="35" step="0.5" value="10"></div>
@@ -98,11 +105,12 @@ window.addEventListener("error",function(event){
       <div class="field"><label for="labInflateDensity">Portrait mesh density <output id="labInflateDensityOut">100%</output></label><input id="labInflateDensity" type="range" min="20" max="100" step="10" value="100"></div>
       <div id="labRegionPanel">
         <h3>Quilt sprite</h3>
-        <div class="small">Pick a sprite from the list or click it on the map (front left, rear right, in texture space). Clothing, side hair and pants inflate by default; skin, face and other hair stay flat. Its mode and settings multiply the sliders above and apply to every cell that originates from it.</div>
+        <div class="small">Pick a sprite from the list or click it on the map (front left, rear right, in texture space). Clothing, side hair and pants inflate by default; skin, face and other hair stay flat. With the per-sprite source its mode and multipliers apply to every cell that originates from it; additive inflation adds depth (a percentage of portrait height) in either source.</div>
         <select id="labSpriteList" size="7" style="width:100%"></select>
         <canvas id="labRegionFront" width="200" height="200" style="width:48%;image-rendering:pixelated;cursor:crosshair"></canvas>
         <canvas id="labRegionRear" width="200" height="200" style="width:48%;image-rendering:pixelated;cursor:crosshair"></canvas>
         <div id="labRegionReadout" class="small">No sprite selected.</div>
+        <div class="field"><label for="labSpriteAdd">Sprite additive inflation <output id="labSpriteAddOut">0%</output></label><input id="labSpriteAdd" type="range" min="0" max="35" step="0.5" value="0" disabled></div>
         <div class="field"><label for="labSpriteMode">Sprite mode</label><select id="labSpriteMode" disabled><option value="inflate">Inflate</option><option value="flat">Flat</option></select></div>
         <div class="field"><label for="labRegionScale">Sprite height <output id="labRegionScaleOut">100%</output></label><input id="labRegionScale" type="range" min="0" max="300" step="5" value="100" disabled></div>
         <div class="field"><label for="labRegionSeam">Sprite seam level <output id="labRegionSeamOut">100%</output></label><input id="labRegionSeam" type="range" min="0" max="200" step="5" value="100" disabled></div>
@@ -122,11 +130,11 @@ window.addEventListener("error",function(event){
     <div class="small">Drag to orbit, scroll to zoom.</div>
   </main>
 </div>
-<script src="overwear-inflation.js?v=20261216overwearQuilt5"></script>
+<script src="overwear-inflation.js?v=20261216overwearQuilt6"></script>
 <script src="camera-geometry-lab.js?v=20261216h1a836e3"></script>
 <script src="shoulder-offset-author.js?v=20261216h0061755"></script>
 <script src="shrinkwrap-author.js?v=20261216h3be6350"></script>
 <script src="stance-preview.js?v=20261216h72c8c95"></script>
-<script src="app.js?v=20261216quiltApp5"></script>
+<script src="app.js?v=20261216quiltApp6"></script>
 </body>
 </html>
