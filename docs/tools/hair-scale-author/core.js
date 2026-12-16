@@ -20,8 +20,8 @@ window.HobunjiHairScaleCore=(function hairCore(){
     return {root,right,direction};
   }
   function corners(head,lock,sprite,slot){
-    const {root,right,direction}=basis(head,lock,slot);
-    return [[0,0],[1,0],[1,1],[0,1]].map(([u,v])=>add(add(root,mul(right,(u-sprite.rootU)*lock.width*head.width*(lock.flip?-1:1))),mul(direction,(v-sprite.rootV)*lock.length*head.width)));
+    const {root,right,direction}=basis(head,lock,slot),rootU=lock.rootU??sprite.rootU,rootV=lock.rootV??sprite.rootV;
+    return [[0,0],[1,0],[1,1],[0,1]].map(([u,v])=>add(add(root,mul(right,(u-rootU)*lock.width*head.width*(lock.flip?-1:1))),mul(direction,(v-rootV)*lock.length*head.width)));
   }
   function surfaceCoordinates(head,point){return {x:clamp((point[0]-head.center[0])/head.width,-2,2),y:clamp((point[1]-head.center[1])/head.height,-2,2)};}
   function makeLock(settings,palette,r,x,y){const j=settings.jitter;return {sprite:choose(palette,r),x:clamp(x,-2,2),y:clamp(y,-2,2),width:clamp(settings.width*(1+(r()*2-1)*j),.01,5),length:clamp(settings.length*(1+(r()*2-1)*j),.01,5),lift:clamp(settings.lift+(r()*2-1)*j*35,-75,85),flow:wrap(settings.flow+(r()*2-1)*j*65),offset:settings.offset,flip:false};}
@@ -75,6 +75,53 @@ window.HobunjiHairScaleCore=(function hairCore(){
     }
     return out;
   }
+  // Stamps are authored groups, not runtime generators. Mirror in native head-local X,
+  // reflect flow and flip the artwork while keeping root anchors and depth intact.
+  function mirrorLock(lock,head){return {...lock,x:-lock.x-2*head.center[0]/head.width,flow:wrap(-lock.flow),flip:!lock.flip,twin:!lock.twin};}
+  function rootOnHead(lock,head,fit,opaque){
+    const n=MASK_SIZE,wx=head.center[0]+lock.x*head.width,wy=head.center[1]+lock.y*head.height;
+    const x=Math.floor((wx/fit.width+.5)*n),y=Math.floor((.5-wy/fit.height)*n);
+    return x>=0&&x<n&&y>=0&&y<n&&!!opaque?.[lock.face]?.[y*n+x];
+  }
+  function makeStamp({head,fit,settings,palette,slot,face,x,y,source='weighted',ids=[],template=[],spacing=.08,symmetric=false,seed,group,opaque}){
+    if(!facesFor(slot).includes(face))throw Error('Face is not available for this slot.');
+    const r=rng(seed),primary=[];
+    if(source==='template'){
+      if(!template.length)throw Error('Capture a selection before stamping.');
+      const cx=template.reduce((a,l)=>a+l.x,0)/template.length,cy=template.reduce((a,l)=>a+l.y,0)/template.length;
+      for(const l of template){if(!palette.some(s=>s.id===l.sprite))throw Error('Stamp template references a removed sprite.');primary.push({...l,x:x+l.x-cx,y:y+l.y-cy,face,group,twin:false});}
+    }else if(source==='checked'){
+      const chosen=palette.filter(s=>ids.includes(s.id));if(!chosen.length)throw Error('Choose at least one sprite for your stamp group.');
+      chosen.forEach((s,i)=>{const px=x+(i-(chosen.length-1)/2)*spacing;const l=makeLock(settings,[{...s,weight:1}],r,px,y);primary.push({...l,x:px,face,group,twin:false});});
+    }else primary.push({...makeLock(settings,palette,r,x,y),face,group,twin:false});
+    const result=primary.slice(),centerX=head.center[0]+x*head.width;
+    // A stamp centered on the midline should not create an overlapping twin.
+    if(symmetric&&Math.abs(centerX)>fit.width/(MASK_SIZE*2))result.push(...primary.map(l=>mirrorLock(l,head)));
+    if(result.some(l=>Math.abs(l.x)>2||Math.abs(l.y)>2||!rootOnHead(l,head,fit,opaque)))throw Error('A stamp root would leave the opaque head. Move inward, reduce group spacing or turn off symmetry.');
+    return result;
+  }
+  const mirroredValue=(head,lock,key)=>{
+    if(!lock.twin)return lock[key];
+    if(key==='x')return -lock.x-2*head.center[0]/head.width;
+    if(key==='flow')return wrap(-lock.flow);
+    return lock[key];
+  };
+  function groupValue(head,locks,palette,key){
+    const values=locks.map(l=>key==='rootU'||key==='rootV'?(l[key]??palette.find(s=>s.id===l.sprite)?.[key]??.5):mirroredValue(head,l,key));
+    if(key==='flow'){const a=values.reduce((s,v)=>s+Math.sin(v*rad),0),b=values.reduce((s,v)=>s+Math.cos(v*rad),0);return Math.hypot(a,b)<1e-8?values[0]:wrap(Math.atan2(a,b)/rad);}
+    return values.reduce((s,v)=>s+v,0)/Math.max(1,values.length);
+  }
+  function editGroup(head,locks,palette,key,value,min,max){
+    const baseline=groupValue(head,locks,palette,key),delta=key==='flow'?wrap(value-baseline):value-baseline;
+    return locks.map(l=>{
+      const current=key==='rootU'||key==='rootV'?(l[key]??palette.find(s=>s.id===l.sprite)?.[key]??.5):mirroredValue(head,l,key);
+      let next=key==='width'||key==='length'?current*value/Math.max(.01,baseline):current+delta;
+      next=key==='flow'?wrap(next):clamp(next,min,max);
+      if(l.twin&&key==='x')next=clamp(-next-2*head.center[0]/head.width,min,max);
+      if(l.twin&&key==='flow')next=wrap(-next);
+      return {...l,[key]:next};
+    });
+  }
   function mesh(project,rects){
     const positions=[],uvs=[],indices=[]; // One indexed quad per authored lock, in stable picking order.
     const sprites=new Map(project.palette.map(s=>[s.id,s]));
@@ -95,8 +142,10 @@ window.HobunjiHairScaleCore=(function hairCore(){
     const ids=new Set();
     for(const s of p.palette){if(!s||typeof s.id!=='string'||!s.id||ids.has(s.id)||typeof s.name!=='string'||!num(s.weight,0,100)||!num(s.rootU,0,1)||!num(s.rootV,0,1)||typeof s.image!=='string'||s.image.length>12000000||!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(s.image))throw Error('Invalid PNG sprite entry.');ids.add(s.id);}
     if(p.masks!=null&&(!p.masks||typeof p.masks!=='object'||Object.keys(p.masks).some(k=>!['1','-1'].includes(k)||typeof p.masks[k]!=='string'||p.masks[k].length!==MASK_SIZE*MASK_SIZE||/[^01]/.test(p.masks[k]))))throw Error('Invalid painted patch mask.');
-    for(const l of p.locks){if(!l||(l.face!=null&&!facesFor(p.slot).includes(l.face))||!ids.has(l.sprite)||!num(l.x,-2,2)||!num(l.y,-2,2)||!num(l.width,.01,5)||!num(l.length,.01,5)||!num(l.lift,-75,85)||!num(l.flow,-180,180)||!num(l.offset,0,3)||typeof l.flip!=='boolean')throw Error('Invalid lock transform.');}
+    if(p.stampTemplate!=null&&(!Array.isArray(p.stampTemplate)||p.stampTemplate.length>LIMIT))throw Error('Invalid stamp template.');
+    if(p.stampIds!=null&&(!Array.isArray(p.stampIds)||p.stampIds.some(id=>!ids.has(id))))throw Error('Invalid stamp sprite selection.');
+    for(const l of [...p.locks,...(p.stampTemplate||[])]){if(!l||(l.face!=null&&!facesFor(p.slot).includes(l.face))||!ids.has(l.sprite)||!num(l.x,-2,2)||!num(l.y,-2,2)||!num(l.width,.01,5)||!num(l.length,.01,5)||!num(l.lift,-75,85)||!num(l.flow,-180,180)||!num(l.offset,0,3)||typeof l.flip!=='boolean'||(l.group!=null&&(typeof l.group!=='string'||l.group.length>128))||(l.twin!=null&&typeof l.twin!=='boolean')||(l.rootU!=null&&!num(l.rootU,0,1))||(l.rootV!=null&&!num(l.rootV,0,1)))throw Error('Invalid lock transform.');}
     return p;
   }
-  return {LIMIT,slots,facesFor,faceFor,MASK_SIZE,emptyMask,decodeMask,encodeMask,paintMask,generatePainted,defaults,wrap,clamp,rng,choose,basis,corners,surfaceCoordinates,makeLock,generate,mesh,validate};
+  return {LIMIT,mirrorLock,rootOnHead,makeStamp,groupValue,editGroup,slots,facesFor,faceFor,MASK_SIZE,emptyMask,decodeMask,encodeMask,paintMask,generatePainted,defaults,wrap,clamp,rng,choose,basis,corners,surfaceCoordinates,makeLock,generate,mesh,validate};
 })();
