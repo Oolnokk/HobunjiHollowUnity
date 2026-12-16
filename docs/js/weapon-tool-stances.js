@@ -31,7 +31,7 @@
   // hand socket sync) can read it without triggering that recompute.
   let lastBakedHolderMatrixWorld = null;
 
-  const STANCE_CONFIG_URL = 'config/combat/weapon-idle-stances.json?v=20261215authoredStances6';
+  const STANCE_CONFIG_URL = 'config/combat/weapon-idle-stances.json?v=20261216heavyIdle1';
   const STANCE_LOCAL_STORAGE_KEY = 'hobunji.weaponIdleStances.v1';
   // The pose schema, the legacy rest poses and the stance-baking policy (power,
   // spacing, Neutral handedness) are window.SharedAttackPose's, shared with
@@ -57,11 +57,12 @@
     torchHold: Object.freeze({"x":-0.056076000891290334,"y":0.08662068313648924,"z":0.20097787335814782,"pitch":-89.9999982924527,"yaw":-14.999999999999993,"roll":0,"bodyYaw":0,"flailLengthScale":1,"worldUpright":true,"scale":0.68,"bodySink":0,"headRelative":false,"shoulderAim":{"grip":true,"palmNormal":true},"secondaryGrip":{"enabled":false,"percent":50,"primaryPercent":50},"dualWield":{"enabled":false},"elbows":{"left":{"x":0,"y":-0.10531282069027048,"z":0.04110563392716065},"right":{"x":0.002670316618150828,"y":-0.06015679313571905,"z":0.03473534109483975}},"offhandIdle":{"enabled":false}}), // Upright artwork, regardless of player yaw.
     topHeavyTool: Object.freeze({"x":0.04092372096648504,"y":-0.11596849165861423,"z":-0.05650586669047616,"pitch":17,"yaw":-49,"roll":-96,"bodyYaw":-8,"flailLengthScale":1}),
     longHaftedTool: Object.freeze({"x":-0.00201901507619898,"y":-0.12,"z":-0.08,"pitch":17,"yaw":-49,"roll":-96,"bodyYaw":-8,"flailLengthScale":1}),
-    heavyWeapon: Object.freeze({ x: -0.03, y: 0.27, z: 0.02, pitch: -23, yaw: 104, bodyYaw: -15, roll: 89, shoulderRested: true, shoulderPivotPercent: 75 }),
+    heavyWeapon: Object.freeze({"x":-0.1160092339655024,"y":0.22071249523860237,"z":-0.02479959374124781,"pitch":-23,"yaw":104,"roll":89,"bodyYaw":-15,"scale":1,"headRelative":false,"shoulderRested":true,"shoulderLeadDeg":5,"shoulderPivotPercent":75,"flailLengthScale":1,"shoulderAim":{"grip":true,"palmNormal":true},"secondaryGrip":{"enabled":false,"percent":50,"primaryPercent":50},"dualWield":{"enabled":false}}),
     lightWeapon: Object.freeze({"x":-0.09,"y":-0.3274569678039015,"gripYPercent":-100,"z":-0.04,"pitch":37,"yaw":-68,"roll":-114,"bodyYaw":-40,"flailLengthScale":0.6}),
     dualWieldMain: Object.freeze({ x: -0.09, y: 0, z: -0.04, pitch: 37, yaw: -68, bodyYaw: -40, roll: -114, flailLengthScale: 0.6 }),
     dualWieldOffhand: Object.freeze({ x: 0.13, y: -0.04, z: 0.1, pitch: 37, yaw: 68, bodyYaw: -40, roll: 114 }),
   });
+  const PREVIOUS_HEAVY_WEAPON_STANCE = Object.freeze({ x: -0.03, y: 0.27, z: 0.02, pitch: -23, yaw: 104, bodyYaw: -15, roll: 89 }); // Detect only the old unedited Heavy Neutral in browser storage.
   const PREVIOUS_TOP_HEAVY_TOOL_STANCE = Object.freeze({ x: -0.14, y: -0.07, z: -0.18, pitch: -22, yaw: -21, bodyYaw: -8, roll: -99 }); // Recognizes untouched pre-copy browser overrides.
   const PREVIOUS_TORCH_HOLD_STANCES = Object.freeze([0.16, 0].map(y => Object.freeze({ x: 0.13, y, z: 0.03, pitch: 10.31, yaw: 0, bodyYaw: 0, roll: 0 })).concat([Object.freeze({ x: -0.03, y: 0.08, z: 0.17, pitch: 10, yaw: 0, bodyYaw: 0, roll: 0 })])); // The two previously shipped defaults; customized poses keep precedence.
   const PREVIOUS_LIGHT_WEAPON_STANCE = Object.freeze({ x: -0.09, y: -0.08, z: -0.04, pitch: 37, yaw: -68, bodyYaw: -40, roll: -114 });
@@ -96,7 +97,9 @@
       const baseline = sourceLabel === 'local-override' ? idleStances[key] : DEFAULT_IDLE_STANCES[key]; // Missing local channels inherit the actual loaded stance.
       const legacyTorch = key === 'torchHold' && sourceLabel === 'local-override' && PREVIOUS_TORCH_HOLD_STANCES.some(old =>
         POSE_KEYS.every(field => Math.abs((Number(incoming?.[field]) || 0) - old[field]) < 1e-9)); // Only untouched old browser defaults adopt the new authored pose.
-      const authored = legacyTorch ? DEFAULT_IDLE_STANCES.torchHold : incoming;
+      const oldHeavy = key === 'heavyWeapon' && sourceLabel === 'local-override' && incoming && POSE_KEYS.every(field =>
+        Math.abs((Number(incoming[field]) || 0) - PREVIOUS_HEAVY_WEAPON_STANCE[field]) < 1e-9); // Migrate an untouched browser Heavy pose, never a custom one.
+      const authored = oldHeavy ? DEFAULT_IDLE_STANCES.heavyWeapon : (legacyTorch ? DEFAULT_IDLE_STANCES.torchHold : incoming);
       const normalized = normalizePose(authored, baseline);
       if (key === 'lightWeapon' && isPreviousLightWeaponPose(raw.stances[key])) normalized.y = DEFAULT_IDLE_STANCES.lightWeapon.y; // Migrate only the exact former committed default; authored local overrides remain intact.
       if (key === 'topHeavyTool' && sourceLabel === 'local-override' && POSE_KEYS.every(field =>
