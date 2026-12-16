@@ -9,7 +9,9 @@ const grips = fs.readFileSync('docs/js/hand-tool-grips.js', 'utf8');
 const dual = fs.readFileSync('docs/js/dual-wield-weapon-visuals.js', 'utf8');
 
 assert.equal(config.version, 2, 'dual idle authoring upgrades the stance schema');
-assert.deepEqual(config.stances.dualWieldMain, config.stances.lightWeapon, 'default dual main is exactly the Light Weapon stance');
+assert.notEqual(config.stances.dualWieldMain.y, config.stances.lightWeapon.y, 'dual main and Light are independently authored');
+assert.equal(config.stances.dualWieldMain.y, 0, 'uploaded dual main height');
+assert.equal(config.stances.lightWeapon.y, -0.3274569678039015, 'uploaded Light height');
 const main = config.stances.dualWieldMain;
 const off = config.stances.dualWieldOffhand;
 // The committed offhand is an independently authored pose (not a mirror of main): it only has to be a complete pose
