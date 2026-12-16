@@ -21,14 +21,30 @@ window.HobunjiHairScaleCore=(function hairCore(){
   }
   // Group shear is shared by all member quads; sign follows the mirrored twin, not the artwork flip.
   function groupSkews(project){return new Map((project.groups||[]).map(g=>[g.id,g.settings?.quadSkewX??0]));}
-  function corners(head,lock,sprite,slot,quadSkewX=0){
+  const shellDefaults={inflation:0,bulgeProfile:1,meshResolution:16}; // Legacy groups stay flat.
+  function groupShapes(project){return new Map((project.groups||[]).map(g=>[g.id,{...shellDefaults,...g.settings}]));}
+  function lockTransform(head,lock,sprite,slot,quadSkewX=0){
     const {root,right,direction}=basis(head,lock,slot),rootU=lock.rootU??sprite.rootU,rootV=lock.rootV??sprite.rootV;
     const width=lock.width*head.width*(lock.flip?-1:1),length=lock.length*head.width;
-    const shear=quadSkewX*(lock.twin?-1:1); // Local sideways displacement per unit of root-to-tip distance.
-    return [[0,0],[1,0],[1,1],[0,1]].map(([u,v])=>{
+    const shear=quadSkewX*(lock.twin?-1:1);
+    const normal=[right[1]*direction[2]-right[2]*direction[1],right[2]*direction[0]-right[0]*direction[2],right[0]*direction[1]-right[1]*direction[0]];
+    return (u,v,depth=0)=>{
       const y=(v-rootV)*length,x=(u-rootU)*width+y*shear;
-      return add(add(root,mul(right,x)),mul(direction,y));
-    });
+      return [root[0]+right[0]*x+direction[0]*y+normal[0]*depth,root[1]+right[1]*x+direction[1]*y+normal[1]*depth,root[2]+right[2]*x+direction[2]*y+normal[2]*depth];
+    };
+  }
+  function corners(head,lock,sprite,slot,quadSkewX=0){
+    const transform=lockTransform(head,lock,sprite,slot,quadSkewX);
+    return [[0,0],[1,0],[1,1],[0,1]].map(([u,v])=>transform(u,v));
+  }
+  function shellFor(lock,shape,getShell){
+    return shape?.inflation>0&&getShell?getShell(lock.sprite,shape.meshResolution):null;
+  }
+  function lockOutline(head,lock,sprite,slot,shape,getShell){
+    const shell=shellFor(lock,shape,getShell),transform=lockTransform(head,lock,sprite,slot,shape?.quadSkewX??0);
+    if(shell)return shell.seam.flatMap(i=>transform(...shell.points[i]));
+    const pts=corners(head,lock,sprite,slot,shape?.quadSkewX??0);
+    return [0,1,1,2,2,3,3,0].flatMap(i=>pts[i]);
   }
   function surfaceCoordinates(head,point){return {x:clamp((point[0]-head.center[0])/head.width,-2,2),y:clamp((point[1]-head.center[1])/head.height,-2,2)};}
   function makeLock(settings,palette,r,x,y){const j=settings.jitter;return {sprite:choose(palette,r),x:clamp(x,-2,2),y:clamp(y,-2,2),width:clamp(settings.width*(1+(r()*2-1)*j),.01,5),length:clamp(settings.length*(1+(r()*2-1)*j),.01,5),lift:clamp(settings.lift+(r()*2-1)*j*35,-75,85),flow:wrap(settings.flow+(r()*2-1)*j*65),offset:settings.offset,flip:false};}
@@ -135,17 +151,39 @@ window.HobunjiHairScaleCore=(function hairCore(){
       return {...l,[key]:next};
     });
   }
-  function mesh(project,rects){
-    const positions=[],uvs=[],indices=[]; // One indexed quad per authored lock, in stable picking order.
-    const sprites=new Map(project.palette.map(s=>[s.id,s])),skews=groupSkews(project);
+  function mesh(project,rects,getShell){
+    const positions=[],uvs=[],indices=[],triangleLocks=[]; // Explicit triangle-to-lock mapping supports mixed topology.
+    const sprites=new Map(project.palette.map(s=>[s.id,s])),shapes=groupShapes(project);
+    let inflated=0,flatFallbacks=0;
+    const budget=window.HobunjiHairShell?.MAX_TRIANGLES??600000;
     for(const [i,lock] of project.locks.entries()){
-      const sprite=sprites.get(lock.sprite),rect=rects[lock.sprite];
+      const sprite=sprites.get(lock.sprite),rect=rects[lock.sprite],shape=shapes.get(lock.group),base=positions.length/3;
       if(!sprite||!rect)throw Error('Missing sprite '+lock.sprite);
-      positions.push(...corners(project.head,lock,sprite,project.slot,skews.get(lock.group)??0).flat());
-      uvs.push(rect[0],1-rect[1],rect[2],1-rect[1],rect[2],1-rect[3],rect[0],1-rect[3]);
-      const b=i*4;indices.push(...(lock.flip?[b,b+1,b+2,b,b+2,b+3]:[b,b+2,b+1,b,b+3,b+2]));
+      if(shape?.inflation>0&&!getShell)throw Error('Inflated hair requires source silhouette data.');
+      const shell=shellFor(lock,shape,getShell),transform=lockTransform(project.head,lock,sprite,project.slot,shape?.quadSkewX??0);
+      const push=(u,v,z=0)=>{positions.push(...transform(u,v,z));uvs.push(rect[0]+u*(rect[2]-rect[0]),1-(rect[1]+v*(rect[3]-rect[1])));};
+      if(shell){
+        if(indices.length/3+shell.indices.length/3>budget)throw Error('Hair exceeds '+budget.toLocaleString()+' triangles. Lower group mesh resolution or inflation.');
+        inflated++;
+        const scale=project.head.width*Math.min(lock.width,lock.length)*shape.inflation,max=shell.maxDistance;
+        for(const [u,v,d,side] of shell.vertices){
+          const z=d>0&&max>0?side*scale*max*Math.pow(d/max,shape.bulgeProfile):0;
+          push(u,v,z);
+        }
+        for(let j=0;j<shell.indices.length;j+=3){
+          const [a,b,c]=[shell.indices[j],shell.indices[j+1],shell.indices[j+2]];
+          if(lock.flip)indices.push(base+a,base+c,base+b);else indices.push(base+a,base+b,base+c);
+          triangleLocks.push(i);
+        }
+      }else{
+        if(shape?.inflation>0)flatFallbacks++;
+        for(const [u,v] of [[0,0],[1,0],[1,1],[0,1]])push(u,v);
+        indices.push(...(lock.flip?[base,base+1,base+2,base,base+2,base+3]:[base,base+2,base+1,base,base+3,base+2]));
+        triangleLocks.push(i,i);
+      }
     }
-    return {positions,uvs,indices};
+    if(indices.length/3>budget)throw Error('Hair exceeds triangle budget. Lower group mesh resolution.');
+    return {positions,uvs,indices,triangleLocks,inflated,flatFallbacks};
   }
   function validate(p){
     const num=(v,a,b)=>typeof v==='number'&&Number.isFinite(v)&&v>=a&&v<=b;
@@ -162,8 +200,8 @@ window.HobunjiHairScaleCore=(function hairCore(){
         if(!g||typeof g.id!=='string'||!g.id||g.id.length>128||groupIds.has(g.id)||typeof g.name!=='string'||!g.name.trim()||g.name.length>80)throw Error('Invalid lock group.');
         groupIds.add(g.id);
         if(g.settings!=null){
-          const ranges={width:[.01,5],length:[.01,5],lift:[-75,85],flow:[-180,180],offset:[0,3],rootU:[0,1],rootV:[0,1],jitter:[0,.9],quadSkewX:[-1,1]};
-          if(typeof g.settings!=='object'||Array.isArray(g.settings)||Object.entries(g.settings).some(([key,v])=>!Object.hasOwn(ranges,key)||!num(v,...ranges[key])))throw Error('Invalid group settings.');
+          const ranges={width:[.01,5],length:[.01,5],lift:[-75,85],flow:[-180,180],offset:[0,3],rootU:[0,1],rootV:[0,1],jitter:[0,.9],quadSkewX:[-1,1],inflation:[0,3],bulgeProfile:[.4,3],meshResolution:[8,32]};
+          if(typeof g.settings!=='object'||Array.isArray(g.settings)||Object.entries(g.settings).some(([key,v])=>!Object.hasOwn(ranges,key)||(!num(v,...ranges[key])||(key==='meshResolution'&&!Number.isInteger(v)))))throw Error('Invalid group settings.');
         }
       }
       if(p.activeGroup!=null&&!groupIds.has(p.activeGroup))throw Error('Invalid active group.');
@@ -174,5 +212,5 @@ window.HobunjiHairScaleCore=(function hairCore(){
     for(const l of [...p.locks,...(p.stampTemplate||[])]){if(!l||(l.face!=null&&!facesFor(p.slot).includes(l.face))||!ids.has(l.sprite)||!num(l.x,-2,2)||!num(l.y,-2,2)||!num(l.width,.01,5)||!num(l.length,.01,5)||!num(l.lift,-75,85)||!num(l.flow,-180,180)||!num(l.offset,0,3)||typeof l.flip!=='boolean'||(l.group!=null&&(typeof l.group!=='string'||l.group.length>128))||(l.twin!=null&&typeof l.twin!=='boolean')||(l.rootU!=null&&!num(l.rootU,0,1))||(l.rootV!=null&&!num(l.rootV,0,1)))throw Error('Invalid lock transform.');}
     return p;
   }
-  return {LIMIT,groupSkews,mirrorLock,rootOnHead,makeStamp,groupValue,editGroup,slots,facesFor,faceFor,MASK_SIZE,emptyMask,decodeMask,encodeMask,paintMask,generatePainted,defaults,wrap,clamp,rng,choose,basis,corners,surfaceCoordinates,makeLock,generate,mesh,validate};
+  return {LIMIT,groupSkews,groupShapes,shellDefaults,lockOutline,mirrorLock,rootOnHead,makeStamp,groupValue,editGroup,slots,facesFor,faceFor,MASK_SIZE,emptyMask,decodeMask,encodeMask,paintMask,generatePainted,defaults,wrap,clamp,rng,choose,basis,corners,surfaceCoordinates,makeLock,generate,mesh,validate};
 })();

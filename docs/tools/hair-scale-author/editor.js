@@ -1,10 +1,10 @@
 /* Hair scale authoring UI. Runtime assets are pre-authored meshes. */
 (function editor(){
 'use strict';
-const $=id=>document.getElementById(id), C=window.HobunjiHairScaleCore, T=window.THREE;
+const $=id=>document.getElementById(id), C=window.HobunjiHairScaleCore, T=window.THREE, Shell=window.HobunjiHairShell;
 const status=(s,error=false)=>{$('status').textContent=s;$('status').classList.toggle('error',error);};
 window.addEventListener('unhandledrejection',e=>status(String(e.reason?.message||e.reason),true));
-if(!C||!T){status('Core or bundled Three.js failed to load.',true);return;}
+if(!C||!T||!Shell){status('Core or bundled Three.js failed to load.',true);return;}
 const copy=v=>structuredClone(v), canvas=(w,h)=>Object.assign(document.createElement('canvas'),{width:w,height:h});
 const decode=src=>new Promise((resolve,reject)=>{const im=new Image();if(!/^(data:|blob:)/i.test(src))im.crossOrigin='anonymous';im.onload=()=>resolve(im);im.onerror=()=>reject(Error('Could not decode image'));im.src=src;});
 // Byte-identical copies of sprites/hair_lock_01.webp through hair_lock_04.webp.
@@ -36,7 +36,7 @@ async function loadDefaultPalette(){
     return {id,name:'Lock '+(i+1),weight:50,rootU:.5,rootV:roots[i],image:c.toDataURL('image/png')};
   }));
 }
-let project={kind:'hobunji_hair_scales',version:2,name:'New hairstyle',slot:'hairFront',head:{center:[0,0,0],width:1,height:1.25},palette:[],locks:[],masks:{},groups:[{id:'group-1',name:'Group 1',settings:{}}],activeGroup:'group-1'}; // The complete editable authored asset.
+let project={kind:'hobunji_hair_scales',version:2,name:'New hairstyle',slot:'hairFront',head:{center:[0,0,0],width:1,height:1.25},palette:[],locks:[],masks:{},groups:[{id:'group-1',name:'Group 1',settings:{inflation:.8}}],activeGroup:'group-1'}; // The complete editable authored asset.
 let settings={...C.defaults}, selected=-1, mode='orbit', history=[], future=[], busy=false;
 const selection=new Set(); // Selected authored lock indices; group membership is persisted separately. // Editor-only controls and undo state.
 let atlas=null, rects=null, hair=null, outline=null, avatar=null, activeProfile=null, npcRecords=[], referenceGeneration=0, stampCounter=0; // GPU resources and placement state.
@@ -130,7 +130,7 @@ const fieldDefs=[['seed','Seed',0,4294967295,1],['spacing','Root spacing',.025,2
 function patchFields(){const el=$('patchFields');el.replaceChildren();for(const [key,label,min,max,step] of fieldDefs)number(el,label,settings[key],min,max,step,v=>settings[key]=key==='seed'?Math.round(v):v);}
 function headFields(){const el=$('headFields');el.replaceChildren();for(const [key,label] of [['width','Head width'],['height','Head height']])number(el,label,project.head[key],.05,5,.01,v=>{if(busy)return;checkpoint();project.head[key]=v;updateScalp();rebuild();});for(let i=0;i<3;i++)number(el,'Center '+['X','Y','Z'][i],project.head.center[i],-5,5,.01,v=>{if(busy)return;checkpoint();project.head.center[i]=v;updateScalp();rebuild();});}
 function paletteFields(){const el=$('palette');el.replaceChildren();for(const s of project.palette){const card=document.createElement('div');card.className='sprite';const im=new Image();im.src=atlas?.previews?.[s.id]||s.image;im.alt=s.name;im.title=activeProfile?'Body Color A preview':'Untinted source';const body=document.createElement('div');const title=document.createElement('strong');title.textContent=s.name;body.append(title);card.append(im,body);number(body,'Weight',s.weight,0,100,1,v=>{if(busy)return;checkpoint();s.weight=v;});for(const k of ['rootU','rootV'])number(body,k==='rootU'?'Root X':'Root Y',s[k],0,1,.01,v=>{if(busy)return;checkpoint();s[k]=v;rebuild();});const remove=button(body,'Remove',()=>{if(busy)return;if([...project.locks,...(project.stampTemplate||[])].some(l=>l.sprite===s.id)){status('Replace locks using this sprite before removing it.',true);return;}if(project.palette.length===1){status('Keep at least one sprite.',true);return;}checkpoint();project.palette=project.palette.filter(p=>p.id!==s.id);if(project.stampIds)project.stampIds=project.stampIds.filter(id=>id!==s.id);void refreshAtlas();});remove.disabled=false;el.append(card);}}
-const groupDefs=[['length','Length',.01,5,.01],['width','Width',.01,5,.01],['lift','Lift',-75,85,1],['flow','Flow',-180,180,1],['quadSkewX','Quad skew X',-1,1,.01],['offset','Depth',0,3,.005],['x','Root X (group position)',-2,2,.01],['y','Root Y (group position)',-2,2,.01],['rootU','Sprite anchor U',0,1,.01],['rootV','Sprite anchor V',0,1,.01],['jitter','New stamp variation',0,.9,.01]];
+const groupDefs=[['length','Length',.01,5,.01],['width','Width',.01,5,.01],['lift','Lift',-75,85,1],['flow','Flow',-180,180,1],['quadSkewX','Quad skew X',-1,1,.01],['inflation','Inflation',0,3,.01],['bulgeProfile','Bulge profile',.4,3,.05],['meshResolution','Mesh resolution',8,32,1],['offset','Depth',0,3,.005],['x','Root X (group position)',-2,2,.01],['y','Root Y (group position)',-2,2,.01],['rootU','Sprite anchor U',0,1,.01],['rootV','Sprite anchor V',0,1,.01],['jitter','New stamp variation',0,.9,.01]];
 const groupId=()=> 'g-'+(globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));
 function normalizeGroups(){
   project.groups||=[];const known=new Set(project.groups.map(g=>g.id));
@@ -141,9 +141,10 @@ function normalizeGroups(){
 function activeGroup(){return project.groups?.find(g=>g.id===project.activeGroup);}
 function activeMembers(){return project.locks.filter(l=>l.group===project.activeGroup);}
 function activeIndices(){const out=[];project.locks.forEach((l,i)=>{if(l.group===project.activeGroup)out.push(i);});return out;}
+const shapeKeys=new Set(['quadSkewX','inflation','bulgeProfile','meshResolution']); // Group-only geometry settings do not rewrite lock records.
 function groupSetting(g,members,key){
   if(key==='jitter')return g.settings?.jitter??settings.jitter;
-  if(key==='quadSkewX')return g.settings?.quadSkewX??0;
+  if(shapeKeys.has(key))return g.settings?.[key]??C.shellDefaults[key]??0;
   if(members.length)return C.groupValue(project.head,members,project.palette,key);
   return g.settings?.[key]??(key==='rootU'?.5:key==='rootV'?.2:settings[key]??0);
 }
@@ -166,11 +167,11 @@ function groupFields(){
     let baseline=null,indices=null,changed=false;
     function apply(v,source){
       if(busy||empty||!Number.isFinite(v))return;
-      v=C.clamp(v,min,max);
-      if(!changed){indices=activeIndices();baseline=key==='quadSkewX'?[]:indices.map(i=>({...project.locks[i]}));if(Math.abs(v-groupSetting(activeGroup(),baseline,key))<1e-7)return;checkpoint();changed=true;}
+      v=C.clamp(v,min,max);if(key==='meshResolution')v=Math.round(v);
+      if(!changed){indices=activeIndices();baseline=shapeKeys.has(key)?[]:indices.map(i=>({...project.locks[i]}));if(Math.abs(v-groupSetting(activeGroup(),baseline,key))<1e-7)return;checkpoint();changed=true;}
       const g=activeGroup();g.settings||={};
       if(key!=='x'&&key!=='y')g.settings[key]=v;
-      if(key==='quadSkewX')queueLiveRebuild();
+      if(shapeKeys.has(key))queueLiveRebuild();
       else if(key!=='jitter'&&baseline.length){
         const updated=C.editGroup(project.head,baseline,project.palette,key,v,min,max);
         updated.forEach((l,i)=>project.locks[indices[i]]=l);queueLiveRebuild();
@@ -190,7 +191,7 @@ function groupFields(){
 function setSelection(indices){selection.clear();for(const i of indices)if(i>=0&&i<project.locks.length)selection.add(i);selected=selection.size?[...selection][selection.size-1]:-1;}
 function refreshSelection(){lockFields();groupFields();}
 $('activeGroup').onchange=()=>{if(busy)return;project.activeGroup=$('activeGroup').value;if(!$('multiSelect').checked)setSelection(activeIndices());refreshSelection();};
-$('newGroup').onclick=()=>{if(busy)return;checkpoint();const id=groupId();let n=project.groups.length+1;while(project.groups.some(g=>g.name==='Group '+n))n++;project.groups.push({id,name:'Group '+n,settings:{}});project.activeGroup=id;setSelection([]);refreshSelection();};
+$('newGroup').onclick=()=>{if(busy)return;checkpoint();const id=groupId();let n=project.groups.length+1;while(project.groups.some(g=>g.name==='Group '+n))n++;project.groups.push({id,name:'Group '+n,settings:{inflation:.8}});project.activeGroup=id;setSelection([]);refreshSelection();};
 $('groupName').onchange=()=>{if(busy)return;const name=$('groupName').value.trim().slice(0,80);if(!name){$('groupName').value=activeGroup().name;return;}if(name!==activeGroup().name){checkpoint();activeGroup().name=name;refreshSelection();}};
 $('removeGroup').onclick=()=>{if(busy||!activeGroup())return;checkpoint();const id=project.activeGroup;for(const l of project.locks)if(l.group===id)delete l.group;project.groups=project.groups.filter(g=>g.id!==id);normalizeGroups();rebuild();refreshSelection();status('Group removed; its locks are kept.');};
 $('selectActiveGroup').onclick=()=>{setSelection(activeIndices());refreshSelection();};
@@ -225,13 +226,31 @@ function select(i){
   else setSelection(indices);refreshSelection();
 }
 function updateOutline(){
-  dispose(outline);outline=null;const segments=[],sprites=new Map(project.palette.map(s=>[s.id,s])),skews=C.groupSkews(project);
-  for(const i of selection){const l=project.locks[i],s=l&&sprites.get(l.sprite);if(!s)continue;const pts=C.corners(project.head,l,s,project.slot,skews.get(l.group)??0);for(let k=0;k<4;k++)segments.push(...pts[k],...pts[(k+1)%4]);}
+  dispose(outline);outline=null;const segments=[],sprites=new Map(project.palette.map(s=>[s.id,s])),shapes=C.groupShapes(project);
+  for(const i of selection){const l=project.locks[i],s=l&&sprites.get(l.sprite);if(!s)continue;for(const v of C.lockOutline(project.head,l,s,project.slot,shapes.get(l.group),getShell))segments.push(v);}
   if(segments.length){const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(segments,3));outline=new T.LineSegments(geo,new T.LineBasicMaterial({color:0x7edaff,depthTest:false}));outline.renderOrder=10;mount.add(outline);}
   schedule();
 }
-function rebuild(){if(!atlas||!rects)return;dispose(hair);hair=null;const g=C.mesh(project,rects);if(g.indices.length){const geometry=new T.BufferGeometry();geometry.setAttribute('position',new T.Float32BufferAttribute(g.positions,3));geometry.setAttribute('uv',new T.Float32BufferAttribute(g.uvs,2));geometry.setIndex(g.indices);geometry.computeBoundingSphere();hair=new T.Mesh(geometry,window.HobunjiSpritePngSurface.makeMaterial(T,atlas.texture,'hair_scale_body_A',{side:T.DoubleSide,alphaTest:.5,transparent:false}));mount.add(hair);}$('diag').textContent=project.locks.length+' locks · '+g.indices.length/3+' triangles · '+project.palette.length+' sprite types\nAtlas '+atlas.canvas.width+' × '+atlas.canvas.height+' · '+(hair?1:0)+' hair draw call (preview)';const tint=activeProfile&&window.bodySpriteTintForColor?.(activeProfile.bodyColors?.A,activeProfile.fighter?.speciesId||'','A');$('diag').textContent+='\nTint: '+(tint?.mode==='shadeFill'?'native Body A shade-fill · RGB '+tint.rgb.join(', '):'no Body A tint available');updateOutline();}
-async function refreshAtlas(){setBusy(true);try{const entries=project.palette.slice(),size=256,pad=3,cols=Math.ceil(Math.sqrt(entries.length)),rows=Math.ceil(entries.length/cols),c=canvas(cols*size,rows*size),ctx=c.getContext('2d'),next=Object.create(null);const images=await Promise.all(entries.map(s=>decode(s.image)));for(let i=0;i<entries.length;i++){const x=(i%cols)*size+pad,y=Math.floor(i/cols)*size+pad,w=size-2*pad;ctx.drawImage(images[i],x,y,w,w);next[entries[i].id]=[x/c.width,y/c.height,(x+w)/c.width,(y+w)/c.height];}const preview=canvas(c.width,c.height),px=preview.getContext('2d'),previews=Object.create(null),surfaceApi=window.HobunjiSpritePngSurface;for(let i=0;i<entries.length;i++){const sprite=entries[i],im=images[i],x=(i%cols)*size+pad,y=Math.floor(i/cols)*size+pad,w=size-2*pad;const tinted=activeProfile?.bodyColors?.A&&window.getBodyTintedCanvas?window.getBodyTintedCanvas(im,spriteKey(sprite),activeProfile.bodyColors.A,activeProfile.fighter?.speciesId||'', 'A'):im;px.drawImage(tinted,x,y,w,w);const thumb=canvas(64,64);thumb.getContext('2d').drawImage(tinted,0,0,64,64);previews[sprite.id]=thumb.toDataURL('image/png');}if(!surfaceApi?.makeCanvasTexture)throw Error('Native sprite texture API unavailable.');const texture=surfaceApi.makeCanvasTexture(T,preview,'hair_scale_body_A_atlas');const old=atlas;atlas={canvas:c,texture,previews,pixels:ctx.getImageData(0,0,c.width,c.height)};rects=next;rebuild();old?.texture.dispose();paletteFields();refreshSelection();status('Ready.');}catch(e){status('Atlas failed: '+e.message,true);}finally{setBusy(false);}}
+function getShell(id,res){return atlas?.shellSources?.get(id)?.get(res)??null;}
+function rebuild(){
+  if(!atlas||!rects)return;
+  try{
+    const g=C.mesh(project,rects,getShell);
+    let next=null;
+    if(g.indices.length){
+      const geometry=new T.BufferGeometry();
+      geometry.setAttribute('position',new T.Float32BufferAttribute(g.positions,3));geometry.setAttribute('uv',new T.Float32BufferAttribute(g.uvs,2));geometry.setIndex(g.indices);geometry.computeBoundingSphere();
+      next=new T.Mesh(geometry,window.HobunjiSpritePngSurface.makeMaterial(T,atlas.texture,'hair_scale_body_A',{side:T.DoubleSide,alphaTest:.5,transparent:false}));
+      next.userData.triangleLocks=Uint16Array.from(g.triangleLocks);
+    }
+    dispose(hair);hair=next;if(hair)mount.add(hair);
+    $('diag').textContent=project.locks.length+' locks · '+g.inflated+' inflated · '+(g.indices.length/3).toLocaleString()+' triangles · '+project.palette.length+' sprite types\nAtlas '+atlas.canvas.width+' × '+atlas.canvas.height+' · '+(hair?1:0)+' hair draw call (preview)';
+    if(g.flatFallbacks)$('diag').textContent+='\n'+g.flatFallbacks+' locks could not resolve an opaque shell; displayed flat.';
+    const tint=activeProfile&&window.bodySpriteTintForColor?.(activeProfile.bodyColors?.A,activeProfile.fighter?.speciesId||'','A');
+    $('diag').textContent+='\nTint: '+(tint?.mode==='shadeFill'?'native Body A shade-fill · RGB '+tint.rgb.join(', '):'no Body A tint available');updateOutline();
+  }catch(err){dispose(hair);hair=null;dispose(outline);outline=null;$('diag').textContent='Mesh unavailable: '+err.message;status(err.message,true);schedule();}
+}
+async function refreshAtlas(){setBusy(true);try{const entries=project.palette.slice(),size=256,pad=3,cols=Math.ceil(Math.sqrt(entries.length)),rows=Math.ceil(entries.length/cols),c=canvas(cols*size,rows*size),ctx=c.getContext('2d'),next=Object.create(null);const images=await Promise.all(entries.map(s=>decode(s.image)));for(let i=0;i<entries.length;i++){const x=(i%cols)*size+pad,y=Math.floor(i/cols)*size+pad,w=size-2*pad;ctx.drawImage(images[i],x,y,w,w);next[entries[i].id]=[x/c.width,y/c.height,(x+w)/c.width,(y+w)/c.height];}const preview=canvas(c.width,c.height),px=preview.getContext('2d'),previews=Object.create(null),surfaceApi=window.HobunjiSpritePngSurface;for(let i=0;i<entries.length;i++){const sprite=entries[i],im=images[i],x=(i%cols)*size+pad,y=Math.floor(i/cols)*size+pad,w=size-2*pad;const tinted=activeProfile?.bodyColors?.A&&window.getBodyTintedCanvas?window.getBodyTintedCanvas(im,spriteKey(sprite),activeProfile.bodyColors.A,activeProfile.fighter?.speciesId||'', 'A'):im;px.drawImage(tinted,x,y,w,w);const thumb=canvas(64,64);thumb.getContext('2d').drawImage(tinted,0,0,64,64);previews[sprite.id]=thumb.toDataURL('image/png');}if(!surfaceApi?.makeCanvasTexture)throw Error('Native sprite texture API unavailable.');const texture=surfaceApi.makeCanvasTexture(T,preview,'hair_scale_body_A_atlas');const old=atlas,shellSources=new Map();for(let i=0;i<entries.length;i++){const sprite=entries[i],prior=old?.shellSources?.get(sprite.id);if(prior?.image===sprite.image){shellSources.set(sprite.id,prior);continue;}const im=images[i],ratio=Math.min(1,128/Math.max(im.naturalWidth,im.naturalHeight)),source=canvas(Math.max(1,Math.round(im.naturalWidth*ratio)),Math.max(1,Math.round(im.naturalHeight*ratio))),sx=source.getContext('2d');sx.drawImage(im,0,0,source.width,source.height);shellSources.set(sprite.id,{image:sprite.image,get:Shell.cache(sx.getImageData(0,0,source.width,source.height))});}atlas={canvas:c,texture,previews,shellSources,pixels:ctx.getImageData(0,0,c.width,c.height)};rects=next;rebuild();old?.texture.dispose();paletteFields();refreshSelection();status('Ready.');}catch(e){status('Atlas failed: '+e.message,true);}finally{setBusy(false);}}
 async function restore(p){const old=project;project=p;project.masks||={};normalizeGroups();setSelection([]);$('name').value=p.name;$('slot').value=p.slot;syncPaintFace();if(painting())faceView(paintFace);headFields();updateScalp();if(avatar&&old.slot!==p.slot){await loadAvatar(false);return;}const sameImages=old.palette.length===p.palette.length&&old.palette.every((sprite,i)=>sprite.id===p.palette[i].id&&sprite.image===p.palette[i].image);if(!atlas||!sameImages)await refreshAtlas();else{rebuild();paletteFields();refreshSelection();}}
 function generate(replace){if(busy)return;try{finishStroke();if(!headFit)throw Error('Load an avatar before generating.');const locks=C.generatePainted(project.head,headFit,settings,project.palette,project.slot,project.masks,opaque);if(!locks.length)throw Error('Paint a patch on the allowed head surface first.');if(!replace&&project.locks.length+locks.length>C.LIMIT)throw Error('Too many locks.');checkpoint();const grouped=locks.map(l=>({...l,group:project.activeGroup}));project.locks=replace?grouped:project.locks.concat(grouped);setSelection(activeIndices());rebuild();refreshSelection();status('Generated '+locks.length+' locks from painted head patches.');}catch(e){status(e.message,true);}}
 $('append').onclick=()=>generate(false);$('replace').onclick=()=>generate(true);
@@ -277,7 +296,7 @@ function lockHit(){if(!hair)return -1;let scalpDistance=surface.visible?(ray.int
       }
     }
   }
-  for(const hit of ray.intersectObject(hair,false)){if(hit.distance>scalpDistance+1e-5)break;const {width,height,data}=atlas.pixels,x=C.clamp(Math.floor(hit.uv.x*width),0,width-1),y=C.clamp(Math.floor((1-hit.uv.y)*height),0,height-1);if(data[(y*width+x)*4+3]>=128)return Math.floor(hit.faceIndex/2);}return -1;}
+  for(const hit of ray.intersectObject(hair,false)){if(hit.distance>scalpDistance+1e-5)break;const {width,height,data}=atlas.pixels,x=C.clamp(Math.floor(hit.uv.x*width),0,width-1),y=C.clamp(Math.floor((1-hit.uv.y)*height),0,height-1);if(data[(y*width+x)*4+3]>=128)return hair.userData.triangleLocks[hit.faceIndex]??-1;}return -1;}
 const view=renderer.domElement;
 view.addEventListener('pointerdown',e=>{
   if(busy||e.button!==0||drag)return;
@@ -329,12 +348,12 @@ $('reference').onclick=()=>void loadAvatar(true);
 $('npc').onchange=()=>{syncNpc();void loadAvatar(true);};
 $('species').onchange=$('gender').onchange=()=>void loadAvatar(true);
 $('hideHeadwear').onchange=()=>void loadAvatar(false);
-function makeGLB(){const data=C.mesh(project,rects);if(!data.indices.length)throw Error('Add locks before exporting.');const pos=new Float32Array(data.positions),uv=new Float32Array(data.uvs),idx=new Uint16Array(data.indices);for(let i=1;i<uv.length;i+=2)uv[i]=1-uv[i]; // glTF UV origin is top left.
+function makeGLB(){const data=C.mesh(project,rects,getShell);if(!data.indices.length)throw Error('Add locks before exporting.');const pos=new Float32Array(data.positions),uv=new Float32Array(data.uvs),idx=data.positions.length/3>65536?new Uint32Array(data.indices):new Uint16Array(data.indices);for(let i=1;i<uv.length;i+=2)uv[i]=1-uv[i]; // glTF UV origin is top left.
 const png=Uint8Array.from(atob(atlas.canvas.toDataURL('image/png').split(',')[1]),c=>c.charCodeAt(0)), align=n=>(n+3)&~3;
 const chunks=[new Uint8Array(pos.buffer),new Uint8Array(uv.buffer),new Uint8Array(idx.buffer),png],views=[];let length=0;for(const chunk of chunks){views.push({buffer:0,byteOffset:length,byteLength:chunk.length});length+=align(chunk.length);}views[0].target=34962;views[1].target=34962;views[2].target=34963;
 const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];for(let i=0;i<pos.length;i++){const a=i%3;min[a]=Math.min(min[a],pos[i]);max[a]=Math.max(max[a],pos[i]);}
-const gltf={asset:{version:'2.0',generator:'Hobunji Hair Scale Author'},extensionsUsed:['KHR_materials_unlit'],scene:0,scenes:[{nodes:[0]}],nodes:[{name:project.name,mesh:0,extras:{hairSlot:project.slot,headBounds:{width:project.head.width,height:project.head.height,center:project.head.center},coordinateSpace:'head-bounds-centered-unflipped',tintSlot:'A'}}],meshes:[{primitives:[{attributes:{POSITION:0,TEXCOORD_0:1},indices:2,material:0}]}],materials:[{name:'Hair scales',doubleSided:true,alphaMode:'MASK',alphaCutoff:.5,pbrMetallicRoughness:{baseColorTexture:{index:0},metallicFactor:0,roughnessFactor:1},extensions:{KHR_materials_unlit:{}}}],textures:[{sampler:0,source:0}],samplers:[{magFilter:9729,minFilter:9729,wrapS:33071,wrapT:33071}],images:[{bufferView:3,mimeType:'image/png'}],buffers:[{byteLength:length}],bufferViews:views,accessors:[{bufferView:0,componentType:5126,count:pos.length/3,type:'VEC3',min,max},{bufferView:1,componentType:5126,count:uv.length/2,type:'VEC2'},{bufferView:2,componentType:5123,count:idx.length,type:'SCALAR'}]};
+const gltf={asset:{version:'2.0',generator:'Hobunji Hair Scale Author'},extensionsUsed:['KHR_materials_unlit'],scene:0,scenes:[{nodes:[0]}],nodes:[{name:project.name,mesh:0,extras:{hairSlot:project.slot,headBounds:{width:project.head.width,height:project.head.height,center:project.head.center},coordinateSpace:'head-bounds-centered-unflipped',tintSlot:'A'}}],meshes:[{primitives:[{attributes:{POSITION:0,TEXCOORD_0:1},indices:2,material:0}]}],materials:[{name:'Hair scales',doubleSided:true,alphaMode:'MASK',alphaCutoff:.5,pbrMetallicRoughness:{baseColorTexture:{index:0},metallicFactor:0,roughnessFactor:1},extensions:{KHR_materials_unlit:{}}}],textures:[{sampler:0,source:0}],samplers:[{magFilter:9729,minFilter:9729,wrapS:33071,wrapT:33071}],images:[{bufferView:3,mimeType:'image/png'}],buffers:[{byteLength:length}],bufferViews:views,accessors:[{bufferView:0,componentType:5126,count:pos.length/3,type:'VEC3',min,max},{bufferView:1,componentType:5126,count:uv.length/2,type:'VEC2'},{bufferView:2,componentType:idx.BYTES_PER_ELEMENT===4?5125:5123,count:idx.length,type:'SCALAR'}]};
 const json=new TextEncoder().encode(JSON.stringify(gltf)),jl=align(json.length),out=new Uint8Array(12+8+jl+8+length),dv=new DataView(out.buffer);dv.setUint32(0,0x46546c67,true);dv.setUint32(4,2,true);dv.setUint32(8,out.length,true);dv.setUint32(12,jl,true);dv.setUint32(16,0x4e4f534a,true);out.fill(32,20,20+jl);out.set(json,20);const offset=20+jl;dv.setUint32(offset,length,true);dv.setUint32(offset+4,0x004e4942,true);chunks.forEach((chunk,i)=>out.set(chunk,offset+8+views[i].byteOffset));return new Blob([out],{type:'model/gltf-binary'});}
-$('export').onclick=()=>{try{C.validate(project);download(makeGLB(),filename()+'.glb');status('Exported one mesh with '+project.locks.length+' separate planes.');}catch(e){status(e.message,true);}};
+$('export').onclick=()=>{try{C.validate(project);download(makeGLB(),filename()+'.glb');status('Exported one mesh with '+project.locks.length+' authored locks.');}catch(e){status(e.message,true);}};
 patchFields();headFields();updateScalp();syncPaintFace();groupFields();setBusy(true);void (async()=>{try{project.palette=await loadDefaultPalette();await refreshAtlas();await speciesList();}catch(e){status('Default lock sprites failed to load: '+e.message,true);setBusy(false);}})();
 })();
