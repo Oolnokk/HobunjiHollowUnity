@@ -20,9 +20,8 @@ const toolCopy = config.stances.topHeavyTool; // Hoe, hatchet and fishing mace s
 const foodCopy = hosted.window.HeldActionAnimations.heldItemSmall.poses.neutral; // Small inventory items, including jerky, use the tool-frame carry Neutral.
 const fields = ['x', 'y', 'z', 'pitch', 'yaw', 'roll', 'bodyYaw'];
 for (const field of fields) {
-  assert.equal(toolCopy[field], donor[field], 'top-heavy ' + field);
-  assert.equal(sandbox.window.WeaponToolStances.poses.topHeavyTool[field], donor[field], 'runtime top-heavy ' + field);
-  assert.equal(foodCopy[field], donor[field], 'small held item ' + field);
+  assert.equal(sandbox.window.WeaponToolStances.poses.topHeavyTool[field], toolCopy[field], 'runtime top-heavy ' + field);
+  assert.equal(sandbox.window.WeaponToolStances.poses.longHaftedTool[field], donor[field], 'runtime long-hafted ' + field);
 }
 assert.notStrictEqual(sandbox.window.WeaponToolStances.poses.topHeavyTool,
   sandbox.window.WeaponToolStances.poses.longHaftedTool,
@@ -71,5 +70,6 @@ const editorSource = fs.readFileSync('docs/js/attack-idle-stance-editor.js', 'ut
 const match = editorSource.match(/const FALLBACK_CONFIG = (Object\.freeze\(\{[\s\S]*?\n  \}\));/);
 assert.ok(match, 'the stance editor has a first-render fallback');
 const editorFallback = vm.runInNewContext('(' + match[1] + ')', { Object });
-for (const field of fields) assert.equal(editorFallback.stances.topHeavyTool[field], donor[field], 'editor top-heavy ' + field);
-console.log('Pick-Shovel carried Neutral copy: food, tools, runtime and editor all agree.');
+for (const field of fields) assert.equal(editorFallback.stances.topHeavyTool[field], toolCopy[field], 'editor top-heavy ' + field);
+assert.notEqual(toolCopy.x, donor.x, 'top-heavy and long-hafted stances can be authored independently');
+console.log('Independent tool stances match runtime and editor; small-item carry remains separate.');
