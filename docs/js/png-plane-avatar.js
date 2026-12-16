@@ -2547,11 +2547,13 @@
       root.userData.backTexture.needsUpdate = true;
     }
     ensurePortraitCoverage(root); // New cosmetics, expressions or other alpha cannot be clipped by an outdated recipe.
+    root.userData.hobunjiOverwearFabric?.sync?.(); // Re-upload split layers after normal blink, wardrobe and coverage updates.
     return true;
   }
 
   function disposeAvatarModel(root) {
     if (!root) return;
+    root.userData?.hobunjiOverwearFabric?.dispose?.(); // Release shared-skeleton garment layers before the normal recursive disposal.
     if (root.userData) root.userData.portraitDisposed = true; // A pending hat-overflow bake must not attach to a disposed avatar.
     // Trader entourage owns its luggage geometry; detach it before recursive avatar disposal.
     for (let i = (root.children?.length || 0) - 1; i >= 0; i--) {
