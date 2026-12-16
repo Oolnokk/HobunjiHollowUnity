@@ -397,7 +397,7 @@
     }
     if (pendingStanceScript || document.querySelector('script[data-weapon-tool-stances]')) return; // One active script request per session.
     const script = document.createElement('script'); // Dynamic module loaded after shared melee spacing.
-    script.src = 'js/weapon-tool-stances.js?v=20261215gripRuntime8';
+    script.src = 'js/weapon-tool-stances.js?v=20261216heavyRuntime2823';
     script.async = false;
     script.dataset.weaponToolStances = 'true';
     pendingStanceScript = script;
