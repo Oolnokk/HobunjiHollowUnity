@@ -188,9 +188,12 @@ canvas{display:block;width:100%;height:100%}
       <div class="timelineMarker" id="timelineMarker"></div>
     </div>
     <div class="timelineLabels"><span>Neutral</span><span>Windup</span><span>Strike</span><span>Neutral</span></div>
-    <div class="field">
-      <label>Preview / scrub</label>
-      <input id="scrub" type="range" min="0" max="1" step="0.001" value="0">
+    <div class="fieldRow" style="align-items:end;margin-bottom:6px">
+      <div class="field" style="flex:1;min-width:0;margin:0">
+        <label>Preview / scrub</label>
+        <input id="scrub" type="range" min="0" max="1" step="0.001" value="0">
+      </div>
+      <div class="field" style="flex:0 0 82px;margin:0"><label>Duration (s)</label><input id="durationS" type="number" min="0.05" max="3" step="0.05" value="0.5"></div>
     </div>
 
     <div class="poseTabs" role="tablist" aria-label="Pose being edited">
@@ -232,7 +235,7 @@ canvas{display:block;width:100%;height:100%}
           <option value="fire">Fire: Neutral → Strike → Neutral</option>
         </select>
       </div>
-      <div class="field"><label>Duration (seconds)</label><input id="durationS" type="number" min="0.05" max="3" step="0.05" value="0.5"></div>
+      <div class="help">Duration is beside the scrubber above.</div>
     </div>
 
       <div class="field">
@@ -1595,6 +1598,7 @@ window.HobunjiAttackEditorPoseState = Object.freeze({
     return true;
   },
   stanceGripCalibration(stanceKey) { return gripPercentCalibration(stanceKey); },
+  canonicalLightGripCalibration() { return canonicalGripCalibration('pickshovel','melee',false); }, // Reference weapon for the shared Light preset.
   getShoulderAim(phase) {
     const raw = this.getPose(phase)?.shoulderAim;
     return raw && typeof raw === 'object' ? { ...raw } : null;
@@ -1799,7 +1803,10 @@ function renderActivePosePanel() {
         const edited=api.editGripPercentChannel(pose,calibration,f.key,v);
         if (!edited) { syncPosePanelFromState(editPhase); return; }
         Object.assign(pose,edited);
-      } else pose[f.key] = f.translation ? v/100 : v; // Mouth/legacy frame: 1 unit = 100%.
+      } else {
+        if(f.translation&&!anim.headRelative){syncPosePanelFromState(editPhase);return;}
+        pose[f.key] = f.translation ? v/100 : v; // Mouth frame only: 1 original distance unit = 100%.
+      }
       focusPreviewOnPhase(editPhase);
       applyPoseToRig(pose);
       syncPosePanelFromState(editPhase);
@@ -2959,6 +2966,7 @@ function applySelectedAction({ play = true, mirrorOverride = null, sequencePrevi
   $('animName').value = action.label;
   anim.name = action.label;
   $('animStyle').value = anim.style;
+  if(action.id==='heavy_idle') $('poseOrientationDetails').open=true;
   $('actionSourceHelp').textContent = action.group === 'Musical instrument actions'
     ? 'Playing one sounded note is this instrument’s action. Its animation has no hitbox, damage, knockback or combat stamina cost. Flute and Kurraya are authored separately.'
     : action.practical === false
@@ -3434,7 +3442,7 @@ function gripPercentCalibration(stanceKey = null) {
   // capture the side actually being authored. Head and independent offhand
   // frames have different semantics and are deliberately not migrated here.
   if (!avatarModel || $('avatarSpecies').value !== currentSpeciesId || $('avatarGender').value !== currentGender ||
-      (!stanceKey && anim?.headRelative)) return null;
+      (!stanceKey && anim?.headRelative) || (stanceKey!=='torchHold' && currentToolKey!==$('toolSpriteSelect').value)) return null;
   const api = window.HobunjiSpeciesPoseScale;
   const rigY = Number(characterBodyScaleRoot.scale.y);
   if (!(rigY > 0) || !(toolBaseRestY > 0)) return null;
@@ -3463,7 +3471,9 @@ function syncGripPercentControls() {
   for (const axis of ['x','y','z']) {
     const slider = $('pose_'+axis), label = $('pose_'+axis+'_label');
     if (!slider || !label) continue;
-    const value = percent ? percent[axis] : (Number(pose[axis])||0)*100; // Preserve legacy units where orbit geometry is absent.
+    const value = percent ? percent[axis] : anim.headRelative ? (Number(pose[axis])||0)*100 : null;
+    slider.disabled = value===null; // Do not silently display raw distances as grip percentages during a rig rebuild.
+    if (value===null) { $('pose_'+axis+'_val').textContent='—';label.textContent='Grip '+axis.toUpperCase()+' (loading)';continue; }
     slider.min = Math.min(-100,Math.floor(value));
     slider.max = Math.max(100,Math.ceil(value)); // Show any previously authored out-of-range pose without clipping it.
     slider.value = String(value);
