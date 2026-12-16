@@ -155,7 +155,9 @@
   function resolveSavePortraitClothingOption(cosmetics, slot, item, character) {
     const optionCache = cosmetics?.optionCache;
     const none = optionCache?.get('none') || { id: 'none', tintSlot: null, layers: [] };
-    const cosmeticId = item?.baseCosmeticId || item?.cosmeticId;
+    const rawId = item?.baseCosmeticId || item?.cosmeticId; // Older crafted snapshots may carry only the unique loom ID.
+    const baseId = typeof rawId === 'string' ? rawId.split('#loom:')[0] : rawId; // Strip instance suffix before the alias resolver, which returns unchanged non-Kasa IDs.
+    const cosmeticId = window.canonicalRiverlandKasaId?.(baseId) || baseId;
     if (!cosmeticId || !optionCache) return none;
 
     const catalog = window.SCRATCHBONES_CONFIG?.game?.account?.shopCatalog || [];
@@ -177,7 +179,81 @@
       .find(Boolean) || none;
   }
 
-  async function syncSaveSelectPortraitProfile(canvas, profile) {
+  function savedPortraitClothing(gear) {
+    if (!gear?.clothing || typeof gear.clothing !== 'object') return null;
+    const owned = Array.isArray(gear.clothingItems) ? gear.clothingItems : []; // Gameplay reconnects equipped copies to the owned article by physical UID.
+    const patterns = Array.isArray(gear.patternLibrary) ? gear.patternLibrary : []; // Before a world loads, use this character's own legacy pattern library, not the active player's.
+    const slots = ['hat', 'hood', 'mask', 'pauldron', 'torso', 'overwear', 'pants']; // Same supported Gear slots as the live renderer.
+    const clothing = {}; // Render-only snapshots; never modify the memoized save metadata or the owned garment.
+    for (const slot of slots) {
+      const worn = gear.clothing[slot];
+      if (!worn) continue;
+      const canonical = worn.uid && owned.find(item => item?.uid === worn.uid);
+      const item = { ...(canonical || worn), slot };
+      if (item.archived === true) continue;
+      if (item.weaving?.layers) {
+        const layers = { ...item.weaving.layers }; // Copy only the layers that need legacy library materialization.
+        for (const [role, entry] of Object.entries(layers)) {
+          if (!entry?.patternLibraryId || entry.pattern || Array.isArray(entry.patterns)) continue;
+          const saved = patterns.find(pattern => pattern?.id === entry.patternLibraryId)?.pattern;
+          if (saved) layers[role] = { ...entry, pattern: saved };
+          else if (String(entry.patternLibraryId).startsWith('lib_')) {
+            // A missing private pattern must not resolve against another character's active library.
+            layers[role] = { ...entry, patternLibraryId: null };
+          }
+        }
+        item.weaving = { ...item.weaving, layers };
+      }
+      clothing[slot] = item;
+    }
+    return clothing;
+  }
+
+  // Saved woven garments may carry custom motif file IDs or old repository references.
+  // Resolve those before the compositor sees the garment, without initializing the
+  // active character's PatternLibrary or touching the actual owned item.
+  async function hydrateSaveClothingPatterns(item, diagnostics, sourceLoads) {
+    if (!item?.weaving) return item;
+    const resolved = { ...item, weaving: { ...item.weaving } }; // Render-only copy of the physical mask and its pattern settings.
+    async function loadSource(key, load) {
+      if (!sourceLoads.has(key)) sourceLoads.set(key, Promise.resolve().then(load).catch(() => null));
+      return sourceLoads.get(key);
+    }
+    async function hydrate(pattern, role, libraryId = null) {
+      let value = pattern;
+      const repoId = value?.repoPatternId || (libraryId && !String(libraryId).startsWith('lib_') ? libraryId : null); // Recover legacy reference-only entries without consulting another character's library.
+      if (repoId && !value?.motifUrl && !value?.motifDataUrl && !value?.customMotifId) {
+        const definition = await loadSource('repo:' + repoId, () => window.RepoPatternLibrary?.getById?.(repoId));
+        if (definition) value = { ...definition, ...value, motifUrl: definition.motifUrl, motifDataUrl: definition.motifDataUrl };
+      }
+      let customReady = false; // MotifStore caches the file in memory; preserve its compact ID and the gameplay raster cache identity.
+      if (value?.customMotifId && !value.motifDataUrl && !value.motifUrl) {
+        customReady = !!await loadSource('custom:' + value.customMotifId, () => window.MotifStore?.loadMotif?.(value.customMotifId));
+      }
+      const source = value?.motifDataUrl || customReady ? 'embedded/custom loaded' : value?.motifUrl ? 'image URL' : value?.customMotifId ? 'CUSTOM FILE MISSING' : 'NO MOTIF SOURCE';
+      diagnostics?.push({ slot: item.slot, role, source, ...(value?.repoPatternId || libraryId ? { library: value?.repoPatternId || libraryId } : {}) });
+      return value?.motifUrl || value?.motifDataUrl || customReady ? value : null;
+    }
+    const data = resolved.weaving; // Covers legacy single-pattern saves and current per-layer/overpass saves.
+    if (data.layers) {
+      const layers = {};
+      await Promise.all(Object.entries(data.layers).map(async ([role, raw]) => {
+        if (!raw) return;
+        const entry = { ...raw };
+        if (Array.isArray(entry.patterns)) entry.patterns = (await Promise.all(entry.patterns.map(pattern => hydrate(pattern, role)))).filter(Boolean);
+        else if (entry.pattern || entry.patternLibraryId) {
+          entry.pattern = await hydrate(entry.pattern, role, entry.patternLibraryId);
+          if (!entry.pattern) entry.patternLibraryId = null; // Prevent lookup against another loaded character or caching a source-less pattern.
+        }
+        layers[role] = entry;
+      }));
+      data.layers = layers;
+    } else if (Array.isArray(data.patterns)) data.patterns = (await Promise.all(data.patterns.map(pattern => hydrate(pattern, 'default')))).filter(Boolean);
+    else if (data.pattern) data.pattern = await hydrate(data.pattern, 'default');
+    return resolved;
+  }
+
+  async function syncSaveSelectPortraitProfile(canvas, profile, diagnostics = null) {
     const character = savePortraitCharacter(canvas);
     if (!character || !profile) return profile;
 
@@ -186,7 +262,7 @@
       ...(character.appearance?.bodyColors || {}),
     };
 
-    const gearClothing = character.gearInventory?.clothing;
+    const gearClothing = savedPortraitClothing(character.gearInventory); // Same physical article as gameplay, without persisting migrations.
     if (!gearClothing || typeof gearClothing !== 'object') {
       profile.bodyColors = window.MetalArmorSystem?.decorateBodyColorsWithMetalArmor
         ? window.MetalArmorSystem.decorateBodyColorsWithMetalArmor(bodyColors, [])
@@ -210,28 +286,47 @@
         overwear: 'armCosmetic',
       };
 
-      if (window.isPortraitMaskCosmeticId?.(gearClothing.hood?.cosmeticId)) {
-        gearClothing.mask ||= gearClothing.hood;
+      if (window.isPortraitMaskCosmeticId?.(gearClothing.hood?.baseCosmeticId || gearClothing.hood?.cosmeticId)) {
+        gearClothing.mask ||= { ...gearClothing.hood, slot: 'mask' }; // Legacy hood-slot masks must use the mask descriptor, without mutating saved gear.
         gearClothing.hood = null;
       }
+      const sourceLoads = new Map(); // Share cold motif lookups across all worn garments on this card.
+      await Promise.all(Object.entries(gearClothing).map(async ([slot, item]) => {
+        if (item?.weaving) gearClothing[slot] = await hydrateSaveClothingPatterns(item, diagnostics?.sources, sourceLoads);
+      }));
+      if (diagnostics) {
+        const mask = gearClothing.mask; // Compact trace deliberately excludes raw image data and other save data.
+        diagnostics.mask = mask ? { id: mask.baseCosmeticId || mask.cosmeticId, dyes: ['colorA','colorB','colorC'].map(key => mask[key]?.dyeId || mask[key]?.hex || null), crossDye: !!mask.weaving?.crossDyePatterns, roles: Object.keys(mask.weaving?.layers || {}) } : null;
+      }
       for (const [slot, profileKey] of Object.entries(profileKeyBySlot)) {
-        const item = gearClothing[slot] || null;
+        const item = gearClothing[slot] || null; // Already resolved by UID and filtered for storage state.
         profile[profileKey] = resolveSavePortraitClothingOption(cosmetics, slot, item, character);
 
         const [primaryKey, secondaryKey] = clothingTintKeysForSlot(slot);
         if (primaryKey) delete bodyColors[primaryKey];
         if (secondaryKey) delete bodyColors[secondaryKey];
+        if (primaryKey) delete bodyColors[primaryKey + '_C']; // Clear stale accent dyes before the shared item decorator restores the worn article's third channel.
 
         if (item && window.MetalArmorSystem?.isMetalArmor?.(item)) continue; // Metal pixels are authored by the material bridge; same-slot non-metal clothing still uses ordinary dyes below.
         const primary = portraitTintColor(item?.colorA);
         const secondary = portraitTintColor(item?.colorB);
         if (primaryKey && primary) bodyColors[primaryKey] = primary;
         if (secondaryKey && secondary) bodyColors[secondaryKey] = secondary;
+        if (slot === 'hood' && item?.furTrimColorName && secondaryKey) {
+          const naturalHex = window.FurHoodLeatherworking?.trimHexForName?.(item.furTrimColorName); // Natural B-channel tint also reaches the canonical portrait renderer directly.
+          if (naturalHex) bodyColors[secondaryKey] = { hex: naturalHex, tintMode: 'hexShadeFill' };
+        }
       }
 
-      profile.bodyColors = window.MetalArmorSystem?.decorateBodyColorsWithMetalArmor
-        ? window.MetalArmorSystem.decorateBodyColorsWithMetalArmor(bodyColors, Object.values(gearClothing).filter(Boolean))
-        : bodyColors;
+      const wornItems = Object.values(gearClothing).filter(Boolean); // Actual worn instances, including each mask motif and the hide's natural trim name.
+      const decorate = window.ClothingWeavingSystem?.decorateAvatarDataWithWovenItems; // Same pure descriptor builder used by the world avatar; runs before the downstream weaving renderer.
+      if (decorate) {
+        profile.bodyColors = decorate({ appearance: { bodyColors } }, wornItems).appearance.bodyColors;
+      } else {
+        profile.bodyColors = window.MetalArmorSystem?.decorateBodyColorsWithMetalArmor
+          ? window.MetalArmorSystem.decorateBodyColorsWithMetalArmor(bodyColors, wornItems)
+          : bodyColors;
+      }
       saveSelectPortraitGearSyncs++;
     } catch (error) {
       saveSelectPortraitGearSyncFailures++;
@@ -241,54 +336,77 @@
     return profile;
   }
 
-  function wrapSaveSelectPortraitRenderer(name) {
-    const original = window[name]; // Existing shared portrait renderer remains authoritative; save-select output is rendered off-DOM and copied into a normal image element.
-    if (typeof original !== 'function' || original.__hobunjiSaveSelectCanvasWrapped) return;
-    const wrapped = function (canvas, ...args) {
-      if (!canvas?.classList?.contains('sl-portrait-canvas')) return original.call(this, canvas, ...args);
+  async function renderSaveSelectPortrait(canvas, profile, options = {}) {
+    const renderer = window.renderPortraitProfile || window.renderProfile; // Resolve the live renderer at call time, after every startup module has installed its wrappers.
+    if (typeof renderer !== 'function' || !canvas || !profile) return false;
+    const frame = canvas.closest('.sl-char-portrait-wrap');
+    if (!frame) return renderer(canvas, profile, options);
 
-      const frame = canvas.closest('.sl-char-portrait-wrap');
-      if (!frame) return original.call(this, canvas, ...args);
-
-      canvas.style.setProperty('display', 'none', 'important'); // Never let the page-wide fullscreen canvas rule participate in save-card layout, even for one frame.
-      let image = frame.querySelector('.sl-portrait-image');
-      if (!image) {
-        image = document.createElement('img');
-        image.className = 'sl-portrait-image';
-        image.alt = '';
-        image.setAttribute('aria-hidden', 'true');
-        if (canvas.dataset.charId) image.dataset.charId = canvas.dataset.charId;
-        frame.appendChild(image);
-      }
-
-      const renderCanvas = document.createElement('canvas'); // Detached canvas is immune to document CSS while preserving the portrait renderer's canonical coordinate space.
-      renderCanvas.width = SAVE_PORTRAIT_BACKING_SIZE;
-      renderCanvas.height = SAVE_PORTRAIT_BACKING_SIZE;
-      saveSelectPortraitRenders++;
-
-      const profile = args[0];
-      return Promise.resolve(syncSaveSelectPortraitProfile(canvas, profile)).then(() => {
-        let result;
-        try {
-          result = original.call(this, renderCanvas, ...args);
-        } catch (error) {
-          return Promise.reject(error);
+    canvas.style.setProperty('display', 'none', 'important');
+    let image = frame.querySelector('.sl-portrait-image');
+    if (!image) {
+      image = document.createElement('img');
+      image.className = 'sl-portrait-image';
+      image.alt = '';
+      image.setAttribute('aria-hidden', 'true');
+      if (canvas.dataset.charId) image.dataset.charId = canvas.dataset.charId;
+      frame.appendChild(image);
+    }
+    const renderToken = {}; // Only the newest render for this card may publish pixels or diagnostics.
+    image.__savePortraitRenderToken = renderToken;
+    const renderCanvas = document.createElement('canvas'); // Render off-DOM at canonical resolution, then publish only after all motif raster jobs finish.
+    renderCanvas.width = SAVE_PORTRAIT_BACKING_SIZE;
+    renderCanvas.height = SAVE_PORTRAIT_BACKING_SIZE;
+    saveSelectPortraitRenders++;
+    const renderStarted = Date.now(); // Per-card cold-start wall time, available in mobile diagnostics.
+    const diagnostics = { sources: [], raster: [], weavingPriority: 3 }; // Save-card-only trace, not a gameplay-frame allocation.
+    await syncSaveSelectPortraitProfile(canvas, profile, diagnostics); // MUST happen before any weaving wrapper acquires a read/write gate.
+    if (!image.isConnected || image.__savePortraitRenderToken !== renderToken) return false; // Skip cards removed or superseded while gear was loading.
+    const weaving = window.ClothingWeavingSystem; // Explicit stable entry, not dependent on global wrapper installation order.
+    const descriptors = profile.bodyColors?.__hobunjiWovenClothing || [];
+    image.dataset.wovenDescriptors = String(descriptors.length); // Save-card diagnostics distinguish absent metadata from absent rasterization.
+    diagnostics.gearPreparationMs = Date.now() - renderStarted;
+    const renderOptions = { ...options, weavingPixelPriority: diagnostics.weavingPriority }; // Optional tracing is confined to this save-card render, not shared gameplay tint code.
+    if (diagnostics.mask && typeof window._imageForTint === 'function') {
+      const tintBase = options.imageForTint || window._imageForTint.__clothingWeavingOriginal || window._imageForTint; // Avoid nesting the compatibility resolver inside itself.
+      const seen = new Set(); // One entry per mask sprite and tint, including species variants.
+      renderOptions.imageForTint = (img, sourceKey, tint) => {
+        const key = String(sourceKey || '');
+        if (/\/masks\/|festivalmask_|hachutu_binding_mask/.test(key) && !seen.has(key)) {
+          seen.add(key);
+          diagnostics.raster.push({ key, tint: tint?.mode || null, rgb: tint?.rgb || null });
         }
-        return Promise.resolve(result).then(value => {
-          if (image.isConnected) image.src = renderCanvas.toDataURL('image/png');
-          return value;
-        });
-      });
-    };
-    Object.assign(wrapped, original);
-    wrapped.__hobunjiSaveSelectCanvasWrapped = true;
-    window[name] = wrapped;
+        return tintBase(img, sourceKey, tint);
+      };
+    }
+    const result = typeof weaving?.renderProfileWithWovenPatterns === 'function'
+      ? await weaving.renderProfileWithWovenPatterns(renderer, renderCanvas, profile, renderOptions)
+      : await renderer(renderCanvas, profile, renderOptions);
+    if (diagnostics.mask && window.location?.search?.includes('savePortraitDebug=1')) {
+      try { diagnostics.lastWeavingError = weaving?.debugSnapshot?.()?.lastError || null; } catch (_) { /* Diagnostics must not prevent a portrait from being published. */ }
+    }
+    diagnostics.renderMs = Date.now() - renderStarted - diagnostics.gearPreparationMs; // Includes gate wait, pattern raster and redraw.
+    if (image.isConnected && image.__savePortraitRenderToken === renderToken) {
+      image.src = renderCanvas.toDataURL('image/png');
+      diagnostics.totalMs = Date.now() - renderStarted;
+      image.dataset.maskTrace = JSON.stringify(diagnostics); // Existing save startup debug report can recover the actual mask's source/ink/raster trace.
+      if (window.location?.search?.includes('savePortraitDebug=1')) {
+        let detail = frame.parentElement?.querySelector('.sl-mask-debug-trace');
+        if (!detail && frame.parentElement) {
+          detail = document.createElement('pre');
+          detail.className = 'sl-mask-debug-trace';
+          detail.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px;text-align:left;max-width:320px;max-height:240px;overflow:auto';
+          frame.parentElement.appendChild(detail);
+        }
+        if (detail) detail.textContent = JSON.stringify(diagnostics, null, 2); // Opt-in screenshot-friendly diagnostics; no console needed.
+      }
+    }
+    return result;
   }
 
-  function installSaveSelectPortraitFix() {
-    wrapSaveSelectPortraitRenderer('renderPortraitProfile');
-    wrapSaveSelectPortraitRenderer('renderProfile');
-  }
+  // Only onboarding owns save-card calls. A global portrait wrapper can run inside
+  // a weaving read gate before its gear is synchronized, silently painting plain art.
+  window.HobunjiSaveSelectPortraits = Object.freeze({ render: renderSaveSelectPortrait });
 
   function localFolderLabel() {
     const localSave = window.LocalSaveFolder;
@@ -422,7 +540,6 @@
 
   function init() {
     installSaveSelectPortraitStyle();
-    installSaveSelectPortraitFix();
     refresh();
     const overlay = document.getElementById('ob-overlay');
     if (overlay) attachOverlayObserver(overlay);
@@ -464,6 +581,8 @@
             rendererCanvasConnected: !!canvas?.isConnected,
             rendererCanvasDisplay: canvas ? getComputedStyle(canvas).display : null,
             imageReady: !!image?.src,
+            wovenDescriptors: Number(image?.dataset?.wovenDescriptors) || 0, // Number of garment descriptors sent to the actual raster entry.
+            maskTrace: image?.dataset?.maskTrace ? JSON.parse(image.dataset.maskTrace) : null,
             imageLeft: imageRect ? Math.round(imageRect.left) : null,
             imageTop: imageRect ? Math.round(imageRect.top) : null,
             imageWidth: imageRect ? Math.round(imageRect.width) : null,
@@ -473,12 +592,14 @@
             frameWidth: Math.round(frameRect.width),
             frameHeight: Math.round(frameRect.height),
             wornClothing: Object.fromEntries(
-              Object.entries(character?.gearInventory?.clothing || {}).map(([slot, item]) => [
+              Object.entries(savedPortraitClothing(character?.gearInventory) || {}).map(([slot, item]) => [
                 slot,
                 item ? {
                   cosmeticId: item.cosmeticId || null,
                   colorA: item.colorA?.dyeId || item.colorA?.hex || null,
                   colorB: item.colorB?.dyeId || item.colorB?.hex || null,
+                  furTrimColorName: item.furTrimColorName || null, // Mobile diagnostics for natural trim and saved mask decoration.
+                  woven: !!item.weaving,
                 } : null,
               ])
             ),
