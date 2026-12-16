@@ -1117,7 +1117,7 @@ async function rebuildAvatar(speciesId, gender) {
   await attachPreviewLegs({ speciesId, gender, profile, frontCanvas, w, h, size });
   logDebug(`Avatar rebuilt: ${speciesId}/${gender} (prism ${w.toFixed(2)}x${h.toFixed(2)}, orbit ×${(() => { const a = window.HobunjiSpeciesPoseScale?.axesForPose?.(currentPoseOrbitScale, currentArmLength) || { x: currentPoseOrbitScale, y: 1, z: currentPoseOrbitScale }; return a.x === a.z && a.y === a.x ? a.x.toFixed(5) : `${a.x.toFixed(5)}/${a.y.toFixed(5)}/${a.z.toFixed(5)} (x/y/z)`; })()}, arm ${currentArmLength.toFixed(3)}, centroidY ${currentPoseCentroidY.toFixed(3)}, base at ${toolBase.position.x.toFixed(2)}/${baseAttachY.toFixed(2)}${toolMirrored ? ', mirrored' : ''})`);
   refreshPreviewDebug();
-  syncOrbitPercentDraftPanel(); // Recompute percentages against the newly built preview anatomy.
+  syncGripPercentControls(); // Recompute percentages against the newly built preview anatomy.
 }
 
 const SPECIES_LIST = [
@@ -1529,6 +1529,22 @@ window.HobunjiAttackEditorPoseState = Object.freeze({
   getPose(phase) {
     return ATTACK_POSE_PHASES.includes(phase) ? anim.poses[phase] || null : null;
   },
+  // Extensions must exchange authored data directly, not interpret the displayed
+  // percent controls as legacy units or invoke the user-facing rotation pivot.
+  writeLegacyPoseChannels(phase, channels) {
+    const pose = this.getPose(phase);
+    if (!pose || !channels) return false;
+    for (const key of ['x','y','z','pitch','yaw','roll','bodyYaw','scale','bodySink','flailLengthScale']) {
+      if (Number.isFinite(channels[key])) pose[key] = channels[key];
+    }
+    if (editPhase === phase) {
+      focusPreviewOnPhase(phase);
+      applyPoseToRig(pose);
+      syncPosePanelFromState(phase);
+    }
+    refreshJsonView();
+    return true;
+  },
   getShoulderAim(phase) {
     const raw = this.getPose(phase)?.shoulderAim;
     return raw && typeof raw === 'object' ? { ...raw } : null;
@@ -1723,7 +1739,7 @@ function renderActivePosePanel() {
       if (!Number.isFinite(v)) return;
       const pose = anim.poses[editPhase]; // Existing storage remains compatible during migration.
       const api = window.HobunjiSpeciesPoseScale;
-      const calibration = (f.translation || ['pitch','yaw','roll'].includes(f.key)) ? orbitDraftCalibration(false) : null;
+      const calibration = (f.translation || ['pitch','yaw','roll'].includes(f.key)) ? gripPercentCalibration() : null;
       const fixedGrip = calibration && api.legacyPoseToOrbitPercent(pose,calibration);
       if (f.translation) {
         if (fixedGrip) {
@@ -1845,7 +1861,7 @@ function syncPosePanelFromState(phase = editPhase) {
     slider.value = v;
     $(`pose_${f.key}_val`).textContent = f.angle ? `${v.toFixed(0)}°` : f.percent ? `${v.toFixed(1)}%` : v.toFixed(2);
   }
-  syncOrbitPercentDraftPanel(); // Gizmo edits and Undo/Redo update the percentage readback with the ordinary pose fields.
+  syncGripPercentControls(); // Gizmo edits and Undo/Redo update the percentage readback with the ordinary pose fields.
   const freeHand = anim.poses[editPhase].rightHand || {};
   const enabled = $('poseFreeRightHandEnabled');
   if (enabled) enabled.checked = freeHand.enabled === true;
@@ -3305,12 +3321,11 @@ $('scrub').addEventListener('input', () => {
 
 // ── Import / export ──────────────────────────────────────────────────────
 
-function orbitDraftCalibration(canonicalOnly = true) {
+function gripPercentCalibration() {
   // Use the *standing* raw anchor, not the current scrub/stance sink, and
   // capture the side actually being authored. Head and independent offhand
   // frames have different semantics and are deliberately not migrated here.
-  if (!avatarModel || (canonicalOnly && (currentSpeciesId !== 'mao-ao' || currentGender !== 'male')) ||
-      $('avatarSpecies').value !== currentSpeciesId || $('avatarGender').value !== currentGender ||
+  if (!avatarModel || $('avatarSpecies').value !== currentSpeciesId || $('avatarGender').value !== currentGender ||
       anim?.headRelative || offhandAuthoringBase) return null;
   const api = window.HobunjiSpeciesPoseScale;
   const rigY = Number(characterBodyScaleRoot.scale.y);
@@ -3318,18 +3333,17 @@ function orbitDraftCalibration(canonicalOnly = true) {
   const anchor = { x:toolBaseSideX(), y:toolBaseRestY/rigY, z:0 }; // The actual scanned male Mao'ao hand base, in the legacy pose frame.
   const grip = editorToolGrip(); // Same material grip as the existing weapon-scale pivot.
   if (!grip || ![grip.x,grip.y,grip.z].every(Number.isFinite)) return null;
-  const capture = canonicalOnly ? api?.captureLegacyMaoCalibration : api?.captureLegacyOrbitCalibration;
-  return capture?.(anchor, {
+  return api?.captureLegacyOrbitCalibration?.(anchor, {
     cx:0, cy:currentPoseCentroidY, cz:0, floorY:0, baseY:anchor.y,
     speciesId:currentSpeciesId, gender:currentGender, modelHeight:currentAvatarModelHeight,
     armLength:currentArmLength, poseOrbitScale:currentPoseOrbitScale,
   }, {x:grip.x,y:grip.y,z:grip.z}) || null;
 }
-function syncOrbitPercentDraftPanel() {
+function syncGripPercentControls() {
   const pose = anim?.poses?.[editPhase];
   if (!pose || !$('pose_x')) return;
   const api = window.HobunjiSpeciesPoseScale;
-  const calibration = orbitDraftCalibration(false);
+  const calibration = gripPercentCalibration();
   const percent = calibration && api.legacyPoseToOrbitPercent(pose,calibration);
   for (const axis of ['x','y','z']) {
     const slider = $('pose_'+axis), label = $('pose_'+axis+'_label');
@@ -3345,7 +3359,7 @@ function syncOrbitPercentDraftPanel() {
 }
 function refreshJsonView() {
   $('jsonView').value = JSON.stringify(exportAnimObject(), null, 2);
-  syncOrbitPercentDraftPanel();
+  syncGripPercentControls();
 }
 function exportAnimObject() {
   const exported = {
