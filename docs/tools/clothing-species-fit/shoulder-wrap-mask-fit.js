@@ -25,6 +25,7 @@
       '<div class="row"><label><input id="swmEditGate" type="checkbox" checked> Edit blue outline on workspace</label></div>'+
       '<div class="row"><label for="swmBrushMode">Brush</label><select id="swmBrushMode"><option value="erase">Erase</option><option value="restore">Restore generated outline</option></select><input id="swmBrushSize" aria-label="Brush radius" type="range" min="1" max="20" value="5"></div>'+
       '<div class="small">Blue outline = active boundary. Green arm line = fabric deformation; orange = stationary fabric (stencil). Erase the boundary section that should follow the arm line. Uncheck editing to use the cloth grid.</div>'+
+      '<div class="field"><label for="swmRadius">Influence radius (% of portrait width)</label><div class="row"><input id="swmRadius" type="range" min="2" max="100" step="1" value="35"><output id="swmRadiusValue">35%</output></div></div>'+
       '<div class="row"><label for="swmMotion">3D arm animation</label><select id="swmMotion"><option value="cycle">Cycle dance moves</option><option value="idle">Idle / pause</option><option value="raise-reach">Raise + reach</option><option value="tpose-jiggle">T-pose jiggle</option><option value="overhead-punch">Overhead punch</option><option value="sweep">Full angular sweep</option></select></div>'+
       '<div id="swmMotionStatus" class="small"></div><div id="swmFabricStatus" class="small"></div>'+
       '<div class="row"><button type="button" id="swmAllOn">Regenerate outline</button><button type="button" id="swmAllOff">Erase all</button><button type="button" id="swmNoGate">Use automatic outline</button></div></div>'+
@@ -209,6 +210,7 @@
       motionStart=performance.now();motionRig.setPoseProvider(motionOwner,driveDance);
     }else $('swmMotionStatus').textContent='Idle / waiting for 3D rig';
   }
+  $('swmRadius').oninput=()=>{const v=Number($('swmRadius').value);$('swmRadiusValue').textContent=v+'%';edit(f=>{f.influenceRadius=v/100;},true);};
   $('swmMotion').onchange=()=>{motionStart=performance.now();syncMotion();};
   new ResizeObserver(drawOutline).observe(stage);
   $('swmAllOn').onclick=()=>{if(baseBits){activeBits=baseBits.slice();updateBlue();commitOutline(activeBits);}};
@@ -248,6 +250,7 @@
     for(const el of host.querySelectorAll('input,button,select'))el.disabled=!initialized||(!usable&&!['swmShow','swmDownload','swmImport','swmRevert','swmFile','swmSave'].includes(el.id));
     $('swmKey').textContent=!g?'Pick an overwear piece.':usable?'Editing '+(key()||'')+(config.fits[key()]?'':current()?' (inherits '+String(g.id).toLowerCase()+')':' (automatic garment outline)'):g.label+' is not overwear: the wing mask only applies under overwear.';
     for(const [k,,,,,def] of SLIDERS){const v=f[k]??def;$('swm_'+k).value=v;$('swm_'+k+'Number').value=v;}
+    $('swmRadius').value=Math.round((f.influenceRadius??.35)*100);$('swmRadiusValue').textContent=$('swmRadius').value+'%';
     drawOutline();
     $('swmStatus').textContent=(M()?.previewShoulderWrapMask?'':'Runtime module not loaded yet (the 3D runtime loads it). ')+message;
   }
