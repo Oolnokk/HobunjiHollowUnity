@@ -184,20 +184,34 @@ assert.equal(G.cleanOutline([n*n,1]),null,'reject out-of-range runs');
 }
 assert.match(occ,/if\(sample\?\.hit!=null\)return sample\.hit;/,'outline overrides the obsolete angular gate');
 assert.match(panel,/delete f\.sectors/,'outline edit replaces legacy angle data');
-// Fabric displacement stays finite, anchored and independent of the opposing half.
+// An erased opening follows the arm line, with a pinned seam and strictly ordered
+// vertical columns. Both halves use the same canonical artwork coordinates.
 {
-  const move=(x,y,gx,gy,amount)=>G.fabricDisplacement(x,y,0,.2,.15,gx,gy,1,1,amount,{});
-  const pinned=move(0,.15,.3,.5,1);assert.equal(pinned.x,0);assert.equal(pinned.y,0);
-  const idle=move(.23,.15,.3,.5,0);assert.equal(idle.x,0);assert.equal(idle.y,0);
-  const up=move(.24,.12,.25,.5,1);assert(up.y>0,'raised arm lifts fabric');
-  const down=move(.24,.12,.25,-.2,1);assert(down.y<0,'lower arm gathers fabric downward');
-  const half=move(.24,.12,.25,.5,.5);assert(Math.abs(half.y-up.y/2)<1e-10,'contact amount blends continuously');
-  const distant=move(.5,-.5,.25,.5,1);assert.equal(distant.x,0);assert.equal(distant.y,0);
-  for(let i=0;i<360;i++){
-    const a=i*Math.PI/180,d=move(.25,.18,.2+.3*Math.sin(a),.15+.3*Math.cos(a),1);
-    assert(Number.isFinite(d.x)&&Number.isFinite(d.y)&&Math.hypot(d.x,d.y)<.3);
+  const original=new Uint8Array(G.OUTLINE_SIZE**2),retained=original.slice();
+  for(let x=130;x<=165;x++)original[125*G.OUTLINE_SIZE+x]=1;
+  const openings=G.erasedOutlineProfiles(original,retained);
+  assert.equal(openings[0],null);
+  const gap=openings[1],u=.75,x=u-.5,y=.5-G.openingY(gap,u);
+  const move=(x,y,gx,gy,amount,flip=false)=>G.fabricDisplacement(x,y,0,flip?-.2:.2,.15,gx,gy,1,1,amount,{},gap,flip);
+  assert.equal(move(0,.15,.4,.15,1).y,0,'center seam pinned');
+  assert.equal(move(x,y,.4,.15,0).y,0,'inactive fabric is rest geometry');
+  assert(Math.abs(y+move(x,y,.4,.15,1).y-.15)<1e-6,'horizontal arm aligns erased edge with shoulder');
+  assert(Math.abs(y+move(-x,y,-.4,.15,1,true).y-.15)<1e-6,'flipped portrait aligns the same opening');
+  assert(move(x,y,.4,.4,1).y>move(x,y,.4,.15,1).y,'raised arm lifts the opening');
+  assert(move(x,y,.4,-.15,1).y<move(x,y,.4,.15,1).y,'lowered arm lowers the opening');
+  for(let a=0;a<360;a+=5){
+    const angle=a*Math.PI/180,gx=.2+.35*Math.cos(angle),gy=.15+.35*Math.sin(angle);
+    for(let c=0;c<=24;c++){
+      const x=c/48;let prev=-Infinity;
+      for(let row=0;row<=40;row++){
+        const y=-.5+row/40,d=move(x,y,gx,gy,1),mapped=y+d.y;
+        assert.equal(d.x,0);assert(Number.isFinite(mapped)&&mapped>prev,'no inverted or collapsed triangles');
+        prev=mapped;
+      }
+    }
   }
 }
-assert.match(occ,/if\(fabric\?\.active\)\{fabric\.update\(renderer\);return;\}/,'split garment replaces the wing stencil');
+assert.match(occ,/const draws=splitFabric\?fabric\.stencilDraws/,'stationary actual fabric participates in stencil');
+assert.match(occ,/amounts\[rec\.side\]>0/,'moving half never stamps');
 assert.match(occ,/makeLayer\('left',0,1\).*makeLayer\('right',1,1\).*makeLayer\('foreground',null,2\)/,'independent garment halves and original foreground depth');
 console.log('portrait shrinkwrap ok');
