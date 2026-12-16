@@ -112,14 +112,35 @@ assert.doesNotMatch(heldActions, /_sharedHeldActionPoseBridge|installCounterShie
 console.log('attack animation editor unified workflow regression: ok');
 
 
+// A rotation gizmo drag must preserve the requested translation even when
+// the displayed point has been constrained; reuse the same channel adapter.
+{
+  const begin=editor.indexOf('function applyHandRelativeRotation(');
+  const end=editor.indexOf('function setGizmoMode(',begin);
+  assert(begin>=0&&end>begin);
+  const run=new Function('assert',editor.slice(begin,end)+'\n'+[
+    'const calibration={}; let calls=[];',
+    'const window={HobunjiSpeciesPoseScale:{editGripPercentChannel:(p,c,a,v)=>{assert.strictEqual(c,calibration);calls.push(a);return {...p,[a]:v};}}};',
+    'const gripPercentCalibration=()=>calibration;',
+    'const p={x:100,y:-100,z:80,gripYPercent:-100,pitch:0,yaw:0,roll:0};',
+    'assert(applyHandRelativeRotation(p,{pitch:12,yaw:34,roll:56}));',
+    'assert.deepStrictEqual(calls,["pitch","yaw","roll"]);',
+    'assert.deepStrictEqual(p,{x:100,y:-100,z:80,gripYPercent:-100,pitch:12,yaw:34,roll:56});'
+  ].join('\n'));
+  run(assert);
+  assert.match(editor,/readHandRelativeHolderPose\(p, toolHolder, gizmoMode === 'rotate'\)/);
+}
+
 // The first neck-control sync renders debug text before constructing animation
 // state. Execute the real debug function in that startup state, then in Heavy
 // and non-Heavy modes. Parse checks alone cannot catch temporal dead zones.
 {
-  const declarations = editor.match(/let anim = null;[^\n]*\nlet currentActionId = null;[^\n]*/);
+  const declarations = editor.match(/let anim = null;[^\n]*\nlet currentActionId = null;[^\n]*\nlet toolHolder = null;[^\n]*/);
   assert(declarations, 'startup diagnostics have initialized nullable state');
   const firstSync = editor.indexOf('\nsyncNeckPreviewControls();');
   assert(firstSync > declarations.index && firstSync < editor.indexOf('\nanim = {'), 'fixture exercises the actual early startup order');
+  const holderInit = editor.indexOf('\ntoolHolder = new THREE.Object3D();');
+  assert(holderInit > firstSync, 'first neck sync must exercise the pre-holder state');
   const start = editor.indexOf('function shoulderRestPreviewSnapshot()');
   const end = editor.indexOf('function syncNeckPreviewControls()', start);
   assert(start >= 0 && end > start, 'production debug functions exist');
@@ -127,17 +148,19 @@ console.log('attack animation editor unified workflow regression: ok');
   const run = new Function('assert', declarations[0] + '\n' + debugSource + '\n' + [
     'let output = "";',
     'let lastGripReauthorReport = null;', // The migration diagnostic exists before the first neck sync.
-    'const window = {SharedAttackPose:{shoulderRestSnapshot:()=>({bakes:1,lastOffset:.2})}};',
+    'const position = {}; let reachCalls = 0;',
+    'const window = {SharedAttackPose:{shoulderRestSnapshot:()=>({bakes:1,lastOffset:.2})},HobunjiSpeciesPoseScale:{gripReachDebugFor:p=>{assert.strictEqual(p,position);reachCalls++;return {primary:{side:"right",source:"fixture",requestedLength:.4,armLength:.2,resolvedLength:.2,clamped:true}};}}};',
     'const $ = () => ({checked:false,textContent:"idle"});',
     'const setDebug = value => {output=value;};',
     'const neckPreviewWeightStrength=1,neckPreviewRadiusFrac=.3,neckWeightSummary="pending",headSkinVertexCount=0;',
     'const currentSpeciesId="mao-ao",currentGender="male",currentAvatarModelHeight=.9,currentArmLength=.558;',
     'const lastAuthoredPose={x:0,y:0,z:0},lastRawRigPose=lastAuthoredPose,lastScaledRigPose=lastAuthoredPose,lastScaledWorldPose=lastAuthoredPose;',
-    'refreshPreviewDebug(); assert.match(output,/Shoulder rest: off/); assert.match(output,/Grip keyframe reauthor: waiting/);',
+    'refreshPreviewDebug(); assert.match(output,/Shoulder rest: off/); assert.match(output,/Grip keyframe reauthor: waiting/); assert.match(output,/Grip reach: waiting for weapon holder/); assert.strictEqual(reachCalls,0);',
+    'toolHolder={position}; refreshPreviewDebug(); assert.match(output,/200.0%.*constrained/); assert.strictEqual(reachCalls,1);',
     'lastGripReauthorReport={action:"fixture",changed:[]}; refreshPreviewDebug(); assert.match(output,/fixture/);',
     'currentActionId="heavy_idle"; refreshPreviewDebug(); assert.match(output,/Shoulder rest: off/);',
     'anim={poses:{neutral:{shoulderRested:true}},headRelative:false}; refreshPreviewDebug(); assert.match(output,/"bakes":1/);',
-    'anim.headRelative=true; refreshPreviewDebug(); assert.match(output,/Shoulder rest: off/);',
+    'anim.headRelative=true; const callsBeforeMouth=reachCalls; refreshPreviewDebug(); assert.match(output,/Shoulder rest: off/); assert.match(output,/Grip reach: mouth-relative pose/); assert.strictEqual(reachCalls,callsBeforeMouth);',
     'anim.headRelative=false;currentActionId="light_idle";refreshPreviewDebug();assert.match(output,/Shoulder rest: off/);',
     'const SharedAttackPose=window.SharedAttackPose; // Still in its TDZ during all previous calls.'
   ].join('\n'));

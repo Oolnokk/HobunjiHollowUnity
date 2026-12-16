@@ -395,7 +395,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/portrait-torso-wrap.js?v=20261216torsoWrap1"></script>
 <script src="../../js/portrait-shrinkwrap.js?v=20261216shrinkwrap1"></script>
 <script src="../../js/png-plane-avatar.js?v=20261216hdd5aff3"></script>
-<script src="../../js/species-pose-scaling.js?v=20261215gripRuntime8"></script>
+<script src="../../js/species-pose-scaling.js?v=20261216h9eb4234"></script>
 <script src="../../js/character-dimensions.js?v=20261126neckAudit2"></script>
 <!-- Feet + pants for the preview: the SAME procedural leg handle and pants garment the game uses, so body sink bends the real legs. -->
 <script src="../../js/leg-bones.js?v=20261013hb53d07e"></script>
@@ -567,6 +567,7 @@ let lastScaledWorldPose = { x: 0, y: 0, z: 0 }; // Debug copy of the same final 
 let avatarModel = null;
 let anim = null; // Early neck/debug initialization can run before authored animation data is ready.
 let currentActionId = null; // Shared by early diagnostics and later action selection.
+let toolHolder = null; // Early neck/debug startup can run before the weapon holder is constructed.
 let handCalibrationPresentationActive = false; // Dedicated hand-calibration tab hides every animation/tool visual while the neutral GLB↔paper workflow is active.
 let neckPreviewWeightStrength = 1; // Multiplies the mesh rotation weights in applyPreviewNeckWeights; does not change the neck angle.
 // Rotation tests are transient view state: never written to the animation, history, or statue.
@@ -998,7 +999,14 @@ function refreshPreviewDebug() {
   setDebug([
     'Hobunji Attack Animation Editor',
     (()=>{const s=window.HeldGroundPose?.snapshot?.()||{};return 'Ground fit: '+s.reason+(s.assemblyDetail?' ('+s.assemblyDetail+')':'')+'\n  Band shortening: '+(100*(s.shortening||0)).toFixed(1)+'% · rotation: '+(s.angleDeg||0).toFixed(2)+'° · haft Y: '+String(s.originalMinY??'—')+' → '+String(s.finalMinY??'—')+'\n  Light full-weapon Y: '+String(s.lightOriginalMinY??'—')+' → '+String(s.lightFittedMinY??'—')+(s.dual?'\n  Right: '+JSON.stringify(s.dual.right)+'\n  Left: '+JSON.stringify(s.dual.left):'');})(),
-    'Latest: flail heads use locomotion, or the last strike-return tip velocity when stationary; scrubbing replays from a clean head state.',
+    'Latest: grip positions are limited by the owning arm’s measured reach, without changing authored percentages.',
+    (() => {
+      if (anim?.headRelative) return 'Grip reach: mouth-relative pose (not constrained)';
+      if (!toolHolder) return 'Grip reach: waiting for weapon holder';
+      const d=window.HobunjiSpeciesPoseScale?.gripReachDebugFor?.(toolHolder.position);
+      const line=p=>p? p.side+' '+p.source+' · requested '+p.requestedLength.toFixed(4)+' / '+p.armLength.toFixed(4)+' ('+(100*p.requestedLength/p.armLength).toFixed(1)+'%) → '+p.resolvedLength.toFixed(4)+(p.clamped?' · constrained':' · within reach'):'waiting for normalized grip';
+      return 'Grip reach: '+line(d?.primary)+(d?.counterpart?'\n  Independent grip: '+line(d.counterpart):'');
+    })(),
     (()=>{const h=window.HobunjiWeaponSpriteAssemblies?.debugSnapshot?.().find(e=>e.attached&&e.idleHead)?.idleHead;return h?'Flail idle head: '+h.source+' · yaw '+((h.yaw||0)*180/Math.PI).toFixed(1)+'° · displayed '+((h.renderedYaw||0)*180/Math.PI).toFixed(1)+'° · lean '+(Math.hypot(h.leanX,h.leanZ)*180/Math.PI).toFixed(1)+'°':'Flail idle head: select a flail';})(),
     (() => { const physics = window.HobunjiWeaponSpriteAssemblies?.debugSnapshot().find(entry => entry.physics)?.physics; return physics ? `Flail physics: ${physics.model} · lever ${physics.length.toFixed(3)} · angular velocity [${physics.angularVelocity.map(value => value.toFixed(2)).join(', ')}] rad/s · gravity ${physics.gravity}` : 'Flail physics: select a flail preview to inspect'; })(),
     'Rotation preview: ' + $('rotationPreviewStatus').textContent,
@@ -1213,7 +1221,7 @@ trackedAvatarRebuild($('avatarSpecies').value, $('avatarGender').value)
   .catch(e => logDebug('Avatar rebuild failed: ' + e.message));
 
 // toolHolder is what the authored pose (pos+pitch+yaw+roll) actually drives.
-const toolHolder = new THREE.Object3D();
+toolHolder = new THREE.Object3D();
 toolBase.add(toolHolder);
 
 // ── 3D translate/rotate gizmo ──────────────────────────────────────────────
@@ -1336,23 +1344,25 @@ transformControls.addEventListener('objectChange', () => {
     refreshJsonView();
     return;
   }
-  readHandRelativeHolderPose(p, toolHolder);
+  readHandRelativeHolderPose(p, toolHolder, gizmoMode === 'rotate');
   syncPosePanelFromState(editPhase);
   refreshJsonView();
 });
 
 // The hand-space inverse is shared by the gizmo and origin switching.
-function readHandRelativeHolderPose(p, holder) {
+function readHandRelativeHolderPose(p, holder, preserveGrip = false) {
+  const e = new THREE.Euler().setFromQuaternion(holder.quaternion, 'YXZ'); // Inverse of qYaw*qPitch*qRoll.
+  const angles = {pitch:THREE.MathUtils.radToDeg(e.x),yaw:THREE.MathUtils.radToDeg(e.y),roll:THREE.MathUtils.radToDeg(e.z)};
+  // The reach clamp is not invertible. A rotation-only drag must retain the
+  // requested canonical grip, not replace it with the displayed constrained point.
+  if (preserveGrip && applyHandRelativeRotation(p, angles)) return;
   // Undo the grip-scale pivot without mutating the holder.
   const rawBaseY = editorUnscaledToolBaseY(); // Use the inverse of the same floor-relative frame that gameplay uses.
   poseOrbitScratch.copy(holder.position);
   const grip = editorToolGrip(); // The same holder-space pivot used by the forward transform.
   if (grip) poseOrbitScratch.add(poseWorldDebugScratch.set(grip.x, grip.y, grip.z).multiplyScalar(holder.scale.x - 1).applyQuaternion(holder.quaternion));
   poseOrbitScratch.add(toolBase.position);
-  const e = new THREE.Euler().setFromQuaternion(holder.quaternion, 'YXZ'); // Inverse of qYaw*qPitch*qRoll.
-  p.pitch = THREE.MathUtils.radToDeg(e.x);
-  p.yaw = THREE.MathUtils.radToDeg(e.y);
-  p.roll = THREE.MathUtils.radToDeg(e.z);
+  Object.assign(p,angles);
   const canonical=window.HobunjiSpeciesPoseScale?.readCanonicalGripPose?.(poseOrbitScratch,p,editorGripOrbitOptions(p));
   if(canonical){delete p.gripYPercent;Object.assign(p,canonical);return;}
   window.HobunjiSpeciesPoseScale?.untransformPosePoint?.(poseOrbitScratch, {
@@ -1367,6 +1377,17 @@ function readHandRelativeHolderPose(p, holder) {
   p.x = poseOrbitScratch.x;
   p.y = poseOrbitScratch.y;
   p.z = poseOrbitScratch.z;
+}
+function applyHandRelativeRotation(p, angles) {
+  const api = window.HobunjiSpeciesPoseScale, calibration = gripPercentCalibration();
+  if (!calibration || !api?.editGripPercentChannel) return false;
+  let edited = p; // Same rotation adapter as numeric pose controls; do not mutate on partial failure.
+  for (const axis of ['pitch','yaw','roll']) {
+    edited = api.editGripPercentChannel(edited,calibration,axis,angles[axis]);
+    if (!edited) return false;
+  }
+  Object.assign(p,edited);
+  return true;
 }
 function setGizmoMode(mode, target = 'tool') {
   gizmoMode = mode;
@@ -2699,6 +2720,7 @@ function applyPoseToRig(pose) {
   poseOrbitScratch.set(toolBase.position.x + lastAuthoredPose.x, rawBaseY + lastAuthoredPose.y, toolBase.position.z + lastAuthoredPose.z); // Raw hand anchor plus authored displacement.
   lastRawRigPose.x = poseOrbitScratch.x; lastRawRigPose.y = poseOrbitScratch.y; lastRawRigPose.z = poseOrbitScratch.z;
   if (anim.headRelative && SharedAttackPose.headFrame(editorHeadFrame, avatarModel)) {
+    window.HobunjiSpeciesPoseScale?.clearGripProjection?.(toolHolder.position);
     // Head-anchored: the tool's aperture mates with the species mouth point; the head alone supplies rotation and scale.
     SharedAttackPose.placeAtMouth(toolHolder, editorHeadFrame, pose, safeNum(anim.poses.neutral.scale, 1), editorToolAperture(), toolBase);
     toolHolder.updateWorldMatrix?.(true, false);
@@ -2709,7 +2731,8 @@ function applyPoseToRig(pose) {
     return;
   }
   const gripScaler=window.HobunjiSpeciesPoseScale;
-  if(!gripScaler?.projectGripPose?.(poseOrbitScratch,{...editorGripOrbitOptions(pose),gripHolderPosition:toolHolder.position,gripSpace:rig}))
+  if(!gripScaler?.projectGripPose?.(poseOrbitScratch,{...editorGripOrbitOptions(pose),gripHolderPosition:toolHolder.position,gripSpace:rig,
+    gripRig:avatarModel?.userData?.proceduralHandRig}))
     gripScaler?.transformPosePoint?.(poseOrbitScratch, {
     cx: 0, cy: currentPoseCentroidY, cz: 0, floorY: 0, baseY: editorUnscaledToolBaseY(),
     speciesId: currentSpeciesId, gender: currentGender,
@@ -3499,6 +3522,7 @@ function editorGripOrbitOptions(pose, sink=appliedWorldSink) {
   return {cx:0,cy:currentPoseCentroidY-sink,cz:0,floorY:-sink,baseY:toolBaseRestY/(characterBodyScaleRoot.scale.y||1)-sink,
     speciesId:currentSpeciesId,gender:currentGender,modelHeight:currentAvatarModelHeight,
     armLength:currentArmLength,poseOrbitScale:currentPoseOrbitScale,
+    gripAvatar:avatarModel, // Both normal and ground-reference samples use the built actor's anatomical anchors.
     gripPose:pose,gripToolKey:currentToolKey,gripContext:window.HobunjiHandToolGrips?.currentGripContext?.()||'melee',
     gripMirrorBlend:toolMirrored?-1:1,gripOffhand:offhandAuthoringBase};
 }

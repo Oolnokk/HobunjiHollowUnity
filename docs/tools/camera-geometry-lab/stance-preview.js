@@ -32,6 +32,8 @@
     let stance='free',tool='hatchet',neckBaseYaw=0,neckBase=null,identity=null,gripState=null,actorRecord=null;
     const uprightView=new THREE.Quaternion(); // Scratch for isolating world-up from the lab's virtual camera orbit.
     const point=new THREE.Vector3(),sample=shared.createSample(); // Scratch shared across pose changes.
+    const poseFrameCache={}; // Reuse the bound avatar's anatomical frame while a swing loops.
+    const gripKeyframeCache={}; // Same canonical endpoint cache as the combat swing sampler.
     const timeline={totalS:1,wf:SWING_WF,sf:SWING_SF,hf:.5}; // Swing timing per cycle length (shared.swingTimeline).
     let cycle='off',cycleStart=performance.now(),pinnedProgress=null,baked=null,bakedKey='',lastStep=-1;
     function say(message){if(status.textContent!==message)status.textContent=message;}
@@ -48,6 +50,7 @@
     }
     function clearClaims(){
       if(!model)return;
+      scale.clearGripProjection(holder.position);
       const data=model.userData;
       if(data.proceduralHandToolHolder===holder){
         // Release actor-keyed resources before removing the holder claim.
@@ -135,7 +138,20 @@
         const fields=['x','y','z','pitch','yaw','roll','bodyYaw']; // Required authored pose channels.
         if(data.kind!=='hobunji_weapon_idle_stances'||!Object.keys(STANCES).filter(k=>k!=='free').every(k=>fields.every(f=>Number.isFinite(data.stances?.[k]?.[f]))))throw Error('Incomplete authored stance config');
         config=data.stances;dirty=true;stanceSelect.disabled=false;say('Free hands — authored stances ready.');
+        // A still stance may have rendered while the shared reference portrait was loading.
+        scale.ensureCanonicalGripFrame()?.then(ready=>{if(ready)dirty=true;});
       }catch(e){say('Stance config failed: '+String(e?.message||e));stanceSelect.disabled=true;}
+    }
+    function placeHolder(data,baseX,baseY,height){
+      point.set(baseX+sample.x,baseY+sample.y,sample.z);
+      scale.transformPosePoint(point,{cx:0,cy:Number(data.poseCentroidY??height/2),cz:0,floorY:0,baseY,
+        speciesId:identity.speciesId,gender:identity.gender,rigScaleX:body.scale.x,rigScaleY:body.scale.y,modelHeight:height,
+        armLength:Number(data.armLength)||.558,poseOrbitScale:data.poseOrbitAxes??data.poseOrbitScale,
+        // Match gameplay anatomy. View-angle offsets are applied later by the wing rig,
+        // so orbiting the lab camera never moves the weapon or its independent counterpart.
+        gripAvatar:model,gripHolderPosition:holder.position,gripSpace:frame,
+        gripPose:sample,gripToolKey:tool,gripContext:'melee'},poseFrameCache);
+      holder.position.copy(point);holder.rotation.set(sample.pitchRad,sample.yawRad,sample.rollRad,'YXZ');holder.scale.setScalar(sample.scale);
     }
     function update(){
       const now=performance.now();
@@ -162,12 +178,9 @@
       if(neckBase)neckBase.rotation.y=neckBaseYaw-sample.bodyYawRad;
       const height=Number(data.portraitModelHeight)||.9,baseY=Number.isFinite(data.handAttachY)?data.handAttachY:height/2;
       const baseX=(Number.isFinite(data.handAttachX)?data.handAttachX:-(Number(data.portraitModelWidth)||height)/2)*body.scale.x;
-      point.set(baseX+sample.x,baseY+sample.y,sample.z);
-      scale.transformPosePoint(point,{cx:0,cy:Number(data.poseCentroidY??height/2),cz:0,floorY:0,baseY,
-        speciesId:identity.speciesId,gender:identity.gender,rigScaleX:body.scale.x,rigScaleY:body.scale.y,modelHeight:height,
-        armLength:Number(data.armLength)||.558,poseOrbitScale:data.poseOrbitAxes??data.poseOrbitScale,
-        gripPose:sample,gripToolKey:tool,gripContext:'melee'});
-      holder.position.copy(point);holder.rotation.set(sample.pitchRad,sample.yawRad,sample.rollRad,'YXZ');holder.scale.setScalar(sample.scale);
+      if(authored.gripPercent)Object.assign(sample.gripPercent||={},authored.gripPercent);
+      else delete sample.gripPercent; // Replace any canonical sample from the preceding swing.
+      placeHolder(data,baseX,baseY,height);
       const plane=weapon.userData.toolPlane;plane.rotation.z=0;
       if(authored.worldUpright){
         // View-group rotation is a camera surrogate, not an actor lean.
@@ -206,12 +219,9 @@
       if(neckBase)neckBase.rotation.y=neckBaseYaw-sample.bodyYawRad;
       const height=Number(data.portraitModelHeight)||.9,baseY=Number.isFinite(data.handAttachY)?data.handAttachY:height/2;
       const baseX=(Number.isFinite(data.handAttachX)?data.handAttachX:-(Number(data.portraitModelWidth)||height)/2)*body.scale.x;
-      point.set(baseX+sample.x,baseY+sample.y,sample.z);
-      scale.transformPosePoint(point,{cx:0,cy:Number(data.poseCentroidY??height/2),cz:0,floorY:0,baseY,
-        speciesId:identity.speciesId,gender:identity.gender,rigScaleX:body.scale.x,rigScaleY:body.scale.y,modelHeight:height,
-        armLength:Number(data.armLength)||.558,poseOrbitScale:data.poseOrbitAxes??data.poseOrbitScale,
-        gripPose:sample,gripToolKey:tool,gripContext:'melee'}); // Same normalized grip placement as the still stance.
-      holder.position.copy(point);holder.rotation.set(sample.pitchRad,sample.yawRad,sample.rollRad,'YXZ');holder.scale.setScalar(sample.scale);
+      scale.sampleGripKeyframes(sample,baked,shared.STYLE_NEUTRAL_POSE[anim],p,timeline.wf,timeline.sf,timeline.hf,'attack',
+        {toolKey:tool,context:'melee',sign:baked.effectiveSign,power:1,preserveNeutral:baked.neutralMirrorSign!=null},gripKeyframeCache);
+      placeHolder(data,baseX,baseY,height);
       weapon.userData.toolPlane.rotation.z=0;
       shared.anchorScaleAtPoint(holder,grips.primaryGripHolderPointForTool(tool,'melee',identity),sample.scale);
       // Shoulder rest is an idle-only placement; a swing leaves it, as in game.
@@ -221,7 +231,7 @@
       data.proceduralHandToolHolder=holder;data.proceduralHandToolKey=tool;
       data.proceduralHandGripContext='melee';data.proceduralHandAnimationGrip=gripState;
       data.proceduralHandPreviewStance=authored;
-      global.HobunjiDualWieldWeaponVisuals?.setCarriedPose?.(authored,actorRecord);
+      global.HobunjiDualWieldWeaponVisuals?.setCarriedSample?.(sample,actorRecord);
       holder.visible=true;weapon.visible=!hideWeapon.checked;frame.updateWorldMatrix(true,false);holder.updateWorldMatrix(false,true);
       dirty=true; // Returning to a still stance re-samples it.
     }

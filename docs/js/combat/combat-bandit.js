@@ -3647,6 +3647,7 @@
         cx: group.position.x, cy: floorY + Number(avatarRef?.poseCentroidY ?? group.userData?.poseCentroidY ?? poseModelHeight / 2), cz: group.position.z, floorY, baseY,
         speciesId, gender, modelHeight:poseModelHeight, rigScaleY,
         armLength, poseOrbitScale, yawRad: poseYawRad,
+        gripAvatar:avatarRef.handRigAvatarRoot, // Includes instance-specific shoulders and arm lengths.
         gripPose,gripToolKey,gripContext:'melee',
         orbitOffset: window.HobunjiCharacterSpine?.orbitOffsetWorld(avatarRef.spine, avatarRef.rigScale?.x, rigScaleY) || null, // Hunched enemies swing about their curled shoulders: down, forward and sideways.
       }, poseFrame);

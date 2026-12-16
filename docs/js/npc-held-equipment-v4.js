@@ -250,6 +250,7 @@
           speciesId, gender, modelHeight, armLength, poseOrbitScale, yawRad: poseYawRad,
           rigScaleX: sourceParent.localToWorld(bag.unitX.set(1,0,0)).sub(floorWorld).length(),
           rigScaleY: sourceParent.localToWorld(bag.unitY.set(0,1,0)).y-floorWorld.y,
+          gripAvatar:avatar, // Use this walker's built shoulder anchors and individual reach.
           gripPose: pose, gripToolKey, gripContext:'melee', gripScale, gripHolderPosition:holder.position,
           gripTargetPose: separatedBodyYaw ? pose : {...pose, yaw:(Number(pose.yaw)||0)+(Number(pose.bodyYaw)||0)},
           orbitOffset: spine ? window.HobunjiCharacterSpine?.orbitOffsetWorld(spine, sourceParent.localToWorld(bag.unitX.set(1,0,0)).sub(floorWorld).length(), sourceParent.localToWorld(bag.unitY.set(0,1,0)).y-floorWorld.y)||null:null,
