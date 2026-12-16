@@ -126,13 +126,15 @@ console.log('attack animation editor unified workflow regression: ok');
   const debugSource = editor.slice(start,end);
   const run = new Function('assert', declarations[0] + '\n' + debugSource + '\n' + [
     'let output = "";',
+    'let lastGripReauthorReport = null;', // The migration diagnostic exists before the first neck sync.
     'const window = {SharedAttackPose:{shoulderRestSnapshot:()=>({bakes:1,lastOffset:.2})}};',
     'const $ = () => ({checked:false,textContent:"idle"});',
     'const setDebug = value => {output=value;};',
     'const neckPreviewWeightStrength=1,neckPreviewRadiusFrac=.3,neckWeightSummary="pending",headSkinVertexCount=0;',
     'const currentSpeciesId="mao-ao",currentGender="male",currentAvatarModelHeight=.9,currentArmLength=.558;',
     'const lastAuthoredPose={x:0,y:0,z:0},lastRawRigPose=lastAuthoredPose,lastScaledRigPose=lastAuthoredPose,lastScaledWorldPose=lastAuthoredPose;',
-    'refreshPreviewDebug(); assert.match(output,/Shoulder rest: off/);',
+    'refreshPreviewDebug(); assert.match(output,/Shoulder rest: off/); assert.match(output,/Grip keyframe reauthor: waiting/);',
+    'lastGripReauthorReport={action:"fixture",changed:[]}; refreshPreviewDebug(); assert.match(output,/fixture/);',
     'currentActionId="heavy_idle"; refreshPreviewDebug(); assert.match(output,/Shoulder rest: off/);',
     'anim={poses:{neutral:{shoulderRested:true}},headRelative:false}; refreshPreviewDebug(); assert.match(output,/"bakes":1/);',
     'anim.headRelative=true; refreshPreviewDebug(); assert.match(output,/Shoulder rest: off/);',

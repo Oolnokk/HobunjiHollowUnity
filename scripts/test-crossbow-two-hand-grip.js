@@ -133,7 +133,7 @@ const rangedSource = read('docs/js/combat/ranged-weapons.js');
 const defaultPose = (x,y,z,pitch,yaw,bodyYaw,roll) => ({x,y,z,pitch,yaw,bodyYaw,roll});
 const nodes = new Map();
 function node(id) {
-  if (!nodes.has(id)) nodes.set(id, { id, value: '', checked: false, style: {}, addEventListener() {}, closest() { return card; } });
+  if (!nodes.has(id)) nodes.set(id, { id, value: '', checked: false, style: {}, children:[], addEventListener() {}, closest() { return card; }, append(...children){this.children.push(...children);} });
   return nodes.get(id);
 }
 const card = { appendChild() {}, insertBefore() {} };
@@ -147,6 +147,7 @@ window.HobunjiAttackEditorPoseState = {
 vm.runInContext(read('docs/js/attack-editor-hand-shoulder-controls.js'), vm.createContext({ window, document: doc, requestAnimationFrame() {} }));
 const editorControls = window.HobunjiAttackEditorHandShoulderControls;
 assert.ok(editorControls, 'real editor adapter loaded');
+assert.equal(node('poseHandFollowMount').children.length,2,'pose-specific hand follow and preview controls share the new pose mount');
 // Execute the actual runtime config constructor and the editor's template/selection
 // code, not just a literal Neutral pose or isolated checkbox assignment.
 const configSource = rangedSource.slice(rangedSource.indexOf('const AUTHORED_FIRE_POSE'), rangedSource.indexOf('  function init(injectedDeps)'));
@@ -174,7 +175,8 @@ const editorHarness = new Function('window','TOOL_PRESETS','defaultPose','$','se
     updateTimelineSegments=()=>{},syncPosePanelFromState=()=>{},setToolSprite=()=>Promise.resolve(),
     updateTimelineMarker=()=>{},refreshJsonView=()=>{},logDebug=()=>{},applyRuntimeTimingForAction=()=>{},
     renderStatFields=()=>{},updateHitboxWedge=()=>{},selectEditPhase=()=>{};
-  let toolMirrored=false;
+  let toolMirrored=false, pendingGripReauthor=null; // The fixture has no measured avatar; the geometry-dependent endpoint pass is covered by its own tests.
+  const queueGripReauthor=()=>{};
   ${recoverySource}
   ${templateSource}
   ${applySource}
