@@ -3,8 +3,8 @@
 // The game cuts kenkari / rakakoan wings (js/overwear-hand-occlusion.js) with the Rugged Poncho's
 // shoulder-wrap sprite, mirrored onto the other shoulder, whenever overwear is worn. Each overwear piece
 // sits on the shoulders differently, so here the selected piece gets its own offset / scale / skew /
-// rotation of that mask, plus a pie of grip directions (the portrait's side view: 0° down, 90° forward,
-// 180° up, 270° back) in which the mask applies. Saved as config/overwear-shoulder-wrap-fit.json, or to
+// rotation of that mask, plus a pie on the right shoulder of the front artwork (0° down, 90° right,
+// 180° up, 270° left) in which the mask applies. Saved as config/overwear-shoulder-wrap-fit.json, or to
 // the browser's local database for the game (Database Source: Local).
 //
 // Loaded by loader.js after the core editor; talks to it only through window.ClothingSpeciesFitTool.
@@ -24,13 +24,15 @@
   if(!anchor)return;
   const host=document.createElement('section');host.id='shoulderWrapMaskSection';
   host.innerHTML='<h2>Wing mask: shoulder wrap</h2>'+
-    '<div class="small">Kenkari / rakakoan wings are cut by the Rugged Poncho\'s shoulder-wrap sprite, mirrored over both shoulders, whenever <b>overwear</b> is worn. Fit it to the selected overwear piece (cyan overlay on the 2D canvas; the 3D preview masks live), and choose in the pie which grip directions it applies in.</div>'+
+    '<div class="small">Kenkari / rakakoan wings are cut by the Rugged Poncho\'s shoulder-wrap sprite, mirrored over both shoulders, whenever <b>overwear</b> is worn. Fit it to the selected overwear piece (cyan overlay on the 2D canvas; the 3D preview masks live), and paint the pie directly on the right shoulder of the 2D workspace.</div>'+
     '<div id="swmKey" class="small"></div>'+
     '<div class="row"><label class="small"><input id="swmSpecies" type="checkbox"> only for this target species + gender</label><label class="small"><input id="swmShow" type="checkbox" checked> show mask in 2D</label></div>'+
     SLIDERS.map(([k,label,min,max,step,def])=>'<div class="field"><label for="swm_'+k+'">'+label+'</label><div class="row"><input id="swm_'+k+'" type="range" min="'+min+'" max="'+max+'" step="'+step+'" value="'+def+'"><input id="swm_'+k+'Number" type="number" min="'+min+'" max="'+max+'" step="'+step+'" value="'+def+'" aria-label="'+label+'"></div></div>').join('')+
-    '<div class="field"><label>Grip directions that use the mask (side view, character facing right)</label>'+
-      '<canvas id="swmPie" width="200" height="200" style="width:200px;height:200px;image-rendering:auto;cursor:pointer;align-self:center;touch-action:none" aria-label="Grip direction pie"></canvas>'+
-      '<div class="small">Click or drag around the pie to switch 15° slices. Lit = masked while the grip points that way from its shoulder. No gate = always masked.</div>'+
+    '<div class="field"><label>Grip directions that use the mask (front artwork)</label>'+
+      '<div class="row"><label><input id="swmEditGate" type="checkbox" checked> Paint gate on 2D workspace</label></div>'+
+      '<div class="small">Blue = masked. Dark = unmasked. Orange line = live right grip. The opposite shoulder mirrors these sectors. Uncheck painting to edit the cloth grid.</div>'+
+      '<div class="row"><label for="swmMotion">3D arm animation</label><select id="swmMotion"><option value="cycle">Cycle dance moves</option><option value="idle">Idle / pause</option><option value="raise-reach">Raise + reach</option><option value="tpose-jiggle">T-pose jiggle</option><option value="overhead-punch">Overhead punch</option><option value="sweep">Full angular sweep</option></select></div>'+
+      '<div id="swmMotionStatus" class="small"></div>'+
       '<div class="row"><button type="button" id="swmAllOn">All on</button><button type="button" id="swmAllOff">All off</button><button type="button" id="swmNoGate">No gate</button></div></div>'+
     '<div class="row"><button type="button" id="swmReset">Reset this piece</button><button type="button" id="swmSave">Use in game (local database)</button></div>'+
     '<div class="row"><button type="button" id="swmDownload">Download JSON</button><button type="button" id="swmImport">Import JSON</button><button type="button" id="swmRevert">Revert to repo file</button><input id="swmFile" type="file" accept=".json,application/json" hidden></div>'+
@@ -58,13 +60,13 @@
     const c=ctx();return $('swmSpecies').checked?id+'::'+String(c.species).toLowerCase().replace(/_/g,'-')+'::'+String(c.gender).toLowerCase():id;
   }
   function current(){return config.fits[key()]||config.fits[String(garment()?.id||'').toLowerCase()]||null;}
-  function edit(mutator){
+  function edit(mutator,gateOnly=false){
     const k=key();if(!k||!isOverwear())return;
     const next={...(config.fits[k]||current()||{})};
     mutator(next);
     const clean=M()?.cleanFit?M().cleanFit(next):next;
     if(clean)config.fits[k]=clean;else delete config.fits[k];
-    persist();push();refresh();schedulePreview();
+    persist();push();refresh();if(!gateOnly)schedulePreview();
   }
 
   // ---- Sliders ----
@@ -76,7 +78,11 @@
   }
 
   // ---- Pie ----
-  const pie=$('swmPie'),P=pie.getContext('2d');
+  const stage=$('stage'),shell=stage.parentElement; // A separate canvas overlays the actual 2D workspace without rebaking its sprite on animation frames.
+  shell.style.position='relative';
+  const pie=document.createElement('canvas');pie.id='swmPie';pie.setAttribute('aria-label','Right shoulder angular gate');
+  pie.style.cssText='position:absolute;z-index:2;image-rendering:auto;cursor:crosshair;touch-action:none;background:transparent;';shell.appendChild(pie);
+  const P=pie.getContext('2d');let pieFrame=null; // Current center/radius for pointer hit testing.
   const sectorsOf=f=>Array.isArray(f?.sectors)?f.sectors:null;
   const sliceOn=(sectors,i)=>!sectors||(M()?.angleInSectors?M().angleInSectors((i+.5)*STEP,sectors):false);
   function slicesToSectors(on){
@@ -89,58 +95,104 @@
     }
     return out;
   }
-  function liveAngle(){
-    const rig=ctx().rig?.userData?.proceduralHandRig;
-    return rig?.getDebug?.()?.overwearOcclusion?.gripAngle||null;
-  }
   function drawPie(){
-    const w=pie.width,c=w/2,r=w/2-18,sectors=sectorsOf(current());
-    P.clearRect(0,0,w,w);
+    const usable=initialized&&isOverwear()&&ctx().region!=='headwear'&&['kenkari','rakakoan'].includes(ctx().species);
+    const visible=usable&&$('swmEditGate').checked;
+    pie.hidden=!visible;pieFrame=null;
+    if(!visible)return;
+    const rect=stage.getBoundingClientRect(),parentRect=shell.getBoundingClientRect();
+    Object.assign(pie.style,{left:(rect.left-parentRect.left-shell.clientLeft+shell.scrollLeft)+'px',top:(rect.top-parentRect.top-shell.clientTop+shell.scrollTop)+'px',width:rect.width+'px',height:rect.height+'px'});
+    if(pie.width!==stage.width)pie.width=stage.width;if(pie.height!==stage.height)pie.height=stage.height;
+    P.clearRect(0,0,pie.width,pie.height);
+    const projection=T.wrapGateProjection?.();if(!projection)return;
+    const {x,y}=projection.center,r=Math.max(16,Math.min(pie.width,pie.height)*.29),sectors=sectorsOf(current());
+    pieFrame={x,y,r};
     for(let i=0;i<SLICES;i++){
-      // Screen: 0° down, 90° right (forward), 180° up, 270° left (back).
       const a0=i*STEP,a1=a0+STEP,toScreen=a=>Math.PI/2-a*Math.PI/180;
-      P.beginPath();P.moveTo(c,c);P.arc(c,c,r,toScreen(a0),toScreen(a1),true);P.closePath();
-      P.fillStyle=sliceOn(sectors,i)?(sectors?'rgba(69,195,255,.75)':'rgba(69,195,255,.3)'):'#1b2430';P.fill();
-      P.strokeStyle='#0d1117';P.lineWidth=1;P.stroke();
+      P.beginPath();P.moveTo(x,y);P.arc(x,y,r,toScreen(a0),toScreen(a1),true);P.closePath();
+      P.fillStyle=sliceOn(sectors,i)?'rgba(69,195,255,.42)':'rgba(15,23,42,.42)';P.fill();
+      P.strokeStyle='rgba(12,18,25,.8)';P.lineWidth=.8;P.stroke();
     }
-    P.fillStyle='#9ba7b4';P.font='11px system-ui';P.textAlign='center';P.textBaseline='middle';
-    P.fillText('down',c,w-8);P.fillText('up',c,8);P.fillText('fwd',w-12,c);P.fillText('back',14,c);
-    P.beginPath();P.arc(c,c,5,0,Math.PI*2);P.fillStyle='#e6edf3';P.fill(); // The shoulder.
-    const live=liveAngle();
-    for(const [side,color] of [['left','#65d48a'],['right','#ffb84a']]){
-      const a=live?.[side];if(a==null)continue;
-      const t=a*Math.PI/180;P.beginPath();P.moveTo(c,c);P.lineTo(c+Math.sin(t)*r,c+Math.cos(t)*r);P.strokeStyle=color;P.lineWidth=2;P.stroke();
+    P.beginPath();P.arc(x,y,2.5,0,Math.PI*2);P.fillStyle='#fff';P.fill();
+    if(projection.grip){
+      P.beginPath();P.moveTo(x,y);P.lineTo(projection.grip.x,projection.grip.y);P.strokeStyle='#ffb84a';P.lineWidth=1.8;P.stroke();
+      P.beginPath();P.arc(projection.grip.x,projection.grip.y,2,0,Math.PI*2);P.fillStyle='#ffb84a';P.fill();
     }
-    if(!sectors){P.fillStyle='#e6edf3';P.fillText('no gate',c,c+18);}
   }
   let paint=null;
   function sliceAt(e){
-    const rect=pie.getBoundingClientRect(),x=(e.clientX-rect.left)/rect.width*pie.width-pie.width/2,y=(e.clientY-rect.top)/rect.height*pie.height-pie.height/2;
-    if(Math.hypot(x,y)<8)return -1;
+    if(!pieFrame)return -1;
+    const rect=pie.getBoundingClientRect(),x=(e.clientX-rect.left)/rect.width*pie.width-pieFrame.x,y=(e.clientY-rect.top)/rect.height*pie.height-pieFrame.y;
+    const distance=Math.hypot(x,y);if(distance<4||distance>pieFrame.r+3)return -1;
     const a=((Math.atan2(x,y)*180/Math.PI)+360)%360;
     return Math.floor(a/STEP)%SLICES;
   }
   function applySlice(i){
     if(i<0||!paint||paint.last===i)return;
-    paint.last=i; // Avoid rebaking the mask and writing storage repeatedly within the same slice.
+    const previous=paint.last;paint.last=i;
     edit(f=>{
       const sectors=sectorsOf(f);
-      // Painting into an ungated pie starts from nothing lit, so the first click picks one direction.
       const on=Array.from({length:SLICES},(_,s)=>!!sectors&&sliceOn(sectors,s));
+      if(previous!=null){const delta=((i-previous+SLICES*1.5)%SLICES)-SLICES/2;for(let j=0;j<Math.abs(delta);j++)on[(previous+Math.sign(delta)*j+SLICES)%SLICES]=paint.value;}
       on[i]=paint.value;f.sectors=slicesToSectors(on);
-    });
+    },true);
   }
   pie.addEventListener('pointerdown',e=>{
     if(!initialized||!isOverwear())return;
     const i=sliceAt(e);if(i<0)return;
     const sectors=sectorsOf(current());
-    paint={value:!(sectors&&sliceOn(sectors,i))};pie.setPointerCapture(e.pointerId);applySlice(i);
+    paint={value:!(sectors&&sliceOn(sectors,i))};pie.setPointerCapture(e.pointerId);applySlice(i);e.preventDefault();
   });
   pie.addEventListener('pointermove',e=>{if(paint)applySlice(sliceAt(e));});
   const stop=()=>{paint=null;};pie.addEventListener('pointerup',stop);pie.addEventListener('pointercancel',stop);
-  $('swmAllOn').onclick=()=>edit(f=>{f.sectors=[[0,360]];});
-  $('swmAllOff').onclick=()=>edit(f=>{f.sectors=[];});
-  $('swmNoGate').onclick=()=>edit(f=>{delete f.sectors;});
+  $('swmEditGate').onchange=drawPie;
+
+  // Dance arm targets reuse the authored procedural dance styles on the real hand driver.
+  // This is a fitting preview, not a new gameplay animation or a second skeleton.
+  const danceStyles=['raise-reach','tpose-jiggle','overhead-punch']; // Cycle order for the preview.
+  let motionStart=performance.now(),motionRig=null;
+  const motionOwner='clothing-fit-gate-preview';
+  const motionPose={left:null,right:null}; // Reused per-side target objects, allocated only when a new rig arrives.
+  function driveDance(rig){
+    const selected=$('swmMotion').value,seconds=(performance.now()-motionStart)/1000;
+    const style=selected==='cycle'?danceStyles[Math.floor(seconds/3)%danceStyles.length]:selected;
+    const phase=seconds*2*Math.PI*1.5;
+    for(const side of ['left','right']){
+      const p=motionPose[side],shoulder=rig.shoulderPositionLocal?.(side,p.shoulder);
+      if(!shoulder){rig.setSideIdle(side);continue;}
+      const reach=rig.armLengthForSide(side),sign=Math.sign(shoulder.x)||(side==='right'?-1:1),target=p.targetLocal;
+      target.copy(shoulder);
+      if(style==='raise-reach'){
+        const blend=.5+.5*Math.sin(phase*.5+(side==='right'?0:Math.PI));
+        target.x+=sign*reach*.25*(1-blend);target.y+=reach*(2*blend-1);target.z+=reach*.4*(1-blend);
+      }else if(style==='tpose-jiggle'){
+        target.x+=sign*reach*.95;target.y+=reach*.16*Math.sin(phase+(side==='right'?0:Math.PI));
+      }else if(style==='overhead-punch'){
+        const beat=((seconds*1.5+(side==='right'?0:.5))%1+1)%1,punch=Math.pow(Math.max(0,Math.sin(Math.PI*beat)),.4);
+        target.x*=1-.5*punch;target.y+=reach*(.12+.88*punch);target.z+=reach*.25*(1-punch);
+      }else if(style==='sweep'){
+        target.x+=sign*reach*Math.sin(phase*.25);target.y-=reach*Math.cos(phase*.25);
+      }
+      rig.setSideIdle(side,p); // Shared shoulder solver aims the real Kenkari wing at each target.
+    }
+    $('swmMotionStatus').textContent='Playing: '+style.replace(/-/g,' ');
+  }
+  function syncMotion(){
+    const c=ctx(),rig=c.rig?.userData?.proceduralHandRig;
+    const desired=initialized&&isOverwear()&&['kenkari','rakakoan'].includes(c.species)&&$('swmMotion').value!=='idle'?rig:null;
+    if(desired===motionRig)return;
+    motionRig?.setPoseProvider?.(motionOwner,null);
+    motionRig=desired||null;
+    if(motionRig){
+      for(const side of ['left','right'])motionPose[side]={shoulder:new window.THREE.Vector3(),targetLocal:new window.THREE.Vector3(),targetWeight:1,overridden:true};
+      motionStart=performance.now();motionRig.setPoseProvider(motionOwner,driveDance);
+    }else $('swmMotionStatus').textContent='Idle / waiting for 3D rig';
+  }
+  $('swmMotion').onchange=()=>{motionStart=performance.now();syncMotion();};
+  new ResizeObserver(drawPie).observe(stage);
+  $('swmAllOn').onclick=()=>edit(f=>{f.sectors=[[0,360]];},true);
+  $('swmAllOff').onclick=()=>edit(f=>{f.sectors=[];},true);
+  $('swmNoGate').onclick=()=>edit(f=>{delete f.sectors;},true);
 
   // ---- Buttons ----
   $('swmReset').onclick=()=>{const k=key();if(!k)return;delete config.fits[k];persist();push();refresh();schedulePreview();note('Reset '+k+'.');};
@@ -207,7 +259,8 @@
     const c=ctx();const sel=[c.garment?.id,c.species,c.gender,c.region,!!M()?.previewShoulderWrapMask].join('|');
     if(sel!==lastSelection){lastSelection=sel;push();refresh();schedulePreview();}
     else drawPie();
-  },400);
+    syncMotion();
+  },100);
   // Start only after the pie, status, and preview state exist, including the synchronous saved-draft path.
   refresh();
   (async()=>{
