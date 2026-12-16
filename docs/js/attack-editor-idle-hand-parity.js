@@ -55,12 +55,11 @@
     const bridge = global.HobunjiAttackEditorPoseState;
     if (!pose || !bridge?.writeLegacyPoseChannels) return false;
 
+    const channels = Object.fromEntries([...POSE_KEYS,'flailLengthScale'].filter(key=>Number.isFinite(pose[key])).map(key=>[key,pose[key]]));
     for (const phase of ['neutral', 'windup', 'strike']) {
-      document.querySelector(`[data-edit-phase="${phase}"]`)?.click(); // The editor now has one pose panel, so select each phase before writing it.
-      const channels = Object.fromEntries(POSE_KEYS.map(key=>[key,Number(pose[key])]));
       if (!bridge.writeLegacyPoseChannels(phase,channels)) return false;
     }
-    forceNeutralScrub();
+    forceNeutralScrub(); // One preview selection; do not click unrelated phases or trigger their authoring exits.
     return true;
   }
 
@@ -80,8 +79,6 @@
   function installListeners() {
     if (listenersInstalled) return true;
     const actionSelect = document.getElementById('actionSelect'); // Unified source of which gameplay animation is being edited.
-    const idleEdit = document.getElementById('idleEditNeutralBtn');
-    const idlePreview = document.getElementById('idlePreviewBtn');
     const scrub = document.getElementById('scrub');
     const play = document.getElementById('playPauseBtn');
     if (!actionSelect || !scrub || !play) return false;
@@ -94,15 +91,16 @@
         return;
       }
       setTimeout(() => {
-        writeStillPoseFromSharedConfig(actionId);
-        setIdlePreview(true);
+        if(actionSelect.value!==actionId)return; // A delayed idle callback cannot replace a newly selected attack.
+        if(writeStillPoseFromSharedConfig(actionId))setIdlePreview(true);
       }, 0);
     });
 
-    idleEdit?.addEventListener('click', () => {
-      setTimeout(() => setIdlePreview(idleEdit.classList.contains('active')), 0);
+    document.getElementById('sidebar')?.addEventListener('click',event=>{
+      const button=event.target?.closest?.('#idleEditNeutralBtn,#idlePreviewBtn');
+      if(!button)return; // Delegation also covers stance extensions that load after this adapter.
+      setTimeout(()=>setIdlePreview(button.id==='idlePreviewBtn'||button.classList.contains('active')),0);
     });
-    idlePreview?.addEventListener('click', () => setTimeout(() => setIdlePreview(true), 0));
 
     const clearForTimeline = () => {
       if (!suppressTimelineClear) setIdlePreview(false);

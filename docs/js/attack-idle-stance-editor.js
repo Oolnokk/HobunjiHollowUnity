@@ -302,10 +302,9 @@
     }
 
     function readNeutralPose() {
-      if (!neutralControlsReady()) return null;
-      const pose = {};
       const authored = window.HobunjiAttackEditorPoseState?.getPose?.('neutral');
-      if (!authored) return null; // The visible controls contain percentages, never legacy storage units.
+      if (!authored || !['x','y','z','pitch','yaw','roll','bodyYaw'].every(key=>Number.isFinite(authored[key]))) return null;
+      const pose = {}; // Read the actual authored channels; polling must never select another phase or change playback.
       for (const field of FIELD_DEFS) pose[field.key] = numberOr(authored[field.key],field.key==='flailLengthScale'?1:0);
       return pose;
     }
@@ -319,7 +318,7 @@
         return false;
       }
       const bridge = window.HobunjiAttackEditorPoseState;
-      const channels = Object.fromEntries(FIELD_DEFS.map(field => [field.key,numberOr(pose[field.key])]));
+      const channels = Object.fromEntries(FIELD_DEFS.map(field => [field.key,numberOr(pose[field.key],field.key==='flailLengthScale'?1:0)]));
       if (!bridge?.writeLegacyPoseChannels?.('neutral',channels)) {
         setStatus('Waiting for the core pose editor to initialize.');
         return false; // Never feed raw XYZ distances into percentage sliders.
@@ -359,6 +358,7 @@
     }
 
     function captureNeutralPose({ quiet = false } = {}) {
+      if(!quiet)focusNeutralEditorPose(); // Explicit Capture may select Neutral; passive synchronization never does.
       let pose = readNeutralPose();
       if (!pose) return false;
       // The core grip editor already compensates rotation; avoid applying the
@@ -556,18 +556,19 @@
       }
     });
 
-    // Offhand authoring re-anchors the preview, so it must never leak into attack authoring: picking another action or
-    // opening a Windup/Strike pose ends it. (Neutral stays, since that is where the stance is edited.)
-    const leaveOffhandAuthoring = () => {
-      if (editingNeutral && selectedKey === 'dualWieldOffhand') stopEditingNeutral('Stopped idle stance editing: moved on to attack authoring.');
+    // Every stance owns Neutral only while its explicit edit mode is active.
+    // Leave before the core loads another action, otherwise the passive capture
+    // could copy that unrelated attack's Neutral into the selected saved stance.
+    const leaveStanceAuthoring = () => {
+      if (editingNeutral) stopEditingNeutral('Stopped idle stance editing: moved on to attack authoring.');
     };
-    document.getElementById('actionSelect')?.addEventListener('change', () => {
-      leaveOffhandAuthoring();
-      if (editingNeutral && selectedKey === 'heavyWeapon' && document.getElementById('actionSelect')?.value !== 'heavy_idle') stopEditingNeutral('Stopped Heavy stance editing: another action was selected.');
-    });
+    document.getElementById('actionSelect')?.addEventListener('change',leaveStanceAuthoring,true);
     document.querySelectorAll('[data-edit-phase]').forEach(button => {
-      button.addEventListener('click', () => { if (button.dataset.editPhase !== 'neutral') leaveOffhandAuthoring(); });
+      button.addEventListener('click', () => { if (button.dataset.editPhase !== 'neutral') leaveStanceAuthoring(); },true);
     });
+    document.getElementById('loadFile')?.addEventListener('change',leaveStanceAuthoring,true);
+    document.getElementById('playPauseBtn')?.addEventListener('click',leaveStanceAuthoring,true);
+    document.getElementById('scrub')?.addEventListener('input',leaveStanceAuthoring,true);
 
     $('idleMirrorDualOffhandBtn').addEventListener('click', mirrorDualWieldMainToOffhand);
 
@@ -592,7 +593,7 @@
     $('idleClearOverrideBtn').addEventListener('click', clearLocalOverride);
 
     function pollNeutralGizmoEdits() {
-      if (editingNeutral) {
+      if (editingNeutral && $('poseTabNeutral')?.classList.contains('active')) {
         const pose = readNeutralPose();
         const signature = pose ? JSON.stringify(pose) : '';
         if (signature && signature !== lastNeutralSignature) captureNeutralPose({ quiet: true });
