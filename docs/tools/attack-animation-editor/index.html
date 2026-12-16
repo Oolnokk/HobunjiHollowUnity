@@ -528,6 +528,8 @@ let currentSpeciesId = 'mao-ao'; // Visible debug identity for the currently pre
 let maoGripAuthoringFrame = null; // Captured from the unadorned male Mao'ao preview; used only for endpoint migration.
 let pendingGripReauthor = null; // The initial preset may be selected before the canonical avatar finishes building.
 let lastGripReauthorReport = null; // Existing mobile debug readout reports the last endpoint authoring pass.
+let gripAuthoringRevision=0; // Invalidates the compiled endpoint set only when editor data changes.
+const editorGripKeyframeCache={}; // Reused across playback frames.
 let currentGender = 'male'; // Visible debug identity for the currently previewed avatar.
 const editorHeadFrame = window.SharedAttackPose.createHeadFrame(THREE); // Mouth position + head rotation + head scale of the previewed avatar (head-anchored actions).
 const editorApertureScratch = new THREE.Vector3();
@@ -1151,6 +1153,7 @@ async function rebuildAvatar(speciesId, gender) {
       x:baseAttachX, y:avatarModel.userData.handAttachY, cy:currentPoseCentroidY,
       modelHeight:h, armLength:cachedArmLength, poseOrbitScale:currentPoseOrbitScale,
     }; // Actual scanned anchor, not an estimated height or a hardcoded arm radius.
+    window.HobunjiSpeciesPoseScale?.setCanonicalGripFrame?.(maoGripAuthoringFrame);
   }
   characterBodyScaleRoot.position.y += appliedWorldSink; // A rebuild (Undo/Redo, species change) can happen while the body is sunk: un-apply it so the standing baseline is not the sunk height.
   appliedWorldSink = 0;
@@ -1159,6 +1162,7 @@ async function rebuildAvatar(speciesId, gender) {
   logDebug(`Avatar rebuilt: ${speciesId}/${gender} (prism ${w.toFixed(2)}x${h.toFixed(2)}, orbit ×${(() => { const a = window.HobunjiSpeciesPoseScale?.axesForPose?.(currentPoseOrbitScale, currentArmLength) || { x: currentPoseOrbitScale, y: 1, z: currentPoseOrbitScale }; return a.x === a.z && a.y === a.x ? a.x.toFixed(5) : `${a.x.toFixed(5)}/${a.y.toFixed(5)}/${a.z.toFixed(5)} (x/y/z)`; })()}, arm ${currentArmLength.toFixed(3)}, centroidY ${currentPoseCentroidY.toFixed(3)}, base at ${toolBase.position.x.toFixed(2)}/${baseAttachY.toFixed(2)}${toolMirrored ? ', mirrored' : ''})`);
   finishPendingGripReauthor(); // No effect if the artist has already changed the pending preset.
   refreshPreviewDebug();
+  if(anim&&currentActionId)refreshJsonView(); // Exports become normalized as soon as the canonical scan is ready.
   syncGripPercentControls(); // Recompute percentages against the newly built preview anatomy.
   window.AttackIdleStanceEditor?.refreshGripReadouts?.();
 }
@@ -1343,6 +1347,12 @@ function readHandRelativeHolderPose(p, holder) {
   const grip = editorToolGrip(); // The same holder-space pivot used by the forward transform.
   if (grip) poseOrbitScratch.add(poseWorldDebugScratch.set(grip.x, grip.y, grip.z).multiplyScalar(holder.scale.x - 1).applyQuaternion(holder.quaternion));
   poseOrbitScratch.add(toolBase.position);
+  const e = new THREE.Euler().setFromQuaternion(holder.quaternion, 'YXZ'); // Inverse of qYaw*qPitch*qRoll.
+  p.pitch = THREE.MathUtils.radToDeg(e.x);
+  p.yaw = THREE.MathUtils.radToDeg(e.y);
+  p.roll = THREE.MathUtils.radToDeg(e.z);
+  const canonical=window.HobunjiSpeciesPoseScale?.readCanonicalGripPose?.(poseOrbitScratch,p,editorGripOrbitOptions(p));
+  if(canonical){Object.assign(p,canonical);return;}
   window.HobunjiSpeciesPoseScale?.untransformPosePoint?.(poseOrbitScratch, {
     cx: 0, cy: currentPoseCentroidY, cz: 0, floorY: 0, baseY: editorUnscaledToolBaseY(),
     speciesId: currentSpeciesId, gender: currentGender,
@@ -1355,10 +1365,6 @@ function readHandRelativeHolderPose(p, holder) {
   p.x = poseOrbitScratch.x;
   p.y = poseOrbitScratch.y;
   p.z = poseOrbitScratch.z;
-  const e = new THREE.Euler().setFromQuaternion(holder.quaternion, 'YXZ'); // Inverse of qYaw*qPitch*qRoll.
-  p.pitch = THREE.MathUtils.radToDeg(e.x);
-  p.yaw = THREE.MathUtils.radToDeg(e.y);
-  p.roll = THREE.MathUtils.radToDeg(e.z);
 }
 function setGizmoMode(mode, target = 'tool') {
   gizmoMode = mode;
@@ -2448,6 +2454,11 @@ function rangedPreviewReturnNeutral(actionId) {
 }
 function poseAt(t) {
   const result = poseChannelsAt(t);
+  window.HobunjiSpeciesPoseScale?.sampleGripKeyframes?.(result.pose,anim.poses,anim.poses.neutral,t,
+    anim.windupFrac,anim.strikeFrac,anim.holdFrac,anim.sequence,
+    {toolKey:currentToolKey,context:window.HobunjiHandToolGrips?.currentGripContext?.()||'melee',
+      baseMirror:toolMirrored?-1:1,offhand:offhandAuthoringBase,preserveAll:true,
+      returnNeutral:anim.returnNeutral,revision:gripAuthoringRevision},editorGripKeyframeCache);
   result.pose.bodySink = SharedAttackPose.sequencedPoseLerp(anim.sequence, t, anim.windupFrac, anim.strikeFrac, anim.holdFrac, sinkPctForPhase('windup'), sinkPctForPhase('strike'), sinkPctForPhase('neutral'), sinkPctForPhase('neutral')); // Same easing as every other channel, so the legs fold across the whole swing.
   return result;
 }
@@ -2549,7 +2560,8 @@ function applyWeaponGroundPreview(){
       Math.max(0,Number(light.bodySink??SharedAttackPose.idleBodySinkPct())||0)/100*currentAvatarModelHeight*characterBodyScaleRoot.scale.y;
     const rawY=(toolBaseRestY-sink)/(characterBodyScaleRoot.scale.y||1);
     groundPreviewPoint.set(toolBase.position.x+(Number(light.x)||0),rawY+(Number(light.y)||0),toolBase.position.z+(Number(light.z)||0));
-    window.HobunjiSpeciesPoseScale?.transformPosePoint?.(groundPreviewPoint,{
+    if(!window.HobunjiSpeciesPoseScale?.projectGripPose?.(groundPreviewPoint,editorGripOrbitOptions(light,sink)))
+      window.HobunjiSpeciesPoseScale?.transformPosePoint?.(groundPreviewPoint,{
       cx:0,cy:currentPoseCentroidY,cz:0,floorY:0,baseY:rawY,speciesId:currentSpeciesId,gender:currentGender,
       modelHeight:currentAvatarModelHeight,armLength:currentArmLength,poseOrbitScale:currentPoseOrbitScale,
     });
@@ -2648,7 +2660,9 @@ function applyPoseToRig(pose) {
     window.HeldGroundPose?.skip?.('head-relative-preview');
     return;
   }
-  window.HobunjiSpeciesPoseScale?.transformPosePoint?.(poseOrbitScratch, {
+  const gripScaler=window.HobunjiSpeciesPoseScale;
+  if(!gripScaler?.projectGripPose?.(poseOrbitScratch,editorGripOrbitOptions(pose)))
+    gripScaler?.transformPosePoint?.(poseOrbitScratch, {
     cx: 0, cy: currentPoseCentroidY, cz: 0, floorY: 0, baseY: editorUnscaledToolBaseY(),
     speciesId: currentSpeciesId, gender: currentGender,
     modelHeight: currentAvatarModelHeight,
@@ -3372,15 +3386,7 @@ $('scrub').addEventListener('input', () => {
 // Canonical endpoint reauthoring uses the existing primary-grip profile for
 // the preset's weapon and context, and never reads a guessed sprite centre.
 function canonicalGripCalibration(toolKey, context, mirrored) {
-  const frame=maoGripAuthoringFrame, api=window.HobunjiSpeciesPoseScale;
-  if (!frame || !toolKey || !api) return null;
-  const grip=window.HobunjiHandToolGrips?.primaryGripHolderPointForTool?.(toolKey,context,{speciesId:'mao-ao',gender:'male'});
-  if (!grip || ![grip.x,grip.y,grip.z].every(Number.isFinite)) return null;
-  const anchor={x:mirrored?-frame.x:frame.x,y:frame.y,z:0};
-  return api.captureLegacyMaoCalibration(anchor,{
-    cx:0,cy:frame.cy,cz:0,floorY:0,baseY:frame.y,speciesId:'mao-ao',gender:'male',
-    modelHeight:frame.modelHeight,armLength:frame.armLength,poseOrbitScale:frame.poseOrbitScale,
-  },grip);
+  return window.HobunjiSpeciesPoseScale?.canonicalGripCalibrationFor?.(toolKey,context,mirrored?-1:1) || null;
 }
 function reauthorGripEndpoints(poses, returnNeutral, calibration, forceLightY) {
   const api=window.HobunjiSpeciesPoseScale;
@@ -3431,29 +3437,21 @@ function finishPendingGripReauthor() {
   return true;
 }
 function gripPercentCalibration(stanceKey = null) {
-  // Use the *standing* raw anchor, not the current scrub/stance sink, and
-  // capture the side actually being authored. Head and independent offhand
-  // frames have different semantics and are deliberately not migrated here.
-  if (!avatarModel || $('avatarSpecies').value !== currentSpeciesId || $('avatarGender').value !== currentGender ||
-      (!stanceKey && anim?.headRelative) || (stanceKey!=='torchHold' && currentToolKey!==$('toolSpriteSelect').value)) return null;
-  const api = window.HobunjiSpeciesPoseScale;
-  const rigY = Number(characterBodyScaleRoot.scale.y);
-  if (!(rigY > 0) || !(toolBaseRestY > 0)) return null;
-  const offhand=stanceKey ? stanceKey==='dualWieldOffhand' : offhandAuthoringBase;
-  const sideX=(toolMirrored !== offhand)?-baseAttachX:baseAttachX;
-  const anchor = { x:sideX, y:toolBaseRestY/rigY, z:0 }; // Standing scanned anchor in the selected hand's frame.
-  const grips=window.HobunjiHandToolGrips;
-  const identity={speciesId:currentSpeciesId,gender:currentGender};
-  const toolKey=stanceKey==='torchHold'?'torch':currentToolKey;
-  const context=stanceKey?'melee':grips?.currentGripContext?.();
-  const grip=offhand?grips?.offhandPrimaryGripForTool?.(toolKey,context,identity)?.position
-    :grips?.primaryGripHolderPointForTool?.(toolKey,context,identity); // Use the same material grip profile in both editors.
-  if (!grip || ![grip.x,grip.y,grip.z].every(Number.isFinite)) return null;
-  return api?.captureLegacyOrbitCalibration?.(anchor, {
-    cx:0, cy:currentPoseCentroidY, cz:0, floorY:0, baseY:anchor.y,
-    speciesId:currentSpeciesId, gender:currentGender, modelHeight:currentAvatarModelHeight,
-    armLength:currentArmLength, poseOrbitScale:currentPoseOrbitScale,
-  }, {x:grip.x,y:grip.y,z:grip.z}) || null;
+  // Authoring values belong to the Mao reference, not the selected preview
+  // species. This is what makes the same percentage portable between rigs.
+  if(!stanceKey&&anim?.headRelative)return null;
+  const key=stanceKey==='torchHold'?'torch':$('toolSpriteSelect').value;
+  const context=stanceKey?'melee':window.HobunjiHandToolGrips?.currentGripContext?.()||'melee';
+  const offhand=stanceKey?stanceKey==='dualWieldOffhand':offhandAuthoringBase;
+  const sign=stanceKey?1:toolMirrored?-1:1;
+  return window.HobunjiSpeciesPoseScale?.canonicalGripCalibrationFor?.(key,context,sign,offhand)||null;
+}
+function editorGripOrbitOptions(pose, sink=appliedWorldSink) {
+  return {cx:0,cy:currentPoseCentroidY-sink,cz:0,floorY:-sink,baseY:toolBaseRestY/(characterBodyScaleRoot.scale.y||1)-sink,
+    speciesId:currentSpeciesId,gender:currentGender,modelHeight:currentAvatarModelHeight,
+    armLength:currentArmLength,poseOrbitScale:currentPoseOrbitScale,
+    gripPose:pose,gripToolKey:currentToolKey,gripContext:window.HobunjiHandToolGrips?.currentGripContext?.()||'melee',
+    gripMirrorBlend:toolMirrored?-1:1,gripOffhand:offhandAuthoringBase};
 }
 function syncGripPercentControls() {
   const pose = anim?.poses?.[editPhase];
@@ -3476,8 +3474,15 @@ function syncGripPercentControls() {
   }
 }
 function refreshJsonView() {
-  $('jsonView').value = JSON.stringify(exportAnimObject(), null, 2);
+  gripAuthoringRevision++;
+  $('jsonView').value = JSON.stringify(exportGripAnimationObject(), null, 2);
   syncGripPercentControls();
+}
+function exportGripAnimationObject() {
+  const legacy=exportAnimObject();
+  if(legacy.headRelative)return legacy; // Mouth/aperture coordinates retain their own units.
+  const calibration=gripPercentCalibration();
+  return calibration&&window.HobunjiSpeciesPoseScale?.migrateLegacyAnimation?.(legacy,calibration)||legacy;
 }
 function exportAnimObject() {
   const exported = {
@@ -3496,6 +3501,7 @@ function exportAnimObject() {
     worldUpright: anim.worldUpright === true,
     poses: { neutral: { ...anim.poses.neutral }, windup: { ...anim.poses.windup }, strike: { ...anim.poses.strike } },
   };
+  if(anim.returnNeutral)exported.returnNeutral=clonePoseData(anim.returnNeutral);
   if (anim.spinRevolutions > 0 || anim.spinBasisDeg) {
     exported.spinBasisDeg = Number(anim.spinBasisDeg) || 0;
     exported.spinRevolutions = Math.max(0, Number(anim.spinRevolutions) || 0);
@@ -3509,7 +3515,7 @@ function exportAnimObject() {
   return window.HobunjiAttackEditorHandShoulderControls?.decorateAnimationObject?.(exported) || exported;
 }
 $('exportBtn').onclick = () => {
-  const obj = exportAnimObject();
+  const obj = exportGripAnimationObject();
   const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -3588,8 +3594,13 @@ function loadAnimObject(data) {
   if (data?.translationSpace || data?.kind === 'hobunji_orbit_percent_animation') {
     // The migration draft carries its original calibration. Decode before
     // the legacy authoring/history pipeline can read percentages as distances.
-    data = window.HobunjiSpeciesPoseScale?.restoreLegacyAnimation?.(data);
-    if (!data) throw new Error('Invalid or unsupported orbit-percent migration draft');
+    const scaler=window.HobunjiSpeciesPoseScale;
+    const valid=scaler?.restoreLegacyAnimation?.(data);
+    if(!valid)throw new Error('Invalid or unsupported orbit-percent animation');
+    const calibration=data.translationSpace===scaler.GRIP_ORBIT_PERCENT_SPACE?gripPercentCalibration():null;
+    // Re-express portable grip coordinates in the current canonical tool
+    // frame, not in the original preview species' hand-anchor offsets.
+    data=calibration?scaler.restoreLegacyAnimation({...data,migrationCalibration:calibration})||valid:valid;
   }
   const action = currentAction(); // Import replaces pose/timing for this Action; it never changes which gameplay action is selected.
   const actionSource = prepareTemplateForAction(action, actionStatsEntry(action));
@@ -3597,7 +3608,7 @@ function loadAnimObject(data) {
     logDebug(`Imported style "${data.style}" ignored; ${action.label} uses "${actionSource.style}".`);
   }
   anim.name = action.label;
-  anim.returnNeutral = actionSource?.returnNeutral ?? null; // Import/history uses the same prepared template as selection; no bow lookup for instruments.
+  anim.returnNeutral = data.returnNeutral ?? actionSource?.returnNeutral ?? null; // Preserve an explicitly authored recovery endpoint.
   anim.style = actionSource?.style || data.style || anim.style;
   const inferredSequence = /\bload\b/i.test(action.label) ? 'load' : /\bfire\b/i.test(action.label) ? 'fire' : 'attack';
   anim.sequence = actionSource?.sequence || (['attack', 'load', 'fire'].includes(data.sequence) ? data.sequence : inferredSequence);
