@@ -271,7 +271,7 @@ canvas{display:block;width:100%;height:100%}
       <div id="activePosePanel"></div>
       <details class="advancedDetails" id="orbitPercentDraftPanel">
         <summary>Orbit-percent authoring (migration preview)</summary>
-        <div class="help">Signed XYZ percentages of the shoulder-midpoint radius, with no 100% limit. Select male Mao'ao for the reference. These inputs edit the same pose as the existing controls. Normal animation exports and gameplay still use the legacy format; the separate draft export is for the upcoming runtime migration.</div>
+        <div class="help">Signed XYZ percentages of the shoulder-midpoint radius locate the weapon's authored primary grip, not its holder origin, with no 100% limit. Select male Mao'ao for the reference. These inputs edit the same pose as the existing controls. Normal animation exports and gameplay still use the legacy format; the separate draft export is for the upcoming runtime migration.</div>
         <div class="row" style="gap:8px;flex-wrap:wrap">
           <label class="field" style="flex:1;min-width:72px">X (%)<input id="orbitDraftX" type="number" step="any" disabled></label>
           <label class="field" style="flex:1;min-width:72px">Y (%)<input id="orbitDraftY" type="number" step="any" disabled></label>
@@ -375,7 +375,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/hat-overflow-plane.js?v=20261212rearCoordinate1"></script>
 <script src="../../js/character-spine.js?v=20261126neckBlendConsolidate3"></script>
 <script src="../../js/png-plane-avatar.js?v=20261212overwearHand1"></script>
-<script src="../../js/species-pose-scaling.js?v=20261215orbitPct1"></script>
+<script src="../../js/species-pose-scaling.js?v=20261215orbitGripPct2"></script>
 <script src="../../js/character-dimensions.js?v=20261126neckAudit2"></script>
 <!-- Feet + pants for the preview: the SAME procedural leg handle and pants garment the game uses, so body sink bends the real legs. -->
 <script src="../../js/leg-bones.js?v=20261013hb53d07e"></script>
@@ -3305,11 +3305,13 @@ function orbitDraftCalibration() {
   const rigY = Number(characterBodyScaleRoot.scale.y);
   if (!(rigY > 0) || !(toolBaseRestY > 0)) return null;
   const anchor = { x:toolBaseSideX(), y:toolBaseRestY/rigY, z:0 }; // The actual scanned male Mao'ao hand base, in the legacy pose frame.
+  const grip = editorToolGrip(); // Same material grip as the existing weapon-scale pivot.
+  if (!grip || ![grip.x,grip.y,grip.z].every(Number.isFinite)) return null;
   return api?.captureLegacyMaoCalibration?.(anchor, {
     cx:0, cy:currentPoseCentroidY, cz:0, floorY:0, baseY:anchor.y,
     speciesId:'mao-ao', gender:'male', modelHeight:currentAvatarModelHeight,
     armLength:currentArmLength, poseOrbitScale:currentPoseOrbitScale,
-  }) || null;
+  }, {x:grip.x,y:grip.y,z:grip.z}) || null;
 }
 function syncOrbitPercentDraftPanel() {
   const panel = $('orbitPercentDraftPanel');
@@ -3324,8 +3326,8 @@ function syncOrbitPercentDraftPanel() {
   }
   $('orbitDraftExport').disabled = !percent;
   $('orbitDraftStatus').textContent = percent
-    ? 'Standing Mao\'ao reference · '+(100*calibration.unitsPerPercent).toFixed(5)+' legacy units per radius · '+editPhase
-    : 'Select a built male Mao\'ao avatar and a hand-relative mainhand pose. Mouth-relative and independent offhand poses are excluded.';
+    ? 'Primary grip · standing Mao\'ao reference · '+(100*calibration.unitsPerPercent).toFixed(5)+' legacy units per radius · '+editPhase
+    : 'Select a built male Mao\'ao avatar and a hand-relative mainhand pose with a valid grip. Mouth-relative and independent offhand poses are excluded.';
 }
 function editOrbitDraftAxis(axis) {
   const input = $('orbitDraft'+axis.toUpperCase());
@@ -3338,7 +3340,7 @@ function editOrbitDraftAxis(axis) {
     return;
   }
   percent[axis] = Number(input.value);
-  const legacy = api.orbitPercentToLegacyPose(percent, calibration);
+  const legacy = api.orbitPercentToLegacyPose({...pose,...percent}, calibration); // Rotation determines the grip offset; preserve it in the inverse.
   if (!legacy) { syncOrbitPercentDraftPanel(); return; }
   pose[axis] = legacy[axis]; // Leave the other channels, rotations, grip metadata and phase timing unchanged.
   focusPreviewOnPhase(editPhase);
