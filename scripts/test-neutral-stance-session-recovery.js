@@ -260,7 +260,7 @@ async function testAttackEditorStillPresetRecovery() {
   assert.equal(anim.poses.neutral.y, 0.93, 'active fallback still stance must update when committed config recovers');
   assert.equal(panelSyncs, 3, 'all three visible phases must resynchronize');
   assert.equal(shoulderSyncs, 1, 'shoulder controls must resynchronize after preset recovery');
-  assert.deepEqual(gripReauthorCalls,[['hatchet',false]],'recovered preset must be passed through grip authoring');
+  assert.deepEqual(gripReauthorCalls,[],'recovered committed pose must not be reauthored');
   for (const phase of ['neutral', 'windup', 'strike']) {
     assert.equal(anim.poses[phase].shoulderRested, true, 'recovered pose retains shoulder-rest mode');
     assert.equal(anim.poses[phase].shoulderLeadDeg, 12, 'recovered pose retains authored lead');
