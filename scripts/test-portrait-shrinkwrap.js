@@ -137,11 +137,11 @@ assert.match(fs.readFileSync(fitDir+'loader.js','utf8'),/shoulder-wrap-mask-fit\
 assert.match(fs.readFileSync(fitDir+'app.part5.txt','utf8'),/'js\/overwear-hand-occlusion\.js'/,'the fitter runtime loads the mask module');
 assert.match(fs.readFileSync(fitDir+'app.part12.txt','utf8'),/wrapMaskContext/);
 const panel=fs.readFileSync(fitDir+'shoulder-wrap-mask-fit.js','utf8');
-assert.match(panel,/setWrapFitConfig/);assert.match(panel,/hobunji_local_db_override_v1_/);assert.match(panel,/pie\.id='swmPie'/);
+assert.match(panel,/setWrapFitConfig/);assert.match(panel,/hobunji_local_db_override_v1_/);assert.match(panel,/outlineCanvas\.id='swmOutline'/);
 assert.match(occ,/if\(!sectors\.length\)return false;/,'all-off overrides even an unresolved grip direction');
 assert.ok(panel.indexOf('config=normalize(draft||await loadRepo()||null)')>panel.indexOf('let overlay=null'),'saved drafts initialize after the preview state');
 assert.match(panel,/initialized=true;push\(\);refresh\(\);schedulePreview\(\);/,'initial load publishes the authored gate immediately');
-assert.match(panel,/touch-action:none/,'touch drags paint sectors without scrolling the page');
+assert.match(panel,/touch-action:none/,'touch drags erase the outline without scrolling the page');
 
 // Reproduce the fitter's formerly missing authored anatomy stage in an isolated browser-like context.
 const fitterRuntime=fs.readFileSync(fitDir+'app.part5.txt','utf8')+fs.readFileSync(fitDir+'app.part6.txt','utf8');
@@ -157,10 +157,31 @@ for(const species of ['kenkari','rakakoan'])for(const gender of ['male','female'
   assert.ok(posterior>0&&posterior<profile.anchors.leftHandShoulder.position.y,species+'/'+gender+' uses the authored above-floor posterior below the shoulder');
 }
 
-// The new front-artwork convention mirrors the left hand into the right shoulder's pie.
+// Legacy angular data still parses, but edited outlines use the full artwork for both hands.
 for(const [dx,dy,side,flip,want] of [[0,-1,'right',true,0],[-1,0,'right',true,90],[0,1,'right',true,180],[1,0,'right',true,270],[1,0,'left',true,90],[1,0,'right',false,90],[0,0,'right',true,null]])assert.equal(G.portraitGripAngle(dx,dy,side,flip),want);
-assert.match(panel,/shell\.appendChild\(pie\)/,'gate is over the workspace');
+assert.match(panel,/shell\.appendChild\(outlineCanvas\)/,'outline is over the workspace');
 assert.match(panel,/T\.wrapGateProjection/,'gate uses projected shoulder');
 assert.match(panel,/setPoseProvider\(motionOwner,driveDance\)/,'preview motion owns the real hand rig');
 assert.match(fs.readFileSync(fitDir+'app.part8.txt','utf8'),/stencil:true/,'preview supports wing stencil');
+// Generated perimeter, lossless storage, independently tested arm segments and erased gaps.
+{
+const n=G.OUTLINE_SIZE,alpha=new Uint8Array(n*n);
+for(let y=60;y<140;y++)for(let x=60;x<140;x++)alpha[y*n+x]=255;
+const contour=G.outlineFromAlpha(alpha),runs=G.encodeOutline(contour);
+assert.deepEqual(plain(G.encodeOutline(G.decodeOutline(runs))),plain(runs));
+assert.equal(contour[100*n+100],0,'interior is not an occlusion boundary');
+assert.equal(contour[100*n+139],1,'outer edge is retained');
+for(const [x,y,u,v,want] of [[.5,.5,.9,.5,true],[.5,.5,.55,.5,false],[.1,.1,.2,.2,false],[-1,.5,2,.5,true],[.5,.5,.5,.5,false],[.1,.1,.9,.9,true],[.1,.5,.2,.5,false],[.5,.5,.1,.5,true]])
+  assert.equal(G.outlineIntersects(contour,x,y,u,v),want);
+const edited=contour.slice();
+for(let y=95;y<=105;y++)edited[y*n+139]=0;
+assert.equal(G.outlineIntersects(edited,.5,.5,.9,.5),false,'erased right boundary lets right arm through');
+assert.equal(G.outlineIntersects(edited,.5,.5,.1,.5),true,'left boundary is independent');
+assert.equal(G.outlineIntersects(G.decodeOutline([]),.5,.5,.9,.5),false,'erase all remains explicitly disabled');
+assert.deepEqual(plain(G.cleanFit({outline:[]})).outline,[]);
+assert.equal(G.cleanOutline([20,3,21,4]),null,'reject overlapping runs');
+assert.equal(G.cleanOutline([n*n,1]),null,'reject out-of-range runs');
+}
+assert.match(occ,/if\(sample\?\.hit!=null\)return sample\.hit;/,'outline overrides the obsolete angular gate');
+assert.match(panel,/delete f\.sectors/,'outline edit replaces legacy angle data');
 console.log('portrait shrinkwrap ok');
