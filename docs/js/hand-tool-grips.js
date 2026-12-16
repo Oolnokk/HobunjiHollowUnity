@@ -29,6 +29,7 @@
   const PRE_SPEAR_END_FLIP_RANGED_PRESET = 'melee-ranged-split-20260920-v7-end-flip-mirrored'; // Previous preset corrected the dagger's flipped Z grip but left the fishing spear's nonzero X on the unflipped side.
   const RANGED_GRIP_PRESET = 'melee-ranged-split-20260921-v8-spear-end-flip-mirrored'; // End-flipped ranged grips now mirror every nonzero in-plane coordinate needed by their authored hand target.
   const AUTO_DAGGER_RANGED_PRESETS = new Set(['melee-ranged-split-20260920-v1', 'melee-ranged-split-20260920-v3-dagger']); // Short-lived branch guesses used scale .55 with ranged Z .28; untouched copies migrate to the authored dagger values.
+  const HATCHET_EXPORT_PRESET = 'hatchet-grip-and-scale-20261216-v1'; // One-time hatchet-only migration from the approved export; other shapes retain their authored settings.
   const HATCHET_PRIMARY_GRIP_EXAMPLE = Object.freeze({
     x: -0.04,
     y: -0.04,
@@ -63,13 +64,15 @@
     heightMultiplierPreset: HEIGHT_MULTIPLIER_PRESET,
     fluteGripPreset: FLUTE_GRIP_PRESET, // Older local grip drafts adopt the supplied flute grip without changing other weapons.
     authoredHandRotationsPreset: AUTHORED_HAND_ROTATIONS_PRESET, // Already-authored rotations are not overwritten on later loads.
+    hatchetExportPreset: HATCHET_EXPORT_PRESET, // Marks the hatchet-only grip and size revision in exported drafts.
     tools: {
       hatchet: {
-        primaryGrip: { position: { x: -0.04, y: -0.04, z: -0.0106 }, rotationDeg: { pitch: 90, yaw: -90, roll: 0 } },
+        primaryGrip: { position: { x: -0.04, y: -0.04, z: -0.08 }, rotationDeg: { pitch: 90, yaw: -90, roll: 0 } },
         gripMode: null,
         primaryGripSpan: { enabled: true, startZ: -0.0606, endZ: 0.0394 }, // Main-hand range used only by 2H attack poses.
         secondaryGripSpan: { enabled: true, startZ: 0.1, endZ: 0.2 }, // Offhand range paired with the main-hand range.
         toolScale: 1,
+        heightMultiplier: 0, // Hatchet scaling is fixed across species; used by effectiveToolScaleForTool.
         rangedPrimaryGrip: { position: { x: -0.04, y: -0.04, z: -0.0106 }, rotationDeg: { pitch: 90, yaw: -90, roll: 0 } },
         rangedSecondaryGripSpan: { enabled: false, startZ: 0, endZ: 0 },
         rangedGripMode: null,
@@ -529,7 +532,7 @@
       "a": -0.33333,
       "b": 0.54111,
       "heightFraction": 1.5092375950215045,
-      "minSegmentScale": 0.85,
+      "minSegmentScale": 0.9,
       "segments": [
         {
           "a": -0.20336,
@@ -3539,6 +3542,16 @@
     // Upgrade only the hatchet band limit; preserve all measured geometry and other weapons.
     if (next.hatchetBandPreset !== 'hatchet-band-minimum-85-v1' && next.tools.hatchet?.lengthProfile) next.tools.hatchet.lengthProfile.minSegmentScale = AUTHORED_GROUND_PROFILES.hatchet.minSegmentScale;
     next.hatchetBandPreset = 'hatchet-band-minimum-85-v1';
+    if (next.hatchetExportPreset !== HATCHET_EXPORT_PRESET && next.tools.hatchet) {
+      const hatchet = next.tools.hatchet; // Only this tool receives the uploaded grip/scale calibration.
+      const authored = DEFAULT_DATA.tools.hatchet; // Committed hatchet anchors and spans; ranged remains independently authored.
+      for (const field of ['primaryGrip', 'rangedPrimaryGrip', 'primaryGripSpan', 'secondaryGripSpan', 'rangedSecondaryGripSpan', 'gripMode', 'rangedGripMode']) hatchet[field] = clone(authored[field]);
+      hatchet.toolScale = 1;
+      hatchet.heightMultiplier = 0;
+      hatchet.customGripAxis = normalizeCustomGripAxis(null); // User's hatchet export explicitly disables the custom grip axis.
+      if (hatchet.lengthProfile) hatchet.lengthProfile.minSegmentScale = 0.9; // Preserve geometry while adopting the new 90% band minimum.
+    }
+    next.hatchetExportPreset = HATCHET_EXPORT_PRESET;
     if (resetFluteGrip) next.tools.flute = clone(DEFAULT_DATA.tools.flute); // One-time targeted replacement preserves every unrelated tool, including unsaved drafts.
     for (const [toolKey, entry] of Object.entries(next.tools)) {
       if (!entry || typeof entry !== 'object') continue;
