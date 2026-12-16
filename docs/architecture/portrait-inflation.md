@@ -216,6 +216,36 @@ plane is added; hands and feet keep their own rules. The rule in section 1 of
 `visual-authoring.md` that the torso wrap never moves pixels in the picture plane
 holds for inflation too (it is depth along the plane normal).
 
+## 6b. Spike status (`js/portrait-inflation.js`)
+
+Built and running behind a flag (`?portraitInflation=1`, or `localStorage.hobunjiPortraitInflation = '1'`;
+`HobunjiPortraitInflation.setParams({enabled})` at runtime). Off by default until it has been checked on a real
+GPU and under WebGPU.
+
+**Which settings apply where (decided):** *body* sprites and body cosmetics (everything the portrait compositor
+traces as kind `flat`: skin, face, hair other than side hair, appearance cosmetics) inflate **as one** with the
+shared whole-body settings (height 300%, seam level 100%, falloff 300%, seam inflation 20%, front/rear 10%, edge
+falloff 40 px). *Clothing-like* sprites (kind `inflate`: overwear, torso clothing, hoods, pauldrons, hats, side hair)
+use **per-sprite mode and multipliers** (`mode`, `scale`, `seam`, `falloff`, plus `add`), defaulting to
+inflate x1 x1 x1, add 0. `add` also applies to body sprites (the tusks case). Eyes, blinks, mouths and other
+expression marks never seed seams (they are vetoed by name); they project onto the surface.
+
+How it runs: appearance bakes get a sprite trace from `portrait-utils.js` (`traceFor`/`noteTrace`, only when the
+outfit changed; life refreshes reuse it), `drawVariantCanvas` carries the link from the texture to its source
+canvas (and the rear mirror). Per face one half-float texture (silhouette and ink distance), one nearest 8-bit
+owner-id texture, and a 256-entry parameter table (amount, seam level, falloff px) that is rewritten only when
+settings change. Vertex shader: three texture fetches and a few ALU ops, before skinning, in GLSL and as a TSL
+`setupPosition` port. Per-sprite values enter through `HobunjiPortraitInflation.setSpriteInflation(match, spec)`
+(match = layer URL, file name; later the item data in section 4).
+
+Measured in headless Chromium (software GL): height + owner build **2.6-4.2 ms for a 200x200 portrait**, once per
+appearance, on the CPU (a chamfer pass; the GPU jump-flood replacement keeps the same texture contract and is the next
+step if this shows up on phones). Per frame there is no CPU cost. The trace adds a readback per drawn sprite at
+bake time; measure it on a real device before enabling for crowds.
+
+Not done yet: WebGPU path untested (TSL port written, no WebGPU in the sandbox); item-data loader for
+`inflation`; pants, animals and hostiles that do not pass through `renderProfile`; sampler audit.
+
 ## 7. Phases
 
 1. **Spike in the lab**: replace the extra mesh with the vertex term on the real

@@ -2067,7 +2067,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   // Opt-in lab capture (renderOptions.spriteTrace = {width, height, keys:[], owner:Int32Array}): after each sprite
   // draw onto the main canvas, pixels that changed are credited to that sprite's key, so the topmost sprite wins
   // exactly as in the composite. Absent for ordinary calls: no readback, no extra work.
-  const spriteTrace = renderOptions?.spriteTrace;
+  const spriteTrace = renderOptions?.spriteTrace || window.HobunjiPortraitInflation?.traceFor?.(canvas, profile, renderOptions); // Inflation asks for owners on appearance bakes only (js/portrait-inflation.js).
   const traceActive = !!spriteTrace && spriteTrace.width === canvas.width && spriteTrace.height === canvas.height
     && spriteTrace.owner?.length === canvas.width * canvas.height && Array.isArray(spriteTrace.keys);
   if (traceActive) { spriteTrace.ready = false; spriteTrace.owner.fill(0); spriteTrace.keys.length = 0; spriteTrace.kinds = []; }
@@ -2273,7 +2273,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     dest.drawImage(canvas, 0, 0);
   };
   const clearSplit = () => { ctx.clearRect(0, 0, PORTRAIT_CW, PORTRAIT_CH); traceResync(); };
-  const finishTrace = () => { traceMark('(other)'); if (traceActive) spriteTrace.ready = true; };
+  const finishTrace = () => { traceMark('(other)'); if (traceActive) { spriteTrace.ready = true; window.HobunjiPortraitInflation?.noteTrace?.(canvas, spriteTrace); } };
   const drawOverwear = () => {
     if (canSplit && !splitCaptured) {
       copySplit(split.below);

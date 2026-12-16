@@ -19,6 +19,7 @@
   function drawVariantCanvas(targetCanvas, image, options = {}) {
     if (!targetCanvas || !image) return null;
     const flipX = !!options.flipX;
+    targetCanvas.hobunjiTraceSource = options.blackSilhouette ? null : image; targetCanvas.hobunjiTraceFlip = flipX; targetCanvas.hobunjiSilhouetteOnly = !!options.blackSilhouette; // Sprite owners for portrait inflation follow the pixels (js/portrait-inflation.js).
     const blackSilhouette = !!options.blackSilhouette;
     const width = image.naturalWidth || image.videoWidth || image.width;
     const height = image.naturalHeight || image.videoHeight || image.height;
@@ -1549,6 +1550,7 @@
     const skeleton = new THREE.Skeleton([...splineNodes, headOffsetJoint, neckJoint, headScaleJoint]);
     skinnedPlane.bind(skeleton);
     window.HobunjiPortraitTorsoWrap?.attach(THREE, skinnedPlane, { width: modelWidth, height: modelHeight, neckY: neckLocal.y, shoulderY: shoulderLocal.y }); // Depth-only torso curve (js/portrait-torso-wrap.js).
+    window.HobunjiPortraitInflation?.attach(THREE, skinnedPlane, { height: modelHeight }); // Quilt inflation vertex term (js/portrait-inflation.js).
     registerSkinnedPortrait(skinnedPlane, THREE, modelWidth, modelHeight, neckLocal, {
       pixelWidth: pxW, pixelHeight: pxH, headBoundsPx: gatedHeadBounds, posteriorY, spineBaseY: spineBase.y, cropBoundsPx,
     }, config.meshBudget === 'npc' ? 'npc' : 'full', false, { freeze: config.freezePortrait === true });
@@ -1675,6 +1677,7 @@
 
     const skinned = new THREE.SkinnedMesh(weightedGeometry, material);
     window.HobunjiPortraitTorsoWrap?.attach(THREE, skinned, { width: planeWidth, height: planeHeight, neckY: neckLocal.y, shoulderY: shoulderLocal.y }); // Depth-only torso curve (js/portrait-torso-wrap.js).
+    window.HobunjiPortraitInflation?.attach(THREE, skinned, { height: planeHeight }); // Quilt inflation vertex term (js/portrait-inflation.js).
     skinned.name = plane.name;
     skinned.position.copy(plane.position);
     skinned.rotation.copy(plane.rotation);
