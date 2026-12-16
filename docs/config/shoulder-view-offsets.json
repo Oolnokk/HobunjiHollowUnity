@@ -1,0 +1,7 @@
+{
+  "schema": "hobunji_shoulder_view_offsets.v1",
+  "note": "View-angle shoulder target offsets (js/shoulder-view-offsets.js). Author them in tools/camera-geometry-lab: Shoulder view offsets. Key index = row*4 + column; columns yaw 0 front, 90, 180 back, 270; rows elevation -60, 0, +60. Vectors are [out, up, toward camera] in fractions of portrait height.",
+  "yawDeadzoneDeg": 8,
+  "pitchDeadzoneDeg": 5,
+  "profiles": {}
+}

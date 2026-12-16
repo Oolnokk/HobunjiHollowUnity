@@ -46,10 +46,13 @@
   $('labCycleSeconds').addEventListener('input',()=>{$('labCycleSecondsOut').textContent=$('labCycleSeconds').value;});
   const lab=window.HobunjiCameraGeometryLab.mount({THREE,three,host:$('cameraGeometryLab'),renderer,scene}); // The lab owns group rotation (with the game's facing deadzone).
   lab.stancePreview=stancePreview; // Live diagnostic access for browser smoke.
+  window.SharedAttackPose.setCameraProvider?.(()=>camera); // The game's camera hook: shoulder view offsets read the view from it.
+  const shoulderAuthor=window.HobunjiShoulderOffsetAuthor?.mount({THREE,three,host:$('shoulderViewOffsetAuthor'),renderer,scene,camera});
+  lab.shoulderAuthor=shoulderAuthor;
   // The game's frame order: facing, then the pre-render checkpoint (the hand driver's one pose solve, which its render-time
   // sentinel then reuses instead of re-solving), then lab experiments on that solved pose, then the draw.
   const scheduler=window.RuntimeFrameScheduler;
-  const draw=()=>renderer.render(scene,camera),checkpoint=()=>{stancePreview.update();scheduler?.checkpoint?.('pre-render');};
+  const draw=()=>{shoulderAuthor?.beforeDraw(performance.now());renderer.render(scene,camera);},checkpoint=()=>{stancePreview.update();scheduler?.checkpoint?.('pre-render');};
   if(scheduler?.setFrameDriver)scheduler.setFrameDriver(frame=>lab.render(frame.timestamp,draw,checkpoint));
   else (function loop(now){requestAnimationFrame(loop);lab.render(now,draw,checkpoint);})(performance.now());
 

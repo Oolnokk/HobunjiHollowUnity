@@ -795,6 +795,9 @@
       if (disposed) return false;
       const socket = socketFor(side);
       const shoulder = shoulderInParent(side);
+      // Authored view-angle offset of the shoulder target (js/shoulder-view-offsets.js); the elbow, wing aim and
+      // camera-relative tilt below all follow the offset point. No-op without an authored profile.
+      if (shoulder) global.HobunjiShoulderViewOffsets?.applyToShoulder?.(THREE, avatarRoot, parent, side, shoulder);
       const weights = weightsFor(side);
       if (!socket || !shoulder) {
         aimDebugSnapshotBySide[side].valid = false;
