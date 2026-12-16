@@ -22,6 +22,11 @@
   // switch to pauldrons only, or both, for comparison. A change re-bakes each owner's mask lazily.
   const maskLayers = { overwear: true, pauldron: false };
   let maskLayersVersion = 0;
+  // Grip-depth gate (lab, off in the game for now): each mask layer only stamps while the hand's grip
+  // lies at least `onAt` behind its solved shoulder target along the camera's depth axis (fractions of
+  // portrait height; negative = the grip may already be that far in front). A poncho hides an arm reaching
+  // back; a pauldron only covers the shoulder, so it can switch on with the grip further forward.
+  const gate = { enabled: false, overwear: 0, pauldron: -0.06 };
   function finish(){ pending?.(); }
   function inScene(mesh,scene){
     for(let node=mesh;node;node=node.parent){ if(node.visible===false)return false; if(node===scene)return true; }
@@ -38,7 +43,7 @@
   function create(THREE, root, profile){
     if(!root)return null;
     let generation=0, disposed=false, faces=null; // Only completed wardrobe generations own GPU resources.
-    const stats={status:'none',stamps:0,releases:0,maskedDraws:0,fallbacks:0,failures:0,geometricSkips:0,frontClears:0,depthAwareFallbacks:0};
+    const stats={status:'none',stamps:0,releases:0,maskedDraws:0,fallbacks:0,failures:0,geometricSkips:0,frontClears:0,depthAwareFallbacks:0,gated:0,gripDepth:{left:null,right:null}};
     let lastProfile,bakedLayers=-1; // Profile and mask-layer setting of the current bake.
     let frontClear=null; // Colourless wing pass that zeroes the bit on the camera side of the portrait plane.
     const frontPlane={value:null}; // vec4 (world normal toward the camera, offset); shared uniform object, updated per draw.
@@ -95,9 +100,12 @@
     }
     function releaseFaces(){
       finish();
-      if(faces)for(const face of Object.values(faces)){if(!face)continue;face.texture.dispose();face.stamp.dispose();face.release.dispose();}
+      if(faces)for(const set of Object.values(faces))disposeLayer(set);
       faces=null;
       frontClear?.dispose();frontClear=null;
+    }
+    function disposeLayer(set){
+      for(const face of Object.values(set||{})){if(!face)continue;face.texture.dispose();face.stamp.dispose();face.release.dispose();}
     }
     function makeFace(canvas,face){
       // Inspect alpha once at bake time, never on a draw. Missing artwork or
@@ -129,27 +137,34 @@
         stats.status='unavailable';return false;
       }
       stats.status='baking';
-      async function bake(view){
+      async function bake(view,layer){
         const canvas=global.document.createElement('canvas');canvas.width=source.width;canvas.height=source.height;
         await preview.renderProfileToCanvas(canvas,nextProfile,{forceEyesOpen:true,onlyOverwear:true,portraitView:view,
-          overwearSkipBase:!maskLayers.overwear,overwearExtras:maskLayers.pauldron?['pauldron']:[]});
+          overwearSkipBase:layer!=='overwear',overwearExtras:layer==='pauldron'?['pauldron']:[]});
         if(canvas.hobunjiOverwearOnly!==true)throw Error('overwear-only compositor unavailable'); // Never accidentally mask the entire body.
         return canvas;
       }
-      try{
+      // One mask per layer (overwear, pauldron), so the grip-depth gate can switch each on and off on its own.
+      async function bakeLayer(layer){
         const explicitRear=!!data.backCanvas; // A silhouette rear uses the same source orientation as the front.
-        const [front,rear]=await Promise.all([bake('front'),explicitRear?bake('behind'):null]);
-        if(disposed||token!==generation)return false;
-        faces={front:makeFace(front,'front')};
-        faces.back=makeFace(rear?avatar.makeVariantCanvas(rear,{flipX:true}):front,'back');
-        if(!faces.front&&!faces.back){faces=null;stats.status='empty';return false;}
+        const [front,rear]=await Promise.all([bake('front',layer),explicitRear?bake('behind',layer):null]);
+        if(disposed||token!==generation)return null;
+        const out={front:makeFace(front,'front'),back:makeFace(rear?avatar.makeVariantCanvas(rear,{flipX:true}):front,'back')};
+        return out.front||out.back?out:null;
+      }
+      try{
+        const layers=[maskLayers.overwear&&hasOverwear(nextProfile)?'overwear':null,maskLayers.pauldron&&worn(nextProfile?.pauldron)?'pauldron':null].filter(Boolean);
+        const baked=await Promise.all(layers.map(bakeLayer));
+        if(disposed||token!==generation){for(const set of baked)disposeLayer(set);return false;}
+        faces={};layers.forEach((layer,i)=>{if(baked[i])faces[layer]=baked[i];});
+        if(!Object.keys(faces).length){faces=null;stats.status='empty';return false;}
         stats.status='ready';return true;
       }catch(error){
         if(!disposed&&token===generation){releaseFaces();stats.status='failed: '+String(error?.message||error).slice(0,100);}
         return false;
       }
     }
-    function faceDraws(scene){
+    function faceDraws(scene,layers){
       const draws=[]; // At most two material groups of the exact current owner portrait.
       const data=root.userData;
       for(const mesh of global.PNGPlaneAvatar.portraitFaceMeshes(root)){
@@ -162,10 +177,11 @@
           const side=source.map===data.frontTexture||/avatar_.*front_material/.test(name)?'front':
             source.map===data.backTexture||/avatar_.*back_material/.test(name)?'back':null;
           if(!side)continue; // Never stamp hats, other owners, or unrelated meshes.
-          const face=faces[side];
-          if(!face)continue;
           const groups=materials.length>1?mesh.geometry.groups.filter(group=>group.materialIndex===index):[null];
-          for(const group of groups)draws.push({mesh,group,face,source});
+          for(const layer of layers){
+            const face=faces[layer]?.[side];
+            if(face)for(const group of groups)draws.push({mesh,group,face,source});
+          }
         }
       }
       return draws;
@@ -185,7 +201,9 @@
         stats.fallbacks++;return;
       }
       if(!gpu&&(!renderer.renderBufferDirect||!renderer.state?.buffers?.stencil)){stats.fallbacks++;return;}
-      const draws=faceDraws(scene);
+      const layers=Object.keys(faces).filter(layer=>gateOpen(layer,mesh,camera));
+      if(!layers.length){stats.gated++;return;} // The grip is in front of the shoulder: this wing draws unmasked.
+      const draws=faceDraws(scene,layers);
       if(!draws.length){stats.fallbacks++;return;}
       const saved=Object.fromEntries(keys.map(key=>[key,material[key]]));
       const attempted=[]; // Release every possibly submitted mask, including one whose driver threw.
@@ -236,8 +254,29 @@
         stats.maskedDraws++;
       }catch(_){stats.failures++;finish();}
     }
+    // Grip-depth gate. `hand` (from attach): {side, shoulderWorld(out), gripWorld(out)}, each filling a world Vector3.
+    const hands=new WeakMap(),gateShoulder={v:null},gateGrip={v:null},gateCamera={v:null};
+    function gripDepth(mesh,camera){
+      const hand=hands.get(mesh);
+      if(!hand||!camera?.matrixWorld)return null;
+      const shoulder=gateShoulder.v||(gateShoulder.v=new THREE.Vector3()),grip=gateGrip.v||(gateGrip.v=new THREE.Vector3()),cam=gateCamera.v||(gateCamera.v=new THREE.Vector3());
+      if(!hand.shoulderWorld(shoulder)||!hand.gripWorld(grip))return null;
+      if(camera.isOrthographicCamera)cam.set(0,0,-1).transformDirection(camera.matrixWorld);
+      else cam.setFromMatrixPosition(camera.matrixWorld).subVectors(shoulder,cam);
+      const length=cam.length();if(!(length>1e-9))return null;
+      const height=(Number(root.userData?.portraitModelHeight)||.9)*(root.matrixWorld?.getMaxScaleOnAxis?.()||1);
+      const depth=grip.sub(shoulder).dot(cam)/length/height; // + = the grip is farther from the camera than the shoulder.
+      stats.gripDepth[hand.side]=Math.round(depth*1000)/1000;
+      return depth;
+    }
+    function gateOpen(layer,mesh,camera){
+      if(!gate.enabled)return true;
+      const depth=gripDepth(mesh,camera);
+      return depth==null||depth>=gate[layer]; // Unknown grip: keep the mask (the ungated behaviour).
+    }
     const installed=new WeakSet(); // Each replacement visual receives exactly one hook.
-    function attach(mesh){
+    function attach(mesh,hand){
+      if(hand?.side&&typeof hand.shoulderWorld==='function'&&typeof hand.gripWorld==='function')hands.set(mesh,hand);
       if(installed.has(mesh))return;installed.add(mesh);
       const before=mesh.onBeforeRender,after=mesh.onAfterRender;
       mesh.onBeforeRender=function(renderer,scene,camera,geometry,material,group){
@@ -258,5 +297,12 @@
       return {...maskLayers};
     },
     getMaskLayers:()=>({...maskLayers}),
+    // Lab comparison: {enabled, overwear, pauldron} (thresholds in fractions of portrait height).
+    setGripGate(next={}){
+      if('enabled' in next)gate.enabled=next.enabled===true;
+      for(const layer of ['overwear','pauldron'])if(Number.isFinite(Number(next[layer])))gate[layer]=Math.max(-.5,Math.min(.5,Number(next[layer])));
+      return {...gate};
+    },
+    getGripGate:()=>({...gate}),
     setClothingThickness(value){const n=Number(value);if(Number.isFinite(n))clothingThickness=Math.max(0,Math.min(.3,n));},getClothingThickness:()=>clothingThickness});
 })(window);

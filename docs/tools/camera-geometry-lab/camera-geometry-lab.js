@@ -34,6 +34,10 @@
     game:{label:'Current game: torso wrap + shoulder tilt + depth-aware stencil',geometry:true,shoulder:true,wing:false,mask:true,depth:true,portrait:true,wrap:true},
     nowrap:{label:'Current game without the torso wrap (flat portrait)',geometry:true,shoulder:true,wing:false,mask:true,depth:true,portrait:true,wrap:false},
     wrapnomask:{label:'Torso wrap + shoulder tilt, no overwear mask (depth buffer only)',geometry:true,shoulder:true,wing:false,mask:false,portrait:true,wrap:true},
+    pauldronflatgate:{label:'Pauldron-only screen-space stencil + grip-depth gate + torso wrap',geometry:true,shoulder:true,wing:false,mask:true,depth:false,portrait:true,wrap:true,layers:'pauldron',gate:true},
+    gate:{label:'Grip-depth gate: overwear + pauldron stencil, screen-space, original geometry',geometry:false,shoulder:false,wing:false,mask:true,depth:false,portrait:true,wrap:false,layers:'both',gate:true},
+    gatewrap:{label:'Grip-depth gate + torso wrap + shoulder tilt (screen-space stencil)',geometry:true,shoulder:true,wing:false,mask:true,depth:false,portrait:true,wrap:true,layers:'both',gate:true},
+    gatedepth:{label:'Grip-depth gate + depth-aware stencil + torso wrap + shoulder tilt',geometry:true,shoulder:true,wing:false,mask:true,depth:true,portrait:true,wrap:true,layers:'both',gate:true},
     pauldron:{label:'Pauldron-only stencil (depth-aware) + torso wrap + shoulder tilt',geometry:true,shoulder:true,wing:false,mask:true,depth:true,portrait:true,wrap:true,layers:'pauldron'},
     pauldronflat:{label:'Pauldron-only stencil, screen-space (no depth test) + torso wrap',geometry:true,shoulder:true,wing:false,mask:true,depth:false,portrait:true,wrap:true,layers:'pauldron'},
     pauldronraw:{label:'Original geometry + pauldron-only depth-aware stencil',geometry:false,shoulder:false,wing:false,mask:true,depth:true,portrait:true,wrap:false,layers:'pauldron'},
@@ -60,6 +64,8 @@
       '<pre id="labStatus" role="status" aria-live="off">Waiting for runtime rig…</pre>'+
       '<details id="labAdvanced"><summary>Advanced geometry and masking controls</summary>'+
       '<h2>Occlusion isolation</h2><div class="lab-row"><label><input type="checkbox" id="labEnabled" checked> Apply camera geometry</label><label><input type="checkbox" id="labKeyframes"> Apply custom geometry keyframes</label></div><div class="lab-row"><label><input type="checkbox" id="labStencil" checked> Overwear mask</label><label title="Which worn art the wing stencil is cut from. The game uses overwear only.">Mask from <select id="labMaskLayers"><option value="overwear">overwear (game)</option><option value="pauldron">pauldrons only</option><option value="both">overwear + pauldrons</option></select></label><label title="Only cut wing fragments behind the portrait plane (game). Off: the previous screen-space cut."><input type="checkbox" id="labDepthAware" checked> Depth-aware mask</label><label title="How far in front of the portrait plane (fraction of portrait height) a wing must be to escape the clothing mask.">Clothing thickness<input id="labThickness" type="range" min="0" max=".15" step=".005" value=".04"><output id="labThicknessOut"></output></label><label><input type="checkbox" id="labPortrait" checked> Portrait color + depth</label></div>'+
+      '<div class="lab-row"><label title="Each mask layer only applies while the hand\'s grip is at least this far behind its shoulder target along the camera\'s depth axis (js/overwear-hand-occlusion.js)."><input type="checkbox" id="labGate"> Grip-depth gate</label></div>'+
+      '<div class="lab-grid"><label title="Overwear mask switches on when the grip is this far behind the shoulder (fraction of portrait height; negative = in front).">Overwear on at<input id="labGateOverwear" type="range" min="-.3" max=".3" step=".005" value="0"><output id="labGateOverwearOut"></output></label><label title="Pauldron mask switches on when the grip is this far behind the shoulder (negative = in front).">Pauldron on at<input id="labGatePauldron" type="range" min="-.3" max=".3" step=".005" value="-.06"><output id="labGatePauldronOut"></output></label></div>'+
       '<div class="lab-row"><label title="Curve the portrait\'s torso in depth (js/portrait-torso-wrap.js): its sides bend away from the camera, a little more along the shoulder line. Nothing moves straight on."><input type="checkbox" id="labWrap" checked> Torso wrap</label></div>'+
       '<div class="lab-grid"><label title="How far the torso edges bend back (fraction of portrait height).">Wrap depth<input id="labWrapDepth" type="range" min="0" max=".15" step=".005" value=".05"><output id="labWrapDepthOut"></output></label><label title="Half-width of the body the curve is measured against (fraction of portrait width).">Wrap radius<input id="labWrapRadius" type="range" min=".1" max=".6" step=".01" value=".3"><output id="labWrapRadiusOut"></output></label><label title="Extra bend in a band around the shoulder line (fraction of portrait height).">Shoulder curl<input id="labWrapCurl" type="range" min="0" max=".1" step=".005" value=".03"><output id="labWrapCurlOut"></output></label><label title="Share of the curve kept above the neck: 1 curves the head with the body, 0 keeps the head flat (folds at the neck on wide heads).">Head wrap<input id="labWrapHead" type="range" min="0" max="1" step=".05" value="1"><output id="labWrapHeadOut"></output></label></div>'+
       '<div class="small">Independent of Apply experiment. Uncheck shoulder tilt and far-wing deformation above/below to isolate the original mesh. Hide portrait color/depth to see the full wing without changing the anatomical solve; the stencil can still operate independently. No gameplay settings are changed.</div>'+
@@ -91,7 +97,7 @@
     for(const id of ['labTarget','labYaw','labPitch'])el(id).onchange=readKey;
     el('labResetKey').onclick=()=>{const set=frames.get(selected());if(set)delete set[key()];readKey();};
     el('labResetTarget').onclick=()=>{frames.delete(selected());readKey();};
-    for(const id of ['labWrapDepth','labWrapRadius','labWrapCurl','labWrapHead','labThickness','labSpeed','labElevation','labYawDead','labPitchDead','labClearance','labGrazing','labMaxShift','labMaxTilt','labWingClearance','labWingBand','labWingStart','labWingGrazing','labWingMargin','labWingFeather']){
+    for(const id of ['labGateOverwear','labGatePauldron','labWrapDepth','labWrapRadius','labWrapCurl','labWrapHead','labThickness','labSpeed','labElevation','labYawDead','labPitchDead','labClearance','labGrazing','labMaxShift','labMaxTilt','labWingClearance','labWingBand','labWingStart','labWingGrazing','labWingMargin','labWingFeather']){
       const update=()=>el(id+'Out').textContent=el(id).value;
       el(id).addEventListener('input',update);update();
     }
@@ -101,7 +107,8 @@
       el('labElevation').value=PITCHES[numeric('labPitch')];el('labElevationOut').textContent=el('labElevation').value;};
     // Choosing a preset resets only comparison parameters, not orbit, wardrobe, or authored keys.
     const wrapDefaults=global.HobunjiPortraitTorsoWrap?.DEFAULTS||{depth:.05,radius:.3,curl:.03};
-    const geometryDefaults={labWrapDepth:wrapDefaults.depth,labWrapRadius:wrapDefaults.radius,labWrapCurl:wrapDefaults.curl,labWrapHead:wrapDefaults.head??1,labClearance:.012,labGrazing:15,labMaxShift:.035,labMaxTilt:10,labWingClearance:.006,labWingBand:.2,labWingStart:0,labWingGrazing:12,labWingMargin:2,labWingFeather:4};
+    const gateDefaults=global.HobunjiOverwearHandOcclusion?.getGripGate?.()||{overwear:0,pauldron:-.06};
+    const geometryDefaults={labGateOverwear:gateDefaults.overwear,labGatePauldron:gateDefaults.pauldron,labWrapDepth:wrapDefaults.depth,labWrapRadius:wrapDefaults.radius,labWrapCurl:wrapDefaults.curl,labWrapHead:wrapDefaults.head??1,labClearance:.012,labGrazing:15,labMaxShift:.035,labMaxTilt:10,labWingClearance:.006,labWingBand:.2,labWingStart:0,labWingGrazing:12,labWingMargin:2,labWingFeather:4};
     function applyPreset(key){
       const p=PRESETS[key];
       if(!p){el('labAdvanced').open=true;return;}
@@ -113,13 +120,13 @@
         if(first){pauldron.value=first.value;pauldron.dispatchEvent(new Event('change'));}
       }
       el('labEnabled').checked=p.geometry;el('labShoulder').checked=p.shoulder;el('labWing').checked=p.wing;
-      el('labStencil').checked=p.mask;el('labPortrait').checked=p.portrait;el('labDepthAware').checked=p.depth!==false;el('labWrap').checked=p.wrap!==false;el('labMaskLayers').value=p.layers||'overwear';
+      el('labStencil').checked=p.mask;el('labPortrait').checked=p.portrait;el('labDepthAware').checked=p.depth!==false;el('labWrap').checked=p.wrap!==false;el('labMaskLayers').value=p.layers||'overwear';el('labGate').checked=p.gate===true;
       el('labKeyframes').checked=false;el('labWingMode').value='overwear';el('labSide').value='both';el('labWingPauldron').checked=true;
       for(const [id,value] of Object.entries(geometryDefaults)){el(id).value=value;el(id+'Out').textContent=el(id).value;}
     }
     el('labPreset').onchange=()=>applyPreset(el('labPreset').value);
     // Direct edits never leave the dropdown falsely claiming a named preset.
-    for(const id of ['labMaskLayers','labWrap','labEnabled','labShoulder','labWing','labStencil','labDepthAware','labPortrait','labKeyframes','labWingMode','labSide','labWingPauldron',...Object.keys(geometryDefaults)]){
+    for(const id of ['labGate','labMaskLayers','labWrap','labEnabled','labShoulder','labWing','labStencil','labDepthAware','labPortrait','labKeyframes','labWingMode','labSide','labWingPauldron',...Object.keys(geometryDefaults)]){
       el(id).addEventListener('input',()=>{el('labPreset').value='custom';});
     }
     applyPreset(DEFAULT_PRESET);
@@ -227,6 +234,7 @@
       configureShared(s,enabled);
       global.HobunjiOverwearHandOcclusion?.setDepthAware?.(el('labDepthAware').checked);
       const layers=el('labMaskLayers').value;global.HobunjiOverwearHandOcclusion?.setMaskLayers?.({overwear:layers!=='pauldron',pauldron:layers!=='overwear'});
+      global.HobunjiOverwearHandOcclusion?.setGripGate?.({enabled:el('labGate').checked,overwear:numeric('labGateOverwear'),pauldron:numeric('labGatePauldron')});
       global.HobunjiOverwearHandOcclusion?.setClothingThickness?.(numeric('labThickness'));
       global.HobunjiPortraitTorsoWrap?.setParams?.({enabled:el('labWrap').checked,depth:numeric('labWrapDepth'),radius:numeric('labWrapRadius'),curl:numeric('labWrapCurl'),head:numeric('labWrapHead')});
       const portraitMaterials=new Map(); // Restore the original color/depth flags after every isolated draw.
@@ -271,6 +279,7 @@
         const module=shared(),hand=rig.getDebug?.(),dbg=hand?.cameraGeometry;
         const vertices=module?.inspectWingVertices?.(rig);
         diagnostics.push('Overwear mask: '+lastMethod.toUpperCase()+' · mask '+(hand?.overwearOcclusion?.status||'none')+' · stencil wing draws this sample '+stencilDelta);
+        if(el('labGate').checked){const g=hand?.overwearOcclusion?.gripDepth||{};diagnostics.push('Grip depth behind shoulder (portrait heights): left '+(g.left??'—')+' · right '+(g.right??'—')+' · gated wing draws '+(hand?.overwearOcclusion?.gated??0));}
         diagnostics.push('Draw submissions: '+lastDrawCalls+' · CPU '+lastCpuMs.toFixed(2)+' ms');
         diagnostics.push('CPU rolling averages: '+['stencil','geometry','off'].map(k=>k+' '+(cpuAverages.has(k)?cpuAverages.get(k).toFixed(2)+' ms':'—')).join(' | '));
         diagnostics.push('Portrait color/depth: '+(el('labPortrait').checked?'ON':'OFF')+' · bicep bypass threshold '+(100*(module?.getSettings?.()?.bicepThresholdRatio??0)).toFixed(0)+'%');

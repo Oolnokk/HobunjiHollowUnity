@@ -100,4 +100,16 @@ for(const key of ['pauldron','pauldronflat','pauldronraw'])assert.match(lab,new 
 assert.match(lab,/both:\{label:'[^']*',[^}]*layers:'both'\}/);
 assert.match(lab,/setMaskLayers\?\.\(\{overwear:layers!=='pauldron',pauldron:layers!=='overwear'\}\)/);
 assert.match(fs.readFileSync('docs/js/portrait-utils.js','utf8'),/if \(renderOptions\?\.overwearSkipBase !== true\) drawBreathingLayers\(overwearLayers\)/);
+// --- grip-depth gate (lab): per-layer masks, each stamped only while the grip is behind the shoulder by its threshold ---
+const occ=fs.readFileSync('docs/js/overwear-hand-occlusion.js','utf8');
+const octx={console};octx.window=octx;vm.createContext(octx);vm.runInContext(occ,octx);
+const G=octx.HobunjiOverwearHandOcclusion;
+assert.deepEqual(plain(G.getGripGate()),{enabled:false,overwear:0,pauldron:-.06},'the game keeps the gate off');
+assert.deepEqual(plain(G.setGripGate({enabled:true,overwear:9,pauldron:-.1})),{enabled:true,overwear:.5,pauldron:-.1},'thresholds clamped');
+G.setGripGate({enabled:false,overwear:0,pauldron:-.06});
+assert.match(occ,/const layers=Object\.keys\(faces\)\.filter\(layer=>gateOpen\(layer,mesh,camera\)\)/,'each layer is gated on its own');
+assert.match(occ,/return depth==null\|\|depth>=gate\[layer\]/,'unknown grip keeps the mask');
+assert.match(occ,/grip\.sub\(shoulder\)\.dot\(cam\)\/length\/height/,'depth along the camera axis, in portrait heights');
+assert.match(fs.readFileSync('docs/js/procedural-hand-attachments.js','utf8'),/overwearOcclusion\?\.attach\(mesh, overwearGateHand\(side\)\)/,'hands tell the mask their side, grip and shoulder');
+for(const key of ['gate','gatewrap','gatedepth','pauldronflatgate'])assert.match(lab,new RegExp(key+":\\{label:'[^']*',[^}]*gate:true\\}"),key+' preset');
 console.log('portrait shrinkwrap ok');
