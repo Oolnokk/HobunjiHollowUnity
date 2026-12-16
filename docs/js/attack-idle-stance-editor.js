@@ -36,7 +36,7 @@
       topHeavyTool: Object.freeze({"x":0.04092372096648504,"y":-0.11596849165861423,"z":-0.05650586669047616,"pitch":17,"yaw":-49,"roll":-96,"bodyYaw":-8,"flailLengthScale":1}),
       longHaftedTool: Object.freeze({"x":-0.00201901507619898,"y":-0.12,"z":-0.08,"pitch":17,"yaw":-49,"roll":-96,"bodyYaw":-8,"flailLengthScale":1}),
       heavyWeapon: Object.freeze({ x: -0.03, y: 0.27, z: 0.02, pitch: -23, yaw: 104, bodyYaw: -15, roll: 89, shoulderRested: true, shoulderPivotPercent: 75 }),
-      lightWeapon: Object.freeze({"x":-0.09,"y":-0.3274569678039015,"z":-0.04,"pitch":37,"yaw":-68,"roll":-114,"bodyYaw":-40,"flailLengthScale":0.6}),
+      lightWeapon: Object.freeze({"x":-0.09,"y":-0.3274569678039015,"gripYPercent":-100,"z":-0.04,"pitch":37,"yaw":-68,"roll":-114,"bodyYaw":-40,"flailLengthScale":0.6}),
       dualWieldMain: Object.freeze({ x: -0.09, y: 0, z: -0.04, pitch: 37, yaw: -68, bodyYaw: -40, roll: -114, flailLengthScale: 0.6 }),
       dualWieldOffhand: Object.freeze({ x: 0.13, y: -0.04, z: 0.1, pitch: 37, yaw: 68, bodyYaw: -40, roll: 114 }),
     }),
@@ -56,6 +56,8 @@
       const value = numberOr(source[field.key], fallbackValue);
       out[field.key] = field.key === 'flailLengthScale' ? Math.max(0.1, Math.min(3, value)) : value;
     }
+    if(Number.isFinite(source.gripYPercent))out.gripYPercent=source.gripYPercent;
+    else if(out.y===fallback.y && Number.isFinite(fallback.gripYPercent))out.gripYPercent=fallback.gripYPercent;
     if (typeof source.worldUpright === 'boolean' || typeof fallback.worldUpright === 'boolean')
       out.worldUpright = typeof source.worldUpright === 'boolean' ? source.worldUpright : fallback.worldUpright; // Preserve authored world-space rotation in saved JSON.
     for (const key of ['scale', 'bodySink']) {
@@ -189,7 +191,7 @@
       return window.HobunjiAttackEditorPoseState?.stanceGripCalibration?.(key) || null;
     }
     function gripPercent(pose,key,calibration=gripCalibration(key)) {
-      return calibration && window.HobunjiSpeciesPoseScale?.legacyPoseToOrbitPercent?.(pose,calibration);
+      return calibration && window.HobunjiSpeciesPoseScale?.clampAuthoredGripPose?.(pose,calibration)?.percent;
     }
     function gripChannelEdit(pose,key,channel,value,calibration=gripCalibration(key)) {
       return calibration && window.HobunjiSpeciesPoseScale?.editGripPercentChannel?.(pose,calibration,channel,value);
@@ -197,7 +199,7 @@
     function setPercentReadout(input,readout,value) {
       input.disabled = !Number.isFinite(value); // Never present raw distances as valid grip percentages while loading.
       if (input.disabled) { readout.textContent='—'; return; }
-      input.min=Math.min(-100,Math.floor(value));input.max=Math.max(100,Math.ceil(value));
+      input.min=-100;input.max=100;
       input.value=String(value);readout.textContent=value.toFixed(1)+'%';
     }
     function syncTorchQuickHeight() {
@@ -306,6 +308,7 @@
       if (!authored || !['x','y','z','pitch','yaw','roll','bodyYaw'].every(key=>Number.isFinite(authored[key]))) return null;
       const pose = {}; // Read the actual authored channels; polling must never select another phase or change playback.
       for (const field of FIELD_DEFS) pose[field.key] = numberOr(authored[field.key],field.key==='flailLengthScale'?1:0);
+      if(Number.isFinite(authored.gripYPercent))pose.gripYPercent=authored.gripYPercent;
       return pose;
     }
 
@@ -319,6 +322,7 @@
       }
       const bridge = window.HobunjiAttackEditorPoseState;
       const channels = Object.fromEntries(FIELD_DEFS.map(field => [field.key,numberOr(pose[field.key],field.key==='flailLengthScale'?1:0)]));
+      channels.gripYPercent=pose.gripYPercent;
       if (!bridge?.writeLegacyPoseChannels?.('neutral',channels)) {
         setStatus('Waiting for the core pose editor to initialize.');
         return false; // Never feed raw XYZ distances into percentage sliders.
