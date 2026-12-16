@@ -404,7 +404,7 @@
       const frontOverwear=()=>frontOverwearPromise||=(bake('front','overwear'));
       try{
         const layers=[maskLayers.overwear&&hasOverwear(nextProfile)?'overwear':null,maskLayers.pauldron&&maskPauldron(nextProfile)?'pauldron':null].filter(Boolean);
-        const auto=hasOverwear(nextProfile)?frontOverwear().then(outlineFromCanvas).catch(()=>null):Promise.resolve(null);
+        const auto=hasOverwear(nextProfile)&&!bakedFit?.outline?frontOverwear().then(outlineFromCanvas).catch(()=>null):Promise.resolve(null);
         const [baked,generated]=await Promise.all([Promise.all(layers.map(bakeLayer)),auto]);
         if(disposed||token!==generation){for(const set of baked)disposeLayer(set);return false;}
         automaticOutline=generated;
@@ -444,7 +444,7 @@
       if(seenFitRevision!==fitRevision&&lastProfile!==undefined){
         seenFitRevision=fitRevision;
         const next=hasOverwear(lastProfile)?fitFor(lastProfile,root.userData):null;
-        if(FIT_KEYS.some(k=>(next||IDENTITY_FIT)[k]!==(bakedFit||IDENTITY_FIT)[k])){refresh(lastProfile);return;}
+        if(FIT_KEYS.some(k=>(next||IDENTITY_FIT)[k]!==(bakedFit||IDENTITY_FIT)[k])||(!next?.outline&&bakedFit?.outline&&!automaticOutline)){refresh(lastProfile);return;}
         bakedFit=next; // Same transform: the new angular gate applies immediately, even during a pending bake.
       }
       if(!faces||disposed||!material||material.depthTest===false||unsafe.has(renderer))return;
@@ -537,7 +537,7 @@
       const sample=gripAngle(mesh),sectors=bakedFit?.sectors;
       if(sample?.hit!=null)return sample.hit;
       if(bakedFit?.outline||automaticOutline)return false; // An available outline requires a known intersection, including an erased outline.
-      if(!sectors)return true; // Legacy fallback only if automatic generation was unavailable.
+      if(!sectors)return false; // No known boundary or legacy gate: do not mask on a failed intersection.
       if(!sectors.length)return false;
       const angle=sample?.angle;return angle==null||angleInSectors(angle,sectors);
     }
