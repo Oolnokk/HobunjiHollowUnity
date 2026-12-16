@@ -142,4 +142,19 @@ assert.match(occ,/if\(!sectors\.length\)return false;/,'all-off overrides even a
 assert.ok(panel.indexOf('config=normalize(draft||await loadRepo()||null)')>panel.indexOf('let overlay=null'),'saved drafts initialize after the preview state');
 assert.match(panel,/initialized=true;push\(\);refresh\(\);schedulePreview\(\);/,'initial load publishes the authored gate immediately');
 assert.match(panel,/touch-action:none/,'touch drags paint sectors without scrolling the page');
+
+// Reproduce the fitter's formerly missing authored anatomy stage in an isolated browser-like context.
+const fitterRuntime=fs.readFileSync(fitDir+'app.part5.txt','utf8')+fs.readFileSync(fitDir+'app.part6.txt','utf8');
+const rigFiles=[...fitterRuntime.matchAll(/'((?:config|js)\/[^']+\.js)'/g)].map(m=>m[1]);
+const rigOrder=['config/attachment-rig-profiles.js','config/character-rig-scale-defaults.js','js/attachment-rig-latest-authored-snapshot-core.js','js/character-spine.js','js/png-plane-avatar.js','js/procedural-hand-attachments.js','js/procedural-hand-scale-free-world.js','js/procedural-hand-shoulder-aim.js','js/procedural-hand-frame-driver.js'];
+for(let i=1;i<rigOrder.length;i++)assert.ok(rigFiles.indexOf(rigOrder[i-1])>=0&&rigFiles.indexOf(rigOrder[i])>rigFiles.indexOf(rigOrder[i]),'fitter runtime order: '+rigOrder[i]);
+const anatomyCtx={console,document:{readyState:'complete',getElementById:()=>null,addEventListener(){}},location:{pathname:'/tools/clothing-species-fit/index.html'},localStorage:{getItem:()=>null,setItem(){}},setInterval:()=>1,clearInterval(){},setTimeout:()=>1};
+anatomyCtx.window=anatomyCtx;vm.createContext(anatomyCtx);
+for(const path of rigOrder.slice(0,3))vm.runInContext(fs.readFileSync('docs/'+path,'utf8'),anatomyCtx);
+for(const species of ['kenkari','rakakoan'])for(const gender of ['male','female']){
+  const profile=anatomyCtx.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters[species+'::'+gender];
+  const posterior=anatomyCtx.HOBUNJI_ATTACHMENT_RIG_MATH.characterPosteriorY(profile.posteriorRule,.675,.2);
+  assert.ok(posterior>0&&posterior<profile.anchors.leftHandShoulder.position.y,species+'/'+gender+' uses the authored above-floor posterior below the shoulder');
+}
+
 console.log('portrait shrinkwrap ok');
