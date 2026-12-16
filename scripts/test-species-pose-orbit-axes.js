@@ -331,4 +331,21 @@ const boundedOther=api.migrateLegacyAnimation({...originalAnimation,
 },gripCalibration,{reauthorBounds:true});
 equalPoint(boundedOther.poses.strike,{x:-100,y:49,z:100},'normal bounded export preserves in-range Y');
 
+
+const beforeSlider={...clamped.pose,bodyYaw:42,flailLengthScale:.6,shoulderRested:true};
+const sliderY=api.editGripPercentChannel(beforeSlider,gripCalibration,'y',-100);
+equalPoint(api.legacyPoseToOrbitPercent(sliderY,gripCalibration),{x:-100,y:-100,z:100},'stance XYZ slider uses actual grip coordinate');
+assert.equal(sliderY.x,beforeSlider.x,'unchanged X stored exactly');
+assert.equal(sliderY.z,beforeSlider.z,'unchanged Z stored exactly');
+assert.equal(sliderY.bodyYaw,42);
+assert.equal(sliderY.flailLengthScale,.6);
+assert.equal(sliderY.shoulderRested,true);
+const sliderRotated=api.editGripPercentChannel(sliderY,gripCalibration,'roll',147);
+equalPoint(api.legacyPoseToOrbitPercent(sliderRotated,gripCalibration),{x:-100,y:-100,z:100},'stance rotation keeps grip fixed');
+assert.equal(sliderRotated.roll,147);
+const sliderClamped=api.editGripPercentChannel(sliderRotated,gripCalibration,'x',250);
+equalPoint(api.legacyPoseToOrbitPercent(sliderClamped,gripCalibration),{x:100,y:-100,z:100},'slider caps requested axis');
+assert.equal(api.editGripPercentChannel(sliderRotated,null,'y',-100),null,'unready rig cannot accept percent edits');
+assert.equal(api.editGripPercentChannel(sliderRotated,calibration,'y',-100),null,'wrong origin rejected');
+
 console.log('species pose orbit axes and grip percentage migration ok');
