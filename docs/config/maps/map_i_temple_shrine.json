@@ -1,0 +1,189 @@
+{
+  "schema": "hobunji_building_interior.v1",
+  "id": "map_i_temple_shrine",
+  "name": "Life Temple Shrine",
+  "cols": 20,
+  "rows": 20,
+  "floor": [
+    [
+      4,
+      3
+    ],
+    [
+      5,
+      3
+    ],
+    [
+      6,
+      3
+    ],
+    [
+      7,
+      3
+    ],
+    [
+      8,
+      3
+    ],
+    [
+      9,
+      3
+    ],
+    [
+      4,
+      4
+    ],
+    [
+      5,
+      4
+    ],
+    [
+      6,
+      4
+    ],
+    [
+      7,
+      4
+    ],
+    [
+      8,
+      4
+    ],
+    [
+      9,
+      4
+    ],
+    [
+      4,
+      5
+    ],
+    [
+      5,
+      5
+    ],
+    [
+      6,
+      5
+    ],
+    [
+      7,
+      5
+    ],
+    [
+      8,
+      5
+    ],
+    [
+      9,
+      5
+    ],
+    [
+      4,
+      6
+    ],
+    [
+      5,
+      6
+    ],
+    [
+      6,
+      6
+    ],
+    [
+      7,
+      6
+    ],
+    [
+      8,
+      6
+    ],
+    [
+      9,
+      6
+    ],
+    [
+      4,
+      7
+    ],
+    [
+      5,
+      7
+    ],
+    [
+      6,
+      7
+    ],
+    [
+      7,
+      7
+    ],
+    [
+      8,
+      7
+    ],
+    [
+      9,
+      7
+    ],
+    [
+      4,
+      8
+    ],
+    [
+      5,
+      8
+    ],
+    [
+      6,
+      8
+    ],
+    [
+      7,
+      8
+    ],
+    [
+      8,
+      8
+    ],
+    [
+      9,
+      8
+    ]
+  ],
+  "colliders": [],
+  "vendorZones": [],
+  "furniture": [
+    {
+      "id": "f_temple_shrine_ladder",
+      "itemKey": "mineLadderFurniture",
+      "col": 6,
+      "row": 3,
+      "rotY": 90,
+      "postX": 0,
+      "postY": 0,
+      "postZ": -0.25,
+      "postScale": 1,
+      "nonColliding": true
+    }
+  ],
+  "exits": [
+    {
+      "id": "exit_temple_shrine_up",
+      "label": "Ascend",
+      "tiles": [
+        [
+          6,
+          3
+        ]
+      ],
+      "targetMap": "map_i_temple",
+      "spawnCol": 6,
+      "spawnRow": 2,
+      "direction": "south",
+      "generateDoor": false,
+      "playerOnly": true
+    }
+  ],
+  "npcStations": [],
+  "wallHeight": 1.75
+}
