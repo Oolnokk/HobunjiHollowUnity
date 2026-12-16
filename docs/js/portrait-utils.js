@@ -2155,9 +2155,9 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
       const ready = prepared?.get(entry);
       const xform = ready?.xform || resolveXform(entry.layer);
       const tintResolver = ready ? () => ready.image : imageForTint;
-      const breathingRects = destination === ctx ? ctx.canvas?.hobunjiBreathingRects : null; // ctx.canvas is the render target.
+      const breathingRects = destination.canvas?.hobunjiBreathingRects; // ctx.canvas is the render target.
       if (breathingRects) {
-        const r = _portraitLayerDrawRect(img, xform), m = ctx.getTransform(); // Canvas pixels, through the bake's scale/padding.
+        const r = _portraitLayerDrawRect(img, xform), m = destination.getTransform(); // Canvas pixels, through the bake's scale/padding.
         breathingRects.push({ x: m.a * r.x + m.c * r.y + m.e, y: m.b * r.x + m.d * r.y + m.f, w: m.a * r.w, h: m.d * r.h });
       }
       if (breathingComposer || staticDeform) {
@@ -2237,6 +2237,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     const make=()=>Object.assign(document.createElement('canvas'),{width:canvas.width,height:canvas.height});
     const base=make(),fabric=make(),foreground=make();
     base.getContext('2d').drawImage(canvas,0,0);
+    fabric.hobunjiBreathingRects=foreground.hobunjiBreathingRects=canvas.hobunjiBreathingRects;
     const fabricCtx=fabric.getContext('2d');fabricCtx.setTransform(compositeCtx.getTransform());
     drawBreathingLayers(overwearLayers,fabricCtx);
     ctx=foreground.getContext('2d');ctx.setTransform(compositeCtx.getTransform());
