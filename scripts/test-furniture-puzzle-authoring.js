@@ -53,7 +53,7 @@ assert.match(furnitureEditor, /FurniturePuzzleAuthorPreview/, 'editor particle l
 const pinnedFurnitureList = furnitureEditor.match(/CURRENT_BUILD_FURNITURE_JSON\s*=\s*(\[[^\]]*\])/);
 assert.ok(pinnedFurnitureList, 'commit-pinned fallback furniture catalog exists');
 const pinnedFurniturePaths = vm.runInNewContext(pinnedFurnitureList[1]); // Membership matters, not catalog insertion order.
-for (const key of ['woodenDoor','ruinGreatDoor','traderSack']) {
+for (const key of ['woodenDoor','trapdoor','ruinGreatDoor','traderSack']) {
   assert.ok(pinnedFurniturePaths.includes('docs/config/furniture-authored/'+key+'.json'), key+' must remain discoverable without GitHub tree discovery');
 }
 assert.match(read('docs/js/furniture-puzzle-runtime.js'), /registerMap/);
@@ -70,6 +70,60 @@ assert.notDeepEqual(door.puzzle.motion.parts[doorSlab.id].off, door.puzzle.motio
 assert.equal(door.puzzle.motion.parts[doorSlab.id].off.rz, 0.985, 'file (11) closed slab transform should be preserved exactly');
 assert.equal(door.puzzle.motion.parts[doorSlab.id].on.rz, 91.599, 'file (10) open slab transform should be preserved exactly');
 assert.equal(api.normalizePuzzle(door.puzzle).motion.parts[doorSlab.id].on.rz, 91.599, 'shared schema must retain per-piece transforms');
+
+
+const trapdoor = JSON.parse(read('docs/config/furniture-authored/trapdoor.json')); // Real editable asset and its complete transition.
+const trapIndex = JSON.parse(read('docs/config/furniture-authored/index.json')).furniture;
+assert.equal(trapIndex.filter(entry => entry.key === 'trapdoor' && entry.file === 'config/furniture-authored/trapdoor.json').length, 1);
+assert.deepEqual(trapdoor.footprint, { w:1, d:1 });
+assert.equal(trapdoor.name, 'Trapdoor');
+assert.equal(trapdoor.parts.length, door.parts.length);
+const trapPuzzle = api.normalizePuzzle(trapdoor.puzzle);
+assert.equal(trapPuzzle.directInteraction, true);
+assert.equal(trapPuzzle.blocksMovement, false, 'a closed floor hatch is not an upright wall');
+assert.notEqual(trapPuzzle.channel, door.puzzle.channel);
+assert.equal(trapPuzzle.motion.durationSeconds, door.puzzle.motion.durationSeconds);
+assert.equal(trapPuzzle.motion.reversalSeconds, api.normalizePuzzle(door.puzzle).motion.reversalSeconds);
+const plain = value => JSON.parse(JSON.stringify(value));
+const rad = Math.PI / 180;
+function rotationMatrix(t) {
+  const a=t.rx*rad,b=t.ry*rad,c=t.rz*rad;
+  const A=Math.cos(a),B=Math.sin(a),C=Math.cos(b),D=Math.sin(b),E=Math.cos(c),F=Math.sin(c);
+  return [[C*E,-C*F,D],[A*F+B*D*E,A*E-B*D*F,-B*C],[B*F-A*D*E,B*E+A*D*F,A*C]];
+}
+function poseBounds(poses) {
+  const min=[Infinity,Infinity,Infinity], max=[-Infinity,-Infinity,-Infinity];
+  for (const t of poses) {
+    const m=rotationMatrix(t), p=[t.x,t.y,t.z], s=[t.sx,t.sy,t.sz];
+    for(let i=0;i<3;i++){
+      const half=m[i].reduce((sum,value,j)=>sum+Math.abs(value)*s[j]/2,0);
+      min[i]=Math.min(min[i],p[i]-half); max[i]=Math.max(max[i],p[i]+half);
+    }
+  }
+  return {min,max};
+}
+for (const part of trapdoor.parts) {
+  const original=door.parts.find(p=>p.id===part.id);
+  assert.ok(original,'reuse every original authored part');
+  assert.equal(part.materialTexture,original.materialTexture);
+  const states=trapPuzzle.motion.parts[part.id], source=door.puzzle.motion.parts[part.id];
+  assert.deepEqual(plain(states.off),part.transform,'closed motion must match authored rest geometry');
+  for(const state of ['off','on']){
+    const m=rotationMatrix(source[state]), expected=[m[1].map(v=>-v),m[2].map(v=>-v),m[0]];
+    const actual=rotationMatrix(states[state]);
+    assert.ok(actual.every((row,i)=>row.every((v,j)=>Math.abs(v-expected[i][j])<1e-6)),'pitch followed by clockwise furniture-space yaw must transform both endpoints');
+  }
+  if(!/Slab|Latch/.test(part.name)) assert.deepEqual(plain(states.off),plain(states.on),'frame does not move');
+}
+const closedBounds=poseBounds(trapdoor.parts.map(p=>p.transform));
+for(const axis of [0,2]){
+  assert.ok(closedBounds.min[axis]>=-.5 && closedBounds.max[axis]<=.5,'closed frame remains inside its centered tile');
+  assert.ok(closedBounds.max[axis]-closedBounds.min[axis]>.96,'closed frame fits snugly in both horizontal dimensions');
+}
+assert.ok(Math.abs(closedBounds.max[1]-.006)<.00001,'closed surface is flush with a tiny anti-z-fighting clearance');
+const trapSlab=trapdoor.parts.find(p=>p.name==='Trapdoor Slab');
+assert.ok(Math.abs(poseBounds([trapSlab.transform]).max[1]-.006)<.00001,'closed leaf is flush too');
+assert.ok(poseBounds([trapPuzzle.motion.parts[trapSlab.id].on]).max[1]>.4,'the open leaf lifts above the ground');
 
 const immutableSha = require('node:crypto').createHash('sha256').update(read('docs/tools/debris-ifier/debrisifier-v50-source.js')).digest('hex');
 assert.equal(immutableSha, '038a5d54c66b0ae2a9ceeb66967b9e5c32b616040f40b503eec59d5331885f40');
