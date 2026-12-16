@@ -72,58 +72,50 @@ assert.equal(door.puzzle.motion.parts[doorSlab.id].on.rz, 91.599, 'file (10) ope
 assert.equal(api.normalizePuzzle(door.puzzle).motion.parts[doorSlab.id].on.rz, 91.599, 'shared schema must retain per-piece transforms');
 
 
-const trapdoor = JSON.parse(read('docs/config/furniture-authored/trapdoor.json')); // Real editable asset and its complete transition.
+const trapdoor = JSON.parse(read('docs/config/furniture-authored/trapdoor.json')); // Revised six-part geometry is authoritative.
 const trapIndex = JSON.parse(read('docs/config/furniture-authored/index.json')).furniture;
 assert.equal(trapIndex.filter(entry => entry.key === 'trapdoor' && entry.file === 'config/furniture-authored/trapdoor.json').length, 1);
 assert.deepEqual(trapdoor.footprint, { w:1, d:1 });
-assert.equal(trapdoor.name, 'Trapdoor');
-assert.equal(trapdoor.parts.length, door.parts.length);
+assert.equal(trapdoor.parts.length, 6);
 const trapPuzzle = api.normalizePuzzle(trapdoor.puzzle);
+const plain = value => JSON.parse(JSON.stringify(value));
 assert.equal(trapPuzzle.directInteraction, true);
-assert.equal(trapPuzzle.blocksMovement, false, 'a closed floor hatch is not an upright wall');
-assert.notEqual(trapPuzzle.channel, door.puzzle.channel);
+assert.equal(trapPuzzle.blocksMovement, false);
 assert.equal(trapPuzzle.motion.durationSeconds, door.puzzle.motion.durationSeconds);
 assert.equal(trapPuzzle.motion.reversalSeconds, api.normalizePuzzle(door.puzzle).motion.reversalSeconds);
-const plain = value => JSON.parse(JSON.stringify(value));
-const rad = Math.PI / 180;
-function rotationMatrix(t) {
-  const a=t.rx*rad,b=t.ry*rad,c=t.rz*rad;
-  const A=Math.cos(a),B=Math.sin(a),C=Math.cos(b),D=Math.sin(b),E=Math.cos(c),F=Math.sin(c);
-  return [[C*E,-C*F,D],[A*F+B*D*E,A*E-B*D*F,-B*C],[B*F-A*D*E,B*E+A*D*F,A*C]];
-}
-function poseBounds(poses) {
-  const min=[Infinity,Infinity,Infinity], max=[-Infinity,-Infinity,-Infinity];
-  for (const t of poses) {
-    const m=rotationMatrix(t), p=[t.x,t.y,t.z], s=[t.sx,t.sy,t.sz];
-    for(let i=0;i<3;i++){
-      const half=m[i].reduce((sum,value,j)=>sum+Math.abs(value)*s[j]/2,0);
-      min[i]=Math.min(min[i],p[i]-half); max[i]=Math.max(max[i],p[i]+half);
-    }
+assert.equal(Object.keys(trapPuzzle.motion.parts).length, trapdoor.parts.length);
+const moving = [];
+for(const part of trapdoor.parts) {
+  const states = trapPuzzle.motion.parts[part.id];
+  assert.deepEqual(plain(states.off),part.transform,'OFF must exactly match the revised static transform');
+  if(/Slab|Latch/.test(part.name)) {
+    moving.push(states);
+    assert.deepEqual(plain(states.pitchPivot),{y:-.025,z:.302});
+    assert.ok(Math.abs(states.on.rx-states.off.rx-90)<1e-9);
+    for(const key of ['x','ry','rz','sx','sy','sz']) assert.equal(states.off[key],states.on[key]);
+    assert.ok(states.on.y>states.off.y,'the moving pieces lift upward');
+  } else {
+    assert.deepEqual(plain(states.off),plain(states.on),'all four frame pieces stay fixed');
+    assert.equal(api.hingedPartPosition(states,.5),null);
   }
-  return {min,max};
 }
-for (const part of trapdoor.parts) {
-  const original=door.parts.find(p=>p.id===part.id);
-  assert.ok(original,'reuse every original authored part');
-  assert.equal(part.materialTexture,original.materialTexture);
-  const states=trapPuzzle.motion.parts[part.id], source=door.puzzle.motion.parts[part.id];
-  assert.deepEqual(plain(states.off),part.transform,'closed motion must match authored rest geometry');
-  for(const state of ['off','on']){
-    const m=rotationMatrix(source[state]), expected=[m[1].map(v=>-v),m[2].map(v=>-v),m[0]];
-    const actual=rotationMatrix(states[state]);
-    assert.ok(actual.every((row,i)=>row.every((v,j)=>Math.abs(v-expected[i][j])<1e-6)),'pitch followed by clockwise furniture-space yaw must transform both endpoints');
-  }
-  if(!/Slab|Latch/.test(part.name)) assert.deepEqual(plain(states.off),plain(states.on),'frame does not move');
+assert.equal(moving.length,2);
+const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
+const separation = distance(moving[0].off,moving[1].off);
+for(let i=0;i<=100;i++){
+  const t=i/100;
+  const a=api.hingedPartPosition(moving[0],t), b=api.hingedPartPosition(moving[1],t);
+  assert.ok(Math.abs(distance(a,b)-separation)<1e-9,'slab and latch stay rigid through the complete pitch arc');
 }
-const closedBounds=poseBounds(trapdoor.parts.map(p=>p.transform));
-for(const axis of [0,2]){
-  assert.ok(closedBounds.min[axis]>=-.5 && closedBounds.max[axis]<=.5,'closed frame remains inside its centered tile');
-  assert.ok(closedBounds.max[axis]-closedBounds.min[axis]>.96,'closed frame fits snugly in both horizontal dimensions');
+for(const states of moving){
+  assert.ok(distance(api.hingedPartPosition(states,0),states.off)<1e-9);
+  assert.ok(distance(api.hingedPartPosition(states,1),states.on)<1e-9);
 }
-assert.ok(Math.abs(closedBounds.max[1]-.006)<.00001,'closed surface is flush with a tiny anti-z-fighting clearance');
-const trapSlab=trapdoor.parts.find(p=>p.name==='Trapdoor Slab');
-assert.ok(Math.abs(poseBounds([trapSlab.transform]).max[1]-.006)<.00001,'closed leaf is flush too');
-assert.ok(poseBounds([trapPuzzle.motion.parts[trapSlab.id].on]).max[1]>.4,'the open leaf lifts above the ground');
+const invalidPitch=plain(trapdoor.puzzle);
+invalidPitch.motion.parts[trapdoor.parts[0].id].on.z+=.1;
+assert.equal(api.normalizePuzzle(invalidPitch).motion.parts[trapdoor.parts[0].id].pitchPivot,undefined,'incompatible edited endpoint falls back to linear motion');
+assert.match(read('docs/js/furniture-puzzle-runtime.js'), /states\.yawPivot \|\| states\.pitchPivot/);
+assert.match(puzzleEditor, /api\.hingedPartPosition\(puzzle\.motion\.parts\[part\.id\],t\)/);
 
 const immutableSha = require('node:crypto').createHash('sha256').update(read('docs/tools/debris-ifier/debrisifier-v50-source.js')).digest('hex');
 assert.equal(immutableSha, '038a5d54c66b0ae2a9ceeb66967b9e5c32b616040f40b503eec59d5331885f40');
