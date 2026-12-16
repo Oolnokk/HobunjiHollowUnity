@@ -135,9 +135,9 @@
   }
   let maskLayersVersion = 0;
   // Grip-direction gate: the mask only stamps while the hand's grip, seen from its solved shoulder target in
-  // the PORTRAIT's own side view (its up and depth axes; sideways is ignored), points into one of the overwear
-  // piece's authored pie sectors (`sectors` in its fit, degrees: 0 down, 90 forward (the way the character
-  // faces), 180 up, 270 back). No sectors authored: always masked. Authored in tools/clothing-species-fit.
+  // the PORTRAIT's own front artwork (X/Y, not depth), points into an authored sector. Left is mirrored
+  // onto the right shoulder's artwork frame. 0 down, 90 artwork-right, 180 up, 270 artwork-left.
+  // No sectors authored: always masked. Authored in tools/clothing-species-fit.
   const gate = { enabled: true };
   // Normalized [[start, end], ...] in degrees, end > start, each span within 0..360 (a span may wrap: end up to start+360).
   function cleanSectors(raw){
@@ -153,6 +153,10 @@
       if(out.length>=24)break;
     }
     return out;
+  }
+  function portraitGripAngle(dx,dy,side,flipped){
+    const horizontal=dx*(flipped?-1:1)*(side==='left'?-1:1); // Mirror the opposite hand into the right-shoulder artwork frame.
+    return Math.hypot(horizontal,dy)<1e-5?null:((Math.atan2(horizontal,-dy)*180/Math.PI)+360)%360;
   }
   function angleInSectors(angle,sectors){
     for(const [a,b] of sectors){const d=((angle-a)%360+360)%360;if(d<=b-a)return true;}
@@ -432,7 +436,7 @@
     // Grip-depth gate. `hand` (from attach): {side, shoulderWorld(out), gripWorld(out)}, each filling a world Vector3.
     const handBySide={left:null,right:null};
     const hands=new WeakMap(),gateShoulder={v:null},gateGrip={v:null},gateInverse={m:null};
-    // Side-view angle of the grip from the shoulder in the portrait's frame (0 down, 90 forward, 180 up, 270 back), or null.
+    // Front-artwork angle of the grip from the shoulder, mirrored into the right shoulder frame.
     function gripAngle(mesh){
       const hand=hands.get(mesh);
       const plane=root.userData?.neckRig?.skinnedPlane||global.PNGPlaneAvatar?.portraitFaceMeshes?.(root)?.[0];
@@ -440,10 +444,8 @@
       const shoulder=gateShoulder.v||(gateShoulder.v=new THREE.Vector3()),grip=gateGrip.v||(gateGrip.v=new THREE.Vector3()),inverse=gateInverse.m||(gateInverse.m=new THREE.Matrix4());
       if(!hand.shoulderWorld(shoulder)||!hand.gripWorld(grip))return null;
       inverse.copy(plane.matrixWorld).invert();shoulder.applyMatrix4(inverse);grip.applyMatrix4(inverse);
-      const up=grip.y-shoulder.y,forward=grip.z-shoulder.z;
-      if(Math.hypot(up,forward)<1e-5)return null; // Straight out sideways: no direction to judge.
-      const angle=((Math.atan2(forward,-up)*180/Math.PI)+360)%360;
-      stats.gripAngle[hand.side]=Math.round(angle);
+      const angle=portraitGripAngle(grip.x-shoulder.x,grip.y-shoulder.y,hand.side,global.PNGPlaneAvatar?.getPortraitsFlipped?.()===true);
+      stats.gripAngle[hand.side]=angle==null?null:Math.round(angle);
       return angle;
     }
     function gateOpen(layer,mesh){
@@ -481,7 +483,7 @@
       if('enabled' in next)gate.enabled=next.enabled!==false;
       return {...gate};
     },
-    cleanSectors,angleInSectors,
+    cleanSectors,angleInSectors,portraitGripAngle,
     getGripGate:()=>({...gate}),
     // {mode: 'wrap' (game) | 'worn' | 'persist' | 'mirror', fallback: cosmetic id}. Owners re-bake lazily.
     setPauldronMask(next={}){
