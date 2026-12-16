@@ -116,6 +116,7 @@
     let configFailures = 0; // Backoff grows to a 30-second ceiling during network outages.
     const dualPairPreviewActive = () => window.HobunjiHandToolGrips?.getEditorIdlePreview?.() === true;
     let lastNeutralSignature = '';
+    let lightDefaultMigratedFor = null; // Tracks the loaded baseline, not the user's edited pose.
 
     const card = document.createElement('div');
     card.id = 'idleStanceCard';
@@ -268,7 +269,22 @@
       return shown;
     }
 
+    function ensureLightGripDefault() {
+      if(lightDefaultMigratedFor===fileConfig)return;
+      const calibration=window.HobunjiAttackEditorPoseState?.canonicalLightGripCalibration?.();
+      if(!calibration)return;
+      const original=fileConfig.stances.lightWeapon;
+      const result=window.HobunjiSpeciesPoseScale?.clampAuthoredGripPose?.(original,calibration,{y:-100});
+      if(!result)return;
+      const unchanged=FIELD_DEFS.every(field=>Math.abs(numberOr(workingConfig.stances.lightWeapon[field.key],field.key==='flailLengthScale'?1:0)-numberOr(original[field.key],field.key==='flailLengthScale'?1:0))<1e-9);
+      const wasAuto=JSON.stringify(workingConfig)===lastAutoAppliedConfig;
+      fileConfig.stances.lightWeapon={...result.pose};
+      if(unchanged)workingConfig.stances.lightWeapon={...workingConfig.stances.lightWeapon,...result.pose};
+      if(wasAuto)lastAutoAppliedConfig=JSON.stringify(workingConfig);
+      lightDefaultMigratedFor=fileConfig;
+    }
     function syncFieldsFromPose() {
+      ensureLightGripDefault(); // Same calibrated Light baseline as the action editor; keep custom poses intact.
       const pose = currentPose();
       if (selectedKey === 'dualWieldOffhand') pose.bodyYaw = workingConfig.stances.dualWieldMain.bodyYaw;
       uprightCheckbox.checked = pose.worldUpright === true;
@@ -668,7 +684,7 @@
     updateEditButton();
 
     window.AttackIdleStanceEditor = {
-      getConfig: () => clone(exportPayload()),
+      getConfig: () => { ensureLightGripDefault(); return clone(exportPayload()); },
       refreshGripReadouts: syncFieldsFromPose,
       lightPoseForPreview: () => workingConfig.stances.lightWeapon, // Read-only hot-path view; avoids cloning the full stance export every preview frame.
       reloadCommittedConfig: refreshCommittedConfig,
