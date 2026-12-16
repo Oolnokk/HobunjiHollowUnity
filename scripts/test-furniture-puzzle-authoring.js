@@ -185,11 +185,22 @@ assert.equal(shrine.ceiling.material,temple.ceiling.material);
 assert.deepEqual(shrine.ceiling.gables,[]);
 assert.equal(shrine.interiorLighting.daylightInfluence,0);
 assert.ok(!shrine.furniture.some(f=>/window/i.test(f.itemKey)||f.wallOrnamentKey));
-assert.equal(shrine.furniture.filter(f=>f.itemKey==='benchFurniture').length,4);
+assert.equal(shrine.floor.length,16,'four by four sanctum, not a church hall');
+assert.ok(!shrine.furniture.some(f=>/bench|chair|stool/i.test(f.itemKey)),'no pews');
 assert.equal(shrine.furniture.filter(f=>f.itemKey==='candleTableFurniture').length,2);
-assert.equal(shrine.furniture.filter(f=>f.itemKey==='tableLongFurniture').length,1);
-assert.deepEqual(shrine.furniture.find(f=>f.itemKey==='rugFurniture').patternOverrides,
-  temple.furniture.find(f=>f.itemKey==='rugFurniture').patternOverrides);
+assert.ok(!shrine.furniture.some(f=>f.itemKey==='tableLongFurniture'));
+const rootAltar=shrine.furniture.find(f=>f.itemKey==='rootCoffinAltarFurniture');
+assert.ok(rootAltar);
+assert.equal(rootAltar.rootGrowth.targetDensity,6);
+assert.equal(rootAltar.rootGrowth.detailPreservation,1);
+assert.equal(rootAltar.rootGrowth.showGuide,false);
+const altarSource=read('docs/js/root-coffin-altar.js');
+assert.match(altarSource,/ruinDisplayCoffin/);
+assert.match(altarSource,/LiveRootGrowth\.createAsync/);
+assert.match(altarSource,/growthSource:source/);
+assert.match(altarSource,/progress:1/);
+assert.match(gameSource,/rootAltarControllers/);
+assert.match(read('docs/tools/building-interior-author/index.html'),/buildRootCoffinAltar/);
 const shrineGridContext={window:{}};
 vm.runInNewContext(read('docs/js/interior-furniture-grid.js'),shrineGridContext);
 const shrineGrid=shrineGridContext.window.InteriorFurnitureGrid;
@@ -208,7 +219,7 @@ for(let i=0;i<shrineQueue.length;i++){
   }
 }
 assert.equal(shrineReached.size,[...shrineFloor].filter(key=>!shrineBlocked.has(key)).length,'all unoccupied floor remains connected');
-assert.ok(shrineReached.has(up.tiles[0].join(','))&&shrineReached.has('6,7'),'ladder and altar approach remain accessible');
+assert.ok(shrineReached.has(up.tiles[0].join(','))&&shrineReached.has('6,5'),'ladder and altar approach remain accessible');
 const templeRootRadii=temple.surfaceGrowth.filter(layer=>layer.kind==='roots').map(layer=>layer.radius*.7);
 const floorRoots=shrine.surfaceGrowth.filter(layer=>layer.target==='floors');
 const wallRoots=shrine.surfaceGrowth.filter(layer=>layer.target==='walls');
