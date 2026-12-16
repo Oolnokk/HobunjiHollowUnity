@@ -17,14 +17,14 @@
   if(!anchor)return;
   const host=document.createElement('section');host.id='shoulderWrapMaskSection';
   host.innerHTML='<h2>Overwear: arm-driven fabric</h2>'+
-    '<div class="small">Kenkari / rakakoan overwear uses two independently deforming fabric halves. The blue boundary controls contact: an arm crossing it lifts and gathers its half of the fabric. Erase sections to let the arm move without pushing the garment.</div>'+
+    '<div class="small">Kenkari / rakakoan overwear uses two independently deforming fabric halves. The blue boundary controls contact: an arm crossing it lifts and gathers its half of the fabric. Erase the intended arm opening: the unpainted edge is drawn toward the shoulder and arm line during deformation. Stationary fabric stencils the wings.</div>'+
     '<div id="swmKey" class="small"></div>'+
     '<div class="row"><label class="small"><input id="swmSpecies" type="checkbox" checked> only for this target species + gender</label><label class="small"><input id="swmShow" type="checkbox"> show fallback stencil in 2D</label></div>'+
     '<details><summary>Legacy shoulder-wrap stencil fit (fallback only)</summary>'+SLIDERS.map(([k,label,min,max,step,def])=>'<div class="field"><label for="swm_'+k+'">'+label+'</label><div class="row"><input id="swm_'+k+'" type="range" min="'+min+'" max="'+max+'" step="'+step+'" value="'+def+'"><input id="swm_'+k+'Number" type="number" min="'+min+'" max="'+max+'" step="'+step+'" value="'+def+'" aria-label="'+label+'"></div></div>') .join('')+'</details>'+
     '<div class="field"><label>Overwear fabric contact outline</label>'+
       '<div class="row"><label><input id="swmEditGate" type="checkbox" checked> Edit blue outline on workspace</label></div>'+
       '<div class="row"><label for="swmBrushMode">Brush</label><select id="swmBrushMode"><option value="erase">Erase</option><option value="restore">Restore generated outline</option></select><input id="swmBrushSize" aria-label="Brush radius" type="range" min="1" max="20" value="5"></div>'+
-      '<div class="small">Blue outline = active boundary. Green arm line = fabric contact; orange = no contact. Erase to let that arm pass without pushing the fabric. Uncheck editing to use the cloth grid.</div>'+
+      '<div class="small">Blue outline = active boundary. Green arm line = fabric deformation; orange = stationary fabric (stencil). Erase the boundary section that should follow the arm line. Uncheck editing to use the cloth grid.</div>'+
       '<div class="row"><label for="swmMotion">3D arm animation</label><select id="swmMotion"><option value="cycle">Cycle dance moves</option><option value="idle">Idle / pause</option><option value="raise-reach">Raise + reach</option><option value="tpose-jiggle">T-pose jiggle</option><option value="overhead-punch">Overhead punch</option><option value="sweep">Full angular sweep</option></select></div>'+
       '<div id="swmMotionStatus" class="small"></div><div id="swmFabricStatus" class="small"></div>'+
       '<div class="row"><button type="button" id="swmAllOn">Regenerate outline</button><button type="button" id="swmAllOff">Erase all</button><button type="button" id="swmNoGate">Use automatic outline</button></div></div>'+
@@ -38,12 +38,16 @@
   let config={schema:SCHEMA,fits:{}};
   const normalize=raw=>M()?.normalizeFitConfig?M().normalizeFitConfig(raw):{schema:SCHEMA,fits:{...(raw?.fits||{})}};
   function persist(){try{localStorage.setItem(DRAFT,JSON.stringify(config));}catch(_){}}
+  function openingRuns(bits){ // Record the actual pixels erased in the fitter, not a re-derived approximation.
+    const erased=baseBits.slice();for(let i=0;i<erased.length;i++)if(bits[i])erased[i]=0;
+    return M().encodeOutline(erased);
+  }
   function push(){
     const runtime=M();if(!runtime)return;
     const c=ctx(),g=garment();
     if(baseBits&&outlineIdentity===selectionIdentity()&&g){
       const exact=String(g.id).toLowerCase()+'::'+String(c.species).toLowerCase().replace(/_/g,'-')+'::'+String(c.gender).toLowerCase();
-      runtime.setWrapFitConfig({...config,fits:{...config.fits,[exact]:{...(current()||{}),outline:runtime.encodeOutline(activeBits||baseBits)}}});
+      runtime.setWrapFitConfig({...config,fits:{...config.fits,[exact]:{...(current()||{}),outline:runtime.encodeOutline(activeBits||baseBits),outlineOpening:openingRuns(activeBits||baseBits)}}});
     }else runtime.setWrapFitConfig(config);
   } // Transient fitted contour drives preview; only explicit edits enter the saved config.
   async function loadRepo(){
@@ -150,7 +154,7 @@
   }
   function commitOutline(bits){
     if(!bits||!M())return;
-    edit(f=>{f.outline=M().encodeOutline(bits);delete f.outlineAuto;delete f.sectors;},true);
+    edit(f=>{f.outline=M().encodeOutline(bits);f.outlineOpening=openingRuns(bits);delete f.outlineAuto;delete f.sectors;},true);
   }
   outlineCanvas.addEventListener('pointerdown',e=>{
     if(!outlineFrame||!activeBits||!baseBits||!initialized||!isOverwear()||outlinePending)return;
@@ -209,7 +213,7 @@
   new ResizeObserver(drawOutline).observe(stage);
   $('swmAllOn').onclick=()=>{if(baseBits){activeBits=baseBits.slice();updateBlue();commitOutline(activeBits);}};
   $('swmAllOff').onclick=()=>{if(baseBits){activeBits=new Uint8Array(N*N);updateBlue();commitOutline(activeBits);}};
-  $('swmNoGate').onclick=()=>{if(baseBits){activeBits=baseBits.slice();updateBlue();edit(f=>{delete f.outline;delete f.sectors;f.outlineAuto=true;},true);loadActive();push();drawOutline();}};
+  $('swmNoGate').onclick=()=>{if(baseBits){activeBits=baseBits.slice();updateBlue();edit(f=>{delete f.outline;delete f.outlineOpening;delete f.sectors;f.outlineAuto=true;},true);loadActive();push();drawOutline();}};
 
   // ---- Buttons ----
   $('swmReset').onclick=()=>{const k=key();if(!k)return;delete config.fits[k];loadActive();persist();push();refresh();schedulePreview();note('Reset '+k+'.');};
@@ -278,7 +282,7 @@
     if(!stroke&&!outlinePending&&isOverwear()&&M()?.outlineFromCanvas&&outlineRevision!==c.outlineRevision&&performance.now()-lastOutlineAttempt>500)buildOutline();
     drawOutline();syncMotion();
     const fabric=c.rig?.userData?.hobunjiOverwearFabric?.debug?.();
-    const status=fabric?.active?'Fabric: active · left '+Math.round(fabric.amounts[0]*100)+'% · right '+Math.round(fabric.amounts[1]*100)+'%':fabric?.error?'Fabric error: '+fabric.error:'Fabric: waiting for split portrait / legacy fallback';
+    const status=fabric?.active?'Fabric / stencil · left '+Math.round(fabric.amounts[0]*100)+'% · right '+Math.round(fabric.amounts[1]*100)+'%':fabric?.error?'Fabric error: '+fabric.error:'Fabric: waiting for split portrait / legacy fallback';
     const output=$('swmFabricStatus');if(output.textContent!==status)output.textContent=status;
   },100);
   // Start only after the outline, status, and preview state exist, including the synchronous saved-draft path.
