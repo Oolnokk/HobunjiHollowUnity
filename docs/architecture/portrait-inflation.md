@@ -155,14 +155,53 @@ pets and the wing test should treat the copy as the smooth cell surface, not a
 seam-accurate one. `effect.depthAt / surfaceGrid / gridDepth` in the lab are the
 reference implementation.
 
-**Merging hand meshes into overwear.** Because overwear (the thing most hands
-emerge from) carries its own additive inflation, the hand mesh can be joined to
-that surface instead of being hidden behind a stencil: query the overwear depth
-at the wrist/sleeve anchor, offset the hand's cuff ring to it, and let the sleeve
-surface flow into the hand. That needs the surface function above plus the
-surface *normal* (finite differences of the same copy are enough), and it
-replaces the wing-stencil occlusion for inflated characters. Not designed in
-detail yet.
+**Merging hand meshes into overwear.** The hand-versus-overwear layering problem
+(PR #2821, "editable contour outline and two independently deformable skinned
+overwear halves") is currently solved by hiding: the overwear is split into
+`base` / `fabric` / `foreground` canvases (`hobunjiOverwearSplit`, produced in
+`portrait-utils.js`), the fabric becomes `KenkariOverwear_left/right` skinned
+meshes on the portrait skeleton, `inwardFabricDisplacement` pushes the cloth
+aside in XY when an arm contacts it, and a stencil from the inactive half decides
+where the hand shows. Everything is a 2D warp plus draw-order trick because the
+fabric and the hand have no shared depth.
+
+With inflation the fabric has real depth, so the hand can be *placed on* it
+instead of masked by it:
+
+1. **No third mesh.** Inflation is a vertex term on the existing portrait
+   material (section 3.2). The two #2821 halves are separate meshes cut from the
+   same textures, so each gets the same height texture and the same displacement
+   chunk, sampled with the half's own UVs. Their pinned centre seam stays
+   continuous because both halves read one texture. The torso wrap and GPU
+   breathing already attach per mesh; inflation is a third term in that chain,
+   applied *before* skinning like the others.
+2. **Anchor query.** For each hand, take the wrist anchor the rig already solves
+   (the same point `sampleShoulderSurface` in #2779 uses), convert it to the
+   fabric's UV, and read `gridDepth` plus a finite-difference normal from the
+   32×32 surface copy (`surfaceGrid`, built once per appearance bake; hands never
+   read the GPU texture). That yields the sleeve surface height and tilt at the
+   cuff.
+3. **Cuff ring.** The hand mesh's wrist ring is moved to that depth and its axis
+   tilted to the normal, so the sleeve surface flows into the hand rather than the
+   hand poking through a stencil hole. Past the cuff the hand is its own mesh as
+   today (visual-authoring rules for hands are unchanged).
+4. **Stencil becomes the fallback.** `inwardFabricDisplacement` keeps moving the
+   cloth aside in XY (that is arm-contact behaviour, independent of depth). The
+   inactive-half stencil is used only when inflation is off for that character or
+   the quality preset disables it; when inflated the depth test does the job.
+5. **Order of operations per frame.** pose → fabric XY displacement (#2821) →
+   inflation z (vertex term) → skinning. The CPU anchor query happens in the
+   pose step against the *rest-pose* surface copy, so a cuff moved by the XY warp
+   samples at the warped UV (the copy is indexed by rest UV; apply the inverse of
+   the same displacement, or accept the error: it is below 1% of portrait height
+   at the cuff, well inside the 32×32 tolerance).
+
+Dependencies and risks: #2821 is still in verification, so build against its
+`createFabric` structure and re-check when it merges; the cuff ring needs a
+per-species authored anchor (#2779 has the calibration pattern); thin sleeve cuffs
+with ink seams run into the narrow-seam error case in the table above, so the
+cuff should sample the cell *interior* (clamp to the nearest cell centre) rather
+than the exact wrist pixel.
 
 This was the largest open question; it is now a sizing decision rather than a
 research one. Also re-check: pants coverage and
@@ -189,6 +228,8 @@ holds for inflation too (it is depth along the plane normal).
 4. **Pants** vertex path (replace `setDepthOffsets`).
 5. **Animals** cards.
 6. **Samplers** audit and fixes (hands, pets, wing stencil, seated).
+7. **Hand merge** on top of #2821's halves (section 5): anchor query, cuff ring,
+   stencil fallback.
 
 ## 8. Open questions
 
