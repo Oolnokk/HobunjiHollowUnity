@@ -407,6 +407,7 @@
     const ctx = target.getContext('2d');
     ctx.clearRect(0, 0, target.width, target.height);
     ctx.drawImage(scratch, 0, 0, target.width, target.height);
+    target.hobunjiOverwearSplit=scratch.hobunjiOverwearSplit||null; // Preserve split fabric during expression changes.
     return !!global.PNGPlaneAvatar?.refreshSinglePlaneAvatarModel?.(
       walker.avatarGroup,
       target,
