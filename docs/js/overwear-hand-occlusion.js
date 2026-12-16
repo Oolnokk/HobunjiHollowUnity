@@ -450,7 +450,8 @@
       if(!gate.enabled)return true;
       const angle=gripAngle(mesh),sectors=bakedFit?.sectors; // Always measured: the readouts and the fitter's pie needles show it.
       if(!sectors)return true;
-      return angle==null||angleInSectors(angle,sectors); // Unknown grip: keep the mask.
+      if(!sectors.length)return false; // Explicit All off also disables the mask for an unresolved or sideways grip.
+      return angle==null||angleInSectors(angle,sectors); // Unknown grip: keep a nonempty authored mask.
     }
     const installed=new WeakSet(); // Each replacement visual receives exactly one hook.
     function attach(mesh,hand){
