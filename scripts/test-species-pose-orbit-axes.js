@@ -383,10 +383,30 @@ for(const [t,phase] of [[0,'neutral'],[.2,'windup'],[.5,'strike'],[1,'returnNeut
   api.sampleGripKeyframes(sample,endpoints,endpoints.neutral,t,.2,.5,.6,'attack',opts,cache);
   equalPoint(sample.gripPercent,compiled[phase].percent,'compiled phase '+phase);
 }
+// With opposite power and side, authored material coordinates must follow the same timeline.
+const normalized={neutral:explicit,windup:{...explicit,gripPercent:{x:85,y:0,z:-50}},strike:explicit};
+const mirrored=api.compileGripKeyframes(normalized,null,{...opts,sign:-1,power:.5});
+equalPoint(mirrored.windup.percent,{x:-55,y:-50,z:5},'normalized mirror and power');
+const light=JSON.parse(fs.readFileSync('docs/config/combat/weapon-idle-stances.json')).stances.lightWeapon;
+assert.equal(api.canonicalPercentForPose(light,'fixture').y,-100);
+const customized=api.editGripPercentChannel(light,liveCal,'y',-57);
+assert.equal(api.canonicalPercentForPose(customized,'fixture').y,-57);
+const mainPosition={isVector3:true}; // One holder and its separately projected counterpart.
+const projection={...anotherRig,gripPose:explicit,gripToolKey:'fixture'};
+assert.ok(api.projectGripPose(mainPosition,projection));
+const opposite={},expected={};
+assert.ok(api.projectCounterpart(opposite,mainPosition,explicit));
+assert.ok(api.projectGripPose(expected,{...projection,gripOffhand:true}));
+equalPoint(opposite,expected,'offhand uses the measured frame and its own grip');
+assert.equal(api.projectGripPose(mainPosition,{...projection,gripPose:null}),false);
+assert.equal(api.projectCounterpart(opposite,mainPosition,explicit),false,'reject stale holder frame');
 const oldCompiled=cache.compiled;
 endpoints.windup.x=0;
 api.sampleGripKeyframes(sample,endpoints,endpoints.neutral,.2,.2,.5,.6,'attack',opts,cache);
 assert.notEqual(cache.compiled,oldCompiled,'mutated held pose invalidates compiled endpoints');
+endpoints.strike.headRelative=true;
+assert.equal(api.sampleGripKeyframes(sample,endpoints,endpoints.neutral,.2,.2,.5,.6,'attack',opts,cache),null);
+assert.equal(api.sampleGripKeyframes(sample,endpoints,endpoints.neutral,.2,.2,.5,.6,'attack',opts,cache),null);
 assert.equal(api.sampleGripKeyframes(sample,null,null,0,.2,.5,.6,'attack',opts,cache),null);
 assert.equal(sample.gripPercent,undefined,'reused actor sample cannot inherit previous normalized coordinates');
 }
