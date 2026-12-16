@@ -31,6 +31,8 @@ A humanoid visual is **not one 3D character mesh**. Its basic visible pieces are
 
 Do not call the portrait a 3D head, independently outline its head/shoulders, or try to outline the pant silhouettes again. The hands/feet should keep their world-space poses and render/occlusion rules while their own generated outlines follow their geometry. **X-ray/depth occlusion of PNG planes is not permission to draw additional visible outlines.** An occlusion-only depth replay is distinct from a generated stroke.
 
+**Portrait torso wrap (depth only).** The portrait plane may curve in depth so it reads as a rounded body from an angle (`docs/js/portrait-torso-wrap.js`): its sides bend away from the camera, a little more along the shoulder line, and the head curves with it. This is the one allowed portrait deformation beyond the spine/neck/breathing skin, and it stays inside the contract: the painted pixels never move in the picture plane (straight on, nothing changes), no planes are added, and no outline is generated. Anything that samples the portrait surface (hand shoulders, shoulder pets, seated geometry, the overwear wing mask) must use the same shape: `HobunjiPortraitTorsoWrap.addWorldOffset` / `offsetZ` on the CPU, `HobunjiPortraitTorsoWrap.GLSL` in a shader.
+
 The same principle applies to animals, shoulder pets, tools, and other composite sprites: classify each **visible component**, not just the parent group. A 3D body part is not a billboard merely because an associated sprite or texture exists.
 
 ## 2. One outlined PNG per detected hard-edged surface

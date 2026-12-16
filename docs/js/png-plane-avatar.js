@@ -1548,6 +1548,7 @@
     skinnedPlane.add(splineNodes[0]);
     const skeleton = new THREE.Skeleton([...splineNodes, headOffsetJoint, neckJoint, headScaleJoint]);
     skinnedPlane.bind(skeleton);
+    window.HobunjiPortraitTorsoWrap?.attach(THREE, skinnedPlane, { width: modelWidth, height: modelHeight, neckY: neckLocal.y, shoulderY: shoulderLocal.y }); // Depth-only torso curve (js/portrait-torso-wrap.js).
     registerSkinnedPortrait(skinnedPlane, THREE, modelWidth, modelHeight, neckLocal, {
       pixelWidth: pxW, pixelHeight: pxH, headBoundsPx: gatedHeadBounds, posteriorY, spineBaseY: spineBase.y, cropBoundsPx,
     }, config.meshBudget === 'npc' ? 'npc' : 'full', false, { freeze: config.freezePortrait === true });
@@ -1673,6 +1674,7 @@
     neckBone.add(headScaleBone);
 
     const skinned = new THREE.SkinnedMesh(weightedGeometry, material);
+    window.HobunjiPortraitTorsoWrap?.attach(THREE, skinned, { width: planeWidth, height: planeHeight, neckY: neckLocal.y, shoulderY: shoulderLocal.y }); // Depth-only torso curve (js/portrait-torso-wrap.js).
     skinned.name = plane.name;
     skinned.position.copy(plane.position);
     skinned.rotation.copy(plane.rotation);
@@ -2105,16 +2107,17 @@
     const frames=roots.map(()=>({origin:new THREE.Vector3(),tangent:new THREE.Vector3(),bitangent:new THREE.Vector3(),normal:new THREE.Vector3(),valid:false}));
     const previous=new Float64Array(bones.length*10),current=new Float64Array(previous.length);
     const matrices=bones.map(()=>new THREE.Matrix4()),inverse=new THREE.Matrix4(),scratch=new THREE.Vector3(),edge1=new THREE.Vector3(),edge2=new THREE.Vector3();
-    let geometry=null,flip=null,compiled=[],vertices=[],initialized=false;
+    let geometry=null,flip=null,compiled=[],vertices=[],initialized=false,wrapKey=0;
+    const torsoWrap=window.HobunjiPortraitTorsoWrap; // Seated geometry follows the depth-only torso curve like the shader does.
     function compile(source,nextFlip){
       const attrs=source.attributes,cache=new Map();vertices=[];
       function vertex(index){
         let entry=cache.get(index);if(entry)return entry;
-        const point=new THREE.Vector3().fromBufferAttribute(attrs.position,index).applyMatrix4(mesh.bindMatrix);
+        const raw=new THREE.Vector3().fromBufferAttribute(attrs.position,index),point=raw.clone().applyMatrix4(mesh.bindMatrix);
         const influences=[];for(let slot=0;slot<4;slot++){
           const weight=attrs.skinWeight.array[index*4+slot];if(weight)influences.push({index:attrs.skinIndex.array[index*4+slot],weight});
         }
-        entry={point,influences,posed:new THREE.Vector3()};cache.set(index,entry);vertices.push(entry);return entry;
+        entry={raw,point,influences,posed:new THREE.Vector3(),wrapped:new THREE.Vector3()};cache.set(index,entry);vertices.push(entry);return entry;
       }
       compiled=roots.map(root=>{
         const u=nextFlip===initialFlip?root.u:1-root.u,t=findPortraitSurfaceTriangle(source,u,root.v);
@@ -2133,13 +2136,17 @@
       const nextFlip=portraitsFlipped,changed=source!==geometry||nextFlip!==flip;
       if(changed)compile(source,nextFlip);
       savePortraitPose(mesh,current);
-      if(initialized&&!changed&&samePortraitPose(previous,current))return false;
-      previous.set(current);initialized=true;
+      const wrapParams=torsoWrap?.getParams(),nextWrapKey=torsoWrap?.isAttached(mesh)&&wrapParams.enabled?torsoWrap.bendSign(mesh)*(1+wrapParams.depth+3*wrapParams.curl+7*wrapParams.radius):0;
+      const wrapChanged=Math.abs(nextWrapKey-wrapKey)>1e-4; // The curve's view side or tuning changed with the pose held.
+      if(initialized&&!changed&&!wrapChanged&&samePortraitPose(previous,current))return false;
+      previous.set(current);initialized=true;wrapKey=nextWrapKey;
       if(mesh.bindMode==='detached')inverse.copy(mesh.bindMatrixInverse);else inverse.copy(mesh.matrixWorld).invert();
       for(let i=0;i<bones.length;i++)matrices[i].multiplyMatrices(inverse,bones[i].matrixWorld).multiply(skeleton.boneInverses[i]);
       for(const vertex of vertices){
         vertex.posed.set(0,0,0);
-        for(const influence of vertex.influences)vertex.posed.addScaledVector(scratch.copy(vertex.point).applyMatrix4(matrices[influence.index]),influence.weight);
+        const z=nextWrapKey?torsoWrap.offsetZ(mesh,vertex.raw.x,vertex.raw.y):0;
+        const bind=z?vertex.wrapped.copy(vertex.raw).setZ(vertex.raw.z+z).applyMatrix4(mesh.bindMatrix):vertex.point;
+        for(const influence of vertex.influences)vertex.posed.addScaledVector(scratch.copy(bind).applyMatrix4(matrices[influence.index]),influence.weight);
       }
       for(let i=0;i<compiled.length;i++){
         const t=compiled[i],frame=frames[i];frame.valid=false;if(!t)continue;
@@ -2210,7 +2217,9 @@
     pixelPositionScratch ||= { // Reused across sequential pixel queries; every caller keeps its own returned/output vector.
       bindPoint: localPoint.clone(), deformed: localPoint.clone(), bonePoint: localPoint.clone(), boneMatrix: skinnedPlane.bindMatrix.clone(),
     };
-    if (sampleSkinnedPortraitSurface(skinnedPlane, renderedPixelX / pixelWidth, pixelY / pixelHeight, localPoint, pixelPositionScratch)) return localPoint;
+    const wrapX = localPoint.x, wrapY = localPoint.y; // Bind-space point for the torso wrap's depth offset (js/portrait-torso-wrap.js).
+    const torsoWrap = window.HobunjiPortraitTorsoWrap;
+    if (sampleSkinnedPortraitSurface(skinnedPlane, renderedPixelX / pixelWidth, pixelY / pixelHeight, localPoint, pixelPositionScratch)) return torsoWrap ? torsoWrap.addWorldOffset(skinnedPlane, wrapX, wrapY, localPoint) : localPoint;
     // Legacy/external fixtures without the regular grid metadata retain their analytical skinning.
     const { bindPoint, deformed, bonePoint, boneMatrix } = pixelPositionScratch; // Shared internal scratch never escapes this resolver.
     bindPoint.copy(localPoint).applyMatrix4(skinnedPlane.bindMatrix);
@@ -2251,7 +2260,8 @@
       deformed.addScaledVector(bonePoint, weight);
     }
     localPoint.copy(deformed).applyMatrix4(skinnedPlane.bindMatrixInverse);
-    return skinnedPlane.localToWorld(localPoint);
+    skinnedPlane.localToWorld(localPoint);
+    return torsoWrap ? torsoWrap.addWorldOffset(skinnedPlane, wrapX, wrapY, localPoint) : localPoint;
   }
 
   // Builds the live local frame at an authored portrait pixel by sampling

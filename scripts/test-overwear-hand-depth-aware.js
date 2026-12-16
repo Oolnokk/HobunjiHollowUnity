@@ -64,6 +64,26 @@ const view=(x,y,z)=>{camera.position.set(x,y,z);camera.lookAt(0,0,0);scene.updat
   draws.length=0;wing.onBeforeRender(gpu,scene,camera,wing.geometry,wing.material,null);wing.onAfterRender();
   assert.equal(draws.filter(e=>e.material.name==='overwear_wing_front_clear').length,0);
   assert.equal(rig.debug().depthAwareFallbacks,1);
+  // Torso wrap (js/portrait-torso-wrap.js): the clear pass tests against the same curved surface the portrait draws.
+  ctx.SharedAttackPose={getCameraPosition:()=>camera.position};
+  vm.runInContext(fs.readFileSync('docs/js/portrait-torso-wrap.js','utf8'),ctx);
+  const wrap=ctx.HobunjiPortraitTorsoWrap;
+  assert.equal(wrap.attach(THREE,portrait,{width:1,height:2,neckY:.5,shoulderY:.4}),true);
+  view(normal.x*3,.2,normal.z*3);frame();
+  const curved={uniforms:{},vertexShader:THREE.ShaderLib.basic.vertexShader,fragmentShader:THREE.ShaderLib.basic.fragmentShader};
+  clear.onBeforeCompile(curved);
+  assert.match(curved.fragmentShader,/float hobunjiTorsoWrapZ/,'the mask compiles the shared wrap shape');
+  assert.equal(curved.uniforms.hobunjiCurved.value,1,'curved test on while the wrap is attached');
+  const sideUniform=curved.uniforms.hobunjiCurveSide.value;
+  assert.equal(sideUniform.x,1,'camera on the front');
+  // Re-evaluate the shader's test in JS: kept when side*(local z - surface z) >= thickness.
+  const kept=(x,y,z)=>sideUniform.x*(z-wrap.offsetZ(portrait,x,y))>=sideUniform.y;
+  assert.equal(kept(0,-.8,.02),false,'centre line: 2cm in front is still inside the clothing');
+  assert.equal(kept(.3,-.8,0),true,'torso side: a point on the old flat plane is now in front of the bent-back surface');
+  assert(side(portrait.localToWorld(new THREE.Vector3(.3,-.8,0)))<0,'...where the flat test masked it');
+  wrap.setParams({enabled:false});frame();
+  assert.equal(curved.uniforms.hobunjiCurved.value,0,'wrap off: back to the flat plane');
+  wrap.setParams({enabled:true});
   rig.dispose();
-  console.log('Depth-aware overwear wing mask (front clear pass, camera side, dev switch, WebGPU fallback): PASS');
+  console.log('Depth-aware overwear wing mask (front clear pass, camera side, dev switch, WebGPU fallback, torso wrap): PASS');
 })().catch(error=>{console.error(error);process.exitCode=1;});

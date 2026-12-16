@@ -33,10 +33,13 @@
     const stats={status:'none',stamps:0,releases:0,maskedDraws:0,fallbacks:0,failures:0,geometricSkips:0,frontClears:0,depthAwareFallbacks:0};
     let frontClear=null; // Colourless wing pass that zeroes the bit on the camera side of the portrait plane.
     const frontPlane={value:null}; // vec4 (world normal toward the camera, offset); shared uniform object, updated per draw.
+    // Curved test (js/portrait-torso-wrap.js): the fragment in portrait-local space against the wrapped surface.
+    const curve={inverse:{value:null},side:{value:null},on:{value:0},A:{value:null},B:{value:null}};
     let planeNormal=null,planeOrigin=null,cameraPoint=null; // Scratch, created with the first clear material.
     function frontClearMaterial(){
       if(frontClear)return frontClear;
       frontPlane.value=new THREE.Vector4();
+      curve.inverse.value=new THREE.Matrix4();curve.side.value=new THREE.Vector2();curve.A.value=new THREE.Vector4();curve.B.value=new THREE.Vector4();
       planeNormal=new THREE.Vector3();planeOrigin=new THREE.Vector3();cameraPoint=new THREE.Vector3();
       frontClear=new THREE.MeshBasicMaterial({colorWrite:false,depthWrite:false,depthTest:false,side:THREE.DoubleSide,
         stencilWrite:true,stencilWriteMask:BIT,stencilFunc:THREE.AlwaysStencilFunc,stencilRef:0,stencilFuncMask:BIT,
@@ -44,10 +47,14 @@
       frontClear.name='overwear_wing_front_clear';
       frontClear.onBeforeCompile=shader=>{
         shader.uniforms.hobunjiFrontPlane=frontPlane;
+        Object.assign(shader.uniforms,{hobunjiPortraitInverse:curve.inverse,hobunjiCurveSide:curve.side,hobunjiCurved:curve.on,hobunjiTorsoWrapA:curve.A,hobunjiTorsoWrapB:curve.B});
+        const wrapGlsl=global.HobunjiPortraitTorsoWrap?.GLSL||'uniform vec4 hobunjiTorsoWrapA;\nuniform vec4 hobunjiTorsoWrapB;\nfloat hobunjiTorsoWrapZ(vec2 p){return 0.0;}';
         shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vHobunjiWorld;')
           .replace('#include <project_vertex>','#include <project_vertex>\nvHobunjiWorld=(modelMatrix*vec4(transformed,1.0)).xyz;');
-        shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 vHobunjiWorld;\nuniform vec4 hobunjiFrontPlane;')
-          .replace('void main() {','void main() {\n\tif(dot(hobunjiFrontPlane.xyz,vHobunjiWorld)+hobunjiFrontPlane.w<0.0)discard;');
+        shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 vHobunjiWorld;\nuniform vec4 hobunjiFrontPlane;\nuniform mat4 hobunjiPortraitInverse;\nuniform vec2 hobunjiCurveSide;\nuniform float hobunjiCurved;\n'+wrapGlsl)
+          .replace('void main() {','void main() {\n\tif(hobunjiCurved>0.5){vec3 hobunjiLocal=(hobunjiPortraitInverse*vec4(vHobunjiWorld,1.0)).xyz;'+
+            'if(hobunjiCurveSide.x*(hobunjiLocal.z-hobunjiTorsoWrapZ(hobunjiLocal.xy))<hobunjiCurveSide.y)discard;}'+
+            '\n\telse if(dot(hobunjiFrontPlane.xyz,vHobunjiWorld)+hobunjiFrontPlane.w<0.0)discard;');
       };
       frontClear.customProgramCacheKey=()=>'hobunjiOverwearWingFrontClear';
       return frontClear;
@@ -65,7 +72,16 @@
       if(Math.abs(side)<1e-4)return false;
       if(side<0)planeNormal.negate();
       const height=(Number(root.userData?.portraitModelHeight)||.9)*(root.matrixWorld?.getMaxScaleOnAxis?.()||1); // World portrait height.
-      frontPlane.value.set(planeNormal.x,planeNormal.y,planeNormal.z,-planeNormal.dot(planeOrigin)-Math.max(.004,clothingThickness*height));
+      const thickness=Math.max(.004,clothingThickness*height);
+      frontPlane.value.set(planeNormal.x,planeNormal.y,planeNormal.z,-planeNormal.dot(planeOrigin)-thickness);
+      // With the torso wrap, test against the curved surface instead (same shape as the portrait shader).
+      const wrap=global.HobunjiPortraitTorsoWrap;
+      curve.on.value=wrap?.shaderValues?.(plane,curve.A.value,curve.B.value)?1:0;
+      if(curve.on.value){
+        curve.inverse.value.copy(plane.matrixWorld).invert();
+        const e=plane.matrixWorld.elements,zScale=Math.hypot(e[8],e[9],e[10])||1; // World length of one local z unit.
+        curve.side.value.set(side>0?1:-1,thickness/zScale);
+      }
       return true;
     }
     function releaseFaces(){
