@@ -226,8 +226,8 @@ async function testAttackEditorStillPresetRecovery() {
   config.stances.heavyWeapon.shoulderPivotPercent = 80;
   const fallback = { ...config.stances.heavyWeapon, y: 0.27, shoulderRested: false, shoulderLeadDeg: 5, shoulderPivotPercent: 70 }; // Original in-page placeholder pose.
   const presets = [
-    { id: 'heavy_weapon_idle', neutral: { ...fallback }, windup: { ...fallback }, strike: { ...fallback } },
-    { id: 'light_weapon_idle', neutral: { ...config.stances.lightWeapon }, windup: { ...config.stances.lightWeapon }, strike: { ...config.stances.lightWeapon } },
+    { id: 'heavy_weapon_idle', toolKey: 'hatchet', neutral: { ...fallback }, windup: { ...fallback }, strike: { ...fallback } },
+    { id: 'light_weapon_idle', toolKey: 'pickshovel', neutral: { ...config.stances.lightWeapon }, windup: { ...config.stances.lightWeapon }, strike: { ...config.stances.lightWeapon } },
   ]; // The two real action templates that the loader modifies.
   const anim = { poses: { neutral: { ...fallback }, windup: { ...fallback }, strike: { ...fallback } } }; // Active still-action preview must recover in-place.
   const timers = timerHarness(); // Simulates the editor's recoverable network outage.
@@ -235,6 +235,7 @@ async function testAttackEditorStillPresetRecovery() {
   let panelSyncs = 0; // Verifies the live action's three pose panels are refreshed.
   const logs = []; // Tracks mobile-visible diagnostic messages.
   let shoulderSyncs = 0; // Counts synchronization of the new shoulder controls after recovery.
+  const gripReauthorCalls = []; // Records the canonical endpoint pass delegated to the real editor rig.
   const poseWindow = {}; // Holds the production shoulder normalizers used by the preset comparison.
   vm.runInNewContext(fs.readFileSync('docs/js/combat/shared-attack-pose.js', 'utf8'), { window: poseWindow });
   vm.runInNewContext(html.slice(start, end), {
@@ -248,6 +249,7 @@ async function testAttackEditorStillPresetRecovery() {
     currentAction: () => ({ templateId: 'heavy_weapon_idle' }),
     syncPosePanelFromState() { panelSyncs += 1; },
     syncShoulderRestedUi() { shoulderSyncs += 1; },
+    queueGripReauthor(toolKey,light) { gripReauthorCalls.push([toolKey,light]); },
     refreshJsonView() {}, refreshPreviewDebug() {}, logDebug: msg => logs.push(msg),
     Number, Math, console,
   });
@@ -258,6 +260,7 @@ async function testAttackEditorStillPresetRecovery() {
   assert.equal(anim.poses.neutral.y, 0.93, 'active fallback still stance must update when committed config recovers');
   assert.equal(panelSyncs, 3, 'all three visible phases must resynchronize');
   assert.equal(shoulderSyncs, 1, 'shoulder controls must resynchronize after preset recovery');
+  assert.deepEqual(gripReauthorCalls,[['hatchet',false]],'recovered preset must be passed through grip authoring');
   for (const phase of ['neutral', 'windup', 'strike']) {
     assert.equal(anim.poses[phase].shoulderRested, true, 'recovered pose retains shoulder-rest mode');
     assert.equal(anim.poses[phase].shoulderLeadDeg, 12, 'recovered pose retains authored lead');
