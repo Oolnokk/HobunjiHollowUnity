@@ -288,4 +288,17 @@ const gripRestored=api.restoreLegacyAnimation(plain(gripDraft));
 for(const phase of ['neutral','windup','strike']) equalPoint(gripRestored.poses[phase],originalAnimation.poses[phase],'grip draft round trip '+phase);
 equalPoint(gripRestored.returnNeutral,originalAnimation.returnNeutral,'grip draft return endpoint round trip');
 
+
+// Live preview of another species uses the same percentage read/write map,
+// without claiming it is the canonical reference for committed animations.
+const otherAnchor={x:shoulderOpts.cx-0.2,y:shoulderOpts.baseY,z:shoulderOpts.cz};
+const otherCalibration=api.captureLegacyOrbitCalibration(otherAnchor,shoulderOpts,primaryGrip);
+assert.ok(otherCalibration);
+const otherPose={x:0.32,y:-0.07,z:0.12,pitch:32,yaw:74,roll:-12};
+const otherPct=api.legacyPoseToOrbitPercent(otherPose,otherCalibration);
+equalPoint(api.orbitPercentToLegacyPose({...otherPose,...otherPct},otherCalibration),otherPose,'non-Mao slider inverse');
+const rotated={...otherPose,pitch:80,yaw:-20};
+const rotatedLegacy=api.orbitPercentToLegacyPose({...rotated,...otherPct},otherCalibration);
+equalPoint(api.legacyPoseToOrbitPercent({...rotated,...rotatedLegacy},otherCalibration),otherPct,'rotation slider retains grip position');
+
 console.log('species pose orbit axes and grip percentage migration ok');
