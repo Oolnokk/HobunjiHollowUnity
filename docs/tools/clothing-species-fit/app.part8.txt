@@ -257,7 +257,7 @@ function ensureThreePreview(){
 
   const camera=new THREE.PerspectiveCamera(38,1,0.01,100);
   camera.position.set(0,.55,R.three.zoom);
-  const renderer=new THREE.WebGLRenderer({antialias:true,alpha:false,preserveDrawingBuffer:true});
+  const renderer=new THREE.WebGLRenderer({antialias:true,alpha:false,stencil:true,preserveDrawingBuffer:true});
   renderer.setPixelRatio(Math.min(2,window.devicePixelRatio||1));
   renderer.setClearColor(0x05080b,1);
   E.threeHost.innerHTML='';E.threeHost.appendChild(renderer.domElement);
