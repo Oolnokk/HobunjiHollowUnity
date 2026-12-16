@@ -501,6 +501,7 @@ function $(id){ return document.getElementById(id); }
 // fw/fd from game.js definitions; rendered procedurally via ProceduralFurniture (see furnKeyOf)
 var CATALOG = [
   { key:'trapdoorFurniture', label:'Trapdoor', fw:1, fd:1, col:0x8b6540, floorHatch:true },
+  { key:'rootCoffinAltarFurniture', label:'Root Coffin Altar', fw:3, fd:1, col:0x24211d },
   { key:'mineLadderFurniture', label:'Mine Ladder', fw:1, fd:1, col:0x8b6540 },
   // ── Decorative ──────────────────────────────────────────────────────────────
   { key:'basicBedFurniture',      label:'Single Bed',       modelFile:'basicbed_single_refined.glb',   fw:1, fd:2, col:0x8b6540 },
@@ -1781,7 +1782,9 @@ function furnGroupFor(f){
   var cat = catOf(f.itemKey);
   var furnKey = furnKeyOf(f.itemKey);
   var grp;
-  if(f.floorHatch || furnKey==='mineLadder') {
+  if(furnKey==='rootCoffinAltar') {
+    grp=new THREE.Group(); // The real static roots are attached after the floor growth is ready.
+  } else if(f.floorHatch || furnKey==='mineLadder') {
     grp=jailPreviewGroup(furnKey) || new THREE.Group(); // Existing authored preview loader redraws once the recipe arrives.
   } else if(window.ProceduralFurniture && window.ProceduralFurniture.CATALOG[furnKey]){
     grp = window.ProceduralFurniture.buildFurnitureGroup(furnKey, cat.col);
@@ -1822,7 +1825,10 @@ function jailPreviewGroup(key){
   }
   return null;
 }
+var rootAltarPreviews=[]; // Completed solver controllers owned by the currently displayed preview.
 function rebuild3D(){
+  for(const controller of rootAltarPreviews)controller.dispose();
+  rootAltarPreviews=[];
   if(previewGroup){ scene3.remove(previewGroup); previewGroup.traverse(function(o){if(o.geometry)o.geometry.dispose();}); }
   furnMeshes={};
   var floorSet=state.floorSet, interior=state.interior, furniture=activeFurniture();
@@ -1988,6 +1994,20 @@ function rebuild3D(){
   var growthReport=window.FoliageGenerator.applySurfaceGrowth(previewGroup,interior.surfaceGrowth); // Rebuilt with the same architectural planes used by the editor.
   if(growthReport)log(growthReport);
   scene3.add(previewGroup);
+  var altarOwner=previewGroup; // Prevent old asynchronous generations from attaching to a replaced preview.
+  var altarRecords=furniture.filter(f=>f.itemKey==='rootCoffinAltarFurniture');
+  if(altarRecords.length)import('../../js/root-coffin-altar.js').then(async ({buildRootCoffinAltar})=>{
+    const ensureCurrent=()=>{if(previewGroup!==altarOwner)throw new Error('Superseded root altar preview');};
+    for(const f of altarRecords){
+      ensureCurrent();
+      const controller=await buildRootCoffinAltar({THREE,scene:altarOwner,record:{...f,...furnLegacyVisual(f)},recipes:interior.surfaceGrowth||[],ensureCurrent});
+      if(previewGroup!==altarOwner){controller.dispose();return;}
+      rootAltarPreviews.push(controller);
+      controller.group.traverse(o=>{o.userData.furnId=f.id;});
+      altarOwner.add(controller.group);
+      log('Root coffin: '+controller.group.userData.rootCoffinAltar.shapeStrands+' shape strands.');
+    }
+  }).catch(error=>{if(previewGroup===altarOwner)log('Root altar: '+error.message,'warn');});
   refreshAppearanceTargets();
   syncTC();
 
