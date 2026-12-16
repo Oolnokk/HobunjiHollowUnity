@@ -220,7 +220,7 @@
     // projecting/uploading objects: the last point where vertex edits reach this draw.
     const hook=function cameraRelativeHandGeometryScene(renderer,sceneArg,camera,target){
       if(typeof previous==='function')previous.call(this,renderer,sceneArg,camera,target);
-      wingPass(sceneArg||this,camera);
+      wingPass(sceneArg||this,camera,renderer);
     };
     // Only rewrites hand-wing vertex positions: no visibility, transform or scene
     // change, so held-object-render-order may still prune replay branches.
@@ -392,10 +392,16 @@
     k[16]=camLocal.x;k[17]=camLocal.y;k[18]=camLocal.z;k[19]=revision;state.keyGrid=grid;state.keyValid=true;
     return false;
   }
-  function wingPass(scene,camera){
+  function wingPass(scene,camera,renderer){
     if(!camera||!S)return;
     for(const owner of owners){
       if(!owner.wings.length||owner.disposed)continue;
+      const fabric=owner.root.userData?.hobunjiOverwearFabric;
+      if(fabric?.active&&visibleIn(owner.rig.group||owner.root,scene)){
+        global.ProceduralHandFrameDriver?.syncForRender?.(owner.rig);
+        fabric.update(renderer); // Final arm solve, before Three uploads vertex buffers.
+        for(const state of owner.wings)restoreWing(state);continue;
+      }
       const w=settings.wing;
       if(!settings.enabled||!w.enabled||global.DevTestingSwitchbox?.flags?.noKenkariSpecials){for(const state of owner.wings)restoreWing(state);continue;}
       if(!visibleIn(owner.rig.group||owner.root,scene))continue;
