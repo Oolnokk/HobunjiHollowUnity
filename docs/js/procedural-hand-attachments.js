@@ -984,10 +984,10 @@
             }];
           })),
           rightShoulderAxisTwistDeg: RIGHT_SHOULDER_AXIS_TWIST_DEG,
-          parrotBodyLayerPortraitOcclusion: global.DevTestingSwitchbox?.flags?.noKenkariSpecials ? 'ordinary-depth (developer bypass)' : 'ordinary-depth+owner-overwear-stencil',
+          parrotBodyLayerPortraitOcclusion: global.DevTestingSwitchbox?.flags?.noKenkariSpecials ? 'ordinary-depth (developer bypass)' : 'ordinary-depth+owner-overwear-stencil (depth-aware)',
           overwearOcclusion: overwearOcclusion?.debug() || null, // Mobile diagnostics report mask readiness, draws and safe fallbacks.
           cameraGeometry: cameraGeometry?.debug() || null, // Camera-relative tilt per side, wing primitives and overwear-mask status.
-          latestChange: global.DevTestingSwitchbox?.flags?.noKenkariSpecials ? 'Kenkari special hand rig disabled for testing.' : 'Parrot body/wing geometry uses physical depth except for the owner\'s isolated overwear alpha.',
+          latestChange: global.DevTestingSwitchbox?.flags?.noKenkariSpecials ? 'Kenkari special hand rig disabled for testing.' : 'Parrot body/wing geometry uses physical depth; the owner\'s overwear alpha only cuts wing fragments behind the portrait plane (plus a thin clothing thickness).',
           bodySurfaceTexture: 'wavy_surface.png',
           paperHandGuide: {
             visible: !!paperGuide?.visible,

@@ -10,7 +10,10 @@
 //     restored straight after, so colour, shell, material-ID and depth passes all
 //     use the same tilted pose and gameplay never sees it. Gripping hands are
 //     untouched (they must stay on the weapon).
-//  2. Far wing: the body-coloured wing continuation of the parrot hand
+//  2. Far wing (OFF by default, wing.enabled; the camera geometry lab can turn it
+//     on for comparison). It tore, notched and hard-cut the wing at some angles and
+//     poses; the depth-aware overwear stencil in js/overwear-hand-occlusion.js now
+//     owns wing/clothing occlusion. When enabled: the body-coloured wing continuation of the parrot hand
 //     (userData.hobunjiPortraitOccludedWingLayer) is moved to the portrait
 //     plane's side away from the camera wherever it sits over the worn
 //     overwear (and pauldrons) as seen from the camera, so it is never drawn over
@@ -30,7 +33,7 @@
     enabled:true,
     bicepThresholdRatio:.15, // Suppress parrot geometry above 15% of its solved palm-to-cap bone length.
     shoulder:{enabled:true,side:'both',clearance:.012,grazing:15,maxShift:.035,maxTilt:10},
-    wing:{enabled:true,mode:'overwear',pauldron:true,clearance:.006,band:.2,start:0,grazing:12,margin:2,feather:4},
+    wing:{enabled:false,mode:'overwear',pauldron:true,clearance:.006,band:.2,start:0,grazing:12,margin:2,feather:4},
   };
   const settings=JSON.parse(JSON.stringify(DEFAULTS));
   let revision=1; // Bumped by configure(); cached wing weights/masks/keys compare against it.

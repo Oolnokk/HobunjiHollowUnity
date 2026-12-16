@@ -427,9 +427,9 @@
     new URL('js/portrait-arm-cloud-mask.js?v=20261005h2d40d1a', docsBase).href,
     new URL('js/portrait-hand-shoulder-scan.js?v=20260818c', docsBase).href,
     new URL('js/portrait-hand-shoulder-scan-species.js?v=20260818a', docsBase).href,
-    new URL('js/overwear-hand-occlusion.js?v=20261215fragmentMask1', docsBase).href,
-    new URL('js/camera-relative-hand-geometry.js?v=20261215isolateWing4', docsBase).href, // Camera-relative shoulder tilt + far wing behind the portrait, over any animated pose.
-    new URL('js/procedural-hand-attachments.js?v=20261215h1997840', docsBase).href,
+    new URL('js/overwear-hand-occlusion.js?v=20261216hdce6f70', docsBase).href,
+    new URL('js/camera-relative-hand-geometry.js?v=20261216habeec20', docsBase).href, // Camera-relative shoulder tilt + far wing behind the portrait, over any animated pose.
+    new URL('js/procedural-hand-attachments.js?v=20261216h469d57f', docsBase).href,
     new URL('js/procedural-hand-outline-parity.js?v=20261215bicepRebase3', docsBase).href,
     new URL('js/attachment-rig-latest-authored-snapshot.js?v=20261215perchAudit1', docsBase).href,
     new URL('js/procedural-hand-scale-free-world.js?v=20261213h0746dc8', docsBase).href,

@@ -1,6 +1,14 @@
 // Cached, owner-local overwear alpha for the connected parrot hand/wing primitive.
 // Reuse the live portrait mesh (including current skin, crop, and view), not a
 // second rig. Only a clothed wing draw borrows stencil bit 1, then releases it.
+//
+// Depth-aware: the mask only cuts wing fragments that lie behind the owner's
+// portrait plane or inside a thin "clothing thickness" in front of it (a resting
+// arm straddles the card by a few cm and belongs under a draped poncho). After the
+// overwear stamp, one colourless pass of the same wing draw, discarding fragments
+// not clearly in front, zeroes the bit wherever the wing is clearly in front, so a
+// hand swung in front of the chest stays whole instead of leaving floating talons. WebGL only (the clip is injected with onBeforeCompile);
+// WebGPU keeps the screen-space mask.
 (function(global){
   'use strict';
   if (global.HobunjiOverwearHandOcclusion) return;
@@ -8,6 +16,8 @@
   const unsafe = global.HobunjiOwnerStencilUnsafeRenderers ||= new WeakSet();
   const keys = ['stencilWrite','stencilWriteMask','stencilFunc','stencilRef','stencilFuncMask','stencilFail','stencilZFail','stencilZPass'];
   let pending = null; // Cleanup for the single synchronous native draw.
+  let depthAware = true; // Developer comparison switch (camera geometry lab); the game always uses depth-aware.
+  let clothingThickness = 0.04; // Fraction of the owner's portrait height a wing fragment must sit in front of the plane to escape the mask.
   function finish(){ pending?.(); }
   function inScene(mesh,scene){
     for(let node=mesh;node;node=node.parent){ if(node.visible===false)return false; if(node===scene)return true; }
@@ -20,11 +30,49 @@
   function create(THREE, root, profile){
     if(!root)return null;
     let generation=0, disposed=false, faces=null; // Only completed wardrobe generations own GPU resources.
-    const stats={status:'none',stamps:0,releases:0,maskedDraws:0,fallbacks:0,failures:0,geometricSkips:0};
+    const stats={status:'none',stamps:0,releases:0,maskedDraws:0,fallbacks:0,failures:0,geometricSkips:0,frontClears:0,depthAwareFallbacks:0};
+    let frontClear=null; // Colourless wing pass that zeroes the bit on the camera side of the portrait plane.
+    const frontPlane={value:null}; // vec4 (world normal toward the camera, offset); shared uniform object, updated per draw.
+    let planeNormal=null,planeOrigin=null,cameraPoint=null; // Scratch, created with the first clear material.
+    function frontClearMaterial(){
+      if(frontClear)return frontClear;
+      frontPlane.value=new THREE.Vector4();
+      planeNormal=new THREE.Vector3();planeOrigin=new THREE.Vector3();cameraPoint=new THREE.Vector3();
+      frontClear=new THREE.MeshBasicMaterial({colorWrite:false,depthWrite:false,depthTest:false,side:THREE.DoubleSide,
+        stencilWrite:true,stencilWriteMask:BIT,stencilFunc:THREE.AlwaysStencilFunc,stencilRef:0,stencilFuncMask:BIT,
+        stencilFail:THREE.KeepStencilOp,stencilZFail:THREE.KeepStencilOp,stencilZPass:THREE.ZeroStencilOp});
+      frontClear.name='overwear_wing_front_clear';
+      frontClear.onBeforeCompile=shader=>{
+        shader.uniforms.hobunjiFrontPlane=frontPlane;
+        shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vHobunjiWorld;')
+          .replace('#include <project_vertex>','#include <project_vertex>\nvHobunjiWorld=(modelMatrix*vec4(transformed,1.0)).xyz;');
+        shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 vHobunjiWorld;\nuniform vec4 hobunjiFrontPlane;')
+          .replace('void main() {','void main() {\n\tif(dot(hobunjiFrontPlane.xyz,vHobunjiWorld)+hobunjiFrontPlane.w<0.0)discard;');
+      };
+      frontClear.customProgramCacheKey=()=>'hobunjiOverwearWingFrontClear';
+      return frontClear;
+    }
+    // The owner's portrait plane (the neck rig's skinned body plane, else its face mesh), oriented toward the camera.
+    // False when the camera is edge-on, where in front/behind is undefined: the whole mask then applies.
+    function updateFrontPlane(camera){
+      const plane=root.userData?.neckRig?.skinnedPlane||global.PNGPlaneAvatar?.portraitFaceMeshes?.(root)?.[0];
+      if(!plane?.matrixWorld||!camera?.matrixWorld)return false;
+      planeNormal.set(0,0,1).transformDirection(plane.matrixWorld);
+      planeOrigin.setFromMatrixPosition(plane.matrixWorld);
+      if(camera.isOrthographicCamera)cameraPoint.set(0,0,1).transformDirection(camera.matrixWorld).multiplyScalar(1e3).add(planeOrigin);
+      else cameraPoint.setFromMatrixPosition(camera.matrixWorld);
+      const side=cameraPoint.sub(planeOrigin).dot(planeNormal);
+      if(Math.abs(side)<1e-4)return false;
+      if(side<0)planeNormal.negate();
+      const height=(Number(root.userData?.portraitModelHeight)||.9)*(root.matrixWorld?.getMaxScaleOnAxis?.()||1); // World portrait height.
+      frontPlane.value.set(planeNormal.x,planeNormal.y,planeNormal.z,-planeNormal.dot(planeOrigin)-Math.max(.004,clothingThickness*height));
+      return true;
+    }
     function releaseFaces(){
       finish();
       if(faces)for(const face of Object.values(faces)){if(!face)continue;face.texture.dispose();face.stamp.dispose();face.release.dispose();}
       faces=null;
+      frontClear?.dispose();frontClear=null;
     }
     function makeFace(canvas,face){
       // Inspect alpha once at bake time, never on a draw. Missing artwork or
@@ -95,7 +143,7 @@
       }
       return draws;
     }
-    function begin(renderer,scene,camera,material,mesh){
+    function begin(renderer,scene,camera,material,mesh,wingGroup){
       if(root.userData?.hobunjiPreviewDisableOverwearStencil===true)return; // Lab-only draw isolation; ordinary gameplay never sets this flag.
       if(!faces||disposed||!material||material.depthTest===false||unsafe.has(renderer))return;
       if(global.HobunjiCameraRelativeHandGeometry?.geometricOverwearOcclusion?.(root,mesh)){stats.geometricSkips++;return;} // The wing is really behind the portrait (js/camera-relative-hand-geometry.js); no screen-space cut.
@@ -140,6 +188,18 @@
           if(!submit(entry,false)){attempted.pop();finish();stats.fallbacks++;return;}
           stats.stamps++;
         }
+        // Unmask the wing where it is in front of the portrait plane (same mesh, group and pose as the draw that follows).
+        if(depthAware){
+          if(gpu)stats.depthAwareFallbacks++;
+          else if(frontClearMaterial()&&updateFrontPlane(camera)){
+            const clear=frontClear,skinning=!!(mesh.isSkinnedMesh&&mesh.geometry?.attributes?.skinIndex&&material.skinning!==false);
+            if(clear.skinning!==skinning){clear.skinning=skinning;clear.needsUpdate=true;}
+            mesh.modelViewMatrix.multiplyMatrices(camera.matrixWorldInverse,mesh.matrixWorld);
+            mesh.normalMatrix.getNormalMatrix(mesh.modelViewMatrix);
+            renderer.renderBufferDirect(camera,scene,mesh.geometry,clear,mesh,wingGroup||null);
+            stats.frontClears++;
+          }
+        }
         Object.assign(material,{stencilWrite:true,stencilWriteMask:saved.stencilWrite?(saved.stencilWriteMask&~BIT):0,
           stencilFunc:THREE.NotEqualStencilFunc,stencilRef:(saved.stencilWrite?saved.stencilRef&~BIT:0)|BIT,
           stencilFuncMask:BIT,stencilFail:THREE.KeepStencilOp,
@@ -154,12 +214,14 @@
       const before=mesh.onBeforeRender,after=mesh.onAfterRender;
       mesh.onBeforeRender=function(renderer,scene,camera,geometry,material,group){
         before?.call(this,renderer,scene,camera,geometry,material,group);
-        begin(renderer,scene,camera,material,this);
+        begin(renderer,scene,camera,material,this,group);
       };
       mesh.onAfterRender=function(...args){try{finish();}finally{after?.apply(this,args);}};
     }
     refresh(profile);
     return {attach,refresh,dispose(){disposed=true;generation++;releaseFaces();},debug:()=>({...stats})};
   }
-  global.HobunjiOverwearHandOcclusion=Object.freeze({create,finish,hasOverwear});
+  global.HobunjiOverwearHandOcclusion=Object.freeze({create,finish,hasOverwear,
+    setDepthAware(value){depthAware=value!==false;},isDepthAware:()=>depthAware,
+    setClothingThickness(value){const n=Number(value);if(Number.isFinite(n))clothingThickness=Math.max(0,Math.min(.3,n));},getClothingThickness:()=>clothingThickness});
 })(window);
