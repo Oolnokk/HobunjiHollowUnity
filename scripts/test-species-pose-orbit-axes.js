@@ -301,4 +301,21 @@ const rotated={...otherPose,pitch:80,yaw:-20};
 const rotatedLegacy=api.orbitPercentToLegacyPose({...rotated,...otherPct},otherCalibration);
 equalPoint(api.legacyPoseToOrbitPercent({...rotated,...rotatedLegacy},otherCalibration),otherPct,'rotation slider retains grip position');
 
+
+// Reauthor only out-of-range keyframe components (not the whole radial vector).
+const unclampedGrip={x:-125,y:49,z:137};
+const unclampedLegacy={...otherPose,...api.orbitPercentToLegacyPose({...otherPose,...unclampedGrip},gripCalibration)};
+const clamped=api.clampAuthoredGripPose(unclampedLegacy,gripCalibration);
+equalPoint(clamped.percent,{x:-100,y:49,z:100},'independent authored axis clamp');
+equalPoint(api.legacyPoseToOrbitPercent(clamped.pose,gripCalibration),clamped.percent,'authored raw inverse reproduces clamped grip');
+assert.deepEqual(plain(clamped.changedAxes),['x','z']);
+assert.equal(clamped.pose.y,unclampedLegacy.y,'keep an already in-range raw channel bit-for-bit');
+assert.equal(clamped.pose.pitch,unclampedLegacy.pitch);
+assert.equal(api.clampAuthoredGripPose(clamped.pose,gripCalibration).pose,clamped.pose,'repeat authoring is idempotent');
+const lightGrip=api.clampAuthoredGripPose(clamped.pose,gripCalibration,{y:-100});
+equalPoint(api.legacyPoseToOrbitPercent(lightGrip.pose,gripCalibration),{x:-100,y:-100,z:100},'Light weapon grip Y exact lower bound');
+assert.equal(api.clampAuthoredGripPose({...otherPose,headRelative:true},gripCalibration),null,'no shoulder-origin rewrite of a mouth pose');
+assert.equal(api.clampAuthoredGripPose(otherPose,calibration),null,'refuse holder-origin calibration');
+assert.equal(api.clampAuthoredGripPose(otherPose,gripCalibration,{y:NaN}),null,'reject non-finite explicit authoring target');
+
 console.log('species pose orbit axes and grip percentage migration ok');
