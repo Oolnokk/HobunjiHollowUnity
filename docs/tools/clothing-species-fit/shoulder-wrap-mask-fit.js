@@ -86,6 +86,7 @@
   const P=outlineCanvas.getContext('2d'),blue=document.createElement('canvas');blue.width=blue.height=N;
   const B=blue.getContext('2d'); // Cached outline raster; update only when generation or brush changes it.
   let baseBits=null,activeBits=null,outlineIdentity='',outlineToken=0,outlineRevision=null,outlineFrame=null,stroke=null;
+  let outlinePending=false,lastOutlineAttempt=0; // Retry incomplete loading at most twice per second.
   function selectionIdentity(){const c=ctx();return [key(),c.species,c.gender,c.region].join('|');}
   function updateBlue(){
     const pixels=B.createImageData(N,N);
@@ -100,11 +101,13 @@
   async function buildOutline(){
     const id=selectionIdentity(),revision=ctx().outlineRevision,token=++outlineToken;
     if(!initialized||!isOverwear()||ctx().region==='headwear'||!M()?.outlineFromCanvas)return;
+    outlinePending=true;lastOutlineAttempt=performance.now();
     try{
       const source=await T.wrapOutlineSource();
       if(token!==outlineToken||id!==selectionIdentity()||revision!==ctx().outlineRevision||!source)return;
       baseBits=M().outlineFromCanvas(source);outlineIdentity=id;outlineRevision=revision;loadActive();push();drawOutline();
     }catch(error){if(token===outlineToken)note('Outline unavailable: '+(error?.message||error));}
+    finally{if(token===outlineToken)outlinePending=false;}
   }
   function drawOutline(){
     const visible=initialized&&isOverwear()&&ctx().region!=='headwear'&&['kenkari','rakakoan'].includes(ctx().species)&&$('swmEditGate').checked;
@@ -147,10 +150,10 @@
   }
   function commitOutline(bits){
     if(!bits||!M())return;
-    edit(f=>{f.outline=M().encodeOutline(bits);delete f.sectors;},true);
+    edit(f=>{f.outline=M().encodeOutline(bits);delete f.outlineAuto;delete f.sectors;},true);
   }
   outlineCanvas.addEventListener('pointerdown',e=>{
-    if(!outlineFrame||!activeBits||!baseBits||!initialized||!isOverwear())return;
+    if(!outlineFrame||!activeBits||!baseBits||!initialized||!isOverwear()||outlinePending)return;
     stroke={id:selectionIdentity(),last:null,changed:false,pointer:e.pointerId};outlineCanvas.setPointerCapture(e.pointerId);paintTo(brushPoint(e));e.preventDefault();
   });
   outlineCanvas.addEventListener('pointermove',e=>{if(stroke?.pointer===e.pointerId)paintTo(brushPoint(e));});
@@ -206,7 +209,7 @@
   new ResizeObserver(drawOutline).observe(stage);
   $('swmAllOn').onclick=()=>{if(baseBits){activeBits=baseBits.slice();updateBlue();commitOutline(activeBits);}};
   $('swmAllOff').onclick=()=>{if(baseBits){activeBits=new Uint8Array(N*N);updateBlue();commitOutline(activeBits);}};
-  $('swmNoGate').onclick=()=>{if(baseBits){activeBits=baseBits.slice();updateBlue();edit(f=>{delete f.outline;delete f.sectors;},true);loadActive();push();drawOutline();}};
+  $('swmNoGate').onclick=()=>{if(baseBits){activeBits=baseBits.slice();updateBlue();edit(f=>{delete f.outline;delete f.sectors;f.outlineAuto=true;},true);loadActive();push();drawOutline();}};
 
   // ---- Buttons ----
   $('swmReset').onclick=()=>{const k=key();if(!k)return;delete config.fits[k];loadActive();persist();push();refresh();schedulePreview();note('Reset '+k+'.');};
@@ -271,8 +274,8 @@
   setInterval(()=>{
     if(!initialized)return;
     const c=ctx(),sel=[selectionIdentity(),!!M()?.outlineFromCanvas].join('|');
-    if(sel!==lastSelection){lastSelection=sel;outlineToken++;baseBits=activeBits=null;outlineIdentity='';outlineRevision=null;updateBlue();push();refresh();schedulePreview();}
-    if(!stroke&&isOverwear()&&M()?.outlineFromCanvas&&outlineRevision!==c.outlineRevision){outlineRevision=c.outlineRevision;buildOutline();}
+    if(sel!==lastSelection){lastSelection=sel;outlineToken++;outlinePending=false;lastOutlineAttempt=0;baseBits=activeBits=null;outlineIdentity='';outlineRevision=null;updateBlue();push();refresh();schedulePreview();}
+    if(!stroke&&!outlinePending&&isOverwear()&&M()?.outlineFromCanvas&&outlineRevision!==c.outlineRevision&&performance.now()-lastOutlineAttempt>500)buildOutline();
     drawOutline();syncMotion();
   },100);
   // Start only after the outline, status, and preview state exist, including the synchronous saved-draft path.
