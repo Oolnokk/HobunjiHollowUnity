@@ -3414,11 +3414,11 @@ function queueGripReauthor(toolKey, forceLightY) {
   pendingGripReauthor={actionId:currentActionId,toolKey,context:anim.style==='ranged'?'ranged':'melee',
     mirrored:toolMirrored,forceLightY,poses:anim.poses,
     signature:JSON.stringify([anim.poses,anim.returnNeutral])};
-  finishPendingGripReauthor();
+  if(!finishPendingGripReauthor()) window.HobunjiSpeciesPoseScale?.ensureCanonicalGripFrame?.()?.then(()=>{if(finishPendingGripReauthor())syncGripPercentControls();});
 }
 function finishPendingGripReauthor() {
   const job=pendingGripReauthor;
-  if (!job || !anim || !maoGripAuthoringFrame) return false;
+  if (!job || !anim || !window.HobunjiSpeciesPoseScale?.canonicalGripReady) return false;
   if (job.actionId!==currentActionId || anim.headRelative || job.poses!==anim.poses ||
       job.signature!==JSON.stringify([anim.poses,anim.returnNeutral])) {
     pendingGripReauthor=null; // Never overwrite edits or imports made while the avatar was loading.

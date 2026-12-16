@@ -862,11 +862,11 @@
     if(!percent)return false;
     const grip=resolvedGrip(key,context,options.speciesId,options.gender,offhand);
     if(!grip)return false;
-    const local=rotatedGripForPose(grip,gripAngles(pose,gripAngleScratch),options.gripScale??1,rotatedGripScratch);
+    const local=rotatedGripForPose(grip,gripAngles(options.gripTargetPose||pose,gripAngleScratch),options.gripScale??1,rotatedGripScratch);
     if(!local)return false;
     const yaw=Number(options.yawRad)||0,c=Math.cos(yaw),n=Math.sin(yaw),x=local.x,z=local.z;
     local.x=x*c+z*n;local.z=-x*n+z*c;
-    const orbitCache=cache?(cache.gripOrbitFrame||=( {} )):null;
+    const orbitCache=cache?(cache.gripOrbitFrame||={}):null;
     if(!holderFromGripOrbitPercent(percent,options,local,point,orbitCache))return false;
     if(cache)cache.gripPercentActive=true;
     return true;
@@ -1022,6 +1022,7 @@
     readCanonicalGripPose,
     get gripAuthoringGeneration(){return gripGeneration;},
     get canonicalGripReady(){return !!canonicalGripFrame;},
+    get canonicalGripFrame(){return canonicalGripFrame;},
     setScale,
     replaceConfig,
     getConfig,

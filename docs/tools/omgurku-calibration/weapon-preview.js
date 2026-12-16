@@ -119,6 +119,7 @@
     root.userData.omgurkuPreviewBodyYaw=sample.bodyYawRad;
     const x=Number(upper.userData.handAttachX)||0,y=Number(upper.userData.handAttachY)||0; // Existing portrait-scanned hand anchor.
     state.posePoint.set(x*sample.mirrorBlend+sample.x,y+sample.y,sample.z);
+    state.poseOptions.gripPose=sample;state.poseOptions.gripToolKey=state.toolKey;state.poseOptions.gripScale=sample.scale;
     window.HobunjiSpeciesPoseScale?.transformPosePoint?.(state.posePoint,state.poseOptions);
     state.holder.position.copy(state.posePoint);
     state.holder.rotation.set(sample.pitchRad,sample.yawRad,sample.rollRad,'YXZ');

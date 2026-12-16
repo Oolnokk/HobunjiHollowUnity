@@ -27365,7 +27365,7 @@
             poseOrbitScale: playerPoseOrbitScale,
             yawRad: poseYawRad,
             gripPose, gripToolKey:gripPose?(equipmentSlots[activeTool]||equipmentSlots.weapon):null,
-            gripContext:activeTool==='ranged'?'ranged':'melee',
+            gripContext:gripPose&&activeTool==='ranged'?'ranged':'melee',
           }, _playerPoseFrameCache);
         } else if (orbitScale !== 1) {
           // Compatibility fallback intentionally leaves Y alone; orbit settings never own vertical placement.
@@ -27528,7 +27528,7 @@
             toolHolder.userData.authoredToolActionActive=true; // No legacy jab, idle correction, or swing callback can overwrite this prop.
             toolHolder.position.set(playerMesh.position.x+rx*(playerToolBaseX+pose.x)+fx*pose.z,
               playerMesh.position.y+playerToolBaseY+pose.y,playerMesh.position.z+rz*(playerToolBaseX+pose.x)+fz*pose.z);
-            scaleToolWorldPointAroundPlayerCentroid(toolHolder.position,facing); // Existing species-relative shoulder orbit, including short characters.
+            scaleToolWorldPointAroundPlayerCentroid(toolHolder.position,facing,pose); // Canonical grip orbit, including short characters.
             _qFac.setFromAxisAngle(_tUp,facing);
             _qToolYaw.setFromAxisAngle(_tUp,pose.yaw*rad);
             _qAnim.setFromAxisAngle(_xAxis,pose.pitch*rad);
@@ -27635,7 +27635,7 @@
           _speciesPoseScaling?.sampleGripKeyframes?.(sampled,combatSwingPose,STYLE_NEUTRAL_POSE[anim]||STYLE_NEUTRAL_POSE.thrust,
             progress,WF,SF,poseHoldFrac,combatSwingSequence,{toolKey:equipmentSlots[activeTool]||equipmentSlots.weapon,
               context:activeTool==='ranged'?'ranged':'melee',sign:combatSwingSign,power:combatSwingPower,
-              preserveNeutral:combatSwingPose.neutralMirrorSign!=null},_playerGripKeyframeCache);
+              preserveNeutral:activeTool==='ranged'||combatSwingPose.neutralMirrorSign!=null},_playerGripKeyframeCache);
           toolHolder.scale.setScalar(sampled.scale);
           window.WeaponStanceDropRuntime?.noteSwingSink(sampled.bodySink, sampled.bodyYawRad * 180 / Math.PI);
           window.HobunjiDualWieldWeaponVisuals?.setCarriedSample(sampled); // The invisible idle-offhand tool peels the pose the holder carries right now (js/dual-wield-weapon-visuals.js). // Authored per-pose body sink (percent of height); js/weapon-stance-drop-runtime.js sinks the body and folds the knees to match.
@@ -27798,7 +27798,7 @@
             playerMesh.position.y + playerToolBaseY,
             playerMesh.position.z + vRZ * (playerToolBaseX + lateral) + vFZ * jabOff
           );
-          if (combatSwingAnim) scaleToolWorldPointAroundPlayerCentroid(toolHolder.position, vθ);
+          if (combatSwingAnim) scaleToolWorldPointAroundPlayerCentroid(toolHolder.position, vθ, thrustSample);
 
         } else if (anim === 'chop') {
           // CHOP — full pose-driven swing (raise → slam → return), authored

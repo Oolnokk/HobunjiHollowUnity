@@ -539,7 +539,7 @@
         savedQuaternion = this.quaternion.clone();
         try {
           const stanceFrame = applyRelativeHolderPose(this, sourcePose, targetPose);
-          if (activeSlot === 'weapon' || torchIdle) deps?.scaleToolWorldPointAroundPlayerCentroid?.(this.position, stanceFrame.yawRad, targetPose); // Apply the shoulder-derived orbit before the torch's grip-pivot correction, just as game.js does for swings.
+          if (activeSlot === 'weapon' || torchIdle || window.HobunjiSpeciesPoseScale?.canonicalGripReady) deps?.scaleToolWorldPointAroundPlayerCentroid?.(this.position, stanceFrame.yawRad, targetPose); // Apply the shoulder-derived orbit before the torch's grip-pivot correction, just as game.js does for swings.
           if (torchIdle && Number.isFinite(targetPose.scale) && targetPose.scale > 0) {
             savedScale = this.scale.clone();
             this.scale.multiplyScalar(targetPose.scale); // Scale the neutral torch without changing subsequent swing/throw frames.
