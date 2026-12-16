@@ -368,6 +368,10 @@ function patchRuntimeSource(path,source){
     `const selfUrl = null;\n  const docsBase = ${docsExpr}.href;`
   );
 
+  // The newer view-config modules derive their JSON URL from currentScript.
+  // Eval has no currentScript; use the fetched script's exact commit-pinned URL.
+  code=code.replace(/(?:global\.)?document\.currentScript\?\.src\s*\|\|\s*''/g,JSON.stringify(runtimeUrl(path)));
+
   // procedural-leg-animation already has a repository-tool override; the line
   // remains untouched and reads __HobunjiProceduralFeetDocsBase.
   return `${code}\n//# sourceURL=${runtimeUrl(path)}`;
@@ -392,21 +396,22 @@ async function ensureRigRuntime(){
     window.__HobunjiProceduralFeetDocsBase=docs;
     window.__HobunjiHandBootstrapDocsBase=docs;
 
-    /*
-      Only load the actual modules needed by this reference.
-      V8 also loaded attachment-rig-latest-authored-snapshot.js, whose job is to
-      bootstrap additional authoring snapshots. config/attachment-rig-profiles.js
-      is already the canonical runtime master, so that extra nested loader is both
-      unnecessary here and was another place the standalone file could stall.
-    */
+    // Load the shared authored snapshot core directly (no nested script loader).
+    // The base profiles alone retain legacy negative Kenkari posterior heights;
+    // gameplay applies this snapshot before resolving spine, feet and hands.
     const coreScripts=[
       'config/scratchbones-config.js',
       'js/color-fill.js',
       'config/attachment-rig-profiles.js',
+      'config/character-rig-scale-defaults.js', // Snapshot restores the canonical authored limb scales.
+      'js/attachment-rig-latest-authored-snapshot-core.js',
+      'js/character-rig-maoao-authored-20260905.js',
       'js/GLTFLoader.js',
       'js/portrait-utils.js',
       'js/npc-avatar-preview-utils.js',
-      'js/character-spine.js', // The portrait spline (spine nodes to the neck pivot); without it the nodes collapse and the head sits too high, unlike the game.
+      'js/character-spine.js', // Shared portrait spine, including authored posterior and shoulder anchors.
+      'js/portrait-torso-wrap.js',
+      'js/portrait-shrinkwrap.js',
       'js/png-plane-avatar.js',
       'js/leg-bones.js',
       'js/procedural-leg-animation.js',
@@ -420,5 +425,6 @@ async function ensureRigRuntime(){
       'js/portrait-arm-cloud-mask.js',
       'js/portrait-hand-shoulder-scan.js',
       'js/portrait-hand-shoulder-scan-species.js',
+      'js/overwear-hand-occlusion.js', // The game's parrot-wing mask.
+      'js/camera-relative-hand-geometry.js', // Same presentation owner and order as the game.
       'js/procedural-hand-attachments.js',
-      'js/overwear-hand-occlusion.js', // The game's parrot-wing mask: the shoulder-wrap fit panel previews it and the 3D rig masks live.

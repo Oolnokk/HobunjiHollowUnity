@@ -113,6 +113,7 @@
     if (!plane || !window.PortraitGpuBreathing?.isPrepared(plane)) return;
     const amount = decomp && composer?.enabled !== false ? window.PortraitGpuBreathing.amountAt(decomp, nowMs + (phaseOffsetMs || 0)) : 0;
     window.PortraitGpuBreathing.setAmount(plane, amount);
+    group.userData?.hobunjiOverwearFabric?.setBreathAmount?.(amount);
   }
 
   function staticComposer(composer, expression) {
@@ -144,7 +145,9 @@
   function prepareGpu(state, group, decomp) {
     const plane = planeOf(group);
     if (!plane || !decomp || !state.rect || !window.PortraitGpuBreathing) return false;
-    return window.PortraitGpuBreathing.prepare(window.THREE, plane, decomp, state.rect, state.canvasWidth, state.canvasHeight);
+    const prepared=window.PortraitGpuBreathing.prepare(window.THREE, plane, decomp, state.rect, state.canvasWidth, state.canvasHeight);
+    if(prepared)group.userData?.hobunjiOverwearFabric?.prepareBreathing?.(decomp,state.rect,state.canvasWidth,state.canvasHeight);
+    return prepared;
   }
 
   function renderVariant(profile, width, height, composer, seatId, wanted) {
@@ -336,6 +339,7 @@
     const ctx = target.getContext('2d'); // Full-canvas copy keeps clothing, dyes, face, and current authored portrait composition intact.
     ctx.clearRect(0, 0, target.width, target.height);
     ctx.drawImage(source, 0, 0, target.width, target.height);
+    target.hobunjiOverwearSplit=source.hobunjiOverwearSplit||null; // Preserve immutable split layers across blink/expression cache copies.
     return true;
   }
 

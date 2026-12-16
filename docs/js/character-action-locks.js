@@ -139,7 +139,7 @@
   const socialDanceRuntime = new URL('social-action-dance-runtime.js?v=20261206h6b7505b', base).href;
   const socialBodyPlaneRuntime = new URL('social-action-body-plane-runtime.js?v=20261125idleGate1', base).href;
   const socialCameraRuntime = new URL('social-action-camera-runtime.js?v=20261206hf7b727c', base).href;
-  const npcDancePresentationRuntime = new URL('npc-dance-presentation-runtime.js?v=20261206h60ce2a7', base).href;
+  const npcDancePresentationRuntime = new URL('npc-dance-presentation-runtime.js?v=20261216fabric1', base).href;
   const proceduralHandForearmAlignmentRuntime = new URL('procedural-hand-forearm-alignment-runtime.js?v=20261206ha8fe821', base).href;
   const npcSillinessReactionRuntime = new URL('npc-silliness-reaction-runtime.js?v=20261205voiceAudit3', base).href;
   const npcPerformanceReactionLockRuntime = new URL('npc-performance-reaction-lock-runtime.js?v=20261211hd4064d7', base).href; // Loads last so it can guard every social physical-reaction wrapper while an NPC is actively performing an instrument.

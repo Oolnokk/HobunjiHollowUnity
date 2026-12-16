@@ -123,9 +123,9 @@ assert.equal(G.FIT_PATH,'config/overwear-shoulder-wrap-fit.json');
 assert.equal(JSON.parse(fs.readFileSync('docs/config/overwear-shoulder-wrap-fit.json','utf8')).schema,G.normalizeFitConfig(null).schema);
 assert.match(fs.readFileSync('docs/js/local-db-overrides.js','utf8'),/id: 'overwearShoulderWrapFit'.*repoPath: 'config\/overwear-shoulder-wrap-fit\.json'/);
 assert.equal(typeof G.previewShoulderWrapMask,'function','the fitter previews the exact game mask');
-assert.match(occ,/const layers=Object\.keys\(faces\)\.filter\(layer=>gateOpen\(layer,mesh\)\)/,'each layer is gated on its own');
+assert.match(occ,/Object\.keys\(faces\)\.filter\(layer=>gateOpen\(layer,mesh\)\)/,'legacy stencil layers retain their independent gate');
 assert.match(occ,/return angle==null\|\|angleInSectors\(angle,sectors\)/,'unknown grip keeps the mask');
-assert.match(occ,/const angle=\(\(Math\.atan2\(forward,-up\)\*180\/Math\.PI\)\+360\)%360/,'grip direction in portrait-local space');
+assert.match(occ,/portraitGripAngle\(grip\.x-shoulder\.x,grip\.y-shoulder\.y/,'grip direction in front-artwork space');
 assert.match(fs.readFileSync('docs/js/procedural-hand-attachments.js','utf8'),/overwearOcclusion\?\.attach\(mesh, overwearGateHand\(side\)\)/,'hands tell the mask their side, grip and shoulder');
 assert.match(lab,/game:\{label:'[^']*',[^}]*layers:'pauldron',pauldronMode:'wrap'\}/);
 assert.match(lab,/nogate:\{label:'[^']*',[^}]*pauldronMode:'wrap',gate:false\}/);
@@ -137,5 +137,82 @@ assert.match(fs.readFileSync(fitDir+'loader.js','utf8'),/shoulder-wrap-mask-fit\
 assert.match(fs.readFileSync(fitDir+'app.part5.txt','utf8'),/'js\/overwear-hand-occlusion\.js'/,'the fitter runtime loads the mask module');
 assert.match(fs.readFileSync(fitDir+'app.part12.txt','utf8'),/wrapMaskContext/);
 const panel=fs.readFileSync(fitDir+'shoulder-wrap-mask-fit.js','utf8');
-assert.match(panel,/setWrapFitConfig/);assert.match(panel,/hobunji_local_db_override_v1_/);assert.match(panel,/id="swmPie"/);
+assert.match(panel,/setWrapFitConfig/);assert.match(panel,/hobunji_local_db_override_v1_/);assert.match(panel,/outlineCanvas\.id='swmOutline'/);
+assert.match(occ,/if\(!sectors\.length\)return false;/,'all-off overrides even an unresolved grip direction');
+assert.ok(panel.indexOf('config=normalize(draft||await loadRepo()||null)')>panel.indexOf('let overlay=null'),'saved drafts initialize after the preview state');
+assert.match(panel,/initialized=true;push\(\);refresh\(\);schedulePreview\(\);/,'initial load publishes the authored gate immediately');
+assert.match(panel,/touch-action:none/,'touch drags erase the outline without scrolling the page');
+
+// Reproduce the fitter's formerly missing authored anatomy stage in an isolated browser-like context.
+const fitterRuntime=fs.readFileSync(fitDir+'app.part5.txt','utf8')+fs.readFileSync(fitDir+'app.part6.txt','utf8');
+const rigFiles=[...fitterRuntime.matchAll(/'((?:config|js)\/[^']+\.js)'/g)].map(m=>m[1]);
+const rigOrder=['config/attachment-rig-profiles.js','config/character-rig-scale-defaults.js','js/attachment-rig-latest-authored-snapshot-core.js','js/character-spine.js','js/png-plane-avatar.js','js/procedural-hand-attachments.js','js/procedural-hand-scale-free-world.js','js/procedural-hand-shoulder-aim.js','js/procedural-hand-frame-driver.js'];
+for(let i=1;i<rigOrder.length;i++)assert.ok(rigFiles.indexOf(rigOrder[i-1])>=0&&rigFiles.indexOf(rigOrder[i])>rigFiles.indexOf(rigOrder[i]),'fitter runtime order: '+rigOrder[i]);
+const anatomyCtx={console,document:{readyState:'complete',getElementById:()=>null,addEventListener(){}},location:{pathname:'/tools/clothing-species-fit/index.html'},localStorage:{getItem:()=>null,setItem(){}},setInterval:()=>1,clearInterval(){},setTimeout:()=>1};
+anatomyCtx.window=anatomyCtx;vm.createContext(anatomyCtx);
+for(const path of rigOrder.slice(0,3))vm.runInContext(fs.readFileSync('docs/'+path,'utf8'),anatomyCtx);
+for(const species of ['kenkari','rakakoan'])for(const gender of ['male','female']){
+  const profile=anatomyCtx.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters[species+'::'+gender];
+  const posterior=anatomyCtx.HOBUNJI_ATTACHMENT_RIG_MATH.characterPosteriorY(profile.posteriorRule,.675,.2);
+  assert.ok(posterior>0&&posterior<profile.anchors.leftHandShoulder.position.y,species+'/'+gender+' uses the authored above-floor posterior below the shoulder');
+}
+
+// Legacy angular data still parses, but edited outlines use the full artwork for both hands.
+for(const [dx,dy,side,flip,want] of [[0,-1,'right',true,0],[-1,0,'right',true,90],[0,1,'right',true,180],[1,0,'right',true,270],[1,0,'left',true,90],[1,0,'right',false,90],[0,0,'right',true,null]])assert.equal(G.portraitGripAngle(dx,dy,side,flip),want);
+assert.match(panel,/shell\.appendChild\(outlineCanvas\)/,'outline is over the workspace');
+assert.match(panel,/T\.wrapGateProjection/,'gate uses projected shoulder');
+assert.match(panel,/setPoseProvider\(motionOwner,driveDance\)/,'preview motion owns the real hand rig');
+assert.match(fs.readFileSync(fitDir+'app.part8.txt','utf8'),/stencil:true/,'preview supports wing stencil');
+// Generated perimeter, lossless storage, independently tested arm segments and erased gaps.
+{
+const n=G.OUTLINE_SIZE,alpha=new Uint8Array(n*n);
+for(let y=60;y<140;y++)for(let x=60;x<140;x++)alpha[y*n+x]=255;
+const contour=G.outlineFromAlpha(alpha),runs=G.encodeOutline(contour);
+assert.deepEqual(plain(G.encodeOutline(G.decodeOutline(runs))),plain(runs));
+assert.equal(contour[100*n+100],0,'interior is not an occlusion boundary');
+assert.equal(contour[100*n+139],1,'outer edge is retained');
+for(const [x,y,u,v,want] of [[.5,.5,.9,.5,true],[.5,.5,.55,.5,false],[.1,.1,.2,.2,false],[-1,.5,2,.5,true],[.5,.5,.5,.5,false],[.1,.1,.9,.9,true],[.1,.5,.2,.5,false],[.5,.5,.1,.5,true]])
+  assert.equal(G.outlineIntersects(contour,x,y,u,v),want);
+const edited=contour.slice();
+for(let y=95;y<=105;y++)edited[y*n+139]=0;
+assert.equal(G.outlineIntersects(edited,.5,.5,.9,.5),false,'erased right boundary lets right arm through');
+assert.equal(G.outlineIntersects(edited,.5,.5,.1,.5),true,'left boundary is independent');
+assert.equal(G.outlineIntersects(G.decodeOutline([]),.5,.5,.9,.5),false,'erase all remains explicitly disabled');
+assert.deepEqual(plain(G.cleanFit({outline:[]})).outline,[]);
+assert.deepEqual(plain(G.cleanFit({outline:[0,1],outlineOpening:[2,3]})).outlineOpening,[2,3],'erased edge survives save/load');
+assert.equal(G.cleanOutline([20,3,21,4]),null,'reject overlapping runs');
+assert.equal(G.cleanOutline([n*n,1]),null,'reject out-of-range runs');
+}
+assert.match(occ,/if\(sample\?\.hit!=null\)return sample\.hit;/,'outline overrides the obsolete angular gate');
+assert.match(panel,/delete f\.sectors/,'outline edit replaces legacy angle data');
+// An erased opening follows the arm line, with a pinned seam and strictly ordered
+// vertical columns. Both halves use the same canonical artwork coordinates.
+{
+  const original=new Uint8Array(G.OUTLINE_SIZE**2),retained=original.slice();
+  for(let x=130;x<=165;x++)original[125*G.OUTLINE_SIZE+x]=1;
+  const openings=G.erasedOutlineProfiles(original,retained);
+  assert.equal(openings[0],null);
+  const gap=openings[1],u=.75,x=u-.5,y=.5-G.openingY(gap,u);
+  const move=(x,y,gx,gy,amount,flip=false)=>G.fabricDisplacement(x,y,0,flip?-.2:.2,.15,gx,gy,1,1,amount,{},gap,flip);
+  assert.equal(move(0,.15,.4,.15,1).y,0,'center seam pinned');
+  assert.equal(move(x,y,.4,.15,0).y,0,'inactive fabric is rest geometry');
+  assert(Math.abs(y+move(x,y,.4,.15,1).y-.15)<1e-6,'horizontal arm aligns erased edge with shoulder');
+  assert(Math.abs(y+move(-x,y,-.4,.15,1,true).y-.15)<1e-6,'flipped portrait aligns the same opening');
+  assert(move(x,y,.4,.4,1).y>move(x,y,.4,.15,1).y,'raised arm lifts the opening');
+  assert(move(x,y,.4,-.15,1).y<move(x,y,.4,.15,1).y,'lowered arm lowers the opening');
+  for(let a=0;a<360;a+=5){
+    const angle=a*Math.PI/180,gx=.2+.35*Math.cos(angle),gy=.15+.35*Math.sin(angle);
+    for(let c=0;c<=24;c++){
+      const x=c/48;let prev=-Infinity;
+      for(let row=0;row<=40;row++){
+        const y=-.5+row/40,d=move(x,y,gx,gy,1),mapped=y+d.y;
+        assert.equal(d.x,0);assert(Number.isFinite(mapped)&&mapped>prev,'no inverted or collapsed triangles');
+        prev=mapped;
+      }
+    }
+  }
+}
+assert.match(occ,/const draws=splitFabric\?fabric\.stencilDraws/,'stationary actual fabric participates in stencil');
+assert.match(occ,/amounts\[rec\.side\]>0/,'moving half never stamps');
+assert.match(occ,/makeLayer\('left',0,1\).*makeLayer\('right',1,1\).*makeLayer\('foreground',null,2\)/,'independent garment halves and original foreground depth');
 console.log('portrait shrinkwrap ok');

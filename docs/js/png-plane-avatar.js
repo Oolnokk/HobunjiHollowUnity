@@ -2547,11 +2547,13 @@
       root.userData.backTexture.needsUpdate = true;
     }
     ensurePortraitCoverage(root); // New cosmetics, expressions or other alpha cannot be clipped by an outdated recipe.
+    root.userData.hobunjiOverwearFabric?.sync?.(); // Re-upload split layers after normal blink, wardrobe and coverage updates.
     return true;
   }
 
   function disposeAvatarModel(root) {
     if (!root) return;
+    root.userData?.hobunjiOverwearFabric?.dispose?.(); // Release shared-skeleton garment layers before the normal recursive disposal.
     if (root.userData) root.userData.portraitDisposed = true; // A pending hat-overflow bake must not attach to a disposed avatar.
     // Trader entourage owns its luggage geometry; detach it before recursive avatar disposal.
     for (let i = (root.children?.length || 0) - 1; i >= 0; i--) {
@@ -2597,6 +2599,14 @@
     drawVariantCanvas, // Same-size redraws into a live canvas (portrait life refresh); exported so the silhouette composite can be pixel-tested.
     makePortraitTexture: (THREE, canvas, name, face) => trackPortraitTexture(THREE, makeTextureFromCanvas(THREE, canvas, name), face), // Follows the portrait flip setting like the body planes.
     makeSpriteMaterial,
+    // Garment UV warps may move art beyond the original opaque crop. Use the same full
+    // grid and skin recipe, including all rows, so the texture cannot hit a geometry edge.
+    buildOverwearSurface(source){
+      const spec=portraitMeshBuilds.get(source);
+      if(!spec||spec.buildGeometry||spec.options.frontOnly)return source.geometry.clone();
+      const grid=portraitGrid(spec.mode,spec.hostileMask);
+      return buildSkinnedPlaneGeometry(spec.THREE,spec.width,spec.height,spec.neckLocal,{...spec.options,...grid,segmentsX:Math.max(24,Math.ceil(grid.segmentsX/2)*2),cropBoundsPx:null}); // Even columns place a real vertex column at the pinned center seam.
+    },
     refreshSinglePlaneAvatarModel,
     linkPortraitCoverageRoot,
     portraitFaceMeshes: root => portraitCoverageRoots.get(root) || (root?.userData?.neckRig?.skinnedPlane ? [root.userData.neckRig.skinnedPlane] : (root?.userData?.portraitAssembly?.children || []).filter(mesh => mesh.isMesh)), // Exact live faces, including extracted hostile meshes.
