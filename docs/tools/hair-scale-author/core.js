@@ -47,7 +47,7 @@ window.HobunjiHairScaleCore=(function hairCore(){
       if(key==='quadSkewX'||Object.hasOwn(shellDefaults,key)){
         let v=clamp((shape[key]??0)+delta,lo,hi);
         // Keep the number of cached topology variants bounded for resolution gradients.
-        if(key==='meshResolution')v=clamp(Math.round(v/4)*4,lo,hi);
+        if(key==='meshResolution')v=clamp(shape[key]+Math.round(delta/4)*4,lo,hi);
         resolved[key]=v;continue;
       }
       result[key]=clamp((lock[key]??sprite[key]??0)+delta,lo,hi);
