@@ -38,6 +38,7 @@ async function loadDefaultPalette(){
 }
 let project={kind:'hobunji_hair_scales',version:2,name:'New hairstyle',slot:'hairFront',head:{center:[0,0,0],width:1,height:1.25},palette:[],locks:[],masks:{},groups:[{id:'group-1',name:'Group 1',settings:{inflation:.8}}],activeGroup:'group-1'}; // The complete editable authored asset.
 let settings={...C.defaults}, selected=-1, mode='orbit', history=[], future=[], busy=false;
+let allGroupsSelected=false; // Explicit Select All includes even empty named groups.
 const selection=new Set(); // Selected authored lock indices; group membership is persisted separately. // Editor-only controls and undo state.
 let atlas=null, rects=null, hair=null, outline=null, avatar=null, activeProfile=null, npcRecords=[], referenceGeneration=0, stampCounter=0; // GPU resources and placement state.
 const scene=new T.Scene(),camera=new T.PerspectiveCamera(38,1,.01,100),root=new T.Group();scene.background=new T.Color('#0b141f');scene.add(root);const mount=new T.Group();root.add(mount); // Head-bounds-centered hair attachment, reparented to the native head scale bone.
@@ -116,8 +117,11 @@ function buttons(){
   $('paintFace').disabled=busy||C.facesFor(project.slot).length===1;
   for(const id of ['activeGroup','newGroup','groupName','removeGroup','selectActiveGroup','groupSelection','ungroupSelection','selectAll','deselectAll'])$(id).disabled=busy;
   $('groupSelection').disabled=busy||!selection.size;$('ungroupSelection').disabled=busy||!selection.size;
-  $('selectActiveGroup').disabled=busy||!activeMembers().length;
-  $('removeGroup').disabled=busy||!activeGroup();
+  $('selectAllGroups').disabled=busy||!project.groups?.length;
+  $('selectActiveGroup').disabled=busy||!activeGroup();
+  const batch=groupEditTargets().batch;
+  $('groupName').disabled=busy||batch;
+  $('removeGroup').disabled=busy||batch||!activeGroup();
   for(const input of $('groupFields').querySelectorAll('input'))input.disabled=busy||input.dataset.empty==='true';
 }
 function setBusy(v){busy=v;buttons();$('pngFiles').disabled=v;for(const id of ['npc','species','gender','slot','reference','hideHeadwear'])$(id).disabled=v;if(!v)syncNpc();}
@@ -141,6 +145,11 @@ function normalizeGroups(){
 function activeGroup(){return project.groups?.find(g=>g.id===project.activeGroup);}
 function activeMembers(){return project.locks.filter(l=>l.group===project.activeGroup);}
 function activeIndices(){const out=[];project.locks.forEach((l,i)=>{if(l.group===project.activeGroup)out.push(i);});return out;}
+function groupEditTargets(){
+  if(allGroupsSelected)return {batch:true,ids:project.groups.map(g=>g.id)};
+  const ids=[...new Set([...selection].map(i=>project.locks[i]?.group).filter(Boolean))];
+  return {batch:ids.length>1,ids};
+}
 const shapeKeys=new Set(['quadSkewX',...Object.keys(C.shellDefaults)]); // Group-only geometry settings do not rewrite lock records.
 function groupSetting(g,members,key){
   if(key==='jitter')return g.settings?.jitter??settings.jitter;
@@ -150,12 +159,68 @@ function groupSetting(g,members,key){
 }
 let liveRebuild=0; // Coalesce slider-driven mesh rebuilds to one per animation frame.
 function queueLiveRebuild(){if(!liveRebuild)liveRebuild=requestAnimationFrame(()=>{liveRebuild=0;rebuild();});}
+// Relative controls have a field-local baseline for the entire selection session.
+ // Returning to zero restores that field, including values previously clamped at a limit.
+function batchGroupFields(host,ids){
+  const note=document.createElement('small');note.className='batch-note';
+  note.textContent='Relative adjustments · zero = unchanged. Groups retain their own settings; select again to establish a new baseline.';
+  host.append(note);
+  for(const [key,label,min,max,step] of groupDefs){
+    const row=document.createElement('div');row.className='group-control';
+    const span=Number((max-min).toFixed(8));
+    function addControl(parent,gradient){
+      const name=document.createElement('label');name.textContent=gradient?'Height gradient adjustment':label+' adjustment';
+      const range=document.createElement('input'),num=document.createElement('input');range.type='range';num.type='number';
+      const bound=gradient?span*2:span;
+      range.setAttribute('aria-label',label+(gradient?' height gradient':'')+' adjustment');
+      num.setAttribute('aria-label',label+(gradient?' height gradient':'')+' adjustment value');
+      const empty=!gradient&&(key==='x'||key==='y')&&!project.locks.some(l=>ids.includes(l.group));
+      for(const input of [range,num]){input.min=-bound;input.max=bound;input.step=step;input.value=0;input.dataset.empty=String(empty);}
+      let snapshot=null,last=0,gesture=false; // A checkpoint per gesture, one stable baseline per field.
+      const show=v=>String(Math.round(v*1000000)/1000000);
+      function apply(input){
+        if(busy||empty||!parent.isConnected||!Number.isFinite(input.valueAsNumber))return;
+        const value=C.clamp(input.valueAsNumber,-bound,bound);
+        if(Math.abs(value-last)<1e-8)return;
+        try{
+          if(!snapshot)snapshot=C.captureGroupAdjustment(project,ids,key,settings,gradient);
+          if(!gesture){checkpoint();gesture=true;}
+          C.applyGroupAdjustment(project,snapshot,value);last=value;
+          if(input!==range)range.value=show(value);if(input!==num)num.value=show(value);
+          if(key!=='jitter')queueLiveRebuild();
+        }catch(err){status(err.message,true);}
+      }
+      function end(){
+        if(!gesture)return;gesture=false;range.value=num.value=show(last);
+        if(liveRebuild){cancelAnimationFrame(liveRebuild);liveRebuild=0;rebuild();}
+        lockFields();
+      }
+      for(const input of [range,num]){
+        input.addEventListener('input',()=>apply(input));
+        input.addEventListener('change',()=>{apply(input);end();});
+        input.addEventListener('blur',end);
+      }
+      parent.append(name,range,num);
+    }
+    addControl(row,false);
+    const gradientRow=document.createElement('div');gradientRow.className='height-gradient';addControl(gradientRow,true);row.append(gradientRow);host.append(row);
+  }
+  buttons();
+}
 function groupFields(){
   normalizeGroups();const group=activeGroup(),members=activeMembers(),sel=$('activeGroup');sel.replaceChildren();
   const counts=new Map();for(const l of project.locks)counts.set(l.group,(counts.get(l.group)||0)+1);
   for(const g of project.groups)sel.append(new Option(g.name+' ('+(counts.get(g.id)||0)+')',g.id));
   sel.value=group.id;$('groupName').value=group.name;$('groupCount').textContent=members.length+' locks · stamps are added to this group';
   const host=$('groupFields');host.replaceChildren();
+  const targets=groupEditTargets();
+  if(targets.batch){
+    const ids=new Set(targets.ids),count=project.locks.filter(l=>ids.has(l.group)).length;
+    $('groupName').value='';$('groupName').placeholder=targets.ids.length+' groups selected';
+    $('groupCount').textContent=targets.ids.length+' groups · '+count+' grouped locks · relative editing';
+    batchGroupFields(host,targets.ids);return;
+  }
+  $('groupName').placeholder='';
   const curvePreview=document.createElement('div');curvePreview.className='spline-preview';host.append(curvePreview);
   function drawSpline(){const g=activeGroup(),s=g.settings||{},paths=['Side','Depth'].map((axis,i)=>{const mid=s['curve'+axis+'Mid']??0,tip=s['curve'+axis+'Tip']??0;return Array.from({length:41},(_,j)=>{const t=j/40;return (j?'L':'M')+(i*100+50+36*C.curveAt(t,mid,tip)).toFixed(2)+' '+(15+70*t).toFixed(2);}).join(' ');});curvePreview.innerHTML='<svg viewBox="0 0 200 105" role="img" aria-label="Base-to-tip spline offsets"><path d="M50 15V85 M150 15V85" stroke="#8995a4" stroke-dasharray="3 3" fill="none"/><path d="'+paths[0]+'" stroke="#81d5ff" stroke-width="2" fill="none"/><path d="'+paths[1]+'" stroke="#eac181" stroke-width="2" fill="none"/><circle cx="50" cy="15" r="3" fill="#81d5ff"/><circle cx="150" cy="15" r="3" fill="#eac181"/><text x="50" y="100" text-anchor="middle" fill="currentColor" font-size="10">Sideways</text><text x="150" y="100" text-anchor="middle" fill="currentColor" font-size="10">Outward</text></svg>';}
   drawSpline();
@@ -216,23 +281,23 @@ function groupFields(){
   }
   buttons();
 }
-function setSelection(indices){selection.clear();for(const i of indices)if(i>=0&&i<project.locks.length)selection.add(i);selected=selection.size?[...selection][selection.size-1]:-1;}
+function setSelection(indices,all=false){allGroupsSelected=all;selection.clear();for(const i of indices)if(i>=0&&i<project.locks.length)selection.add(i);selected=selection.size?[...selection][selection.size-1]:-1;}
 function refreshSelection(){lockFields();groupFields();}
-$('activeGroup').onchange=()=>{if(busy)return;project.activeGroup=$('activeGroup').value;if(!$('multiSelect').checked)setSelection(activeIndices());refreshSelection();};
+$('activeGroup').onchange=()=>{if(busy)return;project.activeGroup=$('activeGroup').value;if(allGroupsSelected||!$('multiSelect').checked)setSelection(activeIndices());refreshSelection();};
 $('newGroup').onclick=()=>{if(busy)return;checkpoint();const id=groupId();let n=project.groups.length+1;while(project.groups.some(g=>g.name==='Group '+n))n++;project.groups.push({id,name:'Group '+n,settings:{inflation:.8}});project.activeGroup=id;setSelection([]);refreshSelection();};
-$('groupName').onchange=()=>{if(busy)return;const name=$('groupName').value.trim().slice(0,80);if(!name){$('groupName').value=activeGroup().name;return;}if(name!==activeGroup().name){checkpoint();activeGroup().name=name;refreshSelection();}};
-$('removeGroup').onclick=()=>{if(busy||!activeGroup())return;checkpoint();const id=project.activeGroup;for(const l of project.locks)if(l.group===id)delete l.group;project.groups=project.groups.filter(g=>g.id!==id);normalizeGroups();rebuild();refreshSelection();status('Group removed; its locks are kept.');};
+$('groupName').onchange=()=>{if(busy||groupEditTargets().batch)return;const name=$('groupName').value.trim().slice(0,80);if(!name){$('groupName').value=activeGroup().name;return;}if(name!==activeGroup().name){checkpoint();activeGroup().name=name;refreshSelection();}};
+$('removeGroup').onclick=()=>{if(busy||groupEditTargets().batch||!activeGroup())return;checkpoint();const id=project.activeGroup;for(const l of project.locks)if(l.group===id)delete l.group;project.groups=project.groups.filter(g=>g.id!==id);normalizeGroups();rebuild();refreshSelection();status('Group removed; its locks are kept.');};
 $('selectActiveGroup').onclick=()=>{setSelection(activeIndices());refreshSelection();};
-$('groupSelection').onclick=()=>{if(busy||!selection.size)return;checkpoint();for(const i of selection)project.locks[i].group=project.activeGroup;rebuild();refreshSelection();};
-$('ungroupSelection').onclick=()=>{if(busy||!selection.size)return;checkpoint();for(const i of selection)delete project.locks[i].group;rebuild();refreshSelection();};
-$('selectAll').onclick=()=>{setSelection(project.locks.map((_,i)=>i));refreshSelection();};
+$('groupSelection').onclick=()=>{if(busy||!selection.size)return;checkpoint();for(const i of selection)project.locks[i].group=project.activeGroup;allGroupsSelected=false;rebuild();refreshSelection();};
+$('ungroupSelection').onclick=()=>{if(busy||!selection.size)return;checkpoint();for(const i of selection)delete project.locks[i].group;allGroupsSelected=false;rebuild();refreshSelection();};
+$('selectAll').onclick=$('selectAllGroups').onclick=()=>{if(busy)return;setSelection(project.locks.map((_,i)=>i),true);refreshSelection();};
 $('deselectAll').onclick=()=>{setSelection([]);refreshSelection();};
 function lockFields(){
-  setSelection([...selection]);const list=$('lockIndex');list.replaceChildren(new Option('Select a lock','-1'));
+  setSelection([...selection],allGroupsSelected);const list=$('lockIndex');list.replaceChildren(new Option('Select a lock','-1'));
   const groupNames=new Map(project.groups.map(g=>[g.id,g.name]));
   project.locks.forEach((l,i)=>list.append(new Option((selection.has(i)?'✓ ':'')+(i+1)+' · '+(project.palette.find(s=>s.id===l.sprite)?.name||l.sprite)+(l.group?' · '+(groupNames.get(l.group)||'Group'):''),String(i))));
   list.value=String(selected);$('selectionCount').textContent=selection.size+' selected';
-  const el=$('selectedFields');el.replaceChildren();const l=selection.size===1?project.locks[selected]:null;
+  const el=$('selectedFields');el.replaceChildren();const l=selection.size===1&&!groupEditTargets().batch?project.locks[selected]:null;
   if(l){
     const row=document.createElement('label'),s=document.createElement('select');row.append('Sprite',s);for(const p of project.palette)s.append(new Option(p.name,p.id));s.value=l.sprite;
     s.onchange=()=>{if(busy)return;checkpoint();l.sprite=s.value;rebuild();refreshSelection();};el.append(row);
@@ -242,7 +307,7 @@ function lockFields(){
       number(el,label,value,min,max,step,v=>{if(busy)return;checkpoint();l[key]=v;rebuild();groupFields();});
     }
     const f=document.createElement('input');f.type='checkbox';f.checked=l.flip;f.onchange=()=>{if(busy)return;checkpoint();l.flip=f.checked;rebuild();};const label=document.createElement('label');label.append('Mirror sprite',f);el.append(label);
-  }else if(selection.size>1){const note=document.createElement('small');note.textContent='Move these locks into the active group to edit them together, or disable whole-group selection to edit one lock.';el.append(note);}
+  }else if(selection.size>1){const note=document.createElement('small');note.textContent=groupEditTargets().batch?'Selected groups can be adjusted together without merging. Ungrouped locks are selected for lock actions only.':'Move these locks into the active group to edit them together, or disable whole-group selection to edit one lock.';el.append(note);}
   buttons();updateOutline();
 }
 function select(i){

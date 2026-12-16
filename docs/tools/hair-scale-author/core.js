@@ -226,6 +226,68 @@ window.HobunjiHairScaleCore=(function hairCore(){
       return {...l,[key]:next};
     });
   }
+  // A batch adjustment is an absolute delta from a captured per-field baseline.
+  // Keep the authored groups distinct and never overwrite another field's edits.
+  function captureGroupAdjustment(project,groupIds,key,stampDefaults=defaults,gradient=false){
+    if(!Object.hasOwn(gradientRanges,key))throw Error('Unknown group adjustment.');
+    const [min,max]=gradientRanges[key],span=max-min,shape=key==='quadSkewX'||Object.hasOwn(shellDefaults,key);
+    const editsSetting=gradient||!['x','y'].includes(key),editsLocks=!gradient&&!shape&&key!=='jitter';
+    const selected=new Set(groupIds),entries=[],byId=new Map(),sprites=new Map(project.palette.map(s=>[s.id,s]));
+    const field=gradient?'gradients':'settings';
+    for(const group of project.groups||[])if(selected.has(group.id)){
+      const entry={id:group.id,had:Object.hasOwn(group[field]||{},key),value:group[field]?.[key],members:[]};
+      entries.push(entry);byId.set(group.id,entry);
+    }
+    for(const [i,lock] of project.locks.entries()){
+      const entry=byId.get(lock.group);if(entry)entry.members.push({i,lock});
+    }
+    const reflect=-2*project.head.center[0]/project.head.width;
+    for(const entry of entries){
+      const members=entry.members.map(m=>m.lock);
+      entry.baseline=entry.value??(gradient?0:shape?(shellDefaults[key]??0):key==='jitter'?stampDefaults.jitter:members.length?groupValue(project.head,members,project.palette,key):key==='rootU'?.5:key==='rootV'?.2:stampDefaults[key]??0);
+      entry.lo=gradient?-span:min;entry.hi=gradient?span:max;
+      if(editsLocks&&key==='x'&&members.some(l=>l.twin)){
+        entry.lo=Math.max(min,reflect-max);entry.hi=Math.min(max,reflect-min);
+        if(entry.lo>entry.hi)throw Error('Head center cannot support mirrored root adjustments.');
+      }
+      entry.members=editsLocks?entry.members.map(({i,lock})=>({
+        i,had:Object.hasOwn(lock,key),value:lock[key],twin:!!lock.twin,
+        baseline:key==='rootU'||key==='rootV'?(lock[key]??sprites.get(lock.sprite)?.[key]??.5):mirroredValue(project.head,lock,key)
+      })):[];
+    }
+    return {key,field,gradient,min,max,reflect,editsSetting,entries};
+  }
+  function applyGroupAdjustment(project,snapshot,delta){
+    if(!Number.isFinite(delta))throw Error('Invalid group adjustment.');
+    const {key,field,gradient,min,max,reflect,editsSetting,entries}=snapshot;
+    const groups=new Map((project.groups||[]).map(g=>[g.id,g]));
+    // Validate membership before mutating anything; a stale panel cannot edit a new selection.
+    for(const entry of entries){
+      if(!groups.has(entry.id)||entry.members.some(m=>project.locks[m.i]?.group!==entry.id))throw Error('Group selection changed. Select the groups again.');
+    }
+    const adjusted=(v,lo,hi)=>{
+      if(!gradient&&key==='flow')return wrap(v+delta);
+      const value=clamp(v+delta,lo,hi);
+      return !gradient&&key==='meshResolution'?Math.round(value):value;
+    };
+    const write=(target,record,value)=>{
+      if(delta===0){if(record.had)target[key]=record.value;else delete target[key];}
+      else target[key]=value;
+    };
+    for(const entry of entries){
+      const group=groups.get(entry.id);
+      if(editsSetting){
+        group[field]||={};const span=max-min;
+        write(group[field],entry,adjusted(entry.baseline,gradient?-span:min,gradient?span:max));
+      }
+      for(const member of entry.members){
+        let value=adjusted(member.baseline,entry.lo,entry.hi);
+        if(member.twin&&key==='x')value=reflect-value;
+        if(member.twin&&key==='flow')value=wrap(-value);
+        write(project.locks[member.i],member,value);
+      }
+    }
+  }
   function mesh(project,rects,getShell){
     const positions=[],uvs=[],indices=[],triangleLocks=[]; // Explicit triangle-to-lock mapping supports mixed topology.
     const sprites=new Map(project.palette.map(s=>[s.id,s])),contexts=groupContexts(project);
@@ -288,5 +350,5 @@ window.HobunjiHairScaleCore=(function hairCore(){
     for(const l of [...p.locks,...(p.stampTemplate||[])]){if(!l||(l.face!=null&&!facesFor(p.slot).includes(l.face))||!ids.has(l.sprite)||!num(l.x,-2,2)||!num(l.y,-2,2)||!num(l.width,.01,5)||!num(l.length,.01,5)||!num(l.lift,-75,85)||!num(l.flow,-180,180)||!num(l.offset,0,3)||typeof l.flip!=='boolean'||(l.group!=null&&(typeof l.group!=='string'||l.group.length>128))||(l.twin!=null&&typeof l.twin!=='boolean')||(l.rootU!=null&&!num(l.rootU,0,1))||(l.rootV!=null&&!num(l.rootV,0,1)))throw Error('Invalid lock transform.');}
     return p;
   }
-  return {LIMIT,curveAt,groupSkews,groupShapes,groupContexts,effectiveGeometry,gradientRanges,heightWeight,jitterAtHeight,shellDefaults,lockOutline,mirrorLock,rootOnHead,makeStamp,groupValue,editGroup,slots,facesFor,faceFor,MASK_SIZE,emptyMask,decodeMask,encodeMask,paintMask,generatePainted,defaults,wrap,clamp,rng,choose,basis,corners,surfaceCoordinates,makeLock,generate,mesh,validate};
+  return {LIMIT,captureGroupAdjustment,applyGroupAdjustment,curveAt,groupSkews,groupShapes,groupContexts,effectiveGeometry,gradientRanges,heightWeight,jitterAtHeight,shellDefaults,lockOutline,mirrorLock,rootOnHead,makeStamp,groupValue,editGroup,slots,facesFor,faceFor,MASK_SIZE,emptyMask,decodeMask,encodeMask,paintMask,generatePainted,defaults,wrap,clamp,rng,choose,basis,corners,surfaceCoordinates,makeLock,generate,mesh,validate};
 })();
