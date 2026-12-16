@@ -271,8 +271,10 @@
   }
   function createFabric(THREE,root,sampleArm){
     const api=global.PNGPlaneAvatar,data=root.userData;
-    let records=[],plane=null,sourceGeometry=null,frontSplit=null,backSplit=null,lastFrame=-1,lastTime=0,active=false;
+    let records=[],plane=null,sourceGeometry=null,frontSplit=null,backSplit=null,lastFrame=-1,lastWorldFrame=null,lastRenderer=null,lastTime=0,active=false;
+    let breathConfig=null,breathAmount=0; // Inherit the optional portrait GPU breathing field.
     let amounts=[0,0]; // Smoothed independently for the two physical halves.
+    const contact=[{sx:0,sy:0,gx:0,gy:0},{sx:0,sy:0,gx:0,gy:0}]; // Last contacting arm direction, retained during release.
     const delta={x:0,y:0}; // Reused displacement result for each mesh vertex.
     const front=()=>data.sourceCanvas,back=()=>data.backCanvas;
     function restoreBase(){
@@ -283,7 +285,7 @@
     function release(restore=true){
       if(restore)restoreBase();
       for(const rec of records){rec.mesh.parent?.remove(rec.mesh);rec.mesh.geometry.dispose();for(const material of rec.mesh.material){material.map?.dispose();material.dispose();}}
-      records=[];active=false;sourceGeometry=null;frontSplit=backSplit=null;amounts=[0,0];lastFrame=-1;
+      records=[];active=false;sourceGeometry=null;frontSplit=backSplit=null;amounts=[0,0];lastFrame=-1;lastWorldFrame=null;
     }
     function copyLayer(target,source,side,flip){
       api.drawVariantCanvas(target,source,{flipX:flip});
@@ -300,14 +302,17 @@
       const mats=plane.material.map((material,i)=>{
         const m=material.clone();m.map=maps[i];m.name='wing_fabric_'+name+'_'+i;
         m.polygonOffset=true;m.polygonOffsetFactor=0;m.polygonOffsetUnits=-offset;
-        m.depthTest=true;m.depthWrite=true;m.needsUpdate=true;return m;
+        m.needsUpdate=true;return m; // Preserve the canonical portrait's depth-write / blend policy.
       });
       const geometry=sourceGeometry.clone(),mesh=new THREE.SkinnedMesh(geometry,mats);
-      mesh.name='KenkariOverwear_'+name;mesh.frustumCulled=false;mesh.renderOrder=plane.renderOrder+offset;
-      mesh.userData.hobunjiOverwearFabricLayer=true;
+      mesh.name='KenkariOverwear_'+name;mesh.frustumCulled=false;mesh.renderOrder=plane.renderOrder+offset*.001;
+      mesh.userData.hobunjiOverwearFabricLayer=true;mesh.userData.isPngPlane=true;mesh.userData.noOutline=true;
+      mesh.layers.mask=plane.layers.mask;mesh.layers.disable(global.HobunjiRenderLayers?.SHELL_OUTLINE??1);mesh.raycast=()=>{};
       plane.add(mesh);mesh.bindMode=plane.bindMode;mesh.bind(plane.skeleton,plane.bindMatrix);
+      global.PngPlaneOutlineOccluder?.registerDepthMesh?.(mesh); // PNG depth only, never a generated outline.
       // Match the portrait's depth-only torso curve, using the same authored dimensions.
       global.HobunjiPortraitTorsoWrap?.attach?.(THREE,mesh,{width:data.portraitModelWidth,height:data.portraitModelHeight,neckY:data.neckRig?.neckLocal?.y,shoulderY:data.neckRig?.shoulderLocalY});
+      if(breathConfig){global.PortraitGpuBreathing?.prepare?.(THREE,mesh,...breathConfig);global.PortraitGpuBreathing?.setAmount?.(mesh,breathAmount);}
       const pos=geometry.attributes.position;
       if(side!=null)pos.setUsage?.(THREE.DynamicDrawUsage);
       const rest=side==null?null:pos.array.slice();
@@ -339,8 +344,9 @@
     }
     function update(renderer){
       if(!active)return;
-      const frame=renderer?.info?.render?.frame;
-      if(frame!=null&&frame===lastFrame)return;lastFrame=frame;
+      const worldFrame=global.RenderHooks?.currentWorldFrame?.(),frame=renderer?.info?.render?.frame;
+      if(renderer===lastRenderer&&(worldFrame?worldFrame===lastWorldFrame:frame!=null&&frame===lastFrame))return;
+      lastRenderer=renderer;lastWorldFrame=worldFrame;lastFrame=frame;
       // Coverage edits are synchronized by refreshSinglePlaneAvatarModel, never mutate a scene during a draw.
       const now=global.performance?.now?.()||Date.now(),dt=lastTime?Math.min(.1,Math.max(0,(now-lastTime)/1000)):1/60;lastTime=now;
       const w=data.portraitModelWidth,h=data.portraitModelHeight,flip=api.getPortraitsFlipped?.()===true;
@@ -351,21 +357,24 @@
         const meshSide=flip?1-rec.side:rec.side;
         const sample=left&&(left.sx<0?0:1)===meshSide?left:right&&(right.sx<0?0:1)===meshSide?right:null;
         const target=sample?.hit?1:0,old=amounts[rec.side],amount=old+(target-old)*(1-Math.exp(-dt*(target?18:11)));
+        const pose=contact[rec.side];if(target){pose.sx=sample.sx;pose.sy=sample.sy;pose.gx=sample.gx;pose.gy=sample.gy;}
         amounts[rec.side]=amount<.001?0:amount;
-        if(!sample||!amounts[rec.side]){
+        if(!amounts[rec.side]){
           if(rec.dirty){rec.mesh.geometry.attributes.position.array.set(rec.rest);rec.mesh.geometry.attributes.position.needsUpdate=true;rec.dirty=false;}continue;
         }
         const position=rec.mesh.geometry.attributes.position,arr=position.array,rest=rec.rest;
         for(let i=0;i<arr.length;i+=3){
           const x=rest[i],y=rest[i+1];
           if((x<0?0:1)!==meshSide){arr[i]=x;arr[i+1]=y;continue;}
-          fabricDisplacement(x,y,0,sample.sx,sample.sy,sample.gx,sample.gy,w,h,amounts[rec.side],delta);
+          fabricDisplacement(x,y,0,pose.sx,pose.sy,pose.gx,pose.gy,w,h,amounts[rec.side],delta);
           arr[i]=x+delta.x;arr[i+1]=y+delta.y;
         }
         position.needsUpdate=true;rec.dirty=true;
       }
     }
-    return {sync,update,dispose:()=>release(true),get active(){return active;},debug:()=>({active,amounts:amounts.slice(),error:data.hobunjiOverwearFabricError||null})};
+    function prepareBreathing(decomp,rect,width,height){breathConfig=[decomp,rect,width,height];for(const rec of records)global.PortraitGpuBreathing?.prepare?.(THREE,rec.mesh,...breathConfig);}
+    function setBreathAmount(value){breathAmount=value;for(const rec of records)global.PortraitGpuBreathing?.setAmount?.(rec.mesh,value);}
+    return {sync,update,prepareBreathing,setBreathAmount,dispose:()=>release(true),get active(){return active;},debug:()=>({active,amounts:amounts.slice(),error:data.hobunjiOverwearFabricError||null})};
   }
   function create(THREE, root, profile){
     if(!root)return null;
