@@ -448,6 +448,7 @@
   function transformPosePoint(point, options = {}, cache = null) {
     if (!point) return point;
     if(cache)cache.gripPercentActive=false;
+    if(!options.gripPose && holderFrames.has(point))holderFrames.get(point).active=false;
     if(options.gripPose && projectGripPose(point,options,cache))return point;
     const x = Number(point.x), y = Number(point.y), z = Number(point.z);
     const cx = Number(options.cx) || 0, cz = Number(options.cz) || 0;
@@ -636,20 +637,31 @@
   const GRIP_PERCENT_MIN = -100, GRIP_PERCENT_MAX = 100;
   // Shared authoring control adapter: both editor panels change the same
   // underlying legacy record and keep the material grip fixed during rotation.
+  function boundedGrip(value) {
+    return Math.max(GRIP_PERCENT_MIN,Math.min(GRIP_PERCENT_MAX,value));
+  }
+  // Only the shipped Light height migrates. Custom heights stay editable.
+  function authoredGripPercent(pose, calibration, out=null) {
+    const percent=legacyPoseToOrbitPercent(pose,calibration,out); // Reuse playback scratch.
+    if(!percent)return null;
+    if(Number.isFinite(pose.gripYPercent))percent.y=boundedGrip(pose.gripYPercent);
+    return percent;
+  }
   function editGripPercentChannel(pose, calibration, channel, value) {
     if (!pose || !Number.isFinite(value) || !['x','y','z','pitch','yaw','roll'].includes(channel)) return null;
-    const percent=legacyPoseToOrbitPercent(pose,calibration);
+    const percent=authoredGripPercent(pose,calibration);
     if (!percent || calibration.space !== GRIP_ORBIT_PERCENT_SPACE) return null;
     const translation=['x','y','z'].includes(channel);
     const next=translation?{...pose,...percent,[channel]:Math.max(GRIP_PERCENT_MIN,Math.min(GRIP_PERCENT_MAX,value))}
       :{...pose,...percent,[channel]:value};
     const raw=orbitPercentToLegacyPose(next,calibration);
     if (!raw) return null;
+    if(channel==='y' && Number.isFinite(pose.gripYPercent))return {...pose,y:raw.y,gripYPercent:next.y};
     return translation?{...pose,[channel]:raw[channel]}:{...pose,[channel]:value,...raw};
   }
   function clampAuthoredGripPose(pose, calibration, overrides = null) {
     if (pose?.headRelative || calibration?.space !== GRIP_ORBIT_PERCENT_SPACE) return null;
-    const percent = legacyPoseToOrbitPercent(pose,calibration);
+    const percent = authoredGripPercent(pose,calibration);
     if (!percent) return null;
     const target = {};
     const changedAxes = [];
@@ -765,7 +777,7 @@
   }
   const gripAngleScratch={}, gripPercentScratch={}, rotatedGripScratch={}; // Shared synchronous placement scratch; never retained by callers.
   function gripAngles(pose,out) {
-    out.x=pose.x;out.y=pose.y;out.z=pose.z;
+    out.x=pose.x;out.y=pose.y;out.z=pose.z;out.gripYPercent=pose.gripYPercent;
     out.pitch=pose.pitch??(Number(pose.pitchRad)||0)*180/Math.PI;
     out.yaw=pose.yaw??(Number(pose.yawRad)||0)*180/Math.PI;
     out.roll=pose.roll??(Number(pose.rollRad)||0)*180/Math.PI;
@@ -776,7 +788,7 @@
     if(finitePoint(pose.gripPercent))return writePoint(out,pose.gripPercent.x,pose.gripPercent.y,pose.gripPercent.z);
     const calibration=canonicalGripCalibrationFor(toolKey,context,1,offhand);
     if(!calibration)return null;
-    const p=legacyPoseToOrbitPercent(gripAngles(pose,gripAngleScratch),calibration,out);
+    const p=authoredGripPercent(gripAngles(pose,gripAngleScratch),calibration,out);
     if(p)p.x+=(canonicalGripFrame.x*(offhand?-1:1))*(mirrorBlend-1)/calibration.unitsPerPercent;
     return p;
   }
@@ -794,6 +806,10 @@
     }
     for(const phase of gripPhases){
       const p=phase==='returnNeutral'?(returnNeutral||poses.returnNeutral):poses[phase];
+      if(!Object.is(values[i],p?.headRelative))same=false;
+      values[i++]=p?.headRelative;
+      if(!Object.is(values[i],p?.gripYPercent))same=false;
+      values[i++]=p?.gripYPercent;
       for(const key of gripPoseChannels){
         const value=p?.[key]??poses.neutral?.[key]??styleNeutral?.[key]??0;
         if(!Object.is(values[i],value))same=false;values[i++]=value;
@@ -828,8 +844,14 @@
         phase==='returnNeutral'?(poses.returnNeutralMirrorSign===-1?-1:1):sign):baseMirror;
       const percent=canonicalPercentForPose(endpoint,tool,context,mirror,offhand);
       if(!percent)return null;
-      if(!options.preserveAll&&!(options.preserveNeutral&&(phase==='neutral'||phase==='returnNeutral')))
-        for(const axis of ['x','y','z'])percent[axis]=Math.max(GRIP_PERCENT_MIN,Math.min(GRIP_PERCENT_MAX,percent[axis]));
+      for(const axis of ['x','y','z']){
+        if(finitePoint(raw.gripPercent)){
+          const neutralPercent=result.neutral?.percent[axis]??0; // Already mirrored.
+          const target=raw.gripPercent[axis]*(axis==='x'?sign:1);
+          percent[axis]=phase==='windup'||phase==='strike'?neutralPercent+(target-neutralPercent)*power:target;
+        }
+        percent[axis]=boundedGrip(percent[axis]);
+      }
       result[phase]={percent,raw:endpoint};
     }
     result.unitsPerPercent=calibration.unitsPerPercent;
@@ -843,13 +865,18 @@
     delete out.gripPercent; // Shared scratch samples must not leak across weapons/actors.
     if(!poses||out.headRelative||!window.SharedAttackPose?.sequencedPoseLerp)return null;
     const generation=gripGeneration;
-    const key=[options.toolKey,options.context,options.sign,options.power,options.baseMirror,options.offhand,options.preserveNeutral,options.preserveAll,options.revision].join('|');
     const unchanged=cache&&gripSourceUnchanged(cache,poses,styleNeutral,options.returnNeutral);
-    let compiled=unchanged&&cache?.source===poses&&cache.generation===generation&&cache.key===key&&cache.returnNeutral===options.returnNeutral?cache.compiled:null;
+    let compiled=unchanged&&cache.source===poses&&cache.generation===generation&&
+      cache.returnNeutral===options.returnNeutral&&cache.toolKey===options.toolKey&&cache.context===options.context&&
+      cache.sign===options.sign&&cache.power===options.power&&cache.baseMirror===options.baseMirror&&
+      cache.offhand===options.offhand&&cache.revision===options.revision?cache.compiled:null;
     if(!compiled){
+      if(cache)cache.compiled=null; // A failed recompile must never revive the previous endpoints.
       compiled=compileGripKeyframes(poses,styleNeutral,options);
       if(!compiled)return null;
-      if(cache)Object.assign(cache,{source:poses,generation:gripGeneration,key,returnNeutral:options.returnNeutral,compiled});
+      if(cache)Object.assign(cache,{source:poses,generation:gripGeneration,returnNeutral:options.returnNeutral,compiled,
+        toolKey:options.toolKey,context:options.context,sign:options.sign,power:options.power,
+        baseMirror:options.baseMirror,offhand:options.offhand,revision:options.revision});
     }
     const {neutral,windup,strike,returnNeutral}=compiled;
     const lerp=window.SharedAttackPose.sequencedPoseLerp;
@@ -862,7 +889,7 @@
         const straight=lerp(sequence,t,wf,sf,hf,windup.raw[axis],strike.raw[axis],neutral.raw[axis],returnNeutral.raw[axis]);
         value+=(out[axis]-straight)/compiled.unitsPerPercent;
       }
-      result[axis]=value;
+      result[axis]=boundedGrip(value);
     }
     out.gripPercent=result;
     return result;
@@ -872,13 +899,32 @@
   // multiplier. Input angles are the holder-local angles BEFORE world yaw and
   // camera pitch. Existing scale-pivot and reticle rotation hooks remain owners
   // of their later transforms, so subtract the unscaled material grip here.
+  // Positions identify individual holders, including actors sharing a weapon.
+  // Retain only their latest successful projection for the independent hand.
+  const holderFrames=new WeakMap();
+  function projectCounterpart(point,holderPosition,pose,offhand=true) {
+    const frame=holderFrames.get(holderPosition); // World frame in play, rig frame in editor.
+    if(!frame?.active || frame.generation!==gripGeneration || !pose || pose.headRelative)return false;
+    const options=Object.assign(frame.counterpart,frame.source); // Reused across hand updates.
+    options.gripScale=1;
+    options.gripTargetPose=null;
+    options.gripMirrorBlend=1;
+    options.gripPose=pose;
+    options.gripOffhand=offhand;
+    if(!projectGripPose(point,options,frame.cache))return false;
+    frame.space?.localToWorld(point);
+    return true;
+  }
   function projectGripPose(point,options,cache=null) {
+    const owner=options.gripHolderPosition||point; // Actor-local key, never the shared projection scratch.
+    if(!options.counterpart && holderFrames.has(owner))holderFrames.get(owner).active=false;
     const pose=options.gripPose, key=options.gripToolKey;
     if(!pose||!key||pose.headRelative)return false;
     const context=options.gripContext||'melee',offhand=!!options.gripOffhand;
     const mirror=options.gripMirrorBlend??pose.mirrorBlend??1;
     const percent=canonicalPercentForPose(pose,key,context,mirror,offhand,gripPercentScratch);
     if(!percent)return false;
+    percent.x=boundedGrip(percent.x);percent.y=boundedGrip(percent.y);percent.z=boundedGrip(percent.z);
     const grip=resolvedGrip(key,context,options.speciesId,options.gender,offhand);
     if(!grip)return false;
     const local=rotatedGripForPose(grip,gripAngles(options.gripTargetPose||pose,gripAngleScratch),options.gripScale??1,rotatedGripScratch);
@@ -888,6 +934,17 @@
     const orbitCache=cache?(cache.gripOrbitFrame||={}):null;
     if(!holderFromGripOrbitPercent(percent,options,local,point,orbitCache))return false;
     if(cache)cache.gripPercentActive=true;
+    if(!options.counterpart && owner?.isVector3){
+      let frame=holderFrames.get(owner); // Created once for each live holder.
+      if(!frame){
+        frame={counterpart:{counterpart:true},cache:{}};
+        holderFrames.set(owner,frame);
+      }
+      frame.active=true;
+      frame.generation=gripGeneration;
+      frame.space=options.gripSpace;
+      frame.source=options;
+    }
     return true;
   }
   // Editor gizmo inversion returns canonical raw channels for compatibility
@@ -906,19 +963,19 @@
     local.x=x*c+z*n;local.z=-x*n+z*c;
     const percent=gripOrbitPercentFromHolder(point,options,local,gripPercentScratch);
     if(!percent)return null;
-    angles.x=percent.x;angles.y=percent.y;angles.z=percent.z;
+    angles.x=boundedGrip(percent.x);angles.y=boundedGrip(percent.y);angles.z=boundedGrip(percent.z);
     return orbitPercentToLegacyPose(angles,calibration,out);
   }
 
   const LEGACY_ANIMATION_KINDS = new Set(['hobunji_attack_animation','hobunji_held_action_animation']);
-  function migrateLegacyAnimation(animation, calibration, { reauthorBounds = false } = {}) {
+  function migrateLegacyAnimation(animation, calibration, { reauthorBounds = false, forceLightY = true } = {}) {
     if (!validCalibration(calibration) || !animation || animation.translationSpace ||
         !LEGACY_ANIMATION_KINDS.has(animation.kind) || (animation.version ?? 1) !== 1 ||
         animation.headRelative || animation.poses?.neutral?.headRelative) return null;
     const poses = {};
     // Explicit authoring migration (rather than lossless compatibility import)
     // emits bounded grip coordinates suitable for the new animation format.
-    const overrides = animation.actionId === 'light_idle' ? {y:-100} : null;
+    const overrides = forceLightY && animation.actionId === 'light_idle' ? {y:-100} : null;
     const convert = pose => reauthorBounds
       ? clampAuthoredGripPose(pose,calibration,overrides)?.percent
       : legacyPoseToOrbitPercent(pose,calibration);
@@ -927,6 +984,7 @@
       const percent = convert(pose);
       if (!percent) return null; // Require fully resolved channels, not sparse legacy templates.
       poses[phase] = { ...clone(pose), ...percent };
+      if(reauthorBounds)delete poses[phase].gripYPercent;
     }
     if (!poses.neutral || !poses.windup || !poses.strike) return null;
     const gripOrigin=calibration.space === GRIP_ORBIT_PERCENT_SPACE;
@@ -936,7 +994,8 @@
     if (animation.returnNeutral != null) {
       const percent = !animation.returnNeutral.headRelative && convert(animation.returnNeutral);
       if (!percent) return null;
-      draft.returnNeutral = { ...clone(animation.returnNeutral), ...percent }; // Do not leak a legacy return endpoint into normalized data.
+      draft.returnNeutral = { ...clone(animation.returnNeutral), ...percent };
+      if(reauthorBounds)delete draft.returnNeutral.gripYPercent;
     }
     return draft;
   }
@@ -1038,6 +1097,7 @@
     compileGripKeyframes,
     sampleGripKeyframes,
     projectGripPose,
+    projectCounterpart,
     readCanonicalGripPose,
     get gripAuthoringGeneration(){return gripGeneration;},
     get canonicalGripReady(){return !!canonicalGripFrame;},
