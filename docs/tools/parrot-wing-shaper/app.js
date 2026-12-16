@@ -11,6 +11,7 @@
   const E = { species: $('species'), gender: $('gender'), overwear: $('overwear'), pauldron: $('pauldron'), torso: $('torso'), status: $('status'), host: $('threeHost') };
   const status = text => { if (E.status.textContent !== text) E.status.textContent = text; };
   const saved = (() => { try { return JSON.parse(localStorage.getItem(STORE) || '{}') || {}; } catch { return {}; } })();
+  const portraitPts = saved.portraitPts || {}; // { L:{x,y}, R:{x,y} } in the portrait's 200x200 logical coords (y down), same space as the cut edges.
   const NONE = { id: 'none', label: 'None', tintSlot: null, layers: [] };
 
   const THREE = window.THREE, Wing = window.ParrotWingShaper, Profiles = window.HobunjiHandModelProfiles;
@@ -193,7 +194,7 @@
   $('liveDrag').checked = saved.liveDrag !== false;
 
   let blobUrl = null, staleUrls = [], timer = null, applying = false, again = false;
-  function persist() { try { localStorage.setItem(STORE, JSON.stringify({ species: E.species.value, gender: E.gender.value, overwear: E.overwear.value, pauldron: E.pauldron.value, torso: E.torso.value, shape: { ...S }, useShaped: $('useShaped').checked, liveDrag: $('liveDrag').checked, animate: $('animate').checked, outlines: outlinesOn })); } catch {} }
+  function persist() { try { localStorage.setItem(STORE, JSON.stringify({ species: E.species.value, gender: E.gender.value, overwear: E.overwear.value, pauldron: E.pauldron.value, torso: E.torso.value, shape: { ...S }, useShaped: $('useShaped').checked, liveDrag: $('liveDrag').checked, animate: $('animate').checked, portraitPts, outlines: outlinesOn })); } catch {} }
   function scheduleApply(committed) {
     clearTimeout(timer);
     if (!committed && !$('liveDrag').checked) { updateReadout(); return; }
@@ -261,7 +262,20 @@
   let overlayTick = 0; tickHook = () => tickOverlays();
   function tickOverlays(force) { if (!force && ++overlayTick % 10) return; for (const m of parrotMeshes()) updateOverlay(m); updateCutEdges(); }
   const raycaster = new THREE.Raycaster();
+  const portraitDims = () => { const m = three.avatarModel, W = Number(m?.userData.portraitModelWidth) || .9; return { W, H: Number(m?.userData.portraitModelHeight) || W, ratio: Number(m?.userData.portraitVerticalPlacementRatio) || 0 }; };
+  function pickPortrait(e, side) {
+    const model = three.avatarModel; if (!model) return;
+    const rect = canvas.getBoundingClientRect();
+    raycaster.setFromCamera(new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1), camera);
+    group.updateMatrixWorld(true);
+    const hit = raycaster.intersectObject(model, true).find(h => h.object.isMesh);
+    if (!hit) { status('Mark mode: that click missed the portrait.'); return; }
+    const { W, H, ratio } = portraitDims(), local = three.rigRoot.worldToLocal(hit.point.clone());
+    portraitPts[side] = { x: +(((local.x + W / 2) / W) * 200).toFixed(2), y: +((0.5 + ratio - local.y / H) * 200).toFixed(2), r: +$('portR').value };
+    persist(); updateCutEdges(true); updateAttachReadout();
+  }
   function pickMark(e) {
+    const target = $('markTarget').value; if (target !== 'wing') return pickPortrait(e, target);
     const rect = canvas.getBoundingClientRect();
     raycaster.setFromCamera(new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1), camera);
     group.updateMatrixWorld(true);
@@ -272,11 +286,12 @@
     persist(); tickOverlays(true); updateAttachReadout(); scheduleApply(true);
   }
   function updateAttachReadout() {
-    if (!S.attach) { $('attachReadout').textContent = 'No area marked.'; return; }
+    const pp = ['L', 'R'].filter(k => portraitPts[k]).map(k => `portrait ${k}: ${portraitPts[k].x}, ${portraitPts[k].y}  r ${portraitPts[k].r} px`).join('\n');
+    if (!S.attach) { $('attachReadout').textContent = (pp ? pp + '\n' : '') + 'No wing area marked.\n' + cutInfo.text; return; }
     const r = Wing.deform(prep, S), a = Wing.attachArea(r.positions, Wing.computeNormals(r.positions, prep.prims), S.attach).summary;
     let text = `marked at ${S.attach.c.join(', ')}  r ${S.attach.r}\n`;
     if (a) text += `weighted centre ${a.center.x.toFixed(3)}, ${a.center.y.toFixed(3)}, ${a.center.z.toFixed(3)}\noutward normal ${a.normal.x.toFixed(2)}, ${a.normal.y.toFixed(2)}, ${a.normal.z.toFixed(2)}\n`; else text += 'no wing vertices inside the radius.\n';
-    text += cutInfo.text; $('attachReadout').textContent = text;
+    text += (pp ? pp + '\n' : '') + cutInfo.text; $('attachReadout').textContent = text;
   }
   // Portrait cut edges: PortraitArmCloudMask exposes the black cap along each arm's cutoff in 200x200 portrait coords; map
   // them onto the portrait plane (X = -W/2 + px/200*W, Y = H*(0.5 + placement - py/200)) and draw them just in front of it.
@@ -291,8 +306,8 @@
     updateCutEdges(true); updateAttachReadout();
   }
   function updateCutEdges(force) {
-    const model = three.avatarModel, show = $('showCut').checked && model && cutInfo.edges.length;
-    const key = show ? [model.uuid, cutInfo.edges.length].join() : 'off';
+    const model = three.avatarModel, show = $('showCut').checked && model && (cutInfo.edges.length || portraitPts.L || portraitPts.R);
+    const key = show ? [model.uuid, cutInfo.edges.length, JSON.stringify(portraitPts)].join() : 'off';
     if (!force && key === cutInfo.key) return;
     cutInfo.key = key;
     for (const c of [...cutGroup.children]) { cutGroup.remove(c); c.geometry?.dispose?.(); c.material?.dispose?.(); }
@@ -309,14 +324,26 @@
       const dot = new THREE.Mesh(new THREE.SphereGeometry(.014, 10, 8), new THREE.MeshBasicMaterial({ color, depthTest: false, depthWrite: false, transparent: true })); dot.position.copy(c); dot.renderOrder = 9001; cutGroup.add(dot);
     }
     for (const c of cutGroup.children) c.userData.hobunjiNoOutline = true;
+    for (const k of ['L', 'R']) { // The user-placed portrait attach points: a smooth-falloff disc (same falloff as the wing area) + a centre dot.
+      const q = portraitPts[k]; if (!q) continue;
+      const c = toLocal(q), color = k === 'L' ? 0x40e0ff : 0xff40d0;
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(Math.max(.004, (q.r || 12) * W / 200), 40), new THREE.ShaderMaterial({ transparent: true, depthTest: false, depthWrite: false,
+        vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        fragmentShader: 'varying vec2 vUv; void main(){ float u = clamp(1.0 - length(vUv - 0.5) * 2.0, 0.0, 1.0); float w = u*u*u*(u*(u*6.0-15.0)+10.0); gl_FragColor = vec4(mix(vec3(1.0,0.85,0.1), vec3(1.0,0.25,0.1), w), 0.2 + 0.6 * w); }' })); // Same smooth falloff as the wing's marked area.
+      disc.position.copy(c); disc.renderOrder = 9002; cutGroup.add(disc);
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(.01, 10, 8), new THREE.MeshBasicMaterial({ color, depthTest: false, depthWrite: false, transparent: true })); dot.position.copy(c); dot.renderOrder = 9003; cutGroup.add(dot);
+    }
     for (const c of cutGroup.children) c.frustumCulled = false;
     (model.parent || model).add(cutGroup);
   }
   $('attachR').addEventListener('input', () => { $('attachROut').textContent = $('attachR').value; if (S.attach) { S.attach.r = +$('attachR').value; tickOverlays(true); updateAttachReadout(); scheduleApply(false); } });
   $('attachR').addEventListener('change', () => { persist(); scheduleApply(true); });
+  $('portR').addEventListener('input', () => { $('portROut').textContent = $('portR').value; for (const k of ['L', 'R']) if (portraitPts[k]) portraitPts[k].r = +$('portR').value; persist(); updateCutEdges(true); updateAttachReadout(); });
   $('showMark').addEventListener('change', () => tickOverlays(true));
   $('showCut').addEventListener('change', () => tickOverlays(true));
   $('clearMark').addEventListener('click', () => { S.attach = null; persist(); tickOverlays(true); updateAttachReadout(); scheduleApply(true); });
+  $('snapCut').addEventListener('click', () => { const k = $('markTarget').value, e = cutInfo.edges.find(x => x.side === k); if (!e) { status('No cut edge for that side (pick arm L or R, with an overwear that has an arm cut).'); return; } portraitPts[k] = { x: +e.centroid.x.toFixed(2), y: +e.centroid.y.toFixed(2), r: +$('portR').value }; persist(); updateCutEdges(true); updateAttachReadout(); });
+  $('clearPortrait').addEventListener('click', () => { delete portraitPts.L; delete portraitPts.R; persist(); updateCutEdges(true); updateAttachReadout(); });
   $('markMode').addEventListener('change', () => { canvas.style.cursor = $('markMode').checked ? 'crosshair' : ''; });
 
   // ---------- hand animation: off = a zero free-hand pose from the game's own override registry ----------
@@ -345,7 +372,7 @@
     outBox.value = text;
     try { await navigator.clipboard.writeText(text); status(label + ' copied.'); } catch { status(label + ': clipboard blocked, select the text below.'); outBox.select(); }
   }
-  $('cpAttach').addEventListener('click', () => { const r = Wing.deform(prep, S); copy(JSON.stringify({ wingAttach: S.attach, hand: Wing.attachArea(r.positions, Wing.computeNormals(r.positions, prep.prims), S.attach).summary, portraitCutEdges: cutInfo.edges.map(({ layerId, side, centroid, axis, normal, length, pixels }) => ({ layerId, side, centroid, axis, normal, length, pixels })) }, null, 1), 'Attach data'); });
+  $('cpAttach').addEventListener('click', () => { const r = Wing.deform(prep, S); copy(JSON.stringify({ wingAttach: S.attach, portraitAttach: portraitPts, hand: Wing.attachArea(r.positions, Wing.computeNormals(r.positions, prep.prims), S.attach).summary, portraitCutEdges: cutInfo.edges.map(({ layerId, side, centroid, axis, normal, length, pixels }) => ({ layerId, side, centroid, axis, normal, length, pixels })) }, null, 1), 'Attach data'); });
   $('cpSettings').addEventListener('click', () => copy(JSON.stringify(S, null, 1), 'Settings'));
   $('cpCommand').addEventListener('click', () => copy(`node scripts/bake-parrot-wing.js --out docs/assets/models/hands/hand_parrot_shaped.glb --axis ${S.axis} ` + Wing.SPEC.map(([k]) => `--${k} ${S[k]}`).join(' '), 'Bake command'));
   $('cpGlb').addEventListener('click', () => {
@@ -357,5 +384,5 @@
   updateReadout();
   await rebuild();
   await applyNow(); // Swap the shaped wing in once the first rig exists (live rigs subscribe to the profile).
-  window.ParrotWingShaperTool = { S, tickOverlays, pickMark, cutInfo, parrotMeshes, get pipeline() { return pipeline; }, three, applyNow, frameWing, frameAvatar, get blobUrl() { return blobUrl; } }; // Handle for headless checks.
+  window.ParrotWingShaperTool = { S, portraitPts, pickPortrait, tickOverlays, pickMark, cutInfo, parrotMeshes, get pipeline() { return pipeline; }, three, applyNow, frameWing, frameAvatar, get blobUrl() { return blobUrl; } }; // Handle for headless checks.
 })();

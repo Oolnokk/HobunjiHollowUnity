@@ -74,11 +74,13 @@
       <div id="sliders"></div>
       <pre id="readout"></pre>
       <h2>Attachment area</h2>
-      <label class="chk"><input type="checkbox" id="markMode"> Mark mode: click the wing to place the area (drag still orbits)</label>
+      <div class="field"><label for="markTarget">Place on</label><select id="markTarget"><option value="wing">Wing (hand mesh)</option><option value="L">Portrait, arm L</option><option value="R">Portrait, arm R</option></select></div>
+      <label class="chk"><input type="checkbox" id="markMode"> Mark mode: click to place the point chosen above (drag still orbits)</label>
       <div class="row"><label>Radius<span></span></label><input type="range" id="attachR" min="0.1" max="2.5" step="0.05" value="0.8"><output id="attachROut">0.8</output></div>
+      <div class="row"><label>Portrait radius (px of 200)<span></span></label><input type="range" id="portR" min="2" max="40" step="1" value="12"><output id="portROut">12</output></div>
       <label class="chk"><input type="checkbox" id="showMark" checked> Highlight marked area on the wing</label>
       <label class="chk"><input type="checkbox" id="showCut" checked> Show portrait arm cut edges (from the arm cloud-mask cap)</label>
-      <div class="btns"><button id="clearMark">Clear mark</button><button id="cpAttach">Copy attach data</button></div>
+      <div class="btns"><button id="clearMark">Clear mark</button><button id="snapCut" title="Move the chosen portrait point to that arm's cut-edge centre">Portrait point to cut edge</button><button id="clearPortrait">Clear portrait points</button><button id="cpAttach">Copy attach data</button></div>
       <pre id="attachReadout">No area marked.</pre>
       <h2>Preview</h2>
       <label class="chk"><input type="checkbox" id="animate"> Hand animation (idle breathing; off = static rest pose)</label>
