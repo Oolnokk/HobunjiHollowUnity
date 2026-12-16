@@ -60,7 +60,6 @@
       const channels = Object.fromEntries(POSE_KEYS.map(key=>[key,Number(pose[key])]));
       if (!bridge.writeLegacyPoseChannels(phase,channels)) return false;
     }
-    if(!global.AttackIdleStanceEditor)bridge.reauthorSelectedDefaults?.(); // The shared editor owns its calibrated default and any custom edits.
     forceNeutralScrub();
     return true;
   }
