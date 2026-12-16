@@ -565,6 +565,7 @@ let lastScaledWorldPose = { x: 0, y: 0, z: 0 }; // Debug copy of the same final 
 let avatarModel = null;
 let anim = null; // Early neck/debug initialization can run before authored animation data is ready.
 let currentActionId = null; // Shared by early diagnostics and later action selection.
+let toolHolder = null; // Early neck/debug startup can run before the weapon holder is constructed.
 let handCalibrationPresentationActive = false; // Dedicated hand-calibration tab hides every animation/tool visual while the neutral GLB↔paper workflow is active.
 let neckPreviewWeightStrength = 1; // Multiplies the mesh rotation weights in applyPreviewNeckWeights; does not change the neck angle.
 // Rotation tests are transient view state: never written to the animation, history, or statue.
@@ -999,6 +1000,7 @@ function refreshPreviewDebug() {
     'Latest: grip positions are limited by the owning arm’s measured reach, without changing authored percentages.',
     (() => {
       if (anim?.headRelative) return 'Grip reach: mouth-relative pose (not constrained)';
+      if (!toolHolder) return 'Grip reach: waiting for weapon holder';
       const d=window.HobunjiSpeciesPoseScale?.gripReachDebugFor?.(toolHolder.position);
       const line=p=>p? p.side+' '+p.source+' · requested '+p.requestedLength.toFixed(4)+' / '+p.armLength.toFixed(4)+' ('+(100*p.requestedLength/p.armLength).toFixed(1)+'%) → '+p.resolvedLength.toFixed(4)+(p.clamped?' · constrained':' · within reach'):'waiting for normalized grip';
       return 'Grip reach: '+line(d?.primary)+(d?.counterpart?'\n  Independent grip: '+line(d.counterpart):'');
@@ -1217,7 +1219,7 @@ trackedAvatarRebuild($('avatarSpecies').value, $('avatarGender').value)
   .catch(e => logDebug('Avatar rebuild failed: ' + e.message));
 
 // toolHolder is what the authored pose (pos+pitch+yaw+roll) actually drives.
-const toolHolder = new THREE.Object3D();
+toolHolder = new THREE.Object3D();
 toolBase.add(toolHolder);
 
 // ── 3D translate/rotate gizmo ──────────────────────────────────────────────
