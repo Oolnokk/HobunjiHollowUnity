@@ -65,12 +65,16 @@
 
     for (const phase of ['neutral', 'windup', 'strike']) {
       document.querySelector(`[data-edit-phase="${phase}"]`)?.click(); // The editor now has one pose panel, so select each phase before writing it.
-      for (const key of POSE_KEYS) {
-        const input = document.getElementById(`pose_${key}`);
-        const value = Number(pose[key]);
-        if (!input || !Number.isFinite(value)) continue;
-        input.value = String(value);
-        input.dispatchEvent(new Event('input', { bubbles: true }));
+      const bridge = window.HobunjiAttackEditorPoseState;
+      const channels = Object.fromEntries(POSE_KEYS.map(key=>[key,Number(pose[key])]));
+      if (!bridge?.writeLegacyPoseChannels?.(phase,channels)) {
+        for (const key of POSE_KEYS) {
+          const input = document.getElementById(`pose_${key}`);
+          const value = channels[key];
+          if (!input || !Number.isFinite(value)) continue;
+          input.value = String(value);
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        }
       }
     }
     forceNeutralScrub();
