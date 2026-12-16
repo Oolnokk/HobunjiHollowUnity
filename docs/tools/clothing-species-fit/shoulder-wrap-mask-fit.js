@@ -1,19 +1,12 @@
-// Clothing fitter: per-overwear fit of the parrot-wing shoulder-wrap mask, and its grip-direction gate.
-//
-// The game cuts kenkari / rakakoan wings (js/overwear-hand-occlusion.js) with the Rugged Poncho's
-// shoulder-wrap sprite, mirrored onto the other shoulder, whenever overwear is worn. Each overwear piece
-// sits on the shoulders differently, so here the selected piece gets its own offset / scale / skew /
-// rotation of that mask, plus a pie on the right shoulder of the front artwork (0° down, 90° right,
-// 180° up, 270° left) in which the mask applies. Saved as config/overwear-shoulder-wrap-fit.json, or to
-// the browser's local database for the game (Database Source: Local).
-//
+// Clothing fitter: fitted shoulder-wrap mask and editable overwear contour intersection gate.
+// The 200×200 canonical front-artwork contour is stored as compact pixel runs, separately from clothing art.
 // Loaded by loader.js after the core editor; talks to it only through window.ClothingSpeciesFitTool.
 (function(){
   'use strict';
   const DRAFT='hobunji_overwear_shoulder_wrap_fit_draft_v1';
   const LOCAL_DB_KEY='hobunji_local_db_override_v1_overwearShoulderWrapFit'; // LocalDBOverrides envelope {savedAt, data}.
   const SCHEMA='hobunji_overwear_shoulder_wrap_fit.v1';
-  const SLICES=24,STEP=360/SLICES;
+  const N=200; // Canonical front artwork outline resolution; shared with the runtime.
   const SLIDERS=[['x','X (canvas)',-.3,.3,.002,0],['y','Y (canvas)',-.3,.3,.002,0],['scaleX','Scale X',.3,2.5,.01,1],['scaleY','Scale Y',.3,2.5,.01,1],
     ['skewX','Skew X (°)',-60,60,.5,0],['skewY','Skew Y (°)',-60,60,.5,0],['rot','Rotate (°)',-90,90,.5,0]];
   const M=()=>window.HobunjiOverwearHandOcclusion;
@@ -24,16 +17,17 @@
   if(!anchor)return;
   const host=document.createElement('section');host.id='shoulderWrapMaskSection';
   host.innerHTML='<h2>Wing mask: shoulder wrap</h2>'+
-    '<div class="small">Kenkari / rakakoan wings are cut by the Rugged Poncho\'s shoulder-wrap sprite, mirrored over both shoulders, whenever <b>overwear</b> is worn. Fit it to the selected overwear piece (cyan overlay on the 2D canvas; the 3D preview masks live), and paint the pie directly on the right shoulder of the 2D workspace.</div>'+
+    '<div class="small">Kenkari / rakakoan wings are cut by the Rugged Poncho\'s shoulder-wrap sprite, mirrored over both shoulders, whenever <b>overwear</b> is worn. Fit it to the selected overwear piece (cyan overlay on the 2D canvas; the 3D preview masks live), and erase blue outline sections directly on the 2D workspace. A wing is masked only when its arm segment crosses the retained outline.</div>'+
     '<div id="swmKey" class="small"></div>'+
-    '<div class="row"><label class="small"><input id="swmSpecies" type="checkbox"> only for this target species + gender</label><label class="small"><input id="swmShow" type="checkbox" checked> show mask in 2D</label></div>'+
+    '<div class="row"><label class="small"><input id="swmSpecies" type="checkbox" checked> only for this target species + gender</label><label class="small"><input id="swmShow" type="checkbox"> show shoulder-wrap stencil in 2D</label></div>'+
     SLIDERS.map(([k,label,min,max,step,def])=>'<div class="field"><label for="swm_'+k+'">'+label+'</label><div class="row"><input id="swm_'+k+'" type="range" min="'+min+'" max="'+max+'" step="'+step+'" value="'+def+'"><input id="swm_'+k+'Number" type="number" min="'+min+'" max="'+max+'" step="'+step+'" value="'+def+'" aria-label="'+label+'"></div></div>').join('')+
-    '<div class="field"><label>Grip directions that use the mask (front artwork)</label>'+
-      '<div class="row"><label><input id="swmEditGate" type="checkbox" checked> Paint gate on 2D workspace</label></div>'+
-      '<div class="small">Blue = masked. Dark = unmasked. Orange line = live right grip. The opposite shoulder mirrors these sectors. Uncheck painting to edit the cloth grid.</div>'+
+    '<div class="field"><label>Overwear occlusion outline</label>'+
+      '<div class="row"><label><input id="swmEditGate" type="checkbox" checked> Edit blue outline on workspace</label></div>'+
+      '<div class="row"><label for="swmBrushMode">Brush</label><select id="swmBrushMode"><option value="erase">Erase</option><option value="restore">Restore generated outline</option></select><input id="swmBrushSize" aria-label="Brush radius" type="range" min="1" max="20" value="5"></div>'+
+      '<div class="small">Blue outline = active boundary. Green arm line = intersects; orange = no intersection. Erase to let that arm pass unmasked. Uncheck editing to use the cloth grid.</div>'+
       '<div class="row"><label for="swmMotion">3D arm animation</label><select id="swmMotion"><option value="cycle">Cycle dance moves</option><option value="idle">Idle / pause</option><option value="raise-reach">Raise + reach</option><option value="tpose-jiggle">T-pose jiggle</option><option value="overhead-punch">Overhead punch</option><option value="sweep">Full angular sweep</option></select></div>'+
       '<div id="swmMotionStatus" class="small"></div>'+
-      '<div class="row"><button type="button" id="swmAllOn">All on</button><button type="button" id="swmAllOff">All off</button><button type="button" id="swmNoGate">No gate</button></div></div>'+
+      '<div class="row"><button type="button" id="swmAllOn">Regenerate outline</button><button type="button" id="swmAllOff">Erase all</button><button type="button" id="swmNoGate">Use automatic outline</button></div></div>'+
     '<div class="row"><button type="button" id="swmReset">Reset this piece</button><button type="button" id="swmSave">Use in game (local database)</button></div>'+
     '<div class="row"><button type="button" id="swmDownload">Download JSON</button><button type="button" id="swmImport">Import JSON</button><button type="button" id="swmRevert">Revert to repo file</button><input id="swmFile" type="file" accept=".json,application/json" hidden></div>'+
     '<div id="swmStatus" class="small" aria-live="polite"></div>';
@@ -44,7 +38,14 @@
   let config={schema:SCHEMA,fits:{}};
   const normalize=raw=>M()?.normalizeFitConfig?M().normalizeFitConfig(raw):{schema:SCHEMA,fits:{...(raw?.fits||{})}};
   function persist(){try{localStorage.setItem(DRAFT,JSON.stringify(config));}catch(_){}}
-  function push(){M()?.setWrapFitConfig?.(config);} // The 3D preview's live wings use the draft.
+  function push(){
+    const runtime=M();if(!runtime)return;
+    const c=ctx(),g=garment();
+    if(baseBits&&outlineIdentity===selectionIdentity()&&g){
+      const exact=String(g.id).toLowerCase()+'::'+String(c.species).toLowerCase().replace(/_/g,'-')+'::'+String(c.gender).toLowerCase();
+      runtime.setWrapFitConfig({...config,fits:{...config.fits,[exact]:{...(current()||{}),outline:runtime.encodeOutline(activeBits||baseBits)}}});
+    }else runtime.setWrapFitConfig(config);
+  } // Transient fitted contour drives preview; only explicit edits enter the saved config.
   async function loadRepo(){
     const base=ctx().repo||'../../';
     try{const r=await fetch(new URL('config/overwear-shoulder-wrap-fit.json',new URL(base,location.href)),{cache:'no-cache'});return r.ok?await r.json():null;}catch(_){return null;}
@@ -59,7 +60,7 @@
     const id=String(g.id).toLowerCase();
     const c=ctx();return $('swmSpecies').checked?id+'::'+String(c.species).toLowerCase().replace(/_/g,'-')+'::'+String(c.gender).toLowerCase():id;
   }
-  function current(){return config.fits[key()]||config.fits[String(garment()?.id||'').toLowerCase()]||null;}
+  function current(){const k=key(),id=String(garment()?.id||'').toLowerCase(),c=ctx();return config.fits[k]||($('swmSpecies').checked?config.fits[id+'::'+String(c.species).toLowerCase().replace(/_/g,'-')]:null)||config.fits[id]||config.fits['*']||null;}
   function edit(mutator,gateOnly=false){
     const k=key();if(!k||!isOverwear())return;
     const next={...(config.fits[k]||current()||{})};
@@ -77,75 +78,88 @@
     num.addEventListener('change',()=>{range.value=num.value;set(num.value);});
   }
 
-  // ---- Pie ----
-  const stage=$('stage'),shell=stage.parentElement; // A separate canvas overlays the actual 2D workspace without rebaking its sprite on animation frames.
+  // ---- Editable contour in the exact fitting workspace ----
+  const stage=$('stage'),shell=stage.parentElement;
   shell.style.position='relative';
-  const pie=document.createElement('canvas');pie.id='swmPie';pie.setAttribute('aria-label','Right shoulder angular gate');
-  pie.style.cssText='position:absolute;z-index:2;image-rendering:auto;cursor:crosshair;touch-action:none;background:transparent;';shell.appendChild(pie);
-  const P=pie.getContext('2d');let pieFrame=null; // Current center/radius for pointer hit testing.
-  const sectorsOf=f=>Array.isArray(f?.sectors)?f.sectors:null;
-  const sliceOn=(sectors,i)=>!sectors||(M()?.angleInSectors?M().angleInSectors((i+.5)*STEP,sectors):false);
-  function slicesToSectors(on){
-    if(on.every(Boolean))return [[0,360]];
-    const out=[];
-    for(let i=0;i<SLICES;i++){
-      if(!on[i]||on[(i+SLICES-1)%SLICES])continue; // Start of a run.
-      let j=i;while(on[(j+1)%SLICES]&&j-i<SLICES-1)j++;
-      out.push([i*STEP,(j+1)*STEP]);
-    }
-    return out;
+  const outlineCanvas=document.createElement('canvas');outlineCanvas.id='swmOutline';outlineCanvas.setAttribute('aria-label','Editable blue overwear outline');
+  outlineCanvas.style.cssText='position:absolute;z-index:2;image-rendering:auto;cursor:crosshair;touch-action:none;background:transparent;';shell.appendChild(outlineCanvas);
+  const P=outlineCanvas.getContext('2d'),blue=document.createElement('canvas');blue.width=blue.height=N;
+  const B=blue.getContext('2d'); // Cached outline raster; update only when generation or brush changes it.
+  let baseBits=null,activeBits=null,outlineIdentity='',outlineToken=0,outlineRevision=null,outlineFrame=null,stroke=null;
+  function selectionIdentity(){const c=ctx();return [key(),c.species,c.gender,c.region].join('|');}
+  function updateBlue(){
+    const pixels=B.createImageData(N,N);
+    if(activeBits)for(let i=0;i<activeBits.length;i++)if(activeBits[i]){pixels.data[i*4]=0;pixels.data[i*4+1]=155;pixels.data[i*4+2]=255;pixels.data[i*4+3]=255;}
+    B.putImageData(pixels,0,0);
   }
-  function drawPie(){
-    const usable=initialized&&isOverwear()&&ctx().region!=='headwear'&&['kenkari','rakakoan'].includes(ctx().species);
-    const visible=usable&&$('swmEditGate').checked;
-    pie.hidden=!visible;pieFrame=null;
+  function loadActive(){
+    const runs=current()?.outline;
+    activeBits=Array.isArray(runs)?M()?.decodeOutline(runs)?.slice()||null:baseBits?.slice()||null;
+    updateBlue();
+  }
+  async function buildOutline(){
+    const id=selectionIdentity(),revision=ctx().outlineRevision,token=++outlineToken;
+    if(!initialized||!isOverwear()||ctx().region==='headwear'||!M()?.outlineFromCanvas)return;
+    try{
+      const source=await T.wrapOutlineSource();
+      if(token!==outlineToken||id!==selectionIdentity()||revision!==ctx().outlineRevision||!source)return;
+      baseBits=M().outlineFromCanvas(source);outlineIdentity=id;outlineRevision=revision;loadActive();push();drawOutline();
+    }catch(error){if(token===outlineToken)note('Outline unavailable: '+(error?.message||error));}
+  }
+  function drawOutline(){
+    const visible=initialized&&isOverwear()&&ctx().region!=='headwear'&&['kenkari','rakakoan'].includes(ctx().species)&&$('swmEditGate').checked;
+    outlineCanvas.hidden=!visible;outlineFrame=null;
     if(!visible)return;
     const rect=stage.getBoundingClientRect(),parentRect=shell.getBoundingClientRect();
-    Object.assign(pie.style,{left:(rect.left-parentRect.left-shell.clientLeft+shell.scrollLeft)+'px',top:(rect.top-parentRect.top-shell.clientTop+shell.scrollTop)+'px',width:rect.width+'px',height:rect.height+'px'});
-    if(pie.width!==stage.width)pie.width=stage.width;if(pie.height!==stage.height)pie.height=stage.height;
-    P.clearRect(0,0,pie.width,pie.height);
-    const projection=T.wrapGateProjection?.();if(!projection)return;
-    const {x,y}=projection.center,r=Math.max(16,Math.min(pie.width,pie.height)*.29),sectors=sectorsOf(current());
-    pieFrame={x,y,r};
-    for(let i=0;i<SLICES;i++){
-      const a0=i*STEP,a1=a0+STEP,toScreen=a=>Math.PI/2-a*Math.PI/180;
-      P.beginPath();P.moveTo(x,y);P.arc(x,y,r,toScreen(a0),toScreen(a1),true);P.closePath();
-      P.fillStyle=sliceOn(sectors,i)?'rgba(69,195,255,.42)':'rgba(15,23,42,.42)';P.fill();
-      P.strokeStyle='rgba(12,18,25,.8)';P.lineWidth=.8;P.stroke();
-    }
-    P.beginPath();P.arc(x,y,2.5,0,Math.PI*2);P.fillStyle='#fff';P.fill();
-    if(projection.grip){
-      P.beginPath();P.moveTo(x,y);P.lineTo(projection.grip.x,projection.grip.y);P.strokeStyle='#ffb84a';P.lineWidth=1.8;P.stroke();
-      P.beginPath();P.arc(projection.grip.x,projection.grip.y,2,0,Math.PI*2);P.fillStyle='#ffb84a';P.fill();
+    Object.assign(outlineCanvas.style,{left:(rect.left-parentRect.left-shell.clientLeft+shell.scrollLeft)+'px',top:(rect.top-parentRect.top-shell.clientTop+shell.scrollTop)+'px',width:rect.width+'px',height:rect.height+'px'});
+    if(outlineCanvas.width!==stage.width)outlineCanvas.width=stage.width;if(outlineCanvas.height!==stage.height)outlineCanvas.height=stage.height;
+    P.clearRect(0,0,outlineCanvas.width,outlineCanvas.height);
+    const frame=T.wrapOutlineFrame?.();if(!frame||outlineIdentity!==selectionIdentity()||!activeBits)return;
+    outlineFrame=frame;P.imageSmoothingEnabled=false;P.drawImage(blue,frame.x,frame.y,frame.w,frame.h);
+    const segments=T.wrapGateProjection?.();
+    for(const side of ['left','right']){
+      const a=segments?.[side]?.center,b=segments?.[side]?.grip;if(!a||!b)continue;
+      const hit=M().outlineIntersects(activeBits,a.x,a.y,b.x,b.y);
+      P.beginPath();P.moveTo(frame.x+a.x*frame.w,frame.y+a.y*frame.h);P.lineTo(frame.x+b.x*frame.w,frame.y+b.y*frame.h);P.lineWidth=1.4;P.strokeStyle=hit?'#65ff8b':'#ffb84a';P.stroke();
     }
   }
-  let paint=null;
-  function sliceAt(e){
-    if(!pieFrame)return -1;
-    const rect=pie.getBoundingClientRect(),x=(e.clientX-rect.left)/rect.width*pie.width-pieFrame.x,y=(e.clientY-rect.top)/rect.height*pie.height-pieFrame.y;
-    const distance=Math.hypot(x,y);if(distance<4||distance>pieFrame.r+3)return -1;
-    const a=((Math.atan2(x,y)*180/Math.PI)+360)%360;
-    return Math.floor(a/STEP)%SLICES;
+  function brushPoint(e){
+    if(!outlineFrame)return null;
+    const rect=outlineCanvas.getBoundingClientRect(),f=outlineFrame;
+    return {x:((e.clientX-rect.left)/rect.width*outlineCanvas.width-f.x)*N/f.w,y:((e.clientY-rect.top)/rect.height*outlineCanvas.height-f.y)*N/f.h};
   }
-  function applySlice(i){
-    if(i<0||!paint||paint.last===i)return;
-    const previous=paint.last;paint.last=i;
-    edit(f=>{
-      const sectors=sectorsOf(f);
-      const on=Array.from({length:SLICES},(_,s)=>sliceOn(sectors,s)); // Ungated means every slice is initially enabled.
-      if(previous!=null){const delta=((i-previous+SLICES*1.5)%SLICES)-SLICES/2;for(let j=0;j<Math.abs(delta);j++)on[(previous+Math.sign(delta)*j+SLICES)%SLICES]=paint.value;}
-      on[i]=paint.value;f.sectors=slicesToSectors(on);
-    },true);
+  function dab(x,y){
+    const radius=Number($('swmBrushSize').value),restore=$('swmBrushMode').value==='restore';
+    let changed=false;
+    for(let py=Math.max(0,Math.floor(y-radius));py<=Math.min(N-1,Math.ceil(y+radius));py++)
+      for(let px=Math.max(0,Math.floor(x-radius));px<=Math.min(N-1,Math.ceil(x+radius));px++){
+        if((px+.5-x)**2+(py+.5-y)**2>radius*radius)continue;
+        const i=py*N+px,value=restore?baseBits[i]:0;if(activeBits[i]!==value){activeBits[i]=value;changed=true;}
+      }
+    return changed;
   }
-  pie.addEventListener('pointerdown',e=>{
-    if(!initialized||!isOverwear())return;
-    const i=sliceAt(e);if(i<0)return;
-    const sectors=sectorsOf(current());
-    paint={value:!sliceOn(sectors,i)};pie.setPointerCapture(e.pointerId);applySlice(i);e.preventDefault();
+  function paintTo(point){
+    if(!point||!stroke||stroke.id!==selectionIdentity()||!baseBits||!activeBits)return;
+    const old=stroke.last||point,steps=Math.max(1,Math.ceil(Math.hypot(point.x-old.x,point.y-old.y)/2));let changed=false;
+    for(let i=1;i<=steps;i++)changed=dab(old.x+(point.x-old.x)*i/steps,old.y+(point.y-old.y)*i/steps)||changed;
+    stroke.last=point;
+    if(changed){stroke.changed=true;updateBlue();push();drawOutline();}
+  }
+  function commitOutline(bits){
+    if(!bits||!M())return;
+    edit(f=>{f.outline=M().encodeOutline(bits);delete f.sectors;},true);
+  }
+  outlineCanvas.addEventListener('pointerdown',e=>{
+    if(!outlineFrame||!activeBits||!baseBits||!initialized||!isOverwear())return;
+    stroke={id:selectionIdentity(),last:null,changed:false,pointer:e.pointerId};outlineCanvas.setPointerCapture(e.pointerId);paintTo(brushPoint(e));e.preventDefault();
   });
-  pie.addEventListener('pointermove',e=>{if(paint)applySlice(sliceAt(e));});
-  const stop=()=>{paint=null;};pie.addEventListener('pointerup',stop);pie.addEventListener('pointercancel',stop);
-  $('swmEditGate').onchange=drawPie;
+  outlineCanvas.addEventListener('pointermove',e=>{if(stroke?.pointer===e.pointerId)paintTo(brushPoint(e));});
+  function endStroke(e){
+    if(!stroke||stroke.pointer!==e.pointerId)return;
+    const commit=stroke.changed&&stroke.id===selectionIdentity();stroke=null;if(commit)commitOutline(activeBits);
+  }
+  outlineCanvas.addEventListener('pointerup',endStroke);outlineCanvas.addEventListener('pointercancel',endStroke);outlineCanvas.addEventListener('lostpointercapture',endStroke);
+  $('swmEditGate').onchange=drawOutline;
 
   // Dance arm targets reuse the authored procedural dance styles on the real hand driver.
   // This is a fitting preview, not a new gameplay animation or a second skeleton.
@@ -189,13 +203,13 @@
     }else $('swmMotionStatus').textContent='Idle / waiting for 3D rig';
   }
   $('swmMotion').onchange=()=>{motionStart=performance.now();syncMotion();};
-  new ResizeObserver(drawPie).observe(stage);
-  $('swmAllOn').onclick=()=>edit(f=>{f.sectors=[[0,360]];},true);
-  $('swmAllOff').onclick=()=>edit(f=>{f.sectors=[];},true);
-  $('swmNoGate').onclick=()=>edit(f=>{f.sectors=[[0,360]];},true); // Explicit always-on overrides a more general inherited gate.
+  new ResizeObserver(drawOutline).observe(stage);
+  $('swmAllOn').onclick=()=>{if(baseBits){activeBits=baseBits.slice();updateBlue();commitOutline(activeBits);}};
+  $('swmAllOff').onclick=()=>{if(baseBits){activeBits=new Uint8Array(N*N);updateBlue();commitOutline(activeBits);}};
+  $('swmNoGate').onclick=()=>{if(baseBits){activeBits=baseBits.slice();updateBlue();edit(f=>{delete f.outline;delete f.sectors;},true);loadActive();push();drawOutline();}};
 
   // ---- Buttons ----
-  $('swmReset').onclick=()=>{const k=key();if(!k)return;delete config.fits[k];persist();push();refresh();schedulePreview();note('Reset '+k+'.');};
+  $('swmReset').onclick=()=>{const k=key();if(!k)return;delete config.fits[k];loadActive();persist();push();refresh();schedulePreview();note('Reset '+k+'.');};
   $('swmSpecies').onchange=()=>{refresh();schedulePreview();};
   $('swmShow').onchange=()=>T.redraw();
   $('swmSave').onclick=()=>{
@@ -203,19 +217,19 @@
     catch(error){note('Could not save: '+error.message);}
   };
   $('swmDownload').onclick=()=>{
-    const out={...normalize(config),note:'Per-overwear placement and grip-direction gate of the shoulder-wrap wing mask (js/overwear-hand-occlusion.js), authored in tools/clothing-species-fit.'};
+    const out={...normalize(config),note:'Per-overwear placement and edited front-artwork contour of the shoulder-wrap wing mask (js/overwear-hand-occlusion.js), authored in tools/clothing-species-fit.'};
     const url=URL.createObjectURL(new Blob([JSON.stringify(out,null,2)+'\n'],{type:'application/json'}));
     const a=document.createElement('a');a.href=url;a.download='overwear-shoulder-wrap-fit.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     note('Downloaded. Commit it as docs/config/overwear-shoulder-wrap-fit.json to ship it.');
   };
   $('swmImport').onclick=()=>$('swmFile').click();
   $('swmFile').onchange=async()=>{
-    try{const f=$('swmFile').files[0];if(!f)return;if(f.size>1e6)throw Error('File too large');config=normalize(JSON.parse(await f.text()));persist();push();refresh();schedulePreview();note('Imported.');}
+    try{const f=$('swmFile').files[0];if(!f)return;if(f.size>1e6)throw Error('File too large');config=normalize(JSON.parse(await f.text()));loadActive();persist();push();refresh();schedulePreview();note('Imported.');}
     catch(error){note('Import failed: '+error.message);}finally{$('swmFile').value='';}
   };
   $('swmRevert').onclick=async()=>{
     if(!confirm('Discard the draft and reload config/overwear-shoulder-wrap-fit.json?'))return;
-    localStorage.removeItem(DRAFT);config=normalize(await loadRepo());push();refresh();schedulePreview();note('Reverted to the repo file.');
+    localStorage.removeItem(DRAFT);config=normalize(await loadRepo());loadActive();push();refresh();schedulePreview();note('Reverted to the repo file.');
   };
 
   // ---- Status ----
@@ -224,10 +238,10 @@
   function refresh(){
     const g=garment(),f=current()||{};
     const usable=initialized&&isOverwear();
-    for(const el of host.querySelectorAll('input,button'))el.disabled=!initialized||(!usable&&!['swmShow','swmDownload','swmImport','swmRevert','swmFile','swmSave'].includes(el.id));
-    $('swmKey').textContent=!g?'Pick an overwear piece.':usable?'Editing '+(key()||'')+(config.fits[key()]?'':current()?' (inherits '+String(g.id).toLowerCase()+')':' (sprite as drawn, always masked)'):g.label+' is not overwear: the wing mask only applies under overwear.';
+    for(const el of host.querySelectorAll('input,button,select'))el.disabled=!initialized||(!usable&&!['swmShow','swmDownload','swmImport','swmRevert','swmFile','swmSave'].includes(el.id));
+    $('swmKey').textContent=!g?'Pick an overwear piece.':usable?'Editing '+(key()||'')+(config.fits[key()]?'':current()?' (inherits '+String(g.id).toLowerCase()+')':' (automatic garment outline)'):g.label+' is not overwear: the wing mask only applies under overwear.';
     for(const [k,,,,,def] of SLIDERS){const v=f[k]??def;$('swm_'+k).value=v;$('swm_'+k+'Number').value=v;}
-    drawPie();
+    drawOutline();
     $('swmStatus').textContent=(M()?.previewShoulderWrapMask?'':'Runtime mask module not loaded yet (the 3D runtime loads it). ')+message;
   }
 
@@ -252,16 +266,16 @@
   T.addRenderOverlay(C=>{
     if(overlay&&$('swmShow').checked&&isOverwear()&&overlay.key===key()&&ctx().region!=='headwear'){C.globalAlpha=.55;C.drawImage(overlay.canvas,0,0);}
   });
-  // Follow selection changes and the runtime arriving; keep the pie's live grip needles moving.
+  // Follow selection and fitted-raster changes; redraw the lightweight arm overlay at 10 Hz.
   let lastSelection='';
   setInterval(()=>{
     if(!initialized)return;
-    const c=ctx();const sel=[c.garment?.id,c.species,c.gender,c.region,!!M()?.previewShoulderWrapMask].join('|');
-    if(sel!==lastSelection){lastSelection=sel;push();refresh();schedulePreview();}
-    else drawPie();
-    syncMotion();
+    const c=ctx(),sel=[selectionIdentity(),!!M()?.outlineFromCanvas].join('|');
+    if(sel!==lastSelection){lastSelection=sel;outlineToken++;baseBits=activeBits=null;outlineIdentity='';outlineRevision=null;updateBlue();push();refresh();schedulePreview();}
+    if(!stroke&&isOverwear()&&M()?.outlineFromCanvas&&outlineRevision!==c.outlineRevision){outlineRevision=c.outlineRevision;buildOutline();}
+    drawOutline();syncMotion();
   },100);
-  // Start only after the pie, status, and preview state exist, including the synchronous saved-draft path.
+  // Start only after the outline, status, and preview state exist, including the synchronous saved-draft path.
   refresh();
   (async()=>{
     let draft=null;try{draft=JSON.parse(localStorage.getItem(DRAFT)||'null');}catch(_){}
