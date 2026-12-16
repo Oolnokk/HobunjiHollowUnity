@@ -2605,7 +2605,7 @@
       const spec=portraitMeshBuilds.get(source);
       if(!spec||spec.buildGeometry||spec.options.frontOnly)return source.geometry.clone();
       const grid=portraitGrid(spec.mode,spec.hostileMask);
-      return buildSkinnedPlaneGeometry(spec.THREE,spec.width,spec.height,spec.neckLocal,{...spec.options,...grid,cropBoundsPx:null});
+      return buildSkinnedPlaneGeometry(spec.THREE,spec.width,spec.height,spec.neckLocal,{...spec.options,...grid,segmentsX:Math.max(24,Math.ceil(grid.segmentsX/2)*2),cropBoundsPx:null}); // Even columns place a real vertex column at the pinned center seam.
     },
     refreshSinglePlaneAvatarModel,
     linkPortraitCoverageRoot,
