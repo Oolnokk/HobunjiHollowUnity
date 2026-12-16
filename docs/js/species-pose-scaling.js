@@ -551,10 +551,8 @@
   // Capture the affine conversion of OLD hand-anchor offsets on a standing,
   // unrotated canonical male Mao'ao preview. The captured origin/radius are
   // migration provenance; normalized runtime placement never uses them.
-  function captureLegacyMaoCalibration(anchor, options = {}, primaryGrip = null) {
-    if (!finitePoint(anchor) || normalizeSpeciesId(options.speciesId) !== 'mao-ao' ||
-      normalizeGender(options.gender) !== 'male' || (Number(options.yawRad)||0) !== 0 ||
-      options.orbitOffset != null) return null;
+  function captureLegacyOrbitCalibration(anchor, options = {}, primaryGrip = null) {
+    if (!finitePoint(anchor) || (Number(options.yawRad)||0) !== 0 || options.orbitOffset != null) return null;
     const orbit = shoulderOrbitGeometry(options);
     if (!orbit || !(orbit.referenceRadius > 0)) return null;
     const unitsPerPercent = orbit.referenceRadius/100;
@@ -569,6 +567,13 @@
       },
       unitsPerPercent,
     };
+  }
+  // Only the canonical male Mao'ao can produce portable migration drafts.
+  // Other preview rigs may use the same affine map for editing their live grip
+  // in percentages while the legacy animation storage is still in place.
+  function captureLegacyMaoCalibration(anchor, options = {}, primaryGrip = null) {
+    if (normalizeSpeciesId(options.speciesId) !== 'mao-ao' || normalizeGender(options.gender) !== 'male') return null;
+    return captureLegacyOrbitCalibration(anchor,options,primaryGrip);
   }
   function validCalibration(calibration) {
     return (calibration?.space === ORBIT_PERCENT_SPACE ||
@@ -731,6 +736,7 @@
     pointFromOrbitPercent,
     pointToOrbitPercent,
     captureLegacyMaoCalibration,
+    captureLegacyOrbitCalibration,
     legacyPoseToOrbitPercent,
     orbitPercentToLegacyPose,
     migrateLegacyAnimation,
