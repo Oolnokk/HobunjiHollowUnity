@@ -1500,7 +1500,9 @@ function buildToolPlaneMesh(toolKey) {
   });
 }
 let toolSpriteRequestId = 0;
+let previewGripKey=null; // Requested calibration, even while its mesh is loading.
 async function setToolSprite(toolKey) {
+  previewGripKey=toolKey;
   const requestId = ++toolSpriteRequestId;
   const g = await buildToolPlaneMesh(toolKey);
   if (requestId !== toolSpriteRequestId) { if (g) disposeToolPlaneMesh(g); return; }
@@ -1516,8 +1518,30 @@ async function setToolSprite(toolKey) {
   window.AttackIdleStanceEditor?.refreshGripReadouts?.();
 }
 $('toolSpriteSelect').innerHTML = Object.entries(TOOL_SPRITE_DEFS).map(([k, d]) => `<option value="${k}">${d.label}</option>`).join('');
+// A preview sprite swap changes the holder offset, never the material grip.
+// Rebase synchronously so a second selection during texture loading sees the
+// correct source. Preset loads call setToolSprite directly with their own pose.
 $('toolSpriteSelect').addEventListener('change', () => {
-  setToolSprite($('toolSpriteSelect').value).catch(e => logDebug('Tool sprite swap failed: ' + e.message));
+  const nextKey=$('toolSpriteSelect').value; // New preview weapon.
+  const previousKey=previewGripKey || currentToolKey;
+  const api=window.HobunjiSpeciesPoseScale;
+  if(previousKey && previousKey!==nextKey && !anim.headRelative){
+    const context=window.HobunjiHandToolGrips?.currentGripContext?.()||'melee';
+    const source=api?.canonicalGripCalibrationFor?.(previousKey,context,toolMirrored?-1:1,offhandAuthoringBase);
+    const target=gripPercentCalibration();
+    if(source && target){
+      const poses=[...Object.values(anim.poses),anim.returnNeutral].filter(Boolean); // Include opposite recovery.
+      const converted=poses.map(pose=>{
+        const percent=api.clampAuthoredGripPose(pose,source)?.percent;
+        return percent && api.orbitPercentToLegacyPose({...pose,...percent},target);
+      });
+      if(converted.every(Boolean)){
+        poses.forEach((pose,index)=>Object.assign(pose,converted[index]));
+        refreshJsonView();
+      }
+    }
+  }
+  setToolSprite(nextKey).catch(e => logDebug('Tool sprite swap failed: ' + e.message));
 });
 setToolSprite($('toolSpriteSelect').value).catch(e => logDebug('Tool sprite swap failed: ' + e.message));
 
