@@ -1,0 +1,171 @@
+# Portrait inflation (gameplay design)
+
+Status: **design only**. The prototype lives in the Camera Geometry Lab
+([README](../tools/camera-geometry-lab/README.md)); nothing here is in gameplay yet.
+Read [visual-authoring.md](visual-authoring.md) first: inflation is a depth-only
+deformation like the torso wrap, and must keep every rule there (painted ink
+never moves in the picture plane, no generated outline, no extra planes).
+
+## 1. Intent
+
+1. **Every character and animal** (player, NPCs, enemies, creatures, companions),
+   including heads and body cosmetics, gets one uniform inflation: every cell
+   between black outlines rises by the same amount; the outlines and the
+   silhouette edge stay flat. Lab defaults: uniform height 300%, seam level
+   100%, falloff 300% on the shared sliders (front/rear 10%, seam 25%, 16 px).
+2. **Dynamic ink is not geometry.** Eye sprites, mouth/yap sprites, blink
+   overlays and facial expressions add or move black pixels. They must never
+   change the surface; they are only *drawn onto* it.
+3. **Items own their additive inflation.** Every clothing piece, hairstyle and
+   beard stores an additive amount *per sprite layer* in its item data. Depth
+   added on top of the uniform amount, as a fraction of portrait height.
+4. **GPU, not CPU.** After an outfit is built, per-frame and per-setting-change
+   CPU cost must be zero. Any remaining CPU work is a one-time bake per
+   appearance change and must be cacheable.
+
+## 2. What the lab costs today (and what has to move)
+
+| Work | Lab (CPU) | Gameplay target |
+| --- | --- | --- |
+| Per-sprite ownership of every pixel | `getImageData` after each sprite draw (~50/portrait) | an id pass (see 3.1), no readbacks |
+| Silhouette + ink distance fields | chamfer loops over the composite | GPU jump flood, once per appearance |
+| Cell labeling | CPU flood fill | not needed at runtime (3.1) |
+| Per-vertex depth | CPU, on every setting change | vertex shader, uniforms only |
+| Garment mesh | second skinned mesh + draw | **no second mesh**: displace the existing portrait vertices |
+| Pants | CPU offsets handed to the garment | pants vertex shader, same height data |
+
+Per frame the lab already costs the CPU nothing (offsets are rest-pose, the GPU
+skins them). The work above is all appearance-change cost.
+
+## 3. Runtime design
+
+### 3.1 Height data (once per appearance, cached by outfit key)
+
+Build from the **static layers only**: body, head, hair, beard, clothing, hoods,
+hats, pauldrons. Skip anything the compositor draws for life: eyes, blink
+overlays, mouths, expressions, emote overlays, glows.
+
+- **Static composite**: the 2D compositor renders the static layers into a
+  scratch canvas (same transforms/tint as the real portrait, i.e. same pass
+  order, so rear ordering and hood/beard negotiation hold). A second scratch
+  canvas receives the same draws as flat **sprite-id colors** (id = index in the
+  outfit's sprite table). Both are produced at the appearance bake the game
+  already performs; they are never redrawn per frame.
+- **Fields on the GPU**: upload both, run a jump-flood pass to get, per texel,
+  distance to the nearest transparent texel (silhouette) and to the nearest ink
+  texel (dark, opaque). Write one RGBA16F/RGBA8 texture `R = silhouette dist`,
+  `G = ink dist`, `B = sprite id`, `A = nearest-static-surface mask`.
+- **Projection of dynamic ink**: texels outside the static silhouette take the
+  height of the nearest static texel within ~4 px (JFA gives this for free), so a
+  mouth that overhangs the face edge sits on the surface instead of at zero.
+- Fallback if jump flood is not ready: a one-time chamfer in a worker, same
+  output. Measure before choosing; the lab has not been profiled.
+
+### 3.2 Displacement (every frame, GPU)
+
+Add one term to the vertex stage the portrait already patches, before skinning,
+exactly where `portrait-gpu-breathing.js` adds its offset:
+
+```
+rise = smoothstep(sil / (falloff*H/200)) * (seam + (1-seam)*smoothstep(ink / (falloff*H/200)))
+z   += H * ((front|rear) * uniformScale * rise + additive[spriteId] * rise)
+```
+
+- The height texture is sampled with vertex texture fetch at the vertex's UV
+  (already known, same mapping as the portrait texture, including the rear mirror).
+- Uniforms: front, rear, seam, falloff, three uniform multipliers, and a small
+  `additive[]` array (one float per sprite id, built from item data per outfit).
+  Changing any of them costs the CPU one uniform write.
+- Displacement is bind-space depth only, so it rides the spine/neck skin, the
+  breathing offset and the torso wrap with no changes to those.
+- **Mesh density is the real GPU cost.** Production density is 40% (≈11×14
+  cells), far too coarse for narrow seams (the lab reports bridged seam edges even
+  at 100%). Plan: near-LOD portraits use the lab's higher density or
+  seam-aware tessellation; far LOD fades the rise to zero by distance, which also
+  removes the shader cost.
+
+### 3.3 Pants
+
+Pants are a separate skinned plane. They get the same texture/shader term in the
+pants vertex path (`GPU_SKIN_VERTEX_BODY`, plus the TSL twin in
+`node-material-ports.js`), with their own height texture built from their art at
+`setAppearance`. The lab's `setDepthOffsets` hook is only the CPU prototype of
+this and should be deleted once the shader path lands. Pants use the front value
+only.
+
+### 3.4 Animals and other planes
+
+Animals do not use the skinned portrait: `buildAnimalPlaneAvatarModel` builds a
+front and a back `PlaneGeometry` card (segmented by `animalGrid`, also scaled by
+the portrait density slider). The same shader term applies per card with one
+sprite id and an additive value from the creature record. Two checks before
+committing: tessellation of animal cards (are they re-segmented?) and the
+hostile-mask and sleep/pose paths that swap geometry.
+
+## 4. Item data
+
+Per sprite layer, next to the existing `image` and `spriteStyle` of
+`config/cosmetics/**/*.json` (`parts.<part>.layers.<layer>`):
+
+```json
+"inflation": { "add": 0.04 }
+```
+
+- `add` is a fraction of portrait height, clamped 0–0.35, default 0 / absent.
+- Resolved at outfit build into the `additive[]` array by the layer's image
+  URL, the same key the lab's trace uses.
+- Applies to clothing, hairstyles and beards (and any other cosmetic with
+  layers); body sprites keep 0 and get the uniform amount only.
+- Species/animal level defaults and per-species scale go in one config block
+  (`portrait.inflation`) beside the existing geometry quality presets.
+- Authoring: the lab's per-sprite *additive* slider becomes "Save to item".
+  `local-db-overrides.js` does not currently cover cosmetics; either add the
+  cosmetics database there (like the shoulder view offsets) or have the tool
+  export a patch to apply to the JSON. Repo JSON stays the source of truth.
+
+## 5. Everything that samples the portrait surface
+
+`visual-authoring.md` says anything that samples the portrait surface must use
+the same shape. Today that is `HobunjiPortraitTorsoWrap.offsetZ/addWorldOffset`
+on the CPU and `hobunjiTorsoWrapZ` in GLSL. Callers: the hand shoulder anchors,
+`shoulder-pet-attachment-runtime.js`, `overwear-hand-occlusion.js` (the
+wing-stencil depth test), seated geometry and the shrinkwrap author.
+
+Rule: **one surface function.** Inflation joins the torso wrap's `offsetZ` /
+`GLSL`, so every existing sampler picks it up. The catch: the CPU twin needs
+the height at an arbitrary point, which means a small CPU copy of the height
+texture (for example 32×32, one readback per appearance bake). Alternatives are
+to keep rise under the samplers' tolerance, or let hands and pets ignore
+inflation. This is the largest open question. Also re-check: pants coverage and
+foot depth bias, the overwear wing stencil (suppressed while inflated in the
+lab), outline occluders and depth-edge passes (PNG billboards get none), and
+two characters whose inflated planes interpenetrate.
+
+## 6. Visual-authoring contract check
+
+Painted ink and alpha stay exactly as authored; only depth moves; no outline or
+plane is added; hands and feet keep their own rules. The rule in section 1 of
+`visual-authoring.md` that the torso wrap never moves pixels in the picture plane
+holds for inflation too (it is depth along the plane normal).
+
+## 7. Phases
+
+1. **Spike in the lab**: replace the extra mesh with the vertex term on the real
+   portrait material, fed by a JFA height texture; measure bake time and frame
+   cost. Delete the CPU depth path.
+2. **Data**: add `inflation.add` to the cosmetic schema and loader; lab "Save to
+   item"; fill in starting values.
+3. **Characters**: wire into `png-plane-avatar.js` for player/NPC/enemy; surface
+   function shared with the torso wrap; LOD fade; quality preset switch.
+4. **Pants** vertex path (replace `setDepthOffsets`).
+5. **Animals** cards.
+6. **Samplers** audit and fixes (hands, pets, wing stencil, seated).
+
+## 8. Open questions
+
+- CPU surface copy for the samplers vs. tolerating inflation there (section 5).
+- Whether breathing/emote warps apply to the composite before or after the
+  height is derived; the height must be built in the same space that is drawn.
+- Production mesh density for inflated characters, or seam-aware tessellation.
+- Where the per-species/animal defaults live, and whether any species is exempt.
+- Whether additive amounts are per layer or per item with layers inheriting.
