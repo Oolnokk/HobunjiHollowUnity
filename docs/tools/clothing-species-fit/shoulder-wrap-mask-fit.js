@@ -29,7 +29,7 @@
     '<div class="row"><label class="small"><input id="swmSpecies" type="checkbox"> only for this target species + gender</label><label class="small"><input id="swmShow" type="checkbox" checked> show mask in 2D</label></div>'+
     SLIDERS.map(([k,label,min,max,step,def])=>'<div class="field"><label for="swm_'+k+'">'+label+'</label><div class="row"><input id="swm_'+k+'" type="range" min="'+min+'" max="'+max+'" step="'+step+'" value="'+def+'"><input id="swm_'+k+'Number" type="number" min="'+min+'" max="'+max+'" step="'+step+'" value="'+def+'" aria-label="'+label+'"></div></div>').join('')+
     '<div class="field"><label>Grip directions that use the mask (side view, character facing right)</label>'+
-      '<canvas id="swmPie" width="200" height="200" style="width:200px;height:200px;image-rendering:auto;cursor:pointer;align-self:center" aria-label="Grip direction pie"></canvas>'+
+      '<canvas id="swmPie" width="200" height="200" style="width:200px;height:200px;image-rendering:auto;cursor:pointer;align-self:center;touch-action:none" aria-label="Grip direction pie"></canvas>'+
       '<div class="small">Click or drag around the pie to switch 15° slices. Lit = masked while the grip points that way from its shoulder. No gate = always masked.</div>'+
       '<div class="row"><button type="button" id="swmAllOn">All on</button><button type="button" id="swmAllOff">All off</button><button type="button" id="swmNoGate">No gate</button></div></div>'+
     '<div class="row"><button type="button" id="swmReset">Reset this piece</button><button type="button" id="swmSave">Use in game (local database)</button></div>'+
@@ -47,11 +47,7 @@
     const base=ctx().repo||'../../';
     try{const r=await fetch(new URL('config/overwear-shoulder-wrap-fit.json',new URL(base,location.href)),{cache:'no-cache'});return r.ok?await r.json():null;}catch(_){return null;}
   }
-  (async()=>{
-    let draft=null;try{draft=JSON.parse(localStorage.getItem(DRAFT)||'null');}catch(_){}
-    config=normalize(draft||await loadRepo()||null);
-    refresh();
-  })();
+  let initialized=false; // Prevent the selection poll from publishing an empty config during initial loading.
 
   // ---- Selection ----
   function garment(){return ctx().garment||null;}
@@ -125,7 +121,8 @@
     return Math.floor(a/STEP)%SLICES;
   }
   function applySlice(i){
-    if(i<0||!paint)return;
+    if(i<0||!paint||paint.last===i)return;
+    paint.last=i; // Avoid rebaking the mask and writing storage repeatedly within the same slice.
     edit(f=>{
       const sectors=sectorsOf(f);
       // Painting into an ungated pie starts from nothing lit, so the first click picks one direction.
@@ -134,7 +131,7 @@
     });
   }
   pie.addEventListener('pointerdown',e=>{
-    if(!isOverwear())return;
+    if(!initialized||!isOverwear())return;
     const i=sliceAt(e);if(i<0)return;
     const sectors=sectorsOf(current());
     paint={value:!(sectors&&sliceOn(sectors,i))};pie.setPointerCapture(e.pointerId);applySlice(i);
@@ -174,8 +171,8 @@
   function note(text){message=text;refresh();}
   function refresh(){
     const g=garment(),f=current()||{};
-    const usable=isOverwear();
-    for(const el of host.querySelectorAll('input,button'))if(!['swmShow','swmDownload','swmImport','swmRevert','swmFile','swmSave'].includes(el.id))el.disabled=!usable;
+    const usable=initialized&&isOverwear();
+    for(const el of host.querySelectorAll('input,button'))el.disabled=!initialized||(!usable&&!['swmShow','swmDownload','swmImport','swmRevert','swmFile','swmSave'].includes(el.id));
     $('swmKey').textContent=!g?'Pick an overwear piece.':usable?'Editing '+(key()||'')+(config.fits[key()]?'':current()?' (inherits '+String(g.id).toLowerCase()+')':' (sprite as drawn, always masked)'):g.label+' is not overwear: the wing mask only applies under overwear.';
     for(const [k,,,,,def] of SLIDERS){const v=f[k]??def;$('swm_'+k).value=v;$('swm_'+k+'Number').value=v;}
     drawPie();
@@ -206,8 +203,16 @@
   // Follow selection changes and the runtime arriving; keep the pie's live grip needles moving.
   let lastSelection='';
   setInterval(()=>{
+    if(!initialized)return;
     const c=ctx();const sel=[c.garment?.id,c.species,c.gender,c.region,!!M()?.previewShoulderWrapMask].join('|');
     if(sel!==lastSelection){lastSelection=sel;push();refresh();schedulePreview();}
     else drawPie();
   },400);
+  // Start only after the pie, status, and preview state exist, including the synchronous saved-draft path.
+  refresh();
+  (async()=>{
+    let draft=null;try{draft=JSON.parse(localStorage.getItem(DRAFT)||'null');}catch(_){}
+    config=normalize(draft||await loadRepo()||null);
+    initialized=true;push();refresh();schedulePreview();
+  })().catch(error=>note('Mask setup failed: '+(error?.message||error)));
 })();
