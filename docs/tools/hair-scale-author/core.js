@@ -28,7 +28,7 @@ window.HobunjiHairScaleCore=(function hairCore(){
     return [[0,0],[1,0],[1,1],[0,1]].map(([u,v])=>add(add(root,mul(right,(u-sprite.rootU)*lock.width*(lock.flip?-1:1))),mul(direction,(v-sprite.rootV)*lock.length)));
   }
   function surfaceAngles(head,point){const s=unit(point.map((v,i)=>(v-head.center[i])/head.radii[i]));return {az:wrap(Math.atan2(s[0],s[2])/rad),lat:Math.asin(clamp(s[1],-1,1))/rad};}
-  function makeLock(settings,palette,r,az,lat){const j=settings.jitter;return {sprite:choose(palette,r),az:wrap(az),lat:clamp(lat,-90,90),width:settings.width*(1+(r()*2-1)*j),length:settings.length*(1+(r()*2-1)*j),lift:clamp(settings.lift+(r()*2-1)*j*35,-75,85),flow:wrap(settings.flow+(r()*2-1)*j*65),offset:settings.offset,flip:false};}
+  function makeLock(settings,palette,r,az,lat){const j=settings.jitter;return {sprite:choose(palette,r),az:wrap(az),lat:clamp(lat,-90,90),width:clamp(settings.width*(1+(r()*2-1)*j),.01,5),length:clamp(settings.length*(1+(r()*2-1)*j),.01,5),lift:clamp(settings.lift+(r()*2-1)*j*35,-75,85),flow:wrap(settings.flow+(r()*2-1)*j*65),offset:settings.offset,flip:false};}
   function generate(head,settings,palette){
     const r=rng(settings.seed),out=[]; // Staggered latitude rows; spacing is in head-local units.
     const dy=settings.spacing/head.radii[1]/rad;
@@ -42,7 +42,7 @@ window.HobunjiHairScaleCore=(function hairCore(){
       for(let col=0;col<cols;col++){
         const phase=(col+.25+(row%2)*.5+(r()-.5)*settings.jitter*.5)/cols;
         const az=settings.azStart+settings.azSpan*phase;
-        out.push(makeLock(settings,palette,r,az,lat+(r()-.5)*settings.jitter*dy*.5));
+        out.push(makeLock(settings,palette,r,az,clamp(lat+(r()-.5)*settings.jitter*dy*.5,settings.latMin,settings.latMax)));
       }
     }return out;
   }
