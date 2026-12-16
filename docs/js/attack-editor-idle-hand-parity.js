@@ -52,23 +52,15 @@
   function writeStillPoseFromSharedConfig(actionId) {
     const stanceKey = STANCE_BY_ACTION[actionId]; // Selects Heavy/Light shared config for the unified idle Action.
     const pose = stanceKey ? currentSharedStance(stanceKey) : null;
-    if (!pose) return false;
+    const bridge = global.HobunjiAttackEditorPoseState;
+    if (!pose || !bridge?.writeLegacyPoseChannels) return false;
 
     for (const phase of ['neutral', 'windup', 'strike']) {
       document.querySelector(`[data-edit-phase="${phase}"]`)?.click(); // The editor now has one pose panel, so select each phase before writing it.
-      const bridge = window.HobunjiAttackEditorPoseState;
       const channels = Object.fromEntries(POSE_KEYS.map(key=>[key,Number(pose[key])]));
-      if (!bridge?.writeLegacyPoseChannels?.(phase,channels)) {
-        for (const key of POSE_KEYS) {
-          const input = document.getElementById(`pose_${key}`);
-          const value = channels[key];
-          if (!input || !Number.isFinite(value)) continue;
-          input.value = String(value);
-          input.dispatchEvent(new Event('input', { bubbles: true }));
-        }
-      }
+      if (!bridge.writeLegacyPoseChannels(phase,channels)) return false;
     }
-    window.HobunjiAttackEditorPoseState?.reauthorSelectedDefaults?.(); // Reapply the canonical grip limits after loading raw stance data.
+    if(!global.AttackIdleStanceEditor)bridge.reauthorSelectedDefaults?.(); // The shared editor owns its calibrated default and any custom edits.
     forceNeutralScrub();
     return true;
   }
