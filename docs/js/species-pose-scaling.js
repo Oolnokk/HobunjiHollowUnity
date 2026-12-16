@@ -627,6 +627,31 @@
     return writePoint(out, (percent.x-origin.x-grip.x)*unit, (percent.y-origin.y-grip.y)*unit, (percent.z-origin.z-grip.z)*unit);
   }
 
+  // Reauthor an endpoint, not an interpolated frame. Clamp independent axes
+  // rather than projecting onto the surface of the sphere; angles and all
+  // other authored channels remain unchanged. Return the original object
+  // unchanged if no coordinate needs editing.
+  const GRIP_PERCENT_MIN = -100, GRIP_PERCENT_MAX = 100;
+  function clampAuthoredGripPose(pose, calibration, overrides = null) {
+    if (pose?.headRelative || calibration?.space !== GRIP_ORBIT_PERCENT_SPACE) return null;
+    const percent = legacyPoseToOrbitPercent(pose,calibration);
+    if (!percent) return null;
+    const target = {};
+    const changedAxes = [];
+    for (const axis of ['x','y','z']) {
+      const requested = overrides?.[axis] ?? percent[axis];
+      if (!Number.isFinite(requested)) return null;
+      target[axis] = Math.max(GRIP_PERCENT_MIN,Math.min(GRIP_PERCENT_MAX,requested));
+      if (Math.abs(target[axis]-percent[axis]) > 1e-9) changedAxes.push(axis);
+    }
+    if (!changedAxes.length) return {pose, percent:target, changedAxes};
+    const raw=orbitPercentToLegacyPose({...pose,...target},calibration);
+    if (!raw) return null;
+    const result={...pose}; // Preserve exact authored in-range values, including other axes.
+    for (const axis of changedAxes) result[axis]=raw[axis];
+    return {pose:result,percent:target,changedAxes};
+  }
+
   // Deliberately use a distinct draft kind: old runtime/template loaders must
   // not mistake a 100-percent position for 100 world units. Only holder XYZ
   // are converted; angles, scale, grip, elbows and mouth-relative data are not.
@@ -732,6 +757,9 @@
     rotatedGripForPose,
     holderFromGripOrbitPercent,
     gripOrbitPercentFromHolder,
+    clampAuthoredGripPose,
+    GRIP_PERCENT_MIN,
+    GRIP_PERCENT_MAX,
     measuredOrbit,
     pointFromOrbitPercent,
     pointToOrbitPercent,
