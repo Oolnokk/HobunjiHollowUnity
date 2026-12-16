@@ -66,6 +66,7 @@ async function updateThreePreview(){
     const rigGroup=new THREE.Group();
     pendingRigGroup=rigGroup;
     rigGroup.name=`RuntimeCharacterRig_${E.species.value}_${E.gender.value}`;
+    rigGroup.userData.hobunjiCharacterRigScaleRoot=true; // One floor-relative owner for portrait, wings and feet.
     const avatarCfg=window.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar||{};
     const baseWidth=Number(avatarCfg.worldModelWidth)>0?Number(avatarCfg.worldModelWidth):.9;
     const model=window.PNGPlaneAvatar.buildSinglePlaneAvatarModel(THREE,avatar.frontComposed,{
@@ -77,6 +78,7 @@ async function updateThreePreview(){
       npcRecord:avatar.npc,
       modelWidth:baseWidth,
       modelHeight:baseWidth,
+      speciesId:E.species.value,gender:E.gender.value,
       name:'ClothingFitRuntimePortrait',
       userData:{source:'clothing-fit-runtime-preview',nonInteractive:true},
     });
@@ -87,7 +89,7 @@ async function updateThreePreview(){
 
     const modelHeight=Number(model.userData.portraitModelHeight)||baseWidth;
     const modelWidth=Number(model.userData.portraitModelWidth)||baseWidth;
-    model.position.y=modelHeight/2;
+    model.position.y=Number.isFinite(model.userData.avatarGroundLift)?model.userData.avatarGroundLift:modelHeight/2;
 
     const feet=window.ProceduralLegAnimation?.attach?.(THREE,rigGroup,{
       speciesId:E.species.value,
@@ -98,6 +100,8 @@ async function updateThreePreview(){
       name:'ClothingFitRuntimeFeet',
       profile:avatar.profile,
       portraitSize:avatar.frontComposed.width||200,
+      spine:window.HobunjiCharacterSpine?.resolve?.({profile:avatar.profile,npcRecord:avatar.npc,appearance:avatar.npc.appearance}),
+      portraitRig:model.userData.neckRig,
     })||null;
     pendingFeet=feet;
     feet?.update?.(0,0,false,null);
@@ -125,6 +129,9 @@ async function updateThreePreview(){
     frameRuntimeRig();
     const cloud=R.speciesCfg.get(E.species.value)?.[E.gender.value]?.portraitOpacityMaskLayer?.url?'arm-cut mask source':'no arm-cut mask source'; // Full-portrait cloud masking was removed from the game.
     const handState=model.userData?.proceduralHandRig?'hands attached':'hands queued';
+    const anatomy=window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters?.[`${E.species.value}::${E.gender.value}`]; // Readable floor-relative rig diagnostics for mobile testing.
+    const posterior=window.HOBUNJI_ATTACHMENT_RIG_MATH?.characterPosteriorY?.(anatomy?.posteriorRule,modelHeight,model.userData.handAttachY);
+    log(`3D anatomy ${E.species.value}/${E.gender.value}: snapshot ${window.HOBUNJI_ATTACHMENT_RIG_LATEST_AUTHORED?.version||'missing'}, posterior Y ${Number.isFinite(posterior)?posterior.toFixed(3):'unknown'}, portrait lift ${model.position.y.toFixed(3)}, height ${modelHeight.toFixed(3)}`);
     // Commit the paired preview only after the new 3D rig is ready. The 2D
     // canvas now uses these exact composited front pixels instead of rebuilding
     // a differently tinted, layered character from raw PNGs.
