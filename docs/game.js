@@ -2785,6 +2785,7 @@
       // These are placed inside the house. Each has a GLB model in assets/models/furniture/.
       // area: 'interior' = house only, 'farm' = farm only, 'any' = either
       const DECORATIVE_FURNITURE_DEFS = {
+        rootCoffinAltar:{itemKey:'rootCoffinAltarFurniture',icon:'🌳',name:'Root Coffin Altar',fw:3,fd:1,color:0x24211d,area:'interior',fixture:true,price:0,desc:'A coffin-shaped altar formed entirely from living roots.'},
         trapdoor: { itemKey:'trapdoorFurniture', icon:'🚪', name:'Trapdoor', fw:1, fd:1, color:0x8b6540, area:'interior', walkable:true, fixture:true, price:0, desc:'A hinged wooden floor hatch.' },
         groomingKit: { itemKey: 'groomingKitFurniture', icon: '🪞', name: 'Grooming Kit', price: 20, fw: 1, fd: 1, color: 0x8b6540, area: 'any', alwaysKnown: true, desc: 'A basin of water on a short table. Change your appearance cosmetics.' },
         basicBed:      { itemKey: 'basicBedFurniture',      icon: '🛏️', name: 'Single Bed',          modelFile: 'basicbed_single_refined.glb',  price: 35, fw: 1, fd: 2, color: 0x8b6540, area: 'interior', desc: 'A comfortable single bed for restful sleep.' },
@@ -16629,6 +16630,7 @@
         // rebuilt room only advertises what it actually contains.
         for (const id of info.registeredStationIds || []) npcStationsById.delete(id);
         window.InteriorDoorTiles?.discard(mapId);
+        for(const controller of info.rootAltarControllers||[])controller.dispose(); // The completed solver owns its root meshes, not the shared floor vegetation.
         window.TribalGreatCamps?.detachLogs?.(mapId, info.scene); // Never dispose the shared foliage prototype used by exterior sitting logs.
         info.scene.traverse(object => object.geometry?.dispose?.());
         info.scene.clear();
@@ -17082,8 +17084,10 @@
           // dev-placed/moved/removed pieces; returns the authored list untouched otherwise.
           const buildingFurniture = window.DevMapFurniture?.mergeBuildingFurniture?.(mapId, mapData.furniture) || mapData.furniture || [];
           const buildingCameraFurniture = []; // Capture true rendered furniture geometry once, not an entire interior-scene traverse every camera frame.
+          const rootAltarRecords = buildingFurniture.filter(f=>f.itemKey==='rootCoffinAltarFurniture'); // Build only after the actual floor root layers exist.
           let duelBoardMesh=null; // Publish only the completed scene's actual paper mesh, not a guessed interaction coordinate.
           for (const f of buildingFurniture) {
+            if(f.itemKey==='rootCoffinAltarFurniture')continue; // Never display the stone guide or a generic cube.
             const def = allFurnDefs[f.itemKey];
             const furnitureKey = furnKeyByItemKey[f.itemKey];
             if (f.incubatorId) await window.AuthoredFurniture?.load?.(def?.procKey || furnitureKey); // Incubator nests must be ready before the first interior build chooses geometry or a placeholder.
@@ -17425,6 +17429,22 @@
           // own `.userData.cameraObstacle` tags) — collected once here, same
           // as buildZoneScene's occlusionMeshes, rather than walking the
           // whole scene graph every frame in occlusionSafeCameraPosition.
+          const rootAltarControllers=[]; // Scene-owned completed static growths; no per-frame updates.
+          try {
+            if(rootAltarRecords.length){
+              const {buildRootCoffinAltar}=await import('./js/root-coffin-altar.js');
+              ensureCurrentBuildingLoad();
+              for(const record of rootAltarRecords){
+                const controller=await buildRootCoffinAltar({THREE,scene:bScene,record,recipes:mapData.surfaceGrowth||[],ensureCurrent:ensureCurrentBuildingLoad});
+                rootAltarControllers.push(controller);
+                controller.group.userData.mapEditorRef.mapId=mapId;
+                bScene.add(controller.group);
+                buildingCameraFurniture.push(controller.group);
+                window.__farmLog?.('[root altar] '+JSON.stringify(controller.group.userData.rootCoffinAltar),'info');
+              }
+            }
+            ensureCurrentBuildingLoad();
+          }catch(error){for(const controller of rootAltarControllers)controller.dispose();throw error;}
           let occlusionMeshes = [];
           bScene.traverse(o => { if (o.userData?.cameraObstacle) occlusionMeshes.push(o); });
           for (const furniture of buildingCameraFurniture) if (!occlusionMeshes.includes(furniture)) occlusionMeshes.push(furniture); // Track even furniture that has no collision-grid marker.
@@ -17432,7 +17452,7 @@
           window.BanubuCaveClouds?.validateCaveMaterials?.({ THREE, scene: bScene, mapData }); // Repairs malformed cave texture UV transforms once before Three.js renders the scene.
           window.CinematicCameraRuntime?.registerArea?.(mapId, mapData.cinematicCameras || []); // Cave/building cameras share this scene's local tile coordinate space.
           const npcTransitions = transitions.some(t => t.playerOnly) ? transitions.filter(t => !t.playerOnly) : null; // Avoid allocating filtered arrays in ordinary NPC route queries.
-          const info = { scene: bScene, registeredStationIds, grid: bGrid, cols, rows, transitions, npcTransitions, vendorZones: mapData.vendorZones || [], routes: buildingRoutes, loadSource, fallback: loadSource !== 'config', name: mapData.name || mapId, wallStyle: mapData.wallStyle || '', interiorLightingMode: mapData.interiorLightingMode || null, entrySpots: mapData.entrySpots || {}, keyDoorGroups, mineFloor: mapData.mineFloor || null, minePlacementSafeTileCount: mapData.minePlacementSafeTileCount ?? null, disconnectedFloorTilesRemoved: mapData.disconnectedFloorTilesRemoved ?? 0, occlusionMeshes };
+          const info = { scene: bScene, registeredStationIds, rootAltarControllers, grid: bGrid, cols, rows, transitions, npcTransitions, vendorZones: mapData.vendorZones || [], routes: buildingRoutes, loadSource, fallback: loadSource !== 'config', name: mapData.name || mapId, wallStyle: mapData.wallStyle || '', interiorLightingMode: mapData.interiorLightingMode || null, entrySpots: mapData.entrySpots || {}, keyDoorGroups, mineFloor: mapData.mineFloor || null, minePlacementSafeTileCount: mapData.minePlacementSafeTileCount ?? null, disconnectedFloorTilesRemoved: mapData.disconnectedFloorTilesRemoved ?? 0, occlusionMeshes };
           ensureCurrentBuildingLoad(); // Publish only the authoritative generation after async work.
           _buildingScenes.set(mapId, info);
           if(mapId==='map_i_watchhouse_arena'){
