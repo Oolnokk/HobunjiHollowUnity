@@ -77,7 +77,19 @@ canvas{display:block;width:100%;height:100%}
 #segReturn{background:rgba(106,167,255,.22)}
 .timelineMarker{position:absolute;top:-2px;bottom:-2px;width:2px;background:#fff;box-shadow:0 0 6px #fff;pointer-events:none}
 .timelineLabels{display:flex;justify-content:space-between;font-size:10px;color:var(--muted);margin:2px 0 10px}
-.phasePill{position:absolute;left:10px;top:10px;z-index:5}
+#phasePill{margin-left:auto}
+#attackEditorQuickNav{position:sticky;top:0;z-index:40;display:flex;gap:5px;padding:7px 8px;overflow-x:auto;background:var(--panel);border-bottom:1px solid var(--line);scrollbar-width:thin}
+#attackEditorQuickNav button{flex:0 0 auto;font-size:11px;padding:7px 9px;white-space:nowrap}
+#sidebar>.card{scroll-margin-top:54px}
+#editorSetupCard .help,#editorPoseCard .help{line-height:1.4}
+#activePosePanel>.poseGroupHead,.poseGroupHead{font-weight:700;font-size:11px;color:var(--muted);margin:8px 0 6px}
+#activePosePanel>.field{margin-bottom:4px}
+#editorPoseCard .poseTabs{margin-top:5px}
+#editorPoseCard .editToolbar{gap:5px}
+#editorPoseCard .editToolbar button{font-size:12px;padding:7px 8px}
+#editorPoseCard .editToolbar .pill{margin-left:0}
+#idleStanceCard .stanceActions button{flex:1}
+@media(pointer:coarse){#attackEditorQuickNav button{min-height:40px}}
 #debug{position:absolute;left:10px;bottom:10px;max-width:min(560px,92vw);white-space:pre-wrap;
   background:rgba(0,0,0,.48);border:1px solid rgba(255,255,255,.14);border-radius:12px;padding:9px;
   font-size:11px;color:var(--text);pointer-events:none}
@@ -110,7 +122,7 @@ canvas{display:block;width:100%;height:100%}
   .compactGrid{grid-template-columns:1fr}
 }
 </style>
-<script src="../../js/panel-ui.js?v=20261215bowShoulderAudit3"></script>
+<script src="../../js/panel-ui.js?v=20261215editorWorkflow5"></script>
 <script src="../../config/weapon-sprite-assemblies.js?v=20261127mirrorFlail2"></script>
 <script src="../../js/color-fill.js?v=20261215statueRevival1"></script>
 <script src="../../js/tool-metal-recolor.js?v=20261210statusVfxAudit3"></script>
@@ -122,17 +134,27 @@ canvas{display:block;width:100%;height:100%}
 <body>
 <div id="app">
 <aside id="sidebar">
-  <div class="card section" style="--sec:#6aa7ff;--secBg:rgba(106,167,255,.10)">
-    <div class="sectionTitle"><b>1 · Setup</b><span class="sectionTag">what you are authoring</span></div>
+  <nav id="attackEditorQuickNav" aria-label="Editor sections">
+    <button type="button" class="secondary" data-workflow-target="weapon">Setup</button>
+    <button type="button" class="secondary" data-workflow-target="attack">Poses</button>
+    <button type="button" class="secondary" data-workflow-target="stances">Stances</button>
+    <button type="button" class="secondary" data-workflow-target="grip">Hands & grips</button>
+    <button type="button" class="secondary" data-workflow-target="avatar">Avatar</button>
+    <button type="button" class="secondary" data-workflow-target="stats">Stats</button>
+    <button type="button" class="secondary" data-workflow-target="export">Files</button>
+  </nav>
+  <div id="editorSetupCard" class="card section" style="--sec:#6aa7ff;--secBg:rgba(106,167,255,.10)">
+    <div class="sectionTitle"><b>Action & weapon</b></div>
     <div class="row" id="editorHistoryToolbar" style="margin-bottom:8px">
       <button id="editorUndoBtn" class="secondary" disabled>↶ Undo</button>
       <button id="editorRedoBtn" class="secondary" disabled>↷ Redo</button>
       <span class="pill" id="editorHistoryStatus">history: ready</span>
     </div>
-    <div class="help" style="margin:-2px 0 8px">Undo/Redo covers editable values throughout Attack, Grip, Hand Model, Stances, Stats, and preview settings. Ctrl/Cmd+Z · Ctrl/Cmd+Shift+Z.</div>
+    <div class="help" style="margin:-2px 0 6px">Undo/Redo covers edits across all sections.</div>
     <div class="field"><label>Action</label><select id="actionSelect"></select></div>
     <div class="help" id="actionSourceHelp" style="margin-bottom:8px">Choose the real gameplay action first. Its animation, timing family, and practical settings load together.</div>
-    <div class="compactGrid">
+    <div class="field"><label>Preview held sprite / weapon</label><select id="toolSpriteSelect"></select></div>
+    <details class="advancedDetails"><summary>Action information</summary>    <div class="compactGrid">
       <div class="field"><label>Animation name</label><input id="animName" value="New Attack" readonly></div>
       <div class="field"><label>Runtime style</label>
         <select id="animStyle" disabled>
@@ -146,14 +168,107 @@ canvas{display:block;width:100%;height:100%}
         </select>
       </div>
     </div>
+</details>
+  </div>
+
+  <div id="editorPoseCard" class="card section" style="--sec:#34d399;--secBg:rgba(52,211,153,.10)">
+    <div class="sectionTitle"><b>Pose editor</b></div>
+
+    <div class="row">
+      <button id="playPauseBtn">⏸ Pause</button>
+      <button id="resetPreviewBtn" class="secondary">↺ Restart preview</button>
+      <span class="pill" id="phasePill">phase: —</span>
+    </div>
+
+    <div class="timeline" id="timeline" style="margin-top:9px">
+      <div class="timelineSeg" id="segWindup">windup</div>
+      <div class="timelineSeg" id="segStrike">strike</div>
+      <div class="timelineSeg" id="segHold">hold</div>
+      <div class="timelineSeg" id="segReturn">return</div>
+      <div class="timelineMarker" id="timelineMarker"></div>
+    </div>
+    <div class="timelineLabels"><span>Neutral</span><span>Windup</span><span>Strike</span><span>Neutral</span></div>
+    <div class="field">
+      <label>Preview / scrub</label>
+      <input id="scrub" type="range" min="0" max="1" step="0.001" value="0">
+    </div>
+
+    <div class="poseTabs" role="tablist" aria-label="Pose being edited">
+      <button id="poseTabNeutral" class="poseTab" data-edit-phase="neutral"><span class="dot dotNeutral"></span> Neutral</button>
+      <button id="poseTabWindup" class="poseTab active" data-edit-phase="windup"><span class="dot dotWindup"></span> Windup</button>
+      <button id="poseTabStrike" class="poseTab" data-edit-phase="strike"><span class="dot dotStrike"></span> Strike</button>
+    </div>
+
+    <div class="poseEditBox">
+      <div class="editToolbar">
+        <button id="gizmoOffBtn" class="secondary active">Sliders</button>
+        <button id="gizmoMoveBtn" class="secondary">⊹ Move gizmo</button>
+        <button id="gizmoRotateBtn" class="secondary">↻ Rotate gizmo</button>
+        <span class="pill" id="editPhasePill">editing: Windup</span>
+      </div>
+      <div id="activePosePanel"></div>
+    </div>
+    <div class="row" style="margin-top:9px">
+      <button id="flipBtn" class="warn">⇋ Mirror animation</button>
+      <button id="toolEndFlipBtn" class="secondary">↕ Tool End Flip: Off</button>
+      <button id="resetPosesBtn" class="secondary">↺ Reset action</button>
+    </div>
+
+    <details class="advancedDetails" id="poseOrientationDetails"><summary>Weapon orientation & shoulder rest</summary>
     <label class="fieldRow"><input type="checkbox" id="headRelative" style="width:auto" title="Convert all authored poses between hand and head frames without moving their weapon holders.">Head relative</label>
     <div class="help">Use the visible head as the XYZ origin. Offsets bypass arm/orbit scaling; ranged aim pivots at the head.</div>
-    <div class="field"><label>Preview held sprite / weapon</label><select id="toolSpriteSelect"></select></div>
     <label class="fieldRow" id="shoulderRestedRow" style="display:none"><input type="checkbox" id="shoulderRested" style="width:auto">Shoulder rested (head-plane limit)</label>
     <div class="field" id="shoulderPivotRow" style="display:none"><label>Shoulder pivot <span id="shoulderPivotVal">75%</span></label><input type="range" id="shoulderPivot" min="0" max="100" step="1" value="75"><div class="help">0% left shoulder · 50% midpoint · 100% right shoulder. Cyan is the live skinned shoulder; yellow is the fixed material point on the haft. They coincide during live preview. Saved with this animation.</div></div>
     <div class="field" id="shoulderLeadRow" style="display:none"><label>Shoulder rotation lead <span id="shoulderLeadVal">5°</span></label><input type="range" id="shoulderLead" min="0" max="30" step="1" value="5"></div>
     <label class="fieldRow"><input type="checkbox" id="worldUpright" style="width:auto">World-up idle rotation (artwork points vertically)</label>
     <div class="help">Align the actual sprite with world +Y at idle, independent of body facing. Saved with the animation and shared with gameplay.</div>
+    </details>
+    <details class="advancedDetails" id="poseTimingDetails"><summary>Sequence, timing & strike path</summary>
+    <div class="compactGrid">
+      <div class="field"><label>Sequence</label>
+        <select id="playbackSequence">
+          <option value="attack">Attack: Neutral → Windup → Strike → Neutral</option>
+          <option value="load">Load: Neutral → Windup → Neutral</option>
+          <option value="fire">Fire: Neutral → Strike → Neutral</option>
+        </select>
+      </div>
+      <div class="field"><label>Duration (seconds)</label><input id="durationS" type="number" min="0.05" max="3" step="0.05" value="0.5"></div>
+    </div>
+
+      <div class="field">
+        <label>Windup ends at <span id="windupFracVal">16%</span></label>
+        <input id="windupFrac" type="range" min="0.02" max="0.9" step="0.01" value="0.16">
+      </div>
+      <div class="field">
+        <label>Strike ends at <span id="strikeFracVal">55%</span></label>
+        <input id="strikeFrac" type="range" min="0.03" max="1" step="0.01" value="0.55">
+      </div>
+      <div class="field">
+        <label>Hold ends at <span id="holdFracVal">68%</span></label>
+        <input id="holdFrac" type="range" min="0.03" max="1" step="0.01" value="0.68">
+      </div>
+      <div class="field">
+        <label for="strikePath">Strike path</label>
+        <select id="strikePath"><option value="">Straight</option><option value="calculated">Calculated arc</option><option value="body-clear">Body clearance only</option><option value="overhead">Overhead arc</option></select>
+      </div>
+      <div class="help">Calculated arcs use the weapon turn. Body clearance routes even a thrust around the torso. These paths only affect travel between Windup and Strike.</div>
+      <div class="help">Attack uses all three poses. Load skips Strike. Fire skips Windup. These controls only determine when the authored key poses are reached.</div>
+    </details>
+    <details class="advancedDetails">
+      <summary>Custom combo sequence preview</summary>
+      <div class="compactGrid">
+        <div class="field"><label for="comboPreviewForm">Weapon animation form</label><select id="comboPreviewForm"><option value="sweep">Sweeping</option><option value="thrust">Thrusting</option></select></div>
+        <div class="field"><label for="comboPreviewOpener">Opener</label><select id="comboPreviewOpener"></select></div>
+        <div class="field"><label for="comboPreviewFollowUp">Follow-up</label><select id="comboPreviewFollowUp"></select></div>
+        <div class="field"><label for="comboPreviewFinisher">Finisher</label><select id="comboPreviewFinisher"></select></div>
+      </div>
+      <button id="comboPreviewPlay" type="button" class="secondary">▶ Play complete combo</button>
+      <div class="help" id="comboPreviewStatus" aria-live="polite">Preview at base attack speed; selects authored impacts without moving the avatar through the world.</div>
+    </details>
+  </div>
+
+  <div id="editorAvatarCard" class="card section" style="--sec:#94a3b8;--secBg:rgba(148,163,184,.08)">
+    <div class="sectionTitle"><b>Avatar & preview</b></div>
     <div class="compactGrid">
       <div class="field"><label>Preview species</label><select id="avatarSpecies"></select></div>
       <div class="field"><label>Preview gender</label><select id="avatarGender"></select></div>
@@ -189,96 +304,6 @@ canvas{display:block;width:100%;height:100%}
     </details>
   </div>
 
-  <div class="card section" style="--sec:#34d399;--secBg:rgba(52,211,153,.10)">
-    <div class="sectionTitle"><b>2 · Animate</b><span class="sectionTag">one current pose</span></div>
-
-    <div class="row">
-      <button id="playPauseBtn">⏸ Pause</button>
-      <button id="resetPreviewBtn" class="secondary">↺ Restart preview</button>
-      <span class="pill" id="phasePill">phase: —</span>
-    </div>
-
-    <details class="advancedDetails">
-      <summary>Custom combo sequence preview</summary>
-      <div class="compactGrid">
-        <div class="field"><label for="comboPreviewForm">Weapon animation form</label><select id="comboPreviewForm"><option value="sweep">Sweeping</option><option value="thrust">Thrusting</option></select></div>
-        <div class="field"><label for="comboPreviewOpener">Opener</label><select id="comboPreviewOpener"></select></div>
-        <div class="field"><label for="comboPreviewFollowUp">Follow-up</label><select id="comboPreviewFollowUp"></select></div>
-        <div class="field"><label for="comboPreviewFinisher">Finisher</label><select id="comboPreviewFinisher"></select></div>
-      </div>
-      <button id="comboPreviewPlay" type="button" class="secondary">▶ Play complete combo</button>
-      <div class="help" id="comboPreviewStatus" aria-live="polite">Preview at base attack speed; selects authored impacts without moving the avatar through the world.</div>
-    </details>
-    <div class="timeline" id="timeline" style="margin-top:9px">
-      <div class="timelineSeg" id="segWindup">windup</div>
-      <div class="timelineSeg" id="segStrike">strike</div>
-      <div class="timelineSeg" id="segHold">hold</div>
-      <div class="timelineSeg" id="segReturn">return</div>
-      <div class="timelineMarker" id="timelineMarker"></div>
-    </div>
-    <div class="timelineLabels"><span>Neutral</span><span>Windup</span><span>Strike</span><span>Neutral</span></div>
-    <div class="field">
-      <label>Preview / scrub</label>
-      <input id="scrub" type="range" min="0" max="1" step="0.001" value="0">
-    </div>
-
-    <div class="compactGrid">
-      <div class="field"><label>Sequence</label>
-        <select id="playbackSequence">
-          <option value="attack">Attack: Neutral → Windup → Strike → Neutral</option>
-          <option value="load">Load: Neutral → Windup → Neutral</option>
-          <option value="fire">Fire: Neutral → Strike → Neutral</option>
-        </select>
-      </div>
-      <div class="field"><label>Duration (seconds)</label><input id="durationS" type="number" min="0.05" max="3" step="0.05" value="0.5"></div>
-    </div>
-
-    <details class="advancedDetails">
-      <summary>Timing keyframes</summary>
-      <div class="field">
-        <label>Windup ends at <span id="windupFracVal">16%</span></label>
-        <input id="windupFrac" type="range" min="0.02" max="0.9" step="0.01" value="0.16">
-      </div>
-      <div class="field">
-        <label>Strike ends at <span id="strikeFracVal">55%</span></label>
-        <input id="strikeFrac" type="range" min="0.03" max="1" step="0.01" value="0.55">
-      </div>
-      <div class="field">
-        <label>Hold ends at <span id="holdFracVal">68%</span></label>
-        <input id="holdFrac" type="range" min="0.03" max="1" step="0.01" value="0.68">
-      </div>
-      <div class="field">
-        <label for="strikePath">Strike path</label>
-        <select id="strikePath"><option value="">Straight</option><option value="calculated">Calculated arc</option><option value="body-clear">Body clearance only</option><option value="overhead">Overhead arc</option></select>
-      </div>
-      <div class="help">Calculated arcs use the weapon turn. Body clearance routes even a thrust around the torso. These paths only affect travel between Windup and Strike.</div>
-      <div class="help">Attack uses all three poses. Load skips Strike. Fire skips Windup. These controls only determine when the authored key poses are reached.</div>
-    </details>
-
-    <div class="poseTabs" role="tablist" aria-label="Pose being edited">
-      <button id="poseTabNeutral" class="poseTab" data-edit-phase="neutral"><span class="dot dotNeutral"></span> Neutral</button>
-      <button id="poseTabWindup" class="poseTab active" data-edit-phase="windup"><span class="dot dotWindup"></span> Windup</button>
-      <button id="poseTabStrike" class="poseTab" data-edit-phase="strike"><span class="dot dotStrike"></span> Strike</button>
-    </div>
-
-    <div class="poseEditBox">
-      <div class="editToolbar">
-        <button id="gizmoOffBtn" class="secondary active">Sliders</button>
-        <button id="gizmoMoveBtn" class="secondary">⊹ Move gizmo</button>
-        <button id="gizmoRotateBtn" class="secondary">↻ Rotate gizmo</button>
-        <span class="pill" id="editPhasePill">editing: Windup</span>
-      </div>
-      <div id="activePosePanel"></div>
-      <div class="help"><b>XYZ positions are signed percentages.</b> For grip-orbit poses, 0% is the shoulder midpoint and ±100% is one radius along that axis. Mouth-relative and legacy offsets display 100% per original distance unit. The sliders and 3D gizmo edit the same pose.</div>
-    </div>
-
-    <div class="row" style="margin-top:9px">
-      <button id="flipBtn" class="warn">⇋ Mirror animation</button>
-      <button id="toolEndFlipBtn" class="secondary">↕ Tool End Flip: Off</button>
-      <button id="resetPosesBtn" class="secondary">↺ Reset action</button>
-    </div>
-  </div>
-
   <details class="card section collapsibleCard" id="practicalCard" style="--sec:#fbbf24;--secBg:rgba(251,191,36,.08)">
     <summary>Practical effect · damage / range / hitbox</summary>
     <div class="help" id="practicalActionHelp" style="margin-bottom:8px"></div>
@@ -296,8 +321,8 @@ canvas{display:block;width:100%;height:100%}
     <div class="help" id="statsOverrideStatus"></div>
   </details>
 
-  <div class="card section" style="--sec:#94a3b8;--secBg:rgba(148,163,184,.10)">
-    <div class="sectionTitle"><b>3 · Save / inspect</b><span class="sectionTag">one exit point</span></div>
+  <div id="editorFilesCard" class="card section" style="--sec:#94a3b8;--secBg:rgba(148,163,184,.10)">
+    <div class="sectionTitle"><b>Animation files & diagnostics</b></div>
     <div class="row">
       <button id="exportBtn">⭳ Export animation</button>
       <button id="loadBtn" class="secondary">⭱ Load animation</button>
@@ -364,7 +389,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/hat-overflow-plane.js?v=20261212rearCoordinate1"></script>
 <script src="../../js/character-spine.js?v=20261126neckBlendConsolidate3"></script>
 <script src="../../js/png-plane-avatar.js?v=20261212overwearHand1"></script>
-<script src="../../js/species-pose-scaling.js?v=20261215orbitGripClamp4"></script>
+<script src="../../js/species-pose-scaling.js?v=20261215editorWorkflow5"></script>
 <script src="../../js/character-dimensions.js?v=20261126neckAudit2"></script>
 <!-- Feet + pants for the preview: the SAME procedural leg handle and pants garment the game uses, so body sink bends the real legs. -->
 <script src="../../js/leg-bones.js?v=20261013hb53d07e"></script>
@@ -380,7 +405,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/rig-transform-dump.js?v=20261029rigdump1"></script>
 <script src="../../js/held-ground-pose.js?v=20261210hdddcfe7"></script>
 <script src="../../js/weapon-geometry-author.js?v=20261127h5626b5b"></script>
-<script src="../../js/held-action-animations.js?v=20261215orbitGripClamp4"></script>
+<script src="../../js/held-action-animations.js?v=20261215editorWorkflow5"></script>
 <script src="../../js/kurraya-instrument.js?v=20261127idleMainMerge1"></script>
 <!-- Shared attack-pose math (window.SharedAttackPose): the SAME timeline, rest poses and mirroring rule the game plays for the player and every enemy. -->
 <script src="../../config/portrait-mouth-points.js?v=20261025mouth1"></script>
@@ -1131,6 +1156,7 @@ async function rebuildAvatar(speciesId, gender) {
   finishPendingGripReauthor(); // No effect if the artist has already changed the pending preset.
   refreshPreviewDebug();
   syncGripPercentControls(); // Recompute percentages against the newly built preview anatomy.
+  window.AttackIdleStanceEditor?.refreshGripReadouts?.();
 }
 
 const SPECIES_LIST = [
@@ -1477,6 +1503,7 @@ async function setToolSprite(toolKey) {
   syncGripAxisMarkers(); // An async tool-sprite replacement must not leave the previous tool's hidden/visible guide cached until playback resumes.
   finishPendingGripReauthor(); // Grip profiles can become available after the canonical avatar has built.
   syncGripPercentControls(); // The selected weapon's grip calibration may differ from the preceding sprite.
+  window.AttackIdleStanceEditor?.refreshGripReadouts?.();
 }
 $('toolSpriteSelect').innerHTML = Object.entries(TOOL_SPRITE_DEFS).map(([k, d]) => `<option value="${k}">${d.label}</option>`).join('');
 $('toolSpriteSelect').addEventListener('change', () => {
@@ -1567,6 +1594,7 @@ window.HobunjiAttackEditorPoseState = Object.freeze({
     queueGripReauthor($('toolSpriteSelect').value,currentActionId==='light_idle');
     return true;
   },
+  stanceGripCalibration(stanceKey) { return gripPercentCalibration(stanceKey); },
   getShoulderAim(phase) {
     const raw = this.getPose(phase)?.shoulderAim;
     return raw && typeof raw === 'object' ? { ...raw } : null;
@@ -1728,6 +1756,8 @@ function renderActivePosePanel() {
         <button type="button" class="secondary" id="poseElbowMidpoint_${side}">Set halfway shoulder↔hand</button>
       </div>
     </div>`).join('');
+  const wasArmOpen = !!panel.querySelector('#poseArmDetails')?.open; // Keep disclosures stable when switching phases.
+  const wasFreeOpen = !!panel.querySelector('#poseFreeHandDetails')?.open;
   panel.innerHTML = fields.map(f => `
     <div class="field">
       <label id="pose_${f.key}_label">${f.label}</label>
@@ -1736,12 +1766,15 @@ function renderActivePosePanel() {
         <span class="val" id="pose_${f.key}_val"></span>
       </div>
     </div>`).join('') + `
+      <details id="poseArmDetails" class="advancedDetails" ${wasArmOpen?'open':''}>
+      <summary>Elbows & arm guides</summary>
       <div class="help" style="margin-top:8px">Elbows are ordinary ${editPhase[0].toUpperCase() + editPhase.slice(1)} pose values. Blank means no elbow keyframe. The halfway buttons sample the current shoulder/hand once and write coordinates; gameplay never recalculates a midpoint.</div>
       <label class="fieldRow" style="cursor:pointer;margin:8px 0 2px"><input id="poseShowArmBones" type="checkbox" style="width:auto;margin-right:6px">Show arm bones</label>
       <div class="help">Draws shoulder <b style="color:#22c55e">● green</b> → elbow <b style="color:#f97316">● orange</b> → hand socket <b style="color:#22d3ee">● cyan</b> joined by bars. The orange sphere is the elbow as currently interpolated at the previewed time, so it matches the inputs above when the preview sits on this pose. The blue spheres are the hand anchor and weapon grip, not the arm.</div>
       ${elbowRows}
-      <div class="hr"></div>
-      <div class="poseGroupHead"><span class="dot" style="background:#e879f9"></span>Right hand · independent animation</div>
+      </details>
+      <details id="poseFreeHandDetails" class="advancedDetails" ${wasFreeOpen?'open':''}>
+      <summary>Independent right hand</summary>
       <label class="fieldRow" style="cursor:pointer"><input id="poseFreeRightHandEnabled" type="checkbox" style="width:auto;margin-right:6px">Free right hand (not attached to instrument)</label>
       <div class="help">When enabled, right-hand XYZ and rotation are relative to the <b>character's body</b>, not the moving tool. Transitions blend between the normal grip and this independent pose. Useful for plucking/strumming while the left hand holds the instrument.</div>
       <div id="poseFreeRightHandFields">
@@ -1753,7 +1786,7 @@ function renderActivePosePanel() {
           <button type="button" class="secondary" id="poseMoveRightHand">⊹ Move hand in 3D</button>
           <button type="button" class="secondary" id="poseRotateRightHand">↻ Rotate hand in 3D</button>
         </div>
-      </div>`;
+      </div></details>`;
   for (const f of fields) {
     const el = $(`pose_${f.key}`);
     el.addEventListener('input', () => {
@@ -1762,22 +1795,11 @@ function renderActivePosePanel() {
       const pose = anim.poses[editPhase]; // Existing storage remains compatible during migration.
       const api = window.HobunjiSpeciesPoseScale;
       const calibration = (f.translation || ['pitch','yaw','roll'].includes(f.key)) ? gripPercentCalibration() : null;
-      const fixedGrip = calibration && api.legacyPoseToOrbitPercent(pose,calibration);
-      if (f.translation) {
-        if (fixedGrip) {
-          const legacy = api.orbitPercentToLegacyPose({...pose,...fixedGrip,[f.key]:v},calibration);
-          if (!legacy) { syncPosePanelFromState(editPhase); return; }
-          pose[f.key] = legacy[f.key];
-        } else pose[f.key] = v/100; // Mouth/legacy frame: 1 unit = 100%.
-      } else {
-        const previous = pose[f.key];
-        pose[f.key] = v;
-        if (fixedGrip) {
-          const legacy = api.orbitPercentToLegacyPose({...pose,...fixedGrip},calibration);
-          if (!legacy) { pose[f.key] = previous; syncPosePanelFromState(editPhase); return; }
-          Object.assign(pose,legacy); // Rotation holds the primary grip in place.
-        }
-      }
+      if (calibration) {
+        const edited=api.editGripPercentChannel(pose,calibration,f.key,v);
+        if (!edited) { syncPosePanelFromState(editPhase); return; }
+        Object.assign(pose,edited);
+      } else pose[f.key] = f.translation ? v/100 : v; // Mouth/legacy frame: 1 unit = 100%.
       focusPreviewOnPhase(editPhase);
       applyPoseToRig(pose);
       syncPosePanelFromState(editPhase);
@@ -3295,7 +3317,7 @@ window.HobunjiAttackEditorToolContext = Object.freeze({
   },
   get gizmoTarget() { return gizmoTarget(); }, // What the 3D gizmo is attached to: a proxy on the visible weapon (see above), never the hidden holder.
   get transformControls() { return transformControls; },
-  setOffhandAuthoringBase(active) { offhandAuthoringBase = !!active; toolBase.position.x = toolBaseSideX(); toolBase.updateMatrixWorld?.(true); refreshGizmoTarget(); },
+  setOffhandAuthoringBase(active) { offhandAuthoringBase = !!active; toolBase.position.x = toolBaseSideX(); toolBase.updateMatrixWorld?.(true); refreshGizmoTarget(); syncGripPercentControls(); },
   get toolKey() { return currentToolKey; },
   previewTorchIdlePose(pose) {
     if (currentActionId !== 'torch_idle' || !pose) return false;
@@ -3407,17 +3429,24 @@ function finishPendingGripReauthor() {
   refreshJsonView();
   return true;
 }
-function gripPercentCalibration() {
+function gripPercentCalibration(stanceKey = null) {
   // Use the *standing* raw anchor, not the current scrub/stance sink, and
   // capture the side actually being authored. Head and independent offhand
   // frames have different semantics and are deliberately not migrated here.
   if (!avatarModel || $('avatarSpecies').value !== currentSpeciesId || $('avatarGender').value !== currentGender ||
-      anim?.headRelative || offhandAuthoringBase) return null;
+      (!stanceKey && anim?.headRelative)) return null;
   const api = window.HobunjiSpeciesPoseScale;
   const rigY = Number(characterBodyScaleRoot.scale.y);
   if (!(rigY > 0) || !(toolBaseRestY > 0)) return null;
-  const anchor = { x:toolBaseSideX(), y:toolBaseRestY/rigY, z:0 }; // The actual scanned male Mao'ao hand base, in the legacy pose frame.
-  const grip = editorToolGrip(); // Same material grip as the existing weapon-scale pivot.
+  const offhand=stanceKey ? stanceKey==='dualWieldOffhand' : offhandAuthoringBase;
+  const sideX=(toolMirrored !== offhand)?-baseAttachX:baseAttachX;
+  const anchor = { x:sideX, y:toolBaseRestY/rigY, z:0 }; // Standing scanned anchor in the selected hand's frame.
+  const grips=window.HobunjiHandToolGrips;
+  const identity={speciesId:currentSpeciesId,gender:currentGender};
+  const toolKey=stanceKey==='torchHold'?'torch':currentToolKey;
+  const context=stanceKey?'melee':grips?.currentGripContext?.();
+  const grip=offhand?grips?.offhandPrimaryGripForTool?.(toolKey,context,identity)?.position
+    :grips?.primaryGripHolderPointForTool?.(toolKey,context,identity); // Use the same material grip profile in both editors.
   if (!grip || ![grip.x,grip.y,grip.z].every(Number.isFinite)) return null;
   return api?.captureLegacyOrbitCalibration?.(anchor, {
     cx:0, cy:currentPoseCentroidY, cz:0, floorY:0, baseY:anchor.y,
