@@ -791,6 +791,21 @@
       "gridRot": 180,
       "gridW": 3,
       "gridD": 1
+    },
+    {
+      "id": "f_temple_shrine_trapdoor",
+      "itemKey": "trapdoorFurniture",
+      "col": 5,
+      "row": 2,
+      "rotY": 180,
+      "postX": 0,
+      "postY": 0,
+      "postZ": 0,
+      "postScale": 1,
+      "gridW": 1,
+      "gridD": 1,
+      "nonColliding": true,
+      "floorHatch": true
     }
   ],
   "id": "hh_temple_F1",
@@ -833,6 +848,23 @@
       "spawnRow": 3,
       "direction": "west",
       "generateDoor": true
+    },
+    {
+      "id": "exit_temple_shrine_down",
+      "label": "Descend",
+      "tiles": [
+        [
+          5,
+          2
+        ]
+      ],
+      "targetMap": "map_i_temple_shrine",
+      "spawnCol": 6,
+      "spawnRow": 4,
+      "direction": "south",
+      "generateDoor": false,
+      "requiresOpenFurnitureId": "f_temple_shrine_trapdoor",
+      "playerOnly": true
     }
   ],
   "colliders": [],
@@ -2510,6 +2542,21 @@
               }
             ]
           }
+        },
+        {
+          "id": "f_temple_shrine_trapdoor",
+          "itemKey": "trapdoorFurniture",
+          "col": 5,
+          "row": 2,
+          "rotY": 180,
+          "postX": 0,
+          "postY": 0,
+          "postZ": 0,
+          "postScale": 1,
+          "gridW": 1,
+          "gridD": 1,
+          "nonColliding": true,
+          "floorHatch": true
         }
       ]
     },
@@ -3433,6 +3480,21 @@
               }
             ]
           }
+        },
+        {
+          "id": "f_temple_shrine_trapdoor",
+          "itemKey": "trapdoorFurniture",
+          "col": 5,
+          "row": 2,
+          "rotY": 180,
+          "postX": 0,
+          "postY": 0,
+          "postZ": 0,
+          "postScale": 1,
+          "gridW": 1,
+          "gridD": 1,
+          "nonColliding": true,
+          "floorHatch": true
         }
       ],
       "npcStations": [
