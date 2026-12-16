@@ -69,7 +69,67 @@ window.HobunjiHairShell=(function shellModule(){
     }),indices=[];
     for(let i=0;i<refined.length;i+=3){const a=refined[i],b=refined[i+1],c=refined[i+2];indices.push(a,b,c,rear[a],rear[c],rear[b]);}
     const minV=points.reduce((m,p)=>Math.min(m,p[1]),1),maxV=points.reduce((m,p)=>Math.max(m,p[1]),0);
-    return {vertices,indices,seam,points,maxDistance,minV,maxV};
+    const frontOf=vertices.map((_,i)=>i);for(let i=0;i<rear.length;i++)frontOf[rear[i]]=i;
+    return {vertices,indices,seam,points,maxDistance,minV,maxV,frontOf};
+  }
+  const cutCache=new WeakMap(); // Cached cut topology per source silhouette.
+  function cut(shell,amount=1){
+    if(!shell||amount<=0)return shell;
+    const step=Math.max(1,Math.min(16,Math.round(amount*16)));
+    let cached=cutCache.get(shell);if(!cached){cached=new Map();cutCache.set(shell,cached);}
+    if(cached.has(step))return cached.get(step);
+    const peak=shell.vertices.reduce((best,p)=>p[2]>best[2]+1e-10?p:best,shell.vertices[0]);
+    let cutV=shell.minV+(peak[1]-shell.minV)*step/16;
+    if(cutV<=shell.minV+1e-8||cutV>=shell.maxV-1e-8)return shell;
+    // Avoid a plane exactly through a vertex; shared intersections remain identical.
+    const rows=shell.points.map(p=>p[1]);
+    while(rows.some(v=>Math.abs(v-cutV)<1e-8))cutV+=2e-8;
+    const vertices=[],indices=[],mapped=new Map(),intersections=new Map(),cutKeys=[],edges=new Map(),seam=[];
+    const source=shell.vertices,edgeKey=(a,b)=>a<b?a+':'+b:b+':'+a;
+    function vertex(i){if(!mapped.has(i)){mapped.set(i,vertices.length);vertices.push(source[i].slice());}return mapped.get(i);}
+    function cross(a,b){
+      const key=edgeKey(a,b);
+      if(!intersections.has(key)){
+        const p=source[a],q=source[b],t=(cutV-p[1])/(q[1]-p[1]),d=p[2]+(q[2]-p[2])*t;
+        const side=p[2]>0?p[3]:q[3],i=vertices.length;
+        intersections.set(key,i);cutKeys[i]=edgeKey(shell.frontOf[a],shell.frontOf[b]);
+        vertices.push([p[0]+(q[0]-p[0])*t,cutV,Math.max(0,d),side]);
+      }return intersections.get(key);
+    }
+    for(let i=0;i<shell.indices.length;i+=3){
+      const tri=shell.indices.slice(i,i+3),poly=[];
+      for(let k=0;k<3;k++){const a=tri[k],b=tri[(k+1)%3],inside=source[a][1]>=cutV,next=source[b][1]>=cutV;if(inside)poly.push(vertex(a));if(inside!==next)poly.push(cross(a,b));}
+      for(let k=1;k+1<poly.length;k++)indices.push(poly[0],poly[k],poly[k+1]);
+    }
+    // Pair cut-plane edges by their original UV topology, not floating point positions.
+    for(let i=0;i<indices.length;i+=3)for(let k=0;k<3;k++){
+      const a=indices[i+k],b=indices[i+(k+1)%3],key=edgeKey(a,b);
+      if(edges.has(key))edges.delete(key);else edges.set(key,[a,b]);
+    }
+    const pairs=new Map(),capStart=indices.length;
+    for(const [a,b] of edges.values()){
+      const ka=cutKeys[a],kb=cutKeys[b];
+      if(ka==null||kb==null)throw Error('Quill has an open non-cap edge.');
+      const key=JSON.stringify([ka,kb].sort()),prior=pairs.get(key);
+      seam.push(a,b);
+      if(!prior){pairs.set(key,[a,b]);continue;}
+      pairs.delete(key);
+      const [c,d]=prior;
+      if(cutKeys[c]!==kb||cutKeys[d]!==ka)throw Error('Quill cap winding mismatch.');
+      const polygon=[b,a,d,c].filter((v,i,arr)=>v!==arr[(i+arr.length-1)%arr.length]);
+      for(let j=1;j+1<polygon.length;j++)indices.push(polygon[0],polygon[j],polygon[j+1]);
+    }
+    if(pairs.size)throw Error('Unpaired quill cap edge.');
+    // If a partial cut fell into an empty gap, keep the original shell rather than detach a lock.
+    if(indices.length===capStart){cached.set(step,shell);return shell;}
+    for(let i=0;i<shell.seam.length;i+=2){
+      const a=shell.seam[i],b=shell.seam[i+1],ai=source[a][1]>=cutV,bi=source[b][1]>=cutV;
+      if(ai&&bi)seam.push(vertex(a),vertex(b));
+      else if(ai!==bi)seam.push(ai?vertex(a):cross(a,b),bi?vertex(b):cross(a,b));
+    }
+    const result={vertices,indices,seam,points:vertices,maxDistance:shell.maxDistance,minV:cutV,maxV:shell.maxV,cutV,capStart};
+    if(cached.size>=8)cached.delete(cached.keys().next().value);cached.set(step,result);
+    return result;
   }
   function cache(image){
     const templates=new Map(); // Retain at most eight resolutions per original sprite.
@@ -83,5 +143,5 @@ window.HobunjiHairShell=(function shellModule(){
       templates.set(n,result);return result;
     };
   }
-  return {DEFAULT_RESOLUTION,MAX_TRIANGLES,build,cache};
+  return {DEFAULT_RESOLUTION,MAX_TRIANGLES,build,cache,cut};
 })();
