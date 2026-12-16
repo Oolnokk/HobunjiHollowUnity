@@ -166,7 +166,7 @@ function groupFields(){
     function apply(v,source){
       if(busy||empty||!Number.isFinite(v))return;
       v=C.clamp(v,min,max);
-      if(!changed){checkpoint();indices=activeIndices();baseline=indices.map(i=>({...project.locks[i]}));changed=true;}
+      if(!changed){indices=activeIndices();baseline=indices.map(i=>({...project.locks[i]}));if(Math.abs(v-groupSetting(activeGroup(),baseline,key))<1e-7)return;checkpoint();changed=true;}
       const g=activeGroup();g.settings||={};
       if(key!=='x'&&key!=='y')g.settings[key]=v;
       if(key!=='jitter'&&baseline.length){
@@ -187,7 +187,7 @@ function groupFields(){
 }
 function setSelection(indices){selection.clear();for(const i of indices)if(i>=0&&i<project.locks.length)selection.add(i);selected=selection.size?[...selection][selection.size-1]:-1;}
 function refreshSelection(){lockFields();groupFields();}
-$('activeGroup').onchange=()=>{if(busy)return;project.activeGroup=$('activeGroup').value;setSelection(activeIndices());refreshSelection();};
+$('activeGroup').onchange=()=>{if(busy)return;project.activeGroup=$('activeGroup').value;if(!$('multiSelect').checked)setSelection(activeIndices());refreshSelection();};
 $('newGroup').onclick=()=>{if(busy)return;checkpoint();const id=groupId();let n=project.groups.length+1;while(project.groups.some(g=>g.name==='Group '+n))n++;project.groups.push({id,name:'Group '+n,settings:{}});project.activeGroup=id;setSelection([]);refreshSelection();};
 $('groupName').onchange=()=>{if(busy)return;const name=$('groupName').value.trim().slice(0,80);if(!name){$('groupName').value=activeGroup().name;return;}if(name!==activeGroup().name){checkpoint();activeGroup().name=name;groupFields();}};
 $('removeGroup').onclick=()=>{if(busy||!activeGroup())return;checkpoint();const id=project.activeGroup;for(const l of project.locks)if(l.group===id)delete l.group;project.groups=project.groups.filter(g=>g.id!==id);normalizeGroups();refreshSelection();status('Group removed; its locks are kept.');};
@@ -217,8 +217,8 @@ function lockFields(){
 function select(i){
   if(i<0){if(!$('multiSelect').checked)setSelection([]);refreshSelection();return;}
   const l=project.locks[i];if(!l)return;
-  if(l.group)project.activeGroup=l.group;
-  const indices=$('selectGroup').checked&&l.group?activeIndices():[i];
+  if(l.group&&!$('multiSelect').checked)project.activeGroup=l.group;
+  const indices=$('selectGroup').checked&&l.group?project.locks.flatMap((member,j)=>member.group===l.group?[j]:[]):[i];
   if($('multiSelect').checked){const next=new Set(selection),remove=indices.every(j=>next.has(j));for(const j of indices)remove?next.delete(j):next.add(j);setSelection(next);}
   else setSelection(indices);refreshSelection();
 }
@@ -307,11 +307,11 @@ view.addEventListener('pointerup',e=>{
   const coords=C.surfaceCoordinates(project.head,point.toArray());
   try{
     const g=activeGroup(),members=activeMembers(),stampSettings={...settings};
-    for(const key of ['width','length','lift','flow','offset','jitter'])stampSettings[key]=groupSetting(g,members,key);
+    for(const key of ['width','length','lift','flow','offset','jitter'])stampSettings[key]=g.settings?.[key]??groupSetting(g,members,key);
     const locks=C.makeStamp({head:project.head,fit:headFit,settings:stampSettings,palette:project.palette,slot:project.slot,face:paintFace,x:coords.x,y:coords.y,symmetric:$('stampSymmetry').checked,seed:(settings.seed+stampCounter++)>>>0,group:g.id,opaque});
     for(const l of locks)for(const key of ['rootU','rootV'])if(g.settings?.[key]!=null)l[key]=g.settings[key];
     if(project.locks.length+locks.length>C.LIMIT)throw Error('Lock limit reached.');
-    checkpoint();project.locks.push(...locks);setSelection(activeIndices());rebuild();refreshSelection();
+    checkpoint();g.settings||={};for(const key of ['width','length','lift','flow','offset','jitter'])g.settings[key]??=stampSettings[key];project.locks.push(...locks);setSelection(activeIndices());rebuild();refreshSelection();
     status('Stamped '+locks.length+' lock'+(locks.length===1?'':'s')+' into '+g.name+'.');
   }catch(err){status(err.message,true);}
 });
