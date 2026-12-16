@@ -280,6 +280,34 @@
     const n=OUTLINE_SIZE,x=Math.max(profile.first,Math.min(profile.last,u*n-.5)),i=Math.floor(x);
     return profile.ys[i]+(profile.ys[Math.min(profile.last,i+1)]-profile.ys[i])*(x-i);
   }
+  // Cache the actual garment envelope in canonical artwork coordinates.
+  function fabricBounds(source){
+    const bits=outlineFromCanvas(source),n=OUTLINE_SIZE,lo=new Float32Array(n),hi=new Float32Array(n);
+    lo.fill(NaN);hi.fill(NaN);
+    for(let x=0;x<n;x++)for(let y=0;y<n;y++)if(bits[y*n+x]){
+      if(!Number.isFinite(hi[x]))hi[x]=.5-y/n;
+      lo[x]=.5-(y+1)/n;
+    }
+    return {lo,hi};
+  }
+  function inwardFabricDisplacement(x,y,seam,sx,sy,gx,gy,w,h,amount,out,opening,flip,bounds){
+    out.x=out.y=0;
+    if(!bounds||!opening||!(w>0&&h>0&&amount>0))return out;
+    const u=.5+(flip?-x:x)/w,n=OUTLINE_SIZE,i=Math.max(0,Math.min(n-1,Math.floor(u*n)));
+    const lo=bounds.lo[i]*h,hi=bounds.hi[i]*h;
+    if(!Number.isFinite(lo)||!(hi>lo))return out;
+    const anchor=(.5-openingY(opening,u))*h;
+    const lower=Math.abs(anchor-lo)<=Math.abs(anchor-hi);
+    const edge=lower?lo:hi,opposite=lower?hi:lo;
+    const rise=(gy-sy)*Math.min(1,Math.abs(x-sx)/Math.max(Math.abs(gx-sx),w*.015));
+    const target=lower?Math.max(lo,Math.min(hi-(hi-lo)*.05,sy+rise)):Math.min(hi,Math.max(lo+(hi-lo)*.05,sy+rise));
+    const pin=Math.max(0,Math.min(1,Math.abs(x-seam)/(w*opening.pin)));
+    const weight=pin*pin*(3-2*pin)*Math.min(1,amount);
+    // Move the opening inward, pin the opposite edge, and translate transparent
+    // padding continuously so interpolation does not fold the plane.
+    const t=Math.max(0,Math.min(1,(y-opposite)/(edge-opposite)));
+    out.y=(target-edge)*t*weight;return out;
+  }
   // Pure XY warp, x and z remain unchanged. Map the erased edge to the arm line
   // through the shoulder, and stretch/compress each vertical column monotonically
   // between fixed top/bottom bounds. No triangle can reverse in the artwork plane.
@@ -302,6 +330,7 @@
   function createFabric(THREE,root,sampleArm){
     const api=global.PNGPlaneAvatar,data=root.userData;
     let records=[],plane=null,sourceGeometry=null,frontSplit=null,backSplit=null,lastFrame=-1,lastWorldFrame=null,lastRenderer=null,lastTime=0,active=false;
+    let bounds=null; // Cached intersection of front and rear garment envelopes.
     let breathConfig=null,breathAmount=0; // Inherit the optional portrait GPU breathing field.
     let amounts=[0,0]; // Smoothed independently for the two physical halves.
     const contact=[{sx:0,sy:0,gx:0,gy:0},{sx:0,sy:0,gx:0,gy:0}]; // Last contacting arm direction, retained during release.
@@ -378,6 +407,7 @@
           copyLayer(map.image,rec.side==null?split.foreground:split.fabric,rec.side,i===1);map.needsUpdate=true;
         }
       }
+      if(!unchanged){bounds=fabricBounds(a.fabric);const rear=fabricBounds(b.fabric);for(let i=0;i<OUTLINE_SIZE;i++){const j=OUTLINE_SIZE-1-i;bounds.lo[i]=Math.max(bounds.lo[i],rear.lo[j]);bounds.hi[i]=Math.min(bounds.hi[i],rear.hi[j]);}}
       api.drawVariantCanvas(data.frontTexture.image,a.base);data.frontTexture.needsUpdate=true;
       api.drawVariantCanvas(data.backTexture.image,b.base,{flipX:true});data.backTexture.needsUpdate=true;
       data.hobunjiOverwearFabricError=null;return true;
@@ -408,7 +438,7 @@
         for(let i=0;i<arr.length;i+=3){
           const x=rest[i],y=rest[i+1];
           if((x<0?0:1)!==meshSide){arr[i]=x;arr[i+1]=y;continue;}
-          fabricDisplacement(x,y,0,pose.sx,pose.sy,pose.gx,pose.gy,w,h,amounts[rec.side],delta,pose.opening,flip);
+          inwardFabricDisplacement(x,y,0,pose.sx,pose.sy,pose.gx,pose.gy,w,h,amounts[rec.side],delta,pose.opening,flip,bounds);
           arr[i]=x+delta.x;arr[i+1]=y+delta.y;
         }
         position.needsUpdate=true;rec.dirty=true;
@@ -763,7 +793,7 @@
       if('enabled' in next)gate.enabled=next.enabled!==false;
       return {...gate};
     },
-    cleanSectors,angleInSectors,portraitGripAngle,fabricDisplacement,erasedOutlineProfiles,openingY,OUTLINE_SIZE,cleanOutline,encodeOutline,decodeOutline,outlineFromAlpha,outlineFromCanvas,outlineIntersects,
+    cleanSectors,angleInSectors,portraitGripAngle,fabricDisplacement,inwardFabricDisplacement,erasedOutlineProfiles,openingY,OUTLINE_SIZE,cleanOutline,encodeOutline,decodeOutline,outlineFromAlpha,outlineFromCanvas,outlineIntersects,
     getGripGate:()=>({...gate}),
     // {mode: 'wrap' (game) | 'worn' | 'persist' | 'mirror', fallback: cosmetic id}. Owners re-bake lazily.
     setPauldronMask(next={}){
