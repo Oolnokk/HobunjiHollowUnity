@@ -3564,6 +3564,11 @@
     // channels, placed below exactly like the player's pose-driven branch.
     const sampled = SAP.sampleSwing(banditPoseSample, anim, pose, progress, wf, sf, hf, dirSign, power, 'attack',
       -base.x, (c.halfHeight || 0) - base.y, Math.abs(base.x) * 0.6);
+    const gripToolKey=handDriverRoot?.userData?.proceduralHandToolKey||c.def.weaponKey;
+    const gripScaler=window.HobunjiSpeciesPoseScale;
+    gripScaler?.sampleGripKeyframes?.(sampled,pose,SAP.STYLE_NEUTRAL_POSE[anim]||SAP.STYLE_NEUTRAL_POSE.thrust,
+      progress,wf,sf,hf,'attack',{toolKey:gripToolKey,context:'melee',sign:dirSign,power,
+        preserveNeutral:pose?.neutralMirrorSign!=null},c._gripKeyframeCache||={});
     const x = sampled.x, y = sampled.y, z = sampled.z;
     const pitchRad = sampled.pitchRad;
     const yawRad = sampled.yawRad;
@@ -3612,7 +3617,7 @@
       feetY + base.y + y,
       c.y / deps.TILE + vRZ * (handBaseX + x) + vFZ * z,
     );
-    scaleBanditToolPositionAroundCentroid(c, holder, vθ); // Finished raw pose is orbited around this avatar's visual centroid (per-axis in the pose's own frame).
+    scaleBanditToolPositionAroundCentroid(c, holder, vθ, sampled, gripToolKey); // Finished raw pose is orbited around this avatar's visual centroid (per-axis in the pose's own frame).
     holder.position.y -= sinkWorld; // The orbit above is measured from the unsunk floor; the whole weapon sinks with the body.
     if (c.avatarRef?.riderMount) { holder.scale.setScalar(1); applyRiderMount(c, holder); }
     if (resetAfterDraw) {
@@ -3621,7 +3626,7 @@
     }
   }
 
-  function scaleBanditToolPositionAroundCentroid(c, holder, poseYawRad = 0) {
+  function scaleBanditToolPositionAroundCentroid(c, holder, poseYawRad = 0, gripPose=null, gripToolKey=null) {
     const avatarRef = c?.avatarRef; // Holds the portrait-derived hand anchor and species/gender pose metadata.
     const group = avatarRef?.group; // Center-anchored bandit avatar used to derive the character floor.
     if (!holder || !group) return holder;
@@ -3642,6 +3647,7 @@
         cx: group.position.x, cy: floorY + Number(avatarRef?.poseCentroidY ?? group.userData?.poseCentroidY ?? poseModelHeight / 2), cz: group.position.z, floorY, baseY,
         speciesId, gender, modelHeight:poseModelHeight, rigScaleY,
         armLength, poseOrbitScale, yawRad: poseYawRad,
+        gripPose,gripToolKey,gripContext:'melee',
         orbitOffset: window.HobunjiCharacterSpine?.orbitOffsetWorld(avatarRef.spine, avatarRef.rigScale?.x, rigScaleY) || null, // Hunched enemies swing about their curled shoulders: down, forward and sideways.
       }, poseFrame);
     } else {
