@@ -16,13 +16,18 @@
   const unsafe = global.HobunjiOwnerStencilUnsafeRenderers ||= new WeakSet();
   const keys = ['stencilWrite','stencilWriteMask','stencilFunc','stencilRef','stencilFuncMask','stencilFail','stencilZFail','stencilZPass'];
   let pending = null; // Cleanup for the single synchronous native draw.
-  let depthAware = true; // Developer comparison switch (camera geometry lab); the game always uses depth-aware.
+  let depthAware = false; // Screen-space cut in the game; the camera geometry lab can switch the depth-aware clear on.
   let clothingThickness = 0.04; // Fraction of the owner's portrait height a wing fragment must sit in front of the plane to escape the mask.
   // Which worn art the mask is cut from. The game uses overwear only; the camera geometry lab can
   // switch to pauldrons only, or both, for comparison. A change re-bakes each owner's mask lazily.
-  const maskLayers = { overwear: true, pauldron: false };
+  // The game cuts it from pauldrons only, screen-space (no depth test, no gate); the lab compares the others.
+  const maskLayers = { overwear: false, pauldron: true };
+  // Pauldron mask source: 'worn' (only a worn pauldron), 'persist' (a stand-in pauldron's shape when none is
+  // worn: the wing still tucks under an invisible shoulder cap), 'mirror' (as persist, plus the same mask
+  // flipped over the other shoulder target, so both shoulders get one). `fallback` is the stand-in's cosmetic id.
+  const pauldronMask = { mode: 'worn', fallback: 'rounded_pauldron' };
   let maskLayersVersion = 0;
-  // Grip-depth gate (lab, off in the game for now): each mask layer only stamps while the hand's grip
+  // Grip-depth gate (lab option; off in the game): each mask layer only stamps while the hand's grip
   // lies at least `onAt` behind its solved shoulder target along the camera's depth axis (fractions of
   // portrait height; negative = the grip may already be that far in front). A poncho hides an arm reaching
   // back; a pauldron only covers the shoulder, so it can switch on with the grip further forward.
@@ -37,8 +42,16 @@
     return !!(worn(profile?.armCosmetic) || (profile?.torsoCosmetic?.slot !== 'torso' && worn(profile?.torsoCosmetic)));
   }
   // True when the selected mask layers have anything worn to cut with.
+  // The pauldron the mask is cut from: the worn one, else (persist/mirror) the stand-in from the cosmetics catalog.
+  function maskPauldron(profile){
+    if(worn(profile?.pauldron))return profile.pauldron;
+    if(pauldronMask.mode==='worn')return null;
+    const catalog=global.NpcAvatarPreview?.getCachedPortraitCosmetics?.()?.optionCache;
+    const standIn=catalog?.get?.(pauldronMask.fallback);
+    return standIn?.slot==='pauldron'&&worn(standIn)?standIn:null;
+  }
   function hasMaskArt(profile){
-    return !!((maskLayers.overwear && hasOverwear(profile)) || (maskLayers.pauldron && worn(profile?.pauldron)));
+    return !!((maskLayers.overwear && hasOverwear(profile)) || (maskLayers.pauldron && maskPauldron(profile)));
   }
   function create(THREE, root, profile){
     if(!root)return null;
@@ -126,6 +139,30 @@
       const release=new THREE.MeshBasicMaterial({...options,stencilZPass:THREE.ZeroStencilOp});
       return {texture,stamp,release};
     }
+    // The same mask flipped about a vertical axis (set per draw: mid-way between the two solved shoulder targets),
+    // so a one-shoulder pauldron's shape also covers the other shoulder.
+    function mirrorFace(base){
+      const texture=base.texture.clone();texture.wrapS=THREE.ClampToEdgeWrapping;texture.needsUpdate=true;
+      const stamp=base.stamp.clone(),release=base.release.clone();stamp.map=texture;release.map=texture;
+      return {texture,stamp,release,mirrorOf:base};
+    }
+    const mirrorShoulder={a:null,b:null,inv:null};
+    // Mesh-UV x of the axis between the two shoulder targets (0.5 = the portrait centre line when unknown).
+    function mirrorAxis(mesh){
+      const left=handBySide.left,right=handBySide.right;
+      const a=mirrorShoulder.a||(mirrorShoulder.a=new THREE.Vector3()),b=mirrorShoulder.b||(mirrorShoulder.b=new THREE.Vector3()),inv=mirrorShoulder.inv||(mirrorShoulder.inv=new THREE.Matrix4());
+      if(!left||!right||!left.shoulderWorld(a)||!right.shoulderWorld(b))return .5;
+      inv.copy(mesh.matrixWorld).invert();a.applyMatrix4(inv);b.applyMatrix4(inv);
+      const box=mesh.geometry.boundingBox||(mesh.geometry.computeBoundingBox(),mesh.geometry.boundingBox);
+      const width=box.max.x-box.min.x;
+      return width>1e-9?((a.x+b.x)/2-box.min.x)/width:.5;
+    }
+    function aimMirror(face,mesh){
+      const source=face.mirrorOf.texture,t=face.texture,axis=mirrorAxis(mesh);
+      // Source maps mesh u to texture u' = r·u + o; sampling the mirrored point 2·axis − u gives repeat −r, offset 2·axis·r + o.
+      t.repeat.set(-source.repeat.x,source.repeat.y);t.offset.set(2*axis*source.repeat.x+source.offset.x,source.offset.y);
+      t.updateMatrix?.();
+    }
     async function refresh(nextProfile){
       const token=++generation; // Unequip and disposal immediately invalidate a pending bake.
       releaseFaces();
@@ -137,9 +174,10 @@
         stats.status='unavailable';return false;
       }
       stats.status='baking';
+      const pauldronProfile=maskLayers.pauldron&&maskPauldron(nextProfile)?{...nextProfile,pauldron:maskPauldron(nextProfile)}:nextProfile;
       async function bake(view,layer){
         const canvas=global.document.createElement('canvas');canvas.width=source.width;canvas.height=source.height;
-        await preview.renderProfileToCanvas(canvas,nextProfile,{forceEyesOpen:true,onlyOverwear:true,portraitView:view,
+        await preview.renderProfileToCanvas(canvas,layer==='pauldron'?pauldronProfile:nextProfile,{forceEyesOpen:true,onlyOverwear:true,portraitView:view,
           overwearSkipBase:layer!=='overwear',overwearExtras:layer==='pauldron'?['pauldron']:[]});
         if(canvas.hobunjiOverwearOnly!==true)throw Error('overwear-only compositor unavailable'); // Never accidentally mask the entire body.
         return canvas;
@@ -150,10 +188,11 @@
         const [front,rear]=await Promise.all([bake('front',layer),explicitRear?bake('behind',layer):null]);
         if(disposed||token!==generation)return null;
         const out={front:makeFace(front,'front'),back:makeFace(rear?avatar.makeVariantCanvas(rear,{flipX:true}):front,'back')};
+        if(layer==='pauldron'&&pauldronMask.mode==='mirror')for(const side of ['front','back'])if(out[side])out[side+'Mirror']=mirrorFace(out[side]);
         return out.front||out.back?out:null;
       }
       try{
-        const layers=[maskLayers.overwear&&hasOverwear(nextProfile)?'overwear':null,maskLayers.pauldron&&worn(nextProfile?.pauldron)?'pauldron':null].filter(Boolean);
+        const layers=[maskLayers.overwear&&hasOverwear(nextProfile)?'overwear':null,maskLayers.pauldron&&maskPauldron(nextProfile)?'pauldron':null].filter(Boolean);
         const baked=await Promise.all(layers.map(bakeLayer));
         if(disposed||token!==generation){for(const set of baked)disposeLayer(set);return false;}
         faces={};layers.forEach((layer,i)=>{if(baked[i])faces[layer]=baked[i];});
@@ -179,8 +218,8 @@
           if(!side)continue; // Never stamp hats, other owners, or unrelated meshes.
           const groups=materials.length>1?mesh.geometry.groups.filter(group=>group.materialIndex===index):[null];
           for(const layer of layers){
-            const face=faces[layer]?.[side];
-            if(face)for(const group of groups)draws.push({mesh,group,face,source});
+            for(const face of [faces[layer]?.[side],faces[layer]?.[side+'Mirror']])
+              if(face)for(const group of groups)draws.push({mesh,group,face,source});
           }
         }
       }
@@ -209,6 +248,7 @@
       const attempted=[]; // Release every possibly submitted mask, including one whose driver threw.
       function submit(entry,release){
         const {mesh,group,face,source}=entry,mask=release?face.release:face.stamp;
+        if(face.mirrorOf&&!release)aimMirror(face,mesh); // Release reuses the stamp's transform.
         const skinning=!!(mesh.isSkinnedMesh&&mesh.geometry.attributes?.skinIndex&&source.skinning!==false);
         if(mask.skinning!==skinning){mask.skinning=skinning;mask.needsUpdate=true;}
         if(gpu)return renderer.drawObjectNow(mesh,mask,scene,camera,group)!==false;
@@ -255,6 +295,7 @@
       }catch(_){stats.failures++;finish();}
     }
     // Grip-depth gate. `hand` (from attach): {side, shoulderWorld(out), gripWorld(out)}, each filling a world Vector3.
+    const handBySide={left:null,right:null};
     const hands=new WeakMap(),gateShoulder={v:null},gateGrip={v:null},gateCamera={v:null};
     function gripDepth(mesh,camera){
       const hand=hands.get(mesh);
@@ -276,7 +317,7 @@
     }
     const installed=new WeakSet(); // Each replacement visual receives exactly one hook.
     function attach(mesh,hand){
-      if(hand?.side&&typeof hand.shoulderWorld==='function'&&typeof hand.gripWorld==='function')hands.set(mesh,hand);
+      if(hand?.side&&typeof hand.shoulderWorld==='function'&&typeof hand.gripWorld==='function'){hands.set(mesh,hand);handBySide[hand.side]=hand;}
       if(installed.has(mesh))return;installed.add(mesh);
       const before=mesh.onBeforeRender,after=mesh.onAfterRender;
       mesh.onBeforeRender=function(renderer,scene,camera,geometry,material,group){
@@ -304,5 +345,12 @@
       return {...gate};
     },
     getGripGate:()=>({...gate}),
+    // Lab comparison: {mode: 'worn'|'persist'|'mirror', fallback: cosmetic id}. Owners re-bake lazily.
+    setPauldronMask(next={}){
+      const mode=['worn','persist','mirror'].includes(next.mode)?next.mode:pauldronMask.mode,fallback=next.fallback?String(next.fallback):pauldronMask.fallback;
+      if(mode!==pauldronMask.mode||fallback!==pauldronMask.fallback){pauldronMask.mode=mode;pauldronMask.fallback=fallback;maskLayersVersion++;}
+      return {...pauldronMask};
+    },
+    getPauldronMask:()=>({...pauldronMask}),
     setClothingThickness(value){const n=Number(value);if(Number.isFinite(n))clothingThickness=Math.max(0,Math.min(.3,n));},getClothingThickness:()=>clothingThickness});
 })(window);

@@ -4,7 +4,7 @@ const sandbox={window:{}};
 vm.runInNewContext(fs.readFileSync('docs/tools/camera-geometry-lab/camera-geometry-lab.js','utf8'),sandbox);
 const {weights,blend,PRESETS,DEFAULT_PRESET}=sandbox.window.HobunjiCameraGeometryLab;
 assert.equal(DEFAULT_PRESET,'game');
-assert.equal(PRESETS.game.wing,false);assert.equal(PRESETS.game.depth,true);assert.equal(PRESETS.previous.wing,true);assert.equal(PRESETS.previous.depth,false);
+assert.equal(PRESETS.game.wing,false);assert.equal(PRESETS.game.depth,false);assert.equal(PRESETS.game.layers,'pauldron');assert.equal(PRESETS.game.gate,undefined,'no grip gate in the game');assert.equal(PRESETS.previousdepth.depth,true);assert.equal(PRESETS.previous.wing,true);assert.equal(PRESETS.previous.depth,false);
 assert.equal(PRESETS.stencil.geometry,false);assert.equal(PRESETS.stencil.mask,true);assert.equal(PRESETS.stencil.portrait,true);
 assert.equal(PRESETS.raw.mask,false);assert.equal(PRESETS.raw.portrait,false);
 assert.equal(PRESETS.game.geometry,true);assert(!PRESETS.fragment&&!PRESETS.contour&&!PRESETS.volumes&&!PRESETS.articulated);

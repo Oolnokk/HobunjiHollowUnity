@@ -19,6 +19,7 @@ Object.assign(ctx,{document:{createElement:canvas},
   NpcAvatarPreview:{renderProfileToCanvas(c){c.hobunjiOverwearOnly=true;return Promise.resolve();}}});
 vm.runInContext(fs.readFileSync('docs/js/overwear-hand-occlusion.js','utf8'),ctx);
 const M=ctx.HobunjiOverwearHandOcclusion;
+M.setMaskLayers({overwear:true,pauldron:false});M.setGripGate({enabled:false});M.setDepthAware(true); // The depth-aware overwear path (lab comparison since the game went pauldron-only, screen-space, grip-gated).
 const camera=new THREE.PerspectiveCamera(40,1,.01,100);
 const draws=[];
 const gl={renderBufferDirect(_camera,_scene,_geometry,material,object,group){draws.push({material,object,group});},
