@@ -390,7 +390,7 @@
   } catch (e) { /* storage blocked */ }
 
   global.HobunjiPortraitInflation = Object.freeze({
-    DEFAULTS, GLSL, attach, setParams, getParams: () => ({ ...params }), buildFields, depthFor,
+    DEFAULTS, GLSL, attach, setParams, getParams: () => ({ ...params }), isEnabled: () => params.enabled, buildFields, depthFor,
     offsetZ, addWorldOffset, stateKey, rowsFor, attachMaterial, planeSegments: () => (params.enabled ? 14 : 1), traceFor, noteTrace, setSpriteInflation, registerCosmeticJson, effective, isExpression,
     stateOf: material => stateByMaterial.get(material) || null,
     debug: () => ({ ...params, ...stats, overrides: overrides.size }),

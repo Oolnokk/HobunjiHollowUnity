@@ -20,6 +20,9 @@
   // cameraRelativeCreaturePerps).
   const CREATURE_PERP_DEAD_DEG = window.SCRATCHBONES_CONFIG?.game?.movement?.creaturePerpRotDeadzoneDeg ?? 27.5;
   const CREATURE_PERP_DEAD_RAD = CREATURE_PERP_DEAD_DEG * Math.PI / 180;
+  // Portrait inflation gives planes depth, so the edge-on dead zones can be half as wide while it is on (js/portrait-inflation.js).
+  const deadScale = () => (window.HobunjiPortraitInflation?.isEnabled?.() ? 0.5 : 1);
+  const perpDeadRad = () => PERP_DEAD_RAD * deadScale(), creaturePerpDeadRad = () => CREATURE_PERP_DEAD_RAD * deadScale();
   // Extra margin required to *exit* a dead zone once locked into it, on top of
   // the radius required to *enter* it. Without this, a rawTarget hovering right
   // at the dead zone's edge (e.g. from per-frame tracking noise while chasing a
@@ -339,7 +342,7 @@
   // *near* perp sits. Evaluating every perp every frame let that far-side
   // flip fire a spurious snapTo while the model was stably locked near
   // the near perp, producing rapid alternation between two rotations.
-  function perpClamp(state, rawTarget, perps, deadRad = PERP_DEAD_RAD) {
+  function perpClamp(state, rawTarget, perps, deadRad = perpDeadRad()) {
     perps = perspectivePerpsForState(state, perps);
     if (!state.perpSides) state.perpSides = perps.map(() => null);
     if (!state.locked) state.locked = perps.map(() => false);
@@ -424,7 +427,7 @@
   // perpClamp itself resolves a subject-specific world-to-camera bearing,
   // so NPCs, livestock, companions and combat creatures all share the same
   // perspective-aware screen-view deadzone behavior.
-  function clampedRotation(state, current, rawTarget, perps, lerp = 0.15, deadRad = PERP_DEAD_RAD) {
+  function clampedRotation(state, current, rawTarget, perps, lerp = 0.15, deadRad = perpDeadRad()) {
     const { effectiveTarget, snapTo } = perpClamp(state, rawTarget, perps, deadRad);
     if (snapTo !== null || lerp >= 1) return effectiveTarget;
     return current + deps.angleDiff(effectiveTarget, current) * Math.max(0, lerp);
@@ -571,7 +574,7 @@
     let localYaw = deps.angleDiff(result.effectiveTarget, parentYaw); // Prefer the clamped edge that is physically reachable by the neck.
     if (Math.abs(localYaw) > maxYaw) {
       const nearest = perps[state.lastNearestPerpIndex]; // The opposite edge may fit the physical neck limit when the preferred edge cannot.
-      const other = deps.angleDiff(nearest - state.perpSides[state.lastNearestPerpIndex] * PERP_DEAD_RAD, parentYaw);
+      const other = deps.angleDiff(nearest - state.perpSides[state.lastNearestPerpIndex] * perpDeadRad(), parentYaw);
       if (Math.abs(other) <= maxYaw) localYaw = other;
     }
     const renderedYaw = Math.max(-maxYaw, Math.min(maxYaw, localYaw)); // Physical limits win if neither deadzone edge is reachable.
@@ -604,10 +607,10 @@
     setCorrectivePriority,
     getCorrectivePriority: () => correctivePriority.slice(),
     resolveCorrectiveDirection,
-    PERP_DEAD_RAD,
+    get PERP_DEAD_RAD() { return perpDeadRad(); },
     PERP_CENTER_HYSTERESIS_RAD,
     PERP_DEAD_HYSTERESIS_RAD,
-    CREATURE_PERP_DEAD_RAD,
+    get CREATURE_PERP_DEAD_RAD() { return creaturePerpDeadRad(); },
     CREATURE_PLANE_ROT_MODE,
   };
 })();
