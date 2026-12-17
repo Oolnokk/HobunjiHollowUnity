@@ -54,7 +54,7 @@
     try { sig = JSON.stringify(profile) + '|' + (options?.portraitView || ''); } catch (e) { return null; }
     const prev = traces.get(canvas);
     if (prev && prev.sig === sig && prev.trace.width === canvas.width && prev.trace.height === canvas.height) return null; // Same outfit: keep its owners.
-    const trace = { width: canvas.width, height: canvas.height, keys: [], kinds: [], owner: new Int32Array(canvas.width * canvas.height), ready: false };
+    const trace = { width: canvas.width, height: canvas.height, keys: [], kinds: [], roles: [], owner: new Int32Array(canvas.width * canvas.height), ready: false };
     traces.set(canvas, { sig, trace, rev: 0, pending: true });
     return trace;
   }
@@ -107,8 +107,10 @@
   // Effective (amp multiplier, seam level, falloff multiplier, add) for one sprite. Body sprites (kind 'flat' in the trace:
   // skin, face, hair, appearance cosmetics) inflate AS ONE with the shared uniform settings; clothing-like sprites
   // ('inflate') use their own mode and multipliers.
-  function effective(key, kind) {
-    const ov = key ? overrideFor(key) : null, add = ov ? ov.add : 0;
+  // Standard additive inflation (percent of portrait height) for hair and beard sprites, by the role the compositor draws them in.
+  const ROLE_ADD = { facialHair: 0.25, sideHair: 0.25, frontHair: 0.15, backHair: 0.15 };
+  function effective(key, kind, role) {
+    const ov = key ? overrideFor(key) : null, add = ov ? ov.add : (ROLE_ADD[role] || 0);
     if (kind !== 'inflate') return { scale: params.scale, seam: params.seamLevel, falloff: params.falloffScale, add };
     if (ov && ov.mode === 'flat') return { scale: 0, seam: 1, falloff: 1, add };
     return { scale: ov ? ov.scale : 1, seam: ov ? ov.seam : 1, falloff: ov ? ov.falloff : 1, add };
@@ -171,7 +173,7 @@
   function rowsFor(state) {
     const rows = new Float32Array(256 * 4), base = state.side ? params.rear : params.front;
     for (let id = 0; id < 256; id++) {
-      const traced = id > 0 && id <= state.keys.length, k = traced ? state.keys[id - 1] : (state.defaultKey || null), e = effective(k, traced ? state.kinds[id - 1] : (state.defaultKind || 'flat')); // Untraced pixels (pants, animal cards) use the owner's default.
+      const traced = id > 0 && id <= state.keys.length, k = traced ? state.keys[id - 1] : (state.defaultKey || null), e = effective(k, traced ? state.kinds[id - 1] : (state.defaultKind || 'flat'), traced && state.roles ? state.roles[id - 1] : null); // Untraced pixels (pants, animal cards) use the owner's default.
       rows[id * 4] = state.height * (base * e.scale * (state.card ? params.cardScale : 1) + e.add); // `add` is authored per sprite and is never multiplied.
       rows[id * 4 + 1] = params.quilt ? clamp(params.seam * e.seam, 0, 1) : 1;
       rows[id * 4 + 2] = Math.max(1, params.falloff * e.falloff * state.imgH / 200);
@@ -200,7 +202,7 @@
         return id > 0 && expr[id - 1];
       };
     }
-    state.keys = tr ? tr.keys.slice() : []; state.kinds = tr ? tr.kinds.slice() : []; state.imgH = h;
+    state.keys = tr ? tr.keys.slice() : []; state.kinds = tr ? tr.kinds.slice() : []; state.roles = tr && tr.roles ? tr.roles.slice() : []; state.imgH = h;
     const fields = buildFields(px.data, w, h, veto), { sil, ink, stride } = fields, rows = rowsFor(state);
     const sign = state.sign ?? (state.side ? -1 : 1), out = state.baked || new Uint16Array(BAKE * BAKE * 4), depth = state.depth || new Float32Array(BAKE * BAKE);
     const half = THREE.DataUtils.toHalfFloat, one = half(1);

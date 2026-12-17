@@ -2070,16 +2070,17 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   const spriteTrace = renderOptions?.spriteTrace || window.HobunjiPortraitInflation?.traceFor?.(canvas, profile, renderOptions); // Inflation asks for owners on appearance bakes only (js/portrait-inflation.js).
   const traceActive = !!spriteTrace && spriteTrace.width === canvas.width && spriteTrace.height === canvas.height
     && spriteTrace.owner?.length === canvas.width * canvas.height && Array.isArray(spriteTrace.keys);
-  if (traceActive) { spriteTrace.ready = false; spriteTrace.owner.fill(0); spriteTrace.keys.length = 0; spriteTrace.kinds = []; }
+  if (traceActive) { spriteTrace.ready = false; spriteTrace.owner.fill(0); spriteTrace.keys.length = 0; spriteTrace.kinds = []; spriteTrace.roles = []; }
   let tracePrev = null;
   const traceSnapshot = () => ctx.getImageData(0, 0, canvas.width, canvas.height).data;
   const traceResync = () => { if (traceActive) tracePrev = traceSnapshot(); };
-  const traceMark = (label, destination = ctx, kind = null) => {
+  const traceMark = (label, destination = ctx, kind = null, role = null) => {
     if (!traceActive || destination !== ctx) return;
     const now = traceSnapshot(), prev = tracePrev || new Uint8ClampedArray(now.length);
     const key = String(label || '(other)').split('|')[0];
     let id = spriteTrace.keys.indexOf(key) + 1;
     if (!id) id = spriteTrace.keys.push(key);
+    if (role) (spriteTrace.roles || (spriteTrace.roles = []))[id - 1] = role; // Hair/beard role: standard additive inflation (js/portrait-inflation.js).
     if (kind) spriteTrace.kinds[id - 1] = kind; // 'inflate' | 'flat'; a bare draw defaults to flat.
     else if (!spriteTrace.kinds[id - 1]) spriteTrace.kinds[id - 1] = 'flat';
     const owner = spriteTrace.owner;
@@ -2094,6 +2095,11 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   // appearance cosmetics stay flat. (The lab can flip any sprite.)
   const traceKindOf = entry => [sideLeftLayers, rightSideHairLayers, torsoClothingLayers, overwearLayers, hoodLayers,
     hoodBackLayers, pauldronLayers, hatUnderLayers, hatOverLayers].some(list => Array.isArray(list) && list.includes(entry)) ? 'inflate' : 'flat';
+
+  const traceRoleOf = entry => facialHairLayers.includes(entry) ? 'facialHair'
+    : (sideLeftLayers.includes(entry) || rightSideHairLayers.includes(entry)) ? 'sideHair'
+    : frontHairLayers.includes(entry) ? 'frontHair'
+    : (preBackLayers.includes(entry) && entry.group && entry.group === hairBack) ? 'backHair' : null;
 
   // Draws a single image with emote deformation if active, else plain.
   const drawLayerWithEmote = (img, xform, tint, alpha = 1, sourceKey, destination = ctx, tintResolver = imageForTint) => {
@@ -2154,7 +2160,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
           destination.shadowBlur = Number(glow.blur) || 3;
           draw(img, tint, sourceKey);
           destination.restore();
-          traceMark(layer.url, destination, traceActive ? traceKindOf(entry) : null);
+          traceMark(layer.url, destination, traceActive ? traceKindOf(entry) : null, traceActive ? traceRoleOf(entry) : null);
           const xf = resolveXform(layer);
           const h = PORTRAIT_L * xf.sy;
           const w = img.width / img.height * PORTRAIT_L * Math.abs(xf.sx);
@@ -2169,7 +2175,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
       }
     }
     draw(img, tint, sourceKey);
-    traceMark(layer.url, destination, traceActive ? traceKindOf(entry) : null);
+    traceMark(layer.url, destination, traceActive ? traceKindOf(entry) : null, traceActive ? traceRoleOf(entry) : null);
   };
 
   // Draws a list of layers with emote deformation applied to each (head, hair, eyes, hat, etc.).
@@ -2495,7 +2501,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   const drawNegotiatedBeard = () => {
     if (!negotiatedBeard) return drawEmoteLayers(facialHairLayers);
     ctx.drawImage(negotiatedBeard,0,0,PORTRAIT_CW,PORTRAIT_CH);
-    traceMark('(facial hair)');
+    traceMark('(facial hair)', ctx, null, 'facialHair');
   };
   const _beardBelowHead = _BEARD_BELOW_HEAD_SPECIES.has(String(speciesId || '').toLowerCase().replace(/_/g, '-'));
   drawEmoteLayers(sideLeftLayers);

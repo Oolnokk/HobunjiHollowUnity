@@ -93,6 +93,13 @@ assert.equal(I.registerCosmeticJson({ slot: 'pants', parts: { legs: { layers: { 
 assert.equal(I.effective('p_front.png', 'inflate').add, 0.25);
 assert.equal(I.registerCosmeticJson({ slot: 'torso', parts: { torso: { layers: { front: { image: { url: './x/t_front.png' } } } } } }), 1);
 assert.equal(I.effective('t_front.png', 'inflate').add, 0.1, 'torso clothing 10%');
+assert.equal(I.effective('beard_x.png', 'flat', 'facialHair').add, 0.25, 'facial hair 25%');
+assert.equal(I.effective('braid_x.png', 'inflate', 'sideHair').add, 0.25, 'side hair 25%');
+assert.equal(I.effective('fringe_x.png', 'flat', 'frontHair').add, 0.15, 'front hair 15%');
+assert.equal(I.effective('ponytail_x.png', 'flat', 'backHair').add, 0.15, 'back hair 15%');
+I.setSpriteInflation('beard_x', { mode: 'flat', add: 0.1 });
+assert.equal(I.effective('beard_x.png', 'flat', 'facialHair').add, 0.1, 'item data overrides the role default');
+assert.equal(I.effective('anything.png', 'flat', null).add, 0);
 console.log('portrait inflation: item data registration passed');
 
 // Samplers: the CPU surface copy answers hand/pet/seated queries with the depth the vertex shader draws.
