@@ -32,6 +32,7 @@
   // Lab "uniform" source defaults (Whole-body settings): amount = front*scale of portrait height.
   const DEFAULTS = Object.freeze({
     enabled: false, front: 0.1, rear: 0.1, scale: 3, seam: 0.2, seamLevel: 1, falloff: 40, falloffScale: 3, quilt: true,
+    shade: 0.5, // Fake shading from the baked depth: darkens creases and faces turned from the light, lightens faces turned to it (0 = off).
     cardScale: 4, // Animal cards: their outlined cells are small next to the image-height falloff, so the same settings rise about 4x less than on a humanoid portrait (measured, docs/architecture/portrait-inflation.md).
   });
   const params = { ...DEFAULTS };
@@ -222,8 +223,27 @@
       const k = id * 4, d = sign * depthFor(at(sil, x, y), at(ink, x, y), [rows[k], rows[k + 1], rows[k + 2]]), i = r * BAKE + c;
       depth[i] = d; out[i * 4] = half(d); out[i * 4 + 3] = one;
     }
+    shadeInto(out, depth, state, w / h, ((found && found.flip) || state.side) ? -1 : 1, half);
     state.baked = out; state.depth = depth; state.fields = null;
     return true;
+  }
+  // Fake shading from the baked depth, stored in the G channel: a light from the upper left front, plus darkening in dips
+  // (depth below its neighbourhood average: seams, creases, where cloth overlaps). The fragment shader multiplies colour by 1 + G.
+  const LIGHT = (() => { const x = -0.5, y = 0.6, z = 0.7, l = Math.hypot(x, y, z); return [x / l, y / l, z / l]; })();
+  function shadeInto(out, depth, state, aspect, mirror, half) {
+    const N = BAKE, strength = params.shade, outward = new Float32Array(N * N), blur = new Float32Array(N * N), tmp = new Float32Array(N * N);
+    const sign = state.sign ?? (state.side ? -1 : 1), H = state.height || 1, tx = H * aspect / N, ty = H / N, R = 5;
+    for (let i = 0; i < N * N; i++) outward[i] = depth[i] * sign;
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) { let a = 0, n = 0; for (let k = -R; k <= R; k++) { const cc = c + k; if (cc >= 0 && cc < N) { a += outward[r * N + cc]; n++; } } tmp[r * N + c] = a / n; }
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) { let a = 0, n = 0; for (let k = -R; k <= R; k++) { const rr = r + k; if (rr >= 0 && rr < N) { a += tmp[rr * N + c]; n++; } } blur[r * N + c] = a / n; }
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+      const i = r * N + c, l = outward[r * N + Math.max(0, c - 1)], rt = outward[r * N + Math.min(N - 1, c + 1)], dn = outward[Math.max(0, r - 1) * N + c], up = outward[Math.min(N - 1, r + 1) * N + c];
+      const gx = mirror * (rt - l) / (2 * tx), gy = (up - dn) / (2 * ty), inv = 1 / Math.hypot(gx, gy, 1);
+      const lam = (-gx * LIGHT[0] - gy * LIGHT[1] + LIGHT[2]) * inv - LIGHT[2];
+      const cav = Math.min(1, Math.max(0, (blur[i] - outward[i]) / (0.015 * H)));
+      const g = strength * (Math.max(-0.6, Math.min(0.6, 5 * lam)) - 0.7 * cav);
+      out[i * 4 + 1] = half(g);
+    }
   }
   // Brings a material's baked depth up to date (appearance, trace, settings, on/off) and returns the texture to bind.
   function refresh(THREE, material, state) {
@@ -301,6 +321,11 @@
   }
 
   const GLSL = 'uniform sampler2D hobunjiInflateTex;';
+  const FRAG_SHADE = '#ifdef USE_MAP\n\tdiffuseColor.rgb *= 1.0 + texture2D( hobunjiInflateTex, vMapUv ).g; // Inflation shading, baked (js/portrait-inflation.js).\n#endif\n';
+  function injectFragment(source) {
+    const anchor = '#include <alphatest_fragment>';
+    return source && source.includes(anchor) ? 'uniform sampler2D hobunjiInflateTex;\n' + source.replace(anchor, FRAG_SHADE + anchor) : null;
+  }
 
   function injectVertex(source, early) {
     // Raw source still has unresolved #include chunks, so the map's transformed uv (r187 `vMapUv`) is chosen by the preprocessor.
@@ -328,10 +353,12 @@
       const owner = this, next = injectVertex(shader.vertexShader, state.early);
       if (!next) return;
       shader.vertexShader = next;
+      const frag = injectFragment(shader.fragmentShader);
+      if (frag) shader.fragmentShader = frag;
       shader.uniforms.hobunjiInflateTex = { get value() { const s = stateByMaterial.get(owner); return s ? refresh(THREE, owner, s) : null; } };
     };
     const previousKey = material.customProgramCacheKey;
-    material.customProgramCacheKey = function inflationKey() { return 'hobunji-inflation3|' + (previousKey ? previousKey.call(this) : ''); };
+    material.customProgramCacheKey = function inflationKey() { return 'hobunji-inflation4|' + (previousKey ? previousKey.call(this) : ''); };
     const baseClone = material.clone; // Clones (fades, depth occluders) keep the patch and get their own state.
     if (typeof baseClone === 'function') material.clone = function inflationClone() {
       const copy = patchMaterial(THREE, baseClone.call(this), state), s = stateByMaterial.get(this);
@@ -347,6 +374,11 @@
       const tex = ports.textureFromDrawn(({ material: m }) => { const s = stateOfDrawn(m); return s ? refresh(THREE, m, s) : null; });
       material.positionNode = rest.add(vec3(0, 0, tex.sample(ports.drawnMapUv()).level(0).r));
       material.hobunjiNodePort = true;
+      if (!material.outputNode) { // Baked shading as the output node: nodes attached here keep receiving texture updates (extend()ed ones froze).
+        const { diffuseColor, vec4, float } = THREE.TSL;
+        const shadeTex = ports.textureFromDrawn(({ material: m }) => { const s = stateOfDrawn(m); return s ? refresh(THREE, m, s) : null; });
+        material.outputNode = vec4(diffuseColor.rgb.mul(float(1).add(shadeTex.sample(ports.drawnMapUv()).level(0).g)), diffuseColor.a);
+      }
     }
     material.needsUpdate = true;
     return material;
@@ -377,7 +409,7 @@
   }
   function setParams(next = {}) {
     if ('enabled' in next) params.enabled = next.enabled === true;
-    for (const [key, lo, hi] of [['front', 0, 0.35], ['rear', 0, 0.35], ['scale', 0, 3], ['seam', 0, 1], ['seamLevel', 0, 2], ['falloff', 2, 80], ['falloffScale', 0.25, 3], ['cardScale', 0, 12]]) {
+    for (const [key, lo, hi] of [['front', 0, 0.35], ['rear', 0, 0.35], ['scale', 0, 3], ['seam', 0, 1], ['seamLevel', 0, 2], ['falloff', 2, 80], ['falloffScale', 0.25, 3], ['cardScale', 0, 12], ['shade', 0, 1.5]]) {
       if (Number.isFinite(Number(next[key]))) params[key] = clamp(Number(next[key]), lo, hi);
     }
     if ('quilt' in next) params.quilt = next.quilt !== false;

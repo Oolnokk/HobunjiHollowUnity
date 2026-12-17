@@ -339,3 +339,13 @@ Not done yet: WebGPU path untested (TSL port written for portraits and cards; th
 Open the game with `?portraitInflation=1&inflationProbe=1` (or call `HobunjiInflationProbe.show()`). After ~6 s a box at the bottom left
 shows PASS / FAIL / ERROR, the renderer class, the backend (`WebGPU` or `WebGL2 (fallback)`) and the pixel counts of a test card drawn
 plain vs with inflation attached (PASS = at least 15% more pixels). It is the check to run on a real WebGPU device or a phone.
+
+### 6e. Baked shading
+
+The bake's G channel holds a shade value: a light from the upper left front (lambert on the depth gradient, 0 on flat areas) minus a cavity
+term (depth below its neighbourhood average: seams, creases, overlaps). The fragment shader multiplies the colour by `1 + G`
+(`params.shade`, default 0.5, 0 = off, up to 1.5; part of the same re-bake, no extra per-frame CPU). GLSL: after `map_fragment`'s
+neighbour `alphatest_fragment`; TSL: the material's `outputNode` (`diffuseColor.rgb * (1 + G)`), set before the build like the
+`positionNode` because `ports.extend` nodes do not receive texture updates. Verified in the lab (shade 0/0.5/1 at an oblique view) and on
+the test card on both renderers (mean luminance 230 flat to 199 at shade 1.5, toggling both ways). Side effect: the TSL path no longer
+applies fog on inflated sprites.
