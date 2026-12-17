@@ -100,7 +100,7 @@ console.log('portrait inflation: item data registration passed');
   assert.equal(J.offsetZ(mesh, 0, 0), 0, 'before the first draw there is no surface');
   const shader = { vertexShader: '#include <begin_vertex>\n#include <skinning_vertex>\n#include <project_vertex>', uniforms: {} };
   mat.onBeforeCompile(shader);
-  assert.ok(shader.vertexShader.includes('hobunjiInflateZ( vMapUv )'));
+  assert.ok(shader.vertexShader.includes('texture2D( hobunjiInflateTex, vMapUv )'));
   void shader.uniforms.hobunjiInflateTex.value; // The first draw builds the textures (refresh).
   const centre = J.offsetZ(mesh, 0, 0), edge = J.offsetZ(mesh, 0.46, 0), outside = J.offsetZ(mesh, 0.62, 0);
   const p = J.getParams(), fall = p.falloff * p.falloffScale * H / 200; // Body sprite: shared uniform settings.

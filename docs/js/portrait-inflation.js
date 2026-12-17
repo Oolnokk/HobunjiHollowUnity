@@ -136,15 +136,6 @@
     chamfer(ink, width, height, stride);
     return { sil, ink, stride, rows, width, height, count };
   }
-  function toTextureData(THREE, fields) {
-    const { sil, ink, stride, rows } = fields, half = THREE.DataUtils.toHalfFloat, out = new Uint16Array(stride * rows * 4), one = half(1);
-    for (let i = 0; i < stride * rows; i++) {
-      out[i * 4] = half(Math.min(sil[i], 60000));
-      out[i * 4 + 1] = half(Math.min(ink[i], 60000));
-      out[i * 4 + 3] = one;
-    }
-    return out;
-  }
   function readPixels(source) {
     const w = source.naturalWidth || source.videoWidth || source.width, h = source.naturalHeight || source.videoHeight || source.height;
     if (!(w > 0 && h > 0)) return null;
@@ -165,63 +156,6 @@
     if (!entry || entry.pending || !entry.trace.ready) return null;
     return { entry, flip: !!image.hobunjiTraceFlip };
   }
-  // Nearest-neighbour owner id per padded texel (guard band copies the edge).
-  function idTextureData(owner, ow, oh, flip, w, h) {
-    const stride = w + 2, rows = h + 2, out = new Uint8Array(stride * rows * 4);
-    for (let y = 0; y < rows; y++) for (let x = 0; x < stride; x++) {
-      const px = Math.min(w - 1, Math.max(0, x - 1)), py = Math.min(h - 1, Math.max(0, y - 1));
-      let sx = Math.min(ow - 1, Math.floor((px + 0.5) * ow / w)); if (flip) sx = ow - 1 - sx;
-      const sy = Math.min(oh - 1, Math.floor((py + 0.5) * oh / h));
-      out[(y * stride + x) * 4] = Math.min(255, owner[sy * ow + sx]);
-    }
-    return out;
-  }
-
-  // Rebuilds a material's height + owner textures when its appearance changed (new trace, new size), NOT on every
-  // texture upload: blinks, mouth shapes and breathing re-upload the map several times a second.
-  function refresh(THREE, material, state) {
-    const map = material.map;
-    if (!map?.image) return state.texture;
-    const found = traceOfMap(map.image), image = map.image;
-    const traceKey = found ? found.entry.rev : -1, sizeKey = image.width + 'x' + image.height;
-    if (state.texture && state.traceKey === traceKey && state.sizeKey === sizeKey && state.mapImage === image) return state.texture;
-    const px = readPixels(image);
-    if (!px) return state.texture;
-    const t0 = performance.now(), w = px.width, h = px.height;
-    let veto = image.hobunjiSilhouetteOnly ? true : null, owner = null, tr = null;
-    if (found) {
-      tr = found.entry.trace;
-      const ow = tr.width, oh = tr.height, flip = found.flip, keys = tr.keys;
-      const expr = keys.map(isExpression);
-      if (expr.some(Boolean)) veto = i => {
-        const x = i % w, y = (i - x) / w;
-        let sx = Math.min(ow - 1, Math.floor((x + 0.5) * ow / w)); if (flip) sx = ow - 1 - sx;
-        const id = tr.owner[Math.min(oh - 1, Math.floor((y + 0.5) * oh / h)) * ow + sx];
-        return id > 0 && expr[id - 1];
-      };
-      owner = idTextureData(tr.owner, ow, oh, flip, w, h);
-    }
-    const fields = buildFields(px.data, w, h, veto);
-    const data = toTextureData(THREE, fields);
-    state.texture?.dispose(); state.ids?.dispose();
-    const texture = new THREE.DataTexture(data, fields.stride, fields.rows, THREE.RGBAFormat, THREE.HalfFloatType);
-    texture.minFilter = texture.magFilter = THREE.LinearFilter;
-    texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping;
-    texture.generateMipmaps = false;
-    texture.needsUpdate = true;
-    const ids = new THREE.DataTexture(owner || new Uint8Array(fields.stride * fields.rows * 4), fields.stride, fields.rows, THREE.RGBAFormat, THREE.UnsignedByteType);
-    ids.minFilter = ids.magFilter = THREE.NearestFilter;
-    ids.generateMipmaps = false;
-    ids.needsUpdate = true;
-    if (state.sample) { state.fields = fields; state.idArr = owner; state.grid = null; } // CPU twin for hand/pet/seated samplers.
-    Object.assign(state, { texture, ids, traceKey, sizeKey, mapImage: image, imgW: w, imgH: h, keys: tr ? tr.keys.slice() : [], kinds: tr ? tr.kinds.slice() : [], tableKey: '' });
-    stats.builds++;
-    if (!found) stats.untraced++;
-    stats.lastBuildMs = performance.now() - t0;
-    stats.lastBuildPixels = w * h;
-    stats.totalBuildMs += stats.lastBuildMs;
-    return texture;
-  }
   // 256 rows of (amount, seam level, falloff px, 0) for a face under the current settings; shared by the GPU table and the CPU twin.
   function rowsFor(state) {
     const rows = new Float32Array(256 * 4), base = state.side ? params.rear : params.front;
@@ -233,32 +167,85 @@
     }
     return rows;
   }
-  // --- CPU twin for samplers (hand shoulders, shoulder pets, seated geometry, wing mask) -----------------
-  // A 32x32 copy of the surface depth per face, built lazily from the fields the bake already holds: no GPU readback.
-  const GRID = 32;
-  function surfaceGrid(state) {
-    const key = [paramsRev, overrideRev, state.traceKey].join('|');
-    if (state.grid && state.gridKey === key) return state.grid;
-    const f = state.fields; if (!f) return null;
-    const rows = rowsFor(state), grid = state.grid && state.grid.length === GRID * GRID ? state.grid : new Float32Array(GRID * GRID), { sil, ink, stride, width, height } = f;
-    const at = (arr, x, y) => { // Bilinear in padded-grid index space: identical to the vertex shader's hardware filter.
-      const gx = clamp(x, 0, width + 1), gy = clamp(y, 0, height + 1), x0 = Math.floor(gx), y0 = Math.floor(gy), x1 = Math.min(width + 1, x0 + 1), y1 = Math.min(height + 1, y0 + 1), a = gx - x0, b = gy - y0;
+  // --- Baked depth (once per appearance, again when settings change) --------------------------------------
+  // The vertex shader does ONE fetch: the signed bind-space depth at the vertex's map uv. Everything else (silhouette and ink
+  // distance, per-sprite settings, sign, enable) is folded in on the CPU when the appearance or a setting changes, so no
+  // per-draw uniform ever changes (WebGPURenderer's WebGL2 backend dropped per-draw uniform changes after the first frame)
+  // and the same texture serves the GLSL path, the TSL path and the CPU samplers.
+  const BAKE = 128;
+  const halfToFloat = h => { const e = (h >> 10) & 31, m = h & 1023, sgn = h & 0x8000 ? -1 : 1; return e === 0 ? sgn * m * 5.960464477539063e-8 : e === 31 ? sgn * Infinity : sgn * Math.pow(2, e - 15) * (1 + m / 1024); };
+  function bake(THREE, material, state, image, found) {
+    const px = readPixels(image);
+    if (!px) return false;
+    const w = px.width, h = px.height;
+    let veto = image.hobunjiSilhouetteOnly ? true : null, tr = null, flip = false;
+    if (found) {
+      tr = found.entry.trace; flip = found.flip;
+      const ow = tr.width, oh = tr.height, expr = tr.keys.map(isExpression);
+      if (expr.some(Boolean)) veto = i => {
+        const x = i % w, y = (i - x) / w;
+        let sx = Math.min(ow - 1, Math.floor((x + 0.5) * ow / w)); if (flip) sx = ow - 1 - sx;
+        const id = tr.owner[Math.min(oh - 1, Math.floor((y + 0.5) * oh / h)) * ow + sx];
+        return id > 0 && expr[id - 1];
+      };
+    }
+    state.keys = tr ? tr.keys.slice() : []; state.kinds = tr ? tr.kinds.slice() : []; state.imgH = h;
+    const fields = buildFields(px.data, w, h, veto), { sil, ink, stride } = fields, rows = rowsFor(state);
+    const sign = state.sign ?? (state.side ? -1 : 1), out = state.baked || new Uint16Array(BAKE * BAKE * 4), depth = state.depth || new Float32Array(BAKE * BAKE);
+    const half = THREE.DataUtils.toHalfFloat, one = half(1);
+    const at = (arr, x, y) => { // Bilinear in padded-grid index space.
+      const gx = clamp(x, 0, w + 1), gy = clamp(y, 0, h + 1), x0 = Math.floor(gx), y0 = Math.floor(gy), x1 = Math.min(w + 1, x0 + 1), y1 = Math.min(h + 1, y0 + 1), a = gx - x0, b = gy - y0;
       return (arr[y0 * stride + x0] * (1 - a) + arr[y0 * stride + x1] * a) * (1 - b) + (arr[y1 * stride + x0] * (1 - a) + arr[y1 * stride + x1] * a) * b;
     };
-    for (let j = 0; j < GRID; j++) for (let i = 0; i < GRID; i++) {
-      const x = (i + 0.5) / GRID * width + 0.5, y = (j + 0.5) / GRID * height + 0.5; // y from the top of the picture.
-      const id = state.idArr ? state.idArr[(Math.round(clamp(y, 0, height + 1)) * stride + Math.round(clamp(x, 0, width + 1))) * 4] : 0, r = id * 4;
-      grid[j * GRID + i] = depthFor(at(sil, x, y), at(ink, x, y), [rows[r], rows[r + 1], rows[r + 2]]);
+    const ow = tr ? tr.width : 0, oh = tr ? tr.height : 0;
+    for (let r = 0; r < BAKE; r++) for (let c = 0; c < BAKE; c++) {
+      const x = (c + 0.5) / BAKE * w + 0.5, y = (1 - (r + 0.5) / BAKE) * h + 0.5; // Padded index space, y from the top of the picture.
+      let id = 0;
+      if (tr) { // Nearest owner at the source pixel (padded index -> pixel), mirrored for the rear card.
+        let sx = Math.min(w - 1, Math.max(0, Math.round(x - 1))), sy = Math.min(h - 1, Math.max(0, Math.round(y - 1)));
+        sx = Math.min(ow - 1, Math.floor((sx + 0.5) * ow / w)); if (flip) sx = ow - 1 - sx;
+        id = Math.min(255, tr.owner[Math.min(oh - 1, Math.floor((sy + 0.5) * oh / h)) * ow + sx]);
+      }
+      const k = id * 4, d = sign * depthFor(at(sil, x, y), at(ink, x, y), [rows[k], rows[k + 1], rows[k + 2]]), i = r * BAKE + c;
+      depth[i] = d; out[i * 4] = half(d); out[i * 4 + 3] = one;
     }
-    state.grid = grid; state.gridKey = key;
-    return grid;
+    state.baked = out; state.depth = depth; state.fields = null;
+    return true;
   }
-  function gridDepth(grid, u, v) { // u, v in texture coordinates (v up), bilinear between cell centres.
-    const gx = clamp(u * GRID - 0.5, 0, GRID - 1), gy = clamp((1 - v) * GRID - 0.5, 0, GRID - 1), x0 = Math.floor(gx), y0 = Math.floor(gy), x1 = Math.min(GRID - 1, x0 + 1), y1 = Math.min(GRID - 1, y0 + 1), a = gx - x0, b = gy - y0;
-    return (grid[y0 * GRID + x0] * (1 - a) + grid[y0 * GRID + x1] * a) * (1 - b) + (grid[y1 * GRID + x0] * (1 - a) + grid[y1 * GRID + x1] * a) * b;
+  // Brings a material's baked depth up to date (appearance, trace, settings, on/off) and returns the texture to bind.
+  function refresh(THREE, material, state) {
+    if (!state.texture) { // One DataTexture per material, updated in place: a re-bound texture object was not picked up under WebGPURenderer.
+      const data = new Uint16Array(BAKE * BAKE * 4), t = new THREE.DataTexture(data, BAKE, BAKE, THREE.RGBAFormat, THREE.HalfFloatType);
+      t.minFilter = t.magFilter = THREE.LinearFilter; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.generateMipmaps = false; t.needsUpdate = true;
+      state.texture = t; state.bakeKey = null;
+    }
+    const map = material.map, image = map && map.image;
+    const found = image ? traceOfMap(image) : null;
+    const on = params.enabled && !!image && image.width > 0;
+    const key = on ? ['on', paramsRev, overrideRev, found ? found.entry.rev : -1, image.width + 'x' + image.height, state.card ? 1 : 0].join('|') : 'off';
+    if (state.bakeKey === key && (!on || state.mapImage === image)) return state.texture;
+    const t0 = performance.now();
+    if (!on) { state.baked = new Uint16Array(BAKE * BAKE * 4); state.depth = null; state.texture.image.data.set(state.baked); }
+    else {
+      if (!bake(THREE, material, state, image, found)) return state.texture;
+      state.texture.image.data.set(state.baked);
+      stats.builds++;
+      if (!found) stats.untraced++;
+      stats.lastBuildMs = performance.now() - t0; stats.lastBuildPixels = image.width * image.height; stats.totalBuildMs += stats.lastBuildMs;
+      state.mapImage = image; state.traceKey = found ? found.entry.rev : -1;
+    }
+    state.texture.needsUpdate = true;
+    state.bakeKey = key;
+    return state.texture;
   }
-  // Depth offset (bind-space z, signed for the camera-facing side) at a bind-space point (x, y) of a portrait mesh.
-  // Same contract as HobunjiPortraitTorsoWrap.offsetZ; 0 until the face has been drawn once or while off.
+
+  // --- CPU twin for samplers (hand shoulders, shoulder pets, seated geometry, wing mask) -----------------
+  // Reads the very data the shader samples, so the two cannot disagree. 0 until the face has been drawn once or while off.
+  let THREE_REF = null;
+  function gridDepth(depth, u, v) { // u, v in texture coordinates (v up), bilinear like the sampler.
+    const gx = clamp(u * BAKE - 0.5, 0, BAKE - 1), gy = clamp(v * BAKE - 0.5, 0, BAKE - 1), x0 = Math.floor(gx), y0 = Math.floor(gy), x1 = Math.min(BAKE - 1, x0 + 1), y1 = Math.min(BAKE - 1, y0 + 1), a = gx - x0, b = gy - y0;
+    return (depth[y0 * BAKE + x0] * (1 - a) + depth[y0 * BAKE + x1] * a) * (1 - b) + (depth[y1 * BAKE + x0] * (1 - a) + depth[y1 * BAKE + x1] * a) * b;
+  }
   function visibleMaterial(mesh) {
     const mats = [].concat(mesh?.material || []), wrap = global.HobunjiPortraitTorsoWrap;
     return mats.length > 1 && wrap?.bendSign && wrap.bendSign(mesh) < 0 ? mats[1] : mats[0];
@@ -266,15 +253,16 @@
   function offsetZ(mesh, x, y) {
     if (!params.enabled || !mesh) return 0;
     const material = visibleMaterial(mesh), st = material && stateByMaterial.get(material);
-    if (!st || !st.sample || !st.fields || !(st.width > 0)) return 0;
+    if (!st || !st.sample || !(st.width > 0) || !st.texture) return 0;
+    if (THREE_REF) refresh(THREE_REF, material, st); // Settings may have changed since the last draw.
+    if (!st.depth) return 0;
     let u = x / st.width + 0.5, v = y / st.height + 0.5;
     const map = material.map;
     if (map) { // Same uv transform the shader sees as vMapUv (portrait flip, rear mirror).
       if (map.matrixAutoUpdate) map.updateMatrix();
       const e = map.matrix.elements, nu = e[0] * u + e[3] * v + e[6]; v = e[1] * u + e[4] * v + e[7]; u = nu;
     }
-    const grid = surfaceGrid(st);
-    return grid ? (st.sign ?? (st.side ? -1 : 1)) * gridDepth(grid, u, v) : 0;
+    return gridDepth(st.depth, u, v);
   }
   function addWorldOffset(mesh, x, y, out) {
     const z = offsetZ(mesh, x, y);
@@ -288,32 +276,10 @@
   function stateKey(mesh) {
     if (!params.enabled || !mesh) return 0;
     const material = visibleMaterial(mesh), st = material && stateByMaterial.get(material);
-    return st && st.fields ? 1 + paramsRev * 1e-3 + overrideRev * 1e-5 + (st.traceKey + 2) * 1e-7 + (material === [].concat(mesh.material)[0] ? 0 : 0.5) : 0;
-  }
-
-  // One row per sprite id (256 wide): x = depth amount, y = seam level, z = falloff px. Rebuilt only when settings change.
-  function tableFor(THREE, state) {
-    const key = [paramsRev, overrideRev, state.traceKey, state.imgH].join('|');
-    if (state.table && state.tableKey === key) return state.table;
-    const data = new Uint16Array(256 * 4), half = THREE.DataUtils.toHalfFloat, rows = rowsFor(state);
-    for (let i = 0; i < 256 * 4; i++) data[i] = i % 4 === 3 ? half(1) : half(rows[i]);
-    if (!state.table) {
-      state.table = new THREE.DataTexture(data, 256, 1, THREE.RGBAFormat, THREE.HalfFloatType);
-      state.table.minFilter = state.table.magFilter = THREE.NearestFilter;
-      state.table.generateMipmaps = false;
-    } else state.table.image.data.set(data);
-    state.table.needsUpdate = true;
-    state.tableKey = key;
-    return state.table;
+    return st && st.depth ? 1 + paramsRev * 1e-3 + overrideRev * 1e-5 + (st.traceKey + 2) * 1e-7 + (material === [].concat(mesh.material)[0] ? 0 : 0.5) : 0;
   }
 
   // --- Shared formula ----------------------------------------------------------------------------
-  // Per drawn material: S = (imgW, imgH, enabled, 0), side sign. Per-sprite amount / seam level / falloff come from the table.
-  function values(state, S) {
-    const on = params.enabled && state && state.texture && !!state.imgW;
-    S.set(state?.imgW || 1, state?.imgH || 1, on ? 1 : 0, state ? (state.sign ?? (state.side ? -1 : 1)) : 1);
-    return on;
-  }
   // CPU twin (tests, samplers): depth in bind-space units from distances (px) and one table row (amount, seam, falloff px).
   function depthFor(sil, ink, row) {
     const [amount, seam, fall] = row;
@@ -321,94 +287,62 @@
     return amount * t(Math.max(0, sil - 1)) * (seam + (1 - seam) * t(Math.max(0, ink - 1)));
   }
 
-  const GLSL = [
-    'uniform sampler2D hobunjiInflateTex;',
-    'uniform sampler2D hobunjiInflateIds;',
-    'uniform sampler2D hobunjiInflateTable;',
-    'uniform vec4 hobunjiInflateS;',
-    'float hobunjiInflateZ( vec2 uvIn ) {',
-    '\tif ( hobunjiInflateS.z < 0.5 ) return 0.0;',
-    '\tvec2 q = vec2( ( uvIn.x * hobunjiInflateS.x + 1.0 ) / ( hobunjiInflateS.x + 2.0 ), ( ( 1.0 - uvIn.y ) * hobunjiInflateS.y + 1.0 ) / ( hobunjiInflateS.y + 2.0 ) );',
-    '\tvec2 d = max( texture2D( hobunjiInflateTex, q ).rg - 1.0, 0.0 );',
-    '\tfloat id = floor( texture2D( hobunjiInflateIds, q ).r * 255.0 + 0.5 );',
-    '\tvec4 row = texture2D( hobunjiInflateTable, vec2( ( id + 0.5 ) / 256.0, 0.5 ) );', // x amount, y seam level, z falloff px.
-    '\tvec2 t = clamp( d / row.z, 0.0, 1.0 );',
-    '\tvec2 w = t * t * ( 3.0 - 2.0 * t );',
-    '\treturn hobunjiInflateS.w * row.x * w.x * ( row.y + ( 1.0 - row.y ) * w.y );',
-    '}',
-  ].join('\n');
+  const GLSL = 'uniform sampler2D hobunjiInflateTex;';
 
   function injectVertex(source, early) {
     // Raw source still has unresolved #include chunks, so the map's transformed uv (r187 `vMapUv`) is chosen by the preprocessor.
-    const apply = '#ifdef USE_MAP\n\ttransformed.z += hobunjiInflateZ( vMapUv ); // Portrait inflation (js/portrait-inflation.js), bind space.\n#endif\n';
     // `early`: a garment that skins itself in begin_vertex (pants) takes the depth in rest space, before its own skin.
+    const apply = '#ifdef USE_MAP\n\ttransformed.z += texture2D( hobunjiInflateTex, vMapUv ).r; // Portrait inflation (js/portrait-inflation.js), bind space.\n#endif\n';
     for (const anchor of early ? ['#include <begin_vertex>'] : ['#include <skinning_vertex>', '#include <project_vertex>']) {
-      if (early && source.includes(anchor)) return GLSL + '\n' + source.replace(anchor, anchor + '\n' + apply);
-      if (source.includes(anchor)) return GLSL + '\n' + source.replace(anchor, apply + anchor);
+      if (source.includes(anchor)) return GLSL + '\n' + source.replace(anchor, early ? anchor + '\n' + apply : apply + anchor);
     }
     return null;
   }
+
+  // WebGPURenderer draws a converted COPY of the material that carries every own enumerable property, so the state
+  // travels on the material itself (`hobunjiInflationState`); the WeakMap only knows the original.
+  const stateOfDrawn = m => (m && m.hobunjiInflationState) || stateByMaterial.get(m);
+  function setState(material, state) { stateByMaterial.set(material, state); material.hobunjiInflationState = state; }
 
   function patchMaterial(THREE, material, state) {
     if (!material || patched.has(material)) return material;
     patched.add(material);
     stats.materials++;
-    const S = new THREE.Vector4();
-    const blank = new THREE.DataTexture(new Uint16Array(4), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType);
-    blank.needsUpdate = true;
-    const blankIds = new THREE.DataTexture(new Uint8Array(4), 1, 1, THREE.RGBAFormat, THREE.UnsignedByteType);
-    blankIds.needsUpdate = true;
+    THREE_REF = THREE;
     const previous = material.onBeforeCompile;
     material.onBeforeCompile = function inflationCompile(shader, renderer) {
       previous?.call(this, shader, renderer);
       const owner = this, next = injectVertex(shader.vertexShader, state.early);
       if (!next) return;
       shader.vertexShader = next;
-      const live = () => { const s = stateByMaterial.get(owner); return s && params.enabled ? (refresh(THREE, owner, s), s) : null; };
-      shader.uniforms.hobunjiInflateTex = { get value() { const s = live(); return s?.texture || blank; } };
-      shader.uniforms.hobunjiInflateIds = { get value() { const s = live(); return s?.ids || blankIds; } };
-      shader.uniforms.hobunjiInflateTable = { get value() { const s = live(); return s?.texture ? tableFor(THREE, s) : blank; } };
-      shader.uniforms.hobunjiInflateS = { get value() { values(live(), S); return S; } };
+      shader.uniforms.hobunjiInflateTex = { get value() { const s = stateByMaterial.get(owner); return s ? refresh(THREE, owner, s) : null; } };
     };
     const previousKey = material.customProgramCacheKey;
-    material.customProgramCacheKey = function inflationKey() { return 'hobunji-inflation2|' + (previousKey ? previousKey.call(this) : ''); };
-    const baseClone = material.clone; // Clones (fades, depth occluders) keep the patch and the shared state.
+    material.customProgramCacheKey = function inflationKey() { return 'hobunji-inflation3|' + (previousKey ? previousKey.call(this) : ''); };
+    const baseClone = material.clone; // Clones (fades, depth occluders) keep the patch and get their own state.
     if (typeof baseClone === 'function') material.clone = function inflationClone() {
       const copy = patchMaterial(THREE, baseClone.call(this), state), s = stateByMaterial.get(this);
-      if (s) stateByMaterial.set(copy, { ...s, texture: null, ids: null, table: null, tableKey: '', traceKey: -2, keys: [], kinds: [] });
+      if (s) setState(copy, { ...s, texture: null, baked: null, depth: null, bakeKey: null, mapImage: null, traceKey: -2, keys: [], kinds: [] });
       return copy;
     };
-    // WebGPURenderer: same term in positionLocal ahead of the node material's skinning step.
+    // WebGPURenderer: the same single fetch in positionLocal ahead of the node material's skinning step.
     const ports = global.HobunjiNodePorts;
-    ports?.extend(material, 'setupPosition', 'portrait-inflation2', function inflationNode(builder, base) {
-      const { positionLocal, vec3, vec2, float, smoothstep, max, floor } = THREE.TSL;
-      const probe = new THREE.Vector4();
-      const S = ports.fromDrawn(new THREE.Vector4(), ({ material: m }) => { const s = stateByMaterial.get(m); if (s && params.enabled) refresh(THREE, m, s); values(s, probe); return probe.clone(); });
-      const tex = ports.textureFromDrawn(({ material: m }) => { const s = stateByMaterial.get(m); return s && params.enabled ? refresh(THREE, m, s) : null; });
-      const ids = ports.textureFromDrawn(({ material: m }) => { const s = stateByMaterial.get(m); return s && params.enabled && s.texture ? s.ids : null; });
-      const table = ports.textureFromDrawn(({ material: m }) => { const s = stateByMaterial.get(m); return s && params.enabled && s.texture ? tableFor(THREE, s) : null; });
-      const uvNode = ports.drawnMapUv();
-      const q = vec2(uvNode.x.mul(S.x).add(1).div(S.x.add(2)), float(1).sub(uvNode.y).mul(S.y).add(1).div(S.y.add(2)));
-      const d = max(tex.sample(q).level(0).rg.sub(1), 0);
-      const id = floor(ids.sample(q).level(0).r.mul(255).add(0.5));
-      const row = table.sample(vec2(id.add(0.5).div(256), 0.5)).level(0);
-      const w = vec2(smoothstep(0, row.z, d.x), smoothstep(0, row.z, d.y));
-      const z = S.w.mul(row.x).mul(w.x).mul(row.y.add(float(1).sub(row.y).mul(w.y))).mul(S.z);
-      positionLocal.addAssign(vec3(0, 0, z));
+    ports?.extend(material, 'setupPosition', 'portrait-inflation3', function inflationNode(builder, base) {
+      const { positionLocal, vec3 } = THREE.TSL;
+      const tex = ports.textureFromDrawn(({ material: m }) => { const s = stateOfDrawn(m); return s ? refresh(THREE, m, s) : null; });
+      positionLocal.addAssign(vec3(0, 0, tex.sample(ports.drawnMapUv()).level(0).r));
       return base();
     });
     material.needsUpdate = true;
     return material;
   }
 
-  // Called by png-plane-avatar.js for every skinned humanoid portrait it builds.
-  // dims: {height} in the mesh's local units; materials[0] is the front face, materials[1] (if any) the rear.
   // One material (pants garment, animal card): opts {height, side, sign, early, defaultKind, defaultKey}.
   function attachMaterial(THREE, material, opts = {}) {
     if (!THREE?.DataTexture || !THREE.DataUtils || !material || !(Number(opts.height) > 0)) return false;
     const state = { side: opts.side ? 1 : 0, sign: opts.sign, early: !!opts.early, card: !!opts.card, defaultKind: opts.defaultKind || 'flat', defaultKey: opts.defaultKey || null,
       height: Number(opts.height), texture: null, traceKey: -2, imgW: 0, imgH: 0, keys: [], kinds: [] };
-    stateByMaterial.set(material, state);
+    setState(material, state);
     patchMaterial(THREE, material, state);
     if (state.early) stats.garments++; else stats.cards++;
     return true;
@@ -420,7 +354,7 @@
     const mats = [].concat(mesh.material || []);
     mats.forEach((material, i) => {
       const state = { side: i === 1 ? 1 : 0, height, width: Number(dims.width) || 0, sample: true, texture: null, traceKey: -2, imgW: 0, imgH: 0, keys: [], kinds: [], defaultKind: 'flat' };
-      stateByMaterial.set(material, state);
+      setState(material, state);
       patchMaterial(THREE, material, state);
     });
     stats.portraits++;
@@ -443,8 +377,8 @@
   } catch (e) { /* storage blocked */ }
 
   global.HobunjiPortraitInflation = Object.freeze({
-    DEFAULTS, GLSL, attach, setParams, getParams: () => ({ ...params }), buildFields, depthFor, values,
-    offsetZ, addWorldOffset, stateKey, surfaceGridOf: material => { const st = stateByMaterial.get(material); return st ? surfaceGrid(st) : null; }, rowsFor, attachMaterial, planeSegments: () => (params.enabled ? 14 : 1), traceFor, noteTrace, setSpriteInflation, registerCosmeticJson, effective, isExpression, tableFor,
+    DEFAULTS, GLSL, attach, setParams, getParams: () => ({ ...params }), buildFields, depthFor,
+    offsetZ, addWorldOffset, stateKey, rowsFor, attachMaterial, planeSegments: () => (params.enabled ? 14 : 1), traceFor, noteTrace, setSpriteInflation, registerCosmeticJson, effective, isExpression,
     stateOf: material => stateByMaterial.get(material) || null,
     debug: () => ({ ...params, ...stats, overrides: overrides.size }),
   });

@@ -307,3 +307,17 @@ Not done yet: WebGPU path untested (TSL port written for portraits and cards; th
 - Production mesh density for inflated characters, or seam-aware tessellation.
 - Where the per-species/animal defaults live, and whether any species is exempt.
 - Whether additive amounts are per layer or per item with layers inheriting.
+
+### 6c. WebGPU checks
+
+* The shader is now a single fetch of a **baked signed-depth texture** (128², half-float, one per face, written on the CPU when the
+  appearance, a setting or the on/off state changes). No per-draw uniforms, tables or id textures: the GLSL patch is
+  `transformed.z += texture2D(hobunjiInflateTex, vMapUv).r` and the TSL port is `positionLocal.addAssign(vec3(0, 0, tex.sample(drawnMapUv()).level(0).r))`.
+  The earlier uniform/table design evaluated to zero under `WebGPURenderer`'s WebGL2 backend (products of baked-table values and
+  distance samples came out ~0); the texture design displaces identically on both paths.
+* Verified here with `?renderer=webgpu-webgl` (the only way to run the node/TSL path in this sandbox; headless Chromium has no
+  `navigator.gpu`): a test card inflates by the same +44.65 px centroid shift as the GLSL path, and the game boots with 36 portraits /
+  31 garments / 34 cards patched and no errors on both renderers.
+* **Known gap:** in that forced mode a bake that changes *after the first draw* (toggle, setting, outfit change) is not re-uploaded
+  to the GPU (color uniforms on the same material do update; swapping/disposing/re-initialising the texture did not help). Real
+  WebGPU and phones are untested. Treat the flag as GLSL-path-only until that is checked on hardware.
