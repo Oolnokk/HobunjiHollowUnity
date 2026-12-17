@@ -29,12 +29,14 @@
 
   const SEAM_LUMA = 56; // Rec.709 luma below which an opaque pixel is black outline ink (same as the lab).
   const ALPHA_CUTOFF = 0.35;
-  // Lab "uniform" source defaults (Whole-body settings): amount = front*scale of portrait height.
+  // The lab's per-sprite source as the user tuned it: every sprite inflates at x1 (front 10%, seam 20%, edge falloff 40 px);
+  // clothing adds its own depth on top. amount = front*scale of portrait height.
   const DEFAULTS = Object.freeze({
-    enabled: false, front: 0.1, rear: 0.1, scale: 3, seam: 0.2, seamLevel: 1, falloff: 40, falloffScale: 3, quilt: true,
+    enabled: false, front: 0.1, rear: 0.1, scale: 1, seam: 0.2, seamLevel: 1, falloff: 40, falloffScale: 1, quilt: true,
     rim: 0.8, // Black fill where the two halves meet: darkens the last few pixels of the silhouette (0 = off), so an edge-on card reads as a closed seam.
-    shade: 0.5, // Fake shading from the baked depth: darkens creases and faces turned from the light, lightens faces turned to it (0 = off).
-    cardScale: 4, // Animal cards: their outlined cells are small next to the image-height falloff, so the same settings rise about 4x less than on a humanoid portrait (measured, docs/architecture/portrait-inflation.md).
+    shade: 0.35, // Fake shading from the baked depth: darkens creases and faces turned from the light, lightens faces turned to it (0 = off).
+    cardScale: 12, // Animal cards: their outlined cells are small next to the image-height falloff, so the same settings rise less than on a humanoid portrait; 12 keeps the card depth measured in docs/architecture/portrait-inflation.md (was 3x height x 4).
+    cardFalloff: 3, // Animal cards keep the 300% falloff they were tuned with.
   });
   const params = { ...DEFAULTS };
   const stats = { portraits: 0, materials: 0, builds: 0, untraced: 0, garments: 0, cards: 0, samples: 0, lastBuildMs: 0, lastBuildPixels: 0, totalBuildMs: 0 };
@@ -107,10 +109,10 @@
   const isExpression = key => EXPRESSION.test(baseName(key));
 
   // Effective (amp multiplier, seam level, falloff multiplier, add) for one sprite. Body sprites (kind 'flat' in the trace:
-  // skin, face, hair, appearance cosmetics) inflate AS ONE with the shared uniform settings; clothing-like sprites
-  // ('inflate') use their own mode and multipliers.
+  // skin, face, hair, appearance cosmetics) inflate AS ONE with the shared settings (x1, like the lab's per-sprite source with
+  // the head sprites set to Inflate); clothing-like sprites ('inflate') use their own mode and multipliers.
   // Standard additive inflation (percent of portrait height) for hair and beard sprites, by the role the compositor draws them in.
-  const ROLE_ADD = { facialHair: 0.25, sideHair: 0.25, frontHair: 0.15, backHair: 0.15 };
+  const ROLE_ADD = { facialHair: 0.25, sideHair: 0, frontHair: 0, backHair: 0 }; // Scalp hair rides with the head (lab: 0%).
   function effective(key, kind, role) {
     const ov = key ? overrideFor(key) : null, add = ov ? ov.add : (ROLE_ADD[role] || 0);
     if (kind !== 'inflate') return { scale: params.scale, seam: params.seamLevel, falloff: params.falloffScale, add };
@@ -178,7 +180,7 @@
       const traced = id > 0 && id <= state.keys.length, k = traced ? state.keys[id - 1] : (state.defaultKey || null), e = effective(k, traced ? state.kinds[id - 1] : (state.defaultKind || 'flat'), traced && state.roles ? state.roles[id - 1] : null); // Untraced pixels (pants, animal cards) use the owner's default.
       rows[id * 4] = state.height * (base * e.scale * (state.card ? params.cardScale : 1) + e.add); // `add` is authored per sprite and is never multiplied.
       rows[id * 4 + 1] = params.quilt ? clamp(params.seam * e.seam, 0, 1) : 1;
-      rows[id * 4 + 2] = Math.max(1, params.falloff * e.falloff * state.imgH / 200);
+      rows[id * 4 + 2] = Math.max(1, params.falloff * e.falloff * (state.card ? params.cardFalloff : 1) * state.imgH / 200);
     }
     return rows;
   }
@@ -239,7 +241,7 @@
     for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) { let a = 0, n = 0; for (let k = -R; k <= R; k++) { const cc = c + k; if (cc >= 0 && cc < N) { a += outward[r * N + cc]; n++; } } tmp[r * N + c] = a / n; }
     for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) { let a = 0, n = 0; for (let k = -R; k <= R; k++) { const rr = r + k; if (rr >= 0 && rr < N) { a += tmp[rr * N + c]; n++; } } blur[r * N + c] = a / n; }
     for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
-      const i = r * N + c, l = outward[r * N + Math.max(0, c - 1)], rt = outward[r * N + Math.min(N - 1, c + 1)], dn = outward[Math.max(0, r - 1) * N + c], up = outward[Math.min(N - 1, r + 1) * N + c];
+      const i = r * N + c, l = blur[r * N + Math.max(0, c - 1)], rt = blur[r * N + Math.min(N - 1, c + 1)], dn = blur[Math.max(0, r - 1) * N + c], up = blur[Math.min(N - 1, r + 1) * N + c]; // Light from the smoothed surface: the raw 128-texel gradient streaks.
       const gx = mirror * (rt - l) / (2 * tx), gy = (up - dn) / (2 * ty), inv = 1 / Math.hypot(gx, gy, 1);
       const lam = (-gx * LIGHT[0] - gy * LIGHT[1] + LIGHT[2]) * inv - LIGHT[2];
       const cav = Math.min(1, Math.max(0, (blur[i] - outward[i]) / (0.015 * H)));
@@ -419,7 +421,7 @@
   }
   function setParams(next = {}) {
     if ('enabled' in next) params.enabled = next.enabled === true;
-    for (const [key, lo, hi] of [['front', 0, 0.35], ['rear', 0, 0.35], ['scale', 0, 3], ['seam', 0, 1], ['seamLevel', 0, 2], ['falloff', 2, 80], ['falloffScale', 0.25, 3], ['cardScale', 0, 12], ['shade', 0, 1.5], ['rim', 0, 1]]) {
+    for (const [key, lo, hi] of [['front', 0, 0.35], ['rear', 0, 0.35], ['scale', 0, 3], ['seam', 0, 1], ['seamLevel', 0, 2], ['falloff', 2, 80], ['falloffScale', 0.25, 3], ['cardScale', 0, 12], ['cardFalloff', 0.25, 3], ['shade', 0, 1.5], ['rim', 0, 1]]) {
       if (Number.isFinite(Number(next[key]))) params[key] = clamp(Number(next[key]), lo, hi);
     }
     if ('quilt' in next) params.quilt = next.quilt !== false;

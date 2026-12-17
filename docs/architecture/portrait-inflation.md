@@ -226,8 +226,9 @@ GPU and under WebGPU.
 
 **Which settings apply where (decided):** *body* sprites and body cosmetics (everything the portrait compositor
 traces as kind `flat`: skin, face, hair other than side hair, appearance cosmetics) inflate **as one** with the
-shared whole-body settings (height 300%, seam level 100%, falloff 300%, seam inflation 20%, front/rear 10%, edge
-falloff 40 px). *Clothing-like* sprites (kind `inflate`: overwear, torso clothing, hoods, pauldrons, hats, side hair)
+shared whole-body settings (height x1, seam level x1, falloff x1, seam inflation 20%, front/rear 10%, edge
+falloff 40 px: the lab's per-sprite source with the head sprites set to Inflate, as tuned 2026-12-17; it was 300%/300%
+before). *Clothing-like* sprites (kind `inflate`: overwear, torso clothing, hoods, pauldrons, hats, side hair)
 use **per-sprite mode and multipliers** (`mode`, `scale`, `seam`, `falloff`, plus `add`), defaulting to
 inflate x1 x1 x1, add 0. `add` also applies to body sprites (the tusks case). Eyes, blinks, mouths and other
 expression marks never seed seams (they are vetoed by name); they project onto the surface.
@@ -369,3 +370,12 @@ Animal cards are double-sided while inflation is on (`attachMaterial`, card stat
 cards, edge-on views) you see a dark filled seam instead of the world behind. The silhouette also fades to black over ~3 px at
 `params.rim` (default 0.8, 0 = off) through the bake's G channel. Humanoid portraits are unchanged (their two groups share one
 geometry and stay single-sided).
+
+### 6h. Lab parity (2026-12-17)
+
+Checked in the Camera Geometry Lab with "Game facing deadzone" off, at five orbit angles, against the lab's own module set
+up the way it was tuned: per-sprite source, every sprite on Inflate at x1, scalp hair 0% additive, bodywraps and pauldrons
+15% additive (item data), overwear and pants 25%. The silhouettes and bulges match from front, oblique, edge-on and back.
+Changes that got there: body multipliers 3/3 -> 1/1 (`scale`, `falloffScale`); `ROLE_ADD` side/front/back hair 0 (facial
+hair stays 25%); animal cards keep their old depth through `cardScale` 12 and `cardFalloff` 3. The one intended difference
+is shading (`shade`, now 0.35; the lab is unlit), whose light term now reads the blurred depth so it no longer streaks.
