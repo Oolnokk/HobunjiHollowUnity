@@ -333,3 +333,9 @@ Not done yet: WebGPU path untested (TSL port written for portraits and cards; th
   pre-set node), toggling both ways; the real pants garment itself is never visible in-game (underwear hides it), so it is untested
   as a drawn garment.
 * Still untested: real WebGPU hardware and phones.
+
+### 6d. On-device probe (`js/portrait-inflation-probe.js`)
+
+Open the game with `?portraitInflation=1&inflationProbe=1` (or call `HobunjiInflationProbe.show()`). After ~6 s a box at the bottom left
+shows PASS / FAIL / ERROR, the renderer class, the backend (`WebGPU` or `WebGL2 (fallback)`) and the pixel counts of a test card drawn
+plain vs with inflation attached (PASS = at least 15% more pixels). It is the check to run on a real WebGPU device or a phone.
