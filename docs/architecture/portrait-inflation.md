@@ -318,6 +318,10 @@ Not done yet: WebGPU path untested (TSL port written for portraits and cards; th
 * Verified here with `?renderer=webgpu-webgl` (the only way to run the node/TSL path in this sandbox; headless Chromium has no
   `navigator.gpu`): a test card inflates by the same +44.65 px centroid shift as the GLSL path, and the game boots with 36 portraits /
   31 garments / 34 cards patched and no errors on both renderers.
-* **Known gap:** in that forced mode a bake that changes *after the first draw* (toggle, setting, outfit change) is not re-uploaded
-  to the GPU (color uniforms on the same material do update; swapping/disposing/re-initialising the texture did not help). Real
-  WebGPU and phones are untested. Treat the flag as GLSL-path-only until that is checked on hardware.
+* **Re-bakes reach the GPU** (toggle, setting, outfit change; verified both directions on the forced WebGPU path) because the TSL
+  port is installed as the material's `positionNode` at patch time. The same nodes referenced from inside a `ports.extend(...,
+  'setupPosition', ...)` override froze at their first-draw value (bisected with plain materials: texture and `fromDrawn` uniform
+  alike; a pre-set `positionNode` updates every frame). `portrait-gpu-breathing.js` and the other `extend` ports use that pattern, so
+  they likely have the same limitation in this mode: worth checking on real WebGPU. Pants (`early`) skin in their own
+  `positionNode` and still have no TSL inflation.
+* Still untested: real WebGPU hardware and phones.

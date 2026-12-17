@@ -325,14 +325,16 @@
       if (s) setState(copy, { ...s, texture: null, baked: null, depth: null, bakeKey: null, mapImage: null, traceKey: -2, keys: [], kinds: [] });
       return copy;
     };
-    // WebGPURenderer: the same single fetch in positionLocal ahead of the node material's skinning step.
+    // WebGPURenderer: the same single fetch, as the material's positionNode. It is set HERE, before the node material is built:
+    // nodes first referenced from inside a setupPosition override (ports.extend) never saw later texture/uniform updates, so a
+    // re-bake after the first draw was not re-uploaded. Pants (state.early) skin in their own positionNode and are not ported.
     const ports = global.HobunjiNodePorts;
-    ports?.extend(material, 'setupPosition', 'portrait-inflation3', function inflationNode(builder, base) {
+    if (!state.early && ports?.enabled() && !material.positionNode) {
       const { positionLocal, vec3 } = THREE.TSL;
       const tex = ports.textureFromDrawn(({ material: m }) => { const s = stateOfDrawn(m); return s ? refresh(THREE, m, s) : null; });
-      positionLocal.addAssign(vec3(0, 0, tex.sample(ports.drawnMapUv()).level(0).r));
-      return base();
-    });
+      material.positionNode = positionLocal.add(vec3(0, 0, tex.sample(ports.drawnMapUv()).level(0).r));
+      material.hobunjiNodePort = true;
+    }
     material.needsUpdate = true;
     return material;
   }
