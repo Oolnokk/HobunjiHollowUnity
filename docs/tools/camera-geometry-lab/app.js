@@ -25,13 +25,15 @@
   const gameMode=new URLSearchParams(location.search).get('portraitInflation')==='1';
   const params=new URLSearchParams(location.search);
   if(gameMode)$('labInflateSource').value='game';else if(['uniform','sprite'].includes(params.get('labSource')))$('labInflateSource').value=params.get('labSource'); // Back from game mode: the source you left.
-  const inflationInputs=['labInflateFront','labInflateRear','labInflateFalloff','labInflateSeam','labUniformScale','labUniformSeam','labUniformFalloff']; // Slider ids, wired once.
+  const inflationInputs=['labInflateFront','labInflateRear','labInflateFalloff','labInflateShelf','labInflatePlateau','labInflateSeam','labUniformScale','labUniformSeam','labUniformFalloff']; // Slider ids, wired once.
   const inflationValues={enabled:true,front:.1,rear:.1,falloff:40,quilt:true,seam:.2,uniform:true,uniformScale:3,uniformSeam:1,uniformFalloff:3,portraitVisible:true}; // Reused by the draw loop; no per-frame settings allocations.
   function inflationSettings(){
     inflationValues.enabled=$('labInflateOverwear').checked&&!gameMode; // Game mode: the game's module draws instead.
     inflationValues.front=Number($('labInflateFront').value)/100;
     inflationValues.rear=Number($('labInflateRear').value)/100;
     inflationValues.falloff=Number($('labInflateFalloff').value);
+    inflationValues.shelf=Number($('labInflateShelf').value);
+    inflationValues.plateau=Number($('labInflatePlateau').value)/100;
     inflationValues.quilt=$('labInflateQuilt').checked;
     inflationValues.seam=Number($('labInflateSeam').value)/100;
     inflationValues.uniform=$('labInflateSource').value==='uniform';
@@ -78,7 +80,7 @@
   const lab=window.HobunjiCameraGeometryLab.mount({THREE,three,host:$('cameraGeometryLab'),renderer,scene}); // The lab owns group rotation (with the game's facing deadzone).
   for(const id of inflationInputs){
     $(id).addEventListener('input',()=>{
-      $(id+'Out').textContent=$(id).value+(id==='labInflateFalloff'?' px':'%');
+      $(id+'Out').textContent=$(id).value+(id==='labInflateFalloff'||id==='labInflateShelf'?' px':'%');
       updateInflation();
     });
   }
@@ -139,13 +141,16 @@
   gamePanel.hidden=!gameMode;
   if(gameMode){
     for(const id of ['labUniformPanel','labRegionPanel'])$(id).style.display='none';
-    for(const id of [...inflationInputs,'labInflateQuilt','labInflateOverwear'])$(id).disabled=true;
+    for(const id of [...inflationInputs,'labInflateQuilt','labInflateOverwear'])$(id).disabled=!['labInflateShelf','labInflatePlateau'].includes(id);
+    const G0=gameInflation.getParams();$('labInflateShelf').value=G0.shelf;$('labInflatePlateau').value=Math.round(G0.plateau*100);
+    $('labInflateShelfOut').textContent=G0.shelf+' px';$('labInflatePlateauOut').textContent=Math.round(G0.plateau*100)+'%';
+    for(const id of ['labInflateShelf','labInflatePlateau'])$(id).addEventListener('input',()=>gameInflation.setParams({shelf:Number($('labInflateShelf').value),plateau:Number($('labInflatePlateau').value)/100})); // Live: the game module re-bakes.
     const shading={shade:gameInflation.getParams().shade,rim:gameInflation.getParams().rim};
     $('labGameShade').addEventListener('change',()=>gameInflation.setParams($('labGameShade').checked?shading:{shade:0,rim:0}));
     const pct=x=>(Math.round(x*1000)/10)+'%',name=key=>key?decodeURIComponent(String(key).split('?')[0].split('/').pop()).replace(/\.png$/i,''):'(untraced)';
     const readout=()=>{ // Every inflated material on the lab character, with the settings the game resolves per sprite.
-      const P=gameInflation.getParams(),lines=[`front ${pct(P.front)} · rear ${pct(P.rear)} · seam ${pct(P.seam)} · edge falloff ${P.falloff} px · quilt ${P.quilt?'on':'off'}`,
-        `body x${P.scale} height · x${P.seamLevel} seam level · x${P.falloffScale} falloff · shade ${P.shade} · rim ${P.rim} · cards x${P.cardScale} height x${P.cardFalloff} falloff`];
+      const P=gameInflation.getParams(),lines=[`front ${pct(P.front)} · rear ${pct(P.rear)} · seam ${pct(P.seam)} · edge falloff ${P.falloff} px · quilt ${P.quilt?'on':'off'} · clothing shelf ${P.shelf>=40?'off':P.shelf+' px to '+pct(P.plateau)}`,
+        `body x${P.scale} height · x${P.seamLevel} seam level · x${P.falloffScale} falloff · shade ${P.shade} · rim ${P.rim} · animals ${P.cardShelf>=40?'x'+P.cardScale+' height x'+P.cardFalloff+' falloff':'shelf '+P.cardShelf+' px to '+pct(P.cardDepth)}`];
       const seen=new Set();
       three.group?.traverse(o=>{for(const m of [].concat(o.material||[])){
         const st=gameInflation.stateOf(m);if(!st||seen.has(m)||/^lab_inflated/.test(m.name||''))continue; // Skip the lab module's hidden clones.seen.add(m);

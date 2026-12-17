@@ -147,6 +147,15 @@ console.log('portrait inflation: item data registration passed');
   c3.globalThis = c3; c3.window = c3; vm.createContext(c3);
   vm.runInContext(fs.readFileSync(__dirname + '/../docs/js/portrait-inflation.js', 'utf8'), c3);
   const K = c3.HobunjiPortraitInflation;
+  // Default: the card shelf (distance from seams). Every cell levels at cardDepth after cardShelf px.
+  const P0 = K.getParams(), shelfRow = K.rowsFor({ side: 0, height: 1, card: true, keys: [], kinds: [], imgH: 200 });
+  assert.ok(Math.abs(shelfRow[0] - P0.cardDepth) < 1e-6 && shelfRow[2] === P0.cardShelf && shelfRow[3] === P0.cardShelf, 'card shelf row');
+  assert.ok(Math.abs(K.depthFor(50, 50, [shelfRow[0], shelfRow[1], shelfRow[2], shelfRow[3]], 1) - P0.cardDepth) < 1e-6, 'a broad cell levels at cardDepth');
+  assert.ok(Math.abs(K.depthFor(P0.cardShelf + 1, P0.cardShelf + 1, [shelfRow[0], shelfRow[1], shelfRow[2], shelfRow[3]], 1) - P0.cardDepth) < 1e-6, 'so does a narrow one, one shelf in');
+  // Clothing shelf: a broad and a shelf-wide cell reach the same plateau.
+  const cloth = K.rowsFor({ side: 0, height: 1, keys: ['coat.png'], kinds: ['inflate'], imgH: 200 }).slice(4, 8);
+  assert.ok(Math.abs(K.depthFor(80, 80, cloth, P0.plateau) - K.depthFor(80, P0.shelf + 1, cloth, P0.plateau)) < 1e-9, 'clothing plateau ignores cell size');
+  K.setParams({ cardShelf: 40 }); // Off: the older cardScale / cardFalloff curve.
   assert.equal(K.getParams().cardScale, 12);
   assert.equal(K.getParams().scale * K.getParams().cardScale, 12, 'card depth unchanged from 3x height x 4');
   assert.equal(K.rowsFor({ side: 0, height: 1, card: true, keys: [], kinds: [], imgH: 200 })[2], K.getParams().falloff * 3, 'cards keep the 300% falloff');

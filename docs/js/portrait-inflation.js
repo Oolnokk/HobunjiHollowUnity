@@ -36,7 +36,16 @@
     rim: 0.8, // Black fill where the two halves meet: darkens the last few pixels of the silhouette (0 = off), so an edge-on card reads as a closed seam.
     shade: 0.35, // Fake shading from the baked depth: darkens creases and faces turned from the light, lightens faces turned to it (0 = off).
     cardScale: 12, // Animal cards: their outlined cells are small next to the image-height falloff, so the same settings rise less than on a humanoid portrait; 12 keeps the card depth measured in docs/architecture/portrait-inflation.md (was 3x height x 4).
-    cardFalloff: 3, // Animal cards keep the 300% falloff they were tuned with.
+    // Clothing cells rise by distance from the nearest seam, not by cell size: from the seam level at a black line, over
+    // `shelf` px (per 200 of portrait height), to `plateau` of full height, then level. A broad poncho cell and a narrow wrap
+    // strip end at the same height; the step at a garment's edge comes from its additive. shelf 40 = off (the lab's
+    // original curve, where broad cells keep doming). Body sprites always use the original curve.
+    shelf: 6, plateau: 0.25,
+    cardFalloff: 3, // Animal cards keep the 300% falloff they were tuned with (when cardShelf is off).
+    // Animal cards by distance from seams: one big body cell whose outline is also its silhouette. Both the outline and inner
+    // lines climb over `cardShelf` px (per 200 of card height) to `cardDepth` of card height, then level, so legs, tails and
+    // ears puff as much as the torso instead of a torso dome with flat limbs. cardShelf 40 = off (cardScale/cardFalloff).
+    cardShelf: 10, cardDepth: 0.07,
   });
   const params = { ...DEFAULTS };
   const stats = { portraits: 0, materials: 0, builds: 0, untraced: 0, garments: 0, cards: 0, samples: 0, lastBuildMs: 0, lastBuildPixels: 0, totalBuildMs: 0 };
@@ -177,10 +186,16 @@
   function rowsFor(state) {
     const rows = new Float32Array(256 * 4), base = state.side ? params.rear : params.front;
     for (let id = 0; id < 256; id++) {
-      const traced = id > 0 && id <= state.keys.length, k = traced ? state.keys[id - 1] : (state.defaultKey || null), e = effective(k, traced ? state.kinds[id - 1] : (state.defaultKind || 'flat'), traced && state.roles ? state.roles[id - 1] : null); // Untraced pixels (pants, animal cards) use the owner's default.
+      const traced = id > 0 && id <= state.keys.length, k = traced ? state.keys[id - 1] : (state.defaultKey || null), kind = traced ? state.kinds[id - 1] : (state.defaultKind || 'flat');
+      const e = effective(k, kind, traced && state.roles ? state.roles[id - 1] : null); // Untraced pixels (pants, animal cards) use the owner's default.
       rows[id * 4] = state.height * (base * e.scale * (state.card ? params.cardScale : 1) + e.add); // `add` is authored per sprite and is never multiplied.
       rows[id * 4 + 1] = params.quilt ? clamp(params.seam * e.seam, 0, 1) : 1;
       rows[id * 4 + 2] = Math.max(1, params.falloff * e.falloff * (state.card ? params.cardFalloff : 1) * state.imgH / 200);
+      rows[id * 4 + 3] = kind === 'inflate' && params.shelf < 40 ? Math.max(1, params.shelf * state.imgH / 200) : -1; // Clothing only: shelf px (-1 = original curve).
+      if (state.card && params.cardShelf < 40) { // Animal card shelf: outline and seams on the same short climb, to cardDepth.
+        const w = Math.max(1, params.cardShelf * state.imgH / 200);
+        rows[id * 4] = state.height * (params.cardDepth * e.scale + e.add); rows[id * 4 + 2] = w; rows[id * 4 + 3] = w;
+      }
     }
     return rows;
   }
@@ -223,7 +238,7 @@
         sx = Math.min(ow - 1, Math.floor((sx + 0.5) * ow / w)); if (flip) sx = ow - 1 - sx;
         id = Math.min(255, tr.owner[Math.min(oh - 1, Math.floor((sy + 0.5) * oh / h)) * ow + sx]);
       }
-      const k = id * 4, sd = at(sil, x, y), d = sign * depthFor(sd, at(ink, x, y), [rows[k], rows[k + 1], rows[k + 2]]), i = r * BAKE + c;
+      const k = id * 4, sd = at(sil, x, y), d = sign * depthFor(sd, at(ink, x, y), [rows[k], rows[k + 1], rows[k + 2], rows[k + 3]], state.card ? 1 : params.plateau), i = r * BAKE + c;
       silTex[i] = sd; depth[i] = d; out[i * 4] = half(d); out[i * 4 + 3] = one;
     }
     shadeInto(out, depth, state, silTex, h, w / h, ((found && found.flip) || state.side) ? -1 : 1, half);
@@ -319,10 +334,12 @@
 
   // --- Shared formula ----------------------------------------------------------------------------
   // CPU twin (tests, samplers): depth in bind-space units from distances (px) and one table row (amount, seam, falloff px).
-  function depthFor(sil, ink, row) {
-    const [amount, seam, fall] = row;
-    const t = x => { const k = clamp(x / fall, 0, 1); return k * k * (3 - 2 * k); };
-    return amount * t(Math.max(0, sil - 1)) * (seam + (1 - seam) * t(Math.max(0, ink - 1)));
+  // Row [3] > 0: clothing shelf width (px); the seam term then climbs from `seam` to `plateau` over that distance.
+  function depthFor(sil, ink, row, plateau = 1) {
+    const [amount, seam, fall, shelf] = row;
+    const t = (x, f) => { const k = clamp(x / f, 0, 1); return k * k * (3 - 2 * k); };
+    const top = shelf > 0 ? Math.max(seam, plateau) : 1, width = shelf > 0 ? shelf : fall;
+    return amount * t(Math.max(0, sil - 1), fall) * (seam + (top - seam) * t(Math.max(0, ink - 1), width));
   }
 
   const GLSL = 'uniform sampler2D hobunjiInflateTex;';
@@ -421,7 +438,7 @@
   }
   function setParams(next = {}) {
     if ('enabled' in next) params.enabled = next.enabled === true;
-    for (const [key, lo, hi] of [['front', 0, 0.35], ['rear', 0, 0.35], ['scale', 0, 3], ['seam', 0, 1], ['seamLevel', 0, 2], ['falloff', 2, 80], ['falloffScale', 0.25, 3], ['cardScale', 0, 12], ['cardFalloff', 0.25, 3], ['shade', 0, 1.5], ['rim', 0, 1]]) {
+    for (const [key, lo, hi] of [['front', 0, 0.35], ['rear', 0, 0.35], ['scale', 0, 3], ['seam', 0, 1], ['seamLevel', 0, 2], ['falloff', 2, 80], ['falloffScale', 0.25, 3], ['cardScale', 0, 12], ['cardFalloff', 0.25, 3], ['shelf', 1, 40], ['plateau', 0, 1], ['cardShelf', 1, 40], ['cardDepth', 0, 0.35], ['shade', 0, 1.5], ['rim', 0, 1]]) {
       if (Number.isFinite(Number(next[key]))) params[key] = clamp(Number(next[key]), lo, hi);
     }
     if ('quilt' in next) params.quilt = next.quilt !== false;

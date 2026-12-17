@@ -379,3 +379,19 @@ up the way it was tuned: per-sprite source, every sprite on Inflate at x1, scalp
 Changes that got there: body multipliers 3/3 -> 1/1 (`scale`, `falloffScale`); `ROLE_ADD` side/front/back hair 0 (facial
 hair stays 25%); animal cards keep their old depth through `cardScale` 12 and `cardFalloff` 3. The one intended difference
 is shading (`shade`, now 0.35; the lab is unlit), whose light term now reads the blurred depth so it no longer streaks.
+
+### 6i. Distance from seams, not cell size (2026-12-17)
+
+The original curve rises with distance from the nearest black line over the long edge falloff (40 px per 200), so a cell's
+height depends on its size: the rough cloth poncho's one broad cell domed to ~21% of portrait height with a slope too gentle
+to read as a step, while the tankan wrap's narrow strips never got far from a line and sat as one lifted slab (~8%) with a
+crisp shelf at its edge (from its additive). Clothing now rises by distance from seams: from the seam level at a line, over
+`shelf` px (default 6 per 200), to `plateau` (default 25%) of full height, then level. Broad and narrow cells end at the same
+height; the poncho now peaks ~8.8% and reads like the wrap. Body sprites keep the original curve. The lab module has the same
+formula (`Clothing shelf width` / `Clothing plateau` sliders, both sources); in the lab's Game source the two sliders drive
+the game module live. Verified lab vs game at three angles on both outfits, shelf on and off.
+
+Animal cards (one big body cell whose outline is its silhouette) use the same idea on both distances: outline and inner lines
+climb over `cardShelf` px (default 10 per 200 of card height) to `cardDepth` (default 7% of card height). Tails, legs and ears
+now get the torso's thickness instead of a torso lens with flat limbs (drenkirra, voorg-ass, grehlr checked edge-on).
+`cardShelf: 40` restores the older `cardScale`/`cardFalloff` curve.

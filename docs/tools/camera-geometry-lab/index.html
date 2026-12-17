@@ -28,7 +28,7 @@ window.addEventListener("error",function(event){
 <script src="../../js/npc-avatar-preview-utils.js?v=20261216h9553a98"></script>
 <script src="../../js/character-spine.js?v=20261202rigSpine1"></script>
 <script src="../../js/portrait-torso-wrap.js?v=20261216torsoWrap1"></script>
-<script src="../../js/portrait-inflation.js?v=20261217parity1"></script>
+<script src="../../js/portrait-inflation.js?v=20261217shelf2"></script>
 <script src="../../js/portrait-shrinkwrap.js?v=20261216shrinkwrap1"></script>
 <script src="../../js/png-plane-avatar.js?v=20261218h5374f62"></script>
 <script src="../../js/character-dimensions.js?v=20261126neckAudit2"></script>
@@ -105,6 +105,9 @@ window.addEventListener("error",function(event){
       </div>
       <label><input type="checkbox" id="labInflateQuilt" checked> Quilt: black outlines inflate less, each colored region inflates on its own</label>
       <div class="field"><label for="labInflateSeam">Seam inflation <output id="labInflateSeamOut">20%</output></label><input id="labInflateSeam" type="range" min="0" max="100" step="5" value="20"></div>
+      <div class="field"><label for="labInflateShelf">Clothing shelf width <output id="labInflateShelfOut">6 px</output></label><input id="labInflateShelf" type="range" min="1" max="40" step="1" value="6"></div>
+      <div class="field"><label for="labInflatePlateau">Clothing plateau <output id="labInflatePlateauOut">25%</output></label><input id="labInflatePlateau" type="range" min="0" max="100" step="5" value="25"></div>
+      <div class="small">Clothing rises by distance from the nearest seam: from the seam level at a black line, across the shelf width, to the plateau, then stays level, whatever the cell's size. 40 px = off (broad cells keep doming).</div>
       <div class="field"><label for="labInflateFront">Front inflation <output id="labInflateFrontOut">10%</output></label><input id="labInflateFront" type="range" min="0" max="35" step="0.5" value="10"></div>
       <div class="field"><label for="labInflateRear">Rear inflation <output id="labInflateRearOut">10%</output></label><input id="labInflateRear" type="range" min="0" max="35" step="0.5" value="10"></div>
       <div class="field"><label for="labInflateFalloff">Edge falloff <output id="labInflateFalloffOut">40 px</output></label><input id="labInflateFalloff" type="range" min="2" max="40" step="1" value="40"></div>
@@ -136,11 +139,11 @@ window.addEventListener("error",function(event){
     <div class="small">Drag to orbit, scroll to zoom.</div>
   </main>
 </div>
-<script src="overwear-inflation.js?v=20261216overwearQuilt6"></script>
+<script src="overwear-inflation.js?v=20261217shelf1"></script>
 <script src="camera-geometry-lab.js?v=20261216h1a836e3"></script>
 <script src="shoulder-offset-author.js?v=20261216h0061755"></script>
 <script src="shrinkwrap-author.js?v=20261216h3be6350"></script>
 <script src="stance-preview.js?v=20261216h72c8c95"></script>
-<script src="app.js?v=20261217gameMode1"></script>
+<script src="app.js?v=20261217shelf2"></script>
 </body>
 </html>

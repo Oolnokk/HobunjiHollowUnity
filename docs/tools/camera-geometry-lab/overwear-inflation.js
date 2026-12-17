@@ -269,8 +269,15 @@
     // portrait height) is extra depth on top in either case.
     const shapeOf = settings => ({quilt: settings.quilt === true, seam: clamp(finite(settings.seam, 0.25), 0, 1),
       uniform: settings.uniform === true, uScale: clamp(finite(settings.uniformScale, 3), 0, 3),
-      uSeam: clamp(finite(settings.uniformSeam, 1), 0, 2), uFall: clamp(finite(settings.uniformFalloff, 3), 0.25, 3)});
-    const shapeKey = p => [p.quilt, p.seam, p.uniform, p.uScale, p.uSeam, p.uFall].join('|');
+      uSeam: clamp(finite(settings.uniformSeam, 1), 0, 2), uFall: clamp(finite(settings.uniformFalloff, 3), 0.25, 3),
+      shelf: clamp(finite(settings.shelf, 40), 1, 40), plateau: clamp(finite(settings.plateau, 1), 0, 1)});
+    const shapeKey = p => [p.quilt, p.seam, p.uniform, p.uScale, p.uSeam, p.uFall, p.shelf, p.plateau].join('|');
+    // Clothing (the compositor's kind, whatever mode the sprite is set to) rises by distance from the nearest seam: from the
+    // seam level, over `shelf` px per 200 of height, to `plateau`, then level, so cell size no longer sets its height.
+    // shelf 40 = off. Same formula as js/portrait-inflation.js.
+    const seamRise = (ink, fp, seamLevel, clothing, p, fieldHeight) => clothing && p.shelf < 40
+      ? seamLevel + (Math.max(seamLevel, p.plateau) - seamLevel) * inflationWeight(ink, Math.max(1, p.shelf * fieldHeight / 200))
+      : seamLevel + (1 - seamLevel) * inflationWeight(ink, fp);
     function effectiveFor(key, p) {
       const o = overrides.get(key), add = o?.add || 0;
       if (p.uniform) return {scale: p.uScale, seam: p.uSeam, falloff: p.uFall, add};
@@ -313,7 +320,7 @@
       const ov = effectiveFor('pants', shape);
       const fp = falloff * (ov ? ov.falloff : 1) * pants.field.height / 200, seamLevel = ov ? clamp(seam * ov.seam, 0, 1) : seam;
       for (let i = 0; i < pants.offsets.length; i++) {
-        const rise = inflationWeight(pants.weights[i], fp) * (quilt ? seamLevel + (1 - seamLevel) * inflationWeight(pants.inkWeights[i], fp) : 1);
+        const rise = inflationWeight(pants.weights[i], fp) * (quilt ? seamRise(pants.inkWeights[i], fp, seamLevel, true, shape, pants.field.height) : 1);
         pants.offsets[i] = height * (frontAmount * (ov ? ov.scale : 1) + (ov ? ov.add : 0)) * rise;
       }
       pants.peak = Math.max(0, ...pants.offsets) / height;
@@ -331,7 +338,7 @@
       const ov = spriteOv[sprite]; // Per-sprite mode and multipliers on that sprite's cells.
       const fraction = (side ? cur.rear : cur.front) * (ov ? ov.scale : 1) + (ov ? ov.add : 0); // Additive depth is a fraction of portrait height, on top.
       const fp = cur.falloff * (ov ? ov.falloff : 1) * faces[side].field.height / 200, seamLevel = ov ? clamp(cur.seam * ov.seam, 0, 1) : cur.seam;
-      const rise = inflationWeight(sil, fp) * (cur.quilt ? seamLevel + (1 - seamLevel) * inflationWeight(ink, fp) : 1);
+      const rise = inflationWeight(sil, fp) * (cur.quilt ? seamRise(ink, fp, seamLevel, defaultMode.get(spriteKeys[sprite]) === 'inflate', cur.shape, faces[side].field.height) : 1);
       return height * (cur.gap + fraction * rise);
     }
     const texU = (side, u) => u * faces[side].garment.repeat.x + faces[side].garment.offset.x;
@@ -378,7 +385,7 @@
       const bindPos = source.geometry.getAttribute('position');
       // No UV or x/y displacement, no cumulative edits. The two authored
       // faces bulge in opposite directions and share the live spine skin.
-      cur = {front, rear, falloff, gap, quilt, seam};
+      cur = {front, rear, falloff, gap, quilt, seam, shape};
       for (let i = 0; i < pos.count; i++) {
         const side = normal.getZ(i) < 0 ? 1 : 0;
         const depth = depthOf(side, weights[i], inkWeights[i], vertSprite[i]);
