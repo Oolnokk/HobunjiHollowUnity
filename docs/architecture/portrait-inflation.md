@@ -361,3 +361,11 @@ and the node path give identical pixel counts and centroids (e.g. 25869 px @ x 2
 Why humanoids do not show the pillow seam: they are never presented edge-on. `perp-rotation.js` keeps a person within the dead zone
 (40°, 20° with inflation on) of facing the camera, creatures 27.5° (13.75°). An animal card seen edge-on is a lens whose two mirrored
 halves meet at a centre line; that line is the seam seen in mounts from above. Halving the dead zone lets planes turn closer to edge-on.
+
+### 6g. Seam fill
+
+Animal cards are double-sided while inflation is on (`attachMaterial`, card state) and the inside of a dome renders black
+(`gl_FrontFacing` in GLSL, `frontFacing` in the TSL `outputNode`), so where the two halves part (steep slopes, neck/yaw folds of head-rig
+cards, edge-on views) you see a dark filled seam instead of the world behind. The silhouette also fades to black over ~3 px at
+`params.rim` (default 0.8, 0 = off) through the bake's G channel. Humanoid portraits are unchanged (their two groups share one
+geometry and stay single-sided).
