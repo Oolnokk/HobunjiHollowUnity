@@ -1540,6 +1540,7 @@ async function setToolSprite(toolKey) {
   finishPendingGripReauthor(); // Grip profiles can become available after the canonical avatar has built.
   syncGripPercentControls(); // The selected weapon's grip calibration may differ from the preceding sprite.
   window.AttackIdleStanceEditor?.refreshGripReadouts?.();
+  window.HobunjiAttackEditorDirectHandAttachments?.syncFields?.(); // Presets select a weapon without a DOM change event: refresh the grip targets for the installed sprite too.
 }
 $('toolSpriteSelect').innerHTML = Object.entries(TOOL_SPRITE_DEFS).map(([k, d]) => `<option value="${k}">${d.label}</option>`).join('');
 // A preview sprite swap changes the holder offset, never the material grip.
