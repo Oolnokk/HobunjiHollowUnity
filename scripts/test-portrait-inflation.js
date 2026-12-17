@@ -77,6 +77,13 @@ const registered = I.registerCosmeticJson({ parts: { torso: { layers: {
 assert.equal(registered, 1);
 assert.deepEqual(JSON.parse(JSON.stringify(I.effective('http://h/assets/cosmetics/clothes/overwear/anuri_poncho-front.png?v=2', 'inflate'))), { scale: 1.5, seam: 1, falloff: 1, add: 0.03 });
 assert.equal(I.effective('anuri_poncho-back.png', 'inflate').add, 0);
+// Item-level default, species variants and behind images.
+assert.equal(I.registerCosmeticJson({ inflation: { scale: 1.2, falloff: 0.8 }, parts: {}, speciesVariants: {
+  a: { parts: { head: { layers: { front: { image: { url: './x/hood_a.png' }, behindImage: { url: './x/hood_a-behind.png' } },
+    trim: { image: { url: './x/hood_trim.png' }, inflation: { add: 0.02 } } } } } } } }), 3);
+assert.deepEqual(JSON.parse(JSON.stringify(I.effective('hood_a-behind.png', 'inflate'))), { scale: 1.2, seam: 1, falloff: 0.8, add: 0 });
+assert.equal(I.effective('hood_trim.png', 'inflate').add, 0.02);
+assert.equal(I.effective('hood_trim.png', 'inflate').scale, 1.2, 'layer spec merges over the item default');
 console.log('portrait inflation: item data registration passed');
 
 // Samplers: the CPU surface copy answers hand/pet/seated queries with the depth the vertex shader draws.

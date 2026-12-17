@@ -1,5 +1,6 @@
 {
   "slot": "torso",
+  "inflation": { "add": 0.01 },
   "tintSlot": "TORSO",
   "meta": {
     "name": "Bandolier"

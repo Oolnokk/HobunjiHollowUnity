@@ -71,16 +71,24 @@
     if (spec == null) overrides.delete(String(match)); else overrides.set(String(match), { mode: spec.mode === 'flat' ? 'flat' : 'inflate', scale: finite(spec.scale, 1), seam: finite(spec.seam, 1), falloff: finite(spec.falloff, 1), add: clamp(finite(spec.add, 0), 0, 0.35) });
     overrideRev++;
   }
-  // Cosmetic item JSON (config/cosmetics/**): parts.<part>.layers.<layer>.inflation = {mode, scale, seam, falloff, add}
-  // is registered under that layer's image file name. Called by portrait-utils.js for every cosmetic file it loads.
+  // Cosmetic item JSON (config/cosmetics/**). `inflation` = {mode, scale, seam, falloff, add} (all optional) on an item applies to
+  // every sprite of it; on a layer (parts.<part>.layers.<layer>.inflation) it overrides the item's. Both the base `parts` and each
+  // `speciesVariants.<species>.parts` are read, for `image` and `behindImage`; registered under the image file name.
+  // Called by portrait-utils.js for every cosmetic file it loads.
   function registerCosmeticJson(json) {
     let count = 0;
-    for (const part of Object.values(json?.parts || {})) {
+    const itemSpec = json && typeof json.inflation === 'object' ? json.inflation : null;
+    const groups = [json?.parts, ...Object.values(json?.speciesVariants || {}).map(v => v?.parts)];
+    for (const parts of groups) for (const part of Object.values(parts || {})) {
       for (const layer of Object.values(part?.layers || {})) {
-        const url = layer?.image?.url, spec = layer?.inflation;
-        if (!url || !spec || typeof spec !== 'object') continue;
-        setSpriteInflation(String(url).split('?')[0].split('/').pop().replace(/\.png$/i, ''), spec);
-        count++;
+        const own = layer && typeof layer.inflation === 'object' ? layer.inflation : null, spec = own ? { ...itemSpec, ...own } : itemSpec;
+        if (!spec) continue;
+        for (const image of [layer.image, layer.behindImage]) {
+          const url = image?.url;
+          if (!url) continue;
+          setSpriteInflation(String(url).split('?')[0].split('/').pop().replace(/\.png$/i, ''), spec);
+          count++;
+        }
       }
     }
     return count;
