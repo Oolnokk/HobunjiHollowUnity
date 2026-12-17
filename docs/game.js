@@ -13645,7 +13645,8 @@
       function performTravel(t) {
         if (window.JailSystem?.active?.()) return;
         if (t.tribalTent && window.TribalGreatCamps?.transitionAt?.(currentArea, Math.floor(player.x/TILE), Math.floor(player.y/TILE)) !== t) return; // Migration during the iris cannot open a stale camp door.
-        if (!canUseRoofSpot(t, currentArea) || !canUseHatchSpot(t, currentArea)) return; // Recheck at action time in case the actor fell since the last HUD refresh.
+        if (!canUseRoofSpot(t, currentArea)) return; // Recheck at action time in case the actor fell since the last HUD refresh.
+        if (!canUseHatchSpot(t, currentArea)) return; // The hatch may have closed since the last HUD refresh.
         if (t.target === 'exit_building') {
           exitBuilding(t); // Preserve the authored exit identity (roof hatch versus ground-level front door).
         } else if (t.target === 'building') {
