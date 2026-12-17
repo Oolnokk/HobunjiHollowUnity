@@ -322,7 +322,12 @@ Not done yet: WebGPU path untested (TSL port written for portraits and cards; th
   port is installed as the material's `positionNode` at patch time. The same nodes referenced from inside a `ports.extend(...,
   'setupPosition', ...)` override froze at their first-draw value (bisected with plain materials: texture and `fromDrawn` uniform
   alike; a pre-set `positionNode` updates every frame). `portrait-gpu-breathing.js` and the other `extend` ports use that pattern, so
-  they likely have the same limitation in this mode: worth checking on real WebGPU. Pants (`early`) get the same pre-set `positionNode`
+  they likely have the same limitation in this mode: worth checking on real WebGPU. **Confirmed on a breathing-shaped test**
+  (`extend` on `setupPosition`, a `fromDrawn` value read from `object.userData`, `positionLocal.addAssign`): changing the value after
+  the first draw does nothing in `webgpu-webgl`, while the same value feeding a pre-set `material.positionNode` moves the card at
+  once. Not changed, because the fix is not a drop-in: three assigns `positionNode` AFTER skinning (`setupPosition` order: morph,
+  skin, displacement, instancing, positionNode), whereas breathing's GLSL and TSL offset is applied BEFORE skinning. Same pattern
+  (candidates to check): honeyfuzzle, furniture banner/patterns, cloud-forest-fog fade. Pants (`early`) get the same pre-set `positionNode`
   (`positionGeometry` + depth); `pants-garment-renderer.js`'s TSL skin starts from `this.positionNode || positionGeometry`, so the
   depth is applied in rest space ahead of the skin, as in GLSL. Verified on a pants-shaped test material (an `extend`ed skin over the
   pre-set node), toggling both ways; the real pants garment itself is never visible in-game (underwear hides it), so it is untested
