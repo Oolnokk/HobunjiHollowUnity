@@ -53,7 +53,7 @@ textarea{resize:vertical;min-height:96px;font-family:ui-monospace,SFMono-Regular
 #qhelpPopover .qhelp-close{position:absolute;top:5px;right:9px;cursor:pointer;color:var(--muted);font-weight:800;font-size:13px}
 #qhelpPopover .qhelp-close:hover{color:var(--text)}
 </style>
-<script src="../../js/panel-ui.js?v=20261216h3e40abf"></script>
+<script src="../../js/panel-ui.js?v=20261216h372e3a8"></script>
 <script src="../../js/map-live-preview.js?v=20260910a"></script>
 <script src="../../js/table-chair-placement.js?v=20261102chairreview3"></script>
 </head>
@@ -429,16 +429,16 @@ textarea{resize:vertical;min-height:96px;font-family:ui-monospace,SFMono-Regular
 <script src="../../js/furniture-tile-span.js?v=20261114vertical1"></script>
 <script src="../../js/authored-furniture-runtime.js?v=20261215statueRevival1"></script>
 <script src="../../js/runtime-frame-scheduler.js?v=20261125gating1"></script>
-<script src="../../js/live-root-growth.js?v=20261130wovenNests2"></script>
+<script src="../../js/live-root-growth.js?v=20261216hc718ae7"></script>
 <script src="../../js/furniture-vessel-runtime.js?v=20261207arenaAudit1"></script>
-<script src="../../js/interior-door-tiles.js?v=20261213guardCustodyMerge1"></script>
-<script src="../../js/interior-furniture-grid.js?v=20261210hb3fceb2"></script>
+<script src="../../js/interior-door-tiles.js?v=20261216h3954b37"></script>
+<script src="../../js/interior-furniture-grid.js?v=20261216h19bd259"></script>
 <!-- These sidecars require Three.js and the editor's furniture builders above.
      Static order avoids the old map-live-preview injection race and gives
      nested tool pages the same wall/window runtime as the game. -->
 <script src="../../js/wall-ornament-placement.js?v=20261209homeRestore1"></script>
 <script src="../../js/daylight-window-runtime.js?v=20261212ha92ee36"></script>
-<script src="../../js/building-interior-wall-ornament-editor.js?v=20261215statueRevival1"></script>
+<script src="../../js/building-interior-wall-ornament-editor.js?v=20261216h76aee8e"></script>
 
 <script>
 (function () {
@@ -500,6 +500,9 @@ function $(id){ return document.getElementById(id); }
 // ─── Furniture catalog — mirrors DECORATIVE_FURNITURE_DEFS + PROCESSING_FURNITURE_DEFS in game.js
 // fw/fd from game.js definitions; rendered procedurally via ProceduralFurniture (see furnKeyOf)
 var CATALOG = [
+  { key:'trapdoorFurniture', label:'Trapdoor', fw:1, fd:1, col:0x8b6540, floorHatch:true },
+  { key:'rootCoffinAltarFurniture', label:'Root Coffin Altar', fw:3, fd:1, col:0x24211d },
+  { key:'mineLadderFurniture', label:'Mine Ladder', fw:1, fd:1, col:0x8b6540 },
   // ── Decorative ──────────────────────────────────────────────────────────────
   { key:'basicBedFurniture',      label:'Single Bed',       modelFile:'basicbed_single_refined.glb',   fw:1, fd:2, col:0x8b6540 },
   { key:'doubleBedFurniture',     label:'Double Bed',        modelFile:'basicbed_double_refined.glb',   fw:2, fd:2, col:0x8b6540 },
@@ -995,7 +998,8 @@ function gridAction(e){
   else if(tool==='furniture'){
     if(!isFloor(c,r)){ log('Furniture must be on a floor tile.','warn'); return; }
     var cat=catOf(state.activeKey);
-    var fresh={id:newId(),itemKey:state.activeKey,col:c,row:r,gridRot:0,gridW:cat.fw,gridD:cat.fd,rotY:0,postX:0,postY:0,postZ:0,postSX:1,postSY:1,postSZ:1,nonColliding:false};
+    var fresh={id:newId(),itemKey:state.activeKey,col:c,row:r,gridRot:0,gridW:cat.fw,gridD:cat.fd,rotY:0,postX:0,postY:0,postZ:0,postSX:1,postSY:1,postSZ:1,nonColliding:!!cat.floorHatch};
+     if(cat.floorHatch)fresh.floorHatch=true; // Floor hatches retain their opening metadata in authored maps.
     if(!furnitureFitsFloor(fresh,c,r)){ log('Not enough floor space here.','warn'); return; }
     var existing=furnAt(c,r);
     if(existing){ selectFurn(existing.id); return; }
@@ -1778,7 +1782,11 @@ function furnGroupFor(f){
   var cat = catOf(f.itemKey);
   var furnKey = furnKeyOf(f.itemKey);
   var grp;
-  if(window.ProceduralFurniture && window.ProceduralFurniture.CATALOG[furnKey]){
+  if(furnKey==='rootCoffinAltar') {
+    grp=new THREE.Group(); // The real static roots are attached after the floor growth is ready.
+  } else if(f.floorHatch || furnKey==='mineLadder') {
+    grp=jailPreviewGroup(furnKey) || new THREE.Group(); // Existing authored preview loader redraws once the recipe arrives.
+  } else if(window.ProceduralFurniture && window.ProceduralFurniture.CATALOG[furnKey]){
     grp = window.ProceduralFurniture.buildFurnitureGroup(furnKey, cat.col);
   } else {
     // Placeholder box if no procedural recipe is defined for this key
@@ -1817,7 +1825,10 @@ function jailPreviewGroup(key){
   }
   return null;
 }
+var rootAltarPreviews=[]; // Completed solver controllers owned by the currently displayed preview.
 function rebuild3D(){
+  for(const controller of rootAltarPreviews)controller.dispose();
+  rootAltarPreviews=[];
   if(previewGroup){ scene3.remove(previewGroup); previewGroup.traverse(function(o){if(o.geometry)o.geometry.dispose();}); }
   furnMeshes={};
   var floorSet=state.floorSet, interior=state.interior, furniture=activeFurniture();
@@ -1826,7 +1837,9 @@ function rebuild3D(){
   // Floor tiles — wallStyle-aware material (boards.png plank texture by
   // default, flat cavern/canvas colors otherwise), matching the real game.
   var activeFloorMat = resolveFloorMat(interior.wallStyle);
+  var hatchFloorKeys=new Set(furniture.filter(function(f){return f.floorHatch;}).map(function(f){return f.col+','+f.row;})); // Match the game without erasing the logical floor cell.
   floorSet.forEach(function(key){
+    if(hatchFloorKeys.has(key))return;
     var p=key.split(','), c=+p[0], r=+p[1];
     var fl=new THREE.Mesh(new THREE.BoxGeometry(1,0.08,1),activeFloorMat);
     fl.userData.surfaceFoliageRole="floors"; fl.position.set(c+0.5,-0.04,r+0.5); previewGroup.add(fl);
@@ -1836,6 +1849,7 @@ function rebuild3D(){
   var exitZoneMat3=new THREE.MeshLambertMaterial({color:0xd08020,transparent:true,opacity:0.55});
   (interior.exits||[]).forEach(function(ez){
     (ez.tiles||[]).forEach(function(p){
+      if(hatchFloorKeys.has(p[0]+','+p[1]))return; // Do not cover the closed hatch with a translucent exit slab.
       var m=new THREE.Mesh(new THREE.BoxGeometry(0.9,0.03,0.9),exitZoneMat3);
       m.position.set(p[0]+0.5,0.02,p[1]+0.5); previewGroup.add(m);
     });
@@ -1980,6 +1994,22 @@ function rebuild3D(){
   var growthReport=window.FoliageGenerator.applySurfaceGrowth(previewGroup,interior.surfaceGrowth); // Rebuilt with the same architectural planes used by the editor.
   if(growthReport)log(growthReport);
   scene3.add(previewGroup);
+  var altarOwner=previewGroup; // Prevent old asynchronous generations from attaching to a replaced preview.
+  var altarRecords=furniture.filter(f=>f.itemKey==='rootCoffinAltarFurniture');
+  if(altarRecords.length)import('../../js/root-coffin-altar.js?v=20261216rootAltar1').then(async ({buildRootCoffinAltar})=>{
+    const ensureCurrent=()=>{if(previewGroup!==altarOwner)throw new Error('Superseded root altar preview');};
+    for(const f of altarRecords){
+      ensureCurrent();
+      const controller=await buildRootCoffinAltar({THREE,scene:altarOwner,record:{...f,...furnLegacyVisual(f)},recipes:interior.surfaceGrowth||[],ensureCurrent});
+      if(previewGroup!==altarOwner){controller.dispose();return;}
+      rootAltarPreviews.push(controller);
+      controller.group.traverse(o=>{o.userData.furnId=f.id;});
+      const anchor=furnMeshes[f.id]; // Preserve the editor's furniture pivot, picking and transform controls.
+      altarOwner.add(controller.group);
+      if(anchor)anchor.attach(controller.group);
+      log('Root coffin: '+controller.group.userData.rootCoffinAltar.shapeStrands+' shape strands.');
+    }
+  }).catch(error=>{if(previewGroup===altarOwner)log('Root altar: '+error.message,'warn');});
   refreshAppearanceTargets();
   syncTC();
 
@@ -2012,6 +2042,7 @@ function initTC(){
       $('pX').value=f.postX; $('pY').value=f.postY; $('pZ').value=f.postZ; $('pRotY').value=f.rotY;
       $('pSX').value=f.postSX; $('pSY').value=f.postSY; $('pSZ').value=f.postSZ;
       commitUndo();
+      if(f.itemKey==='rootCoffinAltarFurniture')rebuild3D(); // Regrow the substrate connections from the new position.
     }
   });
   scene3.add(tc);

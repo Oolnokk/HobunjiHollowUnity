@@ -1,0 +1,276 @@
+{
+  "schema": "hobunji_building_interior.v1",
+  "id": "map_i_temple_shrine",
+  "name": "Life Temple Shrine",
+  "cols": 20,
+  "rows": 20,
+  "floor": [
+    [
+      5,
+      3
+    ],
+    [
+      6,
+      3
+    ],
+    [
+      7,
+      3
+    ],
+    [
+      5,
+      4
+    ],
+    [
+      6,
+      4
+    ],
+    [
+      7,
+      4
+    ],
+    [
+      5,
+      5
+    ],
+    [
+      6,
+      5
+    ],
+    [
+      7,
+      5
+    ],
+    [
+      5,
+      6
+    ],
+    [
+      6,
+      6
+    ],
+    [
+      7,
+      6
+    ]
+  ],
+  "colliders": [],
+  "vendorZones": [],
+  "furniture": [
+    {
+      "id": "f_temple_shrine_ladder",
+      "itemKey": "mineLadderFurniture",
+      "col": 6,
+      "row": 3,
+      "rotY": 90,
+      "postX": 0,
+      "postY": 0,
+      "postZ": -0.25,
+      "postScale": 1,
+      "nonColliding": true
+    },
+    {
+      "id": "f_shrine_root_coffin_altar",
+      "itemKey": "rootCoffinAltarFurniture",
+      "col": 5,
+      "row": 6,
+      "gridW": 3,
+      "gridD": 1,
+      "rotY": 0,
+      "postScale": 1,
+      "rootGrowth": {
+        "seed": "life-temple-shrine-coffin",
+        "targetDensity": 6,
+        "surfaceDetailDensity": 6,
+        "branchCount": 24,
+        "branchRadius": 0.055,
+        "strandLimit": 80,
+        "radius": 0.06,
+        "detailPreservation": 1,
+        "knotDensity": 3,
+        "shapeInset": 0.035,
+        "volumeFillDepth": 0.09,
+        "targetLength": 4,
+        "curl": 0.18,
+        "showGuide": false
+      }
+    },
+    {
+      "id": "f_shrine_altar_candle_west",
+      "itemKey": "candleTableFurniture",
+      "col": 5,
+      "row": 5,
+      "rotY": 0,
+      "postX": 0,
+      "postY": 0,
+      "postZ": 0,
+      "postSX": 1,
+      "postSY": 1,
+      "postSZ": 1
+    },
+    {
+      "id": "f_shrine_altar_candle_east",
+      "itemKey": "candleTableFurniture",
+      "col": 7,
+      "row": 5,
+      "rotY": 0,
+      "postX": 0,
+      "postY": 0,
+      "postZ": 0,
+      "postSX": 1,
+      "postSY": 1,
+      "postSZ": 1
+    }
+  ],
+  "exits": [
+    {
+      "id": "exit_temple_shrine_up",
+      "label": "Ascend",
+      "tiles": [
+        [
+          6,
+          3
+        ]
+      ],
+      "targetMap": "map_i_temple",
+      "spawnCol": 6,
+      "spawnRow": 2,
+      "direction": "south",
+      "generateDoor": false,
+      "playerOnly": true
+    }
+  ],
+  "npcStations": [],
+  "wallHeight": 1.75,
+  "floorStyle": {
+    "texture": "carved_smooth.png",
+    "tint": "#8c8c8c",
+    "tilesPerTile": 0.75
+  },
+  "interiorLighting": {
+    "baseLightLevel": 0.06,
+    "daylightInfluence": 0,
+    "lightRadiusMultiplier": 2
+  },
+  "ceiling": {
+    "material": "carved",
+    "gables": []
+  },
+  "surfaceGrowth": [
+    {
+      "kind": "roots",
+      "seed": "shrine-brick-seams",
+      "style": "cornerFill",
+      "density": 1,
+      "count": 64,
+      "strandLimit": 80,
+      "perSurface": true,
+      "length": 8,
+      "radius": 0.14,
+      "offset": 0.008,
+      "curl": 1.4,
+      "color": "#24211d",
+      "texture": "assets/textures/wibbly_surface.png",
+      "target": "walls",
+      "targetIds": [],
+      "wallOnly": false,
+      "hangChance": 0,
+      "hangLength": 0,
+      "tunnelAsOpening": true,
+      "shrinkwrapFinal": true,
+      "inset": -0.09
+    },
+    {
+      "kind": "roots",
+      "seed": "shrine-brick-crossings",
+      "style": "wrap",
+      "density": 1,
+      "count": 80,
+      "strandLimit": 80,
+      "perSurface": true,
+      "length": 12,
+      "radius": 0.1225,
+      "offset": 0.008,
+      "curl": 2,
+      "color": "#24211d",
+      "texture": "assets/textures/wibbly_surface.png",
+      "target": "walls",
+      "targetIds": [],
+      "wallOnly": false,
+      "hangChance": 0,
+      "hangLength": 0,
+      "tunnelAsOpening": true,
+      "shrinkwrapFinal": true,
+      "inset": -0.08
+    },
+    {
+      "kind": "roots",
+      "seed": "shrine-brick-tangle",
+      "style": "natural",
+      "density": 1,
+      "count": 64,
+      "strandLimit": 80,
+      "perSurface": true,
+      "length": 7,
+      "radius": 0.1225,
+      "offset": 0.008,
+      "curl": 2,
+      "color": "#24211d",
+      "texture": "assets/textures/wibbly_surface.png",
+      "target": "walls",
+      "targetIds": [],
+      "wallOnly": false,
+      "hangChance": 0,
+      "hangLength": 0,
+      "tunnelAsOpening": true,
+      "shrinkwrapFinal": true,
+      "inset": -0.065
+    },
+    {
+      "kind": "roots",
+      "seed": "shrine-floor-tangle-a",
+      "style": "natural",
+      "density": 1,
+      "count": 80,
+      "strandLimit": 80,
+      "perSurface": false,
+      "length": 7,
+      "radius": 0.14,
+      "offset": 0.008,
+      "curl": 1.65,
+      "color": "#24211d",
+      "texture": "assets/textures/wibbly_surface.png",
+      "target": "floors",
+      "targetIds": [],
+      "wallOnly": false,
+      "hangChance": 0,
+      "hangLength": 0,
+      "tunnelAsOpening": true,
+      "shrinkwrapFinal": false,
+      "inset": -0.22
+    },
+    {
+      "kind": "roots",
+      "seed": "shrine-floor-tangle-b",
+      "style": "natural",
+      "density": 1,
+      "count": 80,
+      "strandLimit": 80,
+      "perSurface": false,
+      "length": 9,
+      "radius": 0.1225,
+      "offset": 0.008,
+      "curl": 2,
+      "color": "#24211d",
+      "texture": "assets/textures/wibbly_surface.png",
+      "target": "floors",
+      "targetIds": [],
+      "wallOnly": false,
+      "hangChance": 0,
+      "hangLength": 0,
+      "tunnelAsOpening": true,
+      "shrinkwrapFinal": false,
+      "inset": -0.185
+    }
+  ]
+}

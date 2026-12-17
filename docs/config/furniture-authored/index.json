@@ -434,6 +434,10 @@
       "file": "config/furniture-authored/woodenDoor.json"
     },
     {
+      "key": "trapdoor",
+      "file": "config/furniture-authored/trapdoor.json"
+    },
+    {
       "key": "jailBars",
       "file": "config/furniture-authored/jailBars.json"
     },

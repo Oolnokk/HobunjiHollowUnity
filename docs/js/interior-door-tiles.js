@@ -170,6 +170,8 @@
     return {
       direction: Object.hasOwn(SIDES, direction) ? direction : orientation(roomFloorOf(mapData, floor), transition.col, transition.row).facing,
       generateDoor: typeof transition.generateDoor === 'boolean' ? transition.generateDoor : authored?.generateDoor === true,
+      ...(authored?.requiresOpenFurnitureId ? { requiresOpenFurnitureId: authored.requiresOpenFurnitureId } : {}), // A hatch transition is usable only after its own mechanism settles.
+      ...(authored?.playerOnly ? { playerOnly:true, label:authored.label } : {}), // Hidden shrine routes stay out of NPC routing.
     };
   }
 
