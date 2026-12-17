@@ -46,10 +46,10 @@
   "js/creature-texture-cache.js?v=20261105h5c6c35c",
   "js/creature-genetics.js?v=20261213coatInversion3",
   "js/creature-genetics-render.js?v=20261213coatInversion3",
-  "config/modular-weapons.js?v=20261215hatchetPivot75",
-  "js/modular-weapons.js?v=20261215hatchetPivot75",
+  "config/modular-weapons.js?v=20261217h9d7babe",
+  "js/modular-weapons.js?v=20261217hbe74c3c",
   "js/rig-transform-layers.js?v=20261215bowShoulderAudit3",
-  "js/held-action-animations.js?v=20261216heldGrip2823"
+  "js/held-action-animations.js?v=20261217hb549999"
 ];
   let ready=null,npcs=null; // Shared per-page bootstrap and NPC catalogue, loaded only if a full reference is requested.
   function loadScript(path){return new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=new URL(path,document.baseURI).href;script.onload=resolve;script.onerror=()=>reject(new Error('NPC renderer dependency failed: '+path));document.head.append(script);});}

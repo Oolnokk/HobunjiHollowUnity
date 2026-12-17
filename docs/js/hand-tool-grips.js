@@ -3549,7 +3549,7 @@
       hatchet.toolScale = 1;
       hatchet.heightMultiplier = 0;
       hatchet.customGripAxis = normalizeCustomGripAxis(null); // User's hatchet export explicitly disables the custom grip axis.
-      if (hatchet.lengthProfile) hatchet.lengthProfile.minSegmentScale = 0.9; // Preserve geometry while adopting the new 90% band minimum.
+      if (hatchet.lengthProfile) hatchet.lengthProfile.minSegmentScale = AUTHORED_GROUND_PROFILES.hatchet.minSegmentScale; // Preserve geometry while adopting the new 90% band minimum.
     }
     next.hatchetExportPreset = HATCHET_EXPORT_PRESET;
     if (resetFluteGrip) next.tools.flute = clone(DEFAULT_DATA.tools.flute); // One-time targeted replacement preserves every unrelated tool, including unsaved drafts.

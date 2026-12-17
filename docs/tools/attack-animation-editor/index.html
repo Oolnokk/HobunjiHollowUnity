@@ -122,7 +122,7 @@ canvas{display:block;width:100%;height:100%}
   .compactGrid{grid-template-columns:1fr}
 }
 </style>
-<script src="../../js/panel-ui.js?v=20261216panelUi2823"></script>
+<script src="../../js/panel-ui.js?v=20261217ha611710"></script>
 <script src="../../config/weapon-sprite-assemblies.js?v=20261127mirrorFlail2"></script>
 <script src="../../js/color-fill.js?v=20261215statueRevival1"></script>
 <script src="../../js/tool-metal-recolor.js?v=20261210statusVfxAudit3"></script>
@@ -411,13 +411,13 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/rig-transform-dump.js?v=20261029rigdump1"></script>
 <script src="../../js/held-ground-pose.js?v=20261210hdddcfe7"></script>
 <script src="../../js/weapon-geometry-author.js?v=20261127h5626b5b"></script>
-<script src="../../js/held-action-animations.js?v=20261216heldGrip2823"></script>
+<script src="../../js/held-action-animations.js?v=20261217hb549999"></script>
 <script src="../../js/kurraya-instrument.js?v=20261127idleMainMerge1"></script>
 <!-- Shared attack-pose math (window.SharedAttackPose): the SAME timeline, rest poses and mirroring rule the game plays for the player and every enemy. -->
 <script src="../../config/portrait-mouth-points.js?v=20261025mouth1"></script>
 <script src="../../js/attack-editor-mouth-point.js?v=20261025mouth1"></script>
 <script src="../../js/shoulder-pet-attachment-runtime.js?v=20261216h5c064f3"></script>
-<script src="../../js/combat/shared-attack-pose.js?v=20261216hcce4e66"></script>
+<script src="../../js/combat/shared-attack-pose.js?v=20261217h15aa353"></script>
 <script src="../../js/combat/melee-pose-spacing.js?v=20260920spacing2"></script>
 <script src="../../js/combat/attack-pose-templates.js?v=20261210quickAimAudit1"></script>
 <script src="../../js/combat/combo-maneuvers.js?v=20261213comboBalance1"></script>
@@ -2295,8 +2295,8 @@ const TOOL_PRESETS = [
   // Exact weapon-slot Neutral stances from weapon-idle-stances.json. These
   // are distinct from the same sprites' ordinary farming-tool rests.
   { id: 'heavy_weapon_idle', label: 'Heavy Weapon — Idle (still)', style: 'sweep', toolKey: 'hatchet', still: true,
-    neutral: { ...defaultPose(-0.03, 0.27, 0.02, -23, 104, -15, 89), shoulderRested: true, shoulderPivotPercent: 75 },
-    windup: defaultPose(-0.03, 0.27, 0.02, -23, 104, -15, 89), strike: defaultPose(-0.03, 0.27, 0.02, -23, 104, -15, 89),
+    neutral: { ...SharedAttackPose.HEAVY_IDLE_STANCE },
+    windup: { ...SharedAttackPose.HEAVY_IDLE_STANCE }, strike: { ...SharedAttackPose.HEAVY_IDLE_STANCE },
     windupFrac: 0.16, strikeFrac: 0.28 },
   { id: 'light_weapon_idle', label: 'Light Weapon — Idle (still)', style: 'thrust', toolKey: 'pickshovel', still: true,
     neutral: { ...defaultPose(-0.09, -0.3274569678039015, -0.04, 37, -68, -40, -114), gripYPercent:-100, flailLengthScale: 0.6 },

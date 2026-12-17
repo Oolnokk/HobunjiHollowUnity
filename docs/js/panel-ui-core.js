@@ -553,7 +553,7 @@ if (/\/tools\/attack-animation-editor\/(?:index\.html)?$/.test(location.pathname
   function loadIdleStanceEditor() {
     if (window.AttackIdleStanceEditor || pendingIdleStanceScript) return;
     const script = document.createElement('script'); // Same existing editor module, now with a recoverable load lifecycle.
-    script.src = '../../js/attack-idle-stance-editor.js?v=20261216heavyEditor2823';
+    script.src = '../../js/attack-idle-stance-editor.js?v=20261217h8b07411';
     script.defer = true;
     pendingIdleStanceScript = script;
     function endAttempt() {
