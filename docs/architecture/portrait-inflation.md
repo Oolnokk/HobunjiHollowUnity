@@ -349,3 +349,15 @@ neighbour `alphatest_fragment`; TSL: the material's `outputNode` (`diffuseColor.
 `positionNode` because `ports.extend` nodes do not receive texture updates. Verified in the lab (shade 0/0.5/1 at an oblique view) and on
 the test card on both renderers (mean luminance 230 flat to 199 at shade 1.5, toggling both ways). Side effect: the TSL path no longer
 applies fog on inflated sprites.
+
+### 6f. Order of operations (skin vs inflation)
+
+The GLSL patch adds the depth BEFORE three's skinning (`#include <skinning_vertex>` anchor), so it rides with the bones. The TSL
+`positionNode` runs AFTER skinning, so it used to add a fixed local +Z: bones that rotate a plane (neck/torso twists, head rigs) left
+the halves of a pillow offset along the wrong axis. The TSL port now pushes along the skinned normal (flipped where the bind normal
+points -Z), which equals the bone-rotated bind +Z. Verified on a skinned test plane with the bone at 1.0, 0, -1.0 and 1.3 rad: GLSL
+and the node path give identical pixel counts and centroids (e.g. 25869 px @ x 233 at 1.0 rad on both).
+
+Why humanoids do not show the pillow seam: they are never presented edge-on. `perp-rotation.js` keeps a person within the dead zone
+(40°, 20° with inflation on) of facing the camera, creatures 27.5° (13.75°). An animal card seen edge-on is a lens whose two mirrored
+halves meet at a centre line; that line is the seam seen in mounts from above. Halving the dead zone lets planes turn closer to edge-on.

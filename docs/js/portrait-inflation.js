@@ -370,9 +370,12 @@
     // re-bake after the first draw was not re-uploaded. Pants (state.early) skin in their own positionNode, which starts from this one (rest space, before the skin).
     const ports = global.HobunjiNodePorts;
     if (ports?.enabled() && !material.positionNode) {
-      const { positionLocal, positionGeometry, vec3 } = THREE.TSL, rest = state.early ? positionGeometry : positionLocal;
+      const { positionLocal, positionGeometry, normalLocal, normalGeometry, vec3, select } = THREE.TSL, rest = state.early ? positionGeometry : positionLocal;
+      // positionNode runs AFTER three's skinning, but the GLSL patch adds z BEFORE it (so the depth rides with the bones). Reproduce that
+      // here: push along the skinned bind-space +Z axis, i.e. the skinned normal (flipped on faces whose bind normal points -Z).
+      const axis = state.early ? vec3(0, 0, 1) : normalLocal.normalize().mul(select(normalGeometry.z.lessThan(0), -1, 1));
       const tex = ports.textureFromDrawn(({ material: m }) => { const s = stateOfDrawn(m); return s ? refresh(THREE, m, s) : null; });
-      material.positionNode = rest.add(vec3(0, 0, tex.sample(ports.drawnMapUv()).level(0).r));
+      material.positionNode = rest.add(axis.mul(tex.sample(ports.drawnMapUv()).level(0).r));
       material.hobunjiNodePort = true;
       if (!material.outputNode) { // Baked shading as the output node: nodes attached here keep receiving texture updates (extend()ed ones froze).
         const { diffuseColor, vec4, float } = THREE.TSL;
