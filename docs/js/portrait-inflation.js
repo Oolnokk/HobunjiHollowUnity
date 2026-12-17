@@ -75,9 +75,11 @@
   // every sprite of it; on a layer (parts.<part>.layers.<layer>.inflation) it overrides the item's. Both the base `parts` and each
   // `speciesVariants.<species>.parts` are read, for `image` and `behindImage`; registered under the image file name.
   // Called by portrait-utils.js for every cosmetic file it loads.
+  const OVERWEAR_ADD = 0.25;
   function registerCosmeticJson(json) {
     let count = 0;
-    const itemSpec = json && typeof json.inflation === 'object' ? json.inflation : null;
+    // Standard overwear (slot "overwear") carries 25% additive inflation unless the item says otherwise.
+    const itemSpec = json && typeof json.inflation === 'object' ? json.inflation : json?.slot === 'overwear' ? { add: OVERWEAR_ADD } : null;
     const groups = [json?.parts, ...Object.values(json?.speciesVariants || {}).map(v => v?.parts)];
     for (const parts of groups) for (const part of Object.values(parts || {})) {
       for (const layer of Object.values(part?.layers || {})) {

@@ -84,6 +84,10 @@ assert.equal(I.registerCosmeticJson({ inflation: { scale: 1.2, falloff: 0.8 }, p
 assert.deepEqual(JSON.parse(JSON.stringify(I.effective('hood_a-behind.png', 'inflate'))), { scale: 1.2, seam: 1, falloff: 0.8, add: 0 });
 assert.equal(I.effective('hood_trim.png', 'inflate').add, 0.02);
 assert.equal(I.effective('hood_trim.png', 'inflate').scale, 1.2, 'layer spec merges over the item default');
+assert.equal(I.registerCosmeticJson({ slot: 'overwear', parts: { torso: { layers: { front: { image: { url: './x/cloak_front.png' } } } } } }), 1);
+assert.equal(I.effective('cloak_front.png', 'inflate').add, 0.25, 'standard overwear is 25% additive');
+assert.equal(I.registerCosmeticJson({ slot: 'overwear', inflation: { add: 0.1 }, parts: { torso: { layers: { front: { image: { url: './x/thin_front.png' } } } } } }), 1);
+assert.equal(I.effective('thin_front.png', 'inflate').add, 0.1, 'item data overrides the standard');
 console.log('portrait inflation: item data registration passed');
 
 // Samplers: the CPU surface copy answers hand/pet/seated queries with the depth the vertex shader draws.

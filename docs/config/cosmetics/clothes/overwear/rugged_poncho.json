@@ -1,6 +1,5 @@
 {
   "slot": "overwear",
-  "inflation": { "scale": 1.3 },
   "material": "cloth",
   "tags": [
     "material:cloth",
