@@ -44,6 +44,19 @@
     return value;
   }
 
+  // Offline Heavy stance used by runtime and both editor entry paths. Keep the
+  // committed JSON in sync; its values come from the author's grip-percent export.
+  const HEAVY_IDLE_STANCE = deepFreeze({"x":-0.1160092339655024,"y":0.22071249523860237,"z":-0.02479959374124781,"pitch":-23,"yaw":104,"roll":89,"bodyYaw":-15,"scale":1,"headRelative":false,"shoulderRested":true,"shoulderLeadDeg":5,"shoulderPivotPercent":75,"flailLengthScale":1,"shoulderAim":{"grip":true,"palmNormal":true},"secondaryGrip":{"enabled":false,"percent":50,"primaryPercent":50},"dualWield":{"enabled":false}});
+  const PREVIOUS_HEAVY_IDLE = Object.freeze({ x: -0.03, y: 0.27, z: 0.02, pitch: -23, yaw: 104, bodyYaw: -15, roll: 89 }); // Recognizes the pre-export transform in saved drafts.
+  function migrateHeavyIdle(raw, fallback = HEAVY_IDLE_STANCE) {
+    if (!raw || !POSE_KEYS.every(key => Number.isFinite(raw[key]) && Math.abs(raw[key] - PREVIOUS_HEAVY_IDLE[key]) < 1e-9)) return raw;
+    // Upgrade the obsolete transform, not independently authored shoulder,
+    // flail or other metadata. Never modify a customized transform.
+    const migrated = { ...fallback, ...raw }; // New default metadata fills only missing values.
+    for (const key of POSE_KEYS) migrated[key] = fallback[key];
+    return migrated;
+  }
+
   // Each tool style's natural at-rest pose (degrees for angle channels). Also the
   // fallback neutral for any channel a pose's own `neutral` leaves out. Must stay
   // in sync with the attack-animation editor's STYLE_NEUTRAL_POSE
@@ -1640,7 +1653,7 @@
     sampleLegacyThrust,
     sampleLegacySweep,
     sampleSwing,
-    normalizePose,
+    normalizePose, HEAVY_IDLE_STANCE, migrateHeavyIdle,
     legacyProceduralEndpoints,
     bakeAuthoredEndpoint,
     effectiveDirSign,

@@ -18,7 +18,6 @@
   }); // Unified Action ids that preview a true shared weapon idle stance.
   const POSE_KEYS = Object.freeze(['x', 'y', 'z', 'pitch', 'yaw', 'roll', 'bodyYaw']); // Copied into all three still-preset phases below.
   const FALLBACK_STANCES = Object.freeze({
-    heavyWeapon: Object.freeze({ x: -0.03, y: 0.27, z: 0.02, pitch: -23, yaw: 104, bodyYaw: -15, roll: 89 }),
     lightWeapon: Object.freeze({"x":-0.09,"y":-0.3274569678039015,"gripYPercent":-100,"z":-0.04,"pitch":37,"yaw":-68,"roll":-114,"bodyYaw":-40,"flailLengthScale":0.6}),
   }); // Used only if the shared Idle Stance editor has not finished loading yet.
 
@@ -46,7 +45,7 @@
 
   function currentSharedStance(stanceKey) {
     const editorConfig = global.AttackIdleStanceEditor?.getConfig?.(); // Preferred because it includes the same Local Override the game reads.
-    return editorConfig?.stances?.[stanceKey] || FALLBACK_STANCES[stanceKey] || null;
+    return editorConfig?.stances?.[stanceKey] || (stanceKey === 'heavyWeapon' ? global.SharedAttackPose?.HEAVY_IDLE_STANCE : FALLBACK_STANCES[stanceKey]) || null;
   }
 
   function writeStillPoseFromSharedConfig(actionId) {

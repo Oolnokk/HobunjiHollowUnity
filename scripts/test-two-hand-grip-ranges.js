@@ -89,12 +89,24 @@ for (const [key, expected] of Object.entries(measuredLongHaft)) {
 assert.equal(grips.data.tools.fishingspear.rangedPrimaryGrip.position.x, -grips.data.tools.fishingspear.primaryGrip.position.x, 'Tool End Flip mirrors spear ranged X');
 assert.equal(grips.data.tools.fishingspear.rangedPrimaryGrip.position.z, 0.1522, 'Spear ranged Z stays independently authored when its fixed melee grip moves');
 
-for (const key of ['plainssword', 'hoe', 'hatchet']) {
+for (const key of ['plainssword', 'hoe']) {
   const entry = grips.data.tools[key]; // These sprites' working ends face positive tool-local Z.
   const mainCenter = (entry.primaryGripSpan.startZ + entry.primaryGripSpan.endZ) / 2; // Rear range must retain the original grip center.
   const offCenter = (entry.secondaryGripSpan.startZ + entry.secondaryGripSpan.endZ) / 2; // Front range is closer to the working end.
   assert(Math.abs(mainCenter - entry.primaryGrip.position.z) < 1e-9);
   assert(mainCenter < offCenter);
+}
+// Hatchet's latest authored 1H and 2H positions are intentionally independent.
+const hatchet = grips.data.tools.hatchet; // Exact uploaded handle ranges, not inferred from its fixed grip.
+assert.equal(hatchet.primaryGrip.position.z, -.08);
+assert.equal(hatchet.rangedPrimaryGrip.position.z, -.0106);
+assert.deepEqual([hatchet.primaryGripSpan.startZ, hatchet.primaryGripSpan.endZ], [-.0606, .0394]);
+assert.deepEqual([hatchet.secondaryGripSpan.startZ, hatchet.secondaryGripSpan.endZ], [.1, .2]);
+assert.equal(grips.primaryGripForTool('hatchet','melee',{animationGripState:null}).position.z,-.08);
+for (const percent of [0,50,100]) {
+  const state = {animationGripState:{influence:1,percent,primaryPercent:percent}}; // Test the real sampler across both authored spans.
+  assert(Math.abs(grips.primaryGripForTool('hatchet','melee',state).position.z - (-.0606 + .1*percent/100)) < 1e-9);
+  assert(Math.abs(grips.secondaryGripForTool('hatchet','melee',state).itemZ - (.1 + .1*percent/100)) < 1e-9);
 }
 const oldDraft = grips.clone(); // Simulates a saved pre-paired-range / pre-measured-center configuration.
 delete oldDraft.twoHandSpanPreset;

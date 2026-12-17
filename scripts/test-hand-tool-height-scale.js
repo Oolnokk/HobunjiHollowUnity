@@ -103,18 +103,37 @@ const saved=grips.clone();delete saved.groundGeometryPreset;grips.replace(saved)
 assert.ok(grips.lengthProfileForTool('hatchet'),'legacy draft gets approved geometry once');
 console.log('hand tool calculated-height scaling: ok');
 
-assert.equal(grips.lengthProfileForTool('hatchet').minSegmentScale,.85,'hatchet defaults to 85% minimum band length');
+assert.equal(grips.lengthProfileForTool('hatchet').minSegmentScale,.9,'hatchet defaults to 90% minimum band length');
+assert.equal(grips.authoredPrimaryGripForTool('hatchet','melee').position.z,-.08,'hatchet primary grip matches approved export');
+assert.equal(grips.authoredPrimaryGripForTool('hatchet','ranged').position.z,-.0106,'hatchet ranged grip remains independent');
+assert.equal(grips.heightMultiplierForTool('hatchet'),0,'hatchet size stays independent of character height');
+const obsoleteHatchet = grips.clone(); // Simulates a previously saved grip draft before the export revision.
+delete obsoleteHatchet.hatchetExportPreset;
+obsoleteHatchet.tools.hatchet.primaryGrip.position.z=-.0106;
+obsoleteHatchet.tools.hatchet.toolScale=1.2;
+obsoleteHatchet.tools.hatchet.heightMultiplier=.5;
+obsoleteHatchet.tools.hatchet.lengthProfile.minSegmentScale=.85;
+obsoleteHatchet.tools.hoe.primaryGrip.position.z=.1234;
+grips.replace(obsoleteHatchet);
+assert.equal(grips.authoredPrimaryGripForTool('hatchet','melee').position.z,-.08,'old local hatchet grip migrates');
+assert.equal(grips.lengthProfileForTool('hatchet').minSegmentScale,.9,'old local hatchet band migrates');
+assert.equal(grips.toolScaleForTool('hatchet'),1,'old hatchet base scale migrates');
+assert.equal(grips.heightMultiplierForTool('hatchet'),0,'old hatchet height influence migrates');
+grips.mutate(data=>{data.tools.hatchet.toolScale=1.2;}); // Preserve the non-default scale used by the remaining reference-only geometry checks.
+assert.equal(grips.toolScaleForTool('hatchet'),1.2,'deliberate edits after the one-time migration survive');
+assert.equal(grips.authoredPrimaryGripForTool('hoe','melee').position.z,.1234,'other tools are not replaced');
+grips.mutate(data=>{data.tools.hoe.primaryGrip.position.z=0;});
 const olderBandDraft=grips.clone();
 delete olderBandDraft.hatchetBandPreset;
 olderBandDraft.tools.hatchet.lengthProfile.minSegmentScale=.65;
 olderBandDraft.tools.hatchet.lengthProfile.heightFraction=.987;
 const previousHoe=grips.lengthProfileForTool('hoe').minSegmentScale;
 grips.replace(olderBandDraft);
-assert.equal(grips.lengthProfileForTool('hatchet').minSegmentScale,.85,'old saved hatchet band migrates');
+assert.equal(grips.lengthProfileForTool('hatchet').minSegmentScale,.9,'old saved hatchet band migrates');
 assert.equal(grips.lengthProfileForTool('hatchet').heightFraction,.987,'other measured hatchet geometry preserved');
 assert.equal(grips.lengthProfileForTool('hoe').minSegmentScale,previousHoe,'other weapon band unchanged');
-grips.mutate(data=>{data.tools.hatchet.lengthProfile.minSegmentScale=.9;});
-assert.equal(grips.lengthProfileForTool('hatchet').minSegmentScale,.9,'later explicit band edits remain authorable');
+grips.mutate(data=>{data.tools.hatchet.lengthProfile.minSegmentScale=.82;});
+assert.equal(grips.lengthProfileForTool('hatchet').minSegmentScale,.82,'later explicit band edits remain authorable');
 grips.mutate(data=>{data.tools.hatchet.lengthProfile={a:-.5,b:.5,heightFraction:.8,minSegmentScale:.6,segments:[{a:-.4,b:-.2}],contactOutline:[{x:-.1,z:-.5},{x:.2,z:.5},{x:-.1,z:.5}]};});
 assert.equal(grips.effectiveToolScaleForTool('hatchet','engh-sho','male'),1.2,'measured ratio is reference only');
 assert.equal(grips.lengthProfileForTool('hatchet').contactOutline.length,3);
@@ -161,6 +180,17 @@ for(const [shaftKey,donorKey] of Object.entries({"bshuakauitl":"bshuakauitl","da
 }
 assert.ok(!initial.shafts.bgungku.shorteningBands?.length,'no donor band to copy');
 const legacy=JSON.parse(JSON.stringify(initial));delete legacy.donorBandPreset;legacy.shafts.hatchet.shorteningBands=[];foundry.replace(legacy);assert.equal(foundry.getConfig().shafts.hatchet.shorteningBands.length,1);
+const previousFoundry=JSON.parse(JSON.stringify(foundry.getConfig())); // Simulate the released 85% shortening draft.
+previousFoundry.hatchetBandPreset='hatchet-band-minimum-85-v1';
+previousFoundry.shafts.hatchet.minShorteningScale=.85;
+previousFoundry.shafts.hoe.minShorteningScale=.71;
+foundry.replace(previousFoundry);
+assert.equal(foundry.getConfig().shafts.hatchet.minShorteningScale,.9);
+assert.equal(foundry.getConfig().shafts.hoe.minShorteningScale,.71);
+const editedFoundry=JSON.parse(JSON.stringify(foundry.getConfig())); // Later explicit edits keep their own minimum.
+editedFoundry.shafts.hatchet.minShorteningScale=.83;
+foundry.replace(editedFoundry);
+assert.equal(foundry.getConfig().shafts.hatchet.minShorteningScale,.83);
 const cleared=JSON.parse(JSON.stringify(foundry.getConfig()));cleared.shafts.hatchet.shorteningBands=[];foundry.replace(cleared);assert.equal(foundry.getConfig().shafts.hatchet.shorteningBands.length,0);
 console.log('fixed weapon sizing and matching donor shaft bands: ok');
 // All public game/editor entry points must fetch the same updated shared hand bootstrap.

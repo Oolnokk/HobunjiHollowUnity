@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const CONFIG_URL = '../../config/combat/weapon-idle-stances.json?v=20261215authoredStances6';
+  const CONFIG_URL = '../../config/combat/weapon-idle-stances.json?v=20261216heavyIdle1';
   const LOCAL_STORAGE_KEY = 'hobunji.weaponIdleStances.v1';
   const STANCE_ORDER = ['tool', 'hoeTool', 'torchHold', 'topHeavyTool', 'longHaftedTool', 'heavyWeapon', 'lightWeapon', 'dualWieldMain', 'dualWieldOffhand'];
   const STANCE_LABELS = Object.freeze({
@@ -35,7 +35,7 @@
       torchHold: Object.freeze({"x":-0.056076000891290334,"y":0.08662068313648924,"z":0.20097787335814782,"pitch":-89.9999982924527,"yaw":-14.999999999999993,"roll":0,"bodyYaw":0,"flailLengthScale":1,"worldUpright":true,"scale":0.68,"bodySink":0,"headRelative":false,"shoulderAim":{"grip":true,"palmNormal":true},"secondaryGrip":{"enabled":false,"percent":50,"primaryPercent":50},"dualWield":{"enabled":false},"elbows":{"left":{"x":0,"y":-0.10531282069027048,"z":0.04110563392716065},"right":{"x":0.002670316618150828,"y":-0.06015679313571905,"z":0.03473534109483975}},"offhandIdle":{"enabled":false}}), // Same as committed torch idle pose.
       topHeavyTool: Object.freeze({"x":0.04092372096648504,"y":-0.11596849165861423,"z":-0.05650586669047616,"pitch":17,"yaw":-49,"roll":-96,"bodyYaw":-8,"flailLengthScale":1}),
       longHaftedTool: Object.freeze({"x":-0.00201901507619898,"y":-0.12,"z":-0.08,"pitch":17,"yaw":-49,"roll":-96,"bodyYaw":-8,"flailLengthScale":1}),
-      heavyWeapon: Object.freeze({ x: -0.03, y: 0.27, z: 0.02, pitch: -23, yaw: 104, bodyYaw: -15, roll: 89, shoulderRested: true, shoulderPivotPercent: 75 }),
+      get heavyWeapon() { return window.SharedAttackPose.HEAVY_IDLE_STANCE; }, // Resolve after parser-time shared pose dependencies load.
       lightWeapon: Object.freeze({"x":-0.09,"y":-0.3274569678039015,"gripYPercent":-100,"z":-0.04,"pitch":37,"yaw":-68,"roll":-114,"bodyYaw":-40,"flailLengthScale":0.6}),
       dualWieldMain: Object.freeze({ x: -0.09, y: 0, z: -0.04, pitch: 37, yaw: -68, bodyYaw: -40, roll: -114, flailLengthScale: 0.6 }),
       dualWieldOffhand: Object.freeze({ x: 0.13, y: -0.04, z: 0.1, pitch: 37, yaw: 68, bodyYaw: -40, roll: 114 }),
@@ -76,7 +76,7 @@
     return out;
   }
 
-  function normalizeConfig(raw, fallback = FALLBACK_CONFIG) {
+  function normalizeConfig(raw, fallback = FALLBACK_CONFIG, migrateHeavy = false) {
     const out = { version: 2, kind: 'hobunji_weapon_idle_stances', stances: {} };
     for (const key of STANCE_ORDER) {
       out.stances[key] = normalizePose(raw?.stances?.[key], fallback.stances[key]);
@@ -89,6 +89,10 @@
     const oldTorch = raw?.stances?.torchHold; // Preserve custom heights, but migrate an untouched old browser override.
     if (oldTorch && PREVIOUS_TORCH_HOLD_STANCES.some(old => ['x', 'y', 'z', 'pitch', 'yaw', 'bodyYaw', 'roll'].every(key =>
       Math.abs(numberOr(oldTorch[key]) - old[key]) < 1e-9))) out.stances.torchHold = clone(fallback.stances.torchHold); // The new complete Neutral replaces only an untouched old default.
+    if (migrateHeavy) {
+      const oldHeavy = window.SharedAttackPose.migrateHeavyIdle(raw?.stances?.heavyWeapon, fallback.stances.heavyWeapon); // Only upgrade older saved browser overrides, not live edits or committed data.
+      out.stances.heavyWeapon = normalizePose(oldHeavy, fallback.stances.heavyWeapon);
+    }
     const incomingTopHeavy = raw?.stances?.topHeavyTool; // An older browser's unedited Top-heavy saved pose should inherit the new Pick-Shovel copy.
     if (incomingTopHeavy && FIELD_DEFS.filter(field => field.key !== 'flailLengthScale').every(field =>
       Math.abs(numberOr(incomingTopHeavy[field.key]) - PREVIOUS_TOP_HEAVY_TOOL_STANCE[field.key]) < 1e-9)) {
@@ -612,7 +616,7 @@
       if (localRaw) {
         savedLocalOverride = JSON.parse(localRaw);
         if (savedLocalOverride?.kind !== 'hobunji_weapon_idle_stances' || !savedLocalOverride.stances) throw new Error('schema mismatch');
-        workingConfig = normalizeConfig(savedLocalOverride, fileConfig);
+        workingConfig = normalizeConfig(savedLocalOverride, fileConfig, true);
         setStatus('Loaded Local Override; checking committed stance config.');
       }
     } catch (error) {
@@ -641,7 +645,7 @@
           if (!complete) throw new Error('incomplete stance config');
           fileConfig = normalizeConfig(parsed, FALLBACK_CONFIG);
           if (JSON.stringify(workingConfig) === lastAutoAppliedConfig) {
-            workingConfig = savedLocalOverride ? normalizeConfig(savedLocalOverride, fileConfig) : clone(fileConfig);
+            workingConfig = savedLocalOverride ? normalizeConfig(savedLocalOverride, fileConfig, true) : clone(fileConfig);
             lastAutoAppliedConfig = JSON.stringify(workingConfig);
             syncFieldsFromPose();
             if (editingNeutral) writeNeutralPose(currentPose());
