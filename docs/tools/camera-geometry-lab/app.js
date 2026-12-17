@@ -20,10 +20,15 @@
   // avatarModel and rigRoot. ---
   const three={rotX:0,rotY:0,zoom:3,drag:null,group:null,camera:null,avatarModel:null,rigRoot:null,feet:null};
   const inflationApi=window.HobunjiOverwearInflation; // Lab-only garment split and live comparison settings.
+  // "Game" source: the lab's module steps aside and js/portrait-inflation.js (enabled by ?portraitInflation=1, read at load,
+  // because traces and tessellation are decided when the portrait is built) inflates the portrait exactly as in game.
+  const gameMode=new URLSearchParams(location.search).get('portraitInflation')==='1';
+  const params=new URLSearchParams(location.search);
+  if(gameMode)$('labInflateSource').value='game';else if(['uniform','sprite'].includes(params.get('labSource')))$('labInflateSource').value=params.get('labSource'); // Back from game mode: the source you left.
   const inflationInputs=['labInflateFront','labInflateRear','labInflateFalloff','labInflateSeam','labUniformScale','labUniformSeam','labUniformFalloff']; // Slider ids, wired once.
   const inflationValues={enabled:true,front:.1,rear:.1,falloff:40,quilt:true,seam:.2,uniform:true,uniformScale:3,uniformSeam:1,uniformFalloff:3,portraitVisible:true}; // Reused by the draw loop; no per-frame settings allocations.
   function inflationSettings(){
-    inflationValues.enabled=$('labInflateOverwear').checked;
+    inflationValues.enabled=$('labInflateOverwear').checked&&!gameMode; // Game mode: the game's module draws instead.
     inflationValues.front=Number($('labInflateFront').value)/100;
     inflationValues.rear=Number($('labInflateRear').value)/100;
     inflationValues.falloff=Number($('labInflateFalloff').value);
@@ -40,7 +45,7 @@
     const settings=inflationSettings();
     three.inflation?.update(settings);
     const snap=three.inflation?.snapshot();
-    const message=!snap?'No fitted garment available.':!settings.enabled?'Original composite (experiment off).':
+    const message=gameMode?'Game module (js/portrait-inflation.js) is drawing the portrait.':!snap?'No fitted garment available.':!settings.enabled?'Original composite (experiment off).':
       !snap.active?'No visible overwear pixels.':`Front / rear: ${snap.opaquePixels.join(' / ')} pixels · peak extra depth ${snap.peak.map(x=>(x*100).toFixed(1)+'%').join(' / ')} · ${snap.triangles} triangles.`+(settings.quilt?` Seams: ${snap.seamPixels.join(' / ')} px; ${snap.bridgedEdges} mesh edges bridge a seam${snap.bridgedEdges?' — raise mesh density.':'.'}`:'')+(snap.pants?` Pants: ${snap.pants.cells} cells, peak depth ${(snap.pants.peak*100).toFixed(1)}%.`:'');
     if($('labInflateStatus').textContent!==message)$('labInflateStatus').textContent=message;
   }
@@ -125,7 +130,36 @@
     if(!picked||!three.inflation)return;
     three.inflation.setSprite(picked,spriteValues());syncRegionControls();updateInflation();
   });
-  $('labInflateSource').addEventListener('change',()=>{updateInflation();syncRegionControls();});
+  $('labInflateSource').addEventListener('change',()=>{
+    const wantGame=$('labInflateSource').value==='game';
+    if(wantGame!==gameMode){const url=new URL(location.href);if(wantGame)url.searchParams.set('portraitInflation','1');else{url.searchParams.set('portraitInflation','0');url.searchParams.set('labSource',$('labInflateSource').value);}location.href=url.href;return;}
+    updateInflation();syncRegionControls();
+  });
+  const gameInflation=window.HobunjiPortraitInflation,gamePanel=$('labGamePanel');
+  gamePanel.hidden=!gameMode;
+  if(gameMode){
+    for(const id of ['labUniformPanel','labRegionPanel'])$(id).style.display='none';
+    for(const id of [...inflationInputs,'labInflateQuilt','labInflateOverwear'])$(id).disabled=true;
+    const shading={shade:gameInflation.getParams().shade,rim:gameInflation.getParams().rim};
+    $('labGameShade').addEventListener('change',()=>gameInflation.setParams($('labGameShade').checked?shading:{shade:0,rim:0}));
+    const pct=x=>(Math.round(x*1000)/10)+'%',name=key=>key?decodeURIComponent(String(key).split('?')[0].split('/').pop()).replace(/\.png$/i,''):'(untraced)';
+    const readout=()=>{ // Every inflated material on the lab character, with the settings the game resolves per sprite.
+      const P=gameInflation.getParams(),lines=[`front ${pct(P.front)} · rear ${pct(P.rear)} · seam ${pct(P.seam)} · edge falloff ${P.falloff} px · quilt ${P.quilt?'on':'off'}`,
+        `body x${P.scale} height · x${P.seamLevel} seam level · x${P.falloffScale} falloff · shade ${P.shade} · rim ${P.rim} · cards x${P.cardScale} height x${P.cardFalloff} falloff`];
+      const seen=new Set();
+      three.group?.traverse(o=>{for(const m of [].concat(o.material||[])){
+        const st=gameInflation.stateOf(m);if(!st||seen.has(m)||/^lab_inflated/.test(m.name||''))continue; // Skip the lab module's hidden clones.seen.add(m);
+        let peak=0;if(st.depth)for(const d of st.depth)peak=Math.max(peak,Math.abs(d));
+        lines.push('',`${m.name||o.name||'material'} · ${st.card?'card':st.early?'pants garment':st.side?'rear face':'front face'} · peak ${pct(peak/(st.height||1))} of height`);
+        const keys=st.keys&&st.keys.length?st.keys:[st.defaultKey||null];
+        keys.forEach((k,i)=>{const kind=st.kinds?.[i]||st.defaultKind||'flat',role=st.roles?.[i]||null,e=gameInflation.effective(k,kind,role);
+          lines.push(`  ${name(k)} · ${gameInflation.isExpression(k||'')?'projects (expression)':kind==='flat'?'body':'clothing'}${role?' · '+role:''} · ${e.scale===0?'flat':'x'+(Math.round(e.scale*100)/100)} height · x${Math.round(e.seam*100)/100} seam · x${Math.round(e.falloff*100)/100} falloff · +${pct(e.add)}`);});
+      }});
+      const text=lines.length>2?lines.join('\n'):lines.join('\n')+'\n\nWaiting for the portrait bake…';
+      if($('labGameReadout').textContent!==text)$('labGameReadout').textContent=text;
+    };
+    setInterval(readout,1000);
+  }
   $('labSpriteMode').addEventListener('change',()=>{
     if(!picked||!three.inflation)return;
     three.inflation.setSprite(picked,spriteValues());fillSpriteList();drawRegionPickers();syncRegionControls();updateInflation();
