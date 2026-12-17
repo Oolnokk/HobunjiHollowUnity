@@ -327,12 +327,12 @@
     };
     // WebGPURenderer: the same single fetch, as the material's positionNode. It is set HERE, before the node material is built:
     // nodes first referenced from inside a setupPosition override (ports.extend) never saw later texture/uniform updates, so a
-    // re-bake after the first draw was not re-uploaded. Pants (state.early) skin in their own positionNode and are not ported.
+    // re-bake after the first draw was not re-uploaded. Pants (state.early) skin in their own positionNode, which starts from this one (rest space, before the skin).
     const ports = global.HobunjiNodePorts;
-    if (!state.early && ports?.enabled() && !material.positionNode) {
-      const { positionLocal, vec3 } = THREE.TSL;
+    if (ports?.enabled() && !material.positionNode) {
+      const { positionLocal, positionGeometry, vec3 } = THREE.TSL, rest = state.early ? positionGeometry : positionLocal;
       const tex = ports.textureFromDrawn(({ material: m }) => { const s = stateOfDrawn(m); return s ? refresh(THREE, m, s) : null; });
-      material.positionNode = positionLocal.add(vec3(0, 0, tex.sample(ports.drawnMapUv()).level(0).r));
+      material.positionNode = rest.add(vec3(0, 0, tex.sample(ports.drawnMapUv()).level(0).r));
       material.hobunjiNodePort = true;
     }
     material.needsUpdate = true;

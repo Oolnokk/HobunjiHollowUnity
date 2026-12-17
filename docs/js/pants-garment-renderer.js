@@ -636,7 +636,8 @@
     const arraySlot = (name, index, initial) => ports.fromDrawn(initial, frame => U(frame)?.[name]?.value?.[index]);
     let local = null; // vPantsLocal, shared by the position and opacity steps of one build.
     ports.extend(material, 'setupPosition', 'pants-gpu-skin', function pantsSkinNode(builder, base) {
-      const { attribute, positionGeometry, vec2, varying, select } = THREE.TSL;
+      const { attribute, positionGeometry: restGeometry, vec2, varying, select } = THREE.TSL;
+      const positionGeometry = this.positionNode || restGeometry; // js/portrait-inflation.js pre-sets this: rest position plus its depth, ahead of the skin (as in GLSL).
       const w0 = attribute('pantsSkinW0', 'vec4'), w1 = attribute('pantsSkinW1', 'float');
       const ring = attribute('pantsRingInfluence', 'vec2'), spine = attribute('pantsSpineShift', 'vec3');
       const bone = i => arraySlot('uPantsBoneM', i, new THREE.Matrix3()).mul(positionGeometry).add(arraySlot('uPantsBoneT', i, new THREE.Vector3()));

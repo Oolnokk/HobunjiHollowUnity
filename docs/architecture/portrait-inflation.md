@@ -322,6 +322,9 @@ Not done yet: WebGPU path untested (TSL port written for portraits and cards; th
   port is installed as the material's `positionNode` at patch time. The same nodes referenced from inside a `ports.extend(...,
   'setupPosition', ...)` override froze at their first-draw value (bisected with plain materials: texture and `fromDrawn` uniform
   alike; a pre-set `positionNode` updates every frame). `portrait-gpu-breathing.js` and the other `extend` ports use that pattern, so
-  they likely have the same limitation in this mode: worth checking on real WebGPU. Pants (`early`) skin in their own
-  `positionNode` and still have no TSL inflation.
+  they likely have the same limitation in this mode: worth checking on real WebGPU. Pants (`early`) get the same pre-set `positionNode`
+  (`positionGeometry` + depth); `pants-garment-renderer.js`'s TSL skin starts from `this.positionNode || positionGeometry`, so the
+  depth is applied in rest space ahead of the skin, as in GLSL. Verified on a pants-shaped test material (an `extend`ed skin over the
+  pre-set node), toggling both ways; the real pants garment itself is never visible in-game (underwear hides it), so it is untested
+  as a drawn garment.
 * Still untested: real WebGPU hardware and phones.
