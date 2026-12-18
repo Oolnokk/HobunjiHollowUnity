@@ -2284,9 +2284,14 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   // Opt-in lab capture at the actual compositor boundary. Keep the fitted,
   // tinted front/rear artwork and every other layer in its ordinary order.
   const split = renderOptions?.overwearSplit; // Caller-owned below/garment/above canvases; no extra pixel work on ordinary portrait bakes.
-  const canSplit = split && !headCosmeticsOnly && [split.below, split.garment, split.above]
-    .every(target => target && target !== canvas && target.width === canvas.width && target.height === canvas.height);
+  const splitTargetOk = target => target && target !== canvas && target.width === canvas.width && target.height === canvas.height;
+  const canSplit = split && !headCosmeticsOnly && [split.below, split.garment, split.above].every(splitTargetOk);
+  // Optional: pauldrons on their own slice too (split.mid = what lies between the overwear and the pauldrons, split.pauldron =
+  // the pauldrons alone), so a caller can put overwear and pauldrons on one plane and everything else on another.
+  const splitPauldron = canSplit && splitTargetOk(split.mid) && splitTargetOk(split.pauldron);
   if (canSplit) split.ready = false;
+  if (splitPauldron) for (const target of [split.mid, split.pauldron]) target.getContext('2d').clearRect(0, 0, target.width, target.height);
+  let pauldronCaptured = false;
   let splitCaptured = false; // Only the real overwear stage can start a split.
   const copySplit = target => {
     const dest = target.getContext('2d');
@@ -2305,6 +2310,16 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
       splitCaptured = true;
     } else drawBreathingLayers(overwearLayers);
   };
+  const drawPauldrons = () => {
+    if (splitPauldron && splitCaptured && !pauldronCaptured) {
+      copySplit(split.mid); // Everything drawn since the overwear.
+      clearSplit();
+      drawEmoteLayers(pauldronLayers);
+      copySplit(split.pauldron);
+      clearSplit();
+      pauldronCaptured = true;
+    } else drawEmoteLayers(pauldronLayers);
+  };
   const finishSplit = () => {
     if (!splitCaptured) return;
     copySplit(split.above);
@@ -2313,7 +2328,8 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    for (const target of [split.below, split.garment, split.above]) ctx.drawImage(target, 0, 0);
+    for (const target of pauldronCaptured ? [split.below, split.garment, split.mid, split.pauldron, split.above] : [split.below, split.garment, split.above]) ctx.drawImage(target, 0, 0);
+    split.pauldronSplit = pauldronCaptured;
     ctx.restore();
     split.ready = true;
   };
@@ -2371,7 +2387,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
         drawBreathingLayers(hoodBackLayers);
         drawBreathingLayers(hoodLayers.filter(entry => !rearHoodTrim.includes(entry))); // The trim was already drawn first, behind the body.
       },
-      pauldron:      () => drawEmoteLayers(pauldronLayers),
+      pauldron:      drawPauldrons,
       hatOver:       () => drawEmoteLayers(hatOverLayers),
       snowgoggles:   () => drawEmoteLayers(behindSnowgogglesLayers),
       hairBack:      () => drawEmoteLayers(preBackLayers),
@@ -2618,7 +2634,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     drawBreathingLayers(hoodLayers);
   }
   drawEmoteLayers(maskLayers); // Face masks sit over the hood opening in the front portrait (hood first, mask on top).
-  if (!headCosmeticsOnly) drawEmoteLayers(pauldronLayers);
+  if (!headCosmeticsOnly) drawPauldrons();
   for (const mid of aboveHoodBelowHatUrLayers) {
     const activeUrl = isBlinkFrame ? (blinkOverlayUrlsByBase.get(mid.url) || mid.url) : mid.url;
     const img = imgMap.get(activeUrl) || imgMap.get(mid.url);

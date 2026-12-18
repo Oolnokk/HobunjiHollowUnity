@@ -539,3 +539,15 @@ the garment's level under them, as in the full mode. Pants keep their normal foo
 (`inflates('pants')` is false). A portrait with no garment skips the measure entirely and bakes zero depth with no shading. The rim
 darkens only where something rises. `HobunjiPortraitInflation.inflates(what)` answers per owner ('portrait', 'pants', 'card',
 or a role); `mode()` gives the current mode. The lab's game panel has a Mode picker that switches it live.
+
+### Two-plane prototype (lab, 2026-12-18)
+
+The model under consideration for the simple mode: the avatar's main plane holds everything except overwear and pauldrons and is
+never touched by inflation; a second, inflating plane holds only the overwear and pauldrons. The lab prototypes it with
+Inflation source Uniform/Per sprite, "Separate, inflated overwear faces", Inflated surface "Overwear only" and "Pauldrons on
+the inflating plane" (default on). The compositor's `overwearSplit` can now also take `mid` and `pauldron` canvases: it then
+captures below / overwear / mid (between the overwear and pauldron stages: head, beard, hood, mask) / pauldrons / above, and
+sets `split.pauldronSplit`. The base plane is below + mid + above. The inflating plane is the overwear minus mid, with the
+pauldrons over it, all minus above, so each pixel shows on exactly one plane, as in the flat composite. Preview pants stay flat in this model.
+Not in game yet. The open question is the layers drawn over the overwear (head, beard, hood, mask): they sit on the flat plane
+behind the garment's bulge.

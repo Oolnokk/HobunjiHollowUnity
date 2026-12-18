@@ -145,8 +145,10 @@
   const FLAT = {scale: 0, seam: 1, falloff: 1}; // A flat sprite keeps only the base gap.
   const SEAM_LUMA = 56; // Rec.709 luma below which an opaque pixel counts as black outline ink.
 
-  function makeSlices(make) {
-    return {below: make(), garment: make(), above: make(), ready: false};
+  // withPauldrons: the pauldrons go on the inflating plane with the overwear (mid = layers between the two stages).
+  function makeSlices(make, withPauldrons = false) {
+    return withPauldrons ? {below: make(), garment: make(), mid: make(), pauldron: make(), above: make(), ready: false}
+      : {below: make(), garment: make(), above: make(), ready: false};
   }
 
   // Receives, from the portrait compositor, which sprite owns every pixel of
@@ -161,11 +163,21 @@
     if (!split?.ready) throw new Error('Portrait did not return overwear slices');
     // Keep the head/hood/pauldrons in their original picture plane. Clip
     // garment pixels covered by these higher layers, rather than bulging them.
+    // With split.pauldronSplit the inflating plane holds only overwear + pauldrons and the base plane everything else: the overwear
+    // is clipped by what lies between it and the pauldrons, the pauldrons go on top, and both are clipped by what lies above them.
+    const two = split.pauldronSplit === true;
     const base = api.makeVariantCanvas(split.below);
+    if (two) base.getContext('2d').drawImage(split.mid, 0, 0);
     base.getContext('2d').drawImage(split.above, 0, 0);
     const garment = api.makeVariantCanvas(split.garment);
     const ctx = garment.getContext('2d');
     ctx.globalCompositeOperation = 'destination-out';
+    if (two) {
+      ctx.drawImage(split.mid, 0, 0);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.drawImage(split.pauldron, 0, 0);
+      ctx.globalCompositeOperation = 'destination-out';
+    }
     ctx.drawImage(split.above, 0, 0);
     ctx.globalCompositeOperation = 'source-over';
     const baseArt = rear ? api.makeVariantCanvas(base, {flipX:true}) : base;

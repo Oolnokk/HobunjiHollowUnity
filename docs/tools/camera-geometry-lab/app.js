@@ -141,7 +141,7 @@
   gamePanel.hidden=!gameMode;
   if(gameMode){
     for(const id of ['labUniformPanel','labRegionPanel'])$(id).style.display='none';
-    for(const id of [...inflationInputs,'labInflateQuilt','labInflateOverwear'])$(id).disabled=!['labInflateShelf','labInflatePlateau'].includes(id);
+    for(const id of [...inflationInputs,'labInflateQuilt','labInflateOverwear','labInflatePauldrons'])$(id).disabled=!['labInflateShelf','labInflatePlateau'].includes(id);
     const G0=gameInflation.getParams();$('labInflateShelf').value=G0.shelf;$('labInflatePlateau').value=Math.round(G0.plateau*100);
     $('labInflateShelfOut').textContent=G0.shelf+' px';$('labInflatePlateauOut').textContent=Math.round(G0.plateau*100)+'%';
     for(const id of ['labInflateShelf','labInflatePlateau'])$(id).addEventListener('input',()=>gameInflation.setParams({shelf:Number($('labInflateShelf').value),plateau:Number($('labInflatePlateau').value)/100})); // Live: the game module re-bakes.
@@ -333,7 +333,7 @@
   function attachInflation(){ // Whole assembled portrait or overwear only; the other surface is restored by dispose().
     three.inflation?.dispose();three.inflation=null;picked=null;
     if(built&&three.avatarModel){
-      try{three.inflation=inflationApi.attach(THREE,three.avatarModel,$('labInflateScope').value==='whole'?built.whole:built.overwear);if(three.pants)three.inflation.attachPants(three.pants);}
+      try{three.inflation=inflationApi.attach(THREE,three.avatarModel,$('labInflateScope').value==='whole'?built.whole:built.overwear);if(three.pants&&!($('labInflateScope').value==='overwear'&&$('labInflatePauldrons').checked))three.inflation.attachPants(three.pants);}
       catch(error){$('labInflateStatus').textContent='Inflation unavailable: '+error.message;}
     }
     fillSpriteList();drawRegionPickers();syncRegionControls();updateInflation();
@@ -441,7 +441,8 @@
       const size=Number(window.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar?.previewPortraitCanvasSize)||200;
       const make=()=>Object.assign(document.createElement('canvas'),{width:size,height:size});
       const front=make(),back=make(),head=make();
-      const slices=[inflationApi.makeSlices(make),inflationApi.makeSlices(make)]; // Exact per-side drawing boundaries from the shared compositor.
+      const withPauldrons=$('labInflatePauldrons').checked; // Overwear + pauldrons on the inflating plane; with scope "Overwear only" everything else (pants too) stays fully flat.
+      const slices=[inflationApi.makeSlices(make,withPauldrons),inflationApi.makeSlices(make,withPauldrons)]; // Exact per-side drawing boundaries from the shared compositor.
       const traces=[inflationApi.makeTrace(size,size),inflationApi.makeTrace(size,size)]; // Which sprite owns every composite pixel.
       await window.NpcAvatarPreview.renderProfileToCanvas(front,profile,{seatId:'camera-geometry-lab',forceEyesOpen:true,overwearSplit:slices[0],spriteTrace:traces[0]});
       await window.NpcAvatarPreview.renderProfileToCanvas(back,profile,{seatId:'camera-geometry-lab',portraitView:'behind',forceEyesOpen:true,overwearSplit:slices[1],spriteTrace:traces[1]});
@@ -492,7 +493,7 @@
   {const pantsSelect=$('labPants'),garments=Object.keys(window.HOBUNJI_PANTS_RIGS?.garments||{});
     for(const id of garments){const option=document.createElement('option');option.value=id;option.textContent=id.replace(/_/g,' ');pantsSelect.appendChild(option);}
     if(garments.includes('pants_basic'))pantsSelect.value='pants_basic';}
-  for(const select of [E.species,E.gender,E.overwear,E.pauldron,E.torso,$('labPants'),...Object.keys(hairLists).map($)])select.addEventListener('change',rebuild);
+  for(const select of [E.species,E.gender,E.overwear,E.pauldron,E.torso,$('labPants'),$('labInflatePauldrons'),...Object.keys(hairLists).map($)])select.addEventListener('change',rebuild);
   rebuild();
 })().catch(error=>{
   const status=document.getElementById('status');
