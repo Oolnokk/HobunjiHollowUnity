@@ -157,7 +157,7 @@
         let peak=0;if(st.depth)for(const d of st.depth)peak=Math.max(peak,Math.abs(d));
         lines.push('',`${m.name||o.name||'material'} · ${st.card?'card':st.early?'pants garment':st.side?'rear face':'front face'} · peak ${pct(peak/(st.height||1))} of height`);
         const keys=st.keys&&st.keys.length?st.keys:[st.defaultKey||null];
-        keys.forEach((k,i)=>{const kind=st.kinds?.[i]||st.defaultKind||'flat',role=st.roles?.[i]||null,e=gameInflation.effective(k,kind,role,st.side);
+        keys.forEach((k,i)=>{const kind=st.kinds?.[i]||st.defaultKind||'flat',role=st.roles?.[i]||null,e=gameInflation.effective(k,kind,role,st.side,st.species);
           lines.push(`  ${name(k)} · ${gameInflation.isExpression(k||'')?'projects (expression)':kind==='flat'?'body':'clothing'}${role?' · '+role:''} · ${e.scale===0?'flat':'x'+(Math.round(e.scale*100)/100)} height · x${Math.round(e.seam*100)/100} seam · x${Math.round(e.falloff*100)/100} falloff · +${pct(e.add)}`);});
       }});
       const text=lines.length>2?lines.join('\n'):lines.join('\n')+'\n\nWaiting for the portrait bake…';
@@ -178,7 +178,7 @@
       three.group?.traverse(o=>{for(const m of [].concat(o.material||[])){
         const st=gameInflation.stateOf(m);if(!st||/^lab_inflated/.test(m.name||''))continue;
         const keys=st.keys&&st.keys.length?st.keys:[st.defaultKey||null];
-        keys.forEach((k,i)=>{const n=name(k);if(!k||/^\(/.test(n)||gameInflation.isExpression(k)||map.has(n))return;map.set(n,{key:k,kind:st.kinds?.[i]||st.defaultKind||'flat',role:st.roles?.[i]||null});});
+        keys.forEach((k,i)=>{const n=name(k);if(!k||/^\(/.test(n)||gameInflation.isExpression(k)||map.has(n))return;map.set(n,{key:k,kind:st.kinds?.[i]||st.defaultKind||'flat',role:st.roles?.[i]||null,species:st.species||null});});
       }});
       return map;
     };
@@ -206,7 +206,7 @@
       for(const id of ['labGameMode','labGameAdd','labGameOwnShelf','labGameOwnPlateau','labGameOwnBlend','labGameReset'])$(id).disabled=!live;
       for(const id of ['labGameScale','labGameSeam','labGameFalloff'])$(id).disabled=!live||p.kind!=='inflate'; // Body sprites inflate as one.
       if(!live){$('labGameSnippet').textContent='Pick a piece.';return;}
-      const ov=gameInflation.getSpriteInflation(p.key)||{},e={...gameInflation.effective(p.key,p.kind,p.role),...(ov.add!=null?{add:ov.add}:{})},sh=gameInflation.shapeFor(p.key,p.kind,p.role);
+      const ov=gameInflation.getSpriteInflation(p.key)||{},e={...gameInflation.effective(p.key,p.kind,p.role,0,p.species),...(ov.add!=null?{add:ov.add}:{})},sh=gameInflation.shapeFor(p.key,p.kind,p.role);
       $('labGameMode').value=ov.mode||'inflate';
       $('labGameScale').value=Math.round((ov.scale??1)*100);$('labGameSeam').value=Math.round((ov.seam??1)*100);$('labGameFalloff').value=Math.round((ov.falloff??1)*100);
       $('labGameAdd').value=pct1(e.add);

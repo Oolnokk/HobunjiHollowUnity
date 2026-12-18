@@ -113,7 +113,7 @@ assert.equal(I.effective('beard_x.png', 'flat', 'facialHair').add, 0.1, 'item da
 assert.equal(I.effective('anything.png', 'flat', null).add, 0);
 assert.equal(I.getParams().headAdd, 0.05, 'the base head is 5% over the body by default');
 assert.equal(I.effective('head_m.png', 'flat', 'head').add, 0.05, 'head role takes headAdd');
-assert.equal(I.effective('mouth_open.png', 'flat', null).add, 0.05, 'expressions sit on the head');
+assert.equal(I.effective('mouth_open.png', 'flat', null).add, 0, 'expressions add nothing of their own: they stack on the head under them');
 assert.equal(I.effective('torso_m.png', 'flat', null).add, 0, 'other body sprites stay');
 I.setSpriteInflation('ponytail_y', { add: 0.25, addSide: 'rear' }); I.setSpriteInflation('fringe_y', { add: 0.25, addSide: 'front' });
 assert.equal(I.effective('ponytail_y.png', 'flat', 'backHair', 1).add, 0.25, 'back hair adds on the rear half');
@@ -287,4 +287,36 @@ console.log('portrait inflation: item data registration passed');
   assert.ok(sharedSeam > 0.8 * middle, 'measured from the combined silhouette, it stays full there: ' + sharedSeam + ' vs ' + middle);
   delete c5.document;
   console.log('portrait inflation: split shoulder frame shares one dome passed');
+  // Layering: a torso body piece sets the level (species offset), a tunic and a poncho each add on whatever is under them.
+  {
+    const N = 128, px = new Uint8ClampedArray(N * N * 4);
+    for (let i = 0; i < N * N; i++) { const x = i % N, y = (i - x) / N, on = x >= 4 && x < 124 && y >= 4 && y < 124; px[i * 4] = px[i * 4 + 1] = px[i * 4 + 2] = 200; px[i * 4 + 3] = on ? 255 : 0; }
+    const img = { width: N, height: N, getContext: () => ({ getImageData: () => ({ data: px }) }) };
+    const owner = new Int32Array(N * N), cover = [1, 2, 3].map(() => new Uint32Array(N * N / 32));
+    const setCover = (id, x, y) => { const t = y * N + x; cover[id - 1][t >> 5] |= 1 << (t & 31); };
+    for (let y = 4; y < 124; y++) for (let x = 4; x < 124; x++) {
+      setCover(1, x, y); let top = 1; // torso everywhere
+      if (x < 64) { setCover(2, x, y); top = 2; } // tunic on the left
+      if (y < 64) { setCover(3, x, y); top = 3; } // poncho on the top half (image y from the top)
+      owner[y * N + x] = top;
+    }
+    const trace = { width: N, height: N, keys: ['torso_x.png', 'tunic_x.png', 'poncho_x.png'], kinds: ['flat', 'inflate', 'inflate'], roles: ['torso', null, null], owner, cover, coverSize: N, species: 'testkin', ready: true };
+    Q.noteTrace(img, trace); img.hobunjiTraceSource = img;
+    Q.setSpriteInflation('tunic_x', { add: 0.1 }); Q.setSpriteInflation('poncho_x', { add: 0.15 });
+    Q.setSpeciesBodyOffsets('testkin', { torso: 0.02 });
+    const m = { map: { image: img, userData: {}, matrixAutoUpdate: false, matrix: { elements: [1, 0, 0, 0, 1, 0, 0, 0, 1] } }, onBeforeCompile() {}, customProgramCacheKey() { return ''; } };
+    Q.attachMaterial(THREE, m, { height: 1, side: 0, sign: 1 });
+    const depthAt = (x, yTop) => { const sh = { vertexShader: '#include <skinning_vertex>', fragmentShader: '#include <alphatest_fragment>', uniforms: {} }; m.onBeforeCompile(sh); void sh.uniforms.hobunjiInflateTex.value; return Q.stateOf(m).depth[(N - 1 - yTop) * N + x]; };
+    const tl = depthAt(32, 32), tr2 = depthAt(96, 32), bl = depthAt(32, 96), br = depthAt(96, 96);
+    assert.ok(tl > tr2 && tr2 > bl && bl > br, 'poncho over tunic > poncho > tunic > torso: ' + [tl, tr2, bl, br].map(v => v.toFixed(3)));
+    // Interior levels: torso 10% front + 2% species = 0.12 (full dome); tunic 10% x plateau 0.25 = 0.025; poncho 15% x 0.25 = 0.0375.
+    assert.ok(Math.abs(br - 0.12) < 0.01, 'bare torso at its species level: ' + br.toFixed(3));
+    assert.ok(Math.abs(bl - br - 0.025) < 0.006 && Math.abs(tr2 - br - 0.0375) < 0.006, 'tunic and poncho each rise by their own additive on the torso: ' + (bl - br).toFixed(4) + ', ' + (tr2 - br).toFixed(4));
+    assert.ok(Math.abs((tl - tr2) - (bl - br)) < 0.006, 'the hidden tunic still lifts the poncho by its own level: ' + (tl - tr2).toFixed(4));
+    Q.setSpeciesBodyOffsets('testkin', { torso: 0.08 });
+    const br2 = depthAt(96, 96), tl2 = depthAt(32, 32);
+    assert.ok(Math.abs(br2 - br - 0.06) < 0.02 && Math.abs(tl2 - tl - 0.06) < 0.02, 'the species torso offset lifts everything on it: ' + (br2 - br).toFixed(3) + ', ' + (tl2 - tl).toFixed(3));
+    Q.setSpeciesBodyOffsets('testkin', null);
+    console.log('portrait inflation: clothing stacks on the species body passed');
+  }
 }

@@ -131,6 +131,7 @@ function setPortraitConfig(overrides) {
 }
 
 let PORTRAIT_CW = _portraitConfig.canvas?.width ?? 200;
+const TRACE_COVER = 128; // Per-layer coverage grid for inflation stacking: the inflation bake size (js/portrait-inflation.js BAKE).
 let PORTRAIT_CH = _portraitConfig.canvas?.height ?? 200;
 let PORTRAIT_L  = _portraitConfig.canvas?.layerSize ?? 80;
 let HEAD_XFORM = _portraitConfig.headXform || _PORTRAIT_DEFAULTS.headXform;
@@ -2070,7 +2071,12 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   const spriteTrace = renderOptions?.spriteTrace || window.HobunjiPortraitInflation?.traceFor?.(canvas, profile, renderOptions); // Inflation asks for owners on appearance bakes only (js/portrait-inflation.js).
   const traceActive = !!spriteTrace && spriteTrace.width === canvas.width && spriteTrace.height === canvas.height
     && spriteTrace.owner?.length === canvas.width * canvas.height && Array.isArray(spriteTrace.keys);
-  if (traceActive) { spriteTrace.ready = false; spriteTrace.owner.fill(0); spriteTrace.keys.length = 0; spriteTrace.kinds = []; spriteTrace.roles = []; }
+  if (traceActive) { spriteTrace.ready = false; spriteTrace.owner.fill(0); spriteTrace.keys.length = 0; spriteTrace.kinds = []; spriteTrace.roles = [];
+    // Every layer's coverage (a TRACE_COVER-square bitset, image space, y from the top), hidden parts included, so inflation can
+    // stack each layer's additive on whatever is underneath it (js/portrait-inflation.js). The species picks the body offsets.
+    spriteTrace.cover = []; spriteTrace.coverSize = TRACE_COVER; spriteTrace.species = _normalizeSpeciesKey(speciesId || ''); }
+  const coverCol = traceActive ? Int32Array.from({ length: canvas.width }, (_, x) => Math.min(TRACE_COVER - 1, (x * TRACE_COVER / canvas.width) | 0)) : null;
+  const coverRow = traceActive ? Int32Array.from({ length: canvas.height }, (_, y) => Math.min(TRACE_COVER - 1, (y * TRACE_COVER / canvas.height) | 0) * TRACE_COVER) : null;
   let tracePrev = null;
   const traceSnapshot = () => ctx.getImageData(0, 0, canvas.width, canvas.height).data;
   const traceResync = () => { if (traceActive) tracePrev = traceSnapshot(); };
@@ -2083,10 +2089,13 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     if (role) (spriteTrace.roles || (spriteTrace.roles = []))[id - 1] = role; // Hair/beard role: standard additive inflation (js/portrait-inflation.js).
     if (kind) spriteTrace.kinds[id - 1] = kind; // 'inflate' | 'flat'; a bare draw defaults to flat.
     else if (!spriteTrace.kinds[id - 1]) spriteTrace.kinds[id - 1] = 'flat';
-    const owner = spriteTrace.owner;
+    const owner = spriteTrace.owner, cover = spriteTrace.cover[id - 1] || (spriteTrace.cover[id - 1] = new Uint32Array(TRACE_COVER * TRACE_COVER / 32)), w = canvas.width;
     for (let i = 0, p = 0; i < owner.length; i++, p += 4) {
       if (Math.abs(now[p] - prev[p]) > 1 || Math.abs(now[p + 1] - prev[p + 1]) > 1 || Math.abs(now[p + 2] - prev[p + 2]) > 1
-          || Math.abs(now[p + 3] - prev[p + 3]) > 1) { owner[i] = now[p + 3] > 0 ? id : 0; }
+          || Math.abs(now[p + 3] - prev[p + 3]) > 1) {
+        owner[i] = now[p + 3] > 0 ? id : 0;
+        if (now[p + 3] > 0) { const x = i % w, t = coverRow[(i - x) / w] + coverCol[x]; cover[t >> 5] |= 1 << (t & 31); }
+      }
     }
     tracePrev = now;
   };
@@ -2096,14 +2105,15 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   const traceKindOf = entry => [sideLeftLayers, rightSideHairLayers, torsoClothingLayers, overwearLayers, hoodLayers,
     hoodBackLayers, pauldronLayers, hatUnderLayers, hatOverLayers].some(list => Array.isArray(list) && list.includes(entry)) ? 'inflate' : 'flat';
 
-  // The base head (head sprite, species head overlays, rear skull layers): one role, so it can take its own additive inflation.
+  // The base head (head sprite, species head overlays, rear skull layers): one body piece with its own species offset.
   let headBaseSet = null;
   const headBaseKeys = () => headBaseSet || (headBaseSet = new Set([headUrl, ...[...urLayerSource, ...behindUrLayers].flatMap(l => [l?.url, blinkOverlayUrlsByBase.get(l?.url)])].filter(Boolean)));
   const traceRoleOf = entry => facialHairLayers.includes(entry) ? 'facialHair'
     : (sideLeftLayers.includes(entry) || rightSideHairLayers.includes(entry)) ? 'sideHair'
     : frontHairLayers.includes(entry) ? 'frontHair'
     : (preBackLayers.includes(entry) && entry.group && entry.group === hairBack) ? 'backHair'
-    : (eyesLayers.includes(entry) || upperFaceLayers.includes(entry)) ? 'head' : null; // Worn on the face: rides with the head.
+    : baseTorsoLayers.includes(entry) ? 'torso' : baseLeftArmLayers.includes(entry) ? 'armL' : baseRightArmLayers.includes(entry) ? 'armR'
+    : null; // Body pieces take their species offset; everything else stacks its additive on what is under it.
 
   // Draws a single image with emote deformation if active, else plain.
   const drawLayerWithEmote = (img, xform, tint, alpha = 1, sourceKey, destination = ctx, tintResolver = imageForTint) => {
@@ -3224,6 +3234,7 @@ async function loadPortraitCosmetics(configBase) {
         const sData = await loadPortraitSpeciesJson(sUrl);
         if (!sData?.speciesId) throw new Error(`Missing speciesId in ${sUrl}`);
         speciesDataById[_normalizeSpeciesKey(sData.speciesId)] = sData;
+        window.HobunjiPortraitInflation?.registerSpeciesJson?.(sData); // Per-species body piece offsets (js/portrait-inflation.js).
         portraitSpeciesLoadStatus.loaded++;
       }));
       LAST_SPECIES_DATA_BY_ID = speciesDataById;
