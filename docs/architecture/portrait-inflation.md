@@ -551,3 +551,10 @@ sets `split.pauldronSplit`. The base plane is below + mid + above. The inflating
 pauldrons over it, all minus above, so each pixel shows on exactly one plane, as in the flat composite. Preview pants stay flat in this model.
 Not in game yet. The open question is the layers drawn over the overwear (head, beard, hood, mask): they sit on the flat plane
 behind the garment's bulge.
+
+The game-panel "Two planes" toggle (`?portraitInflation=simple&labTwoPlanes=1`) runs this split with the game module's own
+depth. The garment plane's materials are clones of the portrait's patched materials, and the slice trace is filed against the
+garment picture (`noteTrace`), so the overwear and pauldrons rise from the module's defaults (shelf, plateau, seam level, falloff,
+shading, rim) and each piece's item data (overwear 15–20%, pauldrons 25%, item `inflation` blocks). Pauldrons stack on the
+overwear under them. It runs in simple mode, so nothing under the garment lifts it. The flat plane's picture carries
+`hobunjiInflationFlat`, which the module treats as off (zero depth, no shading). The lab keeps only a 0.2% gap between the planes.

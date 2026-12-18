@@ -518,7 +518,7 @@
     }
     const map = material.map, image = map && map.image;
     const found = image ? traceOfMap(image) : null;
-    const on = params.enabled && !!image && image.width > 0;
+    const on = params.enabled && !!image && image.width > 0 && !image.hobunjiInflationFlat; // hobunjiInflationFlat: a picture that must never rise (the flat plane of a two-plane avatar).
     const measure = on ? measureOf(map, image) : null;
     const preKey = on ? ['on', paramsRev, overrideRev, found ? found.entry.rev : -1, image.width + 'x' + image.height, state.card ? 1 : 0, measureId(measure)].join('|') : 'off';
     const key = on ? preKey + '|' + (state.flatDepthRev || 0) : 'off';

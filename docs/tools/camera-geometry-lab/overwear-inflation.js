@@ -159,7 +159,7 @@
   const UNTRACED = '(untraced)';
   const spriteName = key => key === UNTRACED || !key.includes('/') ? key : decodeURIComponent(key.split('?')[0].split('/').pop()).replace(/\.png$/i, '');
 
-  function prepareFace(split, rear, api, THREE, name, alphaThreshold, sprites) {
+  function prepareFace(split, rear, api, THREE, name, alphaThreshold, sprites, gameDepth = false) {
     if (!split?.ready) throw new Error('Portrait did not return overwear slices');
     // Keep the head/hood/pauldrons in their original picture plane. Clip
     // garment pixels covered by these higher layers, rather than bulging them.
@@ -182,6 +182,11 @@
     ctx.globalCompositeOperation = 'source-over';
     const baseArt = rear ? api.makeVariantCanvas(base, {flipX:true}) : base;
     const garmentArt = rear ? api.makeVariantCanvas(garment, {flipX:true}) : garment;
+    if (gameDepth) { // The game module (js/portrait-inflation.js) shapes the garment plane from the piece trace; the base plane never rises.
+      baseArt.hobunjiInflationFlat = true;
+      const source = garmentArt.hobunjiTraceSource; // makeVariantCanvas points the (mirrored) garment at its unmirrored source.
+      if (source && split.trace?.ready) global.HobunjiPortraitInflation?.noteTrace?.(source, split.trace);
+    }
     const pixels = garmentArt.getContext('2d').getImageData(0, 0, garmentArt.width, garmentArt.height);
     // Both fields are baked once per outfit so toggling quilt mode is free.
     const field = distanceField(pixels.data, pixels.width, pixels.height, alphaThreshold);
@@ -205,7 +210,10 @@
     };
   }
 
-  function attach(THREE, avatar, slices) {
+  // opts.gameDepth: the garment plane is shaped by the game module (its defaults and each piece's item data) instead of the lab
+  // sliders; the lab only keeps a small gap so the two planes never z-fight. Needs the avatar built with the game module on.
+  function attach(THREE, avatar, slices, opts = {}) {
+    const gameDepth = opts.gameDepth === true;
     const source = avatar.userData?.neckRig?.skinnedPlane;
     const api = global.PNGPlaneAvatar;
     if (!source?.isSkinnedMesh || !Array.isArray(source.material) || source.material.length !== 2) {
@@ -382,6 +390,17 @@
         if (source.material[i].map !== next) source.material[i].map = next;
       }
       if (!active) return;
+      if (gameDepth) { // Depth comes from the game module's shader; here only the gap in front of the flat plane.
+        const gap = clamp(finite(settings.gap, 0.002), 0.0005, 0.03);
+        if (source.geometry !== lastSourceGeometry) rebuildGeometry();
+        peak = [0, 1].map(i => { const st = global.HobunjiPortraitInflation?.stateOf?.(materials[i]); let m = 0; if (st?.depth) for (const v of st.depth) m = Math.max(m, Math.abs(v)); return m / height; }); // Once baked (first draw).
+        if (lastShape?.gap === gap && lastShape.game) return;
+        lastShape = {gap, game: true, flip: faces[0].garment.repeat.x};
+        const pos = geometry.getAttribute('position'), normal = geometry.getAttribute('normal'), bindPos = source.geometry.getAttribute('position');
+        for (let i = 0; i < pos.count; i++) pos.setZ(i, bindPos.getZ(i) + (normal.getZ(i) < 0 ? -1 : 1) * height * gap);
+        pos.needsUpdate = true;
+        return;
+      }
       const front = clamp(finite(settings.front, 0), 0, 0.35), rear = clamp(finite(settings.rear, 0), 0, 0.35);
       const falloff = clamp(finite(settings.falloff, 16), 1, 80);
       const gap = clamp(finite(settings.gap, 0.002), 0.0005, 0.03);
@@ -411,7 +430,7 @@
 
     try {
       for (let i = 0; i < 2; i++) {
-        faces.push(prepareFace(slices[i], i === 1, api, THREE, 'lab_overwear_' + i, source.material[i].alphaTest, sprites));
+        faces.push(prepareFace(slices[i], i === 1, api, THREE, 'lab_overwear_' + i, source.material[i].alphaTest, sprites, gameDepth));
         // Clones retain the torso-wrap shader and its live source state.
         const material = source.material[i].clone();
         material.map = faces[i].garment;

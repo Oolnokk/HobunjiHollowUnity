@@ -28,7 +28,7 @@
   const inflationInputs=['labInflateFront','labInflateRear','labInflateFalloff','labInflateShelf','labInflatePlateau','labInflateSeam','labUniformScale','labUniformSeam','labUniformFalloff']; // Slider ids, wired once.
   const inflationValues={enabled:true,front:.1,rear:.1,falloff:40,quilt:true,seam:.2,uniform:true,uniformScale:3,uniformSeam:1,uniformFalloff:3,portraitVisible:true}; // Reused by the draw loop; no per-frame settings allocations.
   function inflationSettings(){
-    inflationValues.enabled=$('labInflateOverwear').checked&&!gameMode; // Game mode: the game's module draws instead.
+    inflationValues.enabled=gameMode?$('labGameTwoPlanes').checked:$('labInflateOverwear').checked; // Game mode: the game's module draws; two planes split overwear + pauldrons off.
     inflationValues.front=Number($('labInflateFront').value)/100;
     inflationValues.rear=Number($('labInflateRear').value)/100;
     inflationValues.falloff=Number($('labInflateFalloff').value);
@@ -47,7 +47,7 @@
     const settings=inflationSettings();
     three.inflation?.update(settings);
     const snap=three.inflation?.snapshot();
-    const message=gameMode?'Game module (js/portrait-inflation.js) is drawing the portrait.':!snap?'No fitted garment available.':!settings.enabled?'Original composite (experiment off).':
+    const message=gameMode?(settings.enabled?(snap?.active?`Game module, two planes: overwear + pauldrons rise (peak ${snap.peak.map(x=>(x*100).toFixed(1)+'%').join(' / ')}), the rest stays flat.`:'Game module, two planes: no overwear or pauldrons to raise.'):'Game module (js/portrait-inflation.js) is drawing the portrait.'):!snap?'No fitted garment available.':!settings.enabled?'Original composite (experiment off).':
       !snap.active?'No visible overwear pixels.':`Front / rear: ${snap.opaquePixels.join(' / ')} pixels · peak extra depth ${snap.peak.map(x=>(x*100).toFixed(1)+'%').join(' / ')} · ${snap.triangles} triangles.`+(settings.quilt?` Seams: ${snap.seamPixels.join(' / ')} px; ${snap.bridgedEdges} mesh edges bridge a seam${snap.bridgedEdges?' — raise mesh density.':'.'}`:'')+(snap.pants?` Pants: ${snap.pants.cells} cells, peak depth ${(snap.pants.peak*100).toFixed(1)}%.`:'');
     if($('labInflateStatus').textContent!==message)$('labInflateStatus').textContent=message;
   }
@@ -145,9 +145,14 @@
     const G0=gameInflation.getParams();$('labInflateShelf').value=G0.shelf;$('labInflatePlateau').value=Math.round(G0.plateau*100);
     $('labInflateShelfOut').textContent=G0.shelf+' px';$('labInflatePlateauOut').textContent=Math.round(G0.plateau*100)+'%';
     for(const id of ['labInflateShelf','labInflatePlateau'])$(id).addEventListener('input',()=>gameInflation.setParams({shelf:Number($('labInflateShelf').value),plateau:Number($('labInflatePlateau').value)/100})); // Live: the game module re-bakes.
-    $('labGameMode').value=gameInflation.mode?.()||'full';
-    $('labGameMode').addEventListener('change',()=>{ // Live re-bake; the URL keeps the choice for a reload.
-      const mode=$('labGameMode').value;gameInflation.setParams({mode});
+    // Two planes: overwear + pauldrons on their own inflating plane (shaped by the game module's defaults and item data), the rest
+    // flat. Stacking only makes sense over a flat body, so it runs the simple mode.
+    const twoPlanes=$('labGameTwoPlanes');twoPlanes.checked=params.get('labTwoPlanes')==='1';
+    const syncTwoPlanes=()=>{if(twoPlanes.checked){gameInflation.setParams({mode:'simple'});$('labGameInflationMode').value='simple';}$('labGameInflationMode').disabled=twoPlanes.checked;};
+    twoPlanes.addEventListener('change',()=>{const url=new URL(location.href);if(twoPlanes.checked)url.searchParams.set('labTwoPlanes','1');else url.searchParams.delete('labTwoPlanes');history.replaceState(null,'',url.href);syncTwoPlanes();updateInflation();});
+    $('labGameInflationMode').value=gameInflation.mode?.()||'full';syncTwoPlanes();
+    $('labGameInflationMode').addEventListener('change',()=>{ // Live re-bake; the URL keeps the choice for a reload.
+      const mode=$('labGameInflationMode').value;gameInflation.setParams({mode});
       const url=new URL(location.href);url.searchParams.set('portraitInflation',mode==='simple'?'simple':'1');history.replaceState(null,'',url.href);
     });
     const shading={shade:gameInflation.getParams().shade,rim:gameInflation.getParams().rim};
@@ -333,7 +338,7 @@
   function attachInflation(){ // Whole assembled portrait or overwear only; the other surface is restored by dispose().
     three.inflation?.dispose();three.inflation=null;picked=null;
     if(built&&three.avatarModel){
-      try{three.inflation=inflationApi.attach(THREE,three.avatarModel,$('labInflateScope').value==='whole'?built.whole:built.overwear);if(three.pants&&!($('labInflateScope').value==='overwear'&&$('labInflatePauldrons').checked))three.inflation.attachPants(three.pants);}
+      try{three.inflation=inflationApi.attach(THREE,three.avatarModel,gameMode||$('labInflateScope').value!=='whole'?built.overwear:built.whole,{gameDepth:gameMode});if(three.pants&&!gameMode&&!($('labInflateScope').value==='overwear'&&$('labInflatePauldrons').checked))three.inflation.attachPants(three.pants);}
       catch(error){$('labInflateStatus').textContent='Inflation unavailable: '+error.message;}
     }
     fillSpriteList();drawRegionPickers();syncRegionControls();updateInflation();
@@ -441,7 +446,7 @@
       const size=Number(window.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar?.previewPortraitCanvasSize)||200;
       const make=()=>Object.assign(document.createElement('canvas'),{width:size,height:size});
       const front=make(),back=make(),head=make();
-      const withPauldrons=$('labInflatePauldrons').checked; // Overwear + pauldrons on the inflating plane; with scope "Overwear only" everything else (pants too) stays fully flat.
+      const withPauldrons=gameMode||$('labInflatePauldrons').checked; // Overwear + pauldrons on the inflating plane; with scope "Overwear only" everything else (pants too) stays fully flat.
       const slices=[inflationApi.makeSlices(make,withPauldrons),inflationApi.makeSlices(make,withPauldrons)]; // Exact per-side drawing boundaries from the shared compositor.
       const traces=[inflationApi.makeTrace(size,size),inflationApi.makeTrace(size,size)]; // Which sprite owns every composite pixel.
       await window.NpcAvatarPreview.renderProfileToCanvas(front,profile,{seatId:'camera-geometry-lab',forceEyesOpen:true,overwearSplit:slices[0],spriteTrace:traces[0]});
