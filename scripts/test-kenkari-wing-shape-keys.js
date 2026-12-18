@@ -77,6 +77,25 @@ assert(top > band * 0.3, 'band keeps real thickness, not a degenerate line, top 
 assert(bottom > -0.05, 'folded wing does not dip under the curve');
 const A = K.getSettings().cutCurve;
 assert(minX < A.from[0] + 1.2 && maxX <= A.to[0] + 0.3, `band spans the curve (${minX.toFixed(2)}..${maxX.toFixed(2)})`);
+// Shortening follows the spine (the wing's centreline in the side view), not a straight drop in Y.
+{
+  const key = K.getSettings().keys.at(-1), out = [0, 0, 0];
+  let checked = 0, worst = 0;
+  for (const i of wing) {
+    const p = [pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]];
+    if (p[1] - K.curveY(p[0]) <= 0.5) continue;
+    K.keyedPoint(out, 0, p, key); // Pure map (no relaxation): exact.
+    const expected = p[2] + K.spineZ(out[1]) - K.spineZ(p[1]);
+    worst = Math.max(worst, Math.abs(out[2] - expected)); checked++;
+  }
+  assert(checked > 20 && worst < 1e-6, 'each vertex keeps its offset from the spine as it rides down, worst ' + worst);
+  assert(K.spineZ(3.2) < K.spineZ(0) - 0.4, 'the spine drifts toward -Z going up, as the blue line');
+  // The folded band sits at the spine's depth near the curve, not at the tip's depth (that was the sideways jump).
+  let zs = 0, n = 0;
+  for (const i of wing) if (pos[i * 3 + 1] - K.curveY(pos[i * 3]) > 0.5) { zs += attr.array[i * 3 + 2] - (pos[i * 3 + 2] - K.spineZ(pos[i * 3 + 1])); n++; }
+  const meanShift = zs / n; // Mean depth shift of the folded wing relative to its own spine offset.
+  assert(Math.abs(meanShift - (-0.1)) < 0.08, 'folded wing is centred on the spine near the curve, got ' + meanShift.toFixed(3));
+}
 const f = [0, 0], g = [0, 0]; K.fanXV(f, 0, 2, { angleScale: 0, radiusScale: 1 }); K.fanXV(g, 0, 2, { angleScale: 0.2, radiusScale: 1 });
 assert.deepStrictEqual(f, g, 'angle scale is floored');
 K.setReach(visual, keys[2].reach);

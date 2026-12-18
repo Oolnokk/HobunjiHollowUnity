@@ -24,6 +24,10 @@
     // The cut curve: a convex arch from the leading-edge notch (-2.105, 1.46) to the fan hinge, bowing `bow` above the
     // straight chord between them (a parabola: convex everywhere, never an inflection). Straight beyond the ends.
     cutCurve: { from: [-2.105, 1.46], to: [0.9, 0.72], bow: 0.12 },
+    // The wing's centreline in the side view (z as a cubic of y, fitted to the mesh): the path the wing shortens along.
+    // Folding straight down in Y would leave the upper wing at its own depth, a sudden sideways offset; instead every
+    // vertex keeps its offset from this spine and rides it down. coefficients: [y³, y², y, 1].
+    spine: { enabled: true, z: [0.00805, -0.05194, -0.07742, 0.04377] },
     ramp: 1.1, // Height above the curve over which the fan effect fades in (smootherstep: no crease).
     radiusRampDeg: 40, // Shortening fades in over this many degrees above the curve, so the curve's edge keeps its radius.
     smoothing: { iterations: 4, lambda: 0.5, mu: -0.53 }, // Taubin relaxation of every shortened key: no sharp angles, no shrinkage.
@@ -50,6 +54,10 @@
     if (patch && typeof patch === 'object') {
       if (typeof patch.enabled === 'boolean') settings.enabled = patch.enabled;
       if (patch.smoothing && typeof patch.smoothing === 'object') for (const k of ['iterations', 'lambda', 'mu']) if (Number.isFinite(Number(patch.smoothing[k]))) settings.smoothing[k] = Number(patch.smoothing[k]);
+      if (patch.spine && typeof patch.spine === 'object') {
+        if (typeof patch.spine.enabled === 'boolean') settings.spine.enabled = patch.spine.enabled;
+        if (Array.isArray(patch.spine.z) && patch.spine.z.length === 4 && patch.spine.z.every(n => Number.isFinite(Number(n)))) settings.spine.z = patch.spine.z.map(Number);
+      }
       for (const k of ['radiusRampDeg', 'ramp', 'startReach']) if (Number.isFinite(Number(patch[k]))) settings[k] = Number(patch[k]);
       const cc = patch.cutCurve;
       if (cc && [cc.from, cc.to].every(q => Array.isArray(q) && Number.isFinite(Number(q[0])) && Number.isFinite(Number(q[1]))) && Number(cc.to[0]) > Number(cc.from[0])) {
@@ -70,6 +78,12 @@
     const u = clamp((x - x0) / w, 0, 1), bow = 4 * c.bow * u * (1 - u);
     const slope = chord + 4 * c.bow * (1 - 2 * u) / w; // d/dx at the clamped point: the straight continuation outside [x0, x1].
     return y0 + chord * (u * w) + bow + (x - (x0 + u * w)) * slope;
+  }
+  // Depth of the wing's centreline at height y. Zero everywhere when following the spine is off.
+  function spineZ(y, sp = settings.spine) {
+    if (!sp.enabled) return 0;
+    const c = sp.z, yy = clamp(y, -0.8, 3.3); // The fit is only trusted over the wing's own height.
+    return ((c[0] * yy + c[1]) * yy + c[2]) * yy + c[3];
   }
   // Fan map of one point in curve-straightened space (x, v = y - curve(x)); v must be > 0. Hinge: (curve end, 0).
   function fanXV(out, x, v, key) {
@@ -94,12 +108,13 @@
     const w = smooth(clamp(v / Math.max(1e-6, ramp), 0, 1));
     fanXV(scratch, p[0], v, key);
     const nx = scratch[0], ny = curveY(nx) + scratch[1]; // Back onto the curve: the closed wing follows it.
-    out[o] = p[0] + (nx - p[0]) * w; out[o + 1] = p[1] + (ny - p[1]) * w; out[o + 2] = p[2];
+    const oy = p[1] + (ny - p[1]) * w;
+    out[o] = p[0] + (nx - p[0]) * w; out[o + 1] = oy; out[o + 2] = p[2] + spineZ(oy) - spineZ(p[1]); // Rides the spine: keeps its offset from the centreline, no sideways jump.
   }
   function capFor(cap, key, out) { // The cap rides the same map (it is far above the ramp).
     const v = cap.y - curveY(cap.x);
     fanXV(scratch, cap.x, v, key);
-    out.x = scratch[0]; out.y = curveY(scratch[0]) + scratch[1]; out.z = cap.z;
+    out.x = scratch[0]; out.y = curveY(scratch[0]) + scratch[1]; out.z = cap.z + spineZ(out.y) - spineZ(cap.y);
     return out;
   }
   // Cap length of each key relative to the full wing: the reach at which the key is shown.
@@ -237,7 +252,7 @@
     }
     capFor(state.restCap, settings.keys[a], capA); capFor(state.restCap, settings.keys[b], capB); // The cap follows the wing.
     const cap = visual.userData.wristLandmark;
-    cap.x = capA.x + (capB.x - capA.x) * t; cap.y = capA.y + (capB.y - capA.y) * t; cap.z = state.restCap.z;
+    cap.x = capA.x + (capB.x - capA.x) * t; cap.y = capA.y + (capB.y - capA.y) * t; cap.z = capA.z + (capB.z - capA.z) * t;
     return true;
   }
   function scaleOf(visual) { // Cap length now / full cap length (1 = full wing).
@@ -246,7 +261,7 @@
   }
 
   global.HobunjiWingShapeKeys = {
-    attach, detach, setReach, scaleOf, resolveKeys, keyedPoint, curveY, fanXV, deriveReaches, configure,
+    attach, detach, setReach, scaleOf, resolveKeys, keyedPoint, curveY, spineZ, fanXV, deriveReaches, configure,
     getSettings: () => JSON.parse(JSON.stringify(settings)), DEFAULTS: JSON.parse(JSON.stringify(DEFAULTS)),
     has: visual => states.has(visual),
   };
