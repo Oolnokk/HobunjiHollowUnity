@@ -56,7 +56,7 @@
       refreshAll();
     }
     function startFrom(raw){data=M.normalizeConfig(raw);commit();}
-    if(saved)startFrom(saved);
+    if(saved)data=M.normalizeConfig(saved); // Committed (draft applied + panel refreshed) once the whole panel is built, at the end of mount().
     else{data=M.normalizeConfig(M.getConfig());M.ready.then(cfg=>{if(!localStorage.getItem(DRAFT_STORE))startFrom(cfg);});}
 
     const avatar=()=>three.avatarModel;
@@ -248,6 +248,7 @@
     }
     refreshAll();
     let last='';
+    if(saved)commit(); // Deferred from above: refreshAll() reads state declared further down (a saved draft used to crash startup on a TDZ error).
     return {
       beforeDraw(now){
         const id=profileId()+'|'+key()+'|'+side();if(id!==last){last=id;refreshAll();}
