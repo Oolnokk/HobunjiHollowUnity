@@ -454,7 +454,14 @@ foot stencil mask, foot depth push).
 - **Hems thickened to the foot.** `attachMaterial`'s `flatDepth(x, yTop) -> {depth, mask}`: near each leg-opening spline
   (`CUFF_CORE` .03 fully, easing out by `CUFF_FADE` .12, the same garment units as the ankle hoop) the regular inflation is
   replaced by one constant thickness, still closed by a short outline falloff (a quarter of the usual) so front and rear never
-  part. The thickness is measured per leg from the top third of that foot model (`ankleDepths`: its z reach in front of and
-  behind the rest plane, plus 10%), so it resizes with the foot geometry. `setFlatDepth(material, fn)` swaps it later.
+  part. The thickness is shrinkwrapped to the foot under each opening (below). `setFlatDepth(material, fn)` swaps it later.
+- **Hem fitted to each foot GLB, not per frame.** `procedural-leg-animation.js` caches `foot.userData.ankleProfile` when a
+  foot is built (fallback or GLB, each with its own setup): the top third of the foot, 12 bins across X, with each bin's Z
+  reach in front of and behind the ankle, in neutral shoe-local units. `legHandle.getFootAnkleProfile(side)` scales it like
+  `getFootWidthX` (the foot's live scale, so species/age/size settings apply, times the rig's extremity ratio; mirrored X for
+  the left GLB). The pants' `alignToRest` (bind, anatomy revision or width change only) already stretches each opening to the
+  foot width; it now also maps the opening's rest X span across that profile (`fitHems`) and re-bakes both shells once. Each
+  hem texel takes the front (or back) reach at its fraction across the foot, plus 6% padding. The hem rides the calf like the
+  rest of the cuff; a foot rolling on its own ankle during a stride is not followed.
 - `inside: ±1` (generalising the cards' black back faces) is set on the pants shells too, oriented from the grid's winding,
   so any place the shells do part shows black, not the world.

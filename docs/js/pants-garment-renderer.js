@@ -579,33 +579,6 @@
     return Number.isFinite(front) ? Math.max(0, Math.min(0.3, front - PANTS_REST_PLANE_Z + 0.01)) : 0;
   }
 
-  // Portrait inflation (js/portrait-inflation.js): how far each ankle reaches in front of and behind the garment's rest plane
-  // (avatar-local z), from the top third of each foot model. The inflated hems flatten to that thickness so they meet the foot.
-  function ankleDepths(THREE, model, feet) {
-    model.updateMatrixWorld?.(true);
-    const out = {}, p = new THREE.Vector3();
-    for (const foot of feet) {
-      foot.updateWorldMatrix?.(true, true);
-      const pts = [];
-      foot.traverse?.(node => {
-        const pos = node.isMesh && node.geometry?.attributes?.position;
-        if (!pos) return;
-        const step = Math.max(1, Math.floor(pos.count / 600)); // A sample of the vertices is plenty for a bounding cross-section.
-        for (let i = 0; i < pos.count; i += step) { p.fromBufferAttribute(pos, i).applyMatrix4(node.matrixWorld); model.worldToLocal(p); pts.push(p.x, p.y, p.z); }
-      });
-      if (pts.length < 9) continue;
-      let y0 = Infinity, y1 = -Infinity;
-      for (let i = 1; i < pts.length; i += 3) { y0 = Math.min(y0, pts[i]); y1 = Math.max(y1, pts[i]); }
-      const cut = y1 - (y1 - y0) / 3;
-      let z0 = Infinity, z1 = -Infinity;
-      for (let i = 0; i < pts.length; i += 3) if (pts[i + 1] >= cut) { z0 = Math.min(z0, pts[i + 2]); z1 = Math.max(z1, pts[i + 2]); }
-      if (!Number.isFinite(z0)) continue;
-      const pad = 0.1 * (z1 - z0); // A little room so the cuff surrounds the ankle rather than grazing it.
-      out[foot.name === 'left_foot' ? 'left' : 'right'] = { front: Math.max(0, z1 + pad - PANTS_REST_PLANE_Z), rear: Math.max(0, PANTS_REST_PLANE_Z - z0 + pad) };
-    }
-    return out;
-  }
-
   // A cached homogeneous neck sample stores two weighted rest points (neck and head-scale child).
   // Apply the rotation-only matrix difference, leaving leg animation and the authored spine shift intact.
   function weightedNeckDelta(samples, offset, matrices, axis) {
@@ -1050,15 +1023,19 @@
     // Inflated pants (js/portrait-inflation.js) are two shells over the same skinned grid: the front pushed toward +z, the rear
     // toward -z, meeting at the outline. Near each leg opening (the cuff's vertices) both shells go flat at the ankle's own
     // thickness, measured from that leg's foot model, so the hem thickens to meet the foot (still closed at the outline: no gap).
-    let ankles = null, winding = 0;
+    let winding = 0;
+    // The hem's thickness per texel, read from handle.hemFit (fitted to each foot's ankle profile in alignToRest), so a refit
+    // only needs setFlatDepth to re-bake: nothing here runs per frame.
     const cuffFloor = rear => {
-      ankles ||= ankleDepths(THREE, avatarGroup, feet);
-      const openings = LEG_SIDES.map(side => ({ side, line: garment.legOpenings?.[side] })).filter(o => Array.isArray(o.line) && o.line.length > 1 && ankles[o.side]);
-      if (!openings.length) return null;
+      const SEGMENTS = handle.segments;
       const smooth = (e0, e1, x) => { const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
       return (u, v) => {
+        const fit = handle.hemFit;
+        if (!fit) return null;
         let best = null;
-        for (const { side, line } of openings) {
+        for (const side of LEG_SIDES) {
+          const leg = fit[side], line = garment.legOpenings?.[side];
+          if (!leg || !Array.isArray(line) || line.length < 2) continue;
           let d = Infinity;
           for (let k = 0; k + 1 < line.length; k++) {
             const a = line[k], b = line[k + 1], abx = b.x - a.x, aby = b.y - a.y, len2 = abx * abx + aby * aby;
@@ -1066,10 +1043,36 @@
             d = Math.min(d, Math.hypot(u - (a.x + abx * t), v - (a.y + aby * t)));
           }
           const mask = 1 - smooth(CUFF_CORE, CUFF_FADE, d);
-          if (mask > 0 && (!best || mask > best.mask)) best = { mask, depth: rear ? ankles[side].rear : ankles[side].front };
+          if (!(mask > 0) || (best && best.mask >= mask)) continue;
+          // Where this texel sits across the opening (rest grid X) -> the same fraction across the foot's ankle profile.
+          const gx = Math.max(0, Math.min(1, u)) * SEGMENTS, gy = Math.max(0, Math.min(1, v)) * SEGMENTS;
+          const x0 = Math.min(SEGMENTS - 1, Math.floor(gx)), y0 = Math.min(SEGMENTS - 1, Math.floor(gy));
+          const x = Core.sampleGridX(handle.basePositions, SEGMENTS, { i: y0 * (SEGMENTS + 1) + x0, fx: gx - x0, fy: gy - y0 });
+          const f = Math.max(0, Math.min(1, ((x - leg.cx) / (leg.half || 1) + 1) / 2)), arr = rear ? leg.back : leg.front, n = arr.length;
+          const bin = Math.max(0, Math.min(n - 1, f * n - 0.5)), i0 = Math.floor(bin), i1 = Math.min(n - 1, i0 + 1);
+          best = { mask, depth: arr[i0] + (arr[i1] - arr[i0]) * (bin - i0) };
         }
         return best;
       };
+    };
+    // Fits each hem to the foot under it: the opening's rest X span (already stretched to the foot width) maps across that
+    // foot's ankle profile (js/procedural-leg-animation.js getFootAnkleProfile), in garment units. Called from alignToRest.
+    const fitHems = (unit, mirrored) => {
+      if (!legHandle.getFootAnkleProfile) { handle.hemFit = null; return; }
+      const fit = {};
+      for (const side of LEG_SIDES) {
+        const profile = legHandle.getFootAnkleProfile(mirrored ? (side === 'left' ? 'right' : 'left') : side);
+        const samples = handle.splineSpec[side + 'Ankle']?.samples;
+        if (!profile || !samples?.length) continue;
+        const xs = samples.map(sample => Core.sampleGridX(handle.basePositions, handle.segments, sample));
+        const lo = Math.min(...xs), hi = Math.max(...xs);
+        const depthPad = 0.06 * (Math.max(...profile.front) - Math.min(...profile.back)); // The cuff surrounds the ankle rather than grazing it.
+        fit[side] = { cx: (lo + hi) / 2, half: Math.max(1e-6, (hi - lo) / 2),
+          front: profile.front.map(z => Math.max(0, z * unit + depthPad * unit)), back: profile.back.map(z => Math.max(0, -z * unit + depthPad * unit)) };
+      }
+      handle.hemFit = Object.keys(fit).length ? fit : null;
+      const inflation = global.HobunjiPortraitInflation;
+      for (const material of [handle.material, handle.rearMaterial]) if (material) inflation?.setFlatDepth?.(material, cuffFloor(material === handle.rearMaterial));
     };
     const geometryWinding = () => { // +1 when the grid's front faces look toward +z (the front of the avatar).
       if (winding) return winding;
@@ -1775,6 +1778,7 @@
       const cuffTarget = footTargets || handle.openingWidthScale;
       const wantsCuffFit = typeof cuffTarget === 'object' || Math.abs(cuffTarget - 1) > 1e-8;
       if (wantsCuffFit && !Core.stretchLegOpeningSpans(handle.basePositions, SEGMENTS, handle.rings, handle.splineSpec, cuffTarget, handle.localPoseLimit)) handle.invalidCuffSamples++;
+      if (fitCuffs && global.HobunjiPortraitInflation?.isEnabled?.()) fitHems(legHandle.getRestStance ? Math.hypot(restScratch.frame[0], restScratch.frame[3], restScratch.frame[6]) : 1, portraitsFlipped()); // Inflated hems wrap the feet.
       const sampledWidth = samples => {
         if (!samples?.length) return null;
         const xs = samples.map(sample => Core.sampleGridX(handle.basePositions, SEGMENTS, sample));
