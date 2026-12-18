@@ -42,7 +42,7 @@
         slider('wskToX','Hinge X',-.5,1.6,.005,'Curve end: the fan\'s hinge.')+slider('wskToY','Hinge Y',0,2,.005,'Curve end height.')+
         slider('wskBow','Bow (convex)',0,.4,.005,'How far the curve arches above the straight chord.')+'</div>'+
       keyControls+
-      '<canvas id="wskPlot" width="'+Math.round((VIEW.xy.x1-VIEW.xy.x0+VIEW.zy.x1-VIEW.zy.x0)*SCALE+20)+'" height="'+Math.round((VIEW.xy.y1-VIEW.xy.y0)*SCALE)+'" style="max-width:100%;background:#10151c;border-radius:6px"></canvas>'+
+      '<canvas id="wskPlot" width="'+Math.round((VIEW.xy.x1-VIEW.xy.x0+VIEW.zy.x1-VIEW.zy.x0)*SCALE+20)+'" height="'+Math.round((VIEW.xy.y1-VIEW.xy.y0)*SCALE)+'" style="max-width:100%;height:auto;background:#10151c;border-radius:6px"></canvas>'+
       '<div class="small">Left: front (X/Y) with the cut curve (orange) and notch (red). Right: side (Z/Y) with the spine (blue). Pale outline = the unshortened wing.</div>'+
       '<pre id="wskStatus" role="status" aria-live="off"></pre>'+
       '<div class="lab-row"><button id="wskReset" type="button">Reset to shipped defaults</button><button id="wskCopy" type="button">Copy settings JSON</button></div>'+
@@ -124,9 +124,14 @@
         ctx.strokeStyle='#2f7bf0';ctx.lineWidth=1.5;ctx.beginPath();
         for(let y=VIEW.zy.y0;y<=VIEW.zy.y1;y+=.05){const [px,py]=pzy(M.spineZ(y),y);if(y===VIEW.zy.y0)ctx.moveTo(px,py);else ctx.lineTo(px,py);}ctx.stroke();
         const names=s.keys.map(k=>k.name);
-        const blend=snap.a===snap.b?names[snap.a]+' (100%)':names[snap.a]+' '+Math.round((1-snap.t)*100)+'% → '+names[snap.b]+' '+Math.round(snap.t*100)+'%';
-        const wk=snap.whisker?'Whisker: '+(snap.whisker.contact?'touches the portrait at '+Math.round(snap.whisker.fraction*100)+'% of the way to the shoulder':'clear all the way to the shoulder')+' → wing '+Math.round(snap.whisker.ratio*100)+'% of full (target '+Math.round(snap.whisker.target*100)+'%)':(s.whisker.enabled?'Whisker: waiting for a portrait (distance rule in use)':'Whisker off (distance rule)');
-        text=wk+'\nKey: '+blend+'\nReach input '+(Number.isFinite(snap.reach)?snap.reach.toFixed(2):'—')+' full wings · wing length '+(snap.scale*100).toFixed(0)+'%\nCap '+['x','y','z'].map(a=>snap.cap[a].toFixed(2)).join(', ')+' (full '+['x','y','z'].map(a=>snap.restCap[a].toFixed(2)).join(', ')+')\nKey reaches: '+s.keys.map(k=>k.name+' '+k.reach.toFixed(2)).join(' · ');
+        const describe=h=>{
+          const side=/^left/.test(h.name)?'Left':/^right/.test(h.name)?'Right':'Hand';
+          const blend=h.a===h.b?names[h.a]+' 100%':names[h.a]+' '+Math.round((1-h.t)*100)+'% → '+names[h.b]+' '+Math.round(h.t*100)+'%';
+          const w=h.whisker?(h.whisker.contact?'touches art at '+Math.round(h.whisker.fraction*100)+'%':'clear')+' → wing '+Math.round(h.whisker.ratio*100)+'% (target '+Math.round(h.whisker.target*100)+'%)':(s.whisker.enabled?'waiting for portrait (distance rule)':'whisker off (distance rule)');
+          return side+': '+w+' · key '+blend+' · length '+Math.round(h.scale*100)+'% · reach '+(Number.isFinite(h.reach)?h.reach.toFixed(2):'—');
+        };
+        const hands=(M.inspectAll?M.inspectAll():[snap]).sort((a,b)=>a.name<b.name?-1:1);
+        text='Whisker (spine vs portrait art)\n'+hands.map(describe).join('\n')+'\nKey reaches: '+s.keys.map(k=>k.name+' '+k.reach.toFixed(2)).join(' · ');
       }
       if(text!==lastText){lastText=text;el('wskStatus').textContent=text;} // Compare first: unchanged writes still queue mutation records.
     }

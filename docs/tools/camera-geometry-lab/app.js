@@ -51,12 +51,12 @@
   lab.shoulderAuthor=shoulderAuthor;
   const shrinkwrapAuthor=window.HobunjiShrinkwrapAuthor?.mount({THREE,three,host:$('shrinkwrapAuthor'),renderer,scene,camera,views:shoulderAuthor}); // Shares the offsets panel's view pick and lock.
   lab.shrinkwrapAuthor=shrinkwrapAuthor;
-  const wingShapeKeyAuthor=window.HobunjiWingShapeKeyAuthor?.mount({host:$('wingShapeKeyAuthor')}); // Tunes the shared Kenkari wing shape keys (js/kenkari-wing-shape-keys.js).
+  let wingShapeKeyAuthor=null;try{wingShapeKeyAuthor=window.HobunjiWingShapeKeyAuthor?.mount({host:$('wingShapeKeyAuthor')})||null;}catch(error){console.warn('Wing shape-key panel unavailable:',error);} // Optional panel: it must never stop the lab itself from starting. // Tunes the shared Kenkari wing shape keys (js/kenkari-wing-shape-keys.js).
   lab.wingShapeKeyAuthor=wingShapeKeyAuthor;
   // The game's frame order: facing, then the pre-render checkpoint (the hand driver's one pose solve, which its render-time
   // sentinel then reuses instead of re-solving), then lab experiments on that solved pose, then the draw.
   const scheduler=window.RuntimeFrameScheduler;
-  const draw=()=>{wingShapeKeyAuthor?.update(performance.now());shoulderAuthor?.beforeDraw(performance.now());shrinkwrapAuthor?.beforeDraw(performance.now());renderer.render(scene,camera);},checkpoint=()=>{stancePreview.update();scheduler?.checkpoint?.('pre-render');};
+  const draw=()=>{if(wingShapeKeyAuthor){try{wingShapeKeyAuthor.update(performance.now());}catch(error){console.warn('Wing shape-key panel disabled:',error);wingShapeKeyAuthor=null;}}shoulderAuthor?.beforeDraw(performance.now());shrinkwrapAuthor?.beforeDraw(performance.now());renderer.render(scene,camera);},checkpoint=()=>{stancePreview.update();scheduler?.checkpoint?.('pre-render');};
   if(scheduler?.setFrameDriver)scheduler.setFrameDriver(frame=>lab.render(frame.timestamp,draw,checkpoint));
   else (function loop(now){requestAnimationFrame(loop);lab.render(now,draw,checkpoint);})(performance.now());
 

@@ -331,8 +331,14 @@
     return null;
   }
 
+  function inspectAll() { // Every live wing hand: [{name, ...inspect()}] (name = the hand visual's name, e.g. left_hand_visual).
+    const out = [];
+    for (const visual of live) { const snap = inspect(visual); if (snap) { snap.name = visual.name || ''; out.push(snap); } }
+    return out;
+  }
+
   global.HobunjiWingShapeKeys = {
-    attach, detach, setReach, measureWhisker, scaleOf, resolveKeys, keyedPoint, curveY, spineZ, fanXV, deriveReaches, configure, resetSettings, setPreviewReach, inspect,
+    attach, detach, setReach, measureWhisker, scaleOf, resolveKeys, keyedPoint, curveY, spineZ, fanXV, deriveReaches, configure, resetSettings, setPreviewReach, inspect, inspectAll,
     getSettings: () => JSON.parse(JSON.stringify(settings)), DEFAULTS: JSON.parse(JSON.stringify(DEFAULTS)),
     has: visual => states.has(visual),
   };
