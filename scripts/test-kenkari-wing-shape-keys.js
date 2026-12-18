@@ -42,6 +42,23 @@ assert(hi - lo > 0.25, 'shortest key is not flat, span ' + (hi - lo));
 const f = [0, 0]; K.fanXY(f, 0, 3, { angleScale: 0, radiusScale: 1 });
 const g = [0, 0]; K.fanXY(g, 0, 3, { angleScale: 0.2, radiusScale: 1 });
 assert.deepStrictEqual(f, g, 'angle scale is floored');
+// The notch (-2.105, 1.46) and the lower-left contour under the lowest ray never move, in any key.
+{
+  const A = K.getSettings(), low = Math.atan2(A.lowAnchor.y - A.pivot.y, A.lowAnchor.x - A.pivot.x);
+  let protectedCount = 0, notch = 0;
+  for (const k of keys.map((_, i) => i)) {
+    K.setReach(visual, keys[k].reach);
+    for (const i of wing) {
+      const x = pos[i * 3], y = pos[i * 3 + 1], th = Math.atan2(y - A.pivot.y, x - A.pivot.x);
+      if (y > A.cutY && th < low - 1e-9) continue;
+      protectedCount++;
+      for (let c = 0; c < 3; c++) assert.strictEqual(attr.array[i * 3 + c], pos[i * 3 + c], `contour vertex ${i} moved in key ${k}`);
+      if (Math.hypot(x + 2.105, y - 1.46) < 0.02) notch++;
+    }
+    for (const i of wing) if (pos[i * 3] < -1.9 && pos[i * 3 + 1] <= 1.4601) for (let c = 0; c < 3; c++) assert.strictEqual(attr.array[i * 3 + c], pos[i * 3 + c], 'lower-left lobe contour moved');
+  }
+  assert(protectedCount > 0 && notch > 0, 'the notch vertex was checked');
+}
 K.setReach(visual, keys[2].reach);
 assert(K.setReach(visual, keys[2].reach + 0.001) === false, 'idle jitter does not rewrite');
 assert(K.setReach(visual, 5) === true && Math.abs(K.scaleOf(visual) - 1) < 1e-6, 'full reach restores the wing');

@@ -4,7 +4,8 @@
 // hand rises toward its shoulder the wing used to stay full length and was then hidden, flattened or
 // cut. Instead it swaps between authored KEYS of the same wing that close like a folding fan:
 // the part ABOVE the cut line (cutY, hand-local source units) is swept about a pivot on that line
-// toward the lowest ray (lowRayDeg) while its radius shortens. Every key keeps a minimum fan width
+// toward the lowest ray (pivot→lowAnchor, the leading-edge notch) while its radius shortens. The notch and
+// everything on or below that ray (the lower-left lobe's contour) is never moved by any key. Every key keeps a minimum fan width
 // (angleScale never reaches 0), so the shortest wing is a tucked fan, never a flat sliver.
 // Everything at or below the cut line, including the digits, stays exactly as modelled; the fan
 // effect fades in over `ramp` above the line so there is no seam.
@@ -22,7 +23,8 @@
     enabled: true,
     cutY: 1, // The red line: nothing at or below this height moves.
     pivot: { x: 0.65, y: 1 }, // Fan hinge (hand-local source X/Y), on the cut line toward the digits' side.
-    lowRayDeg: 170, // Lowest ray the fan closes toward (0° = +X, 90° = +Y, 180° = -X).
+    lowAnchor: { x: -2.105, y: 1.46 }, // The leading-edge notch. The lowest ray runs pivot→notch: this point and every contour below that ray never move.
+    radiusRampDeg: 22, // Shortening fades in over this many degrees above the lowest ray, so the notch itself keeps its radius.
     ramp: 0.6, // Height above the cut line over which the fan effect fades in.
     startReach: 1, // Wing begins to close once the shoulder is closer than this many full wings.
     // angleScale: fraction of the fan's angular spread kept (floor > 0: never flat). radiusScale: wing length kept.
@@ -44,8 +46,9 @@
   function configure(patch) {
     if (patch && typeof patch === 'object') {
       if (typeof patch.enabled === 'boolean') settings.enabled = patch.enabled;
-      for (const k of ['cutY', 'lowRayDeg', 'ramp', 'startReach']) if (Number.isFinite(Number(patch[k]))) settings[k] = Number(patch[k]);
+      for (const k of ['cutY', 'radiusRampDeg', 'ramp', 'startReach']) if (Number.isFinite(Number(patch[k]))) settings[k] = Number(patch[k]);
       if (patch.pivot && Number.isFinite(Number(patch.pivot.x)) && Number.isFinite(Number(patch.pivot.y))) settings.pivot = { x: Number(patch.pivot.x), y: Number(patch.pivot.y) };
+      if (patch.lowAnchor && Number.isFinite(Number(patch.lowAnchor.x)) && Number.isFinite(Number(patch.lowAnchor.y))) settings.lowAnchor = { x: Number(patch.lowAnchor.x), y: Number(patch.lowAnchor.y) };
       if (Array.isArray(patch.keys) && patch.keys.length >= 1) {
         settings.keys = patch.keys.map(k => ({ name: String(k.name || ''), reach: 1, angleScale: Math.max(MIN_ANGLE_SCALE, Number(k.angleScale) || 1), radiusScale: Number(k.radiusScale) || 1 }))
           .sort((a, b) => b.radiusScale - a.radiusScale);
@@ -60,12 +63,14 @@
     const dx = x - settings.pivot.x, dy = y - settings.pivot.y;
     const r = Math.hypot(dx, dy);
     if (r < 1e-9) { out[0] = x; out[1] = y; return out; }
-    const low = settings.lowRayDeg * Math.PI / 180;
+    const low = Math.atan2(settings.lowAnchor.y - settings.pivot.y, settings.lowAnchor.x - settings.pivot.x);
     const theta = Math.atan2(dy, dx);
-    const aScale = Math.max(MIN_ANGLE_SCALE, key.angleScale);
     let delta = theta - low;
     delta = Math.atan2(Math.sin(delta), Math.cos(delta)); // Shortest signed angle to the lowest ray.
-    const t2 = low + delta * aScale, r2 = r * key.radiusScale;
+    if (delta >= 0) { out[0] = x; out[1] = y; return out; } // On or below the lowest ray: the protected contour.
+    const aScale = Math.max(MIN_ANGLE_SCALE, key.angleScale);
+    const ramp = smooth(clamp(-delta / Math.max(1e-6, settings.radiusRampDeg * Math.PI / 180), 0, 1));
+    const t2 = low + delta * aScale, r2 = r * (1 - (1 - key.radiusScale) * ramp);
     out[0] = settings.pivot.x + Math.cos(t2) * r2; out[1] = settings.pivot.y + Math.sin(t2) * r2;
     return out;
   }
