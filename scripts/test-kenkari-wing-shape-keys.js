@@ -1,0 +1,43 @@
+// Wing shape keys: the body-colour wing shortens about the grip origin as reach drops; digits never move.
+const assert = require('assert');
+const fs = require('fs'), path = require('path');
+global.window = global;
+require('../docs/js/kenkari-wing-shape-keys.js');
+const K = global.HobunjiWingShapeKeys;
+
+// Real GLB (no loader needed): wing = vertices referenced by the second primitive.
+const glb = fs.readFileSync(path.join(__dirname, '../docs/assets/models/hands/hand_parrot.glb'));
+const json = JSON.parse(glb.slice(20, 20 + glb.readUInt32LE(12)).toString());
+const bin = glb.slice(20 + glb.readUInt32LE(12) + 8);
+const view = i => { const a = json.accessors[i], v = json.bufferViews[a.bufferView], o = (v.byteOffset || 0) + (a.byteOffset || 0);
+  const n = a.type === 'VEC3' ? 3 : 1, C = a.componentType === 5126 ? Float32Array : a.componentType === 5123 ? Uint16Array : Uint32Array;
+  return new C(bin.buffer.slice(bin.byteOffset + o, bin.byteOffset + o + a.count * n * C.BYTES_PER_ELEMENT)); };
+const pos = view(0), wingIdx = view(3);
+const geometry = { getAttribute: () => attr, getIndex: () => ({ count: wingIdx.length, getX: i => wingIdx[i] }) };
+const attr = { array: Float32Array.from(pos), count: pos.length / 3, needsUpdate: false };
+const mesh = { isMesh: true, userData: { hobunjiPortraitOccludedWingLayer: true }, geometry };
+const visual = { userData: {}, traverse(fn) { fn(mesh); } };
+const cap = { x: .07548, y: 3.2167, z: -.45405 };
+const wing = [...new Set(wingIdx)];
+
+assert(K.attach(visual, cap));
+assert.deepStrictEqual(K.resolveKeys(1.4), { a: 0, b: 0, t: 0 });
+assert.strictEqual(K.resolveKeys(0.01).a, K.getSettings().keys.length - 1);
+const keys = K.getSettings().keys;
+assert(keys.every((k, i) => i === 0 || k.reach < keys[i - 1].reach), 'derived reaches descend');
+assert(K.setReach(visual, keys[2].reach) === true, 'a key reach rewrites the wing');
+assert(Math.abs(K.scaleOf(visual) - keys[2].scale) < 1e-6);
+assert(Math.abs(visual.userData.wristLandmark.y - (1 + (cap.y - 1) * keys[2].scale)) < 1e-6, 'cap follows the wing');
+assert.strictEqual(cap.y, 3.2167, 'shared landmark is never mutated');
+let topY = -Infinity;
+for (const i of wing) {
+  if (pos[i * 3 + 1] <= 1) for (let c = 0; c < 3; c++) assert.strictEqual(attr.array[i * 3 + c], pos[i * 3 + c], 'nothing at/below the red line moves');
+  topY = Math.max(topY, attr.array[i * 3 + 1]);
+}
+assert(topY < 1 + (3.2611 - 1) * 0.6, 'wing above the line shortened, got ' + topY);
+assert(K.setReach(visual, keys[2].reach + 0.001) === false, 'idle jitter does not rewrite');
+assert(K.setReach(visual, 5) === true && Math.abs(K.scaleOf(visual) - 1) < 1e-6, 'full reach restores the wing');
+for (let i = 0; i < pos.length; i++) assert(Math.abs(attr.array[i] - pos[i]) < 1e-6, 'full reach is the exact source shape');
+K.setReach(visual, 0.01); K.detach(visual);
+for (let i = 0; i < pos.length; i++) assert(Math.abs(attr.array[i] - pos[i]) < 1e-6, 'detach restores source');
+console.log('kenkari wing shape keys ok');

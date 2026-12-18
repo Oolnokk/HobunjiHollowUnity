@@ -428,13 +428,14 @@
     new URL('js/portrait-hand-shoulder-scan.js?v=20260818c', docsBase).href,
     new URL('js/portrait-hand-shoulder-scan-species.js?v=20260818a', docsBase).href,
     new URL('js/overwear-hand-occlusion.js?v=20261216h8779669', docsBase).href,
+    new URL('js/kenkari-wing-shape-keys.js?v=1', docsBase).href, // Kenkari wing shape keys: wing shortens as the hand nears its shoulder.
     new URL('js/camera-relative-hand-geometry.js?v=20261216habeec20', docsBase).href, // Camera-relative shoulder tilt + far wing behind the portrait, over any animated pose.
-    new URL('js/procedural-hand-attachments.js?v=20261216h469d57f', docsBase).href,
+    new URL('js/procedural-hand-attachments.js?v=20261218h9a19d3b', docsBase).href,
     new URL('js/procedural-hand-outline-parity.js?v=20261215bicepRebase3', docsBase).href,
     new URL('js/attachment-rig-latest-authored-snapshot.js?v=20261215perchAudit1', docsBase).href,
     new URL('js/procedural-hand-scale-free-world.js?v=20261213h0746dc8', docsBase).href,
     new URL('js/shoulder-view-offsets.js?v=20261216shoulderView2', docsBase).href, // Authored view-angle shoulder target offsets, read by the shoulder aim below.
-    new URL('js/procedural-hand-shoulder-aim.js?v=20261216hc137510', docsBase).href,
+    new URL('js/procedural-hand-shoulder-aim.js?v=20261218hb2c7d30', docsBase).href,
     new URL('js/procedural-hand-frame-driver.js?v=20261215bowShoulderAudit3', docsBase).href,
   ];
   if (isAttackEditor || isAnimationAuthor || /\/tools\/omgurku-calibration\//.test(location.pathname)) {

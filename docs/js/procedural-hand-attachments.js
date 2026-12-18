@@ -672,6 +672,7 @@
         markOutline(visual); // Reassert layer 1 after every visual replacement, including the left hand.
         visual.traverse?.(mesh => { if (mesh.userData?.hobunjiPortraitOccludedWingLayer === true) overwearOcclusion?.attach(mesh, overwearGateHand(side)); });
         cameraGeometry?.attach(visual); // Registers this visual's wing primitive(s); presentation only, applied over the solved pose.
+        if (visual?.userData?.handModelKey === 'parrot' && !global.DevTestingSwitchbox?.flags?.noKenkariSpecials) global.HobunjiWingShapeKeys?.attach(visual, HAND_WRIST_LANDMARKS.parrot); // Wing shape keys (js/kenkari-wing-shape-keys.js): the body-colour wing shortens as the shoulder closes in.
         if (typeof options.onHandVisualReplaced === 'function') {
           try { options.onHandVisualReplaced(side, visual); } // Handles async fallback-to-GLB swaps without a permanent preview polling loop.
           catch (error) { console.warn('[ProceduralHandAttachments] visual replacement callback failed:', error); }
@@ -909,8 +910,8 @@
       // calibration offset/rotation and the socket's own scale. Rotating the socket about its origin swings
       // this vector rigidly, so its direction is the bone to aim and its length the bone's length in the
       // socket parent's units. Null until a GLB with a measured cap is installed (the placeholder has none).
-      copySocketToCapLocal(side, out) {
-        const rec = sockets[side], visual = rec?.visual, cap = visual?.userData?.wristLandmark, clone = visual?.children?.[0];
+      copySocketToCapLocal(side, out, rest = false) { // rest = the full-length wing's cap, ignoring the current wing shape key.
+        const rec = sockets[side], visual = rec?.visual, cap = (rest && visual?.userData?.wristLandmarkRest) || visual?.userData?.wristLandmark, clone = visual?.children?.[0];
         if (!cap || !clone || !out || visual.parent !== rec.calibration) return null;
         clone.updateMatrix(); visual.updateMatrix(); rec.calibration.updateMatrix();
         out.set(cap.x, cap.y, cap.z).applyMatrix4(clone.matrix).applyMatrix4(visual.matrix).applyMatrix4(rec.calibration.matrix).multiply(rec.socket.scale);
@@ -925,6 +926,8 @@
         out.set(0, 1, 0).transformDirection(clone.matrix).transformDirection(visual.matrix).transformDirection(rec.calibration.matrix).multiply(rec.socket.scale);
         return out.lengthSq() > 1e-12 ? out.normalize() : null;
       },
+      // Wing shape key for this side: reach = hand-to-shoulder distance / full wing bone length. Returns true when the wing changed.
+      setWingReach(side, reach) { return !!global.HobunjiWingShapeKeys?.setReach(sockets[side]?.visual, reach); },
       setPoseProvider(owner, provider) { if(provider || poseOwner===owner){poseOwner=provider?owner:null;poseProvider=provider||null;} },
       applyOwnedPose() { if(!poseProvider)return false;poseProvider(api);return true; },
       group: root,

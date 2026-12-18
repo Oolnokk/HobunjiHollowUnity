@@ -807,7 +807,7 @@ assert.match(shoulderAimSource, /const armAnchorAim = aimsAtArmAnchor\(side\);\s
 assert.match(shoulderAimSource, /const aimTarget = armAnchorAim \? \(parrotArm \? parrotArm\.aimPoint : shoulder\) : elbow;/, 'parrot hand GLBs aim at the arm anchor (or generated elbow) where other hands aim at the elbow');
 assert.match(shoulderAimSource, /if \(parrotArm\) targetDirection\.applyMatrix3\(socketFrameFixInverse\);/, 'the parrot bone is aimed in the frame the socket quaternion rotates in, so the drawn cap lands on the target');
 assert.match(shoulderAimSource, /if \(rig\.copyGlbUpLocal\?\.\(side, parrotPole\)\) parrotPole\.applyQuaternion\(authoredQuaternion\)\.applyMatrix3\(socketFrameFix\);/, 'the generated parrot elbow bends toward the GLB +Y as the pose orients the hand');
-assert.match(handSource, /copySocketToCapLocal\(side, out\)/, 'the attachment rig measures the bone from the hand socket to the GLB cap');
+assert.match(handSource, /copySocketToCapLocal\(side, out(, rest = false)?\)/, 'the attachment rig measures the bone from the hand socket to the GLB cap');
 assert.match(handSource, /applyMatrix4\(rec\.calibration\.matrix\)\.multiply\(rec\.socket\.scale\)/, 'the socket-to-cap bone includes the calibration offset and the socket scale');
 assert.match(shoulderAimSource, /handModelKey === 'parrot'/, 'only the parrot hand model switches to arm-anchor aiming');
 assert.match(shoulderAimSource, /localTargetDirection\.copy\(targetDirection\)\.applyQuaternion\(inverseAuthoredQuaternion\)/, 'target direction must be solved in the authored hand-local basis');

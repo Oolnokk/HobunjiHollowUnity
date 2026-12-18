@@ -768,7 +768,13 @@
       if (!(distance > 1e-8)) return null;
       toShoulder.multiplyScalar(1 / distance);
       // Drawn bone length once it lies along the shoulder line: the frame fix may stretch it.
-      const boneLength = socketToCap.length() * parrotPole.copy(toShoulder).applyMatrix3(socketFrameFixInverse).normalize().applyMatrix3(socketFrameFix).length();
+      const boneStretch = parrotPole.copy(toShoulder).applyMatrix3(socketFrameFixInverse).normalize().applyMatrix3(socketFrameFix).length();
+      // Wing shape keys: shorten the wing (about the grip origin) so its cap lands on the shoulder instead of folding into a bicep.
+      if (rig.setWingReach && rig.copySocketToCapLocal(side, parrotElbowBySide[side], true)) {
+        rig.setWingReach(side, distance / Math.max(1e-6, parrotElbowBySide[side].length() * boneStretch));
+        if (!rig.copySocketToCapLocal(side, socketToCap)) return null; // Re-measure the (now shorter) cap.
+      }
+      const boneLength = socketToCap.length() * boneStretch;
       const out = parrotElbowBySide[side];
       // Bend toward the GLB's own +Y as the pose holds it (the authored, un-aimed socket rotation), so the
       // elbow follows the hand's orientation. Fallback, before the GLB loads its matrices: outward and back.
