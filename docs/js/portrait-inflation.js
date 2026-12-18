@@ -204,6 +204,38 @@
     chamfer(ink, width, height, stride);
     return { sil, ink, stride, rows, width, height, count };
   }
+  // Big pictures (500px portraits) are measured on a copy at most FIELD_MAX px across: the chamfer passes cost per pixel and the
+  // bake only keeps 128 texels, so a 2x reduction quarters the dominant cost for slightly softer shapes. Each block is opaque when
+  // at least half its pixels are (the outline stays where it was), and ink when any of its opaque, un-vetoed pixels is dark, so
+  // one-pixel outlines survive the reduction. Distances come back in full-size pixels.
+  const FIELD_MAX = 256;
+  function reducedFields(rgba, width, height, noInk) {
+    const s = Math.ceil(Math.max(width, height) / FIELD_MAX);
+    if (s <= 1) { const f = buildFields(rgba, width, height, noInk); f.scale = 1; return f; }
+    const fw = Math.ceil(width / s), fh = Math.ceil(height / s), cutoff = ALPHA_CUTOFF * 255, n = fw * fh;
+    const opaque = new Uint16Array(n), dark = new Uint8Array(n), col = new Int32Array(width), small = new Uint8ClampedArray(n * 4);
+    for (let x = 0; x < width; x++) col[x] = (x / s) | 0;
+    for (let y = 0, p = 0; y < height; y++) { // One row-wise pass, counted into blocks.
+      const row = ((y / s) | 0) * fw;
+      for (let x = 0; x < width; x++, p += 4) {
+        if (rgba[p + 3] <= cutoff) continue;
+        const k = row + col[x]; opaque[k]++;
+        if (dark[k] || noInk === true || 0.2126 * rgba[p] + 0.7152 * rgba[p + 1] + 0.0722 * rgba[p + 2] >= SEAM_LUMA) continue;
+        if (!(noInk && noInk(p >> 2))) dark[k] = 1;
+      }
+    }
+    for (let by = 0, k = 0; by < fh; by++) {
+      const bh = Math.min(height, by * s + s) - by * s;
+      for (let bx = 0; bx < fw; bx++, k++) {
+        const q = k * 4, v = dark[k] ? 0 : 255, cells = bh * (Math.min(width, bx * s + s) - bx * s);
+        small[q] = small[q + 1] = small[q + 2] = v; small[q + 3] = opaque[k] * 2 >= cells ? 255 : 0;
+      }
+    }
+    const f = buildFields(small, fw, fh, noInk === true ? true : null);
+    for (let i = 0; i < f.sil.length; i++) { f.sil[i] *= s; f.ink[i] *= s; }
+    f.scale = s;
+    return f;
+  }
   function readPixels(source) {
     const w = source.naturalWidth || source.videoWidth || source.width, h = source.naturalHeight || source.videoHeight || source.height;
     if (!(w > 0 && h > 0)) return null;
@@ -303,13 +335,13 @@
     const anyHair = hairId.some(Boolean);
     let veto = image.hobunjiSilhouetteOnly ? true : null;
     if (veto !== true && expr.some(Boolean)) veto = i => { const id = pixId(i); return id > 0 && expr[id - 1]; };
-    const fields = buildFields(px.data, w, h, veto), { sil, ink, stride } = fields;
+    const fields = reducedFields(px.data, w, h, veto), { sil, ink, stride } = fields, fw = fields.width, fh = fields.height;
     // The surface under side hair and beards: their outlines kept out of the seams, so the face around a braid does not crease.
-    const under = anyHair && veto !== true ? buildFields(px.data, w, h, i => { const id = pixId(i); return id > 0 && (expr[id - 1] || hairId[id - 1]); }).ink : ink;
+    const under = anyHair && veto !== true ? reducedFields(px.data, w, h, i => { const id = pixId(i); return id > 0 && (expr[id - 1] || hairId[id - 1]); }).ink : ink;
     const sign = state.sign ?? (state.side ? -1 : 1), out = state.baked || new Uint16Array(BAKE * BAKE * 4), depth = state.depth || new Float32Array(BAKE * BAKE);
     const half = THREE.DataUtils.toHalfFloat, one = half(1);
-    const at = (arr, x, y) => { // Bilinear in padded-grid index space.
-      const gx = clamp(x, 0, w + 1), gy = clamp(y, 0, h + 1), x0 = Math.floor(gx), y0 = Math.floor(gy), x1 = Math.min(w + 1, x0 + 1), y1 = Math.min(h + 1, y0 + 1), a = gx - x0, b = gy - y0;
+    const at = (arr, x, y) => { // Bilinear in padded-grid index space (x, y given at full size; the field grid may be reduced).
+      const gx = clamp((x - 0.5) * fw / w + 0.5, 0, fw + 1), gy = clamp((y - 0.5) * fh / h + 0.5, 0, fh + 1), x0 = Math.floor(gx), y0 = Math.floor(gy), x1 = Math.min(fw + 1, x0 + 1), y1 = Math.min(fh + 1, y0 + 1), a = gx - x0, b = gy - y0;
       return (arr[y0 * stride + x0] * (1 - a) + arr[y0 * stride + x1] * a) * (1 - b) + (arr[y1 * stride + x0] * (1 - a) + arr[y1 * stride + x1] * a) * b;
     };
     const ow = tr ? tr.width : 0, oh = tr ? tr.height : 0, silTex = new Float32Array(BAKE * BAKE), edge = state.flatDepth ? new Float32Array(BAKE * BAKE) : null;

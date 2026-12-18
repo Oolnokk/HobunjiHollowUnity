@@ -246,6 +246,11 @@ appearance, on the CPU (a chamfer pass; the GPU jump-flood replacement keeps the
 step if this shows up on phones). Per frame there is no CPU cost. The trace adds a readback per drawn sprite at
 bake time; measure it on a real device before enabling for crowds.
 
+Pictures over 256 px across (500 px portraits, pants, overwear) build their distance fields on a reduced copy (`FIELD_MAX`,
+an integer step: 500 -> 250): a block is opaque when half its pixels are, and ink when any of its opaque, un-vetoed pixels is
+dark, so 1-px outlines survive; distances are scaled back to full-size pixels. The fields pass drops from ~8.4 ms to ~3.9 ms
+on a 500x500 picture, for shapes softened by about one source pixel (pants depth: max 4-9%, mean 0.15% of full-size bake).
+
 Full game boot (headless, `?portraitInflation=1`): 41 portraits and 82 materials patched, 14 height builds in the first minute (only portraits that draw build), 0 untraced faces, 49 ms total build time, no page errors.
 
 **Pants and animals (spike).** Pants: each garment material is attached with `attachMaterial(..., {early:true,
