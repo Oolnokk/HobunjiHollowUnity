@@ -559,12 +559,15 @@ shading, rim) and each piece's item data (overwear 15–20%, pauldrons 25%, item
 overwear under them. It runs in simple mode, so nothing under the garment lifts it. The flat plane's picture carries
 `hobunjiInflationFlat`, which the module treats as off (zero depth, no shading). The lab keeps only a 0.2% gap between the planes.
 
-Pauldrons and face masks (simple mode, revised): they are NOT stacked on the overwear. Each rises as a sheer step to its own full
-additive (pauldrons 25%, masks 25%, from item data) at its own outline, level across the piece: no ramp, no seam dips, nothing
+Pauldrons and face masks (simple mode, revised): they are NOT stacked on the overwear. Each rises as a sheer step to its additive × plateau
+(pauldrons and masks 25% × 0.25 = 6.25% of portrait height, a tad above a thin overwear's 3.75% / thick 5% surface) at its own outline, level across the piece: no ramp, no seam dips, nothing
 from beneath (`SOLO_ROLES`, `rows.solo`). The step is in the baked depth itself, the same way a flat beard used to cut through a
 raised poncho, so the overwear around the piece keeps its own height. Masks join the simple mode (trace role `mask`). In the two-plane
 capture, masks and pauldrons are labelled 'mask' / 'pauldron' slices, which the lab folds into the inflating plane. Lab check
-(kenkari, rough poncho, rounded pauldron, grehlr festival mask): plateau at 25.0% of portrait height, with hard steps at both outlines.
+(kenkari, rough poncho, rounded pauldron, grehlr festival mask): first at the full 25% (too high),
+then at 6.25%, with hard steps at both outlines. Standing alone, they also add nothing to the level of what is drawn over
+them. The rear view draws the mask under the poncho, and the grehlr mask's four layers had lifted the rear poncho to 16.2%; it is
+now 3.1%.
 
 Beards and side hair on the inflating plane (2026-12-18): the two-plane capture is now an ordered slice list. `overwearSplit.make`
 is a canvas factory, and `split.slices = [{plane: 'base' | 'garment', canvas}]` follows the overwear stage. Overwear, pauldrons,

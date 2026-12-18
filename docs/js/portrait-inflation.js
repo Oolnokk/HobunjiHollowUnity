@@ -189,7 +189,7 @@
     return o && o[role] != null ? o[role] : role === 'head' ? params.headAdd : 0;
   }
   const SIMPLE_ROLES = new Set(['overwear', 'pauldron', 'mask']); // The only sprites that inflate in simple mode (trace roles from portrait-utils).
-  const SOLO_ROLES = new Set(['pauldron', 'mask']); // Simple mode: a sheer rise to their own full additive, not stacked on the overwear.
+  const SOLO_ROLES = new Set(['pauldron', 'mask']); // Simple mode: a sheer rise to their own additive x plateau, not stacked on the overwear.
   const FLAT = Object.freeze({ scale: 0, seam: 1, falloff: 1, add: 0 });
   const simpleFlat = role => params.mode === 'simple' && !SIMPLE_ROLES.has(role);
   // Whether a kind of owner inflates at all under the current mode: 'portrait' | 'pants' | 'card' | a trace role.
@@ -340,10 +340,12 @@
         rows[id * 4] = state.height * (params.cardDepth * e.scale + e.add); rows[id * 4 + 2] = w; rows[id * 4 + 3] = w; rows.plateau[id] = 1;
       }
     }
-    // Simple mode: pauldrons and face masks stand on their own, not on the overwear: a sheer step to their full additive at their
-    // own outline, level across (no seam dips, no ramp), with no level from what lies beneath. Like a flat beard cutting a raised
+    // Simple mode: pauldrons and face masks stand on their own, not on the overwear: a sheer step at their own outline to their
+    // additive x plateau (the scale the overwear's own surface rises to: pauldron 25% x 0.25 = 6.25% of portrait height, a tad above a
+    // thin overwear's 3.75%), level across (no seam dips, no ramp), with no level from what lies beneath. Like a flat beard cutting a raised
     // poncho, the step is in the baked depth itself, so nothing around the piece is pulled up with it.
     rows.solo = Uint8Array.from({ length: 256 }, (_, id) => (params.mode === 'simple' && id > 0 && id <= state.keys.length && SOLO_ROLES.has(state.roles?.[id - 1]) ? 1 : 0));
+    for (let id = 0; id < 256; id++) if (rows.solo[id]) rows.lvl[id] = 0; // Nor do they lift what is drawn over them (the rear mask lies under the poncho).
     rows.live = Uint8Array.from({ length: 256 }, (_, id) => (rows[id * 4] > 0 || rows.own[id] > 0 ? 1 : 0)); // Sprites that rise at all.
     rows.anyLive = rows.live.some(Boolean);
     return rows;
@@ -463,7 +465,7 @@
       const id = texelId(x, y), k = id * 4, sd = at(sil, x, y), i = r * BAKE + c;
       const solo = rows.solo[id] === 1;
       const layered = layering && id > 0 && !rows.body[id] && !rows.inherit[id] && !solo; // Rises by its own additive over the level beneath (added below).
-      const row = solo ? [rows.own[id], 1, 1, 1] : [layered ? rows.own[id] : rows[k], rows[k + 1], rows[k + 2], rows[k + 3]], plat = solo ? 1 : rows.plateau[id];
+      const row = solo ? [rows.own[id] * rows.plateau[id], 1, 1, 1] : [layered ? rows.own[id] : rows[k], rows[k + 1], rows[k + 2], rows[k + 3]], plat = solo ? 1 : rows.plateau[id];
       ids[i] = id; silTex[i] = sd;
       // The level closes at the outline too, so the halves never part. Simple mode (all under the garment is flat): over the piece's
       // own short shelf, so a piece near the garment's outline keeps its level instead of fading over the long falloff.
