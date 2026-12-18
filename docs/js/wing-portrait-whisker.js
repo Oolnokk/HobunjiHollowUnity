@@ -110,7 +110,7 @@
   // [x, y, z, ...] of the full wing's spine, base first. opts: {margin, clearance} as fractions of the portrait height.
   const result = { fraction: 1, contact: false, baked: false };
   let plane3 = null;
-  function spineFraction(root, mesh, spine, opts) {
+  function spineFraction(root, mesh, spine, opts, pre) {
     const plane = planeFor(root), grid = plane && gridFor(root);
     if (!grid || !mesh) return null;
     const s = scratch(), n = spine.length / 3;
@@ -118,6 +118,7 @@
     plane.updateWorldMatrix?.(true, false);
     s.inv.copy(plane.matrixWorld).invert();
     s.m.multiplyMatrices(s.inv, mesh.matrixWorld); // Source space -> portrait-plane space in one matrix: the mask's frame.
+    if (pre) s.m.multiply(pre); // Optional source-space correction applied first (see HobunjiWingShapeKeys: the full-length aim).
     for (let i = 0; i < n; i++) {
       s.a.set(spine[i * 3], spine[i * 3 + 1], spine[i * 3 + 2]).applyMatrix4(s.m);
       plane3[i * 3] = s.a.x; plane3[i * 3 + 1] = s.a.y; plane3[i * 3 + 2] = s.a.z;
@@ -130,13 +131,14 @@
   // Outline test support: prepare(root, mesh, opts, out) captures the mesh-source -> portrait-plane matrix and the sphere/clearance in
   // plane units (out is reused; returns null without a portrait); gap(prep, x, y, z) is the continuous gap of a source-space point
   // (<= 0 = touching: near opaque art while behind the card). The wing's own outline points go through this instead of a spine.
-  function prepare(root, mesh, opts, out) {
+  function prepare(root, mesh, opts, out, pre) {
     const plane = planeFor(root), grid = plane && gridFor(root);
     if (!grid || !mesh) return null;
     const s = scratch();
     plane.updateWorldMatrix?.(true, false);
     s.inv.copy(plane.matrixWorld).invert();
     s.m.multiplyMatrices(s.inv, mesh.matrixWorld);
+    if (pre) s.m.multiply(pre);
     out.grid = grid; out.radius = opts.margin * grid.modelH; out.clearance = opts.clearance * grid.modelH;
     if (!out.e) out.e = new Float64Array(16);
     for (let i = 0; i < 16; i++) out.e[i] = s.m.elements[i];

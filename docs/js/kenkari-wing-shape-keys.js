@@ -279,6 +279,21 @@
   // Applies a reach to this visual. Returns true when vertices were rewritten.
   // ctx (optional, from the pose solver): {root, restBone, distance}. With it the portrait whisker sets the reach: the full wing's
   // spine, through the hand's live pose, feels for the portrait's opaque art; the wing is as long as the spine got before contact.
+  // The whisker must not depend on the wing's current length, or it chases itself: a shorter wing moves the cap, the hand re-aims at the
+  // shoulder, the wing's pose against the portrait changes, the length changes again. So the wing is measured in the pose it would have
+  // if it were aimed at FULL length: the live pose turned (about the grip) so the full cap direction takes the place of the current one.
+  let preM = null, preQ = null, preA = null, preB = null;
+  function fullAimPose(visual, state) {
+    const T = global.THREE;
+    if (!T) return null;
+    if (!preM) { preM = new T.Matrix4(); preQ = new T.Quaternion(); preA = new T.Vector3(); preB = new T.Vector3(); }
+    const rest = state.restCap, cur = visual.userData.wristLandmark || rest;
+    preA.set(rest.x, rest.y, rest.z); preB.set(cur.x, cur.y, cur.z);
+    if (preA.lengthSq() < 1e-12 || preB.lengthSq() < 1e-12) return preM.identity();
+    preQ.setFromUnitVectors(preA.normalize(), preB.normalize()); // Rotates the full cap direction onto the current one.
+    return preM.makeRotationFromQuaternion(preQ);
+  }
+
   const prep = {};
   // Smallest gap (<= 0 = touching) over the wing's sampled vertices when the wing is `ratio` of full length (the key blend for that
   // length, through the hand's live pose). Samples are a fixed stride of the wing's own vertices: its real outline, not a centreline.
@@ -292,13 +307,13 @@
       const x = (ka[o] + (kb[o] - ka[o]) * t) * m, y = (ka[o + 1] + (kb[o + 1] - ka[o + 1]) * t) * m, z = (ka[o + 2] + (kb[o + 2] - ka[o + 2]) * t) * m;
       const g = W.gap(prep, x, y, z);
       if (g < min) min = g;
-      if (record) { record[k * 3] = x; record[k * 3 + 1] = y; record[k * 3 + 2] = z; }
+      if (record) { const e = preM ? preM.elements : null; if (e) { record[k * 3] = e[0] * x + e[4] * y + e[8] * z; record[k * 3 + 1] = e[1] * x + e[5] * y + e[9] * z; record[k * 3 + 2] = e[2] * x + e[6] * y + e[10] * z; } else { record[k * 3] = x; record[k * 3 + 1] = y; record[k * 3 + 2] = z; } }
     }
     return min;
   }
-  function measureOutline(state, ctx) {
+  function measureOutline(state, ctx, pre) {
     const W = global.HobunjiWingWhisker, w = settings.whisker, part = state.parts[0];
-    if (!W.prepare(ctx.root, part.mesh, { margin: w.outlineMargin, clearance: w.outlineClearance }, prep)) return null;
+    if (!W.prepare(ctx.root, part.mesh, { margin: w.outlineMargin, clearance: w.outlineClearance }, prep, pre)) return null;
     const want = Math.max(8, w.outlineSamples | 0);
     if (!state.outline || state.outlineWant !== want || state.outlineRev !== revision) {
       const all = part.indices, stride = Math.max(1, Math.floor(all.length / want)), ids = [];
@@ -318,7 +333,7 @@
     const state = visual && states.get(visual), W = global.HobunjiWingWhisker, w = settings.whisker;
     if (!state || !w.enabled || !W || !ctx) return false;
     if (w.mode === 'outline' && W.prepare) {
-      const found = measureOutline(state, ctx);
+      const found = measureOutline(state, ctx, fullAimPose(visual, state));
       state.root = ctx.root;
       if (!found) { state.found = null; return false; }
       state.found = found;
@@ -331,7 +346,7 @@
       const y = cap.y * i / (n - 1);
       pts[i * 3] = cap.x * y / cap.y; pts[i * 3 + 1] = y; pts[i * 3 + 2] = spineZ(y);
     }
-    const found = W.spineFraction(ctx.root, state.parts[0].mesh, pts, w);
+    const found = W.spineFraction(ctx.root, state.parts[0].mesh, pts, w, fullAimPose(visual, state));
     if (!found) { state.found = null; return false; }
     state.root = ctx.root;
     state.found = { fraction: found.fraction, contact: found.contact }; // Applied by the next setReach (one frame later).
