@@ -2,13 +2,13 @@
 //
 // The parrot hand's body-coloured wing runs from the grip origin out to the proximal cap. When the
 // hand rises toward its shoulder the wing used to stay full length and was then hidden, flattened or
-// cut. Instead it swaps between authored KEYS of the same wing that close like a folding fan:
-// the part ABOVE the cut line (cutY, hand-local source units) is swept about a pivot on that line
-// toward the lowest ray (pivot→lowAnchor, the leading-edge notch) while its radius shortens. The notch and
-// everything on or below that ray (the lower-left lobe's contour) is never moved by any key. Every key keeps a minimum fan width
-// (angleScale never reaches 0), so the shortest wing is a tucked fan, never a flat sliver.
-// Everything at or below the cut line, including the digits, stays exactly as modelled; the fan
-// effect fades in over `ramp` above the line so there is no seam.
+// cut. Instead it swaps between authored KEYS of the same wing that close like a folding fan along an
+// authored CUT CURVE (cutCurve, hand-local source units): the wing is measured as height above that
+// curve, and the part above it is swept about a hinge at the curve's right end toward the curve while
+// its radius shortens, so a closed wing lies along the curve. Everything at or below the curve
+// (the digits, the lower-left lobe and the leading-edge notch) is never moved by any key. Every key
+// keeps a minimum fan width (angleScale never reaches 0): never flat. The fan fades in over `ramp`
+// above the curve, so there is no seam.
 //
 // Blend input is `reach`: hand-to-shoulder distance / the full wing's bone length. Reach >= 1 is the
 // full wing; below it the wing closes so its cap lands on the shoulder and the generated bicep stays
@@ -21,11 +21,11 @@
 
   const DEFAULTS = {
     enabled: true,
-    cutY: 1, // The red line: nothing at or below this height moves.
-    pivot: { x: 0.65, y: 1 }, // Fan hinge (hand-local source X/Y), on the cut line toward the digits' side.
-    lowAnchor: { x: -2.105, y: 1.46 }, // The leading-edge notch. The lowest ray runs pivot→notch: this point and every contour below that ray never move.
-    radiusRampDeg: 22, // Shortening fades in over this many degrees above the lowest ray, so the notch itself keeps its radius.
-    ramp: 0.6, // Height above the cut line over which the fan effect fades in.
+    // The cut curve, left to right (the notch at (-2.105, 1.46) sits just under its left end). Smooth through
+    // these points and straight beyond them. The fan hinges at the last point.
+    cutCurve: [[-2.15, 1.6], [-1.5, 1.33], [-0.85, 1.1], [0, 0.9], [0.9, 0.72]],
+    ramp: 0.6, // Height above the curve over which the fan effect fades in.
+    radiusRampDeg: 22, // Shortening fades in over this many degrees above the curve, so the curve's edge keeps its radius.
     startReach: 1, // Wing begins to close once the shoulder is closer than this many full wings.
     // angleScale: fraction of the fan's angular spread kept (floor > 0: never flat). radiusScale: wing length kept.
     // `reach` is derived from each key's cap length (deriveReaches), not authored.
@@ -46,9 +46,10 @@
   function configure(patch) {
     if (patch && typeof patch === 'object') {
       if (typeof patch.enabled === 'boolean') settings.enabled = patch.enabled;
-      for (const k of ['cutY', 'radiusRampDeg', 'ramp', 'startReach']) if (Number.isFinite(Number(patch[k]))) settings[k] = Number(patch[k]);
-      if (patch.pivot && Number.isFinite(Number(patch.pivot.x)) && Number.isFinite(Number(patch.pivot.y))) settings.pivot = { x: Number(patch.pivot.x), y: Number(patch.pivot.y) };
-      if (patch.lowAnchor && Number.isFinite(Number(patch.lowAnchor.x)) && Number.isFinite(Number(patch.lowAnchor.y))) settings.lowAnchor = { x: Number(patch.lowAnchor.x), y: Number(patch.lowAnchor.y) };
+      for (const k of ['radiusRampDeg', 'ramp', 'startReach']) if (Number.isFinite(Number(patch[k]))) settings[k] = Number(patch[k]);
+      if (Array.isArray(patch.cutCurve) && patch.cutCurve.length >= 2 && patch.cutCurve.every(q => Array.isArray(q) && Number.isFinite(Number(q[0])) && Number.isFinite(Number(q[1])))) {
+        settings.cutCurve = patch.cutCurve.map(q => [Number(q[0]), Number(q[1])]).sort((m, n) => m[0] - n[0]);
+      }
       if (Array.isArray(patch.keys) && patch.keys.length >= 1) {
         settings.keys = patch.keys.map(k => ({ name: String(k.name || ''), reach: 1, angleScale: Math.max(MIN_ANGLE_SCALE, Number(k.angleScale) || 1), radiusScale: Number(k.radiusScale) || 1 }))
           .sort((a, b) => b.radiusScale - a.radiusScale);
@@ -58,34 +59,44 @@
     return JSON.parse(JSON.stringify(settings));
   }
 
-  // Fan map of one point (x,y) for a key; z is never touched. Pure; unit-testable.
-  function fanXY(out, x, y, key) {
-    const dx = x - settings.pivot.x, dy = y - settings.pivot.y;
-    const r = Math.hypot(dx, dy);
-    if (r < 1e-9) { out[0] = x; out[1] = y; return out; }
-    const low = Math.atan2(settings.lowAnchor.y - settings.pivot.y, settings.lowAnchor.x - settings.pivot.x);
-    const theta = Math.atan2(dy, dx);
-    let delta = theta - low;
-    delta = Math.atan2(Math.sin(delta), Math.cos(delta)); // Shortest signed angle to the lowest ray.
-    if (delta >= 0) { out[0] = x; out[1] = y; return out; } // On or below the lowest ray: the protected contour.
+  // Height of the cut curve at x: Catmull-Rom through the control points, straight beyond the ends.
+  function curveY(x, pts = settings.cutCurve) {
+    const n = pts.length;
+    if (x <= pts[0][0]) return pts[0][1] + (pts[1][1] - pts[0][1]) / (pts[1][0] - pts[0][0]) * (x - pts[0][0]);
+    if (x >= pts[n - 1][0]) return pts[n - 1][1] + (pts[n - 1][1] - pts[n - 2][1]) / (pts[n - 1][0] - pts[n - 2][0]) * (x - pts[n - 1][0]);
+    let i = 0;
+    while (i < n - 2 && x > pts[i + 1][0]) i++;
+    const x0 = pts[i][0], x1 = pts[i + 1][0], h = x1 - x0, u = (x - x0) / h;
+    const slope = j => j <= 0 ? (pts[1][1] - pts[0][1]) / (pts[1][0] - pts[0][0]) : j >= n - 1 ? (pts[n - 1][1] - pts[n - 2][1]) / (pts[n - 1][0] - pts[n - 2][0]) : (pts[j + 1][1] - pts[j - 1][1]) / (pts[j + 1][0] - pts[j - 1][0]);
+    const m0 = slope(i) * h, m1 = slope(i + 1) * h, u2 = u * u, u3 = u2 * u;
+    return (2 * u3 - 3 * u2 + 1) * pts[i][1] + (u3 - 2 * u2 + u) * m0 + (-2 * u3 + 3 * u2) * pts[i + 1][1] + (u3 - u2) * m1;
+  }
+  // Fan map of one point in curve-straightened space (x, v = y - curve(x)); v must be > 0. Hinge: (curve end, 0).
+  function fanXV(out, x, v, key) {
+    const hx = settings.cutCurve[settings.cutCurve.length - 1][0];
+    const dx = x - hx, r = Math.hypot(dx, v);
+    if (r < 1e-9) { out[0] = x; out[1] = v; return out; }
+    const delta = Math.atan2(v, dx) - Math.PI; // Angle above the curve's ray (the -X direction): <= 0 for v >= 0.
     const aScale = Math.max(MIN_ANGLE_SCALE, key.angleScale);
     const ramp = smooth(clamp(-delta / Math.max(1e-6, settings.radiusRampDeg * Math.PI / 180), 0, 1));
-    const t2 = low + delta * aScale, r2 = r * (1 - (1 - key.radiusScale) * ramp);
-    out[0] = settings.pivot.x + Math.cos(t2) * r2; out[1] = settings.pivot.y + Math.sin(t2) * r2;
+    const t2 = Math.PI + delta * aScale, r2 = r * (1 - (1 - key.radiusScale) * ramp);
+    out[0] = hx + Math.cos(t2) * r2; out[1] = Math.max(0, Math.sin(t2) * r2);
     return out;
   }
   const scratch = [0, 0];
-  // Position of one wing vertex in a key. Heights at or below the cut line are returned untouched.
+  // Position of one wing vertex in a key. On or below the cut curve it is returned untouched.
   function keyedPoint(out, o, p, key) {
-    const h = p[1] - settings.cutY;
-    if (h <= 0 || (key.angleScale === 1 && key.radiusScale === 1)) { out[o] = p[0]; out[o + 1] = p[1]; out[o + 2] = p[2]; return; }
-    const w = smooth(clamp(h / Math.max(1e-6, settings.ramp), 0, 1));
-    fanXY(scratch, p[0], p[1], key);
-    out[o] = p[0] + (scratch[0] - p[0]) * w; out[o + 1] = p[1] + (scratch[1] - p[1]) * w; out[o + 2] = p[2];
+    const c = curveY(p[0]), v = p[1] - c;
+    if (v <= 0 || (key.angleScale === 1 && key.radiusScale === 1)) { out[o] = p[0]; out[o + 1] = p[1]; out[o + 2] = p[2]; return; }
+    const w = smooth(clamp(v / Math.max(1e-6, settings.ramp), 0, 1));
+    fanXV(scratch, p[0], v, key);
+    const nx = scratch[0], ny = curveY(nx) + scratch[1]; // Back onto the curve: the closed wing follows it.
+    out[o] = p[0] + (nx - p[0]) * w; out[o + 1] = p[1] + (ny - p[1]) * w; out[o + 2] = p[2];
   }
   function capFor(cap, key, out) { // The cap rides the same map (it is far above the ramp).
-    fanXY(scratch, cap.x, cap.y, key);
-    out.x = scratch[0]; out.y = scratch[1]; out.z = cap.z;
+    const v = cap.y - curveY(cap.x);
+    fanXV(scratch, cap.x, v, key);
+    out.x = scratch[0]; out.y = curveY(scratch[0]) + scratch[1]; out.z = cap.z;
     return out;
   }
   // Cap length of each key relative to the full wing: the reach at which the key is shown.
@@ -120,7 +131,7 @@
     detach(visual);
     if (!visual || !restCap) return null;
     const meshes = wingMeshes(visual);
-    if (!meshes.length || !(restCap.y > settings.cutY + settings.ramp)) return null;
+    if (!meshes.length || !(restCap.y - curveY(restCap.x) > settings.ramp)) return null;
     deriveReaches(restCap);
     const parts = [];
     for (const mesh of meshes) {
@@ -188,7 +199,7 @@
   }
 
   global.HobunjiWingShapeKeys = {
-    attach, detach, setReach, scaleOf, resolveKeys, keyedPoint, fanXY, deriveReaches, configure,
+    attach, detach, setReach, scaleOf, resolveKeys, keyedPoint, curveY, fanXV, deriveReaches, configure,
     getSettings: () => JSON.parse(JSON.stringify(settings)), DEFAULTS: JSON.parse(JSON.stringify(DEFAULTS)),
     has: visual => states.has(visual),
   };

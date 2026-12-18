@@ -28,37 +28,29 @@ assert(keys.every((k, i) => i === 0 || k.reach < keys[i - 1].reach), 'derived re
 assert(K.setReach(visual, keys[2].reach) === true, 'a key reach rewrites the wing');
 assert(Math.abs(K.scaleOf(visual) - keys[2].reach) < 1e-6, 'cap follows the wing');
 assert.strictEqual(cap.y, 3.2167, 'shared landmark is never mutated');
-let topY = -Infinity;
-for (const i of wing) {
-  if (pos[i * 3 + 1] <= 1) for (let c = 0; c < 3; c++) assert.strictEqual(attr.array[i * 3 + c], pos[i * 3 + c], 'nothing at/below the red line moves');
-  topY = Math.max(topY, attr.array[i * 3 + 1]);
-}
-assert(topY < 2.6, 'wing above the line closed, got ' + topY);
-// Never flat: even the shortest key keeps real fan width, and the angular floor cannot be configured away.
-K.setReach(visual, 0.01);
-let hi = -Infinity, lo = Infinity;
-for (const i of wing) if (pos[i * 3 + 1] > 1.6) { hi = Math.max(hi, attr.array[i * 3 + 1]); lo = Math.min(lo, attr.array[i * 3 + 1]); }
-assert(hi - lo > 0.25, 'shortest key is not flat, span ' + (hi - lo));
-const f = [0, 0]; K.fanXY(f, 0, 3, { angleScale: 0, radiusScale: 1 });
-const g = [0, 0]; K.fanXY(g, 0, 3, { angleScale: 0.2, radiusScale: 1 });
-assert.deepStrictEqual(f, g, 'angle scale is floored');
-// The notch (-2.105, 1.46) and the lower-left contour under the lowest ray never move, in any key.
-{
-  const A = K.getSettings(), low = Math.atan2(A.lowAnchor.y - A.pivot.y, A.lowAnchor.x - A.pivot.x);
-  let protectedCount = 0, notch = 0;
-  for (const k of keys.map((_, i) => i)) {
-    K.setReach(visual, keys[k].reach);
-    for (const i of wing) {
-      const x = pos[i * 3], y = pos[i * 3 + 1], th = Math.atan2(y - A.pivot.y, x - A.pivot.x);
-      if (y > A.cutY && th < low - 1e-9) continue;
-      protectedCount++;
-      for (let c = 0; c < 3; c++) assert.strictEqual(attr.array[i * 3 + c], pos[i * 3 + c], `contour vertex ${i} moved in key ${k}`);
-      if (Math.hypot(x + 2.105, y - 1.46) < 0.02) notch++;
-    }
-    for (const i of wing) if (pos[i * 3] < -1.9 && pos[i * 3 + 1] <= 1.4601) for (let c = 0; c < 3; c++) assert.strictEqual(attr.array[i * 3 + c], pos[i * 3 + c], 'lower-left lobe contour moved');
+// Nothing on or below the cut curve moves in ANY key: that includes the notch (-2.105, 1.46) and the lower-left lobe.
+let checked = 0, notch = 0, moved = 0;
+for (let k = 0; k < keys.length; k++) {
+  K.setReach(visual, keys[k].reach);
+  for (const i of wing) {
+    const x = pos[i * 3], y = pos[i * 3 + 1], below = y - K.curveY(x) <= 0;
+    const same = [0, 1, 2].every(c => attr.array[i * 3 + c] === pos[i * 3 + c]);
+    if (below) { checked++; if (Math.hypot(x + 2.105, y - 1.46) < 0.02) notch++; assert(same, `curve contour vertex ${i} moved in key ${k}`); }
+    else if (!same) moved++;
   }
-  assert(protectedCount > 0 && notch > 0, 'the notch vertex was checked');
 }
+assert(checked > 0 && notch > 0, 'the notch vertex was checked');
+assert(K.curveY(-2.105) > 1.46, 'the notch sits under the curve');
+assert(moved > 0, 'the wing above the curve does move');
+// The closed wing lies along the curve but is never flat: even the shortest key keeps real height above it.
+K.setReach(visual, 0.01);
+let tall = 0, top = -Infinity;
+for (const i of wing) { const v = attr.array[i * 3 + 1] - K.curveY(attr.array[i * 3]); top = Math.max(top, v); if (v > 0.15) tall++; }
+const fullTop = Math.max(...wing.map(i => pos[i * 3 + 1] - K.curveY(pos[i * 3])));
+assert(top > 0.3 && tall > 10, 'shortest key is not flat, top ' + top);
+assert(top < fullTop * 0.6, 'shortest key is much shorter than the full wing');
+const f = [0, 0], g = [0, 0]; K.fanXV(f, 0, 2, { angleScale: 0, radiusScale: 1 }); K.fanXV(g, 0, 2, { angleScale: 0.2, radiusScale: 1 });
+assert.deepStrictEqual(f, g, 'angle scale is floored');
 K.setReach(visual, keys[2].reach);
 assert(K.setReach(visual, keys[2].reach + 0.001) === false, 'idle jitter does not rewrite');
 assert(K.setReach(visual, 5) === true && Math.abs(K.scaleOf(visual) - 1) < 1e-6, 'full reach restores the wing');
