@@ -240,6 +240,16 @@ console.log('portrait inflation: item data registration passed');
   assert.ok(Math.abs(at(rear, 0.5, 0.86) + 0.3) < 0.01, 'the rear shell mirrors it toward -z');
   const shader = { vertexShader: '#include <begin_vertex>', fragmentShader: '#include <alphatest_fragment>', uniforms: {} }; rear.onBeforeCompile(shader);
   assert.ok(/if \( gl_FrontFacing \) diffuseColor/.test(shader.fragmentShader), 'inside -1 blackens front faces of the rear shell');
+  // A rear shell that shares the front's measured surface: no second measure, the same surface mirrored, its own hem.
+  const front2 = make(), shared = make(), deep = (x, y) => ({ depth: 0.5, mask: y > 0.8 ? 1 : 0 }); // Attached together, as the pants do.
+  Q.attachMaterial(THREE, front2, { height: 1, early: true, defaultKind: 'inflate', defaultKey: 'pants', flatDepth: hem });
+  Q.attachMaterial(THREE, shared, { height: 1, early: true, defaultKind: 'inflate', defaultKey: 'pants', sign: -1, inside: -1, flatDepth: deep, shareFrom: front2 });
+  const s0 = Q.debug().shared;
+  assert.ok(Math.abs(at(shared, 0.5, 0.5) + above) < 1e-6, 'the sharing shell is the front surface mirrored: ' + at(shared, 0.5, 0.5) + ' vs ' + above);
+  assert.ok(Math.abs(at(shared, 0.5, 0.86) + 0.5) < 0.01, 'with its own hem thickness');
+  assert.ok(Q.debug().shared === s0 + 1 && Math.abs(at(front2, 0.5, 0.86) - 0.3) < 0.01, 'and it reused the front measure, which keeps its own hem');
+  const builds = Q.debug().builds; Q.setFlatDepth(front2, deep); at(front2, 0.5, 0.86);
+  assert.ok(Q.debug().builds === builds + 1 && Q.debug().shared === s0 + 2, 'a hem refit alone reuses the shell\'s own measure');
   assert.ok(Q.setFlatDepth(front, null) && !Q.stateOf(front).flatDepth, 'setFlatDepth clears it');
   console.log('portrait inflation: flat pants hem passed');
 }

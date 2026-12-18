@@ -53,7 +53,7 @@
     cardShelf: 10, cardDepth: 0.07,
   });
   const params = { ...DEFAULTS };
-  const stats = { portraits: 0, materials: 0, builds: 0, untraced: 0, garments: 0, cards: 0, samples: 0, lastBuildMs: 0, lastBuildPixels: 0, totalBuildMs: 0 };
+  const stats = { portraits: 0, materials: 0, builds: 0, shared: 0, untraced: 0, garments: 0, cards: 0, samples: 0, lastBuildMs: 0, lastBuildPixels: 0, totalBuildMs: 0 };
   const stateByMaterial = new WeakMap(); // material -> {side, height, texture, version, width, height_px, owner}
   const patched = new WeakSet();
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -319,7 +319,14 @@
       depth[i] += own[i] * ramp;
     }
   }
-  function bake(THREE, material, state, image, found) {
+  // `pre` (optional): a twin shell's measured surface for the same picture and settings (see shareFrom in attachMaterial):
+  // the distance fields and the texel loop are skipped, and only the hem, sign and shading below are this shell's own.
+  function bake(THREE, material, state, image, found, preKey, pre) {
+    if (pre) {
+      const depth = state.depth || new Float32Array(BAKE * BAKE); depth.set(pre.depth);
+      state.keys = pre.keys.slice(); state.kinds = pre.kinds.slice(); state.roles = pre.roles.slice(); state.imgH = pre.h;
+      return finishBake(THREE, state, depth, pre.edge, pre.silTex, pre.w, pre.h, found);
+    }
     const px = readPixels(image);
     if (!px) return false;
     const w = px.width, h = px.height;
@@ -338,8 +345,7 @@
     const fields = reducedFields(px.data, w, h, veto), { sil, ink, stride } = fields, fw = fields.width, fh = fields.height;
     // The surface under side hair and beards: their outlines kept out of the seams, so the face around a braid does not crease.
     const under = anyHair && veto !== true ? reducedFields(px.data, w, h, i => { const id = pixId(i); return id > 0 && (expr[id - 1] || hairId[id - 1]); }).ink : ink;
-    const sign = state.sign ?? (state.side ? -1 : 1), out = state.baked || new Uint16Array(BAKE * BAKE * 4), depth = state.depth || new Float32Array(BAKE * BAKE);
-    const half = THREE.DataUtils.toHalfFloat, one = half(1);
+    const depth = state.depth || new Float32Array(BAKE * BAKE);
     const at = (arr, x, y) => { // Bilinear in padded-grid index space (x, y given at full size; the field grid may be reduced).
       const gx = clamp((x - 0.5) * fw / w + 0.5, 0, fw + 1), gy = clamp((y - 0.5) * fh / h + 0.5, 0, fh + 1), x0 = Math.floor(gx), y0 = Math.floor(gy), x1 = Math.min(fw + 1, x0 + 1), y1 = Math.min(fh + 1, y0 + 1), a = gx - x0, b = gy - y0;
       return (arr[y0 * stride + x0] * (1 - a) + arr[y0 * stride + x1] * a) * (1 - b) + (arr[y1 * stride + x0] * (1 - a) + arr[y1 * stride + x1] * a) * b;
@@ -361,10 +367,16 @@
       else { if (hair) hair[i] = 0; depth[i] = depthFor(sd, at(under, x, y), row, plat); }
     }
     if (anyHair) inheritHair(depth, hair, own, rows, h);
+    if (state.sharedBy) state.pre = { key: preKey, image, depth: depth.slice(), edge, silTex, w, h, keys: state.keys, kinds: state.kinds, roles: state.roles };
+    return finishBake(THREE, state, depth, edge, silTex, w, h, found);
+  }
+  function finishBake(THREE, state, depth, edge, silTex, w, h, found) {
+    const sign = state.sign ?? (state.side ? -1 : 1), out = state.baked || new Uint16Array(BAKE * BAKE * 4);
+    const half = THREE.DataUtils.toHalfFloat, one = half(1);
     // Flat hem (pants cuffs): flatDepth(x, y-from-top) -> {depth, mask}. Where mask is 1 the regular inflation is replaced by one
     // constant thickness (sized by the owner, e.g. from the foot), still closed by the outline falloff so the front and rear
     // never part: a deformation, not an opening. It eases back to the regular inflation as mask falls.
-    if (state.flatDepth) for (let r = 0; r < BAKE; r++) for (let c = 0; c < BAKE; c++) {
+    if (state.flatDepth && edge) for (let r = 0; r < BAKE; r++) for (let c = 0; c < BAKE; c++) {
       const m = state.flatDepth((c + 0.5) / BAKE, 1 - (r + 0.5) / BAKE), i = r * BAKE + c;
       if (m && m.mask > 0) depth[i] += (m.depth * edge[i] - depth[i]) * Math.min(1, m.mask);
     }
@@ -403,12 +415,19 @@
     const map = material.map, image = map && map.image;
     const found = image ? traceOfMap(image) : null;
     const on = params.enabled && !!image && image.width > 0;
-    const key = on ? ['on', paramsRev, overrideRev, found ? found.entry.rev : -1, image.width + 'x' + image.height, state.card ? 1 : 0, state.flatDepthRev || 0].join('|') : 'off';
+    const preKey = on ? ['on', paramsRev, overrideRev, found ? found.entry.rev : -1, image.width + 'x' + image.height, state.card ? 1 : 0].join('|') : 'off';
+    const key = on ? preKey + '|' + (state.flatDepthRev || 0) : 'off';
     if (state.bakeKey === key && (!on || state.mapImage === image)) return state.texture;
     const t0 = performance.now();
     if (!on) { state.baked = new Uint16Array(BAKE * BAKE * 4); state.depth = null; state.texture.image.data.set(state.baked); }
     else {
-      if (!bake(THREE, material, state, image, found)) return state.texture;
+      // A rear shell measures nothing itself: it brings its front up to date and reuses that measured surface.
+      const srcState = state.shareFrom && stateByMaterial.get(state.shareFrom);
+      if (srcState && srcState !== state && state.shareFrom.map?.image === image) refresh(THREE, state.shareFrom, srcState);
+      const fits = p => p && p.key === preKey && p.image === image && (p.edge || !state.flatDepth) ? p : null;
+      const pre = fits(state.pre) || fits(srcState && srcState.pre); // Its own (a hem refit alone) or its front's.
+      if (!bake(THREE, material, state, image, found, preKey, pre)) return state.texture;
+      if (pre) stats.shared++;
       state.texture.image.data.set(state.baked);
       stats.builds++;
       if (!found) stats.untraced++;
@@ -543,14 +562,18 @@
     return material;
   }
 
-  // One material (pants garment, animal card): opts {height, side, sign, early, defaultKind, defaultKey, inside, flatDepth}.
+  // One material (pants garment, animal card): opts {height, side, sign, early, defaultKind, defaultKey, inside, flatDepth, shareFrom}.
+  // shareFrom: an attached material showing the same picture with the same settings (pants front for the rear shell); this
+  // one reuses its measured surface and only adds its own sign, hem and shading.
   // inside: 1/-1 fills back/front faces black (cards default to 1); flatDepth(x, yTop) -> {depth, mask}: a flat thickness, in the
   // material's own units, eased in by mask (pants hems thickened to the foot).
   function attachMaterial(THREE, material, opts = {}) {
     if (!THREE?.DataTexture || !THREE.DataUtils || !material || !(Number(opts.height) > 0)) return false;
     const state = { side: opts.side ? 1 : 0, sign: opts.sign, early: !!opts.early, card: !!opts.card, defaultKind: opts.defaultKind || 'flat', defaultKey: opts.defaultKey || null,
       inside: opts.inside != null ? Math.sign(Number(opts.inside) || 0) : (opts.card ? 1 : 0), flatDepth: typeof opts.flatDepth === 'function' ? opts.flatDepth : null, flatDepthRev: 0,
-      height: Number(opts.height), texture: null, traceKey: -2, imgW: 0, imgH: 0, keys: [], kinds: [] };
+      height: Number(opts.height), texture: null, traceKey: -2, imgW: 0, imgH: 0, keys: [], kinds: [],
+      shareFrom: opts.shareFrom && stateByMaterial.get(opts.shareFrom) ? opts.shareFrom : null };
+    if (state.shareFrom) stateByMaterial.get(state.shareFrom).sharedBy = true;
     setState(material, state);
     patchMaterial(THREE, material, state);
     if (state.card && params.enabled && THREE.DoubleSide != null) material.side = THREE.DoubleSide; // Domes are double-sided so a gap between the halves shows the (black) inside, not the world behind.

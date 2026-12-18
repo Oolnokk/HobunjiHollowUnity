@@ -1194,10 +1194,10 @@
       const texture = surface?.makeCanvasTexture ? surface.makeCanvasTexture(THREE, canvas, `${name}-pants`) : new THREE.CanvasTexture(canvas);
       const inflation = global.HobunjiPortraitInflation?.isEnabled?.() ? global.HobunjiPortraitInflation : null;
       const material = makePantsMaterial(texture, false, inflation);
-      const rearMaterial = inflation ? makePantsMaterial(texture, true, inflation) : null;
+      const rearMaterial = inflation ? makePantsMaterial(texture, true, inflation, material) : null;
       return { texture, material, rearMaterial };
     };
-    const makePantsMaterial = (texture, rear, inflation) => {
+    const makePantsMaterial = (texture, rear, inflation, front = null) => {
       const surface = global.HobunjiSpritePngSurface;
       // Pants and the portrait share the exact rest plane. Favor the portrait on coplanar pixels
       // from EITHER camera direction; a negative polygon offset (and the old +0.012 local depth)
@@ -1224,7 +1224,8 @@
       installPantsNodePort(material, handle.maskUniforms);
       // Clothing-like: per-sprite settings under the sprite name 'pants' (js/portrait-inflation.js). Off: inert.
       global.HobunjiPortraitInflation?.attachMaterial(THREE, material, inflation ? { height: dims.height, early: true, defaultKind: 'inflate', defaultKey: 'pants',
-        sign: rear ? -1 : 1, inside: (rear ? -1 : 1) * geometryWinding(), flatDepth: cuffFloor(rear) } : { height: dims.height, early: true, defaultKind: 'inflate', defaultKey: 'pants' });
+        sign: rear ? -1 : 1, inside: (rear ? -1 : 1) * geometryWinding(), flatDepth: cuffFloor(rear), shareFrom: front } : // The rear reuses the front's measured surface: one measure per pants look.
+        { height: dims.height, early: true, defaultKind: 'inflate', defaultKey: 'pants' });
       return material;
     };
 

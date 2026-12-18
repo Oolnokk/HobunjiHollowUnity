@@ -251,6 +251,11 @@ an integer step: 500 -> 250): a block is opaque when half its pixels are, and in
 dark, so 1-px outlines survive; distances are scaled back to full-size pixels. The fields pass drops from ~8.4 ms to ~3.9 ms
 on a 500x500 picture, for shapes softened by about one source pixel (pants depth: max 4-9%, mean 0.15% of full-size bake).
 
+The pants rear shell is attached with `shareFrom: <front material>`: it brings the front up to date and reuses the front's
+measured surface (distance fields, texel loop, hair fill), adding only its own sign, flat hem and shading. A shell that is
+shared from keeps its measured surface too, so a hem refit (`setFlatDepth`) alone skips the measure on both shells.
+`debug().shared` counts the bakes that reused a measure.
+
 Full game boot (headless, `?portraitInflation=1`): 41 portraits and 82 materials patched, 14 height builds in the first minute (only portraits that draw build), 0 untraced faces, 49 ms total build time, no page errors.
 
 **Pants and animals (spike).** Pants: each garment material is attached with `attachMaterial(..., {early:true,
