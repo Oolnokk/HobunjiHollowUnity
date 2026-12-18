@@ -276,6 +276,7 @@
     }
     const found = W.spineFraction(ctx.root, state.parts[0].mesh, pts, w);
     if (!found) { state.found = null; return false; }
+    state.root = ctx.root;
     state.found = { fraction: found.fraction, contact: found.contact }; // Applied by the next setReach (one frame later).
     return true;
   }
@@ -332,9 +333,12 @@
   }
 
   function inspectAll() { // Every live wing hand: [{name, ...inspect()}] (name = the hand visual's name, e.g. left_hand_visual).
-    const out = [];
-    for (const visual of live) { const snap = inspect(visual); if (snap) { snap.name = visual.name || ''; out.push(snap); } }
-    return out;
+    const byName = new Map(); // A rebuilt avatar can leave an older visual behind: the newest of each name wins.
+    for (const visual of live) {
+      const snap = inspect(visual), state = states.get(visual);
+      if (snap) { snap.name = visual.name || ''; snap.mesh = state.parts[0].mesh; snap.spine = state.spinePts || null; snap.root = state.root || null; byName.set(snap.name || byName.size, snap); }
+    }
+    return [...byName.values()];
   }
 
   global.HobunjiWingShapeKeys = {

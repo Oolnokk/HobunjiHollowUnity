@@ -51,7 +51,7 @@
   lab.shoulderAuthor=shoulderAuthor;
   const shrinkwrapAuthor=window.HobunjiShrinkwrapAuthor?.mount({THREE,three,host:$('shrinkwrapAuthor'),renderer,scene,camera,views:shoulderAuthor}); // Shares the offsets panel's view pick and lock.
   lab.shrinkwrapAuthor=shrinkwrapAuthor;
-  let wingShapeKeyAuthor=null;try{wingShapeKeyAuthor=window.HobunjiWingShapeKeyAuthor?.mount({host:$('wingShapeKeyAuthor')})||null;}catch(error){console.warn('Wing shape-key panel unavailable:',error);} // Optional panel: it must never stop the lab itself from starting. // Tunes the shared Kenkari wing shape keys (js/kenkari-wing-shape-keys.js).
+  let wingShapeKeyAuthor=null;try{wingShapeKeyAuthor=window.HobunjiWingShapeKeyAuthor?.mount({THREE,scene,host:$('wingShapeKeyAuthor')})||null;}catch(error){console.warn('Wing shape-key panel unavailable:',error);} // Optional panel: it must never stop the lab itself from starting. // Tunes the shared Kenkari wing shape keys (js/kenkari-wing-shape-keys.js).
   lab.wingShapeKeyAuthor=wingShapeKeyAuthor;
   // The game's frame order: facing, then the pre-render checkpoint (the hand driver's one pose solve, which its render-time
   // sentinel then reuses instead of re-solving), then lab experiments on that solved pose, then the draw.

@@ -127,5 +127,18 @@
     return result;
   }
 
-  global.HobunjiWingWhisker = { bakeMask, sample, whisker, spineFraction, invalidate, gridFor, OPAQUE };
+  // World-space tip sphere for visualisation: the spine point at `fraction` (0..1, interpolated) through the wing mesh's pose, and
+  // the sphere radius (opts.margin of the portrait height, scaled by the plane's world scale). out: {x, y, z, r}. False without a portrait.
+  function tipSphere(root, mesh, spine, fraction, opts, out) {
+    const plane = planeFor(root), grid = plane && gridFor(root);
+    if (!grid || !mesh || !spine?.length) return false;
+    const s = scratch(), n = spine.length / 3, f = Math.max(0, Math.min(1, fraction)) * (n - 1), i0 = Math.min(n - 2, Math.floor(f)), k = f - i0;
+    const a = i0 * 3, b = a + 3;
+    s.a.set(spine[a] + (spine[b] - spine[a]) * k, spine[a + 1] + (spine[b + 1] - spine[a + 1]) * k, spine[a + 2] + (spine[b + 2] - spine[a + 2]) * k).applyMatrix4(mesh.matrixWorld);
+    plane.updateWorldMatrix?.(true, false);
+    out.x = s.a.x; out.y = s.a.y; out.z = s.a.z; out.r = opts.margin * grid.modelH * plane.matrixWorld.getMaxScaleOnAxis();
+    return true;
+  }
+
+  global.HobunjiWingWhisker = { tipSphere, bakeMask, sample, whisker, spineFraction, invalidate, gridFor, OPAQUE };
 })(typeof window === 'undefined' ? globalThis : window);

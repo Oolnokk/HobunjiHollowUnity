@@ -12,7 +12,7 @@
   // Plot windows in hand-local source units.
   const VIEW={xy:{x0:-3.2,x1:1.6,y0:-1,y1:3.5},zy:{x0:-1.2,x1:.9,y0:-1,y1:3.5}},SCALE=56;
 
-  function mount({host}){
+  function mount({host,THREE,scene}){
     const M=global.HobunjiWingShapeKeys;
     if(!host||!M)return null;
     const el=id=>host.querySelector('#'+id);
@@ -27,7 +27,7 @@
       'Edits drive the shared module live. <b>Preview reach</b> forces any key whatever the pose (1 = shoulder one full wing away). Shows the first Kenkari hand.</div>'+
       '<div class="lab-row"><label><input type="checkbox" id="wskEnabled" checked> Wing shape keys</label><label><input type="checkbox" id="wskSpine" checked title="Ride the wing\'s side-view centreline as it shortens, so there is no sideways offset."> Follow spine</label>'+
         '<label>Preview reach <select id="wskMode"><option value="auto">Auto (from the pose)</option><option value="manual">Manual</option><option value="sweep">Sweep</option></select></label></div>'+
-      '<div class="lab-row"><label title="The wing extends as far as it can without touching the portrait\'s opaque art (the wing\'s own spine, carried through the live hand pose, feels a distance field baked once from the portrait). Off: the older rule, closing from Start reach."><input type="checkbox" id="wskWhisker" checked> Portrait whisker drives the length</label></div>'+
+      '<div class="lab-row"><label title="The wing extends as far as it can without touching the portrait\'s opaque art (the wing\'s own spine, carried through the live hand pose, feels a distance field baked once from the portrait). Off: the older rule, closing from Start reach."><input type="checkbox" id="wskWhisker" checked> Portrait whisker drives the length</label><label title="Draw the whisker-tip sphere (the collider) in the 3D preview: green clear, red touching the portrait."><input type="checkbox" id="wskTipShow" checked> Show tip sphere</label></div>'+
       '<div class="lab-grid">'+slider('wskMargin','Whisker tip sphere radius (× portrait height)',0,.12,.002,'The sphere at the end of the whisker: the wing stops where it would touch opaque art, smoothly.')+
         slider('wskClear','Whisker depth clearance (× portrait height)',0,.15,.005,'Over the portrait\'s art, the spine counts as touching once it is behind the card by more than this. On or in front of the card is fine.')+
         slider('wskExtend','Lengthen speed (wings/s)',.3,10,.1,'How fast the wing may grow back.')+
@@ -107,9 +107,28 @@
       if(fill){ctx.fillStyle=fill;ctx.fill();}
       ctx.strokeStyle=stroke;ctx.lineWidth=.5;ctx.stroke();
     }
+    // Tip spheres: the whisker's collider, one per hand, drawn in the 3D preview (green clear, red touching the portrait).
+    const tips=[],tipPos={x:0,y:0,z:0,r:0};
+    function tipMesh(index){
+      if(tips[index]||!THREE||!scene)return tips[index]||null;
+      const mesh=new THREE.Mesh(new THREE.SphereGeometry(1,16,12),new THREE.MeshBasicMaterial({color:0x44ff88,wireframe:true,transparent:true,opacity:.7,depthTest:false}));
+      mesh.renderOrder=999;mesh.frustumCulled=false;mesh.visible=false;mesh.name='WingWhiskerTipSphere';scene.add(mesh);tips[index]=mesh;return mesh;
+    }
+    function updateTips(){
+      const W=global.HobunjiWingWhisker,s=M.getSettings(),show=!!(W&&M.inspectAll&&s.whisker.enabled&&THREE&&scene&&el('wskTipShow')?.checked);
+      const hands=show?M.inspectAll():[];let used=0;
+      for(const h of hands){
+        if(!h.whisker||!h.spine||!h.root||!W.tipSphere(h.root,h.mesh,h.spine,h.whisker.fraction,s.whisker,tipPos))continue;
+        const m=tipMesh(used++);if(!m)break;
+        m.position.set(tipPos.x,tipPos.y,tipPos.z);m.scale.setScalar(Math.max(1e-4,tipPos.r));
+        m.material.color.setHex(h.whisker.contact?0xff4a3a:0x44ff88);m.visible=true;
+      }
+      for(let i=used;i<tips.length;i++)if(tips[i]&&tips[i].visible)tips[i].visible=false;
+    }
     let lastDraw=-Infinity,lastText='';
     function update(now){
       applyPreview(now);
+      updateTips(); // Every frame: the sphere follows the hand.
       if(now-lastDraw<120)return;lastDraw=now;
       const snap=M.inspect(),s=M.getSettings();
       let text;
