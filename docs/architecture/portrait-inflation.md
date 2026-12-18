@@ -395,3 +395,22 @@ Animal cards (one big body cell whose outline is its silhouette) use the same id
 climb over `cardShelf` px (default 10 per 200 of card height) to `cardDepth` (default 7% of card height). Tails, legs and ears
 now get the torso's thickness instead of a torso lens with flat limbs (drenkirra, voorg-ass, grehlr checked edge-on).
 `cardShelf: 40` restores the older `cardScale`/`cardFalloff` curve.
+
+### 6j. Hair inheritance and per-piece settings (2026-12-18)
+
+Side hair and beards (trace roles `sideHair`, `facialHair`) no longer carve their own outline into the face. With
+`hairInherit` (default on), the bake (1) keeps their outlines out of the seam field for everything else, so the face around a
+braid does not crease; (2) fills each hair texel with the surface around it (row/column interpolation weighted to the
+shorter crossing, then relaxation; transparent counts as 0), and (3) adds the hair's own shelf on top, ramped in from the
+hair's edge over `hairBlend` px per 200 (default 10; 0 = a hard step). A braid therefore starts level with the face and rises
+like a ramp to its shelf. Unit test: synthetic body with an outlined braid (scripts/test-portrait-inflation.js).
+
+Item data (`"inflation"` on a cosmetic or a layer) now also takes `shelf` (px per 200; 40 = the original curve), `plateau`
+(0-1) and `blend` (px per 200, hair only), each optional. Clothing takes the shared shelf; body sprites and appearance
+cosmetics keep the original curve unless they set their own. Height/seam/falloff multipliers still apply to clothing only
+(the body inflates as one). `HobunjiPortraitInflation.shapeFor(key, kind, role)` and `getSpriteInflation(key)` expose the
+resolved values.
+
+The Camera Geometry Lab's **Game** source has a per-piece panel for every traced piece on the character (clothing and
+appearance cosmetics) and the hair controls. Edits go straight into the game module, and the panel prints the matching
+`"inflation": {...}` item data to paste into the cosmetic's JSON.

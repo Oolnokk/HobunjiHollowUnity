@@ -28,7 +28,7 @@ window.addEventListener("error",function(event){
 <script src="../../js/npc-avatar-preview-utils.js?v=20261216h9553a98"></script>
 <script src="../../js/character-spine.js?v=20261202rigSpine1"></script>
 <script src="../../js/portrait-torso-wrap.js?v=20261216torsoWrap1"></script>
-<script src="../../js/portrait-inflation.js?v=20261217shelf2"></script>
+<script src="../../js/portrait-inflation.js?v=20261218hair1"></script>
 <script src="../../js/portrait-shrinkwrap.js?v=20261216shrinkwrap1"></script>
 <script src="../../js/png-plane-avatar.js?v=20261218h5374f62"></script>
 <script src="../../js/character-dimensions.js?v=20261126neckAudit2"></script>
@@ -95,6 +95,26 @@ window.addEventListener("error",function(event){
       <div id="labGamePanel" hidden>
         <div class="small">The game's own module drives the portrait: its defaults, item data and hair roles, its shading and the halved facing deadzone. The lab sliders and quilt sprite controls below do not apply. Switching in or out reloads the page.</div>
         <label><input type="checkbox" id="labGameShade" checked> Game shading (creases, light, dark rim)</label>
+        <label><input type="checkbox" id="labGameHairInherit" checked> Side hair and beards inherit the surface under them</label>
+        <div class="field"><label for="labGameHairBlend">Hair blend <output id="labGameHairBlendOut">10 px</output></label><input id="labGameHairBlend" type="range" min="0" max="40" step="1" value="10"></div>
+        <div class="small">How far in from a braid's or beard's edge its own shelf takes to ramp in on top of the face under it. 0 = a hard step.</div>
+        <h3>Per piece (clothing and appearance cosmetics)</h3>
+        <select id="labGameSprite" size="7" style="width:100%"></select>
+        <div class="field"><label for="labGameMode">Mode</label><select id="labGameMode"><option value="inflate">Inflate</option><option value="flat">Flat</option></select></div>
+        <div class="field"><label for="labGameScale">Height <output id="labGameScaleOut">100%</output></label><input id="labGameScale" type="range" min="0" max="300" step="5" value="100"></div>
+        <div class="field"><label for="labGameSeam">Seam level <output id="labGameSeamOut">100%</output></label><input id="labGameSeam" type="range" min="0" max="200" step="5" value="100"></div>
+        <div class="field"><label for="labGameFalloff">Edge falloff <output id="labGameFalloffOut">100%</output></label><input id="labGameFalloff" type="range" min="25" max="300" step="5" value="100"></div>
+        <div class="small">Height, seam level and falloff multiply the shared settings on clothing; body sprites and appearance cosmetics share the body's.</div>
+        <div class="field"><label for="labGameAdd">Additive <output id="labGameAddOut">0%</output></label><input id="labGameAdd" type="range" min="0" max="35" step="0.5" value="0"></div>
+        <label><input type="checkbox" id="labGameOwnShelf"> Own shelf width</label>
+        <div class="field"><label for="labGameShelf">Shelf width <output id="labGameShelfOut">6 px</output></label><input id="labGameShelf" type="range" min="1" max="40" step="1" value="6"></div>
+        <label><input type="checkbox" id="labGameOwnPlateau"> Own plateau</label>
+        <div class="field"><label for="labGamePlateau">Plateau <output id="labGamePlateauOut">25%</output></label><input id="labGamePlateau" type="range" min="0" max="100" step="5" value="25"></div>
+        <label><input type="checkbox" id="labGameOwnBlend"> Own hair blend</label>
+        <div class="field"><label for="labGameBlend">Hair blend <output id="labGameBlendOut">10 px</output></label><input id="labGameBlend" type="range" min="0" max="40" step="1" value="10"></div>
+        <button id="labGameReset" type="button">Reset piece</button>
+        <div class="small">Item data for this piece (paste into its cosmetic JSON, on the item or on one layer):</div>
+        <pre id="labGameSnippet" class="small" style="white-space:pre-wrap;user-select:all">Pick a piece.</pre>
         <pre id="labGameReadout" class="small" style="white-space:pre-wrap;max-height:22em;overflow:auto">Waiting for the portrait bake…</pre>
       </div>
       <div id="labUniformPanel">
@@ -144,6 +164,6 @@ window.addEventListener("error",function(event){
 <script src="shoulder-offset-author.js?v=20261216h0061755"></script>
 <script src="shrinkwrap-author.js?v=20261216h3be6350"></script>
 <script src="stance-preview.js?v=20261216h72c8c95"></script>
-<script src="app.js?v=20261217shelf2"></script>
+<script src="app.js?v=20261218hair1"></script>
 </body>
 </html>

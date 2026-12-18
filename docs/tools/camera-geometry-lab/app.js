@@ -150,7 +150,7 @@
     const pct=x=>(Math.round(x*1000)/10)+'%',name=key=>key?decodeURIComponent(String(key).split('?')[0].split('/').pop()).replace(/\.png$/i,''):'(untraced)';
     const readout=()=>{ // Every inflated material on the lab character, with the settings the game resolves per sprite.
       const P=gameInflation.getParams(),lines=[`front ${pct(P.front)} · rear ${pct(P.rear)} · seam ${pct(P.seam)} · edge falloff ${P.falloff} px · quilt ${P.quilt?'on':'off'} · clothing shelf ${P.shelf>=40?'off':P.shelf+' px to '+pct(P.plateau)}`,
-        `body x${P.scale} height · x${P.seamLevel} seam level · x${P.falloffScale} falloff · shade ${P.shade} · rim ${P.rim} · animals ${P.cardShelf>=40?'x'+P.cardScale+' height x'+P.cardFalloff+' falloff':'shelf '+P.cardShelf+' px to '+pct(P.cardDepth)}`];
+        `body x${P.scale} height · x${P.seamLevel} seam level · x${P.falloffScale} falloff · shade ${P.shade} · rim ${P.rim} · hair ${P.hairInherit?'inherits, blend '+P.hairBlend+' px':'own surface'} · animals ${P.cardShelf>=40?'x'+P.cardScale+' height x'+P.cardFalloff+' falloff':'shelf '+P.cardShelf+' px to '+pct(P.cardDepth)}`];
       const seen=new Set();
       three.group?.traverse(o=>{for(const m of [].concat(o.material||[])){
         const st=gameInflation.stateOf(m);if(!st||seen.has(m)||/^lab_inflated/.test(m.name||''))continue; // Skip the lab module's hidden clones.seen.add(m);
@@ -164,6 +164,66 @@
       if($('labGameReadout').textContent!==text)$('labGameReadout').textContent=text;
     };
     setInterval(readout,1000);
+    // --- Hair inheritance (shared) and per-piece settings, written straight into the game module. ---
+    const G1=gameInflation.getParams();$('labGameHairInherit').checked=G1.hairInherit!==false;$('labGameHairBlend').value=G1.hairBlend;$('labGameHairBlendOut').textContent=G1.hairBlend+' px';
+    $('labGameHairInherit').addEventListener('change',()=>gameInflation.setParams({hairInherit:$('labGameHairInherit').checked}));
+    $('labGameHairBlend').addEventListener('input',()=>{$('labGameHairBlendOut').textContent=$('labGameHairBlend').value+' px';gameInflation.setParams({hairBlend:Number($('labGameHairBlend').value)});});
+    const pieceSel=$('labGameSprite'),original=new Map();let pieceList='',gPicked=null;
+    const pieces=()=>{ // Every traced piece on the lab character (front and rear faces, pants), by file name.
+      const map=new Map();
+      three.group?.traverse(o=>{for(const m of [].concat(o.material||[])){
+        const st=gameInflation.stateOf(m);if(!st||/^lab_inflated/.test(m.name||''))continue;
+        const keys=st.keys&&st.keys.length?st.keys:[st.defaultKey||null];
+        keys.forEach((k,i)=>{const n=name(k);if(!k||/^\(/.test(n)||gameInflation.isExpression(k)||map.has(n))return;map.set(n,{key:k,kind:st.kinds?.[i]||st.defaultKind||'flat',role:st.roles?.[i]||null});});
+      }});
+      return map;
+    };
+    const pct1=x=>Math.round(x*1000)/10;
+    const gSliders=[['labGameScale','scale',100,'%'],['labGameSeam','seam',100,'%'],['labGameFalloff','falloff',100,'%'],['labGameAdd','add',100,'%'],['labGameShelf','shelf',1,' px'],['labGamePlateau','plateau',100,'%'],['labGameBlend','blend',1,' px']];
+    const showOut=()=>{for(const [id,,,unit] of gSliders)$(id+'Out').textContent=$(id).value+unit;};
+    function specFromUi(){
+      const s={mode:$('labGameMode').value,scale:Number($('labGameScale').value)/100,seam:Number($('labGameSeam').value)/100,falloff:Number($('labGameFalloff').value)/100,add:Number($('labGameAdd').value)/100};
+      if($('labGameOwnShelf').checked)s.shelf=Number($('labGameShelf').value);
+      if($('labGameOwnPlateau').checked)s.plateau=Number($('labGamePlateau').value)/100;
+      if($('labGameOwnBlend').checked)s.blend=Number($('labGameBlend').value);
+      return s;
+    }
+    function snippet(s){ // Only what differs from the defaults, as item data.
+      const o={};if(s.mode==='flat')o.mode='flat';
+      for(const k of ['scale','seam','falloff'])if(Math.abs(s[k]-1)>1e-6)o[k]=Math.round(s[k]*100)/100;
+      if(s.add>0)o.add=Math.round(s.add*1000)/1000;
+      for(const k of ['shelf','plateau','blend'])if(s[k]!=null)o[k]=Math.round(s[k]*100)/100;
+      return '"inflation": '+JSON.stringify(o);
+    }
+    function syncPiece(){
+      const p=gPicked&&pieces().get(gPicked),live=!!p;
+      for(const id of ['labGameMode','labGameAdd','labGameOwnShelf','labGameOwnPlateau','labGameOwnBlend','labGameReset'])$(id).disabled=!live;
+      for(const id of ['labGameScale','labGameSeam','labGameFalloff'])$(id).disabled=!live||p.kind!=='inflate'; // Body sprites inflate as one.
+      if(!live){$('labGameSnippet').textContent='Pick a piece.';return;}
+      const ov=gameInflation.getSpriteInflation(p.key)||{},e=gameInflation.effective(p.key,p.kind,p.role),sh=gameInflation.shapeFor(p.key,p.kind,p.role);
+      $('labGameMode').value=ov.mode||'inflate';
+      $('labGameScale').value=Math.round((ov.scale??1)*100);$('labGameSeam').value=Math.round((ov.seam??1)*100);$('labGameFalloff').value=Math.round((ov.falloff??1)*100);
+      $('labGameAdd').value=pct1(e.add);
+      $('labGameOwnShelf').checked=ov.shelf!=null;$('labGameShelf').value=sh.shelf;$('labGameShelf').disabled=ov.shelf==null;
+      $('labGameOwnPlateau').checked=ov.plateau!=null;$('labGamePlateau').value=Math.round(sh.plateau*100);$('labGamePlateau').disabled=ov.plateau==null;
+      $('labGameOwnBlend').checked=ov.blend!=null;$('labGameBlend').value=sh.blend;$('labGameBlend').disabled=ov.blend==null;
+      showOut();$('labGameSnippet').textContent=snippet(specFromUi());
+    }
+    function applyPiece(){
+      const p=gPicked&&pieces().get(gPicked);if(!p)return;
+      if(!original.has(gPicked))original.set(gPicked,gameInflation.getSpriteInflation(p.key)); // For Reset: the item data it came with.
+      for(const [id,key] of [['labGameShelf','Shelf'],['labGamePlateau','Plateau'],['labGameBlend','Blend']])$(id).disabled=!$('labGameOwn'+key).checked;
+      const s=specFromUi();gameInflation.setSpriteInflation(gPicked,s);showOut();$('labGameSnippet').textContent=snippet(s);
+    }
+    pieceSel.addEventListener('change',()=>{gPicked=pieceSel.value||null;syncPiece();});
+    for(const [id] of gSliders)$(id).addEventListener('input',applyPiece);
+    for(const id of ['labGameMode','labGameOwnShelf','labGameOwnPlateau','labGameOwnBlend'])$(id).addEventListener('change',applyPiece);
+    $('labGameReset').addEventListener('click',()=>{if(!gPicked)return;gameInflation.setSpriteInflation(gPicked,original.has(gPicked)?original.get(gPicked):null);original.delete(gPicked);syncPiece();});
+    setInterval(()=>{ // Refresh the list when the outfit changes.
+      const map=pieces(),sig=[...map.keys()].join('|');if(sig===pieceList)return;pieceList=sig;pieceSel.textContent='';
+      for(const [n,p] of map){const o=document.createElement('option');o.value=n;o.textContent=`${n} · ${p.kind==='inflate'?'clothing':'body / appearance'}${p.role?' · '+p.role:''}`;o.selected=n===gPicked;pieceSel.appendChild(o);}
+      if(gPicked&&!map.has(gPicked))gPicked=null;syncPiece();
+    },1000);
   }
   $('labSpriteMode').addEventListener('change',()=>{
     if(!picked||!three.inflation)return;

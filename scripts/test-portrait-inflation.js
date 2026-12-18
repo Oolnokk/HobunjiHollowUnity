@@ -141,6 +141,40 @@ console.log('portrait inflation: item data registration passed');
   console.log('portrait inflation: sampler copy matches the drawn surface');
 }
 
+// Side hair inherits the surface it lies on, then its own shelf ramps in from its edges.
+{
+  const c4 = { console, performance, URLSearchParams, Math, Float32Array, Uint8Array, Uint16Array, Int32Array, Uint8ClampedArray, WeakMap, WeakSet, Map, Set, Number, JSON, String, Array, Object, Error, Promise };
+  c4.globalThis = c4; c4.window = c4; vm.createContext(c4);
+  vm.runInContext(fs.readFileSync(__dirname + '/../docs/js/portrait-inflation.js', 'utf8'), c4);
+  const Q = c4.HobunjiPortraitInflation;
+  class DataTexture { constructor(data, w, h) { this.image = { data, width: w, height: h }; } dispose() {} }
+  const THREE = { DataTexture, RGBAFormat: 1, HalfFloatType: 2, LinearFilter: 4, ClampToEdgeWrapping: 6, DataUtils: { toHalfFloat: v => v } };
+  const W = 128, H = 128, rgba = new Uint8ClampedArray(W * H * 4), owner = new Int32Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x, body = x >= 8 && x < 120 && y >= 8 && y < 120, braid = body && x >= 54 && x < 74, line = braid && (x === 54 || x === 73);
+    const v = line ? 0 : 200; rgba[i * 4] = rgba[i * 4 + 1] = rgba[i * 4 + 2] = v; rgba[i * 4 + 3] = body ? 255 : 0; owner[i] = braid ? 2 : body ? 1 : 0;
+  }
+  const canvas = { width: W, height: H, getContext: () => ({ getImageData: () => ({ data: rgba }) }) };
+  canvas.hobunjiTraceSource = canvas;
+  Q.noteTrace(canvas, { width: W, height: H, keys: ['skin.png', 'braid.png'], kinds: ['flat', 'inflate'], roles: [null, 'sideHair'], owner, ready: true });
+  const mat = { map: { image: canvas, matrixAutoUpdate: false, matrix: { elements: [1, 0, 0, 0, 1, 0, 0, 0, 1] } }, onBeforeCompile() {}, customProgramCacheKey() { return ''; } };
+  const mesh = { material: [mat] };
+  Q.setParams({ enabled: true });
+  Q.attach(THREE, mesh, { width: 1, height: 1 });
+  const shader = { vertexShader: '#include <begin_vertex>\n#include <skinning_vertex>\n#include <project_vertex>', fragmentShader: '#include <alphatest_fragment>', uniforms: {} };
+  mat.onBeforeCompile(shader); void shader.uniforms.hobunjiInflateTex.value;
+  const z = x => Q.offsetZ(mesh, x / W - 0.5, 0); // Along the middle row, x in image pixels.
+  const beside = z(50), edge = z(55), mid = z(64), far = z(30);
+  assert.ok(Math.abs(edge - beside) < 0.25 * beside, 'the braid starts at the height of the face beside it: ' + edge + ' vs ' + beside);
+  assert.ok(mid > beside * 1.05, 'and ramps up to its own shelf on top: ' + mid + ' vs ' + beside);
+  assert.ok(beside > far * 0.5, 'the face around the braid does not crease at its outline: ' + beside + ' vs ' + far);
+  Q.setParams({ hairBlend: 0 }); void shader.uniforms.hobunjiInflateTex.value;
+  assert.ok(Q.offsetZ(mesh, 55 / W - 0.5, 0) > edge, 'blend 0: a step at the braid edge');
+  Q.setParams({ hairInherit: false, hairBlend: 10 }); void shader.uniforms.hobunjiInflateTex.value;
+  assert.ok(Q.offsetZ(mesh, 50 / W - 0.5, 0) < beside, 'without inheritance the outline creases the face again');
+  console.log('portrait inflation: hair inherits the surface under it passed');
+}
+
 // Animal cards multiply the shared amount (not the authored additive).
 {
   const c3 = { console, performance, URLSearchParams, Math, Float32Array, Uint8Array, Uint16Array, Int32Array, Uint8ClampedArray, WeakMap, WeakSet, Map, Number, JSON, String, Array, Object, Error, Promise };

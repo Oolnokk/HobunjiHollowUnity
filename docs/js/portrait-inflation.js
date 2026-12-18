@@ -41,6 +41,9 @@
     // strip end at the same height; the step at a garment's edge comes from its additive. shelf 40 = off (the lab's
     // original curve, where broad cells keep doming). Body sprites always use the original curve.
     shelf: 6, plateau: 0.25,
+    // Side hair and beards inherit the surface they lie on (filled in from the surrounding non-hair depth, with the hair's own
+    // outlines kept out of it), then their own shelf ramps in from their edges over `hairBlend` px per 200 (0 = a hard step).
+    hairInherit: true, hairBlend: 10,
     cardFalloff: 3, // Animal cards keep the 300% falloff they were tuned with (when cardShelf is off).
     // Animal cards by distance from seams: one big body cell whose outline is also its silhouette. Both the outline and inner
     // lines climb over `cardShelf` px (per 200 of card height) to `cardDepth` of card height, then level, so legs, tails and
@@ -77,11 +80,18 @@
     traces.set(canvas, { sig: null, trace, rev: ++traceRev, pending: false }); // Supplied by a caller (the lab).
   }
   // Per-sprite settings from item data / the lab: match is a layer URL, its file name, or a file-name fragment.
-  // spec: {mode:'inflate'|'flat', scale, seam, falloff, add} (multipliers on the shared settings, add = fraction of portrait height).
+  // spec: {mode:'inflate'|'flat', scale, seam, falloff, add, shelf?, plateau?, blend?} (multipliers on the shared settings,
+  // add = fraction of portrait height; shelf/blend px per 200 of portrait height, plateau a fraction).
   const overrides = new Map();
   function setSpriteInflation(match, spec) {
     if (!match) return;
-    if (spec == null) overrides.delete(String(match)); else overrides.set(String(match), { mode: spec.mode === 'flat' ? 'flat' : 'inflate', scale: finite(spec.scale, 1), seam: finite(spec.seam, 1), falloff: finite(spec.falloff, 1), add: clamp(finite(spec.add, 0), 0, 0.35) });
+    if (spec == null) { overrides.delete(String(match)); overrideRev++; return; }
+    const o = { mode: spec.mode === 'flat' ? 'flat' : 'inflate', scale: finite(spec.scale, 1), seam: finite(spec.seam, 1), falloff: finite(spec.falloff, 1), add: clamp(finite(spec.add, 0), 0, 0.35) };
+    // Optional, only when given: own shelf (px per 200; 40 = the original curve), plateau (0-1) and hair blend (px per 200).
+    if (Number.isFinite(Number(spec.shelf))) o.shelf = clamp(Number(spec.shelf), 1, 40);
+    if (Number.isFinite(Number(spec.plateau))) o.plateau = clamp(Number(spec.plateau), 0, 1);
+    if (Number.isFinite(Number(spec.blend))) o.blend = clamp(Number(spec.blend), 0, 40);
+    overrides.set(String(match), o);
     overrideRev++;
   }
   // Cosmetic item JSON (config/cosmetics/**). `inflation` = {mode, scale, seam, falloff, add} (all optional) on an item applies to
@@ -127,6 +137,19 @@
     if (kind !== 'inflate') return { scale: params.scale, seam: params.seamLevel, falloff: params.falloffScale, add };
     if (ov && ov.mode === 'flat') return { scale: 0, seam: 1, falloff: 1, add };
     return { scale: ov ? ov.scale : 1, seam: ov ? ov.seam : 1, falloff: ov ? ov.falloff : 1, add };
+  }
+  // Distance-from-seam shape for one sprite: shelf px per 200 (40 = the original falloff curve), plateau, hair blend, and
+  // whether it inherits the surface under it. Clothing takes the shared shelf; body sprites and appearance cosmetics keep the
+  // original curve unless their own data sets a shelf. Side hair and beards inherit (params.hairInherit).
+  const INHERIT_ROLES = new Set(['sideHair', 'facialHair']);
+  function shapeFor(key, kind, role) {
+    const ov = key ? overrideFor(key) : null;
+    return {
+      shelf: ov && ov.shelf != null ? ov.shelf : kind === 'inflate' ? params.shelf : 40,
+      plateau: ov && ov.plateau != null ? ov.plateau : params.plateau,
+      blend: ov && ov.blend != null ? ov.blend : params.hairBlend,
+      inherit: params.hairInherit && INHERIT_ROLES.has(role),
+    };
   }
 
   // --- Distance fields (CPU, once per appearance) ------------------------------------------------
@@ -185,16 +208,19 @@
   // 256 rows of (amount, seam level, falloff px, 0) for a face under the current settings; shared by the GPU table and the CPU twin.
   function rowsFor(state) {
     const rows = new Float32Array(256 * 4), base = state.side ? params.rear : params.front;
+    rows.plateau = new Float32Array(256); rows.blend = new Float32Array(256); rows.inherit = new Uint8Array(256); // Per id, beside the 4-wide rows.
     for (let id = 0; id < 256; id++) {
       const traced = id > 0 && id <= state.keys.length, k = traced ? state.keys[id - 1] : (state.defaultKey || null), kind = traced ? state.kinds[id - 1] : (state.defaultKind || 'flat');
       const e = effective(k, kind, traced && state.roles ? state.roles[id - 1] : null); // Untraced pixels (pants, animal cards) use the owner's default.
       rows[id * 4] = state.height * (base * e.scale * (state.card ? params.cardScale : 1) + e.add); // `add` is authored per sprite and is never multiplied.
       rows[id * 4 + 1] = params.quilt ? clamp(params.seam * e.seam, 0, 1) : 1;
       rows[id * 4 + 2] = Math.max(1, params.falloff * e.falloff * (state.card ? params.cardFalloff : 1) * state.imgH / 200);
-      rows[id * 4 + 3] = kind === 'inflate' && params.shelf < 40 ? Math.max(1, params.shelf * state.imgH / 200) : -1; // Clothing only: shelf px (-1 = original curve).
+      const role = traced && state.roles ? state.roles[id - 1] : null, sh = shapeFor(k, kind, role);
+      rows[id * 4 + 3] = sh.shelf < 40 ? Math.max(1, sh.shelf * state.imgH / 200) : -1; // Shelf px (-1 = original curve).
+      rows.plateau[id] = sh.plateau; rows.blend[id] = sh.blend * state.imgH / 200; rows.inherit[id] = sh.inherit && !state.card ? 1 : 0;
       if (state.card && params.cardShelf < 40) { // Animal card shelf: outline and seams on the same short climb, to cardDepth.
         const w = Math.max(1, params.cardShelf * state.imgH / 200);
-        rows[id * 4] = state.height * (params.cardDepth * e.scale + e.add); rows[id * 4 + 2] = w; rows[id * 4 + 3] = w;
+        rows[id * 4] = state.height * (params.cardDepth * e.scale + e.add); rows[id * 4 + 2] = w; rows[id * 4 + 3] = w; rows.plateau[id] = 1;
       }
     }
     return rows;
@@ -206,23 +232,61 @@
   // and the same texture serves the GLSL path, the TSL path and the CPU samplers.
   const BAKE = 128;
   const halfToFloat = h => { const e = (h >> 10) & 31, m = h & 1023, sgn = h & 0x8000 ? -1 : 1; return e === 0 ? sgn * m * 5.960464477539063e-8 : e === 31 ? sgn * Infinity : sgn * Math.pow(2, e - 15) * (1 + m / 1024); };
+  // Side hair and beards: fill each hair texel with the surface around it (Laplace fill from the non-hair texels, transparent
+  // = 0), then add the hair's own shelf, ramped in over the hair's blend distance from its edge.
+  function inheritHair(depth, hair, own, rows, imgH) {
+    const N = BAKE, idx = [];
+    for (let i = 0; i < N * N; i++) if (hair[i]) idx.push(i);
+    // Start from straight-line interpolation between the non-hair texels on each side, along the row and the column (so a
+    // wide beard does not sag while relaxing), then relax. Image borders count as transparent (0).
+    const sum = new Float32Array(N * N), cnt = new Float32Array(N * N); // Weighted by 1/span^2: the shorter crossing wins.
+    const span = (start, step, n) => {
+      for (let j = 0; j < n;) {
+        const i = start + j * step;
+        if (!hair[i]) { j++; continue; }
+        let e = j; while (e < n && hair[start + e * step]) e++;
+        const a = j > 0 ? depth[start + (j - 1) * step] : 0, b = e < n ? depth[start + e * step] : 0, len = e - j + 1;
+        const wt = 1 / (len * len);
+        for (let q = j; q < e; q++) { const t = (q - j + 1) / len, k = start + q * step; sum[k] += (a + (b - a) * t) * wt; cnt[k] += wt; }
+        j = e;
+      }
+    };
+    for (let r = 0; r < N; r++) span(r * N, 1, N);
+    for (let c = 0; c < N; c++) span(c, N, N);
+    for (const i of idx) depth[i] = cnt[i] ? sum[i] / cnt[i] : 0;
+    for (let it = 0; it < 60; it++) for (const i of idx) { // Relaxation (in place); non-hair texels stay fixed.
+      const c = i % N, r = (i - c) / N;
+      depth[i] = 0.25 * ((c > 0 ? depth[i - 1] : 0) + (c < N - 1 ? depth[i + 1] : 0) + (r > 0 ? depth[i - N] : 0) + (r < N - 1 ? depth[i + N] : 0));
+    }
+    const S = N + 2, d = new Float32Array(S * S); // Texel distance to the nearest non-hair texel.
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) d[(r + 1) * S + c + 1] = hair[r * N + c] ? 1e6 : 0;
+    chamfer(d, N, N, S);
+    const pxPerTexel = imgH / N;
+    for (const i of idx) {
+      const c = i % N, r = (i - c) / N, blend = rows.blend[hair[i]], e = d[(r + 1) * S + c + 1] * pxPerTexel;
+      const k = blend > 0 ? clamp(e / blend, 0, 1) : 1, ramp = k * k * (3 - 2 * k);
+      depth[i] += own[i] * ramp;
+    }
+  }
   function bake(THREE, material, state, image, found) {
     const px = readPixels(image);
     if (!px) return false;
     const w = px.width, h = px.height;
-    let veto = image.hobunjiSilhouetteOnly ? true : null, tr = null, flip = false;
-    if (found) {
-      tr = found.entry.trace; flip = found.flip;
-      const ow = tr.width, oh = tr.height, expr = tr.keys.map(isExpression);
-      if (expr.some(Boolean)) veto = i => {
-        const x = i % w, y = (i - x) / w;
-        let sx = Math.min(ow - 1, Math.floor((x + 0.5) * ow / w)); if (flip) sx = ow - 1 - sx;
-        const id = tr.owner[Math.min(oh - 1, Math.floor((y + 0.5) * oh / h)) * ow + sx];
-        return id > 0 && expr[id - 1];
-      };
-    }
+    const tr = found ? found.entry.trace : null, flip = found ? found.flip : false;
     state.keys = tr ? tr.keys.slice() : []; state.kinds = tr ? tr.kinds.slice() : []; state.roles = tr && tr.roles ? tr.roles.slice() : []; state.imgH = h;
-    const fields = buildFields(px.data, w, h, veto), { sil, ink, stride } = fields, rows = rowsFor(state);
+    const rows = rowsFor(state);
+    const pixId = i => { // Trace owner of image pixel i (mirrored for the rear card).
+      const x = i % w, y = (i - x) / w, ow = tr.width, oh = tr.height;
+      let sx = Math.min(ow - 1, Math.floor((x + 0.5) * ow / w)); if (flip) sx = ow - 1 - sx;
+      return tr.owner[Math.min(oh - 1, Math.floor((y + 0.5) * oh / h)) * ow + sx];
+    };
+    const expr = tr ? tr.keys.map(isExpression) : [], hairId = tr ? tr.keys.map((k, i) => i < 255 && rows.inherit[i + 1] === 1) : [];
+    const anyHair = hairId.some(Boolean);
+    let veto = image.hobunjiSilhouetteOnly ? true : null;
+    if (veto !== true && expr.some(Boolean)) veto = i => { const id = pixId(i); return id > 0 && expr[id - 1]; };
+    const fields = buildFields(px.data, w, h, veto), { sil, ink, stride } = fields;
+    // The surface under side hair and beards: their outlines kept out of the seams, so the face around a braid does not crease.
+    const under = anyHair && veto !== true ? buildFields(px.data, w, h, i => { const id = pixId(i); return id > 0 && (expr[id - 1] || hairId[id - 1]); }).ink : ink;
     const sign = state.sign ?? (state.side ? -1 : 1), out = state.baked || new Uint16Array(BAKE * BAKE * 4), depth = state.depth || new Float32Array(BAKE * BAKE);
     const half = THREE.DataUtils.toHalfFloat, one = half(1);
     const at = (arr, x, y) => { // Bilinear in padded-grid index space.
@@ -230,6 +294,7 @@
       return (arr[y0 * stride + x0] * (1 - a) + arr[y0 * stride + x1] * a) * (1 - b) + (arr[y1 * stride + x0] * (1 - a) + arr[y1 * stride + x1] * a) * b;
     };
     const ow = tr ? tr.width : 0, oh = tr ? tr.height : 0, silTex = new Float32Array(BAKE * BAKE);
+    const hair = anyHair ? new Uint8Array(BAKE * BAKE) : null, own = anyHair ? new Float32Array(BAKE * BAKE) : null;
     for (let r = 0; r < BAKE; r++) for (let c = 0; c < BAKE; c++) {
       const x = (c + 0.5) / BAKE * w + 0.5, y = (1 - (r + 0.5) / BAKE) * h + 0.5; // Padded index space, y from the top of the picture.
       let id = 0;
@@ -238,9 +303,13 @@
         sx = Math.min(ow - 1, Math.floor((sx + 0.5) * ow / w)); if (flip) sx = ow - 1 - sx;
         id = Math.min(255, tr.owner[Math.min(oh - 1, Math.floor((sy + 0.5) * oh / h)) * ow + sx]);
       }
-      const k = id * 4, sd = at(sil, x, y), d = sign * depthFor(sd, at(ink, x, y), [rows[k], rows[k + 1], rows[k + 2], rows[k + 3]], state.card ? 1 : params.plateau), i = r * BAKE + c;
-      silTex[i] = sd; depth[i] = d; out[i * 4] = half(d); out[i * 4 + 3] = one;
+      const k = id * 4, sd = at(sil, x, y), row = [rows[k], rows[k + 1], rows[k + 2], rows[k + 3]], plat = rows.plateau[id], i = r * BAKE + c;
+      silTex[i] = sd;
+      if (anyHair && rows.inherit[id]) { hair[i] = id; own[i] = depthFor(1e9, at(ink, x, y), row, plat); depth[i] = 0; } // Own shelf, on top of what it covers.
+      else { if (hair) hair[i] = 0; depth[i] = depthFor(sd, at(under, x, y), row, plat); }
     }
+    if (anyHair) inheritHair(depth, hair, own, rows, h);
+    for (let i = 0; i < BAKE * BAKE; i++) { const d = sign * depth[i]; depth[i] = d; out[i * 4] = half(d); out[i * 4 + 3] = one; }
     shadeInto(out, depth, state, silTex, h, w / h, ((found && found.flip) || state.side) ? -1 : 1, half);
     state.baked = out; state.depth = depth; state.fields = null;
     return true;
@@ -438,10 +507,11 @@
   }
   function setParams(next = {}) {
     if ('enabled' in next) params.enabled = next.enabled === true;
-    for (const [key, lo, hi] of [['front', 0, 0.35], ['rear', 0, 0.35], ['scale', 0, 3], ['seam', 0, 1], ['seamLevel', 0, 2], ['falloff', 2, 80], ['falloffScale', 0.25, 3], ['cardScale', 0, 12], ['cardFalloff', 0.25, 3], ['shelf', 1, 40], ['plateau', 0, 1], ['cardShelf', 1, 40], ['cardDepth', 0, 0.35], ['shade', 0, 1.5], ['rim', 0, 1]]) {
+    for (const [key, lo, hi] of [['front', 0, 0.35], ['rear', 0, 0.35], ['scale', 0, 3], ['seam', 0, 1], ['seamLevel', 0, 2], ['falloff', 2, 80], ['falloffScale', 0.25, 3], ['cardScale', 0, 12], ['cardFalloff', 0.25, 3], ['shelf', 1, 40], ['plateau', 0, 1], ['hairBlend', 0, 40], ['cardShelf', 1, 40], ['cardDepth', 0, 0.35], ['shade', 0, 1.5], ['rim', 0, 1]]) {
       if (Number.isFinite(Number(next[key]))) params[key] = clamp(Number(next[key]), lo, hi);
     }
     if ('quilt' in next) params.quilt = next.quilt !== false;
+    if ('hairInherit' in next) params.hairInherit = next.hairInherit !== false;
     paramsRev++;
     return { ...params };
   }
@@ -455,7 +525,7 @@
   global.HobunjiPortraitInflation = Object.freeze({
     DEFAULTS, GLSL, attach, setParams, getParams: () => ({ ...params }), isEnabled: () => params.enabled, buildFields, depthFor,
     offsetZ, addWorldOffset, stateKey, rowsFor, attachMaterial, planeSegments: () => (params.enabled ? 14 : 1), traceFor, noteTrace, setSpriteInflation, registerCosmeticJson, effective, isExpression,
-    stateOf: material => stateByMaterial.get(material) || null,
+    shapeFor, getSpriteInflation: key => { const o = key ? overrideFor(key) : null; return o ? { ...o } : null; }, stateOf: material => stateByMaterial.get(material) || null,
     debug: () => ({ ...params, ...stats, overrides: overrides.size }),
   });
 })(typeof window === 'undefined' ? globalThis : window);
