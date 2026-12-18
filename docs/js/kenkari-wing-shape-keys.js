@@ -21,11 +21,12 @@
 
   const DEFAULTS = {
     enabled: true,
-    // The cut curve, left to right (the notch at (-2.105, 1.46) sits just under its left end). Smooth through
-    // these points and straight beyond them. The fan hinges at the last point.
-    cutCurve: [[-2.15, 1.6], [-1.5, 1.33], [-0.85, 1.1], [0, 0.9], [0.9, 0.72]],
-    ramp: 0.6, // Height above the curve over which the fan effect fades in.
-    radiusRampDeg: 22, // Shortening fades in over this many degrees above the curve, so the curve's edge keeps its radius.
+    // The cut curve: a convex arch from the leading-edge notch (-2.105, 1.46) to the fan hinge, bowing `bow` above the
+    // straight chord between them (a parabola: convex everywhere, never an inflection). Straight beyond the ends.
+    cutCurve: { from: [-2.105, 1.46], to: [0.9, 0.72], bow: 0.12 },
+    ramp: 1.1, // Height above the curve over which the fan effect fades in (smootherstep: no crease).
+    radiusRampDeg: 40, // Shortening fades in over this many degrees above the curve, so the curve's edge keeps its radius.
+    smoothing: { iterations: 4, lambda: 0.5, mu: -0.53 }, // Taubin relaxation of every shortened key: no sharp angles, no shrinkage.
     startReach: 1, // Wing begins to close once the shoulder is closer than this many full wings.
     // angleScale: fraction of the fan's angular spread kept (floor > 0: never flat). radiusScale: wing length kept.
     // `reach` is derived from each key's cap length (deriveReaches), not authored.
@@ -41,14 +42,16 @@
   const EPSILON = 0.004; // Reach change below this never rewrites vertices (idle breathing).
   let revision = 1;
   const clamp = (n, a, b) => Math.min(b, Math.max(a, n));
-  const smooth = t => t * t * (3 - 2 * t);
+  const smooth = t => t * t * t * (t * (t * 6 - 15) + 10); // smootherstep: zero slope AND curvature at both ends.
 
   function configure(patch) {
     if (patch && typeof patch === 'object') {
       if (typeof patch.enabled === 'boolean') settings.enabled = patch.enabled;
+      if (patch.smoothing && typeof patch.smoothing === 'object') for (const k of ['iterations', 'lambda', 'mu']) if (Number.isFinite(Number(patch.smoothing[k]))) settings.smoothing[k] = Number(patch.smoothing[k]);
       for (const k of ['radiusRampDeg', 'ramp', 'startReach']) if (Number.isFinite(Number(patch[k]))) settings[k] = Number(patch[k]);
-      if (Array.isArray(patch.cutCurve) && patch.cutCurve.length >= 2 && patch.cutCurve.every(q => Array.isArray(q) && Number.isFinite(Number(q[0])) && Number.isFinite(Number(q[1])))) {
-        settings.cutCurve = patch.cutCurve.map(q => [Number(q[0]), Number(q[1])]).sort((m, n) => m[0] - n[0]);
+      const cc = patch.cutCurve;
+      if (cc && [cc.from, cc.to].every(q => Array.isArray(q) && Number.isFinite(Number(q[0])) && Number.isFinite(Number(q[1]))) && Number(cc.to[0]) > Number(cc.from[0])) {
+        settings.cutCurve = { from: [Number(cc.from[0]), Number(cc.from[1])], to: [Number(cc.to[0]), Number(cc.to[1])], bow: Math.max(0, Number(cc.bow) || 0) };
       }
       if (Array.isArray(patch.keys) && patch.keys.length >= 1) {
         settings.keys = patch.keys.map(k => ({ name: String(k.name || ''), reach: 1, angleScale: Math.max(MIN_ANGLE_SCALE, Number(k.angleScale) || 1), radiusScale: Number(k.radiusScale) || 1 }))
@@ -59,21 +62,16 @@
     return JSON.parse(JSON.stringify(settings));
   }
 
-  // Height of the cut curve at x: Catmull-Rom through the control points, straight beyond the ends.
-  function curveY(x, pts = settings.cutCurve) {
-    const n = pts.length;
-    if (x <= pts[0][0]) return pts[0][1] + (pts[1][1] - pts[0][1]) / (pts[1][0] - pts[0][0]) * (x - pts[0][0]);
-    if (x >= pts[n - 1][0]) return pts[n - 1][1] + (pts[n - 1][1] - pts[n - 2][1]) / (pts[n - 1][0] - pts[n - 2][0]) * (x - pts[n - 1][0]);
-    let i = 0;
-    while (i < n - 2 && x > pts[i + 1][0]) i++;
-    const x0 = pts[i][0], x1 = pts[i + 1][0], h = x1 - x0, u = (x - x0) / h;
-    const slope = j => j <= 0 ? (pts[1][1] - pts[0][1]) / (pts[1][0] - pts[0][0]) : j >= n - 1 ? (pts[n - 1][1] - pts[n - 2][1]) / (pts[n - 1][0] - pts[n - 2][0]) : (pts[j + 1][1] - pts[j - 1][1]) / (pts[j + 1][0] - pts[j - 1][0]);
-    const m0 = slope(i) * h, m1 = slope(i + 1) * h, u2 = u * u, u3 = u2 * u;
-    return (2 * u3 - 3 * u2 + 1) * pts[i][1] + (u3 - 2 * u2 + u) * m0 + (-2 * u3 + 3 * u2) * pts[i + 1][1] + (u3 - u2) * m1;
+  // Height of the cut curve at x: chord + a parabolic bow (convex), continued by the end tangents beyond the ends.
+  function curveY(x, c = settings.cutCurve) {
+    const [x0, y0] = c.from, [x1, y1] = c.to, w = x1 - x0, chord = (y1 - y0) / w;
+    const u = clamp((x - x0) / w, 0, 1), bow = 4 * c.bow * u * (1 - u);
+    const slope = chord + 4 * c.bow * (1 - 2 * u) / w; // d/dx at the clamped point: the straight continuation outside [x0, x1].
+    return y0 + chord * (u * w) + bow + (x - (x0 + u * w)) * slope;
   }
   // Fan map of one point in curve-straightened space (x, v = y - curve(x)); v must be > 0. Hinge: (curve end, 0).
   function fanXV(out, x, v, key) {
-    const hx = settings.cutCurve[settings.cutCurve.length - 1][0];
+    const hx = settings.cutCurve.to[0];
     const dx = x - hx, r = Math.hypot(dx, v);
     if (r < 1e-9) { out[0] = x; out[1] = v; return out; }
     const delta = Math.atan2(v, dx) - Math.PI; // Angle above the curve's ray (the -X direction): <= 0 for v >= 0.
@@ -126,6 +124,49 @@
     return list;
   }
 
+  // Welds vertices that share a position (seam duplicates) and records the unique-vertex neighbourhood, so
+  // smoothing moves a seam as one and never tears it.
+  function buildPart(position, index, used) {
+    const source = Float32Array.from(position.array), indices = Uint32Array.from(used);
+    const uidOf = new Int32Array(position.count).fill(-1), byKey = new Map(), reps = [];
+    for (const i of indices) {
+      const key = Math.round(source[i * 3] * 1e4) + ',' + Math.round(source[i * 3 + 1] * 1e4) + ',' + Math.round(source[i * 3 + 2] * 1e4);
+      let u = byKey.get(key);
+      if (u === undefined) { u = reps.length; byKey.set(key, u); reps.push(i); }
+      uidOf[i] = u;
+    }
+    const sets = reps.map(() => new Set());
+    if (index) for (let t = 0; t + 2 < index.count; t += 3) {
+      const a = uidOf[index.getX(t)], b = uidOf[index.getX(t + 1)], c = uidOf[index.getX(t + 2)];
+      sets[a].add(b).add(c); sets[b].add(a).add(c); sets[c].add(a).add(b);
+    }
+    const adj = sets.map((set, u) => Int32Array.from([...set].filter(n => n !== u)));
+    const free = new Uint8Array(reps.length);
+    for (let u = 0; u < reps.length; u++) { const o = reps[u] * 3; free[u] = source[o + 1] - curveY(source[o]) > 0 ? 1 : 0; } // On/below the curve stays fixed.
+    return { position, source, indices, keyed: new Map(), uidOf, reps: Int32Array.from(reps), adj, free };
+  }
+
+  // Taubin relaxation (shrink λ then inflate μ) of the unique vertices above the curve, written back to every
+  // duplicate. Run once per key and cached.
+  function relax(part, data) {
+    const { iterations, lambda, mu } = settings.smoothing;
+    if (!(iterations > 0)) return;
+    const n = part.reps.length, U = new Float32Array(n * 3), D = new Float32Array(n * 3);
+    for (let u = 0; u < n; u++) for (let c = 0; c < 3; c++) U[u * 3 + c] = data[part.reps[u] * 3 + c];
+    const pass = f => {
+      for (let u = 0; u < n; u++) {
+        const nb = part.adj[u];
+        if (!part.free[u] || !nb.length) { D[u * 3] = D[u * 3 + 1] = D[u * 3 + 2] = 0; continue; }
+        let x = 0, y = 0, z = 0;
+        for (let k = 0; k < nb.length; k++) { x += U[nb[k] * 3]; y += U[nb[k] * 3 + 1]; z += U[nb[k] * 3 + 2]; }
+        D[u * 3] = (x / nb.length - U[u * 3]) * f; D[u * 3 + 1] = (y / nb.length - U[u * 3 + 1]) * f; D[u * 3 + 2] = (z / nb.length - U[u * 3 + 2]) * f;
+      }
+      for (let k = 0; k < n * 3; k++) U[k] += D[k];
+    };
+    for (let it = 0; it < iterations; it++) { pass(lambda); pass(mu); }
+    for (const i of part.indices) { const u = part.uidOf[i]; if (part.free[u]) for (let c = 0; c < 3; c++) data[i * 3 + c] = U[u * 3 + c]; }
+  }
+
   // Per-visual setup. restCap = the GLB's measured proximal cap in source units (shared frozen object).
   function attach(visual, restCap) {
     detach(visual);
@@ -140,7 +181,7 @@
       const used = new Set();
       const count = index ? index.count : position.count;
       for (let i = 0; i < count; i++) used.add(index ? index.getX(i) : i);
-      parts.push({ position, source: Float32Array.from(position.array), indices: Uint32Array.from(used), keyed: new Map() });
+      parts.push(buildPart(position, index, used));
     }
     if (!parts.length) return null;
     const state = { visual, restCap: { x: restCap.x, y: restCap.y, z: restCap.z }, parts, reach: Infinity, revision: 0, a: 0, b: 0, t: 0 };
@@ -168,6 +209,7 @@
       p[0] = part.source[o]; p[1] = part.source[o + 1]; p[2] = part.source[o + 2];
       keyedPoint(data, o, p, key);
     }
+    if (key.angleScale !== 1 || key.radiusScale !== 1) relax(part, data);
     part.keyed.set(keyIndex, { data, revision });
     return data;
   }

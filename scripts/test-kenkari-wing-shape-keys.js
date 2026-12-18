@@ -40,8 +40,26 @@ for (let k = 0; k < keys.length; k++) {
   }
 }
 assert(checked > 0 && notch > 0, 'the notch vertex was checked');
-assert(K.curveY(-2.105) > 1.46, 'the notch sits under the curve');
+assert(Math.abs(K.curveY(-2.105) - 1.46) < 1e-9, 'the curve touches the notch');
+{ // Convex by construction: above the notch→hinge chord, slope only ever steepens (no inflection), and it touches both ends.
+  const c = K.getSettings().cutCurve, a = c.from, b = c.to;
+  assert(Math.abs(K.curveY(a[0]) - a[1]) < 1e-9 && Math.abs(K.curveY(b[0]) - b[1]) < 1e-9, 'curve touches the notch and the hinge');
+  assert(K.curveY((a[0] + b[0]) / 2) > (a[1] + b[1]) / 2 + 0.05, 'curve bows upward');
+  let prev = Infinity;
+  for (let x = a[0] - 0.5; x < b[0] + 0.5; x += 0.05) { const slope = (K.curveY(x + 0.01) - K.curveY(x)) / 0.01; assert(slope < prev + 1e-9, 'curve never turns concave at x=' + x.toFixed(2)); prev = slope; }
+}
+assert(K.getSettings().smoothing.iterations > 0, 'keys are relaxed so there are no sharp angles');
 assert(moved > 0, 'the wing above the curve does move');
+// Welded seams: vertices that share a source position still share a position in every key (smoothing never tears).
+for (let k = 0; k < keys.length; k++) {
+  K.setReach(visual, keys[k].reach);
+  const seen = new Map();
+  for (const i of wing) {
+    const id = [0, 1, 2].map(c => Math.round(pos[i * 3 + c] * 1e4)).join(',');
+    const now = [0, 1, 2].map(c => attr.array[i * 3 + c]);
+    if (seen.has(id)) assert.deepStrictEqual(now, seen.get(id), 'seam torn in key ' + k); else seen.set(id, now);
+  }
+}
 // The closed wing lies along the curve but is never flat: even the shortest key keeps real height above it.
 K.setReach(visual, 0.01);
 let tall = 0, top = -Infinity;
