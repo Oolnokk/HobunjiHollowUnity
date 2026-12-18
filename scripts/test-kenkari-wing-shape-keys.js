@@ -110,6 +110,7 @@ for (let i = 0; i < pos.length; i++) assert(Math.abs(attr.array[i] - pos[i]) < 1
 // Portrait whisker driver: the wing length is what the whisker allows (shorten fast, lengthen gently, both eased), else the distance rule.
 {
   let clock = 0; Object.defineProperty(global, 'performance', { value: { now: () => clock }, configurable: true, writable: true }); // Controllable time for the eased driver.
+  K.configure({ whisker: { smoothSeconds: 0 } }); // Exact rate-limit checks first; the low-pass has its own check below.
   visual.parent = {}; // inspect() only reports visuals that are in a rig.
   K.attach(visual, cap);
   let allowed = 1; // fraction of the full wing the (stubbed) whisker allows
@@ -131,6 +132,15 @@ for (let i = 0; i < pos.length; i++) assert(Math.abs(attr.array[i] - pos[i]) < 1
   assert(K.inspect().whisker.ratio > 0 && K.inspect().whisker.ratio < hold, 'shortening is eased too: a sudden contact does not snap the wing');
   allowed = 0; for (let n = 0; n < 3; n++) { clock += 100; K.measureWhisker(visual, ctx); K.setReach(visual, 9, ctx); }
   assert(Math.abs(K.scaleOf(visual) - K.getSettings().keys.at(-1).reach) < 1e-6, 'a hand over the body floors at the tucked key');
+  { // A contact that flickers every frame (camera turning the portrait plane under the wing) must not make the wing twitch.
+    let flip = false; global.HobunjiWingWhisker = { spineFraction: () => ({ fraction: (flip = !flip) ? 1 : 0.3, contact: flip }) };
+    K.configure({ whisker: { smoothSeconds: 0.15, retractPerSecond: 20, extendPerSecond: 20 } });
+    const seen = [];
+    for (let n = 0; n < 60; n++) { clock += 16; K.measureWhisker(visual, ctx); K.setReach(visual, 9, ctx); if (n > 30) seen.push(K.inspect().whisker.ratio); }
+    const span = Math.max(...seen) - Math.min(...seen);
+    assert(span < 0.12, 'flickering contact is averaged, not followed: span ' + span);
+    K.configure({ whisker: { smoothSeconds: 0.15, retractPerSecond: 7, extendPerSecond: 2.5 } });
+  }
   global.HobunjiWingWhisker = { spineFraction: () => null }; // No portrait yet: the distance rule.
   K.configure({ whisker: { enabled: true } });
   clock += 100; K.measureWhisker(visual, ctx); K.setReach(visual, 5, ctx);

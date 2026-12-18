@@ -34,7 +34,7 @@
     // Driver. The whisker (js/wing-portrait-whisker.js) lets the wing extend as far as it can without touching the portrait's opaque
     // art (its spine must not go behind the card, by more than clearance, wherever the card is opaque); margin (the radius of the whisker-tip sphere)/clearance are fractions of the portrait height; extendPerSecond eases lengthening (shortening is immediate: no touching).
     // With the whisker off (or before a portrait exists) the older distance rule applies: closing starts at startReach full wings.
-    whisker: { enabled: true, mode: 'outline', outlineGeometry: 'original', outlineMargin: 0.006, outlineClearance: 0.09, outlineSamples: 64, margin: 0.03, clearance: 0.01, samples: 24, extendPerSecond: 2.5, retractPerSecond: 7 },
+    whisker: { enabled: true, mode: 'outline', outlineGeometry: 'original', outlineMargin: 0.006, outlineClearance: 0.09, outlineSamples: 64, margin: 0.03, clearance: 0.01, samples: 24, extendPerSecond: 2.5, retractPerSecond: 7, smoothSeconds: 0.15 },
     startReach: 1.35, // Wing begins to close once the shoulder is closer than this many full wings: >1 so it is already closing before it would lie over the torso. The gap to the shoulder is bridged by the arm (bicep) meanwhile.
     // thickness (optional): the folded wing is squeezed into a band at most this tall above the curve (smooth, order-preserving),
     // so the shortest key literally is the cut curve with a hair of body, never degenerate. Others have none.
@@ -62,7 +62,7 @@
         if (typeof patch.whisker.enabled === 'boolean') settings.whisker.enabled = patch.whisker.enabled;
         if (patch.whisker.mode === 'outline' || patch.whisker.mode === 'spine') settings.whisker.mode = patch.whisker.mode;
         if (patch.whisker.outlineGeometry === 'original' || patch.whisker.outlineGeometry === 'keyed') settings.whisker.outlineGeometry = patch.whisker.outlineGeometry;
-        for (const k of ['margin', 'outlineMargin', 'outlineClearance', 'outlineSamples', 'clearance', 'samples', 'extendPerSecond', 'retractPerSecond']) if (Number.isFinite(Number(patch.whisker[k]))) settings.whisker[k] = Math.max(0, Number(patch.whisker[k]));
+        for (const k of ['margin', 'outlineMargin', 'outlineClearance', 'outlineSamples', 'clearance', 'samples', 'extendPerSecond', 'retractPerSecond', 'smoothSeconds']) if (Number.isFinite(Number(patch.whisker[k]))) settings.whisker[k] = Math.max(0, Number(patch.whisker[k]));
       }
       if (patch.spine && typeof patch.spine === 'object') {
         if (typeof patch.spine.enabled === 'boolean') settings.spine.enabled = patch.spine.enabled;
@@ -359,7 +359,11 @@
     const found = state.found;
     const now = global.performance?.now?.() ?? 0, dt = state.wTime ? Math.min(0.1, Math.max(0, (now - state.wTime) / 1000)) : 0;
     state.wTime = now;
-    const target = clamp(Math.min(found.fraction, ctx.distance / ctx.restBone), 0, 1); // Fraction of the full wing: never longer than the way to the shoulder.
+    // Low-pass the measurement first: while the camera or hand moves quickly the contact can flicker frame to frame (the portrait plane turns
+    // under the wing); a short time constant turns flicker into a steady average, and the rate limits below handle real changes.
+    const raw = clamp(found.fraction, 0, 1), k = w.smoothSeconds > 0 && dt > 0 ? 1 - Math.exp(-dt / w.smoothSeconds) : 1;
+    state.wFiltered = state.wFiltered === undefined ? raw : state.wFiltered + (raw - state.wFiltered) * k;
+    const target = clamp(Math.min(state.wFiltered, ctx.distance / ctx.restBone), 0, 1); // Fraction of the full wing: never longer than the way to the shoulder.
     let cur = state.wRatio === undefined ? target : state.wRatio;
     cur = target < cur ? Math.max(target, cur - w.retractPerSecond * dt) : Math.min(target, cur + w.extendPerSecond * dt); // Shorten fast, lengthen gently: both eased, so crossing an edge never snaps the wing.
     state.wRatio = cur;

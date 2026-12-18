@@ -34,6 +34,7 @@
       '<div class="lab-grid">'+slider('wskMargin','Whisker tip sphere radius (× portrait height)',0,.12,.002,'The sphere at the end of the whisker: the wing stops where it would touch opaque art, smoothly.')+
         slider('wskClear','Whisker depth clearance (× portrait height)',0,.15,.005,'Over the portrait\'s art, the spine counts as touching once it is behind the card by more than this. On or in front of the card is fine.')+
         slider('wskExtend','Lengthen speed (wings/s)',.3,10,.1,'How fast the wing may grow back.')+
+        slider('wskSmoothT','Contact smoothing (s)',0,.6,.01,'Low-pass on the measured contact before the speed limits. Raise it if the wing twitches while the camera moves.')+
         slider('wskRetract','Shorten speed (wings/s)',.5,20,.5,'How fast the wing may shorten when the tip sphere touches the portrait. Eased so crossing an edge never snaps.')+
         slider('wskSamples','Whisker samples',8,64,1,'Points along the spine.')+'</div>'+
       '<div class="lab-grid">'+slider('wskReach','Reach (full wings)',.2,1.8,.01,'Manual preview reach.')+
@@ -53,7 +54,7 @@
       '<div id="wskMessage" class="small" role="status"></div>';
 
     // ---- controls <-> module settings ----
-    const ids=['wskReach','wskMargin','wskClear','wskExtend','wskRetract','wskOutMargin','wskOutClear','wskOutSamples','wskSamples','wskStart','wskRamp','wskRampDeg','wskSmooth','wskFromX','wskFromY','wskToX','wskToY','wskBow'];
+    const ids=['wskReach','wskMargin','wskClear','wskExtend','wskRetract','wskSmoothT','wskOutMargin','wskOutClear','wskOutSamples','wskSamples','wskStart','wskRamp','wskRampDeg','wskSmooth','wskFromX','wskFromY','wskToX','wskToY','wskBow'];
     const keyIds=start.keys.slice(1).map((_,i)=>['wskA'+i,'wskR'+i,'wskT'+i]);
     const num=id=>Number(el(id).value);
     const out=id=>{const o=el(id+'Out'),v=el(id).value;if(o.textContent!==v)o.textContent=v;};
@@ -61,14 +62,14 @@
       const s=M.getSettings();
       el('wskEnabled').checked=s.enabled;el('wskSpine').checked=s.spine.enabled;el('wskWhisker').checked=s.whisker.enabled;
       const set=(id,v)=>{const input=el(id);input.value=clamp(v,+input.min,+input.max);out(id);};
-      set('wskMargin',s.whisker.margin);set('wskOutMargin',s.whisker.outlineMargin);set('wskOutClear',s.whisker.outlineClearance);set('wskOutSamples',s.whisker.outlineSamples);el('wskMode').value=s.whisker.mode;el('wskGeom').value=s.whisker.outlineGeometry;set('wskClear',s.whisker.clearance);set('wskExtend',s.whisker.extendPerSecond);set('wskRetract',s.whisker.retractPerSecond);set('wskSamples',s.whisker.samples);
+      set('wskMargin',s.whisker.margin);set('wskOutMargin',s.whisker.outlineMargin);set('wskOutClear',s.whisker.outlineClearance);set('wskOutSamples',s.whisker.outlineSamples);el('wskMode').value=s.whisker.mode;el('wskGeom').value=s.whisker.outlineGeometry;set('wskClear',s.whisker.clearance);set('wskExtend',s.whisker.extendPerSecond);set('wskRetract',s.whisker.retractPerSecond);set('wskSmoothT',s.whisker.smoothSeconds);set('wskSamples',s.whisker.samples);
       set('wskStart',s.startReach);set('wskRamp',s.ramp);set('wskRampDeg',s.radiusRampDeg);set('wskSmooth',s.smoothing.iterations);
       set('wskFromX',s.cutCurve.from[0]);set('wskFromY',s.cutCurve.from[1]);set('wskToX',s.cutCurve.to[0]);set('wskToY',s.cutCurve.to[1]);set('wskBow',s.cutCurve.bow);
       s.keys.slice(1).forEach((k,i)=>{set('wskA'+i,k.angleScale);set('wskR'+i,k.radiusScale);set('wskT'+i,k.thickness||0);});
     }
     function write(){ // Controls -> module (one patch per change), then persist the draft.
       const s=M.getSettings();
-      const patch={enabled:el('wskEnabled').checked,spine:{enabled:el('wskSpine').checked},whisker:{enabled:el('wskWhisker').checked,mode:el('wskMode').value,outlineGeometry:el('wskGeom').value,outlineMargin:num('wskOutMargin'),outlineClearance:num('wskOutClear'),outlineSamples:num('wskOutSamples'),margin:num('wskMargin'),clearance:num('wskClear'),extendPerSecond:num('wskExtend'),retractPerSecond:num('wskRetract'),samples:num('wskSamples')},startReach:num('wskStart'),ramp:num('wskRamp'),radiusRampDeg:num('wskRampDeg'),
+      const patch={enabled:el('wskEnabled').checked,spine:{enabled:el('wskSpine').checked},whisker:{enabled:el('wskWhisker').checked,mode:el('wskMode').value,outlineGeometry:el('wskGeom').value,outlineMargin:num('wskOutMargin'),outlineClearance:num('wskOutClear'),outlineSamples:num('wskOutSamples'),margin:num('wskMargin'),clearance:num('wskClear'),extendPerSecond:num('wskExtend'),retractPerSecond:num('wskRetract'),smoothSeconds:num('wskSmoothT'),samples:num('wskSamples')},startReach:num('wskStart'),ramp:num('wskRamp'),radiusRampDeg:num('wskRampDeg'),
         smoothing:{iterations:num('wskSmooth')},cutCurve:{from:[num('wskFromX'),num('wskFromY')],to:[num('wskToX'),num('wskToY')],bow:num('wskBow')},
         keys:s.keys.map((k,i)=>i===0?k:{name:k.name,angleScale:num('wskA'+(i-1)),radiusScale:num('wskR'+(i-1)),thickness:num('wskT'+(i-1))})};
       M.configure(patch);
