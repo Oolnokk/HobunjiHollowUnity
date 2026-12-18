@@ -927,7 +927,8 @@
         return out.lengthSq() > 1e-12 ? out.normalize() : null;
       },
       // Wing shape key for this side: reach = hand-to-shoulder distance / full wing bone length. Returns true when the wing changed.
-      setWingReach(side, reach) { return !!global.HobunjiWingShapeKeys?.setReach(sockets[side]?.visual, reach); },
+      measureWingWhisker(side, ctx) { if (ctx) ctx.root = options.avatarRoot || null; return !!global.HobunjiWingShapeKeys?.measureWhisker(sockets[side]?.visual, ctx); }, // Post-aim: reads the hand's final pose.
+      setWingReach(side, reach, ctx) { if (ctx) ctx.root = options.avatarRoot || null; return !!global.HobunjiWingShapeKeys?.setReach(sockets[side]?.visual, reach, ctx); },
       setPoseProvider(owner, provider) { if(provider || poseOwner===owner){poseOwner=provider?owner:null;poseProvider=provider||null;} },
       applyOwnedPose() { if(!poseProvider)return false;poseProvider(api);return true; },
       group: root,
@@ -957,7 +958,7 @@
         return out;
       },
       refreshModelProfile,
-      refreshOverwearMask(profile) { overwearProfile = profile; cameraGeometry?.refresh(profile); return overwearOcclusion?.refresh(profile); }, // Retain even when the current hand model needs no mask.
+      refreshOverwearMask(profile) { overwearProfile = profile; global.HobunjiWingWhisker?.invalidate(options.avatarRoot); cameraGeometry?.refresh(profile); return overwearOcclusion?.refresh(profile); }, // Retain even when the current hand model needs no mask.
       setPaperHandGuideVisible, // Public only so the standalone editor can lazily toggle its locked x-ray reference.
       placePaperHandGuideWorld, // Frame driver supplies the UNCALIBRATED primary-grip frame so calibration sliders move the GLB against this fixed scaffold.
       hidePaperHandGuideTarget,

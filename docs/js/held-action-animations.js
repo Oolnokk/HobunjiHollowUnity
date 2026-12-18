@@ -428,6 +428,7 @@
     new URL('js/portrait-hand-shoulder-scan.js?v=20260818c', docsBase).href,
     new URL('js/portrait-hand-shoulder-scan-species.js?v=20260818a', docsBase).href,
     new URL('js/overwear-hand-occlusion.js?v=20261216h8779669', docsBase).href,
+    new URL('js/wing-portrait-whisker.js?v=1', docsBase).href, // Portrait whisker: how long the wing may be without touching the portrait's opaque art.
     new URL('js/kenkari-wing-shape-keys.js?v=1', docsBase).href, // Kenkari wing shape keys: wing shortens as the hand nears its shoulder.
     new URL('js/camera-relative-hand-geometry.js?v=20261216habeec20', docsBase).href, // Camera-relative shoulder tilt + far wing behind the portrait, over any animated pose.
     new URL('js/procedural-hand-attachments.js?v=20261218h9a19d3b', docsBase).href,

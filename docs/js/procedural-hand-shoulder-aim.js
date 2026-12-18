@@ -138,6 +138,7 @@
     const parrotAimPoint = new THREE.Vector3();
     const parrotElbowBySide = { left: new THREE.Vector3(), right: new THREE.Vector3() };
     const parrotElbowValid = { left: false, right: false };
+    const wingWhiskerCtx = { left: { root: null, restBone: 0, distance: 0 }, right: { root: null, restBone: 0, distance: 0 } }; // Wing shape-key driver context (js/wing-portrait-whisker.js).
     const localGripAxis = new THREE.Vector3(1, 0, 0); // Across the grasp; first allowed proximal-target hinge.
     const localPalmNormalAxis = new THREE.Vector3(0, 0, -1); // Authored source palms face away from camera, so the directed palm normal is local -Z.
     const shoulderWorld = new THREE.Vector3();
@@ -771,7 +772,9 @@
       const boneStretch = parrotPole.copy(toShoulder).applyMatrix3(socketFrameFixInverse).normalize().applyMatrix3(socketFrameFix).length();
       // Wing shape keys: shorten the wing (about the grip origin) so its cap lands on the shoulder instead of folding into a bicep.
       if (rig.setWingReach && rig.copySocketToCapLocal(side, parrotElbowBySide[side], true)) {
-        rig.setWingReach(side, distance / Math.max(1e-6, parrotElbowBySide[side].length() * boneStretch));
+        const restBone = Math.max(1e-6, parrotElbowBySide[side].length() * boneStretch), ctx = wingWhiskerCtx[side];
+        ctx.restBone = restBone; ctx.distance = distance; // Reused per side: the full wing's bone length and the way to the shoulder (the portrait whisker caps the wing at both).
+        rig.setWingReach(side, distance / restBone, ctx);
         if (!rig.copySocketToCapLocal(side, socketToCap)) return null; // Re-measure the (now shorter) cap.
       }
       const boneLength = socketToCap.length() * boneStretch;
@@ -890,6 +893,7 @@
       socket.updateMatrix?.();
       socket.updateMatrixWorld?.(true);
       updatePaperArmGuide(side, shoulder, elbowSolve);
+      if (parrotArm) rig.measureWingWhisker?.(side, wingWhiskerCtx[side]); // Portrait whisker through the aimed pose; the wing follows on the next solve.
 
       anatomicalOutput.copy(outputQuaternion).multiply(wristBasis);
       aimedWristAxis.copy(parrotBone || localWristProximalAxis).applyQuaternion(anatomicalOutput).normalize(); // The axis actually aimed.

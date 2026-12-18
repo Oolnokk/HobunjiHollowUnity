@@ -31,6 +31,10 @@
     ramp: 1.1, // Height above the curve over which the fan effect fades in (smootherstep: no crease).
     radiusRampDeg: 40, // Shortening fades in over this many degrees above the curve, so the curve's edge keeps its radius.
     smoothing: { iterations: 4, lambda: 0.5, mu: -0.53 }, // Taubin relaxation of every shortened key: no sharp angles, no shrinkage.
+    // Driver. The whisker (js/wing-portrait-whisker.js) lets the wing extend as far as it can without touching the portrait's opaque
+    // art (its spine must not go behind the card, by more than clearance, wherever the card is opaque); margin/clearance are fractions of the portrait height; extendPerSecond eases lengthening (shortening is immediate: no touching).
+    // With the whisker off (or before a portrait exists) the older distance rule applies: closing starts at startReach full wings.
+    whisker: { enabled: true, margin: 0.01, clearance: 0.01, samples: 24, extendPerSecond: 2.5 },
     startReach: 1.35, // Wing begins to close once the shoulder is closer than this many full wings: >1 so it is already closing before it would lie over the torso. The gap to the shoulder is bridged by the arm (bicep) meanwhile.
     // thickness (optional): the folded wing is squeezed into a band at most this tall above the curve (smooth, order-preserving),
     // so the shortest key literally is the cut curve with a hair of body, never degenerate. Others have none.
@@ -54,6 +58,10 @@
     if (patch && typeof patch === 'object') {
       if (typeof patch.enabled === 'boolean') settings.enabled = patch.enabled;
       if (patch.smoothing && typeof patch.smoothing === 'object') for (const k of ['iterations', 'lambda', 'mu']) if (Number.isFinite(Number(patch.smoothing[k]))) settings.smoothing[k] = Number(patch.smoothing[k]);
+      if (patch.whisker && typeof patch.whisker === 'object') {
+        if (typeof patch.whisker.enabled === 'boolean') settings.whisker.enabled = patch.whisker.enabled;
+        for (const k of ['margin', 'clearance', 'samples', 'extendPerSecond']) if (Number.isFinite(Number(patch.whisker[k]))) settings.whisker[k] = Math.max(0, Number(patch.whisker[k]));
+      }
       if (patch.spine && typeof patch.spine === 'object') {
         if (typeof patch.spine.enabled === 'boolean') settings.spine.enabled = patch.spine.enabled;
         if (Array.isArray(patch.spine.z) && patch.spine.z.length === 4 && patch.spine.z.every(n => Number.isFinite(Number(n)))) settings.spine.z = patch.spine.z.map(Number);
@@ -68,9 +76,19 @@
           .sort((a, b) => b.radiusScale - a.radiusScale);
       }
       revision++;
+      if (lastCap) deriveReaches(lastCap); // Key reaches depend on the curve and the keys: keep them current for live visuals.
     }
     return JSON.parse(JSON.stringify(settings));
   }
+  function resetSettings() { return configure(JSON.parse(JSON.stringify(DEFAULTS))); }
+  let lastCap = null; // The full wing's cap (source units), from the first attach.
+  let previewReach = null; // Author tools can force a reach (null = the solver's).
+  function setPreviewReach(value) {
+    const next = value == null || !Number.isFinite(Number(value)) ? null : Number(value);
+    if (next === previewReach) return;
+    previewReach = next;
+    for (const visual of live) { const state = states.get(visual); if (state) setReach(visual, state.solverReach); } // Apply now: the solver only calls setReach when it re-aims.
+  } // No revision bump: setReach compares the resolved keys, so a sweep never re-relaxes the mesh.
 
   // Height of the cut curve at x: chord + a parabolic bow (convex), continued by the end tangents beyond the ends.
   function curveY(x, c = settings.cutCurve) {
@@ -138,6 +156,7 @@
   }
 
   const states = new WeakMap(); // visual -> state
+  const live = new Set(); // Attached visuals, for author tools (pruned when a visual leaves its rig).
   function wingMeshes(visual) {
     const list = [];
     visual?.traverse?.(m => { if (m.isMesh && m.userData?.hobunjiPortraitOccludedWingLayer === true) list.push(m); });
@@ -161,9 +180,9 @@
       sets[a].add(b).add(c); sets[b].add(a).add(c); sets[c].add(a).add(b);
     }
     const adj = sets.map((set, u) => Int32Array.from([...set].filter(n => n !== u)));
-    const free = new Uint8Array(reps.length);
-    for (let u = 0; u < reps.length; u++) { const o = reps[u] * 3; free[u] = source[o + 1] - curveY(source[o]) > 0 ? 1 : 0; } // On/below the curve stays fixed.
-    return { position, source, indices, keyed: new Map(), uidOf, reps: Int32Array.from(reps), adj, free };
+    const tris = new Uint32Array(index ? index.count : 0);
+    for (let t = 0; t < tris.length; t++) tris[t] = index.getX(t);
+    return { position, source, indices, keyed: new Map(), uidOf, reps: Int32Array.from(reps), adj, free: new Uint8Array(reps.length), freeRevision: -1, tris };
   }
 
   // Taubin relaxation (shrink λ then inflate μ) of the unique vertices above the curve, written back to every
@@ -171,6 +190,10 @@
   function relax(part, data) {
     const { iterations, lambda, mu } = settings.smoothing;
     if (!(iterations > 0)) return;
+    if (part.freeRevision !== revision) { // On/below the (possibly edited) curve stays fixed.
+      for (let u = 0; u < part.reps.length; u++) { const o = part.reps[u] * 3; part.free[u] = part.source[o + 1] - curveY(part.source[o]) > 0 ? 1 : 0; }
+      part.freeRevision = revision;
+    }
     const n = part.reps.length, U = new Float32Array(n * 3), D = new Float32Array(n * 3);
     for (let u = 0; u < n; u++) for (let c = 0; c < 3; c++) U[u * 3 + c] = data[part.reps[u] * 3 + c];
     const pass = f => {
@@ -201,14 +224,17 @@
       const used = new Set();
       const count = index ? index.count : position.count;
       for (let i = 0; i < count; i++) used.add(index ? index.getX(i) : i);
-      parts.push(buildPart(position, index, used));
+      const part = buildPart(position, index, used); part.mesh = mesh; // The wing mesh: its matrixWorld carries the live pose for the whisker.
+      parts.push(part);
     }
     if (!parts.length) return null;
-    const state = { visual, restCap: { x: restCap.x, y: restCap.y, z: restCap.z }, parts, reach: Infinity, revision: 0, a: 0, b: 0, t: 0 };
+    const state = { visual, restCap: { x: restCap.x, y: restCap.y, z: restCap.z }, parts, reach: Infinity, solverReach: Infinity, revision: 0, a: 0, b: 0, t: 0 };
     // A per-visual cap so the shared frozen landmark is never mutated; read live by copySocketToCapLocal.
     visual.userData.wristLandmark = { x: restCap.x, y: restCap.y, z: restCap.z };
     visual.userData.wristLandmarkRest = state.restCap;
     states.set(visual, state);
+    live.add(visual);
+    lastCap = state.restCap;
     return state;
   }
   function detach(visual) {
@@ -217,6 +243,7 @@
     for (const part of state.parts) { part.position.array.set(part.source); part.position.needsUpdate = true; }
     if (visual.userData) visual.userData.wristLandmark = state.restCap;
     states.delete(visual);
+    live.delete(visual);
   }
 
   function keyedArray(part, keyIndex) {
@@ -236,9 +263,42 @@
 
   const capA = { x: 0, y: 0, z: 0 }, capB = { x: 0, y: 0, z: 0 };
   // Applies a reach to this visual. Returns true when vertices were rewritten.
-  function setReach(visual, reach) {
+  // ctx (optional, from the pose solver): {root, restBone, distance}. With it the portrait whisker sets the reach: the full wing's
+  // spine, through the hand's live pose, feels for the portrait's opaque art; the wing is as long as the spine got before contact.
+  function measureWhisker(visual, ctx) { // Run after the hand is aimed: the spine is read through the hand's final world matrix.
+    const state = visual && states.get(visual), W = global.HobunjiWingWhisker, w = settings.whisker;
+    if (!state || !w.enabled || !W || !ctx) return false;
+    const n = w.samples | 0, pts = state.spinePts && state.spinePts.length === n * 3 ? state.spinePts : (state.spinePts = new Float32Array(n * 3));
+    const cap = state.restCap;
+    for (let i = 0; i < n; i++) { // The full wing's spine in source space: grip origin to the cap, depth riding the centreline.
+      const y = cap.y * i / (n - 1);
+      pts[i * 3] = cap.x * y / cap.y; pts[i * 3 + 1] = y; pts[i * 3 + 2] = spineZ(y);
+    }
+    const found = W.spineFraction(ctx.root, state.parts[0].mesh, pts, w);
+    if (!found) { state.found = null; return false; }
+    state.found = { fraction: found.fraction, contact: found.contact }; // Applied by the next setReach (one frame later).
+    return true;
+  }
+  function whiskerReach(state, ctx, reach) {
+    const w = settings.whisker;
+    state.whisker = null;
+    if (!w.enabled || !ctx || !(ctx.restBone > 0) || !state.found) return reach; // No portrait yet / not measured: the distance rule.
+    const found = state.found;
+    const now = global.performance?.now?.() ?? 0, dt = state.wTime ? Math.min(0.1, Math.max(0, (now - state.wTime) / 1000)) : 0;
+    state.wTime = now;
+    const target = clamp(Math.min(found.fraction, ctx.distance / ctx.restBone), 0, 1); // Fraction of the full wing: never longer than the way to the shoulder.
+    let cur = state.wRatio === undefined ? target : state.wRatio;
+    cur = target < cur ? target : Math.min(target, cur + w.extendPerSecond * dt); // Shorten at once (never touch); lengthen eased.
+    state.wRatio = cur;
+    state.whisker = { fraction: found.fraction, contact: found.contact, ratio: cur, target };
+    return cur * settings.startReach; // As a reach input: resolveKeys divides by startReach.
+  }
+  function setReach(visual, reach, ctx) {
     const state = visual && states.get(visual);
     if (!state) return false;
+    state.solverReach = reach;
+    if (previewReach === null) reach = whiskerReach(state, ctx, reach); // What the pose solver asked for; the preview override replaces it only for the draw.
+    if (previewReach !== null) reach = previewReach;
     const { a, b, t } = settings.enabled ? resolveKeys(reach) : { a: 0, b: 0, t: 0 };
     if (state.revision === revision && a === state.a && b === state.b && Math.abs(t - state.t) < EPSILON) return false;
     state.reach = reach; state.revision = revision; state.a = a; state.b = b; state.t = t;
@@ -260,8 +320,19 @@
     return s ? Math.hypot(c.x, c.y, c.z) / Math.hypot(s.restCap.x, s.restCap.y, s.restCap.z) : 1;
   }
 
+  // Read-only snapshot of the first live wing for author tools: source and current vertices, triangles, key state.
+  function inspect(only) { // only: a specific attached hand visual (default: the first live one).
+    for (const visual of only ? [only] : live) {
+      const state = states.get(visual);
+      if (!state || !visual.parent) { if (!state) live.delete(visual); continue; }
+      const part = state.parts[0];
+      return { source: part.source, current: part.position.array, tris: part.tris, a: state.a, b: state.b, t: state.t, reach: state.reach, whisker: state.whisker, cap: visual.userData.wristLandmark, restCap: state.restCap, scale: scaleOf(visual) };
+    }
+    return null;
+  }
+
   global.HobunjiWingShapeKeys = {
-    attach, detach, setReach, scaleOf, resolveKeys, keyedPoint, curveY, spineZ, fanXV, deriveReaches, configure,
+    attach, detach, setReach, measureWhisker, scaleOf, resolveKeys, keyedPoint, curveY, spineZ, fanXV, deriveReaches, configure, resetSettings, setPreviewReach, inspect,
     getSettings: () => JSON.parse(JSON.stringify(settings)), DEFAULTS: JSON.parse(JSON.stringify(DEFAULTS)),
     has: visual => states.has(visual),
   };

@@ -107,4 +107,31 @@ assert(K.setReach(visual, 5) === true && Math.abs(K.scaleOf(visual) - 1) < 1e-6,
 for (let i = 0; i < pos.length; i++) assert(Math.abs(attr.array[i] - pos[i]) < 1e-6, 'full reach is the exact source shape');
 K.setReach(visual, 0.01); K.detach(visual);
 for (let i = 0; i < pos.length; i++) assert(Math.abs(attr.array[i] - pos[i]) < 1e-6, 'detach restores source');
+// Portrait whisker driver: the wing length is what the whisker allows (shorten at once, lengthen eased), else the distance rule.
+{
+  visual.parent = {}; // inspect() only reports visuals that are in a rig.
+  K.attach(visual, cap);
+  let allowed = 1; // fraction of the full wing the (stubbed) whisker allows
+  global.HobunjiWingWhisker = { spineFraction: () => ({ fraction: allowed, contact: allowed < 1 }) };
+  const ctx = { root: {}, restBone: 10, distance: 10 };
+  mesh.matrixWorld = {};
+  K.measureWhisker(visual, ctx); K.setReach(visual, 9, ctx);
+  assert(Math.abs(K.scaleOf(visual) - 1) < 1e-6, 'a clear whisker gives the full wing whatever the distance');
+  allowed = 0.6;
+  K.measureWhisker(visual, ctx); K.setReach(visual, 9, ctx);
+  const shorter = K.scaleOf(visual);
+  assert(shorter < 0.9, 'contact shortens the wing at once, scale ' + shorter);
+  assert(K.inspect().whisker.contact === true && Math.abs(K.inspect().whisker.ratio - 0.6) < 1e-9, 'the whisker state is inspectable');
+  allowed = 1;
+  K.measureWhisker(visual, ctx); K.setReach(visual, 9, ctx);
+  assert(K.scaleOf(visual) < 0.99 || K.inspect().whisker.ratio < 1, 'lengthening is eased, not instant');
+  allowed = 0; K.measureWhisker(visual, ctx); K.setReach(visual, 9, ctx);
+  assert(Math.abs(K.scaleOf(visual) - K.getSettings().keys.at(-1).reach) < 1e-6, 'a hand over the body floors at the tucked key');
+  global.HobunjiWingWhisker = { spineFraction: () => null }; // No portrait yet: the distance rule.
+  K.configure({ whisker: { enabled: true } });
+  K.measureWhisker(visual, ctx); K.setReach(visual, 5, ctx);
+  assert(Math.abs(K.scaleOf(visual) - 1) < 1e-6 && K.inspect().whisker === null, 'falls back to the distance rule without a portrait');
+  K.configure({ whisker: { enabled: false } });
+  delete global.HobunjiWingWhisker;
+}
 console.log('kenkari wing shape keys ok');
