@@ -245,3 +245,59 @@ console.log('Shared food storage quality, identities, transfer failures and prod
   assert.equal(persisted.members.test.nonGearInventory.fruitTest, 2);
 }
 console.log('Atomic food transfers and canonical member save: ok');
+
+// Exercise real CookingSystem + FarmCrates, including midnight versus morning,
+// oldest eligible grades, persistent dynamic stock, and rejected canonical saves.
+{
+  const person = character({ fruitTest: 3, plank: 1 });
+  person.owner.recordItemQuality('fruitTest', 1, 1);
+  person.owner.recordItemQuality('fruitTest', 5, 2);
+  person.ITEM_DEFS.fruitTest.sellPrice = 20;
+  const win = person.window;
+  const doc = { getElementById: () => null };
+  win.setInterval = () => 1; win.addEventListener = () => {};
+  win.ShippingPanel = { getShipPrice: key => person.ITEM_DEFS[key]?.sellPrice };
+  class Vec { constructor(x=0,y=0,z=0) { this.set(x,y,z); } set(x,y,z){ Object.assign(this,{x,y,z}); } clone(){ return new Vec(this.x,this.y,this.z); } }
+  const mesh = () => ({ position: new Vec(), userData: {}, add() {} });
+  win.ProceduralFurniture = { CATALOG: { crateStack: [{}, {}, {}] }, buildPartMesh: mesh };
+  const THREE = { Mesh: class { constructor(){ Object.assign(this,mesh()); } }, BoxGeometry: class {}, MeshLambertMaterial: class {} };
+  for (const file of ['shipping-box-config','farm-crates']) new Function('window','document','THREE',read('docs/js/' + file + '.js'))(win,doc,THREE);
+  const calendar = { day: 1, time01: .74 }; // Just before civil midnight.
+  let writable = true, saved;
+  const log = [];
+  const host = { inventory: person.inventory, BASE_PRICES: { fruitTest:20, plank:2 },
+    calendar, scene: { add(){},remove(){} }, TileType: { GRASS:'grass' }, tileSurfaceY: () => 0,
+    hasFarmPermission: () => true, clampInventoryStack(){}, itemIconForKey: key => key,
+    getDeliveryLog: () => log, showToast(){}, getMenuOpen: () => false,
+    saveMemberWorldData(){ if(!writable)return false; saved=copy(win.FarmCrates.serializeShipping()); return true; } };
+  win.FarmCrates.init(host);
+  let box = win.FarmCrates.makeSellCrate(1,1);
+  assert.equal(box.depositItem('fruitTest',1),1);
+  assert.deepEqual(box.snapshot().foodLots.fruitTest,[{stars:1,amount:1}]);
+  calendar.time01=.75; // The cutoff is midnight, not the 06:00 gameplay rollover.
+  assert.equal(box.depositItem('fruitTest',2),2);
+  assert.equal(box.getPendingSaleCountFor('fruitTest'),1);
+  assert.deepEqual(box.snapshot().foodLots.fruitTest,[{stars:1,amount:1},{stars:5,amount:2}]);
+  const checkpoint = copy(saved);
+  box = win.FarmCrates.makeSellCrate(1,1);
+  win.FarmCrates.restoreShipping(checkpoint);
+  assert.equal(box.getContents().fruitTest,3);
+  assert.equal(box.getPendingSaleCountFor('fruitTest'),1);
+  const sale = win.FarmCrates.settlePendingShippingSale();
+  assert.equal(sale.sold,1);
+  assert.equal(sale.earned,Math.round(20*person.owner.valueMultiplierForStars(1)));
+  assert.equal(box.getContents().fruitTest,2);
+  assert.equal(box.withdrawItem('fruitTest',1),1);
+  assert.deepEqual(person.owner.availableQualityEntries('fruitTest'),[{stars:5,count:1}]);
+  writable=false;
+  const before=box.snapshot();
+  assert.equal(box.withdrawItem('fruitTest',1),0);
+  assert.deepEqual(box.snapshot(),before);
+  assert.deepEqual(person.owner.availableQualityEntries('fruitTest'),[{stars:5,count:1}]);
+  assert.equal(box.depositItem('fruitTest',1),0);
+  assert.deepEqual(box.snapshot(),before);
+  assert.equal(person.inventory.fruitTest,1);
+  assert.equal(box.depositItem('plank',1),0);
+  assert.equal(person.inventory.plank,1);
+}
+console.log('Shipping cutoffs, grade FIFO, reload and failed transfers: ok');

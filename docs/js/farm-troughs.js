@@ -317,12 +317,13 @@
       _panelEl = document.createElement('div');
       _panelEl.id = 'troughPanelOverlay';
       _panelEl.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9000;display:flex;align-items:center;justify-content:center;';
-      _panelEl.innerHTML = `<div id="troughPanelBox" style="background:#1c1a16;border:1px solid var(--border,#444);border-radius:10px;padding:16px;max-width:440px;width:92%;max-height:80vh;overflow:auto;color:#eee;font-size:13px;">
+      _panelEl.innerHTML = `<div id="troughPanelBox" data-ctrl-panel role="dialog" aria-modal="true" aria-label="Trough" style="background:#1c1a16;border:1px solid var(--border,#444);border-radius:10px;padding:16px;max-width:440px;width:92%;max-height:80vh;overflow:auto;color:#eee;font-size:13px;">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
           <strong id="troughPanelTitle">Trough</strong>
-          <button id="troughPanelClose" class="settings-small-btn">Close</button>
+          <button id="troughPanelClose" data-ctrl-cancel class="settings-small-btn">Close</button>
         </div>
         <div id="troughPanelStatus" class="farm-note" style="margin-bottom:10px;"></div>
+        <div class="farm-toolbar" style="margin-bottom:8px"><button id="troughFillBarn" class="settings-small-btn">Fill assigned troughs</button><button id="troughTakeAll" class="settings-small-btn">Take all</button></div>
         <div style="display:flex;gap:12px;">
           <div style="flex:1;min-width:0;">
             <div style="font-size:11px;color:var(--muted,#999);margin-bottom:4px;">Your Bag</div>
@@ -337,6 +338,7 @@
       document.body.appendChild(_panelEl);
       _panelEl.addEventListener('click', (e) => { if (e.target === _panelEl) close(); });
       _panelEl.querySelector('#troughPanelClose').addEventListener('click', close);
+      _panelEl.addEventListener('keydown', event => { if (event.key === 'Escape') { event.stopPropagation(); close(); } });
     }
     _panelEl.style.display = 'flex';
     render();
@@ -357,8 +359,29 @@
     const list = deps.loadWorldLivestock();
     const assigned = list.find(l => l.barnId === barnId && l.troughIndex === troughIndex);
     const cap = window.FarmAnimals.TROUGH_CAPACITY;
+    const compatible = assigned ? window.FarmAnimals.feedKeysForDiet(window.FarmAnimals.dietFor(assigned.kind)) : ['plantFodder','meatFodder'];
+    const useful = trough.slots.filter(key => compatible.includes(key)).length; // Only compatible feed counts toward the next meals.
+    const finish = result => {
+      deps.showToast(result.message, result.ok !== false);
+      if (result.ok) { render(); deps.buildInventoryGrid(); deps.refreshActionBar(); }
+    };
     document.getElementById('troughPanelTitle').textContent = `🪣 Trough${assigned ? ' — ' + assigned.name : ' (Unassigned)'}`;
-    document.getElementById('troughPanelStatus').textContent = `${troughSlotCount(trough)}/${cap} slots full${assigned ? ` — ${assigned.name} eats ${window.FarmAnimals.feedKeysForDiet(window.FarmAnimals.dietFor(assigned.kind)).map(k => deps.ITEM_DEFS[k]?.label || k).join(' or ')}` : ''}`;
+    document.getElementById('troughPanelStatus').textContent = `${troughSlotCount(trough)}/${cap} slots full${assigned ? ` — ${assigned.name} eats ${window.FarmAnimals.feedKeysForDiet(window.FarmAnimals.dietFor(assigned.kind)).map(k => deps.ITEM_DEFS[k]?.label || k).join(' or ')}` : ''}${assigned ? ' · ' + useful + ' compatible meals' + (useful === 0 ? ' — needs feed!' : '') : ''}`;
+    const takeAll = document.getElementById('troughTakeAll');
+    takeAll.disabled = !troughSlotCount(trough);
+    takeAll.onclick = () => finish(window.FarmAnimals.withdrawFeedFromTrough(barnId, troughIndex, null));
+    const fillBarn = document.getElementById('troughFillBarn');
+    fillBarn.onclick = () => {
+      let filled = 0;
+      for (const animal of list.filter(entry => entry.barnId === barnId && entry.troughIndex != null)) {
+        const diet = window.FarmAnimals.feedKeysForDiet(window.FarmAnimals.dietFor(animal.kind));
+        for (const key of diet) if ((deps.inventory[key] || 0) > 0) {
+          const result = window.FarmAnimals.depositFeedToTrough(barnId, animal.troughIndex, key, cap);
+          if (result.ok) filled++;
+        }
+      }
+      finish({ ok: filled > 0, message: filled ? 'Refilled compatible assigned troughs.' : 'No compatible bag fodder or free slots.' });
+    };
 
     const bagList = document.getElementById('troughPanelBagList');
     bagList.innerHTML = '';
@@ -368,12 +391,15 @@
       const def = deps.ITEM_DEFS[key];
       const row = document.createElement('div');
       row.className = 'farm-storage-row';
-      row.innerHTML = `<span class="farm-row-icon">${def.icon}</span><span class="farm-row-value">${deps.esc(def.label)} ×${n}</span><button class="settings-small-btn">Store</button>`;
+      row.innerHTML = `<span class="farm-row-icon">${def.icon}</span><span class="farm-row-value">${deps.esc(def.label)} ×${n}</span><button class="settings-small-btn">Store</button><button class="settings-small-btn">Fill</button>`;
       row.querySelector('button').addEventListener('click', () => {
         const res = window.FarmAnimals.depositFeedToTrough(barnId, troughIndex, key, 1);
         deps.showToast(res.message, res.ok !== false);
-        if (res.ok) { render(); deps.buildInventoryGrid(); deps.refreshActionBar(); deps.saveMemberWorldData(); }
+        if (res.ok) { render(); deps.buildInventoryGrid(); deps.refreshActionBar(); }
       });
+      const buttons = row.querySelectorAll('button');
+      buttons[1].disabled = !compatible.includes(key);
+      buttons[1].onclick = () => finish(window.FarmAnimals.depositFeedToTrough(barnId, troughIndex, key, cap));
       bagList.appendChild(row);
     });
     if (!bagList.children.length) bagList.innerHTML = '<div class="farm-note">No fodder in your bag.</div>';
@@ -389,7 +415,7 @@
         row.querySelector('button').addEventListener('click', () => {
           const res = window.FarmAnimals.withdrawFeedFromTrough(barnId, troughIndex, i);
           deps.showToast(res.message, res.ok !== false);
-          if (res.ok) { render(); deps.buildInventoryGrid(); deps.refreshActionBar(); deps.saveMemberWorldData(); }
+          if (res.ok) { render(); deps.buildInventoryGrid(); deps.refreshActionBar(); }
         });
       } else {
         row.innerHTML = `<span class="farm-row-icon">·</span><span class="farm-row-value" style="color:var(--muted,#999)">Empty slot</span>`;

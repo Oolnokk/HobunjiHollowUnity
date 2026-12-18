@@ -47,7 +47,7 @@ const context = {
 };
 context.window.FarmPanel = { render() { publicRenders++; context.renderFarmBuildings(); } }; // Public rendering includes the runtime's building decorators.
 vm.createContext(context);
-vm.runInContext(owner('renderFarmGridGlance') + '\n' + owner('renderFarmBuildings'), context);
+vm.runInContext('let glanceLayer = \'crops\'; let glanceTile = null;\n' + owner('inspectFarmTile') + '\n' + owner('renderFarmGridGlance') + '\n' + owner('renderFarmBuildings'), context);
 context.renderFarmGridGlance();
 assert.equal(canvas.dataset.iconMarkers, '1', 'palette layer must not repaint animal dots');
 assert.equal(nodes.get('farmGlanceMarkers').children.length, 3);
@@ -76,6 +76,12 @@ context.renderFarmGridGlance();
 canvas.click({ clientX: 5, clientY: 5 });
 assert.equal(publicRenders, 4, 'successful placement also refreshes through the decorated renderer');
 assert.equal(context._farmPlacementMode, null, 'successful placement clears the armed plan');
+
+context.window.FarmLayoutEditor.openPlan = (kind,key) => editorCalls.push([kind,key]);
+context.renderFarmBuildings();
+nodes.get('farmBuildingCustomizationList').children[2].children[0].click();
+assert.deepEqual(editorCalls.at(-1), ['barn','little'], 'live runtime routes new plans to the shared controller-capable layout editor');
+assert.equal(context._farmPlacementMode, null, 'new editor does not arm the obsolete map click path');
 
 canAlter = false; context._farmPlacementMode = null; context.renderFarmBuildings();
 assert.equal(nodes.get('farmBuildingCustomizationList').children.length, 1, 'farmhands cannot move barns or place plans without permission');

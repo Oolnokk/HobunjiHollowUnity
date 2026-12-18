@@ -1748,6 +1748,16 @@
 
           <div class="farm-section" id="farmSectionLayout">
             <div class="settings-section-title">Layout</div>
+            <div id="farmGlanceLayers" class="farm-toolbar" style="flex-wrap:wrap">
+              <button class="settings-small-btn" data-farm-layer="crops" aria-pressed="true">Crops</button>
+              <button class="settings-small-btn" data-farm-layer="water" aria-pressed="false">Water</button>
+              <button class="settings-small-btn" data-farm-layer="work" aria-pressed="false">Work</button>
+              <button class="settings-small-btn" data-farm-step="-1,0" aria-label="Inspect west">←</button>
+              <button class="settings-small-btn" data-farm-step="0,-1" aria-label="Inspect north">↑</button>
+              <button class="settings-small-btn" data-farm-step="0,1" aria-label="Inspect south">↓</button>
+              <button class="settings-small-btn" data-farm-step="1,0" aria-label="Inspect east">→</button>
+            </div>
+            <div id="farmGlanceInspect" class="farm-note" aria-live="polite">Select a tile to inspect it. Work: gold ready, red stressed, light green fertilized.</div>
             <div class="farm-grid-wrap"><canvas id="farmGlanceCanvas" width="480" height="480"></canvas></div>
             <div class="farm-grid-legend" id="farmGridLegend"></div>
             <div class="farm-toolbar">
@@ -1811,6 +1821,10 @@
           <div class="farm-section" id="farmSectionStorage">
             <div class="settings-section-title">Storage</div>
             <div id="farmStorageLocked" class="farm-note" hidden>🔒 Storage access hasn't been granted to you on this farm.</div>
+            <div class="farm-toolbar" id="farmStorageControls">
+              <input id="farmStorageSearch" type="search" placeholder="Find an item" aria-label="Find items in bag and farm storage">
+              <label>Quantity <input id="farmStorageQuantity" type="number" min="1" step="1" value="1" style="width:5em" aria-label="Storage transfer quantity"></label>
+            </div>
             <div id="farmStorageBody" class="farm-storage">
               <div class="farm-storage-col">
                 <div class="farm-storage-col-title">🎒 Bag</div>

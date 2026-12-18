@@ -176,6 +176,13 @@
     if (!placement) return null;
     if (!deps.hasFarmPermission('alterFarm')) return { ok: false, message: 'Building permission required.' };
     const { key, id } = placement; // Request captured before clearing successful placement.
+    const result = placePlan(key, col, row, id);
+    if (result.ok) placement = null;
+    return result;
+  }
+  function placePlan(key, col, row, id = null) {
+    if (!deps.hasFarmPermission('alterFarm')) return { ok: false, message: 'Building permission required.' };
+    if (!catalog[key]) return { ok: false, message: 'Unknown building plan.' };
     const definition = catalog[key]; // Full multi-tile footprint and inventory plan.
     if (id) {
       const result = move(id, col, row); // Map-tap moves share the layout editor's relocation path.
@@ -298,9 +305,10 @@
     const outputs = outputsFor(entry.key, itemKey); // Same recipe resolver used by furniture stations and UI eligibility.
     if (!outputs) return { ok: false, message: 'That ingredient cannot be processed here.' };
     if (!Number.isSafeInteger(count) || count < 1 || count > (Number(stock[itemKey]) || 0)) return { ok: false, message: 'Enter a quantity you own.' };
-    const needsLayoutCommit = !!workerId || source === 'storage'; // Storage reservations (manual or family) must be refunded if their queue cannot be saved.
-    const previousQueue = needsLayoutCommit ? copy(entry.queue) : null, previousAt = entry.nextAt; // Used to restore the queue and clock after a rejected write.
+    const previousQueue = copy(entry.queue), previousAt = entry.nextAt; // Used to restore the queue and clock after a rejected write.
     const originalStock = source === 'storage' ? { ...stock } : null;
+    const consumedGroups = new Map(); // Refund exact bag quality on a failed layout write.
+    const previousCount = deps.inventory[itemKey];
     let storedGroups = null; // Exact grade groups reserved from the world ledger, never an averaged grade.
     if (source === 'storage') {
       const next = { ...stock };
@@ -318,16 +326,24 @@
     } else {
       for (let index = 0; index < count; index++) {
         const stars = workerId ? (window.RomanceFamily?.rollWorkQuality?.(workerId) ?? 1) : deps.consumeInput(itemKey); // Preserve worker usefulness and the existing Pack policy.
+        if (!workerId) consumedGroups.set(stars, (consumedGroups.get(stars) || 0) + 1);
         queueGroup(stars, 1);
       }
     }
     if (entry.nextAt == null) entry.nextAt = now() + catalog[entry.key].daysPerInput;
-    if (needsLayoutCommit && deps.saveFarmLayout() === false) {
+    const layoutSaved = deps.saveFarmLayout() !== false;
+    const bagSaved = source !== 'bag' || (layoutSaved && deps.saveMemberWorldData() !== false);
+    if (!layoutSaved || !bagSaved) {
       entry.queue = previousQueue; entry.nextAt = previousAt;
       if (originalStock && deps.saveStorage(originalStock) === false) deps.debugLog?.('Processor rollback could not restore storage; check saved farm data.','error');
+      if (source === 'bag') {
+        if (window.CookingSystem?.isFarmFoodStock?.({}, itemKey) && window.CookingSystem?.addQualityStock) {
+          for (const [stars, amount] of consumedGroups) window.CookingSystem.addQualityStock(itemKey, stars, amount);
+        } else deps.inventory[itemKey] = previousCount;
+      }
+      if (layoutSaved && deps.saveFarmLayout() === false) deps.debugLog?.('Processor layout rollback failed. Check farm data.', 'error');
       return { ok: false, message: workerId ? 'Could not save family processing queue.' : 'Could not save processing queue.' };
     }
-    deps.saveMemberWorldData(); if (!needsLayoutCommit) deps.saveFarmLayout();
     return { ok: true, message: 'Queued ' + count + ' ingredients.' };
   }
   function tick() {
@@ -360,6 +376,7 @@
     const entry = buildings.find(candidate => candidate.id === id); // Resolves the live output buffer.
     if (!entry) return { ok: false, message: 'Building not found.' };
     let collected = 0; // No result disappears when the personal stack limit is reached.
+    const previousReady = copy(entry.ready), transfers = []; // Exact admitted grades roll back if either save fails.
     for (const result of entry.ready) {
       let amount; // Actual transferred quantity determines how much remains in the production buffer.
       if (catalog[entry.key]?.family !== 'seedMaker' && window.CookingSystem?.addQualityStock) {
@@ -370,14 +387,30 @@
         if (amount > 0) deps.inventory[result.key] = (Number(deps.inventory[result.key]) || 0) + amount;
         if (catalog[entry.key]?.family !== 'seedMaker') window.CookingSystem?.recordItemQuality?.(result.key, result.stars, amount);
       }
+      if (amount > 0) transfers.push({ key: result.key, stars: result.stars, amount });
       result.count -= amount; collected += amount;
     }
     entry.ready = entry.ready.filter(result => result.count > 0);
-    if (catalog[entry.key]?.family === 'seedMaker' && collected) window.CropVarieties?.refreshBrushes?.(); // New cultivars are selectable as soon as their seeds are collected.
-    deps.saveMemberWorldData(); deps.saveFarmLayout();
+    if (collected) {
+      const layoutSaved = deps.saveFarmLayout() !== false;
+      if (!layoutSaved || deps.saveMemberWorldData() === false) {
+        for (const transfer of transfers.reverse()) {
+          if (catalog[entry.key]?.family !== 'seedMaker' && window.CookingSystem?.consumeQuality) {
+            window.CookingSystem.consumeQuality(transfer.key, transfer.stars, transfer.amount);
+          } else {
+            deps.inventory[transfer.key] -= transfer.amount;
+            if (deps.inventory[transfer.key] <= 0) delete deps.inventory[transfer.key];
+          }
+        }
+        entry.ready = previousReady;
+        if (layoutSaved && deps.saveFarmLayout() === false) deps.debugLog?.('Collection rollback failed. Check farm data.', 'error');
+        return { ok: false, message: 'Could not save collection; goods remain at the station.' };
+      }
+      if (catalog[entry.key]?.family === 'seedMaker') window.CropVarieties?.refreshBrushes?.();
+    }
     return { ok: collected > 0, message: collected ? 'Collected ' + collected + ' goods; excess stays here.' : 'Nothing fits in your bag, or no goods are ready.' };
   }
-  function open(id) {
+  function open(id, selection = null) {
     if (!deps.hasFarmPermission('storage')) return;
     tick();
     const entry = buildings.find(candidate => candidate.id === id); // Modal reads actual persisted queue and output buffer.
@@ -400,6 +433,12 @@
     summary.textContent = definition.family === 'waterSilo' ? `Rainwater: ${Math.round(entry.water)} / ${definition.waterCapacity}. ${entry.irrigationWarning || ''} Connect a trench to the building edge; crops beside that network receive water in Deadgrass.`
       : `${definition.yield}× yield · ${definition.daysPerInput} day per ingredient · ${entry.queue.reduce((total, batch) => total + batch.count, 0)} queued · ${entry.ready.reduce((total, batch) => total + batch.count, 0)} goods ready.`;
     panel.append(summary);
+    if (entry.queue.length && entry.nextAt != null) {
+      const status = document.createElement('p'); // World-time countdown also works after sleep or while exploring.
+      status.className = 'farm-note';
+      status.textContent = 'Next batch in ' + Math.max(0, Math.ceil((entry.nextAt - now()) * 24)) + ' in-game hours.';
+      panel.append(status);
+    }
     const button = (label, action) => { const element = document.createElement('button'); element.textContent = label; element.className = 'settings-small-btn'; element.onclick = action; panel.append(element); return element; }; // Shared touch action builder.
     if (definition.method) {
       const select = document.createElement('select'); // Lists only legal bag/storage input stacks through the recipe authority.
@@ -417,10 +456,13 @@
       const quantity = document.createElement('input'); // Explicit batch size; no arbitrary queue capacity.
       quantity.type = 'number'; quantity.min = '1'; quantity.step = '1'; quantity.value = '1'; quantity.style.width = '90px'; panel.append(quantity);
       quantity.setAttribute('aria-label', 'Batch quantity');
-      button('Queue', () => { if (!select.value) return; const choice = JSON.parse(select.value); const result = enqueue(id, choice.itemKey, Number(quantity.value), choice.source); deps.showToast(result.message, result.ok); open(id); });
-      button('Queue entire stack', () => { if (!select.value) return; const choice = JSON.parse(select.value); const stock = choice.source === 'bag' ? deps.inventory : deps.loadStorage(); const result = enqueue(id, choice.itemKey, Number(stock[choice.itemKey]), choice.source); deps.showToast(result.message, result.ok); open(id); });
+      if (selection && Array.from(select.options || select.children || []).some(option => option.value === selection.value)) select.value = selection.value;
+      if (selection) quantity.value = selection.quantity;
+      const reopen = () => open(id, { value: select.value, quantity: quantity.value });
+      button('Queue', () => { if (!select.value) return; const choice = JSON.parse(select.value); const result = enqueue(id, choice.itemKey, Number(quantity.value), choice.source); deps.showToast(result.message, result.ok); reopen(); });
+      button('Queue entire stack', () => { if (!select.value) return; const choice = JSON.parse(select.value); const stock = choice.source === 'bag' ? deps.inventory : deps.loadStorage(); const result = enqueue(id, choice.itemKey, Number(stock[choice.itemKey]), choice.source); deps.showToast(result.message, result.ok); reopen(); });
       if (definition.family === 'compostBin') button('Fertilize planted crops', () => { const result = fertilize(); deps.showToast(result.message, result.ok); });
-      button('Collect goods', () => { const result = collect(id); deps.showToast(result.message, result.ok); open(id); });
+      button('Collect goods', () => { const result = collect(id); deps.showToast(result.message, result.ok); reopen(); });
       for (const batch of entry.ready) { const line = document.createElement('div'); line.textContent = `${batch.label} · ${batch.count} · ${batch.stars}★`; panel.append(line); }
     }
     button('Close', () => modal.remove()).setAttribute('data-ctrl-cancel', '');
@@ -486,11 +528,23 @@
   function fertilize() {
     if (!deps.hasFarmPermission('plant')) return { ok: false, message: 'Planting permission required.' };
     let used = 0; // Compost is consumed once per planted, previously unfertilized crop.
-    for (const row of deps.getGrid()) for (const tile of row) {
-      if (!tile.crop || tile.cropReady || tile.fertilized || !(deps.inventory.compostFertilizer > 0)) continue;
-      deps.inventory.compostFertilizer--; tile.fertilized = true; used++;
+    const changed = []; // Exact tiles changed by this transaction.
+    const grid = deps.getGrid(); // Purchased western land uses negative columns; unpurchased sections have holes.
+    const bounds = window.FarmExpansion?.bounds || { minCol: 0, cols: Math.max(0, ...grid.map(row => row?.length || 0)), rows: grid.length };
+    for (let row = 0; row < bounds.rows; row++) for (let col = bounds.minCol || 0; col < bounds.cols; col++) {
+      const tile = grid[row]?.[col];
+      if (!tile?.crop || tile.cropReady || tile.fertilized || !(deps.inventory.compostFertilizer > 0)) continue;
+      deps.inventory.compostFertilizer--; tile.fertilized = true; used++; changed.push(tile);
     }
-    deps.saveMemberWorldData(); deps.saveFarmLayout();
+    if (used) {
+      const layoutSaved = deps.saveFarmLayout() !== false;
+      if (!layoutSaved || deps.saveMemberWorldData() === false) {
+        for (const tile of changed) tile.fertilized = false;
+        deps.inventory.compostFertilizer += used;
+        if (layoutSaved && deps.saveFarmLayout() === false) deps.debugLog?.('Fertilizer rollback failed. Check farm data.', 'error');
+        return { ok: false, message: 'Could not save fertilization; compost restored.' };
+      }
+    }
     return { ok: used > 0, message: used ? 'Fertilized ' + used + ' crops for this harvest.' : 'Withdraw compost fertilizer and plant unfertilized crops first.' };
   }
   function inheritedBuffLabel(key, crops = window.CropVarieties) {
@@ -657,6 +711,8 @@
     for (const entry of buildings) {
       const row = document.createElement('div'); row.className = 'farm-row'; row.style.flexWrap = 'wrap'; // Multi-tile production appears beside other farm buildings.
       const name = document.createElement('span'); name.className = 'farm-row-name'; name.textContent = catalog[entry.key].icon + ' ' + catalog[entry.key].label; row.append(name);
+      const status = document.createElement('span'); status.className = 'farm-note';
+      status.textContent = catalog[entry.key].family === 'waterSilo' ? Math.round(entry.water) + '/' + catalog[entry.key].waterCapacity + ' water' : entry.ready.reduce((n, batch) => n + batch.count, 0) + ' ready · ' + entry.queue.reduce((n, batch) => n + batch.count, 0) + ' queued'; row.append(status);
       button(row, 'Manage', () => open(entry.id));
       if (deps.hasFarmPermission('alterFarm')) {
         const editRow = document.createElement('div'); // Layout controls live separately from the working building's Manage action.
@@ -668,7 +724,7 @@
     if (deps.hasFarmPermission('alterFarm')) for (const definition of Object.values(catalog)) {
       if (!(deps.inventory[definition.planItem] > 0)) continue;
       const row = document.createElement('div'); row.className = 'farm-row'; // Plans are placed through the farm map, never furniture placement.
-      row.textContent = definition.label + ' Plan · ' + deps.inventory[definition.planItem]; button(row, 'Place', () => { arm(definition.key); window.FarmPanel?.showMap?.(); }); customization.append(row);
+      row.textContent = definition.label + ' Plan · ' + deps.inventory[definition.planItem]; button(row, 'Place', () => { if (window.FarmLayoutEditor?.openPlan) window.FarmLayoutEditor.openPlan('production', definition.key); else { arm(definition.key); window.FarmPanel?.showMap?.(); } }); customization.append(row);
     }
     if (placement) { const row = document.createElement('div'); row.className = 'farm-row'; row.textContent = 'Tap the map to place ' + catalog[placement.key].label; button(row, 'Cancel', () => { placement = null; window.FarmPanel.render(); }); list.append(row); }
   }
@@ -697,7 +753,7 @@
     }
   }
   function refreshColors() { for (const entry of buildings) { removeVisual(entry); spawn(entry); } }
-  window.FarmProduction = { init, serialize, load, clear, arm, placeAt, move, rotate, footprint: entry => footprint(entry.key, entry.rot), enqueue, enqueueSeeds, collect, tick, open, renderRows, renderShop, refreshColors,
+  window.FarmProduction = { init, serialize, load, clear, arm, placeAt, placePlan, move, rotate, footprint: entry => footprint(entry.key, entry.rot), enqueue, enqueueSeeds, collect, tick, open, renderRows, renderShop, refreshColors,
     familyStorageAccess, isFamilyStation, familyStations, familyJob, applyFamilyJob,
     hasPlacement: () => !!placement, cancelPlacement: () => { placement = null; }, outputsFor, canPlace, irrigate, connectedCrops, fertilize, entries: () => buildings, now };
 })();

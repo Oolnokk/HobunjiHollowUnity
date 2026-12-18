@@ -40,7 +40,9 @@
     // perks since processed goods already amplify quality economically.
     const bonusChance = Math.min(0.55, (window.PerkSystem?.rank('farming', 'bountifulHarvest') || 0) * 0.06 + (window.FestivalSystem?.fortuneBonus?.('harvestFortune') || 0)); // Harvest Fortune adds a separate per-level extra-crop opportunity.
     const amount = 1 + ((window.GameRandom?.random?.() ?? Math.random()) < bonusChance ? 1 : 0);
-    deps.inventory[data.cropKey] = Math.min(window.InventoryStacks.MAX_TOTAL, (deps.inventory[data.cropKey] || 0) + amount);
+    const held = Number(deps.inventory[data.cropKey]) || 0; // A full Pack must leave the ready plant intact.
+    if (held + amount > window.InventoryStacks.MAX_TOTAL) return { ok: false, message: 'Not enough room in your bag for this harvest.' };
+    deps.inventory[data.cropKey] = held + amount;
     const stars = window.LootRolling.rollItemStars('farming');
     window.CookingSystem.recordItemQuality(data.cropKey, stars, amount);
     window.SkillSystem?.award?.('farming', window.SkillSystem?.XP_GAINS?.crop || 10, `harvested ${data.label}`);

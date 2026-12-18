@@ -202,6 +202,7 @@
     const storage = source === 'storage' ? window.FarmProduction?.familyStorageAccess?.() : null; // Family workers use farm fodder, never the player's held stack.
     if (source === 'storage' && !storage) return { ok: false, message: 'Storage permission required.' };
     const stock = storage ? storage.load() : deps.inventory;
+    if (!Number.isSafeInteger(amount) || amount < 1) return { ok: false, message: 'Choose a positive whole quantity.' };
     const held = stock[itemKey] || 0;
     const empty = []; // Reserve slots without mutating the trough until storage commits.
     for (let i = 0; i < trough.slots.length && empty.length < amount && empty.length < held; i++) if (trough.slots[i] == null) empty.push(i);
@@ -212,9 +213,14 @@
       if (storage.save({ ...stock, [itemKey]: held - moved }) === false) return { ok: false, message: 'Could not save fodder withdrawal.' };
     } else { stock[itemKey] -= moved; deps.clampInventoryStack(itemKey); }
     for (const index of empty) trough.slots[index] = itemKey;
-    if (deps.saveFarmLayout() === false && storage) {
+    const layoutSaved = deps.saveFarmLayout() !== false;
+    const bagSaved = storage || (layoutSaved && deps.saveMemberWorldData?.() !== false);
+    if (!layoutSaved || !bagSaved) {
       for (const index of empty) trough.slots[index] = null;
-      if (storage.save(originalStock) === false) deps.debugLog?.('Family fodder rollback could not restore storage; check saved farm data.','error');
+      if (storage) {
+        if (storage.save(originalStock) === false) deps.debugLog?.('Family fodder rollback could not restore storage; check saved farm data.','error');
+      } else stock[itemKey] = held;
+      if (layoutSaved && deps.saveFarmLayout() === false) deps.debugLog?.('Trough layout rollback failed. Check farm data.','error');
       return { ok: false, message: 'Could not save trough refill.' };
     }
     deps.refreshTroughVisual?.(barnId, troughIndex);
@@ -230,13 +236,30 @@
     if (!barn) return { ok: false, message: 'Barn not found.' };
     const troughs = _ensureBarnTroughs(barn);
     const trough = troughs[troughIndex];
-    const itemKey = trough?.slots?.[slotIndex];
-    if (!itemKey) return { ok: false, message: 'That slot is empty.' };
-    trough.slots[slotIndex] = null;
-    deps.inventory[itemKey] = Math.min(window.InventoryStacks.MAX_TOTAL, (deps.inventory[itemKey] || 0) + 1);
-    deps.saveFarmLayout();
+    if (!trough) return { ok: false, message: 'No trough there.' };
+    const indices = slotIndex == null ? trough.slots.map((_, i) => i) : [slotIndex]; // Null means take all that fits, in slot order.
+    const previous = {}; // Original counts for rollback if the layout write fails.
+    const moved = [];
+    for (const index of indices) {
+      const key = trough.slots[index];
+      if (!key || (deps.inventory[key] || 0) >= window.InventoryStacks.MAX_TOTAL) continue;
+      if (!(key in previous)) previous[key] = deps.inventory[key];
+      deps.inventory[key] = (deps.inventory[key] || 0) + 1;
+      trough.slots[index] = null;
+      moved.push([index, key]);
+    }
+    if (!moved.length) return { ok: false, message: 'No fodder to take, or your bag is full.' };
+    const layoutSaved = deps.saveFarmLayout() !== false;
+    if (!layoutSaved || deps.saveMemberWorldData?.() === false) {
+      for (const [index, key] of moved) trough.slots[index] = key;
+      for (const [key, count] of Object.entries(previous)) {
+        if (count === undefined) delete deps.inventory[key]; else deps.inventory[key] = count;
+      }
+      if (layoutSaved && deps.saveFarmLayout() === false) deps.debugLog?.('Trough layout rollback failed. Check farm data.','error');
+      return { ok: false, message: 'Could not save trough withdrawal.' };
+    }
     deps.refreshTroughVisual?.(barnId, troughIndex);
-    return { ok: true, message: `Took 1 ${deps.ITEM_DEFS[itemKey]?.label || itemKey} from the trough.` };
+    return { ok: true, message: 'Took ' + moved.length + ' fodder from the trough.' };
   }
 
   // Re-homes a housed animal to a different trough within its own barn

@@ -169,6 +169,31 @@ assert.equal(takeBaby(0),false,'empty brood rejects replay');
 assert.equal(bag.fertileSkeeriEgg,2);
 assert.equal(readMember().livestockItemGenotypes.fertileSkeeriEgg.length,2);
 
+// Moving a selected inherited juvenile into shared storage must retain exactly
+// its bloodline, even when another character withdraws it later.
+windowStub.SCRATCHBONES_CONFIG = { game: { livestock: { itemKinds: { nelkBaby: 'nelk' } } } };
+windowStub.InventoryStacks = { genotypeKey: value => JSON.stringify(value) };
+const plain = value => JSON.parse(JSON.stringify(value));
+const originalGroups = api.groupsFor('nelkBaby', 2);
+const chosen = originalGroups[1].variant;
+let farmStock = {};
+function commitStock(next, expected) {
+  const meta = JSON.parse(storage.hobunjiSaveMeta);
+  api.captureStagedOffering(meta.worlds[0].members.c);
+  farmStock = plain(next);
+  storage.hobunjiSaveMeta = JSON.stringify(meta);
+  return true;
+}
+assert.equal(api.commitStorageTransfer('nelkBaby',1,'deposit',chosen,farmStock,{nelkBaby:1},()=>false),false);
+assert.deepStrictEqual(plain(api.groupsFor('nelkBaby',2)),plain(originalGroups),'failed save retains original lineage order');
+assert.equal(api.commitStorageTransfer('nelkBaby',1,'deposit',chosen,farmStock,{nelkBaby:1},commitStock),true);
+assert.deepStrictEqual(plain(api.storageGroups(farmStock,'nelkBaby')[0].genotype),plain(originalGroups[1].genotype));
+assert.equal(api.groupsFor('nelkBaby',1).length,1);
+api.reload();
+assert.equal(api.commitStorageTransfer('nelkBaby',1,'withdraw',chosen,farmStock,{nelkBaby:0},commitStock),true);
+assert.deepStrictEqual(plain(api.groupsFor('nelkBaby',2)),plain(originalGroups));
+assert.equal(api.storageGroups(farmStock,'nelkBaby').length,0);
+
 // The give-up timeout is honored too: a FarmAnimals that never shows up
 // stops retrying once INSTALL_RETRY_TIMEOUT_MS has elapsed.
 storage = {};

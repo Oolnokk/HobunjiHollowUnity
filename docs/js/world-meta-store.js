@@ -340,6 +340,7 @@
     loadStorage,
     saveStorage: (worldId, store) => writeField(worldId, 'storage', store),
     loadPendingSupplyOrders,
+    loadShippingStock(worldId) { try { return readWorldField(worldId, 'shippingStock') || null; } catch { return null; } },
     completeSeedSupplyOrder,
     completeAnimalSales, // Single-write settlement; preserve both the livestock and the credited wallet on interruption.
   });

@@ -29,7 +29,7 @@ assert.equal(open, 'obj_open_shipping', 'Shipping Box open action has the expect
 assert.equal(deposit, 'obj_deposit', 'Shipping Box quick-deposit action has the expected semantic id');
 assert.match(crates, /getButtons\(\)[\s\S]*action:\s*actions\.deposit[\s\S]*action:\s*actions\.open/, 'Shipping Box exposes quick deposit and open through ordinary world-object buttons');
 assert.match(crates, /action === actions\.legacyOpen \|\| action === actions\.open[\s\S]*ShippingPanel\?\.open\?\.\(\)/, 'ordinary Shipping Box open action enters ShippingPanel.open');
-assert.match(crates, /if \(action === actions\.deposit\)[\s\S]*bin\[item\.key\]/, 'ordinary Shipping Box deposit action performs the one-item quick deposit');
+assert.match(crates, /if \(action === actions\.deposit\)[\s\S]*worldObject\.depositItem\(item\.key, 1\)/, 'ordinary Shipping Box deposit action uses the shared quality-preserving one-item quick deposit');
 assert.doesNotMatch(bridge, /obj_open_shipping|obj_deposit/, 'Shipping Box does not need the pointer-only contextual-action exception list');
 
 // Menu discovery: ShippingPanel is a standards-based modal, so the universal

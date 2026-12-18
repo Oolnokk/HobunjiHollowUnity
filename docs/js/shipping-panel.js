@@ -87,7 +87,7 @@
   }
 
   function canShipKey(key) {
-    return getShipPrice(key) !== undefined;
+    return getShipPrice(key) !== undefined && !window.SCRATCHBONES_CONFIG?.game?.livestock?.itemKinds?.[key];
   }
 
   function selectShippingItem(side, key) {
@@ -131,14 +131,13 @@
       moved = shippingBoxObject.withdrawItem(key, qty);
       if (moved > 0) deps.showToast(`↩ ${panel.text.takeBackPrefix}${moved}× ${deps.ITEM_DEFS[key].label}`, true);
     }
-    if (moved < 1) return;
+    if (moved < 1) { deps.showToast('No items transferred. Check available stock, bag space and permissions.', false); return; }
     deps.clampInventoryStack(key);
     if (getShippingCount(shippingSelected.side, key) < 1) shippingSelected.key = null;
     shippingAmount = Number(panel.defaultAmount);
     deps.buildInventoryGrid();
     buildShippingTransferUI();
     deps.refreshItemScroll();
-    deps.saveMemberWorldData();
   }
 
   function renderShippingGrid(side) {
@@ -203,9 +202,10 @@
       ? window.AnimalHides.quote(key, shippingAmount, hideScope, getShipPrice(key), count, null,
         { pendingFirst: hideScope === 'shipping' ? shippingBoxObject?.getPendingSaleCountFor?.(key) || 0 : 0 })
       : null; // Quoting the selected units reflects rare coats and respects midnight cutoff order.
+    const gradeQuote = hideScope === 'shipping' ? shippingBoxObject?.foodQuote?.(key, shippingAmount) : null;
     setText('shipDetailValue', hidePrice?.ok
       ? `${saleValue(hidePrice.total)}g for ${shippingAmount} selected (mixed coat values)`
-      : (def && canShipKey(key) ? `${saleValue(getShipPrice(key))}${panel.text.valueEachSuffix}` : (def ? panel.text.notSellable : panel.emptyValue)));
+      : gradeQuote != null ? `${saleValue(gradeQuote)}g for ${shippingAmount} selected (quality included)` : (def && canShipKey(key) ? `${saleValue(getShipPrice(key))}${panel.text.valueEachSuffix}` : (def ? panel.text.notSellable : panel.emptyValue)));
     setText('shipDetailDesc', def ? `${def.desc}${blocked ? panel.text.blockedSuffix : ''}` : panel.text.detailEmpty);
     const tags = document.getElementById('shipDetailTags');
     if (tags) tags.innerHTML = def
@@ -295,7 +295,7 @@
     return keys.flatMap(key => {
       const count = Math.max(0, Number(deps.inventory[key]) || 0);
       const def = deps.ITEM_DEFS[key];
-      if (count < 1 || !def) return []; // Never run rarity/source pricing for unowned items.
+      if (count < 1 || !def || window.SCRATCHBONES_CONFIG?.game?.livestock?.itemKinds?.[key]) return []; // Never run rarity/source pricing for unowned items.
       const price = Number(getShipPrice(key));
       if (!Number.isFinite(price) || price < 0) return [];
       const hides = window.AnimalHides; // The provenance owner computes the mixed-price summary without sorting/cloning specimens.
@@ -308,7 +308,7 @@
   }
 
   function sellInventoryAtStore(key, quantity = 1, { refreshPack = true } = {}) {
-    if (!deps) return { moved: 0, earned: 0 };
+    if (!deps || window.SCRATCHBONES_CONFIG?.game?.livestock?.itemKinds?.[key]) return { moved: 0, earned: 0 };
     const started = storeNow(); // Used for transaction-phase diagnostics without changing persistence semantics.
     const available = Math.max(0, Number(deps.inventory[key]) || 0);
     const requested = quantity === storeCfg().stackQuantityToken ? available : Math.max(1, Math.floor(Number(quantity) || 1));

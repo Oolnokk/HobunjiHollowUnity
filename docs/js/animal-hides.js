@@ -169,6 +169,35 @@
     return taken;
   }
   function clearShipping() { shipping = Object.create(null); debug.lastAction = 'clear shipping'; }
+  function commitFarmStorage(key, amount, direction, packCount, store, next, commit) {
+    if (!isHide(key)) return commit(next, store);
+    const prior = (pack[key] || []).slice(); // Immutable recorded coats, in their original acquisition order.
+    const stored = (store.__animalHides?.[key] || []).slice(0, count(store[key]));
+    while (stored.length < count(store[key])) stored.push(null);
+    if (direction === 'deposit') {
+      const selected = consume(key, amount, 'pack', 1, packCount);
+      if (!selected.ok) return false;
+      stored.push(...selected.units);
+    } else {
+      const taken = stored.splice(0, amount).filter(Boolean);
+      if (taken.length) pack[key] = [...prior, ...taken];
+    }
+    next.__animalHides = { ...store.__animalHides };
+    if (stored.length) next.__animalHides[key] = stored; else delete next.__animalHides[key];
+    let saved = false;
+    try { saved = commit(next, store) === true; } catch (_) {}
+    if (!saved) { if (prior.length) pack[key] = prior; else delete pack[key]; }
+    debug.lastAction = saved ? 'farm storage ' + direction : 'farm storage rollback';
+    return saved;
+  }
+  function serializeShipping() { return clone(shipping) || {}; } // World-owned, not tied to the depositing member.
+  function restoreShipping(saved, contents = {}) {
+    shipping = Object.create(null);
+    for (const [key, list] of Object.entries(saved || {})) {
+      if (!isHide(key) || !Array.isArray(list)) continue;
+      shipping[key] = clone(list.slice(0, count(contents[key])).map(record => record?.itemKey === key ? record : null)) || [];
+    }
+  }
   function serialize() {
     const records = {}; // World-member save payload includes the Pack's exact remaining hides, not the Shipping Box's unsaved counts.
     for (const [key, list] of Object.entries(pack)) if (isHide(key) && list.length) records[key] = clone(list);
@@ -198,5 +227,5 @@
     const totals = state => Object.fromEntries(Object.entries(state).map(([key, list]) => [key, list.length]));
     return { ...debug, pack: totals(pack), shipping: totals(shipping), errors: debug.errors.slice(-8) };
   }
-  window.AnimalHides = Object.freeze({ isHide, makeRecord, recordFromCreature, groupsFor, packSaleSummary, quote, consume, transfer, clearShipping, serialize, restore, describe, getDebug });
+  window.AnimalHides = Object.freeze({ isHide, makeRecord, recordFromCreature, groupsFor, packSaleSummary, quote, consume, transfer, clearShipping, commitFarmStorage, serializeShipping, restoreShipping, serialize, restore, describe, getDebug });
 })();

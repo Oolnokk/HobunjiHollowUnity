@@ -33,9 +33,9 @@
     return waterMul * ditchMul * climateMul;
   }
 
-  function tickCropDay() {
+  function tickCropDay(waterAlreadySimulated = false) {
     const grid = deps.getGrid();
-    window.FarmProduction?.irrigate(grid, deps.getCalendar(), deps.RAIN_RATE, true); // Analytic irrigation handles sleep/day skips before crops evaluate their water.
+    if (!waterAlreadySimulated) window.FarmProduction?.irrigate(grid, deps.getCalendar(), deps.RAIN_RATE, true); // Analytic irrigation handles sleep/day skips before crops evaluate their water.
     const { minCol = 0, cols = deps.COLS, rows = deps.ROWS } = window.FarmExpansion?.bounds || {};
     for (let row = 0; row < rows; row++) {
       for (let col = minCol; col < cols; col++) {
@@ -43,7 +43,6 @@
         if (!tile) continue;
         if (!tile.crop) continue;
         const data = deps.cropData[tile.crop] || (window.CropVarieties?.ensure?.(tile.crop) && deps.cropData[tile.crop]);
-        if (!data) continue;
         if (!data) { tile.stress = 'unknown crop'; continue; } // Preserve the tile for recovery rather than crashing.
         const mul = cropGrowthMultiplier(tile, col, row);
         const ditchStress = data.needsAdjacentDitch && !hasAdjacentDitch(col, row) ? 'needs ditch' : '';
