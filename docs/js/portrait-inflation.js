@@ -312,7 +312,7 @@
       const gx = clamp(x, 0, w + 1), gy = clamp(y, 0, h + 1), x0 = Math.floor(gx), y0 = Math.floor(gy), x1 = Math.min(w + 1, x0 + 1), y1 = Math.min(h + 1, y0 + 1), a = gx - x0, b = gy - y0;
       return (arr[y0 * stride + x0] * (1 - a) + arr[y0 * stride + x1] * a) * (1 - b) + (arr[y1 * stride + x0] * (1 - a) + arr[y1 * stride + x1] * a) * b;
     };
-    const ow = tr ? tr.width : 0, oh = tr ? tr.height : 0, silTex = new Float32Array(BAKE * BAKE);
+    const ow = tr ? tr.width : 0, oh = tr ? tr.height : 0, silTex = new Float32Array(BAKE * BAKE), edge = state.flatDepth ? new Float32Array(BAKE * BAKE) : null;
     const hair = anyHair ? new Uint8Array(BAKE * BAKE) : null, own = anyHair ? new Float32Array(BAKE * BAKE) : null;
     for (let r = 0; r < BAKE; r++) for (let c = 0; c < BAKE; c++) {
       const x = (c + 0.5) / BAKE * w + 0.5, y = (1 - (r + 0.5) / BAKE) * h + 0.5; // Padded index space, y from the top of the picture.
@@ -324,10 +324,18 @@
       }
       const k = id * 4, sd = at(sil, x, y), row = [rows[k], rows[k + 1], rows[k + 2], rows[k + 3]], plat = rows.plateau[id], i = r * BAKE + c;
       silTex[i] = sd;
+      if (edge) edge[i] = depthFor(sd, 1e9, [1, 0, Math.max(1, row[2] / 4), 0], 1); // A short outline falloff alone, for the flat hem below.
       if (anyHair && rows.inherit[id]) { hair[i] = id; own[i] = depthFor(1e9, at(ink, x, y), row, plat); depth[i] = 0; } // Own shelf, on top of what it covers.
       else { if (hair) hair[i] = 0; depth[i] = depthFor(sd, at(under, x, y), row, plat); }
     }
     if (anyHair) inheritHair(depth, hair, own, rows, h);
+    // Flat hem (pants cuffs): flatDepth(x, y-from-top) -> {depth, mask}. Where mask is 1 the regular inflation is replaced by one
+    // constant thickness (sized by the owner, e.g. from the foot), still closed by the outline falloff so the front and rear
+    // never part: a deformation, not an opening. It eases back to the regular inflation as mask falls.
+    if (state.flatDepth) for (let r = 0; r < BAKE; r++) for (let c = 0; c < BAKE; c++) {
+      const m = state.flatDepth((c + 0.5) / BAKE, 1 - (r + 0.5) / BAKE), i = r * BAKE + c;
+      if (m && m.mask > 0) depth[i] += (m.depth * edge[i] - depth[i]) * Math.min(1, m.mask);
+    }
     for (let i = 0; i < BAKE * BAKE; i++) { const d = sign * depth[i]; depth[i] = d; out[i * 4] = half(d); out[i * 4 + 3] = one; }
     shadeInto(out, depth, state, silTex, h, w / h, ((found && found.flip) || state.side) ? -1 : 1, half);
     state.baked = out; state.depth = depth; state.fields = null;
@@ -363,7 +371,7 @@
     const map = material.map, image = map && map.image;
     const found = image ? traceOfMap(image) : null;
     const on = params.enabled && !!image && image.width > 0;
-    const key = on ? ['on', paramsRev, overrideRev, found ? found.entry.rev : -1, image.width + 'x' + image.height, state.card ? 1 : 0].join('|') : 'off';
+    const key = on ? ['on', paramsRev, overrideRev, found ? found.entry.rev : -1, image.width + 'x' + image.height, state.card ? 1 : 0, state.flatDepthRev || 0].join('|') : 'off';
     if (state.bakeKey === key && (!on || state.mapImage === image)) return state.texture;
     const t0 = performance.now();
     if (!on) { state.baked = new Uint16Array(BAKE * BAKE * 4); state.depth = null; state.texture.image.data.set(state.baked); }
@@ -433,10 +441,12 @@
   const GLSL = 'uniform sampler2D hobunjiInflateTex;';
   const FRAG_SHADE = '#ifdef USE_MAP\n\tdiffuseColor.rgb *= 1.0 + texture2D( hobunjiInflateTex, vMapUv ).g; // Inflation shading, baked (js/portrait-inflation.js).\n#endif\n';
   // Cards (animals) are double-sided; the inside of a dome shows through where the two halves part, so it is filled black.
+  // `inside` 1: back faces are the inside; -1: front faces are (a rear shell whose geometry winds toward the viewer of the front).
   const FRAG_INSIDE = '\tif ( ! gl_FrontFacing ) diffuseColor.rgb = vec3( 0.0 ); // Inflation seam fill.\n';
-  function injectFragment(source, card) {
+  const FRAG_INSIDE_FRONT = '\tif ( gl_FrontFacing ) diffuseColor.rgb = vec3( 0.0 ); // Inflation seam fill (rear shell).\n';
+  function injectFragment(source, inside) {
     const anchor = '#include <alphatest_fragment>';
-    return source && source.includes(anchor) ? 'uniform sampler2D hobunjiInflateTex;\n' + source.replace(anchor, FRAG_SHADE + (card ? FRAG_INSIDE : '') + anchor) : null;
+    return source && source.includes(anchor) ? 'uniform sampler2D hobunjiInflateTex;\n' + source.replace(anchor, FRAG_SHADE + (inside > 0 ? FRAG_INSIDE : inside < 0 ? FRAG_INSIDE_FRONT : '') + anchor) : null;
   }
 
   function injectVertex(source, early) {
@@ -465,12 +475,12 @@
       const owner = this, next = injectVertex(shader.vertexShader, state.early);
       if (!next) return;
       shader.vertexShader = next;
-      const frag = injectFragment(shader.fragmentShader, state.card);
+      const frag = injectFragment(shader.fragmentShader, state.inside);
       if (frag) shader.fragmentShader = frag;
       shader.uniforms.hobunjiInflateTex = { get value() { const s = stateByMaterial.get(owner); return s ? refresh(THREE, owner, s) : null; } };
     };
     const previousKey = material.customProgramCacheKey;
-    material.customProgramCacheKey = function inflationKey() { return 'hobunji-inflation5|' + (previousKey ? previousKey.call(this) : ''); };
+    material.customProgramCacheKey = function inflationKey() { return 'hobunji-inflation6|' + (state.inside || 0) + '|' + (previousKey ? previousKey.call(this) : ''); };
     const baseClone = material.clone; // Clones (fades, depth occluders) keep the patch and get their own state.
     if (typeof baseClone === 'function') material.clone = function inflationClone() {
       const copy = patchMaterial(THREE, baseClone.call(this), state), s = stateByMaterial.get(this);
@@ -493,22 +503,33 @@
         const { diffuseColor, vec3, vec4, float, frontFacing, select } = THREE.TSL;
         const shadeTex = ports.textureFromDrawn(({ material: m }) => { const s = stateOfDrawn(m); return s ? refresh(THREE, m, s) : null; });
         const lit = diffuseColor.rgb.mul(float(1).add(shadeTex.sample(ports.drawnMapUv()).level(0).g));
-        material.outputNode = vec4(state.card ? select(frontFacing, lit, vec3(0, 0, 0)) : lit, diffuseColor.a); // Cards: the inside of a dome is black.
+        const shown = state.inside > 0 ? select(frontFacing, lit, vec3(0, 0, 0)) : state.inside < 0 ? select(frontFacing, vec3(0, 0, 0), lit) : lit;
+        material.outputNode = vec4(shown, diffuseColor.a); // Cards (and pants shells): the inside is black.
       }
     }
     material.needsUpdate = true;
     return material;
   }
 
-  // One material (pants garment, animal card): opts {height, side, sign, early, defaultKind, defaultKey}.
+  // One material (pants garment, animal card): opts {height, side, sign, early, defaultKind, defaultKey, inside, flatDepth}.
+  // inside: 1/-1 fills back/front faces black (cards default to 1); flatDepth(x, yTop) -> {depth, mask}: a flat thickness, in the
+  // material's own units, eased in by mask (pants hems thickened to the foot).
   function attachMaterial(THREE, material, opts = {}) {
     if (!THREE?.DataTexture || !THREE.DataUtils || !material || !(Number(opts.height) > 0)) return false;
     const state = { side: opts.side ? 1 : 0, sign: opts.sign, early: !!opts.early, card: !!opts.card, defaultKind: opts.defaultKind || 'flat', defaultKey: opts.defaultKey || null,
+      inside: opts.inside != null ? Math.sign(Number(opts.inside) || 0) : (opts.card ? 1 : 0), flatDepth: typeof opts.flatDepth === 'function' ? opts.flatDepth : null, flatDepthRev: 0,
       height: Number(opts.height), texture: null, traceKey: -2, imgW: 0, imgH: 0, keys: [], kinds: [] };
     setState(material, state);
     patchMaterial(THREE, material, state);
     if (state.card && params.enabled && THREE.DoubleSide != null) material.side = THREE.DoubleSide; // Domes are double-sided so a gap between the halves shows the (black) inside, not the world behind.
     if (state.early) stats.garments++; else stats.cards++;
+    return true;
+  }
+  // Replaces a material's flat hem (see attachMaterial) and re-bakes it on its next draw.
+  function setFlatDepth(material, fn) {
+    const state = material && stateByMaterial.get(material);
+    if (!state) return false;
+    state.flatDepth = typeof fn === 'function' ? fn : null; state.flatDepthRev = (state.flatDepthRev || 0) + 1;
     return true;
   }
   function attach(THREE, mesh, dims = {}) {
@@ -543,7 +564,7 @@
 
   global.HobunjiPortraitInflation = Object.freeze({
     DEFAULTS, GLSL, attach, setParams, getParams: () => ({ ...params }), isEnabled: () => params.enabled, buildFields, depthFor,
-    offsetZ, addWorldOffset, stateKey, rowsFor, attachMaterial, planeSegments: () => (params.enabled ? 14 : 1), traceFor, noteTrace, setSpriteInflation, registerCosmeticJson, effective, isExpression,
+    offsetZ, addWorldOffset, stateKey, rowsFor, attachMaterial, setFlatDepth, planeSegments: () => (params.enabled ? 14 : 1), traceFor, noteTrace, setSpriteInflation, registerCosmeticJson, effective, isExpression,
     shapeFor, standardAdd: slot => STANDARD_ADD[slot] ?? 0, spriteSources: name => (spriteSources.get(name) || []).slice(), getSpriteInflation: key => { const o = key ? overrideFor(key) : null; return o ? { ...o } : null; }, stateOf: material => stateByMaterial.get(material) || null,
     debug: () => ({ ...params, ...stats, overrides: overrides.size }),
   });

@@ -213,3 +213,33 @@ console.log('portrait inflation: item data registration passed');
   assert.ok(Math.abs(withAdd[4] - (rows[0] + 0.05)) < 1e-6, 'additive is not multiplied ' + withAdd[4] + ' ' + rows[0]);
   console.log('portrait inflation: animal card multiplier passed');
 }
+
+// Pants hems: flatDepth replaces the inflation with one constant thickness near the cuff, still closed at the outline.
+{
+  const c5 = { console, performance, URLSearchParams, Math, Float32Array, Uint8Array, Uint16Array, Int32Array, Uint8ClampedArray, WeakMap, WeakSet, Map, Set, Number, JSON, String, Array, Object, Error, Promise };
+  c5.globalThis = c5; c5.window = c5; vm.createContext(c5);
+  vm.runInContext(fs.readFileSync(__dirname + '/../docs/js/portrait-inflation.js', 'utf8'), c5);
+  const Q = c5.HobunjiPortraitInflation;
+  class DataTexture { constructor(data, w, h) { this.image = { data, width: w, height: h }; } dispose() {} }
+  const THREE = { DataTexture, RGBAFormat: 1, HalfFloatType: 2, LinearFilter: 4, ClampToEdgeWrapping: 6, DataUtils: { toHalfFloat: v => v } };
+  const W = 128, H = 128, rgba = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = y * W + x, on = x >= 24 && x < 104 && y >= 8 && y < 120; rgba[i * 4] = rgba[i * 4 + 1] = rgba[i * 4 + 2] = 200; rgba[i * 4 + 3] = on ? 255 : 0; }
+  const canvas = { width: W, height: H, getContext: () => ({ getImageData: () => ({ data: rgba }) }) };
+  const make = sign => ({ map: { image: canvas, matrixAutoUpdate: false, matrix: { elements: [1, 0, 0, 0, 1, 0, 0, 0, 1] } }, onBeforeCompile() {}, customProgramCacheKey() { return ''; } });
+  const hem = (x, y) => ({ depth: 0.3, mask: y > 0.8 ? 1 : 0 }); // Image y from the top: the bottom fifth is the hem.
+  Q.setParams({ enabled: true });
+  const front = make(), rear = make();
+  Q.attachMaterial(THREE, front, { height: 1, early: true, defaultKind: 'inflate', defaultKey: 'pants', flatDepth: hem });
+  Q.attachMaterial(THREE, rear, { height: 1, early: true, defaultKind: 'inflate', defaultKey: 'pants', sign: -1, inside: -1, flatDepth: hem });
+  const at = (m, x, yTop) => { const shader = { vertexShader: '#include <begin_vertex>', fragmentShader: '#include <alphatest_fragment>', uniforms: {} }; m.onBeforeCompile(shader); void shader.uniforms.hobunjiInflateTex.value;
+    const d = Q.stateOf(m).depth, c = Math.floor(x * 128), r = Math.floor((1 - yTop) * 128); return d[r * 128 + c]; };
+  const flatMid = at(front, 0.5, 0.86), flatSide = at(front, 0.33, 0.86), above = at(front, 0.5, 0.5), outside = at(front, 0.1, 0.86);
+  assert.ok(Math.abs(flatMid - 0.3) < 0.01 && Math.abs(flatSide - 0.3) < 0.03, 'the hem is flat at the given thickness: ' + flatMid + ', ' + flatSide);
+  assert.ok(outside < 0.01, 'and still closed at the outline (no gap between the shells): ' + outside);
+  assert.ok(Math.abs(above - 0.3) > 0.01, 'above the hem the regular inflation is untouched: ' + above);
+  assert.ok(Math.abs(at(rear, 0.5, 0.86) + 0.3) < 0.01, 'the rear shell mirrors it toward -z');
+  const shader = { vertexShader: '#include <begin_vertex>', fragmentShader: '#include <alphatest_fragment>', uniforms: {} }; rear.onBeforeCompile(shader);
+  assert.ok(/if \( gl_FrontFacing \) diffuseColor/.test(shader.fragmentShader), 'inside -1 blackens front faces of the rear shell');
+  assert.ok(Q.setFlatDepth(front, null) && !Q.stateOf(front).flatDepth, 'setFlatDepth clears it');
+  console.log('portrait inflation: flat pants hem passed');
+}

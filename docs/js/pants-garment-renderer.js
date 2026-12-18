@@ -15,6 +15,7 @@
 
   if (global.PantsGarmentRenderer) return;
 
+  const CUFF_CORE = 0.03, CUFF_FADE = 0.12; // Inflated pants: where a leg opening is fully opened to the ankle, and where that eases out.
   const HOOP_CORE = 0.03, HOOP_FADE = 0.07; // Distance (garment units) around an ankle spline that is fully rigid, and where that fades out.
   const DEFAULT_SEGMENTS = 24; // Standalone full-grid fallback: 576 triangles per leg, near the default player portrait's 616.
   const PANTS_REST_PLANE_Z = 0; // Garment rest art shares the portrait plane, rather than protruding through its front pixels.
@@ -578,6 +579,33 @@
     return Number.isFinite(front) ? Math.max(0, Math.min(0.3, front - PANTS_REST_PLANE_Z + 0.01)) : 0;
   }
 
+  // Portrait inflation (js/portrait-inflation.js): how far each ankle reaches in front of and behind the garment's rest plane
+  // (avatar-local z), from the top third of each foot model. The inflated hems flatten to that thickness so they meet the foot.
+  function ankleDepths(THREE, model, feet) {
+    model.updateMatrixWorld?.(true);
+    const out = {}, p = new THREE.Vector3();
+    for (const foot of feet) {
+      foot.updateWorldMatrix?.(true, true);
+      const pts = [];
+      foot.traverse?.(node => {
+        const pos = node.isMesh && node.geometry?.attributes?.position;
+        if (!pos) return;
+        const step = Math.max(1, Math.floor(pos.count / 600)); // A sample of the vertices is plenty for a bounding cross-section.
+        for (let i = 0; i < pos.count; i += step) { p.fromBufferAttribute(pos, i).applyMatrix4(node.matrixWorld); model.worldToLocal(p); pts.push(p.x, p.y, p.z); }
+      });
+      if (pts.length < 9) continue;
+      let y0 = Infinity, y1 = -Infinity;
+      for (let i = 1; i < pts.length; i += 3) { y0 = Math.min(y0, pts[i]); y1 = Math.max(y1, pts[i]); }
+      const cut = y1 - (y1 - y0) / 3;
+      let z0 = Infinity, z1 = -Infinity;
+      for (let i = 0; i < pts.length; i += 3) if (pts[i + 1] >= cut) { z0 = Math.min(z0, pts[i + 2]); z1 = Math.max(z1, pts[i + 2]); }
+      if (!Number.isFinite(z0)) continue;
+      const pad = 0.1 * (z1 - z0); // A little room so the cuff surrounds the ankle rather than grazing it.
+      out[foot.name === 'left_foot' ? 'left' : 'right'] = { front: Math.max(0, z1 + pad - PANTS_REST_PLANE_Z), rear: Math.max(0, PANTS_REST_PLANE_Z - z0 + pad) };
+    }
+    return out;
+  }
+
   // A cached homogeneous neck sample stores two weighted rest points (neck and head-scale child).
   // Apply the rotation-only matrix difference, leaving leg animation and the authored spine shift intact.
   function weightedNeckDelta(samples, offset, matrices, axis) {
@@ -1001,11 +1029,12 @@
 
     const depthBiasLimits=new Map(); // Paired close-contact animations may limit the feet-behind-pants cosmetic push.
     let appliedFootDepthBias=0; // Report the current drawing-only foot offset in mobile diagnostics.
+    const inflated=()=>globalThis.HobunjiPortraitInflation?.isEnabled?.()===true; // Inflated pants are thick enough to meet the feet: no foot masking.
     const applyFootDepthBias=()=>{
-      let bias=handle.depthBiasBase||0; // Restores normal pants coverage automatically when animation scopes release.
+      let bias=inflated()?0:(handle.depthBiasBase||0); // Restores normal pants coverage automatically when animation scopes release.
       for(const value of depthBiasLimits.values())bias=Math.min(bias,value);
       appliedFootDepthBias=bias;
-      handle.footOcclusionSuspended=depthBiasLimits.size>0 && bias===0; // Honor exact-contact animation scopes.
+      handle.footOcclusionSuspended=inflated() || (depthBiasLimits.size>0 && bias===0); // Honor exact-contact animation scopes.
       handle.maskUniforms.uPantsDepthBias.value=bias;
       legHandle.setFootDepthPush?.(bias); // Do not move the garment or the physical foot placement.
     };
@@ -1018,9 +1047,50 @@
       return true;
     };
     handle.getFootDepthBiasDebug=()=>({base:handle.depthBiasBase||0,applied:appliedFootDepthBias,anatomyRevision:legHandle.anatomyRevision?.() ?? null,openingWidthScale:handle.openingWidthScale,beltFitKind:handle.beltFit?.kind,beltWidthScale:handle.beltFit?.a,beltHorizontalShear:handle.beltFit?.c,torsoAlphaFit:handle.torsoAlphaFit,measuredFit:handle.measuredFit,invalidPoseFrames:handle.invalidPoseFrames,invalidRestSamples:handle.invalidRestSamples,invalidWaistSamples:handle.invalidWaistSamples,invalidCuffSamples:handle.invalidCuffSamples,scopes:[...depthBiasLimits.keys()],footOcclusion:handle.footOcclusion||null}); // Diagnostic snapshot on mobile.
+    // Inflated pants (js/portrait-inflation.js) are two shells over the same skinned grid: the front pushed toward +z, the rear
+    // toward -z, meeting at the outline. Near each leg opening (the cuff's vertices) both shells go flat at the ankle's own
+    // thickness, measured from that leg's foot model, so the hem thickens to meet the foot (still closed at the outline: no gap).
+    let ankles = null, winding = 0;
+    const cuffFloor = rear => {
+      ankles ||= ankleDepths(THREE, avatarGroup, feet);
+      const openings = LEG_SIDES.map(side => ({ side, line: garment.legOpenings?.[side] })).filter(o => Array.isArray(o.line) && o.line.length > 1 && ankles[o.side]);
+      if (!openings.length) return null;
+      const smooth = (e0, e1, x) => { const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+      return (u, v) => {
+        let best = null;
+        for (const { side, line } of openings) {
+          let d = Infinity;
+          for (let k = 0; k + 1 < line.length; k++) {
+            const a = line[k], b = line[k + 1], abx = b.x - a.x, aby = b.y - a.y, len2 = abx * abx + aby * aby;
+            const t = len2 > 1e-12 ? Math.max(0, Math.min(1, ((u - a.x) * abx + (v - a.y) * aby) / len2)) : 0;
+            d = Math.min(d, Math.hypot(u - (a.x + abx * t), v - (a.y + aby * t)));
+          }
+          const mask = 1 - smooth(CUFF_CORE, CUFF_FADE, d);
+          if (mask > 0 && (!best || mask > best.mask)) best = { mask, depth: rear ? ankles[side].rear : ankles[side].front };
+        }
+        return best;
+      };
+    };
+    const geometryWinding = () => { // +1 when the grid's front faces look toward +z (the front of the avatar).
+      if (winding) return winding;
+      const index = handle.geometry.index?.array, pos = handle.geometry.attributes.position.array;
+      let sum = 0;
+      for (let t = 0; index && t + 2 < Math.min(index.length, 3000); t += 3) {
+        const a = index[t] * 3, b = index[t + 1] * 3, c = index[t + 2] * 3;
+        sum += (pos[b] - pos[a]) * (pos[c + 1] - pos[a + 1]) - (pos[b + 1] - pos[a + 1]) * (pos[c] - pos[a]);
+      }
+      return (winding = sum < 0 ? -1 : 1);
+    };
     const createMesh = canvas => {
       const surface = global.HobunjiSpritePngSurface;
       const texture = surface?.makeCanvasTexture ? surface.makeCanvasTexture(THREE, canvas, `${name}-pants`) : new THREE.CanvasTexture(canvas);
+      const inflation = global.HobunjiPortraitInflation?.isEnabled?.() ? global.HobunjiPortraitInflation : null;
+      const material = makePantsMaterial(texture, false, inflation);
+      const rearMaterial = inflation ? makePantsMaterial(texture, true, inflation) : null;
+      return { texture, material, rearMaterial };
+    };
+    const makePantsMaterial = (texture, rear, inflation) => {
+      const surface = global.HobunjiSpritePngSurface;
       // Pants and the portrait share the exact rest plane. Favor the portrait on coplanar pixels
       // from EITHER camera direction; a negative polygon offset (and the old +0.012 local depth)
       // previously forced the garment in front of opaque portrait art. Animated legs still use
@@ -1044,8 +1114,10 @@
         return 'pantsOverlayMaskSpineGpuSkin|' + (previousCacheKey?.call(this) || '');
       };
       installPantsNodePort(material, handle.maskUniforms);
-      global.HobunjiPortraitInflation?.attachMaterial(THREE, material, { height: dims.height, early: true, defaultKind: 'inflate', defaultKey: 'pants' }); // Clothing-like: per-sprite settings under the sprite name 'pants' (js/portrait-inflation.js).
-      return { texture, material };
+      // Clothing-like: per-sprite settings under the sprite name 'pants' (js/portrait-inflation.js). Off: inert.
+      global.HobunjiPortraitInflation?.attachMaterial(THREE, material, inflation ? { height: dims.height, early: true, defaultKind: 'inflate', defaultKey: 'pants',
+        sign: rear ? -1 : 1, inside: (rear ? -1 : 1) * geometryWinding(), flatDepth: cuffFloor(rear) } : { height: dims.height, early: true, defaultKind: 'inflate', defaultKey: 'pants' });
+      return material;
     };
 
     handle.setAppearance = async next => {
@@ -1058,7 +1130,7 @@
         if (handle.appearance.cut === 'underwear') canvas = cutUnderwearCanvas(canvas, garment); // Default cream underwear: thigh-only.
       } catch (error) { console.warn('[PantsGarmentRenderer] could not render garment art', error); return false; }
       if (handle.disposed || token !== handle.renderToken) return false;
-      const { texture, material } = createMesh(canvas);
+      const { texture, material, rearMaterial } = createMesh(canvas);
       updateGarmentAlphaDrawRange(THREE, handle, canvas, texture); // Once per appearance, not per stamp or frame.
       if (!handle.mesh) {
         const mesh = new THREE.Mesh(handle.geometry, material);
@@ -1080,12 +1152,30 @@
         handle.texture?.dispose?.();
         handle.mesh.material = material;
       }
+      if (rearMaterial && !handle.rearMesh) { // The rear shell: same grid, same compositor tags, its own material.
+        const rearMesh = new THREE.Mesh(handle.geometry, rearMaterial);
+        rearMesh.name = `${MESH_NAME}Rear`;
+        rearMesh.renderOrder = handle.mesh.renderOrder;
+        rearMesh.frustumCulled = false;
+        Object.assign(rearMesh.userData, handle.mesh.userData);
+        avatarGroup.add(rearMesh);
+        if (!global.HeldObjectRenderOrder?.markWaterOccludedMesh?.(rearMesh)) rearMesh.userData.hobunjiWaterOccludedBySurface = true;
+        handle.rearMesh = rearMesh;
+        if (handle.portraitPriority) handle.restoreRearPriorityColor = installPortraitPriorityColor(rearMesh);
+      } else if (handle.rearMesh) {
+        handle.restoreRearPriorityColor?.();
+        handle.rearMaterial?.dispose?.();
+        if (rearMaterial) handle.rearMesh.material = rearMaterial;
+        else { handle.rearMesh.parent?.remove?.(handle.rearMesh); handle.rearMesh = null; handle.restoreRearPriorityColor = null; }
+      }
+      handle.rearMaterial = rearMaterial;
       if (handle.portraitPriority && !handle.restorePriorityColor) handle.restorePriorityColor = installPortraitPriorityColor(handle.mesh);
       handle.restorePriorityColor?.(); // Safe across asynchronous material swaps.
       handle.texture = texture;
       handle.material = material;
       handle.ready = true;
-      legHandle.setPantsFootOcclusion?.(handle); // Bind the ready garment to its own rig.
+      applyFootDepthBias(); // Inflation may have turned the foot push off since the garment was built.
+      legHandle.setPantsFootOcclusion?.(rearMaterial ? null : handle, rearMaterial ? handle : undefined); // Inflated pants are a tube the feet attach to: no foot mask.
       return true;
     };
 
@@ -1520,6 +1610,9 @@
       handles.delete(handle);
       if (legHandle.pants === handle) { legHandle.pants = null; legHandle.setFootDepthPush?.(0); } // Removing the garment also removes its render-only foot displacement.
       handle.mesh?.parent?.remove?.(handle.mesh);
+      handle.restoreRearPriorityColor?.();
+      handle.rearMesh?.parent?.remove?.(handle.rearMesh);
+      handle.rearMaterial?.dispose?.();
       handle.geometry?.dispose?.();
       handle.material?.dispose?.();
       handle.texture?.dispose?.();

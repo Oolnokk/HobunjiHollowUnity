@@ -440,3 +440,21 @@ hair section has side-hair and beard offsets, and **Build diff** writes every pi
 cosmetic JSON it came from (`HobunjiPortraitInflation.spriteSources(name)`, recorded when portrait-utils.js registers each
 file) as a layer- or part-level `inflation` line, keeping only what differs from the item or slot standard, and prints a
 unified diff against the file on disk. Pieces with no cosmetic file (body sprites, the pants garment) are listed instead.
+
+### 6k. Pants: both directions, no foot mask, hems thickened to the foot (2026-12-18)
+
+Only while inflation is on (`?portraitInflation=1`); with it off the pants draw exactly as before (one double-sided mesh,
+foot stencil mask, foot depth push).
+
+- **Both directions.** `pants-garment-renderer.js` draws two meshes over the one skinned grid: `PantsGarmentMesh` inflated
+  toward +z and `PantsGarmentMeshRear` toward −z (`attachMaterial(..., {sign: -1})`), with the same compositor tags. Both use
+  the pants' 20% standard additive. They meet at the outline: no separation, just deformation.
+- **No foot masking.** `applyFootDepthBias` gives 0 (no foot depth push), `footOcclusionSuspended` is true, and the garment is
+  not bound with `setPantsFootOcclusion`. The feet draw by plain depth.
+- **Hems thickened to the foot.** `attachMaterial`'s `flatDepth(x, yTop) -> {depth, mask}`: near each leg-opening spline
+  (`CUFF_CORE` .03 fully, easing out by `CUFF_FADE` .12, the same garment units as the ankle hoop) the regular inflation is
+  replaced by one constant thickness, still closed by a short outline falloff (a quarter of the usual) so front and rear never
+  part. The thickness is measured per leg from the top third of that foot model (`ankleDepths`: its z reach in front of and
+  behind the rest plane, plus 10%), so it resizes with the foot geometry. `setFlatDepth(material, fn)` swaps it later.
+- `inside: ±1` (generalising the cards' black back faces) is set on the pants shells too, oriented from the grid's winding,
+  so any place the shells do part shows black, not the world.
