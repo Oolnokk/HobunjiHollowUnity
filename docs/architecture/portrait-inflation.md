@@ -588,3 +588,18 @@ Hoods (simple mode): trace role `hood` (hood and hood-back layers, and the beard
 authored additive (20%) and stack like the overwear, on the overwear where it lies under them and on the flat body elsewhere. They
 go on the inflating plane in the two-plane capture (the rear hood trim, drawn under the body, stays on the base). Where a hood
 meets overwear, both sides blend into each other over the hair blend distance (`blendSeam`, `params.hairBlend`), with no step.
+
+Pauldrons on a plane of their own (lab game depth, 2026-12-18): `OWN_PLANES = ['pauldron']` in the lab's `overwear-inflation.js`.
+Each inflating plane's picture is its own slices in draw order, erased by every later slice of any other plane. So each pixel
+shows on exactly one plane: base, garment, then pauldron, each one gap further forward (`gap * (k + 1)`).
+The bake has two picture flags for this:
+- `image.hobunjiInflationHide = ['pauldron']` on the garment plane. Hidden roles take no amount of their own and are layered, so
+  the garment plane carries the overwear surface on under a pauldron (out of sight) and doesn't dip toward its hole. Its fields
+  are measured from `hobunjiInflationMeasure`, the garment picture with the pauldrons painted in.
+- `image.hobunjiInflationOwnPlane = true` on the pauldron plane. The solo pieces ignore the picture edge (no drop there) and only
+  close smoothly at the avatar outline (`hobunjiInflationOutline`).
+
+Narrow hood cells (simple mode): the hood's falloff is capped per texel at the half-width of its cell, `min(distance to the
+outline, distance to the holes)`. `cellHalfWidth` propagates the ridge value down each texel's steepest-ascent path, so a thin band
+of hood around the far side of the opening rises over its own width instead of a falloff tuned for the broad hood. A 10 px band
+reaches about 90% of the broad hood's height; without the cap it reached about 7%.

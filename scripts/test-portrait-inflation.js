@@ -388,6 +388,40 @@ console.log('portrait inflation: item data registration passed');
     Q.setParams({ hairBlend: 0 });
     assert.ok(Math.abs(depthAt(60, 32) - wearLvl) < 0.004 && Math.abs(depthAt(68, 32)) < 0.002, 'hairBlend 0: a hard step');
     Q.setParams({ hairBlend: 10 });
+    { // Hoods: a narrow band of the cell (10 px wide strip) rises nearly as high as a broad part, instead of staying low under the
+      // long falloff.
+      const hp = new Uint8ClampedArray(N * N * 4), hOwner = new Int32Array(N * N), hCover = [new Uint32Array(N * N / 32)];
+      for (let y = 4; y < 124; y++) for (let x = 4; x < 124; x++) {
+        if (!(x < 14 || x >= 40)) continue;
+        const i = y * N + x; hp[i * 4] = hp[i * 4 + 1] = hp[i * 4 + 2] = 200; hp[i * 4 + 3] = 255; hOwner[i] = 1; hCover[0][i >> 5] |= 1 << (i & 31);
+      }
+      const himg = { width: N, height: N, getContext: () => ({ getImageData: () => ({ data: hp }) }) };
+      Q.noteTrace(himg, { width: N, height: N, keys: ['hoodband_x.png'], kinds: ['inflate'], roles: ['hood'], owner: hOwner, cover: hCover, coverSize: N, species: 'testkin', ready: true }); himg.hobunjiTraceSource = himg;
+      Q.setSpriteInflation('hoodband_x', { add: 0.2 });
+      const hm = { map: { image: himg, userData: {}, matrixAutoUpdate: false, matrix: { elements: [1, 0, 0, 0, 1, 0, 0, 0, 1] } }, onBeforeCompile() {}, customProgramCacheKey() { return ''; } };
+      Q.attachMaterial(THREE, hm, { height: 1, side: 0, sign: 1 });
+      const hAt = (x, yTop) => { const sh = { vertexShader: '#include <skinning_vertex>', fragmentShader: '#include <alphatest_fragment>', uniforms: {} }; hm.onBeforeCompile(sh); void sh.uniforms.hobunjiInflateTex.value; return Q.stateOf(hm).depth[(N - 1 - yTop) * N + x]; };
+      const band = hAt(9, 64), broad = hAt(82, 64);
+      assert.ok(band > 0.75 * broad && broad > 0.04, 'a narrow hood band reaches nearly the hood\'s height: ' + band.toFixed(4) + ' vs ' + broad.toFixed(4));
+    }
+    { // Pauldrons on a plane of their own: on the garment plane (pauldron hidden, measured with it) the overwear carries on under the
+      // pauldron instead of dipping toward its hole; on the pauldron's plane the pauldron keeps its height out to its edge.
+      trace.roles = ['torso', 'overwear', 'pauldron']; Q.noteTrace(img, trace);
+      const gp = new Uint8ClampedArray(px); for (let i = 0; i < N * N; i++) if (Math.floor(i / N) < 64) gp[i * 4 + 3] = 0; // Garment plane: pauldron cut out.
+      const pp = new Uint8ClampedArray(px); for (let i = 0; i < N * N; i++) if (Math.floor(i / N) >= 64) pp[i * 4 + 3] = 0; // Pauldron plane: only it.
+      const mk = (data, extra) => { const im = Object.assign({ width: N, height: N, getContext: () => ({ getImageData: () => ({ data }) }) }, extra); im.hobunjiTraceSource = img; return im; };
+      const whole = { width: N, height: N, pixels: px };
+      c5.document = { createElement: () => ({ width: 0, height: 0, getContext: () => ({ drawImage(src) { this.src = src; }, getImageData() { return { data: this.src.pixels }; } }) }) };
+      const gImg = mk(gp, { hobunjiInflationHide: ['pauldron'], hobunjiInflationMeasure: whole, hobunjiInflationOutline: whole });
+      const pImg = mk(pp, { hobunjiInflationOwnPlane: true, hobunjiInflationOutline: whole });
+      const matOf = im => { const m = { map: { image: im, userData: {}, matrixAutoUpdate: false, matrix: { elements: [1, 0, 0, 0, 1, 0, 0, 0, 1] } }, onBeforeCompile() {}, customProgramCacheKey() { return ''; } }; Q.attachMaterial(THREE, m, { height: 1, side: 0, sign: 1 }); return m; };
+      const gm = matOf(gImg), pm2 = matOf(pImg);
+      const at2 = (m, x, yTop) => { const sh = { vertexShader: '#include <skinning_vertex>', fragmentShader: '#include <alphatest_fragment>', uniforms: {} }; m.onBeforeCompile(sh); void sh.uniforms.hobunjiInflateTex.value; return Q.stateOf(m).depth[(N - 1 - yTop) * N + x]; };
+      assert.ok(Math.abs(at2(gm, 32, 66) - wearLvl) < 0.004, 'garment plane: the overwear next to the pauldron keeps its height: ' + at2(gm, 32, 66).toFixed(4));
+      assert.ok(Math.abs(at2(gm, 32, 40) - wearLvl) < 0.006, 'and carries on under it (out of sight): ' + at2(gm, 32, 40).toFixed(4));
+      assert.ok(Math.abs(at2(pm2, 32, 63) - soloLvl) < 0.002 && at2(pm2, 32, 5) < 0.5 * soloLvl, 'pauldron plane: a cliff at its edge, smooth at the avatar outline: ' + at2(pm2, 32, 63).toFixed(4) + ', ' + at2(pm2, 32, 5).toFixed(4));
+      delete c5.document;
+    }
     Q.setParams({ mode: 'full' }); trace.roles = ['torso', null, null]; Q.noteTrace(img, trace);
     assert.ok(Math.abs(depthAt(96, 96) - 0.12) > 0.05 || depthAt(96, 96) > 0.05, 'back to full: the torso dome returns');
     console.log('portrait inflation: simple mode inflates only overwear and pauldrons passed');

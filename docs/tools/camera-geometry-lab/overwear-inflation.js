@@ -144,6 +144,7 @@
 
   const FLAT = {scale: 0, seam: 1, falloff: 1}; // A flat sprite keeps only the base gap.
   const SEAM_LUMA = 56; // Rec.709 luma below which an opaque pixel counts as black outline ink.
+  const OWN_PLANES = ['pauldron']; // Game depth: pieces on a plane of their own, in front of the garment plane, in this order.
 
   // planes: the compositor's ordered two-plane capture (split.slices): pauldrons, beards and side hair go on the inflating plane
   // with the overwear.
@@ -165,26 +166,43 @@
     // garment pixels covered by these higher layers, rather than bulging them.
     // With split.slices (ordered two-plane capture) the inflating plane holds only the garment slices (overwear, pauldrons, masks, beards,
     // side hair) and the base plane everything else: in draw order, a garment slice is painted on, a base slice erases what it covers.
+    // Game depth: pauldrons get a plane of their own in front of the garment's (OWN_PLANES). Every inflating plane's picture is its own
+    // slices in draw order, erased by every later slice of any other plane, so each pixel shows on exactly one inflating plane (the
+    // overwear under a pauldron is not kept behind it). The base plane stays whole behind them all. Lab depth folds them into the garment.
+    const planeOf = p => p === 'base' || gameDepth && OWN_PLANES.includes(p) ? p : 'garment';
     const slices = Array.isArray(split.slices) ? split.slices : [{plane: 'base', canvas: split.above}];
+    const ordered = [{plane: 'garment', canvas: split.garment}, ...slices].map(slice => ({plane: planeOf(slice.plane), canvas: slice.canvas}));
     const base = api.makeVariantCanvas(split.below), baseCtx = base.getContext('2d');
-    const garment = api.makeVariantCanvas(split.garment);
-    const ctx = garment.getContext('2d');
-    for (const slice of slices) {
-      if (slice.plane === 'base') baseCtx.drawImage(slice.canvas, 0, 0);
-      ctx.globalCompositeOperation = slice.plane === 'base' ? 'destination-out' : 'source-over';
-      ctx.drawImage(slice.canvas, 0, 0);
-    }
-    ctx.globalCompositeOperation = 'source-over';
+    for (const slice of ordered) if (slice.plane === 'base') baseCtx.drawImage(slice.canvas, 0, 0);
+    const planeArt = (plane, also = []) => { // also: other planes painted in as well (the garment plane's measure includes the pauldrons).
+      const art = api.makeVariantCanvas(split.garment), ctx = art.getContext('2d');
+      ctx.clearRect(0, 0, art.width, art.height);
+      for (const slice of ordered) {
+        ctx.globalCompositeOperation = slice.plane === plane || also.includes(slice.plane) ? 'source-over' : 'destination-out';
+        ctx.drawImage(slice.canvas, 0, 0);
+      }
+      ctx.globalCompositeOperation = 'source-over';
+      return rear ? api.makeVariantCanvas(art, {flipX:true}) : art;
+    };
     const baseArt = rear ? api.makeVariantCanvas(base, {flipX:true}) : base;
-    const garmentArt = rear ? api.makeVariantCanvas(garment, {flipX:true}) : garment;
+    const garmentArt = planeArt('garment');
+    const ownArts = gameDepth ? OWN_PLANES.map(plane => planeArt(plane)) : [];
     if (gameDepth) { // The game module (js/portrait-inflation.js) shapes the garment plane from the piece trace; the base plane never rises.
       baseArt.hobunjiInflationFlat = true;
       // The whole avatar, for where pauldrons and masks meet their own sprite on the other face (smooth there, sheer elsewhere).
       const whole = api.makeVariantCanvas(split.below), wctx = whole.getContext('2d');
       for (const c of [split.garment, ...slices.map(slice => slice.canvas)]) wctx.drawImage(c, 0, 0);
-      garmentArt.hobunjiInflationOutline = rear ? api.makeVariantCanvas(whole, {flipX:true}) : whole;
-      const source = garmentArt.hobunjiTraceSource; // makeVariantCanvas points the (mirrored) garment at its unmirrored source.
-      if (source && split.trace?.ready) global.HobunjiPortraitInflation?.noteTrace?.(source, split.trace);
+      const outline = rear ? api.makeVariantCanvas(whole, {flipX:true}) : whole;
+      if (ownArts.length) { // The garment plane carries on under the pauldrons (out of sight) instead of dipping toward their holes.
+        garmentArt.hobunjiInflationMeasure = planeArt('garment', OWN_PLANES);
+        garmentArt.hobunjiInflationHide = OWN_PLANES.slice();
+        for (const art of ownArts) art.hobunjiInflationOwnPlane = true;
+      }
+      for (const art of [garmentArt, ...ownArts]) {
+        art.hobunjiInflationOutline = outline;
+        const source = art.hobunjiTraceSource; // makeVariantCanvas points a (mirrored) picture at its unmirrored source.
+        if (source && split.trace?.ready) global.HobunjiPortraitInflation?.noteTrace?.(source, split.trace);
+      }
     }
     const pixels = garmentArt.getContext('2d').getImageData(0, 0, garmentArt.width, garmentArt.height);
     // Both fields are baked once per outfit so toggling quilt mode is free.
@@ -205,6 +223,7 @@
     return {
       base: api.makePortraitTexture(THREE, baseArt, name + '_base', face),
       garment: api.makePortraitTexture(THREE, garmentArt, name + '_garment', face),
+      own: ownArts.map((art, k) => api.makePortraitTexture(THREE, art, name + '_' + OWN_PLANES[k], face)),
       field, quilt, regions,
     };
   }
@@ -231,6 +250,7 @@
     }};
     const modeOf = key => overrides.get(key)?.mode || defaultMode.get(key) || 'inflate';
     const faces = [], materials = []; // Owned textures/materials; never dispose the shared skeleton.
+    const ownMeshes = []; // Game depth: one mesh per OWN_PLANES entry.
     let mesh = null, geometry = null, lastSourceGeometry = null, lastShape = null, active = false, disposed = false;
     let weights = null, inkWeights = null, vertSprite = null, rev = 0, overrides = new Map(), spriteOv = [], bridged = 0, peak = [0, 0], hasGarment = false; // Bind-space samples and measured peak depths for the live readout.
 
@@ -241,8 +261,9 @@
       for (let i = 0; i < originals.length; i++) source.material[i].map = originals[i];
       mesh?.removeFromParent();
       geometry?.dispose();
+      for (const extra of ownMeshes) {extra.removeFromParent(); extra.geometry.dispose();}
       for (const material of materials) material.dispose();
-      for (const face of faces) {face.base.dispose(); face.garment.dispose();}
+      for (const face of faces) {face.base.dispose(); face.garment.dispose(); for (const t of face.own || []) t.dispose();}
     }
 
     function rebuildGeometry() {
@@ -379,12 +400,15 @@
       return (grid[y0 * n + x0] * (1 - a) + grid[y0 * n + x1] * a) * (1 - b) + (grid[y1 * n + x0] * (1 - a) + grid[y1 * n + x1] * a) * b;
     }
 
-    const gamePeak = () => [0, 1].map(i => { const st = global.HobunjiPortraitInflation?.stateOf?.(materials[i]); let m = 0; if (st?.depth) for (const v of st.depth) m = Math.max(m, Math.abs(v)); return m / height; });
+    const gamePeak = () => [0, 1].map(side => { let m = 0; // Every inflating plane of that side (garment, pauldron).
+      materials.forEach((mat, j) => { if (j % 2 !== side) return; const st = global.HobunjiPortraitInflation?.stateOf?.(mat); if (st?.depth) for (const v of st.depth) m = Math.max(m, Math.abs(v)); });
+      return m / height; });
     function update(settings) {
       if (disposed) return;
       if (pants) { if (settings.enabled === true) updatePants(settings); else clearPants(); }
       active = settings.enabled === true && hasGarment;
       mesh.visible = active && settings.portraitVisible !== false;
+      for (const extra of ownMeshes) extra.visible = mesh.visible;
       for (let i = 0; i < originals.length; i++) {
         const next = active ? faces[i].base : originals[i];
         if (source.material[i].map !== next) source.material[i].map = next;
@@ -392,12 +416,18 @@
       if (!active) return;
       if (gameDepth) { // Depth comes from the game module's shader; here only the gap in front of the flat plane.
         const gap = clamp(finite(settings.gap, 0.002), 0.0005, 0.03);
-        if (source.geometry !== lastSourceGeometry) rebuildGeometry();
+        if (source.geometry !== lastSourceGeometry) {
+          rebuildGeometry();
+          for (const extra of ownMeshes) {extra.geometry.dispose(); extra.geometry = source.geometry.clone();}
+        }
         if (lastShape?.gap === gap && lastShape.game) return;
         lastShape = {gap, game: true, flip: faces[0].garment.repeat.x};
-        const pos = geometry.getAttribute('position'), normal = geometry.getAttribute('normal'), bindPos = source.geometry.getAttribute('position');
-        for (let i = 0; i < pos.count; i++) pos.setZ(i, bindPos.getZ(i) + (normal.getZ(i) < 0 ? -1 : 1) * height * gap);
-        pos.needsUpdate = true;
+        const normal = geometry.getAttribute('normal'), bindPos = source.geometry.getAttribute('position');
+        [geometry, ...ownMeshes.map(extra => extra.geometry)].forEach((g, k) => { // Each plane one gap further forward.
+          const pos = g.getAttribute('position');
+          for (let i = 0; i < pos.count; i++) pos.setZ(i, bindPos.getZ(i) + (normal.getZ(i) < 0 ? -1 : 1) * height * gap * (k + 1));
+          pos.needsUpdate = true;
+        });
         return;
       }
       const front = clamp(finite(settings.front, 0), 0, 0.35), rear = clamp(finite(settings.rear, 0), 0, 0.35);
@@ -440,7 +470,7 @@
       hasGarment = faces.some(face => face.field.count > 0);
       // One geometry, two independent face groups (only front-facing art is
       // drawn). Child transform is identity; its bind matrix matches the source.
-      mesh = new THREE.SkinnedMesh(source.geometry.clone(), materials);
+      mesh = new THREE.SkinnedMesh(source.geometry.clone(), materials.slice());
       geometry = mesh.geometry;
       mesh.name = 'LabInflatedOverwear';
       mesh.userData.noOutline = true;
@@ -451,6 +481,14 @@
       mesh.visible = false;
       source.add(mesh);
       mesh.bind(source.skeleton, source.bindMatrix);
+      if (gameDepth) OWN_PLANES.forEach((plane, k) => {
+        const mats = [0, 1].map(i => { const m = source.material[i].clone(); m.map = faces[i].own[k]; m.skinning = true; m.name = 'lab_inflated_' + plane + '_' + i; materials.push(m); return m; });
+        const extra = new THREE.SkinnedMesh(source.geometry.clone(), mats);
+        extra.name = 'LabInflated_' + plane; extra.userData.noOutline = true; extra.frustumCulled = false; extra.raycast = () => {};
+        extra.renderOrder = source.renderOrder + 2 + k; extra.visible = false;
+        source.add(extra); extra.bind(source.skeleton, source.bindMatrix);
+        ownMeshes.push(extra);
+      });
       rebuildGeometry();
     } catch (error) {
       dispose();

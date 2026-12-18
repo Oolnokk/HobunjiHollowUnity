@@ -488,19 +488,36 @@
     };
     const layering = !!(tr && Array.isArray(tr.cover) && tr.coverSize === BAKE);
     const ids = new Uint8Array(BAKE * BAKE), env = layering ? new Float32Array(BAKE * BAKE) : null;
+    // Pieces on a plane of their own (two-plane avatars, e.g. pauldrons). On the plane UNDER them, their roles are listed in
+    // image.hobunjiInflationHide: their texels (invisible there) carry on the surface beneath, so nothing around them is pulled up or
+    // dips toward a hole; that plane's measure (hobunjiInflationMeasure) includes them for the same reason. On their OWN plane
+    // (image.hobunjiInflationOwnPlane) they keep their height out to their edge, a sheer cliff, closing only at the avatar's outline.
+    const hide = Array.isArray(image.hobunjiInflationHide) ? image.hobunjiInflationHide : null, ownPlane = image.hobunjiInflationOwnPlane === true;
+    // Simple mode, hoods: a narrow band of the cell (the strip round the far side of the face opening) gets a falloff no longer than
+    // its own half-width, so it reaches the hood's height instead of staying low; broad parts keep the regular falloff.
+    let narrow = null;
+    if (params.mode === 'simple' && state.roles?.includes('hood')) {
+      const cell = new Float32Array(BAKE * BAKE);
+      for (let r = 0; r < BAKE; r++) for (let c = 0; c < BAKE; c++) {
+        const x = (c + 0.5) / BAKE * w + 0.5, y = (1 - (r + 0.5) / BAKE) * h + 0.5;
+        cell[r * BAKE + c] = Math.min(at(sil, x, y), at(under, x, y)); // Distance to the cell's edge: outline, opening or seam.
+      }
+      narrow = cellHalfWidth(cell);
+    }
     for (let r = 0; r < BAKE; r++) for (let c = 0; c < BAKE; c++) {
       const x = (c + 0.5) / BAKE * w + 0.5, y = (1 - (r + 0.5) / BAKE) * h + 0.5; // Padded index space, y from the top of the picture.
       const id = texelId(x, y), k = id * 4, sd = at(sil, x, y), i = r * BAKE + c;
-      const solo = rows.solo[id] === 1;
+      const hidden = !!(hide && id > 0 && hide.includes(state.roles?.[id - 1])), solo = rows.solo[id] === 1 && !hidden;
       const layered = layering && id > 0 && !rows.body[id] && !rows.inherit[id] && !solo; // Rises by its own additive over the level beneath (added below).
-      const row = solo ? [rows.own[id] * rows.plateau[id] * smoothstep01((((osil ? at(osil, x, y) : sd)) - 1) / (rows[k + 3] > 0 ? rows[k + 3] : rows[k + 2])), 1, 1, 1] : [layered ? rows.own[id] : rows[k], rows[k + 1], rows[k + 2], rows[k + 3]], plat = solo ? 1 : rows.plateau[id];
+      const row = hidden ? [0, rows[k + 1], rows[k + 2], rows[k + 3]] : solo ? [rows.own[id] * rows.plateau[id] * smoothstep01((((osil ? at(osil, x, y) : sd)) - 1) / (rows[k + 3] > 0 ? rows[k + 3] : rows[k + 2])), 1, 1, 1] : [layered ? rows.own[id] : rows[k], rows[k + 1], rows[k + 2], rows[k + 3]], plat = solo ? 1 : rows.plateau[id];
+      if (narrow && id > 0 && state.roles[id - 1] === 'hood') row[2] = Math.min(row[2], Math.max(1, narrow[i])); // Narrow hood band: falloff <= its half-width.
       ids[i] = id; silTex[i] = sd;
       // The level closes at the outline too, so the halves never part. Simple mode (all under the garment is flat): over the piece's
       // own short shelf, so a piece near the garment's outline keeps its level instead of fading over the long falloff.
       if (layered) env[i] = smoothstep01((sd - 1) / (params.mode === 'simple' && row[3] > 0 ? row[3] : row[2]));
       if (edge) edge[i] = depthFor(sd, 1e9, [1, 0, Math.max(1, row[2] / 4), 0], 1); // A short outline falloff alone, for the flat hem below.
       if (anyHair && rows.inherit[id]) { hair[i] = id; own[i] = depthFor(1e9, at(ink, x, y), row, plat); depth[i] = 0; } // Own shelf, on top of what it covers.
-      else { if (hair) hair[i] = 0; depth[i] = depthFor(sd, at(under, x, y), row, plat); }
+      else { if (hair) hair[i] = 0; depth[i] = depthFor(solo && ownPlane ? 1e9 : sd, at(under, x, y), row, plat); }
     }
     let level = null; // Layering: the level under each texel's topmost sprite (stackUnder).
     if (layering) { // A body piece's level is its real surface: the mean of its visible interior (its seams dip it well below its full amount).
@@ -517,6 +534,22 @@
     if (params.mode === 'simple') { live = new Uint8Array(BAKE * BAKE); for (let i = 0; i < BAKE * BAKE; i++) live[i] = rows.live[ids[i]] || Math.abs(depth[i]) > 1e-6 ? 1 : 0; }
     if (state.sharedBy) state.pre = { key: preKey, image, depth: depth.slice(), edge, silTex, w, h, keys: state.keys, kinds: state.kinds, roles: state.roles, species: state.species };
     return finishBake(THREE, state, depth, edge, silTex, w, h, found, live);
+  }
+  // Half-width of the band each texel lies in: climb the distance-to-edge field to the ridge it leads to (a narrow strip's ridge is
+  // low, a broad region's high). Steepest-ascent propagation, scanned both ways until settled.
+  function cellHalfWidth(dist) {
+    const N = BAKE, up = new Int32Array(N * N), out = Float32Array.from(dist);
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+      const i = r * N + c; let best = i;
+      for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) { const rr = r + dr, cc = c + dc; if (rr < 0 || cc < 0 || rr >= N || cc >= N) continue; const j = rr * N + cc; if (dist[j] > dist[best]) best = j; }
+      up[i] = best;
+    }
+    for (let pass = 0, changed = true; changed && pass < 2 * N; pass++) {
+      changed = false;
+      const fwd = pass % 2 === 0;
+      for (let q = 0; q < N * N; q++) { const i = fwd ? N * N - 1 - q : q, v = out[up[i]]; if (v > out[i]) { out[i] = v; changed = true; } }
+    }
+    return out;
   }
   // Layering (traced portraits whose trace has per-layer coverage): the level under each texel's topmost sprite, from every layer
   // beneath it in draw order: a body piece SETS the level (its whole dome at its species offset), anything else ADDS its interior
