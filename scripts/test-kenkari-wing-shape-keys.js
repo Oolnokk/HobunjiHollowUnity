@@ -22,16 +22,19 @@ const wing = [...new Set(wingIdx)];
 
 assert(K.attach(visual, cap));
 assert.deepStrictEqual(K.resolveKeys(1.4), { a: 0, b: 0, t: 0 });
+assert(K.getSettings().startReach > 1, 'shortening starts before the shoulder is within one full wing');
+assert(K.resolveKeys(1.2).b > 0 && K.resolveKeys(1.2).t > 0, 'the wing is already closing at reach 1.2 (before it would overlap the torso)');
+assert.deepStrictEqual(K.resolveKeys(K.getSettings().startReach + 0.01), { a: 0, b: 0, t: 0 }, 'full wing beyond the start distance');
 assert.strictEqual(K.resolveKeys(0.01).a, K.getSettings().keys.length - 1);
-const keys = K.getSettings().keys;
+const keys = K.getSettings().keys, S = K.getSettings().startReach; // The reach input is divided by startReach.
 assert(keys.every((k, i) => i === 0 || k.reach < keys[i - 1].reach), 'derived reaches descend');
-assert(K.setReach(visual, keys[2].reach) === true, 'a key reach rewrites the wing');
+assert(K.setReach(visual, S * keys[2].reach) === true, 'a key reach rewrites the wing');
 assert(Math.abs(K.scaleOf(visual) - keys[2].reach) < 1e-6, 'cap follows the wing');
 assert.strictEqual(cap.y, 3.2167, 'shared landmark is never mutated');
 // Nothing on or below the cut curve moves in ANY key: that includes the notch (-2.105, 1.46) and the lower-left lobe.
 let checked = 0, notch = 0, moved = 0;
 for (let k = 0; k < keys.length; k++) {
-  K.setReach(visual, keys[k].reach);
+  K.setReach(visual, S * keys[k].reach);
   for (const i of wing) {
     const x = pos[i * 3], y = pos[i * 3 + 1], below = y - K.curveY(x) <= 0;
     const same = [0, 1, 2].every(c => attr.array[i * 3 + c] === pos[i * 3 + c]);
@@ -52,7 +55,7 @@ assert(K.getSettings().smoothing.iterations > 0, 'keys are relaxed so there are 
 assert(moved > 0, 'the wing above the curve does move');
 // Welded seams: vertices that share a source position still share a position in every key (smoothing never tears).
 for (let k = 0; k < keys.length; k++) {
-  K.setReach(visual, keys[k].reach);
+  K.setReach(visual, S * keys[k].reach);
   const seen = new Map();
   for (const i of wing) {
     const id = [0, 1, 2].map(c => Math.round(pos[i * 3 + c] * 1e4)).join(',');
@@ -98,8 +101,8 @@ assert(minX < A.from[0] + 1.2 && maxX <= A.to[0] + 0.3, `band spans the curve ($
 }
 const f = [0, 0], g = [0, 0]; K.fanXV(f, 0, 2, { angleScale: 0, radiusScale: 1 }); K.fanXV(g, 0, 2, { angleScale: 0.2, radiusScale: 1 });
 assert.deepStrictEqual(f, g, 'angle scale is floored');
-K.setReach(visual, keys[2].reach);
-assert(K.setReach(visual, keys[2].reach + 0.001) === false, 'idle jitter does not rewrite');
+K.setReach(visual, S * keys[2].reach);
+assert(K.setReach(visual, S * keys[2].reach + 0.001) === false, 'idle jitter does not rewrite');
 assert(K.setReach(visual, 5) === true && Math.abs(K.scaleOf(visual) - 1) < 1e-6, 'full reach restores the wing');
 for (let i = 0; i < pos.length; i++) assert(Math.abs(attr.array[i] - pos[i]) < 1e-6, 'full reach is the exact source shape');
 K.setReach(visual, 0.01); K.detach(visual);

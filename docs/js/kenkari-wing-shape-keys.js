@@ -31,7 +31,7 @@
     ramp: 1.1, // Height above the curve over which the fan effect fades in (smootherstep: no crease).
     radiusRampDeg: 40, // Shortening fades in over this many degrees above the curve, so the curve's edge keeps its radius.
     smoothing: { iterations: 4, lambda: 0.5, mu: -0.53 }, // Taubin relaxation of every shortened key: no sharp angles, no shrinkage.
-    startReach: 1, // Wing begins to close once the shoulder is closer than this many full wings.
+    startReach: 1.35, // Wing begins to close once the shoulder is closer than this many full wings: >1 so it is already closing before it would lie over the torso. The gap to the shoulder is bridged by the arm (bicep) meanwhile.
     // thickness (optional): the folded wing is squeezed into a band at most this tall above the curve (smooth, order-preserving),
     // so the shortest key literally is the cut curve with a hair of body, never degenerate. Others have none.
     // angleScale: fraction of the fan's angular spread kept (floor > 0: never flat). radiusScale: wing length kept.
