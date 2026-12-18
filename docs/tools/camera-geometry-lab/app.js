@@ -166,6 +166,10 @@
     setInterval(readout,1000);
     // --- Hair inheritance (shared) and per-piece settings, written straight into the game module. ---
     const G1=gameInflation.getParams();$('labGameHairInherit').checked=G1.hairInherit!==false;$('labGameHairBlend').value=G1.hairBlend;$('labGameHairBlendOut').textContent=G1.hairBlend+' px';
+    for(const [id,key] of [['labGameSideHairAdd','sideHairAdd'],['labGameBeardAdd','beardAdd']]){
+      $(id).value=Math.round(G1[key]*1000)/10;$(id+'Out').textContent=$(id).value+'%';
+      $(id).addEventListener('input',()=>{$(id+'Out').textContent=$(id).value+'%';gameInflation.setParams({[key]:Number($(id).value)/100});syncPiece();});
+    }
     $('labGameHairInherit').addEventListener('change',()=>gameInflation.setParams({hairInherit:$('labGameHairInherit').checked}));
     $('labGameHairBlend').addEventListener('input',()=>{$('labGameHairBlendOut').textContent=$('labGameHairBlend').value+' px';gameInflation.setParams({hairBlend:Number($('labGameHairBlend').value)});});
     const pieceSel=$('labGameSprite'),original=new Map();let pieceList='',gPicked=null;
@@ -216,6 +220,68 @@
       const s=specFromUi();gameInflation.setSpriteInflation(gPicked,s);showOut();$('labGameSnippet').textContent=snippet(s);
     }
     pieceSel.addEventListener('change',()=>{gPicked=pieceSel.value||null;syncPiece();});
+    // --- Item-data diff: each changed piece written as layer-level `inflation` into the cosmetic JSON it came from. ---
+    const DEF={mode:'inflate',scale:1,seam:1,falloff:1,add:0};
+    const fmt=v=>typeof v==='string'?JSON.stringify(v):String(Math.round(v*1000)/1000);
+    function layerSpec(json,full){ // Only what differs from what the item (or its slot standard) already gives.
+      const base={...DEF,...(json.inflation&&typeof json.inflation==='object'?json.inflation:{add:gameInflation.standardAdd(json.slot)})},o={};
+      for(const k of Object.keys(DEF))if(full[k]!=null&&(typeof full[k]==='string'?full[k]!==base[k]:Math.abs(full[k]-base[k])>1e-6))o[k]=full[k];
+      for(const k of ['shelf','plateau','blend'])if(full[k]!=null)o[k]=full[k];
+      return o;
+    }
+    function editJson(text,sprite,full){ // Text edit (keeps the file's own formatting): one "inflation" line per layer using the sprite.
+      let json;try{json=JSON.parse(text);}catch{return null;}
+      const spec=layerSpec(json,full),line=Object.keys(spec).length?'"inflation": { '+Object.entries(spec).map(([k,v])=>`"${k}": ${fmt(v)}`).join(', ')+' },':null;
+      const L=text.split('\n'),ind=s=>s.match(/^\s*/)[0].length,done=new Set();
+      const urlRe=new RegExp('"url":\\s*"[^"]*/'+sprite.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'\\.png[?"]');
+      for(let i=L.length-1;i>=0;i--){
+        if(!urlRe.test(L[i]))continue;
+        let img=i;while(img>0&&!/^\s*"(image|behindImage)":\s*\{\s*$/.test(L[img]))img--; // The image object holding the url.
+        const at=ind(L[img]);let s=img;while(s>0&&ind(L[s-1])>=at)s--; // First line of the layer's body.
+        if(done.has(s))continue;done.add(s);
+        let e=img;while(e<L.length-1&&ind(L[e+1])>=at)e++;
+        let existing=-1;for(let k=s;k<=e;k++)if(ind(L[k])===at&&/^\s*"inflation":/.test(L[k])){existing=k;break;}
+        const pad=' '.repeat(at);
+        if(existing>=0){if(line)L[existing]=pad+line;else L.splice(existing,1);}
+        else if(line)L.splice(img,0,pad+line);
+      }
+      return L.join('\n');
+    }
+    function lineDiff(a,b,path){ // Unified diff, 3 lines of context.
+      const A=a.split('\n'),B=b.split('\n'),n=A.length,m=B.length,T=Array.from({length:n+1},()=>new Uint32Array(m+1));
+      for(let i=n-1;i>=0;i--)for(let j=m-1;j>=0;j--)T[i][j]=A[i]===B[j]?T[i+1][j+1]+1:Math.max(T[i+1][j],T[i][j+1]);
+      const ops=[];let i=0,j=0;
+      while(i<n||j<m){if(i<n&&j<m&&A[i]===B[j]){ops.push([' ',A[i],i,j]);i++;j++;}else if(j<m&&(i>=n||T[i][j+1]>=T[i+1][j])){ops.push(['+',B[j],i,j]);j++;}else{ops.push(['-',A[i],i,j]);i++;}}
+      const out=[`--- a/docs/${path}`,`+++ b/docs/${path}`];
+      for(let k=0;k<ops.length;){
+        if(ops[k][0]===' '){k++;continue;}
+        let s=Math.max(0,k-3),e=k;while(e<ops.length){if(ops[e][0]!==' '){e++;continue;}let r=e;while(r<ops.length&&ops[r][0]===' ')r++;if(r-e>6||r===ops.length){e=Math.min(r,e+3);break;}e=r;}
+        const h=ops.slice(s,e),a0=h.find(o=>o[0]!=='+'),b0=h.find(o=>o[0]!=='-');
+        out.push(`@@ -${(a0?a0[2]:ops[s][2])+1},${h.filter(o=>o[0]!=='+').length} +${(b0?b0[3]:ops[s][3])+1},${h.filter(o=>o[0]!=='-').length} @@`);
+        for(const o of h)out.push(o[0]+o[1]);
+        k=e;
+      }
+      return out.join('\n');
+    }
+    $('labGameDiffBuild').addEventListener('click',async()=>{
+      const out=[],files=new Map(),skipped=[],map=pieces();
+      for(const n of original.keys()){
+        const p=map.get(n),full=gameInflation.getSpriteInflation(p?p.key:n);if(!full)continue;
+        const sources=gameInflation.spriteSources(n);
+        if(!sources.length){skipped.push(n);continue;}
+        for(const url of sources){const f=files.get(url)||[];f.push([n,full]);files.set(url,f);}
+      }
+      for(const [url,edits] of files){
+        try{
+          const before=await (await fetch(url,{cache:'no-store'})).text();let after=before;
+          for(const [n,full] of edits)after=editJson(after,n,full)??after;
+          const path=new URL(url,location.href).pathname.replace(/^.*?\/docs\//,'').replace(/^\//,'');
+          if(after!==before)out.push(lineDiff(before,after,path));
+        }catch(error){out.push('# '+url+': '+error.message);}
+      }
+      if(skipped.length)out.push('# Not from a cosmetic file (body sprites / pants), set these in code: '+skipped.join(', '));
+      $('labGameDiff').textContent=out.join('\n\n')||'No changes against the files.';
+    });
     for(const [id] of gSliders)$(id).addEventListener('input',applyPiece);
     for(const id of ['labGameMode','labGameOwnShelf','labGameOwnPlateau','labGameOwnBlend'])$(id).addEventListener('change',applyPiece);
     $('labGameReset').addEventListener('click',()=>{if(!gPicked)return;gameInflation.setSpriteInflation(gPicked,original.has(gPicked)?original.get(gPicked):null);original.delete(gPicked);syncPiece();});
@@ -299,6 +365,9 @@
   fill(E.overwear,cosmetics.armPortraitOptions||[NONE],saved.overwear??'rough_cloth_poncho');
   fill(E.pauldron,[NONE,...pauldrons],saved.pauldron||'none');
   fill(E.torso,cosmetics.torsoPortraitOptions||[NONE],saved.torso||'none');
+  // Side hair and beards (to see them inherit the surface under them). 'default' keeps what the species roll gives.
+  const hairLists={hairSide:cosmetics.hairSideOptions||[],hairSideL:cosmetics.hairSideLOptions||[],facialHair:cosmetics.facialHairOptions||[]};
+  for(const [slot,list] of Object.entries(hairLists))fill($(slot),[{id:'default',label:'Species default'},...list.filter(o=>o.id!=='default')],saved[slot]||'default',o=>o.id==='default'?o.label:garmentName(o));
 
   // --- Character build: the same steps the game's portrait characters take, with one chosen outfit. ---
   function seededRandom(text){let h=2166136261;for(const c of text)h=Math.imul(h^c.charCodeAt(0),16777619);return()=>{h=Math.imul(h^(h>>>15),2246822507);h=Math.imul(h^(h>>>13),3266489909);return((h^=h>>>16)>>>0)/4294967296;};}
@@ -310,6 +379,7 @@
     profile.armCosmetic=optionCache.get(E.overwear.value)||NONE;
     profile.pauldron=optionCache.get(E.pauldron.value)||NONE;
     profile.torsoCosmetic=optionCache.get(E.torso.value)||NONE;
+    for(const [slot,list] of Object.entries(hairLists)){const id=$(slot).value;if(id!=='default')profile[slot]=list.find(o=>o.id===id)||NONE;}
     window.ensurePortraitClothingPaletteColors?.(profile,seededRandom(npc.appearance.randomSeed)); // Fills tint colours a newly chosen garment needs.
     return {npc,profile};
   }
@@ -337,7 +407,7 @@
   let generation=0;
   async function rebuild(){
     const id=++generation,speciesId=E.species.value,gender=E.gender.value;
-    localStorage.setItem(STORE,JSON.stringify({species:speciesId,gender,overwear:E.overwear.value,pauldron:E.pauldron.value,torso:E.torso.value}));
+    localStorage.setItem(STORE,JSON.stringify({species:speciesId,gender,overwear:E.overwear.value,pauldron:E.pauldron.value,torso:E.torso.value,hairSide:$('hairSide').value,hairSideL:$('hairSideL').value,facialHair:$('facialHair').value}));
     status(`Rendering ${speciesId} ${gender} portrait…`);
     try{
       const {npc,profile}=await buildProfile(speciesId,gender);
@@ -394,7 +464,7 @@
   {const pantsSelect=$('labPants'),garments=Object.keys(window.HOBUNJI_PANTS_RIGS?.garments||{});
     for(const id of garments){const option=document.createElement('option');option.value=id;option.textContent=id.replace(/_/g,' ');pantsSelect.appendChild(option);}
     if(garments.includes('pants_basic'))pantsSelect.value='pants_basic';}
-  for(const select of [E.species,E.gender,E.overwear,E.pauldron,E.torso,$('labPants')])select.addEventListener('change',rebuild);
+  for(const select of [E.species,E.gender,E.overwear,E.pauldron,E.torso,$('labPants'),$('hairSide'),$('hairSideL'),$('facialHair')])select.addEventListener('change',rebuild);
   rebuild();
 })().catch(error=>{
   const status=document.getElementById('status');

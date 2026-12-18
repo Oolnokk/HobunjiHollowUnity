@@ -1,6 +1,5 @@
 {
   "slot": "pauldron",
-  "inflation": { "add": 0.15 },
   "tintSlot": "PAULDRON",
   "material": "metal",
   "tags": [

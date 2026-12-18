@@ -44,6 +44,8 @@
     // Side hair and beards inherit the surface they lie on (filled in from the surrounding non-hair depth, with the hair's own
     // outlines kept out of it), then their own shelf ramps in from their edges over `hairBlend` px per 200 (0 = a hard step).
     hairInherit: true, hairBlend: 10,
+    // Their own offset (fraction of portrait height) on top of what they inherit; a piece's item data can override it.
+    sideHairAdd: 0, beardAdd: 0.25,
     cardFalloff: 3, // Animal cards keep the 300% falloff they were tuned with (when cardShelf is off).
     // Animal cards by distance from seams: one big body cell whose outline is also its silhouette. Both the outline and inner
     // lines climb over `cardShelf` px (per 200 of card height) to `cardDepth` of card height, then level, so legs, tails and
@@ -98,21 +100,36 @@
   // every sprite of it; on a layer (parts.<part>.layers.<layer>.inflation) it overrides the item's. Both the base `parts` and each
   // `speciesVariants.<species>.parts` are read, for `image` and `behindImage`; registered under the image file name.
   // Called by portrait-utils.js for every cosmetic file it loads.
-  const STANDARD_ADD = { overwear: 0.25, pants: 0.25, torso: 0.1 };
+  // Standard additive by garment weight (docs/architecture/portrait-inflation.md, "Standard additive by garment weight"):
+  // torso clothing 10%, thin overwear 15% (the slot default), thick overwear 20% (set on the item: bodywraps, rugged
+  // shoulders), pauldrons 25%. Pants 25%.
+  const STANDARD_ADD = { torso: 0.1, overwear: 0.15, pauldron: 0.25, pants: 0.2 };
   setSpriteInflation('pants', { add: STANDARD_ADD.pants }); // The pants garment mesh is untraced: it draws under this key.
-  function registerCosmeticJson(json) {
+  const spriteSources = new Map(); // sprite file name -> cosmetic JSON url it was registered from (the lab's item-data diff)
+  const fileNameOf = u => String(u).split('?')[0].split('/').pop().replace(/\.png$/i, '');
+  function noteSource(name, source) {
+    if (!name || !source) return;
+    const list = spriteSources.get(name) || [];
+    if (!list.includes(source)) list.push(source);
+    spriteSources.set(name, list);
+  }
+  function registerCosmeticJson(json, sourceUrl) {
     let count = 0;
+    const source = sourceUrl ? String(sourceUrl) : null;
     // Standard additive inflation per clothing slot (percent of portrait height) unless the item says otherwise.
     const itemSpec = json && typeof json.inflation === 'object' ? json.inflation : STANDARD_ADD[json?.slot] != null ? { add: STANDARD_ADD[json.slot] } : null;
     const groups = [json?.parts, ...Object.values(json?.speciesVariants || {}).map(v => v?.parts)];
     for (const parts of groups) for (const part of Object.values(parts || {})) {
-      for (const layer of Object.values(part?.layers || {})) {
+      // Clothing keeps its art in parts.<part>.layers.<layer>; appearance cosmetics (beards, side hair) on the part itself.
+      for (const layer of [...Object.values(part?.layers || {}), ...(part?.image || part?.behindImage ? [part] : [])]) {
         const own = layer && typeof layer.inflation === 'object' ? layer.inflation : null, spec = own ? { ...itemSpec, ...own } : itemSpec;
-        if (!spec) continue;
         for (const image of [layer.image, layer.behindImage]) {
           const url = image?.url;
           if (!url) continue;
-          setSpriteInflation(String(url).split('?')[0].split('/').pop().replace(/\.png$/i, ''), spec);
+          const name = fileNameOf(url);
+          noteSource(name, source); // Where the sprite came from, for the lab's item-data diff.
+          if (!spec) continue;
+          setSpriteInflation(name, spec);
           count++;
         }
       }
@@ -131,9 +148,11 @@
   // skin, face, hair, appearance cosmetics) inflate AS ONE with the shared settings (x1, like the lab's per-sprite source with
   // the head sprites set to Inflate); clothing-like sprites ('inflate') use their own mode and multipliers.
   // Standard additive inflation (percent of portrait height) for hair and beard sprites, by the role the compositor draws them in.
-  const ROLE_ADD = { facialHair: 0.25, sideHair: 0, frontHair: 0, backHair: 0 }; // Scalp hair rides with the head (lab: 0%).
+  // Side hair and beards: params.sideHairAdd / params.beardAdd (their offset on top of the surface they inherit). Front and back
+  // hair ride with the head (0).
+  const roleAdd = role => role === 'facialHair' ? params.beardAdd : role === 'sideHair' ? params.sideHairAdd : 0;
   function effective(key, kind, role) {
-    const ov = key ? overrideFor(key) : null, add = ov ? ov.add : (ROLE_ADD[role] || 0);
+    const ov = key ? overrideFor(key) : null, add = ov ? ov.add : roleAdd(role);
     if (kind !== 'inflate') return { scale: params.scale, seam: params.seamLevel, falloff: params.falloffScale, add };
     if (ov && ov.mode === 'flat') return { scale: 0, seam: 1, falloff: 1, add };
     return { scale: ov ? ov.scale : 1, seam: ov ? ov.seam : 1, falloff: ov ? ov.falloff : 1, add };
@@ -507,7 +526,7 @@
   }
   function setParams(next = {}) {
     if ('enabled' in next) params.enabled = next.enabled === true;
-    for (const [key, lo, hi] of [['front', 0, 0.35], ['rear', 0, 0.35], ['scale', 0, 3], ['seam', 0, 1], ['seamLevel', 0, 2], ['falloff', 2, 80], ['falloffScale', 0.25, 3], ['cardScale', 0, 12], ['cardFalloff', 0.25, 3], ['shelf', 1, 40], ['plateau', 0, 1], ['hairBlend', 0, 40], ['cardShelf', 1, 40], ['cardDepth', 0, 0.35], ['shade', 0, 1.5], ['rim', 0, 1]]) {
+    for (const [key, lo, hi] of [['front', 0, 0.35], ['rear', 0, 0.35], ['scale', 0, 3], ['seam', 0, 1], ['seamLevel', 0, 2], ['falloff', 2, 80], ['falloffScale', 0.25, 3], ['cardScale', 0, 12], ['cardFalloff', 0.25, 3], ['shelf', 1, 40], ['plateau', 0, 1], ['hairBlend', 0, 40], ['sideHairAdd', 0, 0.35], ['beardAdd', 0, 0.35], ['cardShelf', 1, 40], ['cardDepth', 0, 0.35], ['shade', 0, 1.5], ['rim', 0, 1]]) {
       if (Number.isFinite(Number(next[key]))) params[key] = clamp(Number(next[key]), lo, hi);
     }
     if ('quilt' in next) params.quilt = next.quilt !== false;
@@ -525,7 +544,7 @@
   global.HobunjiPortraitInflation = Object.freeze({
     DEFAULTS, GLSL, attach, setParams, getParams: () => ({ ...params }), isEnabled: () => params.enabled, buildFields, depthFor,
     offsetZ, addWorldOffset, stateKey, rowsFor, attachMaterial, planeSegments: () => (params.enabled ? 14 : 1), traceFor, noteTrace, setSpriteInflation, registerCosmeticJson, effective, isExpression,
-    shapeFor, getSpriteInflation: key => { const o = key ? overrideFor(key) : null; return o ? { ...o } : null; }, stateOf: material => stateByMaterial.get(material) || null,
+    shapeFor, standardAdd: slot => STANDARD_ADD[slot] ?? 0, spriteSources: name => (spriteSources.get(name) || []).slice(), getSpriteInflation: key => { const o = key ? overrideFor(key) : null; return o ? { ...o } : null; }, stateOf: material => stateByMaterial.get(material) || null,
     debug: () => ({ ...params, ...stats, overrides: overrides.size }),
   });
 })(typeof window === 'undefined' ? globalThis : window);

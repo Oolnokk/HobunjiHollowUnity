@@ -28,7 +28,7 @@ window.addEventListener("error",function(event){
 <script src="../../js/npc-avatar-preview-utils.js?v=20261216h9553a98"></script>
 <script src="../../js/character-spine.js?v=20261202rigSpine1"></script>
 <script src="../../js/portrait-torso-wrap.js?v=20261216torsoWrap1"></script>
-<script src="../../js/portrait-inflation.js?v=20261218hair1"></script>
+<script src="../../js/portrait-inflation.js?v=20261218std3"></script>
 <script src="../../js/portrait-shrinkwrap.js?v=20261216shrinkwrap1"></script>
 <script src="../../js/png-plane-avatar.js?v=20261218h5374f62"></script>
 <script src="../../js/character-dimensions.js?v=20261126neckAudit2"></script>
@@ -78,6 +78,9 @@ window.addEventListener("error",function(event){
     <div class="field"><label for="overwear">Overwear</label><select id="overwear"></select></div>
     <div class="field"><label for="pauldron">Pauldrons</label><select id="pauldron"></select></div>
     <div class="field"><label for="torso">Torso clothing</label><select id="torso"></select></div>
+    <div class="field"><label for="hairSide">Side hair (right)</label><select id="hairSide"></select></div>
+    <div class="field"><label for="hairSideL">Side hair (left)</label><select id="hairSideL"></select></div>
+    <div class="field"><label for="facialHair">Facial hair</label><select id="facialHair"></select></div>
     <div class="field"><label for="labStance">Stance preview</label><select id="labStance"></select></div>
     <div class="field"><label for="labStanceTool">Held weapon / tool</label><select id="labStanceTool"></select></div>
     <label class="small"><input type="checkbox" id="labHideWeapon"> Hide weapon sprite (keep grip)</label>
@@ -98,6 +101,9 @@ window.addEventListener("error",function(event){
         <label><input type="checkbox" id="labGameHairInherit" checked> Side hair and beards inherit the surface under them</label>
         <div class="field"><label for="labGameHairBlend">Hair blend <output id="labGameHairBlendOut">10 px</output></label><input id="labGameHairBlend" type="range" min="0" max="40" step="1" value="10"></div>
         <div class="small">How far in from a braid's or beard's edge its own shelf takes to ramp in on top of the face under it. 0 = a hard step.</div>
+        <div class="field"><label for="labGameSideHairAdd">Side hair offset <output id="labGameSideHairAddOut">0%</output></label><input id="labGameSideHairAdd" type="range" min="0" max="35" step="0.5" value="0"></div>
+        <div class="field"><label for="labGameBeardAdd">Beard offset <output id="labGameBeardAddOut">25%</output></label><input id="labGameBeardAdd" type="range" min="0" max="35" step="0.5" value="25"></div>
+        <div class="small">Their own height on top of the surface they inherit (percent of portrait height). A piece below can set its own (Additive).</div>
         <h3>Per piece (clothing and appearance cosmetics)</h3>
         <select id="labGameSprite" size="7" style="width:100%"></select>
         <div class="field"><label for="labGameMode">Mode</label><select id="labGameMode"><option value="inflate">Inflate</option><option value="flat">Flat</option></select></div>
@@ -115,6 +121,10 @@ window.addEventListener("error",function(event){
         <button id="labGameReset" type="button">Reset piece</button>
         <div class="small">Item data for this piece (paste into its cosmetic JSON, on the item or on one layer):</div>
         <pre id="labGameSnippet" class="small" style="white-space:pre-wrap;user-select:all">Pick a piece.</pre>
+        <h3>Item-data diff</h3>
+        <div class="small">Every piece you changed above, written into its cosmetic JSON (layer-level <code>inflation</code>), as a diff against the file on disk.</div>
+        <button id="labGameDiffBuild" type="button">Build diff</button>
+        <pre id="labGameDiff" class="small" style="white-space:pre;overflow:auto;max-height:26em;user-select:all">No changes yet.</pre>
         <pre id="labGameReadout" class="small" style="white-space:pre-wrap;max-height:22em;overflow:auto">Waiting for the portrait bake…</pre>
       </div>
       <div id="labUniformPanel">
@@ -164,6 +174,6 @@ window.addEventListener("error",function(event){
 <script src="shoulder-offset-author.js?v=20261216h0061755"></script>
 <script src="shrinkwrap-author.js?v=20261216h3be6350"></script>
 <script src="stance-preview.js?v=20261216h72c8c95"></script>
-<script src="app.js?v=20261218hair1"></script>
+<script src="app.js?v=20261218std1"></script>
 </body>
 </html>

@@ -3131,7 +3131,7 @@ async function loadPortraitCosmetics(configBase) {
       console.warn('[portrait] Could not load cosmetic JSON:', path, e);
       return;
     }
-    window.HobunjiPortraitInflation?.registerCosmeticJson?.(json); // Per-sprite inflation authored on the item (js/portrait-inflation.js).
+    window.HobunjiPortraitInflation?.registerCosmeticJson?.(json, jsonUrl); // Per-sprite inflation authored on the item (js/portrait-inflation.js).
     for (const entry of entries) {
       const opt = portraitOptionFromJson(entry, json);
       if (opt.layers.length || Object.keys(opt.variantLayers).length) {

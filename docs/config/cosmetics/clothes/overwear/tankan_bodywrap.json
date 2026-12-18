@@ -1,6 +1,6 @@
 {
   "slot": "overwear",
-  "inflation": { "add": 0.15 },
+  "inflation": { "add": 0.2 },
   "tags": [
     "collared"
   ],

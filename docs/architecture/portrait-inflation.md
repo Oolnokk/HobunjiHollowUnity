@@ -414,3 +414,29 @@ resolved values.
 The Camera Geometry Lab's **Game** source has a per-piece panel for every traced piece on the character (clothing and
 appearance cosmetics) and the hair controls. Edits go straight into the game module, and the panel prints the matching
 `"inflation": {...}` item data to paste into the cosmetic's JSON.
+
+### Standard additive by garment weight (reusable pattern)
+
+When a garment's art is authored, give it the additive (`"inflation": { "add": ... }`, percent of portrait height) for its
+weight class. The slot default covers the common case, so most items need nothing in their file:
+
+| Class | Additive | Examples | Where it is set |
+| --- | --- | --- | --- |
+| Torso clothing | 10% | tunics, bandoliers | slot `torso` default |
+| Thin overwear | 15% | fine poncho, rugged poncho base, rough cloth poncho, fine poncho trim | slot `overwear` default |
+| Thick overwear | 20% | rugged shoulders (layer), tankan / fine bodywrap (item) | item or layer `inflation` |
+| Pauldrons | 25% | rounded pauldron | slot `pauldron` default |
+| Pants | 20% | pants garment | `STANDARD_ADD.pants` |
+
+Overrides are keyed by the sprite's file name, so art shared by several items (`poncho1_mao_m.png` is in three ponchos)
+gets one value: keep shared art in one class. A thick layer inside a thin item (rugged shoulders in the rugged poncho) is set
+on the layer, which merges over the item. Side hair (0%) and beards (25%) take `sideHairAdd` / `beardAdd` on top of the
+surface they inherit; a piece's own `inflation` (on the item, layer, or for appearance cosmetics on the part) overrides that.
+
+### Lab: hair pickers and the item-data diff (2026-12-18)
+
+The Camera Geometry Lab picks right and left side hair and facial hair (default: the species roll). In the Game source, the
+hair section has side-hair and beard offsets, and **Build diff** writes every piece edited in the per-piece panel into the
+cosmetic JSON it came from (`HobunjiPortraitInflation.spriteSources(name)`, recorded when portrait-utils.js registers each
+file) as a layer- or part-level `inflation` line, keeping only what differs from the item or slot standard, and prints a
+unified diff against the file on disk. Pieces with no cosmetic file (body sprites, the pants garment) are listed instead.
