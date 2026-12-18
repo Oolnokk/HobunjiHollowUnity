@@ -344,6 +344,11 @@ console.log('portrait inflation: item data registration passed');
     assert.ok(Math.abs(none) < 1e-6 && Q.stateOf(m).baked.every((v, i) => i % 4 !== 1 || v === 0), 'no garment: the whole portrait is flat and unshaded: ' + none);
     trace.roles = ['torso', null, 'pauldron']; Q.noteTrace(img, trace);
     assert.ok(Math.abs(depthAt(96, 32) - 0.0375) < 0.006, 'pauldrons inflate in simple mode too');
+    // A pauldron over an overwear: the tunic slot becomes the overwear (left half) and the poncho slot the pauldron (top half). The
+    // whole pauldron rides on the overwear's level, also where no overwear lies under it (its right half).
+    trace.roles = ['torso', 'overwear', 'pauldron']; Q.noteTrace(img, trace);
+    const pOver = depthAt(32, 32), pPast = depthAt(96, 32), wearLvl = 0.1 * 0.25; // tunic_x add 0.1 x plateau
+    assert.ok(Math.abs(pOver - 0.0375 - wearLvl) < 0.006 && Math.abs(pPast - pOver) < 0.004, 'the pauldron adds on the overwear, as one piece: ' + pOver.toFixed(4) + ', ' + pPast.toFixed(4));
     Q.setParams({ mode: 'full' }); trace.roles = ['torso', null, null]; Q.noteTrace(img, trace);
     assert.ok(Math.abs(depthAt(96, 96) - 0.12) > 0.05 || depthAt(96, 96) > 0.05, 'back to full: the torso dome returns');
     console.log('portrait inflation: simple mode inflates only overwear and pauldrons passed');

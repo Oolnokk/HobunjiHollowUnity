@@ -558,3 +558,9 @@ garment picture (`noteTrace`), so the overwear and pauldrons rise from the modul
 shading, rim) and each piece's item data (overwear 15–20%, pauldrons 25%, item `inflation` blocks). Pauldrons stack on the
 overwear under them. It runs in simple mode, so nothing under the garment lifts it. The flat plane's picture carries
 `hobunjiInflationFlat`, which the module treats as off (zero depth, no shading). The lab keeps only a 0.2% gap between the planes.
+
+Pauldrons on overwear (simple mode): a pauldron is additive to the overwear as one rigid piece. It is lifted by the overwear's whole
+level (its additive × plateau) wherever an overwear is worn, not only where the overwear's coverage lies under each pauldron
+texel. Flat body pieces no longer reset the stack, and the level closes at the outline over the piece's own shelf instead of the
+long falloff. Measured in the lab (rough poncho + rounded pauldron, two planes): the pauldron rides a uniform 3.75% of portrait
+height above where it sits alone. Before, it was 0–2.9% and tilted.

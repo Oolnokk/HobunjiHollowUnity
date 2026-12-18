@@ -435,7 +435,9 @@
       const layered = layering && id > 0 && !rows.body[id] && !rows.inherit[id]; // Rises by its own additive over the level beneath (added below).
       const row = [layered ? rows.own[id] : rows[k], rows[k + 1], rows[k + 2], rows[k + 3]], plat = rows.plateau[id];
       ids[i] = id; silTex[i] = sd;
-      if (layered) env[i] = smoothstep01((sd - 1) / row[2]); // The level closes at the outline too, so the halves never part.
+      // The level closes at the outline too, so the halves never part. Simple mode (all under the garment is flat): over the piece's
+      // own short shelf, so a pauldron near the garment's outline still sits on the overwear instead of fading over the long falloff.
+      if (layered) env[i] = smoothstep01((sd - 1) / (params.mode === 'simple' && row[3] > 0 ? row[3] : row[2]));
       if (edge) edge[i] = depthFor(sd, 1e9, [1, 0, Math.max(1, row[2] / 4), 0], 1); // A short outline falloff alone, for the flat hem below.
       if (anyHair && rows.inherit[id]) { hair[i] = id; own[i] = depthFor(1e9, at(ink, x, y), row, plat); depth[i] = 0; } // Own shelf, on top of what it covers.
       else { if (hair) hair[i] = 0; depth[i] = depthFor(sd, at(under, x, y), row, plat); }
@@ -445,6 +447,11 @@
       for (let i = 0; i < BAKE * BAKE; i++) { const id = ids[i]; if (rows.body[id] && silTex[i] > rows[id * 4 + 2]) { sum[id] += depth[i]; n[id]++; } }
       for (let id = 1; id < 256; id++) if (rows.body[id]) rows.lvl[id] = n[id] >= 8 ? sum[id] / n[id] : rows[id * 4] * rows[id * 4 + 1]; // Hidden piece: its seam level.
       const level = stackUnder(tr, rows, flip, ids, silTex);
+      if (params.mode === 'simple' && state.roles) { // Simple mode: a pauldron rides on the overwear as one rigid piece, lifted by the overwear's whole
+        let wear = 0; // level wherever an overwear is worn, not only where it happens to lie under each pauldron texel.
+        state.roles.forEach((role, j) => { if (role === 'overwear' && tr.cover[j]?.some(Boolean)) wear += rows.lvl[j + 1]; });
+        if (wear > 0) for (let i = 0; i < BAKE * BAKE; i++) if (state.roles[ids[i] - 1] === 'pauldron') level[i] = Math.max(level[i], wear);
+      }
       for (let i = 0; i < BAKE * BAKE; i++) if (env[i] > 0) depth[i] += level[i] * env[i];
     }
     if (anyHair) inheritHair(depth, hair, own, rows, h);
@@ -459,12 +466,14 @@
   // not a ridge; the topmost sprite's own rise stays crisp (its outline ink seams it). Only for traces with coverage (not pants, cards).
   const STACK_BLUR = 3;
   function stackUnder(tr, rows, flip, ids, silTex) {
-    const N = BAKE, under = new Float32Array(N * N), opaque = new Float32Array(N * N);
+    // Simple mode: the body is flat and must not reset the stack, so a pauldron adds on the overwear even where the head
+    // (drawn between the two) lies under it.
+    const N = BAKE, under = new Float32Array(N * N), opaque = new Float32Array(N * N), simple = params.mode === 'simple';
     for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
       const i = r * N + c, id = ids[i], t = (N - 1 - r) * N + (flip ? N - 1 - c : c), word = t >> 5, bit = 1 << (t & 31);
       opaque[i] = silTex[i] > 0 ? 1 : 0;
       let u = 0;
-      for (let j = 1; j < id; j++) { const cv = tr.cover[j - 1]; if (cv && (cv[word] & bit)) u = rows.body[j] ? rows.lvl[j] : u + rows.lvl[j]; }
+      for (let j = 1; j < id; j++) { const cv = tr.cover[j - 1]; if (cv && (cv[word] & bit)) u = rows.body[j] && !simple ? rows.lvl[j] : u + rows.lvl[j]; }
       under[i] = u;
     }
     const a = new Float32Array(N * N), aw = new Float32Array(N * N), out = new Float32Array(N * N); // Separable box, weighted by opacity.
