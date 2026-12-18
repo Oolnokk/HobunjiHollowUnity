@@ -24,11 +24,11 @@ window.addEventListener("error",function(event){
 <script src="../../js/color-fill.js?v=20261215statueRevival1"></script>
 <script src="../../config/attachment-rig-profiles.js?v=20261215mootGrip27"></script>
 <script src="../../js/beard-hood-cutout.js?v=20261128kanthicFace"></script>
-<script src="../../js/portrait-utils.js?v=20261218layers1"></script>
+<script src="../../js/portrait-utils.js?v=20261218slots1"></script>
 <script src="../../js/npc-avatar-preview-utils.js?v=20261216h9553a98"></script>
 <script src="../../js/character-spine.js?v=20261202rigSpine1"></script>
 <script src="../../js/portrait-torso-wrap.js?v=20261216torsoWrap1"></script>
-<script src="../../js/portrait-inflation.js?v=20261218layers1"></script>
+<script src="../../js/portrait-inflation.js?v=20261218slots1"></script>
 <script src="../../js/portrait-shrinkwrap.js?v=20261216shrinkwrap1"></script>
 <script src="../../js/png-plane-avatar.js?v=20261218h5374f62"></script>
 <script src="../../js/character-dimensions.js?v=20261126neckAudit2"></script>
@@ -81,6 +81,13 @@ window.addEventListener("error",function(event){
     <div class="field"><label for="hairSide">Side hair (right)</label><select id="hairSide"></select></div>
     <div class="field"><label for="hairSideL">Side hair (left)</label><select id="hairSideL"></select></div>
     <div class="field"><label for="facialHair">Facial hair</label><select id="facialHair"></select></div>
+    <div class="field"><label for="hairFront">Front hair</label><select id="hairFront"></select></div>
+    <div class="field"><label for="hairBack">Back hair</label><select id="hairBack"></select></div>
+    <div class="field"><label for="eyes">Eye mark</label><select id="eyes"></select></div>
+    <div class="field"><label for="upperFace">Upper face</label><select id="upperFace"></select></div>
+    <div class="field"><label for="hat">Hat</label><select id="hat"></select></div>
+    <div class="field"><label for="hood">Hood</label><select id="hood"></select></div>
+    <div class="field"><label for="mask">Mask</label><select id="mask"></select></div>
     <div class="field"><label for="labStance">Stance preview</label><select id="labStance"></select></div>
     <div class="field"><label for="labStanceTool">Held weapon / tool</label><select id="labStanceTool"></select></div>
     <label class="small"><input type="checkbox" id="labHideWeapon"> Hide weapon sprite (keep grip)</label>
@@ -102,9 +109,17 @@ window.addEventListener("error",function(event){
         <div class="field"><label for="labGameHairBlend">Hair blend <output id="labGameHairBlendOut">10 px</output></label><input id="labGameHairBlend" type="range" min="0" max="120" step="1" value="10"></div>
         <div class="small">How far in from a braid's or beard's edge its own shelf takes to ramp in on top of the face under it. 0 = a hard step.</div>
         <div class="field"><label for="labGameSideHairAdd">Side hair offset <output id="labGameSideHairAddOut">0%</output></label><input id="labGameSideHairAdd" type="range" min="0" max="35" step="0.5" value="0"></div>
-        <div class="field"><label for="labGameHeadAdd">Head offset <output id="labGameHeadAddOut">5%</output></label><input id="labGameHeadAdd" type="range" min="0" max="35" step="0.5" value="5"></div>
+        <div class="field"><label for="labGameHeadAdd">Default head offset <output id="labGameHeadAddOut">5%</output></label><input id="labGameHeadAdd" type="range" min="0" max="35" step="0.5" value="5"></div>
         <div class="field"><label for="labGameBeardAdd">Beard offset <output id="labGameBeardAddOut">25%</output></label><input id="labGameBeardAdd" type="range" min="0" max="35" step="0.5" value="25"></div>
-        <div class="small">Their own height on top of the surface they inherit (percent of portrait height). A piece below can set its own (Additive).</div>
+        <div class="small">Their own height on top of the surface they inherit (percent of portrait height). A piece below can set its own (Additive). Default head offset applies to species without their own head offset below.</div>
+        <h3>Body pieces (this species)</h3>
+        <div class="small">Each body piece's offset for the species shown (percent of portrait height): its whole dome sits this high, and clothing, hair and accessories stack their additive on top. Copy the snippet into the species file.</div>
+        <div class="field"><label for="labGameBodyHead">Head <output id="labGameBodyHeadOut">5%</output></label><input id="labGameBodyHead" type="range" min="0" max="35" step="0.5" value="5"></div>
+        <div class="field"><label for="labGameBodyTorso">Torso <output id="labGameBodyTorsoOut">0%</output></label><input id="labGameBodyTorso" type="range" min="0" max="35" step="0.5" value="0"></div>
+        <div class="field"><label for="labGameBodyArmL">Left arm <output id="labGameBodyArmLOut">0%</output></label><input id="labGameBodyArmL" type="range" min="0" max="35" step="0.5" value="0"></div>
+        <div class="field"><label for="labGameBodyArmR">Right arm <output id="labGameBodyArmROut">0%</output></label><input id="labGameBodyArmR" type="range" min="0" max="35" step="0.5" value="0"></div>
+        <button type="button" id="labGameBodyReset">Reset to species file</button>
+        <pre id="labGameBodySnippet" class="small" style="white-space:pre-wrap"></pre>
         <h3>Per piece (clothing and appearance cosmetics)</h3>
         <select id="labGameSprite" size="7" style="width:100%"></select>
         <div class="field"><label for="labGameMode">Mode</label><select id="labGameMode"><option value="inflate">Inflate</option><option value="flat">Flat</option></select></div>
@@ -175,6 +190,6 @@ window.addEventListener("error",function(event){
 <script src="shoulder-offset-author.js?v=20261216h0061755"></script>
 <script src="shrinkwrap-author.js?v=20261216h3be6350"></script>
 <script src="stance-preview.js?v=20261216h72c8c95"></script>
-<script src="app.js?v=20261218layers1"></script>
+<script src="app.js?v=20261218slots1"></script>
 </body>
 </html>

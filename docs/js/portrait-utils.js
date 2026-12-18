@@ -2103,7 +2103,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   // Default lab treatment of a layer entry: clothing and side hair inflate; skin, face, other hair and
   // appearance cosmetics stay flat. (The lab can flip any sprite.)
   const traceKindOf = entry => [sideLeftLayers, rightSideHairLayers, torsoClothingLayers, overwearLayers, hoodLayers,
-    hoodBackLayers, pauldronLayers, hatUnderLayers, hatOverLayers].some(list => Array.isArray(list) && list.includes(entry)) ? 'inflate' : 'flat';
+    hoodBackLayers, pauldronLayers, hatUnderLayers, hatOverLayers, maskLayers].some(list => Array.isArray(list) && list.includes(entry)) ? 'inflate' : 'flat';
 
   // The base head (head sprite, species head overlays, rear skull layers): one body piece with its own species offset.
   let headBaseSet = null;

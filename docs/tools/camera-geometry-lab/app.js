@@ -137,7 +137,7 @@
     if(wantGame!==gameMode){const url=new URL(location.href);if(wantGame)url.searchParams.set('portraitInflation','1');else{url.searchParams.set('portraitInflation','0');url.searchParams.set('labSource',$('labInflateSource').value);}location.href=url.href;return;}
     updateInflation();syncRegionControls();
   });
-  const gameInflation=window.HobunjiPortraitInflation,gamePanel=$('labGamePanel');
+  const gameInflation=window.HobunjiPortraitInflation,gamePanel=$('labGamePanel'),onCharacter=[]; // onCharacter: run after each rebuild (species may have changed).
   gamePanel.hidden=!gameMode;
   if(gameMode){
     for(const id of ['labUniformPanel','labRegionPanel'])$(id).style.display='none';
@@ -168,8 +168,21 @@
     const G1=gameInflation.getParams();$('labGameHairInherit').checked=G1.hairInherit!==false;$('labGameHairBlend').value=G1.hairBlend;$('labGameHairBlendOut').textContent=G1.hairBlend+' px';
     for(const [id,key] of [['labGameSideHairAdd','sideHairAdd'],['labGameBeardAdd','beardAdd'],['labGameHeadAdd','headAdd']]){
       $(id).value=Math.round(G1[key]*1000)/10;$(id+'Out').textContent=$(id).value+'%';
-      $(id).addEventListener('input',()=>{$(id+'Out').textContent=$(id).value+'%';gameInflation.setParams({[key]:Number($(id).value)/100});syncPiece();});
+      $(id).addEventListener('input',()=>{$(id+'Out').textContent=$(id).value+'%';gameInflation.setParams({[key]:Number($(id).value)/100});syncPiece();if(key==='headAdd')syncBody();});
     }
+    // --- Body pieces of the species shown: written into the game module live; the snippet is the species-file data. ---
+    const BODY=[['labGameBodyHead','head'],['labGameBodyTorso','torso'],['labGameBodyArmL','armL'],['labGameBodyArmR','armR']],bodyFile=new Map();
+    const bodyOf=()=>Object.fromEntries(BODY.map(([id,role])=>[role,Math.round(Number($(id).value)*10)/1000]));
+    const bodySnippet=()=>{$('labGameBodySnippet').textContent=`config/species/${E.species.value}.json\n"inflation": { "body": ${JSON.stringify(bodyOf()).replace(/,/g,', ')} }`;};
+    function syncBody(){
+      const sp=E.species.value;if(!sp)return;
+      if(!bodyFile.has(sp))bodyFile.set(sp,gameInflation.getSpeciesBodyOffsets(sp)); // What the species file set (null: none), for Reset.
+      for(const [id,role] of BODY){$(id).value=Math.round(gameInflation.bodyOffset(sp,role)*1000)/10;$(id+'Out').textContent=$(id).value+'%';}
+      bodySnippet();
+    }
+    for(const [id] of BODY)$(id).addEventListener('input',()=>{$(id+'Out').textContent=$(id).value+'%';const sp=E.species.value;if(!bodyFile.has(sp))bodyFile.set(sp,gameInflation.getSpeciesBodyOffsets(sp));gameInflation.setSpeciesBodyOffsets(sp,bodyOf());bodySnippet();});
+    $('labGameBodyReset').addEventListener('click',()=>{const sp=E.species.value;gameInflation.setSpeciesBodyOffsets(sp,bodyFile.get(sp)||null);syncBody();});
+    onCharacter.push(syncBody);
     $('labGameHairInherit').addEventListener('change',()=>gameInflation.setParams({hairInherit:$('labGameHairInherit').checked}));
     $('labGameHairBlend').addEventListener('input',()=>{$('labGameHairBlendOut').textContent=$('labGameHairBlend').value+' px';gameInflation.setParams({hairBlend:Number($('labGameHairBlend').value)});});
     const pieceSel=$('labGameSprite'),original=new Map();let pieceList='',gPicked=null;
@@ -367,9 +380,15 @@
   fill(E.overwear,cosmetics.armPortraitOptions||[NONE],saved.overwear??'rough_cloth_poncho');
   fill(E.pauldron,[NONE,...pauldrons],saved.pauldron||'none');
   fill(E.torso,cosmetics.torsoPortraitOptions||[NONE],saved.torso||'none');
-  // Side hair and beards (to see them inherit the surface under them). 'default' keeps what the species roll gives.
-  const hairLists={hairSide:cosmetics.hairSideOptions||[],hairSideL:cosmetics.hairSideLOptions||[],facialHair:cosmetics.facialHairOptions||[]};
-  for(const [slot,list] of Object.entries(hairLists))fill($(slot),[{id:'default',label:'Species default'},...list.filter(o=>o.id!=='default')],saved[slot]||'default',o=>o.id==='default'?o.label:garmentName(o));
+  // Every appearance and headwear slot. 'default' keeps what the species roll gives; headwear starts off (none).
+  const SLOT_DEFAULT={hat:'none',hood:'none',mask:'none'};
+  const hairLists={hairSide:cosmetics.hairSideOptions||[],hairSideL:cosmetics.hairSideLOptions||[],facialHair:cosmetics.facialHairOptions||[],
+    hairFront:cosmetics.hairFrontOptions||[],hairBack:cosmetics.hairBackOptions||[],eyes:cosmetics.eyesOptions||[],upperFace:cosmetics.upperFaceOptions||[],
+    hat:cosmetics.hatOptions||[],hood:cosmetics.hoodOptions||[],mask:cosmetics.maskOptions||[]};
+  for(const [slot,list] of Object.entries(hairLists)){
+    const options=[{id:'default',label:'Species default'},...(list.some(o=>o.id==='none')?[]:[NONE]),...list.filter(o=>o.id!=='default')];
+    fill($(slot),options,saved[slot]||SLOT_DEFAULT[slot]||'default',o=>o.id==='default'?o.label:garmentName(o));
+  }
 
   // --- Character build: the same steps the game's portrait characters take, with one chosen outfit. ---
   function seededRandom(text){let h=2166136261;for(const c of text)h=Math.imul(h^c.charCodeAt(0),16777619);return()=>{h=Math.imul(h^(h>>>15),2246822507);h=Math.imul(h^(h>>>13),3266489909);return((h^=h>>>16)>>>0)/4294967296;};}
@@ -377,11 +396,10 @@
     const npc={name:'Camera geometry lab',appearance:{speciesId,gender,randomSeed:`camera-geometry-lab:${speciesId}:${gender}`},equippedCosmetics:[],appliedDyes:{}};
     const profile=window.NpcAvatarPreview.buildProfileFromNpcExport(npc);
     if(!profile)throw Error(`No portrait profile for ${speciesId} ${gender}`);
-    for(const prop of ['hat','hood','mask'])if(profile[prop])profile[prop]=NONE; // Headwear is not part of this lab.
     profile.armCosmetic=optionCache.get(E.overwear.value)||NONE;
     profile.pauldron=optionCache.get(E.pauldron.value)||NONE;
     profile.torsoCosmetic=optionCache.get(E.torso.value)||NONE;
-    for(const [slot,list] of Object.entries(hairLists)){const id=$(slot).value;if(id!=='default')profile[slot]=list.find(o=>o.id===id)||NONE;}
+    for(const [slot,list] of Object.entries(hairLists)){const id=$(slot).value;if(id!=='default')profile[slot]=list.find(o=>o.id===id)||optionCache.get(id)||NONE;}
     window.ensurePortraitClothingPaletteColors?.(profile,seededRandom(npc.appearance.randomSeed)); // Fills tint colours a newly chosen garment needs.
     return {npc,profile};
   }
@@ -409,7 +427,7 @@
   let generation=0;
   async function rebuild(){
     const id=++generation,speciesId=E.species.value,gender=E.gender.value;
-    localStorage.setItem(STORE,JSON.stringify({species:speciesId,gender,overwear:E.overwear.value,pauldron:E.pauldron.value,torso:E.torso.value,hairSide:$('hairSide').value,hairSideL:$('hairSideL').value,facialHair:$('facialHair').value}));
+    localStorage.setItem(STORE,JSON.stringify({species:speciesId,gender,overwear:E.overwear.value,pauldron:E.pauldron.value,torso:E.torso.value,...Object.fromEntries(Object.keys(hairLists).map(slot=>[slot,$(slot).value]))}));
     status(`Rendering ${speciesId} ${gender} portrait…`);
     try{
       const {npc,profile}=await buildProfile(speciesId,gender);
@@ -456,6 +474,7 @@
       attachInflation();
       window.ProceduralHandFrameDriver?.syncNow?.();
       rig.updateMatrixWorld(true);frame(true);
+      onCharacter.forEach(f=>{try{f();}catch(e){console.error(e);}});
       status(`${speciesId} ${gender} ready${model.userData.proceduralHandRig?'':' (hands loading…)'}.`);
       if(!model.userData.proceduralHandRig){
         const started=performance.now();
@@ -466,7 +485,7 @@
   {const pantsSelect=$('labPants'),garments=Object.keys(window.HOBUNJI_PANTS_RIGS?.garments||{});
     for(const id of garments){const option=document.createElement('option');option.value=id;option.textContent=id.replace(/_/g,' ');pantsSelect.appendChild(option);}
     if(garments.includes('pants_basic'))pantsSelect.value='pants_basic';}
-  for(const select of [E.species,E.gender,E.overwear,E.pauldron,E.torso,$('labPants'),$('hairSide'),$('hairSideL'),$('facialHair')])select.addEventListener('change',rebuild);
+  for(const select of [E.species,E.gender,E.overwear,E.pauldron,E.torso,$('labPants'),...Object.keys(hairLists).map($)])select.addEventListener('change',rebuild);
   rebuild();
 })().catch(error=>{
   const status=document.getElementById('status');

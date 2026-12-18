@@ -704,7 +704,7 @@
   } catch (e) { /* storage blocked */ }
 
   global.HobunjiPortraitInflation = Object.freeze({
-    DEFAULTS, GLSL, registerBehindView, registerSpeciesJson, setSpeciesBodyOffsets, bodyOffset, attach, setParams, getParams: () => ({ ...params }), isEnabled: () => params.enabled, buildFields, depthFor,
+    DEFAULTS, GLSL, registerBehindView, registerSpeciesJson, setSpeciesBodyOffsets, bodyOffset, getSpeciesBodyOffsets: sp => { const o = speciesBody.get(speciesKey(sp)); return o ? { ...o } : null; }, attach, setParams, getParams: () => ({ ...params }), isEnabled: () => params.enabled, buildFields, depthFor,
     offsetZ, addWorldOffset, stateKey, rowsFor, attachMaterial, setFlatDepth, planeSegments: () => (params.enabled ? 14 : 1), traceFor, noteTrace, setSpriteInflation, registerCosmeticJson, effective, isExpression,
     shapeFor, standardAdd: slot => STANDARD_ADD[slot] ?? 0, spriteSources: name => (spriteSources.get(name) || []).slice(), getSpriteInflation: key => { const o = key ? overrideFor(key) : null; return o ? { ...o } : null; }, stateOf: material => stateByMaterial.get(material) || null,
     debug: () => ({ ...params, ...stats, overrides: overrides.size }),

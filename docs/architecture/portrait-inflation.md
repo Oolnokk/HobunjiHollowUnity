@@ -477,6 +477,9 @@ included) and the species (`trace.species`). Body pieces carry trace roles `head
   rear halves still close at the silhouette.
 - Side hair and beards keep their inherit fill (they take the surface around them, which now includes the layering).
 - Pants, animal cards and traces without coverage keep the old per-sprite behaviour.
+- Lab (Game source): **Body pieces (this species)** sliders set head / torso / arms for the species shown, live, with the
+  species-file snippet and a reset to what the file says. The lab picks every appearance and headwear slot (front/back/side
+  hair, beard, eye mark, upper face, hat, hood, mask). Masks are traced as clothing (they quilt on the clothing shelf).
 
 ### Lab: hair pickers and the item-data diff (2026-12-18)
 
