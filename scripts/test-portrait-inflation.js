@@ -343,12 +343,16 @@ console.log('portrait inflation: item data registration passed');
     const none = depthAt(32, 32), b0 = Q.debug().builds;
     assert.ok(Math.abs(none) < 1e-6 && Q.stateOf(m).baked.every((v, i) => i % 4 !== 1 || v === 0), 'no garment: the whole portrait is flat and unshaded: ' + none);
     trace.roles = ['torso', null, 'pauldron']; Q.noteTrace(img, trace);
-    assert.ok(Math.abs(depthAt(96, 32) - 0.0375) < 0.006, 'pauldrons inflate in simple mode too');
+    assert.ok(Math.abs(depthAt(96, 32) - 0.15) < 0.002, 'pauldrons rise to their full additive in simple mode: ' + depthAt(96, 32).toFixed(4));
     // A pauldron over an overwear: the tunic slot becomes the overwear (left half) and the poncho slot the pauldron (top half). The
-    // whole pauldron rides on the overwear's level, also where no overwear lies under it (its right half).
+    // pauldron is not stacked on the overwear: the same full height over it and past it, and a sheer step at its own edge.
     trace.roles = ['torso', 'overwear', 'pauldron']; Q.noteTrace(img, trace);
     const pOver = depthAt(32, 32), pPast = depthAt(96, 32), wearLvl = 0.1 * 0.25; // tunic_x add 0.1 x plateau
-    assert.ok(Math.abs(pOver - 0.0375 - wearLvl) < 0.006 && Math.abs(pPast - pOver) < 0.004, 'the pauldron adds on the overwear, as one piece: ' + pOver.toFixed(4) + ', ' + pPast.toFixed(4));
+    assert.ok(Math.abs(pOver - 0.15) < 0.002 && Math.abs(pPast - 0.15) < 0.002, 'the pauldron stands on its own, not on the overwear: ' + pOver.toFixed(4) + ', ' + pPast.toFixed(4));
+    const edgeIn = depthAt(32, 62), edgeOut = depthAt(32, 66); // Two texels either side of the pauldron's lower edge (image y 64).
+    assert.ok(Math.abs(edgeIn - 0.15) < 0.002 && Math.abs(edgeOut - wearLvl) < 0.004, 'a sheer step at its edge, no ramp into the overwear: ' + edgeIn.toFixed(4) + ' -> ' + edgeOut.toFixed(4));
+    trace.roles = ['torso', 'overwear', 'mask']; Q.noteTrace(img, trace);
+    assert.ok(Math.abs(depthAt(32, 62) - 0.15) < 0.002 && Math.abs(depthAt(32, 66) - wearLvl) < 0.004, 'face masks the same: ' + depthAt(32, 62).toFixed(4));
     // Side hair (the top half) over an overwear (the left half): flat itself, it takes the overwear's level where the overwear lies
     // under it, stays flat beside it, and eases between the two over hairBlend.
     trace.roles = ['torso', 'overwear', 'sideHair']; Q.noteTrace(img, trace);

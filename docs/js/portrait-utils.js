@@ -2113,7 +2113,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     : frontHairLayers.includes(entry) ? 'frontHair'
     : (preBackLayers.includes(entry) && entry.group && entry.group === hairBack) ? 'backHair'
     : baseTorsoLayers.includes(entry) ? 'torso' : baseLeftArmLayers.includes(entry) ? 'armL' : baseRightArmLayers.includes(entry) ? 'armR'
-    : overwearLayers.includes(entry) ? 'overwear' : pauldronLayers.includes(entry) ? 'pauldron' // The only sprites that inflate in simple mode.
+    : overwearLayers.includes(entry) ? 'overwear' : pauldronLayers.includes(entry) ? 'pauldron' : maskLayers.includes(entry) ? 'mask' // The only sprites that inflate in simple mode.
     : null; // Body pieces take their species offset; everything else stacks its additive on what is under it.
 
   // Draws a single image with emote deformation if active, else plain.
@@ -2287,8 +2287,9 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   const splitTargetOk = target => target && target !== canvas && target.width === canvas.width && target.height === canvas.height;
   const canSplit = split && !headCosmeticsOnly && [split.below, split.garment, split.above].every(splitTargetOk);
   // Optional two-plane capture (split.make = a canvas factory): an ORDERED list of slices, split.slices = [{plane, canvas}], each
-  // 'base' or 'garment'. The overwear stage opens it; overwear, pauldrons, and the facial and side hair drawn after the overwear
-  // go to 'garment', everything else to 'base'. A caller builds a flat plane from the base slices and an inflating plane from
+  // 'base', 'garment', 'mask' or 'pauldron'. The overwear stage opens it; overwear and the facial and side hair drawn after it go
+  // to 'garment', face masks to 'mask' and pauldrons to 'pauldron' (labelled apart so a caller could separate them; the lab folds
+  // them into the garment plane), everything else to 'base'. A caller builds a flat plane from the base slices and an inflating plane from
   // the garment slices, each garment slice clipped by the base slices drawn after it, so every pixel shows on one plane, as in
   // the flat composite. below/garment/above are still filled (below = before the overwear, garment = the overwear, above = rest).
   const sequence = canSplit && typeof split.make === 'function';
@@ -2299,7 +2300,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     const target = split.make(); copySplit(target); split.slices.push({ plane: planeNow, canvas: target });
     clearSplit(); planeNow = plane;
   };
-  const onGarment = draw => (...args) => { toPlane('garment'); const out = draw(...args); toPlane('base'); return out; };
+  const onGarment = (draw, plane = 'garment') => (...args) => { toPlane(plane); const out = draw(...args); toPlane('base'); return out; };
   let splitCaptured = false; // Only the real overwear stage can start a split.
   const copySplit = target => {
     const dest = target.getContext('2d');
@@ -2318,7 +2319,8 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
       splitCaptured = true;
     } else drawBreathingLayers(overwearLayers);
   };
-  const drawPauldrons = onGarment(() => drawEmoteLayers(pauldronLayers));
+  const drawPauldrons = onGarment(() => drawEmoteLayers(pauldronLayers), 'pauldron');
+  const drawMasks = onGarment(() => drawEmoteLayers(maskLayers), 'mask'); // Front view (after the overwear); the rear mask is drawn before it.
   const drawSideHair = onGarment(list => drawEmoteLayers(list)); // Side hair too, when drawn after the overwear (front view).
   const finishSplit = () => {
     if (!splitCaptured) return;
@@ -2635,7 +2637,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   } else {
     drawBreathingLayers(hoodLayers);
   }
-  drawEmoteLayers(maskLayers); // Face masks sit over the hood opening in the front portrait (hood first, mask on top).
+  drawMasks(); // Face masks sit over the hood opening in the front portrait (hood first, mask on top).
   if (!headCosmeticsOnly) drawPauldrons();
   for (const mid of aboveHoodBelowHatUrLayers) {
     const activeUrl = isBlinkFrame ? (blinkOverlayUrlsByBase.get(mid.url) || mid.url) : mid.url;

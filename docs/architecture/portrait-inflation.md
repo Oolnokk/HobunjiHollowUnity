@@ -559,11 +559,12 @@ shading, rim) and each piece's item data (overwear 15–20%, pauldrons 25%, item
 overwear under them. It runs in simple mode, so nothing under the garment lifts it. The flat plane's picture carries
 `hobunjiInflationFlat`, which the module treats as off (zero depth, no shading). The lab keeps only a 0.2% gap between the planes.
 
-Pauldrons on overwear (simple mode): a pauldron is additive to the overwear as one rigid piece. It is lifted by the overwear's whole
-level (its additive × plateau) wherever an overwear is worn, not only where the overwear's coverage lies under each pauldron
-texel. Flat body pieces no longer reset the stack, and the level closes at the outline over the piece's own shelf instead of the
-long falloff. Measured in the lab (rough poncho + rounded pauldron, two planes): the pauldron rides a uniform 3.75% of portrait
-height above where it sits alone. Before, it was 0–2.9% and tilted.
+Pauldrons and face masks (simple mode, revised): they are NOT stacked on the overwear. Each rises as a sheer step to its own full
+additive (pauldrons 25%, masks 25%, from item data) at its own outline, level across the piece: no ramp, no seam dips, nothing
+from beneath (`SOLO_ROLES`, `rows.solo`). The step is in the baked depth itself, the same way a flat beard used to cut through a
+raised poncho, so the overwear around the piece keeps its own height. Masks join the simple mode (trace role `mask`). In the two-plane
+capture, masks and pauldrons are labelled 'mask' / 'pauldron' slices, which the lab folds into the inflating plane. Lab check
+(kenkari, rough poncho, rounded pauldron, grehlr festival mask): plateau at 25.0% of portrait height, with hard steps at both outlines.
 
 Beards and side hair on the inflating plane (2026-12-18): the two-plane capture is now an ordered slice list. `overwearSplit.make`
 is a canvas factory, and `split.slices = [{plane: 'base' | 'garment', canvas}]` follows the overwear stage. Overwear, pauldrons,

@@ -163,7 +163,7 @@
     if (!split?.ready) throw new Error('Portrait did not return overwear slices');
     // Keep the head/hood/pauldrons in their original picture plane. Clip
     // garment pixels covered by these higher layers, rather than bulging them.
-    // With split.slices (ordered two-plane capture) the inflating plane holds only the garment slices (overwear, pauldrons, beards,
+    // With split.slices (ordered two-plane capture) the inflating plane holds only the garment slices (overwear, pauldrons, masks, beards,
     // side hair) and the base plane everything else: in draw order, a garment slice is painted on, a base slice erases what it covers.
     const slices = Array.isArray(split.slices) ? split.slices : [{plane: 'base', canvas: split.above}];
     const base = api.makeVariantCanvas(split.below), baseCtx = base.getContext('2d');

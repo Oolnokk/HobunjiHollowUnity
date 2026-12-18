@@ -33,7 +33,7 @@
   // clothing adds its own depth on top. amount = front*scale of portrait height.
   const DEFAULTS = Object.freeze({
     enabled: false,
-    // 'full': every sprite inflates (body domes, clothing additives, pants, animal cards). 'simple': only overwear and pauldrons
+    // 'full': every sprite inflates (body domes, clothing additives, pants, animal cards). 'simple': only overwear, pauldrons and face masks
     // inflate (their additive over a flat portrait); everything else, pants and animal cards included, stays flat. Layers drawn
     // over an inflated garment still ride on it, so a beard on a poncho does not sink into it.
     mode: 'full',
@@ -188,7 +188,8 @@
     const o = speciesBody.get(speciesKey(species));
     return o && o[role] != null ? o[role] : role === 'head' ? params.headAdd : 0;
   }
-  const SIMPLE_ROLES = new Set(['overwear', 'pauldron']); // The only sprites that inflate in simple mode (trace roles from portrait-utils).
+  const SIMPLE_ROLES = new Set(['overwear', 'pauldron', 'mask']); // The only sprites that inflate in simple mode (trace roles from portrait-utils).
+  const SOLO_ROLES = new Set(['pauldron', 'mask']); // Simple mode: a sheer rise to their own full additive, not stacked on the overwear.
   const FLAT = Object.freeze({ scale: 0, seam: 1, falloff: 1, add: 0 });
   const simpleFlat = role => params.mode === 'simple' && !SIMPLE_ROLES.has(role);
   // Whether a kind of owner inflates at all under the current mode: 'portrait' | 'pants' | 'card' | a trace role.
@@ -339,6 +340,10 @@
         rows[id * 4] = state.height * (params.cardDepth * e.scale + e.add); rows[id * 4 + 2] = w; rows[id * 4 + 3] = w; rows.plateau[id] = 1;
       }
     }
+    // Simple mode: pauldrons and face masks stand on their own, not on the overwear: a sheer step to their full additive at their
+    // own outline, level across (no seam dips, no ramp), with no level from what lies beneath. Like a flat beard cutting a raised
+    // poncho, the step is in the baked depth itself, so nothing around the piece is pulled up with it.
+    rows.solo = Uint8Array.from({ length: 256 }, (_, id) => (params.mode === 'simple' && id > 0 && id <= state.keys.length && SOLO_ROLES.has(state.roles?.[id - 1]) ? 1 : 0));
     rows.live = Uint8Array.from({ length: 256 }, (_, id) => (rows[id * 4] > 0 || rows.own[id] > 0 ? 1 : 0)); // Sprites that rise at all.
     rows.anyLive = rows.live.some(Boolean);
     return rows;
@@ -456,11 +461,12 @@
     for (let r = 0; r < BAKE; r++) for (let c = 0; c < BAKE; c++) {
       const x = (c + 0.5) / BAKE * w + 0.5, y = (1 - (r + 0.5) / BAKE) * h + 0.5; // Padded index space, y from the top of the picture.
       const id = texelId(x, y), k = id * 4, sd = at(sil, x, y), i = r * BAKE + c;
-      const layered = layering && id > 0 && !rows.body[id] && !rows.inherit[id]; // Rises by its own additive over the level beneath (added below).
-      const row = [layered ? rows.own[id] : rows[k], rows[k + 1], rows[k + 2], rows[k + 3]], plat = rows.plateau[id];
+      const solo = rows.solo[id] === 1;
+      const layered = layering && id > 0 && !rows.body[id] && !rows.inherit[id] && !solo; // Rises by its own additive over the level beneath (added below).
+      const row = solo ? [rows.own[id], 1, 1, 1] : [layered ? rows.own[id] : rows[k], rows[k + 1], rows[k + 2], rows[k + 3]], plat = solo ? 1 : rows.plateau[id];
       ids[i] = id; silTex[i] = sd;
       // The level closes at the outline too, so the halves never part. Simple mode (all under the garment is flat): over the piece's
-      // own short shelf, so a pauldron near the garment's outline still sits on the overwear instead of fading over the long falloff.
+      // own short shelf, so a piece near the garment's outline keeps its level instead of fading over the long falloff.
       if (layered) env[i] = smoothstep01((sd - 1) / (params.mode === 'simple' && row[3] > 0 ? row[3] : row[2]));
       if (edge) edge[i] = depthFor(sd, 1e9, [1, 0, Math.max(1, row[2] / 4), 0], 1); // A short outline falloff alone, for the flat hem below.
       if (anyHair && rows.inherit[id]) { hair[i] = id; own[i] = depthFor(1e9, at(ink, x, y), row, plat); depth[i] = 0; } // Own shelf, on top of what it covers.
@@ -472,11 +478,6 @@
       for (let i = 0; i < BAKE * BAKE; i++) { const id = ids[i]; if (rows.body[id] && silTex[i] > rows[id * 4 + 2]) { sum[id] += depth[i]; n[id]++; } }
       for (let id = 1; id < 256; id++) if (rows.body[id]) rows.lvl[id] = n[id] >= 8 ? sum[id] / n[id] : rows[id * 4] * rows[id * 4 + 1]; // Hidden piece: its seam level.
       level = stackUnder(tr, rows, flip, ids, silTex);
-      if (params.mode === 'simple' && state.roles) { // Simple mode: a pauldron rides on the overwear as one rigid piece, lifted by the overwear's whole
-        let wear = 0; // level wherever an overwear is worn, not only where it happens to lie under each pauldron texel.
-        state.roles.forEach((role, j) => { if (role === 'overwear' && tr.cover[j]?.some(Boolean)) wear += rows.lvl[j + 1]; });
-        if (wear > 0) for (let i = 0; i < BAKE * BAKE; i++) if (state.roles[ids[i] - 1] === 'pauldron') level[i] = Math.max(level[i], wear);
-      }
       for (let i = 0; i < BAKE * BAKE; i++) if (env[i] > 0) depth[i] += level[i] * env[i];
     }
     if (anyHair && level && params.mode === 'simple') blendHair(depth, hair, own, level, silTex, rows, h);
