@@ -111,6 +111,24 @@ assert.equal(I.effective('ponytail_x.png', 'flat', 'backHair').add, 0);
 I.setSpriteInflation('beard_x', { mode: 'flat', add: 0.1 });
 assert.equal(I.effective('beard_x.png', 'flat', 'facialHair').add, 0.1, 'item data overrides the role default');
 assert.equal(I.effective('anything.png', 'flat', null).add, 0);
+assert.equal(I.getParams().headAdd, 0.05, 'the base head is 5% over the body by default');
+assert.equal(I.effective('head_m.png', 'flat', 'head').add, 0.05, 'head role takes headAdd');
+assert.equal(I.effective('mouth_open.png', 'flat', null).add, 0.05, 'expressions sit on the head');
+assert.equal(I.effective('torso_m.png', 'flat', null).add, 0, 'other body sprites stay');
+I.setSpriteInflation('ponytail_y', { add: 0.25, addSide: 'rear' }); I.setSpriteInflation('fringe_y', { add: 0.25, addSide: 'front' });
+assert.equal(I.effective('ponytail_y.png', 'flat', 'backHair', 1).add, 0.25, 'back hair adds on the rear half');
+assert.equal(I.effective('ponytail_y.png', 'flat', 'backHair', 0).add, 0, 'and not on the front half');
+assert.equal(I.effective('fringe_y.png', 'flat', 'frontHair', 0).add, 0.25, 'front hair adds on the front half');
+assert.equal(I.effective('fringe_y.png', 'flat', 'frontHair', 1).add, 0, 'and not on the rear half');
+const cfg = {}; vm.runInNewContext(fs.readFileSync(__dirname + '/../docs/config/scratchbones-config.js', 'utf8'), { window: cfg, globalThis: cfg });
+assert.ok(I.registerBehindView(cfg.SCRATCHBONES_CONFIG) >= 2, 'behind-view hair replacements carry their inflation');
+assert.equal(I.effective('cosmetics/appearance/shared/longponytail-behind.png', 'flat', 'backHair', 1).add, 0.25, 'the rear ponytail sprite adds 25% on the rear');
+const cosmetics = __dirname + '/../docs/config/cosmetics/';
+for (const [file, add, side] of [['clothes/masks/festivalmask_grehlr.json', 0.25], ['clothes/masks/hachutu_binding_mask_ii.json', 0.25], ['fur_hood.json', 0.2], ['simple_hood.json', 0.2],
+  ['appearance/mao-ao/long_ponytail.json', 0.25, 'rear'], ['appearance/tletingan/forwardtuft_long.json', 0.25, 'front']]) {
+  const spec = JSON.parse(fs.readFileSync(cosmetics + file, 'utf8')).inflation;
+  assert.ok(spec && spec.add === add && spec.addSide === side, file + ' carries its authored add: ' + JSON.stringify(spec));
+}
 console.log('portrait inflation: item data registration passed');
 
 // Samplers: the CPU surface copy answers hand/pet/seated queries with the depth the vertex shader draws.

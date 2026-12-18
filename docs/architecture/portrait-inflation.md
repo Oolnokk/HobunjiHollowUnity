@@ -437,11 +437,18 @@ weight class. The slot default covers the common case, so most items need nothin
 | Thick overwear | 20% | rugged shoulders (layer), tankan / fine bodywrap (item) | item or layer `inflation` |
 | Pauldrons | 25% | rounded pauldron | slot `pauldron` default |
 | Pants | 20% | pants garment | `STANDARD_ADD.pants` |
+| Masks | 25% | festival masks, Hachutu binding mask | item `inflation` |
+| Hoods | 20% | simple, fine, fur, fur-lined, ragged, Anuri's hood | item `inflation` |
+| Back hairstyles | 25%, rear half only | ponytails, splayed knots | item `inflation` with `"addSide": "rear"`; behind-view replacements in `scratchbones-config.js` (`layerReplacements[].inflation`) |
+| Front hairstyles | 25%, front half only | forward tufts, fringes | item `inflation` with `"addSide": "front"` |
+| Base head | 5% | head sprite, species head overlays (ur-head), rear skull, eye/upper-face cosmetics, expressions | `params.headAdd` (trace role `head`) |
 
 Overrides are keyed by the sprite's file name, so art shared by several items (`poncho1_mao_m.png` is in three ponchos)
 gets one value: keep shared art in one class. A thick layer inside a thin item (rugged shoulders in the rugged poncho) is set
 on the layer, which merges over the item. Side hair (0%) and beards (25%) take `sideHairAdd` / `beardAdd` on top of the
 surface they inherit; a piece's own `inflation` (on the item, layer, or for appearance cosmetics on the part) overrides that.
+`addSide` (`front` | `rear`) limits a piece's add to one half of the portrait: back hair on the front plane stays at the body
+level while the base head sits 5% above it, and the same hairstyle's rear art takes its 25% on the back of the head.
 
 ### Lab: hair pickers and the item-data diff (2026-12-18)
 

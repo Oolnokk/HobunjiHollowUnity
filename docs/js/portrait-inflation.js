@@ -45,7 +45,7 @@
     // outlines kept out of it), then their own shelf ramps in from their edges over `hairBlend` px per 200 (0 = a hard step).
     hairInherit: true, hairBlend: 10,
     // Their own offset (fraction of portrait height) on top of what they inherit; a piece's item data can override it.
-    sideHairAdd: 0, beardAdd: 0.25,
+    sideHairAdd: 0, beardAdd: 0.25, headAdd: 0.05,
     cardFalloff: 3, // Animal cards keep the 300% falloff they were tuned with (when cardShelf is off).
     // Animal cards by distance from seams: one big body cell whose outline is also its silhouette. Both the outline and inner
     // lines climb over `cardShelf` px (per 200 of card height) to `cardDepth` of card height, then level, so legs, tails and
@@ -83,7 +83,8 @@
   }
   // Per-sprite settings from item data / the lab: match is a layer URL, its file name, or a file-name fragment.
   // spec: {mode:'inflate'|'flat', scale, seam, falloff, add, shelf?, plateau?, blend?} (multipliers on the shared settings,
-  // add = fraction of portrait height; shelf/blend px per 200 of portrait height, plateau a fraction).
+  // add = fraction of portrait height; shelf/blend px per 200 of portrait height, plateau a fraction). addSide 'front' | 'rear':
+  // the add applies on that half of the portrait only (back hairstyles thicken the back of the head, front ones the face side).
   const overrides = new Map();
   function setSpriteInflation(match, spec) {
     if (!match) return;
@@ -93,6 +94,7 @@
     if (Number.isFinite(Number(spec.shelf))) o.shelf = clamp(Number(spec.shelf), 1, 40);
     if (Number.isFinite(Number(spec.plateau))) o.plateau = clamp(Number(spec.plateau), 0, 1);
     if (Number.isFinite(Number(spec.blend))) o.blend = clamp(Number(spec.blend), 0, 40);
+    if (spec.addSide === 'front' || spec.addSide === 'rear') o.addSide = spec.addSide;
     overrides.set(String(match), o);
     overrideRev++;
   }
@@ -136,6 +138,18 @@
     }
     return count;
   }
+  // Behind-view replacement sprites (config pngPlaneAvatar.behindView.layerReplacements) are drawn in place of an item's own art
+  // on the rear plane; an entry's `inflation` is registered under its sprite file name(s), like item data.
+  function registerBehindView(config = global.SCRATCHBONES_CONFIG) {
+    const list = config?.game?.assets?.pngPlaneAvatar?.behindView?.layerReplacements;
+    let count = 0;
+    if (Array.isArray(list)) for (const entry of list) {
+      if (!entry || typeof entry.inflation !== 'object') continue;
+      for (const url of [entry.url, ...Object.values(entry.genderUrls || {})]) if (url) { setSpriteInflation(fileNameOf(url), entry.inflation); count++; }
+    }
+    return count;
+  }
+  registerBehindView();
   const baseName = key => decodeURIComponent(String(key).split('?')[0].split('/').pop()).replace(/\.png$/i, '');
   function overrideFor(key) {
     return overrides.get(key) || overrides.get(baseName(key)) || null;
@@ -150,9 +164,11 @@
   // Standard additive inflation (percent of portrait height) for hair and beard sprites, by the role the compositor draws them in.
   // Side hair and beards: params.sideHairAdd / params.beardAdd (their offset on top of the surface they inherit). Front and back
   // hair ride with the head (0).
-  const roleAdd = role => role === 'facialHair' ? params.beardAdd : role === 'sideHair' ? params.sideHairAdd : 0;
-  function effective(key, kind, role) {
-    const ov = key ? overrideFor(key) : null, add = ov ? ov.add : roleAdd(role);
+  // The base head (role 'head': head sprite, species head overlays, rear skull) takes params.headAdd over the shared body inflation;
+  // back hair on the front plane stays at the body level (its own add is authored for the rear half only).
+  const roleAdd = role => role === 'facialHair' ? params.beardAdd : role === 'sideHair' ? params.sideHairAdd : role === 'head' ? params.headAdd : 0;
+  function effective(key, kind, role, side = 0) {
+    const ov = key ? overrideFor(key) : null, add = ov ? (ov.addSide && ov.addSide !== (side ? 'rear' : 'front') ? 0 : ov.add) : roleAdd(role || (key && isExpression(key) ? 'head' : null)); // Expressions sit on the head.
     if (kind !== 'inflate') return { scale: params.scale, seam: params.seamLevel, falloff: params.falloffScale, add };
     if (ov && ov.mode === 'flat') return { scale: 0, seam: 1, falloff: 1, add };
     return { scale: ov ? ov.scale : 1, seam: ov ? ov.seam : 1, falloff: ov ? ov.falloff : 1, add };
@@ -262,7 +278,7 @@
     rows.plateau = new Float32Array(256); rows.blend = new Float32Array(256); rows.inherit = new Uint8Array(256); // Per id, beside the 4-wide rows.
     for (let id = 0; id < 256; id++) {
       const traced = id > 0 && id <= state.keys.length, k = traced ? state.keys[id - 1] : (state.defaultKey || null), kind = traced ? state.kinds[id - 1] : (state.defaultKind || 'flat');
-      const e = effective(k, kind, traced && state.roles ? state.roles[id - 1] : null); // Untraced pixels (pants, animal cards) use the owner's default.
+      const e = effective(k, kind, traced && state.roles ? state.roles[id - 1] : null, state.side); // Untraced pixels (pants, animal cards) use the owner's default.
       rows[id * 4] = state.height * (base * e.scale * (state.card ? params.cardScale : 1) + e.add); // `add` is authored per sprite and is never multiplied.
       rows[id * 4 + 1] = params.quilt ? clamp(params.seam * e.seam, 0, 1) : 1;
       rows[id * 4 + 2] = Math.max(1, params.falloff * e.falloff * (state.card ? params.cardFalloff : 1) * state.imgH / 200);
@@ -602,7 +618,7 @@
   }
   function setParams(next = {}) {
     if ('enabled' in next) params.enabled = next.enabled === true;
-    for (const [key, lo, hi] of [['front', 0, 0.35], ['rear', 0, 0.35], ['scale', 0, 3], ['seam', 0, 1], ['seamLevel', 0, 2], ['falloff', 2, 80], ['falloffScale', 0.25, 3], ['cardScale', 0, 12], ['cardFalloff', 0.25, 3], ['shelf', 1, 40], ['plateau', 0, 1], ['hairBlend', 0, 40], ['sideHairAdd', 0, 0.35], ['beardAdd', 0, 0.35], ['cardShelf', 1, 40], ['cardDepth', 0, 0.35], ['shade', 0, 1.5], ['rim', 0, 1]]) {
+    for (const [key, lo, hi] of [['front', 0, 0.35], ['rear', 0, 0.35], ['scale', 0, 3], ['seam', 0, 1], ['seamLevel', 0, 2], ['falloff', 2, 80], ['falloffScale', 0.25, 3], ['cardScale', 0, 12], ['cardFalloff', 0.25, 3], ['shelf', 1, 40], ['plateau', 0, 1], ['hairBlend', 0, 40], ['sideHairAdd', 0, 0.35], ['beardAdd', 0, 0.35], ['headAdd', 0, 0.35], ['cardShelf', 1, 40], ['cardDepth', 0, 0.35], ['shade', 0, 1.5], ['rim', 0, 1]]) {
       if (Number.isFinite(Number(next[key]))) params[key] = clamp(Number(next[key]), lo, hi);
     }
     if ('quilt' in next) params.quilt = next.quilt !== false;
@@ -618,7 +634,7 @@
   } catch (e) { /* storage blocked */ }
 
   global.HobunjiPortraitInflation = Object.freeze({
-    DEFAULTS, GLSL, attach, setParams, getParams: () => ({ ...params }), isEnabled: () => params.enabled, buildFields, depthFor,
+    DEFAULTS, GLSL, registerBehindView, attach, setParams, getParams: () => ({ ...params }), isEnabled: () => params.enabled, buildFields, depthFor,
     offsetZ, addWorldOffset, stateKey, rowsFor, attachMaterial, setFlatDepth, planeSegments: () => (params.enabled ? 14 : 1), traceFor, noteTrace, setSpriteInflation, registerCosmeticJson, effective, isExpression,
     shapeFor, standardAdd: slot => STANDARD_ADD[slot] ?? 0, spriteSources: name => (spriteSources.get(name) || []).slice(), getSpriteInflation: key => { const o = key ? overrideFor(key) : null; return o ? { ...o } : null; }, stateOf: material => stateByMaterial.get(material) || null,
     debug: () => ({ ...params, ...stats, overrides: overrides.size }),

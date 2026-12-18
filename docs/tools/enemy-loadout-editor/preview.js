@@ -3,13 +3,13 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 const THREE = { ...ThreeModule };
 window.THREE = THREE;
 const files = [
-  'config/scratchbones-config.js?v=20261215reactableStagger1',
+  'config/scratchbones-config.js?v=20261218hairside1',
   'config/attachment-rig-profiles.js?v=20261215mootGrip27',
   'config/character-rig-scale-defaults.js?v=20261214h20a6f9c',
   'js/character-rig-scale.js?v=20261202rigScale2',
   'js/color-fill.js?v=20261215statueRevival1',
   'js/beard-hood-cutout.js?v=20261128kanthicFace', // Painted beard/front-hood arbitration used by the shared portrait compositor.
-  'js/portrait-utils.js?v=20261218h24c80eb',
+  'js/portrait-utils.js?v=20261218headadd1',
   'js/portrait-breathing.js?v=20261214hed78731',
   'js/npc-avatar-preview-utils.js?v=20261216h9553a98',
   'js/character-spine.js?v=20261202rigSpine1', // Hunchback weights/deformation, read by the portrait skin, shoulder aim and leg solver.

@@ -1,4 +1,5 @@
 {
+  "inflation": {"add": 0.25},
   "slot": "mask",
   "tintSlot": "MASK",
   "material": "wood",

@@ -4290,12 +4290,14 @@ window.SCRATCHBONES_CONFIG = {
             {
               "hairSlot": "back",
               "idIncludes": ["longponytail", "long-ponytail", "ponytail"],
-              "url": "cosmetics/appearance/shared/longponytail-behind.png"
+              "url": "cosmetics/appearance/shared/longponytail-behind.png",
+              "inflation": { "add": 0.25, "addSide": "rear" }
             },
             {
               "hairSlot": "back",
               "idIncludes": ["splayedknot"],
-              "url": "cosmetics/appearance/shared/splayedknot-behind.png"
+              "url": "cosmetics/appearance/shared/splayedknot-behind.png",
+              "inflation": { "add": 0.25, "addSide": "rear" }
             },
             {
               "_comment": "Fine hood's face-opening trim isn't visible from behind the head at all -- the single finehood-back sprite below stands in for the whole hood.",

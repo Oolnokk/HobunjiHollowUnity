@@ -2096,10 +2096,14 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   const traceKindOf = entry => [sideLeftLayers, rightSideHairLayers, torsoClothingLayers, overwearLayers, hoodLayers,
     hoodBackLayers, pauldronLayers, hatUnderLayers, hatOverLayers].some(list => Array.isArray(list) && list.includes(entry)) ? 'inflate' : 'flat';
 
+  // The base head (head sprite, species head overlays, rear skull layers): one role, so it can take its own additive inflation.
+  let headBaseSet = null;
+  const headBaseKeys = () => headBaseSet || (headBaseSet = new Set([headUrl, ...[...urLayerSource, ...behindUrLayers].flatMap(l => [l?.url, blinkOverlayUrlsByBase.get(l?.url)])].filter(Boolean)));
   const traceRoleOf = entry => facialHairLayers.includes(entry) ? 'facialHair'
     : (sideLeftLayers.includes(entry) || rightSideHairLayers.includes(entry)) ? 'sideHair'
     : frontHairLayers.includes(entry) ? 'frontHair'
-    : (preBackLayers.includes(entry) && entry.group && entry.group === hairBack) ? 'backHair' : null;
+    : (preBackLayers.includes(entry) && entry.group && entry.group === hairBack) ? 'backHair'
+    : (eyesLayers.includes(entry) || upperFaceLayers.includes(entry)) ? 'head' : null; // Worn on the face: rides with the head.
 
   // Draws a single image with emote deformation if active, else plain.
   const drawLayerWithEmote = (img, xform, tint, alpha = 1, sourceKey, destination = ctx, tintResolver = imageForTint) => {
@@ -2125,7 +2129,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     } else {
       drawPortraitLayer(destination, img, xform, tint, sourceKey, tintResolver);
     }
-    traceMark(sourceKey, destination);
+    traceMark(sourceKey, destination, null, traceActive && headBaseKeys().has(sourceKey) ? 'head' : null);
   };
 
   // Dye 3 (the luminous pixel dye) may declare a defaultHexPool: unless the wearer applied a dye, the colour is one of the pool's hues,
@@ -2555,7 +2559,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     ctx.save();
     ctx.drawImage(urOff, 0, 0, PORTRAIT_CW, PORTRAIT_CH);
     ctx.restore();
-    traceMark('(species head overlay)');
+    traceMark('(species head overlay)', ctx, null, 'head');
   } else {
     for (const mid of normalUrLayers) {
       const activeUrl = isBlinkFrame ? (blinkOverlayUrlsByBase.get(mid.url) || mid.url) : mid.url;

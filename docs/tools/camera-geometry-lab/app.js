@@ -157,7 +157,7 @@
         let peak=0;if(st.depth)for(const d of st.depth)peak=Math.max(peak,Math.abs(d));
         lines.push('',`${m.name||o.name||'material'} · ${st.card?'card':st.early?'pants garment':st.side?'rear face':'front face'} · peak ${pct(peak/(st.height||1))} of height`);
         const keys=st.keys&&st.keys.length?st.keys:[st.defaultKey||null];
-        keys.forEach((k,i)=>{const kind=st.kinds?.[i]||st.defaultKind||'flat',role=st.roles?.[i]||null,e=gameInflation.effective(k,kind,role);
+        keys.forEach((k,i)=>{const kind=st.kinds?.[i]||st.defaultKind||'flat',role=st.roles?.[i]||null,e=gameInflation.effective(k,kind,role,st.side);
           lines.push(`  ${name(k)} · ${gameInflation.isExpression(k||'')?'projects (expression)':kind==='flat'?'body':'clothing'}${role?' · '+role:''} · ${e.scale===0?'flat':'x'+(Math.round(e.scale*100)/100)} height · x${Math.round(e.seam*100)/100} seam · x${Math.round(e.falloff*100)/100} falloff · +${pct(e.add)}`);});
       }});
       const text=lines.length>2?lines.join('\n'):lines.join('\n')+'\n\nWaiting for the portrait bake…';
@@ -166,7 +166,7 @@
     setInterval(readout,1000);
     // --- Hair inheritance (shared) and per-piece settings, written straight into the game module. ---
     const G1=gameInflation.getParams();$('labGameHairInherit').checked=G1.hairInherit!==false;$('labGameHairBlend').value=G1.hairBlend;$('labGameHairBlendOut').textContent=G1.hairBlend+' px';
-    for(const [id,key] of [['labGameSideHairAdd','sideHairAdd'],['labGameBeardAdd','beardAdd']]){
+    for(const [id,key] of [['labGameSideHairAdd','sideHairAdd'],['labGameBeardAdd','beardAdd'],['labGameHeadAdd','headAdd']]){
       $(id).value=Math.round(G1[key]*1000)/10;$(id+'Out').textContent=$(id).value+'%';
       $(id).addEventListener('input',()=>{$(id+'Out').textContent=$(id).value+'%';gameInflation.setParams({[key]:Number($(id).value)/100});syncPiece();});
     }
@@ -190,12 +190,14 @@
       if($('labGameOwnShelf').checked)s.shelf=Number($('labGameShelf').value);
       if($('labGameOwnPlateau').checked)s.plateau=Number($('labGamePlateau').value)/100;
       if($('labGameOwnBlend').checked)s.blend=Number($('labGameBlend').value);
+      const side=gPicked&&gameInflation.getSpriteInflation(gPicked)?.addSide;if(side)s.addSide=side; // Kept from the item data (one half only).
       return s;
     }
     function snippet(s){ // Only what differs from the defaults, as item data.
       const o={};if(s.mode==='flat')o.mode='flat';
       for(const k of ['scale','seam','falloff'])if(Math.abs(s[k]-1)>1e-6)o[k]=Math.round(s[k]*100)/100;
       if(s.add>0)o.add=Math.round(s.add*1000)/1000;
+      if(s.addSide)o.addSide=s.addSide;
       for(const k of ['shelf','plateau','blend'])if(s[k]!=null)o[k]=Math.round(s[k]*100)/100;
       return '"inflation": '+JSON.stringify(o);
     }
@@ -204,7 +206,7 @@
       for(const id of ['labGameMode','labGameAdd','labGameOwnShelf','labGameOwnPlateau','labGameOwnBlend','labGameReset'])$(id).disabled=!live;
       for(const id of ['labGameScale','labGameSeam','labGameFalloff'])$(id).disabled=!live||p.kind!=='inflate'; // Body sprites inflate as one.
       if(!live){$('labGameSnippet').textContent='Pick a piece.';return;}
-      const ov=gameInflation.getSpriteInflation(p.key)||{},e=gameInflation.effective(p.key,p.kind,p.role),sh=gameInflation.shapeFor(p.key,p.kind,p.role);
+      const ov=gameInflation.getSpriteInflation(p.key)||{},e={...gameInflation.effective(p.key,p.kind,p.role),...(ov.add!=null?{add:ov.add}:{})},sh=gameInflation.shapeFor(p.key,p.kind,p.role);
       $('labGameMode').value=ov.mode||'inflate';
       $('labGameScale').value=Math.round((ov.scale??1)*100);$('labGameSeam').value=Math.round((ov.seam??1)*100);$('labGameFalloff').value=Math.round((ov.falloff??1)*100);
       $('labGameAdd').value=pct1(e.add);
