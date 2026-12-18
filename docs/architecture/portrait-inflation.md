@@ -256,6 +256,14 @@ measured surface (distance fields, texel loop, hair fill), adding only its own s
 shared from keeps its measured surface too, so a hem refit (`setFlatDepth`) alone skips the measure on both shells.
 `debug().shared` counts the bakes that reused a measure.
 
+A picture can be measured from another one: `texture.userData.hobunjiInflationMeasure` or `image.hobunjiInflationMeasure`
+(drawn at the shown picture's size, part of the bake key). A shoulder pet with an authored split frame (the grehlr: run1 right
+half on the card, idle left half on a cloned overlay card, split at `frameShiftX`) used to bake two domes that each closed at
+the split line and parted there. `player-body-attachment-bridge.js` now measures both cards from the combined silhouette
+(`companion.__hobunjiShoulderSplitMeasure`, built only while inflation is on), so the halves form one dome. The shoulder
+spline only moves card vertices within the plane and the baby head warp produces a new picture (re-baked), so neither
+needed an ordering change.
+
 Full game boot (headless, `?portraitInflation=1`): 41 portraits and 82 materials patched, 14 height builds in the first minute (only portraits that draw build), 0 untraced faces, 49 ms total build time, no page errors.
 
 **Pants and animals (spike).** Pants: each garment material is attached with `attachMaterial(..., {early:true,

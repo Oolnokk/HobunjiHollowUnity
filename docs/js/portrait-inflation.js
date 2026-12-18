@@ -252,6 +252,20 @@
     f.scale = s;
     return f;
   }
+  // A picture may be measured from another one (`texture.userData.hobunjiInflationMeasure` or `image.hobunjiInflationMeasure`):
+  // a shoulder pet's split frame is two cards (run1 right, idle left overlay) that must share ONE dome, so both are measured
+  // from their combined silhouette, drawn at the shown picture's size. Depth still lands on each card's own pixels.
+  const measureIds = new WeakMap(); let nextMeasureId = 1;
+  const measureOf = (map, image) => (map && map.userData && map.userData.hobunjiInflationMeasure) || (image && image.hobunjiInflationMeasure) || null;
+  const measureId = m => { if (!m) return 0; let id = measureIds.get(m); if (!id) measureIds.set(m, id = nextMeasureId++); return id; };
+  function readPixelsAs(source, w, h) {
+    const copy = global.document?.createElement?.('canvas');
+    if (!copy) return null;
+    copy.width = w; copy.height = h;
+    const ctx = copy.getContext('2d', { willReadFrequently: true });
+    try { ctx.drawImage(source, 0, 0, w, h); } catch (e) { return null; }
+    return { data: ctx.getImageData(0, 0, w, h).data, width: w, height: h };
+  }
   function readPixels(source) {
     const w = source.naturalWidth || source.videoWidth || source.width, h = source.naturalHeight || source.videoHeight || source.height;
     if (!(w > 0 && h > 0)) return null;
@@ -337,13 +351,14 @@
   }
   // `pre` (optional): a twin shell's measured surface for the same picture and settings (see shareFrom in attachMaterial):
   // the distance fields and the texel loop are skipped, and only the hem, sign and shading below are this shell's own.
-  function bake(THREE, material, state, image, found, preKey, pre) {
+  function bake(THREE, material, state, image, found, preKey, pre, measure = null) {
     if (pre) {
       const depth = state.depth || new Float32Array(BAKE * BAKE); depth.set(pre.depth);
       state.keys = pre.keys.slice(); state.kinds = pre.kinds.slice(); state.roles = pre.roles.slice(); state.imgH = pre.h;
       return finishBake(THREE, state, depth, pre.edge, pre.silTex, pre.w, pre.h, found);
     }
-    const px = readPixels(image);
+    const iw = image.naturalWidth || image.width, ih = image.naturalHeight || image.height;
+    const px = measure ? readPixelsAs(measure, iw, ih) || readPixels(image) : readPixels(image);
     if (!px) return false;
     const w = px.width, h = px.height;
     const tr = found ? found.entry.trace : null, flip = found ? found.flip : false;
@@ -431,7 +446,8 @@
     const map = material.map, image = map && map.image;
     const found = image ? traceOfMap(image) : null;
     const on = params.enabled && !!image && image.width > 0;
-    const preKey = on ? ['on', paramsRev, overrideRev, found ? found.entry.rev : -1, image.width + 'x' + image.height, state.card ? 1 : 0].join('|') : 'off';
+    const measure = on ? measureOf(map, image) : null;
+    const preKey = on ? ['on', paramsRev, overrideRev, found ? found.entry.rev : -1, image.width + 'x' + image.height, state.card ? 1 : 0, measureId(measure)].join('|') : 'off';
     const key = on ? preKey + '|' + (state.flatDepthRev || 0) : 'off';
     if (state.bakeKey === key && (!on || state.mapImage === image)) return state.texture;
     const t0 = performance.now();
@@ -442,7 +458,7 @@
       if (srcState && srcState !== state && state.shareFrom.map?.image === image) refresh(THREE, state.shareFrom, srcState);
       const fits = p => p && p.key === preKey && p.image === image && (p.edge || !state.flatDepth) ? p : null;
       const pre = fits(state.pre) || fits(srcState && srcState.pre); // Its own (a hem refit alone) or its front's.
-      if (!bake(THREE, material, state, image, found, preKey, pre)) return state.texture;
+      if (!bake(THREE, material, state, image, found, preKey, pre, measure)) return state.texture;
       if (pre) stats.shared++;
       state.texture.image.data.set(state.baked);
       stats.builds++;

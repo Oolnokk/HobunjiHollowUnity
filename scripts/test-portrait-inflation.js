@@ -270,4 +270,21 @@ console.log('portrait inflation: item data registration passed');
   assert.ok(Q.debug().builds === builds + 1 && Q.debug().shared === s0 + 2, 'a hem refit alone reuses the shell\'s own measure');
   assert.ok(Q.setFlatDepth(front, null) && !Q.stateOf(front).flatDepth, 'setFlatDepth clears it');
   console.log('portrait inflation: flat pants hem passed');
+  // A shoulder pet's split frame: a card showing only the left half, measured from the combined silhouette, keeps its depth at
+  // the split line (one dome) instead of closing there.
+  const full = new Uint8ClampedArray(W * H * 4), halfPx = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = (y * W + x) * 4, on = x >= 16 && x < 112 && y >= 16 && y < 112; full[i] = full[i + 1] = full[i + 2] = halfPx[i] = halfPx[i + 1] = halfPx[i + 2] = 200; full[i + 3] = on ? 255 : 0; halfPx[i + 3] = on && x < 64 ? 255 : 0; }
+  let drawn = null;
+  c5.document = { createElement: () => ({ width: 0, height: 0, getContext: () => ({ drawImage(src) { drawn = src; }, getImageData: () => ({ data: drawn.pixels }) }) }) };
+  const leftCanvas = { width: W, height: H, getContext: () => ({ getImageData: () => ({ data: halfPx }) }) }, combined = { width: W, height: H, pixels: full };
+  const card = () => ({ map: { image: leftCanvas, userData: {}, matrixAutoUpdate: false, matrix: { elements: [1, 0, 0, 0, 1, 0, 0, 0, 1] } }, onBeforeCompile() {}, customProgramCacheKey() { return ''; } });
+  const own = card(), sharedDome = card();
+  Q.attachMaterial(THREE, own, { height: 1, side: 0, sign: 1, card: true }); Q.attachMaterial(THREE, sharedDome, { height: 1, side: 0, sign: 1, card: true });
+  sharedDome.map.userData.hobunjiInflationMeasure = combined;
+  const atCard = (m, x, y) => { const sh = { vertexShader: '#include <skinning_vertex>', fragmentShader: '#include <alphatest_fragment>', uniforms: {} }; m.onBeforeCompile(sh); void sh.uniforms.hobunjiInflateTex.value; return Q.stateOf(m).depth[Math.floor((1 - y) * 128) * 128 + Math.floor(x * 128)]; };
+  const ownSeam = atCard(own, 0.49, 0.5), sharedSeam = atCard(sharedDome, 0.49, 0.5), middle = atCard(sharedDome, 0.3, 0.5);
+  assert.ok(ownSeam < 0.25 * middle, 'measured alone, the half closes at the split line: ' + ownSeam);
+  assert.ok(sharedSeam > 0.8 * middle, 'measured from the combined silhouette, it stays full there: ' + sharedSeam + ' vs ' + middle);
+  delete c5.document;
+  console.log('portrait inflation: split shoulder frame shares one dome passed');
 }
