@@ -1164,7 +1164,18 @@
         fit[side] = { cx: (lo + hi) / 2, half: Math.max(1e-6, (hi - lo) / 2),
           front: profile.front.map(z => Math.max(0, z * unit + depthPad * unit)), back: profile.back.map(z => Math.max(0, -z * unit + depthPad * unit)) };
       }
-      handle.hemFit = Object.keys(fit).length ? fit : null;
+      const next = Object.keys(fit).length ? fit : null, prev = handle.hemFit;
+      // alignToRest also runs on every rest-stance recheck (NPCs walking, sitting, being moved). Re-bake only when the fit
+      // really changed: two depth bakes per refit were the largest CPU cost of the inflated pants.
+      const close = (a, b, eps) => Math.abs(a - b) <= eps;
+      const same = !!prev === !!next && (!next || LEG_SIDES.every(side => {
+        const a = prev[side], b = next[side];
+        if (!a || !b) return !a && !b;
+        const eps = 0.005 * (Math.max(...b.front, ...b.back) || 1);
+        return close(a.cx, b.cx, b.half * 0.1) && close(a.half, b.half, b.half * 0.05) && a.front.every((z, i) => close(z, b.front[i], eps)) && a.back.every((z, i) => close(z, b.back[i], eps));
+      }));
+      if (same) return; // Stance-width wobble moves the opening by a hair; the baked hem keeps the fit it has.
+      handle.hemFit = next;
       const inflation = global.HobunjiPortraitInflation;
       for (const material of [handle.material, handle.rearMaterial]) if (material) inflation?.setFlatDepth?.(material, cuffFloor(material === handle.rearMaterial));
     };
