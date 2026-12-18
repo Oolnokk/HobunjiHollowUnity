@@ -61,7 +61,7 @@ assert.doesNotMatch(avatarSource, /alphaTest:\s*cfg\(\)\.alphaTest\s*\?\?\s*0\.0
 // material, without needing the rest of the rig or the DOM.
 const pantsSource = fs.readFileSync('docs/js/pants-garment-renderer.js','utf8');
 const hookStart = pantsSource.indexOf('const previousCompile = material.onBeforeCompile;');
-const hookEnd = pantsSource.indexOf('return { texture, material };', hookStart);
+const hookEnd = pantsSource.indexOf('// Clothing-like: per-sprite settings under the sprite name', hookStart) // The material hook ends where the inflation attach begins.;
 assert.ok(hookStart >= 0 && hookEnd > hookStart);
 const pants = runtime.makeSpritePngUnlitMaterial(THREE, tex, 'pants');
 vm.runInNewContext(pantsSource.slice(hookStart,hookEnd), {

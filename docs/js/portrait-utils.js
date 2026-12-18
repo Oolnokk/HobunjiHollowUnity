@@ -2114,6 +2114,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     : (preBackLayers.includes(entry) && entry.group && entry.group === hairBack) ? 'backHair'
     : baseTorsoLayers.includes(entry) ? 'torso' : baseLeftArmLayers.includes(entry) ? 'armL' : baseRightArmLayers.includes(entry) ? 'armR'
     : overwearLayers.includes(entry) ? 'overwear' : pauldronLayers.includes(entry) ? 'pauldron' : maskLayers.includes(entry) ? 'mask' // The only sprites that inflate in simple mode.
+    : (hoodLayers.includes(entry) || hoodBackLayers.includes(entry)) ? 'hood'
     : null; // Body pieces take their species offset; everything else stacks its additive on what is under it.
 
   // Draws a single image with emote deformation if active, else plain.
@@ -2287,8 +2288,8 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   const splitTargetOk = target => target && target !== canvas && target.width === canvas.width && target.height === canvas.height;
   const canSplit = split && !headCosmeticsOnly && [split.below, split.garment, split.above].every(splitTargetOk);
   // Optional two-plane capture (split.make = a canvas factory): an ORDERED list of slices, split.slices = [{plane, canvas}], each
-  // 'base', 'garment', 'mask' or 'pauldron'. The overwear stage opens it; overwear and the facial and side hair drawn after it go
-  // to 'garment', face masks to 'mask' and pauldrons to 'pauldron' (labelled apart so a caller could separate them; the lab folds
+  // 'base', 'garment', 'mask' or 'pauldron'. The overwear stage opens it; overwear, hoods and the facial and side hair drawn after
+  // it go to 'garment', face masks to 'mask' and pauldrons to 'pauldron' (labelled apart so a caller could separate them; the lab folds
   // them into the garment plane), everything else to 'base'. A caller builds a flat plane from the base slices and an inflating plane from
   // the garment slices, each garment slice clipped by the base slices drawn after it, so every pixel shows on one plane, as in
   // the flat composite. below/garment/above are still filled (below = before the overwear, garment = the overwear, above = rest).
@@ -2387,10 +2388,10 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
       torsoClothing: () => drawBreathingLayers(torsoClothingLayers),
       overwear:      drawOverwear,
       hatUnder:      () => drawEmoteLayers(hatUnderLayers),
-      hood:          () => {
+      hood:          onGarment(() => { // Two-plane capture: hoods go on the inflating plane (the trim, drawn first behind the body, stays on the base).
         drawBreathingLayers(hoodBackLayers);
         drawBreathingLayers(hoodLayers.filter(entry => !rearHoodTrim.includes(entry))); // The trim was already drawn first, behind the body.
-      },
+      }),
       pauldron:      drawPauldrons,
       hatOver:       () => drawEmoteLayers(hatOverLayers),
       snowgoggles:   () => drawEmoteLayers(behindSnowgogglesLayers),
@@ -2419,7 +2420,9 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     drawBreathingLayers(torsoClothingLayers);
     drawOverwear();
   }
+  toPlane('garment'); // Two-plane capture: hoods go on the inflating plane.
   drawBreathingLayers(hoodBackLayers); // Rear hood cloth must sit behind the skull/head; front opening is drawn later with ordinary hood layers.
+  toPlane('base');
   const cutoutApi = window.PortraitBeardHoodCutout;
   const beardAuthoring = resolveBeardHoodAuthoring(facialHair, resolvedFighter);
   const paintedBeardMask = renderOptions?.beardHoodCutoutMaskOverride || beardAuthoring.mask;
@@ -2606,9 +2609,10 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   // The negotiated beard was drawn in its original location earlier.
   // Only the front hood is composited here; never redraw the beard above eyes,
   // head, cosmetics, or the face mask.
+  toPlane('garment'); // Two-plane capture: the hood goes on the inflating plane.
   if (negotiatedHood) {
     ctx.drawImage(negotiatedHood,0,0,PORTRAIT_CW,PORTRAIT_CH);
-    traceMark('(hood)', ctx, 'inflate');
+    traceMark('(hood)', ctx, 'inflate', 'hood');
     canvas.hobunjiBeardHoodCutout = negotiation;
   } else if (negotiationError) {
     drawBreathingLayers(hoodLayers); // Safe fallback: no unapproved hood cuts after failed readback.
@@ -2630,13 +2634,14 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     });
     const result = cutoutApi.applyToHood(cloth, paintedBeardMask);
     ctx.drawImage(cloth,0,0,PORTRAIT_CW,PORTRAIT_CH);
-    traceMark('(hood)', ctx, 'inflate');
+    traceMark('(hood)', ctx, 'inflate', 'hood');
     canvas.hobunjiBeardHoodCutout = {applied:result.applied,maskPixels:result.cutPixels,
       requestedRoots:stretch.requested,stretchedRoots:stretch.stretched,
       limitedRoots:stretch.limited,skippedRoots:stretch.missingRing,deformationError:stretch.error||null};
   } else {
     drawBreathingLayers(hoodLayers);
   }
+  toPlane('base');
   drawMasks(); // Face masks sit over the hood opening in the front portrait (hood first, mask on top).
   if (!headCosmeticsOnly) drawPauldrons();
   for (const mid of aboveHoodBelowHatUrLayers) {

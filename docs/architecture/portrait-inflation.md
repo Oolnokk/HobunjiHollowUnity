@@ -578,3 +578,13 @@ In simple mode, beards and side hair are flat themselves (`blendHair`). Each hai
 where the overwear's hidden coverage lies beneath; 0 elsewhere), smoothed together with the surface around it over the existing
 `hairBlend` distance (10 px per 200; 0 = a hard step). It also eases down to its plane's outline over that distance. The full mode
 keeps `inheritHair`.
+
+Pauldron and mask edges at the avatar outline (2026-12-18): a pauldron or mask keeps its sheer step where it meets other sprites
+or the edge of the inflating plane, but closes smoothly over its shelf at the avatar's own outline. That is where it meets its
+own sprite on the other face. On a single plane the picture is its own outline. On two planes the owner passes the whole avatar as
+`image.hobunjiInflationOutline` (same size and mirror); the lab builds it from the slices.
+
+Hoods (simple mode): trace role `hood` (hood and hood-back layers, and the beard-negotiated '(hood)'). They inflate by their own
+authored additive (20%) and stack like the overwear, on the overwear where it lies under them and on the flat body elsewhere. They
+go on the inflating plane in the two-plane capture (the rear hood trim, drawn under the body, stays on the base). Where a hood
+meets overwear, both sides blend into each other over the hair blend distance (`blendSeam`, `params.hairBlend`), with no step.

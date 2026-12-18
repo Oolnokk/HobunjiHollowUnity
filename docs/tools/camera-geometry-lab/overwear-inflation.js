@@ -179,6 +179,10 @@
     const garmentArt = rear ? api.makeVariantCanvas(garment, {flipX:true}) : garment;
     if (gameDepth) { // The game module (js/portrait-inflation.js) shapes the garment plane from the piece trace; the base plane never rises.
       baseArt.hobunjiInflationFlat = true;
+      // The whole avatar, for where pauldrons and masks meet their own sprite on the other face (smooth there, sheer elsewhere).
+      const whole = api.makeVariantCanvas(split.below), wctx = whole.getContext('2d');
+      for (const c of [split.garment, ...slices.map(slice => slice.canvas)]) wctx.drawImage(c, 0, 0);
+      garmentArt.hobunjiInflationOutline = rear ? api.makeVariantCanvas(whole, {flipX:true}) : whole;
       const source = garmentArt.hobunjiTraceSource; // makeVariantCanvas points the (mirrored) garment at its unmirrored source.
       if (source && split.trace?.ready) global.HobunjiPortraitInflation?.noteTrace?.(source, split.trace);
     }

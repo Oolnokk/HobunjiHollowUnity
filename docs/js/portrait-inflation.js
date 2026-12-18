@@ -188,7 +188,7 @@
     const o = speciesBody.get(speciesKey(species));
     return o && o[role] != null ? o[role] : role === 'head' ? params.headAdd : 0;
   }
-  const SIMPLE_ROLES = new Set(['overwear', 'pauldron', 'mask']); // The only sprites that inflate in simple mode (trace roles from portrait-utils).
+  const SIMPLE_ROLES = new Set(['overwear', 'pauldron', 'mask', 'hood']); // Hoods: their own authored additive (20%), stacked like the overwear. // The only sprites that inflate in simple mode (trace roles from portrait-utils).
   const SOLO_ROLES = new Set(['pauldron', 'mask']); // Simple mode: a sheer rise to their own additive x plateau, not stacked on the overwear.
   const FLAT = Object.freeze({ scale: 0, seam: 1, falloff: 1, add: 0 });
   const simpleFlat = role => params.mode === 'simple' && !SIMPLE_ROLES.has(role);
@@ -417,6 +417,26 @@
       }
     }
   }
+  // Simple mode: a hood blends into the overwear it meets. Within r texels (params.hairBlend, the hair blend distance) of the boundary
+  // between the two, each side eases toward the surface averaged across both, so the hood's own height meets the overwear's without
+  // a step; further in, each keeps its own.
+  function blendSeam(depth, ids, roles, roleA, roleB, r) {
+    if (!(r > 0)) return;
+    const N = BAKE, S = N + 2, of = id => (id > 0 ? roles[id - 1] : null);
+    const a = new Uint8Array(N * N), b = new Uint8Array(N * N);
+    let anyA = false, anyB = false;
+    for (let i = 0; i < N * N; i++) { const role = of(ids[i]); if (role === roleA) a[i] = anyA = 1; else if (role === roleB) b[i] = anyB = 1; }
+    if (!anyA || !anyB) return;
+    const dist = to => { const d = new Float32Array(S * S); for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) d[(y + 1) * S + x + 1] = to[y * N + x] ? 0 : 1e6; for (let k = 0; k < S; k++) { d[k] = d[(S - 1) * S + k] = d[k * S] = d[k * S + S - 1] = 1e6; } chamfer(d, N, N, S); return d; };
+    const toA = dist(a), toB = dist(b), tmp = new Float32Array(N * N), tw = new Float32Array(N * N), avg = new Float32Array(N * N);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { let s = 0, n = 0; for (let k = -r; k <= r; k++) { const xx = x + k; if (xx < 0 || xx >= N) continue; const j = y * N + xx; if (a[j] || b[j]) { s += depth[j]; n++; } } tmp[y * N + x] = s; tw[y * N + x] = n; }
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { let s = 0, n = 0; for (let k = -r; k <= r; k++) { const yy = y + k; if (yy < 0 || yy >= N) continue; s += tmp[yy * N + x]; n += tw[yy * N + x]; } avg[y * N + x] = n ? s / n : 0; }
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const i = y * N + x; if (!a[i] && !b[i]) continue;
+      const d = (a[i] ? toB : toA)[(y + 1) * S + x + 1], w = smoothstep01(d / r);
+      if (w < 1) depth[i] = avg[i] + (depth[i] - avg[i]) * w;
+    }
+  }
   // `pre` (optional): a twin shell's measured surface for the same picture and settings (see shareFrom in attachMaterial):
   // the distance fields and the texel loop are skipped, and only the hem, sign and shading below are this shell's own.
   function bake(THREE, material, state, image, found, preKey, pre, measure = null) {
@@ -450,6 +470,14 @@
       const gx = clamp((x - 0.5) * fw / w + 0.5, 0, fw + 1), gy = clamp((y - 0.5) * fh / h + 0.5, 0, fh + 1), x0 = Math.floor(gx), y0 = Math.floor(gy), x1 = Math.min(fw + 1, x0 + 1), y1 = Math.min(fh + 1, y0 + 1), a = gx - x0, b = gy - y0;
       return (arr[y0 * stride + x0] * (1 - a) + arr[y0 * stride + x1] * a) * (1 - b) + (arr[y1 * stride + x0] * (1 - a) + arr[y1 * stride + x1] * a) * b;
     };
+    // Pauldrons and masks (solo) close smoothly at the AVATAR's outline, where they meet their own sprite on the other face, and step
+    // sheer everywhere else. On a two-plane avatar the inflating plane's picture is only part of the avatar, so its owner can hand the
+    // whole avatar as image.hobunjiInflationOutline (same size and mirror); on a single plane the picture is its own outline.
+    let osil = null;
+    if (rows.solo.some(Boolean) && image.hobunjiInflationOutline) {
+      const opx = readPixelsAs(image.hobunjiInflationOutline, w, h);
+      if (opx) osil = reducedFields(opx.data, w, h, true).sil;
+    }
     const ow = tr ? tr.width : 0, oh = tr ? tr.height : 0, silTex = new Float32Array(BAKE * BAKE), edge = state.flatDepth ? new Float32Array(BAKE * BAKE) : null;
     const hair = anyHair ? new Uint8Array(BAKE * BAKE) : null, own = anyHair ? new Float32Array(BAKE * BAKE) : null;
     const texelId = (x, y) => { // Nearest owner at the source pixel (padded index -> pixel), mirrored for the rear card.
@@ -465,7 +493,7 @@
       const id = texelId(x, y), k = id * 4, sd = at(sil, x, y), i = r * BAKE + c;
       const solo = rows.solo[id] === 1;
       const layered = layering && id > 0 && !rows.body[id] && !rows.inherit[id] && !solo; // Rises by its own additive over the level beneath (added below).
-      const row = solo ? [rows.own[id] * rows.plateau[id], 1, 1, 1] : [layered ? rows.own[id] : rows[k], rows[k + 1], rows[k + 2], rows[k + 3]], plat = solo ? 1 : rows.plateau[id];
+      const row = solo ? [rows.own[id] * rows.plateau[id] * smoothstep01((((osil ? at(osil, x, y) : sd)) - 1) / (rows[k + 3] > 0 ? rows[k + 3] : rows[k + 2])), 1, 1, 1] : [layered ? rows.own[id] : rows[k], rows[k + 1], rows[k + 2], rows[k + 3]], plat = solo ? 1 : rows.plateau[id];
       ids[i] = id; silTex[i] = sd;
       // The level closes at the outline too, so the halves never part. Simple mode (all under the garment is flat): over the piece's
       // own short shelf, so a piece near the garment's outline keeps its level instead of fading over the long falloff.
@@ -484,6 +512,7 @@
     }
     if (anyHair && level && params.mode === 'simple') blendHair(depth, hair, own, level, silTex, rows, h);
     else if (anyHair) inheritHair(depth, hair, own, rows, h);
+    if (params.mode === 'simple' && state.roles) blendSeam(depth, ids, state.roles, 'hood', 'overwear', Math.round(params.hairBlend * BAKE / 200));
     let live = null; // Simple mode: the dark rim only where something rises, so the flat rest of the portrait keeps its plain edge.
     if (params.mode === 'simple') { live = new Uint8Array(BAKE * BAKE); for (let i = 0; i < BAKE * BAKE; i++) live[i] = rows.live[ids[i]] || Math.abs(depth[i]) > 1e-6 ? 1 : 0; }
     if (state.sharedBy) state.pre = { key: preKey, image, depth: depth.slice(), edge, silTex, w, h, keys: state.keys, kinds: state.kinds, roles: state.roles, species: state.species };

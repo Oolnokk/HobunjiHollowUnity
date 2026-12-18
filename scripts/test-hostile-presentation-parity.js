@@ -89,7 +89,7 @@ assert.match(read('docs/tools/enemy-loadout-editor/preview.js'), /js\/procedural
 {
   const portrait = read('docs/js/portrait-utils.js');
   // The hood may be drawn through the beard/hood cutout branches, so check order rather than adjacency.
-  const frontMask = portrait.search(/\n  drawEmoteLayers\(maskLayers\);/);
+  const frontMask = portrait.search(/\n  drawMasks\(\);/); // drawMasks: the mask stage (two-plane capture wrapper around drawEmoteLayers(maskLayers)).
   const lastHoodBeforeMask = portrait.lastIndexOf('drawBreathingLayers(hoodLayers', frontMask);
   assert.ok(frontMask > 0 && lastHoodBeforeMask > 0 && frontMask - lastHoodBeforeMask < 200,
     'front portrait draws the hood first and the mask on top');

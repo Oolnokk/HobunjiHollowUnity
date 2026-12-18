@@ -354,6 +354,28 @@ console.log('portrait inflation: item data registration passed');
     assert.ok(Math.abs(edgeIn - soloLvl) < 0.002 && Math.abs(edgeOut - wearLvl) < 0.004 && edgeIn > edgeOut, 'a sheer step at its edge, no ramp into the overwear: ' + edgeIn.toFixed(4) + ' -> ' + edgeOut.toFixed(4));
     trace.roles = ['torso', 'overwear', 'mask']; Q.noteTrace(img, trace);
     assert.ok(Math.abs(depthAt(32, 62) - soloLvl) < 0.002 && Math.abs(depthAt(32, 66) - wearLvl) < 0.004, 'face masks the same: ' + depthAt(32, 62).toFixed(4));
+    // At the avatar's outline (image y 4) the pauldron closes smoothly, to meet its own sprite on the other face, over its shelf.
+    assert.ok(depthAt(32, 5) < 0.5 * soloLvl && Math.abs(depthAt(32, 14) - soloLvl) < 0.002, 'smooth at the avatar outline: ' + depthAt(32, 5).toFixed(4) + ' .. ' + depthAt(32, 14).toFixed(4));
+    { // Two planes: the inflating plane shows only the pauldron (top half); with the whole avatar as its outline, its lower edge (the
+      // plane's edge, not the avatar's) stays a sheer step while the top (the avatar's edge) stays smooth.
+      const part = new Uint8ClampedArray(px); for (let i = 0; i < N * N; i++) if (Math.floor(i / N) >= 64) part[i * 4 + 3] = 0;
+      const pimg = { width: N, height: N, getContext: () => ({ getImageData: () => ({ data: part }) }) };
+      pimg.hobunjiTraceSource = img; pimg.hobunjiInflationOutline = img;
+      c5.document = { createElement: () => ({ width: 0, height: 0, getContext: () => ({ drawImage() {}, getImageData: () => ({ data: px }) }) }) }; // readPixelsAs(outline) -> the whole avatar.
+      const pm = { map: { image: pimg, userData: {}, matrixAutoUpdate: false, matrix: { elements: [1, 0, 0, 0, 1, 0, 0, 0, 1] } }, onBeforeCompile() {}, customProgramCacheKey() { return ''; } };
+      Q.attachMaterial(THREE, pm, { height: 1, side: 0, sign: 1 });
+      const pAt = (x, yTop) => { const sh = { vertexShader: '#include <skinning_vertex>', fragmentShader: '#include <alphatest_fragment>', uniforms: {} }; pm.onBeforeCompile(sh); void sh.uniforms.hobunjiInflateTex.value; return Q.stateOf(pm).depth[(N - 1 - yTop) * N + x]; };
+      assert.ok(Math.abs(pAt(32, 62) - soloLvl) < 0.002 && pAt(32, 5) < 0.5 * soloLvl, 'plane edge sheer, avatar edge smooth: ' + pAt(32, 62).toFixed(4) + ', ' + pAt(32, 5).toFixed(4));
+      delete c5.document;
+    }
+    // Hoods: their own additive (poncho_x 0.15 here), stacked on the overwear where it lies under the hood (the left half) and on the
+    // flat body elsewhere.
+    trace.roles = ['torso', 'overwear', 'hood']; Q.noteTrace(img, trace);
+    const hoodOver = depthAt(32, 32), hoodBare = depthAt(96, 32);
+    assert.ok(Math.abs(hoodBare - soloLvl) < 0.004 && Math.abs(hoodOver - soloLvl - wearLvl) < 0.006, 'hoods: their own height, additive to the overwear or to nothing: ' + hoodOver.toFixed(4) + ', ' + hoodBare.toFixed(4));
+    // ...and blends into the overwear where they meet (image y 64, left half): no step, over the hair blend distance.
+    const hoodEdge = depthAt(32, 63), wearEdge = depthAt(32, 64);
+    assert.ok(Math.abs(hoodEdge - wearEdge) < 0.006 && Math.abs(depthAt(32, 80) - wearLvl) < 0.004, 'the hood blends into the overwear: ' + hoodEdge.toFixed(4) + ' | ' + wearEdge.toFixed(4));
     // Drawn under the overwear (the rear view draws the mask first), a mask does not lift the overwear over it.
     trace.roles = ['torso', 'mask', 'overwear']; Q.noteTrace(img, trace);
     assert.ok(Math.abs(depthAt(32, 32) - soloLvl) < 0.004, 'a mask under the overwear does not lift it: ' + depthAt(32, 32).toFixed(4) + ' vs ' + soloLvl);
