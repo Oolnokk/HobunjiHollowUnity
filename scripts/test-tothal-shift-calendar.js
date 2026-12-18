@@ -101,7 +101,9 @@ async function testDispatcher() {
   const edge = fixture({ day: 22, time01: 0.75 - 1 / 1440 });
   vm.runInContext(festivalSource, edge.context);
   const shifts = []; // Captures exactly when game.js requests regeneration.
+  const waterHours = []; // Irrigation runs through the same authoritative hour dispatch.
   Object.assign(edge.window, {
+    WaterSystem: { advanceFarmClock(hour) { waterHours.push(hour); } },
     WeatherFX: { updateRainState() {}, checkForMajorStorm() {} },
     FarmAnimals: { tickBreedingProgress() {} },
   });
@@ -116,6 +118,8 @@ async function testDispatcher() {
   assert.deepEqual(shifts, [[23, 0, 2]], 'real game hour handler fires on the scheduled midnight only');
   edge.clock.advanceClock({ hours: 6, source: 'test' });
   assert.equal(shifts.length, 1, 'morning hour handler does not repeat the shift');
+  assert.equal(waterHours.length, 31, 'midnight, the following 24 hours and six morning hours each reach the water clock');
+  assert(waterHours.every((hour, index) => !index || hour > waterHours[index - 1]), 'hour dispatch advances irrigation monotonically');
   // Exercise actual persistence functions against dirty/old and current scenes.
   const deltaStart = game.indexOf('      function recordWildernessChunkTileDelta(');
   const deltaEnd = game.indexOf('      function restoreWildernessChunkState(', deltaStart);

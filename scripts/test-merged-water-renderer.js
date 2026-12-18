@@ -11,9 +11,17 @@ const waterSystemSource = fs.readFileSync(path.join(__dirname, '../docs/js/water
 const indexSource = fs.readFileSync(path.join(__dirname, '../docs/index.html'), 'utf8');
 const gameSource = fs.readFileSync(path.join(__dirname, '../docs/game.js'), 'utf8'); // Guards the town-scene handoff that must immediately resync permanent river visibility.
 
-assert.match(waterSystemSource,
-  /function init\(injectedDeps\) \{[\s\S]{0,360}?deps = injectedDeps;[\s\S]{0,40}?\}/,
-  'WaterSystem init stores late world-constant getters without invoking them during startup');
+// Startup must not evaluate any late world-constant getter even while resetting the clock.
+{
+  const window = {};
+  require('node:vm').runInNewContext(waterSystemSource, { window, console });
+  const late = () => { throw new Error('late world constant accessed during init'); };
+  assert.doesNotThrow(() => window.WaterSystem.init({
+    getGrid: late, getTownGrid: late, getScene: late, getTownScene: late,
+    getSlabH: late, getWaterUnit: late, getNormalTop: late,
+  }), 'WaterSystem init stores late world-constant getters without invoking them during startup');
+  assert.equal(window.WaterSystem.farmClockDebug().steps, 0, 'startup resets the water clock before it begins ticking');
+}
 assert.doesNotMatch(waterSystemSource,
   /function init\(injectedDeps\)[\s\S]{0,500}?_dryRenderBaseline\(/,
   'WaterSystem init never resolves a dry baseline while NORMAL_TOP is still in its temporal dead zone');

@@ -187,7 +187,8 @@ async function boot(folder, nativeData, sessionData = new Map()) {
   first.window.HousePieces = { getFixtureInventory: () => [] };
   first.window.FarmEditor.init({
     threeContainer: { addEventListener() {} }, getPlayerData: () => first.window.__hobunjiPlayerProfile,
-    COLS: 1, ROWS: 1, getGrid: () => [[{ type: 'grass' }]], createDayOneTile: () => ({ type: 'grass' }),
+    COLS: 1, ROWS: 1, TileType: { TRENCH: 'trench' }, CropType: { NONE: '' },
+    getGrid: () => [[{ type: 'grass', water: 0.25 }]], createDayOneTile: () => ({ type: 'grass' }),
     getShippingBoxObject: () => null, getSupplyBoxObject: () => null,
     processingFurnitureObjects: new Set(), interiorFurnitureObjects: new Set([{ id: 'window', key: 'simpleWindow', area: 'farm', col: 0, row: 0 }]),
     getHousePieces: () => [], getFarmBuildings: () => [], getWorldRoutes: () => [], getWorldNpcPaths: () => [], getWorldTransitions: () => [],
@@ -223,6 +224,7 @@ async function boot(folder, nativeData, sessionData = new Map()) {
   assert.equal(reloaded.meta.characters[0].gearInventory.motesOfProwess, 1, 'the folder reload preserves queued kill rewards');
   assert.equal(reloaded.meta.characters[0].skillExperience.combat, 8, 'combat XP survives folder-only capture under browser quota');
   assert.equal(reloaded.farmLayouts.hollow.decor[0].key, 'simpleWindow', 'linked windows survive alongside the pie');
+  assert.deepEqual(JSON.parse(JSON.stringify(reloaded.farmLayouts.hollow.water)), [[0, 0, 0.25]], 'farm moisture survives the same quota/folder recovery path');
 
   let third = await boot(folder, nativeData, sessionData); // Real pre-onboarding owner must reread disk rather than trust the stale native copy.
   third.storage.limit = first.storage.limit;
