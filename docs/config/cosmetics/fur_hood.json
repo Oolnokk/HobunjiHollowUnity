@@ -1,5 +1,6 @@
 {
   "slot": "hood",
+  "inflation": { "scale": 1.4, "falloff": 1.2, "add": 0.2 },
   "material": "fur",
   "tags": [
     "material:fur"

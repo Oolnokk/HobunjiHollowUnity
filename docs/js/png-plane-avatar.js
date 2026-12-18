@@ -19,6 +19,7 @@
   function drawVariantCanvas(targetCanvas, image, options = {}) {
     if (!targetCanvas || !image) return null;
     const flipX = !!options.flipX;
+    targetCanvas.hobunjiTraceSource = options.blackSilhouette ? null : image; targetCanvas.hobunjiTraceFlip = flipX; targetCanvas.hobunjiSilhouetteOnly = !!options.blackSilhouette; // Sprite owners for portrait inflation follow the pixels (js/portrait-inflation.js).
     const blackSilhouette = !!options.blackSilhouette;
     const width = image.naturalWidth || image.videoWidth || image.width;
     const height = image.naturalHeight || image.videoHeight || image.height;
@@ -1549,6 +1550,7 @@
     const skeleton = new THREE.Skeleton([...splineNodes, headOffsetJoint, neckJoint, headScaleJoint]);
     skinnedPlane.bind(skeleton);
     window.HobunjiPortraitTorsoWrap?.attach(THREE, skinnedPlane, { width: modelWidth, height: modelHeight, neckY: neckLocal.y, shoulderY: shoulderLocal.y }); // Depth-only torso curve (js/portrait-torso-wrap.js).
+    window.HobunjiPortraitInflation?.attach(THREE, skinnedPlane, { width: modelWidth, height: modelHeight }); // Quilt inflation vertex term (js/portrait-inflation.js).
     registerSkinnedPortrait(skinnedPlane, THREE, modelWidth, modelHeight, neckLocal, {
       pixelWidth: pxW, pixelHeight: pxH, headBoundsPx: gatedHeadBounds, posteriorY, spineBaseY: spineBase.y, cropBoundsPx,
     }, config.meshBudget === 'npc' ? 'npc' : 'full', false, { freeze: config.freezePortrait === true });
@@ -1675,6 +1677,7 @@
 
     const skinned = new THREE.SkinnedMesh(weightedGeometry, material);
     window.HobunjiPortraitTorsoWrap?.attach(THREE, skinned, { width: planeWidth, height: planeHeight, neckY: neckLocal.y, shoulderY: shoulderLocal.y }); // Depth-only torso curve (js/portrait-torso-wrap.js).
+    window.HobunjiPortraitInflation?.attach(THREE, skinned, { width: planeWidth, height: planeHeight }); // Quilt inflation vertex term (js/portrait-inflation.js).
     skinned.name = plane.name;
     skinned.position.copy(plane.position);
     skinned.rotation.copy(plane.rotation);
@@ -1832,8 +1835,13 @@
     const backMat  = enableSharedFaceMirror(makeSpriteMaterial(THREE, backTex, 'animal_back_mat'));
     backMat.map = backMapFor(backMat, sourceTextures) || backTex; // Mirrors the shared front texture in-shader; backTex stays for compatibility.
 
-    const frontGeo = new THREE.PlaneGeometry(modelWidth, modelHeight);
+    const inflation = window.HobunjiPortraitInflation, inflationSegments = inflation?.planeSegments?.() || 1; // Tessellated only while inflation is on: the vertex term needs vertices.
+    const frontGeo = new THREE.PlaneGeometry(modelWidth, modelHeight, inflationSegments, inflationSegments);
     const backGeo  = frontGeo.clone();
+    if (inflationSegments > 1) { // Both cards face away from each other with their own +z: the rear is not mirrored depth. Body sprite: shared uniform settings.
+      inflation.attachMaterial(THREE, frontMat, { height: modelHeight, side: 0, sign: 1, card: true });
+      inflation.attachMaterial(THREE, backMat, { height: modelHeight, side: 1, sign: 1, card: true });
+    }
 
     const frontMesh = new THREE.Mesh(frontGeo, frontMat);
     // The cards face opposite directions but occupy the same geometric plane.
@@ -2136,7 +2144,7 @@
       const nextFlip=portraitsFlipped,changed=source!==geometry||nextFlip!==flip;
       if(changed)compile(source,nextFlip);
       savePortraitPose(mesh,current);
-      const nextWrapKey=torsoWrap?.stateKey?torsoWrap.stateKey(mesh):0; // 0 = flat; changes with the view side, tuning and shrinkwrap spheres.
+      const inflation=window.HobunjiPortraitInflation,nextWrapKey=(torsoWrap?.stateKey?torsoWrap.stateKey(mesh):0)+(inflation?.stateKey?inflation.stateKey(mesh):0); // 0 = flat; changes with the view side, tuning and shrinkwrap spheres.
       const wrapChanged=Math.abs(nextWrapKey-wrapKey)>1e-4; // The wrapped surface changed with the pose held.
       if(initialized&&!changed&&!wrapChanged&&samePortraitPose(previous,current))return false;
       previous.set(current);initialized=true;wrapKey=nextWrapKey;
@@ -2144,7 +2152,7 @@
       for(let i=0;i<bones.length;i++)matrices[i].multiplyMatrices(inverse,bones[i].matrixWorld).multiply(skeleton.boneInverses[i]);
       for(const vertex of vertices){
         vertex.posed.set(0,0,0);
-        const z=nextWrapKey?torsoWrap.offsetZ(mesh,vertex.raw.x,vertex.raw.y):0;
+        const z=nextWrapKey?(torsoWrap?.offsetZ(mesh,vertex.raw.x,vertex.raw.y)||0)+(inflation?inflation.offsetZ(mesh,vertex.raw.x,vertex.raw.y):0):0; // Torso curve plus inflated cell surface (js/portrait-inflation.js).
         const bind=z?vertex.wrapped.copy(vertex.raw).setZ(vertex.raw.z+z).applyMatrix4(mesh.bindMatrix):vertex.point;
         for(const influence of vertex.influences)vertex.posed.addScaledVector(scratch.copy(bind).applyMatrix4(matrices[influence.index]),influence.weight);
       }
@@ -2219,7 +2227,8 @@
     };
     const wrapX = localPoint.x, wrapY = localPoint.y; // Bind-space point for the torso wrap's depth offset (js/portrait-torso-wrap.js).
     const torsoWrap = window.HobunjiPortraitTorsoWrap;
-    if (sampleSkinnedPortraitSurface(skinnedPlane, renderedPixelX / pixelWidth, pixelY / pixelHeight, localPoint, pixelPositionScratch)) return torsoWrap ? torsoWrap.addWorldOffset(skinnedPlane, wrapX, wrapY, localPoint) : localPoint;
+    const inflation = window.HobunjiPortraitInflation; // Inflated cell surface rides on top of the torso curve for every landmark sample.
+    if (sampleSkinnedPortraitSurface(skinnedPlane, renderedPixelX / pixelWidth, pixelY / pixelHeight, localPoint, pixelPositionScratch)) { if (torsoWrap) torsoWrap.addWorldOffset(skinnedPlane, wrapX, wrapY, localPoint); return inflation ? inflation.addWorldOffset(skinnedPlane, wrapX, wrapY, localPoint) : localPoint; }
     // Legacy/external fixtures without the regular grid metadata retain their analytical skinning.
     const { bindPoint, deformed, bonePoint, boneMatrix } = pixelPositionScratch; // Shared internal scratch never escapes this resolver.
     bindPoint.copy(localPoint).applyMatrix4(skinnedPlane.bindMatrix);
@@ -2261,7 +2270,8 @@
     }
     localPoint.copy(deformed).applyMatrix4(skinnedPlane.bindMatrixInverse);
     skinnedPlane.localToWorld(localPoint);
-    return torsoWrap ? torsoWrap.addWorldOffset(skinnedPlane, wrapX, wrapY, localPoint) : localPoint;
+    if (torsoWrap) torsoWrap.addWorldOffset(skinnedPlane, wrapX, wrapY, localPoint);
+    return inflation ? inflation.addWorldOffset(skinnedPlane, wrapX, wrapY, localPoint) : localPoint;
   }
 
   // Builds the live local frame at an authored portrait pixel by sampling

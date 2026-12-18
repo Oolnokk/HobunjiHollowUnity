@@ -20,16 +20,17 @@ window.addEventListener("error",function(event){
 <!-- The same runtime rig modules the game uses for a portrait character, in game order: portrait compositor, spine, neck rig, hands, feet, rig scale, facing deadzone. -->
 <!-- One frame driver with the game's pre-render checkpoint: hands are solved once before the lab's experiments, as in game. -->
 <script src="../../js/runtime-frame-scheduler.js?v=20261125gating1"></script>
-<script src="../../config/scratchbones-config.js?v=20261215reactableStagger1"></script>
+<script src="../../config/scratchbones-config.js?v=20261218hairside1"></script>
 <script src="../../js/color-fill.js?v=20261215statueRevival1"></script>
 <script src="../../config/attachment-rig-profiles.js?v=20261215mootGrip27"></script>
 <script src="../../js/beard-hood-cutout.js?v=20261128kanthicFace"></script>
-<script src="../../js/portrait-utils.js?v=20261216hf1f1676"></script>
+<script src="../../js/portrait-utils.js?v=20261218hood1"></script>
 <script src="../../js/npc-avatar-preview-utils.js?v=20261216h9553a98"></script>
 <script src="../../js/character-spine.js?v=20261202rigSpine1"></script>
 <script src="../../js/portrait-torso-wrap.js?v=20261216torsoWrap1"></script>
+<script src="../../js/portrait-inflation.js?v=20261218plane3"></script>
 <script src="../../js/portrait-shrinkwrap.js?v=20261216shrinkwrap1"></script>
-<script src="../../js/png-plane-avatar.js?v=20261216hdd5aff3"></script>
+<script src="../../js/png-plane-avatar.js?v=20261218h5374f62"></script>
 <script src="../../js/character-dimensions.js?v=20261126neckAudit2"></script>
 <script src="../../js/species-pose-scaling.js?v=20261216h9eb4234"></script>
 <script src="../../js/tool-world-upright.js?v=20261114torchTipMinusY1"></script>
@@ -58,10 +59,12 @@ window.addEventListener("error",function(event){
 <script src="../../js/procedural-hand-shoulder-aim.js?v=20261216hc137510"></script>
 <script src="../../js/procedural-hand-frame-driver.js?v=20261215bowShoulderAudit3"></script>
 <script src="../../js/leg-bones.js?v=20261013hb53d07e"></script>
-<script src="../../js/procedural-leg-animation.js?v=20261213shinAngleAudit2"></script>
-<script src="../../js/pants-garment-renderer.js?v=20261213hea14175"></script>
+<script src="../../js/procedural-leg-animation.js?v=20261218ankle1"></script>
+<script src="../../config/pants-rigs.js"></script>
+<script src="../../js/pants-rig-core.js"></script>
+<script src="../../js/pants-garment-renderer.js?v=20261218simple1"></script>
 <script src="../../js/procedural-feet-outline-parity.js?v=20261213shinAngleAudit2"></script>
-<script src="../../js/perp-rotation.js?v=20261129perchedAudit1"></script>
+<script src="../../js/perp-rotation.js?v=20261218h87f16ed"></script>
 <script src="../../js/local-db-overrides.js?v=20261216h151805a"></script> <!-- "Use in game" saves the shoulder view offsets as a local database override. -->
 <script src="../../js/png-plane-outline-occluder.js?v=20261212overwearHandAudit2"></script>
 </head>
@@ -75,6 +78,16 @@ window.addEventListener("error",function(event){
     <div class="field"><label for="overwear">Overwear</label><select id="overwear"></select></div>
     <div class="field"><label for="pauldron">Pauldrons</label><select id="pauldron"></select></div>
     <div class="field"><label for="torso">Torso clothing</label><select id="torso"></select></div>
+    <div class="field"><label for="hairSide">Side hair (right)</label><select id="hairSide"></select></div>
+    <div class="field"><label for="hairSideL">Side hair (left)</label><select id="hairSideL"></select></div>
+    <div class="field"><label for="facialHair">Facial hair</label><select id="facialHair"></select></div>
+    <div class="field"><label for="hairFront">Front hair</label><select id="hairFront"></select></div>
+    <div class="field"><label for="hairBack">Back hair</label><select id="hairBack"></select></div>
+    <div class="field"><label for="eyes">Eye mark</label><select id="eyes"></select></div>
+    <div class="field"><label for="upperFace">Upper face</label><select id="upperFace"></select></div>
+    <div class="field"><label for="hat">Hat</label><select id="hat"></select></div>
+    <div class="field"><label for="hood">Hood</label><select id="hood"></select></div>
+    <div class="field"><label for="mask">Mask</label><select id="mask"></select></div>
     <div class="field"><label for="labStance">Stance preview</label><select id="labStance"></select></div>
     <div class="field"><label for="labStanceTool">Held weapon / tool</label><select id="labStanceTool"></select></div>
     <label class="small"><input type="checkbox" id="labHideWeapon"> Hide weapon sprite (keep grip)</label>
@@ -83,6 +96,91 @@ window.addEventListener("error",function(event){
     <div id="labCycleStatus" class="small" role="status"></div>
     <div id="labStanceStatus" class="small" role="status">Loading authored stances…</div>
     <div id="status" class="small" role="status" aria-live="polite">Loading runtime…</div>
+    <section class="camera-geometry-lab" id="overwearInflation">
+      <h2>Overwear inflation</h2>
+      <label><input type="checkbox" id="labInflateOverwear" checked> Separate, inflated overwear faces</label>
+      <div class="field"><label for="labPants">Preview pants</label><select id="labPants"><option value="">None</option></select></div>
+      <label><input type="checkbox" id="labInflatePauldrons" checked> Pauldrons, masks, beards and side hair on the inflating plane (with "Overwear only": that plane holds only those and the overwear)</label>
+      <div class="field"><label for="labInflateScope">Inflated surface</label><select id="labInflateScope"><option value="whole" selected>Whole assembled portrait</option><option value="overwear">Overwear only</option></select></div>
+      <div class="field"><label for="labInflateSource">Inflation source</label><select id="labInflateSource"><option value="uniform" selected>Uniform: every cell, same amount</option><option value="sprite">Per sprite (mode and multipliers)</option><option value="game">Game: exactly what ships (js/portrait-inflation.js)</option></select></div>
+      <div id="labGamePanel" hidden>
+        <div class="small">The game's own module drives the portrait: its defaults, item data and hair roles, its shading and the halved facing deadzone. The lab sliders and quilt sprite controls below do not apply. Switching in or out reloads the page.</div>
+        <label><input type="checkbox" id="labGameTwoPlanes"> Two planes: overwear, pauldrons, masks, beards and side hair on their own inflating plane, the rest fully flat (runs the simple mode)</label>
+        <div class="field"><label for="labGameInflationMode">Mode</label><select id="labGameInflationMode"><option value="full">Full: body, clothing, pants, animals</option><option value="simple">Simple: only overwear and pauldrons</option></select></div>
+        <label><input type="checkbox" id="labGameShade" checked> Game shading (creases, light, dark rim)</label>
+        <div class="field"><label for="labGameShadeDark">Darkest shading <output id="labGameShadeDarkOut">15%</output></label><input id="labGameShadeDark" type="range" min="0" max="100" step="1" value="15"></div>
+        <div class="small">The most the shading may darken the art (creases, faces turned from the light). In game it stacks on the scene's own lighting.</div>
+        <label><input type="checkbox" id="labGameHairInherit" checked> Side hair and beards inherit the surface under them</label>
+        <div class="field"><label for="labGameHairBlend">Hair blend <output id="labGameHairBlendOut">10 px</output></label><input id="labGameHairBlend" type="range" min="0" max="120" step="1" value="10"></div>
+        <div class="small">How far in from a braid's or beard's edge its own shelf takes to ramp in on top of the face under it. 0 = a hard step.</div>
+        <div class="field"><label for="labGameSideHairAdd">Side hair offset <output id="labGameSideHairAddOut">0%</output></label><input id="labGameSideHairAdd" type="range" min="0" max="35" step="0.5" value="0"></div>
+        <div class="field"><label for="labGameHeadAdd">Default head offset <output id="labGameHeadAddOut">5%</output></label><input id="labGameHeadAdd" type="range" min="0" max="35" step="0.5" value="5"></div>
+        <div class="field"><label for="labGameBeardAdd">Beard offset <output id="labGameBeardAddOut">25%</output></label><input id="labGameBeardAdd" type="range" min="0" max="35" step="0.5" value="25"></div>
+        <div class="small">Their own height on top of the surface they inherit (percent of portrait height). A piece below can set its own (Additive). Default head offset applies to species without their own head offset below.</div>
+        <h3>Body pieces (this species)</h3>
+        <div class="small">Each body piece's offset for the species shown (percent of portrait height): its whole dome sits this high, and clothing, hair and accessories stack their additive on top. Copy the snippet into the species file.</div>
+        <div class="field"><label for="labGameBodyHead">Head <output id="labGameBodyHeadOut">5%</output></label><input id="labGameBodyHead" type="range" min="0" max="35" step="0.5" value="5"></div>
+        <div class="field"><label for="labGameBodyTorso">Torso <output id="labGameBodyTorsoOut">0%</output></label><input id="labGameBodyTorso" type="range" min="0" max="35" step="0.5" value="0"></div>
+        <div class="field"><label for="labGameBodyArmL">Left arm <output id="labGameBodyArmLOut">0%</output></label><input id="labGameBodyArmL" type="range" min="0" max="35" step="0.5" value="0"></div>
+        <div class="field"><label for="labGameBodyArmR">Right arm <output id="labGameBodyArmROut">0%</output></label><input id="labGameBodyArmR" type="range" min="0" max="35" step="0.5" value="0"></div>
+        <button type="button" id="labGameBodyReset">Reset to species file</button>
+        <pre id="labGameBodySnippet" class="small" style="white-space:pre-wrap"></pre>
+        <h3>Per piece (clothing and appearance cosmetics)</h3>
+        <select id="labGameSprite" size="7" style="width:100%"></select>
+        <div class="field"><label for="labGameMode">Mode</label><select id="labGameMode"><option value="inflate">Inflate</option><option value="flat">Flat</option></select></div>
+        <div class="field"><label for="labGameScale">Height <output id="labGameScaleOut">100%</output></label><input id="labGameScale" type="range" min="0" max="300" step="5" value="100"></div>
+        <div class="field"><label for="labGameSeam">Seam level <output id="labGameSeamOut">100%</output></label><input id="labGameSeam" type="range" min="0" max="200" step="5" value="100"></div>
+        <div class="field"><label for="labGameFalloff">Edge falloff <output id="labGameFalloffOut">100%</output></label><input id="labGameFalloff" type="range" min="25" max="300" step="5" value="100"></div>
+        <div class="small">Height, seam level and falloff multiply the shared settings on clothing; body sprites and appearance cosmetics share the body's.</div>
+        <div class="field"><label for="labGameAdd">Additive <output id="labGameAddOut">0%</output></label><input id="labGameAdd" type="range" min="0" max="35" step="0.5" value="0"></div>
+        <label><input type="checkbox" id="labGameOwnShelf"> Own shelf width</label>
+        <div class="field"><label for="labGameShelf">Shelf width <output id="labGameShelfOut">6 px</output></label><input id="labGameShelf" type="range" min="1" max="40" step="1" value="6"></div>
+        <label><input type="checkbox" id="labGameOwnPlateau"> Own plateau</label>
+        <div class="field"><label for="labGamePlateau">Plateau <output id="labGamePlateauOut">25%</output></label><input id="labGamePlateau" type="range" min="0" max="100" step="5" value="25"></div>
+        <label><input type="checkbox" id="labGameOwnBlend"> Own hair blend</label>
+        <div class="field"><label for="labGameBlend">Hair blend <output id="labGameBlendOut">10 px</output></label><input id="labGameBlend" type="range" min="0" max="120" step="1" value="10"></div>
+        <button id="labGameReset" type="button">Reset piece</button>
+        <div class="small">Item data for this piece (paste into its cosmetic JSON, on the item or on one layer):</div>
+        <pre id="labGameSnippet" class="small" style="white-space:pre-wrap;user-select:all">Pick a piece.</pre>
+        <h3>Item-data diff</h3>
+        <div class="small">Every piece you changed above, written into its cosmetic JSON (layer-level <code>inflation</code>), as a diff against the file on disk.</div>
+        <button id="labGameDiffBuild" type="button">Build diff</button>
+        <pre id="labGameDiff" class="small" style="white-space:pre;overflow:auto;max-height:26em;user-select:all">No changes yet.</pre>
+        <pre id="labGameReadout" class="small" style="white-space:pre-wrap;max-height:22em;overflow:auto">Waiting for the portrait bake…</pre>
+      </div>
+      <div id="labUniformPanel">
+        <div class="field"><label for="labUniformScale">Uniform height <output id="labUniformScaleOut">300%</output></label><input id="labUniformScale" type="range" min="0" max="300" step="5" value="300"></div>
+        <div class="field"><label for="labUniformSeam">Uniform seam level <output id="labUniformSeamOut">100%</output></label><input id="labUniformSeam" type="range" min="0" max="200" step="5" value="100"></div>
+        <div class="field"><label for="labUniformFalloff">Uniform falloff <output id="labUniformFalloffOut">300%</output></label><input id="labUniformFalloff" type="range" min="25" max="300" step="5" value="300"></div>
+        <div class="small">Multiplies the front/rear, seam and falloff sliders for every cell, body sprites included. A sprite can add depth on top below.</div>
+      </div>
+      <label><input type="checkbox" id="labInflateQuilt" checked> Quilt: black outlines inflate less, each colored region inflates on its own</label>
+      <div class="field"><label for="labInflateSeam">Seam inflation <output id="labInflateSeamOut">20%</output></label><input id="labInflateSeam" type="range" min="0" max="100" step="5" value="20"></div>
+      <div class="field"><label for="labInflateShelf">Clothing shelf width <output id="labInflateShelfOut">6 px</output></label><input id="labInflateShelf" type="range" min="1" max="40" step="1" value="6"></div>
+      <div class="field"><label for="labInflatePlateau">Clothing plateau <output id="labInflatePlateauOut">25%</output></label><input id="labInflatePlateau" type="range" min="0" max="100" step="5" value="25"></div>
+      <div class="small">Clothing rises by distance from the nearest seam: from the seam level at a black line, across the shelf width, to the plateau, then stays level, whatever the cell's size. 40 px = off (broad cells keep doming).</div>
+      <div class="field"><label for="labInflateFront">Front inflation <output id="labInflateFrontOut">10%</output></label><input id="labInflateFront" type="range" min="0" max="35" step="0.5" value="10"></div>
+      <div class="field"><label for="labInflateRear">Rear inflation <output id="labInflateRearOut">10%</output></label><input id="labInflateRear" type="range" min="0" max="35" step="0.5" value="10"></div>
+      <div class="field"><label for="labInflateFalloff">Edge falloff <output id="labInflateFalloffOut">40 px</output></label><input id="labInflateFalloff" type="range" min="2" max="40" step="1" value="40"></div>
+      <div class="field"><label for="labInflateDensity">Portrait mesh density <output id="labInflateDensityOut">100%</output></label><input id="labInflateDensity" type="range" min="20" max="100" step="10" value="100"></div>
+      <div id="labRegionPanel">
+        <h3>Quilt sprite</h3>
+        <div class="small">Pick a sprite from the list or click it on the map (front left, rear right, in texture space). Clothing, side hair and pants inflate by default; skin, face and other hair stay flat. With the per-sprite source its mode and multipliers apply to every cell that originates from it; additive inflation adds depth (a percentage of portrait height) in either source.</div>
+        <select id="labSpriteList" size="7" style="width:100%"></select>
+        <canvas id="labRegionFront" width="200" height="200" style="width:48%;image-rendering:pixelated;cursor:crosshair"></canvas>
+        <canvas id="labRegionRear" width="200" height="200" style="width:48%;image-rendering:pixelated;cursor:crosshair"></canvas>
+        <div id="labRegionReadout" class="small">No sprite selected.</div>
+        <div class="field"><label for="labSpriteAdd">Sprite additive inflation <output id="labSpriteAddOut">0%</output></label><input id="labSpriteAdd" type="range" min="0" max="35" step="0.5" value="0" disabled></div>
+        <div class="field"><label for="labSpriteMode">Sprite mode</label><select id="labSpriteMode" disabled><option value="inflate">Inflate</option><option value="flat">Flat</option></select></div>
+        <div class="field"><label for="labRegionScale">Sprite height <output id="labRegionScaleOut">100%</output></label><input id="labRegionScale" type="range" min="0" max="300" step="5" value="100" disabled></div>
+        <div class="field"><label for="labRegionSeam">Sprite seam level <output id="labRegionSeamOut">100%</output></label><input id="labRegionSeam" type="range" min="0" max="200" step="5" value="100" disabled></div>
+        <div class="field"><label for="labRegionFalloff">Sprite falloff <output id="labRegionFalloffOut">100%</output></label><input id="labRegionFalloff" type="range" min="25" max="300" step="5" value="100" disabled></div>
+        <button type="button" id="labRegionReset" disabled>Reset sprite</button> <button type="button" id="labRegionResetAll">Reset all sprites</button>
+      </div>
+      <label><input type="checkbox" id="labInflateKeepStencil"> Allow existing wing stencil</label>
+      <div class="small">Inflates only garment depth. The painted edges stay near the body; front and rear bow out independently. Turn off to compare the original portrait. 40% density is the gameplay default.</div>
+      <div id="labInflateStatus" class="small" role="status" aria-live="polite">Waiting for garment…</div>
+    </section>
     <section id="shoulderViewOffsetAuthor" class="camera-geometry-lab shoulder-offset-author"></section>
     <section id="shrinkwrapAuthor" class="camera-geometry-lab shoulder-offset-author"></section>
     <section id="cameraGeometryLab" class="camera-geometry-lab"></section>
@@ -92,10 +190,11 @@ window.addEventListener("error",function(event){
     <div class="small">Drag to orbit, scroll to zoom.</div>
   </main>
 </div>
-<script src="camera-geometry-lab.js?v=20261216h99f3c43"></script>
-<script src="shoulder-offset-author.js?v=20261216shoulderView2"></script>
-<script src="shrinkwrap-author.js?v=20261216shrinkwrap1"></script>
+<script src="overwear-inflation.js?v=20261218plane3"></script>
+<script src="camera-geometry-lab.js?v=20261216h1a836e3"></script>
+<script src="shoulder-offset-author.js?v=20261216h0061755"></script>
+<script src="shrinkwrap-author.js?v=20261216h3be6350"></script>
 <script src="stance-preview.js?v=20261216h72c8c95"></script>
-<script src="app.js?v=20261216h5c2c04b"></script>
+<script src="app.js?v=20261218sheer1"></script>
 </body>
 </html>

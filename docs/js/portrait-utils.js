@@ -131,6 +131,7 @@ function setPortraitConfig(overrides) {
 }
 
 let PORTRAIT_CW = _portraitConfig.canvas?.width ?? 200;
+const TRACE_COVER = 128; // Per-layer coverage grid for inflation stacking: the inflation bake size (js/portrait-inflation.js BAKE).
 let PORTRAIT_CH = _portraitConfig.canvas?.height ?? 200;
 let PORTRAIT_L  = _portraitConfig.canvas?.layerSize ?? 80;
 let HEAD_XFORM = _portraitConfig.headXform || _PORTRAIT_DEFAULTS.headXform;
@@ -2064,6 +2065,58 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   const emoteDeformedPts = hatOnly ? null : (breathingComposer?.getOverlayOnlyPoints(nowMs, seatId) ?? null); // Hat overflow stays on the static authored headwear geometry.
   const emoteNeutralPts  = emoteDeformedPts ? _buildNeutralGrid(4, 6) : null;
 
+  // Opt-in lab capture (renderOptions.spriteTrace = {width, height, keys:[], owner:Int32Array}): after each sprite
+  // draw onto the main canvas, pixels that changed are credited to that sprite's key, so the topmost sprite wins
+  // exactly as in the composite. Absent for ordinary calls: no readback, no extra work.
+  const spriteTrace = renderOptions?.spriteTrace || window.HobunjiPortraitInflation?.traceFor?.(canvas, profile, renderOptions); // Inflation asks for owners on appearance bakes only (js/portrait-inflation.js).
+  const traceActive = !!spriteTrace && spriteTrace.width === canvas.width && spriteTrace.height === canvas.height
+    && spriteTrace.owner?.length === canvas.width * canvas.height && Array.isArray(spriteTrace.keys);
+  if (traceActive) { spriteTrace.ready = false; spriteTrace.owner.fill(0); spriteTrace.keys.length = 0; spriteTrace.kinds = []; spriteTrace.roles = [];
+    // Every layer's coverage (a TRACE_COVER-square bitset, image space, y from the top), hidden parts included, so inflation can
+    // stack each layer's additive on whatever is underneath it (js/portrait-inflation.js). The species picks the body offsets.
+    spriteTrace.cover = []; spriteTrace.coverSize = TRACE_COVER; spriteTrace.species = _normalizeSpeciesKey(speciesId || ''); }
+  const coverCol = traceActive ? Int32Array.from({ length: canvas.width }, (_, x) => Math.min(TRACE_COVER - 1, (x * TRACE_COVER / canvas.width) | 0)) : null;
+  const coverRow = traceActive ? Int32Array.from({ length: canvas.height }, (_, y) => Math.min(TRACE_COVER - 1, (y * TRACE_COVER / canvas.height) | 0) * TRACE_COVER) : null;
+  let tracePrev = null;
+  const traceSnapshot = () => ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+  const traceResync = () => { if (traceActive) tracePrev = traceSnapshot(); };
+  const traceMark = (label, destination = ctx, kind = null, role = null) => {
+    if (!traceActive || destination !== ctx) return;
+    const now = traceSnapshot(), prev = tracePrev || new Uint8ClampedArray(now.length);
+    const key = String(label || '(other)').split('|')[0];
+    let id = spriteTrace.keys.indexOf(key) + 1;
+    if (!id) id = spriteTrace.keys.push(key);
+    if (role) (spriteTrace.roles || (spriteTrace.roles = []))[id - 1] = role; // Hair/beard role: standard additive inflation (js/portrait-inflation.js).
+    if (kind) spriteTrace.kinds[id - 1] = kind; // 'inflate' | 'flat'; a bare draw defaults to flat.
+    else if (!spriteTrace.kinds[id - 1]) spriteTrace.kinds[id - 1] = 'flat';
+    const owner = spriteTrace.owner, cover = spriteTrace.cover[id - 1] || (spriteTrace.cover[id - 1] = new Uint32Array(TRACE_COVER * TRACE_COVER / 32)), w = canvas.width;
+    for (let i = 0, p = 0; i < owner.length; i++, p += 4) {
+      if (Math.abs(now[p] - prev[p]) > 1 || Math.abs(now[p + 1] - prev[p + 1]) > 1 || Math.abs(now[p + 2] - prev[p + 2]) > 1
+          || Math.abs(now[p + 3] - prev[p + 3]) > 1) {
+        owner[i] = now[p + 3] > 0 ? id : 0;
+        if (now[p + 3] > 0) { const x = i % w, t = coverRow[(i - x) / w] + coverCol[x]; cover[t >> 5] |= 1 << (t & 31); }
+      }
+    }
+    tracePrev = now;
+  };
+  if (traceActive) traceResync();
+  // Default lab treatment of a layer entry: clothing and side hair inflate; skin, face, other hair and
+  // appearance cosmetics stay flat. (The lab can flip any sprite.)
+  const traceKindOf = entry => [sideLeftLayers, rightSideHairLayers, torsoClothingLayers, overwearLayers, hoodLayers,
+    hoodBackLayers, pauldronLayers, hatUnderLayers, hatOverLayers, maskLayers].some(list => Array.isArray(list) && list.includes(entry)) ? 'inflate' : 'flat';
+
+  // The base head (head sprite, species head overlays, rear skull layers): one body piece with its own species offset.
+  let headBaseSet = null;
+  const headBaseKeys = () => headBaseSet || (headBaseSet = new Set([headUrl, ...[...urLayerSource, ...behindUrLayers].flatMap(l => [l?.url, blinkOverlayUrlsByBase.get(l?.url)])].filter(Boolean)));
+  const traceRoleOf = entry => facialHairLayers.includes(entry) ? 'facialHair'
+    : (sideLeftLayers.includes(entry) || rightSideHairLayers.includes(entry)) ? 'sideHair'
+    : frontHairLayers.includes(entry) ? 'frontHair'
+    : (preBackLayers.includes(entry) && entry.group && entry.group === hairBack) ? 'backHair'
+    : baseTorsoLayers.includes(entry) ? 'torso' : baseLeftArmLayers.includes(entry) ? 'armL' : baseRightArmLayers.includes(entry) ? 'armR'
+    : overwearLayers.includes(entry) ? 'overwear' : pauldronLayers.includes(entry) ? 'pauldron' : maskLayers.includes(entry) ? 'mask' // The only sprites that inflate in simple mode.
+    : (hoodLayers.includes(entry) || hoodBackLayers.includes(entry)) ? 'hood'
+    : null; // Body pieces take their species offset; everything else stacks its additive on what is under it.
+
   // Draws a single image with emote deformation if active, else plain.
   const drawLayerWithEmote = (img, xform, tint, alpha = 1, sourceKey, destination = ctx, tintResolver = imageForTint) => {
     const numericAlpha = Number(alpha);
@@ -2088,6 +2141,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     } else {
       drawPortraitLayer(destination, img, xform, tint, sourceKey, tintResolver);
     }
+    traceMark(sourceKey, destination, null, traceActive && headBaseKeys().has(sourceKey) ? 'head' : null);
   };
 
   // Dye 3 (the luminous pixel dye) may declare a defaultHexPool: unless the wearer applied a dye, the colour is one of the pool's hues,
@@ -2122,6 +2176,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
           destination.shadowBlur = Number(glow.blur) || 3;
           draw(img, tint, sourceKey);
           destination.restore();
+          traceMark(layer.url, destination, traceActive ? traceKindOf(entry) : null, traceActive ? traceRoleOf(entry) : null);
           const xf = resolveXform(layer);
           const h = PORTRAIT_L * xf.sy;
           const w = img.width / img.height * PORTRAIT_L * Math.abs(xf.sx);
@@ -2136,6 +2191,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
       }
     }
     draw(img, tint, sourceKey);
+    traceMark(layer.url, destination, traceActive ? traceKindOf(entry) : null, traceActive ? traceRoleOf(entry) : null);
   };
 
   // Draws a list of layers with emote deformation applied to each (head, hair, eyes, hat, etc.).
@@ -2226,6 +2282,63 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     return;
   }
 
+  // Opt-in lab capture at the actual compositor boundary. Keep the fitted,
+  // tinted front/rear artwork and every other layer in its ordinary order.
+  const split = renderOptions?.overwearSplit; // Caller-owned below/garment/above canvases; no extra pixel work on ordinary portrait bakes.
+  const splitTargetOk = target => target && target !== canvas && target.width === canvas.width && target.height === canvas.height;
+  const canSplit = split && !headCosmeticsOnly && [split.below, split.garment, split.above].every(splitTargetOk);
+  // Optional two-plane capture (split.make = a canvas factory): an ORDERED list of slices, split.slices = [{plane, canvas}], each
+  // 'base', 'garment', 'mask' or 'pauldron'. The overwear stage opens it; overwear, hoods and the facial and side hair drawn after
+  // it go to 'garment', face masks to 'mask' and pauldrons to 'pauldron' (labelled apart so a caller could separate them; the lab folds
+  // them into the garment plane), everything else to 'base'. A caller builds a flat plane from the base slices and an inflating plane from
+  // the garment slices, each garment slice clipped by the base slices drawn after it, so every pixel shows on one plane, as in
+  // the flat composite. below/garment/above are still filled (below = before the overwear, garment = the overwear, above = rest).
+  const sequence = canSplit && typeof split.make === 'function';
+  if (sequence) split.slices = [];
+  let planeNow = 'base';
+  const toPlane = plane => { // Close the current slice when the plane changes (only once the overwear stage has opened the sequence).
+    if (!sequence || !splitCaptured || plane === planeNow) return;
+    const target = split.make(); copySplit(target); split.slices.push({ plane: planeNow, canvas: target });
+    clearSplit(); planeNow = plane;
+  };
+  const onGarment = (draw, plane = 'garment') => (...args) => { toPlane(plane); const out = draw(...args); toPlane('base'); return out; };
+  let splitCaptured = false; // Only the real overwear stage can start a split.
+  const copySplit = target => {
+    const dest = target.getContext('2d');
+    dest.clearRect(0, 0, target.width, target.height);
+    dest.drawImage(canvas, 0, 0);
+  };
+  const clearSplit = () => { ctx.clearRect(0, 0, PORTRAIT_CW, PORTRAIT_CH); traceResync(); };
+  const finishTrace = () => { traceMark('(other)'); if (traceActive) { spriteTrace.ready = true; window.HobunjiPortraitInflation?.noteTrace?.(canvas, spriteTrace); } };
+  const drawOverwear = () => {
+    if (canSplit && !splitCaptured) {
+      copySplit(split.below);
+      clearSplit();
+      drawBreathingLayers(overwearLayers);
+      copySplit(split.garment);
+      clearSplit();
+      splitCaptured = true;
+    } else drawBreathingLayers(overwearLayers);
+  };
+  const drawPauldrons = onGarment(() => drawEmoteLayers(pauldronLayers), 'pauldron');
+  const drawMasks = onGarment(() => drawEmoteLayers(maskLayers), 'mask'); // Front view (after the overwear); the rear mask is drawn before it.
+  const drawSideHair = onGarment(list => drawEmoteLayers(list)); // Side hair too, when drawn after the overwear (front view).
+  const finishSplit = () => {
+    if (!splitCaptured) return;
+    copySplit(split.above);
+    // Reassemble the usual complete portrait for landmark scans and the A/B
+    // control. The separate canvases are the only additional output.
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (sequence) { // `above` is the last slice; the composite is rebuilt from the ordered slices.
+      split.slices.push({ plane: planeNow, canvas: split.above });
+      for (const slice of [{ canvas: split.below }, { canvas: split.garment }, ...split.slices]) ctx.drawImage(slice.canvas, 0, 0);
+    } else for (const target of [split.below, split.garment, split.above]) ctx.drawImage(target, 0, 0);
+    ctx.restore();
+    split.ready = true;
+  };
+
   if (renderBehindView) {
     // Rear view: every hood's trim goes behind the whole body (first in the
     // rear order), so the head, torso and the hood shell all cover it. Trim is any hood layer with the 'trim' role (fur-hood stacks also
@@ -2248,8 +2361,8 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     };
     const _behindDraw = {
       hoodTrim:      () => drawRearHoodTrim(),
-      sideLeft:      () => drawEmoteLayers(sideLeftLayers),
-      rightSideHair: () => drawEmoteLayers(rightSideHairLayers),
+      sideLeft:      () => drawSideHair(sideLeftLayers), // Before the overwear in the default rear order: stays on the base plane.
+      rightSideHair: () => drawSideHair(rightSideHairLayers),
       baseLeftArm:   () => drawBreathingLayers(baseLeftArmLayers),
       baseTorso:     () => drawBreathingLayers(baseTorsoLayers),
       baseRightArm:  () => drawBreathingLayers(baseRightArmLayers),
@@ -2273,13 +2386,13 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
         }
       },
       torsoClothing: () => drawBreathingLayers(torsoClothingLayers),
-      overwear:      () => drawBreathingLayers(overwearLayers),
+      overwear:      drawOverwear,
       hatUnder:      () => drawEmoteLayers(hatUnderLayers),
-      hood:          () => {
+      hood:          onGarment(() => { // Two-plane capture: hoods go on the inflating plane (the trim, drawn first behind the body, stays on the base).
         drawBreathingLayers(hoodBackLayers);
         drawBreathingLayers(hoodLayers.filter(entry => !rearHoodTrim.includes(entry))); // The trim was already drawn first, behind the body.
-      },
-      pauldron:      () => drawEmoteLayers(pauldronLayers),
+      }),
+      pauldron:      drawPauldrons,
       hatOver:       () => drawEmoteLayers(hatOverLayers),
       snowgoggles:   () => drawEmoteLayers(behindSnowgogglesLayers),
       hairBack:      () => drawEmoteLayers(preBackLayers),
@@ -2293,6 +2406,8 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     for (const key of (renderOptions?.behindLayerOrder || DEFAULT_BEHIND_LAYER_ORDER)) {
       _behindDraw[key]?.();
     }
+    finishTrace();
+    finishSplit();
     if (_needsScale) ctx.restore();
     return;
   }
@@ -2303,9 +2418,11 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     drawBreathingLayers(baseTorsoLayers);
     drawBreathingLayers(baseRightArmLayers);
     drawBreathingLayers(torsoClothingLayers);
-    drawBreathingLayers(overwearLayers);
+    drawOverwear();
   }
+  toPlane('garment'); // Two-plane capture: hoods go on the inflating plane.
   drawBreathingLayers(hoodBackLayers); // Rear hood cloth must sit behind the skull/head; front opening is drawn later with ordinary hood layers.
+  toPlane('base');
   const cutoutApi = window.PortraitBeardHoodCutout;
   const beardAuthoring = resolveBeardHoodAuthoring(facialHair, resolvedFighter);
   const paintedBeardMask = renderOptions?.beardHoodCutoutMaskOverride || beardAuthoring.mask;
@@ -2419,15 +2536,17 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
       } else negotiationError=result.error;
     }
   }
-  const drawNegotiatedBeard = () => negotiatedBeard
-    ? ctx.drawImage(negotiatedBeard,0,0,PORTRAIT_CW,PORTRAIT_CH)
-    : drawEmoteLayers(facialHairLayers);
+  const drawNegotiatedBeard = onGarment(() => { // Two-plane capture: beards go on the inflating plane.
+    if (!negotiatedBeard) return drawEmoteLayers(facialHairLayers);
+    ctx.drawImage(negotiatedBeard,0,0,PORTRAIT_CW,PORTRAIT_CH);
+    traceMark('(facial hair)', ctx, null, 'facialHair');
+  });
   const _beardBelowHead = _BEARD_BELOW_HEAD_SPECIES.has(String(speciesId || '').toLowerCase().replace(/_/g, '-'));
-  drawEmoteLayers(sideLeftLayers);
+  drawSideHair(sideLeftLayers);
   if (_beardBelowHead) drawNegotiatedBeard();
   if (headUrl && !skipHeadSprite) { const img = imgMap.get(headUrl); if (img) drawLayerWithEmote(img, getPortraitXformPreset('B'), tintA, 1, headUrl); }
   const _isMaskSpecies = mouthImg && _isMouthMask(speciesId);
-  drawEmoteLayers(rightSideHairLayers);
+  drawSideHair(rightSideHairLayers);
   if (!_beardBelowHead) drawNegotiatedBeard();
   drawEmoteLayers(frontHairLayers);
   drawEmoteLayers(eyesLayers);
@@ -2474,6 +2593,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     ctx.save();
     ctx.drawImage(urOff, 0, 0, PORTRAIT_CW, PORTRAIT_CH);
     ctx.restore();
+    traceMark('(species head overlay)', ctx, null, 'head');
   } else {
     for (const mid of normalUrLayers) {
       const activeUrl = isBlinkFrame ? (blinkOverlayUrlsByBase.get(mid.url) || mid.url) : mid.url;
@@ -2489,8 +2609,10 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   // The negotiated beard was drawn in its original location earlier.
   // Only the front hood is composited here; never redraw the beard above eyes,
   // head, cosmetics, or the face mask.
+  toPlane('garment'); // Two-plane capture: the hood goes on the inflating plane.
   if (negotiatedHood) {
     ctx.drawImage(negotiatedHood,0,0,PORTRAIT_CW,PORTRAIT_CH);
+    traceMark('(hood)', ctx, 'inflate', 'hood');
     canvas.hobunjiBeardHoodCutout = negotiation;
   } else if (negotiationError) {
     drawBreathingLayers(hoodLayers); // Safe fallback: no unapproved hood cuts after failed readback.
@@ -2512,20 +2634,24 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     });
     const result = cutoutApi.applyToHood(cloth, paintedBeardMask);
     ctx.drawImage(cloth,0,0,PORTRAIT_CW,PORTRAIT_CH);
+    traceMark('(hood)', ctx, 'inflate', 'hood');
     canvas.hobunjiBeardHoodCutout = {applied:result.applied,maskPixels:result.cutPixels,
       requestedRoots:stretch.requested,stretchedRoots:stretch.stretched,
       limitedRoots:stretch.limited,skippedRoots:stretch.missingRing,deformationError:stretch.error||null};
   } else {
     drawBreathingLayers(hoodLayers);
   }
-  drawEmoteLayers(maskLayers); // Face masks sit over the hood opening in the front portrait (hood first, mask on top).
-  if (!headCosmeticsOnly) drawEmoteLayers(pauldronLayers);
+  toPlane('base');
+  drawMasks(); // Face masks sit over the hood opening in the front portrait (hood first, mask on top).
+  if (!headCosmeticsOnly) drawPauldrons();
   for (const mid of aboveHoodBelowHatUrLayers) {
     const activeUrl = isBlinkFrame ? (blinkOverlayUrlsByBase.get(mid.url) || mid.url) : mid.url;
     const img = imgMap.get(activeUrl) || imgMap.get(mid.url);
     if (img) drawLayerWithEmote(img, getPortraitXformPreset('B'), 'none', 1, activeUrl);
   }
   drawEmoteLayers(hatOverLayers);
+  finishTrace();
+  finishSplit();
   if (_needsScale) ctx.restore();
 }
 
@@ -3045,6 +3171,7 @@ async function loadPortraitCosmetics(configBase) {
       console.warn('[portrait] Could not load cosmetic JSON:', path, e);
       return;
     }
+    window.HobunjiPortraitInflation?.registerCosmeticJson?.(json, jsonUrl); // Per-sprite inflation authored on the item (js/portrait-inflation.js).
     for (const entry of entries) {
       const opt = portraitOptionFromJson(entry, json);
       if (opt.layers.length || Object.keys(opt.variantLayers).length) {
@@ -3133,6 +3260,7 @@ async function loadPortraitCosmetics(configBase) {
         const sData = await loadPortraitSpeciesJson(sUrl);
         if (!sData?.speciesId) throw new Error(`Missing speciesId in ${sUrl}`);
         speciesDataById[_normalizeSpeciesKey(sData.speciesId)] = sData;
+        window.HobunjiPortraitInflation?.registerSpeciesJson?.(sData); // Per-species body piece offsets (js/portrait-inflation.js).
         portraitSpeciesLoadStatus.loaded++;
       }));
       LAST_SPECIES_DATA_BY_ID = speciesDataById;

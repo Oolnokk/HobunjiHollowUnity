@@ -54,7 +54,9 @@
       refreshAll();
     }
     function startFrom(raw){data=M.normalizeConfig(raw);commit();}
-    if(saved)startFrom(saved);
+    // Restore data before UI construction, but defer refreshAll until all
+    // selection, controls and status variables are initialized below.
+    if(saved){data=M.normalizeConfig(saved);M.setDraft(data);}
     else{data=M.normalizeConfig(M.getConfig());M.ready.then(cfg=>{if(!localStorage.getItem(DRAFT_STORE))startFrom(cfg);});}
 
     // ---- Selection ----

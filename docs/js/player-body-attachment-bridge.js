@@ -486,7 +486,19 @@
       const binding = companion.__hobunjiShoulderSplitBinding || (companion.__hobunjiShoulderSplitBinding = {}); // Retains the expected GPU maps across split-animation and blink updates.
       bindShoulderTexture(companion, combatDeps, frameUrl, binding, spriteWarp);
     }
+    tagSplitInflationMeasure(companion, leftCanvas);
     return true;
+  }
+  // Portrait inflation (js/portrait-inflation.js) measures each card's dome from its own picture; the split halves would each
+  // close at the split line and part there. Both cards are measured from the combined silhouette instead (one dome).
+  function tagSplitInflationMeasure(companion, leftCanvas) {
+    const measure = companion.__hobunjiShoulderSplitMeasure;
+    if (!measure) return;
+    if (leftCanvas) leftCanvas.hobunjiInflationMeasure = measure; // The overlay's CanvasTexture image.
+    for (const plane of [companion.avatarRef?.frontPlane, companion.avatarRef?.backPlane]) {
+      const map = shoulderFrameMap(plane); // Per-frame-URL textures: the tag cannot leak onto a later, unsplit frame.
+      if (map && map.userData?.hobunjiInflationMeasure !== measure) (map.userData || (map.userData = {})).hobunjiInflationMeasure = measure;
+    }
   }
 
   function ensureSplitShoulderFrame(companion, combatDeps, rest) {
@@ -511,6 +523,7 @@
       const rightUrl = await canvasAsSpriteUrl(layers.rightCanvas);
       const layered = typeof companion.avatarRef?.setShoulderSplitOverlayCanvas === 'function';
       const fallbackCanvas = layered ? null : combinedSplitFallbackCanvas(layers); // Don't render/encode an unused second giant PNG.
+      const measureCanvas = (window.HobunjiPortraitInflation?.inflates ? window.HobunjiPortraitInflation.inflates('card') : window.HobunjiPortraitInflation?.isEnabled?.() === true) ? fallbackCanvas || combinedSplitFallbackCanvas(layers) : null; // One silhouette for both halves' inflation.
       let fallbackUrl = rightUrl;
       try { if (fallbackCanvas) fallbackUrl = await canvasAsSpriteUrl(fallbackCanvas); }
       catch (error) { releasePetSpriteUrl(rightUrl); throw error; }
@@ -526,6 +539,7 @@
       companion.__hobunjiShoulderSplitFallbackUrl = fallbackUrl;
       companion.__hobunjiShoulderSplitLeftCanvas = layers.leftCanvas;
       companion.__hobunjiShoulderSplitWarp = layers.spriteWarp;
+      companion.__hobunjiShoulderSplitMeasure = measureCanvas;
       companion.__hobunjiShoulderSplitRequest = null;
       companion.__hobunjiShoulderSplitElapsedMs=Date.now()-next.startedAt;
       const stillShouldered = companion?.health > 0
@@ -630,6 +644,7 @@
     companion.__hobunjiShoulderSplitFallbackUrl = null;
     companion.__hobunjiShoulderSplitLeftCanvas = null;
     companion.__hobunjiShoulderSplitWarp = null;
+    companion.__hobunjiShoulderSplitMeasure = null;
     companion.__hobunjiShoulderSplitRequest = null;
     smallPetHeadFrameCache.delete(companion); // Invalidate callbacks when an animal leaves the shoulder.
     smallPetAppearanceKeys.delete(companion);

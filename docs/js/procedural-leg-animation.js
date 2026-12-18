@@ -628,7 +628,42 @@
     });
     foot.userData.cuffWidthX = Number.isFinite(maxX - minX) && maxX > minX ? maxX - minX : box.max.x - box.min.x; // Neutral shoe width, not animated AABB.
     foot.userData.contactRadiusY = Math.max(0, -box.min.y); // Neutral ankle height, before age or authored axes.
+    foot.userData.ankleProfile = ankleProfileOf(foot); // Same neutral shoe-local frame: what an inflated pants hem wraps.
     return foot;
+  }
+
+  // The shoe's ankle cross-section, from its own geometry at construction (each GLB has its own setup): the top third of the
+  // foot, binned across X, with the Z reach in front of and behind the ankle per bin. Unscaled shoe-local units; readers
+  // apply the live foot scale (species, age and size settings) the same way as cuffWidthX. Never sampled per frame.
+  const ANKLE_PROFILE_BINS = 12;
+  function ankleProfileOf(foot) {
+    const pts = [];
+    foot.traverse?.(mesh => {
+      const v = mesh.isMesh && mesh.geometry?.attributes?.position, e = mesh.matrixWorld?.elements;
+      if (!v?.getX || !e) return;
+      const step = Math.max(1, Math.floor(v.count / 4000));
+      for (let i = 0; i < v.count; i += step) {
+        const x = v.getX(i), y = v.getY(i), z = v.getZ(i);
+        pts.push(e[0] * x + e[4] * y + e[8] * z + e[12], e[1] * x + e[5] * y + e[9] * z + e[13], e[2] * x + e[6] * y + e[10] * z + e[14]);
+      }
+    });
+    if (pts.length < 9) return null;
+    let y0 = Infinity, y1 = -Infinity;
+    for (let i = 1; i < pts.length; i += 3) { y0 = Math.min(y0, pts[i]); y1 = Math.max(y1, pts[i]); }
+    const cut = y1 - (y1 - y0) / 3;
+    let x0 = Infinity, x1 = -Infinity;
+    for (let i = 0; i < pts.length; i += 3) if (pts[i + 1] >= cut) { x0 = Math.min(x0, pts[i]); x1 = Math.max(x1, pts[i]); }
+    if (!(x1 > x0)) return null;
+    const N = ANKLE_PROFILE_BINS, front = new Array(N).fill(-Infinity), back = new Array(N).fill(Infinity);
+    for (let i = 0; i < pts.length; i += 3) {
+      if (pts[i + 1] < cut) continue;
+      const b = Math.min(N - 1, Math.floor((pts[i] - x0) / (x1 - x0) * N));
+      front[b] = Math.max(front[b], pts[i + 2]); back[b] = Math.min(back[b], pts[i + 2]);
+    }
+    for (let b = 0; b < N; b++) if (!Number.isFinite(front[b])) { // Sparse meshes: borrow the nearest filled bin.
+      for (let d = 1; d < N; d++) { const k = [b - d, b + d].find(j => j >= 0 && j < N && Number.isFinite(front[j])); if (k != null) { front[b] = front[k]; back[b] = back[k]; break; } }
+    }
+    return front.every(Number.isFinite) ? { minX: x0, maxX: x1, front, back } : null;
   }
 
   function rolledSoleOffset(box, scale, roll, yRatio) {
@@ -2145,6 +2180,14 @@
         const foot = state[side];
         const width = Number(foot?.userData?.cuffWidthX) || 0;
         return width * Math.abs(Number(foot?.scale?.x) || 1) * state.extremityXRatio;
+      },
+      // The ankle profile in the same neutral leg-root units as getFootWidthX (live foot scale, mirrored X for the left GLB).
+      getFootAnkleProfile: side => {
+        const foot = state[side], profile = foot?.userData?.ankleProfile;
+        if (!profile) return null;
+        const sx = (Number(foot.scale?.x) || 1) * state.extremityXRatio, sz = Math.abs(Number(foot.scale?.z) || 1) * state.extremityXRatio;
+        const flip = sx < 0, ax = Math.abs(sx), n = profile.front.length, pick = arr => Array.from({ length: n }, (_, i) => arr[flip ? n - 1 - i : i] * sz);
+        return { minX: (flip ? -profile.maxX : profile.minX) * ax, maxX: (flip ? -profile.minX : profile.maxX) * ax, front: pick(profile.front), back: pick(profile.back) };
       },
       getSeatedPoseDebug: () => lastSeatedPoseDebug,
     };

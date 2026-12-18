@@ -1002,7 +1002,7 @@ assert(portrait.includes('const paintedBeardMask = renderOptions?.beardHoodCutou
 const beardDraw=portrait.indexOf('if (!_beardBelowHead) drawNegotiatedBeard();');
 const beardBelow=portrait.indexOf('if (_beardBelowHead) drawNegotiatedBeard();');
 const hoodDraw=portrait.indexOf('if (negotiatedHood) {',beardDraw);
-const faceDraw=portrait.indexOf('drawEmoteLayers(maskLayers); // Face masks sit over the hood opening',hoodDraw);
+const faceDraw=portrait.indexOf('drawMasks(); // Face masks sit over the hood opening',hoodDraw);
 assert(beardBelow>=0 && beardBelow<beardDraw && beardDraw<hoodDraw && hoodDraw<faceDraw,
   'main ordering survives: Mashtzarr beard below head, other beards above head, hood, then face mask');
 assert(portrait.includes('!hiddenCosmeticGroups.has(facialHair)')

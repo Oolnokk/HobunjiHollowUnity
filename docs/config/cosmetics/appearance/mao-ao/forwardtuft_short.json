@@ -1,4 +1,5 @@
 {
+  "inflation": {"add": 0.25, "addSide": "front"},
   "meta": {
     "name": "Forward Tuft (Short)"
   },
