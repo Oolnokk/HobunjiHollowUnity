@@ -1,55 +1,95 @@
 // Kenkari / Rakako'an wing shape keys (window.HobunjiWingShapeKeys).
 //
-// The parrot hand's body-coloured wing is a continuation from the grip origin (0,0,0) out to the
-// proximal cap. Only the part ABOVE the authored cut line (pivotY, hand-local source units) shortens;
-// everything at or below it, including the digits, stays exactly as modelled. When the hand rises toward its shoulder the wing used to stay full length and was
-// then hidden, flattened or cut. Instead the wing now swaps between authored KEYS of the same wing.
-// Each key is mostly a scale of the wing's height above the cut line, plus a
-// small gathered-wing touch (fuller across, tip folded back) so a short wing reads as a tucked
-// wing, not a squashed one. Digits (keratin) are never touched.
+// The parrot hand's body-coloured wing runs from the grip origin out to the proximal cap. When the
+// hand rises toward its shoulder the wing used to stay full length and was then hidden, flattened or
+// cut. Instead it swaps between authored KEYS of the same wing that close like a folding fan:
+// the part ABOVE the cut line (cutY, hand-local source units) is swept about a pivot on that line
+// toward the lowest ray (lowRayDeg) while its radius shortens. Every key keeps a minimum fan width
+// (angleScale never reaches 0), so the shortest wing is a tucked fan, never a flat sliver.
+// Everything at or below the cut line, including the digits, stays exactly as modelled; the fan
+// effect fades in over `ramp` above the line so there is no seam.
 //
-// Blend input is `reach`: hand-to-shoulder distance / the full wing's bone length. Reach >= 1 is
-// the full wing; below it the wing shortens so its cap lands on the shoulder and the generated
-// bicep stays zero. Reach below the last key hands the remainder back to the bicep, as before.
-// Keys work on any vertex buffer (original and optimized60 GLBs) because they are computed from
-// the wing mesh's own vertices. Presentation only: gameplay never reads these positions.
+// Blend input is `reach`: hand-to-shoulder distance / the full wing's bone length. Reach >= 1 is the
+// full wing; below it the wing closes so its cap lands on the shoulder and the generated bicep stays
+// zero. Reach below the last key hands the remainder back to the bicep, as before. Keys are computed
+// from the wing mesh's own vertices, so the original and optimized60 GLBs both work. Presentation
+// only: gameplay never reads these positions.
 (function (global) {
   'use strict';
   if (global.HobunjiWingShapeKeys) return;
 
-  // reach is derived from each key's cap length (see deriveReaches), not authored.
-  // scale = wing height above the cut line. gather = extra fullness across the wing.
-  // fold = how far the distal end tucks toward the body (fraction of full wing length).
   const DEFAULTS = {
     enabled: true,
-    pivotY: 1, // Cut line: wing vertices above this height compress toward it.
-    startReach: 1, // Wing begins to shorten once the shoulder is closer than this many full wings.
+    cutY: 1, // The red line: nothing at or below this height moves.
+    pivot: { x: 0.65, y: 1 }, // Fan hinge (hand-local source X/Y), on the cut line toward the digits' side.
+    lowRayDeg: 170, // Lowest ray the fan closes toward (0° = +X, 90° = +Y, 180° = -X).
+    ramp: 0.6, // Height above the cut line over which the fan effect fades in.
+    startReach: 1, // Wing begins to close once the shoulder is closer than this many full wings.
+    // angleScale: fraction of the fan's angular spread kept (floor > 0: never flat). radiusScale: wing length kept.
+    // `reach` is derived from each key's cap length (deriveReaches), not authored.
     keys: [
-      { name: 'full', reach: 1, scale: 1, gather: 0, fold: 0 },
-      { name: 'three-quarter', reach: 1, scale: 0.75, gather: 0.08, fold: 0.04 },
-      { name: 'half', reach: 1, scale: 0.5, gather: 0.16, fold: 0.08 },
-      { name: 'tucked', reach: 1, scale: 0.2, gather: 0.22, fold: 0.1 },
+      { name: 'full', reach: 1, angleScale: 1, radiusScale: 1 },
+      { name: 'three-quarter', reach: 1, angleScale: 0.78, radiusScale: 0.88 },
+      { name: 'half', reach: 1, angleScale: 0.55, radiusScale: 0.77 },
+      { name: 'tucked', reach: 1, angleScale: 0.34, radiusScale: 0.64 },
     ],
   };
   const settings = JSON.parse(JSON.stringify(DEFAULTS));
+  const MIN_ANGLE_SCALE = 0.2; // Hard floor whatever is configured.
   const EPSILON = 0.004; // Reach change below this never rewrites vertices (idle breathing).
+  let revision = 1;
   const clamp = (n, a, b) => Math.min(b, Math.max(a, n));
   const smooth = t => t * t * (3 - 2 * t);
 
   function configure(patch) {
     if (patch && typeof patch === 'object') {
       if (typeof patch.enabled === 'boolean') settings.enabled = patch.enabled;
-      if (Number.isFinite(Number(patch.pivotY))) settings.pivotY = Number(patch.pivotY);
-      if (Number.isFinite(Number(patch.startReach)) && Number(patch.startReach) > 0) settings.startReach = Number(patch.startReach);
+      for (const k of ['cutY', 'lowRayDeg', 'ramp', 'startReach']) if (Number.isFinite(Number(patch[k]))) settings[k] = Number(patch[k]);
+      if (patch.pivot && Number.isFinite(Number(patch.pivot.x)) && Number.isFinite(Number(patch.pivot.y))) settings.pivot = { x: Number(patch.pivot.x), y: Number(patch.pivot.y) };
       if (Array.isArray(patch.keys) && patch.keys.length >= 1) {
-        settings.keys = patch.keys.map(k => ({ name: String(k.name || ''), reach: Number(k.reach), scale: Number(k.scale), gather: Number(k.gather) || 0, fold: Number(k.fold) || 0 }))
-          .filter(k => Number.isFinite(k.reach) && Number.isFinite(k.scale)).sort((a, b) => b.scale - a.scale);
+        settings.keys = patch.keys.map(k => ({ name: String(k.name || ''), reach: 1, angleScale: Math.max(MIN_ANGLE_SCALE, Number(k.angleScale) || 1), radiusScale: Number(k.radiusScale) || 1 }))
+          .sort((a, b) => b.radiusScale - a.radiusScale);
       }
       revision++;
     }
     return JSON.parse(JSON.stringify(settings));
   }
-  let revision = 1;
+
+  // Fan map of one point (x,y) for a key; z is never touched. Pure; unit-testable.
+  function fanXY(out, x, y, key) {
+    const dx = x - settings.pivot.x, dy = y - settings.pivot.y;
+    const r = Math.hypot(dx, dy);
+    if (r < 1e-9) { out[0] = x; out[1] = y; return out; }
+    const low = settings.lowRayDeg * Math.PI / 180;
+    const theta = Math.atan2(dy, dx);
+    const aScale = Math.max(MIN_ANGLE_SCALE, key.angleScale);
+    let delta = theta - low;
+    delta = Math.atan2(Math.sin(delta), Math.cos(delta)); // Shortest signed angle to the lowest ray.
+    const t2 = low + delta * aScale, r2 = r * key.radiusScale;
+    out[0] = settings.pivot.x + Math.cos(t2) * r2; out[1] = settings.pivot.y + Math.sin(t2) * r2;
+    return out;
+  }
+  const scratch = [0, 0];
+  // Position of one wing vertex in a key. Heights at or below the cut line are returned untouched.
+  function keyedPoint(out, o, p, key) {
+    const h = p[1] - settings.cutY;
+    if (h <= 0 || (key.angleScale === 1 && key.radiusScale === 1)) { out[o] = p[0]; out[o + 1] = p[1]; out[o + 2] = p[2]; return; }
+    const w = smooth(clamp(h / Math.max(1e-6, settings.ramp), 0, 1));
+    fanXY(scratch, p[0], p[1], key);
+    out[o] = p[0] + (scratch[0] - p[0]) * w; out[o + 1] = p[1] + (scratch[1] - p[1]) * w; out[o + 2] = p[2];
+  }
+  function capFor(cap, key, out) { // The cap rides the same map (it is far above the ramp).
+    fanXY(scratch, cap.x, cap.y, key);
+    out.x = scratch[0]; out.y = scratch[1]; out.z = cap.z;
+    return out;
+  }
+  // Cap length of each key relative to the full wing: the reach at which the key is shown.
+  const capScratch = { x: 0, y: 0, z: 0 };
+  function deriveReaches(cap, keys = settings.keys) {
+    const full = Math.hypot(cap.x, cap.y, cap.z);
+    for (const k of keys) { capFor(cap, k, capScratch); k.reach = Math.hypot(capScratch.x, capScratch.y, capScratch.z) / full; }
+    keys.sort((a, b) => b.reach - a.reach);
+  }
 
   // Pair of neighbouring keys and the blend between them for a reach. Pure; unit-testable.
   function resolveKeys(reach, keys = settings.keys) {
@@ -61,26 +101,6 @@
     while (i < last - 1 && r < keys[i + 1].reach) i++;
     const hi = keys[i].reach, lo = keys[i + 1].reach;
     return { a: i, b: i + 1, t: smooth(clamp((hi - r) / Math.max(1e-6, hi - lo), 0, 1)) };
-  }
-
-  // Position of one wing vertex in a key. p = source vertex; top = the cap's height. Heights at or
-  // below the cut line are returned untouched.
-  function keyedPoint(out, o, p, pivotY, top, key) {
-    const h = p[1] - pivotY;
-    if (h <= 0 || (key.scale === 1 && !key.gather && !key.fold)) { out[o] = p[0]; out[o + 1] = p[1]; out[o + 2] = p[2]; return; }
-    const span = Math.max(1e-6, top - pivotY), t = clamp(h / span, 0, 1.2);
-    const mid = Math.sin(Math.min(1, t) * Math.PI); // Fullness is nil at the cut and at the tip.
-    const fullness = 1 + key.gather * mid;
-    const tuck = key.fold * span * smooth(clamp((t - 0.45) / 0.55, 0, 1)); // Distal end folds back (-Z of the hand source).
-    out[o] = p[0] * fullness;
-    out[o + 1] = pivotY + h * key.scale;
-    out[o + 2] = p[2] * fullness - tuck;
-  }
-  // Cap length of each key relative to the full wing: the reach at which the key is shown.
-  function deriveReaches(cap, keys = settings.keys) {
-    const full = Math.hypot(cap.x, cap.y, cap.z);
-    for (const k of keys) k.reach = Math.hypot(cap.x, settings.pivotY + (cap.y - settings.pivotY) * k.scale, cap.z) / full;
-    keys.sort((a, b) => b.reach - a.reach);
   }
 
   const states = new WeakMap(); // visual -> state
@@ -95,8 +115,7 @@
     detach(visual);
     if (!visual || !restCap) return null;
     const meshes = wingMeshes(visual);
-    if (!meshes.length) return null;
-    if (!(restCap.y > settings.pivotY)) return null;
+    if (!meshes.length || !(restCap.y > settings.cutY + settings.ramp)) return null;
     deriveReaches(restCap);
     const parts = [];
     for (const mesh of meshes) {
@@ -105,8 +124,7 @@
       const used = new Set();
       const count = index ? index.count : position.count;
       for (let i = 0; i < count; i++) used.add(index ? index.getX(i) : i);
-      const indices = Uint32Array.from(used);
-      parts.push({ position, source: Float32Array.from(position.array), indices, keyed: new Map() });
+      parts.push({ position, source: Float32Array.from(position.array), indices: Uint32Array.from(used), keyed: new Map() });
     }
     if (!parts.length) return null;
     const state = { visual, restCap: { x: restCap.x, y: restCap.y, z: restCap.z }, parts, reach: Infinity, revision: 0, a: 0, b: 0, t: 0 };
@@ -124,21 +142,21 @@
     states.delete(visual);
   }
 
-  function keyedArray(state, part, keyIndex) {
-    let arr = part.keyed.get(keyIndex);
-    if (arr && arr.revision === revision) return arr.data;
-    const key = settings.keys[keyIndex], data = new Float32Array(part.source.length);
+  function keyedArray(part, keyIndex) {
+    const cached = part.keyed.get(keyIndex);
+    if (cached && cached.revision === revision) return cached.data;
+    const key = settings.keys[keyIndex], data = new Float32Array(part.source.length), p = [0, 0, 0];
     data.set(part.source);
-    const p = [0, 0, 0];
     for (const i of part.indices) {
       const o = i * 3;
       p[0] = part.source[o]; p[1] = part.source[o + 1]; p[2] = part.source[o + 2];
-      keyedPoint(data, o, p, settings.pivotY, state.restCap.y, key);
+      keyedPoint(data, o, p, key);
     }
     part.keyed.set(keyIndex, { data, revision });
     return data;
   }
 
+  const capA = { x: 0, y: 0, z: 0 }, capB = { x: 0, y: 0, z: 0 };
   // Applies a reach to this visual. Returns true when vertices were rewritten.
   function setReach(visual, reach) {
     const state = visual && states.get(visual);
@@ -147,22 +165,25 @@
     if (state.revision === revision && a === state.a && b === state.b && Math.abs(t - state.t) < EPSILON) return false;
     state.reach = reach; state.revision = revision; state.a = a; state.b = b; state.t = t;
     for (const part of state.parts) {
-      const ka = keyedArray(state, part, a), kb = keyedArray(state, part, b), out = part.position.array;
+      const ka = keyedArray(part, a), kb = keyedArray(part, b), out = part.position.array;
       for (const i of part.indices) {
         const o = i * 3;
         out[o] = ka[o] + (kb[o] - ka[o]) * t; out[o + 1] = ka[o + 1] + (kb[o + 1] - ka[o + 1]) * t; out[o + 2] = ka[o + 2] + (kb[o + 2] - ka[o + 2]) * t;
       }
       part.position.needsUpdate = true;
     }
-    // The cap follows the wing.
-    const sa = settings.keys[a].scale, sb = settings.keys[b].scale, s = sa + (sb - sa) * t, cap = visual.userData.wristLandmark;
-    cap.x = state.restCap.x; cap.z = state.restCap.z; cap.y = settings.pivotY + (state.restCap.y - settings.pivotY) * s; // Cap slides down the wing with it.
+    capFor(state.restCap, settings.keys[a], capA); capFor(state.restCap, settings.keys[b], capB); // The cap follows the wing.
+    const cap = visual.userData.wristLandmark;
+    cap.x = capA.x + (capB.x - capA.x) * t; cap.y = capA.y + (capB.y - capA.y) * t; cap.z = state.restCap.z;
     return true;
   }
-  function scaleOf(visual) { const s = visual && states.get(visual); return s ? (settings.keys[s.a].scale * (1 - s.t) + settings.keys[s.b].scale * s.t) : 1; }
+  function scaleOf(visual) { // Cap length now / full cap length (1 = full wing).
+    const s = visual && states.get(visual), c = s && visual.userData.wristLandmark;
+    return s ? Math.hypot(c.x, c.y, c.z) / Math.hypot(s.restCap.x, s.restCap.y, s.restCap.z) : 1;
+  }
 
   global.HobunjiWingShapeKeys = {
-    attach, detach, setReach, scaleOf, resolveKeys, keyedPoint, deriveReaches, configure,
+    attach, detach, setReach, scaleOf, resolveKeys, keyedPoint, fanXY, deriveReaches, configure,
     getSettings: () => JSON.parse(JSON.stringify(settings)), DEFAULTS: JSON.parse(JSON.stringify(DEFAULTS)),
     has: visual => states.has(visual),
   };

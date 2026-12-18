@@ -26,15 +26,23 @@ assert.strictEqual(K.resolveKeys(0.01).a, K.getSettings().keys.length - 1);
 const keys = K.getSettings().keys;
 assert(keys.every((k, i) => i === 0 || k.reach < keys[i - 1].reach), 'derived reaches descend');
 assert(K.setReach(visual, keys[2].reach) === true, 'a key reach rewrites the wing');
-assert(Math.abs(K.scaleOf(visual) - keys[2].scale) < 1e-6);
-assert(Math.abs(visual.userData.wristLandmark.y - (1 + (cap.y - 1) * keys[2].scale)) < 1e-6, 'cap follows the wing');
+assert(Math.abs(K.scaleOf(visual) - keys[2].reach) < 1e-6, 'cap follows the wing');
 assert.strictEqual(cap.y, 3.2167, 'shared landmark is never mutated');
 let topY = -Infinity;
 for (const i of wing) {
   if (pos[i * 3 + 1] <= 1) for (let c = 0; c < 3; c++) assert.strictEqual(attr.array[i * 3 + c], pos[i * 3 + c], 'nothing at/below the red line moves');
   topY = Math.max(topY, attr.array[i * 3 + 1]);
 }
-assert(topY < 1 + (3.2611 - 1) * 0.6, 'wing above the line shortened, got ' + topY);
+assert(topY < 2.6, 'wing above the line closed, got ' + topY);
+// Never flat: even the shortest key keeps real fan width, and the angular floor cannot be configured away.
+K.setReach(visual, 0.01);
+let hi = -Infinity, lo = Infinity;
+for (const i of wing) if (pos[i * 3 + 1] > 1.6) { hi = Math.max(hi, attr.array[i * 3 + 1]); lo = Math.min(lo, attr.array[i * 3 + 1]); }
+assert(hi - lo > 0.25, 'shortest key is not flat, span ' + (hi - lo));
+const f = [0, 0]; K.fanXY(f, 0, 3, { angleScale: 0, radiusScale: 1 });
+const g = [0, 0]; K.fanXY(g, 0, 3, { angleScale: 0.2, radiusScale: 1 });
+assert.deepStrictEqual(f, g, 'angle scale is floored');
+K.setReach(visual, keys[2].reach);
 assert(K.setReach(visual, keys[2].reach + 0.001) === false, 'idle jitter does not rewrite');
 assert(K.setReach(visual, 5) === true && Math.abs(K.scaleOf(visual) - 1) < 1e-6, 'full reach restores the wing');
 for (let i = 0; i < pos.length; i++) assert(Math.abs(attr.array[i] - pos[i]) < 1e-6, 'full reach is the exact source shape');
