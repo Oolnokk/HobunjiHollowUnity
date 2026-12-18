@@ -28,13 +28,15 @@
     radiusRampDeg: 40, // Shortening fades in over this many degrees above the curve, so the curve's edge keeps its radius.
     smoothing: { iterations: 4, lambda: 0.5, mu: -0.53 }, // Taubin relaxation of every shortened key: no sharp angles, no shrinkage.
     startReach: 1, // Wing begins to close once the shoulder is closer than this many full wings.
+    // thickness (optional): the folded wing is squeezed into a band at most this tall above the curve (smooth, order-preserving),
+    // so the shortest key literally is the cut curve with a hair of body, never degenerate. Others have none.
     // angleScale: fraction of the fan's angular spread kept (floor > 0: never flat). radiusScale: wing length kept.
     // `reach` is derived from each key's cap length (deriveReaches), not authored.
     keys: [
       { name: 'full', reach: 1, angleScale: 1, radiusScale: 1 },
       { name: 'three-quarter', reach: 1, angleScale: 0.78, radiusScale: 0.88 },
       { name: 'half', reach: 1, angleScale: 0.55, radiusScale: 0.77 },
-      { name: 'tucked', reach: 1, angleScale: 0.34, radiusScale: 0.64 },
+      { name: 'tucked', reach: 1, angleScale: 0.25, radiusScale: 0.86, thickness: 0.14 },
     ],
   };
   const settings = JSON.parse(JSON.stringify(DEFAULTS));
@@ -54,7 +56,7 @@
         settings.cutCurve = { from: [Number(cc.from[0]), Number(cc.from[1])], to: [Number(cc.to[0]), Number(cc.to[1])], bow: Math.max(0, Number(cc.bow) || 0) };
       }
       if (Array.isArray(patch.keys) && patch.keys.length >= 1) {
-        settings.keys = patch.keys.map(k => ({ name: String(k.name || ''), reach: 1, angleScale: Math.max(MIN_ANGLE_SCALE, Number(k.angleScale) || 1), radiusScale: Number(k.radiusScale) || 1 }))
+        settings.keys = patch.keys.map(k => ({ name: String(k.name || ''), reach: 1, angleScale: Math.max(MIN_ANGLE_SCALE, Number(k.angleScale) || 1), radiusScale: Number(k.radiusScale) || 1, thickness: Number(k.thickness) > 0 ? Number(k.thickness) : 0 }))
           .sort((a, b) => b.radiusScale - a.radiusScale);
       }
       revision++;
@@ -78,15 +80,18 @@
     const aScale = Math.max(MIN_ANGLE_SCALE, key.angleScale);
     const ramp = smooth(clamp(-delta / Math.max(1e-6, settings.radiusRampDeg * Math.PI / 180), 0, 1));
     const t2 = Math.PI + delta * aScale, r2 = r * (1 - (1 - key.radiusScale) * ramp);
-    out[0] = hx + Math.cos(t2) * r2; out[1] = Math.max(0, Math.sin(t2) * r2);
+    let v2 = Math.max(0, Math.sin(t2) * r2);
+    if (key.thickness > 0) v2 = key.thickness * Math.tanh(v2 / key.thickness); // Soft ceiling: a band along the curve, never a sharp edge.
+    out[0] = hx + Math.cos(t2) * r2; out[1] = v2;
     return out;
   }
   const scratch = [0, 0];
   // Position of one wing vertex in a key. On or below the cut curve it is returned untouched.
   function keyedPoint(out, o, p, key) {
     const c = curveY(p[0]), v = p[1] - c;
-    if (v <= 0 || (key.angleScale === 1 && key.radiusScale === 1)) { out[o] = p[0]; out[o + 1] = p[1]; out[o + 2] = p[2]; return; }
-    const w = smooth(clamp(v / Math.max(1e-6, settings.ramp), 0, 1));
+    if (v <= 0 || (key.angleScale === 1 && key.radiusScale === 1 && !(key.thickness > 0))) { out[o] = p[0]; out[o + 1] = p[1]; out[o + 2] = p[2]; return; }
+    const ramp = key.thickness > 0 ? Math.min(settings.ramp, key.thickness * 1.5) : settings.ramp; // A band key fades in over about its own thickness, so its end shape is the band itself.
+    const w = smooth(clamp(v / Math.max(1e-6, ramp), 0, 1));
     fanXV(scratch, p[0], v, key);
     const nx = scratch[0], ny = curveY(nx) + scratch[1]; // Back onto the curve: the closed wing follows it.
     out[o] = p[0] + (nx - p[0]) * w; out[o + 1] = p[1] + (ny - p[1]) * w; out[o + 2] = p[2];
@@ -209,7 +214,7 @@
       p[0] = part.source[o]; p[1] = part.source[o + 1]; p[2] = part.source[o + 2];
       keyedPoint(data, o, p, key);
     }
-    if (key.angleScale !== 1 || key.radiusScale !== 1) relax(part, data);
+    if (key.angleScale !== 1 || key.radiusScale !== 1 || key.thickness > 0) relax(part, data);
     part.keyed.set(keyIndex, { data, revision });
     return data;
   }

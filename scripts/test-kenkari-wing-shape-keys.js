@@ -60,13 +60,23 @@ for (let k = 0; k < keys.length; k++) {
     if (seen.has(id)) assert.deepStrictEqual(now, seen.get(id), 'seam torn in key ' + k); else seen.set(id, now);
   }
 }
-// The closed wing lies along the curve but is never flat: even the shortest key keeps real height above it.
+// The shortest key literally is the cut curve: every vertex that was above it ends in a thin band along it (never degenerate).
 K.setReach(visual, 0.01);
-let tall = 0, top = -Infinity;
-for (const i of wing) { const v = attr.array[i * 3 + 1] - K.curveY(attr.array[i * 3]); top = Math.max(top, v); if (v > 0.15) tall++; }
-const fullTop = Math.max(...wing.map(i => pos[i * 3 + 1] - K.curveY(pos[i * 3])));
-assert(top > 0.3 && tall > 10, 'shortest key is not flat, top ' + top);
-assert(top < fullTop * 0.6, 'shortest key is much shorter than the full wing');
+const band = K.getSettings().keys.at(-1).thickness;
+assert(band > 0.05 && band < 0.3, 'the shortest key has a thin but real thickness');
+let top = -Infinity, bottom = Infinity, minX = Infinity, maxX = -Infinity, bandCount = 0;
+for (const i of wing) {
+  const x0 = pos[i * 3], y0 = pos[i * 3 + 1];
+  if (y0 - K.curveY(x0) <= 0.5) continue; // Well above the curve in the source: these are the ones that must have folded down.
+  const x = attr.array[i * 3], v = attr.array[i * 3 + 1] - K.curveY(x);
+  top = Math.max(top, v); bottom = Math.min(bottom, v); minX = Math.min(minX, x); maxX = Math.max(maxX, x); bandCount++;
+}
+assert(bandCount > 20, 'enough wing folded to check');
+assert(top <= band * 1.05, `tucked wing stays inside the band (top ${top.toFixed(3)} vs ${band})`);
+assert(top > band * 0.3, 'band keeps real thickness, not a degenerate line, top ' + top.toFixed(3));
+assert(bottom > -0.05, 'folded wing does not dip under the curve');
+const A = K.getSettings().cutCurve;
+assert(minX < A.from[0] + 1.2 && maxX <= A.to[0] + 0.3, `band spans the curve (${minX.toFixed(2)}..${maxX.toFixed(2)})`);
 const f = [0, 0], g = [0, 0]; K.fanXV(f, 0, 2, { angleScale: 0, radiusScale: 1 }); K.fanXV(g, 0, 2, { angleScale: 0.2, radiusScale: 1 });
 assert.deepStrictEqual(f, g, 'angle scale is floored');
 K.setReach(visual, keys[2].reach);
