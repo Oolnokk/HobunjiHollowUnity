@@ -528,3 +528,14 @@ In game the baked shading multiplies on top of the scene's own lighting, so a de
 `params.shadeDark` (default 0.15) caps how far the interior shading may darken: never below 85% of the art's colour. The rim
 at the silhouette is separate (`params.rim`, now 0.4). The lab's "Darkest shading" slider (0–100%) sets it live;
 `setParams({shadeDark: 1})` restores the old, unclamped look.
+
+### Simple mode (2026-12-18)
+
+`?portraitInflation=simple` (or localStorage `hobunjiPortraitInflation=simple`, or `setParams({mode: 'simple'})`) is a reduced
+mode kept beside the full one while that stays in development. Only overwear and pauldrons inflate (portrait-utils tags them
+with the trace roles `overwear` / `pauldron`), each by its usual additive over a flat portrait. Body pieces, torso clothing,
+hoods, hats, masks, hair, pants and animal cards stay flat; layers drawn on top of a garment (head, beard, hood) still take
+the garment's level under them, as in the full mode. Pants keep their normal foot masking and get no rear shell
+(`inflates('pants')` is false). A portrait with no garment skips the measure entirely and bakes zero depth with no shading. The rim
+darkens only where something rises. `HobunjiPortraitInflation.inflates(what)` answers per owner ('portrait', 'pants', 'card',
+or a role); `mode()` gives the current mode. The lab's game panel has a Mode picker that switches it live.

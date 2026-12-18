@@ -703,10 +703,12 @@
     handle.gpuScratch = { point: new Float32Array(3), corner: new Float32Array(3), shift: { x: 0, y: 0, z: 0 } };
   }
 
+  // Pants inflate only in the full mode: js/portrait-inflation.js's simple mode keeps them flat (with their normal foot masking).
+  const pantsInflate = () => { const I = global.HobunjiPortraitInflation; return I?.inflates ? I.inflates('pants') : I?.isEnabled?.() === true; };
   // Inflated hems (js/portrait-inflation.js) are bound to the feet: each grid vertex near a leg opening follows that leg's foot
   // turn at the ankle by the same cuff mask the flat hem uses, fully at the opening and easing out up the shin. Built once.
   function footFollowWeights(handle) {
-    if (global.HobunjiPortraitInflation?.isEnabled?.() !== true || handle.garmentId === 'layered_skirt') return null;
+    if (!pantsInflate() || handle.garmentId === 'layered_skirt') return null;
     const SEGMENTS = handle.segments, out = new Float32Array((SEGMENTS + 1) * (SEGMENTS + 1) * 2);
     const smooth = (e0, e1, x) => { const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
     let any = false;
@@ -1096,7 +1098,7 @@
 
     const depthBiasLimits=new Map(); // Paired close-contact animations may limit the feet-behind-pants cosmetic push.
     let appliedFootDepthBias=0; // Report the current drawing-only foot offset in mobile diagnostics.
-    const inflated=()=>globalThis.HobunjiPortraitInflation?.isEnabled?.()===true; // Inflated pants are thick enough to meet the feet: no foot masking.
+    const inflated=pantsInflate; // Inflated pants are thick enough to meet the feet: no foot masking.
     const applyFootDepthBias=()=>{
       let bias=inflated()?0:(handle.depthBiasBase||0); // Restores normal pants coverage automatically when animation scopes release.
       for(const value of depthBiasLimits.values())bias=Math.min(bias,value);
@@ -1192,7 +1194,7 @@
     const createMesh = canvas => {
       const surface = global.HobunjiSpritePngSurface;
       const texture = surface?.makeCanvasTexture ? surface.makeCanvasTexture(THREE, canvas, `${name}-pants`) : new THREE.CanvasTexture(canvas);
-      const inflation = global.HobunjiPortraitInflation?.isEnabled?.() ? global.HobunjiPortraitInflation : null;
+      const inflation = pantsInflate() ? global.HobunjiPortraitInflation : null;
       const material = makePantsMaterial(texture, false, inflation);
       const rearMaterial = inflation ? makePantsMaterial(texture, true, inflation, material) : null;
       return { texture, material, rearMaterial };
@@ -1913,7 +1915,7 @@
       const cuffTarget = footTargets || handle.openingWidthScale;
       const wantsCuffFit = typeof cuffTarget === 'object' || Math.abs(cuffTarget - 1) > 1e-8;
       if (wantsCuffFit && !Core.stretchLegOpeningSpans(handle.basePositions, SEGMENTS, handle.rings, handle.splineSpec, cuffTarget, handle.localPoseLimit)) handle.invalidCuffSamples++;
-      if (fitCuffs && global.HobunjiPortraitInflation?.isEnabled?.()) fitHems(legHandle.getRestStance ? Math.hypot(restScratch.frame[0], restScratch.frame[3], restScratch.frame[6]) : 1, portraitsFlipped()); // Inflated hems wrap the feet.
+      if (fitCuffs && pantsInflate()) fitHems(legHandle.getRestStance ? Math.hypot(restScratch.frame[0], restScratch.frame[3], restScratch.frame[6]) : 1, portraitsFlipped()); // Inflated hems wrap the feet.
       const sampledWidth = samples => {
         if (!samples?.length) return null;
         const xs = samples.map(sample => Core.sampleGridX(handle.basePositions, SEGMENTS, sample));

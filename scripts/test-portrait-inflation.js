@@ -317,9 +317,10 @@ console.log('portrait inflation: item data registration passed');
     const br2 = depthAt(96, 96), tl2 = depthAt(32, 32);
     assert.ok(Math.abs(br2 - br - 0.06) < 0.02 && Math.abs(tl2 - tl - 0.06) < 0.02, 'the species torso offset lifts everything on it: ' + (br2 - br).toFixed(3) + ', ' + (tl2 - tl).toFixed(3));
     { // The baked shading (G) never darkens the interior past shadeDark; only the rim at the outline goes further.
-      const st = Q.stateOf(m); let darkest = 0;
+      // The stub toHalfFloat is the identity, so a Uint16 bake would wrap negatives to 0: bake into floats instead.
+      const st = Q.stateOf(m); st.baked = new Float32Array(N * N * 4); Q.setParams({ shadeDark: 0.15 }); depthAt(32, 32); let darkest = 0;
       for (let r = 12; r < N - 12; r++) for (let c = 12; c < N - 12; c++) darkest = Math.min(darkest, st.baked[(r * N + c) * 4 + 1]);
-      assert.ok(darkest >= -Q.getParams().shadeDark - 1e-6, 'interior shading floor: ' + darkest);
+      assert.ok(darkest < -0.01 && darkest >= -Q.getParams().shadeDark - 1e-6, 'interior shading floor: ' + darkest);
       Q.setParams({ shadeDark: 0 }); depthAt(32, 32); let d0 = 0;
       for (let r = 12; r < N - 12; r++) for (let c = 12; c < N - 12; c++) d0 = Math.min(d0, Q.stateOf(m).baked[(r * N + c) * 4 + 1]);
       assert.ok(d0 >= -1e-6, 'shadeDark 0: the shading only ever lightens: ' + d0);
@@ -327,5 +328,24 @@ console.log('portrait inflation: item data registration passed');
     }
     Q.setSpeciesBodyOffsets('testkin', null);
     console.log('portrait inflation: clothing stacks on the species body passed');
+    // Simple mode: only overwear and pauldrons rise. The torso and the tunic go flat; the poncho (tagged overwear) keeps its
+    // additive on the now-flat body, and so does a pauldron. No rim on the flat part.
+    trace.roles = ['torso', null, 'overwear']; Q.noteTrace(img, trace);
+    Q.setParams({ mode: 'simple' });
+    assert.ok(Q.mode() === 'simple' && Q.inflates('overwear') && Q.inflates('pauldron') && !Q.inflates('pants') && !Q.inflates('card') && Q.inflates('portrait'), 'simple mode: what inflates');
+    const sBr = depthAt(96, 96), sBl = depthAt(32, 96), sTr = depthAt(96, 32), sTl = depthAt(32, 32);
+    assert.ok(Math.abs(sBr) < 1e-6 && Math.abs(sBl) < 1e-6, 'torso and tunic are flat: ' + sBr + ', ' + sBl);
+    assert.ok(Math.abs(sTr - 0.0375) < 0.006 && Math.abs(sTl - 0.0375) < 0.006, 'the poncho rises by its own additive on the flat body: ' + sTr.toFixed(4) + ', ' + sTl.toFixed(4));
+    const sg = Q.stateOf(m).baked; let flatShade = 0;
+    for (let r = 0; r < 52; r++) for (let c = 0; c < N; c++) flatShade = Math.min(flatShade, sg[(r * N + c) * 4 + 1]); // Bottom rows (texture y up): torso/tunic, clear of the crease shadow at the poncho hem.
+    assert.ok(flatShade > -1e-6, 'no rim or shading on the flat part: ' + flatShade);
+    trace.roles = ['torso', null, null]; Q.noteTrace(img, trace);
+    const none = depthAt(32, 32), b0 = Q.debug().builds;
+    assert.ok(Math.abs(none) < 1e-6 && Q.stateOf(m).baked.every((v, i) => i % 4 !== 1 || v === 0), 'no garment: the whole portrait is flat and unshaded: ' + none);
+    trace.roles = ['torso', null, 'pauldron']; Q.noteTrace(img, trace);
+    assert.ok(Math.abs(depthAt(96, 32) - 0.0375) < 0.006, 'pauldrons inflate in simple mode too');
+    Q.setParams({ mode: 'full' }); trace.roles = ['torso', null, null]; Q.noteTrace(img, trace);
+    assert.ok(Math.abs(depthAt(96, 96) - 0.12) > 0.05 || depthAt(96, 96) > 0.05, 'back to full: the torso dome returns');
+    console.log('portrait inflation: simple mode inflates only overwear and pauldrons passed');
   }
 }

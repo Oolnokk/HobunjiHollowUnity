@@ -523,7 +523,7 @@
       const rightUrl = await canvasAsSpriteUrl(layers.rightCanvas);
       const layered = typeof companion.avatarRef?.setShoulderSplitOverlayCanvas === 'function';
       const fallbackCanvas = layered ? null : combinedSplitFallbackCanvas(layers); // Don't render/encode an unused second giant PNG.
-      const measureCanvas = window.HobunjiPortraitInflation?.isEnabled?.() === true ? fallbackCanvas || combinedSplitFallbackCanvas(layers) : null; // One silhouette for both halves' inflation.
+      const measureCanvas = (window.HobunjiPortraitInflation?.inflates ? window.HobunjiPortraitInflation.inflates('card') : window.HobunjiPortraitInflation?.isEnabled?.() === true) ? fallbackCanvas || combinedSplitFallbackCanvas(layers) : null; // One silhouette for both halves' inflation.
       let fallbackUrl = rightUrl;
       try { if (fallbackCanvas) fallbackUrl = await canvasAsSpriteUrl(fallbackCanvas); }
       catch (error) { releasePetSpriteUrl(rightUrl); throw error; }

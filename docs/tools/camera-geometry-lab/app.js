@@ -22,7 +22,7 @@
   const inflationApi=window.HobunjiOverwearInflation; // Lab-only garment split and live comparison settings.
   // "Game" source: the lab's module steps aside and js/portrait-inflation.js (enabled by ?portraitInflation=1, read at load,
   // because traces and tessellation are decided when the portrait is built) inflates the portrait exactly as in game.
-  const gameMode=new URLSearchParams(location.search).get('portraitInflation')==='1';
+  const gameMode=['1','simple'].includes(new URLSearchParams(location.search).get('portraitInflation')); // 'simple': only overwear and pauldrons inflate.
   const params=new URLSearchParams(location.search);
   if(gameMode)$('labInflateSource').value='game';else if(['uniform','sprite'].includes(params.get('labSource')))$('labInflateSource').value=params.get('labSource'); // Back from game mode: the source you left.
   const inflationInputs=['labInflateFront','labInflateRear','labInflateFalloff','labInflateShelf','labInflatePlateau','labInflateSeam','labUniformScale','labUniformSeam','labUniformFalloff']; // Slider ids, wired once.
@@ -145,6 +145,11 @@
     const G0=gameInflation.getParams();$('labInflateShelf').value=G0.shelf;$('labInflatePlateau').value=Math.round(G0.plateau*100);
     $('labInflateShelfOut').textContent=G0.shelf+' px';$('labInflatePlateauOut').textContent=Math.round(G0.plateau*100)+'%';
     for(const id of ['labInflateShelf','labInflatePlateau'])$(id).addEventListener('input',()=>gameInflation.setParams({shelf:Number($('labInflateShelf').value),plateau:Number($('labInflatePlateau').value)/100})); // Live: the game module re-bakes.
+    $('labGameMode').value=gameInflation.mode?.()||'full';
+    $('labGameMode').addEventListener('change',()=>{ // Live re-bake; the URL keeps the choice for a reload.
+      const mode=$('labGameMode').value;gameInflation.setParams({mode});
+      const url=new URL(location.href);url.searchParams.set('portraitInflation',mode==='simple'?'simple':'1');history.replaceState(null,'',url.href);
+    });
     const shading={shade:gameInflation.getParams().shade,rim:gameInflation.getParams().rim};
     $('labGameShade').addEventListener('change',()=>gameInflation.setParams($('labGameShade').checked?shading:{shade:0,rim:0}));
     $('labGameShadeDark').value=Math.round(gameInflation.getParams().shadeDark*100);$('labGameShadeDarkOut').textContent=$('labGameShadeDark').value+'%';

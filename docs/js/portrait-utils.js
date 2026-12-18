@@ -2113,6 +2113,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     : frontHairLayers.includes(entry) ? 'frontHair'
     : (preBackLayers.includes(entry) && entry.group && entry.group === hairBack) ? 'backHair'
     : baseTorsoLayers.includes(entry) ? 'torso' : baseLeftArmLayers.includes(entry) ? 'armL' : baseRightArmLayers.includes(entry) ? 'armR'
+    : overwearLayers.includes(entry) ? 'overwear' : pauldronLayers.includes(entry) ? 'pauldron' // The only sprites that inflate in simple mode.
     : null; // Body pieces take their species offset; everything else stacks its additive on what is under it.
 
   // Draws a single image with emote deformation if active, else plain.

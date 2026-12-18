@@ -32,7 +32,12 @@
   // The lab's per-sprite source as the user tuned it: every sprite inflates at x1 (front 10%, seam 20%, edge falloff 40 px);
   // clothing adds its own depth on top. amount = front*scale of portrait height.
   const DEFAULTS = Object.freeze({
-    enabled: false, front: 0.1, rear: 0.1, scale: 1, seam: 0.2, seamLevel: 1, falloff: 40, falloffScale: 1, quilt: true,
+    enabled: false,
+    // 'full': every sprite inflates (body domes, clothing additives, pants, animal cards). 'simple': only overwear and pauldrons
+    // inflate (their additive over a flat portrait); everything else, pants and animal cards included, stays flat. Layers drawn
+    // over an inflated garment still ride on it, so a beard on a poncho does not sink into it.
+    mode: 'full',
+    front: 0.1, rear: 0.1, scale: 1, seam: 0.2, seamLevel: 1, falloff: 40, falloffScale: 1, quilt: true,
     rim: 0.4, // Black fill where the two halves meet: darkens the last few pixels of the silhouette (0 = off), so an edge-on card reads as a closed seam.
     shadeDark: 0.15, // The most the shading may darken (0.15 = never below 85% of the art's colour; the rim is separate). In game it multiplies on top of the scene's own lighting.
     shade: 0.35, // Fake shading from the baked depth: darkens creases and faces turned from the light, lightens faces turned to it (0 = off).
@@ -183,6 +188,11 @@
     const o = speciesBody.get(speciesKey(species));
     return o && o[role] != null ? o[role] : role === 'head' ? params.headAdd : 0;
   }
+  const SIMPLE_ROLES = new Set(['overwear', 'pauldron']); // The only sprites that inflate in simple mode (trace roles from portrait-utils).
+  const FLAT = Object.freeze({ scale: 0, seam: 1, falloff: 1, add: 0 });
+  const simpleFlat = role => params.mode === 'simple' && !SIMPLE_ROLES.has(role);
+  // Whether a kind of owner inflates at all under the current mode: 'portrait' | 'pants' | 'card' | a trace role.
+  const inflates = what => params.enabled && (params.mode !== 'simple' || what === 'portrait' || SIMPLE_ROLES.has(what));
   const roleAdd = (role, species) => role === 'facialHair' ? params.beardAdd : role === 'sideHair' ? params.sideHairAdd : BODY_ROLES.has(role) ? bodyOffset(species, role) : 0;
   function effective(key, kind, role, side = 0, species = null) {
     const ov = key ? overrideFor(key) : null, add = ov ? (ov.addSide && ov.addSide !== (side ? 'rear' : 'front') ? 0 : ov.add) : roleAdd(role, species);
@@ -311,23 +321,26 @@
     rows.own = new Float32Array(256); rows.lvl = new Float32Array(256); // Layered: own amount on top of what is under it, and the level it leaves for layers above.
     for (let id = 0; id < 256; id++) {
       const traced = id > 0 && id <= state.keys.length, k = traced ? state.keys[id - 1] : (state.defaultKey || null), kind = traced ? state.kinds[id - 1] : (state.defaultKind || 'flat');
-      const e = effective(k, kind, traced && state.roles ? state.roles[id - 1] : null, state.side, state.species); // Untraced pixels (pants, animal cards) use the owner's default.
+      const role = traced && state.roles ? state.roles[id - 1] : null;
+      const e = simpleFlat(role) ? FLAT : effective(k, kind, role, state.side, state.species); // Untraced pixels (pants, animal cards) use the owner's default.
       rows.add[id] = e.add; rows.body[id] = traced && kind !== 'inflate' && BODY_ROLES.has(state.roles?.[id - 1]) ? 1 : 0;
       rows[id * 4] = state.height * (base * e.scale * (state.card ? params.cardScale : 1) + e.add); // `add` is authored per sprite and is never multiplied.
       rows[id * 4 + 1] = params.quilt ? clamp(params.seam * e.seam, 0, 1) : 1;
       rows[id * 4 + 2] = Math.max(1, params.falloff * e.falloff * (state.card ? params.cardFalloff : 1) * state.imgH / 200);
-      const role = traced && state.roles ? state.roles[id - 1] : null, sh = shapeFor(k, kind, role);
+      const sh = shapeFor(k, kind, role);
       rows[id * 4 + 3] = sh.shelf < 40 ? Math.max(1, sh.shelf * state.imgH / 200) : -1; // Shelf px (-1 = original curve).
       rows.plateau[id] = sh.plateau; rows.blend[id] = sh.blend * state.imgH / 200; rows.inherit[id] = sh.inherit && !state.card ? 1 : 0;
       // Layered (traced portraits): a body piece keeps its full dome at its level; anything else rises by its own additive over the
       // level under it, shaped by its own shelf/seams (so clothing still quilts), and leaves its interior level for what lies on it.
       rows.own[id] = state.height * e.add;
       rows.lvl[id] = rows.body[id] ? rows[id * 4] : rows.own[id] * (rows[id * 4 + 3] > 0 ? Math.max(rows[id * 4 + 1], rows.plateau[id]) : 1);
-      if (state.card && params.cardShelf < 40) { // Animal card shelf: outline and seams on the same short climb, to cardDepth.
+      if (state.card && params.cardShelf < 40 && !simpleFlat(role)) { // Animal card shelf: outline and seams on the same short climb, to cardDepth.
         const w = Math.max(1, params.cardShelf * state.imgH / 200);
         rows[id * 4] = state.height * (params.cardDepth * e.scale + e.add); rows[id * 4 + 2] = w; rows[id * 4 + 3] = w; rows.plateau[id] = 1;
       }
     }
+    rows.live = Uint8Array.from({ length: 256 }, (_, id) => (rows[id * 4] > 0 || rows.own[id] > 0 ? 1 : 0)); // Sprites that rise at all.
+    rows.anyLive = rows.live.some(Boolean);
     return rows;
   }
   // --- Baked depth (once per appearance, again when settings change) --------------------------------------
@@ -388,6 +401,7 @@
     const tr = found ? found.entry.trace : null, flip = found ? found.flip : false;
     state.keys = tr ? tr.keys.slice() : []; state.kinds = tr ? tr.kinds.slice() : []; state.roles = tr && tr.roles ? tr.roles.slice() : []; state.species = tr ? tr.species || null : null; state.imgH = h;
     const rows = rowsFor(state);
+    if (!rows.anyLive) return finishBake(THREE, state, (state.depth || new Float32Array(BAKE * BAKE)).fill(0), null, new Float32Array(BAKE * BAKE), w, h, found, 'flat'); // Nothing rises (simple mode, no garment): no fields.
     const pixId = i => { // Trace owner of image pixel i (mirrored for the rear card).
       const x = i % w, y = (i - x) / w, ow = tr.width, oh = tr.height;
       let sx = Math.min(ow - 1, Math.floor((x + 0.5) * ow / w)); if (flip) sx = ow - 1 - sx;
@@ -434,8 +448,10 @@
       for (let i = 0; i < BAKE * BAKE; i++) if (env[i] > 0) depth[i] += level[i] * env[i];
     }
     if (anyHair) inheritHair(depth, hair, own, rows, h);
+    let live = null; // Simple mode: the dark rim only where something rises, so the flat rest of the portrait keeps its plain edge.
+    if (params.mode === 'simple') { live = new Uint8Array(BAKE * BAKE); for (let i = 0; i < BAKE * BAKE; i++) live[i] = rows.live[ids[i]] || Math.abs(depth[i]) > 1e-6 ? 1 : 0; }
     if (state.sharedBy) state.pre = { key: preKey, image, depth: depth.slice(), edge, silTex, w, h, keys: state.keys, kinds: state.kinds, roles: state.roles, species: state.species };
-    return finishBake(THREE, state, depth, edge, silTex, w, h, found);
+    return finishBake(THREE, state, depth, edge, silTex, w, h, found, live);
   }
   // Layering (traced portraits whose trace has per-layer coverage): the level under each texel's topmost sprite, from every layer
   // beneath it in draw order: a body piece SETS the level (its whole dome at its species offset), anything else ADDS its interior
@@ -456,7 +472,8 @@
     for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) { let s = 0, n = 0; for (let k = -STACK_BLUR; k <= STACK_BLUR; k++) { const rr = r + k; if (rr >= 0 && rr < N) { s += a[rr * N + c]; n += aw[rr * N + c]; } } out[r * N + c] = n > 0 ? s / n : 0; }
     return out;
   }
-  function finishBake(THREE, state, depth, edge, silTex, w, h, found) {
+  // live: null (rim everywhere), a per-texel 0/1 mask (rim only where 1), or 'flat' (no shading at all).
+  function finishBake(THREE, state, depth, edge, silTex, w, h, found, live = null) {
     const sign = state.sign ?? (state.side ? -1 : 1), out = state.baked || new Uint16Array(BAKE * BAKE * 4);
     const half = THREE.DataUtils.toHalfFloat, one = half(1);
     // Flat hem (pants cuffs): flatDepth(x, y-from-top) -> {depth, mask}. Where mask is 1 the regular inflation is replaced by one
@@ -467,7 +484,8 @@
       if (m && m.mask > 0) depth[i] += (m.depth * edge[i] - depth[i]) * Math.min(1, m.mask);
     }
     for (let i = 0; i < BAKE * BAKE; i++) { const d = sign * depth[i]; depth[i] = d; out[i * 4] = half(d); out[i * 4 + 3] = one; }
-    shadeInto(out, depth, state, silTex, h, w / h, ((found && found.flip) || state.side) ? -1 : 1, half);
+    if (live === 'flat') { const zero = half(0); for (let i = 0; i < BAKE * BAKE; i++) out[i * 4 + 1] = zero; }
+    else shadeInto(out, depth, state, silTex, h, w / h, ((found && found.flip) || state.side) ? -1 : 1, half, live);
     state.baked = out; state.depth = depth; state.fields = null;
     return true;
   }
@@ -475,7 +493,7 @@
   // (depth below its neighbourhood average: seams, creases, where cloth overlaps). The fragment shader multiplies colour by 1 + G.
   const smoothstep01 = t => { const k = Math.min(1, Math.max(0, t)); return k * k * (3 - 2 * k); };
   const LIGHT = (() => { const x = -0.5, y = 0.6, z = 0.7, l = Math.hypot(x, y, z); return [x / l, y / l, z / l]; })();
-  function shadeInto(out, depth, state, silTex, imgH, aspect, mirror, half) {
+  function shadeInto(out, depth, state, silTex, imgH, aspect, mirror, half, live = null) {
     const N = BAKE, strength = params.shade, outward = new Float32Array(N * N), blur = new Float32Array(N * N), tmp = new Float32Array(N * N);
     const sign = state.sign ?? (state.side ? -1 : 1), H = state.height || 1, tx = H * aspect / N, ty = H / N, R = 5;
     for (let i = 0; i < N * N; i++) outward[i] = depth[i] * sign;
@@ -487,7 +505,7 @@
       const lam = (-gx * LIGHT[0] - gy * LIGHT[1] + LIGHT[2]) * inv - LIGHT[2];
       const cav = Math.min(1, Math.max(0, (blur[i] - outward[i]) / (0.015 * H)));
       const edge = 1 - smoothstep01(silTex[i] / Math.max(1, 3 * imgH / 200)); // 0 inside, 1 on the silhouette
-      const g = Math.max(-1, Math.max(-params.shadeDark, strength * (Math.max(-0.6, Math.min(0.6, 5 * lam)) - 0.7 * cav)) - params.rim * edge);
+      const g = Math.max(-1, Math.max(-params.shadeDark, strength * (Math.max(-0.6, Math.min(0.6, 5 * lam)) - 0.7 * cav)) - params.rim * edge * (live ? live[i] : 1));
       out[i * 4 + 1] = half(g);
     }
   }
@@ -689,6 +707,7 @@
   }
   function setParams(next = {}) {
     if ('enabled' in next) params.enabled = next.enabled === true;
+    if (next.mode === 'full' || next.mode === 'simple') params.mode = next.mode;
     for (const [key, lo, hi] of [['front', 0, 0.35], ['rear', 0, 0.35], ['scale', 0, 3], ['seam', 0, 1], ['seamLevel', 0, 2], ['falloff', 2, 80], ['falloffScale', 0.25, 3], ['cardScale', 0, 12], ['cardFalloff', 0.25, 3], ['shelf', 1, 40], ['plateau', 0, 1], ['hairBlend', 0, 120], ['sideHairAdd', 0, 0.35], ['beardAdd', 0, 0.35], ['headAdd', 0, 0.35], ['cardShelf', 1, 40], ['cardDepth', 0, 0.35], ['shade', 0, 1.5], ['shadeDark', 0, 1], ['rim', 0, 1]]) {
       if (Number.isFinite(Number(next[key]))) params[key] = clamp(Number(next[key]), lo, hi);
     }
@@ -701,11 +720,12 @@
   try {
     const q = new URLSearchParams(global.location?.search || '').get('portraitInflation');
     const stored = global.localStorage?.getItem('hobunjiPortraitInflation');
-    if (q === '1' || (q === null && stored === '1')) params.enabled = true;
+    const flag = q !== null ? q : stored; // '1' = full, 'simple' = only overwear and pauldrons.
+    if (flag === '1' || flag === 'simple') { params.enabled = true; params.mode = flag === 'simple' ? 'simple' : 'full'; }
   } catch (e) { /* storage blocked */ }
 
   global.HobunjiPortraitInflation = Object.freeze({
-    DEFAULTS, GLSL, registerBehindView, registerSpeciesJson, setSpeciesBodyOffsets, bodyOffset, getSpeciesBodyOffsets: sp => { const o = speciesBody.get(speciesKey(sp)); return o ? { ...o } : null; }, attach, setParams, getParams: () => ({ ...params }), isEnabled: () => params.enabled, buildFields, depthFor,
+    DEFAULTS, GLSL, registerBehindView, registerSpeciesJson, setSpeciesBodyOffsets, bodyOffset, getSpeciesBodyOffsets: sp => { const o = speciesBody.get(speciesKey(sp)); return o ? { ...o } : null; }, attach, setParams, getParams: () => ({ ...params }), isEnabled: () => params.enabled, inflates, mode: () => params.mode, buildFields, depthFor,
     offsetZ, addWorldOffset, stateKey, rowsFor, attachMaterial, setFlatDepth, planeSegments: () => (params.enabled ? 14 : 1), traceFor, noteTrace, setSpriteInflation, registerCosmeticJson, effective, isExpression,
     shapeFor, standardAdd: slot => STANDARD_ADD[slot] ?? 0, spriteSources: name => (spriteSources.get(name) || []).slice(), getSpriteInflation: key => { const o = key ? overrideFor(key) : null; return o ? { ...o } : null; }, stateOf: material => stateByMaterial.get(material) || null,
     debug: () => ({ ...params, ...stats, overrides: overrides.size }),
